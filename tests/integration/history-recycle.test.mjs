@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { build } from 'esbuild';
 import { encode } from 'fast-png';
 import { Miniflare, Log, LogLevel } from 'miniflare';
@@ -106,5 +107,76 @@ test('本地 D1：历史移入、恢复、永久删除与 Roll 引用的事务�
     const rollBinItem = (await invoke(`${bin}/${id}`)).item;
     assert.deepEqual((await invoke(bin + '/restore', { ids: [id], expectedVersions: { [id]: rollBinItem.version } })).completedIds, [id]);
     assert.equal((await saveRoll(experiment)).status, 200);
+
+    // 验证真实 D1 下的批量删除（触发 deleteR2Files 多键路径，不得触碰 D1 复合 SELECT 分支上限）及参考库永久删除。
+    const bucket = await mf.getR2Bucket('BUCKET');
+    const apiJson = async (urlPath, method = 'POST', body) => {
+      const res = await mf.dispatchFetch(`http://localhost${urlPath}`, {
+        method,
+        ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+      });
+      return { status: res.status, body: await res.json() };
+    };
+    await bucket.put('covers/d1-a.png', image);
+    await bucket.put('covers/d1-b.png', image);
+    await bucket.put('covers/d1-shared.png', image);
+    await db.prepare(`INSERT INTO chains (id, user_id, name, preview_image) VALUES
+      ('d1-c1', 'local-owner', 'C1', '/api/assets/covers/d1-a.png'),
+      ('d1-c2', 'local-owner', 'C2', '/api/assets/covers/d1-b.png'),
+      ('d1-c3', 'local-owner', 'C3', '/api/assets/covers/d1-shared.png'),
+      ('d1-c4', 'local-owner', 'C4', '/api/assets/covers/d1-shared.png')`).run();
+    const bulkChains = await apiJson('/api/chains/bulk-delete', 'POST', { ids: ['d1-c1', 'd1-c2', 'd1-c3'] });
+    assert.equal(bulkChains.status, 200);
+    assert.equal(bulkChains.body.deletedCount, 3);
+    assert.equal(bulkChains.body.imageCleanupFailedCount, 0);
+    assert.equal(await bucket.get('covers/d1-a.png'), null);
+    assert.equal(await bucket.get('covers/d1-b.png'), null);
+    assert.notEqual(await bucket.get('covers/d1-shared.png'), null);
+
+    await bucket.put('inspirations/d1-i1.png', image);
+    await bucket.put('inspirations/d1-i2.png', image);
+    await db.prepare(`INSERT INTO inspirations (id, user_id, title, image_key, image_url, created_at) VALUES
+      ('d1-i1', 'local-owner', 'I1', 'inspirations/d1-i1.png', '/api/assets/inspirations/d1-i1.png', 1),
+      ('d1-i2', 'local-owner', 'I2', 'inspirations/d1-i2.png', '/api/assets/inspirations/d1-i2.png', 1)`).run();
+    const bulkInsp = await apiJson('/api/inspirations/bulk-delete', 'POST', { ids: ['d1-i1', 'd1-i2'] });
+    assert.equal(bulkInsp.status, 200);
+    assert.equal(bulkInsp.body.deletedCount, 2);
+    assert.equal(await bucket.get('inspirations/d1-i1.png'), null);
+    assert.equal(await bucket.get('inspirations/d1-i2.png'), null);
+
+    const charCreated = await apiJson('/api/character-references', 'POST', {
+      name: 'D1 精准参考', imageData: 'data:image/png;base64,' + Buffer.from(image).toString('base64'),
+    });
+    assert.equal(charCreated.status, 201);
+    assert.equal((await apiJson(`/api/character-references/${charCreated.body.item.id}/archive`, 'POST', {})).status, 200);
+    const charDeleted = await apiJson(`/api/character-references/${charCreated.body.item.id}`, 'DELETE');
+    assert.equal(charDeleted.status, 200, JSON.stringify(charDeleted.body));
+
+    const vibeB64 = Buffer.from(image).toString('base64');
+    const vibeImported = await apiJson('/api/vibes/import', 'POST', {
+      document: {
+        identifier: 'novelai-vibe-transfer', version: 1, type: 'image', id: createHash('sha256').update(vibeB64).digest('hex'), image: vibeB64,
+        encodings: { 'v4-5full': { a: { encoding: Buffer.from('synthetic-vibe-encoding'.repeat(8)).toString('base64'), params: { information_extracted: 0.7 } } } },
+        name: 'D1 Vibe', importInfo: { model: 'nai-diffusion-4-5-full', information_extracted: 0.7, strength: 0.6 },
+      },
+    });
+    assert.equal(vibeImported.status, 200, JSON.stringify(vibeImported.body));
+    assert.equal((await apiJson(`/api/vibes/${vibeImported.body.item.id}/archive`, 'POST', {})).status, 200);
+    const vibeDeleted = await apiJson(`/api/vibes/${vibeImported.body.item.id}`, 'DELETE');
+    assert.equal(vibeDeleted.status, 200, JSON.stringify(vibeDeleted.body));
+
+    // 真实 D1 下回收站批量永久删除（>=2 条，走 deleteR2Files 多键路径）
+    for (const hid of ['d1-purge-1', 'd1-purge-2']) {
+      await invoke('/import', { id: hid, prompt: `synthetic ${hid}`, createdAt: 789,
+        params: { steps: 28 }, imageUrl: 'data:image/png;base64,' + vibeB64 });
+    }
+    assert.deepEqual((await invoke(bin + '/move', { ids: ['d1-purge-1', 'd1-purge-2'] })).completedIds, ['d1-purge-1', 'd1-purge-2']);
+    const purgeVersions = {};
+    for (const hid of ['d1-purge-1', 'd1-purge-2']) purgeVersions[hid] = (await invoke(`${bin}/${hid}`)).item.version;
+    const bulkPurged = await invoke(bin + '/purge', { ids: ['d1-purge-1', 'd1-purge-2'], expectedVersions: purgeVersions });
+    assert.deepEqual(bulkPurged.completedIds, ['d1-purge-1', 'd1-purge-2']);
+    assert.deepEqual(bulkPurged.warnings, []);
+    assert.equal(await bucket.get('local-history/local-owner/d1-purge-1.png'), null);
+    assert.equal(await bucket.get('local-history/local-owner/d1-purge-2.png'), null);
   } finally { await mf.dispose(); }
 });

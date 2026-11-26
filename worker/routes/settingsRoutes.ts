@@ -335,63 +335,66 @@ export async function deleteR2Files(
 
     for (let index = 0; index < entries.length; index += 50) {
         const chunk = entries.slice(index, index + 50);
-        const pairs = chunk.flatMap(entry => [...entry.urls].map(url => [entry.key, url]));
-        const keys = chunk.map(entry => entry.key);
+        const pairsJson = JSON.stringify(chunk.flatMap(entry => [...entry.urls].map(url => [entry.key, url])));
+        const keysJson = JSON.stringify(chunk.map(entry => entry.key));
         const bypass = chunk.some(entry => entry.needsEscapeBypass) ? 1 : 0;
-        const found = await db.prepare(`WITH asset_pairs AS MATERIALIZED (
+        const withPairs = `WITH asset_pairs AS MATERIALIZED (
             SELECT json_extract(value, '$[0]') AS key, json_extract(value, '$[1]') AS url FROM json_each(?)
-          ),
-          asset_keys AS MATERIALIZED (
+          )`;
+        const withKeys = `WITH asset_keys AS MATERIALIZED (
             SELECT value AS key FROM json_each(?)
-          )
-          SELECT DISTINCT key FROM (
-            SELECT p.key FROM chains c JOIN asset_pairs p ON c.preview_image = p.url
-            UNION ALL
-            SELECT p.key FROM (
-              SELECT c.params FROM chains c
-              WHERE c.params IS NOT NULL
-                AND (instr(c.params, '_promptLibrary') > 0 OR instr(c.params, '\\u') > 0)
-                AND (? = 1 OR instr(c.params, '/api/assets/') > 0 OR instr(c.params, '\\/') > 0 OR instr(c.params, '\\u') > 0)
-            ) c,
-            json_each(CASE WHEN json_valid(c.params) THEN c.params ELSE '{}' END, '$._promptLibrary.references') r
-            JOIN asset_pairs p ON json_extract(CASE WHEN json_valid(r.value) THEN r.value ELSE '{}' END, '$.url') = p.url
-            UNION ALL
-            SELECT p.key FROM inspirations i JOIN asset_pairs p ON i.image_url = p.url
-            UNION ALL
-            SELECT k.key FROM inspirations i JOIN asset_keys k ON i.image_key = k.key
-            UNION ALL
-            SELECT k.key FROM local_generation_history h JOIN asset_keys k ON h.image_key = k.key
-            UNION ALL
-            SELECT k.key FROM local_generation_recycle_bin b JOIN asset_keys k ON b.image_key = k.key
-            UNION ALL
-            SELECT p.key FROM (
-              SELECT b.params FROM local_generation_recycle_bin b
-              WHERE b.params IS NOT NULL
-                AND (? = 1 OR instr(b.params, '\\/') > 0 OR instr(b.params, '\\u') > 0
-                  OR (instr(b.params, '/api/assets/') > 0 AND EXISTS(SELECT 1 FROM asset_pairs ap WHERE instr(b.params, ap.url) > 0)))
-            ) b,
-            json_tree(CASE WHEN json_valid(b.params) THEN b.params ELSE '{}' END) n
-            JOIN asset_pairs p ON n.type = 'text' AND (n.atom = p.url OR (substr(n.atom,1,length(p.url)) = p.url AND substr(n.atom,length(p.url)+1,1) IN ('?','#')))
-            UNION ALL
-            SELECT p.key FROM artists a JOIN asset_pairs p ON a.image_url = p.url OR a.preview_url = p.url
-            UNION ALL
-            SELECT p.key FROM (
-              SELECT a.benchmarks FROM artists a
-              WHERE a.benchmarks IS NOT NULL
-                AND (? = 1 OR instr(a.benchmarks, '/api/assets/') > 0 OR instr(a.benchmarks, '\\/') > 0 OR instr(a.benchmarks, '\\u') > 0)
-            ) a,
-            json_each(CASE WHEN json_valid(a.benchmarks) THEN a.benchmarks ELSE '[]' END) r
-            JOIN asset_pairs p ON r.value = p.url
-            UNION ALL
-            SELECT p.key FROM settings s
-            JOIN asset_pairs p ON json_extract(CASE WHEN json_valid(s.value) THEN s.value ELSE '{}' END, '$.imageUrl') = p.url
-            WHERE s.key >= 'artist_sample_v1:' AND s.key < 'artist_sample_v1;'
-              AND s.value IS NOT NULL
-              AND (? = 1 OR instr(s.value, '/api/assets/') > 0 OR instr(s.value, '\\/') > 0 OR instr(s.value, '\\u') > 0)
-          ) AS referenced`)
-          .bind(JSON.stringify(pairs), JSON.stringify(keys), bypass, bypass, bypass, bypass)
-          .all<{ key: string }>();
-        const referencedKeys = new Set((found.results || []).map(row => row.key));
+          )`;
+        // Cloudflare D1 限制单条复合 SELECT 的 UNION ALL 分支数，改为零 UNION ALL 的分来源小查询。
+        const results = await Promise.all([
+            db.prepare(`${withPairs} SELECT DISTINCT p.key FROM chains c JOIN asset_pairs p ON c.preview_image = p.url`)
+              .bind(pairsJson).all<{ key: string }>(),
+            db.prepare(`${withPairs} SELECT DISTINCT p.key FROM (
+                SELECT c.params FROM chains c
+                WHERE c.params IS NOT NULL
+                  AND (instr(c.params, '_promptLibrary') > 0 OR instr(c.params, '\\u') > 0)
+                  AND (? = 1 OR instr(c.params, '/api/assets/') > 0 OR instr(c.params, '\\/') > 0 OR instr(c.params, '\\u') > 0)
+              ) c,
+              json_each(CASE WHEN json_valid(c.params) THEN c.params ELSE '{}' END, '$._promptLibrary.references') r
+              JOIN asset_pairs p ON json_extract(CASE WHEN json_valid(r.value) THEN r.value ELSE '{}' END, '$.url') = p.url`)
+              .bind(pairsJson, bypass).all<{ key: string }>(),
+            db.prepare(`${withPairs} SELECT DISTINCT p.key FROM inspirations i JOIN asset_pairs p ON i.image_url = p.url`)
+              .bind(pairsJson).all<{ key: string }>(),
+            db.prepare(`${withKeys} SELECT DISTINCT k.key FROM inspirations i JOIN asset_keys k ON i.image_key = k.key`)
+              .bind(keysJson).all<{ key: string }>(),
+            db.prepare(`${withKeys} SELECT DISTINCT k.key FROM local_generation_history h JOIN asset_keys k ON h.image_key = k.key`)
+              .bind(keysJson).all<{ key: string }>(),
+            db.prepare(`${withKeys} SELECT DISTINCT k.key FROM local_generation_recycle_bin b JOIN asset_keys k ON b.image_key = k.key`)
+              .bind(keysJson).all<{ key: string }>(),
+            db.prepare(`${withPairs} SELECT DISTINCT p.key FROM (
+                SELECT b.params FROM local_generation_recycle_bin b
+                WHERE b.params IS NOT NULL
+                  AND (? = 1 OR instr(b.params, '\\/') > 0 OR instr(b.params, '\\u') > 0
+                    OR (instr(b.params, '/api/assets/') > 0 AND EXISTS(SELECT 1 FROM asset_pairs ap WHERE instr(b.params, ap.url) > 0)))
+              ) b,
+              json_tree(CASE WHEN json_valid(b.params) THEN b.params ELSE '{}' END) n
+              JOIN asset_pairs p ON n.type = 'text' AND (n.atom = p.url OR (substr(n.atom,1,length(p.url)) = p.url AND substr(n.atom,length(p.url)+1,1) IN ('?','#')))`)
+              .bind(pairsJson, bypass).all<{ key: string }>(),
+            db.prepare(`${withPairs} SELECT DISTINCT p.key FROM artists a JOIN asset_pairs p ON a.image_url = p.url OR a.preview_url = p.url`)
+              .bind(pairsJson).all<{ key: string }>(),
+            db.prepare(`${withPairs} SELECT DISTINCT p.key FROM (
+                SELECT a.benchmarks FROM artists a
+                WHERE a.benchmarks IS NOT NULL
+                  AND (? = 1 OR instr(a.benchmarks, '/api/assets/') > 0 OR instr(a.benchmarks, '\\/') > 0 OR instr(a.benchmarks, '\\u') > 0)
+              ) a,
+              json_each(CASE WHEN json_valid(a.benchmarks) THEN a.benchmarks ELSE '[]' END) r
+              JOIN asset_pairs p ON r.value = p.url`)
+              .bind(pairsJson, bypass).all<{ key: string }>(),
+            db.prepare(`${withPairs} SELECT DISTINCT p.key FROM settings s
+              JOIN asset_pairs p ON json_extract(CASE WHEN json_valid(s.value) THEN s.value ELSE '{}' END, '$.imageUrl') = p.url
+              WHERE s.key >= 'artist_sample_v1:' AND s.key < 'artist_sample_v1;'
+                AND s.value IS NOT NULL
+                AND (? = 1 OR instr(s.value, '/api/assets/') > 0 OR instr(s.value, '\\/') > 0 OR instr(s.value, '\\u') > 0)`)
+              .bind(pairsJson, bypass).all<{ key: string }>(),
+        ]);
+        const referencedKeys = new Set<string>();
+        for (const found of results) {
+            for (const row of found.results || []) referencedKeys.add(row.key);
+        }
         for (const entry of chunk) {
             if (referencedKeys.has(entry.key)) {
                 outcomes.set(entry.key, 'retained');
