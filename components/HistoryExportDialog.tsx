@@ -16,9 +16,11 @@ import {
   batchDownloadImages,
   formatBatchExportSummary,
   formatTimestampFilename,
+  notifyBatchExportResult,
   type BatchDownloadProgress,
   type BatchDownloadResult,
 } from '../services/batchImageDownload';
+import type { NotifyFn } from './Layout';
 import { CloseButton, ToolbarButton } from './DesignSystem';
 import { FilterToggleButton, TOOLBAR_LABEL_CLASS } from './ToolbarPopover';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
@@ -31,7 +33,7 @@ interface Props {
   currentQuery: HistoryBrowseQuery;
   filteredCount: number;
   filteredOrderIds?: string[];
-  notify: (message: string, type?: 'success' | 'error') => void;
+  notify: NotifyFn;
 }
 
 const hasActiveBrowseFilter = (query: HistoryBrowseQuery) => Boolean(
@@ -116,6 +118,14 @@ const HistoryExportDialogContent: React.FC<Props> = ({
   );
 
   const canPickCustomDir = Boolean(locationState?.canPickDirectory && locationState.platform !== 'android');
+
+  const openableDirectory = useMemo(() => {
+    if (result?.mode === 'local-dir' && result.directory) return result.directory;
+    if (!locationState || (locationState.platform !== 'desktop' && locationState.platform !== 'local')) return '';
+    if (locationState.mode === 'directory' && locationState.directory) return locationState.directory;
+    if (locationState.mode === 'system' && locationState.systemDirectory) return locationState.systemDirectory;
+    return '';
+  }, [locationState, result]);
 
   const targetCount = scope === 'filtered' ? filteredCount : (allCount ?? filteredCount);
 
@@ -215,8 +225,7 @@ const HistoryExportDialogContent: React.FC<Props> = ({
 
       setResult(exportResult);
       setPhase('done');
-      const summary = formatBatchExportSummary(exportResult);
-      notify(summary.message, summary.type);
+      notifyBatchExportResult(exportResult, notify);
     } catch (cause) {
       if (cause instanceof DOMException && cause.name === 'AbortError') {
         setPhase('idle');
@@ -236,10 +245,10 @@ const HistoryExportDialogContent: React.FC<Props> = ({
   };
 
   const handleOpenDirectory = async () => {
-    if (!result?.directory || openingDir) return;
+    if (!openableDirectory || openingDir) return;
     setOpeningDir(true);
     try {
-      await openExportDirectory({ directory: result.directory });
+      await openExportDirectory({ directory: openableDirectory });
     } catch (cause) {
       notify(cause instanceof Error ? cause.message : t('无法打开导出文件夹'), 'error');
     } finally {
@@ -378,32 +387,36 @@ const HistoryExportDialogContent: React.FC<Props> = ({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-gray-200 px-5 py-3.5 dark:border-gray-800">
-          {busy ? (
-            <ToolbarButton tone="danger" onClick={handleStop}>
-              <Square className="h-3.5 w-3.5" />
-              {t('停止导出')}
-            </ToolbarButton>
-          ) : (
-            <>
-              {result?.mode === 'local-dir' && result.directory && (
-                <ToolbarButton disabled={openingDir} onClick={() => void handleOpenDirectory()}>
-                  <FolderOpen className="h-4 w-4" />
-                  {t('打开导出文件夹')}
-                </ToolbarButton>
-              )}
-              {canPickCustomDir && (
-                <ToolbarButton disabled={targetCount === 0} onClick={() => void startExport(true)}>
-                  <FolderOpen className="h-4 w-4" />
-                  {t('选择文件夹导出…')}
-                </ToolbarButton>
-              )}
-              <ToolbarButton tone="primary" disabled={targetCount === 0} onClick={() => void startExport(false)}>
-                <Download className="h-4 w-4" />
-                {t('开始导出')}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200 px-5 py-3.5 dark:border-gray-800">
+          <div>
+            {openableDirectory && (
+              <ToolbarButton disabled={openingDir} onClick={() => void handleOpenDirectory()} title={openableDirectory}>
+                <FolderOpen className="h-4 w-4" />
+                {t('打开文件夹')}
               </ToolbarButton>
-            </>
-          )}
+            )}
+          </div>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {busy ? (
+              <ToolbarButton tone="danger" onClick={handleStop}>
+                <Square className="h-3.5 w-3.5" />
+                {t('停止导出')}
+              </ToolbarButton>
+            ) : (
+              <>
+                {canPickCustomDir && (
+                  <ToolbarButton disabled={targetCount === 0} onClick={() => void startExport(true)}>
+                    <FolderOpen className="h-4 w-4" />
+                    {t('选择文件夹导出…')}
+                  </ToolbarButton>
+                )}
+                <ToolbarButton tone="primary" disabled={targetCount === 0} onClick={() => void startExport(false)}>
+                  <Download className="h-4 w-4" />
+                  {t('开始导出')}
+                </ToolbarButton>
+              </>
+            )}
+          </div>
         </div>
       </div>
     </div>

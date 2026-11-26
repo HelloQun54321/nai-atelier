@@ -33,7 +33,8 @@ import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMa
 import { useImageRatios } from './useImageRatios';
 import { BOARD_COLORS, canEditItem, CollectionButton, SmartCollection, sourceIcon, splitTags } from './inspiration/InspirationShared';
 import { getMobileOriginalUrl } from '../services/mobileImageCache';
-import { batchDownloadImages, formatBatchExportSummary, sanitizeExportFilename, type BatchDownloadProgress } from '../services/batchImageDownload';
+import { batchDownloadImages, notifyBatchExportResult, sanitizeExportFilename, type BatchDownloadProgress } from '../services/batchImageDownload';
+import type { NotifyFn } from './Layout';
 
 const collectionSource = (source?: InspirationSourceType): InspirationSourceType =>
   source === 'codex-community' ? 'codex' : source || 'other';
@@ -46,7 +47,7 @@ interface InspirationGalleryProps {
   loadError?: string;
   onRefresh: () => Promise<void>;
   onImportRefresh?: () => Promise<void>;
-  notify: (msg: string, type?: 'success' | 'error') => void;
+  notify: NotifyFn;
   onNavigateToPlayground?: () => void;
   chains?: PromptChain[];
   onCreateArtistChain?: (chain: PromptChain) => Promise<void>;
@@ -427,8 +428,7 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
         signal: controller.signal,
         onProgress: next => setBulkDownloadProgress(next),
       });
-      const summary = formatBatchExportSummary(result);
-      notify(summary.message, summary.type);
+      notifyBatchExportResult(result, notify);
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
       notify(error instanceof Error ? error.message : t('批量下载失败'), 'error');

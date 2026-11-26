@@ -51,6 +51,24 @@ const MobileNavButton: React.FC<{ label: string; active: boolean; icon: React.El
 type AppView = 'list' | 'characters' | 'content-library' | 'edit' | 'library' | 'aitag' | 'danbooru' | 'pixiv' | 'codex' | 'inspiration' | 'history' | 'footprint' | 'playground' | 'comic' | 'roll' | 'prompts' | 'content-roll' | 'content-roll-library';
 type SettingsSection = 'home' | 'appearance' | 'generation' | 'privacy' | 'novelai' | 'agent' | 'resources' | 'connections' | 'storage' | 'about' | 'maintenance';
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void | Promise<void>;
+}
+
+export interface NotifyOptions {
+  action?: ToastAction;
+  durationMs?: number;
+}
+
+export type NotifyFn = (message: string, type?: 'success' | 'error', options?: NotifyOptions) => void;
+
+export interface ToastState {
+  message: string;
+  type: 'success' | 'error';
+  action?: ToastAction;
+}
+
 interface LayoutProps {
   children: ReactNode;
   onNavigate: (view: AppView, id?: string) => void;
@@ -67,9 +85,12 @@ interface LayoutProps {
   setSafeModeStartup: React.Dispatch<React.SetStateAction<boolean>>;
   setSafeModeHideTitles: React.Dispatch<React.SetStateAction<boolean>>;
   toggleSafeMode: () => void;
-  toast?: { message: string, type: 'success' | 'error' } | null;
+  toast?: ToastState | null;
+  onToastPause?: () => void;
+  onToastResume?: () => void;
+  onToastDismiss?: () => void;
   hideNav?: boolean;
-  notify: (message: string, type?: 'success' | 'error') => void;
+  notify: NotifyFn;
   onOpenAgent: () => void;
 }
 
@@ -116,7 +137,7 @@ const readMobileAgentDock = (): MobileAgentDock => {
   return { side: 'left', y: 0.82 };
 };
 
-export const Layout: React.FC<LayoutProps> = ({ children, onNavigate, currentView, activeView = currentView, isDark, themeMode, setThemeMode, appearancePreferences, setAppearancePreferences, safeMode, safeModeStartup, safeModeHideTitles, setSafeModeStartup, setSafeModeHideTitles, toggleSafeMode, toast, hideNav, notify, onOpenAgent }) => {
+export const Layout: React.FC<LayoutProps> = ({ children, onNavigate, currentView, activeView = currentView, isDark, themeMode, setThemeMode, appearancePreferences, setAppearancePreferences, safeMode, safeModeStartup, safeModeHideTitles, setSafeModeStartup, setSafeModeHideTitles, toggleSafeMode, toast, onToastPause, onToastResume, onToastDismiss, hideNav, notify, onOpenAgent }) => {
   useLanguage();
   const anlasBudget = useAnlasBudget();
   const novelaiSubscription = useNovelaiUsage();
@@ -499,7 +520,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, onNavigate, currentVie
 
       <main ref={workspaceRef} className={`app-workspace workspace-container relative isolate flex min-w-0 flex-1 flex-col overflow-hidden bg-white transition-colors duration-300 dark:bg-gray-900 ${hideNav ? 'pb-0' : 'pb-[calc(4.25rem+env(safe-area-inset-bottom))]'} md:pb-0`}>
       {/* 提示相对「除去侧边栏的工作区」居中，而不是整窗居中；移动端工作区本就占满宽度。 */}
-      {toast && <div role={toast.type === "error" ? "alert" : "status"} data-agent-notification={toast.type} className={`pointer-events-none absolute inset-x-0 z-[2300] flex justify-center px-4 ${activeView === 'comic' ? 'top-14 md:top-16' : 'top-4 md:top-6'}`}><div className={`pointer-events-auto flex max-w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-center shadow-xl ${toast.type === 'error' ? 'bg-red-500 text-white' : 'appearance-contrast bg-gray-800 text-white dark:bg-white dark:text-gray-900'}`}>{toast.type === 'error' ? <XCircle className="h-4 w-4 flex-none" /> : <CheckCircle2 className="h-4 w-4 flex-none" />}<span className="min-w-0 break-words text-sm font-medium">{t(toast.message)}</span></div></div>}
+      {toast && <div role={toast.type === "error" ? "alert" : "status"} data-agent-notification={toast.type} className={`pointer-events-none absolute inset-x-0 z-[2300] flex justify-center px-4 ${activeView === 'comic' ? 'top-14 md:top-16' : 'top-4 md:top-6'}`}><div onMouseEnter={onToastPause} onMouseLeave={onToastResume} onFocus={onToastPause} onBlur={onToastResume} className={`pointer-events-auto flex max-w-full items-center justify-center gap-2.5 rounded-xl px-5 py-3 text-center shadow-xl ${toast.type === 'error' ? 'bg-red-500 text-white' : 'appearance-contrast bg-gray-800 text-white dark:bg-white dark:text-gray-900'}`}>{toast.type === 'error' ? <XCircle className="h-4 w-4 flex-none" /> : <CheckCircle2 className="h-4 w-4 flex-none" />}<span className="min-w-0 break-words text-sm font-medium">{t(toast.message)}</span>{toast.action && <button type="button" onClick={() => { const action = toast.action; onToastDismiss?.(); void action?.onClick(); }} className={`ml-1 inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${toast.type === 'error' ? 'bg-white/20 text-white hover:bg-white/30' : 'bg-white/15 text-white hover:bg-white/25 dark:bg-gray-900/10 dark:text-gray-900 dark:hover:bg-gray-900/20'}`}>{t(toast.action.label)}</button>}</div></div>}
       {children}</main>
 
       {!showResources && !showSettings && <button

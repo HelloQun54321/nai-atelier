@@ -3,7 +3,7 @@ import { getCustomChainTags, replaceCustomChainTags } from './services/chainTags
 import { t, useLanguage } from './services/i18n';
 
 import React, { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
-import { Layout } from './components/Layout';
+import { Layout, type NotifyOptions, type ToastState } from './components/Layout';
 import { ChainList } from './components/ChainList';
 import { useConfirmDialog } from './components/ConfirmDialog';
 import { ImageActivityProvider } from './components/SmartImage';
@@ -315,27 +315,54 @@ const App = () => {
   const [safeModeHideTitles, setSafeModeHideTitles] = useState(() => localStorage.getItem('nai_safe_mode_hide_titles') !== 'false');
 
   // Toast State
-  const [toast, setToast] = useState<{ message: string, type: 'success' | 'error' } | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
 
-  // 连续 notify 时旧计时器会把新 toast 提前清掉，先清旧再挂新
+  // 连续 notify 时旧计时器会把新 toast 提前清掉，先清旧再挂新；带操作按钮时默认延长至 6 秒并支持悬停暂停。
   const toastTimerRef = useRef<number | null>(null);
-  useEffect(() => () => {
-    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+  const toastDeadlineRef = useRef<number>(0);
+  const toastRemainingRef = useRef<number>(0);
+  const clearToastTimer = React.useCallback(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
   }, []);
+  const scheduleToastDismiss = React.useCallback((delayMs: number) => {
+    clearToastTimer();
+    toastRemainingRef.current = delayMs;
+    toastDeadlineRef.current = Date.now() + delayMs;
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+      toastRemainingRef.current = 0;
+    }, delayMs);
+  }, [clearToastTimer]);
+  const dismissToast = React.useCallback(() => {
+    clearToastTimer();
+    toastRemainingRef.current = 0;
+    setToast(null);
+  }, [clearToastTimer]);
+  const pauseToast = React.useCallback(() => {
+    if (toastTimerRef.current === null) return;
+    clearToastTimer();
+    toastRemainingRef.current = Math.max(1200, toastDeadlineRef.current - Date.now());
+  }, [clearToastTimer]);
+  const resumeToast = React.useCallback(() => {
+    if (toastTimerRef.current !== null || toastRemainingRef.current <= 0) return;
+    scheduleToastDismiss(toastRemainingRef.current);
+  }, [scheduleToastDismiss]);
+  useEffect(() => () => clearToastTimer(), [clearToastTimer]);
   useEffect(() => {
     void naiKeyPoolService.get();
   }, []);
   const accountingWarningUntilRef = useRef(0);
   // useCallback 保持稳定引用：notify 被多处 effect 依赖，每次渲染新建会导致监听反复重挂。
-  const notify = React.useCallback((message: string, type: 'success' | 'error' = 'success') => {
+  const notify = React.useCallback((message: string, type: 'success' | 'error' = 'success', options?: NotifyOptions) => {
     if (type === 'success' && Date.now() < accountingWarningUntilRef.current) return;
-    setToast({ message, type });
-    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => {
-      setToast(null);
-      toastTimerRef.current = null;
-    }, 3000);
-  }, []);
+    setToast({ message, type, action: options?.action });
+    const durationMs = options?.durationMs ?? (options?.action ? 6000 : 3000);
+    scheduleToastDismiss(durationMs);
+  }, [scheduleToastDismiss]);
 
   const moveLibraryDirectory = useCommittedCallback(async (id: string, parentId: string | null) => {
     const node = libraryDirectories?.nodes.find(item => item.id === id);
@@ -1540,6 +1567,9 @@ const App = () => {
         setSafeModeHideTitles={setSafeModeHideTitles}
         toggleSafeMode={toggleSafeMode}
         toast={toast}
+        onToastPause={pauseToast}
+        onToastResume={resumeToast}
+        onToastDismiss={dismissToast}
         hideNav={view === 'edit' || view === 'playground' || view === 'comic'}
         notify={notify}
         onOpenAgent={handleOpenAgent}

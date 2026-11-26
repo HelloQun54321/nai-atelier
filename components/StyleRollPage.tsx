@@ -59,7 +59,8 @@ import { isRealCloudQueueWaiting, resolveGenerationStatus } from '../services/ge
 import { useMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { useMasonryColumnCount } from './ShortestColumnMasonry';
 import { useKeepAliveScrollRestore } from './useKeepAliveScrollRestore';
-import { batchDownloadImages, formatBatchExportSummary, type BatchDownloadProgress } from '../services/batchImageDownload';
+import { batchDownloadImages, notifyBatchExportResult, type BatchDownloadProgress } from '../services/batchImageDownload';
+import type { NotifyFn } from './Layout';
 
 interface Props {
   active: boolean; chains: PromptChain[]; enforceFreeStepLimit: boolean; generationStreamPreview: boolean; selectionFocusEnabled?: boolean;
@@ -67,7 +68,7 @@ interface Props {
   forceEmptySeed?: boolean;
   onForceEmptySeedChange?: (enabled: boolean) => void;
   continuousGenerationEnabled?: boolean;
-  notify: (message: string, type?: 'success' | 'error') => void;
+  notify: NotifyFn;
   onSaveChain: (chain: PromptChain) => Promise<PromptChain>;
   onOpenChain: (id: string) => void;
   onNavigateToPlayground: () => void;
@@ -1138,8 +1139,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
         signal: controller.signal,
         onProgress: next => setBulkDownloadProgress(next),
       });
-      const summary = formatBatchExportSummary(result);
-      notify(summary.message, summary.type);
+      notifyBatchExportResult(result, notify);
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
       notify(error instanceof Error ? error.message : t('批量下载失败'), 'error');

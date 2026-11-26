@@ -6,6 +6,7 @@ import {
   batchDownloadImages,
   formatBatchExportSummary,
   formatExportDateFolder,
+  notifyBatchExportResult,
   sanitizeExportFilename,
 } from '../../services/batchImageDownload';
 import { setCleanSharedImages, setImageDownloadFormat } from '../../services/imageSharing';
@@ -190,5 +191,28 @@ describe('batchImageDownload', () => {
     const parsedA = JSON.parse(await archive.file('a.json')!.async('string'));
     expect(parsedA.prompt).toBe('1girl, solo');
     expect(parsedA.negativePrompt).toBe('lowres');
+  });
+
+  it('notifyBatchExportResult 仅在本机目录成功落盘时附带打开文件夹操作', async () => {
+    vi.stubGlobal('location', { hostname: 'localhost' });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true }) });
+    vi.stubGlobal('fetch', fetchMock);
+    const notify = vi.fn();
+
+    notifyBatchExportResult(
+      { mode: 'local-dir', total: 2, exported: 2, skipped: 0, failed: 0, cancelled: false, directory: 'D:\\NAI-Pictures', partCount: 0, failures: [] },
+      notify,
+    );
+    expect(notify).toHaveBeenCalledOnce();
+    expect(notify.mock.calls[0][2]?.action?.label).toBe('打开文件夹');
+    await notify.mock.calls[0][2].action.onClick();
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ action: 'openDirectory', path: 'D:\\NAI-Pictures' });
+
+    notify.mockClear();
+    notifyBatchExportResult(
+      { mode: 'zip', total: 2, exported: 2, skipped: 0, failed: 0, cancelled: false, partCount: 1, failures: [] },
+      notify,
+    );
+    expect(notify).toHaveBeenCalledWith('已打包导出 2 张图片', 'success');
   });
 });

@@ -30,7 +30,8 @@ import { HistoryBrowseControls } from './HistoryBrowseControls';
 import { HistoryImageViewer } from './HistoryImageViewer';
 import { NAI_UPSCALE_FACTOR, UPSCALE_MAX_AREA, downloadUpscaledImage, upscaleConfirmMessage, upscaleHistoryImage, upscaleSupported } from '../services/naiUpscale';
 import { beginExportTarget } from '../services/exportLocation';
-import { batchDownloadImages, formatBatchExportSummary, formatTimestampFilename, type BatchDownloadProgress } from '../services/batchImageDownload';
+import { batchDownloadImages, formatTimestampFilename, notifyBatchExportResult, type BatchDownloadProgress } from '../services/batchImageDownload';
+import type { NotifyFn } from './Layout';
 import { ToolbarCountBadge } from './ToolbarCountBadge';
 import { ListJumpButton } from './ListJumpButton';
 import { RecycleBinPanel, formatHistoryBinReasons } from './RecycleBinPanel';
@@ -39,7 +40,7 @@ import { HistoryExportDialog } from './HistoryExportDialog';
 interface GenHistoryProps {
     currentUser: User;
     chains: PromptChain[];
-    notify: (msg: string, type?: 'success' | 'error') => void;
+    notify: NotifyFn;
     onNavigateToPlayground?: () => void;
     onRefreshInspiration?: () => void;
     /** 由创作足迹页带入的筛选；token 变化时应用一次，不覆盖用户后续手动筛选。 */
@@ -879,8 +880,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                 signal: controller.signal,
                 onProgress: next => setBulkDownloadProgress(next),
             });
-            const summary = formatBatchExportSummary(result);
-            notify(summary.message, summary.type);
+            notifyBatchExportResult(result, notify);
         } catch (error) {
             if (error instanceof DOMException && error.name === 'AbortError') return;
             notify(error instanceof Error ? error.message : t('批量下载失败'), 'error');

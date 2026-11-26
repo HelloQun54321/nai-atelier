@@ -1,5 +1,6 @@
 import type { ImageGenerationData } from './imageClipboardContext';
-import { beginExportTarget, openBatchExportSession, saveExportBlob } from './exportLocation';
+import { beginExportTarget, openBatchExportSession, openExportDirectory, saveExportBlob } from './exportLocation';
+import type { NotifyFn } from '../components/Layout';
 import {
   downloadSharedImage,
   getCleanSharedImages,
@@ -422,4 +423,28 @@ export function formatBatchExportSummary(result: BatchDownloadResult): { message
     message: parts.join(' · '),
     type: result.failed > 0 && result.exported === 0 ? 'error' : 'success',
   };
+}
+
+/** 统一播报批量导出结果：本机目录落盘时自动附带 6 秒「打开文件夹」快捷按钮。 */
+export function notifyBatchExportResult(result: BatchDownloadResult, notify: NotifyFn): void {
+  const summary = formatBatchExportSummary(result);
+  const directory = result.mode === 'local-dir' && result.directory && (result.exported > 0 || result.skipped > 0)
+    ? result.directory
+    : '';
+  if (!directory) {
+    notify(summary.message, summary.type);
+    return;
+  }
+  notify(summary.message, summary.type, {
+    action: {
+      label: '打开文件夹',
+      onClick: async () => {
+        try {
+          await openExportDirectory({ directory });
+        } catch (cause) {
+          notify(cause instanceof Error ? cause.message : '无法打开导出文件夹', 'error');
+        }
+      },
+    },
+  });
 }
