@@ -186,6 +186,8 @@ describe('batchImageDownload', () => {
     );
 
     expect(result.exported).toBe(2);
+    expect(result.format).toBe('json');
+    expect(formatBatchExportSummary(result).message).toBe('已打包导出 2 份生成信息');
     expect(savedBlobs).toHaveLength(1);
     const archive = await JSZip.loadAsync(await blobToArrayBuffer(savedBlobs[0].blob));
     const parsedA = JSON.parse(await archive.file('a.json')!.async('string'));
@@ -200,17 +202,18 @@ describe('batchImageDownload', () => {
     const notify = vi.fn();
 
     notifyBatchExportResult(
-      { mode: 'local-dir', total: 2, exported: 2, skipped: 0, failed: 0, cancelled: false, directory: 'D:\\NAI-Pictures', partCount: 0, failures: [] },
+      { mode: 'local-dir', format: 'json', total: 2, exported: 2, skipped: 0, failed: 0, cancelled: false, directory: 'D:\\NAI-Pictures', partCount: 0, failures: [] },
       notify,
     );
     expect(notify).toHaveBeenCalledOnce();
+    expect(notify.mock.calls[0][0]).toBe('已导出 2 份生成信息到文件夹');
     expect(notify.mock.calls[0][2]?.action?.label).toBe('打开文件夹');
     await notify.mock.calls[0][2].action.onClick();
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ action: 'openDirectory', path: 'D:\\NAI-Pictures' });
 
     notify.mockClear();
     notifyBatchExportResult(
-      { mode: 'zip', total: 2, exported: 2, skipped: 0, failed: 0, cancelled: false, partCount: 1, failures: [] },
+      { mode: 'zip', format: 'png', total: 2, exported: 2, skipped: 0, failed: 0, cancelled: false, partCount: 1, failures: [] },
       notify,
     );
     expect(notify).toHaveBeenCalledWith('已打包导出 2 张图片', 'success');

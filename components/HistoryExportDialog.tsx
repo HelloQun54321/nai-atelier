@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, FolderOpen, LoaderCircle, Square } from 'lucide-react';
+import { Check, Download, FolderOpen, LoaderCircle, Square } from 'lucide-react';
 import { t, useLanguage } from '../services/i18n';
 import { localHistory } from '../services/localHistory';
 import type { HistoryBrowseQuery } from '../services/historyBrowse';
 import {
   getExportLocation,
+  openBatchExportSession,
   openExportDirectory,
+  type BatchExportSession,
   type ExportLocation,
 } from '../services/exportLocation';
 import {
@@ -46,6 +48,38 @@ const hasActiveBrowseFilter = (query: HistoryBrowseQuery) => Boolean(
   || query.search?.trim(),
 );
 
+const OptionCheckButton: React.FC<{
+  checked: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}> = ({ checked, disabled, onClick, children }) => (
+  <button
+    type="button"
+    role="checkbox"
+    aria-checked={checked}
+    disabled={disabled}
+    onClick={onClick}
+    className={`mobile-touch flex w-full items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
+      checked
+        ? 'border-indigo-500/45 bg-indigo-50/70 text-gray-900 dark:border-indigo-400/40 dark:bg-indigo-500/12 dark:text-gray-100'
+        : 'border-gray-200 bg-transparent text-gray-600 hover:bg-gray-50 dark:border-gray-800 dark:text-gray-400 dark:hover:bg-gray-800/60'
+    }`}
+  >
+    <span
+      aria-hidden="true"
+      className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] border transition ${
+        checked
+          ? 'border-indigo-600 bg-indigo-600 text-white dark:border-indigo-400 dark:bg-indigo-500'
+          : 'border-gray-300 bg-transparent dark:border-gray-600'
+      }`}
+    >
+      {checked && <Check className="h-3 w-3 stroke-[3]" />}
+    </span>
+    <span className="min-w-0 truncate">{children}</span>
+  </button>
+);
+
 export const HistoryExportDialog: React.FC<Props> = props => {
   if (!props.open) return null;
   return (
@@ -72,6 +106,8 @@ const HistoryExportDialogContent: React.FC<Props> = ({
   const [groupByDate, setGroupByDate] = useState(true);
   const [skipExisting, setSkipExisting] = useState(true);
   const [locationState, setLocationState] = useState<ExportLocation | null>(null);
+  const [customSession, setCustomSession] = useState<BatchExportSession | null>(null);
+  const [pickingDir, setPickingDir] = useState(false);
   const [phase, setPhase] = useState<'idle' | 'loading' | 'exporting' | 'done'>('idle');
   const [loadingCount, setLoadingCount] = useState<{ loaded: number; total: number } | null>(null);
   const [progress, setProgress] = useState<BatchDownloadProgress | null>(null);
@@ -82,12 +118,18 @@ const HistoryExportDialogContent: React.FC<Props> = ({
   const busy = phase === 'loading' || phase === 'exporting';
   const busyRef = useRef(false);
   busyRef.current = busy;
+  const customSessionRef = useRef<BatchExportSession | null>(null);
+  customSessionRef.current = customSession;
   const abortRef = useRef<AbortController | null>(null);
   const dialogRef = useModalA11y<HTMLDivElement>(true);
   const requestClose = useMobileHistoryLayer(true, () => {
     if (busyRef.current) return false;
     onClose();
   }, 'history-export');
+
+  useEffect(() => () => {
+    void customSessionRef.current?.close();
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -110,22 +152,25 @@ const HistoryExportDialogContent: React.FC<Props> = ({
   }, [isFiltered]);
 
   const supportsDirectoryExport = Boolean(
-    locationState && (
+    customSession && customSession.kind !== 'zip'
+    || (locationState && (
       locationState.platform === 'desktop'
       || locationState.platform === 'local'
       || (locationState.platform === 'browser' && locationState.mode !== 'system')
-    ),
+    )),
   );
 
   const canPickCustomDir = Boolean(locationState?.canPickDirectory && locationState.platform !== 'android');
 
+  /** 当前有效展示与打开的目标路径：优先使用本次在弹窗里临时选定或刚写入的目录，保持上下一致。 */
   const openableDirectory = useMemo(() => {
+    if (customSession?.kind === 'local-dir' && customSession.directory) return customSession.directory;
     if (result?.mode === 'local-dir' && result.directory) return result.directory;
     if (!locationState || (locationState.platform !== 'desktop' && locationState.platform !== 'local')) return '';
     if (locationState.mode === 'directory' && locationState.directory) return locationState.directory;
     if (locationState.mode === 'system' && locationState.systemDirectory) return locationState.systemDirectory;
     return '';
-  }, [locationState, result]);
+  }, [customSession, locationState, result]);
 
   const targetCount = scope === 'filtered' ? filteredCount : (allCount ?? filteredCount);
 
@@ -136,6 +181,8 @@ const HistoryExportDialogContent: React.FC<Props> = ({
   }, [cleanShared, downloadFormat]);
 
   const locationSummary = useMemo(() => {
+    if (customSession?.directory) return customSession.directory;
+    if (result?.mode === 'local-dir' && result.directory) return result.directory;
     if (!locationState) return t('读取导出位置…');
     if (locationState.platform === 'android') return t('打包为 ZIP 下载');
     if (locationState.platform === 'browser') {
@@ -147,10 +194,30 @@ const HistoryExportDialogContent: React.FC<Props> = ({
     if (locationState.mode === 'ask') return t('开始导出时选择文件夹');
     if (locationState.systemDirectory) return locationState.systemDirectory;
     return locationState.canPickDirectory ? t('开始导出时选择文件夹') : t('打包为 ZIP 下载');
-  }, [locationState]);
+  }, [customSession, locationState, result]);
 
-  const startExport = async (forcePickDirectory = false) => {
-    if (busyRef.current) return;
+  const handleChangeDirectory = async () => {
+    if (busyRef.current || pickingDir) return;
+    setPickingDir(true);
+    setError('');
+    try {
+      const next = await openBatchExportSession({ forcePick: true });
+      if (next.kind === 'zip') return;
+      const previous = customSessionRef.current;
+      setCustomSession(next);
+      setResult(null);
+      if (phase === 'done') setPhase('idle');
+      if (previous) void previous.close();
+    } catch (cause) {
+      if (cause instanceof DOMException && cause.name === 'AbortError') return;
+      setError(cause instanceof Error ? cause.message : t('选择文件夹失败'));
+    } finally {
+      setPickingDir(false);
+    }
+  };
+
+  const startExport = async () => {
+    if (busyRef.current || pickingDir) return;
     setError('');
     setResult(null);
     setProgress(null);
@@ -179,7 +246,6 @@ const HistoryExportDialogContent: React.FC<Props> = ({
         return;
       }
 
-      // 分批读取元数据，允许大批量导出在读取阶段即响应停止。
       const records = [];
       const chunkSize = 100;
       for (let offset = 0; offset < orderIds.length; offset += chunkSize) {
@@ -215,7 +281,7 @@ const HistoryExportDialogContent: React.FC<Props> = ({
         archivePrefix: 'NAI-历史导出',
         groupByDate,
         skipExisting: supportsDirectoryExport && skipExisting,
-        forcePickDirectory,
+        session: customSessionRef.current ?? undefined,
         forceBatchForSingle: true,
         clean: cleanShared,
         format: downloadFormat,
@@ -309,30 +375,44 @@ const HistoryExportDialogContent: React.FC<Props> = ({
 
           <div className="space-y-1.5">
             <div className={TOOLBAR_LABEL_CLASS}>{t('导出选项')}</div>
-            <div className="flex flex-wrap gap-2">
-              <FilterToggleButton
-                active={groupByDate}
+            <div className={supportsDirectoryExport ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1 gap-2'}>
+              <OptionCheckButton
+                checked={groupByDate}
                 disabled={busy}
                 onClick={() => setGroupByDate(value => !value)}
               >
                 {t('按日期分文件夹')}
-              </FilterToggleButton>
+              </OptionCheckButton>
               {supportsDirectoryExport && (
-                <FilterToggleButton
-                  active={skipExisting}
+                <OptionCheckButton
+                  checked={skipExisting}
                   disabled={busy}
                   onClick={() => setSkipExisting(value => !value)}
                 >
                   {t('跳过已存在文件')}
-                </FilterToggleButton>
+                </OptionCheckButton>
               )}
             </div>
           </div>
 
-          <div className="space-y-1.5 rounded-xl border border-gray-200 bg-gray-50/80 px-3.5 py-2.5 text-xs text-gray-600 dark:border-gray-800 dark:bg-gray-950/50 dark:text-gray-300">
+          <div className="space-y-2 rounded-xl border border-gray-200 bg-gray-50/80 px-3.5 py-2.5 text-xs text-gray-600 dark:border-gray-800 dark:bg-gray-950/50 dark:text-gray-300">
             <div className="flex items-center justify-between gap-2">
               <span className="shrink-0 text-gray-400">{t('导出位置')}</span>
-              <span className="min-w-0 truncate font-medium text-gray-800 dark:text-gray-100" title={locationSummary}>{locationSummary}</span>
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="min-w-0 truncate font-medium text-gray-800 dark:text-gray-100" title={locationSummary}>
+                  {locationSummary}
+                </span>
+                {canPickCustomDir && (
+                  <button
+                    type="button"
+                    disabled={busy || pickingDir}
+                    onClick={() => void handleChangeDirectory()}
+                    className="shrink-0 rounded-md border border-gray-300/80 px-2 py-0.5 text-[11px] font-medium text-gray-700 transition hover:border-indigo-400 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-700 dark:text-gray-300 dark:hover:border-indigo-400/70 dark:hover:text-indigo-300"
+                  >
+                    {pickingDir ? t('选择中…') : t('更改…')}
+                  </button>
+                )}
+              </div>
             </div>
             <div className="flex items-center justify-between gap-2">
               <span className="shrink-0 text-gray-400">{t('文件格式')}</span>
@@ -370,13 +450,8 @@ const HistoryExportDialogContent: React.FC<Props> = ({
           )}
 
           {phase === 'done' && result && (
-            <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-3 text-xs text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200">
-              <div className="font-semibold">{formatBatchExportSummary(result).message}</div>
-              {result.directory && (
-                <div className="truncate text-emerald-700/80 dark:text-emerald-300/80" title={result.directory}>
-                  {result.directory}
-                </div>
-              )}
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs font-medium text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200">
+              {formatBatchExportSummary(result).message}
             </div>
           )}
 
@@ -387,7 +462,7 @@ const HistoryExportDialogContent: React.FC<Props> = ({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200 px-5 py-3.5 dark:border-gray-800">
+        <div className="flex items-center justify-between gap-2 border-t border-gray-200 px-5 py-3.5 dark:border-gray-800">
           <div>
             {openableDirectory && (
               <ToolbarButton disabled={openingDir} onClick={() => void handleOpenDirectory()} title={openableDirectory}>
@@ -396,25 +471,17 @@ const HistoryExportDialogContent: React.FC<Props> = ({
               </ToolbarButton>
             )}
           </div>
-          <div className="flex flex-wrap items-center justify-end gap-2">
+          <div>
             {busy ? (
               <ToolbarButton tone="danger" onClick={handleStop}>
                 <Square className="h-3.5 w-3.5" />
                 {t('停止导出')}
               </ToolbarButton>
             ) : (
-              <>
-                {canPickCustomDir && (
-                  <ToolbarButton disabled={targetCount === 0} onClick={() => void startExport(true)}>
-                    <FolderOpen className="h-4 w-4" />
-                    {t('选择文件夹导出…')}
-                  </ToolbarButton>
-                )}
-                <ToolbarButton tone="primary" disabled={targetCount === 0} onClick={() => void startExport(false)}>
-                  <Download className="h-4 w-4" />
-                  {t('开始导出')}
-                </ToolbarButton>
-              </>
+              <ToolbarButton tone="primary" disabled={targetCount === 0 || pickingDir} onClick={() => void startExport()}>
+                <Download className="h-4 w-4" />
+                {t('开始导出')}
+              </ToolbarButton>
             )}
           </div>
         </div>

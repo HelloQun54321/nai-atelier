@@ -1,5 +1,5 @@
 import type { ImageGenerationData } from './imageClipboardContext';
-import { beginExportTarget, openBatchExportSession, openExportDirectory, saveExportBlob } from './exportLocation';
+import { beginExportTarget, openBatchExportSession, openExportDirectory, saveExportBlob, type BatchExportSession } from './exportLocation';
 import type { NotifyFn } from '../components/Layout';
 import {
   downloadSharedImage,
@@ -41,6 +41,8 @@ export interface BatchDownloadOptions {
   skipExisting?: boolean;
   /** 强制弹出一次文件夹选择（用于本机更换本次导出目录） */
   forcePickDirectory?: boolean;
+  /** 复用调用方已打开的批量导出会话（由调用方负责关闭，避免重复弹出目录选择器） */
+  session?: BatchExportSession;
   /** 仅 1 张图时是否强制走批量流程（如历史导出弹窗中要求建日期目录） */
   forceBatchForSingle?: boolean;
   /** 隐私清洗开关覆盖；默认读取「隐私与分享」当前设置 */
@@ -55,6 +57,7 @@ export interface BatchDownloadOptions {
 
 export interface BatchDownloadResult {
   mode: 'single' | 'local-dir' | 'browser-dir' | 'zip';
+  format: ImageDownloadFormat;
   total: number;
   exported: number;
   skipped: number;
@@ -190,20 +193,21 @@ export async function batchDownloadImages(
   const total = items.length;
 
   if (!total) {
-    return { mode: 'zip', total: 0, exported: 0, skipped: 0, failed: 0, cancelled: false, partCount: 0, failures: [] };
+    return { mode: 'zip', format, total: 0, exported: 0, skipped: 0, failed: 0, cancelled: false, partCount: 0, failures: [] };
   }
 
   // 在同步点击栈中提前请求浏览器目录权限（若适用），避免异步流程丢失用户手势授权。
-  const browserTarget = beginExportTarget();
+  const browserTarget = options.session ? undefined : beginExportTarget();
 
-  if (total === 1 && !options.forceBatchForSingle && !options.forcePickDirectory && !groupByDate) {
+  if (total === 1 && !options.forceBatchForSingle && !options.forcePickDirectory && !options.session && !groupByDate) {
     const only = items[0];
     await downloadSharedImage(only.imageUrl, sanitizeExportFilename(only.filename, 'NAI.png'), clean, only.generationData);
     options.onProgress?.({ completed: 1, total: 1, exported: 1, skipped: 0, failed: 0, partCount: 0, currentName: only.filename });
-    return { mode: 'single', total: 1, exported: 1, skipped: 0, failed: 0, cancelled: false, partCount: 0, failures: [] };
+    return { mode: 'single', format, total: 1, exported: 1, skipped: 0, failed: 0, cancelled: false, partCount: 0, failures: [] };
   }
 
-  const session = await openBatchExportSession({
+  const ownsSession = !options.session;
+  const session = options.session ?? await openBatchExportSession({
     forcePick: options.forcePickDirectory,
     target: browserTarget,
   });
@@ -285,6 +289,7 @@ export async function batchDownloadImages(
 
       return {
         mode: session.kind,
+        format,
         total,
         exported,
         skipped,
@@ -386,6 +391,7 @@ export async function batchDownloadImages(
 
     return {
       mode: 'zip',
+      format,
       total,
       exported,
       skipped,
@@ -395,7 +401,7 @@ export async function batchDownloadImages(
       failures,
     };
   } finally {
-    await session.close();
+    if (ownsSession) await session.close();
   }
 }
 
@@ -404,20 +410,23 @@ export function formatBatchExportSummary(result: BatchDownloadResult): { message
   if (result.cancelled && result.exported === 0 && result.skipped === 0) {
     return { message: '已取消导出', type: 'success' };
   }
+  const isJson = result.format === 'json';
+  const noun = isJson ? '份生成信息' : '张图片';
+  const unit = isJson ? '份' : '张';
   const parts: string[] = [];
   if (result.mode === 'zip') {
     parts.push(
       result.partCount > 1
-        ? `已打包导出 ${result.exported} 张图片（共 ${result.partCount} 个分卷 ZIP）`
-        : `已打包导出 ${result.exported} 张图片`,
+        ? `已打包导出 ${result.exported} ${noun}（共 ${result.partCount} 个分卷 ZIP）`
+        : `已打包导出 ${result.exported} ${noun}`,
     );
   } else if (result.mode === 'single') {
-    parts.push('已开始下载图片');
+    parts.push(isJson ? '已开始下载生成信息' : '已开始下载图片');
   } else {
-    parts.push(`已导出 ${result.exported} 张图片到文件夹`);
+    parts.push(`已导出 ${result.exported} ${noun}到文件夹`);
   }
-  if (result.skipped > 0) parts.push(`跳过已存在 ${result.skipped} 张`);
-  if (result.failed > 0) parts.push(`失败 ${result.failed} 张`);
+  if (result.skipped > 0) parts.push(`跳过已存在 ${result.skipped} ${unit}`);
+  if (result.failed > 0) parts.push(`失败 ${result.failed} ${unit}`);
   if (result.cancelled) parts.push('其余已停止');
   return {
     message: parts.join(' · '),
