@@ -7,7 +7,7 @@ import { ensureArtistChainUsage, readArtistChainCounts } from './artistChainUsag
 // Moved verbatim from worker/index.ts during the domain split; behavior unchanged.
 import { json, error, addColumnIfMissing, clampInt, parseStoredJson, MAX_MANAGED_IMAGE_BYTES, type D1Database, type D1Result, type Env, type RouteContext } from './types';
 import { parseImageData, parseUploadedImage, exactArrayBuffer, ensureVibeSchema, ensureCharacterReferenceSchema } from './vibeRoutes';
-import { deleteR2File, processImageUpload } from './settingsRoutes';
+import { deleteR2File, deleteR2Files, processImageUpload } from './settingsRoutes';
 import { normalizeChainTags } from '../../services/chainTags';
 import { shuffleHistoryIds } from '../../services/historyBrowse';
 import { applyCollectionBoardUpdates, getCollectionBoardIds, normalizeCollectionTagNames } from '../../services/inspirationUtils';
@@ -65,6 +65,10 @@ async function initializeInspirationSchema(db: D1Database) {
   }
   await db.prepare('CREATE INDEX IF NOT EXISTS idx_inspirations_board ON inspirations(user_id, board_id, archived, is_pinned, created_at DESC)').run();
   await db.prepare('CREATE INDEX IF NOT EXISTS idx_inspirations_source ON inspirations(user_id, source_type, source_id)').run();
+  await db.prepare('CREATE INDEX IF NOT EXISTS idx_inspirations_image_key ON inspirations(image_key)').run();
+  await db.prepare('CREATE INDEX IF NOT EXISTS idx_inspirations_image_url ON inspirations(image_url)').run();
+  await db.prepare('CREATE INDEX IF NOT EXISTS idx_inspirations_source_url ON inspirations(source_url)').run();
+  await db.prepare('CREATE INDEX IF NOT EXISTS idx_inspirations_source_type_id ON inspirations(source_type, source_id)').run();
   await db.prepare('CREATE INDEX IF NOT EXISTS idx_inspiration_boards_sort ON inspiration_boards(user_id, sort_order, created_at)').run();
 }
 
@@ -180,6 +184,8 @@ export async function ensureLocalHistorySchema(db: D1Database) {
   }
   await db.prepare(`CREATE INDEX IF NOT EXISTS idx_local_history_user_created
     ON local_generation_history(user_id, created_at DESC)`).run();
+  await db.prepare(`CREATE INDEX IF NOT EXISTS idx_local_history_image_key
+    ON local_generation_history(image_key)`).run();
   await db.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS idx_local_history_external
     ON local_generation_history(user_id, external_source, external_id)`).run();
   await db.prepare(`CREATE INDEX IF NOT EXISTS idx_local_history_user_favorite_created
@@ -1465,7 +1471,13 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
     const valid = rows.filter(item => currentUser.role === 'admin' || item.user_id === currentUser.id);
     if (valid.length) {
       await db.batch(valid.map(item => db.prepare('DELETE FROM inspirations WHERE id = ?').bind(item.id)));
-      for (const item of valid) await deleteInspirationAsset(item);
+      const urls = valid
+        .map(item => item.image_key ? `/api/assets/${encodeURIComponent(item.image_key)}` : item.image_url)
+        .filter((value): value is string => typeof value === 'string' && value.length > 0);
+      if (urls.length) {
+        try { await deleteR2Files(env, urls, db, { tolerateDeleteErrors: true }); }
+        catch (cause) { console.error('收藏批量原图清理失败', cause); }
+      }
     }
     return json({ success: true, deletedCount: valid.length });
   }

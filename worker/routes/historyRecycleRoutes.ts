@@ -2,7 +2,7 @@ import { json, error, clampInt, parseStoredJson, type D1Database, type RouteCont
 import { HISTORY_COLUMNS, HISTORY_ALL, ensureHistoryRecycleSchema, claimHistoryWrite, liveRollHistoryReference } from './historyRecycleSchema';
 import { deactivateArtistHistory } from './artistUsageIndex';
 import { deletePromptLibraryLinksByHistory, ensurePromptLibraryLinkSchema } from './promptLibraryLinkRoutes';
-import { deleteR2File } from './settingsRoutes';
+import { deleteR2File, deleteR2Files } from './settingsRoutes';
 import { mapLocalHistoryRow } from './historyRoutes';
 import { parseImageData, exactArrayBuffer, ensureVibeSchema, ensureCharacterReferenceSchema } from './vibeRoutes';
 
@@ -16,7 +16,7 @@ const protectedFrom = (value: unknown): string[] | null => value === undefined ?
 const idsFrom = (value: unknown): string[] | null => Array.isArray(value) && value.length <= 500 && value.every(id => typeof id === 'string' && id.length > 0 && id.length <= 200) ? [...new Set(value)] : null;
 
 /** 预览与原子移入共用引用谓词。D1 限制复合 SELECT 的分支数，按来源用 EXISTS，不展开大 UNION。 */
-const referenceContext = (target: string, encodedUrl = '?', segmentedUrl = '?') => `WITH target AS (${target}), urls AS (
+const referenceContext = (target: string, encodedUrl = '?', segmentedUrl = '?') => `WITH target AS MATERIALIZED (${target}), urls AS MATERIALIZED (
  SELECT t.id AS history_id, u.value AS url FROM target t, json_each(json_array(
   '/api/local-history/' || t.id || '/image',
   '/api/integrations/st-chatu8/history/' || t.external_id || '/image',
@@ -25,6 +25,8 @@ const referenceContext = (target: string, encodedUrl = '?', segmentedUrl = '?') 
   CASE WHEN t.image_key <> '' THEN ${encodedUrl} END,
   CASE WHEN t.image_key <> '' THEN ${segmentedUrl} END
  )) u WHERE u.value IS NOT NULL
+), target_flags AS MATERIALIZED (
+ SELECT COALESCE(MAX(instr(id, '"') > 0 OR instr(id, '\\') > 0 OR instr(image_key, '"') > 0 OR instr(image_key, '\\') > 0), 0) AS special_bypass FROM target
 )`;
 const documentSources = {
  chain: { from: 'chains d', value: 'd.params', where: '1' },
@@ -41,22 +43,48 @@ const historyIdKey = "n.key IN ('historyId','history_id','sourceHistoryId')";
 const targetUrls = 'SELECT url FROM urls WHERE history_id = t.id';
 const documentNodes = (value: string) => `json_tree(CASE WHEN json_valid(${value}) THEN ${value} ELSE '{}' END) n`;
 const invalidDocument = (value: string) => `${value} IS NOT NULL AND trim(${value}) <> '' AND NOT json_valid(${value})`;
+// 基于 RFC 8259 转义规则预过滤无关文档：未出现目标子串且无 \/ 或 \uXXXX 转义的有效 JSON 不可能命中引用。
+const documentPreFilter = (value: string, scope: 'row' | 'batch') => {
+ const urlHit = scope === 'row'
+  ? `(instr(${value}, '/api/') > 0 AND EXISTS(SELECT 1 FROM urls WHERE history_id = t.id AND instr(${value}, url) > 0))`
+  : `(instr(${value}, '/api/') > 0 AND EXISTS(SELECT 1 FROM urls WHERE instr(${value}, url) > 0))`;
+ const keyHit = scope === 'row'
+  ? `(t.image_key <> '' AND instr(${value}, t.image_key) > 0)`
+  : `EXISTS(SELECT 1 FROM target tk WHERE tk.image_key <> '' AND instr(${value}, tk.image_key) > 0)`;
+ const idHit = scope === 'row'
+  ? `((instr(${value}, 'historyId') > 0 OR instr(${value}, 'history_id') > 0 OR instr(${value}, 'sourceHistoryId') > 0) AND instr(${value}, t.id) > 0)`
+  : `((instr(${value}, 'historyId') > 0 OR instr(${value}, 'history_id') > 0 OR instr(${value}, 'sourceHistoryId') > 0) AND EXISTS(SELECT 1 FROM target ti WHERE instr(${value}, ti.id) > 0))`;
+ const specialBypass = scope === 'row'
+  ? `(instr(t.id, '"') > 0 OR instr(t.id, '\\') > 0 OR instr(t.image_key, '"') > 0 OR instr(t.image_key, '\\') > 0)`
+  : `(SELECT special_bypass FROM target_flags) = 1`;
+ return `${value} IS NOT NULL AND (${urlHit} OR ${keyHit} OR ${idHit} OR instr(${value}, '\\/') > 0 OR instr(${value}, '\\u') > 0 OR ${specialBypass})`;
+};
 const documentReference = (name: keyof typeof documentSources, indexed: boolean) => {
  const { from, value, where } = documentSources[name];
- const source = indexed ? `${name}_nodes n` : `${from}, ${documentNodes(value)}`;
- const scope = indexed ? '1' : `(${where}) AND n.type = 'text'`;
- const other = name === 'history' ? `AND ${indexed ? 'n.source_id' : 'd.id'} <> t.id` : '';
- return `EXISTS(SELECT 1 FROM ${source} WHERE ${scope} ${other} AND (
-  EXISTS(SELECT 1 FROM urls WHERE history_id = t.id AND
-   (n.atom = url OR (substr(n.atom,1,length(url)) = url AND substr(n.atom,length(url)+1,1) IN ('?','#'))))
-  OR n.atom = NULLIF(t.image_key,'') OR (${historyIdKey} AND n.atom = t.id)
- ))`;
+ if (indexed) {
+  const other = name === 'history' ? 'AND n.source_id <> t.id' : '';
+  return `EXISTS(SELECT 1 FROM ${name}_nodes n WHERE 1 ${other} AND (
+   EXISTS(SELECT 1 FROM urls WHERE history_id = t.id AND
+    (n.atom = url OR (substr(n.atom,1,length(url)) = url AND substr(n.atom,length(url)+1,1) IN ('?','#'))))
+   OR n.atom = NULLIF(t.image_key,'') OR (${historyIdKey} AND n.atom = t.id)
+  ))`;
+ }
+ const other = name === 'history' ? 'AND d.id <> t.id' : '';
+ return `EXISTS(SELECT 1 FROM ${from} WHERE (${where}) ${other} AND (${documentPreFilter(value, 'row')}) AND EXISTS(
+  SELECT 1 FROM ${documentNodes(value)} WHERE n.type = 'text' AND (
+   EXISTS(SELECT 1 FROM urls WHERE history_id = t.id AND
+    (n.atom = url OR (substr(n.atom,1,length(url)) = url AND substr(n.atom,length(url)+1,1) IN ('?','#'))))
+   OR n.atom = NULLIF(t.image_key,'') OR (${historyIdKey} AND n.atom = t.id)
+  )))`;
 };
 const referenceAsset = (table: string) => `EXISTS(SELECT 1 FROM ${table} a WHERE a.original_key = NULLIF(t.image_key,'') OR a.thumbnail_key = NULLIF(t.image_key,''))`;
 const buildReferenceChecks = (indexed = false) => Object.entries({
  favorite: 't.is_favorite = 1',
- collection: `EXISTS(SELECT 1 FROM inspirations i WHERE i.image_key = NULLIF(t.image_key,'') OR i.image_url IN (${targetUrls})
-  OR i.source_url IN (${targetUrls}) OR (i.source_type IN ('history','local-history') AND i.source_id = t.id)) OR ${documentReference('collection', indexed)}`,
+ collection: `EXISTS(SELECT 1 FROM inspirations i WHERE i.image_key = NULLIF(t.image_key,''))
+  OR EXISTS(SELECT 1 FROM inspirations i WHERE i.image_url IN (${targetUrls}))
+  OR EXISTS(SELECT 1 FROM inspirations i WHERE i.source_url IN (${targetUrls}))
+  OR EXISTS(SELECT 1 FROM inspirations i WHERE i.source_type IN ('history','local-history') AND i.source_id = t.id)
+  OR ${documentReference('collection', indexed)}`,
  chain: `EXISTS(SELECT 1 FROM chains WHERE preview_image IN (${targetUrls})) OR ${documentReference('chain', indexed)}`,
  artist: `EXISTS(SELECT 1 FROM artists WHERE image_url IN (${targetUrls}) OR preview_url IN (${targetUrls})) OR ${documentReference('artist', indexed)}`,
  roll: liveRollHistoryReference('t'),
@@ -81,12 +109,17 @@ const referenceQuery = `${referenceContext(`SELECT ${qualifiedReferenceColumns}`
 const referenceFlags = (checks: [string, string][]) => checks.map(([reason, check]) => `(${check}) AS ${reason}`).join(',');
 const referenceDetailsQuery = `${referenceContext(`SELECT ${referenceColumns.join(',')} FROM local_generation_history WHERE id = ? AND user_id = ?`)}
  SELECT ${referenceFlags(referenceChecks)} FROM target t`;
-// 每批只解析一次源文档，并保留该批可能匹配的节点。预览与移入核对同一组引用条件。
+// 每批只解析一次源文档，先预过滤掉不可能命中的行，再保留该批可能匹配的节点。预览与移入核对同一组引用条件。
 const previewDocumentIndexes = documentNames.map(name => {
  const { from, value, where } = documentSources[name];
  return `${name}_nodes AS MATERIALIZED (
-  SELECT DISTINCT ${name === 'history' ? 'd.id AS source_id, ' : ''}n.key, n.atom FROM ${from}, ${documentNodes(value)}
-  WHERE (${where}) AND n.type = 'text' AND (
+  SELECT DISTINCT ${name === 'history' ? 'filtered.source_id, ' : ''}n.key, n.atom
+  FROM (
+   SELECT ${name === 'history' ? 'd.id AS source_id, ' : ''}${value} AS doc
+   FROM ${from}
+   WHERE (${where}) AND (${documentPreFilter(value, 'batch')})
+  ) filtered, json_tree(CASE WHEN json_valid(filtered.doc) THEN filtered.doc ELSE '{}' END) n
+  WHERE n.type = 'text' AND (
    n.atom GLOB '/api/*' OR n.atom IN (SELECT image_key FROM target WHERE image_key <> '')
    OR (${historyIdKey} AND n.atom IN (SELECT id FROM target))
   ))`;
@@ -148,15 +181,38 @@ export function recycleResult(operation: 'move'|'restore'|'purge', requestedCoun
 export async function moveHistoryRows(ctx: RouteContext, rows: any[], protectedIds: string[] = []) {
  const {db,currentUser} = ctx; await ensurePromptLibraryLinkSchema(db); await ensureVibeSchema(db); await ensureCharacterReferenceSchema(db);
  const completed: string[] = [], skipped: Issue[] = [], failed: Issue[] = [];
+ // 多条批量移入时先按批做一次合并引用预检，避免每条重复跑两遍全库检查；原子移入 SQL 仍保留 NOT EXISTS(referenceQuery) 兜底防并发。
+ const protectedSet = new Set(protectedIds);
+ let preflightReasons: Map<string, string[]> | null = null;
+ const preflightTargets = rows.length > 1
+  ? rows.filter(input => !input._missing && !protectedSet.has(input.id))
+  : [];
+ if (preflightTargets.length > 1) {
+  try {
+   const loaded = await readRecycleCandidates(ctx, preflightTargets.map(item => item.id));
+   const checkable = loaded.filter(row => !row._missing);
+   const reasonsMap = new Map<string, string[]>();
+   for (let offset = 0; offset < checkable.length; offset += 32) {
+    const chunk = checkable.slice(offset, offset + 32);
+    const candidates = JSON.stringify(chunk.map(row => [row.id, ...referenceArgs(row)]));
+    const { results } = await db.prepare(previewReferenceDetailsQuery)
+     .bind(candidates, currentUser.id).all<{ id: string } & Record<string, unknown>>();
+    for (const flags of results || []) reasonsMap.set(flags.id, reasonsFromFlags(flags));
+   }
+   preflightReasons = reasonsMap;
+  } catch {
+   preflightReasons = null;
+  }
+ }
  for (const input of rows) {
   if(input._missing){skipped.push({id:input.id,reasons:['not_found']});continue;}
-  if (protectedIds.includes(input.id)) { skipped.push({id:input.id,reasons:['favorite']}); continue; }
+  if (protectedSet.has(input.id)) { skipped.push({id:input.id,reasons:['favorite']}); continue; }
   const release = await claimHistoryWrite(db,input.id,currentUser.id,input.external_source,input.external_id);
   if (!release) { skipped.push({id:input.id,reasons:['write_conflict']}); continue; }
   try {
    const row = await db.prepare('SELECT * FROM local_generation_history WHERE id = ? AND user_id = ?').bind(input.id,currentUser.id).first<any>();
    if (!row || (input._version ? await digest(rowVersion(row))!==input._version : rowVersion(row)!==rowVersion(input))) { skipped.push({id:input.id,reasons:['source_changed']}); continue; }
-   const protectedBy = await checkedReferenceReasons(db, row);
+   const protectedBy = preflightReasons?.has(row.id) ? preflightReasons.get(row.id)! : await checkedReferenceReasons(db, row);
    if (protectedBy.length) {
     const coverRefs = protectedBy.includes('chain') ? (await loadCoverRefs(db, [row])).get(row.id) : undefined;
     skipped.push(issueWithCoverRefs(row.id, protectedBy, coverRefs));
@@ -267,6 +323,7 @@ export async function handleRecycleRoute(ctx: RouteContext): Promise<Response|nu
   const body=await request.json() as any,ids=idsFrom(body.ids);if(!ids)return error('Invalid history IDs',400);
    if(!body.expectedVersions || typeof body.expectedVersions!=='object' || Array.isArray(body.expectedVersions) || ids.some(id=>typeof body.expectedVersions[id]!=='string'||!/^[a-f0-9]{64}$/.test(body.expectedVersions[id])))return error('Expected recycle bin versions are required',400);
   const operation=path.endsWith('/restore')?'restore':'purge',completed:string[]=[],skipped:Issue[]=[],failed:Issue[]=[],warnings:Issue[]=[];
+  const purgedAssets: Array<{ id: string; imageKey: string | null }> = [];
   for(const id of ids) {
    let row=await db.prepare('SELECT * FROM local_generation_recycle_bin WHERE id = ? AND user_id = ?').bind(id,currentUser.id).first<any>();
    if(!row){skipped.push({id,reasons:['not_in_recycle_bin']});continue;}
@@ -286,10 +343,35 @@ export async function handleRecycleRoute(ctx: RouteContext): Promise<Response|nu
      const deleted=await deactivateArtistHistory(db,currentUser.id,[row],env,'bin');if(!deleted.includes(id)){skipped.push({id,reasons:['source_changed']});continue;}
      completed.push(id);
      try{await deletePromptLibraryLinksByHistory(db,id);}catch{warnings.push({id,reasons:['link_cleanup_failed']});}
-     try{if(row.image_key){const cleaned=await deleteR2File(env,`/api/assets/${encodeURIComponent(row.image_key)}`,db);if(cleaned==='retained')warnings.push({id,reasons:['image_retained_reference']});}}catch{warnings.push({id,reasons:['image_cleanup_failed']});}
-     try{await env.BUCKET!.delete(`local-history/${currentUser.id}/${id}.edit-mask`);}catch{warnings.push({id,reasons:['mask_cleanup_failed']});}
+     purgedAssets.push({ id, imageKey: row.image_key ? String(row.image_key) : null });
     }
    }catch{failed.push({id,reasons:[operation==='restore'?'restore_conflict_or_failed':'purge_failed']});}finally{await release();}
+  }
+  if (operation === 'purge' && purgedAssets.length) {
+   const imageUrls = purgedAssets
+    .filter(item => item.imageKey)
+    .map(item => `/api/assets/${encodeURIComponent(item.imageKey!)}`);
+   let outcomes: Map<string, 'deleted' | 'retained' | 'failed'> | null = null;
+   if (imageUrls.length) {
+    try {
+     outcomes = await deleteR2Files(env, imageUrls, db, { tolerateDeleteErrors: true });
+    } catch {
+     outcomes = null;
+    }
+   }
+   for (const item of purgedAssets) {
+    if (item.imageKey) {
+     if (!outcomes) {
+      warnings.push({ id: item.id, reasons: ['image_cleanup_failed'] });
+     } else {
+      const outcome = outcomes.get(item.imageKey);
+      if (outcome === 'retained') warnings.push({ id: item.id, reasons: ['image_retained_reference'] });
+      else if (outcome === 'failed') warnings.push({ id: item.id, reasons: ['image_cleanup_failed'] });
+     }
+    }
+    try { await env.BUCKET!.delete(`local-history/${currentUser.id}/${item.id}.edit-mask`); }
+    catch { warnings.push({ id: item.id, reasons: ['mask_cleanup_failed'] }); }
+   }
   }
   return json(recycleResult(operation,ids.length,completed,skipped,failed,warnings));
  }

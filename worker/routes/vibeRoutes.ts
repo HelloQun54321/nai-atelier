@@ -386,17 +386,26 @@ const vibeReferenceDocuments = `
 const malformedVibeReferenceDocument = `d.requires_json = 1 AND d.document IS NOT NULL AND trim(d.document) <> '' AND
   (NOT json_valid(d.document) OR json_type(CASE WHEN json_valid(d.document) THEN d.document ELSE 'null' END) NOT IN ('object', 'array', 'null'))`;
 const vibeReferenceQuery = `
-  WITH target AS (SELECT ? AS vibe_id, ? AS encoding_id), documents AS (${vibeReferenceDocuments}),
-  target_encodings AS (SELECT e.id FROM vibe_encodings_all e, target t
+  WITH target AS MATERIALIZED (SELECT ? AS vibe_id, ? AS encoding_id), documents AS (${vibeReferenceDocuments}),
+  target_encodings AS MATERIALIZED (SELECT e.id FROM vibe_encodings_all e, target t
     WHERE e.vibe_id = t.vibe_id AND (t.encoding_id IS NULL OR e.id = t.encoding_id)),
-  reference_urls AS (
+  reference_urls AS MATERIALIZED (
     SELECT '/api/vibes/' || vibe_id || '/image' AS url FROM target WHERE encoding_id IS NULL
     UNION ALL SELECT '/api/vibes/' || vibe_id || '/thumbnail' FROM target WHERE encoding_id IS NULL
     UNION ALL SELECT '/api/vibes/' || t.vibe_id || '/encodings/' || e.id || '/data' FROM target t, target_encodings e
   )
   SELECT d.source, 1 AS unreadable FROM documents d WHERE ${malformedVibeReferenceDocument}
   UNION ALL
-  SELECT d.source, 0 AS unreadable FROM documents d, json_tree(CASE WHEN json_valid(d.document) THEN d.document ELSE '{}' END) n, target t
+  SELECT d.source, 0 AS unreadable FROM (
+    SELECT d.source, d.document FROM documents d, target t
+    WHERE d.document IS NOT NULL AND (
+      instr(d.document, t.vibe_id) > 0
+      OR EXISTS(SELECT 1 FROM target_encodings e WHERE instr(d.document, e.id) > 0)
+      OR instr(d.document, '\\/') > 0 OR instr(d.document, '\\u') > 0
+      OR instr(t.vibe_id, '"') > 0 OR instr(t.vibe_id, '\\') > 0
+      OR EXISTS(SELECT 1 FROM target_encodings e WHERE instr(e.id, '"') > 0 OR instr(e.id, '\\') > 0)
+    )
+  ) d, json_tree(CASE WHEN json_valid(d.document) THEN d.document ELSE '{}' END) n, target t
   WHERE (n.key = 'vibeId' AND n.atom = t.vibe_id AND (t.encoding_id IS NULL OR NOT EXISTS(
       SELECT 1 FROM vibe_encodings_all e WHERE e.vibe_id = t.vibe_id AND e.id <> t.encoding_id
         AND e.id = json_extract(CASE WHEN json_valid(d.document) THEN d.document ELSE '{}' END, n.path || '.encodingId'))))
@@ -408,7 +417,8 @@ const vibeReferenceQuery = `
 async function deleteUnreferencedFiles(db: D1Database, env: Env, keys: string[]) {
   for (const key of new Set(keys.filter(Boolean))) {
     const urls = [...new Set([`/api/assets/${key}`, `/api/assets/${encodeURIComponent(key)}`, `/api/assets/${key.split('/').map(encodeURIComponent).join('/')}`])];
-    const reference = await db.prepare(`WITH target AS (SELECT ? AS object_key, ? AS urls),
+    const reference = await db.prepare(`WITH target AS MATERIALIZED (SELECT ? AS object_key, ? AS urls),
+      target_urls AS MATERIALIZED (SELECT u.value AS url FROM target t, json_each(t.urls) u),
       documents AS (${vibeReferenceDocuments}), pointers AS (
         SELECT original_key AS object_key FROM vibe_assets UNION ALL SELECT thumbnail_key FROM vibe_assets
         UNION ALL SELECT encoding_key FROM vibe_encodings_all
@@ -416,9 +426,17 @@ async function deleteUnreferencedFiles(db: D1Database, env: Env, keys: string[])
         UNION ALL SELECT image_key FROM local_generation_history UNION ALL SELECT image_key FROM local_generation_recycle_bin UNION ALL SELECT image_key FROM inspirations
       ) SELECT EXISTS(SELECT 1 FROM pointers p, target t WHERE p.object_key = t.object_key) OR
         EXISTS(SELECT 1 FROM documents d WHERE ${malformedVibeReferenceDocument}) OR
-        EXISTS(SELECT 1 FROM documents d, json_tree(CASE WHEN json_valid(d.document) THEN d.document ELSE '{}' END) n, target t
-          WHERE n.type = 'text' AND (n.atom = t.object_key OR EXISTS(SELECT 1 FROM json_each(t.urls) u WHERE n.atom = u.value OR
-            (substr(n.atom, 1, length(u.value)) = u.value AND substr(n.atom, length(u.value) + 1, 1) IN ('?', '#'))))) AS referenced`)
+        EXISTS(SELECT 1 FROM (
+          SELECT d.document FROM documents d, target t
+          WHERE d.document IS NOT NULL AND (
+            instr(d.document, t.object_key) > 0
+            OR (instr(d.document, '/api/assets/') > 0 AND EXISTS(SELECT 1 FROM target_urls u WHERE instr(d.document, u.url) > 0))
+            OR instr(d.document, '\\/') > 0 OR instr(d.document, '\\u') > 0
+            OR instr(t.object_key, '"') > 0 OR instr(t.object_key, '\\') > 0
+          )
+        ) d, json_tree(CASE WHEN json_valid(d.document) THEN d.document ELSE '{}' END) n, target t
+          WHERE n.type = 'text' AND (n.atom = t.object_key OR EXISTS(SELECT 1 FROM target_urls u WHERE n.atom = u.url OR
+            (substr(n.atom, 1, length(u.url)) = u.url AND substr(n.atom, length(u.url) + 1, 1) IN ('?', '#'))))) AS referenced`)
       .bind(key, JSON.stringify(urls)).first<{ referenced: number }>();
     if (!reference) throw new Error('无法核对 Vibe 文件引用');
     if (!reference.referenced) await env.BUCKET!.delete(key);
@@ -461,19 +479,24 @@ async function permanentlyDeleteVibe(db: D1Database, env: Env, vibeId: string, e
 
 /** 精准参考按 `assetId` 与图片地址核对引用；参考目录数据已从 documents 中排除，不阻塞删除。 */
 const characterReferenceReferenceQuery = `
-  WITH target AS (SELECT ? AS asset_id), documents AS (${vibeReferenceDocuments}),
-  reference_urls AS (
+  WITH target AS MATERIALIZED (SELECT ? AS asset_id), documents AS (${vibeReferenceDocuments}),
+  reference_urls AS MATERIALIZED (
     SELECT '/api/character-references/' || asset_id || '/image' AS url FROM target
     UNION ALL SELECT '/api/character-references/' || asset_id || '/thumbnail' FROM target
   )
   SELECT d.source, 1 AS unreadable FROM documents d WHERE ${malformedVibeReferenceDocument}
   UNION ALL
-  SELECT d.source, 0 AS unreadable FROM documents d, json_tree(CASE WHEN json_valid(d.document) THEN d.document ELSE '{}' END) n, target t
-  WHERE n.key = 'assetId' AND n.atom = t.asset_id
-  UNION ALL
-  SELECT d.source, 0 AS unreadable FROM documents d, json_tree(CASE WHEN json_valid(d.document) THEN d.document ELSE '{}' END) n, reference_urls r
-  WHERE n.type = 'text' AND (n.atom = r.url
-    OR (substr(n.atom, 1, length(r.url)) = r.url AND substr(n.atom, length(r.url) + 1, 1) IN ('?', '#')))`;
+  SELECT d.source, 0 AS unreadable FROM (
+    SELECT d.source, d.document FROM documents d, target t
+    WHERE d.document IS NOT NULL AND (
+      instr(d.document, t.asset_id) > 0
+      OR instr(d.document, '\\/') > 0 OR instr(d.document, '\\u') > 0
+      OR instr(t.asset_id, '"') > 0 OR instr(t.asset_id, '\\') > 0
+    )
+  ) d, json_tree(CASE WHEN json_valid(d.document) THEN d.document ELSE '{}' END) n, target t
+  WHERE (n.key = 'assetId' AND n.atom = t.asset_id)
+    OR (n.type = 'text' AND EXISTS(SELECT 1 FROM reference_urls r WHERE n.atom = r.url
+      OR (substr(n.atom, 1, length(r.url)) = r.url AND substr(n.atom, length(r.url) + 1, 1) IN ('?', '#'))))`;
 
 /** 永久删除与氛围参考同一规则：先归档，再确认没有任何创作引用，文件按实际引用清理。 */
 async function permanentlyDeleteCharacterReference(db: D1Database, env: Env, assetId: string) {

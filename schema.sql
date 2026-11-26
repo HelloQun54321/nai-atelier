@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS chains (
   created_at INTEGER,
   updated_at INTEGER
 );
+CREATE INDEX IF NOT EXISTS idx_chains_preview_image ON chains(preview_image);
 CREATE TABLE IF NOT EXISTS artists (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -64,6 +65,10 @@ CREATE TABLE IF NOT EXISTS inspirations (
   created_at INTEGER,
   updated_at INTEGER
 );
+CREATE INDEX IF NOT EXISTS idx_inspirations_image_key ON inspirations(image_key);
+CREATE INDEX IF NOT EXISTS idx_inspirations_image_url ON inspirations(image_url);
+CREATE INDEX IF NOT EXISTS idx_inspirations_source_url ON inspirations(source_url);
+CREATE INDEX IF NOT EXISTS idx_inspirations_source_type_id ON inspirations(source_type, source_id);
 CREATE TABLE IF NOT EXISTS inspiration_boards (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -100,6 +105,8 @@ CREATE TABLE IF NOT EXISTS local_generation_history (
 );
 CREATE INDEX IF NOT EXISTS idx_local_history_user_created
   ON local_generation_history(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_local_history_image_key
+  ON local_generation_history(image_key);
 CREATE TABLE IF NOT EXISTS vibe_assets (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -227,4 +234,5 @@ CREATE TABLE IF NOT EXISTS local_generation_recycle_bin (
 );
 CREATE INDEX IF NOT EXISTS idx_history_bin_moved ON local_generation_recycle_bin(user_id,moved_at DESC,id DESC);
 CREATE INDEX IF NOT EXISTS idx_history_bin_created ON local_generation_recycle_bin(user_id,created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_history_bin_image_key ON local_generation_recycle_bin(image_key);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_history_bin_external ON local_generation_recycle_bin(user_id,external_source,external_id);

@@ -261,6 +261,18 @@ export async function deletePromptLibraryLinksByChain(db: D1Database, chainId: s
   await db.prepare('DELETE FROM prompt_library_links WHERE chain_id = ?').bind(chainId).run();
 }
 
+export async function deletePromptLibraryLinksByChains(db: D1Database, chainIds: string[]) {
+  const unique = [...new Set(chainIds.filter(Boolean))];
+  if (!unique.length) return;
+  await ensurePromptLibraryLinkSchema(db);
+  const statements = [];
+  for (let index = 0; index < unique.length; index += 90) {
+    const chunk = unique.slice(index, index + 90);
+    statements.push(db.prepare(`DELETE FROM prompt_library_links WHERE chain_id IN (${chunk.map(() => '?').join(',')})`).bind(...chunk));
+  }
+  await db.batch(statements);
+}
+
 /**
  * 条目正文或名称变更后重算归属：只处理原先挂着该条目的图片，
  * 命中则重建关联，不再命中则清掉以它为主来源的来源字段。

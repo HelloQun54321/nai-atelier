@@ -58,16 +58,35 @@ export function ensureHistoryRecycleSchema(db: D1Database): Promise<void> {
    await addColumnIfMissing(db,'ALTER TABLE local_generation_recycle_bin ADD COLUMN move_nonce TEXT');
    await db.prepare('CREATE INDEX IF NOT EXISTS idx_history_bin_moved ON local_generation_recycle_bin(user_id,moved_at DESC,id DESC)').run();
    await db.prepare('CREATE INDEX IF NOT EXISTS idx_history_bin_created ON local_generation_recycle_bin(user_id,created_at DESC)').run();
+   await db.prepare('CREATE INDEX IF NOT EXISTS idx_history_bin_image_key ON local_generation_recycle_bin(image_key)').run();
    await db.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_history_bin_external ON local_generation_recycle_bin(user_id,external_source,external_id)').run();
    // 移入后才到达的持久引用必须在同一 SQL 写入边界拒绝，不能留下指向活动历史的悬空地址。
    // 资料先写则 move 的引用谓词会跳过；move 先提交则触发器拒绝迟到写入。
    const tables = new Set((await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all<{name:string}>()).results.map(row=>row.name));
+   const tableColumns = async (table: string) =>
+    new Set((await db.prepare(`PRAGMA table_info(${table})`).all<{name:string}>()).results.map(col => col.name));
+   // 已有本地库在首次进入删除/回收站链路时自动补齐媒体引用 B-tree 索引，不改动任何存量数据。
+   if (tables.has('chains')) {
+    const cols = await tableColumns('chains');
+    if (cols.has('preview_image')) await db.prepare('CREATE INDEX IF NOT EXISTS idx_chains_preview_image ON chains(preview_image)').run();
+   }
+   if (tables.has('local_generation_history')) {
+    const cols = await tableColumns('local_generation_history');
+    if (cols.has('image_key')) await db.prepare('CREATE INDEX IF NOT EXISTS idx_local_history_image_key ON local_generation_history(image_key)').run();
+   }
+   if (tables.has('inspirations')) {
+    const cols = await tableColumns('inspirations');
+    if (cols.has('image_key')) await db.prepare('CREATE INDEX IF NOT EXISTS idx_inspirations_image_key ON inspirations(image_key)').run();
+    if (cols.has('image_url')) await db.prepare('CREATE INDEX IF NOT EXISTS idx_inspirations_image_url ON inspirations(image_url)').run();
+    if (cols.has('source_url')) await db.prepare('CREATE INDEX IF NOT EXISTS idx_inspirations_source_url ON inspirations(source_url)').run();
+    if (cols.has('source_type') && cols.has('source_id')) await db.prepare('CREATE INDEX IF NOT EXISTS idx_inspirations_source_type_id ON inspirations(source_type, source_id)').run();
+   }
    for (const [table, document, direct, when] of [
     ['chains', "json_array(NEW.params)", 'NEW.preview_image', '1'],
     ['inspirations', 'json_array(NEW.params,NEW.analysis)', 'NEW.image_url', '1'],
     ['local_generation_history', 'json_array(NEW.params)', "''", '1'],
     ['artists', 'json_array(NEW.benchmarks)', 'NEW.image_url', '1'],
-    ['settings', 'json_array(NEW.value)', "''", "NEW.key NOT LIKE 'history_write_v1:%' AND NEW.key NOT LIKE 'history_preview_v1:%' AND NEW.key NOT LIKE 'history_import_v1:%' AND NEW.key NOT LIKE 'artist_usage_v1:%'"],
+    ['settings', 'json_array(NEW.value)', "''", "NEW.key NOT LIKE 'history_write_v1:%' AND NEW.key NOT LIKE 'history_preview_v1:%' AND NEW.key NOT LIKE 'history_import_v1:%' AND NEW.key NOT LIKE 'artist_usage_v1:%' AND NEW.key NOT LIKE 'artist_chain_count_v1:%' AND NEW.key NOT LIKE 'artist_chain_snapshot_v1:%'"],
    ]) {
     if (!tables.has(table)) continue;
     const pointer = table === 'inspirations' ? "OR NEW.image_key = NULLIF(b.image_key,'') OR (NEW.source_type IN ('history','local-history') AND NEW.source_id = b.id)"
@@ -75,7 +94,12 @@ export function ensureHistoryRecycleSchema(db: D1Database): Promise<void> {
     for (const action of ['INSERT','UPDATE']) {
      const triggerName = `history_bin_reference_${table}_${action.toLowerCase()}`;
      const existingTrigger = await db.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?").bind(triggerName).first<{sql?:string}>();
-     if (existingTrigger?.sql && !existingTrigger.sql.includes('st-baibai')) {
+     const needsUpgrade = existingTrigger?.sql && (
+      !existingTrigger.sql.includes('st-baibai')
+      || !existingTrigger.sql.includes('instr(docs.value, b.id)')
+      || (table === 'settings' && !existingTrigger.sql.includes('artist_chain_snapshot_v1:'))
+     );
+     if (needsUpgrade) {
       await db.prepare(`DROP TRIGGER IF EXISTS ${triggerName}`).run();
      }
      await db.prepare(`CREATE TRIGGER IF NOT EXISTS ${triggerName} BEFORE ${action} ON ${table}
@@ -87,10 +111,17 @@ export function ensureHistoryRecycleSchema(db: D1Database): Promise<void> {
        CASE WHEN b.external_id IS NOT NULL AND b.external_id <> '' THEN '/api/integrations/st-baibai/history/' || b.external_id || '/image' END) AS urls
        FROM local_generation_recycle_bin b) b
       WHERE ${direct} IN (SELECT value FROM json_each(urls)) ${pointer}
-       OR EXISTS(SELECT 1 FROM json_each(${document}) docs,
-        json_tree(CASE WHEN json_valid(docs.value) THEN docs.value ELSE '{}' END) n
-        WHERE n.type = 'text' AND (EXISTS(SELECT 1 FROM json_each(urls) u WHERE n.atom = u.value OR (substr(n.atom,1,length(u.value)) = u.value AND substr(n.atom,length(u.value)+1,1) IN ('?','#'))) OR n.atom = NULLIF(b.image_key,'')
-         OR (n.key IN ('historyId','history_id','sourceHistoryId') AND n.atom = b.id))))
+       OR EXISTS(SELECT 1 FROM json_each(${document}) docs
+        WHERE docs.value IS NOT NULL
+         AND (instr(docs.value, b.id) > 0
+          OR (b.image_key IS NOT NULL AND b.image_key <> '' AND instr(docs.value, b.image_key) > 0)
+          OR (instr(docs.value, '/api/') > 0 AND EXISTS(SELECT 1 FROM json_each(urls) u WHERE u.value IS NOT NULL AND instr(docs.value, u.value) > 0))
+          OR instr(docs.value, '\\/') > 0 OR instr(docs.value, '\\u') > 0
+          OR instr(b.id, '"') > 0 OR instr(b.id, '\\') > 0
+          OR (b.image_key IS NOT NULL AND (instr(b.image_key, '"') > 0 OR instr(b.image_key, '\\') > 0)))
+         AND EXISTS(SELECT 1 FROM json_tree(CASE WHEN json_valid(docs.value) THEN docs.value ELSE '{}' END) n
+          WHERE n.type = 'text' AND (EXISTS(SELECT 1 FROM json_each(urls) u WHERE n.atom = u.value OR (substr(n.atom,1,length(u.value)) = u.value AND substr(n.atom,length(u.value)+1,1) IN ('?','#'))) OR n.atom = NULLIF(b.image_key,'')
+           OR (n.key IN ('historyId','history_id','sourceHistoryId') AND n.atom = b.id)))))
       BEGIN SELECT RAISE(ABORT,'history_reference_target_recycled'); END`).run();
     }
    }

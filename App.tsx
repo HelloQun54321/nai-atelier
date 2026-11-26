@@ -1098,7 +1098,9 @@ const App = () => {
     setLoading(true);
     try {
       await db.deleteChain(id);
-      await refreshData(true);
+      recentCreatedChainsRef.current.delete(id);
+      setChains(current => current.filter(item => item.id !== id));
+      setLastChainFetch(0);
     } catch (e) {
       console.error('删除风格串失败', e);
       throw e;
@@ -1122,6 +1124,34 @@ const App = () => {
   };
 
   const handleBulkDelete = async (ids: string[], onProgress: (completed: number) => void) => {
+    if (typeof db.bulkDeleteChains === 'function') {
+      let result: { deletedIds: string[]; deniedIds: string[]; errorCount: number } | null = null;
+      try {
+        result = await db.bulkDeleteChains(ids, onProgress);
+      } catch {
+        result = null;
+      }
+      if (result) {
+        const deletedSet = new Set(result.deletedIds);
+        if (deletedSet.size) {
+          for (const id of deletedSet) recentCreatedChainsRef.current.delete(id);
+          setChains(current => current.filter(item => !deletedSet.has(item.id)));
+          setLastChainFetch(0);
+        }
+        // 无异常时直接按后端确认结果移除本地条目，避免删除后阻塞等待重拉全库。
+        if (result.errorCount === 0) {
+          return { remainingIds: ids.filter(id => !deletedSet.has(id)), errorCount: 0 };
+        }
+      }
+      // 回执丢失或存在部分清理异常时，回读真实列表核对剩余项。
+      const snapshot = await refreshData(true);
+      if (!snapshot) throw new Error(t('删除已提交，但列表刷新失败，请刷新后核对结果'));
+      const existing = new Set(snapshot.map(chain => chain.id));
+      return {
+        remainingIds: ids.filter(id => existing.has(id)),
+        errorCount: result ? result.errorCount : 1,
+      };
+    }
     let errorCount = 0;
     for (const [index, id] of ids.entries()) {
       try { await db.deleteChain(id); } catch { errorCount++; }

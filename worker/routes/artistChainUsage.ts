@@ -47,6 +47,21 @@ export async function syncArtistChainUsage(db: D1Database, id: string, knownArti
   throw new Error('画师收录统计并发更新冲突');
 }
 
+export async function syncArtistChainUsageForDeleted(db: D1Database, ids: string[]) {
+  const unique = [...new Set(ids.filter(Boolean))];
+  if (!unique.length) return;
+  // 先按主键批量筛出确实建过快照的风格串，跳过提示词库/角色或未建快照项的逐条查询。
+  const withSnapshot: string[] = [];
+  for (let index = 0; index < unique.length; index += 90) {
+    const chunk = unique.slice(index, index + 90);
+    const keys = chunk.map(id => SNAPSHOT + id);
+    const found = await db.prepare(`SELECT key FROM settings WHERE key IN (${keys.map(() => '?').join(',')})`)
+      .bind(...keys).all<{ key: string }>();
+    for (const row of found.results || []) withSnapshot.push(row.key.slice(SNAPSHOT.length));
+  }
+  for (const id of withSnapshot) await syncArtistChainUsage(db, id);
+}
+
 export async function ensureArtistChainUsage(db: D1Database, knownArtists?: ReadonlySet<string>) {
   // 仅扫描 ID／版本定位差异，正文只读取一次或实际发生变更时读取；空集合同样有快照。
   for (;;) {

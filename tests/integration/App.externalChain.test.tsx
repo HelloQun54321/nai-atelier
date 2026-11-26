@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => ({
   loadDirectories: vi.fn(), saveDirectories: vi.fn(),
   loadCategoryTree: vi.fn(), saveCategoryTree: vi.fn(),
   getMe: vi.fn(), getAllChains: vi.fn(), getAllInspirations: vi.fn(),
-  createChain: vi.fn(), createChainWithData: vi.fn(), deleteChain: vi.fn(),
+  createChain: vi.fn(), createChainWithData: vi.fn(), deleteChain: vi.fn(), bulkDeleteChains: vi.fn(),
   updateChain: vi.fn(),
   getPromptLibraryTagNames: vi.fn(), savePromptLibraryTagNames: vi.fn(),
   editorDraft: null as PromptChain | null,
@@ -139,7 +139,11 @@ beforeEach(() => {
   mocks.getMe.mockResolvedValue({ id: 'owner', username: '合成用户', role: 'admin' });
   mocks.getAllChains.mockResolvedValue([]); mocks.getAllInspirations.mockResolvedValue([]);
   mocks.createChain.mockResolvedValue(saved.id); mocks.createChainWithData.mockResolvedValue(saved);
-  mocks.deleteChain.mockResolvedValue(undefined);
+  mocks.deleteChain.mockReset().mockResolvedValue(undefined);
+  mocks.bulkDeleteChains.mockReset().mockImplementation(async (ids: string[], onProgress?: (completed: number) => void) => {
+    onProgress?.(ids.length);
+    return { deletedIds: ids, deniedIds: [], errorCount: 0 };
+  });
   mocks.updateChain.mockResolvedValue(undefined);
   mocks.canSave = true;
   mocks.confirm.mockReset(); mocks.confirm.mockResolvedValue(true);
@@ -1208,18 +1212,17 @@ it('Roll 页面保存加入同一风格串列表并停留原页，实验室返�
   await waitFor(() => expect(screen.getByTestId('view').textContent).toBe('roll'));
 });
 
-it.each([false, true])('共享删除回调失败=%s：结果传回调用方，成功刷新列表，失败保留条目', async fails => {
+it.each([false, true])('共享删除回调失败=%s：结果传回调用方，成功本地移除不重拉全库，失败保留条目', async fails => {
   mocks.getAllChains.mockResolvedValue([saved]);
   await setup();
   fireEvent.click(screen.getByRole('button', { name: 'list' }));
   if (fails) mocks.deleteChain.mockRejectedValueOnce(new Error('合成后端删除失败'));
-  else mocks.getAllChains.mockResolvedValueOnce([]);
   const log = vi.spyOn(console, 'error').mockImplementation(() => {});
   fireEvent.click(screen.getByRole('button', { name: '删除合成风格串' }));
   await waitFor(() => expect(screen.getByRole('status').textContent).toBe(fails ? '合成删除失败' : '合成删除成功'));
   expect(mocks.deleteChain).toHaveBeenCalledWith(saved.id);
   expect(screen.getByTestId('list').textContent?.includes(saved.id)).toBe(fails);
-  expect(mocks.getAllChains).toHaveBeenCalledTimes(fails ? 1 : 2);
+  expect(mocks.getAllChains).toHaveBeenCalledTimes(1);
   expect(screen.getByTestId('view').textContent).toBe('list');
   log.mockRestore();
 });
@@ -1249,36 +1252,47 @@ it.each([false, true])('收藏导入回读失败=%s：读取异常传回窗口�
   if (!fails) expect(screen.getByTestId('collection-items').textContent).toBe('新导入的本地图片');
 });
 
-it('批量删除串行提交并在末尾统一回读，丢失回执的已删除条目不保留为失败', async () => {
+it('批量删除正常提交直接按后端确认移除本地条目，无需重拉全库', async () => {
+  const items = [saved, { ...saved, id: 'second' }, { ...saved, id: 'third' }];
+  mocks.getAllChains.mockResolvedValue(items);
+  await setup(); fireEvent.click(screen.getByRole('button', { name: 'list' }));
+  let resolve!: (value: { deletedIds: string[]; deniedIds: string[]; errorCount: number }) => void;
+  mocks.bulkDeleteChains.mockImplementationOnce((_ids: string[], onProgress?: (n: number) => void) => new Promise(done => {
+    resolve = value => { onProgress?.(items.length); done(value); };
+  }));
+  fireEvent.click(screen.getByRole('button', { name: '批量删除合成风格串' }));
+  await waitFor(() => expect(mocks.bulkDeleteChains).toHaveBeenCalledTimes(1));
+  expect(mocks.bulkProgress).not.toHaveBeenCalled();
+  await act(async () => resolve({ deletedIds: items.map(item => item.id), deniedIds: [], errorCount: 0 }));
+  await waitFor(() => expect(mocks.bulkResult).toHaveBeenCalledWith({ remainingIds: [], errorCount: 0 }));
+  expect(mocks.bulkProgress).toHaveBeenCalledWith(3);
+  expect(mocks.getAllChains).toHaveBeenCalledTimes(1);
+  expect(screen.getByTestId('list').textContent).not.toContain('second');
+});
+
+it('批量删除回执丢失时回读列表核对真实剩余项，已删除条目不保留为失败', async () => {
   const items = [saved, { ...saved, id: 'remaining' }, { ...saved, id: 'lost-receipt' }];
   mocks.getAllChains.mockResolvedValue(items);
   await setup(); fireEvent.click(screen.getByRole('button', { name: 'list' }));
-  let resolve!: () => void;
-  mocks.deleteChain.mockImplementationOnce(() => new Promise<void>(done => { resolve = done; }));
-  mocks.deleteChain.mockRejectedValueOnce(new Error('合成未删除'));
-  mocks.deleteChain.mockRejectedValueOnce(new Error('合成删除回执丢失'));
+  mocks.bulkDeleteChains.mockRejectedValueOnce(new Error('合成删除回执丢失'));
   mocks.getAllChains.mockResolvedValueOnce([items[1]]);
   fireEvent.click(screen.getByRole('button', { name: '批量删除合成风格串' }));
-  await waitFor(() => expect(mocks.deleteChain).toHaveBeenCalledTimes(1));
-  expect(mocks.getAllChains).toHaveBeenCalledTimes(1);
-  expect(mocks.bulkProgress).not.toHaveBeenCalled();
-  await act(async () => resolve());
-  await waitFor(() => expect(mocks.bulkResult).toHaveBeenCalledWith({ remainingIds: ['remaining'], errorCount: 2 }));
-  expect(mocks.deleteChain.mock.calls.map(call => call[0])).toEqual(items.map(item => item.id));
-  expect(mocks.bulkProgress.mock.calls.map(call => call[0])).toEqual([1, 2, 3]);
+  await waitFor(() => expect(mocks.bulkResult).toHaveBeenCalledWith({ remainingIds: ['remaining'], errorCount: 1 }));
   expect(mocks.getAllChains).toHaveBeenCalledTimes(2);
   expect(screen.getByTestId('list').textContent).toContain('remaining');
   expect(screen.getByTestId('list').textContent).not.toContain('lost-receipt');
 });
 
-it('批量删除后的列表回读失败不能伪报成功或把旧列表当作真实剩余项', async () => {
+it('批量删除异常后的列表回读失败不能伪报成功或把旧列表当作真实剩余项', async () => {
   mocks.getAllChains.mockResolvedValue([saved]);
   await setup(); fireEvent.click(screen.getByRole('button', { name: 'list' }));
+  mocks.bulkDeleteChains.mockRejectedValueOnce(new Error('合成批删网络异常'));
   mocks.getAllChains.mockRejectedValueOnce(new Error('合成列表读取失败'));
   vi.spyOn(console, 'error').mockImplementation(() => {});
   fireEvent.click(screen.getByRole('button', { name: '批量删除合成风格串' }));
   await waitFor(() => expect(screen.getByRole('status').textContent).toBe('删除已提交，但列表刷新失败，请刷新后核对结果'));
-  expect(mocks.bulkResult).not.toHaveBeenCalled(); expect(mocks.deleteChain).toHaveBeenCalledExactlyOnceWith(saved.id);
+  expect(mocks.bulkResult).not.toHaveBeenCalled();
+  expect(mocks.bulkDeleteChains).toHaveBeenCalledTimes(1);
   expect(mocks.getAllChains).toHaveBeenCalledTimes(2);
 });
 

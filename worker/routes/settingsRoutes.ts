@@ -8,9 +8,9 @@ import { MEDIA_VARIANTS, validateMediaSource } from '../mediaValidation';
 import { normalizeChainTags } from '../../services/chainTags';
 import { DEFAULT_IMAGE_TAGGER_MODEL, findImageTaggerModel } from '../../services/imageTaggerModels.mjs';
 import { buildAitagImageFetch, getAitagImageCacheKeys } from './aitagRoutes';
-import { deletePromptLibraryLinksByChain, queuePromptLibraryLinkBackfill, recomputePromptLibraryLinksForChain } from './promptLibraryLinkRoutes';
+import { deletePromptLibraryLinksByChain, deletePromptLibraryLinksByChains, queuePromptLibraryLinkBackfill, recomputePromptLibraryLinksForChain } from './promptLibraryLinkRoutes';
 import { ensureLocalHistorySchema } from './historyRoutes';
-import { syncArtistChainUsage } from './artistChainUsage';
+import { syncArtistChainUsage, syncArtistChainUsageForDeleted } from './artistChainUsage';
 import { loadArtistUsageDictionary } from './artistUsageIndex';
 import { json, error, parseStoredJson, MAX_MANAGED_IMAGE_BYTES, type D1Database, type Env, type R2ObjectBody, type RouteContext } from './types';
 
@@ -214,35 +214,69 @@ function isMissingColumnError(e: any): boolean {
   return msg.includes('no column named') || msg.includes('no such column');
 }
 
+export type R2DeleteOutcome = 'deleted' | 'retained' | 'failed';
+
+const parseManagedAssetUrl = (url: string): { key: string; urls: string[]; needsEscapeBypass: boolean } | null => {
+    if (!url || !url.startsWith('/api/assets/')) return null;
+    let key: string;
+    try {
+        key = decodeURIComponent(url.slice('/api/assets/'.length));
+    } catch {
+        key = url.slice('/api/assets/'.length);
+    }
+    const urls = [...new Set([
+        url,
+        `/api/assets/${key}`,
+        `/api/assets/${encodeURIComponent(key)}`,
+        `/api/assets/${key.split('/').map(encodeURIComponent).join('/')}`,
+    ])];
+    return { key, urls, needsEscapeBypass: key.includes('"') || key.includes('\\') };
+};
+
 // Helper: Delete File from R2
-export async function deleteR2File(env: Env, url: string, db: D1Database) {
+export async function deleteR2File(env: Env, url: string, db: D1Database): Promise<R2DeleteOutcome | undefined> {
     if (!env.BUCKET || !url) return;
     await ensureHistoryRecycleSchema(db);
     // Check if it is a local API asset URL
-    if (url.startsWith('/api/assets/')) {
-        const key = decodeURIComponent(url.slice('/api/assets/'.length));
+    const parsed = parseManagedAssetUrl(url);
+    if (parsed) {
+        const { key, urls: assetUrls, needsEscapeBypass } = parsed;
+        const bypass = needsEscapeBypass ? 1 : 0;
         // 先提交条目变更，再核对全库引用；收藏与其他风格串可共用同一张封面。
-        const assetUrls = [...new Set([url, `/api/assets/${key}`, `/api/assets/${encodeURIComponent(key)}`,
-          `/api/assets/${key.split('/').map(encodeURIComponent).join('/')}`])];
+        // 所有 JSON 展开前均加基于 RFC 8259 的子串预过滤（兼容 \/ 与 \uXXXX 转义），无引用行不触发 json_each/json_tree。
         const reference = await db.prepare(`WITH asset_urls AS (SELECT value FROM json_each(?)) SELECT
           EXISTS(SELECT 1 FROM chains WHERE preview_image IN (SELECT value FROM asset_urls)) OR
-          EXISTS(SELECT 1 FROM chains c, json_each(CASE WHEN json_valid(c.params) THEN c.params ELSE '{}' END, '$._promptLibrary.references') r
-            WHERE json_extract(CASE WHEN json_valid(r.value) THEN r.value ELSE '{}' END, '$.url') IN (SELECT value FROM asset_urls)) OR
-          EXISTS(SELECT 1 FROM inspirations WHERE image_url IN (SELECT value FROM asset_urls) OR image_key = ?) OR
+          EXISTS(SELECT 1 FROM chains c
+            WHERE c.params IS NOT NULL
+              AND (instr(c.params, '_promptLibrary') > 0 OR instr(c.params, '\\u') > 0)
+              AND (? = 1 OR instr(c.params, '\\/') > 0 OR instr(c.params, '\\u') > 0 OR EXISTS(SELECT 1 FROM asset_urls u WHERE instr(c.params, u.value) > 0))
+              AND EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(c.params) THEN c.params ELSE '{}' END, '$._promptLibrary.references') r
+                WHERE json_extract(CASE WHEN json_valid(r.value) THEN r.value ELSE '{}' END, '$.url') IN (SELECT value FROM asset_urls))) OR
+          EXISTS(SELECT 1 FROM inspirations WHERE image_url IN (SELECT value FROM asset_urls)) OR
+          EXISTS(SELECT 1 FROM inspirations WHERE image_key = ?) OR
           EXISTS(SELECT 1 FROM local_generation_history WHERE image_key = ?) OR
-           EXISTS(SELECT 1 FROM local_generation_recycle_bin WHERE image_key = ?) OR
-           EXISTS(SELECT 1 FROM local_generation_recycle_bin b WHERE b.params IS NOT NULL AND trim(b.params) <> '' AND NOT json_valid(b.params)) OR
-           EXISTS(SELECT 1 FROM local_generation_recycle_bin b, json_tree(CASE WHEN json_valid(b.params) THEN b.params ELSE '{}' END) n
-             WHERE n.type = 'text' AND EXISTS(SELECT 1 FROM asset_urls u WHERE n.atom = u.value OR
-               (substr(n.atom,1,length(u.value)) = u.value AND substr(n.atom,length(u.value)+1,1) IN ('?','#')))) OR
+          EXISTS(SELECT 1 FROM local_generation_recycle_bin WHERE image_key = ?) OR
+          EXISTS(SELECT 1 FROM local_generation_recycle_bin b WHERE b.params IS NOT NULL AND trim(b.params) <> '' AND NOT json_valid(b.params)) OR
+          EXISTS(SELECT 1 FROM local_generation_recycle_bin b
+            WHERE b.params IS NOT NULL
+              AND (? = 1 OR instr(b.params, '\\/') > 0 OR instr(b.params, '\\u') > 0 OR EXISTS(SELECT 1 FROM asset_urls u WHERE instr(b.params, u.value) > 0))
+              AND EXISTS(SELECT 1 FROM json_tree(CASE WHEN json_valid(b.params) THEN b.params ELSE '{}' END) n
+                WHERE n.type = 'text' AND EXISTS(SELECT 1 FROM asset_urls u WHERE n.atom = u.value OR
+                  (substr(n.atom,1,length(u.value)) = u.value AND substr(n.atom,length(u.value)+1,1) IN ('?','#'))))) OR
           EXISTS(SELECT 1 FROM artists WHERE image_url IN (SELECT value FROM asset_urls) OR preview_url IN (SELECT value FROM asset_urls)) OR
-          EXISTS(SELECT 1 FROM artists, json_each(CASE WHEN json_valid(benchmarks) THEN benchmarks ELSE '[]' END)
-            WHERE json_each.value IN (SELECT value FROM asset_urls)) OR
-          EXISTS(SELECT 1 FROM settings WHERE key LIKE 'artist_sample_v1:%' AND
-            json_extract(CASE WHEN json_valid(value) THEN value ELSE '{}' END, '$.imageUrl') IN (SELECT value FROM asset_urls)) AS referenced`)
-          .bind(JSON.stringify(assetUrls), key, key, key)
+          EXISTS(SELECT 1 FROM artists a
+            WHERE a.benchmarks IS NOT NULL
+              AND (? = 1 OR instr(a.benchmarks, '\\/') > 0 OR instr(a.benchmarks, '\\u') > 0 OR EXISTS(SELECT 1 FROM asset_urls u WHERE instr(a.benchmarks, u.value) > 0))
+              AND EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(a.benchmarks) THEN a.benchmarks ELSE '[]' END) r
+                WHERE r.value IN (SELECT value FROM asset_urls))) OR
+          EXISTS(SELECT 1 FROM settings s
+            WHERE s.key >= 'artist_sample_v1:' AND s.key < 'artist_sample_v1;'
+              AND s.value IS NOT NULL
+              AND (? = 1 OR instr(s.value, '\\/') > 0 OR instr(s.value, '\\u') > 0 OR EXISTS(SELECT 1 FROM asset_urls u WHERE instr(s.value, u.value) > 0))
+              AND json_extract(CASE WHEN json_valid(s.value) THEN s.value ELSE '{}' END, '$.imageUrl') IN (SELECT value FROM asset_urls)) AS referenced`)
+          .bind(JSON.stringify(assetUrls), bypass, key, key, key, bypass, bypass, bypass)
           .first<{ referenced: number }>();
-        if (!reference || reference.referenced) return 'retained' as const;
+        if (!reference || reference.referenced) return 'retained';
         try {
             await env.BUCKET.delete(key);
             console.log(`Deleted old file: ${key}`);
@@ -250,7 +284,131 @@ export async function deleteR2File(env: Env, url: string, db: D1Database) {
             console.error(`Failed to delete file ${key}`, e);
             throw e;
         }
+        return 'deleted';
     }
+}
+
+/** 批量核对并清理无引用的 R2 资产：把 N 次引用核对合并为分块单次查询，保持与单删一致的防误删与损坏 JSON 保护。 */
+export async function deleteR2Files(
+    env: Env,
+    urls: Iterable<string>,
+    db: D1Database,
+    options?: { tolerateDeleteErrors?: boolean },
+): Promise<Map<string, R2DeleteOutcome>> {
+    const outcomes = new Map<string, R2DeleteOutcome>();
+    if (!env.BUCKET) return outcomes;
+    const byKey = new Map<string, { key: string; urls: Set<string>; needsEscapeBypass: boolean }>();
+    for (const url of urls) {
+        const parsed = parseManagedAssetUrl(url);
+        if (!parsed) continue;
+        const existing = byKey.get(parsed.key);
+        if (existing) {
+            for (const variant of parsed.urls) existing.urls.add(variant);
+            existing.needsEscapeBypass = existing.needsEscapeBypass || parsed.needsEscapeBypass;
+        } else {
+            byKey.set(parsed.key, { key: parsed.key, urls: new Set(parsed.urls), needsEscapeBypass: parsed.needsEscapeBypass });
+        }
+    }
+    const entries = [...byKey.values()];
+    if (!entries.length) return outcomes;
+    if (entries.length === 1) {
+        const [only] = entries;
+        const firstUrl = [...only.urls][0];
+        try {
+            const outcome = await deleteR2File(env, firstUrl, db);
+            if (outcome) outcomes.set(only.key, outcome);
+        } catch (e) {
+            if (!options?.tolerateDeleteErrors) throw e;
+            outcomes.set(only.key, 'failed');
+        }
+        return outcomes;
+    }
+
+    await ensureHistoryRecycleSchema(db);
+    const invalidBin = await db.prepare(
+        "SELECT EXISTS(SELECT 1 FROM local_generation_recycle_bin b WHERE b.params IS NOT NULL AND trim(b.params) <> '' AND NOT json_valid(b.params)) AS invalid",
+    ).first<{ invalid: number }>();
+    if (!invalidBin || invalidBin.invalid) {
+        for (const entry of entries) outcomes.set(entry.key, 'retained');
+        return outcomes;
+    }
+
+    for (let index = 0; index < entries.length; index += 50) {
+        const chunk = entries.slice(index, index + 50);
+        const pairs = chunk.flatMap(entry => [...entry.urls].map(url => [entry.key, url]));
+        const keys = chunk.map(entry => entry.key);
+        const bypass = chunk.some(entry => entry.needsEscapeBypass) ? 1 : 0;
+        const found = await db.prepare(`WITH asset_pairs AS MATERIALIZED (
+            SELECT json_extract(value, '$[0]') AS key, json_extract(value, '$[1]') AS url FROM json_each(?)
+          ),
+          asset_keys AS MATERIALIZED (
+            SELECT value AS key FROM json_each(?)
+          )
+          SELECT DISTINCT key FROM (
+            SELECT p.key FROM chains c JOIN asset_pairs p ON c.preview_image = p.url
+            UNION ALL
+            SELECT p.key FROM (
+              SELECT c.params FROM chains c
+              WHERE c.params IS NOT NULL
+                AND (instr(c.params, '_promptLibrary') > 0 OR instr(c.params, '\\u') > 0)
+                AND (? = 1 OR instr(c.params, '/api/assets/') > 0 OR instr(c.params, '\\/') > 0 OR instr(c.params, '\\u') > 0)
+            ) c,
+            json_each(CASE WHEN json_valid(c.params) THEN c.params ELSE '{}' END, '$._promptLibrary.references') r
+            JOIN asset_pairs p ON json_extract(CASE WHEN json_valid(r.value) THEN r.value ELSE '{}' END, '$.url') = p.url
+            UNION ALL
+            SELECT p.key FROM inspirations i JOIN asset_pairs p ON i.image_url = p.url
+            UNION ALL
+            SELECT k.key FROM inspirations i JOIN asset_keys k ON i.image_key = k.key
+            UNION ALL
+            SELECT k.key FROM local_generation_history h JOIN asset_keys k ON h.image_key = k.key
+            UNION ALL
+            SELECT k.key FROM local_generation_recycle_bin b JOIN asset_keys k ON b.image_key = k.key
+            UNION ALL
+            SELECT p.key FROM (
+              SELECT b.params FROM local_generation_recycle_bin b
+              WHERE b.params IS NOT NULL
+                AND (? = 1 OR instr(b.params, '\\/') > 0 OR instr(b.params, '\\u') > 0
+                  OR (instr(b.params, '/api/assets/') > 0 AND EXISTS(SELECT 1 FROM asset_pairs ap WHERE instr(b.params, ap.url) > 0)))
+            ) b,
+            json_tree(CASE WHEN json_valid(b.params) THEN b.params ELSE '{}' END) n
+            JOIN asset_pairs p ON n.type = 'text' AND (n.atom = p.url OR (substr(n.atom,1,length(p.url)) = p.url AND substr(n.atom,length(p.url)+1,1) IN ('?','#')))
+            UNION ALL
+            SELECT p.key FROM artists a JOIN asset_pairs p ON a.image_url = p.url OR a.preview_url = p.url
+            UNION ALL
+            SELECT p.key FROM (
+              SELECT a.benchmarks FROM artists a
+              WHERE a.benchmarks IS NOT NULL
+                AND (? = 1 OR instr(a.benchmarks, '/api/assets/') > 0 OR instr(a.benchmarks, '\\/') > 0 OR instr(a.benchmarks, '\\u') > 0)
+            ) a,
+            json_each(CASE WHEN json_valid(a.benchmarks) THEN a.benchmarks ELSE '[]' END) r
+            JOIN asset_pairs p ON r.value = p.url
+            UNION ALL
+            SELECT p.key FROM settings s
+            JOIN asset_pairs p ON json_extract(CASE WHEN json_valid(s.value) THEN s.value ELSE '{}' END, '$.imageUrl') = p.url
+            WHERE s.key >= 'artist_sample_v1:' AND s.key < 'artist_sample_v1;'
+              AND s.value IS NOT NULL
+              AND (? = 1 OR instr(s.value, '/api/assets/') > 0 OR instr(s.value, '\\/') > 0 OR instr(s.value, '\\u') > 0)
+          ) AS referenced`)
+          .bind(JSON.stringify(pairs), JSON.stringify(keys), bypass, bypass, bypass, bypass)
+          .all<{ key: string }>();
+        const referencedKeys = new Set((found.results || []).map(row => row.key));
+        for (const entry of chunk) {
+            if (referencedKeys.has(entry.key)) {
+                outcomes.set(entry.key, 'retained');
+                continue;
+            }
+            try {
+                await env.BUCKET.delete(entry.key);
+                console.log(`Deleted old file: ${entry.key}`);
+                outcomes.set(entry.key, 'deleted');
+            } catch (e) {
+                console.error(`Failed to delete file ${entry.key}`, e);
+                if (!options?.tolerateDeleteErrors) throw e;
+                outcomes.set(entry.key, 'failed');
+            }
+        }
+    }
+    return outcomes;
 }
 
 const isPrivateOrLocalImageHost = (hostname: string) => {
@@ -990,6 +1148,59 @@ export async function handleSettingsRoute(ctx: RouteContext): Promise<Response |
     }
     return json({ success: true, updatedAt: savedUpdatedAt });
   }
+  if (path === '/api/chains/bulk-delete' && method === 'POST') {
+    if (currentUser.role === 'guest') return error('Forbidden', 403);
+    const body = await request.json() as any;
+    const ids = Array.from(new Set((Array.isArray(body?.ids) ? body.ids : []).slice(0, 500).map((id: unknown) => String(id || '')).filter(Boolean))) as string[];
+    if (!ids.length) return json({ success: true, deletedIds: [], deniedIds: [], deletedCount: 0, imageCleanupFailedCount: 0 });
+    const rows: Array<{ id: string; user_id: string | null; preview_image: string | null; params: string | null }> = [];
+    for (let index = 0; index < ids.length; index += 90) {
+      const chunk = ids.slice(index, index + 90);
+      const found = await db.prepare(`SELECT id, user_id, preview_image, params FROM chains WHERE id IN (${chunk.map(() => '?').join(',')})`)
+        .bind(...chunk).all<{ id: string; user_id: string | null; preview_image: string | null; params: string | null }>();
+      rows.push(...(found.results || []));
+    }
+    const deniedIds: string[] = [];
+    const valid: typeof rows = [];
+    for (const row of rows) {
+      if (row.user_id && row.user_id !== currentUser.id && currentUser.role !== 'admin') deniedIds.push(row.id);
+      else valid.push(row);
+    }
+    const validIds = valid.map(row => row.id);
+    if (validIds.length) {
+      const deleteStatements = [];
+      for (let index = 0; index < validIds.length; index += 90) {
+        const chunk = validIds.slice(index, index + 90);
+        deleteStatements.push(db.prepare(`DELETE FROM chains WHERE id IN (${chunk.map(() => '?').join(',')})`).bind(...chunk));
+      }
+      await db.batch(deleteStatements);
+      try { await syncArtistChainUsageForDeleted(db, validIds); }
+      catch (cause) { console.error('画师收录统计批量更新失败，条目已删除', cause); }
+      try { await deletePromptLibraryLinksByChains(db, validIds); }
+      catch (cause) { console.error('提示词库关联批量清理失败，条目已删除', cause); }
+    }
+    const candidateUrls: string[] = [];
+    for (const row of valid) {
+      if (row.preview_image) candidateUrls.push(row.preview_image);
+      for (const url of promptLibraryReferenceUrls(parseStoredJson(row.params, {}))) candidateUrls.push(url);
+    }
+    let imageCleanupFailedCount = 0;
+    if (candidateUrls.length) {
+      try {
+        const outcomes = await deleteR2Files(env, candidateUrls, db, { tolerateDeleteErrors: true });
+        for (const outcome of outcomes.values()) {
+          if (outcome === 'failed') imageCleanupFailedCount++;
+        }
+      } catch (cause) {
+        console.error('批量删除条目后的图片引用核对失败，条目已删除', cause);
+        imageCleanupFailedCount = candidateUrls.length;
+      }
+    }
+    const deniedSet = new Set(deniedIds);
+    // 已不存在的条目（幂等）和本次成功删除的条目均不再保留在调用方列表；无权限项归入 deniedIds。
+    const deletedIds = ids.filter(id => !deniedSet.has(id));
+    return json({ success: true, deletedIds, deniedIds, deletedCount: validIds.length, imageCleanupFailedCount });
+  }
   if (chainIdMatch && method === 'DELETE') {
     if (currentUser.role === 'guest') return error('Forbidden', 403);
     const id = chainIdMatch[1];
@@ -1002,8 +1213,12 @@ export async function handleSettingsRoute(ctx: RouteContext): Promise<Response |
         // 条目删除后不再有归属：清掉指向它的关联（表缺失时自愈创建，不阻塞删除）。
         try { await deletePromptLibraryLinksByChain(db, id); }
         catch (cause) { console.error('提示词库关联清理失败，条目已删除', cause); }
-        if (chain.preview_image) await deleteR2File(env, chain.preview_image, db);
-        for (const url of promptLibraryReferenceUrls(parseStoredJson(chain.params, {}))) await deleteR2File(env, url, db);
+        const urls = [
+          ...(chain.preview_image ? [chain.preview_image] : []),
+          ...promptLibraryReferenceUrls(parseStoredJson(chain.params, {})),
+        ];
+        if (urls.length === 1) await deleteR2File(env, urls[0], db);
+        else if (urls.length > 1) await deleteR2Files(env, urls, db);
     }
     return json({ success: true });
   }
@@ -1061,10 +1276,8 @@ export async function handleSettingsRoute(ctx: RouteContext): Promise<Response |
     // edited list instead of leaving them orphaned forever.
     const retainedAssets = new Set([imageUrl, previewUrl, ...benchmarks].filter((url): url is string => typeof url === 'string' && url.length > 0));
     const previousAssets = [existing?.image_url, existing?.preview_url, ...oldBenchmarks]
-      .filter((url): url is string => typeof url === 'string' && url.length > 0);
-    for (const oldUrl of new Set(previousAssets)) {
-      if (!retainedAssets.has(oldUrl)) await deleteR2File(env, oldUrl, db);
-    }
+      .filter((url): url is string => typeof url === 'string' && url.length > 0 && !retainedAssets.has(url));
+    if (previousAssets.length) await deleteR2Files(env, previousAssets, db);
     return json({ success: true, benchmarks });
   }
   if (path.startsWith('/api/artists/') && method === 'DELETE') {
@@ -1072,16 +1285,18 @@ export async function handleSettingsRoute(ctx: RouteContext): Promise<Response |
     const artist = await db.prepare('SELECT name, benchmarks, preview_url, image_url FROM artists WHERE id = ?').bind(id).first<{name: string, benchmarks: string, preview_url: string, image_url: string}>();
     await db.prepare('DELETE FROM artists WHERE id = ?').bind(id).run();
     if (artist) {
-        // Delete all associated files
-        await deleteR2File(env, artist.image_url, db);
-        if (artist.preview_url) await deleteR2File(env, artist.preview_url, db);
+        // Delete all associated files in one batched reference check
+        const urls: string[] = [];
+        if (artist.image_url) urls.push(artist.image_url);
+        if (artist.preview_url) urls.push(artist.preview_url);
         if (artist.benchmarks) {
             // benchmarks 列损坏时回退为空数组，保证画师条目本身仍能删除
             const bms = parseStoredJson(artist.benchmarks, []);
             for (const url of Array.isArray(bms) ? bms : []) {
-                if (url) await deleteR2File(env, url, db);
+                if (typeof url === 'string' && url) urls.push(url);
             }
         }
+        if (urls.length) await deleteR2Files(env, urls, db);
     }
     return json({ success: true });
   }

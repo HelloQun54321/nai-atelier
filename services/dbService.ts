@@ -94,6 +94,49 @@ class DBService {
     await api.delete(`/chains/${id}`);
   }
 
+  async bulkDeleteChains(
+    ids: string[],
+    onProgress?: (completed: number) => void,
+  ): Promise<{ deletedIds: string[]; deniedIds: string[]; errorCount: number }> {
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    if (!uniqueIds.length) return { deletedIds: [], deniedIds: [], errorCount: 0 };
+    const deletedIds: string[] = [];
+    const deniedIds: string[] = [];
+    let errorCount = 0;
+    let completed = 0;
+    // 按 100 条分块提交，常规批删 1 次请求完成，超大批量仍可持续更新进度。
+    for (let offset = 0; offset < uniqueIds.length; offset += 100) {
+      const chunk = uniqueIds.slice(offset, offset + 100);
+      try {
+        const result = await api.post('/chains/bulk-delete', { ids: chunk });
+        if (Array.isArray(result?.deletedIds)) deletedIds.push(...result.deletedIds);
+        if (Array.isArray(result?.deniedIds)) deniedIds.push(...result.deniedIds);
+        if (Number(result?.imageCleanupFailedCount) > 0) errorCount += Number(result.imageCleanupFailedCount);
+        completed += chunk.length;
+        onProgress?.(completed);
+      } catch (cause: any) {
+        const status = Number(cause?.status);
+        const message = cause instanceof Error ? cause.message : '';
+        // 兼容尚未重启的旧 Worker：未注册 bulk-delete 路由时回退逐条删除。
+        if (status === 404 || status === 405 || /\b(?:404|405)\b/.test(message)) {
+          for (const id of chunk) {
+            try {
+              await this.deleteChain(id);
+              deletedIds.push(id);
+            } catch {
+              errorCount++;
+            }
+            completed += 1;
+            onProgress?.(completed);
+          }
+        } else {
+          throw cause;
+        }
+      }
+    }
+    return { deletedIds, deniedIds, errorCount };
+  }
+
   async getPromptLibraryTagNames(): Promise<string[]> {
     const result = await api.get('/prompt-library-tags');
     return readPromptLibraryTagNames(result?.tags);
