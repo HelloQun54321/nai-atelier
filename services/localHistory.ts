@@ -872,6 +872,38 @@ class LocalHistoryService {
         return buildBrowserHistoryOrder(await this.getBrowserPage(0, Number.MAX_SAFE_INTEGER), query);
     }
 
+    /** 按给定 ID 顺序批量读取历史条目（自动分片，跨页多选与全量导出共用）。 */
+    async getItemsByIds(rawIds: string[]): Promise<LocalGenItem[]> {
+        const ids = uniqueHistoryIds(rawIds);
+        if (!ids.length) return [];
+        const CHUNK_SIZE = 100;
+        const results: LocalGenItem[] = [];
+        if (await this.isRemoteEnabled()) {
+            for (let offset = 0; offset < ids.length; offset += CHUNK_SIZE) {
+                const slice = ids.slice(offset, offset + CHUNK_SIZE);
+                const response = await api.post('/local-history/browse-page', { ids: slice });
+                const rows = new Map<string, LocalGenItem>((response.items || []).map((item: LocalGenItem) => [item.id, item]));
+                for (const id of slice) {
+                    const row = rows.get(id);
+                    if (row) results.push(row);
+                }
+            }
+            return results;
+        }
+        const database = await this.open();
+        return new Promise((resolve, reject) => {
+            const transaction = database.transaction([STORE_NAME], 'readonly');
+            const store = transaction.objectStore(STORE_NAME);
+            const found = new Map<string, LocalGenItem>();
+            ids.forEach(id => {
+                const request = store.get(id);
+                request.onsuccess = () => { if (request.result) found.set(id, normalizeHistoryItem(request.result)); };
+            });
+            transaction.oncomplete = () => resolve(ids.flatMap(id => found.has(id) ? [found.get(id)!] : []));
+            transaction.onerror = () => reject(transaction.error);
+        });
+    }
+
     async getPage(page: number, pageSize: number, range?: LocalHistoryDateRange, includeCount = true): Promise<LocalHistoryPage> {
         if (range?.orderIds) {
             const ids = range.orderIds.slice(Math.max(0, page) * pageSize, (Math.max(0, page) + 1) * pageSize);

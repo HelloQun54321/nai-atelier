@@ -736,13 +736,13 @@ describe('历史连续浏览会话', () => {
 });
 
 describe('历史顶栏状态一致性', () => {
-    it('桌面多选与回收站直出顶栏，更多菜单仅保留按维护顺序排列的清理项', async () => {
+    it('桌面多选与回收站直出顶栏，更多菜单按序保留导出与清理项', async () => {
         await setup();
         expect(screen.queryByRole('button', { name: '管理' })).toBeNull();
         expect(screen.getByRole('button', { name: '批量选择图片' })).toBeTruthy();
         fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
         const dialog = within(screen.getByRole('dialog', { name: '更多操作' }));
-        expect(dialog.getAllByRole('button').map(button => button.textContent?.trim())).toEqual(['按时间清理历史…', '按数量保留最新…', '全部移入回收站…']);
+        expect(dialog.getAllByRole('button').map(button => button.textContent?.trim())).toEqual(['导出历史图片…', '按时间清理历史…', '按数量保留最新…', '全部移入回收站…']);
         expect(localHistory.delete).not.toHaveBeenCalled();
         expect(localHistory.keepOnly).not.toHaveBeenCalled();
     });

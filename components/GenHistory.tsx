@@ -14,7 +14,7 @@ import { ImageActivityContext, SmartImage } from './SmartImage';
 import { createUuid } from '../services/id';
 import { mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
-import { AlertTriangle, CalendarDays, Clock3, Footprints, Heart, HeartOff, Layers, ListChecks, LoaderCircle, Maximize2, MoreVertical, Save, Trash2, X } from 'lucide-react';
+import { AlertTriangle, CalendarDays, Clock3, Download, Footprints, Heart, HeartOff, Layers, ListChecks, LoaderCircle, Maximize2, MoreVertical, Save, Trash2, X } from 'lucide-react';
 import { CloseButton, EmptyState, IconButton, InlineSpinner, PageSpinner, ToolbarButton, ToolbarSearch, ToolbarSelect, WorkspaceChrome, WorkspaceToolbar } from './DesignSystem';
 import { buildMediaUrl, canUseMediaGateway } from '../services/mobileImageCache';
 import { useKeepAliveScrollRestore } from './useKeepAliveScrollRestore';
@@ -30,9 +30,11 @@ import { HistoryBrowseControls } from './HistoryBrowseControls';
 import { HistoryImageViewer } from './HistoryImageViewer';
 import { NAI_UPSCALE_FACTOR, UPSCALE_MAX_AREA, downloadUpscaledImage, upscaleConfirmMessage, upscaleHistoryImage, upscaleSupported } from '../services/naiUpscale';
 import { beginExportTarget } from '../services/exportLocation';
+import { batchDownloadImages, formatBatchExportSummary, formatTimestampFilename, type BatchDownloadProgress } from '../services/batchImageDownload';
 import { ToolbarCountBadge } from './ToolbarCountBadge';
 import { ListJumpButton } from './ListJumpButton';
 import { RecycleBinPanel, formatHistoryBinReasons } from './RecycleBinPanel';
+import { HistoryExportDialog } from './HistoryExportDialog';
 
 interface GenHistoryProps {
     currentUser: User;
@@ -258,6 +260,9 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
     };
     const moveBusyRef = useRef(false);
     const [moveBusy, setMoveBusy] = useState(false);
+    const [bulkDownloadProgress, setBulkDownloadProgress] = useState<BatchDownloadProgress | null>(null);
+    const bulkDownloadAbortRef = useRef<AbortController | null>(null);
+    const [showExportModal, setShowExportModal] = useState(false);
     // 缓存管理
     const pageCacheRef = useRef<Record<number, LocalGenItem[]>>({});
     const inflightPagesRef = useRef<Record<string, Promise<LocalHistoryPage>>>({});
@@ -834,6 +839,57 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
         if (selectedIds.size) await requestMove({ ids: [...selectedIds] });
     };
 
+    const handleBulkDownload = async () => {
+        if (bulkDownloadAbortRef.current || !selectedIds.size) return;
+        const orderIds = dateRangeRef.current.orderIds || [];
+        const selectedSet = new Set(selectedIds);
+        const orderedIds = [
+            ...orderIds.filter(id => selectedSet.has(id)),
+            ...[...selectedSet].filter(id => !orderIds.includes(id)),
+        ];
+        const controller = new AbortController();
+        bulkDownloadAbortRef.current = controller;
+        setBulkDownloadProgress({ completed: 0, total: orderedIds.length, exported: 0, skipped: 0, failed: 0, partCount: 0 });
+        try {
+            const known = new Map<string, LocalGenItem>();
+            for (const item of [...itemsRef.current, ...Object.values(pageCacheRef.current).flat()]) {
+                known.set(item.id, item);
+            }
+            const missingIds = orderedIds.filter(id => !known.has(id));
+            if (missingIds.length) {
+                const fetched = await localHistory.getItemsByIds(missingIds);
+                for (const item of fetched) known.set(item.id, item);
+            }
+            const targets = orderedIds
+                .map(id => known.get(id))
+                .filter((item): item is LocalGenItem => Boolean(item))
+                .map(item => ({
+                    id: item.id,
+                    imageUrl: item.imageUrl,
+                    filename: formatTimestampFilename(item.createdAt),
+                    createdAt: item.createdAt,
+                    generationData: { prompt: item.prompt, negativePrompt: item.negativePrompt, params: item.params },
+                }));
+            if (!targets.length) {
+                notify(t('未找到可下载的历史图片'), 'error');
+                return;
+            }
+            const result = await batchDownloadImages(targets, {
+                archivePrefix: 'NAI-历史导出',
+                signal: controller.signal,
+                onProgress: next => setBulkDownloadProgress(next),
+            });
+            const summary = formatBatchExportSummary(result);
+            notify(summary.message, summary.type);
+        } catch (error) {
+            if (error instanceof DOMException && error.name === 'AbortError') return;
+            notify(error instanceof Error ? error.message : t('批量下载失败'), 'error');
+        } finally {
+            bulkDownloadAbortRef.current = null;
+            setBulkDownloadProgress(null);
+        }
+    };
+
     const patchFavoriteState = (ids: Set<string>, favorite: boolean) => {
         const favoriteAt = favorite ? Date.now() : undefined;
         const patchItems = (source: LocalGenItem[]) => source.map(item => {
@@ -945,6 +1001,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
     };
 
     const openRecycleBin = () => afterManagementClose(() => setShowRecycleBin(true));
+    const openExportModal = () => afterManagementClose(() => setShowExportModal(true));
     const handleClearAll = () => afterManagementClose(() => { void requestMove({ clear: true }); });
 
     // 连续输入只接纳最后一个冻结预览，旧结果即使迟到也不得覆盖当前条件。
@@ -1094,9 +1151,10 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                             <ToolbarButton onClick={selectCurrentPage} className="!px-2.5">{t("全选本页")}</ToolbarButton>
                             <ToolbarButton onClick={invertCurrentPageSelection} className="!px-2.5">{t("反选本页")}</ToolbarButton>
                             <ToolbarButton onClick={() => setSelectedIds(new Set())} disabled={!selectedIds.size} className="!px-2.5">{t("清空选择")}</ToolbarButton>
-                            <ToolbarButton tone="favorite" aria-label={t("收藏选中")} title={t("收藏选中")} onClick={() => void handleBulkFavorite(true)} disabled={!selectedIds.size || selectionFavoritePending || moveBusy} className="!px-2.5"><Heart /><span className="toolbar-responsive-label hidden lg:inline">{t("收藏选中")}</span></ToolbarButton>
-                            <ToolbarButton aria-label={t("取消收藏")} title={t("取消收藏")} onClick={() => void handleBulkFavorite(false)} disabled={!selectedIds.size || selectionFavoritePending || moveBusy} className="!px-2.5"><HeartOff /><span className="toolbar-responsive-label hidden lg:inline">{t("取消收藏")}</span></ToolbarButton>
-                            <ToolbarButton tone="danger" aria-label={t("移入回收站")} title={t("移入回收站")} onClick={() => void handleBulkDelete()} disabled={!selectedIds.size || moveBusy || moveCapability !== 'remote'} className="ml-auto !px-2.5"><Trash2 /><span className="toolbar-responsive-label hidden lg:inline">{t("移入回收站")}</span></ToolbarButton>
+                            <ToolbarButton tone="favorite" aria-label={t("收藏选中")} title={t("收藏选中")} onClick={() => void handleBulkFavorite(true)} disabled={!selectedIds.size || selectionFavoritePending || moveBusy || Boolean(bulkDownloadProgress)} className="!px-2.5"><Heart /><span className="toolbar-responsive-label hidden lg:inline">{t("收藏选中")}</span></ToolbarButton>
+                            <ToolbarButton aria-label={t("取消收藏")} title={t("取消收藏")} onClick={() => void handleBulkFavorite(false)} disabled={!selectedIds.size || selectionFavoritePending || moveBusy || Boolean(bulkDownloadProgress)} className="!px-2.5"><HeartOff /><span className="toolbar-responsive-label hidden lg:inline">{t("取消收藏")}</span></ToolbarButton>
+                            <ToolbarButton aria-label={bulkDownloadProgress ? t("停止下载") : t("下载选中")} title={bulkDownloadProgress ? t("点击停止下载") : t("下载选中")} onClick={() => bulkDownloadProgress ? bulkDownloadAbortRef.current?.abort() : void handleBulkDownload()} disabled={(!selectedIds.size && !bulkDownloadProgress) || moveBusy} className="!px-2.5">{bulkDownloadProgress ? <LoaderCircle className="animate-spin" /> : <Download />}<span className="toolbar-responsive-label hidden lg:inline">{bulkDownloadProgress ? t("{0}/{1}", [bulkDownloadProgress.completed, bulkDownloadProgress.total]) : t("下载选中")}</span></ToolbarButton>
+                            <ToolbarButton tone="danger" aria-label={t("移入回收站")} title={t("移入回收站")} onClick={() => void handleBulkDelete()} disabled={!selectedIds.size || moveBusy || Boolean(bulkDownloadProgress) || moveCapability !== 'remote'} className="ml-auto !px-2.5"><Trash2 /><span className="toolbar-responsive-label hidden lg:inline">{t("移入回收站")}</span></ToolbarButton>
                         </div>
                         <ToolbarButton aria-label={t("退出多选")} title={t("退出多选")} onClick={exitSelectionMode} className="mobile-touch !px-2.5"><X /><span className="toolbar-responsive-label hidden md:inline">{t("退出多选")}</span></ToolbarButton>
                     </> : <>
@@ -1119,6 +1177,12 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                                 </IconButton>
                                 {showCleanMenu && !isMobileViewport && (
                                     <AnchoredToolbarPopover anchorRef={managementAnchorRef} title={t("更多操作")} width={256} onClose={() => setShowCleanMenu(false)}>
+                                        <button
+                                            type="button"
+                                            disabled={totalCount === 0} onClick={openExportModal}
+                                            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm border-b border-gray-200 mb-2 pb-3 dark:border-gray-800 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-40"
+                                        >
+                                            <Download className="h-4 w-4" />{t("导出历史图片…")}</button>
                                         <button
                                             type="button"
                                             disabled={moveBusy || moveCapability !== 'remote'} onClick={() => handleCleanMenuClick('days')}
@@ -1149,6 +1213,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                 <div className="space-y-2">
                             {newImageCount > 0 && <ToolbarButton className="w-full" onClick={() => { setShowCleanMenu(false); showNewImages(); }}>{t("新增 {0} 张图片 · 查看最新", [newImageCount])}</ToolbarButton>}
                             <button onClick={() => { setSelectionMode(true); setSelectedIds(new Set()); setShowCleanMenu(false); }} className="mobile-touch w-full rounded-xl bg-indigo-50 px-4 text-left text-sm font-bold text-indigo-600 dark:bg-indigo-950/40 dark:text-indigo-300">{t("批量选择图片")}</button>
+                            <button disabled={totalCount === 0} onClick={openExportModal} className="appearance-group mobile-touch w-full rounded-xl bg-gray-100 px-4 text-left text-sm font-medium dark:bg-gray-800 disabled:opacity-40">{t("导出历史图片…")}</button>
                             <button onClick={() => handleCleanMenuClick('days')} className="appearance-group mobile-touch w-full rounded-xl bg-gray-100 px-4 text-left text-sm dark:bg-gray-800">{t("按时间移入回收站…")}</button>
                             <button onClick={() => handleCleanMenuClick('count')} className="appearance-group mobile-touch w-full rounded-xl bg-gray-100 px-4 text-left text-sm dark:bg-gray-800">{t("只保留最近指定数量")}</button>
                             <button disabled={moveBusy || moveCapability !== 'remote'} onClick={handleClearAll} className="mobile-touch w-full rounded-xl bg-red-50 px-4 text-left text-sm font-bold text-red-600 dark:bg-red-950/40 dark:text-red-400">{t("全部移入回收站…")}</button>
@@ -1193,7 +1258,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                             )}
                           </section>)}
                         </div>
-                        {selectionMode && <div className="appearance-panel appearance-overlay mobile-safe-bottom fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom))] left-0 right-0 z-40 border-t border-gray-200 bg-white/95 p-2 backdrop-blur dark:border-gray-700 dark:bg-gray-900/95 md:hidden"><div className="mb-1 text-center text-xs font-bold dark:text-white">{t("多选模式 · 已选 {0} 张", [selectedIds.size])}</div><div className="grid grid-cols-3 gap-2"><button onClick={selectCurrentPage} className="mobile-touch rounded-xl bg-indigo-50 text-sm font-bold text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-200">{t("全选")}</button><button onClick={invertCurrentPageSelection} className="mobile-touch rounded-xl bg-indigo-50 text-sm font-bold text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-200">{t("反选")}</button><button onClick={exitSelectionMode} className="appearance-group mobile-touch rounded-xl bg-gray-100 text-sm font-bold dark:bg-gray-800">{t("退出")}</button><button onClick={() => void handleBulkFavorite(true)} disabled={!selectedIds.size || selectionFavoritePending || moveBusy} className="mobile-touch rounded-xl bg-rose-500 text-sm font-bold text-white disabled:opacity-40">{t("收藏")}</button><button onClick={() => void handleBulkFavorite(false)} disabled={!selectedIds.size || selectionFavoritePending || moveBusy} className="mobile-touch rounded-xl bg-rose-50 text-sm font-bold text-rose-600 disabled:opacity-40 dark:bg-rose-950/40 dark:text-rose-300">{t("取消收藏")}</button><button onClick={() => void handleBulkDelete()} disabled={!selectedIds.size || moveBusy || moveCapability !== 'remote'} className="mobile-touch rounded-xl bg-red-600 text-sm font-bold text-white disabled:opacity-40">{t("移入回收站")}</button></div></div>}
+                        {selectionMode && <div className="appearance-panel appearance-overlay mobile-safe-bottom fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom))] left-0 right-0 z-40 border-t border-gray-200 bg-white/95 p-2 backdrop-blur dark:border-gray-700 dark:bg-gray-900/95 md:hidden"><div className="mb-1 text-center text-xs font-bold dark:text-white">{bulkDownloadProgress ? t("正在下载 {0}/{1}", [bulkDownloadProgress.completed, bulkDownloadProgress.total]) : t("多选模式 · 已选 {0} 张", [selectedIds.size])}</div><div className="grid grid-cols-3 gap-2"><button onClick={selectCurrentPage} disabled={Boolean(bulkDownloadProgress)} className="mobile-touch rounded-xl bg-indigo-50 text-sm font-bold text-indigo-700 disabled:opacity-40 dark:bg-indigo-950/40 dark:text-indigo-200">{t("全选")}</button><button onClick={invertCurrentPageSelection} disabled={Boolean(bulkDownloadProgress)} className="mobile-touch rounded-xl bg-indigo-50 text-sm font-bold text-indigo-700 disabled:opacity-40 dark:bg-indigo-950/40 dark:text-indigo-200">{t("反选")}</button><button onClick={exitSelectionMode} disabled={Boolean(bulkDownloadProgress)} className="appearance-group mobile-touch rounded-xl bg-gray-100 text-sm font-bold disabled:opacity-40 dark:bg-gray-800">{t("退出")}</button></div><div className="mt-2 grid grid-cols-4 gap-2"><button onClick={() => void handleBulkFavorite(true)} disabled={!selectedIds.size || selectionFavoritePending || moveBusy || Boolean(bulkDownloadProgress)} className="mobile-touch rounded-xl bg-rose-500 text-xs font-bold text-white disabled:opacity-40">{t("收藏")}</button><button onClick={() => void handleBulkFavorite(false)} disabled={!selectedIds.size || selectionFavoritePending || moveBusy || Boolean(bulkDownloadProgress)} className="mobile-touch rounded-xl bg-rose-50 text-xs font-bold text-rose-600 disabled:opacity-40 dark:bg-rose-950/40 dark:text-rose-300">{t("取消收藏")}</button><button onClick={() => bulkDownloadProgress ? bulkDownloadAbortRef.current?.abort() : void handleBulkDownload()} disabled={(!selectedIds.size && !bulkDownloadProgress) || moveBusy} className="mobile-touch rounded-xl bg-indigo-600 text-xs font-bold text-white disabled:opacity-40">{bulkDownloadProgress ? t("停止") : t("下载")}</button><button onClick={() => void handleBulkDelete()} disabled={!selectedIds.size || moveBusy || Boolean(bulkDownloadProgress) || moveCapability !== 'remote'} className="mobile-touch rounded-xl bg-red-600 text-xs font-bold text-white disabled:opacity-40">{t("回收站")}</button></div></div>}
                         {/* 底部分页信息：跳页已移到顶栏，这里只报当前范围与加载状态。 */}
                         <div className="mt-12 md:mt-16">
                             {totalCount > 0 && <div ref={historyPageSentinelRef} data-history-load-more="true" className="h-1 w-full" aria-hidden="true" />}
@@ -1333,6 +1398,14 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
             </ImagePreviewPortal>)}
 
         </div>
+        <HistoryExportDialog
+            open={showExportModal}
+            onClose={() => setShowExportModal(false)}
+            currentQuery={browseQuery}
+            filteredCount={totalCount}
+            filteredOrderIds={dateRangeRef.current.orderIds}
+            notify={notify}
+        />
         {showMigrationArchive && migrationArchive && <RecycleBinPanel archive={migrationArchive} onRetryMigration={retryMigration} onBack={() => setShowMigrationArchive(false)} notify={notify} />}
         {showRecycleBin && !showMigrationArchive && <RecycleBinPanel onBack={() => setShowRecycleBin(false)} notify={notify} />}
     </>);

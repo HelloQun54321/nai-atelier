@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { EventEmitter } from 'node:events';
 import { createWorkspace, removeWorkspace } from '../support/workspace.mjs';
-import { exportWithPreferences, getDefaultExportDirectory, handleExportLocationRequest, saveExportFile } from '../../scripts/export-locations.mjs';
+import { exportWithPreferences, getDefaultExportDirectory, handleExportLocationRequest, normalizeExportRelativeDir, saveExportFile } from '../../scripts/export-locations.mjs';
 import { getStoragePreferences, updateStoragePreferences } from '../../scripts/storage-locations.mjs';
 
 test('导出状态仅展示安装版注入的真实默认目录，源码默认路径保持未知', async () => {
@@ -150,5 +150,78 @@ test('JSON 导出接受几 MiB 和几十 MiB 的合法 Base64，保存字节完�
     assert.equal((await readdir(directory)).length, 3);
     await updateStoragePreferences({ exportDir: join(root, 'missing') }, root);
     assert.equal((await request('eA==', 'unavailable.naiv4vibe')).status, 400);
+  } finally { removeWorkspace(root); }
+});
+
+test('批量目录导出支持日期子目录、跳过已有同名文件、批量预检并拦截路径穿越与 LAN 访问', async () => {
+  const root = createWorkspace('export-batch-');
+  const sendJson = async (body, canManage = true) => {
+    const req = Readable.from([Buffer.from(JSON.stringify(body))]);
+    req.method = 'POST'; req.url = '/api/local-maintenance/export-location'; req.headers = { 'x-nai-local-control': 'true' };
+    let status = 0, result;
+    const res = { writeHead(value) { status = value; }, end(value) { result = JSON.parse(value); } };
+    await handleExportLocationRequest(req, res, { workspace: root, canManage, systemDirectory: root });
+    return { status, result };
+  };
+  const sendStream = async (bytes, headers) => {
+    const req = Readable.from([Buffer.from(bytes)]);
+    req.method = 'POST'; req.url = '/api/local-maintenance/export-location';
+    req.headers = { 'content-type': 'application/octet-stream', 'x-nai-local-control': 'true', 'x-nai-export-size': String(bytes.length), ...headers };
+    let status = 0, result;
+    const res = { writeHead(value) { status = value; }, end(value) { result = JSON.parse(value); } };
+    await handleExportLocationRequest(req, res, { workspace: root, canManage: true, systemDirectory: root });
+    return { status, result };
+  };
+  try {
+    assert.equal(normalizeExportRelativeDir('2026-11-26'), '2026-11-26');
+    assert.throws(() => normalizeExportRelativeDir('../escape'), /子目录无效/);
+    assert.throws(() => normalizeExportRelativeDir('C:\\Windows'), /子目录无效/);
+
+    // LAN 禁止开启批量导出会话
+    assert.equal((await sendJson({ action: 'prepareBatch' }, false)).status, 403);
+
+    const prepared = await sendJson({ action: 'prepareBatch' });
+    assert.equal(prepared.status, 200);
+    assert.equal(prepared.result.directory, root);
+    const token = prepared.result.token;
+    assert.ok(token);
+
+    // 写入按日期子目录的图片
+    const first = await sendStream('png-1', {
+      'x-nai-export-batch-token': token,
+      'x-nai-export-filename': encodeURIComponent('NAI-1.png'),
+      'x-nai-export-subdir': encodeURIComponent('2026-11-26'),
+      'x-nai-export-skip-existing': '1',
+    });
+    assert.equal(first.status, 200);
+    assert.equal(first.result.saved, true);
+    assert.equal(await readFile(join(root, '2026-11-26', 'NAI-1.png'), 'utf8'), 'png-1');
+
+    // 同名文件启用 skipExisting 直接跳过且不覆盖原件
+    const dup = await sendStream('png-new', {
+      'x-nai-export-batch-token': token,
+      'x-nai-export-filename': encodeURIComponent('NAI-1.png'),
+      'x-nai-export-subdir': encodeURIComponent('2026-11-26'),
+      'x-nai-export-skip-existing': '1',
+    });
+    assert.equal(dup.status, 200);
+    assert.equal(dup.result.skipped, true);
+    assert.equal(await readFile(join(root, '2026-11-26', 'NAI-1.png'), 'utf8'), 'png-1');
+
+    // 批量查重准确区分已存在与未存在
+    const checked = await sendJson({
+      action: 'checkBatchExists',
+      token,
+      items: [
+        { filename: 'NAI-1.png', relativeDir: '2026-11-26' },
+        { filename: 'NAI-2.png', relativeDir: '2026-11-26' },
+      ],
+    });
+    assert.equal(checked.status, 200);
+    assert.deepEqual(checked.result.exists, [true, false]);
+
+    // 关闭会话后 token 失效
+    assert.equal((await sendJson({ action: 'closeBatch', token })).status, 200);
+    assert.equal((await sendJson({ action: 'checkBatchExists', token, items: [{ filename: 'NAI-1.png' }] })).status, 400);
   } finally { removeWorkspace(root); }
 });

@@ -364,19 +364,49 @@ export const readGenerationFromPng = async (blob: Blob): Promise<{ data: ImageGe
   }
 };
 
-export const downloadSharedImage = async (source: string, filename: string, clean = getCleanSharedImages(), data?: ImageGenerationData) => {
-  const target = beginExportTarget();
-  if (getImageDownloadFormat() === 'json') {
+export const predictSharedImageFilename = (
+  filename: string,
+  clean = getCleanSharedImages(),
+  format: ImageDownloadFormat = getImageDownloadFormat(),
+) => {
+  const name = filename.replace(/\.[^.]+$/, '') || 'NAI';
+  if (format === 'json') return `${name}.json`;
+  const extMatch = filename.match(/\.([^.]+)$/);
+  const ext = clean ? 'png' : (extMatch ? extMatch[1].toLowerCase() : 'png');
+  return `${name}${clean ? '-分享版' : ''}.${ext}`;
+};
+
+export const prepareSharedImageDownload = async (
+  source: string,
+  filename: string,
+  clean = getCleanSharedImages(),
+  data?: ImageGenerationData,
+  format: ImageDownloadFormat = getImageDownloadFormat(),
+): Promise<{ blob: Blob; filename: string; isJson: boolean }> => {
+  if (format === 'json') {
     // 选了 JSON 就只导生成信息：页面快照优先，没有就从 PNG 自带元数据里取。
     const blob = await readImage(source);
     const fromPng = await readGenerationFromPng(blob);
     const payload: ImageGenerationData | undefined = fromPng?.data ?? (hasImageGenerationData(data) ? data : undefined);
     const name = filename.replace(/\.[^.]+$/, '') || 'NAI';
-    await saveExportBlob(imageGenerationBlob(filename, payload, fromPng?.raw), `${name}.json`, target);
-    return;
+    return {
+      blob: imageGenerationBlob(filename, payload, fromPng?.raw),
+      filename: `${name}.json`,
+      isJson: true,
+    };
   }
   const blob = await prepareImage(source, clean, false, getSharedImageCustomText(), getSharedImageCleanContent());
-  await saveExportBlob(blob, imageSharingFilename(filename, blob, clean), target);
+  return {
+    blob,
+    filename: imageSharingFilename(filename, blob, clean),
+    isJson: false,
+  };
+};
+
+export const downloadSharedImage = async (source: string, filename: string, clean = getCleanSharedImages(), data?: ImageGenerationData) => {
+  const target = beginExportTarget();
+  const prepared = await prepareSharedImageDownload(source, filename, clean, data);
+  await saveExportBlob(prepared.blob, prepared.filename, target);
 };
 
 export const copySharedImage = async (source: string, clean = getCleanSharedImages(), data?: ImageGenerationData) => {

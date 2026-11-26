@@ -12,11 +12,20 @@ export interface ExportLocation {
   platform: 'desktop' | 'local' | 'browser' | 'android';
   systemDirectory?: string;
 }
-export interface ExportReceipt { saved: boolean; cancelled: boolean; path?: string; filename?: string; browserDownload?: boolean }
+export interface ExportReceipt { saved: boolean; cancelled: boolean; skipped?: boolean; path?: string; filename?: string; browserDownload?: boolean }
+export interface BatchExportFileReceipt { saved: boolean; skipped?: boolean; cancelled?: boolean; path?: string; filename?: string }
+export interface BatchExportSession {
+  kind: 'local-dir' | 'browser-dir' | 'zip';
+  directory?: string;
+  checkExisting?: (items: Array<{ filename: string; relativeDir?: string }>) => Promise<boolean[]>;
+  writeFile?: (blob: Blob, filename: string, options?: { relativeDir?: string; skipExisting?: boolean; signal?: AbortSignal }) => Promise<BatchExportFileReceipt>;
+  close: () => Promise<void>;
+}
 interface DirectoryHandle {
   name: string;
   queryPermission(options: { mode: 'readwrite' }): Promise<PermissionState>;
   requestPermission(options: { mode: 'readwrite' }): Promise<PermissionState>;
+  getDirectoryHandle?(name: string, options?: { create?: boolean }): Promise<DirectoryHandle>;
   getFileHandle(name: string, options?: { create: boolean }): Promise<{ createWritable(): Promise<{ write(blob: Blob): Promise<void>; close(): Promise<void>; abort(): Promise<void> }> }>;
   removeEntry(name: string): Promise<void>;
 }
@@ -50,9 +59,9 @@ async function directoryStore(value?: DirectoryHandle | null) {
     };
   });
 }
-async function localRequest(body?: Record<string, unknown>): Promise<ExportLocation & ExportReceipt> {
+async function localRequest(body?: Record<string, unknown>): Promise<ExportLocation & ExportReceipt & { token?: string; directory?: string; fallbackZip?: boolean; exists?: boolean[] }> {
   const controller = new AbortController();
-  const timeout = body?.action === 'pick' || body?.action === 'save' ? 310_000 : 15_000;
+  const timeout = body?.action === 'pick' || body?.action === 'save' || body?.action === 'prepareBatch' ? 310_000 : 15_000;
   const timer = setTimeout(() => controller.abort(), timeout);
   try {
     const response = await fetch(API, { ...(body ? { method: 'POST', headers: { 'content-type': 'application/json', 'x-nai-local-control': 'true' }, body: JSON.stringify(body) } : { cache: 'no-store' }), signal: controller.signal });
@@ -60,7 +69,7 @@ async function localRequest(body?: Record<string, unknown>): Promise<ExportLocat
     if (!response.ok) throw new Error(result.error || `导出设置读取失败 (${response.status})`);
     return { ...result, platform: window.atelierExports ? 'desktop' : result.platform };
   } catch (error) {
-    if (controller.signal.aborted) throw new Error(body?.action === 'pick' ? '文件夹选择等待超时，请重新选择文件夹' : '导出设置请求超时，请重试');
+    if (controller.signal.aborted) throw new Error(body?.action === 'pick' || body?.action === 'prepareBatch' ? '文件夹选择等待超时，请重新选择文件夹' : '导出设置请求超时，请重试');
     throw error;
   } finally { clearTimeout(timer); }
 }
@@ -70,16 +79,19 @@ export async function getExportLocation(): Promise<ExportLocation> {
   if (isLocal()) return localRequest();
   return browserState();
 }
-/** 打开真实写入位置；浏览器目录句柄的显示名称不能当作电脑路径。 */
-export async function openExportDirectory(receipt?: ExportReceipt): Promise<void> {
+/** 打开真实写入位置；支持直接传入批量导出目录或单次文件回执，浏览器句柄名称不当作电脑路径。 */
+export async function openExportDirectory(receipt?: ExportReceipt | { directory?: string }): Promise<void> {
   if (isAndroidApp() || !isLocal()) throw new Error('当前设备不支持打开导出文件夹');
   const absolute = (path: string) => !/[\x00-\x1f]/.test(path) && /^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+(?:[\\/]|$)|\/)/.test(path);
   let directory = '';
-  if (receipt?.saved && !receipt.cancelled && !receipt.browserDownload && receipt.path && absolute(receipt.path)) {
+  if (receipt && 'directory' in receipt && receipt.directory && absolute(receipt.directory)) {
+    directory = receipt.directory;
+  } else if (receipt && 'saved' in receipt && receipt.saved && !receipt.cancelled && !receipt.browserDownload && receipt.path && absolute(receipt.path)) {
     const index = Math.max(receipt.path.lastIndexOf('/'), receipt.path.lastIndexOf('\\'));
     if (index < receipt.path.length - 1) directory = receipt.path.slice(0, index === 0 ? 1 : /^[A-Za-z]:[\\/]/.test(receipt.path) && index === 2 ? 3 : index);
   }
-  if (!directory && !receipt?.browserDownload) {
+  const isBrowserDownload = receipt && 'browserDownload' in receipt ? Boolean(receipt.browserDownload) : false;
+  if (!directory && !isBrowserDownload) {
     const state = await getExportLocation();
     const path = state.mode === 'directory' ? state.directory : state.mode === 'system' ? state.systemDirectory : '';
     if (path && absolute(path)) directory = path;
@@ -144,22 +156,137 @@ export function beginExportTarget(): Promise<DirectoryHandle | undefined> | unde
     return pending;
   }
 }
-async function saveToBrowserDirectory(handle: DirectoryHandle, blob: Blob, filename: string): Promise<ExportReceipt> {
+async function resolveBrowserSubdir(root: DirectoryHandle, relativeDir: string | undefined, create: boolean): Promise<DirectoryHandle | null> {
+  const segments = (relativeDir || '').split('/').map(segment => segment.trim()).filter(Boolean);
+  let current: DirectoryHandle = root;
+  for (const segment of segments) {
+    if (!current.getDirectoryHandle) return root;
+    try {
+      current = await current.getDirectoryHandle(segment, { create });
+    } catch (error) {
+      if (!create && error instanceof DOMException && error.name === 'NotFoundError') return null;
+      throw error;
+    }
+  }
+  return current;
+}
+
+async function saveToBrowserDirectory(handle: DirectoryHandle, blob: Blob, filename: string, options?: { relativeDir?: string; skipExisting?: boolean }): Promise<ExportReceipt> {
+  const targetHandle = (await resolveBrowserSubdir(handle, options?.relativeDir, true)) || handle;
+  const prefix = options?.relativeDir ? `${handle.name}/${options.relativeDir}` : handle.name;
   const extension = filename.match(/\.[^.]+$/)?.[0] || '', stem = filename.slice(0, filename.length - extension.length);
-  for (let index = 0; index < 10000; index++) {
+  const maxAttempts = options?.skipExisting ? 1 : 10000;
+  for (let index = 0; index < maxAttempts; index++) {
     const name = index ? `${stem} (${index})${extension}` : filename;
-    try { await handle.getFileHandle(name); continue; }
+    try {
+      await targetHandle.getFileHandle(name);
+      if (options?.skipExisting) return { saved: false, skipped: true, cancelled: false, filename: name, path: `${prefix}/${name}` };
+      continue;
+    }
     catch (error) {
       if (error instanceof DOMException && error.name === 'TypeMismatchError') continue;
       if (!(error instanceof DOMException) || error.name !== 'NotFoundError') throw error;
     }
-    const file = await handle.getFileHandle(name, { create: true });
+    const file = await targetHandle.getFileHandle(name, { create: true });
     let writable: Awaited<ReturnType<typeof file.createWritable>> | undefined;
     try { writable = await file.createWritable(); await writable.write(blob); await writable.close(); }
-    catch (error) { await writable?.abort().catch(() => {}); await handle.removeEntry(name).catch(() => {}); throw error; }
-    return { saved: true, cancelled: false, filename: name, path: `${handle.name}/${name}` };
+    catch (error) { await writable?.abort().catch(() => {}); await targetHandle.removeEntry(name).catch(() => {}); throw error; }
+    return { saved: true, skipped: false, cancelled: false, filename: name, path: `${prefix}/${name}` };
   }
   throw new Error('导出目录中的同名文件过多');
+}
+
+/**
+ * 打开批量导出会话：
+ * - 电脑本机（桌面版／localhost）：整批只确定一次目标文件夹，逐张流式写入普通文件（不限 2 GiB、不爆内存）；
+ * - 非本机且启用目录权限的浏览器：直写所选目录；
+ * - Android／手机局域网／无目录权限浏览器：返回 kind='zip'，由上层按安全体积自动分卷打包下载。
+ */
+export async function openBatchExportSession(options: { forcePick?: boolean; target?: ReturnType<typeof beginExportTarget> } = {}): Promise<BatchExportSession> {
+  if (!isAndroidApp() && isLocal()) {
+    const prepared = await localRequest({ action: 'prepareBatch', forcePick: Boolean(options.forcePick) });
+    if (prepared.cancelled) throw new DOMException('已取消保存', 'AbortError');
+    if (prepared.fallbackZip || !prepared.token) {
+      return { kind: 'zip', close: async () => {} };
+    }
+    const token = prepared.token;
+    const directory = prepared.directory || '';
+    return {
+      kind: 'local-dir',
+      directory,
+      checkExisting: async items => {
+        if (!items.length) return [];
+        const response = await localRequest({ action: 'checkBatchExists', token, items });
+        return Array.isArray(response.exists) ? response.exists : items.map(() => false);
+      },
+      writeFile: async (blob, filename, writeOptions) => {
+        if (blob.size > 2 * 1024 * 1024 * 1024) throw new Error('导出文件超过 2 GiB 上限');
+        const controller = new AbortController();
+        const onAbort = () => controller.abort();
+        writeOptions?.signal?.addEventListener('abort', onAbort, { once: true });
+        const timer = setTimeout(() => controller.abort(), 310_000);
+        try {
+          if (writeOptions?.signal?.aborted) throw new DOMException('已取消导出', 'AbortError');
+          const headers: Record<string, string> = {
+            'content-type': 'application/octet-stream',
+            'x-nai-local-control': 'true',
+            'x-nai-export-batch-token': token,
+            'x-nai-export-filename': encodeURIComponent(filename),
+            'x-nai-export-size': String(blob.size),
+          };
+          if (writeOptions?.relativeDir) headers['x-nai-export-subdir'] = encodeURIComponent(writeOptions.relativeDir);
+          if (writeOptions?.skipExisting) headers['x-nai-export-skip-existing'] = '1';
+          const response = await fetch(API, { method: 'POST', headers, body: blob, signal: controller.signal });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.error || `导出文件保存失败 (${response.status})`);
+          return result as BatchExportFileReceipt;
+        } catch (error) {
+          if (writeOptions?.signal?.aborted) throw new DOMException('已取消导出', 'AbortError');
+          if (controller.signal.aborted) throw new Error('导出文件传输超时，请重试');
+          throw error;
+        } finally {
+          clearTimeout(timer);
+          writeOptions?.signal?.removeEventListener('abort', onAbort);
+        }
+      },
+      close: async () => {
+        await localRequest({ action: 'closeBatch', token }).catch(() => {});
+      },
+    };
+  }
+  if (!isAndroidApp() && !isLocal() && (options.forcePick || browserMode() !== 'system')) {
+    const choose = picker();
+    let handle: DirectoryHandle | undefined;
+    if (options.forcePick && choose) {
+      handle = await choose.call(window, { mode: 'readwrite', id: 'nai-exports' });
+    } else if (options.target) {
+      handle = await options.target;
+    } else if (browserMode() !== 'system') {
+      handle = await directoryStore();
+    }
+    if (handle && await handle.queryPermission({ mode: 'readwrite' }) === 'granted') {
+      return {
+        kind: 'browser-dir',
+        directory: handle.name,
+        checkExisting: async items => {
+          const results: boolean[] = [];
+          for (const item of items) {
+            const sub = await resolveBrowserSubdir(handle!, item.relativeDir, false);
+            if (!sub) { results.push(false); continue; }
+            try { await sub.getFileHandle(item.filename); results.push(true); }
+            catch { results.push(false); }
+          }
+          return results;
+        },
+        writeFile: async (blob, filename, writeOptions) => {
+          const write = () => saveToBrowserDirectory(handle!, blob, filename, writeOptions);
+          return navigator.locks ? navigator.locks.request('nai-export-directory-write', write) : write();
+        },
+        close: async () => {},
+      };
+    }
+  }
+  return { kind: 'zip', close: async () => {} };
 }
 const blobBase64 = (blob: Blob): Promise<string> => new Promise((resolve, reject) => {
   const reader = new FileReader();

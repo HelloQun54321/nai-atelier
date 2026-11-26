@@ -2,7 +2,7 @@ import { confirmationCostScope } from '../services/dailyConfirmation';
 import { flushSync } from 'react-dom';
 import { copyTagText } from '../services/externalImageTags';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Ban, ChevronDown, ChevronLeft, ChevronRight, Copy, CopyPlus, Heart, Layers, Dice5, FlaskConical, ImagePlus, ListChecks, LoaderCircle, PanelLeft, Pin, Plus, Save, Settings2, SlidersHorizontal, Trash2, Users, X } from 'lucide-react';
+import { Ban, ChevronDown, ChevronLeft, ChevronRight, Copy, CopyPlus, Download, Heart, Layers, Dice5, FlaskConical, ImagePlus, ListChecks, LoaderCircle, PanelLeft, Pin, Plus, Save, Settings2, SlidersHorizontal, Trash2, Users, X } from 'lucide-react';
 import type { LocalGenItem, PromptChain } from '../types';
 import { MobileBottomSheet, MobileOverflowMenu } from './MobileUI';
 import { getLanguage, t, useLanguage } from '../services/i18n';
@@ -59,6 +59,7 @@ import { isRealCloudQueueWaiting, resolveGenerationStatus } from '../services/ge
 import { useMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { useMasonryColumnCount } from './ShortestColumnMasonry';
 import { useKeepAliveScrollRestore } from './useKeepAliveScrollRestore';
+import { batchDownloadImages, formatBatchExportSummary, type BatchDownloadProgress } from '../services/batchImageDownload';
 
 interface Props {
   active: boolean; chains: PromptChain[]; enforceFreeStepLimit: boolean; generationStreamPreview: boolean; selectionFocusEnabled?: boolean;
@@ -1109,9 +1110,44 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
     return () => window.clearInterval(timer);
   }, [isGeneratingLive, liveTimerResetKey]);
   const liveElapsedLabel = isGeneratingLive && liveElapsedMs >= 100 ? formatGenerationDuration(liveElapsedMs) : '';
+  const [bulkDownloadProgress, setBulkDownloadProgress] = useState<BatchDownloadProgress | null>(null);
+  const bulkDownloadAbortRef = useRef<AbortController | null>(null);
   const pendingBatchCount = continuousGenerationEnabled ? Math.min(24, roundPending.length) : Math.min(1, roundPending.length);
   const selectedPending = experiment ? rollPendingCandidates(experiment, images, chosen.map(candidate => candidate.id)) : [];
   const saveable = chosen.filter(candidate => images.has(candidate.id) && !candidate.archived && !candidate.savedChainId);
+  const downloadableCandidates = chosen.filter(candidate => images.has(candidate.id));
+  const downloadChosen = async () => {
+    if (bulkDownloadAbortRef.current || !downloadableCandidates.length) return;
+    const controller = new AbortController();
+    bulkDownloadAbortRef.current = controller;
+    setBulkDownloadProgress({ completed: 0, total: downloadableCandidates.length, exported: 0, skipped: 0, failed: 0, partCount: 0 });
+    try {
+      const batchItems = downloadableCandidates.flatMap(candidate => {
+        const item = images.get(candidate.id);
+        if (!item) return [];
+        return [{
+          id: item.id,
+          imageUrl: item.imageUrl,
+          filename: `roll-${item.id}.png`,
+          createdAt: item.createdAt,
+          generationData: { prompt: item.prompt, negativePrompt: item.negativePrompt, params: item.params },
+        }];
+      });
+      const result = await batchDownloadImages(batchItems, {
+        archivePrefix: 'NAI-Roll导出',
+        signal: controller.signal,
+        onProgress: next => setBulkDownloadProgress(next),
+      });
+      const summary = formatBatchExportSummary(result);
+      notify(summary.message, summary.type);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      notify(error instanceof Error ? error.message : t('批量下载失败'), 'error');
+    } finally {
+      bulkDownloadAbortRef.current = null;
+      setBulkDownloadProgress(null);
+    }
+  };
   const canStart = !frozen && !working && (chainArtistSource !== undefined || (!libraryLoading && !libraryError && library.length > 0)) && (!experiment || historyReady) && (!sampledOnly || (sampledTags !== null && (effectiveLibrary.length > 0 || pinnedArtists.length >= roundRules.maxArtists)));
   return <div ref={rootRef} className="workspace-canvas flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-gray-50 text-gray-900 dark:bg-gray-900 dark:text-gray-100" data-roll-page="true">
     <WorkspaceChrome>
@@ -1124,18 +1160,20 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
           <ToolbarButton aria-label={t('选择已收藏图片')} title={t('选择已收藏图片')} disabled={frozen || !visibleFavorited.length} onClick={() => setSelectedIds(new Set(visibleFavorited.map(candidate => candidate.id)))} className="!px-2.5 max-md:hidden">{t('选择已收藏图片')}</ToolbarButton>
           <ToolbarButton aria-label={t('选择未收藏图片')} title={t('选择未收藏图片')} disabled={frozen || !visibleUnfavorited.length} onClick={() => setSelectedIds(new Set(visibleUnfavorited.map(candidate => candidate.id)))} className="!px-2.5 max-md:hidden">{t('选择未收藏图片')}</ToolbarButton>
           <ToolbarButton aria-label={t('清空选择')} title={t('清空选择')} disabled={frozen || !chosen.length} onClick={() => setSelectedIds(new Set())} className="!px-2.5 max-md:hidden">{t('清空选择')}</ToolbarButton>
-          <ToolbarButton tone="primary" aria-label={t('保存所选')} title={t('保存所选')} disabled={frozen || !historyReady || !saveable.length} onClick={() => saveChosen()} className="!px-2.5"><Save /><span className="toolbar-responsive-label hidden md:inline">{t('保存所选')}</span></ToolbarButton>
-          {!!selectedPending.length && <ToolbarButton data-agent-action="business" aria-label={`${t('生成所选')} · ${Math.min(selectedPending.length, continuousGenerationEnabled ? 24 : 1)}`} title={!continuousGenerationEnabled && selectedPending.length > 1 ? t('连续生成已关闭，本次只生成 1 张，剩余 {0} 张', [selectedPending.length]) : t('生成所选')} disabled={frozen || working || !historyReady} onClick={() => generatePending(selectedPending.map(candidate => candidate.id))} className="!px-2.5"><ImagePlus /><span className="toolbar-responsive-label hidden md:inline">{t('生成所选')} · {Math.min(selectedPending.length, continuousGenerationEnabled ? 24 : 1)}</span><span className="toolbar-responsive-compact md:hidden tabular-nums">{Math.min(selectedPending.length, continuousGenerationEnabled ? 24 : 1)}</span></ToolbarButton>}
-          <ToolbarButton tone="danger" aria-label={t('删除所选')} title={t('删除所选')} disabled={frozen || !chosen.length} onClick={() => deleteCandidates(chosen.map(candidate => candidate.id))} className="ml-auto !px-2.5"><Trash2 /><span className="toolbar-responsive-label hidden md:inline">{t('删除所选')}</span></ToolbarButton>
+          <ToolbarButton tone="primary" aria-label={t('保存所选')} title={t('保存所选')} disabled={frozen || Boolean(bulkDownloadProgress) || !historyReady || !saveable.length} onClick={() => saveChosen()} className="!px-2.5"><Save /><span className="toolbar-responsive-label hidden md:inline">{t('保存所选')}</span></ToolbarButton>
+          <ToolbarButton aria-label={bulkDownloadProgress ? t('停止下载') : t('下载所选')} title={bulkDownloadProgress ? t('点击停止下载') : t('下载所选')} disabled={frozen || (!bulkDownloadProgress && (!historyReady || !downloadableCandidates.length))} onClick={() => bulkDownloadProgress ? bulkDownloadAbortRef.current?.abort() : void downloadChosen()} className="!px-2.5">{bulkDownloadProgress ? <LoaderCircle className="animate-spin" /> : <Download />}<span className="toolbar-responsive-label hidden md:inline">{bulkDownloadProgress ? t('{0}/{1}', [bulkDownloadProgress.completed, bulkDownloadProgress.total]) : t('下载所选')}</span></ToolbarButton>
+          {!!selectedPending.length && <ToolbarButton data-agent-action="business" aria-label={`${t('生成所选')} · ${Math.min(selectedPending.length, continuousGenerationEnabled ? 24 : 1)}`} title={!continuousGenerationEnabled && selectedPending.length > 1 ? t('连续生成已关闭，本次只生成 1 张，剩余 {0} 张', [selectedPending.length]) : t('生成所选')} disabled={frozen || Boolean(bulkDownloadProgress) || working || !historyReady} onClick={() => generatePending(selectedPending.map(candidate => candidate.id))} className="!px-2.5"><ImagePlus /><span className="toolbar-responsive-label hidden md:inline">{t('生成所选')} · {Math.min(selectedPending.length, continuousGenerationEnabled ? 24 : 1)}</span><span className="toolbar-responsive-compact md:hidden tabular-nums">{Math.min(selectedPending.length, continuousGenerationEnabled ? 24 : 1)}</span></ToolbarButton>}
+          <ToolbarButton tone="danger" aria-label={t('删除所选')} title={t('删除所选')} disabled={frozen || Boolean(bulkDownloadProgress) || !chosen.length} onClick={() => deleteCandidates(chosen.map(candidate => candidate.id))} className="ml-auto !px-2.5"><Trash2 /><span className="toolbar-responsive-label hidden md:inline">{t('删除所选')}</span></ToolbarButton>
         </div>
         <MobileOverflowMenu className="md:hidden" items={[
-          { label: '全选筛选结果', disabled: frozen, onClick: () => setSelectedIds(new Set(visible.map(candidate => candidate.id))) },
-          { label: '反选筛选结果', disabled: frozen, onClick: () => setSelectedIds(new Set(visible.filter(candidate => !selectedIds.has(candidate.id)).map(candidate => candidate.id))) },
-          { label: '选择已收藏图片', disabled: frozen || !visibleFavorited.length, onClick: () => setSelectedIds(new Set(visibleFavorited.map(candidate => candidate.id))) },
-          { label: '选择未收藏图片', disabled: frozen || !visibleUnfavorited.length, onClick: () => setSelectedIds(new Set(visibleUnfavorited.map(candidate => candidate.id))) },
-          { label: '清空选择', disabled: frozen || !chosen.length, onClick: () => setSelectedIds(new Set()) },
+          { label: bulkDownloadProgress ? '停止下载' : '下载所选', icon: bulkDownloadProgress ? <LoaderCircle className="animate-spin" /> : <Download />, disabled: frozen || (!bulkDownloadProgress && (!historyReady || !downloadableCandidates.length)), onClick: () => bulkDownloadProgress ? bulkDownloadAbortRef.current?.abort() : void downloadChosen() },
+          { label: '全选筛选结果', disabled: frozen || Boolean(bulkDownloadProgress), onClick: () => setSelectedIds(new Set(visible.map(candidate => candidate.id))) },
+          { label: '反选筛选结果', disabled: frozen || Boolean(bulkDownloadProgress), onClick: () => setSelectedIds(new Set(visible.filter(candidate => !selectedIds.has(candidate.id)).map(candidate => candidate.id))) },
+          { label: '选择已收藏图片', disabled: frozen || Boolean(bulkDownloadProgress) || !visibleFavorited.length, onClick: () => setSelectedIds(new Set(visibleFavorited.map(candidate => candidate.id))) },
+          { label: '选择未收藏图片', disabled: frozen || Boolean(bulkDownloadProgress) || !visibleUnfavorited.length, onClick: () => setSelectedIds(new Set(visibleUnfavorited.map(candidate => candidate.id))) },
+          { label: '清空选择', disabled: frozen || Boolean(bulkDownloadProgress) || !chosen.length, onClick: () => setSelectedIds(new Set()) },
         ]} />
-        <ToolbarButton aria-label={t('退出多选')} title={t('退出多选')} disabled={frozen} onClick={() => { setSelecting(false); setSelectedIds(new Set()); }} className="!px-2.5"><X /><span className="toolbar-responsive-label hidden md:inline">{t('退出多选')}</span></ToolbarButton>
+        <ToolbarButton aria-label={t('退出多选')} title={t('退出多选')} disabled={frozen || Boolean(bulkDownloadProgress)} onClick={() => { setSelecting(false); setSelectedIds(new Set()); }} className="!px-2.5"><X /><span className="toolbar-responsive-label hidden md:inline">{t('退出多选')}</span></ToolbarButton>
       </> : <>
         {/* 左侧：Roll 列表开关；用侧栏图标区分于右侧生图按钮，桌面开合左栏，手机打开底部面板。 */}
         {isMobile
