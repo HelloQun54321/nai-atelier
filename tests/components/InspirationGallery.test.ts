@@ -382,8 +382,8 @@ it.each([390, 1280])('宽度 %s：同一收藏命中多个夹，批量部分选�
     expect(screen.getByRole('button', { name: '选择收藏夹：two' }).textContent).toContain('2');
     fireEvent.click(screen.getByRole('button', { name: /全部\s+3/ }));
   }
-  // 手机分类收在筛选层，归属管理则直接在同一批量工具位置打开。
-  fireEvent.click(screen.getByRole('button', { name: '批量选择图片' })); fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' }));
+  // 手机分类收在筛选层，归属管理则直接从多选菜单打开。
+  fireEvent.click(screen.getByRole('button', { name: '批量选择图片' })); openSelectionMenu(); fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' }));
   fireEvent.click(screen.getByRole('button', { name: '管理收藏夹' }));
   expect((screen.getByRole('checkbox', { name: /one/ }) as HTMLInputElement).indeterminate).toBe(true);
   fireEvent.click(screen.getByRole('checkbox', { name: /one/ }));
@@ -394,7 +394,7 @@ it.each([390, 1280])('宽度 %s：同一收藏命中多个夹，批量部分选�
   await waitFor(() => expect(db.bulkUpdateInspirations).toHaveBeenLastCalledWith(['both', 'second', 'none'], { removeBoardIds: ['one'] }));
   await waitFor(() => expect(props.onRefresh).toHaveBeenCalledTimes(2));
   expect(getCollectionBoardIds(data[0])).toEqual(['two']); expect(getCollectionBoardIds(data[1])).toEqual(['two']); expect(getCollectionBoardIds(data[2])).toEqual([]);
-  fireEvent.click(within(screen.getByRole('dialog', { name: '管理收藏夹' })).getByRole('button', { name: '完成' }));
+  fireEvent.click(within(screen.getByRole('dialog', { name: '设置收藏夹' })).getByRole('button', { name: '完成' }));
   fireEvent.click(screen.getByRole('button', { name: '退出多选' }));
   if (width < 768) fireEvent.click(screen.getByRole('button', { name: '展开收藏分类' }));
   fireEvent.click((width < 768 ? within(screen.getByRole('dialog', { name: '收藏分类' })) : screen).getByRole('button', { name: /未整理\s+1/ }));
@@ -632,6 +632,7 @@ it('新建的 0 页标签立即进入详情、批量添加及手动收录选择�
   fireEvent.click(screen.getByRole('button', { name: '关闭' }));
   enterCollectionSelection();
   fireEvent.click(within(view.container).getAllByRole('button', { name: '选择收藏' })[0]);
+  openSelectionMenu();
   fireEvent.click(screen.getByRole('button', { name: '编辑标签' }));
   fireEvent.click(screen.getByRole('button', { name: '选择已有标签' }));
   fireEvent.click(within(screen.getByRole('dialog', { name: '选择已有标签' })).getByRole('button', { name: '#构图分类' }));
@@ -655,6 +656,11 @@ it('新建的 0 页标签立即进入详情、批量添加及手动收录选择�
 });
 const enterCollectionSelection = () => {
   fireEvent.click(screen.getByRole('button', { name: '批量选择图片' }));
+};
+const openSelectionMenu = () => {
+  const trigger = screen.getByRole('button', { name: /^批量操作/ });
+  if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger);
+  return trigger;
 };
 const openCollectionTagManager = () => {
   fireEvent.click(screen.getByRole('button', { name: /^筛选(?: \d+)?$/ }));
@@ -769,7 +775,7 @@ it('展开分类后进入多选仍可拖入收藏夹', async () => {
   await screen.findByRole('button', { name: '选择收藏夹：角色设计' });
   const card = screen.getByText(mockInspirations[1].title).closest('article')!;
   selectCollectionCard(card);
-  expect(screen.getByText('已选 1 个作品，共 1 页')).toBeTruthy();
+  expect(screen.getByText('已选 1 个作品')).toBeTruthy();
   const folder = screen.getByRole('button', { name: '选择收藏夹：角色设计' }).closest('[data-collection-folder]')!;
   const dataTransfer = dragData();
   fireEvent.dragStart(card, { dataTransfer }); fireEvent.drop(folder, { dataTransfer });
@@ -1001,11 +1007,12 @@ describe('InspirationGallery 来源筛选与未整理心智', () => {
     }));
     fireEvent.change(screen.getByPlaceholderText('搜索标题、提示词或标签…'), { target: { value: '图' } });
     enterCollectionSelection();
+    openSelectionMenu();
     fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' }));
-    expect(screen.getByText('已选 3 个作品，共 3 页')).toBeTruthy();
-    expect(within(screen.getByRole('banner')).getByRole('button', { name: '退出多选' }).textContent).toContain('退出多选');
+    expect(within(screen.getByRole('banner')).getByText('已选 3 个作品')).toBeTruthy();
+    expect(within(screen.getByRole('banner')).getByRole('button', { name: '退出多选' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '退出多选' }));
-    expect(screen.queryByText('已选 3 个作品，共 3 页')).toBeNull();
+    expect(screen.queryByText('已选 3 个作品')).toBeNull();
     expect(screen.getByRole('button', { name: '批量选择图片' })).toBeTruthy();
   });
 
@@ -1136,9 +1143,9 @@ it('手机长按只显露删除，松手不打开详情；批量选择由多选�
   expect(fireEvent.dragStart(card, { dataTransfer: dragData() })).toBe(false);
   expect(within(card).getByRole('button', { name: '删除收藏' })).toBeTruthy();
   expect(within(card).queryByRole('button', { name: '选择收藏' })).toBeNull();
-  expect(screen.queryByText('已选 0 个作品，共 0 页')).toBeNull();
+  expect(screen.queryByText('已选 0 个作品')).toBeNull();
   selectCollectionCard(card);
-  expect(screen.getByText('已选 1 个作品，共 1 页')).toBeTruthy();
+  expect(screen.getByText('已选 1 个作品')).toBeTruthy();
 });
 
 it.each(['moonlight', ''])('手动上传保留全局词「%s」的完整参数与角色，修改文字不丢参数', async initialPrompt => {
@@ -1228,6 +1235,7 @@ it.each([390, 1280])('宽度 %s 只有全局、来源和自定义收藏夹导航
   expect(within(root).queryByRole('button', { name: /已归档|已置顶|最近使用/ })).toBeNull();
   if (width < 768) fireEvent.click(within(root).getByRole('button', { name: '关闭' }));
   selectCollectionCard(screen.getByText(mockInspirations[0].title).closest('article')!);
+  openSelectionMenu();
   fireEvent.click(screen.getByRole('button', { name: '取消收藏' }));
   await waitFor(() => expect(db.bulkDeleteInspirations).toHaveBeenCalledWith(['insp-1']));
   expect(confirmAction).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('原图与已有分类信息会保留') }));
@@ -1240,9 +1248,10 @@ it('取消收藏失败保留条目和选择，显示错误供重试', async () =
   const notify = vi.fn(), refresh = vi.fn(async () => {});
   render(React.createElement(InspirationGallery, { currentUser: mockUser, inspirationsData: mockInspirations, onRefresh: refresh, notify }));
   selectCollectionCard(screen.getByText(mockInspirations[0].title).closest('article')!);
+  openSelectionMenu();
   fireEvent.click(screen.getByRole('button', { name: '取消收藏' }));
   await waitFor(() => expect(notify).toHaveBeenCalledWith('合成取消失败', 'error'));
-  expect(screen.getByText(mockInspirations[0].title)).toBeTruthy(); expect(screen.getByText('已选 1 个作品，共 1 页')).toBeTruthy();
+  expect(screen.getByText(mockInspirations[0].title)).toBeTruthy(); expect(screen.getByText('已选 1 个作品')).toBeTruthy();
   expect(refresh).not.toHaveBeenCalled();
 });
 
@@ -1368,7 +1377,7 @@ it.each([390, 1280])('宽度 %s：搜索内条件过多时与 AITag 共用 +N，
   expect(db.updateInspiration).not.toHaveBeenCalled(); expect(db.bulkUpdateInspirations).not.toHaveBeenCalled();
 });
 
-it.each([390, 1280])('宽度 %s：多选只替换原顶栏，不向列表插入一行；退出保留搜索、标签、收藏夹与滚动位置', async width => {
+it.each([390, 1280])('宽度 %s：多选保留原顶栏与滚动位置，弹出菜单承载批量操作；退出保留搜索、标签与收藏夹', async width => {
   vi.stubGlobal('innerWidth', width);
   const view = render(React.createElement(InspirationGallery, { currentUser: mockUser, inspirationsData: mockInspirations, onRefresh: vi.fn(), notify: vi.fn() }));
   await screen.findByRole('button', { name: '选择收藏夹：角色设计' });
@@ -1391,15 +1400,15 @@ it.each([390, 1280])('宽度 %s：多选只替换原顶栏，不向列表插入�
   const card = screen.getByText('已整理角色图').closest('article')!;
   selectCollectionCard(card);
   expect(screen.getByRole('banner')).toBe(header); expect(view.container.querySelectorAll('header')).toHaveLength(1);
-  const batch = within(header).getByRole('group', { name: '收藏批量操作' });
-  expect(batch.classList.contains('flex-nowrap')).toBe(true); expect(batch.classList.contains('flex-wrap')).toBe(false);
-  expect(batch.classList.contains('overflow-x-clip')).toBe(true);
-  expect(batch.classList.contains('overflow-x-auto')).toBe(false);
-  expect(within(header).getByRole('button', { name: '管理收藏夹' })).toBeTruthy();
-  expect(within(header).getByRole('button', { name: '编辑标签' })).toBeTruthy();
-  expect(within(header).getByRole('button', { name: '取消收藏' }).classList.contains('mobile-touch')).toBe(true);
-  expect(within(header).getByRole('button', { name: '退出多选' }).classList.contains('mobile-touch')).toBe(true);
-  expect(within(header).queryByRole('searchbox')).toBeNull(); expect(within(header).queryByRole('button', { name: '筛选' })).toBeNull();
+  const batch = within(header).getByRole('group', { name: '多选操作' });
+  expect(within(batch).getByRole('button', { name: /^批量操作/ })).toBeTruthy();
+  expect(within(batch).getByRole('button', { name: '退出多选' })).toBeTruthy();
+  expect(within(header).getByRole('searchbox')).toBeTruthy(); expect(within(header).getByRole('button', { name: /^筛选/ })).toBeTruthy();
+  openSelectionMenu();
+  const menu = screen.getByRole('dialog');
+  expect(within(menu).getByRole('button', { name: '管理收藏夹' })).toBeTruthy();
+  expect(within(menu).getByRole('button', { name: '编辑标签' })).toBeTruthy();
+  expect(within(menu).getByRole('button', { name: '取消收藏' })).toBeTruthy();
   expect(main.firstElementChild).toBe(content); expect(main.querySelector('.sticky')).toBeNull(); expect(main.scrollTop).toBe(420);
   expect(screen.getByText('已整理角色图').closest('article')).toBe(card);
   fireEvent.click(within(header).getByRole('button', { name: '退出多选' }));
@@ -1417,20 +1426,21 @@ it('顶栏批量加标签失败保留选择与输入，重试成功保留空多�
   const card = screen.getByText('Pixiv 收藏图').closest('article')!;
   selectCollectionCard(card);
   const header = screen.getByRole('banner');
-  fireEvent.click(within(header).getByRole('button', { name: '编辑标签' }));
+  openSelectionMenu();
+  fireEvent.click(screen.getByRole('button', { name: '编辑标签' }));
   const dialog = screen.getByRole('dialog', { name: '批量添加标签' });
   const input = within(dialog).getByRole('textbox', { name: '添加标签' }) as HTMLInputElement;
   fireEvent.change(input, { target: { value: '逆光' } }); fireEvent.click(within(dialog).getByRole('button', { name: '添加' }));
   await waitFor(() => expect(notify).toHaveBeenCalledWith('标签写入失败', 'error'));
-  expect(within(header).getByText('已选 1 个作品，共 1 页')).toBeTruthy(); expect(input.value).toBe('逆光'); expect(onRefresh).not.toHaveBeenCalled();
+  expect(within(header).getByText('已选 1 个作品')).toBeTruthy(); expect(input.value).toBe('逆光'); expect(onRefresh).not.toHaveBeenCalled();
   await waitFor(() => expect((within(dialog).getByRole('button', { name: '添加' }) as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(within(dialog).getByRole('button', { name: '添加' }));
   await waitFor(() => expect(onRefresh).toHaveBeenCalledOnce());
-  expect(within(header).getByText('已选 0 个作品，共 0 页')).toBeTruthy();
+  expect(within(header).getByText('已选 0 个作品')).toBeTruthy();
   fireEvent.click(within(header).getByRole('button', { name: '退出多选' }));
   expect(within(header).getByRole('searchbox')).toBeTruthy();
   expect(db.updateInspiration).toHaveBeenLastCalledWith('insp-3', { tags: ['风景', '逆光'] });
-  expect(onRefresh).toHaveBeenCalledOnce(); expect(within(header).queryByRole('group', { name: '收藏批量操作' })).toBeNull();
+  expect(onRefresh).toHaveBeenCalledOnce(); expect(within(header).queryByRole('group', { name: '多选操作' })).toBeNull();
 });
 
 const sortableBoards = () => ['角色设计', '背景', '构图'].map((name, index) => ({ id: 'board-' + (index + 1), name, userId: mockUser.id, sortOrder: index, createdAt: index + 1, updatedAt: 1 }));
@@ -1664,7 +1674,7 @@ it('拖拽多张作品追加收藏夹；全部和未整理不接受清空归属�
   fireEvent.drop(folder, { dataTransfer }); fireEvent.drop(folder, { dataTransfer });
   await waitFor(() => expect(onRefresh).toHaveBeenCalledOnce());
   expect(db.bulkUpdateInspirations).toHaveBeenCalledExactlyOnceWith(['insp-2', 'insp-3'], { addBoardIds: ['board-1'] });
-  expect(screen.getByText('已选 2 个作品，共 2 页')).toBeTruthy();
+  expect(screen.getByText('已选 2 个作品')).toBeTruthy();
   const unorganized = screen.getByRole('button', { name: /未整理\s+2/ });
   fireEvent.dragStart(card(0), { dataTransfer }); fireEvent.drop(unorganized, { dataTransfer });
   expect(onRefresh).toHaveBeenCalledOnce();
@@ -1686,10 +1696,11 @@ it('取消拖拽、只读作品不能移动；保存失败保留作品与选择�
   expect(db.bulkUpdateInspirations).not.toHaveBeenCalled();
   selectCollectionCard(card);
   fireEvent.click(within(locked).getByRole('img').closest('button')!);
-  expect(screen.getByText('已选 1 个作品，共 1 页')).toBeTruthy();
+  expect(screen.getByText('已选 1 个作品')).toBeTruthy();
   fireEvent.dragStart(card, { dataTransfer }); fireEvent.drop(folder, { dataTransfer });
   await waitFor(() => expect(notify).toHaveBeenCalledWith('合成移动失败', 'error'));
-  expect(screen.getByText('已选 1 个作品，共 1 页')).toBeTruthy(); expect(screen.getByText(mockInspirations[1].title)).toBeTruthy(); expect(onRefresh).not.toHaveBeenCalled();
+  expect(screen.getByText('已选 1 个作品')).toBeTruthy(); expect(screen.getByText(mockInspirations[1].title)).toBeTruthy(); expect(onRefresh).not.toHaveBeenCalled();
+  openSelectionMenu();
   fireEvent.click(screen.getByRole('button', { name: '管理收藏夹' })); fireEvent.click(screen.getByRole('checkbox', { name: '角色设计' }));
   await waitFor(() => expect(onRefresh).toHaveBeenCalledOnce());
   expect(db.bulkUpdateInspirations).toHaveBeenLastCalledWith(['insp-2'], { addBoardIds: ['board-1'] });
@@ -1779,8 +1790,8 @@ it('作品组可整组选中和拖入收藏夹；在未整理筛选内移动不�
   render(React.createElement(InspirationGallery, { currentUser: mockUser, inspirationsData: groupedImages, onRefresh, notify: vi.fn() }));
   const folder = (await screen.findByRole('button', { name: '选择收藏夹：角色设计' })).closest('[data-collection-folder]')!;
   const card = screen.getByText('我的作品组').closest('article')!;
-  selectCollectionCard(card); expect(screen.getByText('已选 1 个作品，共 3 页')).toBeTruthy();
-  selectCollectionCard(card); expect(screen.queryByText('已选 1 个作品，共 3 页')).toBeNull();
+  selectCollectionCard(card); expect(screen.getByText('已选 1 个作品 · 共 3 页')).toBeTruthy();
+  selectCollectionCard(card); expect(screen.queryByText('已选 1 个作品 · 共 3 页')).toBeNull();
   const dataTransfer = dragData(); fireEvent.dragStart(card, { dataTransfer }); fireEvent.drop(folder, { dataTransfer });
   await waitFor(() => expect(db.bulkUpdateInspirations).toHaveBeenCalledWith(expect.arrayContaining(['group-0', 'group-1', 'group-2']), { addBoardIds: ['board-1'] }));
   cleanup(); vi.clearAllMocks();
@@ -1833,9 +1844,11 @@ it.each([390, 1280])('宽度 %s：多选按钮直接进入选择，空选择保�
   fireEvent.click(select);
   expect(screen.getByRole('banner')).toBe(header);
   expect(screen.queryByRole('dialog', { name: '收藏管理' })).toBeNull();
-  expect(screen.getByText('已选 0 个作品，共 0 页')).toBeTruthy();
+  expect(within(header).getByText('已选 0 个作品')).toBeTruthy();
+  const trigger = openSelectionMenu();
   expect((screen.getByRole('button', { name: '取消收藏' }) as HTMLButtonElement).disabled).toBe(true);
-  expect((screen.getByRole('button', { name: '管理收藏夹' }) as HTMLSelectElement).disabled).toBe(true);
+  expect((screen.getByRole('button', { name: '管理收藏夹' }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(trigger);
   const checkbox = within(card).getByRole('button', { name: '选择收藏' });
   expect(checkbox.classList.contains('hover-reveal-md')).toBe(false);
   expect(checkbox.getAttribute('aria-pressed')).toBe('false');
@@ -1855,10 +1868,10 @@ it.each([390, 1280])('宽度 %s：多选按钮直接进入选择，空选择保�
   vi.useRealTimers();
   fireEvent.click(imageButton);
   expect(checkbox.getAttribute('aria-pressed')).toBe('true'); expect(checkbox.textContent).toBe('✓');
-  expect(screen.getByText('已选 1 个作品，共 1 页')).toBeTruthy();
+  expect(within(header).getByText('已选 1 个作品')).toBeTruthy();
   expect(screen.queryByRole('complementary', { name: mockInspirations[0].title })).toBeNull();
   fireEvent.click(screen.getByText(mockInspirations[0].title).closest('button')!);
-  expect(screen.getByText('已选 0 个作品，共 0 页')).toBeTruthy();
+  expect(within(header).getByText('已选 0 个作品')).toBeTruthy();
   expect(screen.queryByRole('button', { name: '管理' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '退出多选' }));
   expect(screen.getByRole('button', { name: '批量选择图片' })).toBeTruthy();
@@ -1881,7 +1894,7 @@ it('普通卡片删除需确认，取消与重复点击不写入，确认后只�
   fireEvent.click(remove); fireEvent.click(remove);
   expect(confirmAction).toHaveBeenCalledOnce();
   expect(screen.queryByRole('complementary', { name: mockInspirations[0].title })).toBeNull();
-  expect(screen.queryByText('已选 0 个作品，共 0 页')).toBeNull();
+  expect(screen.queryByText('已选 0 个作品')).toBeNull();
   await act(async () => { resolveConfirm(false); });
   expect(db.bulkDeleteInspirations).not.toHaveBeenCalled();
   expect(onRefresh).not.toHaveBeenCalled();
@@ -1914,9 +1927,10 @@ it('普通卡片删除失败保持浏览与原图可重试，只读卡片不提�
   enterCollectionSelection();
   expect(within(locked).queryByRole('button', { name: '选择收藏' })).toBeNull();
   fireEvent.click(within(locked).getByRole('img').closest('button')!);
-  expect(screen.getByText('已选 0 个作品，共 0 页')).toBeTruthy();
+  expect(screen.getByText('已选 0 个作品')).toBeTruthy();
+  openSelectionMenu();
   fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' }));
-  expect(screen.getByText('已选 3 个作品，共 3 页')).toBeTruthy();
+  expect(within(screen.getByRole('banner')).getByText('已选 3 个作品')).toBeTruthy();
 });
 
 it('作品组卡片删除仅取消当前筛选命中的页，不带走其他收藏夹组员', async () => {
@@ -1962,17 +1976,19 @@ it.each([390, 1280])('宽度 %s：管理标签在筛选标签标题旁，关闭�
 it('全选与反选当前结果保留其他分类选择，清空选择不退出，计数区分作品与页', async () => {
   render(React.createElement(InspirationGallery, { currentUser: mockUser, inspirationsData: [...groupedImages, mockInspirations[0]], onRefresh: vi.fn(), notify: vi.fn() }));
   await screen.findByRole('button', { name: '选择收藏夹：角色设计' });
+  const header = screen.getByRole('banner');
   selectCollectionCard(screen.getByText(mockInspirations[0].title).closest('article')!);
   fireEvent.click(screen.getByRole('button', { name: /未整理\s+3/ }));
+  openSelectionMenu();
   fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' }));
-  expect(screen.getByText('已选 2 个作品，共 4 页')).toBeTruthy();
+  expect(within(header).getByText('已选 2 个作品 · 共 4 页')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '反选筛选结果' }));
-  expect(screen.getByText('已选 1 个作品，共 1 页')).toBeTruthy();
+  expect(within(header).getByText('已选 1 个作品')).toBeTruthy();
   expect(screen.getByRole('button', { name: '选择收藏' }).getAttribute('aria-pressed')).toBe('false');
   fireEvent.click(screen.getByRole('button', { name: '反选筛选结果' }));
-  expect(screen.getByText('已选 2 个作品，共 4 页')).toBeTruthy();
+  expect(within(header).getByText('已选 2 个作品 · 共 4 页')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '清空选择' }));
-  expect(screen.getByText('已选 0 个作品，共 0 页')).toBeTruthy();
+  expect(within(header).getByText('已选 0 个作品')).toBeTruthy();
   expect(screen.queryByRole('button', { name: '管理' })).toBeNull();
   expect((screen.getByRole('button', { name: '清空选择' }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: '退出多选' }));
@@ -1984,17 +2000,19 @@ it('作品组部分选中显示短横与边框，反选以当前作品组为单�
   const props = { currentUser: mockUser, inspirationsData: data, onRefresh: vi.fn(), notify: vi.fn() };
   const view = render(React.createElement(InspirationGallery, props));
   fireEvent.click(await screen.findByRole('button', { name: '选择收藏夹：角色设计' }));
+  const header = screen.getByRole('banner');
   selectCollectionCard(screen.getByText('我的作品组').closest('article')!);
-  expect(screen.getByText('已选 1 个作品，共 1 页')).toBeTruthy();
+  expect(within(header).getByText('已选 1 个作品')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: /全部\s+3/ }));
   const checkbox = screen.getByRole('button', { name: '选择收藏' });
   expect(checkbox.getAttribute('aria-pressed')).toBe('mixed'); expect(checkbox.textContent).toBe('−');
   expect(checkbox.title).toBe('部分选中'); expect(checkbox.closest('article')!.classList.contains('ring-2')).toBe(true);
+  openSelectionMenu();
   fireEvent.click(screen.getByRole('button', { name: '反选筛选结果' }));
   expect(checkbox.getAttribute('aria-pressed')).toBe('true'); expect(checkbox.textContent).toBe('✓');
-  expect(screen.getByText('已选 1 个作品，共 3 页')).toBeTruthy();
+  expect(within(header).getByText('已选 1 个作品 · 共 3 页')).toBeTruthy();
   view.rerender(React.createElement(InspirationGallery, { ...props, inspirationsData: data.map(item => ({ ...item, archived: true })) }));
-  await waitFor(() => expect(screen.getByText('已选 0 个作品，共 0 页')).toBeTruthy());
+  await waitFor(() => expect(within(header).getByText('已选 0 个作品')).toBeTruthy());
   expect((screen.getByRole('button', { name: '取消收藏' }) as HTMLButtonElement).disabled).toBe(true);
 });
 

@@ -755,7 +755,13 @@ describe('历史顶栏状态一致性', () => {
         expect(dialog.queryByRole('button', { name: '回收站' })).toBeNull();
     });
 
-    it('多选操作替换固定顶栏，退出保留排序、已加载图片和滚动位置', async () => {
+    const openSelectionMenu = () => {
+        const trigger = screen.getByRole('button', { name: /^批量操作/ });
+        if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger);
+        return within(screen.getByRole('dialog', { name: /^已选 / }));
+    };
+
+    it('多选弹出菜单保留固定顶栏，退出保留排序、已加载图片和滚动位置', async () => {
         browseFixture(8);
         const { container } = await setup(1280, 8);
         fireEvent.click(screen.getByRole('button', { name: '筛选' }));
@@ -767,11 +773,13 @@ describe('历史顶栏状态一致性', () => {
         const requests = vi.mocked(localHistory.getPage).mock.calls.length;
         fireEvent.click(screen.getByRole('button', { name: '批量选择图片' }));
         const header = within(container.querySelector('header')!);
-        expect(header.queryByRole('combobox', { name: '历史排序' })).toBeNull();
-        expect(header.getByRole('button', { name: '移入回收站' })).toBeTruthy();
-        expect(scroll.querySelector('.history-selection-actions')).toBeNull();
-        fireEvent.click(header.getByRole('button', { name: '全选本页' }));
-        expect(header.getByText(/已选 8 张/)).toBeTruthy();
+        expect(header.getByRole('searchbox')).toBeTruthy();
+        expect(header.getByRole('button', { name: '筛选' })).toBeTruthy();
+        expect(header.getByRole('group', { name: '多选操作' })).toBeTruthy();
+        const menu = openSelectionMenu();
+        expect(menu.getByRole('button', { name: '移入回收站' })).toBeTruthy();
+        fireEvent.click(menu.getByRole('button', { name: '全选本页' }));
+        expect(header.getByRole('button', { name: '批量操作 · 已选 8 张' })).toBeTruthy();
         fireEvent.click(header.getByRole('button', { name: '退出多选' }));
         fireEvent.click(header.getByRole('button', { name: '筛选' }));
         expect((screen.getByRole('combobox', { name: '历史排序' }) as HTMLSelectElement).value).toBe('oldest');
@@ -899,7 +907,8 @@ describe('回收站管理安全边界', () => {
         vi.mocked(localHistory.moveToRecycleBin).mockResolvedValue({ operation: 'move', requestedCount: 2, completedCount: 1, completedIds: [items[0].id], skippedCount: 0, failedCount: 1, movedCount: 1, restoredCount: 0, purgedCount: 0, warnings: [], skipped: [], failed: [{ id: items[1].id, reasons: ['write_conflict'] }], success: false, ok: false, outcome: 'partial', partial: true, deletedCount: 1 });
         fireEvent.click(screen.getByRole('button', { name: '批量选择图片' }));
         fireEvent.click(cards[0]); fireEvent.click(cards[1]);
-        fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '移入回收站' }));
+        fireEvent.click(screen.getByRole('button', { name: /^批量操作/ }));
+        fireEvent.click(within(screen.getByRole('dialog', { name: /^已选 / })).getByRole('button', { name: '移入回收站' }));
         await waitFor(() => expect(cards[0].isConnected).toBe(false));
         expect(document.querySelector(`[data-history-id="${items[1].id}"]`)).not.toBeNull(); expect(within(screen.getByRole('banner')).getByText('已选 1 张')).toBeTruthy();
         expect(document.querySelectorAll('[data-history-id]')).toHaveLength(1);
@@ -954,13 +963,15 @@ it('移动确认在途时批量收藏入口禁用，不能在执行后补发收�
     confirmAction.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
     fireEvent.click(screen.getByRole('button', { name: '批量选择图片' }));
     fireEvent.click(cards[0]);
-    const toolbar = screen.getByRole('banner');
-    fireEvent.click(within(toolbar).getByRole('button', { name: '移入回收站' }));
+    fireEvent.click(screen.getByRole('button', { name: /^批量操作/ }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: /^已选 / })).getByRole('button', { name: '移入回收站' }));
     await waitFor(() => expect(confirmAction).toHaveBeenCalledOnce());
-    expect((within(toolbar).getByRole('button', { name: '收藏选中' }) as HTMLButtonElement).disabled).toBe(true);
-    expect((within(toolbar).getByRole('button', { name: '取消收藏' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: /^批量操作/ }));
+    const menu = within(screen.getByRole('dialog', { name: /^已选 / }));
+    expect((menu.getByRole('button', { name: '收藏选中' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((menu.getByRole('button', { name: '取消收藏' }) as HTMLButtonElement).disabled).toBe(true);
     await act(async () => resolve(false));
-    expect((within(toolbar).getByRole('button', { name: '收藏选中' }) as HTMLButtonElement).disabled).toBe(false);
+    expect((menu.getByRole('button', { name: '收藏选中' }) as HTMLButtonElement).disabled).toBe(false);
     expect(localHistory.moveToRecycleBin).not.toHaveBeenCalled();
 });
 

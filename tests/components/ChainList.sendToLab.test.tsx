@@ -211,8 +211,10 @@ describe('风格串发送到实验室', () => {
     fireEvent.click(screen.getByRole('button', { name: '关闭分享包' }));
     expect((screen.getByRole('searchbox') as HTMLInputElement).value).toBe('分享串 6');
     fireEvent.click(screen.getByRole('button', { name: '批量选择风格串' }));
-    fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' }));
-    fireEvent.click(screen.getByRole('button', { name: '导出已选' }));
+    fireEvent.click(screen.getByRole('button', { name: /^批量操作/ }));
+    const selectionMenu = within(screen.getByRole('dialog', { name: /^已选 / }));
+    fireEvent.click(selectionMenu.getByRole('button', { name: '全选筛选结果' }));
+    fireEvent.click(selectionMenu.getByRole('button', { name: '导出已选' }));
     await screen.findByText('selected/70/11/11');
   });
 

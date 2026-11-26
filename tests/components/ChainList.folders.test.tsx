@@ -95,15 +95,29 @@ it('筛选只看收藏读取失败显示重试，成功后恢复真实内容', a
   await screen.findByRole('button', { name: '打开风格串：风格 a' });
   expect(screen.queryByRole('button', { name: '打开风格串：风格 b' })).toBeNull();
 });
-// 单条归属改由多选工具栏入口设置，卡片悬浮层不再提供该按钮。
+// 单条归属改由多选菜单入口设置，卡片悬浮层不再提供该按钮。
+const openSelectionMenu = () => {
+  const trigger = screen.getByRole('button', { name: /^批量操作/ });
+  if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger);
+  return within(screen.getByRole('dialog', { name: /^已选 / }));
+};
 const selectChainsForFolders = (ids: string[]) => {
   fireEvent.click(screen.getByRole('button', { name: '批量选择风格串' }));
   for (const id of ids) fireEvent.click(screen.getByRole('checkbox', { name: `选择风格串：风格 ${id}` }));
 };
-const folderDialogEntry = (label: string) => {
-  if (label !== '设置文件夹') return screen.getByRole('button', { name: label });
+const openFolderDialog = (label: string) => {
+  if (label !== '设置文件夹') {
+    const source = screen.getByRole('button', { name: label });
+    source.focus();
+    fireEvent.click(source);
+    return source;
+  }
   selectChainsForFolders(['a']);
-  return screen.getByRole('button', { name: '设置文件夹' });
+  const trigger = screen.getByRole('button', { name: /^批量操作/ });
+  trigger.focus();
+  fireEvent.click(trigger);
+  fireEvent.click(within(screen.getByRole('dialog', { name: /^已选 / })).getByRole('button', { name: '设置文件夹' }));
+  return trigger;
 };
 const dragDirectory = (source: HTMLElement, target: HTMLElement | (() => HTMLElement)) => {
   const payload: Record<string, string> = {};
@@ -217,7 +231,7 @@ describe('风格串文件夹完整交互', () => {
     expect(stored.assignments.a).toEqual(['deep-0', 'deep-11']);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     selectChainsForFolders(['a']);
-    fireEvent.click(screen.getByRole('button', { name: '设置文件夹' }));
+    fireEvent.click(openSelectionMenu().getByRole('button', { name: '设置文件夹' }));
     const memberships = within(screen.getByRole('dialog', { name: '设置文件夹' }));
     expect((memberships.getByRole('checkbox', { name: '目录11 / 目录5 / 目录6 / 目录7 / 目录8 / 目录9 / 目录10 / 目录11' }) as HTMLInputElement).checked).toBe(true);
     expect((memberships.getByRole('checkbox', { name: '目录11' }) as HTMLInputElement).checked).toBe(false);
@@ -302,15 +316,16 @@ describe('风格串文件夹完整交互', () => {
   it('单条与批量设置只写目录元数据，取消勾选才移除归属，手机无需拖放', async () => {
     const { props } = await setup();
     selectChainsForFolders(['b']);
-    fireEvent.click(screen.getByRole('button', { name: '设置文件夹' }));
+    fireEvent.click(openSelectionMenu().getByRole('button', { name: '设置文件夹' }));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('checkbox', { name: '画风实验 / 平涂' }));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '保存' }));
     await waitFor(() => expect(stored.assignments.b).toEqual(['child']));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     fireEvent.click(screen.getByRole('button', { name: '退出多选' }));
     fireEvent.click(screen.getByRole('button', { name: '批量选择风格串' }));
-    fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' }));
-    fireEvent.click(screen.getByRole('button', { name: '设置文件夹' }));
+    const menu = openSelectionMenu();
+    fireEvent.click(menu.getByRole('button', { name: '全选筛选结果' }));
+    fireEvent.click(menu.getByRole('button', { name: '设置文件夹' }));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('checkbox', { name: '画风实验 / 平涂' }));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '保存' }));
     await waitFor(() => expect(stored.assignments).toEqual({}));
@@ -329,8 +344,9 @@ describe('风格串文件夹完整交互', () => {
   it('批量部分选中只修改触及目录，未触及归属逐条保留', async () => {
     await setup();
     fireEvent.click(screen.getByRole('button', { name: '批量选择风格串' }));
-    fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' }));
-    fireEvent.click(screen.getByRole('button', { name: '设置文件夹' }));
+    const menu = openSelectionMenu();
+    fireEvent.click(menu.getByRole('button', { name: '全选筛选结果' }));
+    fireEvent.click(menu.getByRole('button', { name: '设置文件夹' }));
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByRole('checkbox', { name: '画风实验 / 平涂' }).getAttribute('aria-checked')).toBe('mixed');
     fireEvent.click(within(dialog).getByRole('checkbox', { name: '画风实验' }));
@@ -359,7 +375,7 @@ describe('风格串文件夹完整交互', () => {
     const { props } = await setup();
     put.mockRejectedValueOnce(Error('文件夹已在其他窗口更新，请按最新目录重试'));
     selectChainsForFolders(['b']);
-    fireEvent.click(screen.getByRole('button', { name: '设置文件夹' }));
+    fireEvent.click(openSelectionMenu().getByRole('button', { name: '设置文件夹' }));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('checkbox', { name: '画风实验' }));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '保存' }));
     await waitFor(() => expect(props.notify).toHaveBeenCalledWith(expect.stringContaining('其他窗口'), 'error'));
@@ -404,7 +420,7 @@ describe('文件夹区域与弹窗生命周期', () => {
     view.unmount();
     const mounted = render(page(true));
     await waitFor(() => expect((screen.getByRole('button', { name: '新建文件夹' }) as HTMLButtonElement).disabled).toBe(false));
-    await choose('root'); const source = folderDialogEntry(label); source.focus(); fireEvent.click(source);
+    await choose('root'); const source = openFolderDialog(label);
     const current = screen.getByRole('dialog');
     const field = within(current).queryByLabelText('文件夹名称');
     if (field) fireEvent.change(field, { target: { value: '保留草稿' } });
@@ -426,7 +442,7 @@ describe('文件夹区域与弹窗生命周期', () => {
     await choose('root');
     fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
     await waitFor(() => expect(screen.getByRole('button', { name: '新建文件夹' })).toBeTruthy());
-    fireEvent.click(folderDialogEntry(label));
+    openFolderDialog(label);
     await waitFor(() => expect(window.history.state.__naiMobileLayers?.length).toBeGreaterThanOrEqual(2));
     const layersBefore = window.history.state.__naiMobileLayers?.length ?? 0;
     await act(async () => { window.history.back(); await new Promise(resolve => setTimeout(resolve, 20)); });

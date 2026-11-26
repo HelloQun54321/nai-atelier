@@ -174,7 +174,7 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
     : null;
 
   const browseOverflowItems: ToolbarOverflowItem[] = [
-    ...(mobile && hasSelectionStarter ? [{ label: '多选', icon: <ListChecks />, onClick: () => selectionStarterRef.current?.(), disabled: !canStartSelection }] : []),
+    ...(mobile && hasSelectionStarter && !selecting ? [{ label: '多选', icon: <ListChecks />, onClick: () => selectionStarterRef.current?.(), disabled: !canStartSelection }] : []),
     ...(onGenerateCreate ? [{ label: 'AI 生成片段', icon: <Sparkles />, onClick: () => setGenerateOpen(true) }] : []),
     ...(onExtractSave ? [{ label: 'AI 提取分类', icon: <Wand2 />, onClick: () => setExtractOpen(true) }] : []),
     ...(onCapture ? [{ label: '图片反推 Tag', hint: '从图片反推 Tag 并新建条目', icon: <ImagePlus />, onClick: () => setReverseOpen(true) }] : []),
@@ -201,7 +201,7 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
           </button>)}
         </div>}
         <div ref={setToolbarSlot} className={`content-library-tools flex min-w-0 flex-1 items-center gap-2 ${browse ? '!order-none !basis-0 !gap-2' : ''}`} />
-        {browse ? (!selecting && <>
+        {browse ? (<>
           <ToolbarButton className="mobile-touch !px-2.5 md:!px-3" onClick={() => onRollOpenChange(true)} aria-label={t(rollLabel)} title={t(rollLabel)} aria-haspopup="dialog"><Dice5 /><span className="toolbar-responsive-label hidden xl:inline">{t(rollLabel)}</span></ToolbarButton>
           {onCapture && <ToolbarButton tone="primary" className="mobile-touch !px-2.5 md:!px-3" onClick={() => setCaptureOpen(true)} aria-label={t('粘贴收录')} title={t('粘贴收录')} aria-haspopup="dialog"><Plus /><span className="toolbar-responsive-label hidden xl:inline">{t('粘贴收录')}</span></ToolbarButton>}
           <ToolbarOverflowMenu items={browseOverflowItems} />

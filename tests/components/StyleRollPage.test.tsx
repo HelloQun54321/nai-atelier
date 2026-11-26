@@ -93,6 +93,11 @@ const setup = async (options = {}) => {
   if (experiment.candidates.length) await waitFor(() => expect(mocks.history).toHaveBeenCalled());
   return { ...view, props };
 };
+const openSelectionMenu = () => {
+  const trigger = screen.getByRole('button', { name: /^批量操作/ });
+  if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger);
+  return trigger;
+};
 
 it('候选详情复制已选候选的画师串与权重', async () => {
   const writeText = vi.fn(async () => {});
@@ -118,7 +123,7 @@ it.each([false, true])('详情按当前排序前后浏览且到边界后隐藏�
 it('批量个别封面失败继续其余候选，汇总编号和原错误且仅重试失败项', async () => {
   experiment.candidates.push(candidateFixture('c', 'gamma')); mocks.history.mockResolvedValue(rows(experiment));
   const { props } = await setup(); mocks.upload.mockRejectedValueOnce(new Error('合成封面失败'));
-  fireEvent.click(screen.getByRole('button', { name: '批量选择候选' })); fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' })); fireEvent.click(screen.getByRole('button', { name: '保存所选' }));
+  fireEvent.click(screen.getByRole('button', { name: '批量选择候选' })); openSelectionMenu(); fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' })); fireEvent.click(screen.getByRole('button', { name: '保存所选' }));
   await screen.findByRole('button', { name: '重试失败项' });
   expect(screen.getByRole('alert').textContent).toContain('已保存 2 个候选，1 个失败，0 个未处理');
   expect(screen.getByRole('alert').textContent).toContain('#3：合成封面失败'); expect(props.onSaveChain).toHaveBeenCalledTimes(2);
@@ -130,7 +135,7 @@ it('批量个别封面失败继续其余候选，汇总编号和原错误且仅�
 
 it.each([{}, { url: '' }, { url: 42 }])('封面上传回执缺少有效地址时保留失败项且继续保存其余候选：%j', async uploadResult => {
   const { props } = await setup(); mocks.upload.mockResolvedValueOnce(uploadResult);
-  fireEvent.click(screen.getByRole('button', { name: '批量选择候选' })); fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' })); fireEvent.click(screen.getByRole('button', { name: '保存所选' }));
+  fireEvent.click(screen.getByRole('button', { name: '批量选择候选' })); openSelectionMenu(); fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' })); fireEvent.click(screen.getByRole('button', { name: '保存所选' }));
   await screen.findByRole('button', { name: '重试失败项' });
   expect(screen.getByRole('alert').textContent).toContain('已保存 1 个候选，1 个失败，0 个未处理');
   expect(screen.getByRole('alert').textContent).toContain('上传失败');
@@ -165,7 +170,7 @@ it.each([false, true])('上传后建串失败重试按实际历史图片复用�
 it('失败重试期间改变查询仍保留失败回执并清进度，不改新视图选择', async () => {
   const onSaveChain = vi.fn().mockRejectedValue(new Error('首次失败'));
   await setup({ onSaveChain });
-  fireEvent.click(screen.getByRole('button', { name: '批量选择候选' })); fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' })); fireEvent.click(screen.getByRole('button', { name: '保存所选' }));
+  fireEvent.click(screen.getByRole('button', { name: '批量选择候选' })); openSelectionMenu(); fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' })); fireEvent.click(screen.getByRole('button', { name: '保存所选' }));
   await screen.findByRole('button', { name: '重试失败项' });
   fireEvent.click(screen.getByRole('button', { name: '退出多选' }));
   let fail!: (cause: Error) => void;
@@ -179,13 +184,13 @@ it('失败重试期间改变查询仍保留失败回执并清进度，不改新�
   expect(screen.getByRole('alert').textContent).toContain('重试仍失败');
   expect(screen.getByRole('button', { name: '查看候选 1' }).getAttribute('aria-pressed')).toBe('true');
   fireEvent.click(screen.getByRole('button', { name: '批量选择候选' }));
-  expect(screen.queryByText(/^正在保存 \d+\/\d+$/)).toBeNull();
+  expect(screen.getByRole('button', { name: '批量操作 · 已选 0 个候选' })).toBeTruthy();
 });
 
 it('批存遵循筛选排序，逐项清理网页错误且长错误不截掉后续失败', async () => {
   await setup();
   mocks.upload.mockRejectedValueOnce(new Error('<html><body>upstream</body></html>')).mockRejectedValueOnce(new Error('后续失败' + '长'.repeat(600)));
-  fireEvent.click(screen.getByRole('button', { name: '批量选择候选' })); fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' })); fireEvent.click(screen.getByRole('button', { name: '保存所选' }));
+  fireEvent.click(screen.getByRole('button', { name: '批量选择候选' })); openSelectionMenu(); fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' })); fireEvent.click(screen.getByRole('button', { name: '保存所选' }));
   await screen.findByRole('button', { name: '重试失败项' });
   const alert = screen.getByRole('alert');
   expect(alert.textContent).toContain('已保存 0 个候选，2 个失败，0 个未处理');
@@ -199,7 +204,7 @@ it('关联冲突后回读最新修订再保存其他项，保留外部修改，�
   const { props } = await setup();
   const latest = structuredClone(experiment); latest.revision = 12; latest.name = '外部更新记录';
   mocks.load.mockResolvedValue([latest]); mocks.save.mockRejectedValueOnce(new Error('关联冲突'));
-  fireEvent.click(screen.getByRole('button', { name: '批量选择候选' })); fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' })); fireEvent.click(screen.getByRole('button', { name: '保存所选' }));
+  fireEvent.click(screen.getByRole('button', { name: '批量选择候选' })); openSelectionMenu(); fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' })); fireEvent.click(screen.getByRole('button', { name: '保存所选' }));
   await screen.findByRole('button', { name: '重试失败项' });
   expect(mocks.save.mock.calls[1][0]).toMatchObject({ revision: 12, name: '外部更新记录' });
   expect(props.onSaveChain).toHaveBeenCalledTimes(2); expect(mocks.upload).toHaveBeenCalledTimes(2);
@@ -211,7 +216,7 @@ it('关联冲突后回读最新修订再保存其他项，保留外部修改，�
 
 it('关联失败且无法核对修订时停止余下项，区分失败和未处理', async () => {
   const { props } = await setup(); mocks.save.mockRejectedValueOnce(new Error('关联失败')); mocks.load.mockRejectedValueOnce(new Error('读取失败'));
-  fireEvent.click(screen.getByRole('button', { name: '批量选择候选' })); fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' })); fireEvent.click(screen.getByRole('button', { name: '保存所选' }));
+  fireEvent.click(screen.getByRole('button', { name: '批量选择候选' })); openSelectionMenu(); fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' })); fireEvent.click(screen.getByRole('button', { name: '保存所选' }));
   await screen.findByRole('button', { name: '重试待保存项' });
   expect(screen.getByRole('alert').textContent).toContain('已保存 0 个候选，1 个失败，1 个未处理');
   expect(props.onSaveChain).toHaveBeenCalledOnce(); expect(mocks.save).toHaveBeenCalledOnce();
@@ -224,7 +229,7 @@ it('关联失败且无法核对修订时停止余下项，区分失败和未处�
 it('关联回读发现外部已保存时尊重外部关联，不用本端缓存覆盖', async () => {
   const { props } = await setup(); const latest = structuredClone(experiment); latest.revision = 8; latest.candidates[1].savedChainId = 'external-chain';
   mocks.load.mockResolvedValue([latest]); mocks.save.mockRejectedValueOnce(new Error('并发冲突'));
-  fireEvent.click(screen.getByRole('button', { name: '批量选择候选' })); fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' })); fireEvent.click(screen.getByRole('button', { name: '保存所选' }));
+  fireEvent.click(screen.getByRole('button', { name: '批量选择候选' })); openSelectionMenu(); fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' })); fireEvent.click(screen.getByRole('button', { name: '保存所选' }));
   await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2));
   expect(mocks.save.mock.calls[1][0].candidates[1].savedChainId).toBe('external-chain');
   expect(props.onSaveChain).toHaveBeenCalledTimes(2); expect(screen.queryByRole('button', { name: '重试失败项' })).toBeNull();
@@ -638,12 +643,15 @@ it('未完成轮次可直接再Roll，保留已生成图片和原配方', async 
   await setup(); fireEvent.click(screen.getByRole('button', { name: '再 Roll 一轮' })); await waitFor(() => expect(mocks.generate).toHaveBeenCalledOnce());
   const e = mocks.generate.mock.calls[0][0]; expect(e.rounds[0].closedAt).toBeGreaterThan(0); expect(e.rounds.at(-1).candidateIds).toHaveLength(5); expect(e.candidates.slice(0, 2)).toEqual(experiment.candidates);
 });
-it('批量管理原位替换工具栏，按当前搜索全选，保存成功后退出仍能打开风格串', async () => {
+it('批量管理保留原工具栏并通过弹出菜单操作，按当前搜索全选，保存成功后退出保留搜索', async () => {
   const { props } = await setup();
   fireEvent.change(screen.getByRole('searchbox', { name: '搜索画师、中文名或编号' }), { target: { value: 'alpha' } });
   expect(screen.queryByRole('button', { name: '查看候选 2' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '批量选择候选' }));
-  expect(screen.queryByRole('searchbox')).toBeNull(); expect(screen.queryByRole('button', { name: '再 Roll 一轮' })).toBeNull();
+  expect(screen.getByRole('searchbox', { name: '搜索画师、中文名或编号' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '再 Roll 一轮' })).toBeTruthy();
+  expect(screen.getByRole('group', { name: '多选操作' })).toBeTruthy();
+  openSelectionMenu();
   fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' }));
   expect(screen.getByRole('checkbox', { name: '选择候选 1' }).getAttribute('aria-checked')).toBe('true');
   fireEvent.click(screen.getByRole('button', { name: '保存所选' }));
@@ -656,25 +664,27 @@ it('批量管理原位替换工具栏，按当前搜索全选，保存成功后�
 
 it('批量保存逐项落盘，第二项关联失败保留选择，重试不重复保存封面和风格串', async () => {
   const { props } = await setup();
-  fireEvent.click(screen.getByRole('button', { name: '批量选择候选' })); fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' }));
+  fireEvent.click(screen.getByRole('button', { name: '批量选择候选' })); openSelectionMenu(); fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' }));
   mocks.save.mockImplementationOnce(async value => { experiment = { ...value, revision: value.revision + 1 }; return experiment; }).mockRejectedValueOnce(new Error('第二项合成冲突'));
   fireEvent.click(screen.getByRole('button', { name: '保存所选' }));
   await screen.findByText(/第二项合成冲突/); expect(screen.getByText('已选 1 个候选')).toBeTruthy();
   expect(props.onSaveChain).toHaveBeenCalledTimes(2); expect(mocks.upload).toHaveBeenCalledTimes(2);
-  fireEvent.click(screen.getByRole('button', { name: '保存所选' })); await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(3));
+  openSelectionMenu(); fireEvent.click(screen.getByRole('button', { name: '保存所选' })); await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(3));
   expect(props.onSaveChain).toHaveBeenCalledTimes(2); expect(mocks.upload).toHaveBeenCalledTimes(2);
   await waitFor(() => expect(screen.getByText('已选 0 个候选')).toBeTruthy());
 });
 
 const setFavorites = (ids: string[]) => act(() => { mocks.favorites = new Set(ids); mocks.collectionRevision++; mocks.collectionListeners.forEach(listener => listener()); });
 
-it('收藏读取失败不把图片判成未收藏，禁用快捷选择并可原位重试', async () => {
+it('收藏读取失败不把图片判成未收藏，禁用快捷选择项并同步助手状态', async () => {
   mocks.ensureCollection.mockRejectedValueOnce(new Error('temporary failure'));
   mocks.favorites = new Set(['history-a']);
   const { container } = await setup();
   await waitFor(() => expect(mocks.ensureCollection).toHaveBeenCalled());
   fireEvent.click(screen.getByRole('button', { name: '批量选择候选' }));
-  expect(screen.getByRole('button', { name: '快捷选择' })).toHaveProperty('disabled', true);
+  openSelectionMenu();
+  expect(screen.getByRole('button', { name: '选择已收藏图片' })).toHaveProperty('disabled', true);
+  expect(screen.getByRole('button', { name: '选择未收藏图片' })).toHaveProperty('disabled', true);
   const state = await executeAgentCommand(container, 'get_roll_state', {}, true) as { candidates: { favorite: boolean | null }[] };
   expect(state.candidates.every(candidate => candidate.favorite === null)).toBe(true);
 });
@@ -689,13 +699,12 @@ it('多选可直接选中已收藏或未收藏图片并同步助手收藏状态'
   expect(within(screen.getByRole('checkbox', { name: '选择候选 1' })).getByRole('img', { name: '已收藏' })).toBeTruthy();
   expect(within(screen.getByRole('checkbox', { name: '选择候选 2' })).queryByRole('img', { name: '已收藏' })).toBeNull();
   expect(within(screen.getByRole('checkbox', { name: '选择候选 3' })).queryByRole('img', { name: '已收藏' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: '快捷选择' }));
-  fireEvent.click(screen.getByRole('button', { name: /选择已收藏图片/ }));
+  openSelectionMenu();
+  fireEvent.click(screen.getByRole('button', { name: '选择已收藏图片' }));
   expect(screen.getByRole('checkbox', { name: '选择候选 1' }).getAttribute('aria-checked')).toBe('true');
   expect(screen.getByRole('checkbox', { name: '选择候选 2' }).getAttribute('aria-checked')).toBe('false');
   expect(screen.getByRole('checkbox', { name: '选择候选 3' }).getAttribute('aria-checked')).toBe('false');
-  fireEvent.click(screen.getByRole('button', { name: '快捷选择' }));
-  fireEvent.click(screen.getByRole('button', { name: /选择未收藏图片/ }));
+  fireEvent.click(screen.getByRole('button', { name: '选择未收藏图片' }));
   expect(screen.getByRole('checkbox', { name: '选择候选 1' }).getAttribute('aria-checked')).toBe('false');
   expect(screen.getByRole('checkbox', { name: '选择候选 2' }).getAttribute('aria-checked')).toBe('true');
   expect(screen.getByRole('checkbox', { name: '选择候选 3' }).getAttribute('aria-checked')).toBe('false');
@@ -720,6 +729,7 @@ it('完整轮次不显示伪补图入口，旧轮缺图可手选补齐', async (
   await setup(); expect(screen.queryByRole('button', { name: /补齐剩余/ })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '批量选择候选' }));
   fireEvent.click(screen.getByRole('checkbox', { name: '选择候选 1' }));
+  openSelectionMenu();
   fireEvent.click(screen.getByRole('button', { name: '生成所选 · 1' }));
   await waitFor(() => expect(mocks.generate).toHaveBeenCalledOnce()); expect(mocks.generate.mock.calls[0][1].id).toBe('a');
   const saved = mocks.save.mock.calls[0][0]; expect(saved.rounds[1].closedAt).toBeGreaterThan(0); expect(saved.rounds[2].candidateIds).toEqual(['a']);
@@ -828,7 +838,7 @@ it('生成设置从本轮菜单打开时关闭原弹层，避免两个模态窗�
 });
 it.each([false, true])('多选补图显示实际提交张数，遵循连续生成开关与每轮24张上限：%s', async continuous => {
   experiment.candidates = Array.from({ length: 25 }, (_, index) => candidateFixture('pending-' + index, 'artist-' + index)); mocks.history.mockResolvedValue([]);
-  await setup({ continuousGenerationEnabled: continuous }); fireEvent.click(screen.getByRole('button', { name: '批量选择候选' })); fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' }));
+  await setup({ continuousGenerationEnabled: continuous }); fireEvent.click(screen.getByRole('button', { name: '批量选择候选' })); openSelectionMenu(); fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' }));
   fireEvent.click(screen.getByRole('button', { name: continuous ? '生成所选 · 24' : '生成所选 · 1' }));
   await waitFor(() => expect(mocks.generate).toHaveBeenCalledOnce());
   expect(continuous ? mocks.generate.mock.calls[0][1].length : 1).toBe(continuous ? 24 : 1);

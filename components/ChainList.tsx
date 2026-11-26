@@ -14,7 +14,8 @@ import type { ChainSimilaritySession } from './chain/ChainSimilarityDialog';
 import { getMobileOriginalUrl } from '../services/mobileImageCache';
 import { mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
-import { Check, EyeOff, FileOutput, FlaskConical, FolderDown, Heart, Image, Link2, ListChecks, Package, Pencil, Plus, ScanSearch, Sparkles, Tags, Trash2, User, X } from 'lucide-react';
+import { Check, EyeOff, FileOutput, FlaskConical, FolderDown, Heart, Image, Link2, ListChecks, Package, Pencil, Plus, ScanSearch, Sparkles, Tags, Trash2, User } from 'lucide-react';
+import { SelectionActionMenu } from './SelectionActionMenu';
 import { InlineSpinner, PageSpinner, ToolbarButton, ToolbarSearch, WorkspacePageState, WorkspaceChrome, WorkspaceToolbar, isUntestedChain } from './DesignSystem';
 import { ToolbarCountBadge } from './ToolbarCountBadge';
 import { GalleryModelBadge } from './GalleryModelBadge';
@@ -584,23 +585,6 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
       <div className="mx-auto flex min-h-0 w-full max-w-[1920px] flex-1 flex-col">
         <WorkspaceChrome>
 <WorkspaceToolbar>
-          {selecting ? <>
-            <div role="group" aria-label={t('风格串批量操作')} className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-clip whitespace-nowrap">
-              <b aria-live="polite" className="flex-none text-xs font-semibold tabular-nums text-gray-600 dark:text-gray-300" title={deleteProgress ? t('正在删除 {0}/{1}', [deleteProgress.completed, deleteProgress.total]) : t('已选 {0} 条', [selectedChains.length])}>{deleteProgress ? <><span className="md:hidden">{deleteProgress.completed}/{deleteProgress.total}</span><span className="hidden md:inline">{t('正在删除 {0}/{1}', [deleteProgress.completed, deleteProgress.total])}</span></> : <><span className="md:hidden">{selectedChains.length}</span><span className="hidden md:inline">{t('已选 {0} 条', [selectedChains.length])}</span></>}</b>
-              <ToolbarButton aria-label={t('全选筛选结果')} title={t('全选筛选结果')} disabled={bulkDeleteBusy} onClick={() => setSelectedIds(new Set(filteredChains.map(chain => chain.id)))} className="mobile-touch !px-2.5 max-md:hidden">{t('全选')}</ToolbarButton>
-              <ToolbarButton aria-label={t('反选筛选结果')} title={t('反选筛选结果')} disabled={bulkDeleteBusy} onClick={() => setSelectedIds(previous => new Set(filteredChains.filter(chain => !previous.has(chain.id)).map(chain => chain.id)))} className="mobile-touch !px-2.5 max-md:hidden">{t('反选')}</ToolbarButton>
-              <ToolbarButton aria-label={t('清空选择')} title={t('清空选择')} disabled={bulkDeleteBusy || !selectedChains.length} onClick={() => setSelectedIds(new Set())} className="mobile-touch !px-2.5 max-md:hidden">{t('清空')}</ToolbarButton>
-              <ToolbarButton aria-label={t('导出已选')} title={t('导出已选')} disabled={bulkDeleteBusy || !selectedChains.length} onClick={() => setBundleScope('selected')} className="mobile-touch !px-2.5"><FileOutput /><span className="toolbar-responsive-label hidden md:inline">{t('导出')}</span></ToolbarButton>
-              <ToolbarButton aria-label={t('设置文件夹')} title={t('设置文件夹')} disabled={bulkDeleteBusy || folderStore.busy || !folderStore.ready || Boolean(folderStore.error) || !selectedChains.length} onClick={() => setMoveIds(selectedChains.map(chain => chain.id))} className="mobile-touch !px-2.5"><FolderInput /><span className="toolbar-responsive-label hidden md:inline">{t('设置文件夹')}</span></ToolbarButton>
-              <ToolbarButton tone="danger" aria-label={t('删除')} title={t('删除')} disabled={bulkDeleteBusy || !selectedChains.length} onClick={() => void deleteSelected()} className="mobile-touch ml-auto !px-2.5"><Trash2 /><span className="toolbar-responsive-label hidden md:inline">{t('删除')}</span></ToolbarButton>
-            </div>
-            <MobileOverflowMenu className="md:hidden" items={[
-              { label: '全选筛选结果', disabled: bulkDeleteBusy, onClick: () => setSelectedIds(new Set(filteredChains.map(chain => chain.id))) },
-              { label: '反选筛选结果', disabled: bulkDeleteBusy, onClick: () => setSelectedIds(previous => new Set(filteredChains.filter(chain => !previous.has(chain.id)).map(chain => chain.id))) },
-              { label: '清空选择', disabled: bulkDeleteBusy || !selectedChains.length, onClick: () => setSelectedIds(new Set()) },
-            ]} />
-            <ToolbarButton aria-label={t('退出多选')} title={t('退出多选')} disabled={bulkDeleteBusy} onClick={() => { setSelectedIds(new Set()); setSelectionMode(false); }} className="mobile-touch !px-2.5"><X /><span className="toolbar-responsive-label hidden md:inline">{t('退出多选')}</span></ToolbarButton>
-          </> : <>
           {!isGuest && type === 'style' && <ToolbarButton data-agent-action="browse" aria-label={t(foldersExpanded ? '收起文件夹' : '展开文件夹')} title={[t(foldersExpanded ? '收起文件夹' : '展开文件夹'), activeFolderLabel].join(' · ')} aria-expanded={foldersExpanded} active={foldersExpanded || activeFolder !== '*'} disabled={folderStore.busy} onClick={toggleFolders} className="!px-2.5 md:!px-3"><Folder className="h-4 w-4" /><span className="hidden max-w-24 truncate md:inline">{activeFolderLabel}</span></ToolbarButton>}
           <div ref={filterHostRef} className="flex-none">
             <ToolbarPopover title={t("筛选与排序")} width={320} count={filterCount} active={filtersActive} open={showFilters} onOpenChange={setShowFilters}>
@@ -609,9 +593,46 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
           </div>
           <ToolbarSearch value={searchTerm} loading={isLoading && filteredChains.length > 0} trailing={!loadError && (!isLoading || filteredChains.length > 0) && <ToolbarCountBadge inline total={filteredChains.length} loaded={Math.min(visibleCount, filteredChains.length)} />} onChange={event => setSearchTerm(event.target.value)} placeholder={t("搜索{0}", [title])} containerClassName="min-w-0 flex-1 md:max-w-none!" />
           {!isGuest && type === 'style' && onOpenRoll && <ToolbarButton data-agent-action="browse" aria-label={t('Roll 串')} title={t('Roll 串')} onClick={onOpenRoll} className="mobile-touch md:hidden !px-2.5"><Dice5 className="h-4 w-4" /></ToolbarButton>}
-          {!isGuest && type === 'style' && onBulkDelete && <ToolbarButton className="max-md:hidden" aria-label={t('批量选择风格串')} title={t('批量选择风格串')} disabled={syncSelection.busy} onClick={beginSelection}>
-            <ListChecks className="h-4 w-4" /><span className="toolbar-responsive-label hidden xl:inline">{t('多选')}</span>
-          </ToolbarButton>}
+          {!isGuest && type === 'style' && onBulkDelete && (selecting ? (
+            <SelectionActionMenu
+              selectedCount={selectedChains.length}
+              countLabel={t('已选 {0} 条', [selectedChains.length])}
+              progressLabel={deleteProgress ? `${deleteProgress.completed}/${deleteProgress.total}` : undefined}
+              busy={bulkDeleteBusy}
+              onSelectAll={() => setSelectedIds(new Set(filteredChains.map(chain => chain.id)))}
+              onInvert={() => setSelectedIds(previous => new Set(filteredChains.filter(chain => !previous.has(chain.id)).map(chain => chain.id)))}
+              onClear={() => setSelectedIds(new Set())}
+              onExit={() => { setSelectedIds(new Set()); setSelectionMode(false); }}
+              actions={[
+                {
+                  label: '导出',
+                  ariaLabel: '导出已选',
+                  icon: <FileOutput />,
+                  disabled: bulkDeleteBusy || !selectedChains.length,
+                  onClick: () => setBundleScope('selected'),
+                },
+                {
+                  label: '设置文件夹',
+                  ariaLabel: '设置文件夹',
+                  icon: <FolderInput />,
+                  disabled: bulkDeleteBusy || folderStore.busy || !folderStore.ready || Boolean(folderStore.error) || !selectedChains.length,
+                  onClick: () => setMoveIds(selectedChains.map(chain => chain.id)),
+                },
+                {
+                  label: '删除',
+                  ariaLabel: '删除',
+                  icon: <Trash2 />,
+                  tone: 'danger',
+                  disabled: bulkDeleteBusy || !selectedChains.length,
+                  onClick: () => void deleteSelected(),
+                },
+              ]}
+            />
+          ) : (
+            <ToolbarButton className="max-md:hidden" aria-label={t('批量选择风格串')} title={t('批量选择风格串')} disabled={syncSelection.busy} onClick={beginSelection}>
+              <ListChecks className="h-4 w-4" /><span className="toolbar-responsive-label hidden xl:inline">{t('多选')}</span>
+            </ToolbarButton>
+          ))}
           {!isGuest && <div className="flex flex-none items-center gap-1 md:gap-2">
             {type === 'style' && <div className="flex max-md:hidden"><StyleCollectorControl onSaved={onRefresh} notify={notify} /></div>}
             <ToolbarButton tone="primary" onClick={() => setIsModalOpen(true)} aria-label={t(createLabel)} title={t(createLabel)} className="mobile-touch !px-2.5 md:!px-3"><Plus className="h-4 w-4" /><span className="toolbar-responsive-label hidden xl:inline">{t(createLabel)}</span></ToolbarButton>
@@ -619,14 +640,13 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
           </div>}
           {/* 手机顶栏只留文件夹、搜索、筛选、新建；其余低频操作收进「更多」，不再挤出屏幕。 */}
           <MobileOverflowMenu items={[
-            ...(!isGuest && type === 'style' && onBulkDelete ? [{ label: '批量选择风格串', icon: <ListChecks />, onClick: beginSelection, disabled: syncSelection.busy }] : []),
+            ...(!isGuest && type === 'style' && onBulkDelete && !selecting ? [{ label: '批量选择风格串', icon: <ListChecks />, onClick: beginSelection, disabled: syncSelection.busy }] : []),
             ...(!isGuest && type === 'style' ? [{ label: '查找相似', icon: <ScanSearch />, onClick: () => setSimilarityOpen(true) }] : []),
             ...(!isGuest && type === 'style' ? [{ label: '风格串分享包', icon: <Package />, onClick: () => setBundleScope('all') }] : []),
             ...(!isGuest && type === 'style' ? [{ label: '批量导入', icon: <FolderDown />, onClick: () => setIsFolderImportOpen(true) }] : []),
             ...(canSyncChatu8 ? [{ label: '智慧姬同步', hint: chatu8SyncSelection.savedCount > 0 ? `待同步 ${chatu8SyncSelection.savedCount}` : '', icon: <Link2 />, onClick: () => toggleSyncTarget('st-chatu8'), disabled: chatu8SyncSelection.busy && !chatu8SyncSelection.open }] : []),
-    ...(canSyncBaiBai ? [{ label: '柏宝绘同步', hint: baiBaiSyncSelection.savedCount > 0 ? `待同步 ${baiBaiSyncSelection.savedCount}` : '', icon: <Link2 />, onClick: () => toggleSyncTarget('st-baibai'), disabled: baiBaiSyncSelection.busy && !baiBaiSyncSelection.open }] : []),
+            ...(canSyncBaiBai ? [{ label: '柏宝绘同步', hint: baiBaiSyncSelection.savedCount > 0 ? `待同步 ${baiBaiSyncSelection.savedCount}` : '', icon: <Link2 />, onClick: () => toggleSyncTarget('st-baibai'), disabled: baiBaiSyncSelection.busy && !baiBaiSyncSelection.open }] : []),
           ]} className="md:hidden" />
-          </>}
         </WorkspaceToolbar>
 
         {!selecting && canSync && syncSelection.open && <WisdomSyncToolbar sync={syncSelection} filteredIds={filteredChains.map(chain => chain.id)} availableTargets={availableSyncTargets} onSwitchTarget={switchSyncTarget} />}

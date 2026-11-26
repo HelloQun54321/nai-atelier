@@ -860,12 +860,14 @@ it('多选模式支持批量设置文件夹与批量删除', async () => {
   fireEvent.click(screen.getByRole('button', { name: '多选' }));
   fireEvent.click(screen.getByRole('checkbox', { name: '选择提示词：礼服' }));
   fireEvent.click(screen.getByRole('checkbox', { name: '选择提示词：花海' }));
+  fireEvent.click(screen.getByRole('button', { name: /^批量操作/ }));
   fireEvent.click(screen.getByRole('button', { name: '设置文件夹' }));
   const dirDialog = screen.getByRole('dialog', { name: '设置文件夹' });
   fireEvent.click(within(dirDialog).getByRole('checkbox', { name: '人物' }));
   fireEvent.click(within(dirDialog).getByRole('button', { name: '保存' }));
   await waitFor(() => expect(onBatchUpdateDirectories).toHaveBeenCalledWith(['dress', 'garden'], { person: true }));
 
+  fireEvent.click(screen.getByRole('button', { name: /^批量操作/ }));
   fireEvent.click(screen.getByRole('button', { name: '删除' }));
   fireEvent.click(await screen.findByRole('button', { name: '确认删除' }));
   await waitFor(() => expect(onBulkDelete).toHaveBeenCalledWith(['dress', 'garden'], expect.any(Function)));

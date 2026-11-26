@@ -2,12 +2,14 @@ import { useGalleryFrostedCaption } from '../services/appearancePreferences';
 import { t, useLanguage } from '../services/i18n';
 import React, { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Download, Folder, GripVertical, ListChecks, LoaderCircle, Plus, Sparkles, Tags, Trash2, X } from 'lucide-react';
+import { Download, Folder, FolderInput, GripVertical, ListChecks, LoaderCircle, Plus, Sparkles, Tags, Trash2 } from 'lucide-react';
 import { db } from '../services/dbService';
 import { MobileBottomSheet, MobileOverflowMenu } from './MobileUI';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { DirectoryTreeNavigation } from './DirectoryTreeNavigation';
+import { DirectoryTreeChecklist } from './DirectoryTreeChecklist';
 import { DirectoryNodeDialog } from './DirectoryNodeDialog';
+import { SelectionActionMenu } from './SelectionActionMenu';
 import { getDirectoryDescendantIds, getDirectoryPath } from '../services/directoryTree.mjs';
 import { Inspiration, InspirationBoard, InspirationSourceType, PromptChain, User } from '../types';
 import { createUuid } from '../services/id';
@@ -76,8 +78,9 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
   const navigationId = useId();
   const [navigationExpanded, setNavigationExpanded] = useState(() => { try { return localStorage.getItem('nai-collection-navigation-expanded') === 'true'; } catch { return false; } });
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
+  const [bulkFolderOpen, setBulkFolderOpen] = useState(false);
   const [bulkTagOpen, setBulkTagOpen] = useState(false);
-  const bulkTagAnchorRef = useRef<HTMLDivElement>(null);
+  const selectionMenuAnchorRef = useRef<HTMLDivElement>(null);
   const isMobileViewport = () => typeof window !== 'undefined' && window.innerWidth < 768;
   const toggleNavigation = () => {
     if (isMobileViewport()) {
@@ -528,42 +531,42 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
     onDragStart={startCardDrag} onDragEnd={endCardDrag} />;
 
   const navOpen = isMobileViewport() ? mobileNavigationOpen : navigationExpanded;
+  const editableSelectedItems = useMemo(() => selectedItems.filter(image => editableIds.has(image.id)), [selectedItems, editableIds]);
+  const selectedBoardSummary = useMemo(() => {
+    const counts = new Map<string, number>();
+    editableSelectedItems.forEach(image => getCollectionBoardIds(image).forEach(id => counts.set(id, (counts.get(id) || 0) + 1)));
+    const allIds = Array.from(counts).filter(([, count]) => count === editableSelectedItems.length && editableSelectedItems.length > 0).map(([id]) => id);
+    const mixedIds = Array.from(counts).filter(([, count]) => count > 0 && count < editableSelectedItems.length).map(([id]) => id);
+    return { allIds, mixedIds };
+  }, [editableSelectedItems]);
+  const bulkFolderContent = (
+    <div className="space-y-3">
+      <div className="relative max-h-72 space-y-1 overflow-y-auto">
+        {boardsLoading && <InlineSpinner label={t('正在读取…')} className="pointer-events-none absolute right-2 top-2 z-10" />}
+        {boardsError && <p role="alert" className="py-3 text-sm text-red-500">{t(boardsError)} <button type="button" disabled={boardsLoading} onClick={() => void loadBoards()} className="underline">{t('重试')}</button></p>}
+        <DirectoryTreeChecklist
+          nodes={boards}
+          selectedIds={selectedBoardSummary.allIds}
+          mixedIds={selectedBoardSummary.mixedIds}
+          onToggle={(id, checked) => { void updateFolderMembership(editableSelectedItems.map(image => image.id), id, checked); }}
+          disabled={Boolean(busy) || !editableSelectedItems.length || boardsLoading || Boolean(boardsError)}
+          label={t('设置收藏夹')}
+        />
+        {!boardsLoading && !boardsError && !boards.length && <p className="py-3 text-sm text-gray-400">{t('暂无收藏夹')}</p>}
+      </div>
+      <ToolbarButton tone="primary" className="w-full" onClick={() => setBulkFolderOpen(false)}>{t('完成')}</ToolbarButton>
+    </div>
+  );
+  const selectionCountLabel = selectedItems.length > selectedWorks
+    ? t("已选 {0} 个作品 · 共 {1} 页", [selectedWorks, selectedItems.length])
+    : t("已选 {0} 个作品", [selectedWorks]);
+
   return <div {...fileDropProps} data-collection-file-dropzone="true" className="workspace-canvas relative flex min-h-0 flex-1 flex-col bg-gray-50 dark:bg-gray-950">
     <WorkspaceChrome>
 <WorkspaceToolbar>
-      {!selectionMode && <ToolbarButton data-agent-action="browse" aria-label={t(navOpen ? '收起收藏分类' : '展开收藏分类')} aria-expanded={navOpen} aria-controls={navigationId}
+      <ToolbarButton data-agent-action="browse" aria-label={t(navOpen ? '收起收藏分类' : '展开收藏分类')} aria-expanded={navOpen} aria-controls={navigationId}
         title={[t(navOpen ? '收起收藏分类' : '展开收藏分类'), boardId ? boards.find(board => board.id === boardId)?.name || t('收藏夹') : sourceFilter ? t(collectionSourceLabel(sourceFilter)) : t(collection === 'unorganized' ? '未整理' : '全部')].join(' · ')}
-        active={navOpen || collection !== 'all' || Boolean(boardId) || Boolean(sourceFilter)} onClick={toggleNavigation} className="mobile-touch !px-2.5 md:!px-3"><Folder className="h-4 w-4" /><span className="hidden max-w-24 truncate md:inline">{boardId ? boards.find(board => board.id === boardId)?.name || t('收藏夹') : sourceFilter ? t(collectionSourceLabel(sourceFilter)) : collection === 'unorganized' ? t('未整理') : t('全部')}</span></ToolbarButton>}
-      {selectionMode ? <>
-        <div role="group" aria-label={t("收藏批量操作")} className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-clip whitespace-nowrap">
-          <b className="flex-none text-xs font-semibold tabular-nums text-gray-600 dark:text-gray-300" title={t("已选 {0} 个作品，共 {1} 页", [selectedWorks, selectedItems.length])}><span className="md:hidden">{selectedWorks}</span><span className="hidden md:inline">{t("已选 {0} 个作品，共 {1} 页", [selectedWorks, selectedItems.length])}</span></b>
-          <ToolbarButton aria-label={t("全选筛选结果")} title={t("全选筛选结果")} disabled={Boolean(busy) || Boolean(bulkDownloadProgress)} onClick={() => selectFiltered()} className="mobile-touch !px-2.5 max-md:hidden">{t("全选")}</ToolbarButton>
-          <ToolbarButton aria-label={t("反选筛选结果")} title={t("反选筛选结果")} disabled={Boolean(busy) || Boolean(bulkDownloadProgress)} onClick={() => selectFiltered(true)} className="mobile-touch !px-2.5 max-md:hidden">{t("反选")}</ToolbarButton>
-          <ToolbarButton aria-label={t("清空选择")} title={t("清空选择")} disabled={Boolean(busy) || Boolean(bulkDownloadProgress) || !selectedIds.size} onClick={() => setSelectedIds(new Set())} className="mobile-touch !px-2.5 max-md:hidden">{t("清空")}</ToolbarButton>
-          {renderFolderPicker(selectedItems)}
-          <div ref={bulkTagAnchorRef} className="flex flex-none">
-            <ToolbarButton aria-label={t("编辑标签")} title={t("编辑标签")} aria-expanded={bulkTagOpen} aria-haspopup="dialog" active={bulkTagOpen} disabled={Boolean(busy) || Boolean(bulkDownloadProgress) || !selectedIds.size} onClick={() => setBulkTagOpen(open => !open)} className="mobile-touch !px-2.5"><Tags /><span className="toolbar-responsive-label hidden md:inline">{t("编辑标签")}</span></ToolbarButton>
-            {bulkTagOpen && !isMobileViewport() && (
-              <AnchoredToolbarPopover anchorRef={bulkTagAnchorRef} title={t("批量添加标签")} width={300} onClose={() => setBulkTagOpen(false)}>
-                <form className="space-y-2.5" onSubmit={async event => { event.preventDefault(); if (await addBulkTags()) setBulkTagOpen(false); }}>
-                  <CollectionTagInput aria-label={t("添加标签")} onPick={setBulkTag} disabled={Boolean(busy) || !selectedIds.size} value={bulkTag} suggestions={allTags.map(([tag]) => tag)} onChange={event => setBulkTag(event.target.value)} placeholder={t("输入或选择标签，多个用逗号分隔")} className="mobile-touch h-10 w-full rounded-xl border border-gray-200 bg-white px-3 text-sm outline-none dark:border-gray-700 dark:bg-gray-900" />
-                  <ToolbarButton type="submit" tone="primary" className="w-full" disabled={Boolean(busy) || !selectedIds.size || !bulkTag.trim()}>{t("添加")}</ToolbarButton>
-                </form>
-              </AnchoredToolbarPopover>
-            )}
-          </div>
-          <ToolbarButton aria-label={bulkDownloadProgress ? t("停止下载") : t("下载选中")} title={bulkDownloadProgress ? t("点击停止下载") : t("下载选中")} disabled={Boolean(busy) || (!bulkDownloadProgress && !selectedItems.some(item => Boolean(item.imageUrl)))} onClick={() => bulkDownloadProgress ? bulkDownloadAbortRef.current?.abort() : void downloadSelected()} className="mobile-touch !px-2.5">{bulkDownloadProgress ? <LoaderCircle className="animate-spin" /> : <Download />}<span className="toolbar-responsive-label hidden md:inline">{bulkDownloadProgress ? t("{0}/{1}", [bulkDownloadProgress.completed, bulkDownloadProgress.total]) : t("下载")}</span></ToolbarButton>
-          <ToolbarButton tone="danger" aria-label={t("取消收藏")} title={t("取消收藏")} disabled={Boolean(busy) || Boolean(bulkDownloadProgress) || !selectedIds.size} onClick={() => void deleteCollected(Array.from(selectedIds))} className="mobile-touch ml-auto !px-2.5"><Trash2 /><span className="toolbar-responsive-label hidden md:inline">{t("取消收藏")}</span></ToolbarButton>
-        </div>
-        <MobileOverflowMenu className="md:hidden" items={[
-          { label: bulkDownloadProgress ? '停止下载' : '下载选中', icon: bulkDownloadProgress ? <LoaderCircle className="animate-spin" /> : <Download />, disabled: Boolean(busy) || (!bulkDownloadProgress && !selectedItems.some(item => Boolean(item.imageUrl))), onClick: () => bulkDownloadProgress ? bulkDownloadAbortRef.current?.abort() : void downloadSelected() },
-          { label: '编辑标签', icon: <Tags />, disabled: Boolean(busy) || Boolean(bulkDownloadProgress) || !selectedIds.size, onClick: () => setBulkTagOpen(true) },
-          { label: '全选筛选结果', disabled: Boolean(busy) || Boolean(bulkDownloadProgress), onClick: () => selectFiltered() },
-          { label: '反选筛选结果', disabled: Boolean(busy) || Boolean(bulkDownloadProgress), onClick: () => selectFiltered(true) },
-          { label: '清空选择', disabled: Boolean(busy) || Boolean(bulkDownloadProgress) || !selectedIds.size, onClick: () => setSelectedIds(new Set()) },
-        ]} />
-        <ToolbarButton aria-label={t("退出多选")} title={t("退出多选")} disabled={Boolean(bulkDownloadProgress)} onClick={() => { setBulkTagOpen(false); setSelectedIds(new Set()); setSelectionMode(false); }} className="mobile-touch !px-2.5"><X /><span className="toolbar-responsive-label hidden md:inline">{t("退出多选")}</span></ToolbarButton>
-      </> : <>
+        active={navOpen || collection !== 'all' || Boolean(boardId) || Boolean(sourceFilter)} onClick={toggleNavigation} className="mobile-touch !px-2.5 md:!px-3"><Folder className="h-4 w-4" /><span className="hidden max-w-24 truncate md:inline">{boardId ? boards.find(board => board.id === boardId)?.name || t('收藏夹') : sourceFilter ? t(collectionSourceLabel(sourceFilter)) : collection === 'unorganized' ? t('未整理') : t('全部')}</span></ToolbarButton>
       <ToolbarPopover title={t("筛选收藏")} open={showFilters} onOpenChange={setShowFilters} count={activeFilterCount} width={360}>
         {(close, mobile) => <div className="space-y-3.5">{renderFilterControls(mobile, () => {
           // 先卸载筛选层并归还焦点，再打开标签管理，避免两层抢焦点和返回操作。
@@ -575,19 +578,82 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
       <ToolbarSearch value={search} trailing={inspirationsData !== null && <ToolbarCountBadge inline total={groups.length} loaded={Math.min(visibleCount, groups.length)} />} onChange={event => setSearch(event.target.value)} aria-label={t("搜索标题、提示词或标签…")} placeholder={t("搜索标题、提示词或标签…")} containerClassName="min-w-0 flex-1 md:max-w-none!">
         <SearchFilterChips chips={tagChips} expanded={showFilters} onMore={() => setShowFilters(true)} />
       </ToolbarSearch>
-      <ToolbarButton aria-label={t('批量选择图片')} title={t('批量选择图片')} disabled={Boolean(busy) || !filtered.some(item => editableIds.has(item.id))} onClick={() => { if (workGroup) closeGroup(); setSelectedIds(new Set()); setSelectionMode(true); }} className="mobile-touch !px-2.5 max-md:hidden md:!px-3"><ListChecks /><span className="toolbar-responsive-label hidden md:inline">{t('多选')}</span></ToolbarButton>
+      {selectionMode ? (
+        <div className="relative flex flex-none">
+          <SelectionActionMenu
+            anchorRef={selectionMenuAnchorRef}
+            selectedCount={selectedWorks}
+            countLabel={selectionCountLabel}
+            progressLabel={bulkDownloadProgress ? `${bulkDownloadProgress.completed}/${bulkDownloadProgress.total}` : undefined}
+            busy={Boolean(busy) || Boolean(bulkDownloadProgress)}
+            onSelectAll={() => selectFiltered()}
+            onInvert={() => selectFiltered(true)}
+            onClear={() => setSelectedIds(new Set())}
+            onExit={() => { setBulkFolderOpen(false); setBulkTagOpen(false); setSelectedIds(new Set()); setSelectionMode(false); }}
+            actions={[
+              {
+                label: '设置收藏夹',
+                ariaLabel: '管理收藏夹',
+                icon: <FolderInput />,
+                disabled: Boolean(busy) || Boolean(bulkDownloadProgress) || !editableSelectedItems.length,
+                onClick: () => { setBulkTagOpen(false); setBulkFolderOpen(true); },
+              },
+              {
+                label: '编辑标签',
+                ariaLabel: '编辑标签',
+                icon: <Tags />,
+                disabled: Boolean(busy) || Boolean(bulkDownloadProgress) || !selectedIds.size,
+                onClick: () => { setBulkFolderOpen(false); setBulkTagOpen(true); },
+              },
+              {
+                label: bulkDownloadProgress ? '停止下载' : '下载',
+                ariaLabel: bulkDownloadProgress ? '停止下载' : '下载选中',
+                icon: bulkDownloadProgress ? <LoaderCircle className="animate-spin" /> : <Download />,
+                badge: bulkDownloadProgress ? `${bulkDownloadProgress.completed}/${bulkDownloadProgress.total}` : undefined,
+                disabled: Boolean(busy) || (!bulkDownloadProgress && !selectedItems.some(item => Boolean(item.imageUrl))),
+                onClick: () => bulkDownloadProgress ? bulkDownloadAbortRef.current?.abort() : void downloadSelected(),
+              },
+              {
+                label: '取消收藏',
+                ariaLabel: '取消收藏',
+                icon: <Trash2 />,
+                tone: 'danger',
+                disabled: Boolean(busy) || Boolean(bulkDownloadProgress) || !selectedIds.size,
+                onClick: () => void deleteCollected(Array.from(selectedIds)),
+              },
+            ]}
+          />
+          {bulkFolderOpen && !isMobileViewport() && (
+            <AnchoredToolbarPopover anchorRef={selectionMenuAnchorRef} title={t('设置收藏夹')} width={300} onClose={() => setBulkFolderOpen(false)}>
+              {bulkFolderContent}
+            </AnchoredToolbarPopover>
+          )}
+          {bulkTagOpen && !isMobileViewport() && (
+            <AnchoredToolbarPopover anchorRef={selectionMenuAnchorRef} title={t("批量添加标签")} width={300} onClose={() => setBulkTagOpen(false)}>
+              <form className="space-y-2.5" onSubmit={async event => { event.preventDefault(); if (await addBulkTags()) setBulkTagOpen(false); }}>
+                <CollectionTagInput aria-label={t("添加标签")} onPick={setBulkTag} disabled={Boolean(busy) || !selectedIds.size} value={bulkTag} suggestions={allTags.map(([tag]) => tag)} onChange={event => setBulkTag(event.target.value)} placeholder={t("输入或选择标签，多个用逗号分隔")} className="mobile-touch h-10 w-full rounded-xl border border-gray-200 bg-white px-3 text-sm outline-none dark:border-gray-700 dark:bg-gray-900" />
+                <ToolbarButton type="submit" tone="primary" className="w-full" disabled={Boolean(busy) || !selectedIds.size || !bulkTag.trim()}>{t("添加")}</ToolbarButton>
+              </form>
+            </AnchoredToolbarPopover>
+          )}
+        </div>
+      ) : (
+        <ToolbarButton aria-label={t('批量选择图片')} title={t('批量选择图片')} disabled={Boolean(busy) || !filtered.some(item => editableIds.has(item.id))} onClick={() => { if (workGroup) closeGroup(); setSelectedIds(new Set()); setSelectionMode(true); }} className="mobile-touch !px-2.5 max-md:hidden md:!px-3"><ListChecks /><span className="toolbar-responsive-label hidden md:inline">{t('多选')}</span></ToolbarButton>
+      )}
       <ToolbarButton tone="primary" aria-label={t("加入收藏库")} disabled={currentUser.role === 'guest' || Boolean(busy)} onClick={() => openImport()} className="mobile-touch !px-2.5 md:!px-3"><Plus /><span className="toolbar-responsive-label hidden md:inline">{t("加入收藏库")}</span></ToolbarButton>
       {/* 手机顶栏保留文件夹、搜索、筛选与「加入收藏库」，多选收进「更多」。 */}
-      <MobileOverflowMenu className="md:hidden" items={[
+      {!selectionMode && <MobileOverflowMenu className="md:hidden" items={[
         { label: '批量选择图片', icon: <ListChecks />, disabled: Boolean(busy) || !filtered.some(item => editableIds.has(item.id)), onClick: () => { if (workGroup) closeGroup(); setSelectedIds(new Set()); setSelectionMode(true); } },
-      ]} />
-      </>}
+      ]} />}
     </WorkspaceToolbar>
 
     </WorkspaceChrome>
     <ImagePreviewPortal>
       <MobileBottomSheet open={mobileNavigationOpen} title={t('收藏分类')} onClose={() => setMobileNavigationOpen(false)}>
         {renderNavigation()}
+      </MobileBottomSheet>
+      <MobileBottomSheet open={bulkFolderOpen && isMobileViewport()} title={t('设置收藏夹')} onClose={() => setBulkFolderOpen(false)}>
+        {bulkFolderContent}
       </MobileBottomSheet>
       <MobileBottomSheet open={bulkTagOpen && isMobileViewport()} title={t('批量添加标签')} onClose={() => setBulkTagOpen(false)}>
         <div className="space-y-3">

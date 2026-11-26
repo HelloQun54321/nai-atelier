@@ -41,6 +41,11 @@ const beginBulkSelection = async () => {
   await waitFor(() => expect((screen.getByRole('button', { name: '批量选择风格串' }) as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(screen.getByRole('button', { name: '批量选择风格串' }));
 };
+const openSelectionMenu = () => {
+  const trigger = screen.getByRole('button', { name: /^批量操作/ });
+  if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger);
+  return within(screen.getByRole('dialog', { name: /^已选 / }));
+};
 it.each(['style', 'character'] as const)('%s 封面保留图片操作与删除入口，子操作不打开工作台', async type => {
   const p = props();
   const label = type === 'character' ? '自定义角色' : '风格串';
@@ -161,7 +166,7 @@ it('自定义角色共用分类管理但访客无入口，不管理词库角色�
   expect(screen.queryByRole('button', { name: '管理标签' })).toBeNull();
 });
 
-it.each([390, 1280])('宽度 %s：直达多选进入原位批量选择，四个型号不限，图片节点不重建，零选择仍保留模式', async width => {
+it.each([390, 1280])('宽度 %s：直达多选进入弹出式批量选择，保留顶栏搜索筛选，四个型号不限，图片节点不重建，零选择仍保留模式', async width => {
   vi.stubGlobal('innerWidth', width);
   const p = bulkProps();
   const view = render(React.createElement('div', { className: 'safe-mode dark' }, React.createElement(ChainList, { ...p, chains: chains.map(item => ({ ...item, previewImage: '/synthetic.png' })) })));
@@ -174,9 +179,9 @@ it.each([390, 1280])('宽度 %s：直达多选进入原位批量选择，四个�
   await beginBulkSelection();
   expect(view.container.querySelector('header')).toBe(header);
   expect([...view.container.querySelectorAll('.mobile-gallery-frame')]).toEqual(frames);
-  expect(within(header).getByRole('group', { name: '风格串批量操作' }).classList.contains('overflow-x-clip')).toBe(true);
-  expect(within(header).getByRole('group', { name: '风格串批量操作' }).classList.contains('overflow-x-auto')).toBe(false);
-  expect(screen.queryByPlaceholderText('搜索我的风格串')).toBeNull();
+  expect(within(header).getByRole('group', { name: '多选操作' })).toBeTruthy();
+  expect(screen.getByPlaceholderText('搜索我的风格串')).toBeTruthy();
+  expect(within(header).getByRole('button', { name: '筛选' })).toBeTruthy();
   for (const item of chains) {
     const card = screen.getByRole('checkbox', { name: `选择风格串：${item.name}` });
     expect(card.getAttribute('data-safe-mode-work')).toBe('true');
@@ -192,15 +197,16 @@ it.each([390, 1280])('宽度 %s：直达多选进入原位批量选择，四个�
   longPress(first);
   expect(first.getAttribute('aria-checked')).toBe('true');
   expect(first.getAttribute('data-press-revealed')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' }));
-  expect(screen.getByText('已选 4 条')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: '反选筛选结果' }));
-  expect(screen.getByText('已选 0 条')).toBeTruthy();
-  expect(screen.getByRole('button', { name: '退出多选' })).toBeTruthy();
+  const menu = openSelectionMenu();
+  fireEvent.click(menu.getByRole('button', { name: '全选筛选结果' }));
+  expect(within(header).getByRole('button', { name: '批量操作 · 已选 4 条' })).toBeTruthy();
+  fireEvent.click(menu.getByRole('button', { name: '反选筛选结果' }));
+  expect(within(header).getByRole('button', { name: '批量操作 · 已选 0 条' })).toBeTruthy();
+  expect(within(header).getByRole('button', { name: '退出多选' })).toBeTruthy();
   expect(p.onSelect).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', { name: '退出多选' }));
+  fireEvent.click(within(header).getByRole('button', { name: '退出多选' }));
   expect(screen.getByPlaceholderText('搜索我的风格串')).toBeTruthy();
-  expect(screen.queryByRole('group', { name: '风格串批量操作' })).toBeNull();
+  expect(screen.queryByRole('group', { name: '多选操作' })).toBeNull();
 });
 
 it('批删只针对当前搜索/标签/模型筛选，刷新剔除隐藏选择，类型切换退出且角色/访客没有入口', async () => {
@@ -213,18 +219,20 @@ it('批删只针对当前搜索/标签/模型筛选，刷新剔除隐藏选择�
   fireEvent.change(filter.getByRole('combobox', { name: '模型筛选' }), { target: { value: 'nai-diffusion-5-full' } });
   fireEvent.keyDown(document, { key: 'Escape' });
   fireEvent.change(screen.getByPlaceholderText('搜索我的风格串'), { target: { value: '风格' } });
-  await beginBulkSelection(); fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' }));
-  expect(screen.getByText('已选 1 条')).toBeTruthy();
+  await beginBulkSelection();
+  const menu = openSelectionMenu();
+  fireEvent.click(menu.getByRole('button', { name: '全选筛选结果' }));
+  expect(screen.getByRole('button', { name: '批量操作 · 已选 1 条' })).toBeTruthy();
   confirmAction.mockResolvedValueOnce(true);
   p.onBulkDelete.mockResolvedValueOnce({ remainingIds: ['v5'], errorCount: 1 });
-  fireEvent.click(screen.getByRole('button', { name: /^删除$/ }));
+  fireEvent.click(menu.getByRole('button', { name: /^删除$/ }));
   await waitFor(() => expect(p.onBulkDelete).toHaveBeenCalledWith(['v5'], expect.any(Function)));
   expect(p.onDelete).not.toHaveBeenCalled(); expect(p.onRefresh).not.toHaveBeenCalled();
   view.rerender(React.createElement(ChainList, { ...p, chains: items.map(item => ({ ...item, tags: [] })) }));
-  await waitFor(() => expect(screen.getByText('已选 0 条')).toBeTruthy());
+  await waitFor(() => expect(screen.getByRole('button', { name: '批量操作 · 已选 0 条' })).toBeTruthy());
   expect(p.notify).toHaveBeenCalledWith('已删除 0 条，1 条未删除', 'error');
   view.rerender(React.createElement(ChainList, { ...p, type: 'character', chains: items.map(item => ({ ...item, type: 'character' as const })) }));
-  expect(screen.queryByRole('group', { name: '风格串批量操作' })).toBeNull(); expect(screen.queryByRole('button', { name: '批量选择风格串' })).toBeNull();
+  expect(screen.queryByRole('group', { name: '多选操作' })).toBeNull(); expect(screen.queryByRole('button', { name: '批量选择风格串' })).toBeNull();
   view.rerender(React.createElement(ChainList, { ...p, isGuest: true }));
   expect(screen.queryByRole('button', { name: '批量选择风格串' })).toBeNull();
 });
@@ -234,26 +242,30 @@ it('批删取消只保留选择；处理中锁定选择/退出/重复删除，�
   let complete!: (value: { remainingIds: string[]; errorCount: number }) => void;
   p.onBulkDelete.mockImplementationOnce(async (_ids, progress) => { progress(1); return new Promise(resolve => { complete = resolve; }); });
   render(React.createElement(ChainList, p));
-  await beginBulkSelection(); fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' }));
-  const remove = screen.getByRole('button', { name: /^删除$/ });
-  fireEvent.click(remove);
+  await beginBulkSelection();
+  const menu = openSelectionMenu();
+  fireEvent.click(menu.getByRole('button', { name: '全选筛选结果' }));
+  fireEvent.click(menu.getByRole('button', { name: /^删除$/ }));
   await waitFor(() => expect(confirmAction).toHaveBeenCalledOnce());
-  expect(p.onBulkDelete).not.toHaveBeenCalled(); expect(screen.getByText('已选 4 条')).toBeTruthy();
+  expect(p.onBulkDelete).not.toHaveBeenCalled(); expect(screen.getByRole('button', { name: '批量操作 · 已选 4 条' })).toBeTruthy();
   expect(confirmAction).toHaveBeenCalledWith(expect.objectContaining({ title: '删除 4 条风格串？', tone: 'danger' }));
-  confirmAction.mockResolvedValueOnce(true); fireEvent.click(remove);
-  await waitFor(() => expect(screen.getByText('正在删除 1/4')).toBeTruthy());
+  confirmAction.mockResolvedValueOnce(true);
+  fireEvent.click(openSelectionMenu().getByRole('button', { name: /^删除$/ }));
+  await waitFor(() => expect(screen.getByRole('button', { name: '批量操作 1/4' })).toBeTruthy());
   const card = screen.getByRole('checkbox', { name: '选择风格串：风格 A' });
   expect(card.getAttribute('aria-disabled')).toBe('true');
   fireEvent.click(card); fireEvent.keyDown(card, { key: ' ' });
   expect(card.getAttribute('aria-checked')).toBe('true');
-  for (const name of ['退出多选', '全选筛选结果', '反选筛选结果', '清空选择', '删除']) expect((screen.getByRole('button', { name: new RegExp(`^${name}$`) }) as HTMLButtonElement).disabled).toBe(true);
-  fireEvent.click(remove); expect(p.onBulkDelete).toHaveBeenCalledOnce();
+  expect((screen.getByRole('button', { name: '退出多选' }) as HTMLButtonElement).disabled).toBe(true);
+  const busyMenu = openSelectionMenu();
+  for (const name of ['全选筛选结果', '反选筛选结果', '清空选择', '删除']) expect((busyMenu.getByRole('button', { name: new RegExp(`^${name}$`) }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(busyMenu.getByRole('button', { name: /^删除$/ })); expect(p.onBulkDelete).toHaveBeenCalledOnce();
   await act(async () => complete({ remainingIds: ['b'], errorCount: 2 }));
-  expect(screen.getByText('已选 1 条')).toBeTruthy();
+  expect(screen.getByRole('button', { name: '批量操作 · 已选 1 条' })).toBeTruthy();
   expect(card.getAttribute('aria-checked')).toBe('false');
   expect(screen.getByRole('checkbox', { name: '选择风格串：风格 B' }).getAttribute('aria-checked')).toBe('true');
   expect(p.notify).toHaveBeenCalledWith('已删除 3 条，1 条未删除', 'error');
-  fireEvent.click(screen.getByRole('button', { name: '清空选择' })); expect(screen.getByText('已选 0 条')).toBeTruthy();
+  fireEvent.click(openSelectionMenu().getByRole('button', { name: '清空选择' })); expect(screen.getByRole('button', { name: '批量操作 · 已选 0 条' })).toBeTruthy();
 });
 
 it('智慧姬正在读取时直达多选按钮锁定，进入多选退出智慧姬筛选且能选择 V4，退出恢复原搜索', async () => {
@@ -276,15 +288,17 @@ it('确认期间切换资料类型后迟到确认不能删除原筛选条目，�
   let confirm!: (approved: boolean) => void;
   confirmAction.mockImplementationOnce(() => new Promise(resolve => { confirm = resolve; }));
   const view = render(React.createElement(ChainList, p));
-  await beginBulkSelection(); fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' }));
-  fireEvent.click(screen.getByRole('button', { name: /^删除$/ }));
+  await beginBulkSelection();
+  const menu = openSelectionMenu();
+  fireEvent.click(menu.getByRole('button', { name: '全选筛选结果' }));
+  fireEvent.click(menu.getByRole('button', { name: /^删除$/ }));
   await waitFor(() => expect(confirmAction).toHaveBeenCalledOnce());
   view.rerender(React.createElement(ChainList, { ...p, type: 'character', chains: chains.map(item => ({ ...item, type: 'character' as const })) }));
   await act(async () => confirm(true));
   expect(p.onBulkDelete).not.toHaveBeenCalled();
   view.rerender(React.createElement(ChainList, p));
   expect(screen.queryByRole('checkbox')).toBeNull();
-  await beginBulkSelection(); expect(screen.getByText('已选 0 条')).toBeTruthy();
+  await beginBulkSelection(); expect(screen.getByRole('button', { name: '批量操作 · 已选 0 条' })).toBeTruthy();
 });
 
 it.each(['style', 'character'] as const)('%s 搜索标题跟随五种语言，资料名称即使命中界面词典也保留原文', type => {

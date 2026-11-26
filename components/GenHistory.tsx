@@ -5,7 +5,7 @@ import React, { useCallback, useContext, useMemo, useState, useEffect, useRef } 
 import { LocalHistoryDateRange, LocalHistoryPage, type LocalHistoryMovePreview, type LocalHistoryMoveSelection, localHistory } from '../services/localHistory';
 import { GenerationMode, LocalGenItem, PromptChain, User } from '../types';
 import { PAGINATION_CONFIG } from '../config/pagination';
-import { MobileBottomSheet, MobileOverflowMenu, useMobileHistoryLayer } from './MobileUI';
+import { MobileBottomSheet, useMobileHistoryLayer } from './MobileUI';
 import { extractMetadata, IMPORT_SESSION_KEY, parseNovelAIMetadata } from '../services/metadataService';
 import { compilePrompt } from '../services/promptUtils';
 import { ParamsViewer } from './ParamsViewer';
@@ -14,7 +14,7 @@ import { ImageActivityContext, SmartImage } from './SmartImage';
 import { createUuid } from '../services/id';
 import { mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
-import { AlertTriangle, CalendarDays, Clock3, Download, Footprints, Heart, HeartOff, Layers, ListChecks, LoaderCircle, Maximize2, MoreVertical, Save, Trash2, X } from 'lucide-react';
+import { AlertTriangle, CalendarDays, Clock3, Download, Footprints, Heart, HeartOff, Layers, ListChecks, LoaderCircle, Maximize2, MoreVertical, Save, Trash2 } from 'lucide-react';
 import { CloseButton, EmptyState, IconButton, InlineSpinner, PageSpinner, ToolbarButton, ToolbarSearch, ToolbarSelect, WorkspaceChrome, WorkspaceToolbar } from './DesignSystem';
 import { buildMediaUrl, canUseMediaGateway } from '../services/mobileImageCache';
 import { useKeepAliveScrollRestore } from './useKeepAliveScrollRestore';
@@ -36,6 +36,7 @@ import { ToolbarCountBadge } from './ToolbarCountBadge';
 import { ListJumpButton } from './ListJumpButton';
 import { RecycleBinPanel, formatHistoryBinReasons } from './RecycleBinPanel';
 import { HistoryExportDialog } from './HistoryExportDialog';
+import { SelectionActionMenu } from './SelectionActionMenu';
 
 interface GenHistoryProps {
     currentUser: User;
@@ -1144,76 +1145,102 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
             <WorkspaceChrome>
 <WorkspaceToolbar>
                 <div className="history-toolbar-shell">
-                    {selectionMode ? <>
-                        <div role="group" aria-label={t("历史批量操作")} className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-clip whitespace-nowrap">
-                            <b aria-live="polite" className="flex-none text-xs font-semibold tabular-nums text-gray-600 dark:text-gray-300" title={bulkDownloadProgress ? t("正在下载 {0}/{1}", [bulkDownloadProgress.completed, bulkDownloadProgress.total]) : t("已选 {0} 张", [selectedIds.size])}>
-                                {bulkDownloadProgress
-                                    ? <><span className="md:hidden">{bulkDownloadProgress.completed}/{bulkDownloadProgress.total}</span><span className="hidden md:inline">{t("正在下载 {0}/{1}", [bulkDownloadProgress.completed, bulkDownloadProgress.total])}</span></>
-                                    : <><span className="md:hidden">{selectedIds.size}</span><span className="hidden md:inline">{t("已选 {0} 张", [selectedIds.size])}</span></>}
-                            </b>
-                            <ToolbarButton aria-label={t("全选本页")} title={t("全选本页")} disabled={Boolean(bulkDownloadProgress) || moveBusy} onClick={selectCurrentPage} className="mobile-touch !px-2.5 max-md:hidden">{t("全选本页")}</ToolbarButton>
-                            <ToolbarButton aria-label={t("反选本页")} title={t("反选本页")} disabled={Boolean(bulkDownloadProgress) || moveBusy} onClick={invertCurrentPageSelection} className="mobile-touch !px-2.5 max-md:hidden">{t("反选本页")}</ToolbarButton>
-                            <ToolbarButton aria-label={t("清空选择")} title={t("清空选择")} disabled={!selectedIds.size || Boolean(bulkDownloadProgress) || moveBusy} onClick={() => setSelectedIds(new Set())} className="mobile-touch !px-2.5 max-md:hidden">{t("清空")}</ToolbarButton>
-                            <ToolbarButton aria-label={t("收藏选中")} title={t("收藏选中")} onClick={() => void handleBulkFavorite(true)} disabled={!selectedIds.size || selectionFavoritePending || moveBusy || Boolean(bulkDownloadProgress)} className="mobile-touch !px-2.5"><Heart /><span className="toolbar-responsive-label hidden md:inline">{t("收藏")}</span></ToolbarButton>
-                            <ToolbarButton aria-label={t("取消收藏")} title={t("取消收藏")} onClick={() => void handleBulkFavorite(false)} disabled={!selectedIds.size || selectionFavoritePending || moveBusy || Boolean(bulkDownloadProgress)} className="mobile-touch !px-2.5"><HeartOff /><span className="toolbar-responsive-label hidden md:inline">{t("取消收藏")}</span></ToolbarButton>
-                            <ToolbarButton aria-label={bulkDownloadProgress ? t("停止下载") : t("下载选中")} title={bulkDownloadProgress ? t("点击停止下载") : t("下载选中")} onClick={() => bulkDownloadProgress ? bulkDownloadAbortRef.current?.abort() : void handleBulkDownload()} disabled={(!selectedIds.size && !bulkDownloadProgress) || moveBusy} className="mobile-touch !px-2.5">{bulkDownloadProgress ? <LoaderCircle className="animate-spin" /> : <Download />}<span className="toolbar-responsive-label hidden md:inline">{bulkDownloadProgress ? t("{0}/{1}", [bulkDownloadProgress.completed, bulkDownloadProgress.total]) : t("下载")}</span></ToolbarButton>
-                            <ToolbarButton tone="danger" aria-label={t("移入回收站")} title={t("移入回收站")} onClick={() => void handleBulkDelete()} disabled={!selectedIds.size || moveBusy || Boolean(bulkDownloadProgress) || moveCapability !== 'remote'} className="mobile-touch ml-auto !px-2.5"><Trash2 /><span className="toolbar-responsive-label hidden md:inline">{t("移入回收站")}</span></ToolbarButton>
-                        </div>
-                        <MobileOverflowMenu className="md:hidden" items={[
-                            { label: '全选本页', disabled: Boolean(bulkDownloadProgress) || moveBusy, onClick: selectCurrentPage },
-                            { label: '反选本页', disabled: Boolean(bulkDownloadProgress) || moveBusy, onClick: invertCurrentPageSelection },
-                            { label: '清空选择', disabled: !selectedIds.size || Boolean(bulkDownloadProgress) || moveBusy, onClick: () => setSelectedIds(new Set()) },
-                        ]} />
-                        <ToolbarButton aria-label={t("退出多选")} title={t("退出多选")} disabled={moveBusy || Boolean(bulkDownloadProgress)} onClick={exitSelectionMode} className="mobile-touch !px-2.5"><X /><span className="toolbar-responsive-label hidden md:inline">{t("退出多选")}</span></ToolbarButton>
-                    </> : <>
-                        <HistoryBrowseControls query={browseQuery} options={browseOptions} mobile={isMobileViewport} onApply={applyBrowseQuery} />
-                        <ListJumpButton page={currentPage} totalPages={totalPages} disabled={isLoading} onJump={page => goToPage(page)} />
-                        <ToolbarSearch value={searchDraft} trailing={!isLoading && !loadFailed && <ToolbarCountBadge inline total={totalCount} loaded={items.length} />} onChange={event => updateSearch(event.target.value)} placeholder={t("搜索标题、提示词或标签")} aria-label={t("搜索历史")} containerClassName="min-w-0 flex-1 md:max-w-none!" />
-                        {onOpenFootprint && <ToolbarButton aria-label={t('创作足迹')} title={t('创作足迹')} onClick={onOpenFootprint} className="mobile-touch md:hidden !px-2.5"><Footprints /></ToolbarButton>}
-                        <div className="history-toolbar-status">
+                    <HistoryBrowseControls query={browseQuery} options={browseOptions} mobile={isMobileViewport} onApply={applyBrowseQuery} />
+                    <ListJumpButton page={currentPage} totalPages={totalPages} disabled={isLoading} onJump={page => goToPage(page)} />
+                    <ToolbarSearch value={searchDraft} trailing={!isLoading && !loadFailed && <ToolbarCountBadge inline total={totalCount} loaded={items.length} />} onChange={event => updateSearch(event.target.value)} placeholder={t("搜索标题、提示词或标签")} aria-label={t("搜索历史")} containerClassName="min-w-0 flex-1 md:max-w-none!" />
+                    {onOpenFootprint && <ToolbarButton aria-label={t('创作足迹')} title={t('创作足迹')} onClick={onOpenFootprint} className="mobile-touch md:hidden !px-2.5"><Footprints /></ToolbarButton>}
+                    <div className="history-toolbar-status">
+                        {selectionMode ? (
+                            <SelectionActionMenu
+                                selectedCount={selectedIds.size}
+                                countLabel={t("已选 {0} 张", [selectedIds.size])}
+                                progressLabel={bulkDownloadProgress ? `${bulkDownloadProgress.completed}/${bulkDownloadProgress.total}` : undefined}
+                                busy={moveBusy || Boolean(bulkDownloadProgress)}
+                                selectAllLabel="全选本页"
+                                selectAllAriaLabel="全选本页"
+                                onSelectAll={selectCurrentPage}
+                                invertLabel="反选"
+                                invertAriaLabel="反选本页"
+                                onInvert={invertCurrentPageSelection}
+                                onClear={() => setSelectedIds(new Set())}
+                                onExit={exitSelectionMode}
+                                actions={[
+                                    {
+                                        label: '收藏',
+                                        ariaLabel: '收藏选中',
+                                        icon: <Heart />,
+                                        disabled: !selectedIds.size || selectionFavoritePending || moveBusy || Boolean(bulkDownloadProgress),
+                                        onClick: () => void handleBulkFavorite(true),
+                                    },
+                                    {
+                                        label: '取消收藏',
+                                        ariaLabel: '取消收藏',
+                                        icon: <HeartOff />,
+                                        disabled: !selectedIds.size || selectionFavoritePending || moveBusy || Boolean(bulkDownloadProgress),
+                                        onClick: () => void handleBulkFavorite(false),
+                                    },
+                                    {
+                                        label: bulkDownloadProgress ? '停止下载' : '下载',
+                                        ariaLabel: bulkDownloadProgress ? '停止下载' : '下载选中',
+                                        icon: bulkDownloadProgress ? <LoaderCircle className="animate-spin" /> : <Download />,
+                                        badge: bulkDownloadProgress ? `${bulkDownloadProgress.completed}/${bulkDownloadProgress.total}` : undefined,
+                                        disabled: (!selectedIds.size && !bulkDownloadProgress) || moveBusy,
+                                        onClick: () => bulkDownloadProgress ? bulkDownloadAbortRef.current?.abort() : void handleBulkDownload(),
+                                    },
+                                    {
+                                        label: '移入回收站',
+                                        ariaLabel: '移入回收站',
+                                        icon: <Trash2 />,
+                                        tone: 'danger',
+                                        disabled: !selectedIds.size || moveBusy || Boolean(bulkDownloadProgress) || moveCapability !== 'remote',
+                                        onClick: () => void handleBulkDelete(),
+                                    },
+                                ]}
+                            />
+                        ) : (
                             <ToolbarButton aria-label={t("批量选择图片")} title={t("批量选择图片")} onClick={() => { setSelectionMode(true); setSelectedIds(new Set()); setShowCleanMenu(false); }} disabled={migrationProgress !== null} className="history-icon-compact max-md:hidden">
                                 <ListChecks /><span className="history-button-label">{t("多选")}</span>
                             </ToolbarButton>
-                            {newImageCount > 0 && <ToolbarButton aria-label={t("新增 {0} 张图片 · 查看最新", [newImageCount])} title={t("新增 {0} 张图片 · 查看最新", [newImageCount])} onClick={showNewImages} className="history-new-image-action !px-2.5"><span className="history-new-image-label">{t("新图")}</span><span className="tabular-nums">+{newImageCount}</span></ToolbarButton>}
-                            <ToolbarButton aria-label={t("回收站")} title={t("回收站")} onClick={openRecycleBin} disabled={moveBusy} className="history-icon-compact">
-                                <Trash2 /><span className="history-button-label">{t("回收站")}</span>
-                            </ToolbarButton>
-                            <div ref={managementAnchorRef} className="relative">
-                                <IconButton active={showCleanMenu} label={newImageCount ? t("更多操作，新增 {0} 张图片", [newImageCount]) : t("更多操作")} title={migrationProgress ? migrationProgress.total > 0 ? t("正在迁移浏览器历史 {0}/{1}，请勿关闭页面…", [migrationProgress.current, migrationProgress.total]) : t("正在检查浏览器历史…") : t("更多操作")} className="history-management-button relative" onClick={() => setShowCleanMenu(value => !value)} disabled={migrationProgress !== null} aria-expanded={showCleanMenu} aria-haspopup="dialog">
-                                    {migrationProgress ? <span role="status" aria-label={t("历史迁移进度")}><LoaderCircle className="animate-spin" /></span> : <MoreVertical />}
-                                    {newImageCount > 0 && <span aria-hidden="true" className="history-new-image-badge">{newImageCount > 99 ? '99+' : '+' + newImageCount}</span>}
-                                </IconButton>
-                                {showCleanMenu && !isMobileViewport && (
-                                    <AnchoredToolbarPopover anchorRef={managementAnchorRef} title={t("更多操作")} width={256} onClose={() => setShowCleanMenu(false)}>
-                                        <button
-                                            type="button"
-                                            disabled={totalCount === 0} onClick={openExportModal}
-                                            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm border-b border-gray-200 mb-2 pb-3 dark:border-gray-800 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-40"
-                                        >
-                                            <Download className="h-4 w-4" />{t("导出历史图片…")}</button>
-                                        <button
-                                            type="button"
-                                            disabled={moveBusy || moveCapability !== 'remote'} onClick={() => handleCleanMenuClick('days')}
-                                            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-800"
-                                        >
-                                            <Clock3 className="h-4 w-4" />{t("按时间清理历史…")}</button>
-                                        <button
-                                            type="button"
-                                            disabled={moveBusy || moveCapability !== 'remote'} onClick={() => handleCleanMenuClick('count')}
-                                            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-800"
-                                        >
-                                            <Layers className="h-4 w-4" />{t("按数量保留最新…")}</button>
-                                        <button
-                                            type="button"
-                                            disabled={moveBusy || moveCapability !== 'remote'} onClick={handleClearAll}
-                                            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm border-t border-gray-200 mt-2 pt-3 dark:border-gray-800 text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30"
-                                        >
-                                            <Trash2 className="h-4 w-4" />{t("全部移入回收站…")}</button>
-                                    </AnchoredToolbarPopover>
-                                )}
-                            </div>
+                        )}
+                        {newImageCount > 0 && <ToolbarButton aria-label={t("新增 {0} 张图片 · 查看最新", [newImageCount])} title={t("新增 {0} 张图片 · 查看最新", [newImageCount])} onClick={showNewImages} className="history-new-image-action !px-2.5"><span className="history-new-image-label">{t("新图")}</span><span className="tabular-nums">+{newImageCount}</span></ToolbarButton>}
+                        <ToolbarButton aria-label={t("回收站")} title={t("回收站")} onClick={openRecycleBin} disabled={moveBusy} className="history-icon-compact">
+                            <Trash2 /><span className="history-button-label">{t("回收站")}</span>
+                        </ToolbarButton>
+                        <div ref={managementAnchorRef} className="relative">
+                            <IconButton active={showCleanMenu} label={newImageCount ? t("更多操作，新增 {0} 张图片", [newImageCount]) : t("更多操作")} title={migrationProgress ? migrationProgress.total > 0 ? t("正在迁移浏览器历史 {0}/{1}，请勿关闭页面…", [migrationProgress.current, migrationProgress.total]) : t("正在检查浏览器历史…") : t("更多操作")} className="history-management-button relative" onClick={() => setShowCleanMenu(value => !value)} disabled={migrationProgress !== null} aria-expanded={showCleanMenu} aria-haspopup="dialog">
+                                {migrationProgress ? <span role="status" aria-label={t("历史迁移进度")}><LoaderCircle className="animate-spin" /></span> : <MoreVertical />}
+                                {newImageCount > 0 && <span aria-hidden="true" className="history-new-image-badge">{newImageCount > 99 ? '99+' : '+' + newImageCount}</span>}
+                            </IconButton>
+                            {showCleanMenu && !isMobileViewport && (
+                                <AnchoredToolbarPopover anchorRef={managementAnchorRef} title={t("更多操作")} width={256} onClose={() => setShowCleanMenu(false)}>
+                                    <button
+                                        type="button"
+                                        disabled={totalCount === 0} onClick={openExportModal}
+                                        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm border-b border-gray-200 mb-2 pb-3 dark:border-gray-800 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-40"
+                                    >
+                                        <Download className="h-4 w-4" />{t("导出历史图片…")}</button>
+                                    <button
+                                        type="button"
+                                        disabled={moveBusy || moveCapability !== 'remote'} onClick={() => handleCleanMenuClick('days')}
+                                        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-800"
+                                    >
+                                        <Clock3 className="h-4 w-4" />{t("按时间清理历史…")}</button>
+                                    <button
+                                        type="button"
+                                        disabled={moveBusy || moveCapability !== 'remote'} onClick={() => handleCleanMenuClick('count')}
+                                        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-800"
+                                    >
+                                        <Layers className="h-4 w-4" />{t("按数量保留最新…")}</button>
+                                    <button
+                                        type="button"
+                                        disabled={moveBusy || moveCapability !== 'remote'} onClick={handleClearAll}
+                                        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm border-t border-gray-200 mt-2 pt-3 dark:border-gray-800 text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30"
+                                    >
+                                        <Trash2 className="h-4 w-4" />{t("全部移入回收站…")}</button>
+                                </AnchoredToolbarPopover>
+                            )}
                         </div>
-                    </>}
+                    </div>
                 </div>
             </WorkspaceToolbar>
 

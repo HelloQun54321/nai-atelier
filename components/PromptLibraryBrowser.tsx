@@ -2,7 +2,7 @@ import type { PromptLibraryPanelActions } from './PromptLibrary';
 import { getEntryPurposes, promptPurposeLabel, type PromptPurposeId } from '../services/promptPurposes.mjs';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { Check, Copy, Folder, FolderInput, Heart, ImagePlus, ListChecks, RefreshCw, Tags, Trash2, X } from 'lucide-react';
+import { Check, Copy, Folder, FolderInput, Heart, ImagePlus, ListChecks, RefreshCw, Tags, Trash2 } from 'lucide-react';
 import type { PromptChain } from '../types';
 import { t, useLanguage } from '../services/i18n';
 import { FRAGMENT_LABELS, getPromptCardBadges, getPromptEntryCopyText, isPromptLibraryCharacterProjection, parsePromptLibraryTags, projectCustomCharacterAsCombination, promptLibraryEntryLabel, type PromptFragmentKind } from '../services/promptLibraryEntries';
@@ -10,13 +10,14 @@ import { filterPromptBrowseEntries, normalizeBrowseText, promptBrowseEntries, pr
 import { EmptyState, PageSpinner, SegmentedControl, ToolbarButton, ToolbarSearch } from './DesignSystem';
 import { LibraryDialog, PromptLibraryReadStatus, usePromptLibrary, type PromptLibraryReadState } from './PromptLibraryAccess';
 import { FilterPanelFooter, FilterToggleButton, TOOLBAR_FIELD_CLASS, TOOLBAR_LABEL_CLASS, ToolbarPopover } from './ToolbarPopover';
+import { SelectionActionMenu } from './SelectionActionMenu';
 import { ToolbarCountBadge } from './ToolbarCountBadge';
 import { PromptLibraryCard, PromptLibraryGallery } from './PromptLibraryCard';
 import { ViewableImage } from './ImageLightbox';
 import { useGallerySelectionAnchor } from './useGallerySelectionAnchor';
 import { ImageActivityContext } from './SmartImage';
 import { DetailImageStage, DetailSidePanel } from './DetailPanel';
-import { MobileOverflowMenu, useMobileHistoryLayer } from './MobileUI';
+import { useMobileHistoryLayer } from './MobileUI';
 import { bilingualOf, contentRead } from '../services/contentRoll';
 import { PromptLibraryTagEditor } from './PromptLibraryTagEditor';
 import { CollectionTagInput } from './inspiration/CollectionControls';
@@ -537,46 +538,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     );
   };
 
-  const toolbar = selecting ? (
-    <>
-      <div role="group" aria-label={t('批量操作')} className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-clip whitespace-nowrap">
-        <b aria-live="polite" className="flex-none text-xs font-semibold tabular-nums text-gray-600 dark:text-gray-300" title={bulkProgress ? t('正在删除 {0}/{1}', [bulkProgress.completed, bulkProgress.total]) : t('已选 {0} 条', [selectedEntries.length])}>
-          {bulkProgress
-            ? <><span className="md:hidden">{bulkProgress.completed}/{bulkProgress.total}</span><span className="hidden md:inline">{t('正在删除 {0}/{1}', [bulkProgress.completed, bulkProgress.total])}</span></>
-            : <><span className="md:hidden">{selectedEntries.length}</span><span className="hidden md:inline">{t('已选 {0} 条', [selectedEntries.length])}</span></>}
-        </b>
-        <ToolbarButton aria-label={t('全选筛选结果')} title={t('全选筛选结果')} disabled={bulkBusy} onClick={() => setSelectedIds(new Set(shown.map(entry => entry.chain.id)))} className="mobile-touch !px-2.5 max-md:hidden">{t('全选')}</ToolbarButton>
-        <ToolbarButton aria-label={t('反选筛选结果')} title={t('反选筛选结果')} disabled={bulkBusy} onClick={() => setSelectedIds(previous => new Set(shown.filter(entry => !previous.has(entry.chain.id)).map(entry => entry.chain.id)))} className="mobile-touch !px-2.5 max-md:hidden">{t('反选')}</ToolbarButton>
-        <ToolbarButton aria-label={t('清空选择')} title={t('清空选择')} disabled={bulkBusy || !selectedEntries.length} onClick={() => setSelectedIds(new Set())} className="mobile-touch !px-2.5 max-md:hidden">{t('清空')}</ToolbarButton>
-        {directoryScope && onBatchUpdateDirectories && (
-          <ToolbarButton aria-label={t('设置文件夹')} title={t('设置文件夹')} disabled={bulkBusy || directoriesBusy || !selectedEntries.length} onClick={openBatchDirectories} className="mobile-touch !px-2.5">
-            <FolderInput /><span className="toolbar-responsive-label hidden md:inline">{t('设置文件夹')}</span>
-          </ToolbarButton>
-        )}
-        {!directoryScope && onBatchUpdateTags && (
-          <ToolbarButton aria-label={t('编辑标签')} title={t('编辑标签')} disabled={bulkBusy || !selectedCombinationEntries.length} onClick={openBatchTags} className="mobile-touch !px-2.5">
-            <Tags /><span className="toolbar-responsive-label hidden md:inline">{t('编辑标签')}</span>
-          </ToolbarButton>
-        )}
-        <ToolbarButton aria-label={t('生成封面')} title={t('生成封面')} disabled={bulkBusy || !selectedEntries.length} onClick={() => coverActions.requestCoversBatch(selectedEntries)} className="mobile-touch !px-2.5">
-          <ImagePlus /><span className="toolbar-responsive-label hidden md:inline">{t('生成封面')}</span>
-        </ToolbarButton>
-        {onBulkDelete && (
-          <ToolbarButton tone="danger" aria-label={t('删除')} title={t('删除')} disabled={bulkBusy || !selectedEntries.length} onClick={() => void handleBulkDeleteSelected()} className="mobile-touch ml-auto !px-2.5">
-            <Trash2 /><span className="toolbar-responsive-label hidden md:inline">{t('删除')}</span>
-          </ToolbarButton>
-        )}
-      </div>
-      <MobileOverflowMenu className="md:hidden" items={[
-        { label: '全选筛选结果', disabled: bulkBusy, onClick: () => setSelectedIds(new Set(shown.map(entry => entry.chain.id))) },
-        { label: '反选筛选结果', disabled: bulkBusy, onClick: () => setSelectedIds(previous => new Set(shown.filter(entry => !previous.has(entry.chain.id)).map(entry => entry.chain.id))) },
-        { label: '清空选择', disabled: bulkBusy || !selectedEntries.length, onClick: () => setSelectedIds(new Set()) },
-      ]} />
-      <ToolbarButton aria-label={t('退出多选')} title={t('退出多选')} disabled={bulkBusy} onClick={() => { setSelectedIds(new Set()); setSelecting(false); }} className="mobile-touch !px-2.5">
-        <X /><span className="toolbar-responsive-label hidden md:inline">{t('退出多选')}</span>
-      </ToolbarButton>
-    </>
-  ) : (
+  const toolbar = (
     <>
       <ToolbarButton data-agent-action="browse" aria-label={t(navigationExpanded ? '收起目录' : '展开目录')} title={[t(navigationExpanded ? '收起目录' : '展开目录'), selectedDirectoryPath || t('全部目录')].filter(Boolean).join(' · ')} aria-expanded={navigationExpanded} aria-controls={navigationId} active={navigationExpanded || (directoryScope ? !memory.allDirectories || memory.unclassified : memory.combinationCategory !== null || memory.combinationUnclassified)} onClick={toggleDirectories} className="mobile-touch !px-2.5 md:!px-3"><Folder className="h-4 w-4" /><span className="hidden max-w-24 truncate md:inline">{selectedDirectoryPath || t('全部目录')}</span></ToolbarButton>
       {!mobile && wide && <SegmentedControl ariaLabel={t('提示词库分区')} value={memory.scope} onChange={setScope} options={SCOPES.map(([scope, label]) => ({ value: scope, label }))} />}
@@ -616,11 +578,53 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
       </ToolbarPopover>
       <ToolbarSearch value={query} trailing={!countsPending && <ToolbarCountBadge inline total={scopeTotal} loaded={shown.length} />} aria-label={t('搜索名称、正文或标签')} placeholder={t(wide ? '搜索名称、正文或标签' : '搜索')}
         onChange={event => { setQuery(event.target.value); resetScroll(); }} className="max-[360px]:!pl-2" containerClassName="min-w-0 flex-1 md:max-w-none! max-[360px]:[&>svg]:hidden" />
-      {canMultiSelect && (
+      {canMultiSelect && (selecting ? (
+        <SelectionActionMenu
+          selectedCount={selectedEntries.length}
+          countLabel={t('已选 {0} 条', [selectedEntries.length])}
+          progressLabel={bulkProgress ? `${bulkProgress.completed}/${bulkProgress.total}` : undefined}
+          busy={bulkBusy}
+          onSelectAll={() => setSelectedIds(new Set(shown.map(entry => entry.chain.id)))}
+          onInvert={() => setSelectedIds(previous => new Set(shown.filter(entry => !previous.has(entry.chain.id)).map(entry => entry.chain.id)))}
+          onClear={() => setSelectedIds(new Set())}
+          onExit={() => { setSelectedIds(new Set()); setSelecting(false); }}
+          actions={[
+            ...(directoryScope && onBatchUpdateDirectories ? [{
+              label: '设置文件夹',
+              ariaLabel: '设置文件夹',
+              icon: <FolderInput />,
+              disabled: bulkBusy || directoriesBusy || !selectedEntries.length,
+              onClick: openBatchDirectories,
+            }] : []),
+            ...(!directoryScope && onBatchUpdateTags ? [{
+              label: '编辑标签',
+              ariaLabel: '编辑标签',
+              icon: <Tags />,
+              disabled: bulkBusy || !selectedCombinationEntries.length,
+              onClick: openBatchTags,
+            }] : []),
+            {
+              label: '生成封面',
+              ariaLabel: '生成封面',
+              icon: <ImagePlus />,
+              disabled: bulkBusy || !selectedEntries.length,
+              onClick: () => coverActions.requestCoversBatch(selectedEntries),
+            },
+            ...(onBulkDelete ? [{
+              label: '删除',
+              ariaLabel: '删除',
+              icon: <Trash2 />,
+              tone: 'danger' as const,
+              disabled: bulkBusy || !selectedEntries.length,
+              onClick: () => void handleBulkDeleteSelected(),
+            }] : []),
+          ]}
+        />
+      ) : (
         <ToolbarButton className="max-md:hidden !px-2.5" disabled={bulkBusy || !shown.length} onClick={() => void beginSelection()} aria-label={t('多选')} title={t('多选')}>
           <ListChecks className="h-4 w-4" /><span className="toolbar-responsive-label hidden xl:inline">{t('多选')}</span>
         </ToolbarButton>
-      )}
+      ))}
     </>
   );
 

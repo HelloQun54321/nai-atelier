@@ -2,7 +2,7 @@ import { confirmationCostScope } from '../services/dailyConfirmation';
 import { flushSync } from 'react-dom';
 import { copyTagText } from '../services/externalImageTags';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Ban, ChevronDown, ChevronLeft, ChevronRight, Copy, CopyPlus, Download, Heart, Layers, Dice5, FlaskConical, ImagePlus, ListChecks, LoaderCircle, PanelLeft, Pin, Plus, Save, Settings2, SlidersHorizontal, Trash2, Users, X } from 'lucide-react';
+import { Ban, ChevronDown, ChevronLeft, ChevronRight, Copy, CopyPlus, Download, Heart, HeartOff, Layers, Dice5, FlaskConical, ImagePlus, ListChecks, LoaderCircle, PanelLeft, Pin, Plus, Save, Settings2, SlidersHorizontal, Trash2, Users, X } from 'lucide-react';
 import type { LocalGenItem, PromptChain } from '../types';
 import { MobileBottomSheet, MobileOverflowMenu } from './MobileUI';
 import { getLanguage, t, useLanguage } from '../services/i18n';
@@ -35,7 +35,8 @@ import { useAlertDialog, useConfirmDialog } from './ConfirmDialog';
 import { useNaiChannelMode } from '../services/naiChannel';
 import { useAgentCommand } from '../services/agentCommands';
 import { EmptyState, IconButton, PageSpinner, ToolbarButton, ToolbarSearch, WorkspaceChrome, WorkspaceToolbar } from './DesignSystem';
-import { AnchoredToolbarPopover, ToolbarPopover, TOOLBAR_FIELD_CLASS, TOOLBAR_MENU_CLASS } from './ToolbarPopover';
+import { ToolbarPopover, TOOLBAR_FIELD_CLASS } from './ToolbarPopover';
+import { SelectionActionMenu } from './SelectionActionMenu';
 import { ToolbarCountBadge } from './ToolbarCountBadge';
 import { SmartImage } from './SmartImage';
 import { ImageLightbox } from './ImageLightbox';
@@ -1113,8 +1114,6 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   const liveElapsedLabel = isGeneratingLive && liveElapsedMs >= 100 ? formatGenerationDuration(liveElapsedMs) : '';
   const [bulkDownloadProgress, setBulkDownloadProgress] = useState<BatchDownloadProgress | null>(null);
   const bulkDownloadAbortRef = useRef<AbortController | null>(null);
-  const [quickSelectOpen, setQuickSelectOpen] = useState(false);
-  const quickSelectAnchorRef = useRef<HTMLDivElement>(null);
   const pendingBatchCount = continuousGenerationEnabled ? Math.min(24, roundPending.length) : Math.min(1, roundPending.length);
   const selectedPending = experiment ? rollPendingCandidates(experiment, images, chosen.map(candidate => candidate.id)) : [];
   const saveable = chosen.filter(candidate => images.has(candidate.id) && !candidate.archived && !candidate.savedChainId);
@@ -1150,46 +1149,11 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
       setBulkDownloadProgress(null);
     }
   };
+  const hasAnyPendingInRecord = Boolean(experiment && experiment.candidates.some(candidate => !candidate.archived && !images.has(candidate.id)));
   const canStart = !frozen && !working && (chainArtistSource !== undefined || (!libraryLoading && !libraryError && library.length > 0)) && (!experiment || historyReady) && (!sampledOnly || (sampledTags !== null && (effectiveLibrary.length > 0 || pinnedArtists.length >= roundRules.maxArtists)));
   return <div ref={rootRef} className="workspace-canvas flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-gray-50 text-gray-900 dark:bg-gray-900 dark:text-gray-100" data-roll-page="true">
     <WorkspaceChrome>
 <WorkspaceToolbar>
-      {selecting ? <>
-        <div role="group" aria-label={t('候选批量操作')} className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-clip whitespace-nowrap">
-          <b aria-live="polite" className="shrink-0 text-xs font-semibold tabular-nums text-gray-600 dark:text-gray-300" title={savingProgress ? t('正在保存 {0}/{1}', [savingProgress.completed, savingProgress.total]) : t('已选 {0} 个候选', [chosen.length])}>{savingProgress ? <><span className="md:hidden">{savingProgress.completed}/{savingProgress.total}</span><span className="hidden md:inline">{t('正在保存 {0}/{1}', [savingProgress.completed, savingProgress.total])}</span></> : <><span className="md:hidden">{chosen.length}</span><span className="hidden md:inline">{t('已选 {0} 个候选', [chosen.length])}</span></>}</b>
-          <ToolbarButton aria-label={t('全选筛选结果')} title={t('全选筛选结果')} disabled={frozen || Boolean(bulkDownloadProgress)} onClick={() => setSelectedIds(new Set(visible.map(candidate => candidate.id)))} className="mobile-touch !px-2.5 max-md:hidden">{t('全选')}</ToolbarButton>
-          <ToolbarButton aria-label={t('反选筛选结果')} title={t('反选筛选结果')} disabled={frozen || Boolean(bulkDownloadProgress)} onClick={() => setSelectedIds(new Set(visible.filter(candidate => !selectedIds.has(candidate.id)).map(candidate => candidate.id)))} className="mobile-touch !px-2.5 max-md:hidden">{t('反选')}</ToolbarButton>
-          <div ref={quickSelectAnchorRef} className="flex flex-none max-md:hidden">
-            <ToolbarButton aria-label={t('快捷选择')} title={t('按收藏状态快速选择')} aria-expanded={quickSelectOpen} aria-haspopup="dialog" active={quickSelectOpen} disabled={frozen || Boolean(bulkDownloadProgress) || (!visibleFavorited.length && !visibleUnfavorited.length)} onClick={() => setQuickSelectOpen(open => !open)} className="mobile-touch !px-2.5">
-              <span>{t('选择')}</span><ChevronDown className="h-3.5 w-3.5" />
-            </ToolbarButton>
-            {quickSelectOpen && (
-              <AnchoredToolbarPopover anchorRef={quickSelectAnchorRef} title={t('快捷选择')} width={216} onClose={() => setQuickSelectOpen(false)}>
-                <button type="button" disabled={frozen || !visibleFavorited.length} className={`${TOOLBAR_MENU_CLASS} disabled:opacity-40`} onClick={() => { setSelectedIds(new Set(visibleFavorited.map(candidate => candidate.id))); setQuickSelectOpen(false); }}>
-                  <Heart className="h-4 w-4" /><span className="flex-1 text-left">{t('选择已收藏图片')}</span><span className="text-xs text-gray-400 tabular-nums">{visibleFavorited.length}</span>
-                </button>
-                <button type="button" disabled={frozen || !visibleUnfavorited.length} className={`${TOOLBAR_MENU_CLASS} disabled:opacity-40`} onClick={() => { setSelectedIds(new Set(visibleUnfavorited.map(candidate => candidate.id))); setQuickSelectOpen(false); }}>
-                  <Layers className="h-4 w-4" /><span className="flex-1 text-left">{t('选择未收藏图片')}</span><span className="text-xs text-gray-400 tabular-nums">{visibleUnfavorited.length}</span>
-                </button>
-              </AnchoredToolbarPopover>
-            )}
-          </div>
-          <ToolbarButton aria-label={t('清空选择')} title={t('清空选择')} disabled={frozen || Boolean(bulkDownloadProgress) || !chosen.length} onClick={() => setSelectedIds(new Set())} className="mobile-touch !px-2.5 max-md:hidden">{t('清空')}</ToolbarButton>
-          <ToolbarButton aria-label={t('保存所选')} title={t('保存所选')} disabled={frozen || Boolean(bulkDownloadProgress) || !historyReady || !saveable.length} onClick={() => saveChosen()} className="mobile-touch !px-2.5"><Save /><span className="toolbar-responsive-label hidden md:inline">{t('保存')}</span></ToolbarButton>
-          <ToolbarButton aria-label={bulkDownloadProgress ? t('停止下载') : t('下载所选')} title={bulkDownloadProgress ? t('点击停止下载') : t('下载所选')} disabled={frozen || (!bulkDownloadProgress && (!historyReady || !downloadableCandidates.length))} onClick={() => bulkDownloadProgress ? bulkDownloadAbortRef.current?.abort() : void downloadChosen()} className="mobile-touch !px-2.5">{bulkDownloadProgress ? <LoaderCircle className="animate-spin" /> : <Download />}<span className="toolbar-responsive-label hidden md:inline">{bulkDownloadProgress ? t('{0}/{1}', [bulkDownloadProgress.completed, bulkDownloadProgress.total]) : t('下载')}</span></ToolbarButton>
-          <ToolbarButton data-agent-action="business" aria-label={selectedPending.length ? `${t('生成所选')} · ${Math.min(selectedPending.length, continuousGenerationEnabled ? 24 : 1)}` : t('生成所选')} title={selectedPending.length && !continuousGenerationEnabled && selectedPending.length > 1 ? t('连续生成已关闭，本次只生成 1 张，剩余 {0} 张', [selectedPending.length]) : t('生成所选')} disabled={frozen || Boolean(bulkDownloadProgress) || working || !historyReady || !selectedPending.length} onClick={() => generatePending(selectedPending.map(candidate => candidate.id))} className="mobile-touch !px-2.5"><ImagePlus /><span className="toolbar-responsive-label hidden md:inline">{selectedPending.length ? `${t('生成')} · ${Math.min(selectedPending.length, continuousGenerationEnabled ? 24 : 1)}` : t('生成')}</span>{!!selectedPending.length && <span className="toolbar-responsive-compact md:hidden tabular-nums">{Math.min(selectedPending.length, continuousGenerationEnabled ? 24 : 1)}</span>}</ToolbarButton>
-          <ToolbarButton tone="danger" aria-label={t('删除所选')} title={t('删除所选')} disabled={frozen || Boolean(bulkDownloadProgress) || !chosen.length} onClick={() => deleteCandidates(chosen.map(candidate => candidate.id))} className="mobile-touch ml-auto !px-2.5"><Trash2 /><span className="toolbar-responsive-label hidden md:inline">{t('删除')}</span></ToolbarButton>
-        </div>
-        <MobileOverflowMenu className="md:hidden" items={[
-          { label: bulkDownloadProgress ? '停止下载' : '下载所选', icon: bulkDownloadProgress ? <LoaderCircle className="animate-spin" /> : <Download />, disabled: frozen || (!bulkDownloadProgress && (!historyReady || !downloadableCandidates.length)), onClick: () => bulkDownloadProgress ? bulkDownloadAbortRef.current?.abort() : void downloadChosen() },
-          { label: '全选筛选结果', disabled: frozen || Boolean(bulkDownloadProgress), onClick: () => setSelectedIds(new Set(visible.map(candidate => candidate.id))) },
-          { label: '反选筛选结果', disabled: frozen || Boolean(bulkDownloadProgress), onClick: () => setSelectedIds(new Set(visible.filter(candidate => !selectedIds.has(candidate.id)).map(candidate => candidate.id))) },
-          { label: '选择已收藏图片', disabled: frozen || Boolean(bulkDownloadProgress) || !visibleFavorited.length, onClick: () => setSelectedIds(new Set(visibleFavorited.map(candidate => candidate.id))) },
-          { label: '选择未收藏图片', disabled: frozen || Boolean(bulkDownloadProgress) || !visibleUnfavorited.length, onClick: () => setSelectedIds(new Set(visibleUnfavorited.map(candidate => candidate.id))) },
-          { label: '清空选择', disabled: frozen || Boolean(bulkDownloadProgress) || !chosen.length, onClick: () => setSelectedIds(new Set()) },
-        ]} />
-        <ToolbarButton aria-label={t('退出多选')} title={t('退出多选')} disabled={frozen || Boolean(bulkDownloadProgress)} onClick={() => { setQuickSelectOpen(false); setSelecting(false); setSelectedIds(new Set()); }} className="mobile-touch !px-2.5"><X /><span className="toolbar-responsive-label hidden md:inline">{t('退出多选')}</span></ToolbarButton>
-      </> : <>
         {/* 左侧：Roll 列表开关；用侧栏图标区分于右侧生图按钮，桌面开合左栏，手机打开底部面板。 */}
         {isMobile
           ? <ToolbarButton className="mobile-touch !px-2.5" aria-label={t('切换画风记录')} title={[t('Roll 列表'), currentRecordName].filter(Boolean).join(' · ')} aria-haspopup="dialog" aria-expanded={mobileRecordMenuOpen} active={mobileRecordMenuOpen} disabled={frozen || preparing} onClick={() => setMobileRecordMenuOpen(true)}>
@@ -1202,10 +1166,74 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
         {/* 中间：以搜索框为界，左侧记录切换、右侧管理与执行操作。 */}
         <ToolbarSearch value={query} trailing={experiment && <ToolbarCountBadge inline total={round && roundPending.length > 0 ? round.candidateIds.length : visible.length} loaded={round && roundPending.length > 0 ? round.candidateIds.filter(id => images.has(id)).length : undefined} />} onChange={event => { setQuery(event.target.value); setSelectedId(''); selectionAnchor.clearAnchor(); }} aria-label={t('搜索画师、中文名或编号')} placeholder={t('搜索画师、中文名或编号')} containerClassName="min-w-0 flex-1 !max-w-none md:!max-w-none" disabled={!experiment} />
 
-        {/* 右侧集群：多选、主 CTA、设置与更多（固定不变，中断时不临时插入按钮）。 */}
+        {/* 右侧集群：多选（激活时原位弹出小菜单）、主 CTA、设置与更多。 */}
         <div className="flex shrink-0 items-center gap-1.5 md:gap-2">
-
-          <ToolbarButton className="max-md:hidden" aria-label={t('批量选择候选')} title={t('多选')} disabled={frozen || !experiment || !visible.length} onClick={() => { setSelectedId(''); setSelecting(true); setSelectedIds(new Set()); }}><ListChecks /><span className="toolbar-responsive-label hidden xl:inline">{t('多选')}</span></ToolbarButton>
+          {selecting ? (
+            <SelectionActionMenu
+              selectedCount={chosen.length}
+              countLabel={t('已选 {0} 个候选', [chosen.length])}
+              progressLabel={savingProgress ? `${savingProgress.completed}/${savingProgress.total}` : bulkDownloadProgress ? `${bulkDownloadProgress.completed}/${bulkDownloadProgress.total}` : undefined}
+              busy={frozen || Boolean(bulkDownloadProgress)}
+              onSelectAll={() => setSelectedIds(new Set(visible.map(candidate => candidate.id)))}
+              onInvert={() => setSelectedIds(new Set(visible.filter(candidate => !selectedIds.has(candidate.id)).map(candidate => candidate.id)))}
+              onClear={() => setSelectedIds(new Set())}
+              onExit={() => { setSelecting(false); setSelectedIds(new Set()); }}
+              quickSelects={[
+                {
+                  label: '已收藏',
+                  ariaLabel: '选择已收藏图片',
+                  icon: <Heart />,
+                  count: visibleFavorited.length,
+                  disabled: !visibleFavorited.length,
+                  onClick: () => setSelectedIds(new Set(visibleFavorited.map(candidate => candidate.id))),
+                },
+                {
+                  label: '未收藏',
+                  ariaLabel: '选择未收藏图片',
+                  icon: <HeartOff />,
+                  count: visibleUnfavorited.length,
+                  disabled: !visibleUnfavorited.length,
+                  onClick: () => setSelectedIds(new Set(visibleUnfavorited.map(candidate => candidate.id))),
+                },
+              ]}
+              actions={[
+                {
+                  label: '保存',
+                  ariaLabel: '保存所选',
+                  icon: <Save />,
+                  disabled: frozen || Boolean(bulkDownloadProgress) || !historyReady || !saveable.length,
+                  onClick: () => saveChosen(),
+                },
+                {
+                  label: bulkDownloadProgress ? '停止下载' : '下载',
+                  ariaLabel: bulkDownloadProgress ? '停止下载' : '下载所选',
+                  icon: bulkDownloadProgress ? <LoaderCircle className="animate-spin" /> : <Download />,
+                  badge: bulkDownloadProgress ? `${bulkDownloadProgress.completed}/${bulkDownloadProgress.total}` : undefined,
+                  disabled: frozen || (!bulkDownloadProgress && (!historyReady || !downloadableCandidates.length)),
+                  onClick: () => bulkDownloadProgress ? bulkDownloadAbortRef.current?.abort() : void downloadChosen(),
+                },
+                ...(hasAnyPendingInRecord ? [{
+                  label: '生成',
+                  ariaLabel: selectedPending.length ? `${t('生成所选')} · ${Math.min(selectedPending.length, continuousGenerationEnabled ? 24 : 1)}` : t('生成所选'),
+                  title: selectedPending.length && !continuousGenerationEnabled && selectedPending.length > 1 ? t('连续生成已关闭，本次只生成 1 张，剩余 {0} 张', [selectedPending.length]) : t('生成所选'),
+                  icon: <ImagePlus />,
+                  badge: selectedPending.length ? Math.min(selectedPending.length, continuousGenerationEnabled ? 24 : 1) : undefined,
+                  disabled: frozen || Boolean(bulkDownloadProgress) || working || !historyReady || !selectedPending.length,
+                  onClick: () => generatePending(selectedPending.map(candidate => candidate.id)),
+                }] : []),
+                {
+                  label: '删除',
+                  ariaLabel: '删除所选',
+                  icon: <Trash2 />,
+                  tone: 'danger',
+                  disabled: frozen || Boolean(bulkDownloadProgress) || !chosen.length,
+                  onClick: () => deleteCandidates(chosen.map(candidate => candidate.id)),
+                },
+              ]}
+            />
+          ) : (
+            <ToolbarButton className="max-md:hidden" aria-label={t('批量选择候选')} title={t('多选')} disabled={frozen || !experiment || !visible.length} onClick={() => { setSelectedId(''); setSelecting(true); setSelectedIds(new Set()); }}><ListChecks /><span className="toolbar-responsive-label hidden xl:inline">{t('多选')}</span></ToolbarButton>
+          )}
           <ToolbarButton aria-label={t(experiment ? '再 Roll 一轮' : '开始 Roll')} title={t('本轮将生成 {0} 张，点击后确认费用', [count])} data-agent-action="business" tone="primary" disabled={!canStart} className="mobile-touch !px-2.5 font-bold shadow-sm transition-transform active:scale-95 md:!px-3" onClick={() => runRound()}><Dice5 className="h-4 w-4" /><span className="toolbar-responsive-label hidden md:inline">{t(experiment ? '再 Roll 一轮' : '开始 Roll')}</span></ToolbarButton>
           <div className="flex flex-none items-center max-md:hidden">
           <ToolbarPopover label={t('设置')} title={t('设置')} icon={<Settings2 />} iconOnly iconTone="ghost" disabled={frozen || working} width={360} open={settingsOpen} onOpenChange={open => { setSettingsOpen(open); if (open) void loadQueueInterval(); else { setPrefsExpanded(false); setIntervalExpanded(false); setPruneExpanded(false); } }}>
@@ -1354,11 +1382,10 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
           {/* 手机顶栏只留画风记录、搜索、Roll 与更多；设置、多选与提取收进「更多」。 */}
           <MobileOverflowMenu className="md:hidden" items={[
             { label: '设置', icon: <Settings2 />, disabled: frozen || working, onClick: () => { setSettingsOpen(true); void loadQueueInterval(); } },
-            { label: '批量选择候选', icon: <ListChecks />, disabled: frozen || !experiment || !visible.length, onClick: () => { setSelectedId(''); setSelecting(true); setSelectedIds(new Set()); } },
+            ...(!selecting ? [{ label: '批量选择候选', icon: <ListChecks />, disabled: frozen || !experiment || !visible.length, onClick: () => { setSelectedId(''); setSelecting(true); setSelectedIds(new Set()); } }] : []),
             { label: chainArtistSource ? `已选 ${chainArtistSource.chainIds.length} 串` : '从风格串提取', icon: <Layers />, disabled: frozen || working || libraryLoading, onClick: () => setChainTarget(experimentId) },
           ]} />
         </div>
-      </>}
     </WorkspaceToolbar>
     </WorkspaceChrome>
     <div className="flex min-h-0 min-w-0 flex-1">
