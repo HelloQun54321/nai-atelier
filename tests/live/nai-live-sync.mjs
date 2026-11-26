@@ -83,7 +83,8 @@ const compareOfficialBilling = async (bundle, runtime) => {
   assert.ok(priceSource, '未识别官方实际费用调用');
   const params = priceSource.match(/^async\(([^)]*)\)/)?.[1].split(',');
   // 压缩后的模块别名可能带 $；调用运算符也可能被拆成 (0,mod.fn)(...) 的写法。
-  const price = priceSource.match(/price:\(0,([\w$]+)\.([\w$]+)\)\(/);
+  const price = priceSource.match(/price:\(0,([\w$]+)\.([\w$]+)\)\(/)
+    || priceSource.match(/(?:[,;]|(?:let|const|var) )[\w$]+=\(0,([\w$]+)\.([\w$]+)\)\([\w$]+,(?:\(0,[\w$]+\.[\w$]+\)\([\w$]+\)|[\w$]+),[\w$]+\);[\w$]+\(\{price:/);
   const account = priceSource.match(/let \w+=\(0,([\w$]+)\.([\w$]+)\)\(\w+\(([\w$]+)\.([\w$]+)\),\w+\(\1\.([\w$]+)\)\)/);
   const capability = priceSource.match(/\(0,([\w$]+)\.([\w$]+)\)\([\w$]+\)\.encodedVibes/);
   const vibePrice = priceSource.match(/\(0,([\w$]+)\.([\w$]+)\)\([\w$]+\.filter\((?:[\w$]+=>[\w$]+\.enabled|[\w$]+)\)\.length\)/);

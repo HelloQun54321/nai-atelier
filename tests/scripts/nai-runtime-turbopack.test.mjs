@@ -71,6 +71,18 @@ test('扁平计价订阅与数值上限保持已知规则，转换字段或免�
   await compareOfficialVibeBilling(current, billing);
   assert.equal(extractNaiBillingRules(current.replace('(v-=1)', '(v-=2)')).freeSamples, 2);
   assert.deepEqual(extractNaiBillingRules(current.replace('return y>140?-3:y*v', 'return y>n.maxPrice?-3:y*v')), billing);
+  // 现版先暂存基础价再判负值（避免 -3 被附加费加回正数），未知汇总表达式仍须告警。
+  const guarded = current.replace('d({price:(0,q.GIT)(u,(0,ns.pricingSubscription)(p),f)+g,additionalPrice:g})', 'let z=(0,q.GIT)(u,(0,ns.pricingSubscription)(p),f);d({price:z<0?z:z+g,additionalPrice:g})');
+  assert.deepEqual(extractNaiBillingRules(guarded), billing);
+  assert.deepEqual(extractNaiBillingRules(guarded.replace('z<0?z:z+g', '0>z?z:z+g')), billing);
+  for (const brokenGuarded of [
+    guarded.replace('z<0?z:z+g', 'z<0?0:z+g'),
+    guarded.replace('z<0?z:z+g', 'z<0?z:z+2*g'),
+    guarded.replace('(0,q.GIT)(u,(0,ns.pricingSubscription)(p),f)', 'newPrice(u)'),
+  ]) {
+    assert.equal(extractNaiBillingRules(brokenGuarded), null);
+    assert.ok(computeNaiRuntimeSync(brokenGuarded).health.missed.includes('billing'));
+  }
   const normalizer = extractNaiPricingSubscription(current);
   const normalize = new Script(`(${normalizer[0]})`).runInContext(createContext({ AS: value => value.active }));
   for (const active of [true, false]) for (const usage of [undefined, { isNegative: false }, { isNegative: true }]) {

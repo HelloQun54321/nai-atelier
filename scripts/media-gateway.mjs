@@ -1829,8 +1829,9 @@ export const extractNaiFreeTierLimits = text => {
 };
 
 // 费用界面拷贝实际参数后叠加参考附加费。免费判定也用于自动重试，不能只看判定函数。
-// 第二参数既可能是归一化后的会话、也可能是惰性订阅转换的调用结果，按「变量或一次调用」接受。
-export const extractNaiPriceCalculator = text => text.match(/async\([^)]*\)=>\{let (\w+)=\{\.\.\.(\w+)\};[\s\S]{0,4000}?\w+\(\{price:\(0,[\w$]+\.[\w$]+\)\(\1,(?:\(0,[\w$]+\.[\w$]+\)\(\w+\)|\w+),\w+\)\+\w+,additionalPrice:\w+\}\)\}/)?.[0] || null;
+// 第二参数既可能是归一化后的会话、也可能是惰性订阅转换的调用结果，按「变量或一次调用」接受；
+// 现版先存基础价再判负值（y<0?y:y+f），避免超限错误码（如 -3）被附加费加回正数。
+export const extractNaiPriceCalculator = text => text.match(/async\([^)]*\)=>\{let ([\w$]+)=\{\.\.\.([\w$]+)\};[\s\S]{0,4000}?(?:[\w$]+\(\{price:\(0,[\w$]+\.[\w$]+\)\(\1,(?:\(0,[\w$]+\.[\w$]+\)\([\w$]+\)|[\w$]+),[\w$]+\)\+([\w$]+),additionalPrice:\3\}\)|(?:[,;]|(?:let|const|var) )([\w$]+)=\(0,[\w$]+\.[\w$]+\)\(\1,(?:\(0,[\w$]+\.[\w$]+\)\([\w$]+\)|[\w$]+),[\w$]+\);[\w$]+\(\{price:(?:\4<0|0>\4)\?\4:\4\+([\w$]+),additionalPrice:\5\}\))\}/)?.[0] || null;
 
 // 新版将会话转换为扁平计价订阅，字段含义变化时仍要求人工核对。
 export const extractNaiPricingSubscription = text => {
