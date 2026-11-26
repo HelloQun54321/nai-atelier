@@ -225,13 +225,13 @@ export const RecycleBinPanel: React.FC<Props> = ({ onBack, notify, archive, onRe
     const heading = t(archive ? '浏览器历史只读档案' : '回收站');
     const selectedLabel = t('已选 {0} 张', [selected.size]);
     const secondaryActions = [
-        { label: '刷新', Icon: RefreshCw, disabled: loading, action: () => void refresh() },
-        { label: '全选已加载', Icon: ListChecks, disabled: !items.length, action: () => setSelected(new Set(items.map(item => item.id))) },
-        { label: '清空选择', Icon: X, disabled: !selected.size, action: () => setSelected(new Set()) },
+        { label: '刷新', shortLabel: '刷新', Icon: RefreshCw, disabled: loading, action: () => void refresh() },
+        { label: '全选已加载', shortLabel: '全选', Icon: ListChecks, disabled: !items.length, action: () => setSelected(new Set(items.map(item => item.id))) },
+        { label: '清空选择', shortLabel: '清空', Icon: X, disabled: !selected.size, action: () => setSelected(new Set()) },
     ];
-    const toolbarAction = (label: string, icon: React.ReactNode, onClick: () => void, disabled: boolean, tone?: 'danger') =>
+    const toolbarAction = (label: string, icon: React.ReactNode, onClick: () => void, disabled: boolean, tone?: 'danger', shortLabel = label) =>
         <ToolbarButton key={label} tone={tone} aria-label={t(label)} title={t(label)} onClick={onClick} disabled={disabled}
-            className="mobile-touch w-10 !px-0 xl:w-auto xl:!px-3">{icon}<span className="hidden xl:inline">{t(label)}</span></ToolbarButton>;
+            className="mobile-touch w-10 !px-0 xl:w-auto xl:!px-3">{icon}<span className="hidden xl:inline">{t(shortLabel)}</span></ToolbarButton>;
 
     return <div className="workspace-canvas flex h-full min-h-0 flex-1 flex-col overflow-hidden" aria-label={t(archive ? '浏览器历史只读档案' : '历史回收站')}>
         <WorkspaceChrome><WorkspaceToolbar scrollable={false} className="!gap-1 lg:!gap-2">
@@ -244,14 +244,14 @@ export const RecycleBinPanel: React.FC<Props> = ({ onBack, notify, archive, onRe
                 setBusy(true);
                 void onRetryMigration?.().finally(() => { busyRef.current = false; if (mounted.current) setBusy(false); });
             }, busy) : <>
-                <output aria-label={selectedLabel} title={selectedLabel} className="shrink-0 text-xs tabular-nums">{compactCount(selected.size)}</output>
+                <output aria-label={selectedLabel} title={selectedLabel} className="shrink-0 text-xs font-semibold tabular-nums text-gray-600 dark:text-gray-300"><span className="md:hidden">{compactCount(selected.size)}</span><span className="hidden md:inline">{selectedLabel}</span></output>
                 {mobile ? <ToolbarPopover label="更多操作" title={t('更多操作')} icon={<MoreVertical />} iconOnly disabled={busy}>
                     {close => secondaryActions.map(({ label, Icon, disabled, action }) => <button key={label} type="button" disabled={busy || disabled}
                         className={`${TOOLBAR_MENU_CLASS} disabled:opacity-40`} onClick={() => { close(); action(); }}><Icon />{t(label)}</button>)}
-                </ToolbarPopover> : <div className="flex items-center gap-1">{secondaryActions.map(({ label, Icon, disabled, action }) =>
-                    toolbarAction(label, <Icon />, action, busy || disabled))}</div>}
-                {toolbarAction('恢复选中', <RotateCcw />, () => void perform('restore', [...selected]), busy || !selected.size)}
-                {toolbarAction('永久删除选中', <Trash2 />, () => void perform('purge', [...selected]), busy || !selected.size, 'danger')}
+                </ToolbarPopover> : <div className="flex items-center gap-1">{secondaryActions.map(({ label, shortLabel, Icon, disabled, action }) =>
+                    toolbarAction(label, <Icon />, action, busy || disabled, undefined, shortLabel))}</div>}
+                {toolbarAction('恢复选中', <RotateCcw />, () => void perform('restore', [...selected]), busy || !selected.size, undefined, '恢复')}
+                {toolbarAction('永久删除选中', <Trash2 />, () => void perform('purge', [...selected]), busy || !selected.size, 'danger', '永久删除')}
             </>}
         </WorkspaceToolbar></WorkspaceChrome>
         <div ref={scrollRef} className="workspace-scroll-viewport min-h-0 flex-1 overflow-y-auto p-4 md:p-6">

@@ -405,7 +405,7 @@ describe('历史缩略图就地操作', () => {
         fireEvent.click(screen.getByRole('button', { name: '批量选择图片' }));
         expect(within(cards[0]).queryAllByRole('button')).toHaveLength(0);
         fireEvent.click(cards[0]);
-        expect(within(screen.getByRole('banner')).getByText(/多选模式 · 已选 1 张/)).toBeTruthy();
+        expect(within(screen.getByRole('banner')).getByText(/已选 1 张/)).toBeTruthy();
         expect(screen.queryByText('图片详情')).toBeNull();
         expect(copySharedImage).not.toHaveBeenCalled();
         expect(downloadSharedImage).not.toHaveBeenCalled();
@@ -771,7 +771,7 @@ describe('历史顶栏状态一致性', () => {
         expect(header.getByRole('button', { name: '移入回收站' })).toBeTruthy();
         expect(scroll.querySelector('.history-selection-actions')).toBeNull();
         fireEvent.click(header.getByRole('button', { name: '全选本页' }));
-        expect(header.getByText(/多选模式 · 已选/).textContent).toContain('8');
+        expect(header.getByText(/已选 8 张/)).toBeTruthy();
         fireEvent.click(header.getByRole('button', { name: '退出多选' }));
         fireEvent.click(header.getByRole('button', { name: '筛选' }));
         expect((screen.getByRole('combobox', { name: '历史排序' }) as HTMLSelectElement).value).toBe('oldest');
@@ -901,7 +901,7 @@ describe('回收站管理安全边界', () => {
         fireEvent.click(cards[0]); fireEvent.click(cards[1]);
         fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '移入回收站' }));
         await waitFor(() => expect(cards[0].isConnected).toBe(false));
-        expect(document.querySelector(`[data-history-id="${items[1].id}"]`)).not.toBeNull(); expect(screen.getAllByText('多选模式 · 已选 1 张')).toHaveLength(2);
+        expect(document.querySelector(`[data-history-id="${items[1].id}"]`)).not.toBeNull(); expect(within(screen.getByRole('banner')).getByText('已选 1 张')).toBeTruthy();
         expect(document.querySelectorAll('[data-history-id]')).toHaveLength(1);
         expect(localHistory.moveToRecycleBin).toHaveBeenCalledWith({ previewToken: 'token-ids', protectedIds: [] }); expect(localHistory.delete).not.toHaveBeenCalled();
     });

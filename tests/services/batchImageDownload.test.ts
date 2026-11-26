@@ -164,7 +164,7 @@ describe('batchImageDownload', () => {
     expect(formatBatchExportSummary(result).message).toBe('已导出 1 张图片到文件夹 · 跳过已存在 1 张');
   });
 
-  it('JSON 下载格式下批量打包导出生成信息 JSON 而非原图', async () => {
+  it('全局开启悬浮按钮下载 JSON 时，批量下载默认仍导出 PNG 图片，仅显式传 format=json 才导出 JSON', async () => {
     setImageDownloadFormat('json');
     const savedBlobs: Array<{ filename: string; blob: Blob }> = [];
     vi.spyOn(document.body, 'appendChild').mockImplementation((node: Node) => {
@@ -175,19 +175,32 @@ describe('batchImageDownload', () => {
       return node;
     });
 
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, blob: async () => new Blob(['raw'], { type: 'image/webp' }) })));
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, blob: async () => makePngBlob('png-bytes') })));
 
-    const result = await batchDownloadImages(
+    const defaultResult = await batchDownloadImages(
       [
         { id: '1', imageUrl: '/img/1', filename: 'a.png', generationData: { prompt: '1girl, solo', negativePrompt: 'lowres' } },
         { id: '2', imageUrl: '/img/2', filename: 'b.png', generationData: { prompt: 'scenery', negativePrompt: '' } },
       ],
-      { archivePrefix: 'NAI-JSON' },
+      { archivePrefix: 'NAI-PNG' },
+    );
+    expect(defaultResult.format).toBe('png');
+    expect(formatBatchExportSummary(defaultResult).message).toBe('已打包导出 2 张图片');
+    const pngArchive = await JSZip.loadAsync(await blobToArrayBuffer(savedBlobs[0].blob));
+    expect(await pngArchive.file('a.png')!.async('string')).toBe('png-bytes');
+
+    savedBlobs.length = 0;
+    const jsonResult = await batchDownloadImages(
+      [
+        { id: '1', imageUrl: '/img/1', filename: 'a.png', generationData: { prompt: '1girl, solo', negativePrompt: 'lowres' } },
+        { id: '2', imageUrl: '/img/2', filename: 'b.png', generationData: { prompt: 'scenery', negativePrompt: '' } },
+      ],
+      { archivePrefix: 'NAI-JSON', format: 'json' },
     );
 
-    expect(result.exported).toBe(2);
-    expect(result.format).toBe('json');
-    expect(formatBatchExportSummary(result).message).toBe('已打包导出 2 份生成信息');
+    expect(jsonResult.exported).toBe(2);
+    expect(jsonResult.format).toBe('json');
+    expect(formatBatchExportSummary(jsonResult).message).toBe('已打包导出 2 份生成信息');
     expect(savedBlobs).toHaveLength(1);
     const archive = await JSZip.loadAsync(await blobToArrayBuffer(savedBlobs[0].blob));
     const parsedA = JSON.parse(await archive.file('a.json')!.async('string'));

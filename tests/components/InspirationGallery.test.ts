@@ -632,6 +632,7 @@ it('新建的 0 页标签立即进入详情、批量添加及手动收录选择�
   fireEvent.click(screen.getByRole('button', { name: '关闭' }));
   enterCollectionSelection();
   fireEvent.click(within(view.container).getAllByRole('button', { name: '选择收藏' })[0]);
+  fireEvent.click(screen.getByRole('button', { name: '编辑标签' }));
   fireEvent.click(screen.getByRole('button', { name: '选择已有标签' }));
   fireEvent.click(within(screen.getByRole('dialog', { name: '选择已有标签' })).getByRole('button', { name: '#构图分类' }));
   expect((screen.getByRole('textbox', { name: '添加标签' }) as HTMLInputElement).value).toBe('构图分类');
@@ -763,15 +764,12 @@ it('收起分类保持收藏夹、来源、搜索和已打开作品详情', asyn
   expect(screen.queryByText('未整理带有标签的图')).toBeNull();
 });
 
-it('收展分类保留多选，重新展开仍可拖入收藏夹', async () => {
+it('展开分类后进入多选仍可拖入收藏夹', async () => {
   render(React.createElement(InspirationGallery, { currentUser: mockUser, inspirationsData: mockInspirations, onRefresh: vi.fn(async () => {}), notify: vi.fn() }));
   await screen.findByRole('button', { name: '选择收藏夹：角色设计' });
   const card = screen.getByText(mockInspirations[1].title).closest('article')!;
   selectCollectionCard(card);
   expect(screen.getByText('已选 1 个作品，共 1 页')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: '收起收藏分类' }));
-  expect(screen.getByText('已选 1 个作品，共 1 页')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: '展开收藏分类' }));
   const folder = screen.getByRole('button', { name: '选择收藏夹：角色设计' }).closest('[data-collection-folder]')!;
   const dataTransfer = dragData();
   fireEvent.dragStart(card, { dataTransfer }); fireEvent.drop(folder, { dataTransfer });
@@ -1398,7 +1396,7 @@ it.each([390, 1280])('宽度 %s：多选只替换原顶栏，不向列表插入�
   expect(batch.classList.contains('overflow-x-clip')).toBe(true);
   expect(batch.classList.contains('overflow-x-auto')).toBe(false);
   expect(within(header).getByRole('button', { name: '管理收藏夹' })).toBeTruthy();
-  expect(within(header).getByRole('textbox', { name: '添加标签' })).toBeTruthy();
+  expect(within(header).getByRole('button', { name: '编辑标签' })).toBeTruthy();
   expect(within(header).getByRole('button', { name: '取消收藏' }).classList.contains('mobile-touch')).toBe(true);
   expect(within(header).getByRole('button', { name: '退出多选' }).classList.contains('mobile-touch')).toBe(true);
   expect(within(header).queryByRole('searchbox')).toBeNull(); expect(within(header).queryByRole('button', { name: '筛选' })).toBeNull();
@@ -1418,12 +1416,15 @@ it('顶栏批量加标签失败保留选择与输入，重试成功保留空多�
   render(React.createElement(InspirationGallery, { currentUser: mockUser, inspirationsData: mockInspirations, notify, onRefresh }));
   const card = screen.getByText('Pixiv 收藏图').closest('article')!;
   selectCollectionCard(card);
-  const header = screen.getByRole('banner'); const input = within(header).getByRole('textbox', { name: '添加标签' }) as HTMLInputElement;
-  fireEvent.change(input, { target: { value: '逆光' } }); fireEvent.click(within(header).getByRole('button', { name: '添加' }));
+  const header = screen.getByRole('banner');
+  fireEvent.click(within(header).getByRole('button', { name: '编辑标签' }));
+  const dialog = screen.getByRole('dialog', { name: '批量添加标签' });
+  const input = within(dialog).getByRole('textbox', { name: '添加标签' }) as HTMLInputElement;
+  fireEvent.change(input, { target: { value: '逆光' } }); fireEvent.click(within(dialog).getByRole('button', { name: '添加' }));
   await waitFor(() => expect(notify).toHaveBeenCalledWith('标签写入失败', 'error'));
   expect(within(header).getByText('已选 1 个作品，共 1 页')).toBeTruthy(); expect(input.value).toBe('逆光'); expect(onRefresh).not.toHaveBeenCalled();
-  await waitFor(() => expect((within(header).getByRole('button', { name: '添加' }) as HTMLButtonElement).disabled).toBe(false));
-  fireEvent.click(within(header).getByRole('button', { name: '添加' }));
+  await waitFor(() => expect((within(dialog).getByRole('button', { name: '添加' }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(within(dialog).getByRole('button', { name: '添加' }));
   await waitFor(() => expect(onRefresh).toHaveBeenCalledOnce());
   expect(within(header).getByText('已选 0 个作品，共 0 页')).toBeTruthy();
   fireEvent.click(within(header).getByRole('button', { name: '退出多选' }));

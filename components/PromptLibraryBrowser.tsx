@@ -545,9 +545,9 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
             ? <><span className="md:hidden">{bulkProgress.completed}/{bulkProgress.total}</span><span className="hidden md:inline">{t('正在删除 {0}/{1}', [bulkProgress.completed, bulkProgress.total])}</span></>
             : <><span className="md:hidden">{selectedEntries.length}</span><span className="hidden md:inline">{t('已选 {0} 条', [selectedEntries.length])}</span></>}
         </b>
-        <ToolbarButton aria-label={t('全选筛选结果')} title={t('全选筛选结果')} disabled={bulkBusy} onClick={() => setSelectedIds(new Set(shown.map(entry => entry.chain.id)))} className="mobile-touch !px-2.5 max-md:hidden">{t('全选筛选结果')}</ToolbarButton>
-        <ToolbarButton aria-label={t('反选筛选结果')} title={t('反选筛选结果')} disabled={bulkBusy} onClick={() => setSelectedIds(previous => new Set(shown.filter(entry => !previous.has(entry.chain.id)).map(entry => entry.chain.id)))} className="mobile-touch !px-2.5 max-md:hidden">{t('反选筛选结果')}</ToolbarButton>
-        <ToolbarButton aria-label={t('清空选择')} title={t('清空选择')} disabled={bulkBusy || !selectedEntries.length} onClick={() => setSelectedIds(new Set())} className="mobile-touch !px-2.5 max-md:hidden">{t('清空选择')}</ToolbarButton>
+        <ToolbarButton aria-label={t('全选筛选结果')} title={t('全选筛选结果')} disabled={bulkBusy} onClick={() => setSelectedIds(new Set(shown.map(entry => entry.chain.id)))} className="mobile-touch !px-2.5 max-md:hidden">{t('全选')}</ToolbarButton>
+        <ToolbarButton aria-label={t('反选筛选结果')} title={t('反选筛选结果')} disabled={bulkBusy} onClick={() => setSelectedIds(previous => new Set(shown.filter(entry => !previous.has(entry.chain.id)).map(entry => entry.chain.id)))} className="mobile-touch !px-2.5 max-md:hidden">{t('反选')}</ToolbarButton>
+        <ToolbarButton aria-label={t('清空选择')} title={t('清空选择')} disabled={bulkBusy || !selectedEntries.length} onClick={() => setSelectedIds(new Set())} className="mobile-touch !px-2.5 max-md:hidden">{t('清空')}</ToolbarButton>
         {directoryScope && onBatchUpdateDirectories && (
           <ToolbarButton aria-label={t('设置文件夹')} title={t('设置文件夹')} disabled={bulkBusy || directoriesBusy || !selectedEntries.length} onClick={openBatchDirectories} className="mobile-touch !px-2.5">
             <FolderInput /><span className="toolbar-responsive-label hidden md:inline">{t('设置文件夹')}</span>

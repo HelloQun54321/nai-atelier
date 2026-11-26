@@ -10,10 +10,7 @@ import {
   type BatchExportSession,
   type ExportLocation,
 } from '../services/exportLocation';
-import {
-  useCleanSharedImages,
-  useImageDownloadFormat,
-} from '../services/imageSharing';
+import { useCleanSharedImages } from '../services/imageSharing';
 import {
   batchDownloadImages,
   formatBatchExportSummary,
@@ -98,7 +95,6 @@ const HistoryExportDialogContent: React.FC<Props> = ({
 }) => {
   useLanguage();
   const cleanShared = useCleanSharedImages();
-  const downloadFormat = useImageDownloadFormat();
   const isFiltered = hasActiveBrowseFilter(currentQuery);
 
   const [scope, setScope] = useState<'filtered' | 'all'>(isFiltered ? 'filtered' : 'all');
@@ -174,11 +170,9 @@ const HistoryExportDialogContent: React.FC<Props> = ({
 
   const targetCount = scope === 'filtered' ? filteredCount : (allCount ?? filteredCount);
 
-  const formatSummary = useMemo(() => {
-    if (downloadFormat === 'json') return t('生成信息 JSON');
-    if (cleanShared) return t('分享版 PNG（已开启元数据清洗）');
-    return t('原始 PNG');
-  }, [cleanShared, downloadFormat]);
+  const formatSummary = useMemo(() => (
+    cleanShared ? t('分享版 PNG（已开启元数据清洗）') : t('原始 PNG')
+  ), [cleanShared]);
 
   const locationSummary = useMemo(() => {
     if (customSession?.directory) return customSession.directory;
@@ -284,7 +278,7 @@ const HistoryExportDialogContent: React.FC<Props> = ({
         session: customSessionRef.current ?? undefined,
         forceBatchForSingle: true,
         clean: cleanShared,
-        format: downloadFormat,
+        format: 'png',
         signal: controller.signal,
         onProgress: next => setProgress(next),
       });

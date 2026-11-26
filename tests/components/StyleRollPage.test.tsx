@@ -674,8 +674,7 @@ it('收藏读取失败不把图片判成未收藏，禁用快捷选择并可原�
   const { container } = await setup();
   await waitFor(() => expect(mocks.ensureCollection).toHaveBeenCalled());
   fireEvent.click(screen.getByRole('button', { name: '批量选择候选' }));
-  expect(screen.getByRole('button', { name: '选择已收藏图片' })).toHaveProperty('disabled', true);
-  expect(screen.getByRole('button', { name: '选择未收藏图片' })).toHaveProperty('disabled', true);
+  expect(screen.getByRole('button', { name: '快捷选择' })).toHaveProperty('disabled', true);
   const state = await executeAgentCommand(container, 'get_roll_state', {}, true) as { candidates: { favorite: boolean | null }[] };
   expect(state.candidates.every(candidate => candidate.favorite === null)).toBe(true);
 });
@@ -690,11 +689,13 @@ it('多选可直接选中已收藏或未收藏图片并同步助手收藏状态'
   expect(within(screen.getByRole('checkbox', { name: '选择候选 1' })).getByRole('img', { name: '已收藏' })).toBeTruthy();
   expect(within(screen.getByRole('checkbox', { name: '选择候选 2' })).queryByRole('img', { name: '已收藏' })).toBeNull();
   expect(within(screen.getByRole('checkbox', { name: '选择候选 3' })).queryByRole('img', { name: '已收藏' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: '选择已收藏图片' }));
+  fireEvent.click(screen.getByRole('button', { name: '快捷选择' }));
+  fireEvent.click(screen.getByRole('button', { name: /选择已收藏图片/ }));
   expect(screen.getByRole('checkbox', { name: '选择候选 1' }).getAttribute('aria-checked')).toBe('true');
   expect(screen.getByRole('checkbox', { name: '选择候选 2' }).getAttribute('aria-checked')).toBe('false');
   expect(screen.getByRole('checkbox', { name: '选择候选 3' }).getAttribute('aria-checked')).toBe('false');
-  fireEvent.click(screen.getByRole('button', { name: '选择未收藏图片' }));
+  fireEvent.click(screen.getByRole('button', { name: '快捷选择' }));
+  fireEvent.click(screen.getByRole('button', { name: /选择未收藏图片/ }));
   expect(screen.getByRole('checkbox', { name: '选择候选 1' }).getAttribute('aria-checked')).toBe('false');
   expect(screen.getByRole('checkbox', { name: '选择候选 2' }).getAttribute('aria-checked')).toBe('true');
   expect(screen.getByRole('checkbox', { name: '选择候选 3' }).getAttribute('aria-checked')).toBe('false');

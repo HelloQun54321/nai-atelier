@@ -2,9 +2,7 @@ import type { ImageGenerationData } from './imageClipboardContext';
 import { beginExportTarget, openBatchExportSession, openExportDirectory, saveExportBlob, type BatchExportSession } from './exportLocation';
 import type { NotifyFn } from '../components/Layout';
 import {
-  downloadSharedImage,
   getCleanSharedImages,
-  getImageDownloadFormat,
   predictSharedImageFilename,
   prepareSharedImageDownload,
   type ImageDownloadFormat,
@@ -47,7 +45,7 @@ export interface BatchDownloadOptions {
   forceBatchForSingle?: boolean;
   /** 隐私清洗开关覆盖；默认读取「隐私与分享」当前设置 */
   clean?: boolean;
-  /** 下载格式覆盖；默认读取「隐私与分享」当前设置 */
+  /** 下载格式覆盖；默认始终导出图片（不跟随悬浮按钮的 JSON 开关） */
   format?: ImageDownloadFormat;
   /** 测试或自定义单卷体积上限（字节） */
   maxZipPartBytes?: number;
@@ -187,7 +185,8 @@ export async function batchDownloadImages(
   options: BatchDownloadOptions = {},
 ): Promise<BatchDownloadResult> {
   const clean = options.clean ?? getCleanSharedImages();
-  const format = options.format ?? getImageDownloadFormat();
+  // 批量下载与历史导出默认始终导图片，仅遵循元数据清洗，不受「图片悬浮按钮下载生成信息（JSON）」开关牵连。
+  const format: ImageDownloadFormat = options.format ?? 'png';
   const groupByDate = Boolean(options.groupByDate);
   const skipExisting = Boolean(options.skipExisting);
   const total = items.length;
@@ -201,7 +200,8 @@ export async function batchDownloadImages(
 
   if (total === 1 && !options.forceBatchForSingle && !options.forcePickDirectory && !options.session && !groupByDate) {
     const only = items[0];
-    await downloadSharedImage(only.imageUrl, sanitizeExportFilename(only.filename, 'NAI.png'), clean, only.generationData);
+    const prepared = await prepareSharedImageDownload(only.imageUrl, sanitizeExportFilename(only.filename, 'NAI.png'), clean, only.generationData, format);
+    await saveExportBlob(prepared.blob, prepared.filename, browserTarget);
     options.onProgress?.({ completed: 1, total: 1, exported: 1, skipped: 0, failed: 0, partCount: 0, currentName: only.filename });
     return { mode: 'single', format, total: 1, exported: 1, skipped: 0, failed: 0, cancelled: false, partCount: 0, failures: [] };
   }
