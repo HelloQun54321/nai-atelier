@@ -65,7 +65,7 @@ export const MobileGenerationResources: React.FC<MobileGenerationResourcesProps>
   const displayPercent = gateway ? percent.toFixed(1) : percent;
   const total = officialAnlasBalance(info);
   const gatewayManaged = gateway && info?.gatewayManagedWallet === true;
-  const runtimeBroken = isNaiRuntimeSyncUnhealthy(runtime);
+  const runtimeFallback = isNaiRuntimeSyncUnhealthy(runtime);
   const opusText = info?.active === false ? t(gateway ? '网关权益不可用' : '订阅过期')
     : error ? isActiveOpusSubscription(info) && usage ? t('Opus 额度 {0}% · 旧值', [displayPercent]) : t('额度查询失败')
       : loading ? t('额度同步中')
@@ -74,13 +74,13 @@ export const MobileGenerationResources: React.FC<MobileGenerationResourcesProps>
   const balanceText = total === null ? loading ? '…' : t('未知') : `${compactPoints(total)}${error ? t('（旧值）') : ''}`;
   const summary = !apiKey ? t('未配置 Key')
     : gatewayManaged
-      ? t('余额 {0} · {1}{2}', [balanceText, opusText, runtimeBroken ? t(' · 规则异常') : ''])
-      : t('预算 {0} · 余额 {1} · {2}{3}', [budget.loading ? '…' : compactPoints(budget.remaining), balanceText, opusText, runtimeBroken ? t(' · 规则异常') : '']);
-  // 收起时只保留两组标签和数值；旧值／过期／失败用颜色与符号标记，说明放入详情。
+      ? t('余额 {0} · {1}{2}', [balanceText, opusText, ''])
+      : t('预算 {0} · 余额 {1} · {2}{3}', [budget.loading ? '…' : compactPoints(budget.remaining), balanceText, opusText, '']);
+  // 收起时只保留两组标签和数值；旧值／过期／失败用颜色与符号标记，规则快照信息仅收进详情。
   const footerBudget = !apiKey ? '—' : budget.loading ? '…' : compactPoints(budget.remaining);
   const footerBalance = !apiKey || total === null ? '—' : compactPoints(total);
   const footerQuota = apiKey && isActiveOpusSubscription(info) && usage ? `${displayPercent}%` : '—';
-  const warning = Boolean(apiKey && (error || runtimeBroken || info?.active === false));
+  const warning = Boolean(apiKey && (error || info?.active === false));
   const footerTone = warning ? 'text-amber-600 dark:text-amber-400'
     : usage?.isNegative ? 'text-red-600 dark:text-red-400'
       : usage && ringPercent <= 20 ? 'text-amber-600 dark:text-amber-400' : 'text-gray-500 dark:text-gray-400';
@@ -113,7 +113,7 @@ export const MobileGenerationResources: React.FC<MobileGenerationResourcesProps>
           <dt>{t("订阅状态")}</dt><dd className="min-w-0 break-words text-gray-700 dark:text-gray-300">{!apiKey ? t("未配置 Key") : !info ? t("尚未同步") : info.active === false ? t(gateway ? '网关权益不可用' : "订阅过期") : gateway ? t('网关成员') : isActiveOpusSubscription(info) ? 'Opus' : t("非 Opus")}</dd>
           <dt>{t("最近成功同步")}</dt><dd className="min-w-0 break-words tabular-nums">{fetchedAt > 0 ? new Date(fetchedAt).toLocaleString(getLanguage(), { hour12: false }) : t("尚未同步")}</dd>
         </dl>
-        {runtimeBroken && runtime && <p role="status" className="mt-2 text-xs text-amber-600 dark:text-amber-400">{t("{0}，费用估算可能过期", [describeNaiRuntimeSyncProblem(runtime)])}</p>}
+        {runtimeFallback && runtime && <p role="status" className="mt-2 text-xs text-gray-500 dark:text-gray-400">{t("费用规则沿用上次快照（{0}），不影响正常生图", [describeNaiRuntimeSyncProblem(runtime)])}</p>}
       </div>
     </MobileBottomSheet>
   </ImagePreviewPortal>;

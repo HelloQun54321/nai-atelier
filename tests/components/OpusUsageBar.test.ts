@@ -271,15 +271,14 @@ describe('OpusUsageBar', () => {
     const card = await screen.findByRole('status', { name: new RegExp(name || visible) });
     expect(screen.getByText(visible)).toBeTruthy();
     expect(screen.queryByText('×')).toBeNull();
-    expect(screen.getByRole('img', { name: '计费规则同步异常' })).toBeTruthy();
-    expect(screen.getByRole('img', { name: '计费规则同步异常' }).className).toContain('bg-amber-500');
+    // 规则同步降级不打断侧栏展示：不亮琥珀圆点，状态收进悬停提示和详情卡。
+    expect(screen.queryByRole('img', { name: '计费规则同步异常' })).toBeNull();
     expect(screen.getByText(visible).parentElement?.className).toContain(color);
     expect(screen.getByText(visible).className).toContain(color.replace('-500', '-700'));
-    expect(card.getAttribute('aria-label')).toContain('计费规则同步异常');
     expect(card.title).toContain('official page exposes no chunks');
   });
 
-  it('额度仍在加载时规则同步失败只显示加载状态和琥珀警示，不显示红叉', async () => {
+  it('额度仍在加载时规则同步失败只显示加载状态，不显示红叉或侧栏琥珀点', async () => {
     sessionStorage.setItem('nai_api_key', 'opus-runtime-warning-loading');
     let finishQuota!: (response: Response) => void;
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => String(input).startsWith('/api/novelai-runtime')
@@ -289,13 +288,13 @@ describe('OpusUsageBar', () => {
     render(React.createElement(OpusUsageBar, { collapsed: false }));
 
     expect(await screen.findByLabelText('正在同步')).toBeTruthy();
-    expect(screen.getByRole('img', { name: '计费规则同步异常' })).toBeTruthy();
+    expect(screen.queryByRole('img', { name: '计费规则同步异常' })).toBeNull();
     expect(screen.queryByText('×')).toBeNull();
     await act(async () => finishQuota(responseFor({ tier: 3, active: true, usage: { percent: 59, isNegative: false, timeUntilNextPercent: 0 } })));
     expect(await screen.findByText('59%')).toBeTruthy();
   });
 
-  it('规则同步恢复后移除琥珀警示并恢复正常状态', async () => {
+  it('规则同步恢复后悬浮提示从沿用快照恢复为正常同步时间', async () => {
     sessionStorage.setItem('nai_api_key', 'opus-runtime-warning-recovery');
     let runtimeHealthy = false;
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => String(input).startsWith('/api/novelai-runtime')
@@ -307,11 +306,10 @@ describe('OpusUsageBar', () => {
     render(React.createElement(OpusUsageBar, { collapsed: false }));
 
     const card = await screen.findByRole('status', { name: /59%/ });
-    expect(screen.getByRole('img', { name: '计费规则同步异常' })).toBeTruthy();
+    expect(card.title).toContain('费用规则沿用上次快照');
     runtimeHealthy = true;
     await act(async () => { window.dispatchEvent(new CustomEvent(NAI_RUNTIME_REFRESH_EVENT)); });
-    await waitFor(() => expect(screen.queryByRole('img', { name: '计费规则同步异常' })).toBeNull());
-    expect(card.getAttribute('aria-label')).not.toContain('计费规则同步异常');
+    await waitFor(() => expect(card.title).toContain('常量同步正常'));
     expect(screen.getByText('59%')).toBeTruthy();
   });
 
@@ -425,7 +423,7 @@ describe('OpusUsageBar', () => {
     await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(attempts));
   });
 
-  it('过期订阅展示余额时也保留官方计费规则同步异常警告', async () => {
+  it('过期订阅展示余额时，规则快照状态低调收进悬浮提示不打断侧栏', async () => {
     sessionStorage.setItem('nai_api_key', 'expired-sync-warning-test-key');
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => String(input).startsWith('/api/novelai-runtime')
       ? responseFor({ ...DEFAULT_NAI_RUNTIME, syncedAt: Date.now(), health: { ok: false, reason: 'extract-failed', missed: ['freeMaxSteps'] } })
@@ -433,8 +431,7 @@ describe('OpusUsageBar', () => {
     await refreshNaiRuntimeConfig();
     render(React.createElement(OpusUsageBar, { collapsed: false }));
     expect((await screen.findByRole('status', { name: /Paid Anlas：420 点/ })).title).toContain('Paid Anlas：420 点');
-    expect(await screen.findByText('计费规则同步异常')).toBeTruthy();
-    expect(screen.getByRole('status').className).toContain('text-amber-600');
-    expect(screen.getByRole('status').title).toContain('官方计费规则同步异常');
+    expect(screen.queryByText('计费规则同步异常')).toBeNull();
+    expect(screen.getByRole('status').title).toContain('费用规则沿用上次快照');
   });
 });

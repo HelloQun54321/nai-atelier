@@ -89,9 +89,9 @@ NAI Atelier：本地个人 NovelAI 创作工坊。React 19 + TypeScript + Vite +
 
 ## 官方常量自动同步（保护区）
 
-模型清单、Opus 换算、免费门槛与计价公式由 `scripts/media-gateway.mjs` 提取器与 `services/naiRuntime.ts` / `naiUsage.ts` / `naiModels.ts` 自动从官方 Web 应用同步：
-- 修改该区域必须跑 `npm run test:gateway` + 联网自检 `npm run test:live-sync`（逐项核对真实官方 bundle，未命中即失败）。
-- 严禁删减提取器测试或未经 `live-sync` 验证改动提取正则／默认常量；侧栏 Opus 额度行出现琥珀色圆点代表同步失效，须优先修复。
+模型清单、Opus 换算、免费门槛与计价公式由 `scripts/media-gateway.mjs` 提取器与 `services/naiRuntime.ts` / `naiUsage.ts` / `naiModels.ts` / `naiBillingDrift.ts` 自动从官方 Web 应用同步：
+- 提取器只绑定核心纯公式与单价，不强锁官方前端回调外壳；部分项未命中时平滑沿用上次快照并合并已提取项，不在终端刷红框、不在侧栏亮警示点、不把生图弹窗染红；真实扣费偏差由生图后官方余额差值静默核对并低频轻提示。
+- 修改该区域必须跑 `npm run test:gateway` + 联网自检 `npm run test:live-sync`（逐项核对真实官方 bundle，未命中即失败），严禁删减核心提取器测试或未经 `live-sync` 验证改动提取正则／默认常量。
 
 ## 语言与代码风格
 

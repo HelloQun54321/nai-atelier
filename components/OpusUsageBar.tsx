@@ -54,19 +54,19 @@ export const OpusUsageBar: React.FC<OpusUsageBarProps> = ({ collapsed, showDetai
     const paid = info?.trainingStepsLeft?.purchasedTrainingSteps;
     const balanceLabel = paid === undefined ? t(gateway ? '网关余额未知' : 'Paid Anlas 余额未知') : t(gateway ? '网关付费余额：{0} 点' : 'Paid Anlas：{0} 点', [paid.toLocaleString(getLanguage())]);
     const expiredLabel = gateway ? '网关权益不可用' : '订阅已过期';
-    const runtimeWarning = isNaiRuntimeSyncUnhealthy(runtime) ? describeNaiRuntimeSyncProblem(runtime) : '';
+    const runtimeNote = isNaiRuntimeSyncUnhealthy(runtime) ? describeNaiRuntimeSyncProblem(runtime) : '';
     return <button type="button" role="status" aria-label={gateway ? t(expiredLabel) : t("订阅已过期 · {0}", [balanceLabel])} aria-busy={loading}
-      onClick={refreshAll} title={gateway ? `${t(expiredLabel)} · ${balanceLabel} · ${t('成员分配额度与实际扣费以网关为准；点击刷新')}` : t("订阅已过期，Opus 免费权益不可用。{0}。可确认付费生成，权限与扣费以官方响应为准；余额不会覆盖本地预算。{1}{2}", [balanceLabel, error ? t('状态刷新失败：{0}', [t(error)]) : '', runtimeWarning ? t('官方计费规则同步异常：{0}', [t(runtimeWarning)]) : ''])}
+      onClick={refreshAll} title={gateway ? `${t(expiredLabel)} · ${balanceLabel} · ${t('成员分配额度与实际扣费以网关为准；点击刷新')}` : t("订阅已过期，Opus 免费权益不可用。{0}。可确认付费生成，权限与扣费以官方响应为准；余额不会覆盖本地预算。{1}{2}", [balanceLabel, error ? t('状态刷新失败：{0}', [t(error)]) : '', runtimeNote ? t('费用规则沿用上次快照：{0}', [t(runtimeNote)]) : ''])}
       className={`min-h-14 w-full cursor-pointer select-none text-left outline-none transition hover:bg-gray-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 dark:hover:bg-gray-800 ${error ? 'text-red-500 dark:text-red-400' : 'text-amber-600 dark:text-amber-400'} ${showDetails && !collapsed ? 'appearance-group rounded-xl border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-800/70' : `flex items-center border-b border-gray-200 dark:border-gray-800 ${collapsed ? 'justify-center px-0' : 'gap-2.5 px-3'}`}`}>
       {showDetails && !collapsed ? <>
         <span className="flex items-center justify-between gap-2 text-xs font-medium"><span>{t(expiredLabel)}</span><RefreshCw aria-hidden="true" className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /></span>
         <span className="mt-3 grid grid-cols-2 gap-3 text-xs"><span className="min-w-0">{t("免费权益不可用")}</span><span className="min-w-0 break-words border-l border-gray-200 pl-3 tabular-nums dark:border-gray-700">{t(balanceLabel)}</span></span>
-        {runtimeWarning && <span className="mt-2 block text-micro">{t("计费规则同步异常")}</span>}
+        {runtimeNote && <span className="mt-2 block text-micro text-gray-500 dark:text-gray-400">{t("费用规则沿用上次快照")}</span>}
         {error && <span className="mt-2 block break-words text-micro">{t("状态刷新失败：{0}，点按重试", [t(error)])}</span>}
         {showSyncTime && fetchedAt > 0 && <span className="mt-2 block text-micro text-gray-500 dark:text-gray-400">{t("最近同步 {0}", [new Date(fetchedAt).toLocaleTimeString(getLanguage(), { hour12: false })])}</span>}
       </> : <>
       <span className="flex h-9 w-9 shrink-0 items-center justify-center text-mini font-bold">{t(gateway ? '网关' : '付费')}</span>
-      {!collapsed && <span className="min-w-0 flex-1"><span className="block text-xs font-medium">{t(expiredLabel)}</span><span className="mt-0.5 block text-micro">{error ? t("状态刷新失败，点击重试") : t("免费权益不可用")}</span>{runtimeWarning && <span className="mt-0.5 block text-micro">{t("计费规则同步异常")}</span>}</span>}
+      {!collapsed && <span className="min-w-0 flex-1"><span className="block text-xs font-medium">{t(expiredLabel)}</span><span className="mt-0.5 block text-micro">{error ? t("状态刷新失败，点击重试") : t("免费权益不可用")}</span></span>}
       </>}
     </button>;
   }
@@ -106,12 +106,11 @@ export const OpusUsageBar: React.FC<OpusUsageBarProps> = ({ collapsed, showDetai
     || (refill?.kind === 'full' ? `${t('当前已满')}${refillRateText ? ` · ${refillRateText}` : ''}` : '');
   const negative = usage?.isNegative === true;
   const low = !negative && ringPercent <= 20;
-  // 同步健康度：提取失效或超过 48 小时未更新时，直接用红色圆环和叉号示警，
-  // 避免「项目能跑但常量早已过期」的静默失效。
+  // 同步状态只收进悬浮提示和详情卡，不在常驻侧栏打断用户。
   const health = runtime.health;
   const syncPending = health?.reason === 'pending';
-  const runtimeSyncBroken = isNaiRuntimeSyncUnhealthy(runtime);
-  // 额度查询错误用红叉；规则同步失败只代表估算可能过期，不能覆盖已知额度。
+  const runtimeSyncFallback = isNaiRuntimeSyncUnhealthy(runtime);
+  // 额度查询错误用红叉；规则同步失败只代表估算沿用上次快照，不能覆盖已知额度。
   const syncBroken = Boolean(error);
   const ringClass = syncBroken
     ? 'text-red-500 dark:text-red-400'
@@ -127,10 +126,10 @@ export const OpusUsageBar: React.FC<OpusUsageBarProps> = ({ collapsed, showDetai
     ? t(!info ? '额度同步失败：{0}' : 'Opus 额度同步失败：{0}', [t(error)])
     : syncPending
     ? '官方常量同步进行中，稍后自动重试'
-    : runtimeSyncBroken
-    ? `⚠ ${describeNaiRuntimeSyncProblem(runtime)}：张数换算与费用估算可能过期，请检查电脑网络，或让 AI 运行 npm run test:live-sync 排查`
+    : runtimeSyncFallback
+    ? `费用规则沿用上次快照（${describeNaiRuntimeSyncProblem(runtime)}），不影响正常生图`
     : health?.missed?.length
-      ? `常量同步部分失效：未命中 ${health.missed.join('、')}（${runtime.syncedAt ? new Date(runtime.syncedAt).toLocaleString(getLanguage()) : ''} 同步）`
+      ? `费用规则部分沿用上次快照（未命中 ${health.missed.join('、')}）`
       : `常量同步正常（${runtime.syncedAt ? new Date(runtime.syncedAt).toLocaleString(getLanguage()) : t('等待首次同步')}）`);
   const poolBadgeLabel = keyPool.activeMember
     ? t('池 #{0}', [keyPool.activeMember.poolIndex])
@@ -202,7 +201,6 @@ export const OpusUsageBar: React.FC<OpusUsageBarProps> = ({ collapsed, showDetai
         <span className={`relative font-bold tabular-nums ${valueClass} ${syncBroken ? 'text-lg leading-none' : showDetails && !collapsed ? 'text-meta' : percent > 99 ? 'text-mini' : 'text-micro'}`}>
           {syncBroken ? '×' : usage ? `${displayPercent}%` : ''}
         </span>
-        {runtimeSyncBroken && <span role="img" aria-label={t('计费规则同步异常')} className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-amber-500 ring-2 ring-white dark:ring-gray-900" />}
       </span>;
   return (
     <button
@@ -211,7 +209,7 @@ export const OpusUsageBar: React.FC<OpusUsageBarProps> = ({ collapsed, showDetai
       onClick={refreshAll}
       title={collapsed ? title : t("{0}（点击立即刷新）", [title])}
       aria-busy={loading}
-      aria-label={t(!info ? '生成额度 {0}' : 'Opus 额度 {0}', [syncBroken ? t('同步失败') : !usage ? t('正在同步') : negative ? t('已用尽') : `${displayPercent}%`]) + (runtimeSyncBroken ? ` · ${t('计费规则同步异常')}` : '')}
+      aria-label={t(!info ? '生成额度 {0}' : 'Opus 额度 {0}', [syncBroken ? t('同步失败') : !usage ? t('正在同步') : negative ? t('已用尽') : `${displayPercent}%`])}
       className={`group relative min-h-12 w-full cursor-pointer select-none text-left outline-none transition hover:bg-gray-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 dark:hover:bg-gray-800 ${showDetails && !collapsed ? 'appearance-group rounded-xl border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-800/70' : `flex items-center border-b border-gray-200 py-1.5 dark:border-gray-800 ${collapsed ? 'justify-center px-0' : 'gap-2 px-2.5'}`}`}
     >
       {showDetails && !collapsed ? <>
@@ -245,7 +243,7 @@ export const OpusUsageBar: React.FC<OpusUsageBarProps> = ({ collapsed, showDetai
           </span>
         )}
         <span className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-micro text-gray-500 dark:text-gray-400">
-          <span>{runtimeSyncBroken ? t("计费规则同步异常，张数换算可能过期") : syncPending ? t("计费规则正在同步") : t("V5 等受限模型共用额度")}</span>
+          <span>{runtimeSyncFallback ? t("费用规则沿用上次快照") : syncPending ? t("计费规则正在同步") : t("V5 等受限模型共用额度")}</span>
           {showSyncTime && fetchedAt > 0 && <span>{t("最近同步 {0}", [new Date(fetchedAt).toLocaleTimeString(getLanguage(), { hour12: false })])}</span>}
         </span>
         {error && <span className="mt-2 block break-words text-micro text-red-500 dark:text-red-400">{usage ? t("上次额度 {0}%（≈{1} 张）：{2}", [displayPercent, images, t(error)]) : t("额度未知：{0}", [t(error)])}</span>}

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { parseErrorResponse } from './api';
 import { getNaiChannelMode, resolveNaiChannelMode } from './naiChannel';
+import { reconcileBillingDrift } from './naiBillingDrift';
+import { getCachedNaiRuntimeConfig, isNaiRuntimeSyncUnhealthy } from './naiRuntime';
 
 /**
  * NovelAI Opus 免费生成限额（2026-08-21 随 V5 引入）。
@@ -171,6 +173,7 @@ export const rememberNovelaiSubscriptionSnapshot = (apiKey: string, info: Novela
   const normalized = apiKey.trim();
   if (!normalized) return;
   usageSnapshotCache.set(normalized, { info, fetchedAt });
+  reconcileBillingDrift(normalized, info, { runtimeUnhealthy: isNaiRuntimeSyncUnhealthy(getCachedNaiRuntimeConfig()) });
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(NOVELAI_USAGE_SNAPSHOT_EVENT, { detail: { apiKey: normalized, info } }));
   }
@@ -306,6 +309,7 @@ export const useNovelaiUsage = () => {
       infoRef.current = next;
       fetchedAtRef.current = Date.now();
       usageSnapshotCache.set(apiKey, { info: next, fetchedAt: fetchedAtRef.current });
+      reconcileBillingDrift(apiKey, next, { runtimeUnhealthy: isNaiRuntimeSyncUnhealthy(getCachedNaiRuntimeConfig()) });
       window.dispatchEvent(new CustomEvent(NOVELAI_USAGE_SNAPSHOT_EVENT, { detail: { apiKey, info: next } }));
       setInfo(next);
       setFetchedAt(fetchedAtRef.current);

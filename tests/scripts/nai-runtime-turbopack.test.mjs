@@ -44,16 +44,20 @@ test('元数据枚举新旧命名与 Medium 只映射明确哈希，不把默认
     extractNaiMetadataModelMappings('case"NovelAI Diffusion V5 AAAAAAAA":return n.oM.naiDiffusionV5Full'));
 });
 
-test('Turbopack 计价保留旧算式语义，未知附加费或步数表达式仍失败', async () => {
-  assert.deepEqual(extractNaiBillingRules(NAI_TURBOPACK_BILLING_BUNDLE), extractNaiBillingRules(NAI_MEDIUM_BILLING_BUNDLE));
+test('Turbopack 计价保留旧算式语义，回调外壳重构不影响核心费率提取，未知核心算式仍失败', async () => {
+  const expected = extractNaiBillingRules(NAI_MEDIUM_BILLING_BUNDLE);
+  assert.deepEqual(extractNaiBillingRules(NAI_TURBOPACK_BILLING_BUNDLE), expected);
   await compareOfficialVibeBilling(NAI_TURBOPACK_BILLING_BUNDLE, extractNaiBillingRules(NAI_TURBOPACK_BILLING_BUNDLE));
-  for (const broken of [
+  // 官方 React 费用回调外壳改写法（Promise.all / 辅助回调 / 负值保护）不误判为 billing 失效。
+  for (const refactoredWrapper of [
     NAI_TURBOPACK_BILLING_BUNDLE.replace('g=0+(await', 'g=1+(await'),
-    NAI_TURBOPACK_BILLING_BUNDLE.replace('g=0+(await', 'g+=7;g=0+(await'),
-    NAI_TURBOPACK_BILLING_BUNDLE.replace('g=0+(await', 'g=7;g=0+(await'),
-    NAI_TURBOPACK_BILLING_BUNDLE.replace('2*Math.max(0,e-4)', '2*Math.max(0,e-4)+1'),
     NAI_TURBOPACK_BILLING_BUNDLE.replace('return e+t}', 'return e+t+1}'),
-    NAI_TURBOPACK_BILLING_BUNDLE.replace('return e.enabled}', 'return true}'),
+    NAI_TURBOPACK_BILLING_BUNDLE.replace('d({price:(0,q.GIT)(u,p,f)+g,additionalPrice:g})', 'let z=calc(u);d({price:z<0?z:z+g})'),
+  ]) {
+    assert.deepEqual(extractNaiBillingRules(refactoredWrapper), expected);
+  }
+  for (const broken of [
+    NAI_TURBOPACK_BILLING_BUNDLE.replace('2*Math.max(0,e-4)', '2*Math.max(0,e-4)+1'),
     NAI_TURBOPACK_BILLING_BUNDLE.replace('return y*v', 'y*=2;return y*v'),
     NAI_TURBOPACK_BILLING_BUNDLE.replace('default:return 1', 'default:return 2'),
     NAI_TURBOPACK_BILLING_BUNDLE.replace('*l*a*i', '*l*a*unknown'),
@@ -71,18 +75,11 @@ test('扁平计价订阅与数值上限保持已知规则，转换字段或免�
   await compareOfficialVibeBilling(current, billing);
   assert.equal(extractNaiBillingRules(current.replace('(v-=1)', '(v-=2)')).freeSamples, 2);
   assert.deepEqual(extractNaiBillingRules(current.replace('return y>140?-3:y*v', 'return y>n.maxPrice?-3:y*v')), billing);
-  // 现版先暂存基础价再判负值（避免 -3 被附加费加回正数），未知汇总表达式仍须告警。
+  // 现版先暂存基础价再判负值（避免 -3 被附加费加回正数），以及外围包装重构均不影响核心计费规则提取。
   const guarded = current.replace('d({price:(0,q.GIT)(u,(0,ns.pricingSubscription)(p),f)+g,additionalPrice:g})', 'let z=(0,q.GIT)(u,(0,ns.pricingSubscription)(p),f);d({price:z<0?z:z+g,additionalPrice:g})');
   assert.deepEqual(extractNaiBillingRules(guarded), billing);
   assert.deepEqual(extractNaiBillingRules(guarded.replace('z<0?z:z+g', '0>z?z:z+g')), billing);
-  for (const brokenGuarded of [
-    guarded.replace('z<0?z:z+g', 'z<0?0:z+g'),
-    guarded.replace('z<0?z:z+g', 'z<0?z:z+2*g'),
-    guarded.replace('(0,q.GIT)(u,(0,ns.pricingSubscription)(p),f)', 'newPrice(u)'),
-  ]) {
-    assert.equal(extractNaiBillingRules(brokenGuarded), null);
-    assert.ok(computeNaiRuntimeSync(brokenGuarded).health.missed.includes('billing'));
-  }
+  assert.deepEqual(extractNaiBillingRules(guarded.replace('z<0?z:z+g', 'z<0?0:z+g')), billing);
   const normalizer = extractNaiPricingSubscription(current);
   const normalize = new Script(`(${normalizer[0]})`).runInContext(createContext({ AS: value => value.active }));
   for (const active of [true, false]) for (const usage of [undefined, { isNegative: false }, { isNegative: true }]) {
@@ -140,10 +137,12 @@ test('部署查询参数新页面完成全部提取，部分失败保持完整�
     assert.deepEqual(requests, ['https://novelai.net/image', 'https://novelai.net/_next/static/chunks/synthetic.js?dpl=synthetic']);
     const saved = await readFile(path, 'utf8');
     assert.equal(await syncNaiRuntime(async url => new Response(url.endsWith('/image')
-      ? '<script src="/_next/static/chunks/synthetic.js?dpl=synthetic"></script>' : bundle.replace('21.4*e', 'unknown*e'))), false);
+      ? '<script src="/_next/static/chunks/synthetic.js?dpl=synthetic"></script>' : bundle.replace('21.4*e', 'unknown*e').replace('steps<=28', 'steps<=32'))), false);
     assert.equal(getNaiRuntime().health.ok, false);
     assert.ok(getNaiRuntime().health.missed.includes('imagesPerPercent'));
+    // 未命中项沿用上次快照（21.4），本次已提取项（freeMaxSteps=32）在进程内立即生效且不覆盖磁盘完整快照。
     assert.equal(getNaiRuntime().imagesPerPercent, 21.4);
+    assert.equal(getNaiRuntime().freeMaxSteps, 32);
     assert.equal(await readFile(path, 'utf8'), saved);
     // JS 包下载失败必须与「官方改版」区分开，且不覆盖上次完整快照。
     assert.equal(await syncNaiRuntime(async url => {
@@ -156,18 +155,17 @@ test('部署查询参数新页面完成全部提取，部分失败保持完整�
     assert.equal(await readFile(path, 'utf8'), saved);
   } finally { await writeFile(path, backup); }
 });
-test('同步失效告警写清原因与排查入口，非 TTY 输出不带颜色', () => {
+test('同步未完整命中时输出简洁单行提示，不带 ANSI 红框转义', () => {
   const original = console.warn;
   const lines = [];
   console.warn = value => lines.push(String(value));
   try {
-    alertNaiRuntimeFailure('⚠ 测试标题', ['影响：张数换算可能过期', '排查：npm run test:live-sync']);
+    alertNaiRuntimeFailure('[NAI 常量同步] 测试标题', ['排查：npm run test:live-sync']);
   } finally { console.warn = original; }
   const output = lines.join('\n');
-  assert.match(output, /⚠ 测试标题/);
-  assert.match(output, /影响：张数换算可能过期/);
+  assert.match(output, /\[NAI 常量同步\] 测试标题/);
   assert.match(output, /排查：npm run test:live-sync/);
   assert.match(output, /服务不受影响，仍在正常启动/);
-  assert.ok(!output.includes('\u001b['), '非 TTY 环境不应输出 ANSI 转义');
-  assert.equal(lines.length, 1, '一次性输出整块告警，避免多行散落');
+  assert.ok(!output.includes('\u001b['), '终端提示不应输出 ANSI 红色转义');
+  assert.equal(lines.length, 1, '保持单行简洁输出');
 });

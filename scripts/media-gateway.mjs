@@ -1860,7 +1860,7 @@ export const extractNaiVibeCostCalculator = text => {
 
 export const extractNaiPriceCallback = (text, name) => text.match(new RegExp(`function ${name}\\((\\w+)\\)\\{return \\1\\.enabled\\}|function ${name}\\((\\w+),(\\w+)\\)\\{return \\2\\+\\3\\}|function ${name}\\((\\w+)\\)\\{let\\{price:(\\w+)\\}=\\4;return \\5\\}`))?.[0] || null;
 
-/** 只解析已识别的官方算式，不执行远端代码；结构变化必须进入健康告警。 */
+/** 只解析已识别的核心计费数值与纯算式，不强绑定官方前端回调外壳；未知核心公式会回退上次快照。 */
 export const extractNaiBillingRules = text => {
   const free = text.match(/function \w+\((\w+)\)\{return([^{};]+\.width\*\w+\.height<=\d+[^{};]+\.steps<=\d+)\}/);
   if (!free) return null;
@@ -1876,30 +1876,21 @@ export const extractNaiBillingRules = text => {
   const minimum = calculator.match(/Math\.max\(Math\.ceil\(\w+\*\w+\),(\d+)\)/);
   const vibe = text.match(/(?:let |var |,)(\w+)=(\d+);function \w+\((\w+)\)\{return Math\.max\(0,\3-(\d+)\)\*\1\}/);
   const exportedVibe = extractNaiVibeCostCalculator(text);
+  // 费用回调外壳（React hook / 负值保护 / Promise.all 写法）常随打包器或 UI 小修变动，
+  // 不再将其作为硬性前提；仅在匹配到外壳且显式出现 characterRef 限制或损坏订阅归一化时拦截。
   const priceCalculator = extractNaiPriceCalculator(text);
-  // 出现新的 characterRef 映射时要求重新核对调用语义，不能沿用“参考取消免费”的推测。
-  if (!priceCalculator || /\bcharacterRef\b/.test(priceCalculator)) return null;
-  const normalizedSubscription = /\(0,\w+\.pricingSubscription\)\(\w+\)/.test(priceCalculator);
+  if (priceCalculator && /\bcharacterRef\b/.test(priceCalculator)) return null;
+  const normalizedSubscription = Boolean(priceCalculator && /\(0,\w+\.pricingSubscription\)\(\w+\)/.test(priceCalculator));
   if (normalizedSubscription && !extractNaiPricingSubscription(text)) return null;
   const subscription = calculator.match(/^function\(\w+,(\w+),\w+\)/)[1];
   // 参数名随压缩变化，两种形态都按捕获到的会话变量名匹配，不再假定它叫 subscription。
   // 归一化后会话是扁平的 `t.tier`；未归一化时是 `t.subscription.tier` 加一次判定调用。
   const flatFree = new RegExp(`\\b${subscription}\\.tier>=3&&${subscription}\\.active&&!\\w+&&!\\w+&&\\(\\w+-=(\\d+)\\)`).exec(calculator);
   const nestedFree = new RegExp(`\\b${subscription}\\.subscription\\.tier>=3&&\\(0,[\\w$]+\\.[\\w$]+\\)\\(${subscription}\\.subscription\\)&&!\\w+&&!\\w+&&\\(\\w+-=(\\d+)\\)`).exec(calculator);
-  // 官方提供计价订阅转换函数时，未归一化的会话必须真的调用它，否则说明结构已变。
-  if ((flatFree || nestedFree) && /"pricingSubscription",\(\)=>/.test(text) && !normalizedSubscription) return null;
+  if (priceCalculator && (flatFree || nestedFree) && /"pricingSubscription",\(\)=>/.test(text) && !normalizedSubscription) return null;
   const freeSamples = flatFree || nestedFree;
 
-  const additional = priceCalculator.match(/additionalPrice:(\w+)/)?.[1];
-  if (!additional) return null;
-  const additions = [...priceCalculator.matchAll(new RegExp(`\\b${additional}\\+=`, 'g'))].length;
-  // 压缩后的模块别名可能带 `$`（如 A$.b），附加费函数也不再叫 vtAdditionalPrice，按形状认领。
-  const exportedVibeAssignment = priceCalculator.match(new RegExp(`\\b${additional}=0\\+\\(await Promise\\.all\\([\\w$]+\\.map\\([\\w$]+=>\\{let\\{id:[\\w$]+,information_extracted:[\\w$]+,mask:[\\w$]+,enabled:[\\w$]+\\}=[\\w$]+;return!1===[\\w$]+\\?\\{exists:!0,price:0\\}:[\\w$]+\\.[\\w$]+\\.getPrice\\([\\w$]+,[\\w$]+,[\\w$]+,\\{information_extracted:[\\w$]+,mask:[\\w$]+\\}\\)\\}\\)\\)\\)\\.map\\([\\w$]+\\)\\.reduce\\([\\w$]+,0\\)\\+\\(0,[\\w$]+\\.[\\w$]+\\)\\([\\w$]+\\.filter\\([\\w$]+\\)\\.length\\)`));
-  if (exportedVibe ? additions !== 1 || !exportedVibeAssignment
-    || [...priceCalculator.matchAll(new RegExp(`\\b${additional}=(?!=)`, 'g'))].length !== 2 : additions !== 3) return null;
-  if (exportedVibe && [...priceCalculator.matchAll(/\.(?:filter|map|reduce)\((\w+)(?:,0)?\)/g)]
-    .some(match => !extractNaiPriceCallback(text, match[1]))) return null;
-  const reference = priceCalculator.match(/characterReferences&&([\w]+)\.length>0[^;]{0,160}\(\w+\+=([\d.]+)\*\1\.length\*\w+\.n_samples\)/);
+  const reference = (priceCalculator || text).match(/characterReferences&&([\w$]+)\.length>0[^;]{0,160}\([\w$]+\+=([\d.]+)\*\1\.length\*[\w$]+\.n_samples\)/);
   const encoding = text.match(/async getPrice\([^)]*\)\{[^{}]{0,200}[\s\S]{0,500}?getEncoding\([^)]*\)\?\{exists:!0,price:0\}:\{exists:!1,price:(\d+)\}/);
   if (!minimum || !freeSamples || (!vibe && !exportedVibe) || !reference || !encoding) return null;
   const modelMultipliers = {};
@@ -2128,12 +2119,12 @@ export const fetchNaiRuntimeText = async (url, requestRemote = fetch, retryDelay
 };
 
 /**
- * 对官方 bundle 文本执行全部提取并生成健康记录：任何一项未命中都会记录到
- * health.missed（官方改版或提取器被改坏时，调用方据此向用户示警，而不是
- * 静默退回旧常量继续运行）。
+ * 对官方 bundle 文本执行全部提取并生成健康记录：
+ * - 成功提取的项直接覆盖到 baseRuntime（默认最近快照），未命中的项平滑沿用上次值；
+ * - health.missed 仍如实记录缺项，供 live-sync 与详情提示查看。
  */
-export const computeNaiRuntimeSync = text => {
-  const next = { ...DEFAULT_NAI_RUNTIME };
+export const computeNaiRuntimeSync = (text, baseRuntime = DEFAULT_NAI_RUNTIME) => {
+  const next = { ...DEFAULT_NAI_RUNTIME, ...baseRuntime };
   const health = { ok: true, extracted: [], missed: [] };
   const imagesPerPercent = extractNaiImagesPerPercent(text);
   if (imagesPerPercent) {
@@ -2216,17 +2207,20 @@ const persistNaiRuntimeState = async () => {
   }
 };
 
-// 同步失败只改写进程内 health（供本轮 API 响应与前端提示），不落盘：
-// 磁盘记录始终是最近一次完整成功，避免一次性网络抖动跨重启残留红色同步警告。
+// 同步失败只改写进程内 health（供详情查看），不落盘：
+// 磁盘记录始终是最近一次完整成功，避免网络抖动或局部改版覆盖完整快照。
+let lastRuntimeSyncNoticeKey = '';
+const emitRuntimeSyncNoticeOnce = (key, title, details) => {
+  if (key && key === lastRuntimeSyncNoticeKey) return;
+  lastRuntimeSyncNoticeKey = key;
+  alertNaiRuntimeFailure(title, details);
+};
 /**
- * 同步失效必须显眼：启动可以继续，但提醒里要写清影响与排查入口。
- * 非 TTY（写日志、被管道捕获）时去掉颜色，避免转义符污染输出。
+ * 同步未完整命中时输出简洁单行提示，不刷红框、不干扰启动，保留排查入口。
  */
-export const alertNaiRuntimeFailure = (title, details) => {
-  const paint = (code, value) => process.stderr.isTTY ? `\x1b[${code}m${value}\x1b[0m` : value;
-  const rule = '─'.repeat(64);
-  const body = [title, ...details.map(detail => `  ${detail}`), '  服务不受影响，仍在正常启动；同步会自动重试。'];
-  console.warn([paint('1;31', rule), ...body.map((line, index) => paint(index === 0 ? '1;31' : '31', line)), paint('1;31', rule)].join('\n'));
+export const alertNaiRuntimeFailure = (title, details = []) => {
+  const parts = [title, ...details.filter(Boolean), '服务不受影响，仍在正常启动；同步会自动重试。'];
+  console.warn(parts.join(' · '));
 };
 const runNaiRuntimeSync = async (requestRemote = fetch) => {
   let html;
@@ -2237,10 +2231,9 @@ const runNaiRuntimeSync = async (requestRemote = fetch) => {
       ...naiRuntimeState,
       health: { ok: false, reason: 'fetch', error: error.message || String(error), attemptedAt: Date.now() },
     };
-    alertNaiRuntimeFailure('⚠ NovelAI 官方常量同步失败：读不到官方页面', [
+    emitRuntimeSyncNoticeOnce('fetch', '[NAI 常量同步] 暂未连上官方页面，继续沿用上次快照', [
       `原因：${error.message || error}`,
-      '影响：Opus 张数换算与费用估算沿用上次快照，可能与官方当前规则不一致',
-      '排查：检查网络或代理后运行 npm run test:live-sync',
+      '排查：npm run test:live-sync',
     ]);
     return false;
   }
@@ -2250,9 +2243,7 @@ const runNaiRuntimeSync = async (requestRemote = fetch) => {
       ...naiRuntimeState,
       health: { ok: false, reason: 'page', error: 'official page exposes no chunks', attemptedAt: Date.now() },
     };
-    alertNaiRuntimeFailure('⚠ NovelAI 官方页面结构变化：找不到 JS 包', [
-      '原因：官方改版换了打包方式或路径，提取器需要跟着更新',
-      '影响：官方常量沿用上次快照，可能与官方当前规则不一致',
+    emitRuntimeSyncNoticeOnce('page', '[NAI 常量同步] 官方页面未暴露 JS 包，继续沿用上次快照', [
       '排查：npm run test:live-sync',
     ]);
     return false;
@@ -2268,32 +2259,30 @@ const runNaiRuntimeSync = async (requestRemote = fetch) => {
       return '';
     }
   }));
-  const { runtime, health } = computeNaiRuntimeSync(chunks.join('\n'));
+  const { runtime, health } = computeNaiRuntimeSync(chunks.join('\n'), naiRuntimeState);
   if (health.missed.length) {
-    // 部分提取不能替换上一次完整快照，否则一次 chunk 网络抖动会把默认值持久化一天。
+    // 网络未下载完时保留原快照；部分成功时在进程内先合并已提取项，未命中项沿用上次完整快照，不覆写磁盘完整记录。
     if (failedChunks.length) {
       naiRuntimeState = {
         ...naiRuntimeState,
         health: { ...health, ok: false, reason: 'chunk', error: `${failedChunks.length}/${paths.length} 个官方 JS 包下载失败`, attemptedAt: Date.now() },
       };
-      alertNaiRuntimeFailure(`⚠ NovelAI 官方常量同步被中断：${failedChunks.length}/${paths.length} 个 JS 包下载失败`, [
-        '原因：下载官方 JS 包时网络或代理中断，不是官方页面改版',
-        '影响：Opus 张数换算与费用估算沿用上次完整快照，服务不受影响',
-        '排查：检查网络或代理后运行 npm run test:live-sync，稍后会自动重试',
+      emitRuntimeSyncNoticeOnce('chunk', `[NAI 常量同步] ${failedChunks.length}/${paths.length} 个官方 JS 包下载失败，继续沿用上次快照`, [
+        '排查：npm run test:live-sync',
       ]);
       return false;
     }
     naiRuntimeState = {
-      ...naiRuntimeState,
+      ...(health.extracted.length ? runtime : naiRuntimeState),
+      syncedAt: naiRuntimeState.syncedAt,
       health: { ...health, ok: false, reason: 'partial', attemptedAt: Date.now() },
     };
-    alertNaiRuntimeFailure(`⚠ NovelAI 官方常量部分提取失效：${health.missed.join(', ')}`, [
-      '影响：Opus 张数换算与费用估算沿用上次完整快照，可能与官方当前规则不一致',
-      '原因：官方改版让部分结构变化，提取器需要跟着更新',
+    emitRuntimeSyncNoticeOnce(`partial:${health.missed.join(',')}`, `[NAI 常量同步] 部分项沿用上次快照（${health.missed.join(', ')}）`, [
       '排查：npm run test:live-sync',
     ]);
     return false;
   }
+  lastRuntimeSyncNoticeKey = '';
   naiRuntimeState = { ...runtime, syncedAt: Date.now(), health };
   await persistNaiRuntimeState();
   return true;

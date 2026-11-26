@@ -7,7 +7,8 @@ import {
 } from './generationJob';
 import type { GenerationPlacement } from './generationTask';
 import { localHistory } from './localHistory';
-import { NOVELAI_USAGE_REFRESH_EVENT } from './naiUsage';
+import { getCachedNovelaiSubscription, NOVELAI_USAGE_REFRESH_EVENT } from './naiUsage';
+import { recordEstimatedGenerationSpend } from './naiBillingDrift';
 import { emitCloudQueueStatus, getCurrentCloudQueueStatus, isCloudQueueTaskActive } from './cloudQueue';
 import { setGenerationQueuePaused } from './generationTask';
 import { recordUsageEvent } from './usageEvents';
@@ -178,7 +179,10 @@ const applySnapshot = (session: GenerationSeriesSession, snapshot: GenerationJob
         // 后端已把结果写入历史：只广播变更让各视图刷新，本页不重复入库。
         // 广播属于观察副作用，失败不能影响任务归属。
         try { localHistory.notifyBackgroundSaved(snapshot.lastSavedItem.id); } catch { /* 忽略广播失败 */ }
-        if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(NOVELAI_USAGE_REFRESH_EVENT));
+        if (typeof window !== 'undefined') {
+            recordEstimatedGenerationSpend(session.key, snapshot.lastEstimatedCost, getCachedNovelaiSubscription(session.key));
+            window.dispatchEvent(new CustomEvent(NOVELAI_USAGE_REFRESH_EVENT));
+        }
     }
     session.awaiting = session.state === 'awaiting_confirmation'
         ? { cost: typeof snapshot.cost === 'number' ? snapshot.cost : 0, completedCount: snapshot.completedCount, requestedCount: snapshot.requestedCount }

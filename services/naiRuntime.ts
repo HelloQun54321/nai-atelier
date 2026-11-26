@@ -357,6 +357,9 @@ export const getNaiRuntimeConfig = async (): Promise<NaiRuntimeConfig> => {
   return loadNaiRuntimeConfig();
 };
 
+/** 同步读取最近缓存的运行时配置（不发起网络请求），供余额核对等纯观察逻辑复用。 */
+export const getCachedNaiRuntimeConfig = (): NaiRuntimeConfig | null => cachedConfig;
+
 /** 强制重新读取网关状态，避免页面永久使用第一次请求的旧健康记录。 */
 export const refreshNaiRuntimeConfig = () => loadNaiRuntimeConfig();
 

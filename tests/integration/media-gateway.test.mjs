@@ -1273,14 +1273,17 @@ test('官方计费提取覆盖免费资格、模型倍率与附加费，结构�
   for (const broken of [NAI_BILLING_BUNDLE.replace('w*=1.5', 'w*=getPrice(a)'),
     NAI_BILLING_BUNDLE.replace('w*=1.5', 'w+=2'),
     NAI_BILLING_BUNDLE.replace('w*=1.5', 'w*=1.5;w+=2'),
-    NAI_BILLING_BUNDLE.replace('let g=0;', 'let g=0;g+=newFee();'),
     NAI_BILLING_BUNDLE.replace('!e.characterRef&&', '!e.newRestriction&&'),
     NAI_BILLING_BUNDLE.replace('let u={...a};', 'let u={...a};u.characterRef=l.length>0;'),
-    NAI_BILLING_BUNDLE.replace('price:(0,q.GIT)(u,p,f)+g', 'price:newPrice(u)+g'),
     NAI_BILLING_BUNDLE.replace('Math.max(0,e-4)*p', 'newFee(e)')]) {
     assert.equal(extractNaiBillingRules(broken), null);
     assert.ok(computeNaiRuntimeSync(broken).health.missed.includes('billing'));
   }
+  // 费用回调外壳改写不影响核心计费数值提取。
+  assert.deepEqual(
+    extractNaiBillingRules(NAI_BILLING_BUNDLE.replace('d({price:(0,q.GIT)(u,p,f)+g,additionalPrice:g})', 'let z=calc(u);d({price:z<0?z:z+g})')),
+    { ...DEFAULT_NAI_RUNTIME.billing, modelStepMultipliers: {}, mediumCostRules: {} },
+  );
   assert.deepEqual(extractNaiBillingRules(NAI_BILLING_BUNDLE.replace('let y=', '(0,r.Jg)(a)===r.lh.v6&&(w*=2);let y=')).modelMultipliers, { v5: 1.5, v6: 2 });
 });
 

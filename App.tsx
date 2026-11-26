@@ -371,8 +371,16 @@ const App = () => {
       accountingWarningUntilRef.current = Date.now() + 3000;
       notify((event as CustomEvent<{ message: string }>).detail.message, 'error');
     };
+    const onBillingDrift = (event: Event) => {
+      const message = (event as CustomEvent<{ message?: string }>).detail?.message;
+      if (message) notify(message);
+    };
     window.addEventListener(NAI_ACCOUNTING_ERROR_EVENT, onAccountingError);
-    return () => window.removeEventListener(NAI_ACCOUNTING_ERROR_EVENT, onAccountingError);
+    window.addEventListener('nai-billing-drift', onBillingDrift);
+    return () => {
+      window.removeEventListener(NAI_ACCOUNTING_ERROR_EVENT, onAccountingError);
+      window.removeEventListener('nai-billing-drift', onBillingDrift);
+    };
   }, [notify]);
 
   // Personal mode enters directly without a login session.

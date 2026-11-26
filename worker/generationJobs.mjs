@@ -90,6 +90,7 @@ export class GenerationJobs {
       ...(job.preview && String(previewVersion) !== String(job.previewVersion) ? { preview: job.preview } : {}),
       ...(job.error ? { error: job.error, code: job.code } : {}),
       ...(job.cost === undefined ? {} : { cost: job.cost }),
+      ...(job.lastEstimatedCost === undefined ? {} : { lastEstimatedCost: job.lastEstimatedCost }),
       ...(job.accountingFailed ? { accountingFailed: true } : {}),
       ...(job.accountingError ? { accountingError: job.accountingError } : {}),
       ...(job.cleanupError ? { cleanupError: job.cleanupError } : {}),
@@ -243,6 +244,7 @@ export class GenerationJobs {
         job.stage = undefined;
         job.historyIds.push(item.id);
         job.lastSavedItem = item;
+        job.lastEstimatedCost = Number.isFinite(output?.estimatedCost) ? output.estimatedCost : cost;
         job.preview = undefined;
         job.previewVersion++;
         this.notify(job);

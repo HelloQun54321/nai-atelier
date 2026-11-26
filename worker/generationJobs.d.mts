@@ -21,7 +21,7 @@ export interface GenerationJobDescriptor {
 export interface GenerationJobSnapshot {
   token: string; state: GenerationJobState; stage?: GenerationJobStage; completedCount: number; requestedCount: number;
   historyIds: string[]; position?: number; lastSavedItem?: LocalGenItem;
-  preview?: { image: string; step?: number }; previewVersion?: number; cost?: number; error?: string; code?: string;
+  preview?: { image: string; step?: number }; previewVersion?: number; cost?: number; lastEstimatedCost?: number; error?: string; code?: string;
   accountingFailed?: boolean; accountingError?: string; cleanupError?: string;
   cloudQueue?: CloudQueueStatus | null;
 }

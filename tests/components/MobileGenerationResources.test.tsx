@@ -170,16 +170,16 @@ describe('手机实验室账户资源', () => {
     expect(screen.getAllByText('0 点')).toHaveLength(2);
     expect(screen.getByText('额度已用尽，生成将消耗 Anlas')).toBeTruthy();
   });
-  it('刷新失败标记余额和额度旧值，触屏能读错误与计费规则异常，不只放在 title', () => {
+  it('刷新失败标记余额和额度旧值，规则快照状态只收进底部详情不打断底栏', () => {
     fixture.subscription!.error = '合成网络断开';
     fixture.runtime!.health = { ok: false, reason: 'extract-failed', missed: ['freeMaxSteps'] };
     render(<MobileGenerationResources {...props()} />);
-    const entry = screen.getByRole('button', { name: /余额 6.84万（旧值）.*Opus 额度 196% · 旧值 · 规则异常/ });
+    const entry = screen.getByRole('button', { name: /余额 6.84万（旧值）.*Opus 额度 196% · 旧值/ });
     expect(entry.textContent).toBe('Anlas 1666/6.84万Opus 额度 196%!');
     openPanel();
     expect(screen.getByText('显示上次余额：合成网络断开')).toBeTruthy();
     expect(screen.getByText('上次额度 196%（≈3391 张）：合成网络断开')).toBeTruthy();
-    expect(screen.getByText('计费规则同步异常，张数换算可能过期')).toBeTruthy();
+    expect(screen.getByText('费用规则沿用上次快照')).toBeTruthy();
   });
   it('首次查询失败只说未知，不宣称有上次状态；重试与未完成请求显示不同状态', () => {
     fixture.subscription!.info = null; fixture.subscription!.usage = undefined; fixture.subscription!.fetchedAt = 0;
