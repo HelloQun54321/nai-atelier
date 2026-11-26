@@ -1,5 +1,5 @@
-import { t, useLanguage, getLanguage } from '../services/i18n';
-import React, { useState } from 'react';
+import { t, useLanguage } from '../services/i18n';
+import React, { useEffect, useMemo, useState } from 'react';
 import { InfoPopover } from './InfoPopover';
 import { ImageEditOperation, NAIParams } from '../types';
 import { applyNaiModelSettings, DEFAULT_NAI_MODEL, getNaiModelFixedSettings, getModelFollowDefaultSteps, getRuntimeNaiModelInfo, getSelectableNaiModels, isNaiMediumModel } from '../services/naiModels';
@@ -11,6 +11,7 @@ import {
     BUILTIN_ASPECT_RATIOS,
     calculateDimensionsForRatio,
     detectClosestAspectRatio,
+    getDiscreteScaleStepsForRatio,
     getMaxDimensionsForRatio,
     OPUS_FREE_PIXEL_LIMIT,
 } from '../services/aspectRatio';
@@ -56,22 +57,81 @@ export const ChainEditorParams: React.FC<ChainEditorParamsProps> = ({
     const availableModels = getSelectableNaiModels(runtime);
     const selectableModels = availableModels.filter(model => !modelFilter || modelFilter(model.id));
 
-    // 比例模式与缩放状态
+    const currentWidth = Number(params.width) || 832;
+    const currentHeight = Number(params.height) || 1216;
+    const totalPixels = currentWidth * currentHeight;
+    const isOpusFree = totalPixels <= freeMaxArea;
+
+    // 比例模式与缩放状态（随外部 params.width / params.height 变更自动同步，避免撤销/切预设后滑条错位）
     const [resolutionMode, setResolutionMode] = useState<string>(() => {
-        const detected = detectClosestAspectRatio(Number(params.width) || 832, Number(params.height) || 1216);
+        const detected = detectClosestAspectRatio(currentWidth, currentHeight);
         return detected.preset.id;
     });
     const [scaleMultiplier, setScaleMultiplier] = useState<number>(() => {
-        const detected = detectClosestAspectRatio(Number(params.width) || 832, Number(params.height) || 1216);
+        const detected = detectClosestAspectRatio(currentWidth, currentHeight);
         return detected.scale || 1.0;
     });
+    const [scaleInputDraft, setScaleInputDraft] = useState<string | null>(null);
+
+    useEffect(() => {
+        setScaleInputDraft(null);
+        const currentPreset = BUILTIN_ASPECT_RATIOS.find(item => item.id === resolutionMode);
+        if (currentPreset) {
+            const matched = getDiscreteScaleStepsForRatio(currentPreset)
+                .find(step => step.width === currentWidth && step.height === currentHeight);
+            if (matched) {
+                setScaleMultiplier(prev => (Math.abs(prev - matched.scale) >= 0.005 ? matched.scale : prev));
+                return;
+            }
+        }
+        const detected = detectClosestAspectRatio(currentWidth, currentHeight);
+        setResolutionMode(detected.preset.id);
+        setScaleMultiplier(detected.scale || 1.0);
+    }, [currentWidth, currentHeight]);
 
     const activeBuiltinRatio = BUILTIN_ASPECT_RATIOS.find(item => item.id === resolutionMode) || BUILTIN_ASPECT_RATIOS[1];
-    const activeRatioMax = getMaxDimensionsForRatio(activeBuiltinRatio);
+    const activeRatioMax = useMemo(() => getMaxDimensionsForRatio(activeBuiltinRatio), [activeBuiltinRatio]);
+    const discreteScaleSteps = useMemo(() => getDiscreteScaleStepsForRatio(activeBuiltinRatio), [activeBuiltinRatio]);
+
+    // 找到与当前尺寸或倍率最接近的 64px 离散档位
+    const activeStepIndex = useMemo(() => {
+        const exactIdx = discreteScaleSteps.findIndex(step => step.width === currentWidth && step.height === currentHeight);
+        if (exactIdx >= 0) return exactIdx;
+        let bestIdx = 0;
+        let bestDiff = Infinity;
+        discreteScaleSteps.forEach((step, idx) => {
+            const diff = Math.abs(step.scale - scaleMultiplier);
+            if (diff < bestDiff) { bestDiff = diff; bestIdx = idx; }
+        });
+        return bestIdx;
+    }, [discreteScaleSteps, currentWidth, currentHeight, scaleMultiplier]);
+    const activeScaleStep = discreteScaleSteps[activeStepIndex] || discreteScaleSteps[0];
+
+    const quickScalePresets = useMemo(() => {
+        const candidates = [
+            { label: '1×', scale: 1.0 },
+            { label: '1.25×', scale: 1.25 },
+            { label: '1.5×', scale: 1.5 },
+            { label: t('最大'), scale: activeRatioMax.maxScale },
+        ];
+        const seenDims = new Set<string>();
+        const list: Array<{ label: string; width: number; height: number; scale: number }> = [];
+        for (const item of candidates) {
+            if (item.scale > activeRatioMax.maxScale + 0.001) continue;
+            const dims = calculateDimensionsForRatio(activeBuiltinRatio, item.scale);
+            const key = `${dims.width}x${dims.height}`;
+            if (seenDims.has(key)) continue;
+            seenDims.add(key);
+            const snapped = discreteScaleSteps.find(step => step.width === dims.width && step.height === dims.height);
+            list.push({ label: item.label, width: dims.width, height: dims.height, scale: snapped ? snapped.scale : item.scale });
+        }
+        return list;
+    }, [activeBuiltinRatio, activeRatioMax.maxScale, discreteScaleSteps]);
 
     const handleRatioSelectChange = (value: string) => {
         if (!canEdit) return;
         setResolutionMode(value);
+        setScaleInputDraft(null);
 
         const builtin = BUILTIN_ASPECT_RATIOS.find(item => item.id === value);
         if (builtin) {
@@ -89,9 +149,21 @@ export const ChainEditorParams: React.FC<ChainEditorParamsProps> = ({
         const builtin = BUILTIN_ASPECT_RATIOS.find(item => item.id === resolutionMode) || activeBuiltinRatio;
         const maxInfo = getMaxDimensionsForRatio(builtin);
         const clampedScale = Math.min(maxInfo.maxScale, Math.max(1.0, nextScale));
+        setScaleInputDraft(null);
         setScaleMultiplier(clampedScale);
         const nextDims = calculateDimensionsForRatio(builtin, clampedScale);
         setParams({ ...params, width: nextDims.width, height: nextDims.height });
+        markChange();
+    };
+
+    const handleStepIndexChange = (stepIndex: number) => {
+        if (!canEdit) return;
+        const clampedIdx = Math.min(discreteScaleSteps.length - 1, Math.max(0, Math.round(stepIndex)));
+        const step = discreteScaleSteps[clampedIdx];
+        if (!step) return;
+        setScaleInputDraft(null);
+        setScaleMultiplier(step.scale);
+        setParams({ ...params, width: step.width, height: step.height });
         markChange();
     };
 
@@ -126,11 +198,6 @@ export const ChainEditorParams: React.FC<ChainEditorParamsProps> = ({
         setParams({ ...rest, ...patch });
         markChange();
     };
-
-    const currentWidth = Number(params.width) || 832;
-    const currentHeight = Number(params.height) || 1216;
-    const totalPixels = currentWidth * currentHeight;
-    const isOpusFree = totalPixels <= freeMaxArea;
 
     return (
         <div className="space-y-4">
@@ -245,58 +312,106 @@ export const ChainEditorParams: React.FC<ChainEditorParamsProps> = ({
                 )}
             </div>
 
-            {/* Resolution control panel: Aspect ratio scale slider */}
+            {/* Resolution control panel: discrete 64px aspect ratio scale slider */}
             {!hideResolution && (
                 <div className="appearance-group mb-4 rounded-2xl border border-gray-200 bg-white/70 p-3.5 dark:border-gray-800 dark:bg-gray-900/60 sm:p-4">
-                    <div className="space-y-3">
-                        <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2">
-                            <span className="min-w-0 text-xs font-medium text-gray-700 dark:text-gray-300">
-                                {t("尺寸清晰度放大（Scale）")}</span>
-                            <div
-                                role="status"
-                                className={`min-w-0 w-fit max-w-full rounded-xl px-2.5 py-1 text-meta font-medium leading-relaxed tabular-nums border ${
-                                    isOpusFree
-                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200/60 dark:bg-emerald-950/30 dark:text-emerald-300 dark:border-emerald-800/40'
-                                        : 'bg-amber-50 text-amber-700 border-amber-200/60 dark:bg-amber-950/30 dark:text-amber-300 dark:border-amber-800/40'
-                                }`}
-                            >{t("{0} × {1} · {2}", [currentWidth.toLocaleString(getLanguage()), currentHeight.toLocaleString(getLanguage()), isOpusFree ? t("免费像素范围内") : t("超出免费像素范围")])}</div>
-                            <div className="flex items-center justify-self-end gap-1">
-                                <input
-                                    type="number"
-                                    min="1"
-                                    max={activeRatioMax.maxScale}
-                                    step="0.01"
-                                    aria-label={t("尺寸清晰度倍率数值")}
-                                    disabled={!canEdit}
-                                    value={Number(scaleMultiplier.toFixed(2))}
-                                    onChange={(e) => {
-                                        const val = Math.min(activeRatioMax.maxScale, Math.max(1, parseFloat(e.target.value) || 1));
-                                        handleScaleChange(val);
-                                    }}
-                                    className="w-16 rounded border border-gray-200 bg-gray-50 px-1.5 py-0.5 text-right font-mono text-xs font-semibold text-indigo-600 outline-none transition focus:border-indigo-500 focus:bg-white dark:border-gray-700 dark:bg-gray-800 dark:text-indigo-400 dark:focus:border-indigo-400 dark:focus:bg-gray-900"
-                                />
-                                <span className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">x</span>
-                                {scaleMultiplier >= activeRatioMax.maxScale && (
-                                    <span className="ml-1 rounded bg-indigo-50 px-1.5 py-0.5 text-micro font-normal text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300">{t("已达画幅极限")}</span>
-                                )}
+                    <div className="space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-2">
+                                <span className="text-xs font-medium text-gray-700 dark:text-gray-300">
+                                    {t("分辨率倍率")}
+                                </span>
+                                <span className="font-mono text-xs font-semibold tabular-nums text-gray-900 dark:text-gray-100">
+                                    {currentWidth}×{currentHeight}
+                                </span>
+                                <span
+                                    role="status"
+                                    className={`rounded-full border px-2 py-0.5 text-micro font-medium leading-tight ${
+                                        isOpusFree
+                                            ? 'border-emerald-200/70 bg-emerald-50 text-emerald-700 dark:border-emerald-800/50 dark:bg-emerald-950/35 dark:text-emerald-300'
+                                            : 'border-amber-200/70 bg-amber-50 text-amber-700 dark:border-amber-800/50 dark:bg-amber-950/35 dark:text-amber-300'
+                                    }`}
+                                >
+                                    {isOpusFree ? t("免费") : t("超出免费")}
+                                </span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                                <div className="inline-flex items-center rounded-lg border border-gray-200 bg-gray-50/80 p-0.5 dark:border-gray-700 dark:bg-gray-800/60">
+                                    {quickScalePresets.map(preset => {
+                                        const isActive = preset.width === currentWidth && preset.height === currentHeight;
+                                        return (
+                                            <button
+                                                key={preset.label}
+                                                type="button"
+                                                disabled={!canEdit}
+                                                onClick={() => handleScaleChange(preset.scale)}
+                                                className={`rounded-md px-2 py-0.5 font-mono text-micro transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                                                    isActive
+                                                        ? 'bg-indigo-600 font-semibold text-white dark:bg-indigo-500'
+                                                        : 'text-gray-500 hover:bg-white hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-700/70 dark:hover:text-gray-100'
+                                                }`}
+                                            >
+                                                {preset.label}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                                <label className="inline-flex items-center rounded-lg border border-gray-200 bg-gray-50 px-2 py-1 transition focus-within:border-indigo-500 focus-within:bg-white dark:border-gray-700 dark:bg-gray-800 dark:focus-within:border-indigo-400 dark:focus-within:bg-gray-900">
+                                    <input
+                                        type="text"
+                                        inputMode="decimal"
+                                        aria-label={t("分辨率倍率数值")}
+                                        disabled={!canEdit}
+                                        value={scaleInputDraft ?? activeScaleStep.scale.toFixed(2)}
+                                        onChange={event => setScaleInputDraft(event.target.value)}
+                                        onBlur={event => {
+                                            const parsed = parseFloat(event.target.value);
+                                            if (Number.isFinite(parsed)) handleScaleChange(parsed);
+                                            setScaleInputDraft(null);
+                                        }}
+                                        onKeyDown={event => {
+                                            if (event.key === 'Enter') event.currentTarget.blur();
+                                            else if (event.key === 'Escape') {
+                                                setScaleInputDraft(null);
+                                                event.currentTarget.blur();
+                                            }
+                                        }}
+                                        className="w-10 bg-transparent text-right font-mono text-xs font-semibold tabular-nums text-indigo-600 outline-none disabled:opacity-50 dark:text-indigo-400"
+                                    />
+                                    <span className="ml-0.5 font-mono text-xs text-gray-400 dark:text-gray-500">×</span>
+                                </label>
                             </div>
                         </div>
                         <div className="relative flex items-center">
                             <input
                                 type="range"
-                                min="1.0"
-                                max={activeRatioMax.maxScale}
-                                step="0.01"
+                                min={0}
+                                max={Math.max(0, discreteScaleSteps.length - 1)}
+                                step={1}
                                 aria-label={t("尺寸缩放滑块")}
+                                aria-valuetext={`${activeScaleStep.scale.toFixed(2)}× (${activeScaleStep.width}×${activeScaleStep.height})`}
                                 disabled={!canEdit}
-                                value={Math.min(activeRatioMax.maxScale, scaleMultiplier)}
-                                onChange={(e) => handleScaleChange(parseFloat(e.target.value))}
+                                value={activeStepIndex}
+                                onChange={event => handleStepIndexChange(parseInt(event.target.value, 10))}
                                 className="w-full cursor-pointer accent-indigo-600 disabled:cursor-not-allowed disabled:opacity-50"
                             />
                         </div>
-                        <div className="flex items-center justify-between text-micro text-gray-400">
-                            <span className="font-semibold text-emerald-700 dark:text-emerald-400">{t("1.0x Opus 免费基准（0点）")}</span>
-                            <span>{t("{0}x 官方封顶（{1}×{2}）", [activeRatioMax.maxScale.toFixed(2), activeRatioMax.width, activeRatioMax.height])}</span>
+                        <div className="flex items-center justify-between text-micro text-gray-500 dark:text-gray-400">
+                            <button
+                                type="button"
+                                disabled={!canEdit || activeStepIndex === 0}
+                                onClick={() => handleStepIndexChange(0)}
+                                className={`transition-colors disabled:cursor-default ${
+                                    activeStepIndex > 0
+                                        ? 'cursor-pointer underline decoration-dotted underline-offset-2 hover:text-gray-800 dark:hover:text-gray-200'
+                                        : 'text-gray-400 dark:text-gray-500'
+                                }`}
+                            >
+                                {activeStepIndex > 0 ? t("1.00× 免费基准（点此复位）") : t("1.00× 免费基准")}
+                            </button>
+                            <span className="font-mono tabular-nums text-gray-400 dark:text-gray-500">
+                                {t("封顶 {0}× · {1}×{2}（共 {3} 档）", [activeRatioMax.maxScale.toFixed(2), activeRatioMax.width, activeRatioMax.height, discreteScaleSteps.length])}
+                            </span>
                         </div>
                     </div>
                 </div>

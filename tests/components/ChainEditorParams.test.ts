@@ -276,22 +276,12 @@ describe('ChainEditorParams', () => {
   });
 
   it.each([
-    { width: 832, height: 1216, message: '832 × 1,216 · 免费像素范围内', color: 'emerald' },
-    { width: 1408, height: 2048, message: '1,408 × 2,048 · 超出免费像素范围', color: 'amber' },
-  ])('始终在 Scale 标题旁简写 $width × $height 及免费边界状态', ({ width, height, message, color }) => {
+    { width: 832, height: 1216, badge: '免费' },
+    { width: 1408, height: 2048, badge: '超出免费' },
+  ])('展示 $width×$height 及免费边界状态 $badge', ({ width, height, badge }) => {
     renderParams({ params: { ...params, width, height } });
-    const status = screen.getByRole('status');
-    expect(status.textContent).toBe(message);
-    expect(status.classList.contains(`bg-${color}-50`)).toBe(true);
-    expect(status.classList.contains(`dark:text-${color}-300`)).toBe(true);
-    const title = screen.getByText('尺寸清晰度放大（Scale）');
-    const header = title.parentElement;
-    expect(status.parentElement).toBe(header);
-    expect(title.nextElementSibling).toBe(status);
-    expect(header?.classList.contains('grid-cols-[auto_minmax(0,1fr)_auto]')).toBe(true);
-    expect(status.className).not.toMatch(/(?:^|\s)(?:\S+:)?(?:row-start-|col-span-)/);
-    expect(header?.contains(screen.getByRole('spinbutton', { name: '尺寸清晰度倍率数值' }))).toBe(true);
-    expect(status.compareDocumentPosition(screen.getByRole('slider', { name: '尺寸缩放滑块' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText(`${width}×${height}`)).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe(badge);
   });
 
   it('CFG Scale 和 CFG Rescale 支持直接输入精确数值', () => {
@@ -307,14 +297,30 @@ describe('ChainEditorParams', () => {
     expect(setParams).toHaveBeenCalledWith(expect.objectContaining({ cfgRescale: 0.38 }));
   });
 
-  it('尺寸比例清晰度（Scale）滑块可将画幅尺寸等比高清放大并封顶在官方上限', () => {
+  it('分辨率倍率支持 64px 离散滑条、快捷倍率、手动输入及外部尺寸同步与一键复位', () => {
     const setParams = vi.fn();
-    renderParams({ setParams, params: { ...params, width: 832, height: 1216 } });
-    const scaleSlider = screen.getByRole('slider', { name: '尺寸缩放滑块' });
-    expect(Number(scaleSlider.getAttribute('min'))).toBe(1);
-    expect(Number(scaleSlider.getAttribute('max'))).toBe(1.69);
-    fireEvent.change(scaleSlider, { target: { value: '1.5' } });
-    expect(setParams).toHaveBeenCalledWith(expect.objectContaining({ width: 1280, height: 1856 }));
+    const { rerender } = renderParams({ setParams, params: { ...params, width: 832, height: 1216 } });
+
+    // 快捷倍率 1.5× -> 1280×1856
+    fireEvent.click(screen.getByRole('button', { name: '1.5×' }));
+    expect(setParams).toHaveBeenLastCalledWith(expect.objectContaining({ width: 1280, height: 1856 }));
+
+    // 手动输入支持自由编辑并在失焦后生效，超上限封顶至官方最大尺寸
+    const scaleInput = screen.getByRole('textbox', { name: '分辨率倍率数值' });
+    fireEvent.change(scaleInput, { target: { value: '9.9' } });
+    fireEvent.blur(scaleInput);
+    expect(setParams).toHaveBeenLastCalledWith(expect.objectContaining({ width: 1408, height: 2048 }));
+
+    // 外部尺寸变更（如撤销/加载预设）时画幅下拉和离散滑条同步更新，且可一键复位到 1.00×
+    rerender(React.createElement(ChainEditorParams, {
+      params: { ...params, width: 1536, height: 1536 },
+      setParams,
+      canEdit: true,
+      markChange: vi.fn(),
+    }));
+    expect((screen.getByRole('combobox', { name: '图片画幅比例' }) as HTMLSelectElement).value).toBe('1:1');
+    fireEvent.click(screen.getByRole('button', { name: /1\.00× 免费基准/ }));
+    expect(setParams).toHaveBeenLastCalledWith(expect.objectContaining({ width: 1024, height: 1024 }));
   });
 
   it.each(['image-to-image', 'inpaint', 'outpaint'] as const)('%s 不显示不可调节的图片尺寸', mode => {

@@ -238,6 +238,35 @@ export const calculateDimensionsForRatio = (
   };
 };
 
+export interface DiscreteScaleStep {
+  width: number;
+  height: number;
+  scale: number;
+}
+
+/** 返回该画幅从 1.0x 免费基准到官方封顶的全部有效 64px 离散档位（去重且单调递增），避免滑条虚滑。 */
+export const getDiscreteScaleStepsForRatio = (preset: AspectRatioPreset): DiscreteScaleStep[] => {
+  const maxInfo = getMaxDimensionsForRatio(preset);
+  const seen = new Set<string>();
+  const steps: DiscreteScaleStep[] = [];
+  const totalTicks = Math.max(0, Math.round((maxInfo.maxScale - 1.0) * 100));
+  for (let index = 0; index <= totalTicks; index++) {
+    const dims = calculateDimensionsForRatio(preset, 1.0 + index / 100);
+    const key = `${dims.width}x${dims.height}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const actualScale = index === 0
+      ? 1.0
+      : Number(Math.min(maxInfo.maxScale, Math.max(1.0, Math.max(dims.width / preset.baseWidth, dims.height / preset.baseHeight))).toFixed(2));
+    steps.push({ width: dims.width, height: dims.height, scale: actualScale });
+  }
+  const last = steps[steps.length - 1];
+  if (!last || last.width !== maxInfo.width || last.height !== maxInfo.height) {
+    steps.push({ width: maxInfo.width, height: maxInfo.height, scale: maxInfo.maxScale });
+  }
+  return steps;
+};
+
 export const detectClosestAspectRatio = (width: number, height: number): { preset: AspectRatioPreset; scale: number } => {
   const fallback = BUILTIN_ASPECT_RATIOS.find(p => p.id === '2:3') || BUILTIN_ASPECT_RATIOS[0];
   if (!width || !height) return { preset: fallback, scale: 1.0 };
