@@ -2,12 +2,27 @@ import { isCreativeSectionKey } from './promptPurposes.mjs';
 import { splitPromptSegments } from './promptSegments.mjs';
 
 const GLOBAL_SECTION_KEYS = ['appearance', 'wardrobe', 'pose', 'scene', 'camera', 'extra'];
-/** 旧栏顺序保留，目录片段按保存时的顺序编译；来源等对象不属于正文。 */
-export const getGlobalPromptSectionKeys = (sections) => [
-  ...GLOBAL_SECTION_KEYS,
-  ...Object.keys(sections || {}).filter((key) => isCreativeSectionKey(key)),
-  ...(typeof sections?.presentation === 'string' ? ['presentation'] : []),
+const GLOBAL_PURPOSE_ORDER = [
+  'purpose:appearance',
+  'purpose:clothing',
+  'purpose:place',
+  'purpose:atmosphere',
+  'purpose:camera',
+  'purpose:format',
+  'purpose:interaction',
 ];
+/** 旧栏顺序保留，新版内置用途按固定顺序编译，其余自定义／目录栏按保存顺序追加；来源等对象不属于正文。 */
+export const getGlobalPromptSectionKeys = (sections) => {
+  const dynamicKeys = Object.keys(sections || {}).filter((key) => isCreativeSectionKey(key));
+  const orderedPurposes = GLOBAL_PURPOSE_ORDER.filter((key) => dynamicKeys.includes(key));
+  const restDynamic = dynamicKeys.filter((key) => !GLOBAL_PURPOSE_ORDER.includes(key));
+  return [
+    ...GLOBAL_SECTION_KEYS,
+    ...orderedPurposes,
+    ...restDynamic,
+    ...(typeof sections?.presentation === 'string' ? ['presentation'] : []),
+  ];
+};
 
 /** 将原本分开的画风与主体内容合并为一个可编辑的全局提示词。 */
 export const mergePromptFields = (basePrompt, subjectPrompt) =>
@@ -33,11 +48,18 @@ export const getEditableGlobalNegative = (negative, sections) =>
 
 /** 角色分栏的固定顺序：编译与展示都用这一份，避免各处顺序漂移。 */
 export const CHARACTER_SECTION_KEYS = ['appearance', 'wardrobe', 'pose', 'expression'];
+const CHARACTER_PURPOSE_ORDER = ['purpose:appearance', 'purpose:clothing', 'purpose:pose', 'purpose:expression'];
 
-export const getCharacterSectionKeys = (character) => [
-  ...CHARACTER_SECTION_KEYS,
-  ...Object.keys(character.sections || {}).filter((key) => isCreativeSectionKey(key)),
-];
+export const getCharacterSectionKeys = (character) => {
+  const dynamicKeys = Object.keys(character.sections || {}).filter((key) => isCreativeSectionKey(key));
+  const orderedPurposes = CHARACTER_PURPOSE_ORDER.filter((key) => dynamicKeys.includes(key));
+  const restDynamic = dynamicKeys.filter((key) => !CHARACTER_PURPOSE_ORDER.includes(key));
+  return [
+    ...CHARACTER_SECTION_KEYS,
+    ...orderedPurposes,
+    ...restDynamic,
+  ];
+};
 
 const splitTags = (value) =>
   splitPromptSegments(String(value ?? ''));

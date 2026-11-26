@@ -1,7 +1,7 @@
 import { compilePrompt } from '../../services/promptUtils';
 import { describe, expect, it } from 'vitest';
 import type { PromptAgentDraft } from '../../types';
-import { normalizeAgentLabDraft, restoreUnchangedAgentLabFields } from '../../services/agentLabSync.mjs';
+import { compileCharacterContent, getCharacterSectionKeys, getGlobalPromptSectionKeys, normalizeAgentLabDraft, restoreUnchangedAgentLabFields } from '../../services/agentLabSync.mjs';
 import { applyAgentPromptChange, createAgentPromptChange } from '../../services/agentPromptChanges.mjs';
 
 const stored = () => ({
@@ -73,5 +73,38 @@ describe('助手整段草稿与原存储一致性', () => {
     expect(normalizeAgentLabDraft(applied).basePrompt).toBe('new complete prompt');
     expect(normalizeAgentLabDraft(applied).negativePrompt).toBe('blur, city, border');
     expect(applied.params.characters).toEqual(original.params.characters);
+  });
+
+  it('新版 purpose:* 分栏按固定语义顺序编译，不随字段填写先后漂移', () => {
+    const role = compileCharacterContent({
+      id: 'c1',
+      prompt: 'extra detail',
+      x: 0.5,
+      y: 0.5,
+      sections: {
+        'purpose:expression': 'gentle smile',
+        'purpose:pose': 'holding umbrella',
+        'purpose:clothing': 'yellow raincoat',
+        'purpose:appearance': '1girl, blue hair',
+      },
+    });
+    expect(getCharacterSectionKeys({ id: 'c1', prompt: '', x: 0.5, y: 0.5, sections: { 'purpose:expression': 'a', 'purpose:appearance': 'b', 'purpose:pose': 'c', 'purpose:clothing': 'd' } })
+      .filter(k => k.startsWith('purpose:'))).toEqual(['purpose:appearance', 'purpose:clothing', 'purpose:pose', 'purpose:expression']);
+    expect(role.prompt).toBe('1girl, blue hair, yellow raincoat, holding umbrella, gentle smile, extra detail');
+
+    const globalKeys = getGlobalPromptSectionKeys({
+      'purpose:interaction': 'feeding',
+      'purpose:camera': 'low angle',
+      'purpose:atmosphere': 'sunset',
+      'purpose:place': 'castle ruins',
+      presentation: 'comic frame',
+    });
+    expect(globalKeys.filter(k => k.startsWith('purpose:') || k === 'presentation')).toEqual([
+      'purpose:place',
+      'purpose:atmosphere',
+      'purpose:camera',
+      'purpose:interaction',
+      'presentation',
+    ]);
   });
 });

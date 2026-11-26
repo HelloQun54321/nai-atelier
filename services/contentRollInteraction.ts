@@ -155,3 +155,57 @@ export function mergeAttributionText(current: string, binding: string): string {
   if (existing.includes(probe)) return current.trim();
   return [current.trim(), binding].filter(Boolean).join(', ');
 }
+
+/** 替换同动作旧的 source#/target#/mutual# 前缀后再写入新归属，避免角色互换后残留冲突标记。 */
+export function upsertAttributionText(current: string, binding: string, actionTag: string): string {
+  const actionProbe = normalizeAction(actionTag);
+  const stripped = splitTags(current).filter(tag => {
+    const normalized = normalizeAction(tag);
+    return normalized !== `source#${actionProbe}`
+      && normalized !== `target#${actionProbe}`
+      && normalized !== `mutual#${actionProbe}`;
+  });
+  return mergeAttributionText(stripped.join(', '), binding);
+}
+
+export interface ManualInteractionAttributionOptions {
+  text: string;
+  sourceId: string;
+  targetId: string;
+  mode: InteractionAttributionMode;
+}
+
+export interface ManualInteractionAttributionResult {
+  characters: CharacterParams[];
+  actionTag: string;
+  sourceBinding: string;
+  targetBinding: string;
+}
+
+/** 为分段模式手动填写的「多人互动」把 source#/target#/mutual# 写入选定两位角色的动作姿态栏。 */
+export function applyManualInteractionAttribution(
+  characters: CharacterParams[],
+  options: ManualInteractionAttributionOptions,
+): ManualInteractionAttributionResult | null {
+  const trimmed = String(options.text || '').trim();
+  if (!trimmed || !options.sourceId || !options.targetId || options.sourceId === options.targetId) return null;
+  const sourceExists = characters.some(item => item.id === options.sourceId && item.enabled !== false);
+  const targetExists = characters.some(item => item.id === options.targetId && item.enabled !== false);
+  if (!sourceExists || !targetExists) return null;
+  const actionTag = extractInteractionActionTag(trimmed);
+  const sourceBinding = options.mode === 'mutual' ? bindingTag('mutual', actionTag) : bindingTag('source', actionTag);
+  const targetBinding = options.mode === 'mutual' ? bindingTag('mutual', actionTag) : bindingTag('target', actionTag);
+  const nextCharacters = characters.map(character => {
+    if (character.id !== options.sourceId && character.id !== options.targetId) return character;
+    const binding = character.id === options.sourceId ? sourceBinding : targetBinding;
+    const currentPose = String((character.sections as Record<string, string> | undefined)?.[INTERACTION_POSE_KIND] || '');
+    return {
+      ...character,
+      sections: {
+        ...(character.sections || {}),
+        [INTERACTION_POSE_KIND]: upsertAttributionText(currentPose, binding, actionTag),
+      },
+    };
+  });
+  return { characters: nextCharacters, actionTag, sourceBinding, targetBinding };
+}

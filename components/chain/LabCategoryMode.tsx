@@ -2,7 +2,7 @@ import { promptPurposeLabel, type PromptPurposeId } from '../../services/promptP
 import { t, useLanguage } from '../../services/i18n';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { BookmarkPlus, ChevronDown, ChevronRight, Library, MoreVertical, Trash2, UserRound, UserRoundSearch, X } from 'lucide-react';
+import { ArrowLeftRight, BookmarkPlus, ChevronDown, ChevronRight, Library, MoreVertical, Trash2, UserRound, UserRoundSearch, X } from 'lucide-react';
 import { TagAutocompleteTextarea } from '../TagAutocompleteTextarea';
 import { PromptLibraryChooser, PromptLibraryFieldActions, PromptLibraryRandomButton } from '../PromptLibraryAccess';
 import { CharacterPositionStage } from './CharacterPositionStage';
@@ -11,9 +11,10 @@ import { ImagePreviewPortal } from '../ImagePreviewPortal';
 import { SmartImage } from '../SmartImage';
 import { IconButton, InlineSpinner, PageSpinner, ToolbarSearch } from '../DesignSystem';
 import { useModalA11y } from '../useModalA11y';
-import { compilePrompt } from '../../services/promptUtils';
+import { compilePrompt, getEditableGlobalNegative } from '../../services/promptUtils';
 import { characterSlotFromLibraryChain } from '../../services/promptLibraryEntries';
-import { hasCharacterSections, reorderCharacter } from '../../services/characterPrompts';
+import { compileCharacterContent, getCharacterSectionKeys, hasCharacterSections, reorderCharacter } from '../../services/characterPrompts';
+import { applyManualInteractionAttribution, classifyInteractionMode, extractInteractionActionTag, type InteractionAttributionMode } from '../../services/contentRollInteraction';
 import { resolveManualCharacterNamePatch } from '../../services/characterAutoName';
 import { useCharacterAutoRename } from './useCharacterAutoRename';
 import { getRuntimeNaiModelInfo } from '../../services/naiModels';
@@ -21,7 +22,7 @@ import { useNaiRuntime } from '../../services/naiRuntime';
 import type { CharacterParams, NAIParams, PromptChain, PromptSectionSource, PromptSections } from '../../types';
 import {
   addCharacterFacet, addPictureFacet, pictureExtra, readCharacterBoard, readLabSectionLayout, readPictureBoard,
-  removeCharacterFacet, removeCustomZone, removePictureFacet, writeSectionNegative, writeSectionText,
+  removeCharacterFacet, removeCustomZone, removePictureFacet, writeSectionText,
   type LabFacetView, type LabSectionLayout, type LabZoneView,
 } from '../../services/labSections';
 import { createUuid } from '../../services/id';
@@ -132,14 +133,12 @@ function RegionMenu({ label, children, onOpen }: { label: string; children: Reac
   </div>;
 }
 
-function FacetField({ facet, disabled, tagAssist, negativeLocked, roleId, focused, onFocus, onText, onNegative, onCopy, onRemove }: {
-  facet: LabFacetView; disabled?: boolean; tagAssist: boolean; negativeLocked: boolean; roleId?: string; focused: boolean; onFocus: () => void;
-  onText: (value: string, source?: PromptSectionSource) => void; onNegative: (value: string) => void; onCopy: (value: string, label: string) => void; onRemove?: () => void;
+function FacetField({ facet, disabled, tagAssist, roleId, focused, onFocus, onText, onCopy, onRemove }: {
+  facet: LabFacetView; disabled?: boolean; tagAssist: boolean; roleId?: string; focused: boolean; onFocus: () => void;
+  onText: (value: string, source?: PromptSectionSource) => void; onCopy: (value: string, label: string) => void; onRemove?: () => void;
 }) {
   useLanguage();
   const slot = useRef<HTMLSpanElement>(null);
-  const negativeSlot = useRef<HTMLSpanElement>(null);
-  const [negativeOpen, setNegativeOpen] = useState(Boolean(facet.negative.trim()));
   const purposes = facet.purposeId ? [facet.purposeId] as const : undefined;
   const libraryField = { purposeId: facet.purposeId, roleId, lockedSection: 'items' as const };
   return <div role="group" aria-label={t(facet.label)} className={`lab-category-zone group/zone ${insetClass} flex min-w-0 flex-col gap-1.5`} onFocus={() => onFocus()}>
@@ -177,44 +176,11 @@ function FacetField({ facet, disabled, tagAssist, negativeLocked, roleId, focuse
       className={`${fieldClass} min-h-16`}
     />
     {purposes && focused && <PromptLibraryRandomButton purposes={purposes} roleId={roleId} variant="menu" disabled={disabled} />}
-    <div className={negativeLocked ? 'nai-model-locked' : undefined} title={negativeLocked ? t('Medium 不支持负面提示词') : undefined}>
-      <div className="flex min-h-7 items-center justify-between gap-2">
-        <button
-          type="button"
-          aria-expanded={negativeOpen}
-          onClick={() => setNegativeOpen(open => !open)}
-          className="mobile-touch -ml-1 inline-flex items-center gap-1 rounded px-1 py-0.5 text-micro font-semibold text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100"
-        >
-          {negativeOpen
-            ? <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            : <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
-          <span>{t('负面（选填）')}</span>
-        </button>
-        {negativeOpen && <span ref={negativeSlot} />}
-      </div>
-      {negativeOpen && (
-        <TagAutocompleteTextarea
-          aria-label={t('{0} 的负面', [t(facet.label)])}
-          clearActionSlotRef={negativeSlot}
-          promptLibraryActions={false}
-          onCopy={value => onCopy(value, `${t(facet.label)} · ${t('负面')}`)}
-          copyTitle={t('复制{0}负面', [t(facet.label)])}
-          libraryField={{ ...libraryField, negative: true }}
-          tagAssistEnabled={tagAssist && !negativeLocked}
-          disabled={disabled || negativeLocked}
-          value={facet.negative}
-          onValueChange={onNegative}
-          onFocus={onFocus}
-          placeholder=""
-          className={`${fieldClass} mt-1 min-h-14 text-xs`}
-        />
-      )}
-    </div>
   </div>;
 }
 
-function ZonePane({ zone, sections, layout, disabled, tagAssist, negativeLocked, focusedId, onFocus, onSections, onLayout, onCopy, trailing }: {
-  zone: LabZoneView; sections?: PromptSections | null; layout?: LabSectionLayout | null; disabled?: boolean; tagAssist: boolean; negativeLocked: boolean;
+function ZonePane({ zone, sections, layout, disabled, tagAssist, focusedId, onFocus, onSections, onLayout, onCopy, trailing }: {
+  zone: LabZoneView; sections?: PromptSections | null; layout?: LabSectionLayout | null; disabled?: boolean; tagAssist: boolean;
   focusedId: string; onFocus: (id: string) => void;
   onSections: (sections: PromptSections) => void; onLayout: (layout: LabSectionLayout) => void; onCopy: (value: string, label: string) => void;
   trailing?: React.ReactNode;
@@ -242,7 +208,7 @@ function ZonePane({ zone, sections, layout, disabled, tagAssist, negativeLocked,
     </header>
     {comboOpen && <PromptLibraryChooser value="" onText={() => {}} field={{ lockedSection: 'saved', targetScope: 'global' }} onClose={() => setComboOpen(false)} />}
     <div className="flex flex-col gap-2">
-      {zone.facets.map(facet => <FacetField key={facet.id} facet={facet} disabled={disabled} tagAssist={tagAssist} negativeLocked={negativeLocked} focused={focusedId === facet.id} onFocus={() => onFocus(facet.id)} onText={(value, source) => write(facet.id, value, source)} onNegative={value => onSections(writeSectionNegative(sections, facet.id, value))} onCopy={onCopy} onRemove={facet.removable ? () => { const next = removePictureFacet(stored, sections, facet.id); onLayout(next.layout); onSections(next.sections); } : undefined} />)}
+      {zone.facets.map(facet => <FacetField key={facet.id} facet={facet} disabled={disabled} tagAssist={tagAssist} focused={focusedId === facet.id} onFocus={() => onFocus(facet.id)} onText={(value, source) => write(facet.id, value, source)} onCopy={onCopy} onRemove={facet.removable ? () => { const next = removePictureFacet(stored, sections, facet.id); onLayout(next.layout); onSections(next.sections); } : undefined} />)}
       {trailing}
     </div>
   </section>;
@@ -315,16 +281,42 @@ export function LabCategoryMode({ tab, base, negative, sections, layout, charact
   const [nameDraft, setNameDraft] = useState('');
   const [libraryAction, setLibraryAction] = useState<{ kind: 'save'; character: CharacterParams } | { kind: 'reference'; index: number } | null>(null);
   const [comboRoleId, setComboRoleId] = useState('');
-  const [styleNegativeOpen, setStyleNegativeOpen] = useState(() => Boolean(negative.trim()));
-  const interactionHasContent = Boolean(String(sections?.['purpose:interaction'] || '').trim() || sections?.sectionNegatives?.['purpose:interaction']?.trim());
+  const effectiveGlobalNegative = getEditableGlobalNegative(negative, sections ?? undefined);
+  const [styleNegativeOpen, setStyleNegativeOpen] = useState<boolean | undefined>(undefined);
+  const isStyleNegativeOpen = styleNegativeOpen ?? Boolean(effectiveGlobalNegative.trim());
+  const [openRoleNegativeIds, setOpenRoleNegativeIds] = useState<Record<string, boolean>>({});
+  const interactionText = String(sections?.['purpose:interaction'] || '');
+  const interactionHasContent = Boolean(interactionText.trim());
   const [interactionOpen, setInteractionOpen] = useState(interactionHasContent);
+  const [interactionSourceId, setInteractionSourceId] = useState('');
+  const [interactionTargetId, setInteractionTargetId] = useState('');
+  const [interactionModeOverride, setInteractionModeOverride] = useState<InteractionAttributionMode | null>(null);
   const styleSlotRef = useRef<HTMLSpanElement>(null);
   const styleNegativeSlotRef = useRef<HTMLSpanElement>(null);
+  const roleNegativeSlots = useRef(new Map<string, React.RefObject<HTMLSpanElement | null>>());
+  const roleNegativeSlot = (id: string) => {
+    if (!roleNegativeSlots.current.has(id)) roleNegativeSlots.current.set(id, React.createRef<HTMLSpanElement>());
+    return roleNegativeSlots.current.get(id)!;
+  };
+  const legacyNegatives = (characterTools?.params as (NAIParams & { _characterSectionsNegatives?: Record<string, unknown> }) | undefined)?._characterSectionsNegatives;
+  const enabledCharacters = characters.filter(item => item.enabled !== false);
+  const resolvedInteractionSourceId = enabledCharacters.some(item => item.id === interactionSourceId)
+    ? interactionSourceId
+    : enabledCharacters[0]?.id || '';
+  const resolvedInteractionTargetId = enabledCharacters.some(item => item.id === interactionTargetId && item.id !== resolvedInteractionSourceId)
+    ? interactionTargetId
+    : enabledCharacters.find(item => item.id !== resolvedInteractionSourceId)?.id || '';
+  const resolvedInteractionMode: InteractionAttributionMode = interactionModeOverride ?? classifyInteractionMode(interactionText);
+  const interactionActionPreview = interactionText.trim() ? extractInteractionActionTag(interactionText) : '';
   const openReference = (index: number) => setLibraryAction({ kind: 'reference', index });
   /** 角色一次只显示一个，卡片上方用网格切换；空选／删掉后回到仍存在的槽。 */
   const resolvedCharacterId = characters.some(item => item.id === activeCharacterId) ? activeCharacterId : characters[0]?.id || '';
   const shownCharacterIndex = characters.length ? Math.max(0, characters.findIndex(item => item.id === resolvedCharacterId)) : -1;
   const characterLabel = (item: CharacterParams, index: number) => item.name || t('角色 {0}', [index + 1]);
+  const characterDisplayName = (id: string) => {
+    const idx = characters.findIndex(item => item.id === id);
+    return idx >= 0 ? characterLabel(characters[idx], idx) : '';
+  };
   const commitName = (index: number) => {
     const target = characters[index];
     if (target) onUpdateCharacter(index, resolveManualCharacterNamePatch(characters, target.id, nameDraft));
@@ -369,28 +361,31 @@ export function LabCategoryMode({ tab, base, negative, sections, layout, charact
         <div className="mb-1.5 flex min-h-7 items-center justify-between gap-2">
           <button
             type="button"
-            aria-expanded={styleNegativeOpen}
-            onClick={() => setStyleNegativeOpen(open => !open)}
+            aria-expanded={isStyleNegativeOpen}
+            onClick={() => setStyleNegativeOpen(!isStyleNegativeOpen)}
             className="mobile-touch -ml-1 inline-flex items-center gap-1 rounded px-1 py-0.5 text-xs font-semibold text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100"
           >
-            {styleNegativeOpen
+            {isStyleNegativeOpen
               ? <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               : <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
-            <span>{t('画风负面（选填）')}</span>
+            <span>{t('全局负面（选填）')}</span>
           </button>
-          {styleNegativeOpen && <span ref={styleNegativeSlotRef} />}
+          {isStyleNegativeOpen && <span ref={styleNegativeSlotRef} />}
         </div>
-        {styleNegativeOpen && (
+        {isStyleNegativeOpen && (
           <TagAutocompleteTextarea
-            aria-label={t('画风负面（可选）')}
+            aria-label={t('全局负面提示词')}
             clearActionSlotRef={styleNegativeSlotRef}
-            libraryField={{ purposeId: 'style', negative: true, lockedSection: 'items' }}
-            onCopy={val => onCopy(val, '画风负面')}
-            copyTitle={t('复制画风负面')}
+            libraryField={{ negative: true, lockedSection: 'items' }}
+            onCopy={val => onCopy(val, '全局负面提示词')}
+            copyTitle={t('复制全局负面提示词')}
             tagAssistEnabled={tagAssist && !negativeLocked}
             disabled={disabled || negativeLocked}
-            value={negative}
-            onValueChange={onNegative}
+            value={effectiveGlobalNegative}
+            onValueChange={nextValue => {
+              if (styleNegativeOpen === undefined) setStyleNegativeOpen(true);
+              onNegative(nextValue);
+            }}
             placeholder=""
             className={`${fieldClass} min-h-20`}
           />
@@ -504,15 +499,66 @@ export function LabCategoryMode({ tab, base, negative, sections, layout, charact
               </div>
             </header>
             <div className="flex flex-col gap-2">
-              {roleBoard.facets.map(facet => <FacetField key={facet.id} facet={{ ...facet, text: String(character.sections?.[facet.id as keyof typeof character.sections] || ''), negative: (character.sectionNegatives as Record<string, string> | undefined)?.[facet.id] || '' }} roleId={character.id} tagAssist={tagAssist} negativeLocked={negativeLocked} disabled={disabled} focused={focusedId === `${character.id}:${facet.id}`} onFocus={() => setFocusedId(`${character.id}:${facet.id}`)}
+              {roleBoard.facets.map(facet => <FacetField key={facet.id} facet={{ ...facet, text: String(character.sections?.[facet.id as keyof typeof character.sections] || ''), negative: '' }} roleId={character.id} tagAssist={tagAssist} disabled={disabled} focused={focusedId === `${character.id}:${facet.id}`} onFocus={() => setFocusedId(`${character.id}:${facet.id}`)}
                 onText={value => onUpdateCharacter(index, { sections: { ...character.sections, [facet.id]: value } })}
-                onNegative={value => onUpdateCharacter(index, { sectionNegatives: { ...character.sectionNegatives, [facet.id]: value } })}
                 onCopy={onCopy}
                 onRemove={facet.removable ? () => { const next = removeCharacterFacet(stored, character, facet.id); onLayout(next.layout); onUpdateCharacter(index, next.character); } : undefined} />)}
-              <FacetField facet={{ ...EXTRA_FACET, text: character.prompt || '', negative: character.negativePrompt || '' }} roleId={character.id} tagAssist={tagAssist} negativeLocked={negativeLocked} disabled={disabled} focused={focusedId === `${character.id}:extra`} onFocus={() => setFocusedId(`${character.id}:extra`)}
+              <FacetField facet={{ ...EXTRA_FACET, text: character.prompt || '', negative: '' }} roleId={character.id} tagAssist={tagAssist} disabled={disabled} focused={focusedId === `${character.id}:extra`} onFocus={() => setFocusedId(`${character.id}:extra`)}
                 onText={value => onUpdateCharacter(index, { prompt: value })}
-                onNegative={value => onUpdateCharacter(index, { negativePrompt: value })}
                 onCopy={onCopy} />
+              {(() => {
+                const compiledRole = compileCharacterContent(character, legacyNegatives);
+                const roleNegativeValue = compiledRole.negativePrompt || '';
+                const roleNegativeOpen = openRoleNegativeIds[character.id] ?? Boolean(roleNegativeValue.trim());
+                const negSlotRef = roleNegativeSlot(character.id);
+                return (
+                  <div className={negativeLocked ? 'nai-model-locked pt-1' : 'pt-1'} title={negativeLocked ? t('Medium 不支持负面提示词') : undefined}>
+                    <div className="mb-1 flex min-h-7 items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        aria-expanded={roleNegativeOpen}
+                        onClick={() => setOpenRoleNegativeIds(prev => ({ ...prev, [character.id]: !roleNegativeOpen }))}
+                        className="mobile-touch -ml-1 inline-flex items-center gap-1 rounded px-1 py-0.5 text-xs font-semibold text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100"
+                      >
+                        {roleNegativeOpen
+                          ? <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          : <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+                        <span>{t('角色负面提示词（选填）')}</span>
+                      </button>
+                      {roleNegativeOpen && <span ref={negSlotRef} />}
+                    </div>
+                    {roleNegativeOpen && (
+                      <TagAutocompleteTextarea
+                        aria-label={t('角色负面提示词')}
+                        clearActionSlotRef={negSlotRef}
+                        libraryField={{ roleId: character.id, negative: true, lockedSection: 'items' }}
+                        promptLibraryActions={false}
+                        onCopy={val => onCopy(val, `${labelText}负面提示词`)}
+                        copyTitle={t('复制角色负面提示词')}
+                        tagAssistEnabled={tagAssist && !negativeLocked}
+                        disabled={disabled || negativeLocked}
+                        value={roleNegativeValue}
+                        onValueChange={nextValue => {
+                          setOpenRoleNegativeIds(prev => prev[character.id] === undefined ? { ...prev, [character.id]: true } : prev);
+                          const nextMeta = legacyNegatives
+                            ? {
+                                ...Object.fromEntries(getCharacterSectionKeys(character).map(key => [key, { source: 'manual' as const }])),
+                                ...(character.sectionMeta || {}),
+                              }
+                            : character.sectionMeta;
+                          onUpdateCharacter(index, {
+                            negativePrompt: nextValue,
+                            sectionNegatives: undefined,
+                            ...(nextMeta !== character.sectionMeta ? { sectionMeta: nextMeta } : {}),
+                          });
+                        }}
+                        placeholder=""
+                        className={`${fieldClass} min-h-14 text-xs`}
+                      />
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           </div>;
         })}
@@ -534,17 +580,107 @@ export function LabCategoryMode({ tab, base, negative, sections, layout, charact
           </button>
         </div>
         {interactionOpen && (
-          <FacetField
-            facet={{ ...INTERACTION_FACET, text: String(sections?.['purpose:interaction'] || ''), negative: sections?.sectionNegatives?.['purpose:interaction'] || '' }}
-            tagAssist={tagAssist}
-            negativeLocked={negativeLocked}
-            disabled={disabled}
-            focused={focusedId === 'purpose:interaction'}
-            onFocus={() => setFocusedId('purpose:interaction')}
-            onText={(value, source) => onSections(writeSectionText(sections, 'purpose:interaction', value, source))}
-            onNegative={value => onSections(writeSectionNegative(sections, 'purpose:interaction', value))}
-            onCopy={onCopy}
-          />
+          <div className="flex flex-col gap-2">
+            <FacetField
+              facet={{ ...INTERACTION_FACET, text: interactionText, negative: '' }}
+              tagAssist={tagAssist}
+              disabled={disabled}
+              focused={focusedId === 'purpose:interaction'}
+              onFocus={() => setFocusedId('purpose:interaction')}
+              onText={(value, source) => onSections(writeSectionText(sections, 'purpose:interaction', value, source))}
+              onCopy={onCopy}
+            />
+            {characterTools && enabledCharacters.length >= 2 && interactionText.trim() && (
+              <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-gray-200/80 px-2.5 py-2 text-xs dark:border-white/10">
+                <select
+                  aria-label={t('施动角色')}
+                  disabled={disabled}
+                  value={resolvedInteractionSourceId}
+                  onChange={event => {
+                    const nextSource = event.target.value;
+                    setInteractionSourceId(nextSource);
+                    if (nextSource === resolvedInteractionTargetId) setInteractionTargetId(resolvedInteractionSourceId);
+                  }}
+                  className="h-7 max-w-32 truncate rounded-md border border-gray-200 bg-[var(--nai-panel-solid-surface)] px-2 text-xs text-gray-800 outline-none focus:ring-1 focus:ring-[var(--nai-accent)] dark:border-white/15 dark:text-gray-100"
+                >
+                  {enabledCharacters.map(item => (
+                    <option key={item.id} value={item.id}>{characterDisplayName(item.id)}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  title={resolvedInteractionMode === 'directed' ? t('切换为互相互动 (mutual#)') : t('切换为单向互动 (source# → target#)')}
+                  onClick={() => setInteractionModeOverride(resolvedInteractionMode === 'directed' ? 'mutual' : 'directed')}
+                  className="mobile-touch inline-flex h-7 items-center rounded-md border border-gray-200 px-2 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-100 dark:border-white/15 dark:text-gray-200 dark:hover:bg-gray-800"
+                >
+                  {resolvedInteractionMode === 'directed' ? '→' : '↔'}
+                </button>
+                <select
+                  aria-label={t('受动角色')}
+                  disabled={disabled}
+                  value={resolvedInteractionTargetId}
+                  onChange={event => {
+                    const nextTarget = event.target.value;
+                    setInteractionTargetId(nextTarget);
+                    if (nextTarget === resolvedInteractionSourceId) setInteractionSourceId(resolvedInteractionTargetId);
+                  }}
+                  className="h-7 max-w-32 truncate rounded-md border border-gray-200 bg-[var(--nai-panel-solid-surface)] px-2 text-xs text-gray-800 outline-none focus:ring-1 focus:ring-[var(--nai-accent)] dark:border-white/15 dark:text-gray-100"
+                >
+                  {enabledCharacters.map(item => (
+                    <option key={item.id} value={item.id}>{characterDisplayName(item.id)}</option>
+                  ))}
+                </select>
+                {resolvedInteractionMode === 'directed' && (
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    aria-label={t('互换施动与受动角色')}
+                    title={t('互换施动与受动角色')}
+                    onClick={() => {
+                      setInteractionSourceId(resolvedInteractionTargetId);
+                      setInteractionTargetId(resolvedInteractionSourceId);
+                    }}
+                    className="mobile-touch flex h-7 w-7 items-center justify-center rounded-md text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100"
+                  >
+                    <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={disabled || !resolvedInteractionSourceId || !resolvedInteractionTargetId}
+                  title={resolvedInteractionMode === 'mutual'
+                    ? `${characterDisplayName(resolvedInteractionSourceId)} / ${characterDisplayName(resolvedInteractionTargetId)}: mutual#${interactionActionPreview}`
+                    : `${characterDisplayName(resolvedInteractionSourceId)}: source#${interactionActionPreview} · ${characterDisplayName(resolvedInteractionTargetId)}: target#${interactionActionPreview}`}
+                  onClick={() => {
+                    const applied = applyManualInteractionAttribution(characters, {
+                      text: interactionText,
+                      sourceId: resolvedInteractionSourceId,
+                      targetId: resolvedInteractionTargetId,
+                      mode: resolvedInteractionMode,
+                    });
+                    if (!applied) return;
+                    characterTools.setParams({ ...characterTools.params, characters: applied.characters });
+                    characterTools.onSettingsChange?.();
+                    characterTools.notify?.(
+                      resolvedInteractionMode === 'mutual'
+                        ? t('已写入双方动作：{0}', [applied.sourceBinding])
+                        : t('已写入动作归属：{0}（{1}）→ {2}（{3}）', [
+                            characterDisplayName(resolvedInteractionSourceId),
+                            applied.sourceBinding,
+                            characterDisplayName(resolvedInteractionTargetId),
+                            applied.targetBinding,
+                          ]),
+                      'success',
+                    );
+                  }}
+                  className="mobile-touch ml-auto inline-flex h-7 items-center rounded-md bg-[var(--nai-accent)] px-2.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
+                >
+                  {t('写入角色动作')}
+                </button>
+              </div>
+            )}
+          </div>
         )}
       </article>
 
@@ -560,12 +696,11 @@ export function LabCategoryMode({ tab, base, negative, sections, layout, charact
       {comboRoleId && <PromptLibraryChooser value="" onText={() => {}} field={{ roleId: comboRoleId, lockedSection: 'saved', targetScope: 'character' }} onClose={() => setComboRoleId('')} />}
     </section>}
 
-    {!['style', 'character', 'reference', 'params'].includes(tab) && zone && <ZonePane zone={zone} sections={sections} layout={stored} disabled={disabled} tagAssist={tagAssist} negativeLocked={negativeLocked} focusedId={focusedId} onFocus={setFocusedId} onSections={onSections} onLayout={onLayout} onCopy={onCopy} trailing={
-      <FacetField facet={{ ...EXTRA_FACET, text: pictureExtra(sections), negative: sections?.sectionNegatives?.extra || '' }} tagAssist={tagAssist} negativeLocked={negativeLocked} disabled={disabled} focused={focusedId === 'extra'} onFocus={() => setFocusedId('extra')}
+    {!['style', 'character', 'reference', 'params'].includes(tab) && zone && <ZonePane zone={zone} sections={sections} layout={stored} disabled={disabled} tagAssist={tagAssist} focusedId={focusedId} onFocus={setFocusedId} onSections={onSections} onLayout={onLayout} onCopy={onCopy} trailing={
+      <FacetField facet={{ ...EXTRA_FACET, text: pictureExtra(sections), negative: '' }} tagAssist={tagAssist} disabled={disabled} focused={focusedId === 'extra'} onFocus={() => setFocusedId('extra')}
         onText={value => onSections(writeSectionText(sections, 'extra', value))}
-        onNegative={value => onSections(writeSectionNegative(sections, 'extra', value))}
         onCopy={onCopy} />
     } />}
-    {!['style', 'character', 'reference', 'params'].includes(tab) && extras.map(item => <ZonePane key={item.id} zone={item} sections={sections} layout={stored} disabled={disabled} tagAssist={tagAssist} negativeLocked={negativeLocked} focusedId={focusedId} onFocus={setFocusedId} onSections={onSections} onLayout={onLayout} onCopy={onCopy} />)}
+    {!['style', 'character', 'reference', 'params'].includes(tab) && extras.map(item => <ZonePane key={item.id} zone={item} sections={sections} layout={stored} disabled={disabled} tagAssist={tagAssist} focusedId={focusedId} onFocus={setFocusedId} onSections={onSections} onLayout={onLayout} onCopy={onCopy} />)}
   </div>;
 }

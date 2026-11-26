@@ -8,6 +8,7 @@ import {
   planContentRollApply,
   undoContentRollApply,
 } from '../../services/contentRollApply';
+import { applyManualInteractionAttribution } from '../../services/contentRollInteraction';
 
 const row = (kind: string, text: string, filled = true, negative = ''): RollRow => ({
   kind, filled, name: `${kind} 条目`, text, negative, reason: filled ? 'ok' : 'empty',
@@ -340,4 +341,44 @@ it('全局互动在两人及以上时写入 source／target 归属到不同角�
   expect(source?.sections?.['purpose:pose']).toContain('source#kissing');
   expect(target?.sections?.['purpose:pose']).toContain('target#kissing');
   expect(planContentRollApply(picks, { ...params, characters: [params.characters![0]] }, { mode: 'global' }).characterAttributions).toEqual([]);
+});
+
+it('手动多人互动归属支持单向写入、互换去重替换与双向 mutual#', () => {
+  const chars = [
+    { id: 'c1', prompt: 'red hair', x: 0.3, y: 0.5, sections: { 'purpose:pose': 'holding fork' } },
+    { id: 'c2', prompt: 'blue hair', x: 0.7, y: 0.5, sections: { 'purpose:pose': 'sitting' } },
+  ];
+  const directed = applyManualInteractionAttribution(chars, {
+    text: 'feeding, strawberry cake',
+    sourceId: 'c1',
+    targetId: 'c2',
+    mode: 'directed',
+  });
+  expect(directed?.actionTag).toBe('feeding');
+  expect(directed?.characters[0].sections?.['purpose:pose']).toBe('holding fork, source#feeding');
+  expect(directed?.characters[1].sections?.['purpose:pose']).toBe('sitting, target#feeding');
+
+  // 互换施动与受动角色时，替换旧 source#/target#，不残留冲突标签
+  const swapped = applyManualInteractionAttribution(directed!.characters, {
+    text: 'feeding, strawberry cake',
+    sourceId: 'c2',
+    targetId: 'c1',
+    mode: 'directed',
+  });
+  expect(swapped?.characters[0].sections?.['purpose:pose']).toBe('holding fork, target#feeding');
+  expect(swapped?.characters[1].sections?.['purpose:pose']).toBe('sitting, source#feeding');
+
+  // 切换为双向 mutual#，双方均更新为 mutual#
+  const mutual = applyManualInteractionAttribution(swapped!.characters, {
+    text: 'feeding, strawberry cake',
+    sourceId: 'c1',
+    targetId: 'c2',
+    mode: 'mutual',
+  });
+  expect(mutual?.characters[0].sections?.['purpose:pose']).toBe('holding fork, mutual#feeding');
+  expect(mutual?.characters[1].sections?.['purpose:pose']).toBe('sitting, mutual#feeding');
+
+  // 同角色或停用角色拦截
+  expect(applyManualInteractionAttribution(chars, { text: 'feeding', sourceId: 'c1', targetId: 'c1', mode: 'directed' })).toBeNull();
+  expect(applyManualInteractionAttribution([{ ...chars[0], enabled: false }, chars[1]], { text: 'feeding', sourceId: 'c1', targetId: 'c2', mode: 'directed' })).toBeNull();
 });
