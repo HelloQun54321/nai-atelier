@@ -1529,7 +1529,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     <div
       className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-slate-100/70 dark:bg-slate-950/60"
       style={{
-        // 细微绘图桌点阵底纹：去除纯色死空感，承托漫画画纸并透出工坊壁纸与液态玻璃
+        // 细微绘图桌点阵底纹：去除纯色死空感，承托漫画画纸并透出工坊画布背景与液态玻璃
         backgroundImage: 'radial-gradient(circle, rgba(148, 163, 184, 0.24) 1px, transparent 1px)',
         backgroundSize: '20px 20px',
       }}

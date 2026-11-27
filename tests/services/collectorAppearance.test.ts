@@ -9,27 +9,9 @@ import { CUPERTINO_LIQUID_GLASS_PRESET } from '../../services/builtinAppearanceP
 const fetchMock = vi.fn();
 beforeEach(() => { fetchMock.mockReset().mockResolvedValue({ ok: true }); vi.stubGlobal('fetch', fetchMock); });
 afterEach(() => { cleanup(); setLanguage('zh-CN'); vi.unstubAllGlobals(); });
-// 这些用例里的「实色」基准显式设为实色且跟随系统，清掉配色、材质与背景。
-const solidDefaults: typeof DEFAULT_APPEARANCE_PREFERENCES = { ...DEFAULT_APPEARANCE_PREFERENCES, ...BUILTIN_APPEARANCE_PRESET, themeMode: 'system', surfaces: 'solid', activePresetId: BUILTIN_APPEARANCE_PRESET.id, palette: undefined, details: undefined, background: undefined, workspaceBackgrounds: undefined };
+// 这些用例里的「实色」基准显式设为实色且跟随系统，清掉配色与材质。
+const solidDefaults: typeof DEFAULT_APPEARANCE_PREFERENCES = { ...DEFAULT_APPEARANCE_PREFERENCES, ...BUILTIN_APPEARANCE_PRESET, themeMode: 'system', surfaces: 'solid', activePresetId: BUILTIN_APPEARANCE_PRESET.id, palette: undefined, details: undefined };
 describe('悬浮窗外观同步', () => {
-  it('复用主界面背景解析：自选明暗、显式移除、默认壁纸和旧背景均原样同步', async () => {
-    const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=';
-    const custom = { image, fit: 'tile' as const, opacity: .3, tileSize: 64 };
-    const id = 'builtin-cupertino-liquid-glass';
-    const initial: typeof DEFAULT_APPEARANCE_PREFERENCES = { ...DEFAULT_APPEARANCE_PREFERENCES, ...BUILTIN_APPEARANCE_PRESET, activePresetId: id, workspaceBackgrounds: { [id]: { light: custom, dark: null } } };
-    const view = renderHook(({ preferences }) => useCollectorAppearance(preferences, false), { initialProps: { preferences: initial } });
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
-    expect(JSON.parse(fetchMock.mock.lastCall![1].body).backgrounds).toEqual({ light: custom, dark: null });
-    view.rerender({ preferences: { ...initial, workspaceBackgrounds: {} } });
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-    expect(JSON.parse(fetchMock.mock.lastCall![1].body).backgrounds).toMatchObject({ light: { image: '/themes/wallpapers/cupertino-day.webp' }, dark: { image: '/themes/wallpapers/cupertino-night.webp' } });
-    view.rerender({ preferences: { ...initial, activePresetId: 'custom', background: custom, workspaceBackgrounds: {} } });
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
-    expect(JSON.parse(fetchMock.mock.lastCall![1].body).backgrounds).toEqual({ light: custom, dark: custom });
-    view.rerender({ preferences: { ...initial, workspaceBackgrounds: { [id]: { light: null, dark: null } } } });
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
-    expect(JSON.parse(fetchMock.mock.lastCall![1].body)).not.toHaveProperty('backgrounds');
-  });
   it('电脑本机才发送，局域网手机不改悬浮窗外观', () => {
     expect(collectorIsLocal('localhost')).toBe(true); expect(collectorIsLocal('127.0.0.1')).toBe(true);
     expect(collectorIsLocal('192.168.1.8')).toBe(false);

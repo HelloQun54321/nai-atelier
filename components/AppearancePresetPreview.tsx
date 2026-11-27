@@ -3,10 +3,9 @@ import { Dices, FileDown, FlaskConical, Heart, History, Languages, Layers, Libra
 import type { AppearancePreset } from '../services/appearancePreferences';
 import { mixThemeColor, resolveThemePalette, themeAccentColors, themeForeground } from '../services/themePalette';
 import { resolveThemeDetails } from '../services/themeDetails';
-import { themeBackgroundStyle, resolveWorkspaceBackground, type WorkspaceBackgrounds } from '../services/themeBackground';
 import { t } from '../services/i18n';
 
-export const AppearancePresetPreview: React.FC<{ preset: AppearancePreset; isDark: boolean; backgrounds?: WorkspaceBackgrounds; accentColor?: string }> = ({ preset, isDark, backgrounds, accentColor }) => {
+export const AppearancePresetPreview: React.FC<{ preset: AppearancePreset; isDark: boolean; accentColor?: string }> = ({ preset, isDark, accentColor }) => {
   const activeDark = preset.themeMode === 'system' ? isDark : preset.themeMode === 'dark';
   return <div className="atelier-theme-preview grid w-full max-w-[34rem] min-w-0 gap-2.5" aria-hidden="true">
     {[false, true].map(dark => {
@@ -46,7 +45,6 @@ export const AppearancePresetPreview: React.FC<{ preset: AppearancePreset; isDar
           lineHeight: details?.lineHeight ?? 1.5, letterSpacing: `${details?.letterSpacing ?? 0}em`,
           boxShadow: glass ? 'inset 0 1px 0 #ffffff66' : undefined,
         }}>
-          <div data-preview-part="background" className="theme-background-preview pointer-events-none absolute inset-0 -z-10" style={{ ...themeBackgroundStyle(resolveWorkspaceBackground(backgrounds, preset.id, dark ? 'dark' : 'light', preset.background), colors.canvas), '--nai-background-blur': '2px' } as React.CSSProperties & { '--nai-background-blur': string }} />
           <div data-preview-part="sidebar" className="flex min-h-0 min-w-0 flex-col overflow-hidden" style={{ ...pane(colors.sidebar, details?.globalOpacity ?? details?.sidebarOpacity ?? .82), padding: unit(gap) }}>
             <div className="flex items-center gap-2" style={{ padding: unit(gap), fontWeight: details?.strongWeight ?? 600 }}><Palette style={{ ...icon, color: accent }} /><span className="truncate">NAI Atelier</span></div>
             <div style={{ padding: `${unit(gap)} ${unit(8)}`, color: colors.mutedText, fontSize: '.75em' }}>{t('工作区')}</div>

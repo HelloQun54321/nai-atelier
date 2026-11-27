@@ -1,6 +1,6 @@
 # 交给其他 AI 的主题制作提示词
 
-将以下整段复制给负责设计主题的 AI。它应交付可导入的 JSON；项目已有内置 Cupertino Liquid Glass，本提示词用于制作其他可导入的主题副本。完整参数说明见 [THEMES.md](./THEMES.md)。
+将以下整段复制给负责设计主题的 AI。它应交付可导入的 JSON；项目已有内置「液态玻璃」主题，本提示词用于制作其他可导入的主题副本。完整参数说明见 [THEMES.md](./THEMES.md)。
 
 ```text
 请为 NAI Atelier 制作一套高还原的苹果 UI 风格主题，以现代 macOS / iOS 的精致排版、层次和 Liquid Glass 导航材质为方向。最终产物必须是我能直接导入程序的 JSON 主题文件，而不是效果图、网页、CSS 或修改源码。
@@ -32,7 +32,6 @@ galleryHoverFloat: 布尔值，允许鼠标悬停时卡片轻抬。
 gallerySelectionFocus: 布尔值，选择后淡化其他卡片并聚焦。
 palette: {"light":{配色字段},"dark":{配色字段}}。
 details: {高级参数}。
-background: 可省略；旧格式兼容字段，只有用户提供实际图片数据时才填写 {image:"data:image/png;base64,...",fit:"cover"|"contain"|"tile",opacity:0～1,tileSize:32～1024整数}。也接受 JPEG／WebP 的 data URL，最大 1,000,000 字符；不得编造 base64 或添加远程地址。当前设置中的图片按预设 ID 与浅色／深色独立保存在本端，重新应用预设不会覆盖，也不进入主题保存和导出；旧文件的 background 继续作为兼容回退并往返导出。
 
 light 和 dark 各自包含且仅包含下列七个六位十六进制颜色：
 canvas: 工作区背景。

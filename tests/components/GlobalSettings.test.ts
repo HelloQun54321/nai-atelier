@@ -135,15 +135,16 @@ const SettingsHarness: React.FC<SettingsHarnessProps> = ({ open = true, onClose 
 const waitThemeLibrary = () => waitFor(() => expect((screen.getByRole('button', { name: '导入' }) as HTMLButtonElement).disabled).toBe(false));
 
 describe('GlobalSettings', () => {
-  it('无自定义主题且共享库离线时仍可选用内置苹果主题，锁定原件并保留通用偏好与生图偏好', async () => {
+  it('无自定义主题且共享库离线时仍可选用内置液态玻璃主题，锁定原件并保留通用偏好与生图偏好', async () => {
     themeFixture.fail = true;
     const changed = vi.fn<(preferences: AppearancePreferences) => void>();
     render(React.createElement(SettingsHarness, { initialAppearancePreferences: { accentColor: '#8b5cf6', corners: 'sharp', density: 'compact', gallerySelectionFocus: false, galleryFrostedCaption: false, galleryHoverFloat: false, forceEmptySeed: true, continuousGenerationEnabled: false }, onAppearancePreferencesChange: changed }));
-    const glass = screen.getByRole('button', { name: '应用外观预设：Cupertino Liquid Glass' });
+    const glass = screen.getByRole('button', { name: '应用外观预设：液态玻璃' });
     expect(glass.textContent).toContain('内置锁定');
     expect(glass.textContent).not.toContain('石墨炭黑');
-    expect(screen.queryByRole('button', { name: '删除「Cupertino Liquid Glass」' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '重命名「Cupertino Liquid Glass」' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '删除「液态玻璃」' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '重命名「液态玻璃」' })).toBeNull();
+    expect(screen.queryByText('工作区背景')).toBeNull();
     fireEvent.click(glass);
     expect(changed.mock.lastCall?.[0]).toMatchObject({ activePresetId: 'builtin-cupertino-liquid-glass', accentColor: '#8b5cf6', corners: 'sharp', density: 'compact', gallerySelectionFocus: false, galleryFrostedCaption: false, galleryHoverFloat: false, forceEmptySeed: true, continuousGenerationEnabled: false, details: { material: 'glass' } });
     expect(changed.mock.lastCall?.[0].details?.panelRadius).toBeUndefined();
@@ -156,29 +157,6 @@ describe('GlobalSettings', () => {
     expect(screen.queryByRole('button', { name: '保存修改' })).toBeNull();
     expect(screen.getByRole('button', { name: '另存当前主题' })).toBeTruthy();
     await screen.findByRole('alert');
-  });
-
-  it('明暗背景独立于主题原件，重新应用和往返切换预设仍然保留', async () => {
-    const background = { image: 'data:image/png;base64,AAAA', fit: 'cover' as const, opacity: 1, tileSize: 128 };
-    const changed = vi.fn<(preferences: AppearancePreferences) => void>();
-    themeFixture.presets = [{ ...BUILTIN_APPEARANCE_PRESET, id: 'with-background', isBuiltin: false, name: '带背景', background }];
-    render(React.createElement(SettingsHarness, { onAppearancePreferencesChange: changed }));
-    await waitThemeLibrary();
-    fireEvent.click(screen.getByRole('button', { name: '应用外观预设：带背景' }));
-    fireEvent.click(screen.getByText('工作区背景'));
-    fireEvent.change(screen.getByLabelText('背景显示方式'), { target: { value: 'tile' } });
-    expect(changed.mock.lastCall?.[0].workspaceBackgrounds?.['with-background'].light).toEqual({ ...background, fit: 'tile' });
-    expect(screen.queryByRole('button', { name: '保存修改' })).toBeNull();
-    fireEvent.click(screen.getByRole('tab', { name: '深色背景' }));
-    fireEvent.change(screen.getByLabelText('背景显示强度'), { target: { value: '40' } });
-    expect(changed.mock.lastCall?.[0].workspaceBackgrounds?.['with-background'].dark).toEqual({ ...background, opacity: .4 });
-    fireEvent.click(screen.getByRole('button', { name: '应用外观预设：带背景' }));
-    expect(changed.mock.lastCall?.[0].workspaceBackgrounds?.['with-background'].light?.fit).toBe('tile');
-    fireEvent.click(screen.getByRole('button', { name: '恢复出厂默认外观' }));
-    expect(changed.mock.lastCall?.[0].background).toBeUndefined();
-    fireEvent.click(screen.getByRole('button', { name: '应用外观预设：带背景' }));
-    expect(changed.mock.lastCall?.[0].workspaceBackgrounds?.['with-background'].dark?.opacity).toBe(.4);
-    expect(themeFixture.presets?.[0].background?.fit).toBe('cover');
   });
   it('另一浏览器读取工坊主题库，返回页面同步列表但保留本机当前外观', async () => {
     const preset = { ...BUILTIN_APPEARANCE_PRESET, id: 'shared', name: '共享主题', isBuiltin: false, accentColor: '#123456' };
@@ -1016,7 +994,7 @@ describe('GlobalSettings', () => {
     expect(changed.mock.lastCall?.[0].customPresets).toHaveLength(1);
   });
 
-  it.each(['NAI Atelier 默认', 'Cupertino Liquid Glass'])('内置主题 %s 可以导出再导入为普通主题，重名连续导入保持名称唯一，错误文件可重选', async name => {
+  it.each(['NAI Atelier 默认', '液态玻璃'])('内置主题 %s 可以导出再导入为普通主题，重名连续导入保持名称唯一，错误文件可重选', async name => {
     const changed = vi.fn<(preferences: AppearancePreferences) => void>();
     const notify = vi.fn();
     render(React.createElement(SettingsHarness, { onAppearancePreferencesChange: changed, notify }));

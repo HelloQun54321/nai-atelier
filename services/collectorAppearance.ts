@@ -1,14 +1,12 @@
 import { useEffect } from 'react';
-import { DEFAULT_ACTIVE_APPEARANCE_PRESET_ID, type AppearancePreferences } from './appearancePreferences';
+import type { AppearancePreferences } from './appearancePreferences';
 import { useLanguage, type Language } from './i18n';
 import { resolveThemeDetails } from './themeDetails';
-import { resolveWorkspaceBackground, type ThemeBackground } from './themeBackground';
 import { resolveThemePalette } from './themePalette';
 
 export const collectorIsLocal = (hostname: string) => ['localhost', '127.0.0.1', '[::1]', '::1'].includes(hostname);
 export type CollectorAppearance = Pick<AppearancePreferences, 'themeMode' | 'accentColor' | 'motion' | 'palette'> & {
   isDark: boolean; language?: Language; surfaces?: AppearancePreferences['surfaces']; corners?: AppearancePreferences['corners'];
-  backgrounds?: Partial<Record<'light' | 'dark', ThemeBackground | null>>;
   accents?: { light?: string; dark?: string };
   materials?: Record<'light' | 'dark', { kind: 'glass' | 'frosted'; opacity: number; highlight: number; borderOpacity: number; controlRadius: number; panelRadius?: number; blur: number; saturation: number; refraction: number; controlShadow: number }>;
 };
@@ -16,12 +14,10 @@ export type CollectorAppearance = Pick<AppearancePreferences, 'themeMode' | 'acc
 /** 外观同步位于应用根部，切页不卸载；串行合并快速调色，避免旧请求覆盖新偏好。 */
 export function useCollectorAppearance(preferences: AppearancePreferences, isDark: boolean) {
   const language = useLanguage();
-  const { themeMode, accentColor, motion, palette, surfaces, corners, details, activePresetId, workspaceBackgrounds, background } = preferences;
+  const { themeMode, accentColor, motion, palette, surfaces, corners, details } = preferences;
   useEffect(() => {
     if (!collectorIsLocal(window.location.hostname)) return;
-    const backgrounds = Object.fromEntries((['light', 'dark'] as const).map(mode => [mode, resolveWorkspaceBackground(workspaceBackgrounds, activePresetId || DEFAULT_ACTIVE_APPEARANCE_PRESET_ID, mode, background) ?? null]));
     const appearance = { themeMode, accentColor, motion, isDark, language, surfaces, corners,
-      ...(Object.values(backgrounds).some(Boolean) ? { backgrounds } : {}),
       accents: { light: accentColor, dark: accentColor }, ...(palette || surfaces === 'translucent' ? { palette: { light: resolveThemePalette(palette, false), dark: resolveThemePalette(palette, true) } } : {}),
       ...(surfaces === 'translucent' || details ? { materials: Object.fromEntries(([false, true] as const).map(dark => {
         const value = resolveThemeDetails(details, dark);
@@ -37,7 +33,7 @@ export function useCollectorAppearance(preferences: AppearancePreferences, isDar
     const sync = () => { void syncCollectorAppearance(appearance); };
     window.addEventListener('focus', sync);
     return () => window.removeEventListener('focus', sync);
-  }, [themeMode, accentColor, motion, isDark, language, palette, surfaces, corners, details, activePresetId, workspaceBackgrounds, background]);
+  }, [themeMode, accentColor, motion, isDark, language, palette, surfaces, corners, details]);
 }
 
 let pending: CollectorAppearance | null = null;

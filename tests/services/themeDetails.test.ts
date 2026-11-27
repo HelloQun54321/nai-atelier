@@ -44,7 +44,7 @@ describe('可分享的高级主题能力', () => {
   });
   it('交付的 Cupertino 示例通过真实导入器，并保留明暗覆盖与可分享参数', () => {
     const [preset] = readAppearancePresetImport(readFileSync('public/themes/cupertino-liquid-glass.json', 'utf8'));
-    expect(preset.name).toBe('Cupertino Liquid Glass');
+    expect(preset.name).toBe('液态玻璃');
     expect(resolveThemeDetails(preset.details, false)?.accentColor).toBeUndefined();
     expect(resolveThemeDetails(preset.details, true)?.accentColor).toBeUndefined();
     expect(resolveThemeDetails(preset.details, true)?.controlStyle).toBe('filled');

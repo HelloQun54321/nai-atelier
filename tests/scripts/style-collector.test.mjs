@@ -535,10 +535,6 @@ test('appearance is remembered before startup and updates one active listener wi
   assert.deepEqual(h.manager.state().appearance.palette, palette);
   const materials = { light: { kind: 'glass', opacity: .54, highlight: .38, borderOpacity: .28, controlRadius: 12, panelRadius: 22, blur: 0, saturation: 105, refraction: 8 }, dark: { kind: 'glass', opacity: .38, highlight: .22, borderOpacity: .24, controlRadius: 12, panelRadius: 22, blur: 22, saturation: 135, refraction: 8 } };
   await h.manager.command('appearance', { ...light, surfaces: 'translucent', materials });
-  await h.manager.command('appearance', { ...light, surfaces: 'translucent', materials, backgrounds: { light: { image: '/themes/wallpapers/cupertino-day.webp' } } });
-  assert.deepEqual(updates.at(-1).appearance.backgrounds.light, { fit: 'cover', opacity: 1, tileSize: 128 });
-  assert.ok(updates.at(-1).appearance.images.light.length > 0);
-  for (const image of ['file:///private.png', 'https://example.invalid/image', {}, null]) await assert.rejects(h.manager.command('appearance', { ...light, backgrounds: { light: { image } } }), /外观背景无效/);
   assert.deepEqual(h.manager.state().appearance.materials, materials);
   assert.deepEqual(updates.at(-1).appearance.materials, materials);
   for (const extra of [{ controlShadow: -1 }, { controlShadow: 1.1 }, { blur: 41 }, { blur: -1 }, { saturation: 99 }, { saturation: 201 }, { refraction: 25 }, { refraction: NaN }]) await assert.rejects(h.manager.command('appearance', { ...light, materials: { light: { ...materials.light, ...extra } } }), /外观材质无效/);
@@ -550,7 +546,6 @@ test('appearance is remembered before startup and updates one active listener wi
   await h.manager.command('appearance', { themeMode: 'dark', isDark: true, accentColor: '#0ea5e9', motion: 'full' });
   assert.equal(h.manager.state().appearance.palette, undefined);
   assert.equal(h.manager.state().appearance.materials, undefined);
-  assert.deepEqual(h.manager.state().appearance.backgrounds, {});
   await h.manager.command('stop'); await h.manager.command('start'); assert.equal(initial.themeMode, 'dark'); await h.manager.command('stop');
 });
 

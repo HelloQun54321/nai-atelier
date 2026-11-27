@@ -10,34 +10,10 @@ import { extractImageMetadata, extractNovelAiStealthMetadataFromRgba, extractPng
 import { collectorErrorReason, downloadCollectorImage, downloadCollectorText, imageLink } from './collector-download.mjs';
 import { codexOriginalCandidates, isCodexShareUrl, isNotFoundDownloadError, resolveCodexShareCover } from './codex-collector-resolve.mjs';
 import { normalizeLanguage, translate } from '../locales/index.mjs';
-import { CUPERTINO_WALLPAPERS, normalizeThemeBackground } from '../services/themeBackgroundData.mjs';
 
 const collectorLabels = language => Object.fromEntries(['风格串', '收藏库', '提示词库', '原文', '存入', '未整理', '已选中', '待处理', '已保存', '跳过', '失败', 'Atelier 收集', '正在启动', '等待本机服务确认', '等待复制图片或图片链接', '暂停', '继续', '暂停接收新复制，已入队内容继续处理', '继续接收之后的新复制', '折叠状态窗', '展开状态窗', '结束收集', '已暂停', '收集中', ' · 已保存 ', '失败：', '外貌', '服饰', '动作', '表情', '场景', '镜头', '通用'].map(message => [message, translate(language, message)]));
 const collectorWindowScript = fileURLToPath(new URL('./style-collector-window.ps1', import.meta.url));
 let collectorPreparation;
-const collectorWallpapers = new Map();
-
-/** 只解码经校验的主题图片；原始几何与材质留给 WPF 按窗口实际尺寸处理。 */
-export async function loadCollectorWallpapers(backgrounds = {}) {
-  return Object.fromEntries(await Promise.all(['light', 'dark'].map(async mode => {
-    const image = backgrounds[mode]?.image;
-    if (!image) { collectorWallpapers.delete(mode); return [mode, '']; }
-    const cached = collectorWallpapers.get(mode);
-    if (cached?.image === image) return [mode, cached.encoded];
-    try {
-      if (!normalizeThemeBackground(backgrounds[mode])) throw new Error('外观背景无效');
-      const bytes = Object.values(CUPERTINO_WALLPAPERS).includes(image) ? fileURLToPath(new URL(`../public${image}`, import.meta.url)) : Buffer.from(image.split(',')[1], 'base64');
-      if (Buffer.isBuffer(bytes) && !(bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) || bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255])) || bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP')) throw new Error('背景图片格式无效');
-      const source = sharp(bytes, { limitInputPixels: 16_777_216 });
-      const { hasAlpha } = await source.metadata();
-      const display = source.resize({ width: 1280, height: 1280, fit: 'inside', withoutEnlargement: true });
-      // 只压缩小窗显示副本；保留透明通道，材质参数仍在原生端独立应用。
-      const encoded = (await (hasAlpha ? display.png({ compressionLevel: 9 }) : display.jpeg({ quality: 85 })).toBuffer()).toString('base64');
-      collectorWallpapers.set(mode, { image, encoded });
-      return [mode, encoded];
-    } catch { collectorWallpapers.delete(mode); return [mode, '']; }
-  })));
-}
 
 /** 后台只准备程序集，不构造窗口、不注册剪贴板；同一服务共用一次准备。 */
 export function prepareWindowsCollector() {
@@ -198,8 +174,6 @@ export class StyleCollector extends EventEmitter {
     super(); Object.assign(this, { worker, download, resolveCodexShare, listener, platform, proxyUrl, modelMappings });
     this.run = null; this.control = Promise.resolve(); this.disposed = false;
     this.appearance = { themeMode: 'system', isDark: true, accentColor: '#0ea5e9', motion: 'full' };
-    this.wallpapers = {};
-    this.nativeAppearance = this.appearance;
     this.stopped = { enabled: false, paused: false, mode: 'style', category: '', collectionSaved: 0, stage: '已关闭', pending: 0, saved: 0, skipped: 0, failed: 0, error: '', detail: '', session: '' };
     if (platform === 'win32' && listener === windowsCollector) void prepareWindowsCollector();
   }
@@ -217,7 +191,7 @@ export class StyleCollector extends EventEmitter {
     const record = records[run.state.mode];
     if (run.state.enabled) run.state.stage = record.stage || this.idleStage(run);
     run.state.detail = record.detail;
-    run.native?.update({ ...this.state(), ...record, stage: run.state.stage, appearance: this.nativeAppearance }); this.emit('state', this.state());
+    run.native?.update({ ...this.state(), ...record, stage: run.state.stage, appearance: this.appearance }); this.emit('state', this.state());
   }
   command(action, id) {
     const operation = this.control.then(async () => {
@@ -225,15 +199,6 @@ export class StyleCollector extends EventEmitter {
         if (!id || !['light', 'dark', 'system'].includes(id.themeMode) || typeof id.isDark !== 'boolean' || !/^#[a-f0-9]{6}$/i.test(id.accentColor || '') || !['full', 'reduced', 'off'].includes(id.motion)) throw new Error('外观设置无效');
         const language = normalizeLanguage(id.language);
         const surfaces = id.surfaces ?? 'solid', corners = id.corners ?? 'standard';
-        const backgrounds = {};
-        if (id.backgrounds !== undefined) {
-          if (!id.backgrounds || typeof id.backgrounds !== 'object' || Array.isArray(id.backgrounds) || Object.keys(id.backgrounds).some(mode => !['light', 'dark'].includes(mode))) throw new Error('外观背景无效');
-          for (const [mode, value] of Object.entries(id.backgrounds)) {
-            const normalized = normalizeThemeBackground(value);
-            if (value !== null && !normalized) throw new Error('外观背景无效');
-            backgrounds[mode] = normalized ?? null;
-          }
-        }
         if (!['solid', 'translucent'].includes(surfaces) || !['soft', 'standard', 'sharp'].includes(corners)) throw new Error('外观设置无效');
         const accents = id.accents ?? {};
         if (!accents || typeof accents !== 'object' || Array.isArray(accents) || Object.entries(accents).some(([key, value]) => !['light', 'dark'].includes(key) || !/^#[a-f0-9]{6}$/i.test(value || ''))) throw new Error('外观配色无效');
@@ -256,11 +221,7 @@ export class StyleCollector extends EventEmitter {
             palette[mode] = { ...colors };
           }
         }
-        this.wallpapers = await loadCollectorWallpapers(backgrounds);
-        const metadata = Object.fromEntries(Object.entries(backgrounds).map(([mode, background]) => [mode, background ? { fit: background.fit, opacity: background.opacity, tileSize: background.tileSize } : null]));
-        // 状态广播只带显示参数，避免每次收集都重复发送自选图片。
-        this.appearance = { themeMode: id.themeMode, isDark: id.isDark, accentColor: id.accentColor.toLowerCase(), surfaces, corners, accents, motion: id.motion, language, labels: collectorLabels(language), backgrounds: metadata, ...(palette ? { palette } : {}), ...(materials ? { materials } : {}) };
-        this.nativeAppearance = { ...this.appearance, images: this.wallpapers };
+        this.appearance = { themeMode: id.themeMode, isDark: id.isDark, accentColor: id.accentColor.toLowerCase(), surfaces, corners, accents, motion: id.motion, language, labels: collectorLabels(language), ...(palette ? { palette } : {}), ...(materials ? { materials } : {}) };
         if (this.run) this.publish(this.run); else this.emit('state', this.state());
         return this.state();
       }
@@ -294,7 +255,7 @@ export class StyleCollector extends EventEmitter {
     try {
       const position = await this.worker('position');
       await this.worker('session', { session: run.state.session });
-      run.native = await this.listener({ session: run.state.session, position, signal: run.abort.signal, appearance: this.nativeAppearance, onEvent: event => {
+      run.native = await this.listener({ session: run.state.session, position, signal: run.abort.signal, appearance: this.appearance, onEvent: event => {
         if (this.run !== run || run.abort.signal.aborted) return;
         if (event.type === 'listening') { run.state.enabled = true; this.publish(run); }
         if (event.type === 'link') this.accept(run, event.url, event.mode);

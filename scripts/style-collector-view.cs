@@ -115,9 +115,6 @@ public sealed class AtelierCollectorView : Window {
     readonly Grid root = new Grid();
     readonly Canvas canvas = new Canvas { Background=Brushes.Transparent };
     readonly Border surface = new Border(), track = new Border(), detailSurface = new Border();
-    readonly Image wallpaper = new Image { Stretch=Stretch.UniformToFill, IsHitTestVisible=false };
-    readonly Dictionary<string,BitmapSource> wallpapers = new Dictionary<string,BitmapSource>();
-    readonly Dictionary<string,string> wallpaperCodes = new Dictionary<string,string>();
     readonly Dictionary<Color,Brush> textBackings = new Dictionary<Color,Brush>();
     readonly CollectorGlassReflection reflection = new CollectorGlassReflection {IsHitTestVisible=false};
     readonly TextBlock title = Label(), phase = Label(), detail = Label(), destinationLabel = Label();
@@ -135,8 +132,6 @@ public sealed class AtelierCollectorView : Window {
     bool dark, translucent, processing, breathing, closed;
     bool? testDark;
     double tintOpacity, highlight, borderOpacity, controlRadius, panelRadius, blur, saturation, refraction, controlShadow;
-    int imageRevision;
-    string renderedBackground;
     string windowShape;
     string themeMode = "system", motion = "full", material = "frosted";
     public bool Collapsed { get; private set; }
@@ -154,7 +149,7 @@ public sealed class AtelierCollectorView : Window {
         AllowsTransparency = true; UseLayoutRounding = true; SnapsToDevicePixels = true; Background = Brushes.Transparent;
         TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display); TextOptions.SetTextRenderingMode(this, TextRenderingMode.Grayscale);
         surface.BorderThickness = new Thickness(1);
-        root.Children.Add(wallpaper); root.Children.Add(surface); root.Children.Add(reflection); root.Children.Add(canvas); Content = root;
+        root.Children.Add(surface); root.Children.Add(reflection); root.Children.Add(canvas); Content = root;
         foreach (var element in new UIElement[]{ track, detailSurface, statusDot, title, pause, collapse, finish, destinationLabel, destination, phase, metrics, detail }) canvas.Children.Add(element);
         for (int i = 0; i < modes.Length; i++) { int index = i; canvas.Children.Add(modes[i]); modes[i].Click += delegate { Request("mode",ModeKeys[index]); }; }
         for (int i = 0; i < 4; i++) {
@@ -219,45 +214,13 @@ public sealed class AtelierCollectorView : Window {
         blur=Number(parameters,"blur",22);saturation=Number(parameters,"saturation",130);refraction=material=="glass"?Number(parameters,"refraction",0):0;
         if (SystemParameters.HighContrast) { panel = SystemColors.WindowColor; text = SystemColors.WindowTextColor; muted = text; accent = SystemColors.HighlightColor; border = text; translucent=false; panelRadius=8; }
         Title = T("Atelier 收集"); Foreground = Brush(text,1);
-        if(appearance.ContainsKey("images")) SetWallpapers(Map(appearance,"images"));
         Refresh();
     }
-    public void SetWallpapers(Dictionary<string,object> images) {
-        foreach(string mode in new[]{"light","dark"}) {
-            string encoded=Str(images,mode),previous;
-            if(wallpaperCodes.TryGetValue(mode,out previous) && previous==encoded) continue;
-            wallpaperCodes[mode]=encoded;wallpapers.Remove(mode);imageRevision++;
-            if(encoded=="" || encoded.Length>20000000) continue;
-            try {
-                using(var stream=new System.IO.MemoryStream(Convert.FromBase64String(encoded))) {
-                    var image=new BitmapImage(); image.BeginInit(); image.CacheOption=BitmapCacheOption.OnLoad; image.StreamSource=stream; image.EndInit(); image.Freeze(); wallpapers[mode]=image;
-                }
-            } catch(Exception) { /* 无效资源回退主题实色，不影响收集。 */ }
-        }
-        renderedBackground=null;
-    }
     void SetSurface() {
-        string mode=dark?"dark":"light";
-        var background=Map(Map(appearance,"backgrounds"),mode);
-        BitmapSource image; wallpapers.TryGetValue(mode,out image);
-        if(background==null || !translucent) image=null;
-        string fit=Str(background,"fit");double opacity=Number(background,"opacity",1),tileSize=Number(background,"tileSize",128);
-        double scale=source==null?1:source.CompositionTarget.TransformToDevice.M11;
-        string key=Width+":"+Height+":"+scale+":"+mode+":"+translucent+":"+imageRevision+":"+fit+":"+opacity+":"+tileSize+":"+canvasColor+":"+panel+":"+tintOpacity+":"+blur+":"+saturation+":"+refraction+":"+panelRadius;
-        if(key!=renderedBackground) {
-            wallpaper.Source=translucent ? CollectorWallpaper.Render(image,fit,opacity,tileSize,canvasColor,Width,Height,scale,blur,saturation,refraction,panelRadius) : null;
-            renderedBackground=key;
-            backgroundMin=backgroundMax=panel;
-            if(wallpaper.Source!=null) {
-                var bitmap=(BitmapSource)wallpaper.Source;var pixels=new byte[bitmap.PixelWidth*bitmap.PixelHeight*4];bitmap.CopyPixels(pixels,bitmap.PixelWidth*4,0);
-                byte[] min={255,255,255},max={0,0,0};
-                for(int p=0;p<pixels.Length;p+=4)for(int c=0;c<3;c++) {min[c]=Math.Min(min[c],pixels[p+c]);max[c]=Math.Max(max[c],pixels[p+c]);}
-                var tint=((SolidColorBrush)Brush(panel,tintOpacity)).Color;
-                backgroundMin=Composite(tint,Color.FromRgb(min[2],min[1],min[0]));backgroundMax=Composite(tint,Color.FromRgb(max[2],max[1],max[0]));
-            }
-            textBackings.Clear();
-        }
-        // 透明度描述主题色与图片的混合；窗口自身不透出桌面。
+        var tint=((SolidColorBrush)Brush(panel,translucent ? tintOpacity : 1)).Color;
+        backgroundMin=backgroundMax=translucent ? Composite(tint,canvasColor) : panel;
+        textBackings.Clear();
+        // 透明度描述主题面板色与画布底色的混合；窗口自身不透出桌面。
         root.Background = Brush(canvasColor,1);
         surface.Background = Brush(panel,translucent ? tintOpacity : 1);
         surface.BorderBrush = Brush(border,translucent ? borderOpacity : .45);
@@ -378,7 +341,7 @@ public sealed class AtelierCollectorView : Window {
     IntPtr WindowMessage(IntPtr hwnd,int message,IntPtr wParam,IntPtr lParam,ref bool handled) {
         if (message==0x21) { handled=true; return new IntPtr(3); }
         if (message==0x1A || message==0x31A || message==0x31E) ApplyAppearance(appearance);
-        if (message==0x7E || message==0x2E0) Dispatcher.BeginInvoke(new Action(delegate { renderedBackground=null;Refresh(); }));
+        if (message==0x7E || message==0x2E0) Dispatcher.BeginInvoke(new Action(delegate { Refresh(); }));
         if (message==0x47) UpdateWindowShape();
         if (NativeMessage!=null) NativeMessage(message); return IntPtr.Zero;
     }
@@ -405,7 +368,7 @@ public sealed class AtelierCollectorView : Window {
         return new { type="window",session=session,noActivate=NativeHandle==IntPtr.Zero || (GetWindowLong(NativeHandle,-20)&0x08000000)!=0,topMost=Topmost,foreground=NativeHandle!=IntPtr.Zero && GetForegroundWindow()==NativeHandle,
             visiblePosition=PositionVisible(),collapsed=Collapsed,width=Width,height=Height,mode=state.Mode,category=state.Category,title=title.Text,phase=phase.Text,detail=detail.Text,detailVisible=!Collapsed,detailTooltip=ToolTipService.GetToolTip(detail) ?? "",titleTooltip=ToolTipService.GetToolTip(title),
             breathing=breathing,processing=processing,tooltipWhileInactive=true,rounded=true,labelsFit=fit,editableFields=0,counters=new {pending=state.Pending,saved=state.Saved,skipped=state.Skipped,failed=state.Failed},
-            appearance=new {themeMode=themeMode,dark=dark,accent=Hex(accent),background=Hex(panel),foreground=Hex(text),muted=Hex(muted),surfaces=translucent?"translucent":"solid",radius=panelRadius,selectedFill=Hex(selectedColor),selectedText=Hex(((SolidColorBrush)selected.Foreground).Color),motion=motion,material=material,tintOpacity=tintOpacity,blur=blur,saturation=saturation,refraction=refraction,controlRadius=controlRadius,textBacking=((SolidColorBrush)TextBacking(text)).Color.ToString(),mutedBacking=((SolidColorBrush)TextBacking(muted)).Color.ToString(),renderer=translucent?"theme-image":"solid",wallpaper=translucent && wallpapers.ContainsKey(dark?"dark":"light") ? (dark?"dark":"light") : ""} };
+            appearance=new {themeMode=themeMode,dark=dark,accent=Hex(accent),background=Hex(panel),foreground=Hex(text),muted=Hex(muted),surfaces=translucent?"translucent":"solid",radius=panelRadius,selectedFill=Hex(selectedColor),selectedText=Hex(((SolidColorBrush)selected.Foreground).Color),motion=motion,material=material,tintOpacity=tintOpacity,blur=blur,saturation=saturation,refraction=refraction,controlRadius=controlRadius,textBacking=((SolidColorBrush)TextBacking(text)).Color.ToString(),mutedBacking=((SolidColorBrush)TextBacking(muted)).Color.ToString(),renderer=translucent?"translucent":"solid"} };
     }
     static Color Composite(Color color,Color under) { double a=color.A/255.0; return Color.FromRgb((byte)(color.R*a+under.R*(1-a)),(byte)(color.G*a+under.G*(1-a)),(byte)(color.B*a+under.B*(1-a))); }
     static string Hex(Color color) { return "#"+color.R.ToString("X2")+color.G.ToString("X2")+color.B.ToString("X2"); }

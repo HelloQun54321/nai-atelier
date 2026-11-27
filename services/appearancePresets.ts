@@ -1,12 +1,11 @@
 import type { AppearancePreset, AppearancePreferences } from './appearancePreferences';
 import { HEX_COLOR_PATTERN, normalizeThemePalettes, THEME_PALETTE_KEYS } from './themePalette';
 import { normalizeThemeDetails, ThemeDetails } from './themeDetails';
-import { normalizeThemeBackground } from './themeBackground';
 
 export const APPEARANCE_FORMAT_VERSION = 3;
 
-const APPEARANCE_KEYS = ['accentColor', 'themeMode', 'density', 'corners', 'surfaces', 'motion', 'fontScale', 'galleryFrostedCaption', 'galleryHoverFloat', 'galleryPointerTilt', 'gallerySelectionFocus', 'palette', 'details', 'background'] as const;
-export const THEME_STYLE_KEYS = ['surfaces', 'palette', 'details', 'background'] as const;
+const APPEARANCE_KEYS = ['accentColor', 'themeMode', 'density', 'corners', 'surfaces', 'motion', 'fontScale', 'galleryFrostedCaption', 'galleryHoverFloat', 'galleryPointerTilt', 'gallerySelectionFocus', 'palette', 'details'] as const;
+export const THEME_STYLE_KEYS = ['surfaces', 'palette', 'details'] as const;
 const stripGeneralThemeDetails = (input: ThemeDetails | undefined): ThemeDetails | undefined => {
   const details = normalizeThemeDetails(input);
   if (!details) return undefined;
@@ -30,21 +29,18 @@ export const appearanceValues = (value: AppearancePreset | AppearancePreferences
   ...Object.fromEntries(APPEARANCE_KEYS.map(key => [key, value[key]])),
   palette: normalizeThemePalettes(value.palette),
   details: normalizeThemeDetails(value.details),
-  background: normalizeThemeBackground(value.background),
 }) as Pick<AppearancePreset, typeof APPEARANCE_KEYS[number]>;
 /** 主题预设专属风格字段：切换预设时仅应用配色与材质细节，保留用户通用的强调色、明暗、密度、圆角、字号、动效与图库开关。 */
 export const appearancePresetStyleValues = (value: AppearancePreset | AppearancePreferences): Pick<AppearancePreset, typeof THEME_STYLE_KEYS[number]> => ({
   surfaces: value.surfaces,
   palette: normalizeThemePalettes(value.palette),
   details: stripGeneralThemeDetails(value.details),
-  background: normalizeThemeBackground(value.background),
 });
 export const appearanceMatchesPreset = (preferences: AppearancePreferences, preset: AppearancePreset): boolean =>
   JSON.stringify({
     surfaces: preferences.surfaces,
     palette: normalizeThemePalettes(preferences.palette),
     details: stripGeneralThemeDetails(preferences.details),
-    background: normalizeThemeBackground(preferences.background),
   }) === JSON.stringify(appearancePresetStyleValues(preset));
 
 export const serializeAppearancePresets = (presets: AppearancePreset[]): string => JSON.stringify({
@@ -91,7 +87,6 @@ export const validateAppearancePreset = (input: unknown): AppearancePreset | nul
     gallerySelectionFocus: typeof obj.gallerySelectionFocus === 'boolean' ? obj.gallerySelectionFocus : true,
     ...(normalizeThemePalettes(obj.palette) ? { palette: normalizeThemePalettes(obj.palette) } : {}),
     ...(normalizeThemeDetails(obj.details) ? { details: normalizeThemeDetails(obj.details) } : {}),
-    ...(normalizeThemeBackground(obj.background) ? { background: normalizeThemeBackground(obj.background) } : {}),
   };
 };
 
@@ -113,14 +108,14 @@ export const readAppearancePresetImport = (jsonText: string): AppearancePreset[]
     const valid = validateAppearancePreset(item);
     if (!valid) throw new Error('主题名称缺失或主题数据无效');
     const record = item as Record<string, unknown>;
-    const allowed = ['id', 'name', 'createdAt', 'isBuiltin', ...APPEARANCE_KEYS];
+    // 兼容忽略旧版主题文件可能附带的 background 字段（已移除壁纸系统）。
+    const allowed = ['id', 'name', 'createdAt', 'isBuiltin', 'background', ...APPEARANCE_KEYS];
     if (Object.keys(record).some(key => !allowed.includes(key))) throw new Error('主题包含不支持的字段，请对照主题制作说明');
     for (const key of APPEARANCE_KEYS) {
-      if (key === 'palette' || key === 'details' || key === 'background' || !(key in record)) continue;
+      if (key === 'palette' || key === 'details' || !(key in record)) continue;
       const value = record[key];
       if (key === 'accentColor' ? typeof value !== 'string' || !HEX_COLOR_PATTERN.test(value) : value !== valid[key]) throw new Error('主题选项无效，请对照主题制作说明');
     }
-    if ('background' in record && !normalizeThemeBackground(record.background)) throw new Error('主题背景无效，请使用支持的本地图片和显示参数');
     if ('palette' in record) {
       const palette = record.palette;
       if (!palette || typeof palette !== 'object' || Array.isArray(palette) || Object.keys(palette).some(mode => !['light', 'dark'].includes(mode))) throw new Error('主题配色只支持 light 和 dark');

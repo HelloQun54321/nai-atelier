@@ -2,7 +2,6 @@ import { useSyncExternalStore } from 'react';
 import { applyThemeColors, HEX_COLOR_PATTERN, normalizeThemePalettes, ThemePalettes } from './themePalette';
 import { applyThemeDetails, normalizeThemeDetails, ThemeDetails } from './themeDetails';
 import { appearanceValues, validateAppearancePreset } from './appearancePresets';
-import { applyThemeBackground, normalizeThemeBackground, normalizeWorkspaceBackgrounds, resolveWorkspaceBackground, type ThemeBackground, type WorkspaceBackgrounds } from './themeBackground';
 export { APPEARANCE_FORMAT_VERSION, THEME_STYLE_KEYS, appearanceValues, appearancePresetStyleValues, appearanceMatchesPreset, serializeAppearancePresets, validateAppearancePreset, readAppearancePresetImport, parseAppearancePresetsFromJson } from './appearancePresets';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
@@ -99,7 +98,6 @@ export interface AppearancePreset {
   gallerySelectionFocus: boolean;
   palette?: ThemePalettes;
   details?: ThemeDetails;
-  background?: ThemeBackground;
 }
 
 /** 出厂默认内置主题（NAI Atelier 默认：浅色透光、晴空蓝、标准排版与完整动效）。 */
@@ -171,9 +169,6 @@ export interface AppearancePreferences {
   accentColor: string;
   palette?: ThemePalettes;
   details?: ThemeDetails;
-  background?: ThemeBackground;
-  /** 独立于预设快照的本端背景，重新应用预设不覆盖。 */
-  workspaceBackgrounds?: WorkspaceBackgrounds;
   density: InterfaceDensity;
   corners: CornerStyle;
   surfaces: SurfaceStyle;
@@ -280,13 +275,11 @@ const LEGACY_BUILTIN_ACCENT_COLOR = '#0ea5e9';
 
 export const normalizeAppearancePreferences = (value: unknown): AppearancePreferences => {
   const input = value && typeof value === 'object' ? value as Partial<AppearancePreferences> & { labModuleCollapsed?: unknown } : {};
-  const workspaceBackgrounds = normalizeWorkspaceBackgrounds(input.workspaceBackgrounds);
-  const legacyBackground = normalizeThemeBackground(input.background);
   const activePresetId = typeof input.activePresetId === 'string' && input.activePresetId.trim()
     ? input.activePresetId.trim()
     : DEFAULT_ACTIVE_APPEARANCE_PRESET_ID;
   const rawDetails = normalizeThemeDetails(input.details);
-  // 统一清理旧版按明暗单独覆盖的强调色；旧版内置 Cupertino 曾固化 12/22/14 圆角，升级后交还给通用「圆角语言」。
+  // 统一清理旧版按明暗单独覆盖的强调色；旧版内置液态玻璃预设曾固化 12/22/14 圆角，升级后交还给通用「圆角语言」。
   const details = rawDetails
     ? normalizeThemeDetails((() => {
       const next: ThemeDetails = { ...rawDetails };
@@ -315,8 +308,6 @@ export const normalizeAppearancePreferences = (value: unknown): AppearancePrefer
     && rawAccentColor === LEGACY_BUILTIN_ACCENT_COLOR
     ? BUILTIN_APPEARANCE_PRESET.accentColor
     : rawAccentColor;
-  const backgroundPresetId = activePresetId;
-  if (legacyBackground && !Object.hasOwn(workspaceBackgrounds, backgroundPresetId)) workspaceBackgrounds[backgroundPresetId] = { light: legacyBackground, dark: legacyBackground };
   const persistedPageLayouts = input.labPageLayouts && typeof input.labPageLayouts === 'object'
     ? input.labPageLayouts as Partial<Record<LabPageId, unknown>>
     : {};
@@ -349,8 +340,6 @@ export const normalizeAppearancePreferences = (value: unknown): AppearancePrefer
     accentColor,
     ...(normalizeThemePalettes(input.palette) ? { palette: normalizeThemePalettes(input.palette) } : {}),
     ...(details ? { details } : {}),
-    ...(normalizeThemeBackground(input.background) ? { background: normalizeThemeBackground(input.background) } : {}),
-    ...(Object.keys(workspaceBackgrounds).length ? { workspaceBackgrounds } : {}),
     density: isOneOf(input.density, ['comfortable', 'standard', 'compact']) ? input.density : DEFAULT_APPEARANCE_PREFERENCES.density,
     corners: isOneOf(input.corners, ['soft', 'standard', 'sharp']) ? input.corners : DEFAULT_APPEARANCE_PREFERENCES.corners,
     surfaces: isOneOf(input.surfaces, ['solid', 'translucent']) ? input.surfaces : DEFAULT_APPEARANCE_PREFERENCES.surfaces,
@@ -484,7 +473,6 @@ export const applyAppearancePreferences = (preferences: AppearancePreferences, i
   root.style.setProperty('--nai-accent', accent);
   applyThemeColors(root, preferences.palette, isDark, preferences.surfaces === 'translucent', accent);
   applyThemeDetails(root, preferences.details, preferences);
-  applyThemeBackground(root, resolveWorkspaceBackground(preferences.workspaceBackgrounds, preferences.activePresetId || DEFAULT_ACTIVE_APPEARANCE_PRESET_ID, isDark ? 'dark' : 'light', preferences.background));
   root.style.colorScheme = isDark ? 'dark' : 'light';
 };
 

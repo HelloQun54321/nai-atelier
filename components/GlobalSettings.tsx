@@ -55,17 +55,14 @@ import {
   appearanceValues,
   readAppearancePresetImport,
   serializeAppearancePresets,
-  saveAppearancePreferences,
   SurfaceStyle,
   TagTranslationMode,
   ThemeMode,
 } from '../services/appearancePreferences';
 import { AppearancePaletteEditor } from './AppearancePaletteEditor';
-import { AppearanceBackgroundEditor } from './AppearanceBackgroundEditor';
 import { AppearancePresetPreview } from './AppearancePresetPreview';
 import { AppearanceDetailEditor } from './AppearanceDetailEditor';
 import { normalizeThemeDetails } from '../services/themeDetails';
-import { resolveWorkspaceBackground, type BackgroundMode } from '../services/themeBackground';
 import { sharedAppearancePresets } from '../services/sharedAppearancePresets';
 import { useSharedAppearancePresets } from './useSharedAppearancePresets';
 import { FLOATING_CONTROL_MAX, FLOATING_CONTROL_MIN, useFloatingControlSize } from '../services/floatingControls';
@@ -226,7 +223,6 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
   const [cloudQueue, setCloudQueue] = useState(getCachedCloudQueuePreferences);
   const [mobileCacheStats, setMobileCacheStats] = useState(getMobileCacheStats);
   const [imageDisplayScope, setImageDisplayScope] = useState<'global' | ImageDisplayPage>('global');
-  const [backgroundMode, setBackgroundMode] = useState<BackgroundMode>(isDark ? 'dark' : 'light');
   const [imageDisplay, setImageDisplay] = useState(getMobileImageDisplayPreferences);
   const [floatingControlSize, setFloatingControlSize] = useFloatingControlSize();
   const [imageDisplayFollowsGlobal, setImageDisplayFollowsGlobal] = useState(true);
@@ -1009,13 +1005,13 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                                   </div>
                                   <span className="mt-0.5 block text-xs leading-5 text-gray-500 dark:text-gray-400">
                                     {preset.id === BUILTIN_APPEARANCE_PRESET.id ? t("当前出厂默认：浅色透光（晴空蓝）。")
-                                      : preset.id === CUPERTINO_LIQUID_GLASS_PRESET.id ? t("液态玻璃质感（附带明暗壁纸）。")
+                                      : preset.id === CUPERTINO_LIQUID_GLASS_PRESET.id ? t("液态玻璃质感，带边缘高光与柔和圆角。")
                                       : t("{0} · {1}密度 · {2}圆角", [preset.themeMode === 'dark' ? t('深色') : preset.themeMode === 'light' ? t('浅色') : t('跟随系统'), preset.density === 'compact' ? t('紧凑') : preset.density === 'comfortable' ? t('舒展') : t('标准'), preset.corners === 'sharp' ? t('锐利') : preset.corners === 'soft' ? t('柔和') : t('标准')])}
                                   </span>
                                 </>
                               )}
                             </div>
-                            <AppearancePresetPreview preset={preset} isDark={isDark} backgrounds={appearancePreferences.workspaceBackgrounds} accentColor={effectiveAccent} />
+                            <AppearancePresetPreview preset={preset} isDark={isDark} accentColor={effectiveAccent} />
                           </div>
 
                           {/* 卡片底部操作栏 */}
@@ -1121,16 +1117,6 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                   />
                 </div>
 
-                <AppearanceBackgroundEditor key={activePresetId} mode={backgroundMode} onModeChange={setBackgroundMode}
-                  background={resolveWorkspaceBackground(appearancePreferences.workspaceBackgrounds, activePresetId, backgroundMode, appearancePreferences.background)}
-                  onReset={Object.hasOwn(appearancePreferences.workspaceBackgrounds?.[activePresetId] || {}, backgroundMode) ? () => {
-                    const variants = { ...appearancePreferences.workspaceBackgrounds?.[activePresetId] }; delete variants[backgroundMode];
-                    updateAppearance({ workspaceBackgrounds: { ...appearancePreferences.workspaceBackgrounds, [activePresetId]: variants } });
-                  } : undefined} onChange={background => {
-                  const workspaceBackgrounds = { ...appearancePreferences.workspaceBackgrounds, [activePresetId]: { ...appearancePreferences.workspaceBackgrounds?.[activePresetId], [backgroundMode]: background || null } };
-                  if (!saveAppearancePreferences({ ...appearancePreferences, workspaceBackgrounds })) return false;
-                  updateAppearance({ workspaceBackgrounds }); return true;
-                }} />
                 <AppearancePaletteEditor palette={appearancePreferences.palette} onChange={palette => updateAppearance({ palette })} />
                 <AppearanceDetailEditor details={appearancePreferences.details} onChange={details => updateAppearance({ details, ...(details?.material && details.material !== appearancePreferences.details?.material ? { surfaces: 'translucent' } : {}) })} />
                 <button type="button" onClick={resetThemeCustomization} data-appearance="control" data-tone="neutral" className={`${SETTINGS_BTN_NEUTRAL} mt-4 w-full`}><RotateCcw className="h-3.5 w-3.5" />{t("恢复出厂默认外观")}</button>

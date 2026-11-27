@@ -10,7 +10,7 @@ Add-Type -AssemblyName PresentationFramework
 Add-Type -AssemblyName System.Xaml
 $collectorFramework = [System.Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()
 $collectorAssemblies = @([System.Windows.Forms.Form].Assembly.Location, [System.Drawing.Image].Assembly.Location, [System.Web.Script.Serialization.JavaScriptSerializer].Assembly.Location, [System.Xaml.XamlReader].Assembly.Location, [System.Windows.Window].Assembly.Location, [System.Windows.Media.Brush].Assembly.Location, [System.Windows.Threading.Dispatcher].Assembly.Location, (Join-Path $collectorFramework 'System.dll'), (Join-Path $collectorFramework 'System.Core.dll'))
-$collectorSources = @((Join-Path $PSScriptRoot 'style-collector-wallpaper.cs'), (Join-Path $PSScriptRoot 'style-collector-view.cs'), (Join-Path $PSScriptRoot 'style-collector-window.cs'))
+$collectorSources = @((Join-Path $PSScriptRoot 'style-collector-view.cs'), (Join-Path $PSScriptRoot 'style-collector-window.cs'))
 function Compile-Collector([string]$outputPath = '') {
     # 保留磁盘程序集缓存和无写权限时的内存编译。
     $collectorCompilerParameters = [System.CodeDom.Compiler.CompilerParameters]::new()

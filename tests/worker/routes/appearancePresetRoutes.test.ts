@@ -43,13 +43,11 @@ describe('工坊共享主题库', () => {
     expect((await invoke('PUT', '/lab', [{ ...preset('lab'), details: { globalOpacity: 1.01 } }])).status).toBe(400);
     expect(((await (await invoke('GET')).json()) as { presets: { details: unknown }[] }).presets[0].details).toEqual(details);
   });
-  it('背景随共享主题完整保存，非法外链背景不能部分写入', async () => {
+  it('旧版共享主题附带的 background 字段在保存时静默剥离，不落库', async () => {
     const background = { image: 'data:image/png;base64,AAAA', fit: 'tile', opacity: .7, tileSize: 64 };
     expect((await invoke('POST', '', [{ ...preset('bg'), background }])).status).toBe(200);
-    const saved = await (await invoke('GET')).json() as { presets: { background: unknown }[] };
-    expect(saved.presets[0].background).toEqual(background);
-    expect((await invoke('POST', '', [preset('ok'), { ...preset('bad'), background: { image: 'https://example.invalid/a.png' } }])).status).toBe(400);
-    expect(await names()).toEqual(['bg']);
+    const saved = await (await invoke('GET')).json() as { presets: Record<string, unknown>[] };
+    expect(saved.presets[0]).not.toHaveProperty('background');
   });
   it('两个客户端逐条新增互不覆盖，重命名不覆盖已更新的配色，删除不触碰其他设置', async () => {
     expect(await names()).toEqual([]);

@@ -2,7 +2,7 @@
   "version": 3,
   "presets": [
     {
-      "name": "Cupertino Liquid Glass",
+      "name": "液态玻璃",
       "accentColor": "#0d8bf2",
       "themeMode": "dark",
       "density": "standard",

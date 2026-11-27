@@ -299,7 +299,7 @@ describe('appearance preferences', () => {
     expect(normalized.labPageLayouts).toEqual({
       'text-to-image': { collapsed: { ...DEFAULT_LAB_MODULE_COLLAPSED, negative: true } },
       'image-to-image': { collapsed: { ...DEFAULT_LAB_PAGE_LAYOUTS['image-to-image'].collapsed, prompt: true } },
-      inpaint: { collapsed: { ...DEFAULT_LAB_PAGE_LAYOUTS.inpaint.collapsed, editSettings: true } },
+      inpaint: { collapsed: { ...DEFAULT_LAB_PAGE_LAYOUTS.inpaint.collapsed, editSettings: true, negative: true } },
       outpaint: { collapsed: { ...DEFAULT_LAB_PAGE_LAYOUTS.outpaint.collapsed, baseImage: true } },
     });
   });
@@ -390,7 +390,7 @@ describe('appearance preferences', () => {
   });
 
   it('修改主题风格才标为修改，通用显示偏好与非外观偏好不影响主题身份，配色键顺序不影响比较', () => {
-    const factory = { ...BUILTIN_APPEARANCE_PRESET, ...appearanceValues(DEFAULT_APPEARANCE_PREFERENCES), id: 'builtin-cupertino-liquid-glass', name: 'Cupertino Liquid Glass' };
+    const factory = { ...BUILTIN_APPEARANCE_PRESET, ...appearanceValues(DEFAULT_APPEARANCE_PREFERENCES), id: 'builtin-cupertino-liquid-glass', name: '液态玻璃' };
     expect(appearanceMatchesPreset(DEFAULT_APPEARANCE_PREFERENCES, factory)).toBe(true);
     expect(appearanceMatchesPreset({ ...DEFAULT_APPEARANCE_PREFERENCES, forceEmptySeed: true }, factory)).toBe(true);
     expect(appearanceMatchesPreset({ ...DEFAULT_APPEARANCE_PREFERENCES, themeMode: 'light', density: 'compact', corners: 'sharp', fontScale: 'small', motion: 'off', galleryFrostedCaption: false }, factory)).toBe(true);
@@ -401,6 +401,13 @@ describe('appearance preferences', () => {
 
   it('旧格式兼容；未知版本、无效选项和未支持的美化字段明确拒绝', () => {
     expect(readAppearancePresetImport('{"version":1,"presets":[{"name":"旧主题"}]}')[0].accentColor).toBe('#0d8bf2');
+    // 旧版主题文件和本地偏好若含已废弃的 background / workspaceBackgrounds 字段，导入与加载时静默忽略。
+    const importedLegacyBg = readAppearancePresetImport(JSON.stringify({ version: 3, presets: [{ name: '旧壁纸主题', background: { image: 'data:image/png;base64,AAAA', fit: 'cover', opacity: 1, tileSize: 128 } }] }))[0];
+    expect(importedLegacyBg.name).toBe('旧壁纸主题');
+    expect(importedLegacyBg).not.toHaveProperty('background');
+    const normalizedLegacyBg = normalizeAppearancePreferences({ background: { image: 'data:image/png;base64,AAAA' }, workspaceBackgrounds: { 'builtin-default': { light: { image: 'data:image/png;base64,AAAA' } } } });
+    expect(normalizedLegacyBg).not.toHaveProperty('background');
+    expect(normalizedLegacyBg).not.toHaveProperty('workspaceBackgrounds');
     for (const input of [
       { version: 999, presets: [{ name: '未来主题' }] },
       { version: 2, customCss: 'body{}', presets: [{ name: '不支持的样式' }] },

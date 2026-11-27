@@ -160,7 +160,7 @@ html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-the
 html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']):not(.dark) :where(.text-gray-300, .text-gray-400) { color: var(--color-gray-500); }
 html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']):not(.dark) :is(input, textarea)::placeholder { color: var(--color-gray-700); opacity: 1; }
 html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']):not(.dark) :is(button, a):not(:disabled)[class~='text-[var(--nai-accent)]'] { color: var(--nai-accent-text-800); }
-/* 壁纸提供环境色；编辑区薄透承托，作品预览不铺衬底，透明区域直接透出背景。 */
+/* 画布底色提供环境基调；编辑区薄透承托，作品预览不铺衬底，透明区域直接透出画布背景。 */
 html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) { --nai-scrollbar-track: transparent; }
 .lab-preview-stage {
   border: 0;
@@ -188,7 +188,7 @@ html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-the
   border-color: transparent;
   --nai-control-surface: color-mix(in srgb, var(--nai-panel-solid-surface) 24%, transparent);
 }
-/* 外层只排布模块与留白，各模块独立承托，间隙直接透出壁纸。 */
+/* 外层只排布模块与留白，各模块独立承托，间隙直接透出画布背景。 */
 html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .lab-editor-surface {
   --nai-global-opacity: initial;
   width: calc(100% - 1.5rem);
@@ -209,7 +209,7 @@ html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-the
   -webkit-backdrop-filter: blur(var(--nai-glass-blur, 22px)) saturate(var(--nai-glass-saturation, 135%));
   backdrop-filter: blur(var(--nai-glass-blur, 22px)) saturate(var(--nai-glass-saturation, 135%));
 }
-/* 夜间只加深编辑面与字段，明亮壁纸仍留给面板外的空间。 */
+/* 夜间只加深编辑面与字段，画布底色留给面板外的空间。 */
 html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']).dark .lab-editor-surface {
   --nai-editor-field-fill: 32%;
 }

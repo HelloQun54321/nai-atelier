@@ -23,14 +23,6 @@ describe('主题卡片独立预览', () => {
     expect(view.container.querySelector('[data-preview-mode="light"] [data-preview-part="content"]')?.getAttribute('style')).toContain('0%, transparent');
     expect(view.container.querySelector('[data-preview-mode="dark"] [data-preview-part="content"]')?.getAttribute('style')).toContain('60%, transparent');
   });
-  it('预览取保存的背景显示参数，缺少背景不残留之前的图片', () => {
-    const background = { image: 'data:image/png;base64,AAAA', fit: 'tile' as const, opacity: .8, tileSize: 64 };
-    const view = render(<AppearancePresetPreview preset={{ ...BUILTIN_APPEARANCE_PRESET, background }} isDark />);
-    const preview = view.container.querySelector('[data-preview-mode="dark"] [data-preview-part="background"]') as HTMLElement;
-    expect(preview.style.backgroundSize).toBe('auto, 64px auto');
-    view.rerender(<AppearancePresetPreview preset={BUILTIN_APPEARANCE_PRESET} isDark />);
-    expect(preview.style.backgroundSize).toBe('');
-  });
   it('预览使用自己的几何覆盖，强调色统一遵循全局选项而非主题明暗覆盖', () => {
     const view = render(<AppearancePresetPreview preset={{ ...BUILTIN_APPEARANCE_PRESET, details: { panelRadius: 16, dark: { accentColor: '#123456', panelRadius: 24 } } }} isDark accentColor="#8b5cf6" />);
     const preview = view.container.querySelector('[data-preview-mode="dark"]') as HTMLElement;

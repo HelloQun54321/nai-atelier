@@ -7,7 +7,7 @@
 
   **[简体中文](./README.md) · [繁體中文](./README.zh-TW.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md)**
 
-  [![Version](https://img.shields.io/badge/version-1.255.10-6366f1?style=flat-square)](./CHANGELOG.md)
+  [![Version](https://img.shields.io/badge/version-1.255.11-6366f1?style=flat-square)](./CHANGELOG.md)
   [![NovelAI](https://img.shields.io/badge/NovelAI-V4%20%7C%20V4.5%20%7C%20V5-8b5cf6?style=flat-square)](https://novelai.net/)
   [![Local First](https://img.shields.io/badge/data-local--first-10b981?style=flat-square)](#-本地数据主权与备份)
   [![Mobile](https://img.shields.io/badge/mobile-LAN%20optimized-0ea5e9?style=flat-square)](#-手机局域网创作体验)
@@ -278,13 +278,13 @@ curl --noproxy '*' -sS -i -X PUT 'http://127.0.0.1:3000/api/lan/tagger-remote-ac
 ### 🕶️ 沉浸式防窥、分享清洗与个性化主题
 
 - **安全模式与元数据清洗**：一键开启全局图片高强模糊防窥（点击临时窥视，移开或切走窗口自动重锁）；独立提供「图片元数据清洗」与 PNG／生成信息 JSON 下载切换，可在分享导出副本时一键剥离全部生成信息或仅剥离提示词（支持写入自定义签名）。
-- **液态玻璃主题与自定义壁纸**：出厂内置 **Cupertino Liquid Glass**（液态玻璃折射＋雾蓝／星空壁纸）与经典实色两套主题，开放明暗双版配色、本机字体、圆角密度、全局与实验室编辑面独立不透明度滑条、图库列数（桌面 1～7 列）及卡片磨砂／浮动开关，支持版本 3 JSON 导入导出与同工坊多设备共享。详见 [主题制作说明](./docs/THEMES.md) 与 [AI 主题提示词](./docs/THEME_AI_PROMPT.md)。
+- **个性主题与液态玻璃材质**：出厂内置 **NAI Atelier 默认** 与 **液态玻璃** 两套主题，开放明暗双版配色、本机字体、圆角密度、全局与实验室编辑面独立不透明度滑条、图库列数（桌面 1～7 列）及卡片磨砂／浮动开关，支持版本 3 JSON 导入导出与同工坊多设备共享。详见 [主题制作说明](./docs/THEMES.md) 与 [AI 主题提示词](./docs/THEME_AI_PROMPT.md)。
 
 <div align="center">
   <a href="./docs/screenshots/desktop-appearance-settings.webp">
     <img src="./docs/screenshots/desktop-appearance-settings.webp" width="560" alt="外观治理与安全防窥配置" />
   </a>
-  <p><em>液态玻璃主题细节、自定义明暗壁纸、图库列数与防窥隐私控制</em></p>
+  <p><em>液态玻璃主题细节、图库列数与防窥隐私控制</em></p>
 </div>
 
 ---

@@ -1,6 +1,6 @@
 # 制作和分享设计主题
 
-在「全局设置 → 外观与显示」可实时调整表面材质、明暗双版配色、工作区背景及玻璃光学细节；强调色（默认晴空蓝 `#0d8bf2`）、明暗模式、界面密度、圆角语言、字号、动效与图库展示开关均为通用显示偏好，切换主题预设时保持不变（所有主题不管明暗均遵循用户选择的强调色，不再由主题单独覆盖）。「另存当前主题」新建预设，「保存修改」覆盖自定义预设；内置「NAI Atelier 默认」（新安装与恢复出厂默认的白天浅色透光基准）与「Cupertino Liquid Glass」（液态玻璃）原件锁定，可另存副本或导出分享。给外部 AI 生成主题可直接复制 [THEME_AI_PROMPT.md](./THEME_AI_PROMPT.md)，界面交互约定见 [PRODUCT_DECISIONS.md](./PRODUCT_DECISIONS.md)。
+在「全局设置 → 外观与显示」可实时调整表面材质、明暗双版配色及玻璃光学细节；强调色（默认晴空蓝 `#0d8bf2`）、明暗模式、界面密度、圆角语言、字号、动效与图库展示开关均为通用显示偏好，切换主题预设时保持不变（所有主题不管明暗均遵循用户选择的强调色，不再由主题单独覆盖）。「另存当前主题」新建预设，「保存修改」覆盖自定义预设；内置「NAI Atelier 默认」（新安装与恢复出厂默认的白天浅色透光基准）与「液态玻璃」原件锁定，可另存副本或导出分享。给外部 AI 生成主题可直接复制 [THEME_AI_PROMPT.md](./THEME_AI_PROMPT.md)，界面交互约定见 [PRODUCT_DECISIONS.md](./PRODUCT_DECISIONS.md)。
 
 ## 示例与基础结构
 
@@ -41,20 +41,8 @@
 | `gallerySelectionFocus` | 布尔值（选中作品聚焦） | `true` |
 | `palette` | `{ light, dark }`，按需填写下方配色键 | 默认配色 |
 | `details` | 高级外观对象，支持 `light`／`dark` 局部覆盖 | 跟随基础外观 |
-| `background` | 旧版兼容单背景对象（本端覆盖按预设 ID × 明暗独立保存） | 无图片，用 `canvas` |
 
 `palette.light` / `palette.dark` 可选键：`canvas`（工作区背景）、`sidebar`（侧栏）、`toolbar`（工具栏与导航）、`panel`（面板与中性控件基色）、`text`（主要文字）、`mutedText`（次要文字）、`border`（边框）。其余中性色阶与前景对比色自动派生。
-
-## 工作区背景（`background`）
-
-上传上限 20 MB，前端自动缩至最长边 ≤1920px、转无元数据 WebP（data URL ≤1,000,000 字符）。本端背景按「预设 ID × 明暗」独立保存，不计入主题修改状态、不随主题导出泄漏本地图片。
-
-| 字段 | 允许值 | 缺省值 |
-| --- | --- | --- |
-| `image` | PNG／JPEG／WebP 的 base64 data URL，或内置 `/themes/wallpapers/cupertino-day.webp`、`/themes/wallpapers/cupertino-night.webp`（禁外链、SVG、脚本或 CSS） | 无 |
-| `fit` | `cover`（铺满）、`contain`（完整显示）、`tile`（平铺） | `cover` |
-| `opacity` | `0`～`1` 背景显示强度 | `1` |
-| `tileSize` | `32`～`1024` 整数（平铺单元像素宽） | `128` |
 
 ## 高级外观字段（`details`）
 
@@ -95,5 +83,5 @@
 
 ## 材质层级与共享存储约定
 
-- **材质语义分工**：全局背景在底层统一铺设并柔化；半透明主题下主页面内容滚入顶栏背后（由 `WorkspaceChrome` 测量高度留白）。实验室左侧各 `lab-module-section` 为独立玻璃面板（受 `labEditorOpacity` 独立控制），右侧预览透出背景不画棋盘格。通用内容分组用 `appearance-group`／`appearance-surface`（嵌套内层仅薄填充、不叠双层模糊），独立菜单／抽屉／浮层用 `appearance-panel appearance-overlay`／`appearance-popover`（至少保留 82% 阅读承托），图片与画布衬底标 `appearance-media`，高对比提示标 `appearance-contrast`。Windows 收集小窗同步当前主题材质与压缩壁纸副本在单 WPF 窗口内存合成，不取样桌面。
+- **材质语义分工**：全局工作区使用当前主题 `canvas` 底色；半透明主题下主页面内容滚入顶栏背后（由 `WorkspaceChrome` 测量高度留白）。实验室左侧各 `lab-module-section` 为独立玻璃面板（受 `labEditorOpacity` 独立控制），右侧预览透出画布底色不画棋盘格。通用内容分组用 `appearance-group`／`appearance-surface`（嵌套内层仅薄填充、不叠双层模糊），独立菜单／抽屉／浮层用 `appearance-panel appearance-overlay`／`appearance-popover`（至少保留 82% 阅读承托），图片与画布衬底标 `appearance-media`，高对比提示标 `appearance-contrast`。Windows 收集小窗同步当前主题配色与玻璃材质在单 WPF 窗口内渲染，不取样桌面。
 - **共享存储**：主题库保存在当前工坊 `settings` 表（`appearance_preset_v1:`），同工坊桌面与局域网手机共享列表，当前选用主题与未保存修改按设备独立；旧浏览器本地主题首次打开设置时幂等合入，独立 Android 使用自身工坊库。
