@@ -228,7 +228,7 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
   const [isImportingImage, setIsImportingImage] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isBaseImageDragActive, setIsBaseImageDragActive] = useState(false);
-  const [selectedMobileTab, setMobileTab] = useState<'canvas' | 'prompt' | 'reference' | 'params'>('canvas');
+  const [selectedMobileTab, setMobileTab] = useState<'canvas' | 'global' | 'character' | 'reference' | 'params'>('canvas');
   const runtime = useNaiRuntime();
   const modelInfo = getRuntimeNaiModelInfo(draft.params.model, runtime);
   const supportsReferences = operation === 'image-to-image'
@@ -1187,7 +1187,8 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
 
   const mobileTabs: readonly (readonly [typeof mobileTab, string])[] = [
     ['canvas', '底图'],
-    ['prompt', '提示'],
+    ['global', '全局'],
+    ['character', '角色'],
     ...(supportsReferences ? [['reference', '参考']] as const : []),
     ['params', '参数'],
   ];

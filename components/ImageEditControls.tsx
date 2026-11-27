@@ -80,8 +80,8 @@ interface ImageEditControlsProps {
   onResetFocusedRect?: () => void;
   normalization?: { sourceWidth: number; sourceHeight: number; targetWidth: number; targetHeight: number } | null;
   onNormalize?: (mode: ImageEditNormalizationMode) => void;
-  /** 当前编辑分区，参考独立于提示词；电脑与手机共用。 */
-  mobileTab?: 'canvas' | 'prompt' | 'reference' | 'params';
+  /** 当前编辑分区，全局、角色与参考分别独立；电脑与手机共用。 */
+  mobileTab?: 'canvas' | 'global' | 'character' | 'reference' | 'params';
 }
 
 const isModuleCollapsed = (layout: LabPageLayout, moduleId: keyof LabPageLayout['collapsed']) => Boolean(layout.collapsed[moduleId]);
@@ -197,7 +197,7 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
   return <PromptLibraryWorkspace key={operation} state={{ params: selectableParams, base: basePrompt, subject: sectionMatches ? sectionText : '', negative: draft.negativePrompt, classified: false }} onChange={next => onDraftChange({ params: next.params, prompt: mergePromptFields(next.base, next.subject), negativePrompt: next.negative, promptSource: 'custom' })}><div className="appearance-content chain-editor-main order-2 flex min-w-0 min-h-full w-full shrink-0 flex-col border-b border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900 lg:order-1 lg:w-1/2 lg:flex-1 lg:overflow-y-auto lg:border-b-0 lg:border-r">
     <PromptLibraryRandomButton purposes={LAB_PICTURE_PURPOSES} toolbarSlot={promptToolbarSlot ?? null} disabled={isBusy} />
     <div className="lab-editor-surface mx-auto flex w-full max-w-3xl flex-col gap-6 p-4 pb-36 md:p-6 md:pb-24">
-      <LabModuleSection moduleId="prompt" label={t("全局正面提示词")} defaultCollapsed={isModuleCollapsed(layout, 'prompt')} className={mobileTab === 'prompt' ? 'block' : 'hidden'}>
+      <LabModuleSection moduleId="prompt" label={t("全局正面提示词")} defaultCollapsed={isModuleCollapsed(layout, 'prompt')} className={mobileTab === 'global' ? 'block' : 'hidden'}>
         <section>
           <div className="mb-1.5 flex items-center justify-end gap-1">
             <span ref={promptClearActionSlotRef} />
@@ -219,7 +219,7 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
         </section>
       </LabModuleSection>
 
-      <LabModuleSection moduleId="negative" label={t("全局负面提示词")} defaultCollapsed={isModuleCollapsed(layout, 'negative')} className={mobileTab === 'prompt' ? 'block' : 'hidden'}>
+      <LabModuleSection moduleId="negative" label={t("全局负面提示词")} defaultCollapsed={isModuleCollapsed(layout, 'negative')} className={mobileTab === 'global' ? 'block' : 'hidden'}>
         <section className={isNaiMediumModel(selectableParams.model) ? 'nai-model-locked' : undefined} title={isNaiMediumModel(selectableParams.model) ? t('Medium 不支持负面提示词') : undefined}>
           <div className="mb-1.5 flex items-center justify-end gap-1">
             <span ref={negativeClearActionSlotRef} />
@@ -243,6 +243,7 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
       </LabModuleSection>
 
       <ChainEditorCharacters
+        bare
         scopeKey={operation}
         params={selectableParams}
         setParams={params => onDraftChange({ params })}
@@ -265,7 +266,7 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
         markPresetSectionModified={() => undefined}
         markChange={() => undefined}
         activeLabLayout={layout}
-        mobileEditorTab={mobileTab === 'prompt' ? 'character' : 'global'}
+        mobileEditorTab={mobileTab === 'character' ? 'character' : 'global'}
         addCharacter={() => {
           const characters = selectableParams.characters || [];
           const maximum = getRuntimeNaiModelInfo(selectableParams.model, runtime).maxCharacters;

@@ -83,7 +83,7 @@ const params = {
   ucPreset: 4,
 };
 
-const renderControls = (operation: 'image-to-image' | 'inpaint' | 'outpaint', manualMaskEditing = false, safeMode = false, tagAssistEnabled = false, paramsPatch: Partial<NAIParams> = {}, mobileTab: 'canvas' | 'prompt' | 'reference' | 'params' = 'canvas', positionSource?: { image: string; width: number; height: number }, focused = operation === 'inpaint') => {
+const renderControls = (operation: 'image-to-image' | 'inpaint' | 'outpaint', manualMaskEditing = false, safeMode = false, tagAssistEnabled = false, paramsPatch: Partial<NAIParams> = {}, mobileTab: 'canvas' | 'global' | 'character' | 'reference' | 'params' = 'canvas', positionSource?: { image: string; width: number; height: number }, focused = operation === 'inpaint') => {
   const draft = createLabImageEditDraft(operation, 'blue bottle', 'low quality', { ...params, ...paramsPatch },
     { focused, ...(operation === 'outpaint' ? { expansion: { top: 0, bottom: 0, left: 640, right: 704 } } : {}) });
   const onManualMaskEditingChange = vi.fn();
@@ -222,7 +222,7 @@ describe('ImageEditControls', () => {
       allChains: [], chainsLoading: true, showCharacterReference: true, onRetryChains,
     };
     const view = render(React.createElement(ImageEditPanel, props));
-    fireEvent.click(screen.getByRole('tab', { name: '提示' }));
+    fireEvent.click(screen.getByRole('tab', { name: '角色' }));
     fireEvent.click(screen.getByRole('button', { name: '角色 1 的更多操作' }));
     fireEvent.click(screen.getByRole('button', { name: '从角色库引用' }));
     expect(screen.getByText('加载中…')).toBeTruthy();
@@ -237,7 +237,7 @@ describe('ImageEditControls', () => {
   });
 
   it.each(['image-to-image', 'inpaint', 'outpaint'] as const)('%s 正负词分卡展示且清空互不串改', operation => {
-    const { onDraftChange } = renderControls(operation, false, false, false, {}, 'prompt');
+    const { onDraftChange } = renderControls(operation, false, false, false, {}, 'global');
     const positive = screen.getByRole('textbox', { name: '全局正面提示词' }) as HTMLTextAreaElement;
     const negative = screen.getByRole('textbox', { name: '全局负面提示词' }) as HTMLTextAreaElement;
     const [clearPositive, clearNegative] = screen.getAllByRole('button', { name: '清空当前提示词' });
@@ -345,7 +345,7 @@ describe('ImageEditControls', () => {
   it.each(['image-to-image', 'inpaint', 'outpaint'] as const)('%s 定位区按原图比例且沿用模型能力，手动定位原子更新开关和角色', operation => {
     const character = { id: 'role', prompt: 'girl', negativePrompt: 'hat', x: 0.223, y: 0.887 };
     const { onDraftChange } = renderControls(operation, false, false, false,
-      { model: 'nai-diffusion-5-full', width: 1792, height: 768, characters: [character], useCoords: false }, 'prompt',
+      { model: 'nai-diffusion-5-full', width: 1792, height: 768, characters: [character], useCoords: false }, 'character',
       { image: 'blob:original', width: 1280, height: 720 });
     fireEvent.click(screen.getByRole('button', { name: '角色定位' }));
     expect(screen.getByText('自由定位 · 1280 × 720')).toBeTruthy();
@@ -361,7 +361,7 @@ describe('ImageEditControls', () => {
     const tag = vi.spyOn(imageTaggerService, 'tagFile').mockResolvedValue({ model: 'selected', threshold: 0.53, characterThreshold: 0.85, tags: [{ name: 'sitting', category: 'general', confidence: 0.9 }], character: [], general: [], rating: null });
     vi.spyOn(imageTaggerService, 'getStatus').mockResolvedValue({ model: 'selected', downloaded: true, models: [], busy: false, downloadingModel: null });
     try {
-      const { onDraftChange, onPromptChange, onSelectImageSource, onPasteImage } = renderControls(operation, false, false, false, { characters: [character] }, 'prompt');
+      const { onDraftChange, onPromptChange, onSelectImageSource, onPasteImage } = renderControls(operation, false, false, false, { characters: [character] }, 'character');
       const tools = screen.getByRole('button', { name: '粘贴反推' }).closest('.character-tools')!;
       expect(tools.contains(screen.getByRole('button', { name: '角色 1 的更多操作' }))).toBe(true);
       expect(screen.getByRole('button', { name: '粘贴反推' }).textContent).toBe('');
@@ -405,7 +405,7 @@ describe('ImageEditControls', () => {
         strength: draft.strength, noise: draft.noise, brushSize: draft.brushSize,
         focused: draft.focused, minimumContextArea: draft.minimumContextArea,
         tool: 'brush', manualMaskEditing: false, safeMode: false, tagAssistEnabled: false,
-        expansion: draft.expansion, apiKey: 'test-key', notify: vi.fn(), mobileTab: 'prompt',
+        expansion: draft.expansion, apiKey: 'test-key', notify: vi.fn(), mobileTab: 'character',
         onPromptChange: vi.fn(), onNegativePromptChange: vi.fn(), onPromptSource: vi.fn(),
         onDraftChange: applyDraft, onFileChange: vi.fn(), onPasteImage: vi.fn(), onSelectImageSource: vi.fn(),
         onStrengthChange: vi.fn(), onNoiseChange: vi.fn(), onBrushSizeChange: vi.fn(), onFocusedChange: vi.fn(),
@@ -858,12 +858,13 @@ describe('ImageEditPreview', () => {
         tagAssistEnabled: false,
       }));
 
-      // 图生图：底图 / 提示 / 参数
+      // 图生图：底图 / 全局 / 角色 / 参数
       expect(screen.getByRole('tab', { name: '底图' })).toBeTruthy();
-      expect(screen.getByRole('tab', { name: '提示' })).toBeTruthy();
+      expect(screen.getByRole('tab', { name: '全局' })).toBeTruthy();
+      expect(screen.getByRole('tab', { name: '角色' })).toBeTruthy();
       expect(screen.getByRole('tab', { name: '参数' })).toBeTruthy();
 
-      // 切换到局部重绘：画板 / 提示 / 参数
+      // 切换到局部重绘：底图 / 全局 / 角色 / 参数
       rerender(React.createElement(ImageEditPanel, {
         baseImage: null,
         previewImage: null,
@@ -885,10 +886,11 @@ describe('ImageEditPreview', () => {
         tagAssistEnabled: false,
       }));
       expect(screen.getByRole('tab', { name: '底图' })).toBeTruthy();
-      expect(screen.getByRole('tab', { name: '提示' })).toBeTruthy();
+      expect(screen.getByRole('tab', { name: '全局' })).toBeTruthy();
+      expect(screen.getByRole('tab', { name: '角色' })).toBeTruthy();
       expect(screen.getByRole('tab', { name: '参数' })).toBeTruthy();
 
-      // 切换到扩图：底图 / 提示 / 参数
+      // 切换到扩图：底图 / 全局 / 角色 / 参数
       rerender(React.createElement(ImageEditPanel, {
         baseImage: null,
         previewImage: null,
@@ -910,7 +912,8 @@ describe('ImageEditPreview', () => {
         tagAssistEnabled: false,
       }));
       expect(screen.getByRole('tab', { name: '底图' })).toBeTruthy();
-      expect(screen.getByRole('tab', { name: '提示' })).toBeTruthy();
+      expect(screen.getByRole('tab', { name: '全局' })).toBeTruthy();
+      expect(screen.getByRole('tab', { name: '角色' })).toBeTruthy();
       expect(screen.getByRole('tab', { name: '参数' })).toBeTruthy();
     });
 
@@ -923,7 +926,7 @@ describe('ImageEditPreview', () => {
         onGenerate: vi.fn(), onOpenLightbox: vi.fn(), getDownloadFilename: () => 'test.png', tagAssistEnabled: false,
       };
       const { container, rerender } = render(React.createElement(ImageEditPanel, props));
-      expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['底图', '提示', '参考', '参数']);
+      expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['底图', '全局', '角色', '参考', '参数']);
       const reference = screen.getByTestId('character-reference-manager');
       const module = reference.closest('[data-lab-module]')!;
       expect(module.classList.contains('hidden')).toBe(true);
@@ -931,14 +934,14 @@ describe('ImageEditPreview', () => {
       expect(module.classList.contains('hidden')).toBe(false);
       expect(container.querySelector('[data-lab-module="prompt"]')!.classList.contains('hidden')).toBe(true);
       expect(Boolean(screen.queryByTestId('vibe-manager'))).toBe(operation === 'image-to-image');
-      fireEvent.click(screen.getByRole('tab', { name: '提示' }));
+      fireEvent.click(screen.getByRole('tab', { name: '全局' }));
       expect(module.classList.contains('hidden')).toBe(true);
       fireEvent.click(screen.getByRole('tab', { name: '参考' }));
       expect(screen.getByTestId('character-reference-manager')).toBe(reference);
       for (const model of ['nai-diffusion-5-full', 'nai-diffusion-5-curated', 'nai-diffusion-5-full-medium']) {
         rerender(React.createElement(ImageEditPanel, { ...props, draft: { ...draft, params: { ...draft.params, model } } }));
         expect(screen.queryByRole('tab', { name: '参考' })).toBeNull();
-        expect(screen.getAllByRole('tab')).toHaveLength(3);
+        expect(screen.getAllByRole('tab')).toHaveLength(4);
         expect(screen.getAllByRole('tab')[0].getAttribute('aria-selected')).toBe('true');
       }
       rerender(React.createElement(ImageEditPanel, props));
@@ -1008,10 +1011,11 @@ describe('ImageEditPreview', () => {
         tagAssistEnabled: false,
       };
 
-      // mobileTab = 'canvas' 时：baseImage 是 block，prompt 和 params 是 hidden
+      // mobileTab = 'canvas' 时：baseImage 是 block，全局、角色和参数是 hidden
       const { container, rerender } = render(React.createElement(ImageEditControls, { ...baseProps, mobileTab: 'canvas' }));
       const baseImageSection = container.querySelector('[data-lab-module="baseImage"]');
       const promptSection = container.querySelector('[data-lab-module="prompt"]');
+      const negativeSection = container.querySelector('[data-lab-module="negative"]');
       const paramsSection = container.querySelector('[data-lab-module="params"]');
       const editSettingsSection = container.querySelector('[data-lab-module="editSettings"]');
       const charactersSection = container.querySelector('[data-lab-module="characters"]');
@@ -1019,22 +1023,33 @@ describe('ImageEditPreview', () => {
       expect(baseImageSection?.className).toContain('block');
       expect(baseImageSection?.classList.contains('hidden')).toBe(false);
       expect(promptSection?.classList.contains('hidden')).toBe(true);
+      expect(negativeSection?.classList.contains('hidden')).toBe(true);
       expect(paramsSection?.classList.contains('hidden')).toBe(true);
       expect(editSettingsSection?.classList.contains('hidden')).toBe(true);
       expect(charactersSection?.classList.contains('hidden')).toBe(true);
 
-      // mobileTab = 'prompt' 时：prompt 是 block，baseImage 和 params 是 hidden
-      rerender(React.createElement(ImageEditControls, { ...baseProps, mobileTab: 'prompt' }));
+      // mobileTab = 'global' 时：全局正负是 block，底图、角色和参数是 hidden
+      rerender(React.createElement(ImageEditControls, { ...baseProps, mobileTab: 'global' }));
       expect(baseImageSection?.classList.contains('hidden')).toBe(true);
       expect(promptSection?.className).toContain('block');
       expect(promptSection?.classList.contains('hidden')).toBe(false);
+      expect(negativeSection?.classList.contains('hidden')).toBe(false);
+      expect(charactersSection?.classList.contains('hidden')).toBe(true);
+      expect(paramsSection?.classList.contains('hidden')).toBe(true);
+
+      // mobileTab = 'character' 时：角色是 block，底图、全局和参数是 hidden
+      rerender(React.createElement(ImageEditControls, { ...baseProps, mobileTab: 'character' }));
+      expect(baseImageSection?.classList.contains('hidden')).toBe(true);
+      expect(promptSection?.classList.contains('hidden')).toBe(true);
+      expect(negativeSection?.classList.contains('hidden')).toBe(true);
       expect(charactersSection?.classList.contains('hidden')).toBe(false);
       expect(paramsSection?.classList.contains('hidden')).toBe(true);
 
-      // mobileTab = 'params' 时：params 与 editSettings 是 block，baseImage 和 prompt 是 hidden
+      // mobileTab = 'params' 时：params 与 editSettings 是 block，其余是 hidden
       rerender(React.createElement(ImageEditControls, { ...baseProps, mobileTab: 'params' }));
       expect(baseImageSection?.classList.contains('hidden')).toBe(true);
       expect(promptSection?.classList.contains('hidden')).toBe(true);
+      expect(negativeSection?.classList.contains('hidden')).toBe(true);
       expect(charactersSection?.classList.contains('hidden')).toBe(true);
       expect(paramsSection?.className).toContain('block');
       expect(paramsSection?.classList.contains('hidden')).toBe(false);

@@ -81,16 +81,16 @@ describe('图生图输出尺寸与提交副本', () => {
         sectionNegatives: { 'directory:scene': 'city', presentation: 'multiple panels' },
         sectionMeta: { 'directory:scene': { directoryName: '场景', directoryPath: ['环境', '场景'] } } } } };
     render(<Harness operation={operation} patch={patch} />);
-    fireEvent.click(screen.getByRole('tab', { name: '提示' }));
+    fireEvent.click(screen.getByRole('tab', { name: '全局' }));
     const positive = screen.getByDisplayValue(patch.prompt) as HTMLTextAreaElement;
     await waitFor(() => expect(positive.disabled).toBe(false));
     const before = screen.getByTestId('prompt-draft').textContent;
     expect(screen.queryByRole('tab', { name: '画面' })).toBeNull();
     expect(screen.queryByRole('button', { name: '其他画面补充' })).toBeNull();
     expect(screen.queryByRole('textbox', { name: '环境 / 场景' })).toBeNull();
-    expect((screen.getByPlaceholderText('输入本次负面提示词') as HTMLTextAreaElement).value).toBe('lowres, city, multiple panels');
+    expect((screen.getByRole('textbox', { name: '全局负面提示词' }) as HTMLTextAreaElement).value).toBe('lowres, city, multiple panels');
     fireEvent.click(screen.getByRole('tab', { name: '底图' }));
-    fireEvent.click(screen.getByRole('tab', { name: '提示' }));
+    fireEvent.click(screen.getByRole('tab', { name: '全局' }));
     expect(screen.getByTestId('prompt-draft').textContent).toBe(before);
     fireEvent.change(positive, { target: { value: patch.prompt + ', birds' } });
     let draft = JSON.parse(screen.getByTestId('prompt-draft').textContent!) as LabImageEditDraft;
@@ -109,10 +109,10 @@ describe('图生图输出尺寸与提交副本', () => {
     const patch = { prompt: 'artist:test, red dress, forest', negativePrompt: 'lowres', params: { ...params,
       _promptSections: { wardrobe: 'red dress', scene: 'forest', sectionNegatives: { scene: 'city' } } } };
     render(<Harness operation={operation} patch={patch} />);
-    fireEvent.click(screen.getByRole('tab', { name: '提示' }));
+    fireEvent.click(screen.getByRole('tab', { name: '全局' }));
     const positive = screen.getByDisplayValue(patch.prompt) as HTMLTextAreaElement;
     await waitFor(() => expect(positive.disabled).toBe(false));
-    fireEvent.change(screen.getByPlaceholderText('输入本次负面提示词'), { target: { value: 'lowres, city, blurry' } });
+    fireEvent.change(screen.getByRole('textbox', { name: '全局负面提示词' }), { target: { value: 'lowres, city, blurry' } });
     let draft = JSON.parse(screen.getByTestId('prompt-draft').textContent!) as LabImageEditDraft;
     expect(draft.prompt).toBe(patch.prompt);
     expect(draft.negativePrompt).toBe('lowres, city, blurry');
@@ -131,14 +131,14 @@ describe('图生图输出尺寸与提交副本', () => {
       model: 'nai-diffusion-5-full-medium', _promptSections: { 'directory:scene': 'forest', sectionNegatives: { 'directory:scene': 'city' } } } }} />);
     const positive = screen.getByDisplayValue('artist:test, forest') as HTMLTextAreaElement;
     await waitFor(() => expect(positive.disabled).toBe(false));
-    const negative = screen.getByPlaceholderText('输入本次负面提示词') as HTMLTextAreaElement;
+    const negative = screen.getByRole('textbox', { name: '全局负面提示词' }) as HTMLTextAreaElement;
     expect(negative.disabled).toBe(true);
     expect(negative.value).toBe('lowres, city');
     expect(negative.closest('.nai-model-locked')).not.toBeNull();
   });
   it.each(['image-to-image', 'inpaint', 'outpaint'] as const)('%s 的 Medium 全局负面词保持原文且灰白禁用，正向词仍可用', async operation => {
     render(<Harness operation={operation} patch={{ params: { ...params, model: 'nai-diffusion-5-full-medium' } }} />);
-    const negative = screen.getByPlaceholderText('输入本次负面提示词') as HTMLTextAreaElement;
+    const negative = screen.getByRole('textbox', { name: '全局负面提示词' }) as HTMLTextAreaElement;
     expect(negative.disabled).toBe(true);
     expect(negative.value).toBe('negative');
     expect(negative.closest('.nai-model-locked')).not.toBeNull();
