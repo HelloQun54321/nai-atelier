@@ -638,7 +638,7 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
           )}
         </div>
       ) : (
-        <ToolbarButton aria-label={t('批量选择图片')} title={t('批量选择图片')} disabled={Boolean(busy) || !filtered.some(item => editableIds.has(item.id))} onClick={() => { if (workGroup) closeGroup(); setSelectedIds(new Set()); setSelectionMode(true); }} className="mobile-touch !px-2.5 max-md:hidden md:!px-3"><ListChecks /><span className="toolbar-responsive-label hidden md:inline">{t('多选')}</span></ToolbarButton>
+        <ToolbarButton aria-label={t('批量选择图片')} title={t('批量选择图片')} disabled={Boolean(busy) || !filtered.some(item => editableIds.has(item.id))} onClick={() => { if (workGroup) closeGroup(); setSelectedIds(new Set()); setSelectionMode(true); }} className="mobile-touch !px-2.5 max-md:hidden md:!px-3 md:min-w-[92px]"><ListChecks /><span className="toolbar-responsive-label hidden md:inline">{t('多选')}</span></ToolbarButton>
       )}
       <ToolbarButton tone="primary" aria-label={t("加入收藏库")} disabled={currentUser.role === 'guest' || Boolean(busy)} onClick={() => openImport()} className="mobile-touch !px-2.5 md:!px-3"><Plus /><span className="toolbar-responsive-label hidden md:inline">{t("加入收藏库")}</span></ToolbarButton>
       {/* 手机顶栏保留文件夹、搜索、筛选与「加入收藏库」，多选收进「更多」。 */}

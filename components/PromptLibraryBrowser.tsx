@@ -621,7 +621,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
           ]}
         />
       ) : (
-        <ToolbarButton className="max-md:hidden !px-2.5" disabled={bulkBusy || !shown.length} onClick={() => void beginSelection()} aria-label={t('多选')} title={t('多选')}>
+        <ToolbarButton className="max-md:hidden !px-2.5 xl:min-w-[92px]" disabled={bulkBusy || !shown.length} onClick={() => void beginSelection()} aria-label={t('多选')} title={t('多选')}>
           <ListChecks className="h-4 w-4" /><span className="toolbar-responsive-label hidden xl:inline">{t('多选')}</span>
         </ToolbarButton>
       ))}

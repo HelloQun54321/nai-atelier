@@ -50,7 +50,7 @@ export interface SelectionActionMenuProps {
 }
 
 const SELECTION_TOOL_BTN_CLASS =
-  'mobile-touch inline-flex h-7 items-center justify-center gap-1 rounded-lg border border-gray-200/80 bg-gray-100/70 px-1.5 text-xs font-semibold text-gray-700 transition hover:border-gray-300 hover:bg-gray-200/70 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-200 dark:hover:border-gray-600 dark:hover:bg-gray-800';
+  'mobile-touch inline-flex h-7 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-gray-200/80 bg-gray-100/70 px-1.5 text-xs font-semibold text-gray-700 transition hover:border-gray-300 hover:bg-gray-200/70 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-200 dark:hover:border-gray-600 dark:hover:bg-gray-800';
 
 const SELECTION_MENU_ITEM_CLASS =
   'mobile-touch flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] font-medium text-gray-700 transition hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-40 dark:text-gray-200 dark:hover:bg-gray-800/80 [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0';
@@ -221,7 +221,7 @@ export const SelectionActionMenu: React.FC<SelectionActionMenuProps> = ({
       role="group"
       aria-label={t('多选操作')}
       data-selection-active={hasSelection ? 'true' : 'false'}
-      className={`relative inline-flex h-10 flex-none items-stretch overflow-hidden rounded-[var(--workspace-control-radius,0.75rem)] border transition-colors ${
+      className={`relative inline-flex h-10 min-w-[92px] flex-none items-stretch overflow-hidden rounded-[var(--workspace-control-radius,0.75rem)] border transition-colors ${
         hasSelection
           ? 'border-indigo-700 bg-indigo-700 text-white shadow-sm shadow-indigo-500/15 dark:border-indigo-500/60 dark:bg-indigo-600'
           : 'border-indigo-300/80 bg-indigo-50/90 text-indigo-700 dark:border-indigo-700/70 dark:bg-indigo-950/50 dark:text-indigo-300'
@@ -234,7 +234,7 @@ export const SelectionActionMenu: React.FC<SelectionActionMenuProps> = ({
         aria-expanded={open}
         aria-haspopup="dialog"
         onClick={() => setOpen(value => !value)}
-        className={`inline-flex h-full items-center gap-1 pl-2 pr-1 text-xs font-semibold outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 [&_svg]:shrink-0 ${
+        className={`inline-flex h-full flex-1 items-center justify-center gap-1 pl-2 pr-1 text-xs font-semibold outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 [&_svg]:shrink-0 ${
           hasSelection
             ? 'hover:bg-white/15 active:bg-white/20'
             : 'hover:bg-indigo-500/10 active:bg-indigo-500/15 dark:hover:bg-indigo-400/15'

@@ -629,7 +629,7 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
               ]}
             />
           ) : (
-            <ToolbarButton className="max-md:hidden" aria-label={t('批量选择风格串')} title={t('批量选择风格串')} disabled={syncSelection.busy} onClick={beginSelection}>
+            <ToolbarButton className="max-md:hidden xl:min-w-[92px]" aria-label={t('批量选择风格串')} title={t('批量选择风格串')} disabled={syncSelection.busy} onClick={beginSelection}>
               <ListChecks className="h-4 w-4" /><span className="toolbar-responsive-label hidden xl:inline">{t('多选')}</span>
             </ToolbarButton>
           ))}

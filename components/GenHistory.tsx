@@ -1156,7 +1156,6 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                                 countLabel={t("已选 {0} 张", [selectedIds.size])}
                                 progressLabel={bulkDownloadProgress ? `${bulkDownloadProgress.completed}/${bulkDownloadProgress.total}` : undefined}
                                 busy={moveBusy || Boolean(bulkDownloadProgress)}
-                                selectAllLabel="全选本页"
                                 selectAllAriaLabel="全选本页"
                                 onSelectAll={selectCurrentPage}
                                 invertLabel="反选"
@@ -1198,7 +1197,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                                 ]}
                             />
                         ) : (
-                            <ToolbarButton aria-label={t("批量选择图片")} title={t("批量选择图片")} onClick={() => { setSelectionMode(true); setSelectedIds(new Set()); setShowCleanMenu(false); }} disabled={migrationProgress !== null} className="history-icon-compact max-md:hidden">
+                            <ToolbarButton aria-label={t("批量选择图片")} title={t("批量选择图片")} onClick={() => { setSelectionMode(true); setSelectedIds(new Set()); setShowCleanMenu(false); }} disabled={migrationProgress !== null} className="history-icon-compact max-md:hidden lg:min-w-[92px]">
                                 <ListChecks /><span className="history-button-label">{t("多选")}</span>
                             </ToolbarButton>
                         )}
