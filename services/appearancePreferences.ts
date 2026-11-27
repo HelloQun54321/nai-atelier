@@ -52,6 +52,7 @@ export const DEFAULT_LAB_MODULE_COLLAPSED: LabModuleCollapsedPreferences = {
 const DEFAULT_LAB_EDIT_MODULE_COLLAPSED: LabPageLayout['collapsed'] = {
   baseImage: false,
   prompt: false,
+  negative: false,
   characters: false,
   characterReference: false,
   vibe: false,

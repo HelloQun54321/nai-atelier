@@ -6,7 +6,7 @@ import { CharacterParams, ImageEditCanvasExpansion, ImageEditOperation, ImageToI
 import { DEFAULT_LAB_PAGE_LAYOUTS, LabPageLayout } from '../services/appearancePreferences';
 import { isNaiMediumModel, getRuntimeNaiModelInfo } from '../services/naiModels';
 import { useNaiRuntime } from '../services/naiRuntime';
-import { getImageToImageOutputDimensions, IMAGE_EDIT_MAX_DIMENSION, IMAGE_EDIT_MIN_DIMENSION, IMAGE_TO_IMAGE_PRESETS, ImageEditNormalizationMode, isSameOutpaintExpansion, snapImageEditDimensions, validateImageEditDimensions } from '../services/imageEdit';
+import { getImageToImageOutputDimensions, IMAGE_EDIT_MAX_DIMENSION, IMAGE_EDIT_MIN_DIMENSION, ImageEditNormalizationMode, isSameOutpaintExpansion, snapImageEditDimensions, validateImageEditDimensions } from '../services/imageEdit';
 import { ChainEditorParams } from './ChainEditorParams';
 import { CharacterReferenceManager } from './CharacterReferenceManager';
 import { ImageEditCanvas, ImageEditCanvasProps } from './ImageEditCanvas';
@@ -198,37 +198,47 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
     <PromptLibraryRandomButton purposes={LAB_PICTURE_PURPOSES} toolbarSlot={promptToolbarSlot ?? null} disabled={isBusy} />
     <div className="lab-editor-surface mx-auto flex w-full max-w-3xl flex-col gap-6 p-4 pb-36 md:p-6 md:pb-24">
       <LabModuleSection moduleId="prompt" label={t("全局正面提示词")} defaultCollapsed={isModuleCollapsed(layout, 'prompt')} className={mobileTab === 'prompt' ? 'block' : 'hidden'}>
-        <section className="space-y-4">
-          <div>
-            <div className="mb-2 flex items-center justify-between gap-3">
-              <span className="text-sm font-semibold text-gray-800 dark:text-gray-100">
-                {operation === 'outpaint' ? t("扩图提示词") : operation === 'inpaint' ? t("重绘提示词") : t("图生图提示词")}
-              </span>
-              <div className="flex items-center gap-2">
-                <span ref={promptClearActionSlotRef} />
-                <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-meta font-medium text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300">
-                  {draft.promptSource === 'history' ? t("底图原提示词") : draft.promptSource === 'current' ? t("文生图提示词") : t("自定义编辑提示词")}
-                </span>
-
-              </div>
-            </div>
-            <TagAutocompleteTextarea
-              clearActionSlotRef={promptClearActionSlotRef}
-              libraryField={{ lockedSection: 'saved' }}
-              promptTidy={{ notify, hideProofread: true }}
-              onCopy={val => { void navigator.clipboard?.writeText(val); notify(t("提示词已复制")); }}
-              copyTitle={t("复制提示词")}
-              tagAssistEnabled={tagAssistEnabled}
-              disabled={isBusy}
-              value={draft.prompt}
-              onValueChange={value => onDraftChange({ prompt: value, promptSource: 'custom', negativePrompt: getEditableGlobalNegative(draft.negativePrompt, selectableParams._promptSections), params: { ...selectableParams, _promptSections: undefined } })}
-              className="min-h-28 w-full resize-y rounded-lg border border-gray-300 bg-gray-50 p-3 font-mono text-sm font-normal leading-relaxed text-gray-900 outline-none focus:ring-1 focus:ring-indigo-500/50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
-              placeholder=""
-            />
+        <section>
+          <div className="mb-1.5 flex items-center justify-end gap-1">
+            <span ref={promptClearActionSlotRef} />
           </div>
-          <div className={isNaiMediumModel(selectableParams.model) ? 'nai-model-locked' : undefined} title={isNaiMediumModel(selectableParams.model) ? t('Medium 不支持负面提示词') : undefined}><div className="mb-2 flex items-center justify-between gap-3"><label className="text-sm font-semibold text-gray-800 dark:text-gray-100">{t("全局负面提示词")}</label><span ref={negativeClearActionSlotRef} /></div><TagAutocompleteTextarea libraryField={{ negative: true }} clearActionSlotRef={negativeClearActionSlotRef} onCopy={val => { void navigator.clipboard?.writeText(val); notify(t("全局负面提示词已复制")); }} copyTitle={t("复制全局负面提示词")} aria-label={t('全局负面提示词')} tagAssistEnabled={tagAssistEnabled && !isNaiMediumModel(selectableParams.model)} disabled={isBusy || isNaiMediumModel(selectableParams.model)} value={getEditableGlobalNegative(draft.negativePrompt, selectableParams._promptSections)} onValueChange={value => {
-            onDraftChange({ negativePrompt: value, params: { ...selectableParams, _promptSections: selectableParams._promptSections && { ...selectableParams._promptSections, sectionNegatives: undefined } } });
-          }} className="min-h-20 w-full resize-y rounded-lg border border-gray-300 bg-gray-50 p-3 font-mono text-sm font-normal leading-relaxed text-gray-900 outline-none focus:ring-1 focus:ring-indigo-500/50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100" placeholder="" /></div>
+          <TagAutocompleteTextarea
+            aria-label={t('全局正面提示词')}
+            clearActionSlotRef={promptClearActionSlotRef}
+            libraryField={{ lockedSection: 'saved' }}
+            promptTidy={{ notify, hideProofread: true }}
+            onCopy={val => { void navigator.clipboard?.writeText(val); notify(t("提示词已复制")); }}
+            copyTitle={t("复制提示词")}
+            tagAssistEnabled={tagAssistEnabled}
+            disabled={isBusy}
+            value={draft.prompt}
+            onValueChange={value => onDraftChange({ prompt: value, promptSource: 'custom', negativePrompt: getEditableGlobalNegative(draft.negativePrompt, selectableParams._promptSections), params: { ...selectableParams, _promptSections: undefined } })}
+            className="min-h-28 w-full resize-y rounded-lg border border-gray-200 bg-gray-50 p-3 font-mono text-sm font-normal leading-relaxed text-gray-900 outline-none focus:ring-1 focus:ring-indigo-500/50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-gray-800 dark:bg-gray-800 dark:text-gray-100"
+            placeholder=""
+          />
+        </section>
+      </LabModuleSection>
+
+      <LabModuleSection moduleId="negative" label={t("全局负面提示词")} defaultCollapsed={isModuleCollapsed(layout, 'negative')} className={mobileTab === 'prompt' ? 'block' : 'hidden'}>
+        <section className={isNaiMediumModel(selectableParams.model) ? 'nai-model-locked' : undefined} title={isNaiMediumModel(selectableParams.model) ? t('Medium 不支持负面提示词') : undefined}>
+          <div className="mb-1.5 flex items-center justify-end gap-1">
+            <span ref={negativeClearActionSlotRef} />
+          </div>
+          <TagAutocompleteTextarea
+            libraryField={{ negative: true }}
+            clearActionSlotRef={negativeClearActionSlotRef}
+            onCopy={val => { void navigator.clipboard?.writeText(val); notify(t("全局负面提示词已复制")); }}
+            copyTitle={t("复制全局负面提示词")}
+            aria-label={t('全局负面提示词')}
+            tagAssistEnabled={tagAssistEnabled && !isNaiMediumModel(selectableParams.model)}
+            disabled={isBusy || isNaiMediumModel(selectableParams.model)}
+            value={getEditableGlobalNegative(draft.negativePrompt, selectableParams._promptSections)}
+            onValueChange={value => {
+              onDraftChange({ negativePrompt: value, params: { ...selectableParams, _promptSections: selectableParams._promptSections && { ...selectableParams._promptSections, sectionNegatives: undefined } } });
+            }}
+            className="min-h-20 w-full resize-y rounded-lg border border-gray-200 bg-gray-50 p-3 font-mono text-sm font-normal leading-relaxed text-gray-900 outline-none focus:ring-1 focus:ring-indigo-500/50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-gray-800 dark:bg-gray-800 dark:text-gray-100"
+            placeholder=""
+          />
         </section>
       </LabModuleSection>
 
@@ -439,45 +449,6 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
 
       <LabModuleSection moduleId="editSettings" label={t("编辑参数")} defaultCollapsed={isModuleCollapsed(layout, 'editSettings')} className={mobileTab === 'params' ? 'block' : 'hidden'}>
         <section className="space-y-4">
-          {operation === 'image-to-image' && (
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-gray-600 dark:text-gray-300">{t("场景预设")}</span>
-                <span className="text-micro text-gray-400 dark:text-gray-500">{t("点击套用后仍可微调")}</span>
-              </div>
-              <div className="grid grid-cols-3 gap-1.5" role="group" aria-label={t("图生图场景预设")}>
-                {IMAGE_TO_IMAGE_PRESETS.map(preset => {
-                  const active = Math.abs(strength - preset.strength) < 0.005 && Math.abs(noise - preset.noise) < 0.005;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      disabled={isBusy}
-                      aria-pressed={active}
-                      title={`${t(preset.description)}（Strength ${preset.strength.toFixed(2)} / Noise ${preset.noise.toFixed(2)}）`}
-                      onClick={() => {
-                        setStrengthDraft(null);
-                        setNoiseDraft(null);
-                        onStrengthChange(preset.strength);
-                        onNoiseChange(preset.noise);
-                      }}
-                      className={`appearance-group flex flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
-                        active
-                          ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/40 dark:text-indigo-200'
-                          : 'border-gray-200 bg-white text-gray-700 hover:border-indigo-300 hover:bg-indigo-50/40 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200 dark:hover:border-indigo-700'
-                      }`}
-                    >
-                      <span className="text-xs font-semibold leading-snug">{t(preset.label)}</span>
-                      <span className="mt-0.5 font-mono text-micro tabular-nums text-gray-400 dark:text-gray-500">
-                        {preset.strength.toFixed(2)}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
           <div>
             <div className="mb-1 flex items-center justify-between">
               <label className="block text-xs font-semibold text-gray-600 dark:text-gray-300">Strength</label>

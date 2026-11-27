@@ -28,21 +28,6 @@ export const IMAGE_EDIT_TARGET_AREA = 1_048_576;
 /** 扩图仅在有新增区域的一侧，向原图内留出少量接缝重绘空间。 */
 export const OUTPAINT_SEAM_OVERLAP = 32;
 
-export interface ImageToImagePreset {
-  id: 'refine' | 'restyle' | 'composition';
-  label: string;
-  description: string;
-  strength: number;
-  noise: number;
-}
-
-/** 基于 NovelAI V4.5 / V5 实测能力边界收敛的图生图 3 档场景预设（点选后仍可自由微调滑条）。 */
-export const IMAGE_TO_IMAGE_PRESETS: readonly ImageToImagePreset[] = [
-  { id: 'refine', label: '微调精修', description: '保原图 95%+，轻微洗画质、改瞳色或微表情', strength: 0.4, noise: 0 },
-  { id: 'restyle', label: '换装·改光·转画风', description: '锁姿势构图，大改服装、发色、昼夜光影或跨画风转绘', strength: 0.72, noise: 0 },
-  { id: 'composition', label: '草图·色块控构图', description: '30 秒色块涂鸦或火柴人草图直接出成图（平替 ControlNet）', strength: 0.85, noise: 0 },
-];
-
 export interface ImageEditRect {
   x: number;
   y: number;

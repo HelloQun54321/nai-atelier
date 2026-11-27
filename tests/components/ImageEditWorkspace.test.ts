@@ -236,22 +236,19 @@ describe('ImageEditControls', () => {
     expect(screen.getByText('角色库中暂无自定义角色')).toBeTruthy();
   });
 
-  it.each(['image-to-image', 'inpaint', 'outpaint'] as const)('%s 正负词清空分别在既有标题行，不覆盖框中文字或混清另一字段', operation => {
+  it.each(['image-to-image', 'inpaint', 'outpaint'] as const)('%s 正负词分卡展示且清空互不串改', operation => {
     const { onDraftChange } = renderControls(operation, false, false, false, {}, 'prompt');
-    const positive = screen.getByPlaceholderText(operation === 'inpaint' ? '重绘提示词' : operation === 'outpaint' ? '扩图提示词' : '图生图提示词') as HTMLTextAreaElement;
-    const negative = screen.getByPlaceholderText('输入本次负面提示词') as HTMLTextAreaElement;
+    const positive = screen.getByRole('textbox', { name: '全局正面提示词' }) as HTMLTextAreaElement;
+    const negative = screen.getByRole('textbox', { name: '全局负面提示词' }) as HTMLTextAreaElement;
     const [clearPositive, clearNegative] = screen.getAllByRole('button', { name: '清空当前提示词' });
-    expect(positive.parentElement!.contains(clearPositive)).toBe(false);
-    expect(negative.parentElement!.contains(clearNegative)).toBe(false);
-    const positiveHeader = clearPositive.closest('div.justify-between')!;
-    expect(positiveHeader.textContent).toContain(operation === 'inpaint' ? '重绘提示词' : operation === 'outpaint' ? '扩图提示词' : '图生图提示词');
-    expect(positiveHeader.contains(screen.getByRole('button', { name: '整理提示词' }))).toBe(true);
-    expect(clearNegative.parentElement!.parentElement!.textContent).toContain('全局负面提示词');
+    expect(positive.closest('[data-lab-module="prompt"]')).toBeTruthy();
+    expect(negative.closest('[data-lab-module="negative"]')).toBeTruthy();
+    expect(positive.closest('[data-lab-module="prompt"]')?.contains(negative)).toBe(false);
+    expect(screen.queryByText('文生图提示词')).toBeNull();
     const originalNegative = negative.value;
     fireEvent.click(clearPositive); expect(onDraftChange).toHaveBeenLastCalledWith(expect.objectContaining({ prompt: '', promptSource: 'custom', negativePrompt: originalNegative }));
     expect(document.activeElement).toBe(positive);
     fireEvent.click(clearNegative); expect(onDraftChange).toHaveBeenLastCalledWith(expect.objectContaining({ negativePrompt: '' })); expect(onDraftChange.mock.lastCall![0]).not.toHaveProperty('prompt'); expect(document.activeElement).toBe(negative);
-    expect(positive.className).not.toMatch(/pr-14|md:pr-9/); expect(negative.className).not.toMatch(/pr-14|md:pr-9/);
   });
   it.each(['canvas', 'params'] as const)('图生图输出尺寸随 %s Tab 正确显隐，选择不影响其他编辑模式', mobileTab => {
     const { onDraftChange } = renderControls('image-to-image', false, false, false, {}, mobileTab);
@@ -340,8 +337,7 @@ describe('ImageEditControls', () => {
     expect(onSelectImageSource).toHaveBeenCalledWith(expect.objectContaining({
       prompt: 'history prompt', params: expect.objectContaining({ width: 832, height: 1216 }),
     }), 'generated');
-    const placeholder = operation === 'image-to-image' ? '图生图提示词' : operation === 'inpaint' ? '重绘提示词' : '扩图提示词';
-    fireEvent.change(screen.getByPlaceholderText(placeholder), { target: { value: 'new scene' } });
+    fireEvent.change(screen.getByRole('textbox', { name: '全局正面提示词' }), { target: { value: 'new scene' } });
     expect(onDraftChange).toHaveBeenCalledWith(expect.objectContaining({ prompt: 'new scene', promptSource: 'custom' }));
     expect(screen.queryByText('无免费档')).toBeNull();
   });
