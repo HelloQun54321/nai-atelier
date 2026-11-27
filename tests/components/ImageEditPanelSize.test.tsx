@@ -89,7 +89,7 @@ describe('图生图输出尺寸与提交副本', () => {
     expect(screen.queryByRole('button', { name: '其他画面补充' })).toBeNull();
     expect(screen.queryByRole('textbox', { name: '环境 / 场景' })).toBeNull();
     expect((screen.getByPlaceholderText('输入本次负面提示词') as HTMLTextAreaElement).value).toBe('lowres, city, multiple panels');
-    fireEvent.click(screen.getByRole('tab', { name: operation === 'image-to-image' ? '底图' : operation === 'inpaint' ? '画板' : '画布' }));
+    fireEvent.click(screen.getByRole('tab', { name: '底图' }));
     fireEvent.click(screen.getByRole('tab', { name: '提示' }));
     expect(screen.getByTestId('prompt-draft').textContent).toBe(before);
     fireEvent.change(positive, { target: { value: patch.prompt + ', birds' } });

@@ -884,11 +884,11 @@ describe('ImageEditPreview', () => {
         getDownloadFilename: () => 'test.png',
         tagAssistEnabled: false,
       }));
-      expect(screen.getByRole('tab', { name: '画板' })).toBeTruthy();
+      expect(screen.getByRole('tab', { name: '底图' })).toBeTruthy();
       expect(screen.getByRole('tab', { name: '提示' })).toBeTruthy();
       expect(screen.getByRole('tab', { name: '参数' })).toBeTruthy();
 
-      // 切换到扩图：画布 / 提示 / 参数
+      // 切换到扩图：底图 / 提示 / 参数
       rerender(React.createElement(ImageEditPanel, {
         baseImage: null,
         previewImage: null,
@@ -909,7 +909,7 @@ describe('ImageEditPreview', () => {
         getDownloadFilename: () => 'test.png',
         tagAssistEnabled: false,
       }));
-      expect(screen.getByRole('tab', { name: '画布' })).toBeTruthy();
+      expect(screen.getByRole('tab', { name: '底图' })).toBeTruthy();
       expect(screen.getByRole('tab', { name: '提示' })).toBeTruthy();
       expect(screen.getByRole('tab', { name: '参数' })).toBeTruthy();
     });
@@ -923,7 +923,7 @@ describe('ImageEditPreview', () => {
         onGenerate: vi.fn(), onOpenLightbox: vi.fn(), getDownloadFilename: () => 'test.png', tagAssistEnabled: false,
       };
       const { container, rerender } = render(React.createElement(ImageEditPanel, props));
-      expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual([operation === 'image-to-image' ? '底图' : operation === 'inpaint' ? '画板' : '画布', '提示', '参考', '参数']);
+      expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['底图', '提示', '参考', '参数']);
       const reference = screen.getByTestId('character-reference-manager');
       const module = reference.closest('[data-lab-module]')!;
       expect(module.classList.contains('hidden')).toBe(true);

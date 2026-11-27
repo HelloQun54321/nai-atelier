@@ -1186,7 +1186,7 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
   } });
 
   const mobileTabs: readonly (readonly [typeof mobileTab, string])[] = [
-    ['canvas', operation === 'image-to-image' ? '底图' : operation === 'inpaint' ? '画板' : '画布'],
+    ['canvas', '底图'],
     ['prompt', '提示'],
     ...(supportsReferences ? [['reference', '参考']] as const : []),
     ['params', '参数'],
