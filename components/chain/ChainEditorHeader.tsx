@@ -1,6 +1,6 @@
 import { t, useLanguage } from '../../services/i18n';
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { ClipboardPaste, Copy, Download, FolderOpen, Languages, ListTree, LoaderCircle, MoreVertical, RotateCcw, Save, ScanSearch, SpellCheck, Tags } from 'lucide-react';
+import { ClipboardPaste, Copy, FileInput, FolderOpen, Languages, ListTree, LoaderCircle, MoreVertical, RotateCcw, Save, ScanSearch, SpellCheck, Tags } from 'lucide-react';
 import { GenerationMode } from '../../types';
 import { ChainEditorModeHeader } from '../ChainEditorModeHeader';
 import { IconButton, ToolbarActionRow as ActionRow } from '../DesignSystem';
@@ -231,7 +231,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
                         aria-expanded={importOpen}
                         onClick={() => { closeActions(); closeSaveActions(); setImportOpen(value => !value); }}
                     >
-                        <Download className={importOpen ? 'text-indigo-500 dark:text-indigo-400' : undefined} strokeWidth={importOpen ? 2.2 : 2} />
+                        <FileInput className={importOpen ? 'text-indigo-500 dark:text-indigo-400' : undefined} strokeWidth={importOpen ? 2.2 : 2} />
                     </IconButton>
                 </div>}
                 {canEdit && onProofreadAllPrompts && <IconButton
@@ -291,7 +291,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
     function renderActions() {
         return <div className="flex flex-col gap-1">
                 {compact && canEdit && onReverseTag && <ActionRow icon={<ScanSearch className="h-4 w-4" />} label={t("从图片反推 Tag")} detail={t("上传图片后识别")} onClick={() => { closeActions(); onReverseTag(); }} />}
-                {compact && canEdit && <ActionRow icon={<Download className="h-4 w-4" />} label={t("导入图片或 JSON 配置")} onClick={() => { closeActions(); setImportOpen(true); }} />}
+                {compact && canEdit && <ActionRow icon={<FileInput className="h-4 w-4" />} label={t("导入图片或 JSON 配置")} onClick={() => { closeActions(); setImportOpen(true); }} />}
                 <ActionRow
                     icon={<Tags className="h-4 w-4" />}
                     label={t("Tag 辅助")}

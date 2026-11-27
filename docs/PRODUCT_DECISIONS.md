@@ -32,7 +32,7 @@
   - 清空内容（保留槽位／清词／清蒙版）用 `Eraser`，删除实体或删除选中 Tag 用 `Trash2`（常态中性，悬停／激活标红），关闭浮层、解绑单张封面／附件或移除细分可选栏用 `X`；
   - 撤销／重做统一 `Undo2`／`Redo2`，`RotateCcw` 专职重置当前模式／恢复默认；
   - 从图片反推 Tag 统一 `ScanSearch`，`ImagePlus` 专职上传底图／添加封面；
-  - 提示词整理与 AI 生成搭配统一 `WandSparkles`（淘汰 `Wand2`），`Sparkles` 专职创作助手入口；Tag 校对 `SpellCheck`（实验室桌面顶栏置于 `Languages` 旁，一键校对当前模式全部提示词并接入工作区 `Ctrl+Z` 撤销），AI 翻译 `Languages`，复制 `Copy`（纯图标 `Copy` + `Eraser` 统一尾组，正负与角色栏一致），导入 `Download`／选文件 `FolderOpen`／剪贴板 `ClipboardPaste`，随机搭配 `Dice5`，屏蔽 Tag `EyeOff`，更多操作全站统一 `MoreVertical`，折叠 `ChevronRight`／`ChevronDown`。
+  - 提示词整理与 AI 生成搭配统一 `WandSparkles`（淘汰 `Wand2`），`Sparkles` 专职创作助手入口；Tag 校对 `SpellCheck`（实验室桌面顶栏置于 `Languages` 旁，一键校对当前模式全部提示词并接入工作区 `Ctrl+Z` 撤销），AI 翻译 `Languages`，复制 `Copy`（纯图标 `Copy` + `Eraser` 统一尾组，正负与角色栏一致），导入配置 `FileInput`／下载 `Download`／选文件 `FolderOpen`／剪贴板 `ClipboardPaste`，随机搭配 `Dice5`，屏蔽 Tag `EyeOff`，更多操作全站统一 `MoreVertical`，折叠 `ChevronRight`／`ChevronDown`。
   - **Tag 辅助空态与直删直屏蔽**：提示词与已屏蔽区均为空且未处于行内插入态时自动隐藏 Tag 辅助容器，有内容或有待恢复的屏蔽胶囊时自动显示；取消繁琐的「屏蔽模式／删除模式」，点选 Tag 后直接点击 `EyeOff` 立即屏蔽或点击 `Trash2` 立即删除（均支持 `Undo2` / `Ctrl+Z` 撤销；有疑似待删词警报且尚未选中时先点一次预选提示，再点删除）。
   - **角色区与构图切换**：角色区顶部首行固定「自动构图 | 手动定位」分段开关 + 定位画布开关 + 右侧「+ 添加角色」（不限制在 6 个，遵循当前模型上限如 V5 32 个），仅角色数 `>= 2` 时展开等宽流式角色切换网格（无内滚动条、无常规绿点，停用角色虚线删除线标灰）并支持指针实时 FLIP 拖拽排序（淘汰卡片内 `↑ ↓` 按钮）。
 

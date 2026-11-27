@@ -51,7 +51,7 @@ import { decideCurrentPreviewCover } from '../services/chainCover';
 import { buildLabDirtyFingerprint } from '../services/labDirtyState';
 import { compileCharacterContent, hasCharacterSections } from '../services/characterPrompts';
 import { LabModuleSection } from './LabModuleSection';
-import { Download } from 'lucide-react';
+import { FileInput } from 'lucide-react';
 import { getPastedImageFile, hasPastedPlainText, isTextPasteTarget } from '../services/imageClipboard';
 import { createLabUndoHistory, redoLabHistory, recordLabUndoSnapshot, undoLabHistory, type LabUndoHistory } from '../services/labUndoHistory';
 import { getTagTranslationMode } from '../services/appearancePreferences';
@@ -2934,7 +2934,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 <div className="pointer-events-none absolute inset-0 z-[80] flex items-center justify-center bg-indigo-950/55 backdrop-blur-sm">
                     <div className="appearance-group mx-4 max-w-sm rounded-lg border-2 border-dashed border-white/80 bg-white/95 px-6 py-5 text-center shadow-2xl dark:bg-gray-900/95 dark:border-indigo-300">
                         <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-indigo-100 text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-300">
-                            <Download className="h-6 w-6" />
+                            <FileInput className="h-6 w-6" />
                         </div>
                         <div className="text-base font-bold text-gray-900 dark:text-white">{t("松手导入配置")}</div>
                         <div className="mt-1 text-sm text-gray-500 dark:text-gray-400">{t("PNG / WebP / JPEG / JSON · 替换提示词与参数")}</div>
