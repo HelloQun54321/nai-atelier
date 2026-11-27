@@ -115,7 +115,12 @@ export const AnchoredToolbarPopover: React.FC<{
       if (!allowMobile && window.innerWidth < 768) { onClose(); return; }
       const anchor = anchorRef.current;
       if (!anchor) return;
-      const next = getToolbarPopoverPosition(anchor.getBoundingClientRect(), width, window.innerWidth, window.innerHeight, above);
+      const rect = anchor.getBoundingClientRect();
+      const toolbarBottom = !above ? anchor.closest('.workspace-command-bar')?.getBoundingClientRect().bottom : undefined;
+      const effectiveRect = toolbarBottom && toolbarBottom > rect.bottom
+        ? { left: rect.left, width: rect.width, top: rect.top, bottom: toolbarBottom }
+        : rect;
+      const next = getToolbarPopoverPosition(effectiveRect, width, window.innerWidth, window.innerHeight, above);
       setPosition(previous => Object.keys(next).every(key => previous[key as keyof typeof next] === next[key as keyof typeof next]) ? previous : next);
     };
     update();

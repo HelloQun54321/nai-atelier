@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ListChecks, LoaderCircle, X } from 'lucide-react';
 import { t, useLanguage } from '../services/i18n';
-import { ToolbarButton } from './DesignSystem';
 import { AnchoredToolbarPopover } from './ToolbarPopover';
 import { MobileBottomSheet } from './MobileUI';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
@@ -51,13 +50,13 @@ export interface SelectionActionMenuProps {
 }
 
 const SELECTION_TOOL_BTN_CLASS =
-  'mobile-touch inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-gray-200/90 bg-gray-50/70 px-2 text-xs font-semibold text-gray-700 transition hover:border-gray-300 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-200 dark:hover:border-gray-600 dark:hover:bg-gray-800';
+  'mobile-touch inline-flex h-7 items-center justify-center gap-1 rounded-lg border border-gray-200/80 bg-gray-100/70 px-1.5 text-xs font-semibold text-gray-700 transition hover:border-gray-300 hover:bg-gray-200/70 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-200 dark:hover:border-gray-600 dark:hover:bg-gray-800';
 
 const SELECTION_MENU_ITEM_CLASS =
-  'mobile-touch flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-gray-700 transition hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-40 dark:text-gray-200 dark:hover:bg-gray-800/80 [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0';
+  'mobile-touch flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] font-medium text-gray-700 transition hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-40 dark:text-gray-200 dark:hover:bg-gray-800/80 [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0';
 
 const SELECTION_MENU_DANGER_CLASS =
-  'mobile-touch flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40 dark:text-red-400 dark:hover:bg-red-950/35 [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0';
+  'mobile-touch flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] font-medium text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40 dark:text-red-400 dark:hover:bg-red-950/35 [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0';
 
 /**
  * 全站共用的顶栏弹出式多选菜单：
@@ -99,11 +98,17 @@ export const SelectionActionMenu: React.FC<SelectionActionMenuProps> = ({
   const normalActions = actions.filter(action => action.tone !== 'danger');
   const dangerActions = actions.filter(action => action.tone === 'danger');
   const resolvedTitle = menuTitle || countLabel;
+  const hasSelection = selectedCount > 0 || Boolean(progressLabel);
 
   const menuContent = (
-    <div className="space-y-2.5">
+    <div className={mobile ? 'space-y-2.5' : 'space-y-2 p-1.5'}>
+      {!mobile && (
+        <div className="flex items-center justify-between px-1 text-xs font-semibold text-gray-500 dark:text-gray-400">
+          <span className="truncate tabular-nums">{progressLabel ? `${t('正在处理')} ${progressLabel}` : countLabel}</span>
+        </div>
+      )}
       <div className="space-y-1.5">
-        <div className="grid grid-cols-3 gap-1.5" role="group" aria-label={t('选择范围')}>
+        <div className="grid grid-cols-3 gap-1" role="group" aria-label={t('选择范围')}>
           <button
             type="button"
             aria-label={t(selectAllAriaLabel)}
@@ -136,7 +141,7 @@ export const SelectionActionMenu: React.FC<SelectionActionMenuProps> = ({
           </button>
         </div>
         {quickSelects && quickSelects.length > 0 && (
-          <div className={`grid gap-1.5 ${quickSelects.length === 2 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+          <div className={`grid gap-1 ${quickSelects.length === 2 ? 'grid-cols-2' : 'grid-cols-1'}`}>
             {quickSelects.map(item => (
               <button
                 key={item.label}
@@ -159,7 +164,7 @@ export const SelectionActionMenu: React.FC<SelectionActionMenuProps> = ({
       </div>
 
       {normalActions.length > 0 && (
-        <div className="space-y-0.5 border-t border-gray-200/80 pt-2 dark:border-gray-800">
+        <div className="space-y-0.5 border-t border-gray-200/80 pt-1.5 dark:border-gray-800">
           {normalActions.map(action => (
             <button
               key={action.ariaLabel || action.label}
@@ -184,7 +189,7 @@ export const SelectionActionMenu: React.FC<SelectionActionMenuProps> = ({
       )}
 
       {dangerActions.length > 0 && (
-        <div className="space-y-0.5 border-t border-gray-200/80 pt-2 dark:border-gray-800">
+        <div className="space-y-0.5 border-t border-gray-200/80 pt-1.5 dark:border-gray-800">
           {dangerActions.map(action => (
             <button
               key={action.ariaLabel || action.label}
@@ -211,28 +216,39 @@ export const SelectionActionMenu: React.FC<SelectionActionMenuProps> = ({
   );
 
   return (
-    <div ref={anchorRef} role="group" aria-label={t('多选操作')} className="relative inline-flex flex-none items-center gap-1">
-      <ToolbarButton
-        active
+    <div
+      ref={anchorRef}
+      role="group"
+      aria-label={t('多选操作')}
+      data-selection-active={hasSelection ? 'true' : 'false'}
+      className={`relative inline-flex h-10 flex-none items-stretch overflow-hidden rounded-[var(--workspace-control-radius,0.75rem)] border transition-colors ${
+        hasSelection
+          ? 'border-indigo-700 bg-indigo-700 text-white shadow-sm shadow-indigo-500/15 dark:border-indigo-500/60 dark:bg-indigo-600'
+          : 'border-indigo-300/80 bg-indigo-50/90 text-indigo-700 dark:border-indigo-700/70 dark:bg-indigo-950/50 dark:text-indigo-300'
+      }`}
+    >
+      <button
+        type="button"
         aria-label={progressLabel ? `${t('批量操作')} ${progressLabel}` : `${t('批量操作')} · ${countLabel}`}
         title={progressLabel ? `${t('正在处理')} ${progressLabel}` : `${countLabel} · ${t('点击展开批量操作')}`}
         aria-expanded={open}
         aria-haspopup="dialog"
         onClick={() => setOpen(value => !value)}
-        className="mobile-touch !px-2.5"
+        className={`inline-flex h-full items-center gap-1 pl-2 pr-1 text-xs font-semibold outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 [&_svg]:shrink-0 ${
+          hasSelection
+            ? 'hover:bg-white/15 active:bg-white/20'
+            : 'hover:bg-indigo-500/10 active:bg-indigo-500/15 dark:hover:bg-indigo-400/15'
+        }`}
       >
-        {progressLabel ? <LoaderCircle className="animate-spin" /> : <ListChecks />}
-        {progressLabel ? (
-          <span className="tabular-nums">{progressLabel}</span>
-        ) : (
-          <>
-            <span className="tabular-nums md:hidden">{selectedCount}</span>
-            <span className="hidden tabular-nums md:inline">{countLabel}</span>
-          </>
-        )}
-        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
-      </ToolbarButton>
-      <ToolbarButton
+        {progressLabel ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <ListChecks className="h-3.5 w-3.5" />}
+        <span className="min-w-[1ch] text-center tabular-nums">
+          {progressLabel ?? selectedCount}
+        </span>
+        <ChevronDown className={`h-3 w-3 opacity-80 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      <span aria-hidden="true" className={`my-2 w-px shrink-0 ${hasSelection ? 'bg-white/25' : 'bg-indigo-400/30 dark:bg-indigo-500/35'}`} />
+      <button
+        type="button"
         aria-label={t('退出多选')}
         title={t('退出多选')}
         disabled={busy}
@@ -240,12 +256,16 @@ export const SelectionActionMenu: React.FC<SelectionActionMenuProps> = ({
           setOpen(false);
           onExit();
         }}
-        className="mobile-touch !w-10 !px-0"
+        className={`inline-flex h-full w-7 max-md:w-9 items-center justify-center outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-40 ${
+          hasSelection
+            ? 'hover:bg-white/15 active:bg-white/20'
+            : 'hover:bg-indigo-500/10 active:bg-indigo-500/15 dark:hover:bg-indigo-400/15'
+        }`}
       >
-        <X />
-      </ToolbarButton>
+        <X className="h-3.5 w-3.5" />
+      </button>
       {open && !mobile && (
-        <AnchoredToolbarPopover anchorRef={anchorRef} title={resolvedTitle} width={256} onClose={() => setOpen(false)}>
+        <AnchoredToolbarPopover anchorRef={anchorRef} title={resolvedTitle} width={216} compact onClose={() => setOpen(false)}>
           {menuContent}
         </AnchoredToolbarPopover>
       )}
