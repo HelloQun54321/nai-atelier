@@ -2,7 +2,7 @@ import { useGalleryFrostedCaption } from '../services/appearancePreferences';
 import { t, useLanguage } from '../services/i18n';
 import React, { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Download, Folder, FolderInput, GripVertical, ListChecks, LoaderCircle, Plus, Sparkles, Tags, Trash2 } from 'lucide-react';
+import { Download, Folder, FolderCog, GripVertical, ListChecks, LoaderCircle, Plus, Sparkles, Tags, Trash2 } from 'lucide-react';
 import { db } from '../services/dbService';
 import { MobileBottomSheet, MobileOverflowMenu } from './MobileUI';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
@@ -594,7 +594,7 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
               {
                 label: '设置收藏夹',
                 ariaLabel: '管理收藏夹',
-                icon: <FolderInput />,
+                icon: <FolderCog />,
                 disabled: Boolean(busy) || Boolean(bulkDownloadProgress) || !editableSelectedItems.length,
                 onClick: () => { setBulkTagOpen(false); setBulkFolderOpen(true); },
               },

@@ -2,7 +2,7 @@ import type { PromptLibraryPanelActions } from './PromptLibrary';
 import { getEntryPurposes, promptPurposeLabel, type PromptPurposeId } from '../services/promptPurposes.mjs';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { Check, Copy, Folder, FolderInput, Heart, ImagePlus, ListChecks, RefreshCw, Tags, Trash2 } from 'lucide-react';
+import { Check, Copy, Folder, FolderCog, Heart, ImagePlus, ListChecks, RefreshCw, Tags, Trash2 } from 'lucide-react';
 import type { PromptChain } from '../types';
 import { t, useLanguage } from '../services/i18n';
 import { FRAGMENT_LABELS, getPromptCardBadges, getPromptEntryCopyText, isPromptLibraryCharacterProjection, parsePromptLibraryTags, projectCustomCharacterAsCombination, promptLibraryEntryLabel, type PromptFragmentKind } from '../services/promptLibraryEntries';
@@ -592,7 +592,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
             ...(directoryScope && onBatchUpdateDirectories ? [{
               label: '设置文件夹',
               ariaLabel: '设置文件夹',
-              icon: <FolderInput />,
+              icon: <FolderCog />,
               disabled: bulkBusy || directoriesBusy || !selectedEntries.length,
               onClick: openBatchDirectories,
             }] : []),
@@ -896,7 +896,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
         <div className="flex justify-end gap-2 pt-2">
           <ToolbarButton disabled={bulkBusy} onClick={() => setBatchDirOpen(false)}>{t('取消')}</ToolbarButton>
           <ToolbarButton tone="primary" disabled={bulkBusy || !Object.keys(batchDirChanges).length} onClick={() => void saveBatchDirectories()}>
-            <FolderInput className="h-4 w-4" />{t('保存')}
+            <FolderCog className="h-4 w-4" />{t('保存')}
           </ToolbarButton>
         </div>
       </LibraryDialog>

@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useMemo, useState } from 'react';
-import { FolderInput, X } from 'lucide-react';
+import { FolderCog, X } from 'lucide-react';
 import { t } from '../../services/i18n';
 import { createUuid } from '../../services/id';
 import { getChainFolderIds, removeChainFolder, type ChainFolder } from '../../services/chainFolders';
@@ -132,6 +132,6 @@ export function ChainFolderMembershipDialog({ store, ids, onSave, onClose }: { s
   return <ImagePreviewPortal><FolderDialog title="设置文件夹" busy={store.busy} onClose={onClose}>
     <p className="mb-3 text-sm text-gray-500">{t('已选 {0} 条风格串', [ids.length])}</p>
     <DirectoryTreeChecklist nodes={store.state.folders} selectedIds={selectedIds} mixedIds={mixedIds} disabled={store.busy} onToggle={(id, checked) => setChanges(previous => ({ ...previous, [id]: checked }))} />
-    <div className="mt-5 flex justify-end gap-2"><ToolbarButton disabled={store.busy} onClick={onClose}>{t('取消')}</ToolbarButton><ToolbarButton disabled={store.busy || !store.ready || Boolean(store.error) || !Object.keys(changes).length} tone="primary" onClick={() => void onSave(ids, changes)}><FolderInput />{t('保存')}</ToolbarButton></div>
+    <div className="mt-5 flex justify-end gap-2"><ToolbarButton disabled={store.busy} onClick={onClose}>{t('取消')}</ToolbarButton><ToolbarButton disabled={store.busy || !store.ready || Boolean(store.error) || !Object.keys(changes).length} tone="primary" onClick={() => void onSave(ids, changes)}><FolderCog />{t('保存')}</ToolbarButton></div>
   </FolderDialog></ImagePreviewPortal>;
 }

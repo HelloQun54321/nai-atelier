@@ -14,7 +14,7 @@ import type { ChainSimilaritySession } from './chain/ChainSimilarityDialog';
 import { getMobileOriginalUrl } from '../services/mobileImageCache';
 import { mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
-import { Check, EyeOff, FileOutput, FlaskConical, FolderDown, Heart, Image, Link2, ListChecks, Package, Pencil, Plus, ScanSearch, Sparkles, Tags, Trash2, User } from 'lucide-react';
+import { Check, EyeOff, FlaskConical, FolderDown, Heart, Image, Link2, ListChecks, Package, Pencil, Plus, ScanSearch, Sparkles, Tags, Trash2, User } from 'lucide-react';
 import { SelectionActionMenu } from './SelectionActionMenu';
 import { InlineSpinner, PageSpinner, ToolbarButton, ToolbarSearch, WorkspacePageState, WorkspaceChrome, WorkspaceToolbar, isUntestedChain } from './DesignSystem';
 import { ToolbarCountBadge } from './ToolbarCountBadge';
@@ -43,7 +43,7 @@ import { IMPORT_SESSION_KEY } from '../services/metadataService';
 import { useChainFolders } from '../services/useChainFolders';
 import { folderContains, getChainFolderIds, updateChainFolderMemberships } from '../services/chainFolders';
 import { CHAIN_FOLDER_DRAG_TYPE, ChainFolderMembershipDialog, ChainFolderNavigation } from './chain/ChainFolders';
-import { Dice5, Folder, FolderInput } from 'lucide-react';
+import { Dice5, Folder, FolderCog } from 'lucide-react';
 
 const ChainSimilarityDialog = React.lazy(() => import('./chain/ChainSimilarityDialog').then(module => ({ default: module.ChainSimilarityDialog })));
 const StyleBundleDialog = React.lazy(() => import('./chain/StyleBundleDialog').then(module => ({ default: module.StyleBundleDialog })));
@@ -605,16 +605,16 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
               onExit={() => { setSelectedIds(new Set()); setSelectionMode(false); }}
               actions={[
                 {
-                  label: '导出',
+                  label: '导出分享包',
                   ariaLabel: '导出已选',
-                  icon: <FileOutput />,
+                  icon: <Package />,
                   disabled: bulkDeleteBusy || !selectedChains.length,
                   onClick: () => setBundleScope('selected'),
                 },
                 {
                   label: '设置文件夹',
                   ariaLabel: '设置文件夹',
-                  icon: <FolderInput />,
+                  icon: <FolderCog />,
                   disabled: bulkDeleteBusy || folderStore.busy || !folderStore.ready || Boolean(folderStore.error) || !selectedChains.length,
                   onClick: () => setMoveIds(selectedChains.map(chain => chain.id)),
                 },
