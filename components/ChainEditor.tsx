@@ -55,8 +55,8 @@ import { Download } from 'lucide-react';
 import { getPastedImageFile, hasPastedPlainText, isTextPasteTarget } from '../services/imageClipboard';
 import { createLabUndoHistory, redoLabHistory, recordLabUndoSnapshot, undoLabHistory, type LabUndoHistory } from '../services/labUndoHistory';
 import { getTagTranslationMode } from '../services/appearancePreferences';
-import { parsePromptTags, resolvePromptTranslations, translateMissingPromptTags, isNativePromptText } from '../services/tagTranslations';
-import { proofreadPrompt } from '../services/tagProofread';
+import { parsePromptTags, resolvePromptTranslations, translateMissingPromptTags, isNativePromptText, subscribeTagTranslations } from '../services/tagTranslations';
+import { normalizePromptPunctuation, proofreadPrompt } from '../services/tagProofread';
 import { UNTESTED_CHAIN_TAG, WorkspaceChrome } from './DesignSystem';
 import { ChainEditorHeader } from './chain/ChainEditorHeader';
 import { ChainEditorPromptInputs } from './chain/ChainEditorPromptInputs';
@@ -381,6 +381,10 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     const [isImportDragActive, setIsImportDragActive] = useState(false);
     const [translationPending, setTranslationPending] = useState(false);
     const [proofreadPending, setProofreadPending] = useState(false);
+    const [hasTranslatablePrompts, setHasTranslatablePrompts] = useState(false);
+    const [hasProofreadablePrompts, setHasProofreadablePrompts] = useState(false);
+    const [translationRevision, setTranslationRevision] = useState(0);
+    useEffect(() => subscribeTagTranslations(() => setTranslationRevision(v => v + 1)), []);
     const [selectedEditorTab, setMobileEditorTab] = useState<'global' | 'character' | 'reference' | 'params'>('global');
     const [categoryTab, setCategoryTab] = useState('style');
     const supportsReferences = activeModelInfo.supportsVibes || activeModelInfo.supportsCharacterReferences;
@@ -2780,6 +2784,102 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         }
     };
 
+    const activePromptFieldTexts = useMemo(() => {
+        const currentParams = activeEditDraft?.params || params;
+        const collected: string[] = [];
+        const sections = currentParams._promptSections;
+        if (sections) {
+            for (const [key, value] of Object.entries(sections)) {
+                if (key === 'sectionMeta' || key === 'sectionNegatives') continue;
+                if (typeof value === 'string' && value.trim()) collected.push(value);
+            }
+            if (sections.sectionNegatives) {
+                for (const value of Object.values(sections.sectionNegatives)) {
+                    if (typeof value === 'string' && value.trim()) collected.push(value);
+                }
+            }
+        }
+        for (const character of currentParams.characters || []) {
+            if (character.prompt?.trim()) collected.push(character.prompt);
+            if (character.negativePrompt?.trim()) collected.push(character.negativePrompt);
+            if (character.sections) {
+                for (const value of Object.values(character.sections)) {
+                    if (typeof value === 'string' && value.trim()) collected.push(value);
+                }
+            }
+            if (character.sectionNegatives) {
+                for (const value of Object.values(character.sectionNegatives)) {
+                    if (typeof value === 'string' && value.trim()) collected.push(value);
+                }
+            }
+        }
+        const raw = activeEditDraft
+            ? [activeEditDraft.prompt, activeEditDraft.negativePrompt, ...collected]
+            : [basePrompt, subjectPrompt, negativePrompt, ...collected];
+        return [...new Set(raw.map(v => (v || '').trim()).filter(Boolean))];
+    }, [activeEditDraft, params, basePrompt, subjectPrompt, negativePrompt]);
+
+    useEffect(() => {
+        if (!activePromptFieldTexts.length) {
+            setHasTranslatablePrompts(false);
+            return;
+        }
+        const tokens = activePromptFieldTexts
+            .flatMap(value => parsePromptTags(value))
+            .filter(token => !isNativePromptText(token.displayTag));
+        if (!tokens.length) {
+            setHasTranslatablePrompts(false);
+            return;
+        }
+        let cancelled = false;
+        const timer = window.setTimeout(() => {
+            void resolvePromptTranslations(tokens).then(resolved => {
+                if (cancelled) return;
+                const mode = getTagTranslationMode();
+                const hasPending = resolved.some(item => item.source === 'missing' || (mode === 'ai' && item.source === 'free'));
+                setHasTranslatablePrompts(hasPending);
+            }).catch(() => {
+                if (!cancelled) setHasTranslatablePrompts(false);
+            });
+        }, 220);
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timer);
+        };
+    }, [activePromptFieldTexts, translationRevision, translationPending]);
+
+    useEffect(() => {
+        if (!activePromptFieldTexts.length) {
+            setHasProofreadablePrompts(false);
+            return;
+        }
+        if (activePromptFieldTexts.some(field => normalizePromptPunctuation(field).count > 0)) {
+            setHasProofreadablePrompts(true);
+            return;
+        }
+        let cancelled = false;
+        const timer = window.setTimeout(() => {
+            void (async () => {
+                for (const field of activePromptFieldTexts) {
+                    if (cancelled) return;
+                    const result = await proofreadPrompt(field);
+                    if (cancelled) return;
+                    if (result.text !== field) {
+                        setHasProofreadablePrompts(true);
+                        return;
+                    }
+                }
+                if (!cancelled) setHasProofreadablePrompts(false);
+            })().catch(() => {
+                if (!cancelled) setHasProofreadablePrompts(false);
+            });
+        }, 280);
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timer);
+        };
+    }, [activePromptFieldTexts, proofreadPending]);
+
     const translateAllMissingPromptTags = async () => {
         if (translationPending) return;
         const currentParams = activeEditDraft?.params || params;
@@ -2869,8 +2969,10 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 onImportFromClipboard={importMetadataFromClipboard}
                 onTranslateMissingPrompts={() => { void translateAllMissingPromptTags(); }}
                 translationPending={translationPending}
+                hasTranslatablePrompts={hasTranslatablePrompts}
                 onProofreadAllPrompts={() => { void proofreadAllPrompts(); }}
                 proofreadPending={proofreadPending}
+                hasProofreadablePrompts={hasProofreadablePrompts}
                 notify={notify}
                 sectionedPrompt={sectionedActive}
                 onSectionedPromptChange={onSectionedPromptChange && activeGenerationMode === 'text-to-image' ? turnSectioned : undefined}

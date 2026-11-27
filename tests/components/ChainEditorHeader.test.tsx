@@ -77,10 +77,14 @@ describe('实验室顶栏的反推入口', () => {
     expect(screen.queryByRole('button', { name: /提示词细分/ })).toBeNull();
     expect(screen.getByRole('button', { name: '翻译所有未翻译提示词' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '保存到库' }).getAttribute('data-tone')).toBe('neutral');
+    expect(screen.getByRole('button', { name: '保存到库' }).getAttribute('data-icon-highlight')).toBeNull();
     expect(screen.getByRole('button', { name: '导入图片或 JSON 配置' })).toBeTruthy();
 
-    view.rerender(<ChainEditorHeader {...baseProps({ handleReset, onTagAssistEnabledChange, onSectionedPromptChange, sectionedPrompt: true, tagAssistEnabled: true, canSaveCurrentChain: true })} />);
-    expect(screen.getByRole('button', { name: '保存到库' }).getAttribute('data-tone')).toBe('save');
+    view.rerender(<ChainEditorHeader {...baseProps({ handleReset, onTagAssistEnabledChange, onSectionedPromptChange, onProofreadAllPrompts: vi.fn(), sectionedPrompt: true, tagAssistEnabled: true, canSaveCurrentChain: true, hasProofreadablePrompts: true, hasTranslatablePrompts: true })} />);
+    expect(screen.getByRole('button', { name: '保存到库' }).getAttribute('data-tone')).toBe('neutral');
+    expect(screen.getByRole('button', { name: '保存到库' }).getAttribute('data-icon-highlight')).toBe('save');
+    expect(screen.getByRole('button', { name: '校对全部提示词 Tag' }).getAttribute('data-icon-highlight')).toBe('proofread');
+    expect(screen.getByRole('button', { name: '翻译所有未翻译提示词' }).getAttribute('data-icon-highlight')).toBe('translate');
 
     fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
     const tagRow = screen.getByRole('button', { name: /Tag 辅助/ });

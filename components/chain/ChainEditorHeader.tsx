@@ -38,8 +38,10 @@ export interface ChainEditorHeaderProps {
     onReverseTag?: () => void;
     onTranslateMissingPrompts: () => void;
     translationPending?: boolean;
+    hasTranslatablePrompts?: boolean;
     onProofreadAllPrompts?: () => void;
     proofreadPending?: boolean;
+    hasProofreadablePrompts?: boolean;
     notify: (msg: string, type?: 'success' | 'error') => void;
     sectionedPrompt?: boolean;
     onSectionedPromptChange?: (enabled: boolean) => void;
@@ -79,8 +81,10 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
     onReverseTag,
     onTranslateMissingPrompts,
     translationPending = false,
+    hasTranslatablePrompts = false,
     onProofreadAllPrompts,
     proofreadPending = false,
+    hasProofreadablePrompts = false,
     notify,
     sectionedPrompt = false,
     onSectionedPromptChange,
@@ -123,8 +127,10 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
     const saveLabel = isUploading ? '正在保存' : `保存${entityLabel}`;
     const forkLabel = isCharacterMode ? t("另存为新角色") : t("另存为新串");
     const saveDetail = hasPendingPreviewCover ? '保存并将当前图片设为封面' : hasChanges ? '保存修改' : '已保存';
-    const ownerSaveTone = canSaveCurrentChain && !isUploading ? 'save' : 'neutral';
-    const forkSaveTone = (!isPlayground || canSaveCurrentChain) && !isUploading ? 'save' : 'neutral';
+    const ownerSaveHighlighted = canSaveCurrentChain && !isUploading;
+    const forkSaveHighlighted = (!isPlayground || canSaveCurrentChain) && !isUploading;
+    const proofreadHighlighted = hasProofreadablePrompts && !proofreadPending;
+    const translationHighlighted = hasTranslatablePrompts && !translationPending;
     const handleClipboardImport = async () => {
         if (!onImportFromClipboard || importingClipboard) return;
         setImportingClipboard(true);
@@ -199,17 +205,17 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
                     onBack={onBack}
                     onOpenComic={onOpenComic}
                 />
-                {compact && !isPlayground && canSaveActiveModeToLibrary && isOwner && <div ref={saveAnchorRef} className="flex-none"><IconButton label={t(saveLabel)} tone={ownerSaveTone} disabled={isUploading} aria-haspopup="dialog" aria-expanded={saveActionsOpen} onClick={() => { closeActions(); closeImport(); setSaveActionsOpen(value => !value); }} className="mobile-touch"><Save /></IconButton></div>}
-                {compact && !isPlayground && canSaveActiveModeToLibrary && !isOwner && !isGuest && <IconButton label={forkLabel} tone="save" disabled={isUploading} onClick={handleFork} className="mobile-touch"><Save /></IconButton>}
+                {compact && !isPlayground && canSaveActiveModeToLibrary && isOwner && <div ref={saveAnchorRef} className="flex-none"><IconButton label={t(saveLabel)} data-icon-highlight={ownerSaveHighlighted ? 'save' : undefined} disabled={isUploading} aria-haspopup="dialog" aria-expanded={saveActionsOpen} onClick={() => { closeActions(); closeImport(); setSaveActionsOpen(value => !value); }} className="mobile-touch"><Save className={ownerSaveHighlighted ? 'text-emerald-500 dark:text-emerald-400' : undefined} strokeWidth={ownerSaveHighlighted ? 2.2 : 2} /></IconButton></div>}
+                {compact && !isPlayground && canSaveActiveModeToLibrary && !isOwner && !isGuest && <IconButton label={forkLabel} data-icon-highlight={!isUploading ? 'save' : undefined} disabled={isUploading} onClick={handleFork} className="mobile-touch"><Save className={!isUploading ? 'text-emerald-500 dark:text-emerald-400' : undefined} strokeWidth={!isUploading ? 2.2 : 2} /></IconButton>}
                 {compact && <div ref={moreAnchorRef} className="ml-auto flex-none"><IconButton
                     label={t("更多操作")}
-                    active={actionsOpen}
+                    data-icon-highlight={actionsOpen ? 'active' : undefined}
                     aria-haspopup="dialog"
                     aria-expanded={actionsOpen}
                     onClick={() => { closeSaveActions(); closeImport(); setActionsOpen(value => !value); }}
                     className="mobile-touch"
                 >
-                    <MoreVertical className="h-5 w-5" />
+                    <MoreVertical className={`h-5 w-5 ${actionsOpen ? 'text-indigo-500 dark:text-indigo-400' : ''}`} />
                 </IconButton></div>}
             </div>
 
@@ -220,42 +226,49 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
                     <IconButton
                         label={t("导入图片或 JSON 配置")}
                         title={activeGenerationMode === 'text-to-image' ? t("导入图片或 JSON 配置（支持直接 Ctrl+V 粘贴）") : t("导入图片或 JSON 配置")}
-                        active={importOpen}
+                        data-icon-highlight={importOpen ? 'active' : undefined}
                         aria-haspopup="dialog"
                         aria-expanded={importOpen}
                         onClick={() => { closeActions(); closeSaveActions(); setImportOpen(value => !value); }}
                     >
-                        <Download />
+                        <Download className={importOpen ? 'text-indigo-500 dark:text-indigo-400' : undefined} strokeWidth={importOpen ? 2.2 : 2} />
                     </IconButton>
                 </div>}
                 {canEdit && onProofreadAllPrompts && <IconButton
                     label={t(proofreadPending ? "正在校对提示词" : "校对全部提示词 Tag")}
-                    title={t("校对当前模式全部提示词：对齐词库写法并统一英文标点")}
+                    title={proofreadHighlighted ? t("发现可校对的提示词：对齐词库写法并统一英文标点") : t("校对当前模式全部提示词：对齐词库写法并统一英文标点")}
+                    data-icon-highlight={proofreadHighlighted ? 'proofread' : undefined}
                     disabled={proofreadPending}
                     onClick={onProofreadAllPrompts}
                 >
-                    {proofreadPending ? <LoaderCircle className="animate-spin" /> : <SpellCheck />}
+                    {proofreadPending
+                        ? <LoaderCircle className="animate-spin text-amber-500 dark:text-amber-400" />
+                        : <SpellCheck className={proofreadHighlighted ? 'text-amber-500 dark:text-amber-400' : undefined} strokeWidth={proofreadHighlighted ? 2.2 : 2} />}
                 </IconButton>}
                 {canEdit && <IconButton
                     label={t(translationPending ? "正在翻译提示词" : "翻译所有未翻译提示词")}
+                    title={translationHighlighted ? t("有未翻译的提示词 Tag，点击翻译") : t("翻译所有未翻译提示词")}
+                    data-icon-highlight={translationHighlighted ? 'translate' : undefined}
                     disabled={translationPending}
                     onClick={onTranslateMissingPrompts}
                 >
-                    {translationPending ? <LoaderCircle className="animate-spin" /> : <Languages />}
+                    {translationPending
+                        ? <LoaderCircle className="animate-spin text-sky-500 dark:text-sky-400" />
+                        : <Languages className={translationHighlighted ? 'text-sky-500 dark:text-sky-400' : undefined} strokeWidth={translationHighlighted ? 2.2 : 2} />}
                 </IconButton>}
-                {canSaveActiveModeToLibrary && (isPlayground || (!isOwner && !isGuest)) && <IconButton label={isPlayground ? t("保存到库") : forkLabel} tone={forkSaveTone} disabled={isUploading} onClick={handleFork}><Save /></IconButton>}
+                {canSaveActiveModeToLibrary && (isPlayground || (!isOwner && !isGuest)) && <IconButton label={isPlayground ? t("保存到库") : forkLabel} data-icon-highlight={forkSaveHighlighted ? 'save' : undefined} disabled={isUploading} onClick={handleFork}><Save className={forkSaveHighlighted ? 'text-emerald-500 dark:text-emerald-400' : undefined} strokeWidth={forkSaveHighlighted ? 2.2 : 2} /></IconButton>}
                 {canSaveActiveModeToLibrary && isOwner && !isPlayground && <div ref={saveAnchorRef} className="flex-none">
-                    <IconButton label={t(saveLabel)} title={saveDetail} tone={ownerSaveTone} disabled={isUploading} aria-haspopup="dialog" aria-expanded={saveActionsOpen} onClick={() => { closeActions(); closeImport(); setSaveActionsOpen(value => !value); }}><Save /></IconButton>
+                    <IconButton label={t(saveLabel)} title={saveDetail} data-icon-highlight={ownerSaveHighlighted ? 'save' : undefined} disabled={isUploading} aria-haspopup="dialog" aria-expanded={saveActionsOpen} onClick={() => { closeActions(); closeImport(); setSaveActionsOpen(value => !value); }}><Save className={ownerSaveHighlighted ? 'text-emerald-500 dark:text-emerald-400' : undefined} strokeWidth={ownerSaveHighlighted ? 2.2 : 2} /></IconButton>
                 </div>}
                 <div ref={moreAnchorRef} className="flex-none">
                     <IconButton
                         label={t("更多操作")}
-                        active={actionsOpen}
+                        data-icon-highlight={actionsOpen ? 'active' : undefined}
                         aria-haspopup="dialog"
                         aria-expanded={actionsOpen}
                         onClick={() => { closeSaveActions(); closeImport(); setActionsOpen(value => !value); }}
                     >
-                        <MoreVertical className="h-4 w-4" />
+                        <MoreVertical className={`h-4 w-4 ${actionsOpen ? 'text-indigo-500 dark:text-indigo-400' : ''}`} />
                     </IconButton>
                 </div>
             </div>}
@@ -292,8 +305,8 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
                 />
                 {onSectionedPromptChange && <ActionRow icon={<ListTree className="h-4 w-4" />} label={t('提示词细分')} detail={sectionedPrompt ? t('已开启') : t('已关闭')} onClick={() => { onSectionedPromptChange(!sectionedPrompt); closeActions(); }} />}
                 {renderPromptTools()}
-                {compact && canEdit && onProofreadAllPrompts && <ActionRow icon={proofreadPending ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <SpellCheck className="h-4 w-4" />} label={t(proofreadPending ? "正在校对提示词" : "校对全部提示词 Tag")} detail={proofreadPending ? t("校对中") : undefined} disabled={proofreadPending} onClick={() => { closeActions(); onProofreadAllPrompts(); }} />}
-                {compact && canEdit && <ActionRow icon={translationPending ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Languages className="h-4 w-4" />} label={t(translationPending ? "正在翻译提示词" : "翻译所有未翻译提示词")} detail={translationPending ? t("翻译中") : undefined} disabled={translationPending} onClick={() => { closeActions(); onTranslateMissingPrompts(); }} />}
+                {compact && canEdit && onProofreadAllPrompts && <ActionRow icon={proofreadPending ? <LoaderCircle className="h-4 w-4 animate-spin text-amber-500 dark:text-amber-400" /> : <SpellCheck className={`h-4 w-4 ${proofreadHighlighted ? 'text-amber-500 dark:text-amber-400' : ''}`} />} label={t(proofreadPending ? "正在校对提示词" : "校对全部提示词 Tag")} detail={proofreadPending ? t("校对中") : proofreadHighlighted ? t("可校对") : undefined} disabled={proofreadPending} onClick={() => { closeActions(); onProofreadAllPrompts(); }} />}
+                {compact && canEdit && <ActionRow icon={translationPending ? <LoaderCircle className="h-4 w-4 animate-spin text-sky-500 dark:text-sky-400" /> : <Languages className={`h-4 w-4 ${translationHighlighted ? 'text-sky-500 dark:text-sky-400' : ''}`} />} label={t(translationPending ? "正在翻译提示词" : "翻译所有未翻译提示词")} detail={translationPending ? t("翻译中") : translationHighlighted ? t("可翻译") : undefined} disabled={translationPending} onClick={() => { closeActions(); onTranslateMissingPrompts(); }} />}
                 {canEdit && <div className="my-1 border-t border-gray-200/70 dark:border-gray-700/70" />}
                 {canEdit && <ActionRow icon={<RotateCcw className="h-4 w-4" />} label={t("重置当前模式")} detail={activeModeLabel} tone="danger" onClick={() => { closeActions(); handleReset(); }} />}
                 {compact && canSaveActiveModeToLibrary && isPlayground && <ActionRow icon={<Save className="h-4 w-4" />} label={t("保存到库")} tone={canSaveCurrentChain ? 'primary' : 'default'} disabled={isUploading} onClick={() => { closeActions(); handleFork(); }} />}

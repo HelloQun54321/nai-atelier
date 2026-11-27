@@ -311,16 +311,16 @@ it('空白自由实验室无改动时保存保持中性，历史预览/切换细
   view.rerender(<ChainEditor {...view.props} onSectionedPromptChange={vi.fn()} />);
   fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
   fireEvent.click(within(screen.getByRole('dialog', { name: '更多操作' })).getByRole('button', { name: /提示词细分/ }));
-  expect(screen.getByRole('button', { name: '保存到库' }).getAttribute('data-tone')).toBe('neutral');
+  expect(screen.getByRole('button', { name: '保存到库' }).getAttribute('data-icon-highlight')).toBeNull();
 
-  // 真正修改提示词才变绿
+  // 真正修改提示词才亮起图标高亮
   fireEvent.change(textPrompt(), { target: { value: 'real prompt edit' } });
-  expect(screen.getByRole('button', { name: '保存到库' }).getAttribute('data-tone')).toBe('save');
+  expect(screen.getByRole('button', { name: '保存到库' }).getAttribute('data-icon-highlight')).toBe('save');
 
   // 重置文生图后变回中性
   fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
   await act(async () => { fireEvent.click(within(screen.getByRole('dialog', { name: '更多操作' })).getByRole('button', { name: /^重置当前模式/ })); });
-  expect(screen.getByRole('button', { name: '保存到库' }).getAttribute('data-tone')).toBe('neutral');
+  expect(screen.getByRole('button', { name: '保存到库' }).getAttribute('data-icon-highlight')).toBeNull();
 });
 
 it('已保存风格串开关提示词细分或改回原文均不误亮绿，新出图仍亮绿提示设封面', async () => {
@@ -350,21 +350,21 @@ it('已保存风格串开关提示词细分或改回原文均不误亮绿，新�
 
   render(<Harness />);
   await waitFor(() => expect(textPrompt().value).toBe('saved style, subject'));
-  expect(screen.getByRole('button', { name: '保存风格串' }).getAttribute('data-tone')).toBe('neutral');
+  expect(screen.getByRole('button', { name: '保存风格串' }).getAttribute('data-icon-highlight')).toBeNull();
 
   // 有内容的风格串来回开关提示词细分，不误亮绿
   fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
   fireEvent.click(within(screen.getByRole('dialog', { name: '更多操作' })).getByRole('button', { name: /提示词细分/ }));
-  expect(screen.getByRole('button', { name: '保存风格串' }).getAttribute('data-tone')).toBe('neutral');
+  expect(screen.getByRole('button', { name: '保存风格串' }).getAttribute('data-icon-highlight')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
   fireEvent.click(within(screen.getByRole('dialog', { name: '更多操作' })).getByRole('button', { name: /提示词细分/ }));
-  expect(screen.getByRole('button', { name: '保存风格串' }).getAttribute('data-tone')).toBe('neutral');
+  expect(screen.getByRole('button', { name: '保存风格串' }).getAttribute('data-icon-highlight')).toBeNull();
 
   // 改动后变绿，改回原文后自动退回中性
   fireEvent.change(textPrompt(), { target: { value: 'saved style, subject, extra' } });
-  expect(screen.getByRole('button', { name: '保存风格串' }).getAttribute('data-tone')).toBe('save');
+  expect(screen.getByRole('button', { name: '保存风格串' }).getAttribute('data-icon-highlight')).toBe('save');
   fireEvent.change(textPrompt(), { target: { value: 'saved style, subject' } });
-  expect(screen.getByRole('button', { name: '保存风格串' }).getAttribute('data-tone')).toBe('neutral');
+  expect(screen.getByRole('button', { name: '保存风格串' }).getAttribute('data-icon-highlight')).toBeNull();
 
   // 无封面风格串在出图后保留补封面提醒（存在可用作初始封面的历史图时仍亮绿）
   cleanup();
@@ -373,7 +373,7 @@ it('已保存风格串开关提示词细分或改回原文均不误亮绿，新�
     imageUrl: '/synthetic/new-cover.png', sourceChainId: chain.id, params: chain.params,
   }]);
   setup({ ...chain, previewImage: undefined });
-  await waitFor(() => expect(screen.getByRole('button', { name: '保存风格串' }).getAttribute('data-tone')).toBe('save'));
+  await waitFor(() => expect(screen.getByRole('button', { name: '保存风格串' }).getAttribute('data-icon-highlight')).toBe('save'));
 });
 
 it('文生图空白处 Ctrl+V 粘贴 JSON 元数据可直接导入，在输入框内粘贴不受干扰', async () => {
