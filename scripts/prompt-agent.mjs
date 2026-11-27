@@ -5051,7 +5051,7 @@ export class PromptAgentService {
         name: 'set_character_references', label: '设置精准参考', description: '从精准参考资料库选择最多16张图片并设置类型、Strength和Fidelity。会自动关闭Vibe Transfer；每张每次生成的附加费以当前官方同步规则估算。',
         parameters: Type.Object({ slots: Type.Array(Type.Object({
           assetId: Type.String(),
-          type: Type.Optional(Type.Union([Type.Literal('character'), Type.Literal('style'), Type.Literal('costume'), Type.Literal('character_style'), Type.Literal('delta')])),
+          type: Type.Optional(Type.Union([Type.Literal('character'), Type.Literal('style'), Type.Literal('costume'), Type.Literal('character_style')])),
           strength: Type.Optional(Type.Number()), fidelity: Type.Optional(Type.Number()),
         }), { maxItems: 16 }) }),
         execute: async (_id, args) => {
