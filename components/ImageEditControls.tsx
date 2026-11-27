@@ -6,7 +6,7 @@ import { CharacterParams, ImageEditCanvasExpansion, ImageEditOperation, ImageToI
 import { DEFAULT_LAB_PAGE_LAYOUTS, LabPageLayout } from '../services/appearancePreferences';
 import { isNaiMediumModel, getRuntimeNaiModelInfo } from '../services/naiModels';
 import { useNaiRuntime } from '../services/naiRuntime';
-import { getImageToImageOutputDimensions, IMAGE_EDIT_MAX_DIMENSION, IMAGE_EDIT_MIN_DIMENSION, ImageEditNormalizationMode, isSameOutpaintExpansion, snapImageEditDimensions, validateImageEditDimensions } from '../services/imageEdit';
+import { getImageToImageOutputDimensions, IMAGE_EDIT_MAX_DIMENSION, IMAGE_EDIT_MIN_DIMENSION, IMAGE_TO_IMAGE_PRESETS, ImageEditNormalizationMode, isSameOutpaintExpansion, snapImageEditDimensions, validateImageEditDimensions } from '../services/imageEdit';
 import { ChainEditorParams } from './ChainEditorParams';
 import { CharacterReferenceManager } from './CharacterReferenceManager';
 import { ImageEditCanvas, ImageEditCanvasProps } from './ImageEditCanvas';
@@ -97,14 +97,36 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
   const negativeClearActionSlotRef = useRef<HTMLSpanElement>(null);
   const [brushSizeValue, setBrushSizeValue] = useState(String(brushSize));
   const [minimumContextValue, setMinimumContextValue] = useState(String(minimumContextArea));
+  const [strengthDraft, setStrengthDraft] = useState<string | null>(null);
+  const [noiseDraft, setNoiseDraft] = useState<string | null>(null);
   useEffect(() => { setBrushSizeValue(String(brushSize)); }, [brushSize]);
   useEffect(() => { setMinimumContextValue(String(minimumContextArea)); }, [minimumContextArea]);
+  useEffect(() => { setStrengthDraft(null); }, [strength]);
+  useEffect(() => { setNoiseDraft(null); }, [noise]);
   const commitNumericDraft = (text: string, value: number, min: number, max: number, setText: (text: string) => void, onChange: (value: number) => void) => {
     const number = Number(text);
     if (!text.trim() || !Number.isFinite(number)) { setText(String(value)); return; }
     const next = Math.max(min, Math.min(max, Math.trunc(number)));
     setText(String(next));
     if (next !== value) onChange(next);
+  };
+  const handleUnitDraftChange = (text: string, setDraft: (next: string | null) => void, onChange: (value: number) => void) => {
+    setDraft(text);
+    const trimmed = text.trim();
+    if (!trimmed || trimmed.endsWith('.')) return;
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) return;
+    const next = Math.max(0, Math.min(1, Number(parsed.toFixed(2))));
+    onChange(next);
+  };
+  const commitUnitDraft = (text: string | null, value: number, setDraft: (next: string | null) => void, onChange: (value: number) => void) => {
+    if (text === null) return;
+    const parsed = Number(text.trim());
+    if (text.trim() && Number.isFinite(parsed)) {
+      const next = Math.max(0, Math.min(1, Number(parsed.toFixed(2))));
+      if (Math.abs(next - value) >= 0.001) onChange(next);
+    }
+    setDraft(null);
   };
   const sectionText = mergePromptSections(selectableParams._promptSections);
   const sectionMatches = Boolean(sectionText && (draft.prompt === sectionText || draft.prompt.endsWith(', ' + sectionText)));
@@ -417,6 +439,45 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
 
       <LabModuleSection moduleId="editSettings" label={t("编辑参数")} defaultCollapsed={isModuleCollapsed(layout, 'editSettings')} className={mobileTab === 'params' ? 'block' : 'hidden'}>
         <section className="space-y-4">
+          {operation === 'image-to-image' && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-gray-600 dark:text-gray-300">{t("场景预设")}</span>
+                <span className="text-micro text-gray-400 dark:text-gray-500">{t("点击套用后仍可微调")}</span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5" role="group" aria-label={t("图生图场景预设")}>
+                {IMAGE_TO_IMAGE_PRESETS.map(preset => {
+                  const active = Math.abs(strength - preset.strength) < 0.005 && Math.abs(noise - preset.noise) < 0.005;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      disabled={isBusy}
+                      aria-pressed={active}
+                      title={`${t(preset.description)}（Strength ${preset.strength.toFixed(2)} / Noise ${preset.noise.toFixed(2)}）`}
+                      onClick={() => {
+                        setStrengthDraft(null);
+                        setNoiseDraft(null);
+                        onStrengthChange(preset.strength);
+                        onNoiseChange(preset.noise);
+                      }}
+                      className={`appearance-group flex flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                        active
+                          ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/40 dark:text-indigo-200'
+                          : 'border-gray-200 bg-white text-gray-700 hover:border-indigo-300 hover:bg-indigo-50/40 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200 dark:hover:border-indigo-700'
+                      }`}
+                    >
+                      <span className="text-xs font-semibold leading-snug">{t(preset.label)}</span>
+                      <span className="mt-0.5 font-mono text-micro tabular-nums text-gray-400 dark:text-gray-500">
+                        {preset.strength.toFixed(2)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div>
             <div className="mb-1 flex items-center justify-between">
               <label className="block text-xs font-semibold text-gray-600 dark:text-gray-300">Strength</label>
@@ -427,12 +488,17 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
                 step="0.01"
                 aria-label={t("Strength 数值")}
                 disabled={isBusy}
-                value={Number(strength.toFixed(2))}
-                onChange={event => onStrengthChange(Math.max(0, Math.min(1, parseFloat(event.target.value) || 0)))}
-                className="w-16 rounded border border-gray-200 bg-gray-50 px-1.5 py-0.5 text-right font-mono text-xs font-semibold text-indigo-600 outline-none transition focus:border-indigo-500 focus:bg-white dark:border-gray-700 dark:bg-gray-800 dark:text-indigo-400 dark:focus:border-indigo-400 dark:focus:bg-gray-900"
+                value={strengthDraft ?? strength.toFixed(2)}
+                onChange={event => handleUnitDraftChange(event.target.value, setStrengthDraft, onStrengthChange)}
+                onBlur={() => commitUnitDraft(strengthDraft, strength, setStrengthDraft, onStrengthChange)}
+                onKeyDown={event => {
+                  if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); }
+                  else if (event.key === 'Escape') { setStrengthDraft(null); event.currentTarget.blur(); }
+                }}
+                className="w-16 rounded border border-gray-200 bg-gray-50 px-1.5 py-0.5 text-right font-mono text-xs font-semibold tabular-nums text-indigo-600 outline-none transition focus:border-indigo-500 focus:bg-white dark:border-gray-700 dark:bg-gray-800 dark:text-indigo-400 dark:focus:border-indigo-400 dark:focus:bg-gray-900"
               />
             </div>
-            <input disabled={isBusy} type="range" min="0" max="1" step="0.01" aria-label="Strength" value={strength} onChange={event => onStrengthChange(Number(event.target.value))} className="w-full cursor-pointer accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-50" />
+            <input disabled={isBusy} type="range" min="0" max="1" step="0.01" aria-label="Strength" value={strength} onChange={event => { setStrengthDraft(null); onStrengthChange(Number(event.target.value)); }} className="w-full cursor-pointer accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-50" />
           </div>
 
           <div>
@@ -445,12 +511,17 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
                 step="0.01"
                 aria-label={t("Noise 数值")}
                 disabled={isBusy}
-                value={Number(noise.toFixed(2))}
-                onChange={event => onNoiseChange(Math.max(0, Math.min(1, parseFloat(event.target.value) || 0)))}
-                className="w-16 rounded border border-gray-200 bg-gray-50 px-1.5 py-0.5 text-right font-mono text-xs font-semibold text-indigo-600 outline-none transition focus:border-indigo-500 focus:bg-white dark:border-gray-700 dark:bg-gray-800 dark:text-indigo-400 dark:focus:border-indigo-400 dark:focus:bg-gray-900"
+                value={noiseDraft ?? noise.toFixed(2)}
+                onChange={event => handleUnitDraftChange(event.target.value, setNoiseDraft, onNoiseChange)}
+                onBlur={() => commitUnitDraft(noiseDraft, noise, setNoiseDraft, onNoiseChange)}
+                onKeyDown={event => {
+                  if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); }
+                  else if (event.key === 'Escape') { setNoiseDraft(null); event.currentTarget.blur(); }
+                }}
+                className="w-16 rounded border border-gray-200 bg-gray-50 px-1.5 py-0.5 text-right font-mono text-xs font-semibold tabular-nums text-indigo-600 outline-none transition focus:border-indigo-500 focus:bg-white dark:border-gray-700 dark:bg-gray-800 dark:text-indigo-400 dark:focus:border-indigo-400 dark:focus:bg-gray-900"
               />
             </div>
-            <input disabled={isBusy} type="range" min="0" max="1" step="0.01" aria-label="Noise" value={noise} onChange={event => onNoiseChange(Number(event.target.value))} className="w-full cursor-pointer accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-50" />
+            <input disabled={isBusy} type="range" min="0" max="1" step="0.01" aria-label="Noise" value={noise} onChange={event => { setNoiseDraft(null); onNoiseChange(Number(event.target.value)); }} className="w-full cursor-pointer accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-50" />
           </div>
           {(operation === 'inpaint' || (operation === 'outpaint' && manualMaskEditing)) && <>
             {operation === 'inpaint' && <label className="flex items-center justify-between gap-3 text-xs font-semibold text-gray-600 dark:text-gray-300"><span>{t("聚焦重绘")}</span><input disabled={isBusy || safeMode} type="checkbox" checked={focused} onChange={event => onFocusedChange(event.target.checked)} className="h-4 w-4 accent-amber-500" /></label>}
