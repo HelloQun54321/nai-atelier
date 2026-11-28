@@ -92,17 +92,12 @@ it('手机明确当前来源，全书卡片保留书名，目录和筛选独立�
   chooseSource(/另一本书/); await screen.findByTitle(/共 1$/);
   expect(screen.getByTitle('法典来源').textContent).toBe('另一本书');
 });
-it('图片尚未加载或读取失败时仍预留比例空间，重试后可导入', async () => {
+it('图片读取失败时阻止导入，重试后可导入', async () => {
   mocks.metadata.mockRejectedValueOnce(new Error('原图不可用'));
   setup(); fireEvent.click(await screen.findByRole('button', { name: /合成词条/ }));
   const preview = screen.getAllByAltText('合成词条').find(image => image.getAttribute('src')?.includes('originals'))!;
-  const stage = preview.closest<HTMLElement>('.press-reveal-surface')!;
-  expect(stage.style.aspectRatio).toBe('640 / 960');
-  expect(stage.className).toContain('max-h-[42vh]');
-  expect(preview.className).toContain('absolute');
   expect(preview.getAttribute('width')).toBe('640'); expect(preview.getAttribute('height')).toBe('960');
   fireEvent.error(preview); fireEvent.load(preview);
-  expect(stage.style.aspectRatio).toBe('640 / 960');
   await screen.findByRole('alert');
   expect((screen.getByRole('button', { name: '导入实验室' }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: '重试' }));

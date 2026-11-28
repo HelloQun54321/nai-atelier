@@ -12,7 +12,7 @@ import { getMobileOriginalUrl } from '../services/mobileImageCache';
 import { EmptyState, IconButton, InlineSpinner, MediaCardShell, PageSpinner, ToolbarButton, ToolbarSearch, WorkspaceChrome, WorkspaceToolbar } from './DesignSystem';
 import { ToolbarCountBadge } from './ToolbarCountBadge';
 import { useAlertDialog } from './ConfirmDialog';
-import { DetailSidePanel } from './DetailPanel';
+import { DetailSidePanel, TagChipGroup } from './DetailPanel';
 import { ImageShareOverlay } from './ImageShareActions';
 import { SmartImage } from './SmartImage';
 import { ViewableImage } from './ImageLightbox';
@@ -254,9 +254,9 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
       notify(error instanceof Error ? error.message : t('导入失败'), 'error');
     }
   };
-  const promptSection = (label: string, text: string, open = false) => text ? <details key={`${selectedKey}:${page}:${label}`} open={open} className="appearance-group rounded-lg border border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-950">
-    <summary className="flex min-h-9 cursor-pointer items-center gap-2 px-2 text-xs font-semibold"><span className="mr-auto">{t(label)}</span><IconButton label={t('复制提示词')} className="!h-8 !w-8 !border-0 !bg-transparent" onClick={event => { event.preventDefault(); void copy(text); }}><Copy /></IconButton></summary>
-    <PromptLibraryCaptureButton text={text} /><pre className="max-h-28 overflow-auto whitespace-pre-wrap break-words px-2 pb-2 text-xs leading-relaxed text-gray-600 dark:text-gray-300">{text}</pre>
+  const promptSection = (label: string, text: string, open = false, mono = true) => text ? <details key={`${selectedKey}:${page}:${label}`} open={open} className="appearance-group rounded-xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-950">
+    <summary className="flex min-h-9 cursor-pointer items-center gap-2 px-3 text-xs font-semibold text-gray-700 dark:text-gray-200"><span className="mr-auto">{t(label)}</span><IconButton label={t('复制提示词')} className="!h-7 !w-7 !border-0 !bg-transparent" onClick={event => { event.preventDefault(); void copy(text); }}><Copy /></IconButton></summary>
+    <div className="px-3 pb-2.5"><PromptLibraryCaptureButton text={text} /><pre className={`max-h-28 overflow-auto custom-scrollbar whitespace-pre-wrap break-words text-xs leading-relaxed text-gray-700 dark:text-gray-300 ${mono ? 'font-mono' : 'font-sans'}`}>{text}</pre></div>
   </details> : null;
   const frostedCaption = useGalleryFrostedCaption();
   const estimateHeight = useCallback((entry: CodexEntry, width: number) => {
@@ -318,7 +318,7 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
     </WorkspaceToolbar>
     </WorkspaceChrome>
     <div className={`aitag-split relative grid min-h-0 flex-1 grid-cols-1 ${selected ? 'lg:grid-cols-[minmax(0,1fr)_460px]' : ''}`}>
-      <div ref={scrollRef} onScroll={() => { scrollRestore(); anchor.onScroll(); }} className="workspace-scroll-viewport min-h-0 overflow-y-auto p-3">
+      <div ref={scrollRef} onScroll={() => { scrollRestore(); anchor.onScroll(); }} className={`${selected ? 'hidden lg:block' : 'block'} workspace-scroll-viewport min-h-0 overflow-y-auto p-3`}>
         <div ref={galleryRef}>
           {loading && !result ? <PageSpinner /> : !filtered.length ? <EmptyState className="min-h-60" icon={<BookOpen />} title={t(error ? '法典读取失败' : '没有符合条件的内容')} action={error ? <ToolbarButton onClick={() => setReload(value => value + 1)}>{t('重试')}</ToolbarButton> : hasFilters ? <ToolbarButton onClick={clearFilters}>{t('清除筛选')}</ToolbarButton> : undefined} /> : <>
             {display.layout === 'masonry' ? <ShortestColumnMasonry items={filtered.slice(0, visibleLimit)} columns={columns} getItemKey={entry => entry.key} estimateItemHeight={estimateHeight} renderItem={renderCard} stableColumns /> : <div className={`${mobileGalleryClassName(display)} workspace-card-grid`} style={mobileGalleryStyle(display, columns)}>{filtered.slice(0, visibleLimit).map(renderCard)}</div>}
@@ -327,49 +327,78 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
         </div>
       </div>
       <DetailSidePanel open={Boolean(selected)} title={selected?.title || ''} sensitiveTitle subInfo={selected ? [selected.bookTitle, selected.author, selected.images.length ? t('{0}页', [selected.images.length]) : t('纯文本')].filter(Boolean).join(' · ') : ''} sourceUrl={selected?.sourceUrl} onClose={closeDetail} onBack={closeDetail}>
-        {selected && sourceEntry && detailEntry && <div className="space-y-3">
-          <div className="appearance-content appearance-card overflow-hidden rounded-2xl border border-gray-200 bg-gray-50 dark:border-gray-800 dark:bg-gray-900">
-          {selectedImage && <PressRevealSurface pressResetKey={`${selected.key}:${page}`} touchActions="bar" className="appearance-media group relative mx-auto max-h-[42vh] w-full overflow-hidden bg-black/5 dark:bg-black/20" style={{ aspectRatio: `${selectedImage.width || 3} / ${selectedImage.height || 4}` }}>
-            <ViewableImage src={getMobileOriginalUrl(selectedImage.originalUrl || selectedImage.url)} alt={selected.title} width={selectedImage.width || 3} height={selectedImage.height || 4} className="absolute inset-0 h-full w-full object-contain" favorite={codexCollectionImage(selected, page)} notify={notify} />
-            <ImageShareOverlay imageUrl={getMobileOriginalUrl(selectedImage.originalUrl || selectedImage.url)} filename={`${selected.id}-${page + 1}.png`} favorite={codexCollectionImage(selected, page)} notify={notify} />
-          </PressRevealSurface>}
-          <div className="appearance-group space-y-2 p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-none items-center gap-1 text-xs text-gray-500">
-              {selected.images.length > 1 ? <>
-                <IconButton label={t('上一页')} className="!h-8 !w-8" disabled={page <= 0} onClick={() => setPages(current => ({ ...current, [mode]: page - 1 }))}><ChevronLeft /></IconButton>
-                <span className="whitespace-nowrap">{page + 1} / {selected.images.length}</span>
-                <IconButton label={t('下一页')} className="!h-8 !w-8" disabled={page >= selected.images.length - 1} onClick={() => setPages(current => ({ ...current, [mode]: page + 1 }))}><ChevronRight /></IconButton>
-              </> : selectedImage ? 'P1' : t('纯文本')}
+        {selected && sourceEntry && detailEntry && (() => {
+          const detailModelLabel = metadata?.params.model
+            ? getNaiModelDisplayLabel(metadata.params.model)
+            : boot?.books.find(book => book.id === selected.bookId)?.exampleModel || '';
+          const detailBadges = [
+            metadata?.params.width && metadata?.params.height ? `${metadata.params.width}×${metadata.params.height}` : '',
+            metadata?.params.steps ? `${metadata.params.steps} ${t('步')}` : '',
+            metadata?.params.scale !== undefined ? `CFG ${metadata.params.scale}` : '',
+            metadata?.params.vibes?.slots?.length ? t('氛围参考') : '',
+            selectedImage?.parameterSource || '',
+          ].filter(Boolean);
+          return <div className="space-y-4">
+            <div className="appearance-content appearance-card overflow-hidden rounded-2xl border border-gray-200 bg-gray-50 dark:border-gray-800 dark:bg-gray-900">
+              {selectedImage && <PressRevealSurface pressResetKey={`${selected.key}:${page}`} touchActions="bar" className="appearance-media group relative">
+                <ViewableImage src={getMobileOriginalUrl(selectedImage.originalUrl || selectedImage.url)} alt={selected.title} filename={`${selected.id}-${page + 1}.png`} width={selectedImage.width || 3} height={selectedImage.height || 4} className="w-full max-h-[62vh] object-contain bg-black/5 dark:bg-black/20" favorite={codexCollectionImage(selected, page)} notify={notify} />
+                <ImageShareOverlay imageUrl={getMobileOriginalUrl(selectedImage.originalUrl || selectedImage.url)} filename={`${selected.id}-${page + 1}.png`} favorite={codexCollectionImage(selected, page)} notify={notify} />
+              </PressRevealSurface>}
+              <div className="appearance-group p-3 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 space-y-1.5">
+                    {detailBadges.length > 0 && <div className="flex flex-wrap gap-1">
+                      {detailBadges.map(label => <span key={label} className="rounded border border-indigo-100 bg-indigo-50 px-2 py-0.5 text-meta font-medium text-indigo-600 dark:border-indigo-500/20 dark:bg-indigo-500/10 dark:text-indigo-300">{label}</span>)}
+                    </div>}
+                    <div className="flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
+                      {selected.images.length > 1 ? <>
+                        <IconButton label={t('上一页')} className="!h-7 !w-7" disabled={page <= 0} onClick={() => setPages(current => ({ ...current, [mode]: page - 1 }))}><ChevronLeft /></IconButton>
+                        <span className="whitespace-nowrap tabular-nums">P{page + 1} / {selected.images.length}</span>
+                        <IconButton label={t('下一页')} className="!h-7 !w-7" disabled={page >= selected.images.length - 1} onClick={() => setPages(current => ({ ...current, [mode]: page + 1 }))}><ChevronRight /></IconButton>
+                      </> : <span className="whitespace-nowrap">{selectedImage ? 'P1' : t('纯文本')}</span>}
+                      {detailModelLabel && <span className="min-w-0 truncate" title={detailModelLabel}>· {detailModelLabel}</span>}
+                    </div>
+                  </div>
+                  <div className="ml-auto flex flex-none items-center gap-1">
+                    <IconButton label={t('保存到风格串')} tone="ghost" className="!text-emerald-600 dark:!text-emerald-400" disabled={!canImport || reading || saving || currentUser.role === 'guest'} aria-busy={saving} onClick={() => void saveAsChain()}>{saving ? <LoaderCircle className="animate-spin" /> : <Layers />}</IconButton>
+                    <IconButton label={t('导入实验室')} tone="ghost" disabled={!canImport || reading} aria-busy={reading} onClick={applyImport}>{reading ? <LoaderCircle className="animate-spin" /> : <FlaskConical />}</IconButton>
+                    <ToolbarPopover key={`base:${selected.key}:${page}`} label="用作底图" title={t('用作底图')} icon={<ImagePlus />} iconOnly iconTone="ghost" disabled={!selectedImage} width={208}>
+                      {close => <>{([['image-to-image', '图生图'], ['inpaint', '局部重绘'], ['outpaint', '扩图']] as const).map(([operation, label]) => <button key={operation} type="button" className={TOOLBAR_MENU_CLASS} onClick={() => { close(); sendBaseImage(operation); }}><ImagePlus />{t(label)}</button>)}</>}
+                    </ToolbarPopover>
+                  </div>
+                </div>
+                {reading && <InlineSpinner label={t('读取中…')} className="text-xs" />}
+                {metadata === null && <p role="status" className="text-xs text-gray-500 dark:text-gray-400">{t('无可用原图配置，取用条目内容')}</p>}
+                {importValue?.partialMetadata && <p role="status" className="text-xs text-gray-500 dark:text-gray-400">{t('部分元数据，缺项沿用当前设置')}</p>}
+                {metadataError && <div className="space-y-2"><p role="alert" className="text-xs text-amber-700 dark:text-amber-300">{metadataError}</p><ToolbarButton onClick={() => void readOriginal()}>{t('重试')}</ToolbarButton></div>}
+                <div className="appearance-group rounded border border-gray-200 bg-white p-2 text-xs font-mono leading-relaxed text-gray-700 max-h-28 overflow-y-auto custom-scrollbar break-words dark:border-gray-800 dark:bg-gray-950 dark:text-gray-300">
+                  {detailEntry.prompt && <IconButton label={t('复制提示词')} tone="ghost" className="float-right ml-1 !h-7 !w-7" onClick={() => void copy(detailEntry.prompt)}><Copy /></IconButton>}
+                  <PromptLibraryCaptureButton text={detailEntry.prompt} />
+                  {detailEntry.prompt || <span className="font-sans text-gray-400">{t('暂无提示词')}</span>}
+                </div>
+                {promptSection(!metadata && pagePrompts?.negativeFromCover ? '负面提示词（封面）' : '负面提示词', detailEntry.negative)}
+                {detailEntry.characters.map((character, i) => <div key={`${selected.key}:char:${i}`} className="space-y-1.5">
+                  <p className="text-xs font-semibold text-gray-500 dark:text-gray-400">{character.label}{!metadata && pagePrompts?.charactersFromCover ? t('（封面）') : ''}</p>
+                  {promptSection(t('角色 {0} 正向', [i + 1]), character.prompt)}
+                  {promptSection(t('角色 {0} 负面', [i + 1]), character.negative)}
+                </div>)}
+              </div>
             </div>
-            <div className="ml-auto flex flex-none items-center gap-1">
-              <IconButton label={t('保存到风格串')} tone="ghost" className="!text-emerald-600 dark:!text-emerald-400" disabled={!canImport || reading || saving || currentUser.role === 'guest'} aria-busy={saving} onClick={() => void saveAsChain()}>{saving ? <LoaderCircle className="animate-spin" /> : <Layers />}</IconButton>
-              <IconButton label={t('导入实验室')} tone="ghost" disabled={!canImport || reading} aria-busy={reading} onClick={applyImport}>{reading ? <LoaderCircle className="animate-spin" /> : <FlaskConical />}</IconButton>
-              <ToolbarPopover key={`base:${selected.key}:${page}`} label="用作底图" title={t('用作底图')} icon={<ImagePlus />} iconOnly iconTone="ghost" disabled={!selectedImage} width={208}>
-                {close => <>{([['image-to-image', '图生图'], ['inpaint', '局部重绘'], ['outpaint', '扩图']] as const).map(([operation, label]) => <button key={operation} type="button" className={TOOLBAR_MENU_CLASS} onClick={() => { close(); sendBaseImage(operation); }}><ImagePlus />{t(label)}</button>)}</>}
-              </ToolbarPopover>
-            </div>
-          </div>
-          {metadata && <p className="text-xs text-gray-500">{[metadata.params.model && getNaiModelDisplayLabel(metadata.params.model), metadata.params.width && metadata.params.height && `${metadata.params.width} × ${metadata.params.height}`, metadata.params.steps && `${metadata.params.steps} ${t('步')}`, metadata.params.scale !== undefined && `CFG ${metadata.params.scale}`].filter(Boolean).join(' · ')}</p>}
-          {reading && <InlineSpinner label={t('读取中…')} className="text-xs" />}
-          {metadata === null && <p role="status" className="text-xs text-gray-500">{t('无可用原图配置，取用条目内容')}</p>}
-          {importValue?.partialMetadata && <p role="status" className="text-xs text-gray-500">{t('部分元数据，缺项沿用当前设置')}</p>}
-          {metadataError && <div className="space-y-2"><p role="alert" className="text-xs text-amber-700 dark:text-amber-300">{metadataError}</p><ToolbarButton onClick={() => void readOriginal()}>{t('重试')}</ToolbarButton></div>}
-          {selectedImage?.parameterSource && <p className="text-xs text-gray-500">{t('图片来源：{0}', [selectedImage.parameterSource])}</p>}
-          {promptSection(metadata ? '正向提示词' : '条目提示词', detailEntry.prompt, true)}
-          {promptSection(!metadata && pagePrompts?.negativeFromCover ? '负面提示词（封面）' : '负面提示词', detailEntry.negative)}
-          {detailEntry.characters.map((character, i) => <div key={`${selected.key}:char:${i}`} className="space-y-1"><p className="text-xs font-semibold text-gray-500">{character.label}{!metadata && pagePrompts?.charactersFromCover ? t('（封面）') : ''}</p>{promptSection(t('角色 {0} 正向', [i + 1]), character.prompt)}{promptSection(t('角色 {0} 负面', [i + 1]), character.negative)}</div>)}
-          </div>
-          </div>
-          {selected.path.length > 0 && <p className="text-xs text-gray-500">{selected.path.join(' / ')}</p>}
-          {selectedImage?.raw && (metadata || !pagePrompts?.ownPrompt) && promptSection('当前图片原文', selectedImage.raw)}
-          {selected.note && promptSection('说明', selected.note)}
-          {boot && <CodexPromptTools key={`${selected.key}:${page}`} entry={detailEntry} boot={boot} onOpenEntry={async (id, entryId) => {
-            const book = boot.books.find(item => item.id === id); if (!book) return;
-            try { const next = await loadCodexBook(book, boot); setData(current => ({ ...current, books: next })); setBookId(id); setMode('books'); setFilters(current => ({ ...current, books: defaults() })); setSelectedKeys(current => ({ ...current, books: next.entries.find(entry => entry.id === entryId)?.key || null })); setPages(current => ({ ...current, books: 0 })); } catch (cause) { notify(String(cause), 'error'); }
-          }} />}
-          {mode === 'community' && <p className="text-xs text-gray-500">{selected.createdAt ? new Date(selected.createdAt).toLocaleDateString() : ''} · {t('站内点赞')} {selected.likeCount}</p>}
-        </div>}
+            {selected.path.length > 0 && <TagChipGroup chips={selected.path.map((segment, index) => ({
+              label: segment,
+              onClick: () => mode === 'books'
+                ? changeFilter({ path: selected.path.slice(0, index + 1).join('/') })
+                : changeFilter({ category: segment }),
+            }))} />}
+            {selectedImage?.raw && (metadata || !pagePrompts?.ownPrompt) && promptSection('当前图片原文', selectedImage.raw)}
+            {selected.note && promptSection('说明', selected.note, false, false)}
+            {boot && <CodexPromptTools key={`${selected.key}:${page}`} entry={detailEntry} boot={boot} onOpenEntry={async (id, entryId) => {
+              const book = boot.books.find(item => item.id === id); if (!book) return;
+              try { const next = await loadCodexBook(book, boot); setData(current => ({ ...current, books: next })); setBookId(id); setMode('books'); setFilters(current => ({ ...current, books: defaults() })); setSelectedKeys(current => ({ ...current, books: next.entries.find(entry => entry.id === entryId)?.key || null })); setPages(current => ({ ...current, books: 0 })); } catch (cause) { notify(String(cause), 'error'); }
+            }} />}
+            {mode === 'community' && <p className="text-xs text-gray-500 dark:text-gray-400">{selected.createdAt ? new Date(selected.createdAt).toLocaleDateString() : ''} · {t('站内点赞')} {selected.likeCount}</p>}
+          </div>;
+        })()}
       </DetailSidePanel>
     </div>
   </div>;

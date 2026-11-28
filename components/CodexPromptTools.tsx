@@ -63,8 +63,8 @@ export function CodexPromptTools({ entry, boot, onOpenEntry }: { entry: CodexEnt
     return () => { canceled = true; };
   }, [tokens, entry.bookId, boot.release, meaningsRequested, meaningRetry]);
   return <>
-    {samples.length > 0 && <details className="rounded-xl border border-gray-200 p-3 dark:border-gray-800">
-      <summary className="cursor-pointer text-sm font-semibold">{t('画师样张')}</summary>
+    {samples.length > 0 && <details className="appearance-group rounded-xl border border-gray-200 bg-white px-3 py-2.5 dark:border-gray-800 dark:bg-gray-950">
+      <summary className="cursor-pointer text-xs font-semibold text-gray-700 dark:text-gray-200">{t('画师样张')}</summary>
       <div className="mt-2 flex gap-2">{['n45', 'n5'].map(model => <ToolbarButton key={model} tone={version === model ? 'primary' : 'neutral'} onClick={() => setVersion(model)}>{model === 'n5' ? 'V5' : 'V4.5'}</ToolbarButton>)}</div>
       <div className="mt-3 grid grid-cols-3 gap-2">{(expanded ? samples : samples.slice(0, 9)).map((sample, i) => <div key={`${sample.name}:${i}`} data-safe-mode-work="true" className="min-w-0">
         <ViewableImage src={getMobileOriginalUrl(sample.url)} alt={`artist:${sample.name}`} className="aspect-square w-full rounded-lg object-cover" />
@@ -74,12 +74,12 @@ export function CodexPromptTools({ entry, boot, onOpenEntry }: { entry: CodexEnt
       </div>)}</div>
       {samples.length > 9 && <ToolbarButton className="mt-2" onClick={() => setExpanded(value => !value)}>{t(expanded ? '收起' : '展开全部')}</ToolbarButton>}
     </details>}
-    {tokens.length > 0 && <details className="relative rounded-xl border border-gray-200 p-3 dark:border-gray-800" onToggle={event => { if (event.currentTarget.open) setMeaningsRequested(true); }}>
-      <summary className="cursor-pointer text-sm font-semibold">{t('中文词义')}</summary>
+    {tokens.length > 0 && <details className="appearance-group relative rounded-xl border border-gray-200 bg-white px-3 py-2.5 dark:border-gray-800 dark:bg-gray-950" onToggle={event => { if (event.currentTarget.open) setMeaningsRequested(true); }}>
+      <summary className="cursor-pointer text-xs font-semibold text-gray-700 dark:text-gray-200">{t('中文词义')}</summary>
       {/* 加载提示叠在标题行右侧，absolute 脱离文档流，出现/消失都不挤动下方词义列表 */}
-      {meaningBusy && <InlineSpinner label={t('加载中…')} className="pointer-events-none absolute right-3 top-3 text-xs" />}
+      {meaningBusy && <InlineSpinner label={t('加载中…')} className="pointer-events-none absolute right-3 top-2.5 text-xs" />}
       {meaningError && <button className="mt-2 text-xs text-amber-600" onClick={() => setMeaningRetry(value => value + 1)}>{meaningError}</button>}
-      {meanings && <dl className="mt-3 space-y-2">{tokens.map(token => <div key={token.id} className="grid grid-cols-2 gap-3 text-xs"><dt className="break-words text-gray-500">{token.displayTag}</dt><dd className="break-words">{meanings[token.id] || '—'}</dd></div>)}</dl>}
+      {meanings && <dl className="mt-2.5 space-y-2">{tokens.map(token => <div key={token.id} className="grid grid-cols-2 gap-3 text-xs"><dt className="break-words font-mono text-gray-500 dark:text-gray-400">{token.displayTag}</dt><dd className="break-words text-gray-700 dark:text-gray-200">{meanings[token.id] || '—'}</dd></div>)}</dl>}
     </details>}
   </>;
 }
