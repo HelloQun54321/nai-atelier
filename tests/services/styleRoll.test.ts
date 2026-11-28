@@ -396,3 +396,98 @@ describe('旧轮清理', () => {
     expect(normalizeRollAutoPruneKeepRounds('99')).toBe(0);
   });
 });
+
+describe('多样性与防重复策略', () => {
+  it('来源频次平滑（温和／均匀／按次数）显著压低头部垄断，且校验拒绝非法值', () => {
+    const base = rollFixture();
+    const tags = ['hot', ...Array.from({ length: 19 }, (_, index) => `tail_${index}`)];
+    base.artists = parseRollArtists(tags.join(', '));
+    base.chainArtistSource = {
+      chainIds: Array.from({ length: 200 }, (_, index) => `chain-${index}`),
+      artists: [{ tag: 'hot', count: 200 }, ...tags.slice(1).map(tag => ({ tag, count: 1 }))],
+    };
+    const sampleHot = (sourceWeightMode: 'linear' | 'balanced' | 'uniform') => {
+      const random = seededRandom(2026);
+      const e: RollExperiment = { ...base, rules: { minArtists: 1, maxArtists: 1, minWeight: 1, maxWeight: 1, sourceWeightMode }, candidates: [] };
+      let hits = 0;
+      for (let i = 0; i < 400; i++) {
+        if (rollCandidates(e, 1, { random })[0].tags[0].tag === 'hot') hits += 1;
+      }
+      return hits;
+    };
+    const linearHits = sampleHot('linear');
+    const balancedHits = sampleHot('balanced');
+    const uniformHits = sampleHot('uniform');
+    expect(linearHits).toBeGreaterThan(330);
+    expect(balancedHits).toBeLessThan(160);
+    expect(balancedHits).toBeGreaterThan(50);
+    expect(uniformHits).toBeLessThan(45);
+
+    expect(() => validateRollExperiment({ ...base, rules: { ...base.rules, sourceWeightMode: 'bad' as unknown as 'linear' } })).toThrow('来源频次加权');
+    expect(() => validateRollExperiment({ ...base, rules: { ...base.rules, repeatCooldown: 'week' as unknown as 'off' } })).toThrow('防扎堆冷却');
+    expect(() => validateRollExperiment({ ...base, rules: { ...base.rules, dedupeByArtists: 'yes' as unknown as boolean } })).toThrow('画师组合去重');
+  });
+
+  it('防扎堆软冷却：本轮与近 2 轮显著分散抽样，小池自动退让不报错且固定画师不受影响', () => {
+    const e = rollFixture();
+    const names = Array.from({ length: 24 }, (_, index) => `artist_${index}`);
+    e.artists = parseRollArtists(names.join(', '));
+    e.rules = { minArtists: 2, maxArtists: 2, minWeight: 0.7, maxWeight: 1.4, repeatCooldown: 'round' };
+    const roundBatch = rollCandidates(e, 10, { random: seededRandom(11) });
+    const roundCounts = new Map<string, number>();
+    for (const candidate of roundBatch) {
+      for (const tag of candidate.tags) roundCounts.set(tag.tag, (roundCounts.get(tag.tag) ?? 0) + 1);
+    }
+    expect(roundCounts.size).toBeGreaterThanOrEqual(14);
+    expect(Math.max(...roundCounts.values())).toBeLessThanOrEqual(2);
+
+    // 近 2 轮冷却：上一轮出现过的画师在下一轮权重明显低于未出现画师
+    const prevCandidate = candidateFixture('prev-1', 'artist_0');
+    prevCandidate.tags = [{ tag: 'artist_0', weight: 1 }, { tag: 'artist_1', weight: 1 }];
+    const crossRound: RollExperiment = {
+      ...e,
+      artists: parseRollArtists('artist_0, artist_1, artist_2, artist_3'),
+      rules: { minArtists: 1, maxArtists: 1, minWeight: 1, maxWeight: 1, repeatCooldown: 'recent' },
+      candidates: [prevCandidate],
+      rounds: [{ id: 'r1', candidateIds: ['prev-1'], createdAt: 1, closedAt: 2 }],
+    };
+    const random = seededRandom(77);
+    let recentHits = 0;
+    for (let i = 0; i < 200; i++) {
+      const drawn = rollCandidates(crossRound, 1, { random })[0].tags[0].tag;
+      if (drawn === 'artist_0' || drawn === 'artist_1') recentHits += 1;
+    }
+    expect(recentHits).toBeLessThan(70);
+
+    // 小池软降权永不因冷却耗尽而报错，且固定画师始终保留
+    const tiny = rollFixture();
+    tiny.artists = parseRollArtists('alpha, beta, gamma');
+    tiny.pinnedArtists = ['alpha'];
+    tiny.rules = { minArtists: 2, maxArtists: 2, minWeight: 0.7, maxWeight: 1.4, repeatCooldown: 'recent' };
+    const tinyResult = rollCandidates(tiny, 6, { random: seededRandom(5) });
+    expect(tinyResult).toHaveLength(6);
+    expect(tinyResult.every(candidate => candidate.tags[0].tag === 'alpha')).toBe(true);
+  });
+
+  it('不重复相同画师组合会忽略精确权重差异，全部槽位固定时自动退回按权重区分', () => {
+    const e = rollFixture();
+    e.artists = parseRollArtists('alpha, beta, gamma');
+    e.rules = { minArtists: 2, maxArtists: 2, minWeight: 0.7, maxWeight: 1.4, dedupeByArtists: true };
+    // C(3, 2) = 3 组唯一画师组合，即便权重空间很大也只出 3 组
+    const drawn = rollCandidates(e, 10, { random: seededRandom(19) });
+    expect(drawn).toHaveLength(3);
+    const sets = new Set(drawn.map(candidate => candidate.tags.map(tag => tag.tag).sort().join('|')));
+    expect(sets.size).toBe(3);
+    e.candidates = drawn;
+    expect(() => rollCandidates(e, 1, { random: seededRandom(20) })).toThrow('没有新的组合');
+
+    // 全部槽位固定（如「固定画师新建 · 只随机权重」）：自动退回按画师+权重去重，不卡死
+    const allPinned = rollFixture();
+    allPinned.artists = parseRollArtists('alpha, beta');
+    allPinned.pinnedArtists = ['alpha', 'beta'];
+    allPinned.rules = { minArtists: 2, maxArtists: 2, minWeight: 0.7, maxWeight: 1.4, dedupeByArtists: true };
+    const weightVariants = rollCandidates(allPinned, 6, { random: seededRandom(31) });
+    expect(weightVariants).toHaveLength(6);
+    expect(new Set(weightVariants.map(candidate => rollSignature(candidate.tags))).size).toBe(6);
+  });
+});

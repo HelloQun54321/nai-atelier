@@ -8,7 +8,23 @@ import { normalizeRollArtistKey } from './styleRollSeed';
 export interface RollArtist { tag: string; weight: number; locked: boolean; excluded: boolean }
 /** 候选只记录本次抽到的画师与权重，不保存来源关系或代数。 */
 export interface RollTag { tag: string; weight: number }
-export interface RollRules { minArtists: number; maxArtists: number; minWeight: number; maxWeight: number; preferredMultiplier?: number; preferredMinArtists?: number; preferredOnly?: boolean }
+export type RollSourceWeightMode = 'balanced' | 'uniform' | 'linear';
+export type RollRepeatCooldown = 'off' | 'round' | 'recent';
+export interface RollRules {
+  minArtists: number;
+  maxArtists: number;
+  minWeight: number;
+  maxWeight: number;
+  preferredMultiplier?: number;
+  preferredMinArtists?: number;
+  preferredOnly?: boolean;
+  /** 来源风格串出现次数的加权方式（默认旧记录缺省按 linear，新建记录默认 balanced）。 */
+  sourceWeightMode?: RollSourceWeightMode;
+  /** 防扎堆软冷却：off 关闭，round 仅本轮降权，recent 本轮＋近 2 轮降权。 */
+  repeatCooldown?: RollRepeatCooldown;
+  /** 开启后按画师集合去重（忽略精确权重差）；全部槽位固定时自动退回按画师＋权重判重。 */
+  dedupeByArtists?: boolean;
+}
 /** 所选来源及当时提取次数；抽样范围独立于每张图片的人数上限。 */
 export interface RollChainArtistSource { chainIds: string[]; artists: { tag: string; count: number }[] }
 export interface RollTemplate {
@@ -120,6 +136,13 @@ export const rollExperimentSummary = (experiment: RollExperiment): RollExperimen
 });
 
 export const DEFAULT_ROLL_RULES: RollRules = { minArtists: 4, maxArtists: 4, minWeight: 0.7, maxWeight: 1.4 };
+/** 新建 Roll 记录默认启用的多样性与防重复配置；未显式设置的旧记录缺省保持历史抽取行为。 */
+export const DEFAULT_NEW_ROLL_RULES: RollRules = {
+  ...DEFAULT_ROLL_RULES,
+  sourceWeightMode: 'balanced',
+  repeatCooldown: 'recent',
+  dedupeByArtists: true,
+};
 /** 推荐的通用质量、渲染和背景归公共栏，人物与姿态独立编辑。 */
 export const DEFAULT_ROLL_PROMPT = 'masterpiece, very aesthetic, best quality, absurdres, highres, no text, intricate details, ultra-detailed, depth of field, shiny skin, realistic skin surface, cinematic lighting, year 2025, simple background, {style}';
 export const DEFAULT_ROLL_CHARACTER_PROMPT = '1girl, solo, upper body, looking at viewer';
@@ -247,6 +270,9 @@ function validateRuleRanges(rules: RollRules): void {
   if (rules.preferredOnly !== undefined && typeof rules.preferredOnly !== 'boolean') throw new Error('只抽取收藏画师设置无效');
   if ((rules.preferredMultiplier !== undefined && (!Number.isFinite(rules.preferredMultiplier) || rules.preferredMultiplier < 1 || rules.preferredMultiplier > Number.MAX_SAFE_INTEGER)) ||
     (rules.preferredMinArtists !== undefined && (!Number.isSafeInteger(rules.preferredMinArtists) || rules.preferredMinArtists < 0 || rules.preferredMinArtists > (rules.preferredOnly ? ROLL_MAX_ARTISTS : rules.maxArtists)))) throw new Error('请检查偏好抽中倍率和保底人数');
+  if (rules.sourceWeightMode !== undefined && !['balanced', 'uniform', 'linear'].includes(rules.sourceWeightMode)) throw new Error('来源频次加权设置无效');
+  if (rules.repeatCooldown !== undefined && !['off', 'round', 'recent'].includes(rules.repeatCooldown)) throw new Error('防扎堆冷却设置无效');
+  if (rules.dedupeByArtists !== undefined && typeof rules.dedupeByArtists !== 'boolean') throw new Error('画师组合去重设置无效');
 }
 
 export function validateRollPinnedArtists(tags: string[]): void {
@@ -470,34 +496,107 @@ export function rollCandidates(experiment: RollExperiment, count: number, option
   if (needed > preferredPool.length) throw new Error('可用偏好画师不足，请减少保底人数或调整屏蔽与样张过滤');
   const minimum = Math.max(rules.minArtists, pinnedTags.length + needed);
   if (minimum > rules.maxArtists) throw new Error('固定画师与偏好保底超出人数上限，请调整抽取条件');
+  const sourceWeightMode = rules.sourceWeightMode ?? 'linear';
+  const repeatCooldown = rules.repeatCooldown ?? 'off';
+  // 全部槽位都已固定（只随机权重）时自动退回按画师+权重去重，避免第 2 张起无法产出新组合。
+  const dedupeByArtists = rules.dedupeByArtists === true && pinnedTags.length < rules.maxArtists;
+  const sourceFrequencyWeight = (rawCount: number): number => {
+    if (sourceWeightMode === 'uniform') return 1;
+    if (sourceWeightMode === 'balanced') return 1 + Math.log(Math.max(1, rawCount));
+    return rawCount;
+  };
+  const prevRound1 = new Map<string, number>();
+  const prevRound2 = new Map<string, number>();
+  if (repeatCooldown === 'recent' && experiment.rounds.length > 0) {
+    const activeById = new Map(experiment.candidates.filter(candidate => !candidate.archived).map(candidate => [candidate.id, candidate]));
+    const recentRounds = experiment.rounds.filter(round => round.candidateIds.some(id => activeById.has(id))).slice(-2);
+    const collectRound = (round: RollRound | undefined, target: Map<string, number>) => {
+      if (!round) return;
+      for (const id of round.candidateIds) {
+        const candidate = activeById.get(id);
+        if (!candidate) continue;
+        for (const item of candidate.tags) {
+          const key = keyOf(item.tag);
+          target.set(key, (target.get(key) ?? 0) + 1);
+        }
+      }
+    };
+    if (recentRounds.length === 2) {
+      collectRound(recentRounds[0], prevRound2);
+      collectRound(recentRounds[1], prevRound1);
+    } else if (recentRounds.length === 1) {
+      collectRound(recentRounds[0], prevRound1);
+    }
+  }
+  const inRoundCounts = new Map<string, number>();
+  const hasCooldown = () => repeatCooldown !== 'off' && (inRoundCounts.size > 0 || prevRound1.size > 0 || prevRound2.size > 0);
+  const cooldownFactor = (key: string): number => {
+    if (repeatCooldown === 'off') return 1;
+    let factor = 1;
+    const inRound = inRoundCounts.get(key) ?? 0;
+    if (inRound > 0) factor *= Math.pow(0.15, inRound);
+    if (repeatCooldown === 'recent') {
+      const r1 = prevRound1.get(key) ?? 0;
+      if (r1 > 0) factor *= Math.pow(0.35, r1);
+      const r2 = prevRound2.get(key) ?? 0;
+      if (r2 > 0) factor *= Math.pow(0.6, r2);
+    }
+    return factor;
+  };
   const choose = <T,>(items: T[]): T => items[Math.min(items.length - 1, Math.floor(random() * items.length))];
-  const chooseFromSource = (items: RollArtist[], applyPreference: boolean): RollArtist => {
-    // 先除以最大倍率再累计，保留来源频次 × 偏好倍率的比例，不使极大偏好数值溢出。
-    const preference = applyPreference ? rules.preferredMultiplier ?? 1 : 1;
-    const weights = items.map(artist => (frequencies?.get(keyOf(artist.tag)) ?? 1) * (preferred.has(keyOf(artist.tag)) ? 1 : 1 / preference));
+  const chooseWeighted = (items: RollArtist[], weightOf: (artist: RollArtist) => number): RollArtist => {
+    const weights = items.map(weightOf);
     let remaining = random() * weights.reduce((sum, value) => sum + value, 0);
     for (let index = 0; index < items.length; index++) { remaining -= weights[index]; if (remaining < 0) return items[index]; }
     return items.at(-1)!;
   };
+  const chooseFromSource = (items: RollArtist[], applyPreference: boolean): RollArtist => {
+    // 先除以最大倍率再累计，保留平滑后来源频次 × 偏好倍率 × 冷却因子的比例，不使极大偏好数值溢出。
+    const preference = applyPreference ? rules.preferredMultiplier ?? 1 : 1;
+    return chooseWeighted(items, artist => {
+      const key = keyOf(artist.tag);
+      const base = sourceFrequencyWeight(frequencies?.get(key) ?? 1);
+      return base * (preferred.has(key) ? 1 : 1 / preference) * cooldownFactor(key);
+    });
+  };
+  const chooseFromLibrary = (items: RollArtist[]): RollArtist => hasCooldown()
+    ? chooseWeighted(items, artist => cooldownFactor(keyOf(artist.tag)))
+    : choose(items);
+  const poolCooldownWeight = (items: RollArtist[]): number => {
+    if (!hasCooldown()) return items.length;
+    let sum = 0;
+    for (const artist of items) sum += cooldownFactor(keyOf(artist.tag));
+    return sum;
+  };
   const integer = (min: number, max: number) => min + Math.min(max - min, Math.floor(random() * (max - min + 1)));
   const weight = () => integer(Math.round(rules.minWeight * 10), Math.round(rules.maxWeight * 10)) / 10;
-  const signatures = new Set(experiment.candidates.map(candidate => rollSignature(candidate.tags))), result: RollCandidate[] = [];
+  const signatureOf = (tags: RollTag[]) => dedupeByArtists
+    ? JSON.stringify(tags.map(item => tagKey(item.tag)).sort((a, b) => a.localeCompare(b)))
+    : rollSignature(tags);
+  const signatures = new Set(experiment.candidates.map(candidate => signatureOf(candidate.tags))), result: RollCandidate[] = [];
   for (let attempts = 0; result.length < count && attempts < count * 100; attempts++) {
     const target = integer(minimum, rules.maxArtists);
     const tags: RollTag[] = pinnedTags.map(tag => ({ tag, weight: weight() }));
     const favorites = [...preferredPool], others = [...ordinaryPool];
-    const take = (items: RollArtist[], applyPreference = false) => { const artist = frequencies ? chooseFromSource(items, applyPreference) : choose(items); tags.push({ tag: artist.tag, weight: weight() }); items.splice(items.indexOf(artist), 1); };
+    const take = (items: RollArtist[], applyPreference = false) => { const artist = frequencies ? chooseFromSource(items, applyPreference) : chooseFromLibrary(items); tags.push({ tag: artist.tag, weight: weight() }); items.splice(items.indexOf(artist), 1); };
     for (let index = 0; index < needed; index++) take(favorites);
     const remainingSource = frequencies ? [...favorites, ...others] : null;
     while (tags.length < target) {
       if (remainingSource) { take(remainingSource, true); continue; }
-      // 用相对权重选池，再在池内均匀抽取；每次移除已选项，倍率不改变提示词权重。
-      const ordinaryWeight = others.length / (rules.preferredMultiplier ?? 1);
-      take(favorites.length && (!others.length || random() * (favorites.length + ordinaryWeight) < favorites.length) ? favorites : others);
+      // 用相对权重选池，再在池内按冷却权重抽取；每次移除已选项，倍率不改变提示词权重。
+      const favoriteWeight = poolCooldownWeight(favorites);
+      const ordinaryWeight = poolCooldownWeight(others) / (rules.preferredMultiplier ?? 1);
+      take(favorites.length && (!others.length || random() * (favoriteWeight + ordinaryWeight) < favoriteWeight) ? favorites : others);
     }
-    const signature = rollSignature(tags);
+    const signature = signatureOf(tags);
     if (signatures.has(signature)) continue;
     signatures.add(signature);
+    if (repeatCooldown !== 'off') {
+      for (const item of tags) {
+        const key = keyOf(item.tag);
+        if (!pinnedKeys.has(key)) inRoundCounts.set(key, (inRoundCounts.get(key) ?? 0) + 1);
+      }
+    }
     result.push({ id: createUuid(), tags, createdAt: Date.now() + result.length, archived: false, configKey: rollTemplateSignature(experiment.template) });
   }
   if (!result.length) throw new Error('当前规则下没有新的组合，请调整画师数量、锁定项或权重范围');

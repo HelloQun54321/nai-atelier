@@ -106,17 +106,21 @@ it('预设无效模板、访客、坏存档和缺少删除版本均拒绝且不�
 
 it('人数范围与偏好条件持久保存，无效保底和倍率被拒绝', async () => {
   const f = fixture(), experiment = { ...rollFixture(), revision: 0 };
-  experiment.rules = { ...experiment.rules, minArtists: 4, maxArtists: 6, preferredMultiplier: 2.5, preferredMinArtists: 2, preferredOnly: true };
+  experiment.rules = { ...experiment.rules, minArtists: 4, maxArtists: 6, preferredMultiplier: 2.5, preferredMinArtists: 2, preferredOnly: true, sourceWeightMode: 'balanced', repeatCooldown: 'recent', dedupeByArtists: true };
   const candidate = candidateFixture('strict');
   experiment.candidates = [candidate];
   experiment.rounds = [{ id: 'strict-round', candidateIds: [candidate.id], createdAt: 1, snapshot: { rules: { ...experiment.rules }, pinnedArtists: [] } }];
   const saved = await (await f.invoke(experiment))!.json() as any;
   expect(saved.experiment.rules).toEqual(experiment.rules);
   expect(saved.experiment.rounds[0].snapshot.rules.preferredOnly).toBe(true);
+  expect(saved.experiment.rounds[0].snapshot.rules).toMatchObject({ sourceWeightMode: 'balanced', repeatCooldown: 'recent', dedupeByArtists: true });
   const restored = await f.readExperiment(experiment.id);
   expect(restored.rules.preferredOnly).toBe(true);
   expect(restored.rounds[0].snapshot.rules.preferredOnly).toBe(true);
   expect((await f.invoke({ ...restored, rules: { ...restored.rules, preferredOnly: 'true' } }))!.status).toBe(400);
+  expect((await f.invoke({ ...restored, rules: { ...restored.rules, sourceWeightMode: 'invalid' } }))!.status).toBe(400);
+  expect((await f.invoke({ ...restored, rules: { ...restored.rules, repeatCooldown: 'week' } }))!.status).toBe(400);
+  expect((await f.invoke({ ...restored, rules: { ...restored.rules, dedupeByArtists: 'true' } }))!.status).toBe(400);
   expect((await f.invoke({ ...saved.experiment, rules: { ...experiment.rules, preferredMinArtists: ROLL_MAX_ARTISTS + 1 } }))!.status).toBe(400);
   expect((await f.invoke({ ...saved.experiment, rules: { ...experiment.rules, preferredMultiplier: 0 } }))!.status).toBe(400);
 });

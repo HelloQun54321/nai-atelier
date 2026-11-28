@@ -7,7 +7,7 @@ import type { LocalGenItem, PromptChain } from '../types';
 import { MobileBottomSheet, MobileOverflowMenu } from './MobileUI';
 import { getLanguage, t, useLanguage } from '../services/i18n';
 import { formatGenerationDuration, readGenerationDurationMs } from '../services/generationDuration';
-import { collectPrunableRollCandidateIds, createDefaultRollTemplate, DEFAULT_ROLL_RULES, formatRollStyle, getRollArtistRange, getRollPinnedArtists, makePinnedRollRecordName, nextRollRecordName, normalizeRollAutoPruneKeepRounds, removeRollCandidates, ROLL_MAX_ARTISTS, rollCandidateToChain, rollExperimentSummary, rollSourceId, type RollAutoPruneKeepRounds, type RollChainArtistSource, type RollCandidate, type RollExperiment, type RollExperimentSummary, type RollRules } from '../services/styleRoll';
+import { collectPrunableRollCandidateIds, createDefaultRollTemplate, DEFAULT_NEW_ROLL_RULES, DEFAULT_ROLL_RULES, formatRollStyle, getRollArtistRange, getRollPinnedArtists, makePinnedRollRecordName, nextRollRecordName, normalizeRollAutoPruneKeepRounds, removeRollCandidates, ROLL_MAX_ARTISTS, rollCandidateToChain, rollExperimentSummary, rollSourceId, type RollAutoPruneKeepRounds, type RollChainArtistSource, type RollCandidate, type RollExperiment, type RollExperimentSummary, type RollRepeatCooldown, type RollRules, type RollSourceWeightMode } from '../services/styleRoll';
 import { beginRollRound, currentRollRound } from '../services/styleRollWorkflow';
 import { getRollSeries, nextRollSeriesStep, ROLL_SERIES_STOP_LABELS, rollSeriesWouldOverflow, startRollSeries, stopRollSeries, type RollSeriesStopReason } from '../services/styleRollSeries';
 import { rollFavoriteMatches, rollPendingCandidates, rollWorkspaceCandidates } from '../services/styleRollWorkspace';
@@ -138,7 +138,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   const [historyReadyId, setHistoryReadyId] = useState('');
   const [selectedId, setSelectedId] = useState('');
   const [customCount, setCustomCount] = useState<number | null>(null);
-  const [roundRules, setRoundRules] = useState<RollRules>({ ...DEFAULT_ROLL_RULES });
+  const [roundRules, setRoundRules] = useState<RollRules>({ ...DEFAULT_NEW_ROLL_RULES });
   const [artistDialogOpen, setArtistDialogOpen] = useState(false);
   const [chainTarget, setChainTarget] = useState<string | null>(null);
   const knownArtists = useMemo(() => new Set(libraryEntries.map(artist => normalizeArtistUsageKey(artist.name))), [libraryEntries]);
@@ -151,6 +151,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   const [mobileRecordMenuOpen, setMobileRecordMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [prefsExpanded, setPrefsExpanded] = useState(false);
+  const [diversityExpanded, setDiversityExpanded] = useState(false);
   const [intervalExpanded, setIntervalExpanded] = useState(false);
   const [pruneExpanded, setPruneExpanded] = useState(false);
   // 再 Roll 时自动清理旧轮未保留项（0=关闭，1=清上一轮，2/3=留最近 N 轮）；仅本端保存、默认关闭。
@@ -316,7 +317,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
     finally { if (mounted.current && sequence === historySequence.current) setHistoryLoading(false); }
   }, []);
   useEffect(() => { setHistory([]); setSelectedId(''); setSelectedIds(new Set()); setSelecting(false); setQuery(''); }, [experimentId]);
-  useEffect(() => { setRoundRules(experiment ? { ...experiment.rules, ...getRollArtistRange(experiment) } : { ...DEFAULT_ROLL_RULES }); }, [experimentId, experiment?.rules]);
+  useEffect(() => { setRoundRules(experiment ? { ...experiment.rules, ...getRollArtistRange(experiment) } : { ...DEFAULT_NEW_ROLL_RULES }); }, [experimentId, experiment?.rules]);
   useEffect(() => { setArtistOverrides(experiment?.artists ?? []); }, [experimentId, experiment?.artists]);
   useEffect(() => { setPinnedArtists(experiment ? getRollPinnedArtists(experiment) : []); }, [experimentId, experiment?.pinnedArtists, experiment?.drawPlan, experiment?.artists]);
   useEffect(() => { setChainArtistSource(experiment?.chainArtistSource); }, [experimentId, experiment?.chainArtistSource]);
@@ -394,9 +395,15 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
     const now = Date.now();
     const template = createDefaultRollTemplate(runtime);
     const existingNames = [...experiments.map(item => item.name), ...(experiment ? [experiment.name] : [])];
+    const rules: RollRules = {
+      ...roundRules,
+      sourceWeightMode: roundRules.sourceWeightMode ?? DEFAULT_NEW_ROLL_RULES.sourceWeightMode,
+      repeatCooldown: roundRules.repeatCooldown ?? DEFAULT_NEW_ROLL_RULES.repeatCooldown,
+      dedupeByArtists: roundRules.dedupeByArtists ?? DEFAULT_NEW_ROLL_RULES.dedupeByArtists,
+    };
     const next: RollExperiment = {
       version: 1, id: createUuid(), name: nextRollRecordName(existingNames), revision: 0, createdAt: now, updatedAt: now,
-      artists: structuredClone(artistOverrides), rules: roundRules, sampledOnly, chainArtistSource,
+      artists: structuredClone(artistOverrides), rules, sampledOnly, chainArtistSource,
       template,
       candidates: [], rounds: [], pinnedArtists: [...pinnedArtists],
     };
@@ -1236,7 +1243,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
           )}
           <ToolbarButton aria-label={t(experiment ? '再 Roll 一轮' : '开始 Roll')} title={t('本轮将生成 {0} 张，点击后确认费用', [count])} data-agent-action="business" tone="primary" disabled={!canStart} className="mobile-touch !px-2.5 font-bold shadow-sm transition-transform active:scale-95 md:!px-3" onClick={() => runRound()}><Dice5 className="h-4 w-4" /><span className="toolbar-responsive-label hidden md:inline">{t(experiment ? '再 Roll 一轮' : '开始 Roll')}</span></ToolbarButton>
           <div className="flex flex-none items-center max-md:hidden">
-          <ToolbarPopover label={t('设置')} title={t('设置')} icon={<Settings2 />} iconOnly iconTone="ghost" disabled={frozen || working} width={360} open={settingsOpen} onOpenChange={open => { setSettingsOpen(open); if (open) void loadQueueInterval(); else { setPrefsExpanded(false); setIntervalExpanded(false); setPruneExpanded(false); } }}>
+          <ToolbarPopover label={t('设置')} title={t('设置')} icon={<Settings2 />} iconOnly iconTone="ghost" disabled={frozen || working} width={360} open={settingsOpen} onOpenChange={open => { setSettingsOpen(open); if (open) void loadQueueInterval(); else { setPrefsExpanded(false); setDiversityExpanded(false); setIntervalExpanded(false); setPruneExpanded(false); } }}>
             {close => {
               const preferredMultiplier = roundRules.preferredMultiplier ?? 1;
               const prefParts: string[] = [];
@@ -1247,6 +1254,28 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
               }
               if (sampledOnly) prefParts.push(t('仅样张'));
               const prefSummary = prefParts.length ? prefParts.join(' · ') : t('默认随机');
+              const sourceWeightMode: RollSourceWeightMode = roundRules.sourceWeightMode ?? 'linear';
+              const repeatCooldown: RollRepeatCooldown = roundRules.repeatCooldown ?? 'off';
+              const dedupeByArtists = roundRules.dedupeByArtists === true;
+              const sourceWeightOptions: { value: RollSourceWeightMode; label: string }[] = [
+                { value: 'balanced', label: t('温和') },
+                { value: 'uniform', label: t('均匀') },
+                { value: 'linear', label: t('按次数') },
+              ];
+              const cooldownOptions: { value: RollRepeatCooldown; label: string }[] = [
+                { value: 'off', label: t('关闭') },
+                { value: 'round', label: t('仅同轮') },
+                { value: 'recent', label: t('近 2 轮') },
+              ];
+              const diversityParts: string[] = [];
+              if (chainArtistSource) {
+                diversityParts.push(sourceWeightOptions.find(option => option.value === sourceWeightMode)?.label ?? t('按次数'));
+              }
+              if (repeatCooldown !== 'off') {
+                diversityParts.push(cooldownOptions.find(option => option.value === repeatCooldown)?.label ?? '');
+              }
+              if (dedupeByArtists) diversityParts.push(t('组合去重'));
+              const diversitySummary = diversityParts.filter(Boolean).length ? diversityParts.filter(Boolean).join(' · ') : t('默认');
               const intervalSummary = intervalSeconds > 0
                 ? `${t('{0} 秒', [intervalSeconds.toFixed(1)])}${intervalJitter > 0 ? ` · ${t('±{0}%', [intervalJitter])}` : ''}`
                 : t('无等待');
@@ -1300,6 +1329,47 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
                     <label className="mobile-touch flex min-w-0 items-center gap-2 text-xs font-medium text-gray-800 dark:text-gray-100">
                       <input type="checkbox" className="h-4 w-4 shrink-0 accent-indigo-600" disabled={frozen} checked={sampledOnly} onChange={event => setSampledOnly(event.target.checked)} />
                       <span>{t('只从有样张的画师中抽取')}</span>
+                    </label>
+                  </div>}
+                </div>
+                <div>
+                  <button type="button" aria-expanded={diversityExpanded} onClick={() => setDiversityExpanded(value => !value)} className={collapseRowClass}>
+                    <span className="font-semibold text-gray-700 dark:text-gray-200">{t('多样性与防重复')}</span>
+                    <span className="ml-auto truncate text-micro tabular-nums text-gray-500 dark:text-gray-400">{diversitySummary}</span>
+                    <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-gray-400 transition-transform ${diversityExpanded ? 'rotate-180' : ''}`} />
+                  </button>
+                  {diversityExpanded && <div className="mt-1.5 space-y-2.5 rounded-xl bg-gray-50/80 p-2.5 dark:bg-gray-800/40">
+                    <fieldset disabled={frozen || !chainArtistSource} className={`space-y-1.5 ${!chainArtistSource ? 'opacity-50' : ''}`}>
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-gray-700 dark:text-gray-200">{t('来源频次')}</span>
+                        {!chainArtistSource && <span className="text-micro text-gray-400">{t('仅提取风格串时生效')}</span>}
+                      </div>
+                      <div role="group" aria-label={t('来源频次加权')} className="grid grid-cols-3 gap-1">
+                        {sourceWeightOptions.map(option => {
+                          const activeOption = sourceWeightMode === option.value;
+                          return <button key={option.value} type="button" aria-pressed={activeOption} onClick={() => setRoundRules({ ...roundRules, sourceWeightMode: option.value })}
+                            className={`mobile-touch rounded-lg border px-1.5 py-1.5 text-center text-micro font-medium transition-colors ${activeOption ? 'border-[var(--nai-accent)] bg-[var(--nai-accent)]/12 text-[var(--nai-accent)] font-semibold' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-100 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 dark:hover:bg-gray-800'}`}>
+                            {option.label}
+                          </button>;
+                        })}
+                      </div>
+                    </fieldset>
+                    <fieldset disabled={frozen} className="space-y-1.5">
+                      <span className="block text-xs font-semibold text-gray-700 dark:text-gray-200">{t('防扎堆冷却')}</span>
+                      <div role="group" aria-label={t('防扎堆冷却')} className="grid grid-cols-3 gap-1">
+                        {cooldownOptions.map(option => {
+                          const activeOption = repeatCooldown === option.value;
+                          return <button key={option.value} type="button" aria-pressed={activeOption} onClick={() => setRoundRules({ ...roundRules, repeatCooldown: option.value })}
+                            className={`mobile-touch rounded-lg border px-1.5 py-1.5 text-center text-micro font-medium transition-colors ${activeOption ? 'border-[var(--nai-accent)] bg-[var(--nai-accent)]/12 text-[var(--nai-accent)] font-semibold' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-100 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 dark:hover:bg-gray-800'}`}>
+                            {option.label}
+                          </button>;
+                        })}
+                      </div>
+                    </fieldset>
+                    <label className="mobile-touch flex min-w-0 items-center gap-2 text-xs font-medium text-gray-800 dark:text-gray-100">
+                      <input type="checkbox" className="h-4 w-4 shrink-0 accent-indigo-600" disabled={frozen} checked={dedupeByArtists} onChange={event => setRoundRules({ ...roundRules, dedupeByArtists: event.target.checked })} />
+                      <span className="min-w-0 flex-1">{t('不重复相同画师组合')}</span>
+                      {pinnedArtists.length >= roundRules.maxArtists && <span className="shrink-0 text-micro text-gray-400">{t('全固定按权重区分')}</span>}
                     </label>
                   </div>}
                 </div>
