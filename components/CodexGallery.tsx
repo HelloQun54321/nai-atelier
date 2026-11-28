@@ -282,7 +282,7 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
   const field = (label: string, content: React.ReactNode) => <label className={TOOLBAR_LABEL_CLASS}>{t(label)}{content}</label>;
   const select = (label: string, name: keyof Filters, values: [string, string][]) => field(label, <select aria-label={t(label)} className={TOOLBAR_FIELD_CLASS} value={String(filter[name])} onChange={event => changeFilter({ [name]: event.target.value })}>{values.map(([value, text]) => <option key={value} value={value}>{t(text)}</option>)}</select>);
 
-  return <div className="flex h-full min-h-0 flex-col" data-agent-page-scope="codex" data-agent-page-title={t('法典')}>
+  return <div className="flex h-full min-h-0 flex-col" data-agent-page-scope="codex" data-agent-page-title={t('所长法典')}>
     <WorkspaceChrome>
 <WorkspaceToolbar>
       <ToolbarPopover label={sourceLabel} title={t('法典来源')} icon={<BookOpen />} width={440} className="[&>button>span]:inline [&>button>span]:max-w-20 sm:[&>button>span]:max-w-40 [&>button>span]:truncate">

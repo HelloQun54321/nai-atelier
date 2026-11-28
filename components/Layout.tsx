@@ -186,7 +186,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, onNavigate, currentVie
   const workspaceRef = useRef<HTMLElement | null>(null);
   const externalItems = [
     { id: 'aitag', label: 'AITag', icon: icons.tag },
-    { id: 'codex', label: '法典', icon: icons.codex },
+    { id: 'codex', label: '所长法典', icon: icons.codex },
     { id: 'danbooru', label: 'Danbooru', icon: icons.danbooru },
     { id: 'pixiv', label: 'Pixiv', icon: icons.pixiv },
   ] as const;

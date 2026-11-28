@@ -40,7 +40,7 @@ import type { NotifyFn } from './Layout';
 
 const collectionSource = (source?: InspirationSourceType): InspirationSourceType =>
   source === 'codex-community' ? 'codex' : source || 'other';
-const collectionSourceLabel = (source: InspirationSourceType) => source === 'codex' ? '法典' : sourceLabel(source);
+const collectionSourceLabel = (source: InspirationSourceType) => source === 'codex' ? '所长法典' : sourceLabel(source);
 
 interface InspirationGalleryProps {
   selectionFocusEnabled?: boolean;

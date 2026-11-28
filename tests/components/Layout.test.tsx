@@ -109,7 +109,7 @@ it('创作足迹保留电脑侧栏入口，打开足迹时由它标为当前页'
 });
 
 it.each([
-  ['AITag', 'aitag'], ['法典', 'codex'], ['Danbooru', 'danbooru'], ['Pixiv', 'pixiv'],
+  ['AITag', 'aitag'], ['所长法典', 'codex'], ['Danbooru', 'danbooru'], ['Pixiv', 'pixiv'],
 ] as const)('%s 仍可从展开分组导航并标为当前页', (label, view) => {
   localStorage.setItem('nai_sidebar_external_gallery_expanded', 'true');
   const props = createProps(view);
@@ -122,7 +122,7 @@ it.each([
 });
 
 it.each([
-  ['AITag', 'aitag'], ['法典', 'codex'], ['Danbooru', 'danbooru'], ['Pixiv', 'pixiv'],
+  ['AITag', 'aitag'], ['所长法典', 'codex'], ['Danbooru', 'danbooru'], ['Pixiv', 'pixiv'],
 ] as const)('收起侧栏后仍可从素材浏览菜单导航到%s', async (label, view) => {
   localStorage.setItem('nai_sidebar_collapsed', 'true');
   const props = createProps('list');
@@ -148,7 +148,7 @@ it('整体折叠后图标打开Portal来源菜单，Escape关闭并归还焦点'
   localStorage.setItem('nai_sidebar_collapsed', 'true');
   const { container } = renderLayout('codex');
   const sidebar = getSidebar(container);
-  const trigger = within(sidebar).getByRole('button', { name: '素材浏览：法典' });
+  const trigger = within(sidebar).getByRole('button', { name: '素材浏览：所长法典' });
   expect(trigger.querySelector('svg rect[x="8"][y="2"]')).toBeTruthy();
   vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({ x: 0, y: 230, width: 68, height: 44, left: 0, right: 68, top: 230, bottom: 274, toJSON() {} });
   trigger.focus(); fireEvent.click(trigger);
@@ -156,7 +156,7 @@ it('整体折叠后图标打开Portal来源菜单，Escape关闭并归还焦点'
   expect(dialog.style.width).toBe('176px');
   expect(trigger.getAttribute('aria-controls')).toBe('external-gallery-popover');
   expect(dialog.parentElement?.className).toContain('agent-stage');
-  const activeSource = within(dialog).getByRole('button', { name: '法典' });
+  const activeSource = within(dialog).getByRole('button', { name: '所长法典' });
   expect(activeSource.getAttribute('aria-current')).toBe('page');
   expect(activeSource.className).toContain('[@media(pointer:coarse)]:min-h-11');
   expect(activeSource.querySelector('svg')).toBeTruthy();

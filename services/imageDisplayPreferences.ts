@@ -16,7 +16,7 @@ export const IMAGE_DISPLAY_PAGES = [
   { id: 'characters', label: '角色库' },
   { id: 'history', label: '生成历史' },
   { id: 'favorites', label: '收藏库' },
-  { id: 'codex', label: '法典' },
+  { id: 'codex', label: '所长法典' },
   { id: 'aitag', label: 'AITag' },
   { id: 'pixiv', label: 'Pixiv' },
   { id: 'danbooru', label: 'Danbooru' },

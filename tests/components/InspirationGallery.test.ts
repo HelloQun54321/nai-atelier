@@ -929,7 +929,7 @@ describe('InspirationGallery 来源筛选与未整理心智', () => {
       onRefresh: vi.fn(),
       notify: vi.fn(),
     }));
-    fireEvent.click(screen.getByRole('button', { name: /^法典\s+2$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^所长法典\s+2$/ }));
     expect(screen.getByText('书目收藏样张')).toBeTruthy();
     expect(screen.getByText('广场收藏样张')).toBeTruthy();
     expect(screen.queryByText('其他收藏样张')).toBeNull();
