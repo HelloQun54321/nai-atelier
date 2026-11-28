@@ -224,7 +224,7 @@ const AitagPreviewFallback: React.FC<{ work: AitagWorkSummary; onRetry: () => vo
   </div>
 );
 
-const AitagPreviewImage: React.FC<{ work: AitagWorkSummary; detail?: AitagWorkDetail; imageFit: 'contain' | 'cover'; onImageLoad?: (width: number, height: number) => void; onResolveFirstImage: () => void; notify: AitagGalleryProps['notify']; favorite: CollectionTarget; onFavoriteChange: (active: boolean) => void }> = ({ work, detail, imageFit, onImageLoad, onResolveFirstImage, notify, favorite, onFavoriteChange }) => {
+const AitagPreviewImage: React.FC<{ work: AitagWorkSummary; detail?: AitagWorkDetail; imageFit: 'contain' | 'cover'; onImageLoad?: (width: number, height: number) => void; onResolveFirstImage: () => Promise<unknown>; notify: AitagGalleryProps['notify']; favorite: CollectionTarget; onFavoriteChange: (active: boolean) => void }> = ({ work, detail, imageFit, onImageLoad, onResolveFirstImage, notify, favorite, onFavoriteChange }) => {
   useLanguage();
   const firstImage = work.firstImage;
   const legacyFirstImage = work.first_image;
@@ -250,6 +250,15 @@ const AitagPreviewImage: React.FC<{ work: AitagWorkSummary; detail?: AitagWorkDe
   const index = candidatePosition.key === candidatesKey ? candidatePosition.index : 0;
   // 显式重试意图：候选源变化时重置 index；用户点「重试」时把 key 重置以清掉 SmartImage 失败态
   const [retryKey, setRetryKey] = useState(0);
+  // 列表猜测的 _p0.webp 404 后正在拉详情解析真实首图文件名期间保持加载态，避免误闪「图片加载失败」。
+  const [resolvingKey, setResolvingKey] = useState('');
+  const resolvedAttemptKeyRef = useRef('');
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  const isResolvingFirstImage = resolvingKey === candidatesKey;
 
   const src = candidates[index] || '';
 
@@ -257,7 +266,19 @@ const AitagPreviewImage: React.FC<{ work: AitagWorkSummary; detail?: AitagWorkDe
     return <div className="appearance-media w-full h-full bg-gray-200 dark:bg-gray-800" />;
   }
   if (index >= candidates.length) {
-    return <AitagPreviewFallback work={work} onRetry={() => { setCandidatePosition({ key: candidatesKey, index: 0 }); setRetryKey(value => value + 1); }} />;
+    if (isResolvingFirstImage) {
+      return (
+        <div className="appearance-media absolute inset-0 flex items-center justify-center bg-gray-100 dark:bg-gray-800">
+          <InlineSpinner className="h-5 w-5 text-gray-400" />
+        </div>
+      );
+    }
+    return <AitagPreviewFallback work={work} onRetry={() => {
+      resolvedAttemptKeyRef.current = '';
+      setResolvingKey('');
+      setCandidatePosition({ key: candidatesKey, index: 0 });
+      setRetryKey(value => value + 1);
+    }} />;
   }
   return (<>
     <SmartImage
@@ -275,9 +296,15 @@ const AitagPreviewImage: React.FC<{ work: AitagWorkSummary; detail?: AitagWorkDe
       onError={() => {
         // 只在候选内前进：耗尽后不再自增，渲染上面的占位而不是空白
         setCandidatePosition(current => ({ key: candidatesKey, index: Math.min((current.key === candidatesKey ? current.index : 0) + 1, candidates.length) }));
-        // 列表猜测的 p0 未必存在；缺少首图元数据时复用详情请求取得真实文件名。
-        if (index === candidates.length - 1 && !detailImage && !firstImage && !legacyFirstImage) {
-          onResolveFirstImage();
+        // 列表猜测的 p0 未必存在；缺少首图元数据时复用详情请求取得真实文件名，解析完成前显示加载态而非立刻报失败。
+        if (index === candidates.length - 1 && !detailImage && !firstImage && !legacyFirstImage && resolvedAttemptKeyRef.current !== candidatesKey) {
+          resolvedAttemptKeyRef.current = candidatesKey;
+          setResolvingKey(candidatesKey);
+          void Promise.resolve(onResolveFirstImage())
+            .catch(() => {})
+            .finally(() => {
+              if (mountedRef.current) setResolvingKey(current => (current === candidatesKey ? '' : current));
+            });
         }
       }}
     />
@@ -630,7 +657,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
             notify={notify}
             favorite={{ imageUrl: '', sourceType: 'aitag', sourceId: String(work.id), title: work.title, groupSize: Number(work.image_count || work.imageCount || 1), getGroup: async () => aitagCollectionImages(await getDetail(work)) }}
             onFavoriteChange={active => updateWorkFavorite(work, active)}
-            onResolveFirstImage={() => { void getDetail(work).catch(console.error); }}
+            onResolveFirstImage={() => getDetail(work).catch(console.error)}
             onImageLoad={(width, height) => {
               const ratio = width / Math.max(1, height);
               // 缩略图整数像素取整不改变原图比例，避免每张图就绪都触发一次整列估高。

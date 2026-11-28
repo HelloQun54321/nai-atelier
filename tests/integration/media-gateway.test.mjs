@@ -1853,6 +1853,81 @@ test('requestRemoteBuffer 对 octet-stream 的真实 WebP 按文件头认图，�
   );
 });
 
+test('requestRemoteBuffer 仅在 AITag 图床返回 403 时回退 curl 通道，200 与其他图床零开销跳过', async () => {
+  const curlCalls = [];
+  const curlFetch = async (url, targetType) => {
+    curlCalls.push({ url: url.toString(), targetType });
+    return new Response(new Uint8Array([4, 5, 6]), { status: 200, headers: { 'content-type': 'image/webp' } });
+  };
+
+  const ok = await requestRemoteBuffer(
+    'https://ai-img.10118899.xyz/SD/123/456_p0.webp',
+    async () => new Response(new Uint8Array([1, 2]), { status: 200, headers: { 'content-type': 'image/webp' } }),
+    { curlFetch, retryDelaysMs: [0, 0] },
+  );
+  assert.equal(ok.status, 200);
+  assert.equal(curlCalls.length, 0);
+
+  const recovered = await requestRemoteBuffer(
+    'https://ai-img.10118899.xyz/SD/123/456_p0.webp',
+    async () => new Response('blocked', { status: 403, headers: { 'content-type': 'text/plain' } }),
+    { curlFetch, retryDelaysMs: [0, 0] },
+  );
+  assert.equal(recovered.status, 200);
+  assert.deepEqual([...recovered.buffer], [4, 5, 6]);
+  assert.deepEqual(curlCalls, [{ url: 'https://ai-img.10118899.xyz/SD/123/456_p0.webp', targetType: 'image' }]);
+
+  const otherHost = await requestRemoteBuffer(
+    'https://cdn.donmai.us/x.webp',
+    async () => new Response('denied', { status: 403, headers: { 'content-type': 'text/plain' } }),
+    { curlFetch, retryDelaysMs: [0, 0] },
+  );
+  assert.equal(otherHost.status, 403);
+  assert.equal(curlCalls.length, 1);
+});
+
+test('requestRemoteBuffer 仅重试瞬时限流、网关波动与网络中断，404 直接返回不重试', async () => {
+  let statusAttempts = 0;
+  const retriedStatus = await requestRemoteBuffer(
+    'https://ai-img.10118899.xyz/SD/123/456_p0.webp',
+    async () => {
+      statusAttempts += 1;
+      if (statusAttempts === 1) return new Response('busy', { status: 429, headers: { 'content-type': 'text/plain' } });
+      if (statusAttempts === 2) return new Response('bad gateway', { status: 503, headers: { 'content-type': 'text/plain' } });
+      return new Response(new Uint8Array([7, 8]), { status: 200, headers: { 'content-type': 'image/webp' } });
+    },
+    { curlFetch: null, retryDelaysMs: [0, 0] },
+  );
+  assert.equal(statusAttempts, 3);
+  assert.equal(retriedStatus.status, 200);
+  assert.deepEqual([...retriedStatus.buffer], [7, 8]);
+
+  let netAttempts = 0;
+  const retriedNetwork = await requestRemoteBuffer(
+    'https://ai-img.10118899.xyz/SD/123/789_p0.webp',
+    async () => {
+      netAttempts += 1;
+      if (netAttempts === 1) throw new Error('fetch failed: ECONNRESET');
+      return new Response(new Uint8Array([9]), { status: 200, headers: { 'content-type': 'image/webp' } });
+    },
+    { curlFetch: null, retryDelaysMs: [0, 0] },
+  );
+  assert.equal(netAttempts, 2);
+  assert.equal(retriedNetwork.status, 200);
+
+  let notFoundAttempts = 0;
+  const notFound = await requestRemoteBuffer(
+    'https://ai-img.10118899.xyz/SD/123/missing_p0.webp',
+    async () => {
+      notFoundAttempts += 1;
+      return new Response('missing', { status: 404, headers: { 'content-type': 'text/plain' } });
+    },
+    { curlFetch: null, retryDelaysMs: [0, 0] },
+  );
+  assert.equal(notFoundAttempts, 1);
+  assert.equal(notFound.status, 404);
+});
+
 test('缩略图预热器：去重入队、并发消化、已缓存跳过', async () => {
   const generated = new Set();
   let loadCalls = 0;

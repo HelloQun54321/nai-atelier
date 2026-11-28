@@ -3522,7 +3522,19 @@ export const sniffImageMime = buffer => {
   return '';
 };
 
-export const requestRemoteBuffer = async (source, remoteFetch = fetch) => {
+const RETRYABLE_REMOTE_IMAGE_STATUS = new Set([429, 502, 503, 504]);
+const NON_RETRYABLE_REMOTE_IMAGE_ERROR = /not allowed|Invalid image redirect|Too many image redirects|not an image|too large/i;
+
+const parseRetryAfterMs = (headerValue, fallbackMs) => {
+  if (!headerValue) return fallbackMs;
+  const seconds = Number(headerValue);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.min(1500, Math.max(100, Math.round(seconds * 1000)));
+  }
+  return fallbackMs;
+};
+
+const fetchRemoteBufferOnce = async (source, remoteFetch, curlFetch) => {
   let current = source;
   for (let redirects = 0; redirects < 4; redirects++) {
     const url = new URL(current);
@@ -3532,15 +3544,24 @@ export const requestRemoteBuffer = async (source, remoteFetch = fetch) => {
     // Pixiv 图片必须携带官方 Referer，否则上游返回 403。
     if (host === PIXIV_IMAGE_HOST) headers.referer = PIXIV_REFERER;
     // AITag 图床开启了严格 Referer 防盗链校验（无 Referer 或非浏览器 UA 返回 403）。
-    if (host === AITAG_IMAGE_HOST || host === 'aitag.win') {
+    const isAitagHost = host === AITAG_IMAGE_HOST || host === 'aitag.win';
+    if (isAitagHost) {
       headers.referer = AITAG_REFERER;
       headers['user-agent'] = AITAG_BROWSER_HEADERS['user-agent'];
     }
-    const response = await remoteFetch(url, {
+    let response = await remoteFetch(url, {
       redirect: 'manual',
       signal: AbortSignal.timeout(20_000),
       headers,
     });
+    // AITag 图床偶发拦截 Node TLS 指纹返回 403：回退 curl 浏览器指纹通道，正常 200 零开销。
+    if (isAitagHost && response.status === 403 && typeof curlFetch === 'function') {
+      try {
+        response = await curlFetch(url, 'image');
+      } catch {
+        // curl 不可用或失败时保留原 403 响应。
+      }
+    }
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       const location = response.headers.get('location');
       if (!location) throw new Error('Invalid image redirect');
@@ -3548,7 +3569,14 @@ export const requestRemoteBuffer = async (source, remoteFetch = fetch) => {
       continue;
     }
     const contentType = response.headers.get('content-type') || 'application/octet-stream';
-    if (!response.ok) return { status: response.status, headers: { 'content-type': contentType }, buffer: Buffer.alloc(0) };
+    if (!response.ok) {
+      return {
+        status: response.status,
+        headers: { 'content-type': contentType },
+        buffer: Buffer.alloc(0),
+        retryAfter: response.headers.get('retry-after'),
+      };
+    }
     const buffer = await readLimitedResponse(response);
     const mediaType = contentType.toLowerCase().split(';')[0].trim();
     const resolvedType = mediaType.startsWith('image/') ? mediaType : sniffImageMime(buffer);
@@ -3556,6 +3584,39 @@ export const requestRemoteBuffer = async (source, remoteFetch = fetch) => {
     return { status: response.status, headers: { 'content-type': resolvedType }, buffer };
   }
   throw new Error('Too many image redirects');
+};
+
+export const requestRemoteBuffer = async (source, remoteFetch = fetch, options = {}) => {
+  const curlFetch = options.curlFetch === undefined ? requestAitagWithCurl : options.curlFetch;
+  const retryDelaysMs = Array.isArray(options.retryDelaysMs) ? options.retryDelaysMs : [300, 900];
+  let lastResult = null;
+  let lastError = null;
+
+  for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+    try {
+      const result = await fetchRemoteBufferOnce(source, remoteFetch, curlFetch);
+      if (!RETRYABLE_REMOTE_IMAGE_STATUS.has(result.status) || attempt === retryDelaysMs.length) {
+        const { retryAfter: _retryAfter, ...clean } = result;
+        return clean;
+      }
+      lastResult = result;
+      const waitMs = parseRetryAfterMs(result.retryAfter, retryDelaysMs[attempt]);
+      if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs));
+    } catch (error) {
+      if (NON_RETRYABLE_REMOTE_IMAGE_ERROR.test(error?.message || '') || attempt === retryDelaysMs.length) {
+        throw error;
+      }
+      lastError = error;
+      const waitMs = retryDelaysMs[attempt];
+      if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs));
+    }
+  }
+
+  if (lastResult) {
+    const { retryAfter: _retryAfter, ...clean } = lastResult;
+    return clean;
+  }
+  throw lastError || new Error('Remote image fetch failed');
 };
 
 const requestAitagWithCurl = async (target, targetType) => {
