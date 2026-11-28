@@ -175,9 +175,27 @@ describe('comicAssetRoutes D1+R2 custom bubbles & transparent image assets', () 
     });
     expect(gifRes.status).toBe(200);
 
+    // 2.5 上传透明底 PNG 自定义漫画框（kind=frame）
+    const frameRes = await f.invoke('/api/comic-assets', 'POST', {
+      body: makePngBytes(),
+      headers: {
+        'Content-Type': 'image/png',
+        'X-Asset-Kind': 'frame',
+        'X-Asset-Filename': encodeURIComponent('少女漫画花边框.png'),
+        'X-Asset-Width': '832',
+        'X-Asset-Height': '1216',
+      },
+    });
+    expect(frameRes.status).toBe(200);
+    const frameJson = await frameRes.json() as { asset: { id: string; kind: string; name: string } };
+    expect(frameJson.asset.kind).toBe('frame');
+    expect(frameJson.asset.name).toBe('少女漫画花边框');
+
     // 3. 分类查询
     const onlyBubbles = await (await f.invoke('/api/comic-assets?kind=bubble')).json() as { assets: Array<{ id: string }> };
     expect(onlyBubbles.assets.map(a => a.id)).toEqual([bubbleJson.asset.id]);
+    const onlyFrames = await (await f.invoke('/api/comic-assets?kind=frame')).json() as { assets: Array<{ id: string }> };
+    expect(onlyFrames.assets.map(a => a.id)).toEqual([frameJson.asset.id]);
 
     // 4. 重命名素材
     const renameRes = await f.invoke(`/api/comic-assets/${bubbleJson.asset.id}`, 'PATCH', {

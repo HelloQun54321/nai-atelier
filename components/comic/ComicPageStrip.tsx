@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   BookOpen,
   Copy,
+  ImagePlus,
   Maximize2,
   PanelLeftClose,
   Plus,
@@ -21,6 +22,7 @@ interface ComicPageStripProps {
   notify?: (message: string, type?: 'success' | 'error') => void;
   onSelectPage: (bookId: string, pageId: string) => void;
   onAddPage: (bookId: string) => void;
+  onOpenInsertPage?: (bookId: string) => void;
   onDuplicatePage: (bookId: string, pageId: string) => void;
   onDeletePage: (bookId: string, pageId: string) => void;
   onOpenBookshelf: () => void;
@@ -100,8 +102,8 @@ const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = ({ page }) => {
               <polygon
                 points={pts}
                 fill={panel.image?.url ? 'none' : (panel.backgroundColor || '#f8fafc')}
-                stroke={panel.borderColor || '#1e293b'}
-                strokeWidth={Math.max(4, panel.borderWidth * 1.5)}
+                stroke={panel.borderWidth > 0 ? (panel.borderColor || '#1e293b') : 'none'}
+                strokeWidth={panel.borderWidth > 0 ? Math.max(4, panel.borderWidth * 1.5) : 0}
               />
             </g>
           );
@@ -122,6 +124,7 @@ export const ComicPageStrip: React.FC<ComicPageStripProps> = ({
   notify,
   onSelectPage,
   onAddPage,
+  onOpenInsertPage,
   onDuplicatePage,
   onDeletePage,
   onOpenBookshelf,
@@ -262,8 +265,8 @@ export const ComicPageStrip: React.FC<ComicPageStripProps> = ({
           })}
         </div>
 
-        {/* 底部：直接新增一页 */}
-        <div className="flex-none border-t border-gray-200/80 p-2 dark:border-gray-800/80">
+        {/* 底部：新建空白页 / 导入图片为插入页 */}
+        <div className="flex flex-none flex-col gap-1.5 border-t border-gray-200/80 p-2 dark:border-gray-800/80">
           <button
             type="button"
             onClick={() => onAddPage(book.id)}
@@ -272,6 +275,17 @@ export const ComicPageStrip: React.FC<ComicPageStripProps> = ({
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{t('新建一页')}</span>
           </button>
+          {onOpenInsertPage && (
+            <button
+              type="button"
+              onClick={() => onOpenInsertPage(book.id)}
+              title={t('导入外部图片或历史成图，统一调整画幅后作为插页/封面')}
+              className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-indigo-200/80 bg-indigo-50/50 px-2 py-1.5 text-xs font-semibold text-indigo-700 transition hover:border-indigo-400 hover:bg-indigo-100/70 dark:border-indigo-900/70 dark:bg-indigo-950/40 dark:text-indigo-200 dark:hover:border-indigo-500"
+            >
+              <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{t('导入插页')}</span>
+            </button>
+          )}
         </div>
       </aside>
 

@@ -1,7 +1,7 @@
 import { comicBookKeyPrefix } from '../../services/comic/comicBookshelf';
 import { error, json, MAX_MANAGED_IMAGE_BYTES, parseStoredJson, type RouteContext } from './types';
 
-export type ComicCustomAssetKind = 'bubble' | 'image';
+export type ComicCustomAssetKind = 'bubble' | 'frame' | 'image';
 
 export interface ComicCustomAssetPadding {
   top: number;
@@ -208,7 +208,7 @@ export async function handleComicAssetRoute(context: RouteContext): Promise<Resp
     if (method === 'GET') {
       const kindFilter = url.searchParams.get('kind');
       const assets = await readStoredAssets(context);
-      const filtered = kindFilter === 'bubble' || kindFilter === 'image'
+      const filtered = kindFilter === 'bubble' || kindFilter === 'frame' || kindFilter === 'image'
         ? assets.filter(item => item.kind === kindFilter)
         : assets;
       return json({ assets: filtered });
@@ -218,8 +218,8 @@ export async function handleComicAssetRoute(context: RouteContext): Promise<Resp
       if (!env.BUCKET) return error('R2 存储尚未配置', 503);
 
       const rawKind = request.headers.get('X-Asset-Kind') || 'image';
-      if (rawKind !== 'bubble' && rawKind !== 'image') {
-        return error('素材分类必须是 bubble 或 image', 400);
+      if (rawKind !== 'bubble' && rawKind !== 'frame' && rawKind !== 'image') {
+        return error('素材分类必须是 bubble、frame 或 image', 400);
       }
       const kind: ComicCustomAssetKind = rawKind;
 
@@ -252,7 +252,7 @@ export async function handleComicAssetRoute(context: RouteContext): Promise<Resp
       const assetUrl = `/api/assets/${r2Key}`;
       const name = sanitizeAssetName(
         customName || filename,
-        kind === 'bubble' ? '自定义气泡' : '自定义图片',
+        kind === 'bubble' ? '自定义气泡' : kind === 'frame' ? '自定义漫画框' : '自定义图片',
       );
       const now = Date.now();
 

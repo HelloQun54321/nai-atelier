@@ -128,6 +128,11 @@ import {
   writeActiveBookPointer,
   writeLocalBookshelfCache,
 } from '../../services/comic/comicBookshelfService';
+import {
+  createInsertedComicPageDraft,
+  insertPagesIntoList,
+  type ComicInsertPosition,
+} from '../../services/comic/comicInsertPage';
 import { loadComicDraft, normalizeComicDraft, saveComicDraft } from '../../services/comic/comicStorage';
 import type {
   ComicAiGuidePanel,
@@ -150,6 +155,7 @@ import type {
 import { useConfirmDialog } from '../ConfirmDialog';
 import { ComicAiConfigModal } from './ComicAiConfigModal';
 import { ComicBookshelfModal } from './ComicBookshelfModal';
+import { ComicInsertPageModal, type ComicInsertedPageEntry } from './ComicInsertPageModal';
 import { ComicCanvas } from './ComicCanvas';
 import { ComicInspector, type ComicInspectorTab } from './ComicInspector';
 import { ComicLayersPanel } from './ComicLayersPanel';
@@ -343,6 +349,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const [planningAiStoryboard, setPlanningAiStoryboard] = useState(false);
   const [aiStoryboardConfig, setAiStoryboardConfig] = useState<ComicStoryboardAiConfig | null>(null);
   const [aiConfigModalOpen, setAiConfigModalOpen] = useState(false);
+  const [insertPageBookId, setInsertPageBookId] = useState<string | null>(null);
   const [togglingAiCreativeDirect, setTogglingAiCreativeDirect] = useState(false);
   const [preserveGuideLayout, setPreserveGuideLayout] = useState(true);
   const [generatingAiPage, setGeneratingAiPage] = useState(false);
@@ -1422,20 +1429,25 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           applyDraftChange(cur => ({ ...cur, bubbles: [...cur.bubbles, created] }), true);
           handleSelectWithTab({ kind: 'bubble', id: created.id });
         }
-      } else if (kind === 'image' && options?.insertToCanvas) {
+      } else if ((kind === 'image' || kind === 'frame') && options?.insertToCanvas) {
         let nextDraft = draft;
         let lastId: string | null = null;
         for (const asset of imported) {
-          const box = computeNormalizedAssetBox(asset.width || 512, asset.height || 512, nextDraft.width, nextDraft.height, 0.48);
+          const isFrame = kind === 'frame';
+          const box = isFrame
+            ? { width: 1, height: 1 }
+            : computeNormalizedAssetBox(asset.width || 512, asset.height || 512, nextDraft.width, nextDraft.height, 0.48);
           const res = createImageLayerInDraft(nextDraft, {
             name: asset.name,
             url: asset.url,
+            x: 0.5,
+            y: 0.5,
             width: box.width,
             height: box.height,
             assetId: asset.id,
             naturalWidth: asset.width,
             naturalHeight: asset.height,
-            lockAspect: true,
+            lockAspect: !isFrame,
           });
           nextDraft = res.draft;
           lastId = res.imageItem.id;
@@ -1496,20 +1508,26 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       return;
     }
 
-    const box = computeNormalizedAssetBox(asset.width || 512, asset.height || 512, draft.width, draft.height, 0.48);
+    const isFrame = asset.kind === 'frame';
+    const box = isFrame
+      ? { width: 1, height: 1 }
+      : computeNormalizedAssetBox(asset.width || 512, asset.height || 512, draft.width, draft.height, 0.48);
     const res = createImageLayerInDraft(draft, {
       name: asset.name,
       url: asset.url,
+      x: 0.5,
+      y: 0.5,
       width: box.width,
       height: box.height,
       assetId: asset.id,
       naturalWidth: asset.width,
       naturalHeight: asset.height,
-      lockAspect: true,
+      lockAspect: !isFrame,
     });
     applyDraftChange(() => res.draft, true);
     handleSelectWithTab({ kind: 'image', id: res.imageItem.id });
-  }, [applyDraftChange, defaultBubbleShape, defaultBubbleWritingMode, defaultFontId, draft, fontCatalog.customFonts, fontCatalog.fonts, handleSelectWithTab]);
+    if (isFrame) notify(t('已套用透明底漫画框「{0}」', [asset.name]));
+  }, [applyDraftChange, defaultBubbleShape, defaultBubbleWritingMode, defaultFontId, draft, fontCatalog.customFonts, fontCatalog.fonts, handleSelectWithTab, notify]);
 
   const handleRenameCustomAsset = useCallback(async (id: string, name: string) => {
     try {
@@ -3440,6 +3458,36 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     notify(t('已新增「{0}」（自动沿用当前话画风）', [created.title]));
   }, [draft, notify, persistBooks, switchToPage]);
 
+  const handleConfirmInsertPages = useCallback((
+    entries: ComicInsertedPageEntry[],
+    position: ComicInsertPosition,
+  ) => {
+    const bookId = insertPageBookId || activeBookId;
+    const target = booksRef.current.find(b => b.id === bookId);
+    if (!target || entries.length === 0) return;
+    const refPage = target.pages.find(p => p.id === draft.id) || target.pages[target.pages.length - 1] || draft;
+    const createdPages = entries.map(entry => createInsertedComicPageDraft(refPage, {
+      title: entry.title,
+      imageUrl: entry.imageUrl,
+      width: entry.width,
+      height: entry.height,
+      background: entry.background,
+    }));
+    const nextPages = insertPagesIntoList(target.pages, createdPages, position, draft.id);
+    let updated: ComicBook | undefined;
+    const nextBooks = booksRef.current.map(b => {
+      if (b.id !== bookId) return b;
+      updated = { ...b, pages: nextPages, updatedAt: Date.now() };
+      return updated;
+    });
+    if (updated) persistBooks(nextBooks, updated);
+    setBookshelfOpen(false);
+    switchToPage(bookId, createdPages[0]);
+    notify(createdPages.length === 1
+      ? t('已导入插入页「{0}」（已统一为 {1}×{2}）', [createdPages[0].title, refPage.width, refPage.height])
+      : t('已导入 {0} 张插入页（已统一为 {1}×{2}）', [createdPages.length, refPage.width, refPage.height]));
+  }, [activeBookId, draft, insertPageBookId, notify, persistBooks, switchToPage]);
+
   const handleDuplicatePageInBook = useCallback((bookId: string, pageId: string) => {
     const target = booksRef.current.find(b => b.id === bookId);
     const source = target?.pages.find(p => p.id === pageId);
@@ -3659,6 +3707,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             notify={notify}
             onSelectPage={handleSelectPage}
             onAddPage={handleAddPageToBook}
+            onOpenInsertPage={bookId => setInsertPageBookId(bookId)}
             onDuplicatePage={handleDuplicatePageInBook}
             onDeletePage={(bookId, pageId) => void handleDeletePageInBook(bookId, pageId)}
             onOpenBookshelf={() => setBookshelfOpen(true)}
@@ -4031,6 +4080,23 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         notify={notify}
       />
 
+      <ComicInsertPageModal
+        open={Boolean(insertPageBookId)}
+        targetWidth={(() => {
+          const b = books.find(item => item.id === (insertPageBookId || activeBookId));
+          const ref = b?.pages.find(p => p.id === draft.id) || b?.pages[b.pages.length - 1] || draft;
+          return ref.width;
+        })()}
+        targetHeight={(() => {
+          const b = books.find(item => item.id === (insertPageBookId || activeBookId));
+          const ref = b?.pages.find(p => p.id === draft.id) || b?.pages[b.pages.length - 1] || draft;
+          return ref.height;
+        })()}
+        onClose={() => setInsertPageBookId(null)}
+        onConfirm={handleConfirmInsertPages}
+        notify={notify}
+      />
+
       <ComicBookshelfModal
         open={bookshelfOpen}
         books={books}
@@ -4046,6 +4112,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         onRenameBook={handleRenameBook}
         onDeleteBook={id => void handleDeleteBook(id)}
         onAddPage={handleAddPageToBook}
+        onOpenInsertPage={bookId => setInsertPageBookId(bookId)}
         onDuplicatePage={handleDuplicatePageInBook}
         onDeletePage={(bookId, pageId) => void handleDeletePageInBook(bookId, pageId)}
         onReorderPage={handleReorderPageInBook}

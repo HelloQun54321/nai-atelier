@@ -10,6 +10,7 @@ import {
   Eye,
   FileJson,
   FolderPlus,
+  ImagePlus,
   Layers,
   Pencil,
   Plus,
@@ -38,6 +39,7 @@ interface ComicBookshelfModalProps {
   onRenameBook: (bookId: string, nextTitle: string) => void;
   onDeleteBook: (bookId: string) => void;
   onAddPage: (bookId: string) => void;
+  onOpenInsertPage?: (bookId: string) => void;
   onDuplicatePage: (bookId: string, pageId: string) => void;
   onDeletePage: (bookId: string, pageId: string) => void;
   onReorderPage: (bookId: string, fromIndex: number, toIndex: number) => void;
@@ -48,9 +50,15 @@ interface ComicBookshelfModalProps {
 
 const PageThumbnail: React.FC<{ page: ComicPageDraft }> = ({ page }) => {
   const aiUrl = page.creationMode === 'ai-page' ? page.aiPage.generatedPageImage?.url : undefined;
+  const singleInsertUrl = page.creationMode === 'manual'
+    && page.panels.length === 1
+    && page.panels[0].borderWidth === 0
+    && page.panels[0].image?.url
+    ? page.panels[0].image.url
+    : undefined;
   const firstPanelUrl = page.panels.find(p => p.image?.url)?.image?.url;
-  if (aiUrl) {
-    return <img src={aiUrl} alt={page.title} className="h-full w-full object-cover" />;
+  if (aiUrl || singleInsertUrl) {
+    return <img src={aiUrl || singleInsertUrl} alt={page.title} className="h-full w-full object-cover" />;
   }
   return (
     <svg viewBox={`0 0 ${page.width} ${page.height}`} className="h-full w-full bg-white">
@@ -111,6 +119,7 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
   onRenameBook,
   onDeleteBook,
   onAddPage,
+  onOpenInsertPage,
   onDuplicatePage,
   onDeletePage,
   onReorderPage,
@@ -411,13 +420,24 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
                   <h3 className="text-sm font-bold text-gray-800 dark:text-gray-100">{selectedBook.title}</h3>
                   <p className="text-[11px] text-gray-400">{t('共 {0} 页 · 拖拽排序', [selectedBook.pages.length])}</p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onAddPage(selectedBook.id)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200"
-                >
-                  <Plus className="h-3.5 w-3.5" /> {t('新增一页')}
-                </button>
+                <div className="flex items-center gap-1.5">
+                  {onOpenInsertPage && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenInsertPage(selectedBook.id)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200"
+                    >
+                      <ImagePlus className="h-3.5 w-3.5" /> {t('导入插页')}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onAddPage(selectedBook.id)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> {t('新增一页')}
+                  </button>
+                </div>
               </div>
 
               <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-2 gap-3 overflow-y-auto pr-1 sm:grid-cols-3 lg:grid-cols-4">

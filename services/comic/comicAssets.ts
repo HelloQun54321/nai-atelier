@@ -1,6 +1,6 @@
 import type { ComicBubbleItem } from './comicTypes';
 
-export type ComicCustomAssetKind = 'bubble' | 'image';
+export type ComicCustomAssetKind = 'bubble' | 'frame' | 'image';
 
 export interface ComicCustomAssetPadding {
   top: number;
@@ -231,7 +231,7 @@ export const uploadComicAsset = async (
     .replace(/\.(png|webp|gif|jpe?g|svg)$/i, '')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 48) || (kind === 'bubble' ? '自定义气泡' : '自定义图片');
+    .slice(0, 48) || (kind === 'bubble' ? '自定义气泡' : kind === 'frame' ? '自定义漫画框' : '自定义图片');
 
   try {
     const res = await fetch('/api/comic-assets', {

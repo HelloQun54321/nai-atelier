@@ -36,6 +36,10 @@ export const ComicInspectorAssetLibrary: React.FC<ComicInspectorAssetLibraryProp
     () => customAssets.filter(item => item.kind === 'bubble'),
     [customAssets],
   );
+  const customFrameAssets = useMemo(
+    () => customAssets.filter(item => item.kind === 'frame'),
+    [customAssets],
+  );
   const customImageAssets = useMemo(
     () => customAssets.filter(item => item.kind === 'image'),
     [customAssets],
@@ -83,31 +87,44 @@ export const ComicInspectorAssetLibrary: React.FC<ComicInspectorAssetLibraryProp
 
       {assetLibraryOpen && (
         <div className="space-y-2 rounded-xl border border-gray-200/80 bg-gray-50/70 p-2 dark:border-gray-800 dark:bg-gray-800/40">
-          <div className="grid grid-cols-2 gap-1 rounded-lg bg-gray-200/70 p-0.5 dark:bg-gray-900/70">
+          <div className="grid grid-cols-3 gap-1 rounded-lg bg-gray-200/70 p-0.5 dark:bg-gray-900/70">
             <button
               type="button"
               onClick={() => setAssetLibraryTab('bubble')}
-              className={`rounded-md px-2 py-1 text-[11px] font-semibold transition ${assetLibraryTab === 'bubble' ? 'bg-white text-indigo-700 shadow-xs dark:bg-gray-800 dark:text-indigo-200' : 'text-gray-600 dark:text-gray-400'}`}
+              className={`rounded-md px-1.5 py-1 text-[11px] font-semibold transition ${assetLibraryTab === 'bubble' ? 'bg-white text-indigo-700 shadow-xs dark:bg-gray-800 dark:text-indigo-200' : 'text-gray-600 dark:text-gray-400'}`}
             >
-              {t('自定义气泡')} ({customBubbleAssets.length})
+              {t('气泡')} ({customBubbleAssets.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setAssetLibraryTab('frame')}
+              className={`rounded-md px-1.5 py-1 text-[11px] font-semibold transition ${assetLibraryTab === 'frame' ? 'bg-white text-indigo-700 shadow-xs dark:bg-gray-800 dark:text-indigo-200' : 'text-gray-600 dark:text-gray-400'}`}
+            >
+              {t('漫画框')} ({customFrameAssets.length})
             </button>
             <button
               type="button"
               onClick={() => setAssetLibraryTab('image')}
-              className={`rounded-md px-2 py-1 text-[11px] font-semibold transition ${assetLibraryTab === 'image' ? 'bg-white text-indigo-700 shadow-xs dark:bg-gray-800 dark:text-indigo-200' : 'text-gray-600 dark:text-gray-400'}`}
+              className={`rounded-md px-1.5 py-1 text-[11px] font-semibold transition ${assetLibraryTab === 'image' ? 'bg-white text-indigo-700 shadow-xs dark:bg-gray-800 dark:text-indigo-200' : 'text-gray-600 dark:text-gray-400'}`}
             >
-              {t('图片与贴纸')} ({customImageAssets.length})
+              {t('贴图')} ({customImageAssets.length})
             </button>
           </div>
 
           {(() => {
-            const list = assetLibraryTab === 'bubble' ? customBubbleAssets : customImageAssets;
+            const list = assetLibraryTab === 'bubble'
+              ? customBubbleAssets
+              : assetLibraryTab === 'frame'
+                ? customFrameAssets
+                : customImageAssets;
             if (list.length === 0) {
               return (
                 <p className="rounded-lg border border-dashed border-gray-200 bg-white/70 p-3 text-center text-[10px] text-gray-400 dark:border-gray-700 dark:bg-gray-900/40">
                   {assetLibraryTab === 'bubble'
                     ? t('支持导入透明底 PNG / WebP / SVG 气泡框')
-                    : t('支持导入透明底 PNG / WebP / GIF / SVG 贴纸与特效图')}
+                    : assetLibraryTab === 'frame'
+                      ? t('支持导入透明底 PNG / WebP / SVG 漫画装饰框，点击一键套满整页')
+                      : t('支持导入透明底 PNG / WebP / GIF / SVG 贴纸与特效图')}
                 </p>
               );
             }
@@ -122,7 +139,11 @@ export const ComicInspectorAssetLibrary: React.FC<ComicInspectorAssetLibraryProp
                     >
                       <button
                         type="button"
-                        title={asset.kind === 'bubble' ? t('点击添加该气泡到画布') : t('点击添加到画布')}
+                        title={asset.kind === 'bubble'
+                          ? t('点击添加该气泡到画布')
+                          : asset.kind === 'frame'
+                            ? t('点击一键铺满整页套用漫画框')
+                            : t('点击添加到画布')}
                         onClick={() => onInsertCustomAsset?.(asset)}
                         className="flex h-14 w-full items-center justify-center overflow-hidden rounded-md"
                         style={{

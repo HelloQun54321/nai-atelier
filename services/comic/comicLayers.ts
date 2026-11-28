@@ -434,6 +434,8 @@ export const createImageLayerInDraft = (
   input: {
     name: string;
     url: string;
+    x?: number;
+    y?: number;
     width?: number;
     height?: number;
     assetId?: string;
@@ -456,8 +458,8 @@ export const createImageLayerInDraft = (
     lockAspect: input.lockAspect ?? true,
     ...(input.flipX ? { flipX: true } : {}),
     ...(input.flipY ? { flipY: true } : {}),
-    x: 0.5,
-    y: 0.5,
+    x: input.x ?? 0.5,
+    y: input.y ?? 0.5,
     width: input.width ?? 0.45,
     height: input.height ?? 0.45,
     rotation: 0,
