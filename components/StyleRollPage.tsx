@@ -1258,24 +1258,24 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
               const repeatCooldown: RollRepeatCooldown = roundRules.repeatCooldown ?? 'off';
               const dedupeByArtists = roundRules.dedupeByArtists === true;
               const sourceWeightOptions: { value: RollSourceWeightMode; label: string }[] = [
-                { value: 'balanced', label: t('温和') },
-                { value: 'uniform', label: t('均匀') },
+                { value: 'uniform', label: t('关闭') },
+                { value: 'balanced', label: t('轻度') },
                 { value: 'linear', label: t('按次数') },
               ];
               const cooldownOptions: { value: RollRepeatCooldown; label: string }[] = [
                 { value: 'off', label: t('关闭') },
-                { value: 'round', label: t('仅同轮') },
+                { value: 'round', label: t('本轮内') },
                 { value: 'recent', label: t('近 2 轮') },
               ];
               const diversityParts: string[] = [];
-              if (chainArtistSource) {
-                diversityParts.push(sourceWeightOptions.find(option => option.value === sourceWeightMode)?.label ?? t('按次数'));
+              if (chainArtistSource && sourceWeightMode !== 'uniform') {
+                diversityParts.push(sourceWeightMode === 'balanced' ? t('轻度加权') : t('按次数加权'));
               }
               if (repeatCooldown !== 'off') {
                 diversityParts.push(cooldownOptions.find(option => option.value === repeatCooldown)?.label ?? '');
               }
               if (dedupeByArtists) diversityParts.push(t('组合去重'));
-              const diversitySummary = diversityParts.filter(Boolean).length ? diversityParts.filter(Boolean).join(' · ') : t('默认');
+              const diversitySummary = diversityParts.filter(Boolean).length ? diversityParts.filter(Boolean).join(' · ') : t('关闭');
               const intervalSummary = intervalSeconds > 0
                 ? `${t('{0} 秒', [intervalSeconds.toFixed(1)])}${intervalJitter > 0 ? ` · ${t('±{0}%', [intervalJitter])}` : ''}`
                 : t('无等待');
@@ -1334,17 +1334,14 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
                 </div>
                 <div>
                   <button type="button" aria-expanded={diversityExpanded} onClick={() => setDiversityExpanded(value => !value)} className={collapseRowClass}>
-                    <span className="font-semibold text-gray-700 dark:text-gray-200">{t('多样性与防重复')}</span>
+                    <span className="font-semibold text-gray-700 dark:text-gray-200">{t('防重复')}</span>
                     <span className="ml-auto truncate text-micro tabular-nums text-gray-500 dark:text-gray-400">{diversitySummary}</span>
                     <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-gray-400 transition-transform ${diversityExpanded ? 'rotate-180' : ''}`} />
                   </button>
                   {diversityExpanded && <div className="mt-1.5 space-y-2.5 rounded-xl bg-gray-50/80 p-2.5 dark:bg-gray-800/40">
-                    <fieldset disabled={frozen || !chainArtistSource} className={`space-y-1.5 ${!chainArtistSource ? 'opacity-50' : ''}`}>
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="font-semibold text-gray-700 dark:text-gray-200">{t('来源频次')}</span>
-                        {!chainArtistSource && <span className="text-micro text-gray-400">{t('仅提取风格串时生效')}</span>}
-                      </div>
-                      <div role="group" aria-label={t('来源频次加权')} className="grid grid-cols-3 gap-1">
+                    {chainArtistSource && <fieldset disabled={frozen} className="space-y-1.5">
+                      <span className="block text-xs font-semibold text-gray-700 dark:text-gray-200">{t('热门画师加权')}</span>
+                      <div role="group" aria-label={t('热门画师加权')} className="grid grid-cols-3 gap-1">
                         {sourceWeightOptions.map(option => {
                           const activeOption = sourceWeightMode === option.value;
                           return <button key={option.value} type="button" aria-pressed={activeOption} onClick={() => setRoundRules({ ...roundRules, sourceWeightMode: option.value })}
@@ -1353,10 +1350,10 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
                           </button>;
                         })}
                       </div>
-                    </fieldset>
+                    </fieldset>}
                     <fieldset disabled={frozen} className="space-y-1.5">
-                      <span className="block text-xs font-semibold text-gray-700 dark:text-gray-200">{t('防扎堆冷却')}</span>
-                      <div role="group" aria-label={t('防扎堆冷却')} className="grid grid-cols-3 gap-1">
+                      <span className="block text-xs font-semibold text-gray-700 dark:text-gray-200">{t('避开近期画师')}</span>
+                      <div role="group" aria-label={t('避开近期画师')} className="grid grid-cols-3 gap-1">
                         {cooldownOptions.map(option => {
                           const activeOption = repeatCooldown === option.value;
                           return <button key={option.value} type="button" aria-pressed={activeOption} onClick={() => setRoundRules({ ...roundRules, repeatCooldown: option.value })}
@@ -1368,8 +1365,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
                     </fieldset>
                     <label className="mobile-touch flex min-w-0 items-center gap-2 text-xs font-medium text-gray-800 dark:text-gray-100">
                       <input type="checkbox" className="h-4 w-4 shrink-0 accent-indigo-600" disabled={frozen} checked={dedupeByArtists} onChange={event => setRoundRules({ ...roundRules, dedupeByArtists: event.target.checked })} />
-                      <span className="min-w-0 flex-1">{t('不重复相同画师组合')}</span>
-                      {pinnedArtists.length >= roundRules.maxArtists && <span className="shrink-0 text-micro text-gray-400">{t('全固定按权重区分')}</span>}
+                      <span>{t('不重复相同画师组合')}</span>
                     </label>
                   </div>}
                 </div>
