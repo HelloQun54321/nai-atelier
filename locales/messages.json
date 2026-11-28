@@ -49090,5 +49090,53 @@
     "Shared subscription expiry comes from the upstream account bound to the gateway",
     "共有サブスクリプションの期限はゲートウェイに紐付いた上流アカウントのものです",
     "공유 구독 만료 시간은 게이트웨이에 연결된 상위 계정 기준입니다"
+  ],
+  "生图等待超时": [
+    "生圖等待逾時",
+    "Generation wait timeout",
+    "生成待機タイムアウト",
+    "생성 대기 시간 초과"
+  ],
+  "单张生图及排队的最长等待时间（1～60 分钟），适用于排队较久的中转或 API。": [
+    "單張生圖及排隊的最長等待時間（1～60 分鐘），適用於排隊較久的中轉或 API。",
+    "Maximum wait time for each image generation and queue turn (1–60 minutes), useful for slow proxies or queued APIs.",
+    "1枚の生成および待機列の最大待ち時間（1〜60分）。混雑する中継やキュー付きAPI向けです。",
+    "단일 이미지 생성 및 대기열의 최대 대기 시간(1~60분)으로, 대기열이 긴 중계나 API에 적합합니다."
+  ],
+  "{0}分": [
+    "{0}分",
+    "{0}m",
+    "{0}分",
+    "{0}분"
+  ],
+  "自定义生图等待超时（分钟）": [
+    "自訂生圖等待逾時（分鐘）",
+    "Custom generation wait timeout (minutes)",
+    "カスタム生成待機タイムアウト（分）",
+    "사용자 지정 생성 대기 시간(분)"
+  ],
+  "分钟": [
+    "分鐘",
+    "min",
+    "分",
+    "분"
+  ],
+  "生图等待超时已设为 {0} 分钟": [
+    "生圖等待逾時已設為 {0} 分鐘",
+    "Generation wait timeout set to {0} min",
+    "生成待機タイムアウトを {0} 分に設定しました",
+    "생성 대기 시간을 {0}분으로 설정했습니다"
+  ],
+  "生图等待超时须为 1～60 之间的整数分钟": [
+    "生圖等待逾時須為 1～60 之間的整數分鐘",
+    "Generation wait timeout must be a whole number between 1 and 60 minutes",
+    "生成待機タイムアウトは 1〜60 の整数（分）で入力してください",
+    "생성 대기 시간은 1~60 사이의 정수(분)여야 합니다"
+  ],
+  "保存生图等待超时失败": [
+    "儲存生圖等待逾時失敗",
+    "Failed to save generation wait timeout",
+    "生成待機タイムアウトの保存に失敗しました",
+    "생성 대기 시간 저장에 실패했습니다"
   ]
 }

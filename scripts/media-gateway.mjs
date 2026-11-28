@@ -21,7 +21,7 @@ import { dirname, extname, isAbsolute, join, normalize, resolve } from 'node:pat
 import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { ProxyAgent, fetch as undiciFetch } from 'undici';
+import { Agent, ProxyAgent, fetch as undiciFetch, getGlobalDispatcher } from 'undici';
 import { PromptAgentService } from './prompt-agent.mjs';
 import { handleTagTranslationRequest } from './free-tag-translator.mjs';
 import { StChatu8Bridge, installSillyTavernBridgeExtension } from './st-chatu8-bridge.mjs';
@@ -88,6 +88,22 @@ const NAI_SUBSCRIPTION_URL = NAI_SUBSCRIPTION_URLS[0];
 const CLOUD_QUEUE_URL = '';
 const CLOUD_QUEUE_POLL_INTERVAL = 1000;
 const CLOUD_QUEUE_WAIT_TIMEOUT = 300_000;
+export const DEFAULT_GENERATION_TIMEOUT_SECONDS = 300;
+export const MIN_GENERATION_TIMEOUT_SECONDS = 60;
+export const MAX_GENERATION_TIMEOUT_SECONDS = 3600;
+export const normalizeGenerationTimeoutSeconds = value => {
+  const numeric = Number(value);
+  return Number.isInteger(numeric) && numeric >= MIN_GENERATION_TIMEOUT_SECONDS && numeric <= MAX_GENERATION_TIMEOUT_SECONDS
+    ? numeric
+    : DEFAULT_GENERATION_TIMEOUT_SECONDS;
+};
+export const validateGenerationTimeoutSeconds = value => {
+  const numeric = Number(value);
+  if (!Number.isInteger(numeric) || numeric < MIN_GENERATION_TIMEOUT_SECONDS || numeric > MAX_GENERATION_TIMEOUT_SECONDS) {
+    throw Object.assign(new Error('生图等待超时须为 1～60 分钟（60～3600 秒）'), { status: 400, code: 'invalid_generation_timeout' });
+  }
+  return numeric;
+};
 const CLOUD_QUEUE_STATUS_TTL = 5 * 60 * 1000;
 // 公共队列记录按 Key 指纹 + taskId 组合隔离：同一 taskId 在不同 Key 下互不覆盖，
 // 状态查询与取消也不会串到别的 Key 的在途 controller。
@@ -172,7 +188,12 @@ const normalizeCloudQueueStore = value => {
   const legacy = value?.version === CLOUD_QUEUE_CONFIG_VERSION
     ? (isCloudQueuePreferenceObject(value.legacy) ? normalizeCloudQueuePreferences(value.legacy) : null)
     : (isCloudQueuePreferenceObject(value) ? normalizeCloudQueuePreferences(value) : null);
-  return { version: CLOUD_QUEUE_CONFIG_VERSION, accounts, legacy };
+  return {
+    version: CLOUD_QUEUE_CONFIG_VERSION,
+    accounts,
+    legacy,
+    generationTimeoutSeconds: normalizeGenerationTimeoutSeconds(value?.generationTimeoutSeconds),
+  };
 };
 
 const loadCloudQueuePreferences = async () => {
@@ -3218,7 +3239,7 @@ export const handleGenerateStreamRequest = async (req, res, lanSecret, workerPor
   }
 };
 
-export const handleVibeEncodeRequest = async (req, res, lanSecret, workerPort, vibeId, requestRemote, gatewayUrl = '') => {
+export const handleVibeEncodeRequest = async (req, res, lanSecret, workerPort, vibeId, requestRemote, gatewayUrl = '', { generationTimeoutMs = 300_000 } = {}) => {
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
   if (!hasValidLanCookie(req, lanSecret)) return sendJson(res, 401, { error: '需要局域网访问密码', code: 'LAN_ACCESS_REQUIRED' });
   const authorization = String(req.headers.authorization || '');
@@ -3256,7 +3277,7 @@ export const handleVibeEncodeRequest = async (req, res, lanSecret, workerPort, v
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': authorization },
           body: JSON.stringify({ image: original.buffer.toString('base64'), information_extracted: informationExtracted, model }),
-          signal: AbortSignal.timeout(300_000),
+          signal: AbortSignal.timeout(generationTimeoutMs),
           ...(gatewayUrl ? { redirect: 'error' } : {}),
         });
         if (!response.ok) {
@@ -3307,7 +3328,7 @@ export const handleVibeEncodeRequest = async (req, res, lanSecret, workerPort, v
  * 官方独立放大器：取历史原图 → POST /ai/upscale（倍率由官方固定 4×）→ 原样返回 PNG。
  * 不做扩散重绘，输出保持原图色彩与宽高比；费用按源图面积由官方结算，这里只转发结果。
  */
-export const handleNaiUpscaleRequest = async (req, res, lanSecret, workerPort, requestRemote, gatewayUrl = '') => {
+export const handleNaiUpscaleRequest = async (req, res, lanSecret, workerPort, requestRemote, gatewayUrl = '', { generationTimeoutMs = 300_000 } = {}) => {
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
   if (!hasValidLanCookie(req, lanSecret)) return sendJson(res, 401, { error: '需要局域网访问密码', code: 'LAN_ACCESS_REQUIRED' });
   const authorization = String(req.headers.authorization || '');
@@ -3324,7 +3345,7 @@ export const handleNaiUpscaleRequest = async (req, res, lanSecret, workerPort, r
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': authorization },
       body: JSON.stringify({ image: original.buffer.toString('base64'), model: upscaleModel, declared_blur_sigma: 0 }),
-      signal: AbortSignal.timeout(300_000),
+      signal: AbortSignal.timeout(generationTimeoutMs),
       ...(gatewayUrl ? { redirect: 'error' } : {}),
     });
     if (!response.ok) {
@@ -3817,8 +3838,15 @@ const serveDistFile = async (req, res, url) => {
   res.end(data);
   return true;
 };
-  const proxyAgent = outboundProxyUrl ? new ProxyAgent(outboundProxyUrl) : null;
+  const proxyAgent = outboundProxyUrl ? new ProxyAgent({ uri: outboundProxyUrl, headersTimeout: 0, bodyTimeout: 0 }) : null;
+  const longWaitDirectAgent = outboundProxyUrl ? null : new Agent({ headersTimeout: 0, bodyTimeout: 0 });
+  const isGlobalMockDispatcher = () => getGlobalDispatcher()?.constructor?.name === 'MockAgent';
   const remoteFetch = (url, options = {}) => undiciFetch(url, { ...options, ...(proxyAgent ? { dispatcher: proxyAgent } : {}) });
+  // 生图／排队中转等待可能超过 undici 默认 300s headersTimeout/bodyTimeout；交由业务 AbortSignal.timeout 精确控制。
+  const generationRemoteFetch = (url, options = {}) => {
+    const dispatcher = proxyAgent || (isGlobalMockDispatcher() ? undefined : longWaitDirectAgent);
+    return undiciFetch(url, { ...options, ...(dispatcher ? { dispatcher } : {}) });
+  };
   const artistSamples = createArtistSamples({ cacheDir: join(process.env.NAI_RESOURCE_ROOT || join(process.cwd(), 'local-cache'), 'artist-samples'), loadPreferences: () => getStoragePreferences(), savePreferences: patch => updateStoragePreferences(patch), pickFile: pickArtistFile, fetchRemote: remoteFetch });
   const danbooruResponseCache = createResponseMemoryCache({
     maxEntries: 256, maxBytes: 64 * 1024 * 1024,
@@ -3851,6 +3879,8 @@ const serveDistFile = async (req, res, url) => {
     savePreference: body => requestWorkerJson('/api/internal/image-tagger/preferences', internalWorkerRequest, workerPort, { method: 'PUT', body, headers: { 'x-nai-tagger-control': 'true' } }),
   });
   const cloudQueueStore = await loadCloudQueuePreferences();
+  cloudQueue.waitTimeoutMs = cloudQueueStore.generationTimeoutSeconds * 1000;
+  const currentGenerationTimeoutMs = () => cloudQueueStore.generationTimeoutSeconds * 1000;
   const getCloudQueueScope = async req => {
     const keyHash = keyHashFromRequest(req);
     const resolved = resolveCloudQueuePreferences(cloudQueueStore, keyHash);
@@ -5025,12 +5055,33 @@ const serveDistFile = async (req, res, url) => {
     if (url.pathname === '/api/generate') {
       const { preferences } = await getCloudQueueScope(req);
       const gatewayUrl = await readNaiGatewayUrl(req, workerPort);
-      return handleGenerateRequest(req, res, lanSecret, workerPort, cloudQueue, preferences, remoteFetch, { tasks, gatewayUrl });
+      return handleGenerateRequest(req, res, lanSecret, workerPort, cloudQueue, preferences, generationRemoteFetch, { tasks, gatewayUrl, generationTimeoutMs: currentGenerationTimeoutMs() });
     }
     if (url.pathname === '/api/generate-stream') {
       const { preferences } = await getCloudQueueScope(req);
       const gatewayUrl = await readNaiGatewayUrl(req, workerPort);
-      return handleGenerateStreamRequest(req, res, lanSecret, workerPort, cloudQueue, preferences, remoteFetch, { tasks, gatewayUrl });
+      return handleGenerateStreamRequest(req, res, lanSecret, workerPort, cloudQueue, preferences, generationRemoteFetch, { tasks, gatewayUrl, generationTimeoutMs: currentGenerationTimeoutMs() });
+    }
+    if (url.pathname === '/api/generation-timeout') {
+      if (!hasValidLanCookie(req, lanSecret)) return sendJson(res, 401, { error: '需要局域网访问密码', code: 'LAN_ACCESS_REQUIRED' });
+      const payload = () => ({
+        timeoutSeconds: cloudQueueStore.generationTimeoutSeconds,
+        defaultSeconds: DEFAULT_GENERATION_TIMEOUT_SECONDS,
+        minSeconds: MIN_GENERATION_TIMEOUT_SECONDS,
+        maxSeconds: MAX_GENERATION_TIMEOUT_SECONDS,
+      });
+      if (req.method === 'GET') return sendJson(res, 200, payload());
+      if (req.method !== 'PUT') return sendJson(res, 405, { error: 'Method not allowed' });
+      try {
+        const body = JSON.parse((await readRequestBody(req, 4096)).toString('utf8') || '{}');
+        const timeoutSeconds = validateGenerationTimeoutSeconds(body.timeoutSeconds);
+        cloudQueueStore.generationTimeoutSeconds = timeoutSeconds;
+        cloudQueue.waitTimeoutMs = timeoutSeconds * 1000;
+        await saveCloudQueuePreferences(cloudQueueStore);
+        return sendJson(res, 200, payload());
+      } catch (error) {
+        return sendJson(res, Number(error.status) || 400, { error: error.message || '生图等待超时设置无效', code: error.code });
+      }
     }
     if (url.pathname === '/api/novelai-subscription') {
       if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed' });
@@ -5102,8 +5153,8 @@ const serveDistFile = async (req, res, url) => {
       return sendJson(res, 200, { status: 'ok' });
     }
     const vibeEncodeMatch = url.pathname.match(/^\/api\/vibes\/([^/]+)\/encodings$/);
-    if (vibeEncodeMatch) return handleVibeEncodeRequest(req, res, lanSecret, workerPort, decodeURIComponent(vibeEncodeMatch[1]), remoteFetch, await readNaiGatewayUrl(req, workerPort));
-    if (url.pathname === '/api/nai/upscale') return handleNaiUpscaleRequest(req, res, lanSecret, workerPort, remoteFetch, await readNaiGatewayUrl(req, workerPort));
+    if (vibeEncodeMatch) return handleVibeEncodeRequest(req, res, lanSecret, workerPort, decodeURIComponent(vibeEncodeMatch[1]), generationRemoteFetch, await readNaiGatewayUrl(req, workerPort), { generationTimeoutMs: currentGenerationTimeoutMs() });
+    if (url.pathname === '/api/nai/upscale') return handleNaiUpscaleRequest(req, res, lanSecret, workerPort, generationRemoteFetch, await readNaiGatewayUrl(req, workerPort), { generationTimeoutMs: currentGenerationTimeoutMs() });
     if (url.pathname === '/api/media/history-index/status') {
       if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed' });
       if (!hasValidLanCookie(req, lanSecret)) return sendJson(res, 401, { error: '需要局域网访问密码', code: 'LAN_ACCESS_REQUIRED' });
@@ -5264,12 +5315,15 @@ const serveDistFile = async (req, res, url) => {
     activeHandlers.add(req);
     void handleRequest(req, res).catch(error => sendJson(res, Number(error.status) || 500, { error: error.message || '请求失败' })).finally(() => activeHandlers.delete(req));
   });
+  // 生图排队与流式连接可能超过 Node HTTP 默认 300s requestTimeout，由业务超时和读体超时分别约束。
+  server.requestTimeout = 0;
   server.on('close', () => {
     void artistSamples.close();
     generationJobs.close();
     void imageTagger.pauseDownload();
     styleCollector.shutdown();
     proxyAgent?.close().catch(() => {});
+    longWaitDirectAgent?.close().catch(() => {});
     void webLoginOrchestrator.shutdown?.();
   });
   // close 可能等待 SSE 连接，先同步结束监听再进入 HTTP 关闭流程。

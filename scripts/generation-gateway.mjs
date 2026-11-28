@@ -1,8 +1,18 @@
+import { Agent, fetch as undiciFetch, getGlobalDispatcher } from 'undici';
 import { GenerationJobs, generationJobEventResponse } from '../worker/generationJobs.mjs';
 import { generationImageBytes, readGenerationResponse, composeGenerationOutput, generationHistoryForm } from './generation-output.mjs';
 
 const REQUEST_LIMIT = 60 * 1024 * 1024;
 const error = (message, code, status) => Object.assign(new Error(message), { code, status });
+// 后台任务回环调用本机 /api/generate，避免被 Node 内置 fetch 默认 300s headersTimeout/bodyTimeout 提前掐断；
+// 测试若替换了 globalThis.fetch 或全局 MockAgent 则原样沿用。
+const nativeGlobalFetch = globalThis.fetch;
+const loopbackAgent = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
+const loopbackFetch = (url, init) => (
+  globalThis.fetch !== nativeGlobalFetch || getGlobalDispatcher()?.constructor?.name === 'MockAgent'
+    ? globalThis.fetch(url, init)
+    : undiciFetch(url, { ...init, dispatcher: loopbackAgent })
+);
 
 /** 通过同一电脑网关生图、既有 Worker 历史接口保存，不另建存储或绕过准入。 */
 export function createDesktopGenerationJobs({ tasks, gatewayUrl, workerPort, estimate, readCleanup, readQueue, onImageGenerated }) {
@@ -18,7 +28,7 @@ export function createDesktopGenerationJobs({ tasks, gatewayUrl, workerPort, est
     generate: async (job, payload, onPreview, onFinal) => {
       const queueTaskId = job.lastQueueTaskId = crypto.randomUUID();
       const authorization = job.executionAuthorization || job.context.authorization;
-      const response = await fetch(`${gatewayUrl()}/api/generate${job.descriptor.stream ? '-stream' : ''}`, {
+      const response = await loopbackFetch(`${gatewayUrl()}/api/generate${job.descriptor.stream ? '-stream' : ''}`, {
         method: 'POST', headers: {
           'Content-Type': 'application/json', Authorization: authorization,
           'X-Nai-Generation-Task': job.token, 'X-Nai-Queue-Task-Id': queueTaskId,

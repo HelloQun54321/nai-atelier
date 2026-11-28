@@ -77,6 +77,17 @@ export async function queuePreferences(authorization: string, next?: any) {
   if (next.enabled === true && !value.serviceUrl) throw new Error('请先填写公共队列服务地址');
   await writeSetting(key, value); return value;
 }
+const DEFAULT_MOBILE_GENERATION_TIMEOUT_SECONDS = 300;
+const MIN_MOBILE_GENERATION_TIMEOUT_SECONDS = 60;
+const MAX_MOBILE_GENERATION_TIMEOUT_SECONDS = 3600;
+const normalizeMobileGenerationTimeout = (value: unknown) => {
+  const numeric = Number(value);
+  return Number.isInteger(numeric) && numeric >= MIN_MOBILE_GENERATION_TIMEOUT_SECONDS && numeric <= MAX_MOBILE_GENERATION_TIMEOUT_SECONDS
+    ? numeric
+    : DEFAULT_MOBILE_GENERATION_TIMEOUT_SECONDS;
+};
+const readMobileGenerationTimeoutSeconds = async () => normalizeMobileGenerationTimeout(await readSetting('mobile_generation_timeout_seconds', DEFAULT_MOBILE_GENERATION_TIMEOUT_SECONDS));
+
 export async function mobileGateway(request: Request): Promise<Response | null> {
   const url = new URL(request.url), path = url.pathname, authorization = request.headers.get('authorization') || '';
   if (path === '/api/codex/data') {
@@ -111,16 +122,37 @@ export async function mobileGateway(request: Request): Promise<Response | null> 
     const preferences = await queuePreferences(authorization);
     return runHandler(request, (req, res) => handleGenerationTaskRequest(req, res, '', tasks, { preferences, jobs: generationJobs.jobs, saveInterval: (seconds: number, jitterPercent?: number) => queuePreferences(authorization, { generationIntervalSeconds: seconds, ...(jitterPercent === undefined ? {} : { generationIntervalJitterPercent: jitterPercent }) }) }));
   }
+  if (path === '/api/generation-timeout') {
+    const payload = (timeoutSeconds: number) => ({
+      timeoutSeconds,
+      defaultSeconds: DEFAULT_MOBILE_GENERATION_TIMEOUT_SECONDS,
+      minSeconds: MIN_MOBILE_GENERATION_TIMEOUT_SECONDS,
+      maxSeconds: MAX_MOBILE_GENERATION_TIMEOUT_SECONDS,
+    });
+    if (request.method === 'GET') return json(payload(await readMobileGenerationTimeoutSeconds()));
+    if (request.method !== 'PUT') return json({ error: 'Method not allowed' }, 405);
+    const body = await request.json().catch(() => ({}));
+    const numeric = Number(body?.timeoutSeconds);
+    if (!Number.isInteger(numeric) || numeric < MIN_MOBILE_GENERATION_TIMEOUT_SECONDS || numeric > MAX_MOBILE_GENERATION_TIMEOUT_SECONDS) {
+      return json({ error: '生图等待超时须为 1～60 分钟（60～3600 秒）', code: 'invalid_generation_timeout' }, 400);
+    }
+    await writeSetting('mobile_generation_timeout_seconds', numeric);
+    queue.waitTimeoutMs = numeric * 1000;
+    return json(payload(numeric));
+  }
   if (path === '/api/generate' || path === '/api/generate-stream') {
     const prefs = await queuePreferences(authorization);
     const handler = path.endsWith('-stream') ? handleGenerateStreamRequest : handleGenerateRequest;
     const gatewayUrl = await mobileNaiGatewayUrl(authorization);
-    return runHandler(request, (req, res) => handler(req, res, '', 0, queue, prefs, (...args: any[]) => (gatewayUrl ? nativeFetch : fetch)(args[0], args[1]), { tasks, gatewayUrl }));
+    const timeoutSeconds = await readMobileGenerationTimeoutSeconds();
+    queue.waitTimeoutMs = timeoutSeconds * 1000;
+    return runHandler(request, (req, res) => handler(req, res, '', 0, queue, prefs, (...args: any[]) => (gatewayUrl ? nativeFetch : fetch)(args[0], args[1]), { tasks, gatewayUrl, generationTimeoutMs: timeoutSeconds * 1000 }));
   }
   const encode = path.match(/^\/api\/vibes\/([^/]+)\/encodings$/);
   if (encode && request.method === 'POST') {
     const gatewayUrl = await mobileNaiGatewayUrl(authorization);
-    return runHandler(request, (req, res) => handleVibeEncodeRequest(req, res, '', 0, decodeURIComponent(encode[1]), (...args: any[]) => (gatewayUrl ? nativeFetch : fetch)(args[0], args[1]), gatewayUrl));
+    const timeoutSeconds = await readMobileGenerationTimeoutSeconds();
+    return runHandler(request, (req, res) => handleVibeEncodeRequest(req, res, '', 0, decodeURIComponent(encode[1]), (...args: any[]) => (gatewayUrl ? nativeFetch : fetch)(args[0], args[1]), gatewayUrl, { generationTimeoutMs: timeoutSeconds * 1000 }));
   }
   if (path.startsWith('/api/image-tagger')) {
     const action = path === '/api/image-tagger' ? 'infer' : path.split('/').pop();

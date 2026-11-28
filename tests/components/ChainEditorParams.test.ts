@@ -437,4 +437,18 @@ describe('ChainEditorParams', () => {
     fireEvent.change(schedule, { target: { value: 'exponential' } });
     expect(setParams).toHaveBeenCalledWith(expect.objectContaining({ noiseSchedule: 'exponential' }));
   });
+
+  it('外部导入把画幅从 1:1 改为 2:3 时，画幅比例下拉框自动同步显示 2:3', () => {
+    const view = renderParams({ params: { ...params, width: 1024, height: 1024 } });
+    const ratioSelect = screen.getByRole('combobox', { name: '图片画幅比例' }) as HTMLSelectElement;
+    expect(ratioSelect.value).toBe('1:1');
+    view.rerender(React.createElement(ChainEditorParams, {
+      params: { ...params, width: 832, height: 1216 },
+      setParams: vi.fn(),
+      canEdit: true,
+      markChange: vi.fn(),
+      enforceFreeStepLimit: true,
+    }));
+    expect(ratioSelect.value).toBe('2:3');
+  });
 });

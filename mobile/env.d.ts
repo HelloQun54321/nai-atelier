@@ -14,6 +14,7 @@ declare module 'mobile:gateway' {
     controller?: AbortController | null;
   }
   export class CloudQueueCoordinator {
+    waitTimeoutMs: number;
     constructor(requestRemote: (url: string, options?: RequestInit) => Promise<Response>, baseUrl?: string, options?: Record<string, unknown>);
     claim(keyHash: string, taskId: string, patch?: Partial<CloudQueueTaskRecord>): CloudQueueTaskRecord;
     update(keyHash: string, taskId: string, patch: Partial<CloudQueueTaskRecord>): CloudQueueTaskRecord;

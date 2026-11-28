@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { createServer, request } from 'node:http';
 import { Readable, Writable } from 'node:stream';
 import { once } from 'node:events';
-import { DEFAULT_NAI_RUNTIME, CloudQueueCoordinator, handleGenerateRequest, handleGenerateStreamRequest, buildCachedVibeReferences, generateWithVibeCacheRetry } from '../../scripts/media-gateway.mjs';
+import { DEFAULT_NAI_RUNTIME, CloudQueueCoordinator, handleGenerateRequest, handleGenerateStreamRequest, buildCachedVibeReferences, generateWithVibeCacheRetry, normalizeGenerationTimeoutSeconds, validateGenerationTimeoutSeconds } from '../../scripts/media-gateway.mjs';
 import { normalizeCloudQueueCount } from '../../worker/cloudQueueNumbers.mjs';
 import { getCloudQueueGenerationUrl } from '../../worker/cloudQueueTarget.mjs';
 import { GenerationTasks } from '../../worker/generationTasks.mjs';
@@ -816,4 +816,21 @@ test('释放失败后同 id 重新发起：新任务不继承旧清理警告', a
   assert.match(second.res.body(), /second-image/);
   assert.equal(q.get(testKeyHash, 'reused-id').phase, 'completed');
   assert.equal(q.get(testKeyHash, 'reused-id').cleanupError, undefined);
+});
+
+test('生图等待超时校验：接受 60～3600 整数秒，非法值归一化回默认 300 秒或抛 400', () => {
+  assert.equal(normalizeGenerationTimeoutSeconds(undefined), 300);
+  assert.equal(normalizeGenerationTimeoutSeconds(60), 60);
+  assert.equal(normalizeGenerationTimeoutSeconds(900), 900);
+  assert.equal(normalizeGenerationTimeoutSeconds(3600), 3600);
+  assert.equal(normalizeGenerationTimeoutSeconds(59), 300);
+  assert.equal(normalizeGenerationTimeoutSeconds(3601), 300);
+  assert.equal(normalizeGenerationTimeoutSeconds(120.5), 300);
+
+  assert.equal(validateGenerationTimeoutSeconds(60), 60);
+  assert.equal(validateGenerationTimeoutSeconds(1800), 1800);
+  assert.equal(validateGenerationTimeoutSeconds(3600), 3600);
+  for (const invalid of [0, 30, 59, 3601, 120.5, Number.NaN, 'abc', null]) {
+    assert.throws(() => validateGenerationTimeoutSeconds(invalid), { status: 400, code: 'invalid_generation_timeout' });
+  }
 });

@@ -35,6 +35,13 @@ import { AnlasBalanceBar } from './AnlasBalanceBar';
 import { useNaiChannelMode } from '../services/naiChannel';
 import { formatRelativeDuration, OpusUsageBar } from './OpusUsageBar';
 import { getCachedCloudQueuePreferences, getCloudQueuePreferences, setCloudQueuePreferences } from '../services/cloudQueue';
+import {
+  DEFAULT_GENERATION_TIMEOUT_SECONDS,
+  GENERATION_TIMEOUT_PRESET_MINUTES,
+  getGenerationTimeout,
+  parseGenerationTimeoutMinutesInput,
+  setGenerationTimeout,
+} from '../services/generationTimeout';
 import { naiKeyVault, NaiKeyEntry } from '../services/naiKeyVault';
 import { useNaiKeyPool } from '../services/naiKeyPool';
 import { readActiveNaiKey } from '../services/naiKeyStorage';
@@ -268,6 +275,9 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
   // 个人 Opus 免费图折算百分比用的换算系数（网关自动同步，17.3 张 ≈ 1%）。
   const [naiRuntimeCoefficient, setNaiRuntimeCoefficient] = useState(17.3);
   const [anlasInput, setAnlasInput] = useState(String(DEFAULT_ANLAS_BUDGET));
+  const [generationTimeoutSeconds, setGenerationTimeoutSeconds] = useState(DEFAULT_GENERATION_TIMEOUT_SECONDS);
+  const [generationTimeoutDraft, setGenerationTimeoutDraft] = useState(String(DEFAULT_GENERATION_TIMEOUT_SECONDS / 60));
+  const [generationTimeoutSaving, setGenerationTimeoutSaving] = useState(false);
   const [maintenanceStatus, setMaintenanceStatus] = useState<LocalMaintenanceStatus | null>(null);
   const [maintenanceStatusError, setMaintenanceStatusError] = useState('');
   const [lanPin, setLanPin] = useState('');
@@ -330,7 +340,41 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
     setShowNewKeyValue(false);
     void getNaiRuntimeConfig().then(config => setNaiRuntimeCoefficient(config.imagesPerPercent || 17.3));
     void getCloudQueuePreferences().then(setCloudQueue).catch(() => notify('读取公共队列设置失败', 'error'));
+    void getGenerationTimeout().then(settings => {
+      setGenerationTimeoutSeconds(settings.timeoutSeconds);
+      setGenerationTimeoutDraft(String(Math.round(settings.timeoutSeconds / 60)));
+    }).catch(() => { /* 读取失败保持默认值展示，不打断打开设置 */ });
   }, [open]);
+
+  const saveGenerationTimeoutSeconds = async (nextSeconds: number) => {
+    if (generationTimeoutSaving) return;
+    if (nextSeconds === generationTimeoutSeconds) {
+      setGenerationTimeoutDraft(String(Math.round(nextSeconds / 60)));
+      return;
+    }
+    setGenerationTimeoutSaving(true);
+    try {
+      const saved = await setGenerationTimeout(nextSeconds);
+      setGenerationTimeoutSeconds(saved.timeoutSeconds);
+      setGenerationTimeoutDraft(String(Math.round(saved.timeoutSeconds / 60)));
+      notify(t('生图等待超时已设为 {0} 分钟', [Math.round(saved.timeoutSeconds / 60)]));
+    } catch (error) {
+      setGenerationTimeoutDraft(String(Math.round(generationTimeoutSeconds / 60)));
+      notify(error instanceof Error ? error.message : t('保存生图等待超时失败'), 'error');
+    } finally {
+      setGenerationTimeoutSaving(false);
+    }
+  };
+
+  const commitGenerationTimeoutDraft = () => {
+    const parsedSeconds = parseGenerationTimeoutMinutesInput(generationTimeoutDraft);
+    if (parsedSeconds === null) {
+      setGenerationTimeoutDraft(String(Math.round(generationTimeoutSeconds / 60)));
+      notify(t('生图等待超时须为 1～60 之间的整数分钟'), 'error');
+      return;
+    }
+    void saveGenerationTimeoutSeconds(parsedSeconds);
+  };
 
   // 切换分类后自动回到顶部，避免保留上一个长分类的滚动位置。
   useEffect(() => {
@@ -1151,6 +1195,56 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
               <SettingsCard title={t("生成行为")} icon={<Sparkles />} bodyClassName={SETTINGS_DIVIDE_CLASS}>
                 <SettingsSwitchRow checked={appearancePreferences.generationStreamPreview} onChange={next => updateAppearance({ generationStreamPreview: next })} label="生成过程预览" />
                 <SettingsSwitchRow checked={appearancePreferences.enforceFreeStepLimit} onChange={next => updateAppearance({ enforceFreeStepLimit: next })} label="生成步数锁定在免费额度内" description="关闭后，超出免费步数将消耗 Anlas。" />
+                <div className="space-y-2.5 py-2.5">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-gray-800 dark:text-gray-100">{t("生图等待超时")}</div>
+                      <p className="mt-0.5 text-micro text-gray-500 dark:text-gray-400">{t("单张生图及排队的最长等待时间（1～60 分钟），适用于排队较久的中转或 API。")}</p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
+                      <div role="group" aria-label={t("生图等待超时")} className="appearance-segmented grid grid-cols-4 gap-1">
+                        {GENERATION_TIMEOUT_PRESET_MINUTES.map(minutes => {
+                          const presetSeconds = minutes * 60;
+                          const active = generationTimeoutSeconds === presetSeconds;
+                          return (
+                            <button
+                              key={minutes}
+                              type="button"
+                              disabled={generationTimeoutSaving}
+                              data-appearance="control"
+                              data-tone="neutral"
+                              aria-pressed={active}
+                              onClick={() => void saveGenerationTimeoutSeconds(presetSeconds)}
+                              className={`${SETTINGS_SEGMENT_CLASS} px-2 tabular-nums ${active ? SETTINGS_SEGMENT_ON : SETTINGS_SEGMENT_OFF}`}
+                            >
+                              {t('{0}分', [minutes])}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <label className="inline-flex h-9 items-center gap-1 rounded-xl border border-gray-200 bg-white px-2.5 transition focus-within:border-indigo-500 dark:border-gray-700 dark:bg-gray-900 dark:focus-within:border-indigo-400">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          aria-label={t("自定义生图等待超时（分钟）")}
+                          disabled={generationTimeoutSaving}
+                          value={generationTimeoutDraft}
+                          onChange={event => setGenerationTimeoutDraft(event.target.value)}
+                          onBlur={commitGenerationTimeoutDraft}
+                          onKeyDown={event => {
+                            if (event.key === 'Enter') event.currentTarget.blur();
+                            else if (event.key === 'Escape') {
+                              setGenerationTimeoutDraft(String(Math.round(generationTimeoutSeconds / 60)));
+                              event.currentTarget.blur();
+                            }
+                          }}
+                          className="w-10 bg-transparent text-right font-mono text-xs font-semibold tabular-nums text-gray-800 outline-none disabled:opacity-50 dark:text-gray-100"
+                        />
+                        <span className="text-micro text-gray-500 dark:text-gray-400">{t("分钟")}</span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
                 <SettingsSwitchRow
                   checked={appearancePreferences.promptInputAutoHeight && appearancePreferences.promptTranslationAutoHeight}
                   onChange={next => updateAppearance({ promptInputAutoHeight: next, promptTranslationAutoHeight: next })}
