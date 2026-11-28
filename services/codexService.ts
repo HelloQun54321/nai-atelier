@@ -23,6 +23,7 @@ export interface CodexEntry {
   title: string; path: string[]; prompt: string; negative: string; characters: CodexCharacter[];
   note: string; author: string; sourceUrl: string; images: CodexImage[]; coverIndex: number;
   nsfw: boolean; r18g: boolean; createdAt: number; likeCount: number; updates: string[]; isNew: boolean;
+  perImagePrompts?: boolean;
 }
 export interface CodexBook {
   id: string; title: string; type: string; author: string; version: string; entryCount: number;
@@ -33,8 +34,14 @@ export interface CodexBootstrap {
   release: string; baseUrl: string; books: CodexBook[]; media: Raw;
   files: Record<string, { size: number; sha256: string }>; offline?: boolean; error?: string;
 }
-export interface CodexResult { entries: CodexEntry[]; release: string; offline?: boolean; error?: string }
+export interface CodexResult { entries: CodexEntry[]; release: string; schemaVersion?: number; offline?: boolean; error?: string }
+export interface CodexPagePrompts {
+  prompt: string; negative: string; characters: CodexCharacter[];
+  ownPrompt: boolean; negativeFromCover: boolean; charactersFromCover: boolean;
+}
 export interface CodexImageMetadata { prompt: string; negativePrompt?: string; params: Partial<NAIParams>; rawPrompt: string; rawNegative: string }
+const CODEX_RESULT_SCHEMA_VERSION = 2;
+const compactPromptText = (text: string) => text.replace(/\s+/g, ' ').trim();
 const inFlight = new Map<string, Promise<CodexResult>>();
 const loaded = new Map<string, CodexResult>();
 const searchText = new WeakMap<CodexEntry, string>();
@@ -122,9 +129,60 @@ export function codexMediaUrl(file: unknown, book: CodexBook, media: Raw, entry:
   } catch { return ''; }
 }
 
+export function resolveCodexNote(rawNote: unknown, templates: unknown): string {
+  if (rawNote == null || rawNote === '') return '';
+  if (typeof rawNote === 'string') return rawNote;
+  if (!Array.isArray(templates)) return '';
+  if (typeof rawNote === 'number' && Number.isInteger(rawNote)) {
+    const template = templates[rawNote];
+    if (typeof template === 'string') return template;
+    if (Array.isArray(template) && template.length === 1 && typeof template[0] === 'string') return template[0];
+    return '';
+  }
+  if (Array.isArray(rawNote) && rawNote.length >= 1 && typeof rawNote[0] === 'number' && Number.isInteger(rawNote[0])) {
+    const template = templates[rawNote[0]];
+    const args = rawNote.slice(1);
+    if (Array.isArray(template) && template.length === args.length + 1) {
+      let out = '';
+      for (let i = 0; i < template.length; i += 1) {
+        out += String(template[i] ?? '');
+        if (i < args.length) out += String(args[i] ?? '');
+      }
+      return out;
+    }
+  }
+  return '';
+}
+
+export function resolveCodexPagePrompts(entry: CodexEntry, page: number): CodexPagePrompts {
+  const image = entry.images[page];
+  let prompt = image?.prompt ?? entry.prompt;
+  let ownPrompt = image?.prompt !== undefined;
+  // 非封面页若 rawTag 与封面不同（忽略空白差异），按该页独立正向展示与取用；封面始终以顶层词条为准。
+  if (!ownPrompt && page > 0 && image?.raw.trim()) {
+    const cover = entry.images[0]?.raw.trim() ? entry.images[0].raw : entry.prompt;
+    if (compactPromptText(image.raw) !== compactPromptText(cover)) {
+      prompt = image.raw;
+      ownPrompt = true;
+    }
+  }
+  const ownNegative = image?.negative !== undefined;
+  const ownCharacters = image?.characters !== undefined;
+  const coverOnly = ownPrompt && entry.perImagePrompts !== true;
+  return {
+    prompt,
+    negative: ownNegative ? image!.negative! : entry.negative,
+    characters: ownCharacters ? image!.characters! : entry.characters,
+    ownPrompt,
+    negativeFromCover: coverOnly && !ownNegative && Boolean(entry.negative),
+    charactersFromCover: coverOnly && !ownCharacters && entry.characters.length > 0,
+  };
+}
+
 export function normalizeCodexEntries(value: unknown, book: CodexBook, media: Raw, community = false): CodexEntry[] {
   const data = object(value);
   if (!Array.isArray(data.entries)) throw new Error('法典词条格式无效');
+  const noteTemplates = Array.isArray(data.noteTemplates) ? data.noteTemplates : null;
   const keys = new Set<string>();
   return data.entries.map((raw: unknown, index: number) => {
     const item = object(raw);
@@ -159,12 +217,13 @@ export function normalizeCodexEntries(value: unknown, book: CodexBook, media: Ra
     });
     const rating = String(item.rating || item.level || '').toLowerCase();
     return { key, id, source, bookId: book.id, bookTitle: book.title, title: String(item.title || '未命名词条'), path, prompt,
-      negative: String(item.negative ?? ''), characters, note: String(community ? item.comment || '' : item.note || ''), author: String(item.submitter || item.author || book.author || data.author || ''),
+      negative: String(item.negative ?? ''), characters, note: community ? String(item.comment || '') : resolveCodexNote(item.note, noteTemplates), author: String(item.submitter || item.author || book.author || data.author || ''),
       sourceUrl: community ? `${CODEX_SITE}/strings.html?entry=${encodeURIComponent(id)}` : `${CODEX_SITE}/share/${encodeURIComponent(book.id)}/${encodeURIComponent(id)}`,
       images, coverIndex: Math.min(Math.max(0, Number(item.coverIndex) || 0), Math.max(0, images.length - 1)),
       nsfw: book.nsfw || Boolean(item.nsfw) || ['restricted', 'r18', 'r18g', 'nsfw'].includes(rating) || path.some(part => part.toLowerCase() === 'nsfw'),
       r18g: rating === 'r18g' || path.some(part => /r18g|重口/i.test(part)), createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.parse(item.createdAt) || 0,
-      likeCount: Math.max(0, Number(item.likeCount) || 0), updates: strings(item.updateBatches), isNew: Boolean(item.isNew) };
+      likeCount: Math.max(0, Number(item.likeCount) || 0), updates: strings(item.updateBatches), isNew: Boolean(item.isNew),
+      ...(item.perImagePrompts === true ? { perImagePrompts: true } : {}) };
   });
 }
 
@@ -177,11 +236,11 @@ export async function loadCodexBook(book: CodexBook, boot: CodexBootstrap, refre
   const task = (async () => {
     try {
       const cached = !book.dataUrl && !refresh ? await readCodexCache<CodexResult>(`book:${book.id}`) : undefined;
-      if (cached?.release === boot.release) { const result = currentCapabilities(cached); loaded.set(key, result); return result; }
+      if (cached?.release === boot.release && cached?.schemaVersion === CODEX_RESULT_SCHEMA_VERSION) { const result = currentCapabilities(cached); loaded.set(key, result); return result; }
       const file = `${book.id}.json`;
       if (!book.dataUrl && !boot.files[file]) throw new Error('当前发布缺少这本书的数据');
       const raw = await fetchCodexJson(book.dataUrl || `${boot.baseUrl}/${file}`, book.dataUrl ? undefined : boot.files[file], signal);
-      const result = { entries: normalizeCodexEntries(raw, book, boot.media), release: boot.release };
+      const result: CodexResult = { entries: normalizeCodexEntries(raw, book, boot.media), release: boot.release, schemaVersion: CODEX_RESULT_SCHEMA_VERSION };
       loaded.set(key, result);
       // 外部书目仅使用实时源，不使用站点快照或离线回退。
       if (!book.dataUrl) await writeCodexCache(`book:${book.id}`, result);

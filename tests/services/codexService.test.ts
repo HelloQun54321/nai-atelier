@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({ cache: new Map<string, unknown>(), extract: vi
 vi.mock('../../services/codexCache', () => ({ readCodexCache: async (key: string) => mocks.cache.get(key), writeCodexCache: async (key: string, value: unknown) => { mocks.cache.set(key, value); } }));
 vi.mock('../../services/api', () => ({ notifyLanAccessRequired: vi.fn(), parseErrorResponse: async () => new Error('upstream failed') }));
 vi.mock('../../services/metadataService', async original => ({ ...await original<typeof import('../../services/metadataService')>(), extractMetadata: mocks.extract }));
-import { codexEntryMatches, codexMediaUrl, codexPromptImport, fetchCodexJson, loadCodexBook, normalizeCodexBooks, normalizeCodexEntries, readCodexImageFile, readCodexImageMetadata, type CodexBootstrap } from '../../services/codexService';
+import { codexEntryMatches, codexMediaUrl, codexPromptImport, fetchCodexJson, loadCodexBook, normalizeCodexBooks, normalizeCodexEntries, readCodexImageFile, readCodexImageMetadata, resolveCodexNote, resolveCodexPagePrompts, type CodexBootstrap } from '../../services/codexService';
 import { buildPromptFragmentPatch } from '../../services/labModeTools';
 import { buildNaiGenerationPayload } from '../../services/naiPayload';
 
@@ -80,6 +80,60 @@ describe('法典数据归一', () => {
   it.each(['https://evil.test/image.png', 'http://assets.quicktagcloud.com/a.png', 'https://user@assets.quicktagcloud.com/a.png', 'https://assets.quicktagcloud.com:444/a.png'])('拒绝非公开媒体来源 %s', url => {
     expect(codexMediaUrl(url, book, media, {})).toBe('');
   });
+  it('按原站 noteTemplates 展开数字下标与插值数组说明，不把模板索引渲染成纯数字', () => {
+    const templates = [
+      '作品：东方Project\n难度：★',
+      ['单段模板'],
+      ['参数：Steps: 28, Seed: ', ', Size: 832x1216\n元数据：NovelAI'],
+    ];
+    expect(resolveCodexNote('直出说明', templates)).toBe('直出说明');
+    expect(resolveCodexNote(0, templates)).toBe('作品：东方Project\n难度：★');
+    expect(resolveCodexNote(1, templates)).toBe('单段模板');
+    expect(resolveCodexNote([2, '1552832585'], templates)).toBe('参数：Steps: 28, Seed: 1552832585, Size: 832x1216\n元数据：NovelAI');
+    expect(resolveCodexNote(99, templates)).toBe('');
+    expect(resolveCodexNote([2], templates)).toBe('');
+
+    const entries = normalizeCodexEntries({
+      noteTemplates: templates,
+      entries: [
+        { id: 'n1', title: '一', tags: '1girl', note: 0 },
+        { id: 'n2', title: '二', tags: '1girl', note: [2, '42'] },
+      ],
+    }, book, media);
+    expect(entries[0].note).toBe('作品：东方Project\n难度：★');
+    expect(entries[1].note).toBe('参数：Steps: 28, Seed: 42, Size: 832x1216\n元数据：NovelAI');
+  });
+  it('多页套图切换非封面页时自动采用独立 rawTag，并按 perImagePrompts 标注封面沿用来源', () => {
+    const base = {
+      id: 'set-1', title: '套图', tags: 'cover prompt', negative: 'cover neg',
+      characterPrompts: [{ label: '角色A', prompt: 'char cover' }],
+      images: [
+        { path: 'p1.jpg', rawTag: 'cover prompt' },
+        { path: 'p2.jpg', rawTag: 'cover   prompt\n' },
+        { path: 'p3.jpg', rawTag: 'page 3 prompt' },
+        { path: 'p4.jpg', rawTag: 'page 4 prompt', negative: 'page 4 neg', characterPrompts: [{ label: '角色B', prompt: 'char p4' }] },
+      ],
+    };
+    const unchecked = normalizeCodexEntries({ entries: [base] }, book, media)[0];
+    expect(resolveCodexPagePrompts(unchecked, 0)).toMatchObject({ prompt: 'cover prompt', ownPrompt: false, negativeFromCover: false, charactersFromCover: false });
+    expect(resolveCodexPagePrompts(unchecked, 1)).toMatchObject({ prompt: 'cover prompt', ownPrompt: false, negativeFromCover: false, charactersFromCover: false });
+    expect(resolveCodexPagePrompts(unchecked, 2)).toMatchObject({ prompt: 'page 3 prompt', negative: 'cover neg', ownPrompt: true, negativeFromCover: true, charactersFromCover: true });
+    expect(resolveCodexPagePrompts(unchecked, 3)).toMatchObject({ prompt: 'page 4 prompt', negative: 'page 4 neg', characters: [{ label: '角色B', prompt: 'char p4', negative: '' }], ownPrompt: true, negativeFromCover: false, charactersFromCover: false });
+
+    const verified = normalizeCodexEntries({ entries: [{ ...base, perImagePrompts: true }] }, book, media)[0];
+    expect(resolveCodexPagePrompts(verified, 2)).toMatchObject({ prompt: 'page 3 prompt', negative: 'cover neg', ownPrompt: true, negativeFromCover: false, charactersFromCover: false });
+  });
+});
+
+it('旧版缓存缺少解析版本标记时会重新拉取，离线时仍可平滑回退旧缓存', async () => {
+  const raw = JSON.stringify({ noteTemplates: ['展开后的说明'], entries: [{ id: 'c1', title: '词条', tags: '1girl', note: 0 }] });
+  const file = await manifestFile(raw);
+  const boot: CodexBootstrap = { release: 'r-abcdef', baseUrl: 'https://assets.quicktagcloud.com/data/releases/r-abcdef', books: [book], files: { 'synthetic.json': file }, media };
+  mocks.cache.set('book:synthetic', { release: 'r-abcdef', entries: [{ ...normalizeCodexEntries({ entries: [{ id: 'c1', title: '词条', tags: '1girl', note: '0' }] }, book, media)[0] }] });
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(raw)));
+  const refreshed = await loadCodexBook(book, boot, false);
+  expect(refreshed.entries[0].note).toBe('展开后的说明');
+  expect(refreshed.schemaVersion).toBe(2);
 });
 
 it('数据损坏不覆盖上一份成功书目，离线回退受当前原图能力限制', async () => {

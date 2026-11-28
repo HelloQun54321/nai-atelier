@@ -5,7 +5,7 @@ import { BookOpen, ChevronLeft, ChevronRight, Copy, FlaskConical, FolderTree, He
 import { t, useLanguage } from '../services/i18n';
 import type { User, ImageEditOperation, PromptChain } from '../types';
 import { IMPORT_SESSION_KEY, type BaseImageImport } from '../services/metadataService';
-import { codexCharactersToParams, codexEntryMatches, codexPromptImport, loadCodexBook, loadCodexBootstrap, loadCodexCommunity, readCodexImageFile, readCodexImageMetadata, type CodexBootstrap, type CodexEntry, type CodexImageMetadata, type CodexResult } from '../services/codexService';
+import { codexCharactersToParams, codexEntryMatches, codexPromptImport, loadCodexBook, loadCodexBootstrap, loadCodexCommunity, readCodexImageFile, readCodexImageMetadata, resolveCodexPagePrompts, type CodexBootstrap, type CodexEntry, type CodexImageMetadata, type CodexResult } from '../services/codexService';
 import { collectionRevision, collectionTargetActive, collectionTargetComplete, subscribeCollection, type CollectionImage, type CollectionTarget } from '../services/collectionFavorites';
 import { mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { getMobileOriginalUrl } from '../services/mobileImageCache';
@@ -38,10 +38,11 @@ const bookKinds: Record<string, string> = { codex: '法典', string: '画师／�
 
 export function codexCollectionImage(entry: CodexEntry, page: number): CollectionImage {
   const image = entry.images[page];
+  const resolved = resolveCodexPagePrompts(entry, page);
   return { imageUrl: image.originalUrl || image.url, title: entry.title, sourceType: entry.source,
     sourceId: entry.source === 'codex' ? `${entry.bookId}:${entry.id}` : entry.id, sourceUrl: entry.sourceUrl, imageId: image.id,
-    prompt: image.prompt ?? entry.prompt, negativePrompt: image.negative ?? entry.negative,
-    params: (image.characters ?? entry.characters).length ? { characters: codexCharactersToParams(image.characters ?? entry.characters) } : undefined,
+    prompt: resolved.prompt, negativePrompt: resolved.negative,
+    params: resolved.characters.length ? { characters: codexCharactersToParams(resolved.characters) } : undefined,
     analysis: { codex: { bookId: entry.bookId, bookTitle: entry.bookTitle, entryId: entry.id, page, author: entry.author, path: entry.path,
       note: entry.note, raw: image.raw, nsfw: entry.nsfw, r18g: entry.r18g, originalAvailable: Boolean(image.originalUrl), parameterSource: image.parameterSource,
       prompt: entry.prompt, negative: entry.negative, characters: entry.characters }, externalSourcePage: page, collectionGroupSize: entry.images.length },
@@ -98,8 +99,9 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
   const selected = entries.find(entry => entry.key === selectedKey);
   const page = pages[mode];
   const selectedImage = selected?.images[page];
-  const sourceEntry = useMemo(() => selected && { ...selected, prompt: selectedImage?.prompt ?? selected.prompt,
-    negative: selectedImage?.negative ?? selected.negative, characters: selectedImage?.characters ?? selected.characters }, [selected, selectedImage]);
+  const pagePrompts = useMemo(() => selected ? resolveCodexPagePrompts(selected, page) : undefined, [selected, page]);
+  const sourceEntry = useMemo(() => selected && pagePrompts ? { ...selected, prompt: pagePrompts.prompt,
+    negative: pagePrompts.negative, characters: pagePrompts.characters } : undefined, [selected, pagePrompts]);
   const importValue = useMemo(() => sourceEntry && (!selectedImage?.originalUrl || metadata !== undefined)
     ? codexPromptImport(sourceEntry, metadata || undefined) : undefined, [sourceEntry, selectedImage?.originalUrl, metadata]);
   const detailEntry = metadata && sourceEntry ? { ...sourceEntry, prompt: metadata.rawPrompt, negative: metadata.rawNegative,
@@ -355,12 +357,12 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
           {metadataError && <div className="space-y-2"><p role="alert" className="text-xs text-amber-700 dark:text-amber-300">{metadataError}</p><ToolbarButton onClick={() => void readOriginal()}>{t('重试')}</ToolbarButton></div>}
           {selectedImage?.parameterSource && <p className="text-xs text-gray-500">{t('图片来源：{0}', [selectedImage.parameterSource])}</p>}
           {promptSection(metadata ? '正向提示词' : '条目提示词', detailEntry.prompt, true)}
-          {promptSection('负面提示词', detailEntry.negative)}
-          {detailEntry.characters.map((character, i) => <div key={`${selected.key}:char:${i}`} className="space-y-1"><p className="text-xs font-semibold text-gray-500">{character.label}</p>{promptSection(t('角色 {0} 正向', [i + 1]), character.prompt)}{promptSection(t('角色 {0} 负面', [i + 1]), character.negative)}</div>)}
+          {promptSection(!metadata && pagePrompts?.negativeFromCover ? '负面提示词（封面）' : '负面提示词', detailEntry.negative)}
+          {detailEntry.characters.map((character, i) => <div key={`${selected.key}:char:${i}`} className="space-y-1"><p className="text-xs font-semibold text-gray-500">{character.label}{!metadata && pagePrompts?.charactersFromCover ? t('（封面）') : ''}</p>{promptSection(t('角色 {0} 正向', [i + 1]), character.prompt)}{promptSection(t('角色 {0} 负面', [i + 1]), character.negative)}</div>)}
           </div>
           </div>
           {selected.path.length > 0 && <p className="text-xs text-gray-500">{selected.path.join(' / ')}</p>}
-          {selectedImage?.raw && promptSection('当前图片原文', selectedImage.raw)}
+          {selectedImage?.raw && (metadata || !pagePrompts?.ownPrompt) && promptSection('当前图片原文', selectedImage.raw)}
           {selected.note && promptSection('说明', selected.note)}
           {boot && <CodexPromptTools key={`${selected.key}:${page}`} entry={detailEntry} boot={boot} onOpenEntry={async (id, entryId) => {
             const book = boot.books.find(item => item.id === id); if (!book) return;
