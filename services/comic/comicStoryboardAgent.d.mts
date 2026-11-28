@@ -46,10 +46,16 @@ export interface ComicStoryboardResult {
     bubbleText?: string;
   }>;
   provider?: string;
+  providerName?: string;
   model?: string;
+  source?: 'inherit' | 'saved' | 'custom';
+  creativeDirectUsed?: boolean;
 }
 
-export function buildComicStoryboardSystemPrompt(): string;
+export function buildComicStoryboardSystemPrompt(options?: {
+  creativeDirect?: boolean;
+  creativeDirectRules?: string;
+}): string;
 export function buildComicStoryboardUserMessage(input?: ComicStoryboardInput): string;
 export function parseComicStoryboardResponse(
   rawText: string,

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { MessageCircle, Palette, Sparkles, Wand2 } from 'lucide-react';
 import type { LocalGenItem, PromptChain } from '../../types';
 import { t, useLanguage } from '../../services/i18n';
+import type { ComicStoryboardAiConfig } from '../../services/promptAgent';
 import type { ComicCustomAsset, ComicCustomAssetKind } from '../../services/comic/comicAssets';
 import type { ComicFontCatalogState } from '../../services/comic/comicFonts';
 import type { ComicAiZonePlan } from '../../services/comic/comicAiPageEngine';
@@ -44,6 +45,8 @@ interface ComicInspectorProps {
   batchProgressText: string;
   lastGeneratedSeed?: number;
   planningAiStoryboard: boolean;
+  aiStoryboardConfig: ComicStoryboardAiConfig | null;
+  togglingAiCreativeDirect: boolean;
   generatingAiPage: boolean;
   detectingBubbles: boolean;
   inpaintingAiPage: boolean;
@@ -60,6 +63,8 @@ interface ComicInspectorProps {
   onUpdateAiPage: (updater: (aiPage: ComicAiPagePlan) => ComicAiPagePlan, commit?: boolean) => void;
   onTogglePreserveGuideLayout: (preserve: boolean) => void;
   onPlanAiStoryboard: () => void;
+  onOpenAiConfigModal: () => void;
+  onToggleAiCreativeDirect: () => void;
   onInitAiFromTemplate: () => void;
   onConvertBubbleAnchorsToVector: () => void;
   onAutoDetectWhiteBubbles: () => void;
@@ -134,6 +139,8 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   batchProgressText,
   lastGeneratedSeed,
   planningAiStoryboard,
+  aiStoryboardConfig,
+  togglingAiCreativeDirect,
   generatingAiPage,
   detectingBubbles,
   inpaintingAiPage,
@@ -150,6 +157,8 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   onUpdateAiPage,
   onTogglePreserveGuideLayout,
   onPlanAiStoryboard,
+  onOpenAiConfigModal,
+  onToggleAiCreativeDirect,
   onConvertBubbleAnchorsToVector,
   onAutoDetectWhiteBubbles,
   onToggleBubbleCandidate,
@@ -357,6 +366,8 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             allCharacterChains={allCharacterChains}
             generatingPanelId={generatingPanelId}
             planningAiStoryboard={planningAiStoryboard}
+            aiStoryboardConfig={aiStoryboardConfig}
+            togglingAiCreativeDirect={togglingAiCreativeDirect}
             generatingAiPage={generatingAiPage}
             detectingBubbles={detectingBubbles}
             inpaintingAiPage={inpaintingAiPage}
@@ -368,6 +379,8 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             onUpdateAiPage={onUpdateAiPage}
             onTogglePreserveGuideLayout={onTogglePreserveGuideLayout}
             onPlanAiStoryboard={onPlanAiStoryboard}
+            onOpenAiConfigModal={onOpenAiConfigModal}
+            onToggleAiCreativeDirect={onToggleAiCreativeDirect}
             onConvertBubbleAnchorsToVector={onConvertBubbleAnchorsToVector}
             onAutoDetectWhiteBubbles={onAutoDetectWhiteBubbles}
             onToggleBubbleCandidate={onToggleBubbleCandidate}

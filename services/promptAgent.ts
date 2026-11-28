@@ -97,6 +97,61 @@ export interface PromptAgentProvider {
 }
 
 export type PromptAgentCustomApi = 'openai-completions' | 'openai-responses' | 'anthropic-messages';
+export type PromptAgentModelCreativeDirect = 'inherit' | 'on' | 'off';
+
+export type ComicStoryboardAiMode = 'inherit' | 'saved' | 'custom';
+export type ComicStoryboardRuleSource = 'global' | 'preset' | 'custom';
+
+export interface ComicStoryboardCustomEndpoint {
+  name: string;
+  baseUrl: string;
+  api: PromptAgentCustomApi;
+  model: string;
+  headers?: Record<string, string>;
+  creativeDirect: boolean;
+  apiKeyConfigured?: boolean;
+  apiKey?: string;
+  clearApiKey?: boolean;
+}
+
+export interface ComicStoryboardAiResolved {
+  configured: boolean;
+  source: ComicStoryboardAiMode;
+  provider: string;
+  providerName: string;
+  model: string;
+  creativeDirectPolicy: PromptAgentModelCreativeDirect;
+  creativeDirectEffective: boolean;
+  ruleLabel: string;
+  error?: string;
+}
+
+export interface ComicStoryboardAiConfig {
+  mode: ComicStoryboardAiMode;
+  provider: string;
+  model: string;
+  custom: ComicStoryboardCustomEndpoint;
+  creativeDirectRuleSource: ComicStoryboardRuleSource;
+  creativeDirectPresetId: string;
+  creativeDirectCustomRules: string;
+  globalCreativeDirect: boolean;
+  creativeDirectRulesDefault: string;
+  creativeDirectPresets: PromptAgentRulePreset[];
+  modelCreativeDirectMap: Record<string, PromptAgentModelCreativeDirect>;
+  resolved: ComicStoryboardAiResolved;
+}
+
+export interface ComicStoryboardAiConfigPatch {
+  mode?: ComicStoryboardAiMode;
+  provider?: string;
+  model?: string;
+  custom?: Partial<ComicStoryboardCustomEndpoint>;
+  creativeDirectRuleSource?: ComicStoryboardRuleSource;
+  creativeDirectPresetId?: string;
+  creativeDirectCustomRules?: string;
+  modelCreativeDirectPatch?: Array<{ provider: string; model: string; mode: PromptAgentModelCreativeDirect }>;
+}
+
 export const previewPromptAgentEndpoint = (baseUrl: string, api: PromptAgentCustomApi): string => {
   try { return agentConnectionEndpoint(baseUrl, api); }
   catch { return ''; }
@@ -107,6 +162,8 @@ export interface PromptAgentCustomModel {
   reasoning: boolean;
   imageInput: boolean;
   tools?: boolean;
+  /** 模型级破限配置：inherit 跟随全局，on 支持并开启，off 不支持（禁用破限）。 */
+  creativeDirect?: PromptAgentModelCreativeDirect;
   contextWindow: number;
   maxTokens: number;
   contextWindowSource?: PromptAgentThinkingSource;
@@ -166,6 +223,8 @@ export interface PromptAgentModel {
   reasoning: boolean;
   imageInput: boolean;
   tools?: boolean;
+  /** 模型级破限配置：inherit 跟随全局，on 支持并开启，off 不支持（禁用破限）。 */
+  creativeDirect?: PromptAgentModelCreativeDirect;
   capabilityDetection?: PromptAgentCustomModel['capabilityDetection'];
   contextWindow: number;
   maxTokens: number;
@@ -497,7 +556,53 @@ export const promptAgentService = {
     if (!response.ok) return readError(response) as never;
     return response.json() as Promise<{ keep?: boolean[]; prompt?: string }>;
   },
-  /** 漫画「AI 整页锚点编排」：复用当前已配置的创作助手模型，单次返回整页引导区与四类空间锚点 JSON。 */
+  /** 读取漫画「AI 整页编排」独立配置与当前生效解析结果。 */
+  getComicStoryboardConfig: async (): Promise<ComicStoryboardAiConfig> => {
+    const response = await fetch('/api/prompt-agent/comic-storyboard/config', { cache: 'no-store' });
+    if (!response.ok) return readError(response) as never;
+    return response.json();
+  },
+  /** 保存漫画「AI 整页编排」独立配置（支持继承助手 / 已保存 API / 独立配置及按模型破限选项）。 */
+  saveComicStoryboardConfig: async (input: ComicStoryboardAiConfigPatch): Promise<ComicStoryboardAiConfig> => {
+    const response = await fetch('/api/prompt-agent/comic-storyboard/config', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    if (!response.ok) return readError(response) as never;
+    return response.json();
+  },
+  /** 拉取漫画独立 API 配置的可用模型列表。 */
+  fetchComicStoryboardCustomModels: async (input: Partial<ComicStoryboardCustomEndpoint>): Promise<{ ok: boolean; models: PromptAgentCustomModel[]; baseUrl?: string }> => {
+    const response = await fetch('/api/prompt-agent/comic-storyboard/models', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    if (!response.ok) return readError(response) as never;
+    return response.json();
+  },
+  /** 测试漫画「AI 整页编排」配置的连通性（仅验证文本请求，不强制工具调用）。 */
+  testComicStoryboardConfig: async (input?: ComicStoryboardAiConfigPatch): Promise<PromptAgentProbeResult & { creativeDirectEffective?: boolean }> => {
+    const response = await fetch('/api/prompt-agent/comic-storyboard/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input || {}),
+    });
+    if (!response.ok) return readError(response) as never;
+    return response.json();
+  },
+  /** 按模型设置破限策略（inherit / on / off），创作助手与漫画模式共用。 */
+  setModelCreativeDirect: async (input: { provider: string; model: string; mode: PromptAgentModelCreativeDirect }): Promise<{ provider: string; model: string; creativeDirect: PromptAgentModelCreativeDirect; effective: boolean; comicStoryboard: ComicStoryboardAiConfig }> => {
+    const response = await fetch('/api/prompt-agent/model-creative-direct', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    if (!response.ok) return readError(response) as never;
+    return response.json();
+  },
+  /** 漫画「AI 整页锚点编排」：按漫画独立配置（继承助手 / 已保存 API / 独立配置）与模型破限策略单次返回整页引导区与四类空间锚点 JSON。 */
   planComicStoryboard: async (
     input: import('./comic/comicStoryboardAgent.mjs').ComicStoryboardInput,
   ): Promise<import('./comic/comicStoryboardAgent.mjs').ComicStoryboardResult> => {

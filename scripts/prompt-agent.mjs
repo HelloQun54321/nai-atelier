@@ -421,6 +421,69 @@ const supportedThinkingLevelsFor = model => {
  */
 const lightestThinkingLevel = model => supportedThinkingLevelsFor(model)[0] || 'off';
 
+const MODEL_CREATIVE_DIRECT_MODES = new Set(['inherit', 'on', 'off']);
+const normalizeModelCreativeDirect = value => {
+  if (value === true || value === 'on') return 'on';
+  if (value === false || value === 'off') return 'off';
+  return 'inherit';
+};
+const modelCreativeDirectKey = (provider, modelId) => `${String(provider || '').trim()}::${String(modelId || '').trim()}`;
+
+const defaultComicStoryboardConfig = () => ({
+  mode: 'inherit',
+  provider: '',
+  model: '',
+  custom: {
+    name: '',
+    baseUrl: '',
+    api: 'openai-completions',
+    model: '',
+    headers: {},
+    creativeDirect: false,
+  },
+  creativeDirectRuleSource: 'global',
+  creativeDirectPresetId: '',
+  creativeDirectCustomRules: '',
+});
+
+const sanitizeComicCustomHeaders = rawHeaders => {
+  const headers = {};
+  for (const [rawName, rawValue] of Object.entries(rawHeaders && typeof rawHeaders === 'object' ? rawHeaders : {}).slice(0, 20)) {
+    const headerName = String(rawName || '').trim();
+    const lowerName = headerName.toLowerCase();
+    if (!headerName || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(headerName)) throw Object.assign(new Error(`自定义请求头名称无效：${headerName || '空名称'}`), { status: 400 });
+    if (BLOCKED_CUSTOM_HEADERS.has(lowerName)) throw Object.assign(new Error(`请使用 API Key 输入框配置敏感请求头：${headerName}`), { status: 400 });
+    const headerValue = String(rawValue ?? '').trim().slice(0, 1000);
+    if (headerValue) headers[headerName] = headerValue;
+  }
+  return headers;
+};
+
+const sanitizeComicCustomEndpoint = raw => {
+  const supportedApis = ['openai-completions', 'openai-responses', 'anthropic-messages'];
+  const api = raw?.api ? String(raw.api).trim() : 'openai-completions';
+  if (!supportedApis.includes(api)) throw Object.assign(new Error('不支持这个接口协议'), { status: 400 });
+  const rawBaseUrl = text(raw?.baseUrl).trim();
+  let baseUrl = '';
+  if (rawBaseUrl) {
+    let parsed;
+    try { parsed = new URL(normalizeAgentConnectionUrl(rawBaseUrl, api)); } catch { throw Object.assign(new Error('API 地址格式无效，请填写不含账号、查询参数的 HTTP/HTTPS 根地址或端点'), { status: 400 }); }
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) throw Object.assign(new Error('Base URL 只允许不含账号密码的 HTTP/HTTPS 地址'), { status: 400 });
+    if (parsed.protocol === 'http:' && !isLoopbackHostname(parsed.hostname)) throw Object.assign(new Error('为避免 API Key 被明文传输，HTTP 只允许 localhost、127.0.0.0/8 或 ::1；局域网和公网接口请使用 HTTPS'), { status: 400 });
+    parsed.hash = '';
+    parsed.search = '';
+    baseUrl = parsed.toString().replace(/\/$/, '');
+  }
+  return {
+    name: text(raw?.name).trim().slice(0, 80),
+    baseUrl,
+    api,
+    model: text(raw?.model).trim().slice(0, 160),
+    headers: sanitizeComicCustomHeaders(raw?.headers),
+    creativeDirect: raw?.creativeDirect === true,
+  };
+};
+
 const publicModel = (model, provider) => ({
   id: model.id,
   name: model.name || model.id,
@@ -428,6 +491,7 @@ const publicModel = (model, provider) => ({
   reasoning: Boolean(model.reasoning),
   imageInput: Array.isArray(model.input) ? model.input.includes('image') : model.imageInput === true,
   ...(typeof model.tools === 'boolean' ? { tools: model.tools } : {}),
+  ...(MODEL_CREATIVE_DIRECT_MODES.has(model.creativeDirect) ? { creativeDirect: model.creativeDirect } : {}),
   contextWindow: Number(model.contextWindow) || 0,
   maxTokens: Number(model.maxTokens) || 0,
   ...(model.capabilityDetection ? { capabilityDetection: model.capabilityDetection } : {}),
@@ -527,6 +591,7 @@ export const sanitizeCustomProvider = raw => {
       reasoning: automaticReasoning ? Boolean(thinking?.thinkingLevels.some(level => level !== 'off') || inferred?.reasoning) : item.reasoning,
       imageInput: automaticVision ? Boolean(inferred?.imageInput) : item.imageInput,
       ...(typeof item?.tools === 'boolean' ? { tools: item.tools } : {}),
+      ...(['on', 'off'].includes(normalizeModelCreativeDirect(item?.creativeDirect)) ? { creativeDirect: normalizeModelCreativeDirect(item?.creativeDirect) } : {}),
       contextWindow,
       maxTokens: Math.round(clamp(item?.maxTokens, 256, contextWindow, Math.min(16_384, contextWindow))),
       ...(THINKING_SOURCES.has(item?.contextWindowSource) ? { contextWindowSource: item.contextWindowSource } : {}),
@@ -1806,7 +1871,7 @@ export class PromptAgentService {
     this.encryptionKey = this.legacyEncryptionKey;
     this.credentialKeyError = '';
     this.credentialWarning = '';
-    this.config = { version: PROMPT_AGENT_CONFIG_VERSION, provider: 'deepseek', model: this.defaultModelFor('deepseek'), encryptedKeys: {}, customProviders: [], unrestrictedRules: '', unrestrictedPresets: [], searchEnabled: false, searchApiBaseUrl: 'https://api.deepseek.com', searchApiKey: '' };
+    this.config = { version: PROMPT_AGENT_CONFIG_VERSION, provider: 'deepseek', model: this.defaultModelFor('deepseek'), encryptedKeys: {}, customProviders: [], modelCreativeDirect: {}, comicStoryboard: defaultComicStoryboardConfig(), comicStoryboardApiKey: '', unrestrictedRules: '', unrestrictedPresets: [], searchEnabled: false, searchApiBaseUrl: 'https://api.deepseek.com', searchApiKey: '' };
     this.activeAgents = new Map();
     this.startingAgents = new Set();
     this.runs = new Map();
@@ -1859,7 +1924,7 @@ export class PromptAgentService {
     if (!this.configTransaction) await atomicJsonWrite(this.configFilePath(), this.config);
   }
   installConfigTransactions() {
-    const names = ['setPermissionMode', 'setCreativeDirect', 'setCreativeDirectRules', 'saveCreativeDirectPresets', 'setSearchApi', 'saveCustomProvider', 'deleteCustomProvider', 'selectModel', 'loginProvider', 'logoutProvider', 'saveLibraryPrompts'];
+    const names = ['setPermissionMode', 'setCreativeDirect', 'setCreativeDirectRules', 'saveCreativeDirectPresets', 'setModelCreativeDirect', 'saveComicStoryboardConfig', 'setSearchApi', 'saveCustomProvider', 'deleteCustomProvider', 'selectModel', 'loginProvider', 'logoutProvider', 'saveLibraryPrompts'];
     for (const name of names) {
       this[name] = (...args) => {
         const next = (this.configWriteTail || Promise.resolve()).catch(() => {}).then(async () => {
@@ -1898,7 +1963,20 @@ export class PromptAgentService {
     let configNeedsMigration = false;
     try {
       const stored = JSON.parse(await readFile(this.configFilePath(), 'utf8'));
-      this.config = { ...this.config, ...stored, encryptedKeys: stored.encryptedKeys || {}, customProviders: Array.isArray(stored.customProviders) ? stored.customProviders : [] };
+      this.config = {
+        ...this.config,
+        ...stored,
+        encryptedKeys: stored.encryptedKeys || {},
+        customProviders: Array.isArray(stored.customProviders) ? stored.customProviders : [],
+        modelCreativeDirect: stored.modelCreativeDirect && typeof stored.modelCreativeDirect === 'object' ? stored.modelCreativeDirect : {},
+        comicStoryboard: stored.comicStoryboard && typeof stored.comicStoryboard === 'object'
+          ? {
+            ...defaultComicStoryboardConfig(),
+            ...stored.comicStoryboard,
+            custom: { ...defaultComicStoryboardConfig().custom, ...(stored.comicStoryboard.custom && typeof stored.comicStoryboard.custom === 'object' ? stored.comicStoryboard.custom : {}) },
+          }
+          : defaultComicStoryboardConfig(),
+      };
       configNeedsMigration = stored.version !== PROMPT_AGENT_CONFIG_VERSION;
     } catch { /* First use. */ }
     try {
@@ -2255,41 +2333,587 @@ export class PromptAgentService {
     } finally { leaveOutboundProxy(); }
   }
 
+  getModelCreativeDirect(providerId, modelId) {
+    const provider = String(providerId || '').trim();
+    const model = String(modelId || '').trim();
+    if (!provider || !model) return 'inherit';
+    const custom = this.customProviders.get(provider);
+    if (custom) {
+      const matched = custom.models.find(item => item.id === model);
+      if (matched && MODEL_CREATIVE_DIRECT_MODES.has(matched.creativeDirect)) {
+        return matched.creativeDirect;
+      }
+    }
+    const stored = this.config.modelCreativeDirect?.[modelCreativeDirectKey(provider, model)];
+    return normalizeModelCreativeDirect(stored);
+  }
+
+  effectiveCreativeDirectForModel(providerId, modelId) {
+    const policy = this.getModelCreativeDirect(providerId, modelId);
+    if (policy === 'off') return false;
+    if (policy === 'on') return true;
+    return this.config.creativeDirect !== false;
+  }
+
+  pruneProviderCreativeDirect(providerId) {
+    if (!this.config.modelCreativeDirect || typeof this.config.modelCreativeDirect !== 'object') return;
+    const prefix = `${providerId}::`;
+    for (const key of Object.keys(this.config.modelCreativeDirect)) {
+      if (key.startsWith(prefix)) delete this.config.modelCreativeDirect[key];
+    }
+  }
+
+  async setModelCreativeDirect({ provider, model, mode } = {}) {
+    const providerId = String(provider || '').trim();
+    const modelId = String(model || '').trim();
+    if (!providerId || !modelId) throw Object.assign(new Error('请先选择提供商与模型'), { status: 400 });
+    const normalizedMode = normalizeModelCreativeDirect(mode);
+    if (mode !== undefined && !MODEL_CREATIVE_DIRECT_MODES.has(normalizedMode)) {
+      throw Object.assign(new Error('无效的破限配置项'), { status: 400 });
+    }
+    const custom = this.customProviders.get(providerId);
+    if (custom) {
+      const idx = custom.models.findIndex(item => item.id === modelId);
+      if (idx < 0) throw Object.assign(new Error('该连接下未找到指定模型'), { status: 404 });
+      const nextModels = custom.models.map((item, i) => {
+        if (i !== idx) return item;
+        const copy = { ...item };
+        if (normalizedMode === 'inherit') delete copy.creativeDirect;
+        else copy.creativeDirect = normalizedMode;
+        return copy;
+      });
+      const updated = { ...custom, models: nextModels };
+      this.customProviders.set(providerId, updated);
+      this.config.customProviders = [...this.customProviders.values()];
+      if (this.config.modelCreativeDirect) delete this.config.modelCreativeDirect[modelCreativeDirectKey(providerId, modelId)];
+    } else {
+      if (!this.config.modelCreativeDirect || typeof this.config.modelCreativeDirect !== 'object') this.config.modelCreativeDirect = {};
+      const key = modelCreativeDirectKey(providerId, modelId);
+      if (normalizedMode === 'inherit') delete this.config.modelCreativeDirect[key];
+      else this.config.modelCreativeDirect[key] = normalizedMode;
+    }
+    await this.persistConfig();
+    return {
+      provider: providerId,
+      model: modelId,
+      creativeDirect: normalizedMode,
+      effective: this.effectiveCreativeDirectForModel(providerId, modelId),
+      comicStoryboard: this.publicComicStoryboardConfig(),
+    };
+  }
+
+  comicStoryboardCustomKey() {
+    if (this.config.comicStoryboardApiKey && typeof this.config.comicStoryboardApiKey === 'object') {
+      const key = this.decrypt(this.config.comicStoryboardApiKey);
+      if (key) return key;
+    }
+    return '';
+  }
+
+  comicStoryboardConfigState() {
+    const base = defaultComicStoryboardConfig();
+    const raw = this.config.comicStoryboard && typeof this.config.comicStoryboard === 'object' ? this.config.comicStoryboard : {};
+    const mode = ['inherit', 'saved', 'custom'].includes(raw.mode) ? raw.mode : 'inherit';
+    const ruleSource = ['global', 'preset', 'custom'].includes(raw.creativeDirectRuleSource) ? raw.creativeDirectRuleSource : 'global';
+    const custom = {
+      ...base.custom,
+      ...(raw.custom && typeof raw.custom === 'object' ? raw.custom : {}),
+      headers: raw.custom?.headers && typeof raw.custom.headers === 'object' ? { ...raw.custom.headers } : {},
+      creativeDirect: raw.custom?.creativeDirect === true,
+    };
+    return {
+      mode,
+      provider: text(raw.provider).trim(),
+      model: text(raw.model).trim(),
+      custom,
+      creativeDirectRuleSource: ruleSource,
+      creativeDirectPresetId: text(raw.creativeDirectPresetId).trim(),
+      creativeDirectCustomRules: typeof raw.creativeDirectCustomRules === 'string' ? raw.creativeDirectCustomRules : '',
+    };
+  }
+
+  resolveComicStoryboardRules(cfg = this.comicStoryboardConfigState()) {
+    const presets = Array.isArray(this.config.unrestrictedPresets) ? this.config.unrestrictedPresets : [];
+    if (cfg.creativeDirectRuleSource === 'custom') {
+      const trimmed = String(cfg.creativeDirectCustomRules || '').trim();
+      if (trimmed) return { rules: trimmed, label: '漫画专用规则' };
+    }
+    if (cfg.creativeDirectRuleSource === 'preset' && cfg.creativeDirectPresetId) {
+      const hit = presets.find(item => item.id === cfg.creativeDirectPresetId);
+      if (hit && hit.content) return { rules: hit.content, label: hit.name };
+    }
+    const globalRules = this.effectiveUnrestrictedRules();
+    return {
+      rules: globalRules,
+      label: globalRules !== UNRESTRICTED_RULES ? '跟随助手（自定义规则）' : '跟随助手（内置默认）',
+    };
+  }
+
+  providerDisplayName(providerId) {
+    const normalized = String(providerId || '').trim();
+    if (!normalized) return '';
+    const custom = this.customProviders.get(normalized);
+    if (custom) return custom.name || normalized;
+    return PROVIDER_CATALOG.get(normalized)?.name || normalized;
+  }
+
+  resolveComicStoryboardCustomKey(nextBaseUrl, inputApiKey, clearApiKey = false) {
+    if (clearApiKey === true) return '';
+    if (typeof inputApiKey === 'string' && inputApiKey.trim()) return inputApiKey.trim();
+    const prevBaseUrl = this.comicStoryboardConfigState().custom.baseUrl;
+    const savedKey = this.comicStoryboardCustomKey();
+    if (savedKey && prevBaseUrl && nextBaseUrl) {
+      try {
+        if (new URL(prevBaseUrl).origin !== new URL(nextBaseUrl).origin) {
+          throw Object.assign(new Error('独立配置的 API 域名已改变，请重新填写 API Key，避免将原密钥发送到其他服务'), { status: 400 });
+        }
+      } catch (error) {
+        if (error?.status) throw error;
+      }
+    }
+    return savedKey;
+  }
+
+  resolveComicStoryboardExecution(overrideInput) {
+    const stored = this.comicStoryboardConfigState();
+    const hasOverride = overrideInput && typeof overrideInput === 'object';
+    const mode = hasOverride && ['inherit', 'saved', 'custom'].includes(overrideInput.mode) ? overrideInput.mode : stored.mode;
+    const ruleInfo = this.resolveComicStoryboardRules(hasOverride ? {
+      ...stored,
+      ...(overrideInput.creativeDirectRuleSource ? { creativeDirectRuleSource: overrideInput.creativeDirectRuleSource } : {}),
+      ...(overrideInput.creativeDirectPresetId !== undefined ? { creativeDirectPresetId: text(overrideInput.creativeDirectPresetId).trim() } : {}),
+      ...(overrideInput.creativeDirectCustomRules !== undefined ? { creativeDirectCustomRules: String(overrideInput.creativeDirectCustomRules || '') } : {}),
+    } : stored);
+
+    if (mode === 'custom') {
+      const customEndpoint = hasOverride && overrideInput.custom
+        ? sanitizeComicCustomEndpoint(overrideInput.custom)
+        : stored.custom;
+      const customKey = hasOverride && overrideInput.custom
+        ? this.resolveComicStoryboardCustomKey(customEndpoint.baseUrl, overrideInput.custom.apiKey, overrideInput.custom.clearApiKey)
+        : this.comicStoryboardCustomKey();
+      const creativeDirectPolicy = customEndpoint.creativeDirect ? 'on' : 'off';
+      const creativeDirectEffective = customEndpoint.creativeDirect === true;
+      const providerId = 'comic-storyboard-custom';
+      const providerName = customEndpoint.name || (customEndpoint.baseUrl ? (() => { try { return new URL(customEndpoint.baseUrl).hostname; } catch { return '独立配置'; } })() : '独立配置');
+      if (!customEndpoint.baseUrl) {
+        return {
+          configured: false, source: 'custom', provider: providerId, providerName, model: customEndpoint.model,
+          creativeDirectPolicy, creativeDirectEffective, ruleLabel: ruleInfo.label, creativeDirectRules: ruleInfo.rules,
+          error: '请先在漫画 AI 配置中填写独立 API 地址',
+        };
+      }
+      if (!customEndpoint.model) {
+        return {
+          configured: false, source: 'custom', provider: providerId, providerName, model: '',
+          creativeDirectPolicy, creativeDirectEffective, ruleLabel: ruleInfo.label, creativeDirectRules: ruleInfo.rules,
+          error: '请先在漫画 AI 配置中填写或选择独立配置的模型 ID',
+        };
+      }
+      const inferred = detectModelCapabilities({ id: customEndpoint.model });
+      const syntheticProvider = {
+        id: providerId,
+        name: providerName,
+        baseUrl: customEndpoint.baseUrl,
+        api: customEndpoint.api,
+        headers: customEndpoint.headers || {},
+        models: [{
+          id: customEndpoint.model,
+          name: customEndpoint.model,
+          reasoning: Boolean(inferred?.reasoning),
+          imageInput: Boolean(inferred?.imageInput),
+          contextWindow: inferred?.contextWindow || 128_000,
+          maxTokens: inferred?.maxTokens || 16_384,
+          ...(inferred?.thinkingLevels ? { thinkingLevels: inferred.thinkingLevels, thinkingLevelMap: inferred.thinkingLevelMap, thinkingLevelsSource: inferred.thinkingLevelsSource } : {}),
+          ...(inferred?.thinkingMode ? { thinkingMode: inferred.thinkingMode } : {}),
+        }],
+      };
+      return {
+        configured: true,
+        source: 'custom',
+        provider: providerId,
+        providerName,
+        model: customEndpoint.model,
+        credential: { type: 'api_key', key: customKey },
+        syntheticProvider,
+        creativeDirectPolicy,
+        creativeDirectEffective,
+        ruleLabel: ruleInfo.label,
+        creativeDirectRules: ruleInfo.rules,
+      };
+    }
+
+    if (mode === 'saved') {
+      const provider = hasOverride && overrideInput.provider !== undefined ? text(overrideInput.provider).trim() : stored.provider;
+      const modelId = hasOverride && overrideInput.model !== undefined ? text(overrideInput.model).trim() : stored.model;
+      const providerName = this.providerDisplayName(provider);
+      const creativeDirectPolicy = this.getModelCreativeDirect(provider, modelId);
+      const creativeDirectEffective = this.effectiveCreativeDirectForModel(provider, modelId);
+      if (!provider || !modelId) {
+        return {
+          configured: false, source: 'saved', provider, providerName, model: modelId,
+          creativeDirectPolicy, creativeDirectEffective, ruleLabel: ruleInfo.label, creativeDirectRules: ruleInfo.rules,
+          error: '请先在漫画 AI 配置中选择一个已保存的模型',
+        };
+      }
+      const storedCredential = this.getCredential(provider);
+      if (!storedCredential) {
+        return {
+          configured: false, source: 'saved', provider, providerName, model: modelId,
+          creativeDirectPolicy, creativeDirectEffective, ruleLabel: ruleInfo.label, creativeDirectRules: ruleInfo.rules,
+          error: '所选已保存 API 连接缺少凭据或已被删除，请在漫画 AI 配置中重新选择',
+        };
+      }
+      if (!this.listModels(provider).some(item => item.id === modelId)) {
+        return {
+          configured: false, source: 'saved', provider, providerName, model: modelId,
+          creativeDirectPolicy, creativeDirectEffective, ruleLabel: ruleInfo.label, creativeDirectRules: ruleInfo.rules,
+          error: '所选已保存模型不可用，请在漫画 AI 配置中重新选择',
+        };
+      }
+      return {
+        configured: true,
+        source: 'saved',
+        provider,
+        providerName,
+        model: modelId,
+        credential: storedCredential,
+        creativeDirectPolicy,
+        creativeDirectEffective,
+        ruleLabel: ruleInfo.label,
+        creativeDirectRules: ruleInfo.rules,
+      };
+    }
+
+    // mode === 'inherit'
+    const current = this.publicConfig();
+    const provider = this.normalizeProvider(current.provider);
+    const modelId = current.model;
+    const providerName = this.providerDisplayName(provider);
+    const creativeDirectPolicy = this.getModelCreativeDirect(provider, modelId);
+    const creativeDirectEffective = this.effectiveCreativeDirectForModel(provider, modelId);
+    const storedCredential = this.getCredential(provider);
+    if (!storedCredential) {
+      return {
+        configured: false, source: 'inherit', provider, providerName, model: modelId,
+        creativeDirectPolicy, creativeDirectEffective, ruleLabel: ruleInfo.label, creativeDirectRules: ruleInfo.rules,
+        error: '创作助手尚未配置模型服务；你可以在漫画 AI 配置中切换为独立配置，或在全局设置中配置创作助手',
+      };
+    }
+    if (!this.listModels(provider).some(item => item.id === modelId)) {
+      return {
+        configured: false, source: 'inherit', provider, providerName, model: modelId,
+        creativeDirectPolicy, creativeDirectEffective, ruleLabel: ruleInfo.label, creativeDirectRules: ruleInfo.rules,
+        error: '创作助手当前模型不可用，请重新选择或为漫画单独配置模型',
+      };
+    }
+    return {
+      configured: true,
+      source: 'inherit',
+      provider,
+      providerName,
+      model: modelId,
+      credential: storedCredential,
+      creativeDirectPolicy,
+      creativeDirectEffective,
+      ruleLabel: ruleInfo.label,
+      creativeDirectRules: ruleInfo.rules,
+    };
+  }
+
+  publicComicStoryboardConfig() {
+    const state = this.comicStoryboardConfigState();
+    const exec = this.resolveComicStoryboardExecution();
+    const modelCreativeDirectMap = {};
+    for (const item of this.listAvailableModels()) {
+      modelCreativeDirectMap[modelCreativeDirectKey(item.provider, item.id)] = this.getModelCreativeDirect(item.provider, item.id);
+    }
+    return {
+      mode: state.mode,
+      provider: state.provider,
+      model: state.model,
+      custom: {
+        name: state.custom.name,
+        baseUrl: state.custom.baseUrl,
+        api: state.custom.api,
+        model: state.custom.model,
+        headers: state.custom.headers,
+        creativeDirect: state.custom.creativeDirect,
+        apiKeyConfigured: Boolean(this.comicStoryboardCustomKey()),
+      },
+      creativeDirectRuleSource: state.creativeDirectRuleSource,
+      creativeDirectPresetId: state.creativeDirectPresetId,
+      creativeDirectCustomRules: state.creativeDirectCustomRules,
+      globalCreativeDirect: this.config.creativeDirect !== false,
+      creativeDirectRulesDefault: UNRESTRICTED_RULES,
+      creativeDirectPresets: Array.isArray(this.config.unrestrictedPresets) ? this.config.unrestrictedPresets : [],
+      modelCreativeDirectMap,
+      resolved: {
+        configured: exec.configured,
+        source: exec.source,
+        provider: exec.provider,
+        providerName: exec.providerName,
+        model: exec.model,
+        creativeDirectPolicy: exec.creativeDirectPolicy,
+        creativeDirectEffective: exec.creativeDirectEffective,
+        ruleLabel: exec.ruleLabel,
+        ...(exec.error ? { error: exec.error } : {}),
+      },
+    };
+  }
+
+  async saveComicStoryboardConfig(input = {}) {
+    const prev = this.comicStoryboardConfigState();
+    const mode = ['inherit', 'saved', 'custom'].includes(input?.mode) ? input.mode : prev.mode;
+    const nextProvider = input?.provider !== undefined ? text(input.provider).trim().slice(0, 120) : prev.provider;
+    const nextModel = input?.model !== undefined ? text(input.model).trim().slice(0, 160) : prev.model;
+    const nextCustom = input?.custom && typeof input.custom === 'object'
+      ? sanitizeComicCustomEndpoint({ ...prev.custom, ...input.custom })
+      : prev.custom;
+
+    if (input?.custom && typeof input.custom === 'object') {
+      if (input.custom.clearApiKey === true) {
+        this.config.comicStoryboardApiKey = '';
+      } else if (typeof input.custom.apiKey === 'string' && input.custom.apiKey.trim()) {
+        this.config.comicStoryboardApiKey = this.encrypt(input.custom.apiKey.trim());
+      } else if (prev.custom.baseUrl && nextCustom.baseUrl) {
+        try {
+          if (new URL(prev.custom.baseUrl).origin !== new URL(nextCustom.baseUrl).origin && this.comicStoryboardCustomKey()) {
+            throw Object.assign(new Error('独立配置的 API 域名已改变，请重新填写 API Key 或先清除已保存的 Key'), { status: 400 });
+          }
+        } catch (error) {
+          if (error?.status) throw error;
+        }
+      }
+    }
+
+    const ruleSource = ['global', 'preset', 'custom'].includes(input?.creativeDirectRuleSource)
+      ? input.creativeDirectRuleSource
+      : prev.creativeDirectRuleSource;
+    const presetId = input?.creativeDirectPresetId !== undefined
+      ? text(input.creativeDirectPresetId).trim().slice(0, 64)
+      : prev.creativeDirectPresetId;
+    const customRules = input?.creativeDirectCustomRules !== undefined
+      ? String(input.creativeDirectCustomRules || '').trim()
+      : prev.creativeDirectCustomRules;
+    if (customRules.length > AGENT_UNRESTRICTED_RULES_LIMIT) {
+      throw Object.assign(new Error('漫画破限规则过长，请控制在 20000 字符以内'), { status: 400 });
+    }
+
+    // 可选：同步更新一个或多个已保存模型的模型级破限策略
+    if (input?.modelCreativeDirectPatch && typeof input.modelCreativeDirectPatch === 'object') {
+      const patches = Array.isArray(input.modelCreativeDirectPatch)
+        ? input.modelCreativeDirectPatch
+        : [input.modelCreativeDirectPatch];
+      for (const patch of patches) {
+        if (!patch || typeof patch !== 'object') continue;
+        const pId = text(patch.provider).trim();
+        const mId = text(patch.model).trim();
+        if (!pId || !mId) continue;
+        const normalizedMode = normalizeModelCreativeDirect(patch.mode);
+        const customProv = this.customProviders.get(pId);
+        if (customProv) {
+          const nextModels = customProv.models.map(item => {
+            if (item.id !== mId) return item;
+            const copy = { ...item };
+            if (normalizedMode === 'inherit') delete copy.creativeDirect;
+            else copy.creativeDirect = normalizedMode;
+            return copy;
+          });
+          this.customProviders.set(pId, { ...customProv, models: nextModels });
+          this.config.customProviders = [...this.customProviders.values()];
+          if (this.config.modelCreativeDirect) delete this.config.modelCreativeDirect[modelCreativeDirectKey(pId, mId)];
+        } else {
+          if (!this.config.modelCreativeDirect || typeof this.config.modelCreativeDirect !== 'object') this.config.modelCreativeDirect = {};
+          const key = modelCreativeDirectKey(pId, mId);
+          if (normalizedMode === 'inherit') delete this.config.modelCreativeDirect[key];
+          else this.config.modelCreativeDirect[key] = normalizedMode;
+        }
+      }
+    }
+
+    this.config.comicStoryboard = {
+      mode,
+      provider: nextProvider,
+      model: nextModel,
+      custom: nextCustom,
+      creativeDirectRuleSource: ruleSource,
+      creativeDirectPresetId: presetId,
+      creativeDirectCustomRules: customRules,
+    };
+    await this.persistConfig();
+    return this.publicComicStoryboardConfig();
+  }
+
+  async fetchComicStoryboardCustomModels(input = {}) {
+    const custom = sanitizeComicCustomEndpoint(input);
+    if (!custom.baseUrl) throw Object.assign(new Error('请先填写独立配置的 API 地址'), { status: 400 });
+    const key = this.resolveComicStoryboardCustomKey(custom.baseUrl, input?.apiKey, input?.clearApiKey);
+    const authHeaders = custom.api === 'anthropic-messages'
+      ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' }
+      : key ? { Authorization: `Bearer ${key}` } : {};
+    const headers = { ...custom.headers, ...authHeaders };
+    const leaveOutboundProxy = enterOutboundProxy(this.outboundProxyUrl);
+    try {
+      const signal = AbortSignal.timeout(12_000);
+      let baseUrl = custom.baseUrl;
+      let response = await fetch(agentConnectionEndpoint(baseUrl, custom.api, true), { headers, redirect: 'error', signal });
+      if ([404, 405].includes(response.status) && custom.api !== 'anthropic-messages' && !/\/v\d+$/i.test(new URL(baseUrl).pathname)) {
+        baseUrl += '/v1';
+        response = await fetch(agentConnectionEndpoint(baseUrl, custom.api, true), { headers, redirect: 'error', signal });
+      }
+      if (!response.ok) throw Object.assign(new Error(`接口返回 HTTP ${response.status}`), { status: 400 });
+      const payload = await response.json().catch(() => null);
+      const items = Array.isArray(payload?.data) ? payload.data
+        : Array.isArray(payload?.models) ? payload.models
+          : Array.isArray(payload) ? payload
+            : [];
+      const models = [...new Map(items.map(detectModelCapabilities).filter(Boolean).map(model => [model.id.toLowerCase(), model])).values()];
+      if (!models.length) throw Object.assign(new Error('接口未返回任何模型 ID'), { status: 400 });
+      return { ok: true, models, baseUrl };
+    } catch (error) {
+      if (error?.status) throw error;
+      throw Object.assign(new Error(`获取模型失败：${error instanceof Error ? error.message : '未知网络错误'}`), { status: 400 });
+    } finally { leaveOutboundProxy(); }
+  }
+
+  async testComicStoryboardConfig(input) {
+    const exec = this.resolveComicStoryboardExecution(input);
+    if (!exec.configured) throw Object.assign(new Error(exec.error || '请先完成漫画 AI 模型配置'), { status: 400 });
+    const startedAt = Date.now();
+    const checks = { network: 'not_tested', auth: 'not_tested', protocol: 'not_tested', text: 'not_tested' };
+    const leaveOutboundProxy = enterOutboundProxy(this.outboundProxyUrl);
+    try {
+      const credentials = new InMemoryCredentialStore();
+      await credentials.modify(exec.provider, async () => ({
+        ...exec.credential,
+        ...(this.outboundProxyUrl ? { env: { ...(exec.credential.env || {}), HTTPS_PROXY: this.outboundProxyUrl, HTTP_PROXY: this.outboundProxyUrl } } : {}),
+      }));
+      const runtimeProviders = exec.syntheticProvider
+        ? [...this.customProviders.values(), exec.syntheticProvider]
+        : [...this.customProviders.values()];
+      const runtime = createPromptAgentModelRuntime(credentials, runtimeProviders);
+      if (exec.syntheticProvider) runtime.setProvider(customProviderRuntime(exec.syntheticProvider));
+      else {
+        const customProvider = this.customProviders.get(exec.provider);
+        if (customProvider) runtime.setProvider(customProviderRuntime(customProvider));
+      }
+      const model = runtime.getModel(exec.provider, exec.model);
+      if (!model) throw Object.assign(new Error('无法加载所选漫画 AI 模型'), { status: 400 });
+      const probeAgent = new Agent({
+        initialState: {
+          systemPrompt: '连接测试：只需回复 {"ok":true}，不要输出其他文字。',
+          model,
+          thinkingLevel: lightestThinkingLevel(model),
+          tools: [],
+          messages: [],
+        },
+        streamFn: (m, context, options) => runtime.streamSimple(m, context, { ...options, maxTokens: 128 }),
+        sessionId: `nai-comic-probe-${randomUUID()}`,
+      });
+      let probeTimeout;
+      try {
+        await Promise.race([
+          probeAgent.prompt('ping'),
+          new Promise((_, reject) => {
+            probeTimeout = setTimeout(() => {
+              probeAgent.abort();
+              reject(Object.assign(new Error('漫画 AI 连接测试 20 秒超时'), { status: 400 }));
+            }, 20_000);
+          }),
+        ]);
+      } finally { clearTimeout(probeTimeout); }
+      if (probeAgent.state.errorMessage) throw Object.assign(new Error(probeAgent.state.errorMessage), { status: 400 });
+      checks.network = 'passed';
+      checks.auth = 'passed';
+      checks.protocol = 'passed';
+      checks.text = 'passed';
+      return {
+        ok: true,
+        model: exec.model,
+        provider: exec.provider,
+        providerName: exec.providerName,
+        creativeDirectEffective: exec.creativeDirectEffective,
+        checks,
+        elapsedMs: Date.now() - startedAt,
+        message: `连接测试通过（${exec.model}，文本分镜可用${exec.creativeDirectEffective ? ' · 破限已开启' : ' · 破限未开启'}）`,
+        usage: probeAgent.state.messages.filter(message => message.role === 'assistant').map(message => agentTokenUsage(message.usage)).filter(Boolean),
+      };
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : '未知错误';
+      checks.text = 'failed';
+      if (/401|403|unauthorized|authentication/i.test(reason)) { checks.network = 'passed'; checks.auth = 'failed'; }
+      else if (/400|404|405|422|JSON|parse|protocol/i.test(reason)) { checks.network = 'passed'; checks.protocol = 'failed'; }
+      else if (/fetch failed|ENOTFOUND|ECONN|timeout|超时/i.test(reason)) checks.network = 'failed';
+      return {
+        ok: false,
+        model: exec.model,
+        checks,
+        elapsedMs: Date.now() - startedAt,
+        message: `测试失败：${reason}`,
+      };
+    } finally { leaveOutboundProxy(); }
+  }
+
   /**
-   * 漫画「AI 整页锚点编排」：复用当前已配置的创作助手大模型，单次返回结构化分镜引导区与 V5 空间锚点 JSON，不写入聊天记录。
+   * 漫画「AI 整页锚点编排」：支持继承创作助手、选择已保存 API 配置或独立 API 配置，并按模型级配置决定是否注入破限规则，不写入聊天记录。
    */
   async planComicStoryboard(input = {}) {
     const storyPrompt = String(input.storyPrompt || '').trim();
     if (!storyPrompt) throw Object.assign(new Error('请先输入本页剧情大纲或分镜台本'), { status: 400 });
-    const { provider: selectedProvider, model: modelId } = this.publicConfig();
-    const provider = this.normalizeProvider(selectedProvider);
-    const storedCredential = this.getCredential(provider);
-    if (!storedCredential) throw Object.assign(new Error('请先在全局设置中配置创作助手的模型服务'), { status: 400 });
-    if (!this.listModels(provider).some(item => item.id === modelId)) throw Object.assign(new Error('当前助手模型不可用，请在设置中重新选择'), { status: 400 });
+    const exec = this.resolveComicStoryboardExecution();
+    if (!exec.configured) throw Object.assign(new Error(exec.error || '请先配置漫画 AI 编排模型'), { status: 400 });
     const leaveOutboundProxy = enterOutboundProxy(this.outboundProxyUrl);
     try {
       const credentials = new InMemoryCredentialStore();
-      await credentials.modify(provider, async () => ({ ...storedCredential,
-        ...(this.outboundProxyUrl ? { env: { ...(storedCredential.env || {}), HTTPS_PROXY: this.outboundProxyUrl, HTTP_PROXY: this.outboundProxyUrl } } : {}),
+      await credentials.modify(exec.provider, async () => ({
+        ...exec.credential,
+        ...(this.outboundProxyUrl ? { env: { ...(exec.credential.env || {}), HTTPS_PROXY: this.outboundProxyUrl, HTTP_PROXY: this.outboundProxyUrl } } : {}),
       }));
-      const runtime = createPromptAgentModelRuntime(credentials, [...this.customProviders.values()]);
-      const customProvider = this.customProviders.get(provider);
-      if (customProvider) runtime.setProvider(customProviderRuntime(customProvider));
-      const model = runtime.getModel(provider, modelId);
-      if (!model) throw Object.assign(new Error('无法加载当前助手模型'), { status: 400 });
-      const agent = new Agent({ initialState: {
-        systemPrompt: buildComicStoryboardSystemPrompt(), model, thinkingLevel: lightestThinkingLevel(model), tools: [], messages: [],
-      }, streamFn: runtime.streamSimple.bind(runtime), sessionId: `nai-comic-${randomUUID()}` });
+      const runtimeProviders = exec.syntheticProvider
+        ? [...this.customProviders.values(), exec.syntheticProvider]
+        : [...this.customProviders.values()];
+      const runtime = createPromptAgentModelRuntime(credentials, runtimeProviders);
+      if (exec.syntheticProvider) runtime.setProvider(customProviderRuntime(exec.syntheticProvider));
+      else {
+        const customProvider = this.customProviders.get(exec.provider);
+        if (customProvider) runtime.setProvider(customProviderRuntime(customProvider));
+      }
+      const model = runtime.getModel(exec.provider, exec.model);
+      if (!model) throw Object.assign(new Error('无法加载当前漫画 AI 模型'), { status: 400 });
+      const systemPrompt = buildComicStoryboardSystemPrompt({
+        creativeDirect: exec.creativeDirectEffective,
+        creativeDirectRules: exec.creativeDirectRules,
+      });
+      const agent = new Agent({
+        initialState: {
+          systemPrompt,
+          model,
+          thinkingLevel: lightestThinkingLevel(model),
+          tools: [],
+          messages: [],
+        },
+        streamFn: runtime.streamSimple.bind(runtime),
+        sessionId: `nai-comic-${randomUUID()}`,
+      });
       await agent.prompt(buildComicStoryboardUserMessage(input));
-      if (agent.state.errorMessage) throw Object.assign(new Error(agent.state.errorMessage), { status: 502 });
+      if (agent.state.errorMessage) {
+        const hint = exec.creativeDirectEffective && /content|policy|safety|filter|400|refus|blocked/i.test(agent.state.errorMessage)
+          ? '（当前模型可能不支持破限提示词，可在漫画 AI 配置中关闭该模型的破限模式后重试）'
+          : '';
+        throw Object.assign(new Error(`${agent.state.errorMessage}${hint}`), { status: 502 });
+      }
       return {
         ...parseComicStoryboardResponse(extractAssistantText(agent.state.messages), {
           dialogueMode: input.dialogueMode,
           existingGuidePanels: input.existingGuidePanels,
           preserveExistingLayout: input.preserveExistingLayout,
         }),
-        provider,
-        model: modelId,
+        provider: exec.provider,
+        providerName: exec.providerName,
+        model: exec.model,
+        source: exec.source,
+        creativeDirectUsed: exec.creativeDirectEffective,
       };
     } finally { leaveOutboundProxy(); }
   }
@@ -2598,6 +3222,7 @@ export class PromptAgentService {
     return this.configuredProviderIds().flatMap(provider => this.listModels(provider).map(model => ({
       ...model,
       providerName: providerLabel(provider),
+      creativeDirect: this.getModelCreativeDirect(provider, model.id),
       current: provider === current.provider && model.id === current.model,
     })));
   }
@@ -2682,6 +3307,7 @@ export class PromptAgentService {
 
   async logoutProvider(providerId) {
     delete this.config.encryptedKeys[providerId];
+    this.pruneProviderCreativeDirect(providerId);
     this.refreshCredentialWarning();
     if (this.config.provider === providerId) {
       const next = this.configuredProviderIds()[0] || 'deepseek';
@@ -2712,6 +3338,7 @@ export class PromptAgentService {
     const key = this.connectionKey(custom, input);
     this.customProviders.set(custom.id, custom);
     this.config.customProviders = [...this.customProviders.values()];
+    this.pruneProviderCreativeDirect(custom.id);
     const existing = this.getCredential(custom.id);
     if (key || !existing) this.setCredential(custom.id, { type: 'api_key', key });
     if (input?.select === true) {
@@ -2728,6 +3355,7 @@ export class PromptAgentService {
     if (!this.customProviders.has(providerId)) throw Object.assign(new Error('自定义接口不存在'), { status: 404 });
     this.customProviders.delete(providerId);
     delete this.config.encryptedKeys[providerId];
+    this.pruneProviderCreativeDirect(providerId);
     this.refreshCredentialWarning();
     this.config.customProviders = [...this.customProviders.values()];
     if (this.config.provider === providerId) {
@@ -3408,7 +4036,8 @@ export class PromptAgentService {
       const model = models.getModel(provider, modelId);
       if (!model) throw Object.assign(new Error('无法加载所选模型'), { status: 400 });
       const config = this.publicConfig();
-      const systemPrompt = [buildSystemPrompt(language, config.permissionMode, config.creativeDirect, config.creativeDirectRules), AGENT_SAFETY_FOOTER].join('\n');
+      const effectiveCreativeDirect = this.effectiveCreativeDirectForModel(provider, modelId);
+      const systemPrompt = [buildSystemPrompt(language, config.permissionMode, effectiveCreativeDirect, config.creativeDirectRules), AGENT_SAFETY_FOOTER].join('\n');
       const descriptors = this.createTools({ params: {} }, { clientSettings: { language } }, () => {}, {}, model).map(tool => ({ name: tool.name, description: tool.description || '', parameters: tool.parameters }));
       const fixedTokens = estimateContextTokens(systemPrompt) + estimateContextTokens(descriptors);
       const result = await this.withSignal(compactAgentMessages({ messages: value.messages || [], compaction: value.compaction, models, model, language,
@@ -5560,7 +6189,8 @@ export class PromptAgentService {
       characterReferences,
     };
     Object.assign(this.runs.get(sessionId), { contextData, draft, clientDraft });
-    const policySystemPrompt = buildSystemPrompt(contextData.clientSettings.language, globalConfig.permissionMode, globalConfig.creativeDirect, globalConfig.creativeDirectRules);
+    const effectiveCreativeDirect = this.effectiveCreativeDirectForModel(provider, modelId);
+    const policySystemPrompt = buildSystemPrompt(contextData.clientSettings.language, globalConfig.permissionMode, effectiveCreativeDirect, globalConfig.creativeDirectRules);
     const runtimeContext = buildAgentRuntimeContext(draft, contextData.clientSettings, characterReferences);
     const leaveOutboundProxy = enterOutboundProxy(this.outboundProxyUrl);
     let taskStatus = 'failed';
@@ -5570,7 +6200,7 @@ export class PromptAgentService {
         provider,
         model: modelId,
         thinkingLevel,
-        policy: { version: PROMPT_AGENT_POLICY_VERSION, creativeDirect: globalConfig.creativeDirect, ...runtimePolicyInfo(globalConfig.creativeDirect, globalConfig.creativeDirectRules) },
+        policy: { version: PROMPT_AGENT_POLICY_VERSION, creativeDirect: effectiveCreativeDirect, modelCreativeDirect: this.getModelCreativeDirect(provider, modelId), ...runtimePolicyInfo(effectiveCreativeDirect, globalConfig.creativeDirectRules) },
         naiModel: getNovelAiModelProfile(draft.params.model),
         interface: {
           splitPromptFields: contextData.clientSettings.splitPromptFields !== false,

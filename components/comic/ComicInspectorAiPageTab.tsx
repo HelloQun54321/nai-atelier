@@ -8,6 +8,9 @@ import {
   Plus,
   RotateCcw,
   Search,
+  ShieldAlert,
+  ShieldOff,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   UserPlus,
@@ -16,6 +19,7 @@ import {
 } from 'lucide-react';
 import type { PromptChain } from '../../types';
 import { t } from '../../services/i18n';
+import { displayModelName, type ComicStoryboardAiConfig } from '../../services/promptAgent';
 import { formatGenerationCostLabel } from '../../services/anlasBudget';
 import { searchCharacterDictionary, type CharacterDictionaryEntry } from '../../services/tagDictionary';
 import { clampAnchorCoord } from '../../services/comic/comicGeometry';
@@ -56,6 +60,8 @@ interface ComicInspectorAiPageTabProps {
   allCharacterChains: PromptChain[];
   generatingPanelId: string | null;
   planningAiStoryboard: boolean;
+  aiStoryboardConfig: ComicStoryboardAiConfig | null;
+  togglingAiCreativeDirect: boolean;
   generatingAiPage: boolean;
   detectingBubbles: boolean;
   inpaintingAiPage: boolean;
@@ -67,6 +73,8 @@ interface ComicInspectorAiPageTabProps {
   onUpdateAiPage: (updater: (aiPage: ComicAiPagePlan) => ComicAiPagePlan, commit?: boolean) => void;
   onTogglePreserveGuideLayout: (preserve: boolean) => void;
   onPlanAiStoryboard: () => void;
+  onOpenAiConfigModal: () => void;
+  onToggleAiCreativeDirect: () => void;
   onConvertBubbleAnchorsToVector: () => void;
   onAutoDetectWhiteBubbles: () => void;
   onToggleBubbleCandidate: (id: string) => void;
@@ -99,6 +107,8 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
   allCharacterChains,
   generatingPanelId,
   planningAiStoryboard,
+  aiStoryboardConfig,
+  togglingAiCreativeDirect,
   generatingAiPage,
   detectingBubbles,
   inpaintingAiPage,
@@ -110,6 +120,8 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
   onUpdateAiPage,
   onTogglePreserveGuideLayout,
   onPlanAiStoryboard,
+  onOpenAiConfigModal,
+  onToggleAiCreativeDirect,
   onConvertBubbleAnchorsToVector,
   onAutoDetectWhiteBubbles,
   onToggleBubbleCandidate,
@@ -377,6 +389,72 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                     </div>
                   </div>
                 )}
+              </div>
+            );
+          })()}
+
+          {/* 漫画 AI 编排模型与破限快捷条（独立于创作助手） */}
+          {(() => {
+            const resolved = aiStoryboardConfig?.resolved;
+            const sourceBadge = resolved?.source === 'custom'
+              ? t('独立')
+              : resolved?.source === 'saved'
+                ? t('已保存')
+                : t('助手');
+            const modelTitle = resolved?.configured
+              ? displayModelName(resolved.model)
+              : resolved
+                ? t('未配置 AI 模型')
+                : t('默认跟随助手');
+            const unconfigured = Boolean(resolved && !resolved.configured);
+            const creativeOn = resolved?.creativeDirectEffective === true;
+            return (
+              <div
+                className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] ${unconfigured ? 'border-amber-300/90 bg-amber-50/70 dark:border-amber-800/80 dark:bg-amber-950/30' : 'border-gray-200/90 bg-gray-50/70 dark:border-gray-700/80 dark:bg-gray-800/50'}`}
+              >
+                <button
+                  type="button"
+                  onClick={onOpenAiConfigModal}
+                  title={resolved?.configured ? `${resolved.providerName || resolved.provider} · ${resolved.model}` : t('配置漫画 AI 编排模型')}
+                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left transition hover:text-indigo-600 dark:hover:text-indigo-300"
+                >
+                  <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${unconfigured ? 'bg-amber-200/80 text-amber-900 dark:bg-amber-900/70 dark:text-amber-200' : 'bg-indigo-100/90 text-indigo-700 dark:bg-indigo-950/80 dark:text-indigo-200'}`}>
+                    {sourceBadge}
+                  </span>
+                  <span className={`min-w-0 truncate font-medium ${unconfigured ? 'text-amber-800 dark:text-amber-200' : 'text-gray-700 dark:text-gray-200'}`}>
+                    {modelTitle}
+                  </span>
+                </button>
+                {resolved?.configured && (
+                  <button
+                    type="button"
+                    disabled={togglingAiCreativeDirect || planningAiStoryboard}
+                    aria-pressed={creativeOn}
+                    aria-label={creativeOn ? t('当前模型已开启破限，点击关闭') : t('当前模型已关闭破限，点击开启')}
+                    title={creativeOn ? t('破限已开 · 点击为当前模型关闭') : t('破限已关 · 点击为当前模型开启')}
+                    onClick={onToggleAiCreativeDirect}
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold transition disabled:opacity-50 ${creativeOn ? 'border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:border-amber-700/80 dark:bg-amber-950/60 dark:text-amber-200' : 'border-gray-200 bg-white text-gray-500 hover:border-gray-300 hover:text-gray-700 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-400'}`}
+                  >
+                    {togglingAiCreativeDirect ? (
+                      <InlineSpinner className="h-2.5 w-2.5" />
+                    ) : creativeOn ? (
+                      <ShieldAlert className="h-2.5 w-2.5" />
+                    ) : (
+                      <ShieldOff className="h-2.5 w-2.5" />
+                    )}
+                    <span>{creativeOn ? t('破限开') : t('破限关')}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label={t('配置漫画 AI 模型')}
+                  title={t('配置漫画 AI 模型与破限')}
+                  onClick={onOpenAiConfigModal}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-gray-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-gray-600 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 dark:hover:border-indigo-500 dark:hover:text-indigo-300"
+                >
+                  <SlidersHorizontal className="h-2.5 w-2.5" />
+                  <span>{t('配置')}</span>
+                </button>
               </div>
             );
           })()}

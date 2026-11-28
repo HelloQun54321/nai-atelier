@@ -21,7 +21,7 @@ import {
 } from '../../services/generationSeries';
 import { createUuid } from '../../services/id';
 import { localHistory } from '../../services/localHistory';
-import { promptAgentService } from '../../services/promptAgent';
+import { displayModelName, promptAgentService, type ComicStoryboardAiConfig } from '../../services/promptAgent';
 import {
   buildAiPageZoneRequest,
   planComicAiZones,
@@ -148,6 +148,7 @@ import type {
   ComicTool,
 } from '../../services/comic/comicTypes';
 import { useConfirmDialog } from '../ConfirmDialog';
+import { ComicAiConfigModal } from './ComicAiConfigModal';
 import { ComicBookshelfModal } from './ComicBookshelfModal';
 import { ComicCanvas } from './ComicCanvas';
 import { ComicInspector, type ComicInspectorTab } from './ComicInspector';
@@ -340,6 +341,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const [batchProgressText, setBatchProgressText] = useState('');
   const [lastGeneratedSeed, setLastGeneratedSeed] = useState<number | undefined>(undefined);
   const [planningAiStoryboard, setPlanningAiStoryboard] = useState(false);
+  const [aiStoryboardConfig, setAiStoryboardConfig] = useState<ComicStoryboardAiConfig | null>(null);
+  const [aiConfigModalOpen, setAiConfigModalOpen] = useState(false);
+  const [togglingAiCreativeDirect, setTogglingAiCreativeDirect] = useState(false);
   const [preserveGuideLayout, setPreserveGuideLayout] = useState(true);
   const [generatingAiPage, setGeneratingAiPage] = useState(false);
   const [detectingBubbles, setDetectingBubbles] = useState(false);
@@ -374,6 +378,55 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     });
     return () => { cancelled = true; };
   }, []);
+
+  // 同步漫画 AI 整页模型与破限配置（与创作助手变更保持热同步）
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = () => {
+      void promptAgentService.getComicStoryboardConfig()
+        .then(cfg => { if (!cancelled) setAiStoryboardConfig(cfg); })
+        .catch(() => { /* 旧后端或离线时静默保持默认状态 */ });
+    };
+    refresh();
+    window.addEventListener('nai-agent-runtime-changed', refresh);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('nai-agent-runtime-changed', refresh);
+    };
+  }, []);
+
+  const handleToggleAiCreativeDirect = useCallback(async () => {
+    const resolved = aiStoryboardConfig?.resolved;
+    if (!aiStoryboardConfig || !resolved?.configured) {
+      setAiConfigModalOpen(true);
+      return;
+    }
+    const nextEnabled = !resolved.creativeDirectEffective;
+    setTogglingAiCreativeDirect(true);
+    try {
+      let updated: ComicStoryboardAiConfig;
+      if (aiStoryboardConfig.mode === 'custom') {
+        updated = await promptAgentService.saveComicStoryboardConfig({
+          mode: 'custom',
+          custom: { creativeDirect: nextEnabled },
+        });
+      } else {
+        const res = await promptAgentService.setModelCreativeDirect({
+          provider: resolved.provider,
+          model: resolved.model,
+          mode: nextEnabled ? 'on' : 'off',
+        });
+        updated = res.comicStoryboard;
+      }
+      setAiStoryboardConfig(updated);
+      window.dispatchEvent(new CustomEvent('nai-agent-runtime-changed'));
+      notify(t(nextEnabled ? '已为 {0} 开启破限模式' : '已为 {0} 关闭破限模式', [displayModelName(resolved.model)]));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t('切换模型破限模式失败'), 'error');
+    } finally {
+      setTogglingAiCreativeDirect(false);
+    }
+  }, [aiStoryboardConfig, notify]);
 
   // 跨重启自动留稿 + 同步当前页回写所属 D1 书架作品（防抖 600ms，与实验室草稿完全隔离）
   useEffect(() => {
@@ -2163,10 +2216,13 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       if (nextAnchors[0]) {
         setSelection({ kind: 'ai-anchor', id: nextAnchors[0].id });
       }
-      const modelSuffix = planned.model ? `（${planned.model}）` : '';
+      const modelName = planned.model ? displayModelName(planned.model) : '';
+      const modelSuffix = modelName
+        ? `（${modelName}${planned.creativeDirectUsed ? ` · ${t('破限')}` : ''}）`
+        : '';
       notify(t('AI 已编排 {0} 个引导格与 {1} 个空间锚点{2}', [nextGuides.length, nextAnchors.length, modelSuffix]));
     } catch (error) {
-      notify(error instanceof Error ? error.message : t('AI 分镜编排失败，请检查创作助手模型配置'), 'error');
+      notify(error instanceof Error ? error.message : t('AI 分镜编排失败，请检查漫画 AI 模型配置'), 'error');
     } finally {
       setPlanningAiStoryboard(false);
     }
@@ -3845,6 +3901,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                   batchProgressText={batchProgressText}
                   lastGeneratedSeed={lastGeneratedSeed}
                   planningAiStoryboard={planningAiStoryboard}
+                  aiStoryboardConfig={aiStoryboardConfig}
+                  togglingAiCreativeDirect={togglingAiCreativeDirect}
                   generatingAiPage={generatingAiPage}
                   detectingBubbles={detectingBubbles}
                   inpaintingAiPage={inpaintingAiPage}
@@ -3861,6 +3919,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                   onUpdateAiPage={handleUpdateAiPage}
                   onTogglePreserveGuideLayout={setPreserveGuideLayout}
                   onPlanAiStoryboard={() => void handlePlanAiStoryboard()}
+                  onOpenAiConfigModal={() => setAiConfigModalOpen(true)}
+                  onToggleAiCreativeDirect={() => void handleToggleAiCreativeDirect()}
                   onInitAiFromTemplate={handleInitAiFromTemplate}
                   onConvertBubbleAnchorsToVector={handleConvertBubbleAnchorsToVector}
                   onAutoDetectWhiteBubbles={() => void handleAutoDetectWhiteBubbles()}
@@ -3962,6 +4022,14 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           </>
         )}
       </div>
+
+      <ComicAiConfigModal
+        open={aiConfigModalOpen}
+        initialConfig={aiStoryboardConfig}
+        onClose={() => setAiConfigModalOpen(false)}
+        onSaved={next => setAiStoryboardConfig(next)}
+        notify={notify}
+      />
 
       <ComicBookshelfModal
         open={bookshelfOpen}

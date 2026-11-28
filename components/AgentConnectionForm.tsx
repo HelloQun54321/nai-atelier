@@ -2,7 +2,7 @@ import { t, useLanguage, getLanguage } from '../services/i18n';
 import React, { useEffect, useState } from 'react';
 import { Eye, EyeOff, Plus, Trash2 } from 'lucide-react';
 import { AGENT_THINKING_LEVELS, AGENT_THINKING_LABELS, createAgentThinkingMap } from '../services/agentThinking.mjs';
-import { previewPromptAgentEndpoint, type PromptAgentCustomProvider, type PromptAgentProbeResult } from '../services/promptAgent';
+import { previewPromptAgentEndpoint, type PromptAgentCustomProvider, type PromptAgentModelCreativeDirect, type PromptAgentProbeResult } from '../services/promptAgent';
 import { AGENT_PROVIDER_PRESETS, type AgentProviderPreset } from '../services/agentProviders';
 
 const sourceName = (source?: string) => ({ manual: '人工', metadata: '接口声明', official_docs: '官方文档', pi_catalog: '模型目录', model_name: '名称推断', unknown: '未知', fallback: '兼容选项，接口未声明' } as Record<string, string>)[source || 'unknown'] || '未知';
@@ -80,11 +80,23 @@ export const AgentConnectionForm: React.FC<{
           </div>}
           {value.models.map((model, index) => <div key={index} className="rounded-xl border border-gray-200 p-3 dark:border-gray-700">
             <div className="flex items-center gap-2"><input value={model.id} onChange={event => updateId(index, event.target.value)} placeholder={t("手动输入模型 ID")} aria-label={t("模型 ID {0}", [index + 1])} className={`min-w-0 flex-1 font-mono ${inputStyle}`} /><button type="button" onClick={() => onChange({ ...value, models: value.models.filter((_, i) => i !== index) })} aria-label={t("移除模型 {0}", [model.id || index + 1])} className="mobile-touch rounded-lg px-2 text-gray-400 hover:text-rose-600 dark:text-gray-500 dark:hover:text-rose-400"><Trash2 className="h-4 w-4" /></button></div>
-            <details className="mt-2 text-xs text-gray-500 dark:text-gray-400"><summary className="mobile-touch cursor-pointer">{t("模型能力 · {0}{1}", [model.imageInput ? t("图片输入") : model.capabilityDetection?.imageInput === 'unknown' ? t("图片未知") : t("纯文本"), model.reasoning ? t(" · 推理") : ''])}</summary><div className="space-y-3 pt-2">
+            <details className="mt-2 text-xs text-gray-500 dark:text-gray-400"><summary className="mobile-touch cursor-pointer">{t("模型能力 · {0}{1}", [model.imageInput ? t("图片输入") : model.capabilityDetection?.imageInput === 'unknown' ? t("图片未知") : t("纯文本"), `${model.reasoning ? t(" · 推理") : ''}${model.creativeDirect === 'on' ? t(" · 破限开") : model.creativeDirect === 'off' ? t(" · 禁破限") : ''}`])}</summary><div className="space-y-3 pt-2">
               <input value={model.name || ''} onChange={event => patchModel(index, { name: event.target.value })} placeholder={t("显示名称（可选）")} className={inputStyle} />
               <div className="grid grid-cols-2 gap-2"><label title={t(sourceName(model.contextWindowSource))}>{t("上下文长度")}<input type="number" min="1024" value={model.contextWindow} onChange={event => patchModel(index, { contextWindow: Number(event.target.value), contextWindowSource: 'manual' })} className={`mt-1 ${inputStyle}`} /></label><label title={t(sourceName(model.maxTokensSource))}>{t("最大输出")}<input type="number" min="256" value={model.maxTokens} onChange={event => patchModel(index, { maxTokens: Number(event.target.value), maxTokensSource: 'manual' })} className={`mt-1 ${inputStyle}`} /></label></div>
 
               <div className="grid grid-cols-2 gap-2">{(['imageInput', 'reasoning'] as const).map(capability => <label key={capability} title={t(sourceName(model.capabilityDetection?.[capability]))}>{capability === 'imageInput' ? t("图片输入") : t("推理")}<select aria-label={`${capability === 'imageInput' ? t("图片输入能力") : t("推理能力")} ${model.id || index + 1}`} value={model.capabilityDetection?.[capability] === 'unknown' ? 'unknown' : model[capability] ? 'yes' : 'no'} onChange={event => patchModel(index, { [capability]: event.target.value === 'yes', capabilityDetection: { imageInput: model.capabilityDetection?.imageInput || 'unknown', reasoning: model.capabilityDetection?.reasoning || 'unknown', tools: model.capabilityDetection?.tools, [capability]: event.target.value === 'unknown' ? 'unknown' : 'manual' } })} className={`mt-1 ${inputStyle}`}><option value="unknown">{t("未知／自动识别")}</option><option value="yes">{t("支持")}</option><option value="no">{t("不支持")}</option></select></label>)}</div>
+              <label className="block">{t("破限模式")}
+                <select
+                  aria-label={`${t("破限模式")} ${model.id || index + 1}`}
+                  value={model.creativeDirect || 'inherit'}
+                  onChange={event => patchModel(index, { creativeDirect: event.target.value as PromptAgentModelCreativeDirect })}
+                  className={`mt-1 ${inputStyle}`}
+                >
+                  <option value="inherit">{t("跟随全局设置")}</option>
+                  <option value="on">{t("支持并开启")}</option>
+                  <option value="off">{t("不支持（关闭）")}</option>
+                </select>
+              </label>
               {model.reasoning && <fieldset className="appearance-group rounded-xl bg-gray-50 p-3 dark:bg-gray-950"><legend className="px-1" title={t(sourceName(model.thinkingLevelsSource))}>{t("支持的思考档位")}</legend><div className="grid grid-cols-3 gap-2 sm:grid-cols-4">{AGENT_THINKING_LEVELS.map(level => {
                 const levels = model.thinkingLevels || ['off', 'minimal', 'low', 'medium', 'high'];
                 return <label key={level} className="flex min-h-8 items-center gap-2"><input type="checkbox" aria-label={t("支持思考档位：{0} ({1})", [t(AGENT_THINKING_LABELS[level]), model.id || index + 1])} checked={levels.includes(level)} onChange={event => { const next = AGENT_THINKING_LEVELS.filter(item => item === level ? event.target.checked : levels.includes(item)); const mapping = { ...model.thinkingLevelMap }; if (mapping[level] === null && event.target.checked) delete mapping[level]; patchModel(index, { thinkingLevels: next, thinkingLevelMap: createAgentThinkingMap(next, mapping), thinkingLevelsSource: 'manual' }); }} />{t(AGENT_THINKING_LABELS[level])}</label>;
