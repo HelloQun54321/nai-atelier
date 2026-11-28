@@ -1,6 +1,6 @@
 import { t, useLanguage } from '../../services/i18n';
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { ClipboardPaste, Copy, FileInput, FolderOpen, Languages, ListTree, LoaderCircle, MoreVertical, RotateCcw, Save, ScanSearch, SpellCheck, Tags } from 'lucide-react';
+import { ClipboardPaste, Copy, FileInput, FolderOpen, Languages, ListTree, LoaderCircle, MoreVertical, RotateCcw, Save, ScanSearch, SpellCheck, Tags, Undo2 } from 'lucide-react';
 import { GenerationMode } from '../../types';
 import { ChainEditorModeHeader } from '../ChainEditorModeHeader';
 import { IconButton, ToolbarActionRow as ActionRow } from '../DesignSystem';
@@ -8,6 +8,19 @@ import type { PromptToolbarSlot } from '../PromptLibraryAccess';
 import { MobileBottomSheet } from '../MobileUI';
 import { AnchoredToolbarPopover, TOOLBAR_MENU_CLASS } from '../ToolbarPopover';
 import { ImagePreviewPortal } from '../ImagePreviewPortal';
+
+export interface LabProofreadCorrectionItem {
+    fieldLabel: string;
+    from: string;
+    to: string;
+}
+
+export interface LabProofreadSummary {
+    corrections: LabProofreadCorrectionItem[];
+    punctuation: number;
+    dictionaryUnavailable: boolean;
+    autoTriggered?: boolean;
+}
 
 export interface ChainEditorHeaderProps {
     chainId: string;
@@ -42,6 +55,11 @@ export interface ChainEditorHeaderProps {
     onProofreadAllPrompts?: () => void;
     proofreadPending?: boolean;
     hasProofreadablePrompts?: boolean;
+    /** 最近一次校对的变动明细；用户继续编辑或撤回后自动清空。 */
+    proofreadSummary?: LabProofreadSummary | null;
+    proofreadSummaryOpen?: boolean;
+    onProofreadSummaryOpenChange?: (open: boolean) => void;
+    onUndoProofread?: () => void;
     notify: (msg: string, type?: 'success' | 'error') => void;
     sectionedPrompt?: boolean;
     onSectionedPromptChange?: (enabled: boolean) => void;
@@ -85,6 +103,10 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
     onProofreadAllPrompts,
     proofreadPending = false,
     hasProofreadablePrompts = false,
+    proofreadSummary = null,
+    proofreadSummaryOpen = false,
+    onProofreadSummaryOpenChange,
+    onUndoProofread,
     notify,
     sectionedPrompt = false,
     onSectionedPromptChange,
@@ -92,6 +114,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
   useLanguage();
     const importInputRef = useRef<HTMLInputElement>(null);
     const importAnchorRef = useRef<HTMLDivElement>(null);
+    const proofreadAnchorRef = useRef<HTMLDivElement>(null);
     const headerRef = useRef<HTMLElement>(null);
     const moreAnchorRef = useRef<HTMLDivElement>(null);
     const isPlayground = chainId === 'playground';
@@ -130,6 +153,11 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
     const ownerSaveHighlighted = canSaveCurrentChain && !isUploading;
     const forkSaveHighlighted = (!isPlayground || canSaveCurrentChain) && !isUploading;
     const proofreadHighlighted = hasProofreadablePrompts && !proofreadPending;
+    const proofreadChangeCount = proofreadSummary
+        ? proofreadSummary.corrections.length + (proofreadSummary.punctuation > 0 ? 1 : 0)
+        : 0;
+    const hasProofreadSummary = Boolean(proofreadSummary && proofreadChangeCount > 0);
+    const closeProofreadSummary = React.useCallback(() => onProofreadSummaryOpenChange?.(false), [onProofreadSummaryOpenChange]);
     const translationHighlighted = hasTranslatablePrompts && !translationPending;
     const handleClipboardImport = async () => {
         if (!onImportFromClipboard || importingClipboard) return;
@@ -189,7 +217,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
         return () => { observer.disconnect(); window.removeEventListener('resize', measure); };
     }, [closeActions, closeImport, closeSaveActions]);
     // 切入编辑模式时关闭保存与导入面板，不能从旧面板提交不完整的底图／蒙版配置。
-    React.useEffect(() => { closeActions(); closeSaveActions(); closeImport(); }, [activeGenerationMode, closeActions, closeImport, closeSaveActions]);
+    React.useEffect(() => { closeActions(); closeSaveActions(); closeImport(); closeProofreadSummary(); }, [activeGenerationMode, closeActions, closeImport, closeProofreadSummary, closeSaveActions]);
 
     return (
         <>
@@ -234,17 +262,46 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
                         <FileInput className={importOpen ? 'text-indigo-500 dark:text-indigo-400' : undefined} strokeWidth={importOpen ? 2.2 : 2} />
                     </IconButton>
                 </div>}
-                {canEdit && onProofreadAllPrompts && <IconButton
-                    label={t(proofreadPending ? "正在校对提示词" : "校对全部提示词 Tag")}
-                    title={proofreadHighlighted ? t("发现可校对的提示词：对齐词库写法并统一英文标点") : t("校对当前模式全部提示词：对齐词库写法并统一英文标点")}
-                    data-icon-highlight={proofreadHighlighted ? 'proofread' : undefined}
-                    disabled={proofreadPending}
-                    onClick={onProofreadAllPrompts}
-                >
-                    {proofreadPending
-                        ? <LoaderCircle className="animate-spin text-amber-500 dark:text-amber-400" />
-                        : <SpellCheck className={proofreadHighlighted ? 'text-amber-500 dark:text-amber-400' : undefined} strokeWidth={proofreadHighlighted ? 2.2 : 2} />}
-                </IconButton>}
+                {canEdit && onProofreadAllPrompts && <div ref={proofreadAnchorRef} className="relative flex-none">
+                    <IconButton
+                        label={t(proofreadPending
+                            ? "正在校对提示词"
+                            : (!proofreadHighlighted && hasProofreadSummary
+                                ? "查看校对改动明细"
+                                : "校对全部提示词 Tag"))}
+                        title={proofreadHighlighted
+                            ? t("发现可校对的提示词：对齐词库写法并统一英文标点")
+                            : hasProofreadSummary
+                                ? t("最近一次校对改动了 {0} 处，点击查看变动明细或撤销", [proofreadChangeCount])
+                                : t("校对当前模式全部提示词：对齐词库写法并统一英文标点")}
+                        data-icon-highlight={proofreadHighlighted ? 'proofread' : proofreadSummaryOpen ? 'active' : undefined}
+                        aria-haspopup={hasProofreadSummary ? 'dialog' : undefined}
+                        aria-expanded={hasProofreadSummary ? proofreadSummaryOpen : undefined}
+                        disabled={proofreadPending}
+                        onClick={() => {
+                            closeActions();
+                            closeSaveActions();
+                            closeImport();
+                            if (!proofreadHighlighted && hasProofreadSummary && onProofreadSummaryOpenChange) {
+                                onProofreadSummaryOpenChange(!proofreadSummaryOpen);
+                                return;
+                            }
+                            onProofreadAllPrompts();
+                        }}
+                    >
+                        {proofreadPending
+                            ? <LoaderCircle className="animate-spin text-amber-500 dark:text-amber-400" />
+                            : <SpellCheck className={proofreadHighlighted ? 'text-amber-500 dark:text-amber-400' : (hasProofreadSummary ? 'text-emerald-500 dark:text-emerald-400' : undefined)} strokeWidth={proofreadHighlighted || hasProofreadSummary ? 2.2 : 2} />}
+                    </IconButton>
+                    {!proofreadPending && !proofreadHighlighted && hasProofreadSummary && (
+                        <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500 px-1 font-mono text-[10px] font-bold leading-none text-white shadow-xs"
+                        >
+                            {proofreadChangeCount > 99 ? '99+' : proofreadChangeCount}
+                        </span>
+                    )}
+                </div>}
                 {canEdit && <IconButton
                     label={t(translationPending ? "正在翻译提示词" : "翻译所有未翻译提示词")}
                     title={translationHighlighted ? t("有未翻译的提示词 Tag，点击翻译") : t("翻译所有未翻译提示词")}
@@ -282,11 +339,72 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
                 ? <ImagePreviewPortal><MobileBottomSheet open title={t("保存{0}", [entityLabel])} onClose={closeSaveActions}>{renderSaveOptions()}</MobileBottomSheet></ImagePreviewPortal>
                 : <AnchoredToolbarPopover anchorRef={saveAnchorRef} title={t("保存{0}", [entityLabel])} width={280} onClose={closeSaveActions}>{renderSaveOptions()}</AnchoredToolbarPopover>}
         </>}
+        {hasProofreadSummary && proofreadSummaryOpen && proofreadSummary && (isMobile
+            ? <ImagePreviewPortal><MobileBottomSheet open title={t("这次改动的 Tag")} onClose={closeProofreadSummary}>{renderProofreadSummary()}</MobileBottomSheet></ImagePreviewPortal>
+            : <AnchoredToolbarPopover anchorRef={compact ? moreAnchorRef : proofreadAnchorRef} title={t("这次改动的 Tag")} width={380} allowMobile onClose={closeProofreadSummary}>{renderProofreadSummary()}</AnchoredToolbarPopover>)}
         {actionsOpen && (isMobile
             ? <ImagePreviewPortal><MobileBottomSheet open title={t("更多操作")} onClose={closeActions}>{renderActions()}</MobileBottomSheet></ImagePreviewPortal>
             : <AnchoredToolbarPopover anchorRef={moreAnchorRef} title={t("更多操作")} width={280} onClose={closeActions}>{renderActions()}</AnchoredToolbarPopover>)}
         </>
     );
+
+    function renderProofreadSummary() {
+        if (!proofreadSummary) return null;
+        const distinctFields = new Set(proofreadSummary.corrections.map(item => item.fieldLabel));
+        const showFieldLabel = distinctFields.size > 1;
+        return <div className="space-y-3">
+            <div>
+                <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-gray-800 dark:text-gray-100">
+                        {proofreadSummary.autoTriggered ? t('自动校对 · 这次改动的 Tag') : t('这次改动的 Tag')}
+                    </span>
+                </div>
+                <p className="mt-1 text-micro leading-relaxed text-gray-500 dark:text-gray-400">
+                    {proofreadSummary.dictionaryUnavailable
+                        ? t('Tag 词库未就绪，仅将 {0} 处中文标点换成英文。', [proofreadSummary.punctuation])
+                        : proofreadSummary.corrections.length === 0
+                            ? t('没有 Tag 需要改写法，{0} 处中文标点换成英文。', [proofreadSummary.punctuation])
+                            : proofreadSummary.punctuation > 0
+                                ? t('共校对 {0} 个 Tag；另有 {1} 处中文标点换成英文。', [proofreadSummary.corrections.length, proofreadSummary.punctuation])
+                                : t('共校对 {0} 个 Tag。', [proofreadSummary.corrections.length])}
+                </p>
+            </div>
+            {proofreadSummary.corrections.length > 0 && (
+                <ul aria-label={t('改动的 Tag')} className="max-h-64 space-y-1 overflow-y-auto pr-0.5">
+                    {proofreadSummary.corrections.map((item, index) => (
+                        <li
+                            key={`${item.fieldLabel}-${item.from}-${item.to}-${index}`}
+                            className="flex items-start gap-1.5 rounded-md border border-gray-200 bg-gray-50 px-2 py-1 text-xs dark:border-gray-700 dark:bg-gray-950"
+                        >
+                            {showFieldLabel && (
+                                <span className="mt-0.5 flex-none rounded bg-gray-200/80 px-1 py-0.2 text-[10px] font-medium text-gray-600 dark:bg-gray-800 dark:text-gray-300">
+                                    {t(item.fieldLabel)}
+                                </span>
+                            )}
+                            <span className="min-w-0 break-all font-mono text-gray-500 line-through dark:text-gray-400">{item.from}</span>
+                            <span aria-hidden="true" className="flex-none text-gray-400">→</span>
+                            <span className="min-w-0 break-all font-mono font-semibold text-gray-800 dark:text-gray-100">{item.to}</span>
+                        </li>
+                    ))}
+                </ul>
+            )}
+            {onUndoProofread && (
+                <div className="border-t border-gray-100 pt-3 dark:border-gray-800">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            closeProofreadSummary();
+                            onUndoProofread();
+                        }}
+                        className="mobile-touch inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-gray-200 px-3 text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-800"
+                    >
+                        <Undo2 aria-hidden="true" className="h-4 w-4" />
+                        {t('撤销校对')}
+                    </button>
+                </div>
+            )}
+        </div>;
+    }
 
     function renderActions() {
         return <div className="flex flex-col gap-1">
@@ -305,7 +423,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
                 />
                 {onSectionedPromptChange && <ActionRow icon={<ListTree className="h-4 w-4" />} label={t('提示词细分')} detail={sectionedPrompt ? t('已开启') : t('已关闭')} onClick={() => { onSectionedPromptChange(!sectionedPrompt); closeActions(); }} />}
                 {renderPromptTools()}
-                {compact && canEdit && onProofreadAllPrompts && <ActionRow icon={proofreadPending ? <LoaderCircle className="h-4 w-4 animate-spin text-amber-500 dark:text-amber-400" /> : <SpellCheck className={`h-4 w-4 ${proofreadHighlighted ? 'text-amber-500 dark:text-amber-400' : ''}`} />} label={t(proofreadPending ? "正在校对提示词" : "校对全部提示词 Tag")} detail={proofreadPending ? t("校对中") : proofreadHighlighted ? t("可校对") : undefined} disabled={proofreadPending} onClick={() => { closeActions(); onProofreadAllPrompts(); }} />}
+                {compact && canEdit && onProofreadAllPrompts && <ActionRow icon={proofreadPending ? <LoaderCircle className="h-4 w-4 animate-spin text-amber-500 dark:text-amber-400" /> : <SpellCheck className={`h-4 w-4 ${proofreadHighlighted ? 'text-amber-500 dark:text-amber-400' : (hasProofreadSummary ? 'text-emerald-500 dark:text-emerald-400' : '')}`} />} label={t(proofreadPending ? "正在校对提示词" : (!proofreadHighlighted && hasProofreadSummary ? "查看校对改动明细" : "校对全部提示词 Tag"))} detail={proofreadPending ? t("校对中") : proofreadHighlighted ? t("可校对") : hasProofreadSummary ? t("已改 {0}", [proofreadChangeCount]) : undefined} disabled={proofreadPending} onClick={() => { closeActions(); if (!proofreadHighlighted && hasProofreadSummary && onProofreadSummaryOpenChange) { onProofreadSummaryOpenChange(true); return; } onProofreadAllPrompts(); }} />}
                 {compact && canEdit && <ActionRow icon={translationPending ? <LoaderCircle className="h-4 w-4 animate-spin text-sky-500 dark:text-sky-400" /> : <Languages className={`h-4 w-4 ${translationHighlighted ? 'text-sky-500 dark:text-sky-400' : ''}`} />} label={t(translationPending ? "正在翻译提示词" : "翻译所有未翻译提示词")} detail={translationPending ? t("翻译中") : translationHighlighted ? t("可翻译") : undefined} disabled={translationPending} onClick={() => { closeActions(); onTranslateMissingPrompts(); }} />}
                 {canEdit && <div className="my-1 border-t border-gray-200/70 dark:border-gray-700/70" />}
                 {canEdit && <ActionRow icon={<RotateCcw className="h-4 w-4" />} label={t("重置当前模式")} detail={activeModeLabel} tone="danger" onClick={() => { closeActions(); handleReset(); }} />}

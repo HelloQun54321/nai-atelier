@@ -118,4 +118,47 @@ describe('实验室顶栏的反推入口', () => {
     expect(onImportFromClipboard).toHaveBeenCalledOnce();
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '导入图片或 JSON 配置' })).toBeNull());
   });
+
+  it('校对后在顶栏展示变动明细浮层并支持一键撤销校对', () => {
+    const onProofreadAllPrompts = vi.fn();
+    const onUndoProofread = vi.fn();
+    const onProofreadSummaryOpenChange = vi.fn();
+    const summary = {
+      corrections: [
+        { fieldLabel: '全局正面', from: 'long_hari', to: 'long_hair' },
+        { fieldLabel: '角色 1', from: 'blue_eys', to: 'blue_eyes' },
+      ],
+      punctuation: 2,
+      dictionaryUnavailable: false,
+    };
+    const { rerender } = render(<ChainEditorHeader {...baseProps({
+      onProofreadAllPrompts,
+      onUndoProofread,
+      onProofreadSummaryOpenChange,
+      proofreadSummary: summary,
+      proofreadSummaryOpen: false,
+    })} />);
+
+    // 无新增可校对项时点击顶栏按钮直接请求展开变动明细，不重复跑校对
+    fireEvent.click(screen.getByRole('button', { name: '查看校对改动明细' }));
+    expect(onProofreadSummaryOpenChange).toHaveBeenCalledWith(true);
+    expect(onProofreadAllPrompts).not.toHaveBeenCalled();
+
+    rerender(<ChainEditorHeader {...baseProps({
+      onProofreadAllPrompts,
+      onUndoProofread,
+      onProofreadSummaryOpenChange,
+      proofreadSummary: summary,
+      proofreadSummaryOpen: true,
+    })} />);
+
+    const dialog = screen.getByRole('dialog', { name: '这次改动的 Tag' });
+    expect(dialog.textContent).toContain('long_hari');
+    expect(dialog.textContent).toContain('long_hair');
+    expect(dialog.textContent).toContain('blue_eys');
+    expect(dialog.textContent).toContain('blue_eyes');
+    fireEvent.click(screen.getByRole('button', { name: '撤销校对' }));
+    expect(onUndoProofread).toHaveBeenCalledOnce();
+    expect(onProofreadSummaryOpenChange).toHaveBeenCalledWith(false);
+  });
 });

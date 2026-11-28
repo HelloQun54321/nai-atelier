@@ -1380,6 +1380,16 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                     );
                   })()}
                 </div>
+                <SettingsSwitchRow
+                  checked={appearancePreferences.labAutoProofreadOnEnter}
+                  onChange={next => updateAppearance({ labAutoProofreadOnEnter: next })}
+                  label="进入实验室时自动校对可校对 Tag"
+                />
+                <SettingsSwitchRow
+                  checked={appearancePreferences.labAutoTranslateOnEnter}
+                  onChange={next => updateAppearance({ labAutoTranslateOnEnter: next })}
+                  label="进入实验室时自动翻译未翻译 Tag"
+                />
               </SettingsCard>
             </>}
           </section>

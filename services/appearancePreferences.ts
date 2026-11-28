@@ -197,6 +197,10 @@ export interface AppearancePreferences {
   freeTagTranslationOrder: FreeTagTranslatorProviderId[];
   /** 已启用的免费翻译线路集合（至少保留 1 项）；本端偏好，不属于外观预设。 */
   freeTagTranslationEnabled: FreeTagTranslatorProviderId[];
+  /** 进入实验室时自动校对可校对 Tag；本端偏好，默认关闭，不属于外观预设。 */
+  labAutoProofreadOnEnter: boolean;
+  /** 进入实验室时自动翻译未翻译 Tag；本端偏好，默认关闭，不属于外观预设。 */
+  labAutoTranslateOnEnter: boolean;
   /** 在支持的模型上显示采样过程；这是当前设备的观看偏好，不写入风格串。 */
   generationStreamPreview: boolean;
   /** 跨重启记住各工作台的文字与参数，不属于外观预设。 */
@@ -235,6 +239,8 @@ export const DEFAULT_APPEARANCE_PREFERENCES: AppearancePreferences = {
   tagTranslationMode: 'free',
   freeTagTranslationOrder: [...DEFAULT_FREE_TAG_TRANSLATION_PROVIDERS],
   freeTagTranslationEnabled: [...DEFAULT_FREE_TAG_TRANSLATION_PROVIDERS],
+  labAutoProofreadOnEnter: false,
+  labAutoTranslateOnEnter: false,
   generationStreamPreview: false,
   rememberGenerationSettings: true,
   generationMemory: { ...DEFAULT_GENERATION_MEMORY_PREFERENCES },
@@ -366,6 +372,8 @@ export const normalizeAppearancePreferences = (value: unknown): AppearancePrefer
       : DEFAULT_APPEARANCE_PREFERENCES.tagTranslationMode,
     freeTagTranslationOrder,
     freeTagTranslationEnabled,
+    labAutoProofreadOnEnter: input.labAutoProofreadOnEnter === true,
+    labAutoTranslateOnEnter: input.labAutoTranslateOnEnter === true,
     generationStreamPreview: typeof input.generationStreamPreview === 'boolean'
       ? input.generationStreamPreview
       : DEFAULT_APPEARANCE_PREFERENCES.generationStreamPreview,
@@ -461,13 +469,18 @@ export const applyAppearancePreferences = (preferences: AppearancePreferences, i
   const activeFreeProviders = normalizeFreeTagTranslationEnabled(preferences.freeTagTranslationEnabled, normalizeFreeTagTranslationOrder(preferences.freeTagTranslationOrder)).join(',');
   const translationModeChanged = root.dataset.tagTranslationMode !== preferences.tagTranslationMode
     || root.dataset.freeTagTranslationProviders !== activeFreeProviders;
+  const labAutoAssistChanged = root.dataset.labAutoProofreadOnEnter !== String(preferences.labAutoProofreadOnEnter)
+    || root.dataset.labAutoTranslateOnEnter !== String(preferences.labAutoTranslateOnEnter);
   root.dataset.promptInputAutoHeight = String(preferences.promptInputAutoHeight);
   root.dataset.promptTranslationAutoHeight = String(preferences.promptTranslationAutoHeight);
   root.dataset.tagTranslationMode = preferences.tagTranslationMode;
   root.dataset.freeTagTranslationProviders = activeFreeProviders;
+  root.dataset.labAutoProofreadOnEnter = String(preferences.labAutoProofreadOnEnter);
+  root.dataset.labAutoTranslateOnEnter = String(preferences.labAutoTranslateOnEnter);
   if (captionChanged) window.dispatchEvent(new Event('nai-gallery-caption-change'));
   if (inputAutoChanged || translationAutoChanged) window.dispatchEvent(new Event('nai-prompt-auto-height-change'));
   if (translationModeChanged) window.dispatchEvent(new Event('nai-tag-translation-mode-change'));
+  if (labAutoAssistChanged) window.dispatchEvent(new Event('nai-lab-auto-assist-change'));
   // 所有主题明暗统一遵循用户选择的强调色，不再由主题高级细节按明暗单独覆盖。
   const accent = preferences.accentColor;
   root.style.setProperty('--nai-accent', accent);
@@ -516,6 +529,25 @@ export const getActiveFreeTagTranslationProviders = (): FreeTagTranslatorProvide
   const parsed = raw.split(',').filter((item): item is FreeTagTranslatorProviderId => isOneOf(item, DEFAULT_FREE_TAG_TRANSLATION_PROVIDERS));
   return parsed.length ? parsed : [...DEFAULT_FREE_TAG_TRANSLATION_PROVIDERS];
 };
+
+const subscribeLabAutoAssist = (listener: () => void) => {
+  window.addEventListener('nai-lab-auto-assist-change', listener);
+  return () => window.removeEventListener('nai-lab-auto-assist-change', listener);
+};
+export const getLabAutoProofreadOnEnter = (): boolean => (
+  typeof document !== 'undefined' && document.documentElement.dataset.labAutoProofreadOnEnter === 'true'
+);
+export const getLabAutoTranslateOnEnter = (): boolean => (
+  typeof document !== 'undefined' && document.documentElement.dataset.labAutoTranslateOnEnter === 'true'
+);
+export const useLabAutoProofreadOnEnter = () => useSyncExternalStore(
+  subscribeLabAutoAssist,
+  getLabAutoProofreadOnEnter,
+);
+export const useLabAutoTranslateOnEnter = () => useSyncExternalStore(
+  subscribeLabAutoAssist,
+  getLabAutoTranslateOnEnter,
+);
 
 /** App 挂载前和系统明暗变化时恢复外观，访问门禁与错误页也使用同一套偏好。 */
 export const restoreAppearancePreferences = () => {

@@ -1330,6 +1330,7 @@ const App = () => {
         return <ChainEditor
           key={editChain.id}
           chain={editChain}
+          labActive={view === 'edit'}
           allChains={chains}
           {...chainReadState}
           onUpdateChain={handleUpdateChain}
@@ -1454,6 +1455,7 @@ const App = () => {
         if (!playgroundChain) return <PageSpinner />;
         return <PromptLibraryRequestEnabledContext.Provider value><ChainEditor
           chain={playgroundChain}
+          labActive={view === 'playground'}
           allChains={chains}
           {...chainReadState}
           onUpdateChain={handleUpdatePlaygroundChain}

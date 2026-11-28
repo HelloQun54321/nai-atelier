@@ -54,11 +54,11 @@ import { LabModuleSection } from './LabModuleSection';
 import { FileInput } from 'lucide-react';
 import { getPastedImageFile, hasPastedPlainText, isTextPasteTarget } from '../services/imageClipboard';
 import { createLabUndoHistory, redoLabHistory, recordLabUndoSnapshot, undoLabHistory, type LabUndoHistory } from '../services/labUndoHistory';
-import { getTagTranslationMode } from '../services/appearancePreferences';
+import { getLabAutoProofreadOnEnter, getLabAutoTranslateOnEnter, getTagTranslationMode } from '../services/appearancePreferences';
 import { parsePromptTags, resolvePromptTranslations, translateMissingPromptTags, isNativePromptText, subscribeTagTranslations } from '../services/tagTranslations';
 import { normalizePromptPunctuation, proofreadPrompt } from '../services/tagProofread';
 import { UNTESTED_CHAIN_TAG, WorkspaceChrome } from './DesignSystem';
-import { ChainEditorHeader } from './chain/ChainEditorHeader';
+import { ChainEditorHeader, type LabProofreadCorrectionItem, type LabProofreadSummary } from './chain/ChainEditorHeader';
 import { ChainEditorPromptInputs } from './chain/ChainEditorPromptInputs';
 import { buildPromptSampleDraft, getPromptSampleSettings, type PromptSampleBridge, type PromptSampleDraft } from '../services/promptSampleSettings';
 import { LabCategoryMode, labCategoryTabOptions } from './chain/LabCategoryMode';
@@ -77,6 +77,8 @@ export interface ChainEditorSaveHandle {
 
 interface ChainEditorProps {
     chain: PromptChain;
+    /** 当前实验室视图是否处于前台激活态（用于保活视图切回时触发进入自动校对／翻译）。 */
+    labActive?: boolean;
     allChains: PromptChain[]; // 角色卡就地引用角色库。
     chainsLoading?: boolean;
     chainsError?: string;
@@ -112,7 +114,7 @@ interface ChainEditorProps {
     onOpenComic?: () => void;
 }
 
-export const ChainEditor: React.FC<ChainEditorProps> = ({ chain, allChains, chainsLoading, chainsError, onRetryChains, onUpdateChain, onFork, onCreateCharacter, setIsDirty, saveRef, notify, externalImportToken, sectionsRevision, agentOpenToken, tagAssistEnabled, onTagAssistEnabledChange, generationStreamPreview, forceEmptySeed = false, onForceEmptySeedChange, enforceFreeStepLimit = true, continuousGenerationEnabled = true, rememberGenerationSettings = true, generationMemory = DEFAULT_GENERATION_MEMORY_PREFERENCES, labPageLayouts, sectionedPrompt = false, onSectionedPromptChange, safeMode, onBack, onOpenComic, onContentRollForRole, onContentRollForGlobal }) => {
+export const ChainEditor: React.FC<ChainEditorProps> = ({ chain, labActive = true, allChains, chainsLoading, chainsError, onRetryChains, onUpdateChain, onFork, onCreateCharacter, setIsDirty, saveRef, notify, externalImportToken, sectionsRevision, agentOpenToken, tagAssistEnabled, onTagAssistEnabledChange, generationStreamPreview, forceEmptySeed = false, onForceEmptySeedChange, enforceFreeStepLimit = true, continuousGenerationEnabled = true, rememberGenerationSettings = true, generationMemory = DEFAULT_GENERATION_MEMORY_PREFERENCES, labPageLayouts, sectionedPrompt = false, onSectionedPromptChange, safeMode, onBack, onOpenComic, onContentRollForRole, onContentRollForGlobal }) => {
   useLanguage();
     const negativeClearActionSlotRef = useRef<HTMLSpanElement>(null);
     const [keyboardOffset, setKeyboardOffset] = useState(0);
@@ -383,6 +385,13 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     const [proofreadPending, setProofreadPending] = useState(false);
     const [hasTranslatablePrompts, setHasTranslatablePrompts] = useState(false);
     const [hasProofreadablePrompts, setHasProofreadablePrompts] = useState(false);
+    const [lastProofread, setLastProofread] = useState<{
+        summary: LabProofreadSummary;
+        mode: GenerationMode;
+        appliedSignature: string;
+        undo: () => void;
+    } | null>(null);
+    const [proofreadSummaryOpen, setProofreadSummaryOpen] = useState(false);
     const [translationRevision, setTranslationRevision] = useState(0);
     useEffect(() => subscribeTagTranslations(() => setTranslationRevision(v => v + 1)), []);
     const [selectedEditorTab, setMobileEditorTab] = useState<'global' | 'character' | 'reference' | 'params'>('global');
@@ -2622,170 +2631,13 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         notify(`${label}已复制`);
     };
 
-    const proofreadAllPrompts = async () => {
-        if (proofreadPending) return;
-        setProofreadPending(true);
-        let correctionCount = 0;
-        let punctuationCount = 0;
-        let dictionaryUnavailable = false;
-        let changed = false;
-
-        const proofreadField = async (text: string): Promise<string> => {
-            if (!text.trim()) return text;
-            const result = await proofreadPrompt(text);
-            correctionCount += result.corrections.length;
-            punctuationCount += result.punctuation;
-            if (result.dictionaryUnavailable) dictionaryUnavailable = true;
-            if (result.text !== text) changed = true;
-            return result.text;
-        };
-
-        const proofreadSectionsMap = async (sections?: PromptSections | null): Promise<PromptSections | undefined> => {
-            if (!sections) return sections ?? undefined;
-            const entries = Object.entries(sections);
-            if (!entries.length) return sections;
-            let sectionChanged = false;
-            const next: Record<string, unknown> = { ...sections };
-            for (const [key, val] of entries) {
-                if (typeof val === 'string' && val.trim()) {
-                    const updated = await proofreadField(val);
-                    if (updated !== val) {
-                        next[key] = updated;
-                        sectionChanged = true;
-                    }
-                }
-            }
-            if (sections.sectionNegatives) {
-                const nextNeg: Record<string, string> = { ...sections.sectionNegatives };
-                let negChanged = false;
-                for (const [key, val] of Object.entries(sections.sectionNegatives)) {
-                    if (typeof val === 'string' && val.trim()) {
-                        const updated = await proofreadField(val);
-                        if (updated !== val) {
-                            nextNeg[key] = updated;
-                            negChanged = true;
-                        }
-                    }
-                }
-                if (negChanged) {
-                    next.sectionNegatives = nextNeg;
-                    sectionChanged = true;
-                }
-            }
-            return sectionChanged ? (next as PromptSections) : sections;
-        };
-
-        const proofreadCharactersList = async (list?: CharacterParams[]): Promise<CharacterParams[] | undefined> => {
-            if (!list?.length) return list;
-            let listChanged = false;
-            const nextList = await Promise.all(list.map(async character => {
-                const nextPrompt = await proofreadField(character.prompt || '');
-                const nextNeg = character.negativePrompt ? await proofreadField(character.negativePrompt) : character.negativePrompt;
-                let nextSections = character.sections;
-                let sectionsChanged = false;
-                if (character.sections) {
-                    const secEntries = Object.entries(character.sections);
-                    const updatedSec: Record<string, string | undefined> = { ...character.sections };
-                    for (const [key, val] of secEntries) {
-                        if (typeof val === 'string' && val.trim()) {
-                            const updated = await proofreadField(val);
-                            if (updated !== val) {
-                                updatedSec[key] = updated;
-                                sectionsChanged = true;
-                            }
-                        }
-                    }
-                    if (sectionsChanged) nextSections = updatedSec;
-                }
-                let nextSecNeg = character.sectionNegatives;
-                let secNegChanged = false;
-                if (character.sectionNegatives) {
-                    const negEntries = Object.entries(character.sectionNegatives);
-                    const updatedNeg: Record<string, string | undefined> = { ...character.sectionNegatives };
-                    for (const [key, val] of negEntries) {
-                        if (typeof val === 'string' && val.trim()) {
-                            const updated = await proofreadField(val);
-                            if (updated !== val) {
-                                updatedNeg[key] = updated;
-                                secNegChanged = true;
-                            }
-                        }
-                    }
-                    if (secNegChanged) nextSecNeg = updatedNeg;
-                }
-                if (nextPrompt === (character.prompt || '') && nextNeg === character.negativePrompt && !sectionsChanged && !secNegChanged) {
-                    return character;
-                }
-                listChanged = true;
-                return {
-                    ...character,
-                    prompt: nextPrompt,
-                    ...(nextNeg !== undefined ? { negativePrompt: nextNeg } : {}),
-                    ...(sectionsChanged ? { sections: nextSections } : {}),
-                    ...(secNegChanged ? { sectionNegatives: nextSecNeg } : {}),
-                };
-            }));
-            return listChanged ? nextList : list;
-        };
-
-        try {
-            if (activeEditOperation && activeEditDraft) {
-                const [nextPrompt, nextNegative, nextSections, nextCharacters] = await Promise.all([
-                    proofreadField(activeEditDraft.prompt || ''),
-                    proofreadField(activeEditDraft.negativePrompt || ''),
-                    proofreadSectionsMap(activeEditDraft.params._promptSections),
-                    proofreadCharactersList(activeEditDraft.params.characters),
-                ]);
-                if (!changed) {
-                    notify(dictionaryUnavailable ? t('Tag 词库未就绪，没有可校对的词；请先在全局设置更新词库') : t('当前提示词没有需要校对的地方'), dictionaryUnavailable ? 'error' : 'success');
-                    return;
-                }
-                updateEditDraft(activeEditOperation, {
-                    prompt: nextPrompt,
-                    negativePrompt: nextNegative,
-                    promptSource: 'custom',
-                    params: {
-                        ...activeEditDraft.params,
-                        _promptSections: nextSections,
-                        characters: nextCharacters,
-                    },
-                });
-            } else {
-                const [nextBase, nextSubject, nextNegative, nextSections, nextCharacters] = await Promise.all([
-                    proofreadField(basePrompt || ''),
-                    proofreadField(subjectPrompt || ''),
-                    proofreadField(negativePrompt || ''),
-                    proofreadSectionsMap(params._promptSections),
-                    proofreadCharactersList(params.characters),
-                ]);
-                if (!changed) {
-                    notify(dictionaryUnavailable ? t('Tag 词库未就绪，没有可校对的词；请先在全局设置更新词库') : t('当前提示词没有需要校对的地方'), dictionaryUnavailable ? 'error' : 'success');
-                    return;
-                }
-                setBasePrompt(nextBase);
-                setSubjectPrompt(nextSections ? subjectFromSections(nextSections, params._labSectionLayout) : nextSubject);
-                setNegativePrompt(nextNegative);
-                setParams(previous => ({
-                    ...previous,
-                    _promptSections: nextSections,
-                    characters: nextCharacters,
-                }));
-                markChange();
-            }
-
-            if (dictionaryUnavailable) notify(t('Tag 词库未就绪，仅统一了 {0} 处标点（Ctrl+Z 可撤回）', [punctuationCount]), 'error');
-            else if (correctionCount && punctuationCount) notify(t('已校对 {0} 个 Tag、{1} 处标点（Ctrl+Z 可撤回）', [correctionCount, punctuationCount]), 'success');
-            else if (correctionCount) notify(t('已校对 {0} 个 Tag（Ctrl+Z 可撤回）', [correctionCount]), 'success');
-            else notify(t('已统一 {0} 处中文标点（Ctrl+Z 可撤回）', [punctuationCount]), 'success');
-        } catch (error) {
-            notify(error instanceof Error ? error.message : t('校对提示词失败'), 'error');
-        } finally {
-            setProofreadPending(false);
-        }
-    };
-
-    const activePromptFieldTexts = useMemo(() => {
-        const currentParams = activeEditDraft?.params || params;
+    const collectActiveFieldTextsFrom = (
+        base: string,
+        subject: string,
+        negative: string,
+        currentParams: NAIParams,
+        editDraft: LabImageEditDraft | null,
+    ): string[] => {
         const collected: string[] = [];
         const sections = currentParams._promptSections;
         if (sections) {
@@ -2813,11 +2665,292 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 }
             }
         }
-        const raw = activeEditDraft
-            ? [activeEditDraft.prompt, activeEditDraft.negativePrompt, ...collected]
-            : [basePrompt, subjectPrompt, negativePrompt, ...collected];
+        const raw = editDraft
+            ? [editDraft.prompt, editDraft.negativePrompt, ...collected]
+            : [base, subject, negative, ...collected];
         return [...new Set(raw.map(v => (v || '').trim()).filter(Boolean))];
-    }, [activeEditDraft, params, basePrompt, subjectPrompt, negativePrompt]);
+    };
+
+    const proofreadAllPrompts = async (options: { auto?: boolean } = {}): Promise<string[] | null> => {
+        if (proofreadPending) return null;
+        setProofreadPending(true);
+        const corrections: LabProofreadCorrectionItem[] = [];
+        let punctuationCount = 0;
+        let dictionaryUnavailable = false;
+        let changed = false;
+
+        const proofreadField = async (text: string, fieldLabel: string): Promise<string> => {
+            if (!text.trim()) return text;
+            const result = await proofreadPrompt(text);
+            for (const item of result.corrections) {
+                corrections.push({ fieldLabel, from: item.from, to: item.to });
+            }
+            punctuationCount += result.punctuation;
+            if (result.dictionaryUnavailable) dictionaryUnavailable = true;
+            if (result.text !== text) changed = true;
+            return result.text;
+        };
+
+        const proofreadSectionsMap = async (sections?: PromptSections | null): Promise<PromptSections | undefined> => {
+            if (!sections) return sections ?? undefined;
+            const entries = Object.entries(sections);
+            if (!entries.length) return sections;
+            let sectionChanged = false;
+            const next: Record<string, unknown> = { ...sections };
+            for (const [key, val] of entries) {
+                if (typeof val === 'string' && val.trim()) {
+                    const updated = await proofreadField(val, '全局分栏');
+                    if (updated !== val) {
+                        next[key] = updated;
+                        sectionChanged = true;
+                    }
+                }
+            }
+            if (sections.sectionNegatives) {
+                const nextNeg: Record<string, string> = { ...sections.sectionNegatives };
+                let negChanged = false;
+                for (const [key, val] of Object.entries(sections.sectionNegatives)) {
+                    if (typeof val === 'string' && val.trim()) {
+                        const updated = await proofreadField(val, '全局负面');
+                        if (updated !== val) {
+                            nextNeg[key] = updated;
+                            negChanged = true;
+                        }
+                    }
+                }
+                if (negChanged) {
+                    next.sectionNegatives = nextNeg;
+                    sectionChanged = true;
+                }
+            }
+            return sectionChanged ? (next as PromptSections) : sections;
+        };
+
+        const proofreadCharactersList = async (list?: CharacterParams[]): Promise<CharacterParams[] | undefined> => {
+            if (!list?.length) return list;
+            let listChanged = false;
+            const nextList = await Promise.all(list.map(async (character, idx) => {
+                const roleLabel = character.name?.trim() || `角色 ${idx + 1}`;
+                const nextPrompt = await proofreadField(character.prompt || '', roleLabel);
+                const nextNeg = character.negativePrompt ? await proofreadField(character.negativePrompt, `${roleLabel} 负面`) : character.negativePrompt;
+                let nextSections = character.sections;
+                let sectionsChanged = false;
+                if (character.sections) {
+                    const secEntries = Object.entries(character.sections);
+                    const updatedSec: Record<string, string | undefined> = { ...character.sections };
+                    for (const [key, val] of secEntries) {
+                        if (typeof val === 'string' && val.trim()) {
+                            const updated = await proofreadField(val, roleLabel);
+                            if (updated !== val) {
+                                updatedSec[key] = updated;
+                                sectionsChanged = true;
+                            }
+                        }
+                    }
+                    if (sectionsChanged) nextSections = updatedSec;
+                }
+                let nextSecNeg = character.sectionNegatives;
+                let secNegChanged = false;
+                if (character.sectionNegatives) {
+                    const negEntries = Object.entries(character.sectionNegatives);
+                    const updatedNeg: Record<string, string | undefined> = { ...character.sectionNegatives };
+                    for (const [key, val] of negEntries) {
+                        if (typeof val === 'string' && val.trim()) {
+                            const updated = await proofreadField(val, `${roleLabel} 负面`);
+                            if (updated !== val) {
+                                updatedNeg[key] = updated;
+                                secNegChanged = true;
+                            }
+                        }
+                    }
+                    if (secNegChanged) nextSecNeg = updatedNeg;
+                }
+                if (nextPrompt === (character.prompt || '') && nextNeg === character.negativePrompt && !sectionsChanged && !secNegChanged) {
+                    return character;
+                }
+                listChanged = true;
+                return {
+                    ...character,
+                    prompt: nextPrompt,
+                    ...(nextNeg !== undefined ? { negativePrompt: nextNeg } : {}),
+                    ...(sectionsChanged ? { sections: nextSections } : {}),
+                    ...(secNegChanged ? { sectionNegatives: nextSecNeg } : {}),
+                };
+            }));
+            return listChanged ? nextList : list;
+        };
+
+        try {
+            const currentMode = activeGenerationMode;
+            let nextTexts: string[] = [];
+            let undoAction: () => void;
+
+            if (activeEditOperation && activeEditDraft) {
+                const op = activeEditOperation;
+                const beforePrompt = activeEditDraft.prompt || '';
+                const beforeNegative = activeEditDraft.negativePrompt || '';
+                const beforePromptSource = activeEditDraft.promptSource;
+                const beforeSections = activeEditDraft.params._promptSections ? structuredClone(activeEditDraft.params._promptSections) : undefined;
+                const beforeCharacters = activeEditDraft.params.characters ? structuredClone(activeEditDraft.params.characters) : undefined;
+
+                const [nextPrompt, nextNegative, nextSections, nextCharacters] = await Promise.all([
+                    proofreadField(beforePrompt, '全局正面'),
+                    proofreadField(beforeNegative, '全局负面'),
+                    proofreadSectionsMap(activeEditDraft.params._promptSections),
+                    proofreadCharactersList(activeEditDraft.params.characters),
+                ]);
+                if (!changed) {
+                    if (!options.auto) {
+                        notify(dictionaryUnavailable ? t('Tag 词库未就绪，没有可校对的词；请先在全局设置更新词库') : t('当前提示词没有需要校对的地方'), dictionaryUnavailable ? 'error' : 'success');
+                    }
+                    return null;
+                }
+                const nextEditParams: NAIParams = {
+                    ...activeEditDraft.params,
+                    _promptSections: nextSections,
+                    characters: nextCharacters,
+                };
+                const nextEditDraft: LabImageEditDraft = {
+                    ...activeEditDraft,
+                    prompt: nextPrompt,
+                    negativePrompt: nextNegative,
+                    promptSource: 'custom',
+                    params: nextEditParams,
+                };
+                updateEditDraft(op, {
+                    prompt: nextPrompt,
+                    negativePrompt: nextNegative,
+                    promptSource: 'custom',
+                    params: nextEditParams,
+                });
+                nextTexts = collectActiveFieldTextsFrom('', '', '', nextEditParams, nextEditDraft);
+                undoAction = () => {
+                    updateEditDraft(op, {
+                        prompt: beforePrompt,
+                        negativePrompt: beforeNegative,
+                        promptSource: beforePromptSource,
+                        params: {
+                            ...nextEditParams,
+                            _promptSections: beforeSections,
+                            characters: beforeCharacters,
+                        },
+                    });
+                    setLastProofread(null);
+                    setProofreadSummaryOpen(false);
+                    notify(t('已撤回校对修改'));
+                };
+            } else {
+                const beforeBase = basePrompt || '';
+                const beforeSubject = subjectPrompt || '';
+                const beforeNegative = negativePrompt || '';
+                const beforeSections = params._promptSections ? structuredClone(params._promptSections) : undefined;
+                const beforeCharacters = params.characters ? structuredClone(params.characters) : undefined;
+
+                const hasGlobalSections = Boolean(params._promptSections && Object.entries(params._promptSections).some(
+                    ([k, v]) => k !== 'sectionMeta' && k !== 'sectionNegatives' && typeof v === 'string' && v.trim(),
+                ));
+                const [nextBase, nextSubjectRaw, nextNegative, nextSections, nextCharacters] = await Promise.all([
+                    proofreadField(beforeBase, '全局正面'),
+                    hasGlobalSections ? Promise.resolve(beforeSubject) : proofreadField(beforeSubject, '全局主体'),
+                    proofreadField(beforeNegative, '全局负面'),
+                    proofreadSectionsMap(params._promptSections),
+                    proofreadCharactersList(params.characters),
+                ]);
+                if (!changed) {
+                    if (!options.auto) {
+                        notify(dictionaryUnavailable ? t('Tag 词库未就绪，没有可校对的词；请先在全局设置更新词库') : t('当前提示词没有需要校对的地方'), dictionaryUnavailable ? 'error' : 'success');
+                    }
+                    return null;
+                }
+                const nextSubject = nextSections ? subjectFromSections(nextSections, params._labSectionLayout) : nextSubjectRaw;
+                const nextParams: NAIParams = {
+                    ...params,
+                    _promptSections: nextSections,
+                    characters: nextCharacters,
+                };
+                setBasePrompt(nextBase);
+                setSubjectPrompt(nextSubject);
+                setNegativePrompt(nextNegative);
+                setParams(previous => ({
+                    ...previous,
+                    _promptSections: nextSections,
+                    characters: nextCharacters,
+                }));
+                markChange();
+                nextTexts = collectActiveFieldTextsFrom(nextBase, nextSubject, nextNegative, nextParams, null);
+                undoAction = () => {
+                    setBasePrompt(beforeBase);
+                    setSubjectPrompt(beforeSubject);
+                    setNegativePrompt(beforeNegative);
+                    setParams(previous => ({
+                        ...previous,
+                        _promptSections: beforeSections,
+                        characters: beforeCharacters,
+                    }));
+                    markChange();
+                    setLastProofread(null);
+                    setProofreadSummaryOpen(false);
+                    notify(t('已撤回校对修改'));
+                };
+            }
+
+            const correctionCount = corrections.length;
+            const summary: LabProofreadSummary = {
+                corrections,
+                punctuation: punctuationCount,
+                dictionaryUnavailable,
+                autoTriggered: options.auto === true,
+            };
+            setLastProofread({
+                summary,
+                mode: currentMode,
+                appliedSignature: nextTexts.join('\u0001'),
+                undo: undoAction,
+            });
+            // 手动点校对后自动展开改动明细浮层，自动校对则保持角标可点查看不挡屏。
+            setProofreadSummaryOpen(!options.auto);
+
+            if (options.auto) {
+                if (correctionCount && punctuationCount) notify(t('进入实验室已自动校对 {0} 个 Tag、{1} 处标点（点击顶栏校对图标查看变动）', [correctionCount, punctuationCount]), 'success');
+                else if (correctionCount) notify(t('进入实验室已自动校对 {0} 个 Tag（点击顶栏校对图标查看变动）', [correctionCount]), 'success');
+                else if (punctuationCount) notify(t('进入实验室已自动统一 {0} 处中文标点（点击顶栏校对图标查看变动）', [punctuationCount]), 'success');
+            } else if (dictionaryUnavailable) {
+                notify(t('Tag 词库未就绪，仅统一了 {0} 处标点（Ctrl+Z 可撤回）', [punctuationCount]), 'error');
+            } else if (correctionCount && punctuationCount) {
+                notify(t('已校对 {0} 个 Tag、{1} 处标点（Ctrl+Z 可撤回）', [correctionCount, punctuationCount]), 'success');
+            } else if (correctionCount) {
+                notify(t('已校对 {0} 个 Tag（Ctrl+Z 可撤回）', [correctionCount]), 'success');
+            } else {
+                notify(t('已统一 {0} 处中文标点（Ctrl+Z 可撤回）', [punctuationCount]), 'success');
+            }
+            return nextTexts;
+        } catch (error) {
+            if (!options.auto) notify(error instanceof Error ? error.message : t('校对提示词失败'), 'error');
+            return null;
+        } finally {
+            setProofreadPending(false);
+        }
+    };
+
+    const activePromptFieldTexts = useMemo(
+        () => collectActiveFieldTextsFrom(basePrompt, subjectPrompt, negativePrompt, activeEditDraft?.params || params, activeEditDraft),
+        [activeEditDraft, params, basePrompt, subjectPrompt, negativePrompt],
+    );
+    const activePromptSignature = activePromptFieldTexts.join('\u0001');
+
+    // 用户继续手动编辑提示词、切模式或换作品时，自动清空上次校对明细（避免误撤销覆盖后续人工修改）。
+    useEffect(() => {
+        if (!lastProofread) return;
+        if (lastProofread.mode !== activeGenerationMode || lastProofread.appliedSignature !== activePromptSignature) {
+            setLastProofread(null);
+            setProofreadSummaryOpen(false);
+        }
+    }, [lastProofread, activeGenerationMode, activePromptSignature]);
+
+    useEffect(() => {
+        setLastProofread(null);
+        setProofreadSummaryOpen(false);
+    }, [chain.id]);
 
     useEffect(() => {
         if (!activePromptFieldTexts.length) {
@@ -2880,15 +3013,18 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         };
     }, [activePromptFieldTexts, proofreadPending]);
 
-    const translateAllMissingPromptTags = async () => {
+    const translateAllMissingPromptTags = async (options: { auto?: boolean; promptValuesOverride?: string[] } = {}) => {
         if (translationPending) return;
         const currentParams = activeEditDraft?.params || params;
         const characterPrompts = (currentParams.characters || []).map(character => compileCharacterContent(character, (currentParams as NAIParams & { _characterSectionsNegatives?: Record<string, unknown> })._characterSectionsNegatives));
-        const promptValues = activeEditDraft
+        const promptValues = options.promptValuesOverride ?? (activeEditDraft
             ? [activeEditDraft.prompt, getEditableGlobalNegative(activeEditDraft.negativePrompt, currentParams._promptSections), ...characterPrompts.flatMap(character => [character.prompt, character.negativePrompt || ''])]
-            : [basePrompt, subjectPrompt, getEditableGlobalNegative(negativePrompt, currentParams._promptSections), ...characterPrompts.flatMap(character => [character.prompt, character.negativePrompt || ''])];
+            : [basePrompt, subjectPrompt, getEditableGlobalNegative(negativePrompt, currentParams._promptSections), ...characterPrompts.flatMap(character => [character.prompt, character.negativePrompt || ''])]);
         const tokens = promptValues.flatMap(value => parsePromptTags(value || '')).filter(token => !isNativePromptText(token.displayTag));
-        if (!tokens.length) { notify(t("当前提示词没有未翻译 Tag")); return; }
+        if (!tokens.length) {
+            if (!options.auto) notify(t("当前提示词没有未翻译 Tag"));
+            return;
+        }
 
         setTranslationPending(true);
         try {
@@ -2897,24 +3033,66 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             const missingTags = [...new Set(resolved.filter(item => item.source === 'missing').map(item => item.lookupTag))];
             if (missingTags.length) {
                 await translateMissingPromptTags(missingTags, { mode });
-                notify(t("提示词 Tag 翻译完成"), 'success');
+                notify(t(options.auto ? "进入实验室已自动翻译未翻译 Tag" : "提示词 Tag 翻译完成"), 'success');
                 return;
             }
             if (mode === 'ai') {
                 const freeTags = [...new Set(resolved.filter(item => item.source === 'free').map(item => item.lookupTag))];
                 if (freeTags.length) {
                     await translateMissingPromptTags(freeTags, { mode: 'ai', overwriteFree: true });
-                    notify(t("提示词 Tag 翻译完成"), 'success');
+                    notify(t(options.auto ? "进入实验室已自动翻译未翻译 Tag" : "提示词 Tag 翻译完成"), 'success');
                     return;
                 }
             }
-            notify(t("当前提示词没有未翻译 Tag"));
+            if (!options.auto) notify(t("当前提示词没有未翻译 Tag"));
         } catch (error) {
-            notify(error instanceof Error ? error.message : t("提示词 Tag 翻译失败"), 'error');
+            if (!options.auto) notify(error instanceof Error ? error.message : t("提示词 Tag 翻译失败"), 'error');
         } finally {
             setTranslationPending(false);
         }
     };
+
+    // 每次进入实验室（含保活视图切回、切换风格串/角色、或从外部导入进实验室）按设置顺序执行一次自动校对与自动翻译。
+    const labEntryAutoRunnerRef = useRef<() => Promise<void>>(async () => {});
+    labEntryAutoRunnerRef.current = async () => {
+        const autoProofread = getLabAutoProofreadOnEnter();
+        const autoTranslate = getLabAutoTranslateOnEnter();
+        if (!autoProofread && !autoTranslate) return;
+        let updatedTexts: string[] | null = null;
+        if (autoProofread) {
+            updatedTexts = await proofreadAllPrompts({ auto: true });
+        }
+        if (autoTranslate) {
+            await translateAllMissingPromptTags({
+                auto: true,
+                ...(updatedTexts ? { promptValuesOverride: updatedTexts } : {}),
+            });
+        }
+    };
+    const prevLabEntryKeyRef = useRef<string>('');
+    const prevLabActiveRef = useRef<boolean>(false);
+    useEffect(() => {
+        if (!labActive) {
+            prevLabActiveRef.current = false;
+            return;
+        }
+        const entryKey = `${chain.id}::${externalImportToken ?? 0}`;
+        const becameActive = !prevLabActiveRef.current;
+        const entryChanged = prevLabEntryKeyRef.current !== entryKey;
+        prevLabActiveRef.current = true;
+        prevLabEntryKeyRef.current = entryKey;
+        if (!becameActive && !entryChanged) return;
+        if (!getLabAutoProofreadOnEnter() && !getLabAutoTranslateOnEnter()) return;
+        let cancelled = false;
+        const timer = window.setTimeout(() => {
+            if (cancelled) return;
+            void labEntryAutoRunnerRef.current();
+        }, 180);
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timer);
+        };
+    }, [labActive, chain.id, externalImportToken]);
 
     return (
         <PromptLibraryWorkspace key={chain.id} register active={activeGenerationMode === 'text-to-image'} state={{ params, base: basePrompt, subject: subjectPrompt, negative: negativePrompt, classified: false, sectioned: sectionedActive }} onExternalChange={async () => {
@@ -2973,6 +3151,10 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 onProofreadAllPrompts={() => { void proofreadAllPrompts(); }}
                 proofreadPending={proofreadPending}
                 hasProofreadablePrompts={hasProofreadablePrompts}
+                proofreadSummary={lastProofread?.summary ?? null}
+                proofreadSummaryOpen={proofreadSummaryOpen}
+                onProofreadSummaryOpenChange={setProofreadSummaryOpen}
+                onUndoProofread={lastProofread?.undo}
                 notify={notify}
                 sectionedPrompt={sectionedActive}
                 onSectionedPromptChange={onSectionedPromptChange && activeGenerationMode === 'text-to-image' ? turnSectioned : undefined}
