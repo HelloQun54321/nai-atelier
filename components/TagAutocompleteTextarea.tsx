@@ -932,13 +932,19 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
     className="min-w-0 resize-none overflow-hidden whitespace-pre-wrap outline-none [grid-area:1/1] [overflow-wrap:anywhere]" />
     {!editingTag && tagInput.trim() && <span className="min-w-0 max-w-full whitespace-pre-wrap px-1 pb-0.5 font-sans text-xs font-medium [grid-area:2/1] [overflow-wrap:anywhere]">{draftChinese}</span>}
   </span>;
-  const insertionAt = (index: number) => {
-    // 插入缝只留窄空白（决策：不显示加号／占位框）。不用 mobile-touch：其 44px 下限会把缝撑成大方块，权重组之间还会被顶成空行。
-    const slotClass = `prompt-insert-slot inline-flex ${currentTranslations.length ? 'min-h-10' : 'min-h-6'} ${index === currentTranslations.length ? 'min-w-3 flex-1' : 'w-3 shrink-0'}`;
+  const insertionAt = (index: number, placement: 'end' | 'edge' | 'inner' = 'end') => {
+    // 插入缝只留窄空白（决策：不显示加号／占位框）。不用 mobile-touch，且词间热区采用绝对定位贴附缝隙，
+    // 避免多行权重组占满整行时，独立 flex 插入缝被挤到下一行独自撑出整行空白。
     if (!editable) return null;
-    if (insertionIndex === index) return tagInputField;
-    return <button key={`insert:${index}`} type="button" data-prompt-insert-slot aria-label={index < currentTranslations.length ? t('插入提示词：位置 {0}', [index + 1]) : t('在末尾插入提示词')}
+    if (insertionIndex === index) return placement === 'end' ? tagInputField : null;
+    const slotClass = placement === 'end'
+      ? `prompt-insert-slot inline-flex min-w-3 flex-1 ${currentTranslations.length ? 'min-h-8' : 'min-h-6'}`
+      : placement === 'inner'
+        ? 'prompt-insert-slot absolute -left-1.5 inset-y-0 z-10 inline-flex w-3 shrink-0'
+        : 'prompt-insert-slot absolute -left-3 inset-y-0 z-10 inline-flex w-3 shrink-0';
+    return <button key={`insert:${index}`} type="button" data-prompt-insert-slot={placement} aria-label={index < currentTranslations.length ? t('插入提示词：位置 {0}', [index + 1]) : t('在末尾插入提示词')}
       onMouseDown={event => { if (!editingTag) event.preventDefault(); event.stopPropagation(); }}
+      onDoubleClick={event => event.stopPropagation()}
       onClick={event => {
         event.stopPropagation(); closeSuggestions();
         setEditingTag(null);
@@ -1072,7 +1078,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
             if (text.trim()) { event.preventDefault(); insertTags(text); }
           }}>
           {/* 触屏通过框外把手调高，内容区仍允许滚动传递，鼠标保留原生右下角拖拽。 */}
-          <div ref={tagListRef} data-empty={currentTranslations.length === 0 ? 'true' : 'false'} className={`flex flex-wrap content-start items-start gap-1.5 overflow-y-auto p-1.5 ${currentTranslations.length ? 'min-h-12' : insertionIndex !== null ? 'min-h-10' : 'min-h-9'} ${translationAutoHeight ? 'h-auto' : currentTranslations.length ? (autoHeightMax ? 'h-auto' : 'h-36') : insertionIndex !== null ? 'h-auto' : 'h-9'} ${translationAutoHeight ? 'overscroll-contain' : 'pointer-fine:resize-y pointer-fine:overscroll-contain'}`} style={translationAutoHeight || autoHeightMax ? { maxHeight: resolvedAutoHeightMax } : undefined}>
+          <div ref={tagListRef} data-empty={currentTranslations.length === 0 ? 'true' : 'false'} className={`flex flex-wrap content-start items-start gap-x-3 gap-y-1.5 overflow-y-auto px-3 py-1.5 ${currentTranslations.length ? 'min-h-12' : insertionIndex !== null ? 'min-h-10' : 'min-h-9'} ${translationAutoHeight ? 'h-auto' : currentTranslations.length ? (autoHeightMax ? 'h-auto' : 'h-36') : insertionIndex !== null ? 'h-auto' : 'h-9'} ${translationAutoHeight ? 'overscroll-contain' : 'pointer-fine:resize-y pointer-fine:overscroll-contain'}`} style={translationAutoHeight || autoHeightMax ? { maxHeight: resolvedAutoHeightMax } : undefined}>
             {(() => {
               // 权重组按连续区间渲染为单个胶囊：中间无间隔、强调色贯穿，选择粒度也是整组。
               const nodes: React.ReactNode[] = [];
@@ -1123,36 +1129,49 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
               while (cursor < currentTranslations.length) {
                 const mutedHere = mutedBefore.get(cursor);
                 const item = currentTranslations[cursor];
-                nodes.push(insertionAt(cursor));
-                if (mutedHere) nodes.push(...mutedHere.map(mutedUnit));
+                const slotActive = editable && insertionIndex === cursor;
+                const leadingSlot = slotActive ? null : insertionAt(cursor, 'edge');
+                if (slotActive) nodes.push(tagInputField);
+                if (mutedHere?.length) {
+                  nodes.push(
+                    <span key={`muted-slot:${mutedHere[0].id}`} className="relative inline-flex max-w-full items-start">
+                      {leadingSlot}
+                      {mutedUnit(mutedHere[0])}
+                    </span>,
+                    ...mutedHere.slice(1).map(mutedUnit),
+                  );
+                }
+                const unitLeadingSlot = mutedHere?.length ? null : leadingSlot;
                 if (!item.groupId) {
                   const selected = selectedTagIds.has(item.id);
                   const warningReason = warningTags?.get(item.lookupTag);
                   nodes.push(
-                    <div
-                      role="button" tabIndex={0} data-agent-interaction="double_click" onKeyDown={selectUnitWithKeyboard}
-                      data-warning-tag={warningReason ? 'true' : undefined}
-                      title={warningReason}
-                      onDoubleClick={() => editTag(item)}
-                      onClick={() => setSelectedTagIds(current => {
-                        const next = new Set(current);
-                        if (next.has(item.id)) next.delete(item.id); else next.add(item.id);
-                        return next;
-                      })}
-                      key={item.id}
-                      className={`relative inline-flex min-w-0 max-w-full flex-col rounded-md border px-2 py-1 text-left leading-tight transition-colors ${catalogEntries.has(item.lookupTag) ? 'pr-7' : ''} hover:border-[var(--nai-accent)] ${selected
-                        ? 'border-[var(--nai-accent)] bg-[color-mix(in_srgb,var(--nai-accent)_14%,transparent)]'
-                        : warningReason
-                          ? 'border-red-300 bg-red-50/50 dark:border-red-800/70 dark:bg-red-950/25'
-                          : 'appearance-group border-gray-200 bg-white/60 dark:border-gray-700 dark:bg-gray-900/50'}`}
-                      aria-pressed={selected}
-                    >
-                      <span className={`min-w-0 max-w-full whitespace-pre-wrap font-mono text-micro [overflow-wrap:anywhere] ${selected ? 'text-[var(--nai-accent)]' : warningReason ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-gray-400'}`} title={warningReason ? `${item.displayTag} — ${warningReason}` : item.displayTag}>
-                        {editingTag?.id === item.id ? tagInputField : item.displayTag}
-                      </span>
-                      <span className={`min-w-0 max-w-full whitespace-pre-wrap text-xs font-medium [overflow-wrap:anywhere] ${selected ? 'text-[var(--nai-accent)]' : warningReason ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-gray-400'}`} title={editingTag?.id === item.id ? draftChinese : item.chinese ? (item.source === 'free' ? `${item.chinese}（${t("免费翻译")}）` : item.chinese) : item.source === 'artist' ? t("画师名保持原文") : t("词库暂无翻译")}>{editingTag?.id === item.id ? draftChinese : item.chinese || (item.source === 'artist' ? t("画师") : t("待翻译"))}</span>
-                      {infoButton(item)}
-                    </div>,
+                    <span key={`unit:${item.id}`} className="relative inline-flex max-w-full items-start">
+                      {unitLeadingSlot}
+                      <div
+                        role="button" tabIndex={0} data-agent-interaction="double_click" onKeyDown={selectUnitWithKeyboard}
+                        data-warning-tag={warningReason ? 'true' : undefined}
+                        title={warningReason}
+                        onDoubleClick={() => editTag(item)}
+                        onClick={() => setSelectedTagIds(current => {
+                          const next = new Set(current);
+                          if (next.has(item.id)) next.delete(item.id); else next.add(item.id);
+                          return next;
+                        })}
+                        className={`relative inline-flex min-w-0 max-w-full flex-col rounded-md border px-2 py-1 text-left leading-tight transition-colors ${catalogEntries.has(item.lookupTag) ? 'pr-7' : ''} hover:border-[var(--nai-accent)] ${selected
+                          ? 'border-[var(--nai-accent)] bg-[color-mix(in_srgb,var(--nai-accent)_14%,transparent)]'
+                          : warningReason
+                            ? 'border-red-300 bg-red-50/50 dark:border-red-800/70 dark:bg-red-950/25'
+                            : 'appearance-group border-gray-200 bg-white/60 dark:border-gray-700 dark:bg-gray-900/50'}`}
+                        aria-pressed={selected}
+                      >
+                        <span className={`min-w-0 max-w-full whitespace-pre-wrap font-mono text-micro [overflow-wrap:anywhere] ${selected ? 'text-[var(--nai-accent)]' : warningReason ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-gray-400'}`} title={warningReason ? `${item.displayTag} — ${warningReason}` : item.displayTag}>
+                          {editingTag?.id === item.id ? tagInputField : item.displayTag}
+                        </span>
+                        <span className={`min-w-0 max-w-full whitespace-pre-wrap text-xs font-medium [overflow-wrap:anywhere] ${selected ? 'text-[var(--nai-accent)]' : warningReason ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-gray-400'}`} title={editingTag?.id === item.id ? draftChinese : item.chinese ? (item.source === 'free' ? `${item.chinese}（${t("免费翻译")}）` : item.chinese) : item.source === 'artist' ? t("画师名保持原文") : t("词库暂无翻译")}>{editingTag?.id === item.id ? draftChinese : item.chinese || (item.source === 'artist' ? t("画师") : t("待翻译"))}</span>
+                        {infoButton(item)}
+                      </div>
+                    </span>,
                   );
                   cursor += 1;
                   continue;
@@ -1186,37 +1205,42 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                   : hasWarning ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-gray-400';
                 const groupTextTone = selectedTone(groupSelected);
                 nodes.push(
-                  <div
-                    role="button" tabIndex={0} onKeyDown={selectUnitWithKeyboard}
-                    onClick={toggleGroupSelection}
-                    key={item.groupId}
-                    className={`inline-flex max-w-full flex-wrap items-start overflow-hidden rounded-md border text-left leading-tight transition-colors hover:border-[var(--nai-accent)] ${groupSelected
-                      ? 'border-[var(--nai-accent)] bg-[color-mix(in_srgb,var(--nai-accent)_14%,transparent)]'
-                      : 'appearance-group border-gray-200 bg-white/60 dark:border-gray-700 dark:bg-gray-900/50'}`}
-                    aria-pressed={groupSelected}
-                  >
-                    {openSyntax && <span title={openWeight ? t("原文缺少结尾 ::，补全后权重才会生效") : undefined} className={`shrink-0 py-1 pl-2 font-mono text-micro font-bold ${groupTextTone}`}>{openSyntax}</span>}
-                    {members.map((member, memberIndex) => {
-                      const memberSelected = selectedTagIds.has(member.id) || groupSelected;
-                      const memberWarning = warningTags?.get(member.lookupTag);
-                      const memberTextTone = selectedTone(memberSelected, Boolean(memberWarning));
-                      return <React.Fragment key={member.id}>
-                        {memberIndex > 0 && insertionAt(groupIndex + memberIndex)}
-                        <span
-                          data-warning-tag={memberWarning ? 'true' : undefined}
-                          title={memberWarning}
-                          data-agent-interaction="double_click" aria-label={member.displayTag} onDoubleClick={event => { event.stopPropagation(); editTag(member); }}
-                          className={`relative flex min-w-0 max-w-full flex-col px-2 py-1 ${catalogEntries.has(member.lookupTag) ? 'pr-7' : ''} ${memberIndex > 0 ? 'border-l border-gray-200 dark:border-gray-700' : ''}`}>
-                          <span className={`min-w-0 max-w-full whitespace-pre-wrap font-mono text-micro [overflow-wrap:anywhere] ${memberTextTone}`} title={memberWarning ? `${member.displayTag} — ${memberWarning}` : member.displayTag}>
-                            {editingTag?.id === member.id ? tagInputField : member.displayTag}
+                  <span key={`unit:${item.groupId}`} className="relative inline-flex max-w-full items-start">
+                    {unitLeadingSlot}
+                    <div
+                      role="button" tabIndex={0} onKeyDown={selectUnitWithKeyboard}
+                      onClick={toggleGroupSelection}
+                      className={`inline-flex max-w-full flex-wrap items-start overflow-hidden rounded-md border text-left leading-tight transition-colors hover:border-[var(--nai-accent)] ${groupSelected
+                        ? 'border-[var(--nai-accent)] bg-[color-mix(in_srgb,var(--nai-accent)_14%,transparent)]'
+                        : 'appearance-group border-gray-200 bg-white/60 dark:border-gray-700 dark:bg-gray-900/50'}`}
+                      aria-pressed={groupSelected}
+                    >
+                      {openSyntax && <span title={openWeight ? t("原文缺少结尾 ::，补全后权重才会生效") : undefined} className={`shrink-0 py-1 pl-2 font-mono text-micro font-bold ${groupTextTone}`}>{openSyntax}</span>}
+                      {members.map((member, memberIndex) => {
+                        const memberSelected = selectedTagIds.has(member.id) || groupSelected;
+                        const memberWarning = warningTags?.get(member.lookupTag);
+                        const memberTextTone = selectedTone(memberSelected, Boolean(memberWarning));
+                        const memberSlotIndex = groupIndex + memberIndex;
+                        const memberSlotActive = memberIndex > 0 && editable && insertionIndex === memberSlotIndex;
+                        return <React.Fragment key={member.id}>
+                          {memberSlotActive && tagInputField}
+                          <span
+                            data-warning-tag={memberWarning ? 'true' : undefined}
+                            title={memberWarning}
+                            data-agent-interaction="double_click" aria-label={member.displayTag} onDoubleClick={event => { event.stopPropagation(); editTag(member); }}
+                            className={`relative flex min-w-0 max-w-full flex-col px-2 py-1 ${catalogEntries.has(member.lookupTag) ? 'pr-7' : ''} ${memberIndex > 0 ? 'border-l border-gray-200 dark:border-gray-700' : ''}`}>
+                            {memberIndex > 0 && !memberSlotActive && insertionAt(memberSlotIndex, 'inner')}
+                            <span className={`min-w-0 max-w-full whitespace-pre-wrap font-mono text-micro [overflow-wrap:anywhere] ${memberTextTone}`} title={memberWarning ? `${member.displayTag} — ${memberWarning}` : member.displayTag}>
+                              {editingTag?.id === member.id ? tagInputField : member.displayTag}
+                            </span>
+                            <span className={`min-w-0 max-w-full whitespace-pre-wrap text-xs font-medium [overflow-wrap:anywhere] ${memberTextTone}`} title={editingTag?.id === member.id ? draftChinese : member.chinese ? (member.source === 'free' ? `${member.chinese}（${t("免费翻译")}）` : member.chinese) : member.source === 'artist' ? t("画师名保持原文") : t("词库暂无翻译")}>{editingTag?.id === member.id ? draftChinese : member.chinese || (member.source === 'artist' ? t("画师") : t("待翻译"))}</span>
+                            {infoButton(member)}
                           </span>
-                          <span className={`min-w-0 max-w-full whitespace-pre-wrap text-xs font-medium [overflow-wrap:anywhere] ${memberTextTone}`} title={editingTag?.id === member.id ? draftChinese : member.chinese ? (member.source === 'free' ? `${member.chinese}（${t("免费翻译")}）` : member.chinese) : member.source === 'artist' ? t("画师名保持原文") : t("词库暂无翻译")}>{editingTag?.id === member.id ? draftChinese : member.chinese || (member.source === 'artist' ? t("画师") : t("待翻译"))}</span>
-                          {infoButton(member)}
-                        </span>
-                      </React.Fragment>;
-                    })}
-                    {closeSyntax && <span className={`shrink-0 py-1 pr-2 font-mono text-micro font-bold ${groupTextTone}`}>{closeSyntax}</span>}
-                  </div>,
+                        </React.Fragment>;
+                      })}
+                      {closeSyntax && <span className={`shrink-0 py-1 pr-2 font-mono text-micro font-bold ${groupTextTone}`}>{closeSyntax}</span>}
+                    </div>
+                  </span>,
                 );
               }
               nodes.push(...mutedEnd.map(mutedUnit));

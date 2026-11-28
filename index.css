@@ -1283,11 +1283,13 @@ html:root .chain-editor-workspace .workspace-mode-tabs[data-topbar-collapsed='tr
   .prompt-tag-assist button[data-prompt-insert-slot] {
     min-width: 0;
     min-height: 0;
-    height: auto;
-    position: relative;
     touch-action: manipulation;
   }
-  /* 触控命中区向两侧扩一点，但不占 flex 宽度，排版仍按 w-3／末尾 flex-1。 */
+  .prompt-tag-assist button[data-prompt-insert-slot="end"] {
+    height: auto;
+    position: relative;
+  }
+  /* 触控命中区向两侧扩一点，但不占 flex 宽度，排版仍按边缘热区／末尾 flex-1。 */
   .prompt-tag-assist button.prompt-insert-slot::before,
   .prompt-tag-assist button[data-prompt-insert-slot]::before {
     content: '';
