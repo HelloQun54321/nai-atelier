@@ -150,4 +150,35 @@ describe('buildLabDirtyFingerprint 实验室变更指纹', () => {
     });
     expect(reverted).toBe(baseline);
   });
+
+  it('打开作品触发离线词库自动识别角色名（autoNamed）或默认编号名不算修改，手动改名才判脏', () => {
+    const storedUnnamed = buildLabDirtyFingerprint({
+      basePrompt: 'masterpiece',
+      subjectPrompt: '',
+      negativePrompt: '',
+      params: { ...LAB_DEFAULT_PARAMS, characters: [{ id: 'c1', prompt: 'rio (blue archive), 1girl', x: 0.5, y: 0.5 }] },
+    });
+    const defaultNamed = buildLabDirtyFingerprint({
+      basePrompt: 'masterpiece',
+      subjectPrompt: '',
+      negativePrompt: '',
+      params: { ...LAB_DEFAULT_PARAMS, characters: [{ id: 'c1', name: '角色 1', prompt: 'rio (blue archive), 1girl', x: 0.5, y: 0.5 }] },
+    });
+    const autoRenamed = buildLabDirtyFingerprint({
+      basePrompt: 'masterpiece',
+      subjectPrompt: '',
+      negativePrompt: '',
+      params: { ...LAB_DEFAULT_PARAMS, characters: [{ id: 'c1', name: 'rio', autoNamed: true, prompt: 'rio (blue archive), 1girl', x: 0.5, y: 0.5 }] },
+    });
+    const manuallyRenamed = buildLabDirtyFingerprint({
+      basePrompt: 'masterpiece',
+      subjectPrompt: '',
+      negativePrompt: '',
+      params: { ...LAB_DEFAULT_PARAMS, characters: [{ id: 'c1', name: '里奥', autoNamed: false, prompt: 'rio (blue archive), 1girl', x: 0.5, y: 0.5 }] },
+    });
+
+    expect(defaultNamed).toBe(storedUnnamed);
+    expect(autoRenamed).toBe(storedUnnamed);
+    expect(manuallyRenamed).not.toBe(storedUnnamed);
+  });
 });

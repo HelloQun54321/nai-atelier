@@ -74,6 +74,14 @@ const isBlankDefaultCharacter = (char: {
   && !char.sectionNegatives
 );
 
+const canonicalizeCharacterName = (character: CharacterParams): string => {
+  const trimmed = String(character.name ?? '').trim();
+  // 空名、默认编号名（角色 N）以及离线词库自动识别出的名称（autoNamed: true）均属可派生展示名，
+  // 不代表用户手动改名；避免打开旧风格串触发自动识别后误判“有未保存的修改”。
+  if (!trimmed || isDefaultCharacterName(trimmed) || character.autoNamed === true) return '';
+  return trimmed;
+};
+
 const canonicalizeCharacters = (characters: CharacterParams[]) => characters
   .map(character => {
     const sections = normalizeRecordText(character.sections as Record<string, unknown> | undefined);
@@ -81,7 +89,7 @@ const canonicalizeCharacters = (characters: CharacterParams[]) => characters
     return {
       prompt: String(character.prompt ?? ''),
       negativePrompt: String(character.negativePrompt ?? ''),
-      name: String(character.name ?? ''),
+      name: canonicalizeCharacterName(character),
       enabled: character.enabled !== false,
       x: character.x,
       y: character.y,
