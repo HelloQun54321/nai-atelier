@@ -223,15 +223,17 @@ test('拼车成员网关探测 /api/me/quota 剥离 /v1 前缀，透传个人额
   assert.equal(await fetchGatewayMemberQuota('Bearer STA1N-404', undefined, async () => new Response('', { status: 404 }), 'https://gateway.example/v1'), null);
   assert.equal(await fetchGatewayMemberQuota('Bearer STA1N-off', undefined, async () => new Response(JSON.stringify({ fairQuota: { enabled: false, member: false } })), 'https://gateway.example'), null);
 
-  const raw = { active: true, tier: 3, usage: { percent: 18.5, isNegative: false, timeUntilNextPercent: 0 }, trainingStepsLeft: { fixedTrainingStepsLeft: 2500, purchasedTrainingSteps: 0 } };
+  const raw = { active: true, tier: 3, expiresAt: 1798761600, usage: { percent: 18.5, isNegative: false, timeUntilNextPercent: 0 }, trainingStepsLeft: { fixedTrainingStepsLeft: 2500, purchasedTrainingSteps: 0 } };
   const memberClean = sanitizeNovelAiSubscription(raw, 'https://gateway.example/v1', quota);
   assert.equal(memberClean.source, 'gateway');
   assert.equal(memberClean.gatewayManagedWallet, true);
+  assert.equal(memberClean.expiresAt, 1798761600);
   assert.equal(memberClean.usage.capacity, 25);
   assert.equal(memberClean.usage.percent, 18.5);
   assert.equal(memberClean.usage.refillPerDay, 5.5);
   assert.equal(memberClean.usage.fullRefillSeconds, 100800);
   assert.equal(memberClean.usage.refillLimited, undefined);
+  assert.equal(sanitizeNovelAiSubscription({ ...raw, active: false, expiresAt: 0 }, 'https://gateway.example/v1', quota).expiresAt, undefined);
 
   const limitedClean = sanitizeNovelAiSubscription(raw, 'https://gateway.example/v1', limitedQuota);
   assert.equal(limitedClean.usage.refillLimited, true);

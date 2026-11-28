@@ -36,11 +36,56 @@ export interface NovelaiSubscriptionInfo {
   /** 订阅等级：0 Paper / 1 Tablet / 2 Scroll / 3 Opus（兼容 1~4 序号）。 */
   tier: number;
   active: boolean;
+  /** 订阅到期时间（Unix 秒级时间戳；未返回或为 0 时缺省）。 */
+  expiresAt?: number;
   /** 仅 Opus 订阅会返回 usage。 */
   usage?: NovelaiUsageState;
   /** 官方 Anlas 余额快照，只作状态展示，不覆盖本地预算。 */
   trainingStepsLeft?: { fixedTrainingStepsLeft: number; purchasedTrainingSteps: number };
 }
+
+/** 侧栏额度图标临期警告窗口：订阅到期前 24 小时。 */
+export const SUBSCRIPTION_EXPIRY_WARNING_MS = 24 * 60 * 60 * 1000;
+
+export interface SubscriptionExpiryStatus {
+  kind: 'none' | 'expired' | 'expiring_soon' | 'active';
+  /** 到期毫秒时间戳；未提供有效到期时间时为 null。 */
+  expiresAtMs: number | null;
+  /** 距到期的剩余毫秒数（已过期可为 <= 0）；无到期时间时为 null。 */
+  remainingMs: number | null;
+}
+
+/** 解析订阅到期时间为毫秒时间戳，兼容秒级与毫秒级输入；0 或非法值返回 null。 */
+export const subscriptionExpiresAtMs = (info: Pick<NovelaiSubscriptionInfo, 'expiresAt'> | null | undefined): number | null => {
+  const raw = info?.expiresAt;
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return null;
+  return raw < 1e11 ? Math.floor(raw) * 1000 : Math.floor(raw);
+};
+
+/** 判定订阅到期状态；仅活跃订阅且剩余 ≤ 24 小时进入 expiring_soon。 */
+export const subscriptionExpiryStatus = (
+  info: Pick<NovelaiSubscriptionInfo, 'active' | 'expiresAt'> | null | undefined,
+  now = Date.now(),
+): SubscriptionExpiryStatus => {
+  const expiresAtMs = subscriptionExpiresAtMs(info);
+  if (expiresAtMs === null) return { kind: 'none', expiresAtMs: null, remainingMs: null };
+  const remainingMs = expiresAtMs - now;
+  if (info?.active === false || remainingMs <= 0) return { kind: 'expired', expiresAtMs, remainingMs };
+  if (info?.active !== true) return { kind: 'none', expiresAtMs: null, remainingMs: null };
+  if (remainingMs <= SUBSCRIPTION_EXPIRY_WARNING_MS) return { kind: 'expiring_soon', expiresAtMs, remainingMs };
+  return { kind: 'active', expiresAtMs, remainingMs };
+};
+
+/** 格式化可读的订阅到期时间（本地时区，精确到分钟）。 */
+export const formatSubscriptionExpiryDate = (expiresAtMs: number, locale: string): string =>
+  new Date(expiresAtMs).toLocaleString(locale, {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
 
 /**
  * 订阅是否活跃。active=false 只表示订阅过期，不表示 Key 撤销；

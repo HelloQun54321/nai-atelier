@@ -30,10 +30,10 @@ import { useConfirmDialog } from './ConfirmDialog';
 import { clearImageDisplayPageOverride, DesktopImageColumns, getImageDisplayPageOverride, getMobileImageDisplayPreferences, IMAGE_DISPLAY_PAGES, ImageDisplayPage, MobileImageColumns, MobileImageLayout, setMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { anlasBudgetService, DEFAULT_ANLAS_BUDGET, getActiveKeyHash, useAnlasBudget } from '../services/anlasBudget';
 import { getNaiRuntimeConfig } from '../services/naiRuntime';
-import { isNovelaiSubscriptionActive, isActiveOpusSubscription, useNovelaiUsage } from '../services/naiUsage';
+import { formatSubscriptionExpiryDate, isNovelaiSubscriptionActive, isActiveOpusSubscription, subscriptionExpiryStatus, useNovelaiUsage } from '../services/naiUsage';
 import { AnlasBalanceBar } from './AnlasBalanceBar';
 import { useNaiChannelMode } from '../services/naiChannel';
-import { OpusUsageBar } from './OpusUsageBar';
+import { formatRelativeDuration, OpusUsageBar } from './OpusUsageBar';
 import { getCachedCloudQueuePreferences, getCloudQueuePreferences, setCloudQueuePreferences } from '../services/cloudQueue';
 import { naiKeyVault, NaiKeyEntry } from '../services/naiKeyVault';
 import { useNaiKeyPool } from '../services/naiKeyPool';
@@ -1351,6 +1351,17 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                   const activeKeySubscription = active
                     ? { info: currentSubscription, error: subscriptionError, loading: subscriptionLoading, refresh: refreshSubscription }
                     : null;
+                  const entrySubscription = active ? currentSubscription : (poolStatus?.info ?? null);
+                  const entryExpiry = entry.billingMode !== 'per-use'
+                    ? subscriptionExpiryStatus(entrySubscription)
+                    : { kind: 'none' as const, expiresAtMs: null, remainingMs: null };
+                  const keyExpiringSoon = entryExpiry.kind === 'expiring_soon';
+                  const expiryDateText = entryExpiry.expiresAtMs !== null
+                    ? formatSubscriptionExpiryDate(entryExpiry.expiresAtMs, getLanguage())
+                    : '';
+                  const expiryRemainingText = entryExpiry.remainingMs !== null && entryExpiry.remainingMs > 0
+                    ? formatRelativeDuration(Math.ceil(entryExpiry.remainingMs / 1000))
+                    : '';
                   const keyExpired = Boolean(activeKeySubscription)
                     && !activeKeySubscription!.loading
                     && !activeKeySubscription!.error
@@ -1395,9 +1406,22 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                             )}
                             {!entry.gatewayUrl && !entry.key.startsWith('pst-') && <span className="flex-none rounded-full bg-amber-100 px-1.5 py-0.5 text-micro font-bold text-amber-700 dark:bg-amber-950/50 dark:text-amber-300" title={t("NovelAI Key 应以 pst- 开头")}>{t("格式可疑")}</span>}
                             {keyExpired && <span className="flex-none rounded-full bg-amber-100 px-1.5 py-0.5 text-micro font-bold text-amber-700 dark:bg-amber-950/50 dark:text-amber-300" title={t(entry.gatewayUrl ? '成员分配额度与实际扣费以网关为准；点击刷新' : "免费权益已过期；Paid Anlas 可付费生成。")}>{t(entry.gatewayUrl ? '网关权益不可用' : "订阅过期")}</span>}
+                            {keyExpiringSoon && <span className="flex-none rounded-full bg-amber-100 px-1.5 py-0.5 text-micro font-bold text-amber-700 dark:bg-amber-950/50 dark:text-amber-300" title={t('订阅将在 {0} 后到期（{1}）', [expiryRemainingText, expiryDateText])}>{t("即将到期")}</span>}
                             {keyNonOpus && !entry.gatewayUrl && <span className="flex-none rounded-full bg-amber-100 px-1.5 py-0.5 text-micro font-bold text-amber-700 dark:bg-amber-950/50 dark:text-amber-300" title={t("当前订阅不是 Opus 档，无免费生成额度，按 Anlas 扣费生成")}>{t("非 Opus")}</span>}
                           </div>
                           <p className={revealed ? 'mt-0.5 select-all break-all font-mono text-meta text-gray-700 dark:text-gray-200' : 'mt-0.5 truncate font-mono text-meta text-gray-500 dark:text-gray-400'}>{revealed ? entry.key : maskNaiKeyForDisplay(entry.key)}</p>
+                          {entryExpiry.kind !== 'none' && (
+                            <p
+                              className={`mt-1 text-micro tabular-nums ${keyExpiringSoon || entryExpiry.kind === 'expired' ? 'font-medium text-amber-600 dark:text-amber-400' : 'text-gray-500 dark:text-gray-400'}`}
+                              title={entry.gatewayUrl ? t('共享订阅到期时间来自拼车网关绑定的上游账号') : undefined}
+                            >
+                              {entryExpiry.kind === 'expired'
+                                ? t('已于 {0} 到期', [expiryDateText])
+                                : keyExpiringSoon
+                                  ? t('订阅将在 {0} 后到期（{1}）', [expiryRemainingText, expiryDateText])
+                                  : t('订阅到期：{0}（剩余 {1}）', [expiryDateText, expiryRemainingText])}
+                            </p>
+                          )}
                         </div>
                       )}
                       <div className="flex flex-none flex-wrap items-center justify-end gap-1.5">

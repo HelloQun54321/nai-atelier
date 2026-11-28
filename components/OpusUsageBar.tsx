@@ -1,7 +1,7 @@
 import { t, useLanguage, getLanguage } from '../services/i18n';
 import React from 'react';
 import { RefreshCw } from 'lucide-react';
-import { isNovelaiSubscriptionInactive, NOVELAI_USAGE_REFRESH_EVENT, usageRefillStatus, usageRemainingImages, usageRemainingPercent, usageRingPercent, useNovelaiUsage } from '../services/naiUsage';
+import { formatSubscriptionExpiryDate, isNovelaiSubscriptionInactive, NOVELAI_USAGE_REFRESH_EVENT, subscriptionExpiryStatus, usageRefillStatus, usageRemainingImages, usageRemainingPercent, usageRingPercent, useNovelaiUsage } from '../services/naiUsage';
 import { useNaiKeyPool } from '../services/naiKeyPool';
 import { useNaiRuntime, isNaiRuntimeSyncUnhealthy, describeNaiRuntimeSyncProblem } from '../services/naiRuntime';
 
@@ -15,7 +15,7 @@ interface OpusUsageBarProps {
 
 const OPUS_RING_CIRCUMFERENCE = 2 * Math.PI * 16;
 
-const formatRefillDuration = (seconds: number): string => {
+export const formatRelativeDuration = (seconds: number): string => {
   if (seconds < 60) return t('不到 1 分钟');
   const totalMinutes = Math.round(seconds / 60);
   if (totalMinutes < 60) return t('{0}分钟', [totalMinutes]);
@@ -50,6 +50,13 @@ export const OpusUsageBar: React.FC<OpusUsageBarProps> = ({ collapsed, showDetai
   };
   // 订阅过期不等于 Key 失效；隐藏残留的免费额度，明确 Paid Anlas 付费路径。
   const expired = isNovelaiSubscriptionInactive(info);
+  const expiry = subscriptionExpiryStatus(info);
+  const expiringSoon = expiry.kind === 'expiring_soon';
+  const expiryDateText = expiry.expiresAtMs !== null ? formatSubscriptionExpiryDate(expiry.expiresAtMs, getLanguage()) : '';
+  const expiryRemainingText = expiry.remainingMs !== null && expiry.remainingMs > 0
+    ? formatRelativeDuration(Math.ceil(expiry.remainingMs / 1000))
+    : '';
+  const expiryWarningText = expiringSoon ? t('订阅将在 {0} 后到期（{1}）', [expiryRemainingText, expiryDateText]) : '';
   if (expired) {
     const paid = info?.trainingStepsLeft?.purchasedTrainingSteps;
     const balanceLabel = paid === undefined ? t(gateway ? '网关余额未知' : 'Paid Anlas 余额未知') : t(gateway ? '网关付费余额：{0} 点' : 'Paid Anlas：{0} 点', [paid.toLocaleString(getLanguage())]);
@@ -61,6 +68,7 @@ export const OpusUsageBar: React.FC<OpusUsageBarProps> = ({ collapsed, showDetai
       {showDetails && !collapsed ? <>
         <span className="flex items-center justify-between gap-2 text-xs font-medium"><span>{t(expiredLabel)}</span><RefreshCw aria-hidden="true" className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /></span>
         <span className="mt-3 grid grid-cols-2 gap-3 text-xs"><span className="min-w-0">{t("免费权益不可用")}</span><span className="min-w-0 break-words border-l border-gray-200 pl-3 tabular-nums dark:border-gray-700">{t(balanceLabel)}</span></span>
+        {expiryDateText && <span className="mt-2 block text-micro tabular-nums text-amber-600 dark:text-amber-400">{t("已于 {0} 到期", [expiryDateText])}</span>}
         {runtimeNote && <span className="mt-2 block text-micro text-gray-500 dark:text-gray-400">{t("费用规则沿用上次快照")}</span>}
         {error && <span className="mt-2 block break-words text-micro">{t("状态刷新失败：{0}，点按重试", [t(error)])}</span>}
         {showSyncTime && fetchedAt > 0 && <span className="mt-2 block text-micro text-gray-500 dark:text-gray-400">{t("最近同步 {0}", [new Date(fetchedAt).toLocaleTimeString(getLanguage(), { hour12: false })])}</span>}
@@ -80,7 +88,7 @@ export const OpusUsageBar: React.FC<OpusUsageBarProps> = ({ collapsed, showDetai
   const ringPercent = usage ? usageRingPercent(usage) : 0;
   const images = usage ? usageRemainingImages(usage, runtime.imagesPerPercent) : 0;
   const refill = usage ? usageRefillStatus(usage, gateway) : null;
-  const refillDuration = refill?.kind === 'recharging' && refill.secondsToFull !== null ? formatRefillDuration(refill.secondsToFull) : '';
+  const refillDuration = refill?.kind === 'recharging' && refill.secondsToFull !== null ? formatRelativeDuration(refill.secondsToFull) : '';
   const refillEtaAt = refill?.kind === 'recharging' && refill.secondsToFull !== null
     ? new Date((fetchedAt > 0 ? fetchedAt : Date.now()) + refill.secondsToFull * 1000).toLocaleString(getLanguage(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
     : '';
@@ -152,6 +160,7 @@ export const OpusUsageBar: React.FC<OpusUsageBarProps> = ({ collapsed, showDetai
           !usage ? error ? t('额度未知：{0}', [t(error)]) : t('正在同步…')
             : hasCapacity ? t('Opus 额度：{0}% / {1}%（约 {2} 张），按官方规则估算', [displayPercent, displayCapacity, images])
               : t('Opus 额度：{0}%（约 {1} 张），按官方规则估算', [displayPercent, images]),
+          ...(expiryWarningText ? [expiryWarningText] : []),
           ...(refillTooltipLine ? [refillTooltipLine] : []),
           ...(poolTooltipLine ? [poolTooltipLine] : []),
           t('成员分配额度与实际扣费以网关为准；点击刷新'),
@@ -163,6 +172,7 @@ export const OpusUsageBar: React.FC<OpusUsageBarProps> = ({ collapsed, showDetai
             : negative
               ? t('Opus 额度已用尽：所有生图将消耗 Anlas，额度恢复后自动回到免费生成')
               : t('Opus 额度：剩余 {0}%（约 {1} 张）', [percent, images])} · ${t('仅 V5 等新模型受限，V4.5 及以下不限')}`,
+          ...(expiryWarningText ? [expiryWarningText] : []),
           ...(refillTooltipLine ? [refillTooltipLine] : []),
           ...(poolTooltipLine ? [poolTooltipLine] : []),
           t('拼车账号额度全员共享，每分钟自动同步，点击立即刷新'),
@@ -201,7 +211,14 @@ export const OpusUsageBar: React.FC<OpusUsageBarProps> = ({ collapsed, showDetai
         <span className={`relative font-bold tabular-nums ${valueClass} ${syncBroken ? 'text-lg leading-none' : showDetails && !collapsed ? 'text-meta' : percent > 99 ? 'text-mini' : 'text-micro'}`}>
           {syncBroken ? '×' : usage ? `${displayPercent}%` : ''}
         </span>
+        {expiringSoon && !syncBroken && (
+          <span
+            aria-hidden="true"
+            className="absolute -right-0.5 -top-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-white bg-amber-500 text-[9px] font-bold leading-none text-white shadow-xs dark:border-gray-900"
+          >!</span>
+        )}
       </span>;
+  const baseAriaLabel = t(!info ? '生成额度 {0}' : 'Opus 额度 {0}', [syncBroken ? t('同步失败') : !usage ? t('正在同步') : negative ? t('已用尽') : `${displayPercent}%`]);
   return (
     <button
       type="button"
@@ -209,7 +226,7 @@ export const OpusUsageBar: React.FC<OpusUsageBarProps> = ({ collapsed, showDetai
       onClick={refreshAll}
       title={collapsed ? title : t("{0}（点击立即刷新）", [title])}
       aria-busy={loading}
-      aria-label={t(!info ? '生成额度 {0}' : 'Opus 额度 {0}', [syncBroken ? t('同步失败') : !usage ? t('正在同步') : negative ? t('已用尽') : `${displayPercent}%`])}
+      aria-label={expiryWarningText ? `${baseAriaLabel} · ${expiryWarningText}` : baseAriaLabel}
       className={`group relative min-h-12 w-full cursor-pointer select-none text-left outline-none transition hover:bg-gray-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 dark:hover:bg-gray-800 ${showDetails && !collapsed ? 'appearance-group rounded-xl border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-800/70' : `flex items-center border-b border-gray-200 py-1.5 dark:border-gray-800 ${collapsed ? 'justify-center px-0' : 'gap-2 px-2.5'}`}`}
     >
       {showDetails && !collapsed ? <>
@@ -247,6 +264,7 @@ export const OpusUsageBar: React.FC<OpusUsageBarProps> = ({ collapsed, showDetai
           {showSyncTime && fetchedAt > 0 && <span>{t("最近同步 {0}", [new Date(fetchedAt).toLocaleTimeString(getLanguage(), { hour12: false })])}</span>}
         </span>
         {error && <span className="mt-2 block break-words text-micro text-red-500 dark:text-red-400">{usage ? t("上次额度 {0}%（≈{1} 张）：{2}", [displayPercent, images, t(error)]) : t("额度未知：{0}", [t(error)])}</span>}
+        {expiryWarningText && <span className="mt-2 block text-micro font-medium tabular-nums text-amber-600 dark:text-amber-400">{expiryWarningText}</span>}
         {negative && <span className="mt-2 block text-micro text-red-500 dark:text-red-400">{t(gateway ? 'Opus 额度已用尽，请核对网关余额与策略' : "额度已用尽，生成将消耗 Anlas")}</span>}
       </> : <>
       {ring}

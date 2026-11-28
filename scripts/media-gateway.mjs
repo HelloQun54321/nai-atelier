@@ -1314,6 +1314,16 @@ const requestGatewayMemberQuota = async (authorization, signal = AbortSignal.tim
 export const fetchGatewayMemberQuota = async (authorization, signal = AbortSignal.timeout(10_000), requestRemote = fetch, gatewayUrl = '') =>
   (await requestGatewayMemberQuota(authorization, signal, requestRemote, gatewayUrl)).quota;
 
+const normalizeSubscriptionExpiresAt = (value) => {
+  if (value === null || value === undefined || value === '' || typeof value === 'boolean') return undefined;
+  const numeric = Number(value);
+  const milliseconds = Number.isFinite(numeric)
+    ? (numeric < 1e11 ? numeric * 1000 : numeric)
+    : Date.parse(String(value));
+  if (!Number.isFinite(milliseconds) || milliseconds <= 0) return undefined;
+  return Math.floor(milliseconds / 1000);
+};
+
 /**
  * 只保留前端需要的订阅字段，剥离 paymentProcessorData 等敏感/冗余数据，
  * usage 三个字段与 NovelAI Web 应用的 Opus 限额映射一一对应。
@@ -1326,6 +1336,7 @@ export const sanitizeNovelAiSubscription = (payload, gatewayUrl = '', gatewayQuo
   const timeUntilNextPercent = Number(usage?.timeUntilNextPercent);
   const active = payload?.active === true;
   const tier = Number(payload?.tier) || 0;
+  const expiresAt = normalizeSubscriptionExpiresAt(payload?.expiresAt);
   const isActiveOpus = active && tier >= 3;
   const balance = payload?.trainingStepsLeft;
   const balanceKnown = balance && Number.isFinite(balance.fixedTrainingStepsLeft) && balance.fixedTrainingStepsLeft >= 0
@@ -1345,6 +1356,7 @@ export const sanitizeNovelAiSubscription = (payload, gatewayUrl = '', gatewayQuo
     ...(gatewayManagedWallet ? { gatewayManagedWallet: true } : {}),
     tier,
     active,
+    ...(expiresAt !== undefined ? { expiresAt } : {}),
     ...(balanceKnown ? { trainingStepsLeft: { fixedTrainingStepsLeft: balance.fixedTrainingStepsLeft, purchasedTrainingSteps: balance.purchasedTrainingSteps } } : {}),
     usage: isActiveOpus && usage && Number.isFinite(percent) ? {
       percent,

@@ -1022,12 +1022,17 @@ test('NovelAI V4.5 costs follow Opus free limits and current web formula', () =>
 
 test('过期订阅保留 Paid Anlas，隐藏残留免费额度并只透传余额字段', () => {
   const balance = { fixedTrainingStepsLeft: 0, purchasedTrainingSteps: 420, privateField: 'omit' };
-  const info = sanitizeNovelAiSubscription({ active: false, tier: 0, usage: { percent: 100 }, trainingStepsLeft: balance, paymentProcessorData: { secret: 'omit' } });
+  const info = sanitizeNovelAiSubscription({ active: false, tier: 0, expiresAt: 1760000000, usage: { percent: 100 }, trainingStepsLeft: balance, paymentProcessorData: { secret: 'omit' } });
   assert.equal(info.active, false);
+  assert.equal(info.expiresAt, 1760000000);
   assert.equal(info.usage, undefined);
   assert.deepEqual(info.trainingStepsLeft, { fixedTrainingStepsLeft: 0, purchasedTrainingSteps: 420 });
   assert.equal('paymentProcessorData' in info, false);
   assert.equal(sanitizeNovelAiSubscription({ active: false }).trainingStepsLeft, undefined);
+  assert.equal(sanitizeNovelAiSubscription({ active: false, expiresAt: 0 }).expiresAt, undefined);
+  assert.equal(sanitizeNovelAiSubscription({ active: true, expiresAt: 1790674321000 }).expiresAt, 1790674321);
+  assert.equal(sanitizeNovelAiSubscription({ active: true, expiresAt: '2026-12-01T00:00:00Z' }).expiresAt, Math.floor(Date.parse('2026-12-01T00:00:00Z') / 1000));
+  assert.equal(sanitizeNovelAiSubscription({ active: true, expiresAt: false }).expiresAt, undefined);
   assert.equal(sanitizeNovelAiSubscription({ trainingStepsLeft: { fixedTrainingStepsLeft: null, purchasedTrainingSteps: -1 } }).trainingStepsLeft, undefined);
 });
 

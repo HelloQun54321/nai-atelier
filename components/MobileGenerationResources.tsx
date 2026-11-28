@@ -2,12 +2,12 @@ import { t, useLanguage, getLanguage } from '../services/i18n';
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronUp, Gem, LoaderCircle } from 'lucide-react';
 import type { useAnlasBudget } from '../services/anlasBudget';
-import { isActiveOpusSubscription, usageRemainingPercent, usageRingPercent, type useNovelaiUsage } from '../services/naiUsage';
+import { formatSubscriptionExpiryDate, isActiveOpusSubscription, subscriptionExpiryStatus, usageRemainingPercent, usageRingPercent, type useNovelaiUsage } from '../services/naiUsage';
 import { useNaiChannelMode } from '../services/naiChannel';
 import { describeNaiRuntimeSyncProblem, isNaiRuntimeSyncUnhealthy, type NaiRuntimeConfig } from '../services/naiRuntime';
 import { naiKeyVault } from '../services/naiKeyVault';
 import { AnlasBalanceBar, compactPoints, officialAnlasBalance } from './AnlasBalanceBar';
-import { OpusUsageBar } from './OpusUsageBar';
+import { formatRelativeDuration, OpusUsageBar } from './OpusUsageBar';
 import { MobileBottomSheet } from './MobileUI';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { isTopmostModal } from './useModalA11y';
@@ -60,6 +60,12 @@ export const MobileGenerationResources: React.FC<MobileGenerationResourcesProps>
 
   const { info, usage, loading, error, fetchedAt } = subscription;
   const gateway = info?.source === 'gateway';
+  const expiry = subscriptionExpiryStatus(info);
+  const expiringSoon = expiry.kind === 'expiring_soon';
+  const expiryDateText = expiry.expiresAtMs !== null ? formatSubscriptionExpiryDate(expiry.expiresAtMs, getLanguage()) : '';
+  const expiryRemainingText = expiry.remainingMs !== null && expiry.remainingMs > 0
+    ? formatRelativeDuration(Math.ceil(expiry.remainingMs / 1000))
+    : '';
   const percent = usage ? usageRemainingPercent(usage) : 0;
   const ringPercent = usage ? usageRingPercent(usage) : 0;
   const displayPercent = gateway ? percent.toFixed(1) : percent;
@@ -74,13 +80,13 @@ export const MobileGenerationResources: React.FC<MobileGenerationResourcesProps>
   const balanceText = total === null ? loading ? '…' : t('未知') : `${compactPoints(total)}${error ? t('（旧值）') : ''}`;
   const summary = !apiKey ? t('未配置 Key')
     : gatewayManaged
-      ? t('余额 {0} · {1}{2}', [balanceText, opusText, ''])
-      : t('预算 {0} · 余额 {1} · {2}{3}', [budget.loading ? '…' : compactPoints(budget.remaining), balanceText, opusText, '']);
-  // 收起时只保留两组标签和数值；旧值／过期／失败用颜色与符号标记，规则快照信息仅收进详情。
+      ? t('余额 {0} · {1}{2}', [balanceText, opusText, expiringSoon ? ` · ${t('即将到期')}` : ''])
+      : t('预算 {0} · 余额 {1} · {2}{3}', [budget.loading ? '…' : compactPoints(budget.remaining), balanceText, opusText, expiringSoon ? ` · ${t('即将到期')}` : '']);
+  // 收起时只保留两组标签和数值；旧值／过期／临期／失败用颜色与符号标记，规则快照信息仅收进详情。
   const footerBudget = !apiKey ? '—' : budget.loading ? '…' : compactPoints(budget.remaining);
   const footerBalance = !apiKey || total === null ? '—' : compactPoints(total);
   const footerQuota = apiKey && isActiveOpusSubscription(info) && usage ? `${displayPercent}%` : '—';
-  const warning = Boolean(apiKey && (error || info?.active === false));
+  const warning = Boolean(apiKey && (error || info?.active === false || expiringSoon));
   const footerTone = warning ? 'text-amber-600 dark:text-amber-400'
     : usage?.isNegative ? 'text-red-600 dark:text-red-400'
       : usage && ringPercent <= 20 ? 'text-amber-600 dark:text-amber-400' : 'text-gray-500 dark:text-gray-400';
@@ -111,6 +117,14 @@ export const MobileGenerationResources: React.FC<MobileGenerationResourcesProps>
         </div>
         <dl className="mt-4 grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-3 gap-y-2 text-meta text-gray-500 dark:text-gray-400">
           <dt>{t("订阅状态")}</dt><dd className="min-w-0 break-words text-gray-700 dark:text-gray-300">{!apiKey ? t("未配置 Key") : !info ? t("尚未同步") : info.active === false ? t(gateway ? '网关权益不可用' : "订阅过期") : gateway ? t('网关成员') : isActiveOpusSubscription(info) ? 'Opus' : t("非 Opus")}</dd>
+          {expiry.kind !== 'none' && <>
+            <dt>{t("订阅到期")}</dt>
+            <dd className={`min-w-0 break-words tabular-nums ${expiringSoon || expiry.kind === 'expired' ? 'font-medium text-amber-600 dark:text-amber-400' : 'text-gray-700 dark:text-gray-300'}`}>
+              {expiry.kind === 'expired'
+                ? t('已于 {0} 到期', [expiryDateText])
+                : t('{0}（剩余 {1}）', [expiryDateText, expiryRemainingText])}
+            </dd>
+          </>}
           <dt>{t("最近成功同步")}</dt><dd className="min-w-0 break-words tabular-nums">{fetchedAt > 0 ? new Date(fetchedAt).toLocaleString(getLanguage(), { hour12: false }) : t("尚未同步")}</dd>
         </dl>
         {runtimeFallback && runtime && <p role="status" className="mt-2 text-xs text-gray-500 dark:text-gray-400">{t("费用规则沿用上次快照（{0}），不影响正常生图", [describeNaiRuntimeSyncProblem(runtime)])}</p>}
@@ -140,6 +154,7 @@ export const MobileGenerationResources: React.FC<MobileGenerationResourcesProps>
               className={usage?.isNegative || error ? 'text-red-500' : ringPercent <= 20 ? 'text-amber-500' : 'text-emerald-500'} />
           </svg>
           <span className="relative text-tiny font-bold tabular-nums">{error ? '!' : footerQuota === '—' ? '—' : footerQuota.replace('%', '')}</span>
+          {expiringSoon && !error && <span className="absolute -right-0.5 -top-0.5 flex h-3 w-3 items-center justify-center rounded-full border border-white bg-amber-500 text-[8px] font-bold leading-none text-white dark:border-gray-900">!</span>}
         </span>
       </button>
       {sheet}

@@ -7,6 +7,9 @@ import {
   isNovelaiSubscriptionInactive,
   NOVELAI_USAGE_REFRESH_EVENT,
   requestNovelaiSubscription,
+  SUBSCRIPTION_EXPIRY_WARNING_MS,
+  subscriptionExpiresAtMs,
+  subscriptionExpiryStatus,
   usageRefillStatus,
   usageRingPercent,
   useNovelaiUsage,
@@ -88,6 +91,38 @@ describe('订阅健康判定', () => {
     expect(usageRefillStatus({ percent: 25, isNegative: false, timeUntilNextPercent: 6048 }, true)).toMatchObject({
       kind: 'unknown', secondsToFull: null,
     });
+  });
+
+  it('subscriptionExpiryStatus 准确判定 24 小时临期警告、已过期与缺省边界', () => {
+    const now = 1_795_000_000_000;
+    expect(subscriptionExpiresAtMs(null)).toBeNull();
+    expect(subscriptionExpiresAtMs({ expiresAt: 0 })).toBeNull();
+    expect(subscriptionExpiresAtMs({ expiresAt: -10 })).toBeNull();
+    expect(subscriptionExpiresAtMs({ expiresAt: 1_795_000_000 })).toBe(now);
+    expect(subscriptionExpiresAtMs({ expiresAt: now })).toBe(now);
+
+    // 活跃订阅超过 24 小时：正常态，不触发警告。
+    expect(subscriptionExpiryStatus({ active: true, expiresAt: Math.floor((now + SUBSCRIPTION_EXPIRY_WARNING_MS + 60_000) / 1000) }, now)).toEqual({
+      kind: 'active',
+      expiresAtMs: now + SUBSCRIPTION_EXPIRY_WARNING_MS + 60_000,
+      remainingMs: SUBSCRIPTION_EXPIRY_WARNING_MS + 60_000,
+    });
+
+    // 活跃订阅刚好 24 小时与 24 小时内：触发临期警告。
+    expect(subscriptionExpiryStatus({ active: true, expiresAt: Math.floor((now + SUBSCRIPTION_EXPIRY_WARNING_MS) / 1000) }, now).kind).toBe('expiring_soon');
+    expect(subscriptionExpiryStatus({ active: true, expiresAt: Math.floor((now + 3_600_000) / 1000) }, now)).toEqual({
+      kind: 'expiring_soon',
+      expiresAtMs: now + 3_600_000,
+      remainingMs: 3_600_000,
+    });
+
+    // 已到点或 active=false：判为 expired，不误报 24h 临期。
+    expect(subscriptionExpiryStatus({ active: true, expiresAt: Math.floor(now / 1000) }, now).kind).toBe('expired');
+    expect(subscriptionExpiryStatus({ active: false, expiresAt: Math.floor((now + 3_600_000) / 1000) }, now).kind).toBe('expired');
+
+    // 无 expiresAt 或拼车网关归零：返回 none。
+    expect(subscriptionExpiryStatus({ active: true }, now)).toEqual({ kind: 'none', expiresAtMs: null, remainingMs: null });
+    expect(subscriptionExpiryStatus({ active: false, expiresAt: 0 }, now)).toEqual({ kind: 'none', expiresAtMs: null, remainingMs: null });
   });
 });
 
