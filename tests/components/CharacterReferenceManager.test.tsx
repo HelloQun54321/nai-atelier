@@ -15,8 +15,9 @@ const rules = vi.hoisted(() => ({
     characterReferenceStrengthMax: 2,
   },
   listOverride: undefined as ((archived: boolean) => Promise<unknown[]>) | undefined,
+  referencesOverride: undefined as ((id: string) => Promise<{ sources: string[]; unreadableSources: string[] }>) | undefined,
   confirm: vi.fn(async (_options?: unknown) => true),
-  remove: vi.fn(async (_id: string) => ({ success: true })),
+  remove: vi.fn(async (_id: string, _force?: boolean) => ({ success: true })),
   folders: {
     state: { revision: 1, folders: [{ id: 'role', name: '角色', parentId: null }], assignments: { ref: ['role'] } as Record<string, string[]> },
     ready: true, busy: false, error: '', save: vi.fn(async (_next?: unknown) => undefined),
@@ -30,11 +31,13 @@ vi.mock('../../services/characterReferenceService', () => ({ characterReferenceS
   list: async (_query: string, archived: boolean) => rules.listOverride ? rules.listOverride(archived) : archived ? [] : [{ id: 'ref', name: '已有角色参考名字', originalImageUrl: '/synthetic.png', defaultStrength: 0.6, defaultFidelity: 0.6, createdAt: 0 }],
   rename: async (id: string, name: string) => ({ item: { id, name } }),
   archive: async () => ({ success: true }),
-  remove: (id: string) => rules.remove(id),
+  references: async (id: string) => rules.referencesOverride ? rules.referencesOverride(id) : { sources: [], unreadableSources: [] },
+  remove: (id: string, force?: boolean) => rules.remove(id, force),
 } }));
 afterEach(() => {
   cleanup();
   rules.listOverride = undefined;
+  rules.referencesOverride = undefined;
   rules.modelCapabilities = {
     supportsCharacterReferences: true,
     supportsCharacterReferenceInpainting: true,
@@ -172,7 +175,7 @@ it('详情页可以按目录归类，勾选状态来自当前归属', async () =
   expect(checked.checked).toBe(true);
 });
 
-it('已归档的参考可以永久删除，删除前给出引用说明', async () => {
+it('已归档的参考可以永久删除，无引用时走常规确认', async () => {
   rules.listOverride = async archived => archived
     ? [{ id: 'old', name: '旧参考', originalImageUrl: '/synthetic.png', defaultStrength: 1, defaultFidelity: 1, archived: true, createdAt: 0 }]
     : [];
@@ -180,9 +183,31 @@ it('已归档的参考可以永久删除，删除前给出引用说明', async (
   fireEvent.click(screen.getByRole('button', { name: /精准参考/ }));
   fireEvent.click(await screen.findByRole('tab', { name: '已归档' }));
   fireEvent.click(await screen.findByRole('button', { name: /旧参考/ }));
+  expect(await screen.findByText('未发现引用，可直接永久删除。')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '永久删除这张参考' }));
   await waitFor(() => expect(rules.confirm).toHaveBeenCalledWith(expect.objectContaining({ rememberKey: 'character-reference.delete' })));
-  await waitFor(() => expect(rules.remove).toHaveBeenCalledWith('old'));
+  await waitFor(() => expect(rules.remove).toHaveBeenCalledWith('old', undefined));
+});
+
+it('已归档参考存在全库引用时在详情页直接展示来源，用户确认后强制删除', async () => {
+  rules.listOverride = async archived => archived
+    ? [{ id: 'used', name: '被引用参考', originalImageUrl: '/synthetic.png', defaultStrength: 1, defaultFidelity: 1, archived: true, createdAt: 0 }]
+    : [];
+  rules.referencesOverride = async () => ({ sources: ['历史', '风格串'], unreadableSources: [] });
+  rules.confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const setParams = vi.fn();
+  render(<CharacterReferenceManager params={referenceParams([{ assetId: 'used', assetName: '被引用参考', type: 'character', strength: 1, fidelity: 1 }])} setParams={setParams} markChange={vi.fn()} notify={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: /精准参考/ }));
+  fireEvent.click(await screen.findByRole('tab', { name: '已归档' }));
+  fireEvent.click(await screen.findByRole('button', { name: '详情' }));
+  expect(await screen.findByText(/当前仍被引用：.*历史.*风格串.*当前实验室草稿/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '永久删除这张参考' }));
+  await waitFor(() => expect(rules.confirm).toHaveBeenCalledTimes(1));
+  expect(rules.confirm.mock.calls[0][0]).not.toHaveProperty('rememberKey');
+  expect(rules.remove).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '永久删除这张参考' }));
+  await waitFor(() => expect(rules.remove).toHaveBeenCalledWith('used', true));
+  expect(setParams).toHaveBeenCalledWith(expect.objectContaining({ characterReferences: { enabled: false, slots: [] } }));
 });
 
 it('V5 隐藏保真滑块、扩展强度到 5 且支持优先同款服装；V4.5 跳过服装参考且不计费', async () => {

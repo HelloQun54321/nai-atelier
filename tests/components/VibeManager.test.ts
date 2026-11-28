@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { VibeManager } from '../../components/VibeManager';
 import type { NAIParams, VibeAsset, VibeSelection } from '../../types';
 import type { ExportReceipt } from '../../services/exportLocation';
-const fixtures = vi.hoisted(() => ({ groupsOverride: undefined as (() => Promise<unknown[]>) | undefined, listOverride: undefined as ((archived: boolean) => Promise<VibeAsset[]>) | undefined, encodingCost: 2, needsEncoding: false, multipleModels: false, multipleVariants: false, secondAsset: false, archived: false, unknownInformation: false, encode: vi.fn(), download: vi.fn<(asset: VibeAsset) => Promise<ExportReceipt>>(async () => ({ saved: true, cancelled: false })), downloadGroup: vi.fn<(name: string, slots: VibeSelection[], normalize: boolean) => Promise<ExportReceipt>>(async () => ({ saved: true, cancelled: false })), delete: vi.fn(), deleteEncoding: vi.fn(), importFile: vi.fn(), resolveParams: vi.fn(), confirm: vi.fn(async (_options?: unknown) => true), refresh: vi.fn(async () => ({ active: false, tier: 0 })) }));
+const fixtures = vi.hoisted(() => ({ groupsOverride: undefined as (() => Promise<unknown[]>) | undefined, listOverride: undefined as ((archived: boolean) => Promise<VibeAsset[]>) | undefined, referencesOverride: undefined as ((id: string, encodingId?: string) => Promise<{ sources: string[]; unreadableSources: string[] }>) | undefined, encodingCost: 2, needsEncoding: false, multipleModels: false, multipleVariants: false, secondAsset: false, archived: false, unknownInformation: false, encode: vi.fn(), download: vi.fn<(asset: VibeAsset) => Promise<ExportReceipt>>(async () => ({ saved: true, cancelled: false })), downloadGroup: vi.fn<(name: string, slots: VibeSelection[], normalize: boolean) => Promise<ExportReceipt>>(async () => ({ saved: true, cancelled: false })), delete: vi.fn(), deleteEncoding: vi.fn(), importFile: vi.fn(), resolveParams: vi.fn(), confirm: vi.fn(async (_options?: unknown) => true), refresh: vi.fn(async () => ({ active: false, tier: 0 })) }));
 
 vi.mock('../../services/naiRuntime', () => ({ useNaiRuntime: () => ({ billing: { vibeEncodingCost: fixtures.encodingCost, freeVibeCount: 4, extraVibeCost: 2 } }) }));
 vi.mock('../../services/naiModels', () => ({ getRuntimeNaiModelInfo: () => ({ supportsVibes: true }) }));
@@ -15,6 +15,7 @@ vi.mock('../../components/ConfirmDialog', () => ({ useConfirmDialog: () => fixtu
 vi.mock('../../services/vibeService', () => ({ vibeService: {
   list: async (_query: string, archived: boolean) => { if (fixtures.listOverride) return fixtures.listOverride(archived); return archived !== fixtures.archived ? [] : [{ id: 'new', name: '新 Vibe', hasOriginal: true, defaultStrength: 0.6, archived: fixtures.archived, encodings: fixtures.needsEncoding ? [] : [{ id: 'new-encoded', model: 'nai-diffusion-4-5-full', informationExtracted: 1, informationKnown: !fixtures.unknownInformation }, ...(fixtures.multipleModels ? [{ id: 'curated-encoded', model: 'nai-diffusion-4-5-curated', informationExtracted: 1 }] : []), ...(fixtures.multipleVariants ? [0.6, 0.5, 0.4].map(informationExtracted => ({ id: `encoding-${informationExtracted}`, model: 'nai-diffusion-4-5-full', informationExtracted })) : [])] }, ...(fixtures.secondAsset ? [{ id: 'other', name: '另一 Vibe', hasOriginal: true, defaultStrength: 0.6, archived: fixtures.archived, encodings: [] }] : [])]; },
   listGroups: async () => fixtures.groupsOverride ? fixtures.groupsOverride() : [{ id: 'group-five', name: '五图组合', slots: Array.from({ length: 5 }, (_, i) => ({ vibeId: `v-${i}`, encodingId: `e-${i}`, informationExtracted: 1, strength: 0.2 })), normalizeStrengths: true }],
+  references: async (id: string, encodingId?: string) => fixtures.referencesOverride ? fixtures.referencesOverride(id, encodingId) : { sources: [], unreadableSources: [] },
   encode: fixtures.encode,
   download: fixtures.download,
   downloadGroup: fixtures.downloadGroup,
@@ -23,7 +24,7 @@ vi.mock('../../services/vibeService', () => ({ vibeService: {
   delete: fixtures.delete,
   deleteEncoding: fixtures.deleteEncoding,
 } }));
-afterEach(() => { cleanup(); fixtures.groupsOverride = undefined; fixtures.listOverride = undefined; window.history.replaceState({}, ""); localStorage.clear(); sessionStorage.clear(); vi.restoreAllMocks(); fixtures.encodingCost = 2; fixtures.needsEncoding = false; fixtures.multipleModels = false; fixtures.multipleVariants = false; fixtures.secondAsset = false; fixtures.archived = false; fixtures.unknownInformation = false; fixtures.encode.mockReset(); fixtures.download.mockReset().mockResolvedValue({ saved: true, cancelled: false }); fixtures.downloadGroup.mockReset().mockResolvedValue({ saved: true, cancelled: false }); fixtures.delete.mockReset(); fixtures.deleteEncoding.mockReset(); fixtures.importFile.mockReset(); fixtures.resolveParams.mockReset(); fixtures.confirm.mockReset().mockResolvedValue(true); fixtures.refresh.mockClear(); });
+afterEach(() => { cleanup(); fixtures.groupsOverride = undefined; fixtures.listOverride = undefined; fixtures.referencesOverride = undefined; window.history.replaceState({}, ""); localStorage.clear(); sessionStorage.clear(); vi.restoreAllMocks(); fixtures.encodingCost = 2; fixtures.needsEncoding = false; fixtures.multipleModels = false; fixtures.multipleVariants = false; fixtures.secondAsset = false; fixtures.archived = false; fixtures.unknownInformation = false; fixtures.encode.mockReset(); fixtures.download.mockReset().mockResolvedValue({ saved: true, cancelled: false }); fixtures.downloadGroup.mockReset().mockResolvedValue({ saved: true, cancelled: false }); fixtures.delete.mockReset(); fixtures.deleteEncoding.mockReset(); fixtures.importFile.mockReset(); fixtures.resolveParams.mockReset(); fixtures.confirm.mockReset().mockResolvedValue(true); fixtures.refresh.mockClear(); });
 const slots = Array.from({ length: 4 }, (_, i) => ({ vibeId: `v-${i}`, encodingId: `e-${i}`, informationExtracted: 1, strength: 0.2 }));
 const params: NAIParams = { model: 'nai-diffusion-4-5-full', steps: 28, width: 832, height: 1216, scale: 5, sampler: 'k_euler_ancestral',
   vibes: { enabled: true, normalizeStrengths: true, slots } };
@@ -281,19 +282,31 @@ describe('Vibe 导出回执与永久删除', () => {
     expect(fixtures.delete).not.toHaveBeenCalled();
   });
 
-  it.each(['asset', 'encoding', 'legacy', 'unknown-id'])('当前禁用草稿引用 %s 时拒绝删除，不自动解绑', async entry => {
+  it.each(['asset', 'encoding', 'legacy', 'unknown-id'])('当前禁用草稿引用 %s 时在确认弹窗标出引用来源，取消保留、确认后强制删除并清理草稿槽位', async entry => {
     fixtures.archived = true;
+    fixtures.confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    fixtures.delete.mockResolvedValue({ success: true, id: 'new' });
+    fixtures.deleteEncoding.mockResolvedValue({ success: true, item: { id: 'new', name: '新 Vibe', archived: true, encodings: [] }, encodingId: 'new-encoded' });
     const slot = { vibeId: 'new', encodingId: entry === 'legacy' ? '' : entry === 'unknown-id' ? 'unresolved-encoding' : 'new-encoded', informationKnown: !['legacy', 'unknown-id'].includes(entry), informationExtracted: 1, strength: 0.6 };
     const setParams = vi.fn(), notify = vi.fn();
     render(React.createElement(VibeManager, { params: { ...params, vibes: { enabled: false, normalizeStrengths: true, slots: [slot] } }, setParams, notify, markChange: vi.fn(), apiKey: 'synthetic' }));
     await openDetail();
-    fireEvent.click(screen.getByRole('button', { name: entry === 'asset' ? '永久删除氛围参考' : /永久删除编码/ }));
-    await waitFor(() => expect(notify).toHaveBeenCalledWith(expect.stringContaining('当前实验室草稿'), 'error'));
-    expect(fixtures.confirm).not.toHaveBeenCalled(); expect(fixtures.delete).not.toHaveBeenCalled(); expect(fixtures.deleteEncoding).not.toHaveBeenCalled(); expect(setParams).not.toHaveBeenCalled();
+    expect(await screen.findByText(/当前仍被引用：.*当前实验室草稿/)).toBeTruthy();
+    const trigger = screen.getByRole('button', { name: entry === 'asset' ? '永久删除氛围参考' : /永久删除编码/ });
+    fireEvent.click(trigger);
+    await waitFor(() => expect(fixtures.confirm).toHaveBeenCalledTimes(1));
+    expect(fixtures.confirm.mock.calls[0][0]).toEqual(expect.objectContaining({ tone: 'danger', message: expect.stringContaining('当前实验室草稿') }));
+    expect(fixtures.confirm.mock.calls[0][0]).not.toHaveProperty('rememberKey');
+    expect(fixtures.delete).not.toHaveBeenCalled(); expect(fixtures.deleteEncoding).not.toHaveBeenCalled(); expect(setParams).not.toHaveBeenCalled();
+    fireEvent.click(trigger);
+    if (entry === 'asset') await waitFor(() => expect(fixtures.delete).toHaveBeenCalledWith('new', true));
+    else await waitFor(() => expect(fixtures.deleteEncoding).toHaveBeenCalledWith('new', 'new-encoded', true));
+    expect(setParams).toHaveBeenCalledWith(expect.objectContaining({ vibes: expect.objectContaining({ slots: [] }) }));
   });
 
-  it.each(['session-workspace', 'local-workspace', 'pending-import', 'clipboard', 'update-backup', 'damaged', 'unreadable'])('本浏览器 %s 未核对通过时保留资产', async source => {
+  it.each(['session-workspace', 'local-workspace', 'pending-import', 'clipboard', 'update-backup', 'damaged', 'unreadable'])('本浏览器 %s 存在引用或不可读时弹出二次确认提示原因，取消则保留资产', async source => {
     fixtures.archived = true;
+    fixtures.confirm.mockResolvedValue(false);
     const draft = { params: { vibes: { enabled: false, slots: [{ vibeId: 'new', encodingId: 'new-encoded' }] } } };
     const workspace = { textToImage: {}, edits: { 'image-to-image': draft } };
     if (source === 'session-workspace') sessionStorage.setItem('nai-lab-workspace-v1:synthetic', JSON.stringify(workspace));
@@ -309,22 +322,28 @@ describe('Vibe 导出回执与永久删除', () => {
     const notify = vi.fn();
     render(React.createElement(VibeManager, { params, setParams: vi.fn(), notify, markChange: vi.fn(), apiKey: 'synthetic' }));
     await openDetail(); fireEvent.click(screen.getByRole('button', { name: '永久删除氛围参考' }));
-    await waitFor(() => expect(notify).toHaveBeenCalledWith(expect.stringMatching(/引用|无法核对/), 'error'));
-    expect(fixtures.delete).not.toHaveBeenCalled(); expect(fixtures.confirm).not.toHaveBeenCalled();
+    await waitFor(() => expect(fixtures.confirm).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringMatching(/引用|无法核对/) })));
+    expect(fixtures.confirm.mock.calls[0][0]).not.toHaveProperty('rememberKey');
+    expect(fixtures.delete).not.toHaveBeenCalled();
   });
 
-  it('单编码删除409保留内容并显示引用原因，成功只替换返回的资产', async () => {
+  it('单编码删除遇 409 引用冲突时再次展示原因，确认后强制删除并替换返回资产', async () => {
     fixtures.archived = true; fixtures.unknownInformation = true;
-    fixtures.deleteEncoding.mockRejectedValueOnce(Object.assign(new Error('这份编码仍被历史引用，不能永久删除'), { status: 409 })).mockResolvedValueOnce({ success: true, item: { id: 'new', name: '新 Vibe', archived: true, encodings: [] } });
+    fixtures.confirm.mockResolvedValueOnce(true).mockResolvedValueOnce(false).mockResolvedValueOnce(true).mockResolvedValueOnce(true);
+    fixtures.deleteEncoding
+      .mockRejectedValueOnce(Object.assign(new Error('这份编码仍被历史引用，不能永久删除'), { status: 409 }))
+      .mockRejectedValueOnce(Object.assign(new Error('这份编码仍被历史引用，不能永久删除'), { status: 409 }))
+      .mockResolvedValueOnce({ success: true, item: { id: 'new', name: '新 Vibe', archived: true, encodings: [] } });
     const notify = vi.fn();
     render(React.createElement(VibeManager, { params, setParams: vi.fn(), notify, markChange: vi.fn(), apiKey: 'synthetic' }));
     await openDetail(); fireEvent.click(screen.getByRole('button', { name: /永久删除编码/ }));
-    await waitFor(() => expect(notify).toHaveBeenCalledWith('这份编码仍被历史引用，不能永久删除', 'error'));
+    await waitFor(() => expect(fixtures.confirm).toHaveBeenCalledTimes(2));
+    expect(fixtures.confirm.mock.calls[1][0]).toEqual(expect.objectContaining({ message: expect.stringContaining('历史') }));
     expect(screen.getByRole('button', { name: /永久删除编码/ })).toHaveProperty('disabled', false);
     fireEvent.click(screen.getByRole('button', { name: /永久删除编码/ }));
     await waitFor(() => expect(notify).toHaveBeenCalledWith('已永久删除编码'));
     expect(screen.queryByRole('button', { name: /永久删除编码/ })).toBeNull();
-    expect(fixtures.deleteEncoding).toHaveBeenCalledWith('new', 'new-encoded'); expect(fixtures.delete).not.toHaveBeenCalled();
+    expect(fixtures.deleteEncoding).toHaveBeenLastCalledWith('new', 'new-encoded', true); expect(fixtures.delete).not.toHaveBeenCalled();
     expect(fixtures.confirm).toHaveBeenCalledWith(expect.objectContaining({ rememberKey: 'vibe-encoding.delete' }));
   });
 
@@ -341,9 +360,10 @@ describe('Vibe 导出回执与永久删除', () => {
     expect(screen.getByRole('button', { name: '永久删除编码 nai-diffusion-4-5-full · 0.60' })).toBeTruthy();
   });
 
-  it.each(['new-reference', 'close'])('删除确认期间 %s 后不继续删除', async action => {
+  it.each(['new-reference', 'close'])('删除确认期间 %s 后不直接删除（新增引用须再次确认）', async action => {
     fixtures.archived = true;
-    const confirm = Promise.withResolvers<boolean>(); fixtures.confirm.mockReturnValue(confirm.promise);
+    const confirm = Promise.withResolvers<boolean>();
+    fixtures.confirm.mockReturnValueOnce(confirm.promise).mockResolvedValueOnce(false);
     const notify = vi.fn();
     const props = { params, setParams: vi.fn(), notify, markChange: vi.fn(), apiKey: 'synthetic' };
     const view = render(React.createElement(VibeManager, props));
@@ -353,7 +373,10 @@ describe('Vibe 导出回执与永久删除', () => {
     else fireEvent.click(screen.getByRole('button', { name: '关闭' }));
     await act(async () => confirm.resolve(true));
     expect(fixtures.delete).not.toHaveBeenCalled();
-    if (action === 'new-reference') expect(notify).toHaveBeenCalledWith(expect.stringContaining('当前实验室草稿'), 'error');
+    if (action === 'new-reference') {
+      await waitFor(() => expect(fixtures.confirm).toHaveBeenCalledTimes(2));
+      expect(fixtures.confirm.mock.calls[1][0]).toEqual(expect.objectContaining({ message: expect.stringContaining('当前实验室草稿') }));
+    }
   });
 
   it('删除请求在途关闭换详情，迟到成功不关闭新详情', async () => {

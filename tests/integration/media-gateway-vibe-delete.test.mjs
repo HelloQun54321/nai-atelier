@@ -233,6 +233,30 @@ test('Vibe 永久删除清理编码缓存，另一端旧草稿必须重新读持
   assert.equal(reads, 2); assert.equal(generated, 2);
 });
 
+test('Vibe 引用查询合并创作助手草稿，显式 force=1 跳过草稿阻塞并转发给 Worker', async t => {
+  t.mock.method(PromptAgentService.prototype, 'assertVibeNotReferenced', async () => {
+    throw Object.assign(new Error('创作助手草稿或待确认操作仍在引用此 Vibe，无法永久删除'), { status: 409 });
+  });
+  const f = await fixture(t, (req, res) => {
+    if (req.method === 'GET' && req.url === '/api/vibes/synthetic/references') {
+      res.end(JSON.stringify({ sources: ['历史'], unreadableSources: [] }));
+      return true;
+    }
+    if (req.method === 'DELETE') {
+      res.end(JSON.stringify({ success: true, path: req.url }));
+      return true;
+    }
+    return false;
+  });
+  const refsRes = await f.request('/api/vibes/synthetic/references');
+  assert.equal(refsRes.status, 200);
+  assert.deepEqual(await refsRes.json(), { sources: ['历史', '创作助手草稿'], unreadableSources: [] });
+  assert.equal((await f.request('/api/vibes/synthetic', 'DELETE')).status, 409);
+  const forced = await f.request('/api/vibes/synthetic?force=1', 'DELETE');
+  assert.equal(forced.status, 200);
+  assert.deepEqual(await forced.json(), { success: true, path: '/api/vibes/synthetic?force=1' });
+});
+
 test('损坏的付费编码恢复记录保持未知保护，不因启动解析失败放行永久删除', async t => {
   const dir = join(process.cwd(), 'local-data', 'vibe-recovery');
   await mkdir(dir, { recursive: true }); await writeFile(join(dir, 'synthetic-corrupt.json'), '{');

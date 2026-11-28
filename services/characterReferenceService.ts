@@ -40,7 +40,9 @@ export const characterReferenceService = {
 
   archive: (id: string) => api.post(`/character-references/${encodeURIComponent(id)}/archive`, {}),
   restore: (id: string) => api.post(`/character-references/${encodeURIComponent(id)}/restore`, {}),
+  references: (id: string): Promise<{ sources: string[]; unreadableSources: string[] }> =>
+    api.get(`/character-references/${encodeURIComponent(id)}/references`),
 
-  /** 仅对已归档且没有任何创作引用的参考开放；被引用时后台返回 409 与原因。 */
-  remove: (id: string) => api.delete(`/character-references/${encodeURIComponent(id)}`),
+  /** 仅对已归档参考开放；默认被引用时返回 409 与来源，用户确认后传 force=true 可强制永久删除。 */
+  remove: (id: string, force = false) => api.delete(`/character-references/${encodeURIComponent(id)}${force ? '?force=1' : ''}`),
 };

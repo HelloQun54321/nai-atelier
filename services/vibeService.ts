@@ -112,12 +112,14 @@ export const vibeService = {
 
   archive: (id: string) => api.post(`/vibes/${encodeURIComponent(id)}/archive`, {}),
   restore: (id: string) => api.post(`/vibes/${encodeURIComponent(id)}/restore`, {}),
-  delete: async (id: string): Promise<{ success: true; id: string }> => {
-    try { return await api.delete(`/vibes/${encodeURIComponent(id)}`); }
+  references: (id: string, encodingId?: string): Promise<{ sources: string[]; unreadableSources: string[] }> =>
+    api.get(`/vibes/${encodeURIComponent(id)}/references${encodingId ? `?encodingId=${encodeURIComponent(encodingId)}` : ''}`),
+  delete: async (id: string, force = false): Promise<{ success: true; id: string }> => {
+    try { return await api.delete(`/vibes/${encodeURIComponent(id)}${force ? '?force=1' : ''}`); }
     finally { embeddedImports = new WeakMap(); }
   },
-  deleteEncoding: async (id: string, encodingId: string): Promise<{ success: true; item: VibeAsset; encodingId: string }> => {
-    try { return await api.delete(`/vibes/${encodeURIComponent(id)}/encodings/${encodeURIComponent(encodingId)}`); }
+  deleteEncoding: async (id: string, encodingId: string, force = false): Promise<{ success: true; item: VibeAsset; encodingId: string }> => {
+    try { return await api.delete(`/vibes/${encodeURIComponent(id)}/encodings/${encodeURIComponent(encodingId)}${force ? '?force=1' : ''}`); }
     finally { embeddedImports = new WeakMap(); }
   },
   rename: (id: string, name: string, defaultStrength?: number) =>

@@ -4198,22 +4198,48 @@ const serveDistFile = async (req, res, url) => {
     markUserTraffic();
     let url;
     try { url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`); } catch { return sendJson(res, 400, { error: 'Invalid request URL' }); }
+    const vibeReferences = req.method === 'GET' && url.pathname.match(/^\/api\/vibes\/([^/]+)\/references$/);
+    if (vibeReferences) {
+      if (!hasValidLanCookie(req, lanSecret)) return sendJson(res, 401, { error: '需要局域网访问密码', code: 'LAN_ACCESS_REQUIRED' });
+      const vibeId = decodeURIComponent(vibeReferences[1]);
+      const encodingId = url.searchParams.get('encodingId') || undefined;
+      const workerResult = await requestWorkerJson(req.url, req, workerPort);
+      const sources = Array.isArray(workerResult?.sources) ? [...workerResult.sources] : [];
+      const unreadableSources = Array.isArray(workerResult?.unreadableSources) ? [...workerResult.unreadableSources] : [];
+      try {
+        let existingEncodingIds;
+        if (encodingId !== undefined) {
+          const { item } = await requestWorkerJson(`/api/vibes/${encodeURIComponent(vibeId)}`, req, workerPort);
+          if (item?.id !== vibeId || !Array.isArray(item.encodings) || item.encodings.some(entry => typeof entry?.id !== 'string')) throw new Error('无法核对');
+          existingEncodingIds = item.encodings.map(entry => entry.id);
+        }
+        await promptAgent.assertVibeNotReferenced(vibeId, encodingId, existingEncodingIds);
+      } catch (cause) {
+        const unreadable = String(cause?.message || '').includes('无法核对');
+        const target = unreadable ? unreadableSources : sources;
+        if (!target.includes('创作助手草稿')) target.push('创作助手草稿');
+      }
+      return sendJson(res, 200, { sources, unreadableSources });
+    }
     const vibeDeletion = req.method === 'DELETE' && url.pathname.match(/^\/api\/vibes\/([^/]+)(?:\/encodings\/([^/]+))?$/);
     if (vibeDeletion) {
       if (!hasValidLanCookie(req, lanSecret)) return sendJson(res, 401, { error: '需要局域网访问密码', code: 'LAN_ACCESS_REQUIRED' });
+      const force = ['1', 'true'].includes(String(url.searchParams.get('force') || '').toLowerCase());
       deletingVibe = true;
       try {
         const vibeId = decodeURIComponent(vibeDeletion[1]), encodingId = vibeDeletion[2] === undefined ? undefined : decodeURIComponent(vibeDeletion[2]);
         assertVibeDeletionIdle(req, vibeId);
-        let existingEncodingIds;
-        if (encodingId !== undefined) {
-          try {
-            const { item } = await requestWorkerJson(`/api/vibes/${encodeURIComponent(vibeId)}`, req, workerPort);
-            if (item?.id !== vibeId || !Array.isArray(item.encodings) || item.encodings.some(entry => typeof entry?.id !== 'string')) throw new Error();
-            existingEncodingIds = item.encodings.map(entry => entry.id);
-          } catch { throw Object.assign(new Error('无法核对 Vibe 编码列表，暂时不能永久删除'), { status: 409 }); }
+        if (!force) {
+          let existingEncodingIds;
+          if (encodingId !== undefined) {
+            try {
+              const { item } = await requestWorkerJson(`/api/vibes/${encodeURIComponent(vibeId)}`, req, workerPort);
+              if (item?.id !== vibeId || !Array.isArray(item.encodings) || item.encodings.some(entry => typeof entry?.id !== 'string')) throw new Error();
+              existingEncodingIds = item.encodings.map(entry => entry.id);
+            } catch { throw Object.assign(new Error('无法核对 Vibe 编码列表，暂时不能永久删除'), { status: 409 }); }
+          }
+          await promptAgent.assertVibeNotReferenced(vibeId, encodingId, existingEncodingIds);
         }
-        await promptAgent.assertVibeNotReferenced(vibeId, encodingId, existingEncodingIds);
         assertVibeDeletionIdle(req, vibeId);
         return await proxyRequest(req, res, workerPort);
       } finally { deletingVibe = false; }

@@ -1,7 +1,7 @@
 import { confirmationCostScope } from '../services/dailyConfirmation';
 import { t, useLanguage, getLanguage } from '../services/i18n';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ImageEditOperation, LabWorkspaceSession, NAIParams, VibeAsset, VibeGroup, VibeSelection } from '../types';
+import { ImageEditOperation, NAIParams, VibeAsset, VibeGroup, VibeSelection } from '../types';
 import type { ExportReceipt } from '../services/exportLocation';
 import { vibeService } from '../services/vibeService';
 import { VIBE_MAX_SLOTS, normalizeVibeSelections, resolveVibeSlots } from '../services/vibeUtils';
@@ -24,6 +24,11 @@ import { ReferenceFolderChecklist, ReferenceFolderDialog, ReferenceFolderFilter,
 import { AssetDefaultsForm } from './AssetDefaultsForm';
 import { getPastedImageFile, isTextPasteTarget, readClipboardImage } from '../services/imageClipboard';
 import { ReferenceSelectionPreview } from './ReferenceSelectionPreview';
+import { ReferenceUsageNotice } from './ReferenceUsageNotice';
+import {
+  EMPTY_REFERENCE_USAGE, collectVibeDraftUsage, formatReferenceSources,
+  hasReferenceUsage, isReferenceBlockConflict, mergeReferenceUsage, type ReferenceUsageReport,
+} from '../services/referenceDraftUsage';
 import { TOOLBAR_FIELD_CLASS } from './ToolbarPopover';
 
 interface VibeManagerProps {
@@ -41,46 +46,20 @@ const emptyVibes = (): NonNullable<NAIParams['vibes']> => ({
   slots: [],
 });
 
-const assertUnusedVibe = (params: NAIParams, asset: VibeAsset, encodingId?: string) => {
-  const knownEncodings = new Set(asset.encodings.map(item => item.id));
-  const check = (candidate: Partial<NAIParams> | undefined, source: string) => {
-    if (Array.isArray(candidate?.vibes?.slots) && candidate.vibes.slots.some(slot => slot.vibeId === asset.id && (!encodingId || !knownEncodings.has(slot.encodingId) || slot.encodingId === encodingId))) {
-      throw new Error(t('{0}仍被{1}引用，请先移除对应参考后再永久删除', [encodingId ? t('这份氛围参考编码') : t('这个氛围参考'), source]));
-    }
-  };
-  check(params, t('当前实验室草稿'));
-  const references: Array<{ params?: Partial<NAIParams>; source: string }> = [];
-  const workspace = (value: Partial<LabWorkspaceSession> | null) => {
-    references.push({ params: value?.textToImage?.params, source: t('本浏览器的实验室草稿') });
-    for (const mode of ['image-to-image', 'inpaint', 'outpaint'] as const) references.push({ params: value?.edits?.[mode]?.params, source: t('本浏览器的实验室草稿') });
-  };
-  const parse = (raw: string | null) => {
-    if (raw === null) return null;
-    const value = JSON.parse(raw);
-    if (value !== null && (typeof value !== 'object' || Array.isArray(value))) throw new Error();
-    return value;
-  };
-  try {
-    for (const storage of [sessionStorage, localStorage]) {
-      for (let index = 0; index < storage.length; index++) {
-        const key = storage.key(index);
-        if (key?.startsWith('nai-lab-workspace-v1:')) workspace(parse(storage.getItem(key)));
-      }
-    }
-    references.push({ params: parse(sessionStorage.getItem('nai_pending_import'))?.params, source: t('待导入配置') });
-    references.push({ params: parse(sessionStorage.getItem('nai_last_copied_image'))?.data?.params, source: t('最后复制图片的配置') });
-    const backup = parse(localStorage.getItem('nai-update-lab-drafts'));
-    if (backup !== null) {
-      if (typeof backup.savedAt !== 'number' || !backup.entries || typeof backup.entries !== 'object' || Array.isArray(backup.entries)) throw new Error();
-      if (Date.now() - backup.savedAt <= 24 * 60 * 60 * 1000) {
-        for (const [key, value] of Object.entries(backup.entries)) if (key.startsWith('nai-lab-workspace-v1:')) {
-          if (typeof value !== 'string') throw new Error();
-          workspace(parse(value));
-        }
-      }
-    }
-  } catch { throw new Error(t('浏览器草稿无法读取，无法核对引用；已保留氛围参考，请先检查草稿后再删除')); }
-  references.forEach(reference => check(reference.params, reference.source));
+const buildVibeForceDeleteMessage = (
+  report: ReferenceUsageReport,
+  asset: VibeAsset,
+  encoding?: VibeAsset['encodings'][number],
+  fallbackReason?: string,
+) => {
+  const lines: string[] = [];
+  if (report.sources.length) lines.push(t('当前仍被引用：{0}', [formatReferenceSources(report.sources)]));
+  if (report.unreadableSources.length) lines.push(t('无法核对引用：{0}', [formatReferenceSources(report.unreadableSources)]));
+  if (!lines.length && fallbackReason) lines.push(fallbackReason);
+  lines.push(encoding
+    ? t('继续删除将永久移除这份编码（原图和其他编码保留）且无法恢复；已生成的历史图片会保留，但上述引用处将无法再使用这份编码。')
+    : t('继续删除将永久移除原图及全部 {0} 份编码且无法恢复；已生成的历史图片会保留，但上述引用处将无法再使用此参考。', [asset.encodings.length]));
+  return lines.join('\n\n');
 };
 
 export const VibeManager: React.FC<VibeManagerProps> = ({ params, setParams, markChange, apiKey, notify, operation }) => {
@@ -114,6 +93,36 @@ export const VibeManager: React.FC<VibeManagerProps> = ({ params, setParams, mar
   const deleteLock = useRef(false);
   const latestDetailId = useRef(detail?.id);
   latestDetailId.current = detail?.id;
+  const [refUsage, setRefUsage] = useState<{ id: string; loading: boolean; error: boolean; report: ReferenceUsageReport }>({
+    id: '', loading: false, error: false, report: EMPTY_REFERENCE_USAGE,
+  });
+  const refUsageSeq = useRef(0);
+  const loadDetailReferences = async (assetId: string) => {
+    const seq = ++refUsageSeq.current;
+    if (typeof vibeService.references !== 'function') {
+      setRefUsage({ id: assetId, loading: false, error: false, report: EMPTY_REFERENCE_USAGE });
+      return;
+    }
+    setRefUsage(current => ({ id: assetId, loading: true, error: false, report: current.id === assetId ? current.report : EMPTY_REFERENCE_USAGE }));
+    try {
+      const report = await vibeService.references(assetId);
+      if (seq !== refUsageSeq.current) return;
+      setRefUsage({ id: assetId, loading: false, error: false, report: report || EMPTY_REFERENCE_USAGE });
+    } catch {
+      if (seq !== refUsageSeq.current) return;
+      setRefUsage({ id: assetId, loading: false, error: true, report: EMPTY_REFERENCE_USAGE });
+    }
+  };
+  useEffect(() => {
+    if (!open || !detail?.archived) { refUsageSeq.current++; return; }
+    void loadDetailReferences(detail.id);
+    return () => { refUsageSeq.current++; };
+  }, [open, detail?.id, detail?.archived]);
+  const detailUsageReport = useMemo(() => {
+    if (!detail?.archived) return EMPTY_REFERENCE_USAGE;
+    const serverReport = refUsage.id === detail.id ? refUsage.report : EMPTY_REFERENCE_USAGE;
+    return mergeReferenceUsage(serverReport, collectVibeDraftUsage(params, detail));
+  }, [detail, params, refUsage]);
   const encodingLock = useRef(false);
   const imageImportLock = useRef(false);
   const [archived, setArchived] = useState(false);
@@ -433,28 +442,82 @@ export const VibeManager: React.FC<VibeManagerProps> = ({ params, setParams, mar
     if (!asset.archived || deleteLock.current || exportLock.current || busyId) return;
     const session = sessionRef.current;
     deleteLock.current = true; setDeletingId(encoding?.id || asset.id);
-    try {
-      assertUnusedVibe(latestParams.current, asset, encoding?.id);
-      const accepted = await confirmAction({
-        rememberKey: encoding ? 'vibe-encoding.delete' : 'vibe.delete',
-        title: encoding ? t('永久删除这份编码？') : t('永久删除“{0}”？', [asset.name]),
-        message: encoding
-          ? t('将永久删除这份编码，原图和其他编码保留。此操作无法恢复，重新编码可能产生费用。其他标签页、浏览器或设备的未保存草稿无法检查。')
-          : t('将永久删除原图及全部 {0} 份编码，无法恢复。有引用时会阻止删除；其他标签页、浏览器或设备的未保存草稿无法检查。', [asset.encodings.length]),
-        confirmLabel: t('永久删除'), tone: 'danger',
-      });
-      if (!accepted || session !== sessionRef.current || latestDetailId.current !== asset.id) return;
-      assertUnusedVibe(latestParams.current, asset, encoding?.id);
+    const readServerReport = async (): Promise<ReferenceUsageReport> => {
+      if (!encoding && refUsage.id === asset.id && !refUsage.loading && !refUsage.error) return refUsage.report;
+      if (typeof vibeService.references !== 'function') return EMPTY_REFERENCE_USAGE;
+      try { return (await vibeService.references(asset.id, encoding?.id)) || EMPTY_REFERENCE_USAGE; }
+      catch { return EMPTY_REFERENCE_USAGE; }
+    };
+    const confirmForced = (report: ReferenceUsageReport, fallbackReason?: string) => confirmAction({
+      title: encoding ? t('仍要永久删除这份编码？') : t('仍要永久删除“{0}”？', [asset.name]),
+      message: buildVibeForceDeleteMessage(report, asset, encoding, fallbackReason),
+      confirmLabel: t('确认永久删除'), tone: 'danger',
+    });
+    const runDelete = async (force: boolean) => {
+      const clearCurrentSlots = () => {
+        const current = latestParams.current.vibes;
+        if (!current?.slots.length) return;
+        const knownEncodings = new Set(asset.encodings.map(item => item.id));
+        const slots = current.slots.filter(slot => !(slot.vibeId === asset.id && (!encoding || !knownEncodings.has(slot.encodingId) || slot.encodingId === encoding.id)));
+        if (slots.length !== current.slots.length) {
+          updateVibes({ ...current, slots, enabled: current.enabled && slots.length > 0, sourceGroupId: undefined, sourceGroupName: undefined });
+        }
+      };
       if (encoding) {
-        const result = await vibeService.deleteEncoding(asset.id, encoding.id);
+        const result = force ? await vibeService.deleteEncoding(asset.id, encoding.id, true) : await vibeService.deleteEncoding(asset.id, encoding.id);
+        clearCurrentSlots();
         setAssets(items => items.map(item => item.id === asset.id ? result.item : item));
         setDetail(current => current?.id === asset.id ? result.item : current);
         notify(t('已永久删除编码'));
       } else {
-        await vibeService.delete(asset.id);
+        if (force) await vibeService.delete(asset.id, true);
+        else await vibeService.delete(asset.id);
+        clearCurrentSlots();
         setAssets(items => items.filter(item => item.id !== asset.id));
         if (session === sessionRef.current && latestDetailId.current === asset.id) backToList();
         notify(t('已永久删除氛围参考'));
+      }
+    };
+    try {
+      const serverReport = await readServerReport();
+      if (session !== sessionRef.current || latestDetailId.current !== asset.id) return;
+      const initialReport = mergeReferenceUsage(serverReport, collectVibeDraftUsage(latestParams.current, asset, encoding?.id));
+      let shouldForce = hasReferenceUsage(initialReport);
+      const accepted = shouldForce
+        ? await confirmForced(initialReport)
+        : await confirmAction({
+            rememberKey: encoding ? 'vibe-encoding.delete' : 'vibe.delete',
+            title: encoding ? t('永久删除这份编码？') : t('永久删除“{0}”？', [asset.name]),
+            message: encoding
+              ? t('将永久删除这份编码，原图和其他编码保留。此操作无法恢复，重新编码可能产生费用。')
+              : t('将永久删除原图及全部 {0} 份编码，无法恢复。', [asset.encodings.length]),
+            confirmLabel: t('永久删除'), tone: 'danger',
+          });
+      if (!accepted || session !== sessionRef.current || latestDetailId.current !== asset.id) return;
+      const latestLocal = collectVibeDraftUsage(latestParams.current, asset, encoding?.id);
+      if (!shouldForce && hasReferenceUsage(latestLocal)) {
+        const forceAccepted = await confirmForced(latestLocal);
+        if (!forceAccepted || session !== sessionRef.current || latestDetailId.current !== asset.id) return;
+        shouldForce = true;
+      }
+      try {
+        await runDelete(shouldForce);
+      } catch (error) {
+        if (!shouldForce && isReferenceBlockConflict(error)) {
+          let latestServer = EMPTY_REFERENCE_USAGE;
+          if (typeof vibeService.references === 'function') {
+            try { latestServer = (await vibeService.references(asset.id, encoding?.id)) || EMPTY_REFERENCE_USAGE; }
+            catch { latestServer = EMPTY_REFERENCE_USAGE; }
+          }
+          if (session !== sessionRef.current || latestDetailId.current !== asset.id) return;
+          if (!encoding) setRefUsage({ id: asset.id, loading: false, error: false, report: latestServer });
+          const conflictReport = mergeReferenceUsage(latestServer, collectVibeDraftUsage(latestParams.current, asset, encoding?.id));
+          const forceAccepted = await confirmForced(conflictReport, error instanceof Error ? error.message : undefined);
+          if (!forceAccepted || session !== sessionRef.current || latestDetailId.current !== asset.id) return;
+          await runDelete(true);
+        } else {
+          throw error;
+        }
       }
     } catch (error) {
       notify(error instanceof Error ? error.message : t('删除失败'), 'error');
@@ -565,9 +628,19 @@ export const VibeManager: React.FC<VibeManagerProps> = ({ params, setParams, mar
                 <div className="appearance-group rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-gray-900"><h3 className="text-sm font-bold">{t("追加提取量")}</h3><p className="mt-1 text-xs leading-5 text-gray-500">{t("新提取量：{0} Anlas；无原图不可追加。", [encodingCost])}</p><div className="mt-3 flex gap-2"><input type="number" min="0" max="1" step="0.01" value={information} onChange={event => setInformation(Math.max(0, Math.min(1, Number(event.target.value))))} className="min-w-0 flex-1 rounded-xl border border-gray-200 bg-transparent px-3 dark:border-gray-800" /><button type="button" disabled={!detail.hasOriginal || busyId === detail.id || Boolean(deletingId)} onClick={() => void encode(detail, information)} className="mobile-touch rounded-xl bg-violet-600 px-4 text-sm font-bold text-white disabled:opacity-50">{busyId === detail.id ? t("编码中…") : t("追加")}</button></div></div>
                 <div className="grid grid-cols-2 gap-3">
                   <button type="button" disabled={Boolean(exportingId || deletingId)} onClick={() => void exportFile('asset:' + detail.id, () => vibeService.download(detail))} className="appearance-group mobile-touch rounded-xl border border-violet-300 bg-white text-sm font-bold text-violet-700 disabled:opacity-40 dark:border-violet-800 dark:bg-gray-900 dark:text-violet-300">{exportingId === 'asset:' + detail.id ? t("导出中…") : t("导出全部编码")}</button>
-                  <button type="button" disabled={Boolean(deletingId)} onClick={() => archived ? void restoreDetail() : void archiveDetail()} className={`mobile-touch rounded-xl text-sm font-bold disabled:opacity-40 ${archived ? 'bg-emerald-700 text-white' : 'bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-400'}`}>{archived ? t("恢复") : t("归档")}</button>
+                  <button type="button" disabled={Boolean(deletingId)} onClick={() => detail.archived ? void restoreDetail() : void archiveDetail()} className={`mobile-touch rounded-xl text-sm font-bold disabled:opacity-40 ${detail.archived ? 'bg-emerald-700 text-white' : 'bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-400'}`}>{detail.archived ? t("恢复") : t("归档")}</button>
                 </div>
-                {detail.archived && <button type="button" disabled={Boolean(deletingId || exportingId || busyId)} onClick={() => void deleteArchived(detail)} className="mobile-touch w-full rounded-xl border border-red-200 px-3 text-sm font-bold text-red-600 disabled:opacity-40 dark:border-red-900">{deletingId === detail.id ? t("删除中…") : t("永久删除氛围参考")}</button>}
+                {detail.archived && (
+                  <div className="space-y-2.5">
+                    <ReferenceUsageNotice
+                      loading={refUsage.id === detail.id && refUsage.loading}
+                      error={refUsage.id === detail.id && refUsage.error}
+                      report={detailUsageReport}
+                      onRetry={() => void loadDetailReferences(detail.id)}
+                    />
+                    <button type="button" disabled={Boolean(deletingId || exportingId || busyId)} onClick={() => void deleteArchived(detail)} className="mobile-touch w-full rounded-xl border border-red-200 px-3 text-sm font-bold text-red-600 disabled:opacity-40 dark:border-red-900">{deletingId === detail.id ? t("删除中…") : t("永久删除氛围参考")}</button>
+                  </div>
+                )}
                 <ReferenceFolderChecklist store={folderStore} assetId={detail.id} notify={notify} />
               </div>
             </div>

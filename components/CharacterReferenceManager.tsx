@@ -20,6 +20,11 @@ import { getReferenceFolderIds } from '../services/referenceFolders';
 import { useReferenceFolders } from '../services/useReferenceFolders';
 import { referenceDisplayName } from '../services/referenceNaming';
 import { ReferenceFolderChecklist, ReferenceFolderDialog, ReferenceFolderFilter, REFERENCE_FOLDER_ALL, REFERENCE_FOLDER_NONE } from './ReferenceFolderControls';
+import { ReferenceUsageNotice } from './ReferenceUsageNotice';
+import {
+  EMPTY_REFERENCE_USAGE, collectCharacterReferenceDraftUsage, formatReferenceSources,
+  hasReferenceUsage, isReferenceBlockConflict, mergeReferenceUsage, type ReferenceUsageReport,
+} from '../services/referenceDraftUsage';
 import { TOOLBAR_FIELD_CLASS } from './ToolbarPopover';
 
 interface Props {
@@ -71,6 +76,40 @@ export const CharacterReferenceManager: React.FC<Props> = ({ params, setParams, 
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [busyId, setBusyId] = useState('');
+  const [deletingId, setDeletingId] = useState('');
+  const deleteLock = useRef(false);
+  const latestDetailId = useRef(detail?.id);
+  latestDetailId.current = detail?.id;
+  const [refUsage, setRefUsage] = useState<{ id: string; loading: boolean; error: boolean; report: ReferenceUsageReport }>({
+    id: '', loading: false, error: false, report: EMPTY_REFERENCE_USAGE,
+  });
+  const refUsageSeq = useRef(0);
+  const loadDetailReferences = async (assetId: string) => {
+    const seq = ++refUsageSeq.current;
+    if (typeof characterReferenceService.references !== 'function') {
+      setRefUsage({ id: assetId, loading: false, error: false, report: EMPTY_REFERENCE_USAGE });
+      return;
+    }
+    setRefUsage(current => ({ id: assetId, loading: true, error: false, report: current.id === assetId ? current.report : EMPTY_REFERENCE_USAGE }));
+    try {
+      const report = await characterReferenceService.references(assetId);
+      if (seq !== refUsageSeq.current) return;
+      setRefUsage({ id: assetId, loading: false, error: false, report: report || EMPTY_REFERENCE_USAGE });
+    } catch {
+      if (seq !== refUsageSeq.current) return;
+      setRefUsage({ id: assetId, loading: false, error: true, report: EMPTY_REFERENCE_USAGE });
+    }
+  };
+  useEffect(() => {
+    if (!open || !detail?.archived) { refUsageSeq.current++; return; }
+    void loadDetailReferences(detail.id);
+    return () => { refUsageSeq.current++; };
+  }, [open, detail?.id, detail?.archived]);
+  const detailUsageReport = useMemo(() => {
+    if (!detail?.archived) return EMPTY_REFERENCE_USAGE;
+    const serverReport = refUsage.id === detail.id ? refUsage.report : EMPTY_REFERENCE_USAGE;
+    return mergeReferenceUsage(serverReport, collectCharacterReferenceDraftUsage(params, detail.id));
+  }, [detail, params, refUsage]);
   const imageImportLock = useRef(false);
   const references = params.characterReferences || emptyReferences();
   const modelInfo = getRuntimeNaiModelInfo(params.model, runtime);
@@ -227,14 +266,85 @@ export const CharacterReferenceManager: React.FC<Props> = ({ params, setParams, 
   };
 
   const deleteDetail = async () => {
-    if (!detail || !await confirmAction({
-      rememberKey: 'character-reference.delete',
-      title: '永久删除这张精准参考图？',
-      message: '原图和缩略图会被删除且无法恢复。仍被风格串、历史或收藏引用时会拒绝删除，请先移除那些引用。',
-      confirmLabel: '永久删除', tone: 'danger',
-    })) return;
-    try { await characterReferenceService.remove(detail.id); backToList(); await load(); notify('已永久删除精准参考图'); }
-    catch (error: any) { notify(error.message || '永久删除失败', 'error'); }
+    if (!detail || !detail.archived || deleteLock.current || busyId) return;
+    const target = detail;
+    const session = sessionRef.current;
+    deleteLock.current = true; setDeletingId(target.id);
+    const buildForceMessage = (report: ReferenceUsageReport, fallbackReason?: string) => {
+      const lines: string[] = [];
+      if (report.sources.length) lines.push(t('当前仍被引用：{0}', [formatReferenceSources(report.sources)]));
+      if (report.unreadableSources.length) lines.push(t('无法核对引用：{0}', [formatReferenceSources(report.unreadableSources)]));
+      if (!lines.length && fallbackReason) lines.push(fallbackReason);
+      lines.push(t('继续删除将永久移除原图和缩略图且无法恢复；已生成的历史图片会保留，但上述引用处将无法再使用此参考。'));
+      return lines.join('\n\n');
+    };
+    const confirmForced = (report: ReferenceUsageReport, fallbackReason?: string) => confirmAction({
+      title: t('仍要永久删除“{0}”？', [target.name]),
+      message: buildForceMessage(report, fallbackReason),
+      confirmLabel: t('确认永久删除'), tone: 'danger',
+    });
+    const runDelete = async (force: boolean) => {
+      if (force) await characterReferenceService.remove(target.id, true);
+      else await characterReferenceService.remove(target.id);
+      const current = latestParams.current.characterReferences;
+      if (current?.slots.some(slot => slot.assetId === target.id)) {
+        const slots = current.slots.filter(slot => slot.assetId !== target.id);
+        updateReferences({ enabled: current.enabled && slots.length > 0, slots });
+      }
+      if (session === sessionRef.current && latestDetailId.current === target.id) backToList();
+      await load();
+      notify('已永久删除精准参考图');
+    };
+    try {
+      let serverReport = EMPTY_REFERENCE_USAGE;
+      if (refUsage.id === target.id && !refUsage.loading && !refUsage.error) {
+        serverReport = refUsage.report;
+      } else if (typeof characterReferenceService.references === 'function') {
+        try { serverReport = (await characterReferenceService.references(target.id)) || EMPTY_REFERENCE_USAGE; }
+        catch { serverReport = EMPTY_REFERENCE_USAGE; }
+      }
+      if (session !== sessionRef.current || latestDetailId.current !== target.id) return;
+      const initialReport = mergeReferenceUsage(serverReport, collectCharacterReferenceDraftUsage(latestParams.current, target.id));
+      let shouldForce = hasReferenceUsage(initialReport);
+      const accepted = shouldForce
+        ? await confirmForced(initialReport)
+        : await confirmAction({
+            rememberKey: 'character-reference.delete',
+            title: '永久删除这张精准参考图？',
+            message: '原图和缩略图会被删除且无法恢复。',
+            confirmLabel: '永久删除', tone: 'danger',
+          });
+      if (!accepted || session !== sessionRef.current || latestDetailId.current !== target.id) return;
+      const latestLocal = collectCharacterReferenceDraftUsage(latestParams.current, target.id);
+      if (!shouldForce && hasReferenceUsage(latestLocal)) {
+        const forceAccepted = await confirmForced(latestLocal);
+        if (!forceAccepted || session !== sessionRef.current || latestDetailId.current !== target.id) return;
+        shouldForce = true;
+      }
+      try {
+        await runDelete(shouldForce);
+      } catch (error: any) {
+        if (!shouldForce && isReferenceBlockConflict(error)) {
+          let latestServer = EMPTY_REFERENCE_USAGE;
+          if (typeof characterReferenceService.references === 'function') {
+            try { latestServer = (await characterReferenceService.references(target.id)) || EMPTY_REFERENCE_USAGE; }
+            catch { latestServer = EMPTY_REFERENCE_USAGE; }
+          }
+          if (session !== sessionRef.current || latestDetailId.current !== target.id) return;
+          setRefUsage({ id: target.id, loading: false, error: false, report: latestServer });
+          const conflictReport = mergeReferenceUsage(latestServer, collectCharacterReferenceDraftUsage(latestParams.current, target.id));
+          const forceAccepted = await confirmForced(conflictReport, error instanceof Error ? error.message : undefined);
+          if (!forceAccepted || session !== sessionRef.current || latestDetailId.current !== target.id) return;
+          await runDelete(true);
+        } else {
+          throw error;
+        }
+      }
+    } catch (error: any) {
+      notify(error?.message || '永久删除失败', 'error');
+    } finally {
+      deleteLock.current = false; setDeletingId('');
+    }
   };
 
   const restoreDetail = async () => {
@@ -301,8 +411,18 @@ export const CharacterReferenceManager: React.FC<Props> = ({ params, setParams, 
                 }} />
               <ReferenceFolderChecklist store={folderStore} assetId={detail.id} notify={notify} />
               {!detail.archived && <button type="button" onClick={() => addAsset(detail)} className={`mobile-touch w-full rounded-xl text-sm font-bold ${detailSelected ? 'border border-indigo-300 bg-white text-indigo-700 dark:border-indigo-800 dark:bg-gray-900 dark:text-indigo-300' : 'bg-indigo-700 text-white hover:bg-indigo-600 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90'}`}>{detailSelected ? t("从本次使用移除") : t("加入本次使用")}</button>}
-              <button type="button" onClick={() => archived ? void restoreDetail() : void archiveDetail()} className={`mobile-touch w-full rounded-xl text-sm font-bold ${archived ? 'bg-emerald-700 text-white' : 'bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-400'}`}>{archived ? t("恢复到资料库") : t("归档")}</button>
-              {archived && <button type="button" onClick={() => void deleteDetail()} className="mobile-touch w-full rounded-xl border border-red-300 text-sm font-bold text-red-600 dark:border-red-900 dark:text-red-400">{t("永久删除这张参考")}</button>}
+              <button type="button" disabled={Boolean(deletingId)} onClick={() => detail.archived ? void restoreDetail() : void archiveDetail()} className={`mobile-touch w-full rounded-xl text-sm font-bold disabled:opacity-40 ${detail.archived ? 'bg-emerald-700 text-white' : 'bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-400'}`}>{detail.archived ? t("恢复到资料库") : t("归档")}</button>
+              {detail.archived && (
+                <div className="space-y-2.5">
+                  <ReferenceUsageNotice
+                    loading={refUsage.id === detail.id && refUsage.loading}
+                    error={refUsage.id === detail.id && refUsage.error}
+                    report={detailUsageReport}
+                    onRetry={() => void loadDetailReferences(detail.id)}
+                  />
+                  <button type="button" disabled={Boolean(deletingId || busyId)} onClick={() => void deleteDetail()} className="mobile-touch w-full rounded-xl border border-red-300 text-sm font-bold text-red-600 disabled:opacity-40 dark:border-red-900 dark:text-red-400">{deletingId === detail.id ? t("删除中…") : t("永久删除这张参考")}</button>
+                </div>
+              )}
             </div>
           </div>
         </main>}

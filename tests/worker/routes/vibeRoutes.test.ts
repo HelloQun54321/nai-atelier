@@ -173,6 +173,46 @@ describe('Vibe 显式永久删除', () => {
     expect(response.status).toBe(503); expect(response.body.error).toContain('文件清理失败'); expect(response.body.success).not.toBe(true);
     expect(f.files).toEqual(before); expect((await f.request(`/api/vibes/${id}`)).status).toBe(404);
   });
+
+  it('引用查询汇总全部来源；用户显式确认 force=1 后允许删除已归档的被引用 Vibe 与单编码，仍要求先归档并保留共享文件', async () => {
+    const f = fixture(true), result = await f.import(document({ 'v4-5full': { a: variant(0.7), b: variant(1) } }));
+    const id = result.body.item.id;
+    const firstEnc = result.body.item.encodings.find((item: any) => item.informationExtracted === 0.7).id;
+    const secondEnc = result.body.item.encodings.find((item: any) => item.informationExtracted === 1).id;
+    const params = { vibes: { enabled: true, slots: [{ vibeId: id, encodingId: firstEnc, strength: 0.6 }] } };
+    f.sqlite.prepare('INSERT INTO chains (id, name, params) VALUES (?, ?, ?)').run('c1', '串', JSON.stringify(params));
+    f.sqlite.prepare('INSERT INTO local_generation_history (id, user_id, image_key, params, created_at) VALUES (?, ?, ?, ?, ?)').run('h1', 'owner', 'h1.png', JSON.stringify(params), 1);
+
+    // 未归档时即使传 force=1 也必须拒绝
+    expect((await f.request(`/api/vibes/${id}?force=1`, undefined, 'DELETE')).status).toBe(409);
+
+    const refs = await f.request(`/api/vibes/${id}/references`);
+    expect(refs.status).toBe(200);
+    expect(refs.body.sources).toEqual(expect.arrayContaining(['风格串', '历史']));
+    expect(refs.body.unreadableSources).toEqual([]);
+
+    const encRefs = await f.request(`/api/vibes/${id}/references?encodingId=${encodeURIComponent(secondEnc)}`);
+    expect(encRefs.status).toBe(200);
+    expect(encRefs.body.sources).toEqual([]);
+
+    await archive(f, id);
+    const blocked = await f.request(`/api/vibes/${id}`, undefined, 'DELETE');
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.sources).toEqual(expect.arrayContaining(['风格串', '历史']));
+
+    // 强制删除被引用的单编码
+    const delEnc = await f.request(`/api/vibes/${id}/encodings/${firstEnc}?force=1`, undefined, 'DELETE');
+    expect(delEnc.status).toBe(200);
+    expect(delEnc.body.item.encodings.map((item: any) => item.id)).toEqual([secondEnc]);
+
+    // 若原图 R2 文件被历史表共用，force 删除仍须保留共享字节
+    const sharedKey = f.sqlite.prepare('SELECT original_key FROM vibe_assets WHERE id = ?').get(id)!.original_key as string;
+    f.sqlite.prepare('INSERT INTO local_generation_history (id, user_id, image_key, params, created_at) VALUES (?, ?, ?, ?, ?)').run('h-shared', 'owner', sharedKey, '{}', 2);
+    const forced = await f.request(`/api/vibes/${id}?force=1`, undefined, 'DELETE');
+    expect(forced.status).toBe(200);
+    expect(f.files.has(sharedKey)).toBe(true);
+    expect((await f.request(`/api/vibes/${id}`)).status).toBe(404);
+  });
 });
 
 function fixture(fullSchema = false) {
@@ -200,7 +240,8 @@ function fixture(fullSchema = false) {
   const env = { BUCKET: bucket } as unknown as Env;
   const request = async (path: string, body?: unknown, method = body ? 'POST' : 'GET') => {
     const req = new Request(`http://synthetic.test${path}`, { method, ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) });
-    const response = await handleVibeRoute({ request: req, path, url: new URL(req.url), method, db, env } as RouteContext);
+    const url = new URL(req.url);
+    const response = await handleVibeRoute({ request: req, path: url.pathname, url, method, db, env } as RouteContext);
     if (!response) throw new Error(`未处理合成请求 ${path}`);
     return { status: response.status, body: await response.json() as any, headers: response.headers };
   };
@@ -492,5 +533,38 @@ describe('精准参考永久删除', () => {
     expect(ok.body.item.defaultStrength).toBe(4.5);
     const over = await f.request('/api/character-references/ref-strength', { name: '过强', defaultStrength: 5.5, defaultFidelity: 1 }, 'PUT');
     expect(over.status).toBe(400);
+  });
+
+  it('精准参考引用查询返回全部来源，传 force=1 允许删除已归档的被引用参考，老库缺跨表时自动补齐', async () => {
+    const f = fixture(false);
+    // 仅建基础旧表，未提前建 vibe_* / local_generation_history / character_reference_assets
+    f.sqlite.exec(`
+      CREATE TABLE chains (id TEXT PRIMARY KEY, name TEXT, preview_image TEXT, params TEXT);
+      CREATE TABLE inspirations (id TEXT PRIMARY KEY, title TEXT, image_url TEXT, image_key TEXT, params TEXT, analysis TEXT);
+      CREATE TABLE artists (id TEXT PRIMARY KEY, name TEXT, image_url TEXT, preview_url TEXT, benchmarks TEXT);
+      CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+    `);
+    const created = await f.request('/api/character-references', { name: '旧库精准参考', imageData: `data:image/png;base64,${image}` });
+    expect(created.status).toBe(201);
+    const id = created.body.item.id;
+    f.sqlite.prepare('INSERT INTO chains (id, name, params) VALUES (?, ?, ?)').run('c1', '串', JSON.stringify({ characterReferences: { enabled: true, slots: [{ assetId: id }] } }));
+    f.sqlite.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run('tpl', JSON.stringify({ characterReferences: { slots: [{ assetId: id }] } }));
+
+    const refs = await f.request(`/api/character-references/${id}/references`);
+    expect(refs.status).toBe(200);
+    expect(refs.body.sources).toEqual(expect.arrayContaining(['风格串', '设置或模板']));
+
+    // 未归档时 force=1 依然拒绝
+    expect((await f.request(`/api/character-references/${id}?force=1`, undefined, 'DELETE')).status).toBe(409);
+
+    await f.request(`/api/character-references/${id}/archive`, {});
+    const blocked = await f.request(`/api/character-references/${id}`, undefined, 'DELETE');
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.sources).toEqual(expect.arrayContaining(['风格串', '设置或模板']));
+
+    const forced = await f.request(`/api/character-references/${id}?force=1`, undefined, 'DELETE');
+    expect(forced.status).toBe(200);
+    expect(forced.body).toEqual({ success: true, id });
+    expect(f.files.size).toBe(0);
   });
 });

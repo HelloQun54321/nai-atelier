@@ -1,4 +1,5 @@
 import { ensureHistoryRecycleSchema } from './historyRecycleSchema';
+import { ensureLocalHistorySchema } from './historyRoutes';
 // Vibe Transfer library + character reference library routes and image helpers.
 // Moved verbatim from worker/index.ts during the domain split; behavior unchanged.
 import { readImageDimensions } from '../imageDimensions.mjs';
@@ -51,9 +52,9 @@ export async function ensureVibeSchema(db: D1Database) {
   vibeSchemaEnsured.add(db);
 }
 
-let characterReferenceSchemaEnsured = false;
+const characterReferenceSchemaEnsured = new WeakSet<object>();
 export async function ensureCharacterReferenceSchema(db: D1Database) {
-  if (characterReferenceSchemaEnsured) return;
+  if (characterReferenceSchemaEnsured.has(db)) return;
   await db.prepare(`CREATE TABLE IF NOT EXISTS character_reference_assets (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, source_hash TEXT NOT NULL UNIQUE,
     original_key TEXT NOT NULL, original_type TEXT NOT NULL,
@@ -66,7 +67,7 @@ export async function ensureCharacterReferenceSchema(db: D1Database) {
   await db.prepare(`CREATE INDEX IF NOT EXISTS idx_character_reference_assets_archived_updated
     ON character_reference_assets(archived, updated_at DESC)`).run();
   await addColumnIfMissing(db, 'ALTER TABLE character_reference_assets ADD COLUMN default_fidelity REAL NOT NULL DEFAULT 1');
-  characterReferenceSchemaEnsured = true;
+  characterReferenceSchemaEnsured.add(db);
 }
 
 const bytesToBase64 = (bytes: Uint8Array) => {
@@ -432,6 +433,44 @@ const vibeReferenceQuery = `
   FROM (SELECT CASE ${vibeReferenceChecks.map(item => `WHEN (${item.check}) THEN '${item.source}|${item.unreadable}'`).join(' ')} END AS hit)
   WHERE hit IS NOT NULL`;
 
+const vibeReferenceInspectQuery = `
+  WITH target AS MATERIALIZED (SELECT ? AS vibe_id, ? AS encoding_id),
+  target_encodings AS MATERIALIZED (SELECT e.id FROM vibe_encodings_all e, target t
+    WHERE e.vibe_id = t.vibe_id AND (t.encoding_id IS NULL OR e.id = t.encoding_id)),
+  reference_urls AS MATERIALIZED (
+    SELECT u.value AS url FROM target t, json_each(CASE WHEN t.encoding_id IS NULL
+      THEN json_array('/api/vibes/' || t.vibe_id || '/image', '/api/vibes/' || t.vibe_id || '/thumbnail') ELSE '[]' END) u
+    UNION ALL SELECT '/api/vibes/' || t.vibe_id || '/encodings/' || e.id || '/data' FROM target t, target_encodings e
+  )
+  SELECT ${vibeReferenceChecks.map((item, index) => `(${item.check}) AS c${index}`).join(', ')}`;
+
+function summarizeReferenceRow(
+  checks: ReadonlyArray<{ source: string; unreadable: 0 | 1 }>,
+  row: Record<string, unknown> | null,
+) {
+  const sources: string[] = [];
+  const unreadableSources: string[] = [];
+  if (!row) return { sources, unreadableSources };
+  checks.forEach((item, index) => {
+    if (!Number(row[`c${index}`])) return;
+    const target = item.unreadable ? unreadableSources : sources;
+    if (!target.includes(item.source)) target.push(item.source);
+  });
+  return { sources, unreadableSources };
+}
+
+async function ensureReferenceCrossSchemas(db: D1Database) {
+  await ensureHistoryRecycleSchema(db);
+  await ensureLocalHistorySchema(db);
+  await ensureVibeSchema(db);
+  await ensureCharacterReferenceSchema(db);
+}
+
+async function inspectVibeReferences(db: D1Database, vibeId: string, encodingId?: string) {
+  const row = await db.prepare(vibeReferenceInspectQuery).bind(vibeId, encodingId || null).first<Record<string, unknown>>();
+  return summarizeReferenceRow(vibeReferenceChecks, row);
+}
+
 const fileReferenceChecks = [
   'EXISTS(SELECT 1 FROM vibe_assets a, target t WHERE a.original_key = t.object_key OR a.thumbnail_key = t.object_key)',
   'EXISTS(SELECT 1 FROM vibe_encodings_all e, target t WHERE e.encoding_key = t.object_key)',
@@ -468,7 +507,8 @@ async function deleteUnreferencedFiles(db: D1Database, env: Env, keys: string[])
   }
 }
 
-async function permanentlyDeleteVibe(db: D1Database, env: Env, vibeId: string, encodingId?: string) {
+async function permanentlyDeleteVibe(db: D1Database, env: Env, vibeId: string, encodingId?: string, force = false) {
+  await ensureReferenceCrossSchemas(db);
   const asset = await db.prepare('SELECT * FROM vibe_assets WHERE id = ?').bind(vibeId).first<any>();
   if (!asset) return error('Vibe 不存在', 404);
   if (asset.archived !== 1) return error('请先归档 Vibe，再永久删除', 409);
@@ -478,21 +518,28 @@ async function permanentlyDeleteVibe(db: D1Database, env: Env, vibeId: string, e
   const referenceArgs = [vibeId, encodingId || null];
   const where = encodingId ? 'vibe_id = ? AND id = ?' : 'vibe_id = ?';
   const rowArgs = encodingId ? [vibeId, encodingId] : [vibeId];
-  // 引用校验与删除在同一事务中执行，迟到的持久引用不能穿过前置检查。
-  const guard = `EXISTS(SELECT 1 FROM vibe_assets WHERE id = ? AND archived = 1) AND NOT EXISTS(${vibeReferenceQuery})`;
+  // 默认删除在同一事务内核对引用，迟到的持久引用不能穿过前置检查；用户查看引用并显式确认后可强制删除。
+  const guard = force
+    ? 'EXISTS(SELECT 1 FROM vibe_assets WHERE id = ? AND archived = 1)'
+    : `EXISTS(SELECT 1 FROM vibe_assets WHERE id = ? AND archived = 1) AND NOT EXISTS(${vibeReferenceQuery})`;
+  const guardArgs = force ? [vibeId] : [vibeId, ...referenceArgs];
   const statements = ['vibe_encodings', 'vibe_encoding_variants'].map(table =>
-    db.prepare(`DELETE FROM ${table} WHERE ${where} AND ${guard}`).bind(...rowArgs, vibeId, ...referenceArgs));
+    db.prepare(`DELETE FROM ${table} WHERE ${where} AND ${guard}`).bind(...rowArgs, ...guardArgs));
   statements.push(encodingId
     ? db.prepare(`UPDATE vibe_assets SET updated_at = ? WHERE id = ? AND archived = 1
         AND NOT EXISTS(SELECT 1 FROM vibe_encodings_all WHERE id = ? AND vibe_id = ?)`)
       .bind(Date.now(), vibeId, encodingId, vibeId)
-    : db.prepare(`DELETE FROM vibe_assets WHERE id = ? AND archived = 1 AND NOT EXISTS(${vibeReferenceQuery})`).bind(vibeId, ...referenceArgs));
+    : force
+      ? db.prepare('DELETE FROM vibe_assets WHERE id = ? AND archived = 1').bind(vibeId)
+      : db.prepare(`DELETE FROM vibe_assets WHERE id = ? AND archived = 1 AND NOT EXISTS(${vibeReferenceQuery})`).bind(vibeId, ...referenceArgs));
   const results = await db.batch(statements);
   const deleted = encodingId ? Number(results[0].meta.changes) + Number(results[1].meta.changes) : Number(results[2].meta.changes);
   if (!deleted) {
-    const reference = await db.prepare(vibeReferenceQuery).bind(...referenceArgs).first<{ source: string; unreadable: number }>();
-    if (reference?.unreadable) return error(`${reference.source}资料损坏，无法核对 Vibe 引用，未执行删除`, 409);
-    return error(reference ? `这个 Vibe${encodingId ? ' 编码' : ''}仍被${reference.source}引用，不能永久删除` : 'Vibe 状态已变化，请刷新后重试', 409);
+    if (force) return error('Vibe 状态已变化，请刷新后重试', 409);
+    const { sources, unreadableSources } = await inspectVibeReferences(db, vibeId, encodingId);
+    if (unreadableSources.length) return json({ error: `${unreadableSources.join('、')}资料损坏，无法核对 Vibe 引用，未执行删除`, sources, unreadableSources }, 409);
+    if (sources.length) return json({ error: `这个 Vibe${encodingId ? ' 编码' : ''}仍被${sources.join('、')}引用，不能永久删除`, sources, unreadableSources }, 409);
+    return error('Vibe 状态已变化，请刷新后重试', 409);
   }
   try {
     await deleteUnreferencedFiles(db, env, [...(encodingId ? [] : [asset.original_key, asset.thumbnail_key]), ...selected.map(row => row.encoding_key)]);
@@ -532,17 +579,37 @@ const characterReferenceReferenceQuery = `
   FROM (SELECT CASE ${characterReferenceChecks.map(item => `WHEN (${item.check}) THEN '${item.source}|${item.unreadable}'`).join(' ')} END AS hit)
   WHERE hit IS NOT NULL`;
 
-/** 永久删除与氛围参考同一规则：先归档，再确认没有任何创作引用，文件按实际引用清理。 */
-async function permanentlyDeleteCharacterReference(db: D1Database, env: Env, assetId: string) {
+const characterReferenceInspectQuery = `
+  WITH target AS MATERIALIZED (SELECT ? AS asset_id),
+  reference_urls AS MATERIALIZED (
+    SELECT u.value AS url FROM target t, json_each(json_array(
+      '/api/character-references/' || t.asset_id || '/image',
+      '/api/character-references/' || t.asset_id || '/thumbnail'
+    )) u
+  )
+  SELECT ${characterReferenceChecks.map((item, index) => `(${item.check}) AS c${index}`).join(', ')}`;
+
+async function inspectCharacterReferenceReferences(db: D1Database, assetId: string) {
+  const row = await db.prepare(characterReferenceInspectQuery).bind(assetId).first<Record<string, unknown>>();
+  return summarizeReferenceRow(characterReferenceChecks, row);
+}
+
+/** 永久删除与氛围参考同一规则：先归档；默认拦截引用并返回全部来源，用户确认后可强制删除，文件仍按实际引用清理。 */
+async function permanentlyDeleteCharacterReference(db: D1Database, env: Env, assetId: string, force = false) {
+  await ensureReferenceCrossSchemas(db);
   const asset = await db.prepare('SELECT * FROM character_reference_assets WHERE id = ?').bind(assetId).first<any>();
   if (!asset) return error('精准参考图不存在', 404);
   if (asset.archived !== 1) return error('请先归档精准参考图，再永久删除', 409);
-  const deleted = await db.prepare(`DELETE FROM character_reference_assets WHERE id = ? AND archived = 1
-    AND NOT EXISTS(${characterReferenceReferenceQuery})`).bind(assetId, assetId).run();
+  const deleted = force
+    ? await db.prepare('DELETE FROM character_reference_assets WHERE id = ? AND archived = 1').bind(assetId).run()
+    : await db.prepare(`DELETE FROM character_reference_assets WHERE id = ? AND archived = 1
+        AND NOT EXISTS(${characterReferenceReferenceQuery})`).bind(assetId, assetId).run();
   if (Number(deleted.meta.changes) !== 1) {
-    const reference = await db.prepare(characterReferenceReferenceQuery).bind(assetId).first<{ source: string; unreadable: number }>();
-    if (reference?.unreadable) return error(`${reference.source}资料损坏，无法核对精准参考引用，未执行删除`, 409);
-    return error(reference ? `这张精准参考仍被${reference.source}引用，不能永久删除` : '精准参考状态已变化，请刷新后重试', 409);
+    if (force) return error('精准参考状态已变化，请刷新后重试', 409);
+    const { sources, unreadableSources } = await inspectCharacterReferenceReferences(db, assetId);
+    if (unreadableSources.length) return json({ error: `${unreadableSources.join('、')}资料损坏，无法核对精准参考引用，未执行删除`, sources, unreadableSources }, 409);
+    if (sources.length) return json({ error: `这张精准参考仍被${sources.join('、')}引用，不能永久删除`, sources, unreadableSources }, 409);
+    return error('精准参考状态已变化，请刷新后重试', 409);
   }
   try { await deleteUnreferencedFiles(db, env, [asset.original_key, asset.thumbnail_key]); }
   catch { return error('精准参考记录已删除，但部分文件清理失败', 503); }
@@ -667,6 +734,15 @@ export async function handleVibeRoute(ctx: RouteContext): Promise<Response | nul
       return json({ success: true });
     }
 
+    const referencesMatch = path.match(/^\/api\/character-references\/([^/]+)\/references$/);
+    if (referencesMatch && method === 'GET') {
+      const id = decodeURIComponent(referencesMatch[1]);
+      const existing = await db.prepare('SELECT id FROM character_reference_assets WHERE id = ?').bind(id).first<any>();
+      if (!existing) return error('精准参考图不存在', 404);
+      await ensureReferenceCrossSchemas(db);
+      return json(await inspectCharacterReferenceReferences(db, id));
+    }
+
     const assetMatch = path.match(/^\/api\/character-references\/([^/]+)$/);
     if (assetMatch && method === 'GET') {
       const row = await db.prepare('SELECT * FROM character_reference_assets WHERE id = ?')
@@ -699,7 +775,10 @@ export async function handleVibeRoute(ctx: RouteContext): Promise<Response | nul
       const updated = await db.prepare('SELECT * FROM character_reference_assets WHERE id = ?').bind(id).first<any>();
       return json({ item: mapCharacterReferenceAsset(updated) });
     }
-    if (assetMatch && method === 'DELETE') return permanentlyDeleteCharacterReference(db, env, decodeURIComponent(assetMatch[1]));
+    if (assetMatch && method === 'DELETE') {
+      const force = ['1', 'true'].includes(String(url.searchParams.get('force') || '').toLowerCase());
+      return permanentlyDeleteCharacterReference(db, env, decodeURIComponent(assetMatch[1]), force);
+    }
 
     return error('精准参考图接口不存在', 404);
   }
@@ -841,13 +920,30 @@ export async function handleVibeRoute(ctx: RouteContext): Promise<Response | nul
       return new Response(object.body, { headers: { 'Content-Type': row.thumbnail_key ? (row.thumbnail_type || 'image/webp') : (row.original_type || 'image/png'), 'Cache-Control': 'private, max-age=3600' } });
     }
 
+    const referencesMatch = path.match(/^\/api\/vibes\/([^/]+)\/references$/);
+    if (referencesMatch && method === 'GET') {
+      const vibeId = decodeURIComponent(referencesMatch[1]);
+      const encodingId = url.searchParams.get('encodingId') || undefined;
+      const existing = await db.prepare('SELECT id FROM vibe_assets WHERE id = ?').bind(vibeId).first<any>();
+      if (!existing) return error('Vibe 不存在', 404);
+      if (encodingId) {
+        const encodingRow = await db.prepare('SELECT id FROM vibe_encodings_all WHERE id = ? AND vibe_id = ?').bind(encodingId, vibeId).first<any>();
+        if (!encodingRow) return error('Vibe 编码不存在', 404);
+      }
+      await ensureReferenceCrossSchemas(db);
+      return json(await inspectVibeReferences(db, vibeId, encodingId));
+    }
+
     const assetMatch = path.match(/^\/api\/vibes\/([^/]+)$/);
     if (assetMatch && method === 'GET') {
       const row = await db.prepare('SELECT * FROM vibe_assets WHERE id = ?').bind(decodeURIComponent(assetMatch[1])).first<any>();
       if (!row) return error('Vibe 不存在', 404);
       return json({ item: await mapVibeAsset(db, row) });
     }
-    if (assetMatch && method === 'DELETE') return permanentlyDeleteVibe(db, env, decodeURIComponent(assetMatch[1]));
+    if (assetMatch && method === 'DELETE') {
+      const force = ['1', 'true'].includes(String(url.searchParams.get('force') || '').toLowerCase());
+      return permanentlyDeleteVibe(db, env, decodeURIComponent(assetMatch[1]), undefined, force);
+    }
     if (assetMatch && method === 'PUT') {
       const vibeId = decodeURIComponent(assetMatch[1]);
       const body = await request.json() as any;
@@ -910,7 +1006,10 @@ export async function handleVibeRoute(ctx: RouteContext): Promise<Response | nul
       return json({ encoding: bytesToBase64(bytes), variant: mapVibeEncoding(row) });
     }
     const encodingMatch = path.match(/^\/api\/vibes\/([^/]+)\/encodings\/([^/]+)$/);
-    if (encodingMatch && method === 'DELETE') return permanentlyDeleteVibe(db, env, decodeURIComponent(encodingMatch[1]), decodeURIComponent(encodingMatch[2]));
+    if (encodingMatch && method === 'DELETE') {
+      const force = ['1', 'true'].includes(String(url.searchParams.get('force') || '').toLowerCase());
+      return permanentlyDeleteVibe(db, env, decodeURIComponent(encodingMatch[1]), decodeURIComponent(encodingMatch[2]), force);
+    }
 
     const fileMatch = path.match(/^\/api\/vibes\/([^/]+)\/file$/);
     if (fileMatch && method === 'GET') {

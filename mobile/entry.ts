@@ -26,6 +26,7 @@ async function phoneFetch(input: RequestInfo | URL, options?: RequestInit): Prom
   if (!['localhost','127.0.0.1','[::1]'].includes(url.hostname)) return nativeFetch(request,{headers:options?.headers});
   const writing = url.pathname.startsWith('/api/') && !['GET', 'HEAD', 'OPTIONS'].includes(request.method);
   const deletion = request.method === 'DELETE' && url.pathname.match(/^\/api\/vibes\/([^/]+)(?:\/encodings\/([^/]+))?$/);
+  const vibeReferences = request.method === 'GET' && url.pathname.match(/^\/api\/vibes\/([^/]+)\/references$/);
   if (writing && deletingVibe) return error('正在删除 Vibe，请稍后再修改资料', 409);
   if (deletion && activeWrites.size) return error('资料正在写入，请稍后再删除 Vibe', 409);
   if (deletion) deletingVibe = true;
@@ -33,9 +34,25 @@ async function phoneFetch(input: RequestInfo | URL, options?: RequestInit): Prom
   try {
     if (deletion) {
       const id = decodeURIComponent(deletion[1]);
+      const force = ['1', 'true'].includes(String(url.searchParams.get('force') || '').toLowerCase());
       assertMobileVibeNotBusy(id);
-      await assertMobileAgentVibeNotReferenced(id, deletion[2] ? decodeURIComponent(deletion[2]) : undefined);
+      if (!force) await assertMobileAgentVibeNotReferenced(id, deletion[2] ? decodeURIComponent(deletion[2]) : undefined);
       assertMobileVibeNotBusy(id);
+    }
+    if (vibeReferences) {
+      const response = await worker.fetch(request, env, { waitUntil: task => task.catch(console.warn) });
+      if (!response.ok) return response;
+      const payload = await response.json() as { sources?: string[]; unreadableSources?: string[] };
+      const sources = Array.isArray(payload?.sources) ? [...payload.sources] : [];
+      const unreadableSources = Array.isArray(payload?.unreadableSources) ? [...payload.unreadableSources] : [];
+      try {
+        await assertMobileAgentVibeNotReferenced(decodeURIComponent(vibeReferences[1]), url.searchParams.get('encodingId') || undefined);
+      } catch (cause: any) {
+        const unreadable = String(cause?.message || '').includes('无法核对');
+        const target = unreadable ? unreadableSources : sources;
+        if (!target.includes('创作助手草稿')) target.push('创作助手草稿');
+      }
+      return new Response(JSON.stringify({ sources, unreadableSources }), { headers: { 'Content-Type': 'application/json' } });
     }
     if (url.pathname.startsWith('/tag-data/')) {
       const pointer = await db.prepare("SELECT value FROM settings WHERE key='mobile_dictionary_path'").first<{value:string}>();
