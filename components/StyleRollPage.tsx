@@ -146,6 +146,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   const [artistOverrides, setArtistOverrides] = useState<RollExperiment['artists']>([]);
   const [query, setQuery] = useState('');
   const [selecting, setSelecting] = useState(false), [selectedIds, setSelectedIds] = useState(new Set<string>());
+  const [savingCandidateId, setSavingCandidateId] = useState<string | null>(null);
   // 画风记录：桌面用可折叠左栏（与其他资料页同构），手机用底部面板承载同一份列表。
   const [recordsExpanded, setRecordsExpanded] = useState(() => { try { return localStorage.getItem('nai-roll-records-expanded') === 'true'; } catch { return false; } });
   const [mobileRecordMenuOpen, setMobileRecordMenuOpen] = useState(false);
@@ -674,8 +675,13 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   const saveCandidate = (id = selectedId) => void perform(async () => {
     if (!experiment) return;
     if (!images.has(id)) throw new Error(t('生成图片后再保存为风格串'));
-    await persistCandidate(experiment, id);
-    notify('已保存到风格串');
+    setSavingCandidateId(id);
+    try {
+      await persistCandidate(experiment, id);
+      notify('已保存到风格串');
+    } finally {
+      setSavingCandidateId(current => current === id ? null : current);
+    }
   });
   // 弹窗里保存的「重试」动作要用最新一次渲染的 saveChosen，避免拿着旧记录状态重试。
   const saveChosenRef = useRef<(retry?: boolean) => void>(() => {});
@@ -1462,7 +1468,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
     {(loading || detailLoading) && !experiment ? <PageSpinner className="workspace-scroll-viewport overflow-y-auto" /> : !experiment ? <EmptyState className="workspace-scroll-viewport flex-1 overflow-y-auto p-6" icon={<Dice5 className="h-8 w-8" />} title={t('Roll 出你的画风')} hint={libraryLoading ? t('正在读取画师词库…') : libraryError || t('从画师库抽取组合，一键出图，只保存喜欢的候选。')} action={<div className="flex flex-wrap items-center justify-center gap-2"><ToolbarButton tone="primary" disabled={!canStart} onClick={() => runRound()}><Dice5 />{t('开始第一轮')}</ToolbarButton></div>} />
       : <div className="relative flex min-h-0 flex-1">
-        <StyleRollGallery experiment={experiment} candidates={visible} images={images} favoriteIds={favoriteIds} columns={rollColumns} preview={livePreview} positions={roundPositions} pendingBatchCount={pendingBatchCount} generationState={{ generatingId: generatingCandidateId, nextId: nextPendingId, running: working, paused: session?.state === 'paused', awaiting: Boolean(session?.awaiting), saving: session?.state === 'saving', stopping: Boolean(session?.progress?.stopping), status: activeStatus, liveElapsedLabel, error: generationError && generationError.experimentId === experiment.id ? generationError : null }} onGenerate={id => { const candidate = experiment.candidates.find(item => item.id === id); if (candidate) void generate([candidate], experiment); }} onGeneratePending={() => generatePending()} onResume={resume} onCancel={cancelSession} onApprove={approve} historyReady={historyReady} historyLoading={historyLoading} selectedId={selectedId} selectionFocusEnabled={selectionFocusEnabled} selecting={selecting} selectedIds={selectedIds} onSelect={setSelectedId} onToggle={id => setSelectedIds(current => { const next = new Set(current); next.has(id) ? next.delete(id) : next.add(id); return next; })} onSave={id => saveCandidate(id)} onArchive={id => deleteCandidates([id])} busy={frozen} emptyState={(() => {
+        <StyleRollGallery experiment={experiment} candidates={visible} images={images} favoriteIds={favoriteIds} columns={rollColumns} preview={livePreview} positions={roundPositions} pendingBatchCount={pendingBatchCount} generationState={{ generatingId: generatingCandidateId, nextId: nextPendingId, running: working, paused: session?.state === 'paused', awaiting: Boolean(session?.awaiting), saving: session?.state === 'saving', stopping: Boolean(session?.progress?.stopping), status: activeStatus, liveElapsedLabel, error: generationError && generationError.experimentId === experiment.id ? generationError : null }} onGenerate={id => { const candidate = experiment.candidates.find(item => item.id === id); if (candidate) void generate([candidate], experiment); }} onGeneratePending={() => generatePending()} onResume={resume} onCancel={cancelSession} onApprove={approve} historyReady={historyReady} historyLoading={historyLoading} selectedId={selectedId} selectionFocusEnabled={selectionFocusEnabled} selecting={selecting} selectedIds={selectedIds} onSelect={setSelectedId} onToggle={id => setSelectedIds(current => { const next = new Set(current); next.has(id) ? next.delete(id) : next.add(id); return next; })} onSave={id => saveCandidate(id)} onArchive={id => deleteCandidates([id])} busy={frozen} savingCandidateId={savingCandidateId} emptyState={(() => {
           const hasAnyCandidates = experiment.candidates.some(candidate => !candidate.archived);
           if (!hasAnyCandidates) return { title: t('还没有 Roll 候选'), hint: t('调整上方设置后点击开始，即可批量随机探索画风组合。'), actionLabel: t('开始第一轮'), actionPrimary: true, actionDisabled: !canStart, onAction: () => runRound() };
           const hasQuery = Boolean(query.trim());

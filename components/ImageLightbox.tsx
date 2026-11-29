@@ -11,10 +11,11 @@ import { useMobileHistoryLayer } from './MobileUI';
 import type { ImageGenerationData } from '../services/imageClipboardContext';
 import type { CollectionTarget } from '../services/collectionFavorites';
 import { buildMediaUrl, type MediaPreviewTransform } from '../services/mobileImageCache';
+import type { NotifyFn } from './Layout';
 
 export const ImageLightbox:React.FC<React.PropsWithChildren<{
   src:string;alt?:string;filename?:string;generationData?:ImageGenerationData;favorite?:CollectionTarget;
-  notify?:(message:string,type?:'success'|'error')=>void;
+  notify?:NotifyFn;
   onClose:()=>void;onSwipe?:(delta:number)=>void;customActions?:boolean;hideShareActions?:boolean;
   pager?: { index: number; count: number; onChange: (index: number) => void };
   zIndex?: number;
@@ -68,7 +69,7 @@ export const ImageLightbox:React.FC<React.PropsWithChildren<{
 };
 
 /** 详情原图点按进入同一大图查看器，原有详情滚动与分享控件仍留在原位。 */
-export const ViewableImage:React.FC<React.ImgHTMLAttributes<HTMLImageElement>&{src:string;filename?:string;generationData?:ImageGenerationData;favorite?:CollectionTarget;previewTransform?:MediaPreviewTransform;notify?:(message:string,type?:'success'|'error')=>void}>=({filename,generationData,favorite,previewTransform,notify,onClick,...props})=>{
+export const ViewableImage:React.FC<React.ImgHTMLAttributes<HTMLImageElement>&{src:string;filename?:string;generationData?:ImageGenerationData;favorite?:CollectionTarget;previewTransform?:MediaPreviewTransform;notify?:NotifyFn}>=({filename,generationData,favorite,previewTransform,notify,onClick,...props})=>{
   useLanguage();
   const [open,setOpen]=useState(false);
   const previewSrc=previewTransform?buildMediaUrl(props.src,'thumb-960',previewTransform):props.src;

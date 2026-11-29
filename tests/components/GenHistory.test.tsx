@@ -57,7 +57,7 @@ beforeEach(() => {
     vi.mocked(localHistory.getRecycleBinPage).mockResolvedValue({ items: [], count: 0 });
     vi.mocked(localHistory.getPage).mockResolvedValue({ items, count: items.length });
     vi.mocked(localHistory.getBrowseOrder).mockResolvedValue({ ids: items.map(item => item.id), models: [], sources: [] });
-    vi.mocked(copySharedImage).mockResolvedValue(); vi.mocked(downloadSharedImage).mockResolvedValue();
+    vi.mocked(copySharedImage).mockResolvedValue(); vi.mocked(downloadSharedImage).mockResolvedValue({ saved: false, cancelled: false, browserDownload: true });
     vi.stubGlobal('innerWidth', 1280);
     vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
     vi.stubGlobal('ResizeObserver', class {

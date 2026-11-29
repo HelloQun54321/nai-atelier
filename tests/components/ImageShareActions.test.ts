@@ -6,14 +6,25 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ImageShareActions, ImageShareOverlay } from '../../components/ImageShareActions';
 import { copySharedImage, downloadSharedImage, setCleanSharedImages } from '../../services/imageSharing';
+import { openExportDirectory, type ExportReceipt } from '../../services/exportLocation';
 import { toggleCollectionTarget } from '../../services/collectionFavorites';
 import { setLanguage, t } from '../../services/i18n';
 
 vi.mock('../../services/imageSharing', async importOriginal => ({
   ...await importOriginal<typeof import('../../services/imageSharing')>(),
-  copySharedImage: vi.fn(async () => {}), downloadSharedImage: vi.fn(async () => {}),
+  copySharedImage: vi.fn(async () => {}),
+  downloadSharedImage: vi.fn(async (): Promise<ExportReceipt> => ({ saved: false, cancelled: false, browserDownload: true })),
 }));
-beforeEach(() => { localStorage.clear(); vi.mocked(copySharedImage).mockReset().mockResolvedValue(); vi.mocked(downloadSharedImage).mockReset().mockResolvedValue(); });
+vi.mock('../../services/exportLocation', async importOriginal => ({
+  ...await importOriginal<typeof import('../../services/exportLocation')>(),
+  openExportDirectory: vi.fn(async () => {}),
+}));
+beforeEach(() => {
+  localStorage.clear();
+  vi.mocked(copySharedImage).mockReset().mockResolvedValue();
+  vi.mocked(downloadSharedImage).mockReset().mockResolvedValue({ saved: false, cancelled: false, browserDownload: true });
+  vi.mocked(openExportDirectory).mockReset().mockResolvedValue();
+});
 afterEach(() => { cleanup(); setLanguage('zh-CN'); vi.unstubAllGlobals(); });
 
 describe('共用图片分享操作', () => {
@@ -176,6 +187,48 @@ describe('共用图片分享操作', () => {
     expect(downloadSharedImage).not.toHaveBeenCalled();
     await act(async () => resolveCopy());
     expect((copy as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('下载成功后按导出回执发出提示，本机落盘附带打开文件夹动作', async () => {
+    const notify = vi.fn();
+    render(React.createElement(ImageShareActions, { imageUrl: '/original.png', filename: 'NAI.png', notify }));
+    fireEvent.click(screen.getByRole('button', { name: '下载图片' }));
+    await waitFor(() => expect(notify).toHaveBeenCalledWith('已开始下载图片', 'success'));
+
+    notify.mockClear();
+    const savedReceipt: ExportReceipt = { saved: true, cancelled: false, path: 'D:\\Exports\\NAI.png', filename: 'NAI.png' };
+    vi.mocked(downloadSharedImage).mockResolvedValueOnce(savedReceipt);
+    fireEvent.click(screen.getByRole('button', { name: '下载图片' }));
+    await waitFor(() => expect(notify).toHaveBeenCalledWith('已保存图片到 D:\\Exports\\NAI.png', 'success', expect.objectContaining({
+      action: expect.objectContaining({ label: '打开文件夹' }),
+    })));
+    const options = notify.mock.calls[0]?.[2];
+    await options.action.onClick();
+    expect(openExportDirectory).toHaveBeenCalledWith(savedReceipt);
+  });
+
+  it('触屏底栏在下载忙碌期间保留操作按钮并同步禁用态与忙碌态', async () => {
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+      matches: query.includes('coarse'),
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })));
+    let resolveDownload!: (receipt: ExportReceipt) => void;
+    vi.mocked(downloadSharedImage).mockImplementation(() => new Promise(resolve => { resolveDownload = resolve; }));
+    const notify = vi.fn();
+    render(React.createElement(PressRevealSurface, { touchActions: 'bar' }, React.createElement(ImageShareOverlay, { imageUrl: '/original.png', filename: 'NAI.png', notify })));
+    const menu = screen.getByRole('menu', { name: '作品操作' });
+    const barDownload = within(menu).getByRole('menuitem', { name: '下载图片' });
+    fireEvent.click(barDownload);
+    await waitFor(() => {
+      const busyItem = within(menu).getByRole('menuitem', { name: '下载图片' }) as HTMLButtonElement;
+      expect(busyItem.disabled).toBe(true);
+      expect(busyItem.getAttribute('aria-busy')).toBe('true');
+    });
+    await act(async () => resolveDownload({ saved: false, cancelled: false, browserDownload: true }));
+    await waitFor(() => expect((within(menu).getByRole('menuitem', { name: '下载图片' }) as HTMLButtonElement).disabled).toBe(false));
+    expect(notify).toHaveBeenCalledWith('已开始下载图片', 'success');
   });
 });
 

@@ -7,6 +7,7 @@ import { NAI_UPSCALE_FACTOR, downloadUpscaledImage, upscaleConfirmMessage, upsca
 import { beginExportTarget } from '../services/exportLocation';
 import type { CollectionTarget } from '../services/collectionFavorites';
 import type { ImageGenerationData } from '../services/imageClipboardContext';
+import type { NotifyFn } from './Layout';
 
 const IMAGE_PREVIEW_BUTTON_CLASS = `${IMAGE_CARD_ACTION_CLASS} inline-flex shrink-0 items-center justify-center transition disabled:cursor-wait disabled:opacity-50`;
 
@@ -30,8 +31,8 @@ interface Props {
   imageUrl?: string | null;
   filename: string;
   generationData?: ImageGenerationData;
-    favorite?: CollectionTarget;
-  notify?: (message: string, type?: 'success' | 'error') => void;
+  favorite?: CollectionTarget;
+  notify?: NotifyFn;
   canManageHistoryGroup?: boolean;
   onRemoveCurrentHistory?: () => void;
   onClearHistoryGroup?: () => void;

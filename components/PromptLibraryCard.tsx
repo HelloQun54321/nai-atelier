@@ -267,14 +267,19 @@ export function PromptLibraryCard({
                 type="button"
                 aria-label={t('删除当前封面')}
                 title={t('删除当前封面')}
+                aria-busy={clearing}
                 disabled={busy || coverBusy || clearing || deleteDisabled}
                 onClick={() => void clearCover()}
-                className={`${IMAGE_CARD_ACTION_CLASS} hover-reveal-md flex items-center justify-center`}
+                className={`${IMAGE_CARD_ACTION_CLASS} hover-reveal-md flex items-center justify-center disabled:cursor-wait disabled:opacity-50`}
               >
-                <span className="relative" aria-hidden="true">
-                  <ImageIcon className="h-4 w-4" />
-                  <Trash2 className="appearance-contrast absolute -bottom-1.5 -right-1.5 h-3 w-3 rounded-full bg-gray-900 p-px" />
-                </span>
+                {clearing ? (
+                  <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <span className="relative" aria-hidden="true">
+                    <ImageIcon className="h-4 w-4" />
+                    <Trash2 className="appearance-contrast absolute -bottom-1.5 -right-1.5 h-3 w-3 rounded-full bg-gray-900 p-px" />
+                  </span>
+                )}
               </button>
             </div>
           )}

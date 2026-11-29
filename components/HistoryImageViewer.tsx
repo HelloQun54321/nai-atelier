@@ -7,6 +7,7 @@ import { getNaiModelDisplayLabel } from '../services/naiModels';
 import { formatGenerationDuration, readGenerationDurationMs } from '../services/generationDuration';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { ImageShareActions } from './ImageShareActions';
+import type { NotifyFn } from './Layout';
 import { OriginalImage } from './SmartImage';
 import { isTopmostModal, useModalA11y } from './useModalA11y';
 import './historyViewer.css';
@@ -32,7 +33,7 @@ interface Props {
   deleteLabel?: string;
   deleteDisabled?: boolean;
   filename: string;
-  notify: (message: string, type?: 'success' | 'error') => void;
+  notify: NotifyFn;
   children: React.ReactNode;
 }
 

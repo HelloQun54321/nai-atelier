@@ -46,6 +46,7 @@ export function useArtistSampleActions({ active, data, setData, notify, enforceF
       await deleteArtistSample(removal);
       removeCachedArtistSample(removal);
       setData(current => ({ ...current, removedSamples: [...(current.removedSamples || []), removal] }));
+      notify(t('已删除当前样张'), 'success');
     } finally { removalLocks.current.delete(key); }
   };
   const generateSample = async (tag: string, pack: ArtistSamplePack, template: ArtistSampleTemplate, regenerate = false, options: { skipConfirmation?: boolean } = {}) => {

@@ -79,14 +79,20 @@ export async function getExportLocation(): Promise<ExportLocation> {
   if (isLocal()) return localRequest();
   return browserState();
 }
+const isAbsoluteExportPath = (path: string) => !/[\x00-\x1f]/.test(path) && /^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+(?:[\\/]|$)|\/)/.test(path);
+
+/** 本机桌面或 localhost 落盘到真实绝对路径时，才支持直接「打开文件夹」。 */
+export function canOpenExportReceipt(receipt?: ExportReceipt): boolean {
+  return Boolean(!isAndroidApp() && isLocal() && receipt?.saved && !receipt.cancelled && !receipt.browserDownload && receipt.path && isAbsoluteExportPath(receipt.path));
+}
+
 /** 打开真实写入位置；支持直接传入批量导出目录或单次文件回执，浏览器句柄名称不当作电脑路径。 */
 export async function openExportDirectory(receipt?: ExportReceipt | { directory?: string }): Promise<void> {
   if (isAndroidApp() || !isLocal()) throw new Error('当前设备不支持打开导出文件夹');
-  const absolute = (path: string) => !/[\x00-\x1f]/.test(path) && /^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+(?:[\\/]|$)|\/)/.test(path);
   let directory = '';
-  if (receipt && 'directory' in receipt && receipt.directory && absolute(receipt.directory)) {
+  if (receipt && 'directory' in receipt && receipt.directory && isAbsoluteExportPath(receipt.directory)) {
     directory = receipt.directory;
-  } else if (receipt && 'saved' in receipt && receipt.saved && !receipt.cancelled && !receipt.browserDownload && receipt.path && absolute(receipt.path)) {
+  } else if (receipt && 'saved' in receipt && receipt.saved && !receipt.cancelled && !receipt.browserDownload && receipt.path && isAbsoluteExportPath(receipt.path)) {
     const index = Math.max(receipt.path.lastIndexOf('/'), receipt.path.lastIndexOf('\\'));
     if (index < receipt.path.length - 1) directory = receipt.path.slice(0, index === 0 ? 1 : /^[A-Za-z]:[\\/]/.test(receipt.path) && index === 2 ? 3 : index);
   }
@@ -94,7 +100,7 @@ export async function openExportDirectory(receipt?: ExportReceipt | { directory?
   if (!directory && !isBrowserDownload) {
     const state = await getExportLocation();
     const path = state.mode === 'directory' ? state.directory : state.mode === 'system' ? state.systemDirectory : '';
-    if (path && absolute(path)) directory = path;
+    if (path && isAbsoluteExportPath(path)) directory = path;
   }
   if (!directory) throw new Error('当前浏览器无法确定下载目录，请在浏览器下载记录中选择「在文件夹中显示」');
   if (!(await openStorageDirectory(directory)).success) throw new Error('导出文件夹未打开');

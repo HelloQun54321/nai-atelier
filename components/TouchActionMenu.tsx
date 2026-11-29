@@ -54,12 +54,24 @@ function isRevealAction(button: HTMLButtonElement) {
   return Boolean(button.closest(REVEAL_SELECTOR));
 }
 
+function isBusyAction(button: HTMLButtonElement) {
+  return button.getAttribute('aria-busy') === 'true'
+    || Boolean(button.closest('[aria-busy="true"]'));
+}
+
+function buttonIconSignature(button: HTMLButtonElement) {
+  const icon = button.querySelector('svg');
+  if (!icon) return '';
+  return `${icon.getAttribute('class') || ''}:${icon.childElementCount}:${icon.firstElementChild?.getAttribute('d') || icon.firstElementChild?.tagName || ''}`;
+}
+
 /** 收集封面上按需显露的操作。详情底栏额外纳入返回等常驻圆钮，已收藏的爱心留在图上。 */
 export function collectTouchActions(root: HTMLElement, mode: 'sheet' | 'bar') {
   const seen = new Set<HTMLButtonElement>();
   const list: HTMLButtonElement[] = [];
   root.querySelectorAll<HTMLButtonElement>('button').forEach(button => {
-    if (seen.has(button) || button.disabled || isPersistentFavorite(button) || !actionLabel(button)) return;
+    const keepBusy = mode === 'bar' && isBusyAction(button);
+    if (seen.has(button) || (button.disabled && !keepBusy) || isPersistentFavorite(button) || !actionLabel(button)) return;
     const revealed = isRevealAction(button);
     const barChrome = mode === 'bar' && button.classList.contains('nai-float-btn') && !button.closest(STATUS_SELECTOR) && !button.closest('[data-touch-action-menu]');
     if (!revealed && !barChrome) return;
@@ -76,21 +88,23 @@ export function collectTouchActions(root: HTMLElement, mode: 'sheet' | 'bar') {
 
 function useTouchActions(root: HTMLElement | null, mode: 'sheet' | 'bar') {
   const [items, setItems] = useState<HTMLButtonElement[]>([]);
+  const [, setVersion] = useState(0);
   const snapshot = useRef<{ items: HTMLButtonElement[]; signature: string }>({ items: [], signature: '' });
   useLayoutEffect(() => {
     if (!root) return;
     const update = () => {
       const next = collectTouchActions(root, mode);
-      const nextSignature = next.map(button => `${actionLabel(button)}|${button.disabled}|${button.getAttribute('aria-pressed')}`).join('\n');
+      const nextSignature = next.map(button => `${actionLabel(button)}|${button.disabled}|${button.getAttribute('aria-pressed')}|${button.getAttribute('aria-busy')}|${buttonIconSignature(button)}`).join('\n');
       const previous = snapshot.current;
       // 翻图会以同名的新按钮替换操作，不能让底栏继续点击已脱离文档的旧节点。
       if (nextSignature === previous.signature && next.length === previous.items.length && next.every((button, index) => button === previous.items[index])) return;
       snapshot.current = { items: next, signature: nextSignature };
       setItems(next);
+      setVersion(v => v + 1);
     };
     update();
     const observer = new MutationObserver(update);
-    observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'aria-label', 'aria-pressed', 'disabled', 'title', 'data-image-favorite'] });
+    observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'aria-label', 'aria-pressed', 'aria-busy', 'disabled', 'title', 'data-image-favorite'] });
     return () => observer.disconnect();
   }, [root, mode]);
   return items;
@@ -112,11 +126,14 @@ function ActionRow({ items, onActivate }: { items: HTMLButtonElement[]; onActiva
       key={`${actionLabel(button)}:${index}`}
       type="button"
       role="menuitem"
+      disabled={button.disabled}
+      aria-busy={button.getAttribute('aria-busy') === 'true' ? true : undefined}
       aria-pressed={button.getAttribute('aria-pressed') === 'true' ? true : undefined}
       className="touch-action-item"
       onClick={event => {
         event.stopPropagation();
         event.preventDefault();
+        if (button.disabled) return;
         activateSource(button, button.closest('.press-reveal-surface'));
         onActivate?.();
       }}

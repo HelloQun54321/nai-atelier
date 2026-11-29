@@ -14,6 +14,7 @@ import { PressRevealSurface } from '../PressRevealSurface';
 import { useMobileHistoryLayer } from '../MobileUI';
 import { isTopmostModal, useModalA11y } from '../useModalA11y';
 import { IMAGE_CARD_ACTION_CLASS, IMAGE_CARD_ACTION_TONE } from '../ImageShareActions';
+import type { NotifyFn } from '../Layout';
 
 export interface ChainSimilaritySession {
   source: PromptChain[] | null;
@@ -34,6 +35,7 @@ interface ChainSimilarityDialogProps {
   /** 沿用列表的确认与保存回执；取消或失败不能从对比中移除。 */
   onDelete: (chain: PromptChain) => Promise<boolean>;
   sessionRef?: React.RefObject<ChainSimilaritySession | null>;
+  notify?: NotifyFn;
 }
 
 export const ChainSimilarityDialog: React.FC<ChainSimilarityDialogProps> = props =>
@@ -96,10 +98,10 @@ const PromptTokenText = ({ token }: { token: ComparedPromptToken }) => {
   return start < 0 ? <>{token.raw}</> : <>{token.raw.slice(0, start)}<mark className={matchingTextClass}>{token.text}</mark>{token.raw.slice(start + token.text.length)}</>;
 };
 
-const ChainCard = ({ profile, tokens, onOpen, onDelete, deletingId, busy, detailsOpen, onDetailsChange }: {
+const ChainCard = ({ profile, tokens, onOpen, onDelete, deletingId, busy, detailsOpen, onDetailsChange, notify }: {
   profile: ChainStyleProfile; tokens: ComparedPromptToken[]; onOpen: (id: string) => void;
   onDelete: (chain: PromptChain) => void; deletingId: string | null; busy: boolean;
-  detailsOpen: boolean; onDetailsChange: (open: boolean) => void;
+  detailsOpen: boolean; onDetailsChange: (open: boolean) => void; notify?: NotifyFn;
 }) => {
   const { chain } = profile;
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -154,7 +156,7 @@ const ChainCard = ({ profile, tokens, onOpen, onDelete, deletingId, busy, detail
         </div>}
       </details>
     </div>
-  </section>{previewOpen && chain.previewImage && <ImageLightbox src={chain.previewImage} alt={chain.name} filename={`${chain.name || 'cover'}.png`} favorite={{ imageUrl: chain.previewImage, title: chain.name, sourceType: 'chain', sourceId: chain.id }} onClose={() => setPreviewOpen(false)} />}</>;
+  </section>{previewOpen && chain.previewImage && <ImageLightbox src={chain.previewImage} alt={chain.name} filename={`${chain.name || 'cover'}.png`} favorite={{ imageUrl: chain.previewImage, title: chain.name, sourceType: 'chain', sourceId: chain.id }} notify={notify} onClose={() => setPreviewOpen(false)} />}</>;
 };
 
 const GroupComparison = ({ members, ...props }: Omit<React.ComponentProps<typeof ChainCard>, 'profile' | 'tokens' | 'detailsOpen' | 'onDetailsChange'> & {
@@ -167,7 +169,7 @@ const GroupComparison = ({ members, ...props }: Omit<React.ComponentProps<typeof
   </div>;
 };
 
-const ChainSimilarityPanel: React.FC<ChainSimilarityDialogProps> = ({ chains, filteredChains, onClose, onOpenChain, onDelete, sessionRef }) => {
+const ChainSimilarityPanel: React.FC<ChainSimilarityDialogProps> = ({ chains, filteredChains, onClose, onOpenChain, onDelete, sessionRef, notify }) => {
   useLanguage();
   const localSession = useRef<ChainSimilaritySession | null>(null);
   const session = sessionRef || localSession;
@@ -296,7 +298,7 @@ const ChainSimilarityPanel: React.FC<ChainSimilarityDialogProps> = ({ chains, fi
               <span title={t('组内最低相似度')} className="shrink-0 whitespace-nowrap text-xs tabular-nums text-gray-500">{t('相似度 {0}%', [Math.round(similarity * 1000) / 10])}</span>
               <ChevronDown className={`h-4 w-4 flex-none transition-transform ${open ? 'rotate-180' : ''}`} />
             </button>
-            {open && <div id={id}><GroupComparison members={members} onOpen={id => void openOriginal(id)} onDelete={chain => void deleteOriginal(chain)} deletingId={deletingId} busy={scanning || deletingId !== null}
+            {open && <div id={id}><GroupComparison members={members} onOpen={id => void openOriginal(id)} onDelete={chain => void deleteOriginal(chain)} deletingId={deletingId} busy={scanning || deletingId !== null} notify={notify}
               detailsOpen={detailsOpen} onDetailsChange={(chainId, value) => setDetailsOpen(current => ({ ...current, [chainId]: value }))} /></div>}
           </article>;
         })}

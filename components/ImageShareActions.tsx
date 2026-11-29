@@ -1,13 +1,15 @@
 import { t, useLanguage } from '../services/i18n';
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Copy, Download, Heart, LoaderCircle } from 'lucide-react';
+import { Check, Copy, Download, Heart, LoaderCircle } from 'lucide-react';
 import { copySharedImage, downloadSharedImage, useCleanSharedImages, useImageDownloadFormat } from '../services/imageSharing';
+import { canOpenExportReceipt, openExportDirectory, type ExportReceipt } from '../services/exportLocation';
 import type { ImageGenerationData } from '../services/imageClipboardContext';
+import type { NotifyFn } from './Layout';
 import { ImageCardActions } from './ImageCardActions';
 import { collectionRevision, collectionTargetActive, ensureCollection, loadCollection, subscribeCollection, toggleCollectionTarget, type CollectionTarget } from '../services/collectionFavorites';
 
 // 尺寸统一走 --nai-float-control（设置里可调），缺省 36px；mobile-size-locked 让全局 44px 触控下限不把它撑成竖条。
-export const IMAGE_CARD_ACTION_CLASS = 'nai-float-btn mobile-touch mobile-size-locked rounded-full border border-white/60 bg-black/45 text-white shadow hover:bg-black/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white dark:text-white/90';
+export const IMAGE_CARD_ACTION_CLASS = 'nai-float-btn mobile-touch mobile-size-locked rounded-full border border-white/60 bg-black/45 text-white shadow hover:bg-black/65 active:scale-95 active:bg-black/80 motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white dark:text-white/90';
 
 /**
  * 图上浮钮的语义色：可执行动作一律保持统一的黑磨砂，只有指针移到这个钮、键盘聚焦或触摸按下时才显露动作色。
@@ -28,7 +30,7 @@ export const IMAGE_CARD_ACTION_TONE = {
 interface Props {
   imageUrl: string;
   filename: string;
-  notify?: (message: string, type?: 'success' | 'error') => void;
+  notify?: NotifyFn;
   variant?: 'overlay' | 'toolbar' | 'compact' | 'card';
   className?: string;
   generationData?: ImageGenerationData;
@@ -43,6 +45,33 @@ interface Props {
   showTransfer?: boolean;
 }
 
+function notifyDownloadResult(receipt: ExportReceipt | undefined, exportsGenerationData: boolean, notify?: NotifyFn) {
+  if (!notify) return;
+  if (!receipt || receipt.browserDownload || !receipt.saved) {
+    notify(exportsGenerationData ? '已开始下载生成信息' : '已开始下载图片', 'success');
+    return;
+  }
+  const message = receipt.path
+    ? (exportsGenerationData ? t('已保存生成信息到 {0}', [receipt.path]) : t('已保存图片到 {0}', [receipt.path]))
+    : (exportsGenerationData ? '已保存生成信息' : '已保存图片');
+  if (!canOpenExportReceipt(receipt)) {
+    notify(message, 'success');
+    return;
+  }
+  notify(message, 'success', {
+    action: {
+      label: '打开文件夹',
+      onClick: async () => {
+        try {
+          await openExportDirectory(receipt);
+        } catch (cause) {
+          notify(cause instanceof Error ? cause.message : '无法打开导出文件夹', 'error');
+        }
+      },
+    },
+  });
+}
+
 /** 已收藏的爱心留在图上，未收藏与下载／复制按共用规则显露；所有页面共享收藏状态。 */
 export const ImageShareActions: React.FC<Props> = ({ imageUrl, filename, notify, variant = 'toolbar', className = '', generationData, favorite, favoriteActive, favoritePending, onToggleFavorite, onFavoriteChange, revealClassName = 'hover-reveal-md', showFavorite = true, showTransfer = true }) => {
   useLanguage();
@@ -52,11 +81,22 @@ export const ImageShareActions: React.FC<Props> = ({ imageUrl, filename, notify,
   const exportsGenerationData = downloadFormat === 'json';
   const busyRef = useRef(false);
   const favoriteBusyRef = useRef(false);
+  const doneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [busy, setBusy] = useState('');
+  const [doneAction, setDoneAction] = useState<'' | 'copy' | 'download'>('');
   const [favoriteBusy, setFavoriteBusy] = useState(false);
   const [error, setError] = useState('');
   useSyncExternalStore(subscribeCollection, collectionRevision, collectionRevision);
   useEffect(() => { void ensureCollection().catch(() => {}); }, []);
+  useEffect(() => () => { if (doneTimerRef.current) clearTimeout(doneTimerRef.current); }, []);
+  const markDone = (action: 'copy' | 'download') => {
+    setDoneAction(action);
+    if (doneTimerRef.current) clearTimeout(doneTimerRef.current);
+    doneTimerRef.current = setTimeout(() => {
+      doneTimerRef.current = null;
+      setDoneAction('');
+    }, 1500);
+  };
   const target: CollectionTarget = { imageUrl, title: filename.replace(/\.[^.]+$/, ''), ...generationData, ...favorite };
   const collectionActive = collectionTargetActive(target);
   const active = target.sourceType === 'history' && onToggleFavorite
@@ -83,14 +123,19 @@ export const ImageShareActions: React.FC<Props> = ({ imageUrl, filename, notify,
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(action);
+    if (doneTimerRef.current) { clearTimeout(doneTimerRef.current); doneTimerRef.current = null; }
+    setDoneAction('');
     setError('');
     try {
       if (action === 'copy') {
         if (generationData) await copySharedImage(imageUrl, clean, generationData);
         else await copySharedImage(imageUrl, clean);
+        markDone('copy');
         notify?.('已复制图片', 'success');
       } else {
-        await downloadSharedImage(imageUrl, filename, clean, generationData);
+        const receipt = await downloadSharedImage(imageUrl, filename, clean, generationData);
+        markDone('download');
+        notifyDownloadResult(receipt, exportsGenerationData, notify);
       }
     } catch (cause) {
       if (cause instanceof DOMException && cause.name === 'AbortError') return;
@@ -104,8 +149,8 @@ export const ImageShareActions: React.FC<Props> = ({ imageUrl, filename, notify,
   const buttonClass = variant === 'card'
     ? IMAGE_CARD_ACTION_CLASS
     : variant === 'overlay'
-    ? 'rounded bg-black/70 px-3 py-1.5 text-xs font-medium leading-4 text-white hover:bg-black/85'
-    : 'rounded-xl border border-gray-200 px-3 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-50 dark:border-gray-800 dark:text-gray-300 dark:hover:bg-gray-800';
+    ? 'rounded bg-black/70 px-3 py-1.5 text-xs font-medium leading-4 text-white hover:bg-black/85 active:scale-95 motion-reduce:active:scale-100'
+    : 'rounded-xl border border-gray-200 px-3 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-50 active:scale-95 motion-reduce:active:scale-100 dark:border-gray-800 dark:text-gray-300 dark:hover:bg-gray-800';
   const actions = [
     { action: 'download' as const, label: '下载', title: exportsGenerationData ? '下载生成信息' : '下载图片', Icon: Download },
     { action: 'copy' as const, label: '复制', title: '复制图片', Icon: Copy },
@@ -119,14 +164,18 @@ export const ImageShareActions: React.FC<Props> = ({ imageUrl, filename, notify,
       {favoriteBusy || favoritePending ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Heart className={`h-4 w-4 ${active ? 'fill-current' : ''}`} />}
       {!iconOnly && <span>{t('收藏')}</span>}
     </button>}
-    {showTransfer && actions.map(({ action, label, title, Icon }) => <button
-      key={action} type="button" title={t(title)} aria-label={t(title)}
-      disabled={Boolean(busy)} onClick={() => void perform(action)}
-      className={`${variant === 'card' ? revealClassName : ''} ${variant === 'overlay' || variant === 'card' ? '' : 'mobile-touch min-h-10'} inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap transition disabled:cursor-wait disabled:opacity-50 ${buttonClass} ${variant === 'compact' ? '!h-10 !w-10 !px-0' : ''}`}
-    >
-      {busy === action ? <LoaderCircle className={`${variant === 'overlay' ? 'h-3.5 w-3.5' : 'h-4 w-4'} animate-spin`} /> : <Icon className={variant === 'overlay' ? 'h-3.5 w-3.5' : 'h-4 w-4'} />}
-      {!iconOnly && <span>{t(label)}</span>}
-    </button>)}
+    {showTransfer && actions.map(({ action, label, title, Icon }) => {
+      const iconClass = variant === 'overlay' ? 'h-3.5 w-3.5' : 'h-4 w-4';
+      const done = doneAction === action;
+      return <button
+        key={action} type="button" title={t(title)} aria-label={t(title)}
+        aria-busy={busy === action} disabled={Boolean(busy)} onClick={() => void perform(action)}
+        className={`${variant === 'card' ? revealClassName : ''} ${variant === 'overlay' || variant === 'card' ? '' : 'mobile-touch min-h-10'} inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap transition disabled:cursor-wait disabled:opacity-50 ${buttonClass} ${done ? (onImage ? '!border-emerald-300/80 !bg-emerald-600/90 !text-white' : '!border-emerald-400/70 !text-emerald-600 dark:!text-emerald-400') : ''} ${variant === 'compact' ? '!h-10 !w-10 !px-0' : ''}`}
+      >
+        {busy === action ? <LoaderCircle className={`${iconClass} animate-spin`} /> : done ? <Check className={iconClass} strokeWidth={2.75} /> : <Icon className={iconClass} />}
+        {!iconOnly && <span>{t(label)}</span>}
+      </button>;
+    })}
     {error && <span role="alert" className={variant === 'card' && notify ? 'sr-only' : `basis-full text-xs ${variant === 'overlay' || variant === 'card' ? 'max-w-64 rounded-lg bg-black/80 p-2 text-red-300' : 'text-red-600 dark:text-red-400'}`}>{t(error)}</span>}
   </div>;
 };

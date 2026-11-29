@@ -56,7 +56,9 @@
 .touch-action-bar { position: absolute; z-index: 40; left: 0; right: 0; bottom: 0; }
 .touch-action-bar--above-zoom { bottom: 6.5rem; }
 .touch-action-row { display: flex; gap: .5rem; overflow-x: auto; overscroll-behavior-x: contain; padding: .625rem .75rem; background: rgb(17 17 17 / .94); color: #fff; border-top: 1px solid rgb(255 255 255 / .16); touch-action: pan-x; }
-.touch-action-item { display: inline-flex; flex: none; align-items: center; gap: .5rem; min-height: 2.75rem; max-width: 13.75rem; padding: 0 .75rem; border: 1px solid rgb(255 255 255 / .22); border-radius: 999px; background: rgb(255 255 255 / .08); color: inherit; font-size: .8125rem; line-height: 1.2; }
+.touch-action-item { display: inline-flex; flex: none; align-items: center; gap: .5rem; min-height: 2.75rem; max-width: 13.75rem; padding: 0 .75rem; border: 1px solid rgb(255 255 255 / .22); border-radius: 999px; background: rgb(255 255 255 / .08); color: inherit; font-size: .8125rem; line-height: 1.2; transition: background-color 120ms, transform 120ms, opacity 120ms; }
+.touch-action-item:active:not(:disabled) { background: rgb(255 255 255 / .2); transform: scale(.97); }
+.touch-action-item:disabled { opacity: .55; cursor: wait; }
 .touch-action-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .touch-action-icon { display: inline-flex; width: 1rem; height: 1rem; flex: none; }
 .touch-action-icon svg { width: 1rem; height: 1rem; }

@@ -6,8 +6,9 @@ import { lookupTagTranslations } from '../services/tagDictionary';
 import { getMobileOriginalUrl } from '../services/mobileImageCache';
 import { ViewableImage } from './ImageLightbox';
 import { InlineSpinner, ToolbarButton } from './DesignSystem';
+import type { NotifyFn } from './Layout';
 
-export function CodexPromptTools({ entry, boot, onOpenEntry }: { entry: CodexEntry; boot: CodexBootstrap; onOpenEntry: (book: string, id: string) => void }) {
+export function CodexPromptTools({ entry, boot, onOpenEntry, notify }: { entry: CodexEntry; boot: CodexBootstrap; onOpenEntry: (book: string, id: string) => void; notify?: NotifyFn }) {
   const tokens = useMemo(() => parsePromptTags(entry.prompt), [entry.prompt]);
   const artists = useMemo(() => tokens.filter(token => /artist\s*:/i.test(entry.prompt.slice(token.start, token.end))), [tokens, entry.prompt]);
   const [index, setIndex] = useState<Record<string, any>>();
@@ -67,7 +68,7 @@ export function CodexPromptTools({ entry, boot, onOpenEntry }: { entry: CodexEnt
       <summary className="cursor-pointer text-xs font-semibold text-gray-700 dark:text-gray-200">{t('画师样张')}</summary>
       <div className="mt-2 flex gap-2">{['n45', 'n5'].map(model => <ToolbarButton key={model} tone={version === model ? 'primary' : 'neutral'} onClick={() => setVersion(model)}>{model === 'n5' ? 'V5' : 'V4.5'}</ToolbarButton>)}</div>
       <div className="mt-3 grid grid-cols-3 gap-2">{(expanded ? samples : samples.slice(0, 9)).map((sample, i) => <div key={`${sample.name}:${i}`} data-safe-mode-work="true" className="min-w-0">
-        <ViewableImage src={getMobileOriginalUrl(sample.url)} alt={`artist:${sample.name}`} className="aspect-square w-full rounded-lg object-cover" />
+        <ViewableImage src={getMobileOriginalUrl(sample.url)} alt={`artist:${sample.name}`} filename={`artist-${sample.name}.png`} notify={notify} className="aspect-square w-full rounded-lg object-cover" />
         <p className="mt-1 truncate text-micro" title={`artist:${sample.name}`}>{sample.name}</p>
         <p className="text-micro text-gray-500">{sample.model === 'n5' ? 'V5' : 'V4.5'}{Math.abs(sample.weight - 1) > 0.000001 ? ` · ×${Number(sample.weight.toFixed(6))}` : ''}</p>
         <button className="mobile-touch text-micro text-indigo-600 dark:text-indigo-300" onClick={() => onOpenEntry(sample.book, sample.id)}>{t('打开词条')}</button>

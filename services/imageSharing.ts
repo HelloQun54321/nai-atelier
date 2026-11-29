@@ -3,7 +3,7 @@ import { beginImageClipboardCopy, rememberCopiedImage, type ImageGenerationData 
 import { extractNovelAiMetadataFromPng, extractNovelAiStealthMetadataFromRgba, extractPngMetadata } from './pngMetadata.mjs';
 import { parseNovelAIMetadata } from './metadataService';
 import { normalizeNoiseSchedule } from './naiNoiseSchedule.mjs';
-import { beginExportTarget, saveExportBlob } from './exportLocation';
+import { beginExportTarget, saveExportBlob, type ExportReceipt } from './exportLocation';
 
 export const IMAGE_SHARING_STORAGE_KEY = 'nai_clean_shared_images';
 export const IMAGE_SHARING_TEXT_STORAGE_KEY = 'nai_shared_image_custom_text';
@@ -403,10 +403,10 @@ export const prepareSharedImageDownload = async (
   };
 };
 
-export const downloadSharedImage = async (source: string, filename: string, clean = getCleanSharedImages(), data?: ImageGenerationData) => {
+export const downloadSharedImage = async (source: string, filename: string, clean = getCleanSharedImages(), data?: ImageGenerationData): Promise<ExportReceipt> => {
   const target = beginExportTarget();
   const prepared = await prepareSharedImageDownload(source, filename, clean, data);
-  await saveExportBlob(prepared.blob, prepared.filename, target);
+  return saveExportBlob(prepared.blob, prepared.filename, target);
 };
 
 export const copySharedImage = async (source: string, clean = getCleanSharedImages(), data?: ImageGenerationData) => {

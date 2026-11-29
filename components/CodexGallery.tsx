@@ -392,7 +392,7 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
             }))} />}
             {selectedImage?.raw && (metadata || !pagePrompts?.ownPrompt) && promptSection('当前图片原文', selectedImage.raw)}
             {selected.note && promptSection('说明', selected.note, false, false)}
-            {boot && <CodexPromptTools key={`${selected.key}:${page}`} entry={detailEntry} boot={boot} onOpenEntry={async (id, entryId) => {
+            {boot && <CodexPromptTools key={`${selected.key}:${page}`} entry={detailEntry} boot={boot} notify={notify} onOpenEntry={async (id, entryId) => {
               const book = boot.books.find(item => item.id === id); if (!book) return;
               try { const next = await loadCodexBook(book, boot); setData(current => ({ ...current, books: next })); setBookId(id); setMode('books'); setFilters(current => ({ ...current, books: defaults() })); setSelectedKeys(current => ({ ...current, books: next.entries.find(entry => entry.id === entryId)?.key || null })); setPages(current => ({ ...current, books: 0 })); } catch (cause) { notify(String(cause), 'error'); }
             }} />}

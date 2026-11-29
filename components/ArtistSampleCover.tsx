@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, ImageIcon, ImagePlus, RefreshCw, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ImageIcon, ImagePlus, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react';
 import { t, useLanguage } from '../services/i18n';
 import { buildArtistSampleImageUrl, getArtistSampleLookup, getAvailableArtistSampleIndices, isArtistOwnSampleRemoved, isArtistOwnSampleForPack, isArtistSampleSourceForPack, type ArtistOwnSample, type ArtistSampleLookup, type ArtistSamplePack, type ArtistSampleRemoval } from '../services/artistSamples';
 import { ImageActivityContext, SmartImage } from './SmartImage';
@@ -42,7 +42,7 @@ export const ArtistSampleCover: React.FC<{
   const [imageError, setImageError] = useState(false);
   const [index, setIndex] = useState(0);
   const [retry, setRetry] = useState(0);
-  const [preferenceBusy, setPreferenceBusy] = useState(false);
+  const [preferenceAction, setPreferenceAction] = useState<'' | 'block' | 'favorite'>('');
   const preferenceLock = useRef(false);
   const [deleting, setDeleting] = useState(false);
   const deleteLock = useRef(false);
@@ -107,15 +107,18 @@ export const ArtistSampleCover: React.FC<{
     catch (cause) { notify((cause as Error).message, 'error'); }
     finally { deleteLock.current = false; setDeleting(false); }
   };
-  const performPreference = async (action: () => Promise<unknown>) => {
+  const performPreference = async (kind: 'block' | 'favorite', action: () => Promise<unknown>) => {
     if (preferenceLock.current) return;
-    preferenceLock.current = true; setPreferenceBusy(true);
+    preferenceLock.current = true; setPreferenceAction(kind);
     try { await action(); }
     catch (cause) { notify((cause as Error).message, 'error'); }
-    finally { preferenceLock.current = false; setPreferenceBusy(false); }
+    finally { preferenceLock.current = false; setPreferenceAction(''); }
   };
   return <div ref={rootRef} className="absolute inset-0">
-    <ArtistPreferenceActions tag={tag} pack={pack} onPackChange={onPackChange} blocked={blocked} preferred={preferred} disabled={preferenceBusy || blockPending} onBlock={() => void performPreference(onBlock)} onFavorite={() => void performPreference(() => toggleArtistPreference(tag, imageUrl, imageUrl ? favorite : undefined))}>
+    <ArtistPreferenceActions tag={tag} pack={pack} onPackChange={onPackChange} blocked={blocked} preferred={preferred} disabled={Boolean(preferenceAction) || blockPending} blockPending={preferenceAction === 'block' || Boolean(blockPending)} favoritePending={preferenceAction === 'favorite'} onBlock={() => void performPreference('block', onBlock)} onFavorite={() => void performPreference('favorite', async () => {
+      const next = await toggleArtistPreference(tag, imageUrl, imageUrl ? favorite : undefined);
+      notify(t(next ? '已偏好画师：{0}' : '已取消偏好画师：{0}', [tag]), 'success');
+    })}>
       {generation?.phase !== 'save_failed' && (!hasSample || onGenerate) && <button type="button" data-card-action="true" data-agent-action="business" aria-label={generateLabel} title={generateLabel} disabled={pending}
         onPointerDown={stopCardAction} onKeyDown={stopCardAction} onClick={event => { stopCardAction(event); (hasSample ? onGenerate : onSupplement)?.(); }}
         className={`${IMAGE_CARD_ACTION_CLASS} hover-reveal-md flex items-center justify-center`}>
@@ -123,8 +126,10 @@ export const ArtistSampleCover: React.FC<{
       </button>}
     </ArtistPreferenceActions>
     {onDelete && removal && imageUrl && !preview && generation?.phase !== 'save_failed' && generation?.phase !== 'saving' && <div data-card-action="true" data-image-action-left="true" className="absolute left-2 top-14 z-20 md:top-11" onClick={stopCardAction} onPointerDown={stopCardAction} onKeyDown={stopCardAction}>
-      <button type="button" aria-label={t('删除当前样张')} title={t('删除当前样张')} disabled={deleting || pending} onClick={() => void deleteCurrent()} className={`${IMAGE_CARD_ACTION_CLASS} hover-reveal-md flex items-center justify-center`}>
-        <span className="relative" aria-hidden="true"><ImageIcon className="h-4 w-4" /><Trash2 className="appearance-contrast absolute -bottom-1.5 -right-1.5 h-3 w-3 rounded-full bg-gray-900 p-px" /></span>
+      <button type="button" aria-label={t('删除当前样张')} title={t('删除当前样张')} aria-busy={deleting} disabled={deleting || pending} onClick={() => void deleteCurrent()} className={`${IMAGE_CARD_ACTION_CLASS} hover-reveal-md flex items-center justify-center disabled:cursor-wait disabled:opacity-50`}>
+        {deleting
+          ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
+          : <span className="relative" aria-hidden="true"><ImageIcon className="h-4 w-4" /><Trash2 className="appearance-contrast absolute -bottom-1.5 -right-1.5 h-3 w-3 rounded-full bg-gray-900 p-px" /></span>}
       </button>
     </div>}
     {imageUrl && !imageError ? <>

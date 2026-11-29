@@ -13,6 +13,7 @@ import { SmartImage } from '../SmartImage';
 import { IMAGE_CARD_ACTION_CLASS, IMAGE_CARD_ACTION_TONE, ImageShareActions } from '../ImageShareActions';
 import { ImageCardActions } from '../ImageCardActions';
 import { EmptyState, InlineSpinner, ToolbarButton } from '../DesignSystem';
+import type { NotifyFn } from '../Layout';
 
 export interface RollGalleryEmptyState {
   title: string;
@@ -28,6 +29,7 @@ interface Props {
   historyReady: boolean; historyLoading: boolean;
   selecting: boolean; selectedIds: Set<string>; onSelect: (id: string) => void; onToggle: (id: string) => void;
   onSave: (id: string) => void; onArchive: (id: string) => void; busy: boolean;
+  savingCandidateId?: string | null;
   /** 由页面统一算好的当前列数（与默认满一行张数同源，省略时按图库默认规则计算）。 */
   columns?: number;
   /** 正在生成的候选与其流式预览图。 */
@@ -61,7 +63,7 @@ interface Props {
   favoriteIds?: ReadonlySet<string>;
   emptyState?: RollGalleryEmptyState;
   scrollRef: React.RefObject<HTMLDivElement | null>; onScroll: () => void;
-  notify: (message: string, type?: 'success' | 'error') => void;
+  notify: NotifyFn;
 }
 
 const GEN_PRIMARY = 'mobile-touch inline-flex items-center gap-1.5 rounded-full bg-[var(--nai-accent)] px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-all hover:brightness-110 disabled:opacity-40';
@@ -71,7 +73,7 @@ const ICON_CIRCLE_MUTED = 'mobile-touch inline-flex h-11 w-11 items-center justi
 const ICON_CIRCLE_STOP = 'mobile-touch relative inline-flex h-12 w-12 items-center justify-center rounded-full border border-gray-200/80 bg-white/90 text-gray-700 shadow-sm transition-all hover:scale-105 hover:border-red-300 hover:bg-red-50 hover:text-red-600 active:scale-95 disabled:opacity-50 dark:border-gray-700/80 dark:bg-gray-900/85 dark:text-gray-200 dark:hover:border-red-500/50 dark:hover:bg-red-950/60 dark:hover:text-red-300';
 const INLINE_LINK_BTN = 'mobile-touch inline-flex items-center justify-center rounded-full px-2 py-0.5 text-mini font-medium text-gray-500 transition-colors hover:text-[var(--nai-accent)] disabled:opacity-40 dark:text-gray-400';
 
-export const StyleRollGallery: React.FC<Props> = ({ experiment, candidates, images, selectedId, selectionFocusEnabled, historyReady, historyLoading, selecting, selectedIds, onSelect, onToggle, onSave, onArchive, busy, columns: columnsProp, preview, positions, generationState, pendingBatchCount = 0, onGenerate, onGeneratePending, onResume, onCancel, onApprove, favoriteIds, emptyState, scrollRef, onScroll, notify }) => {
+export const StyleRollGallery: React.FC<Props> = ({ experiment, candidates, images, selectedId, selectionFocusEnabled, historyReady, historyLoading, selecting, selectedIds, onSelect, onToggle, onSave, onArchive, busy, savingCandidateId = null, columns: columnsProp, preview, positions, generationState, pendingBatchCount = 0, onGenerate, onGeneratePending, onResume, onCancel, onApprove, favoriteIds, emptyState, scrollRef, onScroll, notify }) => {
   const display = useMobileImageDisplayPreferences('roll');
   const requestedColumns = useMasonryColumnCount(display, undefined, scrollRef, 220, false, Boolean(selectedId));
   const columns = columnsProp ?? (display.desktopColumns === 'auto' ? Math.min(4, requestedColumns) : requestedColumns);
@@ -100,7 +102,7 @@ export const StyleRollGallery: React.FC<Props> = ({ experiment, candidates, imag
 
       {!selecting && <div data-image-action-left className="absolute left-2.5 top-2.5 z-20 flex flex-col items-start gap-1.5">
         <div data-card-action="true" className="hover-reveal-md">
-          <button type="button" aria-label={t('删除候选 {0}', [index])} title={t('删除')} disabled={busy} onClick={event => { event.stopPropagation(); onArchive(candidate.id); }} className="nai-float-btn mobile-size-locked flex items-center justify-center rounded-full bg-black/50 text-white shadow-md transition-all hover:scale-110 hover:bg-red-600 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">
+          <button type="button" aria-label={t('删除候选 {0}', [index])} title={t('删除')} disabled={busy} onClick={event => { event.stopPropagation(); onArchive(candidate.id); }} className="nai-float-btn mobile-size-locked flex items-center justify-center rounded-full bg-black/50 text-white shadow-md transition-all hover:scale-110 hover:bg-red-600 active:scale-95 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">
             <Trash2 className="h-3.5 w-3.5" />
           </button>
         </div>
@@ -212,11 +214,12 @@ export const StyleRollGallery: React.FC<Props> = ({ experiment, candidates, imag
                   type="button"
                   aria-label={t('保存候选 {0}', [index])}
                   title={t('存为风格串')}
+                  aria-busy={savingCandidateId === candidate.id}
                   disabled={busy}
                   onClick={event => { event.stopPropagation(); onSave(candidate.id); }}
-                  className={`hover-reveal-md ${IMAGE_CARD_ACTION_CLASS} ${IMAGE_CARD_ACTION_TONE.save} inline-flex items-center justify-center rounded-full shadow-lg transition-all hover:scale-110 active:scale-95 disabled:opacity-40`}
+                  className={`hover-reveal-md ${IMAGE_CARD_ACTION_CLASS} ${IMAGE_CARD_ACTION_TONE.save} inline-flex items-center justify-center rounded-full shadow-lg transition-all hover:scale-110 active:scale-95 disabled:cursor-wait disabled:opacity-40`}
                 >
-                  <Save className="h-4 w-4" />
+                  {savingCandidateId === candidate.id ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
                 </button>
               )}
             </ImageCardActions>

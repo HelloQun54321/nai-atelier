@@ -932,6 +932,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                 patchFavoriteState(new Set([item.id]), favorite);
             }
             if (originalQueryKey !== getHistoryQueryKey() && !dateRangeRef.current.orderIds) historyChangeRef.current({ type: 'remote-takeover', external: true });
+            notify(favorite ? '已加入收藏库' : '已取消收藏', 'success');
         } catch (e: any) {
             notify((favorite ? '收藏失败: ' : '取消收藏失败: ') + (e?.message || '未知错误'), 'error');
         } finally {
