@@ -691,6 +691,45 @@ describe('GlobalSettings', () => {
     expect(screen.queryByText('已失效')).toBeNull();
     expect(screen.queryByText('非 Opus')).toBeNull();
   });
+  it('保管箱中未选中的非按次密钥也会自动拉取并显示订阅到期时间，按次密钥跳过查询', async () => {
+    const standbyExpirySec = Math.floor((Date.now() + 5 * 24 * 60 * 60 * 1000) / 1000);
+    const soonExpirySec = Math.floor((Date.now() + 3 * 60 * 60 * 1000) / 1000);
+    subscriptionFixture.entries = [
+      { id: 'k-active', name: '主力号', key: 'pst-active-key-1111', createdAt: 1 },
+      { id: 'k-standby', name: '备用号', key: 'pst-standby-key-2222', createdAt: 2 },
+      { id: 'k-soon', name: '临期备用号', key: 'STA1N-soon-key-3333', gatewayUrl: 'https://gw.example/v1', createdAt: 3 },
+      { id: 'k-peruse', name: '按次渠道', key: 'sk-per-use-4444', gatewayUrl: 'https://pay.example/gen', billingMode: 'per-use', createdAt: 4 },
+    ];
+    sessionStorage.setItem('nai_api_key', 'pst-active-key-1111');
+    const fetchedKeys: string[] = [];
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith('/api/novelai-subscription')) {
+        const auth = new Headers(init?.headers).get('Authorization') || '';
+        const key = auth.replace(/^Bearer\s+/i, '').trim();
+        fetchedKeys.push(key);
+        if (key === 'pst-standby-key-2222') {
+          return new Response(JSON.stringify({ tier: 3, active: true, expiresAt: standbyExpirySec }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        if (key === 'STA1N-soon-key-3333') {
+          return new Response(JSON.stringify({ source: 'gateway', tier: 3, active: true, expiresAt: soonExpirySec }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        return new Response(JSON.stringify({ tier: 3, active: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    try {
+      render(React.createElement(SettingsHarness, { initialSection: 'novelai' }));
+      await screen.findByText(/订阅到期：/);
+      await screen.findByText(/订阅将在 .* 后到期/);
+      expect(screen.getByText('即将到期')).toBeTruthy();
+      expect(fetchedKeys).toContain('pst-standby-key-2222');
+      expect(fetchedKeys).toContain('STA1N-soon-key-3333');
+      expect(fetchedKeys).not.toContain('sk-per-use-4444');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
   it.each([false, true])('账户设置完整展示真实 Opus 百分比与换算张数，点按刷新，手机视图=%s', async mobile => {
     vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: mobile, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
     subscriptionFixture.usage = { percent: 196, isNegative: false, timeUntilNextPercent: 0 };

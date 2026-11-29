@@ -30,7 +30,7 @@ import { useConfirmDialog } from './ConfirmDialog';
 import { clearImageDisplayPageOverride, DesktopImageColumns, getImageDisplayPageOverride, getMobileImageDisplayPreferences, IMAGE_DISPLAY_PAGES, ImageDisplayPage, MobileImageColumns, MobileImageLayout, setMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { anlasBudgetService, DEFAULT_ANLAS_BUDGET, getActiveKeyHash, useAnlasBudget } from '../services/anlasBudget';
 import { getNaiRuntimeConfig } from '../services/naiRuntime';
-import { formatSubscriptionExpiryDate, isNovelaiSubscriptionActive, isActiveOpusSubscription, subscriptionExpiryStatus, useNovelaiUsage } from '../services/naiUsage';
+import { formatSubscriptionExpiryDate, getCachedNovelaiSubscription, getCachedNovelaiSubscriptionSnapshot, isNovelaiSubscriptionActive, isActiveOpusSubscription, NOVELAI_USAGE_SNAPSHOT_EVENT, rememberNovelaiSubscriptionSnapshot, requestNovelaiSubscription, subscriptionExpiryStatus, useNovelaiUsage } from '../services/naiUsage';
 import { AnlasBalanceBar } from './AnlasBalanceBar';
 import { useNaiChannelMode } from '../services/naiChannel';
 import { formatRelativeDuration, OpusUsageBar } from './OpusUsageBar';
@@ -268,10 +268,10 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
     }
   };
   const anlasBudget = useAnlasBudget();
-  // 当前使用密钥的订阅健康状态：每分钟轮询 + 切 Key 自动刷新，零额外探测请求。
-  // 保管箱据此只对「当前使用」的 key 标失效，非当前 key 不做探测。
+  // 当前使用密钥的订阅健康状态：每分钟轮询 + 切 Key 自动刷新；
+  // 保管箱中其余非按次密钥在打开「NovelAI 账户」时另行按 60 秒缓存同步订阅到期信息。
   const novelaiSubscription = useNovelaiUsage();
-  const { info: currentSubscription, error: subscriptionError, loading: subscriptionLoading, refresh: refreshSubscription } = novelaiSubscription;
+  const { info: currentSubscription, error: subscriptionError, loading: subscriptionLoading } = novelaiSubscription;
   // 个人 Opus 免费图折算百分比用的换算系数（网关自动同步，17.3 张 ≈ 1%）。
   const [naiRuntimeCoefficient, setNaiRuntimeCoefficient] = useState(17.3);
   const [anlasInput, setAnlasInput] = useState(String(DEFAULT_ANLAS_BUDGET));
@@ -472,6 +472,38 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
   const keyVaultLoadedRef = useRef(false);
   const keyPool = useNaiKeyPool({ loadRemote: open && activeSection === 'novelai' && keyVaultLoaded });
   const activeGateway = keyVault.find(entry => entry.key === apiKey)?.gatewayUrl;
+  const [, setVaultSubscriptionTick] = useState(0);
+  // 打开「NovelAI 账户」时为保管箱内全部非按次密钥同步订阅快照（60 秒缓存 + 并发去重），
+  // 无论密钥是否处于「使用中」或是否加入 Key 池，都能显示订阅到期时间与过期状态。
+  useEffect(() => {
+    if (!open || activeSection !== 'novelai') return;
+    const onSnapshot = () => setVaultSubscriptionTick(tick => tick + 1);
+    window.addEventListener(NOVELAI_USAGE_SNAPSHOT_EVENT, onSnapshot);
+    return () => window.removeEventListener(NOVELAI_USAGE_SNAPSHOT_EVENT, onSnapshot);
+  }, [open, activeSection]);
+  useEffect(() => {
+    if (!open || activeSection !== 'novelai' || !keyVaultLoaded || keyVault.length === 0) return;
+    let cancelled = false;
+    const ttlMs = 60 * 1000;
+    const now = Date.now();
+    const targets = keyVault.filter(entry => {
+      if (entry.billingMode === 'per-use') return false;
+      const trimmed = entry.key.trim();
+      if (!trimmed) return false;
+      const cached = getCachedNovelaiSubscriptionSnapshot(trimmed);
+      return !cached || now - cached.fetchedAt >= ttlMs;
+    });
+    if (targets.length === 0) return;
+    void Promise.allSettled(targets.map(async entry => {
+      const trimmed = entry.key.trim();
+      const info = await requestNovelaiSubscription(trimmed);
+      if (cancelled) return;
+      rememberNovelaiSubscriptionSnapshot(trimmed, info);
+    })).then(() => {
+      if (!cancelled) setVaultSubscriptionTick(tick => tick + 1);
+    });
+    return () => { cancelled = true; };
+  }, [open, activeSection, keyVaultLoaded, keyVault]);
   const [newKeyName, setNewKeyName] = useState('');
   const [newKeyValue, setNewKeyValue] = useState('');
   const [newKeyMode, setNewKeyMode] = useState<'official' | 'gateway' | 'per-use'>('official');
@@ -1452,10 +1484,10 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                   const poolIndex = poolIndexById.get(entry.id) || 0;
                   const showPoolButton = eligibleForPool && (keyVault.filter(item => item.billingMode !== 'per-use').length >= 2 || inPool);
                   const poolStatus = keyPool.config.enabled && inPool ? keyPool.members.find(item => item.entry.id === entry.id) : null;
-                  const activeKeySubscription = active
-                    ? { info: currentSubscription, error: subscriptionError, loading: subscriptionLoading, refresh: refreshSubscription }
-                    : null;
-                  const entrySubscription = active ? currentSubscription : (poolStatus?.info ?? null);
+                  const cachedSubscription = entry.billingMode !== 'per-use' ? getCachedNovelaiSubscription(entry.key) : null;
+                  const entrySubscription = active
+                    ? (currentSubscription ?? cachedSubscription)
+                    : (poolStatus?.info ?? cachedSubscription);
                   const entryExpiry = entry.billingMode !== 'per-use'
                     ? subscriptionExpiryStatus(entrySubscription)
                     : { kind: 'none' as const, expiresAtMs: null, remainingMs: null };
@@ -1466,15 +1498,14 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                   const expiryRemainingText = entryExpiry.remainingMs !== null && entryExpiry.remainingMs > 0
                     ? formatRelativeDuration(Math.ceil(entryExpiry.remainingMs / 1000))
                     : '';
-                  const keyExpired = Boolean(activeKeySubscription)
-                    && !activeKeySubscription!.loading
-                    && !activeKeySubscription!.error
-                    && activeKeySubscription!.info?.active === false;
-                  const keyNonOpus = Boolean(activeKeySubscription)
-                    && !activeKeySubscription!.loading
-                    && !activeKeySubscription!.error
-                    && isNovelaiSubscriptionActive(activeKeySubscription!.info) === true
-                    && !isActiveOpusSubscription(activeKeySubscription!.info);
+                  const activeHealthy = !active || (!subscriptionLoading && !subscriptionError);
+                  const keyExpired = entry.billingMode !== 'per-use'
+                    && activeHealthy
+                    && entrySubscription?.active === false;
+                  const keyNonOpus = entry.billingMode !== 'per-use'
+                    && activeHealthy
+                    && isNovelaiSubscriptionActive(entrySubscription) === true
+                    && !isActiveOpusSubscription(entrySubscription);
                   return (
                     <div key={entry.id} data-active={active} className={`appearance-group flex items-center gap-2 rounded-xl border px-3 py-2.5 ${active ? 'border-indigo-300 bg-indigo-50/70 dark:border-indigo-500/40 dark:bg-indigo-950/30' : 'border-gray-200/80 bg-gray-50/70 dark:border-gray-700/70 dark:bg-gray-800/50'}`}>
                       {renamingKeyId === entry.id ? (
