@@ -2,10 +2,16 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  getCachedOrPersistedSubscriptionInfo,
+  IDLE_SUBSCRIPTION_ACTIVE_TTL_MS,
+  IDLE_SUBSCRIPTION_URGENT_TTL_MS,
   isActiveOpusSubscription,
+  isIdleSubscriptionRefreshNeeded,
   isNovelaiSubscriptionActive,
   isNovelaiSubscriptionInactive,
   NOVELAI_USAGE_REFRESH_EVENT,
+  readPersistedSubscriptionMeta,
+  rememberNovelaiSubscriptionSnapshot,
   requestNovelaiSubscription,
   SUBSCRIPTION_EXPIRY_WARNING_MS,
   subscriptionExpiresAtMs,
@@ -351,5 +357,29 @@ describe('useNovelaiUsage', () => {
     expect(second.result.current.usage?.percent).toBe(61);
     first.unmount();
     second.unmount();
+  });
+
+  it('闲置密钥到期元数据以 SHA-256 哈希持久化且不存明文 Key，按 24h / 30m 决定是否自动重查', () => {
+    const key = 'pst-expiry-test';
+    const now = Date.UTC(2026, 10, 29, 12, 0, 0);
+    const farExpirySec = Math.floor((now + 10 * 24 * 60 * 60 * 1000) / 1000);
+    rememberNovelaiSubscriptionSnapshot(key, { tier: 3, active: true, expiresAt: farExpirySec }, now);
+
+    const rawStorage = localStorage.getItem('nai_subscription_expiry_cache_v1') || '';
+    expect(rawStorage).not.toContain(key);
+    expect(readPersistedSubscriptionMeta(key)).toMatchObject({ active: true, tier: 3, expiresAt: farExpirySec, fetchedAt: now });
+    expect(getCachedOrPersistedSubscriptionInfo(key)).toMatchObject({ active: true, tier: 3, expiresAt: farExpirySec });
+
+    // 距到期 > 24h：24 小时内免自动重查，满 24 小时才重查
+    expect(isIdleSubscriptionRefreshNeeded({ active: true, expiresAt: farExpirySec, fetchedAt: now }, now + IDLE_SUBSCRIPTION_ACTIVE_TTL_MS - 1000)).toBe(false);
+    expect(isIdleSubscriptionRefreshNeeded({ active: true, expiresAt: farExpirySec, fetchedAt: now }, now + IDLE_SUBSCRIPTION_ACTIVE_TTL_MS)).toBe(true);
+
+    // 24h 内临期或已过期：30 分钟内免重查，满 30 分钟自动重查
+    const soonExpirySec = Math.floor((now + 6 * 60 * 60 * 1000) / 1000);
+    expect(isIdleSubscriptionRefreshNeeded({ active: true, expiresAt: soonExpirySec, fetchedAt: now }, now + IDLE_SUBSCRIPTION_URGENT_TTL_MS - 1000)).toBe(false);
+    expect(isIdleSubscriptionRefreshNeeded({ active: true, expiresAt: soonExpirySec, fetchedAt: now }, now + IDLE_SUBSCRIPTION_URGENT_TTL_MS)).toBe(true);
+    expect(isIdleSubscriptionRefreshNeeded({ active: false, expiresAt: now - 60_000, fetchedAt: now }, now + IDLE_SUBSCRIPTION_URGENT_TTL_MS - 1000)).toBe(false);
+    expect(isIdleSubscriptionRefreshNeeded({ active: false, expiresAt: now - 60_000, fetchedAt: now }, now + IDLE_SUBSCRIPTION_URGENT_TTL_MS)).toBe(true);
+    expect(isIdleSubscriptionRefreshNeeded(null, now)).toBe(true);
   });
 });

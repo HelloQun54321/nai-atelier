@@ -30,7 +30,7 @@ import { useConfirmDialog } from './ConfirmDialog';
 import { clearImageDisplayPageOverride, DesktopImageColumns, getImageDisplayPageOverride, getMobileImageDisplayPreferences, IMAGE_DISPLAY_PAGES, ImageDisplayPage, MobileImageColumns, MobileImageLayout, setMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { anlasBudgetService, DEFAULT_ANLAS_BUDGET, getActiveKeyHash, useAnlasBudget } from '../services/anlasBudget';
 import { getNaiRuntimeConfig } from '../services/naiRuntime';
-import { formatSubscriptionExpiryDate, getCachedNovelaiSubscription, getCachedNovelaiSubscriptionSnapshot, isNovelaiSubscriptionActive, isActiveOpusSubscription, NOVELAI_USAGE_SNAPSHOT_EVENT, rememberNovelaiSubscriptionSnapshot, requestNovelaiSubscription, subscriptionExpiryStatus, useNovelaiUsage } from '../services/naiUsage';
+import { formatSubscriptionExpiryDate, getCachedNovelaiSubscriptionSnapshot, getCachedOrPersistedSubscriptionInfo, isIdleSubscriptionRefreshNeeded, isNovelaiSubscriptionActive, isActiveOpusSubscription, NOVELAI_USAGE_SNAPSHOT_EVENT, readPersistedSubscriptionMeta, rememberNovelaiSubscriptionSnapshot, requestNovelaiSubscription, subscriptionExpiryStatus, useNovelaiUsage } from '../services/naiUsage';
 import { AnlasBalanceBar } from './AnlasBalanceBar';
 import { useNaiChannelMode } from '../services/naiChannel';
 import { formatRelativeDuration, OpusUsageBar } from './OpusUsageBar';
@@ -73,7 +73,7 @@ import { normalizeThemeDetails } from '../services/themeDetails';
 import { sharedAppearancePresets } from '../services/sharedAppearancePresets';
 import { useSharedAppearancePresets } from './useSharedAppearancePresets';
 import { FLOATING_CONTROL_MAX, FLOATING_CONTROL_MIN, useFloatingControlSize } from '../services/floatingControls';
-import { ArrowDown, ArrowLeft, ArrowUp, Boxes, Bot, Check, ChevronRight, Copy, Database, Eye, EyeOff, FolderInput, FolderOutput, Globe, HardDrive, Info, KeyRound, LayoutGrid, Link2, Lock, Monitor, Moon, Palette, Pencil, Plus, RotateCcw, Shield, ShieldCheck, SlidersHorizontal, Smartphone, Sparkles, Sun, Trash2, Users, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, Boxes, Bot, Check, ChevronRight, Copy, Database, Eye, EyeOff, FolderInput, FolderOutput, Globe, HardDrive, Info, KeyRound, LayoutGrid, Link2, Lock, Monitor, Moon, Palette, Pencil, Plus, RefreshCw, RotateCcw, Shield, ShieldCheck, SlidersHorizontal, Smartphone, Sparkles, Sun, Trash2, Users, X } from 'lucide-react';
 import {
   SETTINGS_BTN_DANGER,
   SETTINGS_BTN_ICON,
@@ -271,7 +271,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
   // 当前使用密钥的订阅健康状态：每分钟轮询 + 切 Key 自动刷新；
   // 保管箱中其余非按次密钥在打开「NovelAI 账户」时另行按 60 秒缓存同步订阅到期信息。
   const novelaiSubscription = useNovelaiUsage();
-  const { info: currentSubscription, error: subscriptionError, loading: subscriptionLoading } = novelaiSubscription;
+  const { info: currentSubscription, error: subscriptionError, loading: subscriptionLoading, refresh: refreshActiveSubscription } = novelaiSubscription;
   // 个人 Opus 免费图折算百分比用的换算系数（网关自动同步，17.3 张 ≈ 1%）。
   const [naiRuntimeCoefficient, setNaiRuntimeCoefficient] = useState(17.3);
   const [anlasInput, setAnlasInput] = useState(String(DEFAULT_ANLAS_BUDGET));
@@ -473,8 +473,42 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
   const keyPool = useNaiKeyPool({ loadRemote: open && activeSection === 'novelai' && keyVaultLoaded });
   const activeGateway = keyVault.find(entry => entry.key === apiKey)?.gatewayUrl;
   const [, setVaultSubscriptionTick] = useState(0);
-  // 打开「NovelAI 账户」时为保管箱内全部非按次密钥同步订阅快照（60 秒缓存 + 并发去重），
-  // 无论密钥是否处于「使用中」或是否加入 Key 池，都能显示订阅到期时间与过期状态。
+  const [vaultSubscriptionsRefreshing, setVaultSubscriptionsRefreshing] = useState(false);
+  const vaultRefreshSeqRef = useRef(0);
+  const refreshVaultSubscriptions = useCallback(async (force = false) => {
+    const eligible = keyVault.filter(entry => entry.billingMode !== 'per-use' && entry.key.trim());
+    if (eligible.length === 0) return;
+    const now = Date.now();
+    const targets = force
+      ? eligible
+      : eligible.filter(entry => {
+        const trimmed = entry.key.trim();
+        const mem = getCachedNovelaiSubscriptionSnapshot(trimmed);
+        const meta = mem
+          ? { active: mem.info.active, expiresAt: mem.info.expiresAt, fetchedAt: mem.fetchedAt }
+          : readPersistedSubscriptionMeta(trimmed);
+        return isIdleSubscriptionRefreshNeeded(meta, now);
+      });
+    if (targets.length === 0) return;
+    const seq = ++vaultRefreshSeqRef.current;
+    if (force) setVaultSubscriptionsRefreshing(true);
+    try {
+      await Promise.allSettled(targets.map(async entry => {
+        const trimmed = entry.key.trim();
+        const info = await requestNovelaiSubscription(trimmed);
+        rememberNovelaiSubscriptionSnapshot(trimmed, info);
+      }));
+      if (force && apiKey.trim()) {
+        await refreshActiveSubscription().catch(() => {});
+      }
+    } finally {
+      if (vaultRefreshSeqRef.current === seq) {
+        setVaultSubscriptionsRefreshing(false);
+        setVaultSubscriptionTick(tick => tick + 1);
+      }
+    }
+  }, [keyVault, apiKey, refreshActiveSubscription]);
+  // 打开「NovelAI 账户」时按长周期缓存同步保管箱内全部非按次密钥的订阅到期信息（距到期 > 24h 为 24 小时，临期／已过期为 30 分钟）。
   useEffect(() => {
     if (!open || activeSection !== 'novelai') return;
     const onSnapshot = () => setVaultSubscriptionTick(tick => tick + 1);
@@ -483,27 +517,8 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
   }, [open, activeSection]);
   useEffect(() => {
     if (!open || activeSection !== 'novelai' || !keyVaultLoaded || keyVault.length === 0) return;
-    let cancelled = false;
-    const ttlMs = 60 * 1000;
-    const now = Date.now();
-    const targets = keyVault.filter(entry => {
-      if (entry.billingMode === 'per-use') return false;
-      const trimmed = entry.key.trim();
-      if (!trimmed) return false;
-      const cached = getCachedNovelaiSubscriptionSnapshot(trimmed);
-      return !cached || now - cached.fetchedAt >= ttlMs;
-    });
-    if (targets.length === 0) return;
-    void Promise.allSettled(targets.map(async entry => {
-      const trimmed = entry.key.trim();
-      const info = await requestNovelaiSubscription(trimmed);
-      if (cancelled) return;
-      rememberNovelaiSubscriptionSnapshot(trimmed, info);
-    })).then(() => {
-      if (!cancelled) setVaultSubscriptionTick(tick => tick + 1);
-    });
-    return () => { cancelled = true; };
-  }, [open, activeSection, keyVaultLoaded, keyVault]);
+    void refreshVaultSubscriptions(false);
+  }, [open, activeSection, keyVaultLoaded, keyVault, refreshVaultSubscriptions]);
   const [newKeyName, setNewKeyName] = useState('');
   const [newKeyValue, setNewKeyValue] = useState('');
   const [newKeyMode, setNewKeyMode] = useState<'official' | 'gateway' | 'per-use'>('official');
@@ -1429,7 +1444,27 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
           <section id="settings-novelai" className={`settings-section-pane ${activeSection !== 'novelai' ? 'hidden' : 'space-y-4'}`}>
             {activeSection === 'novelai' && <>
             {/* 密钥保管箱：多把密钥 + 命名备注，点击使用即切换 */}
-            <SettingsCard title={t("密钥保管箱")} icon={<KeyRound />} data-agent-private="true" bodyClassName="space-y-3">
+            <SettingsCard
+              title={t("密钥保管箱")}
+              icon={<KeyRound />}
+              data-agent-private="true"
+              bodyClassName="space-y-3"
+              action={keyVaultLoaded && keyVault.some(entry => entry.billingMode !== 'per-use') ? (
+                <button
+                  type="button"
+                  data-appearance="control"
+                  data-tone="neutral"
+                  disabled={vaultSubscriptionsRefreshing}
+                  onClick={() => void refreshVaultSubscriptions(true)}
+                  aria-label={t('刷新订阅到期状态')}
+                  title={t('重新查询所有非按次密钥的订阅到期时间')}
+                  className={SETTINGS_BTN_INLINE}
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${vaultSubscriptionsRefreshing ? 'animate-spin' : ''}`} />
+                  <span>{t('刷新')}</span>
+                </button>
+              ) : undefined}
+            >
               <div className="space-y-2">
                 {!keyVaultLoaded && keyVaultLoading && <p role="status" className="sr-only">{t('正在读取配置…')}</p>}
                 {!keyVaultLoaded && keyVaultLoadError && <div role="alert" className="flex items-center justify-between gap-3 rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-950/40 dark:text-red-300">
@@ -1484,7 +1519,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                   const poolIndex = poolIndexById.get(entry.id) || 0;
                   const showPoolButton = eligibleForPool && (keyVault.filter(item => item.billingMode !== 'per-use').length >= 2 || inPool);
                   const poolStatus = keyPool.config.enabled && inPool ? keyPool.members.find(item => item.entry.id === entry.id) : null;
-                  const cachedSubscription = entry.billingMode !== 'per-use' ? getCachedNovelaiSubscription(entry.key) : null;
+                  const cachedSubscription = entry.billingMode !== 'per-use' ? getCachedOrPersistedSubscriptionInfo(entry.key) : null;
                   const entrySubscription = active
                     ? (currentSubscription ?? cachedSubscription)
                     : (poolStatus?.info ?? cachedSubscription);

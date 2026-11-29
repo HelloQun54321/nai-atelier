@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
 import { parseErrorResponse } from './api';
 import { getNaiChannelMode, resolveNaiChannelMode } from './naiChannel';
 import { reconcileBillingDrift } from './naiBillingDrift';
@@ -201,6 +203,82 @@ const SUBSCRIPTION_REFRESH_INTERVAL = 60 * 1000;
 /** 生图费用判定前，快照超过该时长即视为过期，需要重新拉取。 */
 export const USAGE_SNAPSHOT_TTL = 15 * 1000;
 
+/** 闲置密钥订阅到期缓存周期：距到期 > 24 小时按 24 小时复用，临期／过期／缺失到期日按 30 分钟复用。 */
+export const IDLE_SUBSCRIPTION_ACTIVE_TTL_MS = 24 * 60 * 60 * 1000;
+export const IDLE_SUBSCRIPTION_URGENT_TTL_MS = 30 * 60 * 1000;
+const SUBSCRIPTION_EXPIRY_CACHE_KEY = 'nai_subscription_expiry_cache_v1';
+const SUBSCRIPTION_EXPIRY_CACHE_MAX_ENTRIES = 64;
+
+export interface PersistedSubscriptionMeta {
+  active: boolean;
+  tier: number;
+  expiresAt?: number;
+  source?: 'gateway';
+  fetchedAt: number;
+}
+
+const hashSubscriptionKey = (apiKey: string): string =>
+  bytesToHex(sha256(new TextEncoder().encode(apiKey.trim()))).slice(0, 32);
+
+const readPersistedSubscriptionStore = (): Record<string, PersistedSubscriptionMeta> => {
+  if (typeof localStorage === 'undefined') return {};
+  try {
+    const raw = JSON.parse(localStorage.getItem(SUBSCRIPTION_EXPIRY_CACHE_KEY) || 'null');
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    return raw as Record<string, PersistedSubscriptionMeta>;
+  } catch {
+    return {};
+  }
+};
+
+const persistSubscriptionMeta = (apiKey: string, info: Pick<NovelaiSubscriptionInfo, 'active' | 'tier' | 'expiresAt' | 'source'>, fetchedAt: number) => {
+  const normalized = apiKey.trim();
+  if (!normalized || typeof localStorage === 'undefined') return;
+  try {
+    const store = readPersistedSubscriptionStore();
+    const keyHash = hashSubscriptionKey(normalized);
+    store[keyHash] = {
+      active: Boolean(info.active),
+      tier: Number(info.tier) || 0,
+      ...(typeof info.expiresAt === 'number' && Number.isFinite(info.expiresAt) && info.expiresAt > 0 ? { expiresAt: info.expiresAt } : {}),
+      ...(info.source === 'gateway' ? { source: 'gateway' } : {}),
+      fetchedAt,
+    };
+    const entries = Object.entries(store);
+    if (entries.length > SUBSCRIPTION_EXPIRY_CACHE_MAX_ENTRIES) {
+      entries.sort((a, b) => (b[1]?.fetchedAt || 0) - (a[1]?.fetchedAt || 0));
+      const trimmed = Object.fromEntries(entries.slice(0, SUBSCRIPTION_EXPIRY_CACHE_MAX_ENTRIES));
+      localStorage.setItem(SUBSCRIPTION_EXPIRY_CACHE_KEY, JSON.stringify(trimmed));
+      return;
+    }
+    localStorage.setItem(SUBSCRIPTION_EXPIRY_CACHE_KEY, JSON.stringify(store));
+  } catch {
+    // 存储配额不足或禁用时不阻断正常订阅刷新。
+  }
+};
+
+/** 读取某把密钥持久化在本端的订阅到期元数据（以哈希索引，不存明文密钥）。 */
+export const readPersistedSubscriptionMeta = (apiKey: string): PersistedSubscriptionMeta | null => {
+  const normalized = apiKey.trim();
+  if (!normalized) return null;
+  const record = readPersistedSubscriptionStore()[hashSubscriptionKey(normalized)];
+  if (!record || typeof record !== 'object' || typeof record.active !== 'boolean' || !Number.isFinite(record.fetchedAt)) {
+    return null;
+  }
+  return record;
+};
+
+/** 判断闲置密钥的到期缓存是否需要自动重查：距到期 > 24h 为 24 小时，其余（临期／已过期／无到期日）为 30 分钟。 */
+export const isIdleSubscriptionRefreshNeeded = (
+  meta: Pick<PersistedSubscriptionMeta, 'active' | 'expiresAt' | 'fetchedAt'> | null | undefined,
+  now = Date.now(),
+): boolean => {
+  if (!meta || !Number.isFinite(meta.fetchedAt)) return true;
+  const status = subscriptionExpiryStatus(meta, now);
+  const ttl = status.kind === 'active' ? IDLE_SUBSCRIPTION_ACTIVE_TTL_MS : IDLE_SUBSCRIPTION_URGENT_TTL_MS;
+  return now - meta.fetchedAt >= ttl;
+};
+
 /** 同一把 Key 的并发刷新共用一个请求，避免切换事件与多个组件重复打到订阅接口。 */
 const inFlightUsageRequests = new Map<string, Promise<NovelaiSubscriptionInfo>>();
 const usageSnapshotCache = new Map<string, { info: NovelaiSubscriptionInfo; fetchedAt: number }>();
@@ -208,6 +286,20 @@ const usageSnapshotCache = new Map<string, { info: NovelaiSubscriptionInfo; fetc
 /** 读取当前 Key 最近一次拉取到的订阅快照，供本地预算等模块感知网关托管钱包。 */
 export const getCachedNovelaiSubscription = (apiKey: string): NovelaiSubscriptionInfo | null =>
   usageSnapshotCache.get(apiKey.trim())?.info || null;
+
+/** 优先读取内存完整快照，刷新页面后平滑回退本端持久化的订阅到期元数据。 */
+export const getCachedOrPersistedSubscriptionInfo = (apiKey: string): NovelaiSubscriptionInfo | null => {
+  const cached = getCachedNovelaiSubscription(apiKey);
+  if (cached) return cached;
+  const persisted = readPersistedSubscriptionMeta(apiKey);
+  if (!persisted) return null;
+  return {
+    active: persisted.active,
+    tier: persisted.tier,
+    ...(persisted.expiresAt !== undefined ? { expiresAt: persisted.expiresAt } : {}),
+    ...(persisted.source ? { source: persisted.source } : {}),
+  };
+};
 
 /** 读取包含同步时间的订阅快照，供 Key 池复用缓存。 */
 export const getCachedNovelaiSubscriptionSnapshot = (apiKey: string): { info: NovelaiSubscriptionInfo; fetchedAt: number } | null =>
@@ -218,6 +310,7 @@ export const rememberNovelaiSubscriptionSnapshot = (apiKey: string, info: Novela
   const normalized = apiKey.trim();
   if (!normalized) return;
   usageSnapshotCache.set(normalized, { info, fetchedAt });
+  persistSubscriptionMeta(normalized, info, fetchedAt);
   reconcileBillingDrift(normalized, info, { runtimeUnhealthy: isNaiRuntimeSyncUnhealthy(getCachedNaiRuntimeConfig()) });
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(NOVELAI_USAGE_SNAPSHOT_EVENT, { detail: { apiKey: normalized, info } }));
@@ -354,6 +447,7 @@ export const useNovelaiUsage = () => {
       infoRef.current = next;
       fetchedAtRef.current = Date.now();
       usageSnapshotCache.set(apiKey, { info: next, fetchedAt: fetchedAtRef.current });
+      persistSubscriptionMeta(apiKey, next, fetchedAtRef.current);
       reconcileBillingDrift(apiKey, next, { runtimeUnhealthy: isNaiRuntimeSyncUnhealthy(getCachedNaiRuntimeConfig()) });
       window.dispatchEvent(new CustomEvent(NOVELAI_USAGE_SNAPSHOT_EVENT, { detail: { apiKey, info: next } }));
       setInfo(next);

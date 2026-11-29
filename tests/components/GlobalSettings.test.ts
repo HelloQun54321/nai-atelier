@@ -691,7 +691,7 @@ describe('GlobalSettings', () => {
     expect(screen.queryByText('已失效')).toBeNull();
     expect(screen.queryByText('非 Opus')).toBeNull();
   });
-  it('保管箱中未选中的非按次密钥也会自动拉取并显示订阅到期时间，按次密钥跳过查询', async () => {
+  it('保管箱中未选中的非按次密钥也会自动拉取并显示订阅到期时间，已有 24h 内缓存不重复请求，手动刷新强制重查', async () => {
     const standbyExpirySec = Math.floor((Date.now() + 5 * 24 * 60 * 60 * 1000) / 1000);
     const soonExpirySec = Math.floor((Date.now() + 3 * 60 * 60 * 1000) / 1000);
     subscriptionFixture.entries = [
@@ -719,12 +719,29 @@ describe('GlobalSettings', () => {
       return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
     });
     try {
-      render(React.createElement(SettingsHarness, { initialSection: 'novelai' }));
+      const view = render(React.createElement(SettingsHarness, { initialSection: 'novelai' }));
       await screen.findByText(/订阅到期：/);
       await screen.findByText(/订阅将在 .* 后到期/);
       expect(screen.getByText('即将到期')).toBeTruthy();
       expect(fetchedKeys).toContain('pst-standby-key-2222');
       expect(fetchedKeys).toContain('STA1N-soon-key-3333');
+      expect(fetchedKeys).not.toContain('sk-per-use-4444');
+      // 持久化缓存不保存任何明文 Key
+      expect(localStorage.getItem('nai_subscription_expiry_cache_v1') || '').not.toContain('pst-standby-key-2222');
+
+      // 重新打开设置：命中 24h / 30m 缓存，不再重复拉取
+      fetchedKeys.length = 0;
+      view.unmount();
+      render(React.createElement(SettingsHarness, { initialSection: 'novelai' }));
+      await screen.findByText(/订阅到期：/);
+      expect(fetchedKeys).toEqual([]);
+
+      // 点击保管箱手动刷新：强制重新查询全部非按次密钥
+      fireEvent.click(screen.getByRole('button', { name: '刷新订阅到期状态' }));
+      await waitFor(() => {
+        expect(fetchedKeys).toContain('pst-standby-key-2222');
+        expect(fetchedKeys).toContain('STA1N-soon-key-3333');
+      });
       expect(fetchedKeys).not.toContain('sk-per-use-4444');
     } finally {
       fetchSpy.mockRestore();
