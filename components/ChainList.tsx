@@ -14,7 +14,7 @@ import type { ChainSimilaritySession } from './chain/ChainSimilarityDialog';
 import { getMobileOriginalUrl } from '../services/mobileImageCache';
 import { mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
-import { Check, EyeOff, FlaskConical, FolderDown, Heart, Image, Link2, ListChecks, Package, Pencil, Plus, ScanSearch, Sparkles, Tags, Trash2, User } from 'lucide-react';
+import { Check, EyeOff, FlaskConical, FolderDown, Heart, Image, Link2, ListChecks, Package, Pencil, Plus, ScanSearch, Shuffle, Sparkles, Tags, Trash2, User } from 'lucide-react';
 import { SelectionActionMenu } from './SelectionActionMenu';
 import { InlineSpinner, PageSpinner, ToolbarButton, ToolbarSearch, WorkspacePageState, WorkspaceChrome, WorkspaceToolbar, isUntestedChain } from './DesignSystem';
 import { ToolbarCountBadge } from './ToolbarCountBadge';
@@ -37,6 +37,7 @@ import { ChainInfoModal, UpdateChainInfo } from './chain/ChainInfoModal';
 import { ChainTagManager } from './chain/ChainTagManager';
 import { getCustomChainTags } from '../services/chainTags';
 import { chainReferenceSummary } from '../services/chainReferenceBadges';
+import { shuffleItemsUnbiased } from '../services/randomShuffle';
 import { useConfirmDialog } from './ConfirmDialog';
 import { FilterPanelFooter, FilterToggleButton, TOOLBAR_FIELD_CLASS, TOOLBAR_LABEL_CLASS, ToolbarPopover } from './ToolbarPopover';
 import { IMPORT_SESSION_KEY } from '../services/metadataService';
@@ -120,7 +121,9 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
       notify(t('已更新 {0} 条风格串的文件夹', [ids.length]), 'success');
     } catch (cause) { notify(cause instanceof Error ? cause.message : '设置文件夹失败，请重试', 'error'); }
   };
-  const [sortOption, setSortOption] = useState<'updated_desc' | 'updated_asc' | 'created_desc' | 'created_asc'>('updated_desc');
+  const [sortOption, setSortOption] = useState<'updated_desc' | 'updated_asc' | 'created_desc' | 'created_asc' | 'random'>('updated_desc');
+  const [randomOrder, setRandomOrder] = useState<Map<string, number>>(() => new Map());
+  const [randomNonce, setRandomNonce] = useState(0);
   const [favOnly, setFavOnly] = useState(false);
   const favoritesOnly = favOnly;
   const activeFolderLabel = activeFolder === '*' ? t('全部') : activeFolder === '' ? t('未整理') : folderStore.state.folders.find(folder => folder.id === activeFolder)?.name || t('全部');
@@ -298,6 +301,13 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
     setTagManagerOpen(true);
   };
 
+  const startRandomBrowse = () => {
+    const shuffledIds = shuffleItemsUnbiased(typeChains.map(chain => chain.id));
+    setRandomOrder(new Map(shuffledIds.map((id, index) => [id, index])));
+    setSortOption('random');
+    setRandomNonce(count => count + 1);
+  };
+
   // 自定义标签可组合筛选；待实测独立于用户分类。
   const filteredChains = useMemo(() => {
     return chains
@@ -320,6 +330,13 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
       .filter(c => selecting || syncSelection.accepts(c.id))
       .slice()
       .sort((a, b) => {
+        if (sortOption === 'random') {
+          const ra = randomOrder.get(a.id);
+          const rb = randomOrder.get(b.id);
+          if (ra !== undefined && rb !== undefined) return ra - rb;
+          if (ra !== undefined) return -1;
+          if (rb !== undefined) return 1;
+        }
         const ca = a.createdAt || 0;
         const cb = b.createdAt || 0;
         const ua = a.updatedAt || ca;
@@ -336,7 +353,7 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
             return ub - ua;
         }
       });
-  }, [chains, type, searchTerm, favoritesOnly, untestedOnly, vibesOnly, characterRefsOnly, favorites, selectedModel, selectedTags, sortOption, selecting, syncSelection.open, syncSelection.view, syncSelection.recordFilter, syncSelection.entries, activeFolder, matchingFolderIds, folderStore.state, isGuest]);
+  }, [chains, type, searchTerm, favoritesOnly, untestedOnly, vibesOnly, characterRefsOnly, favorites, selectedModel, selectedTags, sortOption, randomOrder, selecting, syncSelection.open, syncSelection.view, syncSelection.recordFilter, syncSelection.entries, activeFolder, matchingFolderIds, folderStore.state, isGuest]);
 
   // 批量删除只针对当前筛选；隐藏项与已消失项不保留选择。
   const selectedChains = filteredChains.filter(chain => selectedIds.has(chain.id));
@@ -382,7 +399,7 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
     }
   };
 
-  const resultKey = JSON.stringify([type, searchTerm, favOnly, untestedOnly, selectedModel, [...selectedTags].sort(), sortOption, syncSelection.view, syncSelection.recordFilter, syncSelection.open, type === 'style' ? activeFolder : '*']);
+  const resultKey = JSON.stringify([type, searchTerm, favOnly, untestedOnly, vibesOnly, characterRefsOnly, selectedModel, [...selectedTags].sort(), sortOption, sortOption === 'random' ? randomNonce : 0, syncSelection.view, syncSelection.recordFilter, syncSelection.open, type === 'style' ? activeFolder : '*']);
   useEffect(() => setVisibleCount(RENDER_BATCH_SIZE), [resultKey]);
   const expandedReturnTarget = useRef<string | undefined>(undefined);
   const returnResultKey = useRef(resultKey);
@@ -544,7 +561,7 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
     ? typeChains.filter(chain => syncSelection.accepts(chain.id)).length
     : typeChains.length;
   const resetFilters = () => {
-    setSelectedModel(''); setFavOnly(false); setUntestedOnly(false); setVibesOnly(false); setCharacterRefsOnly(false); setSortOption('updated_desc'); setSelectedTags(new Set()); setTagSearch('');
+    setSelectedModel(''); setFavOnly(false); setUntestedOnly(false); setVibesOnly(false); setCharacterRefsOnly(false); setSortOption('updated_desc'); setRandomOrder(new Map()); setRandomNonce(0); setSelectedTags(new Set()); setTagSearch('');
     // 重置浏览条件时把文件夹也带回「全部」，避免清完筛选仍被目录限制、看到空列表找不到原因。
     if (type === 'style' && !isGuest) selectFolder('*');
   };
@@ -566,9 +583,12 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
       <FilterToggleButton active={characterRefsOnly} tone="cyan" icon={<ScanSearch />} onClick={() => setCharacterRefsOnly(value => !value)}>{t("有精准参考")}</FilterToggleButton>
     </div>
     <div className="grid grid-cols-2 gap-3">
-      <label className={TOOLBAR_LABEL_CLASS}>{t("排序")}<select aria-label={t("排序")} value={sortOption} onChange={event => setSortOption(event.target.value as typeof sortOption)} className={TOOLBAR_FIELD_CLASS}><option value="updated_desc">{t("最近更新")}</option><option value="updated_asc">{t("最早更新")}</option><option value="created_desc">{t("最近创建")}</option><option value="created_asc">{t("最早创建")}</option></select></label>
+      <label className={TOOLBAR_LABEL_CLASS}>{t("排序")}<select aria-label={t("排序")} value={sortOption} onChange={event => { const next = event.target.value as typeof sortOption; setSortOption(next); if (next !== 'random') setRandomOrder(new Map()); }} className={TOOLBAR_FIELD_CLASS}><option value="updated_desc">{t("最近更新")}</option><option value="updated_asc">{t("最早更新")}</option><option value="created_desc">{t("最近创建")}</option><option value="created_asc">{t("最早创建")}</option>{sortOption === 'random' && <option value="random" disabled>{t("随机顺序")}</option>}</select></label>
       <label className={TOOLBAR_LABEL_CLASS}>{t("模型")}<select aria-label={t("模型筛选")} value={selectedModel} onChange={event => setSelectedModel(event.target.value)} className={TOOLBAR_FIELD_CLASS}><option value="">{t("全部模型")}</option>{modelFilterOptions.map(model => <option key={model.id} value={model.id}>{t(model.label)}</option>)}</select></label>
     </div>
+    <ToolbarButton type="button" className="w-full" onClick={() => { startRandomBrowse(); close(); }}>
+      <Shuffle />{sortOption === 'random' ? t("重新洗牌") : t("随机浏览")}
+    </ToolbarButton>
     <div>
       <div className="mb-2 flex items-center justify-between gap-2"><span className={TOOLBAR_LABEL_CLASS}>{t("自定义标签")}</span><div className="flex items-center gap-1">{selectedTags.size > 0 && <button type="button" onClick={() => setSelectedTags(new Set())} className="mobile-touch px-2 text-xs text-gray-500 dark:text-gray-400">{t("清除标签筛选")}</button>}{!isGuest && <button type="button" disabled={syncSelection.busy} onClick={() => void openTagManager(close, mobile)} className="mobile-touch inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-gray-500 hover:bg-gray-100 hover:text-gray-800 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100"><Tags className="h-3.5 w-3.5" />{t('管理标签')}</button>}</div></div>
       {customTagOptions.length > 12 && <input aria-label={t("搜索自定义标签")} placeholder={t("搜索标签")} value={tagSearch} onChange={event => setTagSearch(event.target.value)} className={`${TOOLBAR_FIELD_CLASS} !mt-0 !mb-2 text-xs`} />}
