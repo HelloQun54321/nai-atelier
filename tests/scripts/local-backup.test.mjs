@@ -13,6 +13,8 @@ import {
   LocalBackupService,
   saveBackupConfig,
   getBackupConfig,
+  isSkippedBackupFile,
+  isSqliteMainFile,
 } from '../../scripts/local-backup.mjs';
 
 test('formatBackupTimestamp 格式化时间戳', () => {
@@ -223,6 +225,52 @@ test('LocalBackupService 扫描缓存命中并在后台复制失败时记录错�
     assert.equal(service.status.running, false);
     assert.ok(service.status.error);
     assert.ok(service.status.finishedAt);
+  } finally {
+    await rm(sourceTemp, { recursive: true, force: true });
+    await rm(targetTemp, { recursive: true, force: true });
+  }
+});
+
+test('LocalBackupService 热备份跳过 sqlite-shm 与 .tmp，并与 sqlite 主库配对复制实时 -wal', async () => {
+  const sourceTemp = await mkdtemp(join(tmpdir(), 'nai-backup-wal-src-'));
+  const targetTemp = await mkdtemp(join(tmpdir(), 'nai-backup-wal-dst-'));
+  try {
+    assert.equal(isSkippedBackupFile('v3/d1/main.sqlite-shm'), true);
+    assert.equal(isSkippedBackupFile('v3/d1/main.sqlite-wal'), true);
+    assert.equal(isSkippedBackupFile('v3/d1/main.sqlite-journal'), true);
+    assert.equal(isSkippedBackupFile('storage-preferences.json.123.tmp'), true);
+    assert.equal(isSkippedBackupFile('v3/d1/main.sqlite'), false);
+    assert.equal(isSqliteMainFile('v3/d1/main.sqlite'), true);
+    assert.equal(isSqliteMainFile('cloud-queue.json'), false);
+
+    const d1Dir = join(sourceTemp, 'v3', 'd1');
+    await mkdir(d1Dir, { recursive: true });
+    await writeFile(join(d1Dir, 'main.sqlite'), 'sqlite-main');
+    await writeFile(join(d1Dir, 'main.sqlite-shm'), 'ephemeral-shm');
+    await writeFile(join(d1Dir, 'main.sqlite-wal'), 'wal-delta');
+    await writeFile(join(sourceTemp, 'storage.json.abc.tmp'), 'temp-write');
+    await writeFile(join(sourceTemp, 'config.json'), '{"ok":true}');
+
+    const service = new LocalBackupService({ sourceDir: sourceTemp });
+    await service.startBackup({ targetDir: targetTemp, appVersion: '1.262.3' });
+    while (service.status.running) {
+      await new Promise(r => setTimeout(r, 20));
+    }
+
+    assert.equal(service.status.phase, 'completed');
+    assert.equal(service.status.error, null);
+
+    const backupDataDir = join(service.status.currentBackup.path, 'local-data');
+    assert.equal(await readFile(join(backupDataDir, 'v3', 'd1', 'main.sqlite'), 'utf8'), 'sqlite-main');
+    assert.equal(await readFile(join(backupDataDir, 'v3', 'd1', 'main.sqlite-wal'), 'utf8'), 'wal-delta');
+    assert.equal(await readFile(join(backupDataDir, 'config.json'), 'utf8'), '{"ok":true}');
+
+    // -shm 与 .tmp 不应被复制
+    await assert.rejects(() => readFile(join(backupDataDir, 'v3', 'd1', 'main.sqlite-shm')), { code: 'ENOENT' });
+    await assert.rejects(() => readFile(join(backupDataDir, 'storage.json.abc.tmp')), { code: 'ENOENT' });
+
+    const metadata = JSON.parse(await readFile(join(service.status.currentBackup.path, 'backup-metadata.json'), 'utf8'));
+    assert.equal(metadata.fileCount, 3);
   } finally {
     await rm(sourceTemp, { recursive: true, force: true });
     await rm(targetTemp, { recursive: true, force: true });

@@ -1,4 +1,5 @@
 ## 2026-11-30
+- 修复「存储与备份 → 重要数据备份」在热备份大容量 `local-data` 时触发 `ENOENT`（`*.sqlite-shm` 在 SQLite checkpoint 后自动消失）导致整次备份失败回滚的问题：跳过纯临时文件（`*.sqlite-shm`、`*.tmp`），将 `*.sqlite` 主库延后至常规文件之后集中复制并实时紧邻配对复制当前存在的 `-wal` / `-journal`，同时对 Windows 短暂文件锁增加有界重试，并容忍备份途中已删除的源文件。
 - 修复「存储与备份 → 重要数据备份」在 `local-data` 文件数较多时点击备份静默失败的问题：
   - **消除大目录扫描调用栈溢出**：将 `scripts/local-backup.mjs` 的 `collectFilesRecursive`、`scanDirStats` 以及同类遍历（`scripts/storage-locations.mjs`、`scripts/build-desktop.mjs`）改为显式栈迭代，彻底避免目录内文件超过约 12 万个时 `push(...sub)` 参数展开触发 `Maximum call stack size exceeded`；同时为源目录统计补充短 TTL 缓存与并发合并、复制阶段按目标目录去重 `mkdir`，避免空闲轮询反复全盘 `stat`。
   - **补齐备份失败展示与完成提示防重**：`DataBackupManager` 在后台任务进入 `error` 状态时直接在备份区展示失败原因并弹出错误通知，不再静默消失；同时修复首次完成漏报与完成态轮询重复弹窗问题，并在扫描阶段展示明确的扫描状态。

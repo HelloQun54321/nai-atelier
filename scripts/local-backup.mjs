@@ -7,6 +7,33 @@ import { promisify } from 'node:util';
 
 const execFile = promisify(nodeExecFile);
 const IS_WINDOWS = platform() === 'win32';
+const SQLITE_MAIN_RE = /\.(?:sqlite|sqlite3|db)$/i;
+const SQLITE_TRANSIENT_RE = /\.(?:sqlite|sqlite3|db)-(?:shm|wal|journal)$/i;
+const TEMP_FILE_RE = /\.tmp$/i;
+const RETRYABLE_COPY_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
+
+/** 判断是否为热备份阶段不应独立复制的 SQLite 临时伴生文件或原子写入暂存文件 */
+export function isSkippedBackupFile(relativePath) {
+  const name = basename(relativePath);
+  return SQLITE_TRANSIENT_RE.test(name) || TEMP_FILE_RE.test(name);
+}
+
+/** 判断是否为 SQLite 主库文件（备份时需与其最新 -wal / -journal 紧邻配对复制） */
+export function isSqliteMainFile(relativePath) {
+  return SQLITE_MAIN_RE.test(basename(relativePath));
+}
+
+async function copyFileWithRetry(src, dest, maxAttempts = 4) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await copyFile(src, dest);
+      return;
+    } catch (error) {
+      if (!RETRYABLE_COPY_CODES.has(error?.code) || attempt >= maxAttempts) throw error;
+      await new Promise(resolve => setTimeout(resolve, 100 * attempt));
+    }
+  }
+}
 
 /** 默认备份路径 */
 export const DEFAULT_BACKUP_DIR = process.env.NAI_PACKAGED === '1' && process.env.NAI_BACKUP_DEFAULT_DIR ? resolve(process.env.NAI_BACKUP_DEFAULT_DIR) : IS_WINDOWS ? 'D:\\NaiPromptManager-Backups' : resolve(process.cwd(), '..', 'NaiPromptManager-Backups');
@@ -455,10 +482,18 @@ export class LocalBackupService {
    */
   async _runBackupTask({ backupFolderPath, backupLocalDataPath, folderName, trimmedLabel, appVersion }) {
     try {
-      // 1. 扫描源目录中的所有文件
-      const files = await collectFilesRecursive(this.sourceDir);
-      const totalFiles = files.length;
-      const totalBytes = files.reduce((acc, cur) => acc + cur.size, 0);
+      // 1. 扫描源目录中的所有文件（跳过 -shm / -wal / -journal 与 .tmp 临时文件；SQLite 主库排到最后与实时 -wal 配对复制）
+      const rawFiles = await collectFilesRecursive(this.sourceDir);
+      const regularFiles = [];
+      const sqliteFiles = [];
+      for (const file of rawFiles) {
+        if (isSkippedBackupFile(file.relativePath)) continue;
+        if (isSqliteMainFile(file.relativePath)) sqliteFiles.push(file);
+        else regularFiles.push(file);
+      }
+      const files = [...regularFiles, ...sqliteFiles];
+      let totalFiles = files.length;
+      let totalBytes = files.reduce((acc, cur) => acc + cur.size, 0);
 
       this.status.progress.totalFiles = totalFiles;
       this.status.progress.totalBytes = totalBytes;
@@ -473,6 +508,7 @@ export class LocalBackupService {
       const createdDirs = new Set([backupLocalDataPath]);
       let copiedFiles = 0;
       let copiedBytes = 0;
+      let skippedFiles = 0;
 
       for (const file of files) {
         const destFile = join(backupLocalDataPath, file.relativePath);
@@ -482,11 +518,51 @@ export class LocalBackupService {
           await mkdir(destDir, { recursive: true });
           createdDirs.add(destDir);
         }
-        await copyFile(file.absolutePath, destFile);
+        try {
+          await copyFileWithRetry(file.absolutePath, destFile);
+        } catch (copyError) {
+          // 源文件在长时间热备份途中被正常删除时跳过，不回滚已复制的大批量文件；目标端错误仍严格失败
+          if (copyError?.code === 'ENOENT' && !existsSync(file.absolutePath) && existsSync(destDir)) {
+            skippedFiles += 1;
+            totalFiles = Math.max(copiedFiles, totalFiles - 1);
+            totalBytes = Math.max(copiedBytes, totalBytes - file.size);
+            this.status.progress.totalFiles = totalFiles;
+            this.status.progress.totalBytes = totalBytes;
+            continue;
+          }
+          throw copyError;
+        }
 
         copiedFiles += 1;
         copiedBytes += file.size;
 
+        // SQLite 主库复制完毕后立刻配对复制当前存在的 -wal / -journal（不复制纯内存索引 -shm）
+        if (isSqliteMainFile(file.relativePath)) {
+          for (const suffix of ['-wal', '-journal']) {
+            const sidecarSrc = `${file.absolutePath}${suffix}`;
+            const sidecarDest = `${destFile}${suffix}`;
+            if (!existsSync(sidecarSrc)) continue;
+            try {
+              await copyFileWithRetry(sidecarSrc, sidecarDest);
+              const sidecarStat = await stat(sidecarDest).catch(() => null);
+              if (sidecarStat) {
+                copiedFiles += 1;
+                totalFiles += 1;
+                copiedBytes += sidecarStat.size;
+                totalBytes += sidecarStat.size;
+              }
+            } catch (sidecarError) {
+              if (sidecarError?.code === 'ENOENT' && !existsSync(sidecarSrc) && existsSync(destDir)) {
+                await rm(sidecarDest, { force: true }).catch(() => {});
+                continue;
+              }
+              throw sidecarError;
+            }
+          }
+        }
+
+        this.status.progress.totalFiles = totalFiles;
+        this.status.progress.totalBytes = totalBytes;
         this.status.progress.copiedFiles = copiedFiles;
         this.status.progress.copiedBytes = copiedBytes;
         this.status.progress.currentItem = file.relativePath;
@@ -499,8 +575,9 @@ export class LocalBackupService {
         folderName,
         label: trimmedLabel,
         appVersion,
-        fileCount: totalFiles,
-        totalBytes,
+        fileCount: copiedFiles,
+        totalBytes: copiedBytes,
+        ...(skippedFiles > 0 ? { skippedFiles } : {}),
         sourceDir: this.sourceDir,
       };
       await writeFile(join(backupFolderPath, 'backup-metadata.json'), JSON.stringify(metadata, null, 2), 'utf8');
@@ -512,8 +589,8 @@ export class LocalBackupService {
       this.status.finishedAt = finishedAt;
       this.status.lastBackup = {
         ...this.status.currentBackup,
-        fileCount: totalFiles,
-        totalBytes,
+        fileCount: copiedFiles,
+        totalBytes: copiedBytes,
         finishedAt,
       };
       this.status.progress.percent = 100;
