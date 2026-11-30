@@ -60,6 +60,13 @@ export interface ParsedNAIData {
     negativePrompt: string;
     /** 完整的生成参数（不含 Boilerplate 固定参数） */
     params: NAIParams;
+    /** 本工坊局部复制 JSON 携带的字段范围，导入时仅覆盖选中的部分 */
+    copyParts?: {
+        positive: boolean;
+        negative: boolean;
+        characters: boolean;
+        params: boolean;
+    };
 }
 
 export type ImportMode = 'replace' | 'prompt-only' | 'negative-only' | 'params-only' | 'append-prompt' | 'append-character' | 'image-edit';
@@ -166,7 +173,7 @@ export const extractRawMetadataFromJsonText = (jsonText: string): string => {
             return comment;
         }
 
-        if (json.prompt || json.steps || json.v4_prompt || json.uc) {
+        if (json.prompt || json.steps || json.v4_prompt || json.v4_negative_prompt || json.uc || json.atelierCopyParts || json.model) {
             return JSON.stringify(json);
         }
 
@@ -221,12 +228,29 @@ export const parseNovelAIMetadata = (
     let prompt: string = rawMetadata;
     let negative: string = '';
     const newParams: NAIParams = { ...defaultParams };
+    let copyParts: ParsedNAIData['copyParts'];
+    let explicitQualityToggle: boolean | undefined;
+    let explicitUcPreset: number | undefined;
 
     // ---- 格式分流 ----
     if (rawMetadata.trim().startsWith('{')) {
         // === JSON 路线（V3/V4/V4.5） ===
         try {
             const json = JSON.parse(rawMetadata);
+            prompt = '';
+
+            if (json.atelierCopyParts && typeof json.atelierCopyParts === 'object') {
+                copyParts = {
+                    positive: Boolean(json.atelierCopyParts.positive),
+                    negative: Boolean(json.atelierCopyParts.negative),
+                    characters: Boolean(json.atelierCopyParts.characters),
+                    params: Boolean(json.atelierCopyParts.params),
+                };
+            }
+            if (typeof json.qualityToggle === 'boolean') explicitQualityToggle = json.qualityToggle;
+            if (typeof json.ucPreset === 'number' && Number.isInteger(json.ucPreset) && json.ucPreset >= 0 && json.ucPreset <= 4) {
+                explicitUcPreset = json.ucPreset;
+            }
 
             // 基础字段提取
             if (typeof json.prompt === 'string') prompt = json.prompt;
@@ -299,6 +323,7 @@ export const parseNovelAIMetadata = (
                 if (v4.caption?.char_captions && Array.isArray(v4.caption.char_captions)) {
                     newParams.characters = v4.caption.char_captions.map((cc: any): CharacterParams => ({
                         id: safeUUID(),
+                        ...(typeof cc.char_name === 'string' && cc.char_name.trim() ? { name: cc.char_name.trim() } : {}),
                         prompt: cc.char_caption || '',
                         x: cc.centers?.[0]?.x ?? 0.5,
                         y: cc.centers?.[0]?.y ?? 0.5,
@@ -389,6 +414,8 @@ export const parseNovelAIMetadata = (
     if (promptParts.description.endsWith(NAI_QUALITY_TAGS)) {
         newParams.qualityToggle = true;
         prompt = joinNaiTextPrompt(promptParts.description.slice(0, -NAI_QUALITY_TAGS.length), promptParts.text);
+    } else if (explicitQualityToggle !== undefined) {
+        newParams.qualityToggle = explicitQualityToggle;
     } else {
         newParams.qualityToggle = false;
     }
@@ -396,7 +423,7 @@ export const parseNovelAIMetadata = (
     // 2. UC Preset 前缀降序严格匹配与剥离
     //    顺序关键：3(Human) -> 2(Furry) -> 1(Light) -> 0(Heavy)
     //    因为 Human(3) 的内容包含 Heavy(0) 的前缀，必须先检验长串
-    newParams.ucPreset = 4; // 默认 None
+    newParams.ucPreset = explicitUcPreset ?? 4; // 默认 None
     const checkOrder = [3, 2, 1, 0] as const;
 
     for (const id of checkOrder) {
@@ -408,5 +435,5 @@ export const parseNovelAIMetadata = (
         }
     }
 
-    return { prompt, negativePrompt: negative, params: newParams };
+    return copyParts ? { prompt, negativePrompt: negative, params: newParams, copyParts } : { prompt, negativePrompt: negative, params: newParams };
 };

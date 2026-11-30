@@ -6,8 +6,18 @@ import { ChainEditorModeHeader } from '../ChainEditorModeHeader';
 import { IconButton, ToolbarActionRow as ActionRow } from '../DesignSystem';
 import type { PromptToolbarSlot } from '../PromptLibraryAccess';
 import { MobileBottomSheet } from '../MobileUI';
-import { AnchoredToolbarPopover, TOOLBAR_MENU_CLASS } from '../ToolbarPopover';
+import { AnchoredToolbarPopover, FilterToggleButton, TOOLBAR_LABEL_CLASS, TOOLBAR_MENU_CLASS } from '../ToolbarPopover';
 import { ImagePreviewPortal } from '../ImagePreviewPortal';
+import {
+    describeLabCopySelection,
+    formatLabCopyContent,
+    hasLabCopyableContent,
+    readLabCopyPreference,
+    saveLabCopyPreference,
+    type LabCopyPreference,
+    type LabCopySelection,
+    type LabCopySnapshot,
+} from '../../services/labCopyConfig';
 
 export interface LabProofreadCorrectionItem {
     fieldLabel: string;
@@ -47,6 +57,8 @@ export interface ChainEditorHeaderProps {
     handleSaveAll: () => void;
     handleImportImage: (event: React.ChangeEvent<HTMLInputElement>) => void;
     onImportFromClipboard?: () => Promise<boolean> | boolean | void;
+    /** 当前实验室模式的可复制快照；提供时在顶栏显示统一「复制提示词与配置」浮层入口。 */
+    copySnapshot?: LabCopySnapshot | null;
     /** 编辑三模式的反推入口：对当前底图或结果图跑本地模型，结果追加到当前模式正面提示词。 */
     onReverseTag?: () => void;
     onTranslateMissingPrompts: () => void;
@@ -96,6 +108,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
     handleSaveAll,
     handleImportImage,
     onImportFromClipboard,
+    copySnapshot = null,
     onReverseTag,
     onTranslateMissingPrompts,
     translationPending = false,
@@ -114,6 +127,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
   useLanguage();
     const importInputRef = useRef<HTMLInputElement>(null);
     const importAnchorRef = useRef<HTMLDivElement>(null);
+    const copyAnchorRef = useRef<HTMLDivElement>(null);
     const proofreadAnchorRef = useRef<HTMLDivElement>(null);
     const headerRef = useRef<HTMLElement>(null);
     const moreAnchorRef = useRef<HTMLDivElement>(null);
@@ -122,6 +136,16 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
     const closeActions = React.useCallback(() => setActionsOpen(false), []);
     const [importOpen, setImportOpen] = useState(false);
     const closeImport = React.useCallback(() => setImportOpen(false), []);
+    const [copyOpen, setCopyOpen] = useState(false);
+    const closeCopy = React.useCallback(() => setCopyOpen(false), []);
+    const [copyPref, setCopyPref] = useState<LabCopyPreference>(() => readLabCopyPreference());
+    const updateCopyPref = (patch: Partial<LabCopyPreference>) => {
+        setCopyPref(current => {
+            const next = { ...current, ...patch };
+            saveLabCopyPreference(next);
+            return next;
+        });
+    };
     const [importingClipboard, setImportingClipboard] = useState(false);
     const saveAnchorRef = useRef<HTMLDivElement>(null);
     const [isMobile, setIsMobile] = useState(() => window.innerWidth < 768);
@@ -173,6 +197,89 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
         <button type="button" className={`${TOOLBAR_MENU_CLASS} disabled:cursor-not-allowed disabled:opacity-40`} disabled={!canSaveCurrentChain || isUploading} onClick={() => { closeSaveActions(); handleSaveAll(); }}><Save />{saveDetail}</button>
         <button type="button" className={`${TOOLBAR_MENU_CLASS} disabled:cursor-not-allowed disabled:opacity-40`} disabled={isUploading} onClick={() => { closeSaveActions(); handleFork(); }}><Copy />{forkLabel}</button>
     </div>;
+    const executeLabCopy = async (selection: LabCopySelection) => {
+        if (!copySnapshot) return;
+        if (!hasLabCopyableContent(copySnapshot, selection)) {
+            notify(t('所选内容为空，暂无可复制项'), 'error');
+            return;
+        }
+        const text = formatLabCopyContent(copySnapshot, selection, copyPref.format);
+        if (!text) {
+            notify(t('所选内容为空，暂无可复制项'), 'error');
+            return;
+        }
+        try {
+            await navigator.clipboard.writeText(text);
+            const desc = describeLabCopySelection(selection);
+            notify(copyPref.format === 'json'
+                ? t('已复制（JSON）：{0}', [desc])
+                : t('已复制：{0}', [desc]));
+            closeCopy();
+        } catch {
+            notify(t('无法写入剪贴板，请检查浏览器权限'), 'error');
+        }
+    };
+    const renderCopyOptions = () => {
+        if (!copySnapshot) return null;
+        const canCopySelected = hasLabCopyableContent(copySnapshot, copyPref);
+        const enabledCharCount = copySnapshot.characters.length;
+        return <div data-lab-copy-popover="true" className="space-y-3">
+            <div className="space-y-1.5">
+                <span className={TOOLBAR_LABEL_CLASS}>{t('复制内容')}</span>
+                <div className="grid grid-cols-2 gap-1.5">
+                    <FilterToggleButton active={copyPref.positive} onClick={() => updateCopyPref({ positive: !copyPref.positive })}>
+                        {t('全局正面')}
+                    </FilterToggleButton>
+                    <FilterToggleButton active={copyPref.negative} onClick={() => updateCopyPref({ negative: !copyPref.negative })}>
+                        {t('全局负面')}
+                    </FilterToggleButton>
+                    <FilterToggleButton active={copyPref.characters} onClick={() => updateCopyPref({ characters: !copyPref.characters })}>
+                        {enabledCharCount > 0 ? `${t('所有角色')} (${enabledCharCount})` : t('所有角色')}
+                    </FilterToggleButton>
+                    <FilterToggleButton active={copyPref.params} onClick={() => updateCopyPref({ params: !copyPref.params })}>
+                        {t('生成参数')}
+                    </FilterToggleButton>
+                </div>
+            </div>
+            <div className="space-y-1.5">
+                <span className={TOOLBAR_LABEL_CLASS}>{t('复制格式')}</span>
+                <div className="appearance-segmented grid grid-cols-2 gap-1 rounded-xl border border-gray-200/80 bg-gray-100/80 p-1 dark:border-gray-700/80 dark:bg-gray-800/70">
+                    {([['text', '可读文本'], ['json', 'JSON']] as const).map(([value, label]) => (
+                        <button
+                            key={value}
+                            type="button"
+                            aria-pressed={copyPref.format === value}
+                            onClick={() => updateCopyPref({ format: value })}
+                            className={`mobile-touch h-8 rounded-lg text-xs font-semibold transition-colors ${copyPref.format === value
+                                ? 'bg-white text-indigo-600 shadow-xs dark:bg-gray-900 dark:text-indigo-300'
+                                : 'text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'}`}
+                        >
+                            {t(label)}
+                        </button>
+                    ))}
+                </div>
+            </div>
+            <div className="flex items-center justify-between gap-2 border-t border-gray-100 pt-3 dark:border-gray-800">
+                <button
+                    type="button"
+                    disabled={enabledCharCount === 0}
+                    onClick={() => { void executeLabCopy({ positive: false, negative: false, characters: true, params: false }); }}
+                    className="mobile-touch px-1 text-xs font-semibold text-indigo-600 transition-colors hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-40 dark:text-indigo-300 dark:hover:text-indigo-200"
+                >
+                    {t('仅复制角色')}
+                </button>
+                <button
+                    type="button"
+                    disabled={!canCopySelected}
+                    onClick={() => { void executeLabCopy(copyPref); }}
+                    className="mobile-touch inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-indigo-500 dark:hover:bg-indigo-400"
+                >
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    {t('复制所选')}
+                </button>
+            </div>
+        </div>;
+    };
     const renderImportOptions = () => <div data-import-metadata-popover="true" className="flex flex-col gap-1">
         <ActionRow
             icon={<FolderOpen className="h-4 w-4" />}
@@ -207,6 +314,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
                 closeActions();
                 closeSaveActions();
                 closeImport();
+                closeCopy();
             }
             previousLayout = layout;
         };
@@ -215,9 +323,9 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
         if (workspace) observer.observe(workspace, { attributes: true, attributeFilter: ['class'] });
         window.addEventListener('resize', measure);
         return () => { observer.disconnect(); window.removeEventListener('resize', measure); };
-    }, [closeActions, closeImport, closeSaveActions]);
+    }, [closeActions, closeCopy, closeImport, closeSaveActions]);
     // 切入编辑模式时关闭保存与导入面板，不能从旧面板提交不完整的底图／蒙版配置。
-    React.useEffect(() => { closeActions(); closeSaveActions(); closeImport(); closeProofreadSummary(); }, [activeGenerationMode, closeActions, closeImport, closeProofreadSummary, closeSaveActions]);
+    React.useEffect(() => { closeActions(); closeSaveActions(); closeImport(); closeCopy(); closeProofreadSummary(); }, [activeGenerationMode, closeActions, closeCopy, closeImport, closeProofreadSummary, closeSaveActions]);
 
     return (
         <>
@@ -233,14 +341,14 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
                     onBack={onBack}
                     onOpenComic={onOpenComic}
                 />
-                {compact && !isPlayground && canSaveActiveModeToLibrary && isOwner && <div ref={saveAnchorRef} className="flex-none"><IconButton label={t(saveLabel)} data-icon-highlight={ownerSaveHighlighted ? 'save' : undefined} disabled={isUploading} aria-haspopup="dialog" aria-expanded={saveActionsOpen} onClick={() => { closeActions(); closeImport(); setSaveActionsOpen(value => !value); }} className="mobile-touch"><Save className={ownerSaveHighlighted ? 'text-emerald-500 dark:text-emerald-400' : undefined} strokeWidth={ownerSaveHighlighted ? 2.2 : 2} /></IconButton></div>}
+                {compact && !isPlayground && canSaveActiveModeToLibrary && isOwner && <div ref={saveAnchorRef} className="flex-none"><IconButton label={t(saveLabel)} data-icon-highlight={ownerSaveHighlighted ? 'save' : undefined} disabled={isUploading} aria-haspopup="dialog" aria-expanded={saveActionsOpen} onClick={() => { closeActions(); closeImport(); closeCopy(); setSaveActionsOpen(value => !value); }} className="mobile-touch"><Save className={ownerSaveHighlighted ? 'text-emerald-500 dark:text-emerald-400' : undefined} strokeWidth={ownerSaveHighlighted ? 2.2 : 2} /></IconButton></div>}
                 {compact && !isPlayground && canSaveActiveModeToLibrary && !isOwner && !isGuest && <IconButton label={forkLabel} data-icon-highlight={!isUploading ? 'save' : undefined} disabled={isUploading} onClick={handleFork} className="mobile-touch"><Save className={!isUploading ? 'text-emerald-500 dark:text-emerald-400' : undefined} strokeWidth={!isUploading ? 2.2 : 2} /></IconButton>}
                 {compact && <div ref={moreAnchorRef} className="ml-auto flex-none"><IconButton
                     label={t("更多操作")}
                     data-icon-highlight={actionsOpen ? 'active' : undefined}
                     aria-haspopup="dialog"
                     aria-expanded={actionsOpen}
-                    onClick={() => { closeSaveActions(); closeImport(); setActionsOpen(value => !value); }}
+                    onClick={() => { closeSaveActions(); closeImport(); closeCopy(); setActionsOpen(value => !value); }}
                     className="mobile-touch"
                 >
                     <MoreVertical className={`h-5 w-5 ${actionsOpen ? 'text-indigo-500 dark:text-indigo-400' : ''}`} />
@@ -257,9 +365,21 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
                         data-icon-highlight={importOpen ? 'active' : undefined}
                         aria-haspopup="dialog"
                         aria-expanded={importOpen}
-                        onClick={() => { closeActions(); closeSaveActions(); setImportOpen(value => !value); }}
+                        onClick={() => { closeActions(); closeSaveActions(); closeCopy(); setImportOpen(value => !value); }}
                     >
                         <FileInput className={importOpen ? 'text-indigo-500 dark:text-indigo-400' : undefined} strokeWidth={importOpen ? 2.2 : 2} />
+                    </IconButton>
+                </div>}
+                {copySnapshot && <div ref={copyAnchorRef} className="flex-none">
+                    <IconButton
+                        label={t("复制提示词与配置")}
+                        title={t("按需复制正负面、角色与参数")}
+                        data-icon-highlight={copyOpen ? 'active' : undefined}
+                        aria-haspopup="dialog"
+                        aria-expanded={copyOpen}
+                        onClick={() => { closeActions(); closeSaveActions(); closeImport(); closeProofreadSummary(); setCopyOpen(value => !value); }}
+                    >
+                        <Copy className={copyOpen ? 'text-indigo-500 dark:text-indigo-400' : undefined} strokeWidth={copyOpen ? 2.2 : 2} />
                     </IconButton>
                 </div>}
                 {canEdit && onProofreadAllPrompts && <div ref={proofreadAnchorRef} className="relative flex-none">
@@ -282,6 +402,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
                             closeActions();
                             closeSaveActions();
                             closeImport();
+                            closeCopy();
                             if (!proofreadHighlighted && hasProofreadSummary && onProofreadSummaryOpenChange) {
                                 onProofreadSummaryOpenChange(!proofreadSummaryOpen);
                                 return;
@@ -315,7 +436,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
                 </IconButton>}
                 {canSaveActiveModeToLibrary && (isPlayground || (!isOwner && !isGuest)) && <IconButton label={isPlayground ? t("保存到库") : forkLabel} data-icon-highlight={forkSaveHighlighted ? 'save' : undefined} disabled={isUploading} onClick={handleFork}><Save className={forkSaveHighlighted ? 'text-emerald-500 dark:text-emerald-400' : undefined} strokeWidth={forkSaveHighlighted ? 2.2 : 2} /></IconButton>}
                 {canSaveActiveModeToLibrary && isOwner && !isPlayground && <div ref={saveAnchorRef} className="flex-none">
-                    <IconButton label={t(saveLabel)} title={saveDetail} data-icon-highlight={ownerSaveHighlighted ? 'save' : undefined} disabled={isUploading} aria-haspopup="dialog" aria-expanded={saveActionsOpen} onClick={() => { closeActions(); closeImport(); setSaveActionsOpen(value => !value); }}><Save className={ownerSaveHighlighted ? 'text-emerald-500 dark:text-emerald-400' : undefined} strokeWidth={ownerSaveHighlighted ? 2.2 : 2} /></IconButton>
+                    <IconButton label={t(saveLabel)} title={saveDetail} data-icon-highlight={ownerSaveHighlighted ? 'save' : undefined} disabled={isUploading} aria-haspopup="dialog" aria-expanded={saveActionsOpen} onClick={() => { closeActions(); closeImport(); closeCopy(); setSaveActionsOpen(value => !value); }}><Save className={ownerSaveHighlighted ? 'text-emerald-500 dark:text-emerald-400' : undefined} strokeWidth={ownerSaveHighlighted ? 2.2 : 2} /></IconButton>
                 </div>}
                 <div ref={moreAnchorRef} className="flex-none">
                     <IconButton
@@ -323,7 +444,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
                         data-icon-highlight={actionsOpen ? 'active' : undefined}
                         aria-haspopup="dialog"
                         aria-expanded={actionsOpen}
-                        onClick={() => { closeSaveActions(); closeImport(); setActionsOpen(value => !value); }}
+                        onClick={() => { closeSaveActions(); closeImport(); closeCopy(); setActionsOpen(value => !value); }}
                     >
                         <MoreVertical className={`h-4 w-4 ${actionsOpen ? 'text-indigo-500 dark:text-indigo-400' : ''}`} />
                     </IconButton>
@@ -334,6 +455,9 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
         {importOpen && canEdit && (isMobile
             ? <ImagePreviewPortal><MobileBottomSheet open title={t("导入图片或 JSON 配置")} onClose={closeImport}>{renderImportOptions()}</MobileBottomSheet></ImagePreviewPortal>
             : <AnchoredToolbarPopover anchorRef={compact ? moreAnchorRef : importAnchorRef} title={t("导入图片或 JSON 配置")} width={260} onClose={closeImport}>{renderImportOptions()}</AnchoredToolbarPopover>)}
+        {copyOpen && copySnapshot && (isMobile
+            ? <ImagePreviewPortal><MobileBottomSheet open title={t("复制提示词与配置")} onClose={closeCopy}>{renderCopyOptions()}</MobileBottomSheet></ImagePreviewPortal>
+            : <AnchoredToolbarPopover anchorRef={compact ? moreAnchorRef : copyAnchorRef} title={t("复制提示词与配置")} width={300} onClose={closeCopy}>{renderCopyOptions()}</AnchoredToolbarPopover>)}
         {saveActionsOpen && canSaveActiveModeToLibrary && isOwner && !isPlayground && <>
             {isMobile
                 ? <ImagePreviewPortal><MobileBottomSheet open title={t("保存{0}", [entityLabel])} onClose={closeSaveActions}>{renderSaveOptions()}</MobileBottomSheet></ImagePreviewPortal>
@@ -410,6 +534,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
         return <div className="flex flex-col gap-1">
                 {compact && canEdit && onReverseTag && <ActionRow icon={<ScanSearch className="h-4 w-4" />} label={t("从图片反推 Tag")} detail={t("上传图片后识别")} onClick={() => { closeActions(); onReverseTag(); }} />}
                 {compact && canEdit && <ActionRow icon={<FileInput className="h-4 w-4" />} label={t("导入图片或 JSON 配置")} onClick={() => { closeActions(); setImportOpen(true); }} />}
+                {compact && copySnapshot && <ActionRow icon={<Copy className="h-4 w-4" />} label={t("复制提示词与配置")} onClick={() => { closeActions(); setCopyOpen(true); }} />}
                 <ActionRow
                     icon={<Tags className="h-4 w-4" />}
                     label={t("Tag 辅助")}

@@ -161,4 +161,42 @@ describe('实验室顶栏的反推入口', () => {
     expect(onUndoProofread).toHaveBeenCalledOnce();
     expect(onProofreadSummaryOpenChange).toHaveBeenCalledWith(false);
   });
+
+  it('顶栏复制浮层支持按需勾选、切换文本/JSON、记住偏好并支持仅复制角色', async () => {
+    localStorage.clear();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const notify = vi.fn();
+    const copySnapshot = {
+      positive: '1girl, masterpiece',
+      negative: 'lowres',
+      characters: [{ name: '初音', prompt: 'hatsune miku', negativePrompt: 'bad hands', x: 0.2, y: 0.7 }],
+      useCoords: true,
+      params: { model: 'nai-diffusion-5-full', width: 832, height: 1216, steps: 28, scale: 5, sampler: 'k_euler_ancestral', qualityToggle: true, ucPreset: 4 },
+    };
+
+    render(<ChainEditorHeader {...baseProps({ copySnapshot, notify })} />);
+    fireEvent.click(screen.getByRole('button', { name: '复制提示词与配置' }));
+    expect(screen.getByRole('dialog', { name: '复制提示词与配置' })).toBeTruthy();
+
+    // 切到 JSON 并点击「仅复制角色」
+    fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
+    fireEvent.click(screen.getByRole('button', { name: '仅复制角色' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const copiedJson = JSON.parse(writeText.mock.calls[0][0]);
+    expect(copiedJson.atelierCopyParts).toEqual({ positive: false, negative: false, characters: true, params: false });
+    expect(copiedJson.v4_prompt.caption.char_captions).toHaveLength(1);
+    expect(notify).toHaveBeenCalledWith('已复制（JSON）：所有角色');
+
+    // 重新打开后记住 JSON 偏好，取消勾选生成参数后复制所选
+    fireEvent.click(screen.getByRole('button', { name: '复制提示词与配置' }));
+    expect(screen.getByRole('button', { name: 'JSON' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: '生成参数' }));
+    fireEvent.click(screen.getByRole('button', { name: '复制所选' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+    const secondJson = JSON.parse(writeText.mock.calls[1][0]);
+    expect(secondJson.atelierCopyParts).toEqual({ positive: true, negative: true, characters: true, params: false });
+    expect(secondJson.prompt).toBe('1girl, masterpiece');
+    expect(secondJson.uc).toBe('lowres');
+  });
 });

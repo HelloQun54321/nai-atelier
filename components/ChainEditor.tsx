@@ -59,6 +59,7 @@ import { parsePromptTags, resolvePromptTranslations, translateMissingPromptTags,
 import { normalizePromptPunctuation, proofreadPrompt } from '../services/tagProofread';
 import { UNTESTED_CHAIN_TAG, WorkspaceChrome } from './DesignSystem';
 import { ChainEditorHeader, type LabProofreadCorrectionItem, type LabProofreadSummary } from './chain/ChainEditorHeader';
+import { buildLabCopySnapshot, describeLabCopySelection } from '../services/labCopyConfig';
 import { ChainEditorPromptInputs } from './chain/ChainEditorPromptInputs';
 import { buildPromptSampleDraft, getPromptSampleSettings, type PromptSampleBridge, type PromptSampleDraft } from '../services/promptSampleSettings';
 import { LabCategoryMode, labCategoryTabOptions } from './chain/LabCategoryMode';
@@ -1270,6 +1271,65 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
 
         try {
             const parsed = parseNovelAIMetadata(rawMeta, activeEditDraft?.params || params, naiRuntimeConfig?.metadataModelMappings);
+            const parts = parsed.copyParts;
+            const isPartial = Boolean(parts && (!parts.positive || !parts.negative || !parts.characters || !parts.params));
+            if (isPartial && parts) {
+                const mergePartialParams = (current: NAIParams): NAIParams => {
+                    const next: NAIParams = { ...current };
+                    if (parts.params) {
+                        Object.assign(next, {
+                            model: parsed.params.model,
+                            width: parsed.params.width,
+                            height: parsed.params.height,
+                            steps: parsed.params.steps,
+                            scale: parsed.params.scale,
+                            sampler: parsed.params.sampler,
+                            noiseSchedule: parsed.params.noiseSchedule,
+                            seed: parsed.params.seed,
+                            cfgRescale: parsed.params.cfgRescale,
+                            variety: parsed.params.variety,
+                            qualityToggle: parsed.params.qualityToggle,
+                            ucPreset: parsed.params.ucPreset,
+                            transparent: parsed.params.transparent,
+                            alphaMode: parsed.params.alphaMode,
+                            transparentWeight: parsed.params.transparentWeight,
+                        });
+                    }
+                    if (parts.characters) {
+                        next.characters = parsed.params.characters || [];
+                        next.useCoords = parsed.params.useCoords;
+                    }
+                    return next;
+                };
+                if (activeEditOperation && activeEditDraft) {
+                    updateEditDraft(activeEditOperation, {
+                        ...(parts.positive ? { prompt: parsed.prompt } : {}),
+                        ...(parts.negative ? { negativePrompt: parsed.negativePrompt } : {}),
+                        ...((parts.params || parts.characters) ? { params: mergePartialParams(activeEditDraft.params) } : {}),
+                    });
+                } else {
+                    if (parts.positive) {
+                        setBasePrompt(parsed.prompt);
+                        setSubjectPrompt('');
+                    }
+                    if (parts.negative) {
+                        setNegativePrompt(parsed.negativePrompt);
+                    }
+                    if (parts.params || parts.characters || parts.positive || parts.negative) {
+                        setParams(prev => {
+                            const merged = mergePartialParams(prev);
+                            if (parts.positive) return { ...merged, _promptSections: undefined };
+                            if (parts.negative && merged._promptSections) {
+                                return { ...merged, _promptSections: { ...merged._promptSections, sectionNegatives: undefined } };
+                            }
+                            return merged;
+                        });
+                    }
+                    markChange();
+                }
+                notify(`已导入：${describeLabCopySelection(parts)}`);
+                return true;
+            }
             if (activeEditOperation && activeEditDraft) {
                 updateEditDraft(activeEditOperation, buildImageEditMetadataPatch(parsed.prompt, parsed.negativePrompt, parsed.params));
                 const modeLabel = activeEditOperation === 'image-to-image' ? '图生图' : activeEditOperation === 'inpaint' ? '局部重绘' : '扩图';
@@ -2626,6 +2686,16 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         }
     };
 
+    const labCopySnapshot = useMemo(() => buildLabCopySnapshot({
+        positive: activeEditDraft
+            ? activeEditDraft.prompt
+            : getEditableGlobalPrompt(basePrompt, mergePromptSections(params._promptSections) || subjectPrompt),
+        negative: activeEditDraft
+            ? activeEditDraft.negativePrompt
+            : getEditableGlobalNegative(negativePrompt, params._promptSections),
+        params: activeEditDraft?.params || params,
+    }), [activeEditDraft, basePrompt, subjectPrompt, negativePrompt, params]);
+
     const copyPromptToClipboard = (value: string, label: string) => {
         navigator.clipboard.writeText(value);
         notify(`${label}已复制`);
@@ -3145,6 +3215,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 handleSaveAll={handleSaveAll}
                 handleImportImage={handleImportImage}
                 onImportFromClipboard={importMetadataFromClipboard}
+                copySnapshot={labCopySnapshot}
                 onTranslateMissingPrompts={() => { void translateAllMissingPromptTags(); }}
                 translationPending={translationPending}
                 hasTranslatablePrompts={hasTranslatablePrompts}
