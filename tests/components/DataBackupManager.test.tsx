@@ -139,3 +139,60 @@ it('后台刷新等待和失败保留已经读取的备份与源数据', async (
   expect(screen.getByText('· 123 个文件')).toBeTruthy();
   expect(screen.getByRole('button', { name: '重试' })).toBeTruthy();
 });
+
+it('后台备份失败时展示错误原因并仅提示一次，不静默消失', async () => {
+  const notify = vi.fn();
+  mocks.backupStatus.mockResolvedValueOnce(backupStatus);
+  render(<DataBackupManager notify={notify} />);
+  const editButton = await screen.findByRole('button', { name: '修改路径' });
+
+  const failedStatus = {
+    ...backupStatus,
+    phase: 'error',
+    finishedAt: '2026-11-30T15:03:48.682Z',
+    error: 'disk full',
+  };
+  mocks.backupStatus.mockResolvedValue(failedStatus);
+  fireEvent.click(editButton);
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('disk full'));
+  expect(notify).toHaveBeenCalledTimes(1);
+  expect(notify).toHaveBeenCalledWith('数据备份失败：disk full', 'error');
+
+  // 后续再次刷新同一失败状态不会重复弹窗
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  await waitFor(() => expect(mocks.backupStatus).toHaveBeenCalledTimes(3));
+  expect(notify).toHaveBeenCalledTimes(1);
+});
+
+it('从空闲首次完成备份时立即提示一次，后续刷新不重复提示；初始已完成的旧备份不误报', async () => {
+  const notify = vi.fn();
+  mocks.backupStatus.mockResolvedValueOnce(backupStatus);
+  const { unmount } = render(<DataBackupManager notify={notify} />);
+  const editButton = await screen.findByRole('button', { name: '修改路径' });
+
+  const completedStatus = {
+    ...backupStatus,
+    phase: 'completed',
+    finishedAt: '2026-11-30T15:10:00.000Z',
+    progress: { copiedFiles: 10, totalFiles: 10, copiedBytes: 100, totalBytes: 100, currentItem: '备份完成', percent: 100 },
+    lastBackup: { name: '20261130-231000', path: 'C:\\Backups\\20261130-231000', type: 'directory', hasLocalData: true, createdAt: '', mtime: '', fileCount: 10, totalBytes: 100 },
+  };
+  mocks.backupStatus.mockResolvedValue(completedStatus);
+  fireEvent.click(editButton);
+  await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
+  expect(notify).toHaveBeenCalledWith(expect.stringContaining('数据备份完成！已备份 10 个文件'), 'success');
+
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  await waitFor(() => expect(mocks.backupStatus).toHaveBeenCalledTimes(3));
+  expect(notify).toHaveBeenCalledTimes(1);
+  unmount();
+
+  // 重新打开设置页时已有历史完成状态，不应误报
+  const notify2 = vi.fn();
+  mocks.backupStatus.mockResolvedValue(completedStatus);
+  render(<DataBackupManager notify={notify2} />);
+  const editButton2 = await screen.findByRole('button', { name: '修改路径' });
+  fireEvent.click(editButton2);
+  await waitFor(() => expect(mocks.backupStatus).toHaveBeenCalledTimes(5));
+  expect(notify2).not.toHaveBeenCalled();
+});

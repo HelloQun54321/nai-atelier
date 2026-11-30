@@ -116,14 +116,18 @@ async function canonical(path) {
   }
 }
 async function files(root, prefix = '') {
-  const entries = await readdir(join(root, prefix), { withFileTypes: true }).catch(error => { if (error.code === 'ENOENT') return []; throw error; });
   const result = [];
-  for (const entry of entries) {
-    const name = join(prefix, entry.name), info = await lstat(join(root, name));
-    if (info.isSymbolicLink()) throw new Error('迁移目录包含链接，请先使用普通文件目录');
-    if (info.isDirectory()) result.push(...await files(root, name));
-    else if (info.isFile()) result.push({ name, size: info.size });
-    else throw new Error('迁移目录含不支持的文件类型');
+  const dirs = [prefix];
+  while (dirs.length > 0) {
+    const currentPrefix = dirs.pop();
+    const entries = await readdir(join(root, currentPrefix), { withFileTypes: true }).catch(error => { if (error.code === 'ENOENT') return []; throw error; });
+    for (const entry of entries) {
+      const name = join(currentPrefix, entry.name), info = await lstat(join(root, name));
+      if (info.isSymbolicLink()) throw new Error('迁移目录包含链接，请先使用普通文件目录');
+      if (info.isDirectory()) dirs.push(name);
+      else if (info.isFile()) result.push({ name, size: info.size });
+      else throw new Error('迁移目录含不支持的文件类型');
+    }
   }
   return result;
 }

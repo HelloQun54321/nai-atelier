@@ -104,11 +104,15 @@ async function pruneRuntimeDirectory(target) {
 
 async function inventory(directory, prefix = '') {
   const files = [];
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    const name = prefix + entry.name;
-    if (entry.isSymbolicLink()) throw new Error(`分发资源不允许符号链接：${name}`);
-    if (entry.isDirectory()) files.push(...await inventory(join(directory, entry.name), name + '/'));
-    else files.push(name);
+  const dirs = [{ directory, prefix }];
+  while (dirs.length > 0) {
+    const current = dirs.pop();
+    for (const entry of await readdir(current.directory, { withFileTypes: true })) {
+      const name = current.prefix + entry.name;
+      if (entry.isSymbolicLink()) throw new Error(`分发资源不允许符号链接：${name}`);
+      if (entry.isDirectory()) dirs.push({ directory: join(current.directory, entry.name), prefix: name + '/' });
+      else files.push(name);
+    }
   }
   return files;
 }

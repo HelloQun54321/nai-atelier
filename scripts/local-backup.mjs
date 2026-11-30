@@ -101,7 +101,7 @@ export async function saveBackupConfig(config, configFile = DEFAULT_BACKUP_CONFI
 }
 
 /**
- * 递归收集目录下的所有文件信息
+ * 递归收集目录下的所有文件信息（使用显式栈迭代，避免超大目录展开参数触发调用栈溢出）
  * @param {string} dir
  * @param {string} baseDir
  * @returns {Promise<Array<{ absolutePath: string, relativePath: string, size: number }>>}
@@ -110,22 +110,25 @@ export async function collectFilesRecursive(dir, baseDir = dir) {
   const results = [];
   if (!existsSync(dir)) return results;
 
-  const entries = await readdir(dir, { withFileTypes: true });
-  for (const entry of entries) {
-    const fullPath = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      const sub = await collectFilesRecursive(fullPath, baseDir);
-      results.push(...sub);
-    } else if (entry.isFile()) {
-      try {
-        const fileStat = await stat(fullPath);
-        results.push({
-          absolutePath: fullPath,
-          relativePath: relative(baseDir, fullPath),
-          size: fileStat.size,
-        });
-      } catch {
-        // 忽略无法读取的文件
+  const dirs = [dir];
+  while (dirs.length > 0) {
+    const currentDir = dirs.pop();
+    const entries = await readdir(currentDir, { withFileTypes: true });
+    for (const entry of entries) {
+      const fullPath = join(currentDir, entry.name);
+      if (entry.isDirectory()) {
+        dirs.push(fullPath);
+      } else if (entry.isFile()) {
+        try {
+          const fileStat = await stat(fullPath);
+          results.push({
+            absolutePath: fullPath,
+            relativePath: relative(baseDir, fullPath),
+            size: fileStat.size,
+          });
+        } catch {
+          // 忽略无法读取的文件
+        }
       }
     }
   }
@@ -140,15 +143,17 @@ export async function collectFilesRecursive(dir, baseDir = dir) {
 export async function scanDirStats(dir) {
   let fileCount = 0;
   let totalBytes = 0;
+  if (!existsSync(dir)) return { fileCount, totalBytes };
 
-  async function walk(currentDir) {
-    if (!existsSync(currentDir)) return;
+  const dirs = [dir];
+  while (dirs.length > 0) {
+    const currentDir = dirs.pop();
     try {
       const entries = await readdir(currentDir, { withFileTypes: true });
       for (const entry of entries) {
         const fullPath = join(currentDir, entry.name);
         if (entry.isDirectory()) {
-          await walk(fullPath);
+          dirs.push(fullPath);
         } else if (entry.isFile()) {
           try {
             const fileStat = await stat(fullPath);
@@ -160,7 +165,6 @@ export async function scanDirStats(dir) {
     } catch {}
   }
 
-  await walk(dir);
   return { fileCount, totalBytes };
 }
 
@@ -274,10 +278,15 @@ export class LocalBackupService {
     sourceDir = join(process.cwd(), 'local-data'),
     configFile = DEFAULT_BACKUP_CONFIG_FILE,
     targetDir = null,
+    sourceStatsCacheTtlMs = 30_000,
   } = {}) {
     this.sourceDir = normalize(sourceDir);
     this.configFile = configFile;
     this.customTargetDir = targetDir ? normalize(targetDir) : null;
+    this.sourceStatsCacheTtlMs = sourceStatsCacheTtlMs;
+    this._cachedSourceStats = null;
+    this._cachedSourceStatsAt = 0;
+    this._sourceStatsPromise = null;
     this.status = {
       running: false,
       phase: 'idle', // 'idle' | 'scanning' | 'copying' | 'completed' | 'error'
@@ -295,6 +304,30 @@ export class LocalBackupService {
       currentBackup: null,
       lastBackup: null,
     };
+  }
+
+  /**
+   * 带短 TTL 缓存与并发合并的源目录统计，避免前端轮询反复全盘 stat
+   * @private
+   */
+  async _getSourceStats() {
+    if (!existsSync(this.sourceDir)) return { fileCount: 0, totalBytes: 0 };
+    const now = Date.now();
+    if (this._cachedSourceStats && now - this._cachedSourceStatsAt < this.sourceStatsCacheTtlMs) {
+      return this._cachedSourceStats;
+    }
+    if (!this._sourceStatsPromise) {
+      this._sourceStatsPromise = scanDirStats(this.sourceDir)
+        .then(stats => {
+          this._cachedSourceStats = stats;
+          this._cachedSourceStatsAt = Date.now();
+          return stats;
+        })
+        .finally(() => {
+          this._sourceStatsPromise = null;
+        });
+    }
+    return this._sourceStatsPromise;
   }
 
   /**
@@ -318,10 +351,12 @@ export class LocalBackupService {
       backups = await listBackups(targetDir);
     }
 
-    // 获取当前 local-data 统计（若不在运行中，做一次轻量读取）
+    // 获取当前 local-data 统计（空闲走短缓存，扫描中沿用上次统计避免闪回 0 B）
     let sourceStats = null;
     if (!this.status.running && existsSync(this.sourceDir)) {
-      sourceStats = await scanDirStats(this.sourceDir);
+      sourceStats = await this._getSourceStats();
+    } else if (this.status.running && this.status.progress.totalFiles === 0 && this._cachedSourceStats) {
+      sourceStats = this._cachedSourceStats;
     }
 
     return {
@@ -427,12 +462,15 @@ export class LocalBackupService {
 
       this.status.progress.totalFiles = totalFiles;
       this.status.progress.totalBytes = totalBytes;
+      this._cachedSourceStats = { fileCount: totalFiles, totalBytes };
+      this._cachedSourceStatsAt = Date.now();
       this.status.phase = 'copying';
 
       // 2. 创建目标目录
       await mkdir(backupLocalDataPath, { recursive: true });
 
-      // 3. 递归复制每个文件
+      // 3. 递归复制每个文件（对目标目录去重，避免海量同目录文件反复 mkdir）
+      const createdDirs = new Set([backupLocalDataPath]);
       let copiedFiles = 0;
       let copiedBytes = 0;
 
@@ -440,7 +478,10 @@ export class LocalBackupService {
         const destFile = join(backupLocalDataPath, file.relativePath);
         const destDir = dirname(destFile);
 
-        await mkdir(destDir, { recursive: true });
+        if (!createdDirs.has(destDir)) {
+          await mkdir(destDir, { recursive: true });
+          createdDirs.add(destDir);
+        }
         await copyFile(file.absolutePath, destFile);
 
         copiedFiles += 1;

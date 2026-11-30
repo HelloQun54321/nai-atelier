@@ -55,7 +55,10 @@ export const DataBackupManager: React.FC<DataBackupManagerProps> = ({ notify }) 
   const [browsing, setBrowsing] = useState(false);
   const [isHistoryExpanded, setIsHistoryExpanded] = useState(false);
   const [deletingName, setDeletingName] = useState<string | null>(null);
-  const lastFinishedAtRef = useRef<string | null>(null);
+  const hasObservedStatusRef = useRef(false);
+  const lastNotifiedFinishedAtRef = useRef<string | null>(null);
+  const fetchInFlightRef = useRef(false);
+  const fetchSeqRef = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -71,31 +74,45 @@ export const DataBackupManager: React.FC<DataBackupManagerProps> = ({ notify }) 
     finally { setBrowsing(false); }
   };
 
-  const fetchStatus = useCallback(async () => {
+  const fetchStatus = useCallback(async (fromPoll = false) => {
+    if (fromPoll && fetchInFlightRef.current) return;
+    const seq = ++fetchSeqRef.current;
+    fetchInFlightRef.current = true;
     setLoading(true);
     try {
       const data = await getLocalBackupStatus();
+      if (seq !== fetchSeqRef.current) return;
       setStatus(data);
       setError('');
       if (!isEditingTargetDir) {
         setCustomTargetDir(data.targetDir);
       }
 
-      // 侦测刚刚完成的任务并弹出提示；首次观测只记录基线，
-      // 否则每次打开设置页都会把上次的历史完成误报为"刚刚完成"
-      if (data.phase === 'completed' && data.finishedAt) {
-        const isFirstObservation = lastFinishedAtRef.current === null;
-        lastFinishedAtRef.current = data.finishedAt;
-        if (!isFirstObservation) {
+      // 首次观测只记录基线，避免每次打开设置页把历史结果误报为刚刚完成；后续仅在 finishedAt 变化时提示一次
+      const isInitialObservation = !hasObservedStatusRef.current;
+      hasObservedStatusRef.current = true;
+      if (isInitialObservation) {
+        lastNotifiedFinishedAtRef.current = data.finishedAt || null;
+      } else if (data.finishedAt && data.finishedAt !== lastNotifiedFinishedAtRef.current) {
+        lastNotifiedFinishedAtRef.current = data.finishedAt;
+        if (data.phase === 'completed') {
           const count = data.lastBackup?.fileCount || data.progress.totalFiles;
           const bytes = data.lastBackup?.totalBytes || data.progress.totalBytes;
           notify(`数据备份完成！已备份 ${count} 个文件（${formatBytes(bytes)}）`, 'success');
+        } else if (data.phase === 'error') {
+          notify(`数据备份失败：${data.error || '未知错误'}`, 'error');
         }
       }
     } catch (err) {
+      if (seq !== fetchSeqRef.current) return;
       const msg = err instanceof Error ? err.message : '无法读取备份状态';
       setError(msg);
-    } finally { setLoading(false); }
+    } finally {
+      if (seq === fetchSeqRef.current) {
+        fetchInFlightRef.current = false;
+        setLoading(false);
+      }
+    }
   }, [isEditingTargetDir, notify]);
 
   useEffect(() => {
@@ -107,7 +124,7 @@ export const DataBackupManager: React.FC<DataBackupManagerProps> = ({ notify }) 
     const isRunning = Boolean(status?.running);
     const interval = isRunning ? 1000 : 6000;
     const timer = window.setInterval(() => {
-      void fetchStatus();
+      void fetchStatus(true);
     }, interval);
     return () => window.clearInterval(timer);
   }, [status?.running, fetchStatus]);
@@ -349,7 +366,11 @@ export const DataBackupManager: React.FC<DataBackupManagerProps> = ({ notify }) 
             <div className="flex items-center justify-between text-xs font-bold text-indigo-700 dark:text-indigo-300">
               <span className="flex items-center gap-1.5">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                {progress.percent < 100 ? t("正在复制文件 ({0}%)", [progress.percent]) : t("正在写入元数据与校验...")}
+                {status.phase === 'scanning'
+                  ? t("正在扫描待备份文件…")
+                  : progress.percent < 100
+                    ? t("正在复制文件 ({0}%)", [progress.percent])
+                    : t("正在写入元数据与校验...")}
               </span>
               <span className="tabular-nums">{t("{0} / {1} 文件{2}{3} / {4}", [progress.copiedFiles.toLocaleString(getLanguage()), progress.totalFiles.toLocaleString(getLanguage()), ' · ', formatBytes(progress.copiedBytes), formatBytes(progress.totalBytes)])}</span>
             </div>
@@ -365,6 +386,14 @@ export const DataBackupManager: React.FC<DataBackupManagerProps> = ({ notify }) 
             {progress.currentItem && (
               <p className="truncate font-mono text-micro text-gray-500 dark:text-gray-400" title={progress.currentItem}>{t("正在处理: {0}", [progress.currentItem])}</p>
             )}
+          </div>
+        )}
+
+        {/* 最近一次后台备份失败提示 */}
+        {!isRunning && status.phase === 'error' && status.error && (
+          <div role="alert" className="mt-3 flex items-center gap-2 rounded-xl border border-red-200 bg-red-50/80 p-3 text-xs text-red-600 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300">
+            <AlertCircle className="h-4 w-4 flex-none" />
+            <span className="min-w-0 break-all">{t("数据备份失败：{0}", [status.error])}</span>
           </div>
         )}
       </div>

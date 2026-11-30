@@ -193,3 +193,38 @@ test('LocalBackupService.deleteBackup 正常删除备份存档并进行边界防
     await rm(targetTemp, { recursive: true, force: true });
   }
 });
+
+test('LocalBackupService 扫描缓存命中并在后台复制失败时记录错误状态', async () => {
+  const sourceTemp = await mkdtemp(join(tmpdir(), 'nai-backup-cache-src-'));
+  const targetTemp = await mkdtemp(join(tmpdir(), 'nai-backup-cache-dst-'));
+  try {
+    await mkdir(join(sourceTemp, 'nested', 'deep'), { recursive: true });
+    await writeFile(join(sourceTemp, 'nested', 'deep', 'a.txt'), 'abc');
+
+    const service = new LocalBackupService({ sourceDir: sourceTemp, targetDir: targetTemp, sourceStatsCacheTtlMs: 60_000 });
+    const first = await service.getStatus();
+    assert.equal(first.sourceStats.fileCount, 1);
+    assert.equal(first.sourceStats.totalBytes, 3);
+
+    // TTL 内再次读取命中缓存，不重复全盘 stat
+    await writeFile(join(sourceTemp, 'b.txt'), '12345');
+    const cached = await service.getStatus();
+    assert.equal(cached.sourceStats.fileCount, 1);
+
+    // 传入一个已存在的普通文件作为 targetDir，触发后台 mkdir 失败
+    const blockingFile = join(targetTemp, 'not-a-dir');
+    await writeFile(blockingFile, 'block');
+    await service.startBackup({ targetDir: blockingFile });
+    while (service.status.running) {
+      await new Promise(r => setTimeout(r, 20));
+    }
+
+    assert.equal(service.status.phase, 'error');
+    assert.equal(service.status.running, false);
+    assert.ok(service.status.error);
+    assert.ok(service.status.finishedAt);
+  } finally {
+    await rm(sourceTemp, { recursive: true, force: true });
+    await rm(targetTemp, { recursive: true, force: true });
+  }
+});
