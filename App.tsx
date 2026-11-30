@@ -1398,8 +1398,20 @@ const App = () => {
           onNavigateToPlayground={() => handleNavigate('playground', undefined, { externalImport: true })}
           onRefreshInspiration={() => loadInspirations(true)}
         />;
-      case 'codex':
-        return <CodexGallery active={view === 'codex'} selectionFocusEnabled={appearancePreferences.gallerySelectionFocus} currentUser={currentUser} notify={notify} onNavigateToPlayground={() => handleNavigate('playground', undefined, { externalImport: true })} onCreateArtistChain={handleCreateChainFromAitag} />;
+      case 'codex': {
+        const entrySession = viewSessionRef.current;
+        return <CodexGallery
+          active={view === 'codex'}
+          selectionFocusEnabled={appearancePreferences.gallerySelectionFocus}
+          currentUser={currentUser}
+          notify={notify}
+          onNavigateToPlayground={() => handleNavigate('playground', undefined, { externalImport: true })}
+          onCreateArtistChain={handleCreateChainFromAitag}
+          onNavigateToChains={() => {
+            if (viewSessionRef.current === entrySession) void handleNavigate('list');
+          }}
+        />;
+      }
       case 'inspiration':
         return <InspirationGallery
           currentUser={currentUser}

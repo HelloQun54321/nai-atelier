@@ -414,3 +414,51 @@ it.each(['books', 'community'] as const)('%s 列表经过首批120条后触底�
   expect(screen.queryByRole('button', { name: '加载更多' })).toBeNull();
   expect(mocks.book).toHaveBeenCalledTimes(1);
 });
+
+it('标题栏常驻批量保存与共用保存后跳转开关，单页与整组保存均按开关决定是否跳转', async () => {
+  const navigateChains = vi.fn();
+  render(<CodexGallery active currentUser={{ id: 'owner', username: 'user', role: 'admin', createdAt: 1 }} notify={mocks.notify} onNavigateToPlayground={mocks.navigate} onCreateArtistChain={mocks.create} onNavigateToChains={navigateChains} />);
+  fireEvent.click(await screen.findByRole('button', { name: /合成词条/ }));
+  await ready();
+
+  const batchBtn = screen.getByRole('button', { name: '批量保存风格串' });
+  const toggleBtn = screen.getByRole('button', { name: '保存后跳转' });
+  expect(toggleBtn.getAttribute('aria-pressed')).toBe('true');
+
+  // 关闭共用跳转开关：写入同一 localStorage 键，单项保存传 openEditor: false
+  fireEvent.click(toggleBtn);
+  expect(toggleBtn.getAttribute('aria-pressed')).toBe('false');
+  expect(localStorage.getItem('nai_aitag_navigate_after_save')).toBe('false');
+  fireEvent.click(screen.getByRole('button', { name: '保存到风格串' }));
+  await waitFor(() => expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ name: '合成词条 P1' }), { openEditor: false }));
+
+  // 批量保存整组（2 页）：关闭跳转时不跳转列表，且复用当前页元数据只补读另一页
+  mocks.create.mockClear();
+  mocks.file.mockClear();
+  fireEvent.click(batchBtn);
+  await waitFor(() => expect(mocks.notify).toHaveBeenCalledWith('批量保存完成：成功 2 张，失败 0 张', 'success'));
+  expect(mocks.create).toHaveBeenCalledTimes(2);
+  expect(mocks.create.mock.calls.map(call => [call[0].name, call[1]])).toEqual([
+    ['合成词条 P1', { openEditor: false }],
+    ['合成词条 P2', { openEditor: false }],
+  ]);
+  expect(mocks.file).toHaveBeenCalledTimes(1);
+  expect(navigateChains).not.toHaveBeenCalled();
+
+  // 重新打开跳转开关后再次批量保存，成功后跳转风格串列表
+  fireEvent.click(toggleBtn);
+  expect(localStorage.getItem('nai_aitag_navigate_after_save')).toBe('true');
+  fireEvent.click(batchBtn);
+  await waitFor(() => expect(navigateChains).toHaveBeenCalledOnce());
+});
+
+it('纯文本词条标题栏同样常驻批量保存，可直接保存并按跳转开关跳转', async () => {
+  const textOnly: CodexEntry = { ...entry, key: 'codex:synthetic:text', id: 'text', title: '纯文本词条', images: [] };
+  mocks.book.mockResolvedValue({ release: boot.release, entries: [textOnly] });
+  const navigateChains = vi.fn();
+  render(<CodexGallery active currentUser={{ id: 'owner', username: 'user', role: 'admin', createdAt: 1 }} notify={mocks.notify} onNavigateToPlayground={mocks.navigate} onCreateArtistChain={mocks.create} onNavigateToChains={navigateChains} />);
+  fireEvent.click(await screen.findByRole('button', { name: /纯文本词条/ }));
+  fireEvent.click(await screen.findByRole('button', { name: '批量保存风格串' }));
+  await waitFor(() => expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ name: '纯文本词条', basePrompt: 'weighted prompt' }), { openEditor: false }));
+  expect(navigateChains).toHaveBeenCalledOnce();
+});

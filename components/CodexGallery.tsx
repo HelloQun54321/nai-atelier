@@ -1,12 +1,13 @@
 import { PromptLibraryCaptureButton } from './PromptLibraryAccess';
 import { useGalleryFrostedCaption } from '../services/appearancePreferences';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { BookOpen, ChevronLeft, ChevronRight, Copy, FlaskConical, FolderTree, Heart, ImagePlus, Layers, LoaderCircle } from 'lucide-react';
+import { BookOpen, ChevronLeft, ChevronRight, Copy, FlaskConical, FolderTree, Heart, ImagePlus, Layers, LoaderCircle, SaveAll, SquareArrowOutUpRight } from 'lucide-react';
 import { t, useLanguage } from '../services/i18n';
 import type { User, ImageEditOperation, PromptChain } from '../types';
-import { IMPORT_SESSION_KEY, type BaseImageImport } from '../services/metadataService';
+import { IMPORT_SESSION_KEY, type BaseImageImport, type PromptFragmentImport } from '../services/metadataService';
 import { codexCharactersToParams, codexEntryMatches, codexPromptImport, loadCodexBook, loadCodexBootstrap, loadCodexCommunity, readCodexImageFile, readCodexImageMetadata, resolveCodexPagePrompts, type CodexBootstrap, type CodexEntry, type CodexImageMetadata, type CodexResult } from '../services/codexService';
 import { collectionRevision, collectionTargetActive, collectionTargetComplete, subscribeCollection, type CollectionImage, type CollectionTarget } from '../services/collectionFavorites';
+import { useNavigateAfterSave } from '../services/externalSavePreference';
 import { mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { getMobileOriginalUrl } from '../services/mobileImageCache';
 import { EmptyState, IconButton, InlineSpinner, MediaCardShell, PageSpinner, ToolbarButton, ToolbarSearch, WorkspaceChrome, WorkspaceToolbar } from './DesignSystem';
@@ -52,7 +53,13 @@ const groupTarget = (entry: CodexEntry): CollectionTarget => ({ ...codexCollecti
   getGroup: async () => entry.images.map((_, page) => codexCollectionImage(entry, page)),
 });
 
-export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: boolean; currentUser: User; notify: (message: string, type?: 'success' | 'error') => void; onNavigateToPlayground: () => void; onCreateArtistChain: (chain: PromptChain) => Promise<void> }> = ({ active, selectionFocusEnabled = true, currentUser, notify, onNavigateToPlayground, onCreateArtistChain }) => {
+const COVER_ERROR_RE = /Failed to fetch and store external image|外链响应不是支持的|封面不是支持的|保存封面失败|封面地址无效|封面必须是|本地封面|外链图片|读取 AITag 封面失败/;
+const hasImportableContent = (value?: PromptFragmentImport) => Boolean(
+  value && (value.prompt !== undefined || value.negativePrompt !== undefined || value.characters?.length
+    || value.importSettings || value.importSeed || value.importModel),
+);
+
+export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: boolean; currentUser: User; notify: (message: string, type?: 'success' | 'error') => void; onNavigateToPlayground: () => void; onCreateArtistChain: (chain: PromptChain, options?: { openEditor?: boolean }) => Promise<void>; onNavigateToChains?: () => void }> = ({ active, selectionFocusEnabled = true, currentUser, notify, onNavigateToPlayground, onCreateArtistChain, onNavigateToChains }) => {
   const [imageRatios, updateImageRatio] = useImageRatios();
   useLanguage();
   const [mode, setMode] = useState<Mode>('books');
@@ -74,6 +81,9 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
   const [metadataError, setMetadataError] = useState('');
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
+  const savedBatchPages = useRef(new Set<string>());
+  const [batchProgress, setBatchProgress] = useState<{ key: string; completed: number; total: number } | null>(null);
+  const [navigateAfterSave, setNavigateAfterSave] = useNavigateAfterSave();
   const [reading, setReading] = useState(false);
   const [bookSearch, setBookSearch] = useState('');
   const [directorySearch, setDirectorySearch] = useState('');
@@ -106,8 +116,7 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
     ? codexPromptImport(sourceEntry, metadata || undefined) : undefined, [sourceEntry, selectedImage?.originalUrl, metadata]);
   const detailEntry = metadata && sourceEntry ? { ...sourceEntry, prompt: metadata.rawPrompt, negative: metadata.rawNegative,
     characters: (metadata.params.characters || []).map((character, index) => ({ label: t('角色 {0}', [index + 1]), prompt: character.prompt, negative: character.negativePrompt || '' })) } : sourceEntry;
-  const canImport = Boolean(!metadataError && importValue && (importValue.prompt !== undefined || importValue.negativePrompt !== undefined || importValue.characters?.length
-    || importValue.importSettings || importValue.importSeed || importValue.importModel));
+  const canImport = Boolean(!metadataError && hasImportableContent(importValue));
   const anchor = useGallerySelectionAnchor(scrollRef, galleryRef, selectedKey, active, selectionFocusEnabled);
   const scrollRestore = useKeepAliveScrollRestore(scrollRef, `codex-${mode}`, { skipRestore: anchor.hasAnchor });
   const closeDetail = useMobileHistoryLayer(Boolean(active && selected), () => { anchor.preserveOnClose(); setSelectedKeys(current => ({ ...current, [mode]: null })); }, 'codex-detail');
@@ -203,30 +212,112 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
     try { sessionStorage.setItem(IMPORT_SESSION_KEY, JSON.stringify({ ...importValue, targetMode: 'text-to-image' })); onNavigateToPlayground(); }
     catch (cause) { notify(cause instanceof Error ? cause.message : t('导入失败'), 'error'); }
   };
+  const buildPageChainPayload = (target: CodexEntry, pageIndex: number, importData: PromptFragmentImport): PromptChain => {
+    const now = Date.now();
+    const draft = { prompt: '', negativePrompt: '', params: { ...DEFAULT_PARAMS, qualityToggle: false } };
+    const content = { ...draft, ...buildPromptFragmentPatch(draft, { ...importData, replace: true }) };
+    const targetImage = target.images[pageIndex];
+    const cover = targetImage?.originalUrl || targetImage?.url;
+    return {
+      id: createUuid(), userId: currentUser.id, username: currentUser.username, type: 'style' as const,
+      name: `${target.title}${target.images.length > 1 ? ` P${pageIndex + 1}` : ''}`, description: target.sourceUrl, tags: [],
+      previewImage: cover, basePrompt: content.prompt, negativePrompt: content.negativePrompt,
+      modules: [], params: content.params, variableValues: { subject: '' }, createdAt: now, updatedAt: now,
+    };
+  };
+  const saveChainWithCoverFallback = async (payload: PromptChain, openEditor: boolean) => {
+    try {
+      await onCreateArtistChain(payload, { openEditor });
+      return 'saved' as const;
+    } catch (cause) {
+      // 封面抓取失败不应阻断提示词保存；仅对封面相关错误降级重试。
+      const message = cause instanceof Error ? cause.message : '';
+      if (!payload.previewImage || !COVER_ERROR_RE.test(message)) throw cause;
+      await onCreateArtistChain({ ...payload, previewImage: undefined }, { openEditor });
+      return 'saved-without-cover' as const;
+    }
+  };
   const saveAsChain = async () => {
     if (!selected || !importValue || !canImport || reading || savingRef.current || currentUser.role === 'guest') return;
     savingRef.current = true; setSaving(true);
-    const now = Date.now();
-    const draft = { prompt: '', negativePrompt: '', params: { ...DEFAULT_PARAMS, qualityToggle: false } };
-    const content = { ...draft, ...buildPromptFragmentPatch(draft, { ...importValue, replace: true }) };
-    const cover = selectedImage?.originalUrl || selectedImage?.url;
-    const payload = { id: createUuid(), userId: currentUser.id, username: currentUser.username, type: 'style' as const,
-      name: `${selected.title}${selected.images.length > 1 ? ` P${page + 1}` : ''}`, description: selected.sourceUrl, tags: [],
-      previewImage: cover, basePrompt: content.prompt, negativePrompt: content.negativePrompt,
-      modules: [], params: content.params, variableValues: { subject: '' }, createdAt: now, updatedAt: now };
+    const openEditor = navigateAfterSave;
+    const payload = buildPageChainPayload(selected, page, importValue);
     try {
-      try {
-        await onCreateArtistChain(payload);
-        notify(t('已保存到风格串'));
-      } catch (cause) {
-        // 封面抓取失败不应阻断提示词保存；仅对封面相关错误降级重试。
-        const message = cause instanceof Error ? cause.message : '';
-        if (!cover || !/Failed to fetch and store external image|外链响应不是支持的|封面不是支持的|保存封面失败|封面地址无效|封面必须是|本地封面|外链图片|读取 AITag 封面失败/.test(message)) throw cause;
-        await onCreateArtistChain({ ...payload, previewImage: undefined });
-        notify(t('封面未能保存，已只保存提示词到风格串'));
-      }
+      const outcome = await saveChainWithCoverFallback(payload, openEditor);
+      notify(outcome === 'saved-without-cover' ? t('封面未能保存，已只保存提示词到风格串') : t('已保存到风格串'));
     } catch (cause) { notify(cause instanceof Error ? cause.message : t('保存失败'), 'error'); }
     finally { savingRef.current = false; setSaving(false); }
+  };
+  const saveEntryAsChains = async () => {
+    if (!selected || savingRef.current || currentUser.role === 'guest') return;
+    const target = selected;
+    const navigateOnSuccess = navigateAfterSave;
+    const navigateToChains = onNavigateToChains;
+    savingRef.current = true; setSaving(true);
+    if (!target.images.length) {
+      setBatchProgress({ key: target.key, completed: 0, total: 1 });
+      try {
+        const textImport = codexPromptImport(target);
+        if (!hasImportableContent(textImport)) throw new Error(t('保存失败'));
+        await onCreateArtistChain(buildPageChainPayload(target, 0, textImport), { openEditor: false });
+        setBatchProgress({ key: target.key, completed: 1, total: 1 });
+        notify(t('已保存到风格串'));
+        if (navigateOnSuccess) navigateToChains?.();
+      } catch (cause) {
+        notify(cause instanceof Error ? cause.message : t('保存失败'), 'error');
+      } finally {
+        savingRef.current = false; setSaving(false); setBatchProgress(null);
+      }
+      return;
+    }
+
+    const total = target.images.length;
+    setBatchProgress({ key: target.key, completed: 0, total });
+    let successful = 0, failed = 0;
+    const failedPages: string[] = [];
+    let firstError = '';
+    try {
+      for (let index = 0; index < total; index++) {
+        const image = target.images[index];
+        const pageKey = `${target.key}:${index}:${image.id}`;
+        if (savedBatchPages.current.has(pageKey)) {
+          successful++;
+        } else {
+          try {
+            let pageMetadata: CodexImageMetadata | null | undefined;
+            if (image.originalUrl) {
+              if (index === page && target.key === selectedKey && metadata !== undefined && !metadataError) {
+                pageMetadata = metadata;
+              } else {
+                pageMetadata = await readCodexImageMetadata(await readCodexImageFile(image.originalUrl));
+              }
+            }
+            const resolved = resolveCodexPagePrompts(target, index);
+            const pageSource = { ...target, prompt: resolved.prompt, negative: resolved.negative, characters: resolved.characters };
+            const pageImport = codexPromptImport(pageSource, pageMetadata || undefined);
+            if (!hasImportableContent(pageImport)) throw new Error(t('保存失败'));
+            await saveChainWithCoverFallback(buildPageChainPayload(target, index, pageImport), false);
+            savedBatchPages.current.add(pageKey);
+            successful++;
+          } catch (cause) {
+            failed++;
+            failedPages.push(`P${index + 1}`);
+            if (!firstError) firstError = cause instanceof Error ? cause.message : t('保存失败');
+          }
+        }
+        setBatchProgress({ key: target.key, completed: index + 1, total });
+      }
+      if (failed === 0) {
+        for (let index = 0; index < total; index++) {
+          savedBatchPages.current.delete(`${target.key}:${index}:${target.images[index].id}`);
+        }
+      }
+      const summary = t('批量保存完成：成功 {0} 张，失败 {1} 张', [successful, failed]);
+      notify(failed ? `${summary} · ${failedPages.join(', ')} · ${t('保存失败：{0}', [firstError])}` : summary, failed ? 'error' : 'success');
+      if (failed === 0 && navigateOnSuccess) navigateToChains?.();
+    } finally {
+      savingRef.current = false; setSaving(false); setBatchProgress(null);
+    }
   };
   const readOriginal = useCallback(async () => {
     if (!selectedImage?.originalUrl) return;
@@ -326,7 +417,46 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
           </>}
         </div>
       </div>
-      <DetailSidePanel open={Boolean(selected)} title={selected?.title || ''} sensitiveTitle subInfo={selected ? [selected.bookTitle, selected.author, selected.images.length ? t('{0}页', [selected.images.length]) : t('纯文本')].filter(Boolean).join(' · ') : ''} sourceUrl={selected?.sourceUrl} onClose={closeDetail} onBack={closeDetail}>
+      <DetailSidePanel
+        open={Boolean(selected)}
+        title={selected?.title || ''}
+        sensitiveTitle
+        headerActions={selected && <>
+          <IconButton
+            label={batchProgress?.key === selected.key && batchProgress.total > 0 ? t('批量保存风格串 {0}/{1}', [batchProgress.completed, batchProgress.total]) : t('批量保存风格串')}
+            tone="ghost"
+            data-appearance={undefined}
+            className="!text-emerald-600 hover:!bg-emerald-50 dark:!text-emerald-400 dark:hover:!bg-emerald-950/40"
+            disabled={saving || currentUser.role === 'guest' || (!selected.images.length && !canImport)}
+            aria-busy={batchProgress?.key === selected.key}
+            onClick={() => void saveEntryAsChains()}
+          >
+            {batchProgress?.key === selected.key ? <LoaderCircle className="animate-spin" /> : <SaveAll />}
+          </IconButton>
+          <IconButton
+            label={t('保存后跳转')}
+            tone="ghost"
+            data-appearance={undefined}
+            className={navigateAfterSave
+              ? '!bg-indigo-50 !text-indigo-600 hover:!bg-indigo-100/80 dark:!bg-indigo-950/50 dark:!text-indigo-400 dark:hover:!bg-indigo-900/50'
+              : '!text-gray-400 hover:!text-gray-600 dark:!text-gray-500 dark:hover:!text-gray-300'}
+            aria-pressed={navigateAfterSave}
+            disabled={saving}
+            onClick={() => setNavigateAfterSave(!navigateAfterSave)}
+          >
+            <SquareArrowOutUpRight />
+          </IconButton>
+        </>}
+        subInfo={selected ? <>
+          {[selected.bookTitle, selected.author, selected.images.length ? t('{0}页', [selected.images.length]) : t('纯文本')].filter(Boolean).join(' · ')}
+          {selected.sourceUrl && <>
+            <span aria-hidden="true">{' · '}</span>
+            <a href={selected.sourceUrl} target="_blank" rel="noreferrer" title={t('查看原帖')} aria-label={t('查看原帖')} className="whitespace-nowrap transition hover:text-indigo-600 dark:hover:text-indigo-400">{t('查看原帖')}↗</a>
+          </>}
+        </> : undefined}
+        onClose={closeDetail}
+        onBack={closeDetail}
+      >
         {selected && sourceEntry && detailEntry && (() => {
           const detailModelLabel = metadata?.params.model
             ? getNaiModelDisplayLabel(metadata.params.model)

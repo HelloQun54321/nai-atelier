@@ -53,6 +53,7 @@ import { useGallerySelectionAnchor } from './useGallerySelectionAnchor';
 import { FilterPanelFooter, FilterToggleButton, TOOLBAR_FIELD_CLASS, TOOLBAR_LABEL_CLASS, TOOLBAR_MENU_CLASS, ToolbarPopover } from './ToolbarPopover';
 import { IMAGE_CARD_ACTION_CLASS, IMAGE_CARD_ACTION_TONE, ImageShareOverlay } from './ImageShareActions';
 import { collectionSnapshot, subscribeCollection, aitagCollectionImages, type CollectionTarget } from '../services/collectionFavorites';
+import { useNavigateAfterSave } from '../services/externalSavePreference';
 import { buildMediaUrl, getMobileOriginalUrl } from '../services/mobileImageCache';
 
 interface AitagGalleryProps {
@@ -427,9 +428,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
   /** 卡片左上角「收录首图」的进行中作品 id，避免连点重复建串。 */
   const [savingWorkId, setSavingWorkId] = useState<number | null>(null);
   const batchDetailWork = useRef<number | null>(null);
-  const [navigateAfterSave, setNavigateAfterSave] = useState(() => {
-    try { return localStorage.getItem('nai_aitag_navigate_after_save') !== 'false'; } catch { return true; }
-  });
+  const [navigateAfterSave, setNavigateAfterSave] = useNavigateAfterSave();
   const [batchProgress, setBatchProgress] = useState<{ workId: number; completed: number; total: number } | null>(null);
   const [error, setError] = useState<string | null>(() => aitagPageCache.error);
   const [isOfflineCache, setIsOfflineCache] = useState(() => aitagPageCache.isOfflineCache);
@@ -1776,12 +1775,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
                 : '!text-gray-400 hover:!text-gray-600 dark:!text-gray-500 dark:hover:!text-gray-300'}
               aria-pressed={navigateAfterSave}
               disabled={savingImage !== null}
-              onClick={() => {
-                const next = !navigateAfterSave;
-                setNavigateAfterSave(next);
-                try { localStorage.setItem('nai_aitag_navigate_after_save', String(next)); }
-                catch { /* 存储不可用时保留当前选择。 */ }
-              }}
+              onClick={() => setNavigateAfterSave(!navigateAfterSave)}
             >
               <SquareArrowOutUpRight />
             </IconButton>
