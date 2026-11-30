@@ -513,8 +513,6 @@ it.each([true, false])('保存后跳转=%s时单项按偏好打开编辑器，�
   expect(toggle.getAttribute('aria-pressed')).toBe(String(enabled)); expect(toggle.textContent).toBe('');
   expect(toggle.hasAttribute('data-appearance')).toBe(false);
   expect(toggle.getAttribute('data-control-kind')).toBe('icon');
-  expect(toggle.querySelector('svg[data-aitag-icon="save-navigate"]')?.getAttribute('fill')).toBe('none');
-  expect(toggle.querySelector('svg')?.getAttribute('stroke')).toBe('currentColor');
   fireEvent.click(await screen.findByRole('button', { name: '保存到风格串' }));
   await waitFor(() => expect(mocks.createChain).toHaveBeenCalledWith(expect.any(Object), { openEditor: enabled }));
   expect(mocks.navigateChains).not.toHaveBeenCalled();
@@ -556,9 +554,6 @@ it('标题批量按钮逐图按自然顺序保存不同配方和封面，全程�
   expect(button.nextElementSibling?.nextElementSibling?.getAttribute('aria-label')).toBe('关闭');
   expect(button.className).toContain('!text-emerald-600'); expect(button.className).not.toContain('hidden');
   expect(button.hasAttribute('data-appearance')).toBe(false); expect(button.getAttribute('data-control-kind')).toBe('icon');
-  const icon = button.querySelector('svg[data-aitag-icon="batch-save"]');
-  expect(icon?.getAttribute('fill')).toBe('none'); expect(icon?.getAttribute('stroke')).toBe('currentColor');
-  expect(icon?.querySelectorAll('path')).toHaveLength(2);
   await screen.findAllByRole('button', { name: '保存到风格串' }); fireEvent.click(button);
   await waitFor(() => expect(notify).toHaveBeenCalledWith('批量保存完成：成功 2 张，失败 0 张', 'success'));
   expect(mocks.createChain.mock.calls.map(call => [call[0].name, call[0].basePrompt, call[0].negativePrompt, call[0].previewImage, call[0].params.seed, call[1]])).toEqual([

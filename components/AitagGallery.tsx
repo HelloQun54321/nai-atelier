@@ -44,7 +44,7 @@ import { useMobileHistoryLayer } from './MobileUI';
 import { createUuid } from '../services/id';
 import { mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { useStaleGuard } from './useStaleGuard';
-import { Check, FlaskConical, ImagePlus, Layers, LoaderCircle } from 'lucide-react';
+import { Check, FlaskConical, ImagePlus, Layers, LoaderCircle, SaveAll, SquareArrowOutUpRight } from 'lucide-react';
 import { IconButton, InlineSpinner, PageSpinner, ToolbarButton, ToolbarSearch, WorkspaceChrome, WorkspaceToolbar } from './DesignSystem';
 import { DetailSidePanel } from './DetailPanel';
 import { useKeepAliveScrollRestore } from './useKeepAliveScrollRestore';
@@ -1760,22 +1760,20 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
               label={batchProgress?.workId === selectedWork.id && batchProgress.total > 0 ? t('批量保存风格串 {0}/{1}', [batchProgress.completed, batchProgress.total]) : t('批量保存风格串')}
               tone="ghost"
               data-appearance={undefined}
-              className="!text-emerald-600 hover:!bg-emerald-50 dark:!text-emerald-400 dark:hover:!bg-emerald-950/40 [&>svg]:!h-5 [&>svg]:!w-5"
+              className="!text-emerald-600 hover:!bg-emerald-50 dark:!text-emerald-400 dark:hover:!bg-emerald-950/40"
               disabled={savingImage !== null}
               aria-busy={batchProgress?.workId === selectedWork.id}
               onClick={() => void saveWorkAsArtistChains()}
             >
-              {batchProgress?.workId === selectedWork.id ? <LoaderCircle className="animate-spin" /> :
-                <svg data-aitag-icon="batch-save" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M14 3H5a2 2 0 0 0-2 2v9M18 7H9a2 2 0 0 0-2 2v9" />
-                  <path d="M12 11h7l3 3v7H12zM15 11v5h4v-5M15 21v-3h4v3" />
-                </svg>}
+              {batchProgress?.workId === selectedWork.id ? <LoaderCircle className="animate-spin" /> : <SaveAll />}
             </IconButton>
             <IconButton
               label={t('保存后跳转')}
               tone="ghost"
               data-appearance={undefined}
-              className={`[&>svg]:!h-5 [&>svg]:!w-5 ${navigateAfterSave ? '!text-indigo-600 dark:!text-indigo-400' : '!text-gray-400 dark:!text-gray-500'}`}
+              className={navigateAfterSave
+                ? '!bg-indigo-50 !text-indigo-600 hover:!bg-indigo-100/80 dark:!bg-indigo-950/50 dark:!text-indigo-400 dark:hover:!bg-indigo-900/50'
+                : '!text-gray-400 hover:!text-gray-600 dark:!text-gray-500 dark:hover:!text-gray-300'}
               aria-pressed={navigateAfterSave}
               disabled={savingImage !== null}
               onClick={() => {
@@ -1785,9 +1783,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
                 catch { /* 存储不可用时保留当前选择。 */ }
               }}
             >
-              <svg data-aitag-icon="save-navigate" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M13 20H3V3h11l4 4v4M6 3v6h7V3M6 20v-7h5v7M14 16h9m-4-4 4 4-4 4" />
-              </svg>
+              <SquareArrowOutUpRight />
             </IconButton>
           </>}
           subInfo={selectedWork ? <>
