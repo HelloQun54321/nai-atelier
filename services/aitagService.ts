@@ -29,6 +29,13 @@ export interface AitagFirstImageMeta {
 export interface AitagWorkSummary {
   id: number;
   userId?: number;
+  userid?: number;
+  user_id?: number;
+  author_id?: number;
+  userName?: string;
+  user_name?: string;
+  authorName?: string;
+  author_name?: string;
   title?: string;
   caption?: string;
   tags?: string | string[];
@@ -98,6 +105,8 @@ export interface AitagSearchResponse {
   page_size: number;
   total: number;
   items: AitagWorkSummary[];
+  /** 服务端按画师等条件二次过滤前的原始条数，用于判断远程是否还有下一页。 */
+  rawItemCount?: number;
   source?: 'cache' | 'remote';
   status?: AitagCacheStatus;
   offline?: boolean;
@@ -123,6 +132,8 @@ const sameAitagWork = (left: AitagWorkSummary, right: AitagWorkSummary) =>
   left.firstImageStatus === right.firstImageStatus &&
   left.hasCachedDetail === right.hasCachedDetail &&
   left.hasFullyCachedImages === right.hasFullyCachedImages &&
+  left.userId === right.userId &&
+  left.userName === right.userName &&
   left.title === right.title &&
   left.caption === right.caption &&
   String(left.tags) === String(right.tags) &&
@@ -150,8 +161,12 @@ export const mergeAitagWorks = (previous: readonly AitagWorkSummary[], incoming:
       firstImage = sameAitagImage(oldImage, mergedImage) ? oldImage : mergedImage;
     }
     const localFirstImageUrl = work.localFirstImageUrl || work.local_cover_url || old.localFirstImageUrl || old.local_cover_url;
+    const userId = getAitagWorkAuthorId(work) ?? getAitagWorkAuthorId(old) ?? undefined;
+    const userName = getAitagWorkAuthorName(work) || getAitagWorkAuthorName(old) || undefined;
     const next: AitagWorkSummary = {
       ...old, ...work, id,
+      ...(userId !== undefined ? { userId } : {}),
+      ...(userName !== undefined ? { userName } : {}),
       firstImage,
       localFirstImageUrl, local_cover_url: localFirstImageUrl,
       firstImageStatus: localFirstImageUrl ? 'cached' : work.firstImageStatus || old.firstImageStatus,
@@ -169,6 +184,8 @@ export interface AitagSearchParams {
   pageSize?: number;
   q?: string;
   prompt?: string;
+  /** 指定画师（纯数字按画师 ID 精确匹配，文本按画师昵称匹配，不混入标题/标签）。 */
+  author?: string;
   sort?: 'new' | 'monthly';
   timeRange?: string;
 }
@@ -229,6 +246,41 @@ export const parseMaybeJsonArray = (value: unknown): string[] => {
 
 export const getAitagType = (work?: Partial<AitagWorkSummary>) => {
   return String(work?.AI_type || work?.ai_type || '').trim();
+};
+
+export const getAitagWorkAuthorId = (work?: Partial<AitagWorkSummary> | null): number | null => {
+  const raw = work?.userId ?? work?.userid ?? work?.user_id ?? work?.author_id ?? work?.firstImage?.author_id ?? work?.first_image?.author_id;
+  if (raw === undefined || raw === null || raw === '') return null;
+  const num = Number(raw);
+  return Number.isSafeInteger(num) && num > 0 ? num : null;
+};
+
+export const getAitagWorkAuthorName = (work?: Partial<AitagWorkSummary> | null): string => {
+  for (const candidate of [work?.userName, work?.user_name, work?.authorName, work?.author_name]) {
+    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+  }
+  return '';
+};
+
+/** 解析指定画师筛选词：纯数字按画师 ID 精确匹配，其余按画师昵称子串（不区分大小写）匹配。 */
+export const parseAitagAuthorQuery = (value?: string | null): { raw: string; authorId: number | null; authorName: string } => {
+  const raw = String(value || '').trim();
+  if (!raw) return { raw: '', authorId: null, authorName: '' };
+  if (/^\d+$/.test(raw)) {
+    const num = Number(raw);
+    if (Number.isSafeInteger(num) && num > 0) return { raw, authorId: num, authorName: '' };
+  }
+  return { raw, authorId: null, authorName: raw.toLowerCase() };
+};
+
+/** 仅按作品的画师字段判定是否命中指定画师，绝不匹配标题、简介或标签。 */
+export const matchesAitagAuthorFilter = (work: Partial<AitagWorkSummary> | null | undefined, authorQuery?: string | null): boolean => {
+  const parsed = parseAitagAuthorQuery(authorQuery);
+  if (!parsed.raw) return true;
+  if (!work) return false;
+  if (parsed.authorId !== null) return getAitagWorkAuthorId(work) === parsed.authorId;
+  const name = getAitagWorkAuthorName(work).toLowerCase();
+  return Boolean(name && name.includes(parsed.authorName));
 };
 
 export const buildAitagImageUrl = (image?: Partial<AitagImage>) => {
@@ -613,6 +665,7 @@ export const aitagService = {
 
     if (params.q?.trim()) query.set('q', params.q.trim());
     if (params.prompt?.trim()) query.set('prompt', params.prompt.trim());
+    if (params.author?.trim()) query.set('author', params.author.trim());
     return api.get(`/aitag/search?${query.toString()}`);
   },
 
@@ -627,6 +680,7 @@ export const aitagService = {
 
     if (params.q?.trim()) query.set('q', params.q.trim());
     if (params.prompt?.trim()) query.set('prompt', params.prompt.trim());
+    if (params.author?.trim()) query.set('author', params.author.trim());
     if (params.cacheFilter) query.set('cacheFilter', params.cacheFilter);
     if (params.ids?.length) query.set('ids', params.ids.join(','));
 

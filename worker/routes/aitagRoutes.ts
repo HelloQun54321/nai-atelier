@@ -50,6 +50,46 @@ function mergeAitagQueryWithAiType(q: string, aiType: AitagAiTypeFilter) {
   return parts.join(' ').trim();
 }
 
+function parseAitagAuthorParam(value?: string | null) {
+  const raw = String(value || '').trim().slice(0, 200);
+  if (!raw) return { raw: '', authorId: null as number | null, authorName: '' };
+  if (/^\d+$/.test(raw)) {
+    const num = Number(raw);
+    if (Number.isSafeInteger(num) && num > 0) return { raw, authorId: num, authorName: '' };
+  }
+  return { raw, authorId: null as number | null, authorName: raw.toLowerCase() };
+}
+
+function getAitagRowAuthorId(work: any): number | null {
+  const raw = work?.userId ?? work?.userid ?? work?.user_id ?? work?.author_id ?? work?.firstImage?.author_id ?? work?.first_image?.author_id;
+  if (raw === undefined || raw === null || raw === '') return null;
+  const num = Number(raw);
+  return Number.isSafeInteger(num) && num > 0 ? num : null;
+}
+
+function getAitagRowAuthorName(work: any): string {
+  for (const candidate of [work?.userName, work?.user_name, work?.authorName, work?.author_name]) {
+    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+  }
+  return '';
+}
+
+function matchesAitagAuthor(work: any, authorFilter: { raw: string; authorId: number | null; authorName: string }): boolean {
+  if (!authorFilter.raw) return true;
+  if (!work) return false;
+  if (authorFilter.authorId !== null) return getAitagRowAuthorId(work) === authorFilter.authorId;
+  const name = getAitagRowAuthorName(work).toLowerCase();
+  return Boolean(name && name.includes(authorFilter.authorName));
+}
+
+function formatAuthorTermForRemoteQuery(authorFilter: { raw: string; authorId: number | null; authorName: string }) {
+  if (!authorFilter.raw) return '';
+  if (authorFilter.authorId !== null) return String(authorFilter.authorId);
+  const cleaned = authorFilter.raw.replace(/"/g, '').trim();
+  if (!cleaned) return '';
+  return /\s/.test(cleaned) ? `"${cleaned}"` : cleaned;
+}
+
 function buildAitagWorkUrl(path: string) {
   const match = path.match(/^\/api\/aitag\/work\/(\d+)$/);
   if (!match) return null;
@@ -516,7 +556,7 @@ async function cacheAitagWorks(
     .filter((work: any) => Number.isFinite(Number(work?.id)))
     .map((work: any, index: number) => {
       const id = Number(work.id);
-      const userId = work.userId ?? work.user_id ?? work.author_id ?? null;
+      const userId = work.userId ?? work.userid ?? work.user_id ?? work.author_id ?? null;
       const remoteFirstImageUrl = buildAitagPreviewUrlFromWork(work) || null;
       return db.prepare(`
         INSERT INTO aitag_works (
@@ -1088,10 +1128,16 @@ function mapAitagWorkRow(row: any) {
   const rawFirstImage = firstImage || parsed?.firstImage || parsed?.first_image || null;
   const firstImageMeta = rawFirstImage ? buildAitagFirstImageMetaCore(rawFirstImage) : null;
 
+  const mappedUserId = row.user_id === null || row.user_id === undefined
+    ? (parsed?.userId ?? parsed?.userid ?? parsed?.user_id)
+    : Number(row.user_id);
+  const mappedUserName = getAitagRowAuthorName(parsed) || undefined;
+
   return {
     ...(parsed || {}),
     id: Number(row.id),
-    userId: row.user_id === null || row.user_id === undefined ? parsed?.userId : Number(row.user_id),
+    userId: mappedUserId === null || mappedUserId === undefined ? undefined : Number(mappedUserId),
+    ...(mappedUserName ? { userName: mappedUserName } : {}),
     title: row.title ?? parsed?.title,
     caption: row.caption ?? parsed?.caption,
     tags: row.tags ?? parsed?.tags,
@@ -1153,7 +1199,7 @@ function firstImagePromptMatchSql() {
 
 async function searchAitagCache(
   db: D1Database,
-  options: { page: number; pageSize: number; sort: string; aiType: AitagAiTypeFilter; cacheFilter?: AitagCacheFilter; q?: string; prompt?: string; userId: string }
+  options: { page: number; pageSize: number; sort: string; aiType: AitagAiTypeFilter; cacheFilter?: AitagCacheFilter; q?: string; prompt?: string; author?: string; userId: string }
 ) {
   const sourceSort = normalizeAitagSourceSort(options.sort);
   const where = ['w.source_sort = ?'];
@@ -1230,8 +1276,24 @@ async function searchAitagCache(
     values.push(like, like, like, like, like, like);
   }
 
+  const authorFilter = parseAitagAuthorParam(options.author);
+  if (authorFilter.authorId !== null) {
+    where.push('w.user_id = ?');
+    values.push(authorFilter.authorId);
+  } else if (authorFilter.authorName) {
+    const rawObj = "CASE WHEN json_valid(w.raw_json) THEN w.raw_json ELSE '{}' END";
+    where.push(`LOWER(COALESCE(
+      json_extract((${rawObj}), '$.userName'),
+      json_extract((${rawObj}), '$.user_name'),
+      json_extract((${rawObj}), '$.authorName'),
+      json_extract((${rawObj}), '$.author_name'),
+      ''
+    )) LIKE ?`);
+    values.push(`%${authorFilter.authorName}%`);
+  }
+
   const whereSql = where.join(' AND ');
-  const exactViewedPage = !q && !prompt && (!options.cacheFilter || options.cacheFilter === 'all');
+  const exactViewedPage = !q && !prompt && !authorFilter.raw && (!options.cacheFilter || options.cacheFilter === 'all');
   const orderSql = options.cacheFilter === 'favorite'
     ? 'ORDER BY COALESCE(w.favorite_at, 0) DESC, w.source_page ASC, w.source_index ASC, w.id DESC'
     : 'ORDER BY w.source_page ASC, w.source_index ASC, w.id DESC';
@@ -1570,6 +1632,7 @@ export async function handleAitagRoute(ctx: RouteContext): Promise<Response | nu
       userId: ctx.currentUser.id,
       q: url.searchParams.get('q') || '',
       prompt: url.searchParams.get('prompt') || '',
+      author: url.searchParams.get('author') || '',
     });
     return json({
       ...searchResult,
@@ -1695,7 +1758,11 @@ export async function handleAitagRoute(ctx: RouteContext): Promise<Response | nu
       const page = clampInt(url.searchParams.get('page'), 1, 1, 10000);
       const pageSize = clampInt(url.searchParams.get('page_size'), AITAG_MIN_PAGE_SIZE, AITAG_MIN_PAGE_SIZE, AITAG_MAX_PAGE_SIZE);
       const sourceUrl = new URL(url.toString());
-      const mergedQuery = mergeAitagQueryWithAiType(sourceUrl.searchParams.get('q') || '', aiType);
+      const authorFilter = parseAitagAuthorParam(sourceUrl.searchParams.get('author'));
+      const rawQ = (sourceUrl.searchParams.get('q') || '').trim();
+      const authorTerm = formatAuthorTermForRemoteQuery(authorFilter);
+      const combinedQ = [rawQ, authorTerm].filter(Boolean).join(' ').trim();
+      const mergedQuery = mergeAitagQueryWithAiType(combinedQ, aiType);
       if (mergedQuery) sourceUrl.searchParams.set('q', mergedQuery);
       else sourceUrl.searchParams.delete('q');
       const data = await fetchAitagJson(buildAitagSearchUrl(sourceUrl), env);
@@ -1706,11 +1773,19 @@ export async function handleAitagRoute(ctx: RouteContext): Promise<Response | nu
         timeRange,
       });
       const cachedItems = await getCachedAitagWorksByIds(db, normalized.items.map((item: any) => Number(item.id)), sourceSort);
+      const resolvedItems = cachedItems.length === normalized.items.length ? cachedItems : normalized.items;
+      const filteredItems = authorFilter.raw
+        ? resolvedItems.filter((item: any) => matchesAitagAuthor(item, authorFilter))
+        : resolvedItems;
       const responsePayload = {
         ...normalized,
-        items: cachedItems.length === normalized.items.length ? cachedItems : normalized.items,
+        items: filteredItems,
+        rawItemCount: normalized.items.length,
       };
-      const firstImageTask = cacheAitagFirstImagesForWorks(env, db, normalized.items, sourceSort)
+      const firstImageSource = authorFilter.raw
+        ? normalized.items.filter((item: any) => matchesAitagAuthor(item, authorFilter))
+        : normalized.items;
+      const firstImageTask = cacheAitagFirstImagesForWorks(env, db, firstImageSource, sourceSort)
         .catch(e => console.error('Aitag first image cache task failed', e));
       if (workerCtx?.waitUntil) workerCtx?.waitUntil(firstImageTask);
       return json({

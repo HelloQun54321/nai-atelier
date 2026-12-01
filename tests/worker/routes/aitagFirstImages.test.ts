@@ -340,3 +340,41 @@ it('超大作品详情自动转存 R2 并在 D1 保留轻量索引，不触发 S
   const listBody = await (await f.invoke('/api/aitag/cache/search?ids=151768757')).json() as any;
   expect(listBody.items[0]).toMatchObject({ id: 151768757, hasCachedDetail: true, hasFullyCachedImages: true, image_count: 2 });
 });
+
+it('指定画师筛选在在线搜索与本地缓存下均严格按画师 ID 或昵称过滤，剔除标题/标签撞词杂项', async () => {
+  const f = fixture();
+  const remoteWorks = [
+    { id: 201, userId: 1049807, userName: 'Frost', title: 'winter sky', AI_type: 'NAI', image_count: 1 },
+    { id: 202, userId: 888888, userName: 'Other', title: 'Frost 1049807 tribute', tags: ['Frost'], AI_type: 'NAI', image_count: 1 },
+  ];
+  const requestedUrls: URL[] = [];
+  const fetch = vi.fn(async (value: string | URL) => {
+    const url = new URL(value);
+    requestedUrls.push(url);
+    if (url.pathname.includes('ai_works_search')) return Response.json({ page: 1, page_size: 60, total: 2, items: remoteWorks });
+    if (url.pathname.endsWith('/api/work/201')) return Response.json({ work: remoteWorks[0], images: [{ work_id: 201, author_id: 1049807, file_name: '201_p0.webp', remote_image_url: 'https://ai-img.10118899.xyz/NAI/1049807/201_p0.webp' }] });
+    if (url.hostname === 'ai-img.10118899.xyz') return new Response(new Uint8Array([1]), { headers: { 'content-type': 'image/webp' } });
+    throw new Error(`unexpected fetch: ${url}`);
+  });
+  vi.stubGlobal('fetch', fetch);
+
+  const byIdResp = await (await f.invoke('/api/aitag/search?author=1049807')).json() as any;
+  expect(byIdResp.items.map((item: any) => item.id)).toEqual([201]);
+  expect(byIdResp.items[0]).toMatchObject({ id: 201, userId: 1049807, userName: 'Frost' });
+  expect(byIdResp.rawItemCount).toBe(2);
+  expect(requestedUrls[0].searchParams.get('q')).toContain('1049807');
+  await Promise.all(f.pending);
+  // 只为命中画师的作品拉取首图，不为被过滤掉的杂项浪费请求。
+  expect(requestedUrls.some(url => url.pathname.endsWith('/api/work/202'))).toBe(false);
+
+  const byNameResp = await (await f.invoke('/api/aitag/search?author=frost')).json() as any;
+  expect(byNameResp.items.map((item: any) => item.id)).toEqual([201]);
+
+  const cacheById = await (await f.invoke('/api/aitag/cache/search?author=1049807')).json() as any;
+  expect(cacheById.items.map((item: any) => item.id)).toEqual([201]);
+  expect(cacheById.total).toBe(1);
+
+  const cacheByName = await (await f.invoke('/api/aitag/cache/search?author=frost')).json() as any;
+  expect(cacheByName.items.map((item: any) => item.id)).toEqual([201]);
+  expect(cacheByName.total).toBe(1);
+});

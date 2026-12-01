@@ -16,7 +16,10 @@ import {
   getAitagWorkPromptTexts,
   getAitagWorkModelLabels,
   getAitagModelBadgeLabel,
+  getAitagWorkAuthorId,
+  getAitagWorkAuthorName,
   getAitagWorkReferenceUsage,
+  matchesAitagAuthorFilter,
   matchesAitagPromptQuery,
   mergeAitagWorks,
   parseAitagPromptQuery,
@@ -323,5 +326,20 @@ describe('AITag 本地筛选辅助', () => {
     ];
     expect([...getAitagSavedChainWorkIds(chains)].sort()).toEqual([11, 12]);
     expect(getAitagSavedChainWorkIds(undefined).size).toBe(0);
+  });
+
+  it('指定画师筛选支持按纯数字 ID 精确匹配与按昵称子串匹配，不误匹配标题与标签', () => {
+    const target = { id: 101, userId: 1049807, userName: 'Frost', title: 'other', tags: ['tag'] };
+    const noise = { id: 102, userId: 999999, userName: 'OtherArtist', title: 'Frost 1049807 fanart', tags: ['Frost'] };
+    const altFields = { id: 103, userid: 1049807, author_name: 'Frost Studio' };
+    expect(getAitagWorkAuthorId(altFields)).toBe(1049807);
+    expect(getAitagWorkAuthorName(altFields)).toBe('Frost Studio');
+    expect(matchesAitagAuthorFilter(target, '1049807')).toBe(true);
+    expect(matchesAitagAuthorFilter(noise, '1049807')).toBe(false);
+    expect(matchesAitagAuthorFilter(target, 'frost')).toBe(true);
+    expect(matchesAitagAuthorFilter(noise, 'frost')).toBe(false);
+    expect(matchesAitagAuthorFilter(altFields, 'studio')).toBe(true);
+    const merged = mergeAitagWorks([{ id: 101, userId: 1049807, userName: 'Frost' }], [{ id: 101, title: 'refreshed' }]);
+    expect(merged[0]).toMatchObject({ id: 101, userId: 1049807, userName: 'Frost', title: 'refreshed' });
   });
 });

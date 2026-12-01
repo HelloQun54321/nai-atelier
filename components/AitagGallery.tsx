@@ -23,10 +23,13 @@ import {
   getAitagModelLabel,
   getAitagSavedChainWorkIds,
   getAitagType,
+  getAitagWorkAuthorId,
+  getAitagWorkAuthorName,
   getAitagWorkModelLabels,
   getAitagWorkPromptTexts,
   getAitagWorkReferenceUsage,
   hasAitagLocalPromptTerms,
+  matchesAitagAuthorFilter,
   matchesAitagPromptQuery,
   mergeAitagWorks,
   parseAitagAiJson,
@@ -90,8 +93,8 @@ type AitagArtistFilter = 'all' | 'with' | 'without';
 type AitagChainFilter = 'all' | 'saved' | 'unsaved';
 
 /** 服务端查询条件签名：追加加载只接在同一组条件的结果之后。 */
-const buildAitagQuerySignature = (q: string, prompt: string, sort: string, rankMonth: string, cacheFilter: string) =>
-  `${q}|${prompt}|${sort}|${rankMonth}|${cacheFilter}`;
+const buildAitagQuerySignature = (q: string, prompt: string, author: string, sort: string, rankMonth: string, cacheFilter: string) =>
+  `${q}|${prompt}|${author}|${sort}|${rankMonth}|${cacheFilter}`;
 
 const normalizeAitagRankMonth = (value?: string) => {
   const raw = String(value || '').trim().toLowerCase();
@@ -319,13 +322,17 @@ interface AitagPageCache {
   selectedId: number | null;
   q: string;
   prompt: string;
+  author: string;
+  authorLabel: string;
   sort: AitagSort;
   rankMonth: string;
   availableMonths: string[];
   cacheFilter: AitagCacheFilter;
-  /** 最近一次实际检索使用的关键词与提示词条件；输入框未提交的修改不显示为生效条件，也不参与本地细筛。 */
+  /** 最近一次实际检索使用的关键词、提示词与画师条件；输入框未提交的修改不显示为生效条件，也不参与本地细筛。 */
   appliedQ: string;
   appliedPrompt: string;
+  appliedAuthor: string;
+  appliedAuthorLabel: string;
   modelFilter: string;
   artistFilter: AitagArtistFilter;
   chainFilter: AitagChainFilter;
@@ -345,12 +352,16 @@ let aitagPageCache: AitagPageCache = {
   selectedId: null,
   q: '',
   prompt: '',
+  author: '',
+  authorLabel: '',
   sort: 'new',
   rankMonth: 'current',
   availableMonths: [],
   cacheFilter: 'all',
   appliedQ: '',
   appliedPrompt: '',
+  appliedAuthor: '',
+  appliedAuthorLabel: '',
   modelFilter: '',
   artistFilter: 'all',
   chainFilter: 'all',
@@ -403,12 +414,16 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
   const onDetailScrollRestore = useKeepAliveScrollRestore(detailScrollRef, `aitag-detail-${selectedId}`, { skipRestore: selectedId === null });
   const [q, setQ] = useState(() => aitagPageCache.q);
   const [prompt, setPrompt] = useState(() => aitagPageCache.prompt);
+  const [author, setAuthor] = useState(() => aitagPageCache.author);
+  const [authorLabel, setAuthorLabel] = useState(() => aitagPageCache.authorLabel);
   const [sort, setSort] = useState<AitagSort>(() => aitagPageCache.sort);
   const [rankMonth, setRankMonth] = useState(() => aitagPageCache.rankMonth);
   const [availableMonths, setAvailableMonths] = useState<string[]>(() => aitagPageCache.availableMonths);
   const [cacheFilter, setCacheFilter] = useState<AitagCacheFilter>(() => aitagPageCache.cacheFilter);
   const [appliedQ, setAppliedQ] = useState(() => aitagPageCache.appliedQ);
   const [appliedPrompt, setAppliedPrompt] = useState(() => aitagPageCache.appliedPrompt);
+  const [appliedAuthor, setAppliedAuthor] = useState(() => aitagPageCache.appliedAuthor);
+  const [appliedAuthorLabel, setAppliedAuthorLabel] = useState(() => aitagPageCache.appliedAuthorLabel);
   const [artistFilter, setArtistFilter] = useState<AitagArtistFilter>(() => aitagPageCache.artistFilter);
   const [chainFilter, setChainFilter] = useState<AitagChainFilter>(() => aitagPageCache.chainFilter);
   const [excludeVibe, setExcludeVibe] = useState(() => aitagPageCache.excludeVibe);
@@ -444,7 +459,10 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
       .map((image, index) => ({ image, favorite: favorites[index] }))
       .sort((a, b) => a.image.file_name.localeCompare(b.image.file_name, undefined, { numeric: true }));
   }, [selectedDetail]);
-  const selectedWork = selectedDetail?.work || items.find(item => item.id === selectedId) || null;
+  const selectedSummary = items.find(item => item.id === selectedId) || null;
+  const selectedWork = selectedDetail?.work || selectedSummary;
+  const selectedAuthorId = getAitagWorkAuthorId(selectedWork) ?? getAitagWorkAuthorId(selectedSummary);
+  const selectedAuthorName = getAitagWorkAuthorName(selectedWork) || getAitagWorkAuthorName(selectedSummary);
   const closeDetail = () => {
     batchDetailWork.current = null;
     selectionAnchor.preserveOnClose();
@@ -509,12 +527,14 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
     };
   }, [details, metadataFilterActive, modelFilter, excludeVibe, excludePrecise, artistFilter, hasLocalPromptTerms, knownArtists, promptQuery]);
   const matchesLocalFilters = (work: AitagWorkSummary, ignoreChainFilter = false) => (
-    (ignoreChainFilter || matchesChainFilter(work)) && matchesMetadataFilters(work)
+    matchesAitagAuthorFilter(work, appliedAuthor) && (ignoreChainFilter || matchesChainFilter(work)) && matchesMetadataFilters(work)
   );
   const matchingItems = useMemo(() => items.filter(work => (
-    (chainFilter === 'all' || savedChainWorkIds.has(Number(work.id)) === (chainFilter === 'saved')) && matchesMetadataFilters(work)
-  )), [items, chainFilter, savedChainWorkIds, matchesMetadataFilters]);
-  const resultKey = JSON.stringify([resultRevision, appliedQ, appliedPrompt, sort, rankMonth, cacheFilter, modelFilter, artistFilter, chainFilter, excludeVibe, excludePrecise]);
+    matchesAitagAuthorFilter(work, appliedAuthor)
+    && (chainFilter === 'all' || savedChainWorkIds.has(Number(work.id)) === (chainFilter === 'saved'))
+    && matchesMetadataFilters(work)
+  )), [items, appliedAuthor, chainFilter, savedChainWorkIds, matchesMetadataFilters]);
+  const resultKey = JSON.stringify([resultRevision, appliedQ, appliedPrompt, appliedAuthor, sort, rankMonth, cacheFilter, modelFilter, artistFilter, chainFilter, excludeVibe, excludePrecise]);
   const visibleOrder = useRef<{ key: string; ids: number[] }>({ key: resultKey, ids: [] });
   const visibleItems = useMemo(() => {
     if (visibleOrder.current.key !== resultKey) return matchingItems;
@@ -737,7 +757,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
   const appendingRef = useRef(false);
   const appendSentinelRef = useRef<HTMLDivElement>(null);
   const querySignatureRef = useRef(aitagPageCache.hasLoaded
-    ? buildAitagQuerySignature(aitagPageCache.q, aitagPageCache.prompt, aitagPageCache.sort, aitagPageCache.rankMonth, aitagPageCache.cacheFilter)
+    ? buildAitagQuerySignature(aitagPageCache.appliedQ, aitagPageCache.appliedPrompt, aitagPageCache.appliedAuthor, aitagPageCache.sort, aitagPageCache.rankMonth, aitagPageCache.cacheFilter)
     : '');
   // 每次 loadWorks 递增的序号：非追加路径（搜索/筛选/跳页）此前无竞态守卫，慢的旧响应
   // 会覆盖新结果并污染模块级 aitagPageCache；卸载后迟到的响应同样不该再写。
@@ -752,8 +772,8 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
   const prefetchedPageRef = useRef<{ signature: string; page: number; promise: Promise<any> } | null>(null);
   const lastPageHadItemsRef = useRef(items.length > 0);
 
-  // 签名使用已生效的关键词与提示词：输入框里尚未提交的草稿不影响当前结果的追加加载。
-  const getQuerySignature = () => buildAitagQuerySignature(appliedQ, appliedPrompt, sort, rankMonth, cacheFilter);
+  // 签名使用已生效的关键词、提示词与画师：输入框里尚未提交的草稿不影响当前结果的追加加载。
+  const getQuerySignature = () => buildAitagQuerySignature(appliedQ, appliedPrompt, appliedAuthor, sort, rankMonth, cacheFilter);
   const appliedRemotePrompt = useMemo(() => parseAitagPromptQuery(appliedPrompt).remote, [appliedPrompt]);
   const appendNextPage = async () => {
     if (!allowBackgroundChecks || appendingRef.current || isLoading || metadataBacklogFull) return;
@@ -770,9 +790,10 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
       let currentTotalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
       // 待补齐元数据的作品可能命中，计入潜在结果，避免为凑数连续拉取更多同样待定的页面。
       const countPotentialItems = (list: AitagWorkSummary[]) => list.filter(work => matchesLocalFilters(work) || isWorkMetadataPending(work)).length;
+      const hasSparseFilter = hasLocalFilter || Boolean(appliedAuthor.trim());
       const currentVisibleCount = hasLocalFilter ? countPotentialItems(items) : visibleItems.length;
-      const targetVisibleCount = hasLocalFilter ? currentVisibleCount + 15 : currentVisibleCount + 1;
-      const maxBatchPages = hasLocalFilter ? 4 : 1;
+      const targetVisibleCount = hasSparseFilter ? currentVisibleCount + 15 : currentVisibleCount + 1;
+      const maxBatchPages = hasSparseFilter ? 4 : 1;
       // 无有效 prompt 的作品被过滤后，整页可能零贡献；此时突破 maxBatchPages 继续连拉，
       // 直到拿到至少一条有效条目（另有上限保护），避免列表空白卡住。
       const maxSkippedPages = 6;
@@ -815,6 +836,8 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
       cacheFilterOverride?: AitagCacheFilter;
       qOverride?: string;
       promptOverride?: string;
+      authorOverride?: string;
+      authorLabelOverride?: string;
       silent?: boolean;
       /** 追加模式：下一页内容接到当前列表下方（连续滚动），不替换不回顶。 */
       append?: boolean;
@@ -844,11 +867,13 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
     const keepAppliedQuery = isAppend || options.silent === true;
     const targetQ = options.qOverride ?? (keepAppliedQuery ? appliedQ : q);
     const targetPrompt = options.promptOverride ?? (keepAppliedQuery ? appliedPrompt : prompt);
+    const targetAuthor = options.authorOverride ?? (keepAppliedQuery ? appliedAuthor : author);
+    const targetAuthorLabel = options.authorLabelOverride ?? (keepAppliedQuery ? appliedAuthorLabel : authorLabel);
     const targetRemotePrompt = options.promptOverride !== undefined
       ? parseAitagPromptQuery(targetPrompt).remote
       : keepAppliedQuery ? appliedRemotePrompt : remotePrompt;
     // 签名按本次实际条件生成：覆盖值在下一次渲染才进入状态，旧值签名会让后续追加全部被丢弃。
-    const prefetchSignature = buildAitagQuerySignature(targetQ, targetPrompt, targetSort, targetRankMonth, targetCacheFilter);
+    const prefetchSignature = buildAitagQuerySignature(targetQ, targetPrompt, targetAuthor, targetSort, targetRankMonth, targetCacheFilter);
     if (!options.silent) setIsLoading(true);
     aitagPageCache = { ...aitagPageCache, error: null };
     setError(null);
@@ -870,6 +895,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
             pageSize: PAGE_SIZE,
             q: targetQ,
             prompt: targetRemotePrompt,
+            author: targetAuthor,
             sort: targetSort,
             timeRange: targetTimeRange,
           });
@@ -879,6 +905,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
             pageSize: PAGE_SIZE,
             q: targetQ,
             prompt: targetRemotePrompt,
+            author: targetAuthor,
             sort: targetSort,
             cacheFilter: targetCacheFilter,
             timeRange: targetTimeRange,
@@ -891,6 +918,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
           pageSize: PAGE_SIZE,
           q: targetQ,
           prompt: targetRemotePrompt,
+          author: targetAuthor,
           sort: targetSort,
           cacheFilter: targetCacheFilter,
           timeRange: targetTimeRange,
@@ -903,7 +931,8 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
       if (!isCurrent()) return;
 
       const nextItems = Array.isArray(data.items) ? data.items : [];
-      lastPageHadItemsRef.current = nextItems.length > 0;
+      const rawFetchedCount = typeof data.rawItemCount === 'number' ? data.rawItemCount : nextItems.length;
+      lastPageHadItemsRef.current = rawFetchedCount > 0;
       const reportedTotal = Number(data.total || 0);
       const nextTotal = reportedTotal;
       const nextPage = Number(data.page || targetPage);
@@ -923,7 +952,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
         hasLoaded: true,
         cacheStatus: nextStatus,
         isOfflineCache: offline,
-        ...(isAppend ? {} : { appliedQ: targetQ, appliedPrompt: targetPrompt }),
+        ...(isAppend ? {} : { appliedQ: targetQ, appliedPrompt: targetPrompt, appliedAuthor: targetAuthor, appliedAuthorLabel: targetAuthorLabel }),
       };
 
       if (!isAppend) {
@@ -931,6 +960,8 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
         setMetadataGiveUpIds(new Set());
         setAppliedQ(targetQ);
         setAppliedPrompt(targetPrompt);
+        setAppliedAuthor(targetAuthor);
+        setAppliedAuthorLabel(targetAuthorLabel);
       }
       setItems(previous => mergeAitagWorks(isAppend ? previous : [], nextItems));
       setTotal(nextTotal);
@@ -940,7 +971,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
       setError(nextError);
       if (options.resetScroll) resetScrollPositions();
 
-      return nextItems.length;
+      return rawFetchedCount;
     } catch (e: unknown) {
       if (!isCurrent()) return 0;
       const errMessage = e instanceof Error ? e.message : String(e);
@@ -962,14 +993,14 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
     const signature = getQuerySignature();
     if (querySignatureRef.current !== signature) return;
     if (prefetchedPageRef.current?.signature === signature && prefetchedPageRef.current.page === page + 1) return;
-    const params = { page: page + 1, pageSize: PAGE_SIZE, q: appliedQ, prompt: appliedRemotePrompt, sort, timeRange: getAitagTimeRange(sort, rankMonth) };
+    const params = { page: page + 1, pageSize: PAGE_SIZE, q: appliedQ, prompt: appliedRemotePrompt, author: appliedAuthor, sort, timeRange: getAitagTimeRange(sort, rankMonth) };
     prefetchedPageRef.current = {
       signature,
       page: page + 1,
       promise: (cacheFilter === 'all' && !isOfflineCache ? aitagService.search(params) : aitagService.searchCache({ ...params, cacheFilter })).catch(() => null),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allowBackgroundChecks, isLoading, isAppending, appendError, metadataBacklogFull, hasNextPage, page, appliedQ, appliedRemotePrompt, appliedPrompt, sort, rankMonth, cacheFilter, isOfflineCache]);
+  }, [allowBackgroundChecks, isLoading, isAppending, appendError, metadataBacklogFull, hasNextPage, page, appliedQ, appliedRemotePrompt, appliedPrompt, appliedAuthor, sort, rankMonth, cacheFilter, isOfflineCache]);
 
   useEffect(() => {
     const refreshAgentChanges = (event: Event) => {
@@ -1023,6 +1054,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
       pageSize: PAGE_SIZE,
       q: appliedQ,
       prompt: appliedRemotePrompt,
+      author: appliedAuthor,
       sort,
       cacheFilter,
       timeRange: getAitagTimeRange(sort, rankMonth),
@@ -1281,12 +1313,16 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
       selectedId,
       q,
       prompt,
+      author,
+      authorLabel,
       sort,
       rankMonth,
       availableMonths,
       cacheFilter,
       appliedQ,
       appliedPrompt,
+      appliedAuthor,
+      appliedAuthorLabel,
       modelFilter,
       artistFilter,
       chainFilter,
@@ -1299,7 +1335,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
       isOfflineCache,
       hasLoaded: hasLoadedRef.current,
     };
-  }, [items, details, selectedId, q, prompt, sort, rankMonth, availableMonths, cacheFilter, appliedQ, appliedPrompt, modelFilter, artistFilter, chainFilter, excludeVibe, excludePrecise, page, total, error, cacheStatus, isOfflineCache]);
+  }, [items, details, selectedId, q, prompt, author, authorLabel, sort, rankMonth, availableMonths, cacheFilter, appliedQ, appliedPrompt, appliedAuthor, appliedAuthorLabel, modelFilter, artistFilter, chainFilter, excludeVibe, excludePrecise, page, total, error, cacheStatus, isOfflineCache]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1341,28 +1377,87 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
     resetScrollPositions();
   };
 
-  /** 清除单个服务端检索条件并立即重新检索；另一项回到已生效的值，不顺带提交未应用的草稿。 */
-  const clearSearchText = (field: 'q' | 'prompt') => {
+  /** 清除单个服务端检索条件并立即重新检索；其余项回到已生效的值，不顺带提交未应用的草稿。 */
+  const clearSearchText = (field: 'q' | 'prompt' | 'author') => {
     const nextQ = field === 'q' ? '' : appliedQ;
     const nextPrompt = field === 'prompt' ? '' : appliedPrompt;
+    const nextAuthor = field === 'author' ? '' : appliedAuthor;
+    const nextAuthorLabel = field === 'author' ? '' : appliedAuthorLabel;
     // 条件立即从已生效列表移除：远端检索可能要十几秒甚至失败，不能让叉号看起来没反应。
-    aitagPageCache = { ...aitagPageCache, selectedId: null, appliedQ: nextQ, appliedPrompt: nextPrompt };
+    aitagPageCache = {
+      ...aitagPageCache,
+      selectedId: null,
+      appliedQ: nextQ,
+      appliedPrompt: nextPrompt,
+      appliedAuthor: nextAuthor,
+      appliedAuthorLabel: nextAuthorLabel,
+    };
     setSelectedId(null);
     setQ(nextQ);
     setPrompt(nextPrompt);
+    setAuthor(nextAuthor);
+    setAuthorLabel(nextAuthorLabel);
     setAppliedQ(nextQ);
     setAppliedPrompt(nextPrompt);
-    loadWorks(1, { resetScroll: true, qOverride: nextQ, promptOverride: nextPrompt });
+    setAppliedAuthor(nextAuthor);
+    setAppliedAuthorLabel(nextAuthorLabel);
+    loadWorks(1, { resetScroll: true, qOverride: nextQ, promptOverride: nextPrompt, authorOverride: nextAuthor, authorLabelOverride: nextAuthorLabel });
+  };
+
+  /** 从作品详情点击画师直达该画师的全部作品：按画师数字 ID 精确筛选并清空原有关键词。 */
+  const filterByAuthor = (target: { id?: number | null; name?: string }) => {
+    const nextAuthor = target.id ? String(target.id) : String(target.name || '').trim();
+    if (!nextAuthor) return;
+    const nextLabel = String(target.name || '').trim() || (target.id ? `#${target.id}` : nextAuthor);
+    const nextCacheFilter: AitagCacheFilter = isOfflineCache ? cacheFilter : 'all';
+    selectionAnchor.clearAnchor();
+    aitagPageCache = {
+      ...aitagPageCache,
+      selectedId: null,
+      q: '',
+      appliedQ: '',
+      author: nextAuthor,
+      appliedAuthor: nextAuthor,
+      authorLabel: nextLabel,
+      appliedAuthorLabel: nextLabel,
+      sort: 'new',
+      rankMonth: 'current',
+      cacheFilter: nextCacheFilter,
+    };
+    setSelectedId(null);
+    setQ('');
+    setAppliedQ('');
+    setAuthor(nextAuthor);
+    setAppliedAuthor(nextAuthor);
+    setAuthorLabel(nextLabel);
+    setAppliedAuthorLabel(nextLabel);
+    setSort('new');
+    setRankMonth('current');
+    setCacheFilter(nextCacheFilter);
+    loadWorks(1, {
+      resetScroll: true,
+      qOverride: '',
+      authorOverride: nextAuthor,
+      authorLabelOverride: nextLabel,
+      sortOverride: 'new',
+      rankMonthOverride: 'current',
+      cacheFilterOverride: nextCacheFilter,
+    });
+    refreshCacheStatus('new', 'current').catch(console.error);
   };
 
   const resetFilters = () => {
     // 与单个条件一致：已生效条件立即清空，不等远端重新检索返回。
-    aitagPageCache = { ...aitagPageCache, selectedId: null, appliedQ: '', appliedPrompt: '' };
+    aitagPageCache = { ...aitagPageCache, selectedId: null, appliedQ: '', appliedPrompt: '', appliedAuthor: '', appliedAuthorLabel: '' };
     setSelectedId(null);
     setQ('');
     setPrompt('');
+    setAuthor('');
+    setAuthorLabel('');
     setAppliedQ('');
     setAppliedPrompt('');
+    setAppliedAuthor('');
+    setAppliedAuthorLabel('');
     setCacheFilter('all');
     setSort('new');
     setRankMonth('current');
@@ -1371,7 +1466,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
     setChainFilter('all');
     setExcludeVibe(false);
     setExcludePrecise(false);
-    loadWorks(1, { resetScroll: true, qOverride: '', promptOverride: '', cacheFilterOverride: 'all', sortOverride: 'new', rankMonthOverride: 'current' });
+    loadWorks(1, { resetScroll: true, qOverride: '', promptOverride: '', authorOverride: '', authorLabelOverride: '', cacheFilterOverride: 'all', sortOverride: 'new', rankMonthOverride: 'current' });
     refreshCacheStatus('new', 'current').catch(console.error);
   };
 
@@ -1623,12 +1718,13 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
     }
   };
 
-  const activeFilterCount = Number(Boolean(appliedPrompt.trim())) + Number(cacheFilter !== 'all') + Number(sort !== 'new') + Number(Boolean(modelFilter)) + Number(sort === 'monthly' && rankMonth !== 'current') + Number(artistFilter !== 'all') + Number(chainFilter !== 'all') + Number(excludeVibe) + Number(excludePrecise);
+  const activeFilterCount = Number(Boolean(appliedAuthor.trim())) + Number(Boolean(appliedPrompt.trim())) + Number(cacheFilter !== 'all') + Number(sort !== 'new') + Number(Boolean(modelFilter)) + Number(sort === 'monthly' && rankMonth !== 'current') + Number(artistFilter !== 'all') + Number(chainFilter !== 'all') + Number(excludeVibe) + Number(excludePrecise);
   const cacheFilterLabels: Record<AitagCacheFilter, string> = { all: '全部', favorite: '收藏', full: '已缓存全部', 'first-image': '已缓存首图' };
   const rankMonthLabel = rankMonth === 'older' ? t('更早') : rankMonth === 'current' ? t('当前月份') : rankMonth.replace(/^m/, '');
-  // 已生效条件：关键词与提示词按最近一次实际检索显示，输入中的草稿不提前出现。
+  // 已生效条件：关键词、画师与提示词按最近一次实际检索显示，输入中的草稿不提前出现。
   const filterChips: Array<{ key: string; label: string; onRemove: () => void }> = [
     ...(appliedQ.trim() ? [{ key: 'q', label: t('关键词：{0}', [appliedQ.trim()]), onRemove: () => clearSearchText('q') }] : []),
+    ...(appliedAuthor.trim() ? [{ key: 'author', label: t('画师：{0}', [appliedAuthorLabel || appliedAuthor.trim()]), onRemove: () => clearSearchText('author') }] : []),
     ...(appliedPrompt.trim() ? [{ key: 'prompt', label: t('提示词：{0}', [appliedPrompt.trim()]), onRemove: () => clearSearchText('prompt') }] : []),
     ...(cacheFilter !== 'all' ? [{ key: 'cache', label: t('缓存：{0}', [t(cacheFilterLabels[cacheFilter])]), onRemove: () => handleCacheFilterChange('all') }] : []),
     ...(sort === 'monthly' ? [{ key: 'sort', label: t('月榜：{0}', [rankMonthLabel]), onRemove: () => handleSortChange('new') }] : []),
@@ -1638,7 +1734,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
     ...(excludeVibe ? [{ key: 'exclude-vibe', label: t('排除氛围参考'), onRemove: () => changeLocalFilter(() => setExcludeVibe(false)) }] : []),
     ...(excludePrecise ? [{ key: 'exclude-precise', label: t('排除精准参考'), onRemove: () => changeLocalFilter(() => setExcludePrecise(false)) }] : []),
   ];
-  const canResetFilters = filterChips.length > 0 || Boolean(q.trim()) || Boolean(prompt.trim());
+  const canResetFilters = filterChips.length > 0 || Boolean(q.trim()) || Boolean(author.trim()) || Boolean(prompt.trim());
   const activeChips = filterChips.map(chip => ({ ...chip, disabled: isLoading && (chip.key === 'cache' || chip.key === 'sort') }));
   const renderActiveFilters = () => activeChips.length > 0 && <div role="group" aria-label={t('已生效的筛选条件')} className="mb-3 flex flex-wrap items-center gap-1.5">{activeChips.map(chip => <SearchFilterChip key={chip.key} chip={chip} />)}</div>;
   const renderLocalFilterSelects = (mobile: boolean) => {
@@ -1664,7 +1760,10 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
           <ToolbarPopover title={t("AITag 筛选")} count={activeFilterCount} width={480} open={showFilters} onOpenChange={setShowFilters}>
             {(close, mobile) => <div className="space-y-3.5">
               {renderActiveFilters()}
-              <label className={TOOLBAR_LABEL_CLASS}>{t("提示词搜索")}<input value={prompt} onChange={event => setPrompt(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { handleSearch(); close(); } }} placeholder={t("逗号分隔多个条件，- 开头排除")} className={TOOLBAR_FIELD_CLASS} /></label>
+              <div className={`grid gap-3 ${mobile ? 'grid-cols-1' : 'grid-cols-2'}`}>
+                <label className={TOOLBAR_LABEL_CLASS}>{t("指定画师")}<input value={author} onChange={event => { setAuthor(event.target.value); setAuthorLabel(''); }} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { handleSearch(); close(); } }} placeholder={t("画师名或数字 ID，仅匹配画师")} className={TOOLBAR_FIELD_CLASS} /></label>
+                <label className={TOOLBAR_LABEL_CLASS}>{t("提示词搜索")}<input value={prompt} onChange={event => setPrompt(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { handleSearch(); close(); } }} placeholder={t("逗号分隔多个条件，- 开头排除")} className={TOOLBAR_FIELD_CLASS} /></label>
+              </div>
               <div className={`grid gap-3 ${mobile ? 'grid-cols-2' : 'grid-cols-3'}`}>
                 <label className={TOOLBAR_LABEL_CLASS}>{t("缓存")}<select value={cacheFilter} onChange={e => handleCacheFilterChange(e.target.value as AitagCacheFilter)} disabled={isLoading} className={TOOLBAR_FIELD_CLASS}><option value="all">{t("全部")}</option><option value="favorite">{t("收藏")}</option><option value="full">{t("已缓存全部")}</option><option value="first-image">{t("已缓存首图")}</option></select></label>
                 <label className={TOOLBAR_LABEL_CLASS}>{t("排序")}<select value={sort} onChange={e => handleSortChange(e.target.value as AitagSort)} className={TOOLBAR_FIELD_CLASS}><option value="new">{t("最新")}</option><option value="monthly">{t("月榜")}</option></select></label>
@@ -1781,6 +1880,20 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
             </IconButton>
           </>}
           subInfo={selectedWork ? <>
+            {(selectedAuthorName || selectedAuthorId) && <>
+              <button
+                type="button"
+                onClick={() => filterByAuthor({ id: selectedAuthorId, name: selectedAuthorName })}
+                title={selectedAuthorId
+                  ? t('查看 {0} 的全部作品（ID: {1}）', [selectedAuthorName || String(selectedAuthorId), String(selectedAuthorId)])
+                  : t('查看 {0} 的全部作品', [selectedAuthorName])}
+                aria-label={t('查看 {0} 的全部作品', [selectedAuthorName || String(selectedAuthorId)])}
+                className="inline-block max-w-[9rem] align-bottom truncate rounded font-medium text-indigo-600 transition hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:text-indigo-400"
+              >
+                {selectedAuthorName || `#${selectedAuthorId}`}
+              </button>
+              <span aria-hidden="true">{' · '}</span>
+            </>}
             {`#${selectedWork.id} · ${getAitagType(selectedWork)}`}
             <span aria-hidden="true">{' · '}</span>
             <a href={getAitagUrl(selectedWork)} target="_blank" rel="noreferrer" title={t("aitag 原页")} aria-label={t("aitag 原页")} className="whitespace-nowrap transition hover:text-indigo-600 dark:hover:text-indigo-400">aitag↗</a>
