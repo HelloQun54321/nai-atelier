@@ -6,21 +6,37 @@ import { INIT_SQL, type D1Database, type RouteContext } from '../../../worker/ro
 
 const databases: DatabaseSync[] = [];
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); databases.splice(0).forEach(db => db.close()); });
-function fixture() {
+function fixture(options: { maxD1Bytes?: number } = {}) {
   const sqlite = new DatabaseSync(':memory:'); databases.push(sqlite); sqlite.exec(INIT_SQL);
+  const encoder = new TextEncoder();
   const db = { prepare(sql: string) {
     let values: any[] = [];
     return { bind(...next: any[]) { values = next; return this; },
       async first() { return sqlite.prepare(sql).get(...values) || null; },
       async all() { return { results: sqlite.prepare(sql).all(...values) }; },
-      async run() { return { success: true, meta: { changes: sqlite.prepare(sql).run(...values).changes } }; },
+      async run() {
+        if (options.maxD1Bytes) {
+          for (const value of values) {
+            if (typeof value === 'string' && encoder.encode(value).byteLength > options.maxD1Bytes) {
+              throw new Error('D1_ERROR: string or blob too big: SQLITE_TOOBIG');
+            }
+          }
+        }
+        return { success: true, meta: { changes: sqlite.prepare(sql).run(...values).changes } };
+      },
     };
   }, async batch(statements: { run(): Promise<unknown> }[]) { const result = []; for (const statement of statements) result.push(await statement.run()); return result; } } as unknown as D1Database;
   const files = new Map<string, Uint8Array>(), pending: Promise<unknown>[] = [];
   const invoke = async (path: string) => {
     const url = new URL(path, 'http://localhost');
     return (await handleAitagRoute({ db, url, path: url.pathname, method: 'GET', request: new Request(url), currentUser: { id: 'owner' },
-      env: { BUCKET: { put: async (key: string, bytes: ArrayBuffer) => files.set(key, new Uint8Array(bytes)) } },
+      env: { BUCKET: {
+        put: async (key: string, bytes: ArrayBuffer | Uint8Array) => files.set(key, bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)),
+        get: async (key: string) => {
+          const stored = files.get(key);
+          return stored ? { text: async () => new TextDecoder().decode(stored) } : null;
+        },
+      } },
       ctx: { waitUntil: (task: Promise<unknown>) => pending.push(task) }, initDB: async () => { throw new Error('不迁移真实资料'); },
     } as unknown as RouteContext))!;
   };
@@ -275,4 +291,52 @@ it('慢图迟到失败不降级详情已经保存成功的首图快照，排队�
     const row = f.sqlite.prepare('SELECT local_cover_url,first_image_json,cover_status FROM aitag_works WHERE id=?').get(index + 1)!;
     expect(row.local_cover_url).toBe(snapshot.local_image_url); expect(row.cover_status).toBe('cached'); expect(JSON.parse(String(row.first_image_json))).toEqual(snapshot);
   }
+});
+
+it('超大作品详情自动转存 R2 并在 D1 保留轻量索引，不触发 SQLITE_TOOBIG', async () => {
+  const f = fixture({ maxD1Bytes: 1_000_000 });
+  const bigChunk = 'x'.repeat(600_000);
+  const bigDetail = {
+    work: { id: 151768757, title: 'synthetic-oversized', AI_type: 'NAI', image_count: 2 },
+    images: [0, 1].map(index => ({
+      work_id: 151768757,
+      author_id: 52919215,
+      image_type: 'NAI',
+      file_name: `151768757_p${index}.webp`,
+      remote_image_url: `https://ai-img.10118899.xyz/NAI/52919215/151768757_p${index}.webp`,
+      ai_json: { prompt: `oversized-prompt-${index}`, payload: bigChunk },
+    })),
+  };
+  const fetch = vi.fn(async (value: string | URL) => {
+    const url = new URL(value);
+    if (url.pathname.endsWith('/api/work/151768757')) return Response.json(bigDetail);
+    if (url.hostname === 'ai-img.10118899.xyz') return new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'image/webp' } });
+    throw new Error('测试禁止外网');
+  });
+  vi.stubGlobal('fetch', fetch);
+
+  await f.invoke('/api/aitag/cache/first-images?ids=&timeout_ms=0');
+  f.sqlite.prepare("INSERT INTO aitag_works(id,source_sort,source_page,source_index,ai_type,raw_json) VALUES(151768757,'new',1,0,'NAI','{}')").run();
+
+  const firstResp = await f.invoke('/api/aitag/work/151768757');
+  expect(firstResp.status).toBe(200);
+  const firstBody = await firstResp.json() as any;
+  expect(firstBody.images).toHaveLength(2);
+  expect(firstBody.images[0].ai_json.prompt).toBe('oversized-prompt-0');
+  await Promise.all(f.pending);
+
+  const row = f.sqlite.prepare('SELECT detail_json FROM aitag_work_details WHERE work_id=151768757').get() as { detail_json: string };
+  expect(row.detail_json.length).toBeLessThan(900_000);
+  expect(JSON.parse(row.detail_json)._detailR2Key).toBe('aitag-details/151768757.json');
+  expect(f.files.has('aitag-details/151768757.json')).toBe(true);
+
+  const cachedResp = await f.invoke('/api/aitag/work/151768757');
+  expect(cachedResp.status).toBe(200);
+  const cachedBody = await cachedResp.json() as any;
+  expect(cachedBody.images[1].ai_json.prompt).toBe('oversized-prompt-1');
+  expect(cachedBody.work.hasFullyCachedImages).toBe(true);
+  expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/api/work/151768757'))).toHaveLength(1);
+
+  const listBody = await (await f.invoke('/api/aitag/cache/search?ids=151768757')).json() as any;
+  expect(listBody.items[0]).toMatchObject({ id: 151768757, hasCachedDetail: true, hasFullyCachedImages: true, image_count: 2 });
 });

@@ -223,6 +223,30 @@ function cleanupStaleWranglerTmp() {
   }
 }
 
+/** 清理项目内可再生的历史 wrangler 调试日志：保留最近 10 份正常体积日志，避免长期累积占满磁盘。 */
+function cleanupStaleWranglerLogs() {
+  if (process.env.WRANGLER_LOG_PATH) return;
+  const logDir = '.wrangler-logs';
+  if (!existsSync(logDir)) return;
+  const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const maxFileBytes = 50 * 1024 * 1024;
+  const files = [];
+  for (const entry of readdirSync(logDir, { withFileTypes: true })) {
+    if (!entry.isFile() || !/^wrangler-.*\.log$/i.test(entry.name)) continue;
+    const filePath = `${logDir}/${entry.name}`;
+    try {
+      const stats = statSync(filePath);
+      files.push({ filePath, mtimeMs: stats.mtimeMs, size: stats.size });
+    } catch { /* 忽略并发删除或权限异常 */ }
+  }
+  files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  files.forEach((file, index) => {
+    if (index >= 10 || file.mtimeMs < cutoff || file.size > maxFileBytes) {
+      try { rmSync(file.filePath, { force: true }); } catch { /* 清理失败不阻塞启动 */ }
+    }
+  });
+}
+
 /**
  * 隐藏 wrangler 高频请求日志（[wrangler:info] GET/POST/...），保留横幅、Ready 与错误。
  */
@@ -534,6 +558,7 @@ try {
     await ensureDependencies();
     await buildLatest();
     cleanupStaleWranglerTmp();
+    cleanupStaleWranglerLogs();
     await startServer();
   }
 } catch (error) {

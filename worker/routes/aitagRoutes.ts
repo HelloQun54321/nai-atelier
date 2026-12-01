@@ -11,6 +11,10 @@ const AITAG_CACHE_DEFAULT_TARGET_PAGES = 500;
 const AITAG_CACHE_BATCH_PAGES = 2;
 const AITAG_CACHE_DELAY_MIN_MS = 800;
 const AITAG_CACHE_DELAY_MAX_MS = 1200;
+// D1 单列字符串上限为 1 MB（SQLITE_TOOBIG），留出余量：超限详情改存 R2，D1 仅留轻量索引。
+const AITAG_D1_JSON_MAX_BYTES = 900_000;
+const AITAG_DETAIL_R2_PREFIX = 'aitag-details/';
+const aitagTextEncoder = new TextEncoder();
 const AITAG_CONFIG_VERSION = '260528a';
 const AITAG_STATUS_TTL_MS = 2000;
 const aitagStatusCache = new WeakMap<D1Database, Map<string, { at: number; value: any }>>();
@@ -648,7 +652,7 @@ async function cacheAitagFirstImage(env: Env, db: D1Database, work: any, imageBa
   if (existing?.local_cover_url && existing?.first_image_json) return null;
 
   try {
-    const cachedDetail = await getCachedAitagDetail(db, workId);
+    const cachedDetail = await getCachedAitagDetail(env, db, workId);
     let existingImage;
     try { existingImage = existing?.first_image_json ? JSON.parse(existing.first_image_json) : null; } catch { /* 旧缓存损坏时重新取得真实资料。 */ }
     const requestedMetadata = !existingImage && !cachedDetail;
@@ -662,7 +666,7 @@ async function cacheAitagFirstImage(env: Env, db: D1Database, work: any, imageBa
     const metadataNow = Date.now();
     await db.prepare(`UPDATE aitag_works SET first_image_json = ?, first_image_cached_at = ?, cover_status = 'metadata', updated_at = ?
       WHERE id = ? AND source_sort = ? AND (local_cover_url IS NULL OR local_cover_url = '')`)
-      .bind(safeJsonStringify(normalizedFirstImage, '{}'), metadataNow, metadataNow, workId, sourceSort).run();
+      .bind(serializeFirstImageForD1(normalizedFirstImage), metadataNow, metadataNow, workId, sourceSort).run();
     const jobs = imageJobs(db), key = `${sourceSort}:${workId}`;
     if (!jobs.images.has(key)) {
       // 原图保存单独串行，慢图不阻塞下一作品的元数据，也不产生无限并发。
@@ -699,7 +703,7 @@ async function cacheAitagFirstImage(env: Env, db: D1Database, work: any, imageBa
           remoteFirstImageUrl || null,
           firstImageStatus,
           now,
-          safeJsonStringify(cachedFirstImage, '{}'),
+          serializeFirstImageForD1(cachedFirstImage),
           now,
           now,
           workId,
@@ -806,13 +810,7 @@ async function cacheAitagDetail(env: Env, db: D1Database, detail: any) {
   };
 
   const now = Date.now();
-  await db.prepare(`
-    INSERT INTO aitag_work_details (work_id, detail_json, cached_at, updated_at)
-    VALUES (?, ?, ?, ?)
-    ON CONFLICT(work_id) DO UPDATE SET
-      detail_json = excluded.detail_json,
-      updated_at = excluded.updated_at
-  `).bind(workId, safeJsonStringify(cachedDetail, '{}'), now, now).run();
+  await saveCachedAitagDetail(env, db, workId, cachedDetail, now);
 
   if (firstImage) {
     await db.prepare(`
@@ -831,7 +829,7 @@ async function cacheAitagDetail(env: Env, db: D1Database, detail: any) {
       remoteFirstImageUrl || null,
       localFirstImageUrl ? 'cached' : (firstImage.image_cache_status || 'metadata'),
       now,
-      safeJsonStringify(firstImage, '{}'),
+      serializeFirstImageForD1(firstImage),
       now,
       now,
       workId
@@ -876,13 +874,7 @@ async function cacheAitagDetailFirstImageOnly(env: Env, db: D1Database, detail: 
   };
 
   const now = Date.now();
-  await db.prepare(`
-    INSERT INTO aitag_work_details (work_id, detail_json, cached_at, updated_at)
-    VALUES (?, ?, ?, ?)
-    ON CONFLICT(work_id) DO UPDATE SET
-      detail_json = excluded.detail_json,
-      updated_at = excluded.updated_at
-  `).bind(workId, safeJsonStringify(cachedDetail, '{}'), now, now).run();
+  await saveCachedAitagDetail(env, db, workId, cachedDetail, now);
 
   if (firstImage) {
     await db.prepare(`
@@ -901,7 +893,7 @@ async function cacheAitagDetailFirstImageOnly(env: Env, db: D1Database, detail: 
       remoteFirstImageUrl || null,
       localFirstImageUrl ? 'cached' : (firstImage.image_cache_status || 'metadata'),
       now,
-      safeJsonStringify(firstImage, '{}'),
+      serializeFirstImageForD1(firstImage),
       now,
       now,
       workId
@@ -911,14 +903,134 @@ async function cacheAitagDetailFirstImageOnly(env: Env, db: D1Database, detail: 
   return cachedDetail;
 }
 
-async function getCachedAitagDetail(db: D1Database, workId: number) {
+function utf8ByteLength(value: string) {
+  return aitagTextEncoder.encode(value).byteLength;
+}
+
+function isSqliteTooBigError(cause: unknown) {
+  return /SQLITE_TOOBIG|string or blob too big/i.test(String(cause ?? ''));
+}
+
+function minimalAitagImageSummary(image: any, fallbackWorkId?: number) {
+  return {
+    id: image?.id,
+    work_id: image?.work_id ?? fallbackWorkId,
+    author_id: image?.author_id,
+    image_type: image?.image_type,
+    file_name: image?.file_name,
+    local_image_url: image?.local_image_url,
+    remote_image_url: image?.remote_image_url,
+    image_cache_status: image?.image_cache_status,
+    image_cached_at: image?.image_cached_at,
+  };
+}
+
+function serializeFirstImageForD1(image: any) {
+  const full = safeJsonStringify(image, '{}');
+  if (utf8ByteLength(full) <= AITAG_D1_JSON_MAX_BYTES) return full;
+  const stripped = safeJsonStringify(stripAitagFirstImageAiJson(image), '{}');
+  if (utf8ByteLength(stripped) <= AITAG_D1_JSON_MAX_BYTES) return stripped;
+  return safeJsonStringify(minimalAitagImageSummary(image), '{}');
+}
+
+function buildCompactAitagDetailStub(workId: number, detail: any, r2Key?: string) {
+  const images = getAitagDetailImages(detail);
+  const compact = {
+    ...(r2Key ? { _detailR2Key: r2Key } : {}),
+    work: {
+      ...(detail?.work || {}),
+      first_image: stripAitagFirstImageAiJson(detail?.work?.first_image),
+      firstImage: stripAitagFirstImageAiJson(detail?.work?.firstImage),
+    },
+    images: images.map((image: any) => stripAitagFirstImageAiJson(image)),
+  };
+  const compactJson = safeJsonStringify(compact, '{}');
+  if (utf8ByteLength(compactJson) <= AITAG_D1_JSON_MAX_BYTES) return compactJson;
+
+  return safeJsonStringify({
+    ...(r2Key ? { _detailR2Key: r2Key } : {}),
+    work: {
+      id: workId,
+      hasCachedDetail: true,
+      hasFullyCachedImages: Boolean(detail?.work?.hasFullyCachedImages),
+    },
+    images: images.map((image: any) => minimalAitagImageSummary(image, workId)),
+  }, '{}');
+}
+
+async function saveCachedAitagDetail(env: Env, db: D1Database, workId: number, cachedDetail: any, now: number) {
+  const fullJson = safeJsonStringify(cachedDetail, '{}');
+  const r2Key = `${AITAG_DETAIL_R2_PREFIX}${workId}.json`;
+  const upsert = (detailJson: string) => db.prepare(`
+    INSERT INTO aitag_work_details (work_id, detail_json, cached_at, updated_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(work_id) DO UPDATE SET
+      detail_json = excluded.detail_json,
+      updated_at = excluded.updated_at
+  `).bind(workId, detailJson, now, now).run();
+
+  const writeOffloaded = async () => {
+    let storedInR2 = false;
+    if (env?.BUCKET?.put) {
+      try {
+        const bytes = aitagTextEncoder.encode(fullJson);
+        await env.BUCKET.put(r2Key, bytes.buffer, { httpMetadata: { contentType: 'application/json; charset=utf-8' } });
+        storedInR2 = true;
+      } catch (e: any) {
+        console.warn(`Failed to store oversized aitag detail ${workId} in R2:`, e?.message || e);
+      }
+    }
+    const stubJson = buildCompactAitagDetailStub(workId, cachedDetail, storedInR2 ? r2Key : undefined);
+    try {
+      await upsert(stubJson);
+    } catch (e: any) {
+      if (isSqliteTooBigError(e)) {
+        console.warn(`Skipping D1 detail cache for oversized aitag work ${workId}:`, e?.message || e);
+        return;
+      }
+      throw e;
+    }
+  };
+
+  if (utf8ByteLength(fullJson) > AITAG_D1_JSON_MAX_BYTES) {
+    await writeOffloaded();
+    return;
+  }
+
+  try {
+    await upsert(fullJson);
+  } catch (e: any) {
+    if (isSqliteTooBigError(e)) {
+      await writeOffloaded();
+      return;
+    }
+    throw e;
+  }
+}
+
+async function hydrateAitagDetailFromR2(env: Env | undefined, detail: any) {
+  const r2Key = detail && typeof detail === 'object' ? detail._detailR2Key : null;
+  if (typeof r2Key !== 'string' || !r2Key.startsWith(AITAG_DETAIL_R2_PREFIX)) return detail;
+  if (!env?.BUCKET?.get) return null;
+  try {
+    const object = await env.BUCKET.get(r2Key);
+    if (!object) return null;
+    return JSON.parse(await object.text());
+  } catch {
+    return null;
+  }
+}
+
+async function getCachedAitagDetail(env: Env | undefined, db: D1Database, workId: number) {
   const row = await db.prepare('SELECT detail_json FROM aitag_work_details WHERE work_id = ?')
     .bind(workId)
     .first<{detail_json: string}>();
   if (!row?.detail_json) return null;
 
   try {
-    const detail = JSON.parse(row.detail_json);
+    const parsed = JSON.parse(row.detail_json);
+    const detail = await hydrateAitagDetailFromR2(env, parsed);
+    if (!detail) return null;
     const cacheInfo = getAitagDetailCacheInfo(detail);
     return {
       ...detail,
@@ -1475,16 +1587,21 @@ export async function handleAitagRoute(ctx: RouteContext): Promise<Response | nu
         throw cause;
       });
     const seen = new Set<number>();
-    const details = rows.results.flatMap(row => {
-      if (seen.has(row.id)) return [];
+    const details: any[] = [];
+    for (const row of rows.results) {
+      if (seen.has(row.id)) continue;
       seen.add(row.id);
       const work = mapAitagWorkRow(row);
       let detail: any;
       try { detail = JSON.parse(row.detail_json || 'null'); } catch { /* 使用已缓存首图。 */ }
+      if (detail?._detailR2Key) {
+        const hydrated = await hydrateAitagDetailFromR2(env, detail);
+        if (hydrated) detail = hydrated;
+      }
       const images = getAitagDetailImages(detail);
       const first = work.firstImage || work.first_image;
-      return [{ work, images: images.length ? images : first ? [first] : [] }];
-    });
+      details.push({ work, images: images.length ? images : first ? [first] : [] });
+    }
     return json(details, 200, { 'Cache-Control': 'no-store' });
   }
 
@@ -1612,7 +1729,7 @@ export async function handleAitagRoute(ctx: RouteContext): Promise<Response | nu
     const workId = path.split('/').pop();
     try {
       try { await ensureAitagCacheSchema(db); } catch (e) { await initDB(); }
-      const cached = await getCachedAitagDetail(db, Number(workId));
+      const cached = await getCachedAitagDetail(env, db, Number(workId));
       if (cached) {
         const cacheInfo = getAitagDetailCacheInfo(cached);
         if (!cacheInfo.hasFullyCachedImages) {

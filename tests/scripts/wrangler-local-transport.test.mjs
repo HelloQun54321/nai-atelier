@@ -23,6 +23,20 @@ test('Wrangler 使用 Miniflare 本机转发扩展点，初次启动与重新配
   assert.equal(configureProxy(configured).workers[0].outboundService, configured.workers[0].outboundService);
   assert.equal(configured.workers[1], user); assert.equal(configured.workers[2], inspector);
   assert.equal(options.workers[0].outboundService, undefined);
+  const inspectorWithModule = { name: 'InspectorProxyWorker', modules: [{ type: 'ESModule', path: '/synthetic/InspectorProxyWorker.js' }] };
+  const prevInspectorFlag = process.env.NAI_WRANGLER_INSPECTOR;
+  delete process.env.NAI_WRANGLER_INSPECTOR;
+  try {
+    const silenced = configureProxy({ workers: [inspectorWithModule] }).workers[0];
+    assert.equal(silenced.modules[0].path, '/synthetic/InspectorProxyWorker.js');
+    assert.match(silenced.modules[0].contents, /export class InspectorProxyWorker/);
+    assert.doesNotMatch(silenced.modules[0].contents, /Network\.enable|runtimeMessageBuffer/);
+    process.env.NAI_WRANGLER_INSPECTOR = '1';
+    assert.equal(configureProxy({ workers: [inspectorWithModule] }).workers[0], inspectorWithModule);
+  } finally {
+    if (prevInspectorFlag === undefined) delete process.env.NAI_WRANGLER_INSPECTOR;
+    else process.env.NAI_WRANGLER_INSPECTOR = prevInspectorFlag;
+  }
   const miniflareRequire = createRequire(require.resolve('wrangler'));
   const wrapped = miniflareRequire('miniflare');
   assert.notEqual(wrapped.Miniflare, require('miniflare').Miniflare);

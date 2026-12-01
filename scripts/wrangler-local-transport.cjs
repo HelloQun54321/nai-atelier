@@ -16,9 +16,42 @@ const forward = async request => {
   headers.delete('content-encoding'); headers.delete('content-length');
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 };
-const configureProxy = options => ({ ...options, workers: options.workers?.map(worker =>
-  worker.name === 'ProxyWorker' ? { ...worker, outboundService: forward } : worker),
-});
+// Wrangler 内置的 InspectorProxyWorker 在未连接 Chrome DevTools 时会把每次 fetch（含 D1 与图片
+// 的 base64 响应体）无上限写入 runtimeMessageBuffer 与 .wrangler-logs，长时运行约十余小时即撑爆
+// workerd ~1.4 GB 堆内存。平时运行无需 DevTools，默认替换为静默空壳；需要调试时设 NAI_WRANGLER_INSPECTOR=1。
+const SILENT_INSPECTOR_WORKER = [
+  'export default {',
+  '  fetch(req, env) {',
+  '    const id = env.DURABLE_OBJECT.idFromName("");',
+  '    return env.DURABLE_OBJECT.get(id).fetch(req);',
+  '  }',
+  '};',
+  'export class InspectorProxyWorker {',
+  '  constructor(_state, env) { this.env = env; }',
+  '  fetch(req) {',
+  '    if (req.headers.get("Authorization") === this.env.PROXY_CONTROLLER_AUTH_SECRET && req.headers.get("Upgrade") === "websocket") {',
+  '      const pair = new WebSocketPair();',
+  '      pair[1].accept();',
+  '      return new Response(null, { status: 101, webSocket: pair[0] });',
+  '    }',
+  '    return new Response(null, { status: 404 });',
+  '  }',
+  '}',
+].join('\n');
+
+const configureProxy = options => ({ ...options, workers: options.workers?.map(worker => {
+  if (worker.name === 'ProxyWorker') return { ...worker, outboundService: forward };
+  if (
+    worker.name === 'InspectorProxyWorker'
+    && process.env.NAI_WRANGLER_INSPECTOR !== '1'
+    && Array.isArray(worker.modules)
+    && worker.modules.length > 0
+  ) {
+    const first = worker.modules[0];
+    return { ...worker, modules: [{ type: 'ESModule', path: first.path, contents: SILENT_INSPECTOR_WORKER }] };
+  }
+  return worker;
+}) });
 
 // 旧 Miniflare 的 Node 回环服务也有 5 秒回收边界；只调整它，不改变业务网关。
 const createServer = http.createServer;
