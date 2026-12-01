@@ -667,10 +667,12 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
   const frostedCaption = useGalleryFrostedCaption();
   const estimatePixivCardHeight = React.useCallback((illust: PixivIllust, columnWidth: number) => {
     const imageHeight = Math.max(1, columnWidth) / Math.max(0.1, getIllustRatio(illust));
-    return imageHeight + (frostedCaption ? 2 : 52);
+    return imageHeight + (frostedCaption ? 2 : 36);
   }, [frostedCaption]);
   const renderPixivCard = (illust: PixivIllust) => {
     const title = illust.title || `Pixiv #${illust.id}`;
+    const pageCount = pixivPageCount(illust);
+    const isAi = isPixivAiIllust(illust);
     const ratio = `${illust.width || 3} / ${illust.height || 4}`;
     // 缩略图源优先 medium（540px，保持真实比例）：卡片显示宽度约 320px，
     // medium 仍是缩小显示不损清晰度，而 large（~1200px master，单张 0.3-1.5MB）
@@ -684,76 +686,97 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
             src={previewSrc}
             alt={title}
           />
-          {!frostedCaption && <div className="absolute inset-x-0 bottom-0 flex items-end justify-between bg-gradient-to-t from-black/75 to-transparent px-2 pb-2 pt-8 text-micro text-white">
-            <span>♥ {formatCount(illust.totalBookmarks)}</span>
-            {illust.pageCount > 1 && <span>{t("{0}页", [illust.pageCount])}</span>}
-          </div>}
+          {isAi && (
+            <span
+              data-pixiv-ai-badge="true"
+              title={t("AI 作品")}
+              className="pointer-events-none absolute left-2 top-2 z-10 rounded-md bg-indigo-600/90 px-1.5 py-0.5 text-mini font-bold leading-none tracking-wide text-white shadow-sm"
+            >
+              AI
+            </span>
+          )}
         </div>
-        <div className="gallery-card-caption p-2.5">
-          <p data-safe-mode-title="true" className="truncate text-xs font-bold">{title}</p>
-          <p className="gallery-card-meta mt-1 truncate text-micro text-gray-500">{illust.user.name || `Pixiv #${illust.id}`}</p>
-          {frostedCaption && <div className="gallery-card-meta mt-1 flex justify-between text-micro"><span>♥ {formatCount(illust.totalBookmarks)}</span>{illust.pageCount > 1 && <span>{t('{0}页', [illust.pageCount])}</span>}</div>}
+        <div className="gallery-card-caption px-3 py-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <p data-safe-mode-title="true" className="min-w-0 flex-1 truncate text-xs font-bold">{title}</p>
+            {pageCount > 1 && <span className="gallery-card-meta flex-none text-micro tabular-nums text-gray-500">{t("{0}页", [pageCount])}</span>}
+          </div>
         </div>
       </button>
       <ImageShareOverlay imageUrl={buildPixivMediaUrl(illust, 0, 'original')} filename={`pixiv-${illust.id}-p1.png`} favorite={collectionGroup(illust)} notify={notify} />
     </MediaCardShell>;
   };
 
-  const renderHistoryCard = (item: GalleryHistoryItem) => (
-    <MediaCardShell pressReveal key={item.id} style={{ contentVisibility: 'visible' }} data-gallery-work-id={item.sourceId} selected={selectedId === String(item.sourceId)} className={`mobile-gallery-item gallery-image-card group relative flex-col ${selectionFocusEnabled && selectedId !== null && selectedId !== String(item.sourceId) ? 'brightness-[.7]' : ''}`}>
-      <button
-        type="button"
-        onClick={() => {
-          const existing = items.find(p => p.id === String(item.sourceId));
-          if (existing) {
-            openDetail(existing);
-          } else {
-            const dummyIllust: PixivIllust = {
-              id: String(item.sourceId),
-              title: item.title,
-              type: 'illust',
-              caption: '',
-              restrict: 0,
-              xRestrict: 0,
-              aiType: item.aiType,
-              isBookmarked: false,
-              tags: item.tags,
-              pageCount: 1, // 修复 H1：足迹中仅记录单张预览图，页数对齐为 1 避免翻页器静默失效
-              width: item.width || 800,
-              height: item.height || 1200,
-              totalBookmarks: item.bookmarks || 0,
-              totalViews: 0,
-              createDate: new Date(item.viewedAt).toISOString(),
-              user: {
-                id: item.artistId || '',
-                name: item.artistName || '',
-                account: '',
-              },
-              urls: {
-                thumb: item.previewUrl,
-                medium: item.previewUrl,
-                large: item.previewUrl,
-                original: item.sampleUrl,
-              },
-              metaPages: item.sampleUrl ? [item.sampleUrl] : [],
-            };
-            setItems(prev => [dummyIllust, ...prev]);
-            openDetail(dummyIllust);
-          }
-        }}
-        className="gallery-card-visual block w-full text-left"
-      >
-        <div className="appearance-media mobile-gallery-frame relative aspect-[3/4] overflow-hidden bg-gray-200 dark:bg-gray-800">
-          <SmartImage src={item.previewUrl} alt={item.title} />
-        </div>
-        <div className="gallery-card-caption p-2.5">
-          <p className="truncate text-xs font-bold">{item.title}</p>
-          <p className="gallery-card-meta mt-1 truncate text-micro text-gray-500">{item.artistName || `Pixiv #${item.sourceId}`}</p>
-        </div>
-      </button>
-      {item.sampleUrl && <ImageShareOverlay imageUrl={getMobileOriginalUrl(item.sampleUrl)} filename={`pixiv-${item.sourceId}-p1.png`} favorite={{ imageUrl: item.sampleUrl, title: item.title, sourceType: 'pixiv', sourceId: String(item.sourceId), imageId: '0', sourceUrl: 'https://www.pixiv.net/artworks/' + encodeURIComponent(String(item.sourceId)) }} notify={notify} />}
-    </MediaCardShell>
-  );
+  const renderHistoryCard = (item: GalleryHistoryItem) => {
+    const pageCount = Math.max(1, Number(item.pageCount) || 1);
+    const isAi = isPixivAiIllust({ aiType: item.aiType, tags: item.tags });
+    return (
+      <MediaCardShell pressReveal key={item.id} style={{ contentVisibility: 'visible' }} data-gallery-work-id={item.sourceId} selected={selectedId === String(item.sourceId)} className={`mobile-gallery-item gallery-image-card group relative flex-col ${selectionFocusEnabled && selectedId !== null && selectedId !== String(item.sourceId) ? 'brightness-[.7]' : ''}`}>
+        <button
+          type="button"
+          onClick={() => {
+            const existing = items.find(p => p.id === String(item.sourceId));
+            if (existing) {
+              openDetail(existing);
+            } else {
+              const dummyIllust: PixivIllust = {
+                id: String(item.sourceId),
+                title: item.title,
+                type: 'illust',
+                caption: '',
+                restrict: 0,
+                xRestrict: 0,
+                aiType: item.aiType,
+                isBookmarked: false,
+                tags: item.tags,
+                pageCount: 1, // 修复 H1：足迹中仅记录单张预览图，页数对齐为 1 避免翻页器静默失效
+                width: item.width || 800,
+                height: item.height || 1200,
+                totalBookmarks: item.bookmarks || 0,
+                totalViews: 0,
+                createDate: new Date(item.viewedAt).toISOString(),
+                user: {
+                  id: item.artistId || '',
+                  name: item.artistName || '',
+                  account: '',
+                },
+                urls: {
+                  thumb: item.previewUrl,
+                  medium: item.previewUrl,
+                  large: item.previewUrl,
+                  original: item.sampleUrl,
+                },
+                metaPages: item.sampleUrl ? [item.sampleUrl] : [],
+              };
+              setItems(prev => [dummyIllust, ...prev]);
+              openDetail(dummyIllust);
+            }
+          }}
+          className="gallery-card-visual block w-full text-left"
+        >
+          <div className="appearance-media mobile-gallery-frame relative aspect-[3/4] overflow-hidden bg-gray-200 dark:bg-gray-800">
+            <SmartImage src={item.previewUrl} alt={item.title} />
+            {isAi && (
+              <span
+                data-pixiv-ai-badge="true"
+                title={t("AI 作品")}
+                className="pointer-events-none absolute left-2 top-2 z-10 rounded-md bg-indigo-600/90 px-1.5 py-0.5 text-mini font-bold leading-none tracking-wide text-white shadow-sm"
+              >
+                AI
+              </span>
+            )}
+          </div>
+          <div className="gallery-card-caption px-3 py-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <p className="min-w-0 flex-1 truncate text-xs font-bold">{item.title}</p>
+              {pageCount > 1 && <span className="gallery-card-meta flex-none text-micro tabular-nums text-gray-500">{t("{0}页", [pageCount])}</span>}
+            </div>
+          </div>
+        </button>
+        {item.sampleUrl && <ImageShareOverlay imageUrl={getMobileOriginalUrl(item.sampleUrl)} filename={`pixiv-${item.sourceId}-p1.png`} favorite={{ imageUrl: item.sampleUrl, title: item.title, sourceType: 'pixiv', sourceId: String(item.sourceId), imageId: '0', sourceUrl: 'https://www.pixiv.net/artworks/' + encodeURIComponent(String(item.sourceId)) }} notify={notify} />}
+      </MediaCardShell>
+    );
+  };
 
   const handleConnect = async (event: FormEvent) => {
     event.preventDefault();
@@ -1314,7 +1337,7 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
                   items={historyItems}
                   columns={masonryColumns}
                   getItemKey={item => item.id}
-                  estimateItemHeight={(_item, columnWidth) => columnWidth * 1.5 + (frostedCaption ? 2 : 52)}
+                  estimateItemHeight={(_item, columnWidth) => columnWidth * 1.5 + (frostedCaption ? 2 : 36)}
                   renderItem={renderHistoryCard}
                 />
               ) : (
@@ -1500,24 +1523,38 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
                 </div>
                 {relatedItems.length > 0 ? (
                   <div className="workspace-card-grid grid grid-cols-3 gap-2">
-                    {relatedItems.map(rel => (
-                      <PressRevealSurface
-                        key={rel.id}
-                        className="appearance-media group relative aspect-[3/4] overflow-hidden rounded-lg border border-gray-200 bg-gray-100 dark:border-gray-700 dark:bg-gray-800 hover:border-indigo-500"
-                      >
-                        <button type="button" onClick={() => openDetail(rel)} className="h-full w-full" aria-label={t("查看相关作品 {0}", [rel.title])}>
-                          <SmartImage
-                            src={rel.urls.medium || rel.urls.large || rel.urls.thumb || getPixivCurrentPageUrl(rel, 0)}
-                            alt={rel.title}
-                            className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                          />
-                          <div data-image-action-caption className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent p-1 text-left text-mini text-white">
-                            <p className="truncate font-semibold">{rel.title}</p>
-                          </div>
-                        </button>
-                        <ImageShareOverlay imageUrl={buildPixivMediaUrl(rel, 0, 'original')} filename={`pixiv-${rel.id}-p1.png`} favorite={collectionGroup(rel)} notify={notify} />
-                      </PressRevealSurface>
-                    ))}
+                    {relatedItems.map(rel => {
+                      const relPageCount = pixivPageCount(rel);
+                      const relIsAi = isPixivAiIllust(rel);
+                      return (
+                        <PressRevealSurface
+                          key={rel.id}
+                          className="appearance-media group relative aspect-[3/4] overflow-hidden rounded-lg border border-gray-200 bg-gray-100 dark:border-gray-700 dark:bg-gray-800 hover:border-indigo-500"
+                        >
+                          <button type="button" onClick={() => openDetail(rel)} className="h-full w-full" aria-label={t("查看相关作品 {0}", [rel.title])}>
+                            <SmartImage
+                              src={rel.urls.medium || rel.urls.large || rel.urls.thumb || getPixivCurrentPageUrl(rel, 0)}
+                              alt={rel.title}
+                              className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                            />
+                            {relIsAi && (
+                              <span
+                                data-pixiv-ai-badge="true"
+                                title={t("AI 作品")}
+                                className="pointer-events-none absolute left-1.5 top-1.5 z-10 rounded bg-indigo-600/90 px-1 py-0.5 text-mini font-bold leading-none text-white shadow-sm"
+                              >
+                                AI
+                              </span>
+                            )}
+                            <div data-image-action-caption className="absolute inset-x-0 bottom-0 flex items-center gap-1 bg-gradient-to-t from-black/80 to-transparent p-1 text-left text-mini text-white">
+                              <p className="min-w-0 flex-1 truncate font-semibold">{rel.title}</p>
+                              {relPageCount > 1 && <span className="flex-none opacity-85 tabular-nums">{t("{0}页", [relPageCount])}</span>}
+                            </div>
+                          </button>
+                          <ImageShareOverlay imageUrl={buildPixivMediaUrl(rel, 0, 'original')} filename={`pixiv-${rel.id}-p1.png`} favorite={collectionGroup(rel)} notify={notify} />
+                        </PressRevealSurface>
+                      );
+                    })}
                   </div>
                 ) : !loadingRelated && !relatedError && (
                   <p className="text-center text-meta text-gray-400">{t("暂无相关推荐")}</p>

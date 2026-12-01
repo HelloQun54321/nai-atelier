@@ -49336,5 +49336,11 @@
     "Page {0} prompt not indexed on AITag",
     "AITag に {0} ページ目のプロンプトはありません",
     "AITag에 {0}페이지 프롬프트가 없습니다"
+  ],
+  "AI 作品": [
+    "AI 作品",
+    "AI-generated",
+    "AI生成作品",
+    "AI 작품"
   ]
 }

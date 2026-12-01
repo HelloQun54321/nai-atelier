@@ -52,7 +52,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); delete document.documentElem
 
 it('多页大图按钮与键盘翻页同步详情页，下载跟随当前页并保留来源', async () => {
   render(<PixivGallery active currentUser={{ id: 'owner' } as User} notify={vi.fn()} onNavigateToPlayground={vi.fn()} />);
-  fireEvent.click(await screen.findByRole('button', { name: /synthetic artwork.*artist/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /synthetic artwork/ }));
   fireEvent.click(await screen.findByRole('button', { name: '放大查看 Pixiv 图片' }));
   const dialog = screen.getByRole('dialog', { name: '图片预览' });
   expect(within(dialog).getByText('1 / 2')).toBeTruthy();
@@ -73,7 +73,7 @@ it.each(['masonry', 'portrait', 'square'].flatMap(layout => [true, false].map(fr
     title: '足迹作品 ' + index, artistName: 'synthetic artist', previewUrl: '', sampleUrl: '', tags: [], viewedAt: 1,
   })));
   const { container } = render(<PixivGallery active currentUser={{ id: 'owner' } as User} notify={vi.fn()} onNavigateToPlayground={vi.fn()} />);
-  await screen.findByRole('button', { name: /synthetic artwork.*artist/ });
+  await screen.findByRole('button', { name: /synthetic artwork/ });
   expect(container.querySelector('[data-toolbar-count-badge]')?.textContent).toBe('1');
   expect(container.querySelector('article')!.style.contentVisibility).toBe('');
   fireEvent.click(screen.getAllByRole('button', { name: '足迹' })[0]);
@@ -90,7 +90,7 @@ it.each(['masonry', 'portrait', 'square'].flatMap(layout => [true, false].map(fr
     const props = masonryRender.mock.lastCall![0];
     expect(props.stableColumns).toBe(true);
     expect(props.items.map(props.getItemKey)).toEqual(['pixiv:1', 'pixiv:2', 'pixiv:3', 'pixiv:4']);
-    expect(props.estimateItemHeight(props.items[0], 200)).toBe(frosted ? 302 : 352);
+    expect(props.estimateItemHeight(props.items[0], 200)).toBe(frosted ? 302 : 336);
     expect(cards[0].parentElement).toBe(cards[1].parentElement);
   }
 });
@@ -190,13 +190,13 @@ it('手动连接失败保留地址并允许原输入重试', async () => {
 it.each([false, true])('足迹=%s：卡片取首图且不打开详情，详情分享跟随当前页', async history => {
   vi.mocked(galleryHistoryService.getHistory).mockReturnValue([{ id: 'pixiv:100', source: 'pixiv', sourceId: '100', title: illust.title, artistName: illust.user.name, previewUrl: '', sampleUrl: illust.metaPages[0], tags: [], viewedAt: 1 }]);
   const { container } = render(<PixivGallery active currentUser={{ id: 'owner' } as User} notify={vi.fn()} onNavigateToPlayground={vi.fn()} />);
-  const open = await screen.findByRole('button', { name: /synthetic artwork.*artist/ });
+  const open = await screen.findByRole('button', { name: /synthetic artwork/ });
   if (history) fireEvent.click(screen.getAllByRole('button', { name: '足迹' })[0]);
-  const card = screen.getByRole('button', { name: /synthetic artwork.*artist/ }).closest('article')!;
+  const card = screen.getByRole('button', { name: /synthetic artwork/ }).closest('article')!;
   fireEvent.click(within(card).getByRole('button', { name: '复制图片' }));
   await waitFor(() => expect(copySharedImage).toHaveBeenLastCalledWith('/api/media?source=' + encodeURIComponent(illust.metaPages[0]) + '&variant=original', false));
   expect(galleryHistoryService.recordView).not.toHaveBeenCalled();
-  fireEvent.click(history ? within(card).getByRole('button', { name: /synthetic artwork.*artist/ }) : open);
+  fireEvent.click(history ? within(card).getByRole('button', { name: /synthetic artwork/ }) : open);
   const firstSurface = container.querySelector('img[alt="synthetic artwork 第 1 页"]')!.closest('.press-reveal-surface')!;
   longPress(firstSurface);
   expect(firstSurface.getAttribute('data-press-revealed')).toBe('true');
@@ -211,7 +211,7 @@ it('相关推荐沿用首图取用，复制图片不切换当前详情', async (
   const related = { ...illust, id: '102', title: 'related synthetic', metaPages: ['https://i.pximg.net/related.png'] };
   vi.mocked(pixivService.feed).mockImplementation(async mode => ({ mode, items: mode === 'related' ? [related] : [illust], nextCursor: null, nextUrl: null, fetchedAt: Date.now() }));
   render(<PixivGallery active currentUser={{ id: 'owner' } as User} notify={vi.fn()} onNavigateToPlayground={vi.fn()} />);
-  fireEvent.click(await screen.findByRole('button', { name: /synthetic artwork.*artist/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /synthetic artwork/ }));
   const open = await screen.findByRole('button', { name: '查看相关作品 related synthetic' });
   const card = open.closest('.press-reveal-surface')!;
   fireEvent.click(within(card as HTMLElement).getByRole('button', { name: '复制图片' }));
@@ -246,7 +246,7 @@ it('主列表外的相关推荐可连续打开详情，返回后主列表仍能�
   }));
 
   const { container } = render(<PixivGallery active currentUser={{ id: 'owner' } as User} notify={vi.fn()} onNavigateToPlayground={vi.fn()} />);
-  fireEvent.click(await screen.findByRole('button', { name: /synthetic artwork.*artist/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /synthetic artwork/ }));
   const detailBody = container.querySelector<HTMLElement>('.aitag-detail-panel--open > .overflow-y-auto')!;
   detailBody.scrollTop = 500;
   const relatedButton = await screen.findByRole('button', { name: '查看相关作品 第一条推荐' });
@@ -272,8 +272,8 @@ it('主列表外的相关推荐可连续打开详情，返回后主列表仍能�
   expect(pixivService.feed).toHaveBeenLastCalledWith('related', { params: { illust_id: '202' } });
 
   fireEvent.click(screen.getByRole('button', { name: '关闭' }));
-  expect(screen.getByRole('button', { name: /主列表第二件.*artist/ })).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: /主列表第二件.*artist/ }));
+  expect(screen.getByRole('button', { name: /主列表第二件/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /主列表第二件/ }));
   await waitFor(() => expect(screen.getByRole('link', { name: '查看原帖' }).getAttribute('href')).toBe('https://www.pixiv.net/artworks/101'));
   expect(pixivService.feed).toHaveBeenLastCalledWith('related', { params: { illust_id: '101' } });
 });
@@ -286,10 +286,10 @@ it.each(['masonry', 'portrait', 'square', 'history'])('Pixiv %s 卡片沿用 AIT
     artistName: work.user.name, previewUrl: '', sampleUrl: '', tags: [], viewedAt: 1,
   })));
   render(<PixivGallery active currentUser={{ id: 'owner' } as User} notify={vi.fn()} onNavigateToPlayground={vi.fn()} />);
-  await screen.findByRole('button', { name: /synthetic artwork.*artist/ });
+  await screen.findByRole('button', { name: /synthetic artwork/ });
   if (layout === 'history') fireEvent.click(screen.getAllByRole('button', { name: '足迹' })[0]);
-  const first = screen.getByRole('button', { name: /synthetic artwork.*artist/ });
-  const second = screen.getByRole('button', { name: /second artwork.*artist/ });
+  const first = screen.getByRole('button', { name: /synthetic artwork/ });
+  const second = screen.getByRole('button', { name: /second artwork/ });
   const cards = [first.closest('article')!, second.closest('article')!];
   if (layout !== 'history') cards.forEach(card => expect(within(card).getByText('2页')).toBeTruthy());
   const { root, scrollCalls } = mockGalleryGeometry(cards, () => document.querySelector('.aitag-detail-panel--open') ? -600 : 0);
@@ -312,7 +312,7 @@ it.each(['masonry', 'portrait', 'square', 'history'])('Pixiv %s 卡片沿用 AIT
 
 it('Pixiv 卡片一键收藏全组，详情爱心只收藏当前页并保留原站标签', async () => {
   const { container } = render(<PixivGallery active currentUser={{ id: 'owner', username: 'test' } as User} notify={vi.fn()} onNavigateToPlayground={vi.fn()} />);
-  const open = await screen.findByRole('button', { name: /synthetic artwork.*artist/ });
+  const open = await screen.findByRole('button', { name: /synthetic artwork/ });
   fireEvent.click(within(open.closest('article')!).getByRole('button', { name: '收藏整个作品组' }));
   await waitFor(() => expect(toggleCollectionTarget).toHaveBeenCalledOnce());
   const group = vi.mocked(toggleCollectionTarget).mock.calls[0][0];
@@ -334,7 +334,7 @@ it('Pixiv 卡片一键收藏全组，详情爱心只收藏当前页并保留原�
 it('作者名直接进入全集，站内心形收藏与本地灵感保存区分，执行中阻止重复并保持状态', async () => {
   const notify = vi.fn();
   render(<PixivGallery active currentUser={{ id: 'owner', username: 'test' } as User} notify={notify} onNavigateToPlayground={vi.fn()} />);
-  fireEvent.click(await screen.findByRole('button', { name: /synthetic artwork.*artist/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /synthetic artwork/ }));
   await waitFor(() => expect(screen.getByRole('button', { name: '复制 Pixiv 标签' })).toBeTruthy());
   expect(screen.queryByRole('button', { name: '作者全集' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '查看 artist 的作者全集' }));
@@ -387,7 +387,7 @@ it('主列表触底失败保留旧卡并停止自动请求，主动重试继续�
   });
   const notify = vi.fn();
   render(<PixivGallery active currentUser={{ id: 'owner' } as User} notify={notify} onNavigateToPlayground={vi.fn()} />);
-  await screen.findByRole('button', { name: /synthetic artwork.*artist/ });
+  await screen.findByRole('button', { name: /synthetic artwork/ });
   await waitFor(() => expect(pixivService.feed).toHaveBeenCalledTimes(2)); // 首屏只预取下一页。
   const observer = observers.find(value => value.targets.size && value.root instanceof HTMLElement && value.root.tagName === 'MAIN')!;
   expect(observer).toBeTruthy();
@@ -395,10 +395,10 @@ it('主列表触底失败保留旧卡并停止自动请求，主动重试继续�
   await waitFor(() => expect(notify).toHaveBeenCalledWith('分页连接失败', 'error'));
   expect(pixivService.feed).toHaveBeenCalledTimes(3);
   expect(observers.filter(value => value.targets.size && value.root === observer.root)).toHaveLength(0);
-  expect(screen.getByRole('button', { name: /synthetic artwork.*artist/ })).toBeTruthy();
+  expect(screen.getByRole('button', { name: /synthetic artwork/ })).toBeTruthy();
   fail = false;
   fireEvent.click(screen.getByRole('button', { name: '加载更多' }));
-  await screen.findByRole('button', { name: /后续作品.*artist/ });
+  await screen.findByRole('button', { name: /后续作品/ });
   expect(pixivService.feed).toHaveBeenLastCalledWith('recommended', expect.objectContaining({ cursor: 'cursor-2' }));
   expect(screen.queryByRole('button', { name: '加载更多' })).toBeNull();
 });
@@ -419,7 +419,7 @@ it('相关推荐完整显示超过9项，详情触底按游标追加、失败停
       nextCursor: mode === 'related' && !options?.cursor ? 'related-2' : null, nextUrl: null, fetchedAt: 1 };
   });
   render(<PixivGallery active currentUser={{ id: 'owner' } as User} notify={vi.fn()} onNavigateToPlayground={vi.fn()} />);
-  fireEvent.click(await screen.findByRole('button', { name: /synthetic artwork.*artist/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /synthetic artwork/ }));
   await screen.findByRole('button', { name: '查看相关作品 推荐作品 11' });
   expect(screen.getAllByRole('button', { name: /^查看相关作品/ })).toHaveLength(12);
   const observer = observers.find(value => value.targets.size && value.root instanceof HTMLElement && value.root.closest('aside'))!;
@@ -438,7 +438,7 @@ it('相关推荐完整显示超过9项，详情触底按游标追加、失败停
 
 it('排行榜日期跨榜单与顶栏收起保留，清除恢复默认且切换足迹隐藏子栏', async () => {
   render(<PixivGallery active currentUser={{ id: 'owner' } as User} notify={vi.fn()} onNavigateToPlayground={vi.fn()} />);
-  await screen.findByRole('button', { name: /synthetic artwork.*artist/ });
+  await screen.findByRole('button', { name: /synthetic artwork/ });
   fireEvent.click(screen.getAllByRole('button', { name: '排行榜' })[0]);
   const dateInput = await screen.findByLabelText('历史日期:') as HTMLInputElement;
 
@@ -471,7 +471,7 @@ it('排行榜日期跨榜单与顶栏收起保留，清除恢复默认且切换�
 it('八个排行榜入口传入各自的 Pixiv ranking_mode', async () => {
   vi.mocked(pixivService.feed).mockImplementation(async mode => ({ mode, items: [illust], nextCursor: null, nextUrl: null, fetchedAt: 1 }));
   render(<PixivGallery active currentUser={{ id: 'owner' } as User} notify={vi.fn()} onNavigateToPlayground={vi.fn()} />);
-  await screen.findByRole('button', { name: /synthetic artwork.*artist/ });
+  await screen.findByRole('button', { name: /synthetic artwork/ });
   fireEvent.click(screen.getAllByRole('button', { name: '排行榜' })[0]);
   const modes = [
     ['AI 专榜', 'day_ai'], ['日榜', 'day'], ['周榜', 'week'], ['月榜', 'month'],
@@ -504,7 +504,7 @@ it.each([
   });
 
   const { container } = render(<PixivGallery active currentUser={{ id: 'owner' } as User} notify={vi.fn()} onNavigateToPlayground={vi.fn()} />);
-  await screen.findByRole('button', { name: /synthetic artwork.*artist/ });
+  await screen.findByRole('button', { name: /synthetic artwork/ });
   fireEvent.click(screen.getAllByRole('button', { name: '排行榜' })[0]);
   if (rankingMode !== 'day_ai') fireEvent.click(await screen.findByRole('button', { name: rankingLabel }));
   await waitFor(() => expect(container.querySelectorAll('[data-gallery-work-id]')).toHaveLength(pageSizes[0]));
@@ -542,7 +542,7 @@ it('切换榜单首屏加载时锁住旧游标，成功结果生效且加载／�
   });
 
   const { container } = render(<PixivGallery active currentUser={{ id: 'owner' } as User} notify={vi.fn()} onNavigateToPlayground={vi.fn()} />);
-  await screen.findByRole('button', { name: /synthetic artwork.*artist/ });
+  await screen.findByRole('button', { name: /synthetic artwork/ });
   fireEvent.click(screen.getAllByRole('button', { name: '排行榜' })[0]);
   await screen.findByRole('button', { name: '加载更多' });
   await waitFor(() => expect(staleCursorCalls).toBe(1));
@@ -557,7 +557,7 @@ it('切换榜单首屏加载时锁住旧游标，成功结果生效且加载／�
   expect(pixivService.feed).toHaveBeenLastCalledWith('ranking', { cursor: undefined, params: { ranking_mode: 'day' } });
 
   await act(async () => { finishDay({ mode: 'ranking', items: [{ ...illust, id: 'day-first', title: '日榜新首屏' }], nextCursor: null, nextUrl: null, fetchedAt: 2 }); });
-  expect(screen.getByRole('button', { name: /日榜新首屏.*artist/ })).toBeTruthy();
+  expect(screen.getByRole('button', { name: /日榜新首屏/ })).toBeTruthy();
   expect(container.querySelector('[data-gallery-work-id="old-page"]')).toBeNull();
   expect(screen.getByText('本期榜单已加载完，共 1 件作品')).toBeTruthy();
 
