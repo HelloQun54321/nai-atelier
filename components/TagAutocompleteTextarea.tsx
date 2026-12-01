@@ -243,6 +243,10 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
   const [translationError, setTranslationError] = useState('');
   const [translationRevision, setTranslationRevision] = useState(0);
   const [selectedTagIds, setSelectedTagIds] = useState<Set<string>>(new Set());
+  const selectionAnchorRef = useRef<{ anchorId: string | null; baseIds: Set<string> }>({
+    anchorId: null,
+    baseIds: new Set(),
+  });
   const [mutedTags, setMutedTags] = useState<MutedPromptTag[]>([]);
   const mutedIdRef = useRef(0);
   const [tagInput, setTagInput] = useState('');
@@ -336,9 +340,51 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
       <Info aria-hidden="true" className="h-3.5 w-3.5" />
     </button>;
   };
-  const selectUnitWithKeyboard = (event: React.KeyboardEvent<HTMLElement>) => {
+  const getUnitSpanAt = (tokens: readonly PromptTagToken[], index: number): [number, number] => {
+    const groupId = tokens[index]?.groupId;
+    if (!groupId) return [index, index];
+    let start = index;
+    let end = index;
+    while (start > 0 && tokens[start - 1].groupId === groupId) start--;
+    while (end + 1 < tokens.length && tokens[end + 1].groupId === groupId) end++;
+    return [start, end];
+  };
+  const selectTagUnit = (unitIds: readonly string[], shiftKey: boolean) => {
+    if (!unitIds.length) return;
+    setSelectedTagIds(current => {
+      const anchorId = selectionAnchorRef.current.anchorId;
+      const anchorIndex = shiftKey && anchorId ? promptTokens.findIndex(token => token.id === anchorId) : -1;
+      const targetIndex = promptTokens.findIndex(token => token.id === unitIds[0]);
+
+      if (shiftKey && anchorIndex >= 0 && targetIndex >= 0) {
+        const [anchorStart, anchorEnd] = getUnitSpanAt(promptTokens, anchorIndex);
+        const [targetStart, targetEnd] = getUnitSpanAt(promptTokens, targetIndex);
+        const rangeStart = Math.min(anchorStart, targetStart);
+        const rangeEnd = Math.max(anchorEnd, targetEnd);
+        const validIds = new Set(promptTokens.map(token => token.id));
+        const next = new Set([...selectionAnchorRef.current.baseIds].filter(id => validIds.has(id)));
+        for (let i = rangeStart; i <= rangeEnd; i++) next.add(promptTokens[i].id);
+        return next;
+      }
+
+      const allSelected = unitIds.every(id => current.has(id));
+      const next = new Set(current);
+      unitIds.forEach(id => (allSelected ? next.delete(id) : next.add(id)));
+      if (!allSelected) {
+        selectionAnchorRef.current = { anchorId: unitIds[0], baseIds: new Set(next) };
+      } else {
+        const remainingAnchor = anchorId && !unitIds.includes(anchorId) && next.has(anchorId)
+          ? anchorId
+          : [...next].at(-1) ?? null;
+        selectionAnchorRef.current = { anchorId: remainingAnchor, baseIds: new Set(next) };
+      }
+      return next;
+    });
+  };
+  const selectUnitWithKeyboard = (event: React.KeyboardEvent<HTMLElement>, unitIds: readonly string[]) => {
     if (event.target === event.currentTarget && !event.nativeEvent.isComposing && (event.key === 'Enter' || event.key === ' ')) {
-      event.preventDefault(); event.currentTarget.click();
+      event.preventDefault();
+      selectTagUnit(unitIds, event.shiftKey);
     }
   };
 
@@ -347,6 +393,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
     historyRef.current = { value, past: [], future: [], typedAt: 0 };
     setClearActionState(null);
     neutralGroupsRef.current = { value, groups: [] };
+    selectionAnchorRef.current = { anchorId: null, baseIds: new Set() };
     setSelectedTagIds(new Set());
     setMutedTags([]);
     setTagInput('');
@@ -385,6 +432,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
     history.typedAt = 0;
     setClearActionState(current => current === 'cleared' && !redo ? 'undone' : current === 'undone' && redo ? 'cleared' : null);
     neutralGroupsRef.current = { value: next, groups: [] };
+    selectionAnchorRef.current = { anchorId: null, baseIds: new Set() };
     setSelectedTagIds(new Set());
     setTagInput('');
     setInsertionIndex(null);
@@ -531,6 +579,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
 
   const clearSelection = () => {
     neutralGroupsRef.current.groups = [];
+    selectionAnchorRef.current = { anchorId: null, baseIds: new Set() };
     setSelectedTagIds(new Set());
   };
   const clearPrompt = () => {
@@ -688,6 +737,12 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
       const next = new Set([...current].filter(id => validIds.has(id)));
       return next.size === current.size ? current : next;
     });
+    if (selectionAnchorRef.current.anchorId && !validIds.has(selectionAnchorRef.current.anchorId)) {
+      selectionAnchorRef.current.anchorId = null;
+    }
+    if (selectionAnchorRef.current.baseIds.size) {
+      selectionAnchorRef.current.baseIds = new Set([...selectionAnchorRef.current.baseIds].filter(id => validIds.has(id)));
+    }
   }, [promptTokens, selectedTagIds]);
 
   const commitWeightInput = () => {
@@ -1041,7 +1096,9 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
       if (!tagAssistEnabled || !showTranslations) return;
       if ((event.ctrlKey || event.metaKey) && !field && key === 'a') {
         event.preventDefault();
-        setSelectedTagIds(new Set(promptTokens.map(token => token.id)));
+        const allIds = new Set(promptTokens.map(token => token.id));
+        selectionAnchorRef.current = { anchorId: promptTokens[0]?.id ?? null, baseIds: new Set(allIds) };
+        setSelectedTagIds(allIds);
       }
       if (event.key === 'Escape' && selectedTagIds.size > 0) { event.preventDefault(); event.stopPropagation(); clearSelection(); }
     }}>
@@ -1201,15 +1258,12 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                     <span key={`unit:${item.id}`} className="relative inline-flex max-w-full items-start">
                       {unitLeadingSlot}
                       <div
-                        role="button" tabIndex={0} data-agent-interaction="double_click" onKeyDown={selectUnitWithKeyboard}
+                        role="button" tabIndex={0} data-agent-interaction="double_click" onKeyDown={event => selectUnitWithKeyboard(event, [item.id])}
                         data-warning-tag={warningReason ? 'true' : undefined}
                         title={warningReason}
+                        onMouseDown={event => { if (event.shiftKey) event.preventDefault(); }}
                         onDoubleClick={() => editTag(item)}
-                        onClick={() => setSelectedTagIds(current => {
-                          const next = new Set(current);
-                          if (next.has(item.id)) next.delete(item.id); else next.add(item.id);
-                          return next;
-                        })}
+                        onClick={event => selectTagUnit([item.id], event.shiftKey)}
                         className={`relative inline-flex min-w-0 max-w-full flex-col rounded-md border px-2 py-1 text-left leading-tight transition-colors ${catalogEntries.has(item.lookupTag) ? 'pr-7' : ''} hover:border-[var(--nai-accent)] ${selected
                           ? 'border-[var(--nai-accent)] bg-[color-mix(in_srgb,var(--nai-accent)_14%,transparent)]'
                           : warningReason
@@ -1245,13 +1299,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                   : last.groupKind === 'brace' ? '}'.repeat(last.groupLevel || 1)
                     : last.groupKind === 'bracket' ? ']'.repeat(last.groupLevel || 1) : '';
                 const groupSelected = members.every(member => selectedTagIds.has(member.id));
-                const toggleGroupSelection = () => setSelectedTagIds(current => {
-                  const groupIds = members.map(member => member.id);
-                  const allSelected = groupIds.every(id => current.has(id));
-                  const next = new Set(current);
-                  groupIds.forEach(id => (allSelected ? next.delete(id) : next.add(id)));
-                  return next;
-                });
+                const groupIds = members.map(member => member.id);
                 const selectedTone = (selected: boolean, hasWarning = false) => selected
                   ? 'text-[var(--nai-accent)]'
                   : hasWarning ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-gray-400';
@@ -1260,8 +1308,9 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                   <span key={`unit:${item.groupId}`} className="relative inline-flex max-w-full items-start">
                     {unitLeadingSlot}
                     <div
-                      role="button" tabIndex={0} onKeyDown={selectUnitWithKeyboard}
-                      onClick={toggleGroupSelection}
+                      role="button" tabIndex={0} onKeyDown={event => selectUnitWithKeyboard(event, groupIds)}
+                      onMouseDown={event => { if (event.shiftKey) event.preventDefault(); }}
+                      onClick={event => selectTagUnit(groupIds, event.shiftKey)}
                       className={`inline-flex max-w-full flex-wrap items-start overflow-hidden rounded-md border text-left leading-tight transition-colors hover:border-[var(--nai-accent)] ${groupSelected
                         ? 'border-[var(--nai-accent)] bg-[color-mix(in_srgb,var(--nai-accent)_14%,transparent)]'
                         : 'appearance-group border-gray-200 bg-white/60 dark:border-gray-700 dark:bg-gray-900/50'}`}

@@ -263,6 +263,42 @@ describe('TagAutocompleteTextarea 输入优先交互', () => {
       delete document.documentElement.dataset.promptTranslationAutoHeight;
     }
   });
+  it('提示词翻译区支持按住 Shift 范围连选、反复收放终点、保留离散已选项并兼容权重组', async () => {
+    render(React.createElement(Harness, { initial: 'alpha, beta, 1.2::gamma, delta::, epsilon', showTranslations: true }));
+    const list = screen.getByLabelText('提示词中文翻译').firstElementChild as HTMLElement;
+    const unitOf = async (label: string) => (await within(list).findByText(label)).closest('[role="button"]') as HTMLElement;
+    const alpha = await unitOf('alpha');
+    const beta = await unitOf('beta');
+    const group = await unitOf('gamma');
+    const epsilon = await unitOf('epsilon');
+    const pressed = () => [alpha, beta, group, epsilon].map(el => el.getAttribute('aria-pressed') === 'true');
+
+    // Shift + mousedown 阻止浏览器误选文字。
+    expect(fireEvent.mouseDown(epsilon, { shiftKey: true })).toBe(false);
+
+    // 点 alpha，再 Shift 点 group -> alpha、beta、整个权重组全部选中。
+    fireEvent.click(alpha);
+    expect(pressed()).toEqual([true, false, false, false]);
+    fireEvent.click(group, { shiftKey: true });
+    expect(pressed()).toEqual([true, true, true, false]);
+
+    // 保持锚点为 alpha，继续 Shift 点 beta -> 范围收缩，权重组自动取消选中。
+    fireEvent.click(beta, { shiftKey: true });
+    expect(pressed()).toEqual([true, true, false, false]);
+
+    // 继续 Shift 点 epsilon -> 范围扩至全部 4 个单元。
+    fireEvent.click(epsilon, { shiftKey: true });
+    expect(pressed()).toEqual([true, true, true, true]);
+
+    // 取消 beta 后再单点 epsilon 建立新锚点，Shift 反向点 group -> 保留 alpha，连选 group..epsilon。
+    fireEvent.click(beta);
+    fireEvent.click(group);
+    fireEvent.click(epsilon); // 取消 epsilon
+    fireEvent.click(epsilon); // 重新选中 epsilon 作为新锚点
+    expect(pressed()).toEqual([true, false, false, true]);
+    fireEvent.click(group, { shiftKey: true });
+    expect(pressed()).toEqual([true, false, true, true]);
+  });
   it('手指在对照框内滑动不会选中 Tag，滚动层保留自己的滚动且不拦截手势', async () => {
     render(React.createElement(Harness, { initial: 'masterpiece, masterpiece lighting', showTranslations: true }));
     const list = screen.getByLabelText('提示词中文翻译').firstElementChild as HTMLElement;
