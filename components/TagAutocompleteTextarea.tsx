@@ -31,6 +31,64 @@ import {
 /** 跟随内容时的上限，再长就内部滚动，避免把预览顶出视口。 */
 const PROMPT_AUTO_HEIGHT_MAX = 'min(60dvh, 28rem)';
 
+const collectScrollPositions = (el: HTMLElement) => {
+  const saved: Array<{ node: HTMLElement; top: number; left: number }> = [];
+  const seen = new Set<HTMLElement>();
+  let parent = el.parentElement;
+  while (parent) {
+    if (!seen.has(parent) && (parent.scrollTop !== 0 || parent.scrollLeft !== 0 || parent.scrollHeight > parent.clientHeight)) {
+      seen.add(parent);
+      saved.push({ node: parent, top: parent.scrollTop, left: parent.scrollLeft });
+    }
+    parent = parent.parentElement;
+  }
+  const scrollingElement = document.scrollingElement as HTMLElement | null;
+  if (scrollingElement && !seen.has(scrollingElement)) {
+    saved.push({ node: scrollingElement, top: scrollingElement.scrollTop, left: scrollingElement.scrollLeft });
+  }
+  return saved;
+};
+
+/**
+ * 测量并更新跟随内容高度，同时锁住自身与所有滚动祖先的滚动位置。
+ * 若直接将高度设为 'auto' 再读取 scrollHeight，同步回流会让外层滚动容器瞬间把 scrollTop
+ * 钳制回顶部（例如在下方点权重菜单加减权重时，视口会直接跳回上方文本输入框）。
+ */
+const fitElementAutoHeight = (
+  el: HTMLElement,
+  maxHeightCss: string,
+  options: { compensateWhenAboveViewport?: boolean } = {},
+) => {
+  const prevScrollTop = el.scrollTop;
+  const prevScrollLeft = el.scrollLeft;
+  const prevRect = el.getBoundingClientRect();
+  const prevHeight = prevRect.height || el.offsetHeight || parseFloat(el.style.height) || 0;
+  const ancestors = collectScrollPositions(el);
+  const anchorAncestor = options.compensateWhenAboveViewport
+    ? ancestors.find(({ node, top }) => top > 0 && prevRect.top < (node === document.scrollingElement ? 0 : node.getBoundingClientRect().top))
+    : undefined;
+
+  el.style.maxHeight = maxHeightCss;
+  el.style.height = 'auto';
+  const computed = getComputedStyle(el);
+  const min = parseFloat(computed.minHeight) || 40;
+  const max = parseFloat(computed.maxHeight) || Infinity;
+  const nextHeight = Math.min(max, Math.max(min, el.scrollHeight));
+  el.style.height = `${nextHeight}px`;
+
+  if (el.scrollTop !== prevScrollTop) el.scrollTop = prevScrollTop;
+  if (el.scrollLeft !== prevScrollLeft) el.scrollLeft = prevScrollLeft;
+
+  const delta = prevHeight > 0 ? nextHeight - prevHeight : 0;
+  for (const { node, top, left } of ancestors) {
+    const targetTop = anchorAncestor?.node === node && Math.abs(delta) >= 1
+      ? Math.max(0, top + delta)
+      : top;
+    if (node.scrollTop !== targetTop) node.scrollTop = targetTop;
+    if (node.scrollLeft !== left) node.scrollLeft = left;
+  }
+};
+
 interface CompletionTarget {
   query: string;
   replaceStart: number;
@@ -412,11 +470,9 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
     const el = textareaRef.current;
     if (!el || !inputAutoHeight) return;
     fittingInputRef.current = true;
-    el.style.maxHeight = resolvedAutoHeightMax;
-    el.style.height = 'auto';
-    const min = parseFloat(getComputedStyle(el).minHeight) || 40;
-    const max = parseFloat(getComputedStyle(el).maxHeight) || Infinity;
-    el.style.height = `${Math.min(max, Math.max(min, el.scrollHeight))}px`;
+    fitElementAutoHeight(el, resolvedAutoHeightMax, {
+      compensateWhenAboveViewport: document.activeElement !== el,
+    });
     requestAnimationFrame(() => { fittingInputRef.current = false; });
   }, [inputAutoHeight, resolvedAutoHeightMax]);
 
@@ -424,11 +480,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
     const el = tagListRef.current;
     if (!el || !translationAutoHeight) return;
     fittingTranslationRef.current = true;
-    el.style.maxHeight = resolvedAutoHeightMax;
-    el.style.height = 'auto';
-    const min = parseFloat(getComputedStyle(el).minHeight) || 40;
-    const max = parseFloat(getComputedStyle(el).maxHeight) || Infinity;
-    el.style.height = `${Math.min(max, Math.max(min, el.scrollHeight))}px`;
+    fitElementAutoHeight(el, resolvedAutoHeightMax);
     requestAnimationFrame(() => { fittingTranslationRef.current = false; });
   }, [translationAutoHeight, resolvedAutoHeightMax]);
 
@@ -1049,7 +1101,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
           onCompositionEnd?.(event);
         }}
       />
-      {hasHighlight && <div ref={highlightRef} aria-hidden="true" data-prompt-highlight-layer className="pointer-events-none absolute overflow-hidden" style={{ WebkitTextFillColor: 'currentColor' }}>
+      {hasHighlight && <div ref={highlightRef} aria-hidden="true" data-prompt-highlight-layer className="pointer-events-none absolute overflow-hidden" style={{ WebkitTextFillColor: 'currentColor', overflowAnchor: 'none' }}>
         {/* 保留原生输入与选区，只用同尺寸文字层显示逐段颜色。 */}
         <div ref={highlightTextRef} style={{ boxSizing: 'border-box', overflowWrap: 'break-word' }}>
           {(() => {

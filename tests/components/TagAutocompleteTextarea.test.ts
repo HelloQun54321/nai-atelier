@@ -208,6 +208,61 @@ describe('TagAutocompleteTextarea 输入优先交互', () => {
     delete document.documentElement.dataset.promptInputAutoHeight;
     delete document.documentElement.dataset.promptTranslationAutoHeight;
   });
+  it('权重菜单加减权重触发跟随高度重算时，不把外层或翻译区滚动位置拉回文本输入框', async () => {
+    document.documentElement.dataset.promptInputAutoHeight = 'true';
+    document.documentElement.dataset.promptTranslationAutoHeight = 'true';
+    const { container } = render(
+      React.createElement('div', { 'data-testid': 'lab-scroller', style: { overflowY: 'auto', height: '300px' } },
+        React.createElement(Harness, { initial: 'masterpiece, best quality', showTranslations: true }),
+      ),
+    );
+    const scroller = container.querySelector('[data-testid="lab-scroller"]') as HTMLElement;
+    const textarea = screen.getByRole('combobox', { name: 'Prompt' }) as HTMLTextAreaElement;
+    const list = screen.getByLabelText('提示词中文翻译').firstElementChild as HTMLElement;
+    const chip = (await within(list).findByText('masterpiece')).closest('[role="button"]') as HTMLElement;
+    fireEvent.click(chip);
+
+    // 模拟浏览器在 height='auto' 后读 scrollHeight 时把滚动容器 clamp 回顶部的真实行为。
+    scroller.scrollTop = 320;
+    list.scrollTop = 140;
+    const origTextareaScrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight');
+    Object.defineProperty(textarea, 'scrollHeight', {
+      configurable: true,
+      get() {
+        if (this.style.height === 'auto') scroller.scrollTop = 0;
+        return 260;
+      },
+    });
+    Object.defineProperty(list, 'scrollHeight', {
+      configurable: true,
+      get() {
+        if (this.style.height === 'auto') {
+          scroller.scrollTop = 0;
+          list.scrollTop = 0;
+        }
+        return 260;
+      },
+    });
+    try {
+      const plusBtn = screen.getByRole('button', { name: '+' });
+      plusBtn.focus();
+      fireEvent.click(plusBtn);
+      await waitFor(() => expect(textarea.value).toBe('{masterpiece}, best quality'));
+      expect(scroller.scrollTop).toBe(320);
+      expect(list.scrollTop).toBe(140);
+      expect(document.activeElement).not.toBe(textarea);
+    } finally {
+      if (origTextareaScrollHeight) {
+        Object.defineProperty(textarea, 'scrollHeight', origTextareaScrollHeight);
+        Object.defineProperty(list, 'scrollHeight', origTextareaScrollHeight);
+      } else {
+        delete (textarea as any).scrollHeight;
+        delete (list as any).scrollHeight;
+      }
+      delete document.documentElement.dataset.promptInputAutoHeight;
+      delete document.documentElement.dataset.promptTranslationAutoHeight;
+    }
+  });
   it('手指在对照框内滑动不会选中 Tag，滚动层保留自己的滚动且不拦截手势', async () => {
     render(React.createElement(Harness, { initial: 'masterpiece, masterpiece lighting', showTranslations: true }));
     const list = screen.getByLabelText('提示词中文翻译').firstElementChild as HTMLElement;
