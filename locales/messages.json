@@ -49300,5 +49300,41 @@
     "Imported: {0}",
     "読み込みました：{0}",
     "가져옴: {0}"
+  ],
+  "查询 AITag 原始提示词": [
+    "查詢 AITag 原始提示詞",
+    "Look up original AITag prompt",
+    "AITag の元プロンプトを検索",
+    "AITag 원본 프롬프트 조회"
+  ],
+  "收起 AITag 提示词": [
+    "收起 AITag 提示詞",
+    "Hide AITag prompt",
+    "AITag プロンプトを閉じる",
+    "AITag 프롬프트 접기"
+  ],
+  "AITag 提示词": [
+    "AITag 提示詞",
+    "AITag Prompt",
+    "AITag プロンプト",
+    "AITag 프롬프트"
+  ],
+  "AITag 未收录该作品": [
+    "AITag 未收錄該作品",
+    "Work not indexed on AITag",
+    "この作品は AITag に登録されていません",
+    "AITag에 등록되지 않은 작품입니다"
+  ],
+  "查询 AITag 提示词失败：{0}": [
+    "查詢 AITag 提示詞失敗：{0}",
+    "Failed to look up AITag prompt: {0}",
+    "AITag プロンプトの取得に失敗しました：{0}",
+    "AITag 프롬프트 조회 실패: {0}"
+  ],
+  "AITag 未收录第 {0} 页的提示词": [
+    "AITag 未收錄第 {0} 頁的提示詞",
+    "Page {0} prompt not indexed on AITag",
+    "AITag に {0} ページ目のプロンプトはありません",
+    "AITag에 {0}페이지 프롬프트가 없습니다"
   ]
 }

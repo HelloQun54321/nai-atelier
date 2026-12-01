@@ -1389,15 +1389,21 @@ const App = () => {
           onNavigateToPlayground={() => handleNavigate('playground', undefined, { externalImport: true })}
           onRefreshInspiration={() => loadInspirations(true)}
         />;
-      case 'pixiv':
+      case 'pixiv': {
+        const entrySession = viewSessionRef.current;
         return <PixivGallery
           active={view === 'pixiv'}
           selectionFocusEnabled={appearancePreferences.gallerySelectionFocus}
           currentUser={currentUser}
           notify={notify}
           onNavigateToPlayground={() => handleNavigate('playground', undefined, { externalImport: true })}
+          onCreateArtistChain={handleCreateChainFromAitag}
+          onNavigateToChains={() => {
+            if (viewSessionRef.current === entrySession) void handleNavigate('list');
+          }}
           onRefreshInspiration={() => loadInspirations(true)}
         />;
+      }
       case 'codex': {
         const entrySession = viewSessionRef.current;
         return <CodexGallery

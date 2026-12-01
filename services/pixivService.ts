@@ -40,6 +40,8 @@ export interface PixivIllust {
   caption: string;
   restrict: number;
   xRestrict: number;
+  /** Pixiv 官方 AI 标识（2 表示 AI 生成，1 表示非 AI，0/缺失为未标注）。 */
+  aiType?: number;
   isBookmarked?: boolean;
   tags: string[];
   pageCount: number;
@@ -187,6 +189,55 @@ export const pixivService = {
 };
 
 export const pixivArtworkUrl = (illust: PixivIllust): string => `https://www.pixiv.net/artworks/${illust.id}`;
+
+const PIXIV_AI_EXACT_TAGS = new Set([
+  'ai',
+  'aiart',
+  'aigenerated',
+  'aiillust',
+  'aiillustration',
+  'novelai',
+  'novelaidiffusion',
+  'nai',
+  'naidiffusion',
+  'stablediffusion',
+  'comfyui',
+  'midjourney',
+  'nijijourney',
+  'ai生成',
+  'ai生成作品',
+  'ai绘画',
+  'ai繪畫',
+  'ai绘图',
+  'ai繪圖',
+  'ai插画',
+  'ai插畫',
+  'aiイラスト',
+  'ai術師',
+  'ai画像',
+  'ai生成イラスト',
+]);
+
+const PIXIV_AI_TAG_PATTERNS = [
+  /^ai[-_\s]?(?:generated|art|illust(?:ration)?|生成|绘画|繪畫|绘图|繪圖|插画|插畫|イラスト|術師|画像)/i,
+  /^novel[-_\s]?ai(?:[-_\s]?v?\d+(?:\.\d+)?|[-_\s]?diffusion|生成|$)/i,
+  /^nai(?:[-_\s]?v?\d+(?:\.\d+)?|[-_\s]?diffusion)$/i,
+  /^(?:stable[-_\s]?diffusion|comfyui|midjourney|nijijourney)(?:[-_\s]?v?\d+(?:\.\d+)?)?$/i,
+];
+
+/** 识别 Pixiv 作品是否为 AI 生成：优先官方 aiType === 2，其次常见 AI 标签兜底（避免误伤 maid/nail 等普通词）。 */
+export const isPixivAiIllust = (illust?: Pick<PixivIllust, 'aiType' | 'tags'> | null): boolean => {
+  if (!illust) return false;
+  if (illust.aiType === 2) return true;
+  if (!Array.isArray(illust.tags) || illust.tags.length === 0) return false;
+  return illust.tags.some(rawTag => {
+    const trimmed = String(rawTag || '').trim();
+    if (!trimmed) return false;
+    const compact = trimmed.toLowerCase().replace(/[\s_-]+/g, '');
+    if (PIXIV_AI_EXACT_TAGS.has(compact)) return true;
+    return PIXIV_AI_TAG_PATTERNS.some(pattern => pattern.test(trimmed));
+  });
+};
 
 export const pixivPageCount = (illust: PixivIllust): number => Math.max(1, illust.metaPages.length || illust.pageCount || 1);
 

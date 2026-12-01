@@ -133,38 +133,45 @@ export const sanitizePixivNextUrl = (value, { maxLength = MAX_CURSOR_LENGTH, vie
 
 // ---- Pixiv 响应规范化（年龄分级不做过滤，原样透传 x_restrict） ----
 
-const normalizeIllust = illust => ({
-  id: String(illust.id ?? ''),
-  title: String(illust.title ?? ''),
-  type: String(illust.type ?? 'illust'),
-  caption: String(illust.caption ?? ''),
-  restrict: Number(illust.restrict) || 0,
-  xRestrict: Number(illust.x_restrict ?? illust.xRestrict) || 0,
-  isBookmarked: Boolean(illust.is_bookmarked ?? illust.isBookmarked ?? false),
-  tags: Array.isArray(illust.tags)
-    ? illust.tags.map(tag => String(typeof tag === 'string' ? tag : tag?.name ?? '')).filter(Boolean)
-    : [],
-  pageCount: Math.max(1, Number(illust.page_count) || 1),
-  width: Number(illust.width) || 0,
-  height: Number(illust.height) || 0,
-  totalBookmarks: Number(illust.total_bookmarks) || 0,
-  totalViews: Number(illust.total_view) || 0,
-  createDate: String(illust.create_date ?? ''),
-  user: {
-    id: String(illust.user?.id ?? ''),
-    name: String(illust.user?.name ?? ''),
-    account: String(illust.user?.account ?? ''),
-  },
-  urls: {
-    thumb: String(illust.image_urls?.square_medium ?? ''),
-    medium: String(illust.image_urls?.medium ?? ''),
-    large: String(illust.image_urls?.large ?? ''),
-    original: String(illust.meta_single_page?.original_image_url ?? illust.meta_pages?.[0]?.image_urls?.original ?? ''),
-  },
-  metaPages: Array.isArray(illust.meta_pages)
-    ? illust.meta_pages.map(page => String(page?.image_urls?.original ?? '')).filter(Boolean)
-    : [],
-});
+const normalizeIllust = illust => {
+  const rawAiType = illust.illust_ai_type ?? illust.aiType;
+  const parsedAiType = rawAiType !== undefined && rawAiType !== null && rawAiType !== ''
+    ? Number(rawAiType)
+    : undefined;
+  return {
+    id: String(illust.id ?? ''),
+    title: String(illust.title ?? ''),
+    type: String(illust.type ?? 'illust'),
+    caption: String(illust.caption ?? ''),
+    restrict: Number(illust.restrict) || 0,
+    xRestrict: Number(illust.x_restrict ?? illust.xRestrict) || 0,
+    ...(Number.isFinite(parsedAiType) ? { aiType: parsedAiType } : {}),
+    isBookmarked: Boolean(illust.is_bookmarked ?? illust.isBookmarked ?? false),
+    tags: Array.isArray(illust.tags)
+      ? illust.tags.map(tag => String(typeof tag === 'string' ? tag : tag?.name ?? '')).filter(Boolean)
+      : [],
+    pageCount: Math.max(1, Number(illust.page_count) || 1),
+    width: Number(illust.width) || 0,
+    height: Number(illust.height) || 0,
+    totalBookmarks: Number(illust.total_bookmarks) || 0,
+    totalViews: Number(illust.total_view) || 0,
+    createDate: String(illust.create_date ?? ''),
+    user: {
+      id: String(illust.user?.id ?? ''),
+      name: String(illust.user?.name ?? ''),
+      account: String(illust.user?.account ?? ''),
+    },
+    urls: {
+      thumb: String(illust.image_urls?.square_medium ?? ''),
+      medium: String(illust.image_urls?.medium ?? ''),
+      large: String(illust.image_urls?.large ?? ''),
+      original: String(illust.meta_single_page?.original_image_url ?? illust.meta_pages?.[0]?.image_urls?.original ?? ''),
+    },
+    metaPages: Array.isArray(illust.meta_pages)
+      ? illust.meta_pages.map(page => String(page?.image_urls?.original ?? '')).filter(Boolean)
+      : [],
+  };
+};
 
 export const normalizePixivResponse = (payload, mode) => {
   const raw = payload && typeof payload === 'object' ? payload : {};

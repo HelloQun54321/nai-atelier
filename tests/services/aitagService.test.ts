@@ -7,6 +7,7 @@ import {
   getAitagMetadataText,
   buildAitagImageUrl,
   buildAitagPreviewUrl,
+  extractAitagImagePageIndex,
   extractAitagPrompt,
   hasAitagImagePrompt,
   aitagPromptHasArtistTags,
@@ -19,12 +20,14 @@ import {
   getAitagWorkAuthorId,
   getAitagWorkAuthorName,
   getAitagWorkReferenceUsage,
+  matchAitagImageForPage,
   matchesAitagAuthorFilter,
   matchesAitagPromptQuery,
   mergeAitagWorks,
   parseAitagPromptQuery,
   type AitagImage,
 } from '../../services/aitagService';
+import { isPixivAiIllust } from '../../services/pixivService';
 
 describe('mergeAitagWorks', () => {
   it('同页及跨页重复只留一项，保持首次位置并更新摘要，不丢已就绪首图', () => {
@@ -341,5 +344,64 @@ describe('AITag 本地筛选辅助', () => {
     expect(matchesAitagAuthorFilter(altFields, 'studio')).toBe(true);
     const merged = mergeAitagWorks([{ id: 101, userId: 1049807, userName: 'Frost' }], [{ id: 101, title: 'refreshed' }]);
     expect(merged[0]).toMatchObject({ id: 101, userId: 1049807, userName: 'Frost', title: 'refreshed' });
+  });
+});
+
+describe('Pixiv 按需查询 AITag：AI 作品识别、页码匹配与只读查询', () => {
+  const mkImage = (fileName: string, extra: Partial<AitagImage> = {}): AitagImage => ({
+    id: 1,
+    work_id: 12345,
+    author_id: 99,
+    image_type: 'NAI',
+    file_name: fileName,
+    ...extra,
+  });
+
+  it('AI 作品识别优先采用 aiType === 2，其次常见 AI 标签兜底且不误伤普通词', () => {
+    expect(isPixivAiIllust({ aiType: 2, tags: ['1girl'] })).toBe(true);
+    expect(isPixivAiIllust({ aiType: 1, tags: ['1girl', 'maid', 'nail_polish', 'saint', 'long_hair'] })).toBe(false);
+    expect(isPixivAiIllust({ aiType: 0, tags: ['原创', '風景'] })).toBe(false);
+    expect(isPixivAiIllust({ tags: ['AI生成'] })).toBe(true);
+    expect(isPixivAiIllust({ tags: ['AI-generated'] })).toBe(true);
+    expect(isPixivAiIllust({ tags: ['NovelAI'] })).toBe(true);
+    expect(isPixivAiIllust({ tags: ['NAI4.5'] })).toBe(true);
+    expect(isPixivAiIllust({ tags: ['AIイラスト'] })).toBe(true);
+    expect(isPixivAiIllust({ tags: ['maid', 'train', 'rainbow', 'kawaii'] })).toBe(false);
+    expect(isPixivAiIllust(null)).toBe(false);
+  });
+
+  it('页码匹配优先按 p{index} 精确对应，稀疏页不张冠李戴，无页码编号时按序兜底', () => {
+    expect(extractAitagImagePageIndex(mkImage('12345_p0'))).toBe(0);
+    expect(extractAitagImagePageIndex(mkImage('12345_p12.webp'))).toBe(12);
+    expect(extractAitagImagePageIndex(mkImage('cover'))).toBeNull();
+
+    const sparse = [mkImage('12345_p2'), mkImage('12345_p0')];
+    expect(matchAitagImageForPage(sparse, 0)?.file_name).toBe('12345_p0');
+    expect(matchAitagImageForPage(sparse, 1)).toBeNull();
+    expect(matchAitagImageForPage(sparse, 2)?.file_name).toBe('12345_p2');
+
+    const unnumbered = [mkImage('img_2'), mkImage('img_1')];
+    expect(matchAitagImageForPage(unnumbered, 0)?.file_name).toBe('img_1');
+    expect(matchAitagImageForPage(unnumbered, 1)?.file_name).toBe('img_2');
+    expect(matchAitagImageForPage(unnumbered, 2)).toBeNull();
+  });
+
+  it('getWorkMetadata 仅请求 metadata_only=1 且透传 AbortSignal', async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ found: false, source: 'remote', detail: null }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    try {
+      const result = await aitagService.getWorkMetadata('12345', { signal: controller.signal });
+      expect(result).toEqual({ found: false, source: 'remote', detail: null });
+      const [input, init] = fetchMock.mock.calls[0];
+      expect(String(input)).toBe('/api/aitag/work/12345?metadata_only=1');
+      expect((init as RequestInit)?.signal).toBe(controller.signal);
+    } finally {
+      fetchMock.mockRestore();
+    }
   });
 });

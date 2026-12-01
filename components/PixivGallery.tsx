@@ -4,10 +4,13 @@ import React, { FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState
 import {
   CircleUserRound,
   Clock,
+  FileSearch,
   Filter,
+  FlaskConical,
   Heart,
   ImagePlus,
   KeyRound,
+  Layers,
   LogIn,
   LoaderCircle,
   RefreshCw,
@@ -18,9 +21,9 @@ import {
   X,
 } from 'lucide-react';
 import { db } from '../services/dbService';
-import { IMPORT_SESSION_KEY, PendingImportData, type BaseImageImport } from '../services/metadataService';
+import { IMPORT_SESSION_KEY, PendingImportData, parseNovelAIMetadata, type BaseImageImport } from '../services/metadataService';
 import { mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
-import { Inspiration, NAIParams, User, type ImageEditOperation } from '../types';
+import { Inspiration, NAIParams, PromptChain, User, type ImageEditOperation } from '../types';
 import { externalImageAnalysis, externalImageDrafts, type ExternalImageTags } from '../services/externalImageTags';
 import { EmptyState, FilterPill, IconButton, MediaCardShell, PageSpinner, ToolbarButton, ToolbarSearch, WorkspaceChrome, WorkspaceToolbar } from './DesignSystem';
 import { ToolbarCountBadge } from './ToolbarCountBadge';
@@ -29,6 +32,7 @@ import { useMobileHistoryLayer } from './MobileUI';
 import { ExternalImageTools } from './ExternalImageTools';
 import { ImageTaggerPanel } from './ImageTaggerPanel';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
+import { PromptLibraryCaptureButton } from './PromptLibraryAccess';
 import { ToolbarPopover, TOOLBAR_MENU_CLASS } from './ToolbarPopover';
 import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
 import { SmartImage } from './SmartImage';
@@ -39,6 +43,22 @@ import { ImageLightbox } from './ImageLightbox';
 import { useGallerySelectionAnchor } from './useGallerySelectionAnchor';
 import { useGalleryLoadMore } from './useGalleryLoadMore';
 import { useKeepAliveScrollRestore } from './useKeepAliveScrollRestore';
+import {
+  AitagImage,
+  AitagWorkDetail,
+  aitagService,
+  buildAitagChainDescription,
+  buildAitagImageUrl,
+  extractAitagPrompt,
+  getAitagGenerationLabels,
+  getAitagMetadataText,
+  getAitagModelBadgeLabel,
+  getAitagModelLabel,
+  matchAitagImageForPage,
+} from '../services/aitagService';
+import { normalizeChainTags } from '../services/chainTags';
+import { useNavigateAfterSave } from '../services/externalSavePreference';
+import { blobToDataUrl } from '../services/labWorkspace';
 import {
   PixivConnectionStatus,
   PixivLoginError,
@@ -51,6 +71,7 @@ import {
   buildPixivMediaUrl,
   buildPixivPreviewMediaUrl,
   getPixivCurrentPageUrl,
+  isPixivAiIllust,
   pixivArtworkUrl,
   pixivPageCount,
   pixivService,
@@ -64,6 +85,8 @@ interface PixivGalleryProps {
   currentUser: User;
   notify: (message: string, type?: 'success' | 'error') => void;
   onNavigateToPlayground: () => void;
+  onCreateArtistChain?: (chain: PromptChain, options?: { openEditor?: boolean }) => Promise<void>;
+  onNavigateToChains?: () => void;
   onRefreshInspiration?: () => void;
 }
 
@@ -103,6 +126,9 @@ const rankingSubModes: { id: PixivRankingSubMode; label: string }[] = [
 const PIXIV_LOGIN_ACTIVE = new Set<PixivLoginState>(['starting', 'awaiting-user', 'exchanging']);
 const PIXIV_LOGIN_TERMINAL = new Set<PixivLoginState>(['connected', 'failed', 'canceled', 'timed-out']);
 const PIXIV_LOGIN_SESSION_KEY = 'pixiv-login-session-id';
+const AITAG_METADATA_CACHE_LIMIT = 100;
+const MAX_PIXIV_COVER_BYTES = 12 * 1024 * 1024;
+const COVER_ERROR_RE = /封面|图片/;
 const isActiveLoginState = (state?: PixivLoginState) => Boolean(state && PIXIV_LOGIN_ACTIVE.has(state));
 
 const formatCount = (value: number) => new Intl.NumberFormat(getLanguage(), {
@@ -110,7 +136,46 @@ const formatCount = (value: number) => new Intl.NumberFormat(getLanguage(), {
   maximumFractionDigits: 1,
 }).format(value);
 
-export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFocusEnabled = true, notify, onNavigateToPlayground, onRefreshInspiration }) => {
+const formatAitagPageSummary = (pageIndex: number, image: AitagImage | null) => {
+  const pageLabel = `P${pageIndex + 1}`;
+  if (!image) return pageLabel;
+  const badge = getAitagModelBadgeLabel(image);
+  if (badge) {
+    const modelText = !/^nai\b/i.test(badge) && /^nai/i.test(String(image.image_type || ''))
+      ? `NAI ${badge}`
+      : badge;
+    return `${pageLabel} · ${modelText}`;
+  }
+  const fallback = getAitagModelLabel(image);
+  return fallback ? `${pageLabel} · ${fallback}` : pageLabel;
+};
+
+/** 优先复用当前 Pixiv 页已加载图源转 data URL 保存封面，避免 Worker 直连 i.pximg.net 403 或额外下载 AITag 图床。 */
+const resolvePixivChainCover = async (illust: PixivIllust, pageIndex: number, matchedImage: AitagImage): Promise<string | undefined> => {
+  const candidates = Array.from(new Set([
+    getMobileOriginalUrl(buildPixivMediaUrl(illust, pageIndex, 'original')),
+    buildPixivPreviewMediaUrl(illust, pageIndex),
+  ].filter(Boolean)));
+  for (const url of candidates) {
+    try {
+      const response = await fetch(url, {
+        cache: 'force-cache',
+        credentials: 'same-origin',
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!response.ok) continue;
+      const blob = await response.blob();
+      if (!blob.size || blob.size > MAX_PIXIV_COVER_BYTES) continue;
+      if (!/^image\/(?:png|jpeg|webp)$/i.test(blob.type)) continue;
+      return await blobToDataUrl(blob);
+    } catch {
+      // 尝试下一个可用图源
+    }
+  }
+  return buildAitagImageUrl(matchedImage) || undefined;
+};
+
+export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFocusEnabled = true, currentUser, notify, onNavigateToPlayground, onCreateArtistChain, onRefreshInspiration }) => {
   useLanguage();
   const imageDisplay = useMobileImageDisplayPreferences('pixiv');
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -137,7 +202,26 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
   const [selectedPage, setSelectedPage] = useState(0);
   const [zoomPage, setZoomPage] = useState<number | null>(null);
   const [reverseOpen, setReverseOpen] = useState(false);
-  useEffect(() => setZoomPage(null), [selectedId]);
+  const [navigateAfterSave] = useNavigateAfterSave();
+  const [aitagDetail, setAitagDetail] = useState<AitagWorkDetail | null>(null);
+  const [loadingAitag, setLoadingAitag] = useState(false);
+  const [savingAitagChain, setSavingAitagChain] = useState(false);
+  const savingAitagChainRef = useRef(false);
+  const aitagMetadataCacheRef = useRef<Map<string, AitagWorkDetail | null>>(new Map());
+  const aitagAbortRef = useRef<AbortController | null>(null);
+  const selectedIdRef = useRef<string | null>(null);
+  selectedIdRef.current = selectedId;
+  useEffect(() => {
+    setZoomPage(null);
+    aitagAbortRef.current?.abort();
+    aitagAbortRef.current = null;
+    setLoadingAitag(false);
+    setAitagDetail(null);
+  }, [selectedId]);
+  useEffect(() => () => {
+    aitagAbortRef.current?.abort();
+    aitagAbortRef.current = null;
+  }, []);
   const [userContext, setUserContext] = useState<{ id: string; name: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -408,6 +492,7 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
         height: selected.height,
         bookmarks: selected.totalBookmarks,
         pageCount: pixivPageCount(selected),
+        aiType: selected.aiType,
       });
 
       void loadRelated(selected.id);
@@ -630,6 +715,7 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
               caption: '',
               restrict: 0,
               xRestrict: 0,
+              aiType: item.aiType,
               isBookmarked: false,
               tags: item.tags,
               pageCount: 1, // 修复 H1：足迹中仅记录单张预览图，页数对齐为 1 避免翻页器静默失效
@@ -733,6 +819,160 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
       onNavigateToPlayground();
     } catch (error) {
       notify(error instanceof Error ? error.message : t('导入失败'), 'error');
+    }
+  };
+
+  const selectedIsAi = useMemo(() => isPixivAiIllust(selected), [selected]);
+  const matchedAitagImage = useMemo(
+    () => (aitagDetail ? matchAitagImageForPage(aitagDetail.images, selectedPage) : null),
+    [aitagDetail, selectedPage],
+  );
+  const aitagMetadataText = useMemo(
+    () => (matchedAitagImage ? getAitagMetadataText(matchedAitagImage).trim() : ''),
+    [matchedAitagImage],
+  );
+  const aitagPromptText = useMemo(
+    () => (matchedAitagImage ? extractAitagPrompt(matchedAitagImage) : ''),
+    [matchedAitagImage],
+  );
+  const aitagModelFullLabel = useMemo(
+    () => (matchedAitagImage ? getAitagModelLabel(matchedAitagImage) : ''),
+    [matchedAitagImage],
+  );
+  const aitagPageSummary = useMemo(
+    () => formatAitagPageSummary(selectedPage, matchedAitagImage),
+    [selectedPage, matchedAitagImage],
+  );
+
+  const rememberAitagMetadata = (workId: string, value: AitagWorkDetail | null) => {
+    const cache = aitagMetadataCacheRef.current;
+    if (cache.has(workId)) cache.delete(workId);
+    cache.set(workId, value);
+    while (cache.size > AITAG_METADATA_CACHE_LIMIT) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey === undefined) break;
+      cache.delete(oldestKey);
+    }
+  };
+
+  /** 手动按需查询 AITag 元数据（仅单次只读 JSON，不做后台自动轮询，切作品自动取消）。 */
+  const handleQueryAitagMetadata = async (illust: PixivIllust) => {
+    if (loadingAitag) return;
+    if (aitagDetail) {
+      setAitagDetail(null);
+      return;
+    }
+    const workId = String(illust.id || '').trim();
+    if (!workId) return;
+
+    const cache = aitagMetadataCacheRef.current;
+    if (cache.has(workId)) {
+      const cached = cache.get(workId) ?? null;
+      if (cached) {
+        setAitagDetail(cached);
+      } else {
+        notify(t('AITag 未收录该作品'));
+      }
+      return;
+    }
+
+    aitagAbortRef.current?.abort();
+    const controller = new AbortController();
+    aitagAbortRef.current = controller;
+    setLoadingAitag(true);
+    try {
+      const result = await aitagService.getWorkMetadata(workId, { signal: controller.signal });
+      if (controller.signal.aborted || selectedIdRef.current !== illust.id) return;
+      if (result.found && result.detail && result.detail.images.length > 0) {
+        rememberAitagMetadata(workId, result.detail);
+        setAitagDetail(result.detail);
+      } else {
+        rememberAitagMetadata(workId, null);
+        setAitagDetail(null);
+        notify(t('AITag 未收录该作品'));
+      }
+    } catch (cause) {
+      if (controller.signal.aborted || (cause instanceof Error && cause.name === 'AbortError')) return;
+      if (selectedIdRef.current !== illust.id) return;
+      setAitagDetail(null);
+      const message = cause instanceof Error ? cause.message : t('未知错误');
+      notify(t('查询 AITag 提示词失败：{0}', [message]), 'error');
+    } finally {
+      if (aitagAbortRef.current === controller) {
+        aitagAbortRef.current = null;
+        setLoadingAitag(false);
+      }
+    }
+  };
+
+  /** 与 AITag 详情页同源：完整恢复正负词、角色、模型、Seed 与参数进文生图。 */
+  const importAitagToPlayground = () => {
+    if (!matchedAitagImage) return;
+    try {
+      const metadataText = getAitagMetadataText(matchedAitagImage);
+      if (!metadataText.trim()) throw new Error(t('没有可导入的图片元数据'));
+      const importData = parseNovelAIMetadata(metadataText, defaultParams);
+      sessionStorage.setItem(IMPORT_SESSION_KEY, JSON.stringify({
+        ...importData,
+        mode: 'prompt-fragments',
+        fullMetadata: true,
+        targetMode: 'text-to-image',
+      }));
+      notify(t('参数已导入实验室，正在跳转...'));
+      onNavigateToPlayground();
+    } catch (cause) {
+      notify(cause instanceof Error ? cause.message : t('导入失败'), 'error');
+    }
+  };
+
+  /** 与 AITag 详情页同源：保存到风格串，封面优先复用当前 Pixiv 页已加载图源。 */
+  const saveAitagAsArtistChain = async () => {
+    if (!selected || !matchedAitagImage || !onCreateArtistChain || savingAitagChainRef.current || currentUser.role === 'guest') return;
+    const openEditor = navigateAfterSave;
+    savingAitagChainRef.current = true;
+    setSavingAitagChain(true);
+    try {
+      const metadataText = getAitagMetadataText(matchedAitagImage);
+      if (!metadataText.trim()) throw new Error(t('没有可导入的图片元数据'));
+      const importData = parseNovelAIMetadata(metadataText, defaultParams);
+      const generationLabels = getAitagGenerationLabels(matchedAitagImage);
+      const referenceTags = [
+        ...(generationLabels.includes('精准参考 (Precise Reference)') ? ['精准参考'] : []),
+        ...(generationLabels.includes('氛围参考 (Vibe Transfer)') ? ['氛围参考'] : []),
+      ];
+      const previewImage = await resolvePixivChainCover(selected, selectedPage, matchedAitagImage);
+      const now = Date.now();
+      const chain: PromptChain = {
+        id: `aitag-${selected.id}-${matchedAitagImage.file_name}`,
+        userId: currentUser.id,
+        username: currentUser.username,
+        type: 'style',
+        name: `${selected.title?.trim() || aitagDetail?.work?.title?.trim() || `Pixiv #${selected.id}`} P${selectedPage + 1}`,
+        description: buildAitagChainDescription(selected.id),
+        tags: normalizeChainTags(referenceTags),
+        previewImage,
+        basePrompt: importData.prompt,
+        negativePrompt: importData.negativePrompt,
+        modules: [],
+        params: importData.params,
+        variableValues: { subject: '' },
+        createdAt: now,
+        updatedAt: now,
+      };
+      try {
+        await onCreateArtistChain(chain, { openEditor });
+        notify(t('已保存到风格串'));
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : '';
+        if (!chain.previewImage || !COVER_ERROR_RE.test(message)) throw cause;
+        await onCreateArtistChain({ ...chain, previewImage: undefined }, { openEditor });
+        notify(t('封面未能保存，已只保存提示词到风格串'));
+      }
+    } catch (cause) {
+      notify(cause instanceof Error ? cause.message : t('保存失败'), 'error');
+    } finally {
+      savingAitagChainRef.current = false;
+      setSavingAitagChain(false);
     }
   };
 
@@ -1179,7 +1419,63 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
                     {close => <>{([['image-to-image', '图生图'], ['inpaint', '局部重绘'], ['outpaint', '扩图']] as const).map(([operation, label]) => <button key={operation} type="button" className={TOOLBAR_MENU_CLASS} onClick={() => { close(); sendBaseImage(operation); }}><ImagePlus />{t(label)}</button>)}</>}
                   </ToolbarPopover>
                   <IconButton label={t("反推 Tag")} title={t("用本地模型反推这张图的 Tag")} tone="ghost" onClick={() => setReverseOpen(true)}><ScanSearch /></IconButton>
+                  {selectedIsAi && (
+                    <IconButton
+                      label={aitagDetail ? t("收起 AITag 提示词") : t("查询 AITag 原始提示词")}
+                      title={aitagDetail ? t("收起 AITag 提示词") : t("查询 AITag 原始提示词")}
+                      tone="ghost"
+                      aria-pressed={Boolean(aitagDetail)}
+                      aria-busy={loadingAitag}
+                      disabled={loadingAitag}
+                      className={aitagDetail ? '!text-indigo-600 dark:!text-indigo-400' : ''}
+                      onClick={() => void handleQueryAitagMetadata(selected)}
+                    >
+                      {loadingAitag ? <LoaderCircle className="animate-spin" /> : <FileSearch />}
+                    </IconButton>
+                  )}
                 </>}
+                between={aitagDetail ? (
+                  <section aria-label={t("AITag 提示词")} className="space-y-2.5 border-t border-gray-200 pt-3 dark:border-gray-800">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                        <h3 className="text-xs font-black text-gray-800 dark:text-gray-100">{t("AITag 提示词")}</h3>
+                        <span className="truncate text-meta text-gray-500 dark:text-gray-400" title={aitagModelFullLabel || undefined}>
+                          {aitagPageSummary}
+                        </span>
+                      </div>
+                      <div className="flex flex-none items-center gap-1">
+                        <IconButton
+                          label={t("保存到风格串")}
+                          tone="ghost"
+                          className="!text-emerald-600 dark:!text-emerald-400"
+                          disabled={!aitagMetadataText || savingAitagChain || !onCreateArtistChain || currentUser.role === 'guest'}
+                          aria-busy={savingAitagChain}
+                          onClick={() => void saveAitagAsArtistChain()}
+                        >
+                          {savingAitagChain ? <LoaderCircle className="animate-spin" /> : <Layers />}
+                        </IconButton>
+                        <IconButton
+                          label={t("导入实验室")}
+                          tone="ghost"
+                          disabled={!aitagMetadataText}
+                          onClick={importAitagToPlayground}
+                        >
+                          <FlaskConical />
+                        </IconButton>
+                      </div>
+                    </div>
+                    {matchedAitagImage ? (
+                      <div className="appearance-group text-xs font-mono text-gray-700 dark:text-gray-300 leading-relaxed bg-white dark:bg-gray-950 border border-gray-200 dark:border-gray-800 rounded p-2 max-h-28 overflow-y-auto custom-scrollbar break-words">
+                        <PromptLibraryCaptureButton text={aitagPromptText} />
+                        {aitagPromptText || <span className="text-gray-400">{t("暂无提示词")}</span>}
+                      </div>
+                    ) : (
+                      <div className="appearance-group text-xs text-gray-400 bg-white dark:bg-gray-950 border border-gray-200 dark:border-gray-800 rounded p-2">
+                        {t("AITag 未收录第 {0} 页的提示词", [selectedPage + 1])}
+                      </div>
+                    )}
+                  </section>
+                ) : null}
                 sourceTags={selected.tags.length > 0 ? (
                   <TagChipGroup
                     chips={selected.tags.map(tag => ({

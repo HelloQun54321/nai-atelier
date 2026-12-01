@@ -378,3 +378,69 @@ it('指定画师筛选在在线搜索与本地缓存下均严格按画师 ID 或
   expect(cacheByName.items.map((item: any) => item.id)).toEqual([201]);
   expect(cacheByName.total).toBe(1);
 });
+
+it('metadata_only=1 优先读取本地 D1 与 R2 溢出缓存，不触发外网请求与套图升级', async () => {
+  const f = fixture();
+  await f.invoke('/api/aitag/cache/first-images?ids=&timeout_ms=0');
+  const r2Detail = {
+    work: { id: 501, title: 'r2-work', AI_type: 'NAI' },
+    images: [{ work_id: 501, file_name: '501_p0', remote_image_url: 'https://ai-img.10118899.xyz/NAI/1/501_p0.webp', ai_json: { prompt: 'from-r2-cache' } }],
+  };
+  f.files.set('aitag-details/501.json', new TextEncoder().encode(JSON.stringify(r2Detail)));
+  f.sqlite.prepare('INSERT INTO aitag_work_details(work_id, detail_json) VALUES(501, ?)').run(JSON.stringify({ _detailR2Key: 'aitag-details/501.json', images: [] }));
+
+  const fetch = vi.fn(async () => { throw new Error('命中本地缓存时不应发外网请求'); });
+  vi.stubGlobal('fetch', fetch);
+
+  const resp = await f.invoke('/api/aitag/work/501?metadata_only=1');
+  expect(resp.status).toBe(200);
+  const body = await resp.json() as any;
+  expect(body).toMatchObject({ found: true, source: 'cache' });
+  expect(body.detail.images[0].ai_json.prompt).toBe('from-r2-cache');
+  expect(fetch).not.toHaveBeenCalled();
+  expect(f.pending).toHaveLength(0);
+  expect(f.files.size).toBe(1);
+});
+
+it('metadata_only=1 本地未命中时仅拉取一次作品 JSON，不写 D1/R2 也不下载套图，404 优雅返回未收录', async () => {
+  const f = fixture();
+  const fetch = vi.fn(async (value: string | URL) => {
+    const url = new URL(value);
+    if (url.pathname === '/api/work/601') {
+      return Response.json({
+        work: { id: 601, title: 'remote-work', AI_type: 'NAI' },
+        images: [
+          { work_id: 601, author_id: 12, file_name: '601_p1.png', remote_image_url: 'https://ai-img.10118899.xyz/NAI/12/601_p1.webp', ai_json: { prompt: 'page-1' } },
+          { work_id: 601, author_id: 12, file_name: '601_p0.png', remote_image_url: 'https://ai-img.10118899.xyz/NAI/12/601_p0.webp', ai_json: { prompt: 'page-0' } },
+        ],
+      });
+    }
+    if (url.pathname === '/api/work/604') {
+      return Response.json({ error: 'work not found' }, { status: 404 });
+    }
+    if (url.pathname === '/api/work/605') {
+      return new Response('upstream down', { status: 503 });
+    }
+    throw new Error(`不应请求非元数据地址: ${url}`);
+  });
+  vi.stubGlobal('fetch', fetch);
+
+  const hitResp = await f.invoke('/api/aitag/work/601?metadata_only=1');
+  expect(hitResp.status).toBe(200);
+  const hitBody = await hitResp.json() as any;
+  expect(hitBody).toMatchObject({ found: true, source: 'remote' });
+  expect(hitBody.detail.images.map((item: any) => item.file_name)).toEqual(['601_p0', '601_p1']);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(f.files.size).toBe(0);
+  expect(f.pending).toHaveLength(0);
+  expect(f.sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='aitag_work_details'").get()).toBeUndefined();
+
+  const missResp = await f.invoke('/api/aitag/work/604?metadata_only=1');
+  expect(missResp.status).toBe(200);
+  expect(await missResp.json()).toEqual({ found: false, source: 'remote', detail: null });
+  expect(f.files.size).toBe(0);
+  expect(f.pending).toHaveLength(0);
+
+  const errorResp = await f.invoke('/api/aitag/work/605?metadata_only=1');
+  expect(errorResp.status).toBe(502);
+});

@@ -24,6 +24,7 @@ export interface GalleryHistoryItem {
   score?: number;
   bookmarks?: number;
   pageCount?: number;
+  aiType?: number;
 }
 
 const STORAGE_KEY = 'nai_gallery_view_history_v1';

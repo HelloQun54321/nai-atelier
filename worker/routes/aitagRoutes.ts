@@ -130,6 +130,39 @@ async function fetchAitagJson(targetUrl: URL, env?: Env): Promise<any> {
   return data;
 }
 
+/** 纯元数据只读拉取：仅请求单次作品 JSON，404 视为未收录，不触发任何本地缓存或套图下载。 */
+async function fetchAitagWorkMetadataOnly(targetUrl: URL, env?: Env): Promise<{ found: true; detail: any } | { found: false; detail: null }> {
+  const localFetch = buildLocalAitagFetch(targetUrl.toString(), env);
+  const response = await fetch(localFetch.url, {
+    headers: {
+      'Accept': 'application/json, text/plain, */*',
+      'Referer': `${AITAG_BASE_URL}/`,
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
+      ...localFetch.headers,
+    },
+  });
+
+  if (response.status === 404) {
+    await response.body?.cancel().catch(() => {});
+    return { found: false, detail: null };
+  }
+
+  const text = await response.text();
+  if (!response.ok) {
+    throw new Error(`aitag HTTP ${response.status}: ${text.slice(0, 240)}`);
+  }
+  let data: any;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error('aitag returned invalid JSON');
+  }
+  if (!data || typeof data !== 'object') {
+    throw new Error('aitag returned invalid JSON');
+  }
+  return { found: true, detail: data };
+}
+
 function buildLocalAitagFetch(targetUrl: string, env?: Env) {
   if (!env?.AITAG_LOCAL_PROXY_URL) return { url: targetUrl, headers: {} as Record<string, string> };
   const proxyUrl = new URL(env.AITAG_LOCAL_PROXY_URL);
@@ -1053,9 +1086,10 @@ async function hydrateAitagDetailFromR2(env: Env | undefined, detail: any) {
   if (typeof r2Key !== 'string' || !r2Key.startsWith(AITAG_DETAIL_R2_PREFIX)) return detail;
   if (!env?.BUCKET?.get) return null;
   try {
-    const object = await env.BUCKET.get(r2Key);
+    const object = await env.BUCKET.get(r2Key) as (Awaited<ReturnType<NonNullable<Env['BUCKET']>['get']>> & { text?: () => Promise<string> }) | null;
     if (!object) return null;
-    return JSON.parse(await object.text());
+    const rawText = typeof object.text === 'function' ? await object.text() : await new Response(object.body).text();
+    return JSON.parse(rawText);
   } catch {
     return null;
   }
@@ -1801,10 +1835,49 @@ export async function handleAitagRoute(ctx: RouteContext): Promise<Response | nu
   if (path.startsWith('/api/aitag/work/') && method === 'GET') {
     const target = buildAitagWorkUrl(path);
     if (!target) return error('Invalid aitag work id', 400);
-    const workId = path.split('/').pop();
+    const workId = Number(path.split('/').pop());
+    const metadataOnly = url.searchParams.get('metadata_only') === '1' || url.searchParams.get('metadata_only') === 'true';
+
+    if (metadataOnly) {
+      try {
+        let cached: any = null;
+        try {
+          cached = await getCachedAitagDetail(env, db, workId);
+        } catch (cause: unknown) {
+          // 尚未使用 AITag 的旧库没有缓存表时直接视为本地未命中，只读路径不建表也不写库。
+          if (!/no such table: aitag_work_details\b/i.test(String(cause))) throw cause;
+        }
+        if (cached) {
+          return json({ found: true, source: 'cache', detail: cached }, 200, { 'Cache-Control': 'no-store' });
+        }
+
+        const fetched = await fetchAitagWorkMetadataOnly(target, env);
+        if (!fetched.found || !fetched.detail) {
+          return json({ found: false, source: 'remote', detail: null }, 200, { 'Cache-Control': 'no-store' });
+        }
+        const workMeta = fetched.detail?.work || fetched.detail;
+        const images = sortAitagImages(getAitagDetailImages(fetched.detail))
+          .map((image: any, index: number) => normalizeAitagImage(image, workMeta, index));
+        if (images.length === 0) {
+          return json({ found: false, source: 'remote', detail: null }, 200, { 'Cache-Control': 'no-store' });
+        }
+        return json({
+          found: true,
+          source: 'remote',
+          detail: {
+            ...fetched.detail,
+            work: fetched.detail?.work || { id: workId },
+            images,
+          },
+        }, 200, { 'Cache-Control': 'no-store' });
+      } catch (e: any) {
+        return error(e?.message || 'Failed to fetch aitag metadata', 502);
+      }
+    }
+
     try {
       try { await ensureAitagCacheSchema(db); } catch (e) { await initDB(); }
-      const cached = await getCachedAitagDetail(env, db, Number(workId));
+      const cached = await getCachedAitagDetail(env, db, workId);
       if (cached) {
         const cacheInfo = getAitagDetailCacheInfo(cached);
         if (!cacheInfo.hasFullyCachedImages) {

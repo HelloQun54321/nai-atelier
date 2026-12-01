@@ -14,6 +14,8 @@ interface ExternalImageToolsProps {
   trailingAction?: React.ReactNode;
   /** 操作行左侧内容（收藏数、浏览量、作者等）；缺省时右侧操作仍靠右。 */
   leading?: React.ReactNode;
+  /** 可选：插入在图片操作行与原站标签之间的紧凑区块（如 Pixiv 的 AITag 原始提示词）。 */
+  between?: React.ReactNode;
   sourceTags: React.ReactNode;
 }
 
@@ -22,7 +24,7 @@ interface ExternalImageToolsProps {
  * 操作行由调用方通过 leading / trailingAction 决定内容：Pixiv 与 Danbooru 在这里
  * 放作者信息与图片级操作（用作底图、反推 Tag），下方正文仍以原站 Tag 为主体。
  */
-export const ExternalImageTools: React.FC<ExternalImageToolsProps> = ({ source, sourcePrompt, sourceCopy = sourcePrompt, onImport, notify, trailingAction, leading, sourceTags }) => {
+export const ExternalImageTools: React.FC<ExternalImageToolsProps> = ({ source, sourcePrompt, sourceCopy = sourcePrompt, onImport, notify, trailingAction, leading, between, sourceTags }) => {
   useLanguage();
   const copy = async (prompt: string, label: string) => {
     try { await copyTagText(prompt); notify(`已复制${label}`); }
@@ -33,7 +35,8 @@ export const ExternalImageTools: React.FC<ExternalImageToolsProps> = ({ source, 
       {leading}
       <div className="ml-auto flex flex-none items-center gap-1">{trailingAction}</div>
     </div>}
-    <section className={trailingAction ? 'space-y-3 border-t border-gray-200 pt-3 dark:border-gray-800' : 'space-y-3'}>
+    {between}
+    <section className={trailingAction || between ? 'space-y-3 border-t border-gray-200 pt-3 dark:border-gray-800' : 'space-y-3'}>
       {/* 原站标注的两个动作与原图操作同一套 ghost 图标，按钮语言在详情页里只保留这一种。 */}
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="min-w-0 flex-1 text-xs font-black">{source === 'danbooru' ? t("Danbooru 原站 Tag") : t("Pixiv 原站标签")}</h3>

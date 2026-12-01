@@ -100,6 +100,12 @@ export interface AitagWorkDetail {
   isPreviewOnly?: boolean;
 }
 
+export interface AitagWorkMetadataLookupResult {
+  found: boolean;
+  source?: 'cache' | 'remote';
+  detail: AitagWorkDetail | null;
+}
+
 export interface AitagSearchResponse {
   page: number;
   page_size: number;
@@ -249,7 +255,7 @@ export const getAitagType = (work?: Partial<AitagWorkSummary>) => {
 };
 
 export const getAitagWorkAuthorId = (work?: Partial<AitagWorkSummary> | null): number | null => {
-  const raw = work?.userId ?? work?.userid ?? work?.user_id ?? work?.author_id ?? work?.firstImage?.author_id ?? work?.first_image?.author_id;
+  const raw: unknown = work?.userId ?? work?.userid ?? work?.user_id ?? work?.author_id ?? work?.firstImage?.author_id ?? work?.first_image?.author_id;
   if (raw === undefined || raw === null || raw === '') return null;
   const num = Number(raw);
   return Number.isSafeInteger(num) && num > 0 ? num : null;
@@ -653,6 +659,46 @@ export const formatAitagJson = (image: AitagImage) => formatAitagMetadataJson(im
 
 export const getAitagMetadataText = (image: AitagImage) => readAitagMetadataText(image);
 
+/** 从 AITag 图片元数据提取 Pixiv 页码（0 基，如 `12345_p0` -> 0、`12345_p2.webp` -> 2）。 */
+export const extractAitagImagePageIndex = (image?: Partial<AitagImage> | null): number | null => {
+  if (!image) return null;
+  for (const raw of [image.file_name, image.image_path, image.remote_image_url, image.local_image_url]) {
+    const text = String(raw || '').trim();
+    if (!text) continue;
+    const match = text.match(/(?:^|[_/-])p(\d+)(?:\D|$)/i);
+    if (match) {
+      const index = Number(match[1]);
+      if (Number.isSafeInteger(index) && index >= 0) return index;
+    }
+  }
+  return null;
+};
+
+/**
+ * 按 Pixiv 当前页码（0 基）匹配 AITag 作品中的对应图片：
+ * - 优先按 `p{index}` 精确对应；
+ * - 若套图含明确 `p{n}` 编号但缺少当前页，则返回 null，避免把其他页提示词张冠李戴；
+ * - 仅当整组均无 `p{n}` 编号时按文件名自然序下标兜底。
+ */
+export const matchAitagImageForPage = (images: readonly AitagImage[] | null | undefined, pageIndex: number): AitagImage | null => {
+  if (!Array.isArray(images) || images.length === 0 || !Number.isInteger(pageIndex) || pageIndex < 0) {
+    return null;
+  }
+  const sorted = [...images].sort((a, b) =>
+    String(a.file_name || '').localeCompare(String(b.file_name || ''), undefined, { numeric: true })
+  );
+  let hasExplicitPageNumber = false;
+  for (const image of sorted) {
+    const extracted = extractAitagImagePageIndex(image);
+    if (extracted !== null) {
+      hasExplicitPageNumber = true;
+      if (extracted === pageIndex) return image;
+    }
+  }
+  if (hasExplicitPageNumber) return null;
+  return sorted[pageIndex] ?? null;
+};
+
 export const aitagService = {
   search: (params: AitagSearchParams): Promise<AitagSearchResponse> => {
     const query = new URLSearchParams({
@@ -743,5 +789,28 @@ export const aitagService = {
 
   getWork: (id: number | string): Promise<AitagWorkDetail> => {
     return api.get(`/aitag/work/${id}`);
+  },
+
+  /** 纯元数据只读查询（供 Pixiv 详情按需拉取，不触发后台套图下载；未收录时返回 found: false）。 */
+  getWorkMetadata: async (id: number | string, options: { signal?: AbortSignal } = {}): Promise<AitagWorkMetadataLookupResult> => {
+    const encodedId = encodeURIComponent(String(id).trim());
+    const payload = await api.get(`/aitag/work/${encodedId}?metadata_only=1`, {
+      cache: 'no-store',
+      signal: options.signal,
+    });
+    if (payload && typeof payload === 'object' && typeof payload.found === 'boolean') {
+      return {
+        found: payload.found,
+        source: payload.source,
+        detail: payload.found && payload.detail ? payload.detail as AitagWorkDetail : null,
+      };
+    }
+    if (payload && typeof payload === 'object' && Array.isArray(payload.images)) {
+      return {
+        found: payload.images.length > 0,
+        detail: payload.images.length > 0 ? payload as AitagWorkDetail : null,
+      };
+    }
+    return { found: false, detail: null };
   },
 };

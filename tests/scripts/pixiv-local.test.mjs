@@ -167,6 +167,22 @@ test('Pixiv responses normalize without filtering age rating', () => {
   assert.deepEqual(normalizePixivResponse({ illusts: null }, 'search').items, []);
 });
 
+test('Pixiv 响应规范化透传 illust_ai_type 为可选 aiType', () => {
+  const payload = {
+    illusts: [
+      { id: 10, title: 'ai', illust_ai_type: 2, user: { id: 'u1', name: 'n1' } },
+      { id: 11, title: 'human', illust_ai_type: 1, user: { id: 'u2', name: 'n2' } },
+      { id: 12, title: 'unset', illust_ai_type: 0, user: { id: 'u3', name: 'n3' } },
+      { id: 13, title: 'legacy', user: { id: 'u4', name: 'n4' } },
+    ],
+  };
+  const result = normalizePixivResponse(payload, 'recommended');
+  assert.equal(result.items[0].aiType, 2);
+  assert.equal(result.items[1].aiType, 1);
+  assert.equal(result.items[2].aiType, 0);
+  assert.equal(result.items[3].aiType, undefined);
+});
+
 test('Pixiv feed builds whitelisted API URLs per mode', () => {
   const service = new PixivGalleryService({ store: new PixivTokenStore({ dir: join(process.cwd(), 'local-data') }) });
   const recommended = new URL(service.buildFeedUrl('recommended', {}));
