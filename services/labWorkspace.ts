@@ -1,5 +1,5 @@
 import { isCreativeSectionKey } from './promptPurposes.mjs';
-import { CharacterParams, GenerationMode, ImageEditCanvasExpansion, ImageEditOperation, LabImageEditDraft, LabWorkspaceSession, NAIParams, PromptSections } from '../types';
+import { CharacterParams, GenerationMode, ImageEditCanvasExpansion, ImageEditOperation, LabImageEditDraft, LabSectionLocks, LabWorkspaceSession, NAIParams, PromptSections } from '../types';
 import { normalizeMinimumContextArea } from './imageEdit';
 import { getDefaultStepsForModel } from './naiModels';
 import { clampCharacterCoordinate, compileCharacterContent, nextDefaultCharacterName } from './characterPrompts';
@@ -15,6 +15,16 @@ const ASSET_STORE_NAME = 'assets';
 const ASSET_DB_VERSION = 3;
 
 const emptyExpansion: ImageEditCanvasExpansion = { top: 0, right: 0, bottom: 0, left: 0 };
+
+const normalizeWorkspaceLocks = (locks?: Partial<LabSectionLocks> | null): LabSectionLocks | undefined => {
+  if (!locks || typeof locks !== 'object') return undefined;
+  const next: LabSectionLocks = {};
+  if (locks.positive === true) next.positive = true;
+  if (locks.negative === true) next.negative = true;
+  if (locks.references === true) next.references = true;
+  if (locks.params === true) next.params = true;
+  return Object.keys(next).length ? next : undefined;
+};
 
 /** 实验室空稿默认的一个空白角色槽（可写提示词，坐标居中，固化不重号的默认名称）。 */
 export const createBlankLabCharacter = (existingCharacters: CharacterParams[] = []): CharacterParams => ({
@@ -196,6 +206,7 @@ const normalizeSession = (value: unknown, fallback: LabWorkspaceSession): LabWor
       ...(source.textToImage || {}),
       params: source.textToImage?.params ? cloneParams(source.textToImage.params) : fallback.textToImage.params,
       activeModules: { ...fallback.textToImage.activeModules, ...(source.textToImage?.activeModules || {}) },
+      locks: normalizeWorkspaceLocks(source.textToImage?.locks ?? fallback.textToImage.locks),
     },
     edits: {
       ...fallback.edits,
@@ -203,6 +214,7 @@ const normalizeSession = (value: unknown, fallback: LabWorkspaceSession): LabWor
         operation,
         isEditDraft(source.edits?.[operation])
         ? { ...fallback.edits[operation], ...source.edits[operation], minimumContextArea: normalizeMinimumContextArea(source.edits[operation]!.minimumContextArea), params: cloneParams(source.edits[operation]!.params),
+            locks: normalizeWorkspaceLocks(source.edits[operation]!.locks ?? fallback.edits[operation].locks),
             imageToImageSizeMode: ['original', 'free', 'custom'].includes(source.edits[operation]!.imageToImageSizeMode || '') ? source.edits[operation]!.imageToImageSizeMode : 'original',
             // 旧草稿把补白后的画布存成底图，无法可靠反推原图；保留其底图／蒙版，清空过期扩展计划。
             expansion: operation === 'outpaint' && source.edits[operation]!.baseImageRef && !source.edits[operation]!.appliedExpansion
@@ -262,9 +274,10 @@ export const serializeLabWorkspaceMemory = (session: LabWorkspaceSession, memory
       } } : {}),
       ...((memory.parameters || memory.characterPrompt || memory.characterNegativePrompt) && Array.isArray(characters) ? {
         characters: characters.map(character => {
-          const { id, name, autoNamed, prompt, negativePrompt, sections, sectionMeta, sectionNegatives, ...position } = character;
+          const { id, name, autoNamed, locked, prompt, negativePrompt, sections, sectionMeta, sectionNegatives, ...position } = character;
           return {
             id,
+            ...(locked === true ? { locked: true } : {}),
             ...(memory.parameters ? position : {}),
             ...(memory.characterPrompt ? { name, autoNamed, prompt, sections, sectionMeta } : {}),
             ...(memory.characterNegativePrompt ? memory.characterPrompt ? { negativePrompt, sectionNegatives }
@@ -275,6 +288,7 @@ export const serializeLabWorkspaceMemory = (session: LabWorkspaceSession, memory
     };
   };
   const clean = getLabWorkspaceSettings(session);
+  const textLocks = normalizeWorkspaceLocks(clean.textToImage.locks);
   return JSON.stringify({
     version: clean.version,
     updatedAt: clean.updatedAt,
@@ -283,15 +297,18 @@ export const serializeLabWorkspaceMemory = (session: LabWorkspaceSession, memory
       ...(memory.globalPrompt ? { basePrompt: clean.textToImage.basePrompt, subjectPrompt: clean.textToImage.subjectPrompt, activeModules: clean.textToImage.activeModules } : {}),
       ...(memory.negativePrompt ? { negativePrompt: memory.globalPrompt ? clean.textToImage.negativePrompt
         : getEditableGlobalNegative(clean.textToImage.negativePrompt, clean.textToImage.params._promptSections) } : {}),
+      ...(textLocks ? { locks: textLocks } : {}),
       params: selectParams(clean.textToImage.params),
     },
     edits: Object.fromEntries(Object.entries(clean.edits).map(([operation, draft]) => {
-      const { prompt, negativePrompt, params, promptSource, ...settings } = draft;
+      const { prompt, negativePrompt, params, promptSource, locks, ...settings } = draft;
+      const editLocks = normalizeWorkspaceLocks(locks);
       return [operation, {
         ...(memory.parameters ? settings : {}),
         ...(memory.globalPrompt ? { prompt, promptSource } : {}),
         ...(memory.negativePrompt ? { negativePrompt: memory.globalPrompt ? negativePrompt
           : getEditableGlobalNegative(negativePrompt, params._promptSections) } : {}),
+        ...(editLocks ? { locks: editLocks } : {}),
         params: selectParams(params),
       }];
     })),
@@ -311,6 +328,7 @@ const restoreLabWorkspaceMemory = (value: unknown, fallback: LabWorkspaceSession
         const original = defaults.characters?.find(item => item.id === character.id);
         return {
           id: character.id,
+          ...(character.locked === true ? { locked: true } : {}),
           ...(memory.characterPrompt && character.name !== undefined ? { name: character.name } : original?.name !== undefined ? { name: original.name } : {}),
           ...(memory.characterPrompt && character.autoNamed !== undefined ? { autoNamed: character.autoNamed } : original?.autoNamed !== undefined ? { autoNamed: original.autoNamed } : {}),
           x: memory.parameters ? character.x ?? original?.x ?? 0.5 : original?.x ?? 0.5,
@@ -338,6 +356,7 @@ const restoreLabWorkspaceMemory = (value: unknown, fallback: LabWorkspaceSession
         activeModules: source.textToImage?.activeModules ?? fallback.textToImage.activeModules } : {}),
       negativePrompt: memory.negativePrompt ? (memory.globalPrompt ? source.textToImage?.negativePrompt
         : getEditableGlobalNegative(source.textToImage?.negativePrompt ?? fallback.textToImage.negativePrompt, source.textToImage?.params?._promptSections)) ?? fallback.textToImage.negativePrompt : fallback.textToImage.negativePrompt,
+      locks: normalizeWorkspaceLocks(source.textToImage?.locks ?? fallback.textToImage.locks),
       params: restoreParams(source.textToImage?.params, fallback.textToImage.params),
     },
     edits: Object.fromEntries(Object.entries(fallback.edits).map(([operation, original]) => {
@@ -349,6 +368,7 @@ const restoreLabWorkspaceMemory = (value: unknown, fallback: LabWorkspaceSession
         promptSource: memory.globalPrompt ? draft?.promptSource ?? original.promptSource : original.promptSource,
         negativePrompt: memory.negativePrompt ? (memory.globalPrompt ? draft?.negativePrompt
           : getEditableGlobalNegative(draft?.negativePrompt ?? original.negativePrompt, draft?.params?._promptSections)) ?? original.negativePrompt : original.negativePrompt,
+        locks: normalizeWorkspaceLocks(draft?.locks ?? original.locks),
         params: restoreParams(draft?.params, original.params),
       }];
     })),

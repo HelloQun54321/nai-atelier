@@ -37,6 +37,8 @@ export interface CharacterParams {
   /** 标记当前 name 是否由词库角色 Tag 自动识别生成，便于换词自动更新且不覆盖手动改名。 */
   autoNamed?: boolean;
   enabled?: boolean; // 临时停用不删除内容；旧资料未记录时默认启用
+  /** 实验室上锁：导入或重置时保留此角色不被覆盖或删除，不影响手动编辑与出图。 */
+  locked?: boolean;
   prompt: string;
   negativePrompt?: string; // New: Per-character negative prompt
   x: number; // 0.0 to 1.0
@@ -264,10 +266,21 @@ export interface ImageEditMetadata {
   promptSource?: 'current' | 'style-only' | 'history' | 'custom';
 }
 
+export type LabSectionLockKey = 'positive' | 'negative' | 'references' | 'params';
+
+/** 实验室各模式的板块锁：防导入与重置覆盖，不影响手动编辑；角色锁独立挂在每个 CharacterParams.locked 上。 */
+export interface LabSectionLocks {
+  positive?: boolean;
+  negative?: boolean;
+  references?: boolean;
+  params?: boolean;
+}
+
 export interface LabImageEditDraft {
   prompt: string;
   negativePrompt: string;
   params: NAIParams;
+  locks?: LabSectionLocks;
   imageToImageSizeMode?: ImageToImageSizeMode;
   baseImageRef?: string;
   baseImageSource?: ImageEditBaseImageSource;
@@ -298,6 +311,7 @@ export interface LabWorkspaceSession {
     negativePrompt: string;
     params: NAIParams;
     activeModules: Record<string, boolean>;
+    locks?: LabSectionLocks;
   };
   edits: Record<ImageEditOperation, LabImageEditDraft>;
   updatedAt: number;

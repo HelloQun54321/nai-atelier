@@ -1,4 +1,5 @@
 import React, { useLayoutEffect, useRef } from 'react';
+import { Lock } from 'lucide-react';
 import { t } from '../services/i18n';
 import { useTopbarCollapsed } from '../services/workspaceTopbar';
 
@@ -8,10 +9,11 @@ const scrollAreas = (nav: HTMLElement | null) => {
 };
 
 /** 四模式共用分区；只切换可见内容，桌面编辑栏与手机正文分别保留滚动位置。 */
-export const LabEditorTabs = <T extends string,>({ value, options, onChange }: {
+export const LabEditorTabs = <T extends string,>({ value, options, onChange, lockedKeys }: {
   value: T;
   options: readonly (readonly [T, string])[];
   onChange: (value: T) => void;
+  lockedKeys?: ReadonlySet<T>;
 }) => {
   const navRef = useRef<HTMLElement>(null);
   const positions = useRef<Partial<Record<T, [number, number]>>>({});
@@ -102,8 +104,9 @@ export const LabEditorTabs = <T extends string,>({ value, options, onChange }: {
         select(options[next][0]);
         navRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
       }}
-      className={`relative min-w-0 rounded-lg text-sm font-bold focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-indigo-500 ${value === key ? 'bg-white text-indigo-600 shadow-sm dark:bg-gray-800 dark:text-indigo-300' : 'text-gray-500 dark:text-gray-400'}`}>
-      {t(label)}
+      className={`relative inline-flex min-w-0 items-center justify-center gap-1 rounded-lg text-sm font-bold focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-indigo-500 ${value === key ? 'bg-white text-indigo-600 shadow-sm dark:bg-gray-800 dark:text-indigo-300' : 'text-gray-500 dark:text-gray-400'}`}>
+      <span className="truncate">{t(label)}</span>
+      {lockedKeys?.has(key) && <Lock className="h-3 w-3 shrink-0 text-amber-500 dark:text-amber-400" aria-hidden="true" />}
     </button>)}
   </nav>;
 };

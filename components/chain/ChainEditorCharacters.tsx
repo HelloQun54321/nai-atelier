@@ -1,7 +1,7 @@
 import { LAB_SUBJECT_PURPOSES } from '../../services/labPromptLayout';
 import { t, useLanguage } from '../../services/i18n';
 import React, { useEffect, useRef, useState } from 'react';
-import { BookmarkPlus, ChevronDown, ChevronRight, Trash2, UserRoundSearch } from 'lucide-react';
+import { BookmarkPlus, ChevronDown, ChevronRight, Lock, LockOpen, Trash2, UserRoundSearch } from 'lucide-react';
 import { CharacterParams, NAIParams, PromptChain } from '../../types';
 import { LabPageLayout } from '../../services/appearancePreferences';
 import { LabModuleSection } from '../LabModuleSection';
@@ -283,11 +283,24 @@ export const ChainEditorCharacters: React.FC<ChainEditorCharactersProps> = ({
                                     )}
                                     {canEdit && (
                                         <>
+                                            <IconButton
+                                                label={char.locked ? t('解锁角色') : t('锁定角色')}
+                                                title={char.locked ? t('已锁定：导入与重置时保留此角色（点击解锁）') : t('锁定此角色：导入与重置时保留不被覆盖或删除')}
+                                                aria-pressed={Boolean(char.locked)}
+                                                tone="ghost"
+                                                onClick={() => updateCharacter(idx, { locked: !char.locked })}
+                                                className={char.locked ? 'bg-amber-500/12! text-amber-600! hover:bg-amber-500/20! dark:bg-amber-400/15! dark:text-amber-300! dark:hover:bg-amber-400/25!' : undefined}
+                                            >
+                                                {char.locked
+                                                    ? <Lock className="h-4 w-4" aria-hidden="true" />
+                                                    : <LockOpen className="h-4 w-4" aria-hidden="true" />}
+                                            </IconButton>
                                             <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-gray-200 dark:bg-gray-700" />
                                             <IconButton
                                                 label={t('删除角色')}
-                                                title={t('删除当前角色')}
+                                                title={char.locked ? t('请先解锁后再删除此角色') : t('删除当前角色')}
                                                 tone="ghost"
+                                                disabled={Boolean(char.locked)}
                                                 onClick={() => removeCharacter(idx)}
                                                 className="hover:bg-red-50! hover:text-red-600! dark:hover:bg-red-950/40! dark:hover:text-red-400!"
                                             >

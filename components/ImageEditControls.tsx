@@ -2,7 +2,7 @@ import type { PromptToolbarSlot } from './PromptLibraryAccess';
 import { t, useLanguage } from '../services/i18n';
 import React, { useEffect, useRef, useState } from 'react';
 import { ClipboardPaste, Contrast, Eraser, ImagePlus, Images, Redo2, Undo2 } from 'lucide-react';
-import { CharacterParams, ImageEditCanvasExpansion, ImageEditOperation, ImageToImageSizeMode, LabImageEditDraft, LocalGenItem, NAIParams, PromptChain } from '../types';
+import { CharacterParams, ImageEditCanvasExpansion, ImageEditOperation, ImageToImageSizeMode, LabImageEditDraft, LabSectionLockKey, LabSectionLocks, LocalGenItem, NAIParams, PromptChain } from '../types';
 import { DEFAULT_LAB_PAGE_LAYOUTS, LabPageLayout } from '../services/appearancePreferences';
 import { isNaiMediumModel, getRuntimeNaiModelInfo } from '../services/naiModels';
 import { useNaiRuntime } from '../services/naiRuntime';
@@ -82,6 +82,8 @@ interface ImageEditControlsProps {
   onNormalize?: (mode: ImageEditNormalizationMode) => void;
   /** 当前编辑分区，全局、角色与参考分别独立；电脑与手机共用。 */
   mobileTab?: 'canvas' | 'global' | 'character' | 'reference' | 'params';
+  sectionLocks?: LabSectionLocks;
+  onToggleSectionLock?: (key: LabSectionLockKey) => void;
 }
 
 const isModuleCollapsed = (layout: LabPageLayout, moduleId: keyof LabPageLayout['collapsed']) => Boolean(layout.collapsed[moduleId]);
@@ -90,7 +92,7 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
   operation, draft, layout = DEFAULT_LAB_PAGE_LAYOUTS[operation], fileInputRef, canvasProps, latestTextToImageItem, selectableParams, strength, noise, brushSize, focused, minimumContextArea, tool, expansion, outpaintSourceSize, isBusy = false, safeMode = false, tagAssistEnabled, forceEmptySeed = false, onForceEmptySeedChange, enforceFreeStepLimit = true, apiKey, allChains = [], chainsLoading, chainsError, onRetryChains, showCharacterReference = false, canSaveCharacter = false, onSaveCharacter, baseImagePreview, notify,
   onDraftChange, onFileChange, onPasteImage, onSelectImageSource, onStrengthChange, onNoiseChange, onBrushSizeChange, onFocusedChange,
   onMinimumContextAreaChange, onToolChange, manualMaskEditing = false, onManualMaskEditingChange = () => undefined, onClearMask, onInvertMask, onUndo, onRedo, onExpansionChange, onApplyOutpaint, onResetFocusedRect = () => undefined, normalization = null, onNormalize = () => undefined,
-  mobileTab = 'canvas', promptToolbarSlot,
+  mobileTab = 'canvas', promptToolbarSlot, sectionLocks, onToggleSectionLock,
 }) => {
   useLanguage();
   const promptClearActionSlotRef = useRef<HTMLSpanElement>(null);
@@ -197,7 +199,7 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
   return <PromptLibraryWorkspace key={operation} state={{ params: selectableParams, base: basePrompt, subject: sectionMatches ? sectionText : '', negative: draft.negativePrompt, classified: false }} onChange={next => onDraftChange({ params: next.params, prompt: mergePromptFields(next.base, next.subject), negativePrompt: next.negative, promptSource: 'custom' })}><div className="appearance-content chain-editor-main order-2 flex min-w-0 min-h-full w-full shrink-0 flex-col border-b border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900 lg:order-1 lg:w-1/2 lg:flex-1 lg:overflow-y-auto lg:border-b-0 lg:border-r">
     <PromptLibraryRandomButton purposes={LAB_PICTURE_PURPOSES} toolbarSlot={promptToolbarSlot ?? null} disabled={isBusy} />
     <div className="lab-editor-surface mx-auto flex w-full max-w-3xl flex-col gap-6 p-4 pb-36 md:p-6 md:pb-24">
-      <LabModuleSection moduleId="prompt" label={t("全局正面提示词")} defaultCollapsed={isModuleCollapsed(layout, 'prompt')} className={mobileTab === 'global' ? 'block' : 'hidden'}>
+      <LabModuleSection moduleId="prompt" label={t("全局正面提示词")} defaultCollapsed={isModuleCollapsed(layout, 'prompt')} locked={Boolean(sectionLocks?.positive)} onToggleLock={onToggleSectionLock ? () => onToggleSectionLock('positive') : undefined} className={mobileTab === 'global' ? 'block' : 'hidden'}>
         <section>
           <div className="mb-1.5 flex items-center justify-end gap-1">
             <span ref={promptClearActionSlotRef} />
@@ -219,7 +221,7 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
         </section>
       </LabModuleSection>
 
-      <LabModuleSection moduleId="negative" label={t("全局负面提示词")} defaultCollapsed={isModuleCollapsed(layout, 'negative')} className={mobileTab === 'global' ? 'block' : 'hidden'}>
+      <LabModuleSection moduleId="negative" label={t("全局负面提示词")} defaultCollapsed={isModuleCollapsed(layout, 'negative')} locked={Boolean(sectionLocks?.negative)} onToggleLock={onToggleSectionLock ? () => onToggleSectionLock('negative') : undefined} className={mobileTab === 'global' ? 'block' : 'hidden'}>
         <section className={isNaiMediumModel(selectableParams.model) ? 'nai-model-locked' : undefined} title={isNaiMediumModel(selectableParams.model) ? t('Medium 不支持负面提示词') : undefined}>
           <div className="mb-1.5 flex items-center justify-end gap-1">
             <span ref={negativeClearActionSlotRef} />
@@ -277,9 +279,15 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
           ...(useCoords !== undefined ? { useCoords } : {}),
           characters: (selectableParams.characters || []).map((character, currentIndex) => currentIndex === index ? { ...character, ...patch } : character),
         } })}
-        removeCharacter={index => onDraftChange({ params: { ...selectableParams,
-          characters: (selectableParams.characters || []).filter((_, currentIndex) => currentIndex !== index),
-        } })}
+        removeCharacter={index => {
+          if (selectableParams.characters?.[index]?.locked) {
+            notify(t('请先解锁后再删除此角色'), 'error');
+            return;
+          }
+          onDraftChange({ params: { ...selectableParams,
+            characters: (selectableParams.characters || []).filter((_, currentIndex) => currentIndex !== index),
+          } });
+        }}
         coordinateHint={operation === 'outpaint' ? t("按原图定位，扩图自动换算") : undefined}
       />
 
@@ -448,7 +456,7 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
         </section>
       </LabModuleSection>
 
-      <LabModuleSection moduleId="editSettings" label={t("编辑参数")} defaultCollapsed={isModuleCollapsed(layout, 'editSettings')} className={mobileTab === 'params' ? 'block' : 'hidden'}>
+      <LabModuleSection moduleId="editSettings" label={t("编辑参数")} defaultCollapsed={isModuleCollapsed(layout, 'editSettings')} locked={Boolean(sectionLocks?.params)} onToggleLock={onToggleSectionLock ? () => onToggleSectionLock('params') : undefined} className={mobileTab === 'params' ? 'block' : 'hidden'}>
         <section className="space-y-4">
           <div>
             <div className="mb-1 flex items-center justify-between">
@@ -525,7 +533,7 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
         </section>
       </LabModuleSection>
 
-      <LabModuleSection moduleId="params" label={t("参数设置")} defaultCollapsed={isModuleCollapsed(layout, 'params')} className={mobileTab === 'params' ? 'block' : 'hidden'}>
+      <LabModuleSection moduleId="params" label={t("参数设置")} defaultCollapsed={isModuleCollapsed(layout, 'params')} locked={Boolean(sectionLocks?.params)} onToggleLock={onToggleSectionLock ? () => onToggleSectionLock('params') : undefined} className={mobileTab === 'params' ? 'block' : 'hidden'}>
         {operation === 'image-to-image' && <div className="mb-4 space-y-2 text-xs">
           <label className="flex items-center justify-between gap-2 font-semibold text-gray-600 dark:text-gray-300">
             {t("输出尺寸")}<select aria-label={t("图生图输出尺寸")} disabled={isBusy} value={sizeMode} onChange={event => onDraftChange({ imageToImageSizeMode: event.target.value as ImageToImageSizeMode })} className="min-w-0 rounded-lg border border-gray-200 bg-gray-50 px-2 py-1.5 text-xs outline-none focus:border-indigo-500 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-800">
@@ -554,11 +562,11 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
         <ChainEditorParams params={selectableParams} prompt={draft.prompt} setParams={params => onDraftChange({ params })} canEdit={!isBusy} markChange={() => undefined} hideResolution mode={operation} forceEmptySeed={forceEmptySeed} onForceEmptySeedChange={onForceEmptySeedChange} enforceFreeStepLimit={enforceFreeStepLimit} />
       </LabModuleSection>
 
-      {supportsCharacterReference && <LabModuleSection moduleId="characterReference" label={t("精准参考")} defaultCollapsed={isModuleCollapsed(layout, 'characterReference')} className={mobileTab === 'reference' ? 'block' : 'hidden'}>
+      {supportsCharacterReference && <LabModuleSection moduleId="characterReference" label={t("精准参考")} defaultCollapsed={isModuleCollapsed(layout, 'characterReference')} locked={Boolean(sectionLocks?.references)} onToggleLock={onToggleSectionLock ? () => onToggleSectionLock('references') : undefined} className={mobileTab === 'reference' ? 'block' : 'hidden'}>
         <CharacterReferenceManager params={selectableParams} setParams={params => onDraftChange({ params })} markChange={() => undefined} notify={notify} operation={operation} />
       </LabModuleSection>}
 
-      {supportsVibe && <LabModuleSection moduleId="vibe" label="氛围参考" defaultCollapsed={isModuleCollapsed(layout, 'vibe')} className={mobileTab === 'reference' ? 'block' : 'hidden'}>
+      {supportsVibe && <LabModuleSection moduleId="vibe" label="氛围参考" defaultCollapsed={isModuleCollapsed(layout, 'vibe')} locked={Boolean(sectionLocks?.references)} onToggleLock={onToggleSectionLock ? () => onToggleSectionLock('references') : undefined} className={mobileTab === 'reference' ? 'block' : 'hidden'}>
         <VibeManager params={selectableParams} setParams={params => onDraftChange({ params })} markChange={() => undefined} apiKey={apiKey} notify={notify} operation={operation} />
       </LabModuleSection>}
     </div>

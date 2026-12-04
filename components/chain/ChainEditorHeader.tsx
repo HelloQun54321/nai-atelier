@@ -1,7 +1,7 @@
 import { t, useLanguage } from '../../services/i18n';
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { ClipboardPaste, Copy, FileInput, FolderOpen, Languages, ListTree, LoaderCircle, MoreVertical, RotateCcw, Save, ScanSearch, SpellCheck, Tags, Undo2 } from 'lucide-react';
-import { GenerationMode } from '../../types';
+import { ClipboardPaste, Copy, FileInput, FolderOpen, Languages, ListTree, LoaderCircle, Lock, MoreVertical, RotateCcw, Save, ScanSearch, SpellCheck, Tags, Undo2 } from 'lucide-react';
+import { GenerationMode, LabSectionLockKey, LabSectionLocks } from '../../types';
 import { ChainEditorModeHeader } from '../ChainEditorModeHeader';
 import { IconButton, ToolbarActionRow as ActionRow } from '../DesignSystem';
 import type { PromptToolbarSlot } from '../PromptLibraryAccess';
@@ -75,6 +75,10 @@ export interface ChainEditorHeaderProps {
     notify: (msg: string, type?: 'success' | 'error') => void;
     sectionedPrompt?: boolean;
     onSectionedPromptChange?: (enabled: boolean) => void;
+    sectionLocks?: LabSectionLocks;
+    lockedCharacterCount?: number;
+    onToggleSectionLock?: (key: LabSectionLockKey) => void;
+    onUnlockAllLocks?: () => void;
 }
 
 const GENERATION_MODE_LABELS: Record<GenerationMode, string> = {
@@ -123,6 +127,10 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
     notify,
     sectionedPrompt = false,
     onSectionedPromptChange,
+    sectionLocks,
+    lockedCharacterCount = 0,
+    onToggleSectionLock,
+    onUnlockAllLocks,
 }) => {
   useLanguage();
     const importInputRef = useRef<HTMLInputElement>(null);
@@ -280,23 +288,64 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
             </div>
         </div>;
     };
-    const renderImportOptions = () => <div data-import-metadata-popover="true" className="flex flex-col gap-1">
-        <ActionRow
-            icon={<FolderOpen className="h-4 w-4" />}
-            label={t("选择文件")}
-            detail="PNG / WebP / JSON"
-            onClick={() => {
-                closeImport();
-                importInputRef.current?.click();
-            }}
-        />
-        {onImportFromClipboard && <ActionRow
-            icon={<ClipboardPaste className="h-4 w-4" />}
-            label={t("从剪贴板导入")}
-            detail={importingClipboard ? t("读取中…") : t("图片 / JSON")}
-            disabled={importingClipboard}
-            onClick={() => { void handleClipboardImport(); }}
-        />}
+    const hasActiveLocks = Boolean(sectionLocks?.positive || sectionLocks?.negative || sectionLocks?.references || sectionLocks?.params || lockedCharacterCount > 0);
+    const renderImportOptions = () => <div data-import-metadata-popover="true" className="flex flex-col gap-2">
+        <div className="flex flex-col gap-1">
+            <ActionRow
+                icon={<FolderOpen className="h-4 w-4" />}
+                label={t("选择文件")}
+                detail="PNG / WebP / JSON"
+                onClick={() => {
+                    closeImport();
+                    importInputRef.current?.click();
+                }}
+            />
+            {onImportFromClipboard && <ActionRow
+                icon={<ClipboardPaste className="h-4 w-4" />}
+                label={t("从剪贴板导入")}
+                detail={importingClipboard ? t("读取中…") : t("图片 / JSON")}
+                disabled={importingClipboard}
+                onClick={() => { void handleClipboardImport(); }}
+            />}
+        </div>
+        {onToggleSectionLock && (
+            <div className="space-y-2 border-t border-gray-100 pt-2.5 dark:border-gray-800">
+                <div className="flex items-center justify-between gap-2">
+                    <span className={TOOLBAR_LABEL_CLASS}>{t('锁定保护（不覆盖）')}</span>
+                    {hasActiveLocks && onUnlockAllLocks && (
+                        <button
+                            type="button"
+                            onClick={onUnlockAllLocks}
+                            className="text-micro font-semibold text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300"
+                        >
+                            {t('全部解锁')}
+                        </button>
+                    )}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                    {([
+                        ['positive', '全局正面'],
+                        ['negative', '全局负面'],
+                        ['references', '参考'],
+                        ['params', '生成参数'],
+                    ] as const).map(([key, label]) => (
+                        <FilterToggleButton
+                            key={key}
+                            active={Boolean(sectionLocks?.[key])}
+                            onClick={() => onToggleSectionLock(key)}
+                        >
+                            {t(label)}
+                        </FilterToggleButton>
+                    ))}
+                </div>
+                {lockedCharacterCount > 0 && (
+                    <div className="flex items-center gap-1 text-micro font-medium text-amber-600 dark:text-amber-400">
+                        <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <span>{t('已锁定 {0} 个角色（可在角色页逐个开关）', [lockedCharacterCount])}</span>
+                    </div>
+                )}
+            </div>
+        )}
     </div>;
     // 顶栏与编辑／预览共用 Layout 的分栏状态，不能单独提前展开成整行。
     useLayoutEffect(() => {
@@ -358,17 +407,27 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
             {!compact && <div className="chain-editor-actions flex flex-none items-center justify-end gap-1.5 ml-auto">
                 {/* 高频输入与提示词库入口（低频辅助开关与重置收进更多菜单） */}
                 {canEdit && onReverseTag && <IconButton label={t('从图片反推 Tag')} title={t('上传或粘贴图片，识别后追加到当前模式的正面提示词')} onClick={onReverseTag}><ScanSearch /></IconButton>}
-                {canEdit && <div ref={importAnchorRef} className="flex-none">
+                {canEdit && <div ref={importAnchorRef} className="relative flex-none">
                     <IconButton
                         label={t("导入图片或 JSON 配置")}
-                        title={activeGenerationMode === 'text-to-image' ? t("导入图片或 JSON 配置（支持直接 Ctrl+V 粘贴）") : t("导入图片或 JSON 配置")}
+                        title={hasActiveLocks
+                            ? t("导入配置（当前有板块已锁定保护）")
+                            : (activeGenerationMode === 'text-to-image' ? t("导入图片或 JSON 配置（支持直接 Ctrl+V 粘贴）") : t("导入图片或 JSON 配置"))}
                         data-icon-highlight={importOpen ? 'active' : undefined}
                         aria-haspopup="dialog"
                         aria-expanded={importOpen}
-                        onClick={() => { closeActions(); closeSaveActions(); closeCopy(); setImportOpen(value => !value); }}
+                        onClick={() => { closeActions(); closeSaveActions(); closeCopy(); closeProofreadSummary(); setImportOpen(value => !value); }}
                     >
                         <FileInput className={importOpen ? 'text-indigo-500 dark:text-indigo-400' : undefined} strokeWidth={importOpen ? 2.2 : 2} />
                     </IconButton>
+                    {hasActiveLocks && (
+                        <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute -top-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-amber-500 text-white shadow-xs"
+                        >
+                            <Lock className="h-2 w-2" strokeWidth={2.5} />
+                        </span>
+                    )}
                 </div>}
                 {copySnapshot && <div ref={copyAnchorRef} className="flex-none">
                     <IconButton

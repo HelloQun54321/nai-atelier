@@ -4,7 +4,7 @@ import type { GenerationPlacement } from '../services/generationTask';
 import type { PromptToolbarSlot } from './PromptLibraryAccess';
 import { t, useLanguage } from '../services/i18n';
 import type { GenerationCountControlProps } from './GenerationCountControl';
-import type { CharacterParams, PromptAgentDraft, PromptAgentGenerationResult, NAIParams, PromptChain } from '../types';
+import type { CharacterParams, LabSectionLockKey, LabSectionLocks, PromptAgentDraft, PromptAgentGenerationResult, NAIParams, PromptChain } from '../types';
 import { agentOperationError } from '../services/agentOperation.mjs';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { ImageEditBaseImageSource, ImageEditCanvasExpansion, ImageEditOperation, LabImageEditDraft, LocalGenItem } from '../types';
@@ -96,6 +96,8 @@ interface ImageEditPanelProps {
   onClearHistoryGroup?: () => void;
   /** 移动端悬浮生成栏状态变更回调：父组件据此驱动右下角悬浮胶囊按钮（每次渲染都会回调，内容不变时父组件自行去重）。 */
   onGenerateBarChange?: (bar: { generate: () => void; queue: (placement: GenerationPlacement) => void; costLabel: string; canGenerate: boolean; canQueue: boolean; unavailableLabel?: string }) => void;
+  sectionLocks?: LabSectionLocks;
+  onToggleSectionLock?: (key: LabSectionLockKey) => void;
 }
 
 type MaskSnapshot = {
@@ -150,6 +152,8 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
   onNegativePromptChange,
   onPromptSource,
   onDraftChange,
+  sectionLocks,
+  onToggleSectionLock,
   onBaseImageChange,
   onCanvasChange,
   onGenerate,
@@ -1192,10 +1196,15 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
     ...(supportsReferences ? [['reference', '参考']] as const : []),
     ['params', '参数'],
   ];
+  const lockedTabs = new Set<typeof mobileTab>();
+  if (sectionLocks?.positive || sectionLocks?.negative) lockedTabs.add('global');
+  if ((draft.params.characters || []).some(character => character.locked === true)) lockedTabs.add('character');
+  if (sectionLocks?.references) lockedTabs.add('reference');
+  if (sectionLocks?.params) lockedTabs.add('params');
 
   return (
     <div ref={agentScopeRef} data-agent-command-scope={agentCommandScope} data-agent-canvas-state={JSON.stringify({ operation, width: state.width, height: state.height, outputSize, imageToImageSizeMode: draft.imageToImageSizeMode || 'original', focusedRect: state.focusedRect, focused, revision: agentCanvasRevision, busy: isLoading || isImportingImage || isApplyingOutpaint, error })} aria-busy={isLoading || isImportingImage || isApplyingOutpaint} className="flex min-h-0 flex-1 flex-col">
-      <LabEditorTabs key={operation} value={mobileTab} options={mobileTabs} onChange={setMobileTab} />
+      <LabEditorTabs key={operation} value={mobileTab} options={mobileTabs} onChange={setMobileTab} lockedKeys={lockedTabs} />
       <div
         data-image-edit-drop-zone="true"
         tabIndex={-1}
@@ -1217,6 +1226,8 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
           draft={draft}
           layout={layout}
           mobileTab={mobileTab}
+          sectionLocks={sectionLocks}
+          onToggleSectionLock={onToggleSectionLock}
           fileInputRef={fileInputRef}
           forceEmptySeed={forceEmptySeed}
           onForceEmptySeedChange={onForceEmptySeedChange}

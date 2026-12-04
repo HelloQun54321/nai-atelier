@@ -1,7 +1,7 @@
 import { t, useLanguage } from '../../services/i18n';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, ChevronUp, EyeOff, MapPin, Plus } from 'lucide-react';
+import { ChevronDown, ChevronUp, EyeOff, Lock, MapPin, Plus } from 'lucide-react';
 import type { CharacterParams } from '../../types';
 
 export interface CharacterSlotHeaderProps {
@@ -421,6 +421,12 @@ export const CharacterSlotHeader: React.FC<CharacterSlotHeaderProps> = ({
                       : 'appearance-group border-gray-200 bg-white/80 font-medium text-gray-600 hover:border-gray-300 hover:text-gray-900 dark:border-gray-700 dark:bg-gray-800/70 dark:text-gray-300 dark:hover:border-gray-600 dark:hover:text-white'}`}
               >
                 <span className={`min-w-0 truncate ${draggingSelf ? 'opacity-0' : disabled ? 'line-through' : ''}`}>{label}</span>
+                {character.locked === true && !draggingSelf && (
+                  <>
+                    <Lock className="h-3 w-3 shrink-0 text-amber-500 dark:text-amber-400" aria-hidden="true" />
+                    <span className="sr-only">{t('· 已锁定')}</span>
+                  </>
+                )}
                 {disabled && !draggingSelf && (
                   <>
                     <EyeOff className="h-3 w-3 shrink-0 opacity-60" aria-hidden="true" />

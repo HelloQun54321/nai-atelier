@@ -2,7 +2,7 @@ import { promptPurposeLabel, type PromptPurposeId } from '../../services/promptP
 import { t, useLanguage } from '../../services/i18n';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeftRight, BookmarkPlus, ChevronDown, ChevronRight, Library, MoreVertical, Trash2, UserRound, UserRoundSearch, X } from 'lucide-react';
+import { ArrowLeftRight, BookmarkPlus, ChevronDown, ChevronRight, Library, Lock, LockOpen, MoreVertical, Trash2, UserRound, UserRoundSearch, X } from 'lucide-react';
 import { TagAutocompleteTextarea } from '../TagAutocompleteTextarea';
 import { PromptLibraryChooser, PromptLibraryFieldActions, PromptLibraryRandomButton } from '../PromptLibraryAccess';
 import { CharacterPositionStage } from './CharacterPositionStage';
@@ -19,7 +19,7 @@ import { resolveManualCharacterNamePatch } from '../../services/characterAutoNam
 import { useCharacterAutoRename } from './useCharacterAutoRename';
 import { getRuntimeNaiModelInfo } from '../../services/naiModels';
 import { useNaiRuntime } from '../../services/naiRuntime';
-import type { CharacterParams, NAIParams, PromptChain, PromptSectionSource, PromptSections } from '../../types';
+import type { CharacterParams, LabSectionLockKey, LabSectionLocks, NAIParams, PromptChain, PromptSectionSource, PromptSections } from '../../types';
 import {
   addCharacterFacet, addPictureFacet, pictureExtra, readCharacterBoard, readLabSectionLayout, readPictureBoard,
   removeCharacterFacet, removeCustomZone, removePictureFacet, writeSectionText,
@@ -258,13 +258,15 @@ function CharacterLibraryDialog({ action, chains, chainsLoading, chainsError, on
   </div></ImagePreviewPortal>;
 }
 
-export function LabCategoryMode({ tab, base, negative, sections, layout, characters, disabled, tagAssist, negativeLocked, onBase, onNegative, onSections, onLayout, onCopy, onAddCharacter, onUpdateCharacter, onRemoveCharacter, characterTools }: {
+export function LabCategoryMode({ tab, base, negative, sections, layout, characters, disabled, tagAssist, negativeLocked, onBase, onNegative, onSections, onLayout, onCopy, onAddCharacter, onUpdateCharacter, onRemoveCharacter, characterTools, sectionLocks, onToggleSectionLock }: {
   tab: string; base: string; negative: string; sections?: PromptSections | null; layout?: LabSectionLayout | null;
   characters: CharacterParams[]; disabled?: boolean; tagAssist: boolean; negativeLocked: boolean;
   onBase: (value: string) => void; onNegative: (value: string) => void;
   onSections: (sections: PromptSections) => void; onLayout: (layout: LabSectionLayout) => void; onCopy: (value: string, label: string) => void;
   onAddCharacter: () => void; onUpdateCharacter: (index: number, updates: Partial<CharacterParams>) => void; onRemoveCharacter: (index: number) => void;
   characterTools?: LabCategoryCharacterTools;
+  sectionLocks?: LabSectionLocks;
+  onToggleSectionLock?: (key: LabSectionLockKey) => void;
 }) {
   useLanguage();
   const runtime = useNaiRuntime();
@@ -340,7 +342,23 @@ export function LabCategoryMode({ tab, base, negative, sections, layout, charact
   return <div className="lab-category-mode flex flex-col gap-4 pb-[calc(8rem+env(safe-area-inset-bottom))] md:pb-0">
     {tab === 'style' && <article className={cardClass}>
       <header className="flex min-h-7 items-center justify-between gap-3">
-        <h2 className="text-xs font-bold text-gray-700 dark:text-gray-300">{t('画风')}</h2>
+        <div className="flex items-center gap-1.5">
+          <h2 className="text-xs font-bold text-gray-700 dark:text-gray-300">{t('画风')}</h2>
+          {onToggleSectionLock && (
+            <button
+              type="button"
+              aria-label={sectionLocks?.positive ? t('解锁全局正面提示词') : t('锁定全局正面提示词')}
+              aria-pressed={Boolean(sectionLocks?.positive)}
+              title={sectionLocks?.positive ? t('已锁定：导入与重置时保留当前内容（点击解锁）') : t('锁定此板块：导入与重置时保留当前内容')}
+              onClick={() => onToggleSectionLock('positive')}
+              className={`inline-flex h-6 items-center rounded-md px-1.5 transition-colors ${sectionLocks?.positive
+                ? 'bg-amber-500/12 text-amber-600 hover:bg-amber-500/20 dark:bg-amber-400/15 dark:text-amber-300'
+                : 'text-gray-400 hover:bg-black/[0.05] hover:text-gray-700 dark:text-gray-500 dark:hover:bg-white/[0.08] dark:hover:text-gray-200'}`}
+            >
+              {sectionLocks?.positive ? <Lock className="h-3.5 w-3.5" aria-hidden="true" /> : <LockOpen className="h-3.5 w-3.5" aria-hidden="true" />}
+            </button>
+          )}
+        </div>
         <span ref={styleSlotRef} className="flex items-center gap-1" />
       </header>
       <TagAutocompleteTextarea
@@ -359,17 +377,33 @@ export function LabCategoryMode({ tab, base, negative, sections, layout, charact
       />
       <div className={negativeLocked ? 'nai-model-locked' : undefined} title={negativeLocked ? t('Medium 不支持负面提示词') : undefined}>
         <div className="mb-1.5 flex min-h-7 items-center justify-between gap-2">
-          <button
-            type="button"
-            aria-expanded={isStyleNegativeOpen}
-            onClick={() => setStyleNegativeOpen(!isStyleNegativeOpen)}
-            className="mobile-touch -ml-1 inline-flex items-center gap-1 rounded px-1 py-0.5 text-xs font-semibold text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100"
-          >
-            {isStyleNegativeOpen
-              ? <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              : <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
-            <span>{t('全局负面（选填）')}</span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              aria-expanded={isStyleNegativeOpen}
+              onClick={() => setStyleNegativeOpen(!isStyleNegativeOpen)}
+              className="mobile-touch -ml-1 inline-flex items-center gap-1 rounded px-1 py-0.5 text-xs font-semibold text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100"
+            >
+              {isStyleNegativeOpen
+                ? <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                : <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+              <span>{t('全局负面（选填）')}</span>
+            </button>
+            {onToggleSectionLock && (
+              <button
+                type="button"
+                aria-label={sectionLocks?.negative ? t('解锁全局负面提示词') : t('锁定全局负面提示词')}
+                aria-pressed={Boolean(sectionLocks?.negative)}
+                title={sectionLocks?.negative ? t('已锁定：导入与重置时保留当前内容（点击解锁）') : t('锁定此板块：导入与重置时保留当前内容')}
+                onClick={() => onToggleSectionLock('negative')}
+                className={`inline-flex h-6 items-center rounded-md px-1.5 transition-colors ${sectionLocks?.negative
+                  ? 'bg-amber-500/12 text-amber-600 hover:bg-amber-500/20 dark:bg-amber-400/15 dark:text-amber-300'
+                  : 'text-gray-400 hover:bg-black/[0.05] hover:text-gray-700 dark:text-gray-500 dark:hover:bg-white/[0.08] dark:hover:text-gray-200'}`}
+              >
+                {sectionLocks?.negative ? <Lock className="h-3.5 w-3.5" aria-hidden="true" /> : <LockOpen className="h-3.5 w-3.5" aria-hidden="true" />}
+              </button>
+            )}
+          </div>
           {isStyleNegativeOpen && <span ref={styleNegativeSlotRef} />}
         </div>
         {isStyleNegativeOpen && (
@@ -484,11 +518,24 @@ export function LabCategoryMode({ tab, base, negative, sections, layout, charact
                 )}
                 {!disabled && (
                   <>
+                    <IconButton
+                      label={character.locked ? t('解锁角色') : t('锁定角色')}
+                      title={character.locked ? t('已锁定：导入与重置时保留此角色（点击解锁）') : t('锁定此角色：导入与重置时保留不被覆盖或删除')}
+                      aria-pressed={Boolean(character.locked)}
+                      tone="ghost"
+                      onClick={() => onUpdateCharacter(index, { locked: !character.locked })}
+                      className={character.locked ? 'bg-amber-500/12! text-amber-600! hover:bg-amber-500/20! dark:bg-amber-400/15! dark:text-amber-300! dark:hover:bg-amber-400/25!' : undefined}
+                    >
+                      {character.locked
+                        ? <Lock className="h-4 w-4" aria-hidden="true" />
+                        : <LockOpen className="h-4 w-4" aria-hidden="true" />}
+                    </IconButton>
                     <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-gray-200 dark:bg-gray-700" />
                     <IconButton
                       label={t('删除角色')}
-                      title={t('删除当前角色')}
+                      title={character.locked ? t('请先解锁后再删除此角色') : t('删除当前角色')}
                       tone="ghost"
+                      disabled={Boolean(character.locked)}
                       onClick={() => onRemoveCharacter(index)}
                       className="hover:bg-red-50! hover:text-red-600! dark:hover:bg-red-950/40! dark:hover:text-red-400!"
                     >

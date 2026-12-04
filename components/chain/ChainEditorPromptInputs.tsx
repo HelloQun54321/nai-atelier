@@ -91,6 +91,8 @@ export interface ChainEditorPromptInputsProps {
     sample?: PromptSampleBridge;
     /** 提供给全局正面：输入框工具栏显示「从图片反推」，结果追加到这一栏 */
     onReversePromptTag?: () => void;
+    locked?: boolean;
+    onToggleLock?: () => void;
 }
 
 export const ChainEditorPromptInputs: React.FC<ChainEditorPromptInputsProps> = ({
@@ -98,6 +100,7 @@ export const ChainEditorPromptInputs: React.FC<ChainEditorPromptInputsProps> = (
     presetSources, tagAssistEnabled, canEdit, copyPromptToClipboard,
     onPlainPromptChange, embedded = false,
     markPresetSectionModified, markChange, activeLabLayout, mobileEditorTab, notify, sample, onReversePromptTag,
+    locked = false, onToggleLock,
 }) => {
     useLanguage();
     const activeSources = Object.fromEntries(Object.entries({ base: presetSources.base, subject: presetSources.subject })
@@ -117,5 +120,7 @@ export const ChainEditorPromptInputs: React.FC<ChainEditorPromptInputsProps> = (
         </section>;
     return embedded ? content : <LabModuleSection moduleId="prompt" label={t('全局正面提示词')}
         defaultCollapsed={Boolean(activeLabLayout.collapsed.prompt)}
+        locked={locked}
+        onToggleLock={onToggleLock}
         className={mobileEditorTab === 'global' ? 'block' : 'hidden'}>{content}</LabModuleSection>;
 };

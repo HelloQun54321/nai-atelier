@@ -1377,6 +1377,51 @@ describe('历史明确指定实验室导入模式', () => {
     expect(saved.textToImage.params._promptSections).toBeUndefined();
     expect(state.agent?.draft.modules).toEqual([]);
   });
+  it('板块锁与逐角色锁同时保护导入与重置，且与编辑模式彼此独立', async () => {
+    const session = fallback();
+    session.textToImage.basePrompt = 'locked style a';
+    session.textToImage.subjectPrompt = '';
+    session.textToImage.negativePrompt = 'old neg a';
+    session.textToImage.locks = { positive: true, params: true };
+    session.textToImage.params = {
+      ...chain.params,
+      model: 'nai-diffusion-5-full',
+      steps: 28,
+      characters: [
+        { id: 'c1', name: '固定主角', prompt: '1girl, keep me', x: 0.2, y: 0.5, locked: true },
+        { id: 'c2', name: '临时配角', prompt: '1boy, replace me', x: 0.8, y: 0.5 },
+      ],
+    };
+    session.edits['image-to-image'].prompt = 'edit prompt b';
+    session.edits['image-to-image'].locks = { negative: true };
+    saveLabWorkspaceSession(chain.id, session);
+
+    const view = setup();
+    await waitFor(() => expect(textPrompt().value).toBe('locked style a'));
+
+    sessionStorage.setItem('nai_pending_import', JSON.stringify({
+      targetMode: 'text-to-image',
+      prompt: 'imported prompt x',
+      negativePrompt: 'imported neg x',
+      params: {
+        ...chain.params,
+        model: 'nai-diffusion-4-5-full',
+        steps: 36,
+        characters: [{ id: 'imp1', prompt: '1girl, newcomer', x: 0.5, y: 0.5 }],
+      },
+    }));
+    view.rerender(<ChainEditor {...view.props} externalImportToken={1} />);
+
+    await waitFor(() => expect(state.agent?.draft.negativePrompt).toBe('imported neg x'));
+    const savedAfterImport = loadLabWorkspaceSession(chain.id, fallback());
+    expect(savedAfterImport.textToImage.basePrompt).toBe('locked style a');
+    expect(savedAfterImport.textToImage.negativePrompt).toBe('imported neg x');
+    expect(savedAfterImport.textToImage.params.model).toBe('nai-diffusion-5-full');
+    expect(savedAfterImport.textToImage.params.steps).toBe(28);
+    expect(savedAfterImport.textToImage.params.characters?.map(c => c.prompt)).toEqual(['1girl, keep me', '1girl, newcomer']);
+    expect(savedAfterImport.textToImage.locks).toEqual({ positive: true, params: true });
+    expect(savedAfterImport.edits['image-to-image'].locks).toEqual({ negative: true });
+  });
   it.each(['image-to-image', 'inpaint', 'outpaint'] as const)('%s 载入指定底图，空提示词和负面词保持为空', async operation => {
     sessionStorage.setItem('nai_pending_import', JSON.stringify({ mode: 'image-edit', imageEditOperation: operation,
       baseImageUrl: 'data:image/png;base64,AQID', parentHistoryId: 'synthetic-parent', prompt: '', negativePrompt: '',
