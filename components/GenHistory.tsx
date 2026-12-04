@@ -7,7 +7,7 @@ import { GenerationMode, LocalGenItem, PromptChain, User } from '../types';
 import { PAGINATION_CONFIG } from '../config/pagination';
 import { MobileBottomSheet, useMobileHistoryLayer } from './MobileUI';
 import { extractMetadata, IMPORT_SESSION_KEY, parseNovelAIMetadata } from '../services/metadataService';
-import { compilePrompt } from '../services/promptUtils';
+import { compilePrompt, hasConsistentStructuredHistoryPrompt } from '../services/promptUtils';
 import { ParamsViewer } from './ParamsViewer';
 import { useConfirmDialog } from './ConfirmDialog';
 import { ImageActivityContext, SmartImage } from './SmartImage';
@@ -306,7 +306,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
             params: item.params,
         };
 
-        if (typeof item.basePrompt === 'string' || typeof item.subjectPrompt === 'string' || Array.isArray(item.modules)) {
+        if (hasConsistentStructuredHistoryPrompt(item)) {
             return {
                 ...fallbackData,
                 basePrompt: item.basePrompt || '',
@@ -318,7 +318,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
         // Old local records did not store the split fields. If their linked
         // source chain still produces exactly the saved prompt, we can safely
         // recover the original split instead of guessing from tag wording.
-        const source = item.sourceChainId && item.sourceChainId !== 'playground'
+        const source = !item.edit && item.sourceChainId && item.sourceChainId !== 'playground'
             ? chains.find(chain => chain.id === item.sourceChainId)
             : undefined;
         if (source) {

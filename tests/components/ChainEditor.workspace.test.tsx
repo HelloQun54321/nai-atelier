@@ -1354,6 +1354,29 @@ describe('历史明确指定实验室导入模式', () => {
     expect(saved.textToImage).toMatchObject({ basePrompt: 'imported base', subjectPrompt: '1girl, blue dress', negativePrompt: 'imported negative' });
     expect(sessionStorage.getItem('nai_pending_import')).toBeNull();
   });
+  it('非结构化文生图导入会清空上一轮残留的模块与分栏', async () => {
+    const session = fallback();
+    session.textToImage.basePrompt = 'prompt a';
+    session.textToImage.subjectPrompt = 'subject a';
+    session.textToImage.params = { ...chain.params, _promptSections: { scene: 'stale scene a' } };
+    saveLabWorkspaceSession(chain.id, session);
+    const view = setup();
+    await waitFor(() => expect(textPrompt().value).toBe('prompt a, subject a'));
+    sessionStorage.setItem('nai_pending_import', JSON.stringify({
+      targetMode: 'text-to-image',
+      prompt: 'prompt b',
+      negativePrompt: 'neg b',
+      params: { ...chain.params, _promptSections: { scene: 'stale edit scene a' } },
+    }));
+    view.rerender(<ChainEditor {...view.props} externalImportToken={1} />);
+    await waitFor(() => expect(textPrompt().value).toBe('prompt b'));
+    const saved = loadLabWorkspaceSession(chain.id, fallback());
+    expect(saved.textToImage.basePrompt).toBe('prompt b');
+    expect(saved.textToImage.subjectPrompt).toBe('');
+    expect(saved.textToImage.activeModules).toEqual({ light: false });
+    expect(saved.textToImage.params._promptSections).toBeUndefined();
+    expect(state.agent?.draft.modules).toEqual([]);
+  });
   it.each(['image-to-image', 'inpaint', 'outpaint'] as const)('%s 载入指定底图，空提示词和负面词保持为空', async operation => {
     sessionStorage.setItem('nai_pending_import', JSON.stringify({ mode: 'image-edit', imageEditOperation: operation,
       baseImageUrl: 'data:image/png;base64,AQID', parentHistoryId: 'synthetic-parent', prompt: '', negativePrompt: '',
@@ -2886,6 +2909,13 @@ describe('后台任务只提交一次并只观察后端状态', () => {
     expect(state.startJob.mock.calls[0][3]).toBe(2);
     expect(state.startJob.mock.calls[0][4]).toBeUndefined();
     expect(state.buildDescriptor.mock.calls[0][0].operation).toBe(operation);
+    if (operation !== 'text-to-image') {
+      const descriptorInput = state.buildDescriptor.mock.calls[0][0];
+      expect(descriptorInput.history.basePrompt).toBeUndefined();
+      expect(descriptorInput.history.subjectPrompt).toBeUndefined();
+      expect(descriptorInput.history.modules).toBeUndefined();
+      expect(descriptorInput.params._promptSections).toBeUndefined();
+    }
     expect(state.addHistory).not.toHaveBeenCalled();
     expect(state.notifySaved).toHaveBeenCalledTimes(2);
     await waitFor(() => expect(getGenerationSeriesSession(chain.id)).toBeNull());

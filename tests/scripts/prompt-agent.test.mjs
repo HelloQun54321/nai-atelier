@@ -664,6 +664,10 @@ test('历史复用覆盖单输入框、编辑模式、无结构旧记录及只�
   const tools = service.createTools(draft, {}, () => {}, { requestJson: async () => ({ id: 'old', prompt: 'whole prompt', negativePrompt: 'whole negative', params: { model: 'nai-diffusion-4-full', seed: 42 } }) });
   const reuse = tools.find(t => t.name === 'reuse_generation_history'); await reuse.execute('t', { historyId: 'old' });
   assert.equal(draft.basePrompt, 'whole prompt'); assert.equal(draft.negativePrompt, 'whole negative'); assert.equal(draft.params.seed, 42);
+  const pollutedDraft = { params: {}, modules: [] };
+  const pollutedTools = service.createTools(pollutedDraft, {}, () => {}, { requestJson: async () => ({ id: 'edit-polluted', prompt: 'edit prompt b', basePrompt: 'stale text2img a', subjectPrompt: 'stale subject a', modules: [{ content: 'stale mod', isActive: true }], edit: { operation: 'image-to-image', strength: 0.7, noise: 0 }, negativePrompt: 'neg b', params: { model: 'nai-diffusion-5-full', seed: 99 } }) });
+  await pollutedTools.find(t => t.name === 'reuse_generation_history').execute('t', { historyId: 'edit-polluted' });
+  assert.equal(pollutedDraft.basePrompt, 'edit prompt b'); assert.equal(pollutedDraft.subjectPrompt, ''); assert.deepEqual(pollutedDraft.modules, []); assert.equal(pollutedDraft.negativePrompt, 'neg b');
   service.config.permissionMode = 'read_only'; const before = structuredClone(draft);
   await assert.rejects(reuse.execute('t', {}), /只读/); assert.deepEqual(draft, before);
 }));

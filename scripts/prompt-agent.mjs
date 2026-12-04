@@ -9,7 +9,7 @@ import { normalizeAgentGenerationResult, agentOperationError, validateGeneration
 import { AgentLocalImages } from './agent-local-images.mjs';
 import { AgentUiBridge } from './agent-ui-bridge.mjs';
 import { createAgentPageTools, isAgentPageTool } from './agent-page-tools.mjs';
-import { applyAgentClientChanges, diffAgentClientDraft, normalizeAgentLabDraft } from '../services/agentLabSync.mjs';
+import { applyAgentClientChanges, diffAgentClientDraft, hasConsistentStructuredHistoryPrompt, normalizeAgentLabDraft } from '../services/agentLabSync.mjs';
 import { createAgentPromptChange, validateAgentPromptChanges, pickPromptVersionContent, canonicalPromptVersionContent, restorePromptVersion, createAppliedAgentPromptChange } from '../services/agentPromptChanges.mjs';
 import { parsePromptTags } from '../services/promptTags.mjs';
 import { agentConnectionEndpoint, normalizeAgentConnectionUrl } from '../services/agentConnection.mjs';
@@ -5551,7 +5551,7 @@ export class PromptAgentService {
           const item = args.historyId ? await findHistory(args.historyId) : listItems(await readProject('/api/local-history?page=0&pageSize=1'))[0];
           if (!item?.id || !item.params || typeof item.params.model !== 'string') throw new Error('没有可复用的完整历史配置，请重新读取生成历史');
           if (/^nai-diffusion-[123](?:-|$)/.test(item.params.model)) throw new Error('历史模型已退役，请先明确选择现役模型，不能静默改用其他模型');
-          const structured = typeof item.basePrompt === 'string' || typeof item.subjectPrompt === 'string' || Array.isArray(item.modules);
+          const structured = hasConsistentStructuredHistoryPrompt(item);
           const next = sanitizeDraft({
             ...draft,
             basePrompt: structured ? text(item.basePrompt) : text(item.prompt),

@@ -1837,9 +1837,11 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         } else {
             setBasePrompt(data.prompt || '');
             setSubjectPrompt('');
+            setModules([]);
+            setActiveModules(Object.fromEntries([...Object.keys(activeModules), ...modules.map(module => module.id)].map(id => [id, false])));
         }
         setNegativePrompt(data.negativePrompt);
-        setParams(data.params);
+        setParams(hasPromptStructure ? data.params : normalizeParams({ ...data.params, _promptSections: undefined }));
         clearPresetSources();
         markChange();
         const charCount = data.params?.characters?.length || 0;
@@ -2418,6 +2420,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         try {
             const editParams: NAIParams = {
                 ...editParamsSource,
+                _promptSections: undefined,
                 width: sourceWidth,
                 height: sourceHeight,
                 seed: forceEmptySeed ? undefined : editParamsSource.seed,
@@ -2429,8 +2432,6 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 operation: request.operation, prompt: request.prompt, negative: request.negativePrompt, params: editParams,
                 stream: generationStreamPreview && streamSupported, forceEmptySeed, apiKey: submitKey, estimatedCost: editCost, approvedCost: editCost,
                 history: {
-                    basePrompt, subjectPrompt,
-                    modules: modules.map(module => ({ ...module, isActive: activeModules[module.id] ?? module.isActive })),
                     sourceChainId, sourceChainName: chainName, sourceChainType: chain.id === 'playground' ? 'playground' : chain.type,
                     edit: {
                         operation: request.operation,

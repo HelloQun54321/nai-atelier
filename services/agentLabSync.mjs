@@ -264,3 +264,28 @@ export const compilePrompt = (
 
   return fullPrompt;
 };
+
+/** 规范化逗号分隔的提示词，用于核对历史记录的结构化拆分是否仍与实际生成词一致。 */
+const normalizePromptForMatch = (value) =>
+  String(value || '').split(',').map(tag => tag.trim()).filter(Boolean).join(',');
+
+/**
+ * 判断生成历史的结构化提示词（basePrompt / subjectPrompt / modules）是否可信：
+ * 图片编辑记录没有文生图拆分，始终以真实发送的 prompt 为准；其余记录在带 prompt 时须与拼接结果一致。
+ */
+export const hasConsistentStructuredHistoryPrompt = (item) => {
+  if (!item || typeof item !== 'object' || item.edit || item.params?._local_edit) return false;
+  const hasStructured = typeof item.basePrompt === 'string'
+    || typeof item.subjectPrompt === 'string'
+    || Array.isArray(item.modules);
+  if (!hasStructured) return false;
+  if (typeof item.prompt !== 'string') return true;
+  const compiled = compilePrompt(
+    {
+      basePrompt: typeof item.basePrompt === 'string' ? item.basePrompt : '',
+      modules: Array.isArray(item.modules) ? item.modules : [],
+    },
+    typeof item.subjectPrompt === 'string' ? item.subjectPrompt : '',
+  );
+  return normalizePromptForMatch(compiled) === normalizePromptForMatch(item.prompt);
+};

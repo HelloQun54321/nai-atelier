@@ -484,6 +484,33 @@ describe('历史详情导入实验室', () => {
         expect((screen.getByRole('combobox', { name: '实验室导入模式' }) as HTMLSelectElement).value).toBe('text-to-image');
     });
 
+    it('带 edit 或脏 basePrompt 的历史记录以文生图导入时回退真实 prompt，不串成旧文生图词', async () => {
+        const pollutedEditItem = {
+            ...items[0],
+            id: 'polluted-edit',
+            prompt: 'prompt b, actual edit prompt',
+            negativePrompt: 'neg b',
+            basePrompt: 'prompt a, stale text2img prompt',
+            subjectPrompt: 'subject a',
+            modules: [{ id: 'm1', name: '旧模块', content: 'stale module', isActive: true, position: 'post' as const }],
+            edit: { operation: 'image-to-image' as const, strength: 0.7, noise: 0 },
+        };
+        vi.mocked(localHistory.getPage).mockResolvedValue({ items: [pollutedEditItem, items[1]], count: 2 });
+        const { navigate } = await openDetails();
+        fireEvent.click(screen.getByRole('button', { name: '导入到实验室' }));
+        await waitFor(() => expect(navigate).toHaveBeenCalledOnce());
+        const data = JSON.parse(sessionStorage.getItem('nai_pending_import')!);
+        expect(data).toEqual({
+            prompt: 'prompt b, actual edit prompt',
+            negativePrompt: 'neg b',
+            params: pollutedEditItem.params,
+            targetMode: 'text-to-image',
+        });
+        expect(data.basePrompt).toBeUndefined();
+        expect(data.subjectPrompt).toBeUndefined();
+        expect(data.modules).toBeUndefined();
+    });
+
 });
 
 const browseFixture = (count = 65, favorite = false) => {
