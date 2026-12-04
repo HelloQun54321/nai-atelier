@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { ConfirmDialogProvider } from '../../components/ConfirmDialog';
 import { ComicStudio } from '../../components/comic/ComicStudio';
 import { promptAgentService } from '../../services/promptAgent';
+import { executeAgentCommand, getAgentCommands } from '../../services/agentCommands';
 import type { PromptChain } from '../../types';
 
 const mockChains: PromptChain[] = [
@@ -90,7 +91,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByTitle('复制本格画面描述')).toBeTruthy();
 
     // 通过「+ 角色」统一选择面板从角色库加入角色锚点并追加「+ 场景/道具」点，且画布锚点落在第 1 格高度内
-    fireEvent.click(screen.getByRole('button', { name: '角色' }));
+    fireEvent.click(screen.getByRole('button', { name: '添加角色锚点' }));
     fireEvent.click(screen.getByRole('button', { name: /银发女主/ }));
     expect(screen.getByText('1/12')).toBeTruthy();
     expect(screen.getByRole('button', { name: '定位锚点 银发女主' })).toBeTruthy();
@@ -99,7 +100,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(pinTopPercent).toBeGreaterThan(5);
     expect(pinTopPercent).toBeLessThan(30);
 
-    fireEvent.click(screen.getByRole('button', { name: '场景/道具' }));
+    fireEvent.click(screen.getByRole('button', { name: '添加场景或道具锚点' }));
     expect(screen.getByText('2/12')).toBeTruthy();
 
     // 点击格号条切换到第 2 格，Delete 键删除，撤销恢复
@@ -325,7 +326,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(screen.getByText('生图参数微调'));
     fireEvent.change(screen.getByRole('combobox', { name: '对白与气泡策略' }), { target: { value: 'empty-bubble' } });
     fireEvent.click(screen.getByRole('tab', { name: /分镜生图/ }));
-    fireEvent.click(screen.getByRole('button', { name: '气泡点' }));
+    fireEvent.click(screen.getByRole('button', { name: '添加气泡锚点' }));
     expect(screen.getByText('气泡预演')).toBeTruthy();
     expect(screen.getByRole('toolbar', { name: '气泡快捷编辑条' })).toBeTruthy();
 
@@ -420,5 +421,43 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(within(promptContainer).getByRole('button', { name: '撤销' }));
     expect(styleInput.value).toBe('artist:example, anime coloring, 1girl, silver hair, sailor uniform');
     expect(within(promptContainer).getByRole('button', { name: '删除模式' }).querySelector('[data-warning-indicator="true"]')?.textContent).toBe('3');
+  });
+
+  it('exposes clickable anchor switchers and structured comic anchor commands for the AI assistant', async () => {
+    renderStudio();
+    const appScope = document.querySelector<HTMLElement>('[data-agent-view="comic"]');
+    expect(appScope).toBeTruthy();
+
+    const commandNames = getAgentCommands(appScope).map(cmd => cmd.name);
+    expect(commandNames).toEqual(expect.arrayContaining(['list_comic_anchors', 'add_comic_anchor', 'update_comic_anchor']));
+
+    // 通过结构化命令直接添加角色锚点 1 与 2，并分别切回编辑（手动逐格模式）
+    await executeAgentCommand(appScope, 'add_comic_anchor', { kind: 'character', label: '主角甲', prompt: '1boy, black hair', x: 0.3, y: 0.5 }, false);
+    await executeAgentCommand(appScope, 'add_comic_anchor', { kind: 'character', label: '女主乙', prompt: '1girl, silver hair', x: 0.7, y: 0.5 }, false);
+
+    const switch1 = await screen.findByRole('button', { name: '切换到锚点 1：主角甲' });
+    const switch2 = await screen.findByRole('button', { name: '切换到锚点 2：女主乙' });
+    expect(switch2.getAttribute('aria-expanded')).toBe('true');
+
+    // 点击原生切换按钮可切回锚点 1，再通过命令直接按序号更新锚点 2
+    fireEvent.click(switch1);
+    expect(switch1.getAttribute('aria-expanded')).toBe('true');
+    expect(switch2.getAttribute('aria-expanded')).toBe('false');
+
+    await executeAgentCommand(appScope, 'update_comic_anchor', { index: 2, prompt: '1girl, silver hair, smiling' }, false);
+    const listed = await executeAgentCommand(appScope, 'list_comic_anchors', {}, true) as { anchors: Array<{ index: number; label: string; prompt: string; selected: boolean }> };
+    expect(listed.anchors).toHaveLength(2);
+    expect(listed.anchors[1]).toMatchObject({ index: 2, label: '女主乙', prompt: '1girl, silver hair, smiling', selected: true });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '切换到锚点 2：女主乙' }).getAttribute('aria-expanded')).toBe('true');
+    });
+
+    // 切到 AI 整页模式同样支持结构化添加、切换与按序号更新锚点
+    fireEvent.click(screen.getByRole('button', { name: 'AI 整页' }));
+    await executeAgentCommand(appScope, 'add_comic_anchor', { kind: 'character', label: '整页角色一', prompt: '1girl, red scarf' }, false);
+    await executeAgentCommand(appScope, 'add_comic_anchor', { kind: 'character', label: '整页角色二', prompt: '1boy, glasses' }, false);
+    const aiSwitch1 = await screen.findByRole('button', { name: '切换到锚点 1：整页角色一' });
+    fireEvent.click(aiSwitch1);
+    expect(aiSwitch1.getAttribute('aria-expanded')).toBe('true');
   });
 });

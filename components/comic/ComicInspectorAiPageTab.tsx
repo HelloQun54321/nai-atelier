@@ -616,6 +616,8 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
           <div className="flex flex-wrap gap-1.5">
             <button
               type="button"
+              aria-label={t('添加角色锚点')}
+              aria-expanded={characterPickerOpen}
               onClick={() => setCharacterPickerOpen(open => !open)}
               className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${characterPickerOpen ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/50 dark:text-indigo-200' : 'border-gray-200/90 bg-white text-gray-700 hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-200'}`}
             >
@@ -624,6 +626,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
             </button>
             <button
               type="button"
+              aria-label={t('添加场景或道具锚点')}
               onClick={() => addAnchorToAiPage('scene')}
               className="inline-flex items-center gap-1 rounded-lg border border-gray-200/90 bg-white px-2.5 py-1 text-[11px] font-medium text-gray-700 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-200"
             >
@@ -633,6 +636,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
             {draft.dialogueMode !== 'clean-vector' && (
               <button
                 type="button"
+                aria-label={t('添加气泡锚点')}
                 onClick={() => addAnchorToAiPage('bubble')}
                 className="inline-flex items-center gap-1 rounded-lg border border-gray-200/90 bg-white px-2.5 py-1 text-[11px] font-medium text-gray-700 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-200"
               >
@@ -692,7 +696,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                     <div className="flex items-center gap-1.5">
                       <input
                         type="checkbox"
-                        aria-label={t('启用锚点')}
+                        aria-label={t('启用锚点 {0}：{1}', [idx + 1, anchor.label || t(ANCHOR_META[anchor.kind].label)])}
                         checked={anchor.enabled}
                         onClick={e => e.stopPropagation()}
                         onChange={e => onUpdateAiPage(cur => ({
@@ -701,13 +705,28 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                         }), true)}
                         className="rounded accent-indigo-600"
                       />
-                      <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${ANCHOR_META[anchor.kind].badgeClass}`}>
+                      <button
+                        type="button"
+                        aria-expanded={isExpanded}
+                        aria-pressed={isExpanded}
+                        aria-label={t('切换到锚点 {0}：{1}', [idx + 1, anchor.label || t(ANCHOR_META[anchor.kind].label)])}
+                        onClick={e => {
+                          e.stopPropagation();
+                          onSelect({ kind: 'ai-anchor', id: anchor.id });
+                        }}
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${ANCHOR_META[anchor.kind].badgeClass}`}
+                      >
                         {idx + 1} · {t(ANCHOR_META[anchor.kind].label)}
-                      </span>
+                      </button>
                       <input
                         type="text"
+                        aria-label={t('锚点 {0} 名称', [idx + 1])}
                         value={anchor.label}
-                        onClick={e => e.stopPropagation()}
+                        onFocus={() => onSelect({ kind: 'ai-anchor', id: anchor.id })}
+                        onClick={e => {
+                          e.stopPropagation();
+                          onSelect({ kind: 'ai-anchor', id: anchor.id });
+                        }}
                         onChange={e => onUpdateAiPage(cur => ({
                           ...cur,
                           anchors: cur.anchors.map(a => a.id === anchor.id ? { ...a, label: e.target.value } : a),
@@ -716,7 +735,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                       />
                       <button
                         type="button"
-                        aria-label={t('删除整页锚点')}
+                        aria-label={t('删除锚点 {0}：{1}', [idx + 1, anchor.label || t(ANCHOR_META[anchor.kind].label)])}
                         onClick={e => {
                           e.stopPropagation();
                           onUpdateAiPage(cur => ({
@@ -1107,6 +1126,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                     <div className="flex gap-1">
                       <button
                         type="button"
+                        aria-label={t('添加重绘角色锚点')}
                         onClick={() => onUpdateInpaintDraft(cur => ({
                           ...cur,
                           anchors: [...cur.anchors, {
@@ -1126,6 +1146,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                       </button>
                       <button
                         type="button"
+                        aria-label={t('添加重绘物件锚点')}
                         onClick={() => onUpdateInpaintDraft(cur => ({
                           ...cur,
                           anchors: [...cur.anchors, {

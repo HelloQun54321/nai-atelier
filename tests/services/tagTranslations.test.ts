@@ -43,6 +43,23 @@ describe('parsePromptTags', () => {
     ]);
   });
 
+  it('保留 @ @、^_^、...、:) 等纯符号 Danbooru Tag，同时忽略孤立的 @ 与空权重语法', () => {
+    const prompt = 'kabedon, @ @, @_@, 1.2::@ @::, ^_^, >_<, ..., !?, :), @, ::, {{}}, ., -';
+    const tags = parsePromptTags(prompt);
+    expect(tags.map(item => item.lookupTag)).toEqual([
+      '@ @',
+      '@ @',
+      '@ @',
+      '^ ^',
+      '> <',
+      '...',
+      '!?',
+      ':)',
+    ].reduce<string[]>((acc, item) => [...acc, item], ['kabedon']));
+    expect(tags[3]).toMatchObject({ displayTag: '@ @', lookupTag: '@ @', groupKind: 'numeric', groupWeight: '1.2' });
+    expect(removePromptTagTokens('kabedon, @ @, blush', [parsePromptTags('kabedon, @ @, blush')[1]])).toBe('kabedon, blush');
+  });
+
   it('翻译查询会剥离常见权重语法，但保留原始展示文本', () => {
     expect(parsePromptTags('(blue eyes:1.2), {red hair}, 1.1::green eyes::')).toMatchObject([
       { id: '0:blue eyes', displayTag: 'blue eyes', lookupTag: 'blue eyes' },

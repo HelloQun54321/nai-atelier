@@ -227,6 +227,7 @@ export const AnchorCharacterPicker: React.FC<{
   <div className="space-y-1.5 rounded-lg border border-blue-200 bg-white p-1.5 dark:border-blue-800 dark:bg-gray-900">
     <button
       type="button"
+      aria-label={t('直接新建空白角色锚点')}
       onClick={onAddBlank}
       className="flex w-full items-center justify-center gap-1 rounded-md border border-dashed border-blue-300 bg-blue-50/70 px-2 py-1 text-[11px] font-semibold text-blue-700 transition hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-200"
     >
@@ -237,6 +238,7 @@ export const AnchorCharacterPicker: React.FC<{
       <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-gray-400" />
       <input
         type="text"
+        aria-label={t('搜索角色库或 Danbooru 角色')}
         value={query}
         onChange={e => onChangeQuery(e.target.value)}
         placeholder={t('搜自定义角色库或输入中/英文搜 Danbooru 角色…')}

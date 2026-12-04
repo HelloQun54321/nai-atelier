@@ -47,6 +47,7 @@ import {
 interface ComicInspectorManualPanelTabProps {
   draft: ComicPageDraft;
   activePanel?: ComicPanel;
+  selection?: ComicSelection;
   allCharacterChains: PromptChain[];
   generatingPanelId: string | null;
   batchGeneratingManual: boolean;
@@ -73,6 +74,7 @@ interface ComicInspectorManualPanelTabProps {
 export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTabProps> = ({
   draft,
   activePanel,
+  selection,
   allCharacterChains,
   generatingPanelId,
   batchGeneratingManual,
@@ -98,6 +100,12 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   const anchorStageRef = useRef<HTMLDivElement>(null);
   const draggingAnchorRef = useRef<string | null>(null);
   const panelFileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (selection?.kind === 'panel-anchor' && activePanel && selection.panelId === activePanel.id) {
+      setSelectedAnchorId(selection.id);
+    }
+  }, [selection, activePanel?.id]);
 
   const [characterPickerOpen, setCharacterPickerOpen] = useState(false);
   const [charQuery, setCharQuery] = useState('');
@@ -353,6 +361,8 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
+                    aria-label={t('添加角色锚点')}
+                    aria-expanded={characterPickerOpen}
                     disabled={activePanel.anchors.length >= COMIC_ANCHOR_HARD_LIMIT}
                     onClick={() => setCharacterPickerOpen(open => !open)}
                     className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-40 ${characterPickerOpen ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/50 dark:text-indigo-200' : 'border-gray-200/90 bg-white text-gray-700 hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-200'}`}
@@ -362,6 +372,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                   </button>
                   <button
                     type="button"
+                    aria-label={t('添加场景或道具锚点')}
                     disabled={activePanel.anchors.length >= COMIC_ANCHOR_HARD_LIMIT}
                     onClick={() => addAnchorToPanel(activePanel, 'scene')}
                     className="inline-flex items-center gap-1 rounded-lg border border-gray-200/90 bg-white px-2.5 py-1 text-[11px] font-medium text-gray-700 transition hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-40 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-200"
@@ -372,6 +383,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                   {draft.dialogueMode !== 'clean-vector' && (
                     <button
                       type="button"
+                      aria-label={t('添加气泡锚点')}
                       disabled={activePanel.anchors.length >= COMIC_ANCHOR_HARD_LIMIT}
                       onClick={() => addAnchorToPanel(activePanel, 'bubble')}
                       className="inline-flex items-center gap-1 rounded-lg border border-gray-200/90 bg-white px-2.5 py-1 text-[11px] font-medium text-gray-700 transition hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-40 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-200"
@@ -434,6 +446,11 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                             key={anchor.id}
                             type="button"
                             aria-label={t('定位锚点 {0}', [anchor.label])}
+                            aria-pressed={selectedAnchor?.id === anchor.id}
+                            onClick={e => {
+                              e.stopPropagation();
+                              setSelectedAnchorId(anchor.id);
+                            }}
                             onPointerDown={e => {
                               e.stopPropagation();
                               setSelectedAnchorId(anchor.id);
@@ -466,6 +483,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                             <div className="flex items-center gap-1.5">
                               <input
                                 type="checkbox"
+                                aria-label={t('启用锚点 {0}：{1}', [idx + 1, anchor.label || t(ANCHOR_META[anchor.kind].label)])}
                                 checked={anchor.enabled}
                                 onClick={e => e.stopPropagation()}
                                 onChange={e => onUpdatePanel(activePanel.id, p => ({
@@ -474,13 +492,39 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                                 }), true)}
                                 className="rounded accent-indigo-600"
                               />
-                              <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${ANCHOR_META[anchor.kind].badgeClass}`}>
+                              <button
+                                type="button"
+                                aria-expanded={isExpanded}
+                                aria-pressed={isExpanded}
+                                aria-label={t('切换到锚点 {0}：{1}', [idx + 1, anchor.label || t(ANCHOR_META[anchor.kind].label)])}
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  setSelectedAnchorId(anchor.id);
+                                  if (anchor.kind === 'bubble') {
+                                    onSelect({ kind: 'panel-anchor', panelId: activePanel.id, id: anchor.id });
+                                  }
+                                }}
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${ANCHOR_META[anchor.kind].badgeClass}`}
+                              >
                                 {idx + 1} · {t(ANCHOR_META[anchor.kind].label)}
-                              </span>
+                              </button>
                               <input
                                 type="text"
+                                aria-label={t('锚点 {0} 名称', [idx + 1])}
                                 value={anchor.label}
-                                onClick={e => e.stopPropagation()}
+                                onFocus={() => {
+                                  setSelectedAnchorId(anchor.id);
+                                  if (anchor.kind === 'bubble') {
+                                    onSelect({ kind: 'panel-anchor', panelId: activePanel.id, id: anchor.id });
+                                  }
+                                }}
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  setSelectedAnchorId(anchor.id);
+                                  if (anchor.kind === 'bubble') {
+                                    onSelect({ kind: 'panel-anchor', panelId: activePanel.id, id: anchor.id });
+                                  }
+                                }}
                                 onChange={e => onUpdatePanel(activePanel.id, p => ({
                                   ...p,
                                   anchors: p.anchors.map(a => a.id === anchor.id ? { ...a, label: e.target.value } : a),
@@ -489,7 +533,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                               />
                               <button
                                 type="button"
-                                aria-label={t('删除锚点')}
+                                aria-label={t('删除锚点 {0}：{1}', [idx + 1, anchor.label || t(ANCHOR_META[anchor.kind].label)])}
                                 onClick={e => {
                                   e.stopPropagation();
                                   onUpdatePanel(activePanel.id, p => ({

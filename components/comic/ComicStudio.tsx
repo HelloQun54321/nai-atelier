@@ -20,6 +20,7 @@ import {
   type GenerationSeriesSession,
 } from '../../services/generationSeries';
 import { createUuid } from '../../services/id';
+import { useAgentCommand } from '../../services/agentCommands';
 import { localHistory } from '../../services/localHistory';
 import { displayModelName, promptAgentService, type ComicStoryboardAiConfig } from '../../services/promptAgent';
 import {
@@ -109,7 +110,7 @@ import {
   resolveActiveDrawingLayerId,
   syncComicLayerStack,
 } from '../../services/comic/comicLayers';
-import { buildComicPanelGenerationInput, parseDanbooruCastId } from '../../services/comic/comicPromptBuilder';
+import { buildComicPanelGenerationInput, COMIC_ANCHOR_HARD_LIMIT, parseDanbooruCastId } from '../../services/comic/comicPromptBuilder';
 import {
   exportComicBookAsZip,
   exportComicBookProjectJson,
@@ -3630,9 +3631,245 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   }, [applyDraftChange, draft.panels]);
 
   const activeSession = activeSessionRef.current;
+  const comicAgentScopeRef = useRef<HTMLDivElement | null>(null);
+  const latestComicDraftRef = useRef(draft);
+  latestComicDraftRef.current = draft;
+  const latestComicSelectionRef = useRef(selection);
+  latestComicSelectionRef.current = selection;
+  const clampAnchorCoord = (value: unknown, fallback: number) => {
+    const num = Number(value);
+    return Number.isFinite(num) ? Math.max(0.05, Math.min(0.95, num)) : fallback;
+  };
+  const resolveTargetManualPanel = (currentDraft: ComicPageDraft, currentSelection: ComicSelection, panelId?: unknown) => {
+    if (typeof panelId === 'string' && panelId.trim()) {
+      return currentDraft.panels.find(panel => panel.id === panelId.trim()) || null;
+    }
+    if (currentSelection?.kind === 'panel') return currentDraft.panels.find(panel => panel.id === currentSelection.id) || currentDraft.panels[0] || null;
+    if (currentSelection?.kind === 'panel-anchor') return currentDraft.panels.find(panel => panel.id === currentSelection.panelId) || currentDraft.panels[0] || null;
+    return currentDraft.panels[0] || null;
+  };
+
+  useAgentCommand({
+    name: 'list_comic_anchors',
+    label: '读取漫画空间锚点列表',
+    description: '读取当前漫画页（AI 整页或手动分镜格）的全部角色／场景／气泡锚点（含 1 起始序号、id、标签、提示词与坐标）。',
+    parameters: { type: 'object', properties: { panelId: { type: 'string', description: '手动模式下可选指定分镜格 id；省略时读取当前选中格' } } },
+    readOnly: true,
+    scope: () => comicAgentScopeRef.current,
+    execute: (args) => {
+      const currentDraft = latestComicDraftRef.current;
+      const currentSelection = latestComicSelectionRef.current;
+      if (currentDraft.creationMode === 'ai-page') {
+        const selectedId = currentSelection?.kind === 'ai-anchor' ? currentSelection.id : currentDraft.aiPage.anchors[0]?.id;
+        return {
+          creationMode: 'ai-page',
+          anchors: currentDraft.aiPage.anchors.map((anchor, index) => ({
+            index: index + 1,
+            id: anchor.id,
+            kind: anchor.kind,
+            label: anchor.label,
+            prompt: anchor.prompt,
+            negativePrompt: anchor.negativePrompt,
+            x: anchor.x,
+            y: anchor.y,
+            enabled: anchor.enabled,
+            selected: anchor.id === selectedId,
+            ...(anchor.kind === 'bubble' ? { bubbleText: anchor.bubbleText || '' } : {}),
+          })),
+        };
+      }
+      const panel = resolveTargetManualPanel(currentDraft, currentSelection, args.panelId);
+      if (!panel) return { creationMode: 'manual', anchors: [] };
+      const selectedId = currentSelection?.kind === 'panel-anchor' && currentSelection.panelId === panel.id ? currentSelection.id : panel.anchors[0]?.id;
+      return {
+        creationMode: 'manual',
+        panelId: panel.id,
+        panelName: panel.name,
+        anchors: panel.anchors.map((anchor, index) => ({
+          index: index + 1,
+          id: anchor.id,
+          kind: anchor.kind,
+          label: anchor.label,
+          prompt: anchor.prompt,
+          negativePrompt: anchor.negativePrompt,
+          x: anchor.x,
+          y: anchor.y,
+          enabled: anchor.enabled,
+          selected: anchor.id === selectedId,
+          ...(anchor.kind === 'bubble' ? { bubbleText: anchor.bubbleText || '' } : {}),
+        })),
+      };
+    },
+  });
+
+  useAgentCommand({
+    name: 'add_comic_anchor',
+    label: '新增漫画角色或空间锚点',
+    description: '直接向当前漫画页（AI 整页或当前手动分镜格）添加一个角色／场景／气泡锚点并选中，无需点击页面按钮或搜索框。',
+    parameters: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['character', 'scene', 'bubble'], description: '锚点类型，默认 character' },
+        label: { type: 'string', description: '锚点显示名称，例如角色名' },
+        prompt: { type: 'string', description: '该锚点的英文提示词' },
+        negativePrompt: { type: 'string', description: '可选负面提示词' },
+        x: { type: 'number', description: '归一化横坐标 0.05~0.95' },
+        y: { type: 'number', description: '归一化纵坐标 0.05~0.95' },
+        bubbleText: { type: 'string', description: '气泡锚点台词文本' },
+        panelId: { type: 'string', description: '手动模式下可选指定分镜格 id' },
+      },
+    },
+    scope: () => comicAgentScopeRef.current,
+    execute: (args) => {
+      const currentDraft = latestComicDraftRef.current;
+      const currentSelection = latestComicSelectionRef.current;
+      const kind = args.kind === 'scene' || args.kind === 'bubble' ? args.kind : 'character';
+      const defaultPrefix = kind === 'character' ? '角色' : kind === 'bubble' ? '气泡' : '场景';
+      if (currentDraft.creationMode === 'ai-page') {
+        const count = currentDraft.aiPage.anchors.length;
+        const anchor: ComicAnchor = {
+          id: createUuid(),
+          kind,
+          label: typeof args.label === 'string' && args.label.trim() ? args.label.trim() : `${defaultPrefix} ${count + 1}`,
+          prompt: typeof args.prompt === 'string' ? args.prompt : '',
+          negativePrompt: typeof args.negativePrompt === 'string' ? args.negativePrompt : '',
+          x: clampAnchorCoord(args.x, 0.25 + ((count * 0.23) % 0.55)),
+          y: clampAnchorCoord(args.y, 0.25 + ((count * 0.19) % 0.55)),
+          enabled: true,
+          ...(kind === 'bubble' ? { bubbleText: typeof args.bubbleText === 'string' ? args.bubbleText : '', bubbleShape: 'soft' as ComicBubbleShape, bubbleWritingMode: 'vertical' as const } : {}),
+        };
+        const nextSelection: ComicSelection = { kind: 'ai-anchor', id: anchor.id };
+        latestComicDraftRef.current = { ...currentDraft, aiPage: { ...currentDraft.aiPage, anchors: [...currentDraft.aiPage.anchors, anchor] } };
+        latestComicSelectionRef.current = nextSelection;
+        handleUpdateAiPage(cur => ({ ...cur, anchors: [...cur.anchors, anchor] }), true);
+        setInspectorTab('panel');
+        setSelection(nextSelection);
+        return { ok: true, creationMode: 'ai-page', index: count + 1, anchor };
+      }
+      const panel = resolveTargetManualPanel(currentDraft, currentSelection, args.panelId);
+      if (!panel) throw new Error('当前没有可添加锚点的分镜格');
+      if (panel.anchors.length >= COMIC_ANCHOR_HARD_LIMIT) {
+        throw new Error(`当前分镜格已达 ${COMIC_ANCHOR_HARD_LIMIT} 个锚点上限`);
+      }
+      const count = panel.anchors.length;
+      const anchor: ComicAnchor = {
+        id: createUuid(),
+        kind,
+        label: typeof args.label === 'string' && args.label.trim() ? args.label.trim() : `${defaultPrefix} ${count + 1}`,
+        prompt: typeof args.prompt === 'string' ? args.prompt : '',
+        negativePrompt: typeof args.negativePrompt === 'string' ? args.negativePrompt : '',
+        x: clampAnchorCoord(args.x, 0.3 + ((count * 0.2) % 0.45)),
+        y: clampAnchorCoord(args.y, 0.3 + ((count * 0.2) % 0.45)),
+        enabled: true,
+        ...(kind === 'bubble' ? { bubbleText: typeof args.bubbleText === 'string' ? args.bubbleText : '', bubbleShape: 'soft' as ComicBubbleShape, bubbleWritingMode: 'vertical' as const } : {}),
+      };
+      const nextSelection: ComicSelection = { kind: 'panel-anchor', panelId: panel.id, id: anchor.id };
+      latestComicDraftRef.current = {
+        ...currentDraft,
+        panels: currentDraft.panels.map(item => item.id === panel.id ? { ...item, anchors: [...item.anchors, anchor] } : item),
+      };
+      latestComicSelectionRef.current = nextSelection;
+      handleUpdatePanel(panel.id, cur => ({ ...cur, anchors: [...cur.anchors, anchor] }), true);
+      setInspectorTab('panel');
+      setSelection(nextSelection);
+      return { ok: true, creationMode: 'manual', panelId: panel.id, index: count + 1, anchor };
+    },
+  });
+
+  useAgentCommand({
+    name: 'update_comic_anchor',
+    label: '切换或编辑漫画锚点',
+    description: '按 1 起始序号（index）或 id 直接选中、编辑或删除当前漫画页的指定锚点，无需反复点击折叠卡片。',
+    parameters: {
+      type: 'object',
+      properties: {
+        index: { type: 'number', description: '1 起始锚点序号（如 1、2）' },
+        id: { type: 'string', description: '锚点 id（与 index 二选一）' },
+        panelId: { type: 'string', description: '手动模式下可选指定分镜格 id' },
+        label: { type: 'string' },
+        prompt: { type: 'string' },
+        negativePrompt: { type: 'string' },
+        x: { type: 'number' },
+        y: { type: 'number' },
+        enabled: { type: 'boolean' },
+        bubbleText: { type: 'string' },
+        remove: { type: 'boolean', description: '设为 true 时删除该锚点' },
+      },
+    },
+    scope: () => comicAgentScopeRef.current,
+    execute: (args) => {
+      const currentDraft = latestComicDraftRef.current;
+      const currentSelection = latestComicSelectionRef.current;
+      const findAnchor = (list: ComicAnchor[]) => {
+        if (typeof args.id === 'string' && args.id.trim()) {
+          const targetId = args.id.trim();
+          const idx = list.findIndex(item => item.id === targetId);
+          return idx >= 0 ? { anchor: list[idx], idx } : null;
+        }
+        const idx = Number.isInteger(Number(args.index)) ? Number(args.index) - 1 : -1;
+        return idx >= 0 && idx < list.length ? { anchor: list[idx], idx } : null;
+      };
+      const patchAnchor = (anchor: ComicAnchor): ComicAnchor => ({
+        ...anchor,
+        ...(typeof args.label === 'string' ? { label: args.label } : {}),
+        ...(typeof args.prompt === 'string' ? { prompt: args.prompt } : {}),
+        ...(typeof args.negativePrompt === 'string' ? { negativePrompt: args.negativePrompt } : {}),
+        ...(args.x !== undefined ? { x: clampAnchorCoord(args.x, anchor.x) } : {}),
+        ...(args.y !== undefined ? { y: clampAnchorCoord(args.y, anchor.y) } : {}),
+        ...(typeof args.enabled === 'boolean' ? { enabled: args.enabled } : {}),
+        ...(typeof args.bubbleText === 'string' ? { bubbleText: args.bubbleText } : {}),
+      });
+      if (currentDraft.creationMode === 'ai-page') {
+        const hit = findAnchor(currentDraft.aiPage.anchors);
+        if (!hit) throw new Error('未找到对应的整页锚点，请先调用 list_comic_anchors 核对序号或 id');
+        if (args.remove === true) {
+          latestComicDraftRef.current = {
+            ...currentDraft,
+            aiPage: { ...currentDraft.aiPage, anchors: currentDraft.aiPage.anchors.filter(item => item.id !== hit.anchor.id) },
+          };
+          handleUpdateAiPage(cur => ({ ...cur, anchors: cur.anchors.filter(item => item.id !== hit.anchor.id) }), true);
+          return { ok: true, removedId: hit.anchor.id };
+        }
+        const nextAnchor = patchAnchor(hit.anchor);
+        const nextSelection: ComicSelection = { kind: 'ai-anchor', id: nextAnchor.id };
+        latestComicDraftRef.current = {
+          ...currentDraft,
+          aiPage: { ...currentDraft.aiPage, anchors: currentDraft.aiPage.anchors.map(item => item.id === hit.anchor.id ? nextAnchor : item) },
+        };
+        latestComicSelectionRef.current = nextSelection;
+        handleUpdateAiPage(cur => ({ ...cur, anchors: cur.anchors.map(item => item.id === hit.anchor.id ? nextAnchor : item) }), true);
+        setInspectorTab('panel');
+        setSelection(nextSelection);
+        return { ok: true, creationMode: 'ai-page', index: hit.idx + 1, anchor: nextAnchor };
+      }
+      const panel = resolveTargetManualPanel(currentDraft, currentSelection, args.panelId);
+      if (!panel) throw new Error('当前没有可编辑锚点的分镜格');
+      const hit = findAnchor(panel.anchors);
+      if (!hit) throw new Error('未找到对应的分镜格锚点，请先调用 list_comic_anchors 核对序号或 id');
+      if (args.remove === true) {
+        latestComicDraftRef.current = {
+          ...currentDraft,
+          panels: currentDraft.panels.map(item => item.id === panel.id ? { ...item, anchors: item.anchors.filter(a => a.id !== hit.anchor.id) } : item),
+        };
+        handleUpdatePanel(panel.id, cur => ({ ...cur, anchors: cur.anchors.filter(item => item.id !== hit.anchor.id) }), true);
+        return { ok: true, panelId: panel.id, removedId: hit.anchor.id };
+      }
+      const nextAnchor = patchAnchor(hit.anchor);
+      const nextSelection: ComicSelection = { kind: 'panel-anchor', panelId: panel.id, id: nextAnchor.id };
+      latestComicDraftRef.current = {
+        ...currentDraft,
+        panels: currentDraft.panels.map(item => item.id === panel.id ? { ...item, anchors: item.anchors.map(a => a.id === hit.anchor.id ? nextAnchor : a) } : item),
+      };
+      latestComicSelectionRef.current = nextSelection;
+      handleUpdatePanel(panel.id, cur => ({ ...cur, anchors: cur.anchors.map(item => item.id === hit.anchor.id ? nextAnchor : item) }), true);
+      setInspectorTab('panel');
+      setSelection(nextSelection);
+      return { ok: true, creationMode: 'manual', panelId: panel.id, index: hit.idx + 1, anchor: nextAnchor };
+    },
+  });
 
   return (
-    <div data-agent-view="comic" className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-transparent">
+    <div ref={comicAgentScopeRef} data-agent-view="comic" className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-transparent">
       <ComicToolbar
         draft={draft}
         bookTitle={activeBook?.title}

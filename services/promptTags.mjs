@@ -20,10 +20,16 @@ const unwrapToken = (raw, start = 0, group) => {
   return { displayTag: value, lookupTag: normalizeTagQuery(value), start: tokenStart, end: tokenEnd, ...(artistPrefix ? { artistPrefix: true } : {}), ...metadata };
 };
 
+const isMeaningfulTag = value => Boolean(value) && (
+  /[\p{L}\p{N}]/u.test(value)
+  || (!/^[:{}[\]()\s,，|]+$/.test(value) && !/^[-._@]$/.test(value))
+  || /^[:;][)(/|\\<>]+$/.test(value)
+);
+
 const parseSegment = (prompt, rawStart, rawEnd, group) =>
   [...prompt.slice(rawStart, rawEnd).matchAll(/[^,，\n|]+/g)].flatMap(match => {
     const token = unwrapToken(match[0], rawStart + match.index, group);
-    return token.lookupTag && /[\p{L}\p{N}]/u.test(token.lookupTag) ? [token] : [];
+    return isMeaningfulTag(token.lookupTag) ? [token] : [];
   });
 
 export const parsePromptTags = prompt => {

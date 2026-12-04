@@ -406,6 +406,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
           <ComicInspectorManualPanelTab
             draft={draft}
             activePanel={activePanel}
+            selection={selection}
             allCharacterChains={allCharacterChains}
             generatingPanelId={generatingPanelId}
             batchGeneratingManual={batchGeneratingManual}
