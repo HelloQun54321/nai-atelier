@@ -178,6 +178,34 @@ const formatPostCount = (count: number) => {
   return new Intl.NumberFormat(getLanguage(), { notation: count >= 10000 ? 'compact' : 'standard', maximumFractionDigits: 1 }).format(count);
 };
 
+type CompletionCategoryId = 'all' | 'library' | 'general' | 'character' | 'artist' | 'copyright' | 'meta';
+
+interface CompletionCategoryDef {
+  id: CompletionCategoryId;
+  label: string;
+  categories?: readonly number[];
+}
+
+const COMPLETION_CATEGORIES: readonly CompletionCategoryDef[] = [
+  { id: 'all', label: '全部' },
+  { id: 'library', label: '我的词库' },
+  { id: 'general', label: '普通', categories: [0, 6] },
+  { id: 'character', label: '角色', categories: [4] },
+  { id: 'artist', label: '画师', categories: [1] },
+  { id: 'copyright', label: '作品', categories: [3] },
+  { id: 'meta', label: '元数据', categories: [5] },
+];
+
+const CATEGORY_BADGE_CLASS: Record<number, string> = {
+  [-1]: 'bg-[color-mix(in_srgb,var(--nai-accent)_12%,transparent)] text-[var(--nai-accent)]',
+  0: 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300',
+  1: 'bg-rose-100/85 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300',
+  3: 'bg-purple-100/85 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300',
+  4: 'bg-emerald-100/85 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300',
+  5: 'bg-amber-100/85 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300',
+  6: 'bg-indigo-100/85 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300',
+};
+
 export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = ({
   value,
   onValueChange,
@@ -229,11 +257,17 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
   const blurTimerRef = useRef<number | null>(null);
   const searchTimerRef = useRef<number | null>(null);
   const listboxRef = useRef<HTMLDivElement>(null);
+  const listScrollRef = useRef<HTMLDivElement>(null);
+  const categoryTabRefs = useRef<Partial<Record<CompletionCategoryId, HTMLButtonElement | null>>>({});
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [suggestions, setSuggestions] = useState<PromptSuggestion[]>([]);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [target, setTarget] = useState<CompletionTarget | null>(null);
   const [completionSource, setCompletionSource] = useState<'prompt' | 'tag'>('prompt');
+  const [completionCategory, setCompletionCategory] = useState<CompletionCategoryId>('all');
+  const completionCategoryRef = useRef<CompletionCategoryId>('all');
+  const [completionArtistPrefix, setCompletionArtistPrefix] = useState(false);
+  const lastCompletionRef = useRef<{ value: string; caret: number; source: 'prompt' | 'tag' } | null>(null);
   const [popupStyle, setPopupStyle] = useState<React.CSSProperties>({});
   const popupStyleRef = useRef(popupStyle);
   const [isLoading, setIsLoading] = useState(false);
@@ -271,6 +305,10 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
     setTarget(null);
     setActiveIndex(-1);
     setIsLoading(false);
+    completionCategoryRef.current = 'all';
+    setCompletionCategory('all');
+    setCompletionArtistPrefix(false);
+    lastCompletionRef.current = null;
   }, []);
   const parsedTokens = useMemo(() => tagAssistEnabled ? parsePromptTags(value) : [], [tagAssistEnabled, value]);
   const promptTokens = useMemo(() => {
@@ -825,14 +863,19 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
     }
   }, [editable, completionSource, tagAssistEnabled, showTranslations, closeSuggestions]);
 
-  const refreshSuggestions = useCallback((nextValue = value, caret = textareaRef.current?.selectionStart ?? 0, source: 'prompt' | 'tag' = 'prompt') => {
+  const refreshSuggestions = useCallback((
+    nextValue = value,
+    caret = textareaRef.current?.selectionStart ?? 0,
+    source: 'prompt' | 'tag' = 'prompt',
+    options?: { category?: CompletionCategoryId; immediate?: boolean },
+  ) => {
     if (!completionEnabled || !editable || composingRef.current) return;
     if (blurTimerRef.current !== null) window.clearTimeout(blurTimerRef.current);
     if (searchTimerRef.current !== null) window.clearTimeout(searchTimerRef.current);
     blurTimerRef.current = null;
     searchTimerRef.current = null;
     // 同一输入框继续输入时保留旧候选，仅让旧查询失效，等完整新结果到达再替换。
-    if (source !== completionSource) setSuggestions([]);
+    if (source !== completionSource || options?.immediate) setSuggestions([]);
     setCompletionSource(source);
     const nextTarget = findCompletionTarget(nextValue, caret);
     setTarget(nextTarget);
@@ -842,25 +885,70 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
     if (!nextTarget) {
       setSuggestions([]);
       setIsLoading(false);
+      completionCategoryRef.current = 'all';
+      setCompletionCategory('all');
+      setCompletionArtistPrefix(false);
+      lastCompletionRef.current = null;
       return;
     }
 
-    setIsLoading(true);
-    searchTimerRef.current = window.setTimeout(() => {
-      searchTimerRef.current = null;
-      const artistPrefix = /artists?:\s*$/i.test(nextValue.slice(0, nextTarget.replaceStart)) || source === 'tag' && editingTag && /artists?:\s*$/i.test(value.slice(0, editingTag.start));
-      const personal: PromptSuggestion[] = (personalLibrary && !artistPrefix ? searchLibraryEntries(personalLibrary.chains, nextTarget.query, libraryField) : []).map(entry => ({
+    lastCompletionRef.current = { value: nextValue, caret, source };
+    const artistPrefix = /artists?:\s*$/i.test(nextValue.slice(0, nextTarget.replaceStart))
+      || Boolean(source === 'tag' && editingTag && /artists?:\s*$/i.test(value.slice(0, editingTag.start)));
+    setCompletionArtistPrefix(artistPrefix);
+
+    const libraryOnly = isLibraryOnlyQuery(nextTarget.query);
+    const requestedCategory = options?.category ?? completionCategoryRef.current;
+    const effective: CompletionCategoryId = libraryOnly || !tagAssistEnabled
+      ? 'library'
+      : artistPrefix
+        ? 'artist'
+        : requestedCategory === 'library' && !personalLibrary
+          ? 'all'
+          : requestedCategory;
+
+    const runSearch = () => {
+      const personal: PromptSuggestion[] = (personalLibrary && !artistPrefix && (effective === 'all' || effective === 'library')
+        ? searchLibraryEntries(personalLibrary.chains, nextTarget.query, libraryField)
+        : []
+      ).map(entry => ({
         name: entry.name, chinese: libraryFieldText(entry, libraryField), category: -1, categoryLabel: t(librarySectionOf(entry) === 'saved' ? '组合' : librarySectionOf(entry) === 'originals' ? '原文' : '片段'), postCount: 0, isNovelAI: false, libraryEntry: entry,
       }));
-      void (tagAssistEnabled && !isLibraryOnlyQuery(nextTarget.query) ? searchTagDictionary(nextTarget.query) : Promise.resolve([])).then(results => {
-        if (requestId === requestIdRef.current) setSuggestions([...personal, ...results]);
+
+      if (effective === 'library') {
+        if (requestId === requestIdRef.current) {
+          setSuggestions(personal);
+          setIsLoading(false);
+        }
+        return;
+      }
+
+      const categoryDef = COMPLETION_CATEGORIES.find(item => item.id === effective);
+      const searchPromise = effective === 'all'
+        ? searchTagDictionary(nextTarget.query)
+        : searchTagDictionary(nextTarget.query, 20, { categories: categoryDef?.categories });
+
+      void searchPromise.then(results => {
+        if (requestId === requestIdRef.current) {
+          setSuggestions(effective === 'all' ? [...personal, ...results] : results);
+        }
       }).catch(error => {
-        if (requestId === requestIdRef.current) setSuggestions(personal);
+        if (requestId === requestIdRef.current) setSuggestions(effective === 'all' ? personal : []);
         console.warn('Tag autocomplete search failed:', error);
       }).finally(() => {
         if (requestId === requestIdRef.current) setIsLoading(false);
       });
-    }, 80);
+    };
+
+    setIsLoading(true);
+    if (options?.immediate) {
+      runSearch();
+    } else {
+      searchTimerRef.current = window.setTimeout(() => {
+        searchTimerRef.current = null;
+        runSearch();
+      }, 80);
+    }
   }, [editable, tagAssistEnabled, completionEnabled, personalLibrary, libraryField, value, editingTag, completionSource]);
 
   const selectSuggestion = (suggestion: PromptSuggestion) => {
@@ -894,10 +982,43 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
     });
   };
 
-  const isOpen = completionEnabled && editable && (completionSource === 'prompt' || showTranslations) && Boolean(target && (suggestions.length > 0 || isLoading));
+  const libraryOnly = Boolean(target && isLibraryOnlyQuery(target.query));
+  const availableCategories = useMemo(() => {
+    if (libraryOnly || !tagAssistEnabled) return COMPLETION_CATEGORIES.filter(item => item.id === 'library');
+    if (completionArtistPrefix) return COMPLETION_CATEGORIES.filter(item => item.id === 'artist');
+    return COMPLETION_CATEGORIES.filter(item => item.id !== 'library' || Boolean(personalLibrary));
+  }, [libraryOnly, tagAssistEnabled, completionArtistPrefix, personalLibrary]);
+  const effectiveCategory: CompletionCategoryId = libraryOnly || !tagAssistEnabled
+    ? 'library'
+    : completionArtistPrefix
+      ? 'artist'
+      : (availableCategories.some(item => item.id === completionCategory) ? completionCategory : 'all');
+  const hasActiveCategoryFilter = effectiveCategory !== 'all' && !libraryOnly && !completionArtistPrefix && tagAssistEnabled;
+
+  const switchCompletionCategory = (nextCategory: CompletionCategoryId) => {
+    if (nextCategory === effectiveCategory) return;
+    completionCategoryRef.current = nextCategory;
+    setCompletionCategory(nextCategory);
+    const ctx = lastCompletionRef.current;
+    if (ctx) refreshSuggestions(ctx.value, ctx.caret, ctx.source, { category: nextCategory, immediate: true });
+    if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
+    categoryTabRefs.current[nextCategory]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  };
+
+  const isOpen = completionEnabled && editable && (completionSource === 'prompt' || showTranslations)
+    && Boolean(target && (suggestions.length > 0 || isLoading || hasActiveCategoryFilter));
   const handleCompletionKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) => {
     if (composingRef.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || !isOpen
       || event.currentTarget !== (completionSource === 'tag' ? tagInputRef.current : textareaRef.current)) return false;
+    if (event.key === 'Tab' && availableCategories.length > 1) {
+      event.preventDefault();
+      event.stopPropagation();
+      const currentIdx = availableCategories.findIndex(item => item.id === effectiveCategory);
+      const step = event.shiftKey ? -1 : 1;
+      const nextCategory = availableCategories[(currentIdx + step + availableCategories.length) % availableCategories.length].id;
+      switchCompletionCategory(nextCategory);
+      return true;
+    }
     if (suggestions.length > 0) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
@@ -924,7 +1045,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
 
   useEffect(() => {
     if (!isOpen) return;
-    const listbox = listboxRef.current;
+    const listbox = listScrollRef.current;
     const option = optionRefs.current[activeIndex];
     if (!listbox || !option) return;
 
@@ -953,7 +1074,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
         top: showUp ? undefined : rect.bottom + 4,
         bottom: showUp ? window.innerHeight - rect.top + 4 : undefined,
         width,
-        maxHeight: 'min(18rem, 42dvh)',
+        maxHeight: 'min(20rem, 45dvh)',
         zIndex: 9999,
       };
       if (Object.entries(next).every(([key, value]) => popupStyleRef.current[key as keyof React.CSSProperties] === value)) return;
@@ -1609,39 +1730,92 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
           onBlur={event => {
             if (completionSource === 'tag' && event.relatedTarget !== tagInputRef.current && !event.currentTarget.contains(event.relatedTarget as Node)) finishTagInput(tagInput);
           }}
-          className={`appearance-panel appearance-overlay touch-pan-y overflow-y-auto rounded-xl border border-gray-200 bg-white select-none shadow-2xl dark:border-gray-800 dark:bg-gray-900 ${dropUp ? 'mb-1' : 'mt-1'}`}
+          className={`appearance-panel appearance-overlay flex flex-col overflow-hidden rounded-xl border border-gray-200 bg-white select-none shadow-2xl dark:border-gray-800 dark:bg-gray-900 ${dropUp ? 'mb-1' : 'mt-1'}`}
         >
-          {isLoading && suggestions.length === 0 ? (
-            <div className="px-3 py-2"><InlineSpinner label={t("正在加载 Tag…")} className="text-xs" /></div>
-          ) : suggestions.map((suggestion, index) => (
-            <React.Fragment key={suggestion.libraryEntry ? `library-${suggestion.libraryEntry.id}` : `${suggestion.category}-${suggestion.name}`}>
-            {(index === 0 || !!suggestion.libraryEntry !== !!suggestions[index - 1]?.libraryEntry) && <div role="presentation" className="appearance-group sticky top-0 border-b border-gray-200 bg-gray-50 px-3 py-1 text-xs font-semibold text-gray-500 dark:border-gray-700 dark:bg-gray-900">{t(suggestion.libraryEntry ? '我的提示词' : 'Tag')}</div>}
-            <button
-              ref={(element) => { optionRefs.current[index] = element; }}
-              id={`${listboxId}-${index}`}
-              type="button"
-              role="option"
-              aria-selected={index === activeIndex}
-              className={`w-full px-3 py-2 flex items-center gap-3 text-left text-sm border-b last:border-b-0 border-gray-100 dark:border-gray-800 ${index === activeIndex
-                ? 'bg-indigo-50 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-200'
-                : 'hover:bg-gray-50 dark:hover:bg-gray-800 text-gray-800 dark:text-gray-200'
-              }`}
-              onClick={() => selectSuggestion(suggestion)}
+          {(availableCategories.length > 1 || libraryOnly || completionArtistPrefix) && (
+            <div
+              role="group"
+              aria-label={t('补全分类')}
+              className="flex flex-none items-center gap-1.5 border-b border-gray-200/80 bg-gray-50/95 px-2 py-1.5 dark:border-gray-800 dark:bg-gray-900/95"
               onMouseDown={event => event.preventDefault()}
-              onPointerMove={() => setActiveIndex(index)}
             >
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-mono">{suggestion.name}</span>
-                <span className="block truncate text-xs text-gray-500 dark:text-gray-400 mt-0.5">{suggestion.chinese}</span>
-              </span>
-              <span className={`shrink-0 rounded px-1.5 py-0.5 text-micro ${suggestion.isNovelAI
-                ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/50 dark:text-purple-200'
-                : 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400'
-              }`}>{suggestion.categoryLabel}</span>
-              {!suggestion.libraryEntry && <span className="w-14 shrink-0 text-right text-micro text-gray-400">{formatPostCount(suggestion.postCount)}</span>}
-            </button>
-            </React.Fragment>
-          ))}
+              <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+                {availableCategories.map(category => {
+                  const active = category.id === effectiveCategory;
+                  return (
+                    <button
+                      key={category.id}
+                      ref={element => { categoryTabRefs.current[category.id] = element; }}
+                      type="button"
+                      aria-pressed={active}
+                      onMouseDown={event => event.preventDefault()}
+                      onClick={() => switchCompletionCategory(category.id)}
+                      className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors ${active
+                        ? 'bg-[var(--nai-accent)] text-white shadow-xs'
+                        : 'text-gray-600 hover:bg-gray-200/75 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-gray-100'
+                      }`}
+                    >
+                      {t(category.label)}
+                    </button>
+                  );
+                })}
+              </div>
+              {availableCategories.length > 1 && (
+                <span
+                  aria-hidden="true"
+                  title={t('按 Tab / Shift+Tab 切换分类')}
+                  className="hidden shrink-0 rounded border border-gray-200/90 bg-white/80 px-1 py-0.5 font-mono text-[10px] leading-none text-gray-400 dark:border-gray-700 dark:bg-gray-800/80 dark:text-gray-500 sm:inline"
+                >
+                  Tab
+                </span>
+              )}
+            </div>
+          )}
+          <div ref={listScrollRef} className="relative min-h-0 flex-1 touch-pan-y overflow-y-auto">
+            {isLoading && suggestions.length === 0 ? (
+              <div className="px-3 py-2"><InlineSpinner label={t("正在加载 Tag…")} className="text-xs" /></div>
+            ) : suggestions.length === 0 ? (
+              <div className="px-3 py-3 text-xs text-gray-500 dark:text-gray-400">
+                {(() => {
+                  const activeLabel = t(availableCategories.find(item => item.id === effectiveCategory)?.label || '当前分类');
+                  const isSingleAscii = Boolean(target && target.query.length === 1 && !/[\u3400-\u9fff]/.test(target.query));
+                  return isSingleAscii && effectiveCategory !== 'library'
+                    ? t('「{0}」暂无单字热门结果，继续输入第 2 个字符可查全库', [activeLabel])
+                    : t('「{0}」下暂无匹配项，按 Tab 可切换其他分类', [activeLabel]);
+                })()}
+              </div>
+            ) : suggestions.map((suggestion, index) => (
+              <React.Fragment key={suggestion.libraryEntry ? `library-${suggestion.libraryEntry.id}` : `${suggestion.category}-${suggestion.name}`}>
+              {effectiveCategory === 'all' && (index === 0 || !!suggestion.libraryEntry !== !!suggestions[index - 1]?.libraryEntry) && (
+                <div role="presentation" className="appearance-group sticky top-0 border-b border-gray-200 bg-gray-50 px-3 py-1 text-xs font-semibold text-gray-500 dark:border-gray-700 dark:bg-gray-900">{t(suggestion.libraryEntry ? '我的提示词' : 'Tag')}</div>
+              )}
+              <button
+                ref={(element) => { optionRefs.current[index] = element; }}
+                id={`${listboxId}-${index}`}
+                type="button"
+                role="option"
+                aria-selected={index === activeIndex}
+                className={`w-full px-3 py-2 flex items-center gap-3 text-left text-sm border-b last:border-b-0 border-gray-100 dark:border-gray-800 ${index === activeIndex
+                  ? 'bg-indigo-50 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-200'
+                  : 'hover:bg-gray-50 dark:hover:bg-gray-800 text-gray-800 dark:text-gray-200'
+                }`}
+                onClick={() => selectSuggestion(suggestion)}
+                onMouseDown={event => event.preventDefault()}
+                onPointerMove={() => setActiveIndex(index)}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-mono">{suggestion.name}</span>
+                  <span className="block truncate text-xs text-gray-500 dark:text-gray-400 mt-0.5">{suggestion.chinese}</span>
+                </span>
+                <span className={`shrink-0 rounded px-1.5 py-0.5 text-micro ${CATEGORY_BADGE_CLASS[suggestion.category] || (suggestion.isNovelAI
+                  ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/50 dark:text-purple-200'
+                  : 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400'
+                )}`}>{suggestion.categoryLabel}</span>
+                {!suggestion.libraryEntry && <span className="w-14 shrink-0 text-right text-micro text-gray-400">{formatPostCount(suggestion.postCount)}</span>}
+              </button>
+              </React.Fragment>
+            ))}
+          </div>
         </div>
         ,
         document.body

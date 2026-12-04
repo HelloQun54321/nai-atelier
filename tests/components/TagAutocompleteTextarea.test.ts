@@ -770,23 +770,27 @@ describe('TagAutocompleteTextarea 输入优先交互', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('候选出现时普通 Enter 和 Tab 不接管原生输入', async () => {
+  it('候选出现时普通 Enter 不接管原生输入，Tab 切换分类而不改写输入', async () => {
     render(React.createElement(Harness));
     const textarea = screen.getByRole('combobox', { name: 'Prompt' }) as HTMLTextAreaElement;
     await openSuggestions(textarea, 'mas');
 
     expect(fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter' })).toBe(true);
-    expect(fireEvent.keyDown(textarea, { key: 'Tab', code: 'Tab' })).toBe(true);
+    expect(fireEvent.keyDown(textarea, { key: 'Tab', code: 'Tab' })).toBe(false);
+    expect(screen.getByRole('button', { name: '普通' }).getAttribute('aria-pressed')).toBe('true');
     expect(textarea.value).toBe('mas');
   });
 
-  it('即使已用方向键浏览候选，Tab 仍保留焦点切换语义', async () => {
+  it('已用方向键浏览候选时，Tab 与 Shift+Tab 轮换分类而不误补全', async () => {
     render(React.createElement(Harness));
     const textarea = screen.getByRole('combobox', { name: 'Prompt' }) as HTMLTextAreaElement;
     await openSuggestions(textarea, 'mas');
 
     fireEvent.keyDown(textarea, { key: 'ArrowDown', code: 'ArrowDown' });
-    expect(fireEvent.keyDown(textarea, { key: 'Tab', code: 'Tab' })).toBe(true);
+    expect(fireEvent.keyDown(textarea, { key: 'Tab', code: 'Tab' })).toBe(false);
+    expect(screen.getByRole('button', { name: '普通' }).getAttribute('aria-pressed')).toBe('true');
+    expect(fireEvent.keyDown(textarea, { key: 'Tab', code: 'Tab', shiftKey: true })).toBe(false);
+    expect(screen.getByRole('button', { name: '全部' }).getAttribute('aria-pressed')).toBe('true');
     expect(textarea.value).toBe('mas');
   });
 
@@ -886,7 +890,10 @@ describe('TagAutocompleteTextarea 输入优先交互', () => {
     await screen.findAllByRole('option');
     fireEvent.keyDown(input, { key: 'ArrowDown' });
     expect(input.getAttribute('aria-activedescendant')).toBe(screen.getAllByRole('option')[0].id);
-    expect(fireEvent.keyDown(input, { key: 'Tab' })).toBe(true);
+    // Tab 切类不误补全，切到「普通」后重新方向键选中并回车完成补全
+    expect(fireEvent.keyDown(input, { key: 'Tab' })).toBe(false);
+    await screen.findAllByRole('option');
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(input.value).toBe('1.2::masterpiece::, next');
     expect(textarea.value).toBe('1girl');

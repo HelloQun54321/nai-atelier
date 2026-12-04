@@ -131,18 +131,41 @@ const loadQueryEntries = async (manifest: TagDictionaryManifest, query: string) 
   };
 };
 
-export const searchTagDictionary = async (rawQuery: string, limit = 10): Promise<TagSuggestion[]> => {
+export interface TagDictionarySearchOptions {
+  /** 限定 Danbooru / NAI 分类编号；省略或为空时检索全部分类。 */
+  categories?: readonly number[];
+}
+
+export const searchTagDictionary = async (
+  rawQuery: string,
+  limit = 10,
+  options?: TagDictionarySearchOptions,
+): Promise<TagSuggestion[]> => {
   const query = normalizeTagQuery(rawQuery);
   if (!query) return [];
 
+  const allowedCategories = options?.categories?.length ? new Set(options.categories) : null;
   const manifest = await loadManifest();
-  const { entries, isChineseQuery } = await loadQueryEntries(manifest, query);
+  const { entries: baseEntries, isChineseQuery } = await loadQueryEntries(manifest, query);
 
-  // 中文输入时，同时并发利用角色库倒排全文检索（支持拼音、别名、角色名任意子串）
+  // 单字符英文查询时，若限定了画师或角色，同时纳入热门画师／角色清单，避免冷门单字结果为空
+  let entries = baseEntries;
+  if (!isChineseQuery && query.length === 1 && allowedCategories) {
+    const extras: TagDictionaryEntry[] = [];
+    if (allowedCategories.has(1) && manifest.popularArtists?.length) extras.push(...manifest.popularArtists);
+    if (allowedCategories.has(4) && manifest.popularCharacters?.length) extras.push(...manifest.popularCharacters);
+    if (extras.length) entries = [...baseEntries, ...extras];
+  }
+
+  // 中文输入且未排除角色类时，并发利用角色库倒排全文检索（支持拼音、别名、角色名任意子串）
   let characterSuggestions: TagSuggestion[] = [];
-  if (isChineseQuery && manifest.characterSearchShards?.length) {
+  const allowCharacterSearch = !allowedCategories || allowedCategories.has(4);
+  if (isChineseQuery && allowCharacterSearch && manifest.characterSearchShards?.length) {
     try {
-      const characterEntries = await searchCharacterDictionary(rawQuery, Math.min(limit, 8));
+      const charLimit = allowedCategories && allowedCategories.size === 1 && allowedCategories.has(4)
+        ? limit
+        : Math.min(limit, 8);
+      const characterEntries = await searchCharacterDictionary(rawQuery, charLimit);
       characterSuggestions = characterEntries.map(entry => ({
         name: entry.name,
         chinese: entry.chinese,
@@ -157,14 +180,15 @@ export const searchTagDictionary = async (rawQuery: string, limit = 10): Promise
   }
 
   const generalSuggestions = entries
-    .filter(entry => (isChineseQuery ? entry[1] : entry[0]).toLowerCase().startsWith(query))
+    .filter(entry => (!allowedCategories || allowedCategories.has(entry[2]))
+      && (isChineseQuery ? entry[1] : entry[0]).toLowerCase().startsWith(query))
     .sort((a, b) => {
       const aSearchValue = isChineseQuery ? a[1] : a[0];
       const bSearchValue = isChineseQuery ? b[1] : b[0];
       const exactDifference = Number(bSearchValue.toLowerCase() === query) - Number(aSearchValue.toLowerCase() === query);
       return exactDifference || b[4] - a[4] || b[3] - a[3] || a[0].localeCompare(b[0]);
     })
-    .slice(0, limit)
+    .slice(0, limit * 2)
     .map(entry => ({
       name: entry[0],
       chinese: entry[1],

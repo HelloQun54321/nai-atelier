@@ -51,15 +51,49 @@ const chooseLibraryEntry = async (name: string) => {
   fireEvent.click(option);
 };
 
-it('个人提示词在上、Tag 在下，共用一个浮层，保留同名记录及未选中 Enter/Tab', async () => {
+it('个人提示词在上、Tag 在下，共用一个浮层，保留同名记录；Tab 切换分类而不误补全，Enter 补全选中项', async () => {
   render(<Harness />); const input = type('mas');
   await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(3));
   expect(screen.getAllByRole('listbox')).toHaveLength(1);
   const options = screen.getAllByRole('option');
   expect(options[0].textContent).toContain('library text 1'); expect(options[1].textContent).toContain('library text 2'); expect(options[2].textContent).toContain('masterpiece');
   expect(fireEvent.keyDown(input, { key: 'Enter' })).toBe(true);
-  fireEvent.keyDown(input, { key: 'ArrowDown' }); expect(fireEvent.keyDown(input, { key: 'Tab' })).toBe(true); expect(input.value).toBe('mas');
+  fireEvent.keyDown(input, { key: 'ArrowDown' });
+  // Tab 切换到「我的词库」分类而不提交当前输入，Shift+Tab 切回「全部」
+  fireEvent.keyDown(input, { key: 'Tab' }); expect(input.value).toBe('mas');
+  await waitFor(() => expect(screen.getByRole('button', { name: '我的词库' }).getAttribute('aria-pressed')).toBe('true'));
+  expect(screen.getAllByRole('option')).toHaveLength(2);
+  fireEvent.keyDown(input, { key: 'Tab', shiftKey: true });
+  await waitFor(() => expect(screen.getByRole('button', { name: '全部' }).getAttribute('aria-pressed')).toBe('true'));
+  await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(3));
+  fireEvent.keyDown(input, { key: 'ArrowDown' });
   fireEvent.keyDown(input, { key: 'Enter' }); expect(input.value).toBe('library text 1');
+});
+it('点击与 Tab 切换分类按分类真检索，空分类保持浮层开启，关闭后重置回全部', async () => {
+  mocks.search.mockImplementation(async (_query: string, _limit?: number, options?: { categories?: readonly number[] }) => {
+    if (options?.categories?.includes(1)) return [{ name: 'mas_artist', chinese: '画师M', category: 1, categoryLabel: '画师', postCount: 120, isNovelAI: true }];
+    if (options?.categories?.includes(3)) return [];
+    return [{ name: 'masterpiece', chinese: '杰作', category: 0, categoryLabel: '普通', postCount: 1, isNovelAI: false }];
+  });
+  render(<Harness />);
+  const input = type('mas');
+  await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(3));
+
+  // 点击「画师」直接按 category=[1] 检索，不夹带个人词库
+  fireEvent.click(screen.getByRole('button', { name: '画师' }));
+  await waitFor(() => expect(mocks.search).toHaveBeenLastCalledWith('mas', 20, { categories: [1] }));
+  expect(screen.getAllByRole('option').map(el => el.textContent)).toEqual([expect.stringContaining('mas_artist')]);
+
+  // Tab 切到「作品」（0 结果）时浮层不关闭并显示提示，Esc 关闭后下次重新回到「全部」
+  fireEvent.keyDown(input, { key: 'Tab' });
+  await waitFor(() => expect(mocks.search).toHaveBeenLastCalledWith('mas', 20, { categories: [3] }));
+  expect(screen.getByRole('listbox')).toBeTruthy();
+  expect(screen.getByText(/「作品」下暂无匹配项/)).toBeTruthy();
+
+  fireEvent.keyDown(input, { key: 'Escape' });
+  expect(screen.queryByRole('listbox')).toBeNull();
+  type('mas');
+  await waitFor(() => expect(screen.getByRole('button', { name: '全部' }).getAttribute('aria-pressed')).toBe('true'));
 });
 it('@只查个人库，中文输入法确认不调用候选', async () => {
   render(<Harness />); const input = type('@mas'); await screen.findAllByRole('option');
@@ -68,10 +102,11 @@ it('@只查个人库，中文输入法确认不调用候选', async () => {
   fireEvent.compositionStart(input); fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
   expect(input.value).toBe('@mas'); expect(screen.queryByRole('listbox')).toBeNull();
 });
-it('NAI 的 @_@ 与 artist: 保留 Tag 补全，不被个人库快捷写法抢走', async () => {
+it('NAI 的 @_@ 与 artist: 保留 Tag 补全，artist: 自动限定画师分类且不被个人库快捷写法抢走', async () => {
   render(<Harness />);
   type('@_@'); await waitFor(() => expect(mocks.search).toHaveBeenCalledWith('@_@'));
-  type('artist:mas'); await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(1));
+  type('artist:mas'); await waitFor(() => expect(mocks.search).toHaveBeenCalledWith('mas', 20, { categories: [1] }));
+  await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(1));
   expect(screen.getByRole('option').textContent).toContain('masterpiece');
   expect(screen.queryByText('我的提示词')).toBeNull();
 });
