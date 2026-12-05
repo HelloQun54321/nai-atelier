@@ -21,7 +21,7 @@ import { buildGenerationJobDescriptor } from '../services/naiService';
 import { localHistory } from '../services/localHistory';
 import { api } from '../services/api';
 import { canSaveArtistSample, saveArtistOwnSample, type ArtistSampleTarget } from '../services/artistSampleDrafts';
-import { extractMetadata, parseNovelAIMetadata, IMPORT_SESSION_KEY, PendingImportData, PromptFragmentImport, BaseImageImport, extractRawMetadataFromJsonText } from '../services/metadataService';
+import { extractMetadata, parseNovelAIMetadata, IMPORT_SESSION_KEY, PendingImportData, PromptFragmentImport, BaseImageImport, extractRawMetadataFromJsonText, isImportableMetadataText } from '../services/metadataService';
 import { ChainEditorParams } from './ChainEditorParams';
 import { ChainEditorPreview } from './ChainEditorPreview';
 import { ImagePreviewActions } from './ImagePreviewActions';
@@ -1503,6 +1503,10 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             notify('请先粘贴 JSON 配置或元数据文本', 'error');
             return false;
         }
+        if (!isImportableMetadataText(trimmed)) {
+            notify('当前内容是普通文本，不是可导入的 JSON 配置或完整元数据', 'error');
+            return false;
+        }
         const rawMeta = extractRawMetadataFromJsonText(trimmed);
         return await applyRawMetadata(rawMeta, sourceLabel);
     };
@@ -1596,16 +1600,9 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         }
 
         const text = event.clipboardData.getData('text/plain')?.trim() || '';
-        if (text.startsWith('{') && text.endsWith('}')) {
-            try {
-                const parsed = JSON.parse(text);
-                if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-                    event.preventDefault();
-                    void importMetadataText(text, '剪贴板 JSON');
-                }
-            } catch {
-                // 非完整 JSON 普通文本静默放行
-            }
+        if (text.startsWith('{') && text.endsWith('}') && isImportableMetadataText(text)) {
+            event.preventDefault();
+            void importMetadataText(text, '剪贴板 JSON');
         }
     };
 
@@ -2950,7 +2947,8 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             ? activeEditDraft.negativePrompt
             : getEditableGlobalNegative(negativePrompt, params._promptSections),
         params: activeEditDraft?.params || params,
-    }), [activeEditDraft, basePrompt, subjectPrompt, negativePrompt, params]);
+        sourceName: chain.id === 'playground' ? '自由实验室' : (chainName?.trim() || undefined),
+    }), [activeEditDraft, basePrompt, subjectPrompt, negativePrompt, params, chain.id, chainName]);
 
     const copyPromptToClipboard = (value: string, label: string) => {
         navigator.clipboard.writeText(value);
@@ -3471,6 +3469,8 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 handleSaveAll={handleSaveAll}
                 handleImportImage={handleImportImage}
                 onImportFromClipboard={importMetadataFromClipboard}
+                onImportMetadataText={importMetadataText}
+                onImportMetadataFile={importMetadataFile}
                 copySnapshot={labCopySnapshot}
                 onTranslateMissingPrompts={() => { void translateAllMissingPromptTags(); }}
                 translationPending={translationPending}

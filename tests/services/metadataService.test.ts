@@ -4,6 +4,7 @@ import {
   extractNovelAiMetadataFromPng,
   extractNovelAiStealthMetadataFromRgba,
   extractRawMetadataFromJsonText,
+  isImportableMetadataText,
   parseNovelAIMetadata,
 } from '../../services/metadataService';
 import { isWebpWithAlpha } from '../../services/pngMetadata.mjs';
@@ -153,6 +154,25 @@ describe('extractRawMetadataFromJsonText', () => {
   it('对象但无任何已知字段时原样返回', () => {
     const raw = JSON.stringify({ foo: 'bar' });
     expect(extractRawMetadataFromJsonText(raw)).toBe(raw);
+  });
+});
+
+describe('isImportableMetadataText', () => {
+  it('放行 Atelier 局部 JSON、NovelAI JSON 与含 Steps 的旧版纯文本元数据', () => {
+    expect(isImportableMetadataText(JSON.stringify({
+      atelierCopyParts: { positive: false, negative: false, characters: true, params: false },
+      v4_prompt: { caption: { char_captions: [{ char_caption: '1girl', centers: [{ x: 0.5, y: 0.5 }] }] } },
+    }))).toBe(true);
+    expect(isImportableMetadataText(JSON.stringify({ prompt: '1girl', steps: 28 }))).toBe(true);
+    expect(isImportableMetadataText(JSON.stringify({ Comment: { prompt: '1girl' } }))).toBe(true);
+    expect(isImportableMetadataText('{1girl}, masterpiece\nNegative prompt: lowres\nSteps: 28, Sampler: k_euler')).toBe(true);
+  });
+
+  it('拦截普通提示词文本、空串与无关 JSON 对象，防止误覆盖全局正面', () => {
+    expect(isImportableMetadataText('3girls, multiple girls, upper body, bust shot')).toBe(false);
+    expect(isImportableMetadataText('   ')).toBe(false);
+    expect(isImportableMetadataText('{unclosed brace prompt}')).toBe(false);
+    expect(isImportableMetadataText(JSON.stringify({ foo: 'bar', count: 2 }))).toBe(false);
   });
 });
 

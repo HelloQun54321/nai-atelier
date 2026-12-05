@@ -9,15 +9,23 @@ import { MobileBottomSheet } from '../MobileUI';
 import { AnchoredToolbarPopover, FilterToggleButton, TOOLBAR_LABEL_CLASS, TOOLBAR_MENU_CLASS } from '../ToolbarPopover';
 import { ImagePreviewPortal } from '../ImagePreviewPortal';
 import {
+    clearLabCopyHistory,
     describeLabCopySelection,
     formatLabCopyContent,
+    formatLabCopyTime,
     hasLabCopyableContent,
+    readLabCopyHistory,
     readLabCopyPreference,
+    recordLabCopyHistory,
     saveLabCopyPreference,
+    subscribeLabCopyHistory,
+    type LabCopyHistoryEntry,
     type LabCopyPreference,
     type LabCopySelection,
     type LabCopySnapshot,
 } from '../../services/labCopyConfig';
+import { getPastedImageFile } from '../../services/imageClipboard';
+import { isImportableMetadataText } from '../../services/metadataService';
 
 export interface LabProofreadCorrectionItem {
     fieldLabel: string;
@@ -57,6 +65,8 @@ export interface ChainEditorHeaderProps {
     handleSaveAll: () => void;
     handleImportImage: (event: React.ChangeEvent<HTMLInputElement>) => void;
     onImportFromClipboard?: () => Promise<boolean> | boolean | void;
+    onImportMetadataText?: (rawText: string, sourceLabel?: string) => Promise<boolean> | boolean;
+    onImportMetadataFile?: (file: File, options?: { fromClipboard?: boolean }) => Promise<boolean> | boolean;
     /** 当前实验室模式的可复制快照；提供时在顶栏显示统一「复制提示词与配置」浮层入口。 */
     copySnapshot?: LabCopySnapshot | null;
     /** 编辑三模式的反推入口：对当前底图或结果图跑本地模型，结果追加到当前模式正面提示词。 */
@@ -112,6 +122,8 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
     handleSaveAll,
     handleImportImage,
     onImportFromClipboard,
+    onImportMetadataText,
+    onImportMetadataFile,
     copySnapshot = null,
     onReverseTag,
     onTranslateMissingPrompts,
@@ -155,6 +167,17 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
         });
     };
     const [importingClipboard, setImportingClipboard] = useState(false);
+    const [pastingImport, setPastingImport] = useState(false);
+    const [pasteDraft, setPasteDraft] = useState('');
+    const [copyHistory, setCopyHistory] = useState<LabCopyHistoryEntry[]>(() => readLabCopyHistory());
+    React.useEffect(() => subscribeLabCopyHistory(setCopyHistory), []);
+    React.useEffect(() => {
+        if (importOpen) {
+            setCopyHistory(readLabCopyHistory());
+        } else {
+            setPasteDraft('');
+        }
+    }, [importOpen]);
     const saveAnchorRef = useRef<HTMLDivElement>(null);
     const [isMobile, setIsMobile] = useState(() => window.innerWidth < 768);
     const [compact, setCompact] = useState(() => window.innerWidth < 1024);
@@ -201,6 +224,92 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
             setImportingClipboard(false);
         }
     };
+    const handlePasteImport = async (event: React.ClipboardEvent<HTMLInputElement>) => {
+        event.stopPropagation();
+        event.nativeEvent.stopPropagation();
+        if (pastingImport) return;
+        const data = event.clipboardData;
+        if (!data) return;
+
+        const imageFile = getPastedImageFile(data);
+        if (imageFile && onImportMetadataFile) {
+            event.preventDefault();
+            setPastingImport(true);
+            try {
+                const applied = await onImportMetadataFile(imageFile, { fromClipboard: true });
+                if (applied !== false) {
+                    setPasteDraft('');
+                    closeImport();
+                }
+            } finally {
+                setPastingImport(false);
+            }
+            return;
+        }
+
+        const jsonFile = Array.from(data.files || []).find(
+            file => file.type === 'application/json' || file.name.toLowerCase().endsWith('.json'),
+        );
+        if (jsonFile && onImportMetadataFile) {
+            event.preventDefault();
+            setPastingImport(true);
+            try {
+                const applied = await onImportMetadataFile(jsonFile);
+                if (applied !== false) {
+                    setPasteDraft('');
+                    closeImport();
+                }
+            } finally {
+                setPastingImport(false);
+            }
+            return;
+        }
+
+        const text = data.getData('text/plain') || '';
+        event.preventDefault();
+        if (!text.trim()) {
+            notify(t('粘贴内容为空，请选择图片或 JSON 配置'), 'error');
+            return;
+        }
+        if (!onImportMetadataText) return;
+        setPastingImport(true);
+        try {
+            const applied = await onImportMetadataText(text, '剪贴板粘贴');
+            if (applied !== false) {
+                setPasteDraft('');
+                closeImport();
+            }
+        } finally {
+            setPastingImport(false);
+        }
+    };
+    const handlePasteDraftSubmit = async (rawValue: string) => {
+        if (!onImportMetadataText || pastingImport) return;
+        const trimmed = rawValue.trim();
+        if (!trimmed) return;
+        setPastingImport(true);
+        try {
+            const applied = await onImportMetadataText(trimmed, '剪贴板粘贴');
+            if (applied !== false) {
+                setPasteDraft('');
+                closeImport();
+            } else {
+                setPasteDraft('');
+            }
+        } finally {
+            setPastingImport(false);
+        }
+    };
+    const handleImportHistoryEntry = async (entry: LabCopyHistoryEntry) => {
+        if (!onImportMetadataText || pastingImport) return;
+        setPastingImport(true);
+        try {
+            const applied = await onImportMetadataText(entry.json, '最近复制');
+            if (applied !== false) closeImport();
+        } finally {
+            setPastingImport(false);
+        }
+    };
     const renderSaveOptions = () => <div className="space-y-1">
         <button type="button" className={`${TOOLBAR_MENU_CLASS} disabled:cursor-not-allowed disabled:opacity-40`} disabled={!canSaveCurrentChain || isUploading} onClick={() => { closeSaveActions(); handleSaveAll(); }}><Save />{saveDetail}</button>
         <button type="button" className={`${TOOLBAR_MENU_CLASS} disabled:cursor-not-allowed disabled:opacity-40`} disabled={isUploading} onClick={() => { closeSaveActions(); handleFork(); }}><Copy />{forkLabel}</button>
@@ -218,6 +327,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
         }
         try {
             await navigator.clipboard.writeText(text);
+            setCopyHistory(recordLabCopyHistory(copySnapshot, selection));
             const desc = describeLabCopySelection(selection);
             notify(copyPref.format === 'json'
                 ? t('已复制（JSON）：{0}', [desc])
@@ -303,11 +413,88 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
             {onImportFromClipboard && <ActionRow
                 icon={<ClipboardPaste className="h-4 w-4" />}
                 label={t("从剪贴板导入")}
-                detail={importingClipboard ? t("读取中…") : t("图片 / JSON")}
+                detail={importingClipboard ? t("读取中…") : t("最新图片 / JSON")}
                 disabled={importingClipboard}
                 onClick={() => { void handleClipboardImport(); }}
             />}
         </div>
+        {(onImportMetadataText || onImportMetadataFile) && (
+            <div className="px-0.5">
+                <input
+                    type="text"
+                    data-lab-import-paste-input="true"
+                    value={pasteDraft}
+                    disabled={pastingImport}
+                    aria-label={t('粘贴图片或 JSON 导入')}
+                    placeholder={pastingImport
+                        ? t('导入中…')
+                        : (isMobile ? t('点此粘贴历史图片或 JSON…') : t('点此按 Win+V / Ctrl+V 自选粘贴…'))}
+                    onPaste={event => { void handlePasteImport(event); }}
+                    onChange={event => {
+                        const value = event.target.value;
+                        setPasteDraft(value);
+                        const trimmed = value.trim();
+                        if (trimmed.startsWith('{') && trimmed.endsWith('}') && isImportableMetadataText(trimmed)) {
+                            void handlePasteDraftSubmit(trimmed);
+                        }
+                    }}
+                    onKeyDown={event => {
+                        if (event.key === 'Enter' && pasteDraft.trim()) {
+                            event.preventDefault();
+                            void handlePasteDraftSubmit(pasteDraft);
+                        }
+                    }}
+                    className="mobile-touch h-9 w-full rounded-xl border border-dashed border-gray-300/90 bg-gray-50/70 px-3 text-xs text-gray-700 outline-none transition-colors placeholder:text-gray-400 focus:border-indigo-500 focus:bg-white disabled:opacity-50 dark:border-gray-700 dark:bg-gray-800/60 dark:text-gray-100 dark:placeholder:text-gray-500 dark:focus:border-indigo-400 dark:focus:bg-gray-900"
+                />
+            </div>
+        )}
+        {onImportMetadataText && copyHistory.length > 0 && (
+            <div data-lab-copy-history="true" className="space-y-1.5 border-t border-gray-100 pt-2.5 dark:border-gray-800">
+                <div className="flex items-center justify-between gap-2">
+                    <span className={TOOLBAR_LABEL_CLASS}>{t('最近复制')}</span>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            clearLabCopyHistory();
+                            setCopyHistory([]);
+                        }}
+                        className="text-micro font-semibold text-gray-400 transition-colors hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
+                    >
+                        {t('清空')}
+                    </button>
+                </div>
+                <div className="max-h-44 space-y-1 overflow-y-auto pr-0.5">
+                    {copyHistory.map(entry => (
+                        <button
+                            key={entry.id}
+                            type="button"
+                            disabled={pastingImport}
+                            onClick={() => { void handleImportHistoryEntry(entry); }}
+                            className="mobile-touch flex w-full flex-col gap-0.5 rounded-xl border border-gray-200/80 bg-gray-50/70 px-2.5 py-1.5 text-left transition-colors hover:border-indigo-300 hover:bg-indigo-50/60 disabled:opacity-40 dark:border-gray-700/80 dark:bg-gray-800/60 dark:hover:border-indigo-700/70 dark:hover:bg-indigo-950/40"
+                        >
+                            <div className="flex w-full items-center justify-between gap-2">
+                                <span className="min-w-0 truncate text-xs font-semibold text-gray-700 dark:text-gray-200">
+                                    {entry.label}
+                                    {entry.sourceName && (
+                                        <span className="ml-1.5 font-normal text-gray-400 dark:text-gray-500">· {entry.sourceName}</span>
+                                    )}
+                                </span>
+                                {entry.copiedAt > 0 && (
+                                    <span className="shrink-0 font-mono text-micro text-gray-400 dark:text-gray-500">
+                                        {formatLabCopyTime(entry.copiedAt)}
+                                    </span>
+                                )}
+                            </div>
+                            {entry.preview && (
+                                <span className="w-full truncate text-micro text-gray-500 dark:text-gray-400">
+                                    {entry.preview}
+                                </span>
+                            )}
+                        </button>
+                    ))}
+                </div>
+            </div>
+        )}
         {onToggleSectionLock && (
             <div className="space-y-2 border-t border-gray-100 pt-2.5 dark:border-gray-800">
                 <div className="flex items-center justify-between gap-2">
@@ -513,7 +700,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
         <input aria-label={t("导入图片或 JSON 创作配置")} type="file" ref={importInputRef} className="hidden" accept="image/png,image/webp,image/jpeg,.png,.webp,.jpg,.jpeg,application/json,.json" onChange={handleImportImage} />
         {importOpen && canEdit && (isMobile
             ? <ImagePreviewPortal><MobileBottomSheet open title={t("导入图片或 JSON 配置")} onClose={closeImport}>{renderImportOptions()}</MobileBottomSheet></ImagePreviewPortal>
-            : <AnchoredToolbarPopover anchorRef={compact ? moreAnchorRef : importAnchorRef} title={t("导入图片或 JSON 配置")} width={260} onClose={closeImport}>{renderImportOptions()}</AnchoredToolbarPopover>)}
+            : <AnchoredToolbarPopover anchorRef={compact ? moreAnchorRef : importAnchorRef} title={t("导入图片或 JSON 配置")} width={300} onClose={closeImport}>{renderImportOptions()}</AnchoredToolbarPopover>)}
         {copyOpen && copySnapshot && (isMobile
             ? <ImagePreviewPortal><MobileBottomSheet open title={t("复制提示词与配置")} onClose={closeCopy}>{renderCopyOptions()}</MobileBottomSheet></ImagePreviewPortal>
             : <AnchoredToolbarPopover anchorRef={compact ? moreAnchorRef : copyAnchorRef} title={t("复制提示词与配置")} width={300} onClose={closeCopy}>{renderCopyOptions()}</AnchoredToolbarPopover>)}

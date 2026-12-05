@@ -199,4 +199,64 @@ describe('实验室顶栏的反推入口', () => {
     expect(secondJson.prompt).toBe('1girl, masterpiece');
     expect(secondJson.uc).toBe('lowres');
   });
+
+  it('导入浮层支持粘贴导入框（图片与 JSON）及工坊内最近复制快捷导入', async () => {
+    localStorage.clear();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const onImportMetadataText = vi.fn(async () => true);
+    const onImportMetadataFile = vi.fn(async () => true);
+    const copySnapshot = {
+      positive: '1girl, masterpiece',
+      negative: 'lowres',
+      characters: [{ name: '初音', prompt: 'hatsune miku', negativePrompt: 'bad hands', x: 0.2, y: 0.7 }],
+      useCoords: true,
+      params: { model: 'nai-diffusion-5-full', width: 832, height: 1216, steps: 28, scale: 5, sampler: 'k_euler_ancestral', qualityToggle: true, ucPreset: 4 },
+      sourceName: '自由实验室',
+    };
+
+    render(<ChainEditorHeader {...baseProps({ copySnapshot, onImportMetadataText, onImportMetadataFile })} />);
+
+    // 先通过顶栏「复制」记录一条「仅角色」到工坊最近复制列表
+    fireEvent.click(screen.getByRole('button', { name: '复制提示词与配置' }));
+    fireEvent.click(screen.getByRole('button', { name: '仅复制角色' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+
+    // 打开导入浮层：应可见粘贴导入框与刚复制的「仅角色 (1)」记录
+    fireEvent.click(screen.getByRole('button', { name: '导入图片或 JSON 配置' }));
+    const pasteInput = screen.getByRole('textbox', { name: '粘贴图片或 JSON 导入' });
+    expect(screen.getByText(/仅角色 \(1\)/)).toBeTruthy();
+
+    // 在粘贴框中粘贴一段 JSON 文本，直接触发文本导入并关闭浮层
+    const pastedJson = JSON.stringify({ prompt: '1girl, pasted', steps: 28 });
+    fireEvent.paste(pasteInput, {
+      clipboardData: {
+        files: [],
+        items: [],
+        getData: (type: string) => (type === 'text/plain' ? pastedJson : ''),
+      },
+    });
+    await waitFor(() => expect(onImportMetadataText).toHaveBeenCalledWith(pastedJson, '剪贴板粘贴'));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '导入图片或 JSON 配置' })).toBeNull());
+
+    // 再次打开导入浮层，点击「最近复制」里的记录直接回导无损 JSON
+    fireEvent.click(screen.getByRole('button', { name: '导入图片或 JSON 配置' }));
+    fireEvent.click(screen.getByRole('button', { name: /仅角色 \(1\)/ }));
+    await waitFor(() => expect(onImportMetadataText).toHaveBeenCalledTimes(2));
+    const historyJson = JSON.parse(onImportMetadataText.mock.calls[1][0]);
+    expect(historyJson.atelierCopyParts).toEqual({ positive: false, negative: false, characters: true, params: false });
+    expect(onImportMetadataText.mock.calls[1][1]).toBe('最近复制');
+
+    // 再次打开并粘贴图片文件，直接走图片导入回调
+    fireEvent.click(screen.getByRole('button', { name: '导入图片或 JSON 配置' }));
+    const pngFile = new File([new Uint8Array([137, 80, 78, 71])], 'sample.png', { type: 'image/png' });
+    fireEvent.paste(screen.getByRole('textbox', { name: '粘贴图片或 JSON 导入' }), {
+      clipboardData: {
+        files: [pngFile],
+        items: [],
+        getData: () => '',
+      },
+    });
+    await waitFor(() => expect(onImportMetadataFile).toHaveBeenCalledWith(pngFile, { fromClipboard: true }));
+  });
 });

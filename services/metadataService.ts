@@ -155,6 +155,47 @@ export const extractMetadata = async (file: File): Promise<string | null> => {
 // ========== 核心解析纯函数 ==========
 
 /**
+ * 判断纯文本是否为可导入的 NovelAI / Atelier 元数据（有效 JSON 配置或含 `Steps:` 的旧版纯文本参数）。
+ * 用于拦截剪贴板中的普通提示词片段，避免被当作旧版完整元数据覆盖当前画风与角色。
+ */
+export const isImportableMetadataText = (rawText: string): boolean => {
+    const trimmed = rawText.trim();
+    if (!trimmed) return false;
+
+    if (trimmed.startsWith('{')) {
+        try {
+            const parsed = JSON.parse(trimmed);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                const comment = parsed.Comment ?? parsed.comment;
+                if (comment && typeof comment === 'object') return true;
+                if (typeof comment === 'string' && comment.trim()) return true;
+                if (parsed.atelierCopyParts && typeof parsed.atelierCopyParts === 'object') return true;
+                if (parsed.v4_prompt || parsed.v4_negative_prompt) return true;
+                if (
+                    typeof parsed.prompt === 'string'
+                    || typeof parsed.uc === 'string'
+                    || parsed.steps != null
+                    || typeof parsed.sampler === 'string'
+                    || typeof parsed.model === 'string'
+                    || parsed.scale != null
+                    || parsed.seed != null
+                    || parsed.width != null
+                    || parsed.height != null
+                ) {
+                    return true;
+                }
+                if (typeof parsed.Description === 'string' && parsed.Description.trim()) return true;
+                return false;
+            }
+        } catch {
+            // 允许以 NovelAI 强调花括号 `{tag}` 开头的旧版纯文本元数据继续向下检查 `Steps:`。
+        }
+    }
+
+    return /\bSteps:\s*\d+/i.test(trimmed);
+};
+
+/**
  * 从 JSON 文本中提取元数据原始字符串（ChainEditor 导入用）。
  * 优先级：Comment 为对象 → 序列化返回；Comment 为字符串 → 直接返回；
  * 本身就是生成参数 JSON（prompt/steps/v4_prompt/uc）→ 整体返回；

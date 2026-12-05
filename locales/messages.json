@@ -49342,5 +49342,53 @@
     "AI-generated",
     "AI生成作品",
     "AI 작품"
+  ],
+  "最新图片 / JSON": [
+    "最新圖片 / JSON",
+    "Latest image / JSON",
+    "最新の画像 / JSON",
+    "최신 이미지 / JSON"
+  ],
+  "粘贴图片或 JSON 导入": [
+    "貼上圖片或 JSON 匯入",
+    "Paste image or JSON to import",
+    "画像または JSON を貼り付けて読み込み",
+    "이미지 또는 JSON 붙여넣어 가져오기"
+  ],
+  "导入中…": [
+    "匯入中…",
+    "Importing…",
+    "読み込み中…",
+    "가져오는 중…"
+  ],
+  "点此粘贴历史图片或 JSON…": [
+    "點此貼上歷史圖片或 JSON…",
+    "Tap here to paste image or JSON…",
+    "ここをタップして画像または JSON を貼り付け…",
+    "여기를 눌러 이미지 또는 JSON 붙여넣기…"
+  ],
+  "点此按 Win+V / Ctrl+V 自选粘贴…": [
+    "點此按 Win+V / Ctrl+V 自選貼上…",
+    "Click here & press Win+V / Ctrl+V to paste…",
+    "ここをクリックして Win+V / Ctrl+V で貼り付け…",
+    "여기를 클릭하고 Win+V / Ctrl+V로 붙여넣기…"
+  ],
+  "粘贴内容为空，请选择图片或 JSON 配置": [
+    "貼上內容為空，請選擇圖片或 JSON 設定",
+    "Pasted content is empty. Please choose an image or JSON config.",
+    "貼り付け内容が空です。画像または JSON 設定を選択してください",
+    "붙여넣은 내용이 비어 있습니다. 이미지나 JSON 설정을 선택하세요"
+  ],
+  "当前内容是普通文本，不是可导入的 JSON 配置或完整元数据": [
+    "目前內容是普通文字，不是可匯入的 JSON 設定或完整中繼資料",
+    "Clipboard contains plain text, not an importable JSON config or full metadata",
+    "現在の内容は通常のテキストであり、読み込み可能な JSON 設定やメタデータではありません",
+    "현재 내용은 일반 텍스트이며 가져올 수 있는 JSON 설정이나 전체 메타데이터가 아닙니다"
+  ],
+  "最近复制": [
+    "最近複製",
+    "Recently Copied",
+    "最近のコピー",
+    "최근 복사"
   ]
 }

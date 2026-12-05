@@ -29,9 +29,25 @@ export interface LabCopySnapshot {
   characters: LabCopyCharacterSnapshot[];
   useCoords: boolean;
   params: NAIParams;
+  sourceName?: string;
+}
+
+export interface LabCopyHistoryEntry {
+  id: string;
+  /** 固定存兼容 NovelAI 局部恢复的 JSON，无论复制时选择了可读文本还是 JSON，均支持一键无损回导。 */
+  json: string;
+  selection: LabCopySelection;
+  label: string;
+  preview: string;
+  characterCount: number;
+  sourceName?: string;
+  copiedAt: number;
 }
 
 export const LAB_COPY_PREFERENCE_KEY = 'nai_lab_copy_preference';
+export const LAB_COPY_HISTORY_KEY = 'nai_lab_copy_history';
+export const LAB_COPY_HISTORY_EVENT = 'nai:lab-copy-history-changed';
+export const MAX_LAB_COPY_HISTORY = 6;
 
 export const DEFAULT_LAB_COPY_PREFERENCE: LabCopyPreference = {
   positive: true,
@@ -79,6 +95,7 @@ export const buildLabCopySnapshot = (input: {
   positive: string;
   negative: string;
   params: NAIParams;
+  sourceName?: string;
 }): LabCopySnapshot => {
   const { params } = input;
   const negativeLocked = isNaiMediumModel(params.model);
@@ -100,12 +117,14 @@ export const buildLabCopySnapshot = (input: {
     });
   }
 
+  const trimmedSource = input.sourceName?.trim();
   return {
     positive: (input.positive || '').trim(),
     negative: negativeLocked ? '' : (input.negative || '').trim(),
     characters,
     useCoords: params.useCoords === true,
     params,
+    ...(trimmedSource ? { sourceName: trimmedSource } : {}),
   };
 };
 
@@ -256,4 +275,174 @@ export const describeLabCopySelection = (selection: LabCopySelection): string =>
   if (selection.characters) labels.push('所有角色');
   if (selection.params) labels.push('生成参数');
   return labels.join('、');
+};
+
+const truncatePreview = (value: string, maxLength: number): string => {
+  const compact = value.replace(/\s+/g, ' ').trim();
+  if (!compact) return '';
+  return compact.length > maxLength ? `${compact.slice(0, maxLength)}…` : compact;
+};
+
+export const buildLabCopyHistoryLabel = (selection: LabCopySelection, characterCount: number): string => {
+  if (selection.positive && selection.negative && selection.characters && selection.params) {
+    return '完整配置';
+  }
+  if (!selection.positive && !selection.negative && selection.characters && !selection.params) {
+    return characterCount > 0 ? `仅角色 (${characterCount})` : '仅角色';
+  }
+  const labels: string[] = [];
+  if (selection.positive) labels.push('全局正面');
+  if (selection.negative) labels.push('全局负面');
+  if (selection.characters) labels.push(characterCount > 0 ? `所有角色 (${characterCount})` : '所有角色');
+  if (selection.params) labels.push('生成参数');
+  return labels.join('、');
+};
+
+export const buildLabCopyHistoryPreview = (snapshot: LabCopySnapshot, selection: LabCopySelection): string => {
+  const charPreview = snapshot.characters
+    .map(character => character.name || truncatePreview(character.prompt || character.negativePrompt, 24))
+    .filter(Boolean)
+    .slice(0, 3)
+    .join(' · ');
+
+  if (selection.characters && !selection.positive && !selection.negative && charPreview) {
+    return charPreview;
+  }
+  if (selection.positive && snapshot.positive) {
+    return truncatePreview(snapshot.positive, 64);
+  }
+  if (selection.characters && charPreview) {
+    return charPreview;
+  }
+  if (selection.negative && snapshot.negative) {
+    return truncatePreview(snapshot.negative, 64);
+  }
+  if (selection.params) {
+    return `${getNaiModelDisplayLabel(snapshot.params.model)} · ${snapshot.params.width}×${snapshot.params.height} · ${snapshot.params.steps}步`;
+  }
+  return '';
+};
+
+const emitLabCopyHistoryChanged = (): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new CustomEvent(LAB_COPY_HISTORY_EVENT));
+  } catch {
+    /* 忽略非浏览器环境异常。 */
+  }
+};
+
+export const readLabCopyHistory = (): LabCopyHistoryEntry[] => {
+  try {
+    const raw = localStorage.getItem(LAB_COPY_HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const entries: LabCopyHistoryEntry[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      if (typeof item.id !== 'string' || typeof item.json !== 'string' || !item.json.trim()) continue;
+      if (!item.selection || typeof item.selection !== 'object') continue;
+      const selection: LabCopySelection = {
+        positive: Boolean(item.selection.positive),
+        negative: Boolean(item.selection.negative),
+        characters: Boolean(item.selection.characters),
+        params: Boolean(item.selection.params),
+      };
+      const characterCount = typeof item.characterCount === 'number' && Number.isFinite(item.characterCount)
+        ? Math.max(0, Math.floor(item.characterCount))
+        : 0;
+      entries.push({
+        id: item.id,
+        json: item.json,
+        selection,
+        label: typeof item.label === 'string' && item.label.trim()
+          ? item.label.trim()
+          : buildLabCopyHistoryLabel(selection, characterCount),
+        preview: typeof item.preview === 'string' ? item.preview : '',
+        characterCount,
+        ...(typeof item.sourceName === 'string' && item.sourceName.trim() ? { sourceName: item.sourceName.trim() } : {}),
+        copiedAt: typeof item.copiedAt === 'number' && Number.isFinite(item.copiedAt) ? item.copiedAt : 0,
+      });
+      if (entries.length >= MAX_LAB_COPY_HISTORY) break;
+    }
+    return entries;
+  } catch {
+    return [];
+  }
+};
+
+export const recordLabCopyHistory = (
+  snapshot: LabCopySnapshot,
+  selection: LabCopySelection,
+  now = Date.now(),
+): LabCopyHistoryEntry[] => {
+  const normalizedSelection: LabCopySelection = {
+    positive: Boolean(selection.positive),
+    negative: Boolean(selection.negative),
+    characters: Boolean(selection.characters),
+    params: Boolean(selection.params),
+  };
+  const json = formatLabCopyAsJson(snapshot, normalizedSelection);
+  const characterCount = normalizedSelection.characters ? snapshot.characters.length : 0;
+  const entry: LabCopyHistoryEntry = {
+    id: `${now}-${Math.random().toString(36).slice(2, 8)}`,
+    json,
+    selection: normalizedSelection,
+    label: buildLabCopyHistoryLabel(normalizedSelection, characterCount),
+    preview: buildLabCopyHistoryPreview(snapshot, normalizedSelection),
+    characterCount,
+    ...(snapshot.sourceName?.trim() ? { sourceName: snapshot.sourceName.trim() } : {}),
+    copiedAt: now,
+  };
+  const existing = readLabCopyHistory().filter(item => item.json !== json);
+  const next = [entry, ...existing].slice(0, MAX_LAB_COPY_HISTORY);
+  try {
+    localStorage.setItem(LAB_COPY_HISTORY_KEY, JSON.stringify(next));
+  } catch {
+    /* 存储不可用时仅返回当前内存列表。 */
+  }
+  emitLabCopyHistoryChanged();
+  return next;
+};
+
+export const clearLabCopyHistory = (): void => {
+  try {
+    localStorage.removeItem(LAB_COPY_HISTORY_KEY);
+  } catch {
+    /* 忽略存储受限异常。 */
+  }
+  emitLabCopyHistoryChanged();
+};
+
+export const subscribeLabCopyHistory = (listener: (entries: LabCopyHistoryEntry[]) => void): (() => void) => {
+  if (typeof window === 'undefined') return () => {};
+  const handleLocal = () => listener(readLabCopyHistory());
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === LAB_COPY_HISTORY_KEY) {
+      listener(readLabCopyHistory());
+    }
+  };
+  window.addEventListener(LAB_COPY_HISTORY_EVENT, handleLocal);
+  window.addEventListener('storage', handleStorage);
+  return () => {
+    window.removeEventListener(LAB_COPY_HISTORY_EVENT, handleLocal);
+    window.removeEventListener('storage', handleStorage);
+  };
+};
+
+export const formatLabCopyTime = (timestamp: number, now = Date.now()): string => {
+  if (!timestamp) return '';
+  const date = new Date(timestamp);
+  const ref = new Date(now);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  if (
+    date.getFullYear() === ref.getFullYear()
+    && date.getMonth() === ref.getMonth()
+    && date.getDate() === ref.getDate()
+  ) {
+    return time;
+  }
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${time}`;
 };
