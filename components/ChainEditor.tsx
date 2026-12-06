@@ -21,7 +21,7 @@ import { buildGenerationJobDescriptor } from '../services/naiService';
 import { localHistory } from '../services/localHistory';
 import { api } from '../services/api';
 import { canSaveArtistSample, saveArtistOwnSample, type ArtistSampleTarget } from '../services/artistSampleDrafts';
-import { extractMetadata, parseNovelAIMetadata, IMPORT_SESSION_KEY, PendingImportData, PromptFragmentImport, BaseImageImport, extractRawMetadataFromJsonText, isImportableMetadataText } from '../services/metadataService';
+import { extractEmbeddedRefImages, extractMetadata, parseNovelAIMetadata, IMPORT_SESSION_KEY, PendingImportData, PromptFragmentImport, BaseImageImport, extractRawMetadataFromJsonText, isImportableMetadataText } from '../services/metadataService';
 import { ChainEditorParams } from './ChainEditorParams';
 import { ChainEditorPreview } from './ChainEditorPreview';
 import { ImagePreviewActions } from './ImagePreviewActions';
@@ -1353,6 +1353,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         mergedParams: NAIParams,
         targetOperation: ImageEditOperation | null,
         targetChainId: string,
+        embeddedRefImages?: Map<string, { mime: string; bytes: Uint8Array }>,
     ) => {
         const meta = parsed.importedAtelierMeta;
         const embeddedVibe = parsed.params.vibes?.embedded;
@@ -1383,7 +1384,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                         })
                         : Promise.resolve(null),
                 meta?.characterReferences?.slots.length
-                    ? characterReferenceService.resolveImportedSlots(meta.characterReferences.slots).then(res => ({
+                    ? characterReferenceService.resolveImportedSlots(meta.characterReferences.slots, embeddedRefImages).then(res => ({
                         characterReferences: {
                             enabled: meta.characterReferences!.enabled && res.slots.length > 0,
                             slots: res.slots,
@@ -1436,7 +1437,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     const applyRawMetadata = async (
         rawMeta: string,
         sourceLabel: string,
-        options?: { fromClipboardImage?: boolean },
+        options?: { fromClipboardImage?: boolean; embeddedRefImages?: Map<string, { mime: string; bytes: Uint8Array }> },
     ): Promise<boolean> => {
         if (!rawMeta) {
             notify(
@@ -1523,7 +1524,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 }
                 updateEditDraft(activeEditOperation, merged.next);
                 if (!merged.preserved.references) {
-                    void resolveImportedReferences(parsed, merged.next.params, activeEditOperation, chain.id);
+                    void resolveImportedReferences(parsed, merged.next.params, activeEditOperation, chain.id, options?.embeddedRefImages);
                 }
                 const modeLabel = activeEditOperation === 'image-to-image' ? '图生图' : activeEditOperation === 'inpaint' ? '局部重绘' : '扩图';
                 notify(`已将完整提示词、角色与生成参数导入当前${modeLabel}页面${formatLockedNoticeSuffix(merged.preserved)}。`);
@@ -1552,7 +1553,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             setNegativePrompt(merged.next.negativePrompt);
             setParams(merged.next.params);
             if (!merged.preserved.references) {
-                void resolveImportedReferences(parsed, merged.next.params, null, chain.id);
+                void resolveImportedReferences(parsed, merged.next.params, null, chain.id, options?.embeddedRefImages);
             }
             setModules(merged.next.modules);
             setActiveModules(merged.next.activeModules);
@@ -1583,11 +1584,14 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             return false;
         }
 
-        const rawMeta = await extractMetadata(normalizedFile);
+        const [rawMeta, embeddedRefImages] = await Promise.all([
+            extractMetadata(normalizedFile),
+            extractEmbeddedRefImages(normalizedFile),
+        ]);
         return await applyRawMetadata(
             rawMeta || '',
             options?.fromClipboard ? '剪贴板图片' : '图片',
-            { fromClipboardImage: options?.fromClipboard },
+            { fromClipboardImage: options?.fromClipboard, embeddedRefImages },
         );
     };
 

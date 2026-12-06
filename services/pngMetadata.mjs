@@ -514,6 +514,60 @@ const parseNaiGenerationData = (text) => {
   }
   return text;
 };
+const MAX_ATELIER_REF_IMAGES = 16;
+const MAX_ATELIER_REF_IMAGE_BYTES = 1536 * 1024;
+const MAX_ATELIER_REF_IMAGES_TOTAL_BYTES = 8 * 1024 * 1024;
+const ALLOWED_ATELIER_REF_MIMES = new Set(['image/webp', 'image/png', 'image/jpeg']);
+
+/** 从 PNG 的自定义二进制块 `atRf` 提取内嵌精准参考图（不经过文本解码，也不受文本块配额约束）。 */
+export function extractAtelierEmbeddedRefImages(bytes) {
+  const images = new Map();
+  if (!(bytes instanceof Uint8Array) || bytes.length < 33 || !PNG_SIGNATURE.every((v, i) => bytes[i] === v)) {
+    return images;
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const decoder = new TextDecoder('utf-8');
+  let offset = PNG_SIGNATURE.length;
+  let count = 0;
+  let totalBytes = 0;
+  while (offset + 12 <= bytes.length && count++ < 4096) {
+    const length = view.getUint32(offset, false);
+    const typeOffset = offset + 4;
+    const dataOffset = typeOffset + 4;
+    const dataEnd = dataOffset + length;
+    const chunkEnd = dataEnd + 4;
+    if (!Number.isSafeInteger(chunkEnd) || dataEnd < dataOffset || chunkEnd > bytes.length) break;
+    const type = String.fromCharCode(bytes[typeOffset], bytes[typeOffset + 1], bytes[typeOffset + 2], bytes[typeOffset + 3]);
+    if (type === 'atRf' && length >= 8 && images.size < MAX_ATELIER_REF_IMAGES) {
+      const payload = bytes.subarray(dataOffset, dataEnd);
+      if (payload[0] === 65 && payload[1] === 84 && payload[2] === 82 && payload[3] === 70 && payload[4] === 1) {
+        const mimeLen = payload[5];
+        const keyLen = (payload[6] << 8) | payload[7];
+        const headerEnd = 8 + mimeLen + keyLen;
+        if (mimeLen > 0 && keyLen > 0 && headerEnd < payload.length) {
+          const mime = decoder.decode(payload.subarray(8, 8 + mimeLen));
+          const key = decoder.decode(payload.subarray(8 + mimeLen, headerEnd));
+          const imgBytesLen = payload.length - headerEnd;
+          if (
+            ALLOWED_ATELIER_REF_MIMES.has(mime)
+            && key
+            && !images.has(key)
+            && imgBytesLen > 0
+            && imgBytesLen <= MAX_ATELIER_REF_IMAGE_BYTES
+            && totalBytes + imgBytesLen <= MAX_ATELIER_REF_IMAGES_TOTAL_BYTES
+          ) {
+            images.set(key, { mime, bytes: payload.slice(headerEnd) });
+            totalBytes += imgBytesLen;
+          }
+        }
+      }
+    }
+    offset = chunkEnd;
+    if (type === 'IEND') break;
+  }
+  return images;
+}
+
 export {
   extractNovelAiMetadataFromPng,
   extractNovelAiStealthMetadataFromRgba

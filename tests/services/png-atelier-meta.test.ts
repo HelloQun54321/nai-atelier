@@ -7,7 +7,7 @@ import {
   prepareSharedImageDownload,
   type AtelierPngReferenceMeta,
 } from '../../services/imageSharing';
-import { extractImageMetadata } from '../../services/pngMetadata.mjs';
+import { extractAtelierEmbeddedRefImages, extractImageMetadata } from '../../services/pngMetadata.mjs';
 import { extractRawMetadataFromJsonText, parseNovelAIMetadata } from '../../services/metadataService';
 import { vibeService } from '../../services/vibeService';
 import { characterReferenceService } from '../../services/characterReferenceService';
@@ -265,5 +265,126 @@ describe('PNG AtelierMeta 参考元数据往返、降级与清洗', () => {
     const parsedBack = parseNovelAIMetadata(extractRawMetadataFromJsonText(text));
     expect(parsedBack.importedAtelierMeta?.vibes?.slots[0].vibeId).toBe('v1');
     expect(parsedBack.importedAtelierMeta?.characterReferences?.slots[0].assetId).toBe('c1');
+  });
+
+  it('atRf 二进制块往返读取、去重、清洗剥离且对畸形/超限块安全容错', async () => {
+    const base = addITxtChunk(makeSamplePng(), 'Comment', JSON.stringify({ prompt: 'ref img test', steps: 28 }));
+    const refBytes1 = new Uint8Array([82, 73, 70, 70, 1, 2, 3, 4]);
+    const refBytes2 = new Uint8Array([82, 73, 70, 70, 5, 6, 7, 8]);
+    const meta: AtelierPngReferenceMeta = {
+      v: 1,
+      model: 'nai-diffusion-5-full',
+      characterReferences: {
+        enabled: true,
+        slots: [
+          { assetId: 'ref-a', assetName: 'A', sourceHash: 'hash-a', embedKey: 'hash-a', type: 'character_style', strength: 1, fidelity: 1 },
+          { assetId: 'ref-b', assetName: 'B', sourceHash: 'hash-b', embedKey: 'hash-b', type: 'style', strength: 0.8, fidelity: 1 },
+        ],
+      },
+    };
+    // 传入重复 key（hash-a）测试去重，以及合法块测试提取
+    const embedded = await embedAtelierMetaIntoPng(base, meta, [
+      { key: 'hash-a', mime: 'image/webp', bytes: refBytes1 },
+      { key: 'hash-a', mime: 'image/webp', bytes: refBytes2 },
+      { key: 'hash-b', mime: 'image/png', bytes: refBytes2 },
+    ]);
+    // 幂等再次嵌入，不应保留旧块造成重复
+    const reEmbedded = await embedAtelierMetaIntoPng(embedded, meta, [
+      { key: 'hash-a', mime: 'image/webp', bytes: refBytes1 },
+      { key: 'hash-b', mime: 'image/png', bytes: refBytes2 },
+    ]);
+
+    const extractedRefs = extractAtelierEmbeddedRefImages(reEmbedded);
+    expect(extractedRefs.size).toBe(2);
+    expect(extractedRefs.get('hash-a')?.mime).toBe('image/webp');
+    expect(Array.from(extractedRefs.get('hash-a')!.bytes)).toEqual(Array.from(refBytes1));
+    expect(extractedRefs.get('hash-b')?.mime).toBe('image/png');
+    expect(Array.from(extractedRefs.get('hash-b')!.bytes)).toEqual(Array.from(refBytes2));
+
+    // 解析 Meta 应保留 embedKey
+    const rawMeta = await extractImageMetadata(reEmbedded);
+    const parsed = parseNovelAIMetadata(rawMeta!);
+    expect(parsed.importedAtelierMeta?.characterReferences?.slots[0].embedKey).toBe('hash-a');
+
+    // cleanPngForSharing 在 all 与 prompts 两模式下均彻底剥离 atRf 块
+    for (const mode of ['all', 'prompts'] as const) {
+      const cleaned = await cleanPngForSharing(reEmbedded, '', mode);
+      expect(extractAtelierEmbeddedRefImages(cleaned).size).toBe(0);
+      expect(new TextDecoder('latin1').decode(cleaned)).not.toContain('atRf');
+      expect(new TextDecoder('latin1').decode(cleaned)).not.toContain('ATRF');
+    }
+
+    // 伪造畸形 atRf 块（坏 magic）和超限块（> 1.5 MiB）应静默跳过不抛错
+    const encoder = new TextEncoder();
+    const buildRawChunk = (type: string, data: Uint8Array) => {
+      const c = new Uint8Array(data.length + 12);
+      const v = new DataView(c.buffer);
+      v.setUint32(0, data.length);
+      c.set(encoder.encode(type), 4);
+      c.set(data, 8);
+      v.setUint32(c.length - 4, crc32(c.subarray(4, c.length - 4)));
+      return c;
+    };
+    const badMagic = buildRawChunk('atRf', new Uint8Array([1, 2, 3, 4, 1, 1, 1, 0, 65, 66, 67]));
+    const oversized = buildRawChunk('atRf', new Uint8Array(1600 * 1024));
+    const corrupted = new Uint8Array(base.length + badMagic.length + oversized.length);
+    corrupted.set(base.slice(0, -12), 0);
+    corrupted.set(badMagic, base.length - 12);
+    corrupted.set(oversized, base.length - 12 + badMagic.length);
+    corrupted.set(base.slice(-12), base.length - 12 + badMagic.length + oversized.length);
+    expect(extractAtelierEmbeddedRefImages(corrupted).size).toBe(0);
+  });
+
+  it('resolveImportedSlots 优先匹配本地无损原图，本地缺失时才用内嵌图自动入库且同 key 只创建一次', async () => {
+    const localAsset = {
+      id: 'local-1',
+      name: 'LocalLossless',
+      sourceHash: 'hash-local',
+      originalImageUrl: '/api/character-references/local-1/image',
+      thumbnailUrl: '/t1',
+      defaultStrength: 1,
+      defaultFidelity: 1,
+      archived: false,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const createdAsset = {
+      id: 'created-2',
+      name: 'MissingRef',
+      sourceHash: 'hash-webp-recompressed',
+      originalImageUrl: '/api/character-references/created-2/image',
+      thumbnailUrl: '/t2',
+      defaultStrength: 1,
+      defaultFidelity: 1,
+      archived: false,
+      createdAt: 2,
+      updatedAt: 2,
+    };
+    vi.spyOn(characterReferenceService, 'list').mockImplementation(async (_q, archived) => (archived ? [] : [localAsset]));
+    const createSpy = vi.spyOn(characterReferenceService, 'create').mockResolvedValue({ item: createdAsset });
+
+    const embeddedImages = new Map<string, { mime: string; bytes: Uint8Array }>([
+      ['hash-local', { mime: 'image/webp', bytes: new Uint8Array([1, 2, 3]) }],
+      ['hash-missing', { mime: 'image/webp', bytes: new Uint8Array([4, 5, 6]) }],
+    ]);
+
+    const result = await characterReferenceService.resolveImportedSlots([
+      // 本地哈希命中（即便换了新机器 assetId 不同，也优先复用本地无损原图）
+      { assetId: 'other-machine-id', assetName: 'LocalLossless', sourceHash: 'hash-local', embedKey: 'hash-local', type: 'character', strength: 1, fidelity: 1 },
+      // 本地缺失的两槽引用同一 embedKey：应只调用一次 create
+      { assetId: 'deleted-id', assetName: 'MissingRef', sourceHash: 'hash-missing', embedKey: 'hash-missing', type: 'style', strength: 0.9, fidelity: 0.8 },
+      { assetId: 'deleted-id', assetName: 'MissingRef', sourceHash: 'hash-missing', embedKey: 'hash-missing', type: 'costume', strength: 0.7, fidelity: 0.9 },
+      // 既不在本地又无内嵌图
+      { assetId: 'gone', assetName: 'NoImageRef', type: 'character_style', strength: 1, fidelity: 1 },
+    ], embeddedImages);
+
+    expect(createSpy).toHaveBeenCalledTimes(1);
+    expect(createSpy.mock.calls[0][1]).toBe('MissingRef');
+    expect(result.slots).toEqual([
+      { assetId: 'local-1', assetName: 'LocalLossless', type: 'character', strength: 1, fidelity: 1 },
+      { assetId: 'created-2', assetName: 'MissingRef', type: 'style', strength: 0.9, fidelity: 0.8 },
+      { assetId: 'created-2', assetName: 'MissingRef', type: 'costume', strength: 0.7, fidelity: 0.9 },
+    ]);
+    expect(result.missingNames).toEqual(['NoImageRef']);
   });
 });

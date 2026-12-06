@@ -4,7 +4,10 @@ import { api } from './api';
 export interface ImportedCharacterReferenceHint extends Omit<CharacterReferenceSelection, 'assetId'> {
   assetId?: string;
   sourceHash?: string;
+  embedKey?: string;
 }
+
+const extensionForRefMime = (mime: string) => (mime === 'image/png' ? 'png' : mime === 'image/jpeg' ? 'jpg' : 'webp');
 
 const createThumbnailBlob = async (file: File) => {
   try {
@@ -34,6 +37,7 @@ export const characterReferenceService = {
 
   resolveImportedSlots: async (
     importedSlots: ImportedCharacterReferenceHint[],
+    embeddedImages?: Map<string, { mime: string; bytes: Uint8Array }>,
   ): Promise<{ slots: CharacterReferenceSelection[]; missingNames: string[] }> => {
     if (!importedSlots.length) return { slots: [], missingNames: [] };
     const [active, archived] = await Promise.all([
@@ -46,11 +50,36 @@ export const characterReferenceService = {
     for (const asset of allAssets) {
       if (asset.sourceHash && !byHash.has(asset.sourceHash)) byHash.set(asset.sourceHash, asset);
     }
+    const createdByKey = new Map<string, CharacterReferenceAsset>();
     const slots: CharacterReferenceSelection[] = [];
     const missingNames: string[] = [];
     for (const hint of importedSlots) {
-      const matched = (hint.assetId ? byId.get(hint.assetId) : undefined)
+      let matched = (hint.assetId ? byId.get(hint.assetId) : undefined)
         || (hint.sourceHash ? byHash.get(hint.sourceHash) : undefined);
+      if (!matched && hint.embedKey && embeddedImages) {
+        matched = createdByKey.get(hint.embedKey);
+        if (!matched) {
+          const embedded = embeddedImages.get(hint.embedKey);
+          if (embedded) {
+            try {
+              const name = hint.assetName?.trim() || '导入参考图';
+              const safeName = name.replace(/[\\/:*?"<>|]/g, '_') || 'reference';
+              const file = new File(
+                [embedded.bytes.slice().buffer],
+                `${safeName}.${extensionForRefMime(embedded.mime)}`,
+                { type: embedded.mime },
+              );
+              const created = await characterReferenceService.create(file, name);
+              matched = created.item;
+              createdByKey.set(hint.embedKey, matched);
+              byId.set(matched.id, matched);
+              if (matched.sourceHash) byHash.set(matched.sourceHash, matched);
+            } catch {
+              // 自动入库失败时记入缺失列表，不阻断其余槽位
+            }
+          }
+        }
+      }
       if (!matched) {
         missingNames.push(hint.assetName || hint.assetId || hint.sourceHash?.slice(0, 8) || '未知参考图');
         continue;

@@ -14,7 +14,7 @@ import { NAI_QUALITY_TAGS, NAI_UC_PRESETS } from './promptUtils';
 import { createUuid } from './id';
 import { joinNaiTextPrompt, resolveTransparentWeight, splitNaiTextPrompt } from './transparentBackground.mjs';
 import { resolveNaiMetadataModel } from './naiModels';
-import { extractImageMetadata, extractNovelAiStealthMetadataFromRgba, isWebpWithAlpha } from './pngMetadata.mjs';
+import { extractAtelierEmbeddedRefImages, extractImageMetadata, extractNovelAiStealthMetadataFromRgba, isWebpWithAlpha } from './pngMetadata.mjs';
 import { DEFAULT_NOISE_SCHEDULE, normalizeNoiseSchedule, parseSamplerWithSchedule } from './naiNoiseSchedule.mjs';
 import type { ImportedVibeHint } from './vibeService';
 import type { ImportedCharacterReferenceHint } from './characterReferenceService';
@@ -134,6 +134,20 @@ const extractWebpStealthMetadataInBrowser = async (bytes: Uint8Array): Promise<s
         return await extractNovelAiStealthMetadataFromRgba(imageData.data, width, height);
     } finally {
         bitmap.close();
+    }
+};
+
+/** 从 PNG 文件的 `atRf` 二进制块提取内嵌精准参考图（非 PNG 或损坏时安全返回空映射）。 */
+export const extractEmbeddedRefImages = async (file: File): Promise<Map<string, { mime: string; bytes: Uint8Array }>> => {
+    if (file.type && file.type !== 'image/png') return new Map();
+    if (!file.type && !/\.png$/i.test(file.name || '')) return new Map();
+    try {
+        const buffer = typeof file.arrayBuffer === 'function'
+            ? await file.arrayBuffer()
+            : await new Response(file).arrayBuffer();
+        return extractAtelierEmbeddedRefImages(new Uint8Array(buffer));
+    } catch {
+        return new Map();
     }
 };
 
@@ -436,6 +450,7 @@ export const parseNovelAIMetadata = (
                             ...(typeof slot.assetId === 'string' ? { assetId: slot.assetId } : {}),
                             ...(typeof slot.assetName === 'string' ? { assetName: slot.assetName } : {}),
                             ...(typeof slot.sourceHash === 'string' ? { sourceHash: slot.sourceHash } : {}),
+                            ...(typeof slot.embedKey === 'string' ? { embedKey: slot.embedKey } : {}),
                             type: (['character', 'style', 'costume', 'character_style', 'delta'].includes(String(slot.type)) ? String(slot.type) : 'character_style') as ImportedCharacterReferenceHint['type'],
                             ...(typeof slot.preferSameOutfit === 'boolean' ? { preferSameOutfit: slot.preferSameOutfit } : {}),
                             strength: typeof slot.strength === 'number' && Number.isFinite(slot.strength) ? slot.strength : 1,
