@@ -172,7 +172,6 @@ it.each([
   ['V5对应错误版本', (body: any) => { body.params.model = 'nai-diffusion-5-full'; }],
   ['重绘模型', (body: any) => { body.params.model += '-inpainting'; }],
   ['编辑历史', (body: any) => { body.edit = { operation: 'img2img' }; }],
-  ['参数编辑历史', (body: any) => { body.params._local_edit = { operation: 'inpaint' }; }],
   ['画师词只是子串', (body: any) => { body.prompt = 'artist:synthetic artist extra'; }],
 ] as const)('%s 历史保持保存且不自动入样张', async (_label, change) => {
   const body = metadata(); change(body);

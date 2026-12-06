@@ -247,7 +247,10 @@ export function mapLocalHistoryRow(row: any) {
   const hasStructuredPrompt = Number(row.structure_version || 0) >= 1;
   const storedParams = parseStoredJson(row.params, {});
   const mappedParams = storedParams && typeof storedParams === 'object'
-    ? { ...storedParams, ...(storedParams._local_edit ? { _local_edit: sanitizeLocalHistoryEdit(storedParams._local_edit) } : {}) }
+    ? (() => {
+      const { _local_edit: _ignoredEdit, ...rest } = storedParams;
+      return rest;
+    })()
     : {};
   const rawDurationMs = Number(storedParams?._local_generation_duration_ms);
   const generationDurationMs = Number.isFinite(rawDurationMs) && rawDurationMs > 0 ? Math.round(rawDurationMs) : undefined;
@@ -994,16 +997,14 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
       }
       // 以图片真实尺寸为准覆盖宽高；保留 steps/scale/sampler/seed 等其他生成参数
       const rawParams = body.params && typeof body.params === 'object' && !Array.isArray(body.params) ? body.params : {};
-      const normalizedEdit = sanitizeLocalHistoryEdit(body.edit);
+      const { _local_edit: rawLegacyEdit, ...restRawParams } = rawParams;
+      const normalizedEdit = sanitizeLocalHistoryEdit(body.edit)
+        ?? (importing ? sanitizeLocalHistoryEdit(rawLegacyEdit) : undefined);
       const editWithAvailability = normalizedEdit
         ? { ...normalizedEdit, ...(editMask ? { maskAvailable: true } : {}) }
         : undefined;
-      const sanitizedRawParams = {
-        ...rawParams,
-        ...(rawParams._local_edit ? { _local_edit: sanitizeLocalHistoryEdit(rawParams._local_edit) } : {}),
-      };
       const normalizedParams: any = {
-        ...sanitizedRawParams,
+        ...restRawParams,
         width,
         height,
         ...(editWithAvailability ? { _local_edit: editWithAvailability } : {}),

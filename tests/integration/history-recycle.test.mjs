@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { build } from 'esbuild';
 import { encode } from 'fast-png';
-import { Miniflare, Log, LogLevel } from 'miniflare';
+import { Miniflare, convertV4MiniflareOptions, Log, LogLevel } from 'miniflare';
 import { fileURLToPath } from 'node:url';
 import { projectRoot } from '../support/workspace.mjs';
 
@@ -11,9 +11,9 @@ import { projectRoot } from '../support/workspace.mjs';
 test('本地 D1：历史移入、恢复、永久删除与 Roll 引用的事务边界', async () => {
   const bundled = await build({ entryPoints: [fileURLToPath(new URL('../../worker/index.ts', import.meta.url))],
     absWorkingDir: projectRoot, bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
-  const mf = new Miniflare({ script: bundled.outputFiles[0].text, modules: true, compatibilityDate: '2026-04-09',
+  const mf = new Miniflare(convertV4MiniflareOptions({ script: bundled.outputFiles[0].text, modules: true, compatibilityDate: '2026-04-09',
     d1Databases: ['DB'], d1Persist: false, r2Buckets: ['BUCKET'], r2Persist: false,
-    bindings: { PERSONAL_MODE_ENABLED: 'true', LOCAL_HISTORY_ENABLED: 'true' }, log: new Log(LogLevel.NONE) });
+    bindings: { PERSONAL_MODE_ENABLED: 'true', LOCAL_HISTORY_ENABLED: 'true' }, log: new Log(LogLevel.NONE) }));
   const root = 'http://localhost/api/local-history';
   const invoke = async (path, body) => {
     const response = await mf.dispatchFetch(root + path, body === undefined ? undefined : {

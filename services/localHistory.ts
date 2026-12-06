@@ -315,6 +315,17 @@ class LocalHistoryService {
         return await this.isRemoteEnabled() ? this.remoteBinOperation('purge', { ids: uniqueHistoryIds(ids), ...(expectedVersions ? { expectedVersions } : {}) }) : this.browserBinOperation('purge', uniqueHistoryIds(ids), undefined, undefined, expectedVersions);
     }
 
+    async purgeAllRecycleBin(): Promise<LocalHistoryOperationResult & { remainingCount?: number }> {
+        if (!(await this.isRemoteEnabled())) {
+            throw new Error('请先连接本地服务完成浏览器历史迁移，再清空回收站');
+        }
+        const result: LocalHistoryOperationResult & { remainingCount?: number } = await api.post('/local-history/recycle-bin/purge-all', {});
+        if (result.completedIds?.length) {
+            this.emit({ type: 'purge', completedIds: result.completedIds, id: result.completedIds.length === 1 ? result.completedIds[0] : undefined });
+        }
+        return result;
+    }
+
     private async remoteBinOperation(operation: LocalHistoryOperationResult['operation'], input: { ids?: string[]; previewToken?: string; protectedIds?: string[]; expectedVersions?: Record<string, string> }): Promise<LocalHistoryOperationResult> {
         const result: LocalHistoryOperationResult = await api.post(`/local-history/recycle-bin/${operation}`, input);
         if (result.completedIds?.length) this.emit({ type: operation, completedIds: result.completedIds, id: result.completedIds.length === 1 ? result.completedIds[0] : undefined });

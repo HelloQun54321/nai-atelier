@@ -33,6 +33,8 @@ import { useConfirmDialog } from './ConfirmDialog';
 import { SmartImage } from './SmartImage';
 import { createUuid } from '../services/id';
 import { VibeManager } from './VibeManager';
+import { vibeService } from '../services/vibeService';
+import { characterReferenceService } from '../services/characterReferenceService';
 import { CharacterReferenceManager } from './CharacterReferenceManager';
 import { buildImageEditMetadataPatch, buildPromptFragmentPatch, canSaveLabModeToLibrary, placeTagsInCharacterSlot } from '../services/labModeTools';
 import { normalizeVibeSelections } from '../services/vibeUtils';
@@ -44,7 +46,7 @@ import { estimateImageEditCost, estimateV45GenerationCost, applyEstimatorRuntime
 import { prepareGenerationWithPool, reportPoolKeyCooldown } from '../services/naiKeyPool';
 import { formatGenerationDuration, readGenerationDurationMs } from '../services/generationDuration';
 import { useNaiChannelMode } from '../services/naiChannel';
-import { cleanupLabWorkspaceAssets, consumeEditorSessionDiscarded, createBlankLabCharacter, createLabImageEditDraft, createLabWorkspaceSession, dataUrlToWorkspaceAsset, deleteLabWorkspaceAsset, getLabWorkspaceAssetId, getLabWorkspaceSessionKey, LAB_DEFAULT_PARAMS, mergePromptSections, openLabWorkspaceSession, readLabWorkspaceAsset, saveLabWorkspaceSession, saveLabWorkspaceAsset, blobToDataUrl, getLabModeLabel, normalizeParams } from '../services/labWorkspace';
+import { cleanupLabWorkspaceAssets, consumeEditorSessionDiscarded, createBlankLabCharacter, createLabImageEditDraft, createLabWorkspaceSession, dataUrlToWorkspaceAsset, deleteLabWorkspaceAsset, getLabWorkspaceAssetId, getLabWorkspaceSessionKey, LAB_DEFAULT_PARAMS, mergePromptSections, openLabWorkspaceSession, readLabWorkspaceAsset, saveLabWorkspaceSession, saveLabWorkspaceAsset, blobToDataUrl, getLabModeLabel, normalizeParams, stripTransientHistoryParams } from '../services/labWorkspace';
 import { DEFAULT_NAI_RUNTIME, useNaiRuntime } from '../services/naiRuntime';
 import { splitNovelAiPrompt } from '../services/promptImport';
 import { decideCurrentPreviewCover } from '../services/chainCover';
@@ -444,6 +446,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
 
     // --- Initialization ---
     const prevChainIdRef = useRef<string | null>(null);
+    const referenceImportTokenRef = useRef(0);
     const [presetSources, setPresetSources] = useState<Partial<Record<PresetSection, PresetSource>>>({});
     const [characterPresetSources, setCharacterPresetSources] = useState<Record<string, PresetSource>>({});
 
@@ -642,7 +645,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     useEffect(() => {
         if (chain.id !== 'playground') return;
         void onUpdateChain(chain.id, {
-            params,
+            params: stripTransientHistoryParams(params),
             variableValues: { ...(chain.variableValues || {}), subject: subjectPrompt },
         });
     }, [chain.id, params, subjectPrompt]);
@@ -1345,6 +1348,91 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         return extractRawMetadataFromJsonText(await file.text());
     };
 
+    const resolveImportedReferences = async (
+        parsed: ReturnType<typeof parseNovelAIMetadata>,
+        mergedParams: NAIParams,
+        targetOperation: ImageEditOperation | null,
+        targetChainId: string,
+    ) => {
+        const meta = parsed.importedAtelierMeta;
+        const embeddedVibe = parsed.params.vibes?.embedded;
+        if (!meta?.vibes?.slots.length && !meta?.characterReferences?.slots.length && !embeddedVibe) return;
+
+        const token = ++referenceImportTokenRef.current;
+        const initialVibes = mergedParams.vibes;
+        const initialCharacterRefs = mergedParams.characterReferences;
+
+        try {
+            const [vibeOutcome, charRefOutcome] = await Promise.all([
+                meta?.vibes?.slots.length
+                    ? vibeService.resolveImportedHints(meta.vibes.slots, {
+                        enabled: meta.vibes.enabled,
+                        normalizeStrengths: meta.vibes.normalizeStrengths,
+                        fallbackModel: mergedParams.model,
+                    }).catch(error => {
+                        notify(error instanceof Error ? error.message : '氛围参考导入失败', 'error');
+                        return null;
+                    })
+                    : embeddedVibe
+                        ? vibeService.resolveParams(mergedParams).then(resolved => ({
+                            vibes: resolved.vibes,
+                            missingNames: [] as string[],
+                        })).catch(error => {
+                            notify(error instanceof Error ? error.message : '氛围参考导入失败', 'error');
+                            return null;
+                        })
+                        : Promise.resolve(null),
+                meta?.characterReferences?.slots.length
+                    ? characterReferenceService.resolveImportedSlots(meta.characterReferences.slots).then(res => ({
+                        characterReferences: {
+                            enabled: meta.characterReferences!.enabled && res.slots.length > 0,
+                            slots: res.slots,
+                        },
+                        missingNames: res.missingNames,
+                    })).catch(() => null)
+                    : Promise.resolve(null),
+            ]);
+
+            if (!mountedRef.current || referenceImportTokenRef.current !== token || prevChainIdRef.current !== targetChainId) return;
+
+            const applyPatch = (current: NAIParams): NAIParams => {
+                let changed = false;
+                let next = current;
+                if (vibeOutcome?.vibes && current.vibes === initialVibes) {
+                    next = { ...next, vibes: vibeOutcome.vibes };
+                    changed = true;
+                }
+                if (charRefOutcome?.characterReferences && current.characterReferences === initialCharacterRefs) {
+                    next = { ...next, characterReferences: charRefOutcome.characterReferences };
+                    changed = true;
+                }
+                return changed ? next : current;
+            };
+
+            if (targetOperation) {
+                updateWorkspace(previous => {
+                    const currentDraft = previous.edits[targetOperation];
+                    const nextParams = applyPatch(currentDraft.params);
+                    if (nextParams === currentDraft.params) return previous;
+                    return {
+                        ...previous,
+                        edits: { ...previous.edits, [targetOperation]: { ...currentDraft, params: nextParams } },
+                    };
+                });
+            } else {
+                setParams(previous => applyPatch(previous));
+            }
+
+            const missing = [...(vibeOutcome?.missingNames || []), ...(charRefOutcome?.missingNames || [])];
+            if (missing.length > 0) {
+                const preview = missing.slice(0, 3).join('、');
+                notify(`部分参考素材已不在本地库中，已跳过（${missing.length} 项：${preview}${missing.length > 3 ? '…' : ''}）`);
+            }
+        } catch {
+            // 参考异步还原失败时保留已导入的提示词与基础参数
+        }
+    };
+
     const applyRawMetadata = async (
         rawMeta: string,
         sourceLabel: string,
@@ -1434,6 +1522,9 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                     return true;
                 }
                 updateEditDraft(activeEditOperation, merged.next);
+                if (!merged.preserved.references) {
+                    void resolveImportedReferences(parsed, merged.next.params, activeEditOperation, chain.id);
+                }
                 const modeLabel = activeEditOperation === 'image-to-image' ? '图生图' : activeEditOperation === 'inpaint' ? '局部重绘' : '扩图';
                 notify(`已将完整提示词、角色与生成参数导入当前${modeLabel}页面${formatLockedNoticeSuffix(merged.preserved)}。`);
                 return true;
@@ -1460,6 +1551,9 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             setSubjectPrompt(merged.next.subjectPrompt);
             setNegativePrompt(merged.next.negativePrompt);
             setParams(merged.next.params);
+            if (!merged.preserved.references) {
+                void resolveImportedReferences(parsed, merged.next.params, null, chain.id);
+            }
             setModules(merged.next.modules);
             setActiveModules(merged.next.activeModules);
             clearPresetSources();
@@ -2141,7 +2235,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 basePrompt,
                 negativePrompt,
                 modules: updatedModules,
-                params,
+                params: stripTransientHistoryParams(params),
                 variableValues: varValues,
                 ...(cover.changed ? { previewImage: cover.previewImage } : {}),
             });
@@ -2154,7 +2248,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 basePrompt,
                 subjectPrompt,
                 negativePrompt,
-                params,
+                params: stripTransientHistoryParams(params),
                 modules: updatedModules,
                 activeModules,
             }));
@@ -2293,7 +2387,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 basePrompt,
                 negativePrompt,
                 modules: updatedModules,
-                params: { ...params, ...(shareSources.length ? { _styleBundleSources: shareSources } : {}) },
+                params: { ...stripTransientHistoryParams(params), ...(shareSources.length ? { _styleBundleSources: shareSources } : {}) },
                 variableValues: { 'subject': subjectPrompt },
                 previewImage: cover.previewImage,
             }, targetType);
@@ -2302,7 +2396,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                     basePrompt,
                     subjectPrompt,
                     negativePrompt,
-                    params,
+                    params: stripTransientHistoryParams(params),
                     modules: updatedModules,
                     activeModules,
                 }));
@@ -2318,7 +2412,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         if (!onCreateCharacter || isUploading) throw new Error('当前无法保存角色');
         setIsUploading(true);
         try {
-            const roleParams = activeEditOperation && activeEditDraft ? activeEditDraft.params : params;
+            const roleParams = stripTransientHistoryParams(activeEditOperation && activeEditDraft ? activeEditDraft.params : params);
             const coverSource = activeEditOperation ? imageEditPreviewImage : displayedPreviewImage;
             const cover = await prepareCurrentPreviewCover(true, coverSource);
             await onCreateCharacter({
@@ -2896,7 +2990,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             basePrompt,
             negativePrompt,
             modules: updatedModules,
-            params,
+            params: stripTransientHistoryParams(params),
             variableValues: { 'subject': subjectPrompt },
             previewImage,
         });
@@ -2910,7 +3004,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             basePrompt,
             subjectPrompt,
             negativePrompt,
-            params,
+            params: stripTransientHistoryParams(params),
             modules: updatedModules,
             activeModules,
         }));

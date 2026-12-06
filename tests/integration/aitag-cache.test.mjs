@@ -1,15 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { Miniflare, Log, LogLevel } from 'miniflare';
+import { Miniflare, convertV4MiniflareOptions, Log, LogLevel } from 'miniflare';
 import { fileURLToPath } from 'node:url';
 import { projectRoot } from '../support/workspace.mjs';
 
 test('真实 D1：首图提示词可搜索，负面词和模型不误命中', async () => {
   const bundled = await build({ entryPoints: [fileURLToPath(new URL('../../worker/index.ts', import.meta.url))],
     absWorkingDir: projectRoot, bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
-  const mf = new Miniflare({ script: bundled.outputFiles[0].text, modules: true, compatibilityDate: '2026-04-09',
-    d1Databases: ['DB'], d1Persist: false, bindings: { PERSONAL_MODE_ENABLED: 'true', LOCAL_HISTORY_ENABLED: 'true' }, log: new Log(LogLevel.NONE) });
+  const mf = new Miniflare(convertV4MiniflareOptions({ script: bundled.outputFiles[0].text, modules: true, compatibilityDate: '2026-04-09',
+    d1Databases: ['DB'], d1Persist: false, bindings: { PERSONAL_MODE_ENABLED: 'true', LOCAL_HISTORY_ENABLED: 'true' }, log: new Log(LogLevel.NONE) }));
   try {
     assert.equal((await mf.dispatchFetch('http://localhost/api/init')).status, 200);
     const db = await mf.getD1Database('DB');

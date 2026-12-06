@@ -22,6 +22,7 @@ import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { Agent, ProxyAgent, fetch as undiciFetch, getGlobalDispatcher } from 'undici';
+const initialGlobalDispatcher = getGlobalDispatcher();
 import { PromptAgentService } from './prompt-agent.mjs';
 import { handleTagTranslationRequest } from './free-tag-translator.mjs';
 import { StChatu8Bridge, installSillyTavernBridgeExtension } from './st-chatu8-bridge.mjs';
@@ -3901,7 +3902,7 @@ const serveDistFile = async (req, res, url) => {
 };
   const proxyAgent = outboundProxyUrl ? new ProxyAgent({ uri: outboundProxyUrl, headersTimeout: 0, bodyTimeout: 0 }) : null;
   const longWaitDirectAgent = outboundProxyUrl ? null : new Agent({ headersTimeout: 0, bodyTimeout: 0 });
-  const isGlobalMockDispatcher = () => getGlobalDispatcher()?.constructor?.name === 'MockAgent';
+  const isGlobalMockDispatcher = () => getGlobalDispatcher() !== initialGlobalDispatcher || getGlobalDispatcher()?.constructor?.name === 'MockAgent';
   const remoteFetch = (url, options = {}) => undiciFetch(url, { ...options, ...(proxyAgent ? { dispatcher: proxyAgent } : {}) });
   // 生图／排队中转等待可能超过 undici 默认 300s headersTimeout/bodyTimeout；交由业务 AbortSignal.timeout 精确控制。
   const generationRemoteFetch = (url, options = {}) => {

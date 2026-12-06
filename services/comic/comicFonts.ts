@@ -123,6 +123,9 @@ const registeredFontFaces = new Map<string, string>();
 const fontFamilyLookup = new Map<string, string>();
 // 离线会话临时导入字体（未重启后端时依然立即可用）
 const sessionCustomFonts: ComicCustomFontItem[] = [];
+let catalogStatusLoaded = false;
+
+const SYSTEM_COMIC_FONT_IDS = new Set(['comic-sans', 'round', 'hand', 'bold', 'impact']);
 
 // 预置内置开源字体 family 映射（即使刚渲染还没拉完 status 也能匹配）
 for (const f of FALLBACK_BUILTIN_FONTS) {
@@ -135,10 +138,17 @@ export const registerComicFontFace = async (family: string, url: string): Promis
   if (typeof FontFace === 'undefined' || typeof document === 'undefined' || !document.fonts) {
     return false;
   }
-  try {
-    const face = new FontFace(family, `url("${url}")`);
+  const loadWithDescriptors = async (descriptors?: FontFaceDescriptors) => {
+    const face = descriptors ? new FontFace(family, `url("${url}")`, descriptors) : new FontFace(family, `url("${url}")`);
     const loaded = await face.load();
     document.fonts.add(loaded);
+  };
+  try {
+    try {
+      await loadWithDescriptors({ weight: '100 900' });
+    } catch {
+      await loadWithDescriptors();
+    }
     registeredFontFaces.set(family, url);
     return true;
   } catch {
@@ -168,6 +178,28 @@ export const lookupRegisteredComicFontFamily = (fontId?: string): string | null 
   return fontFamilyLookup.get(fontId) || null;
 };
 
+/** 导出或跨页阅读前按需拉取字体目录并显式触发所需字重的 FontFace 加载。 */
+export const ensureComicFontsReady = async (fontIds: Array<string | undefined>): Promise<void> => {
+  const uniqueIds = [...new Set(fontIds.filter((id): id is string => Boolean(id && id.trim())))];
+  const hasUnknownCustomFont = uniqueIds.some(id => !SYSTEM_COMIC_FONT_IDS.has(id) && !fontFamilyLookup.has(id));
+  if (!catalogStatusLoaded || hasUnknownCustomFont) {
+    await fetchComicFontsStatus().catch(() => undefined);
+  }
+  if (typeof document === 'undefined' || !document.fonts) return;
+  const loadTasks: Promise<unknown>[] = [];
+  if (typeof document.fonts.load === 'function') {
+    for (const id of uniqueIds) {
+      const family = fontFamilyLookup.get(id);
+      if (!family) continue;
+      for (const weight of [500, 700, 800]) {
+        loadTasks.push(document.fonts.load(`${weight} 24px "${family}"`).catch(() => undefined));
+      }
+    }
+  }
+  if (loadTasks.length) await Promise.allSettled(loadTasks);
+  if (document.fonts.ready) await document.fonts.ready.catch(() => {});
+};
+
 export const fetchComicFontsStatus = async (): Promise<ComicFontCatalogState> => {
   try {
     const res = await fetch('/api/comic-fonts/status', { credentials: 'include' });
@@ -184,6 +216,7 @@ export const fetchComicFontsStatus = async (): Promise<ComicFontCatalogState> =>
       customFonts: [...(Array.isArray(data.customFonts) ? data.customFonts : []), ...sessionCustomFonts],
       serverReachable: true,
     };
+    catalogStatusLoaded = true;
     await syncLoadedFontsFromState(state);
     return state;
   } catch {
@@ -367,6 +400,8 @@ export const deleteComicFont = async (id: string): Promise<ComicFontCatalogState
   if (localIdx >= 0) {
     const [removed] = sessionCustomFonts.splice(localIdx, 1);
     if (removed?.url?.startsWith('blob:')) URL.revokeObjectURL(removed.url);
+    fontFamilyLookup.delete(id);
+    if (removed?.family) registeredFontFaces.delete(removed.family);
     return fetchComicFontsStatus();
   }
   const res = await fetch(`/api/comic-fonts/${encodeURIComponent(id)}`, {
@@ -377,6 +412,9 @@ export const deleteComicFont = async (id: string): Promise<ComicFontCatalogState
   if (!res.ok) {
     throw new Error(data.error || `删除字体失败（HTTP ${res.status}）`);
   }
+  const removedFamily = fontFamilyLookup.get(id);
+  fontFamilyLookup.delete(id);
+  if (removedFamily) registeredFontFaces.delete(removedFamily);
   return {
     fonts: Array.isArray(data.fonts) ? data.fonts : FALLBACK_BUILTIN_FONTS,
     customFonts: [...(Array.isArray(data.customFonts) ? data.customFonts : []), ...sessionCustomFonts],

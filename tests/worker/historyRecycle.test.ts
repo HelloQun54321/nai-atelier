@@ -262,3 +262,54 @@ it('同ID新像素和内联旧蒙版不得丢失，import重试核验当前事�
  const other=encode({width:2,height:2,channels:4,data:new Uint8Array(16).fill(10)});const puts=f.bucket.put.mock.calls.length;
  expect((await f.invoke('/api/local-history','POST',{...body,imageUrl:'data:image/png;base64,'+Buffer.from(other).toString('base64')})).status).toBe(409);expect(f.bucket.put.mock.calls.length).toBe(puts);
 });
+
+it('文生图入库忽略污染的 params._local_edit；编辑图存库保留且返回仅挂在顶层 edit',async()=>{
+ const f=fixture(),png=encode({width:2,height:2,channels:4,data:new Uint8Array(16).fill(255)}),imageUrl='data:image/png;base64,'+Buffer.from(png).toString('base64');
+ const txtRaw=await f.invoke('/api/local-history','POST',{id:'txt-clean',imageUrl,prompt:'solo',params:{model:'nai-diffusion-5-full',_local_edit:{operation:'image-to-image',strength:0.73}}});
+ const txtRes=await txtRaw.json();
+ expect(txtRaw.status).toBe(200);
+ expect(txtRes.item.edit).toBeUndefined();
+ expect(txtRes.item.params._local_edit).toBeUndefined();
+
+ const imgRaw=await f.invoke('/api/local-history','POST',{id:'img-edit',imageUrl,prompt:'solo',params:{model:'nai-diffusion-5-full'},edit:{operation:'image-to-image',parentHistoryId:'txt-clean',strength:0.7,noise:0,requestWidth:2,requestHeight:2,estimatedCost:0}});
+ const imgRes=await imgRaw.json();
+ expect(imgRaw.status).toBe(200);
+ expect(imgRes.item.edit).toMatchObject({operation:'image-to-image',parentHistoryId:'txt-clean'});
+ expect(imgRes.item.params._local_edit).toBeUndefined();
+ const rowInDb=f.sqlite.prepare('SELECT params FROM local_generation_history WHERE id = ?').get('img-edit') as {params:string};
+ expect(JSON.parse(rowInDb.params)._local_edit).toMatchObject({operation:'image-to-image'});
+});
+
+it('purge-all 分批清空回收站、清理无引用 R2、保留共享原图、跳过冲突项且拦截 guest',async()=>{
+ const f=fixture();
+ const png=encode({width:2,height:2,channels:4,data:new Uint8Array(16).fill(255)});
+ for(const id of ['b1','b2','shared','conflict']){
+  await f.bucket.put(`${id}.png`,png.slice().buffer);
+  f.add(id,{image_key:`${id}.png`});
+ }
+ await f.invoke('/api/local-history/recycle-bin/move','POST',{ids:['b1','b2','shared','conflict']});
+ // 活动历史再留一份共享 shared.png 的记录，以及同 ID 的冲突记录
+ f.add('active-shared',{image_key:'shared.png'});
+ f.add('conflict',{image_key:'conflict-active.png'});
+
+ const guestReq=new Request('http://localhost/api/local-history/recycle-bin/purge-all',{method:'POST',body:'{}'});
+ const guestRes=await handleHistoryRoute({request:guestReq,url:new URL(guestReq.url),path:'/api/local-history/recycle-bin/purge-all',method:'POST',db:f.db,env:f.env,currentUser:{id:'owner',role:'guest'}} as RouteContext);
+ expect(guestRes!.status).toBe(403);
+
+ const res=await f.invoke('/api/local-history/recycle-bin/purge-all','POST',{});
+ expect(res.status).toBe(200);
+ const body=await res.json();
+ expect(body).toMatchObject({
+  operation:'purge',
+  requestedCount:4,
+  purgedCount:3,
+  skippedCount:1,
+  remainingCount:1,
+  skipped:[{id:'conflict',reasons:['active_id_conflict']}],
+ });
+ expect(new Set(body.completedIds)).toEqual(new Set(['b1','b2','shared']));
+ expect(f.bucket.delete).toHaveBeenCalledWith('b1.png');
+ expect(f.bucket.delete).toHaveBeenCalledWith('b2.png');
+ expect(f.bucket.delete).not.toHaveBeenCalledWith('shared.png');
+ expect(f.sqlite.prepare('SELECT id FROM local_generation_recycle_bin').all()).toEqual([{id:'conflict'}]);
+});

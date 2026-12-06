@@ -1,6 +1,6 @@
 import { CharacterParams, LabImageEditDraft, LabSectionLockKey, LabSectionLocks, NAIParams, PromptModule } from '../types';
 import { createUuid } from './id';
-import { normalizeParams, normalizePromptSections } from './labWorkspace';
+import { normalizeParams, normalizePromptSections, stripTransientHistoryParams } from './labWorkspace';
 import { getEditableGlobalNegative } from './promptUtils';
 
 export interface PreservedLockSummary {
@@ -158,7 +158,7 @@ export const mergeParamsWithLocks = (
 
   const baseCurrent = normalizeParams(current);
   const baseIncoming = normalizeParams(incoming);
-  const next: NAIParams = { ...baseCurrent };
+  const next: NAIParams = { ...stripTransientHistoryParams(baseCurrent) };
   const preserved: PreservedLockSummary = {};
 
   // 1. 生成参数（模型、尺寸、步数、CFG、采样器、Seed、透明背景、质量/UC 预设等）

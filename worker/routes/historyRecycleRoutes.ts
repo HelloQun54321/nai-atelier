@@ -289,6 +289,76 @@ async function previewRecycleCandidates(ctx: RouteContext, ids: string[], protec
 }
 const binVersion = (row:any) => digest(rowVersion(row)+':'+row.moved_at+':'+(row.move_nonce||''));
 const mapBin = async (row: any) => ({version:await binVersion(row),...mapLocalHistoryRow(row), imageUrl:(row.external_source==='st-chatu8'||row.external_source==='st-baibai') ? `/api/integrations/${row.external_source}/history/${encodeURIComponent(row.external_id)}/image` : `/api/local-history/recycle-bin/${encodeURIComponent(row.id)}/image`, movedAt:Number(row.moved_at)});
+async function purgeRecycleBinRows(
+ ctx: RouteContext,
+ entries: Array<{ id: string; row?: any; expectedVersion?: string }>,
+) {
+ const { db, currentUser, env } = ctx;
+ const completed: string[] = [];
+ const skipped: Issue[] = [];
+ const failed: Issue[] = [];
+ const warnings: Issue[] = [];
+ const purgedAssets: Array<{ id: string; imageKey: string | null }> = [];
+ for (const entry of entries) {
+  const id = entry.id;
+  let row = entry.row ?? await db.prepare('SELECT * FROM local_generation_recycle_bin WHERE id = ? AND user_id = ?').bind(id, currentUser.id).first<any>();
+  if (!row) { skipped.push({ id, reasons: ['not_in_recycle_bin'] }); continue; }
+  if (entry.expectedVersion !== undefined && entry.expectedVersion !== await binVersion(row)) { skipped.push({ id, reasons: ['source_changed'] }); continue; }
+  const release = await claimHistoryWrite(db, id, currentUser.id, row.external_source, row.external_id);
+  if (!release) { skipped.push({ id, reasons: ['write_conflict'] }); continue; }
+  try {
+   const lockedRow = await db.prepare('SELECT * FROM local_generation_recycle_bin WHERE id = ? AND user_id = ?').bind(id, currentUser.id).first<any>();
+   if (!lockedRow || rowVersion(lockedRow) !== rowVersion(row) || (lockedRow.moved_at !== row.moved_at || lockedRow.move_nonce !== row.move_nonce) || (entry.expectedVersion !== undefined && entry.expectedVersion !== await binVersion(lockedRow))) {
+    skipped.push({ id, reasons: ['source_changed'] });
+    continue;
+   }
+   row = lockedRow;
+   if (await db.prepare('SELECT id FROM local_generation_history WHERE id = ?').bind(id).first()) {
+    skipped.push({ id, reasons: ['active_id_conflict'] });
+    continue;
+   }
+   const deleted = await deactivateArtistHistory(db, currentUser.id, [row], env, 'bin');
+   if (!deleted.includes(id)) {
+    skipped.push({ id, reasons: ['source_changed'] });
+    continue;
+   }
+   completed.push(id);
+   try { await deletePromptLibraryLinksByHistory(db, id); } catch { warnings.push({ id, reasons: ['link_cleanup_failed'] }); }
+   purgedAssets.push({ id, imageKey: row.image_key ? String(row.image_key) : null });
+  } catch {
+   failed.push({ id, reasons: ['purge_failed'] });
+  } finally {
+   await release();
+  }
+ }
+ if (purgedAssets.length) {
+  const imageUrls = purgedAssets
+   .filter(item => item.imageKey)
+   .map(item => `/api/assets/${encodeURIComponent(item.imageKey!)}`);
+  let outcomes: Map<string, 'deleted' | 'retained' | 'failed'> | null = null;
+  if (imageUrls.length) {
+   try {
+    outcomes = await deleteR2Files(env, imageUrls, db, { tolerateDeleteErrors: true });
+   } catch {
+    outcomes = null;
+   }
+  }
+  for (const item of purgedAssets) {
+   if (item.imageKey) {
+    if (!outcomes) {
+     warnings.push({ id: item.id, reasons: ['image_cleanup_failed'] });
+    } else {
+     const outcome = outcomes.get(item.imageKey);
+     if (outcome === 'retained') warnings.push({ id: item.id, reasons: ['image_retained_reference'] });
+     else if (outcome === 'failed') warnings.push({ id: item.id, reasons: ['image_cleanup_failed'] });
+    }
+   }
+   try { await env.BUCKET!.delete(`local-history/${currentUser.id}/${item.id}.edit-mask`); }
+   catch { warnings.push({ id: item.id, reasons: ['mask_cleanup_failed'] }); }
+  }
+ }
+ return { completed, skipped, failed, warnings };
+}
 export async function handleRecycleRoute(ctx: RouteContext): Promise<Response|null> {
  const {db,path,method,request,currentUser,url,env}=ctx; const root='/api/local-history/recycle-bin';
  if (!path.startsWith(root)) return null;
@@ -319,11 +389,37 @@ export async function handleRecycleRoute(ctx: RouteContext): Promise<Response|nu
   if (!ids) return error('Invalid history IDs',400);
   return json(await moveHistoryRows(ctx,await readRecycleCandidates(ctx,ids),protectedFrom(body.protectedIds)!));
  }
- if((path===root+'/restore'||path===root+'/purge')&&method==='POST') {
+ if (path === root + '/purge-all' && method === 'POST') {
+  const completed: string[] = [];
+  const skipped: Issue[] = [];
+  const failed: Issue[] = [];
+  const warnings: Issue[] = [];
+  let requestedCount = 0;
+  let cursorId = '';
+  const batchSize = 200;
+  while (true) {
+   const { results } = await db.prepare(
+    'SELECT * FROM local_generation_recycle_bin WHERE user_id = ? AND id > ? ORDER BY id ASC LIMIT ?',
+   ).bind(currentUser.id, cursorId, batchSize).all<any>();
+   if (!results.length) break;
+   cursorId = String(results[results.length - 1].id);
+   requestedCount += results.length;
+   const batchOutcome = await purgeRecycleBinRows(ctx, results.map(row => ({ id: String(row.id), row })));
+   completed.push(...batchOutcome.completed);
+   skipped.push(...batchOutcome.skipped);
+   failed.push(...batchOutcome.failed);
+   warnings.push(...batchOutcome.warnings);
+  }
+  const remaining = await db.prepare('SELECT COUNT(*) AS count FROM local_generation_recycle_bin WHERE user_id = ?').bind(currentUser.id).first<{ count: number }>();
+  return json({
+   ...recycleResult('purge', requestedCount, completed, skipped, failed, warnings),
+   remainingCount: Number(remaining?.count || 0),
+  });
+ }
+ if(path===root+'/restore'&&method==='POST') {
   const body=await request.json() as any,ids=idsFrom(body.ids);if(!ids)return error('Invalid history IDs',400);
-   if(!body.expectedVersions || typeof body.expectedVersions!=='object' || Array.isArray(body.expectedVersions) || ids.some(id=>typeof body.expectedVersions[id]!=='string'||!/^[a-f0-9]{64}$/.test(body.expectedVersions[id])))return error('Expected recycle bin versions are required',400);
-  const operation=path.endsWith('/restore')?'restore':'purge',completed:string[]=[],skipped:Issue[]=[],failed:Issue[]=[],warnings:Issue[]=[];
-  const purgedAssets: Array<{ id: string; imageKey: string | null }> = [];
+  if(!body.expectedVersions || typeof body.expectedVersions!=='object' || Array.isArray(body.expectedVersions) || ids.some(id=>typeof body.expectedVersions[id]!=='string'||!/^[a-f0-9]{64}$/.test(body.expectedVersions[id])))return error('Expected recycle bin versions are required',400);
+  const completed:string[]=[],skipped:Issue[]=[],failed:Issue[]=[];
   for(const id of ids) {
    let row=await db.prepare('SELECT * FROM local_generation_recycle_bin WHERE id = ? AND user_id = ?').bind(id,currentUser.id).first<any>();
    if(!row){skipped.push({id,reasons:['not_in_recycle_bin']});continue;}
@@ -333,47 +429,22 @@ export async function handleRecycleRoute(ctx: RouteContext): Promise<Response|nu
     const lockedRow=await db.prepare('SELECT * FROM local_generation_recycle_bin WHERE id = ? AND user_id = ?').bind(id,currentUser.id).first<any>();
     if(!lockedRow || rowVersion(lockedRow)!==rowVersion(row) || (lockedRow.moved_at!==row.moved_at || lockedRow.move_nonce!==row.move_nonce) || (body.expectedVersions?.[id] !== undefined && body.expectedVersions[id] !== await binVersion(lockedRow))){skipped.push({id,reasons:['source_changed']});continue;}
     row=lockedRow;
-    if(operation==='restore') {
-     const result=await db.batch([
-      db.prepare(`INSERT INTO local_generation_history (${HISTORY_COLUMNS}) SELECT ${HISTORY_COLUMNS} FROM local_generation_recycle_bin h WHERE id = ? AND user_id = ? AND ${version('h')} = ? AND moved_at = ?`).bind(id,currentUser.id,rowVersion(row),row.moved_at),
-      db.prepare('DELETE FROM local_generation_recycle_bin WHERE id = ? AND user_id = ? AND changes() = 1').bind(id,currentUser.id),
-     ]);if(Number(result[1].meta?.changes))completed.push(id);else skipped.push({id,reasons:['source_changed']});
-    }else {
-     if(await db.prepare('SELECT id FROM local_generation_history WHERE id = ?').bind(id).first()){skipped.push({id,reasons:['active_id_conflict']});continue;}
-     const deleted=await deactivateArtistHistory(db,currentUser.id,[row],env,'bin');if(!deleted.includes(id)){skipped.push({id,reasons:['source_changed']});continue;}
-     completed.push(id);
-     try{await deletePromptLibraryLinksByHistory(db,id);}catch{warnings.push({id,reasons:['link_cleanup_failed']});}
-     purgedAssets.push({ id, imageKey: row.image_key ? String(row.image_key) : null });
-    }
-   }catch{failed.push({id,reasons:[operation==='restore'?'restore_conflict_or_failed':'purge_failed']});}finally{await release();}
+    const result=await db.batch([
+     db.prepare(`INSERT INTO local_generation_history (${HISTORY_COLUMNS}) SELECT ${HISTORY_COLUMNS} FROM local_generation_recycle_bin h WHERE id = ? AND user_id = ? AND ${version('h')} = ? AND moved_at = ?`).bind(id,currentUser.id,rowVersion(row),row.moved_at),
+     db.prepare('DELETE FROM local_generation_recycle_bin WHERE id = ? AND user_id = ? AND changes() = 1').bind(id,currentUser.id),
+    ]);if(Number(result[1].meta?.changes))completed.push(id);else skipped.push({id,reasons:['source_changed']});
+   }catch{failed.push({id,reasons:['restore_conflict_or_failed']});}finally{await release();}
   }
-  if (operation === 'purge' && purgedAssets.length) {
-   const imageUrls = purgedAssets
-    .filter(item => item.imageKey)
-    .map(item => `/api/assets/${encodeURIComponent(item.imageKey!)}`);
-   let outcomes: Map<string, 'deleted' | 'retained' | 'failed'> | null = null;
-   if (imageUrls.length) {
-    try {
-     outcomes = await deleteR2Files(env, imageUrls, db, { tolerateDeleteErrors: true });
-    } catch {
-     outcomes = null;
-    }
-   }
-   for (const item of purgedAssets) {
-    if (item.imageKey) {
-     if (!outcomes) {
-      warnings.push({ id: item.id, reasons: ['image_cleanup_failed'] });
-     } else {
-      const outcome = outcomes.get(item.imageKey);
-      if (outcome === 'retained') warnings.push({ id: item.id, reasons: ['image_retained_reference'] });
-      else if (outcome === 'failed') warnings.push({ id: item.id, reasons: ['image_cleanup_failed'] });
-     }
-    }
-    try { await env.BUCKET!.delete(`local-history/${currentUser.id}/${item.id}.edit-mask`); }
-    catch { warnings.push({ id: item.id, reasons: ['mask_cleanup_failed'] }); }
-   }
-  }
-  return json(recycleResult(operation,ids.length,completed,skipped,failed,warnings));
+  return json(recycleResult('restore',ids.length,completed,skipped,failed,[]));
+ }
+ if(path===root+'/purge'&&method==='POST') {
+  const body=await request.json() as any,ids=idsFrom(body.ids);if(!ids)return error('Invalid history IDs',400);
+  if(!body.expectedVersions || typeof body.expectedVersions!=='object' || Array.isArray(body.expectedVersions) || ids.some(id=>typeof body.expectedVersions[id]!=='string'||!/^[a-f0-9]{64}$/.test(body.expectedVersions[id])))return error('Expected recycle bin versions are required',400);
+  const { completed, skipped, failed, warnings } = await purgeRecycleBinRows(
+   ctx,
+   ids.map(id => ({ id, expectedVersion: body.expectedVersions?.[id] })),
+  );
+  return json(recycleResult('purge',ids.length,completed,skipped,failed,warnings));
  }
  const media=path.match(/^\/api\/local-history\/recycle-bin\/([^/]+)\/(image|edit-mask)$/);
  if(media&&method==='GET') {

@@ -28,6 +28,7 @@ import {
   buildComicBubbleRenderModel,
   computeAutoFitFontSize,
   resolveComicFont,
+  resolveComicTextWeight,
 } from '../../services/comic/comicArtwork';
 import { resolveBubbleTextBox } from '../../services/comic/comicAssets';
 import {
@@ -1472,7 +1473,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         y: txt.y,
         width: 0.28,
         height: 0.1,
-        fontFamily: resolveComicFont(txt.fontFamily).cssFamily,
+        fontFamily: resolveComicFont(txt.fontFamily || 'impact').cssFamily,
         fontSize: Math.max(12, Math.round(txt.fontSize * zoom)),
         color: txt.color || '#111827',
         writingMode: txt.writingMode || 'horizontal',
@@ -2393,6 +2394,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                                 fontWeight: fontMeta.defaultWeight,
                                 lineHeight: 1.22,
                                 writingMode: bubble.writingMode === 'vertical' ? 'vertical-rl' : 'horizontal-tb',
+                                whiteSpace: 'pre-wrap',
                                 wordBreak: 'break-word',
                                 overflow: 'hidden',
                                 userSelect: 'none',
@@ -2528,25 +2530,39 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                         setDrag({ kind: 'move-text', id: item.id, dx: pt.x - item.x, dy: pt.y - item.y });
                       }}
                     >
-                      {!isInlineEditing && (
-                        <text
-                          x={0}
-                          y={0}
-                          textAnchor="middle"
-                          dominantBaseline="central"
-                          fontFamily={resolveComicFont(item.fontFamily || 'impact').cssFamily}
-                          fontSize={item.fontSize}
-                          fontWeight={item.bold ? 900 : 600}
-                          fill={item.color}
-                          stroke={item.strokeColor || undefined}
-                          strokeWidth={item.strokeColor ? Math.max(2, item.fontSize * 0.14) : 0}
-                          strokeLinejoin="round"
-                          paintOrder="stroke"
-                          style={{ writingMode: item.writingMode === 'vertical' ? 'vertical-rl' : 'horizontal-tb' }}
-                        >
-                          {item.text || t('双击编辑文字')}
-                        </text>
-                      )}
+                      {!isInlineEditing && (() => {
+                        const fontMeta = resolveComicFont(item.fontFamily || 'impact');
+                        const displayLines = (item.text || t('双击编辑文字')).split('\n');
+                        const lineStep = item.fontSize * 1.22;
+                        const isVertical = item.writingMode === 'vertical';
+                        return (
+                          <text
+                            x={0}
+                            y={0}
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            fontFamily={fontMeta.cssFamily}
+                            fontSize={item.fontSize}
+                            fontWeight={resolveComicTextWeight(fontMeta, item.bold)}
+                            fill={item.color}
+                            stroke={item.strokeColor || undefined}
+                            strokeWidth={item.strokeColor ? Math.max(2, item.fontSize * 0.14) : 0}
+                            strokeLinejoin="round"
+                            paintOrder="stroke"
+                            style={{ writingMode: isVertical ? 'vertical-rl' : 'horizontal-tb' }}
+                          >
+                            {displayLines.length <= 1 ? displayLines[0] : displayLines.map((line, idx) => (
+                              <tspan
+                                key={idx}
+                                x={isVertical ? ((displayLines.length - 1) * lineStep) / 2 - idx * lineStep : 0}
+                                y={isVertical ? 0 : -((displayLines.length - 1) * lineStep) / 2 + idx * lineStep}
+                              >
+                                {line || ' '}
+                              </tspan>
+                            ))}
+                          </text>
+                        );
+                      })()}
                       {selected && !eff.locked && (
                         <circle cx={0} cy={-item.fontSize * 0.9} r={6} fill="#4f46e5" stroke="#fff" strokeWidth={2} />
                       )}

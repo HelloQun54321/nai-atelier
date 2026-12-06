@@ -212,24 +212,36 @@ function decodeExifUserComment(raw, tiffLittleEndian) {
   return stripTrailingNulls(decodeUtf8OrLatin1(raw));
 }
 
+const extractPngMetadataEntries = async (buffer) => {
+  const entries = await readPngTextChunks(buffer);
+  return {
+    metadata: selectNovelAiGenerationMetadata(entries),
+    atelierMeta: parseAtelierMeta(entries),
+  };
+};
+
 /** 不借助 Canvas 解码 Alpha，避免预乘透明度破坏隐藏位。 */
 export async function extractPngMetadata(bytes, { validatePixels = false, collectibleOnly = false } = {}) {
   if (bytes.length < 33 || !PNG_SIGNATURE.every((v, i) => bytes[i] === v)) return null;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const width = view.getUint32(16), height = view.getUint32(20);
   if (!width || !height || width * height > MAX_STEALTH_IMAGE_PIXELS) throw new Error('图片像素超过上限');
-  const candidate = await extractNovelAiMetadataFromPng(Uint8Array.from(bytes).buffer);
+  const { metadata: candidate, atelierMeta } = await extractPngMetadataEntries(Uint8Array.from(bytes).buffer);
   const standard = !collectibleOnly || (candidate && hasCollectibleNaiMetadata(candidate)) ? candidate : null;
-  if (standard && !validatePixels) return standard;
+  if (standard && !validatePixels) return attachAtelierMeta(standard, atelierMeta);
   const pixels = await boundedPixelPng(bytes, width, height, validatePixels);
   const decoded = decode(pixels, { checkCrc: true });
-  if (standard) return standard;
+  if (standard) return attachAtelierMeta(standard, atelierMeta);
   const png = decoded.palette?.[0]?.length === 4
     ? { ...decoded, data: convertIndexedToRgb(decoded), channels: 4, depth: 8 } : decoded;
-  if (![2, 4].includes(png.channels) || ![8, 16].includes(png.depth)) return null;
+  if (![2, 4].includes(png.channels) || ![8, 16].includes(png.depth)) {
+    return !collectibleOnly && atelierMeta ? JSON.stringify({ _atelier_meta: atelierMeta }) : null;
+  }
   const rgba = new Uint8Array(width * height * 4);
   for (let i = 0; i < width * height; i++) rgba[i * 4 + 3] = png.data[i * png.channels + png.channels - 1] >>> (png.depth === 16 ? 8 : 0);
-  return extractNovelAiStealthMetadataFromRgba(rgba, width, height);
+  const stealth = await extractNovelAiStealthMetadataFromRgba(rgba, width, height);
+  if (stealth) return attachAtelierMeta(stealth, atelierMeta);
+  return !collectibleOnly && atelierMeta ? JSON.stringify({ _atelier_meta: atelierMeta }) : null;
 }
 
 /** 去掉附加块再解码，避免第三方解码器再次展开不受限的压缩注释／色彩配置。 */
@@ -282,8 +294,8 @@ const MAX_STEALTH_COMPRESSED_BYTES = 1024 * 1024;
 const MAX_STEALTH_DECOMPRESSED_BYTES = 4 * 1024 * 1024;
 const MAX_STEALTH_IMAGE_PIXELS = 4e7;
 const extractNovelAiMetadataFromPng = async (buffer) => {
-  const entries = await readPngTextChunks(buffer);
-  return selectNovelAiGenerationMetadata(entries);
+  const { metadata, atelierMeta } = await extractPngMetadataEntries(buffer);
+  return attachAtelierMeta(metadata, atelierMeta);
 };
 const extractNovelAiStealthMetadataFromRgba = async (rgba, width, height) => {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) return null;
@@ -381,6 +393,31 @@ const decodePngTextChunk = async (type, data) => {
   const textBytes = data.subarray(translatedKeywordEnd + 1);
   const decoded = compressionFlag === 1 ? await decompressWithLimit(textBytes, "deflate", MAX_STEALTH_DECOMPRESSED_BYTES) : textBytes;
   return { keyword, text: new TextDecoder("utf-8").decode(decoded) };
+};
+const parseAtelierMeta = (entries) => {
+  const raw = entries.find((entry) => entry.keyword === "AtelierMeta")?.text;
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || parsed.v !== 1) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+};
+const attachAtelierMeta = (metadata, atelierMeta) => {
+  if (!atelierMeta) return metadata;
+  if (!metadata) return JSON.stringify({ _atelier_meta: atelierMeta });
+  if (metadata.trim().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(metadata);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return JSON.stringify({ ...parsed, _atelier_meta: atelierMeta });
+      }
+    } catch {
+    }
+  }
+  return metadata;
 };
 const selectNovelAiGenerationMetadata = (entries) => {
   const source = entries.find((entry) => entry.keyword === "Source")?.text.trim();

@@ -6,6 +6,7 @@ import { resolveTransparentWeight } from './transparentBackground.mjs';
 import { getNaiRuntimeConfig, type NaiRuntimeConfig } from './naiRuntime';
 import { prepareImageEdit, transformCharacterCoordinatesForFocused, transformCharacterCoordinatesForOutpaint, type PreparedImageEdit } from './imageEdit';
 import { getActiveCharacters, withGenerationCharacters } from './characterPrompts';
+import { stripTransientHistoryParams } from './labWorkspace';
 import type { GenerationJobDescriptor } from './generationJob';
 
 /** 草稿坐标基于底图；只为实际请求转换，不能把 Focused 裁剪坐标写回整图历史。 */
@@ -122,7 +123,8 @@ export const buildGenerationJobDescriptor = async (input: GenerationJobDescripto
   const { edit: _unusedHistoryEdit, ...historyBase } = input.history;
 
   if (input.operation === 'text-to-image') {
-    const draftParams: NAIParams = input.forceEmptySeed ? { ...params, seed: undefined } : params;
+    const cleanParams = stripTransientHistoryParams(params);
+    const draftParams: NAIParams = input.forceEmptySeed ? { ...cleanParams, seed: undefined } : cleanParams;
     const payload = buildNaiGenerationPayload(input.prompt, input.negative, draftParams, { runtime, stream });
     const modelInfo = validateGenerationCapabilities(draftParams, runtime);
     // 历史记录实际生效的负面词（固定档位模型请求时用空负面）与整图复现参数。

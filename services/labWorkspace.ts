@@ -106,8 +106,17 @@ export const resolvePromptSections = (sections: PromptSections | null | undefine
         ? normalized : { appearance: '', wardrobe: '', pose: '', scene: '', camera: '', extra: subject };
 };
 
+/** 剥离仅属于历史记录的临时字段（编辑上下文与出口耗时），防止跨次生成或导入时泄漏。 */
+export const stripTransientHistoryParams = <T extends Partial<NAIParams> | null | undefined>(params: T): T => {
+  if (!params || typeof params !== 'object') return params;
+  const record = params as Record<string, unknown>;
+  if (!('_local_edit' in record) && !('_local_generation_duration_ms' in record)) return params;
+  const { _local_edit: _ignoredEdit, _local_generation_duration_ms: _ignoredDuration, ...rest } = record;
+  return rest as T;
+};
+
 export const normalizeParams = (params?: Partial<NAIParams> | null): NAIParams => {
-  const safe = params && typeof params === 'object' ? params : {};
+  const safe = stripTransientHistoryParams(params && typeof params === 'object' ? params : {});
   return {
     ...LAB_DEFAULT_PARAMS,
     ...safe,
@@ -265,7 +274,7 @@ export const getLabWorkspaceSettings = (session: LabWorkspaceSession): LabWorksp
 /** 只写勾选的字段；角色 id／顺序用于词与参数配对，未选择的文本不进入持久副本。 */
 export const serializeLabWorkspaceMemory = (session: LabWorkspaceSession, memory: GenerationMemoryPreferences = DEFAULT_GENERATION_MEMORY_PREFERENCES): string => {
   const selectParams = (params: Partial<NAIParams> = {}) => {
-    const { characters, _promptSections, ...settings } = params;
+    const { characters, _promptSections, ...settings } = stripTransientHistoryParams(params) || {};
     return {
       ...(memory.parameters ? settings : {}),
       ...(memory.globalPrompt ? { _promptSections: {

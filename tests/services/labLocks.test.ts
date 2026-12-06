@@ -6,6 +6,7 @@ import {
   describePreservedLocks,
   mergeCharactersWithLocks,
   mergeImageEditDraftWithLocks,
+  mergeParamsWithLocks,
   mergeTextToImageWithLocks,
 } from '../../services/labLocks';
 import { placeTagsInCharacterSlot } from '../../services/labModeTools';
@@ -210,5 +211,16 @@ describe('labLocks 跨刷新与跨重启持久化', () => {
     expect(restored.edits['image-to-image'].locks).toEqual({ negative: true, references: true });
     expect(restored.edits['image-to-image'].params.characters?.[0].locked).toBe(true);
     expect(restored.edits.inpaint.locks).toBeUndefined();
+  });
+
+  it('mergeParamsWithLocks 清除当前或导入对象残留的 _local_edit 与耗时字段', () => {
+    const current = makeParams() as NAIParams & { _local_edit?: unknown; _local_generation_duration_ms?: number };
+    current._local_edit = { operation: 'image-to-image', strength: 0.73 };
+    current._local_generation_duration_ms = 3200;
+    const incoming = makeParams({ seed: 99 }) as NAIParams & { _local_edit?: unknown };
+    incoming._local_edit = { operation: 'inpaint', strength: 1 };
+    const merged = mergeParamsWithLocks(current, incoming, { params: true });
+    expect(merged.params).not.toHaveProperty('_local_edit');
+    expect(merged.params).not.toHaveProperty('_local_generation_duration_ms');
   });
 });

@@ -28,6 +28,7 @@ import { ViewableImage } from '../ImageLightbox';
 import { getMobileOriginalUrl } from '../../services/mobileImageCache';
 import { Trash2 } from 'lucide-react';
 import { canEditItem, DEFAULT_PARAMS, formatDate, sourceIcon, splitTags } from './InspirationShared';
+import { stripTransientHistoryParams } from '../../services/labWorkspace';
 
 interface Props {
   item: Inspiration;
@@ -164,7 +165,7 @@ export const InspirationDetail = React.memo(function InspirationDetail({
       const payload: PendingImportData = {
         prompt: draft.prompt || '',
         negativePrompt: draft.negativePrompt || '',
-        params: { ...DEFAULT_PARAMS, ...draft.params },
+        params: { ...DEFAULT_PARAMS, ...stripTransientHistoryParams(draft.params) },
         mode: 'replace',
         targetMode: 'text-to-image',
         sourceInspirationId: draft.id,
@@ -188,7 +189,7 @@ export const InspirationDetail = React.memo(function InspirationDetail({
         mode: 'image-edit',
         prompt: draft.prompt || '',
         negativePrompt: draft.negativePrompt || '',
-        params: { ...DEFAULT_PARAMS, ...draft.params },
+        params: { ...DEFAULT_PARAMS, ...stripTransientHistoryParams(draft.params) },
         baseImageUrl: draft.imageUrl,
         sourceInspirationId: draft.id,
         imageEditOperation: operation,

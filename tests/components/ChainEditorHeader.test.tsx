@@ -204,7 +204,7 @@ describe('实验室顶栏的反推入口', () => {
     localStorage.clear();
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-    const onImportMetadataText = vi.fn(async () => true);
+    const onImportMetadataText = vi.fn(async (_rawText: string, _sourceLabel?: string) => true);
     const onImportMetadataFile = vi.fn(async () => true);
     const copySnapshot = {
       positive: '1girl, masterpiece',

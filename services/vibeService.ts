@@ -1,4 +1,4 @@
-import { NAIParams, VibeAsset, VibeGroup, VibeSelection } from '../types';
+import { NAIParams, VibeAsset, VibeEncodingVariant, VibeGroup, VibeSelection } from '../types';
 import { defaultVibeInformation, vibeBaseModel, vibeModelKey } from './vibeProtocol.mjs';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { extractMetadata, parseNovelAIMetadata } from './metadataService';
@@ -6,6 +6,19 @@ import { api, parseErrorResponse, reportNaiAccountingError } from './api';
 import { ANLAS_BUDGET_CHANGED_EVENT, hashNaiApiKey } from './anlasBudget';
 import { NOVELAI_USAGE_REFRESH_EVENT } from './naiUsage';
 import { beginExportTarget, type ExportReceipt } from './exportLocation';
+
+export interface ImportedVibeHint {
+  vibeId?: string;
+  vibeName?: string;
+  encodingId?: string;
+  encodingHash?: string;
+  model?: string;
+  informationExtracted: number;
+  informationKnown?: boolean;
+  strength: number;
+  effectiveStrength?: number;
+  encoding?: string;
+}
 
 const fileToText = (file: File) => new Promise<string>((resolve, reject) => {
   const reader = new FileReader();
@@ -38,6 +51,14 @@ export const vibeService = {
     const result = await api.get(`/vibes?q=${encodeURIComponent(query)}&archived=${archived}`);
     return result.items || [];
   },
+
+  get: async (id: string): Promise<VibeAsset> => {
+    const result = await api.get(`/vibes/${encodeURIComponent(id)}`);
+    return result.item;
+  },
+
+  getEncodingData: (vibeId: string, encodingId: string): Promise<{ encoding: string; variant: VibeEncodingVariant }> =>
+    api.get(`/vibes/${encodeURIComponent(vibeId)}/encodings/${encodeURIComponent(encodingId)}/data`),
 
   create: async (file: File, name: string): Promise<{item: VibeAsset; duplicate?: boolean}> => {
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw new Error('只支持 PNG、JPEG 或 WebP 图片');
@@ -85,6 +106,101 @@ export const vibeService = {
     if (!params.vibes?.embedded) return params;
     const result = await vibeService.importEmbedded(params.vibes.embedded, params.vibes.normalizeStrengths);
     return { ...params, vibes: { enabled: params.vibes.enabled, normalizeStrengths: result.normalizeStrengths, slots: result.slots } };
+  },
+
+  resolveImportedHints: async (
+    hints: ImportedVibeHint[],
+    options: { enabled: boolean; normalizeStrengths: boolean; fallbackModel?: string },
+  ): Promise<{ vibes: NonNullable<NAIParams['vibes']>; missingNames: string[] }> => {
+    if (!hints.length) {
+      return { vibes: { enabled: false, normalizeStrengths: options.normalizeStrengths, slots: [] }, missingNames: [] };
+    }
+    const [active, archived] = await Promise.all([
+      vibeService.list('', false),
+      vibeService.list('', true),
+    ]);
+    const allAssets = [...active, ...archived];
+    const byId = new Map(allAssets.map(asset => [asset.id, asset]));
+    const byEncodingHash = new Map<string, { asset: VibeAsset; variant: VibeEncodingVariant }>();
+    for (const asset of allAssets) {
+      for (const variant of asset.encodings || []) {
+        if (variant.encodingHash && !byEncodingHash.has(variant.encodingHash)) {
+          byEncodingHash.set(variant.encodingHash, { asset, variant });
+        }
+      }
+    }
+
+    const matchedByIndex = new Map<number, VibeSelection>();
+    const pendingByIndex: Array<{ index: number; hint: ImportedVibeHint }> = [];
+    const missingNames: string[] = [];
+
+    hints.forEach((hint, index) => {
+      let matchedAsset = hint.vibeId ? byId.get(hint.vibeId) : undefined;
+      let matchedVariant = matchedAsset?.encodings?.find(enc => enc.id === hint.encodingId);
+      if (!matchedVariant && hint.encodingHash) {
+        const hit = byEncodingHash.get(hint.encodingHash);
+        if (hit) {
+          matchedAsset = hit.asset;
+          matchedVariant = hit.variant;
+        }
+      }
+      if (matchedAsset && matchedVariant) {
+        matchedByIndex.set(index, {
+          vibeId: matchedAsset.id,
+          vibeName: matchedAsset.name || hint.vibeName,
+          encodingId: matchedVariant.id,
+          informationExtracted: matchedVariant.informationExtracted ?? hint.informationExtracted,
+          informationKnown: matchedVariant.informationKnown ?? hint.informationKnown,
+          strength: hint.strength,
+          ...(hint.effectiveStrength !== undefined ? { effectiveStrength: hint.effectiveStrength } : {}),
+        });
+      } else if (hint.encoding) {
+        pendingByIndex.push({ index, hint });
+      } else {
+        missingNames.push(hint.vibeName || hint.vibeId || hint.encodingHash?.slice(0, 8) || '未知 Vibe');
+      }
+    });
+
+    if (pendingByIndex.length) {
+      // 按模型分组导入（支持单图内不同槽位带各自编码模型）
+      const groups = new Map<string, Array<{ index: number; hint: ImportedVibeHint }>>();
+      for (const item of pendingByIndex) {
+        const model = item.hint.model || options.fallbackModel || '';
+        const list = groups.get(model) || [];
+        list.push(item);
+        groups.set(model, list);
+      }
+      for (const [model, group] of groups) {
+        const imported = await vibeService.importEmbedded({
+          model,
+          encodings: group.map(item => item.hint.encoding!),
+          strengths: group.map(item => item.hint.strength),
+          information: group.map(item => item.hint.informationExtracted),
+        }, options.normalizeStrengths);
+        group.forEach((item, pos) => {
+          const slot = imported.slots[pos];
+          if (slot) {
+            matchedByIndex.set(item.index, {
+              ...slot,
+              ...(item.hint.effectiveStrength !== undefined ? { effectiveStrength: item.hint.effectiveStrength } : {}),
+            });
+          }
+        });
+      }
+    }
+
+    const slots = hints
+      .map((_, index) => matchedByIndex.get(index))
+      .filter((slot): slot is VibeSelection => Boolean(slot));
+
+    return {
+      vibes: {
+        enabled: options.enabled && slots.length > 0,
+        normalizeStrengths: options.normalizeStrengths,
+        slots,
+      },
+      missingNames,
+    };
   },
 
   encode: async (vibeId: string, informationExtracted: number, apiKey: string, model = 'nai-diffusion-4-5-full'): Promise<{item: VibeAsset; duplicate?: boolean; anlasAccountingFailed?: boolean}> => {

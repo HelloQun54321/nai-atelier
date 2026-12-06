@@ -195,4 +195,13 @@ describe('远端接管迁移', () => {
     await localHistory.getRecycleBinEditMask('a/b');
     expect(get).toHaveBeenCalledWith('/local-history/recycle-bin/a%2Fb/edit-mask');
   });
+
+  it('purgeAllRecycleBin 仅在远端模式可用并派发 purge 变更', async () => {
+    await expect(localHistory.purgeAllRecycleBin()).rejects.toThrow('完成浏览器历史迁移');
+    internals.remoteEnabled = true;
+    const response = { operation: 'purge', completedIds: ['b1', 'b2'], purgedCount: 2, remainingCount: 0 };
+    const post = vi.spyOn(api, 'post').mockResolvedValue(response);
+    expect(await localHistory.purgeAllRecycleBin()).toEqual(response);
+    expect(post).toHaveBeenCalledWith('/local-history/recycle-bin/purge-all', {});
+  });
 });

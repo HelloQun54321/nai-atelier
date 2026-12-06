@@ -769,7 +769,8 @@ const withDiscoveryPlaceholder = input => ({
 
 const characterSectionKeys = value => Object.keys(value).filter(key => ['appearance', 'wardrobe', 'pose', 'expression'].includes(key) || isCreativeSectionKey(key));
 const sanitizeParams = raw => {
-  const value = raw && typeof raw === 'object' ? raw : {};
+  const rawObject = raw && typeof raw === 'object' ? raw : {};
+  const { _local_edit: _ignoredEdit, _local_generation_duration_ms: _ignoredDuration, ...value } = rawObject;
   const requestedModel = typeof value.model === 'string' ? text(value.model).trim().slice(0, 160) : '';
   const safeModel = /^[a-z0-9._:-]+$/i.test(requestedModel) ? requestedModel : 'nai-diffusion-4-5-full';
   const modelProfile = getNovelAiModelProfile(safeModel);

@@ -40,6 +40,7 @@ const SILENT_INSPECTOR_WORKER = [
 ].join('\n');
 
 const configureProxy = options => ({ ...options, workers: options.workers?.map(worker => {
+  // Miniflare v4 扁平结构
   if (worker.name === 'ProxyWorker') return { ...worker, outboundService: forward };
   if (
     worker.name === 'InspectorProxyWorker'
@@ -49,6 +50,30 @@ const configureProxy = options => ({ ...options, workers: options.workers?.map(w
   ) {
     const first = worker.modules[0];
     return { ...worker, modules: [{ type: 'ESModule', path: first.path, contents: SILENT_INSPECTOR_WORKER }] };
+  }
+  // Miniflare v5 { config, dev } 结构
+  if (worker.config?.name === 'ProxyWorker') {
+    return { ...worker, dev: { ...(worker.dev || {}), outboundService: { type: 'fetcher', handler: forward } } };
+  }
+  if (
+    worker.config?.name === 'InspectorProxyWorker'
+    && process.env.NAI_WRANGLER_INSPECTOR !== '1'
+    && worker.config.manifest?.mainModule
+  ) {
+    const mainModule = worker.config.manifest.mainModule;
+    return {
+      ...worker,
+      config: {
+        ...worker.config,
+        manifest: {
+          ...worker.config.manifest,
+          modules: {
+            ...(worker.config.manifest.modules || {}),
+            [mainModule]: { type: 'esm', contents: SILENT_INSPECTOR_WORKER },
+          },
+        },
+      },
+    };
   }
   return worker;
 }) });

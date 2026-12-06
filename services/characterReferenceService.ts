@@ -1,5 +1,10 @@
-import { CharacterReferenceAsset } from '../types';
+import { CharacterReferenceAsset, CharacterReferenceSelection } from '../types';
 import { api } from './api';
+
+export interface ImportedCharacterReferenceHint extends Omit<CharacterReferenceSelection, 'assetId'> {
+  assetId?: string;
+  sourceHash?: string;
+}
 
 const createThumbnailBlob = async (file: File) => {
   try {
@@ -20,6 +25,47 @@ export const characterReferenceService = {
   list: async (query = '', archived = false): Promise<CharacterReferenceAsset[]> => {
     const result = await api.get(`/character-references?q=${encodeURIComponent(query)}&archived=${archived}`);
     return result.items || [];
+  },
+
+  get: async (id: string): Promise<CharacterReferenceAsset> => {
+    const result = await api.get(`/character-references/${encodeURIComponent(id)}`);
+    return result.item;
+  },
+
+  resolveImportedSlots: async (
+    importedSlots: ImportedCharacterReferenceHint[],
+  ): Promise<{ slots: CharacterReferenceSelection[]; missingNames: string[] }> => {
+    if (!importedSlots.length) return { slots: [], missingNames: [] };
+    const [active, archived] = await Promise.all([
+      characterReferenceService.list('', false),
+      characterReferenceService.list('', true),
+    ]);
+    const allAssets = [...active, ...archived];
+    const byId = new Map(allAssets.map(asset => [asset.id, asset]));
+    const byHash = new Map<string, CharacterReferenceAsset>();
+    for (const asset of allAssets) {
+      if (asset.sourceHash && !byHash.has(asset.sourceHash)) byHash.set(asset.sourceHash, asset);
+    }
+    const slots: CharacterReferenceSelection[] = [];
+    const missingNames: string[] = [];
+    for (const hint of importedSlots) {
+      const matched = (hint.assetId ? byId.get(hint.assetId) : undefined)
+        || (hint.sourceHash ? byHash.get(hint.sourceHash) : undefined);
+      if (!matched) {
+        missingNames.push(hint.assetName || hint.assetId || hint.sourceHash?.slice(0, 8) || '未知参考图');
+        continue;
+      }
+      slots.push({
+        assetId: matched.id,
+        assetName: matched.name || hint.assetName,
+        type: hint.type,
+        ...(hint.preferSameOutfit !== undefined ? { preferSameOutfit: hint.preferSameOutfit } : {}),
+        strength: hint.strength,
+        fidelity: hint.fidelity,
+        ...(hint.informationExtracted !== undefined ? { informationExtracted: hint.informationExtracted } : {}),
+      });
+    }
+    return { slots, missingNames };
   },
 
   create: async (file: File, name: string): Promise<{ item: CharacterReferenceAsset; duplicate?: boolean }> => {
