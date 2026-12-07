@@ -28,7 +28,7 @@ interface StBridgeTargetConfig {
 const TARGETS: StBridgeTargetConfig[] = [
   {
     source: 'st-chatu8',
-    label: '智慧姬',
+    label: '智绘姬',
     preferenceKey: 'st_chatu8_preferences_v1',
     workspaceKey: 'st_chatu8_sync_workspace_v1',
     legacyWorkspaceKey: 'st_chatu8_export_selection_v1',

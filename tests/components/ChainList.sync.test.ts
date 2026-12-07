@@ -27,7 +27,7 @@ vi.mock('../../services/imageDisplayPreferences', () => ({ useMobileImageDisplay
 vi.mock('../../components/ShortestColumnMasonry', () => ({ useMasonryColumnCount: () => 2, ShortestColumnMasonry: () => null }));
 vi.mock('../../components/useRestoreListAnchor', () => ({ useRestoreListAnchor: () => {} }));
 vi.mock('../../components/useKeepAliveScrollRestore', () => ({ useKeepAliveScrollRestore: () => () => {} }));
-vi.mock('../../services/naiRuntime', () => ({ useNaiRuntime: () => ({}) }));
+vi.mock('../../services/naiRuntime', async original => ({ ...await original<typeof import('../../services/naiRuntime')>(), useNaiRuntime: () => ({}) }));
 vi.mock('../../services/naiModels', async original => ({ ...await original<typeof import('../../services/naiModels')>(), getNaiModelDisplayLabel: (model: string) => model?.startsWith('nai-diffusion-5-') ? 'V5' : 'V4.5', getSelectableNaiModels: () => [{ id: 'nai-diffusion-4-5-full', label: 'V4.5 Full' }, { id: 'nai-diffusion-5-full', label: 'V5 Full' }] }));
 
 const chain = (id: string, name: string, model = 'nai-diffusion-4-5-full'): PromptChain => ({
@@ -45,6 +45,11 @@ const openSelectionMenu = () => {
   const trigger = screen.getByRole('button', { name: /^批量操作/ });
   if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger);
   return within(screen.getByRole('dialog', { name: /^已选 / }));
+};
+const openSyncMenu = (target: '智绘姬' | '柏宝绘' = '智绘姬') => {
+  const trigger = screen.getByRole('button', { name: new RegExp(`^${target}同步`) });
+  if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger);
+  return within(screen.getByRole('dialog', { name: `${target}同步` }));
 };
 it.each(['style', 'character'] as const)('%s 封面保留图片操作与删除入口，子操作不打开工作台', async type => {
   const p = props();
@@ -268,17 +273,20 @@ it('批删取消只保留选择；处理中锁定选择/退出/重复删除，�
   fireEvent.click(openSelectionMenu().getByRole('button', { name: '清空选择' })); expect(screen.getByRole('button', { name: '批量操作 · 已选 0 条' })).toBeTruthy();
 });
 
-it('智慧姬正在读取时直达多选按钮锁定，进入多选退出智慧姬筛选且能选择 V4，退出恢复原搜索', async () => {
+it('智绘姬同步与多选复用同一顶栏槽位，退出同步后可切入多选选择 V4 且保留搜索', async () => {
   const p = bulkProps(); render(React.createElement(ChainList, p));
   await waitFor(() => expect((screen.getByRole('button', { name: '批量选择风格串' }) as HTMLButtonElement).disabled).toBe(false));
-  fireEvent.click(await clickOverflowItem(/智慧姬同步/));
-  await screen.findByRole('checkbox', { name: '智慧姬同步：风格 A' });
-  expect(screen.getByRole('checkbox', { name: '智慧姬同步：风格 V4' }).getAttribute('aria-disabled')).toBe('true');
+  fireEvent.click(await clickOverflowItem(/智绘姬同步/));
+  await screen.findByRole('checkbox', { name: '智绘姬同步：风格 A' });
+  expect(screen.getByRole('checkbox', { name: '智绘姬同步：风格 V4' }).getAttribute('aria-disabled')).toBe('true');
+  // 同步模式占主顶栏槽位，不额外出现第二顶栏。
+  expect(screen.queryByRole('button', { name: '批量选择风格串' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '退出同步' }));
   await beginBulkSelection();
-  expect(screen.queryByRole('checkbox', { name: '智慧姬同步：风格 A' })).toBeNull();
+  expect(screen.queryByRole('checkbox', { name: '智绘姬同步：风格 A' })).toBeNull();
   const v4 = screen.getByRole('checkbox', { name: '选择风格串：风格 V4' });
   fireEvent.click(v4); expect(v4.getAttribute('aria-checked')).toBe('true');
-  expect(screen.queryByRole('button', { name: '加入待同步' })).toBeNull();
+  expect(screen.queryByRole('group', { name: '智绘姬同步操作' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '退出多选' }));
   expect(screen.getByPlaceholderText('搜索我的风格串')).toBeTruthy();
 });
@@ -458,7 +466,7 @@ describe('风格串列表的酒馆筛选交互', () => {
     expect(screen.queryByRole('button', { name: '删除：风格 A' })).toBeNull();
     expect(screen.getByRole('button', { name: '复制图片' })).toBeTruthy();
     view.rerender(React.createElement(ChainList, p));
-    const syncEntry = await clickOverflowItem(/智慧姬同步/);
+    const syncEntry = await clickOverflowItem(/智绘姬同步/);
     await waitFor(() => expect(syncEntry.hasAttribute('disabled')).toBe(false));
     fireEvent.click(syncEntry);
     expect(screen.queryByRole('button', { name: '删除：风格 A' })).toBeNull();
@@ -594,28 +602,28 @@ describe('风格串列表的酒馆筛选交互', () => {
 
   it('卡片勾选取代打开编辑；跨搜索保持选择，V5 可选、V4 禁用，保存所选 V4.5 与 V5', async () => {
     const p = props(); render(React.createElement(ChainList, p));
-    const trigger = await clickOverflowItem(/智慧姬同步/); await waitFor(() => expect(trigger.hasAttribute('disabled')).toBe(false));
+    const trigger = await clickOverflowItem(/智绘姬同步/); await waitFor(() => expect(trigger.hasAttribute('disabled')).toBe(false));
     fireEvent.click(trigger);
-    const a = await screen.findByRole('checkbox', { name: '智慧姬同步：风格 A' });
+    const a = await screen.findByRole('checkbox', { name: '智绘姬同步：风格 A' });
     await waitFor(() => expect(a.getAttribute('aria-disabled')).toBe('false'));
     fireEvent.keyDown(a, { key: ' ' }); expect(a.getAttribute('aria-checked')).toBe('true');
-    const v5 = screen.getByRole('checkbox', { name: '智慧姬同步：风格 V5' });
+    const v5 = screen.getByRole('checkbox', { name: '智绘姬同步：风格 V5' });
     expect(v5.getAttribute('aria-disabled')).toBe('false'); fireEvent.click(v5); expect(v5.getAttribute('aria-checked')).toBe('true');
-    const v4 = screen.getByRole('checkbox', { name: '智慧姬同步：风格 V4' });
+    const v4 = screen.getByRole('checkbox', { name: '智绘姬同步：风格 V4' });
     expect(v4.getAttribute('aria-disabled')).toBe('true'); fireEvent.click(v4); expect(v4.getAttribute('aria-checked')).toBe('false');
     const search = screen.getByPlaceholderText('搜索我的风格串'); fireEvent.change(search, { target: { value: '风格 B' } });
     expect(search.parentElement?.classList.contains('min-w-0')).toBe(true);
     expect(search.parentElement?.classList.contains('min-w-[12rem]')).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' }));
+    fireEvent.click(openSyncMenu().getByRole('button', { name: '全选筛选结果' }));
     fireEvent.change(search, { target: { value: '' } });
-    expect(screen.getByRole('checkbox', { name: '智慧姬同步：风格 A' }).getAttribute('aria-checked')).toBe('true');
-    expect(screen.getByRole('checkbox', { name: '智慧姬同步：风格 B' }).getAttribute('aria-checked')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: '加入待同步' }));
+    expect(screen.getByRole('checkbox', { name: '智绘姬同步：风格 A' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('checkbox', { name: '智绘姬同步：风格 B' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(openSyncMenu().getByRole('button', { name: /加入待同步/ }));
     await waitFor(() => expect(post).toHaveBeenCalledWith('/st-chatu8/workspace', { action: 'enqueue', chainIds: ['a', 'v5', 'b'] }));
     expect(p.onSelect).not.toHaveBeenCalled(); expect(p.onDelete).not.toHaveBeenCalled();
-    await waitFor(() => expect(screen.queryByRole('checkbox', { name: '智慧姬同步：风格 A' })).toBeNull());
-    expect(screen.getByRole('tab', { name: '待同步 3' }).getAttribute('aria-selected')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: '返回资料库' }));
+    await waitFor(() => expect(screen.queryByRole('checkbox', { name: '智绘姬同步：风格 A' })).toBeNull());
+    expect(openSyncMenu().getByRole('tab', { name: /待同步/ }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: '退出同步' }));
     fireEvent.click(screen.getByText('风格 A')); expect(p.onSelect).toHaveBeenCalledWith('a');
   });
   it('移动端在筛选面板提供同一选择入口；取消恢复列表且不保存', async () => {
@@ -624,58 +632,60 @@ describe('风格串列表的酒馆筛选交互', () => {
     // 手机顶栏只留搜索、筛选与新建，同步入口收进「更多」。
     openOverflowMenu('mobile');
     const sheet = await screen.findByRole('dialog', { name: '更多操作' });
-    const entry = within(sheet).getByRole('button', { name: /智慧姬同步/ });
+    const entry = within(sheet).getByRole('button', { name: /智绘姬同步/ });
     await waitFor(() => expect(entry.hasAttribute('disabled')).toBe(false)); fireEvent.click(entry);
-    await screen.findByRole('checkbox', { name: '智慧姬同步：风格 A' });
-    fireEvent.click(screen.getByRole('button', { name: '返回资料库' })); expect(post).not.toHaveBeenCalled();
-    expect(screen.queryByRole('checkbox', { name: '智慧姬同步：风格 A' })).toBeNull();
+    await screen.findByRole('checkbox', { name: '智绘姬同步：风格 A' });
+    fireEvent.click(screen.getByRole('button', { name: '退出同步' })); expect(post).not.toHaveBeenCalled();
+    expect(screen.queryByRole('checkbox', { name: '智绘姬同步：风格 A' })).toBeNull();
   });
   it('角色与游客页面不提供发送范围或读取请求', async () => {
     const view = render(React.createElement(ChainList, { ...props(), type: 'character' }));
-    expect(screen.queryByRole('button', { name: '智慧姬同步' })).toBeNull(); expect(get).not.toHaveBeenCalled(); view.unmount();
+    expect(screen.queryByRole('button', { name: '智绘姬同步' })).toBeNull(); expect(get).not.toHaveBeenCalled(); view.unmount();
     render(React.createElement(ChainList, { ...props(), isGuest: true }));
-    expect(screen.queryByRole('button', { name: '智慧姬同步' })).toBeNull(); expect(get).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: '智绘姬同步' })).toBeNull(); expect(get).not.toHaveBeenCalled();
   });
-  it('待同步与接收记录分开，移出只改队列，对方移除条目可显式重新加入', async () => {
+  it('待同步与接收记录分开，移出只改队列，对方移除条目可显式重新加入；同步操作区隔离在封面磨砂层外', async () => {
     const entry = (chainId: string, status: string) => ({ chainId, requestId: chainId, status, requestedAt: 1, confirmedAt: 2, lastVerifiedAt: 2 });
     const current = { entries: [entry('a', 'pending'), entry('b', 'synced'), entry('v5', 'removed')], lastSnapshotAt: 2 };
     get.mockResolvedValue(current);
     const p = props(); render(React.createElement(ChainList, p));
-    const trigger = await clickOverflowItem(/智慧姬同步/);
+    const trigger = await clickOverflowItem(/智绘姬同步/);
     await waitFor(() => expect(trigger.hasAttribute('disabled')).toBe(false)); fireEvent.click(trigger);
-    await waitFor(() => expect(screen.getByRole('tab', { name: '待同步 1' }).getAttribute('aria-selected')).toBe('true'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /智绘姬同步 · 待同步 1/ })).toBeTruthy());
     expect(screen.getByText('风格 A')).toBeTruthy(); expect(screen.queryByText('风格 B')).toBeNull();
+    const removeButton = screen.getByRole('button', { name: '移出待同步：风格 A' });
+    expect(removeButton.closest('.gallery-card-visual')).toBeNull();
     post.mockResolvedValueOnce({ entries: current.entries.slice(1), lastSnapshotAt: 2 });
-    fireEvent.click(screen.getByRole('button', { name: '移出待同步：风格 A' }));
+    fireEvent.click(removeButton);
     await waitFor(() => expect(post).toHaveBeenLastCalledWith('/st-chatu8/workspace', { action: 'remove', chainIds: ['a'] }));
     expect(p.onDelete).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('tab', { name: '同步记录 2' }));
-    expect(screen.queryByText('风格 A')).toBeNull(); expect(screen.getByText('风格 B')).toBeTruthy(); expect(screen.getByText('智慧姬中已移除', { selector: 'span' })).toBeTruthy();
-    fireEvent.change(screen.getByRole('combobox', { name: '记录状态' }), { target: { value: 'removed' } });
+    fireEvent.click(openSyncMenu().getByRole('tab', { name: /记录/ }));
+    expect(screen.queryByText('风格 A')).toBeNull(); expect(screen.getByText('风格 B')).toBeTruthy(); expect(screen.getByText('智绘姬中已移除')).toBeTruthy();
+    fireEvent.click(within(openSyncMenu().getByRole('group', { name: '记录状态' })).getByRole('button', { name: '已移除' }));
     expect(screen.queryByText('风格 B')).toBeNull(); expect(screen.getByText('风格 V5')).toBeTruthy();
     post.mockResolvedValueOnce({ entries: [entry('b', 'synced'), entry('v5', 'pending')], lastSnapshotAt: 2 });
     await waitFor(() => expect(screen.getByRole('button', { name: '重新加入待同步：风格 V5' }).hasAttribute('disabled')).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: '重新加入待同步：风格 V5' }));
     await waitFor(() => expect(post).toHaveBeenLastCalledWith('/st-chatu8/workspace', { action: 'requeue', chainIds: ['v5'] }));
-    expect(screen.getByRole('tab', { name: '待同步 1' }).getAttribute('aria-selected')).toBe('true');
+    expect(openSyncMenu().getByRole('tab', { name: /待同步/ }).getAttribute('aria-selected')).toBe('true');
   });
   it('关闭时桌面与手机隐藏入口；开启后显示，编辑中关闭立即退出且不提交草稿', async () => {
     preferences.enabled = false;
     const p = props(); const view = render(React.createElement(ChainList, p));
-    expect(screen.queryByRole('button', { name: '智慧姬同步' })).toBeNull(); expect(get).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: '智绘姬同步' })).toBeNull(); expect(get).not.toHaveBeenCalled();
     openOverflowMenu('mobile');
-    expect(within(await screen.findByRole('dialog', { name: '更多操作' })).queryByRole('button', { name: /智慧姬同步/ })).toBeNull();
+    expect(within(await screen.findByRole('dialog', { name: '更多操作' })).queryByRole('button', { name: /智绘姬同步/ })).toBeNull();
     fireEvent.keyDown(document, { key: 'Escape' });
     preferences.enabled = true; view.rerender(React.createElement(ChainList, p));
     openOverflowMenu('mobile');
     const sheet = await screen.findByRole('dialog', { name: '更多操作' });
-    const mobileEntry = within(sheet).getByRole('button', { name: /智慧姬同步/ });
+    const mobileEntry = within(sheet).getByRole('button', { name: /智绘姬同步/ });
     expect(mobileEntry).toBeTruthy();
     fireEvent.click(mobileEntry);
-    await screen.findByRole('checkbox', { name: '智慧姬同步：风格 A' });
+    await screen.findByRole('checkbox', { name: '智绘姬同步：风格 A' });
     preferences.enabled = false; view.rerender(React.createElement(ChainList, p));
-    await waitFor(() => expect(screen.queryByRole('checkbox', { name: '智慧姬同步：风格 A' })).toBeNull());
-    expect(screen.queryByRole('button', { name: '智慧姬同步' })).toBeNull(); expect(post).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('checkbox', { name: '智绘姬同步：风格 A' })).toBeNull());
+    expect(screen.queryByRole('button', { name: '智绘姬同步' })).toBeNull(); expect(post).not.toHaveBeenCalled();
   });
 });
 
@@ -722,17 +732,17 @@ it('手机顶栏不常驻批量导入按钮，入口唯一出现在「更多」�
   expect(screen.getAllByRole('button', { name: '批量导入' })).toHaveLength(1);
 });
 
-it('开启柏宝绘同步后显示独立队列入口，双开时可在工具栏切换目标', async () => {
+it('开启柏宝绘同步后显示独立队列入口，双开时可在同步面板内切换目标', async () => {
   preferences.enabled = true;
   baiBaiPreferences.enabled = true;
   get.mockResolvedValue({ entries: [], lastSnapshotAt: 0 });
   render(React.createElement(ChainList, props()));
   const baiBaiEntry = await clickOverflowItem(/柏宝绘同步/);
   fireEvent.click(baiBaiEntry);
-  await screen.findByRole('toolbar', { name: '柏宝绘同步操作' });
+  await screen.findByRole('group', { name: '柏宝绘同步操作' });
   await screen.findByRole('checkbox', { name: '柏宝绘同步：风格 A' });
-  const switcher = screen.getByRole('group', { name: '切换同步目标' });
-  fireEvent.click(within(switcher).getByRole('button', { name: '智慧姬' }));
-  await screen.findByRole('toolbar', { name: '智慧姬同步操作' });
-  await screen.findByRole('checkbox', { name: '智慧姬同步：风格 A' });
+  const switcher = openSyncMenu('柏宝绘').getByRole('group', { name: '切换同步目标' });
+  fireEvent.click(within(switcher).getByRole('button', { name: '智绘姬' }));
+  await screen.findByRole('group', { name: '智绘姬同步操作' });
+  await screen.findByRole('checkbox', { name: '智绘姬同步：风格 A' });
 });

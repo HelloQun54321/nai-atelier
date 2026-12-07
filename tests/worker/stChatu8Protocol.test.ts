@@ -55,7 +55,7 @@ function fixture() {
   return { sqlite, bridge, workspace, action, snapshot, received, deliver, chain, writes, invoke };
 }
 
-describe('智慧姬实际接收、移除与增量协议', () => {
+describe('智绘姬实际接收、移除与增量协议', () => {
   it('发出响应仍待同步，正文及封面接收确认后才进入记录；重复确认和重复同步不重发', async () => {
     const f = fixture(); await f.action('enqueue');
     const first = await f.bridge.sync(f.snapshot([])); const artist = first.artists[0]!;

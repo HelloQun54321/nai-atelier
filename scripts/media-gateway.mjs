@@ -4446,7 +4446,7 @@ const serveDistFile = async (req, res, url) => {
         if (req.method === 'POST' && preferences.enabled) bridge.startHistorySync();
         return;
       } catch (error) {
-        return sendJson(res, Number(error.status) || 400, { error: error.message || (isBaiBai ? '柏宝绘同步设置失败' : '智慧姬同步设置失败') });
+        return sendJson(res, Number(error.status) || 400, { error: error.message || (isBaiBai ? '柏宝绘同步设置失败' : '智绘姬同步设置失败') });
       }
     }
     if (url.pathname.startsWith('/api/integrations/st-chatu8/') || url.pathname.startsWith('/api/integrations/st-baibai/')) {

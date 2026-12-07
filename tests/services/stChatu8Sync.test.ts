@@ -16,7 +16,7 @@ const workspace = (entries = [entry('a', 'synced')]) => ({ entries, lastSnapshot
 beforeEach(() => { get.mockReset(); post.mockReset(); get.mockResolvedValue(workspace()); });
 afterEach(cleanup);
 
-describe('智慧姬挑选草稿、队列与接收记录', () => {
+describe('智绘姬挑选草稿、队列与接收记录', () => {
   it('仅允许 V4.5 / V5 Full / Curated 与旧默认条目，拒绝 V4 和未知模型', () => {
     for (const model of ['nai-diffusion-4-5-full', 'nai-diffusion-4-5-curated', 'nai-diffusion-5-full', 'nai-diffusion-5-curated', 'nai-diffusion-5-full-inpainting', '']) expect(isStChatu8ExportableChain({ type: 'style', params: { model } })).toBe(true);
     for (const model of ['nai-diffusion-4-full', 'nai-diffusion-6-full', 'nai-diffusion-4-50-full']) expect(isStChatu8ExportableChain({ type: 'style', params: { model } })).toBe(false);

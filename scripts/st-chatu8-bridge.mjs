@@ -582,7 +582,7 @@ export class StChatu8Bridge {
   }
 
   applyPreferences(preferences) {
-    if (typeof preferences?.enabled !== 'boolean') throw new Error('智慧姬同步设置响应无效');
+    if (typeof preferences?.enabled !== 'boolean') throw new Error('智绘姬同步设置响应无效');
     this.preferenceRevision++;
     if (this.enabled !== preferences.enabled) { this.generation++; this.snapshotCursor = randomUUID(); }
     this.enabled = preferences.enabled;
@@ -613,7 +613,7 @@ export class StChatu8Bridge {
 
   assertEnabled(generation = this.generation) {
     if (!this.enabled || generation !== this.generation) {
-      throw Object.assign(new Error('智慧姬同步已关闭，请在 Atelier 设置中开启'), { status: 409, code: 'SYNC_DISABLED' });
+      throw Object.assign(new Error('智绘姬同步已关闭，请在 Atelier 设置中开启'), { status: 409, code: 'SYNC_DISABLED' });
     }
   }
 

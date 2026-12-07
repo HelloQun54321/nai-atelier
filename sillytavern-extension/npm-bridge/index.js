@@ -985,7 +985,7 @@ async function syncChatu8({ quiet = false, manual = !quiet } = {}) {
   const status = await statusResponse.json().catch(() => ({}));
   if (!statusResponse.ok) throw new Error(status.error || `连接器返回 ${statusResponse.status}`);
   if (status.enabled !== true) {
-    return { active: false, message: '智慧姬同步已关闭，请在 Atelier 设置中开启。', state: 'idle' };
+    return { active: false, message: '智绘姬同步已关闭，请在 Atelier 设置中开启。', state: 'idle' };
   }
   const currentSignature = stSyncSignature();
   const localChanged = !lastStSignature || currentSignature !== lastStSignature;
@@ -1012,7 +1012,7 @@ async function syncChatu8({ quiet = false, manual = !quiet } = {}) {
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || `连接器返回 ${response.status}`);
   if (result.enabled !== true) {
-    return { active: false, message: '智慧姬同步已关闭，本次同步已停止。', state: 'idle' };
+    return { active: false, message: '智绘姬同步已关闭，本次同步已停止。', state: 'idle' };
   }
   const receipts = [];
   const appliedArtists = await applyArtists(result.artists || [], receipts);
@@ -1139,12 +1139,12 @@ async function syncNow({ quiet = false, manual = !quiet } = {}) {
   syncing = true;
   const button = document.querySelector('.npm-bridge-sync');
   if (button) button.disabled = true;
-  if (!quiet) setStatus(hasChatu8 && hasBaiBai ? '正在同步智慧姬与柏宝绘…' : hasBaiBai ? '柏宝绘同步：正在检查开关…' : '智慧姬同步：正在检查开关…', 'working');
+  if (!quiet) setStatus(hasChatu8 && hasBaiBai ? '正在同步智绘姬与柏宝绘…' : hasBaiBai ? '柏宝绘同步：正在检查开关…' : '智绘姬同步：正在检查开关…', 'working');
   try {
     const outcomes = [];
     if (hasChatu8) {
       const outcome = await syncChatu8({ quiet, manual });
-      outcomes.push({ name: '智慧姬', ...outcome });
+      outcomes.push({ name: '智绘姬', ...outcome });
     }
     if (hasBaiBai) {
       const outcome = await syncBaiBai({ quiet, manual });
@@ -1154,7 +1154,7 @@ async function syncNow({ quiet = false, manual = !quiet } = {}) {
     const activeOutcomes = outcomes.filter(item => item.active);
     if (!activeOutcomes.length) {
       if (outcomes.length === 1) setStatus(outcomes[0].message, outcomes[0].state);
-      else setStatus('智慧姬与柏宝绘同步均已关闭，请在 Atelier 设置中开启。', 'idle');
+      else setStatus('智绘姬与柏宝绘同步均已关闭，请在 Atelier 设置中开启。', 'idle');
     } else if (activeOutcomes.length === 1 && outcomes.length === 1) {
       setStatus(activeOutcomes[0].message, activeOutcomes[0].state);
     } else {
@@ -1178,9 +1178,9 @@ async function syncNow({ quiet = false, manual = !quiet } = {}) {
 const panelTitle = () => {
   const hasChatu8 = Boolean(chatu8());
   const hasBaiBai = Boolean(baibai());
-  if (hasChatu8 && hasBaiBai) return '智慧姬 / 柏宝绘同步';
+  if (hasChatu8 && hasBaiBai) return '智绘姬 / 柏宝绘同步';
   if (hasBaiBai && !hasChatu8) return '柏宝绘同步';
-  return '智慧姬同步';
+  return '智绘姬同步';
 };
 
 const renderSettings = () => {

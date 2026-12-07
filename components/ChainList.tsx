@@ -152,6 +152,8 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
     ...(canSyncBaiBai ? ['st-baibai' as const] : []),
   ];
   const toggleSyncTarget = (target: StSyncTarget) => {
+    setSelectionMode(false);
+    setSelectedIds(new Set());
     if (target === 'st-baibai') {
       if (chatu8SyncSelection.open) chatu8SyncSelection.cancel();
       if (baiBaiSyncSelection.open) baiBaiSyncSelection.cancel();
@@ -399,7 +401,7 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
     }
   };
 
-  const resultKey = JSON.stringify([type, searchTerm, favOnly, untestedOnly, vibesOnly, characterRefsOnly, selectedModel, [...selectedTags].sort(), sortOption, sortOption === 'random' ? randomNonce : 0, syncSelection.view, syncSelection.recordFilter, syncSelection.open, type === 'style' ? activeFolder : '*']);
+  const resultKey = JSON.stringify([type, searchTerm, favOnly, untestedOnly, vibesOnly, characterRefsOnly, selectedModel, [...selectedTags].sort(), sortOption, sortOption === 'random' ? randomNonce : 0, syncSelection.target, syncSelection.view, syncSelection.recordFilter, syncSelection.open, type === 'style' ? activeFolder : '*']);
   useEffect(() => setVisibleCount(RENDER_BATCH_SIZE), [resultKey]);
   const expandedReturnTarget = useRef<string | undefined>(undefined);
   const returnResultKey = useRef(resultKey);
@@ -432,9 +434,10 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
   const estimateChainCardHeight = useCallback(
     (chain: PromptChain, columnWidth: number) => {
       const ratio = chainPreviewRatio(chain, previewRatios[chain.id]);
-      return Math.max(1, columnWidth) / Math.max(0.1, ratio) + (frostedCaption ? 2 : 50) + (syncSelection.open && syncSelection.entries.has(chain.id) ? 78 : 0);
+      const hasSyncFooter = syncSelection.open && syncSelection.view !== 'pick' && syncSelection.entries.has(chain.id);
+      return Math.max(1, columnWidth) / Math.max(0.1, ratio) + (frostedCaption ? 2 : 50) + (hasSyncFooter ? 56 : 0);
     },
-    [previewRatios, syncSelection.open, syncSelection.entries, frostedCaption],
+    [previewRatios, syncSelection.open, syncSelection.view, syncSelection.entries, frostedCaption],
   );
 
   const renderChainCard = (chain: PromptChain) => {
@@ -443,11 +446,41 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
     const referenceTags = new Set(getCustomChainTags(chain.tags));
     const showPreciseTag = referenceSummary.characterReferences <= 0 && referenceTags.has('精准参考');
     const showVibeTag = referenceSummary.vibes <= 0 && referenceTags.has('氛围参考');
+    const syncEntry = syncSelection.open ? syncSelection.entries.get(chain.id) : undefined;
+    const syncUnavailableInPick = syncSelection.selecting && !syncSelection.available.has(chain.id);
+    const showSyncFooter = Boolean(syncSelection.open && syncSelection.view !== 'pick' && syncEntry);
+    const syncBadgeTone = !syncEntry
+      ? ''
+      : syncEntry.status === 'synced'
+        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+        : syncEntry.status === 'removed'
+          ? 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300'
+          : syncEntry.error
+            ? 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300'
+            : 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300';
+    const syncDotTone = !syncEntry
+      ? ''
+      : syncEntry.status === 'synced'
+        ? 'bg-emerald-500'
+        : syncEntry.status === 'removed'
+          ? 'bg-gray-400'
+          : syncEntry.error
+            ? 'bg-red-500'
+            : 'bg-amber-500';
+    const syncPickPillTone = !syncEntry
+      ? 'bg-white/90 text-gray-600 dark:bg-gray-900/90 dark:text-gray-300'
+      : syncEntry.status === 'synced'
+        ? 'bg-emerald-600/90 text-white'
+        : syncEntry.status === 'removed'
+          ? 'bg-gray-800/85 text-gray-100'
+          : syncEntry.error
+            ? 'bg-red-600/90 text-white'
+            : 'bg-amber-600/90 text-white';
     return (
     <PressRevealSurface pressDisabled={syncSelection.open || selecting} key={chain.id} data-safe-mode-work="true" data-return-item-id={chain.id}
       role={selecting || syncSelection.selecting ? 'checkbox' : 'button'}
       data-agent-action={selecting || syncSelection.selecting ? 'select' : 'browse'}
-      aria-label={selecting ? t('选择风格串：{0}', [chain.name]) : syncSelection.selecting ? t(syncSelection.target === 'st-baibai' ? "柏宝绘同步：{0}" : "智慧姬同步：{0}", [chain.name]) : t("打开{0}：{1}", [chain.type === 'character' ? t('自定义角色') : t('风格串'), chain.name])}
+      aria-label={selecting ? t('选择风格串：{0}', [chain.name]) : syncSelection.selecting ? t(syncSelection.target === 'st-baibai' ? "柏宝绘同步：{0}" : "智绘姬同步：{0}", [chain.name]) : t("打开{0}：{1}", [chain.type === 'character' ? t('自定义角色') : t('风格串'), chain.name])}
       aria-checked={selecting ? selectedIds.has(chain.id) : syncSelection.selecting ? syncSelection.selected.has(chain.id) : undefined}
       aria-disabled={selecting ? bulkDeleteBusy : syncSelection.selecting ? syncSelection.busy || !syncSelection.available.has(chain.id) : undefined}
       tabIndex={0}
@@ -455,16 +488,24 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
       onDragStart={event => { event.dataTransfer.setData(CHAIN_FOLDER_DRAG_TYPE, JSON.stringify(selecting && selectedIds.has(chain.id) ? selectedChains.map(item => item.id) : [chain.id])); event.dataTransfer.effectAllowed = 'link'; }}
       onKeyDown={event => { if (event.target === event.currentTarget && (event.key === ' ' || event.key === 'Enter')) { event.preventDefault(); if (selecting) toggleSelected(chain.id); else if (syncSelection.selecting) syncSelection.toggle(chain.id); else onSelect(chain.id); } }}
       onClick={() => selecting ? toggleSelected(chain.id) : syncSelection.selecting ? syncSelection.toggle(chain.id) : onSelect(chain.id)}
-      className={`appearance-group mobile-gallery-item gallery-image-card gallery-card-visual group bg-white dark:bg-gray-850 border border-gray-200 dark:border-gray-800/80 hover:border-indigo-500 dark:hover:border-indigo-500/50 rounded-xl overflow-hidden transition-[border-color,box-shadow,transform] duration-200 hover:shadow-xl hover:shadow-indigo-500/10 flex flex-col cursor-pointer relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selecting && selectedIds.has(chain.id) || syncSelection.selecting && syncSelection.selected.has(chain.id) ? '!border-indigo-500 ring-2 ring-indigo-500/20' : ''} ${syncSelection.selecting && !isStChatu8ExportableChain(chain) ? '!cursor-default opacity-60' : ''}`}>
-      {syncSelection.selecting && syncSelection.available.has(chain.id) && <span aria-hidden="true" className={`absolute right-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-lg border shadow-sm ${syncSelection.selected.has(chain.id) ? 'border-indigo-500 bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 text-white' : 'border-gray-400 bg-white/90 text-transparent dark:border-gray-500 dark:bg-gray-900/90'}`}><Check className="h-4 w-4" /></span>}
-      {syncSelection.selecting && !isStChatu8ExportableChain(chain) && <span className="absolute right-2 top-2 z-10 rounded-lg bg-white/90 px-2 py-1 text-xs text-gray-500 shadow-sm dark:bg-gray-900/90 dark:text-gray-400">{t("仅 V4.5 / V5")}</span>}
-
+      className={`appearance-group mobile-gallery-item gallery-image-card group bg-white dark:bg-gray-850 border border-gray-200 dark:border-gray-800/80 hover:border-indigo-500 dark:hover:border-indigo-500/50 rounded-xl overflow-hidden transition-[border-color,box-shadow,transform] duration-200 hover:shadow-xl hover:shadow-indigo-500/10 flex flex-col cursor-pointer relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selecting && selectedIds.has(chain.id) || syncSelection.selecting && syncSelection.selected.has(chain.id) ? '!border-indigo-500 ring-2 ring-indigo-500/20' : ''} ${syncUnavailableInPick ? '!cursor-default opacity-65' : ''}`}>
+      {/* 磨砂标题遮罩只包裹封面与标题层，避免溢出压黑底部的同步操作条。 */}
+      <div className="gallery-card-visual relative flex min-w-0 flex-1 flex-col">
       {/* Preview Image */}
       <div
           className="appearance-media mobile-gallery-frame md:aspect-square bg-gray-200 dark:bg-gray-900 relative border-b border-gray-200 dark:border-gray-700 overflow-hidden flex items-center justify-center"
           style={{ '--mobile-image-ratio': String(chainPreviewRatio(chain, previewRatios[chain.id])) } as React.CSSProperties}
       >
-          {selecting && <span aria-hidden="true" className={`absolute left-2 top-2 z-20 flex h-7 w-7 items-center justify-center rounded-full border shadow backdrop-blur ${selectedIds.has(chain.id) ? 'border-indigo-500 bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 text-white' : 'border-white/80 bg-black/35 text-transparent'}`}><Check className="h-4 w-4" /></span>}
+          {(selecting || (syncSelection.selecting && syncSelection.available.has(chain.id))) && (
+            <span aria-hidden="true" className={`absolute left-2 top-2 z-20 flex h-7 w-7 items-center justify-center rounded-full border shadow backdrop-blur ${(selecting ? selectedIds.has(chain.id) : syncSelection.selected.has(chain.id)) ? 'border-indigo-500 bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 text-white' : 'border-white/80 bg-black/35 text-transparent'}`}>
+              <Check className="h-4 w-4" />
+            </span>
+          )}
+          {syncUnavailableInPick && (
+            <span className={`absolute left-2 top-2 z-20 rounded-full px-2 py-0.5 text-micro font-semibold shadow-sm backdrop-blur ${syncPickPillTone}`}>
+              {!isStChatu8ExportableChain(chain) ? t("仅 V4.5 / V5") : wisdomEntryLabel(syncEntry!, syncSelection.target)}
+            </span>
+          )}
           {!selecting && !syncSelection.open && !isGuest && <div data-card-action="true" data-image-action-left className="hover-reveal-md absolute left-2 top-2 z-20">
             <button type="button" onClick={event => { event.stopPropagation(); void handleDelete(chain); }} className={`${IMAGE_CARD_ACTION_CLASS} ${IMAGE_CARD_ACTION_TONE.delete} inline-flex items-center justify-center`} aria-label={t('删除：{0}', [chain.name])} title={t('删除')}><Trash2 className="h-4 w-4" /></button>
           </div>}
@@ -534,20 +575,56 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
           <GalleryModelBadge model={chain.params?.model} className="ml-1" />
         </div>
       </div>
-      {syncSelection.open && syncSelection.entries.has(chain.id) && <div className="border-t border-gray-100 px-3 py-2 dark:border-gray-800" onClick={event => event.stopPropagation()}>
-        <div className="flex items-center justify-between gap-2">
-          <span className={`truncate text-xs font-medium ${syncSelection.entries.get(chain.id)?.status === 'synced' ? 'text-emerald-700 dark:text-emerald-400' : 'text-gray-500 dark:text-gray-400'}`}>{wisdomEntryLabel(syncSelection.entries.get(chain.id)!, syncSelection.target)}</span>
-          {syncSelection.view !== 'pick' && <div className="flex flex-none gap-2">
-            {syncSelection.entries.get(chain.id)?.status === 'pending' ? <>
-              {syncSelection.entries.get(chain.id)?.error && isStChatu8ExportableChain(chain) && <button type="button" disabled={syncSelection.busy} onClick={() => void syncSelection.actOnEntries('requeue', [chain.id])} className="min-h-8 text-xs text-indigo-600 disabled:opacity-40 dark:text-indigo-300" aria-label={t("重试：{0}", [chain.name])}>{t("重试")}</button>}
-              <button type="button" disabled={syncSelection.busy} onClick={() => void syncSelection.actOnEntries('remove', [chain.id])} className="min-h-8 text-xs text-gray-500 hover:text-gray-900 disabled:opacity-40 dark:text-gray-400 dark:hover:text-white" aria-label={t("移出待同步：{0}", [chain.name])}>{t("移出")}</button>
-            </> : <button type="button" disabled={syncSelection.busy || !isStChatu8ExportableChain(chain)} onClick={() => void syncSelection.actOnEntries('requeue', [chain.id])} className="min-h-8 text-xs text-indigo-600 disabled:opacity-40 dark:text-indigo-300" aria-label={t("重新加入待同步：{0}", [chain.name])}>{t("重新加入")}</button>}
-          </div>}
+      </div>
+      {showSyncFooter && syncEntry && (
+        <div className="relative z-[3] border-t border-gray-200/80 bg-white px-2.5 py-2 dark:border-gray-800 dark:bg-gray-850" onClick={event => event.stopPropagation()}>
+          <div className="flex items-center justify-between gap-2">
+            <span className={`inline-flex min-w-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-micro font-semibold ${syncBadgeTone}`}>
+              <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${syncDotTone}`} />
+              <span className="truncate">{wisdomEntryLabel(syncEntry, syncSelection.target)}</span>
+            </span>
+            <div className="flex flex-none items-center gap-1.5">
+              {syncEntry.status === 'pending' ? (
+                <>
+                  {syncEntry.error && isStChatu8ExportableChain(chain) && (
+                    <button
+                      type="button"
+                      disabled={syncSelection.busy}
+                      onClick={() => void syncSelection.actOnEntries('requeue', [chain.id])}
+                      className="mobile-touch inline-flex h-7 items-center rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-950/80"
+                      aria-label={t("重试：{0}", [chain.name])}
+                    >
+                      {t("重试")}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={syncSelection.busy}
+                    onClick={() => void syncSelection.actOnEntries('remove', [chain.id])}
+                    className="mobile-touch inline-flex h-7 items-center rounded-lg border border-gray-200 bg-gray-50 px-2.5 text-xs font-semibold text-gray-600 transition hover:border-gray-300 hover:bg-gray-100 hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-300 dark:hover:border-gray-600 dark:hover:bg-gray-800 dark:hover:text-white"
+                    aria-label={t("移出待同步：{0}", [chain.name])}
+                  >
+                    {t("移出")}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={syncSelection.busy || !isStChatu8ExportableChain(chain)}
+                  onClick={() => void syncSelection.actOnEntries('requeue', [chain.id])}
+                  className="mobile-touch inline-flex h-7 items-center rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-950/80"
+                  aria-label={t("重新加入待同步：{0}", [chain.name])}
+                >
+                  {t("重新加入")}
+                </button>
+              )}
+            </div>
+          </div>
+          {syncEntry.error && <p className="mt-1.5 truncate text-xs text-red-600 dark:text-red-400" title={t(syncEntry.error)}>{t(syncEntry.error)}</p>}
+          {!isStChatu8ExportableChain(chain) && <p className="mt-1 text-xs text-gray-400">{t("当前模型不可同步")}</p>}
+          {syncSelection.view === 'records' && <p className="mt-1 truncate text-micro text-gray-400 dark:text-gray-500">{t("最近核对 {0}", [new Date(syncEntry.lastVerifiedAt).toLocaleString(getLanguage())])}</p>}
         </div>
-        {syncSelection.entries.get(chain.id)?.error && <p className="truncate text-xs text-red-500" title={t(syncSelection.entries.get(chain.id)?.error)}>{t(syncSelection.entries.get(chain.id)?.error)}</p>}
-        {!isStChatu8ExportableChain(chain) && <p className="text-xs text-gray-400">{t("当前模型不可同步")}</p>}
-        {syncSelection.view === 'records' && <p className="truncate text-micro text-gray-400">{t("最近核对 {0}", [new Date(syncSelection.entries.get(chain.id)!.lastVerifiedAt).toLocaleString(getLanguage())])}</p>}
-      </div>}
+      )}
     </PressRevealSurface>
     );
   };
@@ -556,23 +633,22 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
   const createLabel = type === 'character' ? '新建自定义角色' : '新建风格串';
   const filterCount = Number(Boolean(selectedModel)) + Number(favOnly) + Number(untestedOnly) + Number(vibesOnly) + Number(characterRefsOnly) + selectedTags.size;
   const filtersActive = filterCount > 0 || sortOption !== 'updated_desc';
-  const countCaptionFiltered = filterCount > 0 || !!searchTerm || syncSelection.open && syncSelection.view !== 'pick';
-  const countCaptionTotal = syncSelection.open && syncSelection.view !== 'pick'
-    ? typeChains.filter(chain => syncSelection.accepts(chain.id)).length
-    : typeChains.length;
   const resetFilters = () => {
     setSelectedModel(''); setFavOnly(false); setUntestedOnly(false); setVibesOnly(false); setCharacterRefsOnly(false); setSortOption('updated_desc'); setRandomOrder(new Map()); setRandomNonce(0); setSelectedTags(new Set()); setTagSearch('');
     // 重置浏览条件时把文件夹也带回「全部」，避免清完筛选仍被目录限制、看到空列表找不到原因。
     if (type === 'style' && !isGuest) selectFolder('*');
   };
   const emptyFiltersActive = filterCount > 0 || Boolean(searchTerm) || (type === 'style' && !isGuest && activeFolder !== '*');
+  const syncHint = (selection: typeof chatu8SyncSelection) => selection.open
+    ? (selection.savedCount > 0 ? `已开启 · 待同步 ${selection.savedCount}` : '已开启 · 点击退出')
+    : (selection.savedCount > 0 ? `待同步 ${selection.savedCount}` : '');
   /** 桌面低频操作：与手机「更多」同一套条目，只是换成锚定浮层而不是底部弹层。 */
   const desktopOverflowItems: ToolbarOverflowItem[] = [
     ...(!isGuest && type === 'style' ? [{ label: '查找相似', icon: <ScanSearch />, onClick: () => setSimilarityOpen(true) }] : []),
     ...(!isGuest && type === 'style' ? [{ label: '风格串分享包', icon: <Package />, onClick: () => setBundleScope('all') }] : []),
     ...(!isGuest && type === 'style' ? [{ label: '批量导入', icon: <FolderDown />, onClick: () => setIsFolderImportOpen(true) }] : []),
-    ...(canSyncChatu8 ? [{ label: '智慧姬同步', hint: chatu8SyncSelection.savedCount > 0 ? `待同步 ${chatu8SyncSelection.savedCount}` : '', icon: <Link2 />, onClick: () => toggleSyncTarget('st-chatu8'), disabled: chatu8SyncSelection.busy && !chatu8SyncSelection.open }] : []),
-    ...(canSyncBaiBai ? [{ label: '柏宝绘同步', hint: baiBaiSyncSelection.savedCount > 0 ? `待同步 ${baiBaiSyncSelection.savedCount}` : '', icon: <Link2 />, onClick: () => toggleSyncTarget('st-baibai'), disabled: baiBaiSyncSelection.busy && !baiBaiSyncSelection.open }] : []),
+    ...(canSyncChatu8 ? [{ label: '智绘姬同步', hint: syncHint(chatu8SyncSelection), icon: <Link2 />, onClick: () => toggleSyncTarget('st-chatu8'), disabled: chatu8SyncSelection.busy && !chatu8SyncSelection.open }] : []),
+    ...(canSyncBaiBai ? [{ label: '柏宝绘同步', hint: syncHint(baiBaiSyncSelection), icon: <Link2 />, onClick: () => toggleSyncTarget('st-baibai'), disabled: baiBaiSyncSelection.busy && !baiBaiSyncSelection.open }] : []),
   ];
   // 桌面弹层与手机抽屉共享筛选内容，切换视图也保持同一份筛选状态。
   const renderFilterContent = (close: () => void, mobile: boolean) => <div className="space-y-3.5">
@@ -613,7 +689,7 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
           </div>
           <ToolbarSearch value={searchTerm} loading={isLoading && filteredChains.length > 0} trailing={!loadError && (!isLoading || filteredChains.length > 0) && <ToolbarCountBadge inline total={filteredChains.length} loaded={Math.min(visibleCount, filteredChains.length)} />} onChange={event => setSearchTerm(event.target.value)} placeholder={t("搜索{0}", [title])} containerClassName="min-w-0 flex-1 md:max-w-none!" />
           {!isGuest && type === 'style' && onOpenRoll && <ToolbarButton data-agent-action="browse" aria-label={t('Roll 串')} title={t('Roll 串')} onClick={onOpenRoll} className="mobile-touch md:hidden !px-2.5"><Dice5 className="h-4 w-4" /></ToolbarButton>}
-          {!isGuest && type === 'style' && onBulkDelete && (selecting ? (
+          {!isGuest && type === 'style' && (selecting && onBulkDelete ? (
             <SelectionActionMenu
               selectedCount={selectedChains.length}
               countLabel={t('已选 {0} 条', [selectedChains.length])}
@@ -648,14 +724,21 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
                 },
               ]}
             />
-          ) : (
+          ) : canSync && syncSelection.open ? (
+            <WisdomSyncToolbar
+              sync={syncSelection}
+              filteredIds={filteredChains.map(chain => chain.id)}
+              availableTargets={availableSyncTargets}
+              onSwitchTarget={switchSyncTarget}
+            />
+          ) : onBulkDelete ? (
             <ToolbarButton className="max-md:hidden xl:min-w-[92px]" aria-label={t('批量选择风格串')} title={t('批量选择风格串')} disabled={syncSelection.busy} onClick={beginSelection}>
               <ListChecks className="h-4 w-4" /><span className="toolbar-responsive-label hidden xl:inline">{t('多选')}</span>
             </ToolbarButton>
-          ))}
+          ) : null)}
           {!isGuest && <div className="flex flex-none items-center gap-1 md:gap-2">
             {type === 'style' && <div className="flex max-md:hidden"><StyleCollectorControl onSaved={onRefresh} notify={notify} /></div>}
-            <ToolbarButton tone="primary" onClick={() => setIsModalOpen(true)} aria-label={t(createLabel)} title={t(createLabel)} className="mobile-touch !px-2.5 md:!px-3"><Plus className="h-4 w-4" /><span className="toolbar-responsive-label hidden xl:inline">{t(createLabel)}</span></ToolbarButton>
+            <ToolbarButton tone={selecting || syncSelection.open ? 'neutral' : 'primary'} onClick={() => setIsModalOpen(true)} aria-label={t(createLabel)} title={t(createLabel)} className="mobile-touch !px-2.5 md:!px-3"><Plus className="h-4 w-4" /><span className="toolbar-responsive-label hidden xl:inline">{t(createLabel)}</span></ToolbarButton>
             <ToolbarOverflowMenu className="max-md:hidden" items={desktopOverflowItems} />
           </div>}
           {/* 手机顶栏只留文件夹、搜索、筛选、新建；其余低频操作收进「更多」，不再挤出屏幕。 */}
@@ -664,12 +747,10 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
             ...(!isGuest && type === 'style' ? [{ label: '查找相似', icon: <ScanSearch />, onClick: () => setSimilarityOpen(true) }] : []),
             ...(!isGuest && type === 'style' ? [{ label: '风格串分享包', icon: <Package />, onClick: () => setBundleScope('all') }] : []),
             ...(!isGuest && type === 'style' ? [{ label: '批量导入', icon: <FolderDown />, onClick: () => setIsFolderImportOpen(true) }] : []),
-            ...(canSyncChatu8 ? [{ label: '智慧姬同步', hint: chatu8SyncSelection.savedCount > 0 ? `待同步 ${chatu8SyncSelection.savedCount}` : '', icon: <Link2 />, onClick: () => toggleSyncTarget('st-chatu8'), disabled: chatu8SyncSelection.busy && !chatu8SyncSelection.open }] : []),
-            ...(canSyncBaiBai ? [{ label: '柏宝绘同步', hint: baiBaiSyncSelection.savedCount > 0 ? `待同步 ${baiBaiSyncSelection.savedCount}` : '', icon: <Link2 />, onClick: () => toggleSyncTarget('st-baibai'), disabled: baiBaiSyncSelection.busy && !baiBaiSyncSelection.open }] : []),
+            ...(canSyncChatu8 ? [{ label: '智绘姬同步', hint: syncHint(chatu8SyncSelection), icon: <Link2 />, onClick: () => toggleSyncTarget('st-chatu8'), disabled: chatu8SyncSelection.busy && !chatu8SyncSelection.open }] : []),
+            ...(canSyncBaiBai ? [{ label: '柏宝绘同步', hint: syncHint(baiBaiSyncSelection), icon: <Link2 />, onClick: () => toggleSyncTarget('st-baibai'), disabled: baiBaiSyncSelection.busy && !baiBaiSyncSelection.open }] : []),
           ]} className="md:hidden" />
         </WorkspaceToolbar>
-
-        {!selecting && canSync && syncSelection.open && <WisdomSyncToolbar sync={syncSelection} filteredIds={filteredChains.map(chain => chain.id)} availableTargets={availableSyncTargets} onSwitchTarget={switchSyncTarget} />}
 
         </WorkspaceChrome>
         <div data-workspace-body className="flex min-h-0 flex-1 flex-col md:flex-row">
@@ -683,7 +764,7 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
             </WorkspacePageState>
           ) : (
             <WorkspacePageState className={syncSelection.open ? "py-8 text-center text-gray-500 dark:text-gray-400" : "appearance-group text-center py-20 bg-white/75 dark:bg-gray-850/60 rounded-2xl border-2 border-dashed border-gray-300 dark:border-gray-700"}>
-              <p className="text-gray-500 text-sm mb-4">{syncSelection.open ? syncSelection.view === 'pending' ? t("没有符合筛选条件的待同步风格串，可在「挑选风格串」中加入。") : syncSelection.view === 'records' ? t("没有符合筛选条件的同步记录，接收确认后会显示在这里。") : t("没有符合筛选条件的风格串。") : t("暂无数据")}</p>
+              <p className="text-gray-500 text-sm mb-4">{syncSelection.open ? syncSelection.view === 'pending' ? t("暂无待同步的风格串，可在同步面板切换「挑选」加入。") : syncSelection.view === 'records' ? t("暂无同步记录，接收确认后会显示在这里。") : t("暂无可同步的风格串。") : t("暂无数据")}</p>
               {!isGuest && !selecting && !syncSelection.open && <button onClick={() => setIsModalOpen(true)} className="text-indigo-600 dark:text-indigo-400 hover:text-indigo-500 font-medium">{t(createLabel)}</button>}
             </WorkspacePageState>
           ) : (

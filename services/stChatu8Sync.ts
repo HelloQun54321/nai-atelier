@@ -10,11 +10,11 @@ export type WisdomSyncView = 'pick' | 'pending' | 'records';
 const TARGET_META: Record<StSyncTarget, { path: string; label: string; invalidMsg: string; loadFailMsg: string; updateFailMsg: string; enqueueOkMsg: string }> = {
   'st-chatu8': {
     path: '/st-chatu8/workspace',
-    label: '智慧姬',
-    invalidMsg: '智慧姬同步列表响应无效',
-    loadFailMsg: '读取智慧姬同步列表失败',
-    updateFailMsg: '更新智慧姬同步列表失败',
-    enqueueOkMsg: '已加入待同步，等待智慧姬接收确认',
+    label: '智绘姬',
+    invalidMsg: '智绘姬同步列表响应无效',
+    loadFailMsg: '读取智绘姬同步列表失败',
+    updateFailMsg: '更新智绘姬同步列表失败',
+    enqueueOkMsg: '已加入待同步，等待智绘姬接收确认',
   },
   'st-baibai': {
     path: '/st-baibai/workspace',
@@ -121,4 +121,4 @@ export function useStChatu8Selection(enabled: boolean, chains: PromptChain[], no
 
 export type WisdomSyncSelection = ReturnType<typeof useStBridgeSelection>;
 export const wisdomEntryLabel = (entry: StSyncEntry, target: StSyncTarget = 'st-chatu8') =>
-  entry.status === 'synced' ? '已同步' : entry.status === 'removed' ? (target === 'st-baibai' ? '柏宝绘中已移除' : '智慧姬中已移除') : entry.error ? '等待重试' : '待同步';
+  entry.status === 'synced' ? '已同步' : entry.status === 'removed' ? (target === 'st-baibai' ? '柏宝绘中已移除' : '智绘姬中已移除') : entry.error ? '等待重试' : '待同步';
