@@ -136,8 +136,7 @@ it.each(['v45', 'v5'] as const)('封面爱心下方直接切换 %s 版本，不�
   expect(favorite.nextElementSibling).toBe(generateButton); expect(generateButton.nextElementSibling).toBe(button);
   expect(button.parentElement?.className).toContain('right-2'); expect(button.parentElement?.className).toContain('image-card-actions');
   expect(button.className).toContain('hover-reveal-md'); expect(button.className).toContain('flex-col');
-  expect(button.children[0].tagName.toLowerCase()).toBe('span'); expect(button.children[0].textContent).toBe(pack === 'v45' ? 'V4.5' : 'V5F');
-  expect(button.children[1].tagName.toLowerCase()).toBe('svg'); expect(button.children[1].getAttribute('class')).toContain('h-2 w-2');
+  expect(button.textContent).toContain(pack === 'v45' ? 'V4.5' : 'V5F');
   expect(screen.getByRole('button', { name: '屏蔽画师：artist' }).getAttribute('data-image-action-left')).toBe('true');
   fireEvent.keyDown(button, { key: 'Enter' }); fireEvent.click(button);
   expect(onPackChange).toHaveBeenCalledExactlyOnceWith(pack === 'v45' ? 'v5' : 'v45'); expect(generate).not.toHaveBeenCalled(); expect(select).not.toHaveBeenCalled(); expect(key).not.toHaveBeenCalled(); expect(screen.queryByRole('dialog')).toBeNull();

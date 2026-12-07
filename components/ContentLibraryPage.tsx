@@ -1,6 +1,6 @@
 import { t, useLanguage } from '../services/i18n';
 import React, { Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { ClipboardPaste, Dice5, Image as ImageIcon, ImagePlus, ListChecks, Plus, Sparkles, Wand2, X } from 'lucide-react';
+import { ClipboardPaste, Dice5, Image as ImageIcon, ImagePlus, ListChecks, Plus, Sparkles, WandSparkles, X } from 'lucide-react';
 import { IconButton, PageSpinner, ToolbarButton, WorkspaceChrome, WorkspaceToolbar } from './DesignSystem';
 import { ToolbarOverflowMenu } from './ToolbarOverflowMenu';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
@@ -176,7 +176,7 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
   const browseOverflowItems: ToolbarOverflowItem[] = [
     ...(mobile && hasSelectionStarter && !selecting ? [{ label: '多选', icon: <ListChecks />, onClick: () => selectionStarterRef.current?.(), disabled: !canStartSelection }] : []),
     ...(onGenerateCreate ? [{ label: 'AI 生成片段', icon: <Sparkles />, onClick: () => setGenerateOpen(true) }] : []),
-    ...(onExtractSave ? [{ label: 'AI 提取分类', icon: <Wand2 />, onClick: () => setExtractOpen(true) }] : []),
+    ...(onExtractSave ? [{ label: 'AI 提取分类', icon: <WandSparkles />, onClick: () => setExtractOpen(true) }] : []),
     ...(onCapture ? [{ label: '图片反推 Tag', hint: '从图片反推 Tag 并新建条目', icon: <ImagePlus />, onClick: () => setReverseOpen(true) }] : []),
     ...(hasCoverSettingsOpener ? [{ label: '封面生成设置', icon: <ImageIcon />, onClick: () => coverSettingsOpenerRef.current?.() }] : []),
   ];

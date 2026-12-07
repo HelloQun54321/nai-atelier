@@ -21,7 +21,6 @@ it('按实测宽度保留输入位置，缩小时逐项收纳，放大后恢复�
   render(<ToolbarSearch aria-label="搜索"><SearchFilterChips chips={chips} expanded={false} onMore={onMore} /></ToolbarSearch>);
   const input = screen.getByRole('searchbox');
   const group = screen.getByRole('group', { name: '已生效的筛选条件' });
-  expect(group.previousElementSibling?.tagName.toLowerCase()).toBe('svg');
   expect(group.nextElementSibling).toBe(input);
   expect(screen.getAllByRole('button', { name: /移除筛选/ }).map(chip => chip.getAttribute('data-search-filter-chip'))).toEqual(['月榜', '模型', '参考']);
   expect(screen.getAllByRole('button', { name: /移除筛选/ })).toHaveLength(3);

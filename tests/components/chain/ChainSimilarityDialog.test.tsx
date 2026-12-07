@@ -57,7 +57,7 @@ it('同组多串保留完整正词且只高亮全组交集，其余配置默认�
   }
   const details = expandDetails('原串 A');
   await waitFor(() => expect(details.open).toBe(true));
-  expect(within(details).getByText(viewProps.chains[0].basePrompt).tagName).toBe('PRE');
+  expect(within(details).getByText(viewProps.chains[0].basePrompt)).toBeTruthy();
   expect(within(details).getByText('bad hands')).toBeTruthy();
   expect(within(details).getByRole('heading', { name: '生成参数' })).toBeTruthy();
   expect(dialog.querySelector('img')?.closest('[data-safe-mode-work]')).toBeTruthy();

@@ -8,7 +8,7 @@ import {
   RotateCcw,
   Trash2,
   Upload,
-  Wand2,
+  WandSparkles,
 } from 'lucide-react';
 import type { PromptChain } from '../../types';
 import { t } from '../../services/i18n';
@@ -701,7 +701,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                     onClick={() => onGeneratePanel(activePanel.id)}
                     className="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    <Wand2 className="h-4 w-4 flex-none" />
+                    <WandSparkles className="h-4 w-4 flex-none" />
                     <span className="truncate">{t('生成当前格')}</span>
                     <span className="hidden rounded-md bg-white/15 px-1.5 py-0.5 text-[11px] font-medium sm:inline">
                       {activePanel.name}

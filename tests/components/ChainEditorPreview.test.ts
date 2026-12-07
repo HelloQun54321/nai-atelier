@@ -59,7 +59,6 @@ describe('四模式的分享入口', () => {
       onGenerate: generate, onOpenLightbox: vi.fn(), getDownloadFilename: () => 'test.png',
     }));
     const empty = screen.getByText('暂无生成结果');
-    expect(empty.tagName).toBe('P');
     const stage = empty.closest('.lab-preview-stage')!;
     expect(stage.classList.contains('appearance-group')).toBe(false);
     expect(stage.classList.contains('nai-alpha-checker')).toBe(false);

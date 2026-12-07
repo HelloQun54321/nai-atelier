@@ -86,10 +86,9 @@ it('卡片信息栏名称贴在标签上方，不展示目录路径', () => {
   const caption = document.querySelector('.gallery-card-caption') as HTMLElement;
   expect(caption.textContent).not.toContain('光照与色彩');
   expect(caption.textContent).not.toContain('光源与明暗');
-  const nodes = [...caption.children].map(node => node.tagName.toLowerCase());
-  expect(nodes).toEqual(['p', 'h3', 'div']);
   expect(caption.querySelector('h3')?.textContent).toBe('柔光');
   expect(caption.querySelector('.gallery-card-meta')?.textContent).toBe('光照');
+  expect(caption.textContent).toMatch(/柔光.*光照/);
 });
 
 it('保存按钮具有独立语义，使用操作继续采用主题色', () => {

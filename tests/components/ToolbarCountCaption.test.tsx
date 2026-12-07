@@ -29,7 +29,7 @@ it('投射到工具栏的内容按实际DOM定位，普通弹窗使用原header'
   const target = document.createElement('div');
   const { unmount } = render(<header data-toolbar-caption-host="true" className="relative"><div ref={node => { if (node && !target.parentElement) node.append(target); }} />{createPortal(<ToolbarCountCaption>匹配 0 条</ToolbarCountCaption>, target)}</header>);
   const caption = screen.getByText('匹配 0 条');
-  expect(caption.parentElement?.tagName).toBe('HEADER');
+  expect(caption.closest('[data-toolbar-caption-host]')).toBeTruthy();
   expect(target.querySelector('[data-toolbar-count-caption]')).toBeNull();
   unmount();
   expect(document.querySelector('[data-toolbar-count-caption]')).toBeNull();

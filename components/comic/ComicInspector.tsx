@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { MessageCircle, Palette, Sparkles, Wand2 } from 'lucide-react';
+import { MessageCircle, Palette, Sparkles, WandSparkles } from 'lucide-react';
 import type { LocalGenItem, PromptChain } from '../../types';
 import { t, useLanguage } from '../../services/i18n';
 import type { ComicStoryboardAiConfig } from '../../services/promptAgent';
@@ -278,7 +278,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
       >
         {([
           { id: 'style', step: 1, label: t('画风设定'), icon: Palette },
-          { id: 'panel', step: 2, label: t('分镜生图'), icon: draft.creationMode === 'ai-page' ? Sparkles : Wand2 },
+          { id: 'panel', step: 2, label: t('分镜生图'), icon: draft.creationMode === 'ai-page' ? Sparkles : WandSparkles },
           { id: 'layers', step: 3, label: t('气泡嵌字'), badge: overlayCount > 0 ? overlayCount : undefined, icon: MessageCircle },
         ] as Array<{ id: ComicInspectorTab; step: number; label: string; badge?: number; icon: React.ElementType }>).map(tab => {
           const active = activeTab === tab.id;

@@ -549,7 +549,7 @@ describe('TagAutocompleteTextarea 输入优先交互', () => {
     const textarea = screen.getByRole('combobox', { name: 'Prompt' }) as HTMLTextAreaElement;
     fireEvent.doubleClick(within(zone).getByText('alpha'));
     const input = screen.getByRole('combobox', { name: '修改提示词' }) as HTMLTextAreaElement;
-    expect(input.tagName).toBe('TEXTAREA');
+    expect(input instanceof HTMLTextAreaElement).toBe(true);
     const draft = 'a_long_tag_with_many_details_'.repeat(8) + '\nanother complete tag';
     fireEvent.change(input, { target: { value: draft } });
     fireEvent.doubleClick(input);

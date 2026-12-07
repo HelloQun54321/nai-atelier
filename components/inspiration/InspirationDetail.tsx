@@ -10,7 +10,7 @@ import {
   ImagePlus,
   Pencil,
   Plus,
-  Wand2,
+  WandSparkles,
   X,
 } from 'lucide-react';
 import { ImageEditOperation, Inspiration, InspirationBoard, User } from '../../types';
@@ -481,7 +481,7 @@ export const InspirationDetail = React.memo(function InspirationDetail({
                         onClick={() => { setLabMenuOpen(false); void importAsBaseImage('inpaint'); }}
                         className="mobile-touch flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
                       >
-                        <Wand2 className="h-3.5 w-3.5 text-indigo-500" />
+                        <WandSparkles className="h-3.5 w-3.5 text-indigo-500" />
                         {t("底图：局部重绘")}</button>
                       <button
                         type="button"

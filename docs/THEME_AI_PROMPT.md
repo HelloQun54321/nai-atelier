@@ -74,7 +74,7 @@ duration: 100～400，ms 共用控件过渡与窗口入场时长。
 motionCurve: "smooth" 或 "spring"，后者是轻微回弹的三次贝塞尔曲线。
 
 参数关系和实现边界：
-- details 顶层是共用值；details.light 和 details.dark 可逐字段覆盖上述数字参数及 accentColor（六位颜色）。未填继承共用值；fontFamily、material、controlStyle、motionCurve 只在顶层填写。不支持逐组件 CSS。
+- details 顶层是共用值；details.light 和 details.dark 可逐字段覆盖上述数字参数（未填继承共用值；强调色统一由用户全局偏好决定，不在 details.light / details.dark 中设置 accentColor；fontFamily、material、controlStyle、motionCurve 只在顶层填写）。不支持逐组件 CSS。
 - fontScale 为 small / standard / large 时，在 fontSize 上分别乘 15/16、1、17/16；density 为 compact / standard / comfortable 时，在 spacing、controlHeight、toolbarHeight 上分别乘 0.9、1、1.1。请避免重复压缩造成过小文字和拥挤控件。
 - surfaces: solid 关闭玻璃；减少／关闭动效、系统减少动效和减少透明度优先。鼠标光照和按压缩放只在完整动效与鼠标条件下启用；追光仅用于中性按钮的小范围反光及侧栏／工具栏的弱反射，大面板与内容区不追光。
 - 折射只处理导航／公共浮层下的背景，不改变作品或 Canvas 像素。设置和操作窗口内部避免多重叠加玻璃。

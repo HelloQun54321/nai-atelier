@@ -14,7 +14,7 @@ import {
   Sparkles,
   Trash2,
   UserPlus,
-  Wand2,
+  WandSparkles,
   X,
 } from 'lucide-react';
 import type { PromptChain } from '../../types';
@@ -1006,7 +1006,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                 aria-pressed={Boolean(inpaintDraft)}
                 className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition disabled:opacity-50 ${inpaintDraft ? 'border-rose-500 bg-rose-50 text-rose-700 dark:border-rose-500 dark:bg-rose-950/50 dark:text-rose-200' : 'border-gray-200 bg-white text-gray-700 hover:border-rose-400 hover:text-rose-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200'}`}
               >
-                <Wand2 className="h-3.5 w-3.5 text-rose-500" />
+                <WandSparkles className="h-3.5 w-3.5 text-rose-500" />
                 <span>{inpaintDraft ? t('重绘模式中') : t('单格局部重绘')}</span>
               </button>
             </div>
@@ -1212,7 +1212,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                   onClick={onRunInpaint}
                   className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-rose-500 disabled:opacity-50"
                 >
-                  {inpaintingAiPage ? <InlineSpinner className="h-3.5 w-3.5 text-white" /> : <Wand2 className="h-3.5 w-3.5" />}
+                  {inpaintingAiPage ? <InlineSpinner className="h-3.5 w-3.5 text-white" /> : <WandSparkles className="h-3.5 w-3.5" />}
                   <span>{inpaintingAiPage ? (aiGenerationStageText || t('局部重绘中…')) : t('重绘选中区域')}</span>
                 </button>
               </div>

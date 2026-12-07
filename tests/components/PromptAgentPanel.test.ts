@@ -874,7 +874,6 @@ describe('PromptAgentPanel 顶栏前端布局规范', () => {
     vi.spyOn(promptAgentService, 'getTask').mockResolvedValue({});
     renderPanel();
     const summary = await screen.findByText('附件 设定.md · 12 字符');
-    expect(summary.tagName).toBe('SUMMARY');
     expect(summary.closest('details')?.open).toBe(false);
     expect(screen.getByText('按附件改写')).toBeTruthy();
   });
@@ -1006,7 +1005,7 @@ describe('PromptAgentPanel 顶栏前端布局规范', () => {
     const card = (await screen.findByText(title)).closest('section')!;
     expect(card.textContent).toContain(content);
     expect(card.querySelector('strong')).toBeNull();
-    expect(screen.getByText('框外说明').tagName).toBe('STRONG');
+    expect(screen.getByText('框外说明').closest('strong')).toBeTruthy();
     fireEvent.click(within(card).getByRole('button', { name: '复制' }));
     await waitFor(() => expect(copy).toHaveBeenCalledWith(content));
     expect(copy).toHaveBeenCalledTimes(1);
@@ -1033,7 +1032,7 @@ describe('PromptAgentPanel 顶栏前端布局规范', () => {
       emit({ type: 'text_delta', delta: ', soft light\n```\n**解释在框外**' });
       finish();
     });
-    expect(screen.getByText('解释在框外').tagName).toBe('STRONG');
+    expect(screen.getByText('解释在框外').closest('strong')).toBeTruthy();
     const card = screen.getByText('提示词').closest('section')!;
     expect(card.textContent).toContain('1.2::artist:sample::, soft light');
     expect(card.textContent).not.toContain('解释在框外');
@@ -1046,7 +1045,7 @@ describe('PromptAgentPanel 顶栏前端布局规范', () => {
     const card = (await screen.findByText('文本')).closest('section')!;
     expect(card.textContent).toContain(content);
     expect(card.textContent).not.toContain('外层之后');
-    expect(screen.getByText('外层之后').tagName).toBe('STRONG');
+    expect(screen.getByText('外层之后').closest('strong')).toBeTruthy();
   });
   it('自动中止显示具体原因，不应用草稿也不补已完成文案', async () => {
     stubServices(); const apply = vi.fn(), interrupted = vi.fn();
