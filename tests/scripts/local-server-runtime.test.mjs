@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join, resolve, sep } from 'node:path';
-import { mkdtemp, writeFile, readdir, rm, readFile, mkdir } from 'node:fs/promises';
+import { mkdtemp, writeFile, readdir, rm, readFile, mkdir, utimes } from 'node:fs/promises';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir, platform } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
@@ -32,6 +33,42 @@ test('启动依赖检查实际 CLI，缺失时遵循锁文件且不指定包名�
     assert.equal(files.get(join(root, 'package.json')), manifest);
     if (fixture.files.includes(lock)) assert.equal(files.get(lock), locked);
     assert.ok(commands.every(command => !command.includes('wrangler') && !command.includes('--save-dev')));
+  }
+});
+
+test('启动增量构建判断忽略 public/tag-data 变动，但仍响应其他静态资源更新', async () => {
+  const source = await readFile(new URL('../../scripts/local-server.mjs', import.meta.url), 'utf8');
+  const body = source.slice(source.indexOf('const BUILD_OUTPUTS ='), source.indexOf('/** 清理历史 wrangler'));
+  const root = await mkdtemp(join(tmpdir(), 'nai-needs-build-'));
+  try {
+    await mkdir(join(root, 'dist'), { recursive: true });
+    await mkdir(join(root, 'public', 'tag-data'), { recursive: true });
+    await mkdir(join(root, 'public', 'tag-data.staging'), { recursive: true });
+    await writeFile(join(root, 'public', 'app-icon.png'), 'icon');
+    await writeFile(join(root, 'dist', 'index.html'), 'html');
+    await writeFile(join(root, 'dist', '_worker.js'), 'worker');
+    const past = new Date(Date.now() - 60_000);
+    const built = new Date(Date.now() - 30_000);
+    const future = new Date(Date.now() + 10_000);
+    await utimes(join(root, 'public', 'app-icon.png'), past, past);
+    await utimes(join(root, 'dist', 'index.html'), built, built);
+    await utimes(join(root, 'dist', '_worker.js'), built, built);
+    // 模拟词库更新与原子替换同时刷新 tag-data、staging 与 public 目录本身时间戳。
+    await writeFile(join(root, 'public', 'tag-data', 'manifest.json'), '{"count":1}');
+    await writeFile(join(root, 'public', 'tag-data.staging', 'tmp.json'), '{}');
+    await utimes(join(root, 'public', 'tag-data', 'manifest.json'), future, future);
+    await utimes(join(root, 'public', 'tag-data.staging', 'tmp.json'), future, future);
+    await utimes(join(root, 'public'), future, future);
+
+    const needsBuild = new Function('APP_ROOT', 'join', 'existsSync', 'statSync', 'readdirSync', `${body}; return needsBuild;`)(root, join, existsSync, statSync, readdirSync);
+    assert.equal(needsBuild(), false);
+
+    await writeFile(join(root, 'public', 'app-icon.png'), 'icon-v2');
+    await utimes(join(root, 'public', 'app-icon.png'), future, future);
+    assert.equal(needsBuild(), true);
+  } finally {
+    assert.ok(resolve(root).startsWith(resolve(tmpdir()) + sep + 'nai-needs-build-'));
+    await rm(root, { recursive: true, force: true });
   }
 });
 

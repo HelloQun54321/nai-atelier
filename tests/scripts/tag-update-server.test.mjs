@@ -188,3 +188,42 @@ test('更新进行中拒绝删除词库', async () => {
     removeWorkspace(root);
   }
 });
+
+test('源码模式更新词库直接完成，不触发前端或 TypeScript 构建', async () => {
+  const root = createWorkspace('tag-update-source-mode-');
+  const script = join(root, 'synthetic-updater.mjs');
+  await writeFile(script, "console.log('TAG_UPDATE_RESULT=updated');");
+  const prevPackaged = process.env.NAI_PACKAGED;
+  const prevComspec = process.env.comspec;
+  const prevPath = process.env.PATH;
+  delete process.env.NAI_PACKAGED;
+  // 若源码模式仍试图调 npm/cmd 触发前端构建，会因命令不可用直接进入 error 分支。
+  const { startTagUpdateServer: startSourceTagUpdateServer } = await import('../../scripts/tag-update-server.mjs?source-mode');
+  const server = startSourceTagUpdateServer({ port: 0, updateScript: script });
+  try {
+    process.env.comspec = join(root, 'nonexistent-cmd.exe');
+    process.env.PATH = '';
+    await once(server, 'listening');
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const headers = { Origin: 'http://127.0.0.1:3000', 'X-Nai-Local-Control': 'true' };
+    assert.equal((await fetch(`${base}/tag-dictionary`, { method: 'POST', headers })).status, 202);
+    let status;
+    for (let attempt = 0; attempt < 80; attempt++) {
+      status = await (await fetch(`${base}/tag-dictionary`, { headers })).json();
+      if (!status.running) break;
+      await new Promise(done => setTimeout(done, 25));
+    }
+    assert.equal(status.phase, 'completed');
+    assert.equal(status.running, false);
+  } finally {
+    if (prevPackaged === undefined) delete process.env.NAI_PACKAGED;
+    else process.env.NAI_PACKAGED = prevPackaged;
+    if (prevComspec === undefined) delete process.env.comspec;
+    else process.env.comspec = prevComspec;
+    if (prevPath === undefined) delete process.env.PATH;
+    else process.env.PATH = prevPath;
+    server.stopUpdates();
+    await new Promise(done => { server.close(done); server.closeAllConnections(); });
+    removeWorkspace(root);
+  }
+});

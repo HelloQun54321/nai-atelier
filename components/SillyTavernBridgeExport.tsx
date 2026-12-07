@@ -367,8 +367,21 @@ export const SillyTavernBridgeExport: React.FC<SillyTavernBridgeExportProps> = (
     }
     setExporting(true);
     try {
-      // @ts-expect-error Window.showDirectoryPicker is experimental but supported in Chromium
-      const dirHandle = await window.showDirectoryPicker({
+      interface ExportDirectoryHandle {
+        name?: string;
+        getDirectoryHandle: (name: string, options?: { create?: boolean }) => Promise<ExportDirectoryHandle>;
+        getFileHandle: (name: string, options?: { create?: boolean }) => Promise<{
+          createWritable: () => Promise<{ write: (data: string) => Promise<void>; close: () => Promise<void> }>;
+        }>;
+      }
+      const showDirectoryPicker = (window as Window & {
+        showDirectoryPicker?: (options?: { id?: string; mode?: 'read' | 'readwrite' }) => Promise<ExportDirectoryHandle>;
+      }).showDirectoryPicker;
+      if (!showDirectoryPicker) {
+        void handleDownloadZip();
+        return;
+      }
+      const dirHandle = await showDirectoryPicker({
         id: 'sillytavern-extension-export',
         mode: 'readwrite',
       });

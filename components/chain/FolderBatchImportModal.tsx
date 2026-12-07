@@ -978,9 +978,7 @@ export const FolderBatchImportModal: React.FC<FolderBatchImportModalProps> = ({
                 <input
                   ref={folderInputRef} aria-label={t("导入图片文件夹")}
                   type="file"
-                  // @ts-expect-error webkitdirectory is standard for folder picker
-                  webkitdirectory=""
-                  directory=""
+                  {...({ webkitdirectory: '', directory: '' } as unknown as React.InputHTMLAttributes<HTMLInputElement>)}
                   multiple
                   className="hidden"
                   onChange={handleFileInputChange}

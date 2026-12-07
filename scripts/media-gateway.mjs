@@ -3884,8 +3884,9 @@ const serveDistFile = async (req, res, url) => {
   try { pathname = decodeURIComponent(pathname); } catch { return false; }
   if (pathname.includes('..') || pathname.includes('\0')) return false;
   const relative = pathname.replace(/^\/+/, '') || 'index.html';
-  const root = relative.startsWith('tag-data/') && process.env.NAI_TAG_DATA_DIR ? dirname(process.env.NAI_TAG_DATA_DIR)
-    : process.env.NAI_PACKAGED === '1' && relative.startsWith('tag-data/') ? join(process.cwd(), 'public') : DIST_ROOT;
+  const root = relative.startsWith('tag-data/')
+    ? (process.env.NAI_TAG_DATA_DIR ? dirname(process.env.NAI_TAG_DATA_DIR) : join(process.cwd(), 'public'))
+    : DIST_ROOT;
   const filePath = join(root, relative);
   if (!filePath.startsWith(root)) return false;
   let data;

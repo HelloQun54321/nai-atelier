@@ -193,20 +193,24 @@ const BUILD_INPUTS = [
   'package.json', 'package-lock.json', 'tsconfig.json', 'vite.config.ts',
   'components', 'config', 'services', 'worker', 'public'
 ];
+const IGNORED_PUBLIC_ENTRIES = new Set(['tag-data', 'tag-data.staging']);
 
-function getNewestMtime(path) {
-  if (!existsSync(path)) return 0;
-  const stats = statSync(path);
+function getNewestMtime(targetPath, ignoreEntries = null) {
+  if (!existsSync(targetPath)) return 0;
+  const stats = statSync(targetPath);
   if (!stats.isDirectory()) return stats.mtimeMs;
-  return readdirSync(path, { withFileTypes: true }).reduce((latest, entry) => {
-    return Math.max(latest, getNewestMtime(`${path}/${entry.name}`));
-  }, stats.mtimeMs);
+  // 跳过运行时词库目录时，不计父目录自身 mtime（词库原子替换或删除会刷新 public 时间戳）。
+  const initial = ignoreEntries ? 0 : stats.mtimeMs;
+  return readdirSync(targetPath, { withFileTypes: true }).reduce((latest, entry) => {
+    if (ignoreEntries?.has(entry.name)) return latest;
+    return Math.max(latest, getNewestMtime(`${targetPath}/${entry.name}`));
+  }, initial);
 }
 
 function needsBuild() {
   if (BUILD_OUTPUTS.some(path => !existsSync(join(APP_ROOT, path)))) return true;
   const oldestOutput = Math.min(...BUILD_OUTPUTS.map(path => statSync(join(APP_ROOT, path)).mtimeMs));
-  const newestInput = Math.max(...BUILD_INPUTS.map(path => getNewestMtime(join(APP_ROOT, path))));
+  const newestInput = Math.max(...BUILD_INPUTS.map(path => getNewestMtime(join(APP_ROOT, path), path === 'public' ? IGNORED_PUBLIC_ENTRIES : null)));
   return newestInput > oldestOutput;
 }
 /** 清理历史 wrangler pages dev 临时产物：每次 pages dev 都会新建一个 tmp 目录，旧目录不再使用。 */
