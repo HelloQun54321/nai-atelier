@@ -51,7 +51,7 @@
 }
 .npm-bridge-hint { margin: 0; font-size: .75rem; line-height: 1.5; opacity: .6; }
 .npm-bridge-sync:disabled { opacity: .5; cursor: wait; }
-.npm-bridge-summary-status[data-state="success"] { color: var(--SmartThemeQuoteColor); }
+.npm-bridge-summary-status[data-state="success"], .npm-bridge-summary-status[data-state="refresh"] { color: var(--SmartThemeQuoteColor); }
 .npm-bridge-summary-status[data-state="error"], .npm-bridge-summary-status[data-state="pending"] {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--SmartThemeQuoteColor) 45%, transparent);
 }

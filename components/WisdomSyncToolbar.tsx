@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Link2, LoaderCircle, Trash2, X } from 'lucide-react';
+import { ChevronDown, Link2, LoaderCircle, RotateCcw, Trash2, X } from 'lucide-react';
 import { t, useLanguage, getLanguage } from '../services/i18n';
 import { SegmentedControl, ToolbarButton } from './DesignSystem';
 import { AnchoredToolbarPopover } from './ToolbarPopover';
@@ -12,7 +12,7 @@ const SYNC_TOOL_BTN_CLASS =
 
 /**
  * 顶栏弹出式酒馆同步菜单（与 SelectionActionMenu 同构）：
- * 复用主顶栏不额外增加第二顶栏，触发器显示当前目标与数量，点击展开玻璃浮层（手机端底部面板）。
+ * 复用主顶栏不额外增加第二顶栏，挑选／待同步／记录三视图均支持多选批量操作，不触发意外跳转。
  */
 export function WisdomSyncToolbar({
   sync,
@@ -42,18 +42,25 @@ export function WisdomSyncToolbar({
   const verified = sync.lastSnapshotAt
     ? new Date(sync.lastSnapshotAt).toLocaleString(getLanguage(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
     : '';
-  const canSelectFiltered = filteredIds.some(id => sync.available.has(id) && !sync.selected.has(id));
-  const canClearFiltered = filteredIds.some(id => sync.selected.has(id));
+  const selectableSet = sync.selectable ?? sync.available;
+  const canSelectFiltered = filteredIds.some(id => selectableSet.has(id) && !sync.selected.has(id));
+  const hasSelectableInFiltered = filteredIds.some(id => selectableSet.has(id));
   const showTargetSwitcher = Boolean(availableTargets && availableTargets.length > 1 && onSwitchTarget);
 
+  const selectedRetryIds = sync.view === 'pending'
+    ? [...sync.selected].filter(id => Boolean(sync.entries.get(id)?.error))
+    : [];
+
   const hasError = Boolean(sync.error);
-  const hasAccent = sync.view !== 'pick' || sync.selected.size > 0;
+  const hasAccent = sync.selected.size > 0 || sync.view !== 'pick';
   const viewSummary =
-    sync.view === 'pick'
-      ? (sync.selected.size > 0 ? t('已选 {0}', [sync.selected.size]) : t('挑选'))
-      : sync.view === 'pending'
-        ? t('待同步 {0}', [sync.pending.length])
-        : t('记录 {0}', [sync.records.length]);
+    sync.selected.size > 0
+      ? t('已选 {0}', [sync.selected.size])
+      : sync.view === 'pick'
+        ? t('挑选')
+        : sync.view === 'pending'
+          ? t('待同步 {0}', [sync.pending.length])
+          : t('记录 {0}', [sync.records.length]);
   const triggerAriaLabel = `${title} · ${viewSummary}`;
 
   const viewOptions: { value: WisdomSyncView; label: string; badge?: number }[] = [
@@ -67,6 +74,51 @@ export function WisdomSyncToolbar({
     { value: 'synced', label: '已同步' },
     { value: 'removed', label: '已移除' },
   ];
+
+  const renderSelectionControls = (hint?: string) => (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2 px-0.5 text-gray-500 dark:text-gray-400">
+        <span>
+          {t('已选 ')}
+          <b className="font-bold tabular-nums text-indigo-600 dark:text-indigo-300">{sync.selected.size}</b>
+          {t(' 条')}
+        </span>
+        {hint && <span className="text-micro text-gray-400 dark:text-gray-500">{hint}</span>}
+      </div>
+      <div className="grid grid-cols-3 gap-1" role="group" aria-label={t('选择范围')}>
+        <button
+          type="button"
+          aria-label={t('全选筛选结果')}
+          title={t('全选筛选结果')}
+          disabled={sync.busy || !canSelectFiltered}
+          onClick={() => sync.setFiltered(filteredIds, true)}
+          className={SYNC_TOOL_BTN_CLASS}
+        >
+          {t('全选')}
+        </button>
+        <button
+          type="button"
+          aria-label={t('反选筛选结果')}
+          title={t('反选筛选结果')}
+          disabled={sync.busy || !hasSelectableInFiltered}
+          onClick={() => sync.invertFiltered(filteredIds)}
+          className={SYNC_TOOL_BTN_CLASS}
+        >
+          {t('反选')}
+        </button>
+        <button
+          type="button"
+          aria-label={t('清空选择')}
+          title={t('清空选择')}
+          disabled={sync.busy || sync.selected.size === 0}
+          onClick={() => sync.clearSelection()}
+          className={SYNC_TOOL_BTN_CLASS}
+        >
+          {t('清空')}
+        </button>
+      </div>
+    </div>
+  );
 
   const menuContent = (
     <div className={mobile ? 'space-y-3' : 'space-y-2.5 p-2'}>
@@ -98,34 +150,7 @@ export function WisdomSyncToolbar({
       <div role="group" aria-label={t('当前同步视图操作')} className="space-y-2 border-t border-gray-200/80 pt-2.5 text-xs dark:border-gray-800">
         {sync.view === 'pick' ? (
           <>
-            <div className="flex items-center justify-between gap-2 px-0.5 text-gray-500 dark:text-gray-400">
-              <span>
-                {t('已选 ')}
-                <b className="font-bold tabular-nums text-indigo-600 dark:text-indigo-300">{sync.selected.size}</b>
-                {t(' 条')}
-              </span>
-              <span className="text-micro text-gray-400 dark:text-gray-500">{t('仅支持 V4.5 / V5')}</span>
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                aria-label={t('全选筛选结果')}
-                disabled={sync.busy || !canSelectFiltered}
-                onClick={() => sync.setFiltered(filteredIds, true)}
-                className={SYNC_TOOL_BTN_CLASS}
-              >
-                {t('全选筛选结果')}
-              </button>
-              <button
-                type="button"
-                aria-label={t('取消筛选结果')}
-                disabled={sync.busy || !canClearFiltered}
-                onClick={() => sync.setFiltered(filteredIds, false)}
-                className={SYNC_TOOL_BTN_CLASS}
-              >
-                {t('取消筛选结果')}
-              </button>
-            </div>
+            {renderSelectionControls(t('仅支持 V4.5 / V5'))}
             <ToolbarButton
               tone="primary"
               disabled={sync.busy || !sync.selected.size}
@@ -141,15 +166,40 @@ export function WisdomSyncToolbar({
               {t(isBaiBai ? '在酒馆连接器点击「立即同步」写入，完成后请刷新酒馆页面' : '在智绘姬点击「立即同步」接收')}
             </p>
             {sync.pending.length > 0 && (
-              <button
-                type="button"
-                disabled={sync.busy}
-                onClick={() => void sync.actOnEntries('remove', sync.pending.map(entry => entry.chainId))}
-                className="mobile-touch flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-200/80 bg-red-50/80 px-2.5 py-2 text-xs font-semibold text-red-600 transition hover:bg-red-100/80 disabled:cursor-not-allowed disabled:opacity-40 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300 dark:hover:bg-red-950/50"
-              >
-                <Trash2 className="h-3.5 w-3.5 shrink-0" />
-                <span>{t('全部移出待同步')}</span>
-              </button>
+              <>
+                {renderSelectionControls()}
+                {selectedRetryIds.length > 0 && (
+                  <ToolbarButton
+                    tone="primary"
+                    disabled={sync.busy}
+                    onClick={() => void sync.actOnEntries('requeue', selectedRetryIds)}
+                    className="mobile-touch !h-9 w-full !text-xs"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                    <span>{t('重试已选（{0}）', [selectedRetryIds.length])}</span>
+                  </ToolbarButton>
+                )}
+                {sync.selected.size > 0 && (
+                  <button
+                    type="button"
+                    disabled={sync.busy}
+                    onClick={() => void sync.removeSelected()}
+                    className="mobile-touch flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-200/80 bg-red-50/80 px-2.5 py-2 text-xs font-semibold text-red-600 transition hover:bg-red-100/80 disabled:cursor-not-allowed disabled:opacity-40 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300 dark:hover:bg-red-950/50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>{t('移出已选（{0}）', [sync.selected.size])}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={sync.busy}
+                  onClick={() => void sync.actOnEntries('remove', sync.pending.map(entry => entry.chainId))}
+                  className="mobile-touch flex w-full items-center justify-center gap-1.5 rounded-lg border border-gray-200/80 bg-gray-50 px-2.5 py-2 text-xs font-semibold text-gray-600 transition hover:border-red-200 hover:bg-red-50/70 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-700/80 dark:bg-gray-800/60 dark:text-gray-300 dark:hover:border-red-900/60 dark:hover:bg-red-950/30 dark:hover:text-red-300"
+                >
+                  <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t('全部移出待同步')}</span>
+                </button>
+              </>
             )}
           </>
         ) : (
@@ -166,6 +216,20 @@ export function WisdomSyncToolbar({
                 options={recordFilterOptions}
               />
             </div>
+            {sync.records.length > 0 && (
+              <>
+                {renderSelectionControls()}
+                <ToolbarButton
+                  tone="primary"
+                  disabled={sync.busy || !sync.selected.size}
+                  onClick={() => void sync.requeueSelected()}
+                  className="mobile-touch !h-9 w-full !text-xs"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                  <span>{sync.selected.size > 0 ? t('重新加入已选（{0}）', [sync.selected.size]) : t('重新加入已选')}</span>
+                </ToolbarButton>
+              </>
+            )}
             <p className="px-0.5 text-micro text-gray-400 dark:text-gray-500">
               {verified ? t('最近完整核对 {0}', [verified]) : t('等待连接器首次完整核对')}
             </p>
@@ -209,7 +273,7 @@ export function WisdomSyncToolbar({
         }`}
       >
         {sync.busy ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Link2 className="h-3.5 w-3.5" />}
-        <span className="max-w-32 truncate tabular-nums">
+        <span className="max-w-36 truncate tabular-nums">
           <span className="hidden sm:inline">{targetName} · </span>
           {viewSummary}
         </span>

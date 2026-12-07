@@ -447,7 +447,10 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
     const showPreciseTag = referenceSummary.characterReferences <= 0 && referenceTags.has('精准参考');
     const showVibeTag = referenceSummary.vibes <= 0 && referenceTags.has('氛围参考');
     const syncEntry = syncSelection.open ? syncSelection.entries.get(chain.id) : undefined;
-    const syncUnavailableInPick = syncSelection.selecting && !syncSelection.available.has(chain.id);
+    const syncSelectableSet = syncSelection.selectable ?? syncSelection.available;
+    const syncCanSelect = syncSelection.open && syncSelectableSet.has(chain.id);
+    const syncUnavailableInPick = syncSelection.open && syncSelection.view === 'pick' && !syncSelection.available.has(chain.id);
+    const syncUnavailableInView = syncSelection.open && !syncCanSelect;
     const showSyncFooter = Boolean(syncSelection.open && syncSelection.view !== 'pick' && syncEntry);
     const syncBadgeTone = !syncEntry
       ? ''
@@ -478,17 +481,17 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
             : 'bg-amber-600/90 text-white';
     return (
     <PressRevealSurface pressDisabled={syncSelection.open || selecting} key={chain.id} data-safe-mode-work="true" data-return-item-id={chain.id}
-      role={selecting || syncSelection.selecting ? 'checkbox' : 'button'}
-      data-agent-action={selecting || syncSelection.selecting ? 'select' : 'browse'}
-      aria-label={selecting ? t('选择风格串：{0}', [chain.name]) : syncSelection.selecting ? t(syncSelection.target === 'st-baibai' ? "柏宝绘同步：{0}" : "智绘姬同步：{0}", [chain.name]) : t("打开{0}：{1}", [chain.type === 'character' ? t('自定义角色') : t('风格串'), chain.name])}
-      aria-checked={selecting ? selectedIds.has(chain.id) : syncSelection.selecting ? syncSelection.selected.has(chain.id) : undefined}
-      aria-disabled={selecting ? bulkDeleteBusy : syncSelection.selecting ? syncSelection.busy || !syncSelection.available.has(chain.id) : undefined}
+      role={selecting || syncSelection.open ? 'checkbox' : 'button'}
+      data-agent-action={selecting || syncSelection.open ? 'select' : 'browse'}
+      aria-label={selecting ? t('选择风格串：{0}', [chain.name]) : syncSelection.open ? t(syncSelection.target === 'st-baibai' ? "柏宝绘同步：{0}" : "智绘姬同步：{0}", [chain.name]) : t("打开{0}：{1}", [chain.type === 'character' ? t('自定义角色') : t('风格串'), chain.name])}
+      aria-checked={selecting ? selectedIds.has(chain.id) : syncSelection.open ? syncSelection.selected.has(chain.id) : undefined}
+      aria-disabled={selecting ? bulkDeleteBusy : syncSelection.open ? syncSelection.busy || !syncCanSelect : undefined}
       tabIndex={0}
       draggable={type === 'style' && !isGuest && !syncSelection.open && folderStore.ready && !folderStore.busy && !bulkDeleteBusy}
       onDragStart={event => { event.dataTransfer.setData(CHAIN_FOLDER_DRAG_TYPE, JSON.stringify(selecting && selectedIds.has(chain.id) ? selectedChains.map(item => item.id) : [chain.id])); event.dataTransfer.effectAllowed = 'link'; }}
-      onKeyDown={event => { if (event.target === event.currentTarget && (event.key === ' ' || event.key === 'Enter')) { event.preventDefault(); if (selecting) toggleSelected(chain.id); else if (syncSelection.selecting) syncSelection.toggle(chain.id); else onSelect(chain.id); } }}
-      onClick={() => selecting ? toggleSelected(chain.id) : syncSelection.selecting ? syncSelection.toggle(chain.id) : onSelect(chain.id)}
-      className={`appearance-group mobile-gallery-item gallery-image-card group bg-white dark:bg-gray-850 border border-gray-200 dark:border-gray-800/80 hover:border-indigo-500 dark:hover:border-indigo-500/50 rounded-xl overflow-hidden transition-[border-color,box-shadow,transform] duration-200 hover:shadow-xl hover:shadow-indigo-500/10 flex flex-col cursor-pointer relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selecting && selectedIds.has(chain.id) || syncSelection.selecting && syncSelection.selected.has(chain.id) ? '!border-indigo-500 ring-2 ring-indigo-500/20' : ''} ${syncUnavailableInPick ? '!cursor-default opacity-65' : ''}`}>
+      onKeyDown={event => { if (event.target === event.currentTarget && (event.key === ' ' || event.key === 'Enter')) { event.preventDefault(); if (selecting) toggleSelected(chain.id); else if (syncSelection.open) syncSelection.toggle(chain.id); else onSelect(chain.id); } }}
+      onClick={() => selecting ? toggleSelected(chain.id) : syncSelection.open ? syncSelection.toggle(chain.id) : onSelect(chain.id)}
+      className={`appearance-group mobile-gallery-item gallery-image-card group bg-white dark:bg-gray-850 border border-gray-200 dark:border-gray-800/80 hover:border-indigo-500 dark:hover:border-indigo-500/50 rounded-xl overflow-hidden transition-[border-color,box-shadow,transform] duration-200 hover:shadow-xl hover:shadow-indigo-500/10 flex flex-col cursor-pointer relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selecting && selectedIds.has(chain.id) || syncSelection.open && syncSelection.selected.has(chain.id) ? '!border-indigo-500 ring-2 ring-indigo-500/20' : ''} ${syncUnavailableInView ? '!cursor-default opacity-65' : ''}`}>
       {/* 磨砂标题遮罩只包裹封面与标题层，避免溢出压黑底部的同步操作条。 */}
       <div className="gallery-card-visual relative flex min-w-0 flex-1 flex-col">
       {/* Preview Image */}
@@ -496,7 +499,7 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
           className="appearance-media mobile-gallery-frame md:aspect-square bg-gray-200 dark:bg-gray-900 relative border-b border-gray-200 dark:border-gray-700 overflow-hidden flex items-center justify-center"
           style={{ '--mobile-image-ratio': String(chainPreviewRatio(chain, previewRatios[chain.id])) } as React.CSSProperties}
       >
-          {(selecting || (syncSelection.selecting && syncSelection.available.has(chain.id))) && (
+          {(selecting || syncCanSelect) && (
             <span aria-hidden="true" className={`absolute left-2 top-2 z-20 flex h-7 w-7 items-center justify-center rounded-full border shadow backdrop-blur ${(selecting ? selectedIds.has(chain.id) : syncSelection.selected.has(chain.id)) ? 'border-indigo-500 bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 text-white' : 'border-white/80 bg-black/35 text-transparent'}`}>
               <Check className="h-4 w-4" />
             </span>
@@ -504,6 +507,11 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
           {syncUnavailableInPick && (
             <span className={`absolute left-2 top-2 z-20 rounded-full px-2 py-0.5 text-micro font-semibold shadow-sm backdrop-blur ${syncPickPillTone}`}>
               {!isStChatu8ExportableChain(chain) ? t("仅 V4.5 / V5") : wisdomEntryLabel(syncEntry!, syncSelection.target)}
+            </span>
+          )}
+          {syncUnavailableInView && !syncUnavailableInPick && !isStChatu8ExportableChain(chain) && (
+            <span className="absolute left-2 top-2 z-20 rounded-full bg-white/90 px-2 py-0.5 text-micro font-semibold text-gray-600 shadow-sm backdrop-blur dark:bg-gray-900/90 dark:text-gray-300">
+              {t("仅 V4.5 / V5")}
             </span>
           )}
           {!selecting && !syncSelection.open && !isGuest && <div data-card-action="true" data-image-action-left className="hover-reveal-md absolute left-2 top-2 z-20">

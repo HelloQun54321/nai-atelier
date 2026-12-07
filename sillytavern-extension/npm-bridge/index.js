@@ -119,7 +119,7 @@ const setStatus = (message, state = '') => {
   if (node) { node.textContent = message; node.title = message; node.dataset.state = state; }
   const badge = document.querySelector('.npm-bridge-summary-status');
   if (badge) {
-    badge.textContent = state === 'working' ? '同步中' : state === 'success' ? '已核对' : state === 'error' ? '需处理' : state === 'pending' ? '待确认' : '待连接';
+    badge.textContent = state === 'working' ? '同步中' : state === 'success' ? '已核对' : state === 'refresh' ? '请刷新' : state === 'error' ? '需处理' : state === 'pending' ? '待确认' : '待连接';
     badge.title = message; badge.dataset.state = state;
   }
 };
@@ -1130,7 +1130,7 @@ async function syncBaiBai({ quiet = false, manual = !quiet } = {}) {
   const summary = counts
     ? `导入 ${counts.created} · 更新 ${counts.updated}${manual ? ` · 接收确认 ${confirmed}${pending ? ` · 待确认 ${pending}` : ''}` : ' · 只读核对'} · Vibe ${vibeData.all.size} · 历史 ${historyCount}${refreshHint}`
     : `同步完成：Vibe ${vibeData.all.size} · 历史 ${historyCount}${refreshHint}`;
-  const state = pending ? 'pending' : wroteBack ? 'pending' : (result.artistSnapshotComplete === true || !manual) ? 'success' : 'pending';
+  const state = pending ? 'pending' : wroteBack ? 'refresh' : (result.artistSnapshotComplete === true || !manual) ? 'success' : 'pending';
   return { active: true, wroteBack, message: summary, state };
 }
 

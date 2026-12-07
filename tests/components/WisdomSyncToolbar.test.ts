@@ -6,13 +6,20 @@ import type { WisdomSyncSelection, WisdomSyncView } from '../../services/stChatu
 import { WisdomSyncToolbar } from '../../components/WisdomSyncToolbar';
 
 const entry = { chainId: 'pending-a', requestId: 'request-a', status: 'pending' as const, requestedAt: 1, confirmedAt: 0, lastVerifiedAt: 0 };
-const selection = (overrides: Partial<WisdomSyncSelection> = {}): WisdomSyncSelection => ({
-  target: 'st-chatu8', targetLabel: '智绘姬',
-  open: true, view: 'pick', setView: vi.fn(), recordFilter: 'all', setRecordFilter: vi.fn(), selecting: true,
-  busy: false, error: '', entries: new Map(), pending: [entry], records: [], selected: new Set(['a']), available: new Set(['a', 'b']),
-  savedCount: 1, lastSnapshotAt: 0, begin: vi.fn(), cancel: vi.fn(), toggle: vi.fn(), setFiltered: vi.fn(),
-  save: vi.fn(async () => {}), load: vi.fn(async () => {}), actOnEntries: vi.fn(async () => {}), accepts: vi.fn(() => true), ...overrides,
-});
+const recordEntry = { chainId: 'rec-a', requestId: 'request-r', status: 'synced' as const, requestedAt: 1, confirmedAt: 2, lastVerifiedAt: 2 };
+const selection = (overrides: Partial<WisdomSyncSelection> = {}): WisdomSyncSelection => {
+  const available = overrides.available ?? new Set(['a', 'b']);
+  return {
+    target: 'st-chatu8', targetLabel: '智绘姬',
+    open: true, view: 'pick', setView: vi.fn(), recordFilter: 'all', setRecordFilter: vi.fn(), selecting: true,
+    busy: false, error: '', entries: new Map(), pending: [entry], records: [recordEntry], selected: new Set(['a']), available,
+    selectable: overrides.selectable ?? available,
+    savedCount: 1, lastSnapshotAt: 0, begin: vi.fn(), cancel: vi.fn(), toggle: vi.fn(), setFiltered: vi.fn(),
+    invertFiltered: vi.fn(), clearSelection: vi.fn(),
+    save: vi.fn(async () => {}), removeSelected: vi.fn(async () => {}), requeueSelected: vi.fn(async () => {}),
+    load: vi.fn(async () => {}), actOnEntries: vi.fn(async () => {}), accepts: vi.fn(() => true), ...overrides,
+  };
+};
 
 const openMenu = (target: '智绘姬' | '柏宝绘' = '智绘姬') => {
   const trigger = screen.getByRole('button', { name: new RegExp(`^${target}同步`) });
@@ -23,7 +30,7 @@ const openMenu = (target: '智绘姬' | '柏宝绘' = '智绘姬') => {
 afterEach(cleanup);
 
 describe('智绘姬 / 柏宝绘单顶栏同步菜单', () => {
-  it.each<WisdomSyncView>(['pick', 'pending', 'records'])('%s 视图收进顶栏弹出面板，不再占第二顶栏', view => {
+  it.each<WisdomSyncView>(['pick', 'pending', 'records'])('%s 视图收进顶栏弹出面板且全部提供多选范围按钮', view => {
     render(React.createElement(WisdomSyncToolbar, { sync: selection({ view }), filteredIds: ['a', 'b'] }));
     expect(screen.queryByRole('toolbar')).toBeNull();
     const group = screen.getByRole('group', { name: '智绘姬同步操作' });
@@ -38,35 +45,37 @@ describe('智绘姬 / 柏宝绘单顶栏同步菜单', () => {
         || (view === 'records' && label.includes('记录'));
       expect(tab.getAttribute('aria-selected')).toBe(String(expectedSelected));
     }
+    expect(menu.getByRole('group', { name: '选择范围' })).toBeTruthy();
     if (view === 'records') {
       expect(menu.getByRole('group', { name: '记录状态' })).toBeTruthy();
     }
   });
 
-  it('批量按钮只操作当前筛选，加入仍包含跨筛选选择；没有可操作结果时禁用', () => {
+  it('挑选视图支持全选、反选、清空与加入待同步；没有可操作结果时禁用', () => {
     const sync = selection({ selected: new Set(['a', 'outside']), available: new Set(['a', 'b', 'outside']) });
     const view = render(React.createElement(WisdomSyncToolbar, { sync, filteredIds: ['a', 'b', 'unsupported'] }));
     const menu = openMenu();
     fireEvent.click(menu.getByRole('button', { name: '全选筛选结果' }));
     expect(sync.setFiltered).toHaveBeenLastCalledWith(['a', 'b', 'unsupported'], true);
-    fireEvent.click(menu.getByRole('button', { name: '取消筛选结果' }));
-    expect(sync.setFiltered).toHaveBeenLastCalledWith(['a', 'b', 'unsupported'], false);
+    fireEvent.click(menu.getByRole('button', { name: '反选筛选结果' }));
+    expect(sync.invertFiltered).toHaveBeenLastCalledWith(['a', 'b', 'unsupported']);
+    fireEvent.click(menu.getByRole('button', { name: '清空选择' }));
+    expect(sync.clearSelection).toHaveBeenCalledOnce();
     fireEvent.click(menu.getByRole('button', { name: /加入待同步/ }));
     expect(sync.save).toHaveBeenCalledOnce();
 
-    view.rerender(React.createElement(WisdomSyncToolbar, { sync, filteredIds: ['b'] }));
-    expect(menu.getByRole('button', { name: '取消筛选结果' }).hasAttribute('disabled')).toBe(true);
-    expect(menu.getByRole('button', { name: /加入待同步/ }).hasAttribute('disabled')).toBe(false);
-    view.rerender(React.createElement(WisdomSyncToolbar, { sync, filteredIds: ['a', 'unsupported'] }));
+    view.rerender(React.createElement(WisdomSyncToolbar, { sync: { ...sync, selected: new Set() }, filteredIds: ['unsupported'] }));
     expect(menu.getByRole('button', { name: '全选筛选结果' }).hasAttribute('disabled')).toBe(true);
-    expect(menu.getByRole('button', { name: '取消筛选结果' }).hasAttribute('disabled')).toBe(false);
+    expect(menu.getByRole('button', { name: '反选筛选结果' }).hasAttribute('disabled')).toBe(true);
+    expect(menu.getByRole('button', { name: '清空选择' }).hasAttribute('disabled')).toBe(true);
+    expect(menu.getByRole('button', { name: /加入待同步/ }).hasAttribute('disabled')).toBe(true);
   });
 
   it('核对中禁用提交和批量操作，退出与视图切换仍可使用；错误才占用提示行', () => {
     const sync = selection({ busy: true, error: '连接暂时不可用' });
     const view = render(React.createElement(WisdomSyncToolbar, { sync, filteredIds: ['a', 'b'] }));
     const menu = openMenu();
-    for (const pattern of [/^全选筛选结果$/, /^取消筛选结果$/, /加入待同步/]) {
+    for (const pattern of [/^全选筛选结果$/, /^反选筛选结果$/, /^清空选择$/, /加入待同步/]) {
       expect(menu.getByRole('button', { name: pattern }).hasAttribute('disabled')).toBe(true);
     }
     fireEvent.click(menu.getByRole('tab', { name: /记录/ }));
@@ -80,12 +89,12 @@ describe('智绘姬 / 柏宝绘单顶栏同步菜单', () => {
     expect(sync.cancel).toHaveBeenCalledOnce();
   });
 
-  it('待同步移出、记录状态分段筛选与双目标切换均在面板内完成', () => {
+  it('待同步支持批量移出已选与全部移出；记录视图支持批量重新加入已选与状态筛选', () => {
     const onSwitchTarget = vi.fn();
-    const sync = selection({ view: 'pending' });
+    const sync = selection({ view: 'pending', selected: new Set(['pending-a']), selectable: new Set(['pending-a']) });
     const view = render(React.createElement(WisdomSyncToolbar, {
       sync,
-      filteredIds: [],
+      filteredIds: ['pending-a'],
       availableTargets: ['st-chatu8', 'st-baibai'],
       onSwitchTarget,
     }));
@@ -94,15 +103,20 @@ describe('智绘姬 / 柏宝绘单顶栏同步菜单', () => {
     fireEvent.click(within(switcher).getByRole('button', { name: '柏宝绘' }));
     expect(onSwitchTarget).toHaveBeenCalledWith('st-baibai');
 
+    fireEvent.click(menu.getByRole('button', { name: /移出已选/ }));
+    expect(sync.removeSelected).toHaveBeenCalledOnce();
     fireEvent.click(menu.getByRole('button', { name: '全部移出待同步' }));
     expect(sync.actOnEntries).toHaveBeenCalledWith('remove', ['pending-a']);
-    view.rerender(React.createElement(WisdomSyncToolbar, { sync: { ...sync, pending: [] }, filteredIds: [] }));
-    expect(menu.queryByRole('button', { name: '全部移出待同步' })).toBeNull();
 
-    view.rerender(React.createElement(WisdomSyncToolbar, { sync: { ...sync, view: 'records', lastSnapshotAt: 1 }, filteredIds: [] }));
+    view.rerender(React.createElement(WisdomSyncToolbar, {
+      sync: { ...sync, view: 'records', selected: new Set(['rec-a']), selectable: new Set(['rec-a']), lastSnapshotAt: 1 },
+      filteredIds: ['rec-a'],
+    }));
     const statusFilter = menu.getByRole('group', { name: '记录状态' });
     fireEvent.click(within(statusFilter).getByRole('button', { name: '已移除' }));
     expect(sync.setRecordFilter).toHaveBeenCalledWith('removed');
+    fireEvent.click(menu.getByRole('button', { name: /重新加入已选/ }));
+    expect(sync.requeueSelected).toHaveBeenCalledOnce();
     expect(menu.getByText(/最近完整核对/)).toBeTruthy();
   });
 });

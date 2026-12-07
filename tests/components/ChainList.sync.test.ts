@@ -621,8 +621,9 @@ describe('风格串列表的酒馆筛选交互', () => {
     fireEvent.click(openSyncMenu().getByRole('button', { name: /加入待同步/ }));
     await waitFor(() => expect(post).toHaveBeenCalledWith('/st-chatu8/workspace', { action: 'enqueue', chainIds: ['a', 'v5', 'b'] }));
     expect(p.onSelect).not.toHaveBeenCalled(); expect(p.onDelete).not.toHaveBeenCalled();
-    await waitFor(() => expect(screen.queryByRole('checkbox', { name: '智绘姬同步：风格 A' })).toBeNull());
-    expect(openSyncMenu().getByRole('tab', { name: /待同步/ }).getAttribute('aria-selected')).toBe('true');
+    // 加入后留在「挑选」视图不强制跳转；已加入条目变为不可再选状态。
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: '智绘姬同步：风格 A' }).getAttribute('aria-disabled')).toBe('true'));
+    expect(openSyncMenu().getByRole('tab', { name: /挑选/ }).getAttribute('aria-selected')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: '退出同步' }));
     fireEvent.click(screen.getByText('风格 A')); expect(p.onSelect).toHaveBeenCalledWith('a');
   });
@@ -644,7 +645,7 @@ describe('风格串列表的酒馆筛选交互', () => {
     render(React.createElement(ChainList, { ...props(), isGuest: true }));
     expect(screen.queryByRole('button', { name: '智绘姬同步' })).toBeNull(); expect(get).not.toHaveBeenCalled();
   });
-  it('待同步与接收记录分开，移出只改队列，对方移除条目可显式重新加入；同步操作区隔离在封面磨砂层外', async () => {
+  it('待同步与记录视图均支持多选批量操作，点击卡片不跳进编辑器，操作后不强制切走视图；同步操作区隔离在封面磨砂层外', async () => {
     const entry = (chainId: string, status: string) => ({ chainId, requestId: chainId, status, requestedAt: 1, confirmedAt: 2, lastVerifiedAt: 2 });
     const current = { entries: [entry('a', 'pending'), entry('b', 'synced'), entry('v5', 'removed')], lastSnapshotAt: 2 };
     get.mockResolvedValue(current);
@@ -653,6 +654,11 @@ describe('风格串列表的酒馆筛选交互', () => {
     await waitFor(() => expect(trigger.hasAttribute('disabled')).toBe(false)); fireEvent.click(trigger);
     await waitFor(() => expect(screen.getByRole('button', { name: /智绘姬同步 · 待同步 1/ })).toBeTruthy());
     expect(screen.getByText('风格 A')).toBeTruthy(); expect(screen.queryByText('风格 B')).toBeNull();
+    // 待同步视图点击卡片只勾选，绝不跳进详情编辑器。
+    const pendingCard = screen.getByRole('checkbox', { name: '智绘姬同步：风格 A' });
+    fireEvent.click(pendingCard);
+    expect(pendingCard.getAttribute('aria-checked')).toBe('true');
+    expect(p.onSelect).not.toHaveBeenCalled();
     const removeButton = screen.getByRole('button', { name: '移出待同步：风格 A' });
     expect(removeButton.closest('.gallery-card-visual')).toBeNull();
     post.mockResolvedValueOnce({ entries: current.entries.slice(1), lastSnapshotAt: 2 });
@@ -661,13 +667,14 @@ describe('风格串列表的酒馆筛选交互', () => {
     expect(p.onDelete).not.toHaveBeenCalled();
     fireEvent.click(openSyncMenu().getByRole('tab', { name: /记录/ }));
     expect(screen.queryByText('风格 A')).toBeNull(); expect(screen.getByText('风格 B')).toBeTruthy(); expect(screen.getByText('智绘姬中已移除')).toBeTruthy();
-    fireEvent.click(within(openSyncMenu().getByRole('group', { name: '记录状态' })).getByRole('button', { name: '已移除' }));
-    expect(screen.queryByText('风格 B')).toBeNull(); expect(screen.getByText('风格 V5')).toBeTruthy();
-    post.mockResolvedValueOnce({ entries: [entry('b', 'synced'), entry('v5', 'pending')], lastSnapshotAt: 2 });
-    await waitFor(() => expect(screen.getByRole('button', { name: '重新加入待同步：风格 V5' }).hasAttribute('disabled')).toBe(false));
-    fireEvent.click(screen.getByRole('button', { name: '重新加入待同步：风格 V5' }));
-    await waitFor(() => expect(post).toHaveBeenLastCalledWith('/st-chatu8/workspace', { action: 'requeue', chainIds: ['v5'] }));
-    expect(openSyncMenu().getByRole('tab', { name: /待同步/ }).getAttribute('aria-selected')).toBe('true');
+    // 记录视图支持多选批量重新加入，且操作后仍留在记录视图不强制跳转。
+    fireEvent.click(screen.getByRole('checkbox', { name: '智绘姬同步：风格 B' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '智绘姬同步：风格 V5' }));
+    expect(p.onSelect).not.toHaveBeenCalled();
+    post.mockResolvedValueOnce({ entries: [entry('b', 'pending'), entry('v5', 'pending')], lastSnapshotAt: 2 });
+    fireEvent.click(openSyncMenu().getByRole('button', { name: /重新加入已选/ }));
+    await waitFor(() => expect(post).toHaveBeenLastCalledWith('/st-chatu8/workspace', { action: 'requeue', chainIds: ['b', 'v5'] }));
+    expect(openSyncMenu().getByRole('tab', { name: /记录/ }).getAttribute('aria-selected')).toBe('true');
   });
   it('关闭时桌面与手机隐藏入口；开启后显示，编辑中关闭立即退出且不提交草稿', async () => {
     preferences.enabled = false;

@@ -32,17 +32,24 @@ describe('智绘姬挑选草稿、队列与接收记录', () => {
     act(() => { result.current.toggle('a'); result.current.toggle('b'); });
     expect(result.current.selected.size).toBe(0); expect(result.current.records.length).toBe(2);
   });
-  it('跨筛选与视图保留新勾选，批量操作排除既有记录及不兼容项，返回不提交', async () => {
+  it('跨筛选保留新勾选，切换视图清空草稿，反选与批量操作排除既有记录及不兼容项，返回不提交', async () => {
     const { result } = renderHook(() => useStChatu8Selection(true, chains, vi.fn()));
     await waitFor(() => expect(result.current.busy).toBe(false));
     act(() => result.current.begin()); await waitFor(() => expect(result.current.busy).toBe(false));
     act(() => result.current.setFiltered(['a', 'b', 'legacy', 'character', 'v5', 'v4'], true));
     act(() => result.current.setFiltered(['b'], false));
-    act(() => result.current.setView('records')); act(() => result.current.setView('pick'));
     expect([...result.current.selected]).toEqual(['legacy', 'v5']);
+    act(() => result.current.invertFiltered(['a', 'b', 'legacy', 'v5', 'v4']));
+    expect([...result.current.selected]).toEqual(['b']);
+    act(() => result.current.setView('records'));
+    expect(result.current.selected.size).toBe(0);
+    act(() => result.current.toggle('a'));
+    expect([...result.current.selected]).toEqual(['a']);
+    act(() => result.current.clearSelection());
+    expect(result.current.selected.size).toBe(0);
     act(() => result.current.cancel()); expect(post).not.toHaveBeenCalled(); expect(result.current.open).toBe(false);
   });
-  it('加入是增量操作，保存后清空草稿并显示待同步，不把已同步项重新发送', async () => {
+  it('加入是增量操作，保存后清空已提交勾选并停留在当前视图不强制跳转，不把已同步项重新发送', async () => {
     const { result, rerender } = renderHook(({ items }) => useStChatu8Selection(true, items, vi.fn()), { initialProps: { items: chains } });
     await waitFor(() => expect(result.current.busy).toBe(false));
     act(() => result.current.begin()); await waitFor(() => expect(result.current.busy).toBe(false));
@@ -51,10 +58,11 @@ describe('智绘姬挑选草稿、队列与接收记录', () => {
     post.mockResolvedValueOnce(workspace([entry('a', 'synced'), entry('v5')]));
     await act(async () => { await result.current.save(); });
     expect(post).toHaveBeenLastCalledWith('/st-chatu8/workspace', { action: 'enqueue', chainIds: ['v5'] });
-    expect(result.current.view).toBe('pending'); expect(result.current.selected.size).toBe(0);
+    expect(result.current.view).toBe('pick'); expect(result.current.selected.size).toBe(0);
+    act(() => result.current.setView('pending'));
     expect(result.current.accepts('v5')).toBe(true); expect(result.current.accepts('a')).toBe(false);
   });
-  it('接收后从待同步移到记录，状态筛选分别显示已同步和已移除', async () => {
+  it('接收后从待同步移到记录，记录视图支持多选批量重新加入且不强制切走视图', async () => {
     get.mockResolvedValue(workspace([entry('b')]));
     const { result } = renderHook(() => useStChatu8Selection(true, chains, vi.fn()));
     await waitFor(() => expect(result.current.pending.length).toBe(1));
@@ -64,10 +72,13 @@ describe('智绘姬挑选草稿、队列与接收记录', () => {
     expect(result.current.pending.length).toBe(0); expect(result.current.records.length).toBe(2);
     act(() => { result.current.setView('records'); result.current.setRecordFilter('removed'); });
     expect(result.current.accepts('a')).toBe(true); expect(result.current.accepts('b')).toBe(false);
+    act(() => result.current.toggle('a'));
+    expect([...result.current.selected]).toEqual(['a']);
     post.mockResolvedValueOnce(workspace([entry('b', 'synced'), entry('a')]));
-    await act(async () => { await result.current.actOnEntries('requeue', ['a']); });
+    await act(async () => { await result.current.requeueSelected(); });
     expect(post).toHaveBeenLastCalledWith('/st-chatu8/workspace', { action: 'requeue', chainIds: ['a'] });
-    expect(result.current.view).toBe('pending');
+    expect(result.current.view).toBe('records');
+    expect(result.current.selected.size).toBe(0);
   });
   it('写入失败保留勾选、读取失败保留核对记录，都不自动重复请求', async () => {
     const notify = vi.fn(); const { result } = renderHook(() => useStChatu8Selection(true, chains, notify));
