@@ -6,7 +6,7 @@
  * 1. 从 PNG 文本块或 NovelAI Stealth PNG 中读取原始元数据字符串
  * 2. 将原始字符串解析为结构化的 { prompt, negativePrompt, params } 对象
  *
- * 解析逻辑严格参照 NOVELAI_API_DOCS.md 与 promptUtils.ts 中的常量定义
+ * 解析逻辑参照 services/naiModels.ts 与 services/promptUtils.ts 中的模型与常量定义
  */
 
 import { NAIParams, CharacterParams, ImageEditMetadata } from '../types';

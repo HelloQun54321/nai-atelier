@@ -313,3 +313,11 @@ it('purge-all 分批清空回收站、清理无引用 R2、保留共享原图、
  expect(f.bucket.delete).not.toHaveBeenCalledWith('shared.png');
  expect(f.sqlite.prepare('SELECT id FROM local_generation_recycle_bin').all()).toEqual([{id:'conflict'}]);
 });
+it('回收站预览拒绝混用多个互斥清理条件',async()=>{
+ const f=fixture();
+ f.add('h1',{created_at:100});
+ for(const body of [{days:7,keepCount:10},{clear:true,days:7},{ids:['h1'],keepCount:1}]){
+  const res=await f.invoke('/api/local-history/recycle-bin/preview','POST',body);
+  expect(res.status).toBe(400);
+ }
+});

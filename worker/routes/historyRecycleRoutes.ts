@@ -229,6 +229,13 @@ export async function moveHistoryRows(ctx: RouteContext, rows: any[], protectedI
  return recycleResult('move',rows.length,completed,skipped,failed);
 }
 async function selectRecycleCandidateIds(ctx: RouteContext, body: any): Promise<string[] | null> {
+ const modes = [
+  body.ids !== undefined,
+  body.clear === true,
+  body.days !== undefined,
+  body.keepCount !== undefined,
+ ].filter(Boolean).length;
+ if (modes !== 1) return null;
  if (body.ids !== undefined) return idsFrom(body.ids);
  const { db, currentUser } = ctx;
  const ordered = 'ORDER BY created_at DESC, id DESC';
