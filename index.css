@@ -237,108 +237,46 @@ html:root :is(.media-card, .gallery-image-card) :is(.mobile-gallery-frame, .gall
   }
 }
 
+.gallery-image-card {
+  /* 常态极轻贴地微影：只绘制一次、悬停不动它，既让画卡从画布上透出空气感，又杜绝阴影逐帧重绘。 */
+  box-shadow:
+    var(--tw-ring-offset-shadow, 0 0 #0000),
+    var(--tw-ring-shadow, 0 0 #0000),
+    0 1px 2px rgb(15 23 42 / .06),
+    0 4px 12px -4px rgb(15 23 42 / .08) !important;
+}
+html.dark .gallery-image-card {
+  box-shadow:
+    var(--tw-ring-offset-shadow, 0 0 #0000),
+    var(--tw-ring-shadow, 0 0 #0000),
+    0 2px 8px -2px rgb(0 0 0 / .32) !important;
+}
 .gallery-image-card,
 .prompt-text-card {
-  /* 退场保留利落收尾；opacity 带 55ms 短延迟，桥接鼠标划过卡片缝隙的瞬间、杜绝邻卡闪屏。 */
-  transition:
-    translate 200ms cubic-bezier(.4, 0, .2, 1),
-    scale 200ms cubic-bezier(.4, 0, .2, 1),
-    opacity 240ms ease-out 55ms,
-    box-shadow 200ms ease-out,
-    filter 160ms ease;
+  /* 全程仅动画 GPU 合成层 translate：退场 110ms 瞬间落回，进场 170ms 轻弹到位，零滞后、零重绘。 */
+  transition: translate 110ms ease-out, filter 120ms ease;
 }
 .gallery-image-card .mobile-gallery-frame img {
-  /* 退场跟随卡片干脆归位；进场用 420ms 长尾减速，形成「外框先浮起、画芯缓缓呼吸」的纵深层次。 */
-  transition: scale 220ms cubic-bezier(.4, 0, .2, 1), opacity 300ms ease, filter 240ms ease;
+  /* 封面缩放与卡片上浮严格同频（170ms 进 / 110ms 退），不拖尾、不糊文字、不撞顶栏。 */
+  transition: scale 110ms ease-out, opacity 300ms ease, filter 160ms ease;
 }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-  /* 悬停列提升层级，确保整体微胀与柔和投影压过邻列不被裁切，且仍严格低于顶栏与弹窗。 */
-  html[data-gallery-hover-float='true'][data-motion='full'] .chain-masonry-column:has(.gallery-image-card:not([data-press-input='touch']):not([data-press-input='pen']):hover) {
-    z-index: 6;
-  }
   html[data-gallery-hover-float='true'][data-motion='full'] .gallery-image-card:not([data-press-input='touch']):not([data-press-input='pen']):hover {
-    position: relative;
-    z-index: 10;
-    translate: 0 -5px;
-    scale: 1.024;
-    opacity: 1;
-    box-shadow:
-      var(--tw-ring-offset-shadow, 0 0 #0000),
-      var(--tw-ring-shadow, 0 0 #0000),
-      0 22px 44px -14px rgb(15 23 42 / .32),
-      0 8px 18px -6px rgb(15 23 42 / .16) !important;
-    transition:
-      translate 300ms cubic-bezier(.22, 1, .36, 1),
-      scale 300ms cubic-bezier(.22, 1, .36, 1),
-      opacity 140ms ease-out 0ms,
-      box-shadow 300ms cubic-bezier(.22, 1, .36, 1),
-      filter 160ms ease;
-  }
-  html.dark[data-gallery-hover-float='true'][data-motion='full'] .gallery-image-card:not([data-press-input='touch']):not([data-press-input='pen']):hover {
-    box-shadow:
-      var(--tw-ring-offset-shadow, 0 0 #0000),
-      var(--tw-ring-shadow, 0 0 #0000),
-      0 24px 48px -12px rgb(0 0 0 / .62),
-      0 8px 20px -6px rgb(0 0 0 / .36) !important;
+    translate: 0 -4px;
+    transition: translate 170ms cubic-bezier(.22, 1.28, .36, 1), filter 120ms ease;
   }
   html[data-gallery-hover-float='true'][data-motion='full'] .prompt-text-card:not([data-press-input='touch']):not([data-press-input='pen']):hover {
-    position: relative;
-    z-index: 10;
     translate: 0 -3px;
-    scale: 1.014;
-    box-shadow:
-      var(--tw-ring-offset-shadow, 0 0 #0000),
-      var(--tw-ring-shadow, 0 0 #0000),
-      0 14px 30px -12px rgb(15 23 42 / .2),
-      0 4px 10px -4px rgb(15 23 42 / .1) !important;
-    transition:
-      translate 280ms cubic-bezier(.22, 1, .36, 1),
-      scale 280ms cubic-bezier(.22, 1, .36, 1),
-      box-shadow 280ms cubic-bezier(.22, 1, .36, 1),
-      filter 160ms ease;
+    transition: translate 170ms cubic-bezier(.22, 1.28, .36, 1), filter 120ms ease;
   }
   html[data-gallery-hover-float='true'][data-motion='full'] .gallery-image-card:not([data-press-input='touch']):not([data-press-input='pen']):hover .mobile-gallery-frame img {
-    scale: 1.045;
-    transition: scale 420ms cubic-bezier(.16, 1, .3, 1), opacity 300ms ease, filter 240ms ease;
-  }
-  /* 焦点隔离：鼠标停在某张作品上时，同墙其余卡片极轻柔地退让半步，让密铺图墙立刻透出空间呼吸感；
-     45ms 入场延迟避免快速扫过列表时触发抖动，55ms 退场延迟桥接卡片缝隙防止频闪。 */
-  html[data-gallery-hover-float='true'][data-motion='full'] :is(.chain-masonry, .mobile-gallery):has(.gallery-image-card:not([data-press-input='touch']):not([data-press-input='pen']):hover) .gallery-image-card:not(:hover):not(.opacity-60) {
-    opacity: .84;
-    transition:
-      translate 200ms cubic-bezier(.4, 0, .2, 1),
-      scale 200ms cubic-bezier(.4, 0, .2, 1),
-      opacity 320ms cubic-bezier(.22, 1, .36, 1) 45ms,
-      box-shadow 200ms ease-out,
-      filter 160ms ease;
-  }
-  html.dark[data-gallery-hover-float='true'][data-motion='full'] :is(.chain-masonry, .mobile-gallery):has(.gallery-image-card:not([data-press-input='touch']):not([data-press-input='pen']):hover) .gallery-image-card:not(:hover):not(.opacity-60) {
-    opacity: .78;
-  }
-  /* 收藏库主动聚焦态已有自身明暗层次，不叠加悬停邻卡退让。 */
-  [data-collection-focused='true'] :is(.chain-masonry, .mobile-gallery) .gallery-image-card:not(.opacity-60) {
-    opacity: 1 !important;
-  }
-  /* 零重绘顶缘柔光：静态内阴影画在伪元素上，悬停只过渡 opacity，亮在顶边而不在深色底栏下画硬白线。 */
-  html[data-gallery-hover-float='true'][data-motion='full'] .gallery-image-card:not(.roll-card-generating)::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    z-index: 5;
-    pointer-events: none;
-    border-radius: inherit;
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / .42), inset 0 0 0 1px rgb(255 255 255 / .18);
-    opacity: 0;
-    transition: opacity 150ms ease-out;
-  }
-  html[data-gallery-hover-float='true'][data-motion='full'] .gallery-image-card:not(.roll-card-generating):not([data-press-input='touch']):not([data-press-input='pen']):hover::after {
-    opacity: 1;
-    transition: opacity 280ms cubic-bezier(.16, 1, .3, 1);
+    scale: 1.04;
+    transition: scale 170ms cubic-bezier(.2, 0, 0, 1), opacity 300ms ease, filter 160ms ease;
   }
   /* 悬浮圆钮自身的轻触微弹：独立使用 CSS scale 属性，与显隐位移 transform 叠加不冲突。 */
   html[data-motion='full'] :is(.gallery-image-card, .media-card) :is(.image-card-actions, [data-card-action], [data-image-action-left]) button.nai-float-btn:hover:not(:disabled),
   html[data-motion='full'] :is(.gallery-image-card, .media-card) button[data-card-action].nai-float-btn:hover:not(:disabled) {
-    scale: 1.1;
+    scale: 1.08;
   }
   html[data-motion='full'] :is(.gallery-image-card, .media-card) :is(.image-card-actions, [data-card-action], [data-image-action-left]) button.nai-float-btn:active:not(:disabled),
   html[data-motion='full'] :is(.gallery-image-card, .media-card) button[data-card-action].nai-float-btn:active:not(:disabled) {
@@ -1836,7 +1774,7 @@ button[data-image-preview-navigation],
   height: var(--nai-float-control, 32px);
   min-width: 0;
   min-height: 0;
-  transition: opacity 110ms ease-out, transform 110ms ease-out, scale 150ms cubic-bezier(.22, 1.25, .36, 1), background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+  transition: opacity 85ms ease-out, transform 85ms ease-out, scale 130ms cubic-bezier(.22, 1.25, .36, 1), background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 .nai-float-btn > svg,
 button.mobile-size-locked[class*='rounded-full'] > svg,
