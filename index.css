@@ -253,24 +253,41 @@ html.dark .gallery-image-card {
 }
 .gallery-image-card,
 .prompt-text-card {
-  /* 全程仅动画 GPU 合成层 translate：退场 110ms 瞬间落回，进场 170ms 轻弹到位，零滞后、零重绘。 */
-  transition: translate 110ms ease-out, filter 120ms ease;
+  /* 全程仅动画 GPU 合成层 translate/scale：110ms 利落归位；z-index 用 step-end 等缩回后再降层，杜绝退场闪穿。 */
+  z-index: 0;
+  transition:
+    translate 110ms ease-out,
+    scale 110ms ease-out,
+    z-index 110ms step-end,
+    filter 120ms ease;
 }
 .gallery-image-card .mobile-gallery-frame img {
-  /* 封面缩放与卡片上浮严格同频（170ms 进 / 110ms 退），不拖尾、不糊文字、不撞顶栏。 */
+  /* 封面缩放与整卡放大严格同频（170ms 进 / 110ms 退），叠出层次感又不留拖尾。 */
   transition: scale 110ms ease-out, opacity 300ms ease, filter 160ms ease;
 }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   html[data-gallery-hover-float='true'][data-motion='full'] .gallery-image-card:not([data-press-input='touch']):not([data-press-input='pen']):hover {
-    translate: 0 -4px;
-    transition: translate 170ms cubic-bezier(.22, 1.28, .36, 1), filter 120ms ease;
+    z-index: 10;
+    translate: 0 -2px;
+    scale: 1.024;
+    transition:
+      translate 170ms cubic-bezier(.22, 1.24, .36, 1),
+      scale 170ms cubic-bezier(.22, 1.24, .36, 1),
+      z-index 0s step-start,
+      filter 120ms ease;
   }
   html[data-gallery-hover-float='true'][data-motion='full'] .prompt-text-card:not([data-press-input='touch']):not([data-press-input='pen']):hover {
-    translate: 0 -3px;
-    transition: translate 170ms cubic-bezier(.22, 1.28, .36, 1), filter 120ms ease;
+    z-index: 10;
+    translate: 0 -2px;
+    scale: 1.012;
+    transition:
+      translate 170ms cubic-bezier(.22, 1.24, .36, 1),
+      scale 170ms cubic-bezier(.22, 1.24, .36, 1),
+      z-index 0s step-start,
+      filter 120ms ease;
   }
   html[data-gallery-hover-float='true'][data-motion='full'] .gallery-image-card:not([data-press-input='touch']):not([data-press-input='pen']):hover .mobile-gallery-frame img {
-    scale: 1.04;
+    scale: 1.025;
     transition: scale 170ms cubic-bezier(.2, 0, 0, 1), opacity 300ms ease, filter 160ms ease;
   }
   /* 悬浮圆钮自身的轻触微弹：独立使用 CSS scale 属性，与显隐位移 transform 叠加不冲突。 */
