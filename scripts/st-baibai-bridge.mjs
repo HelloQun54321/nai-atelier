@@ -658,15 +658,47 @@ export class StBaiBaiBridge {
   }
 
   async syncVibes(documents = [], incomingGroups = [], presentSourceHashes = [], generation = this.generation, allowWriteBack = false) {
+    const firstVibeEncodingText = doc => {
+      if (!doc?.encodings || typeof doc.encodings !== 'object' || Array.isArray(doc.encodings)) return '';
+      for (const variants of Object.values(doc.encodings)) {
+        if (!variants || typeof variants !== 'object' || Array.isArray(variants)) continue;
+        for (const variant of Object.values(variants)) {
+          if (typeof variant?.encoding === 'string' && variant.encoding) return variant.encoding;
+        }
+      }
+      return '';
+    };
+    // 兼容旧版已安装扩展：旧扩展曾把带原图的柏宝绘 Vibe 标成 type='encoding' 或用内部指纹作 id，
+    // 在送入 /api/vibes/import 前按 NovelAI 规范自动归一，避免未更新扩展时整次同步失败。
+    const normalizeBaiBaiVibeDocument = doc => {
+      const cleanImage = String(doc?.image || '').replace(/^data:image\/[^;]+;base64,/i, '');
+      let imageHash = '';
+      if (cleanImage) {
+        try {
+          const bytes = Buffer.from(cleanImage, 'base64');
+          if (bytes.length) imageHash = sha256(bytes);
+        } catch { /* 无效原图按纯编码回退 */ }
+      }
+      if (imageHash) return { ...doc, type: 'image', image: cleanImage, id: imageHash };
+      const encodingText = firstVibeEncodingText(doc);
+      if (encodingText) return { ...doc, type: 'encoding', image: '', id: sha256(encodingText) };
+      return doc;
+    };
+    const sourceHashAliases = new Map();
     const incomingSourceHashes = new Set(presentSourceHashes
       .map(value => String(value || '').toLowerCase())
       .filter(value => /^[a-f0-9]{64}$/.test(value)));
-    for (const document of documents.slice(0, 100)) {
-      const text = JSON.stringify(document);
+    for (const rawDocument of documents.slice(0, 100)) {
+      const text = JSON.stringify(rawDocument);
       if (Buffer.byteLength(text) > MAX_VIBE_DOCUMENT_BYTES) continue;
-      if (document?.identifier !== 'novelai-vibe-transfer') continue;
+      if (rawDocument?.identifier !== 'novelai-vibe-transfer') continue;
+      const declaredBefore = String(rawDocument.id || '').toLowerCase();
+      const document = normalizeBaiBaiVibeDocument(rawDocument);
       const sourceHash = canonicalVibeSourceHash(document);
       if (!sourceHash) continue;
+      if (/^[a-f0-9]{64}$/.test(declaredBefore) && declaredBefore !== sourceHash) {
+        sourceHashAliases.set(declaredBefore, sourceHash);
+      }
       incomingSourceHashes.add(sourceHash);
       const result = await this.requestSyncJson(generation, '/api/vibes/import', { method: 'POST', body: { document } });
       const requestedName = String(document.name || '').trim();
@@ -692,7 +724,8 @@ export class StBaiBaiBridge {
       if (!name || !Array.isArray(group.vibes)) continue;
       const externalGroupId = String(group.externalId || `baibai-group:${name}`);
       const slots = group.vibes.slice(0, 16).map(reference => {
-        const vibe = bySourceHash.get(reference.sourceHash);
+        const key = String(reference.sourceHash || '').toLowerCase();
+        const vibe = bySourceHash.get(key) || bySourceHash.get(sourceHashAliases.get(key));
         const encoding = vibe?.encodings?.find(item => Math.abs(Number(item.informationExtracted) - 1) < 0.001) || vibe?.encodings?.[0];
         return vibe && encoding ? {
           vibeId: vibe.id, vibeName: vibe.name, encodingId: encoding.id,

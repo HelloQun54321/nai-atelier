@@ -700,8 +700,14 @@ const readBaiBaiVibes = async (bridgeSettings, { force = false } = {}) => {
         }
         if (!rawData || typeof rawData !== 'object' || !rawData.encodings || typeof rawData.encodings !== 'object') continue;
         const encodings = {};
+        let firstEncodingText = '';
+        let firstEncodingInfo = 1;
         for (const [modelKey, enc] of Object.entries(rawData.encodings)) {
           if (typeof enc?.encoding === 'string' && enc.encoding) {
+            if (!firstEncodingText) {
+              firstEncodingText = enc.encoding;
+              firstEncodingInfo = typeof enc.infoExtracted === 'number' ? enc.infoExtracted : 1;
+            }
             encodings[modelKey] = {
               [VIBE_ENCODING_KEY]: {
                 encoding: enc.encoding,
@@ -710,25 +716,25 @@ const readBaiBaiVibes = async (bridgeSettings, { force = false } = {}) => {
             };
           }
         }
-        if (!Object.keys(encodings).length) continue;
+        if (!firstEncodingText) continue;
         const cleanImage = String(rawData.image || '').replace(/^data:image\/[^;]+;base64,/i, '');
-        let sourceHash = cleanImage ? await canonicalVibeHash({ image: cleanImage }) : '';
-        if (!/^[a-f0-9]{64}$/.test(sourceHash)) {
-          sourceHash = await hashText(vibe.fingerprint || baiBaiVibeFingerprint(rawData.encodings));
-        }
-        const firstEnc = Object.values(rawData.encodings)[0];
+        const imageHash = cleanImage ? await canonicalVibeHash({ image: cleanImage }) : '';
+        const hasValidImage = /^[a-f0-9]{64}$/.test(imageHash);
+        // 与 NovelAI .naiv4vibe 规范对齐：有原图时 type='image' 且 id 为原图哈希；纯编码时 type='encoding' 且 id 为首条编码文本哈希。
+        const docType = hasValidImage ? 'image' : 'encoding';
+        const sourceHash = hasValidImage ? imageHash : await hashText(firstEncodingText);
         const document = {
           identifier: 'novelai-vibe-transfer',
           version: 1,
-          type: 'encoding',
-          image: cleanImage,
+          type: docType,
+          image: hasValidImage ? cleanImage : '',
           thumbnail: String(rawData.thumbnail || ''),
           id: sourceHash,
           encodings,
           name: String(vibe.name || '导入的 Vibe'),
           importInfo: {
             model: Object.keys(encodings)[0] || 'v4-5full',
-            information_extracted: typeof firstEnc?.infoExtracted === 'number' ? firstEnc.infoExtracted : 1,
+            information_extracted: firstEncodingInfo,
             strength: Number.isFinite(Number(vibe.strength)) ? Number(vibe.strength) : 0.6,
           },
         };

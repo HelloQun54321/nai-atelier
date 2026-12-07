@@ -80,7 +80,16 @@ const createMockWorker = (initial = {}) => {
     }
     if (path === '/api/vibes/import' && method === 'POST') {
       const doc = body.document;
-      const sourceHash = doc.id || sha256(Buffer.from(doc.image || '', 'base64'));
+      const declared = String(doc.id || '').toLowerCase();
+      const firstVariant = Object.values(doc.encodings || {}).flatMap(v => Object.values(v || {}))[0];
+      const firstEncoding = firstVariant?.encoding || '';
+      if (doc.image && sha256(Buffer.from(doc.image, 'base64')) !== declared) {
+        throw new Error('Vibe 文件的原图哈希不匹配');
+      }
+      if (doc.type === 'encoding' && sha256(firstEncoding) !== declared) {
+        throw new Error('Vibe 文件的编码哈希不匹配');
+      }
+      const sourceHash = doc.image ? sha256(Buffer.from(doc.image, 'base64')) : declared;
       let existing = [...vibes.values()].find(v => v.sourceHash === sourceHash);
       if (!existing) {
         const id = `vibe-${vibes.size + 1}`;
@@ -612,5 +621,63 @@ test('TauriTavern 适配：识别标准目录、portable、runtime.json 迁移�
     assert.equal(portableLayout.extensionTargetDir, join(portableRoot, 'data', 'default-user', 'extensions', 'npm-bridge'));
   } finally {
     await rm(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test('柏宝绘 Vibe 同步：自动归一旧扩展错标的 type/id 哈希并保持分组关联不丢', async () => {
+  const stRoot = tempRoot('vibe-hash-normalize');
+  const stateFile = join(stRoot, 'state.json');
+  try {
+    const worker = createMockWorker();
+    const bridge = new StBaiBaiBridge({ projectRoot: stRoot, stateFile, sharedRootFallbackFile: '', ...worker });
+    await bridge.init();
+    await bridge.refreshPreferences();
+
+    const imgBase64 = TINY_PNG_BYTES.toString('base64');
+    const imgHash = sha256(TINY_PNG_BYTES);
+    const encA = Buffer.alloc(96, 0x41).toString('base64');
+    const encB = Buffer.alloc(96, 0x42).toString('base64');
+    const legacyFingerprintHash = sha256('baibai-legacy-fingerprint');
+
+    // 1. 旧扩展带原图却错标 type:'encoding'（id 为原图哈希）
+    const legacyWithImage = {
+      identifier: 'novelai-vibe-transfer',
+      version: 1,
+      type: 'encoding',
+      image: imgBase64,
+      thumbnail: '',
+      id: imgHash,
+      encodings: { 'v4-5full': { [VIBE_ENCODING_KEY]: { encoding: encA, params: { information_extracted: 1 } } } },
+      name: '带原图旧 Vibe',
+      importInfo: { model: 'v4-5full', information_extracted: 1, strength: 0.6 },
+    };
+    // 2. 旧扩展无原图且用内部指纹哈希作 id（非首条编码文本哈希）
+    const legacyEncodingOnly = {
+      identifier: 'novelai-vibe-transfer',
+      version: 1,
+      type: 'encoding',
+      image: '',
+      thumbnail: '',
+      id: legacyFingerprintHash,
+      encodings: { 'v4-5full': { [VIBE_ENCODING_KEY]: { encoding: encB, params: { information_extracted: 1 } } } },
+      name: '纯编码旧 Vibe',
+      importInfo: { model: 'v4-5full', information_extracted: 1, strength: 0.7 },
+    };
+
+    await bridge.syncVibes(
+      [legacyWithImage, legacyEncodingOnly],
+      [{ externalId: 'baibai-group:画风组', name: '画风组', vibes: [{ sourceHash: imgHash, strength: 0.6 }, { sourceHash: legacyFingerprintHash, strength: 0.7 }] }],
+      [imgHash, legacyFingerprintHash],
+    );
+
+    assert.equal(worker.vibes.size, 2);
+    const stored = [...worker.vibes.values()];
+    assert.equal(stored.find(v => v.name === '带原图旧 Vibe')?._document.type, 'image');
+    assert.equal(stored.find(v => v.name === '纯编码旧 Vibe')?.sourceHash, sha256(encB));
+    assert.equal(worker.groups.size, 1);
+    const group = [...worker.groups.values()][0];
+    assert.equal(group.slots.length, 2);
+  } finally {
+    await rm(stRoot, { recursive: true, force: true });
   }
 });
