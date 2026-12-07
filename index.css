@@ -239,29 +239,47 @@ html:root :is(.media-card, .gallery-image-card) :is(.mobile-gallery-frame, .gall
 
 .gallery-image-card,
 .prompt-text-card {
-  /* 悬停反馈要跟手：150ms 内完成，曲线末端干脆，不留长拖尾。 */
-  transition: translate 150ms cubic-bezier(.2, 0, 0, 1), box-shadow 150ms ease, border-color 120ms ease, filter 120ms ease;
+  /* 退场利落不留拖尾，进场在 :hover 切到微弹舒展曲线；仅过渡 GPU 合成层属性，避免触发重绘。 */
+  transition: translate 140ms cubic-bezier(.4, 0, .2, 1), filter 120ms ease;
 }
 .gallery-image-card .mobile-gallery-frame img {
-  /* 图片放大原来 450ms，划过一排卡片时前一张还在缩放，显得追不上手。
-     时长与卡片抬起统一成 150ms：此前 scale 260ms 比 translate 慢 110ms，
-     卡片停稳后底部遮罩下的画面仍在放大，观感像「底部多动了一下」。 */
-  transition: scale 150ms cubic-bezier(.2, 0, 0, 1), opacity 300ms ease, filter 160ms ease, transform 160ms ease;
+  /* 封面缩放与卡片上浮同起同落，避免卡片停稳后底栏下的画面仍在缩放。 */
+  transition: scale 140ms cubic-bezier(.4, 0, .2, 1), opacity 300ms ease, filter 160ms ease;
 }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-  html[data-gallery-hover-float='true'][data-gallery-pointer-tilt='false'][data-motion='full'] :is(.gallery-image-card, .prompt-text-card):not([data-press-input='touch']):not([data-press-input='pen']):hover {
+  html[data-gallery-hover-float='true'][data-motion='full'] :is(.gallery-image-card, .prompt-text-card):not([data-press-input='touch']):not([data-press-input='pen']):hover {
     translate: 0 -3px;
+    transition: translate 240ms cubic-bezier(.22, 1.18, .36, 1), filter 120ms ease;
   }
-  html[data-gallery-hover-float='true'][data-gallery-pointer-tilt='false'][data-motion='full'] .gallery-image-card:not([data-press-input='touch']):not([data-press-input='pen']):hover .mobile-gallery-frame img {
-    scale: 1.035;
+  html[data-gallery-hover-float='true'][data-motion='full'] .gallery-image-card:not([data-press-input='touch']):not([data-press-input='pen']):hover .mobile-gallery-frame img {
+    scale: 1.03;
+    transition: scale 240ms cubic-bezier(.16, 1, .3, 1), opacity 300ms ease, filter 160ms ease;
   }
-}
-
-/* 指针倾斜：偏转由 services/pointerTilt.ts 逐帧写入 transform；浮动与倾斜互斥，故倾斜生效时不再抬起。 */
-:is(.gallery-image-card, .media-card)[data-pointer-tilt] {
-  will-change: transform;
-  /* 覆盖卡片自带的 transform 过渡，否则弹簧会被再插值一层而显得拖沓。 */
-  transition-property: filter, box-shadow, border-color;
+  /* 零重绘内高光边：静态内阴影画在伪元素上，悬停只过渡 opacity（纯合成层），不与生成中光环冲突。 */
+  html[data-gallery-hover-float='true'][data-motion='full'] .gallery-image-card:not(.roll-card-generating)::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    pointer-events: none;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / .3), inset 0 1px 0 rgb(255 255 255 / .5);
+    opacity: 0;
+    transition: opacity 120ms ease-out;
+  }
+  html[data-gallery-hover-float='true'][data-motion='full'] .gallery-image-card:not(.roll-card-generating):not([data-press-input='touch']):not([data-press-input='pen']):hover::after {
+    opacity: 1;
+    transition: opacity 220ms cubic-bezier(.16, 1, .3, 1);
+  }
+  /* 悬浮圆钮自身的轻触微弹：独立使用 CSS scale 属性，与显隐位移 transform 叠加不冲突。 */
+  html[data-motion='full'] :is(.gallery-image-card, .media-card) :is(.image-card-actions, [data-card-action], [data-image-action-left]) button.nai-float-btn:hover:not(:disabled),
+  html[data-motion='full'] :is(.gallery-image-card, .media-card) button[data-card-action].nai-float-btn:hover:not(:disabled) {
+    scale: 1.08;
+  }
+  html[data-motion='full'] :is(.gallery-image-card, .media-card) :is(.image-card-actions, [data-card-action], [data-image-action-left]) button.nai-float-btn:active:not(:disabled),
+  html[data-motion='full'] :is(.gallery-image-card, .media-card) button[data-card-action].nai-float-btn:active:not(:disabled) {
+    scale: .92;
+  }
 }
 
 @theme {
@@ -1754,6 +1772,7 @@ button[data-image-preview-navigation],
   height: var(--nai-float-control, 32px);
   min-width: 0;
   min-height: 0;
+  transition: opacity 110ms ease-out, transform 110ms ease-out, scale 150ms cubic-bezier(.22, 1.25, .36, 1), background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 .nai-float-btn > svg,
 button.mobile-size-locked[class*='rounded-full'] > svg,

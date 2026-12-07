@@ -1,7 +1,7 @@
 /* 辅助控件共用桌面位置。触屏静止态隐藏；长按打开底部操作条，不再铺回封面上。 */
 .hover-reveal-md,
-.hover-reveal-lg { opacity: 0; pointer-events: none; transition: opacity 150ms; }
-.hover-reveal-touch { opacity: 1; pointer-events: auto; transition: opacity 150ms; }
+.hover-reveal-lg { opacity: 0; pointer-events: none; transition: opacity 110ms ease-out; }
+.hover-reveal-touch { opacity: 1; pointer-events: auto; transition: opacity 110ms ease-out; }
 .hover-reveal-info { pointer-events: none !important; }
 @media (any-pointer: coarse), (hover: none), (pointer: coarse) {
   .hover-reveal-touch { opacity: 0; pointer-events: none; }
@@ -15,7 +15,90 @@
 @media (hover: hover) and (pointer: fine) {
   .press-reveal-surface:hover .hover-reveal-md,
   .press-reveal-surface:hover .hover-reveal-lg,
-  .press-reveal-surface:hover .hover-reveal-touch { opacity: 1; pointer-events: auto; }
+  .press-reveal-surface:hover .hover-reveal-touch {
+    opacity: 1;
+    pointer-events: auto;
+    transition: opacity 200ms cubic-bezier(.16, 1, .3, 1);
+  }
+}
+/* 桌面完整动效下给卡片悬浮圆钮叠微位移、轻缩放与极短错峰（入场依次浮出，退场 0ms 齐收）。 */
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  html[data-motion='full'] .press-reveal-surface .image-card-actions :is(.hover-reveal-md, .hover-reveal-lg) {
+    transform: translate3d(5px, 0, 0) scale(.9);
+    transition:
+      opacity 110ms ease-out 0ms,
+      transform 110ms ease-out 0ms,
+      scale 150ms cubic-bezier(.22, 1.25, .36, 1) 0ms,
+      background-color 140ms ease 0ms,
+      border-color 140ms ease 0ms,
+      color 140ms ease 0ms;
+  }
+  /* 右侧按钮列错峰顺序：兼容直接子项及 display:contents 包裹的 .image-share-actions。 */
+  html[data-motion='full'] .image-card-actions > :is(button, [data-image-action-item]):nth-child(1),
+  html[data-motion='full'] .image-card-actions > .image-share-actions > button:nth-child(1) { --nai-reveal-delay: 0ms; }
+  html[data-motion='full'] .image-card-actions > :is(button, [data-image-action-item]):nth-child(2),
+  html[data-motion='full'] .image-card-actions > .image-share-actions > button:nth-child(2) { --nai-reveal-delay: 20ms; }
+  html[data-motion='full'] .image-card-actions > :is(button, [data-image-action-item]):nth-child(3),
+  html[data-motion='full'] .image-card-actions > .image-share-actions > button:nth-child(3) { --nai-reveal-delay: 40ms; }
+  html[data-motion='full'] .image-card-actions > :is(button, [data-image-action-item]):nth-child(4),
+  html[data-motion='full'] .image-card-actions > .image-share-actions + :is(button, [data-image-action-item]) { --nai-reveal-delay: 60ms; }
+  html[data-motion='full'] .image-card-actions > :is(button, [data-image-action-item]):nth-child(5),
+  html[data-motion='full'] .image-card-actions > .image-share-actions + * + :is(button, [data-image-action-item]) { --nai-reveal-delay: 80ms; }
+  html[data-motion='full'] .image-card-actions > :is(button, [data-image-action-item]):nth-child(n+6),
+  html[data-motion='full'] .image-card-actions > .image-share-actions + * + * + :is(button, [data-image-action-item]) { --nai-reveal-delay: 100ms; }
+
+  /* 左侧按钮对称向内轻滑；把位移挂在内部 button 上，避免影响容器布局测量。 */
+  html[data-motion='full'] .press-reveal-surface [data-image-action-left]:is(.hover-reveal-md, .hover-reveal-lg) > button,
+  html[data-motion='full'] .press-reveal-surface button[data-image-action-left]:is(.hover-reveal-md, .hover-reveal-lg) {
+    transform: translate3d(-4px, 0, 0) scale(.9);
+    transition:
+      opacity 110ms ease-out 0ms,
+      transform 110ms ease-out 0ms,
+      scale 150ms cubic-bezier(.22, 1.25, .36, 1) 0ms,
+      background-color 140ms ease 0ms,
+      border-color 140ms ease 0ms,
+      color 140ms ease 0ms;
+  }
+  html[data-motion='full'] .press-reveal-surface [data-image-action-caption]:is(.hover-reveal-md, .hover-reveal-lg) {
+    transform: translate3d(0, 4px, 0);
+    transition: opacity 110ms ease-out, transform 110ms ease-out;
+  }
+
+  /* 悬停展开：仅 opacity 与 transform 吃错峰延迟，按钮自身的颜色与微弹保持 0ms 即时响应。 */
+  html[data-motion='full'] .press-reveal-surface:not([data-press-input="touch"]):not([data-press-input="pen"]):hover .image-card-actions :is(.hover-reveal-md, .hover-reveal-lg) {
+    transform: translate3d(0, 0, 0) scale(1);
+    transition:
+      opacity 200ms cubic-bezier(.16, 1, .3, 1) var(--nai-reveal-delay, 0ms),
+      transform 220ms cubic-bezier(.22, 1.18, .36, 1) var(--nai-reveal-delay, 0ms),
+      scale 150ms cubic-bezier(.22, 1.25, .36, 1) 0ms,
+      background-color 140ms ease 0ms,
+      border-color 140ms ease 0ms,
+      color 140ms ease 0ms;
+  }
+  html[data-motion='full'] .press-reveal-surface:not([data-press-input="touch"]):not([data-press-input="pen"]):hover [data-image-action-left]:is(.hover-reveal-md, .hover-reveal-lg) > button,
+  html[data-motion='full'] .press-reveal-surface:not([data-press-input="touch"]):not([data-press-input="pen"]):hover button[data-image-action-left]:is(.hover-reveal-md, .hover-reveal-lg) {
+    transform: translate3d(0, 0, 0) scale(1);
+    transition:
+      opacity 200ms cubic-bezier(.16, 1, .3, 1) 0ms,
+      transform 220ms cubic-bezier(.22, 1.18, .36, 1) 0ms,
+      scale 150ms cubic-bezier(.22, 1.25, .36, 1) 0ms,
+      background-color 140ms ease 0ms,
+      border-color 140ms ease 0ms,
+      color 140ms ease 0ms;
+  }
+  html[data-motion='full'] .press-reveal-surface:not([data-press-input="touch"]):not([data-press-input="pen"]):hover [data-image-action-caption]:is(.hover-reveal-md, .hover-reveal-lg) {
+    transform: translate3d(0, 0, 0);
+    transition: opacity 200ms cubic-bezier(.16, 1, .3, 1), transform 220ms cubic-bezier(.16, 1, .3, 1);
+  }
+  /* 键盘焦点、程序触发和长按显露直接归位，不加错峰延迟。 */
+  html[data-motion='full'] .press-reveal-surface:is([data-press-revealed="true"], :focus-visible, :has(button:focus-visible), [data-agent-hover]) :is(
+    .image-card-actions :is(.hover-reveal-md, .hover-reveal-lg),
+    [data-image-action-left]:is(.hover-reveal-md, .hover-reveal-lg) > button,
+    button[data-image-action-left]:is(.hover-reveal-md, .hover-reveal-lg),
+    [data-image-action-caption]:is(.hover-reveal-md, .hover-reveal-lg)
+  ) {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
 }
 /* 混合设备的触摸可能产生 :hover；不能因此留下控件。 */
 .press-reveal-surface[data-press-input="touch"] .hover-reveal-md,

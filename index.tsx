@@ -8,7 +8,6 @@ import { restoreRememberedNaiKey } from './services/naiKeyStorage';
 import { restoreAppearancePreferences } from './services/appearancePreferences';
 import { restoreFloatingControlSize } from './services/floatingControls';
 import { initThemeLight } from './services/themeDetails';
-import { initPointerTilt } from './services/pointerTilt';
 import { restoreUpdateDrafts } from './services/appUpdate';
 import { installVitePreloadErrorRecovery } from './services/chunkReload';
 
@@ -21,7 +20,6 @@ installVitePreloadErrorRecovery();
 restoreAppearancePreferences();
 restoreFloatingControlSize();
 initThemeLight();
-initPointerTilt();
 restoreUpdateDrafts();
 // 门禁和错误边界在 App 外层，系统变化时仍需更新；App 挂载后继续管理即时修改。
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', restoreAppearancePreferences);
