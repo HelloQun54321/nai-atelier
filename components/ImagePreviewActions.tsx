@@ -1,6 +1,6 @@
 import { t, useLanguage } from '../services/i18n';
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, Check, Image, ImageMinus, ImagePlus, ListX, LoaderCircle, Maximize2, Palette } from 'lucide-react';
+import { ArrowLeft, Check, Image, ImageMinus, ImagePlus, Layers, ListX, LoaderCircle, Maximize2, Palette } from 'lucide-react';
 import { IMAGE_CARD_ACTION_CLASS, IMAGE_CARD_ACTION_TONE, ImageShareActions } from './ImageShareActions';
 import { useConfirmDialog } from './ConfirmDialog';
 import { NAI_UPSCALE_FACTOR, downloadUpscaledImage, upscaleConfirmMessage, upscaleCostHint, upscaleHistoryImage, upscaleSupported } from '../services/naiUpscale';
@@ -40,6 +40,8 @@ interface Props {
   isUploading?: boolean;
   onSaveArtistSample?: () => void;
   savingArtistSample?: boolean;
+  /** 将当前历史图片归并到已有风格串的历史组。 */
+  onAddToStyleChain?: () => void;
   /** 实验室的反推入口：对当前预览的图跑本地模型，结果追加到全局正面提示词。 */
   onReverseTag?: () => void;
   onBack?: () => void;
@@ -52,7 +54,7 @@ interface Props {
 /** 小图与大图共用操作位置、紧凑尺寸及权限，仅大图增加返回入口。 */
 export const ImagePreviewActions: React.FC<Props> = ({
   imageUrl, filename, generationData, favorite, notify, canManageHistoryGroup, onRemoveCurrentHistory, onClearHistoryGroup,
-  onSetCover, isUploading = false, onSaveArtistSample, savingArtistSample = false, onReverseTag, onBack, backButtonRef,
+  onSetCover, isUploading = false, onSaveArtistSample, savingArtistSample = false, onAddToStyleChain, onReverseTag, onBack, backButtonRef,
   historyId, historyCreatedAt,
 }) => {
   useLanguage();
@@ -150,6 +152,9 @@ export const ImagePreviewActions: React.FC<Props> = ({
       <ImageShareActions imageUrl={imageUrl} generationData={generationData} favorite={favorite} filename={filename} notify={notify} variant="card" className="flex-col" revealClassName={visibility} />
       {imageUrl && upscaleReady && <button type="button" onClick={() => void handleUpscale()} disabled={upscaling} aria-busy={upscaling} aria-label={t('官方放大 {0} 倍', [String(NAI_UPSCALE_FACTOR)])} title={upscaleCostHint(generationData?.params?.width, generationData?.params?.height)} className={`${visibility} ${IMAGE_PREVIEW_BUTTON_CLASS}`}>
         {upscaling ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Maximize2 className="h-4 w-4" />}
+      </button>}
+      {onAddToStyleChain && <button type="button" onClick={onAddToStyleChain} aria-label={t('添加到风格串')} title={t('添加到已有风格串')} className={`${visibility} ${IMAGE_PREVIEW_BUTTON_CLASS} ${IMAGE_CARD_ACTION_TONE.save}`}>
+        <Layers className="h-4 w-4" />
       </button>}
       {onSaveArtistSample && <button type="button" onClick={onSaveArtistSample} disabled={savingArtistSample} aria-busy={savingArtistSample} aria-label={t('保存为画师样张')} title={t('保存为画师样张')} className={`${visibility} ${IMAGE_PREVIEW_BUTTON_CLASS}`}>
         {savingArtistSample ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Palette className="h-4 w-4" />}

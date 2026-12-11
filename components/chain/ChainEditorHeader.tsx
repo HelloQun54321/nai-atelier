@@ -3,7 +3,7 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import { ClipboardPaste, Copy, FileInput, FolderOpen, Languages, ListTree, LoaderCircle, Lock, MoreVertical, RotateCcw, Save, ScanSearch, SpellCheck, Tags, Undo2 } from 'lucide-react';
 import { GenerationMode, LabSectionLockKey, LabSectionLocks } from '../../types';
 import { ChainEditorModeHeader } from '../ChainEditorModeHeader';
-import { IconButton, ToolbarActionRow as ActionRow } from '../DesignSystem';
+import { IconButton, ToolbarActionRow as ActionRow, ToolbarButton } from '../DesignSystem';
 import type { PromptToolbarSlot } from '../PromptLibraryAccess';
 import { MobileBottomSheet } from '../MobileUI';
 import { AnchoredToolbarPopover, FilterToggleButton, TOOLBAR_LABEL_CLASS, TOOLBAR_MENU_CLASS } from '../ToolbarPopover';
@@ -680,7 +680,14 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
                         ? <LoaderCircle className="animate-spin text-sky-500 dark:text-sky-400" />
                         : <Languages className={translationHighlighted ? 'text-sky-500 dark:text-sky-400' : undefined} strokeWidth={translationHighlighted ? 2.2 : 2} />}
                 </IconButton>}
-                {canSaveActiveModeToLibrary && (isPlayground || (!isOwner && !isGuest)) && <IconButton label={isPlayground ? t("保存到库") : forkLabel} data-icon-highlight={forkSaveHighlighted ? 'save' : undefined} disabled={isUploading} onClick={handleFork}><Save className={forkSaveHighlighted ? 'text-emerald-500 dark:text-emerald-400' : undefined} strokeWidth={forkSaveHighlighted ? 2.2 : 2} /></IconButton>}
+                {canSaveActiveModeToLibrary && (isPlayground || (!isOwner && !isGuest)) && (
+                    isPlayground
+                        ? <ToolbarButton aria-label={t("保存到库")} title={t("存为新风格串")} data-icon-highlight={forkSaveHighlighted ? 'save' : undefined} disabled={isUploading} onClick={handleFork} className="!px-2.5 xl:!px-3">
+                            <Save className={forkSaveHighlighted ? 'text-emerald-500 dark:text-emerald-400' : undefined} strokeWidth={forkSaveHighlighted ? 2.2 : 2} />
+                            <span className="hidden xl:inline">{t("存为风格串")}</span>
+                        </ToolbarButton>
+                        : <IconButton label={forkLabel} data-icon-highlight={forkSaveHighlighted ? 'save' : undefined} disabled={isUploading} onClick={handleFork}><Save className={forkSaveHighlighted ? 'text-emerald-500 dark:text-emerald-400' : undefined} strokeWidth={forkSaveHighlighted ? 2.2 : 2} /></IconButton>
+                )}
                 {canSaveActiveModeToLibrary && isOwner && !isPlayground && <div ref={saveAnchorRef} className="flex-none">
                     <IconButton label={t(saveLabel)} title={saveDetail} data-icon-highlight={ownerSaveHighlighted ? 'save' : undefined} disabled={isUploading} aria-haspopup="dialog" aria-expanded={saveActionsOpen} onClick={() => { closeActions(); closeImport(); closeCopy(); setSaveActionsOpen(value => !value); }}><Save className={ownerSaveHighlighted ? 'text-emerald-500 dark:text-emerald-400' : undefined} strokeWidth={ownerSaveHighlighted ? 2.2 : 2} /></IconButton>
                 </div>}

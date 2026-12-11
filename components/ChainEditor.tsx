@@ -19,12 +19,14 @@ import { GenerationMode, ImageEditMetadata, ImageEditOperation, LabSectionLockKe
 import { compilePrompt, getEditableGlobalNegative, getEditableGlobalPrompt } from '../services/promptUtils';
 import { buildGenerationJobDescriptor } from '../services/naiService';
 import { localHistory } from '../services/localHistory';
+import { isSystemManagedHistorySource } from '../services/historyBrowse';
 import { api } from '../services/api';
 import { canSaveArtistSample, saveArtistOwnSample, type ArtistSampleTarget } from '../services/artistSampleDrafts';
 import { extractEmbeddedRefImages, extractMetadata, parseNovelAIMetadata, IMPORT_SESSION_KEY, PendingImportData, PromptFragmentImport, BaseImageImport, extractRawMetadataFromJsonText, isImportableMetadataText } from '../services/metadataService';
 import { ChainEditorParams } from './ChainEditorParams';
 import { ChainEditorPreview } from './ChainEditorPreview';
 import { ImagePreviewActions } from './ImagePreviewActions';
+import { HistoryLinkChainDialog } from './HistoryLinkChainDialog';
 import { MobileLabDock } from './MobileLabDock';
 import { ImageEditPanel, ImageEditRequest } from './ImageEditPanel';
 import { TagAutocompleteTextarea } from './TagAutocompleteTextarea';
@@ -335,6 +337,8 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     const [artistSampleRandomSeed, setArtistSampleRandomSeed] = useState(false);
     useEffect(() => { setArtistSampleTarget(null); artistSampleJobsRef.current.clear(); }, [chain.id]);
     const [previewHistory, setPreviewHistory] = useState<LocalGenItem[]>([]);
+    const [linkStyleTarget, setLinkStyleTarget] = useState<{ ids: string[]; currentChainId?: string } | null>(null);
+    const [linkingStyleChain, setLinkingStyleChain] = useState(false);
     const [previewIndex, setPreviewIndex] = useState(0);
     const [previewMode, setPreviewMode] = useState<'history' | 'cover' | 'result' | 'unsaved'>('cover');
     const previewHistoryLoadRevisionRef = useRef(0);
@@ -615,6 +619,53 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             notify('移除失败，请稍后重试。', 'error');
         }
     };
+
+    const handleOpenLinkStyleChain = (item?: LocalGenItem | null) => {
+        if (!item || isSystemManagedHistorySource(item.sourceChainId)) return;
+        setLinkStyleTarget({
+            ids: [item.id],
+            currentChainId: item.sourceChainType === 'style' ? item.sourceChainId : undefined,
+        });
+    };
+
+    const handleConfirmLinkStyleChain = async (targetChain: PromptChain) => {
+        if (!linkStyleTarget || linkingStyleChain) return;
+        setLinkingStyleChain(true);
+        try {
+            const result = await localHistory.linkToSourceChain(linkStyleTarget.ids, { id: targetChain.id, name: targetChain.name });
+            if (result.updatedCount > 0) {
+                const updatedSet = new Set(result.updatedIds);
+                if (sourceChainId !== 'playground' && targetChain.id !== sourceChainId) {
+                    setPreviewHistory(previous => previous.filter(item => !updatedSet.has(item.id)));
+                } else {
+                    setPreviewHistory(previous => previous.map(item => (
+                        updatedSet.has(item.id)
+                            ? { ...item, sourceChainId: result.sourceChainId, sourceChainName: result.sourceChainName, sourceChainType: 'style' }
+                            : item
+                    )));
+                }
+                notify(t('已添加到风格串「{0}」', [result.sourceChainName]), 'success');
+                setLinkStyleTarget(null);
+            } else {
+                notify(t('该图片无法添加到风格串（系统托管来源受保护）'), 'error');
+            }
+        } catch (error) {
+            notify(error instanceof Error ? error.message : t('添加到风格串失败'), 'error');
+        } finally {
+            setLinkingStyleChain(false);
+        }
+    };
+
+    const reloadPreviewHistoryRef = useRef(reloadPreviewHistory);
+    reloadPreviewHistoryRef.current = reloadPreviewHistory;
+    useEffect(() => {
+        if (sourceChainId === 'playground' || typeof localHistory.subscribe !== 'function') return;
+        return localHistory.subscribe(change => {
+            if (change.type === 'link' && change.sourceChainId === sourceChainId) {
+                void reloadPreviewHistoryRef.current(sourceChainId);
+            }
+        });
+    }, [sourceChainId]);
 
     const handleClearHistoryGroup = async () => {
         if (previewHistory.length === 0) return;
@@ -3820,6 +3871,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                     isOwner={true}
                     isUploading={isUploading}
                     handleSavePreview={handleSavePreview}
+                    onAddToStyleChain={displayedPreviewItem && !isSystemManagedHistorySource(displayedPreviewItem.sourceChainId) ? () => handleOpenLinkStyleChain(displayedPreviewItem) : undefined}
                     onSaveArtistSample={canSaveArtistSample(displayedPreviewItem, artistSampleTarget) ? () => { void handleSaveArtistSample(); } : undefined}
                     savingArtistSample={savingArtistSample}
                     onReverseTag={displayedPreviewImage ? () => { setReverseTagImage(displayedPreviewImage); setReverseTagOpen(true); } : undefined}
@@ -3878,6 +3930,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 canManageHistoryGroup={Boolean(imageEditPreviewItem)}
                 onRemoveCurrentHistory={() => { void handleRemoveCurrentHistory(imageEditPreviewItem); }}
                 onClearHistoryGroup={handleClearHistoryGroup}
+                onAddToStyleChain={imageEditPreviewItem && !isSystemManagedHistorySource(imageEditPreviewItem.sourceChainId) ? () => handleOpenLinkStyleChain(imageEditPreviewItem) : undefined}
                 apiKey={apiKey}
                 allChains={allChains}
                 chainsLoading={chainsLoading}
@@ -4039,6 +4092,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                         onClearHistoryGroup={handleClearHistoryGroup}
                         onSetCover={!activeEditOperation && chain.id !== 'playground' && lightboxImg === displayedPreviewImage ? handleSavePreview : undefined}
                         isUploading={isUploading}
+                        onAddToStyleChain={lightboxItem && !isSystemManagedHistorySource(lightboxItem.sourceChainId) ? () => handleOpenLinkStyleChain(lightboxItem) : undefined}
                         onSaveArtistSample={canSaveArtistSample(lightboxItem || undefined, artistSampleTarget) ? () => { void handleSaveArtistSample(lightboxItem || undefined); } : undefined}
                         savingArtistSample={savingArtistSample}
                         onReverseTag={() => { setReverseTagImage(lightboxImg); setReverseTagOpen(true); }}
@@ -4105,6 +4159,16 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                     setReverseTagImage(null);
                 }}
             /></ImagePreviewPortal>}
+
+            <HistoryLinkChainDialog
+                open={Boolean(linkStyleTarget)}
+                count={linkStyleTarget?.ids.length || 0}
+                currentChainId={linkStyleTarget?.currentChainId}
+                chains={allChains}
+                busy={linkingStyleChain}
+                onSelect={handleConfirmLinkStyleChain}
+                onClose={() => setLinkStyleTarget(null)}
+            />
 
         </div></PromptLibraryWorkspace>
     );

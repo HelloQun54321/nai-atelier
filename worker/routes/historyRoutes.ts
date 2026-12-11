@@ -1198,6 +1198,63 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
       return json({ count: Number(result?.count || 0) });
     }
 
+    if (path === '/api/local-history/link-source' && method === 'POST') {
+      if (currentUser.role === 'guest') return error('Forbidden', 403);
+      const body = await request.json() as any;
+      const rawIds = Array.isArray(body?.ids) ? body.ids : [];
+      if (!rawIds.length || rawIds.length > 500 || rawIds.some((id: unknown) => typeof id !== 'string' || !id.trim() || id.length > 200)) {
+        return error('历史记录 ID 无效（每批最多 500 项）', 400);
+      }
+      const ids: string[] = Array.from(new Set((rawIds as string[]).map(id => id.trim())));
+      const sourceChainId = typeof body?.sourceChainId === 'string' ? body.sourceChainId.trim() : '';
+      if (!sourceChainId || sourceChainId.length > 200) return error('目标风格串无效', 400);
+
+      const chain = await db.prepare('SELECT id, name, type FROM chains WHERE id = ?')
+        .bind(sourceChainId).first<{ id: string; name: string; type: string | null }>();
+      if (!chain) return error('目标风格串不存在', 404);
+      if ((chain.type || 'style') !== 'style') return error('只能添加到风格串', 400);
+
+      // 保护系统托管来源（Roll 候选原图、画师样张、提示词库封面），避免破坏引用保护与统计隔离。
+      const isSystemSource = (value: string | null | undefined) => {
+        const text = String(value || '');
+        return text.startsWith('roll:') || text.startsWith('artist-sample:') || text.startsWith('prompt-library-cover:');
+      };
+      const eligibleIds: string[] = [];
+      const skippedIds: string[] = [];
+      for (let offset = 0; offset < ids.length; offset += 99) {
+        const slice = ids.slice(offset, offset + 99);
+        const { results } = await db.prepare(`SELECT id, source_chain_id FROM local_generation_history WHERE user_id = ? AND id IN (${slice.map(() => '?').join(',')})`)
+          .bind(currentUser.id, ...slice).all<{ id: string; source_chain_id: string | null }>();
+        const found = new Map(results.map(row => [row.id, row]));
+        for (const id of slice) {
+          const row = found.get(id);
+          if (!row || isSystemSource(row.source_chain_id)) skippedIds.push(id);
+          else eligibleIds.push(id);
+        }
+      }
+
+      let updatedCount = 0;
+      for (let offset = 0; offset < eligibleIds.length; offset += 95) {
+        const slice = eligibleIds.slice(offset, offset + 95);
+        const result = await db.prepare(`
+          UPDATE local_generation_history
+          SET source_chain_id = ?, source_chain_name = ?, source_chain_type = 'style'
+          WHERE user_id = ? AND id IN (${slice.map(() => '?').join(',')})
+        `).bind(chain.id, chain.name, currentUser.id, ...slice).run();
+        updatedCount += Number(result.meta?.changes || 0);
+      }
+
+      return json({
+        updatedCount,
+        skippedCount: skippedIds.length,
+        updatedIds: eligibleIds,
+        skippedIds,
+        sourceChainId: chain.id,
+        sourceChainName: chain.name,
+        sourceChainType: 'style',
+      });
+    }
+
     if (path === '/api/local-history/unlink-source' && method === 'POST') {
       const { sourceChainId } = await request.json() as any;
       const result = await db.prepare(`

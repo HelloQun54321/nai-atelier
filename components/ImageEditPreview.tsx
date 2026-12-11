@@ -34,6 +34,7 @@ interface ImageEditPreviewProps {
   canManageHistoryGroup?: boolean;
   onRemoveCurrentHistory?: () => void;
   onClearHistoryGroup?: () => void;
+  onAddToStyleChain?: () => void;
 }
 
 const getOperationLabel = (operation: ImageEditOperation) => operation === 'image-to-image' ? '图生图' : operation === 'inpaint' ? '局部重绘' : '扩图';
@@ -42,7 +43,7 @@ export const ImageEditPreview: React.FC<ImageEditPreviewProps> = ({
   operation, image, error, generationCostLabel, isGenerating = false, generationProgress, generationCountControl, isLoading = false,
   canGenerate, generationDisabled, unavailableLabel,
   onGenerate, onOpenLightbox, getDownloadFilename, generationData, favorite, notify, canNavigateHistory, historyLabel, onPreviousHistory, onNextHistory,
-  canManageHistoryGroup, onRemoveCurrentHistory, onClearHistoryGroup, historyId, historyCreatedAt,
+  canManageHistoryGroup, onRemoveCurrentHistory, onClearHistoryGroup, onAddToStyleChain, historyId, historyCreatedAt,
 }) => {
   useLanguage();
   const isGenerationDisabled = generationDisabled !== undefined
@@ -74,6 +75,7 @@ export const ImageEditPreview: React.FC<ImageEditPreviewProps> = ({
         canManageHistoryGroup={canManageHistoryGroup}
         onRemoveCurrentHistory={onRemoveCurrentHistory}
         onClearHistoryGroup={onClearHistoryGroup}
+        onAddToStyleChain={onAddToStyleChain}
         generationCostLabel={generationCostLabel}
         unavailableLabel={unavailableLabel || (isLoading ? t("画布加载中…") : isGenerationDisabled && !isGenerating ? t("请先选择底图") : undefined)}
         emptyLabel={t("暂无生成结果")}

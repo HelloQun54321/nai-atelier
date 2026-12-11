@@ -119,4 +119,38 @@ describe('历史浏览查询（隔离 SQLite，无真实资产）', () => {
     expect(response.items.map((item: { id: string }) => item.id)).toEqual(['row-001']);
     expect(bucket.get).not.toHaveBeenCalled();
   });
+  it('手动将历史图片归并到已有风格串：跳过系统托管来源、校验类型与访客权限，并在风格串历史查询中可见', async () => {
+    sqlite.exec("DELETE FROM chains");
+    sqlite.prepare("INSERT INTO chains (id, user_id, type, name, created_at) VALUES (?, ?, ?, ?, ?)").run('style-target', 'owner', 'style', '复古厚涂', 1);
+    sqlite.prepare("INSERT INTO chains (id, user_id, type, name, created_at) VALUES (?, ?, ?, ?, ?)").run('char-target', 'owner', 'character', '角色卡', 2);
+    sqlite.prepare("UPDATE local_generation_history SET source_chain_id = 'roll:exp-1' WHERE id = 'row-002'").run();
+    sqlite.prepare("UPDATE local_generation_history SET source_chain_id = 'artist-sample:a' WHERE id = 'row-004'").run();
+
+    const callLink = async (body: unknown, role = 'admin') => {
+      const request = new Request('http://localhost/api/local-history/link-source', { method: 'POST', body: JSON.stringify(body) });
+      return (await handleHistoryRoute({ request, url: new URL(request.url), path: '/api/local-history/link-source', method: 'POST', db, currentUser: { id: 'owner', role }, env: { LOCAL_HISTORY_ENABLED: 'true', BUCKET: bucket } } as unknown as RouteContext))!;
+    };
+
+    expect((await callLink({ ids: ['row-000'], sourceChainId: 'style-target' }, 'guest')).status).toBe(403);
+    expect((await callLink({ ids: ['row-000'], sourceChainId: 'missing-chain' })).status).toBe(404);
+    expect((await callLink({ ids: ['row-000'], sourceChainId: 'char-target' })).status).toBe(400);
+
+    const res = await callLink({ ids: ['row-000', 'row-001', 'row-002', 'row-004', 'private-other'], sourceChainId: 'style-target' });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      updatedCount: 2,
+      skippedCount: 3,
+      updatedIds: ['row-000', 'row-001'],
+      skippedIds: ['row-002', 'row-004', 'private-other'],
+      sourceChainId: 'style-target',
+      sourceChainName: '复古厚涂',
+      sourceChainType: 'style',
+    });
+
+    const listReq = new Request('http://localhost/api/local-history?sourceChainId=style-target');
+    const listRes = (await handleHistoryRoute({ request: listReq, url: new URL(listReq.url), path: '/api/local-history', method: 'GET', db, currentUser: { id: 'owner' }, env: { LOCAL_HISTORY_ENABLED: 'true', BUCKET: bucket } } as unknown as RouteContext))!;
+    const listBody = await listRes.json() as { items: Array<{ id: string; sourceChainName?: string }> };
+    expect(listBody.items.map(item => item.id).sort()).toEqual(['row-000', 'row-001']);
+    expect(listBody.items[0].sourceChainName).toBe('复古厚涂');
+  });
 });

@@ -25,7 +25,7 @@ import { IMAGE_CARD_ACTION_CLASS, IMAGE_CARD_ACTION_TONE, ImageShareActions } fr
 import { ImageCardActions } from './ImageCardActions';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { AnchoredToolbarPopover } from './ToolbarPopover';
-import { resolveHistoryFavoriteFilter, type HistoryBrowseOrder, type HistoryBrowseQuery } from '../services/historyBrowse';
+import { isSystemManagedHistorySource, resolveHistoryFavoriteFilter, type HistoryBrowseOrder, type HistoryBrowseQuery } from '../services/historyBrowse';
 import { HistoryBrowseControls } from './HistoryBrowseControls';
 import { HistoryImageViewer } from './HistoryImageViewer';
 import { NAI_UPSCALE_FACTOR, UPSCALE_MAX_AREA, downloadUpscaledImage, upscaleConfirmMessage, upscaleHistoryImage, upscaleSupported } from '../services/naiUpscale';
@@ -37,6 +37,7 @@ import { ListJumpButton } from './ListJumpButton';
 import { RecycleBinPanel, summarizeHistoryBinIssues } from './RecycleBinPanel';
 import { HistoryExportDialog } from './HistoryExportDialog';
 import { SelectionActionMenu } from './SelectionActionMenu';
+import { HistoryLinkChainDialog } from './HistoryLinkChainDialog';
 
 interface GenHistoryProps {
     currentUser: User;
@@ -251,6 +252,8 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
     const [pendingFavoriteIds, setPendingFavoriteIds] = useState<Set<string>>(new Set());
     const pendingFavoriteIdsRef = useRef<Set<string>>(new Set());
     const [showRecycleBin, setShowRecycleBin] = useState(false);
+    const [linkStyleTarget, setLinkStyleTarget] = useState<{ ids: string[]; currentChainId?: string; fromSelection?: boolean } | null>(null);
+    const [linkingStyleChain, setLinkingStyleChain] = useState(false);
     const [showMigrationArchive, setShowMigrationArchive] = useState(false);
     const [migrationArchive, setMigrationArchive] = useState<Awaited<ReturnType<typeof localHistory.getBrowserMigrationRecovery>> | null>(null);
     const [moveCapability, setMoveCapability] = useState<'remote' | 'requires-remote-migration' | null>(null);
@@ -982,6 +985,54 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
         }
     };
 
+    const patchSourceChainState = (ids: Set<string>, target: { id: string; name: string }) => {
+        const update = (item: LocalGenItem): LocalGenItem => (
+            ids.has(item.id)
+                ? { ...item, sourceChainId: target.id, sourceChainName: target.name, sourceChainType: 'style' }
+                : item
+        );
+        setItems(previous => previous.map(update));
+        setLightbox(previous => (previous ? update(previous) : previous));
+        setCacheState(Object.fromEntries(
+            Object.entries(pageCacheRef.current).map(([page, list]) => [Number(page), list.map(update)]),
+        ));
+        setBrowseOptions(previous => (
+            previous.sources.some(source => source.id === target.id)
+                ? previous
+                : { ...previous, sources: [...previous.sources, { id: target.id, name: target.name }] }
+        ));
+    };
+
+    const handleConfirmLinkStyleChain = async (targetChain: PromptChain) => {
+        if (!linkStyleTarget || linkingStyleChain) return;
+        setLinkingStyleChain(true);
+        try {
+            const result = await localHistory.linkToSourceChain(linkStyleTarget.ids, { id: targetChain.id, name: targetChain.name });
+            if (result.updatedCount > 0) {
+                if (dateRangeRef.current.source && dateRangeRef.current.source !== result.sourceChainId) {
+                    await removeBrowseItems(new Set(result.updatedIds));
+                } else {
+                    patchSourceChainState(new Set(result.updatedIds), { id: result.sourceChainId, name: result.sourceChainName });
+                }
+                if (linkStyleTarget.fromSelection) {
+                    setSelectionMode(false);
+                    setSelectedIds(new Set());
+                }
+                const message = result.skippedCount > 0
+                    ? t('已将 {0} 张图片添加到风格串「{1}」（跳过 {2} 张系统来源）', [result.updatedCount, result.sourceChainName, result.skippedCount])
+                    : t('已将 {0} 张图片添加到风格串「{1}」', [result.updatedCount, result.sourceChainName]);
+                notify(message, 'success');
+                setLinkStyleTarget(null);
+            } else {
+                notify(t('所选图片为系统托管来源，无法添加到风格串'), 'error');
+            }
+        } catch (error) {
+            notify(error instanceof Error ? error.message : t('添加到风格串失败'), 'error');
+        } finally {
+            setLinkingStyleChain(false);
+        }
+    };
+
     const exitSelectionMode = () => {
         setSelectionMode(false);
         setSelectedIds(new Set());
@@ -1210,6 +1261,13 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                                         onClick: () => void handleBulkFavorite(false),
                                     },
                                     {
+                                        label: '添加到风格串',
+                                        ariaLabel: '添加到风格串',
+                                        icon: <Layers />,
+                                        disabled: !selectedIds.size || moveBusy || linkingStyleChain || Boolean(bulkDownloadProgress),
+                                        onClick: () => setLinkStyleTarget({ ids: Array.from(selectedIds), fromSelection: true }),
+                                    },
+                                    {
                                         label: bulkDownloadProgress ? '停止下载' : '下载',
                                         ariaLabel: bulkDownloadProgress ? '停止下载' : '下载选中',
                                         icon: bulkDownloadProgress ? <LoaderCircle className="animate-spin" /> : <Download />,
@@ -1382,6 +1440,21 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                                     {upscalingId === lightbox.id ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Maximize2 className="h-4 w-4" />}
                                     {upscalingId === lightbox.id ? t("正在放大…") : t("官方放大 {0} 倍", [String(NAI_UPSCALE_FACTOR)])}
                                 </ToolbarButton>
+                                {!isSystemManagedHistorySource(lightbox.sourceChainId) && (
+                                    <ToolbarButton
+                                        className="w-full"
+                                        onClick={() => setLinkStyleTarget({
+                                            ids: [lightbox.id],
+                                            currentChainId: lightbox.sourceChainType === 'style' ? lightbox.sourceChainId : undefined,
+                                        })}
+                                        disabled={moveBusy || linkingStyleChain}
+                                    >
+                                        <Layers className="h-4 w-4" />
+                                        {lightbox.sourceChainType === 'style' && lightbox.sourceChainName
+                                            ? t('添加到风格串 · 当前：{0}', [lightbox.sourceChainName])
+                                            : t('添加到风格串')}
+                                    </ToolbarButton>
+                                )}
                             </div>
                             <div className="space-y-4">
                                 <details open className="rounded-lg border border-gray-200 p-3 dark:border-gray-700"><summary className="mb-3 cursor-pointer text-xs font-semibold">{t("提示词与生成参数")}</summary><ParamsViewer
@@ -1469,6 +1542,15 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
             filteredCount={totalCount}
             filteredOrderIds={dateRangeRef.current.orderIds}
             notify={notify}
+        />
+        <HistoryLinkChainDialog
+            open={Boolean(linkStyleTarget)}
+            count={linkStyleTarget?.ids.length || 0}
+            currentChainId={linkStyleTarget?.currentChainId}
+            chains={chains}
+            busy={linkingStyleChain}
+            onSelect={handleConfirmLinkStyleChain}
+            onClose={() => setLinkStyleTarget(null)}
         />
         {showMigrationArchive && migrationArchive && <RecycleBinPanel archive={migrationArchive} onRetryMigration={retryMigration} onBack={() => setShowMigrationArchive(false)} notify={notify} />}
         {showRecycleBin && !showMigrationArchive && <RecycleBinPanel onBack={() => setShowRecycleBin(false)} notify={notify} />}

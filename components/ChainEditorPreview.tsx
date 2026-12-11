@@ -23,6 +23,7 @@ interface ChainEditorPreviewProps {
     handleSavePreview: () => void;
     onSaveArtistSample?: () => void;
     savingArtistSample?: boolean;
+    onAddToStyleChain?: () => void;
     /** 反推当前预览图，结果追加到全局正面提示词。 */
     onReverseTag?: () => void;
     getDownloadFilename: () => string;
@@ -64,6 +65,7 @@ export const ChainEditorPreview: React.FC<ChainEditorPreviewProps> = ({
     handleSavePreview,
     onSaveArtistSample,
     savingArtistSample,
+    onAddToStyleChain,
     onReverseTag,
     getDownloadFilename,
     generationData,
@@ -174,6 +176,7 @@ export const ChainEditorPreview: React.FC<ChainEditorPreviewProps> = ({
                         isUploading={isUploading}
                         onSaveArtistSample={onSaveArtistSample}
                         savingArtistSample={savingArtistSample}
+                        onAddToStyleChain={onAddToStyleChain}
                         onReverseTag={onReverseTag}
                     />
                 </PressRevealSurface>

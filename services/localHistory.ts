@@ -2,7 +2,8 @@
 import { ImageEditMetadata, LocalGenItem, NAIParams } from '../types';
 import { api } from './api';
 import { createUuid } from './id';
-import { buildBrowserHistoryOrder, historyBrowseParams, resolveHistoryFavoriteFilter, type HistoryBrowseOrder, type HistoryBrowseQuery } from './historyBrowse';
+import { buildBrowserHistoryOrder, historyBrowseParams, isSystemManagedHistorySource, resolveHistoryFavoriteFilter, type HistoryBrowseOrder, type HistoryBrowseQuery } from './historyBrowse';
+export { isSystemManagedHistorySource } from './historyBrowse';
 
 const DB_NAME = 'NAI_History_DB';
 const STORE_NAME = 'generations';
@@ -86,12 +87,23 @@ const binVersion = (item: LocalHistoryRecycleBinItem): string => item.version ||
 const uniqueHistoryIds = (ids: string[]) => [...new Set(ids.map(id => String(id || '').trim()).filter(Boolean))];
 
 export type LocalHistoryChange = {
-    type: 'add' | 'delete' | 'clear' | 'cleanup' | 'favorite' | 'remote-takeover' | 'move' | 'restore' | 'purge' | 'migration-failed';
+    type: 'add' | 'delete' | 'clear' | 'cleanup' | 'favorite' | 'link' | 'remote-takeover' | 'move' | 'restore' | 'purge' | 'migration-failed';
     completedIds?: string[];
     id?: string;
     favorite?: boolean;
+    sourceChainId?: string;
     external?: boolean;
 };
+
+export interface LocalHistoryLinkResult {
+    updatedCount: number;
+    skippedCount: number;
+    updatedIds: string[];
+    skippedIds: string[];
+    sourceChainId: string;
+    sourceChainName: string;
+    sourceChainType: 'style';
+}
 
 export interface LocalHistoryDateRange extends HistoryBrowseQuery {
     /** 本次浏览的轻量索引；生成/收藏变化不会静默改变浏览顺序。 */
@@ -738,6 +750,89 @@ class LocalHistoryService {
             };
 
             request.onerror = () => reject(request.error);
+        });
+    }
+
+    async linkToSourceChain(ids: string[], target: { id: string; name: string }): Promise<LocalHistoryLinkResult> {
+        const uniqueIds = uniqueHistoryIds(ids);
+        const empty: LocalHistoryLinkResult = {
+            updatedCount: 0,
+            skippedCount: 0,
+            updatedIds: [],
+            skippedIds: [],
+            sourceChainId: target.id,
+            sourceChainName: target.name,
+            sourceChainType: 'style',
+        };
+        if (!uniqueIds.length || !target.id) return empty;
+
+        if (await this.isRemoteEnabled()) {
+            let updatedCount = 0;
+            let skippedCount = 0;
+            const updatedIds: string[] = [];
+            const skippedIds: string[] = [];
+            let resolvedName = target.name;
+            for (let offset = 0; offset < uniqueIds.length; offset += 500) {
+                const slice = uniqueIds.slice(offset, offset + 500);
+                const result = await api.post('/local-history/link-source', { ids: slice, sourceChainId: target.id });
+                updatedCount += Number(result.updatedCount || 0);
+                skippedCount += Number(result.skippedCount || 0);
+                if (Array.isArray(result.updatedIds)) updatedIds.push(...result.updatedIds);
+                if (Array.isArray(result.skippedIds)) skippedIds.push(...result.skippedIds);
+                if (typeof result.sourceChainName === 'string' && result.sourceChainName) resolvedName = result.sourceChainName;
+            }
+            if (updatedCount > 0) this.emit({ type: 'link', sourceChainId: target.id, completedIds: updatedIds });
+            return {
+                updatedCount,
+                skippedCount,
+                updatedIds,
+                skippedIds,
+                sourceChainId: target.id,
+                sourceChainName: resolvedName,
+                sourceChainType: 'style',
+            };
+        }
+
+        const db = await this.open();
+        return new Promise((resolve, reject) => {
+            const transaction = db.transaction([STORE_NAME], 'readwrite');
+            const store = transaction.objectStore(STORE_NAME);
+            const updatedIds: string[] = [];
+            const skippedIds: string[] = [];
+
+            uniqueIds.forEach(id => {
+                const request = store.get(id);
+                request.onsuccess = () => {
+                    const item = request.result as LocalGenItem | undefined;
+                    if (!item || isSystemManagedHistorySource(item.sourceChainId)) {
+                        skippedIds.push(id);
+                        return;
+                    }
+                    const updated: LocalGenItem = {
+                        ...item,
+                        sourceChainId: target.id,
+                        sourceChainName: target.name,
+                        sourceChainType: 'style',
+                    };
+                    store.put(updated);
+                    updatedIds.push(id);
+                };
+                request.onerror = () => reject(request.error);
+            });
+
+            transaction.oncomplete = () => {
+                if (updatedIds.length > 0) this.emit({ type: 'link', sourceChainId: target.id, completedIds: updatedIds });
+                resolve({
+                    updatedCount: updatedIds.length,
+                    skippedCount: skippedIds.length,
+                    updatedIds,
+                    skippedIds,
+                    sourceChainId: target.id,
+                    sourceChainName: target.name,
+                    sourceChainType: 'style',
+                });
+            };
+            transaction.onerror = () => reject(transaction.error);
         });
     }
 

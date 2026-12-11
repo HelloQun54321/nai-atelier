@@ -8,7 +8,7 @@ import { GenHistory } from '../../components/GenHistory';
 import { HistoryImagePicker } from '../../components/HistoryImagePicker';
 import { localHistory } from '../../services/localHistory';
 import { copySharedImage, downloadSharedImage, setCleanSharedImages } from '../../services/imageSharing';
-import type { LocalGenItem } from '../../types';
+import type { LocalGenItem, PromptChain } from '../../types';
 import { db } from '../../services/dbService';
 import { buildBrowserHistoryOrder } from '../../services/historyBrowse';
 import { LANGUAGES, setLanguage, t } from '../../services/i18n';
@@ -26,6 +26,7 @@ vi.mock('../../services/localHistory', () => ({ localHistory: {
     prepare: vi.fn(async () => 0), subscribe: (listener: (event: { type: string; id?: string; external?: boolean; favorite?: boolean }) => void) => { listeners.add(listener); return () => listeners.delete(listener); },
     getRecycleBinCapabilities: vi.fn(), getBrowserMigrationRecovery: vi.fn(), getBrowserMigrationRecoveryMask: vi.fn(),
     getPage: vi.fn(), getBrowseOrder: vi.fn(), setFavorite: vi.fn(async () => 1), delete: vi.fn(),
+    linkToSourceChain: vi.fn(),
     previewMove: vi.fn(), moveToRecycleBin: vi.fn(), getRecycleBinPage: vi.fn(), getRecycleBinItem: vi.fn(), restoreFromRecycleBin: vi.fn(), purgeRecycleBin: vi.fn(),
     countOlderThan: vi.fn(async () => 0), getCount: vi.fn(async () => 2), deleteOlderThan: vi.fn(), keepOnly: vi.fn(),
 } }));
@@ -1068,4 +1069,43 @@ it('隐藏已收藏筛选下收藏图片后立即从当前列表移除', async (
     fireEvent.click(within(firstCard).getByRole('button', { name: '收藏' }));
     await waitFor(() => expect(document.querySelector(`[data-history-id="${items[0].id}"]`)).toBeNull());
     expect(cards.length).toBe(2);
+});
+
+it('历史多选支持批量添加到已有风格串并更新归属', async () => {
+    const styleChain: PromptChain = {
+        id: 'style-target',
+        userId: 'local',
+        type: 'style' as const,
+        name: '水彩画风',
+        description: '',
+        tags: ['watercolor'],
+        basePrompt: 'watercolor',
+        negativePrompt: '',
+        modules: [],
+        params: {} as PromptChain['params'],
+        variableValues: {},
+        createdAt: 1,
+        updatedAt: 2,
+    };
+    vi.mocked(localHistory.linkToSourceChain).mockResolvedValueOnce({
+        updatedCount: 2,
+        skippedCount: 0,
+        updatedIds: items.map(item => item.id),
+        skippedIds: [],
+        sourceChainId: styleChain.id,
+        sourceChainName: styleChain.name,
+        sourceChainType: 'style',
+    });
+    const notify = vi.fn();
+    render(<div className="agent-stage"><GenHistory currentUser={{ id: 'local', username: 'owner', role: 'user', createdAt: 1 }} chains={[styleChain]} notify={notify} /></div>);
+    await waitFor(() => expect(document.querySelectorAll('.mobile-gallery-item').length).toBe(2));
+    fireEvent.click(screen.getByRole('button', { name: '批量选择图片' }));
+    fireEvent.click(screen.getByRole('button', { name: /^批量操作/ }));
+    const menu = within(screen.getByRole('dialog', { name: /^已选 / }));
+    fireEvent.click(menu.getByRole('button', { name: '全选本页' }));
+    fireEvent.click(menu.getByRole('button', { name: '添加到风格串' }));
+    const picker = await screen.findByRole('dialog', { name: '将 2 张图片添加到风格串' });
+    fireEvent.click(within(picker).getByRole('button', { name: /水彩画风/ }));
+    await waitFor(() => expect(localHistory.linkToSourceChain).toHaveBeenCalledWith(items.map(item => item.id), { id: 'style-target', name: '水彩画风' }));
+    await waitFor(() => expect(notify).toHaveBeenCalledWith('已将 2 张图片添加到风格串「水彩画风」', 'success'));
 });

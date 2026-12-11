@@ -94,6 +94,7 @@ interface ImageEditPanelProps {
   canManageHistoryGroup?: boolean;
   onRemoveCurrentHistory?: () => void;
   onClearHistoryGroup?: () => void;
+  onAddToStyleChain?: () => void;
   /** 移动端悬浮生成栏状态变更回调：父组件据此驱动右下角悬浮胶囊按钮（每次渲染都会回调，内容不变时父组件自行去重）。 */
   onGenerateBarChange?: (bar: { generate: () => void; queue: (placement: GenerationPlacement) => void; costLabel: string; canGenerate: boolean; canQueue: boolean; unavailableLabel?: string }) => void;
   sectionLocks?: LabSectionLocks;
@@ -173,6 +174,7 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
   canManageHistoryGroup,
   onRemoveCurrentHistory,
   onClearHistoryGroup,
+  onAddToStyleChain,
   isGenerating = false,
   generationUnavailableLabel,
   generationProgress,
@@ -1341,6 +1343,7 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
           canManageHistoryGroup={canManageHistoryGroup}
           onRemoveCurrentHistory={onRemoveCurrentHistory}
           onClearHistoryGroup={onClearHistoryGroup}
+          onAddToStyleChain={onAddToStyleChain}
         />
       </div>
     </div>
