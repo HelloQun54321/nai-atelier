@@ -1026,3 +1026,46 @@ it('历史图被用作提示词库或风格串封面时，预览确认与移入�
     expect(confirmAction.mock.calls[0][0].message).toContain('已被用作封面（提示词库「月下长发」、风格串「复古赛璐璐」）');
     await waitFor(() => expect(notify).toHaveBeenCalledWith(expect.stringContaining('已被用作封面（提示词库「月下长发」、风格串「复古赛璐璐」）'), 'error'));
 });
+
+it('多选模式仍保留已收藏红心角标，且超过 500 张也可全选筛选结果移入回收站', async () => {
+    const bulkIds = Array.from({ length: 520 }, (_, i) => `bulk-${i}`);
+    const pageItems = [
+        { ...items[0], id: 'bulk-0', isFavorite: true },
+        { ...items[1], id: 'bulk-1', isFavorite: false },
+    ];
+    vi.mocked(localHistory.getBrowseOrder).mockResolvedValue({ ids: bulkIds, models: [], sources: [] });
+    vi.mocked(localHistory.getPage).mockResolvedValue({ items: pageItems, count: bulkIds.length });
+    vi.mocked(localHistory.previewMove).mockResolvedValueOnce({
+        previewToken: 'bulk-520', expiresAt: Date.now() + 60000, requestedCount: 520, movableCount: 519, skippedCount: 1, skipped: [{ id: 'bulk-0', reasons: ['favorite'] }],
+    });
+    vi.mocked(localHistory.moveToRecycleBin).mockResolvedValueOnce({
+        operation: 'move', requestedCount: 520, completedCount: 519, completedIds: bulkIds.slice(1), skippedCount: 1, failedCount: 0,
+        movedCount: 519, restoredCount: 0, purgedCount: 0, warnings: [], skipped: [{ id: 'bulk-0', reasons: ['favorite'] }], failed: [],
+        success: false, ok: false, outcome: 'partial', partial: true, deletedCount: 519,
+    });
+    confirmAction.mockResolvedValueOnce(true);
+    const { notify } = await setup();
+    fireEvent.click(screen.getByRole('button', { name: '批量选择图片' }));
+    const favCard = document.querySelector('[data-history-id="bulk-0"]') as HTMLElement;
+    const normalCard = document.querySelector('[data-history-id="bulk-1"]') as HTMLElement;
+    expect(within(favCard).getByLabelText('已收藏')).toBeTruthy();
+    expect(within(normalCard).queryByLabelText('已收藏')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^批量操作/ }));
+    const menu = within(screen.getByRole('dialog', { name: /^已选 / }));
+    fireEvent.click(menu.getByRole('button', { name: '全选全部筛选结果' }));
+    fireEvent.click(menu.getByRole('button', { name: '移入回收站' }));
+    await waitFor(() => expect(localHistory.previewMove).toHaveBeenCalledWith(expect.objectContaining({ ids: bulkIds })));
+    expect(notify).not.toHaveBeenCalledWith(expect.stringContaining('500'), 'error');
+});
+
+it('隐藏已收藏筛选下收藏图片后立即从当前列表移除', async () => {
+    const { cards } = await setup();
+    fireEvent.click(screen.getByRole('button', { name: /^筛选/ }));
+    fireEvent.click(screen.getByRole('button', { name: '隐藏已收藏' }));
+    await waitFor(() => expect(localHistory.getBrowseOrder).toHaveBeenLastCalledWith(expect.objectContaining({ favoriteFilter: 'unfavorited', favoriteOnly: false })));
+    const firstCard = document.querySelector(`[data-history-id="${items[0].id}"]`) as HTMLElement;
+    expect(firstCard).toBeTruthy();
+    fireEvent.click(within(firstCard).getByRole('button', { name: '收藏' }));
+    await waitFor(() => expect(document.querySelector(`[data-history-id="${items[0].id}"]`)).toBeNull());
+    expect(cards.length).toBe(2);
+});

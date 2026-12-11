@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Download, FolderOpen, LoaderCircle, Square } from 'lucide-react';
 import { t, useLanguage } from '../services/i18n';
 import { localHistory } from '../services/localHistory';
-import type { HistoryBrowseQuery } from '../services/historyBrowse';
+import { resolveHistoryFavoriteFilter, type HistoryBrowseQuery } from '../services/historyBrowse';
 import {
   getExportLocation,
   openBatchExportSession,
@@ -36,7 +36,7 @@ interface Props {
 }
 
 const hasActiveBrowseFilter = (query: HistoryBrowseQuery) => Boolean(
-  query.favoriteOnly
+  resolveHistoryFavoriteFilter(query) !== 'all'
   || query.from !== undefined
   || query.to !== undefined
   || query.model

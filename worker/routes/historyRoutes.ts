@@ -835,8 +835,10 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
         const timestamp = Number(url.searchParams.get(key));
         if (Number.isFinite(timestamp) && timestamp > 0) { where.push(`created_at ${operator} ?`); values.push(timestamp); }
       }
-      const favorite = url.searchParams.get('favorite') === '1';
-      if (favorite) where.push('COALESCE(is_favorite, 0) = 1');
+      const favoriteParam = url.searchParams.get('favorite');
+      const favorite = favoriteParam === '1';
+      if (favoriteParam === '1') where.push('COALESCE(is_favorite, 0) = 1');
+      else if (favoriteParam === '0') where.push('COALESCE(is_favorite, 0) = 0');
       const modelExpr = "CASE WHEN json_valid(params) THEN json_extract(params, '$.model') END";
       const operationExpr = "COALESCE(CASE WHEN json_valid(params) THEN json_extract(params, '$._local_edit.operation') END, 'text-to-image')";
       const model = url.searchParams.get('model');
@@ -901,9 +903,13 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
       const from = Number(url.searchParams.get('from') || 0);
       const to = Number(url.searchParams.get('to') || 0);
       const includeCount = url.searchParams.get('includeCount') !== '0';
-      const favoriteOnly = url.searchParams.get('favorite') === '1';
+      const favoriteParam = url.searchParams.get('favorite');
       const dateWhere = from || to ? ` AND created_at >= ? AND created_at <= ?` : '';
-      const favoriteWhere = favoriteOnly ? ' AND COALESCE(is_favorite, 0) = 1' : '';
+      const favoriteWhere = favoriteParam === '1'
+        ? ' AND COALESCE(is_favorite, 0) = 1'
+        : favoriteParam === '0'
+          ? ' AND COALESCE(is_favorite, 0) = 0'
+          : '';
       const dateValues = from || to ? [from || 0, to || Number.MAX_SAFE_INTEGER] : [];
       const count = includeCount
         ? await db.prepare(`SELECT COUNT(*) AS count FROM local_generation_history WHERE user_id = ?${dateWhere}${favoriteWhere}`)
@@ -919,9 +925,13 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
     if (path === '/api/local-history/count' && method === 'GET') {
       const from = Number(url.searchParams.get('from') || 0);
       const to = Number(url.searchParams.get('to') || 0);
-      const favoriteOnly = url.searchParams.get('favorite') === '1';
+      const favoriteParam = url.searchParams.get('favorite');
       const dateWhere = from || to ? ' AND created_at >= ? AND created_at <= ?' : '';
-      const favoriteWhere = favoriteOnly ? ' AND COALESCE(is_favorite, 0) = 1' : '';
+      const favoriteWhere = favoriteParam === '1'
+        ? ' AND COALESCE(is_favorite, 0) = 1'
+        : favoriteParam === '0'
+          ? ' AND COALESCE(is_favorite, 0) = 0'
+          : '';
       const dateValues = from || to ? [from || 0, to || Number.MAX_SAFE_INTEGER] : [];
       const result = await db.prepare(`SELECT COUNT(*) AS count FROM local_generation_history WHERE user_id = ?${dateWhere}${favoriteWhere}`)
         .bind(currentUser.id, ...dateValues).first<{count: number}>();

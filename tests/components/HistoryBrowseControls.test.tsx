@@ -90,7 +90,19 @@ describe('历史筛选弹层', () => {
     const favButton = screen.getByRole('button', { name: '只看收藏' });
     expect(favButton.getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(favButton);
-    expect(onApply).toHaveBeenLastCalledWith(expect.objectContaining({ favoriteOnly: false, sort: 'newest', model: 'model-a', from: 123 }));
+    expect(onApply).toHaveBeenLastCalledWith(expect.objectContaining({ favoriteOnly: false, favoriteFilter: 'all', sort: 'newest', model: 'model-a', from: 123 }));
+  });
+
+  it('隐藏已收藏与只看收藏互斥且即时切换，并计入筛选角标', () => {
+    const { onApply } = setup({ sort: 'favorite', model: 'model-a', favoriteOnly: true, favoriteFilter: 'favorite' });
+    openFilters();
+    const hideBtn = screen.getByRole('button', { name: '隐藏已收藏' });
+    expect(hideBtn.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(hideBtn);
+    expect(onApply).toHaveBeenLastCalledWith(expect.objectContaining({ favoriteFilter: 'unfavorited', favoriteOnly: false, sort: 'newest', model: 'model-a' }));
+    cleanup();
+    setup({ sort: 'newest', favoriteFilter: 'unfavorited' });
+    expect(screen.getByRole('button', { name: '筛选 1' })).toBeTruthy();
   });
 
   it('随机进入和再次洗牌保留全部范围，时间排序退出随机', () => {

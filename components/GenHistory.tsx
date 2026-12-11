@@ -25,7 +25,7 @@ import { IMAGE_CARD_ACTION_CLASS, IMAGE_CARD_ACTION_TONE, ImageShareActions } fr
 import { ImageCardActions } from './ImageCardActions';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { AnchoredToolbarPopover } from './ToolbarPopover';
-import { type HistoryBrowseOrder, type HistoryBrowseQuery } from '../services/historyBrowse';
+import { resolveHistoryFavoriteFilter, type HistoryBrowseOrder, type HistoryBrowseQuery } from '../services/historyBrowse';
 import { HistoryBrowseControls } from './HistoryBrowseControls';
 import { HistoryImageViewer } from './HistoryImageViewer';
 import { NAI_UPSCALE_FACTOR, UPSCALE_MAX_AREA, downloadUpscaledImage, upscaleConfirmMessage, upscaleHistoryImage, upscaleSupported } from '../services/naiUpscale';
@@ -145,6 +145,7 @@ const HistoryCard = React.memo(function HistoryCard({
 
     const createdAt = useMemo(() => new Date(item.createdAt).toLocaleString(getLanguage()), [item.createdAt, language]);
     const favoriteTarget = { imageUrl: item.imageUrl, sourceType: 'history' as const, sourceId: item.id };
+    const isFavorited = Boolean(item.isFavorite) || collectionTargetActive(favoriteTarget);
 
     return (
         <PressRevealSurface pressDisabled={selectionMode}
@@ -172,6 +173,16 @@ const HistoryCard = React.memo(function HistoryCard({
                 }} />
                 <div className="pointer-events-none absolute inset-0 bg-black/20 opacity-0 transition-opacity duration-200 group-hover:opacity-100" />
                 {selectionMode && <div className={`absolute left-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-full border text-sm font-bold shadow backdrop-blur transition ${isSelected ? 'border-indigo-500 bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 text-white' : 'border-white/80 bg-black/35 text-transparent'}`}>{isSelected ? '✓' : ''}</div>}
+                {selectionMode && isFavorited && (
+                    <span
+                        data-history-favorite-badge="true"
+                        aria-label={t("已收藏")}
+                        title={t("已收藏")}
+                        className={`pointer-events-none absolute right-2 top-2 z-10 inline-flex items-center justify-center ${IMAGE_CARD_ACTION_CLASS} !border-rose-400 !bg-rose-500 !text-white`}
+                    >
+                        <Heart className="h-4 w-4 fill-current" />
+                    </span>
+                )}
                 {!selectionMode && <ImageCardActions onPointerDown={event => event.stopPropagation()}>
                     <ImageShareActions imageUrl={item.imageUrl} generationData={{ prompt: item.prompt, negativePrompt: item.negativePrompt, params: item.params }} filename={getDownloadFilename(item.createdAt)} notify={notify} variant="card" className="flex-col" favorite={favoriteTarget} favoriteActive={Boolean(item.isFavorite)} favoritePending={isFavoritePending} onToggleFavorite={() => onFavorite(item)} />
                 </ImageCardActions>}
@@ -650,9 +661,13 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
         if (moveBusyRef.current && change.type === 'move') return;
         if (change.type === 'delete' && change.id) { void removeBrowseItems(new Set([change.id])); return; }
         if (change.type === 'favorite' && change.id && typeof change.favorite === 'boolean') {
-            if (dateRangeRef.current.favoriteOnly && !change.favorite) { void removeBrowseItems(new Set([change.id])); return; }
+            const activeFavoriteFilter = resolveHistoryFavoriteFilter(dateRangeRef.current);
+            if ((activeFavoriteFilter === 'favorite' && !change.favorite) || (activeFavoriteFilter === 'unfavorited' && change.favorite)) {
+                void removeBrowseItems(new Set([change.id]));
+                return;
+            }
             patchFavoriteState(new Set([change.id]), change.favorite);
-            if (!dateRangeRef.current.favoriteOnly || dateRangeRef.current.orderIds?.includes(change.id)) return;
+            if (activeFavoriteFilter === 'all' || dateRangeRef.current.orderIds?.includes(change.id)) return;
         }
         const queryKey = getHistoryQueryKey();
         const requestId = ++changeRequestRef.current;
@@ -694,7 +709,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
         loadRequestRef.current++;
         setNewImageCount(0);
         setBrowseQuery(query);
-        setFavoriteOnly(Boolean(query.favoriteOnly));
+        setFavoriteOnly(resolveHistoryFavoriteFilter(query) === 'favorite');
         dateRangeRef.current = { ...query, browseKey: createUuid() };
         setCacheState({}); inflightPagesRef.current = {};
         currentPageRef.current = 1;
@@ -823,7 +838,6 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
     };
     const requestMove = async (selection: LocalHistoryMoveSelection) => {
         if (moveBusyRef.current) return;
-        if (selection.ids && selection.ids.length > 500) { notify(t('每次最多操作 500 张，请减少选择后重试'), 'error'); return; }
         if (moveCapability !== 'remote') { notify(t('请先连接本地服务完成浏览器历史迁移，再使用回收站清理。原资料仍可只读浏览与导出。'), 'error'); return; }
         moveBusyRef.current = true; setMoveBusy(true);
         try {
@@ -920,6 +934,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
         event?.stopPropagation();
         if (moveBusyRef.current || pendingFavoriteIdsRef.current.has(item.id)) return;
         const favoriteTarget = { imageUrl: item.imageUrl, sourceType: 'history' as const, sourceId: item.id };
+    const isFavorited = Boolean(item.isFavorite) || collectionTargetActive(favoriteTarget);
         const favorite = !(Boolean(item.isFavorite) || collectionTargetActive(favoriteTarget));
         const originalQueryKey = getHistoryQueryKey();
         setFavoritePending([item.id], true);
@@ -927,7 +942,8 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
             await localHistory.setFavorite(item.id, favorite);
             await syncHistoryCollectionFavorites([item.id], favorite);
             onRefreshInspiration?.();
-            if (dateRangeRef.current.favoriteOnly && !favorite) {
+            const activeFavoriteFilter = resolveHistoryFavoriteFilter(dateRangeRef.current);
+            if ((activeFavoriteFilter === 'favorite' && !favorite) || (activeFavoriteFilter === 'unfavorited' && favorite)) {
                 await removeBrowseItems(new Set([item.id]));
             } else {
                 patchFavoriteState(new Set([item.id]), favorite);
@@ -950,7 +966,8 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
             await localHistory.setFavorites(ids, favorite);
             await syncHistoryCollectionFavorites(ids, favorite);
             onRefreshInspiration?.();
-            if (dateRangeRef.current.favoriteOnly && !favorite) {
+            const activeFavoriteFilter = resolveHistoryFavoriteFilter(dateRangeRef.current);
+            if ((activeFavoriteFilter === 'favorite' && !favorite) || (activeFavoriteFilter === 'unfavorited' && favorite)) {
                 await removeBrowseItems(new Set(ids));
             } else {
                 patchFavoriteState(new Set(ids), favorite);
@@ -976,6 +993,11 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
             items.forEach(item => next.add(item.id));
             return next;
         });
+    };
+
+    const selectAllFiltered = () => {
+        const allIds = dateRangeRef.current.orderIds?.length ? dateRangeRef.current.orderIds : items.map(item => item.id);
+        setSelectedIds(new Set(allIds));
     };
 
     const invertCurrentPageSelection = () => {
@@ -1164,6 +1186,13 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                                 invertAriaLabel="反选本页"
                                 onInvert={invertCurrentPageSelection}
                                 onClear={() => setSelectedIds(new Set())}
+                                quickSelects={totalCount > items.length ? [{
+                                    label: '全选全部筛选结果',
+                                    ariaLabel: '全选全部筛选结果',
+                                    count: totalCount,
+                                    disabled: totalCount === 0 || moveBusy || Boolean(bulkDownloadProgress),
+                                    onClick: selectAllFiltered,
+                                }] : undefined}
                                 onExit={exitSelectionMode}
                                 actions={[
                                     {
@@ -1267,8 +1296,8 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                     <EmptyState
                         className="h-full py-10"
                         icon={favoriteOnly ? <Heart className="h-8 w-8" /> : <Clock3 className="h-8 w-8" />}
-                        title={browseQuery.from || browseQuery.to || browseQuery.search || browseQuery.model || browseQuery.operation || browseQuery.source ? t("没有符合条件的历史图片") : favoriteOnly ? t("还没有收藏历史图片") : t("暂无生成记录")}
-                        hint={browseQuery.from || browseQuery.to || browseQuery.search || browseQuery.model || browseQuery.operation || browseQuery.source ? t("调整筛选条件，或重置条件查看全部历史") : favoriteOnly ? t("点击图片右上角的爱心即可收藏") : t("在实验室中生成的图片会自动保存到历史记录")}
+                        title={browseQuery.from || browseQuery.to || browseQuery.search || browseQuery.model || browseQuery.operation || browseQuery.source ? t("没有符合条件的历史图片") : favoriteOnly ? t("还没有收藏历史图片") : resolveHistoryFavoriteFilter(browseQuery) === 'unfavorited' ? t("没有未收藏的历史图片") : t("暂无生成记录")}
+                        hint={browseQuery.from || browseQuery.to || browseQuery.search || browseQuery.model || browseQuery.operation || browseQuery.source ? t("调整筛选条件，或重置条件查看全部历史") : favoriteOnly ? t("点击图片右上角的爱心即可收藏") : resolveHistoryFavoriteFilter(browseQuery) === 'unfavorited' ? t("当前所有历史图片都已收藏") : t("在实验室中生成的图片会自动保存到历史记录")}
                     />
                 ) : (
                     <>

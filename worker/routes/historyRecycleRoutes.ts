@@ -13,7 +13,7 @@ const columns = HISTORY_COLUMNS.split(',');
 const version = (alias: string) => `json_array(${columns.map(column => `${alias}.${column}`).join(',')})`;
 const rowVersion = (row: any) => JSON.stringify(columns.map(column => row[column] ?? null));
 const protectedFrom = (value: unknown): string[] | null => value === undefined ? [] : Array.isArray(value) && value.length <= 100000 && value.every(id=>typeof id==='string' && id.length>0 && id.length<=200) ? [...new Set(value)] : null;
-const idsFrom = (value: unknown): string[] | null => Array.isArray(value) && value.length <= 500 && value.every(id => typeof id === 'string' && id.length > 0 && id.length <= 200) ? [...new Set(value)] : null;
+const idsFrom = (value: unknown): string[] | null => Array.isArray(value) && value.length <= 100000 && value.every(id => typeof id === 'string' && id.length > 0 && id.length <= 200) ? [...new Set(value)] : null;
 
 /** 预览与原子移入共用引用谓词。D1 限制复合 SELECT 的分支数，按来源用 EXISTS，不展开大 UNION。 */
 const referenceContext = (target: string, encodedUrl = '?', segmentedUrl = '?') => `WITH target AS MATERIALIZED (${target}), urls AS MATERIALIZED (

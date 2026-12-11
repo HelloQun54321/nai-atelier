@@ -42,5 +42,12 @@ describe('历史浏览索引', () => {
     const params = historyBrowseParams({ sort: 'random', seed: 'a & b', favoriteOnly: true, search: '100%_tag', from: 0 });
     expect(params.get('seed')).toBe('a & b'); expect(params.get('favorite')).toBe('1');
     expect(params.get('from')).toBe('0'); expect(params.get('search')).toBe('100%_tag');
+    expect(historyBrowseParams({ favoriteFilter: 'unfavorited' }).get('favorite')).toBe('0');
+  });
+  it('隐藏已收藏只保留未收藏记录，并与只看收藏互斥', () => {
+    const unfavorited = buildBrowserHistoryOrder(items, { favoriteFilter: 'unfavorited' });
+    const favorited = buildBrowserHistoryOrder(items, { favoriteFilter: 'favorite' });
+    expect(unfavorited.ids.length + favorited.ids.length).toBe(items.length);
+    expect(unfavorited.ids.every(id => !items.find(item => item.id === id)?.isFavorite)).toBe(true);
   });
 });

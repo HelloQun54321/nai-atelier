@@ -2,7 +2,7 @@
 import { ImageEditMetadata, LocalGenItem, NAIParams } from '../types';
 import { api } from './api';
 import { createUuid } from './id';
-import { buildBrowserHistoryOrder, historyBrowseParams, type HistoryBrowseOrder, type HistoryBrowseQuery } from './historyBrowse';
+import { buildBrowserHistoryOrder, historyBrowseParams, resolveHistoryFavoriteFilter, type HistoryBrowseOrder, type HistoryBrowseQuery } from './historyBrowse';
 
 const DB_NAME = 'NAI_History_DB';
 const STORE_NAME = 'generations';
@@ -829,8 +829,12 @@ class LocalHistoryService {
         if (uniqueIds.length === 0) return 0;
 
         if (await this.isRemoteEnabled()) {
-            const result = await api.post('/local-history/favorites', { ids: uniqueIds, favorite });
-            const count = Number(result.updatedCount || 0);
+            let count = 0;
+            for (let offset = 0; offset < uniqueIds.length; offset += 200) {
+                const slice = uniqueIds.slice(offset, offset + 200);
+                const result = await api.post('/local-history/favorites', { ids: slice, favorite });
+                count += Number(result.updatedCount || 0);
+            }
             if (count > 0) this.emit({ type: 'favorite', id: uniqueIds.length === 1 ? uniqueIds[0] : undefined, favorite });
             return count;
         }
@@ -945,7 +949,9 @@ class LocalHistoryService {
             const params = new URLSearchParams({ page: String(Math.max(0, page)), pageSize: String(Math.max(1, pageSize)) });
             if (range?.from) params.set('from', String(range.from));
             if (range?.to) params.set('to', String(range.to));
-            if (range?.favoriteOnly) params.set('favorite', '1');
+            const favoriteFilter = resolveHistoryFavoriteFilter(range);
+            if (favoriteFilter === 'favorite') params.set('favorite', '1');
+            else if (favoriteFilter === 'unfavorited') params.set('favorite', '0');
             if (!includeCount) params.set('includeCount', '0');
             const result = await api.get(`/local-history?${params.toString()}`);
             return { items: result.items || [], ...(includeCount ? { count: Number(result.count || 0) } : {}) };
@@ -984,7 +990,8 @@ class LocalHistoryService {
                 }
 
                 const item = normalizeHistoryItem(cursor.value as LocalGenItem);
-                if (range?.favoriteOnly && !item.isFavorite) {
+                const favoriteFilter = resolveHistoryFavoriteFilter(range);
+                if ((favoriteFilter === 'favorite' && !item.isFavorite) || (favoriteFilter === 'unfavorited' && item.isFavorite)) {
                     cursor.continue();
                     return;
                 }
@@ -1016,7 +1023,9 @@ class LocalHistoryService {
             const params = new URLSearchParams();
             if (range?.from) params.set('from', String(range.from));
             if (range?.to) params.set('to', String(range.to));
-            if (range?.favoriteOnly) params.set('favorite', '1');
+            const favoriteFilter = resolveHistoryFavoriteFilter(range);
+            if (favoriteFilter === 'favorite') params.set('favorite', '1');
+            else if (favoriteFilter === 'unfavorited') params.set('favorite', '0');
             const result = await api.get(`/local-history/count${params.toString() ? `?${params.toString()}` : ''}`);
             return Number(result.count || 0);
         }
@@ -1032,7 +1041,8 @@ class LocalHistoryService {
                 ? IDBKeyRange.bound(range.from ?? 0, range.to ?? Number.MAX_SAFE_INTEGER)
                 : undefined;
             const index = store.index('createdAt');
-            if (!range?.favoriteOnly) {
+            const favoriteFilter = resolveHistoryFavoriteFilter(range);
+            if (favoriteFilter === 'all') {
                 const request = index.count(keyRange);
                 request.onsuccess = () => resolve(request.result);
                 request.onerror = () => reject(request.error);
@@ -1047,7 +1057,8 @@ class LocalHistoryService {
                     resolve(count);
                     return;
                 }
-                if ((cursor.value as LocalGenItem).isFavorite) count++;
+                const isFav = Boolean((cursor.value as LocalGenItem).isFavorite);
+                if ((favoriteFilter === 'favorite' && isFav) || (favoriteFilter === 'unfavorited' && !isFav)) count++;
                 cursor.continue();
             };
             request.onerror = () => reject(request.error);

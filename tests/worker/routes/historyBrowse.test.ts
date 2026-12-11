@@ -97,6 +97,9 @@ describe('历史浏览查询（隔离 SQLite，无真实资产）', () => {
     expect((await (await invoke('?search=合成来源')).json()).ids).toHaveLength(32);
     expect((await (await invoke('?search=negative%20test')).json()).ids).toHaveLength(65);
     expect((await (await invoke('?sort=created_at;DROP%20TABLE%20local_generation_history')).json()).ids).toHaveLength(65);
+    const unfavorited = await (await invoke('?favorite=0')).json();
+    expect(unfavorited.ids).toEqual(buildBrowserHistoryOrder(items, { favoriteFilter: 'unfavorited' }).ids);
+    expect(unfavorited.ids).toHaveLength(43);
   });
   it('新图不会改变既有索引的按 ID 翻页，跨页没有重复，读取隔离其他用户', async () => {
     const { ids } = await (await invoke('?sort=random&seed=stable')).json() as { ids: string[] };

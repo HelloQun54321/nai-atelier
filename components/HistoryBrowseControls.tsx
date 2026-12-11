@@ -1,7 +1,7 @@
 import { t, useLanguage } from '../services/i18n';
 import React, { useRef, useState } from 'react';
-import { Filter, Heart, Shuffle } from 'lucide-react';
-import { HISTORY_SORT_LABELS, type HistoryBrowseOrder, type HistoryBrowseQuery, type HistorySort } from '../services/historyBrowse';
+import { EyeOff, Filter, Heart, Shuffle } from 'lucide-react';
+import { HISTORY_SORT_LABELS, resolveHistoryFavoriteFilter, type HistoryBrowseOrder, type HistoryBrowseQuery, type HistoryFavoriteFilter, type HistorySort } from '../services/historyBrowse';
 import { getNaiModelDisplayLabel } from '../services/naiModels';
 import { createUuid } from '../services/id';
 import { ToolbarButton } from './DesignSystem';
@@ -74,24 +74,40 @@ export const HistoryBrowseControls: React.FC<Props> = ({ query, options, mobile,
     onApply({ sort: 'newest', seed: undefined });
     setOpen(false);
   };
+  const favoriteFilter = resolveHistoryFavoriteFilter(query);
+  const toggleFavoriteFilter = (target: Exclude<HistoryFavoriteFilter, 'all'>) => {
+    const next: HistoryFavoriteFilter = favoriteFilter === target ? 'all' : target;
+    onApply({
+      ...query,
+      favoriteFilter: next,
+      favoriteOnly: next === 'favorite',
+      sort: next !== 'favorite' && query.sort === 'favorite' ? 'newest' : query.sort,
+    });
+  };
   const filterCount = Number(query.from !== undefined || query.to !== undefined)
-    + Number(Boolean(query.favoriteOnly))
+    + Number(favoriteFilter !== 'all')
     + Number(Boolean(query.model))
     + Number(Boolean(query.operation))
     + Number(Boolean(query.source));
-  const chronologicalSort = query.sort === 'favorite' && !query.favoriteOnly ? 'newest' : query.sort || 'newest';
+  const chronologicalSort = query.sort === 'favorite' && favoriteFilter !== 'favorite' ? 'newest' : query.sort || 'newest';
   const form = <form onSubmit={apply} className="space-y-3.5">
-    <FilterToggleButton
-      active={Boolean(query.favoriteOnly)}
-      tone="rose"
-      icon={<Heart className={query.favoriteOnly ? 'fill-current' : ''} />}
-      onClick={() => {
-        const favoriteOnly = !query.favoriteOnly;
-        onApply({ ...query, favoriteOnly, sort: !favoriteOnly && query.sort === 'favorite' ? 'newest' : query.sort });
-      }}
-    >
-      {t("只看收藏")}
-    </FilterToggleButton>
+    <div className="grid grid-cols-2 gap-2">
+      <FilterToggleButton
+        active={favoriteFilter === 'favorite'}
+        tone="rose"
+        icon={<Heart className={favoriteFilter === 'favorite' ? 'fill-current' : ''} />}
+        onClick={() => toggleFavoriteFilter('favorite')}
+      >
+        {t("只看收藏")}
+      </FilterToggleButton>
+      <FilterToggleButton
+        active={favoriteFilter === 'unfavorited'}
+        icon={<EyeOff />}
+        onClick={() => toggleFavoriteFilter('unfavorited')}
+      >
+        {t("隐藏已收藏")}
+      </FilterToggleButton>
+    </div>
     <fieldset className="space-y-2">
       <legend className={TOOLBAR_LABEL_CLASS}>{t("时间范围 · {0}", [getDateLabel(query)])}</legend>
       <div className="flex gap-2">
@@ -112,7 +128,7 @@ export const HistoryBrowseControls: React.FC<Props> = ({ query, options, mobile,
       <label className={TOOLBAR_LABEL_CLASS}>{t("来源")}<select aria-label={t("历史来源")} className={TOOLBAR_FIELD_CLASS} value={draft.source} onChange={event => setDraft(value => ({ ...value, source: event.target.value }))}><option value="">{t("全部来源")}</option>{options.sources.map(source => <option key={source.id} value={source.id}>{source.name}</option>)}</select></label>
       <label className={TOOLBAR_LABEL_CLASS}>{t("排序")}<select aria-label={t("历史排序")} className={TOOLBAR_FIELD_CLASS} value={chronologicalSort} onChange={event => onApply({ ...query, sort: event.target.value as HistorySort, seed: undefined })}>
         <option value="newest">{t(HISTORY_SORT_LABELS.newest)}</option><option value="oldest">{t(HISTORY_SORT_LABELS.oldest)}</option>
-        {query.favoriteOnly && <option value="favorite">{t(HISTORY_SORT_LABELS.favorite)}</option>}
+        {favoriteFilter === 'favorite' && <option value="favorite">{t(HISTORY_SORT_LABELS.favorite)}</option>}
         {query.sort === 'random' && <option value="random" disabled>{t("随机顺序")}</option>}
       </select></label>
     </div>

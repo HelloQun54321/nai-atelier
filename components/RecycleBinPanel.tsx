@@ -195,7 +195,6 @@ export const RecycleBinPanel: React.FC<Props> = ({ onBack, notify, archive, onRe
     };
     const perform = async (operation: 'restore' | 'purge', ids: string[]) => {
         if (!ids.length || busyRef.current || loadingRef.current || navigating || archive) return;
-        if (ids.length > 500) { notify(t('每次最多操作 500 张，请减少选择后重试'), 'error'); return; }
         const snapshot = new Map(itemsRef.current.map(item => [item.id, item]));
         if (viewerRef.current) snapshot.set(viewerRef.current.id, viewerRef.current);
         const expectedVersions: Record<string, string> = {};

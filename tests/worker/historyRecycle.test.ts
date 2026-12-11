@@ -321,3 +321,19 @@ it('回收站预览拒绝混用多个互斥清理条件',async()=>{
   expect(res.status).toBe(400);
  }
 });
+it('显式批量选择超过 500 张也可正常预览与移入回收站，同时自动跳过收藏',async()=>{
+ const f=fixture();
+ const ids:string[]=[];
+ for(let i=0;i<520;i++){
+  const id=`bulk-${i}`;
+  ids.push(id);
+  f.add(id,{is_favorite:i===0?1:0,created_at:100+i});
+ }
+ const previewRes=await f.invoke('/api/local-history/recycle-bin/preview','POST',{ids});
+ expect(previewRes.status).toBe(200);
+ const preview=await previewRes.json();
+ expect(preview).toMatchObject({requestedCount:520,movableCount:519,skippedCount:1});
+ const moveRes=await f.invoke('/api/local-history/recycle-bin/move','POST',{previewToken:preview.previewToken});
+ expect(moveRes.status).toBe(200);
+ expect(await moveRes.json()).toMatchObject({movedCount:519,skippedCount:1});
+});
