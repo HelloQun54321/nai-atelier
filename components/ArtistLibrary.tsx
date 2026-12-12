@@ -619,7 +619,7 @@ export const ArtistLibrary: React.FC<ArtistLibraryProps> = ({ notify, onNavigate
     const filteredArtists = useMemo(() => !statusReady ? [] : !gachaArtists && localPagination ? matchedArtists.slice(0, sampleLimit) : matchedArtists, [matchedArtists, statusReady, gachaArtists, localPagination, sampleLimit]);
     const hasMoreVisible = localPagination ? matchedArtists.length > sampleLimit : hasMoreUnionCatalog;
     const loadMore = () => { if (localPagination) setSampleLimit(current => current + 100); else if (hasMoreCatalog) void loadNextCatalogPage(); else setSampleLimit(current => Math.max(current, loadedCatalogArtists.length) + 100); };
-    useGalleryLoadMore(scrollContainerRef, catalogSentinelRef, !gachaArtists && statusReady && hasMoreVisible && !loadMoreError && !isCatalogLoading && !searchError, loadMore, '800px 0px', localPagination ? sampleLimit : nextCatalogPageRef.current + ':' + catalogDisplayLimit);
+    useGalleryLoadMore(scrollContainerRef, catalogSentinelRef, !gachaArtists && statusReady && (!localCatalogBrowse || !sampleLoading && !sampleError) && hasMoreVisible && !loadMoreError && !isCatalogLoading && !isLoadingMoreCatalog && !searchError, loadMore, '800px 0px', localPagination ? sampleLimit : nextCatalogPageRef.current + ':' + catalogDisplayLimit);
     useEffect(() => { setSampleLimit(100); }, [searchTerm]);
 
     // 抽卡只读取本地 Tag 目录，不触发生图。

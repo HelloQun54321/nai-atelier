@@ -348,6 +348,7 @@ export const ShortestColumnMasonry = <T,>({
   return (
     <div
       ref={containerRef}
+      data-masonry-empty={items.length === 0 ? 'true' : undefined}
       className={className ? `chain-masonry ${className}` : 'chain-masonry'}
       style={{ gridTemplateColumns: `repeat(${requestedColumns}, minmax(0, 1fr))`, gap: `${gap}px` }}
     >

@@ -2,6 +2,7 @@
 import React, { useRef, useState } from 'react';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ImageActivityProvider } from '../../components/SmartImage';
 import { useGalleryLoadMore } from '../../components/useGalleryLoadMore';
 
 class EndObserver {
@@ -182,4 +183,45 @@ it('成功游标前进但空页／筛选／去重没有新增DOM时仍能继续�
   act(() => EndObserver.instances.at(-1)!.intersect([true]));
   act(() => EndObserver.instances.at(-1)!.intersect([true]));
   expect(loadMore).toHaveBeenCalledTimes(2);
+});
+
+it('空瀑布流（data-masonry-empty）回退到底部哨兵并触发加载，与首帧未测宽区分', async () => {
+  const loadMore = vi.fn();
+  const EmptyMasonryList = ({ empty }: { empty: boolean }) => {
+    const root = useRef<HTMLDivElement>(null);
+    const sentinel = useRef<HTMLDivElement>(null);
+    useGalleryLoadMore(root, sentinel, true, loadMore, '600px 0px', 1);
+    return <div ref={root}>
+      <div className="chain-masonry" data-masonry-empty={empty ? 'true' : undefined} />
+      <div ref={sentinel} data-testid="bottom" />
+    </div>;
+  };
+  const { container, rerender } = render(<EmptyMasonryList empty={false} />);
+  expect(EndObserver.instances[0].targets).toEqual([]);
+  rerender(<EmptyMasonryList empty />);
+  await waitFor(() => expect(EndObserver.instances[0].targets).toEqual([container.querySelector('[data-testid="bottom"]')]));
+  act(() => EndObserver.instances[0].intersect([true]));
+  expect(loadMore).toHaveBeenCalledTimes(1);
+});
+
+it('哨兵晚于 enabled 挂载与保活切页激活时自动接入观察', async () => {
+  const loadMore = vi.fn();
+  const DeferredInner = ({ showSentinel }: { showSentinel: boolean }) => {
+    const root = useRef<HTMLDivElement>(null);
+    const sentinel = useRef<HTMLDivElement>(null);
+    useGalleryLoadMore(root, sentinel, true, loadMore, '600px 0px', 1);
+    return <div ref={root}>{showSentinel && <div ref={sentinel} data-testid="late-sentinel" />}</div>;
+  };
+  const DeferredHost = ({ active, showSentinel }: { active: boolean; showSentinel: boolean }) => (
+    <ImageActivityProvider active={active}><DeferredInner showSentinel={showSentinel} /></ImageActivityProvider>
+  );
+  const { container, rerender } = render(<DeferredHost active={false} showSentinel={false} />);
+  expect(EndObserver.instances).toHaveLength(0);
+  rerender(<DeferredHost active showSentinel={false} />);
+  expect(EndObserver.instances).toHaveLength(1);
+  expect(EndObserver.instances[0].targets).toEqual([]);
+  rerender(<DeferredHost active showSentinel />);
+  await waitFor(() => expect(EndObserver.instances[0].targets).toEqual([container.querySelector('[data-testid="late-sentinel"]')]));
+  act(() => EndObserver.instances[0].intersect([true]));
+  expect(loadMore).toHaveBeenCalledTimes(1);
 });

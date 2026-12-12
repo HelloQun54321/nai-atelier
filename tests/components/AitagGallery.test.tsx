@@ -1440,3 +1440,93 @@ it('待补齐元数据的作品超过一页时，第一批完成后继续轮询�
   await act(async () => { waits.at(-1)!.resolve({ items: full.slice(60).map(work => ({ ...work, localFirstImageUrl: `/synthetic/${work.id}.png` })) }); });
   await waitFor(() => expect(visibleIds()).toHaveLength(70));
 });
+
+it('叠加筛选扩大预加载触发距离并在空首屏自动连拉时提示加载中，指定画师同样批量连拉', async () => {
+  const observers: Array<{ callback: IntersectionObserverCallback; options?: IntersectionObserverInit; targets: Element[] }> = [];
+  vi.stubGlobal('IntersectionObserver', class {
+    state: { callback: IntersectionObserverCallback; options?: IntersectionObserverInit; targets: Element[] };
+    constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+      this.state = { callback, options, targets: [] };
+      observers.push(this.state);
+    }
+    observe(target: Element) { this.state.targets.push(target); }
+    disconnect() { this.state.targets = []; }
+  });
+  const reach = () => {
+    const current = observers.filter(item => item.targets.length).at(-1);
+    current?.callback(current.targets.map(target => ({ target, isIntersecting: true } as IntersectionObserverEntry)), {} as IntersectionObserver);
+  };
+  let releasePage2!: () => void;
+  const page2Gate = new Promise<void>(resolve => { releasePage2 = resolve; });
+  mocks.search.mockImplementation(async options => {
+    if (options.author === '42') {
+      return {
+        items: [{ ...works[0], id: 100 + options.page, userId: 42, userName: 'author42', title: `合成作品 ${100 + options.page}` }],
+        rawItemCount: 60,
+        total: 600,
+        page: options.page,
+        page_size: 60,
+      };
+    }
+    if (options.page === 2) await page2Gate;
+    return {
+      items: options.page === 1 ? works : [{ ...works[0], id: 10 + options.page, title: `合成作品 ${10 + options.page}`, firstImage: { ...works[0].firstImage!, ai_json: { prompt: 'artist:synthetic, 1girl', seed: options.page } } }],
+      rawItemCount: 60,
+      total: 600,
+      page: options.page,
+      page_size: 60,
+    };
+  });
+  await setup('portrait');
+  expect(observers.at(-1)?.options?.rootMargin).toBe('1200px 0px');
+
+  fireEvent.click(screen.getByRole('button', { name: '筛选' }));
+  fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'with' } });
+  await waitFor(() => expect(observers.at(-1)?.options?.rootMargin).toBe('2400px 0px'));
+
+  await act(async () => { reach(); });
+  expect(screen.getByText('正在加载更多…')).toBeTruthy();
+  expect(screen.queryByText('没有匹配结果')).toBeNull();
+  await act(async () => { releasePage2(); });
+  await screen.findByRole('button', { name: '查看作品 合成作品 12' });
+
+  // 指定画师在无本地细筛时也应按稀疏筛选批量连拉（而非在第 1 页追加后即跳出）。
+  fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'all' } });
+  const authorInput = screen.getByLabelText('指定画师');
+  fireEvent.change(authorInput, { target: { value: '42' } });
+  fireEvent.keyDown(authorInput, { key: 'Enter' });
+  await screen.findByRole('button', { name: '查看作品 合成作品 101' });
+  expect(observers.at(-1)?.options?.rootMargin).toBe('2400px 0px');
+  await act(async () => { reach(); });
+  await waitFor(() => expect(mocks.search.mock.calls.filter(([options]) => options.author === '42' && options.page >= 2).length).toBeGreaterThanOrEqual(4));
+});
+
+it('元数据轮询连续多轮无推进时自动放行积压锁并恢复自动加载', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const listed = Array.from({ length: 60 }, (_, index) => ({
+      ...works[0], id: index + 1, title: `合成作品 ${index + 1}`,
+      firstImage: undefined, first_image: undefined, localFirstImageUrl: undefined, local_cover_url: undefined,
+    }));
+    const page2 = { ...works[0], id: 201, title: '合成作品 201', firstImage: { ...works[0].firstImage!, ai_json: { prompt: 'artist:synthetic', seed: 1 } } };
+    mocks.search.mockImplementation(async options => ({ items: options.page === 1 ? listed : [page2], total: 120, page: options.page, page_size: 60 }));
+    mocks.searchCache.mockResolvedValue({ items: [], total: 60, page: 1 });
+    mocks.waitForFirstImageCache.mockResolvedValue({ items: [] });
+
+    const reach = installAppendObserver();
+    await setup('portrait');
+    fireEvent.click(screen.getByRole('button', { name: '筛选' }));
+    fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'with' } });
+
+    const loadMoreBtn = screen.getByRole('button', { name: '加载更多' }) as HTMLButtonElement;
+    expect(loadMoreBtn.disabled).toBe(true);
+
+    // 推进连续空轮询退避，停滞后自动放行并允许继续加载下一页。
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    await waitFor(() => expect(loadMoreBtn.disabled).toBe(false));
+    await act(async () => { reach(); });
+    await screen.findByRole('button', { name: '查看作品 合成作品 201' });
+  } finally {
+    vi.useRealTimers();
+  }
+});

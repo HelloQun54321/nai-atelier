@@ -172,7 +172,7 @@ const ArtistDialog: React.FC<Props> = ({ library, loading, libraryError, pinned,
     }
   });
   const visibleArtists = useMemo(() => artists.slice(0, limit), [artists, limit]);
-  useGalleryLoadMore(gallery, sentinel, !loading && !sampleLoading && !favoritesPending && artists.length > limit, () => setLimit(current => current + 60), '500px', limit);
+  useGalleryLoadMore(gallery, sentinel, active && !loading && !sampleLoading && !favoritesPending && artists.length > limit, () => setLimit(current => current + 60), '500px', limit);
   const resultKey = JSON.stringify([query, filter, favOnly, sort, chainsFilter, imagesFilter, groups.activeGroup]);
   const estimateCardHeight = React.useCallback((artist: ArtistDictionaryEntry, width: number) => {
     const pack = cardPacks[artist.name] || defaultPack;

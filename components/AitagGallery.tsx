@@ -74,8 +74,9 @@ interface AitagGalleryProps {
 
 const PAGE_SIZE = 60;
 const FIRST_IMAGE_IDLE_DELAYS_MS = [1500, 3000, 6000];
-/** 依赖元数据的筛选等待后台补齐首图信息的上限；超时后按无法判断处理，不再阻挡后续加载。 */
+/** 依赖元数据的筛选等待后台补齐首图信息的上限；超时或连续多轮零推进后按无法判断处理，不再阻挡后续加载。 */
 const METADATA_WAIT_MS = 120_000;
+const METADATA_STALL_IDLE_ROUNDS = 4;
 
 const formatCount = (value?: number) => {
   const count = Number(value || 0);
@@ -775,6 +776,8 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
   // 签名使用已生效的关键词、提示词与画师：输入框里尚未提交的草稿不影响当前结果的追加加载。
   const getQuerySignature = () => buildAitagQuerySignature(appliedQ, appliedPrompt, appliedAuthor, sort, rankMonth, cacheFilter);
   const appliedRemotePrompt = useMemo(() => parseAitagPromptQuery(appliedPrompt).remote, [appliedPrompt]);
+  // 本地细筛或指定画师会让单页命中率显著降低：提前更早触发自动追加并增大单批凑齐目标，避免刚滑几行就撞底等待。
+  const hasSparseFilter = hasLocalFilter || Boolean(appliedAuthor.trim());
   const appendNextPage = async () => {
     if (!allowBackgroundChecks || appendingRef.current || isLoading || metadataBacklogFull) return;
     appendingRef.current = true;
@@ -784,15 +787,14 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
       // 追加循环只在开头取一次守卫序号，且每页让位给用户触发的新加载：
       // 此前每页都 begin()，会持续作废在途的用户搜索，导致搜索结果被静默丢弃
       const appendSeq = loadGuard.begin();
-      // 开启本地筛选（模型、画师串、风格串或提示词细筛）时，稀疏命中会导致单页有效结果过少。
-      // 采用自适应自动连拉（最多连续批拉 4 页，或满足新增至少 15 个符合筛选的作品），填补视口空白。
+      // 开启本地筛选或指定画师时，稀疏命中会导致单页有效结果过少。
+      // 采用自适应自动连拉（最多连续批拉 4 页，或满足新增至少 20 个符合筛选的作品），填补视口空白并保持浏览余量。
       let currentPageToLoad = page + 1;
       let currentTotalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
       // 待补齐元数据的作品可能命中，计入潜在结果，避免为凑数连续拉取更多同样待定的页面。
       const countPotentialItems = (list: AitagWorkSummary[]) => list.filter(work => matchesLocalFilters(work) || isWorkMetadataPending(work)).length;
-      const hasSparseFilter = hasLocalFilter || Boolean(appliedAuthor.trim());
-      const currentVisibleCount = hasLocalFilter ? countPotentialItems(items) : visibleItems.length;
-      const targetVisibleCount = hasSparseFilter ? currentVisibleCount + 15 : currentVisibleCount + 1;
+      const currentVisibleCount = hasSparseFilter ? countPotentialItems(items) : visibleItems.length;
+      const targetVisibleCount = hasSparseFilter ? currentVisibleCount + 20 : currentVisibleCount + 1;
       const maxBatchPages = hasSparseFilter ? 4 : 1;
       // 无有效 prompt 的作品被过滤后，整页可能零贡献；此时突破 maxBatchPages 继续连拉，
       // 直到拿到至少一条有效条目（另有上限保护），避免列表空白卡住。
@@ -815,7 +817,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
           continue;
         }
         // 如果在筛选模式下已凑足目标增量，则停止连续拉取
-        if (!hasLocalFilter || countPotentialItems(aitagPageCache.items) >= targetVisibleCount) {
+        if (!hasSparseFilter || countPotentialItems(aitagPageCache.items) >= targetVisibleCount) {
           break;
         }
         currentTotalPages = Math.max(1, Math.ceil(aitagPageCache.total / PAGE_SIZE));
@@ -824,8 +826,9 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
       if (appendRun.current === run) { appendingRef.current = false; setIsAppending(false); }
     }
   };
-  // 页码前进即重新监听：本地筛选可能让新一页全部被隐藏，卡片不变也要能继续追加。
-  useGalleryLoadMore(mainScrollRef, appendSentinelRef, allowBackgroundChecks && hasNextPage && !isLoading && !isAppending && !appendError && !metadataBacklogFull, () => { void appendNextPage(); }, '1200px 0px', page);
+  // 页码前进即重新监听：本地筛选可能让新一页全部被隐藏，卡片不变也要能继续追加；
+  // 叠加筛选态放大预加载触发距离，确保用户滚到末尾前就开始补齐后续页。
+  useGalleryLoadMore(mainScrollRef, appendSentinelRef, allowBackgroundChecks && hasNextPage && !isLoading && !isAppending && !appendError && !metadataBacklogFull, () => { void appendNextPage(); }, hasSparseFilter ? '2400px 0px' : '1200px 0px', page);
 
   const loadWorks = async (
     targetPage = page,
@@ -1105,6 +1108,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
 
     let cancelled = false;
     let idleRounds = 0;
+    let metadataStallRounds = 0;
     let pollRounds = 0;
     let cancelIdleDelay = () => {};
     const controller = new AbortController();
@@ -1160,6 +1164,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
           const nextItems = Array.isArray(data.items) ? data.items : [];
           if (nextItems.length > 0) {
             idleRounds = 0;
+            metadataStallRounds = 0;
             nextItems.forEach(item => {
               const id = Number(item.id);
               if (!isAitagMetadataPending(item)) {
@@ -1182,6 +1187,15 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
               scheduleCacheStatusRefresh();
             }
           } else {
+            if (hasMetadataWaits()) {
+              metadataStallRounds++;
+              if (metadataStallRounds >= METADATA_STALL_IDLE_ROUNDS) {
+                // 连续多轮轮询无任何元数据推进（如上游熔断暂停），及时放行避免自动加载被死锁整整两分钟。
+                await refreshCurrentPageFromCache().catch(console.error);
+                giveUpRemainingMetadata();
+                return;
+              }
+            }
             if (idleRounds >= FIRST_IMAGE_IDLE_DELAYS_MS.length) {
               if (hasMetadataWaits()) {
                 // 后端仍在逐个补齐：沿用最长间隔继续等待，不提前放弃隐藏的作品。
@@ -1227,7 +1241,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
       cancelIdleDelay();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, appliedQ, appliedPrompt, sort, rankMonth, cacheFilter, isLoading, isOfflineCache, hasPendingFirstImageCache, metadataFilterActive, allowBackgroundChecks, chainFilter, savedChainWorkIds]);
+  }, [page, appliedQ, appliedPrompt, appliedAuthor, sort, rankMonth, cacheFilter, isLoading, isOfflineCache, hasPendingFirstImageCache, metadataFilterActive, allowBackgroundChecks, chainFilter, savedChainWorkIds]);
 
   useEffect(() => {
     if (!allowBackgroundChecks || !selectedId || !selectedDetail || selectedDetail.isPreviewOnly || detailHasFullyCachedImages(selectedDetail)) return;
@@ -1804,9 +1818,11 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
             <PageSpinner />
           ) : visibleItems.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-gray-400">
-              {!error && (pendingMetadataItems.length > 0
-                ? <InlineSpinner label={t("正在读取 {0} 个作品的元数据", [pendingMetadataItems.length])} />
-                : <div className="text-sm">{cacheNeedsMoreData ? t("本地没有这一页，且当前无法联网获取") : t("没有匹配结果")}</div>)}
+              {!error && (isAppending
+                ? <InlineSpinner label={t("正在加载更多…")} />
+                : pendingMetadataItems.length > 0
+                  ? <InlineSpinner label={t("正在读取 {0} 个作品的元数据", [pendingMetadataItems.length])} />
+                  : <div className="text-sm">{cacheNeedsMoreData ? t("本地没有这一页，且当前无法联网获取") : t("没有匹配结果")}</div>)}
               {filterChips.length > 0 && <ToolbarButton onClick={resetFilters} className="mt-3">{t("清除筛选")}</ToolbarButton>}
             </div>
           ) : (
@@ -1831,11 +1847,11 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
           <div className="relative flex flex-col items-center gap-2 py-6">
             <div ref={appendSentinelRef} className="h-1 w-full" aria-hidden="true" />
             {/* 追加提示悬浮在底部留白内，absolute 不参与布局，出现/消失都不挤动下方统计行 */}
-            {isAppending && <InlineSpinner label={t('正在加载更多…')} className="pointer-events-none absolute left-1/2 top-1 -translate-x-1/2 text-xs" />}
+            {isAppending && visibleItems.length > 0 && <InlineSpinner label={t('正在加载更多…')} className="pointer-events-none absolute left-1/2 top-1 -translate-x-1/2 text-xs" />}
             {appendError && <div role="alert" className="flex items-center gap-2 text-xs text-red-600 dark:text-red-300"><span>{appendError}</span><ToolbarButton onClick={() => void appendNextPage()}>{t('重试加载')}</ToolbarButton></div>}
             <div className="flex justify-center items-center gap-2 text-xs text-gray-500">
               {hasNextPage
-                ? <ToolbarButton onClick={() => void appendNextPage()} disabled={isAppending || isLoading}>{t("加载更多")}</ToolbarButton>
+                ? <ToolbarButton onClick={() => void appendNextPage()} disabled={isAppending || isLoading || metadataBacklogFull} title={metadataBacklogFull ? t('正在读取待筛选作品的元数据，补齐后会自动继续加载') : undefined}>{t("加载更多")}</ToolbarButton>
                 : <span>{t("已全部加载")}</span>}
               {pendingMetadataItems.length > 0 && <InlineSpinner label={t("正在读取 {0} 个作品的元数据", [pendingMetadataItems.length])} className="text-xs" />}
             </div>

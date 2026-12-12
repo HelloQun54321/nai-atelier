@@ -579,7 +579,7 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
   const visibleGroups = (grouped || Boolean(searchTerm.trim())) && !gachaCards ? cardGroups.slice(0, groupLimit) : cardGroups;
   const localPagination = grouped || Boolean(searchTerm.trim());
   const hasMoreVisible = localPagination ? cardGroups.length > groupLimit : nextPage < pageCount;
-  useGalleryLoadMore(scrollRef, sentinelRef, !gachaCards && hasMoreVisible && !loadMoreError && !isLoading && !resultError, () => { void loadMore(); }, '800px', localPagination ? groupLimit : nextPage);
+  useGalleryLoadMore(scrollRef, sentinelRef, !gachaCards && hasMoreVisible && !loadMoreError && !isLoading && !isLoadingMore && !resultError, () => { void loadMore(); }, '800px', localPagination ? groupLimit : nextPage);
   useEffect(() => { setLoadMoreError(''); }, [sort, groups.activeGroup, searchTerm]);
   const visibleCards = visibleGroups.flatMap(group => expandedFamilies.has(group.id) ? group.members : [group.representative]);
   const renderCharacterGroup = (group: CharacterCardGroup) => group.members.length < 2 ? renderCharacterCard(group.representative) : <div key={group.id} data-character-family={group.id} role="group" aria-label={t('角色变体：{0}', [group.representative.name])} className="flex min-w-0 flex-col gap-4">

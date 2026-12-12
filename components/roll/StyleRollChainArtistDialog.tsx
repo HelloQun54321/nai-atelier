@@ -13,6 +13,7 @@ import { isTopmostModal, useModalA11y } from '../useModalA11y';
 import { useMobileHistoryLayer } from '../MobileUI';
 import { mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPreferences } from '../../services/imageDisplayPreferences';
 import { ShortestColumnMasonry, useMasonryColumnCount } from '../ShortestColumnMasonry';
+import { useGalleryLoadMore } from '../useGalleryLoadMore';
 import { useImageRatios } from '../useImageRatios';
 import { AnchoredToolbarPopover } from '../ToolbarPopover';
 import { getCustomChainTags } from '../../services/chainTags';
@@ -55,6 +56,7 @@ const ChainArtistContent: React.FC<Props> = ({ knownArtists, source, blocked, on
   const runtime = useNaiRuntime();
   const modelOptions = useMemo(() => getSelectableNaiModels(runtime), [runtime]);
   const gallery = useRef<HTMLDivElement>(null);
+  const sentinel = useRef<HTMLDivElement>(null);
   const display = useMobileImageDisplayPreferences('chains');
   const columns = useMasonryColumnCount(display, undefined, gallery, 240);
   const [ratios, updateRatio] = useImageRatios();
@@ -154,6 +156,7 @@ const ChainArtistContent: React.FC<Props> = ({ knownArtists, source, blocked, on
   const changeResults = () => { setVisibleLimit(60); if (gallery.current) gallery.current.scrollTop = 0; };
   const resultKey = JSON.stringify([query, artistsOnly, favOnly, untestedOnly, selectedModel, [...selectedTags].sort(), sort]);
   useEffect(() => { setRandomPriority([]); setRandomError(''); changeResults(); }, [resultKey]);
+  useGalleryLoadMore(gallery, sentinel, active && !loading && !favoritePending && filtered.length > visibleLimit, () => setVisibleLimit(value => value + 60), '500px', visibleLimit);
   const randomDisabled = !active || loading || Boolean(error) || favoritePending;
   const randomlySelect = () => {
     if (randomDisabled) return;
@@ -243,7 +246,9 @@ const ChainArtistContent: React.FC<Props> = ({ knownArtists, source, blocked, on
       <div ref={gallery} className="min-h-0 flex-1 overflow-y-auto px-3 pb-3" onScroll={event => { const node = event.currentTarget; if (node.scrollHeight - node.scrollTop - node.clientHeight < 400) setVisibleLimit(value => value + 60); }}>
         {(loading || favoritePending && favoriteStatus !== 'error') && <InlineSpinner label={t('加载中…')} className="p-3 text-xs" />}
         {!favoritePending && (display.layout === 'masonry' ? <ShortestColumnMasonry items={visible} columns={columns} getItemKey={chain => chain.id} estimateItemHeight={(chain, width) => width / ratio(chain) + 48} renderItem={renderChain} resetKey={resultKey} stableColumns /> : <div className={`${mobileGalleryClassName(display)} workspace-card-grid`} style={mobileGalleryStyle(display, columns)}>{visible.map(renderChain)}</div>)}
-        {!favoritePending && filtered.length > visibleLimit && <ToolbarButton className="my-2 w-full" onClick={() => setVisibleLimit(value => value + 60)}>{t('加载更多')}</ToolbarButton>}
+        <div ref={sentinel}>
+          {!favoritePending && filtered.length > visibleLimit && <ToolbarButton className="my-2 w-full" onClick={() => setVisibleLimit(value => value + 60)}>{t('加载更多')}</ToolbarButton>}
+        </div>
         {!loading && !favoritePending && !error && !filtered.length && <p className="p-5 text-center text-xs text-gray-500">{t('没有匹配的风格串')}</p>}
       </div>
     </div>
