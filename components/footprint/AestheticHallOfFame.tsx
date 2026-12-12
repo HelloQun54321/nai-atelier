@@ -172,11 +172,9 @@ export const AestheticHallOfFame: React.FC<AestheticHallOfFameProps> = ({
       <div className="grid min-w-0 gap-4 lg:grid-cols-2">
         <section className="appearance-card appearance-group min-w-0 rounded-2xl border border-gray-200/80 bg-white p-4 md:p-5 dark:border-gray-800 dark:bg-gray-850">
           <div className="mb-3 flex items-baseline justify-between gap-3">
-            <div>
+            <div className="flex items-baseline gap-2">
               <h2 className="text-base font-bold tracking-tight text-gray-900 dark:text-white">{t('风格串使用排行')}</h2>
-              <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">
-                {t('当期共使用 {0} 套风格串', [formatNumber(stats.uniqueChains)])}
-              </p>
+              <span className="text-xs tabular-nums text-gray-400 dark:text-gray-500">{formatNumber(stats.uniqueChains)}</span>
             </div>
             <button type="button" onClick={onOpenHistory} className="text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-300">
               {t('打开历史')}
@@ -205,14 +203,12 @@ export const AestheticHallOfFame: React.FC<AestheticHallOfFameProps> = ({
 
         <section className="appearance-card appearance-group min-w-0 rounded-2xl border border-gray-200/80 bg-white p-4 md:p-5 dark:border-gray-800 dark:bg-gray-850">
           <div className="mb-3 flex items-baseline justify-between gap-3">
-            <div>
+            <div className="flex items-baseline gap-2">
               <h2 className="text-base font-bold tracking-tight text-gray-900 dark:text-white">{t('画师使用排行')}</h2>
-              <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">
-                {t('共探索 {0} 位画师', [formatNumber(stats.uniqueArtists)])}
-              </p>
+              <span className="text-xs tabular-nums text-gray-400 dark:text-gray-500">{formatNumber(stats.uniqueArtists)}</span>
             </div>
             {stats.artistScan.truncated && (
-              <span className="text-xs text-gray-400">{t('基于最近 {0} 张', [formatNumber(stats.artistScan.scanned)])}</span>
+              <span className="text-xs tabular-nums text-gray-400">{t('近 {0} 张', [formatNumber(stats.artistScan.scanned)])}</span>
             )}
           </div>
 
@@ -241,11 +237,13 @@ export const AestheticHallOfFame: React.FC<AestheticHallOfFameProps> = ({
       <div className="grid min-w-0 gap-4 lg:grid-cols-[0.95fr_1.05fr]">
         {/* 左：创作指纹 */}
         <section className="appearance-card appearance-group flex min-w-0 flex-col justify-between gap-5 rounded-2xl border border-gray-200/80 bg-white p-4 md:p-5 dark:border-gray-800 dark:bg-gray-850">
-          <div>
+          <div className="flex items-baseline justify-between gap-2">
             <h2 className="text-base font-bold tracking-tight text-gray-900 dark:text-white">{t('创作指纹')}</h2>
-            <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">
-              {topSteps ? t('最常用 {0} 步生成 · 点击模型或方式可直达筛选', [topSteps.steps]) : t('常用画幅、模型与生成技法分布')}
-            </p>
+            {topSteps && (
+              <span className="text-xs font-semibold tabular-nums text-gray-500 dark:text-gray-400">
+                {t('{0} 步', [topSteps.steps])}
+              </span>
+            )}
           </div>
 
           {/* 1) 画幅比例真实画框剪影 */}
@@ -289,10 +287,7 @@ export const AestheticHallOfFame: React.FC<AestheticHallOfFameProps> = ({
           {/* 2) 模型占比分段彩条 */}
           {stats.models.length > 0 && (
             <div>
-              <div className="mb-2 flex items-center justify-between text-xs font-semibold text-gray-500 dark:text-gray-400">
-                <span>{t('模型占比')}</span>
-                <span className="font-normal tabular-nums text-gray-400">{t('点击筛选')}</span>
-              </div>
+              <div className="mb-2 text-xs font-semibold text-gray-500 dark:text-gray-400">{t('模型占比')}</div>
               <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800" role="img" aria-label={t('模型分布')}>
                 {stats.models.slice(0, 5).map((model, index) => {
                   const pct = totalModelImages > 0 ? (model.images / totalModelImages) * 100 : 0;
@@ -392,11 +387,9 @@ export const AestheticHallOfFame: React.FC<AestheticHallOfFameProps> = ({
           {/* 上半部：角色使用排行 */}
           <div>
             <div className="mb-3 flex items-baseline justify-between gap-3">
-              <div>
+              <div className="flex items-baseline gap-2">
                 <h2 className="text-base font-bold tracking-tight text-gray-900 dark:text-white">{t('角色使用排行')}</h2>
-                <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">
-                  {t('共出现 {0} 个角色设定 · 已自动提炼角色名', [formatNumber(stats.uniqueCharacters)])}
-                </p>
+                <span className="text-xs tabular-nums text-gray-400 dark:text-gray-500">{formatNumber(stats.uniqueCharacters)}</span>
               </div>
               {stats.characters.length > 5 && (
                 <button
@@ -404,7 +397,7 @@ export const AestheticHallOfFame: React.FC<AestheticHallOfFameProps> = ({
                   onClick={() => setExpandCharacters(prev => !prev)}
                   className="text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-300"
                 >
-                  {expandCharacters ? t('收起') : t('展开前 8')}
+                  {expandCharacters ? t('收起') : t('展开')}
                 </button>
               )}
             </div>
@@ -440,15 +433,24 @@ export const AestheticHallOfFame: React.FC<AestheticHallOfFameProps> = ({
               </div>
 
               {canFilterTags && (
-                <button
-                  type="button"
-                  onClick={() => setShowAllTags(prev => !prev)}
-                  className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-300"
-                >
-                  {showAllTags
-                    ? t('隐藏 {0} 个画质起手词', [boilerplateCount])
-                    : t('已滤 {0} 个画质词 · 查看全部', [boilerplateCount])}
-                </button>
+                <div className="inline-flex items-center rounded-lg bg-gray-100/90 p-0.5 text-xs font-medium dark:bg-gray-800/80">
+                  <button
+                    type="button"
+                    aria-pressed={!showAllTags}
+                    onClick={() => setShowAllTags(false)}
+                    className={`rounded-md px-2 py-0.5 transition-colors ${!showAllTags ? 'bg-white text-gray-900 shadow-xs dark:bg-gray-700 dark:text-white' : 'text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'}`}
+                  >
+                    {t('精选')}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={showAllTags}
+                    onClick={() => setShowAllTags(true)}
+                    className={`rounded-md px-2 py-0.5 transition-colors ${showAllTags ? 'bg-white text-gray-900 shadow-xs dark:bg-gray-700 dark:text-white' : 'text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'}`}
+                  >
+                    {t('全部')}
+                  </button>
+                </div>
               )}
             </div>
 
@@ -467,7 +469,7 @@ export const AestheticHallOfFame: React.FC<AestheticHallOfFameProps> = ({
                       key={tag.name}
                       type="button"
                       onClick={() => onOpenTag(tag.name)}
-                      title={t('{0} · {1} 次（点击在历史中筛选）', [tag.name, formatNumber(tag.images)])}
+                      title={`${tag.name} · ${formatNumber(tag.images)}`}
                       className={`fp-tag-word mobile-touch inline-flex items-baseline gap-1 rounded-lg px-2 py-1 ${sizeClass}`}
                     >
                       <span>{tag.name}</span>

@@ -1246,7 +1246,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0">
                       <div className="text-xs font-semibold text-gray-800 dark:text-gray-100">{t("生图等待超时")}</div>
-                      <p className="mt-0.5 text-micro text-gray-500 dark:text-gray-400">{t("单张生图及排队的最长等待时间（1～60 分钟），适用于排队较久的中转或 API。")}</p>
+                      <p className="mt-0.5 text-micro text-gray-500 dark:text-gray-400">{t("单张等待上限（1–60 分钟）")}</p>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
                       <div role="group" aria-label={t("生图等待超时")} className="appearance-segmented grid grid-cols-4 gap-1">

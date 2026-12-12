@@ -111,10 +111,10 @@ it('显示年鉴概览、活体热力图、三视角切换，并落到真实历�
   expect(screen.getByText('画师使用排行')).toBeTruthy();
   expect(screen.getByText('角色使用排行')).toBeTruthy();
   expect(screen.getByText('创作指纹')).toBeTruthy();
-  // 默认过滤画质起手词，只显示真实题材标签，点开关可展开全部
+  // 默认过滤画质起手词，只显示真实题材标签，切换「全部」可展开
   expect(screen.getByText('cinematic lighting')).toBeTruthy();
   expect(screen.queryByText('masterpiece')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: /查看全部/ }));
+  fireEvent.click(screen.getByRole('button', { name: '全部' }));
   expect(screen.getByText('masterpiece')).toBeTruthy();
 
   fireEvent.click(screen.getAllByRole('button', { name: /厚涂冷色/ }).at(-1)!);
@@ -451,5 +451,5 @@ it('用量失败在独立统计区重试，不把失败显示为零', async () =
   expect(await screen.findByText('用量读取失败，请重试')).toBeTruthy();
   expect(screen.getByText('作品总数')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '重试' }));
-  await screen.findByText('暂无 Key 用量记录');
+  await screen.findByText('暂无记录');
 });

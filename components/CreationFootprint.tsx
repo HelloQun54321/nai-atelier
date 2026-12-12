@@ -561,10 +561,6 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({
                 );
               })}
             </div>
-
-            <span className="hidden text-xs text-gray-400 sm:inline dark:text-gray-500">
-              {t('统计周期：{0}', [usagePeriod])}
-            </span>
           </div>
 
           {error && !loading && (
@@ -603,7 +599,6 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({
                     <EmptyState
                       icon={<Footprints className="h-8 w-8" />}
                       title={t('还没有创作记录')}
-                      hint={t('生成并保存作品后，这里会记录你的创作节奏、常用画师与风格串。')}
                       action={(
                         <div className="flex flex-wrap items-center justify-center gap-2">
                           <ToolbarButton tone="primary" onClick={onOpenLab}>{t('去实验室创作')}</ToolbarButton>
@@ -673,16 +668,16 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 text-xs font-semibold text-gray-800 dark:text-gray-100">
                           <KeyRound className="h-3.5 w-3.5 text-indigo-500 dark:text-indigo-300" />
-                          <span>{t('Key 用量速览')}</span>
+                          <span>{t('Key 用量')}</span>
                         </div>
                         <p className="mt-0.5 truncate text-xs tabular-nums text-gray-500 dark:text-gray-400">
                           {eventsLoading
-                            ? t('正在读取 Key 用量…')
+                            ? t('正在读取…')
                             : eventsError
                               ? eventsError
                               : keySummary.count === 0
-                                ? t('暂无 Key 用量记录')
-                                : t('{0} 把 Key · 记录 {1} 张 · 估耗 {2} Anlas · {3} 张 Opus', [
+                                ? t('暂无记录')
+                                : t('{0} Key · {1} 张 · {2} Anlas · {3} Opus', [
                                   formatNumber(keySummary.count),
                                   formatNumber(keySummary.totalImages),
                                   formatNumber(keySummary.totalAnlas),
@@ -742,13 +737,10 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({
 
               <section className="appearance-card appearance-group rounded-2xl border border-gray-200/80 bg-white p-4 md:p-5 dark:border-gray-800 dark:bg-gray-850">
                 <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-                  <div>
-                    <h2 className="text-base font-bold tracking-tight text-gray-900 dark:text-white">{t('生成结果')}</h2>
-                    <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">{t('统计周期内未落盘的生成事件记录')}</p>
-                  </div>
+                  <h2 className="text-base font-bold tracking-tight text-gray-900 dark:text-white">{t('生成结果')}</h2>
                   {successRate !== null && !eventsLoading && !eventsError && (
                     <span className="text-xs font-semibold tabular-nums text-gray-600 dark:text-gray-300">
-                      {t('成图率约 {0}%', [successRate])}
+                      {t('成图率 {0}%', [successRate])}
                     </span>
                   )}
                 </div>

@@ -410,18 +410,18 @@ export const LivingHeatmapStudio: React.FC<LivingHeatmapStudioProps> = ({
 
   const canUseRolling = granularity === 'year' && (!selectedYear || selectedYear === String(today.getFullYear()));
   const subtitle = viewMode === 'rhythm' && rhythmSummary
-    ? t('{0} · 高峰 {1} {2}:00（{3} 张）', [
+    ? t('{0} · {1} {2}:00（{3} 张）', [
       t(rhythmSummary.archetypeKey),
       t(WEEKDAY_NAMES[rhythmSummary.peakWeekday] || '周一'),
       String(rhythmSummary.peakHour).padStart(2, '0'),
       formatNumber(rhythmSummary.peakCount),
     ])
     : granularity === 'year' && yearHeatmap.peakDay
-      ? t('单日峰值 {0} 张（{1}）· 单击格子可就地展开当日画卷', [
+      ? t('峰值 {0} 张 · {1}', [
         formatNumber(yearHeatmap.peakDay.count),
         formatShortDay(yearHeatmap.peakDay.key),
       ])
-      : t('单击任意活跃日期可就地预览当日画卷，双击直达历史');
+      : '';
 
   return (
     <section
@@ -435,7 +435,7 @@ export const LivingHeatmapStudio: React.FC<LivingHeatmapStudioProps> = ({
             <h2 className="text-base font-bold tracking-tight text-gray-900 dark:text-white">{periodTitle}</h2>
             {periodPicker && <div className="md:hidden">{periodPicker}</div>}
           </div>
-          <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">{subtitle}</p>
+          {subtitle && <p className="mt-0.5 text-xs tabular-nums text-gray-500 dark:text-gray-400">{subtitle}</p>}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -547,19 +547,22 @@ export const LivingHeatmapStudio: React.FC<LivingHeatmapStudioProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs text-gray-500 dark:text-gray-400" style={{ borderColor: 'var(--fp-hairline)' }}>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs tabular-nums text-gray-500 dark:text-gray-400" style={{ borderColor: 'var(--fp-hairline)' }}>
             <span>
               {hoveredRhythm
-                ? t('{0} {1}:00–{2}:00 · 累计生成 {3} 张', [
+                ? t('{0} {1}:00–{2}:00 · {3} 张', [
                   t(WEEKDAY_NAMES[hoveredRhythm.day]),
                   String(hoveredRhythm.hour).padStart(2, '0'),
                   String((hoveredRhythm.hour + 1) % 24).padStart(2, '0'),
                   formatNumber(hoveredRhythm.count),
                 ])
-                : t('把鼠标移到任意时段方格，查看具体创作密度')}
+                : t('高峰 {0} {1}:00', [
+                  t(WEEKDAY_NAMES[rhythmSummary.peakWeekday] || '周一'),
+                  String(rhythmSummary.peakHour).padStart(2, '0'),
+                ])}
             </span>
             <span className="font-medium text-gray-700 dark:text-gray-200">
-              {t('最活跃星期：{0}', [t(WEEKDAY_NAMES[rhythmSummary.weekdayTotals.indexOf(Math.max(...rhythmSummary.weekdayTotals))] || '周一')])}
+              {t('最活跃 {0}', [t(WEEKDAY_NAMES[rhythmSummary.weekdayTotals.indexOf(Math.max(...rhythmSummary.weekdayTotals))] || '周一')])}
             </span>
           </div>
         </div>
@@ -776,7 +779,7 @@ export const LivingHeatmapStudio: React.FC<LivingHeatmapStudioProps> = ({
                               onMouseEnter={() => setHoveredMonth(month.monthKey)}
                               onMouseLeave={() => setHoveredMonth(null)}
                               onClick={() => onSelectMonth(month.monthKey)}
-                              title={t('{0} · {1} 张（点击进入月历画廊）', [month.label, formatNumber(month.total)])}
+                              title={t('{0} · {1} 张', [month.label, formatNumber(month.total)])}
                               style={{
                                 gridColumnStart: month.startWeek + 1,
                                 gridColumnEnd: `span ${month.span}`,
@@ -907,9 +910,6 @@ export const LivingHeatmapStudio: React.FC<LivingHeatmapStudioProps> = ({
                       ))}
                     </div>
                   )}
-                  {hoveredCell.count > 0 && (
-                    <p className="mt-2 text-[11px] text-gray-400 dark:text-gray-500">{t('单击展开当日画卷 · 双击进历史')}</p>
-                  )}
                 </div>
               )}
             </>
@@ -943,10 +943,11 @@ export const LivingHeatmapStudio: React.FC<LivingHeatmapStudioProps> = ({
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
+                    aria-label={t('查看当日全部历史')}
                     onClick={() => onOpenDayHistory(selectedDay)}
                     className="mobile-touch inline-flex items-center gap-1 rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90"
                   >
-                    {t('查看当日全部历史')}
+                    {t('历史')}
                     <ArrowUpRight className="h-3.5 w-3.5" />
                   </button>
                   <button
@@ -1011,7 +1012,7 @@ export const LivingHeatmapStudio: React.FC<LivingHeatmapStudioProps> = ({
                 </div>
               ) : (
                 <p className="py-2 text-xs text-gray-400 dark:text-gray-500">
-                  {t('当日作品已归档或暂无本地原图预览，点击右上角可查看历史记录')}
+                  {t('暂无本地缩略图')}
                 </p>
               )}
             </div>

@@ -97,10 +97,7 @@ export const WarehousePanel: React.FC<WarehousePanelProps> = ({
       {/* 1. 本地创作资产总盘点 */}
       <section className="appearance-card appearance-group rounded-2xl border border-gray-200/80 bg-white p-4 md:p-5 dark:border-gray-800 dark:bg-gray-850">
         <div className="mb-4 flex items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-bold tracking-tight text-gray-900 dark:text-white">{t('创作资产')}</h2>
-            <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">{t('风格串、角色、氛围参考、Roll 实验与本地收藏仓库总览')}</p>
-          </div>
+          <h2 className="text-base font-bold tracking-tight text-gray-900 dark:text-white">{t('创作资产')}</h2>
           <button
             type="button"
             onClick={onOpenRoll}
@@ -153,10 +150,7 @@ export const WarehousePanel: React.FC<WarehousePanelProps> = ({
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="appearance-card appearance-group rounded-2xl border border-gray-200/80 bg-white p-4 md:p-5 dark:border-gray-800 dark:bg-gray-850">
           <div className="mb-3 flex items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-bold tracking-tight text-gray-900 dark:text-white">{t('收藏概览')}</h2>
-              <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">{t('全部收藏与素材来源占比')}</p>
-            </div>
+            <h2 className="text-base font-bold tracking-tight text-gray-900 dark:text-white">{t('收藏概览')}</h2>
             <button
               type="button"
               onClick={onOpenCollection}

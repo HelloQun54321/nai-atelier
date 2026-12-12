@@ -120,11 +120,7 @@ export const ComicInspectorAssetLibrary: React.FC<ComicInspectorAssetLibraryProp
             if (list.length === 0) {
               return (
                 <p className="rounded-lg border border-dashed border-gray-200 bg-white/70 p-3 text-center text-[10px] text-gray-400 dark:border-gray-700 dark:bg-gray-900/40">
-                  {assetLibraryTab === 'bubble'
-                    ? t('支持导入透明底 PNG / WebP / SVG 气泡框')
-                    : assetLibraryTab === 'frame'
-                      ? t('支持导入透明底 PNG / WebP / SVG 漫画装饰框，点击一键套满整页')
-                      : t('支持导入透明底 PNG / WebP / GIF / SVG 贴纸与特效图')}
+                  {assetLibraryTab === 'image' ? 'PNG / WebP / GIF / SVG' : 'PNG / WebP / SVG'}
                 </p>
               );
             }
@@ -139,11 +135,7 @@ export const ComicInspectorAssetLibrary: React.FC<ComicInspectorAssetLibraryProp
                     >
                       <button
                         type="button"
-                        title={asset.kind === 'bubble'
-                          ? t('点击添加该气泡到画布')
-                          : asset.kind === 'frame'
-                            ? t('点击一键铺满整页套用漫画框')
-                            : t('点击添加到画布')}
+                        title={asset.name}
                         onClick={() => onInsertCustomAsset?.(asset)}
                         className="flex h-14 w-full items-center justify-center overflow-hidden rounded-md"
                         style={{

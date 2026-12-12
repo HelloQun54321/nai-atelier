@@ -60,7 +60,7 @@ export const ChronicleMasthead: React.FC<ChronicleMastheadProps> = ({
             </div>
             {totals.lastAt ? (
               <span className="text-xs text-gray-400 dark:text-gray-500">
-                {t('最近创作 {0}', [formatDay(totals.lastAt)])}
+                {t('最近 {0}', [formatDay(totals.lastAt)])}
               </span>
             ) : null}
           </div>
@@ -102,43 +102,37 @@ export const ChronicleMasthead: React.FC<ChronicleMastheadProps> = ({
           </div>
         </div>
 
-        {/* 精选代表作胶片带（存在活跃本地图时呈现） */}
+        {/* 精选代表作胶片带（画面自明，无需额外提示行） */}
         {highlights.length > 0 && (
-          <div>
-            <div className="mb-2 flex items-center justify-between text-xs text-gray-400 dark:text-gray-500">
-              <span>{t('当期代表作')}</span>
-              <span>{t('点击直达当日历史')}</span>
-            </div>
-            <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
-              {highlights.slice(0, 6).map(item => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onOpenDayTimestamp(item.createdAt)}
-                  title={item.chainName ? `${item.chainName} · ${formatDay(item.createdAt)}` : formatDay(item.createdAt)}
-                  className="fp-film-tile group relative aspect-[3/4] overflow-hidden rounded-xl bg-gray-100 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:bg-gray-800"
-                >
-                  <SmartImage
-                    src={item.imageUrl}
-                    alt={item.chainName || formatDay(item.createdAt)}
-                    eager
-                    thumbnailVariant="thumb-320"
-                    className="h-full w-full object-cover"
-                    containerClassName="h-full w-full"
-                  />
-                  {item.isFavorite && (
-                    <span className="absolute right-1.5 top-1.5 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-black/55">
-                      <Heart className="h-2.5 w-2.5 fill-rose-400 text-rose-400" />
-                    </span>
-                  )}
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/65 via-black/20 to-transparent px-1.5 pb-1 pt-4 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
-                    <span className="block truncate text-[10px] font-medium text-white/95">
-                      {formatDay(item.createdAt)}
-                    </span>
-                  </div>
-                </button>
-              ))}
-            </div>
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+            {highlights.slice(0, 6).map(item => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onOpenDayTimestamp(item.createdAt)}
+                title={item.chainName ? `${item.chainName} · ${formatDay(item.createdAt)}` : formatDay(item.createdAt)}
+                className="fp-film-tile group relative aspect-[3/4] overflow-hidden rounded-xl bg-gray-100 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:bg-gray-800"
+              >
+                <SmartImage
+                  src={item.imageUrl}
+                  alt={item.chainName || formatDay(item.createdAt)}
+                  eager
+                  thumbnailVariant="thumb-320"
+                  className="h-full w-full object-cover"
+                  containerClassName="h-full w-full"
+                />
+                {item.isFavorite && (
+                  <span className="absolute right-1.5 top-1.5 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-black/55">
+                    <Heart className="h-2.5 w-2.5 fill-rose-400 text-rose-400" />
+                  </span>
+                )}
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/65 via-black/20 to-transparent px-1.5 pb-1 pt-4 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+                  <span className="block truncate text-[10px] font-medium text-white/95">
+                    {formatDay(item.createdAt)}
+                  </span>
+                </div>
+              </button>
+            ))}
           </div>
         )}
       </div>
