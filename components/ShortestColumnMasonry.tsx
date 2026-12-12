@@ -1,6 +1,7 @@
 import { Fragment, ReactNode, RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { isSidebarTransitioning, subscribeSidebarTransition } from '../services/sidebarTransition';
+import { findScrollRootFast, subscribeWindowEvent } from '../services/sharedObservers';
 
 /**
  * 通用“最短列分配”瀑布流（风格串/自定义角色、生成历史共用）。
@@ -59,11 +60,9 @@ export const useMasonryColumnCount = (preferences: MobileImageDisplayPreferences
     width: typeof window === 'undefined' ? 0 : window.innerWidth,
     height: typeof window === 'undefined' ? 0 : window.innerHeight,
   }));
-  useEffect(() => {
-    const update = () => setViewport({ width: window.innerWidth, height: window.innerHeight });
-    window.addEventListener('resize', update);
-    return () => window.removeEventListener('resize', update);
-  }, []);
+  useEffect(() => subscribeWindowEvent('resize', () => {
+    setViewport(previous => (previous.width === window.innerWidth && previous.height === window.innerHeight ? previous : { width: window.innerWidth, height: window.innerHeight }));
+  }), []);
   const requested = resolveMasonryColumnCount(preferences, viewport.width, viewport.width > viewport.height, desktopOverride);
   // 电脑端（含明确列数）都按实际内容宽度兜底；详情临时指定列数时不参与。
   const desktop = viewport.width >= 768 && desktopOverride === undefined;
@@ -171,11 +170,7 @@ interface ShortestColumnMasonryProps<T> {
   resetKey?: unknown;
 }
 
-const masonryScrollRoot = (element: HTMLElement | null) => {
-  let root = element?.parentElement ?? null;
-  while (root && !/auto|scroll|overlay/.test(getComputedStyle(root).overflowY)) root = root.parentElement;
-  return root;
-};
+const masonryScrollRoot = (element: HTMLElement | null) => findScrollRootFast(element);
 
 /** 判断 candidate 是否为 reference 的子序列：允许删项，不允许新增或换序。 */
 const isKeySubsequence = (candidate: readonly string[], reference: readonly string[]) => {
@@ -234,6 +229,8 @@ export const ShortestColumnMasonry = <T,>({
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerWidth, setContainerWidth] = useState(0);
   const latestWidth = useRef(0);
+  const getItemKeyRef = useRef(getItemKey);
+  getItemKeyRef.current = getItemKey;
   const committed = useRef({ count: 0, keys: [] as string[], indices: new Map<string, number>(), layout: [] as T[][], placement: new Map<string, number>(), heights: new Map<string, number>(), columnWidth: 0, resetKey });
   const viewedThrough = useRef(-1);
   const removalScrollCompensation = useRef(0);
@@ -359,7 +356,7 @@ export const ShortestColumnMasonry = <T,>({
     let frame: number | null = null;
     const markViewed = () => {
       const current = committed.current;
-      const viewport = readMasonryViewport(containerRef.current, current.layout, getItemKey, current.indices, root);
+      const viewport = readMasonryViewport(containerRef.current, current.layout, item => getItemKeyRef.current(item), current.indices, root);
       if (viewport) viewedThrough.current = Math.max(viewedThrough.current, viewport.viewedThrough);
     };
     const onScroll = () => {
@@ -368,12 +365,12 @@ export const ShortestColumnMasonry = <T,>({
     };
     markViewed();
     const target = root || window;
-    target.addEventListener('scroll', onScroll);
+    target.addEventListener('scroll', onScroll, { passive: true });
     return () => {
       target.removeEventListener('scroll', onScroll);
       if (frame !== null) cancelAnimationFrame(frame);
     };
-  }, [stableColumns, getItemKey, computed]);
+  }, [stableColumns, computed]);
   const layout = computed.layout;
 
   return (

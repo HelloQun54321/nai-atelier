@@ -24,6 +24,7 @@ import { useNaiRuntime } from '../services/naiRuntime';
 import { useRestoreListAnchor } from './useRestoreListAnchor';
 import { useKeepAliveScrollRestore } from './useKeepAliveScrollRestore';
 import { useGalleryLoadMore } from './useGalleryLoadMore';
+import { useImageRatios } from './useImageRatios';
 import { FolderBatchImportModal } from './chain/FolderBatchImportModal';
 import { StyleCollectorControl } from './StyleCollectorControl';
 import { useStChatu8Selection, wisdomEntryLabel, type StSyncTarget } from '../services/stChatu8Sync';
@@ -79,12 +80,14 @@ const chainPreviewRatio = (chain: PromptChain, measured?: number) => {
   return typeof width === 'number' && typeof height === 'number' && Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0 ? width / height : 4 / 3;
 };
 
+const getChainItemKey = (chain: PromptChain) => chain.id;
+
 export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, onSelect, onDelete, onBulkDelete, onRefresh, onBundleImported, onReloadTags, onUpdateChain, onNavigateToPlayground, onOpenRoll, notify, isLoading, loadError, isGuest = false, returnTargetId }) => {
   useLanguage();
   const confirmAction = useConfirmDialog();
   const RENDER_BATCH_SIZE = 60;
   const imageDisplay = useMobileImageDisplayPreferences('chains');
-  const [previewRatios, setPreviewRatios] = useState<Record<string, number>>({});
+  const [previewRatios, updatePreviewRatio] = useImageRatios();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [newDesc, setNewDesc] = useState('');
@@ -207,12 +210,24 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
   useEffect(() => {
     const sync = () => {
       const next = new Set(legacyFavorites.current);
-      const saved = collectionSnapshot().filter(item => !item.archived);
+      const savedBySource = new Set<string>();
+      const savedLegacyUrls = new Set<string>();
+      for (const item of collectionSnapshot()) {
+        if (item.archived) continue;
+        if (item.sourceId && item.sourceType) savedBySource.add(`${item.sourceType}:${item.sourceId}`);
+        else if (!item.sourceId) {
+          if (item.imageUrl) savedLegacyUrls.add(item.imageUrl);
+          if (typeof item.analysis?.collectionOriginalUrl === 'string' && item.analysis.collectionOriginalUrl) {
+            savedLegacyUrls.add(item.analysis.collectionOriginalUrl);
+          }
+        }
+      }
       for (const chain of chains) {
-        if (saved.some(item => (item.sourceType === (chain.type === 'character' ? 'character' : 'chain') && item.sourceId === chain.id) || (!item.sourceId && chain.previewImage && (item.imageUrl === chain.previewImage || item.analysis?.collectionOriginalUrl === chain.previewImage)))) next.add(chain.id);
+        const sourceKey = `${chain.type === 'character' ? 'character' : 'chain'}:${chain.id}`;
+        if (savedBySource.has(sourceKey) || (chain.previewImage && savedLegacyUrls.has(chain.previewImage))) next.add(chain.id);
         else if (chain.previewImage) next.delete(chain.id);
       }
-      setFavorites(next);
+      setFavorites(previous => (previous.size === next.size && [...next].every(id => previous.has(id)) ? previous : next));
     };
     let cancelled = false;
     const unsubscribe = subscribeCollection(() => { sync(); setFavoritesReady(true); setFavoritesError(''); });
@@ -287,7 +302,10 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
       return next.size === current.size ? current : next;
     });
   }, [customTagOptions, tagManagerOpen]);
-  const visibleTagOptions = customTagOptions.filter(tag => customTagOptions.length <= 12 || tag.toLowerCase().includes(tagSearch.trim().toLowerCase()));
+  const visibleTagOptions = useMemo(() => {
+    const keyword = tagSearch.trim().toLowerCase();
+    return customTagOptions.filter(tag => customTagOptions.length <= 12 || tag.toLowerCase().includes(keyword));
+  }, [customTagOptions, tagSearch]);
   const toggleTag = (tag: string) => setSelectedTags(current => {
     const next = new Set(current);
     if (next.has(tag)) next.delete(tag); else next.add(tag);
@@ -358,7 +376,9 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
   }, [chains, type, searchTerm, favoritesOnly, untestedOnly, vibesOnly, characterRefsOnly, favorites, selectedModel, selectedTags, sortOption, randomOrder, selecting, syncSelection.open, syncSelection.view, syncSelection.recordFilter, syncSelection.entries, activeFolder, matchingFolderIds, folderStore.state, isGuest]);
 
   // 批量删除只针对当前筛选；隐藏项与已消失项不保留选择。
-  const selectedChains = filteredChains.filter(chain => selectedIds.has(chain.id));
+  const selectedChains = useMemo(() => filteredChains.filter(chain => selectedIds.has(chain.id)), [filteredChains, selectedIds]);
+  const filteredChainIds = useMemo(() => filteredChains.map(chain => chain.id), [filteredChains]);
+  const styleChainIds = useMemo(() => typeChains.map(chain => chain.id), [typeChains]);
   useEffect(() => {
     if (!selecting || bulkDeleteBusy) return;
     const visibleIds = new Set(filteredChains.map(chain => chain.id));
@@ -419,7 +439,7 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
       setVisibleCount(count => Math.max(count, targetIndex + 1));
     }
   }, [filteredChains, returnTargetId, resultKey]);
-  const visibleChains = filteredChains.slice(0, visibleCount);
+  const visibleChains = useMemo(() => filteredChains.slice(0, visibleCount), [filteredChains, visibleCount]);
 
   // 滚动接近列表底部自动追加一批；按钮保留作兜底。
   const chainScrollRef = useRef<HTMLDivElement>(null);
@@ -531,8 +551,7 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
                       className="w-full h-full object-contain"
                       onLoad={event => {
                         const image = event.currentTarget;
-                        const ratio = image.naturalWidth / Math.max(1, image.naturalHeight);
-                        if (Number.isFinite(ratio) && ratio > 0 && previewRatios[chain.id] !== ratio) setPreviewRatios(previous => ({ ...previous, [chain.id]: ratio }));
+                        if (image.naturalWidth > 0 && image.naturalHeight > 0) updatePreviewRatio(chain.id, image.naturalWidth, image.naturalHeight);
                       }}
                   />
               </div>
@@ -735,7 +754,7 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
           ) : canSync && syncSelection.open ? (
             <WisdomSyncToolbar
               sync={syncSelection}
-              filteredIds={filteredChains.map(chain => chain.id)}
+              filteredIds={filteredChainIds}
               availableTargets={availableSyncTargets}
               onSwitchTarget={switchSyncTarget}
             />
@@ -762,7 +781,7 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
 
         </WorkspaceChrome>
         <div data-workspace-body className="flex min-h-0 flex-1 flex-col md:flex-row">
-        {type === 'style' && !isGuest && <ChainFolderNavigation expanded={foldersExpanded} store={folderStore} selected={activeFolder} onSelect={selectFolder} chainIds={chains.filter(chain => chain.type === 'style' || !chain.type).map(chain => chain.id)} countsPending={Boolean((isLoading || loadError) && !chains.length)} onMove={(ids, folder) => setFolderMemberships(ids, { [folder]: true })} notify={notify} disabled={bulkDeleteBusy || syncSelection.busy} onRequestClose={() => setFoldersOpen(false)} />}
+        {type === 'style' && !isGuest && <ChainFolderNavigation expanded={foldersExpanded} store={folderStore} selected={activeFolder} onSelect={selectFolder} chainIds={styleChainIds} countsPending={Boolean((isLoading || loadError) && !chains.length)} onMove={(ids, folder) => setFolderMemberships(ids, { [folder]: true })} notify={notify} disabled={bulkDeleteBusy || syncSelection.busy} onRequestClose={() => setFoldersOpen(false)} />}
         <div ref={chainScrollRef} onScroll={onScrollRestore} className="workspace-scroll-viewport min-h-0 min-w-0 flex-1 overflow-y-auto p-3 md:p-5">
             {filteredChains.length > 0 && !isLoading && loadError && <div role="alert" className="mb-3 flex items-center justify-center gap-2 text-center text-sm text-gray-500">{t(loadError)}<button type="button" onClick={onRefresh} className="mobile-touch underline">{t('重试')}</button></div>}
           {filteredChains.length === 0 && (isLoading || loadError) ? (isLoading ? <PageSpinner /> : <WorkspacePageState role="alert" className="py-20 text-center text-sm text-gray-500">{t(loadError || '')}{loadError && <button type="button" onClick={onRefresh} className="mobile-touch ml-2 underline">{t('重试')}</button>}</WorkspacePageState>) : favoritesOnly && !favoritesReady ? (favoritesError ? <WorkspacePageState role="alert" className="py-20 text-center text-sm text-gray-500">{favoritesError}<button type="button" className="mobile-touch ml-2 underline" onClick={() => setFavoritesRetry(value => value + 1)}>{t('重新加载')}</button></WorkspacePageState> : <PageSpinner />) : filteredChains.length === 0 ? emptyFiltersActive ? (
@@ -783,7 +802,7 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
                 resetKey={resultKey}
                 items={visibleChains}
                 columns={masonryColumns}
-                getItemKey={chain => chain.id}
+                getItemKey={getChainItemKey}
                 estimateItemHeight={estimateChainCardHeight}
                 renderItem={renderChainCard}
               />

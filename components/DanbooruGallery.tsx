@@ -81,6 +81,9 @@ type DanbooruSort = 'rank' | 'score' | 'favcount' | 'latest';
 type DanbooruRating = 'all' | 'g' | 's' | 'q' | 'e';
 type DanbooruRatio = 'all' | 'portrait' | 'landscape' | 'square';
 
+const getDanbooruHistoryKey = (item: { id: string }) => item.id;
+const getDanbooruPostKey = (post: DanbooruPost) => String(post.id);
+
 export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, selectionFocusEnabled = true, notify, onNavigateToPlayground, onRefreshInspiration }) => {
   useLanguage();
   const imageDisplay = useMobileImageDisplayPreferences('danbooru');
@@ -354,6 +357,7 @@ export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, select
     const imageHeight = Math.max(1, columnWidth) / Math.max(0.1, getPostRatio(post));
     return imageHeight + (frostedCaption ? 2 : 52);
   }, [frostedCaption]);
+  const estimateDanbooruHistoryHeight = React.useCallback((_item: unknown, columnWidth: number) => columnWidth * 1.5 + (frostedCaption ? 2 : 52), [frostedCaption]);
 
   const renderHistoryCard = (item: GalleryHistoryItem) => (
     <PressRevealSurface as="article" key={item.id} style={{ contentVisibility: 'visible' }} data-gallery-work-id={item.sourceId} className={`appearance-group mobile-gallery-item gallery-image-card group relative flex-col overflow-hidden rounded-lg border bg-white transition-[filter,box-shadow,border-color] duration-150 dark:bg-gray-800 ${selectionFocusEnabled && selectedId !== null && selectedId !== Number(item.sourceId) ? 'brightness-[.7]' : ''} ${selectedId === Number(item.sourceId) ? 'border-indigo-500 ring-2 ring-indigo-500' : 'border-gray-200 dark:border-gray-700 hover:border-indigo-500'}`}>
@@ -570,8 +574,8 @@ export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, select
                   stableColumns
                   items={historyItems}
                   columns={masonryColumns}
-                  getItemKey={item => item.id}
-                  estimateItemHeight={(_item, columnWidth) => columnWidth * 1.5 + (frostedCaption ? 2 : 52)}
+                  getItemKey={getDanbooruHistoryKey}
+                  estimateItemHeight={estimateDanbooruHistoryHeight}
                   renderItem={renderHistoryCard}
                 />
               ) : (
@@ -590,7 +594,7 @@ export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, select
                 stableColumns
                 items={displayedItems}
                 columns={masonryColumns}
-                getItemKey={post => String(post.id)}
+                getItemKey={getDanbooruPostKey}
                 estimateItemHeight={estimateDanbooruCardHeight}
                 renderItem={renderDanbooruCard}
               />

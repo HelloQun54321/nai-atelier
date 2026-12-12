@@ -1,6 +1,7 @@
 import React, { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { t } from '../services/i18n';
+import { readMediaQueryMatches, subscribeMediaQuery } from '../services/sharedObservers';
 import { MobileBottomSheet } from './MobileUI';
 
 const COARSE_QUERY = '(hover: none), (pointer: coarse)';
@@ -8,36 +9,30 @@ const MOBILE_UI_QUERY = '(max-width: 767px)';
 const REVEAL_SELECTOR = '.hover-reveal-md, .hover-reveal-lg, .hover-reveal-touch';
 const STATUS_SELECTOR = '[data-artist-sample-status], [data-prompt-library-cover-status]';
 
-/** 手机主指针是触摸时为真。带触控的电脑仍以鼠标为主，继续用悬停。 */
+/** 手机主指针是触摸时为真。带触控的电脑仍以鼠标为主，继续用悬停（全站共用单例监听）。 */
 export function useCoarsePointer() {
   return useSyncExternalStore(subscribeCoarse, coarseNow, () => false);
 }
 
 function subscribeCoarse(onChange: () => void) {
-  const media = window.matchMedia?.(COARSE_QUERY);
-  if (!media || typeof media.addEventListener !== 'function') return () => {};
-  media.addEventListener('change', onChange);
-  return () => media.removeEventListener('change', onChange);
+  return subscribeMediaQuery(COARSE_QUERY, onChange);
 }
 
 function coarseNow() {
-  return Boolean(window.matchMedia?.(COARSE_QUERY)?.matches);
+  return readMediaQueryMatches(COARSE_QUERY);
 }
 
-/** 与手机顶栏同一宽度：窄于 768px 即为手机界面，不论这下是不是手指。 */
+/** 与手机顶栏同一宽度：窄于 768px 即为手机界面，不论这下是不是手指（全站共用单例监听）。 */
 export function useMobileLayout() {
   return useSyncExternalStore(subscribeMobile, mobileNow, () => false);
 }
 
 function subscribeMobile(onChange: () => void) {
-  const media = window.matchMedia?.(MOBILE_UI_QUERY);
-  if (!media || typeof media.addEventListener !== 'function') return () => {};
-  media.addEventListener('change', onChange);
-  return () => media.removeEventListener('change', onChange);
+  return subscribeMediaQuery(MOBILE_UI_QUERY, onChange);
 }
 
 function mobileNow() {
-  return Boolean(window.matchMedia?.(MOBILE_UI_QUERY)?.matches);
+  return readMediaQueryMatches(MOBILE_UI_QUERY);
 }
 
 function actionLabel(button: HTMLButtonElement) {

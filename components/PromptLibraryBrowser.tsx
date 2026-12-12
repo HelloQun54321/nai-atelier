@@ -201,6 +201,17 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
   const scrollRef = useRef<HTMLDivElement>(null);
   const selectionAnchor = useGallerySelectionAnchor(scrollRef, scrollRef, selectedId || null, React.useContext(ImageActivityContext), selectionFocusEnabled);
   const scrollPositions = useRef(useMemo(readScroll, []));
+  const scrollPersistTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const persistScrollPositions = useCallback(() => {
+    try { localStorage.setItem(SCROLL_KEY, JSON.stringify(scrollPositions.current)); } catch { /* 滚动记忆受限时保留本次会话位置。 */ }
+  }, []);
+  const schedulePersistScroll = useCallback(() => {
+    if (scrollPersistTimer.current) clearTimeout(scrollPersistTimer.current);
+    scrollPersistTimer.current = setTimeout(() => {
+      scrollPersistTimer.current = null;
+      persistScrollPositions();
+    }, 250);
+  }, [persistScrollPositions]);
   const aliveRef = useRef(true);
   const copyDetailTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -209,8 +220,13 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     return () => {
       aliveRef.current = false;
       if (copyDetailTimer.current) clearTimeout(copyDetailTimer.current);
+      if (scrollPersistTimer.current) {
+        clearTimeout(scrollPersistTimer.current);
+        scrollPersistTimer.current = null;
+        persistScrollPositions();
+      }
     };
-  }, []);
+  }, [persistScrollPositions]);
 
   const refreshUsage = useCallback(async () => {
     if (typeof fetch !== 'function') return;
@@ -283,6 +299,10 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     if (coverFilter === 'without') return base.filter(entry => !entry.chain.previewImage);
     return base;
   }, [folderEntries, memory, query, tags, coverFilter, directories]);
+
+  const shownById = useMemo(() => new Map(shown.map(entry => [entry.chain.id, entry])), [shown]);
+  const shownChains = useMemo(() => shown.map(entry => entry.chain), [shown]);
+  const galleryResetKey = useMemo(() => JSON.stringify([memory, query, tags, coverFilter]), [memory, query, tags, coverFilter]);
 
   const combinationTags = useMemo(() => categoryTree.nodes.map(node => node.name), [categoryTree]);
   const selected = entries.find(entry => entry.chain.id === selectedId);
@@ -684,19 +704,19 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
           onScroll={event => {
             selectionAnchor.onScroll();
             scrollPositions.current[memory.scope] = event.currentTarget.scrollTop;
-            try { localStorage.setItem(SCROLL_KEY, JSON.stringify(scrollPositions.current)); } catch { /* 滚动记忆受限时保留本次会话位置。 */ }
+            schedulePersistScroll();
           }}
           className="workspace-scroll-viewport min-h-0 min-w-0 flex-1 overflow-y-auto p-4 pb-28 md:p-6"
         >
           {shown.length ? (
             <PromptLibraryGallery
-              chains={shown.map(entry => entry.chain)}
+              chains={shownChains}
               scrollRef={scrollRef}
               fitColumns={!!selectedId}
               freezeColumns={Boolean(selected)}
-              resetKey={JSON.stringify([memory, query, tags, coverFilter])}
+              resetKey={galleryResetKey}
               renderCard={chain => {
-                const entry = shown.find(item => item.chain.id === chain.id)!;
+                const entry = shownById.get(chain.id)!;
                 const name = chain.name?.trim() || entry.summary.split(/[\r\n]/)[0].slice(0, 48) || t('未命名');
                 const summary = promptBrowseSummary(entry, query);
                 const bilingual = !chain.previewImage ? bilingualOf(chain) : '';

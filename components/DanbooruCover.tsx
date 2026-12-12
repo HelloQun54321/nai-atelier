@@ -10,6 +10,7 @@ import type { CollectionImage } from '../services/collectionFavorites';
 import { characterVariantFavoriteTarget, type CharacterVariantFavorite } from '../services/characterVariants';
 import { createMediaPrewarmSession } from '../services/mediaPrewarm';
 import { ApiError } from '../services/api';
+import { findScrollRootFast, observeIntersection, observeResize } from '../services/sharedObservers';
 
 interface DanbooruCoverProps {
   tag: string;
@@ -40,7 +41,7 @@ const lookupErrorMessage = (error: unknown) => {
     ? 'Danbooru 请求过于频繁，请稍后重试' : '暂时无法读取 Danbooru 封面，请重试';
 };
 
-export const DanbooruCover: React.FC<DanbooruCoverProps> = ({ tag, kind, alt, fixedSrc = '', showSourceBadge = true, imageClassName, onCandidateChange, onImageLoad, notify, onFavoriteChange, favoriteRecipe, favoriteVariants, favoritePending, onEdit }) => {
+export const DanbooruCover: React.FC<DanbooruCoverProps> = React.memo(({ tag, kind, alt, fixedSrc = '', showSourceBadge = true, imageClassName, onCandidateChange, onImageLoad, notify, onFavoriteChange, favoriteRecipe, favoriteVariants, favoritePending, onEdit }) => {
   useLanguage();
   const rootRef = useRef<HTMLDivElement>(null);
   const viewActive = useContext(ImageActivityContext);
@@ -72,20 +73,15 @@ export const DanbooruCover: React.FC<DanbooruCoverProps> = ({ tag, kind, alt, fi
       setVisible(true); viewportPriority.current = 0;
       return;
     }
-    const root = (() => {
-      let parent = node.parentElement;
-      while (parent) {
-        if (/auto|scroll|overlay/.test(getComputedStyle(parent).overflowY)) return parent;
-        parent = parent.parentElement;
-      }
-      return null;
-    })();
-    const observer = new IntersectionObserver(entries => {
+    const root = findScrollRootFast(node);
+    const unobservePreload = observeIntersection(node, {
+      root,
+      rootMargin: `${Math.max(root?.clientHeight || window.innerHeight, 600)}px 0px`,
+    }, entries => {
       const latest = entries[entries.length - 1];
       if (latest) setActivated(latest.isIntersecting);
-    }, { root, rootMargin: `${Math.max(root?.clientHeight || window.innerHeight, 600)}px 0px` });
-    observer.observe(node);
-    const visibleObserver = new IntersectionObserver(entries => {
+    });
+    const unobserveVisible = observeIntersection(node, { root }, entries => {
       const entry = entries[entries.length - 1];
       if (!entry) return;
       const inView = Boolean(entry?.isIntersecting);
@@ -94,9 +90,8 @@ export const DanbooruCover: React.FC<DanbooruCoverProps> = ({ tag, kind, alt, fi
       viewportPriority.current = inView ? 0 : 1000 + Math.max(0,
         (rect?.top || 0) - (bounds?.bottom || window.innerHeight), (bounds?.top || 0) - (rect?.bottom || 0));
       setVisible(inView);
-    }, { root });
-    visibleObserver.observe(node);
-    return () => { observer.disconnect(); visibleObserver.disconnect(); };
+    });
+    return () => { unobservePreload(); unobserveVisible(); };
   }, [tag, viewActive]);
 
   useEffect(() => { setBrowseSaved(false); }, [fixedSrc, tag]);
@@ -182,9 +177,8 @@ export const DanbooruCover: React.FC<DanbooruCoverProps> = ({ tag, kind, alt, fi
       prewarm.current?.enqueue([candidates[nextIndex].sampleUrl], variant, true);
     };
     warm();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(warm);
-    observer?.observe(node);
-    return () => { observer?.disconnect(); prewarm.current?.cancel(); };
+    const unobserve = observeResize(node, warm);
+    return () => { unobserve(); prewarm.current?.cancel(); };
   }, [activated, visible, viewActive, candidates, nextIndex]);
   const loadNextCandidatePage = async (automatic = false) => {
     if (!coverSet || loadingMoreRef.current
@@ -300,4 +294,4 @@ export const DanbooruCover: React.FC<DanbooruCoverProps> = ({ tag, kind, alt, fi
       {coverSet?.hasMore && <button type="button" disabled={isLoadingMore} onClick={event => { event.stopPropagation(); void loadNextCandidatePage(); }} className="mt-2 rounded-lg border border-gray-300 px-2 py-1.5 text-micro hover:bg-gray-100 disabled:opacity-50 dark:border-gray-700 dark:hover:bg-gray-800">{t("继续查找封面")}</button>}
     </div>}
   </div>;
-};
+});

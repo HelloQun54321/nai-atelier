@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
+import { subscribeWindowEvent } from './sharedObservers';
 import type { CharacterReferenceAsset, CharacterReferenceSelection, NAIParams, VibeAsset } from '../types';
 import { beginImageClipboardCopy, rememberCopiedImage, type ImageGenerationData } from './imageClipboardContext';
 import { extractNovelAiMetadataFromPng, extractNovelAiStealthMetadataFromRgba, extractPngMetadata } from './pngMetadata.mjs';
@@ -62,60 +63,35 @@ export const setImageDownloadFormat = (value: ImageDownloadFormat) => {
   window.dispatchEvent(new Event(CHANGE_EVENT));
 };
 
-export const useImageDownloadFormat = () => {
-  const [format, setFormat] = useState(getImageDownloadFormat);
-  useEffect(() => {
-    const update = () => setFormat(getImageDownloadFormat());
-    window.addEventListener(CHANGE_EVENT, update);
-    window.addEventListener('storage', update);
-    return () => {
-      window.removeEventListener(CHANGE_EVENT, update);
-      window.removeEventListener('storage', update);
-    };
-  }, []);
-  return format;
+const subscribeImageSharing = (listener: () => void) => {
+  const unsubChange = subscribeWindowEvent(CHANGE_EVENT, listener);
+  const unsubStorage = subscribeWindowEvent('storage', listener);
+  return () => { unsubChange(); unsubStorage(); };
 };
 
-export const useSharedImageCleanContent = () => {  const [content, setContent] = useState(getSharedImageCleanContent);
-  useEffect(() => {
-    const update = () => setContent(getSharedImageCleanContent());
-    window.addEventListener(CHANGE_EVENT, update);
-    window.addEventListener('storage', update);
-    return () => {
-      window.removeEventListener(CHANGE_EVENT, update);
-      window.removeEventListener('storage', update);
-    };
-  }, []);
-  return content;
-};
+export const useImageDownloadFormat = () => useSyncExternalStore(
+  subscribeImageSharing,
+  getImageDownloadFormat,
+  () => 'png' as ImageDownloadFormat,
+);
 
-export const useSharedImageCustomText = () => {
-  const [text, setText] = useState(getSharedImageCustomText);
-  useEffect(() => {
-    const update = () => setText(getSharedImageCustomText());
-    window.addEventListener(CHANGE_EVENT, update);
-    window.addEventListener('storage', update);
-    return () => {
-      window.removeEventListener(CHANGE_EVENT, update);
-      window.removeEventListener('storage', update);
-    };
-  }, []);
-  return text;
-};
+export const useSharedImageCleanContent = () => useSyncExternalStore(
+  subscribeImageSharing,
+  getSharedImageCleanContent,
+  () => 'all' as SharedImageCleanContent,
+);
 
-export const useCleanSharedImages = () => {
-  const [enabled, setEnabled] = useState(getCleanSharedImages);
-  useEffect(() => {
-    const update = () => setEnabled(getCleanSharedImages());
-    window.addEventListener(CHANGE_EVENT, update);
-    window.addEventListener('storage', update);
-    return () => {
-      window.removeEventListener(CHANGE_EVENT, update);
-      window.removeEventListener('storage', update);
-    };
-  }, []);
-  return enabled;
-};
+export const useSharedImageCustomText = () => useSyncExternalStore(
+  subscribeImageSharing,
+  getSharedImageCustomText,
+  () => '',
+);
+
+export const useCleanSharedImages = () => useSyncExternalStore(
+  subscribeImageSharing,
+  getCleanSharedImages,
+  () => false,
+);
 
 const isPng = (bytes: Uint8Array) => PNG_SIGNATURE.every((value, index) => bytes[index] === value);
 const concat = (parts: Uint8Array[]) => {

@@ -64,6 +64,8 @@ const EXCLUDE_FAVORITES_KEY = 'nai_artist_gacha_exclude_favorites';
 const EXCLUDE_BLOCKED_KEY = 'nai_artist_gacha_exclude_blocked';
 const readOnlySamples = () => localStorage.getItem(ONLY_SAMPLES_KEY) !== 'false';
 
+const getArtistItemKey = (artist: ArtistDictionaryEntry) => artist.name;
+
 export const ArtistLibrary: React.FC<ArtistLibraryProps> = ({ notify, onNavigateToPlayground, onOpenRoll, initialSearch, selectionFocusEnabled = true, enforceFreeStepLimit = true }) => {
   useLanguage();
     useSyncExternalStore(subscribeArtistSampleGeneration, artistSampleGenerationRevision);
@@ -819,7 +821,7 @@ export const ArtistLibrary: React.FC<ArtistLibraryProps> = ({ notify, onNavigate
                         stableColumns
                         items={filteredArtists}
                         columns={gridCols}
-                        getItemKey={artist => artist.name}
+                        getItemKey={getArtistItemKey}
                         estimateItemHeight={estimateArtistCardHeight}
                         renderItem={renderArtistCard}
                     />

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { subscribeWindowEvent } from './sharedObservers';
 import { applyThemeColors, HEX_COLOR_PATTERN, normalizeThemePalettes, ThemePalettes } from './themePalette';
 import { applyThemeDetails, normalizeThemeDetails, ThemeDetails } from './themeDetails';
 import { appearanceValues, validateAppearancePreset } from './appearancePresets';
@@ -489,20 +490,14 @@ export const applyAppearancePreferences = (preferences: AppearancePreferences, i
   root.style.colorScheme = isDark ? 'dark' : 'light';
 };
 
-// 信息栏高度影响瀑布流分列；切换外观时同步更新各图库的高度估算。
-const subscribeGalleryCaption = (listener: () => void) => {
-  window.addEventListener('nai-gallery-caption-change', listener);
-  return () => window.removeEventListener('nai-gallery-caption-change', listener);
-};
+// 信息栏高度影响瀑布流分列；切换外观时同步更新各图库的高度估算（全站复用单条事件监听）。
+const subscribeGalleryCaption = (listener: () => void) => subscribeWindowEvent('nai-gallery-caption-change', listener);
 export const useGalleryFrostedCaption = () => useSyncExternalStore(
   subscribeGalleryCaption,
   () => document.documentElement.dataset.galleryFrostedCaption !== 'false',
 );
 
-const subscribePromptAutoHeight = (listener: () => void) => {
-  window.addEventListener('nai-prompt-auto-height-change', listener);
-  return () => window.removeEventListener('nai-prompt-auto-height-change', listener);
-};
+const subscribePromptAutoHeight = (listener: () => void) => subscribeWindowEvent('nai-prompt-auto-height-change', listener);
 export const usePromptInputAutoHeight = () => useSyncExternalStore(
   subscribePromptAutoHeight,
   () => document.documentElement.dataset.promptInputAutoHeight !== 'false',

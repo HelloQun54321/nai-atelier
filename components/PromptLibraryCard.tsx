@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Copy, FileText, Folder, Image as ImageIcon, ImagePlus, Layers, LoaderCircle, Trash2 } from 'lucide-react';
 import type { PromptChain } from '../types';
 import { t } from '../services/i18n';
@@ -30,7 +30,9 @@ const stopActionEvent = (event: React.SyntheticEvent) => { event.stopPropagation
  * - 有封面（含流式生成中预览）：沿用全站 2:3 磨砂视觉图卡；
  * - 无封面：紧凑轻爽文字卡（标题 + 提示词正文预览 + 去重分类胶囊 + 悬停一键复制/生成封面/删除）。
  */
-export function PromptLibraryCard({
+const getPromptLibraryChainKey = (chain: PromptChain) => chain.id;
+
+export const PromptLibraryCard = React.memo(function PromptLibraryCard({
   chain,
   label: _label,
   title,
@@ -440,7 +442,7 @@ export function PromptLibraryCard({
       )}
     </PressRevealSurface>
   );
-}
+});
 
 export function PromptLibraryGallery({ chains, scrollRef, fitColumns = false, freezeColumns = false, resetKey, renderCard }: {
   chains: PromptChain[]; scrollRef: React.RefObject<HTMLDivElement | null>; fitColumns?: boolean; freezeColumns?: boolean; resetKey: string; renderCard: (chain: PromptChain) => React.ReactNode;
@@ -448,7 +450,11 @@ export function PromptLibraryGallery({ chains, scrollRef, fitColumns = false, fr
   const preferences = useMobileImageDisplayPreferences();
   const frosted = useGalleryFrostedCaption();
   const columns = useMasonryColumnCount(preferences, undefined, scrollRef, 180, fitColumns, freezeColumns);
+  const estimatePromptCardHeight = useCallback(
+    (chain: PromptChain, width: number) => (chain.previewImage ? width * 1.5 + (frosted ? 4 : 68) : 168),
+    [frosted],
+  );
   return preferences.layout === 'masonry'
-    ? <ShortestColumnMasonry items={chains} columns={columns} resetKey={resetKey} getItemKey={chain => chain.id} estimateItemHeight={(chain, width) => chain.previewImage ? width * 1.5 + (frosted ? 4 : 68) : 168} renderItem={renderCard} />
+    ? <ShortestColumnMasonry items={chains} columns={columns} resetKey={resetKey} getItemKey={getPromptLibraryChainKey} estimateItemHeight={estimatePromptCardHeight} renderItem={renderCard} />
     : <div className={`${mobileGalleryClassName(preferences)} workspace-card-grid workspace-character-grid items-start`} style={mobileGalleryStyle(preferences, columns)}>{chains.map(chain => <React.Fragment key={chain.id}>{renderCard(chain)}</React.Fragment>)}</div>;
 }

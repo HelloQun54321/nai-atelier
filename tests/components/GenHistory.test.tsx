@@ -167,7 +167,7 @@ describe('历史缩略图就地操作', () => {
         const image = within(cards[0]).getByRole('img');
         Object.defineProperties(image, { naturalWidth: { configurable: true, value: 1200 }, naturalHeight: { configurable: true, value: 800 } });
         fireEvent.load(image);
-        expect(imageRender).toHaveBeenCalledWith(items[0].imageUrl);
+        await waitFor(() => expect(imageRender).toHaveBeenCalledWith(items[0].imageUrl));
         expect(imageRender).not.toHaveBeenCalledWith(items[1].imageUrl);
         imageRender.mockClear();
         fireEvent.click(within(cards[0]).getByRole('button', { name: '收藏' }));

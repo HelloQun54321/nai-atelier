@@ -1104,28 +1104,14 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
     paused: session?.state === 'paused',
   }) : null;
   const generatingCandidateId = working && session?.state !== 'paused' && !session?.awaiting ? previewCandidateId : undefined;
-  // 0.1s 实时生成秒表，与实验室生成按钮同源：仅在真实生成（非暂停／保存／公共队列等待）期间跳动。
+  // 0.1s 实时生成秒表下沉至当前生成中卡片的独立叶子组件，避免 10Hz 整页与全图库重渲染。
   const isGeneratingLive = Boolean(
     working && session && !session.awaiting && !session.progress?.stopping
     && session.state !== 'paused' && session.state !== 'saving'
     && !isRealCloudQueueWaiting(activeCloudQueue)
     && session.state === 'generating',
   );
-  const [liveElapsedMs, setLiveElapsedMs] = useState(0);
   const liveTimerResetKey = `${generatingCandidateId ?? ''}:${session?.progress.current ?? 0}`;
-  useEffect(() => {
-    if (!isGeneratingLive) {
-      setLiveElapsedMs(0);
-      return;
-    }
-    const startedAt = Date.now();
-    setLiveElapsedMs(0);
-    const timer = window.setInterval(() => {
-      setLiveElapsedMs(Date.now() - startedAt);
-    }, 100);
-    return () => window.clearInterval(timer);
-  }, [isGeneratingLive, liveTimerResetKey]);
-  const liveElapsedLabel = isGeneratingLive && liveElapsedMs >= 100 ? formatGenerationDuration(liveElapsedMs) : '';
   const [bulkDownloadProgress, setBulkDownloadProgress] = useState<BatchDownloadProgress | null>(null);
   const bulkDownloadAbortRef = useRef<AbortController | null>(null);
   const pendingBatchCount = continuousGenerationEnabled ? Math.min(24, roundPending.length) : Math.min(1, roundPending.length);
@@ -1469,7 +1455,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
     {(loading || detailLoading) && !experiment ? <PageSpinner className="workspace-scroll-viewport overflow-y-auto" /> : !experiment ? <EmptyState className="workspace-scroll-viewport flex-1 overflow-y-auto p-6" icon={<Dice5 className="h-8 w-8" />} title={t('Roll 出你的画风')} hint={libraryLoading ? t('正在读取画师词库…') : libraryError || t('从画师库抽取组合，一键出图，只保存喜欢的候选。')} action={<div className="flex flex-wrap items-center justify-center gap-2"><ToolbarButton tone="primary" disabled={!canStart} onClick={() => runRound()}><Dice5 />{t('开始第一轮')}</ToolbarButton></div>} />
       : <div className={`aitag-split relative grid min-h-0 flex-1 grid-cols-1 ${!isMobile && selected ? 'lg:grid-cols-[minmax(0,1fr)_460px]' : ''}`}>
-        <StyleRollGallery experiment={experiment} candidates={visible} images={images} favoriteIds={favoriteIds} columns={rollColumns} preview={livePreview} positions={roundPositions} pendingBatchCount={pendingBatchCount} generationState={{ generatingId: generatingCandidateId, nextId: nextPendingId, running: working, paused: session?.state === 'paused', awaiting: Boolean(session?.awaiting), saving: session?.state === 'saving', stopping: Boolean(session?.progress?.stopping), status: activeStatus, liveElapsedLabel, error: generationError && generationError.experimentId === experiment.id ? generationError : null }} onGenerate={id => { const candidate = experiment.candidates.find(item => item.id === id); if (candidate) void generate([candidate], experiment); }} onGeneratePending={() => generatePending()} onResume={resume} onCancel={cancelSession} onApprove={approve} historyReady={historyReady} historyLoading={historyLoading} selectedId={selectedId} selectionFocusEnabled={selectionFocusEnabled} selecting={selecting} selectedIds={selectedIds} onSelect={setSelectedId} onToggle={id => setSelectedIds(current => { const next = new Set(current); next.has(id) ? next.delete(id) : next.add(id); return next; })} onSave={id => saveCandidate(id)} onArchive={id => deleteCandidates([id])} busy={frozen} savingCandidateId={savingCandidateId} emptyState={(() => {
+        <StyleRollGallery experiment={experiment} candidates={visible} images={images} favoriteIds={favoriteIds} columns={rollColumns} preview={livePreview} positions={roundPositions} pendingBatchCount={pendingBatchCount} generationState={{ generatingId: generatingCandidateId, nextId: nextPendingId, running: working, paused: session?.state === 'paused', awaiting: Boolean(session?.awaiting), saving: session?.state === 'saving', stopping: Boolean(session?.progress?.stopping), status: activeStatus, liveTimerActive: isGeneratingLive, liveTimerResetKey, error: generationError && generationError.experimentId === experiment.id ? generationError : null }} onGenerate={id => { const candidate = experiment.candidates.find(item => item.id === id); if (candidate) void generate([candidate], experiment); }} onGeneratePending={() => generatePending()} onResume={resume} onCancel={cancelSession} onApprove={approve} historyReady={historyReady} historyLoading={historyLoading} selectedId={selectedId} selectionFocusEnabled={selectionFocusEnabled} selecting={selecting} selectedIds={selectedIds} onSelect={setSelectedId} onToggle={id => setSelectedIds(current => { const next = new Set(current); next.has(id) ? next.delete(id) : next.add(id); return next; })} onSave={id => saveCandidate(id)} onArchive={id => deleteCandidates([id])} busy={frozen} savingCandidateId={savingCandidateId} emptyState={(() => {
           const hasAnyCandidates = experiment.candidates.some(candidate => !candidate.archived);
           if (!hasAnyCandidates) return { title: t('还没有 Roll 候选'), hint: t('调整上方设置后点击开始，即可批量随机探索画风组合。'), actionLabel: t('开始第一轮'), actionPrimary: true, actionDisabled: !canStart, onAction: () => runRound() };
           const hasQuery = Boolean(query.trim());

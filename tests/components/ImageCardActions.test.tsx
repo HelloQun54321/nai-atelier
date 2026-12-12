@@ -81,9 +81,10 @@ function mockGeometry({ siblingActions = false, navigation = false } = {}) {
     </div>{siblingActions && actions}</div>;
   };
   const view = render(draw());
+  act(flushLayout);
   const frame = view.container.querySelector<HTMLElement>('.mobile-gallery-frame')!;
   const group = view.container.querySelector<HTMLElement>('.image-card-actions')!;
-  return { ...view, draw, frame, group, observe, unobserve, disconnect, callbacks, resize: (next: { width?: number; height?: number; caption?: number; size?: number }) => {
+  return { ...view, draw, frame, group, observe, unobserve, disconnect, callbacks, flush: () => act(flushLayout), resize: (next: { width?: number; height?: number; caption?: number; size?: number }) => {
     width = next.width ?? width; height = next.height ?? height; caption = next.caption ?? caption; size = next.size ?? size;
     act(() => { callbacks.forEach(callback => callback()); flushLayout(); });
   } };
@@ -111,9 +112,11 @@ it('选中、保存状态与图标更新不重建观察器、不测尺寸或写�
   writes.disconnect();
 });
 
-it('同一帧的重复尺寸通知只测一次，多张卡片先全部测量再写入，卸载取消待测项', () => {
+it('同一帧的重复尺寸通知只测一次，多张卡片共用单例观察器且先全部测量再写入，卸载取消待测项', () => {
   const view = mockGeometry();
   const second = render(view.draw());
+  act(flushLayout);
+  expect(view.callbacks).toHaveLength(1);
   const frames = [view.frame, second.container.querySelector<HTMLElement>('.mobile-gallery-frame')!];
   const read = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
   read.mockClear();
@@ -142,20 +145,24 @@ it('按钮增减与保存按钮替换为状态标记只调整当前观察目标�
   const originalFavorite = screen.getByRole('button', { name: '收藏' });
   view.rerender(view.draw({ count: 3 }));
   await act(async () => {});
+  view.flush();
   expect(view.frame.style.minHeight).toBe('224px');
   expect(view.group.style.gridTemplateRows).toBe('repeat(3, 44px)');
   expect(view.unobserve).toHaveBeenCalled();
   view.rerender(view.draw({ saved: false }));
   await act(async () => {});
+  view.flush();
   const save = screen.getByRole('button', { name: '保存' });
   expect(view.observe).toHaveBeenCalledWith(save);
   view.rerender(view.draw());
   await act(async () => {});
+  view.flush();
   expect(view.unobserve).toHaveBeenCalledWith(save);
   expect(view.observe).toHaveBeenCalledWith(screen.getByText('已保存'));
   expect(screen.getByRole('button', { name: '收藏' })).toBe(originalFavorite);
   view.rerender(view.draw({ count: 0 }));
   await act(async () => {});
+  view.flush();
   expect(view.frame.style.minHeight).toBe('');
   expect(view.frame.hasAttribute('data-image-action-frame')).toBe(false);
   expect(view.group.style.gridTemplateRows).toBe('');
@@ -171,19 +178,24 @@ it('子组件自身增添按钮、标题类型切换和翻图按钮出现仍更�
   };
   view.rerender(view.draw({ children: <Sharing /> }));
   await act(async () => {});
+  view.flush();
   fireEvent.click(screen.getByRole('button', { name: '切换操作' }));
   await act(async () => {});
+  view.flush();
   expect(view.observe).toHaveBeenCalledWith(screen.getByRole('button', { name: '新增操作' }));
   view.rerender(view.draw({ hasNavigation: true }));
   await act(async () => {});
+  view.flush();
   expect(view.group.style.gridTemplateRows).toBe('repeat(1, 32px)');
   expect(view.frame.style.minHeight).toBe('148px');
   view.rerender(view.draw({ hasCaption: false, hasLeft: false }));
   await act(async () => {});
+  view.flush();
   expect(view.group.style.gridTemplateRows).toBe('repeat(4, 32px)');
   expect(view.frame.style.minHeight).toBe('48px');
   view.rerender(view.draw());
   await act(async () => {});
+  view.flush();
   expect(view.frame.style.minHeight).toBe('108px');
   expect(view.callbacks).toHaveLength(1);
 });
@@ -194,6 +206,7 @@ it('磨砂信息栏开关仍重新取避让范围，卸载释放全部观察与�
     document.documentElement.dataset.galleryFrostedCaption = 'false';
     window.dispatchEvent(new Event('nai-gallery-caption-change'));
   });
+  view.flush();
   expect(view.callbacks).toHaveLength(2);
   expect(view.disconnect).toHaveBeenCalledTimes(1);
   expect(view.frame.style.minHeight).toBe('108px');

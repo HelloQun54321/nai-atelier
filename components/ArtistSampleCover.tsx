@@ -7,6 +7,7 @@ import type { ArtistSampleGeneration } from '../services/artistSampleGeneration'
 import { IMAGE_CARD_ACTION_CLASS } from './ImageShareActions';
 import { ArtistPreferenceActions } from './ArtistPreferenceActions';
 import { toggleArtistPreference } from '../services/collectionFavorites';
+import { findScrollRootFast, observeIntersection } from '../services/sharedObservers';
 
 export const ArtistSampleCover: React.FC<{
   generation?: ArtistSampleGeneration;
@@ -32,7 +33,7 @@ export const ArtistSampleCover: React.FC<{
   onBlock: () => Promise<void>;
   onImageLoad?: (width: number, height: number) => void;
   reserveStatusSpace?: boolean;
-}> = ({ generation, pending = false, onGenerate, tag, pack, revision, hasPackSample, packTag, ownSamples, removedSamples = [], onDelete, alt, imageClassName, onPackChange, sampleStatusText, onSupplement, notify, preferred, blocked, blockPending, onBlock, onImageLoad, reserveStatusSpace = false }) => {
+}> = React.memo(({ generation, pending = false, onGenerate, tag, pack, revision, hasPackSample, packTag, ownSamples, removedSamples = [], onDelete, alt, imageClassName, onPackChange, sampleStatusText, onSupplement, notify, preferred, blocked, blockPending, onBlock, onImageLoad, reserveStatusSpace = false }) => {
   useLanguage();
   const active = useContext(ImageActivityContext);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -62,11 +63,8 @@ export const ArtistSampleCover: React.FC<{
     if (!active) { setVisible(false); return; }
     const node = rootRef.current;
     if (!node || !('IntersectionObserver' in window)) { setVisible(true); return; }
-    let root = node.parentElement;
-    while (root && !/auto|scroll|overlay/.test(getComputedStyle(root).overflowY)) root = root.parentElement;
-    const observer = new IntersectionObserver(entries => setVisible(Boolean(entries[entries.length - 1]?.isIntersecting)), { root });
-    observer.observe(node);
-    return () => observer.disconnect();
+    const root = findScrollRootFast(node);
+    return observeIntersection(node, { root }, entries => setVisible(Boolean(entries[entries.length - 1]?.isIntersecting)));
   }, [active, identity]);
   useEffect(() => {
     if (!active || !visible || !hasPackSample || lookup) return;
@@ -146,4 +144,4 @@ export const ArtistSampleCover: React.FC<{
       <button type="button" aria-label={t('下一张')} title={t('下一张')} disabled={currentIndex >= total - 1 || deleting} onClick={() => move(1)} className={`${IMAGE_CARD_ACTION_CLASS} flex items-center justify-center disabled:opacity-35`}><ChevronRight className="h-4 w-4" /></button>
     </div>}
   </div>;
-};
+});

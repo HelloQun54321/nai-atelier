@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Check, Dice5, Heart, LoaderCircle, Play, RotateCw, Save, Square, Trash2 } from 'lucide-react';
 import type { LocalGenItem } from '../../types';
 import { t } from '../../services/i18n';
@@ -8,6 +8,7 @@ import { formatGenerationDuration, readGenerationDurationMs } from '../../servic
 import { mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPreferences } from '../../services/imageDisplayPreferences';
 import { useGalleryFrostedCaption } from '../../services/appearancePreferences';
 import { ShortestColumnMasonry, useMasonryColumnCount } from '../ShortestColumnMasonry';
+import { useImageRatios } from '../useImageRatios';
 import { PressRevealSurface } from '../PressRevealSurface';
 import { SmartImage } from '../SmartImage';
 import { IMAGE_CARD_ACTION_CLASS, IMAGE_CARD_ACTION_TONE, ImageShareActions } from '../ImageShareActions';
@@ -48,8 +49,11 @@ interface Props {
     stopping?: boolean;
     /** 与实验室生成按钮同源的实时状态语义（图标 + 文案）。 */
     status?: GenerationStatusDescriptor | null;
-    /** 正在生成时的 0.1s 实时跳表文案，紧贴生成圆钮下方展示。 */
+    /** 正在生成时的 0.1s 实时跳表文案，紧贴生成圆钮下方展示（保留给外部/单测直传）。 */
     liveElapsedLabel?: string;
+    /** 由生成中卡片独立驱动 0.1s 秒表，避免 10Hz 重渲染整页图库。 */
+    liveTimerActive?: boolean;
+    liveTimerResetKey?: string;
     error?: { message: string; tone: 'error' | 'warning' } | null;
   } | null;
   /** 当前轮剩余可一次性唤醒的待生成张数（>1 时队头卡主按钮直接恢复整批队列）。 */
@@ -73,16 +77,49 @@ const ICON_CIRCLE_MUTED = 'mobile-touch inline-flex h-11 w-11 items-center justi
 const ICON_CIRCLE_STOP = 'mobile-touch relative inline-flex h-12 w-12 items-center justify-center rounded-full border border-gray-200/80 bg-white/90 text-gray-700 shadow-sm transition-all hover:scale-105 hover:border-red-300 hover:bg-red-50 hover:text-red-600 active:scale-95 disabled:opacity-50 dark:border-gray-700/80 dark:bg-gray-900/85 dark:text-gray-200 dark:hover:border-red-500/50 dark:hover:bg-red-950/60 dark:hover:text-red-300';
 const INLINE_LINK_BTN = 'mobile-touch inline-flex items-center justify-center rounded-full px-2 py-0.5 text-mini font-medium text-gray-500 transition-colors hover:text-[var(--nai-accent)] disabled:opacity-40 dark:text-gray-400';
 
-export const StyleRollGallery: React.FC<Props> = ({ experiment, candidates, images, selectedId, selectionFocusEnabled, historyReady, historyLoading, selecting, selectedIds, onSelect, onToggle, onSave, onArchive, busy, savingCandidateId = null, columns: columnsProp, preview, positions, generationState, pendingBatchCount = 0, onGenerate, onGeneratePending, onResume, onCancel, onApprove, favoriteIds, emptyState, scrollRef, onScroll, notify }) => {
+const getRollCandidateKey = (candidate: RollCandidate) => candidate.id;
+
+/** 仅挂载在当前生成中卡片内部的 0.1s 秒表叶子组件，彻底隔绝 10Hz 定时刷新对整页图库的影响。 */
+const LiveRollElapsed: React.FC<{ active: boolean; resetKey: string; fixedLabel?: string; className: string; withDataAttr?: boolean }> = ({
+  active, resetKey, fixedLabel, className, withDataAttr = false,
+}) => {
+  const [elapsedMs, setElapsedMs] = useState(0);
+  useEffect(() => {
+    if (!active || fixedLabel) {
+      setElapsedMs(0);
+      return;
+    }
+    const startedAt = Date.now();
+    setElapsedMs(0);
+    const timer = window.setInterval(() => setElapsedMs(Date.now() - startedAt), 100);
+    return () => window.clearInterval(timer);
+  }, [active, resetKey, fixedLabel]);
+  const label = fixedLabel || (active && elapsedMs >= 100 ? formatGenerationDuration(elapsedMs) : '');
+  if (!label) return null;
+  return <span className={className} data-live-duration={withDataAttr ? '' : undefined}>{label}</span>;
+};
+
+export const StyleRollGallery: React.FC<Props> = React.memo(({ experiment, candidates, images, selectedId, selectionFocusEnabled, historyReady, historyLoading, selecting, selectedIds, onSelect, onToggle, onSave, onArchive, busy, savingCandidateId = null, columns: columnsProp, preview, positions, generationState, pendingBatchCount = 0, onGenerate, onGeneratePending, onResume, onCancel, onApprove, favoriteIds, emptyState, scrollRef, onScroll, notify }) => {
   const display = useMobileImageDisplayPreferences('roll');
   const requestedColumns = useMasonryColumnCount(display, undefined, scrollRef, 220, false, Boolean(selectedId));
   const columns = columnsProp ?? (display.desktopColumns === 'auto' ? Math.min(4, requestedColumns) : requestedColumns);
   const frosted = useGalleryFrostedCaption();
-  const [ratios, setRatios] = useState<Record<string, number>>({});
-  const ratio = (candidate: RollCandidate) => ratios[candidate.id] || (images.get(candidate.id)?.params.width ?? experiment.template.params.width) / (images.get(candidate.id)?.params.height ?? experiment.template.params.height);
+  const [ratios, updateRatio] = useImageRatios();
+  const candidateNumbers = useMemo(
+    () => new Map(experiment.candidates.map((candidate, idx) => [candidate.id, idx + 1])),
+    [experiment.candidates],
+  );
+  const ratio = useCallback(
+    (candidate: RollCandidate) => ratios[candidate.id] || (images.get(candidate.id)?.params.width ?? experiment.template.params.width) / (images.get(candidate.id)?.params.height ?? experiment.template.params.height),
+    [ratios, images, experiment.template.params.width, experiment.template.params.height],
+  );
+  const estimateCandidateHeight = useCallback(
+    (candidate: RollCandidate, width: number) => width / ratio(candidate) + (frosted ? 2 : 80),
+    [ratio, frosted],
+  );
 
   const renderCard = (candidate: RollCandidate) => {
-    const item = images.get(candidate.id), index = experiment.candidates.indexOf(candidate) + 1;
+    const item = images.get(candidate.id), index = candidateNumbers.get(candidate.id) ?? 0;
     const selected = selecting ? selectedIds.has(candidate.id) : selectedId === candidate.id;
     const activate = () => { if (selecting) { if (!busy) onToggle(candidate.id); } else onSelect(selectedId === candidate.id ? '' : candidate.id); };
     const isActiveGenerating = !item && Boolean(
@@ -91,6 +128,8 @@ export const StyleRollGallery: React.FC<Props> = ({ experiment, candidates, imag
     );
     const durationLabel = item ? formatGenerationDuration(readGenerationDurationMs(item)) : '';
     const liveElapsedLabel = isActiveGenerating ? (generationState?.liveElapsedLabel || '') : '';
+    const liveTimerActive = isActiveGenerating && Boolean(generationState?.liveTimerActive);
+    const liveTimerResetKey = generationState?.liveTimerResetKey || '';
 
     return <PressRevealSurface key={candidate.id} pressDisabled={selecting} role={selecting ? 'checkbox' : 'button'} tabIndex={0}
       data-agent-action="select" data-gallery-work-id={candidate.id} data-safe-mode-work="true" data-generating={isActiveGenerating ? 'true' : undefined}
@@ -109,12 +148,12 @@ export const StyleRollGallery: React.FC<Props> = ({ experiment, candidates, imag
       </div>}
 
       <div className="appearance-media mobile-gallery-frame relative w-full overflow-hidden border-b border-gray-100 bg-gray-50 dark:border-gray-800 dark:bg-gray-950" style={{ '--mobile-image-ratio': String(ratio(candidate)) } as React.CSSProperties}>
-        {item ? <SmartImage src={item.imageUrl} alt={t('候选 {0}', [index])} className="h-full w-full object-contain" onLoad={event => { const image = event.currentTarget, next = image.naturalWidth / Math.max(1, image.naturalHeight); if (next > 0 && next !== ratios[candidate.id]) setRatios(current => ({ ...current, [candidate.id]: next })); }} />
+        {item ? <SmartImage src={item.imageUrl} alt={t('候选 {0}', [index])} className="h-full w-full object-contain" onLoad={event => { const image = event.currentTarget; if (image.naturalWidth > 0 && image.naturalHeight > 0) updateRatio(candidate.id, image.naturalWidth, image.naturalHeight); }} />
           : preview?.id === candidate.id ? <div className="relative h-full w-full">
             <img src={preview.image} alt={t('生成预览')} className="h-full w-full object-contain" />
             <span className="pointer-events-none absolute inset-x-0 bottom-2 mx-auto inline-flex w-fit items-center gap-1.5 rounded-full bg-black/55 px-2.5 py-0.5 text-micro text-white">
               <span>{generationState?.status?.label || (generationState?.saving ? t('正在保存…') : t('生成中…'))}</span>
-              {liveElapsedLabel && <span className="tabular-nums opacity-85">{liveElapsedLabel}</span>}
+              <LiveRollElapsed active={liveTimerActive} resetKey={liveTimerResetKey} fixedLabel={liveElapsedLabel} className="tabular-nums opacity-85" />
             </span>
           </div>
             : <div className="flex h-full min-h-48 flex-col items-center justify-center gap-2 px-4 text-center">
@@ -155,7 +194,7 @@ export const StyleRollGallery: React.FC<Props> = ({ experiment, candidates, imag
                     </button>
                     <span className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-700 dark:text-gray-200">
                       <span>{state.status?.label || (state.saving ? t('正在保存…') : t('生成中…'))}</span>
-                      {liveElapsedLabel && <span className="tabular-nums opacity-75" data-live-duration>{liveElapsedLabel}</span>}
+                      <LiveRollElapsed active={liveTimerActive} resetKey={liveTimerResetKey} fixedLabel={liveElapsedLabel} className="tabular-nums opacity-75" withDataAttr />
                     </span>
                     {positionLabel && <span className="text-mini text-gray-400 dark:text-gray-500">{positionLabel}</span>}
                   </>;
@@ -256,7 +295,7 @@ export const StyleRollGallery: React.FC<Props> = ({ experiment, candidates, imag
   };
 
   return <section ref={scrollRef} onScroll={onScroll} aria-label={t('候选图库')} className="workspace-scroll-viewport min-h-0 min-w-0 flex-1 overflow-y-auto p-3 md:p-5">
-    {candidates.length ? display.layout === 'masonry' ? <ShortestColumnMasonry items={candidates} columns={columns} getItemKey={candidate => candidate.id} estimateItemHeight={(candidate, width) => width / ratio(candidate) + (frosted ? 2 : 80)} renderItem={renderCard} />
+    {candidates.length ? display.layout === 'masonry' ? <ShortestColumnMasonry items={candidates} columns={columns} getItemKey={getRollCandidateKey} estimateItemHeight={estimateCandidateHeight} renderItem={renderCard} />
       : <div className={`${mobileGalleryClassName(display)} workspace-card-grid workspace-roll-grid`} style={mobileGalleryStyle(display, columns)}>{candidates.map(renderCard)}</div>
       : <EmptyState
         className="h-full min-h-60"
@@ -265,4 +304,4 @@ export const StyleRollGallery: React.FC<Props> = ({ experiment, candidates, imag
         action={emptyState?.actionLabel && emptyState.onAction ? <ToolbarButton tone={emptyState.actionPrimary ? 'primary' : 'neutral'} disabled={emptyState.actionDisabled} onClick={emptyState.onAction}>{emptyState.actionLabel}</ToolbarButton> : undefined}
       />}
   </section>;
-};
+});

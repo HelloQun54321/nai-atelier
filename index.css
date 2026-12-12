@@ -1726,18 +1726,26 @@ html[data-motion='full'] .queue-status-spinner {
   transition: filter 160ms ease, transform 160ms ease !important;
 }
 
-/* 图片加载占位：灰色底上的微光扫过，观感“在加载”而非“卡住”。 */
+/* 图片加载占位：GPU 合成层平移微光扫过，视觉一致且不触发主线程逐帧重绘。 */
 .smart-image-shimmer {
-  background: linear-gradient(100deg, rgb(0 0 0 / 0) 40%, rgb(255 255 255 / 0.45) 50%, rgb(0 0 0 / 0) 60%) !important;
-  background-size: 220% 100% !important;
-  animation: smart-image-shimmer-sweep 1.4s ease-in-out infinite;
+  overflow: hidden;
 }
-.dark .smart-image-shimmer {
-  background-image: linear-gradient(100deg, rgb(0 0 0 / 0) 40%, rgb(255 255 255 / 0.09) 50%, rgb(0 0 0 / 0) 60%) !important;
+.smart-image-shimmer::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(100deg, rgb(0 0 0 / 0) 20%, rgb(255 255 255 / 0.45) 50%, rgb(0 0 0 / 0) 80%);
+  transform: translate3d(-100%, 0, 0);
+  animation: smart-image-shimmer-sweep 1.4s ease-in-out infinite;
+  will-change: transform;
+}
+.dark .smart-image-shimmer::before {
+  background: linear-gradient(100deg, rgb(0 0 0 / 0) 20%, rgb(255 255 255 / 0.09) 50%, rgb(0 0 0 / 0) 80%);
 }
 @keyframes smart-image-shimmer-sweep {
-  from { background-position: 220% 0; }
-  to { background-position: -220% 0; }
+  from { transform: translate3d(-100%, 0, 0); }
+  to { transform: translate3d(100%, 0, 0); }
 }
 
 /* 模型限制保持控件原位，用中性灰白表达不可修改；不淡化仍可用的参数。 */
@@ -1752,12 +1760,15 @@ html[data-motion='full'] .queue-status-spinner {
 
 /* 减少／关闭动效停止装饰性循环及卡片位移，功能性加载指示保持稳定速度。 */
 html[data-motion='reduced'] :is(.animate-pulse, .animate-bounce, .smart-image-shimmer),
-html[data-motion='off'] :is(.animate-pulse, .animate-bounce, .smart-image-shimmer) { animation: none !important; }
+html[data-motion='off'] :is(.animate-pulse, .animate-bounce, .smart-image-shimmer),
+html[data-motion='reduced'] .smart-image-shimmer::before,
+html[data-motion='off'] .smart-image-shimmer::before { animation: none !important; }
 html[data-motion='reduced'] .animate-spin { animation-duration: 1s !important; }
 html[data-motion='reduced'] .media-card:hover,
 html[data-motion='off'] .media-card:hover { transform: none; }
 @media (prefers-reduced-motion: reduce) {
-  html[data-motion='full'] :is(.animate-pulse, .animate-bounce, .smart-image-shimmer) { animation: none !important; }
+  html[data-motion='full'] :is(.animate-pulse, .animate-bounce, .smart-image-shimmer),
+  html[data-motion='full'] .smart-image-shimmer::before { animation: none !important; }
   html[data-motion='full'] .animate-spin { animation-duration: 1s !important; }
 }
 

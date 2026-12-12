@@ -114,16 +114,20 @@ export const useGallerySelectionAnchor = (
     if (enabled && active) adjust(smooth);
   });
 
+  const hasAnchor = enabled && (selectedId !== null || anchorRef.current !== null);
+
   useEffect(() => {
     const root = rootRef.current;
     const content = contentRef.current;
-    if (!enabled || !active || !root || !content) return;
+    // 未选中作品且无待保持的关闭锚点时，不挂载全列表子树 MutationObserver 与 ResizeObserver。
+    if (!enabled || !active || !hasAnchor || !root || !content) return;
     const previousOverflowAnchor = root.style.overflowAnchor;
     root.style.overflowAnchor = 'none';
     let adjustmentFrame: number | null = null;
     let inputFrame: number | null = null;
     let observedCard: HTMLElement | null = null;
     const resize = new ResizeObserver(() => {
+      if (!anchorRef.current) return;
       // 尺寸回调发生在绘制前，立即补偿；瀑布流随后重建由 DOM 观察补偿。
       adjust();
       schedule();
@@ -136,14 +140,16 @@ export const useGallerySelectionAnchor = (
       if (card) resize.observe(card);
     };
     const schedule = () => {
-      if (adjustmentFrame !== null) return;
+      if (!anchorRef.current || adjustmentFrame !== null) return;
       adjustmentFrame = requestAnimationFrame(() => {
         adjustmentFrame = null;
+        if (!anchorRef.current) return;
         observeCard();
         adjust();
       });
     };
     const mutation = new MutationObserver(records => {
+      if (!anchorRef.current) return;
       if (records.some(record => record.type === 'childList' || !(record.target instanceof Element) || !record.target.closest('[data-card-action]'))) schedule();
     });
     resize.observe(root);
@@ -185,13 +191,13 @@ export const useGallerySelectionAnchor = (
       root.removeEventListener('pointerdown', onIntent);
       root.removeEventListener('keydown', onIntent);
     };
-    // 观察器读取 ref 中的最新锚点，不随图片与收藏状态重建。
+    // 观察器读取 ref 中的最新锚点，仅在锚点激活期间挂载，不随图片与收藏状态重建。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, enabled, rootRef, contentRef]);
+  }, [active, enabled, hasAnchor, rootRef, contentRef]);
 
   return {
     // 关闭详情后的重排也交给作品锚点，避免像素恢复定时器与它争抢滚动。
-    hasAnchor: enabled && (selectedId !== null || anchorRef.current !== null),
+    hasAnchor,
     prepareSelection,
     preserveOnClose: () => {
       if (!enabled) return;

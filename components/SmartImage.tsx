@@ -1,6 +1,7 @@
 import { t, useLanguage } from '../services/i18n';
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { isSidebarTransitioning, subscribeSidebarTransition } from '../services/sidebarTransition';
+import { findScrollRootFast, observeIntersection, observeResize } from '../services/sharedObservers';
 import {
   acquireMobileThumbnailUrl,
   buildMediaUrl,
@@ -18,6 +19,29 @@ export const ImageActivityContext = createContext(true);
 export const ImageActivityProvider: React.FC<React.PropsWithChildren<{ active: boolean }>> = ({ active, children }) => (
   <ImageActivityContext.Provider value={active}>{children}</ImageActivityContext.Provider>
 );
+
+const MAX_LOADED_IMAGE_CACHE = 4000;
+const loadedImageUrls = new Set<string>();
+
+const isImageUrlLoaded = (url: string): boolean => Boolean(url) && !url.startsWith('blob:') && loadedImageUrls.has(url);
+
+const markImageUrlLoaded = (url: string) => {
+  if (!url || url.startsWith('blob:')) return;
+  loadedImageUrls.delete(url);
+  loadedImageUrls.add(url);
+  if (loadedImageUrls.size > MAX_LOADED_IMAGE_CACHE) {
+    const oldest = loadedImageUrls.values().next().value;
+    if (oldest !== undefined) loadedImageUrls.delete(oldest);
+  }
+};
+
+const forgetImageUrlLoaded = (url: string) => {
+  if (url) loadedImageUrls.delete(url);
+};
+
+export const clearLoadedImageCache = () => {
+  loadedImageUrls.clear();
+};
 
 interface SmartImageProps {
   src: string;
@@ -38,17 +62,7 @@ interface SmartImageProps {
   onLoad?: React.ReactEventHandler<HTMLImageElement>;
 }
 
-const findScrollRoot = (node: HTMLElement) => {
-  let parent = node.parentElement;
-  while (parent) {
-    const { overflowY } = window.getComputedStyle(parent);
-    if (/auto|scroll|overlay/.test(overflowY)) return parent;
-    parent = parent.parentElement;
-  }
-  return null;
-};
-
-export const SmartImage: React.FC<SmartImageProps> = ({
+export const SmartImage: React.FC<SmartImageProps> = React.memo(({
   src,
   alt,
   eager = false,
@@ -89,12 +103,12 @@ export const SmartImage: React.FC<SmartImageProps> = ({
     const node = containerRef.current;
     if (!node) return;
     let deferredForSidebar = false;
-    const updateWidth = (entries?: ResizeObserverEntry[]) => {
-      if (entries && isSidebarTransitioning()) {
+    const updateWidth = (entry?: ResizeObserverEntry, fromObserver = false) => {
+      if (fromObserver && isSidebarTransitioning()) {
         deferredForSidebar = true;
         return;
       }
-      const width = entries?.[0]?.contentRect.width ?? node.clientWidth;
+      const width = entry?.contentRect.width ?? node.clientWidth;
       const next = ratchetVariantWidth(variantFloorRef.current, width * Math.max(1, window.devicePixelRatio || 1));
       // 只在需要更高清的缩略档位时更新，侧栏挤压不让每张图片逐像素重渲染。
       if (next === variantFloorRef.current) return;
@@ -103,8 +117,7 @@ export const SmartImage: React.FC<SmartImageProps> = ({
     };
     updateWidth();
     if (!('ResizeObserver' in window)) return;
-    const observer = new ResizeObserver(updateWidth);
-    observer.observe(node);
+    const unobserve = observeResize(node, entry => updateWidth(entry, true));
     const unsubscribe = subscribeSidebarTransition(active => {
       if (!active && deferredForSidebar) {
         deferredForSidebar = false;
@@ -112,7 +125,7 @@ export const SmartImage: React.FC<SmartImageProps> = ({
       }
     });
     return () => {
-      observer.disconnect();
+      unobserve();
       unsubscribe();
     };
   }, [viewActive, thumbnailVariant, src, useOriginal]);
@@ -129,7 +142,7 @@ export const SmartImage: React.FC<SmartImageProps> = ({
     setActivatedSrc('');
   }, [src, previewTransform, retryToken]);
 
-  // 懒加载激活：仅在页面可见时挂载观察器；隐藏期间不激活任何新图片。
+  // 懒加载激活：仅在页面可见时挂载共享观察器；隐藏期间不激活任何新图片。
   useEffect(() => {
     if (!viewActive || !src || activatedSrc === src) return;
     const node = containerRef.current;
@@ -137,17 +150,17 @@ export const SmartImage: React.FC<SmartImageProps> = ({
       setActivatedSrc(src);
       return;
     }
-    const root = findScrollRoot(node);
-    // 提前约两屏预取缩略图：滚动到达时图已加载，避免“滚到哪卡到哪”。
-    const preloadDistance = Math.max(root?.clientHeight || window.innerHeight, 1200);
-    const observer = new IntersectionObserver(entries => {
+    const root = findScrollRootFast(node);
+    // 提前约 0.75 屏预取缩略图：滚到时已就绪，又不会一次性发出过多并发请求堵塞 6 连接池。
+    const preloadDistance = Math.min(900, Math.max(480, Math.round((root?.clientHeight || window.innerHeight || 800) * 0.75)));
+    let unobserve = () => {};
+    unobserve = observeIntersection(node, { root, rootMargin: `${preloadDistance}px 0px` }, entries => {
       // 同一目标可能在一批内先离开再进入；不能漏掉后续的进入记录。
       if (!entries.some(entry => entry.isIntersecting)) return;
       setActivatedSrc(src);
-      observer.disconnect();
-    }, { root, rootMargin: `${preloadDistance}px 0px` });
-    observer.observe(node);
-    return () => observer.disconnect();
+      unobserve();
+    });
+    return () => unobserve();
   }, [eager, src, viewActive, activatedSrc]);
 
   // 页面隐藏时已激活的图保持展示（见上方激活 effect）；只有真正激活过的源才算可渲染。
@@ -171,16 +184,16 @@ export const SmartImage: React.FC<SmartImageProps> = ({
       setUpgradeActivatedSrc(upgradeTarget);
       return;
     }
-    const root = findScrollRoot(node);
+    const root = findScrollRootFast(node);
     // 升级源只在卡片接近/进入视口时触发，避免与低清首屏同时抢带宽。
     const upgradeDistance = Math.max(root?.clientHeight ? Math.round(root.clientHeight * 0.2) : 0, 160);
-    const observer = new IntersectionObserver(entries => {
+    let unobserve = () => {};
+    unobserve = observeIntersection(node, { root, rootMargin: `${upgradeDistance}px 0px` }, entries => {
       if (!entries.some(entry => entry.isIntersecting)) return;
       setUpgradeActivatedSrc(upgradeTarget);
-      observer.disconnect();
-    }, { root, rootMargin: `${upgradeDistance}px 0px` });
-    observer.observe(node);
-    return () => observer.disconnect();
+      unobserve();
+    });
+    return () => unobserve();
   }, [eager, upgradeTarget, viewActive, upgradeActivatedSrc]);
 
   const upgradeActivated = Boolean(upgradeTarget) && (eager || upgradeActivatedSrc === upgradeTarget);
@@ -195,7 +208,7 @@ export const SmartImage: React.FC<SmartImageProps> = ({
       // 原图回退或非网关源的地址不随缩略档位变化；同地址不会再触发 load，不能重置为透明。
       if (displaySrcRef.current === url) return;
       displaySrcRef.current = url;
-      setLoaded(false);
+      setLoaded(retryToken === 0 && isImageUrlLoaded(url));
       setFailed(false);
       setDisplaySrc(url);
     };
@@ -231,11 +244,13 @@ export const SmartImage: React.FC<SmartImageProps> = ({
     setUpgradeLoaded(false);
     setUpgradeFailed(false);
     if (!canUseMediaGateway(upgradeTarget)) {
+      setUpgradeLoaded(retryToken === 0 && isImageUrlLoaded(upgradeTarget));
       setUpgradeDisplaySrc(upgradeTarget);
       return;
     }
     const upgradeUrl = buildMediaUrl(upgradeTarget, upgradeVariant ?? 'thumb-960', previewTransform);
     if (!isMobileViewport()) {
+      setUpgradeLoaded(retryToken === 0 && isImageUrlLoaded(upgradeUrl));
       setUpgradeDisplaySrc(upgradeUrl);
       return;
     }
@@ -254,6 +269,7 @@ export const SmartImage: React.FC<SmartImageProps> = ({
   }, [upgradeActivated, upgradeTarget, upgradeVariant, previewTransform, retryToken]);
 
   const handleImageError = () => {
+    forgetImageUrlLoaded(displaySrcRef.current);
     if (!useOriginal && canUseMediaGateway(src)) {
       setUseOriginal(true);
       return;
@@ -278,6 +294,7 @@ export const SmartImage: React.FC<SmartImageProps> = ({
           className={`${className} ${loaded || (showRetained && imageSrc === lastLoadedSrc) ? 'opacity-100' : 'opacity-0'} ${imageSrc !== displaySrc ? 'absolute inset-0 pointer-events-none' : ''}`}
           onLoad={event => {
             if (imageSrc !== displaySrc) return;
+            if (event.currentTarget.naturalWidth > 0) markImageUrlLoaded(displaySrc);
             setLoaded(true);
             if (retainWhileLoading) setLastLoadedSrc(displaySrc);
             onLoad?.(event);
@@ -295,8 +312,14 @@ export const SmartImage: React.FC<SmartImageProps> = ({
           alt={alt}
           aria-hidden="true"
           className={`${className} absolute inset-0 pointer-events-none transition-opacity duration-300 ${upgradeLoaded ? 'opacity-100' : 'opacity-0'}`}
-          onLoad={event => { setUpgradeLoaded(true); }}
-          onError={() => setUpgradeFailed(true)}
+          onLoad={event => {
+            if (event.currentTarget.naturalWidth > 0) markImageUrlLoaded(upgradeDisplaySrc);
+            setUpgradeLoaded(true);
+          }}
+          onError={() => {
+            forgetImageUrlLoaded(upgradeDisplaySrc);
+            setUpgradeFailed(true);
+          }}
           decoding="async"
           loading="eager"
         />
@@ -313,13 +336,13 @@ export const SmartImage: React.FC<SmartImageProps> = ({
       )}
     </div>
   );
-};
+});
 
 interface OriginalImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
   src: string;
 }
 
-export const OriginalImage: React.FC<OriginalImageProps> = ({ src, decoding = 'async', onError, ...props }) => {
+export const OriginalImage: React.FC<OriginalImageProps> = React.memo(({ src, decoding = 'async', onError, ...props }) => {
   useLanguage();
   const viewActive = useContext(ImageActivityContext);
   const gatewaySrc = getMobileOriginalUrl(src);
@@ -343,4 +366,4 @@ export const OriginalImage: React.FC<OriginalImageProps> = ({ src, decoding = 'a
       {...props}
     />
   );
-};
+});

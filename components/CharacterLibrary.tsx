@@ -99,6 +99,8 @@ interface CharacterLibraryProps {
 
 const LazyImage = SmartImage;
 
+const getCharacterGroupKey = (group: CharacterCardGroup) => group.id;
+
 export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
   chains,
   chainsLoading = false,
@@ -581,7 +583,10 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
     {renderCharacterCard(group.representative, group)}
     {expandedFamilies.has(group.id) && <div data-character-variants={group.id} className="flex min-w-0 flex-col gap-4">{group.members.slice(1).map(card => renderCharacterCard(card))}</div>}
   </div>;
-  const estimateCharacterGroupHeight = (group: CharacterCardGroup, width: number) => (expandedFamilies.has(group.id) ? group.members : [group.representative]).reduce((height, card, index) => height + estimateCharacterCardHeight(card, width) + (index ? 16 : 0), 0);
+  const estimateCharacterGroupHeight = React.useCallback(
+    (group: CharacterCardGroup, width: number) => (expandedFamilies.has(group.id) ? group.members : [group.representative]).reduce((height, card, index) => height + estimateCharacterCardHeight(card, width) + (index ? 16 : 0), 0),
+    [expandedFamilies, estimateCharacterCardHeight],
+  );
   const resultKey = JSON.stringify([searchTerm, tab, showFavOnly, sort, groups.activeGroup]);
   useRestoreListAnchor(scrollRef, returnTargetId, `${visibleCards.length}:${isLoading ? 1 : 0}`, resultKey);
   const selectionAnchor = useGallerySelectionAnchor(scrollRef, scrollRef, focusedKey && selectedKeys.has(focusedKey) ? focusedKey : null, React.useContext(ImageActivityContext), selectionFocusEnabled);
@@ -876,9 +881,9 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
             stableColumns
             items={visibleGroups}
             columns={gridColumns}
-            getItemKey={(group: CharacterCardGroup) => group.id}
+            getItemKey={getCharacterGroupKey}
             estimateItemHeight={estimateCharacterGroupHeight}
-            renderItem={(group: CharacterCardGroup) => renderCharacterGroup(group)}
+            renderItem={renderCharacterGroup}
           />
         ) : (
         <div className={`${mobileGalleryClassName(imageDisplay)} workspace-card-grid workspace-character-grid`} style={mobileGalleryStyle(imageDisplay, gridColumns)}>

@@ -1,12 +1,12 @@
 import { t, useLanguage } from '../services/i18n';
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Check, Copy, Download, Heart, LoaderCircle } from 'lucide-react';
 import { copySharedImage, downloadSharedImage, useCleanSharedImages, useImageDownloadFormat } from '../services/imageSharing';
 import { canOpenExportReceipt, openExportDirectory, type ExportReceipt } from '../services/exportLocation';
 import type { ImageGenerationData } from '../services/imageClipboardContext';
 import type { NotifyFn } from './Layout';
 import { ImageCardActions } from './ImageCardActions';
-import { collectionRevision, collectionTargetActive, ensureCollection, loadCollection, subscribeCollection, toggleCollectionTarget, type CollectionTarget } from '../services/collectionFavorites';
+import { collectionTargetActive, ensureCollection, loadCollection, subscribeCollection, toggleCollectionTarget, type CollectionTarget } from '../services/collectionFavorites';
 
 // 尺寸统一走 --nai-float-control（设置里可调），缺省 36px；mobile-size-locked 让全局 44px 触控下限不把它撑成竖条。
 export const IMAGE_CARD_ACTION_CLASS = 'nai-float-btn mobile-touch mobile-size-locked rounded-full border border-white/60 bg-black/45 text-white shadow hover:bg-black/65 active:scale-95 active:bg-black/80 motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white dark:text-white/90';
@@ -72,8 +72,8 @@ function notifyDownloadResult(receipt: ExportReceipt | undefined, exportsGenerat
   });
 }
 
-/** 已收藏的爱心留在图上，未收藏与下载／复制按共用规则显露；所有页面共享收藏状态。 */
-export const ImageShareActions: React.FC<Props> = ({ imageUrl, filename, notify, variant = 'toolbar', className = '', generationData, favorite, favoriteActive, favoritePending, onToggleFavorite, onFavoriteChange, revealClassName = 'hover-reveal-md', showFavorite = true, showTransfer = true }) => {
+/** 已收藏的爱心留在图上，未收藏与下载／复制按共用规则显露；按目标布尔值订阅，单图收藏不连坐全站卡片重渲染。 */
+export const ImageShareActions: React.FC<Props> = React.memo(function ImageShareActions({ imageUrl, filename, notify, variant = 'toolbar', className = '', generationData, favorite, favoriteActive, favoritePending, onToggleFavorite, onFavoriteChange, revealClassName = 'hover-reveal-md', showFavorite = true, showTransfer = true }) {
   useLanguage();
   const clean = useCleanSharedImages();
   const downloadFormat = useImageDownloadFormat();
@@ -86,8 +86,12 @@ export const ImageShareActions: React.FC<Props> = ({ imageUrl, filename, notify,
   const [doneAction, setDoneAction] = useState<'' | 'copy' | 'download'>('');
   const [favoriteBusy, setFavoriteBusy] = useState(false);
   const [error, setError] = useState('');
-  useSyncExternalStore(subscribeCollection, collectionRevision, collectionRevision);
-  useEffect(() => { void ensureCollection().catch(() => {}); }, []);
+  const target: CollectionTarget = { imageUrl, title: filename.replace(/\.[^.]+$/, ''), ...generationData, ...favorite };
+  const targetRef = useRef(target);
+  targetRef.current = target;
+  const readCollectionActive = useCallback(() => (showFavorite ? collectionTargetActive(targetRef.current) : false), [showFavorite]);
+  const collectionActive = useSyncExternalStore(subscribeCollection, readCollectionActive, readCollectionActive);
+  useEffect(() => { if (showFavorite) void ensureCollection().catch(() => {}); }, [showFavorite]);
   useEffect(() => () => { if (doneTimerRef.current) clearTimeout(doneTimerRef.current); }, []);
   const markDone = (action: 'copy' | 'download') => {
     setDoneAction(action);
@@ -97,8 +101,6 @@ export const ImageShareActions: React.FC<Props> = ({ imageUrl, filename, notify,
       setDoneAction('');
     }, 1500);
   };
-  const target: CollectionTarget = { imageUrl, title: filename.replace(/\.[^.]+$/, ''), ...generationData, ...favorite };
-  const collectionActive = collectionTargetActive(target);
   const active = target.sourceType === 'history' && onToggleFavorite
     ? Boolean(favoriteActive || collectionActive)
     : favoriteActive ?? collectionActive;
@@ -178,9 +180,9 @@ export const ImageShareActions: React.FC<Props> = ({ imageUrl, filename, notify,
     })}
     {error && <span role="alert" className={variant === 'card' && notify ? 'sr-only' : `basis-full text-xs ${variant === 'overlay' || variant === 'card' ? 'max-w-64 rounded-lg bg-black/80 p-2 text-red-300' : 'text-red-600 dark:text-red-400'}`}>{t(error)}</span>}
   </div>;
-};
+});
 
 /** 右上角依次为收藏、下载、复制；已收藏才留在图上，短封面向左换列。 */
-export const ImageShareOverlay: React.FC<Omit<Props, 'variant'>> = ({ className = '', ...props }) => (
-  <ImageCardActions className={className}><ImageShareActions {...props} variant="card" /></ImageCardActions>
-);
+export const ImageShareOverlay: React.FC<Omit<Props, 'variant'>> = React.memo(function ImageShareOverlay({ className = '', ...props }) {
+  return <ImageCardActions className={className}><ImageShareActions {...props} variant="card" /></ImageCardActions>;
+});

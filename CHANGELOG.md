@@ -1,4 +1,9 @@
 ## 2026-12-12
+- 列表卡片基础设施瘦身与全站页面重渲染治理（大幅降低长列表滑动与切页卡顿）：
+  - 新增全站共享观察器与事件池（`services/sharedObservers.ts`），将数百张卡片各自的 `IntersectionObserver`、`ResizeObserver`、`window` 监听与 `matchMedia` 监听收敛为按滚动容器复用的单例；
+  - 将 `ImageCardActions` 挂载与变更测排改为单帧统一读后写，消除批量挂载卡片时的同步回流风暴；`SmartImage` 补上会话级已加载缩略图秒开缓存与 GPU 合成层微光占位，并收敛预取窗口避免拥堵本地连接池；
+  - 修复 `PressRevealSurface` 挂载二次渲染及鼠标划过重渲染、`ImageShareActions` 收藏变更全页广播、`useGallerySelectionAnchor` 未选中时常驻全列表 DOM 监听、`useImageViewport` 滚轮监听每帧重绑；
+  - 将 `App.tsx` 12 个保活页拆分为独立窄依赖 memo 避免切页触发隐藏画廊重渲染；下沉 `StyleRollPage` 10Hz 秒表至单个生成中卡片叶子节点；为 `PromptLibraryBrowser` 滚动记忆加防抖并修复 `ChainList` / `StyleRollGallery` / `PromptLibraryBrowser` / `GenHistory` 等多页 O(N²) 与高频比例重排问题。
 - 修复桌面侧边栏展开/折叠动画卡顿与液态玻璃折射掉帧问题：
   - 侧边栏过渡期间暂停液态玻璃顶栏的逐帧 SVG 位移贴图 PNG 编码及卡片逐帧尺寸观测，停稳后统一补算一次；
   - 修复 `useMasonryColumnCount` 在宽度每像素变化时触发全页重渲染的问题（现仅在最终列数确实改变时更新，且侧栏动画中途不再跨阈值搬列重挂载）；

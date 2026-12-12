@@ -1001,7 +1001,7 @@ const App = () => {
     return true;
   };
 
-  const handleCreateChain = async (name: string, desc: string, type: ChainType, folderId?: string) => {
+  const handleCreateChain = useCommittedCallback(async (name: string, desc: string, type: ChainType, folderId?: string) => {
     setLoading(true);
     try {
       const newId = await db.createChain(name, desc, undefined, type);
@@ -1019,9 +1019,9 @@ const App = () => {
     } finally {
       setLoading(false);
     }
-  };
+  });
 
-  const createLibraryChain = async (name: string, description: string, type: ChainType, data?: Partial<PromptChain>, creationId?: string) => {
+  const createLibraryChain = useCommittedCallback(async (name: string, description: string, type: ChainType, data?: Partial<PromptChain>, creationId?: string) => {
     const saved = creationId
       ? await db.createChainWithData(name, description, data, type, creationId)
       : await db.createChainWithData(name, description, data, type);
@@ -1029,9 +1029,9 @@ const App = () => {
     setChains(current => [saved, ...current.filter(item => item.id !== saved.id)]);
     setLastChainFetch(0);
     return saved.id;
-  };
+  });
 
-  const handleForkChain = async (chain: PromptChain, targetType?: ChainType) => {
+  const handleForkChain = useCommittedCallback(async (chain: PromptChain, targetType?: ChainType) => {
     const finalType = targetType || chain.type;
     const name = chain.name + (chain.id === 'playground' ? '' : ' (Fork)');
     try {
@@ -1047,17 +1047,17 @@ const App = () => {
       console.error('Fork 风格串失败', e);
       throw e;
     }
-  };
+  });
 
-  const handleSaveCharacterToLibrary = async (chain: PromptChain) => {
+  const handleSaveCharacterToLibrary = useCommittedCallback(async (chain: PromptChain) => {
     const saved = await db.createChainWithData(chain.name, chain.description, chain, 'character');
     recentCreatedChainsRef.current.set(saved.id, { chain: saved, revision: ++chainCreateRevisionRef.current });
     setChains(current => [saved, ...current.filter(item => item.id !== saved.id)]);
     setLastChainFetch(0);
     await refreshData(true);
-  };
+  });
 
-  const handleUpdateChain = async (id: string, updates: Partial<PromptChain>) => {
+  const handleUpdateChain = useCommittedCallback(async (id: string, updates: Partial<PromptChain>) => {
     try {
       const existing = chains.find(chain => chain.id === id);
       const renamedCustomCharacter = existing?.type === 'character'
@@ -1080,9 +1080,9 @@ const App = () => {
       console.error('保存风格串失败', e);
       throw e;
     }
-  };
+  });
 
-  const handleCreateChainFromAitag = async (chain: PromptChain, options?: { openEditor?: boolean }) => {
+  const handleCreateChainFromAitag = useCommittedCallback(async (chain: PromptChain, options?: { openEditor?: boolean }) => {
     const entrySession = viewSessionRef.current;
     const saved = await db.createChainWithData(chain.name, chain.description, chain, 'style');
     recentCreatedChainsRef.current.set(saved.id, { chain: saved, revision: ++chainCreateRevisionRef.current });
@@ -1092,9 +1092,9 @@ const App = () => {
     if (options?.openEditor !== false && viewSessionRef.current === entrySession) {
       await handleNavigateRef.current('edit', saved.id);
     }
-  };
+  });
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = useCommittedCallback(async (id: string) => {
     setLoading(true);
     try {
       await db.deleteChain(id);
@@ -1108,9 +1108,9 @@ const App = () => {
       // Stay on current list view
       setLoading(false);
     }
-  };
+  });
 
-  const handleDeleteLibraryEntry = async (chain: PromptChain) => {
+  const handleDeleteLibraryEntry = useCommittedCallback(async (chain: PromptChain) => {
     const projectedCharacter = isPromptLibraryCharacterProjection(chain);
     if (!await confirmAction({
       title: t('删除“{0}”？', [chain.name || t('未命名')]),
@@ -1121,9 +1121,9 @@ const App = () => {
       tone: 'danger',
     })) return;
     await handleDelete(chain.id);
-  };
+  });
 
-  const handleBulkDelete = async (ids: string[], onProgress: (completed: number) => void) => {
+  const handleBulkDelete = useCommittedCallback(async (ids: string[], onProgress: (completed: number) => void) => {
     if (typeof db.bulkDeleteChains === 'function') {
       let result: { deletedIds: string[]; deniedIds: string[]; errorCount: number } | null = null;
       try {
@@ -1162,7 +1162,7 @@ const App = () => {
     if (!snapshot) throw new Error(t('删除已提交，但列表刷新失败，请刷新后核对结果'));
     const existing = new Set(snapshot.map(chain => chain.id));
     return { remainingIds: ids.filter(id => existing.has(id)), errorCount };
-  };
+  });
 
   const handleMoveLibraryEntriesToDirectory = async (ids: string[], targetDirectoryId: string) => {
     if (!libraryDirectories) return;
@@ -1515,18 +1515,75 @@ const App = () => {
     }
   };
 
-  // 页面元素只随实际资料、外观和激活状态更新，实验室输入及 toast 不重建其他保活页。
-  const cachedViews = useMemo(() => Object.fromEntries(
-    (['list', 'characters', 'library', 'aitag', 'danbooru', 'pixiv', 'codex', 'inspiration', 'footprint', 'history', 'roll', 'comic'] as const)
-      .map(target => [target, renderViewContent(target)]),
-  ), [view, chains, currentUser, loading, chainsError, selectedId, appearancePreferences, inspirationsCache, inspirationsError, historyEntry, libraryEntry, rollPinnedEntry, language]);
+  // 每个保活视图单独按实际依赖 memo，切页时只更新离开/进入的两个视图，不联动重渲染其余隐藏页面。
+  const listReturnTargetId = view === 'list' ? selectedId : undefined;
+  const characterReturnTargetId = view === 'characters' ? selectedId : undefined;
+  const isAitagActive = view === 'aitag';
+  const isDanbooruActive = view === 'danbooru';
+  const isPixivActive = view === 'pixiv';
+  const isCodexActive = view === 'codex';
+  const isFootprintActive = view === 'footprint';
+  const isRollActive = view === 'roll';
+  const isPlaygroundActive = view === 'playground';
+  const isContentLibraryActive = view === 'content-library';
+
+  const listView = useMemo(() => renderViewContent('list'), [
+    chains, currentUser, loading, chainsError, listReturnTargetId, language,
+  ]);
+  const charactersView = useMemo(() => renderViewContent('characters'), [
+    chains, currentUser, loading, chainsError, characterReturnTargetId, appearancePreferences.tagAssistEnabled, appearancePreferences.gallerySelectionFocus, language,
+  ]);
+  const libraryView = useMemo(() => renderViewContent('library'), [
+    currentUser, appearancePreferences.gallerySelectionFocus, appearancePreferences.enforceFreeStepLimit, libraryEntry, language,
+  ]);
+  const aitagView = useMemo(() => renderViewContent('aitag'), [
+    isAitagActive, currentUser, chains, appearancePreferences.gallerySelectionFocus, language,
+  ]);
+  const danbooruView = useMemo(() => renderViewContent('danbooru'), [
+    isDanbooruActive, currentUser, appearancePreferences.gallerySelectionFocus, language,
+  ]);
+  const pixivView = useMemo(() => renderViewContent('pixiv'), [
+    isPixivActive, currentUser, appearancePreferences.gallerySelectionFocus, language,
+  ]);
+  const codexView = useMemo(() => renderViewContent('codex'), [
+    isCodexActive, currentUser, appearancePreferences.gallerySelectionFocus, language,
+  ]);
+  const inspirationView = useMemo(() => renderViewContent('inspiration'), [
+    currentUser, chains, inspirationsCache, inspirationsError, appearancePreferences.gallerySelectionFocus, language,
+  ]);
+  const footprintView = useMemo(() => renderViewContent('footprint'), [
+    isFootprintActive, chains, currentUser, loading, chainsError, language,
+  ]);
+  const historyView = useMemo(() => renderViewContent('history'), [
+    currentUser, chains, historyEntry, language,
+  ]);
+  const rollView = useMemo(() => renderViewContent('roll'), [
+    isRollActive, chains, currentUser, appearancePreferences.gallerySelectionFocus, appearancePreferences.enforceFreeStepLimit, appearancePreferences.forceEmptySeed, appearancePreferences.generationStreamPreview, rollPinnedEntry, language,
+  ]);
+  const comicView = useMemo(() => renderViewContent('comic'), [
+    chains, currentUser, appearancePreferences.forceEmptySeed, appearancePreferences.generationStreamPreview, language,
+  ]);
+  const cachedViews: Record<string, React.ReactNode> = {
+    list: listView,
+    characters: charactersView,
+    library: libraryView,
+    aitag: aitagView,
+    danbooru: danbooruView,
+    pixiv: pixivView,
+    codex: codexView,
+    inspiration: inspirationView,
+    footprint: footprintView,
+    history: historyView,
+    roll: rollView,
+    comic: comicView,
+  };
   const playgroundContent = useMemo(() => renderViewContent('playground'), [
-    view, playgroundChain, chains, loading, chainsError, currentUser, playgroundImportToken, contentRollRevision, playgroundAgentOpenToken,
+    isPlaygroundActive, playgroundChain, chains, loading, chainsError, currentUser, playgroundImportToken, contentRollRevision, playgroundAgentOpenToken,
     appearancePreferences, safeMode, language,
   ]);
   const contentLibraryContent = useMemo(() => renderViewContent('content-library'), [
-    view, chains, loading, chainsError, currentUser, contentLibrarySection, contentRollOpen, contentRollEntryTarget, contentRollEditId,
-    playgroundChain, contentRollUndo, contentRollSeed, libraryFocusId, libraryCategoryNames, libraryCategoryChange, libraryCategoryTree, libraryDirectories, libraryDirectoriesError, movingLibraryDirectory, appearancePreferences.tagAssistEnabled, language,
+    isContentLibraryActive, chains, loading, chainsError, currentUser, contentLibrarySection, contentRollOpen, contentRollEntryTarget, contentRollEditId,
+    playgroundChain, contentRollUndo, contentRollSeed, libraryFocusId, libraryCategoryNames, libraryCategoryChange, libraryCategoryTree, libraryDirectories, libraryDirectoriesError, movingLibraryDirectory, appearancePreferences.tagAssistEnabled, appearancePreferences.gallerySelectionFocus, language,
   ]);
   const saveLibraryEntry = useCommittedCallback(async (data: Partial<PromptChain>) => {
     if (data.id) { await handleUpdateChain(data.id, data); return; }
@@ -1535,12 +1592,21 @@ const App = () => {
     notify(t('已存入提示词库'));
   });
   const clearLibraryRequest = React.useCallback(() => setLibraryEntryRequest(null), []);
-  const promptLibrary = useMemo(() => ({ chains, chainsLoading: loading, chainsError, onRetryChains: retryChains, requestedEntry: libraryEntryRequest, clearRequest: clearLibraryRequest,
-    directories: libraryDirectories, directoriesError: libraryDirectoriesError, reloadDirectories: reloadLibraryDirectories, onCreateDirectory: openLibraryDirectories, onRenameDirectory: editLibraryDirectory, onDeleteDirectory: deleteLibraryDirectory, onMoveDirectory: moveLibraryDirectory, directoriesBusy: movingLibraryDirectory,
-    save: saveLibraryEntry, useEntry: handleUseLibraryEntry, registerWorkspace: setLibraryWorkspace,
-    categoryNames: projectPromptLibraryCategoryTree(chains, libraryCategoryNames || [], libraryCategoryTree || emptyPromptLibraryCategoryTree(), listPromptLibraryCustomCharacters(chains)).nodes.map(node => node.name),
-    categoryTree: projectPromptLibraryCategoryTree(chains, libraryCategoryNames || [], libraryCategoryTree || emptyPromptLibraryCategoryTree(), listPromptLibraryCustomCharacters(chains)),
-  }), [chains, loading, chainsError, retryChains, libraryEntryRequest, clearLibraryRequest, saveLibraryEntry, handleUseLibraryEntry, libraryCategoryNames, libraryCategoryTree, libraryDirectories, libraryDirectoriesError, reloadLibraryDirectories, openLibraryDirectories, editLibraryDirectory, deleteLibraryDirectory, moveLibraryDirectory, movingLibraryDirectory]);
+  const promptLibrary = useMemo(() => {
+    const projectedTree = projectPromptLibraryCategoryTree(
+      chains,
+      libraryCategoryNames || [],
+      libraryCategoryTree || emptyPromptLibraryCategoryTree(),
+      listPromptLibraryCustomCharacters(chains),
+    );
+    return {
+      chains, chainsLoading: loading, chainsError, onRetryChains: retryChains, requestedEntry: libraryEntryRequest, clearRequest: clearLibraryRequest,
+      directories: libraryDirectories, directoriesError: libraryDirectoriesError, reloadDirectories: reloadLibraryDirectories, onCreateDirectory: openLibraryDirectories, onRenameDirectory: editLibraryDirectory, onDeleteDirectory: deleteLibraryDirectory, onMoveDirectory: moveLibraryDirectory, directoriesBusy: movingLibraryDirectory,
+      save: saveLibraryEntry, useEntry: handleUseLibraryEntry, registerWorkspace: setLibraryWorkspace,
+      categoryNames: projectedTree.nodes.map(node => node.name),
+      categoryTree: projectedTree,
+    };
+  }, [chains, loading, chainsError, retryChains, libraryEntryRequest, clearLibraryRequest, saveLibraryEntry, handleUseLibraryEntry, libraryCategoryNames, libraryCategoryTree, libraryDirectories, libraryDirectoriesError, reloadLibraryDirectories, openLibraryDirectories, editLibraryDirectory, deleteLibraryDirectory, moveLibraryDirectory, movingLibraryDirectory]);
 
   if (!currentUser && !dbConfigError) {
     return <div className="workspace-canvas min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900 text-gray-500">{t("正在启动本地应用…")}</div>;

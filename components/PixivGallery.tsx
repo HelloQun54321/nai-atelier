@@ -175,6 +175,9 @@ const resolvePixivChainCover = async (illust: PixivIllust, pageIndex: number, ma
   return buildAitagImageUrl(matchedImage) || undefined;
 };
 
+const getPixivHistoryKey = (item: { id: string }) => item.id;
+const getPixivIllustKey = (illust: PixivIllust) => illust.id;
+
 export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFocusEnabled = true, currentUser, notify, onNavigateToPlayground, onCreateArtistChain, onRefreshInspiration }) => {
   useLanguage();
   const imageDisplay = useMobileImageDisplayPreferences('pixiv');
@@ -669,6 +672,7 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
     const imageHeight = Math.max(1, columnWidth) / Math.max(0.1, getIllustRatio(illust));
     return imageHeight + (frostedCaption ? 2 : 36);
   }, [frostedCaption]);
+  const estimatePixivHistoryHeight = React.useCallback((_item: unknown, columnWidth: number) => columnWidth * 1.5 + (frostedCaption ? 2 : 36), [frostedCaption]);
   const renderPixivCard = (illust: PixivIllust) => {
     const title = illust.title || `Pixiv #${illust.id}`;
     const pageCount = pixivPageCount(illust);
@@ -1336,8 +1340,8 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
                   stableColumns
                   items={historyItems}
                   columns={masonryColumns}
-                  getItemKey={item => item.id}
-                  estimateItemHeight={(_item, columnWidth) => columnWidth * 1.5 + (frostedCaption ? 2 : 36)}
+                  getItemKey={getPixivHistoryKey}
+                  estimateItemHeight={estimatePixivHistoryHeight}
                   renderItem={renderHistoryCard}
                 />
               ) : (
@@ -1355,7 +1359,7 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
               <ShortestColumnMasonry
                 items={items}
                 columns={masonryColumns}
-                getItemKey={illust => illust.id}
+                getItemKey={getPixivIllustKey}
                 estimateItemHeight={estimatePixivCardHeight}
                 renderItem={renderPixivCard}
               />

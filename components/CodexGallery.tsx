@@ -59,6 +59,8 @@ const hasImportableContent = (value?: PromptFragmentImport) => Boolean(
     || value.importSettings || value.importSeed || value.importModel),
 );
 
+const getCodexEntryKey = (entry: CodexEntry) => entry.key;
+
 export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: boolean; currentUser: User; notify: (message: string, type?: 'success' | 'error') => void; onNavigateToPlayground: () => void; onCreateArtistChain: (chain: PromptChain, options?: { openEditor?: boolean }) => Promise<void>; onNavigateToChains?: () => void }> = ({ active, selectionFocusEnabled = true, currentUser, notify, onNavigateToPlayground, onCreateArtistChain, onNavigateToChains }) => {
   const [imageRatios, updateImageRatio] = useImageRatios();
   useLanguage();
@@ -370,6 +372,7 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
       {image && <ImageShareOverlay imageUrl={getMobileOriginalUrl(image.originalUrl || image.url)} filename={`${entry.id}.png`} favorite={groupTarget(entry)} notify={notify} />}
     </MediaCardShell>;
   };
+  const visibleEntries = useMemo(() => filtered.slice(0, visibleLimit), [filtered, visibleLimit]);
   const field = (label: string, content: React.ReactNode) => <label className={TOOLBAR_LABEL_CLASS}>{t(label)}{content}</label>;
   const select = (label: string, name: keyof Filters, values: [string, string][]) => field(label, <select aria-label={t(label)} className={TOOLBAR_FIELD_CLASS} value={String(filter[name])} onChange={event => changeFilter({ [name]: event.target.value })}>{values.map(([value, text]) => <option key={value} value={value}>{t(text)}</option>)}</select>);
 
@@ -412,7 +415,7 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
       <div ref={scrollRef} onScroll={() => { scrollRestore(); anchor.onScroll(); }} className={`${selected ? 'hidden lg:block' : 'block'} workspace-scroll-viewport min-h-0 overflow-y-auto p-3`}>
         <div ref={galleryRef}>
           {loading && !result ? <PageSpinner /> : !filtered.length ? <EmptyState className="min-h-60" icon={<BookOpen />} title={t(error ? '法典读取失败' : '没有符合条件的内容')} action={error ? <ToolbarButton onClick={() => setReload(value => value + 1)}>{t('重试')}</ToolbarButton> : hasFilters ? <ToolbarButton onClick={clearFilters}>{t('清除筛选')}</ToolbarButton> : undefined} /> : <>
-            {display.layout === 'masonry' ? <ShortestColumnMasonry items={filtered.slice(0, visibleLimit)} columns={columns} getItemKey={entry => entry.key} estimateItemHeight={estimateHeight} renderItem={renderCard} stableColumns /> : <div className={`${mobileGalleryClassName(display)} workspace-card-grid`} style={mobileGalleryStyle(display, columns)}>{filtered.slice(0, visibleLimit).map(renderCard)}</div>}
+            {display.layout === 'masonry' ? <ShortestColumnMasonry items={visibleEntries} columns={columns} getItemKey={getCodexEntryKey} estimateItemHeight={estimateHeight} renderItem={renderCard} stableColumns /> : <div className={`${mobileGalleryClassName(display)} workspace-card-grid`} style={mobileGalleryStyle(display, columns)}>{visibleEntries.map(renderCard)}</div>}
             {filtered.length > visibleLimit && <div ref={loadMoreRef} className="flex justify-center py-4"><ToolbarButton onClick={() => setVisibleLimit(value => value + 120)}>{t('加载更多')}</ToolbarButton></div>}
           </>}
         </div>

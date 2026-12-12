@@ -19,6 +19,8 @@ import { CloseButton, EmptyState, IconButton, InlineSpinner, PageSpinner, Toolba
 import { buildMediaUrl, canUseMediaGateway } from '../services/mobileImageCache';
 import { useKeepAliveScrollRestore } from './useKeepAliveScrollRestore';
 import { useGalleryLoadMore } from './useGalleryLoadMore';
+import { useImageRatios } from './useImageRatios';
+import { subscribeWindowEvent } from '../services/sharedObservers';
 import { getLabModeLabel, stripTransientHistoryParams } from '../services/labWorkspace';
 import { collectionTargetActive, syncHistoryCollectionFavorites } from '../services/collectionFavorites';
 import { IMAGE_CARD_ACTION_CLASS, IMAGE_CARD_ACTION_TONE, ImageShareActions } from './ImageShareActions';
@@ -200,6 +202,8 @@ const HistoryCard = React.memo(function HistoryCard({
     );
 });
 
+const getHistoryItemKey = (item: LocalGenItem) => item.id;
+
 export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNavigateToPlayground, onRefreshInspiration, initialQuery, onOpenFootprint }) => {
   const language = useLanguage();
     const confirmAction = useConfirmDialog();
@@ -207,14 +211,12 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
     const imageDisplay = useMobileImageDisplayPreferences('history');
     // 与 CSS 768px 断点一致：手机端改用底部面板与触控控件；图片卡不再追加文字行。
     const [isMobileViewport, setIsMobileViewport] = useState(() => (typeof window === 'undefined' ? false : window.innerWidth < 768));
-    useEffect(() => {
-        const update = () => setIsMobileViewport(window.innerWidth < 768);
-        window.addEventListener('resize', update);
-        return () => window.removeEventListener('resize', update);
-    }, []);
+    useEffect(() => subscribeWindowEvent('resize', () => {
+        setIsMobileViewport(window.innerWidth < 768);
+    }), []);
     const [items, setItems] = useState<LocalGenItem[]>([]);
-    // 图片加载后从文件真实尺寸得到的宽高比，用于纠正错误的 params.width/height（不修改数据库）
-    const [actualImageRatios, setActualImageRatios] = useState<Record<string, number>>({});
+    // 图片加载后从文件真实尺寸得到的宽高比，按帧合并更新以纠正错误的 params.width/height（不修改数据库）
+    const [actualImageRatios, updateImageRatio] = useImageRatios();
     const [lightbox, setLightbox] = useState<LocalGenItem | null>(null);
     const itemsRef = useRef(items); itemsRef.current = items;
     const lightboxRef = useRef(lightbox); lightboxRef.current = lightbox;
@@ -1193,8 +1195,8 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
     }, []);
 
     const handleImageLoadRatio = useCallback((itemId: string, ratio: number) => {
-        setActualImageRatios(previous => (previous[itemId] === ratio ? previous : { ...previous, [itemId]: ratio }));
-    }, []);
+        updateImageRatio(itemId, ratio, 1);
+    }, [updateImageRatio]);
 
     const renderHistoryCard = (item: LocalGenItem) => (
         <HistoryCard
@@ -1370,7 +1372,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                               <ShortestColumnMasonry
                                 items={group.items}
                                 columns={masonryColumns}
-                                getItemKey={item => item.id}
+                                getItemKey={getHistoryItemKey}
                                 estimateItemHeight={estimateHistoryCardHeight}
                                 renderItem={renderHistoryCard}
                               />

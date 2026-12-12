@@ -32,23 +32,33 @@ export const PressRevealSurface: React.FC<Props> = ({
   const consumedRef = useRef(false);
   const [armed, setArmed] = useState(false);
   const [revealed, setRevealed] = useState(false);
+  // 只有 touch / pen 需要写入 data-press-input 抑制悬停浮起与系统菜单；鼠标划过不触发 React 重渲染。
   const [input, setInput] = useState('');
-  const [node, setNode] = useState<HTMLElement | null>(null);
+  const inputRef = useRef('');
+  // 仅 touchActions === 'bar' 时需要把挂载节点作为 state 传给常驻底栏；普通列表卡省去挂载二次渲染。
+  const [barNode, setBarNode] = useState<HTMLElement | null>(null);
   const coarse = useCoarsePointer();
   const mobileLayout = useMobileLayout();
   const contextReveal = useRef(false);
   const barOnPhone = touchActions === 'bar' && coarse;
+  const syncPointerInput = useCallback((pointerType: string) => {
+    if (!pointerType) return;
+    inputRef.current = pointerType;
+    const next = pointerType === 'touch' || pointerType === 'pen' ? pointerType : '';
+    setInput(current => (current === next ? current : next));
+  }, []);
   const clearContextReveal = useCallback(() => {
     if (!contextReveal.current) return;
     contextReveal.current = false;
+    inputRef.current = '';
     setInput('');
   }, []);
   const attachRef = useCallback((element: HTMLElement | null) => {
     rootRef.current = element;
-    setNode(element);
+    if (touchActions === 'bar') setBarNode(element);
     if (typeof elementRef === 'function') elementRef(element);
     else if (elementRef) elementRef.current = element;
-  }, [elementRef]);
+  }, [elementRef, touchActions]);
   const clearTimer = () => {
     if (timerRef.current !== null) clearTimeout(timerRef.current);
     timerRef.current = null;
@@ -97,7 +107,7 @@ export const PressRevealSurface: React.FC<Props> = ({
     data-mobile-ui={mobileLayout ? 'true' : undefined}
     data-touch-actions={touchActions === 'bar' ? 'bar' : undefined}
     onPointerEnter={event => {
-      if (event.pointerType) setInput(event.pointerType);
+      syncPointerInput(event.pointerType);
       onPointerEnter?.(event);
     }}
     onPointerDownCapture={event => {
@@ -110,7 +120,7 @@ export const PressRevealSurface: React.FC<Props> = ({
       }
       endPointer();
       consumedRef.current = false;
-      if (event.pointerType) setInput(event.pointerType);
+      syncPointerInput(event.pointerType);
       onPointerDownCapture?.(event);
       if (event.isPrimary === false) { setRevealed(false); return; }
       if (barOnPhone) return;
@@ -177,7 +187,7 @@ export const PressRevealSurface: React.FC<Props> = ({
     }}
   >
     {children}
-    {touchActions === 'bar' && <TouchActionBar root={node} className={touchBarClassName} />}
-    {revealed && !pressDisabled && (input === 'touch' || input === 'pen') && <TouchActionSheet root={node} onDismiss={() => setRevealed(false)} />}
+    {touchActions === 'bar' && <TouchActionBar root={barNode} className={touchBarClassName} />}
+    {revealed && !pressDisabled && (input === 'touch' || input === 'pen') && <TouchActionSheet root={rootRef.current} onDismiss={() => setRevealed(false)} />}
   </Element>;
 };
