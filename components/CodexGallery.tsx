@@ -471,7 +471,7 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
           return <div className="space-y-4">
             <div className="appearance-content appearance-card overflow-hidden rounded-2xl border border-gray-200 bg-gray-50 dark:border-gray-800 dark:bg-gray-900">
               {selectedImage && <PressRevealSurface pressResetKey={`${selected.key}:${page}`} touchActions="bar" className="appearance-media group relative">
-                <ViewableImage src={getMobileOriginalUrl(selectedImage.originalUrl || selectedImage.url)} alt={selected.title} filename={`${selected.id}-${page + 1}.png`} width={selectedImage.width || 3} height={selectedImage.height || 4} className="w-full max-h-[62vh] object-contain bg-black/5 dark:bg-black/20" favorite={codexCollectionImage(selected, page)} notify={notify} />
+                <ViewableImage src={getMobileOriginalUrl(selectedImage.originalUrl || selectedImage.url)} alt={selected.title} filename={`${selected.id}-${page + 1}.png`} width={selectedImage.width || 3} height={selectedImage.height || 4} className="w-full max-h-[62vh] object-contain bg-black/5 dark:bg-black/20" favorite={codexCollectionImage(selected, page)} notify={notify} pager={selected.images.length > 1 ? { index: page, count: selected.images.length, onChange: next => setPages(current => ({ ...current, [mode]: next })) } : undefined} />
                 <ImageShareOverlay imageUrl={getMobileOriginalUrl(selectedImage.originalUrl || selectedImage.url)} filename={`${selected.id}-${page + 1}.png`} favorite={codexCollectionImage(selected, page)} notify={notify} />
               </PressRevealSurface>}
               <div className="appearance-group p-3 space-y-3">
@@ -501,10 +501,17 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
                 {metadata === null && <p role="status" className="text-xs text-gray-500 dark:text-gray-400">{t('无可用原图配置，取用条目内容')}</p>}
                 {importValue?.partialMetadata && <p role="status" className="text-xs text-gray-500 dark:text-gray-400">{t('部分元数据，缺项沿用当前设置')}</p>}
                 {metadataError && <div className="space-y-2"><p role="alert" className="text-xs text-amber-700 dark:text-amber-300">{metadataError}</p><ToolbarButton onClick={() => void readOriginal()}>{t('重试')}</ToolbarButton></div>}
-                <div className="appearance-group rounded border border-gray-200 bg-white p-2 text-xs font-mono leading-relaxed text-gray-700 max-h-28 overflow-y-auto custom-scrollbar break-words dark:border-gray-800 dark:bg-gray-950 dark:text-gray-300">
-                  {detailEntry.prompt && <IconButton label={t('复制提示词')} tone="ghost" className="float-right ml-1 !h-7 !w-7" onClick={() => void copy(detailEntry.prompt)}><Copy /></IconButton>}
-                  <PromptLibraryCaptureButton text={detailEntry.prompt} />
-                  {detailEntry.prompt || <span className="font-sans text-gray-400">{t('暂无提示词')}</span>}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-micro font-semibold text-gray-500 dark:text-gray-400">{t('提示词')}</span>
+                    <div className="flex flex-none items-center gap-0.5">
+                      <PromptLibraryCaptureButton text={detailEntry.prompt} compact />
+                      {detailEntry.prompt && <IconButton label={t('复制提示词')} tone="ghost" className="!h-8 !w-8" onClick={() => void copy(detailEntry.prompt)}><Copy /></IconButton>}
+                    </div>
+                  </div>
+                  <div className="appearance-group rounded border border-gray-200 bg-white p-2 text-xs font-mono leading-relaxed text-gray-700 max-h-28 overflow-y-auto custom-scrollbar break-words dark:border-gray-800 dark:bg-gray-950 dark:text-gray-300">
+                    {detailEntry.prompt || <span className="font-sans text-gray-400">{t('暂无提示词')}</span>}
+                  </div>
                 </div>
                 {promptSection(!metadata && pagePrompts?.negativeFromCover ? '负面提示词（封面）' : '负面提示词', detailEntry.negative)}
                 {detailEntry.characters.map((character, i) => <div key={`${selected.key}:char:${i}`} className="space-y-1.5">

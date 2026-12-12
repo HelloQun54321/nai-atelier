@@ -4,6 +4,7 @@ import React, { FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState
 import {
   CircleUserRound,
   Clock,
+  Copy,
   FileSearch,
   Filter,
   FlaskConical,
@@ -1466,6 +1467,17 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
                         </span>
                       </div>
                       <div className="flex flex-none items-center gap-1">
+                        {matchedAitagImage && <PromptLibraryCaptureButton text={aitagPromptText} compact />}
+                        {matchedAitagImage && aitagPromptText && (
+                          <IconButton
+                            label={t("复制提示词")}
+                            tone="ghost"
+                            className="!h-8 !w-8"
+                            onClick={() => void navigator.clipboard.writeText(aitagPromptText).then(() => notify(t('已复制提示词')), () => notify(t('无法复制，请手动选择文本'), 'error'))}
+                          >
+                            <Copy />
+                          </IconButton>
+                        )}
                         <IconButton
                           label={t("保存到风格串")}
                           tone="ghost"
@@ -1488,7 +1500,6 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
                     </div>
                     {matchedAitagImage ? (
                       <div className="appearance-group text-xs font-mono text-gray-700 dark:text-gray-300 leading-relaxed bg-white dark:bg-gray-950 border border-gray-200 dark:border-gray-800 rounded p-2 max-h-28 overflow-y-auto custom-scrollbar break-words">
-                        <PromptLibraryCaptureButton text={aitagPromptText} />
                         {aitagPromptText || <span className="text-gray-400">{t("暂无提示词")}</span>}
                       </div>
                     ) : (

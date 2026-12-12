@@ -68,11 +68,22 @@ export const ImageLightbox:React.FC<React.PropsWithChildren<{
   </div></ImagePreviewPortal>;
 };
 
+export interface ViewableGalleryItem {
+  src: string;
+  alt?: string;
+  filename?: string;
+  generationData?: ImageGenerationData;
+  favorite?: CollectionTarget;
+}
+
 /** 详情原图点按进入同一大图查看器，原有详情滚动与分享控件仍留在原位。 */
-export const ViewableImage:React.FC<React.ImgHTMLAttributes<HTMLImageElement>&{src:string;filename?:string;generationData?:ImageGenerationData;favorite?:CollectionTarget;previewTransform?:MediaPreviewTransform;notify?:NotifyFn}>=({filename,generationData,favorite,previewTransform,notify,onClick,...props})=>{
+export const ViewableImage:React.FC<React.ImgHTMLAttributes<HTMLImageElement>&{src:string;filename?:string;generationData?:ImageGenerationData;favorite?:CollectionTarget;previewTransform?:MediaPreviewTransform;notify?:NotifyFn;pager?:{index:number;count:number;onChange:(index:number)=>void};gallery?:ViewableGalleryItem[];galleryIndex?:number}>=({filename,generationData,favorite,previewTransform,notify,pager,gallery,galleryIndex=0,onClick,...props})=>{
   useLanguage();
   const [open,setOpen]=useState(false);
+  const [activeIndex,setActiveIndex]=useState(galleryIndex);
   const previewSrc=previewTransform?buildMediaUrl(props.src,'thumb-960',previewTransform):props.src;
-  return <><button data-agent-action="browse" type="button" className="contents [&:focus-visible>img]:outline-2 [&:focus-visible>img]:outline-indigo-500" aria-label={t("放大查看：{0}", [props.alt||'图片'])} onClick={event=>{event.stopPropagation();setOpen(true);}}><OriginalImage {...props} src={previewSrc} {...(previewTransform?{"data-agent-original-src":props.src}:{})} draggable={false} onClick={onClick} /></button>
-    {open&&<ImageLightbox src={props.src} alt={props.alt} filename={filename} generationData={generationData} favorite={favorite} notify={notify} onClose={()=>setOpen(false)} />}</>;
+  const activeItem=gallery&&gallery.length>0?gallery[Math.min(Math.max(0,activeIndex),gallery.length-1)]:null;
+  const resolvedPager=gallery&&gallery.length>1?{index:Math.min(Math.max(0,activeIndex),gallery.length-1),count:gallery.length,onChange:setActiveIndex}:pager;
+  return <><button data-agent-action="browse" type="button" className="contents [&:focus-visible>img]:outline-2 [&:focus-visible>img]:outline-indigo-500" aria-label={t("放大查看：{0}", [props.alt||'图片'])} onClick={event=>{event.stopPropagation();setActiveIndex(galleryIndex);setOpen(true);}}><OriginalImage {...props} src={previewSrc} {...(previewTransform?{"data-agent-original-src":props.src}:{})} draggable={false} onClick={onClick} /></button>
+    {open&&<ImageLightbox src={activeItem?.src??props.src} alt={activeItem?.alt??props.alt} filename={activeItem?.filename??filename} generationData={activeItem?.generationData??generationData} favorite={activeItem?.favorite??favorite} notify={notify} pager={resolvedPager} onClose={()=>setOpen(false)} />}</>;
 };

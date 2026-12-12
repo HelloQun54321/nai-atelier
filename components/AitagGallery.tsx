@@ -47,7 +47,7 @@ import { useMobileHistoryLayer } from './MobileUI';
 import { createUuid } from '../services/id';
 import { mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { useStaleGuard } from './useStaleGuard';
-import { Check, FlaskConical, ImagePlus, Layers, LoaderCircle, SaveAll, SquareArrowOutUpRight } from 'lucide-react';
+import { Check, Copy, FlaskConical, ImagePlus, Layers, LoaderCircle, SaveAll, SquareArrowOutUpRight } from 'lucide-react';
 import { IconButton, InlineSpinner, PageSpinner, ToolbarButton, ToolbarSearch, WorkspaceChrome, WorkspaceToolbar } from './DesignSystem';
 import { DetailSidePanel } from './DetailPanel';
 import { useKeepAliveScrollRestore } from './useKeepAliveScrollRestore';
@@ -1932,11 +1932,17 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
                     const promptText = extractAitagPrompt(image);
                     const generationLabels = getAitagGenerationLabels(image);
                     const modelLabel = getAitagModelLabel(image);
+                    const lightboxGallery = selectedImages.length > 1 ? selectedImages.map((entry, idx) => ({
+                      src: buildAitagImageUrl(entry.image),
+                      alt: t("AITAG 作品图片"),
+                      filename: `aitag-${entry.image.work_id}-p${idx + 1}.png`,
+                      favorite: entry.favorite,
+                    })) : undefined;
 
                     return (
                       <div key={image.id || `${image.work_id}-${image.file_name}`} className="appearance-content appearance-card rounded-2xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-900 overflow-hidden">
                         <PressRevealSurface touchActions="bar" className="appearance-media group relative">
-                          <ViewableImage src={buildAitagImageUrl(image)} alt={t("AITAG 作品图片")} filename={`aitag-${image.work_id}-p${index + 1}.png`} favorite={favorite} notify={notify} className="w-full max-h-[62vh] object-contain bg-black/5 dark:bg-black/20" loading="lazy" />
+                          <ViewableImage src={buildAitagImageUrl(image)} alt={t("AITAG 作品图片")} filename={`aitag-${image.work_id}-p${index + 1}.png`} favorite={favorite} notify={notify} gallery={lightboxGallery} galleryIndex={index} className="w-full max-h-[62vh] object-contain bg-black/5 dark:bg-black/20" loading="lazy" />
                           <ImageShareOverlay imageUrl={getMobileOriginalUrl(buildAitagImageUrl(image))} filename={`aitag-${image.work_id}-p${index + 1}.png`} favorite={favorite} notify={notify} />
                         </PressRevealSurface>
                         <div className="appearance-group p-3 space-y-3">
@@ -1963,8 +1969,17 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
                               </ToolbarPopover>
                             </div>
                           </div>
-                          <div className="appearance-group text-xs font-mono text-gray-700 dark:text-gray-300 leading-relaxed bg-white dark:bg-gray-950 border border-gray-200 dark:border-gray-800 rounded p-2 max-h-28 overflow-y-auto custom-scrollbar break-words">
-                            <PromptLibraryCaptureButton text={promptText} />{promptText || <span className="text-gray-400">{t("暂无提示词")}</span>}
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-micro font-semibold text-gray-500 dark:text-gray-400">{t("提示词")}</span>
+                              <div className="flex flex-none items-center gap-0.5">
+                                <PromptLibraryCaptureButton text={promptText} compact />
+                                {promptText && <IconButton label={t("复制提示词")} tone="ghost" className="!h-8 !w-8" onClick={() => void navigator.clipboard.writeText(promptText).then(() => notify(t('已复制提示词')), () => notify(t('无法复制，请手动选择文本'), 'error'))}><Copy /></IconButton>}
+                              </div>
+                            </div>
+                            <div className="appearance-group text-xs font-mono text-gray-700 dark:text-gray-300 leading-relaxed bg-white dark:bg-gray-950 border border-gray-200 dark:border-gray-800 rounded p-2 max-h-28 overflow-y-auto custom-scrollbar break-words">
+                              {promptText || <span className="text-gray-400">{t("暂无提示词")}</span>}
+                            </div>
                           </div>
                         </div>
                       </div>

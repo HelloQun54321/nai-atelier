@@ -18,8 +18,8 @@ import { db } from '../../services/dbService';
 import { IMPORT_SESSION_KEY, PendingImportData } from '../../services/metadataService';
 import { getCollectionBoardIds, getCollectionTags, getCollectionPreviewTransform, rememberCollectionFolder, sourceLabel } from '../../services/inspirationUtils';
 import { CollectionFolderPicker, CollectionTagInput } from './CollectionControls';
-import { ToolbarButton } from '../DesignSystem';
-import { AnchoredToolbarPopover } from '../ToolbarPopover';
+import { IconButton, ToolbarButton } from '../DesignSystem';
+import { AnchoredToolbarPopover, TOOLBAR_MENU_CLASS } from '../ToolbarPopover';
 import { copyTagText, readExternalImageTags } from '../../services/externalImageTags';
 import { ParamsViewer } from '../ParamsViewer';
 import { ImageShareOverlay } from '../ImageShareActions';
@@ -64,7 +64,7 @@ export const InspirationDetail = React.memo(function InspirationDetail({
   const displayedItem = useRef(item);
   const [draft, setDraft] = useState(item);
   const titleInputRef = useRef<HTMLInputElement>(null);
-  const labMenuAnchorRef = useRef<HTMLButtonElement>(null);
+  const labMenuAnchorRef = useRef<HTMLDivElement>(null);
   const [editingTitle, setEditingTitle] = useState(false);
   const [busy, setBusy] = useState('');
   const [labMenuOpen, setLabMenuOpen] = useState(false);
@@ -256,8 +256,9 @@ export const InspirationDetail = React.memo(function InspirationDetail({
                 e.stopPropagation();
                 handleCopy(draft.negativePrompt || '', '负面提示词');
               }}
-              className="text-micro font-semibold text-red-500 hover:underline dark:text-red-400"
+              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-40 dark:text-red-400 dark:hover:bg-red-950/50"
             >
+              <Copy className="h-3 w-3" />
               {t("复制")}</button>
             <ChevronDown className="h-3.5 w-3.5 text-gray-400 transition-transform group-open:rotate-180" />
           </div>
@@ -343,7 +344,7 @@ export const InspirationDetail = React.memo(function InspirationDetail({
               }}
               className="h-8 min-w-0 flex-1 rounded-lg border border-indigo-400 bg-white px-1 text-base font-bold text-gray-950 outline-none dark:bg-gray-900 dark:text-white sm:text-lg"
             /> : <h2 data-safe-mode-title="true" className="min-w-0 truncate text-base font-bold text-gray-950 dark:text-white sm:text-lg">{draft.title}</h2>}
-            {editable && <button type="button" aria-label={t("修改收藏标题")} title={t("修改收藏标题")} onClick={() => { setEditingTitle(true); titleInputRef.current?.focus(); titleInputRef.current?.select(); }} className="mobile-touch flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-indigo-600 dark:hover:bg-gray-800 dark:hover:text-indigo-400"><Pencil className="h-3.5 w-3.5" /></button>}
+            {editable && <IconButton label={t("修改收藏标题")} title={t("修改收藏标题")} tone="ghost" className="mobile-touch !h-8 !w-8 shrink-0" onClick={() => { setEditingTitle(true); titleInputRef.current?.focus(); titleInputRef.current?.select(); }}><Pencil className="h-3.5 w-3.5" /></IconButton>}
             {editable && <CollectionFolderPicker boards={boards} loading={boardsLoading} error={boardsError} onRetry={onReloadBoards} value={getCollectionBoardIds(draft)} iconOnly disabled={Boolean(busy)} onToggle={(id, checked) => {
               setBusy('folder');
               void db.updateInspiration(item.id, checked ? { addBoardIds: [id] } : { removeBoardIds: [id] }).then(async () => {
@@ -432,26 +433,30 @@ export const InspirationDetail = React.memo(function InspirationDetail({
             <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
               {/* 导入实验室：主操作独立成块，底图模式入口是旁边一个分离的图标按钮 */}
               <div className="relative flex-1 min-w-[9rem] flex h-10 items-center gap-2">
-                <button
-                  type="button"
+                <ToolbarButton
+                  tone="primary"
                   disabled={Boolean(busy)}
                   onClick={() => void importToPlayground()}
-                  className="mobile-touch flex h-10 flex-1 min-w-0 items-center justify-center gap-1.5 rounded-xl bg-indigo-700 px-2.5 text-xs font-bold text-white whitespace-nowrap shadow-sm shadow-indigo-600/20 transition-colors hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-40 sm:gap-2 sm:px-3.5"
+                  className="mobile-touch flex-1 min-w-0"
                 >
-                  <FlaskConical className="h-4 w-4 shrink-0" />
+                  <FlaskConical />
                   <span className="truncate">{t("导入实验室")}</span>
-                </button>
-                <button
-                  ref={labMenuAnchorRef}
-                  type="button"
-                  disabled={Boolean(busy) || !draft.imageUrl}
-                  onClick={() => { setLabMenuOpen(!labMenuOpen); }}
-                  aria-label={t("更多底图模式")} aria-haspopup="dialog" aria-expanded={labMenuOpen}
-                  title={t("选择导入模式")}
-                  className="mobile-touch flex h-10 w-10 flex-none items-center justify-center rounded-xl text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-white"
-                >
-                  <ChevronDown className={`h-4 w-4 transition-transform ${labMenuOpen ? 'rotate-180' : ''}`} />
-                </button>
+                </ToolbarButton>
+                <div ref={labMenuAnchorRef} className="flex-none">
+                  <IconButton
+                    label={t("更多底图模式")}
+                    title={t("选择导入模式")}
+                    tone="neutral"
+                    active={labMenuOpen}
+                    disabled={Boolean(busy) || !draft.imageUrl}
+                    aria-haspopup="dialog"
+                    aria-expanded={labMenuOpen}
+                    onClick={() => { setLabMenuOpen(!labMenuOpen); }}
+                    className="mobile-touch"
+                  >
+                    <ChevronDown className={`transition-transform ${labMenuOpen ? 'rotate-180' : ''}`} />
+                  </IconButton>
+                </div>
 
                 {labMenuOpen && (
                   <AnchoredToolbarPopover anchorRef={labMenuAnchorRef} title={t("选择底图模式")} width={208} above compact allowMobile onClose={() => setLabMenuOpen(false)}>
@@ -459,34 +464,34 @@ export const InspirationDetail = React.memo(function InspirationDetail({
                         type="button"
                         disabled={Boolean(busy)}
                         onClick={() => { setLabMenuOpen(false); void importToPlayground(); }}
-                        className="mobile-touch flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-gray-800 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800"
+                        className={TOOLBAR_MENU_CLASS}
                       >
-                        <FlaskConical className="h-3.5 w-3.5 text-indigo-500" />
+                        <FlaskConical />
                         {t("完整导入（文生图）")}</button>
                       <div className="my-1 border-t border-gray-100 dark:border-gray-800" />
                       <button
                         type="button"
                         disabled={Boolean(busy)}
                         onClick={() => { setLabMenuOpen(false); void importAsBaseImage('image-to-image'); }}
-                        className="mobile-touch flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
+                        className={TOOLBAR_MENU_CLASS}
                       >
-                        <ImagePlus className="h-3.5 w-3.5 text-indigo-500" />
+                        <ImagePlus />
                         {t("底图：图生图")}</button>
                       <button
                         type="button"
                         disabled={Boolean(busy)}
                         onClick={() => { setLabMenuOpen(false); void importAsBaseImage('inpaint'); }}
-                        className="mobile-touch flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
+                        className={TOOLBAR_MENU_CLASS}
                       >
-                        <WandSparkles className="h-3.5 w-3.5 text-indigo-500" />
+                        <WandSparkles />
                         {t("底图：局部重绘")}</button>
                       <button
                         type="button"
                         disabled={Boolean(busy)}
                         onClick={() => { setLabMenuOpen(false); void importAsBaseImage('outpaint'); }}
-                        className="mobile-touch flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
+                        className={TOOLBAR_MENU_CLASS}
                       >
-                        <Expand className="h-3.5 w-3.5 text-indigo-500" />
+                        <Expand />
                         {t("底图：扩图")}</button>
                   </AnchoredToolbarPopover>
                 )}

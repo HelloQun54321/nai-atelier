@@ -423,11 +423,14 @@ export function PromptLibrarySaveDialog({ text, field = {}, onClose, initialPara
   </LibraryDialog>;
 }
 
-export function PromptLibraryCaptureButton({ text, params }: { text: string; params?: Partial<NAIParams> }) {
+export function PromptLibraryCaptureButton({ text, params, compact = false }: { text: string; params?: Partial<NAIParams>; compact?: boolean }) {
   const library = usePromptLibrary();
   const [open, setOpen] = useState(false);
   if (!library) return null;
-  return <><ToolbarButton disabled={!text.trim()} onClick={event => { event.preventDefault(); event.stopPropagation(); setOpen(true); }} title={t('收录到提示词库')}><BookmarkPlus /><span>{t('收录提示词')}</span></ToolbarButton>{open && <PromptLibrarySaveDialog text={text} initialParams={params} onClose={() => setOpen(false)} />}</>;
+  const trigger = compact
+    ? <IconButton label={t('收录提示词')} title={t('收录到提示词库')} tone="ghost" className="!h-8 !w-8" disabled={!text.trim()} onClick={event => { event.preventDefault(); event.stopPropagation(); setOpen(true); }}><BookmarkPlus /></IconButton>
+    : <ToolbarButton disabled={!text.trim()} onClick={event => { event.preventDefault(); event.stopPropagation(); setOpen(true); }} title={t('收录到提示词库')}><BookmarkPlus /><span>{t('收录提示词')}</span></ToolbarButton>;
+  return <>{trigger}{open && <PromptLibrarySaveDialog text={text} initialParams={params} onClose={() => setOpen(false)} />}</>;
 }
 
 const FIELD_ACTION_EVENT = 'nai-prompt-library-field-action';
