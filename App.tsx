@@ -2155,22 +2155,24 @@ const App = () => {
         hideNav={view === 'edit' || view === 'playground' || view === 'comic'}
         notify={notify}
         onOpenAgent={handleOpenAgent}
+        topBar={
+          <WorkspaceTabBar
+            tabs={tabsState.tabs}
+            activeTabId={tabsState.activeTabId}
+            chains={chains}
+            dirtyTabIds={dirtyTabIds}
+            generatingTabIds={generatingTabIds}
+            safeMode={safeMode}
+            onActivate={handleActivateTab}
+            onClose={handleCloseTab}
+            onCloseOthers={handleCloseOtherTabs}
+            onCloseToRight={handleCloseTabsToRight}
+            onCreateDraft={handleCreateLabDraft}
+            onRenameDraft={handleRenameLabDraft}
+            onReorder={handleReorderTab}
+          />
+        }
       >
-        <WorkspaceTabBar
-          tabs={tabsState.tabs}
-          activeTabId={tabsState.activeTabId}
-          chains={chains}
-          dirtyTabIds={dirtyTabIds}
-          generatingTabIds={generatingTabIds}
-          safeMode={safeMode}
-          onActivate={handleActivateTab}
-          onClose={handleCloseTab}
-          onCloseOthers={handleCloseOtherTabs}
-          onCloseToRight={handleCloseTabsToRight}
-          onCreateDraft={handleCreateLabDraft}
-          onRenameDraft={handleRenameLabDraft}
-          onReorder={handleReorderTab}
-        />
         <Suspense fallback={<PageSpinner />}>
           {renderContent()}
           {libraryUseEntry && (libraryWorkspace ? <PromptLibraryUseDialog entry={libraryUseEntry} state={libraryWorkspace.state}

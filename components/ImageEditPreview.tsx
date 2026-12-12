@@ -2,6 +2,7 @@ import { t, useLanguage } from '../services/i18n';
 import React from 'react';
 import { ImageEditOperation } from '../types';
 import { ChainEditorPreview } from './ChainEditorPreview';
+import type { PreviewFilmstripItem } from './PreviewFilmstrip';
 import type { CollectionTarget } from '../services/collectionFavorites';
 import type { ImageGenerationData } from '../services/imageClipboardContext';
 import type { GenerationCountControlProps } from './GenerationCountControl';
@@ -31,6 +32,9 @@ interface ImageEditPreviewProps {
   historyLabel?: string;
   onPreviousHistory?: () => void;
   onNextHistory?: () => void;
+  historyItems?: PreviewFilmstripItem[];
+  activeHistoryId?: string | null;
+  onSelectHistoryIndex?: (index: number) => void;
   canManageHistoryGroup?: boolean;
   onRemoveCurrentHistory?: () => void;
   onClearHistoryGroup?: () => void;
@@ -42,7 +46,7 @@ const getOperationLabel = (operation: ImageEditOperation) => operation === 'imag
 export const ImageEditPreview: React.FC<ImageEditPreviewProps> = ({
   operation, image, error, generationCostLabel, isGenerating = false, generationProgress, generationCountControl, isLoading = false,
   canGenerate, generationDisabled, unavailableLabel,
-  onGenerate, onOpenLightbox, getDownloadFilename, generationData, favorite, notify, canNavigateHistory, historyLabel, onPreviousHistory, onNextHistory,
+  onGenerate, onOpenLightbox, getDownloadFilename, generationData, favorite, notify, canNavigateHistory, historyLabel, onPreviousHistory, onNextHistory, historyItems, activeHistoryId, onSelectHistoryIndex,
   canManageHistoryGroup, onRemoveCurrentHistory, onClearHistoryGroup, onAddToStyleChain, historyId, historyCreatedAt,
 }) => {
   useLanguage();
@@ -72,6 +76,9 @@ export const ImageEditPreview: React.FC<ImageEditPreviewProps> = ({
         historyLabel={historyLabel}
         onPreviousHistory={onPreviousHistory}
         onNextHistory={onNextHistory}
+        historyItems={historyItems}
+        activeHistoryId={activeHistoryId}
+        onSelectHistoryIndex={onSelectHistoryIndex}
         canManageHistoryGroup={canManageHistoryGroup}
         onRemoveCurrentHistory={onRemoveCurrentHistory}
         onClearHistoryGroup={onClearHistoryGroup}

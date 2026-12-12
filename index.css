@@ -1234,10 +1234,11 @@ html:root .chain-editor-workspace .workspace-mode-tabs[data-topbar-collapsed='tr
 
 @media (min-width: 1024px) {
   .agent-panel {
-    inset-block: 0;
+    top: var(--workspace-tabbar-height, 36px);
+    bottom: 0;
     right: 0;
     left: auto;
-    height: 100%;
+    height: calc(100% - var(--workspace-tabbar-height, 36px));
     width: var(--agent-docked-width, var(--agent-width, 520px));
     border-top-width: 0;
     border-left-width: 1px;
@@ -1273,7 +1274,9 @@ html:root .chain-editor-workspace .workspace-mode-tabs[data-topbar-collapsed='tr
 }
 
 @media (min-width: 1024px) {
-  .agent-panel-docked .agent-stage { padding-right: var(--agent-docked-width, var(--agent-panel-width, 520px)); }
+  /* 右侧停靠让位只作用于下方工作区与 Toast，顶部全局标签栏保持贯通至最右边缘并盖住助手顶边。 */
+  .agent-panel-docked .workspace-container { margin-right: var(--agent-docked-width, var(--agent-panel-width, 520px)); }
+  .agent-panel-docked .app-workspace-toast { right: var(--agent-docked-width, var(--agent-panel-width, 520px)); }
 }
 
 @media (max-width: 767px) {

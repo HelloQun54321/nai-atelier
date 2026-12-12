@@ -18,6 +18,7 @@ import type { CollectionTarget } from '../services/collectionFavorites';
 import { getCopiedImageData, type ImageGenerationData } from '../services/imageClipboardContext';
 import { ImageEditControls } from './ImageEditControls';
 import { ImageEditPreview } from './ImageEditPreview';
+import type { PreviewFilmstripItem } from './PreviewFilmstrip';
 import { useAgentCommand } from '../services/agentCommands';
 import { agentRect, paintAgentMask } from '../services/agentCanvas';
 
@@ -91,6 +92,9 @@ interface ImageEditPanelProps {
   historyLabel?: string;
   onPreviousHistory?: () => void;
   onNextHistory?: () => void;
+  historyItems?: PreviewFilmstripItem[];
+  activeHistoryId?: string | null;
+  onSelectHistoryIndex?: (index: number) => void;
   canManageHistoryGroup?: boolean;
   onRemoveCurrentHistory?: () => void;
   onClearHistoryGroup?: () => void;
@@ -171,6 +175,9 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
   historyLabel,
   onPreviousHistory,
   onNextHistory,
+  historyItems,
+  activeHistoryId,
+  onSelectHistoryIndex,
   canManageHistoryGroup,
   onRemoveCurrentHistory,
   onClearHistoryGroup,
@@ -1340,6 +1347,9 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
           historyLabel={historyLabel}
           onPreviousHistory={onPreviousHistory}
           onNextHistory={onNextHistory}
+          historyItems={historyItems}
+          activeHistoryId={activeHistoryId}
+          onSelectHistoryIndex={onSelectHistoryIndex}
           canManageHistoryGroup={canManageHistoryGroup}
           onRemoveCurrentHistory={onRemoveCurrentHistory}
           onClearHistoryGroup={onClearHistoryGroup}

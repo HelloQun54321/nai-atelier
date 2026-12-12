@@ -590,6 +590,16 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     const activePreviewIndex = activeEditOperation && imageEditPreviewHistoryIndex >= 0 ? imageEditPreviewHistoryIndex : selectedPreviewIndex;
     const showPreviousHistory = () => showHistoryAt(activePreviewIndex - 1);
     const showNextHistory = () => showHistoryAt(activePreviewIndex + 1);
+    const previewFilmstripItems = useMemo(
+        () => previewHistory.map(item => ({
+            id: item.id,
+            imageUrl: item.imageUrl,
+            width: item.params?.width,
+            height: item.params?.height,
+            createdAt: item.createdAt,
+        })),
+        [previewHistory],
+    );
 
     const handleRemoveCurrentHistory = async (targetItem = selectedPreviewItem) => {
         if (!targetItem) return;
@@ -3961,6 +3971,9 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                     historyLabel={displayedPreviewImage ? currentPreviewPosition : undefined}
                     onPreviousHistory={showPreviousHistory}
                     onNextHistory={showNextHistory}
+                    historyItems={previewFilmstripItems}
+                    activeHistoryId={selectedPreviewItem?.id || displayedPreviewItem?.id || null}
+                    onSelectHistoryIndex={showHistoryAt}
                     canManageHistoryGroup={Boolean(selectedPreviewItem)}
                     onRemoveCurrentHistory={handleRemoveCurrentHistory}
                     onClearHistoryGroup={handleClearHistoryGroup}
@@ -4007,6 +4020,9 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 historyLabel={imageEditPreviewHistoryLabel}
                 onPreviousHistory={() => showHistoryAt((imageEditPreviewHistoryIndex >= 0 ? imageEditPreviewHistoryIndex : previewIndex) - 1)}
                 onNextHistory={() => showHistoryAt((imageEditPreviewHistoryIndex >= 0 ? imageEditPreviewHistoryIndex : previewIndex) + 1)}
+                historyItems={previewFilmstripItems}
+                activeHistoryId={imageEditPreviewItem?.id || null}
+                onSelectHistoryIndex={showHistoryAt}
                 canManageHistoryGroup={Boolean(imageEditPreviewItem)}
                 onRemoveCurrentHistory={() => { void handleRemoveCurrentHistory(imageEditPreviewItem); }}
                 onClearHistoryGroup={handleClearHistoryGroup}

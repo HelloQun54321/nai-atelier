@@ -7,6 +7,7 @@ import { OriginalImage } from './SmartImage';
 import { CloudQueueButton, useCloudQueueStatus } from './CloudQueueStatus';
 import { isCloudQueueTaskActive } from '../services/cloudQueue';
 import { ImagePreviewActions } from './ImagePreviewActions';
+import { PreviewFilmstrip, type PreviewFilmstripItem } from './PreviewFilmstrip';
 import { GenerationCountControl, type GenerationCountControlProps } from './GenerationCountControl';
 import type { CollectionTarget } from '../services/collectionFavorites';
 import type { ImageGenerationData } from '../services/imageClipboardContext';
@@ -37,6 +38,9 @@ interface ChainEditorPreviewProps {
     historyLabel?: string;
     onPreviousHistory?: () => void;
     onNextHistory?: () => void;
+    historyItems?: PreviewFilmstripItem[];
+    activeHistoryId?: string | null;
+    onSelectHistoryIndex?: (index: number) => void;
     canManageHistoryGroup?: boolean;
     onRemoveCurrentHistory?: () => void;
     onClearHistoryGroup?: () => void;
@@ -77,6 +81,9 @@ export const ChainEditorPreview: React.FC<ChainEditorPreviewProps> = ({
     historyLabel,
     onPreviousHistory,
     onNextHistory,
+    historyItems,
+    activeHistoryId,
+    onSelectHistoryIndex,
     canManageHistoryGroup = false,
     onRemoveCurrentHistory,
     onClearHistoryGroup,
@@ -181,7 +188,15 @@ export const ChainEditorPreview: React.FC<ChainEditorPreviewProps> = ({
                     />
                 </PressRevealSurface>
 
-                <div className="mt-4 flex flex-none flex-col items-center">
+                {historyItems && historyItems.length >= 2 && onSelectHistoryIndex && (
+                    <PreviewFilmstrip
+                        items={historyItems}
+                        activeId={activeHistoryId}
+                        onSelect={onSelectHistoryIndex}
+                    />
+                )}
+
+                <div className={`${historyItems && historyItems.length >= 2 && onSelectHistoryIndex ? 'mt-2.5' : 'mt-4'} flex flex-none flex-col items-center`}>
                     {errorMsg && <div role="alert" className="mb-2 w-full max-w-sm rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-center text-xs text-red-600 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">{errorMsg}</div>}
                     <div className={`flex w-full items-stretch justify-center gap-2 ${hideGenerateButtonOnMobile ? 'hidden lg:flex' : ''}`}>
                     {generationCountControl ? <GenerationCountControl {...generationCountControl} generationProgress={generationProgress} showQueueStatus={showQueueStatus} onGenerate={handleGenerate} costLabel={generationCostLabel} unavailableLabel={unavailableLabel} busy={isGenerating} disabled={isGenerating || generationDisabled} /> : <>
