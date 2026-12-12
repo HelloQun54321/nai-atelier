@@ -77,10 +77,9 @@ export interface FootprintGallery {
   artists: { name: string; shot: FootprintShot }[];
   characters: { name: string; shot: FootprintShot }[];
   tags: { name: string; shot: FootprintShot }[];
-  /** 全部保留作品中的第 N 张。 */
-  milestones: { index: number; shot: FootprintShot }[];
+  /** 当前周期内亲手收藏的代表作品（跨天分散、按时间轴从早到晚排列）。 */
+  favorites: FootprintShot[];
   memory: { date: string; yearsAgo: number; shots: FootprintShot[] } | null;
-  total: number;
 }
 
 const emptyRhythm = () => Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 0));
@@ -100,9 +99,8 @@ export const getFootprintGallery = async (bounds: { start: number; end: number }
     artists: list(payload?.artists),
     characters: list(payload?.characters),
     tags: list(payload?.tags),
-    milestones: list(payload?.milestones),
+    favorites: list(payload?.favorites),
     memory: payload?.memory && Array.isArray(payload.memory.shots) && payload.memory.shots.length ? payload.memory : null,
-    total: Number(payload?.total) || 0,
   };
 };
 

@@ -84,9 +84,8 @@ const gallery = (overrides: Partial<FootprintGallery> = {}): FootprintGallery =>
   artists: [{ name: 'alpha_artist', shot: shot('artist-cover') }],
   characters: [],
   tags: [],
-  milestones: [{ index: 1, shot: shot('first', false, now - 90 * 86400000) }, { index: 100, shot: shot('hundred') }],
+  favorites: [shot('fav-old', true, now - 60 * 86400000), shot('fav-new', true, now)],
   memory: { date: dayKey(new Date(today.getFullYear() - 1, today.getMonth(), today.getDate())), yearsAgo: 1, shots: [shot('memory')] },
-  total: 120,
   ...overrides,
 });
 
@@ -110,17 +109,19 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-it('概览以作品为主：精选墙、核心数字、峰值日、里程碑与那年今日都可回到对应历史', async () => {
+it('概览以作品为主：精选墙、核心数字、峰值日、收藏精选与那年今日都可回到对应历史', async () => {
   const { onOpenHistory } = setup();
   expect(await screen.findByText('作品总数')).toBeTruthy();
   expect(screen.getAllByText('120').length).toBeGreaterThan(0);
   const wall = await screen.findByRole('region', { name: '精选' });
   expect(within(wall).getAllByRole('img').length).toBeGreaterThan(0);
   expect(screen.getByText('最高产的一天')).toBeTruthy();
-  expect(screen.getByText('里程碑')).toBeTruthy();
-  expect(screen.getByText('#100')).toBeTruthy();
+  expect(screen.getByRole('region', { name: '收藏精选' })).toBeTruthy();
   expect(screen.getByText('1 年前的今天')).toBeTruthy();
   expect(mocks.getGallery).toHaveBeenCalledWith({ start: new Date(today.getFullYear(), 0, 1).getTime(), end: new Date(today.getFullYear(), 11, 31, 23, 59, 59, 999).getTime() }, expect.any(AbortSignal));
+
+  fireEvent.click(screen.getByRole('button', { name: '查看全部收藏' }));
+  expect(onOpenHistory).toHaveBeenLastCalledWith(expect.objectContaining({ favoriteFilter: 'favorite', sort: 'newest' }));
 
   fireEvent.click(within(wall).getAllByRole('button')[0]);
   const call = onOpenHistory.mock.calls.at(-1)![0];

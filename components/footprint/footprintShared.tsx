@@ -7,7 +7,6 @@ import type { FootprintShot } from '../../services/usageStats';
 /** 历史保存时已预热 960 缩略图，足迹沿用同一档，打开即命中缓存。 */
 export const FOOTPRINT_THUMB = 'thumb-960' as const;
 export const DAY_MS = 86400000;
-export const MILESTONES = [1, 100, 500, 1000, 2000, 3000, 5000, 10000, 20000, 30000, 50000, 100000];
 
 export const dayKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 export const dayKeyToTime = (key: string) => {

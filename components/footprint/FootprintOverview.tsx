@@ -1,9 +1,9 @@
 import React, { useEffect, useId, useMemo, useState } from 'react';
-import { Activity, CalendarDays, Crown, Flag, Flame, Heart, History, Image as ImageIcon, Sparkles } from 'lucide-react';
+import { Activity, ArrowUpRight, CalendarDays, Crown, Flame, Heart, History, Image as ImageIcon, Sparkles } from 'lucide-react';
 import { InlineSpinner } from '../DesignSystem';
 import { t } from '../../services/i18n';
 import type { FootprintGallery, FootprintShot, UsageStats } from '../../services/usageStats';
-import { CountUp, MILESTONES, Panel, PanelTitle, ShotImage, dayKey, dayKeyToTime, formatFullDate, formatNumber, motionLevel, smoothPath } from './footprintShared';
+import { CountUp, Panel, PanelTitle, ShotImage, dayKey, dayKeyToTime, formatDay, formatFullDate, formatNumber, motionLevel, smoothPath } from './footprintShared';
 
 export interface TrendPoint { key: string; count: number; label: string }
 
@@ -17,6 +17,7 @@ interface Props {
   trend: TrendPoint[];
   onOpenDay: (key: string) => void;
   onOpenTrend: (key: string) => void;
+  onOpenFavorites: () => void;
 }
 
 /** 精选墙按张数换版式，7 张起为完整拼贴；首格大图慢速轮换其余收藏。 */
@@ -225,53 +226,49 @@ const PeakCard: React.FC<{ peak: NonNullable<FootprintGallery['peak']>; onOpenDa
   );
 };
 
-const ProgressRing: React.FC<{ value: number }> = ({ value }) => {
-  const radius = 24, circumference = 2 * Math.PI * radius;
-  return (
-    <svg viewBox="0 0 60 60" className="h-16 w-16 -rotate-90" aria-hidden="true">
-      <circle cx="30" cy="30" r={radius} fill="none" strokeWidth="5" className="stroke-indigo-100 dark:stroke-indigo-950/80" />
-      <circle cx="30" cy="30" r={radius} fill="none" strokeWidth="5" strokeLinecap="round" className="fp-ring" style={{ stroke: 'var(--nai-accent, #6366f1)', strokeDasharray: circumference, '--fp-ring-from': circumference, strokeDashoffset: circumference * (1 - value) } as React.CSSProperties} />
-    </svg>
-  );
-};
-
-const Milestones: React.FC<{ gallery: FootprintGallery; onOpenDay: (key: string) => void; className?: string; index: number }> = ({ gallery, onOpenDay, className = '', index }) => {
-  const next = MILESTONES.find(value => value > gallery.total);
-  const previous = [...MILESTONES].reverse().find(value => value <= gallery.total) || 0;
-  const progress = next ? (gallery.total - previous) / Math.max(1, next - previous) : 1;
-  if (!gallery.milestones.length) return null;
-  const totalCards = gallery.milestones.length + (next ? 1 : 0);
-  // 卡片数 <= 9 时直接自适应等分铺满整行，彻底消除大屏右侧留白；超出再横滚。
-  const fitRow = totalCards <= 9;
+const FavoritesGallery: React.FC<{ shots: FootprintShot[]; totalFavorites: number; onOpenDay: (key: string) => void; onOpenFavorites: () => void; className?: string; index: number }> = ({ shots, totalFavorites, onOpenDay, onOpenFavorites, className = '', index }) => {
+  if (!shots.length) return null;
+  const fitRow = shots.length <= 8;
   const listClass = fitRow
     ? 'mt-3 grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:grid-cols-5 lg:[grid-template-columns:repeat(var(--fp-cols),minmax(0,1fr))]'
     : 'fp-scroll-x mt-3 flex snap-x gap-2.5 overflow-x-auto pb-1';
-  const itemClass = fitRow ? 'fp-rise min-w-0' : 'fp-rise w-28 flex-none snap-start md:w-32 2xl:w-36';
+  const itemClass = fitRow ? 'fp-rise min-w-0' : 'fp-rise w-32 flex-none snap-start md:w-36 2xl:w-40';
   return (
-    <Panel index={index} className={`p-4 ${className}`}>
-      <PanelTitle icon={<Flag />} title={t('里程碑')} count={formatNumber(gallery.total)} />
-      <ol className={listClass} style={fitRow ? { '--fp-cols': Math.max(4, totalCards) } as React.CSSProperties : undefined}>
-        {gallery.milestones.map((milestone, milestoneIndex) => (
-          <li key={milestone.index} className={itemClass} style={{ '--fp-i': milestoneIndex + 2 } as React.CSSProperties}>
-            <button type="button" onClick={() => openShotDay(milestone.shot, onOpenDay)} aria-label={t('第 {0} 张 · {1}', [formatNumber(milestone.index), formatFullDate(milestone.shot.createdAt)])} className="fp-tile group block w-full text-left focus-visible:outline-none">
+    <Panel index={index} aria-label={t('收藏精选')} className={`p-4 ${className}`}>
+      <PanelTitle
+        icon={<Heart className="fill-rose-500 text-rose-500" />}
+        title={t('收藏精选')}
+        count={formatNumber(totalFavorites || shots.length)}
+        action={
+          <button
+            type="button"
+            onClick={onOpenFavorites}
+            aria-label={t('查看全部收藏')}
+            title={t('查看全部收藏')}
+            className="mobile-touch flex h-8 w-8 items-center justify-center rounded-lg text-gray-500 transition hover:bg-rose-50 hover:text-rose-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:text-gray-400 dark:hover:bg-rose-950/40 dark:hover:text-rose-300"
+          >
+            <ArrowUpRight className="h-4 w-4" />
+          </button>
+        }
+      />
+      <ol className={listClass} style={fitRow ? { '--fp-cols': Math.max(4, shots.length) } as React.CSSProperties : undefined}>
+        {shots.map((shot, shotIndex) => (
+          <li key={shot.id} className={itemClass} style={{ '--fp-i': shotIndex + 2 } as React.CSSProperties}>
+            <button
+              type="button"
+              onClick={() => openShotDay(shot, onOpenDay)}
+              aria-label={t('打开 {0} 的作品', [formatFullDate(shot.createdAt)])}
+              className="fp-tile group block w-full text-left focus-visible:outline-none"
+            >
               <span className="relative block aspect-[3/4] overflow-hidden rounded-xl ring-indigo-500 group-focus-visible:ring-2">
-                <ShotImage shot={milestone.shot} eager={milestoneIndex < 9} />
-                <span className="absolute left-2 top-2 rounded-full bg-black/60 px-2 py-0.5 text-xs font-black tabular-nums text-white">#{formatNumber(milestone.index)}</span>
+                <ShotImage shot={shot} eager={shotIndex < 10} />
+                <span className="pointer-events-none absolute inset-x-0 bottom-0 h-2/5 bg-gradient-to-t from-black/70 to-transparent" />
+                <span className="pointer-events-none absolute bottom-2 left-2.5 right-2 truncate text-xs font-bold tabular-nums text-white drop-shadow">{formatDay(shot.createdAt)}</span>
+                <Heart aria-label={t('已收藏')} className="absolute right-2 top-2 h-3.5 w-3.5 fill-rose-500 text-rose-500 drop-shadow" />
               </span>
-              <span className="mt-1.5 block truncate text-micro font-medium text-gray-500 dark:text-gray-400">{formatFullDate(milestone.shot.createdAt)}</span>
             </button>
           </li>
         ))}
-        {next && <li className={itemClass} style={{ '--fp-i': gallery.milestones.length + 2 } as React.CSSProperties}>
-          <div className="fp-persona appearance-group flex aspect-[3/4] flex-col items-center justify-center gap-2 rounded-xl border border-indigo-200/70 p-3 text-center dark:border-indigo-900/60">
-            <div className="relative flex items-center justify-center">
-              <ProgressRing value={progress} />
-              <span className="absolute text-xs font-black tabular-nums text-indigo-600 dark:text-indigo-300">{Math.round(progress * 100)}%</span>
-            </div>
-            <span className="text-base font-black tabular-nums text-gray-800 dark:text-gray-100">#{formatNumber(next)}</span>
-            <span className="text-micro font-semibold tabular-nums text-gray-500 dark:text-gray-400">{t('还差 {0}', [formatNumber(next - gallery.total)])}</span>
-          </div>
-        </li>}
       </ol>
     </Panel>
   );
@@ -296,11 +293,12 @@ const MemoryCard: React.FC<{ memory: NonNullable<FootprintGallery['memory']>; on
   );
 };
 
-export const FootprintOverview: React.FC<Props> = ({ stats, gallery, galleryLoading, galleryError, onRetryGallery, periodLabel, trend, onOpenDay, onOpenTrend }) => {
+export const FootprintOverview: React.FC<Props> = ({ stats, gallery, galleryLoading, galleryError, onRetryGallery, periodLabel, trend, onOpenDay, onOpenTrend, onOpenFavorites }) => {
   const totals = stats.totals;
   const average = totals.activeDays > 0 ? (totals.images / totals.activeDays).toFixed(1) : '0';
   const memory = gallery?.memory;
-  const hasMilestones = Boolean(gallery?.milestones.length);
+  const favorites = gallery?.favorites || [];
+  const hasFavorites = favorites.length > 0;
   return (
     <div className="grid gap-4 lg:grid-cols-12 lg:items-stretch">
       <HighlightWall className="lg:col-span-7 xl:col-span-8" gallery={gallery} galleryLoading={galleryLoading} galleryError={galleryError} onRetryGallery={onRetryGallery} periodLabel={periodLabel} onOpenDay={onOpenDay} total={totals.images} />
@@ -314,8 +312,8 @@ export const FootprintOverview: React.FC<Props> = ({ stats, gallery, galleryLoad
         <TrendCard index={5} points={trend} onOpen={onOpenTrend} average={average} />
         {gallery?.peak && <PeakCard index={6} peak={gallery.peak} onOpenDay={onOpenDay} />}
       </div>
-      {gallery && hasMilestones && <Milestones index={7} gallery={gallery} onOpenDay={onOpenDay} className={memory ? 'lg:col-span-8' : 'lg:col-span-12'} />}
-      {memory && <MemoryCard index={8} memory={memory} onOpenDay={onOpenDay} className={hasMilestones ? 'lg:col-span-4' : 'lg:col-span-12'} />}
+      {hasFavorites && <FavoritesGallery index={7} shots={favorites} totalFavorites={totals.favoriteImages} onOpenDay={onOpenDay} onOpenFavorites={onOpenFavorites} className={memory ? 'lg:col-span-8' : 'lg:col-span-12'} />}
+      {memory && <MemoryCard index={8} memory={memory} onOpenDay={onOpenDay} className={hasFavorites ? 'lg:col-span-4' : 'lg:col-span-12'} />}
     </div>
   );
 };

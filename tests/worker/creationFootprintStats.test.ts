@@ -319,7 +319,7 @@ it('Roll 资料损坏不隐藏其他资产摘要，也不改写原记录', async
   expect(sqlite.prepare('SELECT value FROM settings').get()!.value).toBe('{broken');
 });
 
-it('足迹画廊只返回当前保留作品的定位字段：收藏优先、每日封面、峰值日、节奏、配方封面、里程碑与那年今日', async () => {
+it('足迹画廊只返回当前保留作品的定位字段：收藏优先、每日封面、峰值日、节奏、配方封面、收藏精选与那年今日', async () => {
   // TO 为 UTC 12:00，东八区当天 20:00。
   insert('fav', 'owner', TO - 2 * DAY, 'solo, artist:alpha_artist', { favorite: 1, chain: 'chain-a', name: '厚涂冷色' });
   insert('a1', 'owner', TO, 'solo, artist:alpha_artist', { chain: 'chain-a', name: '厚涂冷色' });
@@ -352,8 +352,7 @@ it('足迹画廊只返回当前保留作品的定位字段：收藏优先、每�
     { name: 'alpha artist', shot: expect.objectContaining({ id: 'fav' }) },
     { name: 'beta artist', shot: expect.objectContaining({ id: 'a2' }) },
   ]);
-  expect(payload.total).toBe(5);
-  expect(payload.milestones).toEqual([{ index: 1, shot: expect.objectContaining({ id: 'memory' }) }]);
+  expect(payload.favorites.map((item: { id: string }) => item.id)).toEqual(['fav']);
   expect(payload.memory).toEqual({ date: '2025-10-17', yearsAgo: 1, shots: [expect.objectContaining({ id: 'memory' })] });
   expect(payload.tags).toEqual([{ name: 'solo', shot: expect.objectContaining({ id: 'fav' }) }]);
   const text = JSON.stringify(payload);

@@ -312,6 +312,11 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({ active = t
   const openSearch = (text: string) => onOpenHistory({ search: text, sort: 'newest' });
   const openModel = (model: string) => onOpenHistory({ model, sort: 'newest' });
   const openOperation = (operation: string) => onOpenHistory({ operation, sort: 'newest' });
+  const openFavorites = () => onOpenHistory({
+    favoriteFilter: 'favorite',
+    ...(rangeStart > 0 ? { from: rangeStart, to: rangeEnd } : {}),
+    sort: 'newest',
+  });
   const chainLabel = (chain: UsageChainRow) => chain.name || (chain.id === 'playground' ? t('生图实验室') : t('已移除的预设'));
   const drillMonth = (monthKey: string) => { setSelectedMonth(monthKey); setGranularity('month'); };
 
@@ -464,7 +469,7 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({ active = t
       ? historyPanel(data => <FootprintCalendar granularity={granularity} stats={data} gallery={gallery} weekStart={weekStart} selectedMonth={selectedMonth} activeYear={activeYear} onOpenDay={openDay} onDrillMonth={drillMonth} />)
       : tab === 'recipes'
         ? historyPanel(data => <FootprintRecipes stats={data} gallery={gallery} chains={groupedChains} chainPreviews={chainPreviews} chainLabel={chainLabel} onOpenChain={openChain} onOpenArtist={openArtist} onOpenSearch={openSearch} />)
-        : historyPanel(data => <FootprintOverview stats={data} gallery={gallery} galleryLoading={galleryLoading} galleryError={galleryError} onRetryGallery={() => setGalleryReload(value => value + 1)} periodLabel={heroLabel} trend={trend} onOpenDay={openDay} onOpenTrend={openTrend} />);
+        : historyPanel(data => <FootprintOverview stats={data} gallery={gallery} galleryLoading={galleryLoading} galleryError={galleryError} onRetryGallery={() => setGalleryReload(value => value + 1)} periodLabel={heroLabel} trend={trend} onOpenDay={openDay} onOpenTrend={openTrend} onOpenFavorites={openFavorites} />);
 
   return (
     <div className="workspace-canvas flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-gray-50 dark:bg-gray-900">

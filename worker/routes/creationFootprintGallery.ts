@@ -21,7 +21,7 @@ const CHAIN_WHERE = `AND COALESCE(NULLIF(source_chain_id, ''), 'playground') <> 
   AND COALESCE(source_chain_name, '') NOT LIKE '%.webp'
   AND COALESCE(source_chain_name, '') NOT LIKE '%.gif'`;
 const DAY = 86400000;
-const MILESTONES = [1, 100, 500, 1000, 2000, 3000, 5000, 10000, 20000, 30000, 50000, 100000];
+const FAVORITES_LIMIT = 16;
 
 type ShotRow = { id: string; external_source?: string; external_id?: string; created_at: number; is_favorite?: number; width?: number | null; height?: number | null };
 
@@ -139,16 +139,43 @@ export async function readFootprintGallery(db: D1Database, userId: string, optio
     return { artists: covers(artists), characters: covers(characters), tags: covers(tags) };
   })(), { artists: [], characters: [], tags: [] });
 
-  const milestones = settle((async () => {
-    const total = Number((await db.prepare(`SELECT COUNT(*) AS count FROM local_generation_history WHERE user_id = ? AND ${CREATIVE}`)
-      .bind(userId).first<{ count: number }>())?.count || 0);
-    const items = await Promise.all(MILESTONES.filter(index => index <= total).map(async index => {
-      const row = await db.prepare(`SELECT ${SHOT_COLUMNS} FROM local_generation_history WHERE user_id = ? AND ${CREATIVE}
-        ORDER BY created_at ASC, id ASC LIMIT 1 OFFSET ?`).bind(userId, index - 1).first<ShotRow>();
-      return row ? [{ index, shot: shot(row) }] : [];
-    }));
-    return { total, items: items.flat() };
-  })(), { total: 0, items: [] });
+  // 当前周期收藏精选长廊：只取亲手点过红心的保留作品；优先跨不同日期均匀抽样，避免同日连拍刷屏，按时间轴从早到晚展示画风演进。
+  const favorites = settle((async () => {
+    const rows = (await db.prepare(`SELECT ${dayExpr} AS day, ${SHOT_COLUMNS}
+      FROM local_generation_history WHERE ${RANGE} AND COALESCE(is_favorite, 0) = 1
+      ORDER BY created_at ASC, id ASC LIMIT 400`).bind(offsetSeconds, userId, from, to).all<ShotRow & { day: string }>()).results;
+    if (!rows.length) return [];
+    const byDay = new Map<string, ShotRow[]>();
+    for (const row of rows) {
+      const list = byDay.get(row.day) || [];
+      list.push(row);
+      byDay.set(row.day, list);
+    }
+    const isExternal = (row: ShotRow) => row.external_source === 'st-chatu8' || row.external_source === 'st-baibai';
+    const pickDayBest = (list: ShotRow[]) => [...list].reverse().find(row => !isExternal(row)) || list[list.length - 1];
+    let picked: ShotRow[];
+    if (byDay.size >= FAVORITES_LIMIT) {
+      const daysList = [...byDay.values()];
+      picked = Array.from({ length: FAVORITES_LIMIT }, (_, index) => {
+        const pos = Math.round(index * (daysList.length - 1) / (FAVORITES_LIMIT - 1));
+        return pickDayBest(daysList[pos]);
+      });
+    } else if (rows.length <= FAVORITES_LIMIT) {
+      picked = rows;
+    } else {
+      // 不同天数不足上限：每天先保一张，剩余名额按时间均匀从其余收藏里补齐。
+      const selected = new Set<string>();
+      for (const list of byDay.values()) selected.add(pickDayBest(list).id);
+      const rest = rows.filter(row => !selected.has(row.id));
+      const need = FAVORITES_LIMIT - selected.size;
+      for (let index = 0; index < need && rest.length; index++) {
+        const pos = need === 1 ? rest.length - 1 : Math.round(index * (rest.length - 1) / (need - 1));
+        selected.add(rest[pos].id);
+      }
+      picked = rows.filter(row => selected.has(row.id));
+    }
+    return picked.map(shot);
+  })(), []);
 
   // 那年今日：从一年前开始往回找最近一个有作品的同月同日。
   const memory = settle((async () => {
@@ -165,8 +192,8 @@ export async function readFootprintGallery(db: D1Database, userId: string, optio
     return found.find(item => item.shots.length > 0) || null;
   })(), null);
 
-  const [highlightRows, dayRows, monthRows, peakRow, rhythmGrid, chainRows, participantRows, milestoneRows, memoryRow] = await Promise.all([
-    highlights, days, months, peak, rhythm, chains, participants, milestones, memory,
+  const [highlightRows, dayRows, monthRows, peakRow, rhythmGrid, chainRows, participantRows, favoriteRows, memoryRow] = await Promise.all([
+    highlights, days, months, peak, rhythm, chains, participants, favorites, memory,
   ]);
   return {
     highlights: highlightRows,
@@ -178,8 +205,7 @@ export async function readFootprintGallery(db: D1Database, userId: string, optio
     artists: participantRows.artists,
     characters: participantRows.characters,
     tags: participantRows.tags,
-    milestones: milestoneRows.items,
+    favorites: favoriteRows,
     memory: memoryRow,
-    total: milestoneRows.total,
   };
 }
