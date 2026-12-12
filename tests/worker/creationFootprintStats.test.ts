@@ -132,13 +132,14 @@ it('画师样张补全等辅助生成不进入创作足迹', async () => {
 
 it('自由实验室、Roll 实验记录、提示词库封面、漫画格与导入文件名不进入风格串排行', async () => {
   insert('free', 'owner', TO, 'artist:alpha_artist', { chain: 'playground', name: '生图实验室' });
+  insert('free-legacy', 'owner', TO, 'artist:alpha_artist', { chain: 'legacy-lab', name: '生图实验室' });
   insert('roll-exp', 'owner', TO, 'artist:roll_artist', { chain: 'style-roll:exp-39', name: '画风记录 39' });
   insert('prompt-cover', 'owner', TO, 'artist:cover_artist', { chain: 'prompt-library-cover:entry-1', name: '白毛封面' });
   insert('comic-panel', 'owner', TO, 'artist:comic_artist', { chain: 'comic', name: '第 1 页' });
   insert('file', 'owner', TO, 'artist:beta_artist', { chain: 'uuid-chain', name: '4a6caa72-6be4-4509-a2f7-9b285aa7c19f.png' });
   insert('real', 'owner', TO, 'artist:gamma_artist', { chain: 'chain-a', name: '厚涂冷色' });
   const payload = await (await invoke(`/api/local-history/stats?days=30&tzOffset=480&to=${TO}`)).json();
-  expect(payload.totals.images).toBe(6);
+  expect(payload.totals.images).toBe(7);
   expect(payload.chains.map((row: { id: string }) => row.id)).toEqual(['chain-a']);
   expect(payload.uniqueChains).toBe(1);
   expect(payload.artists.map((row: { name: string }) => row.name).sort()).toEqual([

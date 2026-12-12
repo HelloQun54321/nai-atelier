@@ -70,6 +70,10 @@ vi.mock('../../services/anlasBudget', () => ({
   useAnlasBudget: () => ({ remaining: 1666, personal: null, loading: false, refresh: vi.fn() }),
 }));
 
+vi.mock('../../services/usageEvents', () => ({
+  getUsageEventStats: vi.fn(async () => ({ totals: [], daily: [], keys: [], keyUsageFirstAt: null, generatedAt: 0 })),
+}));
+
 vi.mock('../../services/naiRuntime', async importOriginal => {
   const actual = await importOriginal<typeof import('../../services/naiRuntime')>();
   const runtime = { ...actual.DEFAULT_NAI_RUNTIME, syncedAt: Date.now(), health: { ok: true } };

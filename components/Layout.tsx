@@ -12,7 +12,6 @@ import {
   Library,
   FlaskConical,
   FolderOpen,
-  Footprints,
   Heart,
   Images,
   Layers,
@@ -107,7 +106,6 @@ const icons = {
   lab: FlaskConical,
   inspiration: Heart,
   history: Clock3,
-  footprint: Footprints,
   safe: ShieldCheck,
   settings: Settings,
 };
@@ -208,7 +206,6 @@ export const Layout: React.FC<LayoutProps> = ({ children, onNavigate, currentVie
     ] },
     { label: '记录', items: [
       { id: 'history', label: '历史', icon: icons.history },
-      { id: 'footprint', label: '创作足迹', icon: icons.footprint },
     ] },
   ];
 
@@ -518,7 +515,9 @@ export const Layout: React.FC<LayoutProps> = ({ children, onNavigate, currentVie
                   </InteractionPopover></ImagePreviewPortal>}
                 </React.Fragment>;
               }
-              const active = activeView === item.id;
+              const active = item.id === 'history'
+                ? (activeView === 'history' || activeView === 'footprint')
+                : activeView === item.id;
               return <button key={item.id} type="button" title={sidebarCollapsed ? t(item.label) : undefined} aria-label={t(item.label)} aria-current={active ? 'page' : undefined} onClick={() => onNavigate(item.id as AppView)} className={`app-sidebar-nav-item relative flex h-11 w-full items-center overflow-hidden rounded-xl pl-[15px] pr-2.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${active ? 'bg-indigo-50 font-bold text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300' : 'font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100'}`}>
                 {active && <span className="absolute left-0 top-2 bottom-2 w-0.5 rounded-full bg-indigo-500" />}
                 <item.icon aria-hidden="true" className="h-[18px] w-[18px] flex-none" strokeWidth={1.85} />

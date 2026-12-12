@@ -32,6 +32,7 @@ import { anlasBudgetService, DEFAULT_ANLAS_BUDGET, getActiveKeyHash, useAnlasBud
 import { getNaiRuntimeConfig } from '../services/naiRuntime';
 import { formatSubscriptionExpiryDate, getCachedNovelaiSubscriptionSnapshot, getCachedOrPersistedSubscriptionInfo, isIdleSubscriptionRefreshNeeded, isNovelaiSubscriptionActive, isActiveOpusSubscription, NOVELAI_USAGE_SNAPSHOT_EVENT, readPersistedSubscriptionMeta, rememberNovelaiSubscriptionSnapshot, requestNovelaiSubscription, subscriptionExpiryStatus, useNovelaiUsage } from '../services/naiUsage';
 import { AnlasBalanceBar } from './AnlasBalanceBar';
+import { NovelAiKeyUsageCard } from './NovelAiKeyUsageCard';
 import { useNaiChannelMode } from '../services/naiChannel';
 import { formatRelativeDuration, OpusUsageBar } from './OpusUsageBar';
 import { getCachedCloudQueuePreferences, getCloudQueuePreferences, setCloudQueuePreferences } from '../services/cloudQueue';
@@ -1768,6 +1769,8 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                 })()}
               </SettingsCard>
             </div>
+
+            <NovelAiKeyUsageCard />
             </>}
           </section>
 

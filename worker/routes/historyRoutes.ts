@@ -646,13 +646,12 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
           .bind(currentUser.id, from, to).first<{ total: number; favoriteCount: number }>(),
         db.prepare(`SELECT COALESCE(NULLIF(source_chain_name, ''), '') AS name, COUNT(*) AS images
           FROM ${HISTORY_ALL} WHERE ${dayWhere}
-            AND COALESCE(NULLIF(source_chain_id, ''), 'playground') <> 'playground'
+            AND COALESCE(NULLIF(source_chain_id, ''), 'playground') NOT IN ('playground', 'comic')
             AND COALESCE(source_chain_type, '') NOT IN ('playground', 'comic')
-            AND COALESCE(source_chain_id, '') <> 'comic'
             AND COALESCE(source_chain_id, '') NOT LIKE 'style-roll:%'
             AND COALESCE(source_chain_id, '') NOT LIKE 'roll:%'
             AND COALESCE(source_chain_id, '') NOT LIKE 'prompt-library-cover:%'
-            AND COALESCE(source_chain_name, '') <> ''
+            AND COALESCE(source_chain_name, '') NOT IN ('', '生图实验室', 'Playground')
             AND COALESCE(source_chain_name, '') NOT LIKE '%.png'
             AND COALESCE(source_chain_name, '') NOT LIKE '%.jpg'
             AND COALESCE(source_chain_name, '') NOT LIKE '%.jpeg'
@@ -719,12 +718,12 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
       const creativeWhere = `${rangeWhere} AND COALESCE(source_chain_id, '') NOT LIKE 'artist-sample:%'`;
       // 风格串排行只承认真正的风格串来源：自由实验室、Roll 实验记录、提示词库封面、未绑定漫画格与导入文件名都不是单一风格串。
       const chainWhere = `${creativeWhere}
-        AND COALESCE(NULLIF(source_chain_id, ''), 'playground') <> 'playground'
+        AND COALESCE(NULLIF(source_chain_id, ''), 'playground') NOT IN ('playground', 'comic')
         AND COALESCE(source_chain_type, '') NOT IN ('playground', 'comic')
-        AND COALESCE(source_chain_id, '') <> 'comic'
         AND COALESCE(source_chain_id, '') NOT LIKE 'style-roll:%'
         AND COALESCE(source_chain_id, '') NOT LIKE 'roll:%'
         AND COALESCE(source_chain_id, '') NOT LIKE 'prompt-library-cover:%'
+        AND COALESCE(source_chain_name, '') NOT IN ('生图实验室', 'Playground')
         AND COALESCE(source_chain_name, '') NOT LIKE '%.png'
         AND COALESCE(source_chain_name, '') NOT LIKE '%.jpg'
         AND COALESCE(source_chain_name, '') NOT LIKE '%.jpeg'

@@ -1,212 +1,247 @@
-/* 创作足迹 · 个人画集年鉴样式：全量跟随 Atelier --nai-accent 与明暗/玻璃材质令牌。 */
+/* 创作足迹 — 全站同构主题色阶与容器响应布局（零 backdrop-filter，严格适配明暗/自定义强调色） */
 
-.footprint-surface {
-  --fp-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --fp-accent: var(--nai-accent, var(--color-indigo-500, #4f46e5));
-  --fp-accent-deep: var(--nai-action-deep, var(--color-indigo-700, #3730a3));
-  --fp-heat-0: color-mix(in srgb, var(--color-gray-400, #9ca3af) 15%, transparent);
-  --fp-heat-1: color-mix(in srgb, var(--fp-accent) 20%, var(--nai-panel-solid-surface, #ffffff));
-  --fp-heat-2: color-mix(in srgb, var(--fp-accent) 42%, var(--nai-panel-solid-surface, #ffffff));
-  --fp-heat-3: color-mix(in srgb, var(--fp-accent) 66%, var(--nai-panel-solid-surface, #ffffff));
-  --fp-heat-4: color-mix(in srgb, var(--fp-accent) 90%, var(--nai-panel-solid-surface, #ffffff));
-  --fp-heat-5: var(--fp-accent-deep);
-  --fp-heat-5-glow: color-mix(in srgb, var(--fp-accent) 42%, transparent);
-  --fp-bar-tint: color-mix(in srgb, var(--fp-accent) 11%, transparent);
-  --fp-bar-tint-hover: color-mix(in srgb, var(--fp-accent) 18%, transparent);
-  --fp-hairline: color-mix(in srgb, var(--color-gray-400, #9ca3af) 20%, transparent);
+.footprint-canvas {
+  container: footprint-main / inline-size;
 }
 
-.dark .footprint-surface {
-  --fp-heat-0: color-mix(in srgb, var(--color-gray-600, #4b5563) 26%, transparent);
-  --fp-heat-1: color-mix(in srgb, var(--fp-accent) 24%, #0f131b);
-  --fp-heat-2: color-mix(in srgb, var(--fp-accent) 46%, #0f131b);
-  --fp-heat-3: color-mix(in srgb, var(--fp-accent) 70%, #0f131b);
-  --fp-heat-4: color-mix(in srgb, var(--fp-accent) 94%, #0f131b);
-  --fp-heat-5: color-mix(in srgb, var(--fp-accent) 82%, #ffffff);
-  --fp-heat-5-glow: color-mix(in srgb, var(--fp-accent) 55%, transparent);
-  --fp-bar-tint: color-mix(in srgb, var(--fp-accent) 16%, transparent);
-  --fp-bar-tint-hover: color-mix(in srgb, var(--fp-accent) 25%, transparent);
-  --fp-hairline: color-mix(in srgb, var(--color-gray-600, #4b5563) 34%, transparent);
+/* 6 档动态色阶：随用户 --nai-accent 自动融合，明暗主题分明 */
+.footprint-cell[data-heat="0"],
+.footprint-legend-dot[data-heat="0"],
+.footprint-heat-fill[data-heat="0"] {
+  background-color: color-mix(in srgb, var(--color-gray-400) 15%, transparent);
+}
+.footprint-cell[data-heat="1"],
+.footprint-legend-dot[data-heat="1"],
+.footprint-heat-fill[data-heat="1"] {
+  background-color: color-mix(in srgb, var(--nai-accent) 22%, var(--color-white));
+}
+.footprint-cell[data-heat="2"],
+.footprint-legend-dot[data-heat="2"],
+.footprint-heat-fill[data-heat="2"] {
+  background-color: color-mix(in srgb, var(--nai-accent) 42%, var(--color-white));
+}
+.footprint-cell[data-heat="3"],
+.footprint-legend-dot[data-heat="3"],
+.footprint-heat-fill[data-heat="3"] {
+  background-color: color-mix(in srgb, var(--nai-accent) 64%, var(--color-white));
+}
+.footprint-cell[data-heat="4"],
+.footprint-legend-dot[data-heat="4"],
+.footprint-heat-fill[data-heat="4"] {
+  background-color: color-mix(in srgb, var(--nai-accent) 84%, var(--color-white));
+}
+.footprint-cell[data-heat="5"],
+.footprint-legend-dot[data-heat="5"],
+.footprint-heat-fill[data-heat="5"] {
+  background-color: var(--nai-accent);
 }
 
-/* 6 档动态分位热力晶格 */
-.fp-heat-cell {
-  background-color: var(--fp-heat-0);
-  transition: transform 150ms var(--fp-ease), opacity 160ms var(--fp-ease), box-shadow 180ms var(--fp-ease);
+.dark .footprint-cell[data-heat="0"],
+.dark .footprint-legend-dot[data-heat="0"],
+.dark .footprint-heat-fill[data-heat="0"] {
+  background-color: color-mix(in srgb, var(--color-gray-500) 20%, transparent);
 }
-.fp-heat-cell[data-heat='1'] { background-color: var(--fp-heat-1); }
-.fp-heat-cell[data-heat='2'] { background-color: var(--fp-heat-2); }
-.fp-heat-cell[data-heat='3'] { background-color: var(--fp-heat-3); }
-.fp-heat-cell[data-heat='4'] { background-color: var(--fp-heat-4); }
-.fp-heat-cell[data-heat='5'] {
-  background-color: var(--fp-heat-5);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, #ffffff 34%, transparent), 0 0 7px var(--fp-heat-5-glow);
+.dark .footprint-cell[data-heat="1"],
+.dark .footprint-legend-dot[data-heat="1"],
+.dark .footprint-heat-fill[data-heat="1"] {
+  background-color: color-mix(in srgb, var(--nai-accent) 24%, var(--color-gray-900));
 }
-.fp-heat-cell:not(:disabled):hover {
-  transform: scale(1.24);
-  z-index: 6;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--fp-accent) 55%, transparent);
+.dark .footprint-cell[data-heat="2"],
+.dark .footprint-legend-dot[data-heat="2"],
+.dark .footprint-heat-fill[data-heat="2"] {
+  background-color: color-mix(in srgb, var(--nai-accent) 44%, var(--color-gray-900));
 }
-.fp-heat-cell[data-dimmed='true'] {
-  opacity: 0.22;
+.dark .footprint-cell[data-heat="3"],
+.dark .footprint-legend-dot[data-heat="3"],
+.dark .footprint-heat-fill[data-heat="3"] {
+  background-color: color-mix(in srgb, var(--nai-accent) 66%, var(--color-gray-900));
 }
-.fp-heat-cell[data-selected='true'] {
-  transform: scale(1.22);
-  z-index: 8;
-  box-shadow: 0 0 0 2px var(--nai-panel-solid-surface, #ffffff), 0 0 0 3.5px var(--fp-accent);
+.dark .footprint-cell[data-heat="4"],
+.dark .footprint-legend-dot[data-heat="4"],
+.dark .footprint-heat-fill[data-heat="4"] {
+  background-color: color-mix(in srgb, var(--nai-accent) 86%, var(--color-gray-900));
 }
-.dark .fp-heat-cell[data-selected='true'] {
-  box-shadow: 0 0 0 2px #11141b, 0 0 0 3.5px var(--fp-accent);
-}
-.fp-heat-cell[data-today='true']:not([data-selected='true']) {
-  box-shadow: 0 0 0 1.5px var(--fp-accent);
+.dark .footprint-cell[data-heat="5"],
+.dark .footprint-legend-dot[data-heat="5"],
+.dark .footprint-heat-fill[data-heat="5"] {
+  background-color: color-mix(in srgb, var(--nai-accent) 95%, var(--color-white));
 }
 
-/* 联动月度柱轨 */
-.fp-month-bar {
-  background: linear-gradient(
-    to top,
-    color-mix(in srgb, var(--fp-accent) 42%, transparent),
-    color-mix(in srgb, var(--fp-accent) 82%, transparent)
-  );
-  transition: transform 180ms var(--fp-ease), opacity 160ms var(--fp-ease), background-color 160ms var(--fp-ease);
-  transform-origin: bottom center;
-}
-.fp-month-bar[data-empty='true'] {
-  background: var(--fp-heat-0);
-}
-.fp-month-trigger:hover .fp-month-bar,
-.fp-month-trigger[data-active='true'] .fp-month-bar {
-  background: linear-gradient(to top, var(--fp-accent), var(--fp-accent-deep));
-  transform: scaleY(1.06);
-}
-.fp-month-trigger[data-dimmed='true'] {
-  opacity: 0.38;
+.footprint-legend-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
 }
 
-/* 悬停即时预览浮窗（Liquid Glass 风格） */
-.fp-hover-popover {
+.footprint-span-toggle button {
+  min-height: 26px !important;
+  line-height: 1.2;
+}
+
+/* 年视图热力框架：单元格自动维持正方形，限制单格最大宽防止活跃段少月时过分膨胀 */
+.footprint-year-frame {
+  --fp-gap: 4px;
+  --fp-axis: 20px;
+  --fp-cell-max: 34px;
+  box-sizing: border-box;
+  padding: 4px 4px 6px;
+  width: min(100%, calc(var(--fp-axis) + 16px + var(--fp-weeks, 53) * (var(--fp-cell-max) + var(--fp-gap))));
+  min-width: calc(var(--fp-axis) + 16px + var(--fp-weeks, 53) * 10px);
+}
+
+.footprint-month-rail {
+  display: grid;
+  grid-template-columns: repeat(var(--fp-weeks, 53), minmax(0, 1fr));
+  column-gap: var(--fp-gap);
+  margin-left: calc(var(--fp-axis) + 8px);
+  margin-bottom: 6px;
+}
+
+.footprint-month-bar[data-active="true"] {
+  background-color: color-mix(in srgb, var(--nai-accent) 72%, transparent);
+}
+.footprint-month-col:hover .footprint-month-bar[data-active="true"] {
+  background-color: var(--nai-accent);
+}
+.footprint-month-bar[data-active="false"] {
+  background-color: color-mix(in srgb, var(--color-gray-400) 20%, transparent);
+}
+
+.footprint-year-body {
+  display: grid;
+  grid-template-columns: var(--fp-axis) minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: stretch;
+}
+
+.footprint-weekday-axis {
+  display: grid;
+  grid-template-rows: repeat(7, minmax(0, 1fr));
+  row-gap: var(--fp-gap);
+  font-size: 10px;
+  color: var(--color-gray-400);
+  align-items: center;
+}
+
+.footprint-year-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--fp-weeks, 53), minmax(0, 1fr));
+  column-gap: var(--fp-gap);
+}
+
+.footprint-week-col {
+  display: grid;
+  grid-template-rows: repeat(7, minmax(0, 1fr));
+  row-gap: var(--fp-gap);
+}
+
+.footprint-cell {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 4px;
+  border: 0;
+  padding: 0;
+  outline: none;
+  transition: transform 120ms ease, opacity 120ms ease, box-shadow 120ms ease;
+}
+
+.footprint-cell:not(:disabled) {
+  cursor: pointer;
+}
+
+.footprint-cell:not(:disabled):hover,
+.footprint-cell:not(:disabled):focus-visible {
+  transform: scale(1.16);
+  z-index: 2;
+  box-shadow: 0 0 0 2px var(--color-white), 0 0 0 3.5px var(--nai-accent);
+}
+
+.dark .footprint-cell:not(:disabled):hover,
+.dark .footprint-cell:not(:disabled):focus-visible {
+  box-shadow: 0 0 0 2px var(--color-gray-900), 0 0 0 3.5px var(--nai-accent);
+}
+
+.footprint-cell[data-selected="true"] {
+  box-shadow: 0 0 0 2px var(--color-white), 0 0 0 4px var(--nai-accent);
+  z-index: 3;
+}
+.dark .footprint-cell[data-selected="true"] {
+  box-shadow: 0 0 0 2px var(--color-gray-900), 0 0 0 4px var(--nai-accent);
+}
+
+.footprint-cell[data-today="true"]:not([data-selected="true"]) {
+  box-shadow: inset 0 0 0 1.5px var(--nai-accent);
+}
+
+.footprint-cell[data-dimmed="true"] {
+  opacity: 0.25;
+}
+
+.footprint-cell--empty {
+  visibility: hidden;
   pointer-events: none;
-  background: color-mix(in srgb, var(--nai-panel-solid-surface, #ffffff) 88%, transparent);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
-  backdrop-filter: blur(18px) saturate(140%);
-  box-shadow: 0 16px 38px rgb(0 0 0 / 0.16), 0 1px 4px rgb(0 0 0 / 0.08);
-  animation: fp-pop-in 150ms var(--fp-ease) both;
-}
-.dark .fp-hover-popover {
-  background: color-mix(in srgb, var(--nai-panel-solid-surface, #171b24) 90%, transparent);
-  box-shadow: 0 18px 42px rgb(0 0 0 / 0.45), 0 0 0 1px rgb(255 255 255 / 0.08);
 }
 
-/* 当日画卷就地展开动画 */
-.fp-spotlight-enter {
-  animation: fp-slide-in 210ms var(--fp-ease) both;
-}
-
-/* 作品胶片带与海报卡片微动效 */
-.fp-film-tile {
-  transition: transform 200ms var(--fp-ease), box-shadow 200ms var(--fp-ease);
-}
-.fp-film-tile:hover {
-  transform: translateY(-3px) scale(1.03);
-  box-shadow: 0 10px 24px rgb(0 0 0 / 0.16);
-}
-
-.fp-poster-card img {
-  transition: transform 320ms var(--fp-ease);
-}
-.fp-poster-card:hover img {
-  transform: scale(1.05);
-}
-
-/* 排行榜占比底条 */
-.fp-rank-row {
-  position: relative;
-  overflow: hidden;
-  transition: background-color 160ms var(--fp-ease);
-}
-.fp-rank-fill {
+/* 作品卡渐变底衬与兜底字母背景 */
+.footprint-card-scrim {
   position: absolute;
-  inset: 0 auto 0 0;
-  background: var(--fp-bar-tint);
-  border-radius: inherit;
-  transition: width 320ms var(--fp-ease), background-color 160ms var(--fp-ease);
+  inset: 0;
   pointer-events: none;
-}
-.fp-rank-row:hover .fp-rank-fill {
-  background: var(--fp-bar-tint-hover);
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.62) 0%, rgba(0, 0, 0, 0.14) 38%, transparent 65%);
 }
 
-/* 顶部展示级超大数字 */
-.fp-hero-figure {
-  font-size: clamp(2.6rem, 4.8vw, 3.85rem);
-  line-height: 0.96;
-  letter-spacing: -0.04em;
-  font-variant-numeric: tabular-nums;
+.footprint-card-scrim--strong {
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.78) 0%, rgba(0, 0, 0, 0.24) 45%, transparent 72%);
 }
 
-/* 月视图日历画廊格 */
-.fp-calendar-tile {
-  transition: transform 160ms var(--fp-ease), box-shadow 180ms var(--fp-ease), border-color 160ms var(--fp-ease);
-}
-.fp-calendar-tile:not(:disabled):hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 22px rgb(0 0 0 / 0.12);
-}
-.fp-calendar-tile[data-selected='true'] {
-  box-shadow: 0 0 0 2px var(--fp-accent);
+.footprint-monogram {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--nai-accent) 20%, var(--color-gray-100)), color-mix(in srgb, var(--nai-accent) 8%, var(--color-gray-200)));
+  color: color-mix(in srgb, var(--nai-accent) 70%, var(--color-gray-700));
 }
 
-/* 审美词云标签交互 */
-.fp-tag-word {
-  transition: transform 150ms var(--fp-ease), color 150ms var(--fp-ease), background-color 150ms var(--fp-ease);
-}
-.fp-tag-word:hover {
-  transform: translateY(-1px);
-  background-color: var(--fp-bar-tint-hover);
-  color: var(--fp-accent);
+.dark .footprint-monogram {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--nai-accent) 26%, var(--color-gray-800)), color-mix(in srgb, var(--nai-accent) 10%, var(--color-gray-900)));
+  color: color-mix(in srgb, var(--nai-accent) 75%, var(--color-white));
 }
 
-@keyframes fp-pop-in {
-  from {
-    opacity: 0;
-    transform: translate(-50%, 4px) scale(0.97);
+/* 容器响应画廊：右侧 460px 详情侧栏打开时自动收缩列数，不挤压作品 */
+.footprint-highlights-grid {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.footprint-entity-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@container footprint-main (max-width: 1060px) {
+  .footprint-highlights-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
-  to {
-    opacity: 1;
-    transform: translate(-50%, 0) scale(1);
+  .footprint-entity-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
-@keyframes fp-slide-in {
-  from {
-    opacity: 0;
-    transform: translateY(-6px);
+@container footprint-main (max-width: 560px) {
+  .footprint-highlights-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
   }
-  to {
-    opacity: 1;
-    transform: translateY(0);
+  .footprint-entity-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
   }
 }
 
-/* 顶栏周期下拉：消除 Chromium 在 min-height 与 height 不等时的文字偏上错位 */
-.fp-period-select {
-  min-height: 0 !important;
-  height: 100% !important;
-  line-height: 1.25;
+/* 图片微缩放质感 */
+.footprint-card img {
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .fp-heat-cell,
-  .fp-month-bar,
-  .fp-hover-popover,
-  .fp-spotlight-enter,
-  .fp-film-tile,
-  .fp-poster-card img,
-  .fp-rank-fill,
-  .fp-calendar-tile,
-  .fp-tag-word {
-    transition: none !important;
-    animation: none !important;
-  }
+.footprint-card:hover img {
+  transform: scale(1.035);
 }
