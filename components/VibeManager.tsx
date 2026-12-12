@@ -1133,8 +1133,8 @@ export const VibeManager: React.FC<VibeManagerProps> = ({
                               : 'border-gray-200/90 bg-gray-50/40 dark:border-gray-800 dark:bg-gray-950/30'
                         }`}
                       >
-                        <div className="flex items-stretch gap-2.5">
-                          <div className="flex items-center gap-1 self-stretch">
+                        <div className="flex items-center gap-2.5">
+                          <div className="flex items-center gap-1">
                             <span className="cursor-grab text-gray-300 hover:text-gray-500 dark:text-gray-600" title={t('拖动排序')}>
                               <GripVertical className="h-3.5 w-3.5" />
                             </span>
@@ -1142,7 +1142,7 @@ export const VibeManager: React.FC<VibeManagerProps> = ({
                               type="button"
                               onClick={() => asset && setDetail(asset)}
                               disabled={!asset}
-                              className="appearance-media ref-slot-thumb--vibe relative shrink-0 overflow-hidden rounded-xl bg-black/[0.04] dark:bg-white/[0.04]"
+                              className={`appearance-media ref-slot-thumb--vibe relative shrink-0 overflow-hidden rounded-xl ${thumb ? '' : 'aspect-[2/3] bg-black/[0.04] dark:bg-white/[0.04]'}`}
                               title={slot.vibeName || asset?.name}
                             >
                               {thumb ? (

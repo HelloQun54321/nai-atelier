@@ -112,42 +112,39 @@
   }
 }
 
-/* 槽位卡预览图：随右侧参数区自然撑满高度，完整展示原图不裁切 */
+/* 槽位卡预览图：放大至饱满 2:3 尺寸，圆角紧贴原图本身，不留上下灰空 */
 .ref-slot-thumb {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  align-self: stretch;
-  min-width: 64px;
-  max-width: 112px;
-  min-height: 84px;
+  align-self: center;
+  width: 104px;
 }
 .ref-slot-thumb--vibe {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  align-self: stretch;
-  min-width: 56px;
-  max-width: 96px;
-  min-height: 76px;
+  align-self: center;
+  width: 92px;
 }
 .ref-slot-thumb img,
 .ref-slot-thumb--vibe img {
   display: block;
-  max-height: 136px;
-  width: auto;
-  max-width: 100%;
-  height: 100%;
+  width: 100%;
+  height: auto;
+  max-height: 168px;
   object-fit: contain;
+  border-radius: 0.75rem;
 }
-@container ref-studio (max-width: 390px) {
+.ref-slot-thumb--vibe img {
+  max-height: 152px;
+}
+@container ref-studio (max-width: 400px) {
   .ref-slot-thumb {
-    min-width: 48px;
-    max-width: 76px;
+    width: 76px;
   }
   .ref-slot-thumb--vibe {
-    min-width: 44px;
-    max-width: 68px;
+    width: 68px;
   }
 }
 

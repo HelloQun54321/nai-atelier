@@ -777,12 +777,12 @@ export const CharacterReferenceManager: React.FC<Props> = ({
                               : 'border-gray-200/90 bg-gray-50/40 dark:border-gray-800 dark:bg-gray-950/30'
                         }`}
                       >
-                        <div className="flex items-stretch gap-3">
+                        <div className="flex items-center gap-3">
                           <button
                             type="button"
                             onClick={() => asset && setDetail(asset)}
                             disabled={!asset}
-                            className="appearance-media ref-slot-thumb relative shrink-0 overflow-hidden rounded-xl bg-black/[0.04] dark:bg-white/[0.04]"
+                            className="appearance-media ref-slot-thumb relative shrink-0 overflow-hidden rounded-xl"
                             title={slot.assetName || asset?.name}
                           >
                             <img src={thumb} alt={slot.assetName || ''} loading="eager" />
