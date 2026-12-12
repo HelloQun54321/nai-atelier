@@ -1,6 +1,6 @@
 import React, { useMemo, useRef } from 'react';
 import {
-  Archive, Check, FolderKanban, FolderOpen, Layers, Palette, Shirt,
+  Archive, Check, FolderKanban, FolderOpen, Layers, Palette, Pencil, Shirt,
   SlidersHorizontal, Sparkles, User, type LucideIcon,
 } from 'lucide-react';
 import { t, useLanguage } from '../../services/i18n';
@@ -388,6 +388,8 @@ interface ReferenceInspectorShellProps {
   title: string;
   imageUrl?: string;
   onBack: () => void;
+  /** 顶栏名称就地编辑：失焦或回车即保存，避免顶栏与表单重复展示名称。 */
+  onRename?: (nextName: string) => Promise<void>;
   notify: (message: string, type?: 'success' | 'error') => void;
   headerAction?: React.ReactNode;
   children: React.ReactNode;
@@ -395,20 +397,62 @@ interface ReferenceInspectorShellProps {
 
 /** 左半屏内联详情检查器：覆盖在参考区内部，不遮挡右半屏成图和生成按钮。 */
 export const ReferenceInspectorShell: React.FC<ReferenceInspectorShellProps> = ({
-  title, imageUrl, onBack, notify, headerAction, children,
+  title, imageUrl, onBack, onRename, notify, headerAction, children,
 }) => {
   useLanguage();
+  const [nameDraft, setNameDraft] = React.useState(title);
+  const [renaming, setRenaming] = React.useState(false);
+
+  React.useEffect(() => {
+    setNameDraft(title);
+  }, [title]);
+
+  const commitRename = async () => {
+    if (!onRename || renaming) return;
+    const trimmed = nameDraft.trim();
+    if (!trimmed) { setNameDraft(title); return; }
+    if (trimmed === title) return;
+    setRenaming(true);
+    try {
+      await onRename(trimmed);
+    } catch (error: any) {
+      setNameDraft(title);
+      notify(error?.message || t('保存失败'), 'error');
+    } finally {
+      setRenaming(false);
+    }
+  };
+
   return (
-    <div className="ref-inspector-enter flex flex-col gap-4">
+    <div className="ref-inspector-enter flex flex-col gap-3.5">
       <div className="flex items-center justify-between gap-2 border-b border-gray-200/80 pb-2.5 dark:border-gray-800">
-        <div className="flex min-w-0 items-center gap-2">
-          <BackButton onClick={onBack} className="mobile-touch" />
-          <h3 className="truncate text-sm font-bold text-gray-900 dark:text-white" title={title}>{title}</h3>
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <BackButton onClick={onBack} className="mobile-touch shrink-0" />
+          <h3 className="sr-only">{title}</h3>
+          {onRename ? (
+            <div className="group/name relative flex min-w-0 flex-1 items-center">
+              <input
+                value={nameDraft}
+                disabled={renaming}
+                aria-label={t('名称')}
+                onChange={event => setNameDraft(event.target.value)}
+                onBlur={() => void commitRename()}
+                onKeyDown={event => {
+                  if (event.key === 'Enter') event.currentTarget.blur();
+                  if (event.key === 'Escape') { event.stopPropagation(); setNameDraft(title); event.currentTarget.blur(); }
+                }}
+                className="h-8 w-full min-w-0 truncate rounded-lg border border-transparent bg-transparent pl-2 pr-7 text-sm font-bold text-gray-900 outline-none transition-colors hover:border-gray-200/90 hover:bg-white/75 focus:border-indigo-500 focus:bg-white dark:text-white dark:hover:border-gray-700 dark:hover:bg-gray-900/70 dark:focus:bg-gray-900"
+              />
+              <Pencil className="pointer-events-none absolute right-2 h-3 w-3 text-gray-400 opacity-50 transition-opacity group-hover/name:opacity-100" aria-hidden="true" />
+            </div>
+          ) : (
+            <span className="truncate text-sm font-bold text-gray-900 dark:text-white" title={title}>{title}</span>
+          )}
         </div>
-        {headerAction && <div className="flex shrink-0 items-center gap-2">{headerAction}</div>}
+        {headerAction && <div className="flex shrink-0 items-center gap-1.5">{headerAction}</div>}
       </div>
 
-      <div className="grid items-start gap-4 sm:grid-cols-[minmax(160px,220px)_minmax(0,1fr)]">
+      <div className="grid items-start gap-4 sm:grid-cols-[minmax(140px,min(42%,240px))_minmax(0,1fr)]">
         <div className="appearance-media self-start overflow-hidden rounded-xl border border-gray-200/70 bg-black/5 dark:border-gray-800 dark:bg-black/30">
           {imageUrl ? (
             <ViewableImage
@@ -416,7 +460,7 @@ export const ReferenceInspectorShell: React.FC<ReferenceInspectorShellProps> = (
               alt={title}
               filename={`${title}.png`}
               notify={notify}
-              className="max-h-[340px] w-full object-contain"
+              className="max-h-[360px] w-full object-contain"
             />
           ) : (
             <div className="flex aspect-[3/4] items-center justify-center px-4 text-center text-xs text-gray-500">
@@ -424,10 +468,100 @@ export const ReferenceInspectorShell: React.FC<ReferenceInspectorShellProps> = (
             </div>
           )}
         </div>
-        <div className="min-w-0 space-y-4">
+        <div className="appearance-group min-w-0 divide-y divide-gray-100 rounded-2xl border border-gray-200/90 bg-white/90 px-3.5 py-3 dark:divide-gray-800/80 dark:border-gray-800 dark:bg-gray-900/80">
           {children}
         </div>
       </div>
+    </div>
+  );
+};
+
+interface InspectorDefaultsSectionProps {
+  strength: number;
+  fidelity?: number;
+  strengthMin: number;
+  strengthMax: number;
+  fidelityMin?: number;
+  fidelityMax?: number;
+  allowUnboundedStrength?: boolean;
+  onSave: (strength: number, fidelity?: number) => Promise<void>;
+}
+
+/** 详情内联默认参数滑轨：与模式/目录一致，拖动或输入后自动防抖保存，无冗余副标题与保存按钮。 */
+export const InspectorDefaultsSection: React.FC<InspectorDefaultsSectionProps> = ({
+  strength, fidelity, strengthMin, strengthMax, fidelityMin = -1, fidelityMax = 2,
+  allowUnboundedStrength = false, onSave,
+}) => {
+  useLanguage();
+  const fallbackStrength = allowUnboundedStrength ? 0.6 : 1;
+  const safeStrength = Number.isFinite(strength) ? strength : fallbackStrength;
+  const safeFidelity = fidelity === undefined ? undefined : (Number.isFinite(fidelity) ? fidelity : 1);
+  const [curStrength, setCurStrength] = React.useState(safeStrength);
+  const [curFidelity, setCurFidelity] = React.useState(safeFidelity);
+  const [savedFlag, setSavedFlag] = React.useState(false);
+  const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const savedTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onSaveRef = React.useRef(onSave);
+  onSaveRef.current = onSave;
+
+  React.useEffect(() => { setCurStrength(safeStrength); }, [safeStrength]);
+  React.useEffect(() => { setCurFidelity(safeFidelity); }, [safeFidelity]);
+  React.useEffect(() => () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+  }, []);
+
+  const scheduleSave = (nextStrength: number, nextFidelity: number | undefined) => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      void onSaveRef.current(nextStrength, nextFidelity).then(() => {
+        setSavedFlag(true);
+        if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+        savedTimerRef.current = setTimeout(() => setSavedFlag(false), 1200);
+      }).catch(() => undefined);
+    }, 320);
+  };
+
+  return (
+    <div className="space-y-2 py-2.5 first:pt-0 last:pb-0">
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-bold text-gray-700 dark:text-gray-200">{t('默认参数')}</span>
+        {savedFlag && (
+          <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+            <Check className="h-3 w-3" aria-hidden="true" />
+            {t('已保存')}
+          </span>
+        )}
+      </div>
+      <StudioSlider
+        label={t('强度')}
+        ariaLabel={t('默认强度')}
+        value={curStrength}
+        min={allowUnboundedStrength ? Math.min(-1, curStrength) : strengthMin}
+        max={allowUnboundedStrength ? Math.max(1, curStrength) : strengthMax}
+        step={0.05}
+        defaultValue={allowUnboundedStrength ? 0.6 : 1}
+        allowUnboundedInput={allowUnboundedStrength}
+        onChange={next => {
+          setCurStrength(next);
+          scheduleSave(next, curFidelity);
+        }}
+      />
+      {curFidelity !== undefined && (
+        <StudioSlider
+          label={t('保真')}
+          ariaLabel={t('默认保真度')}
+          value={curFidelity}
+          min={fidelityMin}
+          max={fidelityMax}
+          step={0.05}
+          defaultValue={1}
+          onChange={next => {
+            setCurFidelity(next);
+            scheduleSave(curStrength, next);
+          }}
+        />
+      )}
     </div>
   );
 };

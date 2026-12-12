@@ -1,8 +1,8 @@
 import { t, useLanguage } from '../services/i18n';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Archive, ChevronDown, ChevronUp, Clipboard, CopyPlus, DoorClosed, DoorOpen, FolderKanban,
-  FolderOpen, FolderPlus, ImagePlus, Search, Shirt, Trash2, Upload, X,
+  Archive, ArchiveRestore, ChevronDown, ChevronUp, Clipboard, CopyPlus, DoorClosed, DoorOpen, FolderKanban,
+  FolderOpen, FolderPlus, ImagePlus, Plus, Search, Shirt, Trash2, Upload, X,
 } from 'lucide-react';
 import { CharacterReferenceAsset, CharacterReferenceSelection, ImageEditOperation, NAIParams } from '../types';
 import { characterReferenceService } from '../services/characterReferenceService';
@@ -10,7 +10,6 @@ import { getRuntimeNaiModelInfo } from '../services/naiModels';
 import { useNaiRuntime } from '../services/naiRuntime';
 import { useConfirmDialog } from './ConfirmDialog';
 import { InlineSpinner, PageSpinner, ToolbarButton } from './DesignSystem';
-import { AssetDefaultsForm } from './AssetDefaultsForm';
 import { getPastedImageFile, isTextPasteTarget, readClipboardImage } from '../services/imageClipboard';
 import { MAX_CHARACTER_REFERENCES } from '../services/characterReferenceTypes';
 import { filterEffectiveCharacterReferences, isPreferSameOutfitEnabled } from '../services/preciseReferenceProtocol.mjs';
@@ -29,7 +28,7 @@ import {
 } from '../services/referenceDraftUsage';
 import { IMAGE_CARD_ACTION_CLASS } from './ImageShareActions';
 import {
-  REFERENCE_MODE_META, ReferenceGalleryCard, ReferenceGalleryGrid,
+  InspectorDefaultsSection, REFERENCE_MODE_META, ReferenceGalleryCard, ReferenceGalleryGrid,
   ReferenceInspectorShell, StudioSlider, getReferenceModeMeta, type ReferenceLibraryView,
 } from './reference/ReferenceStudioShared';
 
@@ -513,20 +512,45 @@ export const CharacterReferenceManager: React.FC<Props> = ({
           title={detail.name}
           imageUrl={detail.originalImageUrl}
           onBack={() => setDetail(null)}
+          onRename={async nextName => {
+            const session = sessionRef.current;
+            const result = await characterReferenceService.rename(detail.id, nextName, detail.defaultStrength, detail.defaultFidelity);
+            if (session !== sessionRef.current) return;
+            setDetail(current => current?.id === result.item.id ? result.item : current);
+            await load();
+          }}
           notify={notify}
-          headerAction={!detail.archived && (
-            <ToolbarButton
-              tone={detailSelected ? 'neutral' : 'primary'}
-              onClick={() => addAsset(detail)}
-              className="mobile-touch !h-8 !px-3 text-xs"
-            >
-              {detailSelected ? t('移出本次') : t('加入本次')}
-            </ToolbarButton>
+          headerAction={(
+            <>
+              {!detail.archived && (
+                <ToolbarButton
+                  tone={detailSelected ? 'neutral' : 'primary'}
+                  onClick={() => addAsset(detail)}
+                  className="mobile-touch !h-8 !px-3 text-xs"
+                >
+                  {detailSelected ? t('移出本次') : t('加入本次')}
+                </ToolbarButton>
+              )}
+              <button
+                type="button"
+                disabled={Boolean(deletingId)}
+                onClick={() => detail.archived ? void restoreDetail() : void archiveDetail()}
+                aria-label={detail.archived ? t('恢复到资料库') : t('归档')}
+                title={detail.archived ? t('恢复到资料库') : t('归档')}
+                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border transition-colors disabled:opacity-40 ${
+                  detail.archived
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
+                    : 'border-gray-200/90 bg-white/85 text-gray-500 hover:border-red-300 hover:bg-red-50 hover:text-red-600 dark:border-gray-800 dark:bg-gray-900/75 dark:text-gray-400 dark:hover:border-red-900 dark:hover:bg-red-950/40 dark:hover:text-red-400'
+                }`}
+              >
+                {detail.archived ? <ArchiveRestore className="h-3.5 w-3.5" aria-hidden="true" /> : <Archive className="h-3.5 w-3.5" aria-hidden="true" />}
+              </button>
+            </>
           )}
         >
-          {/* 模式归属（可多选，支持跨模式互通） */}
-          <div className="space-y-1.5">
-            <span className="block text-xs font-bold text-gray-500 dark:text-gray-400">{t('适用模式')}</span>
+          {/* 适用模式（可多选，实底高对比态，点击即时生效） */}
+          <div className="space-y-2 py-2.5 first:pt-0 last:pb-0">
+            <span className="block text-xs font-bold text-gray-700 dark:text-gray-200">{t('适用模式')}</span>
             <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('适用模式')}>
               {REFERENCE_MODE_META.map(({ value, shortLabel, Icon }) => {
                 const owned = getReferenceAssetModes(folderStore.state, detail.id).includes(value);
@@ -537,10 +561,10 @@ export const CharacterReferenceManager: React.FC<Props> = ({
                     aria-pressed={owned}
                     disabled={!folderStore.ready || folderStore.busy || Boolean(folderStore.error)}
                     onClick={() => void assignModeToAsset(detail.id, value, !owned)}
-                    className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors disabled:opacity-40 ${
+                    className={`inline-flex h-7.5 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors disabled:opacity-40 ${
                       owned
-                        ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-500/70 dark:bg-indigo-950/50 dark:text-indigo-300'
-                        : 'border-gray-200 bg-white text-gray-600 hover:border-indigo-300 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-300'
+                        ? 'bg-indigo-600 text-white shadow-xs dark:bg-indigo-500'
+                        : 'bg-gray-100/90 text-gray-600 hover:bg-indigo-50 hover:text-indigo-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-indigo-950/50'
                     }`}
                   >
                     <Icon className="h-3.5 w-3.5" aria-hidden="true" />
@@ -551,53 +575,65 @@ export const CharacterReferenceManager: React.FC<Props> = ({
             </div>
           </div>
 
-          <AssetDefaultsForm
+          {/* 默认参数（按当前模型自动显隐保真度，改动即存） */}
+          <InspectorDefaultsSection
             key={detail.id}
-            name={detail.name}
             strength={detail.defaultStrength}
-            fidelity={detail.defaultFidelity}
-            min={-1}
-            max={2}
-            strengthMax={5}
-            onSave={async (name, strength, fidelity) => {
+            fidelity={showFidelity ? detail.defaultFidelity : undefined}
+            strengthMin={-1}
+            strengthMax={strengthMax}
+            onSave={async (nextStrength, nextFidelity) => {
               const session = sessionRef.current;
-              const result = await characterReferenceService.rename(detail.id, name, strength, fidelity);
+              const result = await characterReferenceService.rename(
+                detail.id,
+                detail.name,
+                nextStrength,
+                nextFidelity ?? detail.defaultFidelity,
+              );
               if (session !== sessionRef.current) return;
               setDetail(current => current?.id === result.item.id ? result.item : current);
               await load();
             }}
           />
 
-          <ReferenceFolderChecklist store={folderStore} assetId={detail.id} notify={notify} />
-
-          <div className="space-y-2.5 pt-1">
-            <ToolbarButton
-              tone={detail.archived ? 'save' : 'danger'}
-              disabled={Boolean(deletingId)}
-              onClick={() => detail.archived ? void restoreDetail() : void archiveDetail()}
-              className="mobile-touch w-full"
-            >
-              {detail.archived ? t('恢复到资料库') : t('归档')}
-            </ToolbarButton>
-            {detail.archived && (
-              <>
-                <ReferenceUsageNotice
-                  loading={refUsage.id === detail.id && refUsage.loading}
-                  error={refUsage.id === detail.id && refUsage.error}
-                  report={detailUsageReport}
-                  onRetry={() => void loadDetailReferences(detail.id)}
-                />
-                <ToolbarButton
-                  tone="danger"
-                  disabled={Boolean(deletingId || busyId)}
-                  onClick={() => void deleteDetail()}
-                  className="mobile-touch w-full"
+          {/* 目录归属（空目录时提供轻入口，不再消失） */}
+          <div className="py-2.5 first:pt-0 last:pb-0">
+            {folderTree.length > 0 ? (
+              <ReferenceFolderChecklist store={folderStore} assetId={detail.id} notify={notify} />
+            ) : (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-gray-700 dark:text-gray-200">{t('所在目录')}</span>
+                <button
+                  type="button"
+                  disabled={!folderStore.ready}
+                  onClick={() => setFolderDialog(true)}
+                  className="inline-flex h-7 items-center gap-1 rounded-lg bg-gray-100/90 px-2.5 text-xs font-semibold text-gray-600 hover:bg-indigo-50 hover:text-indigo-600 disabled:opacity-40 dark:bg-gray-800 dark:text-gray-300"
                 >
-                  {deletingId === detail.id ? t('删除中…') : t('永久删除这张参考')}
-                </ToolbarButton>
-              </>
+                  <Plus className="h-3 w-3" aria-hidden="true" />
+                  <span>{t('新建目录')}</span>
+                </button>
+              </div>
             )}
           </div>
+
+          {detail.archived && (
+            <div className="space-y-2.5 py-2.5 first:pt-0 last:pb-0">
+              <ReferenceUsageNotice
+                loading={refUsage.id === detail.id && refUsage.loading}
+                error={refUsage.id === detail.id && refUsage.error}
+                report={detailUsageReport}
+                onRetry={() => void loadDetailReferences(detail.id)}
+              />
+              <ToolbarButton
+                tone="danger"
+                disabled={Boolean(deletingId || busyId)}
+                onClick={() => void deleteDetail()}
+                className="mobile-touch w-full !h-9 text-xs"
+              >
+                {deletingId === detail.id ? t('删除中…') : t('永久删除这张参考')}
+              </ToolbarButton>
+            </div>
+          )}
         </ReferenceInspectorShell>
       ) : (
         <>
