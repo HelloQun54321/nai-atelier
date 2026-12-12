@@ -112,23 +112,42 @@
   }
 }
 
-/* 槽位卡在极窄容器下缩小缩略图留出右侧调参宽度 */
+/* 槽位卡预览图：随右侧参数区自然撑满高度，完整展示原图不裁切 */
 .ref-slot-thumb {
-  width: 58px;
-  height: 76px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  min-width: 64px;
+  max-width: 112px;
+  min-height: 84px;
 }
 .ref-slot-thumb--vibe {
-  width: 50px;
-  height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  min-width: 56px;
+  max-width: 96px;
+  min-height: 76px;
+}
+.ref-slot-thumb img,
+.ref-slot-thumb--vibe img {
+  display: block;
+  max-height: 136px;
+  width: auto;
+  max-width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 @container ref-studio (max-width: 390px) {
   .ref-slot-thumb {
-    width: 46px;
-    height: 62px;
+    min-width: 48px;
+    max-width: 76px;
   }
   .ref-slot-thumb--vibe {
-    width: 42px;
-    height: 56px;
+    min-width: 44px;
+    max-width: 68px;
   }
 }
 

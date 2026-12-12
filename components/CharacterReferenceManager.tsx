@@ -744,10 +744,10 @@ export const CharacterReferenceManager: React.FC<Props> = ({
                         key={`${slot.assetId}-${index}`}
                         type="button"
                         onClick={() => setSlotsCollapsed(false)}
-                        className="group relative h-14 w-11 overflow-hidden rounded-lg border border-gray-200 bg-gray-100 dark:border-gray-700 dark:bg-gray-800"
+                        className="group relative h-14 w-12 overflow-hidden rounded-lg border border-gray-200 bg-black/[0.04] dark:border-gray-700 dark:bg-white/[0.04]"
                         title={slot.assetName || asset?.name}
                       >
-                        <img src={thumb} alt={slot.assetName || ''} loading="eager" className="h-full w-full object-cover" />
+                        <img src={thumb} alt={slot.assetName || ''} loading="eager" className="h-full w-full object-contain" />
                         <span className="absolute left-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-indigo-600 px-1 text-[10px] font-bold text-white">
                           {index + 1}
                         </span>
@@ -777,15 +777,15 @@ export const CharacterReferenceManager: React.FC<Props> = ({
                               : 'border-gray-200/90 bg-gray-50/40 dark:border-gray-800 dark:bg-gray-950/30'
                         }`}
                       >
-                        <div className="flex gap-2.5">
+                        <div className="flex items-stretch gap-3">
                           <button
                             type="button"
                             onClick={() => asset && setDetail(asset)}
                             disabled={!asset}
-                            className="appearance-media ref-slot-thumb relative shrink-0 overflow-hidden rounded-lg bg-gray-200 dark:bg-gray-800"
+                            className="appearance-media ref-slot-thumb relative shrink-0 overflow-hidden rounded-xl bg-black/[0.04] dark:bg-white/[0.04]"
                             title={slot.assetName || asset?.name}
                           >
-                            <img src={thumb} alt={slot.assetName || ''} loading="eager" className="h-full w-full object-cover" />
+                            <img src={thumb} alt={slot.assetName || ''} loading="eager" />
                             <span className="absolute left-1 top-1 flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-indigo-600 px-1 text-[10px] font-bold text-white shadow">
                               {index + 1}
                             </span>

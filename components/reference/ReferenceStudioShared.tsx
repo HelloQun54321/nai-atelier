@@ -302,7 +302,7 @@ export const ReferenceGalleryCard: React.FC<ReferenceGalleryCardProps> = ({
             <SmartImage
               src={imageUrl}
               alt={name}
-              className="h-full w-full object-cover"
+              className="h-full w-full object-contain"
               onLoad={event => {
                 const img = event.currentTarget;
                 if (img.naturalWidth > 0 && img.naturalHeight > 0) {

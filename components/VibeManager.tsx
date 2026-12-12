@@ -1088,11 +1088,11 @@ export const VibeManager: React.FC<VibeManagerProps> = ({
                         key={`${slot.vibeId}-${index}`}
                         type="button"
                         onClick={() => setSlotsCollapsed(false)}
-                        className="relative h-14 w-11 overflow-hidden rounded-lg border border-gray-200 bg-gray-100 dark:border-gray-700 dark:bg-gray-800"
+                        className="relative h-14 w-12 overflow-hidden rounded-lg border border-gray-200 bg-black/[0.04] dark:border-gray-700 dark:bg-white/[0.04]"
                         title={slot.vibeName || asset?.name}
                       >
                         {thumb ? (
-                          <img src={thumb} alt={slot.vibeName || ''} loading="eager" className="h-full w-full object-cover" />
+                          <img src={thumb} alt={slot.vibeName || ''} loading="eager" className="h-full w-full object-contain" />
                         ) : (
                           <span className="flex h-full w-full items-center justify-center text-[10px] text-gray-400">V</span>
                         )}
@@ -1133,8 +1133,8 @@ export const VibeManager: React.FC<VibeManagerProps> = ({
                               : 'border-gray-200/90 bg-gray-50/40 dark:border-gray-800 dark:bg-gray-950/30'
                         }`}
                       >
-                        <div className="flex gap-2.5">
-                          <div className="flex flex-col items-center justify-center gap-1">
+                        <div className="flex items-stretch gap-2.5">
+                          <div className="flex items-center gap-1 self-stretch">
                             <span className="cursor-grab text-gray-300 hover:text-gray-500 dark:text-gray-600" title={t('拖动排序')}>
                               <GripVertical className="h-3.5 w-3.5" />
                             </span>
@@ -1142,11 +1142,11 @@ export const VibeManager: React.FC<VibeManagerProps> = ({
                               type="button"
                               onClick={() => asset && setDetail(asset)}
                               disabled={!asset}
-                              className="appearance-media ref-slot-thumb--vibe relative shrink-0 overflow-hidden rounded-lg bg-gray-200 dark:bg-gray-800"
+                              className="appearance-media ref-slot-thumb--vibe relative shrink-0 overflow-hidden rounded-xl bg-black/[0.04] dark:bg-white/[0.04]"
                               title={slot.vibeName || asset?.name}
                             >
                               {thumb ? (
-                                <img src={thumb} alt={slot.vibeName || ''} loading="eager" className="h-full w-full object-cover" />
+                                <img src={thumb} alt={slot.vibeName || ''} loading="eager" />
                               ) : (
                                 <span className="flex h-full w-full items-center justify-center text-[10px] font-semibold text-gray-400">{t('编码')}</span>
                               )}
