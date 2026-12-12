@@ -24,6 +24,8 @@ interface DetailSidePanelProps {
   sourceUrl?: string;
   headerActions?: React.ReactNode;
   onClose: () => void;
+  /** 桌面端关闭按钮的可访问名称（默认「关闭」）。 */
+  closeLabel?: string;
   /** 覆盖形态下的返回按钮（移动端历史层） */
   onBack?: () => void;
   /** 面板滚动容器 ref（部分页面用于缓存滚动位置） */
@@ -33,7 +35,7 @@ interface DetailSidePanelProps {
   children: React.ReactNode;
 }
 
-export const DetailSidePanel: React.FC<DetailSidePanelProps> = ({ open, title, sensitiveTitle = false, subInfo, sourceUrl, headerActions, onClose, onBack, bodyRef, onBodyScroll, children }) => (
+export const DetailSidePanel: React.FC<DetailSidePanelProps> = ({ open, title, sensitiveTitle = false, subInfo, sourceUrl, headerActions, onClose, closeLabel, onBack, bodyRef, onBodyScroll, children }) => (
   <aside
     data-safe-mode-work={sensitiveTitle ? 'true' : undefined}
     data-agent-page-scope={open ? 'detail' : undefined}
@@ -53,7 +55,7 @@ export const DetailSidePanel: React.FC<DetailSidePanelProps> = ({ open, title, s
       <div className="flex flex-none items-center gap-2">
         {sourceUrl && <IconLink label={t("查看原帖")} href={sourceUrl} target="_blank" rel="noreferrer"><ExternalLink /></IconLink>}
         {headerActions}
-        <CloseButton data-agent-action="browse" onClick={onClose} className="aitag-detail-close hidden lg:inline-flex" />
+        <CloseButton data-agent-action="browse" label={closeLabel} onClick={onClose} className="aitag-detail-close hidden lg:inline-flex" />
       </div>
     </header>
     <div ref={bodyRef} onScroll={onBodyScroll} className="min-h-0 flex-1 overflow-y-auto p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] lg:pb-4">{children}</div>

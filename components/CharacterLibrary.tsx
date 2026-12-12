@@ -2,7 +2,7 @@ import { useGalleryFrostedCaption } from '../services/appearancePreferences';
 import { collectionSnapshot, collectionTargetActive, ensureCollection, readLegacyFavoriteIds, subscribeCollection, toggleCollectionTarget } from '../services/collectionFavorites';
 import { t, useLanguage, getLanguage } from '../services/i18n';
 import { PressRevealSurface } from './PressRevealSurface';
-import { ImageLightbox, ViewableImage } from './ImageLightbox';
+import { ViewableImage } from './ImageLightbox';
 import { useImageRatios } from './useImageRatios';
 import { appearanceScrollBehavior } from '../services/appearancePreferences';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -23,15 +23,16 @@ import {
 } from '../services/tagDictionary';
 import { useConfirmDialog } from './ConfirmDialog';
 import { ImageActivityContext, SmartImage } from './SmartImage';
-import { MobileDetailView, MobileOverflowMenu } from './MobileUI';
+import { MobileOverflowMenu } from './MobileUI';
+import { DetailImageStage, DetailSidePanel } from './DetailPanel';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { IMAGE_CARD_ACTION_CLASS, IMAGE_CARD_ACTION_TONE, ImageShareActions, ImageShareOverlay } from './ImageShareActions';
 import { ImageCardActions } from './ImageCardActions';
 import { getMobileOriginalUrl } from '../services/mobileImageCache';
 import { mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
-import { Check, ChevronDown, Dice5, Heart, LoaderCircle, Pencil, Plus, Settings2, Tag, Trash2, UserRound } from 'lucide-react';
-import { InlineSpinner, PageSpinner, ToolbarButton, ToolbarSearch, WorkspaceChrome, WorkspaceToolbar, EmptyState } from './DesignSystem';
+import { Check, ChevronDown, Copy, Dice5, FlaskConical, Heart, LoaderCircle, Pencil, Plus, Settings2, Tag, Trash2, UserRound } from 'lucide-react';
+import { CloseButton, InlineSpinner, PageSpinner, ToolbarButton, ToolbarLink, ToolbarSearch, WorkspaceChrome, WorkspaceToolbar, EmptyState } from './DesignSystem';
 import { useModalA11y } from './useModalA11y';
 import { FilterPanelFooter, FilterToggleButton, TOOLBAR_FIELD_CLASS, TOOLBAR_LABEL_CLASS, ToolbarPopover } from './ToolbarPopover';
 import { ToolbarCountBadge } from './ToolbarCountBadge';
@@ -291,12 +292,6 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
   const [lightboxCard, setLightbox] = useState<CharacterCard | null>(null);
   const lightboxChain = lightboxCard?.kind === 'catalog' ? persistedCatalog.get((lightboxCard.tagName || '').toLowerCase()) : customChains.find(chain => chain.id === lightboxCard?.chain?.id);
   const lightbox = lightboxChain && lightboxCard ? { ...lightboxCard, name: lightboxCard.kind === 'custom' ? lightboxChain.name : lightboxCard.name, previewImage: lightboxChain.previewImage, chain: lightboxChain } : lightboxCard;
-  const [desktopPreview, setDesktopPreview] = useState(() => window.innerWidth >= 768);
-  useEffect(() => {
-    const resize = () => setDesktopPreview(window.innerWidth >= 768);
-    window.addEventListener('resize', resize);
-    return () => window.removeEventListener('resize', resize);
-  }, []);
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState('');
   const [newDescription, setNewDescription] = useState('');
@@ -873,7 +868,8 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
 
       </WorkspaceChrome>
       <div data-workspace-body className="flex min-h-0 flex-1 flex-col md:flex-row">{groups.navigation}
-      <div ref={scrollRef} onScroll={() => { selectionAnchor.onScroll(); onScrollRestore(); }} className="workspace-scroll-viewport relative min-w-0 flex-1 overflow-y-auto p-4 pb-28 md:p-6 md:pb-24">
+      <div className={`aitag-split relative grid min-h-0 min-w-0 flex-1 grid-cols-1 ${lightbox ? 'lg:grid-cols-[minmax(0,1fr)_460px]' : ''}`}>
+      <div ref={scrollRef} onScroll={() => { selectionAnchor.onScroll(); onScrollRestore(); }} className={`${lightbox ? 'hidden lg:block' : 'block'} workspace-scroll-viewport relative min-w-0 overflow-y-auto p-4 pb-28 md:p-6 md:pb-24`}>
         {imageDisplay.layout === 'masonry' ? (
           <ShortestColumnMasonry<CharacterCardGroup>
             resetKey={resultKey}
@@ -918,34 +914,69 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
           />
         )}
       </div>
-
+      {lightbox && (
+        <DetailSidePanel
+          open
+          title={lightbox.name || t("角色详情")}
+          subInfo={lightbox.tagName}
+          sensitiveTitle
+          sourceUrl={lightbox.kind === 'catalog' && lightbox.tagName ? getDanbooruPostsUrl(lightbox.tagName) : undefined}
+          onBack={() => setLightbox(null)}
+          onClose={() => setLightbox(null)}
+        >
+          <div className="space-y-4">
+            {lightbox.kind === 'catalog' && lightbox.tagName ? (
+              <PressRevealSurface touchActions="bar" className="group relative overflow-hidden rounded-2xl bg-black/5 dark:bg-black/30" style={{ aspectRatio: cardRatios[lightbox.key] || 2 / 3 }}>
+                <DanbooruCover tag={lightbox.tagName} kind="character" alt={lightbox.name} fixedSrc={lightbox.previewImage} showSourceBadge={false} imageClassName="w-full object-contain" notify={notify} onEdit={() => editCatalog(lightbox)} favoritePending={linkVariantFavorites && !groupCatalogReady} favoriteVariants={favoriteVariants(lightbox)} favoriteRecipe={{ prompt: cardPromptText(lightbox), negativePrompt: lightbox.chain?.negativePrompt, params: lightbox.chain?.params }} onFavoriteChange={() => toggleFavorite(lightbox, collectionSnapshot().some(item => item.sourceType === 'character' && item.sourceId === lightbox.tagName && !item.archived))} />
+              </PressRevealSurface>
+            ) : lightbox.previewImage ? (
+              <DetailImageStage pressResetKey={lightbox.key}>
+                <ViewableImage src={lightbox.previewImage} alt={lightbox.name} filename={`character-${lightbox.name}.png`} favorite={{ imageUrl: lightbox.previewImage, sourceType: 'character', sourceId: lightbox.chain?.id || lightbox.tagName || lightbox.key, title: lightbox.name, prompt: lightbox.chain?.basePrompt, negativePrompt: lightbox.chain?.negativePrompt, params: lightbox.chain?.params }} notify={notify} className="w-full max-h-[62vh] object-contain" data-safe-mode-ignore="true" />
+                <ImageShareOverlay imageUrl={getMobileOriginalUrl(lightbox.previewImage)} filename={`character-${lightbox.name}.png`} favorite={{ imageUrl: lightbox.previewImage, sourceType: 'character', sourceId: lightbox.chain?.id || lightbox.tagName || lightbox.key, title: lightbox.name, prompt: lightbox.chain?.basePrompt, negativePrompt: lightbox.chain?.negativePrompt, params: lightbox.chain?.params }} notify={notify} />
+              </DetailImageStage>
+            ) : (
+              <div className="flex aspect-[2/3] items-center justify-center rounded-2xl bg-black/5 text-sm text-gray-400 dark:bg-black/30">{t("暂无封面")}</div>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <ToolbarButton tone="primary" className="mobile-touch flex-1 min-w-[8rem]" onClick={() => sendToPlayground(lightbox)}>
+                <FlaskConical /><span>{t("导入实验室")}</span>
+              </ToolbarButton>
+              <ToolbarButton className="mobile-touch flex-1 min-w-[8rem]" onClick={() => void copyCharacter(lightbox)}>
+                <Copy /><span>{t("复制角色提示词")}</span>
+              </ToolbarButton>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {lightbox.kind === 'custom' ? (
+                <ToolbarButton className="mobile-touch flex-1" onClick={() => { setInfoCatalog(undefined); setInfoChain(lightbox.chain!); setLightbox(null); }}>
+                  <Pencil /><span>{t("编辑还原")}</span>
+                </ToolbarButton>
+              ) : (
+                <>
+                  <ToolbarButton className="mobile-touch flex-1" onClick={() => editCatalog(lightbox)}>
+                    <Pencil /><span>{t("编辑角色信息")}</span>
+                  </ToolbarButton>
+                  <ToolbarLink href={getDanbooruPostsUrl(lightbox.tagName || '')} target="_blank" rel="noreferrer" className="mobile-touch">
+                    Danbooru
+                  </ToolbarLink>
+                </>
+              )}
+            </div>
+            {lightbox.chain?.description && (
+              <p className="text-xs leading-relaxed text-gray-600 dark:text-gray-300">{lightbox.chain.description}</p>
+            )}
+            {lightbox.kind === 'custom' && (
+              <div className="border-t border-gray-200 pt-3 dark:border-gray-800">
+                <ToolbarButton tone="danger" className="mobile-touch w-full" onClick={() => void deleteCustom(lightbox)}>
+                  <Trash2 /><span>{t("删除这个自定义角色")}</span>
+                </ToolbarButton>
+              </div>
+            )}
+          </div>
+        </DetailSidePanel>
+      )}
+      </div>
       </div>
       <TagSelectionBar count={selectedCards.length} unit={t("个角色")} onClear={clearSelection} onGroup={groups.openAssignDialog} groupDisabled={!groups.canAssign} onCopy={copyAllSelected} onImport={importAllSelected} />
-
-       <ImagePreviewPortal>{desktopPreview && lightbox?.previewImage && (
-         <ImageLightbox src={lightbox.previewImage} alt={lightbox.name} filename={`character-${lightbox.name}.png`} favorite={{ imageUrl: lightbox.previewImage, sourceType: 'character', sourceId: lightbox.chain?.id || lightbox.tagName || lightbox.key, title: lightbox.name, prompt: lightbox.chain?.basePrompt, negativePrompt: lightbox.chain?.negativePrompt, params: lightbox.chain?.params }} notify={notify} onClose={() => setLightbox(null)}>
-           <div className="pointer-events-none absolute left-1/2 top-5 max-w-[calc(100%-9rem)] -translate-x-1/2 truncate rounded bg-black/65 px-4 py-2 text-center text-sm text-white">{lightbox.name}{lightbox.tagName ? ` · ${lightbox.tagName}` : ''}</div>
-         </ImageLightbox>
-       )}
-       <MobileDetailView open={Boolean(lightbox) && !desktopPreview} title={lightbox?.name || t("角色详情")} subtitle={lightbox?.tagName} onClose={() => setLightbox(null)} sensitiveTitle={Boolean(lightbox)} footer={lightbox ? <>
-         <button onClick={() => void copyCharacter(lightbox)} className="appearance-group mobile-touch flex-1 rounded-xl bg-gray-200 font-bold text-gray-700 dark:bg-gray-700 dark:text-white">{t("复制角色提示词")}</button>
-         <button onClick={() => sendToPlayground(lightbox)} className="mobile-touch flex-1 rounded-xl bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 font-bold text-white">{t("导入实验室")}</button>
-       </> : null}>
-         {lightbox && <div className="space-y-4 p-3">
-           <PressRevealSurface touchActions="bar" className="group relative overflow-hidden rounded-2xl bg-black/5 dark:bg-black/30" style={{ aspectRatio: lightbox.kind === 'catalog' ? cardRatios[lightbox.key] || 2 / 3 : undefined }}>{lightbox.kind === 'catalog' && lightbox.tagName ? <DanbooruCover tag={lightbox.tagName} kind="character" alt={lightbox.name} fixedSrc={lightbox.previewImage} showSourceBadge={false} imageClassName="w-full object-contain" notify={notify} onEdit={() => editCatalog(lightbox)} favoritePending={linkVariantFavorites && !groupCatalogReady} favoriteVariants={favoriteVariants(lightbox)} favoriteRecipe={{ prompt: cardPromptText(lightbox), negativePrompt: lightbox.chain?.negativePrompt, params: lightbox.chain?.params }} onFavoriteChange={() => toggleFavorite(lightbox, collectionSnapshot().some(item => item.sourceType === 'character' && item.sourceId === lightbox.tagName && !item.archived))} /> : lightbox.previewImage ? <>
-             <ViewableImage src={lightbox.previewImage} alt={lightbox.name} filename={`character-${lightbox.name}.png`} favorite={{ imageUrl: lightbox.previewImage, sourceType: 'character', sourceId: lightbox.chain?.id || lightbox.tagName || lightbox.key, title: lightbox.name, prompt: lightbox.chain?.basePrompt, negativePrompt: lightbox.chain?.negativePrompt, params: lightbox.chain?.params }} notify={notify} className="w-full object-contain" data-safe-mode-ignore="true" />
-             <ImageShareOverlay imageUrl={getMobileOriginalUrl(lightbox.previewImage)} filename={`character-${lightbox.name}.png`} favorite={{ imageUrl: lightbox.previewImage, sourceType: 'character', sourceId: lightbox.chain?.id || lightbox.tagName || lightbox.key, title: lightbox.name, prompt: lightbox.chain?.basePrompt, negativePrompt: lightbox.chain?.negativePrompt, params: lightbox.chain?.params }} notify={notify} />
-           </> : <div className="flex aspect-[2/3] items-center justify-center text-gray-400">{t("暂无封面")}</div>}</PressRevealSurface>
-           <div className="appearance-group rounded-2xl bg-white p-4 text-sm shadow-sm dark:bg-gray-800">
-             <div className="font-bold dark:text-white">{lightbox.name}</div>
-             {lightbox.tagName && <div className="mt-1 break-all font-mono text-xs text-gray-500">{lightbox.tagName}</div>}
-             <div className="mt-3 grid grid-cols-2 gap-2">
-               {lightbox.kind === 'custom' ? <button onClick={() => { setInfoCatalog(undefined); setInfoChain(lightbox.chain!); setLightbox(null); }} className="appearance-group mobile-touch rounded-xl bg-gray-100 dark:bg-gray-700">{t("编辑还原")}</button> : <><button onClick={() => editCatalog(lightbox)} className="appearance-group mobile-touch rounded-xl bg-gray-100 dark:bg-gray-700">{t("编辑角色信息")}</button><a href={getDanbooruPostsUrl(lightbox.tagName || '')} target="_blank" rel="noreferrer" className="mobile-touch flex items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-950/40">Danbooru</a></>}
-             </div>
-             {lightbox.kind === 'custom' && <button onClick={() => void deleteCustom(lightbox)} className="mobile-touch mt-2 w-full rounded-xl bg-red-50 font-bold text-red-600 dark:bg-red-950/40 dark:text-red-400">{t("删除这个自定义角色")}</button>}
-           </div>
-         </div>}
-       </MobileDetailView></ImagePreviewPortal>
 
       {showCreate && (<ImagePreviewPortal>
         <div className="ui-backdrop-enter fixed inset-0 z-[1250] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" onClick={() => setShowCreate(false)}>
@@ -957,10 +988,16 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
             className="appearance-panel ui-modal-enter w-full max-w-md rounded-2xl border border-gray-200 bg-white p-6 shadow-2xl dark:border-gray-800 dark:bg-gray-900"
             onClick={event => event.stopPropagation()}
           >
-            <h2 className="text-xl font-bold text-gray-900 dark:text-white">{t("新建自定义还原角色")}</h2>
-            <input autoFocus value={newName} onChange={event => setNewName(event.target.value)} placeholder={t("角色名称，例如：穆宁雪")} className="mt-5 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 dark:border-gray-800 dark:bg-gray-900 dark:text-white" />
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-lg font-bold text-gray-900 dark:text-white">{t("新建自定义还原角色")}</h2>
+              <CloseButton onClick={() => setShowCreate(false)} />
+            </div>
+            <input autoFocus value={newName} onChange={event => setNewName(event.target.value)} placeholder={t("角色名称，例如：穆宁雪")} className="mt-4 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 dark:border-gray-800 dark:bg-gray-900 dark:text-white" />
             <textarea value={newDescription} onChange={event => setNewDescription(event.target.value)} placeholder={t("简单描述（可选）")} className="mt-3 h-24 w-full resize-none rounded-lg border border-gray-200 bg-white px-3 py-2 dark:border-gray-800 dark:bg-gray-900 dark:text-white" />
-            <div className="mt-5 flex justify-end gap-2"><button onClick={() => setShowCreate(false)} className="rounded px-4 py-2 text-sm text-gray-500">{t("取消")}</button><button onClick={submitCreate} disabled={!newName.trim()} className="rounded bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-40">{t("创建并编辑")}</button></div>
+            <div className="mt-5 flex justify-end gap-2">
+              <ToolbarButton onClick={() => setShowCreate(false)}>{t("取消")}</ToolbarButton>
+              <ToolbarButton tone="primary" onClick={submitCreate} disabled={!newName.trim()}>{t("创建并编辑")}</ToolbarButton>
+            </div>
           </div>
         </div>
       </ImagePreviewPortal>)}

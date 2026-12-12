@@ -2,7 +2,7 @@ import type { PromptLibraryPanelActions } from './PromptLibrary';
 import { getEntryPurposes, promptPurposeLabel, type PromptPurposeId } from '../services/promptPurposes.mjs';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { Check, Copy, Folder, FolderCog, Heart, ImagePlus, ListChecks, RefreshCw, Tags, Trash2 } from 'lucide-react';
+import { Check, Copy, FlaskConical, Folder, FolderCog, Heart, ImagePlus, ListChecks, Pencil, RefreshCw, Tags, Trash2 } from 'lucide-react';
 import type { PromptChain } from '../types';
 import { t, useLanguage } from '../services/i18n';
 import { FRAGMENT_LABELS, getPromptCardBadges, getPromptEntryCopyText, isPromptLibraryCharacterProjection, parsePromptLibraryTags, projectCustomCharacterAsCombination, promptLibraryEntryLabel, type PromptFragmentKind } from '../services/promptLibraryEntries';
@@ -763,21 +763,6 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
             subInfo={promptLibraryEntryLabel(selected.chain, directories)}
             onClose={closeDetail}
             onBack={closeDetail}
-            headerActions={
-              <>
-                <ToolbarButton onClick={() => void copyDetailText(selected.chain)} aria-label={t('复制提示词')} title={t('复制提示词')}>
-                  {copiedDetail ? <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400" /> : <Copy className="h-4 w-4" />}
-                  <span className="hidden sm:inline">{t('复制')}</span>
-                </ToolbarButton>
-                <ToolbarButton onClick={() => onOpen(selected.chain)}>{t('编辑')}</ToolbarButton>
-                {isPromptLibraryCharacterProjection(selected.chain) && (
-                  <ToolbarButton onClick={() => (onSaveAs || onOpen)(selected.chain)}>{t('另存为新组合')}</ToolbarButton>
-                )}
-                {selected.section !== 'items' && (
-                  <ToolbarButton tone="primary" onClick={() => onUse(selected.chain)}>{t('送到实验室')}</ToolbarButton>
-                )}
-              </>
-            }
           >
             {selected.chain.previewImage ? (
               <div className="space-y-2">
@@ -810,6 +795,23 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
                 </ToolbarButton>
               </div>
             )}
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {selected.section !== 'items' && (
+                <ToolbarButton tone="primary" className="flex-1 min-w-[8rem]" onClick={() => onUse(selected.chain)}>
+                  <FlaskConical /><span>{t('送到实验室')}</span>
+                </ToolbarButton>
+              )}
+              <ToolbarButton onClick={() => onOpen(selected.chain)}>
+                <Pencil /><span>{t('编辑')}</span>
+              </ToolbarButton>
+              <ToolbarButton onClick={() => void copyDetailText(selected.chain)} aria-label={t('复制提示词')} title={t('复制提示词')}>
+                {copiedDetail ? <Check className="text-emerald-600 dark:text-emerald-400" /> : <Copy />}
+                <span>{t('复制')}</span>
+              </ToolbarButton>
+              {isPromptLibraryCharacterProjection(selected.chain) && (
+                <ToolbarButton onClick={() => (onSaveAs || onOpen)(selected.chain)}>{t('另存为新组合')}</ToolbarButton>
+              )}
+            </div>
             {selected.section === 'saved' && onUpdateTags && !isPromptLibraryCharacterProjection(selected.chain) ? (
               <PromptLibraryTagEditor
                 key={selected.chain.id}

@@ -51,7 +51,7 @@ import type { ChainType, LocalGenItem, NAIParams, PromptChain } from '../types';
 import { promptAgentService, type PromptLibraryItem, type PromptLibraryKind } from '../services/promptAgent';
 import { LAB_DEFAULT_PARAMS } from '../services/labWorkspace';
 import { useConfirmDialog } from './ConfirmDialog';
-import { EmptyState, PageSpinner, ToolbarButton, ToolbarSearch, WorkspaceChrome, WorkspaceToolbar } from './DesignSystem';
+import { CloseButton, EmptyState, IconButton, PageSpinner, ToolbarButton, ToolbarSearch, WorkspaceChrome, WorkspaceToolbar } from './DesignSystem';
 import { ToolbarCountBadge } from './ToolbarCountBadge';
 import { HistoryImagePicker } from './HistoryImagePicker';
 import { PromptLibraryCard, PromptLibraryGallery } from './PromptLibraryCard';
@@ -911,9 +911,9 @@ export const PromptLibrary: React.FC<PromptLibraryInternalProps> = ({
         {!panel && <ToolbarButton tone="danger" disabled={savingDetail} onClick={() => void removeChain(detail.id, detail.name)} aria-label={t('删除')} title={t('删除')} className="mobile-touch !px-2.5 md:!px-3">
           <Trash2 /><span className="hidden sm:inline">{t('删除')}</span>
         </ToolbarButton>}
-        {panel && <ToolbarButton disabled={savingDetail || !detail.prompt.trim()} onClick={() => void copyText(detail.prompt, t('英文提示词'))} aria-label={t('复制')} title={t('复制英文提示词')} className="mobile-touch !px-2.5">
+        {panel && <IconButton tone="ghost" disabled={savingDetail || !detail.prompt.trim()} onClick={() => void copyText(detail.prompt, t('英文提示词'))} label={t('复制')} title={t('复制英文提示词')} className="mobile-touch">
           <Copy />
-        </ToolbarButton>}
+        </IconButton>}
         <ToolbarButton tone="save" disabled={savingDetail || panel && !draftDirty} onClick={() => void saveDetail(!panel)} aria-label={t('保存')} title={t('保存')} className="mobile-touch !px-2.5 md:!px-3">
           {savingDetail && <LoaderCircle className="animate-spin" />}<span>{savingDetail ? t('保存中…') : t('保存')}</span>
         </ToolbarButton>
@@ -1157,7 +1157,7 @@ export const PromptLibrary: React.FC<PromptLibraryInternalProps> = ({
           <header className="flex flex-none items-center gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-800 sm:px-5">
             <WandSparkles className="h-4 w-4 text-indigo-500" />
             <h2 className="min-w-0 flex-1 truncate font-bold text-gray-900 dark:text-white">{t(generatorTitle)}</h2>
-            <button type="button" onClick={closeGenerator} disabled={generating || savingDrafts} aria-label={t('关闭生成面板')} className="mobile-touch flex h-10 w-10 flex-none items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 disabled:opacity-40 dark:hover:bg-gray-800"><X className="h-5 w-5" /></button>
+            <CloseButton onClick={() => { if (!generating && !savingDrafts) closeGenerator(); }} label={t('关闭生成面板')} className="mobile-touch" />
           </header>
 
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
@@ -1320,6 +1320,7 @@ export const PromptLibrary: React.FC<PromptLibraryInternalProps> = ({
           </div>
 
           <footer className="flex flex-none flex-wrap items-center justify-end gap-2 border-t border-gray-200 px-4 py-3 dark:border-gray-800">
+            <ToolbarButton onClick={closeGenerator} disabled={generating || savingDrafts} className="mobile-touch"><span>{t('取消')}</span></ToolbarButton>
             <ToolbarButton onClick={() => void generate()} disabled={generating} tone={drafts ? "neutral" : "primary"} className="mobile-touch">
               {generating ? <LoaderCircle className="animate-spin" /> : <Sparkles />}
               <span>{generating ? t('生成中…') : drafts ? t('重新生成') : t('开始生成')}</span>
@@ -1330,7 +1331,6 @@ export const PromptLibrary: React.FC<PromptLibraryInternalProps> = ({
                 <span>{savingDrafts ? t('保存中…') : t('保存选中（{0}）', [picked.size])}</span>
               </ToolbarButton>
             )}
-            <ToolbarButton onClick={closeGenerator} disabled={generating || savingDrafts} className="mobile-touch"><span>{t('取消')}</span></ToolbarButton>
           </footer>
         </div>
       </div>
