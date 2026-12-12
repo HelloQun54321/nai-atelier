@@ -14,7 +14,7 @@ import { execFile as nodeExecFile } from 'node:child_process';
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
-import { createServer, request as httpRequest } from 'node:http';
+import { Agent as HttpAgent, createServer, request as httpRequest } from 'node:http';
 import { connect as connectSocket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, extname, isAbsolute, join, normalize, resolve } from 'node:path';
@@ -705,10 +705,19 @@ const readJsonBody = async (req, limit) => {
   }
 };
 
+// 回环转发至本地 Worker 复用 keep-alive 连接池，省去每张缩略图与接口请求的 TCP 反复建连/拆连开销。
+const workerLoopbackAgent = new HttpAgent({
+  keepAlive: true,
+  keepAliveMsecs: 15_000,
+  maxSockets: 64,
+  maxFreeSockets: 16,
+  timeout: 15_000,
+});
+
 const requestWorkerJson = (path, req, workerPort, { method = 'GET', body, headers = {}, signal, timeoutMs = 30_000 } = {}) => new Promise((resolve, reject) => {
   const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
   const upstream = httpRequest({
-    hostname: '127.0.0.1', port: workerPort, path, method, signal, agent: false,
+    hostname: '127.0.0.1', port: workerPort, path, method, signal, agent: workerLoopbackAgent,
     headers: {
       accept: 'application/json', 'content-type': 'application/json', cookie: req.headers.cookie || '',
       host: getForwardHost(req), 'user-agent': req.headers['user-agent'] || 'NAI-Atelier-MediaGateway',
@@ -3434,7 +3443,7 @@ const readLimitedResponse = async response => {
 
 const requestWorkerBuffer = (source, req, workerPort, signal) => new Promise((resolve, reject) => {
   const upstream = httpRequest({
-    signal, hostname: '127.0.0.1', agent: false,
+    signal, hostname: '127.0.0.1', agent: workerLoopbackAgent,
     port: workerPort,
     path: source,
     method: 'GET',
@@ -3798,7 +3807,7 @@ export const proxyRequest = (req, res, workerPort, extraHeaders = {}) => new Pro
   // X-Forwarded-For on every attempt and bypass the PIN lockout.
   headers['x-forwarded-for'] = normalizeIp(req.socket.remoteAddress);
   headers['x-nai-client-ip'] = normalizeIp(req.socket.remoteAddress);
-  const upstream = httpRequest({ hostname: '127.0.0.1', port: workerPort, path: req.url, method: req.method, headers, agent: false }, upstreamRes => {
+  const upstream = httpRequest({ hostname: '127.0.0.1', port: workerPort, path: req.url, method: req.method, headers, agent: workerLoopbackAgent }, upstreamRes => {
     const responseHeaders = { ...upstreamRes.headers };
     // Node 将上游头名转为小写；覆盖时同样规范化，避免生成重复的 CORS 响应头。
     for (const [name, value] of Object.entries(extraHeaders)) responseHeaders[name.toLowerCase()] = value;
@@ -5414,7 +5423,7 @@ const serveDistFile = async (req, res, url) => {
   });
   // close 可能等待 SSE 连接，先同步结束监听再进入 HTTP 关闭流程。
   const closeServer = server.close.bind(server);
-  server.close = (...args) => { artistSamples.close(); generationJobs.close(); void imageTagger.pauseDownload(); styleCollector.shutdown(); for (const subscriber of collectorSubscribers) subscriber.end(); return closeServer(...args); };
+  server.close = (...args) => { artistSamples.close(); generationJobs.close(); void imageTagger.pauseDownload(); styleCollector.shutdown(); cache.flushIndexWrite?.(); workerLoopbackAgent.destroy(); for (const subscriber of collectorSubscribers) subscriber.end(); return closeServer(...args); };
   const exitCollector = () => styleCollector.shutdown();
   process.once('exit', exitCollector);
   server.once('close', () => process.off('exit', exitCollector));

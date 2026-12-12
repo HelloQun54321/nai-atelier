@@ -2,7 +2,7 @@ import { MEDIA_VARIANTS, validateMediaSource } from './mediaValidation';
 import { LAN_ACCESS_COOKIE } from './sharedWhitelist.mjs';
 import { fetchCodexData } from './codexRemote.mjs';
 import {
-  json, error, addColumnIfMissing, INIT_SQL,  type Env, type WorkerContext, type RouteContext,
+  json, error, addColumnIfMissing, INIT_SQL, type D1Database, type Env, type WorkerContext, type RouteContext,
 } from './routes/types';
 import { handleDanbooruRoute } from './routes/danbooruRoutes';
 import { handleAitagRoute, ensureAitagCacheSchema, recoverAitagAsset } from './routes/aitagRoutes';
@@ -26,8 +26,11 @@ import { handlePromptLibraryCategoryTreeRoute } from './routes/promptLibraryCate
 import {
   handleLanRoute, handleSettingsRoute, handleMediaRequest,
   isLoopbackHostname, hasValidLanAccess, lanAccessRequired,
-  getLocalOwner, removeLegacyLoggingStorage, removeLegacyArtistLibrary,
+  getLocalOwner, clearLocalOwnerCache, removeLegacyLoggingStorage, removeLegacyArtistLibrary,
 } from './routes/settingsRoutes';
+
+// 按 D1 实例缓存已通过启动表结构与旧清理标记校验的状态，避免每次 /api/* 请求重复执行 4 条前置查询。
+const initializedDbs = new WeakSet<D1Database>();
 
 // Redirect for /api/media (LAN sessions are checked before this point).
 export default {
@@ -136,26 +139,33 @@ export default {
     };
 
     try {
-      if (path === '/api/init') { await initDB(); return json({ success: true }); }
+      if (path === '/api/init') {
+        initializedDbs.delete(db);
+        clearLocalOwnerCache(db);
+        await initDB();
+        return json({ success: true });
+      }
 
       if (env.PERSONAL_MODE_ENABLED !== 'true') {
         return error('This personal build only supports local operation', 403);
       }
 
-      try {
-        await db.prepare('SELECT 1 FROM users LIMIT 1').first();
-        await db.prepare('SELECT 1 FROM settings LIMIT 1').first();
-      } catch {
-        await initDB();
-      }
+      if (!initializedDbs.has(db)) {
+        try {
+          await db.prepare('SELECT 1 FROM users LIMIT 1').first();
+          await db.prepare('SELECT 1 FROM settings LIMIT 1').first();
+        } catch {
+          await initDB();
+        }
 
-      await removeLegacyLoggingStorage(db);
-      await removeLegacyArtistLibrary(env, db);
+        await removeLegacyLoggingStorage(db);
+        await removeLegacyArtistLibrary(env, db);
+        initializedDbs.add(db);
+      }
 
       // Personal mode: no login, guest, logout, password, or account management.
       if (path.startsWith('/api/auth/')) {
         if (path === '/api/auth/me' && method === 'GET') {
-          try { await db.prepare('SELECT 1 FROM users').first(); } catch { await initDB(); }
           const owner = await getLocalOwner(db);
           return json({
             id: owner.id,

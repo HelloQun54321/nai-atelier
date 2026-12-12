@@ -25,6 +25,41 @@ import { readCreationFootprintAssets } from './creationFootprintAssets';
 
 // 同一数据库的并发入口共用初始化，失败后允许下一次请求重试。
 const inspirationSchemas = new WeakMap<D1Database, Promise<void>>();
+
+interface HistoryBrowseMetaCacheEntry {
+  models: string[];
+  sources: Array<{ id: string; name: string }>;
+  expiresAt: number;
+}
+const HISTORY_BROWSE_META_TTL_MS = 30_000;
+const historyBrowseMetaCache = new WeakMap<D1Database, Map<string, HistoryBrowseMetaCacheEntry>>();
+
+/** 历史表发生增删改、归并或回收站移入恢复后立即失效浏览筛选项缓存。 */
+export function invalidateHistoryBrowseMeta(db: D1Database, userId?: string) {
+  const byUser = historyBrowseMetaCache.get(db);
+  if (!byUser) return;
+  if (userId) byUser.delete(userId);
+  else byUser.clear();
+}
+
+function readCachedHistoryBrowseMeta(db: D1Database, userId: string): HistoryBrowseMetaCacheEntry | null {
+  const entry = historyBrowseMetaCache.get(db)?.get(userId);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    historyBrowseMetaCache.get(db)?.delete(userId);
+    return null;
+  }
+  return entry;
+}
+
+function writeCachedHistoryBrowseMeta(db: D1Database, userId: string, models: string[], sources: Array<{ id: string; name: string }>) {
+  let byUser = historyBrowseMetaCache.get(db);
+  if (!byUser) {
+    byUser = new Map();
+    historyBrowseMetaCache.set(db, byUser);
+  }
+  byUser.set(userId, { models, sources, expiresAt: Date.now() + HISTORY_BROWSE_META_TTL_MS });
+}
 function ensureInspirationSchema(db: D1Database): Promise<void> {
   const existing = inspirationSchemas.get(db);
   if (existing) return existing;
@@ -559,6 +594,7 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
     if (!env.BUCKET) return error('Local history storage is unavailable', 503);
     await ensureLocalHistorySchema(db);
     await ensureInspirationSchema(db);
+    try {
 
     const importingBin = path === '/api/local-history/recycle-bin/import' && method === 'POST';
     const importingActive = path === '/api/local-history/import' && method === 'POST';
@@ -857,16 +893,26 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
       const ordering = sort === 'oldest' ? 'created_at ASC, id ASC'
         : sort === 'favorite' && favorite ? 'COALESCE(favorite_at, created_at) DESC, created_at DESC, id DESC'
         : 'created_at DESC, id DESC';
-      const [rows, models, sources] = await Promise.all([
+      const cachedMeta = readCachedHistoryBrowseMeta(db, currentUser.id);
+      const [rows, meta] = await Promise.all([
         db.prepare(`SELECT id FROM local_generation_history WHERE ${where.join(' AND ')} ORDER BY ${ordering}`).bind(...values).all<{id: string}>(),
-        db.prepare(`SELECT DISTINCT ${modelExpr} AS model FROM local_generation_history WHERE user_id = ? ORDER BY model`).bind(currentUser.id).all<{model: string | null}>(),
-        db.prepare("SELECT COALESCE(NULLIF(source_chain_id, ''), 'playground') AS id, MAX(source_chain_name) AS name FROM local_generation_history WHERE user_id = ? GROUP BY COALESCE(NULLIF(source_chain_id, ''), 'playground') ORDER BY name").bind(currentUser.id).all<{id: string; name: string | null}>(),
+        cachedMeta
+          ? Promise.resolve(cachedMeta)
+          : Promise.all([
+              db.prepare(`SELECT DISTINCT ${modelExpr} AS model FROM local_generation_history WHERE user_id = ? ORDER BY model`).bind(currentUser.id).all<{model: string | null}>(),
+              db.prepare("SELECT COALESCE(NULLIF(source_chain_id, ''), 'playground') AS id, MAX(source_chain_name) AS name FROM local_generation_history WHERE user_id = ? GROUP BY COALESCE(NULLIF(source_chain_id, ''), 'playground') ORDER BY name").bind(currentUser.id).all<{id: string; name: string | null}>(),
+            ]).then(([modelsRes, sourcesRes]) => {
+              const resolvedModels = modelsRes.results.map(row => row.model).filter((value): value is string => Boolean(value));
+              const resolvedSources = sourcesRes.results.map(row => ({ id: row.id, name: row.name || (row.id === 'playground' ? '自由实验室' : '已移除的预设') }));
+              writeCachedHistoryBrowseMeta(db, currentUser.id, resolvedModels, resolvedSources);
+              return { models: resolvedModels, sources: resolvedSources };
+            }),
       ]);
       const ids = rows.results.map(row => row.id);
       return json({
         ids: sort === 'random' ? shuffleHistoryIds(ids, (url.searchParams.get('seed') || '').slice(0, 200)) : ids,
-        models: models.results.map(row => row.model).filter(Boolean),
-        sources: sources.results.map(row => ({ id: row.id, name: row.name || (row.id === 'playground' ? '自由实验室' : '已移除的预设') })),
+        models: meta.models,
+        sources: meta.sources,
       });
     }
 
@@ -1299,6 +1345,11 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
       if (!row) return json({ success: true });
       const result = await deleteHistoryRows([row]);
       return json(result, result.skippedCount ? 409 : 200);
+    }
+    } finally {
+      if (method !== 'GET' && path !== '/api/local-history/browse-page') {
+        invalidateHistoryBrowseMeta(db, currentUser.id);
+      }
     }
   }
 

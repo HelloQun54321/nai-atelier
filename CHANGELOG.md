@@ -1,4 +1,8 @@
 ## 2026-12-12
+- 媒体网关、缩略图缓存与 Worker 接口加速（降低首屏与高频翻页延迟）：
+  - 为媒体网关缩略图缓存新增 96MB / 2048 张热内存 LRU（热点缩略图免读磁盘毫秒级返回）、O(1) 增量字节与固定封面容量统计（消除每次未命中时的全量索引扫描），并将 `index.json` 写盘防抖拉长至 2.5s（上限 10s 并在停服时自动落盘）；
+  - 媒体网关回环转发至本地 Worker 改用 `keep-alive` 连接池（替代逐请求 `agent: false` 反复建连/拆连），停服时自动销毁空闲句柄；
+  - Worker 按 D1 实例缓存启动表结构检查、旧清理标记与 `getLocalOwner`（免去每次 `/api/*` 请求前的 6 次重复 SQL），为 `/api/local-history/browse` 的 `models`/`sources` 聚合元数据增加 30s 缓存并在任意历史写入/归并/回收站操作后即时失效，同时移除 `GET /api/chains` 冗余的 `base_prompt` 重复字段。
 - 瀑布流引擎升级为虚拟窗口渲染并接入客户端比例缓存（大幅提升千张以上长列表浏览帧率）：
   - `ShortestColumnMasonry` 全面引入列内 `paddingTop`/`paddingBottom` 虚拟窗口与离屏分组自动卸载（含生成历史多日期段），长列表仅挂载可视区及上下缓冲区的数十张卡片，同时保持原有列宽连续缩放、悬停浮起与视觉风格零变化；
   - 虚拟窗口滚动期间改用纯 JS 前缀高度二分追踪已浏览游标，仅在切片边界真正变化时触发一次 React 更新，并以共享 `ResizeObserver` 懒实测已挂载卡片真实高度，同步扩展 `useGalleryLoadMore`、`useRestoreListAnchor` 与 `useGallerySelectionAnchor` 支持虚拟化签名与离屏坐标跳转；

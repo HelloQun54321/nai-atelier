@@ -7,7 +7,7 @@ import { HISTORY_ALL, claimHistoryWrite } from './historyRecycleSchema';
 // URLs for imported rows. Those are intentionally NOT registered here; the
 // local media gateway (scripts/media-gateway.mjs) serves them.
 import { json, error, parseStoredJson, type RouteContext } from './types';
-import { localHistoryEnabled, ensureLocalHistorySchema } from './historyRoutes';
+import { localHistoryEnabled, ensureLocalHistorySchema, invalidateHistoryBrowseMeta } from './historyRoutes';
 import { isStChatu8ExportableChain } from '../stChatu8Policy.mjs';
 import { applyStSyncUpdates, enqueueStSync, readStSyncChains, readStSyncWorkspace, removeStSyncPending, updateStSyncWorkspace, type StSyncUpdate } from '../stChatu8Workspace';
 
@@ -155,6 +155,7 @@ async function handleTargetBridgeRoute(ctx: RouteContext, target: StBridgeTarget
         if ((result.meta?.changes || 0) > 0) imported++; else skipped++;
       } finally { await release(); }
     }
+    if (imported > 0) invalidateHistoryBrowseMeta(db, currentUser.id);
     return json({ imported, skipped });
   }
 

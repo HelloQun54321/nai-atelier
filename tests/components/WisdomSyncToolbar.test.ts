@@ -64,7 +64,7 @@ describe('智绘姬 / 柏宝绘单顶栏同步菜单', () => {
     fireEvent.click(menu.getByRole('button', { name: /加入待同步/ }));
     expect(sync.save).toHaveBeenCalledOnce();
 
-    view.rerender(React.createElement(WisdomSyncToolbar, { sync: { ...sync, selected: new Set() }, filteredIds: ['unsupported'] }));
+    view.rerender(React.createElement(WisdomSyncToolbar, { sync: { ...sync, selected: new Set<string>() }, filteredIds: ['unsupported'] }));
     expect(menu.getByRole('button', { name: '全选筛选结果' }).hasAttribute('disabled')).toBe(true);
     expect(menu.getByRole('button', { name: '反选筛选结果' }).hasAttribute('disabled')).toBe(true);
     expect(menu.getByRole('button', { name: '清空选择' }).hasAttribute('disabled')).toBe(true);

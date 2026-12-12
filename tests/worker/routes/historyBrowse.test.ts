@@ -153,4 +153,23 @@ describe('历史浏览查询（隔离 SQLite，无真实资产）', () => {
     expect(listBody.items.map(item => item.id).sort()).toEqual(['row-000', 'row-001']);
     expect(listBody.items[0].sourceChainName).toBe('复古厚涂');
   });
+  it('连续筛选复用 models/sources 聚合缓存，历史写入或归并后立即失效并反映最新来源', async () => {
+    const first = await (await invoke('?sort=newest')).json() as { models: string[]; sources: Array<{ id: string; name: string }> };
+    expect(first.models).toEqual(['model-a', 'model-b']);
+    statements.length = 0;
+
+    const second = await (await invoke('?model=model-a&sort=oldest')).json() as { models: string[]; sources: Array<{ id: string; name: string }> };
+    expect(second.models).toEqual(first.models);
+    expect(second.sources).toEqual(first.sources);
+    expect(statements.some(sql => /SELECT DISTINCT|GROUP BY/i.test(sql))).toBe(false);
+
+    sqlite.prepare("INSERT OR REPLACE INTO chains (id, user_id, type, name, created_at) VALUES (?, ?, ?, ?, ?)").run('fresh-chain', 'owner', 'style', '新归并风格', 1);
+    const linkReq = new Request('http://localhost/api/local-history/link-source', { method: 'POST', body: JSON.stringify({ ids: ['row-000'], sourceChainId: 'fresh-chain' }) });
+    await handleHistoryRoute({ request: linkReq, url: new URL(linkReq.url), path: '/api/local-history/link-source', method: 'POST', db, currentUser: { id: 'owner', role: 'admin' }, env: { LOCAL_HISTORY_ENABLED: 'true', BUCKET: bucket } } as unknown as RouteContext);
+
+    statements.length = 0;
+    const afterLink = await (await invoke('?sort=newest')).json() as { sources: Array<{ id: string; name: string }> };
+    expect(statements.some(sql => /GROUP BY/i.test(sql))).toBe(true);
+    expect(afterLink.sources.some(item => item.id === 'fresh-chain' && item.name === '新归并风格')).toBe(true);
+  });
 });

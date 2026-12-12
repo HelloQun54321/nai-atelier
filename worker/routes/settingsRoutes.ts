@@ -129,7 +129,15 @@ export async function handleLanRoute(request: Request, env: Env, url: URL): Prom
   return null;
 }
 
+const localOwnerCache = new WeakMap<D1Database, { id: string; username: string; role: 'admin' }>();
+
+export function clearLocalOwnerCache(db: D1Database) {
+  localOwnerCache.delete(db);
+}
+
 export async function getLocalOwner(db: D1Database) {
+  const cached = localOwnerCache.get(db);
+  if (cached) return cached;
   const savedOwner = await db.prepare("SELECT value FROM settings WHERE key = 'personal_owner_id_v2'")
     .first<{value: string}>();
   let owner = savedOwner?.value
@@ -170,7 +178,9 @@ export async function getLocalOwner(db: D1Database) {
     await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('personal_owner_id_v2', ?)")
       .bind(owner!.id).run();
   }
-  return { ...owner!, role: 'admin' };
+  const resolved = { ...owner!, role: 'admin' as const };
+  localOwnerCache.set(db, resolved);
+  return resolved;
 }
 
 export async function removeLegacyLoggingStorage(db: D1Database) {
@@ -936,7 +946,7 @@ export async function handleSettingsRoute(ctx: RouteContext): Promise<Response |
     }
     const data = chainsResult.results.map((c: any) => ({
       id: c.id, userId: c.user_id, username: c.username, type: c.type || 'style', name: c.name, description: c.description,
-      tags: normalizeChainTags(parseStoredJson(c.tags, [])), previewImage: c.preview_image, base_prompt: c.base_prompt, // raw DB column needed? No, mapping below
+      tags: normalizeChainTags(parseStoredJson(c.tags, [])), previewImage: c.preview_image,
       basePrompt: c.base_prompt,
       negativePrompt: c.negative_prompt, modules: parseStoredJson(c.modules, []), params: parseChainParams(c.params),
       variableValues: parseStoredJson(c.variable_values, {}), guestHidden: c.guest_hidden === 1, createdAt: c.created_at, updatedAt: c.updated_at
