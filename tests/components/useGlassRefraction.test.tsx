@@ -3,6 +3,7 @@ import React, { useRef } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createGlassDisplacementMap, useGlassRefraction } from '../../components/useGlassRefraction';
+import { beginSidebarTransition, endSidebarTransition } from '../../services/sidebarTransition';
 
 afterEach(() => {
   cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals();
@@ -68,4 +69,37 @@ it('两个表面独立持有透镜，颜色更新复用贴图，强度切换和�
   await act(async () => { root.dataset.themeMaterial = 'glass'; });
   expect(filters()).toHaveLength(2);
   view.unmount(); expect(filters()).toHaveLength(0); expect(disconnect).toHaveBeenCalledTimes(2);
+});
+
+it('侧栏过渡期暂停逐帧重算折射贴图，停稳后仅补算一次', () => {
+  vi.stubGlobal('CSS', { supports: () => true });
+  let triggerResize = () => {};
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: ResizeObserverCallback) {
+      triggerResize = () => callback([], this as unknown as ResizeObserver);
+    }
+    observe() {}
+    disconnect() {}
+  });
+  let width = 800;
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(() => width);
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(56);
+  const putImageData = vi.fn();
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData } as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,AA==');
+  const root = document.documentElement;
+  root.dataset.themeMaterial = 'glass'; root.dataset.themeRefraction = 'true'; root.style.setProperty('--nai-glass-refraction', '8');
+  const view = render(<Surface />);
+  expect(putImageData).toHaveBeenCalledTimes(1);
+
+  beginSidebarTransition(5000);
+  for (const nextWidth of [820, 845, 870, 900, 924]) {
+    width = nextWidth;
+    act(() => triggerResize());
+  }
+  expect(putImageData).toHaveBeenCalledTimes(1);
+  act(() => endSidebarTransition());
+  expect(putImageData).toHaveBeenCalledTimes(2);
+  expect(document.querySelector('filter[id^="nai-glass-contour-"]')?.getAttribute('width')).toBe('924');
+  view.unmount();
 });

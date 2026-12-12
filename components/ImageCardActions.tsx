@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useRef } from 'react';
 import { useGalleryFrostedCaption } from '../services/appearancePreferences';
+import { isSidebarTransitioning, subscribeSidebarTransition } from '../services/sidebarTransition';
 
 /** 先填满右列，再向左换列；窄图保留左侧操作，空间不足时只补足必需高度。 */
 export function imageCardActionLayout({ width, height, count, buttonWidth, buttonHeight, gap, inset, bottom, leftWidth, leftBottom, singleColumn = false }: {
@@ -20,10 +21,11 @@ type ImageCardActionsProps = React.HTMLAttributes<HTMLDivElement> & { singleColu
 
 type LayoutMeasure = () => (() => void) | undefined;
 const pendingLayouts = new Set<LayoutMeasure>();
+const deferredSidebarLayouts = new Set<LayoutMeasure>();
 let layoutFrame: number | null = null;
-// 整个图库缩放时先统一读尺寸，再统一写样式，避免每张卡片都迫使下一张同步排版。
-function scheduleLayout(measure: LayoutMeasure) {
-  pendingLayouts.add(measure);
+let sidebarUnsubscribe: (() => void) | null = null;
+
+function flushScheduledLayouts() {
   if (layoutFrame !== null) return;
   layoutFrame = requestAnimationFrame(() => {
     layoutFrame = null;
@@ -32,6 +34,27 @@ function scheduleLayout(measure: LayoutMeasure) {
     const writes = batch.map(read => read());
     writes.forEach(write => write?.());
   });
+}
+
+// 整个图库缩放时先统一读尺寸，再统一写样式，避免每张卡片都迫使下一张同步排版；侧栏过渡期内延迟至停稳后一次性批量排布。
+function scheduleLayout(measure: LayoutMeasure) {
+  if (isSidebarTransitioning()) {
+    deferredSidebarLayouts.add(measure);
+    if (!sidebarUnsubscribe) {
+      sidebarUnsubscribe = subscribeSidebarTransition(active => {
+        if (active) return;
+        sidebarUnsubscribe?.();
+        sidebarUnsubscribe = null;
+        if (!deferredSidebarLayouts.size) return;
+        deferredSidebarLayouts.forEach(item => pendingLayouts.add(item));
+        deferredSidebarLayouts.clear();
+        flushScheduledLayouts();
+      });
+    }
+    return;
+  }
+  pendingLayouts.add(measure);
+  flushScheduledLayouts();
 }
 
 export const ImageCardActions: React.FC<ImageCardActionsProps> = ({ children, className = '', singleColumn = false, ...props }) => {
@@ -112,6 +135,7 @@ export const ImageCardActions: React.FC<ImageCardActionsProps> = ({ children, cl
       mutation.disconnect();
       window.removeEventListener('resize', schedule);
       pendingLayouts.delete(measure);
+      deferredSidebarLayouts.delete(measure);
       if (!pendingLayouts.size && layoutFrame !== null) { cancelAnimationFrame(layoutFrame); layoutFrame = null; }
       restoreFrame();
     };

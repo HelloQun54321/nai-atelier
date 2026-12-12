@@ -1,5 +1,6 @@
 import { Fragment, ReactNode, RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
+import { isSidebarTransitioning, subscribeSidebarTransition } from '../services/sidebarTransition';
 
 /**
  * 通用“最短列分配”瀑布流（风格串/自定义角色、生成历史共用）。
@@ -63,27 +64,57 @@ export const useMasonryColumnCount = (preferences: MobileImageDisplayPreferences
     window.addEventListener('resize', update);
     return () => window.removeEventListener('resize', update);
   }, []);
-  const [containerWidth, setContainerWidth] = useState(0);
+  const requested = resolveMasonryColumnCount(preferences, viewport.width, viewport.width > viewport.height, desktopOverride);
   // 电脑端（含明确列数）都按实际内容宽度兜底；详情临时指定列数时不参与。
   const desktop = viewport.width >= 768 && desktopOverride === undefined;
   const floor = preferences.desktopColumns === 'auto' || fitExplicitColumns ? minimumCardWidth : DESKTOP_MIN_CARD_WIDTH;
   // 弹窗／预览自行指定了卡片宽度或开启拟合时，已经按自己的容器排过版，仍以显式列数优先；
   // 主图库沿用默认卡宽时才做窄窗兜底，避免向右操作列撑高图片框。
   const clampNarrow = preferences.desktopColumns === 'auto' || fitExplicitColumns || minimumCardWidth === DEFAULT_MIN_CARD_WIDTH;
+  const latestWidthRef = useRef(0);
+  const [clamped, setClamped] = useState<{ requested: number; floor: number; columns: number } | null>(null);
+  const clampedRef = useRef(clamped);
+  clampedRef.current = clamped;
   useEffect(() => {
     const element = containerRef?.current;
-    if (!desktop || !element || freezeContainerWidth || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(entries => {
-      const width = entries[0]?.contentRect.width ?? 0;
+    if (!desktop || !clampNarrow || !element || freezeContainerWidth || typeof ResizeObserver === 'undefined') return;
+    let deferred = false;
+    const applyWidth = (width: number) => {
       // 隐藏的零宽度不改变列数；图片为主的工作区可沿用同一布局并要求更大的预览。
-      if (width > 0) setContainerWidth(width);
+      if (!(width > 0)) return;
+      latestWidthRef.current = width;
+      // 侧栏 200ms 过渡期间冻结列数重算，避免半途跨阈值引发全页搬列重挂载。
+      if (isSidebarTransitioning()) {
+        deferred = true;
+        return;
+      }
+      const nextColumns = Math.min(requested, Math.max(1, Math.floor((width + 12) / (floor + 12))));
+      const previous = clampedRef.current;
+      // 仅在最终列数实际变化时调用 setState，避免函数式更新仍触发一次无意义的组件重渲染。
+      if (previous && previous.requested === requested && previous.floor === floor && previous.columns === nextColumns) return;
+      const next = { requested, floor, columns: nextColumns };
+      clampedRef.current = next;
+      setClamped(next);
+    };
+    const observer = new ResizeObserver(entries => {
+      applyWidth(entries[0]?.contentRect.width ?? 0);
     });
     observer.observe(element);
-    return () => observer.disconnect();
-  }, [containerRef, desktop, freezeContainerWidth]);
-  const requested = resolveMasonryColumnCount(preferences, viewport.width, viewport.width > viewport.height, desktopOverride);
-  if (!desktop || !clampNarrow || containerWidth <= 0) return requested;
-  return Math.min(requested, Math.max(1, Math.floor((containerWidth + 12) / (floor + 12))));
+    const unsubscribe = subscribeSidebarTransition(active => {
+      if (!active && deferred) {
+        deferred = false;
+        applyWidth(latestWidthRef.current);
+      }
+    });
+    return () => {
+      observer.disconnect();
+      unsubscribe();
+    };
+  }, [containerRef, desktop, clampNarrow, freezeContainerWidth, requested, floor]);
+  if (!desktop || !clampNarrow) return requested;
+  if (clamped && clamped.requested === requested && clamped.floor === floor) return clamped.columns;
+  if (latestWidthRef.current > 0) return Math.min(requested, Math.max(1, Math.floor((latestWidthRef.current + 12) / (floor + 12))));
+  return requested;
 };
 
 /**

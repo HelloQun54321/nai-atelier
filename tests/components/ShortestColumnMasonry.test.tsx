@@ -2,7 +2,8 @@
 import React from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { ShortestColumnMasonry } from '../../components/ShortestColumnMasonry';
+import { ShortestColumnMasonry, useMasonryColumnCount } from '../../components/ShortestColumnMasonry';
+import { beginSidebarTransition, endSidebarTransition } from '../../services/sidebarTransition';
 
 let resize: (width: number) => void;
 let frames: Map<number, FrameRequestCallback>;
@@ -245,4 +246,38 @@ it('千张卡片滚动只二分测量列边界，同帧合并且不响应其他�
   expect(frames.size).toBe(1);
   unmount();
   expect(frames.size).toBe(0);
+});
+
+it('useMasonryColumnCount 在列数不变的连续缩放中不触发重渲染，侧栏过渡期冻结跨列切换并在结束后落位一次', () => {
+  vi.stubGlobal('innerWidth', 1400);
+  vi.stubGlobal('innerHeight', 900);
+  const renders = vi.fn();
+  const Probe = () => {
+    const ref = React.useRef<HTMLDivElement>(null);
+    const columns = useMasonryColumnCount({ layout: 'masonry', columns: 2, desktopColumns: 5 }, undefined, ref);
+    renders(columns);
+    return <div ref={ref} data-columns={columns} />;
+  };
+  const { container, unmount } = render(<Probe />);
+  // 初始 ResizeObserver 回调 width=800 -> Math.floor(812 / 212) = 3 列
+  expect(container.querySelector('[data-columns]')?.getAttribute('data-columns')).toBe('3');
+  renders.mockClear();
+
+  // 在同一 3 列区间内（630~830px）逐像素变化，不应引发任何 React 重渲染
+  for (const w of [810, 820, 830, 790, 760, 720, 800]) {
+    act(() => resize(w));
+  }
+  expect(renders).not.toHaveBeenCalled();
+
+  // 侧栏折叠过渡期间跨过 4 列阈值（900px），动画中不中途换列，结束后一次性更新到 4 列
+  beginSidebarTransition(5000);
+  act(() => resize(860));
+  act(() => resize(920));
+  expect(renders).not.toHaveBeenCalled();
+  expect(container.querySelector('[data-columns]')?.getAttribute('data-columns')).toBe('3');
+  act(() => endSidebarTransition());
+  expect(renders).toHaveBeenCalledTimes(1);
+  expect(renders).toHaveBeenLastCalledWith(4);
+  expect(container.querySelector('[data-columns]')?.getAttribute('data-columns')).toBe('4');
+  unmount();
 });

@@ -1,5 +1,6 @@
 import { t, useLanguage } from '../services/i18n';
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { isSidebarTransitioning, subscribeSidebarTransition } from '../services/sidebarTransition';
 import {
   acquireMobileThumbnailUrl,
   buildMediaUrl,
@@ -87,7 +88,12 @@ export const SmartImage: React.FC<SmartImageProps> = ({
     if (!viewActive || thumbnailVariant || useOriginal || !canUseMediaGateway(src)) return;
     const node = containerRef.current;
     if (!node) return;
+    let deferredForSidebar = false;
     const updateWidth = (entries?: ResizeObserverEntry[]) => {
+      if (entries && isSidebarTransitioning()) {
+        deferredForSidebar = true;
+        return;
+      }
       const width = entries?.[0]?.contentRect.width ?? node.clientWidth;
       const next = ratchetVariantWidth(variantFloorRef.current, width * Math.max(1, window.devicePixelRatio || 1));
       // 只在需要更高清的缩略档位时更新，侧栏挤压不让每张图片逐像素重渲染。
@@ -99,7 +105,16 @@ export const SmartImage: React.FC<SmartImageProps> = ({
     if (!('ResizeObserver' in window)) return;
     const observer = new ResizeObserver(updateWidth);
     observer.observe(node);
-    return () => observer.disconnect();
+    const unsubscribe = subscribeSidebarTransition(active => {
+      if (!active && deferredForSidebar) {
+        deferredForSidebar = false;
+        updateWidth();
+      }
+    });
+    return () => {
+      observer.disconnect();
+      unsubscribe();
+    };
   }, [viewActive, thumbnailVariant, src, useOriginal]);
 
   // 换图或手动重试时重置展示状态。页面隐藏/显示的切换刻意不在此列：
