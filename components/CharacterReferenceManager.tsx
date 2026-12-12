@@ -637,10 +637,10 @@ export const CharacterReferenceManager: React.FC<Props> = ({
         </ReferenceInspectorShell>
       ) : (
         <>
-          {/* 顶行：模式切换 + 搜索 + 入库 + 锁定，一行收齐不占额外高度 */}
-          <div className="flex flex-wrap items-center gap-2">
+          {/* 顶行：宽屏单行全展开；收缩时自动分成「模式切换 + 动作」与「搜索」两行，不把单个按钮甩落 */}
+          <div className="ref-topbar">
             {headerLeft}
-            <div className="relative min-w-28 flex-1">
+            <div className="ref-topbar-search">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" aria-hidden="true" />
               <input
                 value={search}
@@ -660,27 +660,31 @@ export const CharacterReferenceManager: React.FC<Props> = ({
                 </button>
               )}
             </div>
-            <button
-              type="button"
-              disabled={Boolean(busyId)}
-              onClick={() => imageInputRef.current?.click()}
-              className="inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3 text-xs font-bold text-white shadow-xs transition-colors hover:bg-indigo-500 disabled:opacity-50"
-            >
-              <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{busyId === 'upload' ? t('保存中…') : t('上传')}</span>
-            </button>
-            <button
-              type="button"
-              disabled={Boolean(busyId)}
-              onClick={() => void handleUpload(() => readClipboardImage({ pasteHint: 'Ctrl+V', imagePurpose: '精准参考' }))}
-              aria-label={t('粘贴图片')}
-              title={t('粘贴图片')}
-              className="appearance-group inline-flex h-8.5 shrink-0 items-center gap-1 rounded-xl border border-gray-200/90 bg-white/85 px-2.5 text-xs font-semibold text-gray-700 transition-colors hover:border-indigo-300 hover:text-indigo-600 disabled:opacity-50 dark:border-gray-800 dark:bg-gray-900/75 dark:text-gray-200"
-            >
-              <Clipboard className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden xl:inline">{busyId === 'paste' ? t('粘贴中…') : t('粘贴')}</span>
-            </button>
-            {headerRight}
+            <div className="ref-topbar-actions">
+              <button
+                type="button"
+                disabled={Boolean(busyId)}
+                onClick={() => imageInputRef.current?.click()}
+                aria-label={t('上传')}
+                title={t('上传')}
+                className="inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-2.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-indigo-500 disabled:opacity-50"
+              >
+                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="ref-topbar-action-text">{busyId === 'upload' ? t('保存中…') : t('上传')}</span>
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(busyId)}
+                onClick={() => void handleUpload(() => readClipboardImage({ pasteHint: 'Ctrl+V', imagePurpose: '精准参考' }))}
+                aria-label={t('粘贴图片')}
+                title={t('粘贴图片')}
+                className="appearance-group inline-flex h-8.5 shrink-0 items-center gap-1 rounded-xl border border-gray-200/90 bg-white/85 px-2.5 text-xs font-semibold text-gray-700 transition-colors hover:border-indigo-300 hover:text-indigo-600 disabled:opacity-50 dark:border-gray-800 dark:bg-gray-900/75 dark:text-gray-200"
+              >
+                <Clipboard className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden xl:inline">{busyId === 'paste' ? t('粘贴中…') : t('粘贴')}</span>
+              </button>
+              {headerRight}
+            </div>
           </div>
 
           {/* 上半区：当前生效槽位直调台 */}
@@ -778,7 +782,7 @@ export const CharacterReferenceManager: React.FC<Props> = ({
                             type="button"
                             onClick={() => asset && setDetail(asset)}
                             disabled={!asset}
-                            className="appearance-media relative h-[76px] w-[58px] shrink-0 overflow-hidden rounded-lg bg-gray-200 dark:bg-gray-800"
+                            className="appearance-media ref-slot-thumb relative shrink-0 overflow-hidden rounded-lg bg-gray-200 dark:bg-gray-800"
                             title={slot.assetName || asset?.name}
                           >
                             <img src={thumb} alt={slot.assetName || ''} loading="eager" className="h-full w-full object-cover" />

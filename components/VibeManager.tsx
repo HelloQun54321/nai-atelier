@@ -870,10 +870,10 @@ export const VibeManager: React.FC<VibeManagerProps> = ({
         </ReferenceInspectorShell>
       ) : (
         <>
-          {/* 顶行：模式切换 + 搜索 + 入库 + 锁定，合并在一行里 */}
-          <div className="flex flex-wrap items-center gap-2">
+          {/* 顶行：宽屏单行全展开；收缩时自动分成「模式切换 + 动作」与「搜索」整齐两行 */}
+          <div className="ref-topbar">
             {headerLeft}
-            <div className="relative min-w-28 flex-1">
+            <div className="ref-topbar-search">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" aria-hidden="true" />
               <input
                 value={search}
@@ -893,53 +893,57 @@ export const VibeManager: React.FC<VibeManagerProps> = ({
                 </button>
               )}
             </div>
-            {libraryView !== 'groups' && (
-              <>
-                <button
-                  type="button"
-                  disabled={Boolean(busyId)}
-                  onClick={() => imageInputRef.current?.click()}
-                  aria-label={t('上传并编码')}
-                  title={t('上传并编码')}
-                  className="inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3 text-xs font-bold text-white shadow-xs transition-colors hover:bg-indigo-500 disabled:opacity-50"
-                >
-                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{busyId === 'upload' ? t('上传中…') : t('上传')}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={Boolean(busyId || deletingId || exportingId)}
-                  onClick={() => void handleImage(() => readClipboardImage({ pasteHint: 'Ctrl+V', imagePurpose: '氛围参考' }))}
-                  aria-label={t('粘贴图片')}
-                  title={t('粘贴图片')}
-                  className="appearance-group inline-flex h-8.5 shrink-0 items-center gap-1 rounded-xl border border-gray-200/90 bg-white/85 px-2.5 text-xs font-semibold text-gray-700 transition-colors hover:border-indigo-300 hover:text-indigo-600 disabled:opacity-50 dark:border-gray-800 dark:bg-gray-900/75 dark:text-gray-200"
-                >
-                  <Clipboard className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span className="hidden xl:inline">{busyId === 'paste' ? t('粘贴中…') : t('粘贴')}</span>
-                </button>
-                <div className="appearance-group inline-flex h-8.5 shrink-0 items-center overflow-hidden rounded-xl border border-gray-200/90 bg-white/85 dark:border-gray-800 dark:bg-gray-900/75">
-                  <select
-                    aria-label={t('氛围参考导入方式')}
-                    value={importMode}
-                    onChange={event => setImportMode(event.target.value as 'append' | 'replace')}
-                    className="h-full border-r border-gray-200/80 bg-transparent px-1.5 text-[11px] font-semibold text-gray-600 outline-none dark:border-gray-800 dark:text-gray-300"
-                  >
-                    <option value="append">{t('追加')}</option>
-                    <option value="replace">{t('替换')}</option>
-                  </select>
+            <div className="ref-topbar-actions">
+              {libraryView !== 'groups' && (
+                <>
                   <button
                     type="button"
                     disabled={Boolean(busyId)}
-                    onClick={() => vibeInputRef.current?.click()}
-                    className="inline-flex h-full items-center gap-1 px-2 text-xs font-semibold text-gray-700 hover:text-indigo-600 disabled:opacity-50 dark:text-gray-200"
+                    onClick={() => imageInputRef.current?.click()}
+                    aria-label={t('上传并编码')}
+                    title={t('上传并编码')}
+                    className="inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-2.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-indigo-500 disabled:opacity-50"
                   >
-                    <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{busyId === 'import' ? t('导入中…') : t('导入')}</span>
+                    <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="ref-topbar-action-text">{busyId === 'upload' ? t('上传中…') : t('上传')}</span>
                   </button>
-                </div>
-              </>
-            )}
-            {headerRight}
+                  <button
+                    type="button"
+                    disabled={Boolean(busyId || deletingId || exportingId)}
+                    onClick={() => void handleImage(() => readClipboardImage({ pasteHint: 'Ctrl+V', imagePurpose: '氛围参考' }))}
+                    aria-label={t('粘贴图片')}
+                    title={t('粘贴图片')}
+                    className="appearance-group inline-flex h-8.5 shrink-0 items-center gap-1 rounded-xl border border-gray-200/90 bg-white/85 px-2.5 text-xs font-semibold text-gray-700 transition-colors hover:border-indigo-300 hover:text-indigo-600 disabled:opacity-50 dark:border-gray-800 dark:bg-gray-900/75 dark:text-gray-200"
+                  >
+                    <Clipboard className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="hidden xl:inline">{busyId === 'paste' ? t('粘贴中…') : t('粘贴')}</span>
+                  </button>
+                  <div className="appearance-group inline-flex h-8.5 shrink-0 items-center overflow-hidden rounded-xl border border-gray-200/90 bg-white/85 dark:border-gray-800 dark:bg-gray-900/75">
+                    <select
+                      aria-label={t('氛围参考导入方式')}
+                      value={importMode}
+                      onChange={event => setImportMode(event.target.value as 'append' | 'replace')}
+                      className="h-full border-r border-gray-200/80 bg-transparent px-1.5 text-[11px] font-semibold text-gray-600 outline-none dark:border-gray-800 dark:text-gray-300"
+                    >
+                      <option value="append">{t('追加')}</option>
+                      <option value="replace">{t('替换')}</option>
+                    </select>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyId)}
+                      onClick={() => vibeInputRef.current?.click()}
+                      aria-label={t('导入')}
+                      title={t('导入')}
+                      className="inline-flex h-full items-center gap-1 px-2 text-xs font-semibold text-gray-700 hover:text-indigo-600 disabled:opacity-50 dark:text-gray-200"
+                    >
+                      <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span className="ref-topbar-action-text">{busyId === 'import' ? t('导入中…') : t('导入')}</span>
+                    </button>
+                  </div>
+                </>
+              )}
+              {headerRight}
+            </div>
           </div>
 
           {/* 外部嵌入编码导入异常重试 */}
@@ -1138,7 +1142,7 @@ export const VibeManager: React.FC<VibeManagerProps> = ({
                               type="button"
                               onClick={() => asset && setDetail(asset)}
                               disabled={!asset}
-                              className="appearance-media relative h-[64px] w-[50px] shrink-0 overflow-hidden rounded-lg bg-gray-200 dark:bg-gray-800"
+                              className="appearance-media ref-slot-thumb--vibe relative shrink-0 overflow-hidden rounded-lg bg-gray-200 dark:bg-gray-800"
                               title={slot.vibeName || asset?.name}
                             >
                               {thumb ? (
@@ -1299,7 +1303,7 @@ export const VibeManager: React.FC<VibeManagerProps> = ({
               {groupsLoading && !groupsLoaded ? (
                 <PageSpinner fill={false} className="py-10" />
               ) : filteredGroups.length > 0 ? (
-                <div className="grid grid-cols-2 gap-3 xl:grid-cols-3">
+                <div className="ref-groups-grid">
                   {filteredGroups.map(group => {
                     const thumbs = group.slots
                       .slice(0, 4)

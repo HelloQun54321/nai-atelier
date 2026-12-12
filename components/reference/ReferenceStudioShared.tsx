@@ -79,7 +79,7 @@ export const StudioSlider: React.FC<StudioSliderProps> = ({
   };
 
   return (
-    <div className="grid grid-cols-[44px_minmax(0,1fr)_52px] items-center gap-2">
+    <div className="ref-slider-row">
       <span className="truncate text-meta font-medium text-gray-500 dark:text-gray-400">{label}</span>
       <div
         className="ref-slider-track"
@@ -452,15 +452,15 @@ export const ReferenceInspectorShell: React.FC<ReferenceInspectorShellProps> = (
         {headerAction && <div className="flex shrink-0 items-center gap-1.5">{headerAction}</div>}
       </div>
 
-      <div className="grid items-start gap-4 sm:grid-cols-[minmax(140px,min(42%,240px))_minmax(0,1fr)]">
-        <div className="appearance-media self-start overflow-hidden rounded-xl border border-gray-200/70 bg-black/5 dark:border-gray-800 dark:bg-black/30">
+      <div className="ref-inspector-grid">
+        <div className="appearance-media ref-inspector-media self-start overflow-hidden rounded-xl border border-gray-200/70 bg-black/5 dark:border-gray-800 dark:bg-black/30">
           {imageUrl ? (
             <ViewableImage
               src={imageUrl}
               alt={title}
               filename={`${title}.png`}
               notify={notify}
-              className="max-h-[360px] w-full object-contain"
+              className="max-h-[320px] w-full object-contain"
             />
           ) : (
             <div className="flex aspect-[3/4] items-center justify-center px-4 text-center text-xs text-gray-500">

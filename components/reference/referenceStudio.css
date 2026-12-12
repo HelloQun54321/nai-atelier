@@ -1,10 +1,135 @@
 /* 左半屏一体化参考工作台样式（精准参考 / 氛围参考共用） */
 
 .ref-studio {
+  container-type: inline-size;
+  container-name: ref-studio;
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
   min-width: 0;
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+/* 顶栏：宽容器一行排满；收缩时「模式切换 + 动作钮」与「搜索框」整齐分两行，避免把一两个按钮孤立甩到下一行 */
+.ref-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.ref-topbar-search {
+  position: relative;
+  min-width: 7.5rem;
+  flex: 1 1 10rem;
+}
+.ref-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+@container ref-studio (max-width: 620px) {
+  .ref-topbar-search {
+    order: 3;
+    flex: 1 0 100%;
+    min-width: 0;
+  }
+}
+@container ref-studio (max-width: 520px) {
+  .ref-topbar-action-text {
+    display: none;
+  }
+}
+@container ref-studio (max-width: 410px) {
+  .ref-studio-tab {
+    padding: 0 0.5rem;
+    font-size: 0.75rem;
+  }
+}
+
+/* 详情检查器：仅当左半屏容器本身 >= 480px 才左右双栏，收缩后自动上下排布绝不挤压滑轨与按钮 */
+.ref-inspector-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 0.875rem;
+}
+.ref-inspector-media {
+  justify-self: center;
+  width: min(100%, 240px);
+}
+@container ref-studio (min-width: 480px) {
+  .ref-inspector-grid {
+    grid-template-columns: minmax(150px, min(40%, 230px)) minmax(0, 1fr);
+    gap: 1rem;
+  }
+  .ref-inspector-media {
+    justify-self: stretch;
+    width: auto;
+  }
+}
+
+/* 氛围参考「组合」拼贴网格：按容器实际宽度分 1 / 2 / 3 列 */
+.ref-groups-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+@container ref-studio (max-width: 339px) {
+  .ref-groups-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container ref-studio (min-width: 580px) {
+  .ref-groups-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* 紧凑数值滑轨行：容器收窄时自动微缩标签列，隐藏数字框微调箭头防窄屏裁切数值 */
+.ref-slider-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 52px;
+  align-items: center;
+  gap: 0.5rem;
+}
+.ref-slider-row input[type='number'] {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.ref-slider-row input[type='number']::-webkit-outer-spin-button,
+.ref-slider-row input[type='number']::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+@container ref-studio (max-width: 390px) {
+  .ref-slider-row {
+    grid-template-columns: 34px minmax(0, 1fr) 50px;
+    gap: 0.375rem;
+  }
+}
+
+/* 槽位卡在极窄容器下缩小缩略图留出右侧调参宽度 */
+.ref-slot-thumb {
+  width: 58px;
+  height: 76px;
+}
+.ref-slot-thumb--vibe {
+  width: 50px;
+  height: 64px;
+}
+@container ref-studio (max-width: 390px) {
+  .ref-slot-thumb {
+    width: 46px;
+    height: 62px;
+  }
+  .ref-slot-thumb--vibe {
+    width: 42px;
+    height: 56px;
+  }
 }
 
 /* 横向胶囊筛选条：保留滚轮与触控滑动，隐藏丑陋滚动条 */
