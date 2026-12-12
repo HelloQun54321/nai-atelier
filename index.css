@@ -1159,6 +1159,10 @@ html:root .chain-editor-workspace .workspace-mode-tabs[data-topbar-collapsed='tr
   .agent-panel-docked .aitag-detail-back {
     display: flex !important;
   }
+
+  .agent-panel-docked .aitag-detail-close {
+    display: none !important;
+  }
 }
 }
 

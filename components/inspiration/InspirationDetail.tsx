@@ -425,12 +425,9 @@ export const InspirationDetail = React.memo(function InspirationDetail({
             {detailSections.characterReference}
             {detailSections.vibe}
             {detailSections.params}
-
-
           </div>
-          {onDelete && <ToolbarButton tone="danger" aria-label={t('取消收藏')} title={t('取消收藏')} disabled={Boolean(busy)} onClick={() => void onDelete([draft.id])} className="mobile-touch !px-2.5"><Trash2 /><span>{t('取消收藏')}</span></ToolbarButton>}
 
-          {/* 底部操作条：窄屏换行，分享操作保持可靠触控宽度。 */}
+          {/* 底部操作条：窄屏换行，主操作与取消收藏同排对齐。 */}
           <footer className="appearance-group flex-none border-t border-gray-200 p-3.5 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950/60 backdrop-blur-sm">
             <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
               {/* 导入实验室：主操作独立成块，底图模式入口是旁边一个分离的图标按钮 */}
@@ -494,8 +491,7 @@ export const InspirationDetail = React.memo(function InspirationDetail({
                   </AnchoredToolbarPopover>
                 )}
               </div>
-
-
+              {onDelete && <ToolbarButton tone="danger" aria-label={t('取消收藏')} title={t('取消收藏')} disabled={Boolean(busy)} onClick={() => void onDelete([draft.id])} className="mobile-touch !px-2.5"><Trash2 /><span>{t('取消收藏')}</span></ToolbarButton>}
             </div>
           </footer>
         </section>

@@ -15,7 +15,7 @@ export const CloseButton: React.FC<{ onClick: (e: React.MouseEvent) => void; lab
     aria-label={t(label)}
     title={t(label)}
     onClick={onClick}
-    className={`flex flex-none items-center justify-center rounded-xl border text-gray-500 transition hover:border-gray-300 hover:bg-gray-50 hover:text-gray-900 focus-visible:ring-2 focus-visible:ring-indigo-500 outline-none dark:border-gray-800 dark:bg-gray-900/90 dark:text-gray-300 dark:hover:border-gray-700 dark:hover:bg-gray-800 dark:hover:text-white ${
+    className={`flex flex-none items-center justify-center rounded-xl border border-gray-200 bg-white text-gray-500 transition hover:border-gray-300 hover:bg-gray-50 hover:text-gray-900 focus-visible:ring-2 focus-visible:ring-indigo-500 outline-none dark:border-gray-800 dark:bg-gray-900/90 dark:text-gray-300 dark:hover:border-gray-700 dark:hover:bg-gray-800 dark:hover:text-white ${
       size === 'sm' ? 'h-9 w-9' : 'h-10 w-10'
     } [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0 ${className}`}
   >

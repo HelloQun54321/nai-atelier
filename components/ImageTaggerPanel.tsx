@@ -365,6 +365,6 @@ export const ImageTaggerAction: React.FC<ImageTaggerActionProps> = ({ notify, on
       <IconButton label={t(label)} onClick={() => setOpen(true)} className={`max-md:hidden ${className}`}><ImagePlus className="h-4 w-4" /></IconButton>
       <MobileIconButton label={t(label)} onClick={() => setOpen(true)} className={`border border-gray-200 bg-white text-gray-600 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 md:hidden ${className}`}><ImagePlus className="h-5 w-5" /></MobileIconButton>
     </>}
-    {open && <ImagePreviewPortal><ImageTaggerPanel contextual open={open} onClose={() => setOpen(false)} onInsert={onInsert} notify={notify} actionLabel={actionLabel} imageUrl={imageUrl} /></ImagePreviewPortal>}
+    {open && <ImageTaggerPanel contextual open={open} onClose={() => setOpen(false)} onInsert={onInsert} notify={notify} actionLabel={actionLabel} imageUrl={imageUrl} />}
   </>;
 };

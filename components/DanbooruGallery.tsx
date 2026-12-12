@@ -23,7 +23,6 @@ import { ListJumpButton } from './ListJumpButton';
 import { DetailSidePanel, DetailImageStage, TagChipGroup } from './DetailPanel';
 import { ExternalImageTools } from './ExternalImageTools';
 import { ImageTaggerPanel } from './ImageTaggerPanel';
-import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { FilterPanelFooter, FilterToggleButton, TOOLBAR_FIELD_CLASS, TOOLBAR_LABEL_CLASS, TOOLBAR_MENU_CLASS, ToolbarPopover } from './ToolbarPopover';
 import { useMobileHistoryLayer } from './MobileUI';
 import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
@@ -649,8 +648,8 @@ export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, select
               <TagChipGroup chips={selected.tags[category].map(tag => ({ label: tag.replaceAll('_', ' '), onClick: () => { setInput(tag); void handleApplyFilter({ inputVal: tag }); } }))} />
                 </section>)}
               </>} />
-            {reverseOpen && <ImagePreviewPortal><ImageTaggerPanel contextual open onClose={() => setReverseOpen(false)} notify={notify}
-              imageUrl={selected.sampleUrl ? getMobileOriginalUrl(selected.sampleUrl) : undefined} /></ImagePreviewPortal>}
+            {reverseOpen && <ImageTaggerPanel contextual open onClose={() => setReverseOpen(false)} notify={notify}
+              imageUrl={selected.sampleUrl ? getMobileOriginalUrl(selected.sampleUrl) : undefined} />}
           </div> : <div className="flex h-full items-center justify-center px-8 text-center text-sm text-gray-400">{t("选择作品")}</div>}
         </DetailSidePanel>
       </div>

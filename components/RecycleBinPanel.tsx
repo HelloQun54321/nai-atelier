@@ -98,7 +98,7 @@ export const RecycleBinPanel: React.FC<Props> = ({ onBack, notify, archive, onRe
     const [selected, setSelected] = useState<Set<string>>(new Set());
     const [viewer, setViewer] = useState<PanelItem | null>(null);
     const viewerRef = useRef(viewer); viewerRef.current = viewer;
-    const [detailsOpen, setDetailsOpen] = useState(true);
+    const [detailsOpen, setDetailsOpen] = useState(() => (typeof window === 'undefined' ? true : window.innerWidth >= 768));
     const [navigating, setNavigating] = useState(false);
     const navigationRef = useRef(0);
     const mounted = useRef(true);
@@ -333,7 +333,7 @@ export const RecycleBinPanel: React.FC<Props> = ({ onBack, notify, archive, onRe
             <div className="flex justify-center py-6">{loading && items.length > 0 ? <InlineSpinner /> : count !== null && items.length < count ? <ToolbarButton disabled={loading || busy} onClick={() => void loadMore()}>{t('加载更多')}</ToolbarButton> : count !== null && items.length > 0 ? <span className="text-xs text-gray-500">{t('已全部加载')}</span> : null}</div>
         </div>
         {viewer && <HistoryImageViewer item={viewer} index={Math.max(0, index)} total={count ?? items.length} navigating={busy || navigating || loading} favoritePending={false} hideFavorite hideDelete={Boolean(archive)} deleteLabel="永久删除" detailsOpen={detailsOpen} onDetailsChange={setDetailsOpen} onNavigate={delta => void navigate(delta)} onClose={() => { if (!busyRef.current) requestCloseViewer(); }} onFavorite={async () => {}} onDelete={() => void perform('purge', [viewer.id])} filename={`NAI-${viewer.id}.png`} notify={notify}>
-            {!archive && <div className="mb-4 flex gap-2"><ToolbarButton className="flex-1" disabled={busy} onClick={() => void perform('restore', [viewer.id])}><RotateCcw />{t('恢复')}</ToolbarButton><ToolbarButton tone="danger" disabled={busy} onClick={() => void perform('purge', [viewer.id])}>{t('永久删除')}</ToolbarButton></div>}
+            {!archive && <div className="mb-4 flex gap-2"><ToolbarButton className="flex-1" disabled={busy} onClick={() => void perform('restore', [viewer.id])}><RotateCcw />{t('恢复')}</ToolbarButton><ToolbarButton tone="danger" disabled={busy} onClick={() => void perform('purge', [viewer.id])}><Trash2 />{t('永久删除')}</ToolbarButton></div>}
             <p className="mb-3 text-xs">{t(archive ? '此档案只读；迁移完成后可在生成历史中使用。' : '需要导入实验室或复用编辑时，请先恢复到生成历史。')}</p>
             {viewer.edit?.maskAvailable && <ToolbarButton disabled={busy} onClick={() => void exportMask(viewer)}>{t('导出原蒙版')}</ToolbarButton>}
             <ParamsViewer params={viewer.params} prompt={viewer.prompt} negativePrompt={viewer.negativePrompt ?? ''} edit={viewer.edit} notify={notify} />

@@ -14,7 +14,7 @@ import { ImageActivityContext, SmartImage } from './SmartImage';
 import { createUuid } from '../services/id';
 import { mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
-import { AlertTriangle, CalendarDays, Clock3, Download, Footprints, Heart, HeartOff, Layers, ListChecks, LoaderCircle, Maximize2, MoreVertical, Save, Trash2 } from 'lucide-react';
+import { AlertTriangle, CalendarDays, Clock3, Download, FlaskConical, Footprints, Heart, HeartOff, Layers, ListChecks, LoaderCircle, Maximize2, MoreVertical, Trash2 } from 'lucide-react';
 import { CloseButton, EmptyState, IconButton, InlineSpinner, PageSpinner, ToolbarButton, ToolbarSearch, ToolbarSelect, WorkspaceChrome, WorkspaceToolbar } from './DesignSystem';
 import { buildMediaUrl, canUseMediaGateway } from '../services/mobileImageCache';
 import { useKeepAliveScrollRestore } from './useKeepAliveScrollRestore';
@@ -1432,7 +1432,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                                     <input type="checkbox" checked={reuseEditMask} disabled={isPreparingImport} onChange={event => setReuseEditMask(event.target.checked)} />
                                     {t("复用原蒙版")}</label>}
                                 <ToolbarButton tone="primary" className="w-full" onClick={handleImportToLab} disabled={isPreparingImport}>
-                                    <Save />
+                                    <FlaskConical />
                                     {isPreparingImport ? t("正在读取元数据...") : t("导入到实验室")}
                                 </ToolbarButton>
                                 <ToolbarButton className="w-full" onClick={() => void handleUpscale(lightbox)} disabled={isPreparingImport || Boolean(upscalingId) || !upscaleSupported(lightbox.params?.width, lightbox.params?.height)} aria-busy={upscalingId === lightbox.id}

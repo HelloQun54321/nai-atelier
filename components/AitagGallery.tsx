@@ -1925,7 +1925,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
             <div className="h-full flex items-center justify-center text-sm text-gray-400 text-center px-6">
               {t("选择作品")}</div>
           ) : isDetailLoading && !selectedDetail ? (
-            <div className="h-full flex items-center justify-center text-sm text-gray-400">{t("加载详情中...")}</div>
+            <div className="h-full flex items-center justify-center"><InlineSpinner label={t("加载详情中…")} /></div>
           ) : selectedDetail ? (
             <div className="space-y-4">
               {selectedImages.map(({ image, favorite }, index) => {

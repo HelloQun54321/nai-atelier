@@ -39,10 +39,10 @@ export const DetailSidePanel: React.FC<DetailSidePanelProps> = ({ open, title, s
     data-agent-page-scope={open ? 'detail' : undefined}
     data-agent-page-title={t("作品详情：{0}", [title])}
     aria-hidden={!open}
-    className={`aitag-detail-panel appearance-surface ${open ? 'aitag-detail-panel--open flex' : 'aitag-detail-panel--closed hidden'} fixed inset-0 z-[1100] min-h-0 flex-col border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-950 lg:static lg:z-auto lg:border-l`}
+    className={`aitag-detail-panel appearance-surface ${open ? 'aitag-detail-panel--open flex' : 'aitag-detail-panel--closed hidden'} fixed inset-0 z-[1250] min-h-0 flex-col border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-950 lg:static lg:z-auto lg:border-l`}
     aria-label={title}
   >
-    <header className="flex h-14 flex-none items-center justify-between gap-2 border-b border-gray-200 px-4 dark:border-gray-800">
+    <header className="flex min-h-14 flex-none items-center justify-between gap-2 border-b border-gray-200 px-4 pt-[env(safe-area-inset-top)] dark:border-gray-800 lg:h-14 lg:pt-0">
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {onBack && <BackButton data-agent-action="browse" onClick={onBack} className="mobile-touch aitag-detail-back lg:hidden" />}
         <div className="min-w-0">
@@ -53,10 +53,10 @@ export const DetailSidePanel: React.FC<DetailSidePanelProps> = ({ open, title, s
       <div className="flex flex-none items-center gap-2">
         {sourceUrl && <IconLink label={t("查看原帖")} href={sourceUrl} target="_blank" rel="noreferrer"><ExternalLink /></IconLink>}
         {headerActions}
-        <CloseButton data-agent-action="browse" onClick={onClose} className="hidden lg:inline-flex" />
+        <CloseButton data-agent-action="browse" onClick={onClose} className="aitag-detail-close hidden lg:inline-flex" />
       </div>
     </header>
-    <div ref={bodyRef} onScroll={onBodyScroll} className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
+    <div ref={bodyRef} onScroll={onBodyScroll} className="min-h-0 flex-1 overflow-y-auto p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] lg:pb-4">{children}</div>
   </aside>
 );
 

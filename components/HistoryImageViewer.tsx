@@ -1,7 +1,7 @@
 import { t, useLanguage, getLanguage } from '../services/i18n';
 import { PressRevealSurface } from './PressRevealSurface';
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ChevronLeft, ChevronRight, Info, LoaderCircle, Maximize, Minus, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Info, LoaderCircle, Maximize, Minus, Plus, Trash2 } from 'lucide-react';
 import type { LocalGenItem } from '../types';
 import { getNaiModelDisplayLabel } from '../services/naiModels';
 import { formatGenerationDuration, readGenerationDurationMs } from '../services/generationDuration';
@@ -105,7 +105,7 @@ export const HistoryImageViewer: React.FC<Props> = props => {
               <button data-agent-action="browse" className="history-viewer-button" onClick={() => zoomAt(1 / fit)} title={t("快捷键 1")}>100%</button>
             </footer>
           </div>
-          {props.detailsOpen && <aside ref={detailsRef} className="history-viewer-details appearance-group" aria-label={t("图片详情面板")}><div className="history-viewer-details-heading"><strong>{t("图片详情")}</strong><button data-agent-action="browse" className="history-viewer-button" aria-label={t("收起图片详情")} onClick={() => props.onDetailsChange(false)}><ChevronRight /></button></div>{props.children}</aside>}
+          {props.detailsOpen && <aside ref={detailsRef} className="history-viewer-details appearance-group" aria-label={t("图片详情面板")}><div className="history-viewer-details-heading"><strong>{t("图片详情")}</strong><button data-agent-action="browse" className="history-viewer-button" aria-label={t("收起图片详情")} onClick={() => props.onDetailsChange(false)}><ChevronDown className="md:hidden" /><ChevronRight className="hidden md:block" /></button></div>{props.children}</aside>}
         </div>
       </div>
     </div>

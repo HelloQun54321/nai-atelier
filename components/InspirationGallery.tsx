@@ -667,7 +667,7 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
         {navigationExpanded && renderNavigation()}
       </aside>
 
-      <div className={`grid min-h-0 min-w-0 flex-1 grid-cols-1 ${openedGroup ? 'lg:grid-cols-[minmax(0,1fr)_460px]' : ''}`}>
+      <div className={`aitag-split relative grid min-h-0 min-w-0 flex-1 grid-cols-1 ${openedGroup ? 'lg:grid-cols-[minmax(0,1fr)_460px]' : ''}`}>
       <main ref={mainScrollRef} onScroll={() => { selectionAnchor.onScroll(); onMainScrollRestore(); }} className={`${openedGroup ? 'hidden lg:block' : 'block'} workspace-scroll-viewport min-w-0 overflow-y-auto`}>
         <div ref={galleryContentRef} data-collection-focused={Boolean(selectionFocusEnabled && workGroup) || undefined} className="p-3 md:p-5">
         {loadError && <div role="alert" className="mb-4 flex items-center justify-center gap-3 text-sm text-red-500"><span>{t(loadError)}</span><ToolbarButton onClick={() => void onRefresh()}>{t('重试')}</ToolbarButton></div>}

@@ -43,6 +43,8 @@ it('原图详情完整传递 prompt/negative/params/edit，列表和详情均无
     expect(screen.queryByRole('button', { name: '收藏' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '查看回收站图片 bin-1' }));
     const dialog = await screen.findByRole('dialog', { name: '历史图片查看器' });
+    expect(within(dialog).queryByLabelText('图片详情面板')).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: '图片详情' }));
     expect(within(dialog).queryByRole('button', { name: '收藏' })).toBeNull();
     expect(within(dialog).getByRole('img', { name: '历史生成图片预览' }).getAttribute('src')).toBe(items[0].imageUrl);
     expect(screen.getByTestId('full-params').textContent).toContain('full prompt 1');
@@ -91,6 +93,7 @@ it('分页连续追加，详情下一张越过首批末尾且操作后定位邻�
     await waitFor(() => expect(localHistory.getRecycleBinItem).toHaveBeenLastCalledWith('bin-61'));
     expect(container.querySelectorAll('[data-recycle-bin-id]')).toHaveLength(61);
     vi.mocked(localHistory.restoreFromRecycleBin).mockResolvedValue(receipt(['bin-61']));
+    fireEvent.click(within(dialog).getByRole('button', { name: '图片详情' }));
     fireEvent.click(within(dialog).getByRole('button', { name: '恢复' }));
     await waitFor(() => expect(within(dialog).getByRole('img', { name: '历史生成图片预览' }).getAttribute('src')).toBe(many[59].imageUrl));
 });
@@ -142,6 +145,7 @@ it('浏览器active与bin残留均只读浏览原图、完整参数与蒙版导�
     const dialog = await screen.findByRole('dialog', { name: '历史图片查看器' });
     expect(within(dialog).queryByRole('button', { name: '永久删除' })).toBeNull(); expect(within(dialog).queryByRole('button', { name: '收藏' })).toBeNull();
     expect(within(dialog).getByRole('img', { name: '历史生成图片预览' }).getAttribute('src')).toBe(active.imageUrl);
+    fireEvent.click(within(dialog).getByRole('button', { name: '图片详情' }));
     fireEvent.click(within(dialog).getByRole('button', { name: '导出原蒙版' }));
     await waitFor(() => expect(localHistory.getBrowserMigrationRecoveryMask).toHaveBeenCalledWith('archive-active', false));
     expect(downloadFile).toHaveBeenCalledWith(expect.any(Blob), 'NAI-archive-active-mask.png', expect.anything());
@@ -161,6 +165,7 @@ it('同ID的active/bin迁移冲突档案不互相覆盖，邻图与原蒙版来�
     fireEvent.click(within(viewer).getByRole('button', { name: '下一张图片' }));
     await waitFor(() => expect(within(viewer).getByRole('img', { name: '历史生成图片预览' }).getAttribute('src')).toBe(bin.imageUrl));
     expect(within(viewer).getByText('2 / 2')).toBeTruthy();
+    fireEvent.click(within(viewer).getByRole('button', { name: '图片详情' }));
     fireEvent.click(within(viewer).getByRole('button', { name: '导出原蒙版' }));
     await waitFor(() => expect(localHistory.getBrowserMigrationRecoveryMask).toHaveBeenCalledWith('same-id', true));
     fireEvent.click(within(viewer).getByRole('button', { name: '上一张图片' }));

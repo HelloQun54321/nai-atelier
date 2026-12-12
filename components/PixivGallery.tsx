@@ -31,7 +31,6 @@ import { DetailSidePanel, DetailImageStage, TagChipGroup } from './DetailPanel';
 import { useMobileHistoryLayer } from './MobileUI';
 import { ExternalImageTools } from './ExternalImageTools';
 import { ImageTaggerPanel } from './ImageTaggerPanel';
-import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { PromptLibraryCaptureButton } from './PromptLibraryAccess';
 import { ToolbarPopover, TOOLBAR_MENU_CLASS } from './ToolbarPopover';
 import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
@@ -1510,8 +1509,8 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
                     }))}
                   />
               ) : null} />
-              {reverseOpen && <ImagePreviewPortal><ImageTaggerPanel contextual open onClose={() => setReverseOpen(false)} notify={notify}
-                imageUrl={buildPixivMediaUrl(selected, selectedPage, 'original')} /></ImagePreviewPortal>}
+              {reverseOpen && <ImageTaggerPanel contextual open onClose={() => setReverseOpen(false)} notify={notify}
+                imageUrl={buildPixivMediaUrl(selected, selectedPage, 'original')} />}
 
               {/* 相关作品推荐（看了又看） */}
               <section className="border-t border-gray-200 pt-3 dark:border-gray-800">
