@@ -3,7 +3,6 @@ import { extractHistoryParticipation, normalizeArtistUsageKey } from '../../serv
 import type { D1Database, Env } from './types';
 
 export interface ArtistHistorySnapshot {
-  historyId?: string;
   artists: string[]; tags: string[]; characters: { id: string; name: string }[];
   at: number; active: boolean; excluded: boolean; sample: boolean;
 }
@@ -154,14 +153,11 @@ export async function deactivateArtistHistory(db: D1Database, user: string, rows
 
 export async function readArtistHistorySnapshots(db: D1Database, user: string, from: number, to: number) {
   const start = prefix(user, 'history');
-  const rows = await db.prepare(`SELECT key, value FROM settings WHERE key >= ? AND key < ?
+  const rows = await db.prepare(`SELECT value FROM settings WHERE key >= ? AND key < ?
     AND json_extract(value, '$.active') = 1 AND json_extract(value, '$.sample') = 0
     AND json_extract(value, '$.at') >= ? AND json_extract(value, '$.at') <= ?`)
-    .bind(start, start + '\uffff', from, to).all<{ key: string; value: string }>();
-  return rows.results.map(row => {
-    const parsed = JSON.parse(row.value) as ArtistHistorySnapshot;
-    return { ...parsed, historyId: row.key.slice(start.length) };
-  });
+    .bind(start, start + '\uffff', from, to).all<{ value: string }>();
+  return rows.results.map(row => JSON.parse(row.value) as ArtistHistorySnapshot);
 }
 
 export async function readArtistGenerationCounts(db: D1Database, user: string) {

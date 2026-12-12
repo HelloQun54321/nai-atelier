@@ -97,15 +97,15 @@ it('Roll 串页面隐藏全局右下角队列浮条，普通列表页保持展�
   expect(cloudQueueHiddenCalls.latest).toBe(true);
 });
 
-it('创作足迹并入历史入口，桌面侧栏不再保留独立图标且打开足迹时高亮历史', () => {
+it('创作足迹保留电脑侧栏入口，打开足迹时由它标为当前页', () => {
   const props = createProps('footprint');
   const { container } = render(<div className="agent-stage"><Layout {...props} /></div>);
   const sidebar = getSidebar(container);
-  expect(within(sidebar).queryByRole('button', { name: '创作足迹' })).toBeNull();
-  const historyItem = within(sidebar).getByRole('button', { name: '历史' });
-  expect(historyItem.getAttribute('aria-current')).toBe('page');
-  fireEvent.click(historyItem);
-  expect(props.onNavigate).toHaveBeenCalledWith('history');
+  const item = within(sidebar).getByRole('button', { name: '创作足迹' });
+  expect(item.getAttribute('aria-current')).toBe('page');
+  expect(within(sidebar).getByRole('button', { name: '历史' }).getAttribute('aria-current')).toBeNull();
+  fireEvent.click(item);
+  expect(props.onNavigate).toHaveBeenCalledWith('footprint');
 });
 
 it.each([

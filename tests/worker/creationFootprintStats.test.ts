@@ -130,24 +130,15 @@ it('画师样张补全等辅助生成不进入创作足迹', async () => {
   expect(payload.artistScan.scanned).toBe(1);
 });
 
-it('自由实验室、Roll 实验记录、提示词库封面、漫画格与导入文件名不进入风格串排行', async () => {
+it('自由实验室与导入文件名不进入风格串排行', async () => {
   insert('free', 'owner', TO, 'artist:alpha_artist', { chain: 'playground', name: '生图实验室' });
-  insert('free-legacy', 'owner', TO, 'artist:alpha_artist', { chain: 'legacy-lab', name: '生图实验室' });
-  insert('roll-exp', 'owner', TO, 'artist:roll_artist', { chain: 'style-roll:exp-39', name: '画风记录 39' });
-  insert('prompt-cover', 'owner', TO, 'artist:cover_artist', { chain: 'prompt-library-cover:entry-1', name: '白毛封面' });
-  insert('comic-panel', 'owner', TO, 'artist:comic_artist', { chain: 'comic', name: '第 1 页' });
   insert('file', 'owner', TO, 'artist:beta_artist', { chain: 'uuid-chain', name: '4a6caa72-6be4-4509-a2f7-9b285aa7c19f.png' });
   insert('real', 'owner', TO, 'artist:gamma_artist', { chain: 'chain-a', name: '厚涂冷色' });
   const payload = await (await invoke(`/api/local-history/stats?days=30&tzOffset=480&to=${TO}`)).json();
-  expect(payload.totals.images).toBe(7);
+  expect(payload.totals.images).toBe(3);
   expect(payload.chains.map((row: { id: string }) => row.id)).toEqual(['chain-a']);
   expect(payload.uniqueChains).toBe(1);
-  expect(payload.artists.map((row: { name: string }) => row.name).sort()).toEqual([
-    'alpha artist', 'beta artist', 'comic artist', 'cover artist', 'gamma artist', 'roll artist',
-  ]);
-  // 每日快览的主力风格串同样排除 Roll 实验记录
-  const preview = await (await invoke(`/api/local-history/day-preview?from=${TO - DAY}&to=${TO}&limit=8`)).json();
-  expect(preview.topChainName).toBe('厚涂冷色');
+  expect(payload.artists.map((row: { name: string }) => row.name).sort()).toEqual(['alpha artist', 'beta artist', 'gamma artist']);
 });
 
 it('失败与取消事件写入轻量账本并按范围聚合', async () => {
@@ -326,50 +317,4 @@ it('Roll 资料损坏不隐藏其他资产摘要，也不改写原记录', async
   const payload = await (await invoke('/api/local-usage/assets')).json();
   expect(payload).toEqual({ vibes: [], vibeGroups: [] });
   expect(sqlite.prepare('SELECT value FROM settings').get()!.value).toBe('{broken');
-});
-
-it('足迹返回精选代表作、每日封面、作息节律与活跃实体封面，且每日快览不泄露完整提示词', async () => {
-  insert('fav-work', 'owner', TO, 'cinematic lighting, artist:alpha_artist', {
-    chain: 'chain-a',
-    name: '厚涂冷色',
-    favorite: 1,
-    params: JSON.stringify({ model: 'nai-diffusion-5-full', width: 832, height: 1216, steps: 28, characters: [{ id: 'c1', prompt: 'girl, 2b (nier:automata)' }] }),
-  });
-  insert('normal-work', 'owner', TO - 3600_000, 'night sky, artist:alpha_artist', {
-    chain: 'chain-a',
-    name: '厚涂冷色',
-  });
-  insert('sample-work', 'owner', TO, 'artist:gamma_artist', {
-    chain: 'artist-sample:v5:gamma_artist',
-    name: 'gamma_artist',
-  });
-
-  const statsPayload = await (await invoke(`/api/local-history/stats?days=30&tzOffset=480&to=${TO}&visuals=1`)).json();
-  expect(statsPayload.highlights).toHaveLength(2);
-  expect(statsPayload.highlights[0]).toMatchObject({
-    id: 'fav-work',
-    imageUrl: '/api/local-history/fav-work/image',
-    isFavorite: true,
-    chainName: '厚涂冷色',
-  });
-  expect(statsPayload.dailyCovers['2026-10-17']).toBe('/api/local-history/fav-work/image');
-  expect(statsPayload.dailyFavorites['2026-10-17']).toBe(1);
-  expect(statsPayload.rhythm.weekdayHours).toHaveLength(168);
-  expect(statsPayload.rhythm.peakCount).toBeGreaterThanOrEqual(1);
-  expect(statsPayload.covers.chains['chain-a']).toBe('/api/local-history/fav-work/image');
-  expect(statsPayload.covers.artists['alpha artist']).toBe('/api/local-history/fav-work/image');
-  expect(statsPayload.covers.characters['girl, 2b (nier:automata)']).toBe('/api/local-history/fav-work/image');
-
-  const preview = await (await invoke(`/api/local-history/day-preview?from=${TO - DAY}&to=${TO}&limit=4`)).json();
-  expect(preview.total).toBe(2);
-  expect(preview.favoriteCount).toBe(1);
-  expect(preview.topChainName).toBe('厚涂冷色');
-  expect(preview.items).toHaveLength(2);
-  expect(preview.items[0]).toMatchObject({
-    id: 'fav-work',
-    imageUrl: '/api/local-history/fav-work/image',
-    isFavorite: true,
-    model: 'nai-diffusion-5-full',
-  });
-  expect(JSON.stringify(preview)).not.toContain('cinematic lighting');
 });

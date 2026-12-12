@@ -36,7 +36,7 @@ export const HISTORY_SORT_LABELS: Record<HistorySort, string> = {
 /** 系统托管来源（Roll 候选原图、画师样张、提示词库封面）受保护，不允许手动改写为普通风格串归属。 */
 export const isSystemManagedHistorySource = (sourceChainId?: string | null): boolean => {
   const value = String(sourceChainId || '');
-  return value.startsWith('style-roll:') || value.startsWith('roll:') || value.startsWith('artist-sample:') || value.startsWith('prompt-library-cover:');
+  return value.startsWith('roll:') || value.startsWith('artist-sample:') || value.startsWith('prompt-library-cover:');
 };
 
 /** 固定种子的洗牌：输入先按 ID 排序，数据库返回顺序不影响结果。只处理索引，不读取原图。 */

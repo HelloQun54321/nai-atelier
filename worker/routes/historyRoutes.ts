@@ -622,61 +622,6 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
       });
     }
 
-    if (path === '/api/local-history/day-preview' && method === 'GET') {
-      const rawFrom = Number(url.searchParams.get('from'));
-      const rawTo = Number(url.searchParams.get('to'));
-      if (!Number.isFinite(rawFrom) || !Number.isFinite(rawTo) || rawTo < rawFrom) {
-        return error('Invalid preview date range', 400);
-      }
-      const from = Math.max(0, Math.trunc(rawFrom));
-      const to = Math.trunc(rawTo);
-      const limit = clampInt(url.searchParams.get('limit'), 8, 1, 16);
-      const dayWhere = "user_id = ? AND created_at >= ? AND created_at <= ? AND COALESCE(source_chain_id, '') NOT LIKE 'artist-sample:%'";
-      const [rows, summary, topChain] = await Promise.all([
-        db.prepare(`SELECT id, external_source, external_id, is_favorite, created_at, source_chain_name,
-          CASE WHEN json_valid(params) THEN json_extract(params, '$.model') END AS model,
-          CASE WHEN json_valid(params) THEN CAST(json_extract(params, '$.width') AS INTEGER) END AS width,
-          CASE WHEN json_valid(params) THEN CAST(json_extract(params, '$.height') AS INTEGER) END AS height
-          FROM local_generation_history WHERE ${dayWhere}
-          ORDER BY is_favorite DESC, created_at DESC LIMIT ?`)
-          .bind(currentUser.id, from, to, limit).all<any>(),
-        db.prepare(`SELECT COUNT(*) AS total,
-          COALESCE(SUM(CASE WHEN is_favorite = 1 THEN 1 ELSE 0 END), 0) AS favoriteCount
-          FROM ${HISTORY_ALL} WHERE ${dayWhere}`)
-          .bind(currentUser.id, from, to).first<{ total: number; favoriteCount: number }>(),
-        db.prepare(`SELECT COALESCE(NULLIF(source_chain_name, ''), '') AS name, COUNT(*) AS images
-          FROM ${HISTORY_ALL} WHERE ${dayWhere}
-            AND COALESCE(NULLIF(source_chain_id, ''), 'playground') NOT IN ('playground', 'comic')
-            AND COALESCE(source_chain_type, '') NOT IN ('playground', 'comic')
-            AND COALESCE(source_chain_id, '') NOT LIKE 'style-roll:%'
-            AND COALESCE(source_chain_id, '') NOT LIKE 'roll:%'
-            AND COALESCE(source_chain_id, '') NOT LIKE 'prompt-library-cover:%'
-            AND COALESCE(source_chain_name, '') NOT IN ('', '生图实验室', 'Playground')
-            AND COALESCE(source_chain_name, '') NOT LIKE '%.png'
-            AND COALESCE(source_chain_name, '') NOT LIKE '%.jpg'
-            AND COALESCE(source_chain_name, '') NOT LIKE '%.jpeg'
-            AND COALESCE(source_chain_name, '') NOT LIKE '%.webp'
-            AND COALESCE(source_chain_name, '') NOT LIKE '%.gif'
-          GROUP BY name ORDER BY images DESC LIMIT 1`)
-          .bind(currentUser.id, from, to).first<{ name: string; images: number }>(),
-      ]);
-      return json({
-        items: rows.results.map(row => ({
-          id: row.id,
-          imageUrl: localHistoryImageUrl(row),
-          isFavorite: Number(row.is_favorite || 0) === 1,
-          createdAt: Number(row.created_at) || 0,
-          chainName: typeof row.source_chain_name === 'string' ? row.source_chain_name : '',
-          model: typeof row.model === 'string' ? row.model : '',
-          width: Number(row.width) || 0,
-          height: Number(row.height) || 0,
-        })),
-        total: Number(summary?.total || 0),
-        favoriteCount: Number(summary?.favoriteCount || 0),
-        topChainName: topChain?.name || '',
-      });
-    }
-
     if (path === '/api/local-history/stats' && method === 'GET') {
       // 足迹只读取本地历史聚合，不暴露完整 Prompt，也不写入任何记录。
       const tzOffsetMinutes = Math.max(-840, Math.min(840, Math.trunc(Number(url.searchParams.get('tzOffset')) || 0)));
@@ -716,14 +661,11 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
       }
       // 画师样张补全是辅助生成，不参与“最常用风格串/画师”，避免把补图当成创作配方。
       const creativeWhere = `${rangeWhere} AND COALESCE(source_chain_id, '') NOT LIKE 'artist-sample:%'`;
-      // 风格串排行只承认真正的风格串来源：自由实验室、Roll 实验记录、提示词库封面、未绑定漫画格与导入文件名都不是单一风格串。
+      // 风格串排行只承认真正的风格串来源：自由实验室（playground）和导入文件名不是配方。
       const chainWhere = `${creativeWhere}
-        AND COALESCE(NULLIF(source_chain_id, ''), 'playground') NOT IN ('playground', 'comic')
-        AND COALESCE(source_chain_type, '') NOT IN ('playground', 'comic')
-        AND COALESCE(source_chain_id, '') NOT LIKE 'style-roll:%'
+        AND COALESCE(NULLIF(source_chain_id, ''), 'playground') <> 'playground'
+        AND COALESCE(source_chain_type, '') <> 'playground'
         AND COALESCE(source_chain_id, '') NOT LIKE 'roll:%'
-        AND COALESCE(source_chain_id, '') NOT LIKE 'prompt-library-cover:%'
-        AND COALESCE(source_chain_name, '') NOT IN ('生图实验室', 'Playground')
         AND COALESCE(source_chain_name, '') NOT LIKE '%.png'
         AND COALESCE(source_chain_name, '') NOT LIKE '%.jpg'
         AND COALESCE(source_chain_name, '') NOT LIKE '%.jpeg'
@@ -731,20 +673,8 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
         AND COALESCE(source_chain_name, '') NOT LIKE '%.gif'`;
       const rangeValues = [currentUser.id, from, to];
 
-      const includeVisuals = url.searchParams.get('visuals') === '1';
-
       await ensureArtistHistoryIndex(db, currentUser.id, env);
-      const [
-        totals,
-        dailyResult,
-        chainsResult,
-        uniqueChains,
-        parameterGroups,
-        artistRows,
-        highlightsResult,
-        dailyCoversResult,
-        rhythmResult,
-      ] = await Promise.all([
+      const [totals, dailyResult, chainsResult, uniqueChains, parameterGroups, artistRows] = await Promise.all([
         db.prepare(`SELECT COUNT(*) AS images,
           COUNT(DISTINCT ${dayExpr}) AS activeDays,
           COALESCE(SUM(CASE WHEN is_favorite = 1 THEN 1 ELSE 0 END), 0) AS favoriteImages,
@@ -752,13 +682,12 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
           FROM ${HISTORY_ALL} WHERE ${creativeWhere}`)
           .bind(offsetSeconds, ...rangeValues).first<any>(),
         // 足迹页需要跨年切换；日报返回全部日期，前端按 7/30/365/年份截取。
-        db.prepare(`SELECT ${dayExpr} AS day, COUNT(*) AS images,
-          COALESCE(SUM(CASE WHEN is_favorite = 1 THEN 1 ELSE 0 END), 0) AS favs
+        db.prepare(`SELECT ${dayExpr} AS day, COUNT(*) AS images
           FROM ${HISTORY_ALL}
           WHERE user_id = ? AND created_at <= ?
           AND COALESCE(source_chain_id, '') NOT LIKE 'artist-sample:%'
           GROUP BY day ORDER BY day`)
-          .bind(offsetSeconds, currentUser.id, now).all<{ day: string; images: number; favs: number }>(),
+          .bind(offsetSeconds, currentUser.id, now).all<{ day: string; images: number }>(),
         db.prepare(`SELECT COALESCE(NULLIF(source_chain_id, ''), 'playground') AS id,
           COALESCE(MAX(NULLIF(source_chain_name, '')), '') AS name,
           COUNT(*) AS images, MAX(created_at) AS lastAt
@@ -781,30 +710,6 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
           GROUP BY attributes`)
           .bind(...rangeValues).all<{ attributes: string; images: number }>(),
         readArtistHistorySnapshots(db, currentUser.id, from, to).then(results => ({ results })),
-        // 精选作品胶片带与每日封面仅在 visuals=1 时读取活跃历史，保持默认统计接口对回收站操作严格中性。
-        includeVisuals
-          ? db.prepare(`SELECT id, external_source AS es, external_id AS ei, is_favorite AS fav, created_at AS at,
-              COALESCE(source_chain_name, '') AS cn, ${dayExpr} AS day
-              FROM local_generation_history WHERE ${creativeWhere}
-              ORDER BY is_favorite DESC, created_at DESC LIMIT 24`)
-            .bind(offsetSeconds, ...rangeValues).all<{ id: string; es: string | null; ei: string | null; fav: number; at: number; cn: string; day: string }>()
-          : Promise.resolve({ results: [] as { id: string; es: string | null; ei: string | null; fav: number; at: number; cn: string; day: string }[] }),
-        includeVisuals
-          ? db.prepare(`SELECT day, id, es, ei FROM (
-              SELECT ${dayExpr} AS day, id, external_source AS es, external_id AS ei,
-                ROW_NUMBER() OVER (PARTITION BY ${dayExpr} ORDER BY is_favorite DESC, created_at DESC) AS rn
-              FROM local_generation_history WHERE ${creativeWhere}
-            ) WHERE rn = 1 ORDER BY day DESC LIMIT 420`)
-            .bind(offsetSeconds, offsetSeconds, ...rangeValues).all<{ day: string; id: string; es: string | null; ei: string | null }>()
-          : Promise.resolve({ results: [] as { day: string; id: string; es: string | null; ei: string | null }[] }),
-        // 7x24 作息节律矩阵（星期 × 小时）。
-        db.prepare(`SELECT
-          CAST(strftime('%w', created_at / 1000 + ?, 'unixepoch') AS INTEGER) AS dow,
-          CAST(strftime('%H', created_at / 1000 + ?, 'unixepoch') AS INTEGER) AS hour,
-          COUNT(*) AS images
-          FROM ${HISTORY_ALL} WHERE ${creativeWhere}
-          GROUP BY dow, hour`)
-          .bind(offsetSeconds, offsetSeconds, ...rangeValues).all<{ dow: number; hour: number; images: number }>(),
       ]);
 
       const modelMap = new Map<string, { model: string; images: number }>();
@@ -836,28 +741,15 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
         if (row.referenceEnabled === 1) { referenceUsage.images += row.images; referenceUsage.slots += row.images * row.referenceSlots; }
       }
 
-      const pushCandidate = (list: { id: string; at: number }[], id: string | undefined, at: number) => {
-        if (!id) return;
-        if (list.length < 3) {
-          list.push({ id, at });
-          list.sort((a, b) => b.at - a.at);
-        } else if (at > list[list.length - 1].at) {
-          list[list.length - 1] = { id, at };
-          list.sort((a, b) => b.at - a.at);
-        }
-      };
-
-      const artistMap = new Map<string, { name: string; images: number; lastAt: number; sampleIds: { id: string; at: number }[] }>();
+      const artistMap = new Map<string, { name: string; images: number; lastAt: number }>();
       for (const row of artistRows.results) for (const name of row.artists) {
-        let current = artistMap.get(name);
+        const current = artistMap.get(name);
         if (current) { current.images++; current.lastAt = Math.max(current.lastAt, row.at); }
-        else { current = { name, images: 1, lastAt: row.at, sampleIds: [] }; artistMap.set(name, current); }
-        pushCandidate(current.sampleIds, row.historyId, row.at);
+        else artistMap.set(name, { name, images: 1, lastAt: row.at });
       }
-      const topArtistsWithSamples = [...artistMap.values()]
+      const artists = [...artistMap.values()]
         .sort((left, right) => right.images - left.images || right.lastAt - left.lastAt)
         .slice(0, 12);
-      const artists = topArtistsWithSamples.map(({ name, images, lastAt }) => ({ name, images, lastAt }));
       const tagMap = new Map<string, { name: string; images: number }>();
       for (const row of artistRows.results) for (const name of row.tags) {
         const current = tagMap.get(name);
@@ -866,120 +758,18 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
       }
       const tags = [...tagMap.values()]
         .sort((left, right) => right.images - left.images || left.name.localeCompare(right.name))
-        .slice(0, 48);
+        .slice(0, 12);
 
       // 结构化角色存在 params.characters；按角色提示词派生，不依赖历史来源是否为角色库。
-      const characterMap = new Map<string, { id: string; name: string; images: number; lastAt: number; sampleIds: { id: string; at: number }[] }>();
+      const characterMap = new Map<string, { id: string; name: string; images: number; lastAt: number }>();
       for (const row of artistRows.results) for (const character of row.characters) {
-        let current = characterMap.get(character.name);
+        const current = characterMap.get(character.name);
         if (current) { current.images++; current.lastAt = Math.max(current.lastAt, row.at); }
-        else { current = { ...character, images: 1, lastAt: row.at, sampleIds: [] }; characterMap.set(character.name, current); }
-        pushCandidate(current.sampleIds, row.historyId, row.at);
+        else characterMap.set(character.name, { ...character, images: 1, lastAt: row.at });
       }
-      const topCharactersWithSamples = [...characterMap.values()]
+      const derivedCharacters = [...characterMap.values()]
         .sort((left, right) => right.images - left.images || right.lastAt - left.lastAt)
         .slice(0, 12);
-      const derivedCharacters = topCharactersWithSamples.map(({ id, name, images, lastAt }) => ({ id, name, images, lastAt }));
-
-      // 仅在 visuals=1 时对 Top 12 风格串 / 画师 / 角色 解析活跃封面地址（不暴露回收站记录）。
-      const topChainIds = includeVisuals ? chainsResult.results.map(row => row.id).filter(Boolean) : [];
-      const candidateHistoryIds = includeVisuals
-        ? [...new Set([
-          ...topArtistsWithSamples.flatMap(item => item.sampleIds.map(sample => sample.id)),
-          ...topCharactersWithSamples.flatMap(item => item.sampleIds.map(sample => sample.id)),
-        ])]
-        : [];
-      const [chainCoverRows, entityCoverRows] = await Promise.all([
-        topChainIds.length
-          ? db.prepare(`SELECT cid, id, es, ei FROM (
-              SELECT source_chain_id AS cid, id, external_source AS es, external_id AS ei,
-                ROW_NUMBER() OVER (PARTITION BY source_chain_id ORDER BY is_favorite DESC, created_at DESC) AS rn
-              FROM local_generation_history
-              WHERE ${creativeWhere} AND source_chain_id IN (${topChainIds.map(() => '?').join(',')})
-            ) WHERE rn = 1`).bind(...rangeValues, ...topChainIds).all<{ cid: string; id: string; es: string | null; ei: string | null }>()
-          : Promise.resolve({ results: [] as { cid: string; id: string; es: string | null; ei: string | null }[] }),
-        candidateHistoryIds.length
-          ? db.prepare(`SELECT id, external_source AS es, external_id AS ei
-              FROM local_generation_history
-              WHERE user_id = ? AND id IN (${candidateHistoryIds.map(() => '?').join(',')})`)
-            .bind(currentUser.id, ...candidateHistoryIds).all<{ id: string; es: string | null; ei: string | null }>()
-          : Promise.resolve({ results: [] as { id: string; es: string | null; ei: string | null }[] }),
-      ]);
-
-      const activeEntityUrl = new Map<string, string>();
-      for (const row of entityCoverRows.results) {
-        activeEntityUrl.set(row.id, localHistoryImageUrl({ id: row.id, external_source: row.es, external_id: row.ei }));
-      }
-      const chainCovers: Record<string, string> = {};
-      for (const row of chainCoverRows.results) {
-        if (row.cid) chainCovers[row.cid] = localHistoryImageUrl({ id: row.id, external_source: row.es, external_id: row.ei });
-      }
-      const artistCovers: Record<string, string> = {};
-      for (const item of topArtistsWithSamples) {
-        const hit = item.sampleIds.find(sample => activeEntityUrl.has(sample.id));
-        if (hit) artistCovers[item.name] = activeEntityUrl.get(hit.id)!;
-      }
-      const characterCovers: Record<string, string> = {};
-      for (const item of topCharactersWithSamples) {
-        const hit = item.sampleIds.find(sample => activeEntityUrl.has(sample.id));
-        if (hit) characterCovers[item.name] = activeEntityUrl.get(hit.id)!;
-      }
-
-      // 从 24 条候选里优先挑出跨日期/跨配方的 8 张代表作，避免同一批次连拍塞满胶片带。
-      const selectedHighlights: typeof highlightsResult.results = [];
-      const seenDays = new Set<string>();
-      const seenIds = new Set<string>();
-      for (const row of highlightsResult.results) {
-        if (selectedHighlights.length >= 8) break;
-        if (!seenDays.has(row.day)) {
-          seenDays.add(row.day);
-          seenIds.add(row.id);
-          selectedHighlights.push(row);
-        }
-      }
-      for (const row of highlightsResult.results) {
-        if (selectedHighlights.length >= 8) break;
-        if (!seenIds.has(row.id)) {
-          seenIds.add(row.id);
-          selectedHighlights.push(row);
-        }
-      }
-      const highlights = selectedHighlights.map(row => ({
-        id: row.id,
-        imageUrl: localHistoryImageUrl({ id: row.id, external_source: row.es, external_id: row.ei }),
-        createdAt: Number(row.at) || 0,
-        isFavorite: Number(row.fav || 0) === 1,
-        chainName: row.cn || '',
-      }));
-
-      const dailyCovers: Record<string, string> = {};
-      for (const row of dailyCoversResult.results) {
-        if (row.day) dailyCovers[row.day] = localHistoryImageUrl({ id: row.id, external_source: row.es, external_id: row.ei });
-      }
-      const dailyFavorites: Record<string, number> = {};
-      for (const row of dailyResult.results) {
-        const favs = Number(row.favs) || 0;
-        if (favs > 0) dailyFavorites[row.day] = favs;
-      }
-
-      const weekdayHours = Array.from({ length: 168 }, () => 0);
-      let peakWeekday = 0;
-      let peakHour = 0;
-      let peakCount = 0;
-      for (const row of rhythmResult.results) {
-        const dow = Number(row.dow);
-        const hour = Number(row.hour);
-        const count = Number(row.images) || 0;
-        if (!Number.isInteger(dow) || !Number.isInteger(hour) || dow < 0 || dow > 6 || hour < 0 || hour > 23) continue;
-        const mondayIndex = (dow + 6) % 7;
-        const slot = mondayIndex * 24 + hour;
-        weekdayHours[slot] += count;
-        if (weekdayHours[slot] > peakCount) {
-          peakCount = weekdayHours[slot];
-          peakWeekday = mondayIndex;
-          peakHour = hour;
-        }
-      }
 
       const daySet = new Set(dailyResult.results.map(row => row.day));
       const localNow = new Date(now + offsetSeconds * 1000);
@@ -1001,11 +791,6 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
           currentStreak,
         },
         daily: dailyResult.results.map(row => ({ date: row.day, images: Number(row.images) || 0 })),
-        dailyCovers,
-        dailyFavorites,
-        highlights,
-        rhythm: { weekdayHours, peakWeekday, peakHour, peakCount },
-        covers: { chains: chainCovers, artists: artistCovers, characters: characterCovers },
         chains: chainsResult.results.map(row => ({
           id: row.id,
           name: row.name || '',
@@ -1478,7 +1263,7 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
       // 保护系统托管来源（Roll 候选原图、画师样张、提示词库封面），避免破坏引用保护与统计隔离。
       const isSystemSource = (value: string | null | undefined) => {
         const text = String(value || '');
-        return text.startsWith('style-roll:') || text.startsWith('roll:') || text.startsWith('artist-sample:') || text.startsWith('prompt-library-cover:');
+        return text.startsWith('roll:') || text.startsWith('artist-sample:') || text.startsWith('prompt-library-cover:');
       };
       const eligibleIds: string[] = [];
       const skippedIds: string[] = [];

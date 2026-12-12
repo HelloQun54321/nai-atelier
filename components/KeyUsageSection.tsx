@@ -14,13 +14,12 @@ interface Props {
   period: string;
   periodPicker?: React.ReactNode;
   includeLifetime?: boolean;
-  headingLevel?: 2 | 4;
   loading: boolean;
   error: string;
   onRetry: () => void;
 }
 
-export const KeyUsageSection: React.FC<Props> = ({ rows, period, periodPicker, includeLifetime = false, headingLevel = 2, loading, error, onRetry }) => {
+export const KeyUsageSection: React.FC<Props> = ({ rows, period, periodPicker, includeLifetime = false, loading, error, onRetry }) => {
   useLanguage();
   const [activeKeyHash, setActiveKeyHash] = useState('');
   useEffect(() => {
@@ -85,9 +84,7 @@ export const KeyUsageSection: React.FC<Props> = ({ rows, period, periodPicker, i
 
   return <section aria-label={t('Key 使用量')} className="appearance-group key-usage rounded-2xl border border-gray-200 bg-white p-4 text-gray-800 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-100">
     <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
-      {headingLevel === 4
-        ? <h4 className="text-sm font-bold text-gray-800 dark:text-gray-100">{t('Key 使用量')}</h4>
-        : <h2 className="text-sm font-bold text-gray-800 dark:text-gray-100">{t('Key 使用量')}</h2>}
+      <h2 className="text-sm font-bold text-gray-800 dark:text-gray-100">{t('Key 使用量')}</h2>
       {periodPicker || <span className="text-right text-xs text-gray-500 dark:text-gray-400">{period}</span>}
     </div>
     {loading ? <InlineSpinner label={t('正在读取…')} className="py-6 text-sm" />
