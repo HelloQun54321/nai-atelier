@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Download, Footprints, Heart } from 'lucide-react';
+import { Download, Footprints } from 'lucide-react';
 import {
   BackButton,
   EmptyState,
@@ -10,11 +10,12 @@ import {
   WorkspaceChrome,
   WorkspaceToolbar,
 } from './DesignSystem';
-import { SmartImage } from './SmartImage';
 import { useKeepAliveScrollRestore } from './useKeepAliveScrollRestore';
 import { getLanguage, t, useLanguage } from '../services/i18n';
 import { getUsageStats, type UsageRange, type UsageStats } from '../services/usageStats';
 import { FootprintHeatmap, type HeatmapGranularity } from './footprint/FootprintHeatmap';
+import { FootprintSpotlightCard } from './footprint/FootprintSpotlightCard';
+import { FootprintRankingCard, type FootprintRankingItem } from './footprint/FootprintRankingCard';
 import { FootprintDayPanel } from './footprint/FootprintDayPanel';
 import type { PromptChain } from '../types';
 import type { HistoryBrowseQuery } from '../services/historyBrowse';
@@ -33,16 +34,7 @@ const GRANULARITY_OPTIONS: { value: HeatmapGranularity; label: string }[] = [
   { value: 'year', label: '年' },
 ];
 
-const formatNumber = (value: number) => value.toLocaleString(getLanguage());
-
 const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-const dayKeyFromTimestamp = (timestamp: number) => {
-  const date = new Date(timestamp);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-};
-const formatShortDate = (timestamp: number) =>
-  new Intl.DateTimeFormat(getLanguage(), { month: 'short', day: 'numeric' }).format(new Date(timestamp));
-
 const startOfWeek = (date: Date) => {
   const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
   d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
@@ -75,6 +67,23 @@ const csvCell = (value: unknown) => {
   return `"${safe.replace(/"/g, '""')}"`;
 };
 
+const useIsCompactViewport = () => {
+  const [compact, setCompact] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 1023px)').matches
+      : false,
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 1023px)');
+    const sync = () => setCompact(mq.matches);
+    sync();
+    mq.addEventListener?.('change', sync);
+    return () => mq.removeEventListener?.('change', sync);
+  }, []);
+  return compact;
+};
+
 export const CreationFootprint: React.FC<CreationFootprintProps> = ({
   active = true,
   chains,
@@ -84,6 +93,7 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({
   const language = useLanguage();
   const scrollRef = useRef<HTMLDivElement>(null);
   const onScrollRestore = useKeepAliveScrollRestore(scrollRef, 'footprint');
+  const isCompactViewport = useIsCompactViewport();
 
   const [granularity, setGranularity] = useState<HeatmapGranularity>('year');
   const [selectedYear, setSelectedYear] = useState(() => String(new Date().getFullYear()));
@@ -93,7 +103,9 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reloadToken, setReloadToken] = useState(0);
-  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [pinnedDay, setPinnedDay] = useState<string | null>(null);
+  const [hoveredDay, setHoveredDay] = useState<string | null>(null);
+  const [mobileDayOverlay, setMobileDayOverlay] = useState<string | null>(null);
 
   const wasActiveRef = useRef(active);
   useEffect(() => {
@@ -102,7 +114,9 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({
   }, [active]);
 
   useEffect(() => {
-    setSelectedDay(null);
+    setPinnedDay(null);
+    setHoveredDay(null);
+    setMobileDayOverlay(null);
   }, [granularity, selectedYear, selectedMonth, selectedWeekStart]);
 
   const weekOptions = useMemo(() => {
@@ -206,9 +220,21 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({
     onOpenHistory({ from, to, sort: 'newest' });
   }, [onOpenHistory]);
 
-  const handleSelectDay = useCallback((dayKey: string) => {
-    setSelectedDay(current => (current === dayKey ? null : dayKey));
-  }, []);
+  const handleTogglePinDay = useCallback((dayKey: string) => {
+    if (isCompactViewport) {
+      setMobileDayOverlay(dayKey);
+      return;
+    }
+    setPinnedDay(current => (current === dayKey ? null : dayKey));
+  }, [isCompactViewport]);
+
+  const handleSelectHighlightDay = useCallback((dayKey: string) => {
+    if (isCompactViewport) {
+      setMobileDayOverlay(dayKey);
+      return;
+    }
+    setPinnedDay(dayKey);
+  }, [isCompactViewport]);
 
   const handleSelectMonth = useCallback((monthKey: string) => {
     setSelectedMonth(monthKey);
@@ -243,10 +269,31 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }, [stats, activeRequest.periodLabel, chainById, granularity]);
 
-  const highlights = useMemo(() => (stats?.highlights || []).slice(0, 8), [stats?.highlights]);
-  const topArtists = useMemo(() => (stats?.artists || []).slice(0, 6), [stats?.artists]);
-  const topChains = useMemo(() => (stats?.chains || []).slice(0, 6), [stats?.chains]);
+  const artistItems = useMemo<FootprintRankingItem[]>(() => (
+    (stats?.artists || []).slice(0, 10).map(artist => ({
+      id: artist.name,
+      label: artist.name,
+      images: artist.images,
+      cover: stats?.covers?.artists[artist.name],
+    }))
+  ), [stats]);
+
+  const chainItems = useMemo<FootprintRankingItem[]>(() => (
+    (stats?.chains || []).slice(0, 10).map(chain => {
+      const matched = chainById.get(chain.id);
+      return {
+        id: chain.id,
+        label: chain.name || matched?.name || chain.id,
+        images: chain.images,
+        cover: stats?.covers?.chains[chain.id] || matched?.previewImage,
+      };
+    })
+  ), [stats, chainById]);
+
+  const highlights = useMemo(() => (stats?.highlights || []).slice(0, 6), [stats?.highlights]);
   const hasContent = Boolean(stats && stats.totals.images > 0);
+  const spotlightDay = hoveredDay || pinnedDay;
+  const showSpotlight = Boolean(spotlightDay || highlights.length > 0);
 
   return (
     <div className="workspace-canvas flex h-full flex-1 flex-col overflow-hidden bg-gray-50 dark:bg-gray-900">
@@ -307,26 +354,26 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({
         </WorkspaceToolbar>
       </WorkspaceChrome>
 
-      <div className={`aitag-split grid min-h-0 flex-1 ${selectedDay ? 'lg:grid-cols-[minmax(0,1fr)_460px]' : 'grid-cols-1'}`}>
-        <div
-          ref={scrollRef}
-          onScroll={onScrollRestore}
-          className="workspace-scroll-viewport footprint-canvas min-h-0 flex-1 overflow-y-auto p-3 pb-20 md:p-5"
-        >
-          {loading && !stats ? (
-            <PageSpinner />
-          ) : error && !stats ? (
-            <div role="alert" className="mx-auto flex max-w-md flex-col items-center gap-3 py-20 text-center text-sm text-gray-500">
-              <span>{error}</span>
-              <ToolbarButton onClick={() => setReloadToken(value => value + 1)}>{t('重试')}</ToolbarButton>
-            </div>
-          ) : !hasContent || !stats ? (
-            <div className="py-16">
-              <EmptyState icon={<Footprints />} title={t('暂无创作记录')} />
-            </div>
-          ) : (
-            <div className="mx-auto max-w-[1520px] space-y-5">
-              {/* 1. 紧贴顶栏的创作热力图 */}
+      <div
+        ref={scrollRef}
+        onScroll={onScrollRestore}
+        className="workspace-scroll-viewport footprint-canvas min-h-0 flex-1 overflow-y-auto p-3 pb-20 md:p-5"
+      >
+        {loading && !stats ? (
+          <PageSpinner />
+        ) : error && !stats ? (
+          <div role="alert" className="mx-auto flex max-w-md flex-col items-center gap-3 py-20 text-center text-sm text-gray-500">
+            <span>{error}</span>
+            <ToolbarButton onClick={() => setReloadToken(value => value + 1)}>{t('重试')}</ToolbarButton>
+          </div>
+        ) : !hasContent || !stats ? (
+          <div className="py-16">
+            <EmptyState icon={<Footprints />} title={t('暂无创作记录')} />
+          </div>
+        ) : (
+          <div className="mx-auto max-w-[1520px] space-y-4">
+            {/* 第一层：全宽热力图 + 右侧实时联动画框（扫过日期即时出图，零白洞） */}
+            <div className={showSpotlight ? 'footprint-stage-grid' : 'grid grid-cols-1'}>
               <FootprintHeatmap
                 granularity={granularity}
                 activeYear={selectedYear}
@@ -336,135 +383,66 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({
                 daily={stats.daily}
                 dailyCovers={stats.dailyCovers || {}}
                 dailyFavorites={stats.dailyFavorites || {}}
-                selectedDay={selectedDay}
-                onSelectDay={handleSelectDay}
+                pinnedDay={pinnedDay}
+                hoveredDay={hoveredDay}
+                onHoverDay={setHoveredDay}
+                onTogglePinDay={handleTogglePinDay}
                 onSelectMonth={handleSelectMonth}
               />
 
-              {/* 2. 阶段精选（单行回顾，点击定位到当天作品） */}
-              {highlights.length > 0 && (
-                <section aria-label={t('精选')}>
-                  <h2 className="mb-2.5 text-xs font-semibold text-gray-500 dark:text-gray-400">{t('精选')}</h2>
-                  <div className="footprint-highlights-grid">
-                    {highlights.map(item => {
-                      const dateKey = dayKeyFromTimestamp(item.createdAt);
-                      const activeItem = selectedDay === dateKey;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => setSelectedDay(dateKey)}
-                          aria-label={`${formatShortDate(item.createdAt)}${item.chainName ? ` · ${item.chainName}` : ''}`}
-                          className={`media-card footprint-card group relative aspect-[3/4] overflow-hidden rounded-2xl border border-gray-200/80 bg-gray-100 text-left outline-none transition hover:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-indigo-500 dark:border-gray-800 dark:bg-gray-800 ${
-                            activeItem ? 'ring-2 ring-indigo-500 ring-offset-1 dark:ring-offset-gray-900' : ''
-                          }`}
-                        >
-                          <SmartImage
-                            src={item.imageUrl}
-                            alt={item.chainName || formatShortDate(item.createdAt)}
-                            className="h-full w-full object-cover"
-                          />
-                          <span className="footprint-card-scrim" aria-hidden="true" />
-                          {item.isFavorite && (
-                            <span className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full bg-black/45 text-rose-500">
-                              <Heart className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                            </span>
-                          )}
-                          <span className="absolute inset-x-2.5 bottom-2 truncate text-micro font-semibold text-white/95 drop-shadow-xs">
-                            {formatShortDate(item.createdAt)}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
-
-              {/* 3. 常用画师 */}
-              {topArtists.length > 0 && (
-                <section aria-label={t('常用画师')}>
-                  <h2 className="mb-2.5 text-xs font-semibold text-gray-500 dark:text-gray-400">{t('常用画师')}</h2>
-                  <div className="footprint-entity-grid">
-                    {topArtists.map(artist => {
-                      const cover = stats.covers?.artists[artist.name];
-                      return (
-                        <button
-                          key={artist.name}
-                          type="button"
-                          onClick={() => onOpenHistory({ search: `artist:${artist.name}`, sort: 'newest' })}
-                          className="media-card footprint-card group relative aspect-[4/5] overflow-hidden rounded-2xl border border-gray-200/80 bg-gray-100 text-left outline-none transition hover:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-indigo-500 dark:border-gray-800 dark:bg-gray-800"
-                        >
-                          {cover ? (
-                            <SmartImage src={cover} alt={artist.name} className="h-full w-full object-cover" />
-                          ) : (
-                            <div className="footprint-monogram flex h-full w-full items-center justify-center text-3xl font-black uppercase">
-                              {artist.name.slice(0, 1)}
-                            </div>
-                          )}
-                          <span className="footprint-card-scrim footprint-card-scrim--strong" aria-hidden="true" />
-                          <div className="absolute inset-x-2.5 bottom-2.5 min-w-0 text-white">
-                            <div className="truncate text-sm font-bold leading-snug drop-shadow-xs">{artist.name}</div>
-                            <div className="text-micro font-medium tabular-nums text-white/85">
-                              {t('{0} 张', [formatNumber(artist.images)])}
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
-
-              {/* 4. 常用风格串 */}
-              {topChains.length > 0 && (
-                <section aria-label={t('常用风格串')}>
-                  <h2 className="mb-2.5 text-xs font-semibold text-gray-500 dark:text-gray-400">{t('常用风格串')}</h2>
-                  <div className="footprint-entity-grid">
-                    {topChains.map(chain => {
-                      const matched = chainById.get(chain.id);
-                      const label = chain.name || matched?.name || chain.id;
-                      const cover = stats.covers?.chains[chain.id] || matched?.previewImage;
-                      return (
-                        <button
-                          key={chain.id}
-                          type="button"
-                          onClick={() => onOpenHistory({ search: label, sort: 'newest' })}
-                          className="media-card footprint-card group relative aspect-[4/5] overflow-hidden rounded-2xl border border-gray-200/80 bg-gray-100 text-left outline-none transition hover:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-indigo-500 dark:border-gray-800 dark:bg-gray-800"
-                        >
-                          {cover ? (
-                            <SmartImage src={cover} alt={label} className="h-full w-full object-cover" />
-                          ) : (
-                            <div className="footprint-monogram flex h-full w-full items-center justify-center text-3xl font-black uppercase">
-                              {label.slice(0, 1)}
-                            </div>
-                          )}
-                          <span className="footprint-card-scrim footprint-card-scrim--strong" aria-hidden="true" />
-                          <div className="absolute inset-x-2.5 bottom-2.5 min-w-0 text-white">
-                            <div className="truncate text-sm font-bold leading-snug drop-shadow-xs">{label}</div>
-                            <div className="text-micro font-medium tabular-nums text-white/85">
-                              {t('{0} 张', [formatNumber(chain.images)])}
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
+              {showSpotlight && (
+                <FootprintSpotlightCard
+                  activeDay={spotlightDay}
+                  isPinned={Boolean(pinnedDay && spotlightDay === pinnedDay)}
+                  dayCount={spotlightDay ? (dailyCounts.get(spotlightDay) || 0) : 0}
+                  dayFavorites={spotlightDay ? (stats.dailyFavorites?.[spotlightDay] || 0) : 0}
+                  dayCover={spotlightDay ? stats.dailyCovers?.[spotlightDay] : undefined}
+                  highlights={highlights}
+                  reloadToken={reloadToken}
+                  onSelectHighlightDay={handleSelectHighlightDay}
+                  onClearPin={() => setPinnedDay(null)}
+                  onOpenDayHistory={handleOpenDayHistory}
+                />
               )}
             </div>
-          )}
-        </div>
 
+            {/* 第二层：左右并排 常用画师 / 常用风格串 Top 10 图文占比榜 */}
+            {(artistItems.length > 0 || chainItems.length > 0) && (
+              <div className="footprint-rankings-grid">
+                <FootprintRankingCard
+                  title={t('常用画师')}
+                  totalUnique={stats.uniqueArtists}
+                  totalUnit={t('位')}
+                  totalImages={stats.totals.images}
+                  items={artistItems}
+                  onSelect={item => onOpenHistory({ search: `artist:${item.label}`, sort: 'newest' })}
+                />
+                <FootprintRankingCard
+                  title={t('常用风格串')}
+                  totalUnique={stats.uniqueChains}
+                  totalUnit={t('套')}
+                  totalImages={stats.totals.images}
+                  items={chainItems}
+                  onSelect={item => onOpenHistory({ search: item.label, sort: 'newest' })}
+                />
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 手机/窄屏点击日期时弹出全站共用的全屏当日详情覆盖层 */}
+      {isCompactViewport && (
         <FootprintDayPanel
-          dayKey={selectedDay}
-          dayCount={selectedDay ? (dailyCounts.get(selectedDay) || 0) : 0}
-          dayFavorites={selectedDay ? (stats?.dailyFavorites?.[selectedDay] || 0) : 0}
-          dayCover={selectedDay ? stats?.dailyCovers?.[selectedDay] : undefined}
+          dayKey={mobileDayOverlay}
+          dayCount={mobileDayOverlay ? (dailyCounts.get(mobileDayOverlay) || 0) : 0}
+          dayFavorites={mobileDayOverlay ? (stats?.dailyFavorites?.[mobileDayOverlay] || 0) : 0}
+          dayCover={mobileDayOverlay ? stats?.dailyCovers?.[mobileDayOverlay] : undefined}
           reloadToken={reloadToken}
-          onClose={() => setSelectedDay(null)}
+          onClose={() => setMobileDayOverlay(null)}
           onOpenDayHistory={handleOpenDayHistory}
         />
-      </div>
+      )}
     </div>
   );
 };

@@ -16,8 +16,10 @@ interface FootprintHeatmapProps {
   daily: UsageDailyPoint[];
   dailyCovers: Record<string, string>;
   dailyFavorites: Record<string, number>;
-  selectedDay: string | null;
-  onSelectDay: (dayKey: string) => void;
+  pinnedDay: string | null;
+  hoveredDay: string | null;
+  onHoverDay: (dayKey: string | null) => void;
+  onTogglePinDay: (dayKey: string) => void;
   onSelectMonth: (monthKey: string) => void;
 }
 
@@ -55,13 +57,14 @@ export const FootprintHeatmap: React.FC<FootprintHeatmapProps> = ({
   daily,
   dailyCovers,
   dailyFavorites,
-  selectedDay,
-  onSelectDay,
+  pinnedDay,
+  hoveredDay,
+  onHoverDay,
+  onTogglePinDay,
   onSelectMonth,
 }) => {
   const language = useLanguage();
   const [spanMode, setSpanMode] = useState<'active' | 'full'>('active');
-  const [hoveredDay, setHoveredDay] = useState<string | null>(null);
   const [hoveredMonth, setHoveredMonth] = useState<string | null>(null);
 
   const dailyCounts = useMemo(() => new Map(daily.map(point => [point.date, point.images])), [daily]);
@@ -72,7 +75,6 @@ export const FootprintHeatmap: React.FC<FootprintHeatmapProps> = ({
   }, []);
   const todayKey = useMemo(() => dayKey(today), [today]);
 
-  // 检测自然年首部是否有连续 2 个月以上空白（且至少有 2 个活跃月），默认自动收起前端空档。
   const yearTrimMeta = useMemo(() => {
     const yearNum = Number(activeYear);
     let firstActiveMonth = 0;
@@ -261,46 +263,60 @@ export const FootprintHeatmap: React.FC<FootprintHeatmapProps> = ({
 
   const heatScale = useMemo(() => buildHeatScale(activeCounts), [activeCounts]);
   const maxMonthTotal = useMemo(() => Math.max(1, ...yearHeatmap.months.map(m => m.total)), [yearHeatmap.months]);
+  const avgPerDay = totals.activeDays > 0 ? Math.round(totals.images / totals.activeDays) : 0;
 
-  const readoutKey = hoveredDay || selectedDay;
-  const readoutCount = readoutKey ? (dailyCounts.get(readoutKey) || 0) : 0;
-  const readoutFavs = readoutKey ? (dailyFavorites[readoutKey] || 0) : 0;
+  const focusKey = hoveredDay || pinnedDay;
+  const focusCount = focusKey ? (dailyCounts.get(focusKey) || 0) : 0;
+  const focusFavs = focusKey ? (dailyFavorites[focusKey] || 0) : 0;
+  const denseYear = yearHeatmap.weeks.length > 36;
 
   return (
     <section
       aria-label={t('创作活动热力图')}
-      className="appearance-card appearance-group footprint-heatmap-card rounded-2xl border border-gray-200/80 bg-white p-4 md:p-5 dark:border-gray-800 dark:bg-gray-900"
+      className="appearance-card appearance-group footprint-heatmap-card flex min-w-0 flex-col justify-between rounded-2xl border border-gray-200/80 bg-white p-4 md:p-5 dark:border-gray-800 dark:bg-gray-900"
     >
-      {/* 头部：单行核心数据（左）+ 活跃段切换与动态色阶（右） */}
-      <div className="mb-3.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
-          <span className="inline-flex items-baseline gap-1 text-gray-900 dark:text-white">
-            <strong className="text-xl font-black tabular-nums tracking-tight">{formatNumber(totals.images)}</strong>
-            <span className="text-xs font-medium text-gray-500 dark:text-gray-400">{t('幅')}</span>
-          </span>
-          <span aria-hidden="true" className="text-gray-300 dark:text-gray-700">·</span>
-          <span className="tabular-nums">{t('{0} 天', [formatNumber(totals.activeDays)])}</span>
-          {totals.currentStreak > 0 && (
-            <>
-              <span aria-hidden="true" className="text-gray-300 dark:text-gray-700">·</span>
-              <span className="tabular-nums">{t('连续 {0} 天', [formatNumber(totals.currentStreak)])}</span>
-            </>
-          )}
-          {totals.favoriteImages > 0 && (
-            <>
-              <span aria-hidden="true" className="text-gray-300 dark:text-gray-700">·</span>
-              <span className="tabular-nums">{t('{0} 收藏', [formatNumber(totals.favoriteImages)])}</span>
-            </>
-          )}
-          {granularity === 'year' && yearHeatmap.peakDay && (
-            <button
-              type="button"
-              onClick={() => onSelectDay(yearHeatmap.peakDay!.key)}
-              className="inline-flex items-center gap-1 rounded-md bg-indigo-50/80 px-2 py-0.5 text-xs font-semibold tabular-nums text-indigo-600 transition-colors hover:bg-indigo-100/80 dark:bg-indigo-950/40 dark:text-indigo-300 dark:hover:bg-indigo-950/70"
-            >
-              {t('单日最高 {0}', [formatNumber(yearHeatmap.peakDay.count)])}
-            </button>
-          )}
+      {/* 头部：强层级核心数字 + 活跃段切换与动态色阶 */}
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-x-4 gap-y-2.5">
+        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1.5">
+          <div className="inline-flex items-baseline gap-1.5">
+            <strong className="text-3xl font-black leading-none tabular-nums tracking-tight text-gray-900 dark:text-white">
+              {formatNumber(totals.images)}
+            </strong>
+            <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t('幅作品')}</span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
+            <span className="tabular-nums">
+              <strong className="font-bold text-gray-800 dark:text-gray-200">{formatNumber(totals.activeDays)}</strong> {t('活跃天')}
+            </span>
+            {avgPerDay > 0 && (
+              <span className="tabular-nums">
+                {t('日均')} <strong className="font-bold text-gray-800 dark:text-gray-200">{formatNumber(avgPerDay)}</strong>
+              </span>
+            )}
+            {totals.currentStreak > 0 && (
+              <span className="tabular-nums">
+                {t('连续')} <strong className="font-bold text-gray-800 dark:text-gray-200">{formatNumber(totals.currentStreak)}</strong> {t('天')}
+              </span>
+            )}
+            {totals.favoriteImages > 0 && (
+              <span className="inline-flex items-center gap-1 tabular-nums">
+                <Heart className="h-3 w-3 fill-rose-500 text-rose-500" aria-hidden="true" />
+                <strong className="font-bold text-gray-800 dark:text-gray-200">{formatNumber(totals.favoriteImages)}</strong>
+              </span>
+            )}
+            {granularity === 'year' && yearHeatmap.peakDay && (
+              <button
+                type="button"
+                onMouseEnter={() => onHoverDay(yearHeatmap.peakDay!.key)}
+                onMouseLeave={() => onHoverDay(null)}
+                onClick={() => onTogglePinDay(yearHeatmap.peakDay!.key)}
+                className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-semibold tabular-nums text-indigo-600 transition-colors hover:bg-indigo-100 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-950/80"
+              >
+                {t('峰值 {0}', [formatNumber(yearHeatmap.peakDay.count)])}
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="flex items-center gap-2.5">
@@ -339,19 +355,19 @@ export const FootprintHeatmap: React.FC<FootprintHeatmapProps> = ({
         </div>
       </div>
 
-      {/* 年视图：桌面网格 + 手机月份图块 */}
+      {/* 年视图：桌面全宽贴边热力矩阵 + 手机月份图块 */}
       {granularity === 'year' && (
         <>
-          <div className="hidden md:block">
-            <div className="footprint-year-scroll overflow-x-auto pb-1">
+          <div className="hidden md:flex md:flex-1 md:flex-col md:justify-center">
+            <div className="footprint-year-scroll overflow-x-auto">
               <div
                 className="footprint-year-frame"
+                data-dense={denseYear ? 'true' : undefined}
                 style={{ '--fp-weeks': yearHeatmap.weeks.length } as React.CSSProperties}
               >
-                {/* 月度小柱与月份标签严格对齐下方周列 */}
                 <div className="footprint-month-rail">
                   {yearHeatmap.months.map(month => {
-                    const ratio = month.total > 0 ? Math.max(16, Math.round((month.total / maxMonthTotal) * 100)) : 0;
+                    const ratio = month.total > 0 ? Math.max(18, Math.round((month.total / maxMonthTotal) * 100)) : 0;
                     const dimmed = Boolean(hoveredMonth && hoveredMonth !== month.monthKey);
                     return (
                       <button
@@ -361,16 +377,16 @@ export const FootprintHeatmap: React.FC<FootprintHeatmapProps> = ({
                         onMouseEnter={() => setHoveredMonth(month.monthKey)}
                         onMouseLeave={() => setHoveredMonth(null)}
                         style={{ gridColumn: `${month.startWeek + 1} / span ${month.span}` }}
-                        className={`footprint-month-col group flex flex-col justify-end rounded-lg px-0.5 pb-1 pt-0.5 text-left outline-none transition-opacity focus-visible:ring-2 focus-visible:ring-indigo-500 ${dimmed ? 'opacity-45' : ''}`}
+                        className={`footprint-month-col group flex flex-col justify-end rounded-lg px-0.5 pb-1 pt-0.5 text-left outline-none transition-opacity focus-visible:ring-2 focus-visible:ring-indigo-500 ${dimmed ? 'opacity-40' : ''}`}
                         aria-label={`${month.label} · ${formatNumber(month.total)} ${t('张')}`}
                       >
-                        <div className="flex h-8 flex-col justify-end gap-0.5">
+                        <div className="flex h-9 flex-col justify-end gap-1">
                           {month.total > 0 && (
-                            <span className="text-center text-[10px] leading-none font-medium tabular-nums text-gray-400 group-hover:text-indigo-600 dark:text-gray-500 dark:group-hover:text-indigo-300">
+                            <span className="truncate text-center text-[10px] leading-none font-semibold tabular-nums text-gray-400 group-hover:text-indigo-600 dark:text-gray-500 dark:group-hover:text-indigo-300">
                               {formatNumber(month.total)}
                             </span>
                           )}
-                          <div className="flex h-4 items-end">
+                          <div className="flex h-5 items-end">
                             <span
                               className="footprint-month-bar w-full rounded-sm transition-all"
                               data-active={month.total > 0 ? 'true' : 'false'}
@@ -378,7 +394,7 @@ export const FootprintHeatmap: React.FC<FootprintHeatmapProps> = ({
                             />
                           </div>
                         </div>
-                        <span className="mt-1 truncate text-micro font-medium text-gray-500 group-hover:text-gray-900 dark:text-gray-400 dark:group-hover:text-white">
+                        <span className="mt-1 whitespace-nowrap text-micro font-semibold leading-none text-gray-600 group-hover:text-gray-900 dark:text-gray-400 dark:group-hover:text-white">
                           {month.label}
                         </span>
                       </button>
@@ -386,7 +402,6 @@ export const FootprintHeatmap: React.FC<FootprintHeatmapProps> = ({
                   })}
                 </div>
 
-                {/* 7 行 × N 周 热力矩阵 */}
                 <div className="footprint-year-body">
                   <div aria-hidden="true" className="footprint-weekday-axis">
                     <span>{t('一')}</span>
@@ -401,7 +416,7 @@ export const FootprintHeatmap: React.FC<FootprintHeatmapProps> = ({
                     role="grid"
                     aria-label={t('创作活动热力图')}
                     className="footprint-year-grid"
-                    onMouseLeave={() => setHoveredDay(null)}
+                    onMouseLeave={() => onHoverDay(null)}
                   >
                     {yearHeatmap.weeks.map((week, weekIndex) => (
                       <div key={weekIndex} role="row" className="footprint-week-col">
@@ -410,7 +425,8 @@ export const FootprintHeatmap: React.FC<FootprintHeatmapProps> = ({
                             return <span key={`${weekIndex}-${dayIndex}`} className="footprint-cell footprint-cell--empty" aria-hidden="true" />;
                           }
                           const level = heatScale.levelFor(cell.count);
-                          const selected = selectedDay === cell.key;
+                          const selected = pinnedDay === cell.key;
+                          const hovered = hoveredDay === cell.key;
                           const dimmed = Boolean(hoveredMonth && hoveredMonth !== cell.monthKey);
                           return (
                             <button
@@ -423,11 +439,13 @@ export const FootprintHeatmap: React.FC<FootprintHeatmapProps> = ({
                               data-heat={level}
                               data-today={cell.today ? 'true' : undefined}
                               data-selected={selected ? 'true' : undefined}
+                              data-hovered={hovered && !selected ? 'true' : undefined}
+                              data-fav={cell.favorites > 0 ? 'true' : undefined}
                               data-dimmed={dimmed ? 'true' : undefined}
                               disabled={cell.count === 0}
-                              onMouseEnter={() => { if (cell.count > 0) setHoveredDay(cell.key); }}
-                              onFocus={() => { if (cell.count > 0) setHoveredDay(cell.key); }}
-                              onClick={() => onSelectDay(cell.key)}
+                              onMouseEnter={() => { if (cell.count > 0) onHoverDay(cell.key); }}
+                              onFocus={() => { if (cell.count > 0) onHoverDay(cell.key); }}
+                              onClick={() => onTogglePinDay(cell.key)}
                               className="footprint-cell"
                             />
                           );
@@ -439,24 +457,28 @@ export const FootprintHeatmap: React.FC<FootprintHeatmapProps> = ({
               </div>
             </div>
 
-            {/* 底部单行状态读数（固定高度，零抖动） */}
-            <div className="mt-2.5 flex h-5 items-center justify-between text-xs text-gray-500 dark:text-gray-400">
-              {readoutKey && readoutCount > 0 ? (
-                <span className="truncate font-medium tabular-nums text-gray-700 dark:text-gray-200">
-                  {formatDayLabel(readoutKey)} · {t('{0} 张', [formatNumber(readoutCount)])}
-                  {readoutFavs > 0 ? ` · ${t('{0} 收藏', [formatNumber(readoutFavs)])}` : ''}
+            <div className="mt-3 flex h-5 items-center justify-between text-xs text-gray-500 dark:text-gray-400">
+              {focusKey && focusCount > 0 ? (
+                <span className="truncate font-semibold tabular-nums text-gray-800 dark:text-gray-200">
+                  {formatDayLabel(focusKey)} · {t('{0} 张', [formatNumber(focusCount)])}
+                  {focusFavs > 0 ? ` · ${t('{0} 收藏', [formatNumber(focusFavs)])}` : ''}
                 </span>
               ) : (
-                <span className="truncate text-micro text-gray-400 dark:text-gray-500">
+                <span className="truncate text-micro font-medium text-gray-400 dark:text-gray-500">
                   {yearHeatmap.months.length > 1
                     ? `${yearHeatmap.months[0].label} — ${yearHeatmap.months[yearHeatmap.months.length - 1].label}`
                     : activeYear}
                 </span>
               )}
+              {totals.favoriteImages > 0 && (
+                <span aria-hidden="true" className="hidden sm:inline-flex items-center gap-1.5 text-micro text-gray-400 dark:text-gray-500">
+                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-rose-500" />
+                  <span>{t('含收藏')}</span>
+                </span>
+              )}
             </div>
           </div>
 
-          {/* 手机端年视图：紧凑月份作品卡 */}
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:hidden">
             {mobileYearMonths.map(month => (
               <button
@@ -467,16 +489,12 @@ export const FootprintHeatmap: React.FC<FootprintHeatmapProps> = ({
               >
                 {month.cover ? (
                   <>
-                    <SmartImage
-                      src={month.cover}
-                      alt={month.label}
-                      className="h-full w-full object-cover"
-                    />
+                    <SmartImage src={month.cover} alt={month.label} className="h-full w-full object-cover" />
                     <span className="footprint-card-scrim" aria-hidden="true" />
                   </>
                 ) : (
                   <span
-                    className="absolute inset-0"
+                    className="absolute inset-0 footprint-heat-fill"
                     data-heat={month.total > 0 ? heatScale.levelFor(Math.ceil(month.total / 15)) : 0}
                   />
                 )}
@@ -490,9 +508,9 @@ export const FootprintHeatmap: React.FC<FootprintHeatmapProps> = ({
         </>
       )}
 
-      {/* 月视图：7 列日历作品墙 */}
+      {/* 月视图：7 列作品日历 */}
       {granularity === 'month' && (
-        <div>
+        <div className="flex-1" onMouseLeave={() => onHoverDay(null)}>
           <div className="mb-2 grid grid-cols-7 gap-1.5 text-center text-micro font-medium text-gray-400 dark:text-gray-500 md:gap-2">
             {WEEKDAY_SHORT.map(label => <span key={label}>{t(label)}</span>)}
           </div>
@@ -501,7 +519,7 @@ export const FootprintHeatmap: React.FC<FootprintHeatmapProps> = ({
               <span key={`blank-${idx}`} aria-hidden="true" />
             ))}
             {compactDays.map(day => {
-              const selected = selectedDay === day.key;
+              const selected = pinnedDay === day.key;
               const active = !day.future && day.count > 0;
               return (
                 <button
@@ -511,7 +529,9 @@ export const FootprintHeatmap: React.FC<FootprintHeatmapProps> = ({
                   disabled={!active}
                   aria-selected={selected}
                   aria-label={`${day.key} · ${formatNumber(day.count)} ${t('张')}`}
-                  onClick={() => onSelectDay(day.key)}
+                  onMouseEnter={() => { if (active) onHoverDay(day.key); }}
+                  onFocus={() => { if (active) onHoverDay(day.key); }}
+                  onClick={() => onTogglePinDay(day.key)}
                   data-selected={selected ? 'true' : undefined}
                   data-today={day.today ? 'true' : undefined}
                   className={`footprint-cal-tile group relative aspect-square overflow-hidden rounded-xl border text-left outline-none transition md:aspect-[4/3] focus-visible:ring-2 focus-visible:ring-indigo-500 ${
@@ -563,9 +583,14 @@ export const FootprintHeatmap: React.FC<FootprintHeatmapProps> = ({
 
       {/* 周视图：7 天作品条带 */}
       {granularity === 'week' && (
-        <div role="grid" aria-label={t('创作活动热力图')} className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 md:grid-cols-7">
+        <div
+          role="grid"
+          aria-label={t('创作活动热力图')}
+          className="grid flex-1 grid-cols-2 gap-2.5 sm:grid-cols-4 md:grid-cols-7"
+          onMouseLeave={() => onHoverDay(null)}
+        >
           {compactDays.map(day => {
-            const selected = selectedDay === day.key;
+            const selected = pinnedDay === day.key;
             const active = !day.future && day.count > 0;
             return (
               <button
@@ -575,7 +600,9 @@ export const FootprintHeatmap: React.FC<FootprintHeatmapProps> = ({
                 disabled={!active}
                 aria-selected={selected}
                 aria-label={`${day.key} · ${formatNumber(day.count)} ${t('张')}`}
-                onClick={() => onSelectDay(day.key)}
+                onMouseEnter={() => { if (active) onHoverDay(day.key); }}
+                onFocus={() => { if (active) onHoverDay(day.key); }}
+                onClick={() => onTogglePinDay(day.key)}
                 data-selected={selected ? 'true' : undefined}
                 data-today={day.today ? 'true' : undefined}
                 className={`footprint-cal-tile group relative aspect-[3/4] overflow-hidden rounded-xl border text-left outline-none transition focus-visible:ring-2 focus-visible:ring-indigo-500 ${
