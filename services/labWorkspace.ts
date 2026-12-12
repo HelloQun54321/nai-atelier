@@ -515,20 +515,22 @@ export const dataUrlToWorkspaceAsset = async (dataUrl: string, id?: string) => {
 const collectReferencedAssetIds = () => {
   const referenced = new Set<string>();
   if (typeof window === 'undefined') return referenced;
-  for (let index = 0; index < sessionStorage.length; index += 1) {
-    const key = sessionStorage.key(index);
-    if (!key?.startsWith(SESSION_PREFIX)) continue;
-    try {
-      const value = JSON.parse(sessionStorage.getItem(key) || 'null') as any;
-      const edits = value?.edits && typeof value.edits === 'object' ? Object.values(value.edits) as Array<Record<string, unknown>> : [];
-      for (const edit of edits) {
-        if (typeof edit?.baseImageRef === 'string') referenced.add(edit.baseImageRef);
-        if (typeof edit?.maskRef === 'string') referenced.add(edit.maskRef);
-        // 编辑结果同样是会话引用的资产，漏收会被当作孤儿误删
-        if (typeof edit?.resultImageRef === 'string') referenced.add(edit.resultImageRef);
+  for (const storage of [sessionStorage, localStorage]) {
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index);
+      if (!key?.startsWith(SESSION_PREFIX)) continue;
+      try {
+        const value = JSON.parse(storage.getItem(key) || 'null') as any;
+        const edits = value?.edits && typeof value.edits === 'object' ? Object.values(value.edits) as Array<Record<string, unknown>> : [];
+        for (const edit of edits) {
+          if (typeof edit?.baseImageRef === 'string') referenced.add(edit.baseImageRef);
+          if (typeof edit?.maskRef === 'string') referenced.add(edit.maskRef);
+          // 编辑结果同样是会话引用的资产，漏收会被当作孤儿误删
+          if (typeof edit?.resultImageRef === 'string') referenced.add(edit.resultImageRef);
+        }
+      } catch {
+        // 损坏的会话由正常的工作区恢复逻辑处理，这里不阻断清理。
       }
-    } catch {
-      // 损坏的会话由正常的工作区恢复逻辑处理，这里不阻断清理。
     }
   }
   return referenced;

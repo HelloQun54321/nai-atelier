@@ -1,3 +1,4 @@
+import { isPlaygroundChainId } from '../../services/workspaceTabs';
 import { t, useLanguage } from '../../services/i18n';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { ClipboardPaste, Copy, FileInput, FolderOpen, Languages, ListTree, LoaderCircle, Lock, MoreVertical, RotateCcw, Save, ScanSearch, SpellCheck, Tags, Undo2 } from 'lucide-react';
@@ -151,7 +152,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
     const proofreadAnchorRef = useRef<HTMLDivElement>(null);
     const headerRef = useRef<HTMLElement>(null);
     const moreAnchorRef = useRef<HTMLDivElement>(null);
-    const isPlayground = chainId === 'playground';
+    const isPlayground = isPlaygroundChainId(chainId);
     const [actionsOpen, setActionsOpen] = useState(false);
     const closeActions = React.useCallback(() => setActionsOpen(false), []);
     const [importOpen, setImportOpen] = useState(false);

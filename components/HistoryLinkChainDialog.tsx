@@ -7,6 +7,7 @@ import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { SmartImage } from './SmartImage';
 import { useMobileHistoryLayer } from './MobileUI';
 import { isTopmostModal, useModalA11y } from './useModalA11y';
+import { isPlaygroundChainId } from '../services/workspaceTabs';
 
 interface HistoryLinkChainDialogProps {
   open: boolean;
@@ -47,7 +48,7 @@ export const HistoryLinkChainDialog: React.FC<HistoryLinkChainDialogProps> = ({
 
   const styleChains = useMemo(
     () => chains
-      .filter(chain => (chain.type || 'style') === 'style' && chain.id !== 'playground')
+      .filter(chain => (chain.type || 'style') === 'style' && !isPlaygroundChainId(chain.id))
       .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0)),
     [chains],
   );

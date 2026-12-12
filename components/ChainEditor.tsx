@@ -74,6 +74,8 @@ import { ChainEditorCharacters } from './chain/ChainEditorCharacters';
 import { PresetSection, PresetSource, PresetSourceBadge, PromptAgentOverlayController } from './chain/PresetSourceBadges';
 import { ImageTaggerPanel } from './ImageTaggerPanel';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
+import { LabSaveToStyleDialog, type LabSaveToStyleSelection } from './LabSaveToStyleDialog';
+import { isPlaygroundChainId } from '../services/workspaceTabs';
 
 export interface ChainEditorSaveHandle {
     canSave: boolean;
@@ -89,7 +91,8 @@ interface ChainEditorProps {
     chainsError?: string;
     onRetryChains?: () => void;
     onUpdateChain: (id: string, updates: Partial<PromptChain>) => Promise<void> | void;
-    onFork: (chain: PromptChain, targetType?: 'style' | 'character') => Promise<void> | void;
+    onFork: (chain: PromptChain, targetType?: 'style' | 'character', options?: { linkImageIds?: string[]; sourceDraftId?: string }) => Promise<void> | void;
+    onMergeToStyleChain?: (targetChainId: string, options: { linkImageIds: string[]; updateChain?: Partial<PromptChain>; sourceDraftId: string }) => Promise<void> | void;
     onCreateCharacter?: (chain: PromptChain) => Promise<void>;
     setIsDirty: (isDirty: boolean) => void;
     saveRef?: React.Ref<ChainEditorSaveHandle>;
@@ -119,8 +122,12 @@ interface ChainEditorProps {
     onOpenComic?: () => void;
 }
 
-export const ChainEditor: React.FC<ChainEditorProps> = ({ chain, labActive = true, allChains, chainsLoading, chainsError, onRetryChains, onUpdateChain, onFork, onCreateCharacter, setIsDirty, saveRef, notify, externalImportToken, sectionsRevision, agentOpenToken, tagAssistEnabled, onTagAssistEnabledChange, generationStreamPreview, forceEmptySeed = false, onForceEmptySeedChange, enforceFreeStepLimit = true, continuousGenerationEnabled = true, rememberGenerationSettings = true, generationMemory = DEFAULT_GENERATION_MEMORY_PREFERENCES, labPageLayouts, sectionedPrompt = false, onSectionedPromptChange, safeMode, onBack, onOpenComic, onContentRollForRole, onContentRollForGlobal }) => {
+export const ChainEditor: React.FC<ChainEditorProps> = ({ chain, labActive = true, allChains, chainsLoading, chainsError, onRetryChains, onUpdateChain, onFork, onMergeToStyleChain, onCreateCharacter, setIsDirty, saveRef, notify, externalImportToken, sectionsRevision, agentOpenToken, tagAssistEnabled, onTagAssistEnabledChange, generationStreamPreview, forceEmptySeed = false, onForceEmptySeedChange, enforceFreeStepLimit = true, continuousGenerationEnabled = true, rememberGenerationSettings = true, generationMemory = DEFAULT_GENERATION_MEMORY_PREFERENCES, labPageLayouts, sectionedPrompt = false, onSectionedPromptChange, safeMode, onBack, onOpenComic, onContentRollForRole, onContentRollForGlobal }) => {
   useLanguage();
+    const isPlayground = isPlaygroundChainId(chain.id);
+    const isExtraPlaygroundDraft = isPlayground && chain.id !== 'playground';
+    const [labSaveDialogOpen, setLabSaveDialogOpen] = useState(false);
+    const sessionGeneratedIdsRef = useRef<Set<string>>(new Set());
     const negativeClearActionSlotRef = useRef<HTMLSpanElement>(null);
     const [keyboardOffset, setKeyboardOffset] = useState(0);
     const confirmAction = useConfirmDialog();
@@ -358,8 +365,8 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     const [imageEditPreviewImage, setImageEditPreviewImage] = useState<string | null>(null);
     const lastSeriesPreviewRef = useRef<string | undefined>(undefined);
     const workspaceKey = getLabWorkspaceSessionKey(chain.id);
-    // 「记住上次生图设置」只作用于实验室：从风格串等入口打开时只保留本次页面会话草稿，不跨重启恢复。
-    const rememberWorkspaceAcrossRestarts = chain.id === 'playground' && rememberGenerationSettings;
+    // 「记住上次生图设置」作用于实验室及其多草稿：从风格串等入口打开时只保留本次页面会话草稿，不跨重启恢复。
+    const rememberWorkspaceAcrossRestarts = isPlayground && rememberGenerationSettings;
     const workspaceFallback = createLabWorkspaceSession(chain.basePrompt || '', String(chain.variableValues?.subject || ''), chain.negativePrompt || '', normalizeParams(chain.params), Object.fromEntries((chain.modules || []).map(module => [module.id, module.isActive])));
     // 首次进入编辑模式也带上完整风格模块；之后各模式沿用自己的独立草稿。
     for (const draft of Object.values(workspaceFallback.edits)) {
@@ -468,7 +475,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         setCharacterPresetSources({});
     };
 
-    const sourceChainId = chain.id === 'playground' ? 'playground' : chain.id;
+    const sourceChainId = chain.id;
     const activeGenerationMode = workspaceSession.activeMode;
     const sectionedActive = sectionedPrompt && activeGenerationMode === 'text-to-image';
     const showReference = sectionedActive ? categoryTab === 'reference' : mobileEditorTab === 'reference';
@@ -529,7 +536,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         ? `${imageEditPreviewBaseLabel} · ${imageEditPreviewDuration}`
         : (imageEditPreviewBaseLabel || imageEditPreviewDuration || undefined);
     const currentPreviewCover = decideCurrentPreviewCover(displayedPreviewImage, chain.previewImage);
-    const hasPendingPreviewCover = chain.id !== 'playground' && chain.type === 'style' && currentPreviewCover.needsUpload;
+    const hasPendingPreviewCover = !isPlayground && chain.type === 'style' && currentPreviewCover.needsUpload;
     const canSaveCurrentChain = hasChanges || hasPendingPreviewCover;
     const lightboxItem = lightboxImg ? previewHistory.find(item => item.imageUrl === lightboxImg) || null : null;
     const lightboxDuration = formatGenerationDuration(readGenerationDurationMs(lightboxItem));
@@ -634,7 +641,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             const result = await localHistory.linkToSourceChain(linkStyleTarget.ids, { id: targetChain.id, name: targetChain.name });
             if (result.updatedCount > 0) {
                 const updatedSet = new Set(result.updatedIds);
-                if (sourceChainId !== 'playground' && targetChain.id !== sourceChainId) {
+                if (!isPlayground && targetChain.id !== sourceChainId) {
                     setPreviewHistory(previous => previous.filter(item => !updatedSet.has(item.id)));
                 } else {
                     setPreviewHistory(previous => previous.map(item => (
@@ -693,7 +700,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     /* 实验室伪链把编辑区状态回推给 App：一键 Roll 的默认目标 / 写入基底与这里保持一致。
        其它真实链路（保存动作）仍按各自流程提交，这里只在 playground 上做轻量同步。 */
     useEffect(() => {
-        if (chain.id !== 'playground') return;
+        if (!isPlayground) return;
         void onUpdateChain(chain.id, {
             params: stripTransientHistoryParams(params),
             variableValues: { ...(chain.variableValues || {}), subject: subjectPrompt },
@@ -793,8 +800,8 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             activeModules: { ...initialModules },
         }, restoredFingerprint);
         editUndoHistoryRef.current = {};
-        setBaselineFingerprint(chain.id === 'playground' ? restoredFingerprint : persistedFingerprint);
-        if (restoredDiffers && chain.id !== 'playground') {
+        setBaselineFingerprint(isPlayground ? restoredFingerprint : persistedFingerprint);
+        if (restoredDiffers && !isPlayground) {
             notify('已恢复上次未保存的修改，保存后才会写回风格串');
         }
 
@@ -1123,7 +1130,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 // 保存失败的终态会带完整未保存成图：先展示，再按失败态标注为未保存。
                 const previewState = session.state === 'failed' ? 'unsaved' as const : 'result' as const;
                 if (activeEditOperationRef.current) {
-                    if (chain.id !== 'playground') { setGeneratedImage(preview.image); setPreviewMode(previewState); }
+                    if (!isPlayground) { setGeneratedImage(preview.image); setPreviewMode(previewState); }
                     setImageEditPreviewImage(preview.image);
                 } else {
                     setGeneratedImage(preview.image);
@@ -1151,10 +1158,11 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                     ? { ...current, historyIds: [...new Set([...current.historyIds, ...session.historyIds])] } : current);
             if (!item || lastSeriesPreviewRef.current === item.id) return;
             lastSeriesPreviewRef.current = item.id;
+            sessionGeneratedIdsRef.current.add(item.id);
             previewSelectionRevisionRef.current += 1;
             setPreviewHistory(previous => [item, ...previous.filter(saved => saved.id !== item.id)]);
             if (item.edit && !keepPreview) setImageEditPreviewImage(item.imageUrl);
-            if (!keepPreview && (!item.edit || chain.id !== 'playground')) {
+            if (!keepPreview && (!item.edit || !isPlayground)) {
                 setGeneratedImage(item.imageUrl);
                 setPreviewIndex(0);
                 setPreviewMode('history');
@@ -1174,7 +1182,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         const maskAssetId = getLabWorkspaceAssetId(workspaceKey, operation, 'mask');
         const previousDraft = workspaceSession.edits[operation];
         const currentEditDraft = activeEditOperation === operation && activeEditDraft ? activeEditDraft : previousDraft;
-        const defaultDraft = chain.id === 'playground'
+        const defaultDraft = isPlayground
             ? createLabImageEditDraft(operation, '', '', LAB_DEFAULT_PARAMS)
             : createLabImageEditDraft(operation, finalPrompt, negativePrompt, params);
         const targetMaxCharacters = getRuntimeNaiModelInfo(
@@ -1183,7 +1191,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         ).maxCharacters;
         const merged = mergeImageEditDraftWithLocks(currentEditDraft, defaultDraft, currentEditDraft.locks, {
             mode: 'reset',
-            dropIncomingCharactersWhenLockedOnReset: chain.id === 'playground',
+            dropIncomingCharactersWhenLockedOnReset: isPlayground,
             maxCharacters: targetMaxCharacters,
         });
         const nextDraft: LabImageEditDraft = {
@@ -2246,7 +2254,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         // 实验室（playground）是临时试验田，不是真正的风格串：它永远没有持久封面。
         // 缺了这条豁免，实验室实例被 keep-alive 淘汰卸载时会把生成的图"自动设为封面"
         // 并弹提示，而用户此刻早已在其他页面。
-        if (chain.id === 'playground') return;
+        if (isPlayground) return;
         if (chain.type !== 'style' || chain.previewImage) return;
         if (!displayedPreviewImage || isUploading) return;
         try {
@@ -2271,7 +2279,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     }, []);
 
     const handleSaveAll = async () => {
-        if (isUploading || !canSaveActiveModeToLibrary || chain.id === 'playground') return false;
+        if (isUploading || !canSaveActiveModeToLibrary || isPlayground) return false;
         setIsUploading(true);
         const updatedModules = modules.map(m => ({
             ...m,
@@ -2317,7 +2325,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     };
 
     React.useImperativeHandle(saveRef, () => ({
-        canSave: !isUploading && canSaveActiveModeToLibrary && chain.id !== 'playground',
+        canSave: !isUploading && canSaveActiveModeToLibrary && !isPlayground,
         save: handleSaveAll,
     }));
 
@@ -2342,7 +2350,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             setImageEditBaseImage(null);
             setImageEditPreviewImage(null);
             setImageEditMaskData(undefined);
-            if (chain.id !== 'playground') {
+            if (!isPlayground) {
                 setGeneratedImage(null);
                 setPreviewMode('cover');
             }
@@ -2356,9 +2364,9 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         }
 
         const textHasLocks = hasAnyLabLock(textToImageLocks, params.characters);
-        if (!await confirmAction({ rememberKey: 'editor.reset-text', rememberScope: chain.id === 'playground' ? 'playground' : 'preset',
+        if (!await confirmAction({ rememberKey: 'editor.reset-text', rememberScope: isPlayground ? 'playground' : 'preset',
             title: '重置文生图？',
-            message: chain.id === 'playground'
+            message: isPlayground
                 ? (textHasLocks
                     ? '将恢复文生图未锁定的提示词、模块与参数为默认值（已锁定的板块与角色将保留）。此操作无法撤销。'
                     : '将恢复文生图的提示词、模块与参数为默认值。此操作无法撤销。')
@@ -2369,7 +2377,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             tone: 'danger',
         })) return;
 
-        const resetToSaved = chain.id !== 'playground';
+        const resetToSaved = !isPlayground;
         const restored = resetToSaved ? workspaceFallback.textToImage : createLabWorkspaceSession('', '', '', LAB_DEFAULT_PARAMS, {}).textToImage;
         const resetModules = resetToSaved ? (chain.modules || []).map(module => ({ ...module, position: module.position || 'post' as const })) : [];
         const targetMaxCharacters = getRuntimeNaiModelInfo(
@@ -2419,24 +2427,24 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         notify(`${resetToSaved ? '已恢复保存的内容' : '文生图已重置'}${formatLockedNoticeSuffix(merged.preserved)}`);
     };
 
-    const handleFork = async () => {
-        if (isUploading || !canSaveActiveModeToLibrary) return;
-        const targetType = chain.id === 'playground' || !isCharacterMode ? 'style' : 'character';
-        setIsUploading(true);
+    const buildForkChainPayload = async (nameOverride?: string, coverSourceOverride?: string | null) => {
+        const targetType: 'style' | 'character' = isPlayground || !isCharacterMode ? 'style' : 'character';
         const updatedModules = modules.map(m => ({
             ...m,
             isActive: activeModules[m.id] ?? true
         }));
         const sources = [...(chain.params._styleBundleSources || []), ...(params._styleBundleSources || [])];
         const shareSources = [...new Map(sources.map(source => [JSON.stringify(source), source])).values()];
-        try {
-            const cover = targetType === 'style'
-                ? await prepareCurrentPreviewCover(true)
-                : { previewImage: chain.previewImage, changed: false };
-            await onFork({
+        const cover = targetType === 'style'
+            ? await prepareCurrentPreviewCover(true, coverSourceOverride)
+            : { previewImage: chain.previewImage, changed: false };
+        return {
+            targetType,
+            updatedModules,
+            payload: {
                 ...chain,
-                name: chainName,
-                description: chain.id === 'playground' ? '' : chainDesc,
+                name: (nameOverride ?? chainName).trim() || chainName,
+                description: isPlayground ? '' : chainDesc,
                 tags: chainTags,
                 basePrompt,
                 negativePrompt,
@@ -2444,8 +2452,63 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 params: { ...stripTransientHistoryParams(params), ...(shareSources.length ? { _styleBundleSources: shareSources } : {}) },
                 variableValues: { 'subject': subjectPrompt },
                 previewImage: cover.previewImage,
-            }, targetType);
-            if (chain.id === 'playground') {
+            } as PromptChain,
+        };
+    };
+
+    const handleFork = async () => {
+        if (isUploading || !canSaveActiveModeToLibrary) return;
+        if (isPlayground) {
+            setLabSaveDialogOpen(true);
+            return;
+        }
+        setIsUploading(true);
+        try {
+            const { payload, targetType } = await buildForkChainPayload();
+            await onFork(payload, targetType);
+        } catch (error: any) {
+            notify(`保存失败：${error?.message || '未知错误'}`, 'error');
+        } finally {
+            setIsUploading(false);
+        }
+    };
+
+    const labLinkableTrialImages = useMemo(
+        () => (isPlayground ? previewHistory.filter(item => !isSystemManagedHistorySource(item.sourceChainId)) : []),
+        [isPlayground, previewHistory],
+    );
+
+    const labSaveDefaultSelectedIds = useMemo(() => {
+        if (!isPlayground || labLinkableTrialImages.length === 0) return [];
+        if (isExtraPlaygroundDraft) {
+            return labLinkableTrialImages.map(item => item.id);
+        }
+        const preferred = new Set<string>();
+        if (displayedPreviewItem && !isSystemManagedHistorySource(displayedPreviewItem.sourceChainId)) {
+            preferred.add(displayedPreviewItem.id);
+        }
+        for (const id of sessionGeneratedIdsRef.current) {
+            preferred.add(id);
+        }
+        const matched = labLinkableTrialImages.filter(item => preferred.has(item.id)).map(item => item.id);
+        return matched.length > 0 ? matched : [labLinkableTrialImages[0].id];
+    }, [displayedPreviewItem, isExtraPlaygroundDraft, isPlayground, labLinkableTrialImages]);
+
+    const handleConfirmLabSave = async (selection: LabSaveToStyleSelection) => {
+        if (isUploading) return;
+        setIsUploading(true);
+        try {
+            const selectedSet = new Set(selection.linkImageIds);
+            const coverCandidate = displayedPreviewItem && selectedSet.has(displayedPreviewItem.id)
+                ? displayedPreviewItem.imageUrl
+                : (labLinkableTrialImages.find(item => selectedSet.has(item.id))?.imageUrl || displayedPreviewImage);
+
+            if (selection.mode === 'create') {
+                const { payload, updatedModules } = await buildForkChainPayload(selection.name, coverCandidate);
+                await onFork(payload, 'style', {
+                    linkImageIds: selection.linkImageIds,
+                    sourceDraftId: chain.id,
+                });
                 setBaselineFingerprint(buildLabDirtyFingerprint({
                     basePrompt,
                     subjectPrompt,
@@ -2454,7 +2517,45 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                     modules: updatedModules,
                     activeModules,
                 }));
+                setLabSaveDialogOpen(false);
+                return;
             }
+
+            if (!selection.targetChainId) return;
+            let updateChainPayload: Partial<PromptChain> | undefined;
+            if (selection.updateExistingParams) {
+                const { payload } = await buildForkChainPayload(undefined, coverCandidate);
+                const existingTarget = allChains.find(item => item.id === selection.targetChainId);
+                updateChainPayload = {
+                    basePrompt: payload.basePrompt,
+                    negativePrompt: payload.negativePrompt,
+                    modules: payload.modules,
+                    params: payload.params,
+                    variableValues: payload.variableValues,
+                    ...(payload.previewImage && !existingTarget?.previewImage ? { previewImage: payload.previewImage } : {}),
+                };
+            }
+            if (onMergeToStyleChain) {
+                await onMergeToStyleChain(selection.targetChainId, {
+                    linkImageIds: selection.linkImageIds,
+                    updateChain: updateChainPayload,
+                    sourceDraftId: chain.id,
+                });
+            } else {
+                const targetChain = allChains.find(item => item.id === selection.targetChainId);
+                if (targetChain && selection.linkImageIds.length > 0) {
+                    await localHistory.linkToSourceChain(selection.linkImageIds, { id: targetChain.id, name: targetChain.name });
+                }
+                if (updateChainPayload) {
+                    await onUpdateChain(selection.targetChainId, updateChainPayload);
+                }
+                notify(t('已归入风格串「{0}」', [targetChain?.name || '']), 'success');
+            }
+            if (selection.linkImageIds.length > 0 && isExtraPlaygroundDraft) {
+                const moved = new Set(selection.linkImageIds);
+                setPreviewHistory(previous => previous.filter(item => !moved.has(item.id)));
+            }
+            setLabSaveDialogOpen(false);
         } catch (error: any) {
             notify(`保存失败：${error?.message || '未知错误'}`, 'error');
         } finally {
@@ -2510,7 +2611,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     };
 
     const checkAndRemoveUntestedTag = () => {
-        if (chain.id && chain.id !== 'playground' && chainTags.includes(UNTESTED_CHAIN_TAG)) {
+        if (chain.id && !isPlayground && chainTags.includes(UNTESTED_CHAIN_TAG)) {
             const updatedTags = chainTags.filter(t => t !== UNTESTED_CHAIN_TAG);
             if (mountedRef.current) setChainTags(updatedTags);
             void onUpdateChain(chain.id, { tags: updatedTags });
@@ -2611,7 +2712,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             params: activeParams, stream, forceEmptySeed: randomSeed, approvedCost,
             history: {
                 basePrompt: draft.basePrompt, subjectPrompt: draft.subjectPrompt, modules: draft.modules,
-                sourceChainId, sourceChainName: chainName, sourceChainType: chain.id === 'playground' ? 'playground' : chain.type,
+                sourceChainId, sourceChainName: chainName, sourceChainType: isPlayground ? 'playground' : chain.type,
             },
         });
     };
@@ -2832,7 +2933,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 operation: request.operation, prompt: request.prompt, negative: request.negativePrompt, params: editParams,
                 stream: generationStreamPreview && streamSupported, forceEmptySeed, apiKey: submitKey, estimatedCost: editCost, approvedCost: editCost,
                 history: {
-                    sourceChainId, sourceChainName: chainName, sourceChainType: chain.id === 'playground' ? 'playground' : chain.type,
+                    sourceChainId, sourceChainName: chainName, sourceChainType: isPlayground ? 'playground' : chain.type,
                     edit: {
                         operation: request.operation,
                         parentHistoryId: request.parentHistoryId,
@@ -3067,7 +3168,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
 
     const handleSavePreview = async () => {
         const coverImage = displayedPreviewImage;
-        if (!coverImage || chain.id === 'playground') return;
+        if (!coverImage || isPlayground) return;
         if (await confirmAction({ rememberKey: 'editor.cover-current',
             title: '将当前图片设为封面并保存？',
             message: '替换原封面，并保存当前提示词与参数。',
@@ -3095,7 +3196,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             ? activeEditDraft.negativePrompt
             : getEditableGlobalNegative(negativePrompt, params._promptSections),
         params: activeEditDraft?.params || params,
-        sourceName: chain.id === 'playground' ? '自由实验室' : (chainName?.trim() || undefined),
+        sourceName: isPlayground ? (chainName?.trim() || '自由实验室') : (chainName?.trim() || undefined),
     }), [activeEditDraft, basePrompt, subjectPrompt, negativePrompt, params, chain.id, chainName]);
 
     const copyPromptToClipboard = (value: string, label: string) => {
@@ -3855,8 +3956,8 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                     savingArtistSample={savingArtistSample}
                     onReverseTag={displayedPreviewImage ? () => { setReverseTagImage(displayedPreviewImage); setReverseTagOpen(true); } : undefined}
                     getDownloadFilename={getDownloadFilename}
-                    hideCoverActions={chain.id === 'playground'}
-                    canNavigateHistory={previewHistory.length > 1 && (chain.id !== 'playground' || Boolean(displayedPreviewImage))}
+                    hideCoverActions={isPlayground}
+                    canNavigateHistory={previewHistory.length > 1 && (!isPlayground || isExtraPlaygroundDraft || Boolean(displayedPreviewImage))}
                     historyLabel={displayedPreviewImage ? currentPreviewPosition : undefined}
                     onPreviousHistory={showPreviousHistory}
                     onNextHistory={showNextHistory}
@@ -3902,7 +4003,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                     setLightboxImg(image);
                 }}
                 getDownloadFilename={getDownloadFilename}
-                canNavigateHistory={previewHistory.length > 1 && (chain.id !== 'playground' || Boolean(imageEditPreviewImage))}
+                canNavigateHistory={previewHistory.length > 1 && (!isPlayground || isExtraPlaygroundDraft || Boolean(imageEditPreviewImage))}
                 historyLabel={imageEditPreviewHistoryLabel}
                 onPreviousHistory={() => showHistoryAt((imageEditPreviewHistoryIndex >= 0 ? imageEditPreviewHistoryIndex : previewIndex) - 1)}
                 onNextHistory={() => showHistoryAt((imageEditPreviewHistoryIndex >= 0 ? imageEditPreviewHistoryIndex : previewIndex) + 1)}
@@ -4069,7 +4170,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                         canManageHistoryGroup={Boolean(lightboxItem)}
                         onRemoveCurrentHistory={() => { void handleRemoveCurrentHistory(lightboxItem); }}
                         onClearHistoryGroup={handleClearHistoryGroup}
-                        onSetCover={!activeEditOperation && chain.id !== 'playground' && lightboxImg === displayedPreviewImage ? handleSavePreview : undefined}
+                        onSetCover={!activeEditOperation && !isPlayground && lightboxImg === displayedPreviewImage ? handleSavePreview : undefined}
                         isUploading={isUploading}
                         onAddToStyleChain={lightboxItem && !isSystemManagedHistorySource(lightboxItem.sourceChainId) ? () => handleOpenLinkStyleChain(lightboxItem) : undefined}
                         onSaveArtistSample={canSaveArtistSample(lightboxItem || undefined, artistSampleTarget) ? () => { void handleSaveArtistSample(lightboxItem || undefined); } : undefined}
@@ -4148,6 +4249,20 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 onSelect={handleConfirmLinkStyleChain}
                 onClose={() => setLinkStyleTarget(null)}
             />
+
+            {isPlayground && (
+                <LabSaveToStyleDialog
+                    open={labSaveDialogOpen}
+                    defaultName={chainName}
+                    trialImages={labLinkableTrialImages}
+                    defaultSelectedIds={labSaveDefaultSelectedIds}
+                    coverImageId={displayedPreviewItem?.id}
+                    chains={allChains}
+                    busy={isUploading}
+                    onConfirm={handleConfirmLabSave}
+                    onClose={() => setLabSaveDialogOpen(false)}
+                />
+            )}
 
         </div></PromptLibraryWorkspace>
     );

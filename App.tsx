@@ -15,7 +15,34 @@ import { PROMPT_LIBRARY_COVER_CHANGED } from './services/promptLibraryCoverTempl
 import { readChainFolders } from './services/chainFolders';
 import { saveChainFolders } from './services/useChainFolders';
 import { useAgentCommand } from './services/agentCommands';
-import { listGenerationSeriesSessions, stopGenerationSeriesSession } from './services/generationSeries';
+import { listGenerationSeriesSessions, stopGenerationSeriesSession, subscribeGenerationSeries } from './services/generationSeries';
+import { isGenerationJobTerminal } from './services/generationJob';
+import { localHistory } from './services/localHistory';
+import { WorkspaceTabBar } from './components/WorkspaceTabBar';
+import {
+  closeOtherTabsInState,
+  closeTabInState,
+  closeTabsToRightInState,
+  createEditTab,
+  createPlaygroundTab,
+  createViewTab,
+  DEFAULT_PLAYGROUND_ID,
+  findTabForPlayground,
+  isPlaygroundChainId,
+  isSingletonTabView,
+  loadWorkspaceTabsState,
+  makeEditTabId,
+  makePlaygroundTabId,
+  makeViewTabId,
+  openOrActivateTab,
+  renameTabInState,
+  reorderTabInState,
+  replaceTabInState,
+  saveWorkspaceTabsState,
+  type SingletonTabView,
+  type WorkspaceTab,
+  type WorkspaceTabsState,
+} from './services/workspaceTabs';
 import { cancelGenerationQueue, getGenerationQueue, setGenerationQueuePaused } from './services/generationTask';
 import { useCollectorAppearance } from './services/collectorAppearance';
 import { createBlankLabCharacter, LAB_DEFAULT_PARAMS, mergePromptSections, resolvePromptSections } from './services/labWorkspace';
@@ -193,10 +220,37 @@ const App = () => {
     window.history.scrollRestoration = 'manual';
     return () => { window.history.scrollRestoration = previous; };
   }, []);
-  const [view, setView] = useState<ViewState>(() => {
+  const [desktopTabsEnabled, setDesktopTabsEnabled] = useState(() => (
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 768px)').matches
+      : true
+  ));
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(min-width: 768px)');
+    const sync = () => setDesktopTabsEnabled(mq.matches);
+    sync();
+    mq.addEventListener?.('change', sync);
+    return () => mq.removeEventListener?.('change', sync);
+  }, []);
+
+  const [tabsState, setTabsState] = useState<WorkspaceTabsState>(() => {
     const restored = consumePendingChunkReloadView();
-    return restored && RECOVERABLE_VIEWS.has(restored as KeepAliveView) ? restored as ViewState : 'list';
+    const initialView: SingletonTabView | 'playground' = restored && restored === 'playground'
+      ? 'playground'
+      : restored && isSingletonTabView(restored)
+        ? restored
+        : 'list';
+    return loadWorkspaceTabsState(initialView);
   });
+  const tabsStateRef = useRef(tabsState);
+  tabsStateRef.current = tabsState;
+  useEffect(() => {
+    saveWorkspaceTabsState(tabsState);
+  }, [tabsState]);
+
+  const initialActiveTab = tabsState.tabs.find(tab => tab.id === tabsState.activeTabId) || tabsState.tabs[0];
+  const [view, setView] = useState<ViewState>(() => (initialActiveTab?.view as ViewState) || 'list');
   if (view !== 'edit') setActiveViewForChunkRecovery(view);
   /* 一键 Roll 填入的撤销快照（只保留最近一次；刷新即失效） */
   const [contentRollUndo, setContentRollUndo] = useState<{ params: NAIParams; subject: string; createdRoleId: string } | null>(null);
@@ -237,18 +291,30 @@ const App = () => {
   const viewSessionRef = useRef({ view });
   if (viewSessionRef.current.view !== view) viewSessionRef.current = { view };
   useEffect(() => { window.dispatchEvent(new Event('nai-workspace-changed')); }, [view]);
-  const [mountedViews, setMountedViews] = useState<KeepAliveView[]>(['list']);
-  const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
+  const [mountedViews, setMountedViews] = useState<KeepAliveView[]>(() => {
+    const startView = (initialActiveTab?.view as ViewState) || 'list';
+    return isKeepAliveView(startView) ? [startView] : ['list'];
+  });
+  const [mountedTabIds, setMountedTabIds] = useState<string[]>(() => (initialActiveTab ? [initialActiveTab.id] : []));
+  const [selectedId, setSelectedId] = useState<string | undefined>(() => (
+    initialActiveTab?.kind === 'edit' ? initialActiveTab.chainId : undefined
+  ));
   const [chains, setChains] = useState<PromptChain[]>([]);
   const [loading, setLoading] = useState(true);
   const [chainsError, setChainsError] = useState('');
   const [dbConfigError, setDbConfigError] = useState(false);
 
-  // Playground State
+  // Playground State（支持实验室多草稿独立运行与保活）
   const lastLabEntryViewRef = useRef<ViewState>('list');
-  const [playgroundChain, setPlaygroundChain] = useState<PromptChain | null>(null);
-  const [playgroundImportToken, setPlaygroundImportToken] = useState(0);
-  const [playgroundAgentOpenToken, setPlaygroundAgentOpenToken] = useState(0);
+  const [activePlaygroundId, setActivePlaygroundId] = useState<string>(() => (
+    initialActiveTab?.kind === 'playground' && initialActiveTab.chainId
+      ? initialActiveTab.chainId
+      : DEFAULT_PLAYGROUND_ID
+  ));
+  const [playgroundChains, setPlaygroundChains] = useState<Record<string, PromptChain>>({});
+  const playgroundChain = playgroundChains[activePlaygroundId] || playgroundChains[DEFAULT_PLAYGROUND_ID] || null;
+  const [playgroundImportTokens, setPlaygroundImportTokens] = useState<Record<string, number>>({});
+  const [playgroundAgentOpenTokens, setPlaygroundAgentOpenTokens] = useState<Record<string, number>>({});
   const [editorAgentOpenToken, setEditorAgentOpenToken] = useState(0);
 
   // Data Cache State
@@ -265,9 +331,35 @@ const App = () => {
   const [lastChainFetch, setLastChainFetch] = useState(0);
   const [lastInspirationFetch, setLastInspirationFetch] = useState(0);
 
-  // Dirty State for Navigation Guard
-  const [isEditorDirty, setIsEditorDirty] = useState(false);
-  const editorSaveRef = useRef<ChainEditorSaveHandle | null>(null);
+  // Dirty State for Navigation Guard（按风格串独立记录，桌面切标签不丢、关标签才拦截）
+  const [dirtyEditIds, setDirtyEditIds] = useState<Record<string, boolean>>({});
+  const editorSaveHandlesRef = useRef<Map<string, ChainEditorSaveHandle | null>>(new Map());
+  const dirtyTabIds = useMemo(() => {
+    const next = new Set<string>();
+    for (const [chainId, isDirty] of Object.entries(dirtyEditIds)) {
+      if (isDirty) next.add(makeEditTabId(chainId));
+    }
+    return next;
+  }, [dirtyEditIds]);
+  const [generatingTabIds, setGeneratingTabIds] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    const syncGenerating = () => {
+      const next = new Set<string>();
+      for (const { scope, session } of listGenerationSeriesSessions()) {
+        if (isGenerationJobTerminal(session.state)) continue;
+        if (isPlaygroundChainId(scope)) {
+          next.add(makePlaygroundTabId(scope));
+        } else if (scope === 'roll' || scope.startsWith('roll:')) {
+          next.add(makeViewTabId('roll'));
+        } else if (scope) {
+          next.add(makeEditTabId(scope));
+        }
+      }
+      setGeneratingTabIds(next);
+    };
+    syncGenerating();
+    return subscribeGenerationSeries(syncGenerating);
+  }, []);
 
   // Personal-mode owner loaded from the local service.
   const [currentUser, setCurrentUser] = useState<User | null>(null);
@@ -718,88 +810,247 @@ const App = () => {
     if (work) work.dataset.safeWorkRevealed = 'true';
   };
 
-  // keep-alive 视图按最近使用保留：桌面端上限 9 = 全部可保留页面常驻，任何切页往返
-  // 都不再触发整页卸载重建——配合 SmartImage 隐藏时保留图片，切回任意图库瞬时完整呈现。
-  // 手机浏览器内存管理激进（iOS Safari 内存紧张时会整页刷新），维持 4；手机端另有
-  // Cache API 持久图片缓存兜底，页面重建时图片仍能从本地缓存秒出。访问时提升到队尾。
-  const keepAliveLimit = () => (window.matchMedia('(max-width: 767px)').matches ? 4 : 9);
+  // 桌面端由用户自由控制标签开关，不做人为上限裁剪；手机端维持 4 个视图上限兼顾 Safari 内存。
   const keepViewMounted = (targetView: ViewState) => {
     if (!isKeepAliveView(targetView)) return;
     setMountedViews(prev => {
       const withoutTarget = prev.filter(v => v !== targetView);
       const next = [...withoutTarget, targetView];
-      const limit = keepAliveLimit();
-      return next.length > limit ? next.slice(next.length - limit) : next;
+      if (!window.matchMedia('(max-width: 767px)').matches) return next;
+      return next.length > 4 ? next.slice(next.length - 4) : next;
     });
   };
 
-  const ensurePlayground = () => {
-    setPlaygroundChain(previous => previous || {
-      id: 'playground',
-      name: '生图实验室',
-      description: '临时生图实验',
-      userId: currentUser?.id || 'local-owner',
-      basePrompt: '',
-      negativePrompt: '',
-      modules: [],
-      params: {
-        width: 832, height: 1216, steps: 28, scale: 5, sampler: 'k_euler_ancestral', seed: undefined, qualityToggle: true, ucPreset: 4,
-        characters: [createBlankLabCharacter()],
-      },
-      variableValues: { subject: '' },
-      type: 'style',
-      tags: [],
-      createdAt: Date.now(),
-      updatedAt: Date.now()
+  const markTabMounted = (tabId: string) => {
+    setMountedTabIds(prev => (prev.includes(tabId) ? prev : [...prev, tabId]));
+  };
+
+  const makeBlankPlaygroundChain = (draftId: string, title?: string): PromptChain => ({
+    id: draftId,
+    name: title?.trim() || (draftId === DEFAULT_PLAYGROUND_ID ? '生图实验室' : title || '草稿'),
+    description: '临时生图实验',
+    userId: currentUser?.id || 'local-owner',
+    basePrompt: '',
+    negativePrompt: '',
+    modules: [],
+    params: {
+      width: 832, height: 1216, steps: 28, scale: 5, sampler: 'k_euler_ancestral', seed: undefined, qualityToggle: true, ucPreset: 4,
+      characters: [createBlankLabCharacter()],
+    },
+    variableValues: { subject: '' },
+    type: 'style',
+    tags: [],
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  });
+
+  const ensurePlayground = (draftId: string = activePlaygroundId || DEFAULT_PLAYGROUND_ID, title?: string) => {
+    setPlaygroundChains(previous => (
+      previous[draftId]
+        ? previous
+        : { ...previous, [draftId]: makeBlankPlaygroundChain(draftId, title) }
+    ));
+  };
+
+  // 启动恢复时自动确保当前激活草稿已初始化
+  useEffect(() => {
+    if (!currentUser) return;
+    const activeTab = tabsState.tabs.find(tab => tab.id === tabsState.activeTabId);
+    if (activeTab?.kind === 'playground' && activeTab.chainId) {
+      ensurePlayground(activeTab.chainId, activeTab.title);
+    }
+  }, [currentUser, tabsState.activeTabId]);
+
+  const confirmCloseEditChain = async (chainId: string): Promise<boolean> => {
+    if (!dirtyEditIds[chainId]) return true;
+    const editor = editorSaveHandlesRef.current.get(chainId);
+    let saved = false;
+    if (!await confirmAction({
+      rememberKey: 'editor.leave',
+      rememberScope: { canSave: Boolean(editor?.canSave) },
+      title: '有未保存的修改',
+      message: editor?.canSave ? '是否保存当前修改后离开？' : '当前修改尚未保存，离开后将会丢失。',
+      confirmLabel: '放弃并离开',
+      cancelLabel: '继续编辑',
+      tone: 'danger',
+      onSave: editor?.canSave ? async () => { saved = (await editorSaveHandlesRef.current.get(chainId)?.save()) ?? false; return saved; } : undefined,
+    })) {
+      return false;
+    }
+    setDirtyEditIds(prev => {
+      if (!prev[chainId]) return prev;
+      const next = { ...prev };
+      delete next[chainId];
+      return next;
     });
+    if (!saved) {
+      deleteLabWorkspaceSession(getLabWorkspaceSessionKey(chainId));
+      markEditorSessionDiscarded(chainId);
+    }
+    return true;
   };
 
   const handleOpenAgent = () => {
     // Agent is a tool overlay, not a destination. Opening it must never trigger
     // the editor navigation guard or discard the page underneath it.
-    if (view === 'edit') {
+    if (view === 'edit' && selectedId) {
       window.dispatchEvent(new CustomEvent('nai-open-prompt-agent', { detail: { chainId: selectedId } }));
       return;
     }
-    if (playgroundChain && mountedViews.includes('playground')) {
-      window.dispatchEvent(new CustomEvent('nai-open-prompt-agent', { detail: { chainId: 'playground' } }));
+    const targetDraftId = activePlaygroundId || DEFAULT_PLAYGROUND_ID;
+    const targetTabId = makePlaygroundTabId(targetDraftId);
+    if (playgroundChains[targetDraftId] && (mountedViews.includes('playground') || mountedTabIds.includes(targetTabId))) {
+      window.dispatchEvent(new CustomEvent('nai-open-prompt-agent', { detail: { chainId: targetDraftId } }));
       return;
     }
-    ensurePlayground();
+    ensurePlayground(targetDraftId);
     keepViewMounted('playground');
-    setPlaygroundAgentOpenToken(value => value + 1);
+    markTabMounted(targetTabId);
+    setPlaygroundAgentOpenTokens(prev => ({ ...prev, [targetDraftId]: (prev[targetDraftId] || 0) + 1 }));
   };
 
+  const activateTabProjection = (tab: WorkspaceTab, options: { refreshData?: boolean } = {}) => {
+    markTabMounted(tab.id);
+    if (tab.kind === 'edit' && tab.chainId) {
+      setSelectedId(tab.chainId);
+      setView('edit');
+      return;
+    }
+    if (tab.kind === 'playground' && tab.chainId) {
+      ensurePlayground(tab.chainId, tab.title);
+      setActivePlaygroundId(tab.chainId);
+      setSelectedId(undefined);
+      setView('playground');
+      keepViewMounted('playground');
+      return;
+    }
+    const nextView = tab.view as SingletonTabView;
+    setSelectedId(undefined);
+    setView(nextView);
+    keepViewMounted(nextView);
+    if (['list', 'characters', 'content-library'].includes(nextView) && options.refreshData !== false) refreshData();
+    if (nextView === 'inspiration') loadInspirations();
+  };
+
+  const handleActivateTab = useCommittedCallback((tabId: string) => {
+    const target = tabsStateRef.current.tabs.find(tab => tab.id === tabId);
+    if (!target) return;
+    setTabsState(prev => (prev.activeTabId === tabId ? prev : { ...prev, activeTabId: tabId }));
+    activateTabProjection(target, { refreshData: false });
+  });
+
+  const handleCreateLabDraft = useCommittedCallback(() => {
+    const nextTab = createPlaygroundTab({ existingTabs: tabsStateRef.current.tabs });
+    const draftId = nextTab.chainId || DEFAULT_PLAYGROUND_ID;
+    ensurePlayground(draftId, nextTab.title);
+    markTabMounted(nextTab.id);
+    setTabsState(prev => openOrActivateTab(prev, nextTab));
+    setActivePlaygroundId(draftId);
+    setSelectedId(undefined);
+    setView('playground');
+    keepViewMounted('playground');
+  });
+
+  const cleanupClosedTabs = (closedTabs: WorkspaceTab[]) => {
+    const closedIds = new Set(closedTabs.map(tab => tab.id));
+    setMountedTabIds(prev => prev.filter(id => !closedIds.has(id)));
+    for (const tab of closedTabs) {
+      if (tab.kind === 'edit' && tab.chainId) {
+        editorSaveHandlesRef.current.delete(tab.chainId);
+        setDirtyEditIds(prev => {
+          if (!prev[tab.chainId!]) return prev;
+          const next = { ...prev };
+          delete next[tab.chainId!];
+          return next;
+        });
+      } else if (tab.kind === 'playground' && tab.chainId && tab.chainId !== DEFAULT_PLAYGROUND_ID) {
+        deleteLabWorkspaceSession(getLabWorkspaceSessionKey(tab.chainId));
+        setPlaygroundChains(prev => {
+          if (!prev[tab.chainId!]) return prev;
+          const next = { ...prev };
+          delete next[tab.chainId!];
+          return next;
+        });
+      }
+    }
+  };
+
+  const handleCloseTab = useCommittedCallback(async (tabId: string) => {
+    const target = tabsStateRef.current.tabs.find(tab => tab.id === tabId);
+    if (!target) return;
+    if (target.kind === 'edit' && target.chainId && dirtyEditIds[target.chainId]) {
+      setTabsState(prev => ({ ...prev, activeTabId: target.id }));
+      activateTabProjection(target, { refreshData: false });
+      const ok = await confirmCloseEditChain(target.chainId);
+      if (!ok) return;
+    }
+    const nextState = closeTabInState(tabsStateRef.current, tabId, 'list');
+    cleanupClosedTabs([target]);
+    setTabsState(nextState);
+    const nextActive = nextState.tabs.find(tab => tab.id === nextState.activeTabId) || nextState.tabs[0];
+    if (nextActive) activateTabProjection(nextActive, { refreshData: false });
+  });
+
+  const handleCloseOtherTabs = useCommittedCallback(async (keepTabId: string) => {
+    const toClose = tabsStateRef.current.tabs.filter(tab => tab.id !== keepTabId);
+    for (const tab of toClose) {
+      if (tab.kind === 'edit' && tab.chainId && dirtyEditIds[tab.chainId]) {
+        setTabsState(prev => ({ ...prev, activeTabId: tab.id }));
+        activateTabProjection(tab, { refreshData: false });
+        if (!await confirmCloseEditChain(tab.chainId)) return;
+      }
+    }
+    const nextState = closeOtherTabsInState(tabsStateRef.current, keepTabId);
+    cleanupClosedTabs(toClose);
+    setTabsState(nextState);
+    const nextActive = nextState.tabs.find(tab => tab.id === nextState.activeTabId) || nextState.tabs[0];
+    if (nextActive) activateTabProjection(nextActive, { refreshData: false });
+  });
+
+  const handleCloseTabsToRight = useCommittedCallback(async (anchorTabId: string) => {
+    const anchorIndex = tabsStateRef.current.tabs.findIndex(tab => tab.id === anchorTabId);
+    if (anchorIndex < 0) return;
+    const toClose = tabsStateRef.current.tabs.slice(anchorIndex + 1);
+    for (const tab of toClose) {
+      if (tab.kind === 'edit' && tab.chainId && dirtyEditIds[tab.chainId]) {
+        setTabsState(prev => ({ ...prev, activeTabId: tab.id }));
+        activateTabProjection(tab, { refreshData: false });
+        if (!await confirmCloseEditChain(tab.chainId)) return;
+      }
+    }
+    const nextState = closeTabsToRightInState(tabsStateRef.current, anchorTabId);
+    cleanupClosedTabs(toClose);
+    setTabsState(nextState);
+    const nextActive = nextState.tabs.find(tab => tab.id === nextState.activeTabId) || nextState.tabs[0];
+    if (nextActive) activateTabProjection(nextActive, { refreshData: false });
+  });
+
+  const handleRenameLabDraft = useCommittedCallback((tabId: string, title: string) => {
+    const target = tabsStateRef.current.tabs.find(tab => tab.id === tabId);
+    if (!target || target.kind !== 'playground' || !target.chainId) return;
+    setTabsState(prev => renameTabInState(prev, tabId, title));
+    setPlaygroundChains(prev => (
+      prev[target.chainId!]
+        ? { ...prev, [target.chainId!]: { ...prev[target.chainId!], name: title.trim() } }
+        : prev
+    ));
+  });
+
+  const handleReorderTab = useCommittedCallback((fromTabId: string, toTabId: string) => {
+    setTabsState(prev => reorderTabInState(prev, fromTabId, toTabId));
+  });
+
   const handleNavigate = useCommittedCallback(async (newView: ViewState, id?: string, options: { externalImport?: boolean; refreshData?: boolean } = {}) => {
-    if (isEditorDirty) {
-      const editor = editorSaveRef.current;
-      let saved = false;
-      if (!await confirmAction({
-        rememberKey: 'editor.leave',
-        rememberScope: { canSave: Boolean(editor?.canSave) },
-        title: '有未保存的修改',
-        message: editor?.canSave ? '是否保存当前修改后离开？' : '当前修改尚未保存，离开后将会丢失。',
-        confirmLabel: '放弃并离开',
-        cancelLabel: '继续编辑',
-        tone: 'danger',
-        onSave: editor?.canSave ? async () => { saved = (await editorSaveRef.current?.save()) ?? false; return saved; } : undefined,
-      })) {
-        return;
-      }
-      // User confirmed, reset dirty state
-      setIsEditorDirty(false);
-      // 「放弃」必须真实生效：清掉该串的实验室工作区草稿（否则重进会恢复“已放弃”的修改），
-      // 并标记编辑器卸载时跳过自动补封面。
-      if (!saved && view === 'edit' && selectedId) {
-        deleteLabWorkspaceSession(getLabWorkspaceSessionKey(selectedId));
-        markEditorSessionDiscarded(selectedId);
-      }
+    // 手机端没有多标签保活，离开未保存编辑页时仍弹确认；桌面端编辑页保活在顶栏，切页不打断。
+    if (!desktopTabsEnabled && view === 'edit' && selectedId && dirtyEditIds[selectedId]) {
+      const ok = await confirmCloseEditChain(selectedId);
+      if (!ok) return;
     }
 
     // 旧入口统一收进「提示词库」；一键 Roll 仍需要实验室参数作为应用目标。
     setContentRollEntryTarget(null);
     setContentRollOpen(newView === 'content-roll');
-    if (newView === 'content-roll') { ensurePlayground(); keepViewMounted('playground'); }
+    if (newView === 'content-roll') { ensurePlayground(activePlaygroundId); keepViewMounted('playground'); }
     if (newView === 'prompts' || newView === 'content-roll' || newView === 'content-roll-library') {
       if (newView !== 'content-roll') setContentLibrarySection(newView === 'prompts' ? 'items' : 'saved');
       newView = 'content-library';
@@ -807,13 +1058,47 @@ const App = () => {
 
     // 记录进入实验室前的内容页，供手机端返回箭头使用；实验室内部切换不覆盖该记录。
     if (newView === 'playground' && LAB_ENTRY_VIEWS.includes(view)) lastLabEntryViewRef.current = view;
+
+    if (newView === 'edit' && id) {
+      const targetChain = chains.find(chain => chain.id === id);
+      const editTab = createEditTab(id, targetChain?.name);
+      markTabMounted(editTab.id);
+      setTabsState(prev => openOrActivateTab(prev, editTab, { insertAfterActive: true }));
+      setSelectedId(id);
+      setView('edit');
+      return;
+    }
+
+    if (newView === 'playground') {
+      const preferredDraftId = id && isPlaygroundChainId(id)
+        ? id
+        : (findTabForPlayground(tabsStateRef.current.tabs, activePlaygroundId)?.chainId
+          || tabsStateRef.current.tabs.find(tab => tab.kind === 'playground')?.chainId
+          || DEFAULT_PLAYGROUND_ID);
+      const existingPlaygroundTab = findTabForPlayground(tabsStateRef.current.tabs, preferredDraftId);
+      const playgroundTab = existingPlaygroundTab || createPlaygroundTab({ draftId: preferredDraftId, existingTabs: tabsStateRef.current.tabs });
+      ensurePlayground(preferredDraftId, playgroundTab.title);
+      markTabMounted(playgroundTab.id);
+      setTabsState(prev => openOrActivateTab(prev, playgroundTab));
+      setActivePlaygroundId(preferredDraftId);
+      setSelectedId(undefined);
+      setView('playground');
+      keepViewMounted('playground');
+      if (options.externalImport) {
+        setPlaygroundImportTokens(prev => ({ ...prev, [preferredDraftId]: (prev[preferredDraftId] || 0) + 1 }));
+      }
+      return;
+    }
+
+    if (isSingletonTabView(newView)) {
+      const viewTab = createViewTab(newView);
+      markTabMounted(viewTab.id);
+      setTabsState(prev => openOrActivateTab(prev, viewTab));
+    }
+
     setSelectedId(id);
     setView(newView);
     keepViewMounted(newView);
-    if (newView === 'playground' && options.externalImport) {
-      setPlaygroundImportToken(prev => prev + 1);
-    }
-    if (newView === 'playground') ensurePlayground();
 
     // Auto-load data based on view, respecting cache
     if (['list', 'characters', 'content-library', 'prompts'].includes(newView) && options.refreshData !== false) refreshData();
@@ -837,13 +1122,18 @@ const App = () => {
   };
 
   const handleUpdatePlaygroundChain = async (id: string, updates: Partial<PromptChain>) => {
-    setPlaygroundChain(prev => prev ? { ...prev, ...updates } : null);
+    setPlaygroundChains(prev => {
+      const existing = prev[id];
+      if (!existing) return prev;
+      return { ...prev, [id]: { ...existing, ...updates } };
+    });
   };
 
   // 按计划更新角色及全局分栏，保留旧正文和撤销快照。
   const handleApplyContentRoll = async (plan: ContentRollApplyPlan): Promise<boolean> => {
     /* 先确保实验室这个伪链存在，并以默认参数为基底 —— 否则「从没进过实验室」时写入的 params 会缺模型/尺寸等字段 */
-    ensurePlayground();
+    const targetDraftId = activePlaygroundId || DEFAULT_PLAYGROUND_ID;
+    ensurePlayground(targetDraftId);
     const params = playgroundChain?.params || LAB_DEFAULT_PARAMS;
     const subject = playgroundChain?.variableValues?.subject ?? mergePromptSections(params._promptSections);
     const writesGlobal = Object.keys(plan.globalSections).length > 0;
@@ -853,7 +1143,7 @@ const App = () => {
     /* 分区与「主体正文」必须一起提交：resolvePromptSections 要求两者一致，否则场景/镜头会被判为不匹配而回落到补充栏 */
     const merged = mergePromptSections(result.params._promptSections);
     /* 主体正文在 chain.variableValues.subject 上（分区在 params 上），两者必须一起提交 */
-    await handleUpdatePlaygroundChain('playground', {
+    await handleUpdatePlaygroundChain(targetDraftId, {
       params: result.params,
       variableValues: { ...(playgroundChain?.variableValues || {}), subject: writesGlobal ? merged : subject },
     });
@@ -993,7 +1283,7 @@ const App = () => {
        注意：应用前的正文可能是**空串**，也要照样写回 —— 用真值判断会漏掉这种情况，留下新正文。 */
     const restoredSubject = contentRollUndo.subject;
     setContentRollUndo(null);
-    await handleUpdatePlaygroundChain('playground', {
+    await handleUpdatePlaygroundChain(activePlaygroundId || DEFAULT_PLAYGROUND_ID, {
       params: restored,
       variableValues: { ...(playgroundChain?.variableValues || {}), subject: restoredSubject },
     });
@@ -1031,22 +1321,92 @@ const App = () => {
     return saved.id;
   });
 
-  const handleForkChain = useCommittedCallback(async (chain: PromptChain, targetType?: ChainType) => {
+  const handleForkChain = useCommittedCallback(async (
+    chain: PromptChain,
+    targetType?: ChainType,
+    options?: { linkImageIds?: string[]; sourceDraftId?: string },
+  ) => {
     const finalType = targetType || chain.type;
-    const name = chain.name + (chain.id === 'playground' ? '' : ' (Fork)');
+    const isFromPlayground = isPlaygroundChainId(chain.id);
+    const name = chain.name + (isFromPlayground ? '' : ' (Fork)');
     try {
-      await db.createChain(name, chain.description, chain, finalType); // Persist type on fork
-      notify(finalType === 'character' ? '已保存到角色库' : '已保存到风格串');
+      const newId = await db.createChain(name, chain.description, chain, finalType); // Persist type on fork
+      const linkedIds = options?.linkImageIds?.filter(Boolean) || [];
+      let linkedCount = 0;
+      if (finalType === 'style' && linkedIds.length > 0) {
+        try {
+          const linked = await localHistory.linkToSourceChain(linkedIds, { id: newId, name });
+          linkedCount = linked.updatedCount;
+        } catch (linkError) {
+          console.warn('归并试跑图到新建风格串失败:', linkError);
+        }
+      }
       await refreshData(true);
-      // Return to appropriate list based on type
+      if (isFromPlayground && finalType === 'style') {
+        const sourceDraftId = options?.sourceDraftId || chain.id;
+        const sourceTabId = makePlaygroundTabId(sourceDraftId);
+        const newEditTab = createEditTab(newId, name);
+        if (sourceDraftId !== DEFAULT_PLAYGROUND_ID) {
+          deleteLabWorkspaceSession(getLabWorkspaceSessionKey(sourceDraftId));
+          setPlaygroundChains(prev => {
+            if (!prev[sourceDraftId]) return prev;
+            const next = { ...prev };
+            delete next[sourceDraftId];
+            return next;
+          });
+        }
+        markTabMounted(newEditTab.id);
+        setMountedTabIds(prev => prev.filter(id => id !== sourceTabId));
+        setTabsState(prev => replaceTabInState(prev, sourceTabId, newEditTab));
+        setSelectedId(newId);
+        setView('edit');
+        notify(
+          linkedCount > 0
+            ? t('已存为风格串「{0}」，并带入 {1} 张试跑图', [name, linkedCount])
+            : t('已存为风格串「{0}」', [name]),
+        );
+        return;
+      }
+      notify(finalType === 'character' ? '已保存到角色库' : '已保存到风格串');
       const targetView = finalType === 'character' ? 'characters' : 'list';
-      setIsEditorDirty(false);
-      setView(targetView);
-      keepViewMounted(targetView);
+      if (chain.id) {
+        setDirtyEditIds(prev => {
+          if (!prev[chain.id]) return prev;
+          const next = { ...prev };
+          delete next[chain.id];
+          return next;
+        });
+      }
+      void handleNavigate(targetView, undefined, { refreshData: false });
     } catch (e) {
       console.error('Fork 风格串失败', e);
       throw e;
     }
+  });
+
+  const handleMergeToStyleChain = useCommittedCallback(async (
+    targetChainId: string,
+    options: { linkImageIds: string[]; updateChain?: Partial<PromptChain>; sourceDraftId: string },
+  ) => {
+    const targetChain = chains.find(item => item.id === targetChainId);
+    if (!targetChain) throw new Error(t('目标风格串不存在'));
+    let linkedCount = 0;
+    if (options.linkImageIds.length > 0) {
+      const result = await localHistory.linkToSourceChain(options.linkImageIds, { id: targetChain.id, name: targetChain.name });
+      linkedCount = result.updatedCount;
+    }
+    if (options.updateChain) {
+      await handleUpdateChain(targetChain.id, options.updateChain);
+    }
+    const message = linkedCount > 0
+      ? t('已将 {0} 张试跑图归入「{1}」', [linkedCount, targetChain.name])
+      : t('已更新风格串「{0}」', [targetChain.name]);
+    notify(message, 'success', {
+      action: {
+        label: t('打开风格串'),
+        onClick: () => { void handleNavigate('edit', targetChain.id); },
+      },
+    });
   });
 
   const handleSaveCharacterToLibrary = useCommittedCallback(async (chain: PromptChain) => {
@@ -1094,6 +1454,24 @@ const App = () => {
     }
   });
 
+  const closeDeletedEditTabs = (deletedIds: Iterable<string>) => {
+    const deletedSet = new Set(deletedIds);
+    if (!deletedSet.size) return;
+    const removedTabs = tabsStateRef.current.tabs.filter(tab => tab.kind === 'edit' && tab.chainId && deletedSet.has(tab.chainId));
+    if (!removedTabs.length) return;
+    cleanupClosedTabs(removedTabs);
+    let nextState = tabsStateRef.current;
+    for (const tab of removedTabs) {
+      nextState = closeTabInState(nextState, tab.id, 'list');
+    }
+    setTabsState(nextState);
+    const activeRemoved = removedTabs.some(tab => tab.id === tabsStateRef.current.activeTabId);
+    if (activeRemoved) {
+      const nextActive = nextState.tabs.find(tab => tab.id === nextState.activeTabId) || nextState.tabs[0];
+      if (nextActive) activateTabProjection(nextActive, { refreshData: false });
+    }
+  };
+
   const handleDelete = useCommittedCallback(async (id: string) => {
     setLoading(true);
     try {
@@ -1101,6 +1479,7 @@ const App = () => {
       recentCreatedChainsRef.current.delete(id);
       setChains(current => current.filter(item => item.id !== id));
       setLastChainFetch(0);
+      closeDeletedEditTabs([id]);
     } catch (e) {
       console.error('删除风格串失败', e);
       throw e;
@@ -1137,6 +1516,7 @@ const App = () => {
           for (const id of deletedSet) recentCreatedChainsRef.current.delete(id);
           setChains(current => current.filter(item => !deletedSet.has(item.id)));
           setLastChainFetch(0);
+          closeDeletedEditTabs(deletedSet);
         }
         // 无异常时直接按后端确认结果移除本地条目，避免删除后阻塞等待重拉全库。
         if (result.errorCount === 0) {
@@ -1219,6 +1599,101 @@ const App = () => {
     // 2. useKeepAliveScrollRestore 精确恢复离开前的像素级滚动位置；
     // 3. 若目标卡片仍在视口内则不强制居中，若因排序变动离开视口则由 useRestoreListAnchor 兜底滚回可见范围。
     void handleNavigate(chainLibraryView(selectedChain?.type), selectedChain?.id || selectedId, { refreshData: false });
+  };
+
+  const renderEditChain = (chainId?: string) => {
+    if (!chainId) return null;
+    const editChain = chains.find(c => c.id === chainId);
+    if (!editChain) {
+      if (loading) return <PageSpinner />;
+      return (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-sm text-gray-500 dark:text-gray-400">
+          <p>{t('该风格串已不存在')}</p>
+          <ToolbarButton onClick={() => void handleCloseTab(makeEditTabId(chainId))}>{t('关闭标签')}</ToolbarButton>
+        </div>
+      );
+    }
+    const isActiveEdit = view === 'edit' && selectedId === editChain.id;
+    return <ChainEditor
+      key={editChain.id}
+      chain={editChain}
+      labActive={isActiveEdit}
+      allChains={chains}
+      {...chainReadState}
+      onUpdateChain={handleUpdateChain}
+      onFork={handleForkChain}
+      onCreateCharacter={handleSaveCharacterToLibrary}
+      setIsDirty={dirty => {
+        setDirtyEditIds(prev => {
+          if (Boolean(prev[editChain.id]) === dirty) return prev;
+          if (!dirty) {
+            const next = { ...prev };
+            delete next[editChain.id];
+            return next;
+          }
+          return { ...prev, [editChain.id]: true };
+        });
+      }}
+      saveRef={handle => {
+        if (handle) editorSaveHandlesRef.current.set(editChain.id, handle);
+        else editorSaveHandlesRef.current.delete(editChain.id);
+      }}
+      notify={notify}
+      agentOpenToken={isActiveEdit ? editorAgentOpenToken : 0}
+      tagAssistEnabled={appearancePreferences.tagAssistEnabled}
+      onTagAssistEnabledChange={enabled => setAppearancePreferences(current => ({ ...current, tagAssistEnabled: enabled }))}
+      generationStreamPreview={appearancePreferences.generationStreamPreview}
+      rememberGenerationSettings={appearancePreferences.rememberGenerationSettings}
+      generationMemory={appearancePreferences.generationMemory}
+      forceEmptySeed={appearancePreferences.forceEmptySeed}
+      onForceEmptySeedChange={enabled => setAppearancePreferences(current => ({ ...current, forceEmptySeed: enabled }))}
+      enforceFreeStepLimit={appearancePreferences.enforceFreeStepLimit}
+      continuousGenerationEnabled
+      labPageLayouts={DEFAULT_LAB_PAGE_LAYOUTS}
+      sectionedPrompt={appearancePreferences.labSectionedPrompt}
+      onSectionedPromptChange={enabled => setAppearancePreferences(current => ({ ...current, labSectionedPrompt: enabled }))}
+      safeMode={safeMode}
+      onBack={handleReturnFromEditor}
+    />;
+  };
+
+  const renderPlaygroundDraft = (draftId: string) => {
+    const draftChain = playgroundChains[draftId];
+    if (!draftChain) return <PageSpinner />;
+    const isActiveDraft = view === 'playground' && activePlaygroundId === draftId;
+    return <PromptLibraryRequestEnabledContext.Provider value><ChainEditor
+      key={draftId}
+      chain={draftChain}
+      labActive={isActiveDraft}
+      allChains={chains}
+      {...chainReadState}
+      onUpdateChain={handleUpdatePlaygroundChain}
+      onFork={handleForkChain}
+      onMergeToStyleChain={handleMergeToStyleChain}
+      onCreateCharacter={handleSaveCharacterToLibrary}
+      setIsDirty={() => { }}
+      notify={notify}
+      externalImportToken={playgroundImportTokens[draftId] || 0}
+      sectionsRevision={draftId === activePlaygroundId ? contentRollRevision : 0}
+      onContentRollForRole={handleContentRollForRole}
+      onContentRollForGlobal={handleContentRollForGlobal}
+      agentOpenToken={playgroundAgentOpenTokens[draftId] || 0}
+      tagAssistEnabled={appearancePreferences.tagAssistEnabled}
+      onTagAssistEnabledChange={enabled => setAppearancePreferences(current => ({ ...current, tagAssistEnabled: enabled }))}
+      generationStreamPreview={appearancePreferences.generationStreamPreview}
+      rememberGenerationSettings={appearancePreferences.rememberGenerationSettings}
+      generationMemory={appearancePreferences.generationMemory}
+      forceEmptySeed={appearancePreferences.forceEmptySeed}
+      onForceEmptySeedChange={enabled => setAppearancePreferences(current => ({ ...current, forceEmptySeed: enabled }))}
+      enforceFreeStepLimit={appearancePreferences.enforceFreeStepLimit}
+      continuousGenerationEnabled
+      labPageLayouts={DEFAULT_LAB_PAGE_LAYOUTS}
+      sectionedPrompt={appearancePreferences.labSectionedPrompt}
+      onSectionedPromptChange={enabled => setAppearancePreferences(current => ({ ...current, labSectionedPrompt: enabled }))}
+      safeMode={safeMode}
+      onBack={() => handleNavigate(lastLabEntryViewRef.current)}
+      onOpenComic={() => void handleNavigate('comic')}
+    /></PromptLibraryRequestEnabledContext.Provider>;
   };
 
   const renderViewContent = (targetView: ViewState) => {
@@ -1325,36 +1800,7 @@ const App = () => {
           returnTargetId={view === 'characters' ? selectedId : undefined}
         />;
       case 'edit':
-        const editChain = getSelectedChain();
-        if (!editChain) return <div>Chain not found</div>;
-        return <ChainEditor
-          key={editChain.id}
-          chain={editChain}
-          labActive={view === 'edit'}
-          allChains={chains}
-          {...chainReadState}
-          onUpdateChain={handleUpdateChain}
-          onFork={handleForkChain}
-          onCreateCharacter={handleSaveCharacterToLibrary}
-          setIsDirty={setIsEditorDirty}
-          saveRef={editorSaveRef}
-          notify={notify}
-          agentOpenToken={editorAgentOpenToken}
-          tagAssistEnabled={appearancePreferences.tagAssistEnabled}
-          onTagAssistEnabledChange={enabled => setAppearancePreferences(current => ({ ...current, tagAssistEnabled: enabled }))}
-          generationStreamPreview={appearancePreferences.generationStreamPreview}
-          rememberGenerationSettings={appearancePreferences.rememberGenerationSettings}
-          generationMemory={appearancePreferences.generationMemory}
-          forceEmptySeed={appearancePreferences.forceEmptySeed}
-          onForceEmptySeedChange={enabled => setAppearancePreferences(current => ({ ...current, forceEmptySeed: enabled }))}
-          enforceFreeStepLimit={appearancePreferences.enforceFreeStepLimit}
-          continuousGenerationEnabled
-          labPageLayouts={DEFAULT_LAB_PAGE_LAYOUTS}
-          sectionedPrompt={appearancePreferences.labSectionedPrompt}
-          onSectionedPromptChange={enabled => setAppearancePreferences(current => ({ ...current, labSectionedPrompt: enabled }))}
-          safeMode={safeMode}
-          onBack={handleReturnFromEditor}
-        />;
+        return renderEditChain(selectedId);
       case 'library':
         return <ArtistLibrary
           selectionFocusEnabled={appearancePreferences.gallerySelectionFocus}
@@ -1470,38 +1916,7 @@ const App = () => {
             return saved;
           }} />;
       case 'playground':
-        if (!playgroundChain) return <PageSpinner />;
-        return <PromptLibraryRequestEnabledContext.Provider value><ChainEditor
-          chain={playgroundChain}
-          labActive={view === 'playground'}
-          allChains={chains}
-          {...chainReadState}
-          onUpdateChain={handleUpdatePlaygroundChain}
-          onFork={handleForkChain}
-          onCreateCharacter={handleSaveCharacterToLibrary}
-          setIsDirty={() => { }}
-          notify={notify}
-          externalImportToken={playgroundImportToken}
-          sectionsRevision={contentRollRevision}
-          onContentRollForRole={handleContentRollForRole}
-          onContentRollForGlobal={handleContentRollForGlobal}
-          agentOpenToken={playgroundAgentOpenToken}
-          tagAssistEnabled={appearancePreferences.tagAssistEnabled}
-          onTagAssistEnabledChange={enabled => setAppearancePreferences(current => ({ ...current, tagAssistEnabled: enabled }))}
-          generationStreamPreview={appearancePreferences.generationStreamPreview}
-          rememberGenerationSettings={appearancePreferences.rememberGenerationSettings}
-          generationMemory={appearancePreferences.generationMemory}
-          forceEmptySeed={appearancePreferences.forceEmptySeed}
-          onForceEmptySeedChange={enabled => setAppearancePreferences(current => ({ ...current, forceEmptySeed: enabled }))}
-          enforceFreeStepLimit={appearancePreferences.enforceFreeStepLimit}
-          continuousGenerationEnabled
-          labPageLayouts={DEFAULT_LAB_PAGE_LAYOUTS}
-          sectionedPrompt={appearancePreferences.labSectionedPrompt}
-          onSectionedPromptChange={enabled => setAppearancePreferences(current => ({ ...current, labSectionedPrompt: enabled }))}
-          safeMode={safeMode}
-          onBack={() => handleNavigate(lastLabEntryViewRef.current)}
-          onOpenComic={() => void handleNavigate('comic')}
-        /></PromptLibraryRequestEnabledContext.Provider>;
+        return renderPlaygroundDraft(activePlaygroundId);
       case 'comic':
         return <PromptLibraryRequestEnabledContext.Provider value><ComicStudio
           chains={chains}
@@ -1524,7 +1939,6 @@ const App = () => {
   const isCodexActive = view === 'codex';
   const isFootprintActive = view === 'footprint';
   const isRollActive = view === 'roll';
-  const isPlaygroundActive = view === 'playground';
   const isContentLibraryActive = view === 'content-library';
 
   const listView = useMemo(() => renderViewContent('list'), [
@@ -1577,10 +1991,6 @@ const App = () => {
     roll: rollView,
     comic: comicView,
   };
-  const playgroundContent = useMemo(() => renderViewContent('playground'), [
-    isPlaygroundActive, playgroundChain, chains, loading, chainsError, currentUser, playgroundImportToken, contentRollRevision, playgroundAgentOpenToken,
-    appearancePreferences, safeMode, language,
-  ]);
   const contentLibraryContent = useMemo(() => renderViewContent('content-library'), [
     isContentLibraryActive, chains, loading, chainsError, currentUser, contentLibrarySection, contentRollOpen, contentRollEntryTarget, contentRollEditId,
     playgroundChain, contentRollUndo, contentRollSeed, libraryFocusId, libraryCategoryNames, libraryCategoryChange, libraryCategoryTree, libraryDirectories, libraryDirectoriesError, movingLibraryDirectory, appearancePreferences.tagAssistEnabled, appearancePreferences.gallerySelectionFocus, language,
@@ -1628,28 +2038,84 @@ const App = () => {
   if (!currentUser) return null;
 
   const renderContent = () => {
-    const viewsToRender = isKeepAliveView(view) && !mountedViews.includes(view)
+    const singletonViewsToRender = (isKeepAliveView(view) && !mountedViews.includes(view)
       ? [...mountedViews, view]
-      : mountedViews;
+      : mountedViews
+    ).filter(item => item !== 'playground');
+
+    const playgroundDraftIdsToRender = (() => {
+      const ids = new Set<string>();
+      if (desktopTabsEnabled) {
+        for (const tab of tabsState.tabs) {
+          if (tab.kind === 'playground' && tab.chainId && mountedTabIds.includes(tab.id)) {
+            ids.add(tab.chainId);
+          }
+        }
+      }
+      if (view === 'playground') ids.add(activePlaygroundId || DEFAULT_PLAYGROUND_ID);
+      if (mountedViews.includes('playground') && playgroundChains[activePlaygroundId || DEFAULT_PLAYGROUND_ID]) {
+        ids.add(activePlaygroundId || DEFAULT_PLAYGROUND_ID);
+      }
+      return Array.from(ids);
+    })();
+
+    const editChainIdsToRender = (() => {
+      const ids = new Set<string>();
+      if (desktopTabsEnabled) {
+        for (const tab of tabsState.tabs) {
+          if (tab.kind === 'edit' && tab.chainId && mountedTabIds.includes(tab.id)) {
+            ids.add(tab.chainId);
+          }
+        }
+      }
+      if (view === 'edit' && selectedId) ids.add(selectedId);
+      return Array.from(ids);
+    })();
 
     return (
-      <>
-        <div className={view === 'edit' ? 'hidden' : 'flex flex-1 min-h-0 flex-col overflow-hidden'}>
-          {viewsToRender.map(mountedView => (
-            /* 保活视图的加载圈（PageSpinner）portal 到这个容器，切走后随 hidden 一起隐藏。 */
+      <div className="flex flex-1 min-h-0 flex-col overflow-hidden">
+        {singletonViewsToRender.map(mountedView => (
+          /* 保活视图的加载圈（PageSpinner）portal 到这个容器，切走后随 hidden 一起隐藏。 */
+          <div
+            key={mountedView}
+            data-keep-alive-view={mountedView}
+            className={view === mountedView ? 'flex flex-1 min-h-0 flex-col overflow-hidden' : 'hidden'}
+          >
+            <ImageActivityProvider active={view === mountedView}>
+              {mountedView === 'content-library' ? contentLibraryContent : cachedViews[mountedView]}
+            </ImageActivityProvider>
+          </div>
+        ))}
+        {playgroundDraftIdsToRender.map(draftId => {
+          const active = view === 'playground' && activePlaygroundId === draftId;
+          return (
             <div
-              key={mountedView}
-              data-keep-alive-view={mountedView}
-              className={view === mountedView ? 'flex flex-1 min-h-0 flex-col overflow-hidden' : 'hidden'}
+              key={`playground:${draftId}`}
+              data-keep-alive-view="playground"
+              data-playground-id={draftId}
+              className={active ? 'flex flex-1 min-h-0 flex-col overflow-hidden' : 'hidden'}
             >
-              <ImageActivityProvider active={view === mountedView}>
-                {mountedView === 'playground' ? <Suspense fallback={<PageSpinner />}>{playgroundContent}</Suspense> : mountedView === 'content-library' ? contentLibraryContent : cachedViews[mountedView]}
+              <ImageActivityProvider active={active}>
+                <Suspense fallback={<PageSpinner />}>{renderPlaygroundDraft(draftId)}</Suspense>
               </ImageActivityProvider>
             </div>
-          ))}
-        </div>
-        {view === 'edit' && renderViewContent('edit')}
-      </>
+          );
+        })}
+        {editChainIdsToRender.map(chainId => {
+          const active = view === 'edit' && selectedId === chainId;
+          return (
+            <div
+              key={`edit:${chainId}`}
+              data-keep-alive-edit={chainId}
+              className={active ? 'flex flex-1 min-h-0 flex-col overflow-hidden' : 'hidden'}
+            >
+              <ImageActivityProvider active={active}>
+                <Suspense fallback={<PageSpinner />}>{renderEditChain(chainId)}</Suspense>
+              </ImageActivityProvider>
+            </div>
+          );
+        })}
+      </div>
     );
   };
 
@@ -1690,6 +2156,21 @@ const App = () => {
         notify={notify}
         onOpenAgent={handleOpenAgent}
       >
+        <WorkspaceTabBar
+          tabs={tabsState.tabs}
+          activeTabId={tabsState.activeTabId}
+          chains={chains}
+          dirtyTabIds={dirtyTabIds}
+          generatingTabIds={generatingTabIds}
+          safeMode={safeMode}
+          onActivate={handleActivateTab}
+          onClose={handleCloseTab}
+          onCloseOthers={handleCloseOtherTabs}
+          onCloseToRight={handleCloseTabsToRight}
+          onCreateDraft={handleCreateLabDraft}
+          onRenameDraft={handleRenameLabDraft}
+          onReorder={handleReorderTab}
+        />
         <Suspense fallback={<PageSpinner />}>
           {renderContent()}
           {libraryUseEntry && (libraryWorkspace ? <PromptLibraryUseDialog entry={libraryUseEntry} state={libraryWorkspace.state}

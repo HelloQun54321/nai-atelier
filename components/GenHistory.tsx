@@ -28,6 +28,7 @@ import { ImageCardActions } from './ImageCardActions';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { AnchoredToolbarPopover } from './ToolbarPopover';
 import { isSystemManagedHistorySource, resolveHistoryFavoriteFilter, type HistoryBrowseOrder, type HistoryBrowseQuery } from '../services/historyBrowse';
+import { isPlaygroundChainId } from '../services/workspaceTabs';
 import { HistoryBrowseControls } from './HistoryBrowseControls';
 import { HistoryImageViewer } from './HistoryImageViewer';
 import { NAI_UPSCALE_FACTOR, UPSCALE_MAX_AREA, downloadUpscaledImage, upscaleConfirmMessage, upscaleHistoryImage, upscaleSupported } from '../services/naiUpscale';
@@ -334,7 +335,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
         // Old local records did not store the split fields. If their linked
         // source chain still produces exactly the saved prompt, we can safely
         // recover the original split instead of guessing from tag wording.
-        const source = !item.edit && item.sourceChainId && item.sourceChainId !== 'playground'
+        const source = !item.edit && item.sourceChainId && !isPlaygroundChainId(item.sourceChainId)
             ? chains.find(chain => chain.id === item.sourceChainId)
             : undefined;
         if (source) {
