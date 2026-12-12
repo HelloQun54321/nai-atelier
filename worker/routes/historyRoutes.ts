@@ -647,8 +647,11 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
         db.prepare(`SELECT COALESCE(NULLIF(source_chain_name, ''), '') AS name, COUNT(*) AS images
           FROM ${HISTORY_ALL} WHERE ${dayWhere}
             AND COALESCE(NULLIF(source_chain_id, ''), 'playground') <> 'playground'
-            AND COALESCE(source_chain_type, '') <> 'playground'
+            AND COALESCE(source_chain_type, '') NOT IN ('playground', 'comic')
+            AND COALESCE(source_chain_id, '') <> 'comic'
+            AND COALESCE(source_chain_id, '') NOT LIKE 'style-roll:%'
             AND COALESCE(source_chain_id, '') NOT LIKE 'roll:%'
+            AND COALESCE(source_chain_id, '') NOT LIKE 'prompt-library-cover:%'
             AND COALESCE(source_chain_name, '') <> ''
             AND COALESCE(source_chain_name, '') NOT LIKE '%.png'
             AND COALESCE(source_chain_name, '') NOT LIKE '%.jpg'
@@ -714,11 +717,14 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
       }
       // 画师样张补全是辅助生成，不参与“最常用风格串/画师”，避免把补图当成创作配方。
       const creativeWhere = `${rangeWhere} AND COALESCE(source_chain_id, '') NOT LIKE 'artist-sample:%'`;
-      // 风格串排行只承认真正的风格串来源：自由实验室（playground）和导入文件名不是配方。
+      // 风格串排行只承认真正的风格串来源：自由实验室、Roll 实验记录、提示词库封面、未绑定漫画格与导入文件名都不是单一风格串。
       const chainWhere = `${creativeWhere}
         AND COALESCE(NULLIF(source_chain_id, ''), 'playground') <> 'playground'
-        AND COALESCE(source_chain_type, '') <> 'playground'
+        AND COALESCE(source_chain_type, '') NOT IN ('playground', 'comic')
+        AND COALESCE(source_chain_id, '') <> 'comic'
+        AND COALESCE(source_chain_id, '') NOT LIKE 'style-roll:%'
         AND COALESCE(source_chain_id, '') NOT LIKE 'roll:%'
+        AND COALESCE(source_chain_id, '') NOT LIKE 'prompt-library-cover:%'
         AND COALESCE(source_chain_name, '') NOT LIKE '%.png'
         AND COALESCE(source_chain_name, '') NOT LIKE '%.jpg'
         AND COALESCE(source_chain_name, '') NOT LIKE '%.jpeg'
@@ -1473,7 +1479,7 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
       // 保护系统托管来源（Roll 候选原图、画师样张、提示词库封面），避免破坏引用保护与统计隔离。
       const isSystemSource = (value: string | null | undefined) => {
         const text = String(value || '');
-        return text.startsWith('roll:') || text.startsWith('artist-sample:') || text.startsWith('prompt-library-cover:');
+        return text.startsWith('style-roll:') || text.startsWith('roll:') || text.startsWith('artist-sample:') || text.startsWith('prompt-library-cover:');
       };
       const eligibleIds: string[] = [];
       const skippedIds: string[] = [];

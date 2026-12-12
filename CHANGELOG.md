@@ -1,4 +1,7 @@
 ## 2026-12-12
+- 修复创作足迹将 Roll 串实验记录（`style-roll:*`，如「画风记录 39」）误计入「最常用风格串 / 风格串使用排行」的问题：
+  - 统一排查全库来源前缀，在 `/api/local-history/stats`、`/api/local-history/day-preview` 排除 `style-roll:*`、`prompt-library-cover:*` 与未绑定风格串的 `comic` 漫画格（仍正常计入作品总数、热力图、画师/标签与创作仓库的 Roll 实验统计）；
+  - 同步补齐 `isSystemManagedHistorySource` 与 `/api/local-history/link-source` 的 `style-roll:` 前缀保护，避免 Roll 候选原图被手动归并覆盖来源。
 - 强化「界面自明、少字无说教」设计约束并完成全站文案瘦身（重点精简创作足迹）：
   - 在 `VIBER_INTENT.md`、`docs/PRODUCT_DECISIONS.md` 与 `AGENTS.md` 中明确禁写操作教学、复述下方内容的卡片副标题、实现机制自述及页面重复周期标签；
   - 彻底清理创作足迹 5 个子模块中的所有操作提示与冗余副标题（移除热力图单击/双击/悬停引导、代表作点击提示、卡片副标题、重复统计周期与冗长标签筛选文案，改以紧凑数字徽标和 `精选 / 全部` 切换自明呈现）；
