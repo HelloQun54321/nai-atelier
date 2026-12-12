@@ -164,8 +164,54 @@ export const VibeManager: React.FC<VibeManagerProps> = ({
   useEffect(() => { latestParams.current = params; selectionRevision.current++; }, [params, apiKey]);
 
   const [information, setInformation] = useState(defaultInformation);
+  const [addEncodingOpen, setAddEncodingOpen] = useState(false);
   const [metadataRetry, setMetadataRetry] = useState(0);
   useEffect(() => { setInformation(defaultInformation); }, [model]);
+  useEffect(() => { setAddEncodingOpen(false); }, [detail?.id]);
+
+  // 打开「新增编码」时自动挑一个当前模型尚未编过的常用提取量，避免重复建议已有档位
+  const openAddEncoding = (asset: VibeAsset) => {
+    const existingValues = new Set(
+      asset.encodings
+        .filter(item => item.model === model && item.informationKnown !== false && !item.parameters?.mask)
+        .map(item => Number(item.informationExtracted.toFixed(2))),
+    );
+    const candidates = [defaultInformation, 1, 0.7, 0.5, 0.4, 0.85, 0.3];
+    const suggested = candidates.find(v => !existingValues.has(Number(v.toFixed(2)))) ?? defaultInformation;
+    setInformation(suggested);
+    setAddEncodingOpen(true);
+  };
+
+  // 直接选用当前模型已有的一份永久编码（零扣费）
+  const applyExistingEncoding = (asset: VibeAsset, encoding: VibeAsset['encodings'][number]) => {
+    const current = latestParams.current.vibes || emptyVibes();
+    const existingIndex = current.slots.findIndex(slot => slot.vibeId === asset.id);
+    if (existingIndex >= 0) {
+      const slots = current.slots.map((slot, idx) => idx === existingIndex
+        ? { ...slot, encodingId: encoding.id, informationExtracted: encoding.informationExtracted, informationKnown: encoding.informationKnown }
+        : slot);
+      updateVibes({ ...current, enabled: true, sourceGroupId: undefined, sourceGroupName: undefined, slots });
+      return;
+    }
+    if (current.slots.length >= maxSlots) {
+      notify(`一次最多启用 ${maxSlots} 个氛围参考`, 'error');
+      return;
+    }
+    updateVibes({
+      ...current,
+      enabled: true,
+      sourceGroupId: undefined,
+      sourceGroupName: undefined,
+      slots: [...current.slots, {
+        vibeId: asset.id,
+        vibeName: asset.name,
+        encodingId: encoding.id,
+        informationExtracted: encoding.informationExtracted,
+        informationKnown: encoding.informationKnown,
+        strength: asset.defaultStrength ?? 0.6,
+      }],
+    });
+  };
   const [groupName, setGroupName] = useState('');
   const [importMode, setImportMode] = useState<'append' | 'replace'>('append');
   const [dragIndex, setDragIndex] = useState<number | null>(null);
@@ -775,15 +821,69 @@ export const VibeManager: React.FC<VibeManagerProps> = ({
             )}
           </div>
 
-          {/* 编码变体（按当前模型高亮） */}
+          {/* 提取量编码（已固化档位支持直接免费选用，新增编码收在右侧开关） */}
           <div className="space-y-2 py-2.5 first:pt-0 last:pb-0">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-gray-700 dark:text-gray-200">{t('编码变体')}</span>
-              <span className="font-mono text-xs text-gray-400">{detail.encodings.length}</span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-bold text-gray-700 dark:text-gray-200">{t('提取量编码')}</span>
+                <span className="font-mono text-xs text-gray-400">{detail.encodings.length}</span>
+              </div>
+              {detail.hasOriginal && !detail.archived && (
+                <button
+                  type="button"
+                  onClick={() => addEncodingOpen ? setAddEncodingOpen(false) : openAddEncoding(detail)}
+                  className={`inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                    addEncodingOpen
+                      ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
+                      : 'bg-gray-100/90 text-gray-600 hover:bg-indigo-50 hover:text-indigo-600 dark:bg-gray-800 dark:text-gray-300'
+                  }`}
+                >
+                  {addEncodingOpen ? <X className="h-3 w-3" aria-hidden="true" /> : <Plus className="h-3 w-3" aria-hidden="true" />}
+                  <span>{addEncodingOpen ? t('收起') : t('新增编码')}</span>
+                </button>
+              )}
             </div>
+
+            {addEncodingOpen && detail.hasOriginal && !detail.archived && (() => {
+              const hasDuplicate = detail.encodings.some(
+                item => item.model === model && item.informationKnown !== false && !item.parameters?.mask
+                  && Math.abs(item.informationExtracted - information) < 0.0001,
+              );
+              return (
+                <div className="space-y-2 rounded-xl border border-indigo-200/80 bg-indigo-50/35 p-2.5 dark:border-indigo-900/60 dark:bg-indigo-950/20">
+                  <StudioSlider
+                    label={t('提取')}
+                    ariaLabel={t('信息提取量')}
+                    value={information}
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    defaultValue={defaultInformation}
+                    onChange={val => setInformation(Math.max(0, Math.min(1, Number(val.toFixed(2)))))}
+                  />
+                  <div className="flex justify-end">
+                    <ToolbarButton
+                      tone="primary"
+                      disabled={hasDuplicate || busyId === detail.id || Boolean(deletingId)}
+                      onClick={() => void encode(detail, information).then(encoded => { if (encoded) setAddEncodingOpen(false); })}
+                      className="mobile-touch !h-8 !px-3 text-xs"
+                    >
+                      {busyId === detail.id
+                        ? t('编码中…')
+                        : hasDuplicate
+                          ? t('已有该提取量')
+                          : t('生成编码 · {0} Anlas', [encodingCost])}
+                    </ToolbarButton>
+                  </div>
+                </div>
+              );
+            })()}
+
             <div className="space-y-1.5">
               {detail.encodings.map(encoding => {
                 const usable = encoding.model === model;
+                const activeInSlots = vibes.slots.some(slot => slot.vibeId === detail.id && slot.encodingId === encoding.id);
+                const extractLabel = encoding.informationKnown === false ? t('未知') : encoding.informationExtracted.toFixed(2);
                 return (
                   <div
                     key={encoding.id}
@@ -796,25 +896,42 @@ export const VibeManager: React.FC<VibeManagerProps> = ({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <span className="font-mono text-xs font-bold text-gray-900 dark:text-gray-100">
-                          {encoding.informationKnown === false ? t('未知') : encoding.informationExtracted.toFixed(2)}
+                          {t('提取 {0}', [extractLabel])}
                         </span>
                         <span className="truncate text-micro text-gray-500">{encoding.model}</span>
                       </div>
                       <p className="text-[11px] text-gray-400">{new Date(encoding.createdAt).toLocaleString(getLanguage())}</p>
                     </div>
-                    <span className={`rounded-full px-2 py-0.5 text-micro font-bold ${
-                      usable
-                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
-                        : 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400'
-                    }`}>
-                      {usable ? t('当前模型') : t('其他模型')}
-                    </span>
+                    {!detail.archived && usable ? (
+                      activeInSlots ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2 py-0.5 text-micro font-bold text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
+                          <Check className="h-3 w-3" aria-hidden="true" />
+                          {t('已选用')}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => applyExistingEncoding(detail, encoding)}
+                          className="rounded-lg bg-emerald-600/10 px-2.5 py-1 text-micro font-bold text-emerald-700 transition-colors hover:bg-emerald-600 hover:text-white dark:bg-emerald-900/40 dark:text-emerald-300 dark:hover:bg-emerald-600 dark:hover:text-white"
+                        >
+                          {t('选用')}
+                        </button>
+                      )
+                    ) : (
+                      <span className={`rounded-full px-2 py-0.5 text-micro font-bold ${
+                        usable
+                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+                          : 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400'
+                      }`}>
+                        {usable ? t('当前模型') : t('其他模型')}
+                      </span>
+                    )}
                     {detail.archived && (
                       <button
                         type="button"
                         disabled={Boolean(deletingId || exportingId || busyId)}
                         onClick={() => void deleteArchived(detail, encoding)}
-                        aria-label={t('永久删除编码 {0} · {1}', [encoding.model, encoding.informationKnown === false ? t('未知') : encoding.informationExtracted.toFixed(2)])}
+                        aria-label={t('永久删除编码 {0} · {1}', [encoding.model, extractLabel])}
                         className="rounded-lg px-2 py-1 text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-40 dark:hover:bg-red-950/40"
                       >
                         {deletingId === encoding.id ? t('删除中…') : t('删除编码')}
@@ -824,29 +941,6 @@ export const VibeManager: React.FC<VibeManagerProps> = ({
                 );
               })}
             </div>
-
-            {detail.hasOriginal && (
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <input
-                  type="number"
-                  aria-label={t('信息提取量')}
-                  min="0"
-                  max="1"
-                  step="0.01"
-                  value={information}
-                  onChange={event => setInformation(Math.max(0, Math.min(1, Number(event.target.value))))}
-                  className="h-8 w-16 shrink-0 rounded-xl border border-gray-200 bg-white px-2 font-mono text-xs outline-none focus:border-indigo-500 dark:border-gray-700 dark:bg-gray-900"
-                />
-                <ToolbarButton
-                  tone="primary"
-                  disabled={busyId === detail.id || Boolean(deletingId)}
-                  onClick={() => void encode(detail, information)}
-                  className="mobile-touch min-w-0 flex-1 !h-8 whitespace-nowrap !px-2.5 text-xs"
-                >
-                  {busyId === detail.id ? t('编码中…') : t('追加 · {0} Anlas', [encodingCost])}
-                </ToolbarButton>
-              </div>
-            )}
           </div>
 
           {detail.archived && (
