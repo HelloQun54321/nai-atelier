@@ -318,3 +318,49 @@ it('Roll 资料损坏不隐藏其他资产摘要，也不改写原记录', async
   expect(payload).toEqual({ vibes: [], vibeGroups: [] });
   expect(sqlite.prepare('SELECT value FROM settings').get()!.value).toBe('{broken');
 });
+
+it('足迹返回精选代表作、每日封面、作息节律与活跃实体封面，且每日快览不泄露完整提示词', async () => {
+  insert('fav-work', 'owner', TO, 'cinematic lighting, artist:alpha_artist', {
+    chain: 'chain-a',
+    name: '厚涂冷色',
+    favorite: 1,
+    params: JSON.stringify({ model: 'nai-diffusion-5-full', width: 832, height: 1216, steps: 28, characters: [{ id: 'c1', prompt: 'girl, 2b (nier:automata)' }] }),
+  });
+  insert('normal-work', 'owner', TO - 3600_000, 'night sky, artist:alpha_artist', {
+    chain: 'chain-a',
+    name: '厚涂冷色',
+  });
+  insert('sample-work', 'owner', TO, 'artist:gamma_artist', {
+    chain: 'artist-sample:v5:gamma_artist',
+    name: 'gamma_artist',
+  });
+
+  const statsPayload = await (await invoke(`/api/local-history/stats?days=30&tzOffset=480&to=${TO}&visuals=1`)).json();
+  expect(statsPayload.highlights).toHaveLength(2);
+  expect(statsPayload.highlights[0]).toMatchObject({
+    id: 'fav-work',
+    imageUrl: '/api/local-history/fav-work/image',
+    isFavorite: true,
+    chainName: '厚涂冷色',
+  });
+  expect(statsPayload.dailyCovers['2026-10-17']).toBe('/api/local-history/fav-work/image');
+  expect(statsPayload.dailyFavorites['2026-10-17']).toBe(1);
+  expect(statsPayload.rhythm.weekdayHours).toHaveLength(168);
+  expect(statsPayload.rhythm.peakCount).toBeGreaterThanOrEqual(1);
+  expect(statsPayload.covers.chains['chain-a']).toBe('/api/local-history/fav-work/image');
+  expect(statsPayload.covers.artists['alpha artist']).toBe('/api/local-history/fav-work/image');
+  expect(statsPayload.covers.characters['girl, 2b (nier:automata)']).toBe('/api/local-history/fav-work/image');
+
+  const preview = await (await invoke(`/api/local-history/day-preview?from=${TO - DAY}&to=${TO}&limit=4`)).json();
+  expect(preview.total).toBe(2);
+  expect(preview.favoriteCount).toBe(1);
+  expect(preview.topChainName).toBe('厚涂冷色');
+  expect(preview.items).toHaveLength(2);
+  expect(preview.items[0]).toMatchObject({
+    id: 'fav-work',
+    imageUrl: '/api/local-history/fav-work/image',
+    isFavorite: true,
+    model: 'nai-diffusion-5-full',
+  });
+  expect(JSON.stringify(preview)).not.toContain('cinematic lighting');
+});

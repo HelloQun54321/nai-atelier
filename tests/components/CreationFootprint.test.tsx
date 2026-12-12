@@ -7,6 +7,7 @@ import type { UsageAssets, UsageStats } from '../../services/usageStats';
 
 const mocks = vi.hoisted(() => ({
   getStats: vi.fn(),
+  getDayPreview: vi.fn(),
   getEvents: vi.fn(),
   getAssets: vi.fn(),
   getSessions: vi.fn(),
@@ -16,7 +17,12 @@ const mocks = vi.hoisted(() => ({
   collection: [] as { sourceType: string; sourceId: string; archived?: boolean; boardId?: string; boardIds?: string[] }[],
 }));
 
-vi.mock('../../services/usageStats', async original => ({ ...await original<typeof import('../../services/usageStats')>(), getUsageStats: mocks.getStats, getUsageAssets: mocks.getAssets }));
+vi.mock('../../services/usageStats', async original => ({
+  ...await original<typeof import('../../services/usageStats')>(),
+  getUsageStats: mocks.getStats,
+  getUsageAssets: mocks.getAssets,
+  getUsageDayPreview: mocks.getDayPreview,
+}));
 vi.mock('../../services/collectionFavorites', () => ({
   ensureCollection: mocks.ensureCollection,
   collectionSnapshot: () => mocks.collection,
@@ -75,6 +81,7 @@ const setup = (overrides: Partial<UsageStats> = {}) => {
 
 beforeEach(() => {
   localStorage.clear(); vi.clearAllMocks(); mocks.collection = []; mocks.collectionRevision = 0; mocks.collectionListeners.clear();
+  mocks.getDayPreview.mockResolvedValue({ items: [], total: 4, favoriteCount: 1, topChainName: '厚涂冷色' });
   mocks.getEvents.mockResolvedValue({ totals: [], daily: [], keys: [], generatedAt: 0 });
   mocks.getAssets.mockResolvedValue({ roll: [], vibes: [], vibeGroups: [] });
   mocks.getSessions.mockResolvedValue([]);
@@ -82,8 +89,20 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-it('显示概览、热力图、风格串与画师排行，并落到真实历史筛选', async () => {
-  const { onOpenHistory } = setup();
+it('显示年鉴概览、活体热力图、三视角切换，并落到真实历史筛选', async () => {
+  const { onOpenHistory } = setup({
+    tags: [
+      { name: 'masterpiece', images: 118 },
+      { name: '1girl', images: 100 },
+      { name: 'cinematic lighting', images: 42 },
+    ],
+    rhythm: {
+      weekdayHours: Array.from({ length: 168 }, (_, index) => (index === 5 * 24 + 23 ? 12 : 0)),
+      peakWeekday: 5,
+      peakHour: 23,
+      peakCount: 12,
+    },
+  });
   expect(await screen.findByText('作品总数')).toBeTruthy();
   expect(screen.getByText('120')).toBeTruthy();
   expect(screen.getByRole('grid', { name: '创作活动热力图' })).toBeTruthy();
@@ -91,21 +110,39 @@ it('显示概览、热力图、风格串与画师排行，并落到真实历史�
   expect(screen.getByText('风格串使用排行')).toBeTruthy();
   expect(screen.getByText('画师使用排行')).toBeTruthy();
   expect(screen.getByText('角色使用排行')).toBeTruthy();
-  expect(screen.getByText('创作资产')).toBeTruthy();
-  expect(screen.getByText('创作助手')).toBeTruthy();
-  expect(screen.getByText('Key 使用量')).toBeTruthy();
-  expect(screen.getByText('生成结果')).toBeTruthy();
-  expect(screen.getByText(/1girl/)).toBeTruthy();
+  expect(screen.getByText('创作指纹')).toBeTruthy();
+  // 默认过滤画质起手词，只显示真实题材标签，点开关可展开全部
+  expect(screen.getByText('cinematic lighting')).toBeTruthy();
+  expect(screen.queryByText('masterpiece')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /查看全部/ }));
+  expect(screen.getByText('masterpiece')).toBeTruthy();
 
   fireEvent.click(screen.getAllByRole('button', { name: /厚涂冷色/ }).at(-1)!);
   expect(onOpenHistory).toHaveBeenLastCalledWith({ search: '厚涂冷色', sort: 'newest' });
   fireEvent.click(screen.getAllByRole('button', { name: /alpha_artist/ }).at(-1)!);
   expect(onOpenHistory).toHaveBeenLastCalledWith({ search: 'artist:alpha_artist', sort: 'newest' });
 
+  // 单击活跃格子就地展开当日画卷，再点击直达当日历史
   const cell = screen.getByRole('gridcell', { name: `${todayKey} · 4 张` });
   fireEvent.click(cell);
+  const jumpButton = await screen.findByRole('button', { name: /查看当日全部历史/ });
+  expect(mocks.getDayPreview).toHaveBeenCalled();
+  fireEvent.click(jumpButton);
   expect(onOpenHistory).toHaveBeenLastCalledWith(expect.objectContaining({ sort: 'newest' }));
   expect(onOpenHistory.mock.calls.at(-1)![0].from).toBeLessThanOrEqual(now);
+
+  // 切换到作息节律热力图
+  fireEvent.click(screen.getByRole('button', { name: /作息/ }));
+  expect(screen.getByRole('grid', { name: '创作作息节律热力图' })).toBeTruthy();
+
+  // 切换到用量与账单 / 创作仓库视角
+  fireEvent.click(screen.getByRole('tab', { name: /用量与账单/ }));
+  expect(screen.getByText('Key 使用量')).toBeTruthy();
+  expect(screen.getByText('生成结果')).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('tab', { name: /创作仓库/ }));
+  expect(screen.getByText('创作资产')).toBeTruthy();
+  expect(screen.getByText('创作助手')).toBeTruthy();
 });
 
 it('周视图使用下拉选择，只列到本周', async () => {
@@ -161,9 +198,10 @@ it('总数与收藏来自本地统计与收藏快照，不把收藏当成生成�
   ];
   setup();
   await screen.findByText('作品总数');
+  expect(screen.getByText('120')).toBeTruthy();
+  fireEvent.click(screen.getByRole('tab', { name: /创作仓库/ }));
   expect(screen.getByText('收藏的风格串')).toBeTruthy();
   expect(screen.getAllByText('1').length).toBeGreaterThan(0);
-  expect(screen.getByText('120')).toBeTruthy();
 });
 
 it('收藏夹统计覆盖每张作品的所有归属，重复归属不重复计数', async () => {
@@ -175,6 +213,8 @@ it('收藏夹统计覆盖每张作品的所有归属，重复归属不重复计�
     { sourceType: 'chain', sourceId: 'archived', boardIds: ['removed'], archived: true },
   ];
   setup();
+  await screen.findByText('作品总数');
+  fireEvent.click(screen.getByRole('tab', { name: /创作仓库/ }));
   const label = await screen.findByText('收藏夹');
   expect(within(label.parentElement!).getByText('4')).toBeTruthy();
   expect(within(label.parentElement!).getByText('收藏 4')).toBeTruthy();
@@ -253,6 +293,8 @@ it('摘要沿用资产周期口径，切换周期不重读资产，重新进入�
     { id: 'archived', name: '归档资产排行', updatedAt: now, archived: true, candidates: [{ createdAt: now }], rounds: [] },
   ], vibes: [{ createdAt: now, encodings: [{ model: 'nai-diffusion-4-5-full', createdAt: now }] }, { createdAt: old, encodings: [] }], vibeGroups: [{ createdAt: now }, { createdAt: old }] });
   const view = setup();
+  await screen.findByText('作品总数');
+  fireEvent.click(screen.getByRole('tab', { name: /创作仓库/ }));
   expect(await screen.findByText('当前资产排行')).toBeTruthy();
   expect(screen.queryByText('归档资产排行')).toBeNull();
   expect(screen.getByText('1 候选 · 1 保存')).toBeTruthy();
@@ -287,7 +329,10 @@ it('收藏与资产独立加载，未就绪不显示零或暂无，成功空资�
   let finishAssets!: (value: UsageAssets) => void, finishCollection!: () => void;
   mocks.getAssets.mockImplementationOnce(() => new Promise(resolve => { finishAssets = resolve; }));
   mocks.ensureCollection.mockImplementationOnce(() => new Promise<void>(resolve => { finishCollection = resolve; }));
-  setup(); await screen.findByText('创作资产');
+  setup();
+  await screen.findByText('作品总数');
+  fireEvent.click(screen.getByRole('tab', { name: /创作仓库/ }));
+  await screen.findByText('创作资产');
   const collection = screen.getByText('收藏概览').closest('section')!;
   expect(within(collection).getByRole('status').textContent).toContain('正在读取收藏库…'); expect(within(collection).getByText('收藏的图片').previousElementSibling?.textContent).toBe('—');
   const ranking = screen.getByText('Roll 实验排行').parentElement!;
@@ -299,7 +344,10 @@ it('收藏与资产独立加载，未就绪不显示零或暂无，成功空资�
 
 it('收藏或资产读取失败保持未知并可重试，失败不转成空排行或零收藏', async () => {
   mocks.getAssets.mockRejectedValueOnce(new Error('合成资产失败')); mocks.ensureCollection.mockRejectedValueOnce(new Error('合成收藏失败'));
-  setup(); await screen.findByText('资产读取失败，请重试'); await screen.findByText('收藏读取失败，请重试');
+  setup();
+  await screen.findByText('作品总数');
+  fireEvent.click(screen.getByRole('tab', { name: /创作仓库/ }));
+  await screen.findByText('资产读取失败，请重试'); await screen.findByText('收藏读取失败，请重试');
   expect(screen.getByText('Roll 实验排行').parentElement!.textContent).not.toContain('暂无'); expect(screen.getByText('素材与收藏来源').parentElement!.textContent).not.toContain('暂无');
   const collection = screen.getByText('收藏概览').closest('section')!; expect(within(collection).getByText('收藏的图片').previousElementSibling?.textContent).toBe('—');
   fireEvent.click(within(collection).getByRole('button', { name: '重试' }));
@@ -310,7 +358,10 @@ it('收藏或资产读取失败保持未知并可重试，失败不转成空排�
 it('链库尚未读取或失败时足迹资产不把空数组当零，可沿用父层重试', async () => {
   mocks.getStats.mockResolvedValue(stats()); const retry = vi.fn();
   const props = { chains: [], onOpenHistory: vi.fn(), onOpenCollection: vi.fn(), onOpenLab: vi.fn(), onOpenRoll: vi.fn(), onRetryChains: retry };
-  const view = render(<CreationFootprint {...props} chainsLoading />); await screen.findByText('创作资产');
+  const view = render(<CreationFootprint {...props} chainsLoading />);
+  await screen.findByText('作品总数');
+  fireEvent.click(screen.getByRole('tab', { name: /创作仓库/ }));
+  await screen.findByText('创作资产');
   expect(screen.getByText('风格串').parentElement!.textContent).toBe('风格串—');
   view.rerender(<CreationFootprint {...props} chainsError="合成链库失败" />); fireEvent.click(within(screen.getByText('合成链库失败').closest('[role="alert"]')!).getByRole('button', { name: '重试' })); expect(retry).toHaveBeenCalledOnce();
   view.rerender(<CreationFootprint {...props} />); expect(screen.getByText('风格串').parentElement!.textContent).toBe('风格串0');
@@ -318,10 +369,14 @@ it('链库尚未读取或失败时足迹资产不把空数组当零，可沿用�
 
 it('统计刷新失败保留已知内容，收藏初次失败在共享快照成功刷新后恢复', async () => {
   mocks.ensureCollection.mockRejectedValueOnce(new Error('初次收藏失败'));
-  const view = setup(); await screen.findByText('收藏读取失败，请重试');
+  const view = setup();
+  await screen.findByText('作品总数');
+  fireEvent.click(screen.getByRole('tab', { name: /创作仓库/ }));
+  await screen.findByText('收藏读取失败，请重试');
   act(() => { mocks.collection = [{ sourceType: 'history', sourceId: 'fresh' }]; mocks.collectionRevision++; mocks.collectionListeners.forEach(listener => listener()); });
   await waitFor(() => expect(screen.queryByText('收藏读取失败，请重试')).toBeNull());
   expect(within(screen.getByText('收藏概览').closest('section')!).getByText('收藏的图片').previousElementSibling?.textContent).toBe('1');
+  fireEvent.click(screen.getByRole('tab', { name: /创作年鉴/ }));
   mocks.getStats.mockRejectedValueOnce(new Error('合成统计刷新失败'));
   const props = { chains: [], onOpenHistory: () => {}, onOpenCollection: () => {}, onOpenLab: () => {}, onOpenRoll: () => {} };
   view.rerender(<CreationFootprint {...props} active={false} />);
@@ -332,6 +387,8 @@ it('统计刷新失败保留已知内容，收藏初次失败在共享快照成�
 it('失败的资产分组显示未知，成功读取的空分组仍显示零', async () => {
   mocks.getAssets.mockResolvedValue({ vibes: [], vibeGroups: [] });
   setup();
+  await screen.findByText('作品总数');
+  fireEvent.click(screen.getByRole('tab', { name: /创作仓库/ }));
   await screen.findByText('创作资产');
   await waitFor(() => expect(mocks.getAssets).toHaveBeenCalledOnce());
   expect(screen.getByText('Roll 候选').parentElement!.textContent).toBe('Roll 候选—');
@@ -344,6 +401,8 @@ it('资产摘要先到先显示，不等待收藏加载或助手会话扫描', a
   mocks.getSessions.mockImplementationOnce(() => new Promise(resolve => { resolveSessions = resolve; }));
   mocks.getAssets.mockResolvedValue({ roll: [{ id: 'roll', name: '立即显示的资产', updatedAt: now, candidates: [], rounds: [] }], vibes: [], vibeGroups: [] });
   setup();
+  await screen.findByText('作品总数');
+  fireEvent.click(screen.getByRole('tab', { name: /创作仓库/ }));
   expect(await screen.findByText('立即显示的资产')).toBeTruthy();
   expect(screen.getByText('正在读取…')).toBeTruthy();
   await act(async () => { resolveCollection(); resolveSessions([]); });

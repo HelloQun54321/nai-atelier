@@ -1,0 +1,212 @@
+/* 创作足迹 · 个人画集年鉴样式：全量跟随 Atelier --nai-accent 与明暗/玻璃材质令牌。 */
+
+.footprint-surface {
+  --fp-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --fp-accent: var(--nai-accent, var(--color-indigo-500, #4f46e5));
+  --fp-accent-deep: var(--nai-action-deep, var(--color-indigo-700, #3730a3));
+  --fp-heat-0: color-mix(in srgb, var(--color-gray-400, #9ca3af) 15%, transparent);
+  --fp-heat-1: color-mix(in srgb, var(--fp-accent) 20%, var(--nai-panel-solid-surface, #ffffff));
+  --fp-heat-2: color-mix(in srgb, var(--fp-accent) 42%, var(--nai-panel-solid-surface, #ffffff));
+  --fp-heat-3: color-mix(in srgb, var(--fp-accent) 66%, var(--nai-panel-solid-surface, #ffffff));
+  --fp-heat-4: color-mix(in srgb, var(--fp-accent) 90%, var(--nai-panel-solid-surface, #ffffff));
+  --fp-heat-5: var(--fp-accent-deep);
+  --fp-heat-5-glow: color-mix(in srgb, var(--fp-accent) 42%, transparent);
+  --fp-bar-tint: color-mix(in srgb, var(--fp-accent) 11%, transparent);
+  --fp-bar-tint-hover: color-mix(in srgb, var(--fp-accent) 18%, transparent);
+  --fp-hairline: color-mix(in srgb, var(--color-gray-400, #9ca3af) 20%, transparent);
+}
+
+.dark .footprint-surface {
+  --fp-heat-0: color-mix(in srgb, var(--color-gray-600, #4b5563) 26%, transparent);
+  --fp-heat-1: color-mix(in srgb, var(--fp-accent) 24%, #0f131b);
+  --fp-heat-2: color-mix(in srgb, var(--fp-accent) 46%, #0f131b);
+  --fp-heat-3: color-mix(in srgb, var(--fp-accent) 70%, #0f131b);
+  --fp-heat-4: color-mix(in srgb, var(--fp-accent) 94%, #0f131b);
+  --fp-heat-5: color-mix(in srgb, var(--fp-accent) 82%, #ffffff);
+  --fp-heat-5-glow: color-mix(in srgb, var(--fp-accent) 55%, transparent);
+  --fp-bar-tint: color-mix(in srgb, var(--fp-accent) 16%, transparent);
+  --fp-bar-tint-hover: color-mix(in srgb, var(--fp-accent) 25%, transparent);
+  --fp-hairline: color-mix(in srgb, var(--color-gray-600, #4b5563) 34%, transparent);
+}
+
+/* 6 档动态分位热力晶格 */
+.fp-heat-cell {
+  background-color: var(--fp-heat-0);
+  transition: transform 150ms var(--fp-ease), opacity 160ms var(--fp-ease), box-shadow 180ms var(--fp-ease);
+}
+.fp-heat-cell[data-heat='1'] { background-color: var(--fp-heat-1); }
+.fp-heat-cell[data-heat='2'] { background-color: var(--fp-heat-2); }
+.fp-heat-cell[data-heat='3'] { background-color: var(--fp-heat-3); }
+.fp-heat-cell[data-heat='4'] { background-color: var(--fp-heat-4); }
+.fp-heat-cell[data-heat='5'] {
+  background-color: var(--fp-heat-5);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #ffffff 34%, transparent), 0 0 7px var(--fp-heat-5-glow);
+}
+.fp-heat-cell:not(:disabled):hover {
+  transform: scale(1.24);
+  z-index: 6;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--fp-accent) 55%, transparent);
+}
+.fp-heat-cell[data-dimmed='true'] {
+  opacity: 0.22;
+}
+.fp-heat-cell[data-selected='true'] {
+  transform: scale(1.22);
+  z-index: 8;
+  box-shadow: 0 0 0 2px var(--nai-panel-solid-surface, #ffffff), 0 0 0 3.5px var(--fp-accent);
+}
+.dark .fp-heat-cell[data-selected='true'] {
+  box-shadow: 0 0 0 2px #11141b, 0 0 0 3.5px var(--fp-accent);
+}
+.fp-heat-cell[data-today='true']:not([data-selected='true']) {
+  box-shadow: 0 0 0 1.5px var(--fp-accent);
+}
+
+/* 联动月度柱轨 */
+.fp-month-bar {
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--fp-accent) 42%, transparent),
+    color-mix(in srgb, var(--fp-accent) 82%, transparent)
+  );
+  transition: transform 180ms var(--fp-ease), opacity 160ms var(--fp-ease), background-color 160ms var(--fp-ease);
+  transform-origin: bottom center;
+}
+.fp-month-bar[data-empty='true'] {
+  background: var(--fp-heat-0);
+}
+.fp-month-trigger:hover .fp-month-bar,
+.fp-month-trigger[data-active='true'] .fp-month-bar {
+  background: linear-gradient(to top, var(--fp-accent), var(--fp-accent-deep));
+  transform: scaleY(1.06);
+}
+.fp-month-trigger[data-dimmed='true'] {
+  opacity: 0.38;
+}
+
+/* 悬停即时预览浮窗（Liquid Glass 风格） */
+.fp-hover-popover {
+  pointer-events: none;
+  background: color-mix(in srgb, var(--nai-panel-solid-surface, #ffffff) 88%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: 0 16px 38px rgb(0 0 0 / 0.16), 0 1px 4px rgb(0 0 0 / 0.08);
+  animation: fp-pop-in 150ms var(--fp-ease) both;
+}
+.dark .fp-hover-popover {
+  background: color-mix(in srgb, var(--nai-panel-solid-surface, #171b24) 90%, transparent);
+  box-shadow: 0 18px 42px rgb(0 0 0 / 0.45), 0 0 0 1px rgb(255 255 255 / 0.08);
+}
+
+/* 当日画卷就地展开动画 */
+.fp-spotlight-enter {
+  animation: fp-slide-in 210ms var(--fp-ease) both;
+}
+
+/* 作品胶片带与海报卡片微动效 */
+.fp-film-tile {
+  transition: transform 200ms var(--fp-ease), box-shadow 200ms var(--fp-ease);
+}
+.fp-film-tile:hover {
+  transform: translateY(-3px) scale(1.03);
+  box-shadow: 0 10px 24px rgb(0 0 0 / 0.16);
+}
+
+.fp-poster-card img {
+  transition: transform 320ms var(--fp-ease);
+}
+.fp-poster-card:hover img {
+  transform: scale(1.05);
+}
+
+/* 排行榜占比底条 */
+.fp-rank-row {
+  position: relative;
+  overflow: hidden;
+  transition: background-color 160ms var(--fp-ease);
+}
+.fp-rank-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--fp-bar-tint);
+  border-radius: inherit;
+  transition: width 320ms var(--fp-ease), background-color 160ms var(--fp-ease);
+  pointer-events: none;
+}
+.fp-rank-row:hover .fp-rank-fill {
+  background: var(--fp-bar-tint-hover);
+}
+
+/* 顶部展示级超大数字 */
+.fp-hero-figure {
+  font-size: clamp(2.6rem, 4.8vw, 3.85rem);
+  line-height: 0.96;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 月视图日历画廊格 */
+.fp-calendar-tile {
+  transition: transform 160ms var(--fp-ease), box-shadow 180ms var(--fp-ease), border-color 160ms var(--fp-ease);
+}
+.fp-calendar-tile:not(:disabled):hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 22px rgb(0 0 0 / 0.12);
+}
+.fp-calendar-tile[data-selected='true'] {
+  box-shadow: 0 0 0 2px var(--fp-accent);
+}
+
+/* 审美词云标签交互 */
+.fp-tag-word {
+  transition: transform 150ms var(--fp-ease), color 150ms var(--fp-ease), background-color 150ms var(--fp-ease);
+}
+.fp-tag-word:hover {
+  transform: translateY(-1px);
+  background-color: var(--fp-bar-tint-hover);
+  color: var(--fp-accent);
+}
+
+@keyframes fp-pop-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@keyframes fp-slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 顶栏周期下拉：消除 Chromium 在 min-height 与 height 不等时的文字偏上错位 */
+.fp-period-select {
+  min-height: 0 !important;
+  height: 100% !important;
+  line-height: 1.25;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fp-heat-cell,
+  .fp-month-bar,
+  .fp-hover-popover,
+  .fp-spotlight-enter,
+  .fp-film-tile,
+  .fp-poster-card img,
+  .fp-rank-fill,
+  .fp-calendar-tile,
+  .fp-tag-word {
+    transition: none !important;
+    animation: none !important;
+  }
+}
