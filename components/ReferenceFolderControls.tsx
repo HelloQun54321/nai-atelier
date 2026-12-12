@@ -8,7 +8,7 @@ import {
 import type { useReferenceFolders } from '../services/useReferenceFolders';
 import { DirectoryNodeDialog } from './DirectoryNodeDialog';
 import { DirectoryTreeChecklist } from './DirectoryTreeChecklist';
-import { ToolbarButton } from './DesignSystem';
+import { CloseButton, ToolbarButton } from './DesignSystem';
 import { useConfirmDialog } from './ConfirmDialog';
 
 type Store = ReturnType<typeof useReferenceFolders>;
@@ -66,14 +66,14 @@ export function ReferenceFolderDialog({ store, open, onClose, notify }: { store:
   return <>
     <div className="fixed inset-0 z-[1260] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm" onMouseDown={event => { if (event.target === event.currentTarget && !busy) onClose(); }}>
       <div role="dialog" aria-modal="true" aria-label={t('整理参考目录')} className="appearance-panel max-h-[80dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-900">
-        <div className="mb-4 flex items-center justify-between"><h2 className="font-bold">{t('整理参考目录')}</h2><ToolbarButton aria-label={t('关闭')} disabled={busy} onClick={onClose}>×</ToolbarButton></div>
+        <div className="mb-4 flex items-center justify-between"><h2 className="font-bold">{t('整理参考目录')}</h2><CloseButton disabled={busy} onClick={onClose} /></div>
         {store.error && <p role="alert" className="mb-3 text-xs text-red-600">{store.error}</p>}
         <div className="space-y-1">{tree.map(node => <div key={node.id} className="flex items-center gap-1 rounded-lg px-2 py-1 hover:bg-gray-50 dark:hover:bg-gray-800" style={{ paddingLeft: `${8 + node.depth * 16}px` }}>
           <span className="min-w-0 flex-1 truncate text-sm">{node.name}</span>
           <button type="button" disabled={blocked} onClick={() => { setEditing(node); setName(node.name); setParentId(node.parentId || ''); }} className="mobile-touch shrink-0 px-2 text-xs text-gray-500 disabled:opacity-40">{t('重命名')}</button>
           <button type="button" disabled={blocked} onClick={() => void remove(node)} className="mobile-touch shrink-0 px-2 text-xs text-red-600 disabled:opacity-40">{t('删除')}</button>
         </div>)}{!tree.length && <p className="py-6 text-center text-xs text-gray-500">{t('还没有目录，先新建一个')}</p>}</div>
-        <button type="button" disabled={blocked} onClick={() => { setEditing('new'); setName(''); setParentId(''); }} className="mobile-touch mt-4 w-full rounded-xl border border-indigo-300 px-3 py-2 text-sm font-bold text-indigo-700 disabled:opacity-40 dark:border-indigo-800 dark:text-indigo-300">{t('新建目录')}</button>
+        <ToolbarButton tone="primary" disabled={blocked} onClick={() => { setEditing('new'); setName(''); setParentId(''); }} className="mobile-touch mt-4 w-full">{t('新建目录')}</ToolbarButton>
       </div>
     </div>
     {editing && <DirectoryNodeDialog

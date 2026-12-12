@@ -5,8 +5,9 @@ import { characterReferenceService } from '../services/characterReferenceService
 import { getRuntimeNaiModelInfo } from '../services/naiModels';
 import { useNaiRuntime } from '../services/naiRuntime';
 import { useConfirmDialog } from './ConfirmDialog';
-import { OriginalImage, SmartImage } from './SmartImage';
-import { SegmentedControl, BackButton, CloseButton, InlineSpinner, PageSpinner } from './DesignSystem';
+import { SmartImage } from './SmartImage';
+import { ViewableImage } from './ImageLightbox';
+import { SegmentedControl, BackButton, CloseButton, InlineSpinner, PageSpinner, ToolbarButton } from './DesignSystem';
 import { useModalA11y, isTopmostModal } from './useModalA11y';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { useAssetManagerLayer } from './useAssetManagerLayer';
@@ -400,7 +401,7 @@ export const CharacterReferenceManager: React.FC<Props> = ({ params, setParams, 
 
         {detail && <main className="min-h-0 flex-1 overflow-y-auto p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:p-6">
           <div className="workspace-manager-detail mx-auto grid max-w-5xl gap-5 md:grid-cols-[minmax(280px,1fr)_minmax(300px,1fr)]">
-            <div className="overflow-hidden rounded-2xl bg-black/5 dark:bg-black/30"><OriginalImage src={detail.originalImageUrl} alt={detail.name} className="max-h-[70vh] w-full object-contain" /></div>
+            <div className="appearance-media overflow-hidden rounded-2xl bg-black/5 dark:bg-black/30"><ViewableImage src={detail.originalImageUrl} alt={detail.name} filename={`${detail.name}.png`} notify={notify} className="max-h-[65vh] w-full object-contain" /></div>
             <div className="space-y-4">
               <AssetDefaultsForm key={detail.id} name={detail.name} strength={detail.defaultStrength} fidelity={detail.defaultFidelity} min={-1} max={2} strengthMax={5} onSave={async (name, strength, fidelity) => {
                   const session = sessionRef.current;
@@ -410,8 +411,8 @@ export const CharacterReferenceManager: React.FC<Props> = ({ params, setParams, 
                   await load();
                 }} />
               <ReferenceFolderChecklist store={folderStore} assetId={detail.id} notify={notify} />
-              {!detail.archived && <button type="button" onClick={() => addAsset(detail)} className={`mobile-touch w-full rounded-xl text-sm font-bold ${detailSelected ? 'border border-indigo-300 bg-white text-indigo-700 dark:border-indigo-800 dark:bg-gray-900 dark:text-indigo-300' : 'bg-indigo-700 text-white hover:bg-indigo-600 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90'}`}>{detailSelected ? t("从本次使用移除") : t("加入本次使用")}</button>}
-              <button type="button" disabled={Boolean(deletingId)} onClick={() => detail.archived ? void restoreDetail() : void archiveDetail()} className={`mobile-touch w-full rounded-xl text-sm font-bold disabled:opacity-40 ${detail.archived ? 'bg-emerald-700 text-white' : 'bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-400'}`}>{detail.archived ? t("恢复到资料库") : t("归档")}</button>
+              {!detail.archived && <ToolbarButton tone={detailSelected ? 'neutral' : 'primary'} onClick={() => addAsset(detail)} className="mobile-touch w-full">{detailSelected ? t("从本次使用移除") : t("加入本次使用")}</ToolbarButton>}
+              <ToolbarButton tone={detail.archived ? 'save' : 'danger'} disabled={Boolean(deletingId)} onClick={() => detail.archived ? void restoreDetail() : void archiveDetail()} className="mobile-touch w-full">{detail.archived ? t("恢复到资料库") : t("归档")}</ToolbarButton>
               {detail.archived && (
                 <div className="space-y-2.5">
                   <ReferenceUsageNotice
@@ -420,7 +421,7 @@ export const CharacterReferenceManager: React.FC<Props> = ({ params, setParams, 
                     report={detailUsageReport}
                     onRetry={() => void loadDetailReferences(detail.id)}
                   />
-                  <button type="button" disabled={Boolean(deletingId || busyId)} onClick={() => void deleteDetail()} className="mobile-touch w-full rounded-xl border border-red-300 text-sm font-bold text-red-600 disabled:opacity-40 dark:border-red-900 dark:text-red-400">{deletingId === detail.id ? t("删除中…") : t("永久删除这张参考")}</button>
+                  <ToolbarButton tone="danger" disabled={Boolean(deletingId || busyId)} onClick={() => void deleteDetail()} className="mobile-touch w-full">{deletingId === detail.id ? t("删除中…") : t("永久删除这张参考")}</ToolbarButton>
                 </div>
               )}
             </div>

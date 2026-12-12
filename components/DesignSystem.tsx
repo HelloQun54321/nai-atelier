@@ -8,14 +8,15 @@ import { ArrowLeft, ChevronDown, ChevronUp, Inbox, LoaderCircle, Search, X } fro
 export { UNTESTED_CHAIN_TAG, isUntestedChain } from '../services/chainStatus';
 
 /** 弹层/面板右上角的关闭钮：复用 IconButton 的中性色阶与圆角。 */
-export const CloseButton: React.FC<{ onClick: (e: React.MouseEvent) => void; label?: string; className?: string; size?: 'sm' | 'md'; 'data-agent-action'?: 'browse' }> = ({ onClick, label = '关闭', className = '', size = 'md', 'data-agent-action': agentAction }) => (
+export const CloseButton: React.FC<{ onClick: (e: React.MouseEvent) => void; label?: string; className?: string; size?: 'sm' | 'md'; disabled?: boolean; 'data-agent-action'?: 'browse' }> = ({ onClick, label = '关闭', className = '', size = 'md', disabled = false, 'data-agent-action': agentAction }) => (
   <button
     data-agent-action={agentAction} data-appearance="control" data-control-kind="icon" data-tone="neutral"
     type="button"
+    disabled={disabled}
     aria-label={t(label)}
     title={t(label)}
     onClick={onClick}
-    className={`flex flex-none items-center justify-center rounded-xl border border-gray-200 bg-white text-gray-500 transition hover:border-gray-300 hover:bg-gray-50 hover:text-gray-900 focus-visible:ring-2 focus-visible:ring-indigo-500 outline-none dark:border-gray-800 dark:bg-gray-900/90 dark:text-gray-300 dark:hover:border-gray-700 dark:hover:bg-gray-800 dark:hover:text-white ${
+    className={`flex flex-none items-center justify-center rounded-xl border border-gray-200 bg-white text-gray-500 transition hover:border-gray-300 hover:bg-gray-50 hover:text-gray-900 focus-visible:ring-2 focus-visible:ring-indigo-500 outline-none disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-800 dark:bg-gray-900/90 dark:text-gray-300 dark:hover:border-gray-700 dark:hover:bg-gray-800 dark:hover:text-white ${
       size === 'sm' ? 'h-9 w-9' : 'h-10 w-10'
     } [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0 ${className}`}
   >

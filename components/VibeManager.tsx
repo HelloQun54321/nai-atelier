@@ -11,8 +11,9 @@ import { useNovelaiUsage } from '../services/naiUsage';
 import { getRuntimeNaiModelInfo } from '../services/naiModels';
 import { useNaiRuntime } from '../services/naiRuntime';
 import { useConfirmDialog } from './ConfirmDialog';
-import { OriginalImage, SmartImage } from './SmartImage';
-import { SegmentedControl, BackButton, CloseButton, InlineSpinner, PageSpinner } from './DesignSystem';
+import { SmartImage } from './SmartImage';
+import { ViewableImage } from './ImageLightbox';
+import { SegmentedControl, BackButton, CloseButton, InlineSpinner, PageSpinner, ToolbarButton } from './DesignSystem';
 import { useModalA11y, isTopmostModal } from './useModalA11y';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { useAssetManagerLayer } from './useAssetManagerLayer';
@@ -611,10 +612,10 @@ export const VibeManager: React.FC<VibeManagerProps> = ({ params, setParams, mar
             </div>
           </header>
 
-          {detail && <main className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
+          {detail && <main className="min-h-0 flex-1 overflow-y-auto p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] md:p-6">
             <div className="workspace-manager-detail mx-auto grid max-w-5xl gap-6 md:grid-cols-[minmax(280px,420px)_1fr]">
-              <div className="appearance-media overflow-hidden rounded-2xl bg-gray-200 dark:bg-gray-900">
-                {detail.originalImageUrl ? <OriginalImage src={detail.originalImageUrl} alt={detail.name} className="max-h-[65vh] w-full object-contain" /> : <div className="flex aspect-[3/4] items-center justify-center px-6 text-center text-sm text-gray-500">{t("此文件只包含永久编码，没有原图")}</div>}
+              <div className="appearance-media overflow-hidden rounded-2xl bg-black/5 dark:bg-black/30">
+                {detail.originalImageUrl ? <ViewableImage src={detail.originalImageUrl} alt={detail.name} filename={`${detail.name}.png`} notify={notify} className="max-h-[65vh] w-full object-contain" /> : <div className="flex aspect-[3/4] items-center justify-center px-6 text-center text-sm text-gray-500">{t("此文件只包含永久编码，没有原图")}</div>}
               </div>
               <div className="space-y-5">
                 <AssetDefaultsForm key={detail.id} name={detail.name} strength={detail.defaultStrength} min={-Infinity} max={Infinity} onSave={async (name, strength) => {
@@ -624,11 +625,12 @@ export const VibeManager: React.FC<VibeManagerProps> = ({ params, setParams, mar
                   setDetail(current => current?.id === result.item.id ? result.item : current);
                   await load();
                 }} />
+                <ReferenceFolderChecklist store={folderStore} assetId={detail.id} notify={notify} />
                 <div><div className="mb-2 flex items-center justify-between"><h3 className="text-sm font-bold">{t("编码变体")}</h3><span className="text-xs text-gray-500">{t("{0} 个", [detail.encodings.length])}</span></div><div className="space-y-2">{detail.encodings.map(encoding => { const usable = encoding.model === model; return <div key={encoding.id} className="appearance-group flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-200 bg-white p-3 dark:border-gray-800 dark:bg-gray-900"><div className="min-w-0 flex-1 basis-40"><p className="text-sm font-semibold">{t("信息提取量 {0}", [encoding.informationKnown === false ? t('未知') : encoding.informationExtracted.toFixed(2)])}</p><p className="mt-0.5 break-all text-meta text-gray-500">{encoding.model} · {new Date(encoding.createdAt).toLocaleString(getLanguage())}</p></div><span className={`rounded-full px-2 py-1 text-micro font-bold ${usable ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300' : 'bg-gray-100 text-gray-500 dark:bg-gray-800'}`}>{usable ? t("可使用") : t("已保留")}</span>{detail.archived && <button type="button" disabled={Boolean(deletingId || exportingId || busyId)} onClick={() => void deleteArchived(detail, encoding)} aria-label={t("永久删除编码 {0} · {1}", [encoding.model, encoding.informationKnown === false ? t("未知") : encoding.informationExtracted.toFixed(2)])} className="mobile-touch flex-none whitespace-nowrap rounded-lg px-2 text-xs text-red-600 disabled:opacity-40">{deletingId === encoding.id ? t("删除中…") : t("删除编码")}</button>}</div>; })}</div></div>
-                <div className="appearance-group rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-gray-900"><h3 className="text-sm font-bold">{t("追加提取量")}</h3><p className="mt-1 text-xs leading-5 text-gray-500">{t("新提取量：{0} Anlas；无原图不可追加。", [encodingCost])}</p><div className="mt-3 flex gap-2"><input type="number" min="0" max="1" step="0.01" value={information} onChange={event => setInformation(Math.max(0, Math.min(1, Number(event.target.value))))} className="min-w-0 flex-1 rounded-xl border border-gray-200 bg-transparent px-3 dark:border-gray-800" /><button type="button" disabled={!detail.hasOriginal || busyId === detail.id || Boolean(deletingId)} onClick={() => void encode(detail, information)} className="mobile-touch rounded-xl bg-violet-600 px-4 text-sm font-bold text-white disabled:opacity-50">{busyId === detail.id ? t("编码中…") : t("追加")}</button></div></div>
+                <div className="appearance-group rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-gray-900"><h3 className="text-sm font-bold">{t("追加提取量")}</h3><p className="mt-1 text-xs leading-5 text-gray-500">{t("新提取量：{0} Anlas；无原图不可追加。", [encodingCost])}</p><div className="mt-3 flex gap-2"><input type="number" min="0" max="1" step="0.01" value={information} onChange={event => setInformation(Math.max(0, Math.min(1, Number(event.target.value))))} className="min-w-0 flex-1 rounded-xl border border-gray-200 bg-transparent px-3 dark:border-gray-800" /><ToolbarButton tone="primary" disabled={!detail.hasOriginal || busyId === detail.id || Boolean(deletingId)} onClick={() => void encode(detail, information)} className="mobile-touch">{busyId === detail.id ? t("编码中…") : t("追加")}</ToolbarButton></div></div>
                 <div className="grid grid-cols-2 gap-3">
-                  <button type="button" disabled={Boolean(exportingId || deletingId)} onClick={() => void exportFile('asset:' + detail.id, () => vibeService.download(detail))} className="appearance-group mobile-touch rounded-xl border border-violet-300 bg-white text-sm font-bold text-violet-700 disabled:opacity-40 dark:border-violet-800 dark:bg-gray-900 dark:text-violet-300">{exportingId === 'asset:' + detail.id ? t("导出中…") : t("导出全部编码")}</button>
-                  <button type="button" disabled={Boolean(deletingId)} onClick={() => detail.archived ? void restoreDetail() : void archiveDetail()} className={`mobile-touch rounded-xl text-sm font-bold disabled:opacity-40 ${detail.archived ? 'bg-emerald-700 text-white' : 'bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-400'}`}>{detail.archived ? t("恢复") : t("归档")}</button>
+                  <ToolbarButton disabled={Boolean(exportingId || deletingId)} onClick={() => void exportFile('asset:' + detail.id, () => vibeService.download(detail))} className="mobile-touch w-full">{exportingId === 'asset:' + detail.id ? t("导出中…") : t("导出全部编码")}</ToolbarButton>
+                  <ToolbarButton tone={detail.archived ? 'save' : 'danger'} disabled={Boolean(deletingId)} onClick={() => detail.archived ? void restoreDetail() : void archiveDetail()} className="mobile-touch w-full">{detail.archived ? t("恢复") : t("归档")}</ToolbarButton>
                 </div>
                 {detail.archived && (
                   <div className="space-y-2.5">
@@ -638,10 +640,9 @@ export const VibeManager: React.FC<VibeManagerProps> = ({ params, setParams, mar
                       report={detailUsageReport}
                       onRetry={() => void loadDetailReferences(detail.id)}
                     />
-                    <button type="button" disabled={Boolean(deletingId || exportingId || busyId)} onClick={() => void deleteArchived(detail)} className="mobile-touch w-full rounded-xl border border-red-200 px-3 text-sm font-bold text-red-600 disabled:opacity-40 dark:border-red-900">{deletingId === detail.id ? t("删除中…") : t("永久删除氛围参考")}</button>
+                    <ToolbarButton tone="danger" disabled={Boolean(deletingId || exportingId || busyId)} onClick={() => void deleteArchived(detail)} className="mobile-touch w-full">{deletingId === detail.id ? t("删除中…") : t("永久删除氛围参考")}</ToolbarButton>
                   </div>
                 )}
-                <ReferenceFolderChecklist store={folderStore} assetId={detail.id} notify={notify} />
               </div>
             </div>
           </main>}

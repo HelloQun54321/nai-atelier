@@ -16,7 +16,7 @@ import { mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPrefer
 import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
 import { Check, EyeOff, FlaskConical, FolderDown, Heart, Image, Link2, ListChecks, Package, Pencil, Plus, ScanSearch, Shuffle, Sparkles, Tags, Trash2, User } from 'lucide-react';
 import { SelectionActionMenu } from './SelectionActionMenu';
-import { InlineSpinner, PageSpinner, ToolbarButton, ToolbarSearch, WorkspacePageState, WorkspaceChrome, WorkspaceToolbar, isUntestedChain } from './DesignSystem';
+import { CloseButton, InlineSpinner, PageSpinner, ToolbarButton, ToolbarSearch, WorkspacePageState, WorkspaceChrome, WorkspaceToolbar, isUntestedChain } from './DesignSystem';
 import { ToolbarCountBadge } from './ToolbarCountBadge';
 import { GalleryModelBadge } from './GalleryModelBadge';
 import { DEFAULT_NAI_MODEL, getSelectableNaiModels } from '../services/naiModels';
@@ -804,8 +804,11 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
       {similarityOpen && <React.Suspense fallback={null}><ChainSimilarityDialog chains={typeChains} filteredChains={filteredChains} onClose={() => setSimilarityOpen(false)} onOpenChain={onSelect} onDelete={handleDelete} sessionRef={similaritySession} notify={notify} /></React.Suspense>}
       {isModalOpen && (
         <ImagePreviewPortal><div role="dialog" aria-modal="true" aria-label={t(createLabel)} className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-          <div className="appearance-panel bg-white dark:bg-gray-800 rounded-xl p-6 md:p-8 w-full max-w-md border border-gray-200 dark:border-gray-700 shadow-2xl">
-            <h2 className="mb-4 text-xl font-bold text-gray-900 dark:text-white">{t(createLabel)}</h2>
+          <div className="appearance-panel bg-white dark:bg-gray-800 rounded-2xl p-6 w-full max-w-md border border-gray-200 dark:border-gray-700 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <h2 className="text-lg font-bold text-gray-900 dark:text-white">{t(createLabel)}</h2>
+              <CloseButton onClick={() => setIsModalOpen(false)} />
+            </div>
             <div className="space-y-4">
               <div>
                 <label className="block text-sm font-medium text-gray-600 dark:text-gray-400 mb-1">{t("名称")}</label>
@@ -828,9 +831,9 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
                 />
               </div>
             </div>
-            <div className="flex justify-end gap-3 mt-8">
-              <button onClick={() => setIsModalOpen(false)} className="px-4 py-2 text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white">{t("取消")}</button>
-              <button onClick={handleCreate} className="px-6 py-2 bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 hover:bg-indigo-600 text-white rounded-lg font-medium">{t("创建")}</button>
+            <div className="mt-6 flex justify-end gap-2">
+              <ToolbarButton onClick={() => setIsModalOpen(false)}>{t("取消")}</ToolbarButton>
+              <ToolbarButton tone="primary" onClick={handleCreate}>{t("创建")}</ToolbarButton>
             </div>
           </div>
         </div>
