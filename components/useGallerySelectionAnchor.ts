@@ -1,5 +1,6 @@
 import { RefObject, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { appearanceScrollBehavior } from '../services/appearancePreferences';
+import { findVirtualMasonryItemMetrics } from './ShortestColumnMasonry';
 
 interface SelectionAnchor {
   id: string | number;
@@ -44,11 +45,16 @@ export const useGallerySelectionAnchor = (
   }, [rootRef]);
   const readOffset = useCallback((id = anchorRef.current?.id) => {
     const root = rootRef.current;
+    if (!root || root.clientHeight === 0 || id === undefined) return null;
     const card = getCard(id);
-    if (!root || root.clientHeight === 0 || !card) return null;
-    const rect = card.getBoundingClientRect();
-    if (rect.height === 0) return null;
-    return rect.top + rect.height / 2 - root.getBoundingClientRect().top - root.clientTop;
+    if (card) {
+      const rect = card.getBoundingClientRect();
+      if (rect.height === 0) return null;
+      return rect.top + rect.height / 2 - root.getBoundingClientRect().top - root.clientTop;
+    }
+    const virtual = findVirtualMasonryItemMetrics(root, String(id));
+    if (!virtual || !(virtual.height > 0)) return null;
+    return virtual.top + virtual.height / 2 - root.scrollTop;
   }, [getCard, rootRef]);
   const prepareSelection = useCallback((id: string | number) => {
     if (enabled) pendingSelectionRef.current = { id, offset: readOffset(id) };

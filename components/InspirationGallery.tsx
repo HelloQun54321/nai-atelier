@@ -511,7 +511,7 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
   </div>;
 
   const frostedCaption = useGalleryFrostedCaption();
-  const [imageRatios, updateImageRatio] = useImageRatios();
+  const [imageRatios, updateImageRatio] = useImageRatios('inspiration');
   const estimateCollectionCardHeight = React.useCallback((group: Inspiration[], columnWidth: number) => {
     const item = group[0];
     const ratio = imageRatios[item.id] || (item.params?.width && item.params?.height ? item.params.width / item.params.height : 832 / 1216);

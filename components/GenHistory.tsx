@@ -216,7 +216,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
     }), []);
     const [items, setItems] = useState<LocalGenItem[]>([]);
     // 图片加载后从文件真实尺寸得到的宽高比，按帧合并更新以纠正错误的 params.width/height（不修改数据库）
-    const [actualImageRatios, updateImageRatio] = useImageRatios();
+    const [actualImageRatios, updateImageRatio] = useImageRatios('history');
     const [lightbox, setLightbox] = useState<LocalGenItem | null>(null);
     const itemsRef = useRef(items); itemsRef.current = items;
     const lightboxRef = useRef(lightbox); lightboxRef.current = lightbox;

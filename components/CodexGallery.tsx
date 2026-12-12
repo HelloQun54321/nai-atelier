@@ -62,7 +62,7 @@ const hasImportableContent = (value?: PromptFragmentImport) => Boolean(
 const getCodexEntryKey = (entry: CodexEntry) => entry.key;
 
 export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: boolean; currentUser: User; notify: (message: string, type?: 'success' | 'error') => void; onNavigateToPlayground: () => void; onCreateArtistChain: (chain: PromptChain, options?: { openEditor?: boolean }) => Promise<void>; onNavigateToChains?: () => void }> = ({ active, selectionFocusEnabled = true, currentUser, notify, onNavigateToPlayground, onCreateArtistChain, onNavigateToChains }) => {
-  const [imageRatios, updateImageRatio] = useImageRatios();
+  const [imageRatios, updateImageRatio] = useImageRatios('codex');
   useLanguage();
   const [mode, setMode] = useState<Mode>('books');
   const [bookId, setBookId] = useState(savedBook);

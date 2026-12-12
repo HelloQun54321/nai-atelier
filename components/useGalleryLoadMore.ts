@@ -22,6 +22,7 @@ export const useGalleryLoadMore = (
     let requested = false;
     let targets: Element[] = [];
     let cards: Element[] = [];
+    let virtualSignature = '';
     let disposed = false;
     const observer = new IntersectionObserver(entries => {
       if (!disposed && !requested && entries.some(entry => entry.isIntersecting && targets.includes(entry.target))) {
@@ -39,10 +40,23 @@ export const useGalleryLoadMore = (
       const nextTargets = useMasonry
         ? [...lastGroup.querySelectorAll('[data-masonry-load-end]')]
         : sentinel ? [sentinel] : [];
+      const sameTargets = targets.length === nextTargets.length && targets.every((target, index) => target === nextTargets[index]);
+      if (useMasonry && lastGroup.hasAttribute('data-masonry-virtual')) {
+        // 虚拟窗口滚屏仅挂载/卸载可见切片，不改变完整条目签名；避免误重置 requested 重复拉页。
+        const nextSignature = lastGroup.getAttribute('data-masonry-signature') || '';
+        if (sameTargets && nextSignature === virtualSignature) return;
+        virtualSignature = nextSignature;
+        targets = nextTargets;
+        cards = [];
+        requested = false;
+        observer.disconnect();
+        targets.forEach(target => observer.observe(target));
+        return;
+      }
+      virtualSignature = '';
       // 只以列表直属卡片变化开启下一轮，图标、文字等内部更新不能释放请求锁。
       const lists = useMasonry ? lastGroup.querySelectorAll('.chain-masonry-column') : root.querySelectorAll('.workspace-card-grid');
       const nextCards = [...lists].flatMap(list => [...list.children].filter(child => !child.hasAttribute('data-masonry-load-end')));
-      const sameTargets = targets.length === nextTargets.length && targets.every((target, index) => target === nextTargets[index]);
       const sameCards = cards.length === nextCards.length && cards.every((card, index) => card === nextCards[index]);
       if (sameTargets && sameCards) return;
       targets = nextTargets;
@@ -65,7 +79,7 @@ export const useGalleryLoadMore = (
       });
       if (shouldUpdate) observeEnds();
     });
-    mutation.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-masonry-empty'] });
+    mutation.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-masonry-empty', 'data-masonry-signature'] });
     return () => { disposed = true; observer.disconnect(); mutation.disconnect(); };
   }, [rootRef, sentinelRef, activeEnabled, rootMargin, progress]);
 };

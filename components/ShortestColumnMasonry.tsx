@@ -1,17 +1,15 @@
-import { Fragment, ReactNode, RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, ReactNode, RefObject, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { isSidebarTransitioning, subscribeSidebarTransition } from '../services/sidebarTransition';
-import { findScrollRootFast, subscribeWindowEvent } from '../services/sharedObservers';
+import { findScrollRootFast, observeResize, subscribeWindowEvent } from '../services/sharedObservers';
+import { ImageActivityContext } from './SmartImage';
 
 /**
- * 通用“最短列分配”瀑布流（风格串/自定义角色、生成历史共用）。
- *
- * 不再依赖 CSS `column-count` 的自动平衡：CSS Multi-column 在小数量、大比例差异的
- * 组合下会只使用前 N-1 列，把第 N 列留成整块空白。这里改为显式生成等宽列容器，
- * 逐张卡片放入当前预计高度最小的列，从根源上保证每一列都被使用。
+ * 通用“最短列分配”虚拟窗口瀑布流（风格串/自定义角色、生成历史、图库共用）。
  *
  * 布局保持 requestedColumns 条固定宽度轨道；只渲染 min(requestedColumns, items.length)
- * 个非空列。数据少于列数时允许右侧轨道留空，以保持不同分组的卡片宽度一致。
+ * 个非空列。长列表或离屏分组启用列内 paddingTop/paddingBottom 虚拟窗口，仅挂载视口及
+ * 上下缓冲区的卡片节点，保持完整列高、列尾哨兵位置及零视觉差异。
  */
 
 /**
@@ -42,15 +40,10 @@ export const resolveMasonryColumnCount = (
   return 6;
 };
 
-/**
- * 电脑端窄窗的安全下限：列宽低于这个值时，卡片右侧的悬浮操作列只能竖排，
- * 其最小高度会把图片框撑高、图片被迫留白，瀑布流的高低差也会被抹平。
- * 约 200px 是实测能容纳竖排按钮、且横图封面也不留白的宽度；再窄就会在
- * 两档列数之间出现“缩一点就有空白”的过渡段。明确列数在窄窗下同样收敛；
- * 自动列数沿用调用方给的最小卡片宽度。
- */
 const DESKTOP_MIN_CARD_WIDTH = 200;
 const DEFAULT_MIN_CARD_WIDTH = 180;
+const VIRTUALIZE_MIN_ITEMS = 48;
+const MIN_OVERSCAN_PX = 900;
 
 /** 自动列数按图库宽度约束；详情分栏可临时限制明确列数，不改用户偏好或手机列数。
  *  `freezeContainerWidth` 在详情分栏打开时冻结容器宽度采样：并排详情会挤窄列表，
@@ -152,6 +145,39 @@ export const computeShortestColumnAssignment = <T,>(
   return columns;
 };
 
+interface ColumnMetrics {
+  tops: number[];
+  bottoms: number[];
+  heights: number[];
+  totalHeight: number;
+}
+
+interface ColumnSlice {
+  start: number;
+  end: number;
+  padTop: number;
+  padBottom: number;
+  emptyHeight: number;
+}
+
+type VirtualItemLookup = (key: string) => { top: number; height: number } | null;
+const virtualItemRegistry = new WeakMap<HTMLElement, Set<VirtualItemLookup>>();
+
+/** 供返回锚点与作品选中定位查询离屏虚拟卡片在滚动容器内的坐标。 */
+export const findVirtualMasonryItemMetrics = (
+  root: HTMLElement | null,
+  key: string,
+): { top: number; height: number } | null => {
+  if (!root || !key) return null;
+  const lookups = virtualItemRegistry.get(root);
+  if (!lookups) return null;
+  for (const lookup of lookups) {
+    const found = lookup(key);
+    if (found) return found;
+  }
+  return null;
+};
+
 interface ShortestColumnMasonryProps<T> {
   /** 已排好序的展示数据，布局层不重新筛选或排序。 */
   items: readonly T[];
@@ -168,9 +194,87 @@ interface ShortestColumnMasonryProps<T> {
   stableColumns?: boolean;
   /** 主动改变查询条件时，即使结果恰好沿用旧前缀，也按新集合分列。 */
   resetKey?: unknown;
+  /** 默认开启视口窗口虚拟化；可在特定静态场景显式关闭。 */
+  virtualize?: boolean;
 }
 
 const masonryScrollRoot = (element: HTMLElement | null) => findScrollRootFast(element);
+
+const readContainerOffsetTop = (container: HTMLElement, root: HTMLElement): number => {
+  const rootRect = root.getBoundingClientRect();
+  const containerRect = container.getBoundingClientRect();
+  // 真实浏览器中以视口坐标差 + scrollTop 精确覆盖多日期分组与内边距；jsdom 未 mock 几何时回退 offsetTop 链。
+  if (rootRect.height > 0 && (containerRect.height > 0 || containerRect.top !== 0 || rootRect.top !== 0)) {
+    return containerRect.top - rootRect.top + root.scrollTop;
+  }
+  let offset = 0;
+  let node: HTMLElement | null = container;
+  while (node && node !== root) {
+    offset += node.offsetTop;
+    node = node.offsetParent as HTMLElement | null;
+  }
+  return offset;
+};
+
+const computeColumnSlice = (metrics: ColumnMetrics, winTop: number, winBottom: number): ColumnSlice => {
+  const length = metrics.tops.length;
+  if (length === 0) return { start: 0, end: -1, padTop: 0, padBottom: 0, emptyHeight: 0 };
+  // 二分找第一个 bottoms[i] >= winTop
+  let low = 0, high = length - 1, start = length;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if (metrics.bottoms[mid] >= winTop) { start = mid; high = mid - 1; }
+    else low = mid + 1;
+  }
+  if (start >= length) return { start: 0, end: -1, padTop: 0, padBottom: 0, emptyHeight: metrics.totalHeight };
+  // 二分找最后一个 tops[i] <= winBottom
+  low = start; high = length - 1;
+  let end = -1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if (metrics.tops[mid] <= winBottom) { end = mid; low = mid + 1; }
+    else high = mid - 1;
+  }
+  if (end < start) return { start: 0, end: -1, padTop: 0, padBottom: 0, emptyHeight: metrics.totalHeight };
+  return {
+    start,
+    end,
+    padTop: metrics.tops[start],
+    padBottom: Math.max(0, metrics.totalHeight - metrics.bottoms[end]),
+    emptyHeight: 0,
+  };
+};
+
+const computeSlicesForViewport = (
+  metrics: readonly ColumnMetrics[],
+  scrollTop: number,
+  viewportHeight: number,
+  containerOffsetTop: number,
+  totalItems: number,
+  virtualizeEnabled: boolean,
+): ColumnSlice[] | null => {
+  if (!virtualizeEnabled || viewportHeight <= 0 || metrics.length === 0) return null;
+  let maxColHeight = 0;
+  for (const column of metrics) if (column.totalHeight > maxColHeight) maxColHeight = column.totalHeight;
+  const overscan = Math.max(viewportHeight, MIN_OVERSCAN_PX);
+  const relTop = scrollTop - containerOffsetTop;
+  const winTop = relTop - overscan;
+  const winBottom = relTop + viewportHeight + overscan;
+  const containerOffscreen = maxColHeight < winTop || 0 > winBottom;
+  // 视口内的小列表直接全量挂载；长列表或滚出视口的分组（如生成历史旧日期段）启用虚拟窗口。
+  if (totalItems <= VIRTUALIZE_MIN_ITEMS && !containerOffscreen) return null;
+  return metrics.map(column => computeColumnSlice(column, winTop, winBottom));
+};
+
+const sameColumnSlices = (a: readonly ColumnSlice[] | null, b: readonly ColumnSlice[] | null): boolean => {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i].start !== b[i].start || a[i].end !== b[i].end) return false;
+    if ((a[i].emptyHeight > 0) !== (b[i].emptyHeight > 0)) return false;
+  }
+  return true;
+};
 
 /** 判断 candidate 是否为 reference 的子序列：允许删项，不允许新增或换序。 */
 const isKeySubsequence = (candidate: readonly string[], reference: readonly string[]) => {
@@ -181,6 +285,34 @@ const isKeySubsequence = (candidate: readonly string[], reference: readonly stri
     cursor += 1;
   }
   return true;
+};
+
+/** 纯 JS 视口计算：虚拟窗口开启时直接基于各列前缀高度二分定位已浏览末尾，零 DOM 强制回流。 */
+const computeVirtualViewport = <T,>(
+  layout: readonly (readonly T[])[],
+  metrics: readonly ColumnMetrics[],
+  key: (item: T) => string,
+  indices: ReadonlyMap<string, number>,
+  scrollTop: number,
+  viewportHeight: number,
+  containerOffsetTop: number,
+) => {
+  if (!(viewportHeight > 0) || layout.length !== metrics.length) return;
+  const relBottom = scrollTop + viewportHeight - containerOffsetTop;
+  let viewedThrough = -1;
+  for (let column = 0; column < layout.length; column += 1) {
+    const tops = metrics[column].tops;
+    const length = tops.length;
+    let low = 0, high = length - 1, last = -1;
+    while (low <= high) {
+      const mid = (low + high) >> 1;
+      if (tops[mid] <= relBottom) { last = mid; low = mid + 1; }
+      else high = mid - 1;
+    }
+    if (last >= 0) viewedThrough = Math.max(viewedThrough, indices.get(key(layout[column][last])) ?? -1);
+  }
+  const topOffset = containerOffsetTop - scrollTop;
+  return { viewedThrough, bottom: viewportHeight, tops: metrics.map(() => topOffset) };
 };
 
 /** 只识别一项一个根节点的可见列表；隐藏或几何未知时保留旧分列。 */
@@ -213,7 +345,7 @@ const readMasonryViewport = <T,>(element: HTMLElement | null, layout: readonly (
 
 /**
  * 显式列容器瀑布流：外层等宽 Grid 只负责生成列，每列是 flex column，
- * 卡片保持自然高度。尺寸变化更新高度估算，已浏览卡片默认保留所属列。
+ * 卡片保持自然高度。长列表按列内上下留白虚拟挂载可见区卡片，并懒实测挂载卡高度。
  */
 export const ShortestColumnMasonry = <T,>({
   items,
@@ -225,25 +357,52 @@ export const ShortestColumnMasonry = <T,>({
   gap = 12,
   stableColumns = true,
   resetKey,
+  virtualize = true,
 }: ShortestColumnMasonryProps<T>) => {
+  const viewActive = useContext(ImageActivityContext);
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerWidth, setContainerWidth] = useState(0);
+  const [, setWindowRevision] = useState(0);
+  const [measureRevision, setMeasureRevision] = useState(0);
   const latestWidth = useRef(0);
   const getItemKeyRef = useRef(getItemKey);
   getItemKeyRef.current = getItemKey;
+  const measuredHeightsRef = useRef<Map<string, number>>(new Map());
+  const measuredWidthRef = useRef(0);
+  const viewportRef = useRef<{ root: HTMLElement | null; scrollTop: number; viewportHeight: number; containerOffsetTop: number }>({
+    root: null, scrollTop: 0, viewportHeight: 0, containerOffsetTop: 0,
+  });
+  const lastSlicesRef = useRef<ColumnSlice[] | null>(null);
+  const prevMetricsRef = useRef<ColumnMetrics[]>([]);
   const committed = useRef({ count: 0, keys: [] as string[], indices: new Map<string, number>(), layout: [] as T[][], placement: new Map<string, number>(), heights: new Map<string, number>(), columnWidth: 0, resetKey });
   const viewedThrough = useRef(-1);
   const removalScrollCompensation = useRef(0);
 
-  // 首帧同步量宽：useEffect + ResizeObserver 会晚一拍，风格串等页会先闪「加载更多」再出卡片。
+  // 首帧同步量宽并记录滚动视口几何：保证第一帧即按真实列宽与可视窗口渲染，不闪「加载更多」。
   useLayoutEffect(() => {
     const element = containerRef.current;
     if (!element) return;
+    const syncViewportSample = () => {
+      const root = masonryScrollRoot(element);
+      if (!root) {
+        viewportRef.current = { root: null, scrollTop: 0, viewportHeight: 0, containerOffsetTop: 0 };
+        return;
+      }
+      const viewportHeight = root.clientHeight;
+      if (viewportHeight <= 0) return;
+      viewportRef.current = {
+        root,
+        scrollTop: root.scrollTop,
+        viewportHeight,
+        containerOffsetTop: readContainerOffsetTop(element, root),
+      };
+    };
     const applyWidth = (width: number) => {
       // 详情覆盖或 keep-alive 隐藏时宽度为 0；保留已有卡片，避免清空列表及滚动锚点。
       if (width <= 0) return;
       const firstMeasurement = latestWidth.current === 0;
       latestWidth.current = width;
+      syncViewportSample();
       // 固定分列时由 CSS 连续伸缩；保留最新宽度供增删内容使用，不逐帧重渲染整批卡片。
       if (firstMeasurement) setContainerWidth(width);
       else if (!stableColumns) {
@@ -267,8 +426,14 @@ export const ShortestColumnMasonry = <T,>({
   const columnWidth =
     containerWidth > 0 ? (latestWidth.current - (requestedColumns - 1) * gap) / requestedColumns : 0;
 
+  if (columnWidth > 0 && Math.abs(columnWidth - measuredWidthRef.current) > 1) {
+    measuredWidthRef.current = columnWidth;
+    measuredHeightsRef.current.clear();
+  }
+
   const computed = useMemo(() => {
-    const keys = items.map(getItemKey);
+    const readKey = getItemKeyRef.current;
+    const keys = items.map(readKey);
     const indices = new Map(keys.map((key, index) => [key, index]));
     // 仅同序列或尾部追加沿用列；筛选删项与中途插入必须按新集合重新平衡。
     const samePrefix = keys.length >= committed.current.keys.length && committed.current.keys.every((key, index) => key === keys[index]);
@@ -288,27 +453,41 @@ export const ShortestColumnMasonry = <T,>({
       const root = masonryScrollRoot(element);
       if (root && committed.current.layout.length === element.children.length) {
         const removedKeys = new Set(committed.current.keys.filter(key => !indices.has(key)));
-        const rootTop = root.getBoundingClientRect().top;
-        let delta = 0;
-        committed.current.layout.forEach((columnItems, columnIndex) => {
-          const columnElement = element.children[columnIndex] as HTMLElement | undefined;
-          if (!columnElement) return;
-          columnItems.forEach((item, itemIndex) => {
-            const key = getItemKey(item);
-            if (!removedKeys.has(key)) return;
-            const card = columnElement.children[itemIndex] as HTMLElement | undefined;
-            if (!card) return;
-            const rect = card.getBoundingClientRect();
-            if (rect.height > 0 && rect.bottom <= rootTop) delta += rect.height + gap;
+        const useVirtualMetrics = Boolean(lastSlicesRef.current && prevMetricsRef.current.length === committed.current.layout.length);
+        if (useVirtualMetrics) {
+          const relScrollTop = root.scrollTop - readContainerOffsetTop(element, root);
+          let delta = 0;
+          committed.current.layout.forEach((columnItems, columnIndex) => {
+            const colMetrics = prevMetricsRef.current[columnIndex];
+            if (!colMetrics) return;
+            columnItems.forEach((item, itemIndex) => {
+              if (!removedKeys.has(readKey(item))) return;
+              if (colMetrics.bottoms[itemIndex] <= relScrollTop) delta += colMetrics.heights[itemIndex] + gap;
+            });
           });
-        });
-        removalScrollCompensation.current = delta;
+          removalScrollCompensation.current = delta;
+        } else {
+          const rootTop = root.getBoundingClientRect().top;
+          let delta = 0;
+          committed.current.layout.forEach((columnItems, columnIndex) => {
+            const columnElement = element.children[columnIndex] as HTMLElement | undefined;
+            if (!columnElement) return;
+            columnItems.forEach((item, itemIndex) => {
+              if (!removedKeys.has(readKey(item))) return;
+              const card = columnElement.children[itemIndex] as HTMLElement | undefined;
+              if (!card) return;
+              const rect = card.getBoundingClientRect();
+              if (rect.height > 0 && rect.bottom <= rootTop) delta += rect.height + gap;
+            });
+          });
+          removalScrollCompensation.current = delta;
+        }
       }
     }
     if (!previous.size) viewedThrough.current = -1;
     const heights = new Map<string, number>();
     const estimate = (item: T, width: number) => {
-      const key = getItemKey(item);
+      const key = readKey(item);
       if (!heights.has(key)) heights.set(key, estimateItemHeight(item, width));
       return heights.get(key)!;
     };
@@ -316,7 +495,11 @@ export const ShortestColumnMasonry = <T,>({
     // 尺寸返回只整理未浏览的纯尾部，避免插到另一列的可见卡片前面。
     if (previous.size && keys.length === committed.current.keys.length && columnWidth === committed.current.columnWidth) {
       const changed = items.map(item => estimate(item, columnWidth)).some((height, index) => height !== committed.current.heights.get(keys[index]));
-      const viewport = changed ? readMasonryViewport(containerRef.current, committed.current.layout, getItemKey, indices) : undefined;
+      const vp = viewportRef.current;
+      const viewport = !changed ? undefined
+        : lastSlicesRef.current && prevMetricsRef.current.length === committed.current.layout.length && vp.viewportHeight > 0
+          ? computeVirtualViewport(committed.current.layout, prevMetricsRef.current, readKey, indices, vp.scrollTop, vp.viewportHeight, vp.containerOffsetTop)
+          : readMasonryViewport(containerRef.current, committed.current.layout, readKey, indices);
       if (viewport) {
         viewedThrough.current = Math.max(viewedThrough.current, viewport.viewedThrough);
         const prefixHeights = new Array<number>(usedColumns).fill(0);
@@ -337,10 +520,53 @@ export const ShortestColumnMasonry = <T,>({
     const placement = new Map<string, number>();
     const layout = usedColumns === 0 || columnWidth <= 0 ? [] as T[][]
       : computeShortestColumnAssignment(items, usedColumns, estimate, columnWidth,
-        stableColumns ? { previous: retained, next: placement, key: getItemKey, measuredHeights } : undefined, gap);
+        stableColumns ? { previous: retained, next: placement, key: readKey, measuredHeights } : undefined, gap);
     return { layout, placement, keys, indices, heights: new Map(keys.map(key => [key, heights.get(key) ?? committed.current.heights.get(key)!])), columnWidth, count: usedColumns, resetKey };
   }, [items, usedColumns, estimateItemHeight, columnWidth, stableColumns, getItemKey, gap, resetKey]);
+
+  const columnMetrics = useMemo<ColumnMetrics[]>(() => {
+    void measureRevision;
+    const readKey = getItemKeyRef.current;
+    return computed.layout.map(col => {
+      const length = col.length;
+      const tops = new Array<number>(length);
+      const bottoms = new Array<number>(length);
+      const heights = new Array<number>(length);
+      let cursor = 0;
+      for (let i = 0; i < length; i += 1) {
+        const key = readKey(col[i]);
+        const raw = measuredHeightsRef.current.get(key) ?? computed.heights.get(key) ?? 200;
+        const height = Math.max(24, Number.isFinite(raw) ? raw : 200);
+        tops[i] = cursor;
+        heights[i] = height;
+        cursor += height;
+        bottoms[i] = cursor;
+        if (i < length - 1) cursor += gap;
+      }
+      return { tops, bottoms, heights, totalHeight: cursor };
+    });
+  }, [computed, gap, measureRevision]);
+
+  const vpNow = viewportRef.current;
+  const effectiveSlices = computeSlicesForViewport(
+    columnMetrics,
+    vpNow.scrollTop,
+    vpNow.viewportHeight,
+    vpNow.containerOffsetTop,
+    items.length,
+    virtualize && columnWidth > 0,
+  );
+  lastSlicesRef.current = effectiveSlices;
+  prevMetricsRef.current = columnMetrics;
+
+  const columnMetricsRef = useRef(columnMetrics);
+  columnMetricsRef.current = columnMetrics;
+  const itemsLengthRef = useRef(items.length);
+  itemsLengthRef.current = items.length;
+  const virtualizeEnabled = virtualize && columnWidth > 0;
+
   useEffect(() => { if (columnWidth > 0) committed.current = computed; }, [computed, columnWidth]);
+
   // 少量删除后回填滚动位置：被删卡片原本在视口上方时，内容变短会让整页看起来往上跳。
   useLayoutEffect(() => {
     const delta = removalScrollCompensation.current;
@@ -350,44 +576,241 @@ export const ShortestColumnMasonry = <T,>({
     if (!root) return;
     root.scrollTop = Math.max(0, root.scrollTop - delta);
   }, [computed]);
+
+  // 注册虚拟坐标查询，供返回锚点与作品居中定位在目标卡被虚拟卸载时直接跳至精确位置。
   useEffect(() => {
-    if (!stableColumns) return;
-    const root = masonryScrollRoot(containerRef.current);
-    let frame: number | null = null;
-    const markViewed = () => {
+    const element = containerRef.current;
+    const root = masonryScrollRoot(element);
+    if (!element || !root) return;
+    const lookup: VirtualItemLookup = key => {
       const current = committed.current;
-      const viewport = readMasonryViewport(containerRef.current, current.layout, item => getItemKeyRef.current(item), current.indices, root);
+      const metrics = columnMetricsRef.current;
+      if (!current.layout.length || current.layout.length !== metrics.length) return null;
+      const colHint = current.placement.get(key);
+      const colIndices = colHint !== undefined ? [colHint] : current.layout.map((_, idx) => idx);
+      for (const colIdx of colIndices) {
+        const col = current.layout[colIdx];
+        if (!col) continue;
+        const itemIdx = col.findIndex(item => getItemKeyRef.current(item) === key);
+        if (itemIdx >= 0) {
+          const offsetTop = readContainerOffsetTop(element, root);
+          return {
+            top: offsetTop + metrics[colIdx].tops[itemIdx],
+            height: metrics[colIdx].heights[itemIdx],
+          };
+        }
+      }
+      return null;
+    };
+    let set = virtualItemRegistry.get(root);
+    if (!set) {
+      set = new Set();
+      virtualItemRegistry.set(root, set);
+    }
+    set.add(lookup);
+    return () => {
+      set.delete(lookup);
+      if (set.size === 0) virtualItemRegistry.delete(root);
+    };
+  }, [columnWidth]);
+
+  // 滚动同步：更新虚拟渲染窗口（仅切片边界实际变化时触发一次 React 渲染）并推进已浏览游标。
+  useEffect(() => {
+    const element = containerRef.current;
+    if (!element) return;
+    const root = masonryScrollRoot(element);
+    let frame: number | null = null;
+    let deferredForSidebar = false;
+
+    const syncViewportAndViewed = () => {
+      if (isSidebarTransitioning()) {
+        deferredForSidebar = true;
+        return;
+      }
+      const current = committed.current;
+      const metrics = columnMetricsRef.current;
+      if (root && root.clientHeight > 0) {
+        const scrollTop = root.scrollTop;
+        const viewportHeight = root.clientHeight;
+        const containerOffsetTop = readContainerOffsetTop(element, root);
+        viewportRef.current = { root, scrollTop, viewportHeight, containerOffsetTop };
+        const nextSlices = computeSlicesForViewport(
+          metrics,
+          scrollTop,
+          viewportHeight,
+          containerOffsetTop,
+          itemsLengthRef.current,
+          virtualizeEnabled,
+        );
+        if (!sameColumnSlices(lastSlicesRef.current, nextSlices)) {
+          setWindowRevision(value => value + 1);
+        }
+        if (stableColumns && nextSlices && metrics.length === current.layout.length) {
+          const vp = computeVirtualViewport(
+            current.layout,
+            metrics,
+            item => getItemKeyRef.current(item),
+            current.indices,
+            scrollTop,
+            viewportHeight,
+            containerOffsetTop,
+          );
+          if (vp) viewedThrough.current = Math.max(viewedThrough.current, vp.viewedThrough);
+          return;
+        }
+      }
+      if (!stableColumns) return;
+      const viewport = readMasonryViewport(element, current.layout, item => getItemKeyRef.current(item), current.indices, root);
       if (viewport) viewedThrough.current = Math.max(viewedThrough.current, viewport.viewedThrough);
     };
-    const onScroll = () => {
+
+    const scheduleSync = () => {
       if (frame !== null) return;
-      frame = requestAnimationFrame(() => { frame = null; markViewed(); });
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        syncViewportAndViewed();
+      });
     };
-    markViewed();
+
+    syncViewportAndViewed();
     const target = root || window;
-    target.addEventListener('scroll', onScroll, { passive: true });
+    target.addEventListener('scroll', scheduleSync, { passive: true });
+    let lastObservedRootHeight = root?.clientHeight ?? 0;
+    const unobserveRoot = root
+      ? observeResize(root, () => {
+          const nextHeight = root.clientHeight;
+          if (nextHeight === lastObservedRootHeight) return;
+          lastObservedRootHeight = nextHeight;
+          scheduleSync();
+        })
+      : () => {};
+    const unsubscribeSidebar = subscribeSidebarTransition(active => {
+      if (!active && deferredForSidebar) {
+        deferredForSidebar = false;
+        scheduleSync();
+      }
+    });
     return () => {
-      target.removeEventListener('scroll', onScroll);
+      target.removeEventListener('scroll', scheduleSync);
+      unobserveRoot();
+      unsubscribeSidebar();
       if (frame !== null) cancelAnimationFrame(frame);
     };
-  }, [stableColumns, computed]);
+  }, [stableColumns, computed, virtualizeEnabled, viewActive]);
+
+  // 保活视图切回可见时首帧同步一次滚动位置，立即挂载恢复位置对应的虚拟切片。
+  useLayoutEffect(() => {
+    if (!viewActive || !virtualizeEnabled) return;
+    const element = containerRef.current;
+    const root = masonryScrollRoot(element);
+    if (!element || !root || root.clientHeight <= 0) return;
+    const scrollTop = root.scrollTop;
+    const viewportHeight = root.clientHeight;
+    const containerOffsetTop = readContainerOffsetTop(element, root);
+    viewportRef.current = { root, scrollTop, viewportHeight, containerOffsetTop };
+    const nextSlices = computeSlicesForViewport(
+      columnMetricsRef.current,
+      scrollTop,
+      viewportHeight,
+      containerOffsetTop,
+      itemsLengthRef.current,
+      true,
+    );
+    if (!sameColumnSlices(lastSlicesRef.current, nextSlices)) {
+      setWindowRevision(value => value + 1);
+    }
+  }, [viewActive, virtualizeEnabled]);
+
+  // 仅在虚拟化启用时懒实测当前挂载的少量卡片真实高度，确保向上回滚零跳动。
+  const sliceSignature = effectiveSlices
+    ? effectiveSlices.map(slice => `${slice.start}:${slice.end}`).join('|')
+    : '';
+  useEffect(() => {
+    if (!effectiveSlices || !containerRef.current) return;
+    const element = containerRef.current;
+    const disposers: Array<() => void> = [];
+    let flushFrame: number | null = null;
+    const scheduleFlush = () => {
+      if (flushFrame !== null) return;
+      flushFrame = requestAnimationFrame(() => {
+        flushFrame = null;
+        setMeasureRevision(value => value + 1);
+      });
+    };
+    const readKey = getItemKeyRef.current;
+    computed.layout.forEach((col, colIdx) => {
+      const slice = effectiveSlices[colIdx];
+      if (!slice || slice.end < slice.start) return;
+      const colElement = element.children[colIdx] as HTMLElement | undefined;
+      if (!colElement) return;
+      const visibleCount = slice.end - slice.start + 1;
+      // 仅对一项对应一个根 DOM 节点的常规卡片做实测，兼容多根节点展开组。
+      if (colElement.children.length !== visibleCount + 1) return;
+      for (let localIdx = 0; localIdx < visibleCount; localIdx += 1) {
+        const cardEl = colElement.children[localIdx] as HTMLElement | undefined;
+        const item = col[slice.start + localIdx];
+        if (!cardEl || !item) continue;
+        const key = readKey(item);
+        disposers.push(observeResize(cardEl, entry => {
+          if (isSidebarTransitioning()) return;
+          const boxHeight = entry?.borderBoxSize?.[0]?.blockSize
+            ?? entry?.contentRect?.height
+            ?? cardEl.getBoundingClientRect().height;
+          if (!(boxHeight > 0)) return;
+          const previous = measuredHeightsRef.current.get(key) ?? computed.heights.get(key);
+          if (previous !== undefined && Math.abs(boxHeight - previous) <= 2) return;
+          measuredHeightsRef.current.set(key, boxHeight);
+          scheduleFlush();
+        }));
+      }
+    });
+    return () => {
+      disposers.forEach(dispose => dispose());
+      if (flushFrame !== null) cancelAnimationFrame(flushFrame);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [computed, sliceSignature]);
+
   const layout = computed.layout;
+  const virtualSignature = items.length
+    ? `${items.length}:${getItemKeyRef.current(items[0])}:${getItemKeyRef.current(items[items.length - 1])}`
+    : '0';
 
   return (
     <div
       ref={containerRef}
       data-masonry-empty={items.length === 0 ? 'true' : undefined}
+      data-masonry-virtual={effectiveSlices ? 'true' : undefined}
+      data-masonry-signature={virtualSignature}
       className={className ? `chain-masonry ${className}` : 'chain-masonry'}
       style={{ gridTemplateColumns: `repeat(${requestedColumns}, minmax(0, 1fr))`, gap: `${gap}px` }}
     >
-      {layout.map((column, index) => (
-        <div key={index} className="chain-masonry-column" style={{ position: 'relative' }}>
-          {column.map(item => (
-            <Fragment key={getItemKey(item)}>{renderItem(item)}</Fragment>
-          ))}
-          <div data-masonry-load-end="true" aria-hidden="true" style={{ position: 'absolute', bottom: 0, width: 1, height: 1 }} />
-        </div>
-      ))}
+      {layout.map((column, index) => {
+        const slice = effectiveSlices?.[index];
+        const visibleItems = slice
+          ? (slice.end >= slice.start ? column.slice(slice.start, slice.end + 1) : [])
+          : column;
+        const columnStyle: React.CSSProperties = slice
+          ? slice.end >= slice.start
+            ? {
+                position: 'relative',
+                paddingTop: slice.padTop > 0 ? `${Math.round(slice.padTop)}px` : undefined,
+                paddingBottom: slice.padBottom > 0 ? `${Math.round(slice.padBottom)}px` : undefined,
+              }
+            : {
+                position: 'relative',
+                minHeight: slice.emptyHeight > 0 ? `${Math.round(slice.emptyHeight)}px` : undefined,
+              }
+          : { position: 'relative' };
+        return (
+          <div key={index} className="chain-masonry-column" style={columnStyle}>
+            {visibleItems.map(item => (
+              <Fragment key={getItemKey(item)}>{renderItem(item)}</Fragment>
+            ))}
+            <div data-masonry-load-end="true" aria-hidden="true" style={{ position: 'absolute', bottom: 0, width: 1, height: 1 }} />
+          </div>
+        );
+      })}
     </div>
   );
 };

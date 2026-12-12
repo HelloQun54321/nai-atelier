@@ -104,7 +104,7 @@ export const StyleRollGallery: React.FC<Props> = React.memo(({ experiment, candi
   const requestedColumns = useMasonryColumnCount(display, undefined, scrollRef, 220, false, Boolean(selectedId));
   const columns = columnsProp ?? (display.desktopColumns === 'auto' ? Math.min(4, requestedColumns) : requestedColumns);
   const frosted = useGalleryFrostedCaption();
-  const [ratios, updateRatio] = useImageRatios();
+  const [ratios, updateRatio] = useImageRatios('roll');
   const candidateNumbers = useMemo(
     () => new Map(experiment.candidates.map((candidate, idx) => [candidate.id, idx + 1])),
     [experiment.candidates],

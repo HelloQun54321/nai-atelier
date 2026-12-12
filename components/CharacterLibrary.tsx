@@ -121,7 +121,7 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
   const active = React.useContext(ImageActivityContext);
   const imageDisplay = useMobileImageDisplayPreferences('characters');
     // 瀑布流（masonry 布局时）：封面按真实宽高比完整显示，最短列分配互相补齐。
-    const [cardRatios, updateImageRatio] = useImageRatios();
+    const [cardRatios, updateImageRatio] = useImageRatios('character');
     const candidateRatioByCard = React.useRef(new Map<string, string>());
     const updateCandidateRatio = React.useCallback((key: string, candidate: { id: number; sampleUrl: string; width?: number; height?: number } | null) => {
       if (!candidate) { candidateRatioByCard.current.delete(key); return; }

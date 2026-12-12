@@ -253,7 +253,9 @@ html.dark .gallery-image-card {
 }
 .gallery-image-card,
 .prompt-text-card {
-  /* 全程仅动画 GPU 合成层 translate/scale：110ms 利落归位；z-index 用 step-end 等缩回后再降层，杜绝退场闪穿。 */
+  /* 全程仅动画 GPU 合成层 translate/scale：110ms 利落归位；z-index 用 step-end 等缩回后再降层，杜绝退场闪穿。
+     contain: layout style 隔离单卡内部排版与样式计算，不加 paint 以免裁切悬停浮起缩放或阴影外圈。 */
+  contain: layout style;
   z-index: 0;
   transition:
     translate 110ms ease-out,

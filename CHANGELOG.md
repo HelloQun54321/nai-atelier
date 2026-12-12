@@ -1,4 +1,8 @@
 ## 2026-12-12
+- 瀑布流引擎升级为虚拟窗口渲染并接入客户端比例缓存（大幅提升千张以上长列表浏览帧率）：
+  - `ShortestColumnMasonry` 全面引入列内 `paddingTop`/`paddingBottom` 虚拟窗口与离屏分组自动卸载（含生成历史多日期段），长列表仅挂载可视区及上下缓冲区的数十张卡片，同时保持原有列宽连续缩放、悬停浮起与视觉风格零变化；
+  - 虚拟窗口滚动期间改用纯 JS 前缀高度二分追踪已浏览游标，仅在切片边界真正变化时触发一次 React 更新，并以共享 `ResizeObserver` 懒实测已挂载卡片真实高度，同步扩展 `useGalleryLoadMore`、`useRestoreListAnchor` 与 `useGallerySelectionAnchor` 支持虚拟化签名与离屏坐标跳转；
+  - 新增客户端图片自然宽高比 LRU 缓存（`services/imageRatioCache.ts`，2000 条内存 + 防抖本地持久化），接入风格串、历史、收藏、画师库、角色库、法典与 Roll 画风，重访列表首帧即按真实比例落位；同时为图卡补充安全的 `contain: layout style` 隔离单卡排版开销。
 - 列表卡片基础设施瘦身与全站页面重渲染治理（大幅降低长列表滑动与切页卡顿）：
   - 新增全站共享观察器与事件池（`services/sharedObservers.ts`），将数百张卡片各自的 `IntersectionObserver`、`ResizeObserver`、`window` 监听与 `matchMedia` 监听收敛为按滚动容器复用的单例；
   - 将 `ImageCardActions` 挂载与变更测排改为单帧统一读后写，消除批量挂载卡片时的同步回流风暴；`SmartImage` 补上会话级已加载缩略图秒开缓存与 GPU 合成层微光占位，并收敛预取窗口避免拥堵本地连接池；
