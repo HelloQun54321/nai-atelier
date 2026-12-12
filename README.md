@@ -7,7 +7,7 @@
 
   **[简体中文](./README.md) · [繁體中文](./README.zh-TW.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md)**
 
-  [![Version](https://img.shields.io/badge/version-1.273.2-6366f1?style=flat-square)](./CHANGELOG.md)
+  [![Version](https://img.shields.io/badge/version-1.273.3-6366f1?style=flat-square)](./CHANGELOG.md)
   [![NovelAI](https://img.shields.io/badge/NovelAI-V4%20%7C%20V4.5%20%7C%20V5-8b5cf6?style=flat-square)](https://novelai.net/)
   [![Local First](https://img.shields.io/badge/data-local--first-10b981?style=flat-square)](#-本地数据主权与备份)
   [![Mobile](https://img.shields.io/badge/mobile-LAN%20optimized-0ea5e9?style=flat-square)](#-手机局域网创作体验)
@@ -192,7 +192,7 @@ flowchart LR
 ### 🕘 生成历史、回收站与创作足迹
 
 - **无损落盘与强制回收站**：每张成图的原始 PNG 与完整参数即时存入本地 D1 + R2。单删、批量删与按时间／数量清理**一律先移入回收站**，已被收藏、提示词库或活动 Roll 候选引用的原图自动受保护跳过，杜绝手滑误删。
-- **创作足迹与 Key 用量统计**：顶栏分设「概览 / 日历 / 配方 / 工坊」四分页并联动周／月／年周期，呈现作品精选墙、收藏精选长廊与那年今日、带作品封面马赛克与当日展台的自适应热力图、24 小时创作时钟、风格串海报与常驻画师／角色／标签排行（点击直达对应历史筛选），以及模型环形图、真实比例画幅、工坊资产与保管箱各把 Key 的生图张数、估算 Anlas 和 Opus 额度统计，支持导出聚合 CSV。
+- **创作足迹与 Key 用量统计**：顶栏分设「概览 / 日历 / 配方 / 工坊」四分页并联动周／月／年周期，呈现作品精选墙、收藏精选长廊与那年今日、每周条形图与全年纯色热力图 1:1 联动的日历与当日展台、24 小时创作时钟、风格串海报与常驻画师／角色／标签排行（点击直达对应历史筛选），以及模型环形图、真实比例画幅、工坊资产与保管箱各把 Key 的生图张数、估算 Anlas 和 Opus 额度统计，支持导出聚合 CSV。
 
 ### ✦ 创作助手：直连工坊业务的 AI 搭档
 

@@ -148,10 +148,7 @@ it('年日历按用户自己的分布分档，选中某天展开当日胶片再�
   const { onOpenHistory } = setup();
   await screen.findByText('作品总数');
   openTab('日历');
-  expect(screen.getAllByRole('gridcell').length).toBeGreaterThanOrEqual(150);
-  // 支持在作品马赛克与色阶热力之间切换。
-  fireEvent.click(screen.getByRole('button', { name: '色阶热力' }));
-  expect(localStorage.getItem('nai_footprint_heat_style')).toBe('heat');
+  expect(screen.getAllByRole('gridcell').length).toBeGreaterThanOrEqual(365);
   // 默认选中最近一个有作品的日子并读取当日胶片。
   await waitFor(() => expect(mocks.getDayShots).toHaveBeenCalled());
   fireEvent.click(screen.getByRole('gridcell', { name: `${yesterdayKey} · 2 张` }));

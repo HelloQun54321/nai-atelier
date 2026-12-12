@@ -1,15 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpRight, CalendarDays, Clock3, Grid3X3, Heart, Image as ImageIcon, Moon, Sparkles, Sun, Sunrise, Sunset } from 'lucide-react';
+import { ArrowUpRight, CalendarDays, Clock3, Heart, Moon, Sparkles, Sun, Sunrise, Sunset } from 'lucide-react';
 import { InlineSpinner } from '../DesignSystem';
 import { t } from '../../services/i18n';
 import { getFootprintDayShots, type FootprintGallery, type FootprintShot, type UsageStats } from '../../services/usageStats';
 import {
-  Panel, PanelTitle, ShotImage, dayBounds, dayKey, dayKeyToTime, formatFullDate, formatMonth, formatNumber, formatWeekday,
+  Panel, PanelTitle, ShotImage, dayBounds, dayKey, dayKeyToTime, formatDay, formatFullDate, formatMonth, formatNumber, formatWeekday,
   heatScale, rhythmPersona,
 } from './footprintShared';
 
 type Granularity = 'week' | 'month' | 'year';
-type HeatStyle = 'mosaic' | 'heat';
 
 interface Props {
   granularity: Granularity;
@@ -22,7 +21,6 @@ interface Props {
   onDrillMonth: (monthKey: string) => void;
 }
 
-const HEAT_STYLE_KEY = 'nai_footprint_heat_style';
 const cellLabel = (key: string, count: number) => t('{0} · {1} 张', [key, formatNumber(count)]);
 
 /** 右侧当日暗房展台：首图大展位 + 其余作品网格，与左侧日历无缝联动。 */
@@ -82,31 +80,23 @@ const DayStage: React.FC<{ day: string; count: number; onOpenDay: (key: string) 
 
 interface HeatCell { key: string; count: number; hidden: boolean; today: boolean }
 
-const YearHeatmap: React.FC<{
+/** 上方周产量条形图 + 下方全年 53 周纯色热力图（1:1 严格同列对齐），零裁剪、零横滚、零空白洞。 */
+const YearHeatmapWithBars: React.FC<{
   year: number;
   counts: Map<string, number>;
   covers: Map<string, FootprintShot[]>;
   selected: string;
-  heatStyle: HeatStyle;
   onSelect: (key: string) => void;
-}> = ({ year, counts, covers, selected, heatStyle, onSelect }) => {
+}> = ({ year, counts, covers, selected, onSelect }) => {
   const boxRef = useRef<HTMLDivElement>(null);
   const [peek, setPeek] = useState<{ key: string; x: number; y: number; below: boolean } | null>(null);
-  const [broken, setBroken] = useState<Set<string>>(() => new Set());
-  useEffect(() => { setBroken(new Set()); }, [year, covers]);
-  const { weeks, labels, level } = useMemo(() => {
+  const [hoveredWeek, setHoveredWeek] = useState<number | null>(null);
+
+  const { weeks, weekTotals, maxWeek, labels, level, selectedWeek } = useMemo(() => {
+    const start = new Date(year, 0, 1);
+    const end = new Date(year, 11, 31);
     const today = new Date();
     const todayKey = dayKey(today);
-    const isCurrentYear = year === today.getFullYear();
-    const lastMonth = isCurrentYear ? today.getMonth() : 11;
-    // 跳过年内首个活跃月前的大片空白月（至少保留 6 个月视野，让格子足够清晰展示作品缩略图）。
-    let firstActiveMonth = 12;
-    counts.forEach((value, key) => {
-      if (value > 0 && key.startsWith(`${year}-`)) firstActiveMonth = Math.min(firstActiveMonth, Number(key.slice(5, 7)) - 1);
-    });
-    const startMonth = firstActiveMonth <= lastMonth ? Math.max(0, Math.min(firstActiveMonth, Math.max(0, lastMonth - 5))) : 0;
-    const start = new Date(year, startMonth, 1);
-    const end = new Date(year, lastMonth + 1, 0);
     const cursor = new Date(start);
     cursor.setDate(cursor.getDate() - ((cursor.getDay() + 6) % 7));
     const result: HeatCell[][] = [];
@@ -118,69 +108,152 @@ const YearHeatmap: React.FC<{
       if (week.length === 7) { result.push(week); week = []; }
     }
     if (week.length) { while (week.length < 7) week.push({ key: '', count: 0, hidden: true, today: false }); result.push(week); }
+
+    const totals = result.map(days => {
+      let sum = 0;
+      let peakDay = '';
+      let peakCount = 0;
+      let firstKey = '';
+      let lastKey = '';
+      for (const day of days) {
+        if (!day.hidden && day.key) {
+          if (!firstKey) firstKey = day.key;
+          lastKey = day.key;
+          sum += day.count;
+          if (day.count > peakCount) { peakCount = day.count; peakDay = day.key; }
+        }
+      }
+      return { sum, peakDay, firstKey, lastKey };
+    });
+    const peak = Math.max(1, ...totals.map(item => item.sum));
     const monthLabels: { label: string; index: number }[] = [];
     result.forEach((days, index) => {
       const first = days.find(day => day.key && day.key.endsWith('-01') && day.key.startsWith(`${year}-`));
       if (first) monthLabels.push({ label: formatMonth(new Date(year, Number(first.key.slice(5, 7)) - 1, 1)), index });
-      else if (index === 0) monthLabels.push({ label: formatMonth(new Date(year, startMonth, 1)), index: 0 });
+      else if (index === 0) monthLabels.push({ label: formatMonth(new Date(year, 0, 1)), index: 0 });
     });
-    return { weeks: result, labels: monthLabels, level: heatScale(result.flat().map(day => day.count)) };
-  }, [year, counts]);
+    const selWeek = selected ? result.findIndex(days => days.some(day => day.key === selected)) : -1;
+    return { weeks: result, weekTotals: totals, maxWeek: peak, labels: monthLabels, level: heatScale(result.flat().map(day => day.count)), selectedWeek: selWeek };
+  }, [year, counts, selected]);
 
   const showPeek = (cell: HeatCell, target: HTMLElement) => {
     const box = boxRef.current?.getBoundingClientRect();
     const rect = target.getBoundingClientRect();
     if (!box) return;
     const top = rect.top - box.top;
-    setPeek({ key: cell.key, x: rect.left - box.left + rect.width / 2, y: top < 210 ? rect.bottom - box.top : top, below: top < 210 });
+    // 热力图下方紧接月份画册，优先向上弹出至条形图上方空间，避免遮挡月卡或被下方卡片叠盖。
+    const below = top < 140;
+    setPeek({ key: cell.key, x: rect.left - box.left + rect.width / 2, y: below ? rect.bottom - box.top : top, below });
   };
   const peekCell = peek ? weeks.flat().find(cell => cell.key === peek.key) : undefined;
   const peekShot = peek ? covers.get(peek.key)?.[0] : undefined;
   const width = boxRef.current?.clientWidth || 0;
+  const activeWeekInfo = hoveredWeek !== null ? weekTotals[hoveredWeek] : null;
 
   return (
-    <div ref={boxRef} className="relative" onMouseLeave={() => setPeek(null)}>
-      <div className="flex gap-2">
-        <div aria-hidden="true" className="flex flex-none flex-col justify-around pt-5 text-micro text-gray-400 dark:text-gray-500">
-          {[0, 2, 4].map(index => <span key={index}>{formatWeekday(index)}</span>)}
+    <div ref={boxRef} className="relative flex flex-1 flex-col" onMouseLeave={() => { setPeek(null); setHoveredWeek(null); }}>
+      {/* 上区：每周产量条形图，弹性占满高度并与下方 53 列热力图 1:1 严格对齐 */}
+      <div className="flex flex-1 gap-2">
+        <div aria-hidden="true" className="flex w-7 flex-none flex-col justify-between pb-1 pt-0.5 text-right text-micro tabular-nums text-gray-400 dark:text-gray-500">
+          <span>{formatNumber(maxWeek)}</span>
+          <span>{formatNumber(Math.round(maxWeek / 2))}</span>
+          <span>0</span>
         </div>
-        <div className="min-w-0 flex-1">
-          <div aria-hidden="true" className="relative mb-1.5 h-4">
-            {labels.map(label => <span key={label.index} className="absolute top-0 text-micro font-medium text-gray-400 dark:text-gray-500" style={{ left: `${label.index / weeks.length * 100}%` }}>{label.label}</span>)}
+        <div className="relative flex min-h-[116px] min-w-0 flex-1 flex-col">
+          {/* 柔和横向参考线 */}
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 flex flex-col justify-between pb-1 pt-2">
+            <span className="border-t border-dashed border-gray-200/80 dark:border-gray-800" />
+            <span className="border-t border-dashed border-gray-200/60 dark:border-gray-800/70" />
+            <span className="border-t border-gray-200 dark:border-gray-800" />
           </div>
-          <div className="flex w-full gap-1" role="grid" aria-label={t('创作活动热力图')}>
-            {weeks.map((week, weekIndex) => (
-              <div key={weekIndex} role="row" className="flex min-w-0 flex-1 flex-col gap-1">
-                {week.map((cell, dayIndex) => {
-                  const cover = heatStyle === 'mosaic' && cell.count > 0 && !broken.has(cell.key) ? covers.get(cell.key)?.[0] : undefined;
-                  const lv = level(cell.count);
-                  return (
-                    <button key={dayIndex} type="button" role="gridcell" disabled={cell.hidden}
-                      aria-label={cell.hidden ? t('未来') : cellLabel(cell.key, cell.count)} aria-selected={cell.key === selected}
-                      onClick={() => cell.count > 0 ? onSelect(cell.key) : undefined}
-                      onMouseEnter={event => !cell.hidden && showPeek(cell, event.currentTarget)}
-                      onFocus={event => !cell.hidden && showPeek(cell, event.currentTarget)}
-                      style={{ '--fp-i': weekIndex } as React.CSSProperties}
-                      className={`fp-cell mobile-size-locked relative aspect-square w-full overflow-hidden rounded-[5px] transition-[transform,box-shadow] duration-150 disabled:cursor-default disabled:opacity-0 ${cover ? 'bg-gray-200 dark:bg-gray-800' : `fp-heat-${lv}`} ${cell.count > 0 ? 'hover:z-10 hover:scale-125 hover:shadow-lg focus-visible:z-10 focus-visible:scale-125' : 'cursor-default'} ${cell.key === selected ? 'z-10 ring-2 ring-indigo-500 ring-offset-1 ring-offset-white dark:ring-offset-gray-850' : cell.today ? 'ring-1 ring-indigo-400' : ''} focus-visible:outline-none`}>
-                      {cover && <>
-                        <ShotImage shot={cover} eager onError={() => setBroken(prev => { const next = new Set(prev); next.add(cell.key); return next; })} />
-                        <span aria-hidden="true" className={`pointer-events-none absolute inset-x-0 bottom-0 h-[3px] fp-heat-${lv}`} />
-                      </>}
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
+          {/* 悬停任意周时在右上角轻标出该周日期区间与总张数 */}
+          {activeWeekInfo && activeWeekInfo.firstKey && (
+            <div aria-hidden="true" className="pointer-events-none absolute right-0 top-0 z-10 rounded-full bg-indigo-50/95 px-2.5 py-0.5 text-micro font-bold tabular-nums text-indigo-600 shadow-xs dark:bg-indigo-950/90 dark:text-indigo-300">
+              {formatDay(dayKeyToTime(activeWeekInfo.firstKey))}–{formatDay(dayKeyToTime(activeWeekInfo.lastKey))} · {formatNumber(activeWeekInfo.sum)}
+            </div>
+          )}
+          <div className="relative flex w-full flex-1 items-end gap-[2px] pb-1 pt-2" role="img" aria-label={t('作品数量走势')}>
+            {weekTotals.map((info, weekIndex) => {
+              const isHighlighted = hoveredWeek === weekIndex || selectedWeek === weekIndex;
+              const ratio = info.sum / maxWeek;
+              return (
+                <button
+                  key={weekIndex}
+                  type="button"
+                  disabled={info.sum === 0}
+                  onMouseEnter={() => setHoveredWeek(weekIndex)}
+                  onFocus={() => setHoveredWeek(weekIndex)}
+                  onClick={() => info.peakDay && onSelect(info.peakDay)}
+                  aria-label={info.firstKey ? t('{0} · {1} 张', [`${formatDay(dayKeyToTime(info.firstKey))}–${formatDay(dayKeyToTime(info.lastKey))}`, formatNumber(info.sum)]) : undefined}
+                  title={info.firstKey ? t('{0} · {1} 张', [`${formatDay(dayKeyToTime(info.firstKey))}–${formatDay(dayKeyToTime(info.lastKey))}`, formatNumber(info.sum)]) : undefined}
+                  className="group flex h-full min-w-0 flex-1 items-end rounded-t focus-visible:outline-none disabled:cursor-default"
+                >
+                  <span
+                    className={`w-full rounded-t-[3px] transition-all duration-150 ${info.sum === 0 ? 'bg-transparent' : isHighlighted ? 'bg-indigo-600 dark:bg-indigo-400' : 'bg-indigo-400/75 group-hover:bg-indigo-500 dark:bg-indigo-500/65'}`}
+                    style={{ height: info.sum > 0 ? `${Math.max(4, ratio * 100)}%` : '0%' }}
+                  />
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>
+
+      {/* 月份刻度：紧夹在条形图与热力图之间，同时服务上下两张图 */}
+      <div className="mt-1 flex gap-2">
+        <span aria-hidden="true" className="w-7 flex-none" />
+        <div aria-hidden="true" className="relative h-4 min-w-0 flex-1">
+          {labels.map(label => (
+            <span key={label.index} className="absolute top-0 text-micro font-medium text-gray-400 dark:text-gray-500" style={{ left: `${label.index / weeks.length * 100}%` }}>{label.label}</span>
+          ))}
+        </div>
+      </div>
+
+      {/* 下区：全年 53 周纯色阶热力图，与上方条形图严格 1:1 同列对齐 */}
+      <div className="mt-1 flex gap-2">
+        <div aria-hidden="true" className="flex w-7 flex-none flex-col justify-around text-right text-micro text-gray-400 dark:text-gray-500">
+          {[0, 2, 4].map(index => <span key={index}>{formatWeekday(index)}</span>)}
+        </div>
+        <div className="flex min-w-0 flex-1 gap-[2px]" role="grid" aria-label={t('创作活动热力图')}>
+          {weeks.map((week, weekIndex) => {
+            const weekLit = hoveredWeek === weekIndex;
+            return (
+              <div key={weekIndex} role="row" className={`flex min-w-0 flex-1 flex-col gap-[2px] rounded-[3px] transition-colors ${weekLit ? 'bg-indigo-500/10' : ''}`}>
+                {week.map((cell, dayIndex) => (
+                  <button
+                    key={dayIndex}
+                    type="button"
+                    role="gridcell"
+                    disabled={cell.hidden}
+                    aria-label={cell.hidden ? t('未来') : cellLabel(cell.key, cell.count)}
+                    aria-selected={cell.key === selected}
+                    onClick={() => cell.count > 0 ? onSelect(cell.key) : undefined}
+                    onMouseEnter={event => {
+                      setHoveredWeek(weekIndex);
+                      if (!cell.hidden) showPeek(cell, event.currentTarget);
+                    }}
+                    onFocus={event => {
+                      setHoveredWeek(weekIndex);
+                      if (!cell.hidden) showPeek(cell, event.currentTarget);
+                    }}
+                    style={{ '--fp-i': weekIndex } as React.CSSProperties}
+                    className={`fp-cell mobile-size-locked aspect-square w-full rounded-[3px] fp-heat-${level(cell.count)} transition-[transform,box-shadow] duration-150 disabled:cursor-default disabled:opacity-0 ${cell.count > 0 ? 'hover:z-10 hover:scale-125 hover:shadow-md focus-visible:z-10 focus-visible:scale-125' : 'cursor-default'} ${cell.key === selected ? 'z-10 ring-2 ring-indigo-600 ring-offset-1 ring-offset-white dark:ring-indigo-400 dark:ring-offset-gray-850' : cell.today ? 'ring-1 ring-indigo-400' : ''} focus-visible:outline-none`}
+                  />
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 悬停单日作品预览浮卡 */}
       {peek && peekCell && (
-        <div aria-hidden="true" className="fp-peek pointer-events-none absolute z-20 w-40 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-2xl dark:border-gray-700 dark:bg-gray-900"
-          style={{ left: Math.max(0, Math.min(Math.max(0, width - 160), peek.x - 80)), top: peek.below ? peek.y + 8 : undefined, bottom: peek.below ? undefined : `calc(100% - ${peek.y - 8}px)` }}>
+        <div aria-hidden="true" className="fp-peek pointer-events-none absolute z-30 w-36 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-2xl dark:border-gray-700 dark:bg-gray-900"
+          style={{ left: Math.max(0, Math.min(Math.max(0, width - 144), peek.x - 72)), top: peek.below ? peek.y + 8 : undefined, bottom: peek.below ? undefined : `calc(100% - ${peek.y - 8}px)` }}>
           {peekShot && <div className="aspect-[4/5] w-full"><ShotImage shot={peekShot} eager /></div>}
-          <div className="flex items-center justify-between gap-2 px-2.5 py-2 text-xs">
-            <span className="font-semibold text-gray-700 dark:text-gray-200">{formatFullDate(dayKeyToTime(peekCell.key))}</span>
-            <span className="font-bold tabular-nums text-indigo-600 dark:text-indigo-300">{formatNumber(peekCell.count)}</span>
+          <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs">
+            <span className="truncate font-semibold text-gray-700 dark:text-gray-200">{formatDay(dayKeyToTime(peekCell.key))}</span>
+            <span className="flex-none font-bold tabular-nums text-indigo-600 dark:text-indigo-300">{formatNumber(peekCell.count)}</span>
           </div>
         </div>
       )}
@@ -428,8 +501,6 @@ export const RhythmCard: React.FC<{ rhythm: number[][]; average: string; classNa
 };
 
 export const FootprintCalendar: React.FC<Props> = ({ granularity, stats, gallery, weekStart, selectedMonth, activeYear, onOpenDay, onDrillMonth }) => {
-  const [heatStyle, setHeatStyle] = useState<HeatStyle>(() => localStorage.getItem(HEAT_STYLE_KEY) === 'heat' ? 'heat' : 'mosaic');
-  useEffect(() => { localStorage.setItem(HEAT_STYLE_KEY, heatStyle); }, [heatStyle]);
   const counts = useMemo(() => new Map(stats.daily.map(point => [point.date, point.images])), [stats.daily]);
   const covers = useMemo(() => new Map((gallery?.days || []).map(day => [day.date, day.shots])), [gallery?.days]);
   const monthCovers = useMemo(() => new Map((gallery?.months || []).map(month => [month.month, month.cover])), [gallery?.months]);
@@ -468,32 +539,15 @@ export const FootprintCalendar: React.FC<Props> = ({ granularity, stats, gallery
   }
 
   const yearTotal = [...counts].reduce((sum, [key, value]) => key.startsWith(`${year}-`) ? sum + value : sum, 0);
-  const styleToggle = (
-    <div className="flex items-center gap-2.5">
-      {heatStyle === 'heat' && <Legend />}
-      <div role="group" aria-label={t('热力图显示模式')} className="inline-flex items-center gap-0.5 rounded-lg border border-gray-200/80 bg-gray-100/80 p-0.5 dark:border-gray-700/80 dark:bg-gray-800/80">
-        <button type="button" aria-pressed={heatStyle === 'mosaic'} aria-label={t('作品马赛克')} title={t('作品马赛克')} onClick={() => setHeatStyle('mosaic')}
-          className={`flex h-7 w-7 items-center justify-center rounded-md transition ${heatStyle === 'mosaic' ? 'bg-white text-indigo-600 shadow-sm dark:bg-gray-700 dark:text-indigo-300' : 'text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'}`}>
-          <ImageIcon className="h-3.5 w-3.5" />
-        </button>
-        <button type="button" aria-pressed={heatStyle === 'heat'} aria-label={t('色阶热力')} title={t('色阶热力')} onClick={() => setHeatStyle('heat')}
-          className={`flex h-7 w-7 items-center justify-center rounded-md transition ${heatStyle === 'heat' ? 'bg-white text-indigo-600 shadow-sm dark:bg-gray-700 dark:text-indigo-300' : 'text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'}`}>
-          <Grid3X3 className="h-3.5 w-3.5" />
-        </button>
-      </div>
-    </div>
-  );
 
   return (
     <div className="grid gap-4 lg:grid-cols-12">
-      <Panel index={0} className="flex flex-col justify-between gap-4 p-4 md:p-5 lg:col-span-8">
-        <div className="flex flex-col gap-4">
-          <PanelTitle icon={<CalendarDays />} title={String(year)} count={formatNumber(yearTotal)} action={styleToggle} />
-          <div className="hidden md:block">
-            <YearHeatmap year={year} counts={counts} covers={covers} selected={selected} heatStyle={heatStyle} onSelect={setSelected} />
-          </div>
+      <Panel index={0} className="flex flex-col gap-4 p-4 md:p-5 lg:col-span-8">
+        <PanelTitle icon={<CalendarDays />} title={String(year)} count={formatNumber(yearTotal)} action={<Legend />} />
+        <div className="hidden min-h-0 flex-1 flex-col md:flex">
+          <YearHeatmapWithBars year={year} counts={counts} covers={covers} selected={selected} onSelect={setSelected} />
         </div>
-        <div className="border-t border-gray-100 pt-3.5 dark:border-gray-800">
+        <div className="flex-none border-t border-gray-100 pt-3.5 dark:border-gray-800">
           <MonthRibbon year={year} counts={counts} covers={monthCovers} onDrill={onDrillMonth} />
         </div>
       </Panel>
