@@ -320,71 +320,67 @@ export const OutpaintCanvasStage: React.FC<OutpaintCanvasStageProps> = ({
         </div>
 
         {/* 快捷方位按钮 */}
-        <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-          {deltaW > 0 ? (
-            <div>
-              <span className="mb-1 block text-micro font-semibold text-gray-500 dark:text-gray-400">{t("水平位置 (多出 {0}px)", [deltaW])}</span>
-              <div className="grid grid-cols-3 gap-1">
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => setHorizontalAlign('left')}
-                  className={`rounded border px-1.5 py-1 text-micro font-medium transition ${expansion.left === 0 ? 'border-indigo-500 bg-indigo-50 text-indigo-700 font-bold dark:border-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300' : 'appearance-group border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300'}`}
-                >
-                  {t("靠左")}</button>
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => setHorizontalAlign('center')}
-                  className={`rounded border px-1.5 py-1 text-micro font-medium transition ${expansion.left > 0 && expansion.right > 0 ? 'border-indigo-500 bg-indigo-50 text-indigo-700 font-bold dark:border-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300' : 'appearance-group border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300'}`}
-                >
-                  {t("居中")}</button>
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => setHorizontalAlign('right')}
-                  className={`rounded border px-1.5 py-1 text-micro font-medium transition ${expansion.right === 0 ? 'border-indigo-500 bg-indigo-50 text-indigo-700 font-bold dark:border-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300' : 'appearance-group border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300'}`}
-                >
-                  {t("靠右")}</button>
+        {(deltaW > 0 || deltaH > 0) && (
+          <div className={`mt-3 grid grid-cols-1 gap-2 ${deltaW > 0 && deltaH > 0 ? 'sm:grid-cols-2' : ''}`}>
+            {deltaW > 0 && (
+              <div>
+                <span className="mb-1 block text-micro font-semibold text-gray-500 dark:text-gray-400">{t("水平位置 (多出 {0}px)", [deltaW])}</span>
+                <div className="grid grid-cols-3 gap-1">
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => setHorizontalAlign('left')}
+                    className={`rounded border px-1.5 py-1 text-micro font-medium transition ${expansion.left === 0 ? 'border-indigo-500 bg-indigo-50 text-indigo-700 font-bold dark:border-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300' : 'appearance-group border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300'}`}
+                  >
+                    {t("靠左")}</button>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => setHorizontalAlign('center')}
+                    className={`rounded border px-1.5 py-1 text-micro font-medium transition ${expansion.left > 0 && expansion.right > 0 ? 'border-indigo-500 bg-indigo-50 text-indigo-700 font-bold dark:border-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300' : 'appearance-group border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300'}`}
+                  >
+                    {t("居中")}</button>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => setHorizontalAlign('right')}
+                    className={`rounded border px-1.5 py-1 text-micro font-medium transition ${expansion.right === 0 ? 'border-indigo-500 bg-indigo-50 text-indigo-700 font-bold dark:border-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300' : 'appearance-group border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300'}`}
+                  >
+                    {t("靠右")}</button>
+                </div>
               </div>
-            </div>
-          ) : (
-            <div className="flex items-center text-micro text-gray-400">
-              {t("水平已填满（无多余宽度）")}</div>
-          )}
+            )}
 
-          {deltaH > 0 ? (
-            <div>
-              <span className="mb-1 block text-micro font-semibold text-gray-500 dark:text-gray-400">{t("垂直位置 (多出 {0}px)", [deltaH])}</span>
-              <div className="grid grid-cols-3 gap-1">
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => setVerticalAlign('top')}
-                  className={`rounded border px-1.5 py-1 text-micro font-medium transition ${expansion.top === 0 ? 'border-indigo-500 bg-indigo-50 text-indigo-700 font-bold dark:border-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300' : 'appearance-group border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300'}`}
-                >
-                  {t("靠顶")}</button>
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => setVerticalAlign('center')}
-                  className={`rounded border px-1.5 py-1 text-micro font-medium transition ${expansion.top > 0 && expansion.bottom > 0 ? 'border-indigo-500 bg-indigo-50 text-indigo-700 font-bold dark:border-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300' : 'appearance-group border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300'}`}
-                >
-                  {t("居中")}</button>
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => setVerticalAlign('bottom')}
-                  className={`rounded border px-1.5 py-1 text-micro font-medium transition ${expansion.bottom === 0 ? 'border-indigo-500 bg-indigo-50 text-indigo-700 font-bold dark:border-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300' : 'appearance-group border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300'}`}
-                >
-                  {t("靠底")}</button>
+            {deltaH > 0 && (
+              <div>
+                <span className="mb-1 block text-micro font-semibold text-gray-500 dark:text-gray-400">{t("垂直位置 (多出 {0}px)", [deltaH])}</span>
+                <div className="grid grid-cols-3 gap-1">
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => setVerticalAlign('top')}
+                    className={`rounded border px-1.5 py-1 text-micro font-medium transition ${expansion.top === 0 ? 'border-indigo-500 bg-indigo-50 text-indigo-700 font-bold dark:border-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300' : 'appearance-group border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300'}`}
+                  >
+                    {t("靠顶")}</button>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => setVerticalAlign('center')}
+                    className={`rounded border px-1.5 py-1 text-micro font-medium transition ${expansion.top > 0 && expansion.bottom > 0 ? 'border-indigo-500 bg-indigo-50 text-indigo-700 font-bold dark:border-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300' : 'appearance-group border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300'}`}
+                  >
+                    {t("居中")}</button>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => setVerticalAlign('bottom')}
+                    className={`rounded border px-1.5 py-1 text-micro font-medium transition ${expansion.bottom === 0 ? 'border-indigo-500 bg-indigo-50 text-indigo-700 font-bold dark:border-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300' : 'appearance-group border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300'}`}
+                  >
+                    {t("靠底")}</button>
+                </div>
               </div>
-            </div>
-          ) : (
-            <div className="flex items-center text-micro text-gray-400">
-              {t("垂直已填满（无多余高度）")}</div>
-          )}
-        </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -323,7 +323,7 @@ export const BubbleAnchorEditor: React.FC<{
       value={anchor.bubbleText || ''}
       onClick={e => e.stopPropagation()}
       onChange={e => onChangeText(e.target.value)}
-      placeholder={dialogueMode === 'ai-text' ? t('短台词（直出）') : t('台词内容（画布上双击气泡也可直接编辑）')}
+      placeholder={dialogueMode === 'ai-text' ? t('短台词（直出）') : t('输入台词…')}
       className="w-full rounded border border-gray-200 bg-white px-2 py-1 text-[11px] dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
     />
     <div className="grid grid-cols-4 gap-1">

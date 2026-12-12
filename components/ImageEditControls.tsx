@@ -406,10 +406,7 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
                 onClick={() => onManualMaskEditingChange(!manualMaskEditing)}
                 className="appearance-group flex w-full items-center justify-between gap-3 rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-left text-xs font-semibold text-gray-600 transition hover:border-indigo-300 disabled:cursor-not-allowed disabled:opacity-60 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 dark:hover:border-indigo-700"
               >
-                <span>
-                  <span className="block">{t("手动调整蒙版")}</span>
-                  <span className="mt-0.5 block text-micro font-normal text-gray-400">{t("自动蒙版：新增区域 + 32px 接缝")}</span>
-                </span>
+                <span>{t("手动调整蒙版")}</span>
                 <span className={`relative h-5 w-9 flex-none rounded-full transition-colors ${manualMaskEditing ? 'bg-indigo-500' : 'bg-gray-300 dark:bg-gray-700'}`}>
                   <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${manualMaskEditing ? 'translate-x-4' : 'translate-x-0'}`} />
                 </span>
@@ -552,7 +549,6 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
               <button type="button" disabled={isBusy} onClick={() => onDraftChange({ imageToImageSizeMode: 'custom', params: { ...selectableParams, width: snapped.width, height: snapped.height } })} className="mobile-touch rounded-lg border border-amber-400 px-2 py-1 text-xs font-semibold disabled:opacity-40 dark:border-amber-700">{t("使用最近合法尺寸 {0} × {1}", [snapped.width, snapped.height])}</button>
             </div>;
           })()}
-          {sizeMode !== 'original' && <div className="text-gray-500 dark:text-gray-400">{t("等比保留底图，留边按透明设置填充")}</div>}
         </div>}
         <ChainEditorParams params={selectableParams} prompt={draft.prompt} setParams={params => onDraftChange({ params })} canEdit={!isBusy} markChange={() => undefined} hideResolution mode={operation} forceEmptySeed={forceEmptySeed} onForceEmptySeedChange={onForceEmptySeedChange} enforceFreeStepLimit={enforceFreeStepLimit} />
       </LabModuleSection>

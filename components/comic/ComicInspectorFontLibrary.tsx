@@ -68,9 +68,6 @@ export const ComicInspectorFontLibrary: React.FC<ComicInspectorFontLibraryProps>
 
       {fontManagerOpen && (
         <div className="space-y-1.5 rounded-xl border border-gray-200/80 bg-gray-50/70 p-2 dark:border-gray-800 dark:bg-gray-800/40">
-          <p className="text-[10px] text-gray-500 dark:text-gray-400">
-            {t('开源商用字体，支持批量导入 .ttf / .otf / .woff2')}
-          </p>
           {fontCatalog.fonts.map(font => {
             const isBusy = downloadingFontId === font.id || font.downloading;
             const isDefault = defaultFontId === font.id;

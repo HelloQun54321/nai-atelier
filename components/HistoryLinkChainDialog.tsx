@@ -113,7 +113,7 @@ export const HistoryLinkChainDialog: React.FC<HistoryLinkChainDialogProps> = ({
           <div className="flex-1 overflow-y-auto p-3">
             {styleChains.length === 0 ? (
               <p className="py-10 text-center text-sm text-gray-500 dark:text-gray-400">
-                {t('还没有已保存的风格串，请先在实验室保存一条风格串')}
+                {t('暂无风格串')}
               </p>
             ) : filtered.length === 0 ? (
               <p className="py-10 text-center text-sm text-gray-500 dark:text-gray-400">

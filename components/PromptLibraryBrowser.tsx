@@ -767,7 +767,6 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
           ) : (
             <EmptyState
               title={t(entries.length ? '没有匹配的提示词' : '提示词库还是空的')}
-              hint={t(entries.length ? '换个关键词，或清除筛选。' : '粘贴收录提示词。')}
               action={emptyFiltersActive ? <ToolbarButton onClick={resetAllFilters}>{t('清除筛选')}</ToolbarButton> : undefined}
             />
           )}

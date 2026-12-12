@@ -162,8 +162,8 @@ export function WisdomSyncToolbar({
           </>
         ) : sync.view === 'pending' ? (
           <>
-            <p className="leading-relaxed text-gray-500 dark:text-gray-400" title={t('正文与封面保存成功后自动进入同步记录')}>
-              {t(isBaiBai ? '在酒馆连接器点击「立即同步」写入，完成后请刷新酒馆页面' : '在智绘姬点击「立即同步」接收')}
+            <p className="leading-relaxed text-gray-500 dark:text-gray-400">
+              {t('等待连接器同步')}
             </p>
             {sync.pending.length > 0 && (
               <>

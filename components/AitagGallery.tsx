@@ -1761,7 +1761,6 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
           <FilterToggleButton active={excludeVibe} onClick={() => changeLocalFilter(() => setExcludeVibe(!excludeVibe))}>{t('排除氛围参考')}</FilterToggleButton>
           <FilterToggleButton active={excludePrecise} onClick={() => changeLocalFilter(() => setExcludePrecise(!excludePrecise))}>{t('排除精准参考')}</FilterToggleButton>
         </div>
-        <p className="text-xs leading-5 text-gray-500 dark:text-gray-400">{t('按首图生成信息筛选')}</p>
       </div>
     </>;
   };

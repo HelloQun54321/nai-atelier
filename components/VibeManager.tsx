@@ -671,7 +671,7 @@ export const VibeManager: React.FC<VibeManagerProps> = ({
     const accepted = await confirmAction({
       rememberKey: 'vibe.archive',
       title: '归档这个氛围参考？',
-      message: '它会从当前资料库隐藏，但编码和文件仍会保留，已有风格串与历史仍可复现。氛围参考被用作创作依据时不能直接删除，所以先归档；确认不再需要后再在归档里永久删除。',
+      message: t('从列表隐藏，不影响已有引用，随时可恢复或在已归档中永久删除。'),
       confirmLabel: '归档', tone: 'danger',
     });
     if (!accepted) return;

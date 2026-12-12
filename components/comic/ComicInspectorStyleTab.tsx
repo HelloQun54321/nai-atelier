@@ -256,11 +256,6 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
                 </button>
               ))}
             </div>
-            {draft.colorMode === 'monochrome' && (
-              <p className="mt-1 text-[11px] text-gray-500 dark:text-gray-400">
-                {t('生图时自动剥离彩色词并压制色相')}
-              </p>
-            )}
           </div>
         </div>
 
@@ -422,11 +417,6 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
                       className="w-full accent-indigo-600 disabled:opacity-40"
                     />
                   </label>
-                  {isMedium && (
-                    <p className="text-[10px] text-gray-400">
-                      {t('V5 Medium 固定 14 步与 Euler Ancestral')}
-                    </p>
-                  )}
                 </>
               );
             })()}

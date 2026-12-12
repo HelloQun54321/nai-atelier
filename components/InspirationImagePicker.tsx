@@ -168,8 +168,7 @@ export const InspirationImagePicker: React.FC<InspirationImagePickerProps> = ({ 
           ) : filteredItems.length === 0 ? (
             <div className="flex min-h-64 flex-col items-center justify-center gap-1 text-sm text-gray-500 dark:text-gray-400">
               <Folder className="h-8 w-8 text-gray-300 dark:text-gray-700 mb-1" />
-              <span>{t("没有找到匹配的收藏图片")}</span>
-              {items.length === 0 && <span className="text-micro text-gray-400">{t("可在收藏库中收藏或上传图片")}</span>}
+              <span>{items.length === 0 ? t("收藏库为空") : t("没有找到匹配的收藏图片")}</span>
             </div>
           ) : (
             <div className="operation-card-grid grid items-start gap-3">

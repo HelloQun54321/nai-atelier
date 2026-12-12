@@ -194,6 +194,15 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
     setPageMenuOpen(false);
   };
 
+  const hasToolOptions =
+    activeTool === 'brush'
+    || activeTool === 'eraser'
+    || activeTool === 'bubble'
+    || activeTool === 'sticker'
+    || activeTool === 'slice'
+    || activeTool === 'draw-panel'
+    || (activeTool === 'frame-image' && Boolean(activePanel?.image?.url));
+
   return (
     <header className="appearance-panel relative z-30 flex flex-none flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-gray-200/80 bg-white/90 px-3 py-1.5 backdrop-blur-md dark:border-gray-800/80 dark:bg-gray-900/90">
       {/* 左区：作品条开关 + 书架 + 页面标题 + 规格/模板入口 */}
@@ -258,7 +267,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
       </div>
 
       {/* 中区：仅在启用具体画布工具（画笔/气泡/贴纸/切格/移图等）时按需展示对应选项，默认态留白清爽 */}
-      {activeTool !== 'select' && (
+      {hasToolOptions && (
       <div className="hidden min-w-0 flex-1 items-center gap-2 border-l border-gray-200/90 pl-3 text-xs dark:border-gray-800 lg:flex">
         {(activeTool === 'brush' || activeTool === 'eraser') && (
           <>
@@ -440,45 +449,34 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
               />
               <span className="w-8 font-mono text-[11px]">{draft.gutterPx}px</span>
             </label>
-            <span className="text-[11px] text-gray-400">{t('吸边可拐弯折线切 · 拖线一刀切 · Shift 锁 45°')}</span>
           </>
         )}
 
-        {activeTool === 'frame-image' && (
-          activePanel?.image?.url ? (
-            <>
-              <span className="font-semibold text-gray-600 dark:text-gray-300">{t('格内构图')} · {activePanel.name}</span>
-              <label className="flex items-center gap-1.5 text-gray-500 dark:text-gray-400">
-                <span>{t('缩放')}</span>
-                <input
-                  type="range"
-                  min={50}
-                  max={400}
-                  value={Math.round((activePanel.image.scale || 1) * 100)}
-                  onChange={e => onUpdateActivePanelImage?.({ scale: Number(e.target.value) / 100 })}
-                  className="w-24 accent-indigo-600"
-                />
-                <span className="w-10 font-mono text-[11px]">{Math.round((activePanel.image.scale || 1) * 100)}%</span>
-              </label>
-              <button
-                type="button"
-                onClick={() => onUpdateActivePanelImage?.({ reset: true })}
-                className="inline-flex items-center gap-1 rounded-md border border-gray-200 px-2 py-0.5 text-[11px] text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
-              >
-                <RotateCcw className="h-3 w-3" /> {t('归位')}
-              </button>
-            </>
-          ) : (
-            <span className="text-[11px] text-gray-400">{t('拖拽画格调整构图')}</span>
-          )
+        {activeTool === 'frame-image' && activePanel?.image?.url && (
+          <>
+            <span className="font-semibold text-gray-600 dark:text-gray-300">{t('格内构图')} · {activePanel.name}</span>
+            <label className="flex items-center gap-1.5 text-gray-500 dark:text-gray-400">
+              <span>{t('缩放')}</span>
+              <input
+                type="range"
+                min={50}
+                max={400}
+                value={Math.round((activePanel.image.scale || 1) * 100)}
+                onChange={e => onUpdateActivePanelImage?.({ scale: Number(e.target.value) / 100 })}
+                className="w-24 accent-indigo-600"
+              />
+              <span className="w-10 font-mono text-[11px]">{Math.round((activePanel.image.scale || 1) * 100)}%</span>
+            </label>
+            <button
+              type="button"
+              onClick={() => onUpdateActivePanelImage?.({ reset: true })}
+              className="inline-flex items-center gap-1 rounded-md border border-gray-200 px-2 py-0.5 text-[11px] text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
+            >
+              <RotateCcw className="h-3 w-3" /> {t('归位')}
+            </button>
+          </>
         )}
 
-        {activeTool === 'hand' && (
-          <span className="truncate text-[11px] text-gray-400">{t('拖拽平移 · Ctrl+滚轮缩放')}</span>
-        )}
-        {activeTool === 'zoom' && (
-          <span className="truncate text-[11px] text-gray-400">{t('点击放大 · Alt+点击缩小')}</span>
-        )}
         {activeTool === 'draw-panel' && (
           <div className="flex items-center gap-1.5">
             <span className="font-semibold text-gray-600 dark:text-gray-300">{t('绘制模式')}</span>
@@ -499,9 +497,6 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
               {t('叠加画框 (Shift+R)')}
             </button>
           </div>
-        )}
-        {activeTool === 'text' && (
-          <span className="truncate text-[11px] text-gray-400">{t('点击放置 · 双击编辑')}</span>
         )}
       </div>
       )}
@@ -850,7 +845,6 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                           className={draft.width > draft.height ? 'aspect-[4/3] w-full' : 'aspect-[3/4] w-24'}
                         />
                         <div className="w-full truncate text-xs font-bold text-gray-800 dark:text-gray-100">{t(tpl.label)}</div>
-                        <div className="line-clamp-2 text-[11px] text-gray-500 dark:text-gray-400">{t(tpl.description)}</div>
                         <div className="text-[10px] font-medium text-indigo-600 dark:text-indigo-300">{t('{0} 格', [tpl.panelCount])}</div>
                       </button>
                     ))}

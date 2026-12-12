@@ -114,7 +114,7 @@ const PromptLibraryCoverSettingsDialogContent: React.FC<PromptLibraryCoverSettin
           enforceFreeStepLimit={enforceFreeStepLimit}
           recommendedTemplate={recommendedTemplate}
           promptLabel="公共提示词（{content} 为条目正文位置）"
-          characterHint="自动接在正文之后；也可在公共提示词里用 {character} 指定位置"
+          characterHint="可用 {character} 定位"
           onBusyChange={setPresetBusy}
         /></fieldset>}
         {validationError && <p role="alert" className="mt-2 break-words text-xs text-red-600 dark:text-red-300">{t(validationError)}</p>}

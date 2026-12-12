@@ -427,7 +427,7 @@ describe('风格串列表的酒馆筛选交互', () => {
     expect(screen.getByText('风格 B')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '筛选' }));
     expect(screen.queryByRole('button', { name: '我的标签' })).toBeNull();
-    expect(screen.getByText('暂无自定义标签，可在卡片铅笔中添加')).toBeTruthy();
+    expect(screen.getByText('暂无自定义标签')).toBeTruthy();
   });
 
   it('导入新增大量标签可搜索并滚动；标签减少后隐藏搜索不会残留不可见条件', () => {

@@ -681,7 +681,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
 
           {aiPage.anchors.length === 0 ? (
             <p className="rounded-lg border border-dashed border-gray-200 px-3 py-3 text-center text-[11px] text-gray-400 dark:border-gray-700">
-              {t('暂无定位点，可点击 AI 编排或手动添加')}
+              {t('暂无定位点')}
             </p>
           ) : (
             <div className="space-y-1.5">
@@ -801,25 +801,18 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
             </span>
           </summary>
           <div className="space-y-2.5 border-t border-gray-200/70 px-2.5 pt-2.5 pb-2.5 dark:border-gray-800">
-            <div className="space-y-1.5">
-              <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-gray-800 dark:text-gray-100">
-                <input
-                  type="checkbox"
-                  checked={lockMode !== 'txt2img'}
-                  onChange={e => onUpdateAiPage(cur => ({
-                    ...cur,
-                    layoutLockMode: e.target.checked ? 'infill' : 'txt2img',
-                  }), true)}
-                  className="rounded accent-indigo-600"
-                />
-                <span>{t('严格按画布框线出图')}</span>
-              </label>
-              <p className="text-[10px] leading-relaxed text-gray-500 dark:text-gray-400">
-                {lockMode !== 'txt2img'
-                  ? t('按你画好的格线精准填充，斜切与叠框不跑形')
-                  : t('画布格与锚点仅作位置参考，具体分格与框线由 AI 自由发挥')}
-              </p>
-            </div>
+            <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-gray-800 dark:text-gray-100">
+              <input
+                type="checkbox"
+                checked={lockMode !== 'txt2img'}
+                onChange={e => onUpdateAiPage(cur => ({
+                  ...cur,
+                  layoutLockMode: e.target.checked ? 'infill' : 'txt2img',
+                }), true)}
+                className="rounded accent-indigo-600"
+              />
+              <span>{t('严格按画布框线出图')}</span>
+            </label>
 
             {isLocked && (
               <div className="grid grid-cols-2 gap-1.5">
@@ -1068,7 +1061,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
             {inpaintDraft && (
               <div className="space-y-2.5 rounded-xl border border-rose-200/80 bg-rose-50/30 p-2.5 dark:border-rose-900/60 dark:bg-rose-950/20">
                 <div className="space-y-1">
-                  <span className="block text-[11px] font-medium text-gray-600 dark:text-gray-300">{t('快选目标格（或直接在画布拖红框）')}</span>
+                  <span className="block text-[11px] font-medium text-gray-600 dark:text-gray-300">{t('目标格')}</span>
                   <div className="flex flex-wrap gap-1">
                     {aiPage.guidePanels.map((gp, idx) => (
                       <button

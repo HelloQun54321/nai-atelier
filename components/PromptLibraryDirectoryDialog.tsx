@@ -84,7 +84,6 @@ export function PromptLibraryDirectoryDialog({ state, editingId, initialParentId
           </optgroup>
         ))}
       </select>
-      <p className="mt-1.5 text-xs text-gray-400 dark:text-gray-500">{t('供随机搭配、实验室分栏与 AI 识别使用；未单独指定的子目录和片段自动继承。')}</p>
     </label>
     <details className="mt-3 text-xs text-gray-500">
       <summary className="cursor-pointer">{t('目录目标范围')}</summary>

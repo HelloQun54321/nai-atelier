@@ -210,7 +210,6 @@ const ChainArtistContent: React.FC<Props> = ({ knownArtists, source, blocked, on
           <div><div className="mb-2 flex items-center justify-between text-xs"><span>{t('自定义标签')}</span>{selectedTags.size > 0 && <button type="button" className="mobile-touch px-2 text-gray-500" onClick={() => setSelectedTags(new Set())}>{t('清除标签筛选')}</button>}</div>
             {customTags.length > 12 && <ToolbarSearch aria-label={t('搜索自定义标签')} placeholder={t('搜索标签')} value={tagSearch} onChange={event => setTagSearch(event.target.value)} />}
             {!customTags.length ? <p className="text-xs text-gray-500">{t('暂无自定义标签')}</p> : <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">{tagOptions.map(tag => <button key={tag} type="button" aria-pressed={selectedTags.has(tag)} onClick={() => setSelectedTags(current => { const next = new Set(current); if (next.has(tag)) next.delete(tag); else next.add(tag); return next; })} className={`mobile-touch rounded-full px-3 py-1.5 text-xs ${selectedTags.has(tag) ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300' : 'appearance-group bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300'}`}>{tag}</button>)}{!tagOptions.length && <p className="text-xs text-gray-500">{t('没有匹配的标签')}</p>}</div>}
-            {selectedTags.size > 1 && <p className="mt-2 text-xs text-gray-500">{t('同时包含所选标签')}</p>}
           </div>
         </div>
       </AnchoredToolbarPopover>}

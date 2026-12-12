@@ -99,6 +99,5 @@ export const KeyUsageSection: React.FC<Props> = ({ rows, period, periodPicker, i
               {columns}{renderRows(historicalRows)}
             </details>}
           </>}
-    <p className="mt-2 text-micro leading-5 text-gray-400 dark:text-gray-500">{t('费用为本地估算，“—”表示未记录')}</p>
   </section>;
 };

@@ -822,7 +822,7 @@ export const PromptLibrary: React.FC<PromptLibraryInternalProps> = ({
             />
           )}
           {tagOptions.length === 0 ? (
-            countsPending ? <PromptLibraryReadStatus chainsLoading={chainsLoading} chainsError={chainsError} onRetryChains={onRetryChains} /> : <p className="text-xs text-gray-400">{t('还没有标签，可在详情里添加')}</p>
+            countsPending ? <PromptLibraryReadStatus chainsLoading={chainsLoading} chainsError={chainsError} onRetryChains={onRetryChains} /> : <p className="text-xs text-gray-400">{t('暂无标签')}</p>
           ) : (
             <div className="max-h-64 space-y-2 overflow-y-auto">
               {PROMPT_PURPOSE_GROUPS.map(group => {
@@ -846,7 +846,6 @@ export const PromptLibrary: React.FC<PromptLibraryInternalProps> = ({
               {visibleTagOptions.length === 0 && <p className="py-1 text-xs text-gray-400">{t('没有匹配的标签')}</p>}
             </div>
           )}
-          {selectedTags.size > 1 && <p className="text-xs text-gray-400">{t('只显示同时包含全部所选标签的{0}', [t(config.itemNoun)])}</p>}
           <FilterPanelFooter onReset={selectedTags.size > 0 || favoritesFilter?.active ? () => { setSelectedTags(new Set()); if (favoritesFilter?.active) favoritesFilter.onToggle(); resetScroll(); } : undefined}>
             <ToolbarButton onClick={() => coverActions.openCoverSettings()}>{t('封面生成设置')}</ToolbarButton>
           </FilterPanelFooter>
@@ -876,7 +875,6 @@ export const PromptLibrary: React.FC<PromptLibraryInternalProps> = ({
       className="py-20"
       icon={<Icon className="h-8 w-8" aria-hidden="true" />}
       title={items.length ? t('没有找到符合条件的{0}', [t(config.itemNoun)]) : t(config.emptyTitle)}
-      hint={items.length ? t('换个关键词，或清除标签筛选。') : t(config.emptyHint)}
       action={items.length ? <ToolbarButton onClick={() => { setQuery(''); setSelectedTags(new Set()); resetScroll(); }}>{t('清除筛选')}</ToolbarButton> : undefined}
     />
   );
@@ -1394,7 +1392,7 @@ export const PromptLibrary: React.FC<PromptLibraryInternalProps> = ({
   );
 };
 
-const ALL_CONFIG: PromptLibraryKindConfig = {...PROMPT_LIBRARY_KINDS.appearance, type: ['appearance','wardrobe','pose','expression','scene','camera'], title:'图片提示词库', itemNoun:'提示词', emptyTitle:'图片提示词库还是空的', hideActions:true, emptyHint:'选择分类后可新建或生成提示词。'};
+const ALL_CONFIG: PromptLibraryKindConfig = {...PROMPT_LIBRARY_KINDS.appearance, type: ['appearance','wardrobe','pose','expression','scene','camera'], title:'图片提示词库', itemNoun:'提示词', emptyTitle:'图片提示词库还是空的', hideActions:true};
 const GENERAL_CONFIG: PromptLibraryKindConfig = { ...PROMPT_LIBRARY_KINDS.appearance, general: true, type: 'preset', title: '通用', itemNoun: '片段', defaultName: '新片段', createLabel: '新建片段', emptyTitle: '通用片段还是空的', facets: [] };
 export type PromptLibraryEntryEditorProps = Omit<PromptLibraryProps, 'embedded' | 'toolbarSlot'> & {
   entry: PromptChain;
@@ -1476,7 +1474,7 @@ const LegacyPromptLibraryHub: React.FC<PromptLibraryProps> = props => {
   </div>;
 };
 
-const DIRECTORY_CONFIG: PromptLibraryKindConfig = { ...GENERAL_CONFIG, title: '片段', emptyTitle: '还没有片段', emptyHint: '新建片段或使用 AI 生成片段。', generateLabel: 'AI 生成片段', briefLabel: '描述你想要的内容', briefPlaceholder: '描述要生成的提示词内容', generateHint: '', facets: [] };
+const DIRECTORY_CONFIG: PromptLibraryKindConfig = { ...GENERAL_CONFIG, title: '片段', emptyTitle: '还没有片段', generateLabel: 'AI 生成片段', briefLabel: '描述你想要的内容', briefPlaceholder: '描述要生成的提示词内容', generateHint: '', facets: [] };
 const MANAGER_DIRECTORY_KEY = 'nai-prompt-library-manager-directory';
 
 const DirectoryPromptLibraryHub: React.FC<PromptLibraryProps> = props => {
@@ -1532,7 +1530,7 @@ const DirectoryPromptLibraryHub: React.FC<PromptLibraryProps> = props => {
   const currentPath = allSelected ? t('全部') : unclassified ? t('未归类') : selectedIds.map(id => getPromptLibraryDirectoryPath(directories, id).map(node => node.name).join(' / ')).join('、');
   const categoryToggle = <ToolbarButton data-agent-action="browse" aria-label={t(expanded ? '收起目录' : '展开目录')} title={[t(expanded ? '收起目录' : '展开目录'), currentPath].join(' · ')} aria-expanded={expanded} aria-controls={navigationId} active={expanded || !allSelected || unclassified} onClick={toggleDirectories} className="!px-2.5 md:!px-3"><Folder className="h-4 w-4" /><span className="hidden max-w-24 truncate md:inline">{currentPath}</span></ToolbarButton>;
   const navigation = expanded && <div className="min-h-0 min-w-0 shrink-0 md:flex md:w-60 md:flex-col md:overflow-hidden"><PromptLibraryDirectoryNavigation id={navigationId} state={directories} entries={fragments} countsPending={countsPending} selectedIds={selectedIds} allSelected={allSelected} unclassified={unclassified} expanded={expanded} embedded onCreate={library.onCreateDirectory} onRename={library.onRenameDirectory} onDelete={library.onDeleteDirectory} onMove={library.onMoveDirectory} onRequestClose={() => setDirectoriesOpen(false)} disabled={library.directoriesBusy} onSelect={selection => { void select(selection.directoryIds, selection.allDirectories, selection.unclassified); }} /></div>;
-  return <PromptLibrary {...props} chains={chains} requestCloseRef={undefined} config={favoritesOnly && favorites.status !== 'ready' ? { ...DIRECTORY_CONFIG, emptyTitle: favorites.status === 'error' ? '收藏库加载失败，请稍后重试' : '加载中…', emptyHint: '' } : DIRECTORY_CONFIG} dynamicDirectories initialDirectoryIds={allSelected || unclassified ? [] : selectedIds} directorySelectionKey={selectionKey} favoritesFilter={{ active: favoritesOnly, onToggle: toggleFavoritesOnly }} directoryNavigation={navigation} categoryToggle={categoryToggle} registerLeaveGuard={guard => { leaveGuard.current = guard; return () => { leaveGuard.current = null; }; }} />;
+  return <PromptLibrary {...props} chains={chains} requestCloseRef={undefined} config={favoritesOnly && favorites.status !== 'ready' ? { ...DIRECTORY_CONFIG, emptyTitle: favorites.status === 'error' ? '收藏库加载失败，请稍后重试' : '加载中…' } : DIRECTORY_CONFIG} dynamicDirectories initialDirectoryIds={allSelected || unclassified ? [] : selectedIds} directorySelectionKey={selectionKey} favoritesFilter={{ active: favoritesOnly, onToggle: toggleFavoritesOnly }} directoryNavigation={navigation} categoryToggle={categoryToggle} registerLeaveGuard={guard => { leaveGuard.current = guard; return () => { leaveGuard.current = null; }; }} />;
 };
 
 export const PromptLibraryHub: React.FC<PromptLibraryProps> = props => usePromptLibrary()?.directories ? <DirectoryPromptLibraryHub {...props} /> : <LegacyPromptLibraryHub {...props} />;

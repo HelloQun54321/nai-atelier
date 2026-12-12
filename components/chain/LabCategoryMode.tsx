@@ -465,7 +465,7 @@ export function LabCategoryMode({ tab, base, negative, sections, layout, charact
 
         {characterTools && characterTools.params.useCoords === true && positionOpen && <CharacterPositionStage characters={characters} freeform={Boolean(characterTools.freeformPosition)} width={characterTools.params.width} height={characterTools.params.height} canEdit={!disabled} useCoords={characterTools.params.useCoords === true} onPosition={(index, position) => { characterTools.setParams({ ...characterTools.params, useCoords: true, characters: (characterTools.params.characters || []).map((item, itemIndex) => itemIndex === index ? { ...item, ...position } : item) }); characterTools.onSettingsChange?.(); }} />}
 
-        {characters.length === 0 && <div className="py-4 text-center text-xs text-gray-400">{t('暂无角色，点击上方添加')}</div>}
+        {characters.length === 0 && <div className="py-4 text-center text-xs text-gray-400">{t('暂无角色')}</div>}
 
         {characters.map((character, index) => {
           if (index !== shownCharacterIndex) return null;

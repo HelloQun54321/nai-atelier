@@ -102,11 +102,11 @@ it('加载状态：普通画师目录分页未完成不能显示不可用，真�
   mocks.page.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
   setup();
   await waitFor(() => expect(mocks.page).toHaveBeenCalled());
-  expect(screen.queryByText('画师目录不可用，请在全局设置更新 Tag 词库。')).toBeNull();
+  expect(screen.queryByText('画师目录不可用')).toBeNull();
   expect(screen.queryByText('没有匹配的画师')).toBeNull();
   expect(screen.getByText('加载中…')).toBeTruthy();
   await act(async () => fail(new Error('合成分页失败')));
-  expect(await screen.findByText('画师目录不可用，请在全局设置更新 Tag 词库。')).toBeTruthy();
+  expect(await screen.findByText('画师目录不可用')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '重试' }));
   expect(await screen.findByRole('button', { name: /选择画师：alpha[ _]artist/ })).toBeTruthy();
 });
@@ -126,7 +126,7 @@ it('加载状态：已有画师卡片刷新期间及失败后保留，成功空�
   mocks.page.mockResolvedValueOnce({ entries: [], page: 0, pageCount: 0, pageSize: 100, total: 0 });
   fireEvent.click(within(error).getByRole('button', { name: '重试' }));
   expect(await screen.findByText('没有匹配的画师')).toBeTruthy();
-  expect(screen.queryByText('画师目录不可用，请在全局设置更新 Tag 词库。')).toBeNull();
+  expect(screen.queryByText('画师目录不可用')).toBeNull();
 });
 
 it('加载状态：使用筛选不能把样张刷新读取或失败遮成无匹配', async () => {
@@ -384,7 +384,7 @@ it('V5 Full 状态与目录都须确认Full，自建Curated与缓存Curated不�
   expect(screen.getByTestId('cover-alpha artist').getAttribute('data-own-ids')).toBe('full'); expect(screen.getByTestId('cover-beta artist').getAttribute('data-own-ids')).toBe('medium');
   expect(screen.queryByTestId('cover-missing artist')).toBeNull(); expect(sampleCards()).toHaveLength(2);
   fireEvent.click(screen.getByRole('button', { name: /^筛选/ }));
-  expect(await screen.findByText('旧 Curated 样张已保留，不计入 Full 浏览')).toBeTruthy();
+  expect(await screen.findByText('已忽略旧 Curated 样张')).toBeTruthy();
   expect(curated.params.model).toBe('nai-diffusion-5-curated'); expect(mocks.generatedSamples).toHaveLength(1);
 });
 
@@ -1386,7 +1386,7 @@ it('全目录搜索失败显示错误，重试后恢复真实结果', async () =
 it('画师目录首次加载失败显示错误与重试，重试后恢复列表', async () => {
   mocks.page.mockRejectedValueOnce(new Error('合成目录失败'));
   setup(); await screen.findByTestId('cover-alpha artist'); disableSampleFilter();
-  expect(await screen.findByText('画师目录不可用，请在全局设置更新 Tag 词库。')).toBeTruthy();
+  expect(await screen.findByText('画师目录不可用')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '重试' }));
   await waitFor(() => expect(sampleCards().map(card => card.getAttribute('aria-label'))).toContain('选择画师：alpha artist'));
 });

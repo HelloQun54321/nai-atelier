@@ -225,7 +225,7 @@ export const ImageTaggerPanel: React.FC<ImageTaggerPanelProps> = ({ open, onClos
   }}>
     <div className="operation-dialog flex flex-col border border-gray-200 bg-white shadow-2xl dark:border-gray-800 dark:bg-gray-950">
       <header className="flex h-14 flex-none items-center justify-between border-b border-gray-200 px-4 dark:border-gray-800">
-        <div><h2 className="text-sm font-black">{contextual ? t("识别图片 Tag") : t("图片反推 Danbooru Tag")}</h2><p className="text-micro text-gray-500">{t("{0} · 本地处理", [t(selectedModel?.label) || 'WD Tagger V3'])}</p></div>
+        <h2 className="text-sm font-black">{contextual ? t("识别图片 Tag") : t("图片反推 Danbooru Tag")}</h2>
         <div className="flex flex-none items-center gap-1">
           <button ref={modelAnchorRef} type="button" aria-label={t("反推模型")} aria-haspopup="dialog" aria-expanded={modelOpen} onClick={() => setModelOpen(!modelOpen)}
             className="mobile-touch flex h-9 max-w-52 items-center gap-1.5 rounded-xl px-2 text-xs font-semibold text-gray-600 transition hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800">
@@ -243,9 +243,18 @@ export const ImageTaggerPanel: React.FC<ImageTaggerPanelProps> = ({ open, onClos
         <section className="space-y-4 border-b border-gray-200 p-4 dark:border-gray-800 md:overflow-y-auto md:border-b-0 md:border-r">
           <input aria-label={t("上传反推图片")} ref={inputRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={event => chooseFile(event.target.files?.[0])} />
           {modelStatusError && <p role="alert" className="text-xs text-red-600 dark:text-red-300">{modelStatusError}</p>}
-          {modelStatus && !modelStatus.downloaded && <p role="status" className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-200">
-            {t('当前反推模型尚未下载，点右上角「反推模型」下载后才能识别图片。')}
-          </p>}
+          {modelStatus && !modelStatus.downloaded && (
+            <div role="status" className="flex items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-200">
+              <span>{t('未下载反推模型')}</span>
+              <button
+                type="button"
+                onClick={() => setModelOpen(true)}
+                className="mobile-touch shrink-0 rounded-lg bg-amber-600 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-amber-700 dark:bg-amber-500 dark:text-gray-950 dark:hover:bg-amber-400"
+              >
+                {t('下载模型')}
+              </button>
+            </div>
+          )}
           <div
             onDragOver={event => {
               if (busy || !modelReady || lockImage) return;
@@ -263,8 +272,8 @@ export const ImageTaggerPanel: React.FC<ImageTaggerPanelProps> = ({ open, onClos
             }}
             className={`rounded-2xl transition ${dragOver ? 'ring-2 ring-indigo-500 ring-offset-2 ring-offset-white dark:ring-offset-gray-900' : ''}`}
           >
-          <button type="button" title={t("也可在此按 Ctrl+V 粘贴，或把图片拖进来")} disabled={busy || !modelReady || lockImage} onClick={() => inputRef.current?.click()} className="appearance-media relative flex aspect-[3/4] w-full items-center justify-center overflow-hidden rounded-2xl border border-dashed border-gray-200 bg-gray-50 text-gray-400 hover:border-violet-400 dark:border-gray-800 dark:bg-gray-900">
-            {preview ? <img src={preview} alt={t("待识别图片")} className="h-full w-full object-contain" /> : <span className="flex flex-col items-center gap-2 px-4 text-center text-xs"><ImagePlus className="h-8 w-8" /><span>{t("选择图片")}</span><span className="text-micro leading-5 text-gray-500">{t("也可以按 Ctrl+V 粘贴，或把图片拖到这里")}</span></span>}
+          <button type="button" disabled={busy || !modelReady || lockImage} onClick={() => inputRef.current?.click()} className="appearance-media relative flex aspect-[3/4] w-full items-center justify-center overflow-hidden rounded-2xl border border-dashed border-gray-200 bg-gray-50 text-gray-400 hover:border-violet-400 dark:border-gray-800 dark:bg-gray-900">
+            {preview ? <img src={preview} alt={t("待识别图片")} className="h-full w-full object-contain" /> : <span className="flex flex-col items-center gap-2 px-4 text-center text-xs"><ImagePlus className="h-8 w-8" /><span>{t("点击、拖拽或粘贴图片")}</span></span>}
             {busy && <span className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/70 px-6 text-center text-xs text-white"><LoaderCircle className="h-7 w-7 animate-spin" />{selectedModel && !selectedModel.downloaded ? taggerProgressText(selectedModel) : t("正在本地识别图片…")}{selectedModel && ['downloading', 'verifying'].includes(selectedModel.stage) && <progress aria-label={t("模型下载进度")} max={selectedModel.totalBytes} value={selectedModel.receivedBytes} className="h-1.5 w-full accent-white" />}</span>}
           </button>
           </div>
@@ -314,7 +323,7 @@ export const ImageTaggerPanel: React.FC<ImageTaggerPanelProps> = ({ open, onClos
           </div>
         </section>
         <section className="min-h-72 p-4 md:overflow-y-auto">
-          {!result && !busy && <div className="flex h-full min-h-64 flex-col items-center justify-center text-center text-sm text-gray-400"><p className="font-bold">{t("选择一张图片开始识别")}</p><p className="mt-1 max-w-sm text-xs">{t("预测 Tag，非原始 Prompt；不识别画师。")}</p></div>}
+          {!result && !busy && <div className="flex h-full min-h-64 flex-col items-center justify-center text-center text-sm text-gray-400"><p className="font-bold">{t("暂无识别结果")}</p></div>}
           {result && <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-sm font-black">{t("识别出 {0} 个 Tag", [result.tags.length])}</p><p className="text-micro text-gray-500">{t("角色 {0} · 普通 {1}{2}", [result.character.length, result.general.length, result.rating ? t(" · 分级预测 {0} {1}", [result.rating.name, percent(result.rating.confidence)]) : ''])}</p></div><div className="flex gap-2"><button type="button" onClick={() => setSelected(new Set(visibleTags.map(item => item.name)))} className="text-xs font-bold text-violet-600">{t("全选")}</button><button type="button" onClick={() => setSelected(new Set())} className="text-xs font-bold text-gray-500">{t("清空")}</button></div></div>
             <div className="grid gap-2 sm:grid-cols-2">{visibleTags.map(tag => {

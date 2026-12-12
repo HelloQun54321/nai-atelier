@@ -448,7 +448,7 @@ export const SillyTavernBridgeExport: React.FC<SillyTavernBridgeExportProps> = (
         <div className="pb-1">
           <SettingsSwitchRow
             label="智绘姬同步"
-            description="双向同步工坊精选与酒馆预设"
+            description="工坊精选与酒馆预设"
             checked={chatu8Preferences.enabled}
             disabled={!chatu8Preferences.ready || chatu8Preferences.busy || installing || exporting}
             onChange={next => { void handleToggleChatu8(next); }}
@@ -460,7 +460,7 @@ export const SillyTavernBridgeExport: React.FC<SillyTavernBridgeExportProps> = (
         <div className="pt-1">
           <SettingsSwitchRow
             label="柏宝绘同步"
-            description="同步柏宝绘预设、Vibe 与历史图（写回后需刷新酒馆）"
+            description="预设、Vibe 与历史图"
             checked={baiBaiPreferences.enabled}
             disabled={!baiBaiPreferences.ready || baiBaiPreferences.busy || installing || exporting}
             onChange={next => { void handleToggleBaiBai(next); }}
@@ -576,7 +576,7 @@ export const SillyTavernBridgeExport: React.FC<SillyTavernBridgeExportProps> = (
                   <span className="min-w-0">
                     {chatu8Status.connected
                       ? t("智绘姬 · 风格串 {0} · Vibe 组 {1} · 历史 {2} 张", [chatu8Status.linkedArtists, chatu8Status.linkedGroups, chatu8Status.linkedHistory])
-                      : t("智绘姬：未检测到酒馆目录（历史零拷贝与导入封面需绑定有效路径）")}
+                      : t("智绘姬：未检测到酒馆目录")}
                     {chatu8Status.lastSyncAt > 0 && ` · ${t("上次同步 {0}", [new Date(chatu8Status.lastSyncAt).toLocaleTimeString(getLanguage(), { hour12: false })])}`}
                   </span>
                   {chatu8Status.connected && (
@@ -600,7 +600,7 @@ export const SillyTavernBridgeExport: React.FC<SillyTavernBridgeExportProps> = (
                   <span className="min-w-0">
                     {baiBaiStatus.connected
                       ? t("柏宝绘 · 风格串 {0} · Vibe {1} · 历史 {2} 张", [baiBaiStatus.linkedArtists, baiBaiStatus.linkedVibes, baiBaiStatus.linkedHistory])
-                      : t("柏宝绘：未检测到酒馆目录（历史零拷贝与导入封面需绑定有效路径）")}
+                      : t("柏宝绘：未检测到酒馆目录")}
                     {baiBaiStatus.lastSyncAt > 0 && ` · ${t("上次同步 {0}", [new Date(baiBaiStatus.lastSyncAt).toLocaleTimeString(getLanguage(), { hour12: false })])}`}
                   </span>
                   {baiBaiStatus.connected && (

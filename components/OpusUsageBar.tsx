@@ -224,7 +224,7 @@ export const OpusUsageBar: React.FC<OpusUsageBarProps> = ({ collapsed, showDetai
       type="button"
       role="status"
       onClick={refreshAll}
-      title={collapsed ? title : t("{0}（点击立即刷新）", [title])}
+      title={title}
       aria-busy={loading}
       aria-label={expiryWarningText ? `${baseAriaLabel} · ${expiryWarningText}` : baseAriaLabel}
       className={`group relative min-h-12 w-full cursor-pointer select-none text-left outline-none transition hover:bg-gray-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 dark:hover:bg-gray-800 ${showDetails && !collapsed ? 'appearance-group rounded-xl border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-800/70' : `flex items-center border-b border-gray-200 py-1.5 dark:border-gray-800 ${collapsed ? 'justify-center px-0' : 'gap-2 px-2.5'}`}`}
@@ -259,10 +259,12 @@ export const OpusUsageBar: React.FC<OpusUsageBarProps> = ({ collapsed, showDetai
             })}
           </span>
         )}
-        <span className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-micro text-gray-500 dark:text-gray-400">
-          <span>{runtimeSyncFallback ? t("费用规则沿用上次快照") : syncPending ? t("计费规则正在同步") : t("V5 等受限模型共用额度")}</span>
-          {showSyncTime && fetchedAt > 0 && <span>{t("最近同步 {0}", [new Date(fetchedAt).toLocaleTimeString(getLanguage(), { hour12: false })])}</span>}
-        </span>
+        {(runtimeSyncFallback || syncPending || (showSyncTime && fetchedAt > 0)) && (
+          <span className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-micro text-gray-500 dark:text-gray-400">
+            {runtimeSyncFallback ? <span>{t("费用规则沿用上次快照")}</span> : syncPending ? <span>{t("计费规则正在同步")}</span> : null}
+            {showSyncTime && fetchedAt > 0 && <span>{t("最近同步 {0}", [new Date(fetchedAt).toLocaleTimeString(getLanguage(), { hour12: false })])}</span>}
+          </span>
+        )}
         {error && <span className="mt-2 block break-words text-micro text-red-500 dark:text-red-400">{usage ? t("上次额度 {0}%（≈{1} 张）：{2}", [displayPercent, images, t(error)]) : t("额度未知：{0}", [t(error)])}</span>}
         {expiryWarningText && <span className="mt-2 block text-micro font-medium tabular-nums text-amber-600 dark:text-amber-400">{expiryWarningText}</span>}
         {negative && <span className="mt-2 block text-micro text-red-500 dark:text-red-400">{t(gateway ? 'Opus 额度已用尽，请核对网关余额与策略' : "额度已用尽，生成将消耗 Anlas")}</span>}

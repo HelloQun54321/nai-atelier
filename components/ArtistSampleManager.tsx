@@ -118,7 +118,6 @@ export const ArtistSampleManager: React.FC = () => {
   const actionPending = Object.values(busy).some(Boolean);
   return <section aria-label={title} className="space-y-3">
     <SettingsCardHeader title={title} headingLevel={4} icon={<Database />} />
-    {status.canManage === false && status.available && <p className="text-xs text-gray-500 dark:text-gray-400">{t('图包下载与本地文件操作需在工坊电脑进行。')}</p>}
     {statusError && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300">{statusError} <button type="button" data-appearance="control" data-tone="neutral" className="mobile-touch rounded-lg px-2 py-1 text-xs font-semibold underline" onClick={() => void readStatus().catch(() => {})}>{t('重试读取状态')}</button></p>}
     {PACKS.map((pack, index) => {
       const item: ArtistSamplePackStatus | undefined = packData.find(entry => entry.id === pack);

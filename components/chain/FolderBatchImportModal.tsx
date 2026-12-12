@@ -1034,14 +1034,7 @@ export const FolderBatchImportModal: React.FC<FolderBatchImportModalProps> = ({
                 <div className="flex items-center gap-2">
                   <Sparkles className="h-4 w-4 text-indigo-600 dark:text-indigo-400 flex-none" />
                   <span className="text-xs font-semibold text-indigo-900 dark:text-indigo-200">
-                    {t("成功识别 ")}<b className="text-indigo-600 dark:text-indigo-400">{detectedItems.length}</b> {t(" 个有效风格串")}{duplicateItemsCount > 0 ? (
-                      <>
-                        {t("（含 ")}<b className="text-emerald-700 dark:text-emerald-400">{newItemsCount}</b> {t(" 张新素材，")}<span className="text-gray-500 dark:text-gray-400">{t("{0} 张已在库中已自动排除", [duplicateItemsCount])}</span>）
-                      </>
-                    ) : (
-                      <span>{t("（全部为新素材）")}</span>
-                    )}
-                    {ignoredFiles.length > 0 && t("，跳过 {0} 张无生成参数的文件", [ignoredFiles.length])}
+                    {t('识别 {0} 条 · 新增 {1} · 重复 {2} · 跳过 {3}', [detectedItems.length, newItemsCount, duplicateItemsCount, ignoredFiles.length])}
                   </span>
                 </div>
                 <div className="flex items-center gap-2.5 flex-wrap">
@@ -1204,7 +1197,7 @@ export const FolderBatchImportModal: React.FC<FolderBatchImportModalProps> = ({
                       </div>
                     </label>
 
-                    <label className="flex items-center gap-2 cursor-pointer select-none">
+                    <label className="flex items-center gap-2 cursor-pointer select-none" title={t("无元数据与未导入的重复图")}>
                       <input
                         type="checkbox"
                         checked={autoDeleteJunk}
@@ -1214,11 +1207,8 @@ export const FolderBatchImportModal: React.FC<FolderBatchImportModalProps> = ({
                       <div className="flex items-center gap-1.5 text-xs font-bold text-gray-800 dark:text-gray-200">
                         <Trash2 className="h-3.5 w-3.5 text-rose-500" />
                         <span>{t("自动清理无用素材")}</span>
-                        {totalJunkCount > 0 ? (
-                          <span className="text-meta font-semibold text-rose-600 dark:text-rose-400">{t("（含 {0} 张无元数据/重复图）", [totalJunkCount])}</span>
-                        ) : (
-                          <span className="text-meta font-normal text-gray-500 dark:text-gray-400 hidden sm:inline">
-                            {t("（无元数据与未导入的重复图）")}</span>
+                        {totalJunkCount > 0 && (
+                          <span className="text-meta font-semibold text-rose-600 dark:text-rose-400">({totalJunkCount})</span>
                         )}
                       </div>
                     </label>
@@ -1250,11 +1240,7 @@ export const FolderBatchImportModal: React.FC<FolderBatchImportModalProps> = ({
         <div className="appearance-content operation-footer flex flex-none items-center justify-between border-t border-gray-200 px-5 py-3.5 bg-gray-50/50 dark:border-gray-800 dark:bg-gray-900/50 rounded-b-2xl">
           <div className="text-xs text-gray-500 dark:text-gray-400">
             {detectedItems.length > 0 && !isScanning && !isImporting && (
-              <span>
-                {t("已选中 ")}<b className="text-indigo-600 dark:text-indigo-400">{selectedCount}</b> / {detectedItems.length} {t(" 个风格串")}{duplicateItemsCount > 0 && (
-                  <span className="ml-1 text-gray-400">{t("（已自动排除 {0} 个已有风格串）", [duplicateItemsCount])}</span>
-                )}
-              </span>
+              <span>{t('已选 {0} / {1}', [selectedCount, detectedItems.length])}</span>
             )}
           </div>
           <div className="flex items-center gap-2">
@@ -1306,7 +1292,6 @@ export const FolderBatchImportModal: React.FC<FolderBatchImportModalProps> = ({
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-gray-900 dark:text-white">{t("清理本地无意义图片")}</h3>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">{t("永久删除所选本地文件")}</p>
                 </div>
               </div>
               <button

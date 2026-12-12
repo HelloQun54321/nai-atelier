@@ -1358,7 +1358,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                         className="h-full py-10"
                         icon={favoriteOnly ? <Heart className="h-8 w-8" /> : <Clock3 className="h-8 w-8" />}
                         title={browseQuery.from || browseQuery.to || browseQuery.search || browseQuery.model || browseQuery.operation || browseQuery.source ? t("没有符合条件的历史图片") : favoriteOnly ? t("还没有收藏历史图片") : resolveHistoryFavoriteFilter(browseQuery) === 'unfavorited' ? t("没有未收藏的历史图片") : t("暂无生成记录")}
-                        hint={browseQuery.from || browseQuery.to || browseQuery.search || browseQuery.model || browseQuery.operation || browseQuery.source ? t("调整筛选条件，或重置条件查看全部历史") : favoriteOnly ? t("点击图片右上角的爱心即可收藏") : resolveHistoryFavoriteFilter(browseQuery) === 'unfavorited' ? t("当前所有历史图片都已收藏") : t("在实验室中生成的图片会自动保存到历史记录")}
+                        action={browseQuery.from || browseQuery.to || browseQuery.search || browseQuery.model || browseQuery.operation || browseQuery.source ? <ToolbarButton onClick={() => { if (searchTimerRef.current !== null) { window.clearTimeout(searchTimerRef.current); searchTimerRef.current = null; } applyBrowseQuery({ sort: 'newest', seed: undefined }); }}>{t("清除筛选")}</ToolbarButton> : undefined}
                     />
                 ) : (
                     <>
@@ -1483,7 +1483,6 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                             }
                         </p>
                         {cleanPreview === 'error' && <p role="alert" className="text-xs text-red-500 mb-2">{t("读取失败，请重试")}</p>}
-                        <p className="text-xs text-gray-500 mb-4">{t("收藏与引用会自动跳过；可在回收站恢复")}</p>
                         {cleanPreview && cleanPreview !== 'error' && <div role="region" aria-label={t('{0}预览', [t('清理')])} tabIndex={0} className="mb-3 max-h-[40dvh] overflow-y-auto">
                             <p className="whitespace-pre-wrap break-words text-xs">{movePreviewMessage(cleanPreview)}</p>
                         </div>}

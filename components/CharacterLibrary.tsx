@@ -182,13 +182,13 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
                       <span className="text-gray-500">{t("作品 {0}", [(card.postCount || 0).toLocaleString(getLanguage())])}</span>
                       {card.matchReason && <span className="gallery-card-badge truncate rounded bg-gray-100 px-1.5 py-0.5 text-gray-500 dark:bg-gray-700 dark:text-gray-300" title={t("匹配：{0}", [card.matchReason])}>{t("匹配：{0}", [card.matchReason])}</span>}
                     </div>
-                  </> : (
+                  </> : (card.chain?.basePrompt || card.chain?.description) ? (
                     <div className="gallery-card-meta mt-1 flex items-center justify-between gap-1.5 text-micro">
                       <div className="truncate font-mono text-gray-400 dark:text-gray-500" title={card.chain?.basePrompt || card.chain?.description || ''}>
-                        {card.chain?.basePrompt || card.chain?.description || t("手工组合外貌与服装提示词")}
+                        {card.chain?.basePrompt || card.chain?.description}
                       </div>
                     </div>
-                  )}
+                  ) : null}
                 </div>
               </PressRevealSurface>
             );
@@ -853,7 +853,6 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
            <ToolbarButton aria-label={gachaCards ? t("再抽一批") : t("随机抽卡")} onClick={() => void drawGacha()} disabled={!drawReady || isGachaLoading || drawAvailable <= 0} className="mobile-touch" tone="neutral">{isGachaLoading ? <LoaderCircle className="animate-spin" /> : <Dice5 />}<span className="toolbar-responsive-label hidden md:inline">{gachaCards ? t("再抽一批") : t("随机抽卡")}</span></ToolbarButton>
            <ToolbarPopover label={t("角色库设置")} title={t("角色库设置")} icon={<Settings2 />} iconOnly iconTone="ghost" open={mobileSettingsOpen} onOpenChange={setMobileSettingsOpen} width={320}>
              <label className="mobile-touch mb-3 flex items-center gap-2 text-sm dark:text-white"><input type="checkbox" checked={linkVariantFavorites} onChange={event => { const enabled = event.target.checked; if (enabled) { backfillAttempted.current.clear(); backfillFailed.current.clear(); setVariantBackfillError(''); } setLinkVariantFavorites(enabled); localStorage.setItem('nai_character_link_variant_favorites', String(enabled)); }} />{t('同角色变体联动收藏')}</label>
-             <p className="mb-3 text-xs text-gray-500">{t('每个变体收藏一张代表封面')}</p>
              {/* 补齐提示占用固定高度槽位，提示以 absolute 叠在槽位内，出现/消失不推动下方抽卡设置 */}
              {linkVariantFavorites && variantBackfillBusy && <p role="status" className="sr-only">{t('正在补齐已有角色收藏…')}</p>}
              {(linkVariantFavorites || !collectionReady) && variantBackfillError && <div role="alert" className="mb-3 text-xs text-red-500">{t(variantBackfillError)}<button type="button" disabled={variantBackfillBusy} onClick={() => { for (const key of backfillFailed.current) backfillAttempted.current.delete(key); backfillFailed.current.clear(); setVariantBackfillError(''); setVariantBackfillRetry(value => value + 1); }}>{t('重试')}</button></div>}

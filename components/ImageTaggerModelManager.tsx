@@ -20,7 +20,6 @@ export const ImageTaggerModelManager: React.FC<{ notify: (message: string, type?
   const button = 'mobile-touch flex flex-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs font-semibold text-gray-600 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800';
   return <div>
     <h4 className="font-semibold text-gray-900 dark:text-white">{t("图片反推模型")}</h4>
-    <p className="mt-1 text-xs leading-5 text-gray-500 dark:text-gray-400">{t("本地识别 · 0 Anlas")}</p>
     {error && <p role="alert" className="mt-3 text-xs text-red-600 dark:text-red-300">{t(error)}</p>}
     {!status && !error && <p className="mt-3 text-xs text-gray-400">{t("正在检查模型…")}</p>}
     <div className="mt-3 space-y-2">{status?.models.map(model => {

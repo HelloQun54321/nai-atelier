@@ -84,7 +84,7 @@ it('同名跨服务模型分别选择；保存失败保留原模型并显示原�
 });
 it('任务期间不能切换；普通模型不显示可调思考控件', () => {
   const view = render(<Control model={second} />); const trigger = screen.getByRole('button', { name: '模型与思考设置' }) as HTMLButtonElement;
-  fireEvent.click(trigger); expect(screen.queryByRole('slider')).toBeNull(); expect(screen.getByText('当前模型不提供可调思考强度')).toBeTruthy();
+  fireEvent.click(trigger); expect(screen.queryByRole('slider')).toBeNull(); expect(screen.getByRole('button', { name: '选择模型：synthetic-model (合成服务甲)' })).toBeTruthy();
   view.rerender(<Control model={second} disabled />); expect(trigger.disabled).toBe(true); expect(screen.queryByRole('dialog')).toBeNull();
 });
 it('Esc 仅关闭模型弹层并归还焦点，外部点击亦关闭', async () => {

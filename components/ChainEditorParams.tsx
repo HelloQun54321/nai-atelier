@@ -407,7 +407,7 @@ export const ChainEditorParams: React.FC<ChainEditorParamsProps> = ({
                                         : 'text-gray-400 dark:text-gray-500'
                                 }`}
                             >
-                                {activeStepIndex > 0 ? t("1.00× 免费基准（点此复位）") : t("1.00× 免费基准")}
+                                {t("1.00× 免费基准")}
                             </button>
                             <span className="font-mono tabular-nums text-gray-400 dark:text-gray-500">
                                 {t("封顶 {0}× · {1}×{2}（共 {3} 档）", [activeRatioMax.maxScale.toFixed(2), activeRatioMax.width, activeRatioMax.height, discreteScaleSteps.length])}

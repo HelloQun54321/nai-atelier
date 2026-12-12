@@ -196,7 +196,7 @@ export const ChainEditorCharacters: React.FC<ChainEditorCharactersProps> = ({
                 }} />}
             <div className="min-w-0">
                 {(characters || []).length === 0 && (
-                    <div className="py-6 text-center text-xs text-gray-400">{t('暂无角色，点击上方添加')}</div>
+                    <div className="py-6 text-center text-xs text-gray-400">{t('暂无角色')}</div>
                 )}
                 {(characters || []).map((char, idx) => {
                     if (idx !== shownCharacterIndex) return null;

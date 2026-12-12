@@ -494,7 +494,7 @@ export const ArtistLibrary: React.FC<ArtistLibraryProps> = ({ notify, onNavigate
             .catch(error => {
                 console.warn('Artist tag catalog is unavailable:', error);
                 if (cancelled || generation !== catalogLoadGenerationRef.current) return;
-                const message = t('画师目录不可用，请在全局设置更新 Tag 词库。');
+                const message = t('画师目录不可用');
                 setCatalogError(message);
                 notify(message, 'error');
             })
@@ -741,7 +741,7 @@ export const ArtistLibrary: React.FC<ArtistLibraryProps> = ({ notify, onNavigate
                                     { value: 'v5', label: 'V5 Full' },
                                 ]}
                             />
-                            <p role="status" className={`text-xs ${currentSampleError || download?.stage === 'error' || currentPackStatus?.phase === 'error' ? 'text-red-500' : 'text-gray-500'}`}>{sampleStatusText}{samplePack === 'v5' && hasLegacyV5Samples && <span className="block">{t('旧 Curated 样张已保留，不计入 Full 浏览')}</span>}</p>
+                            <p role="status" className={`text-xs ${currentSampleError || download?.stage === 'error' || currentPackStatus?.phase === 'error' ? 'text-red-500' : 'text-gray-500'}`}>{sampleStatusText}{samplePack === 'v5' && hasLegacyV5Samples && <span className="block">{t('已忽略旧 Curated 样张')}</span>}</p>
                         </div>
                         {usageState.status === 'loading' && <InlineSpinner label={t('正在统计画师使用…')} className="text-xs" />}
                         {usageState.status === 'error' && <p role="alert" className="flex items-center justify-between gap-2 text-xs text-red-500">{t('画师使用统计暂不可用')}<button type="button" className="shrink-0 underline" onClick={() => setUsageRetry(current => current + 1)}>{t('重试统计')}</button></p>}
@@ -810,10 +810,14 @@ export const ArtistLibrary: React.FC<ArtistLibraryProps> = ({ notify, onNavigate
                     {searchError || catalogError ? <>
                         {searchError || catalogError}
                         <button type="button" className="mobile-touch ml-2 rounded border border-gray-300 px-2 py-1 dark:border-gray-700" onClick={() => searchError ? setSearchRetry(current => current + 1) : setCatalogRetry(current => current + 1)}>{t('重试')}</button>
+                        {!searchError && catalogError && <button type="button" className="mobile-touch ml-2 rounded border border-gray-300 px-2 py-1 dark:border-gray-700" onClick={openSampleSettings}>{t('打开设置')}</button>}
                     </> : hasSearch ? <>
                         {t('没有匹配的画师')}
                         <button type="button" className="mobile-touch ml-2 rounded border border-gray-300 px-2 py-1 dark:border-gray-700" onClick={() => setSearchTerm('')}>{t('清除搜索')}</button>
-                    </> : usageFiltersActive || localCatalogBrowse || catalogPageReady ? t('没有匹配的画师') : t('画师目录不可用，请在全局设置更新 Tag 词库。')}
+                    </> : usageFiltersActive || localCatalogBrowse || catalogPageReady ? t('没有匹配的画师') : <>
+                        {t('画师目录不可用')}
+                        <button type="button" className="mobile-touch ml-2 rounded border border-gray-300 px-2 py-1 dark:border-gray-700" onClick={openSampleSettings}>{t('打开设置')}</button>
+                    </>}
                 </WorkspacePageState>}
                 {imageDisplay.layout === 'masonry' ? (
                     <ShortestColumnMasonry<ArtistDictionaryEntry>

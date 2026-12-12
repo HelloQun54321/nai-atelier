@@ -2532,7 +2532,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                     >
                       {!isInlineEditing && (() => {
                         const fontMeta = resolveComicFont(item.fontFamily || 'impact');
-                        const displayLines = (item.text || t('双击编辑文字')).split('\n');
+                        const displayLines = (item.text || t('文字')).split('\n');
                         const lineStep = item.fontSize * 1.22;
                         const isVertical = item.writingMode === 'vertical';
                         return (
@@ -2695,7 +2695,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                                 userSelect: 'none',
                               }}
                             >
-                              {textVal || t('双击输入台词')}
+                              {textVal || t('台词')}
                             </div>
                           </foreignObject>
                         )}
@@ -2797,7 +2797,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                                 userSelect: 'none',
                               }}
                             >
-                              {textVal || t('双击输入台词')}
+                              {textVal || t('台词')}
                             </div>
                           </foreignObject>
                         )}
@@ -2967,7 +2967,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                   className="pointer-events-auto absolute cursor-move border-2 border-dashed border-rose-500 bg-rose-500/5"
                 >
                   <span className="pointer-events-none absolute -top-6 left-0 rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white shadow">
-                    {t('单格局部重绘区（拖框移动 / 空白处重拉）')}
+                    {t('局部重绘区')}
                   </span>
 
                   {/* 重绘区内部空间锚点 */}

@@ -124,7 +124,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(notify).toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: '黑白网点漫' }));
-    expect(screen.getByText(/自动剥离彩色词/)).toBeTruthy();
+    expect(within(screen.getByRole('button', { name: '画幅与模板' })).getByText('黑白')).toBeTruthy();
 
     // 从画布底部悬浮胶囊的「··· 更多画布工具」里打开画笔，顶栏动态属性条实时显示粗细且不切换右侧标签
     fireEvent.click(screen.getByRole('button', { name: '更多画布工具' }));
@@ -132,11 +132,12 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByText('粗细')).toBeTruthy();
     expect(screen.getByRole('tab', { name: /画风设定/ }).getAttribute('aria-selected')).toBe('true');
 
-    // 单键快捷键依然支持抓手平移与格内移图工具，并在顶栏展示对应提示
+    // 单键快捷键依然支持抓手平移与格内移图工具，并在画布光标态体现当前工具
+    const stage = screen.getByRole('application', { name: '漫画分镜画布' });
     fireEvent.keyDown(window, { key: 'h' });
-    expect(screen.getByText(/拖拽平移/)).toBeTruthy();
+    expect(stage.className).toContain('cursor-grab');
     fireEvent.keyDown(window, { key: 'm' });
-    expect(screen.getByText(/拖拽画格调整构图/)).toBeTruthy();
+    expect(stage.className).toContain('cursor-move');
 
     // 切到步骤 3「气泡嵌字」；并通过底部「··· -> 图层与叠图」按需呼出图层浮层（不再占用主标签）
     fireEvent.click(screen.getByRole('tab', { name: /气泡嵌字/ }));
@@ -212,7 +213,6 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.queryByRole('button', { name: '自由构图' })).toBeNull();
     fireEvent.click(lockSwitch);
     expect(lockSwitch.checked).toBe(false);
-    expect(screen.getByText('画布格与锚点仅作位置参考，具体分格与框线由 AI 自由发挥')).toBeTruthy();
     fireEvent.click(lockSwitch);
     expect(lockSwitch.checked).toBe(true);
 
@@ -331,7 +331,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByRole('toolbar', { name: '气泡快捷编辑条' })).toBeTruthy();
 
     // 双击画布上的气泡必须立刻弹出原地编辑文本框
-    fireEvent.doubleClick(screen.getByText('双击输入台词'));
+    fireEvent.doubleClick(screen.getByText('台词'));
     const inlineBox = screen.getByRole('textbox', { name: '原地编辑文字' }) as HTMLTextAreaElement;
     fireEvent.change(inlineBox, { target: { value: '原地改词成功' } });
     fireEvent.keyDown(inlineBox, { key: 'Enter', ctrlKey: true });

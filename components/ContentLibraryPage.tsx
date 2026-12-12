@@ -177,7 +177,7 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
     ...(mobile && hasSelectionStarter && !selecting ? [{ label: '多选', icon: <ListChecks />, onClick: () => selectionStarterRef.current?.(), disabled: !canStartSelection }] : []),
     ...(onGenerateCreate ? [{ label: 'AI 生成片段', icon: <Sparkles />, onClick: () => setGenerateOpen(true) }] : []),
     ...(onExtractSave ? [{ label: 'AI 提取分类', icon: <WandSparkles />, onClick: () => setExtractOpen(true) }] : []),
-    ...(onCapture ? [{ label: '图片反推 Tag', hint: '从图片反推 Tag 并新建条目', icon: <ImagePlus />, onClick: () => setReverseOpen(true) }] : []),
+    ...(onCapture ? [{ label: '图片反推 Tag', icon: <ImagePlus />, onClick: () => setReverseOpen(true) }] : []),
     ...(hasCoverSettingsOpener ? [{ label: '封面生成设置', icon: <ImageIcon />, onClick: () => coverSettingsOpenerRef.current?.() }] : []),
   ];
 

@@ -1037,8 +1037,7 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
             <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-100 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300">
               <KeyRound className="h-6 w-6" aria-hidden="true" />
             </div>
-            <h2 className="text-center text-base font-black text-gray-800 dark:text-gray-100">{t("Pixiv 图库")}</h2>
-            <p className="mb-4 mt-1 text-center text-xs leading-relaxed text-gray-500">{t("账号密码仅输入 Pixiv 官方页面。")}</p>
+            <h2 className="mb-4 text-center text-base font-black text-gray-800 dark:text-gray-100">{t("Pixiv 图库")}</h2>
 
             {lanMode ? (
               <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-meta leading-relaxed text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300">{t("请在电脑上登录，手机共用")}</div>
@@ -1075,7 +1074,6 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
             <details className="mt-4 rounded-xl border border-gray-200 dark:border-gray-700">
               <summary className="cursor-pointer select-none rounded-xl px-3 py-2 text-meta font-bold text-gray-500 hover:text-indigo-600 dark:text-gray-400">{t("高级：手动连接")}</summary>
               <form onSubmit={handleConnect} className="border-t border-gray-100 p-3 dark:border-gray-800">
-                <p className="mb-3 text-meta leading-relaxed text-gray-500">{t("Token 加密保存在本机")}</p>
                 <label className="mb-1 block text-meta font-bold text-gray-500 dark:text-gray-400" htmlFor="pixiv-refresh-token">Refresh token</label>
                 <input
                   id="pixiv-refresh-token"
@@ -1369,7 +1367,7 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
               </div>
             )
           ) : !loading && (
-            <EmptyState className="min-h-72 py-10" icon={<Search className="h-8 w-8" />} title={t("没有找到作品")} hint={t("请尝试其他关键词、排行榜或关注列表。")} />
+            <EmptyState className="min-h-72 py-10" icon={<Search className="h-8 w-8" />} title={t("没有找到作品")} />
           )}
 
           {!showHistory && nextCursor && (

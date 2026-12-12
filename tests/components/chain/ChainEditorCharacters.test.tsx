@@ -53,7 +53,7 @@ describe('共用角色编辑器', () => {
     expect(screen.getByRole('button', { name: '添加角色' })).toBeTruthy();
     expect(screen.queryByRole('group', { name: '构图模式' })).toBeNull();
     expect(screen.queryByRole('group', { name: '角色切换' })).toBeNull();
-    expect(screen.getByText('暂无角色，点击上方添加')).toBeTruthy();
+    expect(screen.getByText('暂无角色')).toBeTruthy();
     empty.unmount();
 
     const single = render(<Harness initialParams={{ ...initial, characters: [initial.characters![0]] }} />);
@@ -74,7 +74,7 @@ describe('共用角色编辑器', () => {
     expect(screen.getByRole('group', { name: '角色定位画布' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '删除角色' }));
     expect(draft().characters).toEqual([]);
-    expect(screen.getByText('暂无角色，点击上方添加')).toBeTruthy();
+    expect(screen.getByText('暂无角色')).toBeTruthy();
   });
 
   it('只有完整角色正负大块，旧用途与目录原文编译显示但打开不改写数据', () => {

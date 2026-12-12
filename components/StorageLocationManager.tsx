@@ -199,7 +199,9 @@ export function StorageLocationManager({ notify }: { notify: (message: string, t
               {exports?.directory && <button type="button" data-appearance="control" data-tone="neutral" className={SETTINGS_BTN_NEUTRAL} disabled={pending('export') || migrating} onClick={() => void perform('export', async () => { setExports(await clearExportDirectory()); return true; })}>{t('清除')}</button>}
             </div>
           </div>
-          <p className="text-xs leading-5 text-gray-500 dark:text-gray-400">{exports?.platform === 'android' && exports.mode === 'system' ? t('图片保存至相册，其余由系统询问') : t('未指定路径时默认导出至此目录')}</p>
+          {exports?.platform === 'android' && exports.mode === 'system' && (
+            <p className="text-xs leading-5 text-gray-500 dark:text-gray-400">{t('图片保存至相册，其余由系统询问')}</p>
+          )}
           {renderFeedback('export')}
         </div>
       </div>

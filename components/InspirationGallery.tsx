@@ -698,7 +698,6 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
             className="min-h-[45vh] px-6"
             icon={<Sparkles className="h-8 w-8" />}
             title={t("这里还没有匹配的收藏")}
-            hint={t("点击图片上的爱心收藏，再拖入收藏夹整理。")}
             action={<button type="button" disabled={currentUser.role === 'guest' || Boolean(busy)} onClick={() => openImport()} className="mobile-touch rounded-xl bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 px-5 py-2.5 text-sm font-bold text-white disabled:opacity-40">{t("加入第一条收藏")}</button>}
           />
         )}

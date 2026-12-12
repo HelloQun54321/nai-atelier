@@ -10,18 +10,17 @@ it('上下文浮层使用全局面板材质及明暗配色，缓存分隔线与�
   fireEvent.pointerEnter(screen.getByRole('meter'));
   const tooltip = screen.getByRole('tooltip');
   for (const style of ['appearance-panel', 'bg-white', 'dark:bg-gray-900', 'border-gray-200', 'dark:border-gray-700', 'text-gray-800', 'dark:text-gray-100', 'rounded-2xl']) expect(tooltip.classList.contains(style)).toBe(true);
-  for (const item of [screen.getByText('上下文窗口：'), screen.getByText('40% 已用'), screen.getByText('缓存命中率：50.0%')]) {
-    expect(item.classList.contains('text-gray-500')).toBe(true);
-    expect(item.classList.contains('dark:text-gray-400')).toBe(true);
-  }
   const cache = screen.getByText('缓存命中率：50.0%');
+  expect(tooltip.textContent).toContain('上下文 40%（4k / 10k tokens）');
+  expect(cache.classList.contains('text-gray-500')).toBe(true);
+  expect(cache.classList.contains('dark:text-gray-400')).toBe(true);
   expect(cache.classList.contains('border-gray-200')).toBe(true);
   expect(cache.classList.contains('dark:border-gray-700')).toBe(true);
 });
 it('悬停展示紧凑上下文卡片及缓存命中率，离开隐藏', () => {
   render(<AgentContextRing usage={{ used: 160000, limit: 258000, cacheHitRate: 80 }} />);
   const ring = screen.getByRole('meter'); fireEvent.pointerEnter(ring);
-  const tooltip = screen.getByRole('tooltip'); expect(tooltip.textContent).toContain('62% 已用'); expect(tooltip.textContent).toContain('已用 160k 标记，共 258k'); expect(tooltip.textContent).toContain('缓存命中率：80.0%');
+  const tooltip = screen.getByRole('tooltip'); expect(tooltip.textContent).toContain('上下文 62%（160k / 258k tokens）'); expect(tooltip.textContent).toContain('缓存命中率：80.0%');
   expect(ring.getAttribute('aria-describedby')).toBe(tooltip.id); expect(ring.getAttribute('title')).toBe('');
   fireEvent.pointerLeave(ring); expect(screen.queryByRole('tooltip')).toBeNull();
 });

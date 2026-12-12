@@ -931,7 +931,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
         <div className="font-bold text-gray-700 dark:text-gray-200">{t('页面嵌字与叠图')}</div>
         {overlayCount === 0 ? (
           <p className="rounded-lg border border-dashed border-gray-200 p-3 text-center text-[11px] text-gray-400 dark:border-gray-700">
-            {t('暂无叠图 · 拖入图片或 Ctrl+V')}
+            {t('暂无嵌字或叠图')}
           </p>
         ) : (
           <div className="max-h-44 space-y-1 overflow-y-auto">

@@ -357,7 +357,7 @@ export const CharacterReferenceManager: React.FC<Props> = ({
     if (!detail || !await confirmAction({
       rememberKey: 'character-reference.archive',
       title: '归档这张精准参考图？',
-      message: '它会从资料库隐藏，但原图和已有串、历史的引用都保留，仍可复现、随时恢复。参考图被用作创作依据时不能直接删除，所以先归档；确认不再需要后再在归档里永久删除。',
+      message: t('从列表隐藏，不影响已有引用，随时可恢复或在已归档中永久删除。'),
       confirmLabel: '归档', tone: 'danger',
     })) return;
     try { await characterReferenceService.archive(detail.id); setDetail(null); await load(); notify('已归档'); }

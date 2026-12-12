@@ -499,7 +499,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
         {onToggleSectionLock && (
             <div className="space-y-2 border-t border-gray-100 pt-2.5 dark:border-gray-800">
                 <div className="flex items-center justify-between gap-2">
-                    <span className={TOOLBAR_LABEL_CLASS}>{t('锁定保护（不覆盖）')}</span>
+                    <span className={TOOLBAR_LABEL_CLASS}>{t('锁定保护')}</span>
                     {hasActiveLocks && onUnlockAllLocks && (
                         <button
                             type="button"
@@ -529,7 +529,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
                 {lockedCharacterCount > 0 && (
                     <div className="flex items-center gap-1 text-micro font-medium text-amber-600 dark:text-amber-400">
                         <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
-                        <span>{t('已锁定 {0} 个角色（可在角色页逐个开关）', [lockedCharacterCount])}</span>
+                        <span>{t('已锁定 {0} 个角色', [lockedCharacterCount])}</span>
                     </div>
                 )}
             </div>
@@ -718,8 +718,8 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
                 : <AnchoredToolbarPopover anchorRef={saveAnchorRef} title={t("保存{0}", [entityLabel])} width={280} onClose={closeSaveActions}>{renderSaveOptions()}</AnchoredToolbarPopover>}
         </>}
         {hasProofreadSummary && proofreadSummaryOpen && proofreadSummary && (isMobile
-            ? <ImagePreviewPortal><MobileBottomSheet open title={t("这次改动的 Tag")} onClose={closeProofreadSummary}>{renderProofreadSummary()}</MobileBottomSheet></ImagePreviewPortal>
-            : <AnchoredToolbarPopover anchorRef={compact ? moreAnchorRef : proofreadAnchorRef} title={t("这次改动的 Tag")} width={380} allowMobile onClose={closeProofreadSummary}>{renderProofreadSummary()}</AnchoredToolbarPopover>)}
+            ? <ImagePreviewPortal><MobileBottomSheet open title={proofreadSummary.autoTriggered ? t('自动校对 · 这次改动的 Tag') : t('这次改动的 Tag')} onClose={closeProofreadSummary}>{renderProofreadSummary()}</MobileBottomSheet></ImagePreviewPortal>
+            : <AnchoredToolbarPopover anchorRef={compact ? moreAnchorRef : proofreadAnchorRef} title={proofreadSummary.autoTriggered ? t('自动校对 · 这次改动的 Tag') : t('这次改动的 Tag')} width={380} allowMobile onClose={closeProofreadSummary}>{renderProofreadSummary()}</AnchoredToolbarPopover>)}
         {actionsOpen && (isMobile
             ? <ImagePreviewPortal><MobileBottomSheet open title={t("更多操作")} onClose={closeActions}>{renderActions()}</MobileBottomSheet></ImagePreviewPortal>
             : <AnchoredToolbarPopover anchorRef={moreAnchorRef} title={t("更多操作")} width={280} onClose={closeActions}>{renderActions()}</AnchoredToolbarPopover>)}
@@ -731,22 +731,15 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
         const distinctFields = new Set(proofreadSummary.corrections.map(item => item.fieldLabel));
         const showFieldLabel = distinctFields.size > 1;
         return <div className="space-y-3">
-            <div>
-                <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-gray-800 dark:text-gray-100">
-                        {proofreadSummary.autoTriggered ? t('自动校对 · 这次改动的 Tag') : t('这次改动的 Tag')}
-                    </span>
-                </div>
-                <p className="mt-1 text-micro leading-relaxed text-gray-500 dark:text-gray-400">
-                    {proofreadSummary.dictionaryUnavailable
-                        ? t('Tag 词库未就绪，仅将 {0} 处中文标点换成英文。', [proofreadSummary.punctuation])
-                        : proofreadSummary.corrections.length === 0
-                            ? t('没有 Tag 需要改写法，{0} 处中文标点换成英文。', [proofreadSummary.punctuation])
-                            : proofreadSummary.punctuation > 0
-                                ? t('共校对 {0} 个 Tag；另有 {1} 处中文标点换成英文。', [proofreadSummary.corrections.length, proofreadSummary.punctuation])
-                                : t('共校对 {0} 个 Tag。', [proofreadSummary.corrections.length])}
-                </p>
-            </div>
+            <p className="text-micro leading-relaxed text-gray-500 dark:text-gray-400">
+                {proofreadSummary.dictionaryUnavailable
+                    ? t('Tag 词库未就绪，仅将 {0} 处中文标点换成英文。', [proofreadSummary.punctuation])
+                    : proofreadSummary.corrections.length === 0
+                        ? t('没有 Tag 需要改写法，{0} 处中文标点换成英文。', [proofreadSummary.punctuation])
+                        : proofreadSummary.punctuation > 0
+                            ? t('共校对 {0} 个 Tag；另有 {1} 处中文标点换成英文。', [proofreadSummary.corrections.length, proofreadSummary.punctuation])
+                            : t('共校对 {0} 个 Tag。', [proofreadSummary.corrections.length])}
+            </p>
             {proofreadSummary.corrections.length > 0 && (
                 <ul aria-label={t('改动的 Tag')} className="max-h-64 space-y-1 overflow-y-auto pr-0.5">
                     {proofreadSummary.corrections.map((item, index) => (
@@ -786,7 +779,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
 
     function renderActions() {
         return <div className="flex flex-col gap-1">
-                {compact && canEdit && onReverseTag && <ActionRow icon={<ScanSearch className="h-4 w-4" />} label={t("从图片反推 Tag")} detail={t("上传图片后识别")} onClick={() => { closeActions(); onReverseTag(); }} />}
+                {compact && canEdit && onReverseTag && <ActionRow icon={<ScanSearch className="h-4 w-4" />} label={t("从图片反推 Tag")} onClick={() => { closeActions(); onReverseTag(); }} />}
                 {compact && canEdit && <ActionRow icon={<FileInput className="h-4 w-4" />} label={t("导入图片或 JSON 配置")} onClick={() => { closeActions(); setImportOpen(true); }} />}
                 {compact && copySnapshot && <ActionRow icon={<Copy className="h-4 w-4" />} label={t("复制提示词与配置")} onClick={() => { closeActions(); setCopyOpen(true); }} />}
                 <ActionRow

@@ -250,7 +250,7 @@ describe('PromptAgentPanel 顶栏前端布局规范', () => {
     try {
       renderPanel(); await screen.findByText('保留的回答');
       const input = screen.getByRole('textbox', { name: '任务要求' });
-      expect(input.getAttribute('placeholder')).toBe('输入要求，或用 / 命令、@ 引用角色；也可以拖入项目里的图片和本地文件…');
+      expect(input.getAttribute('placeholder')).toBe('输入指令（/ 命令，@ 角色）…');
       fireEvent.change(input, { target: { value: '/' } });
       const list = screen.getByRole('listbox', { name: '助手命令' });
       const option = within(list).getByRole('option', { name: '/compact 压缩上下文' });
@@ -443,7 +443,6 @@ describe('PromptAgentPanel 顶栏前端布局规范', () => {
     renderPanel(); await screen.findByText('旧任务回答');
     expect(screen.getByRole('meter').getAttribute('aria-valuetext')).toContain('4,500');
     fireEvent.click(screen.getByRole('button', { name: '模型与思考设置' }));
-    fireEvent.click(within(screen.getByRole('dialog', { name: '模型与思考' })).getByRole('button', { name: 'deepseek-chat' }));
     fireEvent.click(await screen.findByRole('button', { name: '选择模型：other' }));
     await waitFor(() => expect(update).toHaveBeenCalledOnce());
     await waitFor(() => expect(screen.queryByRole('meter')).toBeNull());

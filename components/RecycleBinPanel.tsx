@@ -317,7 +317,7 @@ export const RecycleBinPanel: React.FC<Props> = ({ onBack, notify, archive, onRe
             </>}
         </WorkspaceToolbar></WorkspaceChrome>
         <div ref={scrollRef} className="workspace-scroll-viewport min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
-            <p className="mb-4 text-xs text-gray-500">{t(archive ? '浏览器旧资料仅供只读浏览与导出。请连接本地服务完成迁移后再管理历史。' : '移入回收站不释放空间，也不会自动过期。恢复后回到生成历史。')}</p>
+            <p className="mb-4 text-xs text-gray-500">{t(archive ? '浏览器旧资料仅供只读浏览与导出。请连接本地服务完成迁移后再管理历史。' : '不会自动清理，永久删除后释放空间')}</p>
             {archive?.error && <p role="alert" className="mb-3 break-words text-sm">{archive.error}</p>}
             {needsRefresh && <p role="status" className="mb-3 text-sm">{t('回收站已变化，可刷新后重试；当前浏览与选择仍保留')}</p>}
             {loadFailed && <div role="alert" className="mb-4 flex items-center gap-3"><span>{t('回收站读取失败')}</span><ToolbarButton disabled={loading} onClick={() => void loadMore()}>{t('重试')}</ToolbarButton></div>}
@@ -334,7 +334,6 @@ export const RecycleBinPanel: React.FC<Props> = ({ onBack, notify, archive, onRe
         </div>
         {viewer && <HistoryImageViewer item={viewer} index={Math.max(0, index)} total={count ?? items.length} navigating={busy || navigating || loading} favoritePending={false} hideFavorite hideDelete={Boolean(archive)} deleteLabel="永久删除" detailsOpen={detailsOpen} onDetailsChange={setDetailsOpen} onNavigate={delta => void navigate(delta)} onClose={() => { if (!busyRef.current) requestCloseViewer(); }} onFavorite={async () => {}} onDelete={() => void perform('purge', [viewer.id])} filename={`NAI-${viewer.id}.png`} notify={notify}>
             {!archive && <div className="mb-4 flex gap-2"><ToolbarButton className="flex-1" disabled={busy} onClick={() => void perform('restore', [viewer.id])}><RotateCcw />{t('恢复')}</ToolbarButton><ToolbarButton tone="danger" disabled={busy} onClick={() => void perform('purge', [viewer.id])}><Trash2 />{t('永久删除')}</ToolbarButton></div>}
-            <p className="mb-3 text-xs">{t(archive ? '此档案只读；迁移完成后可在生成历史中使用。' : '需要导入实验室或复用编辑时，请先恢复到生成历史。')}</p>
             {viewer.edit?.maskAvailable && <ToolbarButton disabled={busy} onClick={() => void exportMask(viewer)}>{t('导出原蒙版')}</ToolbarButton>}
             <ParamsViewer params={viewer.params} prompt={viewer.prompt} negativePrompt={viewer.negativePrompt ?? ''} edit={viewer.edit} notify={notify} />
             {(viewer.basePrompt !== undefined || viewer.subjectPrompt !== undefined || viewer.modules?.length) && <details className="mt-4"><summary>{t('结构化提示词')}</summary><pre className="mt-2 whitespace-pre-wrap break-words text-xs">{JSON.stringify({ basePrompt: viewer.basePrompt, subjectPrompt: viewer.subjectPrompt, modules: viewer.modules }, null, 2)}</pre></details>}

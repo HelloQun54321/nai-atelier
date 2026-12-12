@@ -22,9 +22,9 @@ it('收藏选择器重开时旧筛选无匹配也显示读取，失败可重试�
   view.rerender(<InspirationImagePicker {...props} open={false} />);
   let fail!: (error: Error) => void; mocks.items.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
   view.rerender(<InspirationImagePicker {...props} />);
-  expect(screen.getByText('正在读取收藏库…')).toBeTruthy(); expect(screen.getByText('— / — 张')).toBeTruthy(); expect(screen.queryByText('没有找到匹配的收藏图片')).toBeNull();
-  await act(async () => fail(new Error('合成读取失败'))); expect(await screen.findByText('收藏库读取失败，请重试。')).toBeTruthy(); expect(screen.queryByText('没有找到匹配的收藏图片')).toBeNull();
-  mocks.items.mockResolvedValue([]); fireEvent.click(screen.getByRole('button', { name: '重新读取' })); expect(await screen.findByText('没有找到匹配的收藏图片')).toBeTruthy(); expect(screen.getByText('0 / 0 张')).toBeTruthy();
+  expect(screen.getByText('正在读取收藏库…')).toBeTruthy(); expect(screen.getByText('— / — 张')).toBeTruthy(); expect(screen.queryByText('没有找到匹配的收藏图片')).toBeNull(); expect(screen.queryByText('收藏库为空')).toBeNull();
+  await act(async () => fail(new Error('合成读取失败'))); expect(await screen.findByText('收藏库读取失败，请重试。')).toBeTruthy(); expect(screen.queryByText('没有找到匹配的收藏图片')).toBeNull(); expect(screen.queryByText('收藏库为空')).toBeNull();
+  mocks.items.mockResolvedValue([]); fireEvent.click(screen.getByRole('button', { name: '重新读取' })); expect(await screen.findByText('收藏库为空')).toBeTruthy(); expect(screen.getByText('0 / 0 张')).toBeTruthy();
 });
 
 it.each([390, 1280])('宽度 %s：收藏图片选择共用路径目录，父级包含后代且重叠归属不重复展示', async width => {

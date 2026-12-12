@@ -45,7 +45,6 @@ export function AndroidStorageManager({ notify }: { notify: (message: string, ty
           setBackup(await native.backup({action:'inspect',password}) as typeof backup);
         })} data-appearance="control" data-tone="neutral" className={SETTINGS_BTN_NEUTRAL}><Upload className="h-3.5 w-3.5" />{t("选择备份")}</button>
       </div>
-      <p className="mt-2 text-xs leading-5 text-gray-500 dark:text-gray-400">{t("加密备份原图、资料、设置与 Key（不含缓存资源）")}</p>
       {busy&&<p role="status" className="mt-3 text-xs text-indigo-500">{busy}</p>}
       {backup&&<div className={`${SETTINGS_SUBPANEL_CLASS} mt-3 text-xs`}>
         <p>{t("{0} · {1} 个文件 · {2} MB", [new Date(backup.createdAt).toLocaleString(getLanguage()), backup.files, (backup.bytes/1048576).toFixed(1)])}</p>
@@ -57,7 +56,7 @@ export function AndroidStorageManager({ notify }: { notify: (message: string, ty
         })}>{t("恢复这份备份")}</button>
       </div>}
     </SettingsCard>
-    <SettingsCard title={t("缩略图缓存")} headingLevel={4} icon={<Smartphone />} description={t("{0} 张 · {1} MB / {2} MB，清理不影响原图。", [cache.count, (cache.bytes/1048576).toFixed(1), cache.limitMb])}>
+    <SettingsCard title={t("缩略图缓存")} headingLevel={4} icon={<Smartphone />} description={t("{0} 张 · {1} MB / {2} MB", [cache.count, (cache.bytes/1048576).toFixed(1), cache.limitMb])}>
       <div className="flex flex-wrap items-center gap-2">
         <div className="appearance-segmented grid flex-1 grid-cols-4 gap-2">
           {[0,25,50,100].map(limit=><button key={limit} type="button" data-appearance="control" data-tone="neutral" aria-pressed={cache.limitMb===limit} onClick={()=>{setMobileCacheLimitMb(limit);setCache(getMobileCacheStats());}} className={`${SETTINGS_SEGMENT_CLASS} ${cache.limitMb===limit?SETTINGS_SEGMENT_ON:SETTINGS_SEGMENT_OFF}`}>{limit?`${limit} MB`:t("关闭")}</button>)}

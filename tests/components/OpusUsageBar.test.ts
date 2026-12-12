@@ -219,7 +219,6 @@ describe('OpusUsageBar', () => {
     const columns = quota.parentElement?.parentElement;
     expect(columns?.className).toContain('grid-cols-2');
     expect(count.parentElement?.parentElement).toBe(columns);
-    expect(columns?.contains(screen.getByText('V5 等受限模型共用额度'))).toBe(false);
     expect(screen.getByRole('status').querySelector('.lucide-refresh-cw')).toBeTruthy();
     expect(screen.getByText(/最近同步/)).toBeTruthy();
     view.rerender(React.createElement(OpusUsageBar, { collapsed: false, showDetails: true, showSyncTime: false }));

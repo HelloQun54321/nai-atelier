@@ -170,7 +170,7 @@ export const PromptTidyActions: React.FC<PromptTidyActionsProps> = ({ value, dis
       <div className="space-y-3">
         <div>
           <div className="text-sm font-semibold text-gray-800 dark:text-gray-100">{t('这次去掉的内容')}</div>
-          <p className={HINT_CLASS}>{duplicates ? t('按原文顺序共 {0} 段，其中 {1} 段是重复词。', [dropped.length, duplicates]) : t('按原文顺序共 {0} 段。', [dropped.length])}</p>
+          <p className={HINT_CLASS}>{duplicates ? t('{0} 段 · 重复 {1}', [dropped.length, duplicates]) : t('{0} 段', [dropped.length])}</p>
         </div>
         <ul aria-label={t('去掉的段')} className="flex flex-wrap gap-1.5">{dropped.map((item, index) => <li key={index}
           className="appearance-group max-w-full break-words rounded-md border border-gray-200 bg-gray-50 px-2 py-1 font-mono text-xs text-gray-700 dark:border-gray-700 dark:bg-gray-950 dark:text-gray-200">
@@ -189,10 +189,10 @@ export const PromptTidyActions: React.FC<PromptTidyActionsProps> = ({ value, dis
         <div>
           <div className="text-sm font-semibold text-gray-800 dark:text-gray-100">{t('这次改动的 Tag')}</div>
           <p className={HINT_CLASS}>{proofread.corrections.length === 0
-            ? t('没有 Tag 需要改写法，{0} 处中文标点换成英文。', [proofread.punctuation])
+            ? t('已统一 {0} 处中文标点', [proofread.punctuation])
             : proofread.punctuation > 0
-              ? t('按原文顺序共 {0} 个 Tag；另有 {1} 处中文标点换成英文。', [proofread.corrections.length, proofread.punctuation])
-              : t('按原文顺序共 {0} 个 Tag。', [proofread.corrections.length])}</p>
+              ? t('{0} 个 Tag · {1} 处标点', [proofread.corrections.length, proofread.punctuation])
+              : t('{0} 个 Tag', [proofread.corrections.length])}</p>
         </div>
         {proofread.corrections.length > 0 && <ul aria-label={t('改动的 Tag')} className="space-y-1">{proofread.corrections.map((item, index) => <li key={index}
           className="flex items-start gap-1.5 rounded-md border border-gray-200 bg-gray-50 px-2 py-1 text-xs dark:border-gray-700 dark:bg-gray-950">

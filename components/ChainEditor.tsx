@@ -2869,7 +2869,12 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         if ((!perUseChannel || poolCheck.pooled) && (count > 1 || placement)) {
             if (!await confirmAction({ rememberKey: 'generation.text-series', rememberScope: confirmationCostScope(submitKey, cost, count, anlasBudget.remaining, [draft.params.model, placement]),
                 title: placement ? placement === 'next' ? '排到下一位' : '加入生成队列' : '确认连续生成',
-                message: `使用本轮固定的提示词与参数，逐张生成并保存 ${count} 张图片。${cost > 0 ? `\n每张预计 ${cost} Anlas，整轮预计 ${totalCost} Anlas。` : '\n当前参数预计使用免费额度；如果转为付费，将停止后续生成。'}\n停止只取消后续请求，正在生成的图片仍会接收并保存。${totalCost > anlasBudget.remaining ? `\n\n⚠ 剩余预算 ${anlasBudget.remaining} 点不足以覆盖整轮消耗。` : ''}`,
+                message: [
+                    cost > 0
+                        ? t('连续生成 {0} 张，预计共 {1} Anlas（{2}/张）。', [count, totalCost, cost])
+                        : t('连续生成 {0} 张（免费额度，转付费自动停止）。', [count]),
+                    ...(totalCost > anlasBudget.remaining ? [t('⚠ 剩余预算 {0} 点不足以覆盖整轮消耗。', [anlasBudget.remaining])] : []),
+                ].join('\n\n'),
                 confirmLabel: cost > 0 ? `消耗约 ${totalCost} 点，生成 ${count} 张` : `生成 ${count} 张`,
                 ...(totalCost > anlasBudget.remaining ? { tone: 'danger' as const } : {}),
             })) return false;
@@ -2877,7 +2882,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             // 本地 Anlas 预算已用尽但仍需扣费：红色警告，由用户确认后才继续。
             if (!await confirmAction({ rememberKey: 'generation.text-budget', rememberScope: confirmationCostScope(submitKey, cost, 1, anlasBudget.remaining, draft.params.model),
                 title: 'Anlas 预算已用尽',
-                message: `本地预算已扣到 0，本次生成仍需消耗 ${cost} Anlas（共享账号额度），继续将透支你手动设定的预算线。\n\n若预算数字过期，可先到全局设置校准。`,
+                message: t('本地预算已用尽，本次仍将消耗 {0} Anlas，是否继续？', [cost]),
                 confirmLabel: `仍要消耗 ${cost} 点生成`,
                 tone: 'danger',
             })) return false;
@@ -2996,13 +3001,18 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         if ((!perUseChannel || poolCheck.pooled) && !fullAccess && (count > 1 || options?.placement)) {
             if (!await confirmAction({ rememberKey: 'generation.edit-series', rememberScope: confirmationCostScope(submitKey, editCost, count, anlasBudget.remaining, [request.operation, options?.placement]),
                 title: options?.placement ? options.placement === 'next' ? '排到下一位' : '加入生成队列' : '确认连续生成',
-                message: `使用本轮固定的提示词、参数与底图，逐张生成并保存 ${count} 张图片。${editCost > 0 ? `\n每张预计 ${editCost} Anlas，整轮预计 ${totalCost} Anlas。` : '\n当前参数预计使用免费额度；如果转为付费，将停止后续生成。'}\n停止只取消后续请求，正在生成的图片仍会接收并保存。${totalCost > anlasBudget.remaining ? `\n\n⚠ 剩余预算 ${anlasBudget.remaining} 点不足以覆盖整轮消耗。` : ''}`,
+                message: [
+                    editCost > 0
+                        ? t('连续生成 {0} 张，预计共 {1} Anlas（{2}/张）。', [count, totalCost, editCost])
+                        : t('连续生成 {0} 张（免费额度，转付费自动停止）。', [count]),
+                    ...(totalCost > anlasBudget.remaining ? [t('⚠ 剩余预算 {0} 点不足以覆盖整轮消耗。', [anlasBudget.remaining])] : []),
+                ].join('\n\n'),
                 confirmLabel: editCost > 0 ? `消耗约 ${totalCost} 点，生成 ${count} 张` : `生成 ${count} 张`,
                 ...(totalCost > anlasBudget.remaining ? { tone: 'danger' as const } : {}),
             })) return stop('用户取消了生图请求', 'user_cancelled', 'cancelled');
         } else if (!perUseChannel && !fullAccess && editCost > 0 && anlasBudget.remaining <= 0) {
             if (!await confirmAction({ rememberKey: 'generation.edit-budget', rememberScope: confirmationCostScope(submitKey, editCost, 1, anlasBudget.remaining, request.operation), title: 'Anlas 预算已用尽', message: `本次图片编辑预计消耗 ${editCost} Anlas，继续将透支本地预算线。`, confirmLabel: `仍要消耗 ${editCost} 点`, tone: 'danger' })) return stop('用户取消了生图请求', 'user_cancelled', 'cancelled');
-        } else if (!perUseChannel && !fullAccess && (editCost > 0 || options?.agent) && !await confirmAction({ rememberKey: 'generation.edit', rememberScope: confirmationCostScope(submitKey, editCost, 1, anlasBudget.remaining, request.operation), title: '确认图片编辑', message: `本次${request.operation === 'image-to-image' ? '图生图' : request.operation === 'inpaint' ? '局部重绘' : '扩图'}本地结算估算消耗 ${editCost} Anlas；生成成功后会刷新当前 Key 的账号额度。${editCost > anlasBudget.remaining ? `\n\n⚠ 剩余预算 ${anlasBudget.remaining} 点不足以覆盖本次消耗。` : ''}`, confirmLabel: editCost > 0 ? `消耗 ${editCost} 点并生成` : '仍要生成' })) return stop('用户取消了生图请求', 'user_cancelled', 'cancelled');
+        } else if (!perUseChannel && !fullAccess && (editCost > 0 || options?.agent) && !await confirmAction({ rememberKey: 'generation.edit', rememberScope: confirmationCostScope(submitKey, editCost, 1, anlasBudget.remaining, request.operation), title: '确认图片编辑', message: [t('本次预计消耗 {0} Anlas。', [editCost]), ...(editCost > anlasBudget.remaining ? [t('⚠ 剩余预算 {0} 点不足以覆盖本次消耗。', [anlasBudget.remaining])] : [])].join('\n\n'), confirmLabel: editCost > 0 ? `消耗 ${editCost} 点并生成` : '仍要生成' })) return stop('用户取消了生图请求', 'user_cancelled', 'cancelled');
         generationInFlightRef.current = true;
         if (mountedRef.current) {
             setIsGenerating(true);
@@ -3189,14 +3199,23 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             if (!fullAccess && cost > 0 && anlasBudget.remaining <= 0) {
                 if (!await confirmAction({ rememberKey: 'agent.generation-budget', rememberScope: confirmationCostScope(submitKey, cost, count, anlasBudget.remaining, draft.params.model),
                     title: 'Anlas 预算已用尽',
-                    message: `${reason ? `${reason}\n\n` : ''}本地预算已扣到 0，本次生成仍需消耗 ${cost} Anlas（共享账号额度），继续将透支你手动设定的预算线。`,
+                    message: [
+                        ...(reason ? [reason] : []),
+                        t('本地预算已用尽，本次仍将消耗 {0} Anlas，是否继续？', [cost]),
+                    ].join('\n\n'),
                     confirmLabel: `仍要消耗 ${cost} 点生成`,
                     tone: 'danger',
                 })) throw agentOperationError('用户取消了生图请求', 'user_cancelled', 'cancelled');
             } else if ((!perUseChannel || poolCheck.pooled) && !fullAccess && (count > 1 || placement)) {
                 if (!await confirmAction({ rememberKey: 'agent.generation-series', rememberScope: confirmationCostScope(submitKey, cost, count, anlasBudget.remaining, [draft.params.model, placement]),
                     title: placement ? placement === 'next' ? '排到下一位' : '加入生成队列' : '确认连续生成',
-                    message: `${reason ? `${reason}\n\n` : ''}使用本轮固定的提示词与参数，逐张生成并保存 ${count} 张图片。${cost > 0 ? `\n每张预计 ${cost} Anlas，整轮预计 ${totalCost} Anlas。` : '\n当前参数预计使用免费额度；如果转为付费，将停止后续生成。'}\n停止只取消后续请求，正在生成的图片仍会接收并保存。${totalCost > anlasBudget.remaining ? `\n\n⚠ 剩余预算 ${anlasBudget.remaining} 点不足以覆盖整轮消耗。` : ''}`,
+                    message: [
+                        ...(reason ? [reason] : []),
+                        cost > 0
+                            ? t('连续生成 {0} 张，预计共 {1} Anlas（{2}/张）。', [count, totalCost, cost])
+                            : t('连续生成 {0} 张（免费额度，转付费自动停止）。', [count]),
+                        ...(totalCost > anlasBudget.remaining ? [t('⚠ 剩余预算 {0} 点不足以覆盖整轮消耗。', [anlasBudget.remaining])] : []),
+                    ].join('\n\n'),
                     confirmLabel: cost > 0 ? `消耗约 ${totalCost} 点，生成 ${count} 张` : `生成 ${count} 张`,
                     ...(totalCost > anlasBudget.remaining ? { tone: 'danger' as const } : {}),
                 })) throw agentOperationError('用户取消了生图请求', 'user_cancelled', 'cancelled');
@@ -3777,7 +3796,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                             <FileInput className="h-6 w-6" />
                         </div>
                         <div className="text-base font-bold text-gray-900 dark:text-white">{t("松手导入配置")}</div>
-                        <div className="mt-1 text-sm text-gray-500 dark:text-gray-400">{t("PNG / WebP / JPEG / JSON · 替换提示词与参数")}</div>
+                        <div className="mt-1 text-sm text-gray-500 dark:text-gray-400">PNG / WebP / JPEG / JSON</div>
                     </div>
                 </div>
             )}

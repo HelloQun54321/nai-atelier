@@ -501,8 +501,6 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
                   </div>
                 </div>
                 {reading && <InlineSpinner label={t('读取中…')} className="text-xs" />}
-                {metadata === null && <p role="status" className="text-xs text-gray-500 dark:text-gray-400">{t('无可用原图配置，取用条目内容')}</p>}
-                {importValue?.partialMetadata && <p role="status" className="text-xs text-gray-500 dark:text-gray-400">{t('部分元数据，缺项沿用当前设置')}</p>}
                 {metadataError && <div className="space-y-2"><p role="alert" className="text-xs text-amber-700 dark:text-amber-300">{metadataError}</p><ToolbarButton onClick={() => void readOriginal()}>{t('重试')}</ToolbarButton></div>}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">

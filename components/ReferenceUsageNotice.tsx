@@ -37,13 +37,13 @@ export const ReferenceUsageNotice: React.FC<Props> = ({ loading, error, report, 
         {report.unreadableSources.length > 0 && (
           <p className="font-semibold">{t('无法核对引用：{0}', [formatReferenceSources(report.unreadableSources)])}</p>
         )}
-        <p className="opacity-85">{t('确认后仍可永久删除；已生成的历史图片会保留，但上述引用处将无法再使用此参考。')}</p>
+        <p className="opacity-85">{t('删除后历史成图保留，上述引用将失效。')}</p>
       </div>
     );
   }
   return (
-    <p role="status" className="rounded-xl border border-emerald-200/80 bg-emerald-50/60 px-3.5 py-2 text-xs text-emerald-700 dark:border-emerald-900/50 dark:bg-emerald-950/20 dark:text-emerald-300">
-      {t('未发现引用，可直接永久删除。')}
+    <p role="status" className="text-xs text-gray-500 dark:text-gray-400">
+      {t('未被引用')}
     </p>
   );
 };
