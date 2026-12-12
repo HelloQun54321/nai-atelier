@@ -50152,5 +50152,47 @@
     "Generated image {0} / {1}",
     "生成画像 {0} / {1}",
     "생성 이미지 {0} / {1}"
+  ],
+  "桌面安装版": [
+    "桌面安裝版",
+    "Desktop installer",
+    "デスクトップ版",
+    "데스크톱 설치판"
+  ],
+  "源码版": [
+    "原始碼版",
+    "Source build",
+    "ソース版",
+    "소스 버전"
+  ],
+  "Android 版": [
+    "Android 版",
+    "Android APK",
+    "Android 版",
+    "Android 버전"
+  ],
+  "全局设置（发现新版本 v{0}）": [
+    "全域設定（發現新版本 v{0}）",
+    "Global settings (New version v{0})",
+    "全体設定（新バージョン v{0}）",
+    "전체 설정 (새 버전 v{0})"
+  ],
+  "发现新版本 v{0}": [
+    "發現新版本 v{0}",
+    "New version v{0} available",
+    "新バージョン v{0} が利用可能",
+    "새 버전 v{0} 출시됨"
+  ],
+  "下载 APK": [
+    "下載 APK",
+    "Download APK",
+    "APK をダウンロード",
+    "APK 다운로드"
+  ],
+  "请前往下载页获取最新 Android APK 安装包并覆盖安装，本地创作数据保留。": [
+    "請前往下載頁取得最新 Android APK 安裝包並覆蓋安裝，本機創作資料保留。",
+    "Download the latest Android APK from the Releases page and install over the existing app; local data is preserved.",
+    "リリースページから最新の Android APK をダウンロードして上書きインストールしてください。ローカルデータは保持されます。",
+    "릴리스 페이지에서 최신 Android APK를 받아 덮어쓰기 설치하세요. 로컬 창작 데이터는 유지됩니다."
   ]
 }

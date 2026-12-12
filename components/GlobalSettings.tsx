@@ -16,6 +16,7 @@ import { DesktopLauncherManager } from './DesktopLauncherManager';
 import { AndroidStorageManager } from './AndroidStorageManager';
 import { isAndroidApp } from '../services/platform';
 import { AppUpdateManager } from './AppUpdateManager';
+import { markAppUpdateSeen, useAppUpdateNotice } from '../services/appUpdateNotifier';
 import { ProjectNotice } from './ProjectNotice';
 import { SillyTavernBridgeExport } from './SillyTavernBridgeExport';
 import {
@@ -234,6 +235,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
   const [floatingControlSize, setFloatingControlSize] = useFloatingControlSize();
   const [imageDisplayFollowsGlobal, setImageDisplayFollowsGlobal] = useState(true);
   const android = isAndroidApp();
+  const updateNotice = useAppUpdateNotice();
   const visibleNavGroups = settingsNavGroups
     .map(group => ({ ...group, items: group.items.filter(item => !android || !item.desktopOnly) }))
     .filter(group => group.items.length > 0);
@@ -807,6 +809,12 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
     reader.readAsText(file);
   };
 
+  useEffect(() => {
+    if (open && activeSection === 'about' && updateNotice.hasUnreadUpdate) {
+      markAppUpdateSeen(updateNotice.latestVersion);
+    }
+  }, [open, activeSection, updateNotice.hasUnreadUpdate, updateNotice.latestVersion]);
+
   if (!open) return null;
 
   const activeSectionMeta = activeSection === 'home' ? null : visibleSections.find(section => section.id === activeSection) || null;
@@ -847,7 +855,10 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                   const active = activeSection === item.id;
                   return <button key={item.id} type="button" aria-current={active ? 'page' : undefined} onClick={() => setActiveSection(item.id)} className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition-colors ${active ? 'appearance-group bg-white text-indigo-600 shadow-sm ring-1 ring-gray-200 dark:bg-gray-800 dark:text-indigo-300 dark:ring-gray-700' : 'text-gray-600 hover:bg-white/70 dark:text-gray-300 dark:hover:bg-gray-800/60'}`}>
                     <SectionIcon className="h-4 w-4 flex-none" />
-                    <span className="min-w-0 truncate"><b className="block truncate text-sm">{t(item.label)}</b></span>
+                    <span className="min-w-0 flex-1 truncate"><b className="block truncate text-sm">{t(item.label)}</b></span>
+                    {item.id === 'about' && updateNotice.hasUnreadUpdate && (
+                      <span className="ml-auto flex-none rounded-full bg-indigo-600 px-1.5 py-0.5 text-[9px] font-bold leading-none tracking-wider text-white dark:bg-indigo-500">NEW</span>
+                    )}
                   </button>;
                 })}
               </div>
@@ -865,6 +876,9 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                     return <button key={item.id} type="button" onClick={() => setActiveSection(item.id)} className="appearance-group flex min-h-20 items-center gap-3.5 rounded-2xl border border-gray-200 bg-white p-3.5 text-left shadow-sm transition hover:border-indigo-300 hover:bg-indigo-50/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:border-gray-700 dark:bg-gray-900 dark:hover:border-indigo-700 dark:hover:bg-indigo-950/20">
                       <span className="flex h-9 w-9 flex-none items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300"><SectionIcon className="h-4.5 w-4.5" /></span>
                       <span className="min-w-0 flex-1"><b className="block truncate text-sm text-gray-900 dark:text-white">{t(item.label)}</b></span>
+                      {item.id === 'about' && updateNotice.hasUnreadUpdate && (
+                        <span className="flex-none rounded-full bg-indigo-600 px-1.5 py-0.5 text-[9px] font-bold leading-none tracking-wider text-white dark:bg-indigo-500">NEW</span>
+                      )}
                       <ChevronRight className="h-4 w-4 flex-none text-gray-400" />
                     </button>;
                   })}

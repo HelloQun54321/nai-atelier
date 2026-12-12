@@ -38,13 +38,17 @@ import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { useMobileHistoryLayer } from './MobileUI';
 import { isTopmostModal, useModalA11y } from './useModalA11y';
 import { beginSidebarTransition, endSidebarTransition } from '../services/sidebarTransition';
+import { useAppUpdateNotice } from '../services/appUpdateNotifier';
 
 const GlobalSettings = React.lazy(() => import('./GlobalSettings').then(module => ({ default: module.GlobalSettings })));
 
-const MobileNavButton: React.FC<{ label: string; active: boolean; icon: React.ElementType; onClick: () => void }> = ({ label, active, icon: Icon, onClick }) => (
+const MobileNavButton: React.FC<{ label: string; active: boolean; icon: React.ElementType; badgeDot?: boolean; onClick: () => void }> = ({ label, active, icon: Icon, badgeDot = false, onClick }) => (
   <button onClick={onClick} className={`relative flex min-h-14 flex-1 flex-col items-center justify-center gap-1 ${active ? 'text-indigo-600 dark:text-indigo-400' : 'text-gray-500 dark:text-gray-500'}`}>
     {active && <span className="absolute top-0 h-0.5 w-8 rounded-full bg-indigo-500" />}
-    <span className="flex h-6 w-6 items-center justify-center"><Icon aria-hidden="true" className="h-[19px] w-[19px]" strokeWidth={1.8} /></span>
+    <span className="relative flex h-6 w-6 items-center justify-center">
+      <Icon aria-hidden="true" className="h-[19px] w-[19px]" strokeWidth={1.8} />
+      {badgeDot && <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-indigo-500 ring-2 ring-white dark:ring-gray-950" />}
+    </span>
     <span className="text-micro font-medium">{t(label)}</span>
   </button>
 );
@@ -143,6 +147,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, topBar, onNavigate, cu
   useLanguage();
   const anlasBudget = useAnlasBudget();
   const novelaiSubscription = useNovelaiUsage();
+  const updateNotice = useAppUpdateNotice();
   // 按次渠道不提供点数与额度：侧栏不渲染这两行，底部容器变矮后助手按钮随之下移。
   const naiChannelMode = useNaiChannelMode();
   const [showSettings, setShowSettings] = useState(false);
@@ -537,7 +542,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, topBar, onNavigate, cu
               <OpusUsageBar collapsed={sidebarCollapsed} />
             </>}
             <button type="button" onClick={toggleSafeMode} title={sidebarCollapsed ? t("安全模式：{0}", [safeMode ? t('开') : t('关')]) : undefined} aria-label={t("安全模式：{0}", [safeMode ? t('开') : t('关')])} aria-pressed={safeMode} className="app-sidebar-nav-item relative flex h-11 w-full items-center overflow-hidden border-b border-gray-200 pl-[13px] pr-3 text-gray-600 outline-none transition-colors hover:bg-gray-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 dark:border-gray-800/80 dark:text-gray-300 dark:hover:bg-gray-800/70"><span className="flex min-w-0 flex-1 items-center"><span className="relative flex-none"><ShieldCheck className={`h-5 w-5 ${safeMode ? 'text-emerald-700 dark:text-emerald-400' : ''}`} />{sidebarCollapsed && safeMode && <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full border border-white bg-emerald-500 dark:border-gray-900" />}</span><span aria-hidden={sidebarCollapsed} className="app-sidebar-label ml-2 truncate whitespace-nowrap text-xs font-medium">{t("安全模式")}</span></span><span aria-hidden={sidebarCollapsed} className={`app-sidebar-label relative ml-2 h-6 w-11 flex-none rounded-full transition-[background-color,opacity] ${safeMode ? 'bg-emerald-500' : 'bg-gray-300 dark:bg-gray-700'}`}><span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${safeMode ? 'translate-x-5' : 'translate-x-0'}`} /></span></button>
-            <button type="button" onClick={() => { setSettingsSection('home'); setShowSettings(true); }} title={sidebarCollapsed ? t("全局设置") : undefined} aria-label={t("全局设置")} className="app-sidebar-nav-item flex h-11 w-full items-center overflow-hidden pl-[13px] pr-3 text-gray-600 outline-none transition-colors hover:bg-gray-100 hover:text-gray-900 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 dark:text-gray-300 dark:hover:bg-gray-800/70 dark:hover:text-white"><Settings className="h-5 w-5 flex-none" /><span aria-hidden={sidebarCollapsed} className="app-sidebar-label ml-2 truncate whitespace-nowrap text-xs font-medium">{t("全局设置")}</span></button>
+            <button type="button" onClick={() => { setSettingsSection('home'); setShowSettings(true); }} title={sidebarCollapsed ? (updateNotice.hasUnreadUpdate ? t("全局设置（发现新版本 v{0}）", [updateNotice.latestVersion]) : t("全局设置")) : undefined} aria-label={updateNotice.hasUnreadUpdate ? t("全局设置（发现新版本 v{0}）", [updateNotice.latestVersion]) : t("全局设置")} className="app-sidebar-nav-item flex h-11 w-full items-center overflow-hidden pl-[13px] pr-3 text-gray-600 outline-none transition-colors hover:bg-gray-100 hover:text-gray-900 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 dark:text-gray-300 dark:hover:bg-gray-800/70 dark:hover:text-white"><span className="relative flex-none"><Settings className="h-5 w-5" />{sidebarCollapsed && updateNotice.hasUnreadUpdate && <span aria-hidden="true" className="absolute -right-1 -top-1 h-2 w-2 rounded-full border border-white bg-indigo-500 dark:border-gray-900" />}</span><span aria-hidden={sidebarCollapsed} className="app-sidebar-label ml-2 min-w-0 flex-1 truncate whitespace-nowrap text-left text-xs font-medium">{t("全局设置")}</span>{updateNotice.hasUnreadUpdate && <span aria-hidden={sidebarCollapsed} className="app-sidebar-label ml-1.5 flex-none rounded-full bg-indigo-600 px-1.5 py-0.5 text-[9px] font-bold leading-none tracking-wider text-white dark:bg-indigo-500">NEW</span>}</button>
           </div>
         </div>
 
@@ -574,7 +579,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, topBar, onNavigate, cu
           <MobileNavButton label={t("资源库")} active={resourceActive || showResources} icon={icons.resources} onClick={() => { if (showResources) requestResourcesClose(); else setShowResources(true); }} />
           <MobileNavButton label={t("实验室")} active={activeView === 'playground' || activeView === 'comic'} icon={icons.lab} onClick={() => navigateMobile('playground')} />
           <MobileNavButton label={t("历史")} active={activeView === 'history' || activeView === 'footprint'} icon={icons.history} onClick={() => navigateMobile('history')} />
-          <MobileNavButton label={t("设置")} active={showSettings} icon={icons.settings} onClick={() => { setSettingsSection('home'); setShowSettings(true); }} />
+          <MobileNavButton label={t("设置")} active={showSettings} icon={icons.settings} badgeDot={updateNotice.hasUnreadUpdate} onClick={() => { setSettingsSection('home'); setShowSettings(true); }} />
         </div>
       </>}
 

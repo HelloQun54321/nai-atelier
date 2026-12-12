@@ -1,4 +1,7 @@
 ## 2026-12-12
+- 新增三端分流自动更新通知与左下角 `NEW` 提醒（`1.276.0`，启动延迟 8 秒静默检查 + 每 12 小时自动检查）：
+  - **三端严格分流（`services/appReleases.mjs`）**：按运行时自动识别「源码版 / 桌面安装版（`.exe`）/ Android 独立版（`.apk` 预留渠道）」，各渠道仅接收属于自己的 GitHub Release（源码版支持纯更新说明 Release，安装版仍严格校验 `.exe` 附件，APK 仅认 `.apk` 附件），并支持 `ETag` 条件请求（304 不扣 GitHub API 限流配额）；
+  - **左下角 `NEW` 提醒与更新说明展示（`services/appUpdateNotifier.ts` / `Layout.tsx` / `GlobalSettings.tsx` / `AppUpdateManager.tsx`）**：发现更高版本且未读时，桌面端左下角「全局设置」（含折叠态角标）、手机端底部「设置」与「关于与系统」同步亮起 `NEW` 徽标，点开「关于与系统」即可直接阅读完整更新内容并自动消红点，直至下一个更高版本发布再提醒。
 - 补齐应用内多标签与多个 `localhost:3000` 浏览器窗口的跨页实时同步（`services/workspaceSync.ts`）：
   - 基于 `BroadcastChannel`（附 `storage` 事件兜底）打通风格串、文件夹、提示词库目录、收藏与红心、精准参考、氛围参考/组合、画师样张与屏蔽画师在同窗口多标签及多浏览器窗口间的实时刷新；
   - 补全 `localHistory` 移除风格串归属（`unlink`）事件广播与 `ChainEditor` 全量历史变更同步（含删除、回收站、恢复、跨窗口新增与移除归属），后台已打开且无未保存修改的风格串标签支持自动同步外部更新，并修复 `useReferenceFolders` 监听更新未按资料库类型过滤的问题。

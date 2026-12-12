@@ -19,6 +19,7 @@ import { listGenerationSeriesSessions, stopGenerationSeriesSession, subscribeGen
 import { isGenerationJobTerminal } from './services/generationJob';
 import { localHistory } from './services/localHistory';
 import { publishWorkspaceSync, subscribeWorkspaceSync } from './services/workspaceSync';
+import { startAppUpdateAutoCheck } from './services/appUpdateNotifier';
 import { WorkspaceTabBar } from './components/WorkspaceTabBar';
 import {
   closeOtherTabsInState,
@@ -502,6 +503,8 @@ const App = () => {
       window.removeEventListener('nai-billing-drift', onBillingDrift);
     };
   }, [notify]);
+
+  useEffect(() => startAppUpdateAutoCheck(), []);
 
   // Personal mode enters directly without a login session.
   useEffect(() => {
