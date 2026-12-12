@@ -160,6 +160,16 @@ export async function readArtistHistorySnapshots(db: D1Database, user: string, f
   return rows.results.map(row => JSON.parse(row.value) as ArtistHistorySnapshot);
 }
 
+/** 足迹封面需要知道快照对应哪张历史：回执键即 `前缀 + 历史 ID`。 */
+export async function readArtistHistorySnapshotEntries(db: D1Database, user: string, from: number, to: number) {
+  const start = prefix(user, 'history');
+  const rows = await db.prepare(`SELECT key, value FROM settings WHERE key >= ? AND key < ?
+    AND json_extract(value, '$.active') = 1 AND json_extract(value, '$.sample') = 0
+    AND json_extract(value, '$.at') >= ? AND json_extract(value, '$.at') <= ?`)
+    .bind(start, start + '\uffff', from, to).all<{ key: string; value: string }>();
+  return rows.results.map(row => ({ id: row.key.slice(start.length), snapshot: JSON.parse(row.value) as ArtistHistorySnapshot }));
+}
+
 export async function readArtistGenerationCounts(db: D1Database, user: string) {
   const start = prefix(user, 'generated');
   const rows = await db.prepare('SELECT value FROM settings WHERE key >= ? AND key < ?').bind(start, start + '\uffff').all<{ value: string }>();

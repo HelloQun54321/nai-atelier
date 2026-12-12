@@ -1,15 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import {
-  Activity, ArrowRight, BarChart3, Brush, CalendarDays, Download,
-  Flame, Footprints, Heart, Image as ImageIcon, Palette, Sparkles,
-} from 'lucide-react';
-import { BackButton, EmptyState, InlineSpinner, SegmentedControl, ToolbarButton, WorkspaceChrome, WorkspaceToolbar } from './DesignSystem';
+import { CalendarDays, Download, FlaskConical, Footprints, LayoutDashboard, Palette, Wrench } from 'lucide-react';
+import { BackButton, EmptyState, PageSpinner, SegmentedControl, ToolbarButton, ToolbarSelect, WorkspaceChrome, WorkspaceToolbar } from './DesignSystem';
 import { MobileOverflowMenu } from './MobileUI';
 import { useKeepAliveScrollRestore } from './useKeepAliveScrollRestore';
 import { collectionRevision, collectionSnapshot, ensureCollection, subscribeCollection } from '../services/collectionFavorites';
 import { getNaiModelDisplayLabel } from '../services/naiModels';
-import { getLanguage, t, useLanguage } from '../services/i18n';
-import { getUsageAssets, getUsageStats, type UsageAssets, type UsageChainRow, type UsageRange, type UsageStats } from '../services/usageStats';
+import { t, useLanguage } from '../services/i18n';
+import { getFootprintGallery, getUsageAssets, getUsageStats, type FootprintGallery, type UsageAssets, type UsageChainRow, type UsageRange, type UsageStats } from '../services/usageStats';
 import { getUsageEventStats, type UsageEventStats } from '../services/usageEvents';
 import { KeyUsageSection } from './KeyUsageSection';
 import { promptAgentService, type PromptAgentSession } from '../services/promptAgent';
@@ -17,6 +14,14 @@ import { getCollectionBoardIds, sourceLabel } from '../services/inspirationUtils
 import type { PromptChain } from '../types';
 import type { HistoryBrowseQuery } from '../services/historyBrowse';
 import type { InspirationSourceType } from '../types';
+import { FootprintOverview, type TrendPoint } from './footprint/FootprintOverview';
+import { FootprintCalendar } from './footprint/FootprintCalendar';
+import { FootprintRecipes } from './footprint/FootprintRecipes';
+import { FootprintWorkshop, OPERATION_LABELS, type WorkshopData } from './footprint/FootprintWorkshop';
+import {
+  currentMonthKey, dayBounds, dayKey, dayKeyToTime, endOfWeek, formatDay, formatMonth, formatYearMonth, startOfWeek, useWideViewport,
+} from './footprint/footprintShared';
+import './footprint/footprint.css';
 
 interface CreationFootprintProps {
   active?: boolean;
@@ -31,108 +36,27 @@ interface CreationFootprintProps {
 }
 
 type Granularity = 'week' | 'month' | 'year';
+type FootprintTab = 'overview' | 'calendar' | 'recipes' | 'workshop';
 const GRANULARITIES: { id: Granularity; label: string }[] = [
   { id: 'week', label: '周' },
   { id: 'month', label: '月' },
   { id: 'year', label: '年' },
 ];
-
-const dayKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-
-const formatDay = (timestamp: number) => {
-  if (!timestamp) return t('暂无');
-  return new Intl.DateTimeFormat(getLanguage(), { month: 'short', day: 'numeric' }).format(new Date(timestamp));
-};
-const formatNumber = (value: number) => value.toLocaleString(getLanguage());
-const formatMonth = (date: Date) => new Intl.DateTimeFormat(getLanguage(), { month: 'short' }).format(date);
-const formatYearMonth = (value: string) => {
-  const [year, month] = value.split('-').map(Number);
-  return new Intl.DateTimeFormat(getLanguage(), { year: 'numeric', month: 'long' }).format(new Date(year, month - 1, 1));
-};
-const currentMonthKey = () => {
-  const date = new Date();
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
-};
-const startOfWeek = (time: number) => {
-  const date = new Date(time);
-  date.setHours(0, 0, 0, 0);
-  date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
-  return date.getTime();
-};
-const endOfWeek = (time: number) => startOfDay(new Date(startOfWeek(time) + 6 * 86400000)) + 86400000 - 1;
-const dayKeyToTime = (key: string) => {
-  const [year, month, day] = key.split('-').map(Number);
-  return new Date(year, month - 1, day).getTime();
-};
-
-const heatClass = (count: number) => count <= 0
-  ? 'bg-gray-200/80 dark:bg-gray-800'
-  : count === 1
-    ? 'bg-indigo-200 dark:bg-indigo-900/70'
-    : count <= 3
-      ? 'bg-indigo-300 dark:bg-indigo-800'
-      : count <= 6
-        ? 'bg-indigo-400 dark:bg-indigo-700'
-        : count <= 12
-          ? 'bg-indigo-500 dark:bg-indigo-700'
-          : 'bg-indigo-700 dark:bg-indigo-500';
-
-const OPERATION_LABELS: Record<string, string> = {
-  'text-to-image': '文生图',
-  'image-to-image': '图生图',
-  img2img: '图生图',
-  inpaint: '局部重绘',
-  outpaint: '扩图',
-};
-
-const StatCard: React.FC<{ label: string; value: React.ReactNode; detail?: React.ReactNode; icon?: React.ReactNode; title?: string }> = ({ label, value, detail, icon, title }) => (
-  <div className="appearance-card appearance-group rounded-2xl border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-gray-850">
-    <div className="flex items-center justify-between gap-2 text-xs font-medium text-gray-500 dark:text-gray-400">
-      <span className="truncate">{label}</span>
-      {icon && <span className="flex h-7 w-7 flex-none items-center justify-center rounded-lg bg-indigo-50 text-indigo-500 dark:bg-indigo-950/50 dark:text-indigo-300 [&>svg]:h-3.5 [&>svg]:w-3.5">{icon}</span>}
-    </div>
-    <div title={title} className="mt-2 truncate text-2xl font-bold tabular-nums text-gray-900 dark:text-white">{value}</div>
-    {detail && <div className="mt-1 truncate text-xs text-gray-400 dark:text-gray-500">{detail}</div>}
-  </div>
-);
-
-const RankingRow: React.FC<{ name: string; images: number; lastAt: number; onClick: () => void; accent?: 'indigo' | 'rose' }> = ({ name, images, lastAt, onClick, accent = 'indigo' }) => (
-  <button type="button" onClick={onClick} className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:hover:bg-gray-800/70">
-    <span className={`flex h-8 w-8 flex-none items-center justify-center rounded-lg text-xs font-bold ${accent === 'rose' ? 'bg-rose-50 text-rose-500 dark:bg-rose-950/40 dark:text-rose-300' : 'bg-indigo-50 text-indigo-500 dark:bg-indigo-950/40 dark:text-indigo-300'}`}>
-      {String(images)}
-    </span>
-    <span className="min-w-0 flex-1">
-      <span className="block truncate text-sm font-semibold text-gray-800 dark:text-gray-100" title={name}>{name}</span>
-      <span className="mt-0.5 block text-micro text-gray-400 dark:text-gray-500">{t('{0} 张 · 最近 {1}', [formatNumber(images), formatDay(lastAt)])}</span>
-    </span>
-    <ArrowRight className="h-3.5 w-3.5 flex-none text-gray-300 dark:text-gray-600" />
-  </button>
-);
-
-const SectionCard: React.FC<{ title: string; hint?: string; action?: React.ReactNode; children: React.ReactNode; className?: string }> = ({ title, hint, action, children, className = '' }) => (
-  <section className={`appearance-card appearance-group rounded-2xl border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-gray-850 ${className}`}>
-    <div className="mb-3 flex items-start justify-between gap-3">
-      <div className="min-w-0">
-        <h2 className="text-sm font-bold text-gray-800 dark:text-gray-100">{title}</h2>
-        {hint && <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">{hint}</p>}
-      </div>
-      {action}
-    </div>
-    {children}
-  </section>
-);
-
-const SmallMetric: React.FC<{ label: string; value: React.ReactNode; detail?: React.ReactNode }> = ({ label, value, detail }) => (
-  <div className="appearance-group rounded-xl bg-gray-50 p-3 dark:bg-gray-800/60">
-    <span className="block text-micro text-gray-400 dark:text-gray-500">{label}</span>
-    <span className="mt-1 block text-lg font-bold tabular-nums text-gray-800 dark:text-gray-100">{value}</span>
-    {detail && <span className="mt-0.5 block truncate text-micro text-gray-400">{detail}</span>}
-  </div>
-);
+const TABS: { id: FootprintTab; label: string; icon: React.ReactNode }[] = [
+  { id: 'overview', label: '概览', icon: <LayoutDashboard /> },
+  { id: 'calendar', label: '日历', icon: <CalendarDays /> },
+  { id: 'recipes', label: '配方', icon: <Palette /> },
+  { id: 'workshop', label: '工坊', icon: <Wrench /> },
+];
+const TAB_KEY = 'nai_footprint_tab';
 
 export const CreationFootprint: React.FC<CreationFootprintProps> = ({ active = true, chains, chainsLoading, chainsError, onRetryChains, onOpenHistory, onOpenCollection, onOpenLab, onOpenRoll }) => {
   const language = useLanguage();
+  const wide = useWideViewport();
+  const [tab, setTab] = useState<FootprintTab>(() => {
+    const saved = localStorage.getItem(TAB_KEY);
+    return TABS.some(item => item.id === saved) ? saved as FootprintTab : 'overview';
+  });
   const [granularity, setGranularity] = useState<Granularity>(() => {
     const saved = localStorage.getItem('nai_footprint_granularity_v2');
     return saved === 'week' || saved === 'month' || saved === 'year' ? saved : 'year';
@@ -143,6 +67,10 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({ active = t
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
+  const [gallery, setGallery] = useState<FootprintGallery | null>(null);
+  const [galleryLoading, setGalleryLoading] = useState(true);
+  const [galleryError, setGalleryError] = useState('');
+  const [galleryReload, setGalleryReload] = useState(0);
   const [assets, setAssets] = useState<UsageAssets & { agent?: PromptAgentSession[] }>({});
   const [assetsLoading, setAssetsLoading] = useState(true);
   const [assetsError, setAssetsError] = useState('');
@@ -177,6 +105,23 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({ active = t
   useEffect(() => { localStorage.setItem('nai_footprint_granularity_v2', granularity); }, [granularity]);
   useEffect(() => { localStorage.setItem('nai_footprint_month', selectedMonth); }, [selectedMonth]);
   useEffect(() => { localStorage.setItem('nai_footprint_year', selectedYear); }, [selectedYear]);
+  useEffect(() => { localStorage.setItem(TAB_KEY, tab); }, [tab]);
+
+  const changeTab = (next: FootprintTab) => {
+    setTab(next);
+    scrollRef.current?.scrollTo?.({ top: 0 });
+  };
+
+  const monthBounds = useMemo(() => {
+    const [year, month] = selectedMonth.split('-').map(Number);
+    return { start: new Date(year, month - 1, 1).getTime(), end: new Date(year, month, 1).getTime() - 1, days: new Date(year, month, 0).getDate() };
+  }, [selectedMonth]);
+  const yearBounds = useMemo(() => {
+    const year = Number(selectedYear) || new Date().getFullYear();
+    return { start: new Date(year, 0, 1).getTime(), end: new Date(year, 11, 31, 23, 59, 59, 999).getTime() };
+  }, [selectedYear]);
+  const rangeStart = range === '7' ? weekStart : range === 'month' ? monthBounds.start : selectedYear ? yearBounds.start : 0;
+  const rangeEnd = range === '7' ? endOfWeek(weekStart) : range === 'month' ? monthBounds.end : selectedYear ? yearBounds.end : Date.now();
 
   // 先交付轻量 Key 用量，避免历史聚合与资产查询占满本地后端后才返回。
   useEffect(() => {
@@ -190,23 +135,36 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({ active = t
     return () => controller.abort();
   }, [active, range, selectedMonth, selectedYear, weekStart, reload]);
 
+  // 统计数字先到先显示，随后再读图片层；图片失败不影响数字。
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
     const request = ++requestRef.current;
     setLoading(true); setError('');
+    setGalleryLoading(true); setGalleryError('');
+    const bounds = { start: rangeStart, end: rangeEnd };
     void eventsRequestRef.current.then(() => {
       if (controller.signal.aborted) return;
       return getUsageStats(range, controller.signal, selectedMonth, range === 'all' ? selectedYear || undefined : undefined, range === '7' ? { start: weekStart, end: endOfWeek(weekStart) } : undefined);
     })
-      .then(data => { if (data && !controller.signal.aborted && request === requestRef.current) setStats(data); })
+      .then(data => {
+        if (!data || controller.signal.aborted || request !== requestRef.current) return;
+        setStats(data);
+        setLoading(false);
+        return getFootprintGallery(bounds, controller.signal)
+          .then(result => { if (!controller.signal.aborted && request === requestRef.current) setGallery(result); })
+          .catch(() => { if (!controller.signal.aborted && request === requestRef.current) { setGallery(null); setGalleryError(t('作品读取失败')); } })
+          .finally(() => { if (!controller.signal.aborted && request === requestRef.current) setGalleryLoading(false); });
+      })
       .catch(cause => {
         if (request !== requestRef.current || controller.signal.aborted) return;
         setError(cause instanceof Error ? cause.message : t('统计加载失败，请稍后重试'));
-      })
-      .finally(() => { if (!controller.signal.aborted && request === requestRef.current) setLoading(false); });
+        setLoading(false); setGalleryLoading(false);
+      });
     return () => controller.abort();
-  }, [active, range, selectedMonth, selectedYear, weekStart, reload]);
+    // rangeStart/rangeEnd 由下列周期状态推导。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, range, selectedMonth, selectedYear, weekStart, reload, galleryReload]);
 
   useEffect(() => {
     if (!active) return;
@@ -230,27 +188,6 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({ active = t
     return () => { cancelled = true; controller.abort(); };
   }, [active, reload]);
 
-  const monthBounds = useMemo(() => {
-    const [year, month] = selectedMonth.split('-').map(Number);
-    return {
-      start: new Date(year, month - 1, 1).getTime(),
-      end: new Date(year, month, 1).getTime() - 1,
-      days: new Date(year, month, 0).getDate(),
-    };
-  }, [selectedMonth]);
-  const yearBounds = useMemo(() => {
-    const year = Number(selectedYear) || new Date().getFullYear();
-    return {
-      start: new Date(year, 0, 1).getTime(),
-      end: new Date(year, 11, 31, 23, 59, 59, 999).getTime(),
-    };
-  }, [selectedYear]);
-  const rangeStart = range === '7'
-    ? weekStart
-    : range === 'month' ? monthBounds.start : selectedYear ? yearBounds.start : 0;
-  const rangeEnd = range === '7'
-    ? endOfWeek(weekStart)
-    : range === 'month' ? monthBounds.end : selectedYear ? yearBounds.end : Date.now();
   const inRange = React.useCallback((time?: number) => range === 'all' && !selectedYear ? true : time === undefined || (time >= rangeStart && time <= rangeEnd), [range, selectedYear, rangeStart, rangeEnd]);
 
   const collectionStats = useMemo(() => {
@@ -262,13 +199,9 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({ active = t
       bySource.set(source, (bySource.get(source) || 0) + 1);
       getCollectionBoardIds(item).forEach(id => boards.add(id));
     }
-    return {
-      total: items.length,
-      chains: items.filter(item => item.sourceType === 'chain').length,
-      artists: items.filter(item => item.sourceType === 'artist').length,
-      boards: boards.size,
-      bySource: [...bySource].sort((left, right) => right[1] - left[1]),
-    };
+    return { total: items.length, boards: boards.size, bySource: [...bySource].sort((left, right) => right[1] - left[1]) };
+    // 快照由订阅修订号驱动重算。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [collectionRevisionValue, collectionReady, collectionLoading]);
 
   const chainStats = useMemo(() => ({
@@ -279,19 +212,11 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({ active = t
   const rollStats = useMemo(() => {
     const experiments = (assets.roll || []).filter(experiment => !experiment.archived && inRange(experiment.updatedAt));
     const candidates = experiments.flatMap(experiment => experiment.candidates).filter(candidate => inRange(candidate.createdAt));
-    const rounds = experiments.flatMap(experiment => experiment.rounds).filter(round => inRange(round.createdAt));
     const top = experiments.map(experiment => {
       const scoped = experiment.candidates.filter(candidate => inRange(candidate.createdAt));
       return { id: experiment.id, name: experiment.name, candidates: scoped.length, saved: scoped.filter(candidate => candidate.savedChainId).length };
     }).sort((left, right) => right.candidates - left.candidates).slice(0, 5);
-    return {
-      experiments: experiments.length,
-      candidates: candidates.length,
-      saved: candidates.filter(candidate => candidate.savedChainId).length,
-      archived: candidates.filter(candidate => candidate.archived).length,
-      rounds: rounds.length,
-      top,
-    };
+    return { experiments: experiments.length, candidates: candidates.length, saved: candidates.filter(candidate => candidate.savedChainId).length, top };
   }, [assets.roll, inRange]);
 
   const vibeStats = useMemo(() => {
@@ -339,111 +264,31 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({ active = t
   const availableYears = useMemo(() => [...new Set((stats?.daily || []).map(point => point.date.slice(0, 4)))].filter(year => Number(year) <= new Date().getFullYear()).sort().reverse(), [stats?.daily]);
   const activeYear = selectedYear || availableYears[0] || String(new Date().getFullYear());
 
-  const compactDays = useMemo(() => {
+  const trend = useMemo<TrendPoint[]>(() => {
     const counts = new Map((stats?.daily || []).map(point => [point.date, point.images]));
-    const today = new Date();
-    const todayKey = dayKey(today);
-    if (range === '7') {
-      return Array.from({ length: 7 }, (_, index) => {
-        const date = new Date(weekStart);
-        date.setDate(date.getDate() + index);
-        const key = dayKey(date);
-        return { key, count: counts.get(key) || 0, today: key === todayKey, future: date > today };
-      });
-    }
-    if (range === 'month') {
-      const [year, month] = selectedMonth.split('-').map(Number);
-      return Array.from({ length: monthBounds.days }, (_, index) => {
-        const date = new Date(year, month - 1, index + 1);
-        const key = dayKey(date);
-        return { key, count: counts.get(key) || 0, today: key === todayKey, future: date > today };
-      });
-    }
-    return [];
-  }, [range, weekStart, selectedMonth, monthBounds.days, stats?.daily]);
-
-  const heatmap = useMemo(() => {
-    if (range !== 'all') return { weeks: [], labels: [], startKey: '', endKey: '' };
-    const counts = new Map((stats?.daily || []).map(point => [point.date, point.images]));
-    const today = new Date();
-    const end = new Date(Number(activeYear), 11, 31);
-    const start = new Date(Number(activeYear), 0, 1);
-    const gridStart = new Date(start);
-    gridStart.setDate(gridStart.getDate() - gridStart.getDay());
-    const todayKey = dayKey(today);
-    const weeks: { key: string; count: number; today: boolean; future: boolean }[][] = [];
-    let week: { key: string; count: number; today: boolean; future: boolean }[] = [];
-    for (let cursor = new Date(gridStart); cursor <= end; cursor.setDate(cursor.getDate() + 1)) {
-      const date = new Date(cursor);
+    const daily = (start: Date, length: number) => Array.from({ length }, (_, index) => {
+      const date = new Date(start);
+      date.setDate(date.getDate() + index);
       const key = dayKey(date);
-      const hidden = date < start || date > today;
-      week.push({ key, count: hidden ? 0 : counts.get(key) || 0, today: key === todayKey, future: hidden });
-      if (week.length === 7) { weeks.push(week); week = []; }
-    }
-    if (week.length) {
-      while (week.length < 7) week.push({ key: '', count: 0, today: false, future: true });
-      weeks.push(week);
-    }
-    const labels: { label: string; monthKey: string; weekIndex: number }[] = [];
-    weeks.forEach((days, weekIndex) => {
-      const first = days.find(day => day.key && day.key >= dayKey(start));
-      if (!first) return;
-      const [year, month] = first.key.split('-').map(Number);
-      const monthKey = `${year}-${month}`;
-      if (labels.at(-1)?.monthKey === monthKey) return;
-      labels.push({ label: formatMonth(new Date(year, month - 1, 1)), monthKey, weekIndex });
+      return { key, count: counts.get(key) || 0, label: formatDay(date.getTime()) };
     });
-    return { weeks, labels, startKey: dayKey(start), endKey: dayKey(end) };
-  }, [range, activeYear, stats?.daily, language]);
-
-  // 手机年视图：按 12 个月汇总，点月份下钻；避免在 390 宽里横向滑动几十周。
-  const yearMonths = useMemo(() => {
-    const counts = new Map((stats?.daily || []).map(point => [point.date, point.images]));
-    return Array.from({ length: 12 }, (_unused, index) => {
-      const monthKey = `${activeYear}-${String(index + 1).padStart(2, '0')}`;
-      let total = 0;
-      counts.forEach((value, date) => { if (date.startsWith(monthKey)) total += value; });
-      return { monthKey, month: index + 1, total };
-    });
-  }, [activeYear, stats?.daily]);
-  const monthPeak = Math.max(1, ...yearMonths.map(item => item.total));
-  const monthHeat = (total: number) => total <= 0
-    ? 'bg-gray-100 text-gray-400 dark:bg-gray-800 dark:text-gray-500'
-    : total <= monthPeak * 0.08 ? 'bg-indigo-300 text-white dark:bg-indigo-800'
-      : total <= monthPeak * 0.2 ? 'bg-indigo-400 text-white dark:bg-indigo-700'
-        : total <= monthPeak * 0.45 ? 'bg-indigo-500 text-white dark:bg-indigo-700'
-          : 'bg-indigo-700 text-white dark:bg-indigo-500';
-  const trend = useMemo(() => {
-    const counts = new Map((stats?.daily || []).map(point => [point.date, point.images]));
-    if (range === '7') {
-      return Array.from({ length: 7 }, (_, index) => {
-        const date = new Date(weekStart);
-        date.setDate(date.getDate() + index);
-        const key = dayKey(date);
-        return { key, count: counts.get(key) || 0 };
-      });
-    }
+    if (range === '7') return daily(new Date(weekStart), 7);
     if (range === 'month') {
       const [year, month] = selectedMonth.split('-').map(Number);
-      return Array.from({ length: monthBounds.days }, (_, index) => {
-        const date = new Date(year, month - 1, index + 1);
-        const key = dayKey(date);
-        return { key, count: counts.get(key) || 0 };
-      });
+      return daily(new Date(year, month - 1, 1), monthBounds.days);
     }
     const year = Number(activeYear);
     const monthly = Array.from({ length: 12 }, () => 0);
-    for (const point of stats?.daily || []) {
-      if (point.date.startsWith(`${year}-`)) monthly[Number(point.date.slice(5, 7)) - 1] += point.images;
-    }
-    return monthly.map((count, index) => ({ key: `${year}-${String(index + 1).padStart(2, '0')}`, count }));
-  }, [range, weekStart, selectedMonth, monthBounds.days, activeYear, stats?.daily]);
+    for (const point of stats?.daily || []) if (point.date.startsWith(`${year}-`)) monthly[Number(point.date.slice(5, 7)) - 1] += point.images;
+    return monthly.map((count, index) => ({ key: `${year}-${String(index + 1).padStart(2, '0')}`, count, label: formatMonth(new Date(year, index, 1)) }));
+    // 语言切换需要重算月份/日期标签。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [range, weekStart, selectedMonth, monthBounds.days, activeYear, stats?.daily, language]);
 
   const openDay = (key: string) => {
     if (!key) return;
-    const [year, month, day] = key.split('-').map(Number);
-    const from = new Date(year, month - 1, day).getTime();
-    onOpenHistory({ from, to: startOfDay(new Date(year, month - 1, day + 1)) - 1, sort: 'newest' });
+    const bounds = dayBounds(key);
+    onOpenHistory({ from: bounds.from, to: bounds.to, sort: 'newest' });
   };
   const openTrend = (key: string) => {
     if (key.length === 7) {
@@ -455,19 +300,16 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({ active = t
   };
   const openChain = (chain: UsageChainRow) => onOpenHistory({ ...(chain.name ? { search: chain.name } : { source: chain.id }), sort: 'newest' });
   const openArtist = (name: string) => onOpenHistory({ search: `artist:${name}`, sort: 'newest' });
+  const openSearch = (text: string) => onOpenHistory({ search: text, sort: 'newest' });
   const openModel = (model: string) => onOpenHistory({ model, sort: 'newest' });
   const openOperation = (operation: string) => onOpenHistory({ operation, sort: 'newest' });
   const chainLabel = (chain: UsageChainRow) => chain.name || (chain.id === 'playground' ? t('生图实验室') : t('已移除的预设'));
+  const drillMonth = (monthKey: string) => { setSelectedMonth(monthKey); setGranularity('month'); };
 
-  const totals = stats?.totals;
-  const topChain = groupedChains[0];
-  const topArtist = stats?.artists[0];
-  const topModel = stats?.models[0];
-  const topSize = stats?.sizes[0];
-  const topSteps = stats?.steps[0];
-  const averagePerActiveDay = totals && totals.activeDays > 0 ? (totals.images / totals.activeDays).toFixed(1) : '0';
-  const maxTrend = Math.max(1, ...trend.map(point => point.count));
-  const hasData = Boolean(totals && totals.images > 0);
+  const weekLabel = `${formatDay(weekStart)}–${formatDay(endOfWeek(weekStart))}`;
+  const usagePeriod = granularity === 'week' ? weekLabel : granularity === 'month' ? formatYearMonth(selectedMonth) : selectedYear || t('全部年份');
+  const heroLabel = granularity === 'week' ? weekLabel : granularity === 'month' ? formatMonth(new Date(monthBounds.start)) : selectedYear || '∞';
+  const hasData = Boolean(stats && stats.totals.images > 0);
 
   const exportCsv = () => {
     if (!stats) return;
@@ -515,8 +357,6 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({ active = t
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const weekLabel = `${formatDay(weekStart)}–${formatDay(endOfWeek(weekStart))}`;
-  const usagePeriod = granularity === 'week' ? weekLabel : granularity === 'month' ? formatYearMonth(selectedMonth) : selectedYear || t('全部年份');
   const weekOptions = useMemo(() => {
     const current = startOfWeek(Date.now());
     const earliest = stats?.daily?.[0]?.date ? dayKeyToTime(stats.daily[0].date) : current;
@@ -545,232 +385,109 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({ active = t
     const years = new Set(availableYears.map(Number));
     years.add(current);
     if (selectedYear) years.add(Number(selectedYear));
-    if (keyUsageFirstAt) {
-      for (let year = new Date(keyUsageFirstAt).getFullYear(); year <= current; year++) years.add(year);
-    }
+    if (keyUsageFirstAt) for (let year = new Date(keyUsageFirstAt).getFullYear(); year <= current; year++) years.add(year);
     return [...years].filter(year => year <= current).sort((left, right) => right - left);
   }, [availableYears, selectedYear, keyUsageFirstAt]);
-  const pickerClassName = 'mobile-touch h-8 rounded-lg border border-gray-200 bg-white px-2 text-xs font-semibold text-gray-600 outline-none focus:border-indigo-400 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300';
+
   const periodPicker = granularity === 'week'
-    ? <select aria-label={t('选择周')} value={String(weekStart)} onChange={event => setWeekStart(Number(event.target.value))} className={pickerClassName}>
+    ? <ToolbarSelect label="选择周" icon={<CalendarDays />} value={String(weekStart)} onChange={event => setWeekStart(Number(event.target.value))}>
       {weekOptions.map(time => <option key={time} value={time}>{formatDay(time)}–{formatDay(endOfWeek(time))}</option>)}
-    </select>
+    </ToolbarSelect>
     : granularity === 'month'
-      ? <select aria-label={t('选择月份')} value={selectedMonth} onChange={event => { if (event.target.value) setSelectedMonth(event.target.value); }} className={pickerClassName}>
+      ? <ToolbarSelect label="选择月份" icon={<CalendarDays />} value={selectedMonth} onChange={event => { if (event.target.value) setSelectedMonth(event.target.value); }}>
         {monthOptions.map(month => <option key={month} value={month}>{formatYearMonth(month)}</option>)}
-      </select>
-      : <select aria-label={t('选择年份')} value={selectedYear} onChange={event => setSelectedYear(event.target.value)} className={pickerClassName}>
+      </ToolbarSelect>
+      : <ToolbarSelect label="选择年份" icon={<CalendarDays />} value={selectedYear} onChange={event => setSelectedYear(event.target.value)}>
         <option value="">{t('全部年份')}</option>
         {yearOptions.map(year => <option key={year} value={year}>{year}</option>)}
-      </select>;
-  const keyUsage = <KeyUsageSection rows={eventStats?.keys || []} period={usagePeriod} includeLifetime={range === 'all' && !selectedYear} periodPicker={!hasData ? periodPicker : undefined} loading={eventsLoading} error={eventsError} onRetry={() => setReload(value => value + 1)} />;
+      </ToolbarSelect>;
+  const periodControls = <>
+    <SegmentedControl mode="buttons" ariaLabel={t('统计粒度')} value={granularity} onChange={setGranularity} options={GRANULARITIES.map(item => ({ value: item.id, label: item.label }))} />
+    {periodPicker}
+  </>;
+
+  const keyUsage = <KeyUsageSection rows={eventStats?.keys || []} period={usagePeriod} includeLifetime={range === 'all' && !selectedYear} loading={eventsLoading} error={eventsError} onRetry={() => setReload(value => value + 1)} />;
+  const retry = () => setReload(value => value + 1);
+  const assetAlerts = <>
+    {assetsError && <p role="alert" className="mb-3 text-sm text-red-500">{assetsError} <button type="button" onClick={retry} className="underline">{t('重试')}</button></p>}
+    {collectionError && <p role="alert" className="mb-3 text-sm text-red-500">{collectionError} <button type="button" onClick={retry} className="underline">{t('重试')}</button></p>}
+    {chainsError && <p role="alert" className="mb-3 text-sm text-red-500">{t(chainsError)} {onRetryChains && <button type="button" onClick={onRetryChains} className="underline">{t('重试')}</button>}</p>}
+  </>;
+  const chainsKnown = !chainsLoading && !chainsError;
+  const workshopData: WorkshopData = {
+    chainStyle: chainsKnown ? chainStats.style : null,
+    chainCharacter: chainsKnown ? chainStats.character : null,
+    vibeAssets: assets.vibes ? vibeStats.assets : null,
+    vibeEncodings: assets.vibes ? vibeStats.encodings : null,
+    vibeGroups: assets.vibeGroups ? vibeStats.groups : null,
+    rollExperiments: assets.roll ? rollStats.experiments : null,
+    rollCandidates: assets.roll ? rollStats.candidates : null,
+    rollSaved: assets.roll ? rollStats.saved : null,
+    collectionTotal: collectionReady ? collectionStats.total : null,
+    collectionBoards: collectionReady ? collectionStats.boards : null,
+    agentSessions: assets.agent ? agentStats.sessions : null,
+    agentMessages: assets.agent ? agentStats.messages : null,
+    agentModels: agentStats.models,
+    outcomes: eventsLoading || eventsError ? null : generationOutcomes,
+    rollTop: assets.roll ? rollStats.top : null,
+    rollLoading: assetsLoading,
+    collectionSources: collectionReady ? collectionStats.bySource : null,
+    collectionLoading,
+    agentLoading,
+  };
+
+  const errorBanner = error && !loading && <div role="alert" className="mb-4 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
+    <div className="flex flex-wrap items-center gap-3"><span className="min-w-0 flex-1">{error}</span><button type="button" onClick={retry} className="mobile-touch rounded-lg border border-current px-3 py-1 text-xs font-semibold">{t('重试')}</button></div>
+  </div>;
+  const emptyState = <div className="appearance-group rounded-2xl border border-gray-200 bg-white py-14 dark:border-gray-800 dark:bg-gray-850">
+    <EmptyState icon={<Footprints className="h-8 w-8" />} title={t('还没有创作记录')} action={<div className="flex flex-wrap items-center justify-center gap-2"><ToolbarButton tone="primary" onClick={onOpenLab}><FlaskConical />{t('去实验室创作')}</ToolbarButton><ToolbarButton onClick={() => onOpenHistory({ sort: 'newest' })}>{t('打开历史')}</ToolbarButton></div>} />
+  </div>;
+
+  const historyPanel = (render: (data: UsageStats) => React.ReactNode) => {
+    if (!stats) return error ? null : <PageSpinner label="正在读取创作记录…" fill={false} className="py-24" />;
+    if (!hasData) return <div className="grid gap-4">{emptyState}{tab === 'overview' && keyUsage}</div>;
+    return render(stats);
+  };
+
+  const panel = tab === 'workshop'
+    ? <FootprintWorkshop keyUsage={keyUsage} stats={hasData ? stats : null} statsLoading={!stats && !error} data={workshopData} alerts={assetAlerts} onOpenModel={openModel} onOpenOperation={openOperation} onOpenRoll={onOpenRoll} onOpenCollection={onOpenCollection} />
+    : tab === 'calendar'
+      ? historyPanel(data => <FootprintCalendar granularity={granularity} stats={data} gallery={gallery} weekStart={weekStart} selectedMonth={selectedMonth} activeYear={activeYear} onOpenDay={openDay} onDrillMonth={drillMonth} />)
+      : tab === 'recipes'
+        ? historyPanel(data => <FootprintRecipes stats={data} gallery={gallery} chains={groupedChains} chainLabel={chainLabel} onOpenChain={openChain} onOpenArtist={openArtist} onOpenSearch={openSearch} />)
+        : historyPanel(data => <FootprintOverview stats={data} gallery={gallery} galleryLoading={galleryLoading} galleryError={galleryError} onRetryGallery={() => setGalleryReload(value => value + 1)} periodLabel={heroLabel} trend={trend} onOpenDay={openDay} onOpenTrend={openTrend} />);
 
   return (
     <div className="workspace-canvas flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-gray-50 dark:bg-gray-900">
       <WorkspaceChrome>
-<WorkspaceToolbar>
-        <BackButton label="返回生成历史" onClick={() => onOpenHistory({ sort: 'newest' })} className="mobile-touch md:hidden" />
-        <SegmentedControl
-          mode="buttons"
-          ariaLabel={t('统计粒度')}
-          value={granularity}
-          onChange={setGranularity}
-          options={GRANULARITIES.map(item => ({ value: item.id, label: item.label }))}
-        />
-        <div className="ml-auto flex flex-none items-center gap-2">
-          <ToolbarButton aria-label={t('导出 CSV')} title={t('导出 CSV')} onClick={exportCsv} disabled={!stats || eventsLoading || Boolean(eventsError)} className="max-md:hidden !px-2.5">
-            <Download /><span className="toolbar-responsive-label hidden xl:inline">CSV</span>
-          </ToolbarButton>
-          <ToolbarButton aria-label={t('打开历史')} title={t('打开历史')} onClick={() => onOpenHistory({ sort: 'newest' })} className="max-md:hidden !px-2.5">
-            <CalendarDays /><span className="toolbar-responsive-label hidden md:inline">{t('打开历史')}</span>
-          </ToolbarButton>
-          {/* 手机顶栏保留返回、周/月/年与更多，不横滑。 */}
-          <MobileOverflowMenu className="md:hidden" items={[
-            { label: '导出 CSV', icon: <Download />, disabled: !stats || eventsLoading || Boolean(eventsError), onClick: exportCsv },
-            { label: '打开历史', icon: <CalendarDays />, onClick: () => onOpenHistory({ sort: 'newest' }) },
-          ]} />
-        </div>
-      </WorkspaceToolbar>
-
+        <WorkspaceToolbar>
+          <BackButton label="返回生成历史" onClick={() => onOpenHistory({ sort: 'newest' })} className="mobile-touch md:hidden" />
+          <SegmentedControl
+            ariaLabel={t('创作足迹')}
+            value={tab}
+            onChange={changeTab}
+            options={TABS.map(item => ({ value: item.id, title: t(item.label), label: <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="inline-flex [&>svg]:h-3.5 [&>svg]:w-3.5">{item.icon}</span><span className="max-sm:sr-only">{t(item.label)}</span></span> }))}
+          />
+          <div className="ml-auto flex flex-none items-center gap-2">
+            {wide && periodControls}
+            <ToolbarButton aria-label={t('导出 CSV')} title={t('导出 CSV')} onClick={exportCsv} disabled={!stats || eventsLoading || Boolean(eventsError)} className="max-md:hidden !px-2.5">
+              <Download /><span className="toolbar-responsive-label hidden 2xl:inline">CSV</span>
+            </ToolbarButton>
+            <ToolbarButton aria-label={t('打开历史')} title={t('打开历史')} onClick={() => onOpenHistory({ sort: 'newest' })} className="max-md:hidden !px-2.5">
+              <Footprints /><span className="toolbar-responsive-label hidden xl:inline">{t('打开历史')}</span>
+            </ToolbarButton>
+            <MobileOverflowMenu className="md:hidden" items={[
+              { label: '导出 CSV', icon: <Download />, disabled: !stats || eventsLoading || Boolean(eventsError), onClick: exportCsv },
+              { label: '打开历史', icon: <Footprints />, onClick: () => onOpenHistory({ sort: 'newest' }) },
+            ]} />
+          </div>
+        </WorkspaceToolbar>
       </WorkspaceChrome>
-      <div ref={scrollRef} onScroll={onScrollRestore} className="workspace-scroll-viewport min-h-0 flex-1 overflow-y-scroll overscroll-contain p-4 pb-28 md:p-6 md:pb-10">
-        <div className="mx-auto w-full max-w-6xl space-y-4">
-          {/* 统计与 Key 用量各自返回：统计未到时先铺同形状的首屏骨架，避免上面一块空 spinner 与下面已显示的内容割裂。 */}
-          {!error && !stats && <>
-            <div aria-hidden="true" className="grid grid-cols-2 gap-3 lg:grid-cols-6">
-              {Array.from({ length: 6 }).map((_, index) => <div key={index} className="h-[120px] animate-pulse rounded-2xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-850" />)}
-            </div>
-            <div className="appearance-group rounded-2xl border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-gray-850">
-              <div className="flex h-[260px] items-center justify-center"><InlineSpinner label={t('正在读取创作记录…')} /></div>
-            </div>
-          </>}
-
-          {error && !loading && <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
-            <div className="flex flex-wrap items-center gap-3"><span className="min-w-0 flex-1">{error}</span><button type="button" onClick={() => setReload(value => value + 1)} className="mobile-touch rounded-lg border border-current px-3 py-1 text-xs font-semibold">{t('重试')}</button><button type="button" onClick={() => onOpenHistory({ sort: 'newest' })} className="mobile-touch text-xs font-semibold underline">{t('打开历史')}</button></div>
-          </div>}
-
-          {!error && !loading && !hasData && <div className="appearance-group rounded-2xl border border-gray-200 bg-white py-14 dark:border-gray-800 dark:bg-gray-850">
-            <EmptyState icon={<Footprints className="h-8 w-8" />} title={t('还没有创作记录')} hint={t('生成并保存作品后，这里会记录你的创作节奏、常用画师与风格串。')} action={<div className="flex flex-wrap items-center justify-center gap-2"><ToolbarButton tone="primary" onClick={onOpenLab}>{t('去实验室创作')}</ToolbarButton><ToolbarButton onClick={() => onOpenHistory({ sort: 'newest' })}>{t('打开历史')}</ToolbarButton></div>} />
-          </div>}
-          {!hasData && keyUsage}
-
-          {hasData && totals && stats && <>
-            <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
-              <StatCard label={t('作品总数')} value={formatNumber(totals.images)} detail={t('最近 {0}', [formatDay(totals.lastAt || 0)])} icon={<ImageIcon />} />
-              <StatCard label={t('活跃天数')} value={formatNumber(totals.activeDays)} detail={t('平均每个活跃日 {0} 张', [averagePerActiveDay])} icon={<CalendarDays />} />
-              <StatCard label={t('连续创作')} value={`${formatNumber(totals.currentStreak)} ${t('天')}`} icon={<Flame />} />
-              <StatCard label={t('历史收藏')} value={formatNumber(totals.favoriteImages)} detail={t('已收藏的历史作品')} icon={<Heart />} />
-              <StatCard label={t('最常用风格串')} value={topChain ? chainLabel(topChain) : t('暂无')} detail={topChain ? t('{0} 张', [formatNumber(topChain.images)]) : undefined} icon={<Palette />} title={topChain ? chainLabel(topChain) : undefined} />
-              <StatCard label={t('最常用画师')} value={topArtist ? topArtist.name : t('暂无')} detail={topArtist ? t('{0} 张', [formatNumber(topArtist.images)]) : undefined} icon={<Brush />} title={topArtist?.name} />
-            </div>
-
-            <SectionCard
-              title={granularity === 'week' ? t('创作活动 · {0}', [weekLabel]) : granularity === 'month' ? t('创作活动 · {0}', [formatYearMonth(selectedMonth)]) : t('创作活动 · {0}', [selectedYear || t('全部年份')])}
-              hint={!selectedYear && granularity === 'year' ? t('热力图显示最近一年') : undefined}
-              action={<div className="flex flex-wrap items-center gap-2">
-                {periodPicker}
-                <span className="hidden items-center gap-1.5 text-micro text-gray-400 sm:flex">{t('少')}<span className="h-2.5 w-2.5 rounded-[2px] bg-gray-200 dark:bg-gray-800" /><span className="h-2.5 w-2.5 rounded-[2px] bg-indigo-300 dark:bg-indigo-800" /><span className="h-2.5 w-2.5 rounded-[2px] bg-indigo-400 dark:bg-indigo-700" /><span className="h-2.5 w-2.5 rounded-[2px] bg-indigo-500 dark:bg-indigo-700" /><span className="h-2.5 w-2.5 rounded-[2px] bg-indigo-700 dark:bg-indigo-500" />{t('多')}</span>
-              </div>}
-            >
-              {compactDays.length > 0 ? <>
-                <div className="grid w-max grid-cols-7 gap-1.5" role="grid" aria-label={t('创作活动热力图')}>
-                  {compactDays.map(day => <button key={day.key} type="button" role="gridcell" disabled={day.future} onClick={() => openDay(day.key)} title={day.future ? '' : t('{0} · {1} 张', [day.key, formatNumber(day.count)])} aria-label={day.future ? t('未来') : t('{0} · {1} 张', [day.key, formatNumber(day.count)])} className={`mobile-size-locked h-8 w-8 rounded-[2px] transition hover:ring-2 hover:ring-indigo-300 disabled:cursor-default disabled:opacity-0 dark:hover:ring-indigo-600 ${heatClass(day.count)} ${day.today ? 'ring-1 ring-indigo-500 ring-offset-1 dark:ring-offset-gray-900' : ''}`} />)}
-                </div>
-                <div className="mt-2 flex justify-between text-micro text-gray-400 dark:text-gray-500"><span>{formatDay(dayKeyToTime(compactDays[0].key))}</span><span>{granularity === 'week' ? formatDay(endOfWeek(weekStart)) : formatDay(monthBounds.end)}</span></div>
-              </> : <>
-                {/* 手机：一年 12 个月一览，点月份下钻，不必横向滑动几十周。 */}
-                <div className="grid grid-cols-4 gap-2 md:hidden" data-month-overview="true">
-                  {yearMonths.map(item => (
-                    <button key={item.monthKey} type="button" onClick={() => { setSelectedMonth(item.monthKey); setGranularity('month'); }} aria-label={t('查看 {0}', [formatMonth(new Date(Number(activeYear), item.month - 1, 1))])} title={t('{0} · {1} 张', [formatMonth(new Date(Number(activeYear), item.month - 1, 1)), formatNumber(item.total)])} className={`appearance-group mobile-size-locked flex min-h-16 flex-col items-center justify-center gap-1 rounded-xl text-xs font-semibold ${monthHeat(item.total)}`}>
-                      <span>{formatMonth(new Date(Number(activeYear), item.month - 1, 1))}</span>
-                      <span className="text-micro font-normal tabular-nums opacity-80">{formatNumber(item.total)}</span>
-                    </button>
-                  ))}
-                </div>
-                <div className="hidden md:block">
-                <div className="relative overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,#000_calc(100%-1.5rem),transparent)] md:[mask-image:none]">
-                  <div className="w-full min-w-[760px]">
-                    <div aria-hidden="true" className="mb-1 grid gap-1" style={{ gridTemplateColumns: `repeat(${heatmap.weeks.length}, minmax(0, 1fr))` }}>
-                      {heatmap.labels.map(label => <span key={label.monthKey} style={{ gridColumnStart: label.weekIndex + 1, gridColumnEnd: `span ${Math.min(4, heatmap.weeks.length - label.weekIndex)}`, gridRowStart: 1 }} className="truncate text-micro text-gray-400 dark:text-gray-500">{label.label}</span>)}
-                    </div>
-                    <div className="flex w-full gap-1" role="grid" aria-label={t('创作活动热力图')}>
-                      {heatmap.weeks.map((week, weekIndex) => <div key={weekIndex} role="row" className="flex min-w-0 flex-1 flex-col gap-1">
-                        {week.map((day, dayIndex) => <button key={dayIndex} type="button" role="gridcell" disabled={day.future} onClick={() => openDay(day.key)} title={day.future ? '' : t('{0} · {1} 张', [day.key, formatNumber(day.count)])} aria-label={day.future ? t('未来') : t('{0} · {1} 张', [day.key, formatNumber(day.count)])} className={`mobile-size-locked aspect-square w-full rounded-[2px] transition hover:ring-2 hover:ring-indigo-300 disabled:cursor-default disabled:opacity-0 dark:hover:ring-indigo-600 ${heatClass(day.count)} ${day.today ? 'ring-1 ring-indigo-500 ring-offset-1 dark:ring-offset-gray-900' : ''}`} />)}
-                      </div>)}
-                    </div>
-                  </div>
-                </div>
-                <div className="mt-2 hidden justify-between text-micro text-gray-400 dark:text-gray-500 md:flex"><span>{heatmap.startKey ? formatDay(dayKeyToTime(heatmap.startKey)) : ''}</span><span>{range === 'all' ? formatDay(dayKeyToTime(heatmap.endKey)) : t('今天')}</span></div>
-                </div>
-              </>}
-            </SectionCard>
-
-            {keyUsage}
-            <div className="grid gap-4 lg:grid-cols-2">
-              <SectionCard title={t('风格串使用排行')} action={<button type="button" onClick={() => onOpenHistory({ sort: 'newest' })} className="text-xs font-semibold text-indigo-600 dark:text-indigo-300">{t('打开历史')}</button>}>
-                {groupedChains.length ? <div className="space-y-0.5">{groupedChains.slice(0, 8).map(chain => <RankingRow key={chain.name || chain.id} name={chainLabel(chain)} images={chain.images} lastAt={chain.lastAt} onClick={() => openChain(chain)} />)}</div> : <p className="py-8 text-center text-sm text-gray-400">{t('暂无')}</p>}
-              </SectionCard>
-              <SectionCard title={t('画师使用排行')}>
-                {stats.artists.length ? <div className="space-y-0.5">{stats.artists.slice(0, 8).map(artist => <RankingRow key={artist.name} name={artist.name} images={artist.images} lastAt={artist.lastAt} onClick={() => openArtist(artist.name)} accent="rose" />)}</div> : <p className="py-8 text-center text-sm text-gray-400">{t('暂无')}</p>}
-                {stats.artistScan.truncated && <p className="mt-2 text-micro text-gray-400">{t('基于最近 {0} 张作品统计', [formatNumber(stats.artistScan.scanned)])}</p>}
-              </SectionCard>
-            </div>
-
-            <div className="grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
-              <SectionCard title={granularity === 'week' ? t('所选周趋势') : granularity === 'month' ? t('所选月份趋势') : (selectedYear ? t('年度月度趋势') : t('最近一年月度趋势'))}>
-                <div className="flex h-28 items-end gap-1" role="img" aria-label={granularity === 'year' ? t('每月生成的作品数') : t('每天生成的作品数')}>
-                  {trend.map(day => <button key={day.key} type="button" onClick={() => openTrend(day.key)} title={t('{0} · {1} 张', [day.key, formatNumber(day.count)])} className="mobile-touch flex h-full flex-1 items-end rounded-t focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"><span className={`w-full rounded-t transition-colors ${day.count ? 'bg-indigo-500/85 hover:bg-indigo-600 dark:bg-indigo-400/80' : 'bg-gray-100 dark:bg-gray-800'}`} style={{ height: `${Math.max(3, day.count / maxTrend * 100)}%` }} /></button>)}
-                </div>
-                <div className="mt-2 flex justify-between text-micro text-gray-400"><span>{granularity === 'year' ? formatMonth(new Date(Number(activeYear), 0, 1)) : trend[0] ? formatDay(dayKeyToTime(trend[0].key)) : ''}</span><span>{granularity === 'year' ? formatMonth(new Date(Number(activeYear), 11, 1)) : granularity === 'week' ? formatDay(endOfWeek(weekStart)) : formatDay(monthBounds.end)}</span></div>
-              </SectionCard>
-
-              <SectionCard title={t('收藏概览')} hint={t('全部收藏')} action={<button type="button" onClick={onOpenCollection} className="text-xs font-semibold text-indigo-600 dark:text-indigo-300">{t('打开收藏库')}</button>}>
-                {collectionLoading && <p role="status" className="sr-only">{t('正在读取收藏库…')}</p>}
-                {collectionError && <p role="alert" className="mb-3 text-sm text-red-500">{collectionError} <button type="button" onClick={() => setReload(value => value + 1)} className="underline">{t('重试')}</button></p>}
-                <div className="grid grid-cols-3 gap-2">
-                  <button type="button" onClick={onOpenCollection} className="appearance-group mobile-touch rounded-xl bg-gray-50 p-3 text-left dark:bg-gray-800/60"><span className="block text-lg font-bold tabular-nums text-gray-800 dark:text-gray-100">{(collectionReady ? formatNumber(collectionStats.chains) : '—')}</span><span className="mt-0.5 block text-micro text-gray-400">{t('收藏的风格串')}</span></button>
-                  <button type="button" onClick={onOpenCollection} className="appearance-group mobile-touch rounded-xl bg-gray-50 p-3 text-left dark:bg-gray-800/60"><span className="block text-lg font-bold tabular-nums text-gray-800 dark:text-gray-100">{(collectionReady ? formatNumber(collectionStats.artists) : '—')}</span><span className="mt-0.5 block text-micro text-gray-400">{t('收藏的画师')}</span></button>
-                  <button type="button" onClick={onOpenCollection} className="appearance-group mobile-touch rounded-xl bg-gray-50 p-3 text-left dark:bg-gray-800/60"><span className="block text-lg font-bold tabular-nums text-gray-800 dark:text-gray-100">{(collectionReady ? formatNumber(collectionStats.total) : '—')}</span><span className="mt-0.5 block text-micro text-gray-400">{t('收藏的图片')}</span></button>
-                </div>
-              </SectionCard>
-            </div>
-
-            <SectionCard title={t('创作洞察')}>
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <button type="button" onClick={() => topModel && openModel(topModel.model)} disabled={!topModel} className="mobile-touch rounded-xl border border-gray-100 p-3 text-left transition hover:border-indigo-200 hover:bg-indigo-50/40 disabled:cursor-default dark:border-gray-800 dark:hover:border-indigo-900 dark:hover:bg-indigo-950/20"><span className="flex items-center gap-1.5 text-micro text-gray-400"><Sparkles className="h-3 w-3" />{t('最常用模型')}</span><span className="mt-1 block truncate text-sm font-bold text-gray-800 dark:text-gray-100">{topModel ? getNaiModelDisplayLabel(topModel.model) : t('暂无')}</span></button>
-                <div className="rounded-xl border border-gray-100 p-3 dark:border-gray-800"><span className="flex items-center gap-1.5 text-micro text-gray-400"><BarChart3 className="h-3 w-3" />{t('最常用尺寸')}</span><span className="mt-1 block text-sm font-bold text-gray-800 dark:text-gray-100">{topSize ? `${topSize.width} × ${topSize.height}` : t('暂无')}</span></div>
-                <div className="rounded-xl border border-gray-100 p-3 dark:border-gray-800"><span className="flex items-center gap-1.5 text-micro text-gray-400"><Activity className="h-3 w-3" />{t('最常用步数')}</span><span className="mt-1 block text-sm font-bold text-gray-800 dark:text-gray-100">{topSteps ? t('{0} 步', [topSteps.steps]) : t('暂无')}</span></div>
-                <div className="rounded-xl border border-gray-100 p-3 dark:border-gray-800"><span className="flex items-center gap-1.5 text-micro text-gray-400"><Palette className="h-3 w-3" />{t('探索画师')}</span><span className="mt-1 block text-sm font-bold text-gray-800 dark:text-gray-100">{formatNumber(stats.uniqueArtists)}</span></div>
-              </div>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {stats.operations.map(operation => <button key={operation.operation} type="button" onClick={() => openOperation(operation.operation)} className="appearance-group mobile-touch rounded-full border border-gray-200 bg-gray-50 px-3 py-1 text-xs font-semibold text-gray-600 hover:border-indigo-300 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-800/60 dark:text-gray-300">{t(OPERATION_LABELS[operation.operation] || operation.operation)} · {formatNumber(operation.images)}</button>)}
-                <span className="rounded-full border border-gray-200 bg-gray-50 px-3 py-1 text-xs font-semibold text-gray-600 dark:border-gray-700 dark:bg-gray-800/60 dark:text-gray-300">{t('使用风格串')} · {formatNumber(stats.uniqueChains)}</span>
-              </div>
-            </SectionCard>
-
-            <div className="grid gap-4 lg:grid-cols-2">
-              <SectionCard title={t('角色使用排行')}>
-                {stats.characters.length ? <div className="space-y-0.5">{stats.characters.slice(0, 8).map(character => <RankingRow key={character.id} name={character.name || t('未命名角色')} images={character.images} lastAt={character.lastAt} onClick={() => onOpenHistory({ search: character.name, sort: 'newest' })} accent="rose" />)}</div> : <p className="py-8 text-center text-sm text-gray-400">{t('暂无')}</p>}
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <span className="rounded-full bg-gray-50 px-2.5 py-1 text-micro text-gray-500 dark:bg-gray-800/60 dark:text-gray-400">{t('带角色 {0} 张 · {1} 个槽', [formatNumber(stats.characterUsage.images), formatNumber(stats.characterUsage.slots)])}</span>
-                  <span className="rounded-full bg-gray-50 px-2.5 py-1 text-micro text-gray-500 dark:bg-gray-800/60 dark:text-gray-400">{t('氛围参考 {0} 张 · {1} 个槽', [formatNumber(stats.vibeUsage.images), formatNumber(stats.vibeUsage.slots)])}</span>
-                  <span className="rounded-full bg-gray-50 px-2.5 py-1 text-micro text-gray-500 dark:bg-gray-800/60 dark:text-gray-400">{t('精准参考 {0} 张 · {1} 个槽', [formatNumber(stats.referenceUsage.images), formatNumber(stats.referenceUsage.slots)])}</span>
-                  <span className="rounded-full bg-gray-50 px-2.5 py-1 text-micro text-gray-500 dark:bg-gray-800/60 dark:text-gray-400">{t('角色库')} · {(chainsLoading || chainsError ? '—' : formatNumber(chainStats.character))}</span>
-                </div>
-              </SectionCard>
-              <SectionCard title={t('常用标签')}>
-                {stats.tags.length ? <div className="flex flex-wrap gap-1.5">{stats.tags.slice(0, 12).map(tag => <button key={tag.name} type="button" onClick={() => onOpenHistory({ search: tag.name, sort: 'newest' })} className="appearance-group mobile-touch rounded-full border border-gray-200 bg-gray-50 px-2.5 py-1 text-xs font-semibold text-gray-600 hover:border-indigo-300 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-800/60 dark:text-gray-300">{tag.name} · {formatNumber(tag.images)}</button>)}</div> : <p className="py-8 text-center text-sm text-gray-400">{t('暂无')}</p>}
-                <div className="mt-3 flex flex-wrap gap-2 text-micro text-gray-400 dark:text-gray-500">
-                  <span>{t('探索画师')} {formatNumber(stats.uniqueArtists)}</span>
-                  <span>·</span>
-                  <span>{t('使用角色')} {formatNumber(stats.uniqueCharacters)}</span>
-                </div>
-              </SectionCard>
-            </div>
-
-            <SectionCard title={t('创作资产')} action={<button type="button" onClick={onOpenRoll} className="text-xs font-semibold text-indigo-600 dark:text-indigo-300">{t('打开 Roll 串')}</button>}>
-              {(assetsLoading || chainsLoading) && <InlineSpinner label={t('加载中…')} className="mb-3" />}
-              {assetsError && <p role="alert" className="mb-3 text-sm text-red-500">{assetsError} <button type="button" onClick={() => setReload(value => value + 1)} className="underline">{t('重试')}</button></p>}
-              {chainsError && <p role="alert" className="mb-3 text-sm text-red-500">{t(chainsError)} {onRetryChains && <button type="button" onClick={onRetryChains} className="underline">{t('重试')}</button>}</p>}
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
-                <SmallMetric label={t('风格串')} value={(chainsLoading || chainsError ? '—' : formatNumber(chainStats.style))} />
-                <SmallMetric label={t('角色库')} value={(chainsLoading || chainsError ? '—' : formatNumber(chainStats.character))} />
-                <SmallMetric label={t('氛围参考资产')} value={assets.vibes ? formatNumber(vibeStats.assets) : '—'} detail={assets.vibes ? t('编码 {0}', [formatNumber(vibeStats.encodings)]) : undefined} />
-                <SmallMetric label={t('氛围参考分组')} value={assets.vibeGroups ? formatNumber(vibeStats.groups) : '—'} />
-                <SmallMetric label={t('Roll 实验')} value={assets.roll ? formatNumber(rollStats.experiments) : '—'} />
-                <SmallMetric label={t('Roll 候选')} value={assets.roll ? formatNumber(rollStats.candidates) : '—'} />
-                <SmallMetric label={t('已保存组合')} value={assets.roll ? formatNumber(rollStats.saved) : '—'} />
-                <SmallMetric label={t('收藏夹')} value={(collectionReady ? formatNumber(collectionStats.boards) : '—')} detail={t('收藏 {0}', [(collectionReady ? formatNumber(collectionStats.total) : '—')])} />
-              </div>
-              <div className="mt-4 grid gap-4 lg:grid-cols-2">
-                <div>
-                  <p className="mb-2 text-xs font-semibold text-gray-500 dark:text-gray-400">{t('Roll 实验排行')}</p>
-                  {rollStats.top.length ? <div className="space-y-0.5">{rollStats.top.map(row => <button key={row.id} type="button" onClick={onOpenRoll} className="mobile-touch flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-800/70"><span className="min-w-0 flex-1 truncate text-sm text-gray-700 dark:text-gray-200">{row.name}</span><span className="flex-none text-micro text-gray-400">{t('{0} 候选 · {1} 保存', [formatNumber(row.candidates), formatNumber(row.saved)])}</span></button>)}</div> : assets.roll ? <p className="py-4 text-center text-sm text-gray-400">{t('暂无')}</p> : assetsLoading ? <InlineSpinner label={t('加载中…')} className="py-4" /> : <p className="py-4 text-center text-sm text-gray-400">—</p>}
-                </div>
-                <div>
-                  <p className="mb-2 text-xs font-semibold text-gray-500 dark:text-gray-400">{t('素材与收藏来源')}</p>
-                  {collectionStats.bySource.length ? <div className="space-y-1">{collectionStats.bySource.slice(0, 6).map(([source, count]) => <div key={source} className="flex items-center justify-between gap-3 px-3 py-1.5 text-sm"><span className="min-w-0 truncate text-gray-600 dark:text-gray-300">{sourceLabel(source as InspirationSourceType)}</span><span className="flex-none text-micro tabular-nums text-gray-400">{formatNumber(count)}</span></div>)}</div> : collectionReady ? <p className="py-4 text-center text-sm text-gray-400">{t('暂无')}</p> : collectionLoading ? <InlineSpinner label={t('加载中…')} className="py-4" /> : <p className="py-4 text-center text-sm text-gray-400">—</p>}
-                </div>
-              </div>
-            </SectionCard>
-
-            <div className="grid gap-4 lg:grid-cols-2">
-              <SectionCard title={t('创作助手')}>
-                {agentLoading && !assets.agent ? <InlineSpinner label={t('正在读取…')} className="py-6" /> : !assets.agent ? <p className="py-6 text-center text-sm text-gray-400">{t('助手服务未连接')}</p> : <div className="grid grid-cols-2 gap-2">
-                  <SmallMetric label={t('会话')} value={formatNumber(agentStats.sessions)} />
-                  <SmallMetric label={t('消息')} value={formatNumber(agentStats.messages)} />
-                </div>}
-                {agentStats.models.length > 0 && <div className="mt-3 flex flex-wrap gap-1.5">{agentStats.models.map(([model, count]) => <span key={model} className="rounded-full bg-gray-50 px-2.5 py-1 text-micro text-gray-500 dark:bg-gray-800/60 dark:text-gray-400">{model} · {formatNumber(count)}</span>)}</div>}
-              </SectionCard>
-              <SectionCard title={t('生成结果')}>
-                <div className="mt-3 grid grid-cols-3 gap-2">
-                  <SmallMetric label={t('失败')} value={eventsLoading || eventsError ? '—' : formatNumber(generationOutcomes.failed)} />
-                  <SmallMetric label={t('取消')} value={eventsLoading || eventsError ? '—' : formatNumber(generationOutcomes.cancelled)} />
-                  <SmallMetric label={t('受阻')} value={eventsLoading || eventsError ? '—' : formatNumber(generationOutcomes.blocked)} />
-                </div>
-              </SectionCard>
-            </div>
-          </>}
+      <div ref={scrollRef} onScroll={onScrollRestore} className="workspace-scroll-viewport min-h-0 flex-1 overflow-y-scroll overscroll-contain px-3 pb-28 pt-3 md:px-6 md:pb-10 md:pt-5 2xl:px-10">
+        <div className="mx-auto w-full max-w-[1920px]">
+          {!wide && <div className="mb-3 flex items-center gap-2 [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1">{periodControls}</div>}
+          {errorBanner}
+          <div key={tab} className="fp-panel-enter">{panel}</div>
         </div>
       </div>
     </div>

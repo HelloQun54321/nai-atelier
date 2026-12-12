@@ -22,6 +22,7 @@ import {
 } from './promptLibraryLinkRoutes';
 import { readNaiKeyUsage } from './naiUsageStats';
 import { readCreationFootprintAssets } from './creationFootprintAssets';
+import { readFootprintGallery } from './creationFootprintGallery';
 
 // 同一数据库的并发入口共用初始化，失败后允许下一次请求重试。
 const inspirationSchemas = new WeakMap<D1Database, Promise<void>>();
@@ -813,6 +814,19 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
         artistScan: { scanned: artistRows.results.length, truncated: false },
         generatedAt: now,
       });
+    }
+
+    if (path === '/api/local-history/footprint-gallery' && method === 'GET') {
+      // 只读：足迹页的图片层（每日封面、精选、配方封面、里程碑），不返回提示词。
+      const tzOffsetMinutes = Math.max(-840, Math.min(840, Math.trunc(Number(url.searchParams.get('tzOffset')) || 0)));
+      const now = Math.trunc(Number(url.searchParams.get('now')) || Date.now());
+      const from = Math.max(0, Math.trunc(Number(url.searchParams.get('from')) || 0));
+      const rawTo = Math.trunc(Number(url.searchParams.get('to')) || 0);
+      const to = rawTo > 0 ? Math.min(rawTo, now) : now;
+      if (to < from) return error('Invalid footprint range', 400);
+      // 画师索引补建失败只影响画师/角色/标签封面，不拖垮整组图片。
+      await ensureArtistHistoryIndex(db, currentUser.id, env).catch(() => undefined);
+      return json(await readFootprintGallery(db, currentUser.id, { from, to, offsetSeconds: tzOffsetMinutes * 60, now }, localHistoryImageUrl));
     }
 
     const imageMatch = path.match(/^\/api\/local-history\/([^/]+)\/image$/);

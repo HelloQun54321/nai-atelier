@@ -318,3 +318,53 @@ it('Roll 资料损坏不隐藏其他资产摘要，也不改写原记录', async
   expect(payload).toEqual({ vibes: [], vibeGroups: [] });
   expect(sqlite.prepare('SELECT value FROM settings').get()!.value).toBe('{broken');
 });
+
+it('足迹画廊只返回当前保留作品的定位字段：收藏优先、每日封面、峰值日、节奏、配方封面、里程碑与那年今日', async () => {
+  // TO 为 UTC 12:00，东八区当天 20:00。
+  insert('fav', 'owner', TO - 2 * DAY, 'solo, artist:alpha_artist', { favorite: 1, chain: 'chain-a', name: '厚涂冷色' });
+  insert('a1', 'owner', TO, 'solo, artist:alpha_artist', { chain: 'chain-a', name: '厚涂冷色' });
+  insert('a2', 'owner', TO - 60_000, 'solo, artist:beta_artist', { chain: 'chain-b', name: '雨夜霓虹' });
+  insert('a3', 'owner', TO - 120_000, 'solo', { chain: 'playground', name: '' });
+  insert('sample', 'owner', TO, 'artist:alpha_artist', { chain: 'artist-sample:alpha_artist', name: '样张' });
+  insert('memory', 'owner', Date.UTC(2025, 9, 17, 4, 0, 0), 'solo', { chain: 'chain-a', name: '厚涂冷色' });
+  insert('foreign', 'other', TO, 'solo, artist:alpha_artist', { favorite: 1 });
+  const from = Date.UTC(2026, 9, 1) - 8 * 3600_000;
+  const payload = await (await invoke(`/api/local-history/footprint-gallery?from=${from}&to=${TO}&tzOffset=480&now=${TO}`)).json();
+
+  expect(payload.highlights.map((item: { id: string }) => item.id)).toEqual(['fav', 'a1', 'a2', 'a3']);
+  expect(payload.highlights[0]).toEqual({ id: 'fav', imageUrl: '/api/local-history/fav/image', createdAt: TO - 2 * DAY, favorite: true });
+  expect(payload.days).toEqual([
+    { date: '2026-10-15', shots: [expect.objectContaining({ id: 'fav' })] },
+    { date: '2026-10-17', shots: [expect.objectContaining({ id: 'a1' })] },
+  ]);
+  expect(payload.months).toEqual([{ month: '2026-10', cover: expect.objectContaining({ id: 'fav' }) }]);
+  expect(payload.peak).toMatchObject({ date: '2026-10-17', images: 3 });
+  expect(payload.peak.shots.map((item: { id: string }) => item.id)).toEqual(['a1', 'a2', 'a3']);
+  // 2026-10-17 是周六：周一起第 6 行；东八区 20:00 一张、19:58–19:59 两张。
+  expect(payload.rhythm[5][20]).toBe(1);
+  expect(payload.rhythm[5][19]).toBe(2);
+  expect(payload.rhythm.flat().reduce((sum: number, value: number) => sum + value, 0)).toBe(4);
+  expect(payload.chains).toEqual([
+    { key: '厚涂冷色', shots: [expect.objectContaining({ id: 'fav' }), expect.objectContaining({ id: 'a1' })] },
+    { key: '雨夜霓虹', shots: [expect.objectContaining({ id: 'a2' })] },
+  ]);
+  expect(payload.artists).toEqual([
+    { name: 'alpha artist', shot: expect.objectContaining({ id: 'fav' }) },
+    { name: 'beta artist', shot: expect.objectContaining({ id: 'a2' }) },
+  ]);
+  expect(payload.total).toBe(5);
+  expect(payload.milestones).toEqual([{ index: 1, shot: expect.objectContaining({ id: 'memory' }) }]);
+  expect(payload.memory).toEqual({ date: '2025-10-17', yearsAgo: 1, shots: [expect.objectContaining({ id: 'memory' })] });
+  expect(payload.tags).toEqual([{ name: 'solo', shot: expect.objectContaining({ id: 'fav' }) }]);
+  const text = JSON.stringify(payload);
+  for (const hidden of ['sample', 'foreign', 'artist:', 'prompt']) expect(text).not.toContain(hidden);
+});
+
+it('足迹画廊周视图每天最多返回 6 张，范围倒置时拒绝', async () => {
+  for (let index = 0; index < 8; index++) insert(`w${index}`, 'owner', TO - index * 60_000, 'solo');
+  const from = TO - 3 * DAY;
+  const payload = await (await invoke(`/api/local-history/footprint-gallery?from=${from}&to=${TO}&tzOffset=480&now=${TO}`)).json();
+  expect(payload.days).toHaveLength(1);
+  expect(payload.days[0].shots.map((item: { id: string }) => item.id)).toEqual(['w0', 'w1', 'w2', 'w3', 'w4', 'w5']);
+  expect((await invoke(`/api/local-history/footprint-gallery?from=${TO}&to=${TO - DAY}&now=${TO}`)).status).toBe(400);
+});
