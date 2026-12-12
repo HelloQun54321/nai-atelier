@@ -8,8 +8,19 @@ import { flattenDirectoryTree, getDirectoryDescendantIds, getDirectoryPath, vali
 export const REFERENCE_FOLDER_KINDS = ['character-reference', 'vibe'] as const;
 export type ReferenceFolderKind = typeof REFERENCE_FOLDER_KINDS[number];
 
+/** 精准参考分模式存放的公开模式键（与 NovelAI 官方类型一致，支持一张参考多模式互通）。 */
+export const REFERENCE_MODE_KEYS = ['character', 'style', 'costume', 'character_style'] as const;
+export type ReferenceModeKey = typeof REFERENCE_MODE_KEYS[number];
+const VALID_REFERENCE_MODES = new Set<string>(REFERENCE_MODE_KEYS);
+
 export interface ReferenceFolder { id: string; name: string; parentId: string | null }
-export interface ReferenceFolderState { revision: number; folders: ReferenceFolder[]; assignments: Record<string, string[]> }
+export interface ReferenceFolderState {
+  revision: number;
+  folders: ReferenceFolder[];
+  assignments: Record<string, string[]>;
+  /** 精准参考资源的模式归属（可多选）；缺省或空对象时保持与旧版数据完全同构。 */
+  modes?: Record<string, ReferenceModeKey[]>;
+}
 
 export const emptyReferenceFolders = (): ReferenceFolderState => ({ revision: 0, folders: [], assignments: {} });
 
@@ -32,10 +43,54 @@ export function readReferenceFolders(value: unknown): ReferenceFolderState {
   const entries = Object.entries(state.assignments).map(([id, value]) => [id, typeof value === 'string' ? [value] : value] as const);
   if (entries.length > 100000 || entries.some(([id, folders]) => !validId(id) || !Array.isArray(folders)
     || folders.length > 500 || folders.some(folder => typeof folder !== 'string' || !ids.has(folder)))) throw Error('参考归属无效');
-  return { revision: state.revision, folders, assignments: Object.fromEntries(entries.filter(([, folders]) => folders.length).map(([id, folders]) => [id, [...new Set(folders)]])) };
+  let cleanedModes: Record<string, ReferenceModeKey[]> | undefined;
+  if (state.modes !== undefined) {
+    if (!state.modes || typeof state.modes !== 'object' || Array.isArray(state.modes)) throw Error('模式归属无效');
+    const modeEntries = Object.entries(state.modes).map(([id, value]) => [id, typeof value === 'string' ? [value] : value] as const);
+    if (modeEntries.length > 100000 || modeEntries.some(([id, list]) => !validId(id) || !Array.isArray(list)
+      || list.length > REFERENCE_MODE_KEYS.length || list.some(mode => typeof mode !== 'string' || !VALID_REFERENCE_MODES.has(mode)))) {
+      throw Error('模式归属无效');
+    }
+    const normalized = Object.fromEntries(
+      modeEntries
+        .filter(([, list]) => list.length > 0)
+        .map(([id, list]) => [id, [...new Set(list)] as ReferenceModeKey[]]),
+    );
+    if (Object.keys(normalized).length > 0) cleanedModes = normalized;
+  }
+  return {
+    revision: state.revision,
+    folders,
+    assignments: Object.fromEntries(entries.filter(([, folders]) => folders.length).map(([id, folders]) => [id, [...new Set(folders)]])),
+    ...(cleanedModes ? { modes: cleanedModes } : {}),
+  };
 }
 
 export const getReferenceFolderIds = (state: ReferenceFolderState, assetId: string): string[] => state.assignments[assetId] || [];
+
+export const getReferenceAssetModes = (state: ReferenceFolderState, assetId: string): ReferenceModeKey[] => state.modes?.[assetId] || [];
+
+export function updateReferenceAssetModes(
+  state: ReferenceFolderState,
+  assetIds: string[],
+  changes: Partial<Record<ReferenceModeKey, boolean>>,
+): ReferenceFolderState {
+  const modes: Record<string, ReferenceModeKey[]> = { ...(state.modes || {}) };
+  for (const id of assetIds) {
+    const set = new Set<ReferenceModeKey>(getReferenceAssetModes(state, id));
+    for (const [mode, selected] of Object.entries(changes) as Array<[ReferenceModeKey, boolean | undefined]>) {
+      if (!VALID_REFERENCE_MODES.has(mode) || selected === undefined) continue;
+      if (selected) set.add(mode);
+      else set.delete(mode);
+    }
+    if (set.size > 0) modes[id] = [...set];
+    else delete modes[id];
+  }
+  const next = { ...state };
+  if (Object.keys(modes).length > 0) next.modes = modes;
+  else delete next.modes;
+  return next;
+}
 
 export function updateReferenceFolderMemberships(state: ReferenceFolderState, assetIds: string[], changes: Record<string, boolean>): ReferenceFolderState {
   const assignments = { ...state.assignments };

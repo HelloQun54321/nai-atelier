@@ -8,13 +8,12 @@ import { isNaiMediumModel, getRuntimeNaiModelInfo } from '../services/naiModels'
 import { useNaiRuntime } from '../services/naiRuntime';
 import { getImageToImageOutputDimensions, IMAGE_EDIT_MAX_DIMENSION, IMAGE_EDIT_MIN_DIMENSION, ImageEditNormalizationMode, isSameOutpaintExpansion, snapImageEditDimensions, validateImageEditDimensions } from '../services/imageEdit';
 import { ChainEditorParams } from './ChainEditorParams';
-import { CharacterReferenceManager } from './CharacterReferenceManager';
+import { ReferenceWorkspace } from './reference/ReferenceWorkspace';
 import { ImageEditCanvas, ImageEditCanvasProps } from './ImageEditCanvas';
 import { LabModuleSection } from './LabModuleSection';
 import { OutpaintCanvasStage } from './OutpaintCanvasStage';
 import { TagAutocompleteTextarea } from './TagAutocompleteTextarea';
 import { PromptLibraryWorkspace, PromptLibraryRandomButton } from './PromptLibraryAccess';
-import { VibeManager } from './VibeManager';
 import { ChainEditorCharacters } from './chain/ChainEditorCharacters';
 import { createUuid } from '../services/id';
 import { nextDefaultCharacterName } from '../services/characterPrompts';
@@ -146,10 +145,6 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
   const sizeMode = draft.imageToImageSizeMode || 'original';
   const outputSize = getImageToImageOutputDimensions(canvasProps.width, canvasProps.height, sizeMode, selectableParams, runtime.freeMaxArea);
   const modelInfo = getRuntimeNaiModelInfo(selectableParams.model, runtime);
-  const supportsVibe = operation === 'image-to-image' && modelInfo.supportsVibes;
-  const supportsCharacterReference = operation === 'image-to-image'
-    ? modelInfo.supportsCharacterReferences
-    : modelInfo.supportsCharacterReferenceInpainting;
 
   /** 蒙版画笔与操作工具栏：桌面与移动端共用画板下方的控件。 */
   const renderMaskToolbox = () => {
@@ -562,13 +557,17 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
         <ChainEditorParams params={selectableParams} prompt={draft.prompt} setParams={params => onDraftChange({ params })} canEdit={!isBusy} markChange={() => undefined} hideResolution mode={operation} forceEmptySeed={forceEmptySeed} onForceEmptySeedChange={onForceEmptySeedChange} enforceFreeStepLimit={enforceFreeStepLimit} />
       </LabModuleSection>
 
-      {supportsCharacterReference && <LabModuleSection moduleId="characterReference" label={t("精准参考")} defaultCollapsed={isModuleCollapsed(layout, 'characterReference')} locked={Boolean(sectionLocks?.references)} onToggleLock={onToggleSectionLock ? () => onToggleSectionLock('references') : undefined} className={mobileTab === 'reference' ? 'block' : 'hidden'}>
-        <CharacterReferenceManager params={selectableParams} setParams={params => onDraftChange({ params })} markChange={() => undefined} notify={notify} operation={operation} />
-      </LabModuleSection>}
-
-      {supportsVibe && <LabModuleSection moduleId="vibe" label="氛围参考" defaultCollapsed={isModuleCollapsed(layout, 'vibe')} locked={Boolean(sectionLocks?.references)} onToggleLock={onToggleSectionLock ? () => onToggleSectionLock('references') : undefined} className={mobileTab === 'reference' ? 'block' : 'hidden'}>
-        <VibeManager params={selectableParams} setParams={params => onDraftChange({ params })} markChange={() => undefined} apiKey={apiKey} notify={notify} operation={operation} />
-      </LabModuleSection>}
+      <ReferenceWorkspace
+        params={selectableParams}
+        setParams={params => onDraftChange({ params })}
+        markChange={() => undefined}
+        apiKey={apiKey}
+        notify={notify}
+        operation={operation}
+        visible={mobileTab === 'reference'}
+        locked={Boolean(sectionLocks?.references)}
+        onToggleLock={onToggleSectionLock ? () => onToggleSectionLock('references') : undefined}
+      />
     </div>
   </div>
   </PromptLibraryWorkspace>;

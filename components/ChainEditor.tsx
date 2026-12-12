@@ -34,10 +34,9 @@ import { dataUrlToBlob, prepareImageEdit, type PreparedImageEdit } from '../serv
 import { useConfirmDialog } from './ConfirmDialog';
 import { SmartImage } from './SmartImage';
 import { createUuid } from '../services/id';
-import { VibeManager } from './VibeManager';
 import { vibeService } from '../services/vibeService';
 import { characterReferenceService } from '../services/characterReferenceService';
-import { CharacterReferenceManager } from './CharacterReferenceManager';
+import { ReferenceWorkspace } from './reference/ReferenceWorkspace';
 import { buildImageEditMetadataPatch, buildPromptFragmentPatch, canSaveLabModeToLibrary, placeTagsInCharacterSlot } from '../services/labModeTools';
 import { normalizeVibeSelections } from '../services/vibeUtils';
 import { DEFAULT_GENERATION_MEMORY_PREFERENCES, type GenerationMemoryPreferences, type LabPageLayouts } from '../services/appearancePreferences';
@@ -3760,21 +3759,16 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                             mobileEditorTab={sectionedActive ? 'reference' : mobileEditorTab}
                         />
 
-                        {activeModelInfo.supportsCharacterReferences && <LabModuleSection
-                            moduleId="characterReference"
-                            label={t("精准参考")}
-                            defaultCollapsed={Boolean(activeLabLayout.collapsed.characterReference)}
+                        <ReferenceWorkspace
+                            params={params}
+                            setParams={setParams}
+                            markChange={markChange}
+                            apiKey={apiKey}
+                            notify={notify}
+                            visible={showReference}
                             locked={Boolean(textToImageLocks.references)}
                             onToggleLock={() => toggleSectionLock('references', 'text-to-image')}
-                            className={showReference ? 'block' : 'hidden'}
-                        >
-                            <CharacterReferenceManager
-                                params={params}
-                                setParams={setParams}
-                                markChange={markChange}
-                                notify={notify}
-                            />
-                        </LabModuleSection>}
+                        />
 
                         {/* Negative Prompt */}
                         <LabModuleSection
@@ -3811,22 +3805,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                         </section>
                         </LabModuleSection>
 
-                        {activeModelInfo.supportsVibes && <LabModuleSection
-                            moduleId="vibe"
-                            label="氛围参考"
-                            defaultCollapsed={Boolean(activeLabLayout.collapsed.vibe)}
-                            locked={Boolean(textToImageLocks.references)}
-                            onToggleLock={() => toggleSectionLock('references', 'text-to-image')}
-                            className={showReference ? 'block' : 'hidden'}
-                        >
-                            <VibeManager
-                                params={params}
-                                setParams={setParams}
-                                markChange={markChange}
-                                apiKey={apiKey}
-                                notify={notify}
-                            />
-                        </LabModuleSection>}
+                        {/* 氛围参考已整合进 ReferenceWorkspace 统一参考工作台 */}
 
                         {/* Params Component */}
                         <LabModuleSection
