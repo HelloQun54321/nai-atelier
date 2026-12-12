@@ -208,6 +208,15 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({ active = t
     style: chains.filter(chain => chain.type === 'style').length,
     character: chains.filter(chain => chain.type === 'character').length,
   }), [chains]);
+  const chainPreviews = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const chain of chains) {
+      if (!chain.previewImage) continue;
+      map.set(chain.id, chain.previewImage);
+      if (chain.name && !map.has(chain.name)) map.set(chain.name, chain.previewImage);
+    }
+    return map;
+  }, [chains]);
 
   const rollStats = useMemo(() => {
     const experiments = (assets.roll || []).filter(experiment => !experiment.archived && inRange(experiment.updatedAt));
@@ -402,7 +411,7 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({ active = t
         {yearOptions.map(year => <option key={year} value={year}>{year}</option>)}
       </ToolbarSelect>;
   const periodControls = <>
-    <SegmentedControl mode="buttons" ariaLabel={t('统计粒度')} value={granularity} onChange={setGranularity} options={GRANULARITIES.map(item => ({ value: item.id, label: item.label }))} />
+    <SegmentedControl mode="buttons" className="fp-topbar-granularity" ariaLabel={t('统计粒度')} value={granularity} onChange={setGranularity} options={GRANULARITIES.map(item => ({ value: item.id, label: item.label }))} />
     {periodPicker}
   </>;
 
@@ -454,7 +463,7 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({ active = t
     : tab === 'calendar'
       ? historyPanel(data => <FootprintCalendar granularity={granularity} stats={data} gallery={gallery} weekStart={weekStart} selectedMonth={selectedMonth} activeYear={activeYear} onOpenDay={openDay} onDrillMonth={drillMonth} />)
       : tab === 'recipes'
-        ? historyPanel(data => <FootprintRecipes stats={data} gallery={gallery} chains={groupedChains} chainLabel={chainLabel} onOpenChain={openChain} onOpenArtist={openArtist} onOpenSearch={openSearch} />)
+        ? historyPanel(data => <FootprintRecipes stats={data} gallery={gallery} chains={groupedChains} chainPreviews={chainPreviews} chainLabel={chainLabel} onOpenChain={openChain} onOpenArtist={openArtist} onOpenSearch={openSearch} />)
         : historyPanel(data => <FootprintOverview stats={data} gallery={gallery} galleryLoading={galleryLoading} galleryError={galleryError} onRetryGallery={() => setGalleryReload(value => value + 1)} periodLabel={heroLabel} trend={trend} onOpenDay={openDay} onOpenTrend={openTrend} />);
 
   return (
@@ -463,6 +472,7 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({ active = t
         <WorkspaceToolbar>
           <BackButton label="返回生成历史" onClick={() => onOpenHistory({ sort: 'newest' })} className="mobile-touch md:hidden" />
           <SegmentedControl
+            className="fp-topbar-seg"
             ariaLabel={t('创作足迹')}
             value={tab}
             onChange={changeTab}

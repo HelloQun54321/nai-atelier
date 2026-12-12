@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpRight, CalendarDays, Clock3, Heart, Sparkles } from 'lucide-react';
+import { ArrowUpRight, CalendarDays, Clock3, Grid3X3, Heart, Image as ImageIcon, Moon, Sparkles, Sun, Sunrise, Sunset } from 'lucide-react';
 import { InlineSpinner } from '../DesignSystem';
 import { t } from '../../services/i18n';
 import { getFootprintDayShots, type FootprintGallery, type FootprintShot, type UsageStats } from '../../services/usageStats';
@@ -9,6 +9,7 @@ import {
 } from './footprintShared';
 
 type Granularity = 'week' | 'month' | 'year';
+type HeatStyle = 'mosaic' | 'heat';
 
 interface Props {
   granularity: Granularity;
@@ -21,10 +22,11 @@ interface Props {
   onDrillMonth: (monthKey: string) => void;
 }
 
+const HEAT_STYLE_KEY = 'nai_footprint_heat_style';
 const cellLabel = (key: string, count: number) => t('{0} · {1} 张', [key, formatNumber(count)]);
 
-/** 选中某天后的胶片：横排（年）或网格（月），右上角直达历史。 */
-const DayFilm: React.FC<{ day: string; count: number; layout: 'row' | 'grid'; onOpenDay: (key: string) => void; fallback?: FootprintShot[] }> = ({ day, count, layout, onOpenDay, fallback = [] }) => {
+/** 右侧当日暗房展台：首图大展位 + 其余作品网格，与左侧日历无缝联动。 */
+const DayStage: React.FC<{ day: string; count: number; onOpenDay: (key: string) => void; fallback?: FootprintShot[] }> = ({ day, count, onOpenDay, fallback = [] }) => {
   const [shots, setShots] = useState<FootprintShot[] | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -38,27 +40,41 @@ const DayFilm: React.FC<{ day: string; count: number; layout: 'row' | 'grid'; on
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [day]);
   const date = formatFullDate(dayKeyToTime(day));
+  const list = shots || [];
+  const lead = list[0];
+  const rest = list.slice(1, 7);
+  const overflow = Math.max(0, count - (lead ? 1 : 0) - rest.length);
   return (
-    <div className="fp-rise min-w-0" key={day}>
+    <div className="fp-rise flex h-full min-w-0 flex-col" key={day}>
       <div className="flex items-center gap-2">
-        <span className="text-sm font-bold text-gray-800 dark:text-gray-100">{date}</span>
+        <span className="truncate text-sm font-bold text-gray-800 dark:text-gray-100">{date}</span>
         <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-micro font-bold tabular-nums text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-300">{formatNumber(count)}</span>
         <button type="button" onClick={() => onOpenDay(day)} aria-label={t('在历史中打开 {0}', [date])} title={t('在历史中打开 {0}', [date])}
-          className="mobile-touch ml-auto flex h-8 w-8 items-center justify-center rounded-lg text-gray-500 transition hover:bg-indigo-50 hover:text-indigo-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:text-gray-400 dark:hover:bg-indigo-950/50 dark:hover:text-indigo-300">
+          className="mobile-touch ml-auto flex h-8 w-8 flex-none items-center justify-center rounded-lg text-gray-500 transition hover:bg-indigo-50 hover:text-indigo-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:text-gray-400 dark:hover:bg-indigo-950/50 dark:hover:text-indigo-300">
           <ArrowUpRight className="h-4 w-4" />
         </button>
       </div>
-      {shots === null ? <InlineSpinner className="py-8" />
-        : !shots.length ? <p className="py-8 text-center text-sm text-gray-400">—</p>
-          : <div className={layout === 'row' ? 'fp-scroll-x mt-3 flex gap-2 overflow-x-auto pb-1' : 'mt-3 grid grid-cols-3 gap-1.5'}>
-            {shots.map((shot, index) => (
-              <button key={shot.id} type="button" onClick={() => onOpenDay(day)} aria-label={t('作品 · {0}', [date])}
-                style={{ '--fp-i': index } as React.CSSProperties}
-                className={`fp-tile fp-pop group relative overflow-hidden rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${layout === 'row' ? 'h-36 flex-none md:h-44' : 'aspect-[3/4]'}`}>
-                <span className={layout === 'row' ? 'block h-full' : 'block h-full w-full'} style={layout === 'row' ? { aspectRatio: shot.width && shot.height ? `${shot.width} / ${shot.height}` : '3 / 4' } : undefined}><ShotImage shot={shot} eager={index < 8} /></span>
-                {shot.favorite && <Heart aria-label={t('已收藏')} className="absolute right-1.5 top-1.5 h-3.5 w-3.5 fill-rose-500 text-rose-500 drop-shadow" />}
-              </button>
-            ))}
+      {shots === null ? <div className="flex flex-1 items-center justify-center py-12"><InlineSpinner /></div>
+        : !lead ? <div className="flex flex-1 items-center justify-center py-12 text-sm text-gray-400">—</div>
+          : <div className="mt-3 flex flex-1 flex-col gap-2">
+            <button type="button" onClick={() => onOpenDay(day)} aria-label={t('作品 · {0}', [date])}
+              className="fp-tile fp-pop group relative aspect-[4/3] w-full overflow-hidden rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+              <ShotImage shot={lead} eager />
+              {lead.favorite && <Heart aria-label={t('已收藏')} className="absolute right-2 top-2 h-4 w-4 fill-rose-500 text-rose-500 drop-shadow" />}
+            </button>
+            {rest.length > 0 && <div className="grid grid-cols-3 gap-1.5">
+              {rest.map((shot, index) => (
+                <button key={shot.id} type="button" onClick={() => onOpenDay(day)} aria-label={t('作品 · {0}', [date])}
+                  style={{ '--fp-i': index + 1 } as React.CSSProperties}
+                  className="fp-tile fp-pop group relative aspect-square overflow-hidden rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+                  <ShotImage shot={shot} eager />
+                  {shot.favorite && <Heart aria-label={t('已收藏')} className="absolute right-1 top-1 h-3 w-3 fill-rose-500 text-rose-500 drop-shadow" />}
+                  {index === rest.length - 1 && overflow > 0 && (
+                    <span className="absolute inset-0 flex items-center justify-center bg-black/55 text-xs font-bold text-white">+{formatNumber(overflow)}</span>
+                  )}
+                </button>
+              ))}
+            </div>}
           </div>}
     </div>
   );
@@ -66,12 +82,31 @@ const DayFilm: React.FC<{ day: string; count: number; layout: 'row' | 'grid'; on
 
 interface HeatCell { key: string; count: number; hidden: boolean; today: boolean }
 
-const YearHeatmap: React.FC<{ year: number; counts: Map<string, number>; covers: Map<string, FootprintShot[]>; selected: string; onSelect: (key: string) => void }> = ({ year, counts, covers, selected, onSelect }) => {
+const YearHeatmap: React.FC<{
+  year: number;
+  counts: Map<string, number>;
+  covers: Map<string, FootprintShot[]>;
+  selected: string;
+  heatStyle: HeatStyle;
+  onSelect: (key: string) => void;
+}> = ({ year, counts, covers, selected, heatStyle, onSelect }) => {
   const boxRef = useRef<HTMLDivElement>(null);
   const [peek, setPeek] = useState<{ key: string; x: number; y: number; below: boolean } | null>(null);
+  const [broken, setBroken] = useState<Set<string>>(() => new Set());
+  useEffect(() => { setBroken(new Set()); }, [year, covers]);
   const { weeks, labels, level } = useMemo(() => {
-    const start = new Date(year, 0, 1), end = new Date(year, 11, 31), today = new Date();
+    const today = new Date();
     const todayKey = dayKey(today);
+    const isCurrentYear = year === today.getFullYear();
+    const lastMonth = isCurrentYear ? today.getMonth() : 11;
+    // 跳过年内首个活跃月前的大片空白月（至少保留 6 个月视野，让格子足够清晰展示作品缩略图）。
+    let firstActiveMonth = 12;
+    counts.forEach((value, key) => {
+      if (value > 0 && key.startsWith(`${year}-`)) firstActiveMonth = Math.min(firstActiveMonth, Number(key.slice(5, 7)) - 1);
+    });
+    const startMonth = firstActiveMonth <= lastMonth ? Math.max(0, Math.min(firstActiveMonth, Math.max(0, lastMonth - 5))) : 0;
+    const start = new Date(year, startMonth, 1);
+    const end = new Date(year, lastMonth + 1, 0);
     const cursor = new Date(start);
     cursor.setDate(cursor.getDate() - ((cursor.getDay() + 6) % 7));
     const result: HeatCell[][] = [];
@@ -86,7 +121,8 @@ const YearHeatmap: React.FC<{ year: number; counts: Map<string, number>; covers:
     const monthLabels: { label: string; index: number }[] = [];
     result.forEach((days, index) => {
       const first = days.find(day => day.key && day.key.endsWith('-01') && day.key.startsWith(`${year}-`));
-      if (first || index === 0) monthLabels.push({ label: formatMonth(new Date(year, first ? Number(first.key.slice(5, 7)) - 1 : 0, 1)), index });
+      if (first) monthLabels.push({ label: formatMonth(new Date(year, Number(first.key.slice(5, 7)) - 1, 1)), index });
+      else if (index === 0) monthLabels.push({ label: formatMonth(new Date(year, startMonth, 1)), index: 0 });
     });
     return { weeks: result, labels: monthLabels, level: heatScale(result.flat().map(day => day.count)) };
   }, [year, counts]);
@@ -109,21 +145,30 @@ const YearHeatmap: React.FC<{ year: number; counts: Map<string, number>; covers:
           {[0, 2, 4].map(index => <span key={index}>{formatWeekday(index)}</span>)}
         </div>
         <div className="min-w-0 flex-1">
-          <div aria-hidden="true" className="relative mb-1 h-4">
-            {labels.map(label => <span key={label.index} className="absolute top-0 text-micro text-gray-400 dark:text-gray-500" style={{ left: `${label.index / weeks.length * 100}%` }}>{label.label}</span>)}
+          <div aria-hidden="true" className="relative mb-1.5 h-4">
+            {labels.map(label => <span key={label.index} className="absolute top-0 text-micro font-medium text-gray-400 dark:text-gray-500" style={{ left: `${label.index / weeks.length * 100}%` }}>{label.label}</span>)}
           </div>
-          <div className="flex w-full gap-[3px]" role="grid" aria-label={t('创作活动热力图')}>
+          <div className="flex w-full gap-1" role="grid" aria-label={t('创作活动热力图')}>
             {weeks.map((week, weekIndex) => (
-              <div key={weekIndex} role="row" className="flex min-w-0 flex-1 flex-col gap-[3px]">
-                {week.map((cell, dayIndex) => (
-                  <button key={dayIndex} type="button" role="gridcell" disabled={cell.hidden}
-                    aria-label={cell.hidden ? t('未来') : cellLabel(cell.key, cell.count)} aria-selected={cell.key === selected}
-                    onClick={() => cell.count > 0 ? onSelect(cell.key) : undefined}
-                    onMouseEnter={event => !cell.hidden && showPeek(cell, event.currentTarget)}
-                    onFocus={event => !cell.hidden && showPeek(cell, event.currentTarget)}
-                    style={{ '--fp-i': weekIndex } as React.CSSProperties}
-                    className={`fp-cell mobile-size-locked aspect-square w-full rounded-[3px] fp-heat-${level(cell.count)} transition-[transform,box-shadow] duration-150 disabled:cursor-default disabled:opacity-0 ${cell.count > 0 ? 'hover:scale-125 hover:shadow-md focus-visible:scale-125' : 'cursor-default'} ${cell.key === selected ? 'ring-2 ring-indigo-500 ring-offset-1 ring-offset-white dark:ring-offset-gray-850' : cell.today ? 'ring-1 ring-indigo-400' : ''} focus-visible:outline-none`} />
-                ))}
+              <div key={weekIndex} role="row" className="flex min-w-0 flex-1 flex-col gap-1">
+                {week.map((cell, dayIndex) => {
+                  const cover = heatStyle === 'mosaic' && cell.count > 0 && !broken.has(cell.key) ? covers.get(cell.key)?.[0] : undefined;
+                  const lv = level(cell.count);
+                  return (
+                    <button key={dayIndex} type="button" role="gridcell" disabled={cell.hidden}
+                      aria-label={cell.hidden ? t('未来') : cellLabel(cell.key, cell.count)} aria-selected={cell.key === selected}
+                      onClick={() => cell.count > 0 ? onSelect(cell.key) : undefined}
+                      onMouseEnter={event => !cell.hidden && showPeek(cell, event.currentTarget)}
+                      onFocus={event => !cell.hidden && showPeek(cell, event.currentTarget)}
+                      style={{ '--fp-i': weekIndex } as React.CSSProperties}
+                      className={`fp-cell mobile-size-locked relative aspect-square w-full overflow-hidden rounded-[5px] transition-[transform,box-shadow] duration-150 disabled:cursor-default disabled:opacity-0 ${cover ? 'bg-gray-200 dark:bg-gray-800' : `fp-heat-${lv}`} ${cell.count > 0 ? 'hover:z-10 hover:scale-125 hover:shadow-lg focus-visible:z-10 focus-visible:scale-125' : 'cursor-default'} ${cell.key === selected ? 'z-10 ring-2 ring-indigo-500 ring-offset-1 ring-offset-white dark:ring-offset-gray-850' : cell.today ? 'ring-1 ring-indigo-400' : ''} focus-visible:outline-none`}>
+                      {cover && <>
+                        <ShotImage shot={cover} eager onError={() => setBroken(prev => { const next = new Set(prev); next.add(cell.key); return next; })} />
+                        <span aria-hidden="true" className={`pointer-events-none absolute inset-x-0 bottom-0 h-[3px] fp-heat-${lv}`} />
+                      </>}
+                    </button>
+                  );
+                })}
               </div>
             ))}
           </div>
@@ -132,7 +177,7 @@ const YearHeatmap: React.FC<{ year: number; counts: Map<string, number>; covers:
       {peek && peekCell && (
         <div aria-hidden="true" className="fp-peek pointer-events-none absolute z-20 w-40 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-2xl dark:border-gray-700 dark:bg-gray-900"
           style={{ left: Math.max(0, Math.min(Math.max(0, width - 160), peek.x - 80)), top: peek.below ? peek.y + 8 : undefined, bottom: peek.below ? undefined : `calc(100% - ${peek.y - 8}px)` }}>
-          {peekShot && <div className="aspect-[4/5] w-full"><ShotImage shot={peekShot} /></div>}
+          {peekShot && <div className="aspect-[4/5] w-full"><ShotImage shot={peekShot} eager /></div>}
           <div className="flex items-center justify-between gap-2 px-2.5 py-2 text-xs">
             <span className="font-semibold text-gray-700 dark:text-gray-200">{formatFullDate(dayKeyToTime(peekCell.key))}</span>
             <span className="font-bold tabular-nums text-indigo-600 dark:text-indigo-300">{formatNumber(peekCell.count)}</span>
@@ -144,12 +189,13 @@ const YearHeatmap: React.FC<{ year: number; counts: Map<string, number>; covers:
 };
 
 const Legend: React.FC = () => (
-  <span aria-hidden="true" className="flex items-center gap-1 text-micro text-gray-400">
+  <span aria-hidden="true" className="hidden items-center gap-1 text-micro text-gray-400 sm:flex">
     {t('少')}{[0, 1, 2, 3, 4].map(level => <span key={level} className={`h-2.5 w-2.5 rounded-[3px] fp-heat-${level}`} />)}{t('多')}
   </span>
 );
 
-const MonthWall: React.FC<{ year: number; counts: Map<string, number>; covers: Map<string, FootprintShot>; onDrill: (monthKey: string) => void }> = ({ year, counts, covers, onDrill }) => {
+/** 融合在年度画册底部的竖版小画册条：完整展示月份与张数且与右侧暗房展台自然齐平。 */
+const MonthRibbon: React.FC<{ year: number; counts: Map<string, number>; covers: Map<string, FootprintShot>; onDrill: (monthKey: string) => void }> = ({ year, counts, covers, onDrill }) => {
   const now = new Date();
   const all = Array.from({ length: 12 }, (_, index) => {
     const monthKey = `${year}-${String(index + 1).padStart(2, '0')}`;
@@ -157,27 +203,28 @@ const MonthWall: React.FC<{ year: number; counts: Map<string, number>; covers: M
     counts.forEach((value, key) => { if (key.startsWith(monthKey)) total += value; });
     return { monthKey, index, total, future: new Date(year, index, 1) > now };
   });
-  // 年内第一次创作之前的月份不占位，剩余月份平分整行。
   const firstActive = all.findIndex(month => month.total > 0);
   const months = firstActive > 0 ? all.slice(firstActive) : all;
   const peak = Math.max(1, ...months.map(month => month.total));
   return (
-    <div className="grid grid-cols-4 gap-2 md:grid-cols-6 xl:[grid-template-columns:repeat(var(--fp-months),minmax(0,1fr))]" style={{ '--fp-months': months.length } as React.CSSProperties} data-month-overview="true">
-      {months.map(month => {
+    <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:[grid-template-columns:repeat(var(--fp-months),minmax(0,1fr))]" style={{ '--fp-months': Math.min(7, months.length) } as React.CSSProperties} data-month-overview="true">
+      {months.map((month, index) => {
         const cover = covers.get(month.monthKey);
         const label = formatMonth(new Date(year, month.index, 1));
         return (
           <button key={month.monthKey} type="button" disabled={month.future} onClick={() => onDrill(month.monthKey)}
             aria-label={t('查看 {0}', [label])} title={t('{0} · {1} 张', [label, formatNumber(month.total)])}
-            style={{ '--fp-i': month.index } as React.CSSProperties}
-            className="fp-tile fp-pop group relative aspect-[3/4] overflow-hidden rounded-xl bg-gray-100 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-40 dark:bg-gray-800">
-            {cover && <ShotImage shot={cover} eager />}
-            <span className={`pointer-events-none absolute inset-x-0 bottom-0 ${cover ? 'h-2/3 bg-gradient-to-t from-black/70 to-transparent' : ''}`} />
-            <span className={`absolute bottom-2.5 left-2.5 right-2.5 ${cover ? 'text-white' : 'text-gray-500 dark:text-gray-400'}`}>
-              <span className="block text-sm font-black leading-none">{label}</span>
-              <span className="mt-1 block text-micro font-semibold tabular-nums opacity-80">{formatNumber(month.total)}</span>
+            style={{ '--fp-i': index } as React.CSSProperties}
+            className="fp-tile fp-pop group relative aspect-[4/5] min-w-0 overflow-hidden rounded-xl bg-gray-100 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-40 dark:bg-gray-800">
+            {cover ? <ShotImage shot={cover} eager /> : <span className="flex h-full w-full items-center justify-center text-sm font-bold text-gray-400">{label}</span>}
+            {cover && <span className="pointer-events-none absolute inset-x-0 bottom-0 h-3/5 bg-gradient-to-t from-black/80 via-black/25 to-transparent" />}
+            <span className={`absolute bottom-2 left-2 right-2 ${cover ? 'text-white' : 'text-gray-600 dark:text-gray-300'}`}>
+              <span className="block truncate text-sm font-black leading-tight drop-shadow">{label}</span>
+              <span className="mt-0.5 block text-micro font-semibold tabular-nums opacity-85">{formatNumber(month.total)}</span>
             </span>
-            <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-1 bg-black/10"><span className="fp-grow-x block h-full origin-left bg-indigo-500" style={{ width: `${month.total / peak * 100}%` }} /></span>
+            <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-1 bg-black/20">
+              <span className="fp-grow-x block h-full origin-left bg-indigo-500" style={{ width: `${month.total ? Math.max(8, month.total / peak * 100) : 0}%` }} />
+            </span>
           </button>
         );
       })}
@@ -245,12 +292,12 @@ const WeekFilm: React.FC<{ weekStart: number; counts: Map<string, number>; cover
           </button>
           {day.shots[0] ? (
             <button type="button" onClick={() => onOpenDay(day.key)} aria-label={t('打开 {0} 的作品', [formatFullDate(day.date.getTime())])} className="flex flex-col gap-1.5 focus-visible:outline-none">
-              <span className="fp-tile relative block aspect-[3/4] overflow-hidden rounded-xl"><ShotImage shot={day.shots[0]} />
+              <span className="fp-tile relative block aspect-[3/4] overflow-hidden rounded-xl"><ShotImage shot={day.shots[0]} eager />
                 {day.shots[0].favorite && <Heart aria-label={t('已收藏')} className="absolute right-1.5 top-1.5 h-3.5 w-3.5 fill-rose-500 text-rose-500 drop-shadow" />}
               </span>
               {day.shots.length > 1 && <span className="grid grid-cols-2 gap-1.5">
                 {day.shots.slice(1, 5).map((shot, index, rest) => (
-                  <span key={shot.id} className="fp-tile relative aspect-square overflow-hidden rounded-lg"><ShotImage shot={shot} />
+                  <span key={shot.id} className="fp-tile relative aspect-square overflow-hidden rounded-lg"><ShotImage shot={shot} eager />
                     {index === rest.length - 1 && day.count > 5 && <span className="absolute inset-0 flex items-center justify-center bg-black/50 text-xs font-bold text-white">+{formatNumber(day.count - 5)}</span>}
                   </span>
                 ))}
@@ -263,70 +310,132 @@ const WeekFilm: React.FC<{ weekStart: number; counts: Map<string, number>; cover
   );
 };
 
+/** 真正的 24 小时环形表盘时钟 + 星期节律，一眼可读。 */
 export const RhythmCard: React.FC<{ rhythm: number[][]; average: string; className?: string; index: number }> = ({ rhythm, average, className = '', index }) => {
   const persona = rhythmPersona(rhythm);
-  const max = Math.max(1, ...rhythm.flat());
-  let peakCell = [-1, -1];
-  rhythm.forEach((row, weekday) => row.forEach((value, hour) => { if (value === max && peakCell[0] < 0 && value > 0) peakCell = [weekday, hour]; }));
+  const [activeHour, setActiveHour] = useState<number | null>(null);
   if (!persona.total) return null;
+  const maxHour = Math.max(1, ...persona.hours);
+  const maxWeekday = Math.max(1, ...persona.weekdays);
+  const cx = 130, cy = 130, innerR = 54, maxBar = 46, tickR = 108;
+  const shownHour = activeHour ?? persona.peakHour;
+  const shownCount = persona.hours[shownHour] || 0;
+
   return (
     <Panel index={index} className={`p-4 md:p-5 ${className}`}>
-      <div className="flex flex-col gap-5 lg:flex-row lg:items-stretch">
-        <div className="min-w-0 flex-1">
-          <PanelTitle icon={<Clock3 />} title={t('创作时钟')} />
-          <div className="mt-4 grid items-center gap-y-1" style={{ gridTemplateColumns: '2.5rem repeat(24, minmax(0, 1fr))' }} role="img" aria-label={t('每周各时段的作品数')}>
-            {rhythm.map((row, weekday) => (
-              <React.Fragment key={weekday}>
-                <span className="truncate text-micro text-gray-400 dark:text-gray-500">{formatWeekday(weekday)}</span>
-                {row.map((value, hour) => {
-                  const ratio = value / max;
-                  const size = value ? 28 + 72 * Math.sqrt(ratio) : 0;
-                  const isPeak = weekday === peakCell[0] && hour === peakCell[1];
-                  return (
-                    <span key={hour} title={t('{0} {1}:00 · {2} 张', [formatWeekday(weekday), String(hour).padStart(2, '0'), formatNumber(value)])} className="flex aspect-square items-center justify-center">
-                      {value ? <span className={`fp-dot block rounded-full ${isPeak ? 'fp-pulse' : ''}`} style={{ width: `${size}%`, height: `${size}%`, background: `color-mix(in srgb, var(--nai-accent, #6366f1) ${Math.round(30 + 70 * ratio)}%, transparent)`, '--fp-i': hour + weekday } as React.CSSProperties} />
-                        : <span className="block h-[3px] w-[3px] rounded-full bg-gray-300 dark:bg-gray-700" />}
-                    </span>
-                  );
-                })}
-              </React.Fragment>
-            ))}
-            <span />
-            {Array.from({ length: 24 }, (_, hour) => <span key={hour} className="text-center text-micro tabular-nums text-gray-400 dark:text-gray-500">{hour % 6 === 0 ? hour : ''}</span>)}
+      <PanelTitle icon={<Clock3 />} title={t('创作时钟')} />
+      <div className="mt-3 grid items-center gap-6 md:grid-cols-12">
+        {/* 左侧：24 小时环形表盘时钟 */}
+        <div className="flex flex-col items-center justify-center md:col-span-5 xl:col-span-4">
+          <div className="relative h-60 w-60 select-none" onMouseLeave={() => setActiveHour(null)}>
+            <svg viewBox="0 0 260 260" className="h-full w-full" role="img" aria-label={t('每周各时段的作品数')}>
+              {/* 表盘外环与内环刻度圈 */}
+              <circle cx={cx} cy={cy} r={innerR + maxBar} fill="none" strokeWidth="1" strokeDasharray="2 4" className="stroke-gray-200 dark:stroke-gray-800" />
+              <circle cx={cx} cy={cy} r={innerR} fill="none" strokeWidth="1" className="stroke-gray-200 dark:stroke-gray-700" />
+              {/* 24 根每小时放射刻度柱（00 在正上方，顺时针 15°/时） */}
+              {persona.hours.map((count, hour) => {
+                const rad = ((hour * 15) - 90) * Math.PI / 180;
+                const cos = Math.cos(rad), sin = Math.sin(rad);
+                const ratio = count / maxHour;
+                const len = count > 0 ? 6 + ratio * maxBar : 3;
+                const x1 = cx + cos * (innerR + 2), y1 = cy + sin * (innerR + 2);
+                const x2 = cx + cos * (innerR + 2 + len), y2 = cy + sin * (innerR + 2 + len);
+                const isPeak = hour === persona.peakHour;
+                const isHovered = hour === activeHour;
+                const stroke = count === 0
+                  ? 'color-mix(in srgb, var(--color-gray-400, #9ca3af) 28%, transparent)'
+                  : isPeak || isHovered
+                    ? 'var(--nai-accent, #6366f1)'
+                    : `color-mix(in srgb, var(--nai-accent, #6366f1) ${Math.round(32 + ratio * 60)}%, transparent)`;
+                return (
+                  <g key={hour} onMouseEnter={() => setActiveHour(hour)} className="cursor-pointer">
+                    {/* 隐形宽热区，方便鼠标悬停 */}
+                    <line x1={cx + cos * innerR} y1={cy + sin * innerR} x2={cx + cos * (innerR + maxBar + 8)} y2={cy + sin * (innerR + maxBar + 8)} stroke="transparent" strokeWidth={12} />
+                    <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={stroke} strokeWidth={isPeak || isHovered ? 7 : 5.5} strokeLinecap="round" className="transition-all duration-150" />
+                  </g>
+                );
+              })}
+              {/* 4 个主方位时刻文字 + 4 个半点小圆点 */}
+              {[0, 3, 6, 9, 12, 15, 18, 21].map(hour => {
+                const rad = ((hour * 15) - 90) * Math.PI / 180;
+                const tx = cx + Math.cos(rad) * (hour % 6 === 0 ? tickR + 10 : tickR + 4);
+                const ty = cy + Math.sin(rad) * (hour % 6 === 0 ? tickR + 10 : tickR + 4);
+                if (hour % 6 !== 0) return <circle key={hour} cx={tx} cy={ty} r={1.8} className="fill-gray-300 dark:fill-gray-600" />;
+                return (
+                  <text key={hour} x={tx} y={ty} textAnchor="middle" dominantBaseline="central" className="fill-gray-400 text-[11px] font-bold tabular-nums dark:fill-gray-500">
+                    {String(hour).padStart(2, '0')}
+                  </text>
+                );
+              })}
+            </svg>
+            {/* 四方位昼夜微图标 */}
+            <Moon aria-hidden="true" className="pointer-events-none absolute left-1/2 top-[22px] h-3 w-3 -translate-x-1/2 text-indigo-400/70" />
+            <Sunrise aria-hidden="true" className="pointer-events-none absolute right-[22px] top-1/2 h-3 w-3 -translate-y-1/2 text-amber-400/80" />
+            <Sun aria-hidden="true" className="pointer-events-none absolute bottom-[22px] left-1/2 h-3 w-3 -translate-x-1/2 text-amber-500/80" />
+            <Sunset aria-hidden="true" className="pointer-events-none absolute left-[22px] top-1/2 h-3 w-3 -translate-y-1/2 text-rose-400/80" />
+            {/* 表盘圆心：黄金时刻与实时悬停读数 */}
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+              <span className="text-2xl font-black leading-none tabular-nums text-gray-900 dark:text-white">{String(shownHour).padStart(2, '0')}:00</span>
+              <span className="mt-1 text-xs font-bold text-indigo-600 dark:text-indigo-300">{activeHour !== null ? t('{0} 张', [formatNumber(shownCount)]) : persona.label}</span>
+            </div>
           </div>
         </div>
-        <aside className="grid flex-none grid-cols-2 gap-2 lg:w-64 lg:grid-cols-1 lg:grid-rows-[1fr_auto]">
-          <div className="fp-persona col-span-2 flex items-center gap-4 overflow-hidden rounded-2xl p-4 lg:col-span-1">
-            <span aria-hidden="true" className="fp-float flex h-14 w-14 flex-none items-center justify-center rounded-2xl bg-white/70 text-indigo-600 shadow-sm dark:bg-gray-900/50 dark:text-indigo-300 [&>svg]:h-7 [&>svg]:w-7">{persona.icon}</span>
-            <span className="min-w-0">
-              <span className="block text-2xl font-black leading-tight text-gray-900 dark:text-white">{persona.label}</span>
-              <span className="mt-0.5 block text-sm font-bold tabular-nums text-indigo-600 dark:text-indigo-300">{String(persona.peakHour).padStart(2, '0')}:00</span>
-            </span>
+
+        {/* 右侧：周一至周日节律条 + 三枚核心节律徽章 */}
+        <div className="flex min-w-0 flex-col gap-4 md:col-span-7 xl:col-span-8">
+          <div className="grid grid-cols-3 gap-2.5">
+            <div className="fp-persona appearance-group flex items-center gap-3 rounded-xl px-3.5 py-3">
+              <span aria-hidden="true" className="flex h-9 w-9 flex-none items-center justify-center rounded-xl bg-white/75 text-indigo-600 shadow-sm dark:bg-gray-900/50 dark:text-indigo-300 [&>svg]:h-4 [&>svg]:w-4">{persona.icon}</span>
+              <span className="min-w-0">
+                <span className="block truncate text-base font-black leading-tight text-gray-900 dark:text-white">{persona.label}</span>
+                <span className="block text-micro font-bold tabular-nums text-indigo-600 dark:text-indigo-300">{String(persona.peakHour).padStart(2, '0')}:00</span>
+              </span>
+            </div>
+            <div className="appearance-group flex items-center gap-3 rounded-xl bg-gray-50 px-3.5 py-3 dark:bg-gray-800/60">
+              <span aria-hidden="true" className="flex h-9 w-9 flex-none items-center justify-center rounded-xl bg-white text-indigo-600 shadow-sm dark:bg-gray-900/60 dark:text-indigo-300"><CalendarDays className="h-4 w-4" /></span>
+              <span className="min-w-0">
+                <span className="block truncate text-base font-black leading-tight text-gray-900 dark:text-white">{formatWeekday(persona.peakWeekday)}</span>
+                <span className="block truncate text-micro text-gray-400">{t('最常创作的日子')}</span>
+              </span>
+            </div>
+            <div className="appearance-group flex items-center gap-3 rounded-xl bg-gray-50 px-3.5 py-3 dark:bg-gray-800/60">
+              <span aria-hidden="true" className="flex h-9 w-9 flex-none items-center justify-center rounded-xl bg-white text-indigo-600 shadow-sm dark:bg-gray-900/60 dark:text-indigo-300"><Sparkles className="h-4 w-4" /></span>
+              <span className="min-w-0">
+                <span className="block truncate text-base font-black leading-tight tabular-nums text-gray-900 dark:text-white">{t('日均 {0}', [average])}</span>
+                <span className="block truncate text-micro tabular-nums text-gray-400">{t('{0} 张', [formatNumber(persona.total)])}</span>
+              </span>
+            </div>
           </div>
-          <div className="col-span-2 grid grid-cols-2 gap-2 lg:col-span-1">
-            <span className="appearance-group flex items-center gap-2 rounded-xl bg-gray-50 px-3 py-2.5 dark:bg-gray-800/60" title={t('最常创作的日子')}>
-              <CalendarDays aria-hidden="true" className="h-4 w-4 flex-none text-gray-400" />
-              <span className="truncate text-sm font-bold text-gray-700 dark:text-gray-200">{formatWeekday(persona.peakWeekday)}</span>
-            </span>
-            <span className="appearance-group flex items-center gap-2 rounded-xl bg-gray-50 px-3 py-2.5 dark:bg-gray-800/60" title={t('日均 {0}', [average])}>
-              <Sparkles aria-hidden="true" className="h-4 w-4 flex-none text-gray-400" />
-              <span className="truncate text-sm font-bold tabular-nums text-gray-700 dark:text-gray-200">{average}</span>
-            </span>
+
+          <div className="grid gap-2">
+            {persona.weekdays.map((value, weekday) => {
+              const isPeak = weekday === persona.peakWeekday && value > 0;
+              return (
+                <div key={weekday} className="flex items-center gap-3">
+                  <span className={`w-9 flex-none text-xs font-semibold ${isPeak ? 'text-indigo-600 dark:text-indigo-300' : 'text-gray-500 dark:text-gray-400'}`}>{formatWeekday(weekday)}</span>
+                  <span className="h-2.5 min-w-0 flex-1 overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800">
+                    <span className="fp-grow-x block h-full origin-left rounded-full" style={{ width: `${value ? Math.max(2, value / maxWeekday * 100) : 0}%`, background: isPeak ? 'var(--nai-accent, #6366f1)' : 'color-mix(in srgb, var(--nai-accent, #6366f1) 48%, transparent)' }} />
+                  </span>
+                  <span className={`w-12 flex-none text-right text-xs font-bold tabular-nums ${isPeak ? 'text-indigo-600 dark:text-indigo-300' : 'text-gray-400 dark:text-gray-500'}`}>{formatNumber(value)}</span>
+                </div>
+              );
+            })}
           </div>
-        </aside>
+        </div>
       </div>
     </Panel>
   );
 };
 
 export const FootprintCalendar: React.FC<Props> = ({ granularity, stats, gallery, weekStart, selectedMonth, activeYear, onOpenDay, onDrillMonth }) => {
+  const [heatStyle, setHeatStyle] = useState<HeatStyle>(() => localStorage.getItem(HEAT_STYLE_KEY) === 'heat' ? 'heat' : 'mosaic');
+  useEffect(() => { localStorage.setItem(HEAT_STYLE_KEY, heatStyle); }, [heatStyle]);
   const counts = useMemo(() => new Map(stats.daily.map(point => [point.date, point.images])), [stats.daily]);
   const covers = useMemo(() => new Map((gallery?.days || []).map(day => [day.date, day.shots])), [gallery?.days]);
   const monthCovers = useMemo(() => new Map((gallery?.months || []).map(month => [month.month, month.cover])), [gallery?.months]);
   const average = stats.totals.activeDays > 0 ? (stats.totals.images / stats.totals.activeDays).toFixed(1) : '0';
   const year = Number(activeYear) || new Date().getFullYear();
   const scopePrefix = granularity === 'month' ? selectedMonth : granularity === 'year' ? `${year}-` : '';
-  // 默认选中范围内最近一个有作品的日子，切换周期时重置。
   const latestActive = useMemo(() => {
     if (!scopePrefix) return '';
     const todayKey = dayKey(new Date());
@@ -350,7 +459,7 @@ export const FootprintCalendar: React.FC<Props> = ({ granularity, stats, gallery
       <div className="grid gap-4 lg:grid-cols-12">
         <Panel index={0} className="p-3 md:p-4 lg:col-span-8"><MonthCalendar monthKey={selectedMonth} counts={counts} covers={covers} selected={selected} onSelect={setSelected} /></Panel>
         <Panel index={1} className="p-4 lg:col-span-4">
-          {selected ? <DayFilm day={selected} count={counts.get(selected) || 0} layout="grid" onOpenDay={onOpenDay} fallback={covers.get(selected)} />
+          {selected ? <DayStage day={selected} count={counts.get(selected) || 0} onOpenDay={onOpenDay} fallback={covers.get(selected)} />
             : <div className="flex h-full min-h-40 items-center justify-center text-gray-300 dark:text-gray-700"><CalendarDays className="h-10 w-10" /></div>}
         </Panel>
         {rhythm.length === 7 && <RhythmCard index={2} rhythm={rhythm} average={average} className="lg:col-span-12" />}
@@ -358,15 +467,41 @@ export const FootprintCalendar: React.FC<Props> = ({ granularity, stats, gallery
     );
   }
 
+  const yearTotal = [...counts].reduce((sum, [key, value]) => key.startsWith(`${year}-`) ? sum + value : sum, 0);
+  const styleToggle = (
+    <div className="flex items-center gap-2.5">
+      {heatStyle === 'heat' && <Legend />}
+      <div role="group" aria-label={t('热力图显示模式')} className="inline-flex items-center gap-0.5 rounded-lg border border-gray-200/80 bg-gray-100/80 p-0.5 dark:border-gray-700/80 dark:bg-gray-800/80">
+        <button type="button" aria-pressed={heatStyle === 'mosaic'} aria-label={t('作品马赛克')} title={t('作品马赛克')} onClick={() => setHeatStyle('mosaic')}
+          className={`flex h-7 w-7 items-center justify-center rounded-md transition ${heatStyle === 'mosaic' ? 'bg-white text-indigo-600 shadow-sm dark:bg-gray-700 dark:text-indigo-300' : 'text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'}`}>
+          <ImageIcon className="h-3.5 w-3.5" />
+        </button>
+        <button type="button" aria-pressed={heatStyle === 'heat'} aria-label={t('色阶热力')} title={t('色阶热力')} onClick={() => setHeatStyle('heat')}
+          className={`flex h-7 w-7 items-center justify-center rounded-md transition ${heatStyle === 'heat' ? 'bg-white text-indigo-600 shadow-sm dark:bg-gray-700 dark:text-indigo-300' : 'text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'}`}>
+          <Grid3X3 className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+
   return (
-    <div className="grid gap-4">
-      <Panel index={0} className="hidden p-4 md:block md:p-5">
-        <PanelTitle icon={<CalendarDays />} title={String(year)} count={formatNumber([...counts].reduce((sum, [key, value]) => key.startsWith(`${year}-`) ? sum + value : sum, 0))} action={<Legend />} className="mb-3" />
-        <YearHeatmap year={year} counts={counts} covers={covers} selected={selected} onSelect={setSelected} />
-        {selected && <div className="mt-4 border-t border-gray-100 pt-4 dark:border-gray-800"><DayFilm day={selected} count={counts.get(selected) || 0} layout="row" onOpenDay={onOpenDay} fallback={covers.get(selected)} /></div>}
+    <div className="grid gap-4 lg:grid-cols-12">
+      <Panel index={0} className="flex flex-col justify-between gap-4 p-4 md:p-5 lg:col-span-8">
+        <div className="flex flex-col gap-4">
+          <PanelTitle icon={<CalendarDays />} title={String(year)} count={formatNumber(yearTotal)} action={styleToggle} />
+          <div className="hidden md:block">
+            <YearHeatmap year={year} counts={counts} covers={covers} selected={selected} heatStyle={heatStyle} onSelect={setSelected} />
+          </div>
+        </div>
+        <div className="border-t border-gray-100 pt-3.5 dark:border-gray-800">
+          <MonthRibbon year={year} counts={counts} covers={monthCovers} onDrill={onDrillMonth} />
+        </div>
       </Panel>
-      <MonthWall year={year} counts={counts} covers={monthCovers} onDrill={onDrillMonth} />
-      {rhythm.length === 7 && <RhythmCard index={2} rhythm={rhythm} average={average} />}
+      <Panel index={1} className="p-4 md:p-5 lg:col-span-4">
+        {selected ? <DayStage day={selected} count={counts.get(selected) || 0} onOpenDay={onOpenDay} fallback={covers.get(selected)} />
+          : <div className="flex h-full min-h-48 items-center justify-center text-gray-300 dark:text-gray-700"><CalendarDays className="h-10 w-10" /></div>}
+      </Panel>
+      {rhythm.length === 7 && <RhythmCard index={2} rhythm={rhythm} average={average} className="lg:col-span-12" />}
     </div>
   );
 };

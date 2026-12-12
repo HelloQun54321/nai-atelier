@@ -8,6 +8,16 @@
 .dark .fp-heat-0 { background-color: color-mix(in srgb, var(--color-gray-600, #4b5563) 35%, transparent); color: var(--color-gray-400, #9ca3af); }
 .dark .fp-heat-1, .dark .fp-heat-2 { color: var(--color-gray-100, #f3f4f6); }
 
+/* 顶栏分段控件：覆写 filled/glass 主题中 .appearance-segmented 的 3px 内边距误伤，保持呼吸感。 */
+.fp-topbar-seg { gap: 4px !important; padding: 3px !important; }
+.fp-topbar-seg > button { padding-inline: 14px !important; gap: 6px !important; }
+.fp-topbar-granularity { gap: 3px !important; padding: 3px !important; }
+.fp-topbar-granularity > button { padding-inline: 12px !important; }
+@media (max-width: 639px) {
+  .fp-topbar-seg > button { padding-inline: 10px !important; }
+  .fp-topbar-granularity > button { padding-inline: 9px !important; }
+}
+
 .fp-display { font-feature-settings: 'tnum' 1, 'lnum' 1; letter-spacing: -0.04em; }
 .fp-rank {
   color: transparent;
@@ -34,7 +44,7 @@
 @keyframes fp-rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
 @keyframes fp-pop { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: none; } }
 @keyframes fp-fade { from { opacity: 0; } to { opacity: 1; } }
-@keyframes fp-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes fp-reveal-x { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
 @keyframes fp-grow-x { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @keyframes fp-kenburns { from { transform: scale(1); } to { transform: scale(1.09) translate3d(-1%, -1.5%, 0); } }
 @keyframes fp-pulse {
@@ -50,8 +60,8 @@ html[data-motion='full'] .fp-rise { animation: fp-rise 560ms cubic-bezier(0.2, 0
 html[data-motion='full'] .fp-pop { animation: fp-pop 520ms cubic-bezier(0.2, 0.8, 0.2, 1) both; animation-delay: calc(var(--fp-i, 0) * 35ms); }
 html[data-motion='full'] .fp-cell { animation: fp-fade 420ms ease-out both; animation-delay: calc(var(--fp-i, 0) * 9ms); }
 html[data-motion='full'] .fp-dot { animation: fp-pop 480ms cubic-bezier(0.2, 0.8, 0.2, 1) both; animation-delay: calc(var(--fp-i, 0) * 14ms); }
-html[data-motion='full'] .fp-draw { stroke-dasharray: 1; animation: fp-draw 1200ms cubic-bezier(0.65, 0, 0.35, 1) 150ms both; }
-html[data-motion='full'] .fp-fade-late { animation: fp-fade 900ms ease-out 600ms both; }
+html[data-motion='full'] .fp-reveal-x { animation: fp-reveal-x 900ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both; }
+html[data-motion='full'] .fp-fade-late { animation: fp-fade 700ms ease-out 360ms both; }
 html[data-motion='full'] .fp-grow-x { animation: fp-grow-x 900ms cubic-bezier(0.2, 0.8, 0.2, 1) 200ms both; transform-origin: left; }
 html[data-motion='full'] .fp-kenburns .fp-img { animation: fp-kenburns 14s ease-out both; }
 html[data-motion='full'] .fp-pulse { animation: fp-pulse 2.4s ease-out infinite; }

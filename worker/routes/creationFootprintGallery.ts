@@ -9,7 +9,8 @@ import type { D1Database } from './types';
 const SHOT_COLUMNS = 'id, external_source, external_id, created_at, is_favorite';
 const CREATIVE = "COALESCE(source_chain_id, '') NOT LIKE 'artist-sample:%'";
 const RANGE = `user_id = ? AND created_at >= ? AND created_at <= ? AND ${CREATIVE}`;
-const PICK_ORDER = 'COALESCE(is_favorite, 0) DESC, created_at DESC, id DESC';
+const PICK_ORDER = "CASE WHEN COALESCE(external_source, '') IN ('st-chatu8', 'st-baibai') THEN 0 ELSE 1 END DESC, COALESCE(is_favorite, 0) DESC, created_at DESC, id DESC";
+const PICK_SCORE = "((CASE WHEN COALESCE(external_source, '') IN ('st-chatu8', 'st-baibai') THEN 0 ELSE 1 END) * 200000000000000 + COALESCE(is_favorite, 0) * 100000000000000 + created_at)";
 const CHAIN_KEY = "COALESCE(NULLIF(source_chain_name, ''), COALESCE(NULLIF(source_chain_id, ''), 'playground'))";
 const CHAIN_WHERE = `AND COALESCE(NULLIF(source_chain_id, ''), 'playground') <> 'playground'
   AND COALESCE(source_chain_type, '') <> 'playground'
@@ -20,7 +21,6 @@ const CHAIN_WHERE = `AND COALESCE(NULLIF(source_chain_id, ''), 'playground') <> 
   AND COALESCE(source_chain_name, '') NOT LIKE '%.webp'
   AND COALESCE(source_chain_name, '') NOT LIKE '%.gif'`;
 const DAY = 86400000;
-const FAVORITE_WEIGHT = 100000000000000;
 const MILESTONES = [1, 100, 500, 1000, 2000, 3000, 5000, 10000, 20000, 30000, 50000, 100000];
 
 type ShotRow = { id: string; external_source?: string; external_id?: string; created_at: number; is_favorite?: number; width?: number | null; height?: number | null };
@@ -63,14 +63,14 @@ export async function readFootprintGallery(db: D1Database, userId: string, optio
       }
       return [...byDay].sort(([left], [right]) => left.localeCompare(right)).map(([date, shots]) => ({ date, shots }));
     }
-    const rows = (await db.prepare(`SELECT ${dayExpr} AS day, ${SHOT_COLUMNS}, MAX(COALESCE(is_favorite, 0) * ${FAVORITE_WEIGHT} + created_at) AS pick
+    const rows = (await db.prepare(`SELECT ${dayExpr} AS day, ${SHOT_COLUMNS}, MAX(${PICK_SCORE}) AS pick
       FROM local_generation_history WHERE ${RANGE} GROUP BY day ORDER BY day`)
       .bind(offsetSeconds, userId, Math.max(from, to - 400 * DAY), to).all<ShotRow & { day: string }>()).results;
     return rows.map(row => ({ date: row.day, shots: [shot(row)] }));
   })(), []);
 
   const months = settle((async () => (await db.prepare(`SELECT strftime('%Y-%m', created_at / 1000 + ?, 'unixepoch') AS month, ${SHOT_COLUMNS},
-    MAX(COALESCE(is_favorite, 0) * ${FAVORITE_WEIGHT} + created_at) AS pick
+    MAX(${PICK_SCORE}) AS pick
     FROM local_generation_history WHERE ${RANGE} GROUP BY month ORDER BY month`)
     .bind(offsetSeconds, userId, from, to).all<ShotRow & { month: string }>()).results.map(row => ({ month: row.month, cover: shot(row) })))(), []);
 
@@ -95,10 +95,10 @@ export async function readFootprintGallery(db: D1Database, userId: string, optio
   })(), Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 0)));
 
   const chains = settle((async () => {
-    // 每串一张封面（收藏优先）用 MAX 裸列一次取回；只有排第一的海报需要三联拼图，单独补两张。
+    // 每串一张封面（收藏优先）用 MAX 裸列一次取回；放宽到 30 串以覆盖包含回收站排序后的前 10 名；排第一的海报单独补三联拼图。
     const covers = (await db.prepare(`SELECT ${CHAIN_KEY} AS chain_key, ${SHOT_COLUMNS}, COUNT(*) AS images,
-      MAX(COALESCE(is_favorite, 0) * ${FAVORITE_WEIGHT} + created_at) AS pick
-      FROM local_generation_history WHERE ${RANGE} ${CHAIN_WHERE} GROUP BY chain_key ORDER BY images DESC, pick DESC LIMIT 12`)
+      MAX(${PICK_SCORE}) AS pick
+      FROM local_generation_history WHERE ${RANGE} ${CHAIN_WHERE} GROUP BY chain_key ORDER BY images DESC, pick DESC LIMIT 30`)
       .bind(userId, from, to).all<ShotRow & { chain_key: string }>()).results;
     if (!covers.length) return [];
     const lead = (await db.prepare(`SELECT ${SHOT_COLUMNS} FROM local_generation_history WHERE ${RANGE} ${CHAIN_WHERE} AND ${CHAIN_KEY} = ?

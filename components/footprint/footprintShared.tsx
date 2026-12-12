@@ -81,7 +81,7 @@ export const CountUp: React.FC<{ value: number; className?: string }> = ({ value
   return <span className={`tabular-nums ${className}`}>{formatNumber(shown)}</span>;
 };
 
-export const ShotImage: React.FC<{ shot: FootprintShot; eager?: boolean; className?: string }> = ({ shot, eager = false, className = '' }) => (
+export const ShotImage: React.FC<{ shot: FootprintShot; eager?: boolean; className?: string; onError?: () => void }> = ({ shot, eager = false, className = '', onError }) => (
   <SmartImage
     src={shot.imageUrl}
     thumbnailVariant={FOOTPRINT_THUMB}
@@ -89,6 +89,7 @@ export const ShotImage: React.FC<{ shot: FootprintShot; eager?: boolean; classNa
     alt={t('作品 · {0}', [formatFullDate(shot.createdAt)])}
     className={`fp-img h-full w-full object-cover object-[50%_24%] ${className}`}
     containerClassName="relative h-full w-full overflow-hidden bg-gray-100 dark:bg-gray-800"
+    onError={onError}
   />
 );
 
@@ -135,18 +136,51 @@ export const rhythmPersona = (rhythm: number[][]): RhythmPersona => {
   return { total, peakHour, peakWeekday, hours, weekdays, label, icon };
 };
 
-/** 平滑折线（Catmull-Rom 转贝塞尔），纵向夹在画布内，不出现过冲。 */
+/** Fritsch–Carlson 单调三次插值：零段与陡升过渡平滑、绝不过冲或折角。 */
 export const smoothPath = (points: [number, number][], height: number) => {
-  if (!points.length) return '';
-  if (points.length === 1) return `M 0 ${points[0][1]} L 100 ${points[0][1]}`;
-  const clamp = (value: number) => Math.max(0, Math.min(height, value));
-  let path = `M ${points[0][0]} ${points[0][1]}`;
-  for (let index = 0; index < points.length - 1; index++) {
-    const [x0, y0] = points[Math.max(0, index - 1)];
-    const [x1, y1] = points[index];
-    const [x2, y2] = points[index + 1];
-    const [x3, y3] = points[Math.min(points.length - 1, index + 2)];
-    path += ` C ${x1 + (x2 - x0) / 6} ${clamp(y1 + (y2 - y0) / 6)} ${x2 - (x3 - x1) / 6} ${clamp(y2 - (y3 - y1) / 6)} ${x2} ${y2}`;
+  const n = points.length;
+  if (!n) return '';
+  if (n === 1) return `M 0 ${points[0][1]} L 400 ${points[0][1]}`;
+  const dx: number[] = [];
+  const slope: number[] = [];
+  for (let i = 0; i < n - 1; i++) {
+    const span = Math.max(1e-6, points[i + 1][0] - points[i][0]);
+    dx.push(span);
+    slope.push((points[i + 1][1] - points[i][1]) / span);
+  }
+  const tangent = new Array<number>(n).fill(0);
+  tangent[0] = slope[0];
+  tangent[n - 1] = slope[n - 2];
+  for (let i = 1; i < n - 1; i++) {
+    if (slope[i - 1] * slope[i] <= 0) tangent[i] = 0;
+    else tangent[i] = (slope[i - 1] + slope[i]) / 2;
+  }
+  for (let i = 0; i < n - 1; i++) {
+    if (Math.abs(slope[i]) < 1e-6) {
+      tangent[i] = 0;
+      tangent[i + 1] = 0;
+    } else {
+      const a = tangent[i] / slope[i];
+      const b = tangent[i + 1] / slope[i];
+      const norm = a * a + b * b;
+      if (norm > 9) {
+        const scale = 3 / Math.sqrt(norm);
+        tangent[i] = scale * a * slope[i];
+        tangent[i + 1] = scale * b * slope[i];
+      }
+    }
+  }
+  const clamp = (value: number) => Math.max(2, Math.min(height - 2, value));
+  let path = `M ${points[0][0].toFixed(2)} ${points[0][1].toFixed(2)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const [x1, y1] = points[i];
+    const [x2, y2] = points[i + 1];
+    const h = dx[i] / 3;
+    const cx1 = x1 + h;
+    const cy1 = clamp(y1 + tangent[i] * h);
+    const cx2 = x2 - h;
+    const cy2 = clamp(y2 - tangent[i + 1] * h);
+    path += ` C ${cx1.toFixed(2)} ${cy1.toFixed(2)} ${cx2.toFixed(2)} ${cy2.toFixed(2)} ${x2.toFixed(2)} ${y2.toFixed(2)}`;
   }
   return path;
 };
