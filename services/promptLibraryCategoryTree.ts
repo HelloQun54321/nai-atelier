@@ -1,5 +1,6 @@
 import type { PromptChain } from '../types';
 import { api } from './api';
+import { publishWorkspaceSync } from './workspaceSync';
 import { isCustomChainTag } from './chainTags';
 import { getDirectoryDescendantIds, getDirectoryPath, validateDirectoryTree } from './directoryTree.mjs';
 import { readPromptLibraryTagNames } from './promptLibraryTags';
@@ -88,5 +89,7 @@ export async function loadPromptLibraryCategoryTree(signal?: AbortSignal): Promi
 }
 
 export async function savePromptLibraryCategoryTree(state: PromptLibraryCategoryTreeState): Promise<PromptLibraryCategoryTreeState> {
-  return readPromptLibraryCategoryTree(await api.put('/prompt-library-category-tree', normalizeStoredPromptLibraryCategoryTree(readPromptLibraryCategoryTree(state))));
+  const saved = readPromptLibraryCategoryTree(await api.put('/prompt-library-category-tree', normalizeStoredPromptLibraryCategoryTree(readPromptLibraryCategoryTree(state))));
+  publishWorkspaceSync('prompt-library-dirs');
+  return saved;
 }

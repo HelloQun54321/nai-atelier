@@ -12,6 +12,7 @@ import { readCodexImageFile, readCodexImageMetadata } from './codexService';
 import { t } from './i18n';
 import { getArtistSampleData } from './artistSampleDrafts';
 import { normalizeRollArtistKey } from './styleRollSeed';
+import { publishWorkspaceSync, subscribeWorkspaceSync } from './workspaceSync';
 
 export interface CollectionImage {
   imageUrl: string;
@@ -50,7 +51,21 @@ const listeners = new Set<() => void>();
 export const subscribeCollection = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 export const collectionRevision = () => revision;
 export const collectionSnapshot = () => items;
-const changed = () => { revision++; listeners.forEach(listener => listener()); };
+const changed = (broadcast = false) => {
+  revision++;
+  listeners.forEach(listener => listener());
+  if (broadcast) {
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('nai-collection-changed'));
+    publishWorkspaceSync('collection');
+  }
+};
+
+// 跨浏览器窗口（多个 localhost:3000）收藏同步：收到其他窗口广播后重拉最新收藏快照。
+if (typeof window !== 'undefined') {
+  subscribeWorkspaceSync('collection', () => {
+    if (owner) void loadCollection(owner).catch(() => {});
+  });
+}
 
 export function readLegacyFavoriteIds(key: 'nai_chain_favs' | 'nai_character_favorites'): Set<string> {
   try {
@@ -271,7 +286,7 @@ export async function updateCollection(ids: string[], updates: InspirationUpdate
     else await api.post('/inspirations/bulk-update', { ids: chunk, updates });
     const updatedIds = new Set(chunk);
     items = items.map(item => updatedIds.has(item.id) ? applyCollectionBoardUpdates(item, updates) : item);
-    changed();
+    changed(true);
   }
 }
 
@@ -466,7 +481,7 @@ export async function toggleCollectionTarget(target: CollectionTarget, desiredFa
       };
       const response = await api.post('/inspirations', item);
       items = [...items, response.item ? { ...response.item, imageUrl: response.item.imageUrl || '' } : item];
-      changed();
+      changed(true);
     }
     if (target.sourceType === 'history' && target.sourceId) await localHistory.setFavorite(target.sourceId, true);
     if (target.sourceType === 'aitag' && target.sourceId && target.getGroup) await aitagService.setFavorite(target.sourceId, true);
@@ -538,6 +553,7 @@ export async function syncHistoryCollectionFavorites(ids: string[], favorite: bo
   const saved = items.filter(item => item.sourceType === 'history' && ids.includes(item.sourceId || '') && !unsaved.has(item.id));
   if (saved.length) await updateCollection(saved.map(item => item.id), { archived: !favorite });
   window.dispatchEvent(new Event('nai-collection-changed'));
+  publishWorkspaceSync('collection');
 }
 
 export async function markCollectionUsed(id: string): Promise<void> {

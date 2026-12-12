@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { CharacterReferenceAsset, CharacterReferenceSelection, ImageEditOperation, NAIParams } from '../types';
 import { characterReferenceService } from '../services/characterReferenceService';
+import { subscribeWorkspaceSync } from '../services/workspaceSync';
 import { getRuntimeNaiModelInfo } from '../services/naiModels';
 import { useNaiRuntime } from '../services/naiRuntime';
 import { useConfirmDialog } from './ConfirmDialog';
@@ -195,10 +196,27 @@ export const CharacterReferenceManager: React.FC<Props> = ({
     } finally { if (seq === loadSeqRef.current) setLoading(false); }
   };
 
+  const loadRef = useRef(load);
+  loadRef.current = load;
+
   useEffect(() => {
     if (!active) return;
     void load();
     return () => { loadSeqRef.current++; };
+  }, [active]);
+
+  // 跨标签（多个实验室草稿）及跨窗口同步精准参考资料库变动。
+  useEffect(() => {
+    if (!active) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribe = subscribeWorkspaceSync('character-references', () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => { void loadRef.current(); }, 120);
+    }, { includeSelf: true });
+    return () => {
+      unsubscribe();
+      if (timer) clearTimeout(timer);
+    };
   }, [active]);
 
   const updateReferences = (next: NonNullable<NAIParams['characterReferences']>) => {

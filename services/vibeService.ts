@@ -6,6 +6,7 @@ import { api, parseErrorResponse, reportNaiAccountingError } from './api';
 import { ANLAS_BUDGET_CHANGED_EVENT, hashNaiApiKey } from './anlasBudget';
 import { NOVELAI_USAGE_REFRESH_EVENT } from './naiUsage';
 import { beginExportTarget, type ExportReceipt } from './exportLocation';
+import { publishWorkspaceSync } from './workspaceSync';
 
 export interface ImportedVibeHint {
   vibeId?: string;
@@ -68,7 +69,9 @@ export const vibeService = {
     formData.append('name', name);
     formData.append('image', file);
     if (thumbnail) formData.append('thumbnail', thumbnail, 'thumbnail.webp');
-    return api.postForm('/vibes', formData);
+    const created = await api.postForm('/vibes', formData);
+    publishWorkspaceSync('vibes', { action: 'create', id: created?.item?.id });
+    return created;
   },
 
   importFile: async (file: File, model?: string): Promise<VibeImportResult> => {
@@ -80,7 +83,9 @@ export const vibeService = {
       if (!params.vibes?.embedded) throw new Error('图片没有可复用的 Vibe 编码');
       return vibeService.importEmbedded(params.vibes.embedded, params.vibes.normalizeStrengths);
     }
-    return api.post('/vibes/import', { fileText: await fileToText(file) });
+    const imported = await api.post('/vibes/import', { fileText: await fileToText(file) });
+    publishWorkspaceSync('vibes', { action: 'import' });
+    return imported;
   },
 
   importEmbedded: async (embedded: NonNullable<NonNullable<NAIParams['vibes']>['embedded']>, normalizeStrengths = true): Promise<VibeImportResult> => {
@@ -96,7 +101,9 @@ export const vibeService = {
         encodings: { [modelKey]: { unknown: { encoding } } },
         importInfo: { model, information_extracted: embedded.information?.[index] ?? defaultVibeInformation(model), strength: embedded.strengths[index] ?? 0.6 },
       })));
-      return api.post('/vibes/import', { document: { identifier: 'novelai-vibe-transfer-bundle', version: 1, vibes, normalizeStrengths } });
+      const result = await api.post('/vibes/import', { document: { identifier: 'novelai-vibe-transfer-bundle', version: 1, vibes, normalizeStrengths } });
+      publishWorkspaceSync('vibes', { action: 'import-embedded' });
+      return result;
     })();
     embeddedImports.set(embedded, task);
     try { return await task; } catch (error) { embeddedImports.delete(embedded); throw error; }
@@ -223,23 +230,43 @@ export const vibeService = {
       const activeKey = (sessionStorage.getItem('nai_api_key') || localStorage.getItem('nai_api_key') || '').trim();
       if (activeKey === apiKey.trim()) window.dispatchEvent(new CustomEvent(NOVELAI_USAGE_REFRESH_EVENT));
     }
+    publishWorkspaceSync('vibes', { action: 'encode', id: vibeId });
     return result;
   },
 
-  archive: (id: string) => api.post(`/vibes/${encodeURIComponent(id)}/archive`, {}),
-  restore: (id: string) => api.post(`/vibes/${encodeURIComponent(id)}/restore`, {}),
+  archive: async (id: string) => {
+    const result = await api.post(`/vibes/${encodeURIComponent(id)}/archive`, {});
+    publishWorkspaceSync('vibes', { action: 'archive', id });
+    return result;
+  },
+  restore: async (id: string) => {
+    const result = await api.post(`/vibes/${encodeURIComponent(id)}/restore`, {});
+    publishWorkspaceSync('vibes', { action: 'restore', id });
+    return result;
+  },
   references: (id: string, encodingId?: string): Promise<{ sources: string[]; unreadableSources: string[] }> =>
     api.get(`/vibes/${encodeURIComponent(id)}/references${encodingId ? `?encodingId=${encodeURIComponent(encodingId)}` : ''}`),
   delete: async (id: string, force = false): Promise<{ success: true; id: string }> => {
-    try { return await api.delete(`/vibes/${encodeURIComponent(id)}${force ? '?force=1' : ''}`); }
+    try {
+      const result = await api.delete(`/vibes/${encodeURIComponent(id)}${force ? '?force=1' : ''}`);
+      publishWorkspaceSync('vibes', { action: 'delete', id });
+      return result;
+    }
     finally { embeddedImports = new WeakMap(); }
   },
   deleteEncoding: async (id: string, encodingId: string, force = false): Promise<{ success: true; item: VibeAsset; encodingId: string }> => {
-    try { return await api.delete(`/vibes/${encodeURIComponent(id)}/encodings/${encodeURIComponent(encodingId)}${force ? '?force=1' : ''}`); }
+    try {
+      const result = await api.delete(`/vibes/${encodeURIComponent(id)}/encodings/${encodeURIComponent(encodingId)}${force ? '?force=1' : ''}`);
+      publishWorkspaceSync('vibes', { action: 'delete-encoding', id });
+      return result;
+    }
     finally { embeddedImports = new WeakMap(); }
   },
-  rename: (id: string, name: string, defaultStrength?: number) =>
-    api.put(`/vibes/${encodeURIComponent(id)}`, { name, defaultStrength }),
+  rename: async (id: string, name: string, defaultStrength?: number) => {
+    const result = await api.put(`/vibes/${encodeURIComponent(id)}`, { name, defaultStrength });
+    publishWorkspaceSync('vibes', { action: 'rename', id });
+    return result;
+  },
 
   download: async (asset: VibeAsset): Promise<ExportReceipt> => {
     const exportTarget = beginExportTarget();
@@ -258,8 +285,19 @@ export const vibeService = {
   },
 
   listGroups: async (): Promise<VibeGroup[]> => (await api.get('/vibe-groups')).items || [],
-  createGroup: (name: string, slots: VibeSelection[], normalizeStrengths: boolean) =>
-    api.post('/vibe-groups', { name, slots, normalizeStrengths }),
-  updateGroup: (group: VibeGroup) => api.put(`/vibe-groups/${encodeURIComponent(group.id)}`, group),
-  deleteGroup: (id: string) => api.delete(`/vibe-groups/${encodeURIComponent(id)}`),
+  createGroup: async (name: string, slots: VibeSelection[], normalizeStrengths: boolean) => {
+    const result = await api.post('/vibe-groups', { name, slots, normalizeStrengths });
+    publishWorkspaceSync('vibes', { action: 'create-group' });
+    return result;
+  },
+  updateGroup: async (group: VibeGroup) => {
+    const result = await api.put(`/vibe-groups/${encodeURIComponent(group.id)}`, group);
+    publishWorkspaceSync('vibes', { action: 'update-group', id: group.id });
+    return result;
+  },
+  deleteGroup: async (id: string) => {
+    const result = await api.delete(`/vibe-groups/${encodeURIComponent(id)}`);
+    publishWorkspaceSync('vibes', { action: 'delete-group', id });
+    return result;
+  },
 };

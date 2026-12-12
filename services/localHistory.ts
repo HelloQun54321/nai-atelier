@@ -839,6 +839,7 @@ class LocalHistoryService {
     async unlinkFromSourceChain(id: string): Promise<LocalGenItem | null> {
         if (await this.isRemoteEnabled()) {
             const result = await api.put(`/local-history/${encodeURIComponent(id)}/unlink`, {});
+            if (result.item) this.emit({ type: 'link', id, completedIds: [id] });
             return result.item || null;
         }
         const db = await this.open();
@@ -855,13 +856,17 @@ class LocalHistoryService {
                     return;
                 }
 
+                const previousSourceChainId = item.sourceChainId;
                 const updated: LocalGenItem = { ...item };
                 delete updated.sourceChainId;
                 delete updated.sourceChainName;
                 delete updated.sourceChainType;
 
                 const updateRequest = store.put(updated);
-                updateRequest.onsuccess = () => resolve(updated);
+                updateRequest.onsuccess = () => {
+                    this.emit({ type: 'link', id, completedIds: [id], sourceChainId: previousSourceChainId });
+                    resolve(updated);
+                };
                 updateRequest.onerror = () => reject(updateRequest.error);
             };
 
@@ -873,7 +878,9 @@ class LocalHistoryService {
         if (!sourceChainId) return 0;
         if (await this.isRemoteEnabled()) {
             const result = await api.post('/local-history/unlink-source', { sourceChainId });
-            return Number(result.count || 0);
+            const count = Number(result.count || 0);
+            if (count > 0) this.emit({ type: 'link', sourceChainId });
+            return count;
         }
         const db = await this.open();
 
@@ -890,7 +897,10 @@ class LocalHistoryService {
             const request = index.openCursor(IDBKeyRange.only(sourceChainId));
             let unlinkedCount = 0;
 
-            transaction.oncomplete = () => resolve(unlinkedCount);
+            transaction.oncomplete = () => {
+                if (unlinkedCount > 0) this.emit({ type: 'link', sourceChainId });
+                resolve(unlinkedCount);
+            };
             transaction.onerror = () => reject(transaction.error);
 
             request.onsuccess = (event) => {

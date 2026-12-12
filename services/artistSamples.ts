@@ -45,8 +45,17 @@ export interface ArtistSamplePackStatus {
 export interface ArtistSampleStatus { available: boolean; canManage: boolean; packs: ArtistSamplePackStatus[]; downloadDirectory?: string }
 export interface ArtistSampleCatalog { pack: ArtistSamplePack; revision: string; tags: string[]; model?: string }
 export interface ArtistSampleLookup { pack: ArtistSamplePack; revision: string; tag: string; canonicalTag?: string; imageCount: number; sourceUrl: string; model?: string }
+import { publishWorkspaceSync, subscribeWorkspaceSync } from './workspaceSync';
 export const ARTIST_SAMPLES_CHANGED = 'nai-artist-samples-changed';
-export const broadcastArtistSamplesChanged = () => { window.dispatchEvent(new Event(ARTIST_SAMPLES_CHANGED)); };
+export const broadcastArtistSamplesChanged = () => {
+  window.dispatchEvent(new Event(ARTIST_SAMPLES_CHANGED));
+  publishWorkspaceSync('artist-samples');
+};
+if (typeof window !== 'undefined') {
+  subscribeWorkspaceSync('artist-samples', () => {
+    window.dispatchEvent(new Event(ARTIST_SAMPLES_CHANGED));
+  });
+}
 
 const request = async <T>(path: string, init: RequestInit = {}, timeout = 15_000): Promise<T> => {
   const controller = new AbortController();

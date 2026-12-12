@@ -7,6 +7,7 @@ import { readPromptLibraryTagNames } from './promptLibraryTags';
 import { loadCollection, updateCollection, removeCollection, markCollectionUsed } from './collectionFavorites';
 import { getMobileOriginalUrl } from './mobileImageCache';
 import { blobToDataUrl } from './labWorkspace';
+import { publishWorkspaceSync } from './workspaceSync';
 
 /**
  * blob: URL 只在创建它的页面会话内有效，落库后重启即失效。
@@ -74,13 +75,16 @@ class DBService {
   }
 
   async createChain(name: string, description: string, copyFrom?: PromptChain, type: ChainType = 'style'): Promise<string> {
-    return (await this.postChain(name, description, copyFrom, type)).id;
+    const id = (await this.postChain(name, description, copyFrom, type)).id;
+    publishWorkspaceSync('chains', { action: 'create', id });
+    return id;
   }
 
   async createChainWithData(name: string, description: string, copyFrom?: Partial<PromptChain>, type: ChainType = 'style', creationId?: string): Promise<PromptChain> {
     const result = await this.postChain(name, description, copyFrom, type, creationId);
     // 兼容尚未重启的旧 Worker：只读新条目，仍不等待整份列表。
     const chain: PromptChain = result.chain || await api.get(`/chains/${encodeURIComponent(result.id)}`);
+    publishWorkspaceSync('chains', { action: 'create', id: chain.id });
     return sanitizeChain(chain);
   }
 
@@ -88,10 +92,12 @@ class DBService {
     if (isSessionOnlyUrl(updates.previewImage)) delete updates.previewImage;
     if (updates.tags !== undefined) updates = { ...updates, tags: normalizeChainTags(updates.tags) };
     await api.put(`/chains/${id}`, updates);
+    publishWorkspaceSync('chains', { action: 'update', id });
   }
 
   async deleteChain(id: string): Promise<void> {
     await api.delete(`/chains/${id}`);
+    publishWorkspaceSync('chains', { action: 'delete', id });
   }
 
   async bulkDeleteChains(
@@ -134,6 +140,9 @@ class DBService {
         }
       }
     }
+    if (deletedIds.length > 0) {
+      publishWorkspaceSync('chains', { action: 'bulk-delete', ids: deletedIds });
+    }
     return { deletedIds, deniedIds, errorCount };
   }
 
@@ -144,6 +153,7 @@ class DBService {
 
   async savePromptLibraryTagNames(tags: string[]): Promise<string[]> {
     const result = await api.put('/prompt-library-tags', { tags: readPromptLibraryTagNames(tags) });
+    publishWorkspaceSync('prompt-library-dirs');
     return readPromptLibraryTagNames(result?.tags);
   }
 
@@ -157,6 +167,7 @@ class DBService {
   async saveCollectionTagNames(tags: string[]): Promise<string[]> {
     const result = await api.put('/collection-tags', { tags: normalizeCollectionTagNames(tags) });
     if (!Array.isArray(result?.tags) || result.tags.some((tag: unknown) => typeof tag !== 'string')) throw new Error('标签目录响应无效');
+    publishWorkspaceSync('inspirations');
     return normalizeCollectionTagNames(result.tags);
   }
 
@@ -175,35 +186,43 @@ class DBService {
 
   async createInspirationBoard(board: InspirationBoard): Promise<InspirationBoard> {
     const result = await api.post('/inspiration-boards', board);
+    publishWorkspaceSync('inspirations');
     return result.item;
   }
 
   async updateInspirationBoard(id: string, updates: Partial<InspirationBoard>): Promise<void> {
     await api.put(`/inspiration-boards/${encodeURIComponent(id)}`, updates);
+    publishWorkspaceSync('inspirations');
   }
 
   async deleteInspirationBoard(id: string): Promise<void> {
     await api.delete(`/inspiration-boards/${encodeURIComponent(id)}`);
+    publishWorkspaceSync('inspirations');
   }
 
   async saveInspiration(inspiration: Inspiration): Promise<void> {
     await api.post('/inspirations', inspiration);
+    publishWorkspaceSync('inspirations');
   }
 
   async updateInspiration(id: string, updates: InspirationUpdates): Promise<void> {
     await updateCollection([id], updates);
+    publishWorkspaceSync('inspirations');
   }
 
   async deleteInspiration(id: string): Promise<void> {
     await removeCollection([id]);
+    publishWorkspaceSync('inspirations');
   }
 
   async bulkDeleteInspirations(ids: string[]): Promise<void> {
     await removeCollection(ids);
+    publishWorkspaceSync('inspirations');
   }
 
   async bulkUpdateInspirations(ids: string[], updates: InspirationUpdates): Promise<void> {
     await updateCollection(ids, updates);
+    publishWorkspaceSync('inspirations');
   }
 
   async markInspirationUsed(id: string): Promise<void> {

@@ -1,5 +1,6 @@
 import { CharacterReferenceAsset, CharacterReferenceSelection } from '../types';
 import { api } from './api';
+import { publishWorkspaceSync } from './workspaceSync';
 
 export interface ImportedCharacterReferenceHint extends Omit<CharacterReferenceSelection, 'assetId'> {
   assetId?: string;
@@ -107,17 +108,34 @@ export const characterReferenceService = {
     formData.append('name', name);
     formData.append('image', file);
     if (thumbnail) formData.append('thumbnail', thumbnail, 'thumbnail.webp');
-    return api.postForm('/character-references', formData);
+    const created = await api.postForm('/character-references', formData);
+    publishWorkspaceSync('character-references', { action: 'create', id: created?.item?.id });
+    return created;
   },
 
-  rename: (id: string, name: string, defaultStrength?: number, defaultFidelity?: number) =>
-    api.put(`/character-references/${encodeURIComponent(id)}`, { name, defaultStrength, defaultFidelity }),
+  rename: async (id: string, name: string, defaultStrength?: number, defaultFidelity?: number) => {
+    const result = await api.put(`/character-references/${encodeURIComponent(id)}`, { name, defaultStrength, defaultFidelity });
+    publishWorkspaceSync('character-references', { action: 'rename', id });
+    return result;
+  },
 
-  archive: (id: string) => api.post(`/character-references/${encodeURIComponent(id)}/archive`, {}),
-  restore: (id: string) => api.post(`/character-references/${encodeURIComponent(id)}/restore`, {}),
+  archive: async (id: string) => {
+    const result = await api.post(`/character-references/${encodeURIComponent(id)}/archive`, {});
+    publishWorkspaceSync('character-references', { action: 'archive', id });
+    return result;
+  },
+  restore: async (id: string) => {
+    const result = await api.post(`/character-references/${encodeURIComponent(id)}/restore`, {});
+    publishWorkspaceSync('character-references', { action: 'restore', id });
+    return result;
+  },
   references: (id: string): Promise<{ sources: string[]; unreadableSources: string[] }> =>
     api.get(`/character-references/${encodeURIComponent(id)}/references`),
 
   /** 仅对已归档参考开放；默认被引用时返回 409 与来源，用户确认后传 force=true 可强制永久删除。 */
-  remove: (id: string, force = false) => api.delete(`/character-references/${encodeURIComponent(id)}${force ? '?force=1' : ''}`),
+  remove: async (id: string, force = false) => {
+    const result = await api.delete(`/character-references/${encodeURIComponent(id)}${force ? '?force=1' : ''}`);
+    publishWorkspaceSync('character-references', { action: 'remove', id });
+    return result;
+  },
 };

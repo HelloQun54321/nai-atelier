@@ -52,7 +52,14 @@ export async function deleteRollExperiment(id: string, revision: number): Promis
   if (result?.deleted !== id) throw new Error('Roll 记录删除回执无效');
 }
 
+import { publishWorkspaceSync, subscribeWorkspaceSync } from './workspaceSync';
 export const ROLL_BLOCKLIST_CHANGED = 'nai-roll-blocklist-changed';
+if (typeof window !== 'undefined') {
+  subscribeWorkspaceSync('roll-blocklist', event => {
+    const tags = Array.isArray(event.detail?.tags) ? event.detail.tags : undefined;
+    window.dispatchEvent(new CustomEvent(ROLL_BLOCKLIST_CHANGED, { detail: tags }));
+  });
+}
 
 export async function loadRollBlocklist(): Promise<string[]> {
   const result = await api.get('/style-roll/blocklist', { cache: 'no-store' });
@@ -67,6 +74,7 @@ export async function saveRollBlocklist(tags: string[]): Promise<string[]> {
   if (!Array.isArray(result.tags)) throw new Error('屏蔽画师列表读取失败');
   validateRollBlocklist(result.tags);
   window.dispatchEvent(new CustomEvent(ROLL_BLOCKLIST_CHANGED, { detail: result.tags }));
+  publishWorkspaceSync('roll-blocklist', { tags: result.tags });
   return result.tags;
 }
 

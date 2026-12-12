@@ -9,6 +9,7 @@ import {
 import { ImageEditOperation, NAIParams, VibeAsset, VibeGroup, VibeSelection } from '../types';
 import type { ExportReceipt } from '../services/exportLocation';
 import { vibeService } from '../services/vibeService';
+import { subscribeWorkspaceSync } from '../services/workspaceSync';
 import { VIBE_MAX_SLOTS, normalizeVibeSelections, resolveVibeSlots } from '../services/vibeUtils';
 import { defaultVibeInformation, vibeBaseModel, vibeStrength } from '../services/vibeProtocol.mjs';
 import { useAnlasBudget } from '../services/anlasBudget';
@@ -335,10 +336,27 @@ export const VibeManager: React.FC<VibeManagerProps> = ({
     ]);
   };
 
+  const loadRef = useRef(load);
+  loadRef.current = load;
+
   useEffect(() => {
     if (!active) return;
     void load();
     return () => { loadSeqRef.current++; };
+  }, [active]);
+
+  // 跨标签（多个实验室草稿）及跨窗口同步氛围参考与组合变动。
+  useEffect(() => {
+    if (!active) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribe = subscribeWorkspaceSync('vibes', () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => { void loadRef.current(); }, 120);
+    }, { includeSelf: true });
+    return () => {
+      unsubscribe();
+      if (timer) clearTimeout(timer);
+    };
   }, [active]);
 
   const encode = async (asset: VibeAsset, value: number) => {

@@ -18,6 +18,7 @@ import { useAgentCommand } from './services/agentCommands';
 import { listGenerationSeriesSessions, stopGenerationSeriesSession, subscribeGenerationSeries } from './services/generationSeries';
 import { isGenerationJobTerminal } from './services/generationJob';
 import { localHistory } from './services/localHistory';
+import { publishWorkspaceSync, subscribeWorkspaceSync } from './services/workspaceSync';
 import { WorkspaceTabBar } from './components/WorkspaceTabBar';
 import {
   closeOtherTabsInState,
@@ -618,6 +619,8 @@ const App = () => {
     const refreshAgentChanges = () => {
       void refreshData(true);
       void loadInspirations(true);
+      publishWorkspaceSync('chains', { action: 'agent' });
+      publishWorkspaceSync('inspirations', { action: 'agent' });
     };
     window.addEventListener('nai-project-data-changed', refreshAgentChanges);
     const refreshCollection = () => { void loadInspirations(true); };
@@ -628,10 +631,38 @@ const App = () => {
       setChains(current => current.map(chain => chain.id === detail.chainId
         ? { ...chain, previewImage: detail.previewImage, updatedAt: Date.now() }
         : chain));
+      publishWorkspaceSync('chains', { action: 'cover', id: detail.chainId });
     };
     window.addEventListener(PROMPT_LIBRARY_COVER_CHANGED, onCoverChanged);
+
+    // 多个 localhost:3000 浏览器窗口/标签页之间实时同步核心数据域（防抖合并突发写操作）。
+    let chainsSyncTimer: ReturnType<typeof setTimeout> | null = null;
+    let inspirationsSyncTimer: ReturnType<typeof setTimeout> | null = null;
+    let dirsSyncTimer: ReturnType<typeof setTimeout> | null = null;
+    const unsubChainsSync = subscribeWorkspaceSync('chains', () => {
+      if (chainsSyncTimer) clearTimeout(chainsSyncTimer);
+      chainsSyncTimer = setTimeout(() => { void refreshData(true); }, 150);
+    });
+    const scheduleInspirationsRefresh = () => {
+      if (inspirationsSyncTimer) clearTimeout(inspirationsSyncTimer);
+      inspirationsSyncTimer = setTimeout(() => { void loadInspirations(true); }, 150);
+    };
+    const unsubInspirationsSync = subscribeWorkspaceSync('inspirations', scheduleInspirationsRefresh);
+    const unsubCollectionSync = subscribeWorkspaceSync('collection', scheduleInspirationsRefresh);
+    const unsubDirsSync = subscribeWorkspaceSync('prompt-library-dirs', () => {
+      if (dirsSyncTimer) clearTimeout(dirsSyncTimer);
+      dirsSyncTimer = setTimeout(() => { void reloadLibraryDirectories(); }, 150);
+    });
+
     return () => {
       unsubscribe();
+      unsubChainsSync();
+      unsubInspirationsSync();
+      unsubCollectionSync();
+      unsubDirsSync();
+      if (chainsSyncTimer) clearTimeout(chainsSyncTimer);
+      if (inspirationsSyncTimer) clearTimeout(inspirationsSyncTimer);
+      if (dirsSyncTimer) clearTimeout(dirsSyncTimer);
       window.removeEventListener('nai-project-data-changed', refreshAgentChanges);
       window.removeEventListener('nai-collection-changed', refreshCollection);
       window.removeEventListener(PROMPT_LIBRARY_COVER_CHANGED, onCoverChanged);

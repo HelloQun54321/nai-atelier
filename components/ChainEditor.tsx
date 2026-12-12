@@ -551,15 +551,45 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             ? `封面 · 历史 ${previewHistory.length} 张`
             : '当前封面';
 
-    const reloadPreviewHistory = async (targetSourceChainId = sourceChainId) => {
+    const reloadPreviewHistory = async (
+        targetSourceChainId = sourceChainId,
+        options?: { authoritative?: boolean },
+    ) => {
         const loadRevision = ++previewHistoryLoadRevisionRef.current;
         const selectionRevision = previewSelectionRevisionRef.current;
         const history = await localHistory.getBySourceChain(targetSourceChainId);
         if (!mountedRef.current || loadRevision !== previewHistoryLoadRevisionRef.current) return;
+        const activeSessionItem = getGenerationSeriesSession(chain.id)?.lastSavedItem;
+        if (options?.authoritative) {
+            const nextList = activeSessionItem
+                && (activeSessionItem.sourceChainId || 'playground') === targetSourceChainId
+                && !history.some(item => item.id === activeSessionItem.id)
+                ? [activeSessionItem, ...history]
+                : history;
+            const sorted = [...new Map(nextList.map(item => [item.id, item])).values()]
+                .sort((a, b) => b.createdAt - a.createdAt);
+            setPreviewHistory(sorted);
+            setGeneratedImage(current => {
+                if (!current || sorted.some(item => item.imageUrl === current)) return current;
+                if (sorted.length > 0) {
+                    setPreviewIndex(0);
+                    setPreviewMode('history');
+                    return sorted[0].imageUrl;
+                }
+                setPreviewIndex(0);
+                setPreviewMode('cover');
+                return null;
+            });
+            setImageEditPreviewImage(current => {
+                if (!current || sorted.some(item => item.imageUrl === current)) return current;
+                return sorted[0]?.imageUrl || null;
+            });
+            return;
+        }
         // 历史请求可能晚于本次生成完成；合并新结果，不能把预览拉回请求时的旧图。
         setPreviewHistory(previous => [...new Map([...history, ...previous].map(item => [item.id, item])).values()]
             .sort((a, b) => b.createdAt - a.createdAt));
-        if (getGenerationSeriesSession(chain.id)?.lastSavedItem || targetSourceChainId === 'playground' || selectionRevision !== previewSelectionRevisionRef.current) return;
+        if (activeSessionItem || targetSourceChainId === 'playground' || selectionRevision !== previewSelectionRevisionRef.current) return;
         setPreviewIndex(0);
         if (history.length > 0) {
             setPreviewMode('history');
@@ -675,12 +705,32 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     const reloadPreviewHistoryRef = useRef(reloadPreviewHistory);
     reloadPreviewHistoryRef.current = reloadPreviewHistory;
     useEffect(() => {
-        if (sourceChainId === 'playground' || typeof localHistory.subscribe !== 'function') return;
-        return localHistory.subscribe(change => {
-            if (change.type === 'link' && change.sourceChainId === sourceChainId) {
-                void reloadPreviewHistoryRef.current(sourceChainId);
+        if (typeof localHistory.subscribe !== 'function') return;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        const scheduleReload = () => {
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(() => {
+                void reloadPreviewHistoryRef.current(sourceChainId, { authoritative: true });
+            }, 120);
+        };
+        const unsubscribe = localHistory.subscribe(change => {
+            if (
+                change.type === 'link'
+                || change.type === 'delete'
+                || change.type === 'move'
+                || change.type === 'purge'
+                || change.type === 'clear'
+                || change.type === 'cleanup'
+                || change.type === 'restore'
+                || (change.type === 'add' && change.external)
+            ) {
+                scheduleReload();
             }
         });
+        return () => {
+            unsubscribe();
+            if (timer) clearTimeout(timer);
+        };
     }, [sourceChainId]);
 
     const handleClearHistoryGroup = async () => {
@@ -818,6 +868,35 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         void reloadPreviewHistory(sourceChainId);
     }, [chain.id, chain.basePrompt, chain.negativePrompt, chain.modules, chain.params, chain.name, chain.description, chain.variableValues]);
     // Dependency note: we still list props to satisfy linter, but the guard 'if (prevChainId === chain.id) return' blocks re-execution.
+
+    // 后台常驻的风格串标签：当该串在别的标签页（如实验室归并覆盖）或其他 localhost:3000 窗口被更新，
+    // 且本标签没有未保存的本地改动时，静默同步为最新配方；若有未保存改动则完整保护本地编辑。
+    useEffect(() => {
+        if (isPlayground || prevChainIdRef.current !== chain.id || hasChanges) return;
+        const persistedParams = normalizeParams(chain.params);
+        const persistedModules = (chain.modules || []).map(module => ({
+            ...module,
+            position: module.position || 'post' as const,
+        }));
+        const persistedActiveModules = Object.fromEntries(persistedModules.map(module => [module.id, module.isActive]));
+        const incomingSubject = String(chain.variableValues?.subject || '');
+        const incomingFingerprint = buildLabDirtyFingerprint({
+            basePrompt: chain.basePrompt || '',
+            subjectPrompt: incomingSubject,
+            negativePrompt: chain.negativePrompt || '',
+            params: persistedParams,
+            modules: persistedModules,
+            activeModules: persistedActiveModules,
+        });
+        if (!baselineFingerprint || incomingFingerprint === baselineFingerprint) return;
+        setBasePrompt(chain.basePrompt || '');
+        setNegativePrompt(chain.negativePrompt || '');
+        setSubjectPrompt(incomingSubject);
+        setParams(persistedParams);
+        setModules(persistedModules);
+        setActiveModules(persistedActiveModules);
+        setBaselineFingerprint(incomingFingerprint);
+    }, [isPlayground, hasChanges, baselineFingerprint, chain.id, chain.basePrompt, chain.negativePrompt, chain.modules, chain.params, chain.variableValues]);
 
     // 外部填入优先于重挂载恢复的旧草稿；正文为空也要同步。
     useEffect(() => {

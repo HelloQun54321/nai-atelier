@@ -1,4 +1,5 @@
 import { api } from './api';
+import { publishWorkspaceSync } from './workspaceSync';
 import { inferPurposesFromDirectoryIds, readPromptLibraryTree, type PromptLibraryTreeState } from './promptLibraryTree.mjs';
 import { readPromptPurposes, type PromptPurposeId } from './promptPurposes.mjs';
 
@@ -53,6 +54,7 @@ export interface PromptLibraryDirectoryResetResult {
 export async function savePromptLibraryDirectories(state: PromptLibraryTreeState): Promise<PromptLibraryTreeState> {
   const saved = readPromptLibraryTree(await api.put('/prompt-library/directories', readPromptLibraryTree(state)));
   window.dispatchEvent(new CustomEvent(PROMPT_LIBRARY_DIRECTORIES_CHANGED, { detail: saved }));
+  publishWorkspaceSync('prompt-library-dirs');
   return saved;
 }
 
@@ -68,6 +70,8 @@ export async function resetPromptLibraryDirectories(revision?: number): Promise<
     window.dispatchEvent(new CustomEvent(PROMPT_LIBRARY_DIRECTORIES_CHANGED, { detail: saved }));
     window.dispatchEvent(new CustomEvent('nai-project-data-changed'));
   }
+  publishWorkspaceSync('prompt-library-dirs');
+  publishWorkspaceSync('chains');
   return {
     tree: saved,
     migratedCount: Number.isFinite(Number(payload?.migratedCount)) ? Number(payload.migratedCount) : 0,
