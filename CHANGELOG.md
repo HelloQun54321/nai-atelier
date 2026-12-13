@@ -1,6 +1,6 @@
 ## 2026-12-14
 - 合并实验室与风格串编辑器的桌面顶栏导航为清爽单行（`components/GenerationModeNav.tsx`、`components/ChainEditorModeHeader.tsx`、`components/chain/ChainEditorHeader.tsx`、`components/LabEditorTabs.tsx`、`index.css`、`components/themeDetails.css`）：
-  - **四模式收进强调色下拉胶囊**：桌面端将低频切换的「文生图 / 图生图 / 局部重绘 / 扩图」收合为 `【文生图 ▾】` 下拉菜单（带图标与当前勾选，生成中禁用），消除双排胶囊叠罗汉；
+  - **四模式收进克制下拉胶囊**：桌面端将低频切换的「文生图 / 图生图 / 局部重绘 / 扩图」收合为带图标的下拉菜单（默认「文生图」走中性描边胶囊不抢主按钮重心，切到编辑三模式时轻染主题色提醒，生成中禁用），消除双排胶囊叠罗汉；
   - **编辑分区内联进主顶栏左半区等分排布**：顶栏保持与下方编辑/预览一致的 `50% / 50%` 左右分栏，高频的 `全局 / 角色 / 参考 / 参数`（以及编辑三模式的 `底图`）在模式下拉右侧均分铺满左半区，移除悬在提示词上方的第二行浮条与连接底板，净释放约 42px 编辑与画布高度；窄屏、手机端或顶栏收起时自动回落为独立分区行并保留各分区独立滚动记忆。
 - 修复桌面顶部标签栏两处交互与对齐细节（`components/WorkspaceTabBar.tsx`、`components/workspaceTabBar.css`、`components/themeDetails.css`）：
   - **修复新建按钮（`+`）垂直偏移**：解除 `themeDetails.css` 对 `[role='tablist'] > button` 的 `34px` 高度覆盖，填充/液态玻璃主题下标签与 `+` 钮统一 `26px` 精准居中对齐；

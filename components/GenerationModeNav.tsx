@@ -130,23 +130,31 @@ export const GenerationModeNav: React.FC<GenerationModeNavProps> = ({ activeMode
     </>;
   }
 
-  // 桌面：当前模式收进强调色下拉胶囊，把顶栏空间让给高频的编辑分区切换。
+  // 桌面：默认文生图走中性克制下拉胶囊，切到编辑三模式时轻染主题色提醒当前非默认模式。
+  const isDefaultMode = active.mode === 'text-to-image';
+  const ActiveIcon = active.Icon;
   return <>
     <nav className="generation-mode-nav flex flex-none items-center" aria-label={t('生成模式')} data-mode-chrome="dropdown">
       <button
         ref={triggerRef}
         type="button"
         data-appearance="control"
-        data-tone="primary"
+        data-tone="neutral"
+        data-mode-variant={isDefaultMode ? 'default' : 'edit'}
         disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-current="page"
         onClick={() => { if (!disabled) setOpen(value => !value); }}
-        className="mobile-touch inline-flex h-[34px] flex-none items-center gap-1.5 whitespace-nowrap rounded-xl bg-indigo-600 px-3 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+        className={`mobile-touch inline-flex h-[34px] flex-none items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 disabled:cursor-not-allowed disabled:opacity-50 ${
+          isDefaultMode
+            ? 'border-gray-200/90 bg-white text-gray-800 shadow-2xs hover:border-gray-300 hover:bg-gray-50 dark:border-gray-700/80 dark:bg-gray-800/80 dark:text-gray-100 dark:hover:border-gray-600 dark:hover:bg-gray-800'
+            : 'border-indigo-200/90 bg-indigo-50/90 text-indigo-700 shadow-2xs hover:border-indigo-300 hover:bg-indigo-100/80 dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:border-indigo-400/50 dark:hover:bg-indigo-500/20'
+        }`}
       >
+        <ActiveIcon className={`h-3.5 w-3.5 shrink-0 ${isDefaultMode ? 'text-gray-500 dark:text-gray-400' : 'text-indigo-600 dark:text-indigo-300'}`} aria-hidden="true" />
         <span>{t(active.label)}</span>
-        <ChevronDown className={`h-3.5 w-3.5 opacity-85 transition-transform duration-150 ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
+        <ChevronDown className={`h-3.5 w-3.5 shrink-0 opacity-65 transition-transform duration-150 ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
       </button>
     </nav>
     {open && (
