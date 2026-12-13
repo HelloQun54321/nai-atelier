@@ -735,10 +735,14 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
   };
   const cacheNeedsMoreData = isOfflineCache && visibleItems.length === 0;
   const isAitagConnected = !isOfflineCache && !error;
-  const hasPendingFirstImageCache = visibleItems.some(needsFirstImageCacheRefresh) || pendingMetadataItems.length > 0;
+  const hasPendingMetadata = pendingMetadataItems.length > 0;
+  const hasPendingFirstImageCache = visibleItems.some(needsFirstImageCacheRefresh) || hasPendingMetadata;
   // 一整页作品仍在等待元数据时暂停自动追加：继续拉页只会让后端排队补齐更多作品、频繁请求 aitag.win。
   const metadataBacklogFull = pendingMetadataItems.length >= PAGE_SIZE;
   const allowBackgroundChecks = active && documentVisible;
+  // 手上已拉出的待补齐元数据在切标签页或最小化窗口时继续读完并同步结果，不强行 abort 掐断；
+  // 自动往后翻页与下一页预取仍严格受 allowBackgroundChecks 约束，绝不在后台多翻页。
+  const canPollFirstImageCache = hasPendingMetadata || allowBackgroundChecks;
 
   useEffect(() => {
     const updateVisibility = () => setDocumentVisible(document.visibilityState === 'visible');
@@ -1104,7 +1108,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
 
   useEffect(() => {
     // 筛选把作品全部隐藏时仍要轮询待补齐元数据的作品，否则它们永远无法按条件显示。
-    if (!allowBackgroundChecks || isLoading || isOfflineCache || (visibleItems.length === 0 && pendingMetadataItems.length === 0) || !hasPendingFirstImageCache) return;
+    if (!canPollFirstImageCache || isLoading || isOfflineCache || (visibleItems.length === 0 && pendingMetadataItems.length === 0) || !hasPendingFirstImageCache) return;
 
     let cancelled = false;
     let idleRounds = 0;
@@ -1241,7 +1245,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
       cancelIdleDelay();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, appliedQ, appliedPrompt, appliedAuthor, sort, rankMonth, cacheFilter, isLoading, isOfflineCache, hasPendingFirstImageCache, metadataFilterActive, allowBackgroundChecks, chainFilter, savedChainWorkIds]);
+  }, [page, appliedQ, appliedPrompt, appliedAuthor, sort, rankMonth, cacheFilter, isLoading, isOfflineCache, hasPendingFirstImageCache, metadataFilterActive, canPollFirstImageCache, chainFilter, savedChainWorkIds]);
 
   useEffect(() => {
     if (!allowBackgroundChecks || !selectedId || !selectedDetail || selectedDetail.isPreviewOnly || detailHasFullyCachedImages(selectedDetail)) return;

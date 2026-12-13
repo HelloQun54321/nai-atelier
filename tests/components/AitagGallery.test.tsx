@@ -1530,3 +1530,51 @@ it('元数据轮询连续多轮无推进时自动放行积压锁并恢复自动�
     vi.useRealTimers();
   }
 });
+
+it('切到后台窗口时继续完成手上已开始的元数据读取，但不自动往后翻新页', async () => {
+  const full = promptWorks(['artist:synthetic_bg, 1girl', 'artist:synthetic_bg2, 1girl']);
+  const listed = full.map(work => ({
+    ...work,
+    firstImage: undefined,
+    first_image: undefined,
+    localFirstImageUrl: undefined,
+    local_cover_url: undefined,
+  }));
+  mocks.search.mockImplementation(async options => ({ items: options.page === 1 ? listed : [], total: 120, page: options.page, page_size: 60 }));
+  const waits: Array<{ signal?: AbortSignal; resolve: (value: { items: AitagWorkSummary[] }) => void }> = [];
+  mocks.waitForFirstImageCache.mockImplementation(options => new Promise(resolve => { waits.push({ signal: options?.signal, resolve }); }));
+
+  const visibilityDescriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+  try {
+    await setup('portrait');
+    const callsBeforeFilter = waits.length;
+    fireEvent.click(screen.getByRole('button', { name: '筛选' }));
+    fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'with' } });
+
+    await waitFor(() => expect(waits.length).toBeGreaterThan(callsBeforeFilter));
+    const activeWait = waits.at(-1)!;
+    expect(activeWait.signal?.aborted).toBe(false);
+
+    // 模拟浏览器切到后台：手上已开始的元数据轮询不被 abort 中断，且不触发下一页自动翻页。
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    fireEvent(document, new Event('visibilitychange'));
+    expect(activeWait.signal?.aborted).toBe(false);
+
+    const searchCountBeforeResolve = mocks.search.mock.calls.length;
+    await act(async () => {
+      activeWait.resolve({
+        items: full.map(work => ({ ...work, localFirstImageUrl: `/synthetic/${work.id}.png` })),
+      });
+    });
+
+    await waitFor(() => expect(visibleIds()).toEqual([1, 2]));
+    expect(mocks.search.mock.calls.length).toBe(searchCountBeforeResolve);
+  } finally {
+    if (visibilityDescriptor) {
+      Object.defineProperty(document, 'visibilityState', visibilityDescriptor);
+    } else {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    }
+    fireEvent(document, new Event('visibilitychange'));
+  }
+});
