@@ -1133,9 +1133,10 @@ html:root .chain-editor-workspace .workspace-mode-tabs[data-topbar-collapsed='tr
   .chain-editor-workspace { --lab-tabs-height: 36px; --lab-tabs-padding: 2px; }
   .chain-editor-workspace[data-lab-tabs-inline='true'] { --lab-tabs-height: 0px; }
   .workspace-mode-tabs:not([data-inline-header='true']) { width: var(--lab-tabs-width, calc(50% - 1.5rem)); height: var(--lab-tabs-height); margin-left: var(--lab-tabs-left, .75rem); margin-top: calc(-1 * var(--lab-tabs-chrome-gap, 0px)); margin-bottom: calc(var(--lab-tabs-chrome-gap, 0px) - var(--lab-tabs-height)); }
-  /* 桌面分区内联进顶栏后均分铺满左半区剩余宽度，零多余底板与边距。 */
+  /* 桌面分区内联进顶栏后在左半区对称居中分布，宽屏限制最大宽防过散，零多余底板与边距。 */
   html:root .chain-editor-workspace .workspace-mode-tabs[data-inline-header='true'] {
     width: 100% !important;
+    max-width: 380px;
     height: auto !important;
     margin: 0 !important;
     padding: 0 !important;

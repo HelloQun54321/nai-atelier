@@ -130,8 +130,7 @@ export const GenerationModeNav: React.FC<GenerationModeNavProps> = ({ activeMode
     </>;
   }
 
-  // 桌面：默认文生图走中性克制下拉胶囊，切到编辑三模式时轻染主题色提醒当前非默认模式。
-  const isDefaultMode = active.mode === 'text-to-image';
+  // 桌面：四模式统一中性描边下拉胶囊，按当前语言最长模式名锁定宽度，切换时不跳宽。
   const ActiveIcon = active.Icon;
   return <>
     <nav className="generation-mode-nav flex flex-none items-center" aria-label={t('生成模式')} data-mode-chrome="dropdown">
@@ -140,20 +139,22 @@ export const GenerationModeNav: React.FC<GenerationModeNavProps> = ({ activeMode
         type="button"
         data-appearance="control"
         data-tone="neutral"
-        data-mode-variant={isDefaultMode ? 'default' : 'edit'}
         disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-current="page"
         onClick={() => { if (!disabled) setOpen(value => !value); }}
-        className={`mobile-touch inline-flex h-[34px] flex-none items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 disabled:cursor-not-allowed disabled:opacity-50 ${
-          isDefaultMode
-            ? 'border-gray-200/90 bg-white text-gray-800 shadow-2xs hover:border-gray-300 hover:bg-gray-50 dark:border-gray-700/80 dark:bg-gray-800/80 dark:text-gray-100 dark:hover:border-gray-600 dark:hover:bg-gray-800'
-            : 'border-indigo-200/90 bg-indigo-50/90 text-indigo-700 shadow-2xs hover:border-indigo-300 hover:bg-indigo-100/80 dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:border-indigo-400/50 dark:hover:bg-indigo-500/20'
-        }`}
+        className="mobile-touch inline-flex h-[34px] min-w-[112px] flex-none items-center justify-between gap-1.5 whitespace-nowrap rounded-xl border border-gray-200/90 bg-white px-2.5 text-xs font-semibold text-gray-800 shadow-2xs transition hover:border-gray-300 hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700/80 dark:bg-gray-800/80 dark:text-gray-100 dark:hover:border-gray-600 dark:hover:bg-gray-800"
       >
-        <ActiveIcon className={`h-3.5 w-3.5 shrink-0 ${isDefaultMode ? 'text-gray-500 dark:text-gray-400' : 'text-indigo-600 dark:text-indigo-300'}`} aria-hidden="true" />
-        <span>{t(active.label)}</span>
+        <ActiveIcon className="h-3.5 w-3.5 shrink-0 text-gray-500 dark:text-gray-400" aria-hidden="true" />
+        <span className="inline-grid flex-1 place-items-center text-center">
+          <span className="col-start-1 row-start-1">{t(active.label)}</span>
+          {modes.map(({ mode, label }) => (
+            <span key={mode} aria-hidden="true" className="invisible col-start-1 row-start-1 h-0 select-none overflow-hidden">
+              {t(label)}
+            </span>
+          ))}
+        </span>
         <ChevronDown className={`h-3.5 w-3.5 shrink-0 opacity-65 transition-transform duration-150 ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
       </button>
     </nav>

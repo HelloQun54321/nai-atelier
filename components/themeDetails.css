@@ -458,23 +458,10 @@ html[data-control-style='filled'] .generation-mode-nav[data-mode-chrome='segment
   background-color: var(--color-indigo-700) !important;
   color: var(--nai-on-accent-600) !important;
 }
-/* 桌面模式下拉：默认文生图沿用中性控件克制呈现，切到图生图/重绘/扩图时轻染主题色提醒。 */
-html[data-theme-material='glass'][data-control-style='filled'] .generation-mode-nav[data-mode-chrome='dropdown'] > button[data-mode-variant='default'] {
+/* 桌面模式下拉：四模式统一中性控件克制呈现，液态玻璃下保留柔和描边区分可点击边界。 */
+html[data-theme-material='glass'][data-control-style='filled'] .generation-mode-nav[data-mode-chrome='dropdown'] > button {
   background-color: color-mix(in srgb, var(--nai-panel-solid-surface) 18%, transparent) !important;
   border-color: color-mix(in srgb, var(--nai-panel-border) 48%, transparent) !important;
-}
-html[data-control-style='filled'] .generation-mode-nav[data-mode-chrome='dropdown'] > button[data-mode-variant='edit'] {
-  background: color-mix(in srgb, var(--nai-accent) 13%, var(--nai-control-surface)) !important;
-  border-color: color-mix(in srgb, var(--nai-accent) 34%, transparent) !important;
-  color: var(--nai-accent-text-700) !important;
-}
-html[data-control-style='filled'].dark .generation-mode-nav[data-mode-chrome='dropdown'] > button[data-mode-variant='edit'] {
-  background: color-mix(in srgb, var(--nai-accent) 20%, var(--nai-control-surface)) !important;
-  border-color: color-mix(in srgb, var(--nai-accent) 42%, transparent) !important;
-  color: var(--nai-accent-text-300) !important;
-}
-html[data-control-style='filled'][data-theme-material='glass'] .generation-mode-nav[data-mode-chrome='dropdown'] > button[data-mode-variant='edit'] {
-  background: color-mix(in srgb, var(--nai-accent) 16%, transparent) !important;
 }
 /* 手机紧凑标题不是分段选中块，保持导航标题字色，不套实心胶囊。 */
 html[data-control-style='filled'] .generation-mode-nav[data-mode-chrome='compact'] > button[aria-current='page'] {

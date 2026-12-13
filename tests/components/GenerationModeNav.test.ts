@@ -24,7 +24,6 @@ describe('GenerationModeNav', () => {
     const trigger = screen.getByRole('button', { name: '局部重绘' });
     expect(trigger.getAttribute('aria-current')).toBe('page');
     expect(trigger.getAttribute('aria-haspopup')).toBe('menu');
-    expect(trigger.getAttribute('data-mode-variant')).toBe('edit');
     expect(screen.queryByRole('menu', { name: '生成模式' })).toBeNull();
 
     fireEvent.click(trigger);

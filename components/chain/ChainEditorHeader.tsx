@@ -567,7 +567,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
     return (
         <>
         <header ref={headerRef} className={`chain-editor-header workspace-command-bar workspace-page-heading relative z-30 grid h-auto flex-shrink-0 items-center overflow-visible border-b border-gray-200 bg-white px-2 py-1 dark:border-gray-800/80 dark:bg-gray-900/90 md:px-4 lg:py-0 ${compact ? 'grid-cols-1' : 'grid-cols-2'}`}>
-            <div className={`chain-editor-header-main relative flex min-w-0 items-center gap-1.5 md:gap-2.5 ${compact ? '' : 'pr-7'}`}>
+            <div className={`chain-editor-header-main relative flex min-w-0 items-center gap-1.5 md:gap-2 ${compact ? '' : 'pr-4'}`}>
                 <ChainEditorModeHeader
                     isLaboratory={isPlayground}
                     entityLabel={isCharacterMode ? '自定义角色' : '风格串'}
@@ -577,8 +577,13 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
                     onBack={onBack}
                     onOpenComic={onOpenComic}
                 />
-                {!compact && <span aria-hidden="true" className="hidden h-4 w-px flex-none bg-gray-200/90 dark:bg-gray-700/80 lg:block" />}
-                {!compact && <div className="lab-header-tabs-slot flex min-w-0 flex-1 items-center" />}
+                {!compact && <div className="lab-header-tabs-slot flex min-w-0 flex-1 basis-[224px] items-center justify-center" />}
+                {!compact && (
+                    <div
+                        aria-hidden="true"
+                        className={`lab-header-mirror-spacer hidden min-w-0 shrink-[999] grow-0 lg:block ${isPlayground ? 'basis-[112px]' : 'basis-[154px]'}`}
+                    />
+                )}
                 {compact && !isPlayground && canSaveActiveModeToLibrary && isOwner && <div ref={saveAnchorRef} className="flex-none"><IconButton label={t(saveLabel)} data-icon-highlight={ownerSaveHighlighted ? 'save' : undefined} disabled={isUploading} aria-haspopup="dialog" aria-expanded={saveActionsOpen} onClick={() => { closeActions(); closeImport(); closeCopy(); setSaveActionsOpen(value => !value); }} className="mobile-touch"><Save className={ownerSaveHighlighted ? 'text-emerald-500 dark:text-emerald-400' : undefined} strokeWidth={ownerSaveHighlighted ? 2.2 : 2} /></IconButton></div>}
                 {compact && !isPlayground && canSaveActiveModeToLibrary && !isOwner && !isGuest && <IconButton label={forkLabel} data-icon-highlight={!isUploading ? 'save' : undefined} disabled={isUploading} onClick={handleFork} className="mobile-touch"><Save className={!isUploading ? 'text-emerald-500 dark:text-emerald-400' : undefined} strokeWidth={!isUploading ? 2.2 : 2} /></IconButton>}
                 {compact && <div ref={moreAnchorRef} className="ml-auto flex-none"><IconButton
