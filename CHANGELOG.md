@@ -1,7 +1,7 @@
 ## 2026-12-14
 - 修复桌面顶部标签栏两处交互与对齐细节（`components/WorkspaceTabBar.tsx`、`components/workspaceTabBar.css`、`components/themeDetails.css`）：
   - **修复新建按钮（`+`）垂直偏移**：解除 `themeDetails.css` 对 `[role='tablist'] > button` 的 `34px` 高度覆盖，填充/液态玻璃主题下标签与 `+` 钮统一 `26px` 精准居中对齐；
-  - **改为 Chrome 式弹性压缩**：解除原 `min-width: 96px` 硬上限并释放非激活标签关闭钮 `×` 的隐藏占位，多开标签时自动从 `168px` 平滑压缩至紧凑/纯图标态（`36px`），激活标签保持标题与 `×` 可读，不再开十来个就把前面标签顶出视口。
+  - **改为 Chrome 式弹性压缩**：解除原 `min-width: 96px` 硬上限并统一常规标签基准宽 `156px`（悬停只做 `×` 透明度渐显、零宽度抖动），多开标签时平滑压缩至紧凑/纯图标态（`36px`），激活标签保持标题与 `×` 可读，不再开十来个就把前面标签顶出视口。
 - 精修图库卡片语义徽章视觉为「轻巧 11px 炭黑玻璃胶囊 + 5px 语义彩点 + 纯净白字」（`index.css`、`components/AitagGallery.tsx`、`components/ChainList.tsx`）：收紧胶囊高度并与 `V5 Full` 模型标同级，以冰青（`精准`）、薰衣草紫（`氛围`）、珊瑚红（`无词`）、淡银灰（`无画师`）小圆点区分语义，悬停卡片时顺滑泛出对应柔光，彻底消除深色底发闷与满屏抢戏感。
 - 增强图库卡片参考徽章辨识度，并为 AITag 卡片新增点开前可见的「无提示词 / 无画师串」提示标（`index.css`、`components/AitagGallery.tsx`、`components/ChainList.tsx`）：
   - **参考徽章常驻高对比 + 悬停提亮**：磨砂底栏下「精准参考」（青色）与「氛围参考」（紫色）徽章改用常驻深半透底 + 亮语义色字与边框，悬停卡片时再提亮一档（常规底栏同步提亮），覆盖 AITag 与风格串两页；

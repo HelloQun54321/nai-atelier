@@ -45,9 +45,10 @@
   position: relative;
   display: inline-flex;
   height: 28px;
+  width: 156px;
   min-width: 36px;
-  max-width: 196px;
-  flex: 0 1 168px;
+  max-width: 180px;
+  flex: 0 1 156px;
   align-items: center;
   gap: 6px;
   padding: 0 8px 0 9px;
@@ -123,12 +124,7 @@
   transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
 }
 
-/* 非激活标签平时不让隐藏的关闭钮白占 24px 宽度，压缩时给标题留出更多空间。 */
-.workspace-tab:not([data-active='true']):not([data-dirty='true']):not(:hover):not(:focus-within) .workspace-tab-close {
-  display: none;
-}
-
-/* 像 Chrome 一样极度拥挤时：非激活标签不因 hover 弹出 × 误触关闭，超窄时居中显示图标。 */
+/* 像 Chrome 一样拥挤时统一隐藏非激活标签的 ×（悬停也不改变布局宽度，杜绝抽搐），超窄时居中显示图标。 */
 .workspace-tabbar-strip[data-crowded='true'] .workspace-tab:not([data-active='true']):not([data-dirty='true']) .workspace-tab-close {
   display: none;
 }
