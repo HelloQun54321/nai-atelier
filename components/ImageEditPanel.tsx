@@ -249,7 +249,7 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
       void (async () => {
         try {
           const blob = await dataUrlToBlob(baseImage);
-          const rawMeta = await extractMetadata(blob);
+          const rawMeta = await extractMetadata(new File([blob], 'base.png', { type: blob.type || 'image/png' }));
           if (cancelled || !rawMeta) return;
           const parsed = parseNovelAIMetadata(rawMeta);
           if (parsed.prompt || parsed.params.characters?.some(character => character.prompt.trim())) {

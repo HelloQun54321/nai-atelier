@@ -3220,7 +3220,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             ...(rawInherited.negativePrompt !== undefined ? { negativePrompt: merged.next.negativePrompt } : {}),
             ...(rawInherited.params !== undefined ? { params: merged.next.params } : {}),
         });
-        notify(merged.preserved.length ? t('已读入原图词参（已保留锁定板块）') : t('已读入原图词参'), 'success');
+        notify(`${t('已读入原图词参')}${formatLockedNoticeSuffix(merged.preserved)}`, 'success');
     };
 
     /** 将任意预览图或导演工具结果一键送入图生图作为底图，严守「不覆盖图生图词参」原则。 */
