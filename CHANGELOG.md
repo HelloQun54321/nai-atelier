@@ -1,4 +1,7 @@
 ## 2026-12-13
+- 修复直驱 Miniflare 5 秒空闲连接竞态与缩略图后台对账潜在卡顿：
+  - `scripts/miniflare-worker.mjs` 在 `ensureLoopbackKeepAlivePatch()` 中补齐 `Module.syncBuiltinESMExports()`，确保 ESM 导入的 Miniflare 内部回环服务器正确应用 `keepAliveTimeout = 0`，避免与网关 15 秒连接池在 5 秒空闲临界点碰撞引发偶发图片加载超时；
+  - `scripts/gateway-thumbnail-cache.mjs` 将 `reconcileDisk()` 孤儿清理优化为纯 `O(N)` 集合比对并按 64 个文件分片 `setImmediate` 让出事件循环，杜绝大缓存目录下清理阻塞主线程。
 - 进一步压缩冷启动后端初始化耗时（按需加载创作助手 + 延迟缩略图磁盘对账）：
   - `scripts/media-gateway.mjs` 改为按需动态加载 `scripts/prompt-agent.mjs`（避开启动期静态解析 `pi-agent-core` / `pi-ai` 约 370ms），并在服务就绪 3 秒后后台静默预热，兼顾秒启与首次点开无延迟；
   - `scripts/gateway-thumbnail-cache.mjs` 新增 `deferReconcile` 模式与 `reconcileDisk()`：启动期仅读 `index.json` 立即就绪，将大缓存目录的磁盘孤儿与 `.tmp` 对账清理推迟至就绪 8 秒后后台执行；同时为 `scripts/miniflare-worker.mjs` 显式指定 `modulesRoot`，确保数据目录迁移至项目外其他路径时直驱 Miniflare 同样正常启动。

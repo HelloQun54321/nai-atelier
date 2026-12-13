@@ -249,7 +249,7 @@ export class ThumbnailCache {
     if (!deferReconcile) await this.reconcileDisk();
   }
 
-  /** 核对磁盘文件与内存索引：移除已失效条目并清理 .tmp 与孤儿缓存文件。 */
+  /** 核对磁盘文件与内存索引：移除已失效条目并分片清理 .tmp 与孤儿缓存文件（O(N) 不阻塞事件循环）。 */
   async reconcileDisk() {
     let fileList;
     try { fileList = await readdir(CACHE_DIR); } catch { return; }
@@ -262,16 +262,26 @@ export class ThumbnailCache {
       }
     }
     if (dirty) this.recomputeAccounting();
-    const referencedFiles = new Set(Object.values(this.entries).map(entry => entry?.file).filter(Boolean));
+    const referencedFiles = new Set();
+    for (const entry of Object.values(this.entries)) {
+      if (entry?.file) referencedFiles.add(entry.file);
+    }
+    const candidates = [];
     for (const file of files) {
       if (file === 'index.json') continue;
-      if (file.endsWith('.tmp')) {
-        await unlink(join(CACHE_DIR, file)).catch(() => {});
-        continue;
+      if (file.endsWith('.tmp') || !referencedFiles.has(file)) candidates.push(file);
+    }
+    if (candidates.length) {
+      // 删除前统一重建一次当前引用集合（O(N)），避免后台期间误删刚刚写入的新缓存文件。
+      const latestReferenced = new Set();
+      for (const entry of Object.values(this.entries)) {
+        if (entry?.file) latestReferenced.add(entry.file);
       }
-      // 再次检查当前最新索引，避免后台对账期间误删刚刚写入的新缓存文件。
-      if (!referencedFiles.has(file) && !Object.values(this.entries).some(entry => entry?.file === file)) {
+      for (let i = 0; i < candidates.length; i += 1) {
+        const file = candidates[i];
+        if (!file.endsWith('.tmp') && latestReferenced.has(file)) continue;
         await unlink(join(CACHE_DIR, file)).catch(() => {});
+        if (i % 64 === 63) await new Promise(resolve => setImmediate(resolve));
       }
     }
     if (dirty) this.scheduleIndexWrite();

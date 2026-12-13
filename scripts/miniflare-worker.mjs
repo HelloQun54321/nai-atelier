@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import http from 'node:http';
+import Module from 'node:module';
 import { extname, join, resolve } from 'node:path';
 import { Agent, Headers, Response, fetch as undiciFetch } from 'undici';
 
@@ -39,6 +40,8 @@ function ensureLoopbackKeepAlivePatch() {
     }
     return server;
   };
+  // 必须同步内置 ESM 导出，否则以 ESM 方式导入 node:http 的 Miniflare 读不到该补丁。
+  Module.syncBuiltinESMExports();
 }
 
 /**
