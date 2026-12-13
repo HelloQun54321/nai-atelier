@@ -6,10 +6,11 @@ import { t, useLanguage } from '../services/i18n';
 import type { GenerationCountControlProps } from './GenerationCountControl';
 import type { CharacterParams, LabSectionLockKey, LabSectionLocks, PromptAgentDraft, PromptAgentGenerationResult, NAIParams, PromptChain } from '../types';
 import { agentOperationError } from '../services/agentOperation.mjs';
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useId, useRef, useState } from 'react';
 import { ImageEditBaseImageSource, ImageEditCanvasExpansion, ImageEditOperation, LabImageEditDraft, LocalGenItem } from '../types';
 import { LabPageLayout } from '../services/appearancePreferences';
-import { canvasToDataUrl, createOutpaintCanvas, dataUrlToBlob, getCenteredImageEditCrop, getContainedImageEditRect, getImageEditNormalizationTarget, getImageToImageOutputDimensions, ImageEditNormalizationMode, isSameOutpaintExpansion, limitFocusedImageEditRect, normalizeMinimumContextArea, snapImageEditDimensions, transformCharacterCoordinatesForImageRect, transformCharacterCoordinatesForOutpaint, validateImageEditDimensions } from '../services/imageEdit';
+import { canvasToDataUrl, createOutpaintCanvas, dataUrlToBlob, getCenteredImageEditCrop, getContainedImageEditRect, getImageEditNormalizationTarget, getImageToImageOutputDimensions, ImageEditNormalizationMode, ImageQuickTransform, isSameOutpaintExpansion, limitFocusedImageEditRect, normalizeMinimumContextArea, snapImageEditDimensions, transformCharacterCoordinatesForImageRect, transformCharacterCoordinatesForOutpaint, transformImageDataUrl, validateImageEditDimensions } from '../services/imageEdit';
+import { flattenLayers, transformPaintLayers, type Img2ImgPaintProject } from '../services/img2imgCanvasEngine';
 import { useNaiRuntime } from '../services/naiRuntime';
 import { getRuntimeNaiModelInfo } from '../services/naiModels';
 import { extractMetadata, parseNovelAIMetadata } from '../services/metadataService';
@@ -22,6 +23,8 @@ import type { PreviewFilmstripItem } from './PreviewFilmstrip';
 import { useAgentCommand } from '../services/agentCommands';
 import { agentRect, paintAgentMask } from '../services/agentCanvas';
 
+const Img2ImgPaintModal = React.lazy(() => import('./Img2ImgPaintModal').then(m => ({ default: m.Img2ImgPaintModal })));
+
 export interface ImageEditRequest {
   operation: ImageEditOperation;
   image: string;
@@ -33,6 +36,7 @@ export interface ImageEditRequest {
   mask?: string;
   strength: number;
   noise: number;
+  colorCorrect?: boolean;
   focused?: boolean;
   minimumContextArea?: number;
   expansion?: ImageEditCanvasExpansion;
@@ -77,6 +81,8 @@ interface ImageEditPanelProps {
   onPromptSource: (source: LabImageEditDraft['promptSource']) => void;
   onDraftChange: (patch: Partial<LabImageEditDraft> & { maskData?: string }) => void;
   onBaseImageChange: (dataUrl: string, source: ImageEditBaseImageSource, parentHistoryId?: string, meta?: { prompt?: string; negativePrompt?: string; params?: Partial<import('../types').NAIParams> }) => void | Promise<void>;
+  onClearBaseImage?: () => void | Promise<void>;
+  onOpenBaseDirectorTools?: (imageUrl: string, width: number, height: number) => void;
   onCanvasChange: (imageData: string, maskData?: string) => void | Promise<void>;
   onGenerate: (request: ImageEditRequest, options?: { params: NAIParams; onApproved?: () => Promise<void>; agent?: boolean; count?: number; placement?: GenerationPlacement }) => Promise<PromptAgentGenerationResult | void>;
   onAgentGenerateReady?: (generate: (draft: PromptAgentDraft, onApproved?: () => Promise<void>, count?: number, placement?: GenerationPlacement) => Promise<PromptAgentGenerationResult | boolean>) => void;
@@ -99,6 +105,9 @@ interface ImageEditPanelProps {
   onRemoveCurrentHistory?: () => void;
   onClearHistoryGroup?: () => void;
   onAddToStyleChain?: () => void;
+  onSendToImg2Img?: () => void;
+  onOpenEnhance?: () => void;
+  onOpenDirectorTools?: () => void;
   /** 移动端悬浮生成栏状态变更回调：父组件据此驱动右下角悬浮胶囊按钮（每次渲染都会回调，内容不变时父组件自行去重）。 */
   onGenerateBarChange?: (bar: { generate: () => void; queue: (placement: GenerationPlacement) => void; costLabel: string; canGenerate: boolean; canQueue: boolean; unavailableLabel?: string }) => void;
   sectionLocks?: LabSectionLocks;
@@ -160,6 +169,8 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
   sectionLocks,
   onToggleSectionLock,
   onBaseImageChange,
+  onClearBaseImage,
+  onOpenBaseDirectorTools,
   onCanvasChange,
   onGenerate,
   onAgentGenerateReady,
@@ -182,6 +193,9 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
   onRemoveCurrentHistory,
   onClearHistoryGroup,
   onAddToStyleChain,
+  onSendToImg2Img,
+  onOpenEnhance,
+  onOpenDirectorTools,
   isGenerating = false,
   generationUnavailableLabel,
   generationProgress,
@@ -193,6 +207,25 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
   const agentScopeRef = useRef<HTMLDivElement>(null);
   const agentCommandScope = useId();
   const [agentCanvasRevision, setAgentCanvasRevision] = useState(0);
+  const [paintModal, setPaintModal] = useState<{ open: boolean; startBlank: boolean }>({ open: false, startBlank: false });
+  const paintProjectRef = useRef<Img2ImgPaintProject | null>(null);
+  const [paintLayerCount, setPaintLayerCount] = useState(0);
+  const internalPaintSaveRef = useRef(false);
+
+  // 外部导入新底图、清空底图或切离图生图时清理旧的多图层工程缓存
+  useEffect(() => {
+    if (operation !== 'image-to-image' || !baseImage) {
+      paintProjectRef.current = null;
+      setPaintLayerCount(0);
+      return;
+    }
+    if (internalPaintSaveRef.current) {
+      internalPaintSaveRef.current = false;
+      return;
+    }
+    paintProjectRef.current = null;
+    setPaintLayerCount(0);
+  }, [operation, baseImageVersion, baseImage === null]);
   const maskCanvasRef = useRef<HTMLCanvasElement>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1108,11 +1141,12 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
       canvasWidth: requestSize.width,
       canvasHeight: requestSize.height,
       params: operation === 'image-to-image' ? outputParams : undefined,
-      parentHistoryId: draft.baseImageSource === 'upload' || draft.baseImageSource === 'inspiration' || draft.baseImageSource === 'clipboard' ? undefined : draft.parentHistoryId,
+      parentHistoryId: draft.baseImageSource === 'upload' || draft.baseImageSource === 'inspiration' || draft.baseImageSource === 'clipboard' || draft.baseImageSource === 'canvas' || draft.baseImageSource === 'director' ? undefined : draft.parentHistoryId,
       baseImageSource: draft.baseImageSource,
       mask: operation === 'image-to-image' ? undefined : canvasToDataUrl(maskCanvas!),
       strength,
       noise,
+      colorCorrect: operation === 'image-to-image' ? Boolean(draft.colorCorrect) : undefined,
       focused: focused && operation === 'inpaint',
       minimumContextArea: focused && operation === 'inpaint' ? minimumContextArea : undefined,
       expansion: operation === 'outpaint' ? draft.appliedExpansion || emptyExpansion : undefined,
@@ -1310,6 +1344,37 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
           }}
           onStrengthChange={value => { setStrength(value); onDraftChange({ strength: value }); }}
           onNoiseChange={value => { setNoise(value); onDraftChange({ noise: value }); }}
+          onColorCorrectChange={operation === 'image-to-image' ? (value => onDraftChange({ colorCorrect: value })) : undefined}
+          onOpenPaintCanvas={operation === 'image-to-image' ? (startBlank => setPaintModal({ open: true, startBlank: Boolean(startBlank) })) : undefined}
+          paintLayerCount={paintLayerCount}
+          onQuickTransformBaseImage={operation === 'image-to-image' && baseImage ? (async transform => {
+            if (isLoading || isImportingImage || isGenerating) return;
+            try {
+              if (paintProjectRef.current) {
+                const proj = paintProjectRef.current;
+                const transformed = transformPaintLayers(proj.layers, proj.width, proj.height, transform);
+                paintProjectRef.current = { ...proj, width: transformed.width, height: transformed.height, layers: transformed.layers };
+                const flat = flattenLayers(transformed.width, transformed.height, transformed.layers);
+                await onCanvasChange(canvasToDataUrl(flat));
+              } else {
+                const next = await transformImageDataUrl(baseImage, transform);
+                await onCanvasChange(next.dataUrl);
+              }
+            } catch (err) {
+              notify(err instanceof Error ? err.message : t('底图变换失败'), 'error');
+            }
+          }) : undefined}
+          onClearBaseImage={operation === 'image-to-image' && baseImage && onClearBaseImage ? (() => {
+            paintProjectRef.current = null;
+            setPaintLayerCount(0);
+            setState({ width: 0, height: 0, focusedRect: null });
+            if (imageCanvasRef.current) {
+              imageCanvasRef.current.width = 0;
+              imageCanvasRef.current.height = 0;
+            }
+            void onClearBaseImage();
+          }) : undefined}
+          onOpenBaseDirectorTools={operation === 'image-to-image' && baseImage && onOpenBaseDirectorTools ? (() => onOpenBaseDirectorTools(baseImage, state.width || draft.params.width, state.height || draft.params.height)) : undefined}
           onBrushSizeChange={value => { setBrushSize(value); onDraftChange({ brushSize: value }); }}
           onFocusedChange={value => { setFocused(value); focusedSelectionArmedRef.current = value; if (!value) { focusedRectRef.current = null; setState(previous => ({ ...previous, focusedRect: null })); } onDraftChange({ focused: value, ...(value ? {} : { focusedRect: undefined }) }); }}
           onMinimumContextAreaChange={value => { setMinimumContextArea(value); onDraftChange({ minimumContextArea: value }); }}
@@ -1354,8 +1419,36 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
           onRemoveCurrentHistory={onRemoveCurrentHistory}
           onClearHistoryGroup={onClearHistoryGroup}
           onAddToStyleChain={onAddToStyleChain}
+          onSendToImg2Img={onSendToImg2Img}
+          onOpenEnhance={onOpenEnhance}
+          onOpenDirectorTools={onOpenDirectorTools}
         />
       </div>
+      {operation === 'image-to-image' && paintModal.open && (
+        <Suspense fallback={null}>
+          <Img2ImgPaintModal
+            open={paintModal.open}
+            baseImage={paintModal.startBlank ? null : baseImage}
+            initialProject={paintModal.startBlank ? null : paintProjectRef.current}
+            startWithBlankPicker={paintModal.startBlank || !baseImage}
+            defaultWidth={draft.params.width || 832}
+            defaultHeight={draft.params.height || 1216}
+            onClose={() => setPaintModal({ open: false, startBlank: false })}
+            onSave={async result => {
+              paintProjectRef.current = result.project;
+              setPaintLayerCount(result.project.layers.length);
+              setPaintModal({ open: false, startBlank: false });
+              if (!baseImage || result.isBlankCreated) {
+                internalPaintSaveRef.current = true;
+                await onBaseImageChange(result.dataUrl, 'canvas');
+              } else {
+                await onCanvasChange(result.dataUrl);
+              }
+              notify(t('画板已保存为图生图底图'), 'success');
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

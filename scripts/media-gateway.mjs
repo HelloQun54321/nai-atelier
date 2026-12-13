@@ -72,6 +72,11 @@ const NAI_GENERATE_STREAM_URL = 'https://image.novelai.net/ai/generate-image-str
 const NAI_ENCODE_VIBE_URL = 'https://image.novelai.net/ai/encode-vibe';
 // 官方独立放大器：线性 2×（像素面积 4×），不走扩散重绘，只接受 V5 系列模型，倍率由接口固定。
 const NAI_UPSCALE_URL = 'https://image.novelai.net/ai/upscale';
+// 官方导演工具（Director Tools）：去背景 / 提线稿 / 草图 / 上色 / 换情绪 / 去杂。
+const NAI_AUGMENT_URL = 'https://image.novelai.net/ai/augment-image';
+const NAI_AUGMENT_REQ_TYPES = new Set(['bg-removal', 'lineart', 'sketch', 'declutter', 'colorize', 'emotion']);
+const MAX_AUGMENT_REQUEST_BYTES = 32 * 1024 * 1024;
+const MAX_AUGMENT_RESULT_BYTES = 64 * 1024 * 1024;
 const NAI_UPSCALE_MODEL = 'nai-diffusion-5-full';
 // 拼车等成员网关按官方网页默认校验 nai-diffusion-5-curated，拒收 5-full。
 const NAI_GATEWAY_UPSCALE_MODEL = 'nai-diffusion-5-curated';
@@ -3392,6 +3397,95 @@ export const handleNaiUpscaleRequest = async (req, res, lanSecret, workerPort, r
   }
 };
 
+/**
+ * 官方导演工具（Director Tools）：转发至 POST /ai/augment-image 并解包全部输出图
+ * （如 bg-removal 会一次返回 Masked / Generated / Blend 三张 PNG）。
+ */
+export const handleNaiAugmentRequest = async (req, res, lanSecret, workerPort, requestRemote, gatewayUrl = '', { generationTimeoutMs = 300_000 } = {}) => {
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
+  if (!hasValidLanCookie(req, lanSecret)) return sendJson(res, 401, { error: '需要局域网访问密码', code: 'LAN_ACCESS_REQUIRED' });
+  const authorization = String(req.headers.authorization || '');
+  if (!authorization.startsWith('Bearer ')) return sendJson(res, 401, { error: '缺少 NovelAI API Key' });
+  try {
+    const rawBody = await readRequestBody(req, MAX_AUGMENT_REQUEST_BYTES);
+    const body = JSON.parse(rawBody.toString('utf8'));
+    const reqType = typeof body?.req_type === 'string' ? body.req_type.trim() : '';
+    if (!NAI_AUGMENT_REQ_TYPES.has(reqType)) return sendJson(res, 400, { error: '不支持的导演工具类型' });
+    const width = Math.round(Number(body?.width));
+    const height = Math.round(Number(body?.height));
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width < 64 || height < 64 || width > 4096 || height > 4096 || width * height > 4_194_304) {
+      return sendJson(res, 400, { error: '图片尺寸超出官方导演工具支持范围（单边 64–4096，总像素 ≤ 4,194,304）' });
+    }
+    let imageBase64 = typeof body?.image === 'string' ? body.image.trim() : '';
+    if (imageBase64.startsWith('data:')) {
+      const comma = imageBase64.indexOf(',');
+      imageBase64 = comma >= 0 ? imageBase64.slice(comma + 1) : '';
+    }
+    if (!imageBase64 && typeof body?.historyId === 'string' && body.historyId.trim()) {
+      const original = await requestWorkerBuffer(`/api/local-history/${encodeURIComponent(body.historyId.trim())}/image`, req, workerPort);
+      if (original.status >= 400 || !original.buffer.length) return sendJson(res, original.status || 404, { error: '原图不存在，无法处理' });
+      if (original.buffer.length > MAX_UPSCALE_SOURCE_BYTES) return sendJson(res, 413, { error: '原图过大，无法处理' });
+      imageBase64 = original.buffer.toString('base64');
+    }
+    if (!imageBase64) return sendJson(res, 400, { error: '缺少待处理的源图片' });
+
+    const upstreamPayload = { req_type: reqType, width, height, image: imageBase64 };
+    if (reqType === 'colorize' || reqType === 'emotion') {
+      const defryNum = Number(body?.defry);
+      upstreamPayload.defry = Number.isFinite(defryNum) ? Math.max(0, Math.min(5, Math.round(defryNum))) : 0;
+      const promptText = typeof body?.prompt === 'string' ? body.prompt.trim().slice(0, 2000) : '';
+      if (promptText || reqType === 'emotion') upstreamPayload.prompt = promptText;
+    }
+
+    const response = await requestRemote(gatewayUrl ? `${gatewayUrl}/ai/augment-image` : NAI_AUGMENT_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': authorization },
+      body: JSON.stringify(upstreamPayload),
+      signal: AbortSignal.timeout(generationTimeoutMs),
+      ...(gatewayUrl ? { redirect: 'error' } : {}),
+    });
+    if (!response.ok) {
+      const detail = await response.text();
+      const message = gatewayUrl ? (detail || `网关导演工具请求失败 (${response.status})`)
+        : response.status === 401 ? 'NovelAI API Key 无效'
+          : response.status === 402 ? 'NovelAI Anlas 不足'
+            : response.status === 429 ? 'NovelAI 请求过于频繁，请稍后重试'
+              : (detail || `NovelAI 导演工具处理失败 (${response.status})`);
+      return sendJson(res, response.status, { error: message });
+    }
+
+    const buffer = Buffer.from(await response.arrayBuffer());
+    const images = [];
+    if (buffer.length >= 4 && buffer[0] === 0x50 && buffer[1] === 0x4b) {
+      const { default: JSZip } = await import('jszip');
+      const zip = await JSZip.loadAsync(buffer);
+      const entries = Object.keys(zip.files)
+        .filter(name => !zip.files[name].dir && /\.(?:png|webp|jpe?g)$/i.test(name))
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+      if (!entries.length) return sendJson(res, 502, { error: 'NovelAI 返回的结果包内无有效图片' });
+      for (const name of entries.slice(0, 6)) {
+        const bytes = await zip.file(name).async('nodebuffer');
+        if (!bytes.length || bytes.length > MAX_AUGMENT_RESULT_BYTES) continue;
+        const mimeType = /\.webp$/i.test(name) ? 'image/webp' : /\.jpe?g$/i.test(name) ? 'image/jpeg' : 'image/png';
+        images.push({ name, mimeType, dataUrl: `data:${mimeType};base64,${bytes.toString('base64')}` });
+      }
+    } else if (buffer.length >= 128 && buffer.length <= MAX_AUGMENT_RESULT_BYTES) {
+      const mimeType = sniffBinaryImageMime(buffer) || 'image/png';
+      images.push({ name: 'image_0.png', mimeType, dataUrl: `data:${mimeType};base64,${buffer.toString('base64')}` });
+    }
+    if (!images.length) return sendJson(res, 502, { error: 'NovelAI 未返回有效的处理结果' });
+
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ reqType, width, height, images }));
+  } catch (error) {
+    const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+    return sendJson(res, Number(error.status) || (timedOut ? 504 : 502), {
+      error: timedOut ? '电脑连接 NovelAI 导演工具超时，请检查电脑 VPN' : (error.message || 'NovelAI 导演工具处理失败'),
+      code: error.code,
+    });
+  }
+};
+
 const stChatu8HistoryImageId = source => /^\/api\/integrations\/st-chatu8\/history\/([a-f0-9]{64})\/image$/i.exec(source)?.[1];
 const stBaiBaiHistoryImageId = source => /^\/api\/integrations\/st-baibai\/history\/([a-f0-9]{64})\/image$/i.exec(source)?.[1];
 
@@ -5378,6 +5472,7 @@ const serveDistFile = async (req, res, url) => {
     const vibeEncodeMatch = url.pathname.match(/^\/api\/vibes\/([^/]+)\/encodings$/);
     if (vibeEncodeMatch) return handleVibeEncodeRequest(req, res, lanSecret, workerPort, decodeURIComponent(vibeEncodeMatch[1]), generationRemoteFetch, await readNaiGatewayUrl(req, workerPort), { generationTimeoutMs: currentGenerationTimeoutMs() });
     if (url.pathname === '/api/nai/upscale') return handleNaiUpscaleRequest(req, res, lanSecret, workerPort, generationRemoteFetch, await readNaiGatewayUrl(req, workerPort), { generationTimeoutMs: currentGenerationTimeoutMs() });
+    if (url.pathname === '/api/nai/augment') return handleNaiAugmentRequest(req, res, lanSecret, workerPort, generationRemoteFetch, await readNaiGatewayUrl(req, workerPort), { generationTimeoutMs: currentGenerationTimeoutMs() });
     if (url.pathname === '/api/media/history-index/status') {
       if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed' });
       if (!hasValidLanCookie(req, lanSecret)) return sendJson(res, 401, { error: '需要局域网访问密码', code: 'LAN_ACCESS_REQUIRED' });

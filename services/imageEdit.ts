@@ -436,11 +436,23 @@ export const createOutpaintCanvas = async (source: Blob, expansion: ImageEditCan
   return { image, mask, width, height };
 };
 
-export const buildImageEditParameters = (operation: ImageEditOperation, image: string, mask: string | undefined, strength: number, noise: number, focused: boolean, minimumContextArea?: number) => ({
+/** 从主 seed 安全派生图生图/重绘的 extra_noise_seed，避免 seed=0 时溢出为 -1。 */
+export const deriveExtraNoiseSeed = (seed: number): number => (seed > 0 ? seed - 1 : 0);
+
+/** 常用图生图 / 新建画布尺寸预设（均对齐 64px 且前 3 档落在 Opus 免费像素内）。 */
+export const IMG2IMG_DIMENSION_PRESETS: ReadonlyArray<{ id: string; label: string; width: number; height: number }> = [
+  { id: 'portrait', label: '竖图', width: 832, height: 1216 },
+  { id: 'landscape', label: '横图', width: 1216, height: 832 },
+  { id: 'square', label: '方图', width: 1024, height: 1024 },
+  { id: 'large-portrait', label: '大竖', width: 1024, height: 1536 },
+  { id: 'large-landscape', label: '大横', width: 1536, height: 1024 },
+];
+
+export const buildImageEditParameters = (operation: ImageEditOperation, image: string, mask: string | undefined, strength: number, noise: number, focused: boolean, minimumContextArea?: number, colorCorrect = false) => ({
   image: stripDataUrl(image),
   ...(mask ? { mask: stripDataUrl(mask) } : {}),
   ...(operation === 'image-to-image'
-    ? { strength, color_correct: false }
+    ? { strength, color_correct: Boolean(colorCorrect) }
     : {
       inpaintImg2ImgStrength: strength,
       ...(strength !== 1 ? { img2img: { strength, color_correct: true } } : {}),
@@ -665,6 +677,8 @@ export const prepareImageEdit = async (edit: {
   focused?: boolean;
   focusedRect?: ImageEditRect;
   minimumContextArea?: number;
+  /** 图生图在 V5 透明背景开启时保留底图 Alpha 通道，不垫白底。 */
+  preserveTransparency?: boolean;
 }): Promise<PreparedImageEdit> => {
   const originalImage = await dataUrlToBlob(edit.image);
   const imageBitmap = await loadBitmap(originalImage);
@@ -729,8 +743,10 @@ export const prepareImageEdit = async (edit: {
     requestImageCanvas = createCanvas(originalWidth, originalHeight);
     const requestImageContext = requestImageCanvas.getContext('2d');
     if (!requestImageContext) throw new Error('无法创建图片编辑画布');
-    requestImageContext.fillStyle = '#ffffff';
-    requestImageContext.fillRect(0, 0, originalWidth, originalHeight);
+    if (!edit.preserveTransparency) {
+      requestImageContext.fillStyle = '#ffffff';
+      requestImageContext.fillRect(0, 0, originalWidth, originalHeight);
+    }
     requestImageContext.drawImage(imageBitmap, 0, 0, originalWidth, originalHeight);
 
     if (sourceMaskCanvas) {
@@ -799,4 +815,54 @@ export const composeImageEditResult = async (result: Blob, prepared: Pick<Prepar
   resultBitmap.close();
   maskBitmap.close();
   return canvasToBlob(output);
+};
+
+export type ImageQuickTransform = 'rotate-cw' | 'rotate-ccw' | 'flip-h' | 'flip-v';
+
+/** 对底图执行无损 90° 旋转或水平/垂直翻转，并返回 PNG DataURL 与新尺寸。 */
+export const transformImageDataUrl = async (dataUrl: string, transform: ImageQuickTransform): Promise<{ dataUrl: string; width: number; height: number }> => {
+  const bitmap = await loadBitmap(dataUrl);
+  try {
+    const swap = transform === 'rotate-cw' || transform === 'rotate-ccw';
+    const width = swap ? bitmap.height : bitmap.width;
+    const height = swap ? bitmap.width : bitmap.height;
+    const canvas = createCanvas(width, height);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('无法创建图片变换画布');
+    ctx.save();
+    if (transform === 'rotate-cw') {
+      ctx.translate(width, 0);
+      ctx.rotate(Math.PI / 2);
+    } else if (transform === 'rotate-ccw') {
+      ctx.translate(0, height);
+      ctx.rotate(-Math.PI / 2);
+    } else if (transform === 'flip-h') {
+      ctx.translate(width, 0);
+      ctx.scale(-1, 1);
+    } else if (transform === 'flip-v') {
+      ctx.translate(0, height);
+      ctx.scale(1, -1);
+    }
+    ctx.drawImage(bitmap, 0, 0);
+    ctx.restore();
+    return { dataUrl: canvasToDataUrl(canvas), width, height };
+  } finally {
+    bitmap.close();
+  }
+};
+
+/** 生成指定尺寸与底色的空白画布 PNG DataURL，用于「新建画布」直接起稿。 */
+export const createBlankCanvasDataUrl = (width: number, height: number, background: 'white' | 'gray' | 'transparent' = 'white'): string => {
+  const snapped = snapImageEditDimensions(width, height);
+  const canvas = createCanvas(snapped.width, snapped.height);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('无法创建空白画布');
+  if (background === 'white') {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, snapped.width, snapped.height);
+  } else if (background === 'gray') {
+    ctx.fillStyle = '#e5e7eb';
+    ctx.fillRect(0, 0, snapped.width, snapped.height);
+  }
+  return canvasToDataUrl(canvas);
 };

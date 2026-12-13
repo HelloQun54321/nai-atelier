@@ -167,6 +167,7 @@ export const createLabImageEditDraft = (
   imageToImageSizeMode: 'original',
   strength: operation === 'image-to-image' ? 0.7 : 1,
   noise: 0,
+  colorCorrect: false,
   brushSize: 64,
   focused: operation === 'inpaint',
   minimumContextArea: 64,

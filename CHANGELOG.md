@@ -1,4 +1,10 @@
 ## 2026-12-13
+- 图生图全链路升级与官方能力全面对齐（新增多图层沉浸画板、官方 Director Tools、一键 Enhance、迭代工作流与底层协议修复）：
+  - **沉浸式多图层图生图画板（`services/img2imgCanvasEngine.ts`、`components/Img2ImgPaintModal.tsx`）**：支持「新建空白画布」（5 组常用尺寸 + 自定义宽高 + 白/灰/透明底）与「画板编辑」，通过顶层 `ImagePreviewPortal` 全屏无遮挡展开；内置画笔（圆/柔/方笔尖、压感支持）、橡皮擦、吸管（`Alt` 临时取色）、油漆桶（可调容差与按合成边界采样）、模糊、仿制图章、形状（直线/矩形/椭圆）、矩形/套索选区（移动、缩放、`Delete` 清空）、自由裁剪（8 向控点 + 常用比例锁 + 一键贴合 64px 合法尺寸）、旋转/翻转、30 步撤销重做、按住对比原图与多图层管理（会话内保存回底图不压平图层）；
+  - **官方导演工具 Director Tools 全链路（`scripts/media-gateway.mjs`、`services/naiAugment.ts`、`components/DirectorToolsModal.tsx`）**：网关新增 `POST /api/nai/augment` 转发 `/ai/augment-image` 并支持 `bg-removal` 多图 ZIP 全量解包；前端提供去除背景（3 变体切换 + 棋盘格透底对比）、提取线稿、生成草图、智能上色（提示词 + Defry）、表情转换（24 种官方情绪 + Defry + 补充词）与清理杂物，支持实时费用提示、付费确认、链式继续处理、导出下载与一键设为图生图底图；
+  - **一键增强 Enhance（`services/naiEnhance.ts`、`components/EnhanceImageModal.tsx`）**：在实验室右侧预览栏与灯箱新增增强入口，内置官方 5 档力度预设、可展开手动微调（Strength/Noise/色彩校正）、`1× / 1.5×` 缩放（64px 自动对齐与像素封顶保护）与实时 Opus/Anlas 费用估算，直接走现有图生图生成队列与胶片条对比；
+  - **高频迭代与底图控制增强（`ImageEditControls.tsx`、`ImagePreviewActions.tsx`、`ChainEditor.tsx`）**：右侧预览栏与灯箱新增「设为图生图底图」一键迭代入口（保持图生图草稿词参不被覆盖）；底图卡片新增左右 90° 旋转、水平/垂直翻转与独立「清空底图」按钮；自定义输出尺寸新增 5 组常用比例预设、宽高互换与锁定底图比例；开放图生图 `color_correct`（色彩校正）开关；
+  - **底层协议与边界 Bug 修复（`services/imageEdit.ts`、`services/naiPayload.ts`、`services/naiService.ts`、`worker/generationJobs.mjs`）**：修复 V5 透明背景开启时 `prepareImageEdit` 误把透明底图重新刷白的问题；修复固定或随机 `seed = 0` 时 `extra_noise_seed` 溢出为 `-1` 的问题。
 - 全栈前端加载、切页与传输性能优化（首屏主包体积缩减 66%，零新增依赖，构建零警告）：
   - **多语翻译构建期按语种自动拆包（`vite.config.ts`、`locales/languages.mjs`、`services/localeLoader.ts`、`services/i18n.ts`）**：唯一事实源仍为 `locales/messages.json`，构建期自动切出 4 份单语异步分包；简体中文用户首屏实现 **0 KB 翻译包与 0 正则编译**，非简中仅按需加载当前单语，同时拆分 `vendor-react` / `vendor-icons` / `vendor-png` 并懒加载内容库/词库/随机搭配组件，主包由 `3,026 KB`（gzip `999 KB`）骤降至 `1,035 KB`（gzip `326 KB`），并清零全部 Vite 分包警告；
   - **网关静态内存 LRU 缓存与实时 gzip 压缩（`scripts/media-gateway.mjs`）**：对不可变哈希静态产物启用 24 MB 内存缓存（含预压缩 gzip 字节），并对静态文本/词库分片及大 JSON 接口（`/api/chains`、`/api/local-history/browse` 等）自动流式 gzip 压缩，大幅降低手机 Wi-Fi 与电脑端加载传输量；

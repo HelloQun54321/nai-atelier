@@ -27,6 +27,12 @@ interface ChainEditorPreviewProps {
     onAddToStyleChain?: () => void;
     /** 反推当前预览图，结果追加到全局正面提示词。 */
     onReverseTag?: () => void;
+    /** 一键将当前预览图设为图生图底图继续迭代。 */
+    onSendToImg2Img?: () => void;
+    /** 一键增强（Enhance）当前预览图。 */
+    onOpenEnhance?: () => void;
+    /** 打开官方导演工具处理当前预览图。 */
+    onOpenDirectorTools?: () => void;
     getDownloadFilename: () => string;
     generationData?: ImageGenerationData;
     favorite?: CollectionTarget;
@@ -71,6 +77,9 @@ export const ChainEditorPreview: React.FC<ChainEditorPreviewProps> = ({
     savingArtistSample,
     onAddToStyleChain,
     onReverseTag,
+    onSendToImg2Img,
+    onOpenEnhance,
+    onOpenDirectorTools,
     getDownloadFilename,
     generationData,
     favorite,
@@ -185,6 +194,9 @@ export const ChainEditorPreview: React.FC<ChainEditorPreviewProps> = ({
                         savingArtistSample={savingArtistSample}
                         onAddToStyleChain={onAddToStyleChain}
                         onReverseTag={onReverseTag}
+                        onSendToImg2Img={onSendToImg2Img}
+                        onOpenEnhance={onOpenEnhance}
+                        onOpenDirectorTools={onOpenDirectorTools}
                     />
                 </PressRevealSurface>
 

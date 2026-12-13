@@ -1,6 +1,6 @@
 import { ImageEditOperation, NAIParams } from '../types';
 import { applyNaiModelSettings, DEFAULT_NAI_MODEL, getNaiModelFixedSettings, getRuntimeNaiModelInfo } from './naiModels';
-import { buildImageEditParameters, resolveImageEditModel, validateImageEditSampler } from './imageEdit';
+import { buildImageEditParameters, deriveExtraNoiseSeed, resolveImageEditModel, validateImageEditSampler } from './imageEdit';
 import { DEFAULT_NAI_RUNTIME, getNaiRuntimeModelCapability, NaiRuntimeConfig } from './naiRuntime';
 import { compileCharacterContent, withGenerationCharacters } from './characterPrompts';
 import { getGlobalPromptSectionKeys } from './promptUtils';
@@ -22,6 +22,7 @@ export interface NaiImageEditPayloadOptions {
   mask?: string;
   strength: number;
   noise: number;
+  colorCorrect?: boolean;
   focused?: boolean;
   minimumContextArea?: number;
   runtimeModels?: string[];
@@ -202,9 +203,10 @@ export const buildNaiImageEditPayload = (
       options.noise,
       options.focused === true,
       options.minimumContextArea,
+      options.colorCorrect === true,
     ),
-    // extra_noise_seed 与主 seed 同源；固定 seed（-1 由服务端随机）时无从派生，不发送
-    ...(seed >= 0 ? { extra_noise_seed: seed - 1 } : {}),
+    // extra_noise_seed 与主 seed 同源；固定 seed（-1 由服务端随机）时无从派生，不发送；seed=0 时回退 0 防负数
+    ...(seed >= 0 ? { extra_noise_seed: deriveExtraNoiseSeed(seed) } : {}),
     _local_edit_operation: options.operation,
   };
   return {

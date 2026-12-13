@@ -1,12 +1,12 @@
 import type { PromptToolbarSlot } from './PromptLibraryAccess';
 import { t, useLanguage } from '../services/i18n';
 import React, { useEffect, useRef, useState } from 'react';
-import { ClipboardPaste, Contrast, Eraser, ImagePlus, Images, Redo2, Undo2 } from 'lucide-react';
+import { ArrowLeftRight, ClipboardPaste, Contrast, Eraser, FlipHorizontal2, FlipVertical2, ImagePlus, Images, Lock, Paintbrush, PlusSquare, Redo2, RotateCcw, RotateCw, Trash2, Undo2, Unlock, WandSparkles } from 'lucide-react';
 import { CharacterParams, ImageEditCanvasExpansion, ImageEditOperation, ImageToImageSizeMode, LabImageEditDraft, LabSectionLockKey, LabSectionLocks, LocalGenItem, NAIParams, PromptChain } from '../types';
 import { DEFAULT_LAB_PAGE_LAYOUTS, LabPageLayout } from '../services/appearancePreferences';
 import { isNaiMediumModel, getRuntimeNaiModelInfo } from '../services/naiModels';
 import { useNaiRuntime } from '../services/naiRuntime';
-import { getImageToImageOutputDimensions, IMAGE_EDIT_MAX_DIMENSION, IMAGE_EDIT_MIN_DIMENSION, ImageEditNormalizationMode, isSameOutpaintExpansion, snapImageEditDimensions, validateImageEditDimensions } from '../services/imageEdit';
+import { getImageToImageOutputDimensions, IMAGE_EDIT_MAX_DIMENSION, IMAGE_EDIT_MIN_DIMENSION, ImageEditNormalizationMode, ImageQuickTransform, IMG2IMG_DIMENSION_PRESETS, isSameOutpaintExpansion, snapImageEditDimensions, validateImageEditDimensions } from '../services/imageEdit';
 import { ChainEditorParams } from './ChainEditorParams';
 import { ReferenceWorkspace } from './reference/ReferenceWorkspace';
 import { ImageEditCanvas, ImageEditCanvasProps } from './ImageEditCanvas';
@@ -66,6 +66,12 @@ interface ImageEditControlsProps {
   onSelectImageSource: (item: LocalGenItem, source: 'generated') => void;
   onStrengthChange: (value: number) => void;
   onNoiseChange: (value: number) => void;
+  onColorCorrectChange?: (value: boolean) => void;
+  onOpenPaintCanvas?: (startBlank?: boolean) => void;
+  paintLayerCount?: number;
+  onQuickTransformBaseImage?: (transform: ImageQuickTransform) => void;
+  onClearBaseImage?: () => void;
+  onOpenBaseDirectorTools?: () => void;
   onBrushSizeChange: (value: number) => void;
   onFocusedChange: (value: boolean) => void;
   onMinimumContextAreaChange: (value: number) => void;
@@ -89,7 +95,7 @@ const isModuleCollapsed = (layout: LabPageLayout, moduleId: keyof LabPageLayout[
 
 export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
   operation, draft, layout = DEFAULT_LAB_PAGE_LAYOUTS[operation], fileInputRef, canvasProps, latestTextToImageItem, selectableParams, strength, noise, brushSize, focused, minimumContextArea, tool, expansion, outpaintSourceSize, isBusy = false, safeMode = false, tagAssistEnabled, forceEmptySeed = false, onForceEmptySeedChange, enforceFreeStepLimit = true, apiKey, allChains = [], chainsLoading, chainsError, onRetryChains, showCharacterReference = false, canSaveCharacter = false, onSaveCharacter, baseImagePreview, notify,
-  onDraftChange, onFileChange, onPasteImage, onSelectImageSource, onStrengthChange, onNoiseChange, onBrushSizeChange, onFocusedChange,
+  onDraftChange, onFileChange, onPasteImage, onSelectImageSource, onStrengthChange, onNoiseChange, onColorCorrectChange, onOpenPaintCanvas, paintLayerCount = 0, onQuickTransformBaseImage, onClearBaseImage, onOpenBaseDirectorTools, onBrushSizeChange, onFocusedChange,
   onMinimumContextAreaChange, onToolChange, manualMaskEditing = false, onManualMaskEditingChange = () => undefined, onClearMask, onInvertMask, onUndo, onRedo, onExpansionChange, onApplyOutpaint, onResetFocusedRect = () => undefined, normalization = null, onNormalize = () => undefined,
   mobileTab = 'canvas', promptToolbarSlot, sectionLocks, onToggleSectionLock,
 }) => {
@@ -100,6 +106,7 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
   const [minimumContextValue, setMinimumContextValue] = useState(String(minimumContextArea));
   const [strengthDraft, setStrengthDraft] = useState<string | null>(null);
   const [noiseDraft, setNoiseDraft] = useState<string | null>(null);
+  const [lockCustomAspect, setLockCustomAspect] = useState(false);
   useEffect(() => { setBrushSizeValue(String(brushSize)); }, [brushSize]);
   useEffect(() => { setMinimumContextValue(String(minimumContextArea)); }, [minimumContextArea]);
   useEffect(() => { setStrengthDraft(null); }, [strength]);
@@ -290,25 +297,87 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
 
       <LabModuleSection moduleId="baseImage" label={t("底图与导入")} defaultCollapsed={isModuleCollapsed(layout, 'baseImage')} className={mobileTab === 'canvas' ? 'block' : 'hidden'}>
         <section className="space-y-3">
-          <div className="mb-3 flex items-center justify-between gap-3"><label className="text-sm font-semibold text-gray-800 dark:text-gray-100" title={draft.baseImageSource ? ({ history: t("历史图片"), inspiration: t("收藏库"), generated: t("文生图结果"), upload: t("本地上传"), clipboard: t("剪贴板图片") }[draft.baseImageSource]) : undefined}>{t("底图来源")}</label></div>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="mb-3 flex items-center justify-between gap-3"><label className="text-sm font-semibold text-gray-800 dark:text-gray-100" title={draft.baseImageSource ? ({ history: t("历史图片"), inspiration: t("收藏库"), generated: t("文生图结果"), upload: t("本地上传"), clipboard: t("剪贴板图片"), canvas: t("新建画布"), director: t("导演工具") }[draft.baseImageSource]) : undefined}>{t("底图来源")}</label></div>
+          <div className={operation === 'image-to-image' ? 'grid grid-cols-2 gap-2 sm:grid-cols-4' : 'grid grid-cols-3 gap-2'}>
             <input aria-label={t("上传当前模式底图")} ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={onFileChange} />
-            <button disabled={isBusy} type="button" onClick={() => fileInputRef.current?.click()} className="appearance-group flex h-10 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-gray-300 bg-white px-1 text-xs sm:gap-2 sm:px-3 font-semibold text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-60 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200"><ImagePlus className="h-4 w-4" />{t("上传图片")}</button>
-            <button disabled={isBusy || !latestTextToImageItem} type="button" onClick={() => latestTextToImageItem && onSelectImageSource(latestTextToImageItem, 'generated')} className="appearance-group flex h-10 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-gray-300 bg-white px-1 text-xs sm:gap-2 sm:px-3 font-semibold text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-45 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200" title={latestTextToImageItem ? operation === 'image-to-image' ? t("取用最新结果作为底图 · 保留当前配置") : t("取用最新结果及配置") : t("当前没有可用的文生图结果")}><Images className="h-4 w-4" />{t("文生图最新")}</button>
-            <button disabled={isBusy} type="button" onClick={onPasteImage} className="appearance-group flex h-10 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-gray-300 bg-white px-1 text-xs sm:gap-2 sm:px-3 font-semibold text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-45 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200" title={operation === 'image-to-image' ? t("粘贴图片 · Ctrl+V · 保留当前配置") : t("粘贴图片 · Ctrl+V · 带入图片配置")}><ClipboardPaste className="h-4 w-4" />{t("粘贴")}</button>
+            <button disabled={isBusy} type="button" onClick={() => fileInputRef.current?.click()} className="appearance-group flex h-10 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-gray-300 bg-white px-1 text-xs sm:gap-1.5 sm:px-2.5 font-semibold text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-60 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200"><ImagePlus className="h-4 w-4 shrink-0" />{t("上传图片")}</button>
+            <button disabled={isBusy || !latestTextToImageItem} type="button" onClick={() => latestTextToImageItem && onSelectImageSource(latestTextToImageItem, 'generated')} className="appearance-group flex h-10 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-gray-300 bg-white px-1 text-xs sm:gap-1.5 sm:px-2.5 font-semibold text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-45 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200" title={latestTextToImageItem ? operation === 'image-to-image' ? t("取用最新结果作为底图 · 保留当前配置") : t("取用最新结果及配置") : t("当前没有可用的文生图结果")}><Images className="h-4 w-4 shrink-0" />{t("文生图最新")}</button>
+            <button disabled={isBusy} type="button" onClick={onPasteImage} className="appearance-group flex h-10 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-gray-300 bg-white px-1 text-xs sm:gap-1.5 sm:px-2.5 font-semibold text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-45 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200" title={operation === 'image-to-image' ? t("粘贴图片 · Ctrl+V · 保留当前配置") : t("粘贴图片 · Ctrl+V · 带入图片配置")}><ClipboardPaste className="h-4 w-4 shrink-0" />{t("粘贴")}</button>
+            {operation === 'image-to-image' && onOpenPaintCanvas && (
+              <button disabled={isBusy || safeMode} type="button" onClick={() => onOpenPaintCanvas(true)} className="appearance-group flex h-10 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-gray-300 bg-white px-1 text-xs sm:gap-1.5 sm:px-2.5 font-semibold text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-45 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200"><PlusSquare className="h-4 w-4 shrink-0" />{t("新建画布")}</button>
+            )}
           </div>
           {operation === 'image-to-image' ? <>
             {baseImagePreview ? (
               <div className="appearance-media mt-4 overflow-hidden rounded-xl border border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-900">
-                <div className="relative flex items-center justify-center bg-black/5 p-3 dark:bg-black/20">
-                  <img src={baseImagePreview} alt={t("图生图底图")} className="max-h-64 w-auto max-w-full rounded-lg object-contain shadow" />
+                <div
+                  className="relative flex items-center justify-center p-3"
+                  data-safe-mode-work="true"
+                  style={{
+                    backgroundImage: 'linear-gradient(45deg, rgba(148,163,184,0.16) 25%, transparent 25%), linear-gradient(-45deg, rgba(148,163,184,0.16) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(148,163,184,0.16) 75%), linear-gradient(-45deg, transparent 75%, rgba(148,163,184,0.16) 75%)',
+                    backgroundSize: '16px 16px',
+                    backgroundPosition: '0 0, 0 8px, 8px -8px, -8px 0px',
+                  }}
+                >
+                  <img src={baseImagePreview} alt={t("图生图底图")} data-safe-mode-image="true" className="max-h-72 w-auto max-w-full rounded-lg object-contain shadow" />
                 </div>
-                <div className="flex items-center justify-between border-t border-gray-100 px-3 py-2 text-meta text-gray-500 dark:border-gray-800 dark:text-gray-400">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200/80 bg-white/90 px-3 py-2 dark:border-gray-800 dark:bg-gray-900/90">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {onOpenPaintCanvas && (
+                      <button
+                        type="button"
+                        disabled={isBusy || safeMode}
+                        onClick={() => onOpenPaintCanvas(false)}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-indigo-600 px-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <Paintbrush className="h-3.5 w-3.5" />
+                        <span>{t("画板编辑")}</span>
+                        {paintLayerCount > 1 && <span className="rounded bg-white/20 px-1 text-[10px] font-mono">{paintLayerCount}</span>}
+                      </button>
+                    )}
+                    {onOpenBaseDirectorTools && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={onOpenBaseDirectorTools}
+                        className="appearance-group inline-flex h-8 items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 text-xs font-semibold text-gray-700 transition hover:border-indigo-400 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-45 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+                      >
+                        <WandSparkles className="h-3.5 w-3.5" />
+                        <span>{t("导演工具")}</span>
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {onQuickTransformBaseImage && <>
+                      <button type="button" disabled={isBusy} onClick={() => onQuickTransformBaseImage('rotate-ccw')} title={t("逆时针旋转 90°")} aria-label={t("逆时针旋转 90°")} className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-600 transition hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-40 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"><RotateCcw className="h-3.5 w-3.5" /></button>
+                      <button type="button" disabled={isBusy} onClick={() => onQuickTransformBaseImage('rotate-cw')} title={t("顺时针旋转 90°")} aria-label={t("顺时针旋转 90°")} className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-600 transition hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-40 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"><RotateCw className="h-3.5 w-3.5" /></button>
+                      <button type="button" disabled={isBusy} onClick={() => onQuickTransformBaseImage('flip-h')} title={t("水平翻转")} aria-label={t("水平翻转")} className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-600 transition hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-40 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"><FlipHorizontal2 className="h-3.5 w-3.5" /></button>
+                      <button type="button" disabled={isBusy} onClick={() => onQuickTransformBaseImage('flip-v')} title={t("垂直翻转")} aria-label={t("垂直翻转")} className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-600 transition hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-40 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"><FlipVertical2 className="h-3.5 w-3.5" /></button>
+                    </>}
+                    {onClearBaseImage && (
+                      <button type="button" disabled={isBusy} onClick={onClearBaseImage} title={t("清空底图")} aria-label={t("清空底图")} className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 transition hover:border-red-300 hover:bg-red-50 hover:text-red-600 disabled:opacity-40 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400 dark:hover:border-red-800 dark:hover:bg-red-950/40 dark:hover:text-red-400"><Trash2 className="h-3.5 w-3.5" /></button>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center justify-between border-t border-gray-100 px-3 py-1.5 text-meta text-gray-500 dark:border-gray-800 dark:text-gray-400">
                   <span>{t("当前底图 · {0} × {1}", [canvasProps.width, canvasProps.height])}</span>
                 </div>
               </div>
             ) : (
-              <div className="appearance-group mt-4 rounded-lg border border-dashed border-gray-300 bg-white/70 px-3 py-3 text-center text-xs text-gray-500 dark:border-gray-700 dark:bg-gray-900/60 dark:text-gray-400">{t("选择底图")}</div>
+              <div className="appearance-group mt-4 flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-gray-300 bg-white/70 px-4 py-6 text-center text-xs text-gray-500 dark:border-gray-700 dark:bg-gray-900/60 dark:text-gray-400">
+                <span>{t("选择底图")}</span>
+                {onOpenPaintCanvas && (
+                  <button
+                    type="button"
+                    disabled={isBusy || safeMode}
+                    onClick={() => onOpenPaintCanvas(true)}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-indigo-300 bg-indigo-50/70 px-3 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-45 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
+                  >
+                    <Paintbrush className="h-3.5 w-3.5" />
+                    <span>{t("从空白画布起稿")}</span>
+                  </button>
+                )}
+              </div>
             )}
             <div className="hidden" aria-hidden="true"><canvas ref={canvasProps.imageCanvasRef} /></div>
           </> : operation === 'outpaint' && !manualMaskEditing ? (
@@ -495,6 +564,21 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
             </div>
             <input disabled={isBusy} type="range" min="0" max="1" step="0.01" aria-label="Noise" value={noise} onChange={event => { setNoiseDraft(null); onNoiseChange(Number(event.target.value)); }} className="w-full cursor-pointer accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-50" />
           </div>
+          {operation === 'image-to-image' && onColorCorrectChange && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(draft.colorCorrect)}
+              disabled={isBusy}
+              onClick={() => onColorCorrectChange(!draft.colorCorrect)}
+              className="appearance-group flex w-full items-center justify-between gap-3 rounded-lg border border-gray-200 bg-white px-3 py-2 text-left text-xs font-semibold text-gray-700 transition hover:border-indigo-300 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200 dark:hover:border-indigo-700"
+            >
+              <span>{t("色彩校正")}</span>
+              <span className={`relative h-5 w-9 flex-none rounded-full transition-colors ${draft.colorCorrect ? 'bg-indigo-500' : 'bg-gray-300 dark:bg-gray-700'}`}>
+                <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${draft.colorCorrect ? 'translate-x-4' : 'translate-x-0'}`} />
+              </span>
+            </button>
+          )}
           {(operation === 'inpaint' || (operation === 'outpaint' && manualMaskEditing)) && <>
             {operation === 'inpaint' && <label className="flex items-center justify-between gap-3 text-xs font-semibold text-gray-600 dark:text-gray-300"><span>{t("聚焦重绘")}</span><input disabled={isBusy || safeMode} type="checkbox" checked={focused} onChange={event => onFocusedChange(event.target.checked)} className="h-4 w-4 accent-amber-500" /></label>}
             {focused && <div className="space-y-2">
@@ -534,11 +618,100 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
               <option value="custom">{t("自定义尺寸")}</option>
             </select>
           </label>
-          {sizeMode === 'custom' && <div className="grid grid-cols-2 gap-2">
-            {(['width', 'height'] as const).map(dimension => <label key={dimension} className="flex items-center gap-2 text-gray-500 dark:text-gray-400">
-              {dimension === 'width' ? t("宽度") : t("高度")}
-              <input type="number" aria-label={t("图生图输出{0}", [dimension === 'width' ? t('宽度') : t('高度')])} min={IMAGE_EDIT_MIN_DIMENSION} max={IMAGE_EDIT_MAX_DIMENSION} step={IMAGE_EDIT_MIN_DIMENSION} disabled={isBusy} value={selectableParams[dimension]} onChange={event => onDraftChange({ params: { ...selectableParams, [dimension]: Number(event.target.value) } })} className="w-full min-w-0 rounded-lg border border-gray-200 bg-gray-50 px-2 py-1.5 font-mono outline-none focus:border-indigo-500 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-800" />
-            </label>)}
+          {sizeMode === 'custom' && <div className="space-y-2">
+            <div className="flex flex-wrap gap-1.5">
+              {IMG2IMG_DIMENSION_PRESETS.map(preset => {
+                const active = selectableParams.width === preset.width && selectableParams.height === preset.height;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => onDraftChange({ params: { ...selectableParams, width: preset.width, height: preset.height } })}
+                    className={`rounded-md border px-2 py-1 font-mono text-[11px] font-medium transition disabled:opacity-45 ${
+                      active
+                        ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/50 dark:text-indigo-200'
+                        : 'border-gray-200 bg-white text-gray-600 hover:border-indigo-300 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300'
+                    }`}
+                  >
+                    {preset.width}×{preset.height}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex items-center gap-1.5">
+              <label className="flex min-w-0 flex-1 items-center gap-1.5 text-gray-500 dark:text-gray-400">
+                <span className="shrink-0">{t("宽度")}</span>
+                <input
+                  type="number"
+                  aria-label={t("图生图输出{0}", [t('宽度')])}
+                  min={IMAGE_EDIT_MIN_DIMENSION}
+                  max={IMAGE_EDIT_MAX_DIMENSION}
+                  step={IMAGE_EDIT_MIN_DIMENSION}
+                  disabled={isBusy}
+                  value={selectableParams.width}
+                  onChange={event => {
+                    const nextW = Number(event.target.value);
+                    if (lockCustomAspect && canvasProps.width > 0 && canvasProps.height > 0 && nextW > 0) {
+                      const ratioH = Math.max(IMAGE_EDIT_MIN_DIMENSION, Math.min(IMAGE_EDIT_MAX_DIMENSION, Math.round((nextW * canvasProps.height / canvasProps.width) / 64) * 64));
+                      onDraftChange({ params: { ...selectableParams, width: nextW, height: ratioH } });
+                    } else {
+                      onDraftChange({ params: { ...selectableParams, width: nextW } });
+                    }
+                  }}
+                  className="w-full min-w-0 rounded-lg border border-gray-200 bg-gray-50 px-2 py-1.5 font-mono outline-none focus:border-indigo-500 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-800"
+                />
+              </label>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => onDraftChange({ params: { ...selectableParams, width: selectableParams.height, height: selectableParams.width } })}
+                title={t("互换宽高")}
+                aria-label={t("互换宽高")}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 transition hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-45 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5" />
+              </button>
+              <label className="flex min-w-0 flex-1 items-center gap-1.5 text-gray-500 dark:text-gray-400">
+                <span className="shrink-0">{t("高度")}</span>
+                <input
+                  type="number"
+                  aria-label={t("图生图输出{0}", [t('高度')])}
+                  min={IMAGE_EDIT_MIN_DIMENSION}
+                  max={IMAGE_EDIT_MAX_DIMENSION}
+                  step={IMAGE_EDIT_MIN_DIMENSION}
+                  disabled={isBusy}
+                  value={selectableParams.height}
+                  onChange={event => {
+                    const nextH = Number(event.target.value);
+                    if (lockCustomAspect && canvasProps.width > 0 && canvasProps.height > 0 && nextH > 0) {
+                      const ratioW = Math.max(IMAGE_EDIT_MIN_DIMENSION, Math.min(IMAGE_EDIT_MAX_DIMENSION, Math.round((nextH * canvasProps.width / canvasProps.height) / 64) * 64));
+                      onDraftChange({ params: { ...selectableParams, width: ratioW, height: nextH } });
+                    } else {
+                      onDraftChange({ params: { ...selectableParams, height: nextH } });
+                    }
+                  }}
+                  className="w-full min-w-0 rounded-lg border border-gray-200 bg-gray-50 px-2 py-1.5 font-mono outline-none focus:border-indigo-500 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-800"
+                />
+              </label>
+              {canvasProps.width > 0 && canvasProps.height > 0 && (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => setLockCustomAspect(v => !v)}
+                  title={lockCustomAspect ? t("已锁定底图比例") : t("锁定底图比例")}
+                  aria-label={lockCustomAspect ? t("已锁定底图比例") : t("锁定底图比例")}
+                  aria-pressed={lockCustomAspect}
+                  className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition disabled:opacity-45 ${
+                    lockCustomAspect
+                      ? 'border-indigo-500 bg-indigo-50 text-indigo-600 dark:border-indigo-400 dark:bg-indigo-950/50 dark:text-indigo-300'
+                      : 'border-gray-200 bg-white text-gray-500 hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300'
+                  }`}
+                >
+                  {lockCustomAspect ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+                </button>
+              )}
+            </div>
           </div>}
           {canvasProps.width > 0 && <div className="text-gray-500 dark:text-gray-400">{t("底图 {0} × {1} → 输出 {2} × {3}", [canvasProps.width, canvasProps.height, outputSize.width, outputSize.height])}</div>}
           {(() => {

@@ -230,8 +230,8 @@ export interface PromptSections {
 export type ImageEditOperation = 'image-to-image' | 'inpaint' | 'outpaint';
 export type ImageToImageSizeMode = 'original' | 'free' | 'custom';
 export type GenerationMode = 'text-to-image' | ImageEditOperation;
-/** 历史／灵感来源保留旧草稿与历史记录兼容；新底图入口使用上传、最新结果与剪贴板。 */
-export type ImageEditBaseImageSource = 'generated' | 'history' | 'upload' | 'inspiration' | 'clipboard';
+/** 历史／灵感来源保留旧草稿与历史记录兼容；新底图入口使用上传、最新结果、剪贴板、新建画布与导演工具。 */
+export type ImageEditBaseImageSource = 'generated' | 'history' | 'upload' | 'inspiration' | 'clipboard' | 'canvas' | 'director';
 
 export interface ImageEditCanvasExpansion {
   top: number;
@@ -246,6 +246,7 @@ export interface ImageEditMetadata {
   baseImageSource?: ImageEditBaseImageSource;
   strength?: number;
   noise?: number;
+  colorCorrect?: boolean;
   /** 旧版本把完整蒙版 Base64 直接写进历史；新记录只通过独立资产读取。 */
   maskData?: string;
   maskInverted?: boolean;
@@ -288,6 +289,7 @@ export interface LabImageEditDraft {
   maskRef?: string;
   strength: number;
   noise: number;
+  colorCorrect?: boolean;
   brushSize: number;
   focused: boolean;
   /** Focused Inpainting 的官方上下文像素值（32–96，旧版 0–1 值会在读取时转换）。 */

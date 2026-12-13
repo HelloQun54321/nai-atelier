@@ -182,7 +182,7 @@ export class GenerationJobs {
         if (job.descriptor.randomSeed) {
           const seed = crypto.getRandomValues(new Uint32Array(1))[0];
           payload.parameters.seed = seed;
-          if (payload.action !== 'generate') payload.parameters.extra_noise_seed = seed - 1;
+          if (payload.action !== 'generate') payload.parameters.extra_noise_seed = seed > 0 ? seed - 1 : 0;
         }
         job.preview = undefined;
         job.previewVersion++;

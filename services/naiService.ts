@@ -75,6 +75,7 @@ export interface GenerationJobEditInput {
   mask?: string;
   strength: number;
   noise: number;
+  colorCorrect?: boolean;
   focused?: boolean;
   focusedRect?: { x: number; y: number; width: number; height: number };
   minimumContextArea?: number;
@@ -140,14 +141,18 @@ export const buildGenerationJobDescriptor = async (input: GenerationJobDescripto
   if (!edit) throw new Error('缺少图片编辑参数');
   const focused = Boolean(edit.focused && input.operation === 'inpaint');
   const randomSeed = Boolean(input.forceEmptySeed) || params.seed === undefined || params.seed === null || params.seed === -1;
+  const preserveTransparency = input.operation === 'image-to-image'
+    && params.transparent === true
+    && getRuntimeNaiModelInfo(params.model, runtime).supportsTransparentBackground;
   const prepared = preparedEdit ?? await prepareImageEdit({
     operation: input.operation, image: edit.image, mask: edit.mask,
     focused, focusedRect: edit.focusedRect, minimumContextArea: edit.minimumContextArea,
+    preserveTransparency,
   });
   const requestParams = buildImageEditRequestParams(params, prepared, input.operation, edit.expansion);
   const payload = buildNaiImageEditPayload(input.prompt, input.negative, randomSeed ? { ...requestParams, seed: -1 } : requestParams, {
     operation: input.operation, image: prepared.image, mask: prepared.mask,
-    strength: edit.strength, noise: edit.noise, focused,
+    strength: edit.strength, noise: edit.noise, colorCorrect: edit.colorCorrect === true, focused,
     minimumContextArea: edit.minimumContextArea,
     runtimeModels: runtime.models, runtime, stream,
   });

@@ -14,8 +14,8 @@ import { cancelGenerationJob, type GenerationJobDescriptor, type GenerationJobSt
 import { getGenerationQueue, setGenerationQueuePaused, setGenerationInterval, type GenerationPlacement, type GenerationQueueSnapshot } from '../services/generationTask';
 import { AgentDraftReview } from './AgentDraftReview';
 
-import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { GenerationMode, ImageEditMetadata, ImageEditOperation, LabSectionLockKey, LabSectionLocks, PromptChain, PromptModule, CharacterParams, NAIParams, LocalGenItem, PromptAgentDraft, PromptAgentGenerationResult, LabImageEditDraft, LabWorkspaceSession, PromptSections } from '../types';
+import React, { Suspense, useState, useEffect, useRef, useMemo } from 'react';
+import { GenerationMode, ImageEditBaseImageSource, ImageEditMetadata, ImageEditOperation, LabSectionLockKey, LabSectionLocks, PromptChain, PromptModule, CharacterParams, NAIParams, LocalGenItem, PromptAgentDraft, PromptAgentGenerationResult, LabImageEditDraft, LabWorkspaceSession, PromptSections } from '../types';
 import { compilePrompt, getEditableGlobalNegative, getEditableGlobalPrompt } from '../services/promptUtils';
 import { buildGenerationJobDescriptor } from '../services/naiService';
 import { localHistory } from '../services/localHistory';
@@ -63,6 +63,11 @@ import { normalizePromptPunctuation, proofreadPrompt } from '../services/tagProo
 import { UNTESTED_CHAIN_TAG, WorkspaceChrome } from './DesignSystem';
 import { ChainEditorHeader, type LabProofreadCorrectionItem, type LabProofreadSummary } from './chain/ChainEditorHeader';
 import { buildLabCopySnapshot, describeLabCopySelection } from '../services/labCopyConfig';
+import { scaleImageDataUrlForEnhance } from '../services/naiEnhance';
+import type { EnhanceSubmitConfig } from './EnhanceImageModal';
+
+const DirectorToolsModal = React.lazy(() => import('./DirectorToolsModal').then(m => ({ default: m.DirectorToolsModal })));
+const EnhanceImageModal = React.lazy(() => import('./EnhanceImageModal').then(m => ({ default: m.EnhanceImageModal })));
 import { areAllLabSectionsLocked, countLockedCharacters, formatLockedNoticeSuffix, hasAnyLabLock, hasPreservedLocks, mergeImageEditDraftWithLocks, mergeParamsWithLocks, mergeTextToImageWithLocks, normalizeLabSectionLocks } from '../services/labLocks';
 import { ChainEditorPromptInputs } from './chain/ChainEditorPromptInputs';
 import { buildPromptSampleDraft, getPromptSampleSettings, type PromptSampleBridge, type PromptSampleDraft } from '../services/promptSampleSettings';
@@ -179,6 +184,17 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     // 反推入口：预览图与放大图的操作条带图打开；文生图、图生图的顶栏入口打开空面板，由用户自行上传图片。
     const [reverseTagImage, setReverseTagImage] = useState<string | null>(null);
     const [reverseTagOpen, setReverseTagOpen] = useState(false);
+    // 导演工具与一键增强（Enhance）浮层状态
+    const [directorModal, setDirectorModal] = useState<{ imageUrl: string; width: number; height: number } | null>(null);
+    const [enhanceModal, setEnhanceModal] = useState<{
+        imageUrl: string;
+        width: number;
+        height: number;
+        parentHistoryId?: string;
+        prompt: string;
+        negativePrompt: string;
+        params: NAIParams;
+    } | null>(null);
 
     // --- Testing State ---
     const [activeModules, setActiveModules] = useState<Record<string, boolean>>({});
@@ -1824,7 +1840,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             // 光标在输入框内时，仅接管“纯图片（不含纯文本）”以便直接导入，绝不劫持文字或 JSON 粘贴。
             if (!imageFile || hasPastedPlainText(event.clipboardData)) return;
         }
-        if (reverseTagOpen || lightboxImg || agentProposal) return;
+        if (reverseTagOpen || lightboxImg || agentProposal || directorModal || enhanceModal) return;
         const importPopoverOpen = Boolean(document.querySelector('[data-import-metadata-popover="true"]'));
         const otherDialog = Array.from(document.querySelectorAll('[role="dialog"]'))
             .some(dialog => !dialog.querySelector('[data-import-metadata-popover="true"]') && !dialog.hasAttribute('data-import-metadata-popover'));
@@ -1970,7 +1986,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         if (event.defaultPrevented || event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)) return;
         const key = event.key.toLowerCase();
         if (key !== 'z' && key !== 'y') return;
-        if (modeTransitionRef.current || reverseTagOpen || lightboxImg || agentProposal) return;
+        if (modeTransitionRef.current || reverseTagOpen || lightboxImg || agentProposal || directorModal || enhanceModal) return;
         if (document.querySelector('[role="dialog"]')) return;
         if (isTextPasteTarget(event.target)) {
             const inPromptField = event.target instanceof Element && Boolean(event.target.closest('[data-lab-prompt-field="true"]'));
@@ -2946,10 +2962,14 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         if (!options?.placement) setPreparingStage('preparing_references');
         try {
             try {
+                const preserveTransparency = request.operation === 'image-to-image'
+                    && editParamsSource.transparent === true
+                    && getRuntimeNaiModelInfo(editParamsSource.model, naiRuntimeConfig || DEFAULT_NAI_RUNTIME).supportsTransparentBackground;
                 preparedEdit = await prepareImageEdit({
                     operation: request.operation, image: request.image, mask: request.mask,
                     focused: Boolean(request.focused && request.operation === 'inpaint'),
                     focusedRect: request.focusedRect, minimumContextArea: request.minimumContextArea,
+                    preserveTransparency,
                 });
             } catch {
                 const message = '无法准备图片编辑底图或蒙版';
@@ -3037,13 +3057,14 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                         operation: request.operation,
                         parentHistoryId: request.parentHistoryId,
                         baseImageSource: request.baseImageSource || (request.parentHistoryId ? 'history' : 'generated'),
-                        strength: request.strength, noise: request.noise, focused: request.focused,
+                        strength: request.strength, noise: request.noise, colorCorrect: request.colorCorrect, focused: request.focused,
                         minimumContextArea: request.minimumContextArea, focusedArea: request.focusedRect,
                         contextArea: request.minimumContextArea, canvasExpansion: request.expansion, promptSource: request.promptSource,
                     },
                 },
                 edit: {
                     image: request.image, mask: request.mask, strength: request.strength, noise: request.noise,
+                    colorCorrect: request.colorCorrect,
                     focused: request.focused, focusedRect: request.focusedRect,
                     minimumContextArea: request.minimumContextArea, expansion: request.expansion,
                 },
@@ -3064,6 +3085,158 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             generationInFlightRef.current = false;
             if (mountedRef.current) setIsGenerating(false);
         }
+    };
+
+    /** 读取图片原始像素尺寸（用于导演工具与 Enhance 弹窗，避免依赖历史字段缺省）。 */
+    const probeImageDimensions = async (imageUrl: string, fallbackWidth: number, fallbackHeight: number): Promise<{ width: number; height: number }> => {
+        try {
+            const response = await fetch(imageUrl);
+            if (!response.ok) return { width: fallbackWidth, height: fallbackHeight };
+            const blob = await response.blob();
+            if (typeof createImageBitmap === 'function') {
+                const bitmap = await createImageBitmap(blob);
+                const size = { width: bitmap.width || fallbackWidth, height: bitmap.height || fallbackHeight };
+                bitmap.close();
+                return size;
+            }
+        } catch { /* 读取失败时退回参数尺寸 */ }
+        return { width: fallbackWidth, height: fallbackHeight };
+    };
+
+    /** 单独清空当前编辑模式的底图，保留用户的提示词、角色、参考与参数。 */
+    const handleClearEditBaseImage = async (operation: ImageEditOperation) => {
+        cancelPendingMaskSave();
+        editBaseResolveRevisionRef.current += 1;
+        const currentDraft = workspaceSession.edits[operation];
+        await Promise.all([
+            deleteLabWorkspaceAsset(getLabWorkspaceAssetId(workspaceKey, operation, 'base')).catch(() => undefined),
+            deleteLabWorkspaceAsset(getLabWorkspaceAssetId(workspaceKey, operation, 'mask')).catch(() => undefined),
+            currentDraft?.resultImageRef ? deleteLabWorkspaceAsset(currentDraft.resultImageRef).catch(() => undefined) : Promise.resolve(),
+        ]);
+        if (!mountedRef.current) return;
+        updateEditDraft(operation, {
+            baseImageRef: undefined,
+            baseImageSource: undefined,
+            parentHistoryId: undefined,
+            maskRef: undefined,
+            maskData: undefined,
+            focusedRect: undefined,
+            expansion: { top: 0, right: 0, bottom: 0, left: 0 },
+            appliedExpansion: undefined,
+            resultImageRef: undefined,
+        });
+        if (activeEditOperationRef.current === operation) {
+            setImageEditBaseImage(null);
+            setImageEditMaskData(undefined);
+            setImageEditPreviewImage(null);
+            setImageEditBaseVersion(previous => previous + 1);
+            setImageEditBaseLoading(false);
+        }
+    };
+
+    /** 将任意预览图或导演工具结果一键送入图生图作为底图，严守「不覆盖图生图词参」原则。 */
+    const handleSendImageToImg2Img = async (imageUrl: string, parentHistoryId?: string, source: ImageEditBaseImageSource = parentHistoryId ? 'history' : 'generated') => {
+        if (!imageUrl || modeSwitchLocked) return;
+        try {
+            let dataUrl = imageUrl;
+            if (!imageUrl.startsWith('data:')) {
+                const response = await fetch(imageUrl);
+                if (!response.ok) throw new Error(`读取图片失败（${response.status}）`);
+                dataUrl = await blobToDataUrl(await response.blob());
+            }
+            cancelPendingMaskSave();
+            const changeRevision = ++editBaseResolveRevisionRef.current;
+            const ref = await dataUrlToWorkspaceAsset(dataUrl, getLabWorkspaceAssetId(workspaceKey, 'image-to-image', 'base'));
+            if (changeRevision !== editBaseResolveRevisionRef.current || !mountedRef.current) return;
+            await deleteLabWorkspaceAsset(getLabWorkspaceAssetId(workspaceKey, 'image-to-image', 'mask')).catch(() => undefined);
+            const previousResultRef = workspaceSession.edits['image-to-image']?.resultImageRef;
+            updateWorkspace(previous => ({
+                ...previous,
+                activeMode: 'image-to-image',
+                edits: {
+                    ...previous.edits,
+                    'image-to-image': {
+                        ...previous.edits['image-to-image'],
+                        baseImageRef: ref,
+                        baseImageSource: source,
+                        parentHistoryId: (source === 'upload' || source === 'inspiration' || source === 'clipboard' || source === 'canvas' || source === 'director') ? undefined : parentHistoryId,
+                        maskRef: undefined,
+                        focusedRect: undefined,
+                        resultImageRef: undefined,
+                    },
+                },
+            }));
+            if (previousResultRef) {
+                void deleteLabWorkspaceAsset(previousResultRef).catch(() => undefined);
+            }
+            setImageEditBaseImage(dataUrl);
+            setImageEditBaseVersion(previous => previous + 1);
+            setImageEditMaskData(undefined);
+            setImageEditPreviewImage(null);
+            setImageEditBaseLoading(false);
+            setLightboxImg(null);
+            notify(t('已设为图生图底图'), 'success');
+        } catch (err) {
+            notify(err instanceof Error ? err.message : t('设为图生图底图失败'), 'error');
+        }
+    };
+
+    const handleOpenDirectorTools = (imageUrl: string, fallbackWidth?: number, fallbackHeight?: number) => {
+        if (!imageUrl) return;
+        const w = fallbackWidth || activeEditDraft?.params.width || params.width || 832;
+        const h = fallbackHeight || activeEditDraft?.params.height || params.height || 1216;
+        setLightboxImg(null);
+        setDirectorModal({ imageUrl, width: w, height: h });
+        void probeImageDimensions(imageUrl, w, h).then(size => {
+            setDirectorModal(prev => (prev && prev.imageUrl === imageUrl ? { ...prev, ...size } : prev));
+        });
+    };
+
+    const handleOpenEnhance = (imageUrl: string, item?: LocalGenItem | null) => {
+        if (!imageUrl) return;
+        const sourceParams = normalizeParams(item?.params || activeEditDraft?.params || params);
+        const sourcePrompt = item?.prompt ?? (activeEditDraft ? activeEditDraft.prompt : finalPrompt);
+        const sourceNegative = item?.negativePrompt ?? (activeEditDraft ? activeEditDraft.negativePrompt : negativePrompt);
+        const w = sourceParams.width || 832;
+        const h = sourceParams.height || 1216;
+        setLightboxImg(null);
+        setEnhanceModal({
+            imageUrl,
+            width: w,
+            height: h,
+            parentHistoryId: item?.id,
+            prompt: sourcePrompt,
+            negativePrompt: sourceNegative,
+            params: sourceParams,
+        });
+        void probeImageDimensions(imageUrl, w, h).then(size => {
+            setEnhanceModal(prev => (prev && prev.imageUrl === imageUrl ? { ...prev, ...size } : prev));
+        });
+    };
+
+    const handleSubmitEnhance = async (config: EnhanceSubmitConfig) => {
+        const target = enhanceModal;
+        if (!target) return;
+        const preserveTransparency = target.params.transparent === true
+            && getRuntimeNaiModelInfo(target.params.model, naiRuntimeConfig || DEFAULT_NAI_RUNTIME).supportsTransparentBackground;
+        const scaled = await scaleImageDataUrlForEnhance(target.imageUrl, config.width, config.height, preserveTransparency);
+        const nextParams: NAIParams = { ...target.params, width: scaled.width, height: scaled.height };
+        setEnhanceModal(null);
+        await handleImageEditGenerate({
+            operation: 'image-to-image',
+            image: scaled.dataUrl,
+            canvasWidth: scaled.width,
+            canvasHeight: scaled.height,
+            params: nextParams,
+            parentHistoryId: target.parentHistoryId,
+            baseImageSource: target.parentHistoryId ? 'history' : 'generated',
+            strength: config.strength,
+            noise: config.noise,
+            colorCorrect: config.colorCorrect,
+            prompt: target.prompt,
+            negativePrompt: target.negativePrompt,
+            promptSource: 'history',
+        }, { params: nextParams });
     };
 
     /** 后台任务保存编辑结果后，把它作为当前模式的结果资产留出预览入口。 */
@@ -4063,6 +4236,9 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                     onSaveArtistSample={canSaveArtistSample(displayedPreviewItem, artistSampleTarget) ? () => { void handleSaveArtistSample(); } : undefined}
                     savingArtistSample={savingArtistSample}
                     onReverseTag={displayedPreviewImage ? () => { setReverseTagImage(displayedPreviewImage); setReverseTagOpen(true); } : undefined}
+                    onSendToImg2Img={displayedPreviewImage ? () => { void handleSendImageToImg2Img(displayedPreviewImage, displayedPreviewItem?.id); } : undefined}
+                    onOpenEnhance={displayedPreviewImage ? () => handleOpenEnhance(displayedPreviewImage, displayedPreviewItem) : undefined}
+                    onOpenDirectorTools={displayedPreviewImage ? () => handleOpenDirectorTools(displayedPreviewImage, displayedPreviewItem?.params?.width, displayedPreviewItem?.params?.height) : undefined}
                     getDownloadFilename={getDownloadFilename}
                     hideCoverActions={isPlayground}
                     canNavigateHistory={previewHistory.length > 1 && (!isPlayground || isExtraPlaygroundDraft || Boolean(displayedPreviewImage))}
@@ -4125,6 +4301,11 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 onRemoveCurrentHistory={() => { void handleRemoveCurrentHistory(imageEditPreviewItem); }}
                 onClearHistoryGroup={handleClearHistoryGroup}
                 onAddToStyleChain={imageEditPreviewItem && !isSystemManagedHistorySource(imageEditPreviewItem.sourceChainId) ? () => handleOpenLinkStyleChain(imageEditPreviewItem) : undefined}
+                onSendToImg2Img={imageEditPreviewImage ? () => { void handleSendImageToImg2Img(imageEditPreviewImage, imageEditPreviewItem?.id); } : undefined}
+                onOpenEnhance={imageEditPreviewImage ? () => handleOpenEnhance(imageEditPreviewImage, imageEditPreviewItem) : undefined}
+                onOpenDirectorTools={imageEditPreviewImage ? () => handleOpenDirectorTools(imageEditPreviewImage, imageEditPreviewItem?.params?.width, imageEditPreviewItem?.params?.height) : undefined}
+                onClearBaseImage={() => handleClearEditBaseImage(activeEditOperation)}
+                onOpenBaseDirectorTools={(imageUrl, w, h) => handleOpenDirectorTools(imageUrl, w, h)}
                 apiKey={apiKey}
                 allChains={allChains}
                 chainsLoading={chainsLoading}
@@ -4199,7 +4380,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                     updateEditDraft(activeEditOperation, {
                         baseImageRef: ref,
                         baseImageSource: source,
-                        parentHistoryId: (source === 'upload' || source === 'inspiration' || source === 'clipboard') ? undefined : parentHistoryId,
+                        parentHistoryId: (source === 'upload' || source === 'inspiration' || source === 'clipboard' || source === 'canvas' || source === 'director') ? undefined : parentHistoryId,
                         maskRef: undefined,
                         maskData: undefined,
                         expansion: { top: 0, right: 0, bottom: 0, left: 0 },
@@ -4290,6 +4471,9 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                         onSaveArtistSample={canSaveArtistSample(lightboxItem || undefined, artistSampleTarget) ? () => { void handleSaveArtistSample(lightboxItem || undefined); } : undefined}
                         savingArtistSample={savingArtistSample}
                         onReverseTag={() => { setReverseTagImage(lightboxImg); setReverseTagOpen(true); }}
+                        onSendToImg2Img={() => { void handleSendImageToImg2Img(lightboxImg, lightboxItem?.id); }}
+                        onOpenEnhance={() => handleOpenEnhance(lightboxImg, lightboxItem)}
+                        onOpenDirectorTools={() => handleOpenDirectorTools(lightboxImg, lightboxItem?.params?.width, lightboxItem?.params?.height)}
                         onBack={() => setLightboxImg(null)}
                         backButtonRef={lightboxCloseBtnRef}
                     />
@@ -4353,6 +4537,43 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                     setReverseTagImage(null);
                 }}
             /></ImagePreviewPortal>}
+
+            {directorModal && (
+                <ImagePreviewPortal>
+                    <Suspense fallback={null}>
+                        <DirectorToolsModal
+                            open
+                            imageUrl={directorModal.imageUrl}
+                            sourceWidth={directorModal.width}
+                            sourceHeight={directorModal.height}
+                            apiKey={apiKey}
+                            opusActive={opusSubscriptionActive}
+                            perUseChannel={perUseChannel}
+                            notify={notify}
+                            onClose={() => setDirectorModal(null)}
+                            onUseAsBaseImage={(dataUrl) => handleSendImageToImg2Img(dataUrl, undefined, 'director')}
+                        />
+                    </Suspense>
+                </ImagePreviewPortal>
+            )}
+
+            {enhanceModal && (
+                <Suspense fallback={null}>
+                    <EnhanceImageModal
+                        open
+                        imageUrl={enhanceModal.imageUrl}
+                        sourceWidth={enhanceModal.width}
+                        sourceHeight={enhanceModal.height}
+                        params={enhanceModal.params}
+                        opusTier={opusSubscriptionActive ? novelaiSubscription?.tier : 0}
+                        opusUsageExhausted={opusUsageExhausted}
+                        perUseChannel={perUseChannel}
+                        isBusy={isGenerating || externalGenerationBusy}
+                        onClose={() => setEnhanceModal(null)}
+                        onSubmit={handleSubmitEnhance}
+                    />
+                </Suspense>
+            )}
 
             <HistoryLinkChainDialog
                 open={Boolean(linkStyleTarget)}

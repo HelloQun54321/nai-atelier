@@ -1,6 +1,6 @@
 import { t, useLanguage } from '../services/i18n';
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, Check, Image, ImageMinus, ImagePlus, Layers, ListX, LoaderCircle, Maximize2, Palette } from 'lucide-react';
+import { ArrowLeft, Check, Image, ImageMinus, ImagePlus, ImageUp, Layers, ListX, LoaderCircle, Maximize2, Palette, Sparkles, WandSparkles } from 'lucide-react';
 import { IMAGE_CARD_ACTION_CLASS, IMAGE_CARD_ACTION_TONE, ImageShareActions } from './ImageShareActions';
 import { useConfirmDialog } from './ConfirmDialog';
 import { NAI_UPSCALE_FACTOR, downloadUpscaledImage, upscaleConfirmMessage, upscaleCostHint, upscaleHistoryImage, upscaleSupported } from '../services/naiUpscale';
@@ -44,6 +44,12 @@ interface Props {
   onAddToStyleChain?: () => void;
   /** 实验室的反推入口：对当前预览的图跑本地模型，结果追加到全局正面提示词。 */
   onReverseTag?: () => void;
+  /** 一键将当前预览图设为图生图底图继续迭代。 */
+  onSendToImg2Img?: () => void;
+  /** 一键增强（Enhance）当前预览图。 */
+  onOpenEnhance?: () => void;
+  /** 打开官方导演工具（Director Tools）处理当前预览图。 */
+  onOpenDirectorTools?: () => void;
   onBack?: () => void;
   backButtonRef?: React.Ref<HTMLButtonElement>;
   /** 已入库的历史记录 ID；有值才显示官方放大，未入库的临时图无从取原图。 */
@@ -54,7 +60,7 @@ interface Props {
 /** 小图与大图共用操作位置、紧凑尺寸及权限，仅大图增加返回入口。 */
 export const ImagePreviewActions: React.FC<Props> = ({
   imageUrl, filename, generationData, favorite, notify, canManageHistoryGroup, onRemoveCurrentHistory, onClearHistoryGroup,
-  onSetCover, isUploading = false, onSaveArtistSample, savingArtistSample = false, onAddToStyleChain, onReverseTag, onBack, backButtonRef,
+  onSetCover, isUploading = false, onSaveArtistSample, savingArtistSample = false, onAddToStyleChain, onReverseTag, onSendToImg2Img, onOpenEnhance, onOpenDirectorTools, onBack, backButtonRef,
   historyId, historyCreatedAt,
 }) => {
   useLanguage();
@@ -150,6 +156,15 @@ export const ImagePreviewActions: React.FC<Props> = ({
     </div>}
     {imageUrl && <div data-card-action="true" className="image-preview-action-group image-preview-action-group-right absolute top-4 right-4 z-30 gap-2" onClick={event => event.stopPropagation()}>
       <ImageShareActions imageUrl={imageUrl} generationData={generationData} favorite={favorite} filename={filename} notify={notify} variant="card" className="flex-col" revealClassName={visibility} />
+      {onSendToImg2Img && <button type="button" onClick={onSendToImg2Img} aria-label={t('设为图生图底图')} title={t('设为图生图底图')} className={`${visibility} ${IMAGE_PREVIEW_BUTTON_CLASS} ${IMAGE_CARD_ACTION_TONE.primary}`}>
+        <ImageUp className="h-4 w-4" />
+      </button>}
+      {onOpenEnhance && <button type="button" onClick={onOpenEnhance} aria-label={t('增强（Enhance）')} title={t('增强（Enhance）')} className={`${visibility} ${IMAGE_PREVIEW_BUTTON_CLASS}`}>
+        <Sparkles className="h-4 w-4" />
+      </button>}
+      {onOpenDirectorTools && <button type="button" onClick={onOpenDirectorTools} aria-label={t('导演工具')} title={t('导演工具')} className={`${visibility} ${IMAGE_PREVIEW_BUTTON_CLASS}`}>
+        <WandSparkles className="h-4 w-4" />
+      </button>}
       {imageUrl && upscaleReady && <button type="button" onClick={() => void handleUpscale()} disabled={upscaling} aria-busy={upscaling} aria-label={t('官方放大 {0} 倍', [String(NAI_UPSCALE_FACTOR)])} title={upscaleCostHint(generationData?.params?.width, generationData?.params?.height)} className={`${visibility} ${IMAGE_PREVIEW_BUTTON_CLASS}`}>
         {upscaling ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Maximize2 className="h-4 w-4" />}
       </button>}
