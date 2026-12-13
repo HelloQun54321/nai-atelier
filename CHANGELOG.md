@@ -1,4 +1,7 @@
 ## 2026-12-14
+- 收紧桌面端顶部标签栏与页面工具栏高度，减少双层顶栏垂直占用（`components/workspaceTabBar.css`、`index.css`、`components/themeDetails.css`、`components/PixivGallery.css`、`components/DesignSystem.tsx`）：
+  - 桌面端标签栏由 `36px` 收紧至 `32px`（停靠创作助手顶边同步贴齐），标准密度工具栏由 `56px` 收紧至 `46px`（舒适 `50px` / 紧凑 `42px`），栏内控件统一按 `34px`（`32–36px`）对齐；
+  - 同步收紧液态玻璃悬浮工具栏上下外边距与首行列表顶距，释放约 30px 垂直图库与画布视野；手机端（`<768px`）保持原触控友好高度不变。
 - 修复 AITag 详情面板在占位预览态点击「保存到风格串」或「导入实验室」误报「没有可导入的图片元数据」的问题（`components/AitagGallery.tsx`）：为 `getDetail` 补上在途请求去重，并在单图保存/导入缺元数据时自动等待并复用当前正在拉取的完整详情（已有元数据时仍保持同步直通）。
 
 ## 2026-12-13

@@ -1,14 +1,14 @@
 .workspace-tabbar {
   position: relative;
   display: none;
-  height: 36px;
+  height: var(--workspace-tabbar-height, 32px);
   width: 100%;
   max-width: 100%;
   min-width: 0;
   flex: none;
   align-items: flex-end;
   gap: 4px;
-  padding: 4px 8px 0;
+  padding: 3px 8px 0;
   overflow: hidden;
   border-bottom: 1px solid rgb(229 231 235 / 0.9);
   background: rgb(243 244 246 / 0.85);
@@ -44,14 +44,14 @@
 .workspace-tab {
   position: relative;
   display: inline-flex;
-  height: 31px;
+  height: 28px;
   min-width: 96px;
   max-width: 196px;
   flex: 0 1 168px;
   align-items: center;
   gap: 6px;
   padding: 0 8px 0 10px;
-  border-radius: 9px 9px 0 0;
+  border-radius: 8px 8px 0 0;
   border: 1px solid transparent;
   border-bottom: none;
   color: rgb(75 85 99);
@@ -80,7 +80,7 @@
 .workspace-tab[data-active='true'] {
   z-index: 2;
   margin-bottom: -1px;
-  height: 32px;
+  height: 29px;
   padding-bottom: 1px;
   color: rgb(17 24 39);
   font-weight: 600;
@@ -159,12 +159,12 @@
 
 .workspace-tab-add {
   display: inline-flex;
-  height: 26px;
-  width: 26px;
+  height: 24px;
+  width: 24px;
   flex: none;
   align-items: center;
   justify-content: center;
-  margin-bottom: 3px;
+  margin-bottom: 2px;
   border-radius: 7px;
   color: rgb(107 114 128);
   transition: background-color 120ms ease, color 120ms ease;

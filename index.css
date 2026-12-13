@@ -767,6 +767,49 @@ html[data-density='comfortable'] { --spacing: 0.275rem; --workspace-toolbar-heig
 html[data-density='standard'] { --spacing: 0.25rem; --workspace-toolbar-height: 56px; --nai-sidebar-item-height: 34px; --nai-sidebar-item-gap: 2px; }
 html[data-density='compact'] { --spacing: 0.225rem; --workspace-toolbar-height: 52px; --nai-sidebar-item-height: 28px; --nai-sidebar-item-gap: 1px; }
 
+/* 桌面端引入顶部标签栏后收紧双层顶栏总高，落入 Chrome/Figma 黄金比例（~78-87px）；手机端仍维持 52-60px 触控友好尺寸。 */
+@media (min-width: 768px) {
+  :root {
+    --workspace-tabbar-height: 32px;
+    --workspace-toolbar-height: 46px;
+    --workspace-toolbar-control-height: 34px;
+  }
+  html[data-density='comfortable'] {
+    --workspace-toolbar-height: 50px;
+    --workspace-toolbar-control-height: 36px;
+  }
+  html[data-density='standard'] {
+    --workspace-toolbar-height: 46px;
+    --workspace-toolbar-control-height: 34px;
+  }
+  html[data-density='compact'] {
+    --workspace-toolbar-height: 42px;
+    --workspace-toolbar-control-height: 32px;
+  }
+  .workspace-command-bar :is(
+    button[data-appearance='control'],
+    a[data-appearance='control'],
+    select.h-10,
+    .toolbar-search-field > input,
+    .generation-mode-nav > button
+  ):not(.appearance-popover *) {
+    height: var(--workspace-toolbar-control-height, 34px);
+    min-height: 0;
+  }
+  .workspace-command-bar :is(button.h-10.w-10, a.h-10.w-10):not(.appearance-popover *) {
+    height: var(--workspace-toolbar-control-height, 34px);
+    width: var(--workspace-toolbar-control-height, 34px);
+    min-height: 0;
+  }
+  .workspace-command-bar [role='tablist']:not(.appearance-popover *) > button {
+    height: calc(var(--workspace-toolbar-control-height, 34px) - 4px);
+    min-height: 0;
+  }
+  .workspace-command-bar .toolbar-search-field {
+    min-height: var(--workspace-toolbar-control-height, 34px);
+  }
+}
+
 html[data-corners='soft'] {
   --radius-xs: 0.25rem;
   --radius-sm: 0.45rem;
@@ -1234,11 +1277,11 @@ html:root .chain-editor-workspace .workspace-mode-tabs[data-topbar-collapsed='tr
 
 @media (min-width: 1024px) {
   .agent-panel {
-    top: var(--workspace-tabbar-height, 36px);
+    top: var(--workspace-tabbar-height, 32px);
     bottom: 0;
     right: 0;
     left: auto;
-    height: calc(100% - var(--workspace-tabbar-height, 36px));
+    height: calc(100% - var(--workspace-tabbar-height, 32px));
     width: var(--agent-docked-width, var(--agent-width, 520px));
     border-top-width: 0;
     border-left-width: 1px;

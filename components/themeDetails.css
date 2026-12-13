@@ -80,6 +80,10 @@ html[data-surfaces='translucent'] .workspace-fixed-pane { margin-top: var(--work
 @media (min-width: 768px) {
   .workspace-scroll-viewport[class~='md:p-5'] { --workspace-scroll-gutter: calc(var(--spacing) * 5); }
   .workspace-scroll-viewport[class~='md:p-6'] { --workspace-scroll-gutter: calc(var(--spacing) * 6); }
+  /* 液态玻璃顶栏已自带上下外边距，滚动区顶部不再叠加大段留白，让首行图片紧致承接。 */
+  html[data-theme-material='glass'][data-surfaces='translucent'] .workspace-scroll-viewport {
+    --workspace-scroll-gutter: 10px;
+  }
 }
 @media (min-width: 1024px) {
   html[data-surfaces='translucent'] .aitag-detail-panel { margin-top: var(--workspace-chrome-height, 0px); }
@@ -509,9 +513,9 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
   }
   html[data-theme-material='glass'] .workspace-category-navigation { margin-bottom: var(--nai-chrome-inset, 8px); }
   html[data-theme-material='glass'] .workspace-command-bar {
-    margin: var(--nai-chrome-inset, 8px);
+    margin: 5px var(--nai-chrome-inset, 8px) 4px;
     border-width: 1px;
-    border-radius: var(--nai-panel-radius, 24px);
+    border-radius: var(--nai-panel-radius, 22px);
   }
   html[data-theme-material='glass'] .workspace-sub-bar {
     margin: 0 var(--nai-chrome-inset, 8px) var(--nai-chrome-inset, 8px);

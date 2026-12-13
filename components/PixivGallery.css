@@ -106,8 +106,8 @@ html:root .pixiv-toolbar .pixiv-subnav .pixiv-filter-pill:not([data-active='true
 
 @media (min-width: 768px) and (pointer: fine) {
   .pixiv-subnav {
-    --nai-control-height: clamp(28px, calc(var(--workspace-toolbar-height) - 26px), 32px);
-    padding-block: 3.5px;
+    --nai-control-height: clamp(28px, calc(var(--workspace-toolbar-height) - 16px), 32px);
+    padding-block: 3px;
   }
 }
 
