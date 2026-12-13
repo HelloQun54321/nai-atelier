@@ -26,20 +26,22 @@ if not exist "%PROJECT_DIR%\package.json" (
 
 cd /d "%PROJECT_DIR%"
 
-where git >nul 2>nul
-if not errorlevel 1 (
-  for /f "delims=" %%B in ('git branch --show-current 2^>nul') do set "CURRENT_BRANCH=%%B"
-  if not "!CURRENT_BRANCH!"=="main" (
-    echo Warning: current Git branch is "!CURRENT_BRANCH!", expected "main".
-    echo.
-    pause
-    exit /b 1
+if exist "%PROJECT_DIR%\.git\HEAD" (
+  set /p GIT_HEAD=<"%PROJECT_DIR%\.git\HEAD"
+  if "!GIT_HEAD:~0,16!"=="ref: refs/heads/" (
+    set "CURRENT_BRANCH=!GIT_HEAD:~16!"
+    if not "!CURRENT_BRANCH!"=="main" (
+      echo Warning: current Git branch is "!CURRENT_BRANCH!", expected "main".
+      echo.
+      pause
+      exit /b 1
+    )
   )
 )
 
-where npm >nul 2>nul
+where node >nul 2>nul
 if errorlevel 1 (
-  echo npm was not found. Please install Node.js first.
+  echo Node.js was not found. Please install Node.js first.
   echo.
   pause
   exit /b 1
@@ -53,7 +55,7 @@ echo.
 echo Press Ctrl+C to stop the server.
 echo.
 
-call npm run dev:local -- %*
+node "%PROJECT_DIR%\scripts\local-server.mjs" %*
 
 echo.
 if errorlevel 1 (

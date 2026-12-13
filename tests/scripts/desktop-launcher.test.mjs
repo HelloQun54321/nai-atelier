@@ -40,7 +40,7 @@ describe('desktop-launcher service', () => {
 
   test('root launcher delegates the same version check and restart arguments', async () => {
     const bat = await readFile(new URL('../../NaiPromptManager.bat', import.meta.url), 'utf8');
-    assert.match(bat, /call npm run dev:local -- %\*/);
+    assert.match(bat, /node "%PROJECT_DIR%\\scripts\\local-server\.mjs" %\*/);
     assert.doesNotMatch(bat, /api\/lan\/status/);
   });
 

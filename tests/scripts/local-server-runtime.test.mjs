@@ -383,3 +383,57 @@ test('真实构建期间可快速合并第二次启动，构建失败释放占�
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('热唤起：服务已运行且代码签名一致时直接复用不重启；签名变化或 --restart 时照常重启', async () => {
+  const occupied = () => Promise.reject(Object.assign(new Error('in use'), { code: 'EADDRINUSE' }));
+  const response = payload => ({ ok: true, json: async () => payload });
+  const runningIdentity = { app: 'nai-atelier-local-launcher', projectDir, pid: 4321, phase: 'running', signature: 'v1:100:200' };
+
+  let stops = 0;
+  let reused = 0;
+  const reusedResult = await prepareLocalServerLaunch(projectDir, {
+    reserve: occupied,
+    fetchImpl: async () => response(runningIdentity),
+    restart: async () => { stops++; return 4321; },
+    portBusy: async () => true,
+    reuseIfUnchanged: true,
+    expectedSignature: 'v1:100:200',
+    onReuse: () => { reused++; },
+    log: () => {},
+  });
+  assert.equal(reusedResult, null);
+  assert.equal(stops, 0);
+  assert.equal(reused, 1);
+
+  const guard = { close: async () => {} };
+  let reserveCalls = 0;
+  const changedResult = await prepareLocalServerLaunch(projectDir, {
+    reserve: () => { reserveCalls++; return reserveCalls === 1 ? occupied() : Promise.resolve(guard); },
+    fetchImpl: async () => response(runningIdentity),
+    restart: async () => { stops++; return 4321; },
+    portBusy: async () => false,
+    reuseIfUnchanged: true,
+    expectedSignature: 'v1:100:999',
+    onReuse: () => { reused++; },
+    log: () => {},
+  });
+  assert.equal(changedResult, guard);
+  assert.equal(stops, 1);
+  assert.equal(reused, 1);
+
+  reserveCalls = 0;
+  const forcedResult = await prepareLocalServerLaunch(projectDir, {
+    reserve: () => { reserveCalls++; return reserveCalls === 1 ? occupied() : Promise.resolve(guard); },
+    fetchImpl: async () => response(runningIdentity),
+    restart: async () => { stops++; return 4321; },
+    portBusy: async () => false,
+    reuseIfUnchanged: true,
+    expectedSignature: 'v1:100:200',
+    forceRestart: true,
+    onReuse: () => { reused++; },
+    log: () => {},
+  });
+  assert.equal(forcedResult, guard);
+  assert.equal(stops, 2);
+  assert.equal(reused, 1);
+});

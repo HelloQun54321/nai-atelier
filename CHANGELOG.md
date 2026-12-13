@@ -1,4 +1,9 @@
 ## 2026-12-13
+- 全面提速本地部署冷启动与热唤起体验（零新增依赖、不改变 `wrangler.toml` 与 `./local-data/` 存储结构，别人 `git pull` 后直接生效）：
+  - **同进程直驱 Miniflare（`scripts/miniflare-worker.mjs`）**：从 `wrangler.toml` 动态读取 D1/R2 绑定并以 100% 一致的 `./local-data/v3` 路径直接挂载 `dist/_worker.js`，彻底跳过 Wrangler CLI 启动与每次启动二次 esbuild 打包，同时保留回环连接池补丁、`ASSETS` 静态兜底，以及 `NAI_WORKER_ENGINE=wrangler` / 异常自动回退 `wrangler pages dev` 保险丝；
+  - **全链路并发启动（`scripts/local-server.mjs`、`scripts/media-gateway.mjs`）**：异步并行加载运行时模块与 Windows 代理探测，核心 Worker 与图片网关（缓存、Agent、Pixiv、双酒馆桥接内部同样并发初始化）同时起跑；将桌面快捷方式检查与旧日志清理移至打开浏览器之后后台执行；
+  - **代码未变热唤起秒开（`scripts/local-server-runtime.mjs`）**：启动占位服务新增代码与产物签名校验；服务已运行且代码未变时再次双击启动器直接秒开浏览器（`<100ms`），拉取新代码或传入 `--restart` 时照常自动重启构建；
+  - **跳过 `npm` 中转（`NaiPromptManager.bat`）**：改为直接读取 `.git/HEAD` 校验分支并直调 `node scripts\local-server.mjs`，省去每次启动拉起 `git` 与 `npm` CLI 的额外开销。
 - 优化本地启动器终端日志：过滤 wrangler 因启动期防卡死假代理触发的无害 `Proxy environment variables detected` 黄色警告（`NAI_WRANGLER_LOG=all` 仍完整透传），并将重启提示文案调整为「正在准备启动最新版本」，避免与随后的「代码未变化，跳过构建」自相矛盾。
 - 修复 Cloudflare Workers（workerd）本地启动报 `Disallowed operation called within global scope` 导致服务异常退出的问题：将 `services/workspaceSync.ts` 的 `originWindowId` 改为首次收发时惰性初始化，避免模块顶层全局作用域调用 `createUuid()`，并补充防回归单测。
 

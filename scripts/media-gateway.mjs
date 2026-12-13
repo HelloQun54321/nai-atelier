@@ -3867,7 +3867,7 @@ export async function handleImageTaggerRequest(req, res, url, lanSecret, imageTa
   } catch (error) { return sendJson(res, Number(error.status) || (statusRequest ? 503 : url.pathname === '/api/image-tagger' ? 500 : 400), { error: error.message || '反推模型操作失败' }); }
 }
 
-export async function createMediaGateway({ port = 3000, workerPort = 3001, lanSecret = '', outboundProxyUrl = '', pixivFetch, pixivTokenDir, pixivWebLogin, requestStorageSwitch, pickDirectory = pickStorageDirectory, pickArtistFile = pickArtistSampleFile } = {}) {
+export async function createMediaGateway({ port = 3000, workerPort = 3001, workerReady = null, lanSecret = '', outboundProxyUrl = '', pixivFetch, pixivTokenDir, pixivWebLogin, requestStorageSwitch, pickDirectory = pickStorageDirectory, pickArtistFile = pickArtistSampleFile } = {}) {
 // 静态前端资源直接由网关从 dist/ 提供：页面与资源加载不依赖 workerd，也不占用其请求槽。
 const STATIC_CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -3941,9 +3941,7 @@ const serveDistFile = async (req, res, url) => {
     modelMappings: () => getNaiRuntime().metadataModelMappings || {},
   });
   const collectorSubscribers = new Set();
-  // 服务重启默认关闭，并使上一进程尚未完成的提交失效。
-  collectorReset = styleCollector.worker('session', { session: '' }).catch(() => {});
-  await collectorReset;
+  // 服务重启默认关闭，并使上一进程尚未完成的提交失效（待 workerReady 后与 Vibe 恢复并行执行）。
   const cloudQueue = new CloudQueueCoordinator(remoteFetch);
   const tasks = new GenerationTasks();
   const imageTagger = new ImageTaggerService(remoteFetch, {
@@ -4180,12 +4178,20 @@ const serveDistFile = async (req, res, url) => {
       await pixivGallery.importWebLoginTokens(tokens, { expectedGeneration: session.expectedGeneration });
     },
   });
-  await cache.init();
-  await promptAgent.init();
-  await stChatu8Bridge.init();
-  await stBaiBaiBridge.init();
-  await pixivGallery.init();
-  await recoverPendingVibeEncodings(workerPort);
+  // 本地子系统初始化互不依赖，并行执行并与 Worker 启动重叠以压缩冷启动耗时。
+  await Promise.all([
+    cache.init(),
+    promptAgent.init(),
+    stChatu8Bridge.init(),
+    stBaiBaiBridge.init(),
+    pixivGallery.init(),
+  ]);
+  if (workerReady) await workerReady;
+  collectorReset = styleCollector.worker('session', { session: '' }).catch(() => {});
+  await Promise.all([
+    collectorReset,
+    recoverPendingVibeEncodings(workerPort),
+  ]);
   stChatu8Bridge.startHistorySync();
   stBaiBaiBridge.startHistorySync();
   // 后台同步官方 Web 应用常量（模型清单、限额换算、免费门槛、成本系数）。
