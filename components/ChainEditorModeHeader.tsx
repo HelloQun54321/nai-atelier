@@ -27,9 +27,9 @@ export const ChainEditorModeHeader: React.FC<ChainEditorModeHeaderProps> = ({
   onOpenComic,
 }) => {
   useLanguage();
-  // 手机：返回 + 模式标题成一组左对齐；电脑：模式导航仍占满中间可用宽。
+  // 返回按钮 + 当前模式下拉胶囊保持紧凑左对齐，把右侧空间让给同行的编辑分区。
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-1 md:gap-2">
+    <div className="flex min-w-0 flex-none items-center gap-1 md:gap-2">
       <IconButton
         label={isLaboratory ? t("退出实验室，返回上一页面") : t("返回{0}列表", [t(entityLabel)])}
         onClick={() => void onBack()}
@@ -37,7 +37,7 @@ export const ChainEditorModeHeader: React.FC<ChainEditorModeHeaderProps> = ({
       >
         <ArrowLeft className="h-4 w-4" />
       </IconButton>
-      <div className="min-w-0 md:flex-1">
+      <div className="min-w-0 flex-none">
         <GenerationModeNav activeMode={activeMode} onSelect={onSelectMode} disabled={isGenerating} />
       </div>
       {isLaboratory && onOpenComic && (

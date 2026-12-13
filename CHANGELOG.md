@@ -1,4 +1,7 @@
 ## 2026-12-14
+- 合并实验室与风格串编辑器的桌面顶栏导航为清爽单行（`components/GenerationModeNav.tsx`、`components/ChainEditorModeHeader.tsx`、`components/chain/ChainEditorHeader.tsx`、`components/LabEditorTabs.tsx`、`index.css`、`components/themeDetails.css`）：
+  - **四模式收进强调色下拉胶囊**：桌面端将低频切换的「文生图 / 图生图 / 局部重绘 / 扩图」收合为 `【文生图 ▾】` 下拉菜单（带图标与当前勾选，生成中禁用），消除双排胶囊叠罗汉；
+  - **编辑分区内联进主顶栏**：高频的 `全局 / 角色 / 参考 / 参数`（以及编辑三模式的 `底图`）直接平铺在模式下拉右侧，移除悬在提示词上方的第二行浮条与连接底板，净释放约 42px 编辑与画布高度；窄屏、手机端或顶栏收起时自动回落为独立分区行并保留各分区独立滚动记忆。
 - 修复桌面顶部标签栏两处交互与对齐细节（`components/WorkspaceTabBar.tsx`、`components/workspaceTabBar.css`、`components/themeDetails.css`）：
   - **修复新建按钮（`+`）垂直偏移**：解除 `themeDetails.css` 对 `[role='tablist'] > button` 的 `34px` 高度覆盖，填充/液态玻璃主题下标签与 `+` 钮统一 `26px` 精准居中对齐；
   - **改为 Chrome 式弹性压缩**：解除原 `min-width: 96px` 硬上限并统一常规标签基准宽 `156px`（悬停只做 `×` 透明度渐显、零宽度抖动），多开标签时平滑压缩至紧凑/纯图标态（`36px`），激活标签保持标题与 `×` 可读，不再开十来个就把前面标签顶出视口。

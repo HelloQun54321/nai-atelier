@@ -1048,7 +1048,7 @@ html[data-sidebar-transitioning='true'] .app-sidebar { will-change: width; }
 .workspace-mode-tabs { height: 44px; padding: 0 !important; gap: 0 !important; border-radius: 0; }
 /* 分类模式的加号贴在分页条末尾，给窄屏留出位置；宽屏改到分页条外侧，避免被拉成整页标签。 */
 .workspace-mode-tabs:has(> span) { padding-right: 2.75rem !important; }
-.workspace-mode-tabs > button { height: 100% !important; }
+.workspace-mode-tabs:not([data-inline-header='true']) > button { height: 100% !important; }
 /* 非高级玻璃材质下的实验室（涵盖实色与普通透光）：统一左右画布底色，
    让整块可折叠卡片浮在浅灰画布上、右侧预览区拥有清晰圆角画框，导航选中胶囊也清晰可读。 */
 html:root[data-design-theme='nai-atelier']:not([data-theme-material='glass']):not([data-theme-material='frosted']) .chain-editor-workspace :is(.chain-editor-body, .chain-editor-main, .chain-editor-preview) {
@@ -1131,39 +1131,33 @@ html:root .chain-editor-workspace .workspace-mode-tabs[data-topbar-collapsed='tr
 }
 @media (min-width: 1024px) {
   .chain-editor-workspace { --lab-tabs-height: 36px; --lab-tabs-padding: 2px; }
-  .workspace-mode-tabs { width: var(--lab-tabs-width, calc(50% - 1.5rem)); height: var(--lab-tabs-height); margin-left: var(--lab-tabs-left, .75rem); margin-top: calc(-1 * var(--lab-tabs-chrome-gap, 0px)); margin-bottom: calc(var(--lab-tabs-chrome-gap, 0px) - var(--lab-tabs-height)); }
-  /* 主次导航只由同一个底板绘制背景，中间没有边框、阴影或独立圆角。 */
-  html:root .chain-editor-workspace .chain-editor-header[data-lab-navigation='joined'] {
-    isolation: isolate;
+  .chain-editor-workspace[data-lab-tabs-inline='true'] { --lab-tabs-height: 0px; }
+  .workspace-mode-tabs:not([data-inline-header='true']) { width: var(--lab-tabs-width, calc(50% - 1.5rem)); height: var(--lab-tabs-height); margin-left: var(--lab-tabs-left, .75rem); margin-top: calc(-1 * var(--lab-tabs-chrome-gap, 0px)); margin-bottom: calc(var(--lab-tabs-chrome-gap, 0px) - var(--lab-tabs-height)); }
+  /* 桌面分区内联进顶栏后零多余底板与边距，释放一整行提示词与画布高度。 */
+  html:root .chain-editor-workspace .workspace-mode-tabs[data-inline-header='true'] {
+    width: auto !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    gap: 2px !important;
+    border: 0 !important;
+    border-radius: 0 !important;
     background: transparent !important;
-    border-color: transparent !important;
     box-shadow: none !important;
-    -webkit-backdrop-filter: none !important;
-    backdrop-filter: none !important;
   }
-  html:root .chain-editor-header[data-lab-navigation='joined'] .lab-navigation-surface {
-    display: block;
-    position: absolute;
-    z-index: -1;
-    pointer-events: none;
-    inset: -1px;
-    bottom: calc(-1 * var(--lab-tabs-height));
-    height: auto;
+  html:root .chain-editor-workspace .workspace-mode-tabs[data-inline-header='true'] > button {
     min-height: 0;
-    margin: 0;
-    border: 0;
-    /* 高光是沿元素圆角绘制的内阴影，随后才被 clip-path 裁切：
-       这里必须沿用顶栏自身的圆角，否则顶部高光在两端会被裁成直角缺口。 */
-    border-radius: var(--nai-panel-radius, 24px) var(--nai-panel-radius, 24px) 0 0;
-    background-color: var(--nai-toolbar-surface);
-    clip-path: var(--lab-navigation-outline);
+    height: calc(var(--workspace-toolbar-control-height, 34px) - 2px);
+    padding-inline: 10px;
+    border-radius: max(6px, calc(var(--workspace-control-radius, 10px) - 2px));
+    font-size: .8125rem;
+    font-weight: 500;
   }
-  html:root .chain-editor-header[data-lab-navigation='joined'] .generation-mode-nav {
-    background: transparent !important;
-    border-color: transparent !important;
-    box-shadow: none !important;
+  html:root .chain-editor-workspace .workspace-mode-tabs[data-inline-header='true'] > button[aria-selected='true'] {
+    font-weight: 600;
   }
-  html:root .chain-editor-workspace .workspace-mode-tabs {
+  /* 顶栏收起或独立分区条时继续保持原紧凑样式。 */
+  html:root .chain-editor-workspace .workspace-mode-tabs:not([data-inline-header='true']) {
     isolation: isolate;
     padding: var(--lab-tabs-padding) 0 !important;
     gap: 6px !important;
@@ -1172,14 +1166,14 @@ html:root .chain-editor-workspace .workspace-mode-tabs[data-topbar-collapsed='tr
     background: transparent !important;
     box-shadow: none;
   }
-  html:root .chain-editor-workspace .workspace-mode-tabs:has(> span) { padding-right: 0 !important; }
-  html:root .chain-editor-workspace .workspace-mode-tabs > button { min-height: 0; border-radius: max(4px, calc(var(--workspace-control-radius) - 2px)); }
+  html:root .chain-editor-workspace .workspace-mode-tabs:not([data-inline-header='true']):has(> span) { padding-right: 0 !important; }
+  html:root .chain-editor-workspace .workspace-mode-tabs:not([data-inline-header='true']) > button { min-height: 0; border-radius: max(4px, calc(var(--workspace-control-radius) - 2px)); }
   .workspace-mode-tabs > button { font-size: .8125rem; font-weight: 500; }
   .workspace-mode-tabs > button[aria-selected='true'] { font-weight: 600; }
-  .chain-editor-workspace .chain-editor-main { padding-top: calc(var(--lab-tabs-height) - var(--lab-tabs-chrome-gap, 0px)); scroll-padding-top: calc(var(--lab-tabs-height) - var(--lab-tabs-chrome-gap, 0px)); }
+  .chain-editor-workspace:not([data-lab-tabs-inline='true']) .chain-editor-main { padding-top: calc(var(--lab-tabs-height) - var(--lab-tabs-chrome-gap, 0px)); scroll-padding-top: calc(var(--lab-tabs-height) - var(--lab-tabs-chrome-gap, 0px)); }
 }
 @media (min-width: 1024px) and (any-pointer: coarse) {
-  .chain-editor-workspace { --lab-tabs-height: 48px; }
+  .chain-editor-workspace:not([data-lab-tabs-inline='true']) { --lab-tabs-height: 48px; }
 }
 
 .chain-editor-header {

@@ -597,9 +597,8 @@ it('文生图全局负词清空位于复制旁，撤销只恢复负词，切模�
   fireEvent.click(clear);
   expect(negative.value).toBe(''); expect(textPrompt().value).toBe(initialPositive); expect(document.activeElement).toBe(negative);
   fireEvent.click(within(actions).getByRole('button', { name: '撤销清空' })); expect(negative.value).toBe(chain.negativePrompt);
-  fireEvent.click(screen.getByRole('button', { name: '图生图' }));
-  await waitFor(() => expect((screen.getByRole('button', { name: '文生图' }) as HTMLButtonElement).disabled).toBe(false));
-  fireEvent.click(screen.getByRole('button', { name: '文生图' }));
+  await switchTo('图生图');
+  await switchTo('文生图');
   const reconnected = (await screen.findByTitle('复制全局负面提示词')).parentElement!;
   expect(within(reconnected).getByRole('button', { name: '清空当前提示词' })).toBeTruthy();
   expect(within(reconnected).queryByRole('button', { name: '撤销清空' })).toBeNull();
@@ -645,8 +644,16 @@ it.each([false, true])('队列忙碌=%s 时按需查询，隐藏页暂停，回�
   } finally { view.unmount(); visibility.mockRestore(); vi.useRealTimers(); }
 });
 const switchTo = async (label: string) => {
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: label })); });
-  await waitFor(() => expect((screen.getByRole('button', { name: label }) as HTMLButtonElement).disabled).toBe(false));
+  const nav = screen.getByRole('navigation', { name: '生成模式' });
+  const trigger = within(nav).getByRole('button');
+  await act(async () => { fireEvent.click(trigger); });
+  const menu = screen.getByRole('menu', { name: '生成模式' });
+  await act(async () => { fireEvent.click(within(menu).getByRole('menuitemradio', { name: label })); });
+  await waitFor(() => {
+    const activeTrigger = within(screen.getByRole('navigation', { name: '生成模式' })).getByRole('button') as HTMLButtonElement;
+    expect(activeTrigger.textContent).toContain(label);
+    expect(activeTrigger.disabled).toBe(false);
+  });
 };
 
 beforeEach(() => {
