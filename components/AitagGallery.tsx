@@ -761,23 +761,23 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
           {/* 参考类型与缺失提示贴作品名放在信息栏第一行，模型徽章在最后一行右端，均与风格串页面对齐。 */}
           {(referenceUsage.precise || referenceUsage.vibe || showNoPromptBadge || showNoArtistBadge) && <div className="flex w-fit max-w-full flex-wrap items-center gap-1">
             {referenceUsage.precise && (
-              <span data-badge-tone="precise" className="gallery-card-badge rounded-full border border-cyan-200 bg-cyan-50 px-1.5 py-px text-micro font-medium text-cyan-700 dark:border-cyan-500/30 dark:bg-cyan-950/40 dark:text-cyan-300" title={t("精准参考")}>
-                {t("精准参考")}
+              <span data-badge-tone="precise" className="gallery-card-badge rounded-full border border-cyan-200 bg-cyan-50 text-cyan-700 dark:border-cyan-500/30 dark:bg-cyan-950/40 dark:text-cyan-300" title={t("精准参考")}>
+                {t("精准")}
               </span>
             )}
             {referenceUsage.vibe && (
-              <span data-badge-tone="vibe" className="gallery-card-badge rounded-full border border-violet-200 bg-violet-50 px-1.5 py-px text-micro font-medium text-violet-700 dark:border-violet-500/30 dark:bg-violet-950/40 dark:text-violet-300" title={t("氛围参考")}>
-                {t("氛围参考")}
+              <span data-badge-tone="vibe" className="gallery-card-badge rounded-full border border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-500/30 dark:bg-violet-950/40 dark:text-violet-300" title={t("氛围参考")}>
+                {t("氛围")}
               </span>
             )}
             {showNoPromptBadge && (
-              <span data-badge-tone="no-prompt" data-aitag-prompt-status="no-prompt" className="gallery-card-badge rounded-full border border-rose-200 bg-rose-50 px-1.5 py-px text-micro font-medium text-rose-700 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-300" title={t("无提示词")}>
-                {t("无提示词")}
+              <span data-badge-tone="no-prompt" data-aitag-prompt-status="no-prompt" className="gallery-card-badge rounded-full border border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-300" title={t("无提示词")}>
+                {t("无词")}
               </span>
             )}
             {showNoArtistBadge && (
-              <span data-badge-tone="no-artist" data-aitag-artist-status="without" className="gallery-card-badge rounded-full border border-amber-200 bg-amber-50 px-1.5 py-px text-micro font-medium text-amber-700 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-300" title={t("无画师串")}>
-                {t("无画师串")}
+              <span data-badge-tone="no-artist" data-aitag-artist-status="without" className="gallery-card-badge rounded-full border border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-300" title={t("无画师串")}>
+                {t("无画师")}
               </span>
             )}
           </div>}

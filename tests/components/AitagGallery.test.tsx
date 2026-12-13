@@ -1665,18 +1665,22 @@ it('卡片在点开前即可正确标出参考语义色、无提示词与无画�
 
   const cardOf = (id: number) => document.querySelector<HTMLElement>(`[data-gallery-work-id="${id}"]`)!;
 
-  // 1) 空提示词作品：只显示「无提示词」(no-prompt)，不重复叠加「无画师串」
+  // 1) 空提示词作品：只显示「无词」(no-prompt，悬停提示全称「无提示词」)，不重复叠加「无画师」
   await waitFor(() => {
-    expect(cardOf(501).querySelector('[data-badge-tone="no-prompt"]')?.textContent).toBe('无提示词');
+    expect(cardOf(501).querySelector('[data-badge-tone="no-prompt"]')?.textContent).toBe('无词');
   });
+  expect(cardOf(501).querySelector('[data-badge-tone="no-prompt"]')?.getAttribute('title')).toBe('无提示词');
   expect(cardOf(501).querySelector('[data-badge-tone="no-artist"]')).toBeNull();
 
-  // 2) 有提示词但无画师串且带双参考：精准/氛围语义标 + 无画师串同显，且不标无提示词
+  // 2) 有提示词但无画师串且带双参考：短标签 + 完整 title 提示，且不标无词
   await waitFor(() => {
-    expect(cardOf(502).querySelector('[data-badge-tone="no-artist"]')?.textContent).toBe('无画师串');
+    expect(cardOf(502).querySelector('[data-badge-tone="no-artist"]')?.textContent).toBe('无画师');
   });
-  expect(cardOf(502).querySelector('[data-badge-tone="precise"]')?.textContent).toBe('精准参考');
-  expect(cardOf(502).querySelector('[data-badge-tone="vibe"]')?.textContent).toBe('氛围参考');
+  expect(cardOf(502).querySelector('[data-badge-tone="no-artist"]')?.getAttribute('title')).toBe('无画师串');
+  expect(cardOf(502).querySelector('[data-badge-tone="precise"]')?.textContent).toBe('精准');
+  expect(cardOf(502).querySelector('[data-badge-tone="precise"]')?.getAttribute('title')).toBe('精准参考');
+  expect(cardOf(502).querySelector('[data-badge-tone="vibe"]')?.textContent).toBe('氛围');
+  expect(cardOf(502).querySelector('[data-badge-tone="vibe"]')?.getAttribute('title')).toBe('氛围参考');
   expect(cardOf(502).querySelector('[data-badge-tone="no-prompt"]')).toBeNull();
 
   // 3) 命中裸画师词库的作品：不显示无画师串或无提示词
