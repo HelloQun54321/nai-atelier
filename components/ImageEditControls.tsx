@@ -1,15 +1,16 @@
 import type { PromptToolbarSlot } from './PromptLibraryAccess';
 import { t, useLanguage } from '../services/i18n';
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeftRight, Brush, ClipboardPaste, Contrast, Eraser, FileDown, FlipHorizontal2, FlipVertical2, ImagePlus, Images, Lock, Paintbrush, PlusSquare, Redo2, RotateCcw, RotateCw, Trash2, Undo2, Unlock, WandSparkles } from 'lucide-react';
+import { ArrowLeftRight, ClipboardPaste, Contrast, Eraser, ImagePlus, Images, Lock, Paintbrush, PlusSquare, Redo2, Undo2, Unlock } from 'lucide-react';
 import { CharacterParams, ImageEditCanvasExpansion, ImageEditOperation, ImageToImageSizeMode, LabImageEditDraft, LabSectionLockKey, LabSectionLocks, LocalGenItem, NAIParams, PromptChain } from '../types';
 import { DEFAULT_LAB_PAGE_LAYOUTS, LabPageLayout } from '../services/appearancePreferences';
 import { isNaiMediumModel, getRuntimeNaiModelInfo } from '../services/naiModels';
 import { useNaiRuntime } from '../services/naiRuntime';
-import { getImageToImageOutputDimensions, IMAGE_EDIT_MAX_DIMENSION, IMAGE_EDIT_MIN_DIMENSION, ImageEditNormalizationMode, ImageQuickTransform, IMG2IMG_DIMENSION_PRESETS, isSameOutpaintExpansion, snapImageEditDimensions, validateImageEditDimensions } from '../services/imageEdit';
+import { getImageToImageOutputDimensions, IMAGE_EDIT_MAX_DIMENSION, IMAGE_EDIT_MIN_DIMENSION, ImageEditNormalizationMode, IMG2IMG_DIMENSION_PRESETS, isSameOutpaintExpansion, snapImageEditDimensions, validateImageEditDimensions } from '../services/imageEdit';
 import { ChainEditorParams } from './ChainEditorParams';
 import { ReferenceWorkspace } from './reference/ReferenceWorkspace';
 import { ImageEditCanvas, ImageEditCanvasProps } from './ImageEditCanvas';
+import { Img2ImgInlineCanvas } from './Img2ImgInlineCanvas';
 import { LabModuleSection } from './LabModuleSection';
 import { OutpaintCanvasStage } from './OutpaintCanvasStage';
 import { TagAutocompleteTextarea } from './TagAutocompleteTextarea';
@@ -67,9 +68,8 @@ interface ImageEditControlsProps {
   onStrengthChange: (value: number) => void;
   onNoiseChange: (value: number) => void;
   onColorCorrectChange?: (value: boolean) => void;
-  onOpenPaintCanvas?: (startBlank?: boolean) => void;
-  paintLayerCount?: number;
-  onQuickTransformBaseImage?: (transform: ImageQuickTransform) => void;
+  onOpenBlankCanvasPicker?: () => void;
+  onCommitInlineBaseImage?: (dataUrl: string) => void | Promise<void>;
   onClearBaseImage?: () => void;
   onOpenBaseDirectorTools?: () => void;
   onSendBaseToInpaint?: () => void;
@@ -98,7 +98,7 @@ const isModuleCollapsed = (layout: LabPageLayout, moduleId: keyof LabPageLayout[
 
 export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
   operation, draft, layout = DEFAULT_LAB_PAGE_LAYOUTS[operation], fileInputRef, canvasProps, latestTextToImageItem, selectableParams, strength, noise, brushSize, focused, minimumContextArea, tool, expansion, outpaintSourceSize, isBusy = false, safeMode = false, tagAssistEnabled, forceEmptySeed = false, onForceEmptySeedChange, enforceFreeStepLimit = true, apiKey, allChains = [], chainsLoading, chainsError, onRetryChains, showCharacterReference = false, canSaveCharacter = false, onSaveCharacter, baseImagePreview, notify,
-  onDraftChange, onFileChange, onPasteImage, onSelectImageSource, onStrengthChange, onNoiseChange, onColorCorrectChange, onOpenPaintCanvas, paintLayerCount = 0, onQuickTransformBaseImage, onClearBaseImage, onOpenBaseDirectorTools, onSendBaseToInpaint, canImportBaseMeta = false, onImportBaseMeta, onBrushSizeChange, onFocusedChange,
+  onDraftChange, onFileChange, onPasteImage, onSelectImageSource, onStrengthChange, onNoiseChange, onColorCorrectChange, onOpenBlankCanvasPicker, onCommitInlineBaseImage, onClearBaseImage, onOpenBaseDirectorTools, onSendBaseToInpaint, canImportBaseMeta = false, onImportBaseMeta, onBrushSizeChange, onFocusedChange,
   onMinimumContextAreaChange, onToolChange, manualMaskEditing = false, onManualMaskEditingChange = () => undefined, onClearMask, onInvertMask, onUndo, onRedo, onExpansionChange, onApplyOutpaint, onResetFocusedRect = () => undefined, normalization = null, onNormalize = () => undefined,
   mobileTab = 'canvas', promptToolbarSlot, sectionLocks, onToggleSectionLock,
 }) => {
@@ -306,97 +306,35 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
             <button disabled={isBusy} type="button" onClick={() => fileInputRef.current?.click()} className="appearance-group flex h-10 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-gray-300 bg-white px-1 text-xs sm:gap-1.5 sm:px-2.5 font-semibold text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-60 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200"><ImagePlus className="h-4 w-4 shrink-0" />{t("上传图片")}</button>
             <button disabled={isBusy || !latestTextToImageItem} type="button" onClick={() => latestTextToImageItem && onSelectImageSource(latestTextToImageItem, 'generated')} className="appearance-group flex h-10 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-gray-300 bg-white px-1 text-xs sm:gap-1.5 sm:px-2.5 font-semibold text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-45 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200" title={latestTextToImageItem ? operation === 'image-to-image' ? t("取用最新结果作为底图 · 保留当前配置") : t("取用最新结果及配置") : t("当前没有可用的文生图结果")}><Images className="h-4 w-4 shrink-0" />{t("文生图最新")}</button>
             <button disabled={isBusy} type="button" onClick={onPasteImage} className="appearance-group flex h-10 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-gray-300 bg-white px-1 text-xs sm:gap-1.5 sm:px-2.5 font-semibold text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-45 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200" title={operation === 'image-to-image' ? t("粘贴图片 · Ctrl+V · 保留当前配置") : t("粘贴图片 · Ctrl+V · 带入图片配置")}><ClipboardPaste className="h-4 w-4 shrink-0" />{t("粘贴")}</button>
-            {operation === 'image-to-image' && onOpenPaintCanvas && (
-              <button disabled={isBusy || safeMode} type="button" onClick={() => onOpenPaintCanvas(true)} className="appearance-group flex h-10 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-gray-300 bg-white px-1 text-xs sm:gap-1.5 sm:px-2.5 font-semibold text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-45 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200"><PlusSquare className="h-4 w-4 shrink-0" />{t("新建画布")}</button>
+            {operation === 'image-to-image' && onOpenBlankCanvasPicker && (
+              <button disabled={isBusy || safeMode} type="button" onClick={onOpenBlankCanvasPicker} className="appearance-group flex h-10 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-gray-300 bg-white px-1 text-xs sm:gap-1.5 sm:px-2.5 font-semibold text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-45 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200"><PlusSquare className="h-4 w-4 shrink-0" />{t("新建画布")}</button>
             )}
           </div>
           {operation === 'image-to-image' ? <>
             {baseImagePreview ? (
-              <div className="appearance-media mt-4 overflow-hidden rounded-xl border border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-900">
-                <div
-                  className="relative flex items-center justify-center p-3"
-                  data-safe-mode-work="true"
-                  style={{
-                    backgroundImage: 'linear-gradient(45deg, rgba(148,163,184,0.16) 25%, transparent 25%), linear-gradient(-45deg, rgba(148,163,184,0.16) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(148,163,184,0.16) 75%), linear-gradient(-45deg, transparent 75%, rgba(148,163,184,0.16) 75%)',
-                    backgroundSize: '16px 16px',
-                    backgroundPosition: '0 0, 0 8px, 8px -8px, -8px 0px',
-                  }}
-                >
-                  <img src={baseImagePreview} alt={t("图生图底图")} data-safe-mode-image="true" className="max-h-72 w-auto max-w-full rounded-lg object-contain shadow" />
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200/80 bg-white/90 px-3 py-2 dark:border-gray-800 dark:bg-gray-900/90">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {onOpenPaintCanvas && (
-                      <button
-                        type="button"
-                        disabled={isBusy || safeMode}
-                        onClick={() => onOpenPaintCanvas(false)}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-indigo-600 px-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-45"
-                      >
-                        <Paintbrush className="h-3.5 w-3.5" />
-                        <span>{t("画板编辑")}</span>
-                        {paintLayerCount > 1 && <span className="rounded bg-white/20 px-1 text-[10px] font-mono">{paintLayerCount}</span>}
-                      </button>
-                    )}
-                    {onSendBaseToInpaint && (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={onSendBaseToInpaint}
-                        title={t("带当前底图切到局部重绘")}
-                        className="appearance-group inline-flex h-8 items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 text-xs font-semibold text-gray-700 transition hover:border-indigo-400 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-45 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
-                      >
-                        <Brush className="h-3.5 w-3.5" />
-                        <span>{t("局部重绘")}</span>
-                      </button>
-                    )}
-                    {onOpenBaseDirectorTools && (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={onOpenBaseDirectorTools}
-                        className="appearance-group inline-flex h-8 items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 text-xs font-semibold text-gray-700 transition hover:border-indigo-400 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-45 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
-                      >
-                        <WandSparkles className="h-3.5 w-3.5" />
-                        <span>{t("导演工具")}</span>
-                      </button>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-1">
-                    {onQuickTransformBaseImage && <>
-                      <button type="button" disabled={isBusy} onClick={() => onQuickTransformBaseImage('rotate-ccw')} title={t("逆时针旋转 90°")} aria-label={t("逆时针旋转 90°")} className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-600 transition hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-40 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"><RotateCcw className="h-3.5 w-3.5" /></button>
-                      <button type="button" disabled={isBusy} onClick={() => onQuickTransformBaseImage('rotate-cw')} title={t("顺时针旋转 90°")} aria-label={t("顺时针旋转 90°")} className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-600 transition hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-40 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"><RotateCw className="h-3.5 w-3.5" /></button>
-                      <button type="button" disabled={isBusy} onClick={() => onQuickTransformBaseImage('flip-h')} title={t("水平翻转")} aria-label={t("水平翻转")} className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-600 transition hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-40 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"><FlipHorizontal2 className="h-3.5 w-3.5" /></button>
-                      <button type="button" disabled={isBusy} onClick={() => onQuickTransformBaseImage('flip-v')} title={t("垂直翻转")} aria-label={t("垂直翻转")} className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-600 transition hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-40 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"><FlipVertical2 className="h-3.5 w-3.5" /></button>
-                    </>}
-                    {onClearBaseImage && (
-                      <button type="button" disabled={isBusy} onClick={onClearBaseImage} title={t("清空底图")} aria-label={t("清空底图")} className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 transition hover:border-red-300 hover:bg-red-50 hover:text-red-600 disabled:opacity-40 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400 dark:hover:border-red-800 dark:hover:bg-red-950/40 dark:hover:text-red-400"><Trash2 className="h-3.5 w-3.5" /></button>
-                    )}
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 px-3 py-1.5 text-meta text-gray-500 dark:border-gray-800 dark:text-gray-400">
-                  <span>{t("当前底图 · {0} × {1}", [canvasProps.width, canvasProps.height])}</span>
-                  {canImportBaseMeta && onImportBaseMeta && (
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={onImportBaseMeta}
-                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-semibold text-indigo-600 transition hover:bg-indigo-50 hover:text-indigo-700 disabled:opacity-45 dark:text-indigo-400 dark:hover:bg-indigo-950/50 dark:hover:text-indigo-300"
-                    >
-                      <FileDown className="h-3.5 w-3.5" />
-                      <span>{t("读入原图词参")}</span>
-                    </button>
-                  )}
-                </div>
-              </div>
+              <Img2ImgInlineCanvas
+                baseImage={baseImagePreview}
+                compositeCanvasRef={canvasProps.imageCanvasRef}
+                width={canvasProps.width}
+                height={canvasProps.height}
+                isBusy={isBusy}
+                safeMode={safeMode}
+                onCommitCanvasImage={dataUrl => onCommitInlineBaseImage?.(dataUrl)}
+                onSendToInpaint={onSendBaseToInpaint}
+                onOpenDirectorTools={onOpenBaseDirectorTools}
+                onClearBaseImage={onClearBaseImage}
+                canImportBaseMeta={canImportBaseMeta}
+                onImportBaseMeta={onImportBaseMeta}
+                notify={notify}
+              />
             ) : (
               <div className="appearance-group mt-4 flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-gray-300 bg-white/70 px-4 py-6 text-center text-xs text-gray-500 dark:border-gray-700 dark:bg-gray-900/60 dark:text-gray-400">
                 <span>{t("选择底图")}</span>
-                {onOpenPaintCanvas && (
+                {onOpenBlankCanvasPicker && (
                   <button
                     type="button"
                     disabled={isBusy || safeMode}
-                    onClick={() => onOpenPaintCanvas(true)}
+                    onClick={onOpenBlankCanvasPicker}
                     className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-indigo-300 bg-indigo-50/70 px-3 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-45 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
                   >
                     <Paintbrush className="h-3.5 w-3.5" />

@@ -6,11 +6,10 @@ import { t, useLanguage } from '../services/i18n';
 import type { GenerationCountControlProps } from './GenerationCountControl';
 import type { CharacterParams, LabSectionLockKey, LabSectionLocks, PromptAgentDraft, PromptAgentGenerationResult, NAIParams, PromptChain } from '../types';
 import { agentOperationError } from '../services/agentOperation.mjs';
-import React, { Suspense, useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { ImageEditBaseImageSource, ImageEditCanvasExpansion, ImageEditOperation, LabImageEditDraft, LocalGenItem } from '../types';
 import { LabPageLayout } from '../services/appearancePreferences';
-import { canvasToDataUrl, createOutpaintCanvas, dataUrlToBlob, getCenteredImageEditCrop, getContainedImageEditRect, getImageEditNormalizationTarget, getImageToImageOutputDimensions, ImageEditNormalizationMode, ImageQuickTransform, isSameOutpaintExpansion, limitFocusedImageEditRect, normalizeMinimumContextArea, snapImageEditDimensions, transformCharacterCoordinatesForImageRect, transformCharacterCoordinatesForOutpaint, transformImageDataUrl, validateImageEditDimensions } from '../services/imageEdit';
-import { flattenLayers, transformPaintLayers, type Img2ImgPaintProject } from '../services/img2imgCanvasEngine';
+import { canvasToDataUrl, createOutpaintCanvas, dataUrlToBlob, getCenteredImageEditCrop, getContainedImageEditRect, getImageEditNormalizationTarget, getImageToImageOutputDimensions, ImageEditNormalizationMode, isSameOutpaintExpansion, limitFocusedImageEditRect, normalizeMinimumContextArea, snapImageEditDimensions, transformCharacterCoordinatesForImageRect, transformCharacterCoordinatesForOutpaint, validateImageEditDimensions } from '../services/imageEdit';
 import { useNaiRuntime } from '../services/naiRuntime';
 import { getRuntimeNaiModelInfo } from '../services/naiModels';
 import { extractMetadata, parseNovelAIMetadata } from '../services/metadataService';
@@ -22,8 +21,7 @@ import { ImageEditPreview } from './ImageEditPreview';
 import type { PreviewFilmstripItem } from './PreviewFilmstrip';
 import { useAgentCommand } from '../services/agentCommands';
 import { agentRect, paintAgentMask } from '../services/agentCanvas';
-
-const Img2ImgPaintModal = React.lazy(() => import('./Img2ImgPaintModal').then(m => ({ default: m.Img2ImgPaintModal })));
+import { Img2ImgBlankCanvasPicker } from './Img2ImgInlineCanvas';
 
 export interface ImageEditRequest {
   operation: ImageEditOperation;
@@ -214,29 +212,18 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
   const agentScopeRef = useRef<HTMLDivElement>(null);
   const agentCommandScope = useId();
   const [agentCanvasRevision, setAgentCanvasRevision] = useState(0);
-  const [paintModal, setPaintModal] = useState<{ open: boolean; startBlank: boolean }>({ open: false, startBlank: false });
-  const paintProjectRef = useRef<Img2ImgPaintProject | null>(null);
-  const [paintLayerCount, setPaintLayerCount] = useState(0);
-  const internalPaintSaveRef = useRef(false);
+  const [blankPickerOpen, setBlankPickerOpen] = useState(false);
   // 图生图独立缓存当前底图的原图元数据，画板涂鸦或旋转后仍可按需点「读入原图词参」
   const [cachedBaseMeta, setCachedBaseMeta] = useState<ImageGenerationData | null>(null);
   const pendingUploadMetaRef = useRef<ImageGenerationData | null>(null);
 
-  // 外部导入新底图、清空底图或切离图生图时清理旧的多图层工程缓存与原图词参缓存
+  // 外部导入新底图、清空底图或切离图生图时重置原图词参缓存
   useEffect(() => {
     if (operation !== 'image-to-image' || !baseImage) {
-      paintProjectRef.current = null;
-      setPaintLayerCount(0);
       setCachedBaseMeta(null);
       pendingUploadMetaRef.current = null;
       return;
     }
-    if (internalPaintSaveRef.current) {
-      internalPaintSaveRef.current = false;
-      return;
-    }
-    paintProjectRef.current = null;
-    setPaintLayerCount(0);
     if (pendingUploadMetaRef.current) {
       setCachedBaseMeta(pendingUploadMetaRef.current);
       pendingUploadMetaRef.current = null;
@@ -1389,28 +1376,11 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
           onStrengthChange={value => { setStrength(value); onDraftChange({ strength: value }); }}
           onNoiseChange={value => { setNoise(value); onDraftChange({ noise: value }); }}
           onColorCorrectChange={operation === 'image-to-image' ? (value => onDraftChange({ colorCorrect: value })) : undefined}
-          onOpenPaintCanvas={operation === 'image-to-image' ? (startBlank => setPaintModal({ open: true, startBlank: Boolean(startBlank) })) : undefined}
-          paintLayerCount={paintLayerCount}
-          onQuickTransformBaseImage={operation === 'image-to-image' && baseImage ? (async transform => {
-            if (isLoading || isImportingImage || isGenerating) return;
-            try {
-              if (paintProjectRef.current) {
-                const proj = paintProjectRef.current;
-                const transformed = transformPaintLayers(proj.layers, proj.width, proj.height, transform);
-                paintProjectRef.current = { ...proj, width: transformed.width, height: transformed.height, layers: transformed.layers };
-                const flat = flattenLayers(transformed.width, transformed.height, transformed.layers);
-                await onCanvasChange(canvasToDataUrl(flat));
-              } else {
-                const next = await transformImageDataUrl(baseImage, transform);
-                await onCanvasChange(next.dataUrl);
-              }
-            } catch (err) {
-              notify(err instanceof Error ? err.message : t('底图变换失败'), 'error');
-            }
+          onOpenBlankCanvasPicker={operation === 'image-to-image' ? (() => setBlankPickerOpen(true)) : undefined}
+          onCommitInlineBaseImage={operation === 'image-to-image' ? (async dataUrl => {
+            await onCanvasChange(dataUrl);
           }) : undefined}
           onClearBaseImage={operation === 'image-to-image' && baseImage && onClearBaseImage ? (() => {
-            paintProjectRef.current = null;
-            setPaintLayerCount(0);
             setState({ width: 0, height: 0, focusedRect: null });
             if (imageCanvasRef.current) {
               imageCanvasRef.current.width = 0;
@@ -1418,7 +1388,11 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
             }
             void onClearBaseImage();
           }) : undefined}
-          onOpenBaseDirectorTools={operation === 'image-to-image' && baseImage && onOpenBaseDirectorTools ? (() => onOpenBaseDirectorTools(baseImage, state.width || draft.params.width, state.height || draft.params.height)) : undefined}
+          onOpenBaseDirectorTools={operation === 'image-to-image' && baseImage && onOpenBaseDirectorTools ? (() => {
+            const canvas = imageCanvasRef.current;
+            const currentUrl = canvas && canvas.width > 0 && canvas.height > 0 ? canvasToDataUrl(canvas) : baseImage;
+            onOpenBaseDirectorTools(currentUrl, canvas?.width || state.width || draft.params.width, canvas?.height || state.height || draft.params.height);
+          }) : undefined}
           onSendBaseToInpaint={operation === 'image-to-image' && baseImage && onSendBaseToInpaint ? (() => {
             const canvas = imageCanvasRef.current;
             const currentDataUrl = canvas && canvas.width > 0 && canvas.height > 0 ? canvasToDataUrl(canvas) : baseImage;
@@ -1478,30 +1452,16 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
           onOpenDirectorTools={onOpenDirectorTools}
         />
       </div>
-      {operation === 'image-to-image' && paintModal.open && (
-        <Suspense fallback={null}>
-          <Img2ImgPaintModal
-            open={paintModal.open}
-            baseImage={paintModal.startBlank ? null : baseImage}
-            initialProject={paintModal.startBlank ? null : paintProjectRef.current}
-            startWithBlankPicker={paintModal.startBlank || !baseImage}
-            defaultWidth={draft.params.width || 832}
-            defaultHeight={draft.params.height || 1216}
-            onClose={() => setPaintModal({ open: false, startBlank: false })}
-            onSave={async result => {
-              paintProjectRef.current = result.project;
-              setPaintLayerCount(result.project.layers.length);
-              setPaintModal({ open: false, startBlank: false });
-              if (!baseImage || result.isBlankCreated) {
-                internalPaintSaveRef.current = true;
-                await onBaseImageChange(result.dataUrl, 'canvas');
-              } else {
-                await onCanvasChange(result.dataUrl);
-              }
-              notify(t('画板已保存为图生图底图'), 'success');
-            }}
-          />
-        </Suspense>
+      {operation === 'image-to-image' && blankPickerOpen && (
+        <Img2ImgBlankCanvasPicker
+          open={blankPickerOpen}
+          defaultWidth={draft.params.width || 832}
+          defaultHeight={draft.params.height || 1216}
+          onClose={() => setBlankPickerOpen(false)}
+          onCreate={async dataUrl => {
+            await onBaseImageChange(dataUrl, 'canvas');
+          }}
+        />
       )}
     </div>
   );
