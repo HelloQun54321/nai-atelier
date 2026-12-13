@@ -393,7 +393,7 @@ html[data-control-style='filled'] :is([role='tablist'], .appearance-segmented) {
   border-radius: calc(var(--workspace-control-radius) + 3px);
   background: color-mix(in srgb, var(--color-gray-400) 16%, transparent);
 }
-html[data-control-style='filled'] :is([role='tablist'], .appearance-segmented) > button {
+html[data-control-style='filled'] :is([role='tablist']:not(.workspace-tabbar), .appearance-segmented) > button {
   border: 0; background: transparent; color: var(--color-gray-500); box-shadow: none;
   min-height: 0; height: var(--nai-control-height, 34px); font-weight: 500;
   display: inline-flex; align-items: center; justify-content: center;

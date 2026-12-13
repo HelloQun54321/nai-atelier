@@ -82,6 +82,7 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
   onReorder,
 }) => {
   useLanguage();
+  const barRef = useRef<HTMLDivElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
   const [editingTabId, setEditingTabId] = useState<string | null>(null);
@@ -89,6 +90,24 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
   const [dragOverTabId, setDragOverTabId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [barWidth, setBarWidth] = useState(0);
+
+  // 监测标签栏可用宽度，像 Chrome 一样按均摊宽度平滑切入紧凑/图标态，避免十几个标签就顶掉左侧。
+  useEffect(() => {
+    const bar = barRef.current;
+    if (!bar) return;
+    const sync = () => setBarWidth(bar.clientWidth);
+    sync();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(sync);
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, []);
+
+  const availableForTabs = Math.max(0, barWidth - 44);
+  const avgTabWidth = tabs.length > 0 && availableForTabs > 0 ? availableForTabs / tabs.length : 168;
+  const isCrowded = tabs.length > 1 && avgTabWidth < 76;
+  const isIconOnly = tabs.length > 1 && avgTabWidth < 50;
 
   const chainById = useMemo(
     () => new Map(chains.map(chain => [chain.id, chain])),
@@ -167,10 +186,12 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
   const menuTop = contextMenu ? Math.min(contextMenu.y, Math.max(8, (typeof window !== 'undefined' ? window.innerHeight : 720) - 180)) : 0;
 
   return (
-    <div className="workspace-tabbar" role="tablist" aria-label={t('工作区标签')}>
+    <div ref={barRef} className="workspace-tabbar" role="tablist" aria-label={t('工作区标签')}>
       <div
         ref={stripRef}
         className="workspace-tabbar-strip"
+        data-crowded={isCrowded ? 'true' : undefined}
+        data-icon-only={isIconOnly ? 'true' : undefined}
         onWheel={handleWheel}
       >
         {tabs.map(tab => {
@@ -297,7 +318,7 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
                   className="h-5 min-w-0 flex-1 rounded bg-gray-100 px-1 text-xs font-medium text-gray-900 outline-none ring-1 ring-indigo-500 dark:bg-gray-800 dark:text-gray-100"
                 />
               ) : (
-                <span className="min-w-0 flex-1 truncate">{label}</span>
+                <span className="workspace-tab-label min-w-0 flex-1 truncate">{label}</span>
               )}
 
               <button
