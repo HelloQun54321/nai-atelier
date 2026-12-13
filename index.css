@@ -220,90 +220,118 @@ html:root :is(.media-card, .gallery-image-card) :is(.mobile-gallery-frame, .gall
     border-color: rgb(255 255 255 / .28);
     transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
   }
-  /* 语义参考/缺失提示胶囊脱离 Windows 10px 模糊区：12px + 600 实心字重 + 微字距与呼吸留白，扫图清晰不费眼。 */
+  /* 语义参考/缺失提示胶囊（方案 A）：轻巧 11px 身材 + 5px 语义彩点，克制通透不臃肿。 */
   .gallery-card-caption .gallery-card-badge[data-badge-tone] {
-    font-size: 0.75rem;
-    line-height: 1.25;
-    font-weight: 600;
-    letter-spacing: 0.02em;
-    padding: 2px 7px;
-  }
-  /* 语义参考/缺失提示徽章在磨砂底栏保留常驻深底亮色，悬停卡片再提亮，扫图一眼避坑。 */
-  html[data-gallery-frosted-caption='true'] .gallery-card-caption .gallery-card-badge[data-badge-tone='precise'] {
-    color: #67e8f9 !important;
-    background: rgb(8 36 48 / .74);
-    border-color: rgb(34 211 238 / .52);
-  }
-  html[data-gallery-frosted-caption='true'] .gallery-card-visual:hover .gallery-card-caption .gallery-card-badge[data-badge-tone='precise'] {
-    color: #cffafe !important;
-    background: rgb(8 68 90 / .92);
-    border-color: rgb(103 232 249 / .88);
-  }
-  html[data-gallery-frosted-caption='true'] .gallery-card-caption .gallery-card-badge[data-badge-tone='vibe'] {
-    color: #e9d5ff !important;
-    background: rgb(40 16 68 / .74);
-    border-color: rgb(192 132 252 / .52);
-  }
-  html[data-gallery-frosted-caption='true'] .gallery-card-visual:hover .gallery-card-caption .gallery-card-badge[data-badge-tone='vibe'] {
-    color: #f5f3ff !important;
-    background: rgb(82 32 158 / .92);
-    border-color: rgb(216 180 254 / .88);
-  }
-  html[data-gallery-frosted-caption='true'] .gallery-card-caption .gallery-card-badge[data-badge-tone='no-prompt'] {
-    color: #fda4af !important;
-    background: rgb(72 14 28 / .78);
-    border-color: rgb(251 113 133 / .58);
-  }
-  html[data-gallery-frosted-caption='true'] .gallery-card-visual:hover .gallery-card-caption .gallery-card-badge[data-badge-tone='no-prompt'] {
-    color: #ffe4e6 !important;
-    background: rgb(144 20 58 / .92);
-    border-color: rgb(253 164 175 / .9);
-  }
-  html[data-gallery-frosted-caption='true'] .gallery-card-caption .gallery-card-badge[data-badge-tone='no-artist'] {
-    color: #fcd34d !important;
-    background: rgb(56 34 8 / .74);
-    border-color: rgb(251 191 36 / .48);
-  }
-  html[data-gallery-frosted-caption='true'] .gallery-card-visual:hover .gallery-card-caption .gallery-card-badge[data-badge-tone='no-artist'] {
-    color: #fef3c7 !important;
-    background: rgb(120 66 16 / .9);
-    border-color: rgb(252 211 77 / .86);
-  }
-  /* 非磨砂常规底栏悬停卡片时同样同步提亮参考/警示徽章，保持明暗双主题一致提醒。 */
-  html:not([data-gallery-frosted-caption='true']) .gallery-card-caption .gallery-card-badge[data-badge-tone] {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.6875rem;
+    line-height: 1.2;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    padding: 1.5px 6px;
     transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
   }
+  .gallery-card-caption .gallery-card-badge[data-badge-tone]:not(:has(svg))::before {
+    content: '';
+    width: 5px;
+    height: 5px;
+    border-radius: 9999px;
+    flex: none;
+  }
+  .gallery-card-caption .gallery-card-badge[data-badge-tone='precise']:not(:has(svg))::before {
+    background: #38bdf8;
+    box-shadow: 0 0 5px rgb(56 189 248 / .65);
+  }
+  .gallery-card-caption .gallery-card-badge[data-badge-tone='vibe']:not(:has(svg))::before {
+    background: #c084fc;
+    box-shadow: 0 0 5px rgb(192 132 252 / .65);
+  }
+  .gallery-card-caption .gallery-card-badge[data-badge-tone='no-prompt']:not(:has(svg))::before {
+    background: #fb7185;
+    box-shadow: 0 0 5px rgb(251 113 133 / .65);
+  }
+  .gallery-card-caption .gallery-card-badge[data-badge-tone='no-artist']:not(:has(svg))::before {
+    background: rgb(203 213 225 / .8);
+  }
+  /* 磨砂底栏：统一清透炭黑玻璃底 + 干净白字（避免泥巴色），悬停卡片顺滑泛出对应柔光。 */
+  html[data-gallery-frosted-caption='true'] .gallery-card-caption .gallery-card-badge[data-badge-tone] {
+    color: rgb(255 255 255 / .93) !important;
+    background: rgb(15 23 42 / .56);
+    border-color: rgb(255 255 255 / .18);
+  }
+  html[data-gallery-frosted-caption='true'] .gallery-card-caption .gallery-card-badge[data-badge-tone='no-artist'] {
+    color: rgb(226 232 240 / .84) !important;
+  }
+  html[data-gallery-frosted-caption='true'] .gallery-card-caption .gallery-card-badge[data-badge-tone='precise'] svg {
+    color: #38bdf8 !important;
+  }
+  html[data-gallery-frosted-caption='true'] .gallery-card-caption .gallery-card-badge[data-badge-tone='vibe'] svg {
+    color: #c084fc !important;
+  }
+  html[data-gallery-frosted-caption='true'] .gallery-card-visual:hover .gallery-card-caption .gallery-card-badge[data-badge-tone='precise'] {
+    color: #f0f9ff !important;
+    background: rgb(12 52 76 / .76);
+    border-color: rgb(56 189 248 / .62);
+  }
+  html[data-gallery-frosted-caption='true'] .gallery-card-visual:hover .gallery-card-caption .gallery-card-badge[data-badge-tone='vibe'] {
+    color: #faf5ff !important;
+    background: rgb(52 24 84 / .76);
+    border-color: rgb(192 132 252 / .62);
+  }
+  html[data-gallery-frosted-caption='true'] .gallery-card-visual:hover .gallery-card-caption .gallery-card-badge[data-badge-tone='no-prompt'] {
+    color: #fff1f2 !important;
+    background: rgb(76 18 36 / .78);
+    border-color: rgb(251 113 133 / .68);
+  }
+  html[data-gallery-frosted-caption='true'] .gallery-card-visual:hover .gallery-card-caption .gallery-card-badge[data-badge-tone='no-artist'] {
+    color: #f8fafc !important;
+    background: rgb(30 41 59 / .76);
+    border-color: rgb(203 213 225 / .42);
+  }
+  /* 非磨砂常规底栏：同样用干净中性底 + 语义小彩点，悬停轻亮边框，避免高饱和色块杂乱。 */
+  html:not([data-gallery-frosted-caption='true']) .gallery-card-caption .gallery-card-badge[data-badge-tone] {
+    color: rgb(51 65 85);
+    background-color: rgb(248 250 252);
+    border-color: rgb(226 232 240);
+  }
+  html.dark:not([data-gallery-frosted-caption='true']) .gallery-card-caption .gallery-card-badge[data-badge-tone] {
+    color: rgb(226 232 240);
+    background-color: rgb(30 41 59 / .72);
+    border-color: rgb(51 65 85 / .8);
+  }
+  html:not([data-gallery-frosted-caption='true']) .gallery-card-caption .gallery-card-badge[data-badge-tone='no-artist']:not(:has(svg))::before {
+    background: rgb(148 163 184);
+  }
   html:not([data-gallery-frosted-caption='true']) .gallery-card-visual:hover .gallery-card-caption .gallery-card-badge[data-badge-tone='precise'] {
-    background-color: rgb(165 243 252 / .85);
-    border-color: rgb(6 182 212 / .75);
+    border-color: rgb(56 189 248 / .7);
+    background-color: rgb(240 249 255);
   }
   html.dark:not([data-gallery-frosted-caption='true']) .gallery-card-visual:hover .gallery-card-caption .gallery-card-badge[data-badge-tone='precise'] {
-    background-color: rgb(8 51 68 / .85);
-    border-color: rgb(34 211 238 / .7);
+    border-color: rgb(56 189 248 / .65);
+    background-color: rgb(12 52 76 / .65);
   }
   html:not([data-gallery-frosted-caption='true']) .gallery-card-visual:hover .gallery-card-caption .gallery-card-badge[data-badge-tone='vibe'] {
-    background-color: rgb(221 214 254 / .85);
-    border-color: rgb(139 92 246 / .75);
+    border-color: rgb(192 132 252 / .7);
+    background-color: rgb(250 245 255);
   }
   html.dark:not([data-gallery-frosted-caption='true']) .gallery-card-visual:hover .gallery-card-caption .gallery-card-badge[data-badge-tone='vibe'] {
-    background-color: rgb(59 7 100 / .85);
-    border-color: rgb(167 139 250 / .7);
+    border-color: rgb(192 132 252 / .65);
+    background-color: rgb(52 24 84 / .65);
   }
   html:not([data-gallery-frosted-caption='true']) .gallery-card-visual:hover .gallery-card-caption .gallery-card-badge[data-badge-tone='no-prompt'] {
-    background-color: rgb(254 205 211 / .88);
-    border-color: rgb(244 63 94 / .72);
+    border-color: rgb(251 113 133 / .72);
+    background-color: rgb(255 241 242);
   }
   html.dark:not([data-gallery-frosted-caption='true']) .gallery-card-visual:hover .gallery-card-caption .gallery-card-badge[data-badge-tone='no-prompt'] {
-    background-color: rgb(136 19 55 / .78);
-    border-color: rgb(251 113 133 / .72);
+    border-color: rgb(251 113 133 / .68);
+    background-color: rgb(76 18 36 / .68);
   }
   html:not([data-gallery-frosted-caption='true']) .gallery-card-visual:hover .gallery-card-caption .gallery-card-badge[data-badge-tone='no-artist'] {
-    background-color: rgb(253 230 138 / .85);
-    border-color: rgb(245 158 11 / .72);
+    border-color: rgb(148 163 184 / .8);
   }
   html.dark:not([data-gallery-frosted-caption='true']) .gallery-card-visual:hover .gallery-card-caption .gallery-card-badge[data-badge-tone='no-artist'] {
-    background-color: rgb(120 53 15 / .78);
-    border-color: rgb(251 191 36 / .7);
+    border-color: rgb(148 163 184 / .6);
   }
   html[data-gallery-frosted-caption='true'] .gallery-card-visual > .mobile-gallery-frame {
     border-bottom-width: 0;
