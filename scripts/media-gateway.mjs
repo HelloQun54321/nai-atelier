@@ -21,6 +21,7 @@ import { dirname, extname, isAbsolute, join, normalize, resolve } from 'node:pat
 import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { createGzip, gzip as nodeGzip } from 'node:zlib';
 import { Agent, ProxyAgent, fetch as undiciFetch, getGlobalDispatcher } from 'undici';
 const initialGlobalDispatcher = getGlobalDispatcher();
 import { handleTagTranslationRequest } from './free-tag-translator.mjs';
@@ -3798,6 +3799,16 @@ export const handlePixivGalleryRequest = createPixivGalleryHandler({
   isPixivConnectionMutationAllowed,
 });
 
+const gzipAsync = promisify(nodeGzip);
+const COMPRESSIBLE_STATIC_EXTS = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg', '.txt']);
+const LARGE_JSON_PROXY_PREFIXES = ['/api/chains', '/api/local-history/browse', '/api/inspirations', '/api/vibes', '/api/character-references', '/api/local-history/footprint-gallery'];
+const acceptsGzip = req => /\bgzip\b/i.test(String(req.headers?.['accept-encoding'] || ''));
+const mergeVaryAcceptEncoding = existing => {
+  const value = String(existing || '').trim();
+  if (!value) return 'Accept-Encoding';
+  return /\baccept-encoding\b/i.test(value) ? value : `${value}, Accept-Encoding`;
+};
+
 export const proxyRequest = (req, res, workerPort, extraHeaders = {}) => new Promise(done => {
   const headers = { ...req.headers };
   headers.host = getForwardHost(req);
@@ -3810,8 +3821,32 @@ export const proxyRequest = (req, res, workerPort, extraHeaders = {}) => new Pro
     const responseHeaders = { ...upstreamRes.headers };
     // Node 将上游头名转为小写；覆盖时同样规范化，避免生成重复的 CORS 响应头。
     for (const [name, value] of Object.entries(extraHeaders)) responseHeaders[name.toLowerCase()] = value;
-    res.writeHead(upstreamRes.statusCode || 502, responseHeaders);
-    upstreamRes.pipe(res);
+    const contentType = String(responseHeaders['content-type'] || '').toLowerCase();
+    const contentLength = Number(responseHeaders['content-length'] || 0);
+    const reqPath = String(req.url || '').split('?')[0];
+    const shouldCompressJson = req.method === 'GET'
+      && (upstreamRes.statusCode || 502) === 200
+      && acceptsGzip(req)
+      && !responseHeaders['content-encoding']
+      && contentType.includes('application/json')
+      && (contentLength >= 4096 || (!contentLength && LARGE_JSON_PROXY_PREFIXES.some(prefix => reqPath === prefix || reqPath.startsWith(`${prefix}/`))));
+    if (shouldCompressJson) {
+      delete responseHeaders['content-length'];
+      responseHeaders['content-encoding'] = 'gzip';
+      responseHeaders.vary = mergeVaryAcceptEncoding(responseHeaders.vary);
+      res.writeHead(200, responseHeaders);
+      const gz = createGzip({ level: 4 });
+      upstreamRes.pipe(gz).pipe(res);
+      res.once('close', () => {
+        if (!res.writableFinished) {
+          upstreamRes.unpipe(gz);
+          gz.destroy();
+        }
+      });
+    } else {
+      res.writeHead(upstreamRes.statusCode || 502, responseHeaders);
+      upstreamRes.pipe(res);
+    }
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
       // 写请求断开后仍收完 Worker 回执，删除锁不能提前释放或被暂停的响应流挂住。
       const drain = () => { upstreamRes.unpipe(res); upstreamRes.resume(); };
@@ -3887,6 +3922,28 @@ const STATIC_CONTENT_TYPES = {
   '.map': 'application/json; charset=utf-8',
 };
 const DIST_ROOT = join(process.env.NAI_STORAGE_RUNTIME_ROOT || (process.env.NAI_PACKAGED === '1' ? process.env.NAI_APP_ROOT : process.cwd()), 'dist');
+// 不可变哈希静态产物内存 LRU 缓存（最多 64 文件 / 24 MB，含预压缩 gzip 字节，电脑与手机刷新零磁盘 IO）。
+const STATIC_CACHE_MAX_FILES = 64;
+const STATIC_CACHE_MAX_BYTES = 24 * 1024 * 1024;
+const staticFileCache = new Map();
+let staticCacheBytes = 0;
+const putStaticCache = (key, entry) => {
+  const bytes = entry.raw.length + (entry.gzipped?.length || 0);
+  if (bytes > 6 * 1024 * 1024) return;
+  if (staticFileCache.has(key)) {
+    const prev = staticFileCache.get(key);
+    staticCacheBytes -= prev.raw.length + (prev.gzipped?.length || 0);
+    staticFileCache.delete(key);
+  }
+  while (staticFileCache.size >= STATIC_CACHE_MAX_FILES || (staticCacheBytes + bytes > STATIC_CACHE_MAX_BYTES && staticFileCache.size > 0)) {
+    const oldestKey = staticFileCache.keys().next().value;
+    const oldest = staticFileCache.get(oldestKey);
+    staticCacheBytes -= oldest.raw.length + (oldest.gzipped?.length || 0);
+    staticFileCache.delete(oldestKey);
+  }
+  staticFileCache.set(key, entry);
+  staticCacheBytes += bytes;
+};
 const serveDistFile = async (req, res, url) => {
   let pathname = url.pathname;
   try { pathname = decodeURIComponent(pathname); } catch { return false; }
@@ -3897,16 +3954,53 @@ const serveDistFile = async (req, res, url) => {
     : DIST_ROOT;
   const filePath = join(root, relative);
   if (!filePath.startsWith(root)) return false;
-  let data;
-  try { data = await readFile(filePath); } catch { return false; }
   const ext = extname(filePath).toLowerCase();
   // 带内容哈希的构建产物可永久缓存；入口与清单文件禁用缓存。
   const immutable = relative.startsWith('assets/') || /[.-][a-f0-9]{8,}\./i.test(relative);
+  const wantGzip = req.method !== 'HEAD' && acceptsGzip(req) && COMPRESSIBLE_STATIC_EXTS.has(ext);
+  let entry = immutable ? staticFileCache.get(filePath) : null;
+  if (entry) {
+    staticFileCache.delete(filePath);
+    staticFileCache.set(filePath, entry);
+  } else {
+    let raw;
+    try { raw = await readFile(filePath); } catch { return false; }
+    entry = { raw, gzipped: null };
+    if (immutable) putStaticCache(filePath, entry);
+  }
+  const contentType = STATIC_CONTENT_TYPES[ext] || 'application/octet-stream';
+  const cacheControl = immutable ? 'public, max-age=31536000, immutable' : 'no-cache';
+  if (wantGzip && entry.raw.length >= 1024) {
+    if (!entry.gzipped) {
+      const compressed = await gzipAsync(entry.raw, { level: 5 });
+      if (compressed.length < entry.raw.length) {
+        if (immutable) {
+          entry = { raw: entry.raw, gzipped: compressed };
+          putStaticCache(filePath, entry);
+        } else {
+          entry = { raw: entry.raw, gzipped: compressed };
+        }
+      }
+    }
+    if (entry.gzipped) {
+      res.writeHead(200, {
+        'Content-Type': contentType,
+        'Content-Encoding': 'gzip',
+        'Content-Length': entry.gzipped.length,
+        Vary: 'Accept-Encoding',
+        'Cache-Control': cacheControl,
+      });
+      res.end(entry.gzipped);
+      return true;
+    }
+  }
   res.writeHead(200, {
-    'Content-Type': STATIC_CONTENT_TYPES[ext] || 'application/octet-stream',
-    'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+    'Content-Type': contentType,
+    'Content-Length': entry.raw.length,
+    'Cache-Control': cacheControl,
+    ...(COMPRESSIBLE_STATIC_EXTS.has(ext) ? { Vary: 'Accept-Encoding' } : {}),
   });
-  res.end(data);
+  res.end(req.method === 'HEAD' ? undefined : entry.raw);
   return true;
 };
   const proxyAgent = outboundProxyUrl ? new ProxyAgent({ uri: outboundProxyUrl, headersTimeout: 0, bodyTimeout: 0 }) : null;

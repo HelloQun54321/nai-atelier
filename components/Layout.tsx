@@ -40,7 +40,14 @@ import { isTopmostModal, useModalA11y } from './useModalA11y';
 import { beginSidebarTransition, endSidebarTransition } from '../services/sidebarTransition';
 import { useAppUpdateNotice } from '../services/appUpdateNotifier';
 
-const GlobalSettings = React.lazy(() => import('./GlobalSettings').then(module => ({ default: module.GlobalSettings })));
+const loadGlobalSettings = () => import('./GlobalSettings');
+const GlobalSettings = React.lazy(() => loadGlobalSettings().then(module => ({ default: module.GlobalSettings })));
+let settingsPrefetched = false;
+const prefetchGlobalSettings = () => {
+  if (settingsPrefetched) return;
+  settingsPrefetched = true;
+  void loadGlobalSettings().catch(() => { settingsPrefetched = false; });
+};
 
 const MobileNavButton: React.FC<{ label: string; active: boolean; icon: React.ElementType; badgeDot?: boolean; onClick: () => void }> = ({ label, active, icon: Icon, badgeDot = false, onClick }) => (
   <button onClick={onClick} className={`relative flex min-h-14 flex-1 flex-col items-center justify-center gap-1 ${active ? 'text-indigo-600 dark:text-indigo-400' : 'text-gray-500 dark:text-gray-500'}`}>
@@ -98,6 +105,8 @@ interface LayoutProps {
   hideNav?: boolean;
   notify: NotifyFn;
   onOpenAgent: () => void;
+  onPrefetchView?: (view: AppView) => void;
+  onPrefetchAgent?: () => void;
 }
 
 const icons = {
@@ -143,7 +152,7 @@ const readMobileAgentDock = (): MobileAgentDock => {
   return { side: 'left', y: 0.82 };
 };
 
-export const Layout: React.FC<LayoutProps> = ({ children, topBar, onNavigate, currentView, activeView = currentView, isDark, themeMode, setThemeMode, appearancePreferences, setAppearancePreferences, safeMode, safeModeStartup, safeModeHideTitles, setSafeModeStartup, setSafeModeHideTitles, toggleSafeMode, toast, onToastPause, onToastResume, onToastDismiss, hideNav, notify, onOpenAgent }) => {
+export const Layout: React.FC<LayoutProps> = ({ children, topBar, onNavigate, currentView, activeView = currentView, isDark, themeMode, setThemeMode, appearancePreferences, setAppearancePreferences, safeMode, safeModeStartup, safeModeHideTitles, setSafeModeStartup, setSafeModeHideTitles, toggleSafeMode, toast, onToastPause, onToastResume, onToastDismiss, hideNav, notify, onOpenAgent, onPrefetchView, onPrefetchAgent }) => {
   useLanguage();
   const anlasBudget = useAnlasBudget();
   const novelaiSubscription = useNovelaiUsage();
@@ -505,7 +514,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, topBar, onNavigate, cu
                   <div id="external-gallery-links" hidden={!externalBrowseExpanded} inert={sidebarCollapsed} aria-hidden={sidebarCollapsed} className="app-sidebar-sources"><div className="min-h-0 space-y-1 overflow-hidden pl-3">
                     {externalItems.map(source => {
                       const sourceActive = activeView === source.id;
-                      return <button key={source.id} type="button" aria-current={sourceActive ? 'page' : undefined} onClick={() => onNavigate(source.id as AppView)} className={`relative flex h-11 w-full items-center overflow-hidden rounded-xl px-3 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${sourceActive ? 'bg-indigo-50 font-bold text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300' : 'font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100'}`}>
+                      return <button key={source.id} type="button" aria-current={sourceActive ? 'page' : undefined} onMouseEnter={() => onPrefetchView?.(source.id as AppView)} onFocus={() => onPrefetchView?.(source.id as AppView)} onClick={() => onNavigate(source.id as AppView)} className={`relative flex h-11 w-full items-center overflow-hidden rounded-xl px-3 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${sourceActive ? 'bg-indigo-50 font-bold text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300' : 'font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100'}`}>
                         {sourceActive && <span className="absolute left-0 top-2 bottom-2 w-0.5 rounded-full bg-indigo-500" />}
                         <source.icon aria-hidden="true" className="h-4 w-4 flex-none" strokeWidth={1.85} />
                         <span className="ml-2.5 min-w-0 truncate whitespace-nowrap text-[13px]">{t(source.label)}</span>
@@ -516,7 +525,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, topBar, onNavigate, cu
                     <div>
                       {externalItems.map(source => {
                         const sourceActive = activeView === source.id;
-                        return <button key={source.id} type="button" aria-current={sourceActive ? 'page' : undefined} onClick={() => navigateFromExternalPopover(source.id)} className={`flex h-8 min-h-8 [@media(pointer:coarse)]:min-h-11 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${sourceActive ? 'bg-indigo-50 font-bold text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300' : 'font-medium text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}>
+                        return <button key={source.id} type="button" aria-current={sourceActive ? 'page' : undefined} onMouseEnter={() => onPrefetchView?.(source.id as AppView)} onFocus={() => onPrefetchView?.(source.id as AppView)} onClick={() => navigateFromExternalPopover(source.id)} className={`flex h-8 min-h-8 [@media(pointer:coarse)]:min-h-11 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${sourceActive ? 'bg-indigo-50 font-bold text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300' : 'font-medium text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}>
                           <source.icon aria-hidden="true" className="h-4 w-4 flex-none" strokeWidth={1.85} /><span className="min-w-0 truncate">{t(source.label)}</span>
                         </button>;
                       })}
@@ -525,7 +534,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, topBar, onNavigate, cu
                 </React.Fragment>;
               }
               const active = activeView === item.id;
-              return <button key={item.id} type="button" title={sidebarCollapsed ? t(item.label) : undefined} aria-label={t(item.label)} aria-current={active ? 'page' : undefined} onClick={() => onNavigate(item.id as AppView)} className={`app-sidebar-nav-item relative flex h-11 w-full items-center overflow-hidden rounded-xl pl-[15px] pr-2.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${active ? 'bg-indigo-50 font-bold text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300' : 'font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100'}`}>
+              return <button key={item.id} type="button" title={sidebarCollapsed ? t(item.label) : undefined} aria-label={t(item.label)} aria-current={active ? 'page' : undefined} onMouseEnter={() => onPrefetchView?.(item.id as AppView)} onFocus={() => onPrefetchView?.(item.id as AppView)} onClick={() => onNavigate(item.id as AppView)} className={`app-sidebar-nav-item relative flex h-11 w-full items-center overflow-hidden rounded-xl pl-[15px] pr-2.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${active ? 'bg-indigo-50 font-bold text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300' : 'font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100'}`}>
                 {active && <span className="absolute left-0 top-2 bottom-2 w-0.5 rounded-full bg-indigo-500" />}
                 <item.icon aria-hidden="true" className="h-[18px] w-[18px] flex-none" strokeWidth={1.85} />
                 <span aria-hidden={sidebarCollapsed} className="app-sidebar-label ml-2.5 min-w-0 truncate whitespace-nowrap text-[13px]">{t(item.label)}</span>
@@ -535,14 +544,14 @@ export const Layout: React.FC<LayoutProps> = ({ children, topBar, onNavigate, cu
         </nav>
 
         <div className="app-sidebar-nav flex flex-none flex-col gap-2 overflow-hidden border-t border-gray-200 px-2.5 py-2 dark:border-gray-800">
-          <button type="button" onClick={onOpenAgent} title={sidebarCollapsed ? t("创作助手") : undefined} aria-label={t("创作助手")} className="app-sidebar-nav-item flex h-11 w-full items-center overflow-hidden rounded-xl bg-indigo-700 pl-[14px] pr-3 text-white shadow-md shadow-indigo-500/15 outline-none transition-colors hover:bg-indigo-600 focus-visible:ring-2 focus-visible:ring-indigo-400 dark:border dark:border-indigo-400/25 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:shadow-lg dark:shadow-indigo-950/40 dark:hover:from-indigo-500 dark:hover:to-violet-600"><Sparkles className="h-5 w-5 flex-none" /><span aria-hidden={sidebarCollapsed} className="app-sidebar-label ml-2.5 truncate whitespace-nowrap text-sm font-bold">{t("创作助手")}</span></button>
+          <button type="button" onMouseEnter={onPrefetchAgent} onFocus={onPrefetchAgent} onClick={onOpenAgent} title={sidebarCollapsed ? t("创作助手") : undefined} aria-label={t("创作助手")} className="app-sidebar-nav-item flex h-11 w-full items-center overflow-hidden rounded-xl bg-indigo-700 pl-[14px] pr-3 text-white shadow-md shadow-indigo-500/15 outline-none transition-colors hover:bg-indigo-600 focus-visible:ring-2 focus-visible:ring-indigo-400 dark:border dark:border-indigo-400/25 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:shadow-lg dark:shadow-indigo-950/40 dark:hover:from-indigo-500 dark:hover:to-violet-600"><Sparkles className="h-5 w-5 flex-none" /><span aria-hidden={sidebarCollapsed} className="app-sidebar-label ml-2.5 truncate whitespace-nowrap text-sm font-bold">{t("创作助手")}</span></button>
           <div className="appearance-group overflow-hidden rounded-xl border border-gray-200 bg-gray-50/70 dark:border-gray-800/80 dark:bg-gray-900/80">
             {naiChannelMode !== 'per-use' && <>
               <AnlasBalanceBar collapsed={sidebarCollapsed} budget={anlasBudget} subscription={novelaiSubscription} />
               <OpusUsageBar collapsed={sidebarCollapsed} />
             </>}
             <button type="button" onClick={toggleSafeMode} title={sidebarCollapsed ? t("安全模式：{0}", [safeMode ? t('开') : t('关')]) : undefined} aria-label={t("安全模式：{0}", [safeMode ? t('开') : t('关')])} aria-pressed={safeMode} className="app-sidebar-nav-item relative flex h-11 w-full items-center overflow-hidden border-b border-gray-200 pl-[13px] pr-3 text-gray-600 outline-none transition-colors hover:bg-gray-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 dark:border-gray-800/80 dark:text-gray-300 dark:hover:bg-gray-800/70"><span className="flex min-w-0 flex-1 items-center"><span className="relative flex-none"><ShieldCheck className={`h-5 w-5 ${safeMode ? 'text-emerald-700 dark:text-emerald-400' : ''}`} />{sidebarCollapsed && safeMode && <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full border border-white bg-emerald-500 dark:border-gray-900" />}</span><span aria-hidden={sidebarCollapsed} className="app-sidebar-label ml-2 truncate whitespace-nowrap text-xs font-medium">{t("安全模式")}</span></span><span aria-hidden={sidebarCollapsed} className={`app-sidebar-label relative ml-2 h-6 w-11 flex-none rounded-full transition-[background-color,opacity] ${safeMode ? 'bg-emerald-500' : 'bg-gray-300 dark:bg-gray-700'}`}><span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${safeMode ? 'translate-x-5' : 'translate-x-0'}`} /></span></button>
-            <button type="button" onClick={() => { setSettingsSection('home'); setShowSettings(true); }} title={sidebarCollapsed ? (updateNotice.hasUnreadUpdate ? t("全局设置（发现新版本 v{0}）", [updateNotice.latestVersion]) : t("全局设置")) : undefined} aria-label={updateNotice.hasUnreadUpdate ? t("全局设置（发现新版本 v{0}）", [updateNotice.latestVersion]) : t("全局设置")} className="app-sidebar-nav-item flex h-11 w-full items-center overflow-hidden pl-[13px] pr-3 text-gray-600 outline-none transition-colors hover:bg-gray-100 hover:text-gray-900 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 dark:text-gray-300 dark:hover:bg-gray-800/70 dark:hover:text-white"><span className="relative flex-none"><Settings className="h-5 w-5" />{sidebarCollapsed && updateNotice.hasUnreadUpdate && <span aria-hidden="true" className="absolute -right-1 -top-1 h-2 w-2 rounded-full border border-white bg-indigo-500 dark:border-gray-900" />}</span><span aria-hidden={sidebarCollapsed} className="app-sidebar-label ml-2 min-w-0 flex-1 truncate whitespace-nowrap text-left text-xs font-medium">{t("全局设置")}</span>{updateNotice.hasUnreadUpdate && <span aria-hidden={sidebarCollapsed} className="app-sidebar-label ml-1.5 flex-none rounded-full bg-indigo-600 px-1.5 py-0.5 text-[9px] font-bold leading-none tracking-wider text-white dark:bg-indigo-500">NEW</span>}</button>
+            <button type="button" onMouseEnter={prefetchGlobalSettings} onFocus={prefetchGlobalSettings} onClick={() => { setSettingsSection('home'); setShowSettings(true); }} title={sidebarCollapsed ? (updateNotice.hasUnreadUpdate ? t("全局设置（发现新版本 v{0}）", [updateNotice.latestVersion]) : t("全局设置")) : undefined} aria-label={updateNotice.hasUnreadUpdate ? t("全局设置（发现新版本 v{0}）", [updateNotice.latestVersion]) : t("全局设置")} className="app-sidebar-nav-item flex h-11 w-full items-center overflow-hidden pl-[13px] pr-3 text-gray-600 outline-none transition-colors hover:bg-gray-100 hover:text-gray-900 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 dark:text-gray-300 dark:hover:bg-gray-800/70 dark:hover:text-white"><span className="relative flex-none"><Settings className="h-5 w-5" />{sidebarCollapsed && updateNotice.hasUnreadUpdate && <span aria-hidden="true" className="absolute -right-1 -top-1 h-2 w-2 rounded-full border border-white bg-indigo-500 dark:border-gray-900" />}</span><span aria-hidden={sidebarCollapsed} className="app-sidebar-label ml-2 min-w-0 flex-1 truncate whitespace-nowrap text-left text-xs font-medium">{t("全局设置")}</span>{updateNotice.hasUnreadUpdate && <span aria-hidden={sidebarCollapsed} className="app-sidebar-label ml-1.5 flex-none rounded-full bg-indigo-600 px-1.5 py-0.5 text-[9px] font-bold leading-none tracking-wider text-white dark:bg-indigo-500">NEW</span>}</button>
           </div>
         </div>
 

@@ -1,3 +1,4 @@
+import { convertIndexedToRgb, decode, encode } from 'fast-png';
 import { useSyncExternalStore } from 'react';
 import { subscribeWindowEvent } from './sharedObservers';
 import type { CharacterReferenceAsset, CharacterReferenceSelection, NAIParams, VibeAsset } from '../types';
@@ -596,7 +597,6 @@ export const cleanPngForSharing = async (source: Uint8Array, customText = '', co
   const signature = source.slice(0, 8);
   const kept = chunks.filter(chunk => PIXEL_CHUNKS.has(chunk.type) || COLOR_CHUNKS.has(chunk.type));
   const stripped = concat([signature, ...kept.map(chunk => chunk.bytes)]);
-  const { decode, encode, convertIndexedToRgb } = await import('fast-png');
   const decoded = decode(stripped, { checkCrc: true });
   const png = decoded.palette?.[0]?.length === 4
     ? { ...decoded, data: convertIndexedToRgb(decoded), channels: 4, depth: 8 as const }

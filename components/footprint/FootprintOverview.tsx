@@ -1,6 +1,7 @@
-import React, { useEffect, useId, useMemo, useState } from 'react';
+import React, { useContext, useEffect, useId, useMemo, useState } from 'react';
 import { Activity, ArrowUpRight, CalendarDays, Crown, Flame, Heart, History, Image as ImageIcon, Sparkles } from 'lucide-react';
 import { InlineSpinner } from '../DesignSystem';
+import { ImageActivityContext } from '../SmartImage';
 import { t } from '../../services/i18n';
 import type { FootprintGallery, FootprintShot, UsageStats } from '../../services/usageStats';
 import { CountUp, Panel, PanelTitle, ShotImage, dayKey, dayKeyToTime, formatDay, formatFullDate, formatNumber, motionLevel, smoothPath } from './footprintShared';
@@ -50,14 +51,15 @@ const WallTile: React.FC<{ shot: FootprintShot; area: string; index: number; onO
 );
 
 const HeroTile: React.FC<{ pool: FootprintShot[]; periodLabel: string; total: number; onOpenDay: (key: string) => void }> = ({ pool, periodLabel, total, onOpenDay }) => {
+  const viewActive = useContext(ImageActivityContext);
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   useEffect(() => { setIndex(0); }, [pool]);
   useEffect(() => {
-    if (pool.length < 2 || paused || motionLevel() !== 'full') return;
+    if (!viewActive || pool.length < 2 || paused || motionLevel() !== 'full') return;
     const timer = window.setInterval(() => { if (document.visibilityState === 'visible') setIndex(value => (value + 1) % pool.length); }, 7000);
     return () => window.clearInterval(timer);
-  }, [pool.length, paused]);
+  }, [viewActive, pool.length, paused]);
   const shot = pool[index % pool.length];
   const visible = new Set([index, (index + 1) % pool.length, (index + pool.length - 1) % pool.length]);
   return (

@@ -1,4 +1,9 @@
 ## 2026-12-13
+- 全栈前端加载、切页与传输性能优化（首屏主包体积缩减 66%，零新增依赖，构建零警告）：
+  - **多语翻译构建期按语种自动拆包（`vite.config.ts`、`locales/languages.mjs`、`services/localeLoader.ts`、`services/i18n.ts`）**：唯一事实源仍为 `locales/messages.json`，构建期自动切出 4 份单语异步分包；简体中文用户首屏实现 **0 KB 翻译包与 0 正则编译**，非简中仅按需加载当前单语，同时拆分 `vendor-react` / `vendor-icons` / `vendor-png` 并懒加载内容库/词库/随机搭配组件，主包由 `3,026 KB`（gzip `999 KB`）骤降至 `1,035 KB`（gzip `326 KB`），并清零全部 Vite 分包警告；
+  - **网关静态内存 LRU 缓存与实时 gzip 压缩（`scripts/media-gateway.mjs`）**：对不可变哈希静态产物启用 24 MB 内存缓存（含预压缩 gzip 字节），并对静态文本/词库分片及大 JSON 接口（`/api/chains`、`/api/local-history/browse` 等）自动流式 gzip 压缩，大幅降低手机 Wi-Fi 与电脑端加载传输量；
+  - **侧栏悬停与首屏空闲分包预取（`App.tsx`、`components/Layout.tsx`）**：鼠标悬停/聚焦侧栏导航项、创作助手或全局设置时提前静默拉取分包，首屏空闲后自动预热实验室与生成历史，切页零转圈；
+  - **多标签后台休眠与出图无闪屏切换（`FootprintOverview.tsx`、`index.css`、`SmartImage.tsx`、`ChainEditorPreview.tsx`）**：隐藏保活标签通过 `content-visibility: hidden` 彻底跳过布局绘制并暂停后台足迹轮播；实验室 `OriginalImage` 切图支持 `retainWhileLoading` 后台预解码后再原子换帧，消除出图落盘与胶片条切图闪白。
 - 优化 Windows 传统控制台启动窗口尺寸（`NaiPromptManager.bat`）：在非 Windows Terminal 环境下自动收紧为 `64 × 28` 紧凑窗口，刚好贴合启动日志显示区（保留原有英文头与完整中文状态输出）。
 - 修复直驱 Miniflare 5 秒空闲连接竞态与缩略图后台对账潜在卡顿：
   - `scripts/miniflare-worker.mjs` 在 `ensureLoopbackKeepAlivePatch()` 中补齐 `Module.syncBuiltinESMExports()`，确保 ESM 导入的 Miniflare 内部回环服务器正确应用 `keepAliveTimeout = 0`，避免与网关 15 秒连接池在 5 秒空闲临界点碰撞引发偶发图片加载超时；

@@ -340,15 +340,53 @@ export const SmartImage: React.FC<SmartImageProps> = React.memo(({
 
 interface OriginalImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
   src: string;
+  /** 切换远程大图时保留当前已解码画面，待新图预解码后再无缝切换，消除出图落盘与胶片条切图闪白。 */
+  retainWhileLoading?: boolean;
 }
 
-export const OriginalImage: React.FC<OriginalImageProps> = React.memo(({ src, decoding = 'async', onError, ...props }) => {
+export const OriginalImage: React.FC<OriginalImageProps> = React.memo(({ src, decoding = 'async', retainWhileLoading = false, onError, ...props }) => {
   useLanguage();
   const viewActive = useContext(ImageActivityContext);
   const gatewaySrc = getMobileOriginalUrl(src);
   const [displaySrc, setDisplaySrc] = useState(gatewaySrc);
+  const displaySrcRef = useRef(gatewaySrc);
 
-  useEffect(() => setDisplaySrc(gatewaySrc), [gatewaySrc, src]);
+  useEffect(() => {
+    displaySrcRef.current = displaySrc;
+  }, [displaySrc]);
+
+  useEffect(() => {
+    if (displaySrcRef.current === gatewaySrc) return;
+    const immediate = !retainWhileLoading
+      || !displaySrcRef.current
+      || gatewaySrc.startsWith('data:')
+      || gatewaySrc.startsWith('blob:')
+      || typeof Image === 'undefined';
+    if (immediate) {
+      setDisplaySrc(gatewaySrc);
+      return;
+    }
+    let cancelled = false;
+    const preloader = new Image();
+    const commit = () => {
+      if (cancelled) return;
+      setDisplaySrc(gatewaySrc);
+    };
+    preloader.onload = () => {
+      if (typeof preloader.decode === 'function') {
+        preloader.decode().then(commit, commit);
+      } else {
+        commit();
+      }
+    };
+    preloader.onerror = commit;
+    preloader.src = gatewaySrc;
+    return () => {
+      cancelled = true;
+      preloader.onload = null;
+      preloader.onerror = null;
+    };
+  }, [gatewaySrc, retainWhileLoading]);
   if (!viewActive) return null;
 
   return (

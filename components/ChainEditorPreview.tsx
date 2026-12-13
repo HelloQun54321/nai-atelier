@@ -145,7 +145,7 @@ export const ChainEditorPreview: React.FC<ChainEditorPreviewProps> = ({
 
                     {generatedImage ? (
                         <>
-                            <OriginalImage src={generatedImage} alt={resultAlt} className="max-w-full max-h-full object-contain shadow-2xl" />
+                            <OriginalImage src={generatedImage} alt={resultAlt} retainWhileLoading className="max-w-full max-h-full object-contain shadow-2xl" />
                             {historyLabel && (
                                 <div data-image-preview-footer className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded bg-black/60 px-3 py-1 text-xs text-white pointer-events-none">
                                     {historyLabel}

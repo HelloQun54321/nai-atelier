@@ -1905,3 +1905,10 @@ html:is([data-motion='reduced'], [data-motion='off']) .roll-stop-btn-ring {
   animation: none;
   border-color: color-mix(in srgb, var(--nai-accent) 55%, transparent);
 }
+
+/* 隐藏保活标签页彻底跳过布局与绘制，多开十余个标签时切页依然零开销。 */
+[data-keep-alive-view].hidden,
+[data-keep-alive-edit].hidden {
+  contain: strict;
+  content-visibility: hidden;
+}

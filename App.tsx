@@ -67,33 +67,85 @@ import { buildExtractedChainPayload } from './services/extractedPromptEntry';
 import { stableOperationId } from './services/operationId';
 import { createUuid } from './services/id';
 import type { HistoryBrowseQuery } from './services/historyBrowse';
-import { ContentLibraryPage, type ContentLibrarySection } from './components/ContentLibraryPage';
+import type { ContentLibrarySection } from './components/ContentLibraryPage';
 import { LibraryDialog, PromptLibraryContext, PromptLibraryRequestEnabledContext, PromptLibraryUseDialog, type WorkspaceAccess } from './components/PromptLibraryAccess';
 import { buildDirectoryMoveUpdates, parsePromptLibraryTags, applyCombinationPicksToCharacter, combinationPicks, createCharacterDataFromCombinationPicks, createCombinationData, isPromptLibraryCharacterProjection, libraryPicksWithSources, librarySectionOf, PROMPT_LIBRARY_CHARACTER_SOURCE_KEY } from './services/promptLibraryEntries';
 import { promptLibraryCategoryUpdates } from './services/promptLibraryCategories';
-import { PromptLibraryBrowser } from './components/PromptLibraryBrowser';
-import { PromptLibraryDirectoryDialog } from './components/PromptLibraryDirectoryDialog';
 import { getPromptLibraryDirectoryPath, getPromptLibraryEntryDirectoryIds, loadPromptLibraryDirectories, removePromptLibraryDirectory, savePromptLibraryDirectories, PROMPT_LIBRARY_DIRECTORIES_CHANGED, type PromptLibraryTreeState } from './services/promptLibraryDirectories';
 import { emptyPromptLibraryCategoryTree, listPromptLibraryCustomCharacters, loadPromptLibraryCategoryTree, projectPromptLibraryCategoryTree, type PromptLibraryCategoryTreeState } from './services/promptLibraryCategoryTree';
 import { PromptCaptureDialog } from './components/PromptCaptureDialog';
 import { ImagePreviewPortal } from './components/ImagePreviewPortal';
 import { InlineSpinner, PageSpinner, ToolbarButton } from './components/DesignSystem';
 import { consumePendingChunkReloadView, setActiveViewForChunkRecovery } from './services/chunkReload';
+import { imageTaggerService, taggerReadinessIssue } from './services/imageTaggerService';
+import { promptAgentService } from './services/promptAgent';
 
-const ChainEditor = lazy(() => import('./components/ChainEditor').then(module => ({ default: module.ChainEditor })));
-const ArtistLibrary = lazy(() => import('./components/ArtistLibrary').then(module => ({ default: module.ArtistLibrary })));
-const InspirationGallery = lazy(() => import('./components/InspirationGallery').then(module => ({ default: module.InspirationGallery })));
-const GenHistory = lazy(() => import('./components/GenHistory').then(module => ({ default: module.GenHistory })));
-const CreationFootprint = lazy(() => import('./components/CreationFootprint').then(module => ({ default: module.CreationFootprint })));
-const AitagGallery = lazy(() => import('./components/AitagGallery').then(module => ({ default: module.AitagGallery })));
-const DanbooruGallery = lazy(() => import('./components/DanbooruGallery').then(module => ({ default: module.DanbooruGallery })));
-const PixivGallery = lazy(() => import('./components/PixivGallery').then(module => ({ default: module.PixivGallery })));
-const CodexGallery = lazy(() => import('./components/CodexGallery').then(module => ({ default: module.CodexGallery })));
-const CharacterLibrary = lazy(() => import('./components/CharacterLibrary').then(module => ({ default: module.CharacterLibrary })));
-const PromptLibraryEntryEditor = lazy(() => import('./components/PromptLibrary').then(module => ({ default: module.PromptLibraryEntryEditor })));
-const ContentRollWorkspace = lazy(() => import('./components/ContentRollWorkspace').then(module => ({ default: module.ContentRollWorkspace })));
-const StyleRollPage = lazy(() => import('./components/StyleRollPage').then(module => ({ default: module.StyleRollPage })));
-const ComicStudio = lazy(() => import('./components/comic/ComicStudio').then(module => ({ default: module.ComicStudio })));
+const loadChainEditor = () => import('./components/ChainEditor');
+const loadArtistLibrary = () => import('./components/ArtistLibrary');
+const loadInspirationGallery = () => import('./components/InspirationGallery');
+const loadGenHistory = () => import('./components/GenHistory');
+const loadCreationFootprint = () => import('./components/CreationFootprint');
+const loadAitagGallery = () => import('./components/AitagGallery');
+const loadDanbooruGallery = () => import('./components/DanbooruGallery');
+const loadPixivGallery = () => import('./components/PixivGallery');
+const loadCodexGallery = () => import('./components/CodexGallery');
+const loadCharacterLibrary = () => import('./components/CharacterLibrary');
+const loadPromptLibrary = () => import('./components/PromptLibrary');
+const loadContentRollWorkspace = () => import('./components/ContentRollWorkspace');
+const loadStyleRollPage = () => import('./components/StyleRollPage');
+const loadComicStudio = () => import('./components/comic/ComicStudio');
+const loadContentLibraryPage = () => import('./components/ContentLibraryPage');
+const loadPromptLibraryBrowser = () => import('./components/PromptLibraryBrowser');
+const loadPromptLibraryDirectoryDialog = () => import('./components/PromptLibraryDirectoryDialog');
+const loadPromptAgentPanel = () => import('./components/PromptAgentPanel');
+
+const ChainEditor = lazy(() => loadChainEditor().then(module => ({ default: module.ChainEditor })));
+const ArtistLibrary = lazy(() => loadArtistLibrary().then(module => ({ default: module.ArtistLibrary })));
+const InspirationGallery = lazy(() => loadInspirationGallery().then(module => ({ default: module.InspirationGallery })));
+const GenHistory = lazy(() => loadGenHistory().then(module => ({ default: module.GenHistory })));
+const CreationFootprint = lazy(() => loadCreationFootprint().then(module => ({ default: module.CreationFootprint })));
+const AitagGallery = lazy(() => loadAitagGallery().then(module => ({ default: module.AitagGallery })));
+const DanbooruGallery = lazy(() => loadDanbooruGallery().then(module => ({ default: module.DanbooruGallery })));
+const PixivGallery = lazy(() => loadPixivGallery().then(module => ({ default: module.PixivGallery })));
+const CodexGallery = lazy(() => loadCodexGallery().then(module => ({ default: module.CodexGallery })));
+const CharacterLibrary = lazy(() => loadCharacterLibrary().then(module => ({ default: module.CharacterLibrary })));
+const PromptLibraryEntryEditor = lazy(() => loadPromptLibrary().then(module => ({ default: module.PromptLibraryEntryEditor })));
+const ContentRollWorkspace = lazy(() => loadContentRollWorkspace().then(module => ({ default: module.ContentRollWorkspace })));
+const StyleRollPage = lazy(() => loadStyleRollPage().then(module => ({ default: module.StyleRollPage })));
+const ComicStudio = lazy(() => loadComicStudio().then(module => ({ default: module.ComicStudio })));
+const ContentLibraryPage = lazy(() => loadContentLibraryPage().then(module => ({ default: module.ContentLibraryPage })));
+const PromptLibraryBrowser = lazy(() => loadPromptLibraryBrowser().then(module => ({ default: module.PromptLibraryBrowser })));
+const PromptLibraryDirectoryDialog = lazy(() => loadPromptLibraryDirectoryDialog().then(module => ({ default: module.PromptLibraryDirectoryDialog })));
+
+const prefetchedViews = new Set<string>();
+const VIEW_PREFETCHERS: Partial<Record<ViewState, () => Promise<unknown>>> = {
+  playground: loadChainEditor,
+  edit: loadChainEditor,
+  library: loadArtistLibrary,
+  inspiration: loadInspirationGallery,
+  history: loadGenHistory,
+  footprint: loadCreationFootprint,
+  aitag: loadAitagGallery,
+  danbooru: loadDanbooruGallery,
+  pixiv: loadPixivGallery,
+  codex: loadCodexGallery,
+  characters: loadCharacterLibrary,
+  'content-library': () => Promise.all([loadContentLibraryPage(), loadPromptLibraryBrowser()]),
+  'content-roll': loadContentRollWorkspace,
+  roll: loadStyleRollPage,
+  comic: loadComicStudio,
+};
+const prefetchViewChunk = (target: ViewState) => {
+  const loader = VIEW_PREFETCHERS[target];
+  if (!loader || prefetchedViews.has(target)) return;
+  prefetchedViews.add(target);
+  void loader().catch(() => { prefetchedViews.delete(target); });
+};
+const prefetchAgentChunk = () => {
+  if (prefetchedViews.has('agent')) return;
+  prefetchedViews.add('agent');
+  void loadPromptAgentPanel().catch(() => { prefetchedViews.delete('agent'); });
+};
 
 type ViewState = 'list' | 'characters' | 'content-library' | 'edit' | 'library' | 'aitag' | 'danbooru' | 'pixiv' | 'codex' | 'inspiration' | 'history' | 'footprint' | 'playground' | 'comic' | 'roll' | 'prompts' | 'content-roll' | 'content-roll-library';
 type KeepAliveView = Exclude<ViewState, 'edit'>;
@@ -183,7 +235,6 @@ const App = () => {
     name: 'inspect_image_tags', label: '反推图片 Tag', description: '对项目图片或助手已登记的本机图片做本地反推，返回 Danbooru Tag、置信度与中文对照。需要电脑端反推模型已就绪。', parameters: { type: 'object', properties: { source: { enum: ['project', 'local'] }, kind: { enum: ['history', 'inspiration', 'vibe', 'reference', 'chain'] }, id: { type: 'string' }, path: { type: 'string' }, threshold: { type: 'number' }, characterThreshold: { type: 'number' }, model: { type: 'string' } }, required: ['source'] }, readOnly: true,
     scope: agentViewScope,
     execute: async args => {
-      const [{ imageTaggerService, taggerReadinessIssue }, { promptAgentService }] = await Promise.all([import('./services/imageTaggerService'), import('./services/promptAgent')]);
       // 模型没就绪时助手要拿到能照着做的原因，而不是一句 500 或「正在识别」。
       const status = await imageTaggerService.getStatus().catch(() => null);
       if (!status) throw new Error('本地反推服务未连接：请确认工坊电脑端服务正在运行后再试');
@@ -220,7 +271,22 @@ const App = () => {
     // 各列表已自行恢复滚动，避免浏览器在 popstate 后再用历史旧值覆盖。
     const previous = window.history.scrollRestoration;
     window.history.scrollRestoration = 'manual';
-    return () => { window.history.scrollRestoration = previous; };
+    // 首屏渲染稳定后空闲预取最高频分包（实验室与生成历史），不阻塞首屏带宽。
+    const idleTimer = window.setTimeout(() => {
+      const runPrefetch = () => {
+        prefetchViewChunk('playground');
+        prefetchViewChunk('history');
+      };
+      if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(runPrefetch, { timeout: 3000 });
+      } else {
+        runPrefetch();
+      }
+    }, 2500);
+    return () => {
+      window.clearTimeout(idleTimer);
+      window.history.scrollRestoration = previous;
+    };
   }, []);
   const [desktopTabsEnabled, setDesktopTabsEnabled] = useState(() => (
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -2189,6 +2255,8 @@ const App = () => {
         hideNav={view === 'edit' || view === 'playground' || view === 'comic'}
         notify={notify}
         onOpenAgent={handleOpenAgent}
+        onPrefetchView={prefetchViewChunk}
+        onPrefetchAgent={prefetchAgentChunk}
         topBar={
           <WorkspaceTabBar
             tabs={tabsState.tabs}
