@@ -1,3 +1,6 @@
+## 2026-12-14
+- 修复 AITag 详情面板在占位预览态点击「保存到风格串」或「导入实验室」误报「没有可导入的图片元数据」的问题（`components/AitagGallery.tsx`）：为 `getDetail` 补上在途请求去重，并在单图保存/导入缺元数据时自动等待并复用当前正在拉取的完整详情（已有元数据时仍保持同步直通）。
+
 ## 2026-12-13
 - 优化 AITag 切后台/切标签页时的元数据补齐体验（`components/AitagGallery.tsx`）：手上已拉出的待补齐元数据在切到其他标签页或最小化窗口时不再被强制中止，继续读完并同步回列表（自动往后翻页与下一页预取仍仅在前台可见时触发，零额外外网请求）。
 - 为 5 个本地积累列表页新增统一「阅读书签」功能（`services/readingBookmarks.ts`、`components/useReadingBookmarkTracker.ts`、`components/ReadingBookmarkButton.tsx`）：

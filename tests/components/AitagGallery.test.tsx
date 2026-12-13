@@ -1578,3 +1578,47 @@ it('切到后台窗口时继续完成手上已开始的元数据读取，但不�
     fireEvent(document, new Event('visibilitychange'));
   }
 });
+
+it('详情仍在占位预览态时点击保存或导入实验室会复用在途详情请求，不再误报没有可导入的图片元数据', async () => {
+  const lightFirstImage = { ...works[0].firstImage!, ai_json: undefined, raw_json: undefined, prompt_text: undefined };
+  const lightWork = { ...works[0], firstImage: lightFirstImage };
+  const lightSecond = { ...works[1], firstImage: { ...works[1].firstImage!, ai_json: undefined, raw_json: undefined, prompt_text: undefined } };
+  mocks.search.mockResolvedValue({ items: [lightWork, lightSecond], total: 2, page: 1, page_size: 60 });
+
+  let resolveDetail!: (value: any) => void;
+  mocks.getWork.mockImplementation(() => new Promise(resolve => { resolveDetail = resolve; }));
+
+  await setup('portrait');
+  fireEvent.click(screen.getByRole('button', { name: '查看作品 合成作品 1' }));
+
+  // 详情请求尚未返回时，立刻点击右侧详情里的「保存到风格串」
+  const saveBtn = await screen.findByRole('button', { name: '保存到风格串' });
+  fireEvent.click(saveBtn);
+
+  // 复用同一个在途 getWork 请求，不重复发起，也不会立刻报错
+  expect(mocks.getWork).toHaveBeenCalledTimes(1);
+  expect(mocks.createChain).not.toHaveBeenCalled();
+
+  await act(async () => {
+    resolveDetail({ work: works[0], images: [works[0].firstImage!] });
+  });
+
+  await waitFor(() => expect(mocks.createChain).toHaveBeenCalledTimes(1));
+  expect(mocks.createChain.mock.calls[0][0].basePrompt).toContain('synthetic prompt 1');
+
+  // 同样验证详情占位态点击「导入实验室」也能等在途详情完成后正常导入
+  mocks.getWork.mockClear();
+  mocks.navigate.mockClear();
+  let resolveSecondDetail!: (value: any) => void;
+  mocks.getWork.mockImplementation(() => new Promise(resolve => { resolveSecondDetail = resolve; }));
+
+  fireEvent.click(screen.getByRole('button', { name: '查看作品 合成作品 2' }));
+  const importBtn = await screen.findByRole('button', { name: '导入实验室' });
+  fireEvent.click(importBtn);
+  expect(mocks.getWork).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    resolveSecondDetail({ work: works[1], images: [works[1].firstImage!] });
+  });
+  await waitFor(() => expect(mocks.navigate).toHaveBeenCalledTimes(1));
+});

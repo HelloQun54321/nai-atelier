@@ -1543,30 +1543,54 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
     loadWorks(nextPage, { resetScroll: true });
   };
 
+  const inFlightDetailRequestsRef = useRef<Map<number, Promise<AitagWorkDetail>>>(new Map());
+
   const getDetail = async (work: AitagWorkSummary, requireComplete = false) => {
     const cached = details[work.id];
     if (cached && !cached.isPreviewOnly && (!requireComplete || cached.images.length >= Math.max(getAitagWorkImageCount(work), getAitagWorkImageCount(cached.work)))) return cached;
 
-    const detail = await aitagService.getWork(work.id);
-    setDetails(prev => {
-      const nextDetails = { ...prev, [work.id]: detail };
-      aitagPageCache = { ...aitagPageCache, details: nextDetails };
-      return nextDetails;
-    });
-    setItems(prev => {
-      const nextItems = prev.map(item => item.id === work.id
-        ? {
-            ...item,
-            hasCachedDetail: true,
-            hasFullyCachedImages: detailHasFullyCachedImages(detail),
-          }
-        : item
-      );
-      aitagPageCache = { ...aitagPageCache, items: nextItems };
-      return nextItems;
-    });
-    refreshCacheStatus().catch(console.error);
-    return detail;
+    const existingRequest = inFlightDetailRequestsRef.current.get(work.id);
+    if (existingRequest) return existingRequest;
+
+    const request = (async () => {
+      const detail = await aitagService.getWork(work.id);
+      setDetails(prev => {
+        const nextDetails = { ...prev, [work.id]: detail };
+        aitagPageCache = { ...aitagPageCache, details: nextDetails };
+        return nextDetails;
+      });
+      setItems(prev => {
+        const nextItems = prev.map(item => item.id === work.id
+          ? {
+              ...item,
+              hasCachedDetail: true,
+              hasFullyCachedImages: detailHasFullyCachedImages(detail),
+            }
+          : item
+        );
+        aitagPageCache = { ...aitagPageCache, items: nextItems };
+        return nextItems;
+      });
+      refreshCacheStatus().catch(console.error);
+      return detail;
+    })();
+    inFlightDetailRequestsRef.current.set(work.id, request);
+    try {
+      return await request;
+    } finally {
+      if (inFlightDetailRequestsRef.current.get(work.id) === request) {
+        inFlightDetailRequestsRef.current.delete(work.id);
+      }
+    }
+  };
+
+  /** 列表首图占位态不含完整元数据；仅在确实缺元数据时才复用/补拉完整详情再取回对应图片。 */
+  const hasImageMetadata = (image?: AitagImage | null) => Boolean(image && getAitagMetadataText(image).trim());
+  const resolveImageWithMetadata = async (image: AitagImage, work: AitagWorkSummary | null | undefined, index = 0): Promise<AitagImage> => {
+    if (hasImageMetadata(image)) return image;
+    if (!work) return image;
+    const detail = await getDetail(work);
+    return detail.images.find(item => item.file_name === image.file_name) || detail.images[index] || detail.images[0] || image;
   };
 
   const parseImageImportData = (image: AitagImage) => {
@@ -1608,15 +1632,38 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
     }
   };
 
-  const importToPlayground = (image: AitagImage) => {
-    try {
-      const importData = parseImageImportData(image);
-      sessionStorage.setItem(IMPORT_SESSION_KEY, JSON.stringify({ ...importData, mode: 'prompt-fragments', fullMetadata: true, targetMode: 'text-to-image' }));
-      notify('参数已导入实验室，正在跳转...');
-      onNavigateToPlayground();
-    } catch (e: any) {
-      notify(e.message || '导入失败', 'error');
+  const importingImageRef = useRef<string | null>(null);
+  const [importingImage, setImportingImage] = useState<string | null>(null);
+  const commitImportToPlayground = (image: AitagImage) => {
+    const importData = parseImageImportData(image);
+    sessionStorage.setItem(IMPORT_SESSION_KEY, JSON.stringify({ ...importData, mode: 'prompt-fragments', fullMetadata: true, targetMode: 'text-to-image' }));
+    notify('参数已导入实验室，正在跳转...');
+    onNavigateToPlayground();
+  };
+  const importToPlayground = (image: AitagImage, index = 0) => {
+    if (hasImageMetadata(image)) {
+      try {
+        commitImportToPlayground(image);
+      } catch (e: any) {
+        notify(e.message || '导入失败', 'error');
+      }
+      return;
     }
+    const imageKey = `${image.work_id}-${image.file_name}`;
+    if (importingImageRef.current !== null) return;
+    importingImageRef.current = imageKey;
+    setImportingImage(imageKey);
+    void (async () => {
+      try {
+        const resolved = await resolveImageWithMetadata(image, selectedWork, index);
+        commitImportToPlayground(resolved);
+      } catch (e: any) {
+        notify(e.message || '导入失败', 'error');
+      } finally {
+        importingImageRef.current = null;
+        setImportingImage(null);
+      }
+    })();
   };
 
   const sendBaseImage = (image: AitagImage, operation: ImageEditOperation) => {
@@ -1652,12 +1699,8 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
     if (!image || savingWorkId !== null) return;
     setSavingWorkId(Number(work.id));
     try {
-      // 列表不再携带完整参数：缺元数据时按整组详情取回同一张图，保证存下的串带全提示词与参数。
-      let target = image;
-      if (!parseAitagAiJson(image.ai_json)) {
-        const detail = await getDetail(work);
-        target = detail.images.find(item => item.file_name === image.file_name) || detail.images[0] || image;
-      }
+      // 列表不再携带完整参数：缺元数据时复用/补拉整组详情取回同一张图，保证存下的串带全提示词与参数。
+      const target = await resolveImageWithMetadata(image, work, 0);
       await onCreateArtistChain(buildImageChain(target, 0, work), { openEditor: false });
       notify(t('已收录首图到风格串'));
     } catch (cause) {
@@ -1680,7 +1723,10 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
     savingImageRef.current = imageKey;
     setSavingImage(imageKey);
     try {
-      const chain = buildImageChain(image, index, selectedWork!);
+      const targetWork = selectedWork;
+      if (!targetWork) throw new Error('作品信息不可用');
+      const resolved = hasImageMetadata(image) ? image : await resolveImageWithMetadata(image, targetWork, index);
+      const chain = buildImageChain(resolved, index, targetWork);
       await onCreateArtistChain(chain, { openEditor });
       notify('已保存到风格串');
     } catch (e: any) {
@@ -1965,8 +2011,8 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
                               </div>
                             </div>
                             <div className="flex flex-none gap-1">
-                              <IconButton label={t("保存到风格串")} tone="ghost" className="!text-emerald-600 dark:!text-emerald-400" disabled={savingImage !== null} aria-busy={savingImage === `${image.work_id}-${image.file_name}`} onClick={() => saveAsArtistChain(image, index)}>{savingImage === `${image.work_id}-${image.file_name}` ? <LoaderCircle className="animate-spin" /> : <Layers />}</IconButton>
-                              <IconButton label={t("导入实验室")} tone="ghost" onClick={() => importToPlayground(image)}><FlaskConical /></IconButton>
+                              <IconButton label={t("保存到风格串")} tone="ghost" className="!text-emerald-600 dark:!text-emerald-400" disabled={savingImage !== null} aria-busy={savingImage === `${image.work_id}-${image.file_name}`} onClick={() => void saveAsArtistChain(image, index)}>{savingImage === `${image.work_id}-${image.file_name}` ? <LoaderCircle className="animate-spin" /> : <Layers />}</IconButton>
+                              <IconButton label={t("导入实验室")} tone="ghost" disabled={importingImage !== null} aria-busy={importingImage === `${image.work_id}-${image.file_name}`} onClick={() => importToPlayground(image, index)}>{importingImage === `${image.work_id}-${image.file_name}` ? <LoaderCircle className="animate-spin" /> : <FlaskConical />}</IconButton>
                               <ToolbarPopover key={`${image.work_id}-${image.file_name}`} label="用作底图" title={t('用作底图')} icon={<ImagePlus />} iconOnly iconTone="ghost" disabled={!buildAitagImageUrl(image)} width={208}>
                                 {close => <>{([['image-to-image', '图生图'], ['inpaint', '局部重绘'], ['outpaint', '扩图']] as const).map(([operation, label]) => <button key={operation} type="button" className={TOOLBAR_MENU_CLASS} onClick={() => { close(); sendBaseImage(image, operation); }}><ImagePlus />{t(label)}</button>)}</>}
                               </ToolbarPopover>
