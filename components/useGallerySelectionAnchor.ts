@@ -1,6 +1,13 @@
 import { RefObject, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { appearanceScrollBehavior } from '../services/appearancePreferences';
-import { findVirtualMasonryItemMetrics, getMasonryScrollDelta, isMasonryProgrammaticScroll } from './ShortestColumnMasonry';
+import {
+  findVirtualMasonryItemMetrics,
+  getMasonryScrollDelta,
+  isMasonryProgrammaticScroll,
+  isMasonryWidthSyncPending,
+  onceMasonryWidthSettled,
+  setMasonryAnchorKey,
+} from './ShortestColumnMasonry';
 
 interface SelectionAnchor {
   id: string | number;
@@ -25,8 +32,17 @@ export const useGallerySelectionAnchor = (
   const smoothCardPositionRef = useRef<number | null>(null);
   const smoothMasonryDeltaRef = useRef<number>(0);
   const pendingSelectionRef = useRef<SelectionAnchor | null>(null);
+  const deferredWidthSyncUnsubRef = useRef<(() => void) | null>(null);
+  const deferredSmoothFrameRef = useRef<number | null>(null);
   const cardRef = useRef<HTMLElement | null>(null);
+  const cancelDeferredSmooth = () => {
+    if (deferredSmoothFrameRef.current !== null) {
+      cancelAnimationFrame(deferredSmoothFrameRef.current);
+      deferredSmoothFrameRef.current = null;
+    }
+  };
   const stopSmoothScroll = () => {
+    cancelDeferredSmooth();
     if (smoothTargetRef.current === null) return;
     smoothTargetRef.current = null;
     smoothCardPositionRef.current = null;
@@ -59,8 +75,10 @@ export const useGallerySelectionAnchor = (
     return virtual.top + virtual.height / 2 - root.scrollTop;
   }, [getCard, rootRef]);
   const prepareSelection = useCallback((id: string | number) => {
-    if (enabled) pendingSelectionRef.current = { id, offset: readOffset(id) };
-  }, [enabled, readOffset]);
+    if (!enabled) return;
+    pendingSelectionRef.current = { id, offset: readOffset(id) };
+    setMasonryAnchorKey(rootRef.current, String(id));
+  }, [enabled, readOffset, rootRef]);
   const adjust = (smooth = false) => {
     const root = rootRef.current;
     const anchor = anchorRef.current;
@@ -104,7 +122,8 @@ export const useGallerySelectionAnchor = (
     const smooth = enabled && active && selectedId !== null
       && ((previous.active && selectedId !== previous.selectedId) || !previous.enabled)
       && appearanceScrollBehavior() === 'smooth';
-    if (selectedId !== previous.selectedId || active !== previous.active || enabled !== previous.enabled) {
+    const stateChanged = selectedId !== previous.selectedId || active !== previous.active || enabled !== previous.enabled;
+    if (stateChanged) {
       stopSmoothScroll();
       if (selectedId !== null) {
         anchorRef.current = { id: selectedId, offset: null };
@@ -114,21 +133,53 @@ export const useGallerySelectionAnchor = (
       closingRef.current = false;
       suspendedRef.current = false;
       writtenScrollRef.current = null;
-      const pending = pendingSelectionRef.current;
-      const root = rootRef.current;
-      if (active && root && pending && pending.id === selectedId && pending.offset !== null) {
-        const offset = readOffset();
-        if (offset !== null) {
-          // 先恢复点击前的屏幕高度，再开始主动居中；手机隐藏列表时不写滚动。
-          const top = Math.max(0, Math.min(root.scrollHeight - root.clientHeight, root.scrollTop + offset - pending.offset));
-          if (Math.abs(root.scrollTop - top) > 1) root.scrollTo({ top, behavior: 'instant' });
-          writtenScrollRef.current = root.scrollTop;
-        }
-      }
-      pendingSelectionRef.current = null;
     }
     previousRef.current = { selectedId, active, enabled };
-    if (enabled && active) adjust(smooth);
+    const root = rootRef.current;
+    setMasonryAnchorKey(root, enabled && anchorRef.current ? String(anchorRef.current.id) : null);
+
+    deferredWidthSyncUnsubRef.current?.();
+    deferredWidthSyncUnsubRef.current = null;
+    cancelDeferredSmooth();
+
+    const runSelectionLayout = (afterMasonryWidthSync: boolean) => {
+      if (stateChanged) {
+        const pending = pendingSelectionRef.current;
+        const currentRoot = rootRef.current;
+        if (active && currentRoot && pending && pending.id === selectedId && pending.offset !== null) {
+          const offset = readOffset();
+          if (offset !== null) {
+            // 先恢复点击前的屏幕高度，再开始主动居中；手机隐藏列表时不写滚动。
+            const top = Math.max(0, Math.min(currentRoot.scrollHeight - currentRoot.clientHeight, currentRoot.scrollTop + offset - pending.offset));
+            if (Math.abs(currentRoot.scrollTop - top) > 1) currentRoot.scrollTo({ top, behavior: 'instant' });
+            writtenScrollRef.current = currentRoot.scrollTop;
+          }
+        }
+        pendingSelectionRef.current = null;
+      }
+      if (!enabled || !active) return;
+      // 刚在同一帧内改写过 scrollTop + scrollHeight 时，Chromium 可能吞掉同微任务里的 smooth 动画；
+      // 仅对 smooth 居中延后一帧（16ms）启动，即时保位/关窗锁定仍同步在绘制前完成。
+      if (afterMasonryWidthSync && smooth) {
+        deferredSmoothFrameRef.current = requestAnimationFrame(() => {
+          deferredSmoothFrameRef.current = null;
+          adjust(true);
+        });
+        return;
+      }
+      adjust(smooth);
+    };
+
+    // 若瀑布流正在同一帧绘制前同步投影新宽度，等它写入最终 paddingTop 与 scrollTop 后再立即启动居中/保位，
+    // 全程仍在同一帧绘制前完成，杜绝拿旧宽度坐标先滚一下又被改写打断的诡异抖动。
+    if (enabled && active && root && isMasonryWidthSyncPending(root)) {
+      deferredWidthSyncUnsubRef.current = onceMasonryWidthSettled(root, () => {
+        deferredWidthSyncUnsubRef.current = null;
+        runSelectionLayout(true);
+      });
+      return;
+    }
+    runSelectionLayout(false);
   });
 
   const hasAnchor = enabled && (selectedId !== null || anchorRef.current !== null);
@@ -202,6 +253,9 @@ export const useGallerySelectionAnchor = (
       mutation.disconnect();
       if (adjustmentFrame !== null) cancelAnimationFrame(adjustmentFrame);
       if (inputFrame !== null) cancelAnimationFrame(inputFrame);
+      deferredWidthSyncUnsubRef.current?.();
+      deferredWidthSyncUnsubRef.current = null;
+      cancelDeferredSmooth();
       suspendedRef.current = false;
       root.removeEventListener('wheel', onIntent);
       root.removeEventListener('touchstart', onIntent);
@@ -221,9 +275,18 @@ export const useGallerySelectionAnchor = (
       stopSmoothScroll();
       const offset = readOffset();
       if (anchorRef.current && offset !== null) anchorRef.current.offset = offset;
+      if (anchorRef.current) setMasonryAnchorKey(rootRef.current, String(anchorRef.current.id));
       closingRef.current = true;
     },
-    clearAnchor: () => { stopSmoothScroll(); anchorRef.current = null; pendingSelectionRef.current = null; closingRef.current = false; },
+    clearAnchor: () => {
+      stopSmoothScroll();
+      deferredWidthSyncUnsubRef.current?.();
+      deferredWidthSyncUnsubRef.current = null;
+      anchorRef.current = null;
+      pendingSelectionRef.current = null;
+      closingRef.current = false;
+      setMasonryAnchorKey(rootRef.current, null);
+    },
     onScroll: () => {
       const root = rootRef.current;
       if (!enabled || !active || !root || root.clientHeight === 0 || !anchorRef.current) return;
@@ -244,6 +307,7 @@ export const useGallerySelectionAnchor = (
       }
       if (selectedId === null) {
         anchorRef.current = null;
+        setMasonryAnchorKey(root, null);
       } else {
         const offset = readOffset();
         if (offset !== null) anchorRef.current.offset = offset;

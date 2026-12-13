@@ -164,6 +164,47 @@ type VirtualItemLookup = (key: string) => { top: number; height: number } | null
 const virtualItemRegistry = new WeakMap<HTMLElement, Set<VirtualItemLookup>>();
 const programmaticScrollMarks = new WeakMap<HTMLElement, { top: number; until: number }>();
 const programmaticScrollDeltas = new WeakMap<HTMLElement, number>();
+const preferredAnchorKeys = new WeakMap<HTMLElement, string>();
+const pendingWidthSyncRoots = new WeakSet<HTMLElement>();
+const widthSettledListeners = new WeakMap<HTMLElement, Set<() => void>>();
+
+/** 记录当前选中/即将关闭的作品 key，保证详情关闭导致 aria-pressed 消失后瀑布流仍锚定同一张卡。 */
+export const setMasonryAnchorKey = (root: HTMLElement | null, key: string | null) => {
+  if (!root) return;
+  if (key) preferredAnchorKeys.set(root, key);
+  else preferredAnchorKeys.delete(root);
+};
+
+/** 供选中锚点判断瀑布流是否正要在绘制前同步完成一轮宽度投影，避免拿旧 paddingTop 启动多余滚动。 */
+export const isMasonryWidthSyncPending = (root: HTMLElement | null): boolean => (
+  Boolean(root && pendingWidthSyncRoots.has(root))
+);
+
+/** 订阅瀑布流绘制前宽度投影完成通知（一次性触发）。 */
+export const onceMasonryWidthSettled = (root: HTMLElement | null, listener: () => void) => {
+  if (!root) return () => {};
+  let set = widthSettledListeners.get(root);
+  if (!set) {
+    set = new Set();
+    widthSettledListeners.set(root, set);
+  }
+  set.add(listener);
+  return () => {
+    set?.delete(listener);
+  };
+};
+
+const finishMasonryWidthSync = (root: HTMLElement | null) => {
+  if (!root) return;
+  const wasPending = pendingWidthSyncRoots.has(root);
+  pendingWidthSyncRoots.delete(root);
+  const set = widthSettledListeners.get(root);
+  if (!wasPending && (!set || set.size === 0)) return;
+  if (!set || set.size === 0) return;
+  const callbacks = Array.from(set);
+  set.clear();
+  for (const callback of callbacks) callback();
+};
 
 /** 读取瀑布流累计已施加的 scrollTop 补偿量，避免选中居中动画重复累加位移。 */
 export const getMasonryScrollDelta = (root: HTMLElement | null): number => (
@@ -406,7 +447,10 @@ export const ShortestColumnMasonry = <T,>({
   const removalScrollCompensation = useRef(0);
   const pendingWidthAnchorRef = useRef<{ key: string; offsetInViewport: number; prevScrollTop: number } | null>(null);
   const pendingWidthScrollSyncRef = useRef<{ projected: number; prevScrollTop: number } | null>(null);
+  const lastStableScrollTopRef = useRef<{ root: HTMLElement | null; scrollTop: number }>({ root: null, scrollTop: 0 });
   const applyWidthRef = useRef<(width: number) => void>(() => {});
+  const containerWidthRef = useRef(containerWidth);
+  containerWidthRef.current = containerWidth;
 
   // 首帧同步量宽并记录滚动视口几何：保证第一帧即按真实列宽与可视窗口渲染，不闪「加载更多」。
   useLayoutEffect(() => {
@@ -434,18 +478,20 @@ export const ShortestColumnMasonry = <T,>({
       if (!root || !(root.clientHeight > 0) || !metrics.length || metrics.length !== layout.length) return;
       const containerOffsetTop = readContainerOffsetTop(element, root);
       const viewportHeight = root.clientHeight;
-      // 宽度变化瞬间浏览器可能已按新高度 clamp 了 root.scrollTop，必须以旧宽度下最后一次稳定采样的 scrollTop 对照旧高度表。
-      const baseScrollTop = viewportRef.current.root === root && viewportRef.current.viewportHeight > 0
-        ? viewportRef.current.scrollTop
-        : root.scrollTop;
+      // 使用宽度未变化前最后一次稳定记录的 scrollTop 对照旧高度表，既免受 rAF 延迟影响，也免疫变窄瞬间浏览器 clamp。
+      const baseScrollTop = lastStableScrollTopRef.current.root === root
+        ? lastStableScrollTopRef.current.scrollTop
+        : viewportRef.current.root === root && viewportRef.current.viewportHeight > 0
+          ? viewportRef.current.scrollTop
+          : root.scrollTop;
       if (baseScrollTop <= 1) return;
 
       const readKey = getItemKeyRef.current;
-      // 优先锚定当前选中或高亮作品，确保开/关详情栏时目标卡片留在原位不卸载、不跟丢。
+      // 优先锚定共享的选中/关闭锚点或当前高亮作品，且统一以卡片中心对齐（与 useGallerySelectionAnchor 同口径）。
       const activeNode = element.querySelector<HTMLElement>(
         '[data-collection-active="true"][data-gallery-work-id], [data-gallery-work-id][aria-pressed="true"], [data-gallery-work-id][data-active="true"]',
       );
-      const preferredKey = activeNode?.dataset.galleryWorkId;
+      const preferredKey = preferredAnchorKeys.get(root) || activeNode?.dataset.galleryWorkId;
       if (preferredKey) {
         const colIdx = committed.current.placement.get(preferredKey);
         if (colIdx !== undefined && layout[colIdx] && metrics[colIdx]) {
@@ -453,18 +499,19 @@ export const ShortestColumnMasonry = <T,>({
           if (itemIdx >= 0) {
             const cardTop = containerOffsetTop + metrics[colIdx].tops[itemIdx];
             const cardBottom = containerOffsetTop + metrics[colIdx].bottoms[itemIdx];
+            const cardCenter = (cardTop + cardBottom) / 2;
             if (cardBottom >= baseScrollTop - viewportHeight && cardTop <= baseScrollTop + viewportHeight * 2) {
-              pendingWidthAnchorRef.current = { key: preferredKey, offsetInViewport: cardTop - baseScrollTop, prevScrollTop: baseScrollTop };
+              pendingWidthAnchorRef.current = { key: preferredKey, offsetInViewport: cardCenter - baseScrollTop, prevScrollTop: baseScrollTop };
               return;
             }
           }
         }
       }
 
-      // 否则用纯 JS 在旧高度表里找距离视口中线最近的卡片作为锚点，零 DOM 强制回流。
+      // 否则用纯 JS 在旧高度表里找距离视口中线最近的卡片中心作为锚点，零 DOM 强制回流。
       const relMid = baseScrollTop - containerOffsetTop + viewportHeight / 2;
       let bestKey = '';
-      let bestTop = 0;
+      let bestCenter = 0;
       let bestDistance = Number.POSITIVE_INFINITY;
       for (let colIdx = 0; colIdx < layout.length; colIdx += 1) {
         const col = layout[colIdx];
@@ -484,12 +531,12 @@ export const ShortestColumnMasonry = <T,>({
           if (dist < bestDistance) {
             bestDistance = dist;
             bestKey = readKey(col[idx]);
-            bestTop = containerOffsetTop + colMetrics.tops[idx];
+            bestCenter = containerOffsetTop + center;
           }
         }
       }
       if (bestKey) {
-        pendingWidthAnchorRef.current = { key: bestKey, offsetInViewport: bestTop - baseScrollTop, prevScrollTop: baseScrollTop };
+        pendingWidthAnchorRef.current = { key: bestKey, offsetInViewport: bestCenter - baseScrollTop, prevScrollTop: baseScrollTop };
       }
     };
     let deferredWidthForSidebar = false;
@@ -503,8 +550,14 @@ export const ShortestColumnMasonry = <T,>({
         deferredWidthForSidebar = true;
         return;
       }
+      const willSyncWidth = !firstMeasurement && (!stableColumns || (widthChanged && isVirtualized))
+        && Math.abs(containerWidthRef.current - width) > 0.5;
       if (widthChanged && isVirtualized) {
         captureWidthAnchor();
+        if (willSyncWidth) {
+          const root = masonryScrollRoot(element);
+          if (root) pendingWidthSyncRoots.add(root);
+        }
       }
       latestWidth.current = width;
       syncViewportSample();
@@ -513,8 +566,8 @@ export const ShortestColumnMasonry = <T,>({
       // 未虚拟化的短列表或侧栏动画期继续由 CSS 连续伸缩，零额外重渲染。
       if (firstMeasurement) {
         setContainerWidth(width);
-      } else if (!stableColumns || (widthChanged && isVirtualized)) {
-        setContainerWidth(previous => (Math.abs(previous - width) > 0.5 ? width : previous));
+      } else if (willSyncWidth) {
+        setContainerWidth(width);
       }
     };
     applyWidthRef.current = applyWidth;
@@ -532,6 +585,7 @@ export const ShortestColumnMasonry = <T,>({
     return () => {
       observer?.disconnect();
       unsubscribeSidebarWidth();
+      finishMasonryWidthSync(masonryScrollRoot(element));
     };
   }, [stableColumns, virtualize]);
 
@@ -691,7 +745,8 @@ export const ShortestColumnMasonry = <T,>({
       if (!col || !colMetrics) continue;
       const itemIdx = col.findIndex(item => readKey(item) === pendingWidthAnchor.key);
       if (itemIdx >= 0) {
-        const projected = Math.max(0, vpNow.containerOffsetTop + colMetrics.tops[itemIdx] - pendingWidthAnchor.offsetInViewport);
+        const cardCenter = vpNow.containerOffsetTop + (colMetrics.tops[itemIdx] + colMetrics.bottoms[itemIdx]) / 2;
+        const projected = Math.max(0, cardCenter - pendingWidthAnchor.offsetInViewport);
         effectiveScrollTop = projected;
         pendingWidthScrollSyncRef.current = { projected, prevScrollTop: pendingWidthAnchor.prevScrollTop };
         break;
@@ -720,26 +775,46 @@ export const ShortestColumnMasonry = <T,>({
   useEffect(() => { if (columnWidth > 0) committed.current = computed; }, [computed, columnWidth]);
 
   // 宽度变化引发的总高缩放：绘制前同步将 scrollTop 投影到同一锚点的新坐标，眼前卡片零卸载、零跳屏。
+  // 必须排在下方「宽度变化检测」之前，且仅当 containerWidth 已同步到 latestWidth 时才通知选中锚点，
+  // 防止 Commit #1 中因 details/estimateItemHeight 同时变更而提前清掉待同步标记。
   useLayoutEffect(() => {
-    const syncPayload = pendingWidthScrollSyncRef.current;
-    if (syncPayload === null) return;
-    pendingWidthScrollSyncRef.current = null;
     const root = masonryScrollRoot(containerRef.current);
-    if (!root || !(root.clientHeight > 0)) return;
-    const clamped = Math.max(0, Math.min(Math.max(0, root.scrollHeight - root.clientHeight), syncPayload.projected));
-    if (Math.abs(root.scrollTop - clamped) > 1) {
-      root.scrollTop = clamped;
+    const syncPayload = pendingWidthScrollSyncRef.current;
+    if (syncPayload !== null) {
+      pendingWidthScrollSyncRef.current = null;
+      if (root && root.clientHeight > 0) {
+        const clamped = Math.max(0, Math.min(Math.max(0, root.scrollHeight - root.clientHeight), syncPayload.projected));
+        if (Math.abs(root.scrollTop - clamped) > 1) {
+          root.scrollTop = clamped;
+        }
+        const totalDelta = root.scrollTop - syncPayload.prevScrollTop;
+        if (Math.abs(totalDelta) > 1) {
+          markMasonryProgrammaticScroll(root, root.scrollTop, totalDelta);
+        }
+        viewportRef.current = {
+          ...viewportRef.current,
+          root,
+          scrollTop: root.scrollTop,
+        };
+        lastStableScrollTopRef.current = { root, scrollTop: root.scrollTop };
+      }
     }
-    const totalDelta = root.scrollTop - syncPayload.prevScrollTop;
-    if (Math.abs(totalDelta) > 1) {
-      markMasonryProgrammaticScroll(root, root.scrollTop, totalDelta);
+    if (Math.abs(containerWidth - latestWidth.current) <= 1) {
+      finishMasonryWidthSync(root);
     }
-    viewportRef.current = {
-      ...viewportRef.current,
-      root,
-      scrollTop: root.scrollTop,
-    };
-  }, [columnWidth, computed]);
+  }, [columnWidth, computed, containerWidth]);
+
+  // 详情栏开/关等由 React 引发的容器宽度变化，在绘制前同步拉起宽度投影，
+  // 避免先画一帧旧 paddingTop 再等 ResizeObserver 补算造成的双向跳动与平滑滚动打断。
+  useLayoutEffect(() => {
+    if (!lastSlicesRef.current || isSidebarTransitioning()) return;
+    const element = containerRef.current;
+    if (!element) return;
+    const liveWidth = element.clientWidth || element.getBoundingClientRect().width;
+    if (liveWidth > 0 && latestWidth.current > 0 && Math.abs(liveWidth - latestWidth.current) > 1) {
+      applyWidthRef.current(liveWidth);
+    }
+  });
 
   // 少量删除后回填滚动位置：被删卡片原本在视口上方时，内容变短会让整页看起来往上跳。
   useLayoutEffect(() => {
@@ -818,6 +893,7 @@ export const ShortestColumnMasonry = <T,>({
         const viewportHeight = root.clientHeight;
         const containerOffsetTop = readContainerOffsetTop(element, root);
         viewportRef.current = { root, scrollTop, viewportHeight, containerOffsetTop };
+        lastStableScrollTopRef.current = { root, scrollTop };
         const nextSlices = computeSlicesForViewport(
           metrics,
           scrollTop,
@@ -849,6 +925,12 @@ export const ShortestColumnMasonry = <T,>({
     };
 
     const scheduleSync = () => {
+      if (root && root.clientHeight > 0) {
+        const liveWidth = element.clientWidth || element.getBoundingClientRect().width;
+        if (!(liveWidth > 0 && latestWidth.current > 0 && Math.abs(liveWidth - latestWidth.current) > 1)) {
+          lastStableScrollTopRef.current = { root, scrollTop: root.scrollTop };
+        }
+      }
       if (frame !== null) return;
       frame = requestAnimationFrame(() => {
         frame = null;

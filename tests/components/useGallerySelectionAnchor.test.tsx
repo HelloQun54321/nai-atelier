@@ -3,7 +3,7 @@ import React, { useRef } from 'react';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGallerySelectionAnchor } from '../../components/useGallerySelectionAnchor';
-import { markMasonryProgrammaticScroll } from '../../components/ShortestColumnMasonry';
+import { markMasonryProgrammaticScroll, ShortestColumnMasonry } from '../../components/ShortestColumnMasonry';
 import { useKeepAliveScrollRestore } from '../../components/useKeepAliveScrollRestore';
 import { ImageActivityContext } from '../../components/SmartImage';
 
@@ -370,5 +370,72 @@ describe('作品选择定位', () => {
     const instantCalls = scrollTo.mock.calls.filter(([arg]) => arg?.behavior === 'instant');
     expect(instantCalls.every(([arg]) => (arg?.top ?? 0) >= 1100)).toBe(true);
     expect(root.scrollTop).toBe(1300);
+  });
+
+  it('真实组合虚拟瀑布流与选中锚点：开/关详情在绘制前同步完成宽度投影，关闭后卡片中心零漂移', () => {
+    let simulatedWidth = 1400;
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('chain-masonry') ? simulatedWidth : 0;
+    });
+    const longItems = Array.from({ length: 160 }, (_, index) => `item-${index}`);
+    const Combined = ({ selected }: { selected: string | null }) => {
+      const rootRef = useRef<HTMLDivElement>(null);
+      const contentRef = useRef<HTMLDivElement>(null);
+      controls = useGallerySelectionAnchor(rootRef, contentRef, selected, true);
+      return (
+        <div
+          data-testid="combo-root"
+          ref={node => {
+            rootRef.current = node;
+            if (!node) return;
+            Object.defineProperties(node, {
+              clientHeight: { configurable: true, get: () => 800 },
+              scrollHeight: { configurable: true, get: () => (simulatedWidth === 1400 ? 18000 : 12000) },
+            });
+          }}
+          style={{ overflowY: 'auto' }}
+          onScroll={() => controls.onScroll()}
+        >
+          <div ref={contentRef}>
+            <ShortestColumnMasonry
+              items={longItems}
+              columns={4}
+              getItemKey={item => item}
+              estimateItemHeight={(_item, colWidth) => colWidth * 1.4 + 2}
+              renderItem={item => <article data-gallery-work-id={item} aria-pressed={selected === item}>{item}</article>}
+            />
+          </div>
+        </div>
+      );
+    };
+
+    const { getByTestId, rerender } = render(<Combined selected={null} />);
+    const root = getByTestId('combo-root');
+    root.scrollTop = 7200;
+    fireEvent.scroll(root);
+    act(() => { vi.advanceTimersByTime(32); });
+
+    const mountedCards = Array.from(root.querySelectorAll<HTMLElement>('[data-gallery-work-id]'));
+    expect(mountedCards.length).toBeGreaterThan(8);
+    const targetCard = mountedCards[Math.floor(mountedCards.length / 2)];
+    const targetId = targetCard.dataset.galleryWorkId!;
+
+    // 模拟点击打开详情（容器同步变窄至 940px，且同批次刷新 estimateItemHeight 模拟 AITag setDetails）：
+    // 必须等到新宽度 Commit #2 投影完成后才触发一次居中滚动，不能在旧宽度 Commit #1 提前清掉同步标记。
+    controls.prepareSelection(targetId);
+    scrollTo.mockClear();
+    simulatedWidth = 940;
+    rerender(<Combined selected={targetId} />);
+    expect(root.querySelector<HTMLElement>(`[data-gallery-work-id="${targetId}"]`)).toBe(targetCard);
+    expect(root.scrollTop).toBeLessThan(6500);
+    expect(root.scrollTop).toBeGreaterThan(3500);
+    expect(scrollTo.mock.calls.every(([arg]) => (arg?.top ?? 0) < 6500)).toBe(true);
+
+    // 模拟点击关闭详情（容器同步恢复 1400px）：aria-pressed 消失后仍锚定 targetId，零卸载并同步回升
+    controls.preserveOnClose();
+    simulatedWidth = 1400;
+    rerender(<Combined selected={null} />);
+    expect(root.querySelector<HTMLElement>(`[data-gallery-work-id="${targetId}"]`)).toBe(targetCard);
+    expect(root.scrollTop).toBeGreaterThan(6400);
   });
 });

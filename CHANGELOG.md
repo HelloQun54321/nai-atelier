@@ -1,4 +1,7 @@
 ## 2026-12-14
+- 优化瀑布流图库页开/关右侧详情栏时的滚动过渡手感（`components/ShortestColumnMasonry.tsx`、`components/useGallerySelectionAnchor.ts`）：
+  - **绘制前同步宽度投影握手**：在 `useLayoutEffect` 中直接检测并完成虚拟瀑布流的宽度重算与 `scrollTop` 投影，待新宽度落位后再启动单次平滑居中（对刚改写过 `scrollHeight` 的同帧 `smooth` 顺延一帧 16ms 避免被 Chromium 合成器吞掉），彻底消除开窗首帧滞后、二次打断与延迟反向跳滚；
+  - **统一卡片中心锚点与关窗共享目标**：瀑布流与选中定位统一以卡片中心对齐，并通过滚动容器共享当前选中/待关闭作品 ID，关闭详情导致 `aria-pressed` 消失后仍精准锁死同一张卡在原屏幕高度（误差 `< 1px`）。
 - 根治瀑布流图库页（AITag / Pixiv / Danbooru / 法典 / 收藏库 / 提示词库）开/关右侧详情面板时整屏闪现「加载中…」与锚点偶发跟丢的问题（`components/ShortestColumnMasonry.tsx`、`components/SmartImage.tsx`、`components/useGallerySelectionAnchor.ts`）：
   - **虚拟瀑布流宽度变化同帧锚点投影**：开启虚拟切片的长列表在宽度变化时同步更新虚拟高度表，按新旧宽度真实估高比值缩放已知实测高度（不再清空高度表，精准适配磨砂底栏与常规信息栏），并在算新切片前同帧把 `scrollTop` 投影到同一锚点的新坐标，同时处理 `scroll` 先于 `ResizeObserver` 触发与卡片实测竞态——开/关右侧详情栏时眼前卡片零卸载重挂、零留白、平滑缩放不跳屏；
   - **`SmartImage` 缓存命中首帧直出**：已加载过的图片记住其清晰度档位与地址，即使滚出很远再重新挂载也首帧直接呈现 `opacity-100`，不再闪现灰色「加载中…」；
