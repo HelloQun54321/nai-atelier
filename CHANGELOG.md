@@ -1,4 +1,9 @@
 ## 2026-12-13
+- 为 5 个本地积累列表页新增统一「阅读书签」功能（`services/readingBookmarks.ts`、`components/useReadingBookmarkTracker.ts`、`components/ReadingBookmarkButton.tsx`）：
+  - **覆盖页面**：风格串、生成历史、收藏库、提示词库（片段/组合）与 Roll 串；
+  - **自动记住「上次看到」+ 多条手动书签**：浏览停顿或点开作品时静默记录「上次看到」（首页顶部加载不覆写旧进度），顶栏书签浮层支持一键标记当前位置、查看缩略图与筛选摘要、原地重命名与删除，并在多标签/多窗口间通过 `storage` 实时同步；
+  - **卡片悬停精准打标**：5 个页面卡片悬停操作区新增书签开关（已打标卡片常亮琥珀色实心书签图标）；
+  - **精准恢复筛选与定位**：按「筛选快照 + 稳定条目 ID」恢复（生成历史自动反算精确页码、风格串随机排序改用确定性种子可 100% 复现、支持虚拟瀑布流离屏坐标直达与短时脉冲高亮）。
 - 修复共享代理节点下应用更新检查触发 GitHub API `HTTP 403` 限流的问题（`services/appReleases.mjs`、`services/appUpdateNotifier.ts`、`scripts/media-gateway.mjs`、`worker/index.ts`）：
   - 手动点击「检查更新」时继续保留 `If-None-Match` ETag 条件请求（无新发布时命中 `304` 不扣每小时 60 次匿名配额）；
   - 新增本地/Worker 只读代理 `GET /api/app-updates/releases.atom`（5 分钟内存缓存、零认证凭据），源码版遇 GitHub REST API 403/429 限流时自动无感回退解析官方公开 `releases.atom` 获取最新版本与更新说明；

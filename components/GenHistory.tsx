@@ -37,6 +37,14 @@ import { batchDownloadImages, formatTimestampFilename, notifyBatchExportResult, 
 import type { NotifyFn } from './Layout';
 import { ToolbarCountBadge } from './ToolbarCountBadge';
 import { ListJumpButton } from './ListJumpButton';
+import {
+    ReadingBookmarkEntry,
+    saveAutoReadingBookmark,
+    toggleCardReadingBookmark,
+    useReadingBookmarks,
+} from '../services/readingBookmarks';
+import { useReadingBookmarkTracker } from './useReadingBookmarkTracker';
+import { CardBookmarkActionButton, ReadingBookmarkButton } from './ReadingBookmarkButton';
 import { RecycleBinPanel, summarizeHistoryBinIssues } from './RecycleBinPanel';
 import { HistoryExportDialog } from './HistoryExportDialog';
 import { SelectionActionMenu } from './SelectionActionMenu';
@@ -118,6 +126,7 @@ const HistoryCard = React.memo(function HistoryCard({
     measuredRatio,
     preserveRatioUntilMeasured,
     isSelected,
+    isBookmarked,
     selectionMode,
     isFavoritePending,
     moveDisabled,
@@ -125,6 +134,7 @@ const HistoryCard = React.memo(function HistoryCard({
     onOpen,
     onFavorite,
     onDelete,
+    onToggleBookmark,
     onImageLoadRatio,
     notify,
 }: {
@@ -133,6 +143,7 @@ const HistoryCard = React.memo(function HistoryCard({
     measuredRatio?: number;
     preserveRatioUntilMeasured: boolean;
     isSelected: boolean;
+    isBookmarked: boolean;
     selectionMode: boolean;
     isFavoritePending: boolean;
     moveDisabled: boolean;
@@ -140,6 +151,7 @@ const HistoryCard = React.memo(function HistoryCard({
     onOpen: (item: LocalGenItem) => void;
     onFavorite: (item: LocalGenItem) => Promise<void>;
     onDelete: (item: LocalGenItem, e: React.MouseEvent) => void;
+    onToggleBookmark: (item: LocalGenItem) => void;
     onImageLoadRatio: (itemId: string, ratio: number) => void;
     notify: GenHistoryProps['notify'];
 }) {
@@ -189,6 +201,7 @@ const HistoryCard = React.memo(function HistoryCard({
                 )}
                 {!selectionMode && <ImageCardActions onPointerDown={event => event.stopPropagation()}>
                     <ImageShareActions imageUrl={item.imageUrl} generationData={{ prompt: item.prompt, negativePrompt: item.negativePrompt, params: item.params }} filename={getDownloadFilename(item.createdAt)} notify={notify} variant="card" className="flex-col" favorite={favoriteTarget} favoriteActive={Boolean(item.isFavorite)} favoritePending={isFavoritePending} onToggleFavorite={() => onFavorite(item)} />
+                    <CardBookmarkActionButton active={isBookmarked} label={createdAt} onToggle={() => onToggleBookmark(item)} />
                 </ImageCardActions>}
                 {!selectionMode && <div data-card-action="true" data-image-action-left className={`absolute left-2 top-2 z-10 ${HISTORY_CARD_HOVER_ACTIONS}`} onPointerDown={event => event.stopPropagation()}>
                     <button type="button" disabled={moveDisabled} onClick={e => onDelete(item, e)} className={`${IMAGE_CARD_ACTION_CLASS} ${IMAGE_CARD_ACTION_TONE.delete} inline-flex items-center justify-center`} aria-label={t("移入回收站")} title={t("移入回收站")}>
@@ -493,6 +506,9 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
             setItems(data);
             setAppendFailed(false);
             if (historyScrollRef.current) historyScrollRef.current.scrollTop = 0;
+            if (targetPage > 1 && data[0] && !pendingHistoryBookmarkRef.current) {
+                saveAutoReadingBookmark('history', buildHistoryBookmarkDraft(data[0]));
+            }
             // 更新缓存并清理
             const nextCache = {
                 ...pageCacheRef.current,
@@ -576,6 +592,100 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
     const masonryColumns = useMasonryColumnCount(imageDisplay, undefined, historyScrollRef);
     const onScrollRestore = useKeepAliveScrollRestore(historyScrollRef, 'history');
     const historyPageSentinelRef = useRef<HTMLDivElement>(null);
+
+    interface HistoryBookmarkState {
+        browseQuery: HistoryBrowseQuery;
+        page: number;
+    }
+    const { manual: manualHistoryBookmarks } = useReadingBookmarks<HistoryBookmarkState>('history');
+    const bookmarkedHistoryIds = useMemo(() => new Set(manualHistoryBookmarks.map(entry => entry.anchorId)), [manualHistoryBookmarks]);
+
+    const buildHistoryBookmarkDraft = useCallback((item: LocalGenItem) => {
+        const order = dateRangeRef.current.orderIds || [];
+        const idx = order.indexOf(item.id);
+        const itemPage = idx >= 0 ? Math.floor(idx / PAGE_SIZE) + 1 : currentPageRef.current;
+        const summaryParts: string[] = [t('第 {0} 页', [itemPage])];
+        const q = browseQueryRef.current;
+        if (q.search) summaryParts.push(`“${q.search}”`);
+        if (resolveHistoryFavoriteFilter(q) === 'favorite') summaryParts.push(t('已收藏'));
+        if (q.sort === 'random') summaryParts.push(t('随机顺序'));
+        const linkedChainName = item.sourceChainName?.trim()
+            || (item.sourceChainId ? chains.find(chain => chain.id === item.sourceChainId)?.name?.trim() : '');
+        return {
+            label: linkedChainName || new Date(item.createdAt).toLocaleString(getLanguage()),
+            anchorId: item.id,
+            previewImage: item.imageUrl || undefined,
+            summary: summaryParts.join(' · '),
+            state: {
+                browseQuery: { ...q },
+                page: itemPage,
+            } as HistoryBookmarkState,
+        };
+    }, [chains]);
+
+    const bookmarkTracker = useReadingBookmarkTracker<HistoryBookmarkState>({
+        scope: 'history',
+        scrollRef: historyScrollRef,
+        selector: '[data-history-id]',
+        readId: element => element.dataset.historyId,
+        enabled: !isLoading && !showRecycleBin && !showMigrationArchive && items.length > 0,
+        allowAtTop: currentPage > 1,
+        resolveDraft: anchorId => {
+            const target = itemsRef.current.find(item => item.id === anchorId);
+            return target ? buildHistoryBookmarkDraft(target) : null;
+        },
+    });
+
+    const pendingHistoryBookmarkRef = useRef<string | null>(null);
+    const jumpToHistoryBookmark = useCallback(async (entry: ReadingBookmarkEntry<HistoryBookmarkState>) => {
+        bookmarkTracker.suppressAutoTrack(1500);
+        setShowRecycleBin(false);
+        setShowMigrationArchive(false);
+        setLightbox(null);
+        exitSelectionMode();
+        const savedQuery: HistoryBrowseQuery = entry.state?.browseQuery && typeof entry.state.browseQuery === 'object'
+            ? { ...entry.state.browseQuery }
+            : { sort: 'newest' };
+        const queryChanged = JSON.stringify(savedQuery) !== JSON.stringify(browseQueryRef.current);
+        if (queryChanged || !dateRangeRef.current.orderIds) {
+            navigationRequestRef.current++;
+            navigationBusyRef.current = false; setIsNavigating(false);
+            appendingRef.current = false; appendingQueryRef.current = ''; setIsAppending(false);
+            setAppendFailed(false);
+            loadRequestRef.current++;
+            setNewImageCount(0);
+            setBrowseQuery(savedQuery);
+            setFavoriteOnly(resolveHistoryFavoriteFilter(savedQuery) === 'favorite');
+            const nextRange: LocalHistoryDateRange = { ...savedQuery, browseKey: createUuid() };
+            dateRangeRef.current = nextRange;
+            setCacheState({}); inflightPagesRef.current = {};
+            try {
+                const order = await localHistory.getBrowseOrder(nextRange);
+                if (dateRangeRef.current.browseKey !== nextRange.browseKey) return;
+                dateRangeRef.current = { ...nextRange, orderIds: order.ids };
+                setBrowseOptions({ models: order.models, sources: order.sources });
+            } catch {
+                notify(t('加载失败，请重试'), 'error');
+                return;
+            }
+        }
+        const orderIds = dateRangeRef.current.orderIds || [];
+        const idx = orderIds.indexOf(entry.anchorId);
+        const fallbackPage = Math.max(1, Number(entry.state?.page) || 1);
+        const targetPage = idx >= 0 ? Math.floor(idx / PAGE_SIZE) + 1 : fallbackPage;
+        if (idx < 0 && orderIds.length > 0) {
+            notify(t('原图片已移除，已跳回对应页码'));
+        }
+        pendingHistoryBookmarkRef.current = idx >= 0 ? entry.anchorId : null;
+        const alreadyLoaded = idx >= 0 && itemsRef.current.some(item => item.id === entry.anchorId);
+        if (!alreadyLoaded || queryChanged) {
+            await goToPage(targetPage, queryChanged);
+        }
+        const targetId = pendingHistoryBookmarkRef.current;
+        if (!targetId) return;
+        pendingHistoryBookmarkRef.current = null;
+        bookmarkTracker.scheduleJumpScroll(targetId);
+    }, [bookmarkTracker, notify]);
 
     const navigateToHistoryIndex = async (targetIndex: number): Promise<void> => {
         if (navigationBusyRef.current || !lightboxRef.current) return;
@@ -1183,17 +1293,23 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
 
     const handleOpenHistoryItem = useCallback((item: LocalGenItem) => {
         returnItemRef.current = item.id;
+        bookmarkTracker.recordExplicitAnchor(item.id);
         setLightbox(item);
-    }, []);
+    }, [bookmarkTracker]);
 
     // 卡片保留稳定回调，同时使用最新筛选、待处理状态与删除确认逻辑。
-    const cardActionsRef = useRef({ favorite: handleFavorite, delete: handleDelete });
-    cardActionsRef.current = { favorite: handleFavorite, delete: handleDelete };
+    const cardActionsRef = useRef({ favorite: handleFavorite, delete: handleDelete, buildBookmarkDraft: buildHistoryBookmarkDraft });
+    cardActionsRef.current = { favorite: handleFavorite, delete: handleDelete, buildBookmarkDraft: buildHistoryBookmarkDraft };
     const handleCardFavorite = useCallback((item: LocalGenItem) => cardActionsRef.current.favorite(item), []);
 
     const handleCardDelete = useCallback((item: LocalGenItem, event: React.MouseEvent) => {
         void cardActionsRef.current.delete(item.id, event);
     }, []);
+
+    const handleCardToggleBookmark = useCallback((item: LocalGenItem) => {
+        const res = toggleCardReadingBookmark('history', cardActionsRef.current.buildBookmarkDraft(item));
+        notify(res.added ? t('已加入书签') : t('已移除书签'));
+    }, [notify]);
 
     const handleImageLoadRatio = useCallback((itemId: string, ratio: number) => {
         updateImageRatio(itemId, ratio, 1);
@@ -1206,6 +1322,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
             measuredRatio={actualImageRatios[item.id]}
             preserveRatioUntilMeasured={imageDisplay.layout === 'masonry'}
             isSelected={selectedIds.has(item.id)}
+            isBookmarked={bookmarkedHistoryIds.has(item.id)}
             selectionMode={selectionMode}
             isFavoritePending={pendingFavoriteIds.has(item.id)}
             moveDisabled={moveBusy || moveCapability !== 'remote'}
@@ -1213,6 +1330,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
             onOpen={handleOpenHistoryItem}
             onFavorite={handleCardFavorite}
             onDelete={handleCardDelete}
+            onToggleBookmark={handleCardToggleBookmark}
             onImageLoadRatio={handleImageLoadRatio}
             notify={notify}
         />
@@ -1225,6 +1343,13 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                 <div className="history-toolbar-shell">
                     <HistoryBrowseControls query={browseQuery} options={browseOptions} mobile={isMobileViewport} onApply={applyBrowseQuery} />
                     <ListJumpButton page={currentPage} totalPages={totalPages} disabled={isLoading} onJump={page => goToPage(page)} />
+                    <ReadingBookmarkButton<HistoryBookmarkState>
+                        scope="history"
+                        disabled={isLoading}
+                        onCaptureCurrent={() => bookmarkTracker.captureCurrentDraft()}
+                        onJump={jumpToHistoryBookmark}
+                        notify={notify}
+                    />
                     <ToolbarSearch value={searchDraft} trailing={!isLoading && !loadFailed && <ToolbarCountBadge inline total={totalCount} loaded={items.length} />} onChange={event => updateSearch(event.target.value)} placeholder={t("搜索标题、提示词或标签")} aria-label={t("搜索历史")} containerClassName="min-w-0 flex-1 md:max-w-none!" />
                     {onOpenFootprint && <ToolbarButton aria-label={t('创作足迹')} title={t('创作足迹')} onClick={onOpenFootprint} className="mobile-touch md:hidden !px-2.5"><Footprints /></ToolbarButton>}
                     <div className="history-toolbar-status">
@@ -1347,7 +1472,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
             </MobileBottomSheet></ImagePreviewPortal>
 
             </WorkspaceChrome>
-            <div ref={historyScrollRef} onScroll={onScrollRestore} className="workspace-scroll-viewport flex-1 overflow-y-auto p-4 md:p-6 pb-20">
+            <div ref={historyScrollRef} onScroll={() => { onScrollRestore(); bookmarkTracker.onScrollTrack(); }} className="workspace-scroll-viewport flex-1 overflow-y-auto p-4 md:p-6 pb-20">
                 {(moveCapability === 'requires-remote-migration' || migrationArchive?.error) && <div role="status" className="mb-4 space-y-2 text-sm"><p>{t('请先完成本地历史迁移，再使用回收站清理')}</p>{migrationArchive?.error && <p className="break-words">{migrationArchive.error}</p>}<div className="flex flex-wrap gap-2">{migrationArchive && <ToolbarButton onClick={() => setShowMigrationArchive(true)}>{t('浏览器历史只读档案')}</ToolbarButton>}<ToolbarButton disabled={migrationProgress !== null} onClick={() => void retryMigration()}>{t('重试迁移')}</ToolbarButton></div></div>}
                 {loadFailed && <div role="alert" className="mb-4 flex items-center justify-center gap-3 text-sm text-gray-500"><span>{t("历史加载失败")}</span><ToolbarButton onClick={() => void goToPage(currentPageRef.current, true)}>{t("重试")}</ToolbarButton></div>}
                 {isLoading && items.length > 0 && <InlineSpinner label={t('加载中…')} className="mb-4 w-full" />}

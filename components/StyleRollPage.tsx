@@ -61,6 +61,13 @@ import { isRealCloudQueueWaiting, resolveGenerationStatus } from '../services/ge
 import { useMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { useMasonryColumnCount } from './ShortestColumnMasonry';
 import { useKeepAliveScrollRestore } from './useKeepAliveScrollRestore';
+import {
+  ReadingBookmarkEntry,
+  toggleCardReadingBookmark,
+  useReadingBookmarks,
+} from '../services/readingBookmarks';
+import { useReadingBookmarkTracker } from './useReadingBookmarkTracker';
+import { ReadingBookmarkButton } from './ReadingBookmarkButton';
 import { batchDownloadImages, notifyBatchExportResult, type BatchDownloadProgress } from '../services/batchImageDownload';
 import type { NotifyFn } from './Layout';
 
@@ -251,6 +258,84 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   const cost = experiment ? estimateV45GenerationCost(experiment.template.params, isActiveOpusSubscription(subscription.info), subscription.info?.usage?.isNegative ?? true) : 0;
   const costLabel = !subscription.info ? t(subscription.loading ? '费用确认中…' : '费用未知') : t(formatGenerationCostLabel(cost, experiment?.template.params.model));
   const visible = useMemo(() => experiment ? rollWorkspaceCandidates(experiment, images, { filter: 'all', roundId: '', query, sort: 'new' }, chineseNames, favoriteIds) : [], [experiment, images, query, chineseNames, favoriteIds]);
+
+  interface RollBookmarkState {
+    experimentId: string;
+    query: string;
+  }
+  const { manual: manualRollBookmarks } = useReadingBookmarks<RollBookmarkState>('roll');
+  const bookmarkedCandidateIds = useMemo(() => new Set(manualRollBookmarks.map(entry => entry.anchorId)), [manualRollBookmarks]);
+
+  const buildRollBookmarkDraft = useCallback((candidate: RollCandidate) => {
+    if (!experiment) return null;
+    const candidateIndex = experiment.candidates.findIndex(item => item.id === candidate.id) + 1;
+    const topArtists = candidate.tags.slice(0, 2).map(entry => entry.tag).join(', ');
+    const label = topArtists ? `#${candidateIndex} · ${topArtists}` : t('候选 {0}', [candidateIndex]);
+    const summaryParts: string[] = [experiment.name];
+    if (query.trim()) summaryParts.push(`“${query.trim()}”`);
+    return {
+      label,
+      anchorId: candidate.id,
+      previewImage: images.get(candidate.id)?.imageUrl || undefined,
+      summary: summaryParts.join(' · '),
+      state: {
+        experimentId: experiment.id,
+        query,
+      } as RollBookmarkState,
+    };
+  }, [experiment, images, query]);
+
+  const bookmarkTracker = useReadingBookmarkTracker<RollBookmarkState>({
+    scope: 'roll',
+    scrollRef,
+    selector: '[data-gallery-work-id]',
+    readId: element => element.dataset.galleryWorkId,
+    enabled: Boolean(experiment && visible.length > 0 && !loading && !detailLoading),
+    resolveDraft: anchorId => {
+      const target = visible.find(candidate => candidate.id === anchorId);
+      return target ? buildRollBookmarkDraft(target) : null;
+    },
+  });
+
+  const handleToggleCandidateBookmark = useCallback((candidate: RollCandidate) => {
+    const draft = buildRollBookmarkDraft(candidate);
+    if (!draft) return;
+    const res = toggleCardReadingBookmark('roll', draft);
+    notify(res.added ? t('已加入书签') : t('已移除书签'));
+  }, [buildRollBookmarkDraft, notify]);
+
+  const [pendingBookmarkJump, setPendingBookmarkJump] = useState<{ experimentId: string; anchorId: string; token: number } | null>(null);
+  const jumpToRollBookmark = useCallback((entry: ReadingBookmarkEntry<RollBookmarkState>) => {
+    const targetExpId = typeof entry.state?.experimentId === 'string' ? entry.state.experimentId : '';
+    const targetQuery = typeof entry.state?.query === 'string' ? entry.state.query : '';
+    if (targetExpId && !experiments.some(item => item.id === targetExpId && !item.archived)) {
+      notify(t('书签指向的 Roll 记录已不存在'), 'error');
+      return;
+    }
+    bookmarkTracker.suppressAutoTrack(1400);
+    setSelecting(false);
+    setSelectedIds(new Set());
+    setSelectedId('');
+    setQuery(targetQuery);
+    if (targetExpId && targetExpId !== experimentId) {
+      setExperimentId(targetExpId);
+    }
+    setPendingBookmarkJump({ experimentId: targetExpId || experimentId, anchorId: entry.anchorId, token: Date.now() });
+  }, [bookmarkTracker, experimentId, experiments, notify]);
+
+  useEffect(() => {
+    if (!pendingBookmarkJump) return;
+    if (loading || detailLoading) return;
+    if (!experiment || (pendingBookmarkJump.experimentId && experiment.id !== pendingBookmarkJump.experimentId)) return;
+    const anchorId = pendingBookmarkJump.anchorId;
+    if (!visible.some(candidate => candidate.id === anchorId)) {
+      setPendingBookmarkJump(null);
+      notify(t('书签指向的候选已不存在或被当前筛选隐藏'), 'error');
+      return;
+    }
+    setPendingBookmarkJump(null);
+    bookmarkTracker.scheduleJumpScroll(anchorId);
+  }, [pendingBookmarkJump, loading, detailLoading, experiment, visible, notify, bookmarkTracker]);
   const chosen = visible.filter(candidate => selectedIds.has(candidate.id));
   const visibleFavorited = historyReady && collectionSettled ? visible.filter(candidate => rollFavoriteMatches(candidate, images, favoriteIds, true)) : [];
   const visibleUnfavorited = historyReady && collectionSettled ? visible.filter(candidate => rollFavoriteMatches(candidate, images, favoriteIds, false)) : [];
@@ -1164,6 +1249,13 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
           </ToolbarButton>}
 
         {/* 中间：以搜索框为界，左侧记录切换、右侧管理与执行操作。 */}
+        <ReadingBookmarkButton<RollBookmarkState>
+          scope="roll"
+          disabled={loading}
+          onCaptureCurrent={() => bookmarkTracker.captureCurrentDraft()}
+          onJump={jumpToRollBookmark}
+          notify={notify}
+        />
         <ToolbarSearch value={query} trailing={experiment && <ToolbarCountBadge inline total={round && roundPending.length > 0 ? round.candidateIds.length : visible.length} loaded={round && roundPending.length > 0 ? round.candidateIds.filter(id => images.has(id)).length : undefined} />} onChange={event => { setQuery(event.target.value); setSelectedId(''); selectionAnchor.clearAnchor(); }} aria-label={t('搜索画师、中文名或编号')} placeholder={t('搜索画师、中文名或编号')} containerClassName="min-w-0 flex-1 !max-w-none md:!max-w-none" disabled={!experiment} />
 
         {/* 右侧集群：多选（激活时原位弹出小菜单）、主 CTA、设置与更多。 */}
@@ -1455,12 +1547,12 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
     {(loading || detailLoading) && !experiment ? <PageSpinner className="workspace-scroll-viewport overflow-y-auto" /> : !experiment ? <EmptyState className="workspace-scroll-viewport flex-1 overflow-y-auto p-6" icon={<Dice5 className="h-8 w-8" />} title={t('Roll 出你的画风')} hint={libraryLoading ? t('正在读取画师词库…') : libraryError || undefined} action={<div className="flex flex-wrap items-center justify-center gap-2"><ToolbarButton tone="primary" disabled={!canStart} onClick={() => runRound()}><Dice5 />{t('开始第一轮')}</ToolbarButton></div>} />
       : <div className={`aitag-split relative grid min-h-0 flex-1 grid-cols-1 ${!isMobile && selected ? 'lg:grid-cols-[minmax(0,1fr)_460px]' : ''}`}>
-        <StyleRollGallery experiment={experiment} candidates={visible} images={images} favoriteIds={favoriteIds} columns={rollColumns} preview={livePreview} positions={roundPositions} pendingBatchCount={pendingBatchCount} generationState={{ generatingId: generatingCandidateId, nextId: nextPendingId, running: working, paused: session?.state === 'paused', awaiting: Boolean(session?.awaiting), saving: session?.state === 'saving', stopping: Boolean(session?.progress?.stopping), status: activeStatus, liveTimerActive: isGeneratingLive, liveTimerResetKey, error: generationError && generationError.experimentId === experiment.id ? generationError : null }} onGenerate={id => { const candidate = experiment.candidates.find(item => item.id === id); if (candidate) void generate([candidate], experiment); }} onGeneratePending={() => generatePending()} onResume={resume} onCancel={cancelSession} onApprove={approve} historyReady={historyReady} historyLoading={historyLoading} selectedId={selectedId} selectionFocusEnabled={selectionFocusEnabled} selecting={selecting} selectedIds={selectedIds} onSelect={setSelectedId} onToggle={id => setSelectedIds(current => { const next = new Set(current); next.has(id) ? next.delete(id) : next.add(id); return next; })} onSave={id => saveCandidate(id)} onArchive={id => deleteCandidates([id])} busy={frozen} savingCandidateId={savingCandidateId} emptyState={(() => {
+        <StyleRollGallery experiment={experiment} candidates={visible} images={images} favoriteIds={favoriteIds} bookmarkedIds={bookmarkedCandidateIds} onToggleBookmark={handleToggleCandidateBookmark} columns={rollColumns} preview={livePreview} positions={roundPositions} pendingBatchCount={pendingBatchCount} generationState={{ generatingId: generatingCandidateId, nextId: nextPendingId, running: working, paused: session?.state === 'paused', awaiting: Boolean(session?.awaiting), saving: session?.state === 'saving', stopping: Boolean(session?.progress?.stopping), status: activeStatus, liveTimerActive: isGeneratingLive, liveTimerResetKey, error: generationError && generationError.experimentId === experiment.id ? generationError : null }} onGenerate={id => { const candidate = experiment.candidates.find(item => item.id === id); if (candidate) void generate([candidate], experiment); }} onGeneratePending={() => generatePending()} onResume={resume} onCancel={cancelSession} onApprove={approve} historyReady={historyReady} historyLoading={historyLoading} selectedId={selectedId} selectionFocusEnabled={selectionFocusEnabled} selecting={selecting} selectedIds={selectedIds} onSelect={id => { if (id) bookmarkTracker.recordExplicitAnchor(id); setSelectedId(id); }} onToggle={id => setSelectedIds(current => { const next = new Set(current); next.has(id) ? next.delete(id) : next.add(id); return next; })} onSave={id => saveCandidate(id)} onArchive={id => deleteCandidates([id])} busy={frozen} savingCandidateId={savingCandidateId} emptyState={(() => {
           const hasAnyCandidates = experiment.candidates.some(candidate => !candidate.archived);
           if (!hasAnyCandidates) return { title: t('还没有 Roll 候选'), actionLabel: t('开始第一轮'), actionPrimary: true, actionDisabled: !canStart, onAction: () => runRound() };
           const hasQuery = Boolean(query.trim());
           return { title: t('暂无匹配候选'), actionLabel: hasQuery ? t('清空搜索') : undefined, onAction: hasQuery ? () => setQuery('') : undefined };
-        })()} scrollRef={scrollRef} onScroll={() => { selectionAnchor.onScroll(); rememberScroll(); }} notify={notify} />
+        })()} scrollRef={scrollRef} onScroll={() => { selectionAnchor.onScroll(); rememberScroll(); bookmarkTracker.onScrollTrack(); }} notify={notify} />
         {!isMobile && selected && (
           <DetailSidePanel
             open

@@ -38,8 +38,16 @@ import { ChainInfoModal, UpdateChainInfo } from './chain/ChainInfoModal';
 import { ChainTagManager } from './chain/ChainTagManager';
 import { getCustomChainTags } from '../services/chainTags';
 import { chainReferenceSummary } from '../services/chainReferenceBadges';
-import { shuffleItemsUnbiased } from '../services/randomShuffle';
 import { useConfirmDialog } from './ConfirmDialog';
+import { createUuid } from '../services/id';
+import {
+  ReadingBookmarkEntry,
+  shuffleBySeed,
+  toggleCardReadingBookmark,
+  useReadingBookmarks,
+} from '../services/readingBookmarks';
+import { useReadingBookmarkTracker } from './useReadingBookmarkTracker';
+import { CardBookmarkActionButton, ReadingBookmarkButton } from './ReadingBookmarkButton';
 import { FilterPanelFooter, FilterToggleButton, TOOLBAR_FIELD_CLASS, TOOLBAR_LABEL_CLASS, ToolbarPopover } from './ToolbarPopover';
 import { IMPORT_SESSION_KEY } from '../services/metadataService';
 import { useChainFolders } from '../services/useChainFolders';
@@ -126,6 +134,7 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
   };
   const [sortOption, setSortOption] = useState<'updated_desc' | 'updated_asc' | 'created_desc' | 'created_asc' | 'random'>('updated_desc');
   const [randomOrder, setRandomOrder] = useState<Map<string, number>>(() => new Map());
+  const [randomSeed, setRandomSeed] = useState('');
   const [randomNonce, setRandomNonce] = useState(0);
   const [favOnly, setFavOnly] = useState(false);
   const favoritesOnly = favOnly;
@@ -321,9 +330,10 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
     setTagManagerOpen(true);
   };
 
-  const startRandomBrowse = () => {
-    const shuffledIds = shuffleItemsUnbiased(typeChains.map(chain => chain.id));
-    setRandomOrder(new Map(shuffledIds.map((id, index) => [id, index])));
+  const startRandomBrowse = (seed = createUuid()) => {
+    const shuffled = shuffleBySeed(typeChains, chain => chain.id, seed);
+    setRandomSeed(seed);
+    setRandomOrder(new Map(shuffled.map((chain, index) => [chain.id, index])));
     setSortOption('random');
     setRandomNonce(count => count + 1);
   };
@@ -449,6 +459,113 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
   const onScrollRestore = useKeepAliveScrollRestore(chainScrollRef, 'list', { resetKey: resultKey });
   useGalleryLoadMore(chainScrollRef, chainLoadSentinelRef, !isLoading && (!favoritesOnly || favoritesReady) && visibleCount < filteredChains.length, () => setVisibleCount(count => count + RENDER_BATCH_SIZE), '600px 0px', visibleCount);
 
+  interface ChainBookmarkState {
+    folder: string;
+    searchTerm: string;
+    selectedModel: string;
+    selectedTags: string[];
+    favOnly: boolean;
+    untestedOnly: boolean;
+    vibesOnly: boolean;
+    characterRefsOnly: boolean;
+    sortOption: 'updated_desc' | 'updated_asc' | 'created_desc' | 'created_asc' | 'random';
+    randomSeed?: string;
+  }
+
+  const bookmarkEnabled = type === 'style';
+  const { manual: manualBookmarks } = useReadingBookmarks<ChainBookmarkState>('list');
+  const bookmarkedChainIds = useMemo(() => new Set(manualBookmarks.map(item => item.anchorId)), [manualBookmarks]);
+
+  const buildChainBookmarkSummary = useCallback(() => {
+    const parts: string[] = [];
+    if (activeFolder !== '*') parts.push(activeFolderLabel);
+    if (searchTerm.trim()) parts.push(`“${searchTerm.trim()}”`);
+    if (favOnly) parts.push(t('只看收藏'));
+    if (sortOption === 'random') parts.push(t('随机顺序'));
+    return parts.join(' · ') || undefined;
+  }, [activeFolder, activeFolderLabel, searchTerm, favOnly, sortOption]);
+
+  const buildChainBookmarkDraft = useCallback((chain: PromptChain) => ({
+    label: chain.name || t('未命名风格串'),
+    anchorId: chain.id,
+    previewImage: chain.previewImage || undefined,
+    summary: buildChainBookmarkSummary(),
+    state: {
+      folder: activeFolder,
+      searchTerm,
+      selectedModel,
+      selectedTags: [...selectedTags],
+      favOnly,
+      untestedOnly,
+      vibesOnly,
+      characterRefsOnly,
+      sortOption,
+      ...(sortOption === 'random' && randomSeed ? { randomSeed } : {}),
+    } as ChainBookmarkState,
+  }), [activeFolder, searchTerm, selectedModel, selectedTags, favOnly, untestedOnly, vibesOnly, characterRefsOnly, sortOption, randomSeed, buildChainBookmarkSummary]);
+
+  const bookmarkTracker = useReadingBookmarkTracker<ChainBookmarkState>({
+    scope: 'list',
+    scrollRef: chainScrollRef,
+    selector: '[data-return-item-id]',
+    readId: element => element.dataset.returnItemId,
+    enabled: bookmarkEnabled && !isLoading && filteredChains.length > 0,
+    resolveDraft: anchorId => {
+      const target = filteredChains.find(chain => chain.id === anchorId);
+      return target ? buildChainBookmarkDraft(target) : null;
+    },
+  });
+
+  const [pendingBookmarkJump, setPendingBookmarkJump] = useState<{ anchorId: string; token: number } | null>(null);
+  const jumpToChainBookmark = useCallback((entry: ReadingBookmarkEntry<ChainBookmarkState>) => {
+    const nextState = entry.state || ({} as Partial<ChainBookmarkState>);
+    bookmarkTracker.suppressAutoTrack(1200);
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+    if (typeof nextState.folder === 'string') {
+      const folderValid = nextState.folder === '*' || nextState.folder === '' || folderStore.state.folders.some(folder => folder.id === nextState.folder);
+      selectFolder(folderValid ? nextState.folder : '*');
+    }
+    setSearchTerm(typeof nextState.searchTerm === 'string' ? nextState.searchTerm : '');
+    setSelectedModel(typeof nextState.selectedModel === 'string' ? nextState.selectedModel : '');
+    setSelectedTags(new Set(Array.isArray(nextState.selectedTags) ? nextState.selectedTags : []));
+    setFavOnly(Boolean(nextState.favOnly));
+    setUntestedOnly(Boolean(nextState.untestedOnly));
+    setVibesOnly(Boolean(nextState.vibesOnly));
+    setCharacterRefsOnly(Boolean(nextState.characterRefsOnly));
+    const nextSort = nextState.sortOption || 'updated_desc';
+    if (nextSort === 'random' && nextState.randomSeed) {
+      const shuffled = shuffleBySeed(typeChains, chain => chain.id, nextState.randomSeed);
+      setRandomSeed(nextState.randomSeed);
+      setRandomOrder(new Map(shuffled.map((chain, index) => [chain.id, index])));
+      setSortOption('random');
+      setRandomNonce(count => count + 1);
+    } else {
+      setSortOption(nextSort === 'random' ? 'updated_desc' : nextSort);
+      setRandomOrder(new Map());
+      setRandomSeed('');
+    }
+    setPendingBookmarkJump({ anchorId: entry.anchorId, token: Date.now() });
+  }, [bookmarkTracker, folderStore.state.folders, typeChains]);
+
+  useEffect(() => {
+    if (!pendingBookmarkJump) return;
+    if (isLoading || (favoritesOnly && !favoritesReady)) return;
+    const targetIndex = filteredChains.findIndex(chain => chain.id === pendingBookmarkJump.anchorId);
+    if (targetIndex < 0) {
+      setPendingBookmarkJump(null);
+      notify(t('书签指向的风格串已不存在或被当前筛选隐藏'), 'error');
+      return;
+    }
+    if (visibleCount <= targetIndex) {
+      setVisibleCount(Math.ceil((targetIndex + 1) / RENDER_BATCH_SIZE) * RENDER_BATCH_SIZE);
+      return;
+    }
+    const anchorId = pendingBookmarkJump.anchorId;
+    setPendingBookmarkJump(null);
+    bookmarkTracker.scheduleJumpScroll(anchorId);
+  }, [pendingBookmarkJump, isLoading, favoritesOnly, favoritesReady, filteredChains, visibleCount, notify, bookmarkTracker]);
+
   // 卡片预计高度用于新卡分列；尺寸返回只修正高度，旧卡保留原列。
   const frostedCaption = useGalleryFrostedCaption();
   const estimateChainCardHeight = useCallback(
@@ -509,8 +626,8 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
       tabIndex={0}
       draggable={type === 'style' && !isGuest && !syncSelection.open && folderStore.ready && !folderStore.busy && !bulkDeleteBusy}
       onDragStart={event => { event.dataTransfer.setData(CHAIN_FOLDER_DRAG_TYPE, JSON.stringify(selecting && selectedIds.has(chain.id) ? selectedChains.map(item => item.id) : [chain.id])); event.dataTransfer.effectAllowed = 'link'; }}
-      onKeyDown={event => { if (event.target === event.currentTarget && (event.key === ' ' || event.key === 'Enter')) { event.preventDefault(); if (selecting) toggleSelected(chain.id); else if (syncSelection.open) syncSelection.toggle(chain.id); else onSelect(chain.id); } }}
-      onClick={() => selecting ? toggleSelected(chain.id) : syncSelection.open ? syncSelection.toggle(chain.id) : onSelect(chain.id)}
+      onKeyDown={event => { if (event.target === event.currentTarget && (event.key === ' ' || event.key === 'Enter')) { event.preventDefault(); if (selecting) toggleSelected(chain.id); else if (syncSelection.open) syncSelection.toggle(chain.id); else { if (bookmarkEnabled) bookmarkTracker.recordExplicitAnchor(chain.id); onSelect(chain.id); } } }}
+      onClick={() => { if (selecting) toggleSelected(chain.id); else if (syncSelection.open) syncSelection.toggle(chain.id); else { if (bookmarkEnabled) bookmarkTracker.recordExplicitAnchor(chain.id); onSelect(chain.id); } }}
       className={`appearance-group mobile-gallery-item gallery-image-card group bg-white dark:bg-gray-850 border border-gray-200 dark:border-gray-800/80 hover:border-indigo-500 dark:hover:border-indigo-500/50 rounded-xl overflow-hidden transition-[border-color,box-shadow,transform] duration-200 hover:shadow-xl hover:shadow-indigo-500/10 flex flex-col cursor-pointer relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selecting && selectedIds.has(chain.id) || syncSelection.open && syncSelection.selected.has(chain.id) ? '!border-indigo-500 ring-2 ring-indigo-500/20' : ''} ${syncUnavailableInView ? '!cursor-default opacity-65' : ''}`}>
       {/* 磨砂标题遮罩只包裹封面与标题层，避免溢出压黑底部的同步操作条。 */}
       <div className="gallery-card-visual relative flex min-w-0 flex-1 flex-col">
@@ -540,6 +657,10 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
           {/* 图片取用与编辑共同换列；无封面时仍保留编辑。 */}
           {!selecting && !syncSelection.open && (chain.previewImage || !isGuest) && <ImageCardActions>
             {chain.previewImage && <ImageShareActions variant="card" className="flex-col" imageUrl={getMobileOriginalUrl(chain.previewImage)} filename={`${chain.name || 'cover'}.png`} notify={notify} favorite={{ imageUrl: chain.previewImage, title: chain.name, sourceType: chain.type === 'character' ? 'character' : 'chain', sourceId: chain.id, prompt: chain.basePrompt, negativePrompt: chain.negativePrompt, params: chain.params }} />}
+            {bookmarkEnabled && <CardBookmarkActionButton active={bookmarkedChainIds.has(chain.id)} label={chain.name} onToggle={() => {
+              const res = toggleCardReadingBookmark('list', buildChainBookmarkDraft(chain));
+              notify(res.added ? t('已加入书签') : t('已移除书签'));
+            }} />}
             {!isGuest && type === 'style' && <button type="button" onClick={event => { event.stopPropagation(); sendToPlayground(chain); }} className={`hover-reveal-md ${IMAGE_CARD_ACTION_CLASS} inline-flex shrink-0 items-center justify-center transition`} title={t("发送到实验室")} aria-label={t("发送到实验室：{0}", [chain.name])}><FlaskConical className="h-4 w-4" /></button>}
             {!isGuest && <button type="button" onClick={event => { event.stopPropagation(); setInfoChain(chain); }} className={`hover-reveal-md ${IMAGE_CARD_ACTION_CLASS} inline-flex shrink-0 items-center justify-center transition`} title={t("编辑信息")} aria-label={t("编辑{0}信息：{1}", [chain.type === 'character' ? t('自定义角色') : t('风格串'), chain.name])}><Pencil className="h-4 w-4" /></button>}
           </ImageCardActions>}
@@ -714,6 +835,15 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
               {(close, mobile) => renderFilterContent(close, mobile)}
             </ToolbarPopover>
           </div>
+          {bookmarkEnabled && (
+            <ReadingBookmarkButton<ChainBookmarkState>
+              scope="list"
+              disabled={isLoading}
+              onCaptureCurrent={() => bookmarkTracker.captureCurrentDraft()}
+              onJump={jumpToChainBookmark}
+              notify={notify}
+            />
+          )}
           <ToolbarSearch value={searchTerm} loading={isLoading && filteredChains.length > 0} trailing={!loadError && (!isLoading || filteredChains.length > 0) && <ToolbarCountBadge inline total={filteredChains.length} loaded={Math.min(visibleCount, filteredChains.length)} />} onChange={event => setSearchTerm(event.target.value)} placeholder={t("搜索{0}", [title])} containerClassName="min-w-0 flex-1 md:max-w-none!" />
           {!isGuest && type === 'style' && onOpenRoll && <ToolbarButton data-agent-action="browse" aria-label={t('Roll 串')} title={t('Roll 串')} onClick={onOpenRoll} className="mobile-touch md:hidden !px-2.5"><Dice5 className="h-4 w-4" /></ToolbarButton>}
           {!isGuest && type === 'style' && (selecting && onBulkDelete ? (
@@ -782,7 +912,7 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
         </WorkspaceChrome>
         <div data-workspace-body className="flex min-h-0 flex-1 flex-col md:flex-row">
         {type === 'style' && !isGuest && <ChainFolderNavigation expanded={foldersExpanded} store={folderStore} selected={activeFolder} onSelect={selectFolder} chainIds={styleChainIds} countsPending={Boolean((isLoading || loadError) && !chains.length)} onMove={(ids, folder) => setFolderMemberships(ids, { [folder]: true })} notify={notify} disabled={bulkDeleteBusy || syncSelection.busy} onRequestClose={() => setFoldersOpen(false)} />}
-        <div ref={chainScrollRef} onScroll={onScrollRestore} className="workspace-scroll-viewport min-h-0 min-w-0 flex-1 overflow-y-auto p-3 md:p-5">
+        <div ref={chainScrollRef} onScroll={() => { onScrollRestore(); bookmarkTracker.onScrollTrack(); }} className="workspace-scroll-viewport min-h-0 min-w-0 flex-1 overflow-y-auto p-3 md:p-5">
             {filteredChains.length > 0 && !isLoading && loadError && <div role="alert" className="mb-3 flex items-center justify-center gap-2 text-center text-sm text-gray-500">{t(loadError)}<button type="button" onClick={onRefresh} className="mobile-touch underline">{t('重试')}</button></div>}
           {filteredChains.length === 0 && (isLoading || loadError) ? (isLoading ? <PageSpinner /> : <WorkspacePageState role="alert" className="py-20 text-center text-sm text-gray-500">{t(loadError || '')}{loadError && <button type="button" onClick={onRefresh} className="mobile-touch ml-2 underline">{t('重试')}</button>}</WorkspacePageState>) : favoritesOnly && !favoritesReady ? (favoritesError ? <WorkspacePageState role="alert" className="py-20 text-center text-sm text-gray-500">{favoritesError}<button type="button" className="mobile-touch ml-2 underline" onClick={() => setFavoritesRetry(value => value + 1)}>{t('重新加载')}</button></WorkspacePageState> : <PageSpinner />) : filteredChains.length === 0 ? emptyFiltersActive ? (
             <WorkspacePageState className="py-8 text-center text-sm text-gray-500 dark:text-gray-400">

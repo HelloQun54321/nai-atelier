@@ -13,6 +13,7 @@ import { PressRevealSurface } from '../PressRevealSurface';
 import { SmartImage } from '../SmartImage';
 import { IMAGE_CARD_ACTION_CLASS, IMAGE_CARD_ACTION_TONE, ImageShareActions } from '../ImageShareActions';
 import { ImageCardActions } from '../ImageCardActions';
+import { CardBookmarkActionButton } from '../ReadingBookmarkButton';
 import { EmptyState, InlineSpinner, ToolbarButton } from '../DesignSystem';
 import type { NotifyFn } from '../Layout';
 
@@ -30,6 +31,8 @@ interface Props {
   historyReady: boolean; historyLoading: boolean;
   selecting: boolean; selectedIds: Set<string>; onSelect: (id: string) => void; onToggle: (id: string) => void;
   onSave: (id: string) => void; onArchive: (id: string) => void; busy: boolean;
+  bookmarkedIds?: Set<string>;
+  onToggleBookmark?: (candidate: RollCandidate) => void;
   savingCandidateId?: string | null;
   /** 由页面统一算好的当前列数（与默认满一行张数同源，省略时按图库默认规则计算）。 */
   columns?: number;
@@ -99,7 +102,7 @@ const LiveRollElapsed: React.FC<{ active: boolean; resetKey: string; fixedLabel?
   return <span className={className} data-live-duration={withDataAttr ? '' : undefined}>{label}</span>;
 };
 
-export const StyleRollGallery: React.FC<Props> = React.memo(({ experiment, candidates, images, selectedId, selectionFocusEnabled, historyReady, historyLoading, selecting, selectedIds, onSelect, onToggle, onSave, onArchive, busy, savingCandidateId = null, columns: columnsProp, preview, positions, generationState, pendingBatchCount = 0, onGenerate, onGeneratePending, onResume, onCancel, onApprove, favoriteIds, emptyState, scrollRef, onScroll, notify }) => {
+export const StyleRollGallery: React.FC<Props> = React.memo(({ experiment, candidates, images, selectedId, selectionFocusEnabled, historyReady, historyLoading, selecting, selectedIds, onSelect, onToggle, onSave, onArchive, busy, bookmarkedIds, onToggleBookmark, savingCandidateId = null, columns: columnsProp, preview, positions, generationState, pendingBatchCount = 0, onGenerate, onGeneratePending, onResume, onCancel, onApprove, favoriteIds, emptyState, scrollRef, onScroll, notify }) => {
   const display = useMobileImageDisplayPreferences('roll');
   const requestedColumns = useMasonryColumnCount(display, undefined, scrollRef, 220, false, Boolean(selectedId));
   const columns = columnsProp ?? (display.desktopColumns === 'auto' ? Math.min(4, requestedColumns) : requestedColumns);
@@ -260,6 +263,13 @@ export const StyleRollGallery: React.FC<Props> = React.memo(({ experiment, candi
                 >
                   {savingCandidateId === candidate.id ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
                 </button>
+              )}
+              {onToggleBookmark && (
+                <CardBookmarkActionButton
+                  active={Boolean(bookmarkedIds?.has(candidate.id))}
+                  label={t('候选 {0}', [index])}
+                  onToggle={() => onToggleBookmark(candidate)}
+                />
               )}
             </ImageCardActions>
           </>

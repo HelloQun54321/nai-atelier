@@ -35,6 +35,13 @@ import { usePromptLibraryCoverActions } from './usePromptLibraryCoverActions';
 import { promptLibraryCoverContent } from '../services/promptLibraryCoverTemplate';
 import { fetchPromptLibraryUsageSummary } from '../services/promptLibraryUsage';
 import { useConfirmDialog } from './ConfirmDialog';
+import {
+  ReadingBookmarkEntry,
+  toggleCardReadingBookmark,
+  useReadingBookmarks,
+} from '../services/readingBookmarks';
+import { useReadingBookmarkTracker } from './useReadingBookmarkTracker';
+import { ReadingBookmarkButton } from './ReadingBookmarkButton';
 
 const SCOPES = [['items', '片段'], ['saved', '组合']] as const;
 const MEMORY_KEY = 'nai-prompt-library-browse';
@@ -558,6 +565,111 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     );
   };
 
+  interface PromptLibraryBookmarkState {
+    scope: PromptBrowseScope;
+    directoryIds: string[];
+    allDirectories: boolean;
+    unclassified: boolean;
+    favorites: boolean;
+    combinationCategory: string | null;
+    combinationUnclassified: boolean;
+    combinationFavorites: boolean;
+    sort: 'updated' | 'name';
+    query: string;
+    tags: string[];
+    coverFilter: 'all' | 'with' | 'without';
+  }
+  const { manual: manualPromptBookmarks } = useReadingBookmarks<PromptLibraryBookmarkState>('content-library');
+  const bookmarkedPromptIds = useMemo(() => new Set(manualPromptBookmarks.map(item => item.anchorId)), [manualPromptBookmarks]);
+
+  const buildPromptBookmarkDraft = useCallback((chain: PromptChain) => {
+    const entry = shownById.get(chain.id);
+    const label = chain.name?.trim() || entry?.summary.split(/[\r\n]/)[0].slice(0, 48) || t('未命名');
+    const summaryParts: string[] = [t(memory.scope === 'saved' ? '组合' : '片段')];
+    if (selectedDirectoryPath) summaryParts.push(selectedDirectoryPath);
+    if (query.trim()) summaryParts.push(`“${query.trim()}”`);
+    if (favoritesSelected) summaryParts.push(t('只看收藏'));
+    return {
+      label,
+      anchorId: chain.id,
+      previewImage: chain.previewImage || undefined,
+      summary: summaryParts.join(' · '),
+      state: {
+        scope: memory.scope,
+        directoryIds: [...memory.directoryIds],
+        allDirectories: memory.allDirectories,
+        unclassified: memory.unclassified,
+        favorites: memory.favorites,
+        combinationCategory: memory.combinationCategory,
+        combinationUnclassified: memory.combinationUnclassified,
+        combinationFavorites: memory.combinationFavorites,
+        sort: memory.sort,
+        query,
+        tags: [...tags],
+        coverFilter,
+      } as PromptLibraryBookmarkState,
+    };
+  }, [shownById, memory, selectedDirectoryPath, query, favoritesSelected, tags, coverFilter]);
+
+  const bookmarkTracker = useReadingBookmarkTracker<PromptLibraryBookmarkState>({
+    scope: 'content-library',
+    scrollRef,
+    selector: '[data-prompt-library-id]',
+    readId: element => element.dataset.promptLibraryId,
+    enabled: !countsPending && shown.length > 0,
+    resolveDraft: anchorId => {
+      const target = shownById.get(anchorId);
+      return target ? buildPromptBookmarkDraft(target.chain) : null;
+    },
+  });
+
+  const [pendingBookmarkJump, setPendingBookmarkJump] = useState<{ anchorId: string; token: number } | null>(null);
+  const jumpToPromptBookmark = useCallback((entry: ReadingBookmarkEntry<PromptLibraryBookmarkState>) => {
+    const nextState = entry.state || ({} as Partial<PromptLibraryBookmarkState>);
+    bookmarkTracker.suppressAutoTrack(1200);
+    setSelecting(false);
+    setSelectedIds(new Set());
+    const nextScope: PromptBrowseScope = nextState.scope === 'saved' ? 'saved' : 'items';
+    const validDirectoryIds = Array.isArray(nextState.directoryIds)
+      ? nextState.directoryIds.filter(id => directories.nodes.some(node => node.id === id))
+      : [];
+    const nextAllDirs = nextState.allDirectories !== undefined
+      ? (nextState.allDirectories || (!nextState.unclassified && validDirectoryIds.length === 0))
+      : true;
+    updateMemory({
+      ...memory,
+      scope: nextScope,
+      directoryIds: validDirectoryIds,
+      allDirectories: nextAllDirs,
+      unclassified: Boolean(nextState.unclassified),
+      favorites: Boolean(nextState.favorites),
+      combinationCategory: typeof nextState.combinationCategory === 'string' ? nextState.combinationCategory : null,
+      combinationUnclassified: Boolean(nextState.combinationUnclassified),
+      combinationFavorites: Boolean(nextState.combinationFavorites),
+      sort: nextState.sort === 'name' ? 'name' : 'updated',
+    });
+    setQuery(typeof nextState.query === 'string' ? nextState.query : '');
+    const nextTagScope = nextScope === 'saved' ? 'saved' : 'items';
+    setScopeTags(previous => ({
+      ...previous,
+      [nextTagScope]: Array.isArray(nextState.tags) ? nextState.tags : [],
+    }));
+    setCoverFilter(nextState.coverFilter === 'with' || nextState.coverFilter === 'without' ? nextState.coverFilter : 'all');
+    setPendingBookmarkJump({ anchorId: entry.anchorId, token: Date.now() });
+  }, [bookmarkTracker, directories.nodes, memory]);
+
+  useEffect(() => {
+    if (!pendingBookmarkJump || countsPending) return;
+    const anchorId = pendingBookmarkJump.anchorId;
+    if (!shownById.has(anchorId)) {
+      setPendingBookmarkJump(null);
+      notify(t('书签指向的提示词已不存在或被当前筛选隐藏'), 'error');
+      return;
+    }
+    setPendingBookmarkJump(null);
+    bookmarkTracker.scheduleJumpScroll(anchorId);
+  }, [pendingBookmarkJump, countsPending, shownById, notify, bookmarkTracker]);
+
   const toolbar = (
     <>
       <ToolbarButton data-agent-action="browse" aria-label={t(navigationExpanded ? '收起目录' : '展开目录')} title={[t(navigationExpanded ? '收起目录' : '展开目录'), selectedDirectoryPath || t('全部目录')].filter(Boolean).join(' · ')} aria-expanded={navigationExpanded} aria-controls={navigationId} active={navigationExpanded || (directoryScope ? !memory.allDirectories || memory.unclassified : memory.combinationCategory !== null || memory.combinationUnclassified)} onClick={toggleDirectories} className="mobile-touch !px-2.5 md:!px-3"><Folder className="h-4 w-4" /><span className="hidden max-w-24 truncate md:inline">{selectedDirectoryPath || t('全部目录')}</span></ToolbarButton>
@@ -596,6 +708,13 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
           </FilterPanelFooter>
         </div>}
       </ToolbarPopover>
+      <ReadingBookmarkButton<PromptLibraryBookmarkState>
+        scope="content-library"
+        disabled={countsPending}
+        onCaptureCurrent={() => bookmarkTracker.captureCurrentDraft()}
+        onJump={jumpToPromptBookmark}
+        notify={notify}
+      />
       <ToolbarSearch value={query} trailing={!countsPending && <ToolbarCountBadge inline total={scopeTotal} loaded={shown.length} />} aria-label={t('搜索名称、正文或标签')} placeholder={t(wide ? '搜索名称、正文或标签' : '搜索')}
         onChange={event => { setQuery(event.target.value); resetScroll(); }} className="max-[360px]:!pl-2" containerClassName="min-w-0 flex-1 md:max-w-none! max-[360px]:[&>svg]:hidden" />
       {canMultiSelect && (selecting ? (
@@ -705,6 +824,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
             selectionAnchor.onScroll();
             scrollPositions.current[memory.scope] = event.currentTarget.scrollTop;
             schedulePersistScroll();
+            bookmarkTracker.onScrollTrack();
           }}
           className="workspace-scroll-viewport min-h-0 min-w-0 flex-1 overflow-y-auto p-4 pb-28 md:p-6"
         >
@@ -731,7 +851,12 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
                     selected={!selecting && selectedId === chain.id}
                     selecting={selecting}
                     checked={selectedIds.has(chain.id)}
+                    bookmarked={bookmarkedPromptIds.has(chain.id)}
                     onToggleSelect={() => toggleSelected(chain.id)}
+                    onToggleBookmark={() => {
+                      const res = toggleCardReadingBookmark('content-library', buildPromptBookmarkDraft(chain));
+                      notify(res.added ? t('已加入书签') : t('已移除书签'));
+                    }}
                     dimmed={!selecting && selectionFocusEnabled && !!selectedId && selectedId !== chain.id}
                     busy={deletingId === chain.id}
                     deleteDisabled={!!deletingId || bulkBusy}
@@ -747,7 +872,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
                     badges={getPromptCardBadges(chain, directories, categoryLabel)}
                     copyText={getPromptEntryCopyText(chain)}
                     usageCount={usageById.get(chain.id) || 0}
-                    onOpen={() => void selectEntry(chain)}
+                    onOpen={() => { bookmarkTracker.recordExplicitAnchor(chain.id); void selectEntry(chain); }}
                     onDelete={onDelete ? () => void remove(chain) : undefined}
                     onClearCover={onClearCover && chain.previewImage ? () => onClearCover(chain) : undefined}
                     notify={notify}

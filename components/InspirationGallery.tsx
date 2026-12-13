@@ -33,6 +33,13 @@ import { useKeepAliveScrollRestore } from './useKeepAliveScrollRestore';
 import { useGalleryLoadMore } from './useGalleryLoadMore';
 import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
 import { useImageRatios } from './useImageRatios';
+import {
+  ReadingBookmarkEntry,
+  toggleCardReadingBookmark,
+  useReadingBookmarks,
+} from '../services/readingBookmarks';
+import { useReadingBookmarkTracker } from './useReadingBookmarkTracker';
+import { ReadingBookmarkButton } from './ReadingBookmarkButton';
 import { BOARD_COLORS, canEditItem, CollectionButton, SmartCollection, sourceIcon, splitTags } from './inspiration/InspirationShared';
 import { getMobileOriginalUrl } from '../services/mobileImageCache';
 import { batchDownloadImages, notifyBatchExportResult, sanitizeExportFilename, type BatchDownloadProgress } from '../services/batchImageDownload';
@@ -233,6 +240,106 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
   useEffect(() => { setVisibleCount(COLLECTION_RENDER_BATCH); }, [resultKey]);
   useGalleryLoadMore(mainScrollRef, loadMoreSentinelRef, visibleCount < groups.length, () => setVisibleCount(count => count + COLLECTION_RENDER_BATCH), '600px 0px', visibleCount);
   const visibleGroups = useMemo(() => groups.slice(0, visibleCount), [groups, visibleCount]);
+
+  interface InspirationBookmarkState {
+    collection: SmartCollection;
+    boardId: string;
+    sourceFilter: InspirationSourceType | '';
+    tagFilter: string[];
+    search: string;
+    sort: CollectionSort;
+  }
+  const { manual: manualInspirationBookmarks } = useReadingBookmarks<InspirationBookmarkState>('inspiration');
+  const bookmarkedGroupKeys = useMemo(() => new Set(manualInspirationBookmarks.map(entry => entry.anchorId)), [manualInspirationBookmarks]);
+
+  const buildInspirationBookmarkDraft = useCallback((group: Inspiration[]) => {
+    const first = group[0];
+    const key = collectionCardKey(group);
+    const isGroup = group.length > 1 || Boolean(first.sourceId && ['aitag', 'pixiv', 'codex', 'codex-community'].includes(first.sourceType || '') && Number(first.analysis?.collectionGroupSize) > 1);
+    const label = (isGroup ? first.title.replace(/ · \d+$/, '') : first.title) || t('收藏');
+    const summaryParts: string[] = [];
+    if (boardId) {
+      const boardName = boards.find(b => b.id === boardId)?.name;
+      if (boardName) summaryParts.push(boardName);
+    } else if (sourceFilter) {
+      summaryParts.push(t(collectionSourceLabel(sourceFilter)));
+    } else if (collection === 'unorganized') {
+      summaryParts.push(t('未整理'));
+    }
+    if (search.trim()) summaryParts.push(`“${search.trim()}”`);
+    if (tagFilter.length) summaryParts.push(tagFilter.map(tag => `#${tag}`).join(' '));
+    return {
+      label,
+      anchorId: key,
+      previewImage: first.imageUrl || undefined,
+      summary: summaryParts.join(' · ') || undefined,
+      state: {
+        collection,
+        boardId,
+        sourceFilter,
+        tagFilter: [...tagFilter],
+        search,
+        sort,
+      } as InspirationBookmarkState,
+    };
+  }, [boardId, boards, collection, search, sort, sourceFilter, tagFilter]);
+
+  const bookmarkTracker = useReadingBookmarkTracker<InspirationBookmarkState>({
+    scope: 'inspiration',
+    scrollRef: mainScrollRef,
+    selector: '[data-gallery-work-id]',
+    readId: element => element.dataset.galleryWorkId,
+    enabled: inspirationsData !== null && groups.length > 0,
+    resolveDraft: anchorId => {
+      const target = groups.find(group => collectionCardKey(group) === anchorId);
+      return target ? buildInspirationBookmarkDraft(target) : null;
+    },
+  });
+
+  const handleToggleGroupBookmark = useCallback((group: Inspiration[]) => {
+    const res = toggleCardReadingBookmark('inspiration', buildInspirationBookmarkDraft(group));
+    notify(res.added ? t('已加入书签') : t('已移除书签'));
+  }, [buildInspirationBookmarkDraft, notify]);
+
+  const [pendingBookmarkJump, setPendingBookmarkJump] = useState<{ anchorId: string; token: number } | null>(null);
+  const jumpToInspirationBookmark = useCallback((entry: ReadingBookmarkEntry<InspirationBookmarkState>) => {
+    const nextState = entry.state || ({} as Partial<InspirationBookmarkState>);
+    bookmarkTracker.suppressAutoTrack(1200);
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+    if (workGroup) setWorkGroup(null);
+    const nextBoardId = typeof nextState.boardId === 'string' && (!nextState.boardId || boards.some(b => b.id === nextState.boardId))
+      ? nextState.boardId
+      : '';
+    setBoardId(nextBoardId);
+    setCollection(nextState.collection === 'unorganized' ? 'unorganized' : 'all');
+    setSourceFilter((nextState.sourceFilter || '') as InspirationSourceType | '');
+    setTagFilter(Array.isArray(nextState.tagFilter) ? nextState.tagFilter : []);
+    const nextSearch = typeof nextState.search === 'string' ? nextState.search : '';
+    setSearch(nextSearch);
+    setDebouncedSearch(nextSearch);
+    if (nextState.sort && Object.keys(COLLECTION_SORT_LABELS).includes(nextState.sort)) {
+      setSort(nextState.sort);
+    }
+    setPendingBookmarkJump({ anchorId: entry.anchorId, token: Date.now() });
+  }, [boards, bookmarkTracker, workGroup]);
+
+  useEffect(() => {
+    if (!pendingBookmarkJump || inspirationsData === null) return;
+    const targetIndex = groups.findIndex(group => collectionCardKey(group) === pendingBookmarkJump.anchorId);
+    if (targetIndex < 0) {
+      setPendingBookmarkJump(null);
+      notify(t('书签指向的收藏已不存在或被当前筛选隐藏'), 'error');
+      return;
+    }
+    if (visibleCount <= targetIndex) {
+      setVisibleCount(Math.ceil((targetIndex + 1) / COLLECTION_RENDER_BATCH) * COLLECTION_RENDER_BATCH);
+      return;
+    }
+    const anchorId = pendingBookmarkJump.anchorId;
+    setPendingBookmarkJump(null);
+    bookmarkTracker.scheduleJumpScroll(anchorId);
+  }, [pendingBookmarkJump, inspirationsData, groups, visibleCount, notify, bookmarkTracker]);
   const openedGroup = workGroup ? allGroups.get(workGroup) : undefined;
   // 并排详情打开时冻结列宽采样，关闭再恢复；否则开合会 5↔4 列重排两次。
   const masonryColumns = useMasonryColumnCount(imageDisplay, undefined, galleryContentRef, undefined, false, Boolean(workGroup));
@@ -524,10 +631,15 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
     event.dataTransfer.setData('application/x-nai-collection-items', JSON.stringify(draggedIdsRef.current));
   }, [items, selectedIds, currentUser]);
   const endCardDrag = useCallback(() => { draggedIdsRef.current = []; setDropTarget(null); }, []);
+  const openGroupWithTrack = useCallback((key: string) => {
+    bookmarkTracker.recordExplicitAnchor(key);
+    openGroup(key);
+  }, [bookmarkTracker, openGroup]);
   const renderCollectionCard = (group: Inspiration[]) => <CollectionCard key={group[0].id} group={group} currentUser={currentUser}
     selectedCount={group.filter(item => selectedIds.has(item.id)).length} focused={workGroup === collectionCardKey(group)}
+    bookmarked={bookmarkedGroupKeys.has(collectionCardKey(group))}
     selectionMode={selectionMode} busy={Boolean(busy)} frostedCaption={frostedCaption} masonry={imageDisplay.layout === 'masonry'} imageRatio={imageRatios[group[0].id]}
-    notify={notify} onOpen={openGroup} onToggle={toggleSelected} onDelete={deleteCollected} onImageRatio={updateImageRatio}
+    notify={notify} onOpen={openGroupWithTrack} onToggle={toggleSelected} onToggleBookmark={handleToggleGroupBookmark} onDelete={deleteCollected} onImageRatio={updateImageRatio}
     onDragStart={startCardDrag} onDragEnd={endCardDrag} />;
 
   const navOpen = isMobileViewport() ? mobileNavigationOpen : navigationExpanded;
@@ -575,6 +687,13 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
           <ToolbarButton tone="primary" onClick={close}>{t("确认")}</ToolbarButton>
         </FilterPanelFooter></div>}
       </ToolbarPopover>
+      <ReadingBookmarkButton<InspirationBookmarkState>
+        scope="inspiration"
+        disabled={inspirationsData === null}
+        onCaptureCurrent={() => bookmarkTracker.captureCurrentDraft()}
+        onJump={jumpToInspirationBookmark}
+        notify={notify}
+      />
       <ToolbarSearch value={search} trailing={inspirationsData !== null && <ToolbarCountBadge inline total={groups.length} loaded={Math.min(visibleCount, groups.length)} />} onChange={event => setSearch(event.target.value)} aria-label={t("搜索标题、提示词或标签…")} placeholder={t("搜索标题、提示词或标签…")} containerClassName="min-w-0 flex-1 md:max-w-none!">
         <SearchFilterChips chips={tagChips} expanded={showFilters} onMore={() => setShowFilters(true)} />
       </ToolbarSearch>
@@ -668,7 +787,7 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
       </aside>
 
       <div className={`aitag-split relative grid min-h-0 min-w-0 flex-1 grid-cols-1 ${openedGroup ? 'lg:grid-cols-[minmax(0,1fr)_460px]' : ''}`}>
-      <main ref={mainScrollRef} onScroll={() => { selectionAnchor.onScroll(); onMainScrollRestore(); }} className={`${openedGroup ? 'hidden lg:block' : 'block'} workspace-scroll-viewport min-w-0 overflow-y-auto`}>
+      <main ref={mainScrollRef} onScroll={() => { selectionAnchor.onScroll(); onMainScrollRestore(); bookmarkTracker.onScrollTrack(); }} className={`${openedGroup ? 'hidden lg:block' : 'block'} workspace-scroll-viewport min-w-0 overflow-y-auto`}>
         <div ref={galleryContentRef} data-collection-focused={Boolean(selectionFocusEnabled && workGroup) || undefined} className="p-3 md:p-5">
         {loadError && <div role="alert" className="mb-4 flex items-center justify-center gap-3 text-sm text-red-500"><span>{t(loadError)}</span><ToolbarButton onClick={() => void onRefresh()}>{t('重试')}</ToolbarButton></div>}
         {inspirationsData === null ? loadError ? null : <PageSpinner /> : filtered.length > 0 ? <>

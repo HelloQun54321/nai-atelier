@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Copy, FileText, Folder, Image as ImageIcon, ImagePlus, Layers, LoaderCircle, Trash2 } from 'lucide-react';
+import { Bookmark, Check, Copy, FileText, Folder, Image as ImageIcon, ImagePlus, Layers, LoaderCircle, Trash2 } from 'lucide-react';
 import type { PromptChain } from '../types';
 import { t } from '../services/i18n';
 import { getCustomChainTags } from '../services/chainTags';
@@ -10,6 +10,7 @@ import { PressRevealSurface } from './PressRevealSurface';
 import { SmartImage } from './SmartImage';
 import { ImageCardActions } from './ImageCardActions';
 import { IMAGE_CARD_ACTION_CLASS, IMAGE_CARD_ACTION_TONE, ImageShareActions } from './ImageShareActions';
+import { CardBookmarkActionButton } from './ReadingBookmarkButton';
 import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
 import { useConfirmDialog } from './ConfirmDialog';
 import { PromptLibraryCoverGenerateButton, PromptLibraryCoverGenerationStatus } from './usePromptLibraryCoverActions';
@@ -46,7 +47,9 @@ export const PromptLibraryCard = React.memo(function PromptLibraryCard({
   selected = false,
   selecting = false,
   checked = false,
+  bookmarked = false,
   onToggleSelect,
+  onToggleBookmark,
   dimmed = false,
   busy = false,
   deleteDisabled = busy,
@@ -77,7 +80,9 @@ export const PromptLibraryCard = React.memo(function PromptLibraryCard({
   selected?: boolean;
   selecting?: boolean;
   checked?: boolean;
+  bookmarked?: boolean;
   onToggleSelect?: () => void;
+  onToggleBookmark?: () => void;
   dimmed?: boolean;
   busy?: boolean;
   deleteDisabled?: boolean;
@@ -327,6 +332,9 @@ export const PromptLibraryCard = React.memo(function PromptLibraryCard({
                   onClick={onGenerateCover}
                 />
               )}
+              {onToggleBookmark && (
+                <CardBookmarkActionButton active={bookmarked} label={name} onToggle={onToggleBookmark} />
+              )}
               {actions}
             </ImageCardActions>
           )}
@@ -375,8 +383,20 @@ export const PromptLibraryCard = React.memo(function PromptLibraryCard({
           onClick={stopActionEvent}
           onPointerDown={stopActionEvent}
           onKeyDown={stopActionEvent}
-          className="hover-reveal-md absolute right-2 top-2 z-20 flex items-center gap-0.5 rounded-xl bg-white/95 p-0.5 shadow-sm ring-1 ring-black/5 dark:bg-gray-850/95 dark:ring-white/10"
+          className={`${bookmarked ? '' : 'hover-reveal-md'} absolute right-2 top-2 z-20 flex items-center gap-0.5 rounded-xl bg-white/95 p-0.5 shadow-sm ring-1 ring-black/5 dark:bg-gray-850/95 dark:ring-white/10`}
         >
+          {onToggleBookmark && (
+            <button
+              type="button"
+              aria-pressed={bookmarked}
+              aria-label={bookmarked ? t('移除书签：{0}', [name]) : t('加入书签：{0}', [name])}
+              title={bookmarked ? t('移除书签') : t('加入书签')}
+              onClick={event => { event.stopPropagation(); onToggleBookmark(); }}
+              className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${bookmarked ? 'bg-amber-500 text-white hover:bg-amber-600' : 'text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100'}`}
+            >
+              <Bookmark className={`h-3.5 w-3.5 ${bookmarked ? 'fill-current' : ''}`} />
+            </button>
+          )}
           {effectiveCopyText && (
             <button
               type="button"
