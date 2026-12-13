@@ -530,11 +530,37 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         ? (workspaceSession.edits[activeEditOperation].params.characters || [])
         : (params.characters || []);
     const activeLabLayout = labPageLayouts[activeGenerationMode];
-    const latestTextToImageItem = previewHistory.find(item => !item.edit);
+    const CHAIN_COVER_VIRTUAL_ID = '__chain_cover__';
+    const coverSourceHistoryIdRef = useRef<string | null>(null);
+    useEffect(() => { coverSourceHistoryIdRef.current = null; }, [chain.id]);
+    const latestHistoryTextToImageItem = previewHistory.find(item => !item.edit);
+    // 风格串尚无文生图历史但已有封面时，用当前封面作为「文生图最新」兜底（虚拟 ID 不落库）。
+    const coverFallbackItem = useMemo<LocalGenItem | undefined>(() => {
+        if (latestHistoryTextToImageItem || isPlayground || !chain.previewImage) return undefined;
+        return {
+            id: CHAIN_COVER_VIRTUAL_ID,
+            imageUrl: chain.previewImage,
+            prompt: finalPrompt,
+            negativePrompt,
+            params: stripTransientHistoryParams(params),
+            createdAt: chain.updatedAt || chain.createdAt || 0,
+            isFavorite: false,
+        };
+    }, [latestHistoryTextToImageItem, isPlayground, chain.previewImage, chain.updatedAt, chain.createdAt, finalPrompt, negativePrompt, params]);
+    const latestTextToImageItem = latestHistoryTextToImageItem || coverFallbackItem;
     const selectedPreviewItem = previewMode === 'history' ? previewHistory.find(item => item.imageUrl === generatedImage) || null : null;
     const selectedPreviewIndex = selectedPreviewItem ? previewHistory.indexOf(selectedPreviewItem) : previewIndex;
     const displayedPreviewImage = selectedPreviewItem?.imageUrl || generatedImage;
     const displayedPreviewItem = previewHistory.find(item => item.imageUrl === displayedPreviewImage);
+    const activeStageImage = displayedPreviewImage || (!isPlayground ? chain.previewImage : undefined) || null;
+    // 独立封面（风格串自带封面且不在当前历史中，也不是刚由历史中某张图设出来的同源封面）纳入胶片条与翻页队列。
+    const hasStandaloneCover = Boolean(
+        !isPlayground
+        && chain.previewImage
+        && !previewHistory.some(item => item.imageUrl === chain.previewImage)
+        && !(coverSourceHistoryIdRef.current && previewHistory.some(item => item.id === coverSourceHistoryIdRef.current)),
+    );
+    const totalPreviewCount = previewHistory.length + (hasStandaloneCover ? 1 : 0);
     // 移动端浮动圆圈：编辑模式显示最近一次编辑结果（底图已移入左侧「底图与导入」），文生图沿用最近生成结果
     const mobileFloatingPreviewImage = activeEditOperation
         ? imageEditPreviewImage
@@ -617,8 +643,20 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     };
 
     const showHistoryAt = (index: number) => {
-        if (previewHistory.length === 0) return;
-        const nextIndex = (index + previewHistory.length) % previewHistory.length;
+        if (totalPreviewCount === 0) return;
+        const nextIndex = ((index % totalPreviewCount) + totalPreviewCount) % totalPreviewCount;
+        if (hasStandaloneCover && nextIndex === previewHistory.length && chain.previewImage) {
+            if (activeEditOperation) {
+                setImageEditPreviewImage(chain.previewImage);
+            } else {
+                previewSelectionRevisionRef.current += 1;
+                setPreviewIndex(nextIndex);
+                setPreviewMode('cover');
+                setGeneratedImage(null);
+            }
+            if (lightboxImg) setLightboxImg(chain.previewImage);
+            return;
+        }
         const nextImage = previewHistory[nextIndex].imageUrl;
         if (activeEditOperation) {
             setImageEditPreviewImage(nextImage);
@@ -633,19 +671,32 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         }
     };
 
-    const activePreviewIndex = activeEditOperation && imageEditPreviewHistoryIndex >= 0 ? imageEditPreviewHistoryIndex : selectedPreviewIndex;
+    const activePreviewIndex = activeEditOperation
+        ? (imageEditPreviewHistoryIndex >= 0
+            ? imageEditPreviewHistoryIndex
+            : (hasStandaloneCover && imageEditPreviewImage === chain.previewImage ? previewHistory.length : selectedPreviewIndex))
+        : (previewMode === 'cover' && hasStandaloneCover ? previewHistory.length : selectedPreviewIndex);
     const showPreviousHistory = () => showHistoryAt(activePreviewIndex - 1);
     const showNextHistory = () => showHistoryAt(activePreviewIndex + 1);
-    const previewFilmstripItems = useMemo(
-        () => previewHistory.map(item => ({
+    const previewFilmstripItems = useMemo(() => {
+        const items = previewHistory.map(item => ({
             id: item.id,
             imageUrl: item.imageUrl,
             width: item.params?.width,
             height: item.params?.height,
             createdAt: item.createdAt,
-        })),
-        [previewHistory],
-    );
+        }));
+        if (hasStandaloneCover && chain.previewImage) {
+            items.push({
+                id: CHAIN_COVER_VIRTUAL_ID,
+                imageUrl: chain.previewImage,
+                width: params.width,
+                height: params.height,
+                createdAt: chain.updatedAt || chain.createdAt || 0,
+            });
+        }
+        return items;
+    }, [previewHistory, hasStandaloneCover, chain.previewImage, params.width, params.height, chain.updatedAt, chain.createdAt]);
 
     const handleRemoveCurrentHistory = async (targetItem = selectedPreviewItem) => {
         if (!targetItem) return;
@@ -962,8 +1013,8 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     const lightboxCloseBtnRef = useRef<HTMLButtonElement | null>(null);
     const lightboxOpenerRef = useRef<HTMLElement | null>(null);
     const lightboxSessionOpenRef = useRef(false);
-    const lightboxHistoryCountRef = useRef(previewHistory.length);
-    lightboxHistoryCountRef.current = previewHistory.length;
+    const lightboxHistoryCountRef = useRef(totalPreviewCount);
+    lightboxHistoryCountRef.current = totalPreviewCount;
     const lightboxNavRef = useRef({ showPreviousHistory, showNextHistory });
     lightboxNavRef.current = { showPreviousHistory, showNextHistory };
     const closeLightboxRef = useRef(() => setLightboxImg(null));
@@ -3248,7 +3299,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                         ...previous.edits['image-to-image'],
                         baseImageRef: ref,
                         baseImageSource: source,
-                        parentHistoryId: (source === 'upload' || source === 'inspiration' || source === 'clipboard' || source === 'canvas' || source === 'director') ? undefined : parentHistoryId,
+                        parentHistoryId: (source === 'upload' || source === 'inspiration' || source === 'clipboard' || source === 'canvas' || source === 'director' || parentHistoryId === CHAIN_COVER_VIRTUAL_ID) ? undefined : parentHistoryId,
                         maskRef: undefined,
                         focusedRect: undefined,
                         resultImageRef: undefined,
@@ -3506,7 +3557,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         } finally { setSavingArtistSample(false); }
     };
 
-    const savePreviewCover = async (previewImage: string) => {
+    const savePreviewCover = async (previewImage: string, sourceHistoryId?: string) => {
         const updatedModules = modules.map(m => ({ ...m, isActive: activeModules[m.id] ?? true }));
         await onUpdateChain(chain.id, {
             name: chainName,
@@ -3519,11 +3570,16 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             variableValues: { 'subject': subjectPrompt },
             previewImage,
         });
-        // 保存成功后显示实际封面，不让旧历史选择或迟到读取继续遮住新图。
+        // 源图本身就在当前历史队列里时，保持当前历史选中态不被踢出队列；仅临时未入库图或封面态才切回 cover。
         previewSelectionRevisionRef.current += 1;
-        setPreviewMode('cover');
-        setGeneratedImage(null);
-        setLightboxImg(current => current ? previewImage : null);
+        if (sourceHistoryId && previewHistory.some(item => item.id === sourceHistoryId)) {
+            coverSourceHistoryIdRef.current = sourceHistoryId;
+        } else {
+            coverSourceHistoryIdRef.current = null;
+            setPreviewMode('cover');
+            setGeneratedImage(null);
+            setLightboxImg(current => current ? previewImage : null);
+        }
         coverAutoSaveTriggeredRef.current = true;
         setBaselineFingerprint(buildLabDirtyFingerprint({
             basePrompt,
@@ -3538,6 +3594,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
 
     const handleSavePreview = async () => {
         const coverImage = displayedPreviewImage;
+        const sourceHistoryId = selectedPreviewItem?.id || displayedPreviewItem?.id;
         if (!coverImage || isPlayground) return;
         if (await confirmAction({ rememberKey: 'editor.cover-current',
             title: '将当前图片设为封面并保存？',
@@ -3548,7 +3605,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             setIsUploading(true);
             try {
                 const cover = await prepareCurrentPreviewCover(true, coverImage);
-                if (cover.previewImage) await savePreviewCover(cover.previewImage);
+                if (cover.previewImage) await savePreviewCover(cover.previewImage, sourceHistoryId);
             } catch (e: unknown) {
                 const errMessage = e instanceof Error ? e.message : String(e);
                 notify('设置封面失败: ' + errMessage, 'error');
@@ -4324,18 +4381,18 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                     onAddToStyleChain={displayedPreviewItem && !isSystemManagedHistorySource(displayedPreviewItem.sourceChainId) ? () => handleOpenLinkStyleChain(displayedPreviewItem) : undefined}
                     onSaveArtistSample={canSaveArtistSample(displayedPreviewItem, artistSampleTarget) ? () => { void handleSaveArtistSample(); } : undefined}
                     savingArtistSample={savingArtistSample}
-                    onReverseTag={displayedPreviewImage ? () => { setReverseTagImage(displayedPreviewImage); setReverseTagOpen(true); } : undefined}
-                    onSendToImg2Img={displayedPreviewImage ? () => { void handleSendImageToImg2Img(displayedPreviewImage, displayedPreviewItem?.id); } : undefined}
-                    onOpenEnhance={displayedPreviewImage ? () => handleOpenEnhance(displayedPreviewImage, displayedPreviewItem) : undefined}
-                    onOpenDirectorTools={displayedPreviewImage ? () => handleOpenDirectorTools(displayedPreviewImage, displayedPreviewItem?.params?.width, displayedPreviewItem?.params?.height) : undefined}
+                    onReverseTag={activeStageImage ? () => { setReverseTagImage(activeStageImage); setReverseTagOpen(true); } : undefined}
+                    onSendToImg2Img={activeStageImage ? () => { void handleSendImageToImg2Img(activeStageImage, displayedPreviewItem?.id); } : undefined}
+                    onOpenEnhance={activeStageImage ? () => handleOpenEnhance(activeStageImage, displayedPreviewItem) : undefined}
+                    onOpenDirectorTools={activeStageImage ? () => handleOpenDirectorTools(activeStageImage, displayedPreviewItem?.params?.width ?? params.width, displayedPreviewItem?.params?.height ?? params.height) : undefined}
                     getDownloadFilename={getDownloadFilename}
                     hideCoverActions={isPlayground}
-                    canNavigateHistory={previewHistory.length > 1 && (!isPlayground || isExtraPlaygroundDraft || Boolean(displayedPreviewImage))}
+                    canNavigateHistory={totalPreviewCount > 1 && (!isPlayground || isExtraPlaygroundDraft || Boolean(activeStageImage))}
                     historyLabel={displayedPreviewImage ? currentPreviewPosition : undefined}
                     onPreviousHistory={showPreviousHistory}
                     onNextHistory={showNextHistory}
                     historyItems={previewFilmstripItems}
-                    activeHistoryId={selectedPreviewItem?.id || displayedPreviewItem?.id || null}
+                    activeHistoryId={selectedPreviewItem?.id || displayedPreviewItem?.id || (previewMode === 'cover' && hasStandaloneCover ? CHAIN_COVER_VIRTUAL_ID : null)}
                     onSelectHistoryIndex={showHistoryAt}
                     canManageHistoryGroup={Boolean(selectedPreviewItem)}
                     onRemoveCurrentHistory={handleRemoveCurrentHistory}
@@ -4379,12 +4436,12 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                     setLightboxImg(image);
                 }}
                 getDownloadFilename={getDownloadFilename}
-                canNavigateHistory={previewHistory.length > 1 && (!isPlayground || isExtraPlaygroundDraft || Boolean(imageEditPreviewImage))}
+                canNavigateHistory={totalPreviewCount > 1 && (!isPlayground || isExtraPlaygroundDraft || Boolean(imageEditPreviewImage))}
                 historyLabel={imageEditPreviewHistoryLabel}
-                onPreviousHistory={() => showHistoryAt((imageEditPreviewHistoryIndex >= 0 ? imageEditPreviewHistoryIndex : previewIndex) - 1)}
-                onNextHistory={() => showHistoryAt((imageEditPreviewHistoryIndex >= 0 ? imageEditPreviewHistoryIndex : previewIndex) + 1)}
+                onPreviousHistory={() => showHistoryAt(activePreviewIndex - 1)}
+                onNextHistory={() => showHistoryAt(activePreviewIndex + 1)}
                 historyItems={previewFilmstripItems}
-                activeHistoryId={imageEditPreviewItem?.id || null}
+                activeHistoryId={imageEditPreviewItem?.id || (hasStandaloneCover && imageEditPreviewImage === chain.previewImage ? CHAIN_COVER_VIRTUAL_ID : null)}
                 onSelectHistoryIndex={showHistoryAt}
                 canManageHistoryGroup={Boolean(imageEditPreviewItem)}
                 onRemoveCurrentHistory={() => { void handleRemoveCurrentHistory(imageEditPreviewItem); }}
@@ -4480,7 +4537,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                     updateEditDraft(activeEditOperation, {
                         baseImageRef: ref,
                         baseImageSource: source,
-                        parentHistoryId: (source === 'upload' || source === 'inspiration' || source === 'clipboard' || source === 'canvas' || source === 'director') ? undefined : parentHistoryId,
+                        parentHistoryId: (source === 'upload' || source === 'inspiration' || source === 'clipboard' || source === 'canvas' || source === 'director' || parentHistoryId === CHAIN_COVER_VIRTUAL_ID) ? undefined : parentHistoryId,
                         maskRef: undefined,
                         maskData: undefined,
                         expansion: { top: 0, right: 0, bottom: 0, left: 0 },
@@ -4577,7 +4634,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                         onBack={() => setLightboxImg(null)}
                         backButtonRef={lightboxCloseBtnRef}
                     />
-                    {previewHistory.length > 1 && (
+                    {totalPreviewCount > 1 && (
                         <button data-card-action="true" data-image-preview-navigation
                             className="appearance-media hover-reveal-touch absolute left-4 md:left-8 top-1/2 -translate-y-1/2 z-10 h-12 w-12 md:h-14 md:w-14 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors"
                             onClick={(e) => {
@@ -4592,7 +4649,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                             </svg>
                         </button>
                     )}
-                    {previewHistory.length > 1 && (
+                    {totalPreviewCount > 1 && (
                         <button data-card-action="true" data-image-preview-navigation
                             className="appearance-media hover-reveal-touch absolute right-4 md:right-8 top-1/2 -translate-y-1/2 z-10 h-12 w-12 md:h-14 md:w-14 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors"
                             onClick={(e) => {
