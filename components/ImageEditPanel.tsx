@@ -83,6 +83,10 @@ interface ImageEditPanelProps {
   onBaseImageChange: (dataUrl: string, source: ImageEditBaseImageSource, parentHistoryId?: string, meta?: { prompt?: string; negativePrompt?: string; params?: Partial<import('../types').NAIParams> }) => void | Promise<void>;
   onClearBaseImage?: () => void | Promise<void>;
   onOpenBaseDirectorTools?: (imageUrl: string, width: number, height: number) => void;
+  onSendBaseToInpaint?: (imageDataUrl: string) => void | Promise<void>;
+  /** 父层已知的底图关联词参（例如来自历史记录或文生图最新结果）。 */
+  externalBaseMeta?: ImageGenerationData | null;
+  onApplyBaseMeta?: (meta: ImageGenerationData) => void;
   onCanvasChange: (imageData: string, maskData?: string) => void | Promise<void>;
   onGenerate: (request: ImageEditRequest, options?: { params: NAIParams; onApproved?: () => Promise<void>; agent?: boolean; count?: number; placement?: GenerationPlacement }) => Promise<PromptAgentGenerationResult | void>;
   onAgentGenerateReady?: (generate: (draft: PromptAgentDraft, onApproved?: () => Promise<void>, count?: number, placement?: GenerationPlacement) => Promise<PromptAgentGenerationResult | boolean>) => void;
@@ -171,6 +175,9 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
   onBaseImageChange,
   onClearBaseImage,
   onOpenBaseDirectorTools,
+  onSendBaseToInpaint,
+  externalBaseMeta = null,
+  onApplyBaseMeta,
   onCanvasChange,
   onGenerate,
   onAgentGenerateReady,
@@ -211,12 +218,17 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
   const paintProjectRef = useRef<Img2ImgPaintProject | null>(null);
   const [paintLayerCount, setPaintLayerCount] = useState(0);
   const internalPaintSaveRef = useRef(false);
+  // 图生图独立缓存当前底图的原图元数据，画板涂鸦或旋转后仍可按需点「读入原图词参」
+  const [cachedBaseMeta, setCachedBaseMeta] = useState<ImageGenerationData | null>(null);
+  const pendingUploadMetaRef = useRef<ImageGenerationData | null>(null);
 
-  // 外部导入新底图、清空底图或切离图生图时清理旧的多图层工程缓存
+  // 外部导入新底图、清空底图或切离图生图时清理旧的多图层工程缓存与原图词参缓存
   useEffect(() => {
     if (operation !== 'image-to-image' || !baseImage) {
       paintProjectRef.current = null;
       setPaintLayerCount(0);
+      setCachedBaseMeta(null);
+      pendingUploadMetaRef.current = null;
       return;
     }
     if (internalPaintSaveRef.current) {
@@ -225,6 +237,32 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
     }
     paintProjectRef.current = null;
     setPaintLayerCount(0);
+    if (pendingUploadMetaRef.current) {
+      setCachedBaseMeta(pendingUploadMetaRef.current);
+      pendingUploadMetaRef.current = null;
+      return;
+    }
+    setCachedBaseMeta(null);
+    // 刷新页面恢复带元数据的本地上传底图时，静默探测一次 PNG 元数据（仅缓存，不自动覆盖草稿）
+    let cancelled = false;
+    if (!externalBaseMeta) {
+      void (async () => {
+        try {
+          const blob = await dataUrlToBlob(baseImage);
+          const rawMeta = await extractMetadata(blob);
+          if (cancelled || !rawMeta) return;
+          const parsed = parseNovelAIMetadata(rawMeta);
+          if (parsed.prompt || parsed.params.characters?.some(character => character.prompt.trim())) {
+            setCachedBaseMeta({
+              prompt: parsed.prompt,
+              negativePrompt: parsed.negativePrompt,
+              params: parsed.params,
+            });
+          }
+        } catch { /* 非 PNG 或无元数据正常跳过 */ }
+      })();
+    }
+    return () => { cancelled = true; };
   }, [operation, baseImageVersion, baseImage === null]);
   const maskCanvasRef = useRef<HTMLCanvasElement>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -839,10 +877,10 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
       });
       if (!isCurrent()) return;
       const inheritGenerationData = operation !== 'image-to-image';
-      let extractedMeta: ImageGenerationData | undefined = inheritGenerationData && source === 'clipboard' ? await getCopiedImageData(file) : undefined;
+      let extractedMeta: ImageGenerationData | undefined = source === 'clipboard' ? await getCopiedImageData(file) : undefined;
       // 项目内复制优先读取与实际像素匹配的配置；外部图片和上传共用元数据解析。
-      // 图生图换底图保留独立配置；完整生成信息通过工作台顶栏主动读取。
-      if (inheritGenerationData && !extractedMeta) {
+      // 图生图换底图不自动覆盖当前配置，但保留解析结果供用户按需点击「读入原图词参」。
+      if (!extractedMeta) {
         try {
           const rawMeta = await extractMetadata(file);
           if (rawMeta) {
@@ -860,8 +898,14 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
         }
       }
       if (!isCurrent()) return;
-      if (extractedMeta) await onBaseImageChange(dataUrl, source, undefined, extractedMeta);
-      else await onBaseImageChange(dataUrl, source);
+      if (!inheritGenerationData) {
+        pendingUploadMetaRef.current = extractedMeta || null;
+        await onBaseImageChange(dataUrl, source);
+      } else if (extractedMeta) {
+        await onBaseImageChange(dataUrl, source, undefined, extractedMeta);
+      } else {
+        await onBaseImageChange(dataUrl, source);
+      }
       // 等父层更新草稿后再由底图 effect 加载，避免沿用上一张图的已应用扩展量。
       if (isCurrent() && extractedMeta) {
         notify('已自动解析并带入底图提示词与参数', 'success');
@@ -1375,6 +1419,16 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
             void onClearBaseImage();
           }) : undefined}
           onOpenBaseDirectorTools={operation === 'image-to-image' && baseImage && onOpenBaseDirectorTools ? (() => onOpenBaseDirectorTools(baseImage, state.width || draft.params.width, state.height || draft.params.height)) : undefined}
+          onSendBaseToInpaint={operation === 'image-to-image' && baseImage && onSendBaseToInpaint ? (() => {
+            const canvas = imageCanvasRef.current;
+            const currentDataUrl = canvas && canvas.width > 0 && canvas.height > 0 ? canvasToDataUrl(canvas) : baseImage;
+            void onSendBaseToInpaint(currentDataUrl);
+          }) : undefined}
+          canImportBaseMeta={operation === 'image-to-image' && Boolean(baseImage) && Boolean(cachedBaseMeta || externalBaseMeta)}
+          onImportBaseMeta={operation === 'image-to-image' && onApplyBaseMeta ? (() => {
+            const targetMeta = cachedBaseMeta || externalBaseMeta;
+            if (targetMeta) onApplyBaseMeta(targetMeta);
+          }) : undefined}
           onBrushSizeChange={value => { setBrushSize(value); onDraftChange({ brushSize: value }); }}
           onFocusedChange={value => { setFocused(value); focusedSelectionArmedRef.current = value; if (!value) { focusedRectRef.current = null; setState(previous => ({ ...previous, focusedRect: null })); } onDraftChange({ focused: value, ...(value ? {} : { focusedRect: undefined }) }); }}
           onMinimumContextAreaChange={value => { setMinimumContextArea(value); onDraftChange({ minimumContextArea: value }); }}

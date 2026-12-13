@@ -3134,6 +3134,95 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         }
     };
 
+    /** 将图生图当前底图（含画板涂鸦）一键发往局部重绘，同时按板块锁继承非空词参。 */
+    const handleSendImg2ImgToInpaint = async (imageDataUrl: string) => {
+        if (!imageDataUrl || modeSwitchLocked) return;
+        try {
+            cancelPendingMaskSave();
+            const changeRevision = ++editBaseResolveRevisionRef.current;
+            const ref = await dataUrlToWorkspaceAsset(imageDataUrl, getLabWorkspaceAssetId(workspaceKey, 'inpaint', 'base'));
+            if (changeRevision !== editBaseResolveRevisionRef.current || !mountedRef.current) return;
+            await deleteLabWorkspaceAsset(getLabWorkspaceAssetId(workspaceKey, 'inpaint', 'mask')).catch(() => undefined);
+            const sourceDraft = workspaceSession.edits['image-to-image'];
+            const targetDraft = workspaceSession.edits.inpaint;
+            const previousResultRef = targetDraft?.resultImageRef;
+            const rawInherited: Partial<LabImageEditDraft> = {};
+            if (sourceDraft?.prompt?.trim()) {
+                rawInherited.prompt = sourceDraft.prompt;
+                rawInherited.promptSource = sourceDraft.promptSource;
+            }
+            if (sourceDraft?.negativePrompt?.trim()) rawInherited.negativePrompt = sourceDraft.negativePrompt;
+            if (sourceDraft?.params) rawInherited.params = { ...targetDraft.params, ...sourceDraft.params };
+            const merged = Object.keys(rawInherited).length > 0
+                ? mergeImageEditDraftWithLocks(targetDraft, rawInherited, targetDraft.locks, {
+                    maxCharacters: getRuntimeNaiModelInfo(
+                        (targetDraft.locks?.params ? targetDraft.params.model : (rawInherited.params?.model ?? targetDraft.params.model)),
+                        naiRuntimeConfig || DEFAULT_NAI_RUNTIME,
+                    ).maxCharacters,
+                })
+                : null;
+            updateWorkspace(previous => ({
+                ...previous,
+                activeMode: 'inpaint',
+                edits: {
+                    ...previous.edits,
+                    inpaint: {
+                        ...previous.edits.inpaint,
+                        baseImageRef: ref,
+                        baseImageSource: sourceDraft?.baseImageSource || 'canvas',
+                        parentHistoryId: undefined,
+                        maskRef: undefined,
+                        focusedRect: undefined,
+                        resultImageRef: undefined,
+                        ...(merged ? {
+                            ...(rawInherited.prompt !== undefined ? { prompt: merged.next.prompt, promptSource: merged.next.promptSource } : {}),
+                            ...(rawInherited.negativePrompt !== undefined ? { negativePrompt: merged.next.negativePrompt } : {}),
+                            ...(rawInherited.params !== undefined ? { params: merged.next.params } : {}),
+                        } : {}),
+                    },
+                },
+            }));
+            if (previousResultRef) void deleteLabWorkspaceAsset(previousResultRef).catch(() => undefined);
+            setImageEditBaseImage(imageDataUrl);
+            setImageEditBaseVersion(previous => previous + 1);
+            setImageEditMaskData(undefined);
+            setImageEditPreviewImage(null);
+            setImageEditBaseLoading(false);
+            notify(t('已发往局部重绘'), 'success');
+        } catch (err) {
+            notify(err instanceof Error ? err.message : t('发往局部重绘失败'), 'error');
+        }
+    };
+
+    /** 按用户主动点击把底图自带的原图词参合并进图生图草稿（严格遵循各板块锁）。 */
+    const handleApplyImg2ImgBaseMeta = (meta: { prompt?: string; negativePrompt?: string; params?: Partial<NAIParams> }) => {
+        const current = workspaceSession.edits['image-to-image'];
+        if (!current) return;
+        const rawInherited: Partial<LabImageEditDraft> = {};
+        if (meta.prompt !== undefined) {
+            rawInherited.prompt = meta.prompt;
+            rawInherited.promptSource = 'history';
+        }
+        if (meta.negativePrompt !== undefined) rawInherited.negativePrompt = meta.negativePrompt;
+        if (meta.params) rawInherited.params = { ...current.params, ...meta.params };
+        if (!Object.keys(rawInherited).length) {
+            notify(t('当前底图没有可导入的词参'), 'error');
+            return;
+        }
+        const merged = mergeImageEditDraftWithLocks(current, rawInherited, current.locks, {
+            maxCharacters: getRuntimeNaiModelInfo(
+                (current.locks?.params ? current.params.model : (rawInherited.params?.model ?? current.params.model)),
+                naiRuntimeConfig || DEFAULT_NAI_RUNTIME,
+            ).maxCharacters,
+        });
+        updateEditDraft('image-to-image', {
+            ...(rawInherited.prompt !== undefined ? { prompt: merged.next.prompt, promptSource: merged.next.promptSource } : {}),
+            ...(rawInherited.negativePrompt !== undefined ? { negativePrompt: merged.next.negativePrompt } : {}),
+            ...(rawInherited.params !== undefined ? { params: merged.next.params } : {}),
+        });
+        notify(merged.preserved.length ? t('已读入原图词参（已保留锁定板块）') : t('已读入原图词参'), 'success');
+    };
+
     /** 将任意预览图或导演工具结果一键送入图生图作为底图，严守「不覆盖图生图词参」原则。 */
     const handleSendImageToImg2Img = async (imageUrl: string, parentHistoryId?: string, source: ImageEditBaseImageSource = parentHistoryId ? 'history' : 'generated') => {
         if (!imageUrl || modeSwitchLocked) return;
@@ -4306,6 +4395,17 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 onOpenDirectorTools={imageEditPreviewImage ? () => handleOpenDirectorTools(imageEditPreviewImage, imageEditPreviewItem?.params?.width, imageEditPreviewItem?.params?.height) : undefined}
                 onClearBaseImage={() => handleClearEditBaseImage(activeEditOperation)}
                 onOpenBaseDirectorTools={(imageUrl, w, h) => handleOpenDirectorTools(imageUrl, w, h)}
+                onSendBaseToInpaint={activeEditOperation === 'image-to-image' ? handleSendImg2ImgToInpaint : undefined}
+                externalBaseMeta={(() => {
+                    if (activeEditOperation !== 'image-to-image') return null;
+                    const linked = activeEditDraft.parentHistoryId
+                        ? previewHistory.find(item => item.id === activeEditDraft.parentHistoryId) || null
+                        : activeEditDraft.baseImageSource === 'generated'
+                            ? latestTextToImageItem || null
+                            : null;
+                    return linked ? { prompt: linked.prompt, negativePrompt: linked.negativePrompt, params: linked.params } : null;
+                })()}
+                onApplyBaseMeta={activeEditOperation === 'image-to-image' ? handleApplyImg2ImgBaseMeta : undefined}
                 apiKey={apiKey}
                 allChains={allChains}
                 chainsLoading={chainsLoading}

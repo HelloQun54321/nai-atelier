@@ -1,7 +1,7 @@
 import type { PromptToolbarSlot } from './PromptLibraryAccess';
 import { t, useLanguage } from '../services/i18n';
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeftRight, ClipboardPaste, Contrast, Eraser, FlipHorizontal2, FlipVertical2, ImagePlus, Images, Lock, Paintbrush, PlusSquare, Redo2, RotateCcw, RotateCw, Trash2, Undo2, Unlock, WandSparkles } from 'lucide-react';
+import { ArrowLeftRight, Brush, ClipboardPaste, Contrast, Eraser, FileDown, FlipHorizontal2, FlipVertical2, ImagePlus, Images, Lock, Paintbrush, PlusSquare, Redo2, RotateCcw, RotateCw, Trash2, Undo2, Unlock, WandSparkles } from 'lucide-react';
 import { CharacterParams, ImageEditCanvasExpansion, ImageEditOperation, ImageToImageSizeMode, LabImageEditDraft, LabSectionLockKey, LabSectionLocks, LocalGenItem, NAIParams, PromptChain } from '../types';
 import { DEFAULT_LAB_PAGE_LAYOUTS, LabPageLayout } from '../services/appearancePreferences';
 import { isNaiMediumModel, getRuntimeNaiModelInfo } from '../services/naiModels';
@@ -72,6 +72,9 @@ interface ImageEditControlsProps {
   onQuickTransformBaseImage?: (transform: ImageQuickTransform) => void;
   onClearBaseImage?: () => void;
   onOpenBaseDirectorTools?: () => void;
+  onSendBaseToInpaint?: () => void;
+  canImportBaseMeta?: boolean;
+  onImportBaseMeta?: () => void;
   onBrushSizeChange: (value: number) => void;
   onFocusedChange: (value: boolean) => void;
   onMinimumContextAreaChange: (value: number) => void;
@@ -95,7 +98,7 @@ const isModuleCollapsed = (layout: LabPageLayout, moduleId: keyof LabPageLayout[
 
 export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
   operation, draft, layout = DEFAULT_LAB_PAGE_LAYOUTS[operation], fileInputRef, canvasProps, latestTextToImageItem, selectableParams, strength, noise, brushSize, focused, minimumContextArea, tool, expansion, outpaintSourceSize, isBusy = false, safeMode = false, tagAssistEnabled, forceEmptySeed = false, onForceEmptySeedChange, enforceFreeStepLimit = true, apiKey, allChains = [], chainsLoading, chainsError, onRetryChains, showCharacterReference = false, canSaveCharacter = false, onSaveCharacter, baseImagePreview, notify,
-  onDraftChange, onFileChange, onPasteImage, onSelectImageSource, onStrengthChange, onNoiseChange, onColorCorrectChange, onOpenPaintCanvas, paintLayerCount = 0, onQuickTransformBaseImage, onClearBaseImage, onOpenBaseDirectorTools, onBrushSizeChange, onFocusedChange,
+  onDraftChange, onFileChange, onPasteImage, onSelectImageSource, onStrengthChange, onNoiseChange, onColorCorrectChange, onOpenPaintCanvas, paintLayerCount = 0, onQuickTransformBaseImage, onClearBaseImage, onOpenBaseDirectorTools, onSendBaseToInpaint, canImportBaseMeta = false, onImportBaseMeta, onBrushSizeChange, onFocusedChange,
   onMinimumContextAreaChange, onToolChange, manualMaskEditing = false, onManualMaskEditingChange = () => undefined, onClearMask, onInvertMask, onUndo, onRedo, onExpansionChange, onApplyOutpaint, onResetFocusedRect = () => undefined, normalization = null, onNormalize = () => undefined,
   mobileTab = 'canvas', promptToolbarSlot, sectionLocks, onToggleSectionLock,
 }) => {
@@ -335,6 +338,18 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
                         {paintLayerCount > 1 && <span className="rounded bg-white/20 px-1 text-[10px] font-mono">{paintLayerCount}</span>}
                       </button>
                     )}
+                    {onSendBaseToInpaint && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={onSendBaseToInpaint}
+                        title={t("带当前底图切到局部重绘")}
+                        className="appearance-group inline-flex h-8 items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 text-xs font-semibold text-gray-700 transition hover:border-indigo-400 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-45 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+                      >
+                        <Brush className="h-3.5 w-3.5" />
+                        <span>{t("局部重绘")}</span>
+                      </button>
+                    )}
                     {onOpenBaseDirectorTools && (
                       <button
                         type="button"
@@ -359,8 +374,19 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
                     )}
                   </div>
                 </div>
-                <div className="flex items-center justify-between border-t border-gray-100 px-3 py-1.5 text-meta text-gray-500 dark:border-gray-800 dark:text-gray-400">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 px-3 py-1.5 text-meta text-gray-500 dark:border-gray-800 dark:text-gray-400">
                   <span>{t("当前底图 · {0} × {1}", [canvasProps.width, canvasProps.height])}</span>
+                  {canImportBaseMeta && onImportBaseMeta && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={onImportBaseMeta}
+                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-semibold text-indigo-600 transition hover:bg-indigo-50 hover:text-indigo-700 disabled:opacity-45 dark:text-indigo-400 dark:hover:bg-indigo-950/50 dark:hover:text-indigo-300"
+                    >
+                      <FileDown className="h-3.5 w-3.5" />
+                      <span>{t("读入原图词参")}</span>
+                    </button>
+                  )}
                 </div>
               </div>
             ) : (

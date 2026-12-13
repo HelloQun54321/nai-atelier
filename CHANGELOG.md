@@ -1,4 +1,5 @@
 ## 2026-12-13
+- 图生图底图区新增「发往局部重绘」与「读入原图词参」快捷联动（`ImageEditControls.tsx`、`ImageEditPanel.tsx`、`ChainEditor.tsx`）：画板涂鸦或调整底图后可一键将合成底图连同非空词参送入局部重绘继续精修；换底图仍默认不覆盖提示词，同时静默保留底图原元数据（画板涂鸦或旋转后不丢失），按需点击底图信息行右侧「读入原图词参」即可在遵守板块锁的前提下填回原图词参。
 - 图生图全链路升级与官方能力全面对齐（新增多图层沉浸画板、官方 Director Tools、一键 Enhance、迭代工作流与底层协议修复）：
   - **沉浸式多图层图生图画板（`services/img2imgCanvasEngine.ts`、`components/Img2ImgPaintModal.tsx`）**：支持「新建空白画布」（5 组常用尺寸 + 自定义宽高 + 白/灰/透明底）与「画板编辑」，通过顶层 `ImagePreviewPortal` 全屏无遮挡展开；内置画笔（圆/柔/方笔尖、压感支持）、橡皮擦、吸管（`Alt` 临时取色）、油漆桶（可调容差与按合成边界采样）、模糊、仿制图章、形状（直线/矩形/椭圆）、矩形/套索选区（移动、缩放、`Delete` 清空）、自由裁剪（8 向控点 + 常用比例锁 + 一键贴合 64px 合法尺寸）、旋转/翻转、30 步撤销重做、按住对比原图与多图层管理（会话内保存回底图不压平图层）；
   - **官方导演工具 Director Tools 全链路（`scripts/media-gateway.mjs`、`services/naiAugment.ts`、`components/DirectorToolsModal.tsx`）**：网关新增 `POST /api/nai/augment` 转发 `/ai/augment-image` 并支持 `bg-removal` 多图 ZIP 全量解包；前端提供去除背景（3 变体切换 + 棋盘格透底对比）、提取线稿、生成草图、智能上色（提示词 + Defry）、表情转换（24 种官方情绪 + Defry + 补充词）与清理杂物，支持实时费用提示、付费确认、链式继续处理、导出下载与一键设为图生图底图；
