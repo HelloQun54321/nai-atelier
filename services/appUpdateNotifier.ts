@@ -4,6 +4,7 @@ import {
   compareReleaseVersions,
   fetchPublishedReleaseWithCache,
   findApkAsset,
+  LOCAL_RELEASE_ATOM_PATH,
   normalizeReleaseTagVersion,
   RELEASE_PAGE,
   releaseVersion,
@@ -274,11 +275,17 @@ export const checkAppUpdate = async (options?: {
     }
 
     try {
+      const canUseLocalAtomFallback =
+        channel === 'source'
+        && typeof window !== 'undefined'
+        && /^https?:$/i.test(window.location?.protocol || '');
       const { notModified, etag, release } = await fetchPublishedReleaseWithCache({
         allowPrerelease: snapshot.allowPrerelease,
         channel,
-        etag: force ? '' : currentEtag,
+        // 手动检查同样保留 ETag：仓库未发布新版本时 GitHub 返回 304，不消耗每小时 60 次匿名配额。
+        etag: currentEtag,
         fetchImpl: options?.fetchImpl,
+        fallbackAtomUrl: canUseLocalAtomFallback ? LOCAL_RELEASE_ATOM_PATH : '',
       });
       if (etag) currentEtag = etag;
       if (notModified) {

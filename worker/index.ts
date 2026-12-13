@@ -1,6 +1,7 @@
 import { MEDIA_VARIANTS, validateMediaSource } from './mediaValidation';
 import { LAN_ACCESS_COOKIE } from './sharedWhitelist.mjs';
 import { fetchCodexData } from './codexRemote.mjs';
+import { LOCAL_RELEASE_ATOM_PATH, RELEASE_ATOM } from '../services/appReleases.mjs';
 import {
   json, error, addColumnIfMissing, INIT_SQL, type D1Database, type Env, type WorkerContext, type RouteContext,
 } from './routes/types';
@@ -46,6 +47,27 @@ export default {
 
     if (!isLanAuthorized && path.startsWith('/api/')) {
       return lanAccessRequired();
+    }
+
+    if (path === LOCAL_RELEASE_ATOM_PATH) {
+      if (method !== 'GET') return error('Method not allowed', 405);
+      try {
+        const upstream = await fetch(RELEASE_ATOM, {
+          headers: { Accept: 'application/atom+xml, application/xml;q=0.9, */*;q=0.1' },
+          signal: request.signal,
+        });
+        if (!upstream.ok) return error(`无法读取发行订阅（HTTP ${upstream.status}）`, upstream.status === 429 ? 429 : 502);
+        return new Response(await upstream.text(), {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/atom+xml; charset=utf-8',
+            'Cache-Control': 'private, max-age=300',
+            'X-Content-Type-Options': 'nosniff',
+          },
+        });
+      } catch {
+        return error('无法连接 GitHub 发行订阅，请稍后重试', 502);
+      }
     }
 
     if (path === '/api/codex/data') {

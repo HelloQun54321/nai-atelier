@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   latestPublishedRelease,
+  LOCAL_RELEASE_ATOM_PATH,
+  parseReleasesAtom,
   RELEASE_PAGE,
   RELEASE_REPOSITORY,
 } from '../../services/appReleases.mjs';
@@ -103,5 +105,76 @@ describe('appUpdateNotifier', () => {
     const result = await checkAppUpdate({ silent: true, force: true, fetchImpl: failingFetch as unknown as typeof fetch });
     expect(result.errorMessage).toBe('');
     expect(result.hasUnreadUpdate).toBe(false);
+  });
+
+  it('falls back to official releases.atom when GitHub API returns 403 rate limit', async () => {
+    const atomXml = `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <updated>2026-12-13T04:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="${RELEASE_PAGE}/tag/v1.281.0"/>
+    <content type="html">&lt;ul&gt;&lt;li&gt;&lt;strong&gt;图生图升级&lt;/strong&gt;：支持轻量画板&lt;/li&gt;&lt;/ul&gt;</content>
+  </entry>
+  <entry>
+    <updated>2026-12-12T04:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="${RELEASE_PAGE}/tag/android-v2.0.0"/>
+    <content type="html">&lt;p&gt;Android only&lt;/p&gt;</content>
+  </entry>
+</feed>`;
+    const parsed = parseReleasesAtom(atomXml);
+    expect(parsed).toHaveLength(2);
+    expect(parsed[0].tag_name).toBe('v1.281.0');
+    expect(parsed[0].body).toContain('- 图生图升级：支持轻量画板');
+
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 403,
+        headers: { get: (k: string) => (k.toLowerCase() === 'x-ratelimit-remaining' ? '0' : null) },
+        text: async () => '{"message":"API rate limit exceeded"}',
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        text: async () => atomXml,
+      });
+
+    const result = await checkAppUpdate({ silent: false, force: true, fetchImpl: fetchMock as unknown as typeof fetch });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][0]).toBe(LOCAL_RELEASE_ATOM_PATH);
+    expect(result.phase).toBe('available');
+    expect(result.latestVersion).toBe('1.281.0');
+    expect(result.releaseNotes).toContain('图生图升级');
+    expect(result.errorMessage).toBe('');
+  });
+
+  it('shows a human-readable rate limit error when both API and Atom fallback fail', async () => {
+    const resetUnix = Math.floor((Date.now() + 8 * 60 * 1000) / 1000);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 403,
+        headers: {
+          get: (k: string) => {
+            const lower = k.toLowerCase();
+            if (lower === 'x-ratelimit-remaining') return '0';
+            if (lower === 'x-ratelimit-reset') return String(resetUnix);
+            return null;
+          },
+        },
+        text: async () => '{"message":"API rate limit exceeded"}',
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 502,
+        headers: { get: () => null },
+      });
+
+    await expect(
+      checkAppUpdate({ silent: false, force: true, fetchImpl: fetchMock as unknown as typeof fetch }),
+    ).rejects.toThrow(/GitHub 接口限流.*约 \d+ 分钟后恢复/);
+    expect(getAppUpdateNoticeSnapshot().phase).toBe('error');
+    expect(getAppUpdateNoticeSnapshot().errorMessage).toMatch(/GitHub 接口限流/);
   });
 });

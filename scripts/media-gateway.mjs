@@ -30,6 +30,7 @@ import { StBaiBaiBridge } from './st-baibai-bridge.mjs';
 import { ImageTaggerService } from './image-tagger.mjs';
 import { MEDIA_REMOTE_HOSTS, CODEX_MEDIA_HOSTS, LAN_ACCESS_COOKIE } from '../worker/sharedWhitelist.mjs';
 import { fetchCodexData } from '../worker/codexRemote.mjs';
+import { LOCAL_RELEASE_ATOM_PATH, RELEASE_ATOM } from '../services/appReleases.mjs';
 import { DEFAULT_NAI_BILLING, estimateNaiBilling, isNaiBillingRules } from '../worker/naiBilling.mjs';
 import { normalizeCloudQueueCount } from '../worker/cloudQueueNumbers.mjs';
 import { getCloudQueueGenerationUrl } from '../worker/cloudQueueTarget.mjs';
@@ -4116,6 +4117,9 @@ const serveDistFile = async (req, res, url) => {
   });
   const danbooruLimiter = createDanbooruLimiter();
   const danbooruDiskCache = createDanbooruDiskCache(join(process.env.NAI_RESOURCE_ROOT || join(process.cwd(), 'local-cache'), 'danbooru-queries'));
+  // GitHub releases.atom 公开订阅源短时内存缓存（5 分钟），避免重复点击检查时频繁外连。
+  const releaseAtomCache = { fetchedAt: 0, body: '', etag: '' };
+  const RELEASE_ATOM_CACHE_TTL_MS = 5 * 60 * 1000;
   let collectorReset = Promise.resolve();
   const styleCollector = new StyleCollector({
     worker: async (action, body) => {
@@ -5329,6 +5333,61 @@ const serveDistFile = async (req, res, url) => {
         if (error.upstreamStatus) payload.upstreamStatus = Number(error.upstreamStatus);
         return sendJson(res, Number(error.status) || 502, payload);
       }
+    }
+    if (url.pathname === LOCAL_RELEASE_ATOM_PATH) {
+      if (!hasValidLanCookie(req, lanSecret)) return sendJson(res, 401, { error: '需要局域网访问密码', code: 'LAN_ACCESS_REQUIRED' });
+      if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed' });
+      const now = Date.now();
+      if (releaseAtomCache.body && now - releaseAtomCache.fetchedAt < RELEASE_ATOM_CACHE_TTL_MS) {
+        res.writeHead(200, {
+          'Content-Type': 'application/atom+xml; charset=utf-8',
+          'Cache-Control': 'private, max-age=300',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.end(releaseAtomCache.body);
+        return;
+      }
+      const controller = new AbortController();
+      const abort = () => { if (!res.writableEnded) controller.abort(); };
+      res.once('close', abort);
+      try {
+        const upstreamHeaders = { Accept: 'application/atom+xml, application/xml;q=0.9, */*;q=0.1' };
+        if (releaseAtomCache.etag && releaseAtomCache.body) {
+          upstreamHeaders['If-None-Match'] = releaseAtomCache.etag;
+        }
+        const upstream = await remoteFetch(RELEASE_ATOM, {
+          headers: upstreamHeaders,
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
+        });
+        if (upstream.status === 304 && releaseAtomCache.body) {
+          releaseAtomCache.fetchedAt = Date.now();
+          res.writeHead(200, {
+            'Content-Type': 'application/atom+xml; charset=utf-8',
+            'Cache-Control': 'private, max-age=300',
+            'X-Content-Type-Options': 'nosniff',
+          });
+          res.end(releaseAtomCache.body);
+          return;
+        }
+        if (!upstream.ok) {
+          return sendJson(res, upstream.status === 429 ? 429 : 502, { error: `无法读取发行订阅（HTTP ${upstream.status}）` });
+        }
+        const xml = await upstream.text();
+        releaseAtomCache.fetchedAt = Date.now();
+        releaseAtomCache.body = xml;
+        releaseAtomCache.etag = upstream.headers?.get?.('etag') || releaseAtomCache.etag;
+        res.writeHead(200, {
+          'Content-Type': 'application/atom+xml; charset=utf-8',
+          'Cache-Control': 'private, max-age=300',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.end(xml);
+      } catch {
+        if (!res.destroyed) sendJson(res, 502, { error: '无法连接 GitHub 发行订阅，请稍后重试' });
+      } finally {
+        res.off('close', abort);
+      }
+      return;
     }
     if (url.pathname === '/api/codex/data') {
       if (!hasValidLanCookie(req, lanSecret)) return sendJson(res, 401, { error: '需要局域网访问密码', code: 'LAN_ACCESS_REQUIRED' });

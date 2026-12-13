@@ -1,4 +1,8 @@
 ## 2026-12-13
+- 修复共享代理节点下应用更新检查触发 GitHub API `HTTP 403` 限流的问题（`services/appReleases.mjs`、`services/appUpdateNotifier.ts`、`scripts/media-gateway.mjs`、`worker/index.ts`）：
+  - 手动点击「检查更新」时继续保留 `If-None-Match` ETag 条件请求（无新发布时命中 `304` 不扣每小时 60 次匿名配额）；
+  - 新增本地/Worker 只读代理 `GET /api/app-updates/releases.atom`（5 分钟内存缓存、零认证凭据），源码版遇 GitHub REST API 403/429 限流时自动无感回退解析官方公开 `releases.atom` 获取最新版本与更新说明；
+  - 兜底也不可用时将生硬的 `HTTP 403` 转为带恢复分钟数的人话限流提示。
 - 修复风格串「当前封面」被剥离出预览队列与操作受限的问题（`components/ChainEditor.tsx`）：
   - 点击「设为封面」保存已在历史列表中的图片时不再强行踢出历史选中态；
   - 独立封面纳入右侧胶片条与左右翻页/灯箱队列，生成新图后仍可随时点选切回封面；

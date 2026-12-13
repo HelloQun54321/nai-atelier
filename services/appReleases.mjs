@@ -2,6 +2,8 @@
 export const RELEASE_REPOSITORY = 'HelloQun54321/nai-atelier';
 export const RELEASE_PAGE = `https://github.com/${RELEASE_REPOSITORY}/releases`;
 export const RELEASE_API = `https://api.github.com/repos/${RELEASE_REPOSITORY}/releases`;
+export const RELEASE_ATOM = `https://github.com/${RELEASE_REPOSITORY}/releases.atom`;
+export const LOCAL_RELEASE_ATOM_PATH = '/api/app-updates/releases.atom';
 
 export function releaseVersion(value) {
   const match = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(String(value));
@@ -85,13 +87,129 @@ export function latestPublishedRelease(releases, allowPrerelease = true, channel
     ))[0] || null;
 }
 
-/** 支持 ETag 条件请求的版本查询（304 不扣 GitHub API 未认证限流配额）。 */
+const HTML_NAMED_ENTITIES = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+};
+
+const decodeXmlEntities = value => String(value || '').replace(
+  /&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi,
+  (match, entity) => {
+    const lower = entity.toLowerCase();
+    if (lower in HTML_NAMED_ENTITIES) return HTML_NAMED_ENTITIES[lower];
+    if (lower.startsWith('#x')) {
+      const code = Number.parseInt(lower.slice(2), 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : match;
+    }
+    if (lower.startsWith('#')) {
+      const code = Number.parseInt(lower.slice(1), 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : match;
+    }
+    return match;
+  },
+);
+
+const atomContentToPlainText = html => {
+  const decoded = decodeXmlEntities(html);
+  return decoded
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|h[1-6]|pre|blockquote|tr)>/gi, '\n')
+    .replace(/<li\b[^>]*>/gi, '- ')
+    .replace(/<\/li>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+};
+
+/**
+ * 解析 GitHub 官方公开只读 `releases.atom`（不消耗 REST API 每小时 60 次匿名配额）。
+ * 因 Atom Feed 不包含附件清单，解析结果默认 `assets: []`，仅用于源码版限流兜底。
+ */
+export function parseReleasesAtom(xmlText) {
+  const source = String(xmlText || '');
+  if (!/<feed\b/i.test(source)) throw new Error('发行订阅格式无效');
+  const tagPrefix = `${RELEASE_PAGE}/tag/`;
+  const entries = [];
+  const entryRegex = /<entry\b[^>]*>([\s\S]*?)<\/entry>/gi;
+  let match;
+  while ((match = entryRegex.exec(source)) !== null) {
+    const block = match[1];
+    const linkMatch = block.match(/<link\b[^>]*\bhref=["']([^"']+)["'][^>]*>/i);
+    const htmlUrl = linkMatch ? decodeXmlEntities(linkMatch[1]).trim() : '';
+    if (!htmlUrl.startsWith(tagPrefix)) continue;
+    const rawTag = htmlUrl.slice(tagPrefix.length).split(/[?#]/)[0];
+    let tagName = rawTag;
+    try {
+      tagName = decodeURIComponent(rawTag);
+    } catch {
+      // 保留原始 tag 字符串
+    }
+    if (!tagName) continue;
+    const updatedMatch = block.match(/<updated\b[^>]*>([\s\S]*?)<\/updated>/i);
+    const contentMatch = block.match(/<content\b[^>]*>([\s\S]*?)<\/content>/i);
+    const contentRaw = contentMatch ? contentMatch[1].replace(/^<!\[CDATA\[([\s\S]*?)\]\]>$/, '$1') : '';
+    entries.push({
+      tag_name: tagName,
+      html_url: `${RELEASE_PAGE}/tag/${tagName}`,
+      draft: false,
+      prerelease: false,
+      published_at: updatedMatch ? decodeXmlEntities(updatedMatch[1]).trim() : '',
+      body: contentRaw ? atomContentToPlainText(contentRaw) : '',
+      assets: [],
+    });
+  }
+  return entries;
+}
+
+const isRateLimitedResponse = (response, bodyText = '') => {
+  const status = Number(response?.status || 0);
+  if (status === 429) return true;
+  if (status !== 403) return false;
+  const remaining = response?.headers?.get?.('x-ratelimit-remaining');
+  if (remaining === '0') return true;
+  if (response?.headers?.get?.('x-ratelimit-reset')) return true;
+  return /rate limit/i.test(bodyText);
+};
+
+export async function formatReleaseHttpError(response) {
+  const status = Number(response?.status || 0);
+  let bodyText = '';
+  if (status === 403 || status === 429) {
+    try {
+      bodyText = typeof response?.text === 'function' ? await response.text() : '';
+    } catch {
+      bodyText = '';
+    }
+  }
+  if (isRateLimitedResponse(response, bodyText)) {
+    const resetRaw = response?.headers?.get?.('x-ratelimit-reset');
+    const resetSec = Number(resetRaw);
+    if (Number.isFinite(resetSec) && resetSec > 0) {
+      const waitMs = resetSec * 1000 - Date.now();
+      if (waitMs > 0 && waitMs <= 2 * 60 * 60 * 1000) {
+        const mins = Math.max(1, Math.ceil(waitMs / 60_000));
+        return new Error(`GitHub 接口限流（常见于共享代理节点），约 ${mins} 分钟后恢复或切换节点重试`);
+      }
+    }
+    return new Error('GitHub 接口限流（常见于共享代理节点），请稍后重试或切换节点');
+  }
+  return new Error(`无法检查更新（HTTP ${status}）`);
+}
+
+/** 支持 ETag 条件请求的版本查询（304 不扣 GitHub API 未认证限流配额；源码版限流时可回退官方 Atom）。 */
 export async function fetchPublishedReleaseWithCache(options = {}) {
   const {
     allowPrerelease = true,
     channel = 'exe',
     etag = '',
     fetchImpl = fetch,
+    fallbackAtomUrl = '',
   } = options;
   const headers = { Accept: 'application/vnd.github+json' };
   if (etag) headers['If-None-Match'] = etag;
@@ -104,7 +222,29 @@ export async function fetchPublishedReleaseWithCache(options = {}) {
   if (response.status === 304) {
     return { notModified: true, etag: nextEtag, release: null };
   }
-  if (!response.ok) throw new Error(`无法检查更新（HTTP ${response.status}）`);
+  if (!response.ok) {
+    if ((response.status === 403 || response.status === 429) && channel === 'source' && fallbackAtomUrl) {
+      try {
+        const atomResponse = await fetchImpl(fallbackAtomUrl, {
+          headers: { Accept: 'application/atom+xml, application/xml;q=0.9, */*;q=0.1' },
+          signal: AbortSignal.timeout(15_000),
+          cache: 'no-store',
+        });
+        if (atomResponse?.ok) {
+          const xml = await atomResponse.text();
+          const releases = parseReleasesAtom(xml);
+          return {
+            notModified: false,
+            etag: '',
+            release: latestPublishedRelease(releases, allowPrerelease, channel),
+          };
+        }
+      } catch {
+        // 兜底失败时回落到清晰的限流报错
+      }
+    }
+    throw await formatReleaseHttpError(response);
+  }
   const releases = await response.json();
   return {
     notModified: false,
