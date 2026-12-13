@@ -1,3 +1,6 @@
+## 2026-12-13
+- 修复 Cloudflare Workers（workerd）本地启动报 `Disallowed operation called within global scope` 导致服务异常退出的问题：将 `services/workspaceSync.ts` 的 `originWindowId` 改为首次收发时惰性初始化，避免模块顶层全局作用域调用 `createUuid()`，并补充防回归单测。
+
 ## 2026-12-12
 - 全站清理高/中优先级过度解释性说明文字并同步自明化交互（覆盖 69 个组件文件，保留费用、删除与密钥安全提示）：
   - **全局设置、回收站与状态栏**：移除开关下方大量复述标题与操作教学型 `description`，按次渠道下直接隐藏空壳点数预算卡，精简回收站与存储路径文案，移除额度栏多余不等式与常驻科普，修正 `OpusUsageBar` 重复提示；

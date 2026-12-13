@@ -32,7 +32,12 @@ type SyncListener = {
 
 const CHANNEL_NAME = 'nai-atelier-sync-v1';
 const STORAGE_FALLBACK_KEY = 'nai_workspace_sync_signal_v1';
-const WINDOW_ID = createUuid();
+// 惰性初始化：Cloudflare Workers 严禁在模块顶层全局作用域调用随机数生成。
+let windowId: string | null = null;
+const getWindowId = (): string => {
+  if (!windowId) windowId = createUuid();
+  return windowId;
+};
 
 const listeners = new Set<SyncListener>();
 let channel: BroadcastChannel | null = null;
@@ -68,7 +73,7 @@ const ensureTransport = () => {
       channel = new BroadcastChannel(CHANNEL_NAME);
       channel.onmessage = (event: MessageEvent<unknown>) => {
         if (!isValidMessage(event.data)) return;
-        if (event.data.originWindowId === WINDOW_ID) return;
+        if (event.data.originWindowId === getWindowId()) return;
         dispatchToListeners(event.data, true);
       };
       return;
@@ -82,7 +87,7 @@ const ensureTransport = () => {
     if (event.key !== STORAGE_FALLBACK_KEY || !event.newValue) return;
     try {
       const parsed = JSON.parse(event.newValue) as unknown;
-      if (!isValidMessage(parsed) || parsed.originWindowId === WINDOW_ID) return;
+      if (!isValidMessage(parsed) || parsed.originWindowId === getWindowId()) return;
       dispatchToListeners(parsed, true);
     } catch {
       // 忽略无效同步载荷
@@ -99,7 +104,7 @@ export const publishWorkspaceSync = (
   const message: WorkspaceSyncMessage = {
     topic,
     ...(detail ? { detail } : {}),
-    originWindowId: WINDOW_ID,
+    originWindowId: getWindowId(),
     timestamp: Date.now(),
   };
   dispatchToListeners(message, false);

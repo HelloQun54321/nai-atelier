@@ -75,4 +75,18 @@ describe('workspaceSync', () => {
     });
     expect(crossOnly).toHaveBeenCalledTimes(1);
   });
+
+  it('does not generate random IDs at module import time (Cloudflare Workers global scope safety)', async () => {
+    const randomSpy = vi.spyOn(Math, 'random');
+    const uuidSpy = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? vi.spyOn(crypto, 'randomUUID')
+      : null;
+
+    await import('../../services/workspaceSync');
+
+    expect(randomSpy).not.toHaveBeenCalled();
+    if (uuidSpy) expect(uuidSpy).not.toHaveBeenCalled();
+    randomSpy.mockRestore();
+    uuidSpy?.mockRestore();
+  });
 });
