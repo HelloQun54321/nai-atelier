@@ -1622,3 +1622,68 @@ it('详情仍在占位预览态时点击保存或导入实验室会复用在途�
   });
   await waitFor(() => expect(mocks.navigate).toHaveBeenCalledTimes(1));
 });
+
+it('卡片在点开前即可正确标出参考语义色、无提示词与无画师串，且未补齐元数据时绝不误标', async () => {
+  const noPromptWork = {
+    ...works[0],
+    id: 501,
+    title: '空词作品',
+    firstImage: { ...works[0].firstImage!, work_id: 501, ai_json: undefined, prompt_text: undefined },
+    firstImageMeta: { model: '', promptText: '', width: 832, height: 1216, hasVibe: false, hasPrecise: false, hasMetadata: true },
+  };
+  const noArtistWork = {
+    ...works[0],
+    id: 502,
+    title: '纯标签无画师作品',
+    firstImage: { ...works[0].firstImage!, work_id: 502, ai_json: undefined, prompt_text: undefined },
+    firstImageMeta: { model: 'NovelAI Diffusion V5 Full', promptText: '1girl, maid, pillow', width: 832, height: 1216, hasVibe: true, hasPrecise: true, hasMetadata: true },
+  };
+  const withBareArtistWork = {
+    ...works[0],
+    id: 503,
+    title: '含裸画师名作品',
+    firstImage: { ...works[0].firstImage!, work_id: 503, ai_json: undefined, prompt_text: undefined },
+    firstImageMeta: { model: 'NovelAI Diffusion V5 Full', promptText: '1girl, synthetic bare, masterpiece', width: 832, height: 1216, hasVibe: false, hasPrecise: false, hasMetadata: true },
+  };
+  const pendingMetaWork = {
+    ...works[0],
+    id: 504,
+    title: '元数据待补齐作品',
+    firstImage: undefined,
+    first_image: undefined,
+    firstImageMeta: null,
+  };
+  mocks.search.mockResolvedValue({
+    items: [noPromptWork, noArtistWork, withBareArtistWork, pendingMetaWork],
+    total: 4,
+    page: 1,
+    page_size: 60,
+  });
+
+  await setup('portrait', true, undefined, false);
+  await screen.findByText('空词作品');
+
+  const cardOf = (id: number) => document.querySelector<HTMLElement>(`[data-gallery-work-id="${id}"]`)!;
+
+  // 1) 空提示词作品：只显示「无提示词」(no-prompt)，不重复叠加「无画师串」
+  await waitFor(() => {
+    expect(cardOf(501).querySelector('[data-badge-tone="no-prompt"]')?.textContent).toBe('无提示词');
+  });
+  expect(cardOf(501).querySelector('[data-badge-tone="no-artist"]')).toBeNull();
+
+  // 2) 有提示词但无画师串且带双参考：精准/氛围语义标 + 无画师串同显，且不标无提示词
+  await waitFor(() => {
+    expect(cardOf(502).querySelector('[data-badge-tone="no-artist"]')?.textContent).toBe('无画师串');
+  });
+  expect(cardOf(502).querySelector('[data-badge-tone="precise"]')?.textContent).toBe('精准参考');
+  expect(cardOf(502).querySelector('[data-badge-tone="vibe"]')?.textContent).toBe('氛围参考');
+  expect(cardOf(502).querySelector('[data-badge-tone="no-prompt"]')).toBeNull();
+
+  // 3) 命中裸画师词库的作品：不显示无画师串或无提示词
+  expect(cardOf(503).querySelector('[data-badge-tone="no-artist"]')).toBeNull();
+  expect(cardOf(503).querySelector('[data-badge-tone="no-prompt"]')).toBeNull();
+
+  // 4) 元数据尚未补齐的作品：不误标无提示词或无画师串
+  expect(cardOf(504).querySelector('[data-badge-tone="no-prompt"]')).toBeNull();
+  expect(cardOf(504).querySelector('[data-badge-tone="no-artist"]')).toBeNull();
+});

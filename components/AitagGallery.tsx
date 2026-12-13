@@ -497,15 +497,61 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
   useEffect(() => {
     pendingMetadataIdsRef.current = pendingMetadataItems.map(item => Number(item.id)).filter(Number.isFinite);
   });
-  // 裸画师名需要词库识别；只在启用画师串筛选时读取一次，读取前先按 artist: 等显式前缀判断。
+  // 裸画师名需要词库识别；进入 AITag 页面或启用画师串筛选时静默读取一次缓存到内存，用于卡片「无画师串」提示与筛选。
   useEffect(() => {
-    if (artistFilter === 'all' || knownArtists) return;
+    if ((!active && artistFilter === 'all') || knownArtists) return;
     let current = true;
     getArtistSampleDictionary()
       .then(entries => { if (current) setKnownArtists(new Set(entries.map(entry => normalizeRollArtistKey(entry.name)))); })
       .catch(() => { if (current) setKnownArtists(new Set()); });
     return () => { current = false; };
-  }, [artistFilter, knownArtists]);
+  }, [active, artistFilter, knownArtists]);
+  const artistMatchCache = useMemo(() => new Map<string, boolean>(), [knownArtists]);
+  const promptHasKnownArtist = (text: string) => {
+    const cached = artistMatchCache.get(text);
+    if (cached !== undefined) return cached;
+    const matched = aitagPromptHasArtistTags(text, knownArtists);
+    artistMatchCache.set(text, matched);
+    return matched;
+  };
+  const workPromptTextsCacheRef = useRef(
+    new WeakMap<AitagWorkSummary, { detail: AitagWorkDetail | undefined; texts: string[] }>(),
+  );
+  const getCachedWorkPromptTexts = (work: AitagWorkSummary, detail?: AitagWorkDetail) => {
+    const cached = workPromptTextsCacheRef.current.get(work);
+    if (cached && cached.detail === detail) return cached.texts;
+    const texts = getAitagWorkPromptTexts(work, detail);
+    workPromptTextsCacheRef.current.set(work, { detail, texts });
+    return texts;
+  };
+  const cardPromptStatusCacheRef = useRef(
+    new WeakMap<AitagWorkSummary, {
+      detail: AitagWorkDetail | undefined;
+      knownArtists: ReadonlySet<string> | null;
+      status: 'pending' | 'no-prompt' | 'no-artist' | 'ok';
+    }>(),
+  );
+  const getCardPromptStatus = (work: AitagWorkSummary, detail?: AitagWorkDetail) => {
+    const cached = cardPromptStatusCacheRef.current.get(work);
+    if (cached && cached.detail === detail && cached.knownArtists === knownArtists) {
+      return cached.status;
+    }
+    const firstImage = work.firstImage || work.first_image || detail?.images[0];
+    const hasLoadedMetadata = Boolean(
+      (detail && !detail.isPreviewOnly)
+      || work.firstImageMeta
+      || (firstImage && (firstImage.ai_json !== undefined || firstImage.prompt_text !== undefined)),
+    );
+    let status: 'pending' | 'no-prompt' | 'no-artist' | 'ok' = 'pending';
+    if (hasLoadedMetadata) {
+      const promptTexts = getCachedWorkPromptTexts(work, detail);
+      if (promptTexts.length === 0) status = 'no-prompt';
+      else if (knownArtists && knownArtists.size > 0 && !promptTexts.some(promptHasKnownArtist)) status = 'no-artist';
+      else status = 'ok';
+    }
+    cardPromptStatusCacheRef.current.set(work, { detail, knownArtists, status });
+    return status;
+  };
   const matchesMetadataFilters = useMemo(() => {
     const matches = new WeakMap<AitagWorkSummary, boolean>();
     const check = (work: AitagWorkSummary) => {
@@ -518,7 +564,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
         if (usage.unknown || (excludeVibe && usage.vibe) || (excludePrecise && usage.precise)) return false;
       }
       if (artistFilter === 'all' && !hasLocalPromptTerms) return true;
-      const texts = getAitagWorkPromptTexts(work, detail);
+      const texts = getCachedWorkPromptTexts(work, detail);
       if (artistFilter !== 'all' && texts.some(text => aitagPromptHasArtistTags(text, knownArtists)) !== (artistFilter === 'with')) return false;
       return matchesAitagPromptQuery(texts, promptQuery);
     };
@@ -649,6 +695,9 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
     const metaRatio = meta && meta.width > 0 && meta.height > 0 ? meta.width / meta.height : 0;
     const measuredRatio = aitagRatios[work.id] || aitagRatioCache[work.id] || metaRatio || getAitagImageRatio(firstImage);
     const ratioStyle = measuredRatio ? `${Math.round(measuredRatio * 1000)} / 1000` : '1';
+    const cardPromptStatus = getCardPromptStatus(work, detail);
+    const showNoPromptBadge = cardPromptStatus === 'no-prompt';
+    const showNoArtistBadge = cardPromptStatus === 'no-artist';
     return (
       <PressRevealSurface
         key={work.id}
@@ -709,16 +758,26 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
           </div>}
         </div>
         <div className="gallery-card-caption flex flex-1 flex-col justify-center gap-0.5 px-3 py-2">
-          {/* 参考类型贴作品名放在信息栏第一行，模型徽章在最后一行右端，均与风格串页面对齐。 */}
-          {(referenceUsage.precise || referenceUsage.vibe) && <div className="flex w-fit max-w-full items-center gap-1">
+          {/* 参考类型与缺失提示贴作品名放在信息栏第一行，模型徽章在最后一行右端，均与风格串页面对齐。 */}
+          {(referenceUsage.precise || referenceUsage.vibe || showNoPromptBadge || showNoArtistBadge) && <div className="flex w-fit max-w-full flex-wrap items-center gap-1">
             {referenceUsage.precise && (
-              <span className="gallery-card-badge rounded-full border border-cyan-200 bg-cyan-50 px-1.5 py-px text-micro font-medium text-cyan-700 dark:border-cyan-500/30 dark:bg-cyan-950/40 dark:text-cyan-300" title={t("精准参考")}>
+              <span data-badge-tone="precise" className="gallery-card-badge rounded-full border border-cyan-200 bg-cyan-50 px-1.5 py-px text-micro font-medium text-cyan-700 dark:border-cyan-500/30 dark:bg-cyan-950/40 dark:text-cyan-300" title={t("精准参考")}>
                 {t("精准参考")}
               </span>
             )}
             {referenceUsage.vibe && (
-              <span className="gallery-card-badge rounded-full border border-violet-200 bg-violet-50 px-1.5 py-px text-micro font-medium text-violet-700 dark:border-violet-500/30 dark:bg-violet-950/40 dark:text-violet-300" title={t("氛围参考")}>
+              <span data-badge-tone="vibe" className="gallery-card-badge rounded-full border border-violet-200 bg-violet-50 px-1.5 py-px text-micro font-medium text-violet-700 dark:border-violet-500/30 dark:bg-violet-950/40 dark:text-violet-300" title={t("氛围参考")}>
                 {t("氛围参考")}
+              </span>
+            )}
+            {showNoPromptBadge && (
+              <span data-badge-tone="no-prompt" data-aitag-prompt-status="no-prompt" className="gallery-card-badge rounded-full border border-rose-200 bg-rose-50 px-1.5 py-px text-micro font-medium text-rose-700 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-300" title={t("无提示词")}>
+                {t("无提示词")}
+              </span>
+            )}
+            {showNoArtistBadge && (
+              <span data-badge-tone="no-artist" data-aitag-artist-status="without" className="gallery-card-badge rounded-full border border-amber-200 bg-amber-50 px-1.5 py-px text-micro font-medium text-amber-700 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-300" title={t("无画师串")}>
+                {t("无画师串")}
               </span>
             )}
           </div>}

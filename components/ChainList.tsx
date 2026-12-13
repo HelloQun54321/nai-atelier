@@ -701,20 +701,20 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
               </div>
             )}
             {referenceSummary.characterReferences > 0 ? (
-              <span className="gallery-card-badge flex items-center gap-1 rounded-full border border-cyan-200 bg-cyan-50 px-1.5 py-px text-micro font-medium text-cyan-700 dark:border-cyan-500/30 dark:bg-cyan-950/40 dark:text-cyan-300" title={t("精准参考 ({0})", [referenceSummary.characterReferences])}>
+              <span data-badge-tone="precise" className="gallery-card-badge flex items-center gap-1 rounded-full border border-cyan-200 bg-cyan-50 px-1.5 py-px text-micro font-medium text-cyan-700 dark:border-cyan-500/30 dark:bg-cyan-950/40 dark:text-cyan-300" title={t("精准参考 ({0})", [referenceSummary.characterReferences])}>
                 <ScanSearch aria-hidden="true" className="h-3 w-3 shrink-0" />
                 {referenceSummary.characterReferences}
               </span>
             ) : showPreciseTag ? (
-              <span className="gallery-card-badge rounded-full border border-cyan-200 bg-cyan-50 px-1.5 py-px text-micro font-medium text-cyan-700 dark:border-cyan-500/30 dark:bg-cyan-950/40 dark:text-cyan-300" title={t("精准参考")}>{t("精准参考")}</span>
+              <span data-badge-tone="precise" className="gallery-card-badge rounded-full border border-cyan-200 bg-cyan-50 px-1.5 py-px text-micro font-medium text-cyan-700 dark:border-cyan-500/30 dark:bg-cyan-950/40 dark:text-cyan-300" title={t("精准参考")}>{t("精准参考")}</span>
             ) : null}
             {referenceSummary.vibes > 0 ? (
-              <span className="gallery-card-badge flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-1.5 py-px text-micro font-medium text-violet-700 dark:border-violet-500/30 dark:bg-violet-950/40 dark:text-violet-300" title={t("氛围参考 ({0})", [referenceSummary.vibes])}>
+              <span data-badge-tone="vibe" className="gallery-card-badge flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-1.5 py-px text-micro font-medium text-violet-700 dark:border-violet-500/30 dark:bg-violet-950/40 dark:text-violet-300" title={t("氛围参考 ({0})", [referenceSummary.vibes])}>
                 <Sparkles aria-hidden="true" className="h-3 w-3 shrink-0" />
                 {referenceSummary.vibes}
               </span>
             ) : showVibeTag ? (
-              <span className="gallery-card-badge rounded-full border border-violet-200 bg-violet-50 px-1.5 py-px text-micro font-medium text-violet-700 dark:border-violet-500/30 dark:bg-violet-950/40 dark:text-violet-300" title={t("氛围参考")}>{t("氛围参考")}</span>
+              <span data-badge-tone="vibe" className="gallery-card-badge rounded-full border border-violet-200 bg-violet-50 px-1.5 py-px text-micro font-medium text-violet-700 dark:border-violet-500/30 dark:bg-violet-950/40 dark:text-violet-300" title={t("氛围参考")}>{t("氛围参考")}</span>
             ) : null}
           </div>
         )}
