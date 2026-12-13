@@ -195,6 +195,7 @@ export async function startDirectMiniflareWorker({
     compatibilityDate: parsed.compatibilityDate,
     compatibilityFlags: parsed.compatibilityFlags,
     modules: true,
+    modulesRoot: resolve(distDir),
     scriptPath,
     d1Databases: parsed.d1Databases,
     r2Buckets: parsed.r2Buckets,

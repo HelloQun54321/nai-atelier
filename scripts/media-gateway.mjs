@@ -23,7 +23,6 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { Agent, ProxyAgent, fetch as undiciFetch, getGlobalDispatcher } from 'undici';
 const initialGlobalDispatcher = getGlobalDispatcher();
-import { PromptAgentService } from './prompt-agent.mjs';
 import { handleTagTranslationRequest } from './free-tag-translator.mjs';
 import { StChatu8Bridge, installSillyTavernBridgeExtension } from './st-chatu8-bridge.mjs';
 import { StBaiBaiBridge } from './st-baibai-bridge.mjs';
@@ -4147,7 +4146,31 @@ const serveDistFile = async (req, res, url) => {
     cache,
     loadOriginal: source => source.startsWith('/api/artist-samples/') ? artistSamples.readImage(source) : requestRemoteBuffer(source, remoteFetch),
   });
-  const promptAgent = new PromptAgentService({ lanSecret, outboundProxyUrl, getDefaultExportDirectory: () => getDefaultExportDirectory(process.cwd()) });
+  // 创作助手按需动态加载（避开启动期静态解析 pi-agent-core / pi-ai 约 0.4s 耗时），
+  // 并在服务就绪数秒后后台静默预热，兼顾秒启与首次点开无感知延迟。
+  let promptAgentInstance = null;
+  let promptAgentInitPromise = null;
+  const ensurePromptAgent = async () => {
+    if (promptAgentInstance) return promptAgentInstance;
+    if (!promptAgentInitPromise) {
+      promptAgentInitPromise = import('./prompt-agent.mjs')
+        .then(async ({ PromptAgentService }) => {
+          const instance = new PromptAgentService({
+            lanSecret,
+            outboundProxyUrl,
+            getDefaultExportDirectory: () => getDefaultExportDirectory(process.cwd()),
+          });
+          await instance.init();
+          promptAgentInstance = instance;
+          return instance;
+        })
+        .catch(error => {
+          promptAgentInitPromise = null;
+          throw error;
+        });
+    }
+    return promptAgentInitPromise;
+  };
   const stChatu8Bridge = new StChatu8Bridge({
     projectRoot: process.cwd(),
     requestWorkerJson: (path, options) => requestWorkerJson(path, internalWorkerRequest, workerPort, options),
@@ -4178,10 +4201,10 @@ const serveDistFile = async (req, res, url) => {
       await pixivGallery.importWebLoginTokens(tokens, { expectedGeneration: session.expectedGeneration });
     },
   });
-  // 本地子系统初始化互不依赖，并行执行并与 Worker 启动重叠以压缩冷启动耗时。
+  // 本地子系统初始化互不依赖，并行执行并与 Worker 启动重叠以压缩冷启动耗时；
+  // 缩略图目录对账延后至服务就绪后后台执行，避免大缓存目录拖慢冷启动。
   await Promise.all([
-    cache.init(),
-    promptAgent.init(),
+    cache.init({ deferReconcile: true }),
     stChatu8Bridge.init(),
     stBaiBaiBridge.init(),
     pixivGallery.init(),
@@ -4303,7 +4326,7 @@ const serveDistFile = async (req, res, url) => {
     assertVibeEncodingIdle(vibeId);
     if (tasks.size || [...generationJobs.jobs.values()].some(job => !['succeeded', 'cancelled', 'failed'].includes(job.state))
       || [...activeWrites, ...activeHandlers].some(other => other !== req && !['GET', 'HEAD', 'OPTIONS'].includes(other.method))
-      || promptAgent.activeAgents.size || promptAgent.startingAgents.size || styleCollector.run || stChatu8Bridge.historySyncPromise || stBaiBaiBridge.historySyncPromise) {
+      || promptAgentInstance?.activeAgents.size || promptAgentInstance?.startingAgents.size || styleCollector.run || stChatu8Bridge.historySyncPromise || stBaiBaiBridge.historySyncPromise) {
       throw Object.assign(new Error('生成、助手、收集或资料写入尚未完成，暂时不能永久删除 Vibe'), { status: 409, code: 'vibe_delete_busy' });
     }
   };
@@ -4333,7 +4356,7 @@ const serveDistFile = async (req, res, url) => {
           if (item?.id !== vibeId || !Array.isArray(item.encodings) || item.encodings.some(entry => typeof entry?.id !== 'string')) throw new Error('无法核对');
           existingEncodingIds = item.encodings.map(entry => entry.id);
         }
-        await promptAgent.assertVibeNotReferenced(vibeId, encodingId, existingEncodingIds);
+        await (await ensurePromptAgent()).assertVibeNotReferenced(vibeId, encodingId, existingEncodingIds);
       } catch (cause) {
         const unreadable = String(cause?.message || '').includes('无法核对');
         const target = unreadable ? unreadableSources : sources;
@@ -4358,7 +4381,7 @@ const serveDistFile = async (req, res, url) => {
               existingEncodingIds = item.encodings.map(entry => entry.id);
             } catch { throw Object.assign(new Error('无法核对 Vibe 编码列表，暂时不能永久删除'), { status: 409 }); }
           }
-          await promptAgent.assertVibeNotReferenced(vibeId, encodingId, existingEncodingIds);
+          await (await ensurePromptAgent()).assertVibeNotReferenced(vibeId, encodingId, existingEncodingIds);
         }
         assertVibeDeletionIdle(req, vibeId);
         return await proxyRequest(req, res, workerPort);
@@ -4582,6 +4605,11 @@ const serveDistFile = async (req, res, url) => {
     if (url.pathname === '/api/lan/unlock') return handleLanUnlock(req, res, { secret: lanSecret });
     if (url.pathname === '/api/lan/pin') return handleLanPinUpdate(req, res, { secret: lanSecret });
     if (url.pathname === '/api/lan/tagger-remote-access') return handleTaggerRemoteAccess(req, res, { secret: lanSecret });
+    // 先于路由分支按需加载创作助手（保持下方 /api/prompt-agent/ 分支体原样以兼容 Android 路由抽取）。
+    if (url.pathname.startsWith('/api/prompt-agent/') && !hasValidLanCookie(req, lanSecret)) {
+      return sendJson(res, 401, { error: '需要局域网访问密码', code: 'LAN_ACCESS_REQUIRED' });
+    }
+    const promptAgent = url.pathname.startsWith('/api/prompt-agent/') ? await ensurePromptAgent() : null;
     if (url.pathname.startsWith('/api/prompt-agent/')) {
       if (!hasValidLanCookie(req, lanSecret)) return sendJson(res, 401, { error: '需要局域网访问密码', code: 'LAN_ACCESS_REQUIRED' });
       try {
@@ -5418,7 +5446,13 @@ const serveDistFile = async (req, res, url) => {
   });
   // 生图排队与流式连接可能超过 Node HTTP 默认 300s requestTimeout，由业务超时和读体超时分别约束。
   server.requestTimeout = 0;
+  let agentWarmupTimer = null;
+  let thumbReconcileTimer = null;
+  let historyIndexTimer = null;
   server.on('close', () => {
+    clearTimeout(agentWarmupTimer);
+    clearTimeout(thumbReconcileTimer);
+    clearTimeout(historyIndexTimer);
     void artistSamples.close();
     generationJobs.close();
     void imageTagger.pauseDownload();
@@ -5449,14 +5483,14 @@ const serveDistFile = async (req, res, url) => {
   server.prepareStorageSwitch = () => {
     const otherRequest = req => !String(req.url).startsWith('/api/local-maintenance/storage');
     const writingHandler = req => otherRequest(req) && !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
-    if (tasks.size || [...activeWrites].some(otherRequest) || [...activeHandlers].some(writingHandler) || localBackupService.status.running || promptAgent.activeAgents.size || promptAgent.startingAgents.size
+    if (tasks.size || [...activeWrites].some(otherRequest) || [...activeHandlers].some(writingHandler) || localBackupService.status.running || promptAgentInstance?.activeAgents.size || promptAgentInstance?.startingAgents.size
       || styleCollector.run || imageTagger.busy || imageTagger.changing || imageTagger.download || artistSamples.busy() || stChatu8Bridge.historySyncPromise || stBaiBaiBridge.historySyncPromise || historyIndexStatus.running || cache.activeJobs) {
       throw new Error('请先结束生成、助手、收集、备份、模型或词库任务，再切换存储位置');
     }
     updating = true;
   };
   server.prepareUpdate = () => {
-    if (tasks.size || activeWrites.size || activeHandlers.size || localBackupService.status.running || promptAgent.activeAgents.size || promptAgent.startingAgents.size
+    if (tasks.size || activeWrites.size || activeHandlers.size || localBackupService.status.running || promptAgentInstance?.activeAgents.size || promptAgentInstance?.startingAgents.size
       || styleCollector.run || imageTagger.busy || imageTagger.changing || imageTagger.download || artistSamples.busy() || stChatu8Bridge.historySyncPromise || stBaiBaiBridge.historySyncPromise || historyIndexStatus.running) {
       throw new Error('生成、Agent、收集、备份或数据写入仍在进行，请完成并关闭收集模式后再安装');
     }
@@ -5468,8 +5502,13 @@ const serveDistFile = async (req, res, url) => {
     server.once('error', reject);
     server.listen(port, '0.0.0.0', resolve);
   });
-  // 历史缩略图预热延迟到页面与首次浏览就绪后再启动，避免抢占启动期资源。
-  setTimeout(() => void buildHistoryIndex(), 35_000).unref?.();
+  // 就绪后后台静默预热创作助手与对账缩略图孤儿文件；历史缩略图预热延迟 35 秒，避免抢占启动资源。
+  agentWarmupTimer = setTimeout(() => { void ensurePromptAgent().catch(() => {}); }, 3_000);
+  agentWarmupTimer.unref?.();
+  thumbReconcileTimer = setTimeout(() => { void cache.reconcileDisk().catch(() => {}); }, 8_000);
+  thumbReconcileTimer.unref?.();
+  historyIndexTimer = setTimeout(() => void buildHistoryIndex(), 35_000);
+  historyIndexTimer.unref?.();
   return server;
 }
 

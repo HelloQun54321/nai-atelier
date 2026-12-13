@@ -242,25 +242,39 @@ export class ThumbnailCache {
     this.hotThumbnails.delete(key);
   }
 
-  async init() {
+  async init({ deferReconcile = false } = {}) {
     await mkdir(CACHE_DIR, { recursive: true });
     try { this.entries = JSON.parse(await readFile(CACHE_INDEX, 'utf8')); } catch { this.entries = {}; }
-    const files = new Set(await readdir(CACHE_DIR));
-    const referencedFiles = new Set();
-    for (const [key, entry] of Object.entries(this.entries)) {
-      if (!entry?.file || !files.has(entry.file)) delete this.entries[key];
-      else referencedFiles.add(entry.file);
-    }
     this.recomputeAccounting();
+    if (!deferReconcile) await this.reconcileDisk();
+  }
+
+  /** 核对磁盘文件与内存索引：移除已失效条目并清理 .tmp 与孤儿缓存文件。 */
+  async reconcileDisk() {
+    let fileList;
+    try { fileList = await readdir(CACHE_DIR); } catch { return; }
+    const files = new Set(fileList);
+    let dirty = false;
+    for (const [key, entry] of Object.entries(this.entries)) {
+      if (!entry?.file || !files.has(entry.file)) {
+        delete this.entries[key];
+        dirty = true;
+      }
+    }
+    if (dirty) this.recomputeAccounting();
+    const referencedFiles = new Set(Object.values(this.entries).map(entry => entry?.file).filter(Boolean));
     for (const file of files) {
       if (file === 'index.json') continue;
       if (file.endsWith('.tmp')) {
         await unlink(join(CACHE_DIR, file)).catch(() => {});
         continue;
       }
-      if (!referencedFiles.has(file)) await unlink(join(CACHE_DIR, file)).catch(() => {});
+      // 再次检查当前最新索引，避免后台对账期间误删刚刚写入的新缓存文件。
+      if (!referencedFiles.has(file) && !Object.values(this.entries).some(entry => entry?.file === file)) {
+        await unlink(join(CACHE_DIR, file)).catch(() => {});
+      }
     }
-    this.scheduleIndexWrite();
+    if (dirty) this.scheduleIndexWrite();
   }
 
   flushIndexWrite({ force = false } = {}) {

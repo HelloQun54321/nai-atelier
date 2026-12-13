@@ -1,4 +1,7 @@
 ## 2026-12-13
+- 进一步压缩冷启动后端初始化耗时（按需加载创作助手 + 延迟缩略图磁盘对账）：
+  - `scripts/media-gateway.mjs` 改为按需动态加载 `scripts/prompt-agent.mjs`（避开启动期静态解析 `pi-agent-core` / `pi-ai` 约 370ms），并在服务就绪 3 秒后后台静默预热，兼顾秒启与首次点开无延迟；
+  - `scripts/gateway-thumbnail-cache.mjs` 新增 `deferReconcile` 模式与 `reconcileDisk()`：启动期仅读 `index.json` 立即就绪，将大缓存目录的磁盘孤儿与 `.tmp` 对账清理推迟至就绪 8 秒后后台执行；同时为 `scripts/miniflare-worker.mjs` 显式指定 `modulesRoot`，确保数据目录迁移至项目外其他路径时直驱 Miniflare 同样正常启动。
 - 全面提速本地部署冷启动与热唤起体验（零新增依赖、不改变 `wrangler.toml` 与 `./local-data/` 存储结构，别人 `git pull` 后直接生效）：
   - **同进程直驱 Miniflare（`scripts/miniflare-worker.mjs`）**：从 `wrangler.toml` 动态读取 D1/R2 绑定并以 100% 一致的 `./local-data/v3` 路径直接挂载 `dist/_worker.js`，彻底跳过 Wrangler CLI 启动与每次启动二次 esbuild 打包，同时保留回环连接池补丁、`ASSETS` 静态兜底，以及 `NAI_WORKER_ENGINE=wrangler` / 异常自动回退 `wrangler pages dev` 保险丝；
   - **全链路并发启动（`scripts/local-server.mjs`、`scripts/media-gateway.mjs`）**：异步并行加载运行时模块与 Windows 代理探测，核心 Worker 与图片网关（缓存、Agent、Pixiv、双酒馆桥接内部同样并发初始化）同时起跑；将桌面快捷方式检查与旧日志清理移至打开浏览器之后后台执行；

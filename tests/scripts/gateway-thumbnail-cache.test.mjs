@@ -41,3 +41,34 @@ test('ThumbnailCache 命中热内存 LRU 时免读磁盘，O(1) 统计与索引�
     removeWorkspace(workspace);
   }
 });
+
+test('ThumbnailCache 支持延迟磁盘对账并在后台清理孤儿与临时文件', async () => {
+  const { existsSync } = await import('node:fs');
+  const { mkdir, writeFile } = await import('node:fs/promises');
+  const workspace = createWorkspace('thumb-defer-reconcile-');
+  const previousRoot = process.env.NAI_RESOURCE_ROOT;
+  process.env.NAI_RESOURCE_ROOT = workspace;
+  try {
+    const thumbDir = join(workspace, 'thumbnails');
+    await mkdir(thumbDir, { recursive: true });
+    const orphanPath = join(thumbDir, 'orphan-1.webp');
+    const tmpPath = join(thumbDir, 'partial.webp.tmp');
+    await writeFile(orphanPath, 'orphan');
+    await writeFile(tmpPath, 'tmp');
+
+    const { ThumbnailCache } = await import(`../../scripts/gateway-thumbnail-cache.mjs?defer=${Date.now()}`);
+    const cache = new ThumbnailCache(2);
+    await cache.init({ deferReconcile: true });
+    // deferReconcile 阶段不扫盘，孤儿文件尚未删除
+    assert.equal(existsSync(orphanPath), true);
+    assert.equal(existsSync(tmpPath), true);
+
+    await cache.reconcileDisk();
+    assert.equal(existsSync(orphanPath), false);
+    assert.equal(existsSync(tmpPath), false);
+  } finally {
+    if (previousRoot === undefined) delete process.env.NAI_RESOURCE_ROOT;
+    else process.env.NAI_RESOURCE_ROOT = previousRoot;
+    removeWorkspace(workspace);
+  }
+});
