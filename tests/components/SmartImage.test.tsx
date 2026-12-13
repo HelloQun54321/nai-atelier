@@ -217,4 +217,21 @@ describe('共用缩略图加载', () => {
     act(() => VisibilityObserver.instances.at(-1)!.emit(false, true));
     expect(screen.getByRole('img', { name: '待加载图' }).getAttribute('src')).toBe('/later.png');
   });
+
+  it('已加载过的图片卸载再重新挂载时首帧直接呈现，不再闪现加载中占位', () => {
+    const first = render(<SmartImage src="/cached-card.png" alt="缓存图" />);
+    act(() => VisibilityObserver.instances[0].emit(true));
+    const img = screen.getByRole('img', { name: '缓存图' });
+    Object.defineProperties(img, { naturalWidth: { value: 640 }, naturalHeight: { value: 960 } });
+    fireEvent.load(img);
+    expect(img.className).toContain('opacity-100');
+    first.unmount();
+
+    // 虚拟滚动重新挂载同一张图：不需再等 IntersectionObserver，首帧直接 opacity-100 且无加载中
+    render(<SmartImage src="/cached-card.png" alt="缓存图" />);
+    const remounted = screen.getByRole('img', { name: '缓存图' });
+    expect(remounted.getAttribute('src')).toBe('/cached-card.png');
+    expect(remounted.className).toContain('opacity-100');
+    expect(screen.queryByText('加载中…')).toBeNull();
+  });
 });

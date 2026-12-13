@@ -1,4 +1,8 @@
 ## 2026-12-14
+- 根治瀑布流图库页（AITag / Pixiv / Danbooru / 法典 / 收藏库 / 提示词库）开/关右侧详情面板时整屏闪现「加载中…」与锚点偶发跟丢的问题（`components/ShortestColumnMasonry.tsx`、`components/SmartImage.tsx`、`components/useGallerySelectionAnchor.ts`）：
+  - **虚拟瀑布流宽度变化同帧锚点投影**：开启虚拟切片的长列表在宽度变化时同步更新虚拟高度表，按新旧宽度真实估高比值缩放已知实测高度（不再清空高度表，精准适配磨砂底栏与常规信息栏），并在算新切片前同帧把 `scrollTop` 投影到同一锚点的新坐标，同时处理 `scroll` 先于 `ResizeObserver` 触发与卡片实测竞态——开/关右侧详情栏时眼前卡片零卸载重挂、零留白、平滑缩放不跳屏；
+  - **`SmartImage` 缓存命中首帧直出**：已加载过的图片记住其清晰度档位与地址，即使滚出很远再重新挂载也首帧直接呈现 `opacity-100`，不再闪现灰色「加载中…」；
+  - **选中锚点防误杀与防双倍偏移**：`useGallerySelectionAnchor` 识别瀑布流内部程序化坐标投影滚动，关闭详情保位期不再误清锚点，平滑居中动画期同步扣除瀑布流已施加位移避免二次跳屏。
 - 收紧桌面端顶部标签栏与页面工具栏高度，减少双层顶栏垂直占用（`components/workspaceTabBar.css`、`index.css`、`components/themeDetails.css`、`components/PixivGallery.css`、`components/DesignSystem.tsx`）：
   - 桌面端标签栏由 `36px` 收紧至 `32px`（停靠创作助手顶边同步贴齐），标准密度工具栏由 `56px` 收紧至 `46px`（舒适 `50px` / 紧凑 `42px`），栏内控件统一按 `34px`（`32–36px`）对齐；
   - 同步收紧液态玻璃悬浮工具栏上下外边距与首行列表顶距，释放约 30px 垂直图库与画布视野；手机端（`<768px`）保持原触控友好高度不变。

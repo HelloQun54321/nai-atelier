@@ -35,9 +35,8 @@ it('首帧同步量宽后立即分列，不先空出加载更多落点', () => {
     observe() {}
     disconnect() {}
   });
-  Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
-    configurable: true,
-    get(this: HTMLElement) { return this.classList.contains('chain-masonry') ? 800 : 0; },
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains('chain-masonry') ? 800 : 0;
   });
   const { container } = render(<ShortestColumnMasonry items={items.slice(0, 12)} columns={4} getItemKey={getItemKey} estimateItemHeight={() => 100} renderItem={item => <img alt={item} src={`/synthetic/${item}.png`} />} />);
   expect(container.querySelectorAll('.chain-masonry-column')).toHaveLength(4);
@@ -359,4 +358,90 @@ it('离屏小分组（如生成历史旧日期段）整组卸载卡片并保持�
   act(() => scroll.dispatchEvent(new Event('scroll')));
   flushFrames();
   expect(container.querySelectorAll('[data-card]')).toHaveLength(15);
+});
+
+it('虚拟长列表开/关右侧详情改变宽度时，同帧投影滚动锚点且不卸载当前卡片', () => {
+  let simulatedWidth = 1400;
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains('chain-masonry') ? simulatedWidth : 0;
+  });
+  const observedByTarget = new Map<Element, ResizeObserverCallback>();
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe(target: Element) {
+      observedByTarget.set(target, this.callback);
+      if (target.classList.contains('chain-masonry')) {
+        this.callback([{ target, contentRect: { width: simulatedWidth } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
+      }
+    }
+    unobserve(target: Element) { observedByTarget.delete(target); }
+    disconnect() {}
+  });
+  const resizeContainer = (width: number) => {
+    simulatedWidth = width;
+    for (const [target, cb] of observedByTarget.entries()) {
+      if (target.classList.contains('chain-masonry')) {
+        cb([{ target, contentRect: { width } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+      }
+    }
+  };
+
+  const longItems = Array.from({ length: 200 }, (_, index) => `work-${index}`);
+  let rootScrollHeight = 20000;
+  const { container } = render(
+    <div data-scroll className="workspace-scroll-viewport" style={{ overflowY: 'auto' }}>
+      <ShortestColumnMasonry
+        items={longItems}
+        columns={5}
+        getItemKey={getItemKey}
+        estimateItemHeight={(_item, colWidth) => colWidth * 1.5 + 44}
+        renderItem={item => <article data-gallery-work-id={item} data-card={item}>{item}</article>}
+      />
+    </div>,
+  );
+  const scroll = container.querySelector<HTMLElement>('[data-scroll]')!;
+  Object.defineProperty(scroll, 'clientHeight', { configurable: true, get: () => 800 });
+  Object.defineProperty(scroll, 'scrollHeight', { configurable: true, get: () => rootScrollHeight });
+
+  // 初始宽度 1400px，滚动到深处（约列表中部）
+  act(() => resizeContainer(1400));
+  scroll.scrollTop = 7500;
+  act(() => scroll.dispatchEvent(new Event('scroll')));
+  flushFrames();
+
+  const beforeCards = Array.from(container.querySelectorAll<HTMLElement>('[data-card]'));
+  expect(beforeCards.length).toBeGreaterThan(10);
+  expect(beforeCards.length).toBeLessThan(120);
+  const midCard = beforeCards[Math.floor(beforeCards.length / 2)];
+  const midKey = midCard.dataset.card!;
+
+  // 模拟打开 460px 右侧详情面板（容器从 1400px 骤缩至 940px）：
+  // 锚点卡片节点应被保留（零卸载重挂），scrollTop 同步同比缩小。
+  rootScrollHeight = 14000;
+  act(() => resizeContainer(940));
+  flushFrames();
+  const afterOpenCard = container.querySelector<HTMLElement>(`[data-card="${midKey}"]`);
+  expect(afterOpenCard).toBe(midCard);
+  expect(scroll.scrollTop).toBeLessThan(7000);
+  expect(scroll.scrollTop).toBeGreaterThan(4000);
+
+  // 模拟关闭右侧详情面板（恢复 1400px）：同一卡片节点依然零卸载，scrollTop 同步回升。
+  rootScrollHeight = 20000;
+  act(() => resizeContainer(1400));
+  flushFrames();
+  const afterCloseCard = container.querySelector<HTMLElement>(`[data-card="${midKey}"]`);
+  expect(afterCloseCard).toBe(midCard);
+  expect(scroll.scrollTop).toBeGreaterThan(6800);
+
+  // 模拟浏览器在打开详情变窄后先 clamp scrollTop 并触发 scroll（早于 ResizeObserver）：
+  // 应立即同步新宽度并投影锚点，所有 5 列均有卡片，绝不出现单列残留或卸载当前卡片。
+  simulatedWidth = 940;
+  rootScrollHeight = 14000;
+  scroll.scrollTop = 4200;
+  act(() => scroll.dispatchEvent(new Event('scroll')));
+  flushFrames();
+  expect(container.querySelector<HTMLElement>(`[data-card="${midKey}"]`)).toBe(midCard);
+  const columns = Array.from(container.querySelectorAll<HTMLElement>('.chain-masonry-column'));
+  expect(columns).toHaveLength(5);
+  columns.forEach(col => expect(col.querySelectorAll('[data-card]').length).toBeGreaterThan(0));
 });

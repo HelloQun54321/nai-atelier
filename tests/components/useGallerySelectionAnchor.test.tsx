@@ -3,6 +3,7 @@ import React, { useRef } from 'react';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGallerySelectionAnchor } from '../../components/useGallerySelectionAnchor';
+import { markMasonryProgrammaticScroll } from '../../components/ShortestColumnMasonry';
 import { useKeepAliveScrollRestore } from '../../components/useKeepAliveScrollRestore';
 import { ImageActivityContext } from '../../components/SmartImage';
 
@@ -335,5 +336,39 @@ describe('作品选择定位', () => {
     geometry.tops[1] += 300;
     resize();
     expect(root.scrollTop).toBe(0);
+  });
+
+  it('关闭详情保位期遇到瀑布流程序化投影滚动时不误清关闭锚点', () => {
+    const { root, geometry, rerender, draw } = setup();
+    controls.preserveOnClose();
+    rerender(draw(null));
+    // 模拟瀑布流在变宽瞬间同帧投影写入的新 scrollTop 并触发 scroll 事件
+    root.scrollTop = 2000;
+    markMasonryProgrammaticScroll(root, 2000);
+    fireEvent.scroll(root);
+    // 随后实测高度微调仍应继续按关闭锚点精准补偿，不跟丢
+    geometry.tops[1] = 2400;
+    resize();
+    expect(root.scrollTop).toBe(2250);
+  });
+
+  it('平滑居中动画期间瀑布流先完成宽度投影时，不重复叠加位移跳屏', () => {
+    const { root, geometry, rerender, draw } = setup(null);
+    root.scrollTop = 2000;
+    geometry.tops[1] = 2250;
+    controls.prepareSelection(1);
+    rerender(draw(1));
+    scrollTo.mockClear();
+
+    // 详情打开变窄：卡片坐标整体缩小 800px，瀑布流已先一步把 scrollTop 同比投影 -800px
+    geometry.tops[1] = 1450;
+    root.scrollTop = 1200;
+    markMasonryProgrammaticScroll(root, 1200, -800);
+    resize();
+
+    // 绝不出现二次 -800 跳到 400 的 instant 滚动；最终平滑目标应精准指向新居中位置 1300
+    const instantCalls = scrollTo.mock.calls.filter(([arg]) => arg?.behavior === 'instant');
+    expect(instantCalls.every(([arg]) => (arg?.top ?? 0) >= 1100)).toBe(true);
+    expect(root.scrollTop).toBe(1300);
   });
 });

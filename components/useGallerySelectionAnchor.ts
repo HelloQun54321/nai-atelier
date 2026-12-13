@@ -1,6 +1,6 @@
 import { RefObject, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { appearanceScrollBehavior } from '../services/appearancePreferences';
-import { findVirtualMasonryItemMetrics } from './ShortestColumnMasonry';
+import { findVirtualMasonryItemMetrics, getMasonryScrollDelta, isMasonryProgrammaticScroll } from './ShortestColumnMasonry';
 
 interface SelectionAnchor {
   id: string | number;
@@ -23,12 +23,14 @@ export const useGallerySelectionAnchor = (
   const writtenScrollRef = useRef<number | null>(null);
   const smoothTargetRef = useRef<number | null>(null);
   const smoothCardPositionRef = useRef<number | null>(null);
+  const smoothMasonryDeltaRef = useRef<number>(0);
   const pendingSelectionRef = useRef<SelectionAnchor | null>(null);
   const cardRef = useRef<HTMLElement | null>(null);
   const stopSmoothScroll = () => {
     if (smoothTargetRef.current === null) return;
     smoothTargetRef.current = null;
     smoothCardPositionRef.current = null;
+    smoothMasonryDeltaRef.current = 0;
     const root = rootRef.current;
     if (root && root.clientHeight > 0) root.scrollTo({ top: root.scrollTop, behavior: 'instant' });
   };
@@ -70,8 +72,15 @@ export const useGallerySelectionAnchor = (
     const targetOffset = anchor.offset ?? (root.clientHeight + (parseFloat(style.scrollPaddingTop) || 0) - (parseFloat(style.scrollPaddingBottom) || 0)) / 2;
     const clamp = (top: number) => Math.max(0, Math.min(root.scrollHeight - root.clientHeight, top));
     const nextTop = clamp(cardPosition - targetOffset);
-    const shift = smoothCardPositionRef.current === null ? 0 : cardPosition - smoothCardPositionRef.current;
-    // 布局位移即时抵消，不能让正在进行的居中动画从挤压后的跳点重新滚回。
+    const currentMasonryDelta = getMasonryScrollDelta(root);
+    const alreadyCompensated = smoothCardPositionRef.current === null
+      ? 0
+      : currentMasonryDelta - smoothMasonryDeltaRef.current;
+    const shift = smoothCardPositionRef.current === null
+      ? 0
+      : (cardPosition - smoothCardPositionRef.current) - alreadyCompensated;
+    // 布局位移即时抵消，不能让正在进行的居中动画从挤压后的跳点重新滚回；
+    // 若瀑布流已先一步按锚点投影过 scrollTop，必须扣除已补偿量避免二次累加位移。
     const shifted = smoothTargetRef.current !== null && Math.abs(shift) > 1;
     if (shifted) root.scrollTo({ top: clamp(root.scrollTop + shift), behavior: 'instant' });
     if (Math.abs(root.scrollTop - nextTop) > 1) {
@@ -79,11 +88,13 @@ export const useGallerySelectionAnchor = (
       if (animate && !shifted && smoothTargetRef.current !== null && Math.abs(smoothTargetRef.current - nextTop) <= 1) return;
       smoothTargetRef.current = animate ? nextTop : null;
       smoothCardPositionRef.current = animate ? cardPosition : null;
+      smoothMasonryDeltaRef.current = animate ? currentMasonryDelta : 0;
       root.scrollTo({ top: nextTop, behavior: animate ? 'smooth' : 'instant' });
       writtenScrollRef.current = animate ? nextTop : root.scrollTop;
     } else if (smoothTargetRef.current !== null) {
       smoothTargetRef.current = null;
       smoothCardPositionRef.current = null;
+      smoothMasonryDeltaRef.current = 0;
       writtenScrollRef.current = root.scrollTop;
     }
   };
@@ -226,6 +237,11 @@ export const useGallerySelectionAnchor = (
         return;
       }
       if (writtenScrollRef.current !== null && Math.abs(root.scrollTop - writtenScrollRef.current) <= 1) return;
+      // 虚拟瀑布流因宽度变化或少量删项同步投影的 scrollTop 属于内部坐标换算，不能当作用户手滚而抹掉锚点。
+      if (isMasonryProgrammaticScroll(root, root.scrollTop)) {
+        writtenScrollRef.current = root.scrollTop;
+        return;
+      }
       if (selectedId === null) {
         anchorRef.current = null;
       } else {

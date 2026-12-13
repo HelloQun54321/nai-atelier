@@ -162,6 +162,33 @@ interface ColumnSlice {
 
 type VirtualItemLookup = (key: string) => { top: number; height: number } | null;
 const virtualItemRegistry = new WeakMap<HTMLElement, Set<VirtualItemLookup>>();
+const programmaticScrollMarks = new WeakMap<HTMLElement, { top: number; until: number }>();
+const programmaticScrollDeltas = new WeakMap<HTMLElement, number>();
+
+/** 读取瀑布流累计已施加的 scrollTop 补偿量，避免选中居中动画重复累加位移。 */
+export const getMasonryScrollDelta = (root: HTMLElement | null): number => (
+  root ? (programmaticScrollDeltas.get(root) ?? 0) : 0
+);
+
+/** 标记本次 scrollTop 改写来自瀑布流内部坐标补偿，避免选中锚点误判为用户手滚或重复偏移。 */
+export const markMasonryProgrammaticScroll = (root: HTMLElement | null, top: number, delta = 0) => {
+  if (!root) return;
+  programmaticScrollMarks.set(root, { top, until: Date.now() + 180 });
+  if (Number.isFinite(delta) && Math.abs(delta) > 0.5) {
+    programmaticScrollDeltas.set(root, (programmaticScrollDeltas.get(root) ?? 0) + delta);
+  }
+};
+
+export const isMasonryProgrammaticScroll = (root: HTMLElement | null, scrollTop: number): boolean => {
+  if (!root) return false;
+  const mark = programmaticScrollMarks.get(root);
+  if (!mark) return false;
+  if (Date.now() > mark.until) {
+    programmaticScrollMarks.delete(root);
+    return false;
+  }
+  return Math.abs(scrollTop - mark.top) <= 2;
+};
 
 /** 供返回锚点与作品选中定位查询离屏虚拟卡片在滚动容器内的坐标。 */
 export const findVirtualMasonryItemMetrics = (
@@ -377,6 +404,9 @@ export const ShortestColumnMasonry = <T,>({
   const committed = useRef({ count: 0, keys: [] as string[], indices: new Map<string, number>(), layout: [] as T[][], placement: new Map<string, number>(), heights: new Map<string, number>(), columnWidth: 0, resetKey });
   const viewedThrough = useRef(-1);
   const removalScrollCompensation = useRef(0);
+  const pendingWidthAnchorRef = useRef<{ key: string; offsetInViewport: number; prevScrollTop: number } | null>(null);
+  const pendingWidthScrollSyncRef = useRef<{ projected: number; prevScrollTop: number } | null>(null);
+  const applyWidthRef = useRef<(width: number) => void>(() => {});
 
   // 首帧同步量宽并记录滚动视口几何：保证第一帧即按真实列宽与可视窗口渲染，不闪「加载更多」。
   useLayoutEffect(() => {
@@ -397,25 +427,113 @@ export const ShortestColumnMasonry = <T,>({
         containerOffsetTop: readContainerOffsetTop(element, root),
       };
     };
+    const captureWidthAnchor = () => {
+      const root = masonryScrollRoot(element);
+      const metrics = prevMetricsRef.current;
+      const layout = committed.current.layout;
+      if (!root || !(root.clientHeight > 0) || !metrics.length || metrics.length !== layout.length) return;
+      const containerOffsetTop = readContainerOffsetTop(element, root);
+      const viewportHeight = root.clientHeight;
+      // 宽度变化瞬间浏览器可能已按新高度 clamp 了 root.scrollTop，必须以旧宽度下最后一次稳定采样的 scrollTop 对照旧高度表。
+      const baseScrollTop = viewportRef.current.root === root && viewportRef.current.viewportHeight > 0
+        ? viewportRef.current.scrollTop
+        : root.scrollTop;
+      if (baseScrollTop <= 1) return;
+
+      const readKey = getItemKeyRef.current;
+      // 优先锚定当前选中或高亮作品，确保开/关详情栏时目标卡片留在原位不卸载、不跟丢。
+      const activeNode = element.querySelector<HTMLElement>(
+        '[data-collection-active="true"][data-gallery-work-id], [data-gallery-work-id][aria-pressed="true"], [data-gallery-work-id][data-active="true"]',
+      );
+      const preferredKey = activeNode?.dataset.galleryWorkId;
+      if (preferredKey) {
+        const colIdx = committed.current.placement.get(preferredKey);
+        if (colIdx !== undefined && layout[colIdx] && metrics[colIdx]) {
+          const itemIdx = layout[colIdx].findIndex(item => readKey(item) === preferredKey);
+          if (itemIdx >= 0) {
+            const cardTop = containerOffsetTop + metrics[colIdx].tops[itemIdx];
+            const cardBottom = containerOffsetTop + metrics[colIdx].bottoms[itemIdx];
+            if (cardBottom >= baseScrollTop - viewportHeight && cardTop <= baseScrollTop + viewportHeight * 2) {
+              pendingWidthAnchorRef.current = { key: preferredKey, offsetInViewport: cardTop - baseScrollTop, prevScrollTop: baseScrollTop };
+              return;
+            }
+          }
+        }
+      }
+
+      // 否则用纯 JS 在旧高度表里找距离视口中线最近的卡片作为锚点，零 DOM 强制回流。
+      const relMid = baseScrollTop - containerOffsetTop + viewportHeight / 2;
+      let bestKey = '';
+      let bestTop = 0;
+      let bestDistance = Number.POSITIVE_INFINITY;
+      for (let colIdx = 0; colIdx < layout.length; colIdx += 1) {
+        const col = layout[colIdx];
+        const colMetrics = metrics[colIdx];
+        if (!col.length || !colMetrics || colMetrics.tops.length !== col.length) continue;
+        let low = 0;
+        let high = col.length - 1;
+        let candidate = 0;
+        while (low <= high) {
+          const mid = (low + high) >> 1;
+          if (colMetrics.tops[mid] <= relMid) { candidate = mid; low = mid + 1; }
+          else high = mid - 1;
+        }
+        for (const idx of [candidate, Math.min(col.length - 1, candidate + 1)]) {
+          const center = (colMetrics.tops[idx] + colMetrics.bottoms[idx]) / 2;
+          const dist = Math.abs(center - relMid);
+          if (dist < bestDistance) {
+            bestDistance = dist;
+            bestKey = readKey(col[idx]);
+            bestTop = containerOffsetTop + colMetrics.tops[idx];
+          }
+        }
+      }
+      if (bestKey) {
+        pendingWidthAnchorRef.current = { key: bestKey, offsetInViewport: bestTop - baseScrollTop, prevScrollTop: baseScrollTop };
+      }
+    };
+    let deferredWidthForSidebar = false;
     const applyWidth = (width: number) => {
       // 详情覆盖或 keep-alive 隐藏时宽度为 0；保留已有卡片，避免清空列表及滚动锚点。
       if (width <= 0) return;
       const firstMeasurement = latestWidth.current === 0;
+      const widthChanged = !firstMeasurement && Math.abs(width - latestWidth.current) > 1;
+      const isVirtualized = Boolean(lastSlicesRef.current);
+      if (widthChanged && isVirtualized && isSidebarTransitioning()) {
+        deferredWidthForSidebar = true;
+        return;
+      }
+      if (widthChanged && isVirtualized) {
+        captureWidthAnchor();
+      }
       latestWidth.current = width;
       syncViewportSample();
-      // 固定分列时由 CSS 连续伸缩；保留最新宽度供增删内容使用，不逐帧重渲染整批卡片。
-      if (firstMeasurement) setContainerWidth(width);
-      else if (!stableColumns) {
+      // 仅在真正启用虚拟切片（存在离屏 paddingTop/paddingBottom）时同步宽度，
+      // 保证开/关详情栏时同帧投影 scrollTop 与高度表，避免后续无关重渲染突然卸载整屏卡片；
+      // 未虚拟化的短列表或侧栏动画期继续由 CSS 连续伸缩，零额外重渲染。
+      if (firstMeasurement) {
+        setContainerWidth(width);
+      } else if (!stableColumns || (widthChanged && isVirtualized)) {
         setContainerWidth(previous => (Math.abs(previous - width) > 0.5 ? width : previous));
       }
     };
+    applyWidthRef.current = applyWidth;
     applyWidth(element.clientWidth || element.getBoundingClientRect().width);
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => {
       applyWidth(entries[0]?.contentRect.width ?? 0);
     });
     observer?.observe(element);
-    return () => observer?.disconnect();
-  }, [stableColumns]);
+    const unsubscribeSidebarWidth = subscribeSidebarTransition(active => {
+      if (!active && deferredWidthForSidebar) {
+        deferredWidthForSidebar = false;
+        applyWidth(element.clientWidth || element.getBoundingClientRect().width);
+      }
+    });
+    return () => {
+      observer?.disconnect();
+      unsubscribeSidebarWidth();
+    };
+  }, [stableColumns, virtualize]);
 
   // 请求列数：决定网格轨道数与列宽，防御 NaN/Infinity/<1 后至少为 1
   const requestedColumns = Number.isFinite(columns) ? Math.max(1, Math.floor(columns)) : 1;
@@ -425,11 +543,6 @@ export const ShortestColumnMasonry = <T,>({
   // 列宽必须按 requestedColumns 计算：少图分组不能通过减少轨道数来放大卡片
   const columnWidth =
     containerWidth > 0 ? (latestWidth.current - (requestedColumns - 1) * gap) / requestedColumns : 0;
-
-  if (columnWidth > 0 && Math.abs(columnWidth - measuredWidthRef.current) > 1) {
-    measuredWidthRef.current = columnWidth;
-    measuredHeightsRef.current.clear();
-  }
 
   const computed = useMemo(() => {
     const readKey = getItemKeyRef.current;
@@ -524,6 +637,24 @@ export const ShortestColumnMasonry = <T,>({
     return { layout, placement, keys, indices, heights: new Map(keys.map(key => [key, heights.get(key) ?? committed.current.heights.get(key)!])), columnWidth, count: usedColumns, resetKey };
   }, [items, usedColumns, estimateItemHeight, columnWidth, stableColumns, getItemKey, gap, resetKey]);
 
+  if (columnWidth > 0 && measuredWidthRef.current > 0 && Math.abs(columnWidth - measuredWidthRef.current) > 1) {
+    // 宽度变化时按新旧宽度下的真实估高比值缩放实测高度，精确适配磨砂底栏(+2px)与常规信息栏(+70px)，消除累计偏移。
+    const scale = columnWidth / measuredWidthRef.current;
+    const oldEstimates = committed.current.heights;
+    const newEstimates = computed.heights;
+    measuredHeightsRef.current.forEach((oldHeight, key) => {
+      const oldEst = oldEstimates.get(key);
+      const newEst = newEstimates.get(key);
+      const scaled = oldEst && oldEst > 0 && newEst && newEst > 0
+        ? oldHeight * (newEst / oldEst)
+        : oldHeight * scale;
+      measuredHeightsRef.current.set(key, Math.max(24, scaled));
+    });
+    measuredWidthRef.current = columnWidth;
+  } else if (columnWidth > 0 && measuredWidthRef.current === 0) {
+    measuredWidthRef.current = columnWidth;
+  }
+
   const columnMetrics = useMemo<ColumnMetrics[]>(() => {
     void measureRevision;
     const readKey = getItemKeyRef.current;
@@ -548,9 +679,30 @@ export const ShortestColumnMasonry = <T,>({
   }, [computed, gap, measureRevision]);
 
   const vpNow = viewportRef.current;
+  let effectiveScrollTop = vpNow.scrollTop;
+  const pendingWidthAnchor = pendingWidthAnchorRef.current;
+  if (pendingWidthAnchor && virtualize && columnWidth > 0 && vpNow.viewportHeight > 0) {
+    const readKey = getItemKeyRef.current;
+    const colHint = computed.placement.get(pendingWidthAnchor.key);
+    const candidateCols = colHint !== undefined ? [colHint] : computed.layout.map((_, idx) => idx);
+    for (const colIdx of candidateCols) {
+      const col = computed.layout[colIdx];
+      const colMetrics = columnMetrics[colIdx];
+      if (!col || !colMetrics) continue;
+      const itemIdx = col.findIndex(item => readKey(item) === pendingWidthAnchor.key);
+      if (itemIdx >= 0) {
+        const projected = Math.max(0, vpNow.containerOffsetTop + colMetrics.tops[itemIdx] - pendingWidthAnchor.offsetInViewport);
+        effectiveScrollTop = projected;
+        pendingWidthScrollSyncRef.current = { projected, prevScrollTop: pendingWidthAnchor.prevScrollTop };
+        break;
+      }
+    }
+    pendingWidthAnchorRef.current = null;
+  }
+
   const effectiveSlices = computeSlicesForViewport(
     columnMetrics,
-    vpNow.scrollTop,
+    effectiveScrollTop,
     vpNow.viewportHeight,
     vpNow.containerOffsetTop,
     items.length,
@@ -567,6 +719,28 @@ export const ShortestColumnMasonry = <T,>({
 
   useEffect(() => { if (columnWidth > 0) committed.current = computed; }, [computed, columnWidth]);
 
+  // 宽度变化引发的总高缩放：绘制前同步将 scrollTop 投影到同一锚点的新坐标，眼前卡片零卸载、零跳屏。
+  useLayoutEffect(() => {
+    const syncPayload = pendingWidthScrollSyncRef.current;
+    if (syncPayload === null) return;
+    pendingWidthScrollSyncRef.current = null;
+    const root = masonryScrollRoot(containerRef.current);
+    if (!root || !(root.clientHeight > 0)) return;
+    const clamped = Math.max(0, Math.min(Math.max(0, root.scrollHeight - root.clientHeight), syncPayload.projected));
+    if (Math.abs(root.scrollTop - clamped) > 1) {
+      root.scrollTop = clamped;
+    }
+    const totalDelta = root.scrollTop - syncPayload.prevScrollTop;
+    if (Math.abs(totalDelta) > 1) {
+      markMasonryProgrammaticScroll(root, root.scrollTop, totalDelta);
+    }
+    viewportRef.current = {
+      ...viewportRef.current,
+      root,
+      scrollTop: root.scrollTop,
+    };
+  }, [columnWidth, computed]);
+
   // 少量删除后回填滚动位置：被删卡片原本在视口上方时，内容变短会让整页看起来往上跳。
   useLayoutEffect(() => {
     const delta = removalScrollCompensation.current;
@@ -574,7 +748,10 @@ export const ShortestColumnMasonry = <T,>({
     removalScrollCompensation.current = 0;
     const root = masonryScrollRoot(containerRef.current);
     if (!root) return;
-    root.scrollTop = Math.max(0, root.scrollTop - delta);
+    const prevTop = root.scrollTop;
+    const nextTop = Math.max(0, prevTop - delta);
+    root.scrollTop = nextTop;
+    markMasonryProgrammaticScroll(root, root.scrollTop, root.scrollTop - prevTop);
   }, [computed]);
 
   // 注册虚拟坐标查询，供返回锚点与作品居中定位在目标卡被虚拟卸载时直接跳至精确位置。
@@ -630,6 +807,13 @@ export const ShortestColumnMasonry = <T,>({
       const current = committed.current;
       const metrics = columnMetricsRef.current;
       if (root && root.clientHeight > 0) {
+        // 若容器宽度刚因开/关详情栏变化且 scroll 事件抢在 ResizeObserver 之前触发，
+        // 必须先按旧宽度锚点同步新宽度，绝不能拿新宽度 clamp 后的 scrollTop 去套旧高度表卸载旁边几列。
+        const liveWidth = element.clientWidth || element.getBoundingClientRect().width;
+        if (liveWidth > 0 && latestWidth.current > 0 && Math.abs(liveWidth - latestWidth.current) > 1 && Boolean(lastSlicesRef.current)) {
+          applyWidthRef.current(liveWidth);
+          return;
+        }
         const scrollTop = root.scrollTop;
         const viewportHeight = root.clientHeight;
         const containerOffsetTop = readContainerOffsetTop(element, root);
@@ -753,6 +937,9 @@ export const ShortestColumnMasonry = <T,>({
         const key = readKey(item);
         disposers.push(observeResize(cardEl, entry => {
           if (isSidebarTransitioning()) return;
+          // 容器宽度刚切换且尚未同步到 latestWidth 时跳过本次实测，避免新宽度高度被二次等比缩放。
+          const liveWidth = element.clientWidth || element.getBoundingClientRect().width;
+          if (liveWidth > 0 && latestWidth.current > 0 && Math.abs(liveWidth - latestWidth.current) > 1) return;
           const boxHeight = entry?.borderBoxSize?.[0]?.blockSize
             ?? entry?.contentRect?.height
             ?? cardEl.getBoundingClientRect().height;

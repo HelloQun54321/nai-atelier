@@ -22,10 +22,18 @@ export const ImageActivityProvider: React.FC<React.PropsWithChildren<{ active: b
 
 const MAX_LOADED_IMAGE_CACHE = 4000;
 const loadedImageUrls = new Set<string>();
+const loadedDisplayBySourceKey = new Map<string, { url: string; variantWidth: number }>();
+
+const buildLoadedSourceKey = (
+  src: string,
+  thumbnailVariant?: string,
+  previewTransform?: string,
+  pin?: boolean,
+): string => `${src}\0${thumbnailVariant || ''}\0${previewTransform || ''}\0${pin ? '1' : '0'}`;
 
 const isImageUrlLoaded = (url: string): boolean => Boolean(url) && !url.startsWith('blob:') && loadedImageUrls.has(url);
 
-const markImageUrlLoaded = (url: string) => {
+const markImageUrlLoaded = (url: string, sourceKey?: string, variantWidth = 0) => {
   if (!url || url.startsWith('blob:')) return;
   loadedImageUrls.delete(url);
   loadedImageUrls.add(url);
@@ -33,14 +41,39 @@ const markImageUrlLoaded = (url: string) => {
     const oldest = loadedImageUrls.values().next().value;
     if (oldest !== undefined) loadedImageUrls.delete(oldest);
   }
+  if (sourceKey) {
+    loadedDisplayBySourceKey.delete(sourceKey);
+    loadedDisplayBySourceKey.set(sourceKey, { url, variantWidth });
+    if (loadedDisplayBySourceKey.size > MAX_LOADED_IMAGE_CACHE) {
+      const oldestKey = loadedDisplayBySourceKey.keys().next().value;
+      if (oldestKey !== undefined) loadedDisplayBySourceKey.delete(oldestKey);
+    }
+  }
 };
 
-const forgetImageUrlLoaded = (url: string) => {
+const forgetImageUrlLoaded = (url: string, sourceKey?: string) => {
   if (url) loadedImageUrls.delete(url);
+  if (sourceKey && loadedDisplayBySourceKey.get(sourceKey)?.url === url) {
+    loadedDisplayBySourceKey.delete(sourceKey);
+  }
+};
+
+const resolveCachedLoadedDisplay = (
+  src: string,
+  thumbnailVariant?: string,
+  previewTransform?: string,
+  pin?: boolean,
+  viewActive = true,
+): { url: string; variantWidth: number } | null => {
+  if (!viewActive || !src || isMobileViewport()) return null;
+  const entry = loadedDisplayBySourceKey.get(buildLoadedSourceKey(src, thumbnailVariant, previewTransform, pin));
+  if (!entry || !isImageUrlLoaded(entry.url)) return null;
+  return entry;
 };
 
 export const clearLoadedImageCache = () => {
   loadedImageUrls.clear();
+  loadedDisplayBySourceKey.clear();
 };
 
 interface SmartImageProps {
@@ -81,13 +114,22 @@ export const SmartImage: React.FC<SmartImageProps> = React.memo(({
   const viewActive = useContext(ImageActivityContext);
   const containerRef = useRef<HTMLDivElement>(null);
   const onErrorRef = useRef(onError);
-  const [activatedSrc, setActivatedSrc] = useState('');
-  const [displaySrc, setDisplaySrc] = useState('');
-  const displaySrcRef = useRef('');
-  const [variantWidth, setVariantWidth] = useState(() => ratchetVariantWidth(0, 160 * Math.max(1, window.devicePixelRatio || 1)));
+  const sourceCacheKey = buildLoadedSourceKey(src, thumbnailVariant, previewTransform, pin);
+  const initialCachedRef = useRef<{ url: string; variantWidth: number } | null | undefined>(undefined);
+  if (initialCachedRef.current === undefined) {
+    initialCachedRef.current = resolveCachedLoadedDisplay(src, thumbnailVariant, previewTransform, pin, viewActive);
+  }
+  const initialCached = initialCachedRef.current;
+  const [activatedSrc, setActivatedSrc] = useState(() => (initialCached ? src : ''));
+  const [displaySrc, setDisplaySrc] = useState(() => initialCached?.url ?? '');
+  const displaySrcRef = useRef(initialCached?.url ?? '');
+  const [variantWidth, setVariantWidth] = useState(() => {
+    const base = ratchetVariantWidth(0, 160 * Math.max(1, window.devicePixelRatio || 1));
+    return initialCached && initialCached.variantWidth > base ? initialCached.variantWidth : base;
+  });
   const variantFloorRef = useRef(variantWidth);
-  const [loaded, setLoaded] = useState(false);
-  const [lastLoadedSrc, setLastLoadedSrc] = useState('');
+  const [loaded, setLoaded] = useState(() => Boolean(initialCached));
+  const [lastLoadedSrc, setLastLoadedSrc] = useState(() => initialCached?.url ?? '');
   const [failed, setFailed] = useState(false);
   const [useOriginal, setUseOriginal] = useState(false);
   const [retryToken, setRetryToken] = useState(0);
@@ -95,6 +137,7 @@ export const SmartImage: React.FC<SmartImageProps> = React.memo(({
   const [upgradeDisplaySrc, setUpgradeDisplaySrc] = useState('');
   const [upgradeLoaded, setUpgradeLoaded] = useState(false);
   const [upgradeFailed, setUpgradeFailed] = useState(false);
+  const previousResetDepsRef = useRef({ src, previewTransform, retryToken });
 
   useEffect(() => { onErrorRef.current = onError; }, [onError]);
 
@@ -134,13 +177,32 @@ export const SmartImage: React.FC<SmartImageProps> = React.memo(({
   // 切走时保留已显示的 <img>（display:none 不产生任何流量），切回瞬时完整呈现，
   // 不再整列表闪现"加载中"；图片字节本就走浏览器/网关的永久缓存。
   useEffect(() => {
+    const prev = previousResetDepsRef.current;
+    if (prev.src === src && prev.previewTransform === previewTransform && prev.retryToken === retryToken) {
+      return;
+    }
+    previousResetDepsRef.current = { src, previewTransform, retryToken };
+    const cached = retryToken === 0 ? resolveCachedLoadedDisplay(src, thumbnailVariant, previewTransform, pin, viewActive) : null;
+    if (cached) {
+      if (cached.variantWidth > variantFloorRef.current) {
+        variantFloorRef.current = cached.variantWidth;
+        setVariantWidth(cached.variantWidth);
+      }
+      displaySrcRef.current = cached.url;
+      setDisplaySrc(cached.url);
+      setActivatedSrc(src);
+      setLoaded(true);
+      setFailed(false);
+      setUseOriginal(false);
+      return;
+    }
     setLoaded(false);
     setFailed(false);
     setUseOriginal(false);
     setDisplaySrc('');
     displaySrcRef.current = '';
     setActivatedSrc('');
-  }, [src, previewTransform, retryToken]);
+  }, [src, previewTransform, retryToken, thumbnailVariant, pin, viewActive]);
 
   // 懒加载激活：仅在页面可见时挂载共享观察器；隐藏期间不激活任何新图片。
   useEffect(() => {
@@ -269,7 +331,7 @@ export const SmartImage: React.FC<SmartImageProps> = React.memo(({
   }, [upgradeActivated, upgradeTarget, upgradeVariant, previewTransform, retryToken]);
 
   const handleImageError = () => {
-    forgetImageUrlLoaded(displaySrcRef.current);
+    forgetImageUrlLoaded(displaySrcRef.current, sourceCacheKey);
     if (!useOriginal && canUseMediaGateway(src)) {
       setUseOriginal(true);
       return;
@@ -294,7 +356,7 @@ export const SmartImage: React.FC<SmartImageProps> = React.memo(({
           className={`${className} ${loaded || (showRetained && imageSrc === lastLoadedSrc) ? 'opacity-100' : 'opacity-0'} ${imageSrc !== displaySrc ? 'absolute inset-0 pointer-events-none' : ''}`}
           onLoad={event => {
             if (imageSrc !== displaySrc) return;
-            if (event.currentTarget.naturalWidth > 0) markImageUrlLoaded(displaySrc);
+            if (event.currentTarget.naturalWidth > 0) markImageUrlLoaded(displaySrc, sourceCacheKey, variantFloorRef.current);
             setLoaded(true);
             if (retainWhileLoading) setLastLoadedSrc(displaySrc);
             onLoad?.(event);
