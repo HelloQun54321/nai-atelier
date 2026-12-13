@@ -1,4 +1,5 @@
 ## 2026-12-13
+- 优化 Windows 传统控制台启动窗口尺寸（`NaiPromptManager.bat`）：在非 Windows Terminal 环境下自动收紧为 `64 × 28` 紧凑窗口，刚好贴合启动日志显示区（保留原有英文头与完整中文状态输出）。
 - 修复直驱 Miniflare 5 秒空闲连接竞态与缩略图后台对账潜在卡顿：
   - `scripts/miniflare-worker.mjs` 在 `ensureLoopbackKeepAlivePatch()` 中补齐 `Module.syncBuiltinESMExports()`，确保 ESM 导入的 Miniflare 内部回环服务器正确应用 `keepAliveTimeout = 0`，避免与网关 15 秒连接池在 5 秒空闲临界点碰撞引发偶发图片加载超时；
   - `scripts/gateway-thumbnail-cache.mjs` 将 `reconcileDisk()` 孤儿清理优化为纯 `O(N)` 集合比对并按 64 个文件分片 `setImmediate` 让出事件循环，杜绝大缓存目录下清理阻塞主线程。

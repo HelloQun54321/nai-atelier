@@ -9,6 +9,7 @@ rem Strip trailing backslash if present
 if "%PROJECT_DIR:~-1%"=="\" set "PROJECT_DIR=%PROJECT_DIR:~0,-1%"
 
 title NAI Atelier Launcher
+if not defined WT_SESSION mode con: cols=64 lines=28 >nul 2>nul
 
 cls
 echo ========================================
