@@ -1133,13 +1133,13 @@ html:root .chain-editor-workspace .workspace-mode-tabs[data-topbar-collapsed='tr
   .chain-editor-workspace { --lab-tabs-height: 36px; --lab-tabs-padding: 2px; }
   .chain-editor-workspace[data-lab-tabs-inline='true'] { --lab-tabs-height: 0px; }
   .workspace-mode-tabs:not([data-inline-header='true']) { width: var(--lab-tabs-width, calc(50% - 1.5rem)); height: var(--lab-tabs-height); margin-left: var(--lab-tabs-left, .75rem); margin-top: calc(-1 * var(--lab-tabs-chrome-gap, 0px)); margin-bottom: calc(var(--lab-tabs-chrome-gap, 0px) - var(--lab-tabs-height)); }
-  /* 桌面分区内联进顶栏后零多余底板与边距，释放一整行提示词与画布高度。 */
+  /* 桌面分区内联进顶栏后均分铺满左半区剩余宽度，零多余底板与边距。 */
   html:root .chain-editor-workspace .workspace-mode-tabs[data-inline-header='true'] {
-    width: auto !important;
+    width: 100% !important;
     height: auto !important;
     margin: 0 !important;
     padding: 0 !important;
-    gap: 2px !important;
+    gap: 4px !important;
     border: 0 !important;
     border-radius: 0 !important;
     background: transparent !important;
@@ -1148,7 +1148,7 @@ html:root .chain-editor-workspace .workspace-mode-tabs[data-topbar-collapsed='tr
   html:root .chain-editor-workspace .workspace-mode-tabs[data-inline-header='true'] > button {
     min-height: 0;
     height: calc(var(--workspace-toolbar-control-height, 34px) - 2px);
-    padding-inline: 10px;
+    padding-inline: 6px;
     border-radius: max(6px, calc(var(--workspace-control-radius, 10px) - 2px));
     font-size: .8125rem;
     font-weight: 500;
@@ -1275,7 +1275,7 @@ html:root .chain-editor-workspace .workspace-mode-tabs[data-topbar-collapsed='tr
   /* 并列工作区的顶栏仍左右等分，仅收紧留白，让四模式与两排导航留在编辑列。 */
   .agent-panel-docked .chain-editor-header { padding-inline: .5rem; }
   .agent-panel-docked .chain-editor-header-main { padding-right: 0; }
-  .agent-panel-docked .chain-editor-header .generation-mode-nav > button { padding-inline: 0; }
+  .agent-panel-docked .chain-editor-header .generation-mode-nav[data-mode-chrome='segmented'] > button { padding-inline: 0; }
 
   /* 窄预览保留完整生成按钮，左右外挂翼移到下一行居中排布，不在图片两侧溢出。 */
   .agent-panel-docked .chain-editor-preview .generation-count-control {

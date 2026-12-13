@@ -72,9 +72,9 @@ export const LabEditorTabs = <T extends string,>({ value, options, onChange, loc
       aria-label={t('编辑分区')}
       data-inline-header={inlineInHeader ? 'true' : undefined}
       data-topbar-collapsed={collapsed ? 'true' : undefined}
-      style={inlineInHeader ? undefined : { gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
+      style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
       className={inlineInHeader
-        ? 'workspace-mode-tabs workspace-mode-tabs--inline flex flex-none items-center gap-0.5'
+        ? 'workspace-mode-tabs workspace-mode-tabs--inline grid w-full min-w-0 items-center gap-1'
         : 'workspace-mode-tabs appearance-segmented relative z-30 grid h-11 flex-none border-b border-gray-200 bg-gray-100/90 dark:border-gray-800 dark:bg-gray-900/90'}
     >
       {options.map(([key, label], index) => (
@@ -94,7 +94,7 @@ export const LabEditorTabs = <T extends string,>({ value, options, onChange, loc
             navRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
           }}
           className={inlineInHeader
-            ? `relative inline-flex h-[30px] flex-none items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-[13px] transition focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-indigo-500 xl:px-3 ${value === key ? 'bg-indigo-50 font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200' : 'font-medium text-gray-600 hover:bg-gray-100/90 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800/80 dark:hover:text-white'}`
+            ? `relative inline-flex h-[30px] min-w-0 w-full items-center justify-center gap-1 whitespace-nowrap rounded-lg px-1.5 text-[13px] transition focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-indigo-500 ${value === key ? 'bg-indigo-50 font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200' : 'font-medium text-gray-600 hover:bg-gray-100/90 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800/80 dark:hover:text-white'}`
             : `relative inline-flex min-w-0 items-center justify-center gap-1 rounded-lg text-sm font-bold focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-indigo-500 ${value === key ? 'bg-white text-indigo-600 shadow-sm dark:bg-gray-800 dark:text-indigo-300' : 'text-gray-500 dark:text-gray-400'}`}
         >
           <span className="truncate">{t(label)}</span>
