@@ -139,7 +139,7 @@ export const prepareLocalServerLaunch = async (projectDir, { port = LOCAL_LAUNCH
     if (identity.phase !== 'running') throw new Error('无法确认原实例状态，已停止重复启动，请检查原窗口');
     log('正在重启当前项目的本地服务（会结束原服务上的未完成任务）...');
     const pid = await restart(projectDir, { port, identityPath: launcherPath, expectedPid: identity.pid, fetchImpl, portBusy });
-    log(`原服务进程 ${pid} 已停止，将构建并启动最新版本。`);
+    log(`原服务进程 ${pid} 已停止，正在准备启动最新版本。`);
     // 原实例停止后仍须原子争用，不能让同时点击的两个启动器都继续构建。
     try { guard = await reserve(projectDir, port); }
     catch (error) { if (error.code !== 'EADDRINUSE') throw error; log('另一个启动器已接管启动，本窗口结束。'); return null; }
@@ -148,7 +148,7 @@ export const prepareLocalServerLaunch = async (projectDir, { port = LOCAL_LAUNCH
     if (await portBusy(servicePort)) {
       log('正在检查并重启当前项目的已有服务（会结束原服务上的未完成任务）...');
       const pid = await restart(projectDir, { port: servicePort, fetchImpl, portBusy });
-      log(`原服务进程 ${pid} 已停止，将构建并启动最新版本。`);
+      log(`原服务进程 ${pid} 已停止，正在准备启动最新版本。`);
     }
     if (await portBusy(servicePort)) throw new Error(`${servicePort} 端口尚未释放，已停止继续启动，请检查原窗口`);
     return guard;

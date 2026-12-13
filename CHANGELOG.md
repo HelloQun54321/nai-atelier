@@ -1,4 +1,5 @@
 ## 2026-12-13
+- 优化本地启动器终端日志：过滤 wrangler 因启动期防卡死假代理触发的无害 `Proxy environment variables detected` 黄色警告（`NAI_WRANGLER_LOG=all` 仍完整透传），并将重启提示文案调整为「正在准备启动最新版本」，避免与随后的「代码未变化，跳过构建」自相矛盾。
 - 修复 Cloudflare Workers（workerd）本地启动报 `Disallowed operation called within global scope` 导致服务异常退出的问题：将 `services/workspaceSync.ts` 的 `originWindowId` 改为首次收发时惰性初始化，避免模块顶层全局作用域调用 `createUuid()`，并补充防回归单测。
 
 ## 2026-12-12

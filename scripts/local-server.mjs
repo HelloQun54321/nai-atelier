@@ -252,26 +252,28 @@ function cleanupStaleWranglerLogs() {
 }
 
 /**
- * 隐藏 wrangler 高频请求日志（[wrangler:info] GET/POST/...），保留横幅、Ready 与错误。
+ * 隐藏 wrangler 高频请求日志（[wrangler:info] GET/POST/...）与已知的假代理提示，保留横幅、Ready 与真实错误。
  */
-function quietWranglerRequests(stream, seen = {}) {
+function quietWranglerOutput(stream, target, seen = {}) {
   const rl = createInterface({ input: stream });
   rl.on('line', line => {
     // 看门狗据此判断 wrangler 是否活过启动期：黑洞特征是长时间零输出，
     // 因此任意一行输出（含 Proxy 提示、banner、Ready）都视为进程活着。
     seen.value = true;
-    if (/^\[wrangler:info\] (GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD) /.test(line)) return;
-    process.stdout.write(`${line}\n`);
+    const plain = line.replace(/\x1b\[[0-9;]*m/g, '').trim();
+    if (/^\[wrangler:info\] (GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD) /.test(plain)) return;
+    if (plain.includes("Proxy environment variables detected. We'll use your proxy for fetch requests.")) return;
+    target.write(`${line}\n`);
   });
 }
 
-// NAI_WRANGLER_LOG=all：仍然必须持续消费 stdout 并推进看门狗标记，
+// NAI_WRANGLER_LOG=all：仍然必须持续消费输出管道并推进看门狗标记，
 // 否则 64KB 管道缓冲写满后 wrangler 阻塞假死、看门狗误判后杀掉健康进程。
-function fullWranglerLog(stream, seen = {}) {
+function fullWranglerLog(stream, target, seen = {}) {
   const rl = createInterface({ input: stream });
   rl.on('line', line => {
     seen.value = true;
-    process.stdout.write(`${line}\n`);
+    target.write(`${line}\n`);
   });
 }
 
@@ -448,10 +450,15 @@ async function startServer() {
   console.log('\x1b[36m核心页面服务正在启动，请稍候（需恢复本地 D1/R2 存储，数据量越大耗时越长）...\x1b[0m');
   const wranglerSeen = { value: false };
   const spawnWrangler = () => {
-    const child = spawn(process.execPath, ['--no-warnings', '--experimental-vm-modules', '--require', resolvePath(APP_ROOT, 'scripts/wrangler-local-transport.cjs'), wranglerCli, ...args], { stdio: ['inherit', 'pipe', 'inherit'], shell: false, env: { ...process.env, ...wranglerEnv } });
-    // 默认过滤高频请求日志；NAI_WRANGLER_LOG=all 透传完整输出（仍持续消费管道并推进看门狗）
-    if (process.env.NAI_WRANGLER_LOG === 'all') fullWranglerLog(child.stdout, wranglerSeen);
-    else quietWranglerRequests(child.stdout, wranglerSeen);
+    const child = spawn(process.execPath, ['--no-warnings', '--experimental-vm-modules', '--require', resolvePath(APP_ROOT, 'scripts/wrangler-local-transport.cjs'), wranglerCli, ...args], { stdio: ['inherit', 'pipe', 'pipe'], shell: false, env: { ...process.env, ...wranglerEnv } });
+    // 默认过滤高频请求日志与已知假代理提示；NAI_WRANGLER_LOG=all 透传完整输出（仍持续消费管道并推进看门狗）
+    if (process.env.NAI_WRANGLER_LOG === 'all') {
+      fullWranglerLog(child.stdout, process.stdout, wranglerSeen);
+      fullWranglerLog(child.stderr, process.stderr, wranglerSeen);
+    } else {
+      quietWranglerOutput(child.stdout, process.stdout, wranglerSeen);
+      quietWranglerOutput(child.stderr, process.stderr, wranglerSeen);
+    }
     child.on('error', (err) => {
       console.error('\x1b[31m启动失败:\x1b[0m', err.message);
       cleanup();
