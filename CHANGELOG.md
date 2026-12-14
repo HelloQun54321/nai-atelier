@@ -1,4 +1,5 @@
 ## 2026-12-14
+- 为全站桌面目录 / 分类侧栏补齐丝滑推拉动效并消除过渡期瀑布流洗牌跳滚（`components/DirectoryTreeNavigation.tsx`、`components/InspirationGallery.tsx`、`components/StyleRollPage.tsx`、`components/ShortestColumnMasonry.tsx`、`components/ChainList.tsx`、`components/roll/StyleRollGallery.tsx`、`components/PixivGallery.tsx`、`components/GenHistory.tsx`、`index.css`）：风格串、角色库、画师库、提示词库、收藏库与 Roll 串的左侧目录侧栏由 0ms 硬切改为 `200ms` 宽度推拉 + 定宽内层轻滑淡入淡出（文字不折行挤压），接入 `sidebarTransition` 过渡护航；同步补齐风格串/Roll/Pixiv/历史瀑布流的 `stableColumns` 并在动画结束时按当前屏幕真实卡片坐标精准锚定滚动位置，彻底消除换列闪烁与二次跳滚。
 - 清理顶栏两处视觉干扰项（`components/DesignSystem.tsx`、`components/ListJumpButton.tsx`、`components/LabEditorTabs.tsx`、`components/themeDetails.css`、`index.css`、`App.tsx`）：
   - **移除顶栏正中 `^` 收起小箭头**：去除压在搜索框与玻璃接缝正中的冗余折叠把手及残留样式，整条顶栏更干净连贯；
   - **优化分页跳页按钮视觉**：AITag、Danbooru 与历史记录的跳页入口移除易误解为标签符号的 `#`，改为更自明的 `第 X / Y 页 ▾`（窄屏显示紧凑 `PX ▾`）；

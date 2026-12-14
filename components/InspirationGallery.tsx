@@ -7,6 +7,7 @@ import { db } from '../services/dbService';
 import { MobileBottomSheet, MobileOverflowMenu } from './MobileUI';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { DirectoryTreeNavigation } from './DirectoryTreeNavigation';
+import { beginSidebarTransition, endSidebarTransition } from '../services/sidebarTransition';
 import { DirectoryTreeChecklist } from './DirectoryTreeChecklist';
 import { DirectoryNodeDialog } from './DirectoryNodeDialog';
 import { SelectionActionMenu } from './SelectionActionMenu';
@@ -94,6 +95,7 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
       setMobileNavigationOpen(previous => !previous);
       return;
     }
+    beginSidebarTransition(240);
     setNavigationExpanded(previous => {
       const next = !previous;
       try { localStorage.setItem('nai-collection-navigation-expanded', String(next)); } catch { /* 本端偏好不可写时仍可收展。 */ }
@@ -782,8 +784,20 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
       </MobileBottomSheet>
     </ImagePreviewPortal>
     <div data-workspace-body className="flex min-h-0 flex-1">
-      <aside id={navigationId} hidden={!navigationExpanded} aria-label={t('收藏分类')} className={navigationExpanded ? "workspace-fixed-pane workspace-category-navigation appearance-panel min-h-0 hidden w-52 flex-none overflow-hidden border-r border-gray-200 p-3 dark:border-gray-800 md:flex md:flex-col" : "hidden"}>
-        {navigationExpanded && renderNavigation()}
+      <aside
+        id={navigationId}
+        aria-label={t('收藏分类')}
+        aria-hidden={!navigationExpanded || undefined}
+        inert={!navigationExpanded || undefined}
+        data-expanded={navigationExpanded ? 'true' : 'false'}
+        onTransitionEnd={event => {
+          if (event.target === event.currentTarget && event.propertyName === 'width') endSidebarTransition();
+        }}
+        className="workspace-fixed-pane workspace-category-navigation workspace-category-drawer appearance-panel hidden min-h-0 w-52 flex-none overflow-hidden border-r border-gray-200 dark:border-gray-800 md:flex md:flex-col"
+      >
+        <div className="workspace-category-drawer__inner flex h-full min-h-0 w-52 flex-col p-3">
+          {renderNavigation()}
+        </div>
       </aside>
 
       <div className={`aitag-split relative grid min-h-0 min-w-0 flex-1 grid-cols-1 ${openedGroup ? 'lg:grid-cols-[minmax(0,1fr)_460px]' : ''}`}>

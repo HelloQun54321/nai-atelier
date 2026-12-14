@@ -391,8 +391,8 @@ describe('文件夹区域与弹窗生命周期', () => {
     const props = { chains: [makeChain('a'), makeChain('b')], type: 'style' as const, onCreate: vi.fn(), onSelect: vi.fn(), onDelete: vi.fn(), onRefresh: vi.fn(), onUpdateChain: vi.fn(), isLoading: false, notify: vi.fn() };
     const view = render(<ChainList {...props} />);
     expect(screen.queryByLabelText('风格串文件夹')).toBeTruthy();
-    expect(screen.getByLabelText('风格串文件夹').className).toBe('hidden');
-    expect(screen.getByLabelText('风格串文件夹').hidden).toBe(true);
+    expect(screen.getByLabelText('风格串文件夹').getAttribute('data-expanded')).toBe('false');
+    expect(screen.getByLabelText('风格串文件夹').getAttribute('aria-hidden')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
     await waitFor(() => expect((screen.getByRole('button', { name: '新建文件夹' }) as HTMLButtonElement).disabled).toBe(false));
     const navigation = screen.getByLabelText('风格串文件夹');
@@ -401,8 +401,8 @@ describe('文件夹区域与弹窗生命周期', () => {
     expect(navigation.nextElementSibling?.classList.contains('workspace-scroll-viewport')).toBe(true);
     await choose('root');
     fireEvent.click(screen.getByRole('button', { name: '收起文件夹' }));
-    expect(navigation.hidden).toBe(true);
-    expect(navigation.className).toBe('hidden');
+    expect(navigation.getAttribute('data-expanded')).toBe('false');
+    expect(navigation.getAttribute('aria-hidden')).toBe('true');
     expect(screen.getByRole('button', { name: '展开文件夹' }).title).toContain('画风实验');
     expect(screen.queryByRole('button', { name: '打开风格串：风格 b' })).toBeNull();
     expect(localStorage.getItem('nai-style-folders-expanded')).toBe('false');

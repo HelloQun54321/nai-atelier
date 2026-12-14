@@ -52,7 +52,8 @@ it('目录导航沿用文件夹布局，父目录含后代计数去重，全部�
   expect(viewport.classList.contains('directory-tree-scroll-viewport')).toBe(true);
   expect(viewport.className).toContain('md:overflow-y-auto');
   const header = screen.getByText('提示词目录').closest('.directory-tree-header');
-  expect(header?.parentElement).toBe(aside);
+  expect(aside.contains(header)).toBe(true);
+  expect(header?.parentElement).toBe(viewport.parentElement);
   expect(viewport.contains(header)).toBe(false);
   expect(describedCount(screen.getByRole('button', { name: '全部' }))).toBe('6');
   expect(describedCount(screen.getByRole('button', { name: '未归类' }))).toBe('3');

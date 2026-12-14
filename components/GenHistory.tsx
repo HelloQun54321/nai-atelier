@@ -1496,6 +1496,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                             </div>}
                             {imageDisplay.layout === 'masonry' ? (
                               <ShortestColumnMasonry
+                                stableColumns
                                 items={group.items}
                                 columns={masonryColumns}
                                 getItemKey={getHistoryItemKey}

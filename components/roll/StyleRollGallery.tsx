@@ -305,7 +305,7 @@ export const StyleRollGallery: React.FC<Props> = React.memo(({ experiment, candi
   };
 
   return <section ref={scrollRef} onScroll={onScroll} aria-label={t('候选图库')} className="workspace-scroll-viewport min-h-0 min-w-0 flex-1 overflow-y-auto p-3 md:p-5">
-    {candidates.length ? display.layout === 'masonry' ? <ShortestColumnMasonry items={candidates} columns={columns} getItemKey={getRollCandidateKey} estimateItemHeight={estimateCandidateHeight} renderItem={renderCard} />
+    {candidates.length ? display.layout === 'masonry' ? <ShortestColumnMasonry stableColumns items={candidates} columns={columns} getItemKey={getRollCandidateKey} estimateItemHeight={estimateCandidateHeight} renderItem={renderCard} />
       : <div className={`${mobileGalleryClassName(display)} workspace-card-grid workspace-roll-grid`} style={mobileGalleryStyle(display, columns)}>{candidates.map(renderCard)}</div>
       : <EmptyState
         className="h-full min-h-60"

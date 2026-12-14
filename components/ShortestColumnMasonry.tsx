@@ -471,13 +471,56 @@ export const ShortestColumnMasonry = <T,>({
         containerOffsetTop: readContainerOffsetTop(element, root),
       };
     };
-    const captureWidthAnchor = () => {
+    const captureWidthAnchor = (useDomScreenPosition = false) => {
       const root = masonryScrollRoot(element);
       const metrics = prevMetricsRef.current;
       const layout = committed.current.layout;
       if (!root || !(root.clientHeight > 0) || !metrics.length || metrics.length !== layout.length) return;
       const containerOffsetTop = readContainerOffsetTop(element, root);
       const viewportHeight = root.clientHeight;
+      const readKey = getItemKeyRef.current;
+
+      // 侧栏 200ms 平滑推拉结束后，屏幕上当前渲染的卡片已连续缩放至最终视觉位置；
+      // 直接读取此刻屏幕中线附近真实 DOM 卡片坐标，补偿离屏 paddingTop 差值，避免 200ms 结束时二次回弹跳滚。
+      if (useDomScreenPosition) {
+        if (root.scrollTop <= 1) return;
+        const rootRect = root.getBoundingClientRect();
+        const midY = rootRect.top + viewportHeight / 2;
+        const cols = element.querySelectorAll<HTMLElement>(':scope > .chain-masonry-column');
+        const slices = lastSlicesRef.current;
+        let domBestKey = '';
+        let domBestOffset = 0;
+        let domBestDist = Number.POSITIVE_INFINITY;
+        cols.forEach((colEl, colIdx) => {
+          const slice = slices?.[colIdx];
+          const colItems = layout[colIdx];
+          if (!slice || !colItems || slice.end < slice.start) return;
+          const children = colEl.children;
+          for (let offset = 0; offset <= slice.end - slice.start; offset += 1) {
+            const cardEl = children[offset] as HTMLElement | undefined;
+            const item = colItems[slice.start + offset];
+            if (!cardEl || !item) break;
+            const rect = cardEl.getBoundingClientRect();
+            if (!(rect.height > 0)) continue;
+            const centerY = rect.top + rect.height / 2;
+            const dist = Math.abs(centerY - midY);
+            if (dist < domBestDist) {
+              domBestDist = dist;
+              domBestKey = readKey(item);
+              domBestOffset = centerY - rootRect.top;
+            }
+          }
+        });
+        if (domBestKey) {
+          pendingWidthAnchorRef.current = {
+            key: domBestKey,
+            offsetInViewport: domBestOffset,
+            prevScrollTop: root.scrollTop,
+          };
+          return;
+        }
+      }
+
       // 使用宽度未变化前最后一次稳定记录的 scrollTop 对照旧高度表，既免受 rAF 延迟影响，也免疫变窄瞬间浏览器 clamp。
       const baseScrollTop = lastStableScrollTopRef.current.root === root
         ? lastStableScrollTopRef.current.scrollTop
@@ -485,8 +528,6 @@ export const ShortestColumnMasonry = <T,>({
           ? viewportRef.current.scrollTop
           : root.scrollTop;
       if (baseScrollTop <= 1) return;
-
-      const readKey = getItemKeyRef.current;
       // 优先锚定共享的选中/关闭锚点或当前高亮作品，且统一以卡片中心对齐（与 useGallerySelectionAnchor 同口径）。
       const activeNode = element.querySelector<HTMLElement>(
         '[data-collection-active="true"][data-gallery-work-id], [data-gallery-work-id][aria-pressed="true"], [data-gallery-work-id][data-active="true"]',
@@ -540,7 +581,7 @@ export const ShortestColumnMasonry = <T,>({
       }
     };
     let deferredWidthForSidebar = false;
-    const applyWidth = (width: number) => {
+    const applyWidth = (width: number, fromSidebarTransition = false) => {
       // 详情覆盖或 keep-alive 隐藏时宽度为 0；保留已有卡片，避免清空列表及滚动锚点。
       if (width <= 0) return;
       const firstMeasurement = latestWidth.current === 0;
@@ -553,7 +594,7 @@ export const ShortestColumnMasonry = <T,>({
       const willSyncWidth = !firstMeasurement && (!stableColumns || (widthChanged && isVirtualized))
         && Math.abs(containerWidthRef.current - width) > 0.5;
       if (widthChanged && isVirtualized) {
-        captureWidthAnchor();
+        captureWidthAnchor(fromSidebarTransition);
         if (willSyncWidth) {
           const root = masonryScrollRoot(element);
           if (root) pendingWidthSyncRoots.add(root);
@@ -579,7 +620,7 @@ export const ShortestColumnMasonry = <T,>({
     const unsubscribeSidebarWidth = subscribeSidebarTransition(active => {
       if (!active && deferredWidthForSidebar) {
         deferredWidthForSidebar = false;
-        applyWidth(element.clientWidth || element.getBoundingClientRect().width);
+        applyWidth(element.clientWidth || element.getBoundingClientRect().width, true);
       }
     });
     return () => {

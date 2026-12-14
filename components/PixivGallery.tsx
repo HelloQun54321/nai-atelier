@@ -1355,6 +1355,7 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
           ) : items.length ? (
             imageDisplay.layout === 'masonry' ? (
               <ShortestColumnMasonry
+                stableColumns
                 items={items}
                 columns={masonryColumns}
                 getItemKey={getPixivIllustKey}

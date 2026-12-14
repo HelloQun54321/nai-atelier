@@ -54,6 +54,7 @@ import { StyleRollRuleFields } from './roll/StyleRollRuleFields';
 import { clearArtistPreference, collectionRevision, collectionSnapshot, collectionTargetActive, ensureCollection, subscribeCollection, toggleArtistPreference } from '../services/collectionFavorites';
 import { StyleRollGallery } from './roll/StyleRollGallery';
 import { RollRecordNavigation } from './roll/RollRecordNavigation';
+import { beginSidebarTransition, endSidebarTransition } from '../services/sidebarTransition';
 import { useGallerySelectionAnchor } from './useGallerySelectionAnchor';
 import { useCloudQueueStatus } from './CloudQueueStatus';
 import { isCloudQueueTaskActive } from '../services/cloudQueue';
@@ -176,11 +177,14 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
     const multiplier = roundRules.preferredMultiplier ?? 1;
     if (Number.isFinite(multiplier)) setPreferredSliderMax(max => Math.max(max, multiplier));
   }, [roundRules.preferredMultiplier]);
-  const toggleRecords = () => setRecordsExpanded(current => {
-    const next = !current;
-    try { localStorage.setItem('nai-roll-records-expanded', String(next)); } catch { /* 本端偏好不可写时仍可展开。 */ }
-    return next;
-  });
+  const toggleRecords = () => {
+    if (!isMobile) beginSidebarTransition(240);
+    setRecordsExpanded(current => {
+      const next = !current;
+      try { localStorage.setItem('nai-roll-records-expanded', String(next)); } catch { /* 本端偏好不可写时仍可展开。 */ }
+      return next;
+    });
+  };
   const currentRecordName = experiment?.name || experiments.find(item => item.id === experimentId)?.name || '';
   const [savingProgress, setSavingProgress] = useState<{ completed: number; total: number } | null>(null);
   const [saveFailures, setSaveFailures] = useState<{ experimentId: string; ids: string[]; unprocessed: number; needsReload: boolean; messages: string[] } | null>(null);
@@ -1540,10 +1544,25 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
     </WorkspaceToolbar>
     </WorkspaceChrome>
     <div className="flex min-h-0 min-w-0 flex-1">
-      {!isMobile && recordsExpanded && <RollRecordNavigation records={experiments} selectedId={experimentId} generatingRecordId={session ? experiments.find(item => rollSourceId(item.id) === session.scope)?.id : undefined} busy={frozen || preparing} loading={loading}
-        className="workspace-fixed-pane workspace-category-navigation appearance-panel hidden min-h-0 w-52 flex-none flex-col overflow-hidden border-r border-gray-200 p-3 dark:border-gray-800 md:flex"
-        onSelect={id => setExperimentId(id)} onCreate={createRecord}
-        onRename={(id, name) => renameRecord(id, name)} onDelete={deleteRecord} onDeleteMany={deleteRecords} onPurgeArchived={purgeArchived} />}
+      {!isMobile && (
+        <aside
+          aria-label={t('Roll 记录')}
+          aria-hidden={!recordsExpanded || undefined}
+          inert={!recordsExpanded || undefined}
+          data-expanded={recordsExpanded ? 'true' : 'false'}
+          onTransitionEnd={event => {
+            if (event.target === event.currentTarget && event.propertyName === 'width') endSidebarTransition();
+          }}
+          className="workspace-fixed-pane workspace-category-navigation workspace-category-drawer appearance-panel hidden min-h-0 w-52 flex-none overflow-hidden border-r border-gray-200 dark:border-gray-800 md:flex md:flex-col"
+        >
+          <div className="workspace-category-drawer__inner flex h-full min-h-0 w-52 flex-col p-3">
+            <RollRecordNavigation records={experiments} selectedId={experimentId} generatingRecordId={session ? experiments.find(item => rollSourceId(item.id) === session.scope)?.id : undefined} busy={frozen || preparing} loading={loading}
+              className="flex min-h-0 flex-1 flex-col overflow-hidden"
+              onSelect={id => setExperimentId(id)} onCreate={createRecord}
+              onRename={(id, name) => renameRecord(id, name)} onDelete={deleteRecord} onDeleteMany={deleteRecords} onPurgeArchived={purgeArchived} />
+          </div>
+        </aside>
+      )}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
     {(loading || detailLoading) && !experiment ? <PageSpinner className="workspace-scroll-viewport overflow-y-auto" /> : !experiment ? <EmptyState className="workspace-scroll-viewport flex-1 overflow-y-auto p-6" icon={<Dice5 className="h-8 w-8" />} title={t('Roll 出你的画风')} hint={libraryLoading ? t('正在读取画师词库…') : libraryError || undefined} action={<div className="flex flex-wrap items-center justify-center gap-2"><ToolbarButton tone="primary" disabled={!canStart} onClick={() => runRound()}><Dice5 />{t('开始第一轮')}</ToolbarButton></div>} />
       : <div className={`aitag-split relative grid min-h-0 flex-1 grid-cols-1 ${!isMobile && selected ? 'lg:grid-cols-[minmax(0,1fr)_460px]' : ''}`}>

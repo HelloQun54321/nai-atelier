@@ -930,6 +930,7 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
             {imageDisplay.layout === 'masonry' ? (
               <ShortestColumnMasonry
                 resetKey={resultKey}
+                stableColumns
                 items={visibleChains}
                 columns={masonryColumns}
                 getItemKey={getChainItemKey}

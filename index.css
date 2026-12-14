@@ -1027,6 +1027,40 @@ html[data-sidebar-transitioning='true'] .app-sidebar { will-change: width; }
 .app-sidebar[data-collapsed='true'] .app-sidebar-sources { grid-template-rows: 0fr; }
 .app-sidebar[data-resizing='true'] :is(.app-sidebar-nav, .app-sidebar-nav-item, .app-sidebar-label, .app-sidebar-group-label, .app-sidebar-sources) { transition: none; }
 
+/* 桌面端页面目录/分类侧栏（风格串、角色库、画师库、提示词库、收藏库、Roll 串）统一丝滑推拉：
+   外层过渡宽度并配合 sidebarTransition 暂停瀑布流重算，内层定宽做轻微位移动效避免文字折行挤压。 */
+@media (min-width: 768px) {
+  .workspace-category-drawer {
+    contain: layout style;
+    transition: width 200ms cubic-bezier(.2, .8, .2, 1),
+      opacity 160ms ease,
+      border-color 180ms ease,
+      margin 200ms cubic-bezier(.2, .8, .2, 1);
+  }
+  html[data-sidebar-transitioning='true'] .workspace-category-drawer {
+    will-change: width, opacity;
+  }
+  .workspace-category-drawer[data-expanded='false'] {
+    width: 0 !important;
+    min-width: 0 !important;
+    padding: 0 !important;
+    margin-inline: 0 !important;
+    border-width: 0 !important;
+    box-shadow: none !important;
+    opacity: 0;
+    pointer-events: none;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  .workspace-category-drawer__inner {
+    transition: transform 200ms cubic-bezier(.2, .8, .2, 1), opacity 160ms ease;
+  }
+  .workspace-category-drawer[data-expanded='false'] > .workspace-category-drawer__inner {
+    transform: translate3d(-12px, 0, 0);
+    opacity: 0;
+  }
+}
+
 .ui-backdrop-enter { animation: ui-fade-in 140ms ease-out; }
 .ui-modal-enter { animation: ui-modal-in 180ms cubic-bezier(.2,.8,.2,1); }
 .ui-sheet-enter { animation: ui-sheet-in 180ms cubic-bezier(.2,.8,.2,1); }
