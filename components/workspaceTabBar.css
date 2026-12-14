@@ -221,25 +221,46 @@ html:is([data-control-style='filled'], [data-theme-material='glass']) .workspace
   border-radius: var(--workspace-control-radius, 10px);
 }
 
-html[data-theme-material='glass'] .workspace-tab {
+html:is([data-theme-material='glass'], [data-theme-material='frosted']) .workspace-tab {
   color: var(--nai-segment-text, rgb(55 65 81));
   border-color: transparent;
 }
 
-html[data-theme-material='glass'] .workspace-tab:hover {
+html:is([data-theme-material='glass'], [data-theme-material='frosted']) .workspace-tab:hover {
   background: color-mix(in srgb, var(--nai-panel-solid-surface, #ffffff) 38%, transparent);
 }
 
-html[data-theme-material='glass'] .workspace-tab[data-active='true'] {
-  background: color-mix(in srgb, var(--nai-panel-solid-surface, #ffffff) 78%, transparent);
-  border-color: color-mix(in srgb, var(--nai-panel-border, rgb(229 231 235)) 48%, transparent);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.45);
+/* 透图玻璃背景下，激活标签跟随全局强调色做柔和着色胶囊，无论底图明暗都能一眼辨认当前页。 */
+html:is([data-theme-material='glass'], [data-theme-material='frosted']) .workspace-tab[data-active='true'] {
+  color: var(--nai-accent-text-700, #3730a3);
+  background: color-mix(in srgb, var(--nai-accent, #4f46e5) 18%, color-mix(in srgb, var(--nai-panel-solid-surface, #ffffff) 88%, transparent));
+  border-color: color-mix(in srgb, var(--nai-accent, #4f46e5) 38%, transparent);
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--nai-accent, #4f46e5) 18%, rgb(0 0 0 / 0.08)), inset 0 1px 0 rgb(255 255 255 / 0.65);
 }
 
-html[data-theme-material='glass'].dark .workspace-tab[data-active='true'] {
-  background: color-mix(in srgb, var(--nai-panel-solid-surface, #1f2937) 72%, rgb(255 255 255 / 0.1));
-  border-color: rgb(255 255 255 / 0.14);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 0.28), inset 0 1px 0 rgb(255 255 255 / 0.14);
+html:is([data-theme-material='glass'], [data-theme-material='frosted']) .workspace-tab[data-active='true'] .workspace-tab-close {
+  color: color-mix(in srgb, var(--nai-accent-text-700, #3730a3) 68%, transparent);
+}
+
+html:is([data-theme-material='glass'], [data-theme-material='frosted']) .workspace-tab[data-active='true'] .workspace-tab-close:hover {
+  color: var(--nai-accent-text-700, #3730a3);
+  background: color-mix(in srgb, var(--nai-accent, #4f46e5) 16%, transparent);
+}
+
+html:is([data-theme-material='glass'], [data-theme-material='frosted']).dark .workspace-tab[data-active='true'] {
+  color: var(--nai-accent-text-300, #c7d2fe);
+  background: color-mix(in srgb, var(--nai-accent, #6366f1) 28%, color-mix(in srgb, var(--nai-panel-solid-surface, #111827) 82%, transparent));
+  border-color: color-mix(in srgb, var(--nai-accent, #6366f1) 48%, transparent);
+  box-shadow: 0 1px 6px rgb(0 0 0 / 0.34), inset 0 1px 0 color-mix(in srgb, var(--nai-accent, #6366f1) 30%, rgb(255 255 255 / 0.16));
+}
+
+html:is([data-theme-material='glass'], [data-theme-material='frosted']).dark .workspace-tab[data-active='true'] .workspace-tab-close {
+  color: color-mix(in srgb, var(--nai-accent-text-300, #c7d2fe) 72%, transparent);
+}
+
+html:is([data-theme-material='glass'], [data-theme-material='frosted']).dark .workspace-tab[data-active='true'] .workspace-tab-close:hover {
+  color: var(--nai-accent-text-300, #c7d2fe);
+  background: color-mix(in srgb, var(--nai-accent, #6366f1) 24%, transparent);
 }
 
 html:is([data-control-style='filled'], [data-theme-material='glass']) .workspace-tabbar > .workspace-tab-add {
