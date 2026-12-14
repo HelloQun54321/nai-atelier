@@ -1030,15 +1030,16 @@ export const VibeManager: React.FC<VibeManagerProps> = ({
                     <Clipboard className="h-3.5 w-3.5" aria-hidden="true" />
                     <span className="hidden xl:inline">{busyId === 'paste' ? t('粘贴中…') : t('粘贴')}</span>
                   </button>
-                  <div className="appearance-group inline-flex h-8.5 shrink-0 items-center overflow-hidden rounded-xl border border-gray-200/90 bg-white/85 dark:border-gray-800 dark:bg-gray-900/75">
+                  <div className="appearance-group appearance-segmented inline-flex h-8.5 shrink-0 items-center overflow-hidden rounded-xl border border-gray-200/90 bg-white/85 dark:border-gray-800 dark:bg-gray-900/75">
                     <select
+                      data-composite-input="true"
                       aria-label={t('氛围参考导入方式')}
                       value={importMode}
                       onChange={event => setImportMode(event.target.value as 'append' | 'replace')}
-                      className="h-full border-r border-gray-200/80 bg-transparent px-1.5 text-[11px] font-semibold text-gray-600 outline-none dark:border-gray-800 dark:text-gray-300"
+                      className="h-full min-h-0 cursor-pointer rounded-none border-0 border-r border-gray-200/80 bg-transparent px-2 text-xs font-semibold text-gray-600 shadow-none outline-none dark:border-gray-700/80 dark:text-gray-300"
                     >
-                      <option value="append">{t('追加')}</option>
-                      <option value="replace">{t('替换')}</option>
+                      <option value="append" className="bg-white text-gray-900 dark:bg-gray-900 dark:text-gray-100">{t('追加')}</option>
+                      <option value="replace" className="bg-white text-gray-900 dark:bg-gray-900 dark:text-gray-100">{t('替换')}</option>
                     </select>
                     <button
                       type="button"
@@ -1046,9 +1047,9 @@ export const VibeManager: React.FC<VibeManagerProps> = ({
                       onClick={() => vibeInputRef.current?.click()}
                       aria-label={t('导入')}
                       title={t('导入')}
-                      className="inline-flex h-full items-center gap-1 px-2 text-xs font-semibold text-gray-700 hover:text-indigo-600 disabled:opacity-50 dark:text-gray-200"
+                      className="inline-flex h-full min-h-0 shrink-0 items-center gap-1 rounded-none border-0 bg-transparent px-2.5 text-xs font-semibold text-gray-700 shadow-none hover:text-indigo-600 disabled:opacity-50 dark:text-gray-200"
                     >
-                      <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
+                      <FileUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       <span className="ref-topbar-action-text">{busyId === 'import' ? t('导入中…') : t('导入')}</span>
                     </button>
                   </div>

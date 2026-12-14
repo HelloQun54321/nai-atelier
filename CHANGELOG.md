@@ -1,4 +1,5 @@
 ## 2026-12-15
+- 修复液态玻璃/磨砂主题下「氛围参考」顶栏 `追加 ▾` 下拉与 `导入` 按钮边缘重叠错位的问题（`components/VibeManager.tsx`、`components/themeDetails.css`）：将组合按钮外框纳入 `appearance-segmented` 并为内嵌 `<select>` 加上 `data-composite-input="true"` 豁免主题控件强制高度与内盒样式，使两部分与左侧「上传 / 粘贴」按钮严丝合缝等高对齐。
 - 实验室「参考」面板（精准参考与氛围参考）新增就地每行列数切换（`components/reference/ReferenceStudioShared.tsx`、`components/CharacterReferenceManager.tsx`、`components/reference/referenceStudio.css`、`locales/messages.json`）：在筛选条右侧新增紧凑列数按钮，支持在 `自动 / 2 / 3 / 4 / 5 / 6` 列间即时切换并持久化共享（放开原 `168px` 卡宽与 `4` 列上限，5–6 列自动收紧卡片底栏与间距，手机窄屏按比例封顶防挤压）。
 - 收敛实验室与设置页多处非必要的常驻琥珀黄着色（`components/ImageEditControls.tsx`、`components/chain/ChainEditorHeader.tsx`、`components/SettingsUI.tsx`、`components/GlobalSettings.tsx`）：局部重绘的「聚焦重绘」勾选框、「最小上下文」滑块/数值框与「重新框选区域」按钮统一回主题强调色；顶栏右上角提示词校对图标不再常驻亮黄（校对中走强调色旋转、校对完成仍绿标提示）；设置页开关补充说明与本机密钥常驻说明改用柔和中性灰，「当前外观已修改」改用强调色，仅保留扣费、过期、缺编码等真正警示项为琥珀黄。
 - 优化自定义/拼车网关调用官方扩展接口（导演工具 `/ai/augment-image`、独立放大 `/ai/upscale`、Vibe 编码 `/ai/encode-vibe`）时的错误提示（`scripts/media-gateway.mjs`、`tests/scripts/gateway-augment.test.mjs`）：当自定义网关返回 `404 / 405 / 501`（未开放对应路由）时转为明确的中文说明与切换官方直连提示，同时自动解包上游 JSON 报错体，避免弹窗直接露出原始 `{"error":"not found."}`。

@@ -34,7 +34,7 @@ html[data-theme-details='true'] [data-appearance='control'] {
   transition-timing-function: var(--nai-motion-curve, ease);
 }
 html[data-theme-details='true'] [data-control-kind='icon'] { width: var(--nai-control-height, revert-layer); min-width: var(--nai-control-height, revert-layer); padding: 0; }
-html[data-theme-details='true'] :where(input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):not([data-composite-input='true']), select) {
+html[data-theme-details='true'] :where(input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):not([data-composite-input='true']), select:not([data-composite-input='true'])) {
   border-radius: var(--workspace-control-radius);
   min-height: var(--nai-control-height, revert-layer);
   height: var(--nai-control-height, revert-layer);
@@ -254,16 +254,16 @@ html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-ma
 html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .chain-editor-main .prompt-tag-assist {
   padding-inline: 0;
 }
-html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .chain-editor-main :is(input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([data-composite-input='true']), select, textarea) {
+html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .chain-editor-main :is(input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([data-composite-input='true']), select:not([data-composite-input='true']), textarea) {
   background-color: color-mix(in srgb, var(--nai-panel-solid-surface) var(--nai-editor-field-fill, 16%), transparent);
   border-color: color-mix(in srgb, var(--nai-panel-border) 32%, transparent);
 }
 /* 模块卡是唯一承托面：输入／翻译不得再用实心底另起一块，否则标题条与正文会像两截。 */
-html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .lab-editor-surface .lab-module-section :is(textarea, input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([data-composite-input='true']), select) {
+html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .lab-editor-surface .lab-module-section :is(textarea, input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([data-composite-input='true']), select:not([data-composite-input='true'])) {
   background-color: color-mix(in srgb, var(--nai-panel-solid-surface) var(--nai-editor-field-fill, 16%), transparent) !important;
   border-color: color-mix(in srgb, var(--nai-panel-border) 28%, transparent) !important;
 }
-html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']).dark .lab-editor-surface .lab-module-section :is(textarea, input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([data-composite-input='true']), select) {
+html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']).dark .lab-editor-surface .lab-module-section :is(textarea, input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([data-composite-input='true']), select:not([data-composite-input='true'])) {
   background-color: rgb(4 6 10 / .44) !important;
   border-color: rgb(255 255 255 / .08) !important;
   box-shadow: inset 0 1px 2px rgb(0 0 0 / .24);
