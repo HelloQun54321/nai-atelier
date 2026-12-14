@@ -18125,6 +18125,12 @@
     "月ごとの生成作品数",
     "월별 생성 작품 수"
   ],
+  "每行显示数量": [
+    "每行顯示數量",
+    "Columns per row",
+    "1行あたりの表示数",
+    "한 줄 표시 개수"
+  ],
   "每张参考附加费：{0} Anlas": [
     "每張參考附加費：{0} Anlas",
     "Reference surcharge per generation: {0} Anlas",

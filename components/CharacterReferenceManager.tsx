@@ -29,7 +29,7 @@ import {
 } from '../services/referenceDraftUsage';
 import { IMAGE_CARD_ACTION_CLASS } from './ImageShareActions';
 import {
-  InspectorDefaultsSection, REFERENCE_MODE_META, ReferenceGalleryCard, ReferenceGalleryGrid,
+  InspectorDefaultsSection, REFERENCE_MODE_META, ReferenceColumnsPicker, ReferenceGalleryCard, ReferenceGalleryGrid,
   ReferenceInspectorShell, StudioSlider, getReferenceModeMeta, type ReferenceLibraryView,
 } from './reference/ReferenceStudioShared';
 
@@ -986,6 +986,7 @@ export const CharacterReferenceManager: React.FC<Props> = ({
                 <span>{t('已归档')}</span>
                 {archivedCount > 0 && <span className="font-mono text-[11px] opacity-75">{archivedCount}</span>}
               </button>
+              <ReferenceColumnsPicker size="md" />
               <button
                 type="button"
                 disabled={!folderStore.ready}

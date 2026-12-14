@@ -1,6 +1,6 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Archive, Check, FolderKanban, FolderOpen, Layers, Palette, Pencil, Shirt,
+  Archive, Check, FolderKanban, FolderOpen, Layers, LayoutGrid, Palette, Pencil, Shirt,
   SlidersHorizontal, Sparkles, User, type LucideIcon,
 } from 'lucide-react';
 import { t, useLanguage } from '../../services/i18n';
@@ -9,6 +9,7 @@ import type { useReferenceFolders } from '../../services/useReferenceFolders';
 import {
   mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPreferences,
 } from '../../services/imageDisplayPreferences';
+import { subscribeWindowEvent } from '../../services/sharedObservers';
 import { ShortestColumnMasonry, useMasonryColumnCount } from '../ShortestColumnMasonry';
 import { useImageRatios } from '../useImageRatios';
 import { SmartImage } from '../SmartImage';
@@ -122,6 +123,129 @@ export const StudioSlider: React.FC<StudioSliderProps> = ({
   );
 };
 
+export type ReferenceGalleryColumns = 'auto' | 2 | 3 | 4 | 5 | 6;
+export const REFERENCE_GALLERY_COLUMN_OPTIONS: readonly ReferenceGalleryColumns[] = ['auto', 2, 3, 4, 5, 6];
+
+const REF_COLUMNS_STORAGE_KEY = 'nai_reference_gallery_columns';
+const REF_COLUMNS_CHANGE_EVENT = 'nai-reference-gallery-columns-change';
+
+const normalizeReferenceGalleryColumns = (raw: unknown): ReferenceGalleryColumns => {
+  if (raw === 'auto') return 'auto';
+  const num = typeof raw === 'number' ? raw : Number(raw);
+  return num === 2 || num === 3 || num === 4 || num === 5 || num === 6 ? num : 'auto';
+};
+
+export const getReferenceGalleryColumns = (): ReferenceGalleryColumns => {
+  try {
+    return normalizeReferenceGalleryColumns(localStorage.getItem(REF_COLUMNS_STORAGE_KEY));
+  } catch {
+    return 'auto';
+  }
+};
+
+export const setReferenceGalleryColumns = (next: ReferenceGalleryColumns) => {
+  const normalized = normalizeReferenceGalleryColumns(next);
+  try {
+    localStorage.setItem(REF_COLUMNS_STORAGE_KEY, String(normalized));
+  } catch {
+    // 忽略配额或隐私模式写入失败
+  }
+  window.dispatchEvent(new CustomEvent(REF_COLUMNS_CHANGE_EVENT));
+};
+
+export const useReferenceGalleryColumns = (): [ReferenceGalleryColumns, (next: ReferenceGalleryColumns) => void] => {
+  const [columns, setColumns] = useState<ReferenceGalleryColumns>(() => getReferenceGalleryColumns());
+  useEffect(() => {
+    const sync = () => setColumns(getReferenceGalleryColumns());
+    window.addEventListener(REF_COLUMNS_CHANGE_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(REF_COLUMNS_CHANGE_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+  return [columns, setReferenceGalleryColumns];
+};
+
+interface ReferenceColumnsPickerProps {
+  /** 与所在工具条按钮高度对齐：md 对应精准参考 h-7.5 rounded-xl，sm 对应氛围参考目录条 h-7 rounded-lg。 */
+  size?: 'sm' | 'md';
+}
+
+/** 实验室参考面板就地列数切换器：精准参考与氛围参考共用本地偏好，支持自动与 2–6 列。 */
+export const ReferenceColumnsPicker: React.FC<ReferenceColumnsPickerProps> = ({ size = 'md' }) => {
+  useLanguage();
+  const [columns, setColumns] = useReferenceGalleryColumns();
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  const triggerSizeClass = size === 'sm' ? 'h-7 rounded-lg px-2' : 'h-7.5 rounded-xl px-2';
+  const activeCustom = columns !== 'auto';
+
+  return (
+    <div ref={rootRef} className="relative shrink-0">
+      <button
+        type="button"
+        onClick={() => setOpen(v => !v)}
+        aria-label={t('每行显示数量')}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        title={activeCustom ? `${t('每行显示数量')} · ${t('{0} 列', [columns])}` : `${t('每行显示数量')} · ${t('自动')}`}
+        className={`appearance-group inline-flex shrink-0 items-center gap-1 border text-xs font-semibold transition-colors ${triggerSizeClass} ${
+          open || activeCustom
+            ? 'border-indigo-400/80 bg-indigo-50/80 text-indigo-700 dark:border-indigo-500/60 dark:bg-indigo-950/50 dark:text-indigo-300'
+            : 'border-gray-200/90 bg-white/85 text-gray-500 hover:border-indigo-300 hover:text-indigo-600 dark:border-gray-800 dark:bg-gray-900/75 dark:text-gray-400'
+        }`}
+      >
+        <LayoutGrid className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span className="font-mono text-[11px] leading-none">{activeCustom ? columns : t('自动')}</span>
+      </button>
+      {open && (
+        <div
+          role="group"
+          aria-label={t('每行显示数量')}
+          className="appearance-panel absolute right-0 top-full z-40 mt-1.5 flex items-center gap-1 rounded-xl border border-gray-200/90 bg-white/95 p-1 shadow-lg backdrop-blur-md dark:border-gray-700/80 dark:bg-gray-900/95"
+        >
+          {REFERENCE_GALLERY_COLUMN_OPTIONS.map(option => {
+            const selected = columns === option;
+            return (
+              <button
+                key={String(option)}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => setColumns(option)}
+                className={`inline-flex h-7 min-w-7 items-center justify-center rounded-lg px-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+                  selected
+                    ? 'bg-indigo-600 text-white shadow-xs dark:bg-indigo-500'
+                    : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white'
+                }`}
+              >
+                {option === 'auto' ? t('自动') : option}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+
 export type ReferenceLibraryView = 'active' | 'archived' | 'groups';
 
 interface ReferenceDirectoryBarProps {
@@ -212,6 +336,7 @@ export const ReferenceDirectoryBar: React.FC<ReferenceDirectoryBarProps> = ({
           {archivedCount > 0 && <span className="opacity-75 font-mono text-[11px]">{archivedCount}</span>}
         </button>
       </div>
+      <ReferenceColumnsPicker size="sm" />
       <button
         type="button"
         disabled={!store.ready}
@@ -341,24 +466,36 @@ interface ReferenceGalleryGridProps<T extends { id: string }> {
   renderCard: (item: T, ratio: number, onRatio: (id: string, w: number, h: number) => void) => React.ReactNode;
 }
 
-/** 与全站风格串/收藏库同构的自适应画廊容器，自动贴合左半屏宽度排 3-4 列。 */
+/** 与全站风格串/收藏库同构的参考画廊容器，默认自适应 3-4 列，支持就地指定 2-6 列。 */
 export function ReferenceGalleryGrid<T extends { id: string }>({
   items, resetKey, ratioNamespace, renderCard,
 }: ReferenceGalleryGridProps<T>) {
   const containerRef = useRef<HTMLDivElement>(null);
   const imageDisplay = useMobileImageDisplayPreferences();
+  const [columnPref] = useReferenceGalleryColumns();
+  const [viewportWidth, setViewportWidth] = useState(() => (typeof window === 'undefined' ? 1280 : window.innerWidth));
+  useEffect(() => subscribeWindowEvent('resize', () => {
+    setViewportWidth(previous => (previous === window.innerWidth ? previous : window.innerWidth));
+  }), []);
   const [ratios, updateRatio] = useImageRatios(ratioNamespace);
-  // 左半屏工作区卡宽下限 168px，且默认收敛上限防止首帧 ResizeObserver 尚未回调时闪出 5 列窄条
+  // 自动模式下左半屏工作区卡宽下限 168px 并收敛上限；手动指定 2-6 列时尊重桌面选择，手机窄屏按比例封顶防挤压。
   const rawColumns = useMasonryColumnCount(imageDisplay, undefined, containerRef, 168, true);
-  const columns = Math.min(rawColumns, 4);
+  const columns = columnPref === 'auto'
+    ? Math.min(rawColumns, 4)
+    : viewportWidth < 480
+      ? Math.min(columnPref, 3)
+      : viewportWidth < 768
+        ? Math.min(columnPref, 4)
+        : columnPref;
+  const compact = columns >= 5;
 
   const estimateHeight = (item: T, columnWidth: number) => {
     const ratio = ratios[item.id] || 0.78;
-    return Math.round(columnWidth / ratio) + 38;
+    return Math.round(columnWidth / ratio) + (compact ? 30 : 38);
   };
 
   return (
-    <div ref={containerRef} className="min-w-0">
+    <div ref={containerRef} className="ref-gallery-grid min-w-0" data-compact={compact ? 'true' : undefined}>
       {imageDisplay.layout === 'masonry' ? (
         <ShortestColumnMasonry
           resetKey={resetKey}
@@ -370,7 +507,7 @@ export function ReferenceGalleryGrid<T extends { id: string }>({
         />
       ) : (
         <div
-          className={`${mobileGalleryClassName(imageDisplay)} workspace-card-grid`}
+          className={`${mobileGalleryClassName(imageDisplay)}${columnPref === 'auto' ? ' workspace-card-grid' : ''}`}
           style={mobileGalleryStyle(imageDisplay, columns)}
         >
           {items.map(item => (
