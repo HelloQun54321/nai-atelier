@@ -2,7 +2,7 @@ import { getEntryPurposes } from './services/promptPurposes.mjs';
 import { getCustomChainTags, replaceCustomChainTags } from './services/chainTags';
 import { t, useLanguage } from './services/i18n';
 
-import React, { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
+import React, { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import { Layout, type NotifyOptions, type ToastState } from './components/Layout';
 import { ChainList } from './components/ChainList';
 import { useConfirmDialog } from './components/ConfirmDialog';
@@ -76,6 +76,7 @@ import { emptyPromptLibraryCategoryTree, listPromptLibraryCustomCharacters, load
 import { PromptCaptureDialog } from './components/PromptCaptureDialog';
 import { ImagePreviewPortal } from './components/ImagePreviewPortal';
 import { InlineSpinner, PageSpinner, ToolbarButton } from './components/DesignSystem';
+import { useTopbarCollapsed } from './services/workspaceTopbar';
 import { consumePendingChunkReloadView, setActiveViewForChunkRecovery } from './services/chunkReload';
 import { imageTaggerService, taggerReadinessIssue } from './services/imageTaggerService';
 import { promptAgentService } from './services/promptAgent';
@@ -313,9 +314,22 @@ const App = () => {
   });
   const tabsStateRef = useRef(tabsState);
   tabsStateRef.current = tabsState;
+  const topbarCollapsed = useTopbarCollapsed();
+  // 标签栏状态延后 180ms 写入 localStorage，避免阻塞切页首帧；离开/刷新页面前立即兜底落盘。
   useEffect(() => {
-    saveWorkspaceTabsState(tabsState);
+    const timer = window.setTimeout(() => {
+      saveWorkspaceTabsState(tabsStateRef.current);
+    }, 180);
+    return () => window.clearTimeout(timer);
   }, [tabsState]);
+  useEffect(() => {
+    const flushTabs = () => saveWorkspaceTabsState(tabsStateRef.current);
+    window.addEventListener('pagehide', flushTabs);
+    return () => {
+      window.removeEventListener('pagehide', flushTabs);
+      flushTabs();
+    };
+  }, []);
 
   const initialActiveTab = tabsState.tabs.find(tab => tab.id === tabsState.activeTabId) || tabsState.tabs[0];
   const [view, setView] = useState<ViewState>(() => (initialActiveTab?.view as ViewState) || 'list');
@@ -1057,6 +1071,8 @@ const App = () => {
     for (const tab of closedTabs) {
       if (tab.kind === 'edit' && tab.chainId) {
         editorSaveHandlesRef.current.delete(tab.chainId);
+        editDirtySettersRef.current.delete(tab.chainId);
+        editSaveRefCallbacksRef.current.delete(tab.chainId);
         setDirtyEditIds(prev => {
           if (!prev[tab.chainId!]) return prev;
           const next = { ...prev };
@@ -1701,6 +1717,54 @@ const App = () => {
     void handleNavigate(chainLibraryView(selectedChain?.type), selectedChain?.id || selectedId, { refreshData: false });
   };
 
+  const handleTagAssistEnabledChange = useCallback((enabled: boolean) => {
+    setAppearancePreferences(current => ({ ...current, tagAssistEnabled: enabled }));
+  }, []);
+  const handleForceEmptySeedChange = useCallback((enabled: boolean) => {
+    setAppearancePreferences(current => ({ ...current, forceEmptySeed: enabled }));
+  }, []);
+  const handleSectionedPromptChange = useCallback((enabled: boolean) => {
+    setAppearancePreferences(current => ({ ...current, labSectionedPrompt: enabled }));
+  }, []);
+  const handlePlaygroundBack = useCallback(() => {
+    void handleNavigate(lastLabEntryViewRef.current);
+  }, [handleNavigate]);
+  const handleOpenComicFromLab = useCallback(() => {
+    void handleNavigate('comic');
+  }, [handleNavigate]);
+  const noopSetIsDirty = useCallback(() => { }, []);
+  const editDirtySettersRef = useRef(new Map<string, (dirty: boolean) => void>());
+  const editSaveRefCallbacksRef = useRef(new Map<string, (handle: ChainEditorSaveHandle | null) => void>());
+  const getEditDirtySetter = (chainId: string) => {
+    let setter = editDirtySettersRef.current.get(chainId);
+    if (!setter) {
+      setter = (dirty: boolean) => {
+        setDirtyEditIds(prev => {
+          if (Boolean(prev[chainId]) === dirty) return prev;
+          if (!dirty) {
+            const next = { ...prev };
+            delete next[chainId];
+            return next;
+          }
+          return { ...prev, [chainId]: true };
+        });
+      };
+      editDirtySettersRef.current.set(chainId, setter);
+    }
+    return setter;
+  };
+  const getEditSaveRefCallback = (chainId: string) => {
+    let callback = editSaveRefCallbacksRef.current.get(chainId);
+    if (!callback) {
+      callback = (handle: ChainEditorSaveHandle | null) => {
+        if (handle) editorSaveHandlesRef.current.set(chainId, handle);
+        else editorSaveHandlesRef.current.delete(chainId);
+      };
+      editSaveRefCallbacksRef.current.set(chainId, callback);
+    }
+    return callback;
+  };
+
   const renderEditChain = (chainId?: string) => {
     if (!chainId) return null;
     const editChain = chains.find(c => c.id === chainId);
@@ -1723,35 +1787,22 @@ const App = () => {
       onUpdateChain={handleUpdateChain}
       onFork={handleForkChain}
       onCreateCharacter={handleSaveCharacterToLibrary}
-      setIsDirty={dirty => {
-        setDirtyEditIds(prev => {
-          if (Boolean(prev[editChain.id]) === dirty) return prev;
-          if (!dirty) {
-            const next = { ...prev };
-            delete next[editChain.id];
-            return next;
-          }
-          return { ...prev, [editChain.id]: true };
-        });
-      }}
-      saveRef={handle => {
-        if (handle) editorSaveHandlesRef.current.set(editChain.id, handle);
-        else editorSaveHandlesRef.current.delete(editChain.id);
-      }}
+      setIsDirty={getEditDirtySetter(editChain.id)}
+      saveRef={getEditSaveRefCallback(editChain.id)}
       notify={notify}
       agentOpenToken={isActiveEdit ? editorAgentOpenToken : 0}
       tagAssistEnabled={appearancePreferences.tagAssistEnabled}
-      onTagAssistEnabledChange={enabled => setAppearancePreferences(current => ({ ...current, tagAssistEnabled: enabled }))}
+      onTagAssistEnabledChange={handleTagAssistEnabledChange}
       generationStreamPreview={appearancePreferences.generationStreamPreview}
       rememberGenerationSettings={appearancePreferences.rememberGenerationSettings}
       generationMemory={appearancePreferences.generationMemory}
       forceEmptySeed={appearancePreferences.forceEmptySeed}
-      onForceEmptySeedChange={enabled => setAppearancePreferences(current => ({ ...current, forceEmptySeed: enabled }))}
+      onForceEmptySeedChange={handleForceEmptySeedChange}
       enforceFreeStepLimit={appearancePreferences.enforceFreeStepLimit}
       continuousGenerationEnabled
       labPageLayouts={DEFAULT_LAB_PAGE_LAYOUTS}
       sectionedPrompt={appearancePreferences.labSectionedPrompt}
-      onSectionedPromptChange={enabled => setAppearancePreferences(current => ({ ...current, labSectionedPrompt: enabled }))}
+      onSectionedPromptChange={handleSectionedPromptChange}
       safeMode={safeMode}
       onBack={handleReturnFromEditor}
     />;
@@ -1771,7 +1822,7 @@ const App = () => {
       onFork={handleForkChain}
       onMergeToStyleChain={handleMergeToStyleChain}
       onCreateCharacter={handleSaveCharacterToLibrary}
-      setIsDirty={() => { }}
+      setIsDirty={noopSetIsDirty}
       notify={notify}
       externalImportToken={playgroundImportTokens[draftId] || 0}
       sectionsRevision={draftId === activePlaygroundId ? contentRollRevision : 0}
@@ -1779,20 +1830,20 @@ const App = () => {
       onContentRollForGlobal={handleContentRollForGlobal}
       agentOpenToken={playgroundAgentOpenTokens[draftId] || 0}
       tagAssistEnabled={appearancePreferences.tagAssistEnabled}
-      onTagAssistEnabledChange={enabled => setAppearancePreferences(current => ({ ...current, tagAssistEnabled: enabled }))}
+      onTagAssistEnabledChange={handleTagAssistEnabledChange}
       generationStreamPreview={appearancePreferences.generationStreamPreview}
       rememberGenerationSettings={appearancePreferences.rememberGenerationSettings}
       generationMemory={appearancePreferences.generationMemory}
       forceEmptySeed={appearancePreferences.forceEmptySeed}
-      onForceEmptySeedChange={enabled => setAppearancePreferences(current => ({ ...current, forceEmptySeed: enabled }))}
+      onForceEmptySeedChange={handleForceEmptySeedChange}
       enforceFreeStepLimit={appearancePreferences.enforceFreeStepLimit}
       continuousGenerationEnabled
       labPageLayouts={DEFAULT_LAB_PAGE_LAYOUTS}
       sectionedPrompt={appearancePreferences.labSectionedPrompt}
-      onSectionedPromptChange={enabled => setAppearancePreferences(current => ({ ...current, labSectionedPrompt: enabled }))}
+      onSectionedPromptChange={handleSectionedPromptChange}
       safeMode={safeMode}
-      onBack={() => handleNavigate(lastLabEntryViewRef.current)}
-      onOpenComic={() => void handleNavigate('comic')}
+      onBack={handlePlaygroundBack}
+      onOpenComic={handleOpenComicFromLab}
     /></PromptLibraryRequestEnabledContext.Provider>;
   };
 
@@ -2173,19 +2224,27 @@ const App = () => {
     })();
 
     return (
-      <div className="flex flex-1 min-h-0 flex-col overflow-hidden">
-        {singletonViewsToRender.map(mountedView => (
-          /* 保活视图的加载圈（PageSpinner）portal 到这个容器，切走后随 hidden 一起隐藏。 */
-          <div
-            key={mountedView}
-            data-keep-alive-view={mountedView}
-            className={view === mountedView ? 'flex flex-1 min-h-0 flex-col overflow-hidden' : 'hidden'}
-          >
-            <ImageActivityProvider active={view === mountedView}>
-              {mountedView === 'content-library' ? contentLibraryContent : cachedViews[mountedView]}
-            </ImageActivityProvider>
-          </div>
-        ))}
+      <div className="relative flex flex-1 min-h-0 flex-col overflow-hidden">
+        {singletonViewsToRender.map(mountedView => {
+          const active = view === mountedView;
+          return (
+            /* 保活视图的加载圈（PageSpinner）portal 到这个容器，切走后随 content-visibility 一起隐藏。 */
+            <div
+              key={mountedView}
+              data-keep-alive-view={mountedView}
+              data-keep-alive-hidden={active ? undefined : 'true'}
+              aria-hidden={active ? undefined : true}
+              inert={active ? undefined : true}
+              className={active
+                ? 'keep-alive-pane relative flex flex-1 min-h-0 flex-col overflow-hidden'
+                : 'keep-alive-pane keep-alive-pane--hidden flex flex-1 min-h-0 flex-col overflow-hidden'}
+            >
+              <ImageActivityProvider active={active}>
+                {mountedView === 'content-library' ? contentLibraryContent : cachedViews[mountedView]}
+              </ImageActivityProvider>
+            </div>
+          );
+        })}
         {playgroundDraftIdsToRender.map(draftId => {
           const active = view === 'playground' && activePlaygroundId === draftId;
           return (
@@ -2193,7 +2252,12 @@ const App = () => {
               key={`playground:${draftId}`}
               data-keep-alive-view="playground"
               data-playground-id={draftId}
-              className={active ? 'flex flex-1 min-h-0 flex-col overflow-hidden' : 'hidden'}
+              data-keep-alive-hidden={active ? undefined : 'true'}
+              aria-hidden={active ? undefined : true}
+              inert={active ? undefined : true}
+              className={active
+                ? 'keep-alive-pane relative flex flex-1 min-h-0 flex-col overflow-hidden'
+                : 'keep-alive-pane keep-alive-pane--hidden flex flex-1 min-h-0 flex-col overflow-hidden'}
             >
               <ImageActivityProvider active={active}>
                 <Suspense fallback={<PageSpinner />}>{renderPlaygroundDraft(draftId)}</Suspense>
@@ -2207,7 +2271,12 @@ const App = () => {
             <div
               key={`edit:${chainId}`}
               data-keep-alive-edit={chainId}
-              className={active ? 'flex flex-1 min-h-0 flex-col overflow-hidden' : 'hidden'}
+              data-keep-alive-hidden={active ? undefined : 'true'}
+              aria-hidden={active ? undefined : true}
+              inert={active ? undefined : true}
+              className={active
+                ? 'keep-alive-pane relative flex flex-1 min-h-0 flex-col overflow-hidden'
+                : 'keep-alive-pane keep-alive-pane--hidden flex flex-1 min-h-0 flex-col overflow-hidden'}
             >
               <ImageActivityProvider active={active}>
                 <Suspense fallback={<PageSpinner />}>{renderEditChain(chainId)}</Suspense>
@@ -2265,6 +2334,7 @@ const App = () => {
             dirtyTabIds={dirtyTabIds}
             generatingTabIds={generatingTabIds}
             safeMode={safeMode}
+            joinedWithChrome={view !== 'comic' && !topbarCollapsed}
             onActivate={handleActivateTab}
             onClose={handleCloseTab}
             onCloseOthers={handleCloseOtherTabs}

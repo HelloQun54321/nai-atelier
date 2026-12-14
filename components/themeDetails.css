@@ -550,15 +550,15 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
     border-width: 1px;
     border-radius: var(--nai-panel-radius, 22px);
   }
-  /* 液态玻璃下当前可见页面存在展开顶栏时，标签栏与顶栏无缝合体为同一块悬浮玻璃板，统一滤镜与柔和顶部高光，
-     消灭中间 5px 漏图缝隙与接缝折射色差；顶栏收起或切到无顶栏页（如漫画）时自动退回独立四角圆角胶囊。 */
-  html:root[data-theme-details='true'][data-theme-material='glass'] .workspace-tabbar:has(+ .app-workspace > div > :not(.hidden) .workspace-chrome[data-topbar-collapsed='false'] .workspace-command-bar) {
+  /* 液态玻璃下当前可见页面存在展开顶栏时，通过 O(1) 属性 data-chrome-joined 无缝合体标签栏与顶栏，
+     避免深层 :has() 在多标签保活 DOM 上触发全树样式扫描；顶栏收起或切到无顶栏页时自动退回独立圆角胶囊。 */
+  html:root[data-theme-details='true'][data-theme-material='glass'] .workspace-tabbar[data-chrome-joined='true'] {
     border-bottom-width: 0 !important;
     border-radius: var(--nai-panel-radius, 22px) var(--nai-panel-radius, 22px) 0 0;
     background-image: linear-gradient(180deg, rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .16)) 0px, transparent 14px);
     box-shadow: inset 0 1px 0 rgb(255 255 255 / min(.8, calc(var(--nai-glass-highlight, .6) * 2.5))), inset 1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .7)), inset -1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .2));
   }
-  html:root[data-theme-details='true'][data-theme-material='glass'] .workspace-tabbar:has(+ .app-workspace > div > :not(.hidden) .workspace-chrome[data-topbar-collapsed='false'] .workspace-command-bar) + .app-workspace .workspace-chrome[data-topbar-collapsed='false'] .workspace-command-bar {
+  html:root[data-theme-details='true'][data-theme-material='glass'] .workspace-tabbar[data-chrome-joined='true'] + .app-workspace .workspace-chrome[data-topbar-collapsed='false'] .workspace-command-bar {
     margin: 0 var(--nai-chrome-inset, 8px) 4px;
     border-top-color: color-mix(in srgb, var(--nai-panel-border) 28%, transparent) !important;
     border-radius: 0 0 var(--nai-panel-radius, 22px) var(--nai-panel-radius, 22px);

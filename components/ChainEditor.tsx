@@ -127,7 +127,7 @@ interface ChainEditorProps {
     onOpenComic?: () => void;
 }
 
-export const ChainEditor: React.FC<ChainEditorProps> = ({ chain, labActive = true, allChains, chainsLoading, chainsError, onRetryChains, onUpdateChain, onFork, onMergeToStyleChain, onCreateCharacter, setIsDirty, saveRef, notify, externalImportToken, sectionsRevision, agentOpenToken, tagAssistEnabled, onTagAssistEnabledChange, generationStreamPreview, forceEmptySeed = false, onForceEmptySeedChange, enforceFreeStepLimit = true, continuousGenerationEnabled = true, rememberGenerationSettings = true, generationMemory = DEFAULT_GENERATION_MEMORY_PREFERENCES, labPageLayouts, sectionedPrompt = false, onSectionedPromptChange, safeMode, onBack, onOpenComic, onContentRollForRole, onContentRollForGlobal }) => {
+const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true, allChains, chainsLoading, chainsError, onRetryChains, onUpdateChain, onFork, onMergeToStyleChain, onCreateCharacter, setIsDirty, saveRef, notify, externalImportToken, sectionsRevision, agentOpenToken, tagAssistEnabled, onTagAssistEnabledChange, generationStreamPreview, forceEmptySeed = false, onForceEmptySeedChange, enforceFreeStepLimit = true, continuousGenerationEnabled = true, rememberGenerationSettings = true, generationMemory = DEFAULT_GENERATION_MEMORY_PREFERENCES, labPageLayouts, sectionedPrompt = false, onSectionedPromptChange, safeMode, onBack, onOpenComic, onContentRollForRole, onContentRollForGlobal }) => {
   useLanguage();
     const isPlayground = isPlaygroundChainId(chain.id);
     const isExtraPlaygroundDraft = isPlayground && chain.id !== 'playground';
@@ -4759,3 +4759,26 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         </div></PromptLibraryWorkspace>
     );
 };
+
+// 持续隐藏在后台标签页中的编辑器跳过父级触发的重渲染，多开十余个编辑标签时切页零陪跑开销；
+// 一旦切回前台或收到外部导入 / Roll / 唤起助手指令，立即按最新 props 完整刷新。
+const areChainEditorPropsEqual = (prev: ChainEditorProps, next: ChainEditorProps): boolean => {
+    if (
+        !prev.labActive &&
+        !next.labActive &&
+        prev.externalImportToken === next.externalImportToken &&
+        prev.sectionsRevision === next.sectionsRevision &&
+        prev.agentOpenToken === next.agentOpenToken
+    ) {
+        return true;
+    }
+    const prevKeys = Object.keys(prev) as (keyof ChainEditorProps)[];
+    const nextKeys = Object.keys(next) as (keyof ChainEditorProps)[];
+    if (prevKeys.length !== nextKeys.length) return false;
+    for (const key of prevKeys) {
+        if (!Object.is(prev[key], next[key])) return false;
+    }
+    return true;
+};
+
+export const ChainEditor = React.memo(ChainEditorInner, areChainEditorPropsEqual);

@@ -2061,9 +2061,17 @@ html:is([data-motion='reduced'], [data-motion='off']) .roll-stop-btn-ring {
   border-color: color-mix(in srgb, var(--nai-accent) 55%, transparent);
 }
 
-/* 隐藏保活标签页彻底跳过布局与绘制，多开十余个标签时切页依然零开销。 */
+/* 隐藏保活标签页使用 content-visibility: hidden 替代 display: none：
+   跳过绘制与子树重排但保留布局树和滚动位置，切回时无需销毁重建布局或引爆 ResizeObserver 风暴；
+   同时配合 absolute inset-0 + visibility: hidden + pointer-events: none + inert 彻底隔离点击、焦点与页内搜索。 */
+.keep-alive-pane--hidden,
 [data-keep-alive-view].hidden,
 [data-keep-alive-edit].hidden {
+  position: absolute !important;
+  inset: 0 !important;
+  z-index: -1 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
   contain: strict;
   content-visibility: hidden;
 }

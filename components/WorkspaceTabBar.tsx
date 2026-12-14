@@ -33,6 +33,8 @@ interface WorkspaceTabBarProps {
   dirtyTabIds: ReadonlySet<string>;
   generatingTabIds: ReadonlySet<string>;
   safeMode: boolean;
+  /** 液态玻璃下当前页面存在展开顶栏时设为 true，O(1) 控制两栏无缝合体，避免深层 :has() 全树扫描。 */
+  joinedWithChrome?: boolean;
   onActivate: (tabId: string) => void;
   onClose: (tabId: string) => void;
   onCloseOthers: (tabId: string) => void;
@@ -66,13 +68,14 @@ interface ContextMenuState {
   y: number;
 }
 
-export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
+const WorkspaceTabBarInner: React.FC<WorkspaceTabBarProps> = ({
   tabs,
   activeTabId,
   chains,
   dirtyTabIds,
   generatingTabIds,
   safeMode,
+  joinedWithChrome = false,
   onActivate,
   onClose,
   onCloseOthers,
@@ -114,12 +117,15 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
     [chains],
   );
 
-  // 激活标签变动时确保平滑滚入可视范围
+  // 仅当激活标签滚出可视横向范围时才平滑滚动，已可见时零额外布局读取与动画。
   useEffect(() => {
     const strip = stripRef.current;
-    if (!strip) return;
+    if (!strip || strip.scrollWidth <= strip.clientWidth) return;
     const activeEl = strip.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(activeTabId)}"]`);
-    if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+    if (!activeEl || typeof activeEl.scrollIntoView !== 'function') return;
+    const elLeft = activeEl.offsetLeft;
+    const elRight = elLeft + activeEl.offsetWidth;
+    if (elLeft < strip.scrollLeft || elRight > strip.scrollLeft + strip.clientWidth) {
       activeEl.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
     }
   }, [activeTabId, tabs.length]);
@@ -186,7 +192,13 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
   const menuTop = contextMenu ? Math.min(contextMenu.y, Math.max(8, (typeof window !== 'undefined' ? window.innerHeight : 720) - 180)) : 0;
 
   return (
-    <div ref={barRef} className="workspace-tabbar" role="tablist" aria-label={t('工作区标签')}>
+    <div
+      ref={barRef}
+      className="workspace-tabbar"
+      role="tablist"
+      aria-label={t('工作区标签')}
+      data-chrome-joined={joinedWithChrome ? 'true' : undefined}
+    >
       <div
         ref={stripRef}
         className="workspace-tabbar-strip"
@@ -218,8 +230,15 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
               tabIndex={active ? 0 : -1}
               draggable={!isEditingThis}
               title={label}
+              onPointerDown={event => {
+                // 左键按下即切换（对齐 Chrome 原生标签手感，省掉松手 60~100ms 延迟）；
+                // 跳过关闭按钮、正在重命名或已激活标签（不干扰双击重命名与右键菜单）。
+                if (event.button !== 0 || isEditingThis || active) return;
+                if ((event.target as HTMLElement | null)?.closest('.workspace-tab-close')) return;
+                onActivate(tab.id);
+              }}
               onClick={() => {
-                if (!isEditingThis) onActivate(tab.id);
+                if (!isEditingThis && !active) onActivate(tab.id);
               }}
               onDoubleClick={event => {
                 if (tab.kind === 'playground') {
@@ -420,3 +439,5 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = ({
     </div>
   );
 };
+
+export const WorkspaceTabBar = React.memo(WorkspaceTabBarInner);

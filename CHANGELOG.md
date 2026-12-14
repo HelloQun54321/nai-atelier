@@ -1,4 +1,9 @@
 ## 2026-12-14
+- 全面优化多开工作区标签页的切换流畅度与响应速度（`App.tsx`、`components/ChainEditor.tsx`、`components/WorkspaceTabBar.tsx`、`components/themeDetails.css`、`components/DesignSystem.tsx`、`index.css`）：
+  - **冻结后台隐藏态编辑器**：`ChainEditor` 接入 `React.memo` 自定义门禁并稳定外部回调引用，多开多个风格串编辑/实验室标签时，后台隐藏页在切页时零陪跑重渲染，切回前台自动按最新 props 完整刷新；
+  - **用 `content-visibility: hidden` + `inert` 替换 `display: none`**：隐藏保活标签页跳过绘制但保留已算好的布局树与滚动位置，切回图库/编辑页不再整页重建布局或引爆 `ResizeObserver` 风暴，同时严密隔离焦点、点击与页内搜索；
+  - **移除液态玻璃深层 `:has()` 全树扫描**：改为 `data-chrome-joined` `O(1)` 状态属性控制两栏合体；
+  - **按下即切 + 延后落盘**：桌面标签栏支持左键按下瞬间切换（对齐 Chrome 原生手感），并延后 `180ms`（配 `pagehide` 兜底）将标签栏顺序写入 `localStorage`，不阻塞切换首帧。
 - 统一液态玻璃与磨砂主题下顶部标签栏与页面顶栏的视觉融合（`components/themeDetails.css`、`components/workspaceTabBar.css`、`components/DesignSystem.tsx`、`index.css`）：
   - **画面贯通整块玻璃背后，彻底消除“上白下暗”与 5px 漏图缝隙**：将 `.workspace-tabbar` 纳入液态玻璃与磨砂材质体系；液态玻璃下主工作区延伸至窗口顶边，标签栏与顶栏合体悬浮于画面之上并统一光学模糊与高光，滚动瀑布流光影连续穿过整块双层玻璃背后（各页首屏、编辑区、目录与漫画页自动避让总高度）；
   - **收起顶栏 / 无顶栏页自动独立成丸 & 激活标签随强调色高亮**：点 `^` 收起顶栏或切到无顶栏页面（如漫画）时，标签栏自动补全四角圆角独立悬浮；透图玻璃下的激活标签改用跟随全局强调色（`--nai-accent`）的柔和着色胶囊，无论底图明暗都能一眼辨认当前页；停靠创作助手顶边同步适配液态玻璃标签栏高度。

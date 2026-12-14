@@ -72,7 +72,7 @@ export const PageSpinner: React.FC<{ label?: string; className?: string; fill?: 
     // 每个保活视图持有自己的加载圈：圈圈 portal 进所在视图容器，随该视图一起隐藏。
     // 若直接钉到 `.app-workspace`，后台保活页面的旧圈会穿透 hidden 容器，一直盖在当前页面上。
     const anchor = anchorRef.current;
-    const node = anchor?.closest('[data-keep-alive-view]') || anchor?.closest('.app-workspace') || anchor?.closest('main') || anchor?.parentElement || null;
+    const node = anchor?.closest('[data-keep-alive-view], [data-keep-alive-edit]') || anchor?.closest('.app-workspace') || anchor?.closest('main') || anchor?.parentElement || null;
     setHost(node);
   }, [fill]);
   const body = (
