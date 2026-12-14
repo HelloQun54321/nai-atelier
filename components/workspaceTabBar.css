@@ -203,22 +203,26 @@
   background: rgb(31 41 55 / 0.9);
 }
 
-/* 填充或液态玻璃主题下标签栏是圆角胶囊槽（32px 含上下 3px 边距），所有标签与 + 钮统一 26px 垂直居中对齐。 */
+/* 填充或液态玻璃主题下标签栏是圆角胶囊槽（32px 高），统一用 24px 完整四边圆角胶囊并留足上下呼吸余量，防止 overflow-y 裁切底边。 */
 html:is([data-control-style='filled'], [data-theme-material='glass']) .workspace-tabbar {
   align-items: center;
-  padding: 3px 8px;
+  padding: 0 8px;
 }
 
 html:is([data-control-style='filled'], [data-theme-material='glass']) .workspace-tabbar-strip {
+  height: 100%;
   align-items: center;
+  padding-block: 2px;
 }
 
 html:is([data-control-style='filled'], [data-theme-material='glass']) .workspace-tab,
 html:is([data-control-style='filled'], [data-theme-material='glass']) .workspace-tab[data-active='true'] {
-  height: 26px;
+  height: 24px;
   margin-bottom: 0;
   padding-bottom: 0;
+  border-bottom: 1px solid transparent;
   border-radius: var(--workspace-control-radius, 10px);
+  background-clip: padding-box;
 }
 
 html:is([data-theme-material='glass'], [data-theme-material='frosted']) .workspace-tab {
@@ -230,12 +234,12 @@ html:is([data-theme-material='glass'], [data-theme-material='frosted']) .workspa
   background: color-mix(in srgb, var(--nai-panel-solid-surface, #ffffff) 38%, transparent);
 }
 
-/* 透图玻璃背景下，激活标签跟随全局强调色做柔和着色胶囊，无论底图明暗都能一眼辨认当前页。 */
+/* 透图玻璃背景下，激活标签跟随全局强调色做柔和着色胶囊，色彩严控在圆角内（无彩色外溢光晕），无论底图明暗都能一眼辨认。 */
 html:is([data-theme-material='glass'], [data-theme-material='frosted']) .workspace-tab[data-active='true'] {
   color: var(--nai-accent-text-700, #3730a3);
   background: color-mix(in srgb, var(--nai-accent, #4f46e5) 18%, color-mix(in srgb, var(--nai-panel-solid-surface, #ffffff) 88%, transparent));
-  border-color: color-mix(in srgb, var(--nai-accent, #4f46e5) 38%, transparent);
-  box-shadow: 0 1px 4px color-mix(in srgb, var(--nai-accent, #4f46e5) 18%, rgb(0 0 0 / 0.08)), inset 0 1px 0 rgb(255 255 255 / 0.65);
+  border-color: color-mix(in srgb, var(--nai-accent, #4f46e5) 40%, transparent);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.06), inset 0 1px 0 rgb(255 255 255 / 0.65);
 }
 
 html:is([data-theme-material='glass'], [data-theme-material='frosted']) .workspace-tab[data-active='true'] .workspace-tab-close {
@@ -251,7 +255,7 @@ html:is([data-theme-material='glass'], [data-theme-material='frosted']).dark .wo
   color: var(--nai-accent-text-300, #c7d2fe);
   background: color-mix(in srgb, var(--nai-accent, #6366f1) 28%, color-mix(in srgb, var(--nai-panel-solid-surface, #111827) 82%, transparent));
   border-color: color-mix(in srgb, var(--nai-accent, #6366f1) 48%, transparent);
-  box-shadow: 0 1px 6px rgb(0 0 0 / 0.34), inset 0 1px 0 color-mix(in srgb, var(--nai-accent, #6366f1) 30%, rgb(255 255 255 / 0.16));
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.24), inset 0 1px 0 color-mix(in srgb, var(--nai-accent, #6366f1) 30%, rgb(255 255 255 / 0.16));
 }
 
 html:is([data-theme-material='glass'], [data-theme-material='frosted']).dark .workspace-tab[data-active='true'] .workspace-tab-close {
@@ -264,8 +268,8 @@ html:is([data-theme-material='glass'], [data-theme-material='frosted']).dark .wo
 }
 
 html:is([data-control-style='filled'], [data-theme-material='glass']) .workspace-tabbar > .workspace-tab-add {
-  height: 26px;
-  width: 26px;
+  height: 24px;
+  width: 24px;
   margin-bottom: 0;
   align-self: center;
   border-radius: var(--workspace-control-radius, 8px);
