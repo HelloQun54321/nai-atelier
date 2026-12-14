@@ -1721,6 +1721,9 @@ const App = () => {
   const handleForceEmptySeedChange = useCallback((enabled: boolean) => {
     setAppearancePreferences(current => ({ ...current, forceEmptySeed: enabled }));
   }, []);
+  const handleForceFreeResolutionChange = useCallback((enabled: boolean) => {
+    setAppearancePreferences(current => ({ ...current, forceFreeResolution: enabled }));
+  }, []);
   const handleSectionedPromptChange = useCallback((enabled: boolean) => {
     setAppearancePreferences(current => ({ ...current, labSectionedPrompt: enabled }));
   }, []);
@@ -1796,6 +1799,8 @@ const App = () => {
       generationMemory={appearancePreferences.generationMemory}
       forceEmptySeed={appearancePreferences.forceEmptySeed}
       onForceEmptySeedChange={handleForceEmptySeedChange}
+      forceFreeResolution={appearancePreferences.forceFreeResolution}
+      onForceFreeResolutionChange={handleForceFreeResolutionChange}
       enforceFreeStepLimit={appearancePreferences.enforceFreeStepLimit}
       continuousGenerationEnabled
       labPageLayouts={DEFAULT_LAB_PAGE_LAYOUTS}
@@ -1834,6 +1839,8 @@ const App = () => {
       generationMemory={appearancePreferences.generationMemory}
       forceEmptySeed={appearancePreferences.forceEmptySeed}
       onForceEmptySeedChange={handleForceEmptySeedChange}
+      forceFreeResolution={appearancePreferences.forceFreeResolution}
+      onForceFreeResolutionChange={handleForceFreeResolutionChange}
       enforceFreeStepLimit={appearancePreferences.enforceFreeStepLimit}
       continuousGenerationEnabled
       labPageLayouts={DEFAULT_LAB_PAGE_LAYOUTS}
@@ -2052,6 +2059,8 @@ const App = () => {
           enforceFreeStepLimit={appearancePreferences.enforceFreeStepLimit}
           forceEmptySeed={appearancePreferences.forceEmptySeed}
           onForceEmptySeedChange={enabled => setAppearancePreferences(current => ({ ...current, forceEmptySeed: enabled }))}
+          forceFreeResolution={appearancePreferences.forceFreeResolution}
+          onForceFreeResolutionChange={handleForceFreeResolutionChange}
           generationStreamPreview={appearancePreferences.generationStreamPreview}
           onNavigateToPlayground={() => handleNavigate('playground', undefined, { externalImport: true })}
           onOpenArtistLibrary={openArtistLibrary}
@@ -2121,7 +2130,7 @@ const App = () => {
     currentUser, chains, historyEntry, language,
   ]);
   const rollView = useMemo(() => renderViewContent('roll'), [
-    isRollActive, chains, currentUser, appearancePreferences.gallerySelectionFocus, appearancePreferences.enforceFreeStepLimit, appearancePreferences.forceEmptySeed, appearancePreferences.generationStreamPreview, rollPinnedEntry, language,
+    isRollActive, chains, currentUser, appearancePreferences.gallerySelectionFocus, appearancePreferences.enforceFreeStepLimit, appearancePreferences.forceEmptySeed, appearancePreferences.forceFreeResolution, appearancePreferences.generationStreamPreview, rollPinnedEntry, language,
   ]);
   const comicView = useMemo(() => renderViewContent('comic'), [
     chains, currentUser, appearancePreferences.forceEmptySeed, appearancePreferences.generationStreamPreview, language,

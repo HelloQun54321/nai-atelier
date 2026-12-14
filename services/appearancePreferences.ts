@@ -212,6 +212,8 @@ export interface AppearancePreferences {
   continuousGenerationEnabled: boolean;
   /** 强制清空随机种子；开启后在工坊与实验室中暂时忽略并留空随机种子（不修改预设保存的原值），关闭后恢复。 */
   forceEmptySeed: boolean;
+  /** 强制免费分辨率；开启后在工坊与实验室中暂时将超限分辨率收敛到 1.00× 免费基准（不修改预设保存的原值），关闭后恢复。 */
+  forceFreeResolution: boolean;
   /** 免费步数上限开关；开启时生成步数输入锁定在官方同步的 freeMaxSteps（默认 28）内，关闭后允许探索付费步数（至多 50）。 */
   enforceFreeStepLimit: boolean;
   /** 四种实验室模式各自独立的模块默认展开状态。 */
@@ -247,6 +249,7 @@ export const DEFAULT_APPEARANCE_PREFERENCES: AppearancePreferences = {
   generationMemory: { ...DEFAULT_GENERATION_MEMORY_PREFERENCES },
   continuousGenerationEnabled: true,
   forceEmptySeed: false,
+  forceFreeResolution: false,
   enforceFreeStepLimit: true,
   labPageLayouts: cloneDefaultLabPageLayouts(),
   customPresets: [],
@@ -447,6 +450,9 @@ export const normalizeAppearancePreferences = (value: unknown): AppearancePrefer
     forceEmptySeed: typeof input.forceEmptySeed === 'boolean'
       ? input.forceEmptySeed
       : DEFAULT_APPEARANCE_PREFERENCES.forceEmptySeed,
+    forceFreeResolution: typeof input.forceFreeResolution === 'boolean'
+      ? input.forceFreeResolution
+      : DEFAULT_APPEARANCE_PREFERENCES.forceFreeResolution,
     enforceFreeStepLimit: typeof input.enforceFreeStepLimit === 'boolean'
       ? input.enforceFreeStepLimit
       : DEFAULT_APPEARANCE_PREFERENCES.enforceFreeStepLimit,

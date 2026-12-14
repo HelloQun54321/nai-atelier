@@ -145,6 +145,7 @@ describe('appearance preferences', () => {
       rememberGenerationSettings: false,
       continuousGenerationEnabled: false,
       forceEmptySeed: true,
+      forceFreeResolution: true,
       enforceFreeStepLimit: false,
       labModuleOrder: ['params', 'prompt', 'negative', 'vibe', 'characters', 'characterReference'],
       labModuleCollapsed: {
@@ -185,6 +186,7 @@ describe('appearance preferences', () => {
       generationMemory: DEFAULT_GENERATION_MEMORY_PREFERENCES,
       continuousGenerationEnabled: false,
       forceEmptySeed: true,
+      forceFreeResolution: true,
       enforceFreeStepLimit: false,
       labPageLayouts: {
         ...DEFAULT_LAB_PAGE_LAYOUTS,
@@ -266,7 +268,7 @@ describe('appearance preferences', () => {
       labPageLayouts: cloneDefaultLabPageLayouts(),
       generationMemory: { ...DEFAULT_GENERATION_MEMORY_PREFERENCES },
     });
-    saveAppearancePreferences({ ...BUILTIN_APPEARANCE_PRESET, surfaces: 'solid', themeMode: 'dark', galleryPointerTiltAngle: DEFAULT_APPEARANCE_PREFERENCES.galleryPointerTiltAngle, galleryPointerTiltWeight: DEFAULT_APPEARANCE_PREFERENCES.galleryPointerTiltWeight, designTheme: 'nai-atelier', tagAssistEnabled: true, promptInputAutoHeight: true, labSectionedPrompt: false, promptTranslationAutoHeight: true, tagTranslationMode: 'free', freeTagTranslationOrder: ['microsoft', 'transmart', 'bilibili', 'google'], freeTagTranslationEnabled: ['microsoft', 'transmart', 'bilibili', 'google'], labAutoProofreadOnEnter: false, labAutoTranslateOnEnter: false, generationStreamPreview: false, rememberGenerationSettings: true, generationMemory: { ...DEFAULT_GENERATION_MEMORY_PREFERENCES }, continuousGenerationEnabled: true, forceEmptySeed: false, enforceFreeStepLimit: true, labPageLayouts: cloneDefaultLabPageLayouts(), customPresets: [], activePresetId: 'builtin-default' });
+    saveAppearancePreferences({ ...BUILTIN_APPEARANCE_PRESET, surfaces: 'solid', themeMode: 'dark', galleryPointerTiltAngle: DEFAULT_APPEARANCE_PREFERENCES.galleryPointerTiltAngle, galleryPointerTiltWeight: DEFAULT_APPEARANCE_PREFERENCES.galleryPointerTiltWeight, designTheme: 'nai-atelier', tagAssistEnabled: true, promptInputAutoHeight: true, labSectionedPrompt: false, promptTranslationAutoHeight: true, tagTranslationMode: 'free', freeTagTranslationOrder: ['microsoft', 'transmart', 'bilibili', 'google'], freeTagTranslationEnabled: ['microsoft', 'transmart', 'bilibili', 'google'], labAutoProofreadOnEnter: false, labAutoTranslateOnEnter: false, generationStreamPreview: false, rememberGenerationSettings: true, generationMemory: { ...DEFAULT_GENERATION_MEMORY_PREFERENCES }, continuousGenerationEnabled: true, forceEmptySeed: false, forceFreeResolution: false, enforceFreeStepLimit: true, labPageLayouts: cloneDefaultLabPageLayouts(), customPresets: [], activePresetId: 'builtin-default' });
     expect(loadAppearancePreferences().activePresetId).toBe('builtin-default');
     expect(loadAppearancePreferences().surfaces).toBe('solid');
     expect(loadAppearancePreferences().themeMode).toBe('dark');

@@ -1244,6 +1244,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
               <SettingsCard title={t("生成行为")} icon={<Sparkles />} bodyClassName={SETTINGS_DIVIDE_CLASS}>
                 <SettingsSwitchRow checked={appearancePreferences.generationStreamPreview} onChange={next => updateAppearance({ generationStreamPreview: next })} label="生成过程预览" />
                 <SettingsSwitchRow checked={appearancePreferences.enforceFreeStepLimit} onChange={next => updateAppearance({ enforceFreeStepLimit: next })} label="生成步数锁定在免费额度内" description="关闭后，超出免费步数将消耗 Anlas。" />
+                <SettingsSwitchRow checked={appearancePreferences.forceFreeResolution} onChange={next => updateAppearance({ forceFreeResolution: next })} label="强制使用免费分辨率" description="开启后，超出免费像素的分辨率会自动收敛到 1.00× 免费基准，不改写风格串原尺寸。" />
                 <div className="space-y-2.5 py-2.5">
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0">

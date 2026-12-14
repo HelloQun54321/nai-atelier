@@ -23,6 +23,7 @@ import { isSystemManagedHistorySource } from '../services/historyBrowse';
 import { api } from '../services/api';
 import { canSaveArtistSample, saveArtistOwnSample, type ArtistSampleTarget } from '../services/artistSampleDrafts';
 import { extractEmbeddedRefImages, extractMetadata, parseNovelAIMetadata, IMPORT_SESSION_KEY, PendingImportData, PromptFragmentImport, BaseImageImport, extractRawMetadataFromJsonText, isImportableMetadataText } from '../services/metadataService';
+import { applyForceFreeResolution, OPUS_FREE_PIXEL_LIMIT } from '../services/aspectRatio';
 import { ChainEditorParams } from './ChainEditorParams';
 import { ChainEditorPreview } from './ChainEditorPreview';
 import { ImagePreviewActions } from './ImagePreviewActions';
@@ -114,6 +115,8 @@ interface ChainEditorProps {
     generationStreamPreview: boolean;
     forceEmptySeed?: boolean;
     onForceEmptySeedChange?: (enabled: boolean) => void;
+    forceFreeResolution?: boolean;
+    onForceFreeResolutionChange?: (enabled: boolean) => void;
     enforceFreeStepLimit?: boolean;
     continuousGenerationEnabled?: boolean;
     rememberGenerationSettings?: boolean;
@@ -127,7 +130,7 @@ interface ChainEditorProps {
     onOpenComic?: () => void;
 }
 
-const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true, allChains, chainsLoading, chainsError, onRetryChains, onUpdateChain, onFork, onMergeToStyleChain, onCreateCharacter, setIsDirty, saveRef, notify, externalImportToken, sectionsRevision, agentOpenToken, tagAssistEnabled, onTagAssistEnabledChange, generationStreamPreview, forceEmptySeed = false, onForceEmptySeedChange, enforceFreeStepLimit = true, continuousGenerationEnabled = true, rememberGenerationSettings = true, generationMemory = DEFAULT_GENERATION_MEMORY_PREFERENCES, labPageLayouts, sectionedPrompt = false, onSectionedPromptChange, safeMode, onBack, onOpenComic, onContentRollForRole, onContentRollForGlobal }) => {
+const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true, allChains, chainsLoading, chainsError, onRetryChains, onUpdateChain, onFork, onMergeToStyleChain, onCreateCharacter, setIsDirty, saveRef, notify, externalImportToken, sectionsRevision, agentOpenToken, tagAssistEnabled, onTagAssistEnabledChange, generationStreamPreview, forceEmptySeed = false, onForceEmptySeedChange, forceFreeResolution = false, onForceFreeResolutionChange, enforceFreeStepLimit = true, continuousGenerationEnabled = true, rememberGenerationSettings = true, generationMemory = DEFAULT_GENERATION_MEMORY_PREFERENCES, labPageLayouts, sectionedPrompt = false, onSectionedPromptChange, safeMode, onBack, onOpenComic, onContentRollForRole, onContentRollForGlobal }) => {
   useLanguage();
     const isPlayground = isPlaygroundChainId(chain.id);
     const isExtraPlaygroundDraft = isPlayground && chain.id !== 'playground';
@@ -172,7 +175,10 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     const continuousGenerationEnabledRef = useRef(continuousGenerationEnabled);
     continuousGenerationEnabledRef.current = continuousGenerationEnabled;
     useEffect(() => { if (!continuousGenerationEnabled) setGenerationCount(1); }, [continuousGenerationEnabled]);
-    const estimatedAnlasCost = estimateV45GenerationCost(params, opusSubscriptionActive, opusUsageExhausted);
+    const [artistSampleTarget, setArtistSampleTarget] = useState<ArtistSampleTarget | null>(null);
+    const effectiveFreeMaxArea = (naiRuntimeConfig || DEFAULT_NAI_RUNTIME).freeMaxArea || OPUS_FREE_PIXEL_LIMIT;
+    const effectiveCostParams = applyForceFreeResolution(params, Boolean(forceFreeResolution && !artistSampleTarget), effectiveFreeMaxArea);
+    const estimatedAnlasCost = estimateV45GenerationCost(effectiveCostParams, opusSubscriptionActive, opusUsageExhausted);
     const costStatusLabel = perUseChannel ? undefined : !novelaiSubscription ? novelaiSubscriptionLoading ? '费用确认中…' : '费用未知' : undefined;
     const generationCostLabel = costStatusLabel || formatGenerationCostLabel(estimatedAnlasCost * effectiveGenerationCount, params.model);
 
@@ -353,7 +359,6 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     const [generationProgress, setGenerationProgress] = useState<{ step: number; total: number } | null>(null);
     const [isUploading, setIsUploading] = useState(false);
     const [generatedImage, setGeneratedImage] = useState<string | null>(null);
-    const [artistSampleTarget, setArtistSampleTarget] = useState<ArtistSampleTarget | null>(null);
     const artistSampleJobsRef = useRef(new Map<string, string>());
     const [savingArtistSample, setSavingArtistSample] = useState(false);
     const [artistSampleRandomSeed, setArtistSampleRandomSeed] = useState(false);
@@ -2901,14 +2906,15 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
 
     /** 文生图：一次构建固定配置，随机种子交由后端每张重新抽取。 */
     const startTextToImageJob = async (draft: { basePrompt: string; subjectPrompt: string; negativePrompt: string; modules: PromptModule[]; params: NAIParams }, stream: boolean, approvedCost: number): Promise<GenerationJobDescriptor> => {
-        // 补图采用用户保存的固定 Seed，不被全局随机 Seed 偏好覆盖。
+        // 补图采用用户保存的固定 Seed 与尺寸，不被全局随机 Seed / 强制免费偏好覆盖。
         const randomSeed = artistSampleTarget ? artistSampleRandomSeed : forceEmptySeed;
+        const clampedDraftParams = applyForceFreeResolution(draft.params, Boolean(forceFreeResolution && !artistSampleTarget), effectiveFreeMaxArea);
         const activeParams: NAIParams = {
-            ...applyNaiModelSettings(draft.params, naiRuntimeConfig || DEFAULT_NAI_RUNTIME),
+            ...applyNaiModelSettings(clampedDraftParams, naiRuntimeConfig || DEFAULT_NAI_RUNTIME),
             ...(randomSeed ? { seed: undefined } : {}),
-            vibes: draft.params.vibes ? {
-                ...draft.params.vibes,
-                slots: normalizeVibeSelections(draft.params.vibes.slots, draft.params.vibes.normalizeStrengths),
+            vibes: clampedDraftParams.vibes ? {
+                ...clampedDraftParams.vibes,
+                slots: normalizeVibeSelections(clampedDraftParams.vibes.slots, clampedDraftParams.vibes.normalizeStrengths),
             } : undefined,
         };
         return buildGenerationJobDescriptor({
@@ -2947,8 +2953,12 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             return false;
         }
         if (!placement && (generationSeriesRef.current || generationInFlightRef.current || isGenerating || externalGenerationBusy)) return false;
-        const draft = structuredClone(sampleDraft ?? { basePrompt, subjectPrompt, negativePrompt,
+        const rawDraft = structuredClone(sampleDraft ?? { basePrompt, subjectPrompt, negativePrompt,
             modules: modules.map(module => ({ ...module, isActive: activeModules[module.id] ?? module.isActive })), params });
+        const draft = {
+            ...rawDraft,
+            params: applyForceFreeResolution(rawDraft.params, Boolean(forceFreeResolution && !sampleDraft && !artistSampleTarget), effectiveFreeMaxArea),
+        };
         const count = sampleDraft ? 1 : validateGenerationCount(effectiveGenerationCount);
         let submitKey = apiKey;
         let freshSubscription = novelaiSubscription;
@@ -4403,6 +4413,8 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                             presetSource={presetSources.settings}
                             forceEmptySeed={artistSampleTarget ? artistSampleRandomSeed : forceEmptySeed}
                             onForceEmptySeedChange={artistSampleTarget ? setArtistSampleRandomSeed : onForceEmptySeedChange}
+                            forceFreeResolution={artistSampleTarget ? false : forceFreeResolution}
+                            onForceFreeResolutionChange={artistSampleTarget ? undefined : onForceFreeResolutionChange}
                             enforceFreeStepLimit={enforceFreeStepLimit}
                         />
                         </LabModuleSection>

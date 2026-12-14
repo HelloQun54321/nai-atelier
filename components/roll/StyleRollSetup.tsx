@@ -18,13 +18,15 @@ interface Props {
   enforceFreeStepLimit: boolean;
   forceEmptySeed?: boolean;
   onForceEmptySeedChange?: (enabled: boolean) => void;
+  forceFreeResolution?: boolean;
+  onForceFreeResolutionChange?: (enabled: boolean) => void;
   onSave: (value: RollExperiment) => Promise<void>;
   onClose: () => void;
 }
 
 export const StyleRollSetup: React.FC<Props> = props => <ImagePreviewPortal><SetupForm {...props} /></ImagePreviewPortal>;
 
-const SetupForm: React.FC<Props> = ({ initial, enforceFreeStepLimit, forceEmptySeed = false, onForceEmptySeedChange, onSave, onClose }) => {
+const SetupForm: React.FC<Props> = ({ initial, enforceFreeStepLimit, forceEmptySeed = false, onForceEmptySeedChange, forceFreeResolution = false, onForceFreeResolutionChange, onSave, onClose }) => {
   useLanguage();
   const [draft, setDraft] = useState(() => structuredClone({ ...initial, drawPlan: undefined, pinnedArtists: getRollPinnedArtists(initial), rules: { ...initial.rules, ...getRollArtistRange(initial) } }));
   const active = useContext(ImageActivityContext);
@@ -54,7 +56,7 @@ const SetupForm: React.FC<Props> = ({ initial, enforceFreeStepLimit, forceEmptyS
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         <div className="space-y-4">
-          <GenerationTemplateEditor value={draft.template} onChange={template => setDraft(current => ({ ...current, template }))} disabled={busy} enforceFreeStepLimit={enforceFreeStepLimit} forceEmptySeed={forceEmptySeed} onForceEmptySeedChange={onForceEmptySeedChange} onBusyChange={setPresetBusy}
+          <GenerationTemplateEditor value={draft.template} onChange={template => setDraft(current => ({ ...current, template }))} disabled={busy} enforceFreeStepLimit={enforceFreeStepLimit} forceEmptySeed={forceEmptySeed} onForceEmptySeedChange={onForceEmptySeedChange} forceFreeResolution={forceFreeResolution} onForceFreeResolutionChange={onForceFreeResolutionChange} onBusyChange={setPresetBusy}
             characterSlot={<RollCharacterComposer template={draft.template} disabled={editingBusy} onChange={template => setDraft(current => ({ ...current, template }))} />} />
         </div>
       </div>
