@@ -1,4 +1,5 @@
 ## 2026-12-15
+- 实验室编辑三模式（图生图 / 局部重绘 / 扩图）底图快捷入口由「文生图最新」升级为「当前预览」（`components/ChainEditor.tsx`、`components/ImageEditPanel.tsx`、`components/ImageEditControls.tsx`、`locales/messages.json`）：优先直接取用右侧预览区当前正在显示的图片（支持底部胶片条任意历史图、独立封面及刚生成的图生图/重绘/扩图结果连续二改，并精准绑定该图的原图词参与历史来源）；右侧预览为空时自动回退到文生图当前预览、最新历史或风格串封面，既所见即所得又不中断刚切模式的一键取图链路。
 - 图片参数面板与大图预览新增「画师样张」实时解析查看（services/promptArtists.ts、components/PromptArtistSamples.tsx、components/ParamsViewer.tsx、components/ImageLightbox.tsx、locales/messages.json）：按图片实际正向提示词（含启用的角色正向）解析画师与多重权重，就地切换 V4.5 / V5 Full 对比本机画师样张图包并支持一键复制 Tag；全屏大图灯箱左上角新增「查看画师」入口，按 Escape 优先收起画师面板、切图自动清旧，仅在展开时按需加载（吸收自 PR #38 并适配当前主线多图灯箱与去重内嵌排布）。
 - 支持 Pixiv 64 MB 大原图取用与主动导入（services/imageLimits.mjs、scripts/media-gateway.mjs、services/pixivService.ts、worker/routes/settingsRoutes.ts、scripts/build-desktop.mjs）：将 Pixiv 图片代理、本地 R2 缩略图读取与主动图片上传上限统一放宽至 4 MB，Pixiv 原图代理超时延长至 90s（前端 @s），超限明确返回 !3 并修复旧足迹重复包装代理地址的问题（吸收自 PR #39）。
 - 修复宽屏桌面端（≥1280px）打开「历史 → 回收站」时顶栏按钮文字相互重叠的问题（index.css、components/RecycleBinPanel.tsx）：收窄桌面顶栏正方形图标钮尺寸锁死规则以排除响应式 *:w-auto 按钮，并让回收站顶栏按钮在中屏自动保持 ×34 纯图标方块、宽屏按内容自由展开显示完整文字，彻底消除文字溢出叠字。

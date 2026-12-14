@@ -28,7 +28,8 @@ interface ImageEditControlsProps {
   layout?: LabPageLayout;
   fileInputRef: React.RefObject<HTMLInputElement | null>;
   canvasProps: ImageEditCanvasProps;
-  latestTextToImageItem?: LocalGenItem;
+  previewSourceItem?: LocalGenItem;
+  previewSourceIsFallback?: boolean;
   selectableParams: NAIParams;
   strength: number;
   noise: number;
@@ -97,7 +98,7 @@ interface ImageEditControlsProps {
 const isModuleCollapsed = (layout: LabPageLayout, moduleId: keyof LabPageLayout['collapsed']) => Boolean(layout.collapsed[moduleId]);
 
 export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
-  operation, draft, layout = DEFAULT_LAB_PAGE_LAYOUTS[operation], fileInputRef, canvasProps, latestTextToImageItem, selectableParams, strength, noise, brushSize, focused, minimumContextArea, tool, expansion, outpaintSourceSize, isBusy = false, safeMode = false, tagAssistEnabled, forceEmptySeed = false, onForceEmptySeedChange, enforceFreeStepLimit = true, apiKey, allChains = [], chainsLoading, chainsError, onRetryChains, showCharacterReference = false, canSaveCharacter = false, onSaveCharacter, baseImagePreview, notify,
+  operation, draft, layout = DEFAULT_LAB_PAGE_LAYOUTS[operation], fileInputRef, canvasProps, previewSourceItem, previewSourceIsFallback = false, selectableParams, strength, noise, brushSize, focused, minimumContextArea, tool, expansion, outpaintSourceSize, isBusy = false, safeMode = false, tagAssistEnabled, forceEmptySeed = false, onForceEmptySeedChange, enforceFreeStepLimit = true, apiKey, allChains = [], chainsLoading, chainsError, onRetryChains, showCharacterReference = false, canSaveCharacter = false, onSaveCharacter, baseImagePreview, notify,
   onDraftChange, onFileChange, onPasteImage, onSelectImageSource, onStrengthChange, onNoiseChange, onColorCorrectChange, onOpenBlankCanvasPicker, onCommitInlineBaseImage, onClearBaseImage, onOpenBaseDirectorTools, onSendBaseToInpaint, canImportBaseMeta = false, onImportBaseMeta, onBrushSizeChange, onFocusedChange,
   onMinimumContextAreaChange, onToolChange, manualMaskEditing = false, onManualMaskEditingChange = () => undefined, onClearMask, onInvertMask, onUndo, onRedo, onExpansionChange, onApplyOutpaint, onResetFocusedRect = () => undefined, normalization = null, onNormalize = () => undefined,
   mobileTab = 'canvas', promptToolbarSlot, sectionLocks, onToggleSectionLock,
@@ -300,11 +301,21 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
 
       <LabModuleSection moduleId="baseImage" label={t("底图与导入")} defaultCollapsed={isModuleCollapsed(layout, 'baseImage')} className={mobileTab === 'canvas' ? 'block' : 'hidden'}>
         <section className="space-y-3">
-          <div className="mb-3 flex items-center justify-between gap-3"><label className="text-sm font-semibold text-gray-800 dark:text-gray-100" title={draft.baseImageSource ? ({ history: t("历史图片"), inspiration: t("收藏库"), generated: t("文生图结果"), upload: t("本地上传"), clipboard: t("剪贴板图片"), canvas: t("新建画布"), director: t("导演工具") }[draft.baseImageSource]) : undefined}>{t("底图来源")}</label></div>
+          <div className="mb-3 flex items-center justify-between gap-3"><label className="text-sm font-semibold text-gray-800 dark:text-gray-100" title={draft.baseImageSource ? ({ history: t("历史图片"), inspiration: t("收藏库"), generated: t("当前预览"), upload: t("本地上传"), clipboard: t("剪贴板图片"), canvas: t("新建画布"), director: t("导演工具") }[draft.baseImageSource]) : undefined}>{t("底图来源")}</label></div>
           <div className={operation === 'image-to-image' ? 'grid grid-cols-2 gap-2 sm:grid-cols-4' : 'grid grid-cols-3 gap-2'}>
             <input aria-label={t("上传当前模式底图")} ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={onFileChange} />
             <button disabled={isBusy} type="button" onClick={() => fileInputRef.current?.click()} className="appearance-group flex h-10 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-gray-300 bg-white px-1 text-xs sm:gap-1.5 sm:px-2.5 font-semibold text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-60 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200"><ImagePlus className="h-4 w-4 shrink-0" />{t("上传图片")}</button>
-            <button disabled={isBusy || !latestTextToImageItem} type="button" onClick={() => latestTextToImageItem && onSelectImageSource(latestTextToImageItem, 'generated')} className="appearance-group flex h-10 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-gray-300 bg-white px-1 text-xs sm:gap-1.5 sm:px-2.5 font-semibold text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-45 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200" title={latestTextToImageItem ? operation === 'image-to-image' ? t("取用最新结果作为底图 · 保留当前配置") : t("取用最新结果及配置") : t("当前没有可用的文生图结果")}><Images className="h-4 w-4 shrink-0" />{t("文生图最新")}</button>
+            <button
+              disabled={isBusy || !previewSourceItem}
+              type="button"
+              onClick={() => previewSourceItem && onSelectImageSource(previewSourceItem, 'generated')}
+              className="appearance-group flex h-10 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-gray-300 bg-white px-1 text-xs sm:gap-1.5 sm:px-2.5 font-semibold text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-45 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200"
+              title={previewSourceItem
+                ? previewSourceIsFallback
+                  ? (operation === 'image-to-image' ? t("右侧预览为空 · 取用最近预览作为底图 · 保留当前配置") : t("右侧预览为空 · 取用最近预览及配置"))
+                  : (operation === 'image-to-image' ? t("取用当前预览作为底图 · 保留当前配置") : t("取用当前预览及配置"))
+                : t("当前没有可用的预览图片")}
+            ><Images className="h-4 w-4 shrink-0" />{t("当前预览")}</button>
             <button disabled={isBusy} type="button" onClick={onPasteImage} className="appearance-group flex h-10 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-gray-300 bg-white px-1 text-xs sm:gap-1.5 sm:px-2.5 font-semibold text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-45 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200" title={operation === 'image-to-image' ? t("粘贴图片 · Ctrl+V · 保留当前配置") : t("粘贴图片 · Ctrl+V · 带入图片配置")}><ClipboardPaste className="h-4 w-4 shrink-0" />{t("粘贴")}</button>
             {operation === 'image-to-image' && onOpenBlankCanvasPicker && (
               <button disabled={isBusy || safeMode} type="button" onClick={onOpenBlankCanvasPicker} className="appearance-group flex h-10 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-gray-300 bg-white px-1 text-xs sm:gap-1.5 sm:px-2.5 font-semibold text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-45 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200"><PlusSquare className="h-4 w-4 shrink-0" />{t("新建画布")}</button>

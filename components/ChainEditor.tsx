@@ -531,12 +531,12 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         : (params.characters || []);
     const activeLabLayout = labPageLayouts[activeGenerationMode];
     const CHAIN_COVER_VIRTUAL_ID = '__chain_cover__';
+    const EDIT_PREVIEW_VIRTUAL_ID = '__edit_preview__';
     const coverSourceHistoryIdRef = useRef<string | null>(null);
     useEffect(() => { coverSourceHistoryIdRef.current = null; }, [chain.id]);
-    const latestHistoryTextToImageItem = previewHistory.find(item => !item.edit);
-    // 风格串尚无文生图历史但已有封面时，用当前封面作为「文生图最新」兜底（虚拟 ID 不落库）。
-    const coverFallbackItem = useMemo<LocalGenItem | undefined>(() => {
-        if (latestHistoryTextToImageItem || isPlayground || !chain.previewImage) return undefined;
+    // 风格串已有封面时，作为独立封面预览项与无历史时的兜底来源（虚拟 ID 不落库）。
+    const chainCoverItem = useMemo<LocalGenItem | undefined>(() => {
+        if (isPlayground || !chain.previewImage) return undefined;
         return {
             id: CHAIN_COVER_VIRTUAL_ID,
             imageUrl: chain.previewImage,
@@ -546,8 +546,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             createdAt: chain.updatedAt || chain.createdAt || 0,
             isFavorite: false,
         };
-    }, [latestHistoryTextToImageItem, isPlayground, chain.previewImage, chain.updatedAt, chain.createdAt, finalPrompt, negativePrompt, params]);
-    const latestTextToImageItem = latestHistoryTextToImageItem || coverFallbackItem;
+    }, [isPlayground, chain.previewImage, chain.updatedAt, chain.createdAt, finalPrompt, negativePrompt, params]);
     const selectedPreviewItem = previewMode === 'history' ? previewHistory.find(item => item.imageUrl === generatedImage) || null : null;
     const selectedPreviewIndex = selectedPreviewItem ? previewHistory.indexOf(selectedPreviewItem) : previewIndex;
     const displayedPreviewImage = selectedPreviewItem?.imageUrl || generatedImage;
@@ -572,6 +571,57 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         setReverseTagOpen(true);
     };
     const imageEditPreviewItem = imageEditPreviewHistoryIndex >= 0 ? previewHistory[imageEditPreviewHistoryIndex] : null;
+    // 「当前预览」底图来源：优先取当前右侧预览区正在显示的图，右侧为空时顺滑回退到文生图当前预览 / 最新历史 / 封面。
+    const previewSource = useMemo<{ item?: LocalGenItem; isFallback: boolean }>(() => {
+        if (imageEditPreviewImage) {
+            if (imageEditPreviewItem) return { item: imageEditPreviewItem, isFallback: false };
+            if (chainCoverItem && imageEditPreviewImage === chain.previewImage) return { item: chainCoverItem, isFallback: false };
+            return {
+                item: {
+                    id: EDIT_PREVIEW_VIRTUAL_ID,
+                    imageUrl: imageEditPreviewImage,
+                    prompt: activeEditDraft?.prompt ?? finalPrompt,
+                    negativePrompt: activeEditDraft?.negativePrompt ?? negativePrompt,
+                    params: stripTransientHistoryParams(activeEditDraft?.params ?? params),
+                    createdAt: 0,
+                    isFavorite: false,
+                },
+                isFallback: false,
+            };
+        }
+        if (displayedPreviewItem) return { item: displayedPreviewItem, isFallback: true };
+        if (displayedPreviewImage) {
+            if (chainCoverItem && displayedPreviewImage === chain.previewImage) return { item: chainCoverItem, isFallback: true };
+            return {
+                item: {
+                    id: EDIT_PREVIEW_VIRTUAL_ID,
+                    imageUrl: displayedPreviewImage,
+                    prompt: finalPrompt,
+                    negativePrompt,
+                    params: stripTransientHistoryParams(params),
+                    createdAt: 0,
+                    isFavorite: false,
+                },
+                isFallback: true,
+            };
+        }
+        return { item: previewHistory[0] || chainCoverItem, isFallback: true };
+    }, [
+        imageEditPreviewImage,
+        imageEditPreviewItem,
+        chainCoverItem,
+        chain.previewImage,
+        activeEditDraft?.prompt,
+        activeEditDraft?.negativePrompt,
+        activeEditDraft?.params,
+        finalPrompt,
+        negativePrompt,
+        params,
+        displayedPreviewItem,
+        displayedPreviewImage,
+        previewHistory,
+    ]);
+    const previewSourceItem = previewSource.item;
     const imageEditPreviewDuration = formatGenerationDuration(readGenerationDurationMs(imageEditPreviewItem));
     const imageEditPreviewBaseLabel = imageEditPreviewHistoryIndex >= 0 ? `${imageEditPreviewHistoryIndex + 1} / ${previewHistory.length}` : undefined;
     const imageEditPreviewHistoryLabel = imageEditPreviewBaseLabel && imageEditPreviewDuration
@@ -3299,7 +3349,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                         ...previous.edits['image-to-image'],
                         baseImageRef: ref,
                         baseImageSource: source,
-                        parentHistoryId: (source === 'upload' || source === 'inspiration' || source === 'clipboard' || source === 'canvas' || source === 'director' || parentHistoryId === CHAIN_COVER_VIRTUAL_ID) ? undefined : parentHistoryId,
+                        parentHistoryId: (source === 'upload' || source === 'inspiration' || source === 'clipboard' || source === 'canvas' || source === 'director' || parentHistoryId === CHAIN_COVER_VIRTUAL_ID || parentHistoryId === EDIT_PREVIEW_VIRTUAL_ID) ? undefined : parentHistoryId,
                         maskRef: undefined,
                         focusedRect: undefined,
                         resultImageRef: undefined,
@@ -4431,7 +4481,8 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 forceEmptySeed={forceEmptySeed}
                 onForceEmptySeedChange={onForceEmptySeedChange}
                 enforceFreeStepLimit={enforceFreeStepLimit}
-                latestTextToImageItem={latestTextToImageItem}
+                previewSourceItem={previewSourceItem}
+                previewSourceIsFallback={previewSource.isFallback}
                 onOpenLightbox={image => {
                     setLightboxImg(image);
                 }}
@@ -4458,7 +4509,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                     const linked = activeEditDraft.parentHistoryId
                         ? previewHistory.find(item => item.id === activeEditDraft.parentHistoryId) || null
                         : activeEditDraft.baseImageSource === 'generated'
-                            ? latestTextToImageItem || null
+                            ? previewSourceItem || null
                             : null;
                     return linked ? { prompt: linked.prompt, negativePrompt: linked.negativePrompt, params: linked.params } : null;
                 })()}
@@ -4511,10 +4562,11 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                             }
                             if (meta.negativePrompt !== undefined) rawInherited.negativePrompt = meta.negativePrompt;
                             if (meta.params) rawInherited.params = { ...activeEditDraft.params, ...meta.params };
-                        } else if (source === 'generated' && latestTextToImageItem) {
-                            rawInherited.prompt = latestTextToImageItem.prompt ?? finalPrompt ?? activeEditDraft.prompt;
-                            rawInherited.negativePrompt = latestTextToImageItem.negativePrompt ?? activeEditDraft.negativePrompt;
-                            if (latestTextToImageItem.params) rawInherited.params = { ...activeEditDraft.params, ...latestTextToImageItem.params };
+                        } else if (source === 'generated' && previewSourceItem) {
+                            const resolvedSourceItem = (parentHistoryId && previewHistory.find(item => item.id === parentHistoryId)) || previewSourceItem;
+                            rawInherited.prompt = resolvedSourceItem.prompt ?? finalPrompt ?? activeEditDraft.prompt;
+                            rawInherited.negativePrompt = resolvedSourceItem.negativePrompt ?? activeEditDraft.negativePrompt;
+                            if (resolvedSourceItem.params) rawInherited.params = { ...activeEditDraft.params, ...resolvedSourceItem.params };
                             rawInherited.promptSource = 'current';
                         }
                         if (Object.keys(rawInherited).length > 0) {
@@ -4537,7 +4589,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                     updateEditDraft(activeEditOperation, {
                         baseImageRef: ref,
                         baseImageSource: source,
-                        parentHistoryId: (source === 'upload' || source === 'inspiration' || source === 'clipboard' || source === 'canvas' || source === 'director' || parentHistoryId === CHAIN_COVER_VIRTUAL_ID) ? undefined : parentHistoryId,
+                        parentHistoryId: (source === 'upload' || source === 'inspiration' || source === 'clipboard' || source === 'canvas' || source === 'director' || parentHistoryId === CHAIN_COVER_VIRTUAL_ID || parentHistoryId === EDIT_PREVIEW_VIRTUAL_ID) ? undefined : parentHistoryId,
                         maskRef: undefined,
                         maskData: undefined,
                         expansion: { top: 0, right: 0, bottom: 0, left: 0 },

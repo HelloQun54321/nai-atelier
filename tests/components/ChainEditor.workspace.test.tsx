@@ -177,12 +177,13 @@ vi.mock('../../components/ImageEditPanel', () => ({ ImageEditPanel: (props: Imag
   <output aria-label="编辑结果">{props.previewImage}</output>
   <output aria-label="编辑步数">{props.generationProgress && `${props.generationProgress.step}/${props.generationProgress.total}`}</output>
   {props.canNavigateHistory && <button onClick={props.onNextHistory}>浏览编辑下一张</button>}
+  {props.onSelectHistoryIndex && <button onClick={() => props.onSelectHistoryIndex?.(1)}>选择第2张历史</button>}
   {props.canManageHistoryGroup && <button onClick={props.onRemoveCurrentHistory}>移除编辑历史</button>}
   <button onClick={() => { void props.onBaseImageChange('data:image/png;base64,cGFzdGVk', 'clipboard', 'old-parent'); }}>粘贴合成底图</button>
   <button onClick={() => { void props.onBaseImageChange('data:image/png;base64,AQID', 'upload', undefined, { prompt: '', negativePrompt: '', params: { ...props.draft.params, characters: [{ id: 'imported', prompt: 'imported character', x: 0.2, y: 0.8 }] } }); }}>上传分角色底图</button>
   <button onClick={() => props.onDraftChange({ params: { ...props.draft.params, characters: [{ id: 'edited', prompt: 'edited character', negativePrompt: 'edited negative', x: 0.3, y: 0.7 }], useCoords: true } })}>修改编辑角色</button>
   <button onClick={() => { void props.onBaseImageChange('data:image/png;base64,AQID', 'clipboard', undefined, { prompt: 'copied scene', negativePrompt: 'copied negative', params: { ...props.draft.params, characters: [{ id: 'copied', prompt: 'copied role', negativePrompt: 'copied role negative', x: 0.2, y: 0.8 }] } }); }}>粘贴分角色底图</button>
-  {props.latestTextToImageItem && <button onClick={() => { void props.onBaseImageChange(props.latestTextToImageItem!.imageUrl, 'generated', props.latestTextToImageItem!.id); }}>文生图最新</button>}
+  {props.previewSourceItem && <button onClick={() => { void props.onBaseImageChange(props.previewSourceItem!.imageUrl, 'generated', props.previewSourceItem!.id); }}>当前预览</button>}
   <button onClick={() => props.onDraftChange({ params: { ...props.draft.params, characters: [] } })}>清空编辑角色</button>
   <output aria-label="编辑生成不可用原因">{props.generationUnavailableLabel}</output>
   <button disabled={Boolean(props.generationUnavailableLabel)} onClick={() => { void props.onGenerate({ operation: props.operation, image: 'data:image/png;base64,AQID', canvasWidth: 832, canvasHeight: 1216, strength: 1, noise: 0, prompt: props.draft.prompt, negativePrompt: props.draft.negativePrompt, promptSource: props.draft.promptSource, baseImageSource, parentHistoryId: linkedParentHistoryId }); }}>生成合成编辑</button>
@@ -1666,7 +1667,7 @@ describe('自由实验室图片只保留本次打开', () => {
 });
 
 describe('统一工作台真实状态链路', () => {
-  it.each(['上传分角色底图', '粘贴分角色底图', '文生图最新'])('图生图%s 只换底图，提示词、负面词与角色参数保持独立', async action => {
+  it.each(['上传分角色底图', '粘贴分角色底图', '当前预览'])('图生图%s 只换底图，提示词、负面词与角色参数保持独立', async action => {
     const character = { id: 'current-role', prompt: 'current role', negativePrompt: 'current role negative', x: 0.4, y: 0.6 };
     const session = fallback();
     session.activeMode = 'image-to-image';
@@ -2573,13 +2574,33 @@ describe('后台任务只提交一次并只观察后端状态', () => {
     state.history.mockResolvedValue([{ id: 'latest', imageUrl: 'data:image/png;base64,AQID', prompt: 'latest prompt', negativePrompt: 'latest negative', params: chain.params, createdAt: 1 }]);
     setupSeries({ ...chain, previewImage: 'data:image/png;base64,AQID' });
     await switchTo('图生图');
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: '文生图最新' })));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '当前预览' })));
     await waitFor(() => expect(screen.getByLabelText('编辑底图').textContent).toBe('data:image/png;base64,AQID'));
     await act(async () => fireEvent.click(screen.getByRole('button', { name: '生成合成编辑' })));
     await waitFor(() => expect(state.startJob).toHaveBeenCalledOnce());
     expect(state.buildDescriptor.mock.calls[0][0].history.edit).toMatchObject({ parentHistoryId: 'latest', baseImageSource: 'generated' });
     expect(state.startJob.mock.calls[0][3]).toBe(1);
     await waitFor(() => expect(getGenerationSeriesSession(chain.id)).toBeNull());
+  });
+
+  it('当前预览优先导入右侧正在查看的历史或编辑结果，局部重绘并同步继承该图提示词', async () => {
+    state.history.mockResolvedValue([
+      { id: 'txt-latest', imageUrl: 'data:image/png;base64,AQID', prompt: 'latest txt prompt', negativePrompt: 'latest neg', params: chain.params, createdAt: 2 },
+      { id: 'edit-second', imageUrl: 'data:image/png;base64,BAUG', prompt: 'second edit prompt', negativePrompt: 'second neg', params: chain.params, createdAt: 1, edit: { operation: 'image-to-image', strength: 0.6, noise: 0 } },
+    ]);
+    setup({ ...chain, previewImage: 'data:image/png;base64,AQID' });
+    await switchTo('局部重绘');
+    await waitFor(() => expect(screen.getByRole('button', { name: '选择第2张历史' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '选择第2张历史' }));
+    await waitFor(() => expect(screen.getByLabelText('编辑结果').textContent).toBe('data:image/png;base64,BAUG'));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '当前预览' })));
+    await waitFor(() => expect(screen.getByLabelText('编辑底图').textContent).toBe('data:image/png;base64,BAUG'));
+    expect(loadLabWorkspaceSession(chain.id, fallback()).edits.inpaint).toMatchObject({
+      parentHistoryId: 'edit-second',
+      baseImageSource: 'generated',
+      prompt: 'second edit prompt',
+      negativePrompt: 'second neg',
+    });
   });
 
   it('带蒙版的编辑把原始蒙版一并交给后端', async () => {

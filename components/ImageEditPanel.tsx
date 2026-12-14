@@ -82,13 +82,14 @@ interface ImageEditPanelProps {
   onClearBaseImage?: () => void | Promise<void>;
   onOpenBaseDirectorTools?: (imageUrl: string, width: number, height: number) => void;
   onSendBaseToInpaint?: (imageDataUrl: string) => void | Promise<void>;
-  /** 父层已知的底图关联词参（例如来自历史记录或文生图最新结果）。 */
+  /** 父层已知的底图关联词参（例如来自历史记录或当前预览图片）。 */
   externalBaseMeta?: ImageGenerationData | null;
   onApplyBaseMeta?: (meta: ImageGenerationData) => void;
   onCanvasChange: (imageData: string, maskData?: string) => void | Promise<void>;
   onGenerate: (request: ImageEditRequest, options?: { params: NAIParams; onApproved?: () => Promise<void>; agent?: boolean; count?: number; placement?: GenerationPlacement }) => Promise<PromptAgentGenerationResult | void>;
   onAgentGenerateReady?: (generate: (draft: PromptAgentDraft, onApproved?: () => Promise<void>, count?: number, placement?: GenerationPlacement) => Promise<PromptAgentGenerationResult | boolean>) => void;
-  latestTextToImageItem?: LocalGenItem;
+  previewSourceItem?: LocalGenItem;
+  previewSourceIsFallback?: boolean;
   onOpenLightbox: (image: string | null) => void;
   getDownloadFilename: () => string;
   generationData?: ImageGenerationData;
@@ -180,7 +181,8 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
   onGenerate,
   onAgentGenerateReady,
   generationCountControl,
-  latestTextToImageItem,
+  previewSourceItem,
+  previewSourceIsFallback = false,
   onOpenLightbox,
   getDownloadFilename,
   generationData,
@@ -1326,7 +1328,8 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
             onFocusedInteractionMove: handleFocusedInteractionMove,
             onFocusedInteractionEnd: handleFocusedInteractionEnd,
           }}
-          latestTextToImageItem={latestTextToImageItem}
+          previewSourceItem={previewSourceItem}
+          previewSourceIsFallback={previewSourceIsFallback}
           selectableParams={draft.params}
           strength={strength}
           noise={noise}
