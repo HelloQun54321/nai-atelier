@@ -135,6 +135,10 @@ html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-the
   backdrop-filter: none;
   border-width: 1px !important;
 }
+html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']).dark .appearance-group.toolbar-search-field {
+  background-color: rgb(0 0 0 / .24) !important;
+  border-color: rgb(255 255 255 / .09) !important;
+}
 html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .appearance-group.toolbar-search-field > input {
   background-color: transparent !important;
 }
@@ -177,6 +181,11 @@ html:is([data-theme-material='glass'], [data-theme-material='frosted']) .lab-pre
   border-radius: var(--nai-panel-radius, 22px);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / .22);
 }
+html:is([data-theme-material='glass'], [data-theme-material='frosted']).dark .lab-preview-stage {
+  border-color: rgb(255 255 255 / .07);
+  background-color: color-mix(in srgb, var(--nai-panel-solid-surface) 42%, transparent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .05);
+}
 html[data-theme-material='glass']:not(.dark) .lab-preview-stage:has(.lab-preview-empty) {
   border-color: rgb(255 255 255 / .6);
   background-color: color-mix(in srgb, var(--nai-panel-solid-surface) 8%, transparent);
@@ -213,7 +222,11 @@ html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-the
   -webkit-backdrop-filter: blur(var(--nai-glass-blur, 22px)) saturate(var(--nai-glass-saturation, 135%));
   backdrop-filter: blur(var(--nai-glass-blur, 22px)) saturate(var(--nai-glass-saturation, 135%));
 }
-/* 夜间只加深编辑面与字段，画布底色留给面板外的空间。 */
+/* 夜间卡片收轻镜面高光，避免暗底出现发亮塑料线框；输入框改用半透明黑槽，恢复清晰凹凸层级。 */
+html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']).dark .lab-editor-surface .lab-module-section {
+  border-color: rgb(255 255 255 / .08) !important;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / min(.12, calc(var(--nai-glass-highlight, .14) * .7))), 0 8px 24px -10px rgb(0 0 0 / .44) !important;
+}
 html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']).dark .lab-editor-surface {
   --nai-editor-field-fill: 32%;
 }
@@ -250,6 +263,11 @@ html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-the
   background-color: color-mix(in srgb, var(--nai-panel-solid-surface) var(--nai-editor-field-fill, 16%), transparent) !important;
   border-color: color-mix(in srgb, var(--nai-panel-border) 28%, transparent) !important;
 }
+html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']).dark .lab-editor-surface .lab-module-section :is(textarea, input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']), select) {
+  background-color: rgb(4 6 10 / .44) !important;
+  border-color: rgb(255 255 255 / .08) !important;
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / .24);
+}
 html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .lab-editor-surface .lab-module-section .prompt-tag-assist {
   background: transparent !important;
   border-color: color-mix(in srgb, var(--nai-panel-border) 22%, transparent) !important;
@@ -271,6 +289,13 @@ html[data-theme-details='true'][data-theme-material='glass'] {
   --nai-glass-control-sheen: linear-gradient(180deg, rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .16)), transparent 70%);
   --nai-glass-edge: inset 0 1px 0 rgb(255 255 255 / min(.8, calc(var(--nai-glass-highlight, .6) * 2.5))), inset 1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .7)), inset -1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .2)), inset 0 -1px 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .4));
   --nai-glass-shadow: 0 12px 32px -8px rgb(0 0 0 / calc(.18 * var(--nai-shadow-strength, 1))), 0 2px 6px -2px rgb(0 0 0 / calc(.12 * var(--nai-shadow-strength, 1)));
+}
+/* 黑夜玻璃是中性烟熏黑曜石材质：顶部仅保留极细腻镜面折光、底沿改用暗部收边并加深悬浮阴影，杜绝满屏发光白线框。 */
+html[data-theme-details='true'][data-theme-material='glass'].dark {
+  --nai-glass-surface-sheen: linear-gradient(180deg, rgb(255 255 255 / min(.06, calc(var(--nai-glass-highlight, .14) * .24))) 0px, transparent 22px);
+  --nai-glass-control-sheen: linear-gradient(180deg, rgb(255 255 255 / min(.08, calc(var(--nai-glass-highlight, .14) * .22))), transparent 70%);
+  --nai-glass-edge: inset 0 1px 0 rgb(255 255 255 / min(.15, calc(var(--nai-glass-highlight, .14) * .85))), inset 1px 0 0 rgb(255 255 255 / min(.06, calc(var(--nai-glass-highlight, .14) * .28))), inset -1px 0 0 rgb(255 255 255 / min(.04, calc(var(--nai-glass-highlight, .14) * .16))), inset 0 -1px 0 rgb(0 0 0 / .36);
+  --nai-glass-shadow: 0 14px 36px -8px rgb(0 0 0 / calc(.52 * var(--nai-shadow-strength, 1))), 0 2px 8px -2px rgb(0 0 0 / calc(.34 * var(--nai-shadow-strength, 1)));
 }
 html:root[data-theme-details='true'][data-theme-material='glass'] :is(.app-sidebar, .workspace-tabbar, .workspace-command-bar, .app-mobile-nav, .appearance-panel, .settings-dialog, .operation-dialog, .mobile-page-header, .mobile-detail-header, .mobile-detail-footer) {
   --nai-glass-contour: initial;
@@ -555,6 +580,10 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
     background-image: linear-gradient(180deg, rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .16)) 0px, transparent 14px);
     box-shadow: inset 0 1px 0 rgb(255 255 255 / min(.8, calc(var(--nai-glass-highlight, .6) * 2.5))), inset 1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .7)), inset -1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .2));
   }
+  html:root[data-theme-details='true'][data-theme-material='glass'].dark .workspace-tabbar[data-chrome-joined='true'] {
+    background-image: linear-gradient(180deg, rgb(255 255 255 / min(.05, calc(var(--nai-glass-highlight, .14) * .22))) 0px, transparent 14px);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / min(.15, calc(var(--nai-glass-highlight, .14) * .85))), inset 1px 0 0 rgb(255 255 255 / min(.06, calc(var(--nai-glass-highlight, .14) * .28))), inset -1px 0 0 rgb(255 255 255 / min(.04, calc(var(--nai-glass-highlight, .14) * .16)));
+  }
   html:root[data-theme-details='true'][data-theme-material='glass'] .workspace-tabbar[data-chrome-joined='true'] + .app-workspace .workspace-chrome .workspace-command-bar {
     margin: 0 var(--nai-chrome-inset, 8px) 4px;
     border-top-color: color-mix(in srgb, var(--nai-panel-border) 28%, transparent) !important;
@@ -563,6 +592,10 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
     -webkit-backdrop-filter: var(--nai-glass-filter);
     backdrop-filter: var(--nai-glass-filter);
     box-shadow: inset 1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .7)), inset -1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .2)), inset 0 -1px 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .4)), var(--nai-glass-shadow);
+  }
+  html:root[data-theme-details='true'][data-theme-material='glass'].dark .workspace-tabbar[data-chrome-joined='true'] + .app-workspace .workspace-chrome .workspace-command-bar {
+    border-top-color: rgb(255 255 255 / .06) !important;
+    box-shadow: inset 1px 0 0 rgb(255 255 255 / min(.06, calc(var(--nai-glass-highlight, .14) * .28))), inset -1px 0 0 rgb(255 255 255 / min(.04, calc(var(--nai-glass-highlight, .14) * .16))), inset 0 -1px 0 rgb(0 0 0 / .36), var(--nai-glass-shadow);
   }
   html[data-theme-material='glass'] .workspace-sub-bar {
     margin: 0 var(--nai-chrome-inset, 8px) var(--nai-chrome-inset, 8px);

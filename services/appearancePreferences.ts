@@ -279,6 +279,45 @@ const normalizeLabPageLayout = (value: unknown, defaults: LabPageLayout): LabPag
 };
 
 const LEGACY_BUILTIN_ACCENT_COLOR = '#0ea5e9';
+const LEGACY_CUPERTINO_DARK_PALETTE = {
+  canvas: '#07182c',
+  sidebar: '#0b2038',
+  toolbar: '#0b2038',
+  panel: '#10283f',
+  text: '#edf6ff',
+  mutedText: '#b1c9df',
+  border: '#648ba8',
+} as const;
+const NEXT_CUPERTINO_DARK_PALETTE = {
+  canvas: '#0b0d12',
+  sidebar: '#161a23',
+  toolbar: '#161a23',
+  panel: '#1c212c',
+  text: '#f2f4f8',
+  mutedText: '#9aa3b4',
+  border: '#525b6d',
+} as const;
+const LEGACY_CUPERTINO_DARK_DETAILS = {
+  highlight: 0.22,
+  borderOpacity: 0.24,
+  controlShadow: 0.1,
+  sidebarOpacity: 0.38,
+  toolbarOpacity: 0.34,
+  panelOpacity: 0.62,
+  labEditorOpacity: 0.58,
+} as const;
+const NEXT_CUPERTINO_DARK_DETAILS = {
+  highlight: 0.14,
+  borderOpacity: 0.24,
+  controlShadow: 0.14,
+  sidebarOpacity: 0.56,
+  toolbarOpacity: 0.52,
+  panelOpacity: 0.72,
+  labEditorOpacity: 0.68,
+} as const;
+
+const matchesRecord = (candidate: Record<string, unknown> | undefined, expected: Record<string, unknown>) =>
+  Boolean(candidate) && Object.entries(expected).every(([key, value]) => candidate?.[key] === value);
 
 export const normalizeAppearancePreferences = (value: unknown): AppearancePreferences => {
   const input = value && typeof value === 'object' ? value as Partial<AppearancePreferences> & { labModuleCollapsed?: unknown } : {};
@@ -301,6 +340,10 @@ export const normalizeAppearancePreferences = (value: unknown): AppearancePrefer
         // 旧版内置液态玻璃预设曾固化 52px 工具栏高度，随新版紧凑双层顶栏平滑收紧至 44px。
         if (next.toolbarHeight === 52) {
           next.toolbarHeight = 44;
+        }
+        // 旧版内置液态玻璃暗色采用高饱和深海蓝 + 低不透明度；未手动改动时自动升级为中性烟熏黑曜石材质。
+        if (matchesRecord(next.dark as Record<string, unknown> | undefined, LEGACY_CUPERTINO_DARK_DETAILS)) {
+          next.dark = { ...next.dark, ...NEXT_CUPERTINO_DARK_DETAILS };
         }
       }
       for (const mode of ['light', 'dark'] as const) {
@@ -346,11 +389,17 @@ export const normalizeAppearancePreferences = (value: unknown): AppearancePrefer
       : DEFAULT_APPEARANCE_PREFERENCES.galleryPointerTilt;
   const freeTagTranslationOrder = normalizeFreeTagTranslationOrder(input.freeTagTranslationOrder);
   const freeTagTranslationEnabled = normalizeFreeTagTranslationEnabled(input.freeTagTranslationEnabled, freeTagTranslationOrder);
+  const rawPalette = normalizeThemePalettes(input.palette);
+  const palette = activePresetId === 'builtin-cupertino-liquid-glass'
+    && rawPalette?.dark
+    && matchesRecord(rawPalette.dark as Record<string, unknown>, LEGACY_CUPERTINO_DARK_PALETTE)
+    ? { ...rawPalette, dark: { ...rawPalette.dark, ...NEXT_CUPERTINO_DARK_PALETTE } }
+    : rawPalette;
   return {
     designTheme: input.designTheme === 'nai-atelier' ? input.designTheme : DEFAULT_APPEARANCE_PREFERENCES.designTheme,
     themeMode: isOneOf(input.themeMode, ['light', 'dark', 'system']) ? input.themeMode : DEFAULT_APPEARANCE_PREFERENCES.themeMode,
     accentColor,
-    ...(normalizeThemePalettes(input.palette) ? { palette: normalizeThemePalettes(input.palette) } : {}),
+    ...(palette ? { palette } : {}),
     ...(details ? { details } : {}),
     density: isOneOf(input.density, ['comfortable', 'standard', 'compact']) ? input.density : DEFAULT_APPEARANCE_PREFERENCES.density,
     corners: isOneOf(input.corners, ['soft', 'standard', 'sharp']) ? input.corners : DEFAULT_APPEARANCE_PREFERENCES.corners,

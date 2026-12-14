@@ -470,4 +470,56 @@ describe('appearance preferences', () => {
     });
     expect(customPreset.accentColor).toBe('#0ea5e9');
   });
+
+  it('旧版内置液态玻璃深海蓝暗色平滑升级为中性烟熏暗色，不覆盖用户自调暗色', () => {
+    const legacyDarkPalette = {
+      canvas: '#07182c',
+      sidebar: '#0b2038',
+      toolbar: '#0b2038',
+      panel: '#10283f',
+      text: '#edf6ff',
+      mutedText: '#b1c9df',
+      border: '#648ba8',
+    };
+    const legacyDarkDetails = {
+      highlight: 0.22,
+      borderOpacity: 0.24,
+      controlShadow: 0.1,
+      sidebarOpacity: 0.38,
+      toolbarOpacity: 0.34,
+      panelOpacity: 0.62,
+      labEditorOpacity: 0.58,
+    };
+    const migrated = normalizeAppearancePreferences({
+      activePresetId: 'builtin-cupertino-liquid-glass',
+      palette: { dark: legacyDarkPalette },
+      details: { material: 'glass', dark: legacyDarkDetails },
+    });
+    expect(migrated.palette?.dark).toEqual({
+      canvas: '#0b0d12',
+      sidebar: '#161a23',
+      toolbar: '#161a23',
+      panel: '#1c212c',
+      text: '#f2f4f8',
+      mutedText: '#9aa3b4',
+      border: '#525b6d',
+    });
+    expect(migrated.details?.dark).toEqual({
+      highlight: 0.14,
+      borderOpacity: 0.24,
+      controlShadow: 0.14,
+      sidebarOpacity: 0.56,
+      toolbarOpacity: 0.52,
+      panelOpacity: 0.72,
+      labEditorOpacity: 0.68,
+    });
+
+    const customized = normalizeAppearancePreferences({
+      activePresetId: 'builtin-cupertino-liquid-glass',
+      palette: { dark: { ...legacyDarkPalette, canvas: '#120824' } },
+      details: { material: 'glass', dark: { ...legacyDarkDetails, highlight: 0.3 } },
+    });
+    expect(customized.palette?.dark?.canvas).toBe('#120824');
+    expect(customized.details?.dark?.highlight).toBe(0.3);
+  });
 });

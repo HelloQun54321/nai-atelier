@@ -1,4 +1,5 @@
 ## 2026-12-14
+- 重写液态玻璃黑夜模式为中性烟熏黑曜石材质（`public/themes/cupertino-liquid-glass.json`、`components/themeDetails.css`、`services/appearancePreferences.ts`）：用低饱和度中性炭黑与烟熏石墨灰（画布 `#0b0d12` / 侧栏与顶栏 `#161a23` / 面板 `#1c212c` / 边框 `#525b6d`）全面替换旧版偏蓝发闷的深海蓝暗色，收敛夜间玻璃顶沿内高光与底沿暗部收边、去掉满屏塑料白线框感，并恢复实验室输入框的半透明纯黑下沉槽与右侧预览区柔和烟熏底幕（白昼液态玻璃保持不变，本地已保存的旧版内置液态玻璃暗色自动平滑升级，不覆盖用户自定义配色）。
 - 为全站桌面目录 / 分类侧栏补齐丝滑推拉动效并消除过渡期瀑布流洗牌跳滚（`components/DirectoryTreeNavigation.tsx`、`components/InspirationGallery.tsx`、`components/StyleRollPage.tsx`、`components/ShortestColumnMasonry.tsx`、`components/ChainList.tsx`、`components/roll/StyleRollGallery.tsx`、`components/PixivGallery.tsx`、`components/GenHistory.tsx`、`index.css`）：风格串、角色库、画师库、提示词库、收藏库与 Roll 串的左侧目录侧栏由 0ms 硬切改为 `200ms` 宽度推拉 + 定宽内层轻滑淡入淡出（文字不折行挤压），接入 `sidebarTransition` 过渡护航；同步补齐风格串/Roll/Pixiv/历史瀑布流的 `stableColumns` 并在动画结束时按当前屏幕真实卡片坐标精准锚定滚动位置，彻底消除换列闪烁与二次跳滚。
 - 清理顶栏两处视觉干扰项（`components/DesignSystem.tsx`、`components/ListJumpButton.tsx`、`components/LabEditorTabs.tsx`、`components/themeDetails.css`、`index.css`、`App.tsx`）：
   - **移除顶栏正中 `^` 收起小箭头**：去除压在搜索框与玻璃接缝正中的冗余折叠把手及残留样式，整条顶栏更干净连贯；
