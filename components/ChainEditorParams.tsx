@@ -336,7 +336,7 @@ export const ChainEditorParams: React.FC<ChainEditorParamsProps> = ({
                                 </span>
                             </div>
                             <div className="flex items-center gap-1.5">
-                                <div className="inline-flex items-center rounded-lg border border-gray-200 bg-gray-50/80 p-0.5 dark:border-gray-700 dark:bg-gray-800/60">
+                                <div className="inline-flex h-8 items-center rounded-lg border border-gray-200 bg-gray-50/80 p-0.5 dark:border-white/10 dark:bg-black/25">
                                     {quickScalePresets.map(preset => {
                                         const isActive = preset.width === currentWidth && preset.height === currentHeight;
                                         return (
@@ -345,7 +345,7 @@ export const ChainEditorParams: React.FC<ChainEditorParamsProps> = ({
                                                 type="button"
                                                 disabled={!canEdit}
                                                 onClick={() => handleScaleChange(preset.scale)}
-                                                className={`rounded-md px-2 py-0.5 font-mono text-micro transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                                                className={`inline-flex h-full items-center rounded-md px-2 font-mono text-micro transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                                                     isActive
                                                         ? 'bg-indigo-600 font-semibold text-white dark:bg-indigo-500'
                                                         : 'text-gray-500 hover:bg-white hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-700/70 dark:hover:text-gray-100'
@@ -356,10 +356,11 @@ export const ChainEditorParams: React.FC<ChainEditorParamsProps> = ({
                                         );
                                     })}
                                 </div>
-                                <label className="inline-flex items-center rounded-lg border border-gray-200 bg-gray-50 px-2 py-1 transition focus-within:border-indigo-500 focus-within:bg-white dark:border-gray-700 dark:bg-gray-800 dark:focus-within:border-indigo-400 dark:focus-within:bg-gray-900">
+                                <label className="composite-input-field inline-flex h-8 items-center rounded-lg border border-gray-200 bg-gray-50 px-2 transition focus-within:border-indigo-500 focus-within:bg-white dark:border-gray-700 dark:bg-gray-900/70 dark:focus-within:border-indigo-400 dark:focus-within:bg-gray-900">
                                     <input
                                         type="text"
                                         inputMode="decimal"
+                                        data-composite-input="true"
                                         aria-label={t("分辨率倍率数值")}
                                         disabled={!canEdit}
                                         value={scaleInputDraft ?? activeScaleStep.scale.toFixed(2)}
@@ -376,7 +377,7 @@ export const ChainEditorParams: React.FC<ChainEditorParamsProps> = ({
                                                 event.currentTarget.blur();
                                             }
                                         }}
-                                        className="w-10 bg-transparent text-right font-mono text-xs font-semibold tabular-nums text-indigo-600 outline-none disabled:opacity-50 dark:text-indigo-400"
+                                        className="h-full w-10 bg-transparent text-right font-mono text-xs font-semibold tabular-nums text-indigo-600 outline-none disabled:opacity-50 dark:text-indigo-400"
                                     />
                                     <span className="ml-0.5 font-mono text-xs text-gray-400 dark:text-gray-500">×</span>
                                 </label>

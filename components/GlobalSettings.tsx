@@ -1270,10 +1270,11 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                           );
                         })}
                       </div>
-                      <label className="inline-flex h-9 items-center gap-1 rounded-xl border border-gray-200 bg-white px-2.5 transition focus-within:border-indigo-500 dark:border-gray-700 dark:bg-gray-900 dark:focus-within:border-indigo-400">
+                      <label className="composite-input-field inline-flex h-9 items-center gap-1 rounded-xl border border-gray-200 bg-white px-2.5 transition focus-within:border-indigo-500 dark:border-gray-700 dark:bg-gray-900 dark:focus-within:border-indigo-400">
                         <input
                           type="text"
                           inputMode="numeric"
+                          data-composite-input="true"
                           aria-label={t("自定义生图等待超时（分钟）")}
                           disabled={generationTimeoutSaving}
                           value={generationTimeoutDraft}
@@ -1286,7 +1287,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                               event.currentTarget.blur();
                             }
                           }}
-                          className="w-10 bg-transparent text-right font-mono text-xs font-semibold tabular-nums text-gray-800 outline-none disabled:opacity-50 dark:text-gray-100"
+                          className="h-full w-10 bg-transparent text-right font-mono text-xs font-semibold tabular-nums text-gray-800 outline-none disabled:opacity-50 dark:text-gray-100"
                         />
                         <span className="text-micro text-gray-500 dark:text-gray-400">{t("分钟")}</span>
                       </label>

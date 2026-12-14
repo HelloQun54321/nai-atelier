@@ -34,7 +34,7 @@ html[data-theme-details='true'] [data-appearance='control'] {
   transition-timing-function: var(--nai-motion-curve, ease);
 }
 html[data-theme-details='true'] [data-control-kind='icon'] { width: var(--nai-control-height, revert-layer); min-width: var(--nai-control-height, revert-layer); padding: 0; }
-html[data-theme-details='true'] :where(input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']), select) {
+html[data-theme-details='true'] :where(input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):not([data-composite-input='true']), select) {
   border-radius: var(--workspace-control-radius);
   min-height: var(--nai-control-height, revert-layer);
   height: var(--nai-control-height, revert-layer);
@@ -254,16 +254,16 @@ html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-ma
 html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .chain-editor-main .prompt-tag-assist {
   padding-inline: 0;
 }
-html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .chain-editor-main :is(input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']), select, textarea) {
+html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .chain-editor-main :is(input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([data-composite-input='true']), select, textarea) {
   background-color: color-mix(in srgb, var(--nai-panel-solid-surface) var(--nai-editor-field-fill, 16%), transparent);
   border-color: color-mix(in srgb, var(--nai-panel-border) 32%, transparent);
 }
 /* 模块卡是唯一承托面：输入／翻译不得再用实心底另起一块，否则标题条与正文会像两截。 */
-html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .lab-editor-surface .lab-module-section :is(textarea, input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']), select) {
+html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .lab-editor-surface .lab-module-section :is(textarea, input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([data-composite-input='true']), select) {
   background-color: color-mix(in srgb, var(--nai-panel-solid-surface) var(--nai-editor-field-fill, 16%), transparent) !important;
   border-color: color-mix(in srgb, var(--nai-panel-border) 28%, transparent) !important;
 }
-html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']).dark .lab-editor-surface .lab-module-section :is(textarea, input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']), select) {
+html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']).dark .lab-editor-surface .lab-module-section :is(textarea, input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([data-composite-input='true']), select) {
   background-color: rgb(4 6 10 / .44) !important;
   border-color: rgb(255 255 255 / .08) !important;
   box-shadow: inset 0 1px 2px rgb(0 0 0 / .24);
@@ -388,17 +388,51 @@ html[data-theme-material='glass'][data-control-style='filled'] :is(.appearance-p
   border-color: transparent;
   box-shadow: none;
 }
-html[data-control-style='filled'] :is(input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']), select, textarea) {
+html[data-control-style='filled'] :is(input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):not([data-composite-input='true']), select, textarea) {
   background-color: color-mix(in srgb, var(--nai-canvas) 55%, var(--nai-panel-solid-surface));
   border-color: var(--nai-control-border);
   box-shadow: inset 0 1px 2px rgb(0 0 0 / .025);
 }
 /* 子控件沿用所在玻璃的背景颜色，不再用实色把透光层盖回去。 */
-html[data-theme-material='glass'][data-control-style='filled'] :is(input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']), select, textarea) {
+html[data-theme-material='glass'][data-control-style='filled'] :is(input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):not([data-composite-input='true']), select, textarea) {
   background-color: color-mix(in srgb, var(--nai-panel-solid-surface) 12%, transparent);
   background-image: none;
 }
 html[data-control-style='filled'] :is(input, select, textarea):focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--nai-accent) 35%, transparent);
+  outline-offset: 1px;
+}
+/* 复合带后缀输入框（如倍率 1.00×、超时 分钟）由外壳统一承担底色、圆角与焦点环，内层 input 始终透明无边框，避免出现“盒中盒”。 */
+html[data-theme-details='true'] .composite-input-field {
+  border-radius: var(--workspace-control-radius);
+}
+html[data-theme-details='true'] .composite-input-field > input {
+  height: 100% !important;
+  min-height: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+}
+html[data-control-style='filled'] .composite-input-field {
+  background-color: color-mix(in srgb, var(--nai-canvas) 55%, var(--nai-panel-solid-surface));
+  border-color: var(--nai-control-border);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / .025);
+}
+html[data-theme-material='glass'][data-control-style='filled'] .composite-input-field {
+  background-color: color-mix(in srgb, var(--nai-panel-solid-surface) 16%, transparent);
+  border-color: color-mix(in srgb, var(--nai-panel-border) 28%, transparent);
+}
+html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']).dark .composite-input-field {
+  background-color: rgb(4 6 10 / .44) !important;
+  border-color: rgb(255 255 255 / .08) !important;
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / .24);
+}
+html[data-control-style='filled'] .composite-input-field > input:focus-visible {
+  outline: none;
+}
+html[data-control-style='filled'] .composite-input-field:has(> input:focus-visible) {
   outline: 3px solid color-mix(in srgb, var(--nai-accent) 35%, transparent);
   outline-offset: 1px;
 }
@@ -636,7 +670,8 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
 @media (max-width: 767px), (pointer: coarse) {
   html[data-control-style='filled'] :is([role='tablist'], .appearance-segmented) > button,
   html[data-theme-details='true'] [data-appearance='control'],
-  html[data-theme-details='true'] :where(input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']), select) { min-height: 44px; }
+  html[data-theme-details='true'] :where(input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([data-composite-input='true']), select),
+  html[data-theme-details='true'] .composite-input-field { min-height: 44px; }
   html[data-theme-details='true'] [data-control-kind='icon'] { width: max(44px, var(--nai-control-height, 40px)); min-width: 44px; }
   html[data-theme-details='true'] .app-sidebar nav button { min-height: 44px; }
 }
