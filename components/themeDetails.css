@@ -51,8 +51,8 @@ html[data-theme-details='true'] :is(.ui-modal-enter, .ui-sheet-enter) { animatio
 /* 导航与操作层用玻璃，内容分组沿用薄透表面，不再堆叠模糊。 */
 html[data-theme-details='true'] :is(.appearance-panel, .settings-dialog, .operation-dialog) { --nai-layer-opacity: var(--nai-global-opacity, var(--nai-panel-opacity, var(--nai-glass-opacity, 85%))); }
 html[data-theme-details='true'] .app-sidebar { --nai-glass-surface: var(--nai-glass-sidebar); --nai-layer-opacity: var(--nai-global-opacity, var(--nai-sidebar-opacity, var(--nai-glass-opacity, 85%))); }
-html[data-theme-details='true'] :is(.workspace-command-bar, .app-mobile-nav, .mobile-page-header, .mobile-detail-header, .mobile-detail-footer) { --nai-glass-surface: var(--nai-glass-toolbar); --nai-layer-opacity: var(--nai-global-opacity, var(--nai-toolbar-opacity, var(--nai-glass-opacity, 85%))); }
-html[data-theme-details='true'][data-theme-material='frosted'] :is(.app-sidebar, .workspace-command-bar, .app-mobile-nav, .appearance-panel, .settings-dialog, .operation-dialog) {
+html[data-theme-details='true'] :is(.workspace-tabbar, .workspace-command-bar, .app-mobile-nav, .mobile-page-header, .mobile-detail-header, .mobile-detail-footer) { --nai-glass-surface: var(--nai-glass-toolbar); --nai-layer-opacity: var(--nai-global-opacity, var(--nai-toolbar-opacity, var(--nai-glass-opacity, 85%))); }
+html[data-theme-details='true'][data-theme-material='frosted'] :is(.app-sidebar, .workspace-tabbar, .workspace-command-bar, .app-mobile-nav, .appearance-panel, .settings-dialog, .operation-dialog) {
   background-color: color-mix(in srgb, var(--nai-glass-surface, var(--nai-panel-solid-surface)) var(--nai-layer-opacity), transparent) !important;
   /* 前缀声明放在标准声明之前，避免生产优化只留下 WebKit 版本。 */
   -webkit-backdrop-filter: blur(var(--nai-glass-blur, 22px)) saturate(var(--nai-glass-saturation, 130%));
@@ -272,7 +272,7 @@ html[data-theme-details='true'][data-theme-material='glass'] {
   --nai-glass-edge: inset 0 1px 0 rgb(255 255 255 / min(.8, calc(var(--nai-glass-highlight, .6) * 2.5))), inset 1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .7)), inset -1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .2)), inset 0 -1px 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .4));
   --nai-glass-shadow: 0 12px 32px -8px rgb(0 0 0 / calc(.18 * var(--nai-shadow-strength, 1))), 0 2px 6px -2px rgb(0 0 0 / calc(.12 * var(--nai-shadow-strength, 1)));
 }
-html:root[data-theme-details='true'][data-theme-material='glass'] :is(.app-sidebar, .workspace-command-bar, .app-mobile-nav, .appearance-panel, .settings-dialog, .operation-dialog, .mobile-page-header, .mobile-detail-header, .mobile-detail-footer) {
+html:root[data-theme-details='true'][data-theme-material='glass'] :is(.app-sidebar, .workspace-tabbar, .workspace-command-bar, .app-mobile-nav, .appearance-panel, .settings-dialog, .operation-dialog, .mobile-page-header, .mobile-detail-header, .mobile-detail-footer) {
   --nai-glass-contour: initial;
   --nai-glass-surface-reflection: var(--nai-glass-surface-sheen);
   background-color: color-mix(in srgb, var(--nai-glass-surface, var(--nai-panel-solid-surface)) var(--nai-layer-opacity), transparent) !important;
@@ -332,7 +332,7 @@ html[data-theme-details='true'][data-theme-material='glass'] [data-appearance='c
   background-color: color-mix(in srgb, var(--nai-control-surface, var(--nai-panel-solid-surface)) 90%, var(--nai-accent));
   box-shadow: var(--nai-glass-edge), inset 0 1px 3px rgb(0 0 0 / .08);
 }
-html[data-theme-details='true'][data-theme-material='solid'] :is(.app-sidebar, .workspace-command-bar, .app-mobile-nav, .appearance-panel, .settings-dialog, .operation-dialog, .mobile-page-header, .mobile-detail-header, .mobile-detail-footer) {
+html[data-theme-details='true'][data-theme-material='solid'] :is(.app-sidebar, .workspace-tabbar, .workspace-command-bar, .app-mobile-nav, .appearance-panel, .settings-dialog, .operation-dialog, .mobile-page-header, .mobile-detail-header, .mobile-detail-footer) {
   background-color: var(--nai-glass-surface, var(--nai-panel-solid-surface)) !important;
   background-image: none;
   -webkit-backdrop-filter: none !important;
@@ -516,11 +516,31 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
     border-width: 1px;
     border-radius: var(--nai-panel-radius, 24px);
   }
+  html[data-theme-material='glass'] .workspace-tabbar {
+    width: auto;
+    margin: var(--nai-chrome-inset, 8px) var(--nai-chrome-inset, 8px) 0;
+    border-width: 1px;
+    border-radius: var(--nai-panel-radius, 22px);
+  }
   html[data-theme-material='glass'] .workspace-category-navigation { margin-bottom: var(--nai-chrome-inset, 8px); }
   html[data-theme-material='glass'] .workspace-command-bar {
     margin: 5px var(--nai-chrome-inset, 8px) 4px;
     border-width: 1px;
     border-radius: var(--nai-panel-radius, 22px);
+  }
+  /* 液态玻璃下当前可见页面存在展开顶栏时，标签栏与顶栏无缝合体为同一块悬浮玻璃板，消灭中间 5px 漏图缝隙；
+     顶栏收起或切换到无顶栏页面（如漫画）时自动退回独立四角圆角胶囊。 */
+  html:root[data-theme-details='true'][data-theme-material='glass'] .workspace-tabbar:has(+ .app-workspace > div > :not(.hidden) .workspace-chrome[data-topbar-collapsed='false'] .workspace-command-bar) {
+    border-bottom-width: 0 !important;
+    border-radius: var(--nai-panel-radius, 22px) var(--nai-panel-radius, 22px) 0 0;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / min(.8, calc(var(--nai-glass-highlight, .6) * 2.5))), inset 1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .7)), inset -1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .2));
+  }
+  html:root[data-theme-details='true'][data-theme-material='glass'] .workspace-tabbar:has(+ .app-workspace > div > :not(.hidden) .workspace-chrome[data-topbar-collapsed='false'] .workspace-command-bar) + .app-workspace .workspace-chrome[data-topbar-collapsed='false'] .workspace-command-bar {
+    margin: 0 var(--nai-chrome-inset, 8px) 4px;
+    border-top-color: color-mix(in srgb, var(--nai-panel-border) 34%, transparent) !important;
+    border-radius: 0 0 var(--nai-panel-radius, 22px) var(--nai-panel-radius, 22px);
+    background-image: none;
+    box-shadow: inset 1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .7)), inset -1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .2)), inset 0 -1px 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .4)), var(--nai-glass-shadow);
   }
   html[data-theme-material='glass'] .workspace-sub-bar {
     margin: 0 var(--nai-chrome-inset, 8px) var(--nai-chrome-inset, 8px);
@@ -569,7 +589,7 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
   html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .chain-editor-main { --nai-control-surface: var(--nai-panel-solid-surface); }
   html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .lab-editor-surface .lab-module-section { background-color: var(--nai-panel-solid-surface) !important; }
   html[data-theme-details='true'][data-theme-material='glass'] .ui-backdrop-enter:has(> :is(.settings-dialog, .operation-dialog)) { background-color: rgb(0 0 0 / .55); }
-  html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :is(.app-sidebar, .workspace-command-bar, .app-mobile-nav, .appearance-surface, .appearance-group, .appearance-reading-surface, .appearance-panel, .settings-dialog, .operation-dialog, .mobile-page-header, .mobile-detail-header, .mobile-detail-footer) { background-color: var(--nai-glass-surface, var(--nai-panel-solid-surface)) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+  html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :is(.app-sidebar, .workspace-tabbar, .workspace-command-bar, .app-mobile-nav, .appearance-surface, .appearance-group, .appearance-reading-surface, .appearance-panel, .settings-dialog, .operation-dialog, .mobile-page-header, .mobile-detail-header, .mobile-detail-footer) { background-color: var(--nai-glass-surface, var(--nai-panel-solid-surface)) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
   html[data-theme-material='glass'] [data-appearance='control'][data-tone='neutral']:not([data-active='true']) { background-color: var(--nai-control-surface, var(--nai-panel-solid-surface)) !important; }
   html[data-theme-material='glass'][data-control-style='filled'] :is(.appearance-popover, .mobile-sheet) button[aria-pressed='false'] { background-color: var(--nai-control-surface, var(--nai-panel-solid-surface)) !important; }
   html[data-theme-material='glass'][data-control-style='filled'] :is(input, select, textarea) { background-color: var(--nai-control-surface, var(--nai-panel-solid-surface)) !important; }
@@ -577,7 +597,7 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
 @supports not (backdrop-filter: blur(1px)) {
   html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .chain-editor-main { --nai-control-surface: var(--nai-panel-solid-surface); }
   html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .lab-editor-surface .lab-module-section { background-color: var(--nai-panel-solid-surface) !important; }
-  html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :is(.app-sidebar, .workspace-command-bar, .app-mobile-nav, .appearance-surface, .appearance-group, .appearance-reading-surface, .appearance-panel, .settings-dialog, .operation-dialog, .mobile-page-header, .mobile-detail-header, .mobile-detail-footer) { background-color: var(--nai-glass-surface, var(--nai-panel-solid-surface)) !important; }
+  html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :is(.app-sidebar, .workspace-tabbar, .workspace-command-bar, .app-mobile-nav, .appearance-surface, .appearance-group, .appearance-reading-surface, .appearance-panel, .settings-dialog, .operation-dialog, .mobile-page-header, .mobile-detail-header, .mobile-detail-footer) { background-color: var(--nai-glass-surface, var(--nai-panel-solid-surface)) !important; }
   html[data-theme-material='glass'][data-control-style='filled'] :is(input, select, textarea) { background-color: var(--nai-control-surface, var(--nai-panel-solid-surface)) !important; }
 }
 
@@ -586,7 +606,7 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
 @media (prefers-contrast: more) {
   html[data-design-theme] { --nai-accessible-surface: #fff; --nai-accessible-text: #000; }
   html[data-design-theme].dark { --nai-accessible-surface: #151515; --nai-accessible-text: #fff; }
-  html:root[data-design-theme] :is(.app-sidebar, .workspace-command-bar, .app-mobile-nav, .settings-navigation, .settings-dialog, .operation-dialog, .appearance-panel, .appearance-group, .appearance-reading-surface, .mobile-sheet, .chain-editor-main, .chain-editor-preview) {
+  html:root[data-design-theme] :is(.app-sidebar, .workspace-tabbar, .workspace-command-bar, .app-mobile-nav, .settings-navigation, .settings-dialog, .operation-dialog, .appearance-panel, .appearance-group, .appearance-reading-surface, .mobile-sheet, .chain-editor-main, .chain-editor-preview) {
     background-color: var(--nai-accessible-surface) !important;
     background-image: none !important;
     color: var(--nai-accessible-text) !important;
@@ -607,7 +627,7 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
   html:root[data-design-theme] body { background: Canvas !important; color: CanvasText; }
   html:root select :is(option, optgroup) { background-color: Canvas !important; color: CanvasText !important; }
   html:root select :is(option, optgroup):disabled { color: GrayText !important; }
-  html:root[data-design-theme] :is(.app-sidebar, .workspace-command-bar, .app-mobile-nav, .settings-navigation, .settings-dialog, .operation-dialog, .appearance-panel, .appearance-group, .appearance-reading-surface, .mobile-sheet, .chain-editor-main, .chain-editor-preview) {
+  html:root[data-design-theme] :is(.app-sidebar, .workspace-tabbar, .workspace-command-bar, .app-mobile-nav, .settings-navigation, .settings-dialog, .operation-dialog, .appearance-panel, .appearance-group, .appearance-reading-surface, .mobile-sheet, .chain-editor-main, .chain-editor-preview) {
     background: Canvas !important; color: CanvasText !important;
     border: 1px solid CanvasText !important;
     -webkit-backdrop-filter: none !important; backdrop-filter: none !important;

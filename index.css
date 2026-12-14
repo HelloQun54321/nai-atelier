@@ -888,6 +888,9 @@ html[data-density='compact'] { --spacing: 0.225rem; --workspace-toolbar-height: 
     --workspace-toolbar-height: 46px;
     --workspace-toolbar-control-height: 34px;
   }
+  html[data-theme-material='glass'] {
+    --workspace-tabbar-offset: calc(var(--workspace-tabbar-height, 32px) + var(--nai-chrome-inset, 8px));
+  }
   html[data-density='comfortable'] {
     --workspace-toolbar-height: 50px;
     --workspace-toolbar-control-height: 36px;
@@ -1386,11 +1389,11 @@ html:root .chain-editor-workspace .workspace-mode-tabs[data-topbar-collapsed='tr
 
 @media (min-width: 1024px) {
   .agent-panel {
-    top: var(--workspace-tabbar-height, 32px);
+    top: var(--workspace-tabbar-offset, var(--workspace-tabbar-height, 32px));
     bottom: 0;
     right: 0;
     left: auto;
-    height: calc(100% - var(--workspace-tabbar-height, 32px));
+    height: calc(100% - var(--workspace-tabbar-offset, var(--workspace-tabbar-height, 32px)));
     width: var(--agent-docked-width, var(--agent-width, 520px));
     border-top-width: 0;
     border-left-width: 1px;

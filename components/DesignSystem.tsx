@@ -155,7 +155,7 @@ export const WorkspaceChrome: React.FC<{ children: React.ReactNode }> = ({ child
   }, [collapsed]);
   // 收起后只剩把手，抬高一层，避免被同为 z-30 的后续兄弟（实验室分区条）盖住而无法展开。
   // 手机不渲染把手，顶栏独占整行，把原先让给把手的左列宽度还给控件。
-  return <div ref={ref} className={`workspace-chrome relative ${collapsed ? 'z-[31]' : 'z-30'} grid flex-none grid-cols-1 md:flex md:flex-col`}>
+  return <div ref={ref} data-topbar-collapsed={collapsed ? 'true' : 'false'} className={`workspace-chrome relative ${collapsed ? 'z-[31]' : 'z-30'} grid flex-none grid-cols-1 md:flex md:flex-col`}>
     {/* 把手只在电脑保留：手机收起态由 getTopbarCollapsed 直接按展开处理，无需恢复入口。 */}
     <button
       type="button"

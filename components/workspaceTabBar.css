@@ -11,7 +11,7 @@
   padding: 3px 8px 0;
   overflow: hidden;
   border-bottom: 1px solid rgb(229 231 235 / 0.9);
-  background: rgb(243 244 246 / 0.85);
+  background-color: rgb(243 244 246 / 0.85);
   user-select: none;
 }
 
@@ -23,7 +23,7 @@
 
 .dark .workspace-tabbar {
   border-bottom-color: rgb(31 41 55 / 0.95);
-  background: rgb(3 7 18 / 0.92);
+  background-color: rgb(3 7 18 / 0.92);
 }
 
 .workspace-tabbar-strip {
@@ -203,24 +203,46 @@
   background: rgb(31 41 55 / 0.9);
 }
 
-/* 填充/液态玻璃主题下标签栏是圆角胶囊槽（32px 含上下 3px 边距），所有标签与 + 钮统一 26px 垂直居中对齐。 */
-html[data-control-style='filled'] .workspace-tabbar {
+/* 填充或液态玻璃主题下标签栏是圆角胶囊槽（32px 含上下 3px 边距），所有标签与 + 钮统一 26px 垂直居中对齐。 */
+html:is([data-control-style='filled'], [data-theme-material='glass']) .workspace-tabbar {
   align-items: center;
-  padding: 3px 6px;
+  padding: 3px 8px;
 }
 
-html[data-control-style='filled'] .workspace-tabbar-strip {
+html:is([data-control-style='filled'], [data-theme-material='glass']) .workspace-tabbar-strip {
   align-items: center;
 }
 
-html[data-control-style='filled'] .workspace-tab,
-html[data-control-style='filled'] .workspace-tab[data-active='true'] {
+html:is([data-control-style='filled'], [data-theme-material='glass']) .workspace-tab,
+html:is([data-control-style='filled'], [data-theme-material='glass']) .workspace-tab[data-active='true'] {
   height: 26px;
   margin-bottom: 0;
   padding-bottom: 0;
+  border-radius: var(--workspace-control-radius, 10px);
 }
 
-html[data-control-style='filled'] .workspace-tabbar > .workspace-tab-add {
+html[data-theme-material='glass'] .workspace-tab {
+  color: var(--nai-segment-text, rgb(55 65 81));
+  border-color: transparent;
+}
+
+html[data-theme-material='glass'] .workspace-tab:hover {
+  background: color-mix(in srgb, var(--nai-panel-solid-surface, #ffffff) 38%, transparent);
+}
+
+html[data-theme-material='glass'] .workspace-tab[data-active='true'] {
+  background: color-mix(in srgb, var(--nai-panel-solid-surface, #ffffff) 78%, transparent);
+  border-color: color-mix(in srgb, var(--nai-panel-border, rgb(229 231 235)) 48%, transparent);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.45);
+}
+
+html[data-theme-material='glass'].dark .workspace-tab[data-active='true'] {
+  background: color-mix(in srgb, var(--nai-panel-solid-surface, #1f2937) 72%, rgb(255 255 255 / 0.1));
+  border-color: rgb(255 255 255 / 0.14);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.28), inset 0 1px 0 rgb(255 255 255 / 0.14);
+}
+
+html:is([data-control-style='filled'], [data-theme-material='glass']) .workspace-tabbar > .workspace-tab-add {
   height: 26px;
   width: 26px;
   margin-bottom: 0;

@@ -1,4 +1,7 @@
 ## 2026-12-14
+- 统一液态玻璃与磨砂主题下顶部标签栏与页面顶栏的视觉融合（`components/themeDetails.css`、`components/workspaceTabBar.css`、`components/DesignSystem.tsx`、`index.css`）：
+  - **消除两栏材质割裂与 5px 漏图缝隙**：将 `.workspace-tabbar` 纳入液态玻璃与磨砂材质体系；液态玻璃下当当前页面存在展开顶栏时，标签栏与顶栏合并为同一块左右 `8px` 缩进、顶边齐平侧栏的悬浮大圆角玻璃面板（中间仅留极细玻璃分割线，彻底避免瀑布流卡片从两栏缝隙探头）；
+  - **收起顶栏 / 无顶栏页自动独立成丸**：点 `^` 收起顶栏或切到无顶栏页面（如漫画）时，标签栏自动补全四角圆角独立悬浮；停靠创作助手顶边同步适配液态玻璃标签栏高度。
 - 合并实验室与风格串编辑器的桌面顶栏导航为清爽单行（`components/GenerationModeNav.tsx`、`components/ChainEditorModeHeader.tsx`、`components/chain/ChainEditorHeader.tsx`、`components/LabEditorTabs.tsx`、`index.css`、`components/themeDetails.css`）：
   - **四模式收进定宽中性下拉胶囊**：桌面端将低频切换的「文生图 / 图生图 / 局部重绘 / 扩图」收合为统一中性描边下拉菜单（带模式图标，按当前语言最长模式名锁定宽度切换零抖动，生成中禁用），消除双排胶囊叠罗汉；
   - **编辑分区内联进主顶栏左半区对称居中**：顶栏保持与下方编辑/预览一致的 `50% / 50%` 左右分栏，左半区右端配等宽镜像留白让 `全局 / 角色 / 参考 / 参数`（及编辑三模式 `底图`）严格居中落在左半区正中（窄屏优先收窄镜像留白防截断），移除第二行浮条释放约 42px 高度；窄屏、手机端或顶栏收起时自动回落为独立分区行并保留独立滚动记忆。
