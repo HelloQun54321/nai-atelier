@@ -209,7 +209,7 @@ export const ChainEditorParams: React.FC<ChainEditorParamsProps> = ({
             )}
 
             {/* Official model-specific quality and UC presets */}
-            <div className="mb-4 grid grid-cols-1 gap-4 border-b border-gray-200 pb-4 dark:border-gray-700 sm:grid-cols-2">
+            <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                     <label className="mb-1 block text-xs text-gray-500 dark:text-gray-500">{t("质量预设")}</label>
                     <select

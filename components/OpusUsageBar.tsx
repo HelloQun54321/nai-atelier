@@ -1,9 +1,10 @@
 import { t, useLanguage, getLanguage } from '../services/i18n';
-import React from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { formatSubscriptionExpiryDate, isNovelaiSubscriptionInactive, NOVELAI_USAGE_REFRESH_EVENT, subscriptionExpiryStatus, usageRefillStatus, usageRemainingImages, usageRemainingPercent, usageRingPercent, useNovelaiUsage } from '../services/naiUsage';
 import { useNaiKeyPool } from '../services/naiKeyPool';
 import { useNaiRuntime, isNaiRuntimeSyncUnhealthy, describeNaiRuntimeSyncProblem } from '../services/naiRuntime';
+import { observeResize } from '../services/sharedObservers';
 
 interface OpusUsageBarProps {
   collapsed: boolean;
@@ -14,6 +15,83 @@ interface OpusUsageBarProps {
 }
 
 const OPUS_RING_CIRCUMFERENCE = 2 * Math.PI * 16;
+const OPUS_SIDEBAR_HEIGHT = 58;
+const OPUS_RIBBON_CY = OPUS_SIDEBAR_HEIGHT / 2;
+const OPUS_COLLAPSED_RADIUS = 16.5;
+const OPUS_MORPH_DURATION_MS = 220;
+
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
+const fmtCoord = (value: number) => Number(value.toFixed(2));
+
+/**
+ * 卷尺式收卷/拉出路径（零旋转，水平尾段全程绝对水平）：
+ * - `t = 0`（展开态）：纯水平细进度条（左到右与 px-3 文本边缘对齐）；
+ * - `0 < t < 1`：右端水平往左回抽，沿左端圆轴顶部切线顺时针绕卷（`0° -> 360°`），绝不倾斜转棍；
+ * - `t = 1`（折叠态）：完整 360° 居中圆环（12 点钟起点顺时针填充），配合 pathLength=100 保证进度比例不断裂。
+ */
+export const buildOpusRibbonPath = (width: number, t: number) => {
+  const safeWidth = Math.max(44, Number.isFinite(width) ? width : 170);
+  const clampedT = Math.max(0, Math.min(1, t));
+  const r = OPUS_COLLAPSED_RADIUS;
+  const padX = Math.min(13.5, safeWidth * 0.22);
+  // 左端卷轴中心锚定在折叠态居中位（约 23.5px），t 增大时平滑落到 safeWidth / 2，保证圆弧左侧永不裁边。
+  const spoolAnchorX = Math.min(safeWidth / 2, r + 7);
+  const cxEase = 1 - Math.pow(1 - clampedT, 4);
+  const cx = clampedT >= 0.9995 ? safeWidth / 2 : lerp(padX, spoolAnchorX, cxEase);
+  // 圆心随收卷略微上抬：t=0 时顶部切线正好落在 y=29 水平条位置，t=1 时圆心稳落 y=29 正中。
+  const cy = OPUS_RIBBON_CY + r * (1 - clampedT);
+  const topX = cx;
+  const topY = cy - r;
+  const maxTail = Math.max(0, safeWidth - padX - topX);
+  const tailLen = maxTail * (1 - clampedT);
+  const strokeWidth = fmtCoord(lerp(3.2, 2.2, clampedT));
+
+  let d: string;
+  if (clampedT <= 0.0005) {
+    d = `M ${fmtCoord(topX)} ${fmtCoord(topY)} L ${fmtCoord(topX + tailLen)} ${fmtCoord(topY)}`;
+  } else if (clampedT >= 0.9995) {
+    const fx = fmtCoord(cx);
+    const fyTop = fmtCoord(cy - r);
+    const fyBot = fmtCoord(cy + r);
+    const fr = fmtCoord(r);
+    d = `M ${fx} ${fyTop} A ${fr} ${fr} 0 1 1 ${fx} ${fyBot} A ${fr} ${fr} 0 1 1 ${fx} ${fyTop}`;
+  } else {
+    const theta = Math.PI * 2 * clampedT;
+    const startAngle = -Math.PI / 2 - theta;
+    const sx = cx + r * Math.cos(startAngle);
+    const sy = cy + r * Math.sin(startAngle);
+    const fr = fmtCoord(r);
+    const parts = [`M ${fmtCoord(sx)} ${fmtCoord(sy)}`];
+    if (theta > Math.PI) {
+      const midAngle = -Math.PI / 2 - theta / 2;
+      const mx = cx + r * Math.cos(midAngle);
+      const my = cy + r * Math.sin(midAngle);
+      parts.push(`A ${fr} ${fr} 0 0 1 ${fmtCoord(mx)} ${fmtCoord(my)}`);
+    }
+    parts.push(`A ${fr} ${fr} 0 0 1 ${fmtCoord(topX)} ${fmtCoord(topY)}`);
+    if (tailLen > 0.25) {
+      parts.push(`L ${fmtCoord(topX + tailLen)} ${fmtCoord(topY)}`);
+    }
+    d = parts.join(' ');
+  }
+
+  return {
+    d,
+    strokeWidth,
+    cx: fmtCoord(cx),
+    cy: fmtCoord(cy),
+    width: safeWidth,
+    height: OPUS_SIDEBAR_HEIGHT,
+  };
+};
+
+const shouldSkipRibbonMotion = (): boolean => {
+  if (typeof window === 'undefined') return true;
+  const motion = document.documentElement.dataset.motion;
+  if (motion === 'off' || motion === 'reduced') return true;
+  return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+};
 
 export const formatRelativeDuration = (seconds: number): string => {
   if (seconds < 60) return t('不到 1 分钟');
@@ -48,8 +126,63 @@ export const OpusUsageBar: React.FC<OpusUsageBarProps> = ({ collapsed, showDetai
     // 与 Anlas 行同源刷新；同 Key 的多个视图由共享驱动合并查询。
     window.dispatchEvent(new CustomEvent(NOVELAI_USAGE_REFRESH_EVENT));
   };
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const morphProgressRef = useRef(collapsed ? 1 : 0);
+  const [morphProgress, setMorphProgress] = useState(() => (collapsed ? 1 : 0));
+  const [sidebarWidth, setSidebarWidth] = useState(() => (collapsed ? 46 : 170));
+
   // 订阅过期不等于 Key 失效；隐藏残留的免费额度，明确 Paid Anlas 付费路径。
   const expired = isNovelaiSubscriptionInactive(info);
+  const hasSidebarRibbon = !showDetails && !expired && Boolean(usage || loading || error);
+
+  useLayoutEffect(() => {
+    if (!hasSidebarRibbon) return;
+    const element = buttonRef.current;
+    if (!element) return;
+    const measure = () => {
+      const nextWidth = element.clientWidth;
+      if (nextWidth > 0) setSidebarWidth(previous => (Math.abs(previous - nextWidth) < 0.5 ? previous : nextWidth));
+    };
+    measure();
+    return observeResize(element, measure);
+  }, [hasSidebarRibbon]);
+
+  useEffect(() => {
+    if (!hasSidebarRibbon) {
+      const target = collapsed ? 1 : 0;
+      morphProgressRef.current = target;
+      setMorphProgress(target);
+      return;
+    }
+    const target = collapsed ? 1 : 0;
+    const startValue = morphProgressRef.current;
+    if (Math.abs(target - startValue) < 0.001) {
+      morphProgressRef.current = target;
+      setMorphProgress(target);
+      return;
+    }
+    if (shouldSkipRibbonMotion() || typeof requestAnimationFrame !== 'function') {
+      morphProgressRef.current = target;
+      setMorphProgress(target);
+      const nextWidth = buttonRef.current?.clientWidth;
+      if (nextWidth && nextWidth > 0) setSidebarWidth(nextWidth);
+      return;
+    }
+    let rafId = 0;
+    const startTime = performance.now();
+    const tick = (now: number) => {
+      const linear = Math.min(1, (now - startTime) / OPUS_MORPH_DURATION_MS);
+      const next = lerp(startValue, target, easeOutCubic(linear));
+      morphProgressRef.current = next;
+      setMorphProgress(next);
+      const liveWidth = buttonRef.current?.clientWidth;
+      if (liveWidth && liveWidth > 0) setSidebarWidth(liveWidth);
+      if (linear < 1) rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => { if (rafId) cancelAnimationFrame(rafId); };
+  }, [collapsed, hasSidebarRibbon]);
+
   const expiry = subscriptionExpiryStatus(info);
   const expiringSoon = expiry.kind === 'expiring_soon';
   const expiryDateText = expiry.expiresAtMs !== null ? formatSubscriptionExpiryDate(expiry.expiresAtMs, getLanguage()) : '';
@@ -219,15 +352,20 @@ export const OpusUsageBar: React.FC<OpusUsageBarProps> = ({ collapsed, showDetai
         )}
       </span>;
   const baseAriaLabel = t(!info ? '生成额度 {0}' : 'Opus 额度 {0}', [syncBroken ? t('同步失败') : !usage ? t('正在同步') : negative ? t('已用尽') : `${displayPercent}%`]);
+  const ribbon = !showDetails ? buildOpusRibbonPath(sidebarWidth, morphProgress) : null;
+  const percentText = syncBroken ? '×' : usage ? `${displayPercent}%` : '';
+  const expandedContentOpacity = Math.max(0, Math.min(1, 1 - morphProgress * 1.9));
+  const collapsedContentOpacity = Math.max(0, Math.min(1, (morphProgress - 0.45) / 0.55));
   return (
     <button
+      ref={buttonRef}
       type="button"
       role="status"
       onClick={refreshAll}
       title={title}
       aria-busy={loading}
       aria-label={expiryWarningText ? `${baseAriaLabel} · ${expiryWarningText}` : baseAriaLabel}
-      className={`group relative min-h-12 w-full cursor-pointer select-none text-left outline-none transition hover:bg-gray-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 dark:hover:bg-gray-800 ${showDetails && !collapsed ? 'appearance-group rounded-xl border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-800/70' : `flex items-center border-b border-gray-200 py-1.5 dark:border-gray-800 ${collapsed ? 'justify-center px-0' : 'gap-2 px-2.5'}`}`}
+      className={`group relative w-full cursor-pointer select-none overflow-hidden text-left outline-none transition hover:bg-gray-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 dark:hover:bg-gray-800 ${showDetails && !collapsed ? 'appearance-group min-h-12 rounded-xl border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-800/70' : 'block h-[58px] border-b border-gray-200 dark:border-gray-800'}`}
     >
       {showDetails && !collapsed ? <>
         <span className="flex items-center justify-between gap-2 text-xs font-medium text-gray-600 dark:text-gray-300">
@@ -269,16 +407,107 @@ export const OpusUsageBar: React.FC<OpusUsageBarProps> = ({ collapsed, showDetai
         {expiryWarningText && <span className="mt-2 block text-micro font-medium tabular-nums text-amber-600 dark:text-amber-400">{expiryWarningText}</span>}
         {negative && <span className="mt-2 block text-micro text-red-500 dark:text-red-400">{t(gateway ? 'Opus 额度已用尽，请核对网关余额与策略' : "额度已用尽，生成将消耗 Anlas")}</span>}
       </> : <>
-      {ring}
-      {!collapsed && <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-1.5 text-xs font-medium text-gray-600 dark:text-gray-300">
-          <span className="truncate">{t(quotaLabel)}</span>
-          {poolActive && <span className="flex-none rounded-full bg-emerald-100 px-1.5 py-0.25 text-tiny font-bold tabular-nums text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">{poolBadgeLabel}</span>}
-        </span>
-        <span className={`mt-0.5 block truncate text-micro font-normal tabular-nums ${error ? 'text-red-500 dark:text-red-400' : 'text-gray-500 dark:text-gray-400'}`}>
-          {error ? t("同步失败，点击重试") : usage ? refillCompactSuffix ? `${t("≈{0} 张", [images])} · ${refillCompactSuffix}` : t("≈{0} 张", [images]) : t("正在同步…")}
-        </span>
-      </span>}
+        {ribbon && (
+          <svg
+            viewBox={`0 0 ${ribbon.width} ${ribbon.height}`}
+            className={`pointer-events-none absolute inset-0 h-full w-full ${ringClass}`}
+            aria-hidden="true"
+          >
+            <g>
+              <path
+                d={ribbon.d}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={ribbon.strokeWidth}
+                strokeLinecap="round"
+                className="text-gray-200 dark:text-gray-700/80"
+              />
+              <path
+                data-opus-progress="true"
+                d={ribbon.d}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={ribbon.strokeWidth}
+                strokeLinecap="round"
+                pathLength={100}
+                strokeDasharray={100}
+                strokeDashoffset={100 - ringPercent}
+                strokeOpacity={ringPercent <= 0 ? 0 : 1}
+                className={`transition-[stroke-dashoffset,opacity] duration-500 ease-out ${loading ? 'opacity-30' : ''}`}
+              />
+            </g>
+            {loading && morphProgress > 0.65 && (
+              <g className="origin-center animate-spin" style={{ transformBox: 'fill-box', transformOrigin: 'center' }}>
+                <circle
+                  cx={ribbon.cx}
+                  cy={ribbon.cy}
+                  r={OPUS_COLLAPSED_RADIUS}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={2.2}
+                  strokeLinecap="round"
+                  strokeDasharray={`${OPUS_RING_CIRCUMFERENCE * 0.22} ${OPUS_RING_CIRCUMFERENCE * 0.78}`}
+                />
+              </g>
+            )}
+          </svg>
+        )}
+
+        {collapsed ? (
+          <span
+            className={`relative flex h-full w-full items-center justify-center ${ringClass}`}
+            style={{ opacity: collapsedContentOpacity }}
+          >
+            <span className={`font-bold leading-none tracking-tight tabular-nums ${valueClass} ${syncBroken ? 'text-base' : percent > 99 || String(displayPercent).length >= 4 ? 'text-[9.5px]' : 'text-[10.5px]'}`}>
+              {percentText}
+            </span>
+            {expiringSoon && !syncBroken && (
+              <span
+                aria-hidden="true"
+                className="absolute right-1.5 top-2 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-white bg-amber-500 text-[9px] font-bold leading-none text-white shadow-xs dark:border-gray-900"
+              >!</span>
+            )}
+          </span>
+        ) : (
+          <span
+            className="relative flex h-full w-full flex-col justify-between px-3 py-1.5"
+            style={{ opacity: expandedContentOpacity }}
+          >
+            <span className="flex items-center justify-between gap-1.5 leading-none">
+              <span className="flex min-w-0 items-center gap-1 text-xs font-medium text-gray-600 dark:text-gray-300">
+                <span className="truncate">{t(quotaLabel)}</span>
+                {poolActive && (
+                  <span className="flex-none rounded-full bg-emerald-100 px-1.5 py-0.25 text-tiny font-bold tabular-nums text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
+                    {poolBadgeLabel}
+                  </span>
+                )}
+                {expiringSoon && !syncBroken && (
+                  <span
+                    aria-hidden="true"
+                    className="flex h-3.5 w-3.5 flex-none items-center justify-center rounded-full bg-amber-500 text-[9px] font-bold leading-none text-white"
+                  >!</span>
+                )}
+              </span>
+              <span className={`flex shrink-0 items-center gap-1 font-bold leading-none tabular-nums ${ringClass} ${syncBroken ? 'text-sm' : 'text-xs'}`}>
+                {loading && <RefreshCw aria-label={t(!info ? '正在同步' : '正在刷新 Opus 额度')} className="h-3 w-3 animate-spin opacity-75" />}
+                <span className={valueClass}>{percentText}</span>
+              </span>
+            </span>
+
+            <span className={`flex items-center justify-between gap-1.5 text-[11px] font-normal leading-none tabular-nums ${error ? 'text-red-500 dark:text-red-400' : 'text-gray-500 dark:text-gray-400'}`}>
+              {error ? (
+                <span className="truncate">{t("同步失败，点击重试")}</span>
+              ) : usage ? (
+                <>
+                  <span className="shrink-0">{t("≈{0} 张", [images])}</span>
+                  {refillCompactSuffix && <span className="min-w-0 truncate opacity-85">{refillCompactSuffix}</span>}
+                </>
+              ) : (
+                <span className="truncate">{t("正在同步…")}</span>
+              )}
+            </span>
+          </span>
+        )}
       </>}
     </button>
   );

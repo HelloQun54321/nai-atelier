@@ -6,7 +6,7 @@ import { DEFAULT_NAI_RUNTIME, NAI_RUNTIME_REFRESH_EVENT, refreshNaiRuntimeConfig
 import { naiKeyPoolService } from '../../services/naiKeyPool';
 import { setActiveNaiKey } from '../../services/naiKeyStorage';
 import { naiKeyVault } from '../../services/naiKeyVault';
-import { OpusUsageBar } from '../../components/OpusUsageBar';
+import { buildOpusRibbonPath, OpusUsageBar } from '../../components/OpusUsageBar';
 import { LANGUAGES, setLanguage, t } from '../../services/i18n';
 
 const responseFor = (payload: unknown) => ({
@@ -81,8 +81,8 @@ describe('OpusUsageBar', () => {
   it('成员网关带个人分配上限时按分配上限显示满圈与低额阈值，中心数字与张数仍保留真实值', async () => {
     const cases = [
       { percent: 25, capacity: 25, expectedVisible: '25.0%', expectedOffset: 0, expectedColor: 'text-emerald-500', expectedImages: 433 },
-      { percent: 12.5, capacity: 25, expectedVisible: '12.5%', expectedOffset: Math.PI * 16, expectedColor: 'text-emerald-500', expectedImages: 216 },
-      { percent: 5, capacity: 25, expectedVisible: '5.0%', expectedOffset: 2 * Math.PI * 16 * 0.8, expectedColor: 'text-amber-500', expectedImages: 87 },
+      { percent: 12.5, capacity: 25, expectedVisible: '12.5%', expectedOffset: 50, expectedColor: 'text-emerald-500', expectedImages: 216 },
+      { percent: 5, capacity: 25, expectedVisible: '5.0%', expectedOffset: 80, expectedColor: 'text-amber-500', expectedImages: 87 },
     ];
     for (const item of cases) {
       cleanup();
@@ -97,7 +97,7 @@ describe('OpusUsageBar', () => {
       expect(screen.getByText(`≈${item.expectedImages} 张`)).toBeTruthy();
       expect(card.title).toContain(`Opus 额度：${item.expectedVisible} / 25.0%（约 ${item.expectedImages} 张）`);
       expect(screen.getByText(item.expectedVisible).parentElement?.className).toContain(item.expectedColor);
-      const offset = Number(container.querySelectorAll('circle')[1]?.getAttribute('stroke-dashoffset'));
+      const offset = Number(container.querySelector('[data-opus-progress="true"]')?.getAttribute('stroke-dashoffset'));
       expect(offset).toBeCloseTo(item.expectedOffset, 4);
     }
   });
@@ -110,7 +110,8 @@ describe('OpusUsageBar', () => {
       : responseFor({ tier: 3, active: true, usage: { percent: 80, isNegative: false, timeUntilNextPercent: 3600 } })));
     const officialView = render(React.createElement(OpusUsageBar, { collapsed: false }));
     const officialCard = await screen.findByRole('status', { name: 'Opus 额度 80%' });
-    expect(screen.getByText('≈1384 张 · 20小时后满')).toBeTruthy();
+    expect(screen.getByText('≈1384 张')).toBeTruthy();
+    expect(screen.getByText('20小时后满')).toBeTruthy();
     expect(officialCard.title).toContain('预计 20小时 后回满');
     expect(officialCard.title).toContain('每日恢复 +24.0%');
     officialView.rerender(React.createElement(OpusUsageBar, { collapsed: false, showDetails: true }));
@@ -124,7 +125,8 @@ describe('OpusUsageBar', () => {
       : responseFor({ source: 'gateway', gatewayManagedWallet: true, tier: 3, active: true, usage: { percent: 18.5, capacity: 25, fullRefillSeconds: 100800, refillPerDay: 5.5, isNegative: false, timeUntilNextPercent: 0 } })));
     render(React.createElement(OpusUsageBar, { collapsed: false }));
     const memberCard = await screen.findByRole('status', { name: 'Opus 额度 18.5%' });
-    expect(screen.getByText('≈320 张 · 1天4小时后满')).toBeTruthy();
+    expect(screen.getByText('≈320 张')).toBeTruthy();
+    expect(screen.getByText('1天4小时后满')).toBeTruthy();
     expect(memberCard.title).toContain('预计 1天4小时 后回满');
     expect(memberCard.title).toContain('每日恢复 +5.5%');
     cleanup();
@@ -147,7 +149,8 @@ describe('OpusUsageBar', () => {
       : responseFor({ source: 'gateway', gatewayManagedWallet: true, tier: 3, active: true, usage: { percent: 12, capacity: 25, refillLimited: true, isNegative: false, timeUntilNextPercent: 6048 } })));
     const limitedView = render(React.createElement(OpusUsageBar, { collapsed: false }));
     await screen.findByRole('status', { name: 'Opus 额度 12.0%' });
-    expect(screen.getByText('≈208 张 · 恢复受限')).toBeTruthy();
+    expect(screen.getByText('≈208 张')).toBeTruthy();
+    expect(screen.getByText('恢复受限')).toBeTruthy();
     limitedView.rerender(React.createElement(OpusUsageBar, { collapsed: false, showDetails: true }));
     expect(screen.getByText('当前恢复受限，暂无法预计回满时间')).toBeTruthy();
     cleanup();
@@ -357,7 +360,24 @@ describe('OpusUsageBar', () => {
       expect(screen.getByText('196%')).toBeTruthy();
       expect(screen.getByText('≈3391 张')).toBeTruthy();
     });
-    expect(container.querySelectorAll('circle')[1]?.getAttribute('stroke-dashoffset')).toBe('0');
+    expect(container.querySelector('[data-opus-progress="true"]')?.getAttribute('stroke-dashoffset')).toBe('0');
+  });
+
+  it('buildOpusRibbonPath 按卷尺机理在水平直条与闭环圆环之间零旋转连续过渡', () => {
+    const line = buildOpusRibbonPath(170, 0);
+    const mid = buildOpusRibbonPath(108, 0.5);
+    const ring = buildOpusRibbonPath(46, 1);
+    expect(line.strokeWidth).toBe(3.2);
+    expect(line.d).toMatch(/^M 13\.5 29 L 156\.5 29$/);
+    // 收卷中途同时包含顺时针圆弧与保持绝对水平的右尾线段
+    expect(mid.d).toMatch(/A 16\.5 16\.5 0 0 1/);
+    expect(mid.d).toMatch(/L [\d.]+ [\d.]+$/);
+    expect(ring.strokeWidth).toBe(2.2);
+    // 折叠闭环起点与终点重合于 12 点钟方向，形成完整圆环
+    const startMatch = ring.d.match(/^M ([\d.]+) ([\d.]+)/);
+    const endMatch = ring.d.match(/([\d.]+) ([\d.]+)$/);
+    expect(startMatch?.[1]).toBe(endMatch?.[1]);
+    expect(startMatch?.[2]).toBe(endMatch?.[2]);
   });
 
   it('订阅过期时显示付费状态，不显示残留 Opus 额度', async () => {
