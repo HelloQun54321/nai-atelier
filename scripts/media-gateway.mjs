@@ -3256,6 +3256,25 @@ export const handleGenerateStreamRequest = async (req, res, lanSecret, workerPor
   }
 };
 
+const extractGatewayErrorText = detail => {
+  const text = String(detail || '').trim();
+  if (!text) return '';
+  try {
+    const parsed = JSON.parse(text);
+    if (typeof parsed?.error === 'string' && parsed.error.trim()) return parsed.error.trim();
+    if (typeof parsed?.message === 'string' && parsed.message.trim()) return parsed.message.trim();
+  } catch { /* 非 JSON 响应直接按纯文本返回 */ }
+  return text;
+};
+
+// 第三方/拼车网关未必实现全部官方扩展接口，遇到 404/405/501 时转为可读提示而非裸 JSON。
+const formatCustomGatewayFeatureError = (status, detail, featureLabel, endpointPath, fallbackLabel) => {
+  if (status === 404 || status === 405 || status === 501) {
+    return `当前自定义网关暂不支持${featureLabel}（未开放 ${endpointPath}），请切换官方直连 Key 或联系网关提供方`;
+  }
+  return extractGatewayErrorText(detail) || `${fallbackLabel} (${status})`;
+};
+
 export const handleVibeEncodeRequest = async (req, res, lanSecret, workerPort, vibeId, requestRemote, gatewayUrl = '', { generationTimeoutMs = 300_000 } = {}) => {
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
   if (!hasValidLanCookie(req, lanSecret)) return sendJson(res, 401, { error: '需要局域网访问密码', code: 'LAN_ACCESS_REQUIRED' });
@@ -3299,7 +3318,11 @@ export const handleVibeEncodeRequest = async (req, res, lanSecret, workerPort, v
         });
         if (!response.ok) {
           const detail = await response.text();
-          const error = new Error(gatewayUrl ? (detail || `网关编码失败 (${response.status})`) : response.status === 401 ? 'NovelAI API Key 无效' : response.status === 402 ? 'NovelAI Anlas 不足' : (detail || `NovelAI 编码失败 (${response.status})`));
+          const error = new Error(gatewayUrl
+            ? formatCustomGatewayFeatureError(response.status, detail, ' Vibe 编码', '/ai/encode-vibe', '网关编码失败')
+            : response.status === 401 ? 'NovelAI API Key 无效'
+              : response.status === 402 ? 'NovelAI Anlas 不足'
+                : (extractGatewayErrorText(detail) || `NovelAI 编码失败 (${response.status})`));
           error.status = response.status;
           throw error;
         }
@@ -3367,11 +3390,12 @@ export const handleNaiUpscaleRequest = async (req, res, lanSecret, workerPort, r
     });
     if (!response.ok) {
       const detail = await response.text();
-      const message = gatewayUrl ? (detail || `网关放大失败 (${response.status})`)
+      const message = gatewayUrl
+        ? formatCustomGatewayFeatureError(response.status, detail, '独立放大', '/ai/upscale', '网关放大失败')
         : response.status === 401 ? 'NovelAI API Key 无效'
           : response.status === 402 ? 'NovelAI Anlas 不足'
             : response.status === 400 && /standalone upscaling/i.test(detail) ? '当前模型不支持独立放大，请改用 V5 系列'
-              : (detail || `NovelAI 放大失败 (${response.status})`);
+              : (extractGatewayErrorText(detail) || `NovelAI 放大失败 (${response.status})`);
       return sendJson(res, response.status, { error: message });
     }
     const buffer = Buffer.from(await response.arrayBuffer());
@@ -3448,11 +3472,12 @@ export const handleNaiAugmentRequest = async (req, res, lanSecret, workerPort, r
     });
     if (!response.ok) {
       const detail = await response.text();
-      const message = gatewayUrl ? (detail || `网关导演工具请求失败 (${response.status})`)
+      const message = gatewayUrl
+        ? formatCustomGatewayFeatureError(response.status, detail, '导演工具', '/ai/augment-image', '网关导演工具请求失败')
         : response.status === 401 ? 'NovelAI API Key 无效'
           : response.status === 402 ? 'NovelAI Anlas 不足'
             : response.status === 429 ? 'NovelAI 请求过于频繁，请稍后重试'
-              : (detail || `NovelAI 导演工具处理失败 (${response.status})`);
+              : (extractGatewayErrorText(detail) || `NovelAI 导演工具处理失败 (${response.status})`);
       return sendJson(res, response.status, { error: message });
     }
 

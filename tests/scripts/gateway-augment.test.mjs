@@ -120,3 +120,24 @@ test('handleNaiAugmentRequest 正确钳制 emotion 的 defry 与转发 prompt，
     await new Promise(done => server.close(done));
   }
 });
+
+test('handleNaiAugmentRequest 自定义网关未开放接口时返回可读提示，JSON 报错解包不露原始花括号', async () => {
+  const { server: s404, port: p404 } = await makeServer(async () => (
+    new Response(JSON.stringify({ error: 'not found.' }), { status: 404, headers: { 'Content-Type': 'application/json' } })
+  ), 'https://relay.example.com');
+  const { server: s500, port: p500 } = await makeServer(async () => (
+    new Response(JSON.stringify({ error: 'upstream busy' }), { status: 503, headers: { 'Content-Type': 'application/json' } })
+  ), 'https://relay.example.com');
+  try {
+    const missing = await postJson(p404, { req_type: 'emotion', width: 832, height: 1216, image: 'AAAA' });
+    assert.equal(missing.status, 404);
+    assert.match(missing.json.error, /当前自定义网关暂不支持导演工具.*\/ai\/augment-image/);
+
+    const unwrapped = await postJson(p500, { req_type: 'emotion', width: 832, height: 1216, image: 'AAAA' });
+    assert.equal(unwrapped.status, 503);
+    assert.equal(unwrapped.json.error, 'upstream busy');
+  } finally {
+    await new Promise(done => s404.close(done));
+    await new Promise(done => s500.close(done));
+  }
+});
