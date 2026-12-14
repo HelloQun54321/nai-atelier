@@ -600,7 +600,10 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
   html:root[data-theme-details='true'][data-theme-material='glass'][data-surfaces='translucent'] [data-keep-alive-view='comic'] {
     padding-top: var(--workspace-tabbar-offset, 40px);
   }
-  html[data-theme-material='glass'] .workspace-category-navigation { margin-bottom: var(--nai-chrome-inset, 8px); }
+  html[data-theme-material='glass'] .workspace-category-navigation {
+    margin-bottom: var(--nai-chrome-inset, 8px);
+    margin-left: var(--nai-chrome-inset, 8px);
+  }
   html[data-theme-material='glass'] .workspace-command-bar {
     margin: 5px var(--nai-chrome-inset, 8px) 4px;
     border-width: 1px;
