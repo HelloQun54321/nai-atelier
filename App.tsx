@@ -76,7 +76,6 @@ import { emptyPromptLibraryCategoryTree, listPromptLibraryCustomCharacters, load
 import { PromptCaptureDialog } from './components/PromptCaptureDialog';
 import { ImagePreviewPortal } from './components/ImagePreviewPortal';
 import { InlineSpinner, PageSpinner, ToolbarButton } from './components/DesignSystem';
-import { useTopbarCollapsed } from './services/workspaceTopbar';
 import { consumePendingChunkReloadView, setActiveViewForChunkRecovery } from './services/chunkReload';
 import { imageTaggerService, taggerReadinessIssue } from './services/imageTaggerService';
 import { promptAgentService } from './services/promptAgent';
@@ -314,7 +313,6 @@ const App = () => {
   });
   const tabsStateRef = useRef(tabsState);
   tabsStateRef.current = tabsState;
-  const topbarCollapsed = useTopbarCollapsed();
   // 标签栏状态延后 180ms 写入 localStorage，避免阻塞切页首帧；离开/刷新页面前立即兜底落盘。
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -2334,7 +2332,7 @@ const App = () => {
             dirtyTabIds={dirtyTabIds}
             generatingTabIds={generatingTabIds}
             safeMode={safeMode}
-            joinedWithChrome={view !== 'comic' && !topbarCollapsed}
+            joinedWithChrome={view !== 'comic'}
             onActivate={handleActivateTab}
             onClose={handleCloseTab}
             onCloseOthers={handleCloseOtherTabs}

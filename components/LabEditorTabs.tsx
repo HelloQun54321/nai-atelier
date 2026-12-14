@@ -2,7 +2,6 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Lock } from 'lucide-react';
 import { t } from '../services/i18n';
-import { useTopbarCollapsed } from '../services/workspaceTopbar';
 
 const scrollAreas = (anchor: HTMLElement | null, nav: HTMLElement | null) => {
   const host = (anchor || nav)?.closest<HTMLElement>('.chain-editor-workspace');
@@ -16,7 +15,7 @@ const scrollAreas = (anchor: HTMLElement | null, nav: HTMLElement | null) => {
   return [body, body?.querySelector<HTMLElement>('.chain-editor-main')];
 };
 
-/** 四模式共用分区；桌面合并进顶栏与模式下拉同行，窄屏/手机/顶栏收起时自动回落为独立分区栏并保留各分区滚动位置。 */
+/** 四模式共用分区；桌面合并进顶栏与模式下拉同行，窄屏/手机时自动回落为独立分区栏并保留各分区滚动位置。 */
 export const LabEditorTabs = <T extends string,>({ value, options, onChange, lockedKeys }: {
   value: T;
   options: readonly (readonly [T, string])[];
@@ -26,7 +25,6 @@ export const LabEditorTabs = <T extends string,>({ value, options, onChange, loc
   const anchorRef = useRef<HTMLSpanElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const positions = useRef<Partial<Record<T, [number, number]>>>({});
-  const collapsed = useTopbarCollapsed();
   const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
 
   useLayoutEffect(() => {
@@ -38,7 +36,7 @@ export const LabEditorTabs = <T extends string,>({ value, options, onChange, loc
       return;
     }
     const syncSlot = () => {
-      const slot = collapsed ? null : header.querySelector<HTMLElement>('.lab-header-tabs-slot');
+      const slot = header.querySelector<HTMLElement>('.lab-header-tabs-slot');
       setHeaderSlot(previous => (previous === slot ? previous : slot));
       if (slot) host.dataset.labTabsInline = 'true';
       else delete host.dataset.labTabsInline;
@@ -50,7 +48,7 @@ export const LabEditorTabs = <T extends string,>({ value, options, onChange, loc
       observer?.disconnect();
       delete host.dataset.labTabsInline;
     };
-  }, [collapsed]);
+  }, []);
 
   useLayoutEffect(() => {
     const saved = positions.current[value] || [0, 0];
@@ -64,14 +62,13 @@ export const LabEditorTabs = <T extends string,>({ value, options, onChange, loc
     onChange(next);
   };
 
-  const inlineInHeader = Boolean(headerSlot && !collapsed);
+  const inlineInHeader = Boolean(headerSlot);
   const navNode = (
     <nav
       ref={navRef}
       role="tablist"
       aria-label={t('编辑分区')}
       data-inline-header={inlineInHeader ? 'true' : undefined}
-      data-topbar-collapsed={collapsed ? 'true' : undefined}
       style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
       className={inlineInHeader
         ? 'workspace-mode-tabs workspace-mode-tabs--inline grid w-full min-w-0 items-center gap-1'

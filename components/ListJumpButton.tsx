@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Hash } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { t } from '../services/i18n';
 import { ToolbarButton } from './DesignSystem';
 import { AnchoredToolbarPopover } from './ToolbarPopover';
@@ -42,7 +42,9 @@ export const ListJumpButton: React.FC<{
       aria-label={label}
       title={totalPages === null ? t('跳到第 {0} 页', [page]) : t('跳到第 {0} / {1} 页', [page, totalPages])}
     >
-      <Hash className="h-4 w-4" /><span className="hidden xl:inline">{label}</span>
+      <span className="hidden tabular-nums xl:inline">{label}</span>
+      <span className="tabular-nums xl:hidden">P{page}</span>
+      <ChevronDown className={`h-3.5 w-3.5 shrink-0 opacity-60 transition-transform duration-150 ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
     </ToolbarButton>
     {open && <AnchoredToolbarPopover anchorRef={anchor} title={t('跳转页码')} width={300} allowMobile compact onClose={() => setOpen(false)}>
       <div className="space-y-3">

@@ -1115,12 +1115,6 @@ html:root[data-design-theme='nai-atelier']:not([data-theme-material='glass']):no
     background-color: color-mix(in srgb, var(--color-gray-400) 11%, transparent);
   }
 }
-/* 顶栏收起后共用底板随之隐藏：三分区自带顶栏材质，避免按钮直接裸在壁纸上。 */
-html:root .chain-editor-workspace .workspace-mode-tabs[data-topbar-collapsed='true'] {
-  margin-top: 0 !important;
-  border-radius: var(--workspace-control-radius, 10px);
-  background-color: var(--nai-toolbar-surface, rgb(255 255 255 / 0.92)) !important;
-}
 .lab-navigation-surface { display: none; }
 .character-tools { --nai-control-height: 28px; }
 .character-tools [data-appearance='control'] { height: 28px; min-height: 28px; width: 28px; min-width: 28px; padding: 0; border: 0; background: transparent; box-shadow: none; }

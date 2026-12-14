@@ -1,15 +1,14 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
 import { createPortal } from 'react-dom';
 import { WorkspaceChrome, WorkspaceToolbar } from '../../components/DesignSystem';
 import { ToolbarCountCaption } from '../../components/ToolbarCountCaption';
-import { setTopbarCollapsed } from '../../services/workspaceTopbar';
 
-afterEach(() => { cleanup(); setTopbarCollapsed(false); });
+afterEach(() => { cleanup(); });
 
-it('数量仅叠放在原顶栏末端，附加行保留且随原把手收起', () => {
+it('数量仅叠放在原顶栏末端，附加行保留在同级容器内', () => {
   const { container } = render(<div><WorkspaceChrome><WorkspaceToolbar><button>搜索</button><ToolbarCountCaption>共 120 条 · 已加载 20 条</ToolbarCountCaption></WorkspaceToolbar><p>已有筛选条件</p></WorkspaceChrome></div>);
   const caption = screen.getByText('共 120 条 · 已加载 20 条');
   const header = container.querySelector('header');
@@ -18,9 +17,6 @@ it('数量仅叠放在原顶栏末端，附加行保留且随原把手收起', (
   expect(caption.className).toContain('pointer-events-none');
   expect(caption.parentElement?.lastElementChild).toBe(caption);
   expect(header?.textContent).toBe('搜索');
-  fireEvent.click(screen.getByRole('button', { name: '收起顶栏' }));
-  expect(caption.parentElement?.className).toBe('hidden');
-  fireEvent.click(screen.getByRole('button', { name: '展开顶栏' }));
   expect(caption.parentElement?.className).toBe('flex min-w-0 flex-col md:contents');
   expect(container.querySelector('header')).toBe(header);
 });

@@ -1,4 +1,7 @@
 ## 2026-12-14
+- 清理顶栏两处视觉干扰项（`components/DesignSystem.tsx`、`components/ListJumpButton.tsx`、`components/LabEditorTabs.tsx`、`components/themeDetails.css`、`index.css`、`App.tsx`）：
+  - **移除顶栏正中 `^` 收起小箭头**：去除压在搜索框与玻璃接缝正中的冗余折叠把手及残留样式，整条顶栏更干净连贯；
+  - **优化分页跳页按钮视觉**：AITag、Danbooru 与历史记录的跳页入口移除易误解为标签符号的 `#`，改为更自明的 `第 X / Y 页 ▾`（窄屏显示紧凑 `PX ▾`）。
 - 全面优化多开工作区标签页的切换流畅度与响应速度（`App.tsx`、`components/ChainEditor.tsx`、`components/WorkspaceTabBar.tsx`、`components/themeDetails.css`、`components/DesignSystem.tsx`、`index.css`）：
   - **冻结后台隐藏态编辑器**：`ChainEditor` 接入 `React.memo` 自定义门禁并稳定外部回调引用，多开多个风格串编辑/实验室标签时，后台隐藏页在切页时零陪跑重渲染，切回前台自动按最新 props 完整刷新；
   - **用 `content-visibility: hidden` + `inert` 替换 `display: none`**：隐藏保活标签页跳过绘制但保留已算好的布局树与滚动位置，切回图库/编辑页不再整页重建布局或引爆 `ResizeObserver` 风暴，同时严密隔离焦点、点击与页内搜索；

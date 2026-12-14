@@ -449,16 +449,11 @@ it('排行榜日期跨榜单与顶栏收起保留，清除恢复默认且切换�
 
   fireEvent.click(screen.getByRole('button', { name: '周榜' }));
   await waitFor(() => expect(pixivService.feed).toHaveBeenLastCalledWith('ranking', { cursor: undefined, params: { ranking_mode: 'week', date: '2025-03-08' } }));
-  fireEvent.click(screen.getByRole('button', { name: '收起顶栏' }));
-  expect(dateInput.closest('.hidden')).not.toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: '展开顶栏' }));
-  const restoredDate = screen.getByLabelText('历史日期:') as HTMLInputElement;
-  expect(restoredDate.closest('.hidden')).toBeNull();
-  expect(restoredDate.value).toBe('2025-03-08');
+  expect(dateInput.value).toBe('2025-03-08');
   expect(screen.getByRole('button', { name: '周榜' }).getAttribute('aria-pressed')).toBe('true');
 
   fireEvent.click(screen.getByRole('button', { name: '恢复默认' }));
-  expect(restoredDate.value).toBe('');
+  expect(dateInput.value).toBe('');
   await waitFor(() => expect(pixivService.feed).toHaveBeenLastCalledWith('ranking', { cursor: undefined, params: { ranking_mode: 'week' } }));
 
   fireEvent.click(screen.getAllByRole('button', { name: '推荐' })[0]);

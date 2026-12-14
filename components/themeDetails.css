@@ -535,11 +535,8 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
     padding-top: var(--workspace-tabbar-offset, 40px);
     pointer-events: none;
   }
-  html:root[data-theme-details='true'][data-theme-material='glass'][data-surfaces='translucent'] .workspace-chrome :is(.workspace-command-bar, [data-workspace-topbar-toggle], .workspace-sub-bar) {
+  html:root[data-theme-details='true'][data-theme-material='glass'][data-surfaces='translucent'] .workspace-chrome :is(.workspace-command-bar, .workspace-sub-bar) {
     pointer-events: auto;
-  }
-  html:root[data-theme-details='true'][data-theme-material='glass'][data-surfaces='translucent'] .workspace-chrome > [data-workspace-topbar-toggle] {
-    top: var(--workspace-tabbar-offset, 40px);
   }
   html:root[data-theme-details='true'][data-theme-material='glass'][data-surfaces='translucent'] [data-keep-alive-view='comic'] {
     padding-top: var(--workspace-tabbar-offset, 40px);
@@ -550,15 +547,15 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
     border-width: 1px;
     border-radius: var(--nai-panel-radius, 22px);
   }
-  /* 液态玻璃下当前可见页面存在展开顶栏时，通过 O(1) 属性 data-chrome-joined 无缝合体标签栏与顶栏，
-     避免深层 :has() 在多标签保活 DOM 上触发全树样式扫描；顶栏收起或切到无顶栏页时自动退回独立圆角胶囊。 */
+  /* 液态玻璃下当前可见页面存在顶栏时，通过 O(1) 属性 data-chrome-joined 无缝合体标签栏与顶栏，
+     避免深层 :has() 在多标签保活 DOM 上触发全树样式扫描；切到无顶栏页（如漫画）时自动退回独立圆角胶囊。 */
   html:root[data-theme-details='true'][data-theme-material='glass'] .workspace-tabbar[data-chrome-joined='true'] {
     border-bottom-width: 0 !important;
     border-radius: var(--nai-panel-radius, 22px) var(--nai-panel-radius, 22px) 0 0;
     background-image: linear-gradient(180deg, rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .16)) 0px, transparent 14px);
     box-shadow: inset 0 1px 0 rgb(255 255 255 / min(.8, calc(var(--nai-glass-highlight, .6) * 2.5))), inset 1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .7)), inset -1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .2));
   }
-  html:root[data-theme-details='true'][data-theme-material='glass'] .workspace-tabbar[data-chrome-joined='true'] + .app-workspace .workspace-chrome[data-topbar-collapsed='false'] .workspace-command-bar {
+  html:root[data-theme-details='true'][data-theme-material='glass'] .workspace-tabbar[data-chrome-joined='true'] + .app-workspace .workspace-chrome .workspace-command-bar {
     margin: 0 var(--nai-chrome-inset, 8px) 4px;
     border-top-color: color-mix(in srgb, var(--nai-panel-border) 28%, transparent) !important;
     border-radius: 0 0 var(--nai-panel-radius, 22px) var(--nai-panel-radius, 22px);
@@ -665,25 +662,4 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
   html:root[data-design-theme] :is(button, a, input, select, textarea, [tabindex]):focus-visible { outline: 3px solid Highlight !important; outline-offset: 3px !important; }
   .nai-theme-light { display: none !important; }
 }
-}
-
-/* 顶栏收起把手与顶栏共用同一层玻璃。它不在顶栏元素列表里时，浅色预设会沿用旧的深色 toolbar surface，
-   露出一块深色胶囊；这里按顶栏同样的材质、不透明度与边框重算，收起前后都与预设一致。 */
-html:root[data-theme-details='true'] .workspace-chrome [data-workspace-topbar-toggle] {
-  --nai-glass-surface: var(--nai-glass-toolbar);
-  --nai-layer-opacity: var(--nai-global-opacity, var(--nai-toolbar-opacity, var(--nai-glass-opacity, 85%)));
-  background-color: color-mix(in srgb, var(--nai-glass-surface) var(--nai-layer-opacity), transparent) !important;
-  background-image: none !important;
-  border-color: color-mix(in srgb, var(--nai-panel-border) var(--nai-border-opacity, 65%), transparent) !important;
-  color: var(--color-gray-700) !important;
-  -webkit-backdrop-filter: blur(var(--nai-glass-blur, 18px)) saturate(var(--nai-glass-saturation, 125%));
-  backdrop-filter: blur(var(--nai-glass-blur, 18px)) saturate(var(--nai-glass-saturation, 125%));
-}
-html:root[data-theme-details='true'].dark .workspace-chrome [data-workspace-topbar-toggle] {
-  color: var(--color-gray-100) !important;
-}
-html:root[data-theme-details='true'][data-theme-material='solid'] .workspace-chrome [data-workspace-topbar-toggle] {
-  background-color: var(--nai-panel-solid-surface) !important;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
 }
