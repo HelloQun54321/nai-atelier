@@ -43,7 +43,7 @@
         "iconStroke": 1.65,
         "controlHeight": 36,
         "spacing": 0.25,
-        "toolbarHeight": 52,
+        "toolbarHeight": 44,
         "chromeInset": 8,
         "material": "glass",
         "controlStyle": "filled",

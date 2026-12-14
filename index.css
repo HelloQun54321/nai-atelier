@@ -881,7 +881,14 @@ html[data-density='comfortable'] { --spacing: 0.275rem; --workspace-toolbar-heig
 html[data-density='standard'] { --spacing: 0.25rem; --workspace-toolbar-height: 56px; --nai-sidebar-item-height: 34px; --nai-sidebar-item-gap: 2px; }
 html[data-density='compact'] { --spacing: 0.225rem; --workspace-toolbar-height: 52px; --nai-sidebar-item-height: 28px; --nai-sidebar-item-gap: 1px; }
 
-/* 桌面端引入顶部标签栏后收紧双层顶栏总高，落入 Chrome/Figma 黄金比例（~78-87px）；手机端仍维持 52-60px 触控友好尺寸。 */
+@media (max-width: 767px) {
+  .workspace-command-bar {
+    height: calc(max(52px, var(--workspace-toolbar-height)) + env(safe-area-inset-top));
+    min-height: calc(max(52px, var(--workspace-toolbar-height)) + env(safe-area-inset-top));
+  }
+}
+
+/* 桌面端引入顶部标签栏后收紧双层顶栏总高，落入 Chrome/Figma 黄金比例（~76-82px）；手机端仍维持 52-60px 触控友好尺寸。 */
 @media (min-width: 768px) {
   :root {
     --workspace-tabbar-height: 32px;

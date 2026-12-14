@@ -290,13 +290,18 @@ export const normalizeAppearancePreferences = (value: unknown): AppearancePrefer
   const details = rawDetails
     ? normalizeThemeDetails((() => {
       const next: ThemeDetails = { ...rawDetails };
-      if (activePresetId === 'builtin-cupertino-liquid-glass'
-        && next.controlRadius === 12
-        && next.panelRadius === 22
-        && next.cardRadius === 14) {
-        delete next.controlRadius;
-        delete next.panelRadius;
-        delete next.cardRadius;
+      if (activePresetId === 'builtin-cupertino-liquid-glass') {
+        if (next.controlRadius === 12
+          && next.panelRadius === 22
+          && next.cardRadius === 14) {
+          delete next.controlRadius;
+          delete next.panelRadius;
+          delete next.cardRadius;
+        }
+        // 旧版内置液态玻璃预设曾固化 52px 工具栏高度，随新版紧凑双层顶栏平滑收紧至 44px。
+        if (next.toolbarHeight === 52) {
+          next.toolbarHeight = 44;
+        }
       }
       for (const mode of ['light', 'dark'] as const) {
         if (!next[mode]?.accentColor) continue;
