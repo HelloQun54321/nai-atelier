@@ -287,7 +287,7 @@ export const RecycleBinPanel: React.FC<Props> = ({ onBack, notify, archive, onRe
     ];
     const toolbarAction = (label: string, icon: React.ReactNode, onClick: () => void, disabled: boolean, tone?: 'danger', shortLabel = label) =>
         <ToolbarButton key={label} tone={tone} aria-label={t(label)} title={t(label)} onClick={onClick} disabled={disabled}
-            className="mobile-touch w-10 !px-0 xl:w-auto xl:!px-3">{icon}<span className="hidden xl:inline">{t(shortLabel)}</span></ToolbarButton>;
+            className="mobile-touch w-[var(--workspace-toolbar-control-height,2.5rem)] !px-0 xl:w-auto xl:!px-3">{icon}<span className="hidden xl:inline">{t(shortLabel)}</span></ToolbarButton>;
 
     return <div className="workspace-canvas flex h-full min-h-0 flex-1 flex-col overflow-hidden" aria-label={t(archive ? '浏览器历史只读档案' : '历史回收站')}>
         <WorkspaceChrome><WorkspaceToolbar scrollable={false} className="!gap-1 lg:!gap-2">

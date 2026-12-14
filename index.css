@@ -926,7 +926,7 @@ html[data-density='compact'] { --spacing: 0.225rem; --workspace-toolbar-height: 
     height: var(--workspace-toolbar-control-height, 34px);
     min-height: 0;
   }
-  .workspace-command-bar :is(button.h-10.w-10, a.h-10.w-10):not(.appearance-popover *) {
+  .workspace-command-bar :is(button.h-10.w-10, a.h-10.w-10):not(.appearance-popover *):not([class*=':w-auto']) {
     height: var(--workspace-toolbar-control-height, 34px);
     width: var(--workspace-toolbar-control-height, 34px);
     min-height: 0;

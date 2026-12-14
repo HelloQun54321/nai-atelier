@@ -3904,7 +3904,7 @@ const mergeVaryAcceptEncoding = existing => {
   return /\baccept-encoding\b/i.test(value) ? value : `${value}, Accept-Encoding`;
 };
 
-export const proxyRequest = (req, res, workerPort, extraHeaders = {}) => new Promise(done => {
+export const proxyRequest = (req, res, workerPort, extraHeaders = {}, { headerTimeoutMs } = {}) => new Promise(done => {
   const headers = { ...req.headers };
   headers.host = getForwardHost(req);
   // The Worker uses this address for the LAN PIN rate limit.  Never retain a
@@ -3912,13 +3912,18 @@ export const proxyRequest = (req, res, workerPort, extraHeaders = {}) => new Pro
   // X-Forwarded-For on every attempt and bypass the PIN lockout.
   headers['x-forwarded-for'] = normalizeIp(req.socket.remoteAddress);
   headers['x-nai-client-ip'] = normalizeIp(req.socket.remoteAddress);
+  const reqPath = String(req.url || '').split('?')[0];
+  const isReadMethod = ['GET', 'HEAD', 'OPTIONS'].includes(req.method);
+  // 首字节响应头超时：防止复用陈旧 keep-alive 套接字或本地 Worker 偶发僵死导致浏览器永久悬空；
+  // 收到上游响应头后立即解除，不干扰大文件下载或长响应流。
+  const effectiveHeaderTimeoutMs = headerTimeoutMs ?? (reqPath === '/api/lan/status' ? 6_000 : isReadMethod ? 60_000 : 120_000);
   const upstream = httpRequest({ hostname: '127.0.0.1', port: workerPort, path: req.url, method: req.method, headers, agent: workerLoopbackAgent }, upstreamRes => {
+    upstream.setTimeout(0);
     const responseHeaders = { ...upstreamRes.headers };
     // Node 将上游头名转为小写；覆盖时同样规范化，避免生成重复的 CORS 响应头。
     for (const [name, value] of Object.entries(extraHeaders)) responseHeaders[name.toLowerCase()] = value;
     const contentType = String(responseHeaders['content-type'] || '').toLowerCase();
     const contentLength = Number(responseHeaders['content-length'] || 0);
-    const reqPath = String(req.url || '').split('?')[0];
     const shouldCompressJson = req.method === 'GET'
       && (upstreamRes.statusCode || 502) === 200
       && acceptsGzip(req)
@@ -3942,21 +3947,28 @@ export const proxyRequest = (req, res, workerPort, extraHeaders = {}) => new Pro
       res.writeHead(upstreamRes.statusCode || 502, responseHeaders);
       upstreamRes.pipe(res);
     }
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    if (!isReadMethod) {
       // 写请求断开后仍收完 Worker 回执，删除锁不能提前释放或被暂停的响应流挂住。
       const drain = () => { upstreamRes.unpipe(res); upstreamRes.resume(); };
       if (res.destroyed) drain(); else res.once('close', drain);
     }
   });
+  if (effectiveHeaderTimeoutMs > 0) {
+    upstream.setTimeout(effectiveHeaderTimeoutMs, () => {
+      upstream.destroy(Object.assign(new Error('Local service response timeout'), { code: 'ETIMEDOUT' }));
+    });
+  }
   upstream.once('close', done);
   upstream.on('error', error => {
     if (res.destroyed) return;
-    if (!res.headersSent) sendJson(res, 502, { error: `Local service unavailable: ${error.message}` });
-    else res.destroy(error);
+    if (!res.headersSent) {
+      const status = error?.code === 'ETIMEDOUT' ? 504 : 502;
+      sendJson(res, status, { error: status === 504 ? 'Local service timeout' : `Local service unavailable: ${error.message}` });
+    } else res.destroy(error);
   });
   req.pipe(upstream);
-  // 封面批次已无人查看时关闭代理流，让 Worker 撤销剩余检索。
-  if (req.url?.split('?')[0] === '/api/danbooru/covers') res.once('close', () => {
+  // 幂等读请求（以及流式封面批次检索）在客户端提前断连时立即回收上游连接，防止占满本地回环连接槽或浪费 Worker 检索。
+  if (isReadMethod || reqPath === '/api/danbooru/covers') res.once('close', () => {
     if (!res.writableFinished) upstream.destroy();
   });
 });

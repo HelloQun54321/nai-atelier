@@ -82,3 +82,34 @@ test('createMediaGateway 对 dist 静态大 JS/CSS 启用 gzip 压缩与不可�
     else process.env.NAI_STORAGE_RUNTIME_ROOT = prevRoot;
   }
 });
+
+test('proxyRequest 上游首字节响应头超时后自动销毁并返回 504，不永久挂死', async () => {
+  const pendingResponses = [];
+  const hungUpstream = http.createServer((_req, res) => {
+    pendingResponses.push(res);
+  });
+  await new Promise(done => hungUpstream.listen(0, '127.0.0.1', done));
+  const upstreamPort = hungUpstream.address().port;
+
+  const proxy = http.createServer((req, res) => {
+    void proxyRequest(req, res, upstreamPort, {}, { headerTimeoutMs: 120 });
+  });
+  await new Promise(done => proxy.listen(0, '127.0.0.1', done));
+  const proxyPort = proxy.address().port;
+
+  try {
+    const res = await new Promise((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port: proxyPort, path: '/api/lan/status' }, r => {
+        const chunks = [];
+        r.on('data', c => chunks.push(c));
+        r.on('end', () => resolve({ status: r.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+      }).on('error', reject);
+    });
+    assert.equal(res.status, 504);
+    assert.match(res.body, /timeout/i);
+  } finally {
+    for (const r of pendingResponses) r.destroy();
+    await new Promise(done => proxy.close(done));
+    await new Promise(done => hungUpstream.close(done));
+  }
+});
