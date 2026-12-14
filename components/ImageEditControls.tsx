@@ -190,7 +190,7 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
           <input disabled={isBusy || safeMode} type="range" min="8" max="512" step="4" aria-label={t("笔刷大小")} value={brushSize} onChange={event => onBrushSizeChange(Number(event.target.value))} className="w-full cursor-pointer accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-45" />
         </div>
         {focused && (
-          <button disabled={isBusy || safeMode} type="button" onClick={onResetFocusedRect} className="h-8 w-full rounded-lg bg-amber-50 text-xs font-semibold text-amber-700 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-amber-950/30 dark:text-amber-300">{t("重新框选区域")}</button>
+          <button disabled={isBusy || safeMode} type="button" onClick={onResetFocusedRect} className="h-8 w-full rounded-lg bg-indigo-50 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-indigo-950/35 dark:text-indigo-300 dark:hover:bg-indigo-950/55">{t("重新框选区域")}</button>
         )}
         <div className="grid grid-cols-4 gap-1">
           <button disabled={isBusy || safeMode} type="button" onClick={onUndo} className="appearance-group flex h-9 items-center justify-center rounded-lg bg-gray-100 text-gray-600 dark:bg-gray-900 dark:text-gray-300 disabled:cursor-not-allowed disabled:opacity-45" title={t("撤销")}><Undo2 className="h-4 w-4" /></button>
@@ -555,7 +555,7 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
             </button>
           )}
           {(operation === 'inpaint' || (operation === 'outpaint' && manualMaskEditing)) && <>
-            {operation === 'inpaint' && <label className="flex items-center justify-between gap-3 text-xs font-semibold text-gray-600 dark:text-gray-300"><span>{t("聚焦重绘")}</span><input disabled={isBusy || safeMode} type="checkbox" checked={focused} onChange={event => onFocusedChange(event.target.checked)} className="h-4 w-4 accent-amber-500" /></label>}
+            {operation === 'inpaint' && <label className="flex items-center justify-between gap-3 text-xs font-semibold text-gray-600 dark:text-gray-300"><span>{t("聚焦重绘")}</span><input disabled={isBusy || safeMode} type="checkbox" checked={focused} onChange={event => onFocusedChange(event.target.checked)} className="h-4 w-4 accent-indigo-500" /></label>}
             {focused && <div className="space-y-2">
               <div>
                 <div className="mb-1 flex items-center justify-between">
@@ -572,12 +572,12 @@ export const ImageEditControls: React.FC<ImageEditControlsProps> = ({
                       onChange={event => setMinimumContextValue(event.target.value)}
                       onBlur={() => commitNumericDraft(minimumContextValue, minimumContextArea, 32, 96, setMinimumContextValue, onMinimumContextAreaChange)}
                       onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); } }}
-                      className="w-16 rounded border border-gray-200 bg-gray-50 px-1.5 py-0.5 text-right font-mono text-xs font-semibold text-amber-600 outline-none transition focus:border-amber-500 focus:bg-white dark:border-gray-700 dark:bg-gray-800 dark:text-amber-400 dark:focus:border-amber-400 dark:focus:bg-gray-900"
+                      className="w-16 rounded border border-gray-200 bg-gray-50 px-1.5 py-0.5 text-right font-mono text-xs font-semibold text-indigo-600 outline-none transition focus:border-indigo-500 focus:bg-white dark:border-gray-700 dark:bg-gray-800 dark:text-indigo-400 dark:focus:border-indigo-400 dark:focus:bg-gray-900"
                     />
                     <span className="font-mono text-xs text-gray-400">px</span>
                   </div>
                 </div>
-                <input disabled={isBusy || safeMode} type="range" min="32" max="96" step="8" aria-label={t("最小上下文")} value={minimumContextArea} onChange={event => onMinimumContextAreaChange(Number(event.target.value))} className="w-full cursor-pointer accent-amber-500 disabled:cursor-not-allowed disabled:opacity-45" />
+                <input disabled={isBusy || safeMode} type="range" min="32" max="96" step="8" aria-label={t("最小上下文")} value={minimumContextArea} onChange={event => onMinimumContextAreaChange(Number(event.target.value))} className="w-full cursor-pointer accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-45" />
               </div>
             </div>}
           </>}

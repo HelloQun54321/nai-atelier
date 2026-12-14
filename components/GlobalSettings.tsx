@@ -995,7 +995,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                   {!themeLibrary.ready && !themeLibrary.error && <p role="status" className="mb-2 text-meta text-gray-500 dark:text-gray-400">{t('正在同步工坊主题库…')}</p>}
                   {themeLibrary.error && <div role="alert" className="mb-2 flex items-center gap-2 text-meta text-red-600 dark:text-red-300"><span>{t('主题库同步失败，修改尚未保存，请重试')}</span><button type="button" data-appearance="control" data-tone="neutral" onClick={() => themeLibrary.refresh()} className={SETTINGS_BTN_INLINE}>{t('重试')}</button></div>}
                   {appearanceModified && <div className="mb-3 flex flex-wrap items-center gap-2 text-meta">
-                    <span role="status" className="text-amber-600 dark:text-amber-400">{t('当前外观已修改')}</span>
+                    <span role="status" className="text-indigo-600 dark:text-indigo-400">{t('当前外观已修改')}</span>
                     {activePreset && !activePreset.isBuiltin && <button type="button" disabled={themeLibraryBusy} data-appearance="control" data-tone="neutral" onClick={() => themeLibrary.change(() => sharedAppearancePresets.update({ ...activePreset, ...appearanceValues(appearancePreferences) }))} className={SETTINGS_BTN_INLINE}>{t('保存修改')}</button>}
                     <button type="button" data-appearance="control" data-tone="neutral" onClick={() => handleExportSinglePreset({ id: 'current-appearance', name: t('当前外观'), createdAt: Date.now(), ...appearanceValues(appearancePreferences) })} className={SETTINGS_BTN_INLINE}>{t('导出当前外观')}</button>
                   </div>}
@@ -1660,7 +1660,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                   </button>
                   <button type="button" data-appearance="control" data-tone="primary" onClick={() => void addKeyEntry()} className={SETTINGS_BTN_PRIMARY}>{t("添加")}</button>
                 </div>
-                <p className="pt-0.5 text-meta leading-5 text-amber-600 dark:text-amber-400">{t("Key 明文保存在本机，局域网访问需密码")}</p>
+                <p className="pt-0.5 text-meta leading-5 text-gray-500 dark:text-gray-400">{t("Key 明文保存在本机，局域网访问需密码")}</p>
               </div>
             </SettingsCard>
 

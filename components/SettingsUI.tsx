@@ -235,7 +235,7 @@ export const SettingsSwitchRow: React.FC<SettingsSwitchRowProps> = ({
           <span className="mt-1 block text-xs leading-5 font-normal text-gray-500 dark:text-gray-400">{displayDescription}</span>
         )}
         {displayNote && (
-          <span className="mt-1 block text-meta leading-4 font-normal text-amber-600 dark:text-amber-400">{displayNote}</span>
+          <span className="mt-1 block text-meta leading-4 font-normal text-gray-500 dark:text-gray-400">{displayNote}</span>
         )}
       </span>
       <span

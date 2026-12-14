@@ -664,8 +664,8 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
                         }}
                     >
                         {proofreadPending
-                            ? <LoaderCircle className="animate-spin text-amber-500 dark:text-amber-400" />
-                            : <SpellCheck className={proofreadHighlighted ? 'text-amber-500 dark:text-amber-400' : (hasProofreadSummary ? 'text-emerald-500 dark:text-emerald-400' : undefined)} strokeWidth={proofreadHighlighted || hasProofreadSummary ? 2.2 : 2} />}
+                            ? <LoaderCircle className="animate-spin text-indigo-500 dark:text-indigo-400" />
+                            : <SpellCheck className={!proofreadHighlighted && hasProofreadSummary ? 'text-emerald-500 dark:text-emerald-400' : undefined} strokeWidth={!proofreadHighlighted && hasProofreadSummary ? 2.2 : 2} />}
                     </IconButton>
                     {!proofreadPending && !proofreadHighlighted && hasProofreadSummary && (
                         <span
@@ -801,7 +801,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
                 />
                 {onSectionedPromptChange && <ActionRow icon={<ListTree className="h-4 w-4" />} label={t('提示词细分')} detail={sectionedPrompt ? t('已开启') : t('已关闭')} onClick={() => { onSectionedPromptChange(!sectionedPrompt); closeActions(); }} />}
                 {renderPromptTools()}
-                {compact && canEdit && onProofreadAllPrompts && <ActionRow icon={proofreadPending ? <LoaderCircle className="h-4 w-4 animate-spin text-amber-500 dark:text-amber-400" /> : <SpellCheck className={`h-4 w-4 ${proofreadHighlighted ? 'text-amber-500 dark:text-amber-400' : (hasProofreadSummary ? 'text-emerald-500 dark:text-emerald-400' : '')}`} />} label={t(proofreadPending ? "正在校对提示词" : (!proofreadHighlighted && hasProofreadSummary ? "查看校对改动明细" : "校对全部提示词 Tag"))} detail={proofreadPending ? t("校对中") : proofreadHighlighted ? t("可校对") : hasProofreadSummary ? t("已改 {0}", [proofreadChangeCount]) : undefined} disabled={proofreadPending} onClick={() => { closeActions(); if (!proofreadHighlighted && hasProofreadSummary && onProofreadSummaryOpenChange) { onProofreadSummaryOpenChange(true); return; } onProofreadAllPrompts(); }} />}
+                {compact && canEdit && onProofreadAllPrompts && <ActionRow icon={proofreadPending ? <LoaderCircle className="h-4 w-4 animate-spin text-indigo-500 dark:text-indigo-400" /> : <SpellCheck className={`h-4 w-4 ${!proofreadHighlighted && hasProofreadSummary ? 'text-emerald-500 dark:text-emerald-400' : ''}`} />} label={t(proofreadPending ? "正在校对提示词" : (!proofreadHighlighted && hasProofreadSummary ? "查看校对改动明细" : "校对全部提示词 Tag"))} detail={proofreadPending ? t("校对中") : proofreadHighlighted ? t("可校对") : hasProofreadSummary ? t("已改 {0}", [proofreadChangeCount]) : undefined} disabled={proofreadPending} onClick={() => { closeActions(); if (!proofreadHighlighted && hasProofreadSummary && onProofreadSummaryOpenChange) { onProofreadSummaryOpenChange(true); return; } onProofreadAllPrompts(); }} />}
                 {compact && canEdit && <ActionRow icon={translationPending ? <LoaderCircle className="h-4 w-4 animate-spin text-sky-500 dark:text-sky-400" /> : <Languages className={`h-4 w-4 ${translationHighlighted ? 'text-sky-500 dark:text-sky-400' : ''}`} />} label={t(translationPending ? "正在翻译提示词" : "翻译所有未翻译提示词")} detail={translationPending ? t("翻译中") : translationHighlighted ? t("可翻译") : undefined} disabled={translationPending} onClick={() => { closeActions(); onTranslateMissingPrompts(); }} />}
                 {canEdit && <div className="my-1 border-t border-gray-200/70 dark:border-gray-700/70" />}
                 {canEdit && <ActionRow icon={<RotateCcw className="h-4 w-4" />} label={t("重置当前模式")} detail={activeModeLabel} tone="danger" onClick={() => { closeActions(); handleReset(); }} />}
