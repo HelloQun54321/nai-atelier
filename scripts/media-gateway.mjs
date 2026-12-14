@@ -1,3 +1,4 @@
+import { IMPORTED_IMAGE_MAX_BYTES } from '../services/imageLimits.mjs';
 import { vibeBaseModel, vibeModelKey } from '../services/vibeProtocol.mjs';
 import {
   filterEffectiveCharacterReferences,
@@ -3516,9 +3517,12 @@ export const getValidatedSource = value => {  const source = String(value || '')
   return { type: 'remote', source: url.toString() };
 };
 
-const readLimitedResponse = async response => {
+const readLimitedResponse = async (response, limit = INPUT_LIMIT) => {
   const declared = Number(response.headers.get('content-length') || 0);
-  if (declared > INPUT_LIMIT) throw new Error('Image is too large');
+  if (declared > limit) {
+    await response.body?.cancel().catch(() => {});
+    throw Object.assign(new Error('Image is too large'), { status: 413 });
+  }
   const reader = response.body?.getReader();
   if (!reader) return Buffer.alloc(0);
   const chunks = [];
@@ -3527,9 +3531,9 @@ const readLimitedResponse = async response => {
     const { value, done } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > INPUT_LIMIT) {
+    if (size > limit) {
       await reader.cancel();
-      throw new Error('Image is too large');
+      throw Object.assign(new Error('Image is too large'), { status: 413 });
     }
     chunks.push(Buffer.from(value));
   }
@@ -3561,7 +3565,7 @@ const requestWorkerBuffer = (source, req, workerPort, signal) => new Promise((re
     try {
       for await (const chunk of upstreamRes) {
         size += chunk.length;
-        if (size > INPUT_LIMIT) throw new Error('Image is too large');
+        if (size > IMPORTED_IMAGE_MAX_BYTES) throw Object.assign(new Error('Image is too large'), { status: 413 });
         chunks.push(chunk);
       }
       resolve({ status: upstreamRes.statusCode || 200, headers: upstreamRes.headers, buffer: Buffer.concat(chunks, size) });
@@ -3656,7 +3660,7 @@ const fetchRemoteBufferOnce = async (source, remoteFetch, curlFetch) => {
     }
     let response = await remoteFetch(url, {
       redirect: 'manual',
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(host === PIXIV_IMAGE_HOST ? 90_000 : 20_000),
       headers,
     });
     // AITag 图床偶发拦截 Node TLS 指纹返回 403：回退 curl 浏览器指纹通道，正常 200 零开销。
@@ -3682,7 +3686,7 @@ const fetchRemoteBufferOnce = async (source, remoteFetch, curlFetch) => {
         retryAfter: response.headers.get('retry-after'),
       };
     }
-    const buffer = await readLimitedResponse(response);
+    const buffer = await readLimitedResponse(response, host === PIXIV_IMAGE_HOST ? IMPORTED_IMAGE_MAX_BYTES : INPUT_LIMIT);
     const mediaType = contentType.toLowerCase().split(';')[0].trim();
     const resolvedType = mediaType.startsWith('image/') ? mediaType : sniffImageMime(buffer);
     if (!resolvedType) throw new Error('Remote response is not an image');

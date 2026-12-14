@@ -1,7 +1,7 @@
 {
   "name": "nai-atelier",
   "private": true,
-  "version": "1.282.14",
+  "version": "1.283.0",
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
