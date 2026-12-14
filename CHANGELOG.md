@@ -1,4 +1,10 @@
 ## 2026-12-15
+- 全面升级提示词输入框与翻译单元区的自由输入、隐藏删除、拖拽重排与液态玻璃视觉（`components/TagAutocompleteTextarea.tsx`、`services/tagTranslations.ts`、`services/promptTags.mjs`、`components/themeDetails.css`、`index.css`、`locales/messages.json`）：
+  - **中文逗号自动转英文**：开启 Tag 辅助时，文本框与单元区输入自动将中文逗号 `，` 替换为英文 `,`（保护双引号内的画面台词文本及输入法组字过程，不偏移光标）；
+  - **单元区自由连续输入与显性插入缝**：空提示词下常驻轻量单行单元入口；键入顶层逗号或按回车自动补齐 `, ` 并保持光标连续输入（空回车 / `Esc` 收起），空草稿按 `Backspace` 回删前词、左右方向键移动插入点，双击删空回车即删除；补齐权重组开头与结尾插入缝，并在悬停/聚焦/拖拽时显露细竖线光标；
+  - **隐藏（屏蔽）项可点选删除与恢复**：屏蔽胶囊改为单击选中（双击仍可快捷恢复），底部按钮自动切换为 `Eye`（恢复隐藏项）且支持点击 `Trash2` 或按 `Delete`/`Backspace` 彻底删除，屏蔽/恢复/删除统一纳入单条撤销历史，并根治旧版 `value.includes` 子串碰撞导致短词/重复词屏蔽后凭空消失的问题；
+  - **单元区桌面拖拽排序同步原文**：支持普通词、整组权重、多选批量拖动以及权重组内成员调序/拖出/拖入另一权重组，实时改写文本区且单次拖动支持 `Ctrl+Z` 一键撤销（触屏保持原生滚动不冲突）；
+  - **解析容错与液态玻璃视觉修复**：修复液态玻璃/磨砂主题下 `.appearance-group` 剥离所有 Tag 胶囊边框与底色的问题，恢复清晰轻边框与悬停强调色；对称清理前导残缺 `::` 并防止中间未闭合数值权重吞掉下一组权重。
 - 实验室参数「分辨率倍率」新增与种子「强制置空」同级的「强制免费」开关（`services/aspectRatio.ts`、`services/appearancePreferences.ts`、`components/ChainEditorParams.tsx`、`components/ChainEditor.tsx`、`components/StyleRollPage.tsx`、`components/GlobalSettings.tsx`、`App.tsx`、`locales/messages.json`）：开启后全局生效，不改写风格串保存的原始尺寸，在展示、费用估算、Roll 串与实际提交生图时自动将超限分辨率等比收敛至 `1.00×` 免费基准（同时锁定倍率快捷钮、数值框与滑块，画幅比例仍可自由切换；关闭即恢复原尺寸），并同步接入「全局设置 → 生成行为」。
 - 重构侧栏「Opus 额度」为展开细进度条 / 折叠圆环的卷尺式切线收卷动效，并移除实验室参数卡首行多余横线（`components/OpusUsageBar.tsx`、`components/ChainEditorParams.tsx`）：展开态改为「上行 `Opus 额度` + 百分比 / 中间 `3.2px` 细进度条 / 下行左张数右回满时间」与上方 `Anlas` 对齐同频，折叠时右端水平回抽并沿左轴切线顺时针卷合成居中 `2.2px` 细环（零旋转、水平尾段全程不倾斜、尊重减少/关闭动效设置）；同时去除「参数设置」中质量/负面预设下方的孤立 `border-b` 分隔线。
 - 对齐液态玻璃模式下桌面目录侧栏与上方标签栏/顶栏的左边缘（`components/themeDetails.css`）：为 `.workspace-category-navigation` 补齐 `margin-left: var(--nai-chrome-inset, 8px)`，消除 8px 左缘阶梯错位并为折叠导航的 `>` 展开按钮保留充足呼吸空间，收起时随 `margin 200ms` 顺滑归零不留空缝。

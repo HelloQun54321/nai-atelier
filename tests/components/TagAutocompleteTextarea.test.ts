@@ -171,20 +171,22 @@ describe('TagAutocompleteTextarea 输入优先交互', () => {
     expect(screen.queryByRole('listbox')).toBeNull();
     vi.restoreAllMocks();
   });
-  it('关闭跟随时：空提示词默认隐藏 Tag 辅助区，填入显露，清空自动收起且无高度把手', async () => {
+  it('关闭跟随时：空提示词保持可点入的轻量单行单元入口，填入扩高，清空回到紧凑空态且无高度把手', async () => {
     document.documentElement.dataset.promptInputAutoHeight = 'false';
     document.documentElement.dataset.promptTranslationAutoHeight = 'false';
     render(React.createElement(Harness, { showTranslations: true }));
-    expect(screen.queryByLabelText('提示词中文翻译')).toBeNull();
+    const list = () => screen.getByLabelText('提示词中文翻译').firstElementChild as HTMLElement;
+    expect(list().dataset.empty).toBe('true');
+    expect(list().classList.contains('h-9')).toBe(true);
     expect(screen.queryByRole('button', { name: '调整翻译区高度' })).toBeNull();
     expect(screen.queryByRole('button', { name: '调整输入框高度' })).toBeNull();
     fireEvent.change(screen.getByRole('combobox', { name: 'Prompt' }), { target: { value: 'masterpiece' } });
-    const list = () => screen.getByLabelText('提示词中文翻译').firstElementChild as HTMLElement;
     await waitFor(() => expect(list().dataset.empty).toBe('false'));
     expect(list().classList.contains('h-36')).toBe(true);
     expect(list().classList.contains('pointer-fine:resize-y')).toBe(true);
     fireEvent.change(screen.getByRole('combobox', { name: 'Prompt' }), { target: { value: '' } });
-    expect(screen.queryByLabelText('提示词中文翻译')).toBeNull();
+    await waitFor(() => expect(list().dataset.empty).toBe('true'));
+    expect(list().classList.contains('h-9')).toBe(true);
     delete document.documentElement.dataset.promptInputAutoHeight;
     delete document.documentElement.dataset.promptTranslationAutoHeight;
   });
@@ -431,7 +433,7 @@ describe('TagAutocompleteTextarea 输入优先交互', () => {
     } finally { translate.mockRestore(); }
   });
 
-  it('空白插入的草稿也即时显示已有译文，不提前写入原文', async () => {
+  it('空白插入的草稿也即时显示已有译文，回车自动补逗号并保持光标连续输入', async () => {
     render(React.createElement(Harness, { initial: 'alpha', showTranslations: true }));
     const input = openTagInput();
     fireEvent.change(input, { target: { value: 'masterpiece lighting' } });
@@ -439,7 +441,8 @@ describe('TagAutocompleteTextarea 输入优先交互', () => {
     const textarea = screen.getByRole('combobox', { name: 'Prompt' }) as HTMLTextAreaElement;
     expect(textarea.value).toBe('alpha');
     fireEvent.keyDown(input, { key: 'Enter' });
-    expect(textarea.value).toBe('alpha, masterpiece lighting');
+    expect(textarea.value).toBe('alpha, masterpiece lighting, ');
+    expect(screen.getByRole('combobox', { name: '添加提示词' })).toBeTruthy();
   });
 
   it('旧草稿的译文迟到不覆盖当前草稿，也不改变原文', async () => {
@@ -700,7 +703,7 @@ describe('TagAutocompleteTextarea 输入优先交互', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '清空当前提示词' }));
     expect(textarea.value).toBe('');
-    expect(screen.queryByLabelText('提示词中文翻译')).toBeNull();
+    expect(screen.getByLabelText('提示词中文翻译').firstElementChild?.getAttribute('data-empty')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: '撤销清空' }));
     expect(textarea.value).toBe('alpha, beta');
     expect(screen.getByRole('button', { name: /^alpha\s/ }).getAttribute('aria-pressed')).toBe('false');
@@ -900,7 +903,9 @@ describe('TagAutocompleteTextarea 输入优先交互', () => {
     await waitFor(() => expect(document.activeElement).toBe(input));
     expect(screen.queryByRole('listbox')).toBeNull();
     fireEvent.keyDown(input, { key: 'Enter' });
-    expect(textarea.value).toBe('1girl, 1.2::masterpiece::, next');
+    expect(textarea.value).toBe('1girl, 1.2::masterpiece::, next, ');
+    // 空回车收起连续输入框
+    fireEvent.keyDown(screen.getByRole('combobox', { name: '添加提示词' }), { key: 'Enter' });
     expect(screen.queryByRole('combobox', { name: '添加提示词' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '撤销' }));
     expect(textarea.value).toBe('1girl');
@@ -925,6 +930,8 @@ describe('TagAutocompleteTextarea 输入优先交互', () => {
     fireEvent.change(input, { target: { value: 'gamma' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(textarea.value).toBe(expected);
+    // 回车后保留插入框便于连续输入，空回车收起
+    fireEvent.keyDown(screen.getByRole('combobox', { name: '插入提示词' }), { key: 'Enter' });
     expect(screen.queryByRole('combobox', { name: '插入提示词' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '撤销' }));
     expect(textarea.value).toBe(initial);
@@ -951,7 +958,7 @@ describe('TagAutocompleteTextarea 输入优先交互', () => {
     input = screen.getByRole('combobox', { name: '添加提示词' }) as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: 'delta' } });
     fireEvent.keyDown(input, { key: 'Enter' });
-    expect(textarea.value).toBe('alpha, masterpiece, beta, delta');
+    expect(textarea.value).toBe('alpha, masterpiece, beta, delta, ');
   });
 
   it.each([1, 2])('位置 %s 默认只留空白，空输入失焦后收回，不保留加号、占位文字或大输入框', position => {
@@ -1137,7 +1144,7 @@ describe('TagAutocompleteTextarea 输入优先交互', () => {
     expect(textarea.value).toBe('1girl');
     expect(screen.queryByRole('listbox')).toBeNull();
     fireEvent.keyDown(input, { key: 'Enter' });
-    expect(textarea.value).toBe('1girl, mas');
+    expect(textarea.value).toBe('1girl, mas, ');
   });
 
   it('拖动改变编辑区尺寸后候选重新定位，Tag 输入和固定工具栏各自保留状态', async () => {
@@ -1723,20 +1730,20 @@ describe('TagAutocompleteTextarea 多选 Tag 权重操作', () => {
     expect(fireEvent.keyDown(input, { key: 'z', ctrlKey: true })).toBe(true);
   });
 
-  it('已有标签点击插入后输入，回车或失焦收起，Ctrl+A 直删全部分后隐藏空译文条', () => {
+  it('已有标签点击插入后回车连续输入、失焦收起，Ctrl+A 直删全部分后保留空态入口并可撤销', () => {
     render(React.createElement(Harness, { initial: 'seed', showTranslations: true }));
     const textarea = screen.getByRole('combobox', { name: 'Prompt' }) as HTMLTextAreaElement;
     let input = openTagInput();
     fireEvent.change(input, { target: { value: 'alpha, beta' } });
     fireEvent.keyDown(input, { key: 'Enter', isComposing: true }); expect(textarea.value).toBe('seed');
-    fireEvent.keyDown(input, { key: 'Enter' }); expect(textarea.value).toBe('seed, alpha, beta'); expect(screen.queryByRole('combobox', { name: '添加提示词' })).toBeNull();
-    input = openTagInput();
+    fireEvent.keyDown(input, { key: 'Enter' }); expect(textarea.value).toBe('seed, alpha, beta, ');
+    input = screen.getByRole('combobox', { name: '添加提示词' }) as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: '2::gamma, delta::' } }); fireEvent.blur(input);
     expect(textarea.value).toBe('seed, alpha, beta, 2::gamma, delta::');
     fireEvent.keyDown(screen.getByLabelText('提示词中文翻译'), { key: 'a', ctrlKey: true });
     fireEvent.click(screen.getByRole('button', { name: '删除选中的 Tag' }));
     expect(textarea.value).toBe('');
-    expect(screen.queryByLabelText('提示词中文翻译')).toBeNull();
+    expect(screen.getByLabelText('提示词中文翻译').firstElementChild?.getAttribute('data-empty')).toBe('true');
     fireEvent.keyDown(textarea, { key: 'z', ctrlKey: true }); expect(textarea.value).toBe('seed, alpha, beta, 2::gamma, delta::');
   });
 
@@ -1818,7 +1825,7 @@ describe('TagAutocompleteTextarea 多选 Tag 权重操作', () => {
     expect((normalSlots[0] as HTMLElement).className).toContain('w-3');
   });
 
-  it('先点选 Tag 再直接点击屏蔽，留在翻译区原位并显示可恢复样式', async () => {
+  it('先点选 Tag 再点击屏蔽，单击已隐藏胶囊可选中后恢复或彻底删除（含撤销）', async () => {
     render(React.createElement(Harness, { initial: 'masterpiece, 1girl', showTranslations: true }));
     const textarea = screen.getByRole('combobox', { name: 'Prompt' }) as HTMLTextAreaElement;
     expect((screen.getByRole('button', { name: '屏蔽选中的 Tag' }) as HTMLButtonElement).disabled).toBe(true);
@@ -1828,52 +1835,141 @@ describe('TagAutocompleteTextarea 多选 Tag 权重操作', () => {
     fireEvent.click(muteBtn);
     expect(textarea.value).toBe('1girl');
     const zone = screen.getByLabelText('提示词中文翻译');
-    const muted = screen.getByRole('button', { name: '恢复屏蔽的 Tag：masterpiece' });
+    const muted = screen.getByRole('button', { name: '已隐藏的 Tag：masterpiece' });
     expect(zone.contains(muted)).toBe(true);
     expect(muted.querySelector('svg')).toBeNull();
-    expect(muted.className).not.toContain('gap-1');
+    expect(muted.getAttribute('aria-pressed')).toBe('false');
     expect(zone.textContent!.indexOf('masterpiece')).toBeLessThan(zone.textContent!.indexOf('1girl'));
+    // 单击选中隐藏胶囊，底部切换为恢复按钮且删除按钮可用
     fireEvent.click(muted);
+    expect(muted.getAttribute('aria-pressed')).toBe('true');
+    expect((screen.getByRole('button', { name: '删除选中的 Tag' }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: '恢复隐藏的 Tag' }));
     expect(textarea.value).toBe('masterpiece, 1girl');
-    expect(screen.queryByRole('button', { name: '恢复屏蔽的 Tag：masterpiece' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '已隐藏的 Tag：masterpiece' })).toBeNull();
   });
 
-  it('屏蔽整组数值权重后在原位恢复原权重包装，选中态之外的词保持不动', async () => {
+  it('屏蔽整组数值权重后点选恢复可还原原权重包装，选中删除可直接移除且可撤销', async () => {
     render(React.createElement(Harness, { initial: '1.2::masterpiece, 1girl::, alpha', showTranslations: true }));
     const textarea = screen.getByRole('combobox', { name: 'Prompt' }) as HTMLTextAreaElement;
     fireEvent.click(await screen.findByRole('button', { name: /masterpiece/ }));
     fireEvent.click(screen.getByRole('button', { name: '屏蔽选中的 Tag' }));
     expect(textarea.value).toBe('alpha');
+    const muted = screen.getByRole('button', { name: '已隐藏的 Tag：masterpiece, 1girl' });
     expect(screen.getByLabelText('提示词中文翻译').textContent!.indexOf('masterpiece')).toBeLessThan(screen.getByLabelText('提示词中文翻译').textContent!.indexOf('alpha'));
-    fireEvent.click(screen.getByRole('button', { name: '恢复屏蔽的 Tag：masterpiece, 1girl' }));
+    // 选中并删除隐藏胶囊，再撤销回到隐藏状态
+    fireEvent.click(muted);
+    fireEvent.click(screen.getByRole('button', { name: '删除选中的 Tag' }));
+    expect(screen.queryByRole('button', { name: '已隐藏的 Tag：masterpiece, 1girl' })).toBeNull();
+    expect(textarea.value).toBe('alpha');
+    fireEvent.click(screen.getByRole('button', { name: '撤销' }));
+    const restoredMuted = screen.getByRole('button', { name: '已隐藏的 Tag：masterpiece, 1girl' });
+    fireEvent.click(restoredMuted);
+    fireEvent.click(screen.getByRole('button', { name: '恢复隐藏的 Tag' }));
     expect(textarea.value).toBe('1.2::masterpiece, 1girl::, alpha');
   });
 
-  it('恢复后撤销会回到屏蔽状态，原位的恢复入口重新出现', async () => {
-    render(React.createElement(Harness, { initial: 'masterpiece, 1girl', showTranslations: true }));
+  it('恢复后撤销会回到屏蔽状态，原位的隐藏胶囊重新出现；短词屏蔽不受包含词影响', async () => {
+    render(React.createElement(Harness, { initial: 'red, red hair', showTranslations: true }));
     const textarea = screen.getByRole('combobox', { name: 'Prompt' }) as HTMLTextAreaElement;
-    fireEvent.click(await screen.findByRole('button', { name: /^masterpiece/ }));
+    const redChip = (await within(screen.getByLabelText('提示词中文翻译')).findByText('red')).closest('[role="button"]') as HTMLElement;
+    fireEvent.click(redChip);
     fireEvent.click(screen.getByRole('button', { name: '屏蔽选中的 Tag' }));
-    fireEvent.click(screen.getByRole('button', { name: '恢复屏蔽的 Tag：masterpiece' }));
-    expect(textarea.value).toBe('masterpiece, 1girl');
-    expect(screen.queryByRole('button', { name: '恢复屏蔽的 Tag：masterpiece' })).toBeNull();
+    expect(textarea.value).toBe('red hair');
+    const muted = screen.getByRole('button', { name: '已隐藏的 Tag：red' });
+    fireEvent.click(muted);
+    fireEvent.click(screen.getByRole('button', { name: '恢复隐藏的 Tag' }));
+    expect(textarea.value).toBe('red, red hair');
+    expect(screen.queryByRole('button', { name: '已隐藏的 Tag：red' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '撤销' }));
-    expect(textarea.value).toBe('1girl');
-    fireEvent.click(screen.getByRole('button', { name: '恢复屏蔽的 Tag：masterpiece' }));
-    expect(textarea.value).toBe('masterpiece, 1girl');
+    expect(textarea.value).toBe('red hair');
+    expect(screen.getByRole('button', { name: '已隐藏的 Tag：red' })).toBeTruthy();
   });
 
-  it('撤销带回屏蔽原文时原位不重复显示恢复入口，全部屏蔽后仍保留辅助栏以供恢复', async () => {
+  it('撤销带回屏蔽原文时隐藏胶囊消失，全部屏蔽后仍保留辅助栏以供恢复或 Delete 键删除', async () => {
     render(React.createElement(Harness, { initial: 'masterpiece', showTranslations: true }));
     const textarea = screen.getByRole('combobox', { name: 'Prompt' }) as HTMLTextAreaElement;
     fireEvent.click(await screen.findByRole('button', { name: /^masterpiece/ }));
     fireEvent.click(screen.getByRole('button', { name: '屏蔽选中的 Tag' }));
     expect(textarea.value).toBe('');
     expect(screen.getByLabelText('提示词中文翻译')).toBeTruthy();
-    expect(screen.getByRole('button', { name: '恢复屏蔽的 Tag：masterpiece' })).toBeTruthy();
+    const muted = screen.getByRole('button', { name: '已隐藏的 Tag：masterpiece' });
+    fireEvent.click(muted);
+    fireEvent.keyDown(screen.getByLabelText('提示词中文翻译'), { key: 'Delete' });
+    expect(screen.queryByRole('button', { name: '已隐藏的 Tag：masterpiece' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '撤销' }));
+    expect(screen.getByRole('button', { name: '已隐藏的 Tag：masterpiece' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '撤销' }));
     expect(textarea.value).toBe('masterpiece');
-    await waitFor(() => expect(screen.queryByRole('button', { name: '恢复屏蔽的 Tag：masterpiece' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: '已隐藏的 Tag：masterpiece' })).toBeNull());
+  });
+
+  it('空态常驻单元区可直接连续输入（中文逗号自动转英文、逗号/回车自动补逗号、Backspace 回删、双击删空回车删除）', async () => {
+    render(React.createElement(Harness, { initial: '', showTranslations: true }));
+    const textarea = screen.getByRole('combobox', { name: 'Prompt' }) as HTMLTextAreaElement;
+    const input = openTagInput();
+    // 键入中文逗号即时提交并保持输入焦点
+    fireEvent.change(input, { target: { value: '1girl，' } });
+    expect(textarea.value).toBe('1girl, ');
+    const nextInput = screen.getByRole('combobox', { name: '添加提示词' }) as HTMLTextAreaElement;
+    expect(nextInput.value).toBe('');
+    // 键入第二词后回车自动补逗号继续输入
+    fireEvent.change(nextInput, { target: { value: 'blue eyes' } });
+    fireEvent.keyDown(nextInput, { key: 'Enter' });
+    expect(textarea.value).toBe('1girl, blue eyes, ');
+    // 空草稿按 Backspace 删除前一个词，保留前段逗号便于继续输入
+    const afterInput = screen.getByRole('combobox', { name: '添加提示词' }) as HTMLTextAreaElement;
+    afterInput.setSelectionRange(0, 0);
+    fireEvent.keyDown(afterInput, { key: 'Backspace' });
+    expect(textarea.value).toBe('1girl, ');
+    // 空回车收起输入框
+    fireEvent.keyDown(screen.getByRole('combobox', { name: '添加提示词' }), { key: 'Enter' });
+    expect(screen.queryByRole('combobox', { name: '添加提示词' })).toBeNull();
+    // 文本框自动把双引号外中文逗号替换为英文逗号，保留引号内中文逗号
+    fireEvent.change(textarea, { target: { value: '1girl，Text: "你好，世界"，smile' } });
+    expect(textarea.value).toBe('1girl,Text: "你好，世界",smile');
+    // 双击清空文字后回车删除该词
+    fireEvent.doubleClick(within(screen.getByLabelText('提示词中文翻译')).getByText('smile'));
+    const editInput = screen.getByRole('combobox', { name: '修改提示词' });
+    fireEvent.change(editInput, { target: { value: '' } });
+    fireEvent.keyDown(editInput, { key: 'Enter' });
+    expect(textarea.value).toBe('1girl,Text: "你好，世界"');
+  });
+
+  it('支持权重组首尾自由插入与桌面拖拽重排（普通词、整组、组内成员拖出）并可撤销', () => {
+    render(React.createElement(Harness, { initial: 'alpha, 2::beta, gamma::, delta', showTranslations: true }));
+    const textarea = screen.getByRole('combobox', { name: 'Prompt' }) as HTMLTextAreaElement;
+    const zone = screen.getByLabelText('提示词中文翻译');
+    // 权重组开头插入
+    fireEvent.click(screen.getByRole('button', { name: '在权重组开头插入提示词' }));
+    let input = screen.getByRole('combobox', { name: '插入提示词' }) as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'head' } });
+    fireEvent.blur(input);
+    expect(textarea.value).toBe('alpha, 2::head, beta, gamma::, delta');
+    // 权重组末尾插入
+    fireEvent.click(screen.getByRole('button', { name: '在权重组末尾插入提示词' }));
+    input = screen.getByRole('combobox', { name: '插入提示词' }) as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'tail' } });
+    fireEvent.blur(input);
+    expect(textarea.value).toBe('alpha, 2::head, beta, gamma, tail::, delta');
+    // 拖拽 delta 到最前位置 1
+    const deltaChip = within(zone).getByText('delta').closest('[data-prompt-tag-unit="single"]') as HTMLElement;
+    const slot1 = screen.getByRole('button', { name: '插入提示词：位置 1' });
+    const dataTransfer = { effectAllowed: '', dropEffect: '', setData: vi.fn(), getData: vi.fn() };
+    fireEvent.dragStart(deltaChip, { dataTransfer });
+    fireEvent.dragOver(slot1, { dataTransfer });
+    fireEvent.drop(slot1, { dataTransfer });
+    expect(textarea.value).toBe('delta, alpha, 2::head, beta, gamma, tail::');
+    // 拖拽权重组内成员 head 拖出到末尾
+    const headMember = within(zone).getByText('head').closest('[data-prompt-group-member="true"]') as HTMLElement;
+    const endSlot = screen.getByRole('button', { name: '在末尾插入提示词' });
+    fireEvent.dragStart(headMember, { dataTransfer });
+    fireEvent.dragOver(endSlot, { dataTransfer });
+    fireEvent.drop(endSlot, { dataTransfer });
+    expect(textarea.value).toBe('delta, alpha, 2::beta, gamma, tail::, head');
+    // 撤销恢复上一次拖拽
+    fireEvent.click(screen.getByRole('button', { name: '撤销' }));
+    expect(textarea.value).toBe('delta, alpha, 2::head, beta, gamma, tail::');
   });
 
   it('原文本身就是中文的片段留在翻译区但不需要翻译，也不显示待翻译', async () => {

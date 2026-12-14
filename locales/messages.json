@@ -42155,6 +42155,54 @@
     "クリックして原文を復元：{0}",
     "클릭하여 원문 복원: {0}"
   ],
+  "添加提示词…": [
+    "新增提示詞…",
+    "Add prompts…",
+    "プロンプトを追加…",
+    "프롬프트 추가…"
+  ],
+  "恢复隐藏的 Tag": [
+    "還原隱藏的 Tag",
+    "Restore hidden Tags",
+    "非表示の Tag を復元",
+    "숨긴 Tag 복원"
+  ],
+  "恢复选中的 {0} 个隐藏 Tag": [
+    "還原選中的 {0} 個隱藏 Tag",
+    "Restore {0} selected hidden Tags",
+    "選択した {0} 件の非表示 Tag を復元",
+    "선택한 숨김 Tag {0}개 복원"
+  ],
+  "屏蔽选中的 {0} 个 Tag（可在翻译区点选虚线胶囊恢复或删除）": [
+    "遮蔽選中的 {0} 個 Tag（可在翻譯區點選虛線膠囊還原或刪除）",
+    "Hide {0} selected Tags (select the dashed pill to restore or delete)",
+    "選択した {0} 件の Tag を非表示（破線チップを選択して復元・削除可能）",
+    "선택한 Tag {0}개 숨기기(점선 칩을 선택해 복원 또는 삭제)"
+  ],
+  "已隐藏的 Tag：{0}": [
+    "已隱藏的 Tag：{0}",
+    "Hidden Tag: {0}",
+    "非表示の Tag：{0}",
+    "숨긴 Tag: {0}"
+  ],
+  "单击选中（可删除或恢复），双击直接恢复：{0}": [
+    "單擊選中（可刪除或還原），雙擊直接還原：{0}",
+    "Click to select (delete or restore), double-click to restore: {0}",
+    "クリックで選択（削除・復元）、ダブルクリックで即復元：{0}",
+    "클릭하여 선택(삭제 또는 복원), 더블클릭으로 즉시 복원: {0}"
+  ],
+  "在权重组开头插入提示词": [
+    "在權重組開頭插入提示詞",
+    "Insert prompt at start of weight group",
+    "重みグループの先頭にプロンプトを挿入",
+    "가중치 그룹 시작에 프롬프트 삽입"
+  ],
+  "在权重组末尾插入提示词": [
+    "在權重組末尾插入提示詞",
+    "Insert prompt at end of weight group",
+    "重みグループの末尾にプロンプトを挿入",
+    "가중치 그룹 끝에 프롬프트 삽입"
+  ],
   "原文缺少结尾 ::，补全后权重才会生效": [
     "原文缺少結尾 ::，補全後權重才會生效",
     "The prompt is missing the closing ::; the weight takes effect only after it is completed",

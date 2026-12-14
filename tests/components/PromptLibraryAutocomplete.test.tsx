@@ -131,7 +131,7 @@ it.each(['prompt', 'translation-edit', 'translation-insert'] as const)('@Tag 片
     const editor = screen.getByRole('combobox', { name: mode === 'translation-edit' ? '修改提示词' : '添加提示词' });
     expect((editor as HTMLTextAreaElement).value).toBe('keep, soft glow');
     fireEvent.keyDown(editor, { key: 'Enter' });
-    await waitFor(() => expect(textarea.value).toBe('before, keep, soft glow'));
+    await waitFor(() => expect(textarea.value).toBe(mode === 'translation-insert' ? 'before, keep, soft glow, ' : 'before, keep, soft glow'));
   }
 });
 

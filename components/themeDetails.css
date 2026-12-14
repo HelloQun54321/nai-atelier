@@ -273,6 +273,27 @@ html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-the
   border-color: color-mix(in srgb, var(--nai-panel-border) 22%, transparent) !important;
   border-radius: var(--nai-control-radius, 12px);
 }
+/* 翻译单元胶囊在液态玻璃与磨砂下保留清晰轻边框与层次，不叠加 backdrop-filter 保持长串流畅。 */
+html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .prompt-tag-assist .prompt-tag-chip:not([aria-pressed='true']):not([data-prompt-muted='true']):not([data-warning-tag='true']) {
+  background-color: rgb(255 255 255 / .46);
+  border-color: color-mix(in srgb, var(--nai-panel-border) 34%, transparent);
+}
+html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']).dark .prompt-tag-assist .prompt-tag-chip:not([aria-pressed='true']):not([data-prompt-muted='true']):not([data-warning-tag='true']) {
+  background-color: rgb(255 255 255 / .045);
+  border-color: rgb(255 255 255 / .13);
+}
+html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .prompt-tag-assist .prompt-tag-chip:not([aria-pressed='true']):not([data-prompt-muted='true']):not([data-warning-tag='true']):hover {
+  background-color: rgb(255 255 255 / .64);
+  border-color: color-mix(in srgb, var(--nai-accent) 72%, transparent);
+}
+html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']).dark .prompt-tag-assist .prompt-tag-chip:not([aria-pressed='true']):not([data-prompt-muted='true']):not([data-warning-tag='true']):hover {
+  background-color: rgb(255 255 255 / .085);
+  border-color: color-mix(in srgb, var(--nai-accent) 78%, transparent);
+}
+html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .prompt-tag-assist .prompt-tag-chip[aria-pressed='true'] {
+  background-color: color-mix(in srgb, var(--nai-accent) 16%, transparent);
+  border-color: var(--nai-accent);
+}
 html[data-theme-details='true'] .generation-count-control :is(.generation-action-button, .generation-action-button > button, button[data-appearance='control']) {
   border-radius: var(--workspace-control-radius);
 }
