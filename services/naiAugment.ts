@@ -1,6 +1,7 @@
 import { parseErrorResponse } from './api';
 import { readActiveNaiKey } from './naiKeyStorage';
 import { beginExportTarget, saveExportBlob, type ExportReceipt } from './exportLocation';
+import { formatLocalExportStamp } from './exportOrganization';
 import { canvasToDataUrl, dataUrlToBlob, snapImageEditDimensions } from './imageEdit';
 import { DEFAULT_NAI_RUNTIME, getCachedNaiRuntimeConfig } from './naiRuntime';
 import { estimateNaiBilling } from '../worker/naiBilling.mjs';
@@ -182,7 +183,7 @@ export const downloadAugmentImage = async (
   target = beginExportTarget(),
 ): Promise<ExportReceipt> => {
   const blob = await dataUrlToBlob(dataUrl);
-  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+  const stamp = formatLocalExportStamp();
   const suffix = variantIndex > 0 ? `_${variantIndex + 1}` : '';
-  return saveExportBlob(blob, `director_${reqType}_${stamp}${suffix}.png`, target);
+  return saveExportBlob(blob, `director_${reqType}_${stamp}${suffix}.png`, target, { category: 'images-postprocess' });
 };

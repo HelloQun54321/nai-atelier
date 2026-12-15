@@ -845,7 +845,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
       const blob = new Blob([`${JSON.stringify(log, null, 2)}\n`], { type: 'application/json;charset=utf-8' });
       const title = (activeSession?.title || 'agent').replace(/[\\/:*?"<>|]/g, '_').slice(0, 36);
       const { downloadFile } = await import('../services/fileDownload');
-      await downloadFile(blob, `nai-agent-log-${title || 'session'}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`, exportTarget);
+      await downloadFile(blob, `nai-agent-log-${title || 'session'}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`, exportTarget, { category: 'backups' });
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
       setLogExportError(error instanceof Error ? error.message : '导出日志失败');

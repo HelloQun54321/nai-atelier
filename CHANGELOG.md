@@ -1,4 +1,8 @@
 ## 2026-12-15
+- 规范本地导出目录结构：默认按内容大类自动分文件夹归档，并支持随时切回平铺模式（`services/exportOrganization.ts`、`services/exportLocation.ts`、`services/batchImageDownload.ts`、`scripts/export-locations.mjs`、`desktop/main.mjs`、`components/StorageLocationManager.tsx` 等）：
+  - **4 个清晰顶层大类目录**：导出到本地文件夹时默认自动按类型归入 `图片/`（下分 `生成/`、`收藏/`、`Roll/`、`后处理/`、`封面与素材/`）、`漫画/`、`参考与预设/`（`.naia`、Vibe、外观预设）、`备份与日志/`（Agent 日志、创作足迹 CSV、酒馆桥接包）；历史批量导出勾选按日期时自然叠加为 `图片/生成/YYYY-MM-DD/`，导完点击「打开文件夹」直达对应大类目录；
+  - **全站导出入口与时间戳对齐**：统一接入单图下载、收藏/历史/Roll 批量导出、导演工具、2× 放大、回收站蒙版、漫画导出、预设/Vibe 包、Agent 日志与创作足迹 CSV（不再绕过导出目录设置），并将漫画与导演工具的文件名时间戳统一为本地时区；
+  - **存储位置开关**：在「设置 → 存储位置 → 默认导出位置」新增「导出归档方式」选择（默认「按类型分文件夹」，可切回「平铺到根目录」）。
 - 重构瘦身创作助手草稿同步链路：改为工具调用实时直写当前编辑区，并移除冗余审核弹窗与开关（`scripts/prompt-agent.mjs`、`components/PromptAgentPanel.tsx`、`components/ChainEditor.tsx`、`components/AgentChatPreferences.tsx`、`services/agentDisplayPreferences.ts`，移除 `components/AgentDraftReview.tsx`）：
   - **工具调用实时直写当前编辑区**：`update_prompts` / `set_characters` / `set_generation_params` / `set_prompt_modules` / `set_vibes` / `set_character_references` / `reuse_generation_history` 发出修改事件时即刻附带最新草稿并实时同步至当前前景编辑器（标记未保存，不自动保存风格串），消除“后端憋完一整轮才刷新页面、生图时输入框仍是旧词”的割裂感，同时精简工具回执与系统提示词；
   - **保留一键撤回/重做，移除冗余弹窗与开关**：完整保留本轮开始前的版本快照及聊天内联 `AgentPromptDiff` 对比与一键撤回/重做能力，删除冗余的 `AgentDraftReview` 弹窗和「自动应用提示词与参数」开关。

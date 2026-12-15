@@ -11,6 +11,8 @@ import { getUsageEventStats, type UsageEventStats } from '../services/usageEvent
 import { KeyUsageSection } from './KeyUsageSection';
 import { promptAgentService, type PromptAgentSession } from '../services/promptAgent';
 import { getCollectionBoardIds, sourceLabel } from '../services/inspirationUtils';
+import { beginExportTarget } from '../services/exportLocation';
+import { downloadFile } from '../services/fileDownload';
 import type { PromptChain } from '../types';
 import type { HistoryBrowseQuery } from '../services/historyBrowse';
 import type { InspirationSourceType } from '../types';
@@ -363,12 +365,18 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({ active = t
     rows[0].push('period');
     rows.slice(1).forEach(row => row.push(row[0].startsWith('key_cumulative_') ? t('累计（含旧版）') : row[0].startsWith('key_') ? usagePeriod : ''));
     const csv = '\uFEFF' + rows.map(row => row.map(cell => `"${cell.replaceAll('"', '""')}"`).join(',')).join('\r\n');
-    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `creation-footprint-${new Date().toISOString().slice(0, 10)}.csv`;
-    anchor.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const filename = `creation-footprint-${new Date().toISOString().slice(0, 10)}.csv`;
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const exportTarget = beginExportTarget();
+    void downloadFile(blob, filename, exportTarget, { category: 'backups' }).catch(error => {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = filename;
+      anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
   };
 
   const weekOptions = useMemo(() => {

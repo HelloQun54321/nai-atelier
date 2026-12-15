@@ -225,3 +225,50 @@ test('批量目录导出支持日期子目录、跳过已有同名文件、批�
     assert.equal((await sendJson({ action: 'checkBatchExists', token, items: [{ filename: 'NAI-1.png' }] })).status, 400);
   } finally { removeWorkspace(root); }
 });
+
+test('单文件导出支持按内容大类写入子目录，并可持久化切换按类型分文件夹偏好', async () => {
+  const root = createWorkspace('export-organize-');
+  const sendJson = async (body, method = 'POST') => {
+    const req = Readable.from(method === 'POST' ? [Buffer.from(JSON.stringify(body))] : []);
+    req.method = method; req.url = '/api/local-maintenance/export-location';
+    req.headers = method === 'POST' ? { 'x-nai-local-control': 'true' } : {};
+    let status = 0, result;
+    const res = { writeHead(value) { status = value; }, end(value) { result = JSON.parse(value); } };
+    await handleExportLocationRequest(req, res, { workspace: root, canManage: true, systemDirectory: root });
+    return { status, result };
+  };
+  try {
+    const directory = join(root, 'exports'); await mkdir(directory);
+    await updateStoragePreferences({ exportMode: 'directory', exportDir: directory }, root);
+
+    // 默认开启按类型分文件夹
+    assert.equal((await sendJson(null, 'GET')).result.organizeByCategory, true);
+
+    // JSON 单文件写入多级子目录（图片/生成）
+    const saved = await sendJson({ action: 'save', data: Buffer.from('img').toString('base64'), filename: 'NAI-2026-12-15-16-00-00.png', relativeDir: '图片/生成' });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.result.saved, true);
+    assert.equal(await readFile(join(directory, '图片', '生成', 'NAI-2026-12-15-16-00-00.png'), 'utf8'), 'img');
+
+    // 流式单文件支持 x-nai-export-subdir
+    const req = Readable.from([Buffer.from('bundle')]);
+    req.method = 'POST'; req.url = '/api/local-maintenance/export-location';
+    req.headers = { 'content-type': 'application/octet-stream', 'x-nai-local-control': 'true', 'x-nai-export-filename': encodeURIComponent('demo.naia'), 'x-nai-export-subdir': encodeURIComponent('参考与预设'), 'x-nai-export-size': '6' };
+    let status = 0, streamResult;
+    const res = { writeHead(value) { status = value; }, end(value) { streamResult = JSON.parse(value); } };
+    await handleExportLocationRequest(req, res, { workspace: root, canManage: true, systemDirectory: root });
+    assert.equal(status, 200);
+    assert.equal(streamResult.saved, true);
+    assert.equal(await readFile(join(directory, '参考与预设', 'demo.naia'), 'utf8'), 'bundle');
+
+    // 切换为平铺到根目录并核验 prepareBatch 同步返回该状态
+    const disabled = await sendJson({ action: 'organize', organizeByCategory: false });
+    assert.equal(disabled.status, 200);
+    assert.equal(disabled.result.organizeByCategory, false);
+    assert.equal((await sendJson({ action: 'prepareBatch' })).result.organizeByCategory, false);
+
+    // 切回按类型分文件夹
+    const enabled = await sendJson({ action: 'organize', organizeByCategory: true });
+    assert.equal(enabled.result.organizeByCategory, true);
+  } finally { removeWorkspace(root); }
+});

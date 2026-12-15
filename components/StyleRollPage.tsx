@@ -1230,6 +1230,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
       });
       const result = await batchDownloadImages(batchItems, {
         archivePrefix: 'NAI-Roll导出',
+        category: 'images-roll',
         signal: controller.signal,
         onProgress: next => setBulkDownloadProgress(next),
       });

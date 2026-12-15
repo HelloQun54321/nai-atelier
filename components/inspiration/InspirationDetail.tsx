@@ -319,7 +319,7 @@ export const InspirationDetail = React.memo(function InspirationDetail({
       <PressRevealSurface as="section" pressResetKey={draft.id} touchActions="bar" className="appearance-media group relative bg-gray-100 dark:bg-black/60">
         {draft.imageUrl ? <>
         <ViewableImage src={draft.imageUrl} previewTransform={getCollectionPreviewTransform(draft)} alt={draft.title} filename={draft.title + '.png'} favorite={{ imageUrl: draft.imageUrl, collectionId: draft.id }} notify={notify} generationData={draft.params ? { prompt: draft.prompt, negativePrompt: draft.negativePrompt, params: draft.params } : undefined} loading="lazy" className="max-h-[62vh] w-full object-contain" data-safe-mode-ignore="true" />
-        <ImageShareOverlay showFavorite={false} imageUrl={getMobileOriginalUrl(draft.imageUrl)} generationData={draft.params ? { prompt: draft.prompt, negativePrompt: draft.negativePrompt, params: draft.params } : undefined} filename={draft.title + '.png'} favorite={{ imageUrl: draft.imageUrl, collectionId: draft.id }} notify={notify} />
+        <ImageShareOverlay showFavorite={false} exportCategory="images-favorites" imageUrl={getMobileOriginalUrl(draft.imageUrl)} generationData={draft.params ? { prompt: draft.prompt, negativePrompt: draft.negativePrompt, params: draft.params } : undefined} filename={draft.title + '.png'} favorite={{ imageUrl: draft.imageUrl, collectionId: draft.id }} notify={notify} />
         </> : <div className="flex min-h-40 items-center justify-center text-sm text-gray-400">{t('暂无样张')}</div>}
       </PressRevealSurface>
       {/* 每张图片的整理与生成信息 */}

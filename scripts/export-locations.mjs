@@ -119,7 +119,7 @@ export async function checkExportFilesExist({ directory, items }) {
   return exists;
 }
 
-export async function exportWithPreferences({ data, filename, workspace, pickDirectory, systemDirectory, signal, expectedLength }) {
+export async function exportWithPreferences({ data, filename, relativeDir = '', workspace, pickDirectory, systemDirectory, signal, expectedLength }) {
   const prefs = await getStoragePreferences(workspace);
   const mode = EXPORT_MODES.includes(prefs.exportMode) ? prefs.exportMode : 'system';
   if (mode === 'system' && !systemDirectory) return { saved: false, cancelled: false, browserDownload: true };
@@ -132,7 +132,7 @@ export async function exportWithPreferences({ data, filename, workspace, pickDir
   }
   if (!directory) throw new Error('请先选择导出目录');
   signal?.throwIfAborted();
-  return saveExportFile({ data, filename, directory, signal, expectedLength });
+  return saveExportFile({ data, filename, directory, relativeDir, signal, expectedLength });
 }
 
 export async function resolveBatchExportDirectory({ workspace, pickDirectory, systemDirectory = '', forcePick = false, signal }) {
@@ -165,7 +165,7 @@ export async function resolveBatchExportDirectory({ workspace, pickDirectory, sy
   pruneBatchSessions();
   const token = randomUUID();
   batchSessions.set(token, { directory, updatedAt: Date.now() });
-  return { token, directory };
+  return { token, directory, organizeByCategory: prefs.exportOrganize !== false };
 }
 
 function getBatchSession(token) {
@@ -177,7 +177,7 @@ function getBatchSession(token) {
   return session;
 }
 
-const state = (prefs, canPickDirectory, systemDirectory = '') => ({ mode: EXPORT_MODES.includes(prefs.exportMode) ? prefs.exportMode : 'system', directory: prefs.exportDir || '', systemDirectory, canPickDirectory, canAsk: canPickDirectory, platform: systemDirectory ? 'desktop' : 'local' });
+const state = (prefs, canPickDirectory, systemDirectory = '') => ({ mode: EXPORT_MODES.includes(prefs.exportMode) ? prefs.exportMode : 'system', directory: prefs.exportDir || '', systemDirectory, organizeByCategory: prefs.exportOrganize !== false, canPickDirectory, canAsk: canPickDirectory, platform: systemDirectory ? 'desktop' : 'local' });
 /** 仅由网关在本机维护授权后调用，LAN 页面不得写电脑目录。 */
 export async function handleExportLocationRequest(req, res, { workspace, canManage, pickDirectory, systemDirectory = '' }) {
   if (new URL(req.url, 'http://localhost').pathname !== '/api/local-maintenance/export-location') return false;
@@ -198,14 +198,14 @@ export async function handleExportLocationRequest(req, res, { workspace, canMana
       const filename = decodeURIComponent(req.headers['x-nai-export-filename'] || '');
       const batchToken = typeof req.headers['x-nai-export-batch-token'] === 'string' ? req.headers['x-nai-export-batch-token'] : '';
       timer = setTimeout(() => { controller.abort(new Error('导出文件传输超时，请重试')); req.destroy(); }, 310_000);
+      const relativeDir = req.headers['x-nai-export-subdir'] ? decodeURIComponent(String(req.headers['x-nai-export-subdir'])) : '';
       if (batchToken) {
         const session = getBatchSession(batchToken);
-        const relativeDir = req.headers['x-nai-export-subdir'] ? decodeURIComponent(String(req.headers['x-nai-export-subdir'])) : '';
         const skipExisting = req.headers['x-nai-export-skip-existing'] === '1';
         reply(200, await saveExportFile({ data: req, filename, directory: session.directory, relativeDir, skipExisting, expectedLength, signal: controller.signal }));
         return true;
       }
-      reply(200, await exportWithPreferences({ data: req, filename, workspace, pickDirectory, systemDirectory, expectedLength, signal: controller.signal }));
+      reply(200, await exportWithPreferences({ data: req, filename, relativeDir, workspace, pickDirectory, systemDirectory, expectedLength, signal: controller.signal }));
       return true;
     }
     const chunks = []; let length = 0;
@@ -225,9 +225,11 @@ export async function handleExportLocationRequest(req, res, { workspace, canMana
       if (body.mode === 'directory' && !prefs.exportDir) throw new Error('请先选择导出目录');
       prefs = await updateStoragePreferences({ exportMode: body.mode }, workspace, { signal: controller.signal });
     } else if (body.action === 'clear') prefs = await updateStoragePreferences({ exportMode: 'system', exportDir: '' }, workspace, { signal: controller.signal });
+    else if (body.action === 'organize') prefs = await updateStoragePreferences({ exportOrganize: Boolean(body.organizeByCategory) }, workspace, { signal: controller.signal });
     else if (body.action === 'save') {
       if (typeof body.data !== 'string' || body.data.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(body.data)) throw new Error('导出文件内容无效');
-      reply(200, await exportWithPreferences({ data: Buffer.from(body.data, 'base64'), filename: body.filename, workspace, pickDirectory, systemDirectory, signal: controller.signal })); return true;
+      const relativeDir = typeof body.relativeDir === 'string' ? body.relativeDir : '';
+      reply(200, await exportWithPreferences({ data: Buffer.from(body.data, 'base64'), filename: body.filename, relativeDir, workspace, pickDirectory, systemDirectory, signal: controller.signal })); return true;
     } else if (body.action === 'prepareBatch') {
       reply(200, await resolveBatchExportDirectory({ workspace, pickDirectory, systemDirectory, forcePick: Boolean(body.forcePick), signal: controller.signal }));
       return true;

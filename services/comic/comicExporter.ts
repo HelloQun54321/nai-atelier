@@ -1,4 +1,5 @@
 import { downloadFile } from '../fileDownload';
+import { formatLocalExportStamp } from '../exportOrganization';
 import { localHistory } from '../localHistory';
 import { resolveBubbleTextBox } from './comicAssets';
 import {
@@ -623,10 +624,10 @@ export const exportComicPageAndArchive = async (
 ): Promise<{ historyId?: string; archiveError?: string; filename: string }> => {
   const blob = await renderComicPageToBlob(page);
   const safeName = (page.title || 'comic-page').replace(/[\\/:*?"<>|]+/g, '_').trim() || 'comic-page';
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const stamp = formatLocalExportStamp();
   const filename = `${safeName}_${stamp}.png`;
 
-  await downloadFile(blob, filename);
+  await downloadFile(blob, filename, undefined, { category: 'comic' });
 
   // 已确认决策：导出整页 PNG 时同步归档一份整页成品到生成历史，方便回看、收藏与后续书架引用保护
   try {
@@ -688,9 +689,9 @@ export const exportComicBookAsZip = async (
 
   const zipBlob = await zip.generateAsync({ type: 'blob' });
   const safeBookName = (book.title || 'comic-book').replace(/[\\/:*?"<>|]+/g, '_').trim() || 'comic-book';
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const stamp = formatLocalExportStamp();
   const filename = `${safeBookName}_${total}p_${stamp}.zip`;
-  await downloadFile(zipBlob, filename);
+  await downloadFile(zipBlob, filename, undefined, { category: 'comic' });
   return { filename, pageCount: total };
 };
 
@@ -704,9 +705,9 @@ export const exportComicBookProjectJson = async (book: ComicBook): Promise<{ fil
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
   const safeBookName = (book.title || 'comic-project').replace(/[\\/:*?"<>|]+/g, '_').trim() || 'comic-project';
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const stamp = formatLocalExportStamp();
   const filename = `${safeBookName}_${stamp}.comic.json`;
-  await downloadFile(blob, filename);
+  await downloadFile(blob, filename, undefined, { category: 'comic' });
   return { filename };
 };
 

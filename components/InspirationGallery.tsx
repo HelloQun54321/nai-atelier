@@ -538,6 +538,7 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
       }));
       const result = await batchDownloadImages(batchItems, {
         archivePrefix: 'NAI-收藏导出',
+        category: 'images-favorites',
         signal: controller.signal,
         onProgress: next => setBulkDownloadProgress(next),
       });

@@ -273,6 +273,7 @@ const HistoryExportDialogContent: React.FC<Props> = ({
 
       const exportResult = await batchDownloadImages(items, {
         archivePrefix: 'NAI-历史导出',
+        category: 'images-generated',
         groupByDate,
         skipExisting: supportsDirectoryExport && skipExisting,
         session: customSessionRef.current ?? undefined,

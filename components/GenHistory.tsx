@@ -1009,6 +1009,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
             }
             const result = await batchDownloadImages(targets, {
                 archivePrefix: 'NAI-历史导出',
+                category: 'images-generated',
                 signal: controller.signal,
                 onProgress: next => setBulkDownloadProgress(next),
             });

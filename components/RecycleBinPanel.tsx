@@ -273,7 +273,7 @@ export const RecycleBinPanel: React.FC<Props> = ({ onBack, notify, archive, onRe
         try {
             const mask = archive ? await localHistory.getBrowserMigrationRecoveryMask(item.id, item.archiveBin) : await localHistory.getRecycleBinEditMask(item.id, item as LocalHistoryRecycleBinItem);
             if (!mask) throw new Error(t('蒙版不存在或已无法读取'));
-            const receipt = await downloadFile(mask, 'NAI-' + item.id + '-mask.png', target);
+            const receipt = await downloadFile(mask, 'NAI-' + item.id + '-mask.png', target, { category: 'images-postprocess' });
             if (receipt.saved) notify(t('蒙版已导出'), 'success');
         } catch (error) { notify(error instanceof Error ? error.message : t('蒙版导出失败'), 'error'); }
     };

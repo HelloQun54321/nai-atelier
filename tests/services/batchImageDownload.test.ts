@@ -231,4 +231,50 @@ describe('batchImageDownload', () => {
     );
     expect(notify).toHaveBeenCalledWith('已打包导出 2 张图片', 'success');
   });
+
+  it('开启按类型归档时批量导出自动落入分类子目录并叠加日期目录', async () => {
+    vi.stubGlobal('location', { hostname: 'localhost' });
+    const checkedItems: Array<{ filename: string; relativeDir?: string }> = [];
+    const written: Array<{ filename: string; subdir: string }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/local-maintenance/export-location') {
+        const headers = (init?.headers || {}) as Record<string, string>;
+        if (headers['content-type'] === 'application/octet-stream') {
+          written.push({
+            filename: decodeURIComponent(headers['x-nai-export-filename']),
+            subdir: headers['x-nai-export-subdir'] ? decodeURIComponent(headers['x-nai-export-subdir']) : '',
+          });
+          return { ok: true, json: async () => ({ saved: true, skipped: false, cancelled: false, filename: decodeURIComponent(headers['x-nai-export-filename']) }) };
+        }
+        const body = JSON.parse(String(init?.body || '{}'));
+        if (body.action === 'prepareBatch') return { ok: true, json: async () => ({ token: 'tok-cat', directory: 'D:\\Exports', organizeByCategory: true }) };
+        if (body.action === 'checkBatchExists') {
+          checkedItems.push(...body.items);
+          return { ok: true, json: async () => ({ exists: body.items.map(() => false) }) };
+        }
+        if (body.action === 'closeBatch') return { ok: true, json: async () => ({ ok: true }) };
+      }
+      return { ok: true, blob: async () => makePngBlob('bytes') };
+    }));
+
+    const ts = new Date(2026, 11, 15, 16, 0, 0).getTime();
+    const result = await batchDownloadImages(
+      [
+        { id: '1', imageUrl: '/img/1', filename: 'a.png', createdAt: ts },
+        { id: '2', imageUrl: '/img/2', filename: 'b.png', createdAt: ts },
+      ],
+      { category: 'images-generated', groupByDate: true, skipExisting: true },
+    );
+
+    expect(checkedItems).toEqual([
+      { filename: 'a.png', relativeDir: '图片/生成/2026-12-15' },
+      { filename: 'b.png', relativeDir: '图片/生成/2026-12-15' },
+    ]);
+    expect(written).toEqual([
+      { filename: 'a.png', subdir: '图片/生成/2026-12-15' },
+      { filename: 'b.png', subdir: '图片/生成/2026-12-15' },
+    ]);
+    expect(result.directory).toBe('D:\\Exports\\图片\\生成');
+  });
 });

@@ -2,7 +2,8 @@ import { t, useLanguage } from '../services/i18n';
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Check, Copy, Download, Heart, LoaderCircle } from 'lucide-react';
 import { copySharedImage, downloadSharedImage, useCleanSharedImages, useImageDownloadFormat } from '../services/imageSharing';
-import { canOpenExportReceipt, openExportDirectory, type ExportReceipt } from '../services/exportLocation';
+import { canOpenExportReceipt, openExportDirectory, type ExportCategory, type ExportReceipt } from '../services/exportLocation';
+import { inferExportCategoryFromSource } from '../services/exportOrganization';
 import type { ImageGenerationData } from '../services/imageClipboardContext';
 import type { NotifyFn } from './Layout';
 import { ImageCardActions } from './ImageCardActions';
@@ -43,6 +44,8 @@ interface Props {
   showFavorite?: boolean;
   /** 默认显示下载／复制；提示词库列表卡等只需爱心时关闭。 */
   showTransfer?: boolean;
+  /** 导出分类（未指定时根据 favorite.sourceType 与文件名自动推断）。 */
+  exportCategory?: ExportCategory;
 }
 
 function notifyDownloadResult(receipt: ExportReceipt | undefined, exportsGenerationData: boolean, notify?: NotifyFn) {
@@ -73,7 +76,7 @@ function notifyDownloadResult(receipt: ExportReceipt | undefined, exportsGenerat
 }
 
 /** 已收藏的爱心留在图上，未收藏与下载／复制按共用规则显露；按目标布尔值订阅，单图收藏不连坐全站卡片重渲染。 */
-export const ImageShareActions: React.FC<Props> = React.memo(function ImageShareActions({ imageUrl, filename, notify, variant = 'toolbar', className = '', generationData, favorite, favoriteActive, favoritePending, onToggleFavorite, onFavoriteChange, revealClassName = 'hover-reveal-md', showFavorite = true, showTransfer = true }) {
+export const ImageShareActions: React.FC<Props> = React.memo(function ImageShareActions({ imageUrl, filename, notify, variant = 'toolbar', className = '', generationData, favorite, favoriteActive, favoritePending, onToggleFavorite, onFavoriteChange, revealClassName = 'hover-reveal-md', showFavorite = true, showTransfer = true, exportCategory }) {
   useLanguage();
   const clean = useCleanSharedImages();
   const downloadFormat = useImageDownloadFormat();
@@ -135,7 +138,8 @@ export const ImageShareActions: React.FC<Props> = React.memo(function ImageShare
         markDone('copy');
         notify?.('已复制图片', 'success');
       } else {
-        const receipt = await downloadSharedImage(imageUrl, filename, clean, generationData);
+        const category = exportCategory ?? inferExportCategoryFromSource(favorite?.sourceType, filename);
+        const receipt = await downloadSharedImage(imageUrl, filename, clean, generationData, { category });
         markDone('download');
         notifyDownloadResult(receipt, exportsGenerationData, notify);
       }

@@ -274,14 +274,14 @@ export const vibeService = {
     if (!response.ok) throw await responseError(response);
     const { downloadFile } = await import('./fileDownload');
     const extension = response.headers.get('content-disposition')?.includes('naiv4vibeBundle') ? 'naiv4vibeBundle' : 'naiv4vibe';
-    return downloadFile(await response.blob(), `${asset.name}.${extension}`, exportTarget);
+    return downloadFile(await response.blob(), `${asset.name}.${extension}`, exportTarget, { category: 'presets' });
   },
 
   downloadGroup: async (name: string, slots: VibeSelection[], normalizeStrengths: boolean): Promise<ExportReceipt> => {
     const exportTarget = beginExportTarget();
     const document = await api.post('/vibes/export', { slots, normalizeStrengths });
     const { downloadFile } = await import('./fileDownload');
-    return downloadFile(new Blob([JSON.stringify(document)], { type: 'application/json' }), `${name || 'Vibe'}.naiv4vibeBundle`, exportTarget);
+    return downloadFile(new Blob([JSON.stringify(document)], { type: 'application/json' }), `${name || 'Vibe'}.naiv4vibeBundle`, exportTarget, { category: 'presets' });
   },
 
   listGroups: async (): Promise<VibeGroup[]> => (await api.get('/vibe-groups')).items || [],

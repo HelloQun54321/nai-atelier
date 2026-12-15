@@ -350,7 +350,7 @@ export const SillyTavernBridgeExport: React.FC<SillyTavernBridgeExportProps> = (
       }
       const blob = await zip.generateAsync({ type: 'blob' });
       const { downloadFile } = await import('../services/fileDownload');
-      const receipt = await downloadFile(blob, 'npm-bridge.zip', exportTarget);
+      const receipt = await downloadFile(blob, 'npm-bridge.zip', exportTarget, { category: 'backups' });
       notify(receipt.browserDownload ? '已交给浏览器下载 (npm-bridge.zip)' : '智绘姬同步扩展包已下载 (npm-bridge.zip)');
     } catch (err: any) {
       if (err instanceof DOMException && err.name === 'AbortError') return;

@@ -6,7 +6,7 @@ import { beginImageClipboardCopy, rememberCopiedImage, type ImageGenerationData 
 import { extractNovelAiMetadataFromPng, extractNovelAiStealthMetadataFromRgba, extractPngMetadata } from './pngMetadata.mjs';
 import { parseNovelAIMetadata } from './metadataService';
 import { normalizeNoiseSchedule } from './naiNoiseSchedule.mjs';
-import { beginExportTarget, saveExportBlob, type ExportReceipt } from './exportLocation';
+import { beginExportTarget, saveExportBlob, type ExportReceipt, type ExportSaveOptions } from './exportLocation';
 import { vibeService } from './vibeService';
 import { characterReferenceService } from './characterReferenceService';
 
@@ -765,10 +765,16 @@ export const prepareSharedImageDownload = async (
   };
 };
 
-export const downloadSharedImage = async (source: string, filename: string, clean = getCleanSharedImages(), data?: ImageGenerationData): Promise<ExportReceipt> => {
+export const downloadSharedImage = async (
+  source: string,
+  filename: string,
+  clean = getCleanSharedImages(),
+  data?: ImageGenerationData,
+  options?: ExportSaveOptions,
+): Promise<ExportReceipt> => {
   const target = beginExportTarget();
   const prepared = await prepareSharedImageDownload(source, filename, clean, data);
-  return saveExportBlob(prepared.blob, prepared.filename, target);
+  return saveExportBlob(prepared.blob, prepared.filename, target, options);
 };
 
 export const copySharedImage = async (source: string, clean = getCleanSharedImages(), data?: ImageGenerationData) => {

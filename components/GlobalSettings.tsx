@@ -710,7 +710,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
     const target = beginExportTarget();
     const blob = new Blob([serializeAppearancePresets(presets)], { type: 'application/json' });
     const { downloadFile } = await import('../services/fileDownload');
-    return downloadFile(blob, filename, target);
+    return downloadFile(blob, filename, target, { category: 'presets' });
   };
 
   const applyPreset = (preset: AppearancePreset) => {

@@ -2,11 +2,23 @@ import { isAndroidApp } from './platform';
 import { captureAgentExport } from './agentTransfer';
 import { openStorageDirectory } from './storageLocations';
 import { createUuid } from './id';
+import {
+  readCachedExportOrganize,
+  resolveExportRelativeDir,
+  writeCachedExportOrganize,
+  type ExportCategory,
+} from './exportOrganization';
 
+export type { ExportCategory } from './exportOrganization';
 export type ExportMode = 'system' | 'directory' | 'ask';
+export interface ExportSaveOptions {
+  category?: ExportCategory;
+  relativeDir?: string;
+}
 export interface ExportLocation {
   mode: ExportMode;
   directory: string;
+  organizeByCategory?: boolean;
   canPickDirectory: boolean;
   canAsk: boolean;
   platform: 'desktop' | 'local' | 'browser' | 'android';
@@ -17,6 +29,7 @@ export interface BatchExportFileReceipt { saved: boolean; skipped?: boolean; can
 export interface BatchExportSession {
   kind: 'local-dir' | 'browser-dir' | 'zip';
   directory?: string;
+  organizeByCategory?: boolean;
   checkExisting?: (items: Array<{ filename: string; relativeDir?: string }>) => Promise<boolean[]>;
   writeFile?: (blob: Blob, filename: string, options?: { relativeDir?: string; skipExisting?: boolean; signal?: AbortSignal }) => Promise<BatchExportFileReceipt>;
   close: () => Promise<void>;
@@ -31,7 +44,7 @@ interface DirectoryHandle {
 }
 declare global {
   interface Window {
-    atelierExports?: { save(options: { data: string; filename: string }): Promise<ExportReceipt> };
+    atelierExports?: { save(options: { data: string; filename: string; relativeDir?: string }): Promise<ExportReceipt> };
   }
 }
 const API = '/api/local-maintenance/export-location';
@@ -59,7 +72,7 @@ async function directoryStore(value?: DirectoryHandle | null) {
     };
   });
 }
-async function localRequest(body?: Record<string, unknown>): Promise<ExportLocation & ExportReceipt & { token?: string; directory?: string; fallbackZip?: boolean; exists?: boolean[] }> {
+async function localRequest(body?: Record<string, unknown>): Promise<ExportLocation & ExportReceipt & { token?: string; directory?: string; organizeByCategory?: boolean; fallbackZip?: boolean; exists?: boolean[] }> {
   const controller = new AbortController();
   const timeout = body?.action === 'pick' || body?.action === 'save' || body?.action === 'prepareBatch' ? 310_000 : 15_000;
   const timer = setTimeout(() => controller.abort(), timeout);
@@ -67,16 +80,23 @@ async function localRequest(body?: Record<string, unknown>): Promise<ExportLocat
     const response = await fetch(API, { ...(body ? { method: 'POST', headers: { 'content-type': 'application/json', 'x-nai-local-control': 'true' }, body: JSON.stringify(body) } : { cache: 'no-store' }), signal: controller.signal });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || `导出设置读取失败 (${response.status})`);
+    if (typeof result.organizeByCategory === 'boolean') writeCachedExportOrganize(result.organizeByCategory);
     return { ...result, platform: window.atelierExports ? 'desktop' : result.platform };
   } catch (error) {
     if (controller.signal.aborted) throw new Error(body?.action === 'pick' || body?.action === 'prepareBatch' ? '文件夹选择等待超时，请重新选择文件夹' : '导出设置请求超时，请重试');
     throw error;
   } finally { clearTimeout(timer); }
 }
-const browserState = (): ExportLocation => ({ mode: browserMode(), directory: localStorage.getItem(DIRECTORY_KEY) || '', canPickDirectory: Boolean(picker()), canAsk: Boolean(picker()), platform: 'browser' });
+const browserState = (): ExportLocation => ({ mode: browserMode(), directory: localStorage.getItem(DIRECTORY_KEY) || '', organizeByCategory: readCachedExportOrganize(), canPickDirectory: Boolean(picker()), canAsk: Boolean(picker()), platform: 'browser' });
 export async function getExportLocation(): Promise<ExportLocation> {
   if (isAndroidApp()) { const { native } = await import('../mobile/native'); return await native.exportLocation({ action: 'status' }) as unknown as ExportLocation; }
   if (isLocal()) return localRequest();
+  return browserState();
+}
+export async function setExportOrganizeByCategory(enabled: boolean): Promise<ExportLocation> {
+  writeCachedExportOrganize(enabled);
+  if (isAndroidApp()) return getExportLocation();
+  if (isLocal()) return localRequest({ action: 'organize', organizeByCategory: enabled });
   return browserState();
 }
 const isAbsoluteExportPath = (path: string) => !/[\x00-\x1f]/.test(path) && /^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+(?:[\\/]|$)|\/)/.test(path);
@@ -217,9 +237,11 @@ export async function openBatchExportSession(options: { forcePick?: boolean; tar
     }
     const token = prepared.token;
     const directory = prepared.directory || '';
+    const organizeByCategory = typeof prepared.organizeByCategory === 'boolean' ? prepared.organizeByCategory : readCachedExportOrganize();
     return {
       kind: 'local-dir',
       directory,
+      organizeByCategory,
       checkExisting: async items => {
         if (!items.length) return [];
         const response = await localRequest({ action: 'checkBatchExists', token, items });
@@ -274,6 +296,7 @@ export async function openBatchExportSession(options: { forcePick?: boolean; tar
       return {
         kind: 'browser-dir',
         directory: handle.name,
+        organizeByCategory: readCachedExportOrganize(),
         checkExisting: async items => {
           const results: boolean[] = [];
           for (const item of items) {
@@ -300,7 +323,7 @@ const blobBase64 = (blob: Blob): Promise<string> => new Promise((resolve, reject
   reader.onerror = () => reject(reader.error);
   reader.readAsDataURL(blob);
 });
-export async function saveExportBlob(blob: Blob, filename: string, target = beginExportTarget()): Promise<ExportReceipt> {
+export async function saveExportBlob(blob: Blob, filename: string, target = beginExportTarget(), options?: ExportSaveOptions): Promise<ExportReceipt> {
   if (blob.size > 2 * 1024 * 1024 * 1024) throw new Error('导出文件超过 2 GiB 上限');
   if (isAndroidApp()) {
     const { native, writeBlob } = await import('../mobile/native');
@@ -315,28 +338,44 @@ export async function saveExportBlob(blob: Blob, filename: string, target = begi
     captureAgentExport(blob, filename);
     return { saved: true, cancelled: false };
   }
+  const computeSubdir = (organizeByCategory: boolean) => resolveExportRelativeDir({
+    category: options?.category,
+    relativeDir: options?.relativeDir,
+    filename,
+    organizeByCategory,
+  });
   let result: ExportReceipt | undefined;
   if (isLocal() && blob.size > 32 * 1024 * 1024) {
     const state = await getExportLocation();
     if (state.mode !== 'system' || state.systemDirectory) {
+      const relativeDir = computeSubdir(state.organizeByCategory ?? readCachedExportOrganize());
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 310_000);
       try {
-        const response = await fetch(API, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-nai-local-control': 'true', 'x-nai-export-filename': encodeURIComponent(filename), 'x-nai-export-size': String(blob.size) }, body: blob, signal: controller.signal });
+        const headers: Record<string, string> = { 'content-type': 'application/octet-stream', 'x-nai-local-control': 'true', 'x-nai-export-filename': encodeURIComponent(filename), 'x-nai-export-size': String(blob.size) };
+        if (relativeDir) headers['x-nai-export-subdir'] = encodeURIComponent(relativeDir);
+        const response = await fetch(API, { method: 'POST', headers, body: blob, signal: controller.signal });
         result = await response.json();
         if (!response.ok) throw new Error((result as ExportReceipt & { error?: string }).error || `导出文件保存失败 (${response.status})`);
       } catch (error) { if (controller.signal.aborted) throw new Error('导出文件传输超时，请重试'); throw error; }
       finally { clearTimeout(timer); }
     }
   }
-  else if (window.atelierExports) result = await window.atelierExports.save({ data: await blobBase64(blob), filename });
+  else if (window.atelierExports) {
+    const relativeDir = computeSubdir(readCachedExportOrganize());
+    result = await window.atelierExports.save({ data: await blobBase64(blob), filename, ...(relativeDir ? { relativeDir } : {}) });
+  }
   else if (isLocal()) {
     const state = await getExportLocation();
-    if (state.mode !== 'system') result = await localRequest({ action: 'save', data: await blobBase64(blob), filename });
+    if (state.mode !== 'system') {
+      const relativeDir = computeSubdir(state.organizeByCategory ?? readCachedExportOrganize());
+      result = await localRequest({ action: 'save', data: await blobBase64(blob), filename, ...(relativeDir ? { relativeDir } : {}) });
+    }
   } else if (browserMode() !== 'system') {
     const handle = target ? await target : await directoryStore();
     if (!handle || await handle.queryPermission({ mode: 'readwrite' }) !== 'granted') throw new Error('导出目录权限已失效，请重新选择目录');
-    const write = () => saveToBrowserDirectory(handle, blob, filename);
+    const relativeDir = computeSubdir(readCachedExportOrganize());
+    const write = () => saveToBrowserDirectory(handle, blob, filename, relativeDir ? { relativeDir } : undefined);
     result = navigator.locks ? await navigator.locks.request('nai-export-directory-write', write) : await write();
   }
   if (result?.cancelled) throw new DOMException('已取消保存', 'AbortError');

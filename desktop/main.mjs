@@ -224,7 +224,8 @@ async function chooseDirectory(initialPath = '') {
 ipcMain.handle('atelier-export', async (event, input) => {
   if (event.sender !== window?.webContents || event.senderFrame !== window.webContents.mainFrame || !isDesktopNavigation(event.senderFrame.url, appUrl)) throw new Error('文件导出只允许本应用主窗口操作');
   if (typeof input?.data !== 'string' || input.data.length > 180 * 1024 * 1024 || !/^[A-Za-z0-9+/]*={0,2}$/.test(input.data) || input.data.length % 4 !== 0) throw new Error('导出文件无效或过大');
-  return exportWithPreferences({ data: Buffer.from(input.data, 'base64'), filename: input.filename, workspace, pickDirectory: chooseDirectory, systemDirectory: app.getPath('downloads') });
+  const relativeDir = typeof input?.relativeDir === 'string' ? input.relativeDir : '';
+  return exportWithPreferences({ data: Buffer.from(input.data, 'base64'), filename: input.filename, relativeDir, workspace, pickDirectory: chooseDirectory, systemDirectory: app.getPath('downloads') });
 });
 
 function prepareUpdate() {

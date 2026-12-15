@@ -78,7 +78,7 @@ export const upscaleHistoryImage = async (historyId: string, { createdAt, apiKey
 export const downloadUpscaledImage = async (
   result: UpscaleResult,
   target: ReturnType<typeof beginExportTarget> = beginExportTarget(),
-): Promise<ExportReceipt> => saveExportBlob(result.blob, result.filename, target);
+): Promise<ExportReceipt> => saveExportBlob(result.blob, result.filename, target, { category: 'images-postprocess' });
 
 /** 供确认弹窗与悬停提示使用：按源图面积给出实测 Anlas 点数。 */
 export const upscaleCostHint = (width?: number, height?: number) => {
