@@ -21,7 +21,7 @@ import { AgentPermissionSelect } from './AgentPermissionSelect';
 import { AgentModelControl } from './AgentModelControl';
 import { useAgentRuntimeRecheck } from './useAgentRuntimeRecheck';
 import type { AgentDisplayPreferences } from '../services/agentDisplayPreferences';
-import { isAgentTaskRunning, type AgentCharacterReference, type AgentPromptApplied, type AgentPromptApplication, type AgentPromptBeforeApply, type AgentQuestionAnswer, type AgentQuestionRequest, type PromptAgentEvent, type PromptAgentTask } from '../services/promptAgent';
+import { isAgentTaskRunning, type AgentCharacterReference, type AgentPromptApplied, type AgentPromptApplication, type AgentPromptBeforeApply, type AgentPromptCheckpoint, type AgentQuestionAnswer, type AgentQuestionRequest, type PromptAgentEvent, type PromptAgentTask } from '../services/promptAgent';
 import { appearanceScrollBehavior } from '../services/appearancePreferences';
 import { beginSidebarTransition, endSidebarTransition } from '../services/sidebarTransition';
 import { beginExportTarget } from '../services/exportLocation';
@@ -1068,6 +1068,8 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
     const runSnapshot = structuredClone(props.draft);
     props.onRunStart(runSnapshot);
     let labChanged = false;
+    let liveApplied = false;
+    let liveVersionPromise: Promise<AgentPromptCheckpoint | void> | null = null;
     let navigationTarget: { view: 'list' | 'characters' | 'content-library' | 'prompts' | 'content-roll' | 'content-roll-library' | 'library' | 'aitag' | 'danbooru' | 'pixiv' | 'codex' | 'inspiration' | 'history' | 'footprint' | 'playground' | 'comic' | 'roll'; id?: string } | null = null;
     const controller = new AbortController();
     try {
@@ -1135,9 +1137,14 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
             navigationTarget = event.action.patch;
           } else {
             labChanged = true;
-            // The service mutates its isolated draft. Do not apply individual
-            // actions to React state while the user may still be editing; the
-            // complete draft is committed atomically in the done event.
+            // 工具修改实时直写当前编辑区未保存草稿（绝不自动保存风格串），并在首次写入前留存本轮快照供一键撤回。
+            if (event.draft) {
+              liveApplied = true;
+              if (!liveVersionPromise) {
+                liveVersionPromise = Promise.resolve(saveBeforePromptApplication(activeSessionId, 'before_apply')(runSnapshot, event.draft)).catch(() => undefined);
+              }
+              void Promise.resolve(currentPropsRef.current.onFinalDraft(event.draft, false)).catch(reportControlError);
+            }
           }
         }
         if (event.type === 'error') throw Object.assign(new Error(event.error), { detail: event.errorDetail });
@@ -1146,8 +1153,21 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
           setTaskSnapshot(previous => ({ ...previous, status: event.status || 'completed', pendingQuestions: [], finalDraft: event.draft, error: event.error, errorDetail: event.errorDetail, stopReason: event.stopReason }));
           if (event.promptChange) setMessages(previous => previous.map(item => item.id === responseId ? { ...item, promptChange: event.promptChange } : item));
           if ((labChanged || event.draftChanged) && completed) {
-            const applied = currentPropsRef.current.onFinalDraft(event.draft, !displayPreferences.autoApplyDraft, event.promptChange ? recordPromptApplication(event.promptChange, activeSessionId) : undefined, saveBeforePromptApplication(activeSessionId, 'before_apply', event.promptChange?.id));
-            void Promise.resolve(applied).catch(reportControlError);
+            if (liveApplied) {
+              const finalDraft = event.draft;
+              void Promise.resolve(currentPropsRef.current.onFinalDraft(finalDraft, false)).catch(reportControlError);
+              if (event.promptChange) {
+                const change = event.promptChange;
+                const record = recordPromptApplication(change, activeSessionId);
+                void Promise.resolve(liveVersionPromise).then(saved => {
+                  record(runSnapshot, finalDraft, saved ? { beforeVersionId: saved.versionId, selectedAfter: finalDraft } : undefined);
+                  if (saved?.finish) void saved.finish(finalDraft).catch(() => {});
+                }).catch(reportControlError);
+              }
+            } else {
+              const applied = currentPropsRef.current.onFinalDraft(event.draft, false, event.promptChange ? recordPromptApplication(event.promptChange, activeSessionId) : undefined, saveBeforePromptApplication(activeSessionId, 'before_apply', event.promptChange?.id));
+              void Promise.resolve(applied).catch(reportControlError);
+            }
           }
           if (navigationTarget) {
             window.dispatchEvent(new CustomEvent('nai-agent-navigate', { detail: navigationTarget }));
@@ -1156,7 +1176,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
           if (!completed) {
             const reason = event.error || (event.status === 'aborted' ? '任务已停止。' : '任务没有完成，请查看工具回执。');
             setMessages(previous => [...previous, { id: 'task-error-' + (event.runId || activeSessionId), role: 'error', text: reason, detail: event.errorDetail, resumable: resumableStop(event.status, event.stopReason) }]);
-          } else if (!event.message) setMessages(previous => previous.map(item => item.id === responseId && !item.text ? { ...item, text: labChanged ? (displayPreferences.autoApplyDraft ? '修改已提交；请核对实验室内容。' : '工作草稿已准备好，等待你查看并应用。') : '本轮处理已结束，请核对工具回执。' } : item));
+          } else if (!event.message) setMessages(previous => previous.map(item => item.id === responseId && !item.text ? { ...item, text: labChanged ? '修改已实时写入当前编辑区；可核对或一键撤回。' : '本轮处理已结束，请核对工具回执。' } : item));
           // 已完成但回复被截断等情况：结果照常交付，同时如实提示。
           const notice = completed ? event.error : undefined;
           if (notice) setMessages(previous => [...previous, { id: 'task-error-' + (event.runId || activeSessionId), role: 'error', text: notice, detail: event.errorDetail, resumable: resumableStop(event.status, event.stopReason) }]);
@@ -1315,7 +1335,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
       if (direction === 'save') { await savePromptChange(change, activeSessionId); return; }
       if (direction === 'apply') {
         const draft = applyAgentPromptChange(currentDraftRef.current, change, 'apply');
-        await currentPropsRef.current.onFinalDraft(draft, true, recordPromptApplication(change, activeSessionId), saveBeforePromptApplication(activeSessionId, 'before_apply', change.id));
+        await currentPropsRef.current.onFinalDraft(draft, false, recordPromptApplication(change, activeSessionId), saveBeforePromptApplication(activeSessionId, 'before_apply', change.id));
       } else {
         await currentPropsRef.current.onPromptChange(change, direction, saveBeforePromptApplication(activeSessionId, 'before_restore', change.id));
         await savePromptChange({ ...change, status: direction === 'undo' ? 'undone' : 'applied' }, activeSessionId);

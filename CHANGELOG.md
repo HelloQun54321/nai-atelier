@@ -1,4 +1,7 @@
 ## 2026-12-15
+- 重构瘦身创作助手草稿同步链路：改为工具调用实时直写当前编辑区，并移除冗余审核弹窗与开关（`scripts/prompt-agent.mjs`、`components/PromptAgentPanel.tsx`、`components/ChainEditor.tsx`、`components/AgentChatPreferences.tsx`、`services/agentDisplayPreferences.ts`，移除 `components/AgentDraftReview.tsx`）：
+  - **工具调用实时直写当前编辑区**：`update_prompts` / `set_characters` / `set_generation_params` / `set_prompt_modules` / `set_vibes` / `set_character_references` / `reuse_generation_history` 发出修改事件时即刻附带最新草稿并实时同步至当前前景编辑器（标记未保存，不自动保存风格串），消除“后端憋完一整轮才刷新页面、生图时输入框仍是旧词”的割裂感，同时精简工具回执与系统提示词；
+  - **保留一键撤回/重做，移除冗余弹窗与开关**：完整保留本轮开始前的版本快照及聊天内联 `AgentPromptDiff` 对比与一键撤回/重做能力，删除冗余的 `AgentDraftReview` 弹窗和「自动应用提示词与参数」开关。
 - 修复多标签页下创作助手绑错后台草稿的问题，并严禁修改当前风格串后自动落盘保存（`services/agentHostRegistry.ts`、`components/chain/PresetSourceBadges.tsx`、`App.tsx`、`components/ChainEditor.tsx`、`components/chain/ChainEditorHeader.tsx`、`services/agentWorkspace.ts`、`scripts/prompt-agent.mjs`、`PROJECT_AGENT.md`）：
   - **创作助手全局单活宿主跟随当前前景页**：将原本分散挂载在各个 KeepAlive `ChainEditor` 中的 Portal 面板收归至 `App.tsx` 顶层唯一的 `GlobalPromptAgentHost`，实时自动绑定当前 `labActive === true` 的风格串或实验室编辑器，彻底根治切换标签页后助手仍读到后台默认 `V4.5 Full / 832×1216` 草稿或面板重叠的问题；
   - **严禁助手修改后自动保存风格串**：`update_chain` 拦截对当前打开编辑中 `chainId` 的隐式落盘（仅用户明确要求保存并传 `saveOpenChain: true` 才放行），页面工具 `operate_current_page` 禁止点击编辑器保存按钮，草稿应用后仅填入输入框并标记未保存状态，由用户自行决定是否保存。

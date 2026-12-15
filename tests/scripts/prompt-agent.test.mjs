@@ -642,7 +642,7 @@ test('复用真实历史结构与全部参数，修改后进入原有生图确�
   }, { agentSessionId: session.id, requestJson: async path => path.includes('page=0') ? { items: [history] } : history, getClientDraft: () => page });
   const call = (name, args = {}) => tools.find(tool => tool.name === name).execute('t', args);
   const reuse = JSON.parse((await call('reuse_generation_history')).content[0].text);
-  assert.equal(reuse.historyId, history.id); assert.equal(reuse.staged, true);
+  assert.equal(reuse.historyId, history.id); assert.equal(reuse.applied, true);
   assert.equal(draft.params.model, history.params.model); assert.equal(draft.params.seed, 678);
   assert.deepEqual(draft.params.characters, history.params.characters); assert.deepEqual(draft.modules, history.modules);
   assert.equal(draft.negativePrompt, ''); assert.equal(draft.target.fingerprint, 'p');

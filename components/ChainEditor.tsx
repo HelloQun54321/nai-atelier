@@ -12,7 +12,6 @@ import { agentOperationError, agentGenerationFailure, normalizeAgentGenerationRe
 import { approveGenerationSeries, beginGenerationSeries, getGenerationSeriesSession, getQueuedGenerationSeries, stopGenerationSeriesSession, subscribeGenerationSeries, type GenerationSeriesSession } from '../services/generationSeries';
 import { cancelGenerationJob, type GenerationJobDescriptor, type GenerationJobStage, type GenerationJobState } from '../services/generationJob';
 import { getGenerationQueue, setGenerationQueuePaused, setGenerationInterval, type GenerationPlacement, type GenerationQueueSnapshot } from '../services/generationTask';
-import { AgentDraftReview } from './AgentDraftReview';
 
 import React, { Suspense, useState, useEffect, useRef, useMemo } from 'react';
 import { GenerationMode, ImageEditBaseImageSource, ImageEditMetadata, ImageEditOperation, LabSectionLockKey, LabSectionLocks, PromptChain, PromptModule, CharacterParams, NAIParams, LocalGenItem, PromptAgentDraft, PromptAgentGenerationResult, LabImageEditDraft, LabWorkspaceSession, PromptSections } from '../types';
@@ -437,7 +436,6 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         if (!supportsReferences) setMobileEditorTab(tab => tab === 'reference' ? 'global' : tab);
     }, [supportsReferences]);
     const [promptToolbarSlot, setPromptToolbarSlot] = useState<PromptToolbarSlot | null>(null);
-    const [agentProposal, setAgentProposal] = useState<{ draft: PromptAgentDraft; onApplied?: AgentPromptApplied; beforeApply?: AgentPromptBeforeApply } | null>(null);
     const agentPromptScopeRef = useRef<HTMLDivElement>(null);
     const agentEditorMountedRef = useRef(true);
     useEffect(() => { agentEditorMountedRef.current = true; return () => { agentEditorMountedRef.current = false; }; }, []);
@@ -1946,7 +1944,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             // 光标在输入框内时，仅接管“纯图片（不含纯文本）”以便直接导入，绝不劫持文字或 JSON 粘贴。
             if (!imageFile || hasPastedPlainText(event.clipboardData)) return;
         }
-        if (reverseTagOpen || lightboxImg || agentProposal || directorModal || enhanceModal) return;
+        if (reverseTagOpen || lightboxImg || directorModal || enhanceModal) return;
         const importPopoverOpen = Boolean(document.querySelector('[data-import-metadata-popover="true"]'));
         const otherDialog = Array.from(document.querySelectorAll('[role="dialog"]'))
             .some(dialog => !dialog.querySelector('[data-import-metadata-popover="true"]') && !dialog.hasAttribute('data-import-metadata-popover'));
@@ -2092,7 +2090,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         if (event.defaultPrevented || event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)) return;
         const key = event.key.toLowerCase();
         if (key !== 'z' && key !== 'y') return;
-        if (modeTransitionRef.current || reverseTagOpen || lightboxImg || agentProposal || directorModal || enhanceModal) return;
+        if (modeTransitionRef.current || reverseTagOpen || lightboxImg || directorModal || enhanceModal) return;
         if (document.querySelector('[role="dialog"]')) return;
         if (isTextPasteTarget(event.target)) {
             const inPromptField = event.target instanceof Element && Boolean(event.target.closest('[data-lab-prompt-field="true"]'));
@@ -4383,10 +4381,8 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 draft={currentAgentDraft()}
                 apiKey={apiKey}
                 onRunStart={() => { agentRunRevisionRef.current = editorRevisionRef.current; }}
-                onFinalDraft={(draft, reviewOnly, onApplied, beforeApply) => {
+                onFinalDraft={(draft, _reviewOnly, onApplied, beforeApply) => {
                     if (draft.target && (draft.target.chainId !== chain.id || draft.target.mode !== activeGenerationMode)) { notify('草稿属于其他作品或模式，请回到原目标后恢复', 'error'); return; }
-                    if (reviewOnly) { setAgentProposal({ draft, onApplied, beforeApply }); return; }
-                    if (draft.target ? draft.target.fingerprint !== currentAgentDraft().target?.fingerprint : editorRevisionRef.current !== agentRunRevisionRef.current) { setAgentProposal({ draft, onApplied, beforeApply }); return; }
                     return applyGuardedAgentDraft(draft, onApplied, beforeApply);
                 }}
                 onPromptChange={(change, direction, beforeApply) => {
@@ -4404,7 +4400,6 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 promptClassificationEnabled={sectionedActive}
                 characters={allChains}
             />
-            {agentProposal && (!agentProposal.draft.target || agentProposal.draft.target.chainId === chain.id && agentProposal.draft.target.mode === activeGenerationMode) && <AgentDraftReview current={currentAgentDraft()} proposed={agentProposal.draft} onClose={() => setAgentProposal(null)} onApply={async draft => { await applyGuardedAgentDraft(draft, agentProposal.onApplied, agentProposal.beforeApply); setAgentProposal(null); }}/>}
             {activeGenerationMode === 'text-to-image' ? <>
             <PromptLibraryRandomButton purposes={LAB_PICTURE_PURPOSES} toolbarSlot={promptToolbarSlot}
                 disabled={isGenerating || !sectionedActive} fallback={onContentRollForGlobal} />

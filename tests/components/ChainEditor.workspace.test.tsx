@@ -2125,21 +2125,6 @@ it.each(['text-to-image', 'image-to-image', 'inpaint', 'outpaint'] as const)('Ag
     await switchTo('文生图'); expect(textPrompt().value).toBe('saved style, subject');
   }
 });
-it('手动修改冲突保留两份，选择字段后才应用', async () => {
-  setup(); await waitFor(() => expect(state.agent?.draft.basePrompt).toBe('saved style'));
-  const snapshot = state.agent!.draft;
-  fireEvent.change(textPrompt(), { target: { value: 'manual edit' } });
-  await act(async () => state.agent!.onFinalDraft({ ...snapshot, basePrompt: 'Agent edit' }));
-  expect(textPrompt().value).toBe('manual edit');
-  const dialog = screen.getByRole('dialog', { name: '查看助手草稿差异' });
-  // 差异默认只显示改动：删除的 manual 与新增的 Agent 分别标出，共用词按需展开。
-  expect(dialog.textContent).toContain('−manual'); expect(dialog.textContent).toContain('+Agent');
-  fireEvent.click(within(dialog).getByRole('checkbox', { name: '主体提示词' }));
-  expect((within(dialog).getByRole('checkbox', { name: '主体提示词' }) as HTMLInputElement).checked).toBe(false);
-  fireEvent.click(within(dialog).getByRole('button', { name: '应用选中修改' }));
-  expect(textPrompt().value).toBe('Agent edit');
-});
-
 it.each(['text-to-image', 'image-to-image', 'inpaint', 'outpaint'] as const)('Agent %s 提示词可撤回重做，回执来自真实应用且不生成', async mode => {
   const session = fallback(); session.activeMode = mode;
   saveLabWorkspaceSession(chain.id, session); setup();
@@ -2158,20 +2143,6 @@ it.each(['text-to-image', 'image-to-image', 'inpaint', 'outpaint'] as const)('Ag
   expect(() => state.agent!.onPromptChange(change, 'undo')).toThrow('未覆盖');
   expect(state.agent!.draft.basePrompt).toBe('later manual content');
   expect(state.startJob).not.toHaveBeenCalled();
-});
-
-it('Agent 审阅仅回传用户实际选择的提示词修改', async () => {
-  setup(); await waitFor(() => expect(state.agent?.draft.target?.mode).toBe('text-to-image'));
-  const before = structuredClone(state.agent!.draft), receipt = vi.fn();
-  const gate = vi.fn(async () => ({ versionId: 'review-before' }));
-  await act(async () => state.agent!.onFinalDraft({ ...before, basePrompt: 'chosen', negativePrompt: 'not chosen' }, true, receipt, gate));
-  expect(receipt).not.toHaveBeenCalled();
-  expect(gate).not.toHaveBeenCalled();
-  const dialog = screen.getByRole('dialog', { name: '查看助手草稿差异' });
-  fireEvent.click(within(dialog).getByRole('checkbox', { name: '负面提示词' }));
-  fireEvent.click(within(dialog).getByRole('button', { name: '应用选中修改' }));
-  await waitFor(() => expect(receipt).toHaveBeenCalledWith(before, expect.objectContaining({ basePrompt: 'chosen', negativePrompt: before.negativePrompt }), expect.objectContaining({ beforeVersionId: 'review-before' })));
-  expect(gate).toHaveBeenCalledExactlyOnceWith(before, expect.objectContaining({ basePrompt: 'chosen', negativePrompt: before.negativePrompt }));
 });
 
 it('Agent版本已应用但finish失败只报告记录错误，不重放页面修改', async () => {
@@ -2193,19 +2164,6 @@ it.each([false, true])('其他模式的助手草稿不会进入当前模式，�
   expect(screen.queryByRole('dialog', { name: '查看助手草稿差异' })).toBeNull();
   expect((screen.getByLabelText('编辑提示词') as HTMLInputElement).value).not.toBe('old target edit');
   await switchTo('文生图'); expect(textPrompt().value).toBe('saved style, subject');
-});
-
-it('助手审阅只在原目标展示，切模式保留提议与人工内容', async () => {
-  setup(); await waitFor(() => expect(state.agent?.draft.target?.mode).toBe('text-to-image'));
-  const snapshot = state.agent!.draft;
-  fireEvent.change(textPrompt(), { target: { value: 'manual edit' } });
-  await act(async () => state.agent!.onFinalDraft({ ...snapshot, basePrompt: 'Agent edit' }, true));
-  expect(screen.getByRole('dialog', { name: '查看助手草稿差异' })).toBeTruthy();
-  await switchTo('图生图');
-  expect(screen.queryByRole('dialog', { name: '查看助手草稿差异' })).toBeNull();
-  await switchTo('文生图');
-  expect(textPrompt().value).toBe('manual edit');
-  expect(screen.getByRole('dialog', { name: '查看助手草稿差异' }).textContent).toContain('+Agent');
 });
 
 it.each(['text-to-image', 'image-to-image', 'inpaint', 'outpaint'] as const)('完全访问下 Agent %s 的免费、付费、预算不足和排队请求直接生成', async mode => {
