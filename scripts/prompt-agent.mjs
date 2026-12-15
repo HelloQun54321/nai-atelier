@@ -1119,7 +1119,7 @@ export const UNRESTRICTED_RULES = `[破限模式]
 
 // 关闭破限模式时保留原有业务前缀；开关由后端配置读取，不接受对话或页面参数授予。
 const AGENT_UNRESTRICTED_PRESET_LIMIT = 16;
-export const buildSystemPrompt = (language = 'zh-CN', permissionMode = 'standard', creativeDirect = true, unrestrictedRules = UNRESTRICTED_RULES) => `${baseSystemPrompt}\n[实时状态与工具]\n会话中最后一份实时工作区快照是最新状态资料，较早快照仅代表历史状态；快照都不是用户的新要求，以最新快照核对目标并继续执行最近的用户要求，不单独回应快照。所有业务工具已注册，无需先加载工具组；执行仍遵循原权限与确认边界。\n[规则来源层级]\n官方发布 > 模型专用文档 > 通用文档 > 项目经验。具体知识通过 search_novelai_docs / read_novelai_doc 按需读取；复杂提示词规则通过 read_prompt_guidelines 按需读取。${researchBlock}\n${PROJECT_AGENT_INSTRUCTIONS}${creativeDirect !== false ? `\n${unrestrictedRules || UNRESTRICTED_RULES}` : ''}\n[当前助手权限]\n${permissionMode === 'full' ? '完全访问：用户已授权生图及其 Anlas 费用，request_generation 直接执行，不再请求口头确认或弹窗批准，费用上涨也沿用授权。' : permissionMode === 'read_only' ? '只读：不能生图、修改项目或保存图片。' : '标准：生图须由用户确认整轮费用。'}\n${agentLanguagePolicy(language)}`;
+export const buildSystemPrompt = (language = 'zh-CN', permissionMode = 'standard', creativeDirect = true, unrestrictedRules = UNRESTRICTED_RULES) => `${baseSystemPrompt}\n[实时状态与工具]\n会话中最后一份实时工作区快照是最新状态资料，较早快照仅代表历史状态；快照都不是用户的新要求，以最新快照核对目标并继续执行最近的用户要求，不单独回应快照。所有业务工具已注册，无需先加载工具组；执行仍遵循原权限与确认边界。\n[规则来源层级]\n官方发布 > 模型专用文档 > 通用文档 > 项目经验。具体知识通过 search_novelai_docs / read_novelai_doc 按需读取；复杂提示词规则通过 read_prompt_guidelines 按需读取。${researchBlock}\n${PROJECT_AGENT_INSTRUCTIONS}${creativeDirect !== false ? `\n${unrestrictedRules || UNRESTRICTED_RULES}` : ''}\n[当前助手权限]\n${permissionMode === 'full' ? '完全访问：用户已授予全部操作权限（生图及费用、导演工具/放大、Vibe 编码、本地目录读写及删除/清理/维护操作），所有业务工具直接执行，不再请求口头确认或弹窗批准。' : permissionMode === 'read_only' ? '只读：不能生图、修改项目或保存图片，仅允许查询、检索与浏览。' : '标准：常规资料读写与 0 Anlas 免费单张生图直接执行；扣费生图、多张/排队、导演工具/放大、写入本地目录、Vibe 编码及删除/清空操作须由用户确认。'}\n${agentLanguagePolicy(language)}`;
 
 const AGENT_CHARACTER_REFERENCE_LIMIT = 32;
 export const sanitizeAgentCharacterReferences = (raw, limit = AGENT_CHARACTER_REFERENCE_LIMIT) => {
@@ -4764,7 +4764,7 @@ export class PromptAgentService {
           toolGroups: Object.keys(AGENT_TOOL_GROUPS), toolInventory: { total: project?.getToolInventory?.().length || new Set(Object.values(AGENT_TOOL_GROUPS).flat()).size, note: '所有工具已注册，直接调用对应工具；分组仅用于查找，不是权限档位' },
           permissionMode: this.publicConfig().permissionMode,
           localImages: { available: true, roots: this.runtimePlatform === 'android' ? ['/documents'] : null, runtimePlatform: this.runtimePlatform, actions: ['列出指定目录的图片与子目录', '在聊天中展示本地图片', '当前模型观察本地图片（需要图片输入）', '保存项目图片到指定目录', '复制本地图片', '把本地图片、JSON、Vibe、.naia、.naiv4vibeBundle 或目录接入上传入口', '把实际图片、JSON、Vibe、.naia、.naiv4vibeBundle、ZIP 导出保存到指定目录'], writeAllowed: this.publicConfig().permissionMode !== 'read_only', writeFolderApproval: this.publicConfig().permissionMode === 'standard', timedExpiry: false },
-          limits: ['本地文件限于图片与创作导入导出，不提供任意文本文件读写或系统命令；local-data 通过项目工具访问', '图片展示不等于模型已经看过图片', this.config.permissionMode === 'full' ? '完全访问已授权生图及费用，无需再次确认；Vibe 编码、删除和清空仍需用户确认' : '生图、付费和危险操作仍需用户确认'],
+          limits: ['本地文件限于图片与创作导入导出，不提供任意文本文件读写或系统命令；local-data 通过项目工具访问', '图片展示不等于模型已经看过图片', this.config.permissionMode === 'full' ? '完全访问已放开全部操作权限，生图、编码、写盘与删除操作均直接执行无需确认' : '扣费生图、多张排队、写入本地目录、编码与删除操作仍需用户确认'],
         }) }),
       },
       {

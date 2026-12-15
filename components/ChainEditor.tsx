@@ -3143,7 +3143,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             })) return stop('用户取消了生图请求', 'user_cancelled', 'cancelled');
         } else if (!perUseChannel && !fullAccess && editCost > 0 && anlasBudget.remaining <= 0) {
             if (!await confirmAction({ rememberKey: 'generation.edit-budget', rememberScope: confirmationCostScope(submitKey, editCost, 1, anlasBudget.remaining, request.operation), title: 'Anlas 预算已用尽', message: `本次图片编辑预计消耗 ${editCost} Anlas，继续将透支本地预算线。`, confirmLabel: `仍要消耗 ${editCost} 点`, tone: 'danger' })) return stop('用户取消了生图请求', 'user_cancelled', 'cancelled');
-        } else if (!perUseChannel && !fullAccess && (editCost > 0 || options?.agent) && !await confirmAction({ rememberKey: 'generation.edit', rememberScope: confirmationCostScope(submitKey, editCost, 1, anlasBudget.remaining, request.operation), title: '确认图片编辑', message: [t('本次预计消耗 {0} Anlas。', [editCost]), ...(editCost > anlasBudget.remaining ? [t('⚠ 剩余预算 {0} 点不足以覆盖本次消耗。', [anlasBudget.remaining])] : [])].join('\n\n'), confirmLabel: editCost > 0 ? `消耗 ${editCost} 点并生成` : '仍要生成' })) return stop('用户取消了生图请求', 'user_cancelled', 'cancelled');
+        } else if (!perUseChannel && !fullAccess && editCost > 0 && !await confirmAction({ rememberKey: 'generation.edit', rememberScope: confirmationCostScope(submitKey, editCost, 1, anlasBudget.remaining, request.operation), title: '确认图片编辑', message: [t('本次预计消耗 {0} Anlas。', [editCost]), ...(editCost > anlasBudget.remaining ? [t('⚠ 剩余预算 {0} 点不足以覆盖本次消耗。', [anlasBudget.remaining])] : [])].join('\n\n'), confirmLabel: `消耗 ${editCost} 点并生成` })) return stop('用户取消了生图请求', 'user_cancelled', 'cancelled');
         generationInFlightRef.current = true;
         if (mountedRef.current) {
             setIsGenerating(true);
@@ -3730,10 +3730,10 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                     confirmLabel: cost > 0 ? `消耗约 ${totalCost} 点，生成 ${count} 张` : `生成 ${count} 张`,
                     ...(totalCost > anlasBudget.remaining ? { tone: 'danger' as const } : {}),
                 })) throw agentOperationError('用户取消了生图请求', 'user_cancelled', 'cancelled');
-            } else if (!fullAccess && !await confirmAction({ rememberKey: 'agent.generation', rememberScope: confirmationCostScope(submitKey, cost, 1, anlasBudget.remaining, draft.params.model),
+            } else if (!fullAccess && cost > 0 && !await confirmAction({ rememberKey: 'agent.generation', rememberScope: confirmationCostScope(submitKey, cost, 1, anlasBudget.remaining, draft.params.model),
                 title: '助手已准备好生图',
                 message: `${reason ? `${reason}\n\n` : ''}预计本次${formatGenerationCostLabel(cost, draft.params.model)}。确认后才会提交给 NovelAI。${cost > anlasBudget.remaining ? `\n\n⚠ 剩余预算 ${anlasBudget.remaining} 点不足以覆盖本次消耗。` : ''}`,
-                confirmLabel: cost > 0 ? `消耗 ${cost} 点并生成` : '确认生成一张',
+                confirmLabel: `消耗 ${cost} 点并生成`,
             })) throw agentOperationError('用户取消了生图请求', 'user_cancelled', 'cancelled');
             return await submitTextToImageJob(structuredClone(draft), count, cost, { agent: true, autoApproveCost: fullAccess, placement, onApproved: approve, keyOverride: poolCheck.pooled ? submitKey : undefined });
         };

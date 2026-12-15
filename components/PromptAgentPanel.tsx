@@ -952,8 +952,9 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
               const isHistoryMove = ['delete_history', 'clear_history', 'cleanup_history'].includes(patch.action);
               const isHistoryRestore = patch.action === 'restore_history';
               const isHistoryPurge = patch.action === 'purge_history';
-              // 永久删除每次单独确认，绝不能继承移入或当日通用删除授权。
-              const accepted = await confirmAction({ ...(isHistoryPurge ? {} : { rememberKey: `agent.project.${patch.action}`, rememberScope: isEncoding ? confirmationCostScope(approvalKey, encodingCost, 1, Number.POSITIVE_INFINITY, [patch.payload?.model, patch.payload?.informationExtracted]) : isLocalAccess ? [approvalKey, patch.payload] : patch.payload }), title: patch.title, message: patch.consequence, confirmLabel: isHistoryMove ? '移入回收站' : isHistoryPurge ? '永久删除，无法恢复' : isHistoryRestore ? '恢复所选历史' : isEncoding ? Number.isFinite(encodingCost) ? `消耗 ${encodingCost} Anlas 并生成` : '确认费用并生成' : isLocalAccess ? patch.payload?.access === 'write' ? '允许保存' : '允许读取' : '确认执行', ...(isEncoding || isLocalAccess ? {} : { tone: 'danger' as const }) });
+              const fullAccess = (await promptAgentService.getConfig().catch(() => null))?.permissionMode === 'full';
+              // 完全访问模式直接放行全部项目操作（含编码、删除、清空、写盘等）；标准模式继续弹窗确认。
+              const accepted = fullAccess ? true : await confirmAction({ ...(isHistoryPurge ? {} : { rememberKey: `agent.project.${patch.action}`, rememberScope: isEncoding ? confirmationCostScope(approvalKey, encodingCost, 1, Number.POSITIVE_INFINITY, [patch.payload?.model, patch.payload?.informationExtracted]) : isLocalAccess ? [approvalKey, patch.payload] : patch.payload }), title: patch.title, message: patch.consequence, confirmLabel: isHistoryMove ? '移入回收站' : isHistoryPurge ? '永久删除，无法恢复' : isHistoryRestore ? '恢复所选历史' : isEncoding ? Number.isFinite(encodingCost) ? `消耗 ${encodingCost} Anlas 并生成` : '确认费用并生成' : isLocalAccess ? patch.payload?.access === 'write' ? '允许保存' : '允许读取' : '确认执行', ...(isEncoding || isLocalAccess ? {} : { tone: 'danger' as const }) });
               if (!accepted) {
                 await promptAgentService.control(activeSessionId, 'confirm', patch.requestId, { requestId: patch.requestId, accepted: false }).catch(() => {});
                 setMessages(previous => [...previous, { id: createUuid(), role: 'agent', text: isLocalAccess ? '未开放该图片目录。' : '已取消该项目操作，没有修改数据。' }]);
@@ -990,7 +991,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
                   setMessages(previous => [...previous, { id: createUuid(), role: 'error', text: partial ? `该项目操作仅部分完成：已完成 ${receipt?.completedCount ?? '未知'} 项，失败 ${receipt?.failedCount ?? '未知'} 项。` : receipt?.error || '该项目操作未完成，请核对实际结果。' }]);
                   return;
                 }
-                setMessages(previous => [...previous, { id: createUuid(), role: 'agent', text: patch.action === 'grant_local_image_folder' ? `已允许本次对话${patch.payload?.access === 'write' ? '保存图片到' : '读取图片目录'}：${String(patch.payload?.directory || '')}。` : '已在你确认后完成该项目操作。' }]);
+                setMessages(previous => [...previous, { id: createUuid(), role: 'agent', text: patch.action === 'grant_local_image_folder' ? `已允许本次对话${patch.payload?.access === 'write' ? '保存图片到' : '读取图片目录'}：${String(patch.payload?.directory || '')}。` : fullAccess ? '已在完全访问权限下自动完成该项目操作。' : '已在你确认后完成该项目操作。' }]);
               } catch (error) {
                 const result = agentGenerationFailure(error);
                 if (approved) await promptAgentService.control(activeSessionId, 'finalize', patch.requestId, { requestId: patch.requestId, success: false, result }).catch(() => {});

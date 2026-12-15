@@ -10,14 +10,14 @@ import { getSupportedThinkingLevels, InMemoryCredentialStore } from '@earendil-w
 import { createAgentThinkingMap } from '../../services/agentThinking.mjs';
 
 test('助手生图规则和能力回执跟随真实权限，完全访问不再索要口头或弹窗确认', () => isolated(async service => {
-  assert.match(buildSystemPrompt('zh-CN', 'full'), /完全访问：用户已授权生图及其 Anlas 费用/);
+  assert.match(buildSystemPrompt('zh-CN', 'full'), /完全访问：用户已授予全部操作权限/);
   assert.match(buildSystemPrompt('zh-CN', 'full'), /不再请求口头确认或弹窗批准/);
-  assert.match(buildSystemPrompt(), /标准：生图须由用户确认整轮费用/);
+  assert.match(buildSystemPrompt(), /标准：常规资料读写与 0 Anlas 免费单张生图直接执行/);
   assert.match(buildSystemPrompt('zh-CN', 'read_only'), /只读：不能生图/);
   const tools = service.createTools({ params: {} }, {}, () => {}, {});
   const caps = tools.find(tool => tool.name === 'get_agent_capabilities');
   service.config.permissionMode = 'full';
-  assert.ok(JSON.parse((await caps.execute('id', {})).content[0].text).limits.includes('完全访问已授权生图及费用，无需再次确认；Vibe 编码、删除和清空仍需用户确认'));
+  assert.ok(JSON.parse((await caps.execute('id', {})).content[0].text).limits.includes('完全访问已放开全部操作权限，生图、编码、写盘与删除操作均直接执行无需确认'));
   service.config.permissionMode = 'read_only';
   await assert.rejects(tools.find(tool => tool.name === 'request_generation').execute('id', {}), /只读/);
 }));
@@ -184,7 +184,7 @@ test('破限模式进入真实 Pi 请求，切换只影响下一次任务，客�
     await service.run({ sessionId: session.id, message: 'synthetic second request', draft: { params: {} }, context: { clientSettings: { creativeDirect: true } } }, () => {});
     assert.ok(!requests[2].messages[0].content.includes('synthetic custom rules'));
     assert.deepEqual(requests[2].tools, requests[0].tools);
-    assert.match(requests[2].messages[0].content, /标准：生图须由用户确认整轮费用/);
+    assert.match(requests[2].messages[0].content, /标准：常规资料读写与 0 Anlas 免费单张生图直接执行/);
     assert.match(requests[2].messages[0].content, /不得要求或泄露 API Key/);
     const history = JSON.stringify(await service.readSession(session.id));
     assert.ok(history.includes('synthetic first request'));

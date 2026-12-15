@@ -252,16 +252,21 @@ const App = () => {
         });
         return res;
       }
+      const permissionMode = (await promptAgentService.getConfig().catch(() => null))?.permissionMode || 'standard';
+      if (permissionMode === 'read_only') throw new Error('当前为只读权限，不能执行图片后处理');
+      const fullAccess = permissionMode === 'full';
       const key = agentApiKey();
       if (!key) throw new Error('请先在全局设置中配置 NovelAI API Key');
       const historyId = typeof args.historyId === 'string' ? args.historyId.trim() : '';
       const label = action === 'upscale' ? '独立 2× 高清放大' : `导演工具（${String(args.reqType || '')}）`;
-      const confirmed = await confirmAction({
-        title: `确认执行${label}？`,
-        message: String(args.reason || `将使用当前 NovelAI 账号执行${label}，可能消耗 Anlas。`),
-        confirmLabel: '确认执行',
-      });
-      if (!confirmed) throw new Error('用户取消了图片后处理');
+      if (!fullAccess) {
+        const confirmed = await confirmAction({
+          title: `确认执行${label}？`,
+          message: String(args.reason || `将使用当前 NovelAI 账号执行${label}，可能消耗 Anlas。`),
+          confirmLabel: '确认执行',
+        });
+        if (!confirmed) throw new Error('用户取消了图片后处理');
+      }
       if (action === 'upscale') {
         if (!historyId) throw new Error('独立 2× 高清放大必须提供 historyId');
         const response = await fetch('/api/nai/upscale', {
@@ -317,9 +322,24 @@ const App = () => {
     },
   });
   useAgentCommand({
+    name: 'list_artist_favorites',
+    label: '读取画师收藏',
+    description: '只读查询用户收藏库中的画师偏好列表。',
+    parameters: { type: 'object', properties: {} },
+    readOnly: true,
+    scope: agentViewScope,
+    execute: async () => {
+      await ensureCollection();
+      const favorites = collectionSnapshot()
+        .filter(item => !item.archived && item.sourceType === 'artist')
+        .map(item => ({ id: item.id, tag: item.sourceId || item.title, title: item.title }));
+      return { count: favorites.length, items: favorites };
+    },
+  });
+  useAgentCommand({
     name: 'artist_favorites_command',
-    label: '读写画师收藏',
-    description: '读取、添加或移除用户收藏库中的画师偏好。',
+    label: '修改画师收藏',
+    description: '添加或移除用户收藏库中的画师偏好。',
     parameters: { type: 'object', properties: {} },
     scope: agentViewScope,
     execute: async args => {
@@ -369,6 +389,30 @@ const App = () => {
     readOnly: true,
     scope: agentViewScope,
     execute: () => getPromptTidyState(),
+  });
+  useAgentCommand({
+    name: 'read_content_roll_state',
+    label: '读取一键内容 Roll 状态',
+    description: '只读查询提示词库一键内容 Roll 当前状态。',
+    parameters: { type: 'object', properties: {} },
+    readOnly: true,
+    scope: agentViewScope,
+    execute: async () => {
+      const live = await new Promise<{ handled: boolean; result?: unknown }>(resolve => {
+        let settled = false;
+        const done = (result: unknown) => { if (!settled) { settled = true; resolve({ handled: true, result }); } };
+        window.dispatchEvent(new CustomEvent('nai-agent-content-roll', { detail: { action: 'get_roll_state', resolve: done } }));
+        window.setTimeout(() => { if (!settled) { settled = true; resolve({ handled: false }); } }, 400);
+      });
+      if (live.handled) return live.result;
+      const result = drawContentRoll({ chains, seed: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}` });
+      return {
+        headless: true,
+        action: 'get_roll_state',
+        seed: result.seed,
+        picks: Object.fromEntries(Object.entries(result.picks).map(([k, row]) => [k, { id: row.id, name: row.name, text: row.text }])),
+      };
+    },
   });
   useAgentCommand({
     name: 'content_roll_command',

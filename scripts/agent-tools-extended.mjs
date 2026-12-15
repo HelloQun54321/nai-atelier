@@ -394,7 +394,11 @@ export function createExtendedAgentTools({
       }),
       execute: async (_id, args) => {
         const payload = args.payload && typeof args.payload === 'object' ? args.payload : {};
-        if (['get_roll_state', 'draw', 'reroll_slot', 'toggle_lock', 'apply_to_lab', 'save_combination', 'convert_to_chain'].includes(args.action)) {
+        if (args.action === 'get_roll_state') {
+          const res = await requirePage('read_content_roll_state', {});
+          return { content: jsonText(res), details: res };
+        }
+        if (['draw', 'reroll_slot', 'toggle_lock', 'apply_to_lab', 'save_combination', 'convert_to_chain'].includes(args.action)) {
           const res = await requirePage('content_roll_command', { action: args.action, ...(args.slotId ? { slotId: args.slotId } : {}), ...(args.name ? { name: args.name } : {}), ...payload });
           if (['save_combination', 'convert_to_chain'].includes(args.action)) changed('chains');
           return { content: jsonText(res), details: res };
@@ -522,7 +526,7 @@ export function createExtendedAgentTools({
             return { content: jsonText(res), details: res };
           }
           case 'get_artist_favorites': {
-            const res = await requirePage('artist_favorites_command', { action: 'list' });
+            const res = await requirePage('list_artist_favorites', {});
             return { content: jsonText(res), details: res };
           }
           case 'set_artist_favorite': {
