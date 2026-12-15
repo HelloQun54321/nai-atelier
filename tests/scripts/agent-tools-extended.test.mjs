@@ -172,3 +172,28 @@ test('只读权限放行扩展只读动作并拦截写动作，确认执行器�
   await executeExtendedConfirmedProjectAction('purge_recycle_bin_all', '', {}, project);
   assert.ok(calls.some(c => c.path === '/api/local-history/recycle-bin/purge-all' && c.method === 'POST'));
 });
+
+test('禁止 update_chain 对当前正在打开编辑的风格串自动落盘保存，显式 saveOpenChain 才放行', async () => {
+  const svc = createSvc('full');
+  const putCalls = [];
+  const draft = { target: { chainId: 'chain-open-1', name: '极品家丁-NTL', mode: 'text-to-image', fingerprint: 'fp' }, basePrompt: '1girl', subjectPrompt: '', negativePrompt: '', modules: [], params: {} };
+  const tools = Object.fromEntries(svc.createTools(draft, { clientSettings: {} }, () => {}, {
+    requestJson: async (path, options) => {
+      if (path === '/api/chains/chain-open-1' && !options) return { item: { id: 'chain-open-1', name: '极品家丁-NTL', basePrompt: '1girl', updatedAt: 1 } };
+      if (path === '/api/chains/chain-open-1' && options?.method === 'PUT') {
+        putCalls.push(options.body);
+        return { ok: true };
+      }
+      return {};
+    },
+  }, { imageInput: true }).map(t => [t.name, t]));
+
+  await assert.rejects(
+    () => tools.update_chain.execute('1', { id: 'chain-open-1', basePrompt: '1girl, uncensored' }),
+    /禁止修改后自动保存到数据库/,
+  );
+  assert.equal(putCalls.length, 0);
+
+  await tools.update_chain.execute('2', { id: 'chain-open-1', basePrompt: '1girl, uncensored', saveOpenChain: true });
+  assert.equal(putCalls.length, 1);
+});

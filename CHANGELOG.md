@@ -1,4 +1,7 @@
 ## 2026-12-15
+- 修复多标签页下创作助手绑错后台草稿的问题，并严禁修改当前风格串后自动落盘保存（`services/agentHostRegistry.ts`、`components/chain/PresetSourceBadges.tsx`、`App.tsx`、`components/ChainEditor.tsx`、`components/chain/ChainEditorHeader.tsx`、`services/agentWorkspace.ts`、`scripts/prompt-agent.mjs`、`PROJECT_AGENT.md`）：
+  - **创作助手全局单活宿主跟随当前前景页**：将原本分散挂载在各个 KeepAlive `ChainEditor` 中的 Portal 面板收归至 `App.tsx` 顶层唯一的 `GlobalPromptAgentHost`，实时自动绑定当前 `labActive === true` 的风格串或实验室编辑器，彻底根治切换标签页后助手仍读到后台默认 `V4.5 Full / 832×1216` 草稿或面板重叠的问题；
+  - **严禁助手修改后自动保存风格串**：`update_chain` 拦截对当前打开编辑中 `chainId` 的隐式落盘（仅用户明确要求保存并传 `saveOpenChain: true` 才放行），页面工具 `operate_current_page` 禁止点击编辑器保存按钮，草稿应用后仅填入输入框并标记未保存状态，由用户自行决定是否保存。
 - 调整创作助手三档权限边界并修复只读子命令误拦（`scripts/prompt-agent.mjs`、`scripts/agent-tools-extended.mjs`、`components/AgentPermissionSelect.tsx`、`components/PromptAgentPanel.tsx`、`components/ChainEditor.tsx`、`App.tsx`）：
   - **默认「标准」档（`standard`）**：常规资料读写与 `0 Anlas` 免费单张文生图/图片编辑直接免确认执行；扣费生图、超预算、连续多张/排队、导演工具/独立放大、写入本地目录、Vibe 编码及删除/清空等高危操作继续弹窗确认；
   - **「完全访问」档（`full`）**：彻底放开所有确认限制——生图及费用、导演工具/独立放大、Vibe 编码、本地目录读写以及删除/归档/清空回收站/批量维护操作均免弹窗自动执行，并同步更新权限菜单文案与系统提示词；

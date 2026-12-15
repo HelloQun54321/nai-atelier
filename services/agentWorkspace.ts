@@ -352,7 +352,10 @@ export const operateAgentPage = async (operation: AgentPageOperation, signal?: A
       result = { image: await captureImage(element), label: descriptor.label };
     } else if (action === 'drag') await dragControl(element, operation.delta, signal);
     else if (action === 'double_click') element.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
-    else if (action === 'click') element.click();
+    else if (action === 'click') {
+      if (element.dataset.agentAction === 'save-chain') throw new Error('禁止创作助手自动点击保存风格串按钮；修改已停留在未保存草稿中，请由用户自行决定是否保存');
+      element.click();
+    }
     else if (action === 'fill') {
       const value = String(operation.value ?? ''); if (value.length > 100_000) throw new Error('输入过长，请使用提示词业务工具');
       writableValue(element, value); if (operation.commit !== false) element.blur();

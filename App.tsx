@@ -82,6 +82,7 @@ import { InlineSpinner, PageSpinner, ToolbarButton } from './components/DesignSy
 import { consumePendingChunkReloadView, setActiveViewForChunkRecovery } from './services/chunkReload';
 import { imageTaggerService, taggerReadinessIssue } from './services/imageTaggerService';
 import { promptAgentService } from './services/promptAgent';
+import { GlobalPromptAgentHost } from './components/chain/PresetSourceBadges';
 
 const loadChainEditor = () => import('./components/ChainEditor');
 const loadArtistLibrary = () => import('./components/ArtistLibrary');
@@ -2634,6 +2635,7 @@ const App = () => {
           {libraryDirectories && libraryDirectoriesOpen && <PromptLibraryDirectoryDialog key={libraryDirectoryEditingId || 'create'} state={libraryDirectories} editingId={libraryDirectoryEditingId} initialParentId={libraryDirectoryCreateParent} onClose={() => setLibraryDirectoriesOpen(false)} onSave={savePromptLibraryDirectories} onReload={reloadLibraryDirectories} />}
         </Suspense>
       </Layout>
+      <GlobalPromptAgentHost />
       </PromptLibraryContext.Provider>
     </div>
   );

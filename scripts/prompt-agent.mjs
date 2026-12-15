@@ -5349,10 +5349,14 @@ export class PromptAgentService {
         },
       },
       {
-        name: 'update_chain', label: '更新风格串、角色或提示词库条目', description: '更新已有风格串、自定义角色或提示词库条目的业务字段。id必须来自项目搜索；封面可用 coverHistoryId 直接指定历史图。',
-        parameters: Type.Object({ id: Type.String(), name: Type.Optional(Type.String()), description: Type.Optional(Type.String()), basePrompt: Type.Optional(Type.String()), subjectPrompt: Type.Optional(Type.String()), negativePrompt: Type.Optional(Type.String()), tags: Type.Optional(Type.Array(Type.String())), modules: Type.Optional(Type.Array(Type.Object({ name: Type.String(), content: Type.String(), isActive: Type.Optional(Type.Boolean()), position: Type.Optional(Type.Union([Type.Literal('pre'), Type.Literal('post')])) }))), params: Type.Optional(Type.Any()), variableValues: Type.Optional(Type.Any()), guestHidden: Type.Optional(Type.Boolean()), coverHistoryId: Type.Optional(Type.String()) }),
+        name: 'update_chain', label: '更新风格串、角色或提示词库条目', description: '更新已有风格串、自定义角色或提示词库条目的持久化记录。注意：修改当前正在打开编辑的风格串/角色提示词、角色或参数时，必须使用 update_prompts / set_characters / set_generation_params 仅改草稿，严禁自动保存到数据库；只有用户明确要求保存/覆盖当前风格串时，才允许传 saveOpenChain: true。id必须来自项目搜索；封面可用 coverHistoryId 直接指定历史图。',
+        parameters: Type.Object({ id: Type.String(), saveOpenChain: Type.Optional(Type.Boolean({ description: '仅当目标 id 正是当前打开编辑的风格串且用户明确要求持久化保存时才可设为 true' })), name: Type.Optional(Type.String()), description: Type.Optional(Type.String()), basePrompt: Type.Optional(Type.String()), subjectPrompt: Type.Optional(Type.String()), negativePrompt: Type.Optional(Type.String()), tags: Type.Optional(Type.Array(Type.String())), modules: Type.Optional(Type.Array(Type.Object({ name: Type.String(), content: Type.String(), isActive: Type.Optional(Type.Boolean()), position: Type.Optional(Type.Union([Type.Literal('pre'), Type.Literal('post')])) }))), params: Type.Optional(Type.Any()), variableValues: Type.Optional(Type.Any()), guestHidden: Type.Optional(Type.Boolean()), coverHistoryId: Type.Optional(Type.String()) }),
         execute: async (_id, args) => {
-          const currentValue = await readProject(`/api/chains/${encodeURIComponent(text(args.id).slice(0, 200))}`);
+          const targetId = text(args.id).slice(0, 200);
+          if (draft?.target?.chainId && targetId === draft.target.chainId && args.saveOpenChain !== true) {
+            throw new Error('当前正在编辑此风格串，禁止修改后自动保存到数据库；请使用 update_prompts / set_characters / set_generation_params 仅修改编辑区草稿，由用户自行决定是否保存。仅在用户明确要求保存风格串时才传 saveOpenChain: true');
+          }
+          const currentValue = await readProject(`/api/chains/${encodeURIComponent(targetId)}`);
           const current = currentValue.item || currentValue;
           if (!current?.id) throw new Error('找不到要更新的风格串或自定义角色');
           const body = {};

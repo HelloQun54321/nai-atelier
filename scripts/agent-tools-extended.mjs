@@ -102,7 +102,7 @@ export function createExtendedAgentTools({
     {
       name: 'run_image_postprocess',
       label: '图片后处理（导演工具/放大/增强）',
-      description: '调用 NovelAI 官方导演工具（bg-removal 去背、lineart 线稿、sketch 草图、declutter 去杂、colorize 上色、emotion 表情转换）、独立 2× 高清放大（upscale）或 5 档一键增强（enhance）。所有后处理均通过当前页面携带用户 Key 并按当前权限/计费确认执行，不暴露 Key。',
+      description: '调用导演工具（去背/线稿/草图/去杂/上色/表情）、2× 放大或 5 档增强；走当前页面携带用户 Key 执行。',
       parameters: Type.Object({
         action: Type.Union([Type.Literal('director_tool'), Type.Literal('upscale'), Type.Literal('enhance')]),
         reqType: Type.Optional(Type.Union([Type.Literal('bg-removal'), Type.Literal('lineart'), Type.Literal('sketch'), Type.Literal('declutter'), Type.Literal('colorize'), Type.Literal('emotion')])),
@@ -139,7 +139,7 @@ export function createExtendedAgentTools({
     {
       name: 'manage_comic_studio',
       label: '管理漫画工坊',
-      description: '管理漫画书架作品、自定义气泡/边框/贴纸素材、漫画字体、AI 整页分镜编排与独立模型配置，以及调用漫画页内命令（如锚点）。删除操作必须确认。',
+      description: '管理漫画书架、自定义素材、漫画字体、AI 整页分镜编排与独立模型配置及漫画页命令。',
       parameters: Type.Object({
         action: Type.Union([
           Type.Literal('list_books'), Type.Literal('get_book'), Type.Literal('create_book'), Type.Literal('update_book'), Type.Literal('delete_book'),
@@ -246,7 +246,7 @@ export function createExtendedAgentTools({
     {
       name: 'query_creation_footprint',
       label: '读取创作足迹与统计',
-      description: '只读查询工坊的创作足迹统计、足迹图墙、资产使用统计、画师生成频次与周期分布。',
+      description: '只读查询创作足迹统计、图墙、资产用量与画师生成频次。',
       parameters: Type.Object({
         action: Type.Union([Type.Literal('history_stats'), Type.Literal('footprint_gallery'), Type.Literal('usage_stats'), Type.Literal('usage_assets'), Type.Literal('artist_usage')]),
         days: Type.Optional(Type.Integer({ minimum: 1, maximum: 3650 })),
@@ -281,7 +281,7 @@ export function createExtendedAgentTools({
     {
       name: 'browse_external_galleries',
       label: '浏览外部素材站（Danbooru/Pixiv/法典）',
-      description: '浏览 Danbooru 帖子与封面、Pixiv 连接状态/推荐流/收藏（收藏/取消收藏需确认）、所长法典（Codex）词条检索，并可将选定素材条目导入收藏库。',
+      description: '浏览 Danbooru、Pixiv、所长法典（Codex）并可导入收藏或修改 Pixiv 收藏。',
       parameters: Type.Object({
         action: Type.Union([
           Type.Literal('danbooru_posts'), Type.Literal('danbooru_covers'),
@@ -376,7 +376,7 @@ export function createExtendedAgentTools({
     {
       name: 'manage_content_roll',
       label: '管理一键内容 Roll 与提示词库关联',
-      description: '控制提示词库「一键内容 Roll」（读取状态、按 16 类用途抽取/单栏重抽/锁定/填入实验室/存组合/转风格串），以及管理提示词库封面模板、词条↔历史关联反查与重建、提示词库独立标签集、创建原文或组合记录。',
+      description: '控制提示词库一键内容 Roll，以及管理封面模板、词条↔历史关联、独立标签集与原文/组合。',
       parameters: Type.Object({
         action: Type.Union([
           Type.Literal('get_roll_state'), Type.Literal('draw'), Type.Literal('reroll_slot'), Type.Literal('toggle_lock'),
@@ -482,7 +482,7 @@ export function createExtendedAgentTools({
     {
       name: 'manage_artists_and_roll',
       label: '管理画师库与 Roll 串配置',
-      description: '搜索本地画师词库、读写画师收藏与屏蔽列表（blocklist）、读写画师样张模板、查询公共画师样张包，以及新建/编辑/删除 Roll 串记录与 Roll 预设。删除操作必须确认。',
+      description: '搜索本地画师词库，读写画师收藏/屏蔽列表/样张模板/公共样张包，以及管理 Roll 记录与预设。',
       parameters: Type.Object({
         action: Type.Union([
           Type.Literal('search_artists'), Type.Literal('get_artist_favorites'), Type.Literal('set_artist_favorite'),
@@ -607,7 +607,7 @@ export function createExtendedAgentTools({
     {
       name: 'manage_history_actions',
       label: '管理生成历史详情与状态',
-      description: '按 ID 读取单条活动历史的完整文本元数据（纯文字模型可用，支持分段续读）、标星/取消收藏历史图、绑定/解除历史来源风格串，或请求一键清空回收站（高危需确认）。',
+      description: '按 ID 读活动历史完整元数据（支持分段）、标星收藏、绑定/解绑来源风格串或清空回收站。',
       parameters: Type.Object({
         action: Type.Union([Type.Literal('get_detail'), Type.Literal('set_favorite'), Type.Literal('link_source'), Type.Literal('unlink_source'), Type.Literal('purge_recycle_bin_all')]),
         id: Type.Optional(Type.String()),
@@ -675,7 +675,7 @@ export function createExtendedAgentTools({
     {
       name: 'manage_chains_and_inspirations',
       label: '风格串/角色/收藏高级管理',
-      description: '风格串批量删除（需确认）、相似度查重、本机/收藏设封面、.naia 数据导出与导入、来源声明编辑；角色库多版本变体查询与内置角色覆写；收藏库批量更新/批量删除（需确认）、使用计数与独立收藏标签。',
+      description: '风格串批量删/查重/多源封面/.naia 导出导入/来源声明，角色变体与覆写，收藏批量改删与标签。',
       parameters: Type.Object({
         action: Type.Union([
           Type.Literal('bulk_delete_chains'), Type.Literal('find_duplicate_chains'),
@@ -856,7 +856,7 @@ export function createExtendedAgentTools({
     {
       name: 'manage_reference_assets',
       label: 'Vibe 与精准参考高级管理',
-      description: '导入/导出 .naiv4vibe 资产、查询 Vibe/精准参考被哪些风格串引用、删除单个 Vibe 编码变体（需确认）、读写精准参考多模式归属（character/style/costume/character_style），以及永久清理已归档参考资产（需确认）。',
+      description: 'Vibe 导入导出/引用反查/删编码变体，精准参考多模式归属读写，永久清理已归档参考。',
       parameters: Type.Object({
         action: Type.Union([
           Type.Literal('get_vibe_references'), Type.Literal('get_character_reference_references'),
@@ -937,7 +937,7 @@ export function createExtendedAgentTools({
     {
       name: 'manage_sillytavern_sync',
       label: '管理酒馆同步（插图8/柏宝绘）',
-      description: '查看和配置 SillyTavern 插图8（st-chatu8）与柏宝绘（st-baibai）桥接状态、同步偏好、历史扫描导入、手动同步及扩展安装（同步写入与安装扩展需确认）。',
+      description: '管理 SillyTavern 插图8（st-chatu8）与柏宝绘（st-baibai）桥接状态、偏好、历史扫描、同步与扩展安装。',
       parameters: Type.Object({
         bridge: Type.Union([Type.Literal('st-chatu8'), Type.Literal('st-baibai')]),
         action: Type.Union([Type.Literal('get_status'), Type.Literal('get_preferences'), Type.Literal('set_preferences'), Type.Literal('scan_history'), Type.Literal('sync_now'), Type.Literal('install_extension')]),
@@ -979,7 +979,7 @@ export function createExtendedAgentTools({
     {
       name: 'manage_appearance_and_presets',
       label: '外观预设与 AI 整理工具',
-      description: '管理共享外观预设 CRUD 与应用、读取 AI 整理预设，并可调用工坊内置单次 AI 能力（提示词分类 classify_prompts、整理 tidy_prompt、提取候选 extract_candidates、生成词库条/套组、读写词库系统提示词）。',
+      description: '管理共享外观预设、AI 整理预设，并调用分类/整理/提取/词库生成等单次 AI 能力。',
       parameters: Type.Object({
         action: Type.Union([
           Type.Literal('list_appearance_presets'), Type.Literal('save_appearance_preset'), Type.Literal('delete_appearance_preset'), Type.Literal('apply_appearance_preset'),
@@ -1058,7 +1058,7 @@ export function createExtendedAgentTools({
     {
       name: 'manage_system_maintenance',
       label: '系统维护、模型包与脱敏 Key 池',
-      description: '查看系统维护状态、本地备份状态/启动/配置/删除（写/删需确认）、存储与导出目录状态、桌面快捷方式、本地反推模型管理、公共画师样张包管理、媒体缓存状态/预热/清理、生成超时设置、局域网状态、Tag 词库删除（高危需确认），以及 NovelAI Key 保管箱与 Key 池的只读脱敏摘要（绝不返回明文 Key）。',
+      description: '管理系统维护、本地备份、存储路径、桌面快捷方式、反推模型、样张包、缓存、超时、词库删除及脱敏 Key 池只读摘要。',
       parameters: Type.Object({
         action: Type.Union([
           Type.Literal('maintenance_status'), Type.Literal('backup_status'), Type.Literal('backup_start'), Type.Literal('backup_config'), Type.Literal('backup_delete'),

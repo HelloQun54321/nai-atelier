@@ -3533,6 +3533,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         setModules(draft.modules);
         setActiveModules(Object.fromEntries(draft.modules.map(module => [module.id, module.isActive])));
         setParams(draft.params);
+        if (!isPlayground) markChange();
         return draft;
     };
     const applyGuardedAgentDraft = (proposed: PromptAgentDraft, onApplied?: AgentPromptApplied, beforeApply?: AgentPromptBeforeApply, restore = false) => {
@@ -4377,6 +4378,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
 
             <PromptAgentOverlayController
                 chainId={chain.id}
+                labActive={labActive}
                 openToken={agentOpenToken}
                 draft={currentAgentDraft()}
                 apiKey={apiKey}
