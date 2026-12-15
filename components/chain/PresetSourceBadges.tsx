@@ -75,21 +75,29 @@ export const PromptAgentOverlayController: React.FC<PromptAgentOverlayController
 }) => {
   useLanguage();
     const [open, setOpen] = useState(false);
+    // 首次打开后保持挂载，关闭时走完整侧栏滑出动效，避免 0ms 直接卸载导致生硬闪没。
+    const [mounted, setMounted] = useState(false);
 
     useEffect(() => {
-        if (openToken) setOpen(true);
+        if (openToken) {
+            setMounted(true);
+            setOpen(true);
+        }
     }, [openToken]);
 
     useEffect(() => {
         const handleOpen = (event: Event) => {
             const requestedChainId = (event as CustomEvent<{ chainId?: string }>).detail?.chainId;
-            if (requestedChainId === chainId) setOpen(true);
+            if (requestedChainId === chainId) {
+                setMounted(true);
+                setOpen(true);
+            }
         };
         window.addEventListener('nai-open-prompt-agent', handleOpen);
         return () => window.removeEventListener('nai-open-prompt-agent', handleOpen);
     }, [chainId]);
 
-    if (!open) return null;
+    if (!mounted && !open) return null;
 
     return (
         <React.Suspense fallback={null}><PromptAgentPanel

@@ -114,7 +114,15 @@ test('破限模式默认开启，严格校验开关，与权限原子保存且�
   assert.equal(service.publicConfig().creativeDirectRulesCustom, true);
   assert.ok(buildSystemPrompt('zh-CN', 'standard', true, service.publicConfig().creativeDirectRules).includes('自定义破限规则'));
   await assert.rejects(service.setCreativeDirectRules(1), /字符串/);
-  await assert.rejects(service.setCreativeDirectRules('x'.repeat(20001)), /过长/);
+  const longRule = '破限规则正文'.repeat(5000); // 30000 字符，不再受 2 万字限制
+  await service.setCreativeDirectRules(longRule);
+  assert.equal(service.publicConfig().creativeDirectRules, longRule);
+  assert.ok(buildSystemPrompt('zh-CN', 'standard', true, service.publicConfig().creativeDirectRules).includes(longRule));
+  await service.saveCreativeDirectPresets([{ id: 'long-preset', name: '超长破限预设', content: longRule }]);
+  assert.equal(service.publicConfig().creativeDirectPresets[0].content.length, longRule.length);
+  await service.saveCreativeDirectPresets([]);
+  await service.saveComicStoryboardConfig({ creativeDirectRuleSource: 'custom', creativeDirectCustomRules: longRule });
+  assert.equal(service.publicComicStoryboardConfig().creativeDirectCustomRules, longRule);
   await service.setCreativeDirectRules('');
   assert.equal(service.publicConfig().creativeDirectRules, UNRESTRICTED_RULES);
   assert.equal(service.publicConfig().creativeDirectRulesCustom, false);

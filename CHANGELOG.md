@@ -1,4 +1,7 @@
 ## 2026-12-15
+- 移除创作助手与漫画自定义破限规则的 20,000 字符上限，并为创作助手侧边栏补齐丝滑推拉动效（`scripts/prompt-agent.mjs`、`scripts/media-gateway.mjs`、`components/chain/PresetSourceBadges.tsx`、`components/PromptAgentPanel.tsx`、`index.css`）：
+  - **取消破限规则字数上限**：移除 `AGENT_UNRESTRICTED_RULES_LIMIT` 对创作助手自定义破限正文、破限规则库预设及漫画专用破限规则的 2 万字拦截，并将网关对应配置/测试接口的请求体上限放宽至 `16 MB` / `32 MB`，超长自定义规则可完整保存并原样注入；
+  - **创作助手侧栏丝滑弹出与收起**：首次打开后保持面板挂载并先以收起态绘制首帧，移除覆盖 `transform`/`opacity` 的 `transition-[width,height,border-radius]` 冲突类，使首次打开、二次打开与关闭均走统一 `220ms cubic-bezier(.2, .8, .2, 1)` 滑入/滑出动效，并与左侧工作区 `margin-right` 推拉及 `sidebarTransition` 瀑布流稳定锁同步联动（手动拖拽调宽时自动关闭过渡避免滞后，尊重减少/关闭动效设置）。
 - 全面升级提示词输入框与翻译单元区的自由输入、隐藏删除、拖拽重排与液态玻璃视觉（`components/TagAutocompleteTextarea.tsx`、`services/tagTranslations.ts`、`services/promptTags.mjs`、`components/themeDetails.css`、`index.css`、`locales/messages.json`）：
   - **中文逗号自动转英文**：开启 Tag 辅助时，文本框与单元区输入自动将中文逗号 `，` 替换为英文 `,`（保护双引号内的画面台词文本及输入法组字过程，不偏移光标）；
   - **单元区自由连续输入与显性插入缝**：空提示词下常驻轻量单行单元入口；键入顶层逗号或按回车自动补齐 `, ` 并保持光标连续输入（空回车 / `Esc` 收起），空草稿按 `Backspace` 回删前词、左右方向键移动插入点，双击删空回车即删除；补齐权重组开头与结尾插入缝，并在悬停/聚焦/拖拽时显露细竖线光标；

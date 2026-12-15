@@ -4908,12 +4908,12 @@ const serveDistFile = async (req, res, url) => {
         }
         if (url.pathname === '/api/prompt-agent/creative-direct-rules') {
           if (req.method !== 'PUT') return sendJson(res, 405, { error: 'Method not allowed' });
-          const body = JSON.parse((await readRequestBody(req, 128 * 1024)).toString('utf8') || '{}');
+          const body = JSON.parse((await readRequestBody(req, 16 * 1024 * 1024)).toString('utf8') || '{}');
           return sendJson(res, 200, await promptAgent.setCreativeDirectRules(body?.rules));
         }
         if (url.pathname === '/api/prompt-agent/creative-direct-presets') {
           if (req.method !== 'PUT') return sendJson(res, 405, { error: 'Method not allowed' });
-          const body = JSON.parse((await readRequestBody(req, 512 * 1024)).toString('utf8') || '{}');
+          const body = JSON.parse((await readRequestBody(req, 32 * 1024 * 1024)).toString('utf8') || '{}');
           return sendJson(res, 200, await promptAgent.saveCreativeDirectPresets(body?.presets));
         }
         if (url.pathname === '/api/prompt-agent/model-creative-direct') {
@@ -5063,7 +5063,7 @@ const serveDistFile = async (req, res, url) => {
         if (url.pathname === '/api/prompt-agent/comic-storyboard/config') {
           if (req.method === 'GET') return sendJson(res, 200, promptAgent.publicComicStoryboardConfig());
           if (req.method === 'PUT') {
-            const body = JSON.parse((await readRequestBody(req, 256 * 1024)).toString('utf8') || '{}');
+            const body = JSON.parse((await readRequestBody(req, 16 * 1024 * 1024)).toString('utf8') || '{}');
             return sendJson(res, 200, await promptAgent.saveComicStoryboardConfig(body));
           }
           return sendJson(res, 405, { error: 'Method not allowed' });
@@ -5075,12 +5075,12 @@ const serveDistFile = async (req, res, url) => {
         }
         if (url.pathname === '/api/prompt-agent/comic-storyboard/test') {
           if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
-          const body = JSON.parse((await readRequestBody(req, 128 * 1024)).toString('utf8') || '{}');
+          const body = JSON.parse((await readRequestBody(req, 16 * 1024 * 1024)).toString('utf8') || '{}');
           return sendJson(res, 200, await promptAgent.testComicStoryboardConfig(body));
         }
         if (url.pathname === '/api/prompt-agent/comic-storyboard') {
           if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
-          const body = JSON.parse((await readRequestBody(req, 256 * 1024)).toString('utf8') || '{}');
+          const body = JSON.parse((await readRequestBody(req, 16 * 1024 * 1024)).toString('utf8') || '{}');
           return sendJson(res, 200, await promptAgent.planComicStoryboard(body));
         }
         if (url.pathname === '/api/prompt-agent/extract-candidates') {

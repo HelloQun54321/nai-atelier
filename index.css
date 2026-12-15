@@ -1410,8 +1410,11 @@ html:root[data-design-theme='nai-atelier']:not([data-theme-material='glass']):no
   opacity: 1;
   transform: translate3d(0, 0, 0);
   will-change: transform, opacity;
-  transition: width 160ms ease, height 160ms ease, border-radius 160ms ease,
-    transform 160ms cubic-bezier(.2,.8,.2,1), opacity 120ms ease;
+  transition: width 200ms cubic-bezier(.2, .8, .2, 1),
+    height 200ms cubic-bezier(.2, .8, .2, 1),
+    border-radius 200ms ease,
+    transform 220ms cubic-bezier(.2, .8, .2, 1),
+    opacity 180ms ease;
 }
 
 .agent-overlay {
@@ -1420,12 +1423,13 @@ html:root[data-design-theme='nai-atelier']:not([data-theme-material='glass']):no
 
 .agent-overlay--closed {
   visibility: hidden;
-  transition: visibility 0s linear 160ms;
+  transition: visibility 0s linear 220ms;
 }
 
 .agent-overlay--closed .agent-panel {
   opacity: 0;
   transform: translate3d(0, calc(100% + 1rem), 0);
+  pointer-events: none;
 }
 
 .agent-panel--fullscreen {
@@ -1505,9 +1509,26 @@ html:root[data-design-theme='nai-atelier']:not([data-theme-material='glass']):no
 }
 
 @media (min-width: 1024px) {
-  /* 右侧停靠让位只作用于下方工作区与 Toast，顶部全局标签栏保持贯通至最右边缘并盖住助手顶边。 */
+  /* 右侧停靠让位与创作助手侧栏滑出/滑入保持同曲线 220ms 推拉联动，顶部全局标签栏保持贯通。 */
+  .workspace-container { transition: margin-right 220ms cubic-bezier(.2, .8, .2, 1); }
+  .app-workspace-toast { transition: right 220ms cubic-bezier(.2, .8, .2, 1); }
   .agent-panel-docked .workspace-container { margin-right: var(--agent-docked-width, var(--agent-panel-width, 520px)); }
   .agent-panel-docked .app-workspace-toast { right: var(--agent-docked-width, var(--agent-panel-width, 520px)); }
+  html[data-agent-resizing='true'] :is(.workspace-container, .app-workspace-toast, .agent-panel) {
+    transition: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-overlay,
+  .agent-panel,
+  .workspace-container,
+  .app-workspace-toast {
+    transition: none !important;
+  }
+}
+html[data-motion='off'] :is(.agent-overlay, .agent-panel, .workspace-container, .app-workspace-toast) {
+  transition: none !important;
 }
 
 @media (max-width: 767px) {

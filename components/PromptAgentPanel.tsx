@@ -23,6 +23,7 @@ import { useAgentRuntimeRecheck } from './useAgentRuntimeRecheck';
 import type { AgentDisplayPreferences } from '../services/agentDisplayPreferences';
 import { isAgentTaskRunning, type AgentCharacterReference, type AgentPromptApplied, type AgentPromptApplication, type AgentPromptBeforeApply, type AgentQuestionAnswer, type AgentQuestionRequest, type PromptAgentEvent, type PromptAgentTask } from '../services/promptAgent';
 import { appearanceScrollBehavior } from '../services/appearancePreferences';
+import { beginSidebarTransition, endSidebarTransition } from '../services/sidebarTransition';
 import { beginExportTarget } from '../services/exportLocation';
 import { createUuid } from '../services/id';
 import { hasExposedModalOutside, isTopmostModal } from './useModalA11y';
@@ -337,6 +338,9 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
   const [followingBottom, setFollowingBottom] = useState(true);
   const [visibleMessageCount, setVisibleMessageCount] = useState(60);
   const [hasOpened, setHasOpened] = useState(false);
+  // 首次挂载先以收起态绘制一帧，下一帧切入 visualOpen=true，确保首次打开与后续开关都有完整侧栏滑入/滑出动效。
+  const [visualOpen, setVisualOpen] = useState(() => Boolean(props.open && document.documentElement.dataset.motion === 'off'));
+  const prevVisualOpenRef = useRef(visualOpen);
   const [panelWidth, setPanelWidth] = useState(() => Math.min(680, Math.max(420, Number(localStorage.getItem('nai_agent_panel_width')) || 520)));
   const [mobileHeight, setMobileHeight] = useState(() => Math.min(92, Math.max(25, Number(localStorage.getItem('nai_agent_mobile_height')) || 68)));
   // 电脑端停靠助手与工作区并排、不是模态窗口，不能抢其他窗口的 Esc 与焦点循环；手机底部面板仍是模态。
@@ -457,6 +461,27 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
     localStorage.removeItem('nai_agent_fullscreen');
   }, [props.open]);
 
+  useEffect(() => {
+    const motionOff = document.documentElement.dataset.motion === 'off'
+      || Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+    if (!props.open) {
+      setVisualOpen(false);
+      return;
+    }
+    if (motionOff) {
+      setVisualOpen(true);
+      return;
+    }
+    let frame2 = 0;
+    const frame1 = window.requestAnimationFrame(() => {
+      frame2 = window.requestAnimationFrame(() => setVisualOpen(true));
+    });
+    return () => {
+      window.cancelAnimationFrame(frame1);
+      if (frame2) window.cancelAnimationFrame(frame2);
+    };
+  }, [props.open]);
+
   useLayoutEffect(() => {
     const textarea = inputRef.current;
     if (!textarea) return;
@@ -473,18 +498,22 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.style.setProperty('--agent-panel-width', `${panelWidth}px`);
+    const changed = prevVisualOpenRef.current !== visualOpen;
+    prevVisualOpenRef.current = visualOpen;
+    if (changed && window.innerWidth >= 1024) beginSidebarTransition(280);
     // Multiple editors can stay mounted at once. A closed panel must not clear
     // the docking class owned by the currently visible panel.
-    if (!props.open) return;
+    if (!visualOpen) return;
     root.classList.add('agent-panel-docked');
     return () => root.classList.remove('agent-panel-docked');
-  }, [props.open, panelWidth]);
+  }, [visualOpen, panelWidth]);
 
   const startDesktopResize = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (window.innerWidth < 1024) return;
     event.preventDefault();
     const startX = event.clientX;
     const startWidth = panelWidth;
+    document.documentElement.dataset.agentResizing = 'true';
     panelRef.current?.style.setProperty('transition', 'none');
     const move = (moveEvent: PointerEvent) => {
       const next = Math.min(680, Math.max(420, startWidth + startX - moveEvent.clientX));
@@ -499,6 +528,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
       const next = pendingPanelWidthRef.current;
       setPanelWidth(next);
       localStorage.setItem('nai_agent_panel_width', String(Math.round(next)));
+      delete document.documentElement.dataset.agentResizing;
       panelRef.current?.style.removeProperty('transition');
     };
     window.addEventListener('pointermove', move);
@@ -1277,14 +1307,17 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
     },
   };
 
-  return createPortal(<div aria-hidden={!props.open} className={`agent-overlay pointer-events-none fixed inset-0 z-[1100] ${props.open ? 'agent-overlay--open' : 'agent-overlay--closed'}`}>
+  return createPortal(<div aria-hidden={!props.open} inert={!props.open || undefined} className={`agent-overlay pointer-events-none fixed inset-0 z-[1100] ${visualOpen ? 'agent-overlay--open' : 'agent-overlay--closed'}`}>
     <div
       ref={panelRef}
       role="dialog"
       aria-modal={docked ? undefined : 'true'}
       aria-label={t("助手控制面板")}
       data-agent-surface
-      className="agent-theme appearance-panel agent-panel pointer-events-auto absolute flex overflow-hidden border-gray-200 bg-gray-50 shadow-2xl transition-[width,height,border-radius] dark:border-gray-800 dark:bg-gray-950"
+      onTransitionEnd={event => {
+        if (event.target === event.currentTarget && event.propertyName === 'transform') endSidebarTransition();
+      }}
+      className="agent-theme appearance-panel agent-panel pointer-events-auto absolute flex overflow-hidden border-gray-200 bg-gray-50 shadow-2xl dark:border-gray-800 dark:bg-gray-950"
       style={{ '--agent-mobile-height': `${mobileHeight}dvh`, '--agent-width': `${panelWidth}px` } as React.CSSProperties}
     >
     <button type="button" aria-label={t("调整助手宽度")} onPointerDown={startDesktopResize} className="agent-resize-handle-desktop" />

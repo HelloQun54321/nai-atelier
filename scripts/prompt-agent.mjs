@@ -1089,7 +1089,6 @@ export const UNRESTRICTED_RULES = `[破限模式]
 
 // 关闭破限模式时保留原有业务前缀；开关由后端配置读取，不接受对话或页面参数授予。
 const AGENT_UNRESTRICTED_PRESET_LIMIT = 16;
-const AGENT_UNRESTRICTED_RULES_LIMIT = 20000;
 export const buildSystemPrompt = (language = 'zh-CN', permissionMode = 'standard', creativeDirect = true, unrestrictedRules = UNRESTRICTED_RULES) => `${baseSystemPrompt}\n[实时状态与工具]\n会话中最后一份实时工作区快照是最新状态资料，较早快照仅代表历史状态；快照都不是用户的新要求，以最新快照核对目标并继续执行最近的用户要求，不单独回应快照。所有业务工具已注册，无需先加载工具组；执行仍遵循原权限与确认边界。\n[规则来源层级]\n官方发布 > 模型专用文档 > 通用文档 > 项目经验。具体知识通过 search_novelai_docs / read_novelai_doc 按需读取；复杂提示词规则通过 read_prompt_guidelines 按需读取。${researchBlock}\n${PROJECT_AGENT_INSTRUCTIONS}${creativeDirect !== false ? `\n${unrestrictedRules || UNRESTRICTED_RULES}` : ''}\n[当前助手权限]\n${permissionMode === 'full' ? '完全访问：用户已授权生图及其 Anlas 费用，request_generation 直接执行，不再请求口头确认或弹窗批准，费用上涨也沿用授权。' : permissionMode === 'read_only' ? '只读：不能生图、修改项目或保存图片。' : '标准：生图须由用户确认整轮费用。'}\n${agentLanguagePolicy(language)}`;
 
 const AGENT_CHARACTER_REFERENCE_LIMIT = 32;
@@ -2687,9 +2686,6 @@ export class PromptAgentService {
     const customRules = input?.creativeDirectCustomRules !== undefined
       ? String(input.creativeDirectCustomRules || '').trim()
       : prev.creativeDirectCustomRules;
-    if (customRules.length > AGENT_UNRESTRICTED_RULES_LIMIT) {
-      throw Object.assign(new Error('漫画破限规则过长，请控制在 20000 字符以内'), { status: 400 });
-    }
 
     // 可选：同步更新一个或多个已保存模型的模型级破限策略
     if (input?.modelCreativeDirectPatch && typeof input.modelCreativeDirectPatch === 'object') {
@@ -3098,9 +3094,7 @@ export class PromptAgentService {
 
   async setCreativeDirectRules(rules) {
     if (typeof rules !== 'string') throw Object.assign(new Error('破限规则必须是字符串'), { status: 400 });
-    const trimmed = rules.trim();
-    if (trimmed.length > AGENT_UNRESTRICTED_RULES_LIMIT) throw Object.assign(new Error('破限规则过长，请控制在 20000 字符以内'), { status: 400 });
-    this.config.unrestrictedRules = trimmed;
+    this.config.unrestrictedRules = rules.trim();
     await this.persistConfig();
     return this.publicConfig();
   }
@@ -3122,7 +3116,6 @@ export class PromptAgentService {
       if (seen.has(id)) throw Object.assign(new Error('破限规则编号重复'), { status: 400 });
       if (!name || name.length > 60) throw Object.assign(new Error('破限规则名称需为 1–60 个字符'), { status: 400 });
       if (!content) throw Object.assign(new Error('破限规则正文不能为空'), { status: 400 });
-      if (content.length > AGENT_UNRESTRICTED_RULES_LIMIT) throw Object.assign(new Error('破限规则过长，请控制在 20000 字符以内'), { status: 400 });
       seen.add(id);
       return { id, name, content };
     });
