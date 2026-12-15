@@ -10,6 +10,8 @@ const scopes = {
   prompts: { endpoint: '/api/prompt-library/directories', nodes: 'nodes', max: 2000, name: 100 },
   combinations: { endpoint: '/api/prompt-library-category-tree/actions', nodes: 'nodes', max: Number.MAX_SAFE_INTEGER, name: 200 },
   inspirations: { endpoint: '/api/inspiration-boards', nodes: 'items', max: Number.MAX_SAFE_INTEGER, name: 80 },
+  'character-reference': { endpoint: '/api/reference-folders/character-reference', nodes: 'folders', memberships: 'assignments', max: 500, name: 60 },
+  vibe: { endpoint: '/api/reference-folders/vibe', nodes: 'folders', memberships: 'assignments', max: 500, name: 60 },
 };
 const items = value => Array.isArray(value) ? value : value?.items;
 const offsetOf = value => { if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) throw new Error('分页偏移必须为非负整数'); return value || 0; };
@@ -73,6 +75,16 @@ export function createAgentDirectories(requestJson, { catalogMembers, resultStor
     if (scope === 'inspirations') {
       const result = items(await requestJson('/api/inspirations')); if (!Array.isArray(result)) throw new Error('收藏列表不完整');
       return result.filter(value => !value.archived).map(value => ({ id: String(value.id), name: value.title || value.name || '', directoryIds: value.boardIds ?? value.analysis?.collectionBoardIds ?? (value.boardId ? [value.boardId] : []) }));
+    }
+    if (scope === 'character-reference' || scope === 'vibe') {
+      const endpoint = scope === 'character-reference' ? '/api/character-references?archived=false' : '/api/vibes?archived=false';
+      const result = items(await requestJson(endpoint)); if (!Array.isArray(result)) throw new Error('参考资料列表不完整');
+      return result.filter(value => !value.archived).map(value => ({
+        id: String(value.id),
+        name: value.name || '',
+        directoryIds: snapshot.state.assignments[value.id] || [],
+        ...(scope === 'character-reference' && Array.isArray(snapshot.state.modes?.[value.id]) ? { modes: snapshot.state.modes[value.id] } : {}),
+      }));
     }
     const result = scope === 'artists' ? [] : items(await requestJson('/api/chains')); if (!Array.isArray(result)) throw new Error('资料列表不完整');
     if (scope === 'chains') return result.filter(value => !value.type || value.type === 'style').map(value => ({ id: String(value.id), name: value.name, directoryIds: snapshot.state.assignments[value.id] || [] }));

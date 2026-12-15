@@ -9,6 +9,7 @@ import { normalizeAgentGenerationResult, agentOperationError, validateGeneration
 import { AgentLocalImages } from './agent-local-images.mjs';
 import { AgentUiBridge } from './agent-ui-bridge.mjs';
 import { createAgentPageTools, isAgentPageTool } from './agent-page-tools.mjs';
+import { createExtendedAgentTools, executeExtendedConfirmedProjectAction, isExtendedToolReadOnly } from './agent-tools-extended.mjs';
 import { applyAgentClientChanges, diffAgentClientDraft, hasConsistentStructuredHistoryPrompt, normalizeAgentLabDraft } from '../services/agentLabSync.mjs';
 import { createAgentPromptChange, validateAgentPromptChanges, pickPromptVersionContent, canonicalPromptVersionContent, restorePromptVersion, createAppliedAgentPromptChange } from '../services/agentPromptChanges.mjs';
 import { parsePromptTags } from '../services/promptTags.mjs';
@@ -40,7 +41,7 @@ import { buildTextExtractionSystemPrompt, buildVisionExtractionSystemPrompt, ass
 import { readPromptLibraryTree, getPromptLibraryDefaultSelection, getPromptLibraryDirectoryPath, getPromptLibraryDirectoryTarget, getPromptLibraryDirectoryLegacyKind, isPromptLibraryFragmentEntry, normalizePromptLibraryDirectorySelection, PROMPT_LIBRARY_DIRECTORY_IDS_KEY } from '../services/promptLibraryTree.mjs';
 
 const CONFIG_FILE = 'local-data/prompt-agent.json';
-const runtimeSourceFiles = ['agent-creative-read.mjs', 'agent-directories.mjs', '../services/directoryTree.mjs', 'agent-prompt-library.mjs', 'prompt-agent.mjs', 'novelai-agent-knowledge.mjs', 'agent-runtime.mjs', 'agent-compaction.mjs', 'agent-local-images.mjs', 'agent-ui-bridge.mjs', 'agent-page-tools.mjs', '../services/agentLabSync.mjs', '../services/agentPromptChanges.mjs', '../services/agentOperation.mjs', '../services/agentThinking.mjs', '../services/agentConnection.mjs', '../services/promptClassification.mjs', '../services/promptSegments.mjs', '../services/promptTags.mjs', '../services/vibeProtocol.mjs', '../services/promptExtraction.mjs', '../services/promptLibraryTree.mjs', '../services/promptPurposes.mjs', '../PROJECT_AGENT.md'];
+const runtimeSourceFiles = ['agent-creative-read.mjs', 'agent-directories.mjs', '../services/directoryTree.mjs', 'agent-prompt-library.mjs', 'agent-tools-extended.mjs', 'prompt-agent.mjs', 'novelai-agent-knowledge.mjs', 'agent-runtime.mjs', 'agent-compaction.mjs', 'agent-local-images.mjs', 'agent-ui-bridge.mjs', 'agent-page-tools.mjs', '../services/agentLabSync.mjs', '../services/agentPromptChanges.mjs', '../services/agentOperation.mjs', '../services/agentThinking.mjs', '../services/agentConnection.mjs', '../services/promptClassification.mjs', '../services/promptSegments.mjs', '../services/promptTags.mjs', '../services/vibeProtocol.mjs', '../services/promptExtraction.mjs', '../services/promptLibraryTree.mjs', '../services/promptPurposes.mjs', '../PROJECT_AGENT.md'];
 // 内置助手的独立规则在启动时读取，保持会话缓存前缀稳定；更新文件后提示重启。
 const PROJECT_AGENT_INSTRUCTIONS = readFileSync(new URL('../PROJECT_AGENT.md', import.meta.url), 'utf8').trim();
 const sourceSignature = () => createHash('sha256').update(runtimeSourceFiles.map(file => readFileSync(new URL(file, import.meta.url))).join('\n')).digest('hex');
@@ -777,8 +778,8 @@ const sanitizeParams = raw => {
   const params = {
     ...value,
     ...(requestedModel ? { model: safeModel } : {}),
-    width: Math.round(clamp(value.width, 64, 2048, 832) / 64) * 64,
-    height: Math.round(clamp(value.height, 64, 2048, 1216) / 64) * 64,
+    width: Math.round(clamp(value.width, 64, 4096, 832) / 64) * 64,
+    height: Math.round(clamp(value.height, 64, 4096, 1216) / 64) * 64,
     steps: Math.round(clamp(value.steps, 1, 50, 28)),
     scale: clamp(value.scale, 0, 10, 5),
     sampler: text(value.sampler || 'k_euler_ancestral').slice(0, 80),
@@ -796,6 +797,8 @@ const sanitizeParams = raw => {
   if (Array.isArray(value.characters)) params.characters = value.characters.map(character => ({
     id: text(character.id || randomBytes(8).toString('hex')).slice(0, 80),
     ...(typeof character.enabled === 'boolean' ? { enabled: character.enabled } : {}),
+    ...(typeof character.locked === 'boolean' ? { locked: character.locked } : {}),
+    ...(typeof character.autoNamed === 'boolean' ? { autoNamed: character.autoNamed } : {}),
     ...(typeof character.name === 'string' ? { name: text(character.name).slice(0, 120) } : {}),
     prompt: text(character.prompt),
     negativePrompt: text(character.negativePrompt),
@@ -824,9 +827,10 @@ const sanitizeParams = raw => {
         assetId,
         assetName: text(slot?.assetName).slice(0, 100),
         type,
-        strength: clamp(slot?.strength, -1, 2, 1),
+        strength: clamp(slot?.strength, -1, 5, 1),
         fidelity: clamp(slot?.fidelity, -1, 2, 1),
         informationExtracted: clamp(slot?.informationExtracted, 0, 1, 1),
+        ...(typeof slot?.preferSameOutfit === 'boolean' ? { preferSameOutfit: slot.preferSameOutfit } : {}),
       }];
     }) : [];
     params.characterReferences = { enabled: value.characterReferences.enabled !== false && slots.length > 0, slots };
@@ -835,7 +839,33 @@ const sanitizeParams = raw => {
 };
 
 const sanitizeDraft = raw => ({
-  ...(raw?.editContext ? { editContext: { baseImageAvailable: raw.editContext.baseImageAvailable === true, maskAvailable: raw.editContext.maskAvailable === true, strength: clamp(raw.editContext.strength, 0, 1, 1), noise: clamp(raw.editContext.noise, 0, 1, 0), focused: raw.editContext.focused === true } } : {}),
+  ...(raw?.editContext ? {
+    editContext: {
+      baseImageAvailable: raw.editContext.baseImageAvailable === true,
+      maskAvailable: raw.editContext.maskAvailable === true,
+      strength: clamp(raw.editContext.strength, 0, 1, 1),
+      noise: clamp(raw.editContext.noise, 0, 1, 0),
+      focused: raw.editContext.focused === true,
+      ...(typeof raw.editContext.colorCorrect === 'boolean' ? { colorCorrect: raw.editContext.colorCorrect } : {}),
+      ...(Number.isFinite(Number(raw.editContext.minimumContextArea)) ? { minimumContextArea: clamp(raw.editContext.minimumContextArea, 0, 96, 64) } : {}),
+      ...(typeof raw.editContext.imageToImageSizeMode === 'string' && ['original', 'free', 'custom'].includes(raw.editContext.imageToImageSizeMode) ? { imageToImageSizeMode: raw.editContext.imageToImageSizeMode } : {}),
+      ...(typeof raw.editContext.outpaintRatioId === 'string' ? { outpaintRatioId: text(raw.editContext.outpaintRatioId).slice(0, 60) } : {}),
+      ...(typeof raw.editContext.promptSource === 'string' ? { promptSource: text(raw.editContext.promptSource).slice(0, 40) } : {}),
+      ...(typeof raw.editContext.baseImageSource === 'string' ? { baseImageSource: text(raw.editContext.baseImageSource).slice(0, 60) } : {}),
+      ...(typeof raw.editContext.parentHistoryId === 'string' ? { parentHistoryId: text(raw.editContext.parentHistoryId).slice(0, 200) } : {}),
+      ...(typeof raw.editContext.maskInverted === 'boolean' ? { maskInverted: raw.editContext.maskInverted } : {}),
+    },
+  } : {}),
+  ...(raw?.sectionLocks && typeof raw.sectionLocks === 'object' ? {
+    sectionLocks: {
+      positive: raw.sectionLocks.positive === true,
+      negative: raw.sectionLocks.negative === true,
+      references: raw.sectionLocks.references === true,
+      params: raw.sectionLocks.params === true,
+    },
+  } : {}),
+  ...(typeof raw?.forceFreeResolution === 'boolean' ? { forceFreeResolution: raw.forceFreeResolution } : {}),
+  ...(typeof raw?.forceEmptySeed === 'boolean' ? { forceEmptySeed: raw.forceEmptySeed } : {}),
   ...(raw?.target && typeof raw.target === 'object' ? { target: { chainId: text(raw.target.chainId).slice(0, 200), name: text(raw.target.name).slice(0, 160), mode: ['text-to-image', 'image-to-image', 'inpaint', 'outpaint'].includes(raw.target.mode) ? raw.target.mode : 'text-to-image', fingerprint: text(raw.target.fingerprint).slice(0, 100) } } : {}),
   basePrompt: text(raw?.basePrompt),
   subjectPrompt: text(raw?.subjectPrompt),
@@ -3519,7 +3549,11 @@ export class PromptAgentService {
           if (!Number.isFinite(workId)) throw new Error('收藏操作缺少AITag作品ID');
           actionResult = await project.requestJson(`/api/aitag/work/${Math.floor(workId)}/favorite`, { method: 'POST', body: { favorite: task === 'favorite', sort, timeRange } });
         } else throw new Error('助手不提供 AITag 机械索引任务');
-      } else throw Object.assign(new Error('不允许执行这个项目操作'), { status: 400 });
+      } else {
+        const extendedResult = await executeExtendedConfirmedProjectAction(action, resourceId, input.payload || {}, project);
+        if (extendedResult === undefined) throw Object.assign(new Error('不允许执行这个项目操作'), { status: 400 });
+        actionResult = extendedResult;
+      }
       clearTimeout(confirmation.timer);
       this.pendingConfirmations.delete(requestId);
       const isHistory = ['delete_history', 'clear_history', 'cleanup_history', 'restore_history', 'purge_history'].includes(action);
@@ -4431,8 +4465,8 @@ export class PromptAgentService {
     const historyResultStore = new Map();
     const directories = createAgentDirectories(readProject, { catalogMembers: scope => this.directoryCatalogMembers(scope), resultStore: directoryResultStore });
     const creativeRead = createAgentCreativeRead({ requestJson: readProject });
-    const directoryScope = Type.Union(['chains', 'artists', 'characters', 'prompts', 'combinations', 'inspirations'].map(value => Type.Literal(value)));
-    const directoryResource = scope => ({ chains: 'chain_folders', artists: 'catalog_groups', characters: 'catalog_groups', prompts: 'prompt_library_directories', combinations: 'prompt_library_directories', inspirations: 'inspiration_boards' })[scope];
+    const directoryScope = Type.Union(['chains', 'artists', 'characters', 'prompts', 'combinations', 'inspirations', 'character-reference', 'vibe'].map(value => Type.Literal(value)));
+    const directoryResource = scope => ({ chains: 'chain_folders', artists: 'catalog_groups', characters: 'catalog_groups', prompts: 'prompt_library_directories', combinations: 'prompt_library_directories', inspirations: 'inspiration_boards', 'character-reference': 'character_references', vibe: 'vibes' })[scope];
     const readCollectorState = async () => this.runtimePlatform === 'android'
       ? { available: false, reason: '独立 Android 不支持电脑收集浮窗' }
       : project.getStyleCollectorState ? await project.getStyleCollectorState() : { available: false, reason: '当前运行未连接收集浮窗服务' };
@@ -5017,10 +5051,52 @@ export class PromptAgentService {
         },
       },
       {
-        name: 'search_project_library', label: '搜索项目资料', description: '按关键词分页搜索风格串、自定义角色、收藏和画师短摘要；page从0开始，实际每类最多5项，以返回effectiveLimit/nextPage继续，不按请求limit推算偏移。完整资料按id读取；提示词片段、原文、组合及其正文/目录检索优先search_prompt_library_items。',
-        parameters: Type.Object({ query: Type.Optional(Type.String()), kind: Type.Optional(Type.String()), limit: Type.Optional(Type.Number()), page: Type.Optional(Type.Number()) }),
+        name: 'search_project_library', label: '搜索项目资料', description: '按关键词分页搜索风格串、自定义角色、收藏和画师短摘要；支持按 chainType（style/character）、boardId、sourceType、archived、withoutImage 过滤。page从0开始，实际每类最多5项，以返回effectiveLimit/nextPage继续。完整资料按id读取；提示词片段、原文、组合及其正文/目录检索优先search_prompt_library_items。',
+        parameters: Type.Object({
+          query: Type.Optional(Type.String()), kind: Type.Optional(Type.String()), limit: Type.Optional(Type.Number()), page: Type.Optional(Type.Number()),
+          chainType: Type.Optional(Type.Union([Type.Literal('style'), Type.Literal('character')])),
+          boardId: Type.Optional(Type.String()), sourceType: Type.Optional(Type.String()),
+          archived: Type.Optional(Type.Boolean()), withoutImage: Type.Optional(Type.Boolean()),
+        }),
         execute: async (_id, args) => {
           const limit = Math.floor(clamp(args.limit, 1, 5, 5)), page = Math.floor(clamp(args.page, 0, 100000, 0));
+          const hasExtraFilter = Boolean(args.chainType || args.boardId || args.sourceType || typeof args.archived === 'boolean' || args.withoutImage === true);
+          if (hasExtraFilter) {
+            const q = text(args.query).trim().toLowerCase();
+            const kind = ['chains', 'inspirations', 'artists'].includes(args.kind) ? args.kind : (args.chainType ? 'chains' : 'inspirations');
+            const output = { page, limit, effectiveLimit: limit, hasMore: {}, nextPage: null };
+            if (kind === 'chains') {
+              const all = listItems(await readProject('/api/chains')).filter(item => {
+                if (args.chainType === 'character' && item.type !== 'character') return false;
+                if (args.chainType === 'style' && item.type && item.type !== 'style') return false;
+                if (q && !`${item.name || ''} ${item.description || ''} ${(item.tags || []).join(' ')} ${item.basePrompt || ''}`.toLowerCase().includes(q)) return false;
+                return true;
+              });
+              const slice = all.slice(page * limit, (page + 1) * limit);
+              output.chains = slice.map(item => ({ id: item.id, ...(item.type ? { type: item.type } : {}), name: text(item.name).slice(0, 160), ...(item.description ? { description: text(item.description).slice(0, 120) } : {}), ...(Array.isArray(item.tags) ? { tags: item.tags.slice(0, 4), tagCount: item.tags.length } : {}), updatedAt: item.updatedAt }));
+              output.hasMore.chains = (page + 1) * limit < all.length;
+              output.nextPage = output.hasMore.chains ? page + 1 : null;
+              return { content: jsonText(output), details: output };
+            }
+            if (kind === 'inspirations') {
+              const all = listItems(await readProject('/api/inspirations')).filter(item => {
+                if (typeof args.archived === 'boolean' && Boolean(item.archived) !== args.archived) return false;
+                if (args.boardId) {
+                  const boards = item.boardIds ?? item.analysis?.collectionBoardIds ?? (item.boardId ? [item.boardId] : []);
+                  if (!boards.includes(args.boardId)) return false;
+                }
+                if (args.sourceType && item.sourceType !== args.sourceType) return false;
+                if (args.withoutImage === true && (item.imageUrl || item.thumbnailUrl)) return false;
+                if (q && !`${item.title || item.name || ''} ${item.prompt || ''} ${(item.tags || []).join(' ')}`.toLowerCase().includes(q)) return false;
+                return true;
+              });
+              const slice = all.slice(page * limit, (page + 1) * limit);
+              output.inspirations = slice.map(item => ({ id: item.id, title: text(item.title || item.name).slice(0, 160), ...(Array.isArray(item.tags) ? { tags: item.tags.slice(0, 4), tagCount: item.tags.length } : {}), sourceType: item.sourceType, archived: Boolean(item.archived), updatedAt: item.updatedAt }));
+              output.hasMore.inspirations = (page + 1) * limit < all.length;
+              output.nextPage = output.hasMore.inspirations ? page + 1 : null;
+              return { content: jsonText(output), details: output };
+            }
+          }
           const params = new URLSearchParams({ q: text(args.query).trim().slice(0, 300), kind: ['chains', 'inspirations', 'artists'].includes(args.kind) ? args.kind : 'all', limit: String(limit), page: String(page) });
           const raw = await readProject(`/api/agent/library?${params}`);
           const hasMore = Object.fromEntries(Object.entries(raw.hasMore || {}).filter(([kind]) => ['chains', 'inspirations', 'artists'].includes(kind)).map(([kind, value]) => [kind, value === true]));
@@ -5057,17 +5133,53 @@ export class PromptAgentService {
         },
       },
       {
-        name: 'list_generation_history', label: '读取生成历史', description: '按从新到旧读取电脑上的生成历史与元数据。用户说“上一张/最后一张/最近生成”时先调用它。',
-        parameters: Type.Object({ limit: Type.Optional(Type.Number()), sourceChainId: Type.Optional(Type.String()) }),
+        name: 'list_generation_history', label: '读取生成历史', description: '按从新到旧读取电脑上的生成历史与元数据；支持分页（page 从 0 开始）以及关键词、仅收藏、时间段、模型、操作模式、来源、排序筛选。用户说“上一张/最后一张/最近生成”时先调用它。',
+        parameters: Type.Object({
+          limit: Type.Optional(Type.Number()), page: Type.Optional(Type.Integer({ minimum: 0 })),
+          sourceChainId: Type.Optional(Type.String()), query: Type.Optional(Type.String()),
+          favoritesOnly: Type.Optional(Type.Boolean()), from: Type.Optional(Type.Number()), to: Type.Optional(Type.Number()),
+          model: Type.Optional(Type.String()),
+          operation: Type.Optional(Type.Union([Type.Literal('text-to-image'), Type.Literal('image-to-image'), Type.Literal('inpaint'), Type.Literal('outpaint')])),
+          sort: Type.Optional(Type.Union([Type.Literal('newest'), Type.Literal('oldest'), Type.Literal('favorite')])),
+        }),
         execute: async (_id, args) => {
-          const limit = clamp(args.limit, 1, 50, 10);
+          const limit = Math.floor(clamp(args.limit, 1, 50, 10));
+          const page = Math.floor(clamp(args.page, 0, 100000, 0));
+          const hasBrowseFilter = Boolean(args.query || args.favoritesOnly !== undefined || Number.isFinite(args.from) || Number.isFinite(args.to) || args.model || args.operation || (args.sort && args.sort !== 'newest'));
+          const mapHistoryItem = item => ({
+            id: item.id, imageUrl: isProjectImagePath(item.imageUrl) ? item.imageUrl : undefined,
+            promptSummary: text(item.prompt).slice(0, 240), negativeSummary: text(item.negativePrompt).slice(0, 120),
+            params: { model: item.params?.model, width: item.params?.width, height: item.params?.height, seed: item.params?.seed },
+            operation: item.params?._local_edit?.operation || 'text-to-image',
+            isFavorite: Boolean(item.isFavorite),
+            sourceChainId: item.sourceChainId, sourceChainName: item.sourceChainName, sourceChainType: item.sourceChainType, createdAt: item.createdAt,
+          });
+          if (hasBrowseFilter) {
+            const params = new URLSearchParams();
+            if (text(args.query).trim()) params.set('search', text(args.query).trim().slice(0, 300));
+            if (args.favoritesOnly === true) params.set('favorite', '1');
+            else if (args.favoritesOnly === false) params.set('favorite', '0');
+            if (Number.isFinite(args.from)) params.set('from', String(Math.floor(args.from)));
+            if (Number.isFinite(args.to)) params.set('to', String(Math.floor(args.to)));
+            if (args.model) params.set('model', text(args.model).slice(0, 160));
+            if (args.operation) params.set('operation', args.operation);
+            if (args.sourceChainId) params.set('source', text(args.sourceChainId).slice(0, 200));
+            if (args.sort) params.set('sort', args.sort);
+            const browse = await readProject(`/api/local-history/browse?${params}`);
+            const allIds = Array.isArray(browse?.ids) ? browse.ids : [];
+            const pageIds = allIds.slice(page * limit, (page + 1) * limit);
+            const pageData = pageIds.length ? await readProject('/api/local-history/browse-page', { method: 'POST', body: { ids: pageIds } }) : { items: [] };
+            const result = {
+              page, limit, total: allIds.length,
+              nextPage: (page + 1) * limit < allIds.length ? page + 1 : null,
+              items: listItems(pageData).map(mapHistoryItem),
+            };
+            return { content: jsonText(result), details: result };
+          }
           const query = args.sourceChainId
             ? `sourceChainId=${encodeURIComponent(text(args.sourceChainId).slice(0, 200))}&limit=${limit}`
-            : `page=0&pageSize=${limit}`;
-          const result = listItems(await readProject(`/api/local-history?${query}`)).map(item => ({
-            id: item.id, imageUrl: isProjectImagePath(item.imageUrl) ? item.imageUrl : undefined, promptSummary: text(item.prompt).slice(0, 240), negativeSummary: text(item.negativePrompt).slice(0, 120), params: { model: item.params?.model, width: item.params?.width, height: item.params?.height, seed: item.params?.seed },
-            sourceChainId: item.sourceChainId, sourceChainName: item.sourceChainName, sourceChainType: item.sourceChainType, createdAt: item.createdAt,
-          }));
+            : `page=${page}&pageSize=${limit}`;
+          const result = listItems(await readProject(`/api/local-history?${query}`)).map(mapHistoryItem);
           return { content: jsonText(result), details: result };
         },
       },
@@ -5274,13 +5386,41 @@ export class PromptAgentService {
         },
       },
       {
-        name: 'create_inspiration', label: '新建并整理收藏', description: '把生成历史保存到精选收藏库，并可同时填写收藏夹、备注、标签和评分。historyId必须来自list_generation_history。',
-        parameters: Type.Object({ title: Type.String(), prompt: Type.Optional(Type.String()), negativePrompt: Type.Optional(Type.String()), historyId: Type.String(), params: Type.Optional(Type.Any()), boardId: Type.Optional(Type.String()), boardIds: Type.Optional(Type.Array(Type.String())), addBoardIds: Type.Optional(Type.Array(Type.String())), removeBoardIds: Type.Optional(Type.Array(Type.String())), notes: Type.Optional(Type.String()), tags: Type.Optional(Type.Array(Type.String())), rating: Type.Optional(Type.Number()) }),
+        name: 'create_inspiration', label: '新建并整理收藏', description: '把生成历史、本机图片或纯提示词/外部来源保存到精选收藏库，并可同时填写收藏夹与标签。传 historyId 时复用历史封面和参数；也可省略 historyId 并传 localImagePath 或直接传 prompt。',
+        parameters: Type.Object({
+          title: Type.String(), prompt: Type.Optional(Type.String()), negativePrompt: Type.Optional(Type.String()),
+          historyId: Type.Optional(Type.String()), localImagePath: Type.Optional(Type.String()),
+          sourceType: Type.Optional(Type.String()), sourceId: Type.Optional(Type.String()), sourceUrl: Type.Optional(Type.String()),
+          params: Type.Optional(Type.Any()), boardId: Type.Optional(Type.String()), boardIds: Type.Optional(Type.Array(Type.String())),
+          addBoardIds: Type.Optional(Type.Array(Type.String())), removeBoardIds: Type.Optional(Type.Array(Type.String())),
+          tags: Type.Optional(Type.Array(Type.String())),
+        }),
         execute: async (_id, args) => {
           const now = Date.now();
-          const item = await findHistory(args.historyId);
-          if (!item) throw new Error('找不到用于收藏封面的历史图片');
-          const body = { id: operationId(['create_inspiration', args]), title: text(args.title).slice(0, 160), prompt: typeof args.prompt === 'string' ? text(args.prompt) : text(item.prompt), negativePrompt: typeof args.negativePrompt === 'string' ? text(args.negativePrompt) : text(item.negativePrompt), params: args.params && typeof args.params === 'object' ? args.params : item.params, boardId: text(args.boardId).slice(0, 200) || undefined, notes: text(args.notes), tags: Array.isArray(args.tags) ? args.tags.slice(0, 80).map(value => text(value).slice(0, 80)) : ['生成历史'], rating: Math.floor(clamp(args.rating, 0, 5, 0)), sourceType: 'history', sourceId: String(item.id), createdAt: now, updatedAt: now };
+          let item = null;
+          let imageUrl;
+          if (args.historyId) {
+            item = await findHistory(args.historyId);
+            if (!item) throw new Error('找不到用于收藏封面的历史图片');
+          } else if (args.localImagePath) {
+            const loaded = await this.localImages.readImage({ sessionId: project?.agentSessionId, keyHash: project?.keyHash || '' }, text(args.localImagePath).trim(), MAX_AGENT_IMAGE_BYTES);
+            const mime = ['image/png', 'image/jpeg', 'image/webp'].includes(loaded.mimeType) ? loaded.mimeType : 'image/png';
+            imageUrl = `data:${mime};base64,${loaded.buffer.toString('base64')}`;
+          }
+          const body = {
+            id: operationId(['create_inspiration', args]),
+            title: text(args.title).slice(0, 160),
+            prompt: typeof args.prompt === 'string' ? text(args.prompt) : text(item?.prompt),
+            negativePrompt: typeof args.negativePrompt === 'string' ? text(args.negativePrompt) : text(item?.negativePrompt),
+            params: args.params && typeof args.params === 'object' ? args.params : item?.params,
+            boardId: text(args.boardId).slice(0, 200) || undefined,
+            tags: Array.isArray(args.tags) ? args.tags.slice(0, 80).map(value => text(value).slice(0, 80)) : [item ? '生成历史' : (args.localImagePath ? '本机导入' : '手工收藏')],
+            sourceType: item ? 'history' : text(args.sourceType || (args.localImagePath ? 'local' : 'manual')).slice(0, 40),
+            sourceId: item ? String(item.id) : (text(args.sourceId).slice(0, 200) || undefined),
+            ...(args.sourceUrl ? { sourceUrl: text(args.sourceUrl).slice(0, 500) } : {}),
+            ...(imageUrl ? { imageUrl } : {}),
+            createdAt: now, updatedAt: now,
+          };
           for (const key of ['boardIds', 'addBoardIds', 'removeBoardIds']) if (Array.isArray(args[key])) body[key] = args[key];
           const result = await readProject('/api/inspirations', { method: 'POST', body });
           changed('inspirations');
@@ -5361,7 +5501,7 @@ export class PromptAgentService {
           if (typeof args.name === 'string' || typeof args.defaultStrength === 'number' || typeof args.defaultFidelity === 'number') {
             result = await readProject(`/api/character-references/${id}`, { method: 'PUT', body: {
               name: typeof args.name === 'string' ? text(args.name).trim().slice(0, 100) : asset.name,
-              defaultStrength: typeof args.defaultStrength === 'number' ? clamp(args.defaultStrength, -1, 2, 0.6) : asset.defaultStrength,
+              defaultStrength: typeof args.defaultStrength === 'number' ? clamp(args.defaultStrength, -1, 5, 0.6) : asset.defaultStrength,
               defaultFidelity: typeof args.defaultFidelity === 'number' ? clamp(args.defaultFidelity, -1, 2, 0.6) : asset.defaultFidelity,
             } });
           }
@@ -5505,18 +5645,32 @@ export class PromptAgentService {
         },
       },
       {
-        name: 'set_client_preferences', label: '调整界面偏好', description: '调整当前设备的主题、安全模式、启动时是否自动开启安全模式、手机图片布局/列数与小图缓存上限。只传需要修改的字段。',
-        parameters: Type.Object({ themeMode: Type.Optional(Type.Union([Type.Literal('light'), Type.Literal('dark'), Type.Literal('system')])), safeMode: Type.Optional(Type.Boolean()), safeModeStartup: Type.Optional(Type.Boolean()), imageLayout: Type.Optional(Type.Union([Type.Literal('masonry'), Type.Literal('portrait'), Type.Literal('square')])), imageColumns: Type.Optional(Type.Union([Type.Literal('auto'), Type.Literal(1), Type.Literal(2), Type.Literal(3)])), mobileCacheLimit: Type.Optional(Type.Union([Type.Literal(0), Type.Literal(25), Type.Literal(50), Type.Literal(100)])) }),
+        name: 'set_client_preferences', label: '调整界面偏好', description: '调整当前设备的主题、安全模式、语言、外观风格/强调色/密度/圆角/动效/字号、桌面/手机列数、生图记忆、流式预览、连续生成、强制免费、强制空种子、分享清洗与缓存上限。只传需要修改的字段。',
+        parameters: Type.Object({
+          themeMode: Type.Optional(Type.Union([Type.Literal('light'), Type.Literal('dark'), Type.Literal('system')])),
+          safeMode: Type.Optional(Type.Boolean()), safeModeStartup: Type.Optional(Type.Boolean()),
+          imageLayout: Type.Optional(Type.Union([Type.Literal('masonry'), Type.Literal('portrait'), Type.Literal('square')])),
+          imageColumns: Type.Optional(Type.Union([Type.Literal('auto'), Type.Literal(1), Type.Literal(2), Type.Literal(3)])),
+          mobileCacheLimit: Type.Optional(Type.Union([Type.Literal(0), Type.Literal(25), Type.Literal(50), Type.Literal(100)])),
+          language: Type.Optional(Type.Union([Type.Literal('zh-CN'), Type.Literal('en-US'), Type.Literal('ja-JP')])),
+          appearanceStyle: Type.Optional(Type.String()), accentColor: Type.Optional(Type.String()),
+          density: Type.Optional(Type.String()), radius: Type.Optional(Type.String()),
+          motion: Type.Optional(Type.String()), fontScale: Type.Optional(Type.String()),
+          desktopColumns: Type.Optional(Type.Integer({ minimum: 1, maximum: 8 })),
+          rememberLastGeneration: Type.Optional(Type.Boolean()), streamPreview: Type.Optional(Type.Boolean()),
+          continuousGeneration: Type.Optional(Type.Boolean()), stripShareMetadata: Type.Optional(Type.Boolean()),
+          forceFreeResolution: Type.Optional(Type.Boolean()), forceEmptySeed: Type.Optional(Type.Boolean()),
+        }),
         execute: async (_id, args) => apply('set_client_preferences', args),
       },
       {
-        name: 'navigate_view', label: '切换项目页面', description: '完成当前任务后切换到指定项目页面。',
-        parameters: Type.Object({ view: Type.Union([Type.Literal('list'), Type.Literal('characters'), Type.Literal('prompts'), Type.Literal('content-library'), Type.Literal('content-roll'), Type.Literal('content-roll-library'), Type.Literal('library'), Type.Literal('aitag'), Type.Literal('danbooru'), Type.Literal('pixiv'), Type.Literal('codex'), Type.Literal('inspiration'), Type.Literal('history'), Type.Literal('footprint'), Type.Literal('playground'), Type.Literal('roll')]) }),
+        name: 'navigate_view', label: '切换项目页面', description: '完成当前任务后切换到指定项目页面（含漫画工坊、创作足迹、一键内容 Roll 等全部工作区）。',
+        parameters: Type.Object({ view: Type.Union([Type.Literal('list'), Type.Literal('characters'), Type.Literal('prompts'), Type.Literal('content-library'), Type.Literal('content-roll'), Type.Literal('content-roll-library'), Type.Literal('library'), Type.Literal('aitag'), Type.Literal('danbooru'), Type.Literal('pixiv'), Type.Literal('codex'), Type.Literal('inspiration'), Type.Literal('history'), Type.Literal('footprint'), Type.Literal('playground'), Type.Literal('comic'), Type.Literal('roll')]) }),
         execute: async (_id, args) => apply('navigate_view', { view: args.view }),
       },
       {
-        name: 'open_settings', label: '打开全局设置', description: '打开全局设置窗口，可定位外观、生成、NovelAI、助手或数据维护分区；不能读取或填写 API Key。',
-        parameters: Type.Object({ section: Type.Optional(Type.Union([Type.Literal('appearance'), Type.Literal('generation'), Type.Literal('novelai'), Type.Literal('agent'), Type.Literal('maintenance')])) }),
+        name: 'open_settings', label: '打开全局设置', description: '打开全局设置窗口，可定位全部 9 个分区（appearance/generation/novelai/agent/privacy/resources/connections/storage/about，兼容 maintenance）；不能读取或填写 API Key。',
+        parameters: Type.Object({ section: Type.Optional(Type.Union([Type.Literal('appearance'), Type.Literal('generation'), Type.Literal('novelai'), Type.Literal('agent'), Type.Literal('privacy'), Type.Literal('resources'), Type.Literal('connections'), Type.Literal('storage'), Type.Literal('about'), Type.Literal('maintenance')])) }),
         execute: async (_id, args) => {
           const page = await runPageCommand('open_settings', { ...(args.section ? { section: args.section } : {}) });
           return { content: jsonText(page?.result ?? {}), details: page?.result };
@@ -5594,7 +5748,7 @@ export class PromptAgentService {
       {
         name: 'set_characters', label: '设置角色专属提示词', description: '设置一个或多个角色的专属提示词。用户要求填写角色提示词、人物外貌、服装、身份 Tag 或角色专属负面词时必须使用本工具，即使只有一个角色；每个角色使用英文 Tag，并可指定画面坐标。传入列表即全部角色；修改已有角色须带原 id，未传字段保留，空字符串清空。prompt 与 negativePrompt 是当前角色完整正文；sections 仅用于旧会话兼容，不主动把整段拆成分类。先读取当前角色再修改，保留其他角色与未要求改变的字段。',
         parameters: Type.Object({ characters: Type.Array(Type.Object({
-          id: Type.Optional(Type.String()), name: Type.Optional(Type.String()), enabled: Type.Optional(Type.Boolean()), prompt: Type.Optional(Type.String()), negativePrompt: Type.Optional(Type.String()),
+          id: Type.Optional(Type.String()), name: Type.Optional(Type.String()), enabled: Type.Optional(Type.Boolean()), locked: Type.Optional(Type.Boolean()), autoNamed: Type.Optional(Type.Boolean()), prompt: Type.Optional(Type.String()), negativePrompt: Type.Optional(Type.String()),
           sections: Type.Optional(Type.Record(Type.String(), Type.String())), sectionNegatives: Type.Optional(Type.Record(Type.String(), Type.String())), sectionMeta: Type.Optional(Type.Any()),
           x: Type.Optional(Type.Number()), y: Type.Optional(Type.Number()),
         })) }),
@@ -5624,7 +5778,7 @@ export class PromptAgentService {
         },
       },
       {
-        name: 'set_generation_params', label: '调整生成参数', description: '调整当前 NovelAI 的模型、尺寸、步数、引导、采样器和其他参数，只传需要修改的字段；当前模型及能力以实时工作区快照、get_lab_state 与官方知识工具为准。',
+        name: 'set_generation_params', label: '调整生成参数与实验室模式', description: '调整当前 NovelAI 的模型、尺寸（支持至 4096）、步数、引导、采样器、透明背景 alphaMode、图生图/重绘/扩图参数（strength/noise/colorCorrect/imageToImageSizeMode/focused/minimumContextArea/outpaintRatioId），以及切换实验室 4 模式、板块锁、强制免费/强制空种子、载入底图与多实验室标签页。只传需要修改的字段。',
         parameters: Type.Object({
           model: Type.Optional(Type.String({ description: '真实历史或工坊模型清单中的模型 ID；不选择退役模型' })),
           width: Type.Optional(Type.Number()), height: Type.Optional(Type.Number()), steps: Type.Optional(Type.Number()), scale: Type.Optional(Type.Number()),
@@ -5632,12 +5786,57 @@ export class PromptAgentService {
           useCoords: Type.Optional(Type.Boolean()), variety: Type.Optional(Type.Boolean()), cfgRescale: Type.Optional(Type.Number()),
           transparent: Type.Optional(Type.Boolean()),
           transparentWeight: Type.Optional(Type.Number({ minimum: TRANSPARENT_WEIGHT_MIN, maximum: TRANSPARENT_WEIGHT_MAX })),
+          alphaMode: Type.Optional(Type.Union([Type.Literal('straight'), Type.Literal('premultiplied')])),
+          // 图生图 / 局部重绘 / 扩图参数
+          strength: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
+          noise: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
+          colorCorrect: Type.Optional(Type.Boolean()),
+          imageToImageSizeMode: Type.Optional(Type.Union([Type.Literal('original'), Type.Literal('free'), Type.Literal('custom')])),
+          focused: Type.Optional(Type.Boolean()),
+          minimumContextArea: Type.Optional(Type.Number({ minimum: 0, maximum: 96 })),
+          outpaintRatioId: Type.Optional(Type.String()),
+          // 实验室工作区控制
+          generationMode: Type.Optional(Type.Union([Type.Literal('text-to-image'), Type.Literal('image-to-image'), Type.Literal('inpaint'), Type.Literal('outpaint')])),
+          sectionLocks: Type.Optional(Type.Object({
+            positive: Type.Optional(Type.Boolean()), negative: Type.Optional(Type.Boolean()),
+            references: Type.Optional(Type.Boolean()), params: Type.Optional(Type.Boolean()),
+          })),
+          forceFreeResolution: Type.Optional(Type.Boolean()),
+          forceEmptySeed: Type.Optional(Type.Boolean()),
+          baseImage: Type.Optional(Type.Object({
+            source: Type.Union([Type.Literal('history'), Type.Literal('inspiration'), Type.Literal('latest_result'), Type.Literal('blank')]),
+            id: Type.Optional(Type.String()), width: Type.Optional(Type.Number()), height: Type.Optional(Type.Number()),
+          })),
+          labTab: Type.Optional(Type.Object({
+            action: Type.Union([Type.Literal('list'), Type.Literal('switch'), Type.Literal('create')]),
+            tabId: Type.Optional(Type.String()), name: Type.Optional(Type.String()),
+          })),
         }),
         execute: async (_id, args) => {
           if (args.model !== undefined && (!/^[a-z0-9._:-]+$/i.test(args.model) || /^nai-diffusion-[123](?:-|$)/.test(args.model))) throw new Error('请选择工坊模型清单中的现役模型');
-          draft.params = sanitizeParams({ ...draft.params, ...args });
-          contextData.clientSettings.pageOverrides = (contextData.clientSettings.pageOverrides || []).filter(path => !Object.keys(args).some(key => path === `params.${key}`));
-          return apply('set_params', { params: draft.params });
+          const editKeys = ['strength', 'noise', 'colorCorrect', 'imageToImageSizeMode', 'focused', 'minimumContextArea', 'outpaintRatioId'];
+          const controlKeys = ['generationMode', 'sectionLocks', 'forceFreeResolution', 'forceEmptySeed', 'baseImage', 'labTab'];
+          const paramArgs = Object.fromEntries(Object.entries(args).filter(([key]) => !editKeys.includes(key) && !controlKeys.includes(key)));
+          const editPatch = Object.fromEntries(Object.entries(args).filter(([key, value]) => editKeys.includes(key) && value !== undefined));
+          const controlPatch = Object.fromEntries(Object.entries(args).filter(([key, value]) => controlKeys.includes(key) && value !== undefined));
+          if (Object.keys(paramArgs).length) {
+            draft.params = sanitizeParams({ ...draft.params, ...paramArgs });
+            contextData.clientSettings.pageOverrides = (contextData.clientSettings.pageOverrides || []).filter(path => !Object.keys(paramArgs).some(key => path === `params.${key}`));
+          }
+          if (Object.keys(editPatch).length) {
+            draft.editContext = { ...(draft.editContext || { baseImageAvailable: false, maskAvailable: false, strength: 0.7, noise: 0, focused: false }), ...editPatch };
+          }
+          if (args.sectionLocks) draft.sectionLocks = { ...(draft.sectionLocks || { positive: false, negative: false, references: false, params: false }), ...args.sectionLocks };
+          if (typeof args.forceFreeResolution === 'boolean') draft.forceFreeResolution = args.forceFreeResolution;
+          if (typeof args.forceEmptySeed === 'boolean') draft.forceEmptySeed = args.forceEmptySeed;
+          let controlResult;
+          if (Object.keys(controlPatch).length) {
+            const page = await runPageCommand('configure_lab_controls', controlPatch);
+            controlResult = page?.result ?? page;
+          }
+          const appliedPatch = { params: draft.params, ...(Object.keys(editPatch).length ? { editContext: draft.editContext } : {}), ...(controlResult !== undefined ? { controlResult } : {}) };
+          if (Object.keys(paramArgs).length || Object.keys(editPatch).length) return apply('set_params', appliedPatch);
+          return { content: jsonText({ ok: true, controlResult }), details: appliedPatch };
         },
       },
       {
@@ -5661,11 +5860,12 @@ export class PromptAgentService {
         },
       },
       {
-        name: 'set_character_references', label: '设置精准参考', description: '从精准参考资料库选择最多16张图片并设置类型、Strength和Fidelity。会自动关闭Vibe Transfer；每张每次生成的附加费以当前官方同步规则估算。',
+        name: 'set_character_references', label: '设置精准参考', description: '从精准参考资料库选择最多16张图片并设置类型（character/style/costume/character_style/delta）、Strength（V5 支持至 5.0）、Fidelity 与 V5 优先同款服装（preferSameOutfit）。会自动关闭Vibe Transfer；每张每次生成的附加费以当前官方同步规则估算。',
         parameters: Type.Object({ slots: Type.Array(Type.Object({
           assetId: Type.String(),
-          type: Type.Optional(Type.Union([Type.Literal('character'), Type.Literal('style'), Type.Literal('costume'), Type.Literal('character_style')])),
+          type: Type.Optional(Type.Union([Type.Literal('character'), Type.Literal('style'), Type.Literal('costume'), Type.Literal('character_style'), Type.Literal('delta')])),
           strength: Type.Optional(Type.Number()), fidelity: Type.Optional(Type.Number()),
+          preferSameOutfit: Type.Optional(Type.Boolean()),
         }), { maxItems: 16 }) }),
         execute: async (_id, args) => {
           const slots = [];
@@ -5676,9 +5876,10 @@ export class PromptAgentService {
             slots.push({
               assetId: asset.id, assetName: asset.name,
               type: ['character', 'style', 'costume', 'character_style', 'delta'].includes(requested.type) ? requested.type : 'character_style',
-              strength: clamp(requested.strength, -1, 2, asset.defaultStrength ?? 1),
+              strength: clamp(requested.strength, -1, 5, asset.defaultStrength ?? 1),
               fidelity: clamp(requested.fidelity, -1, 2, asset.defaultFidelity ?? 1),
               informationExtracted: 1,
+              ...(typeof requested.preferSameOutfit === 'boolean' ? { preferSameOutfit: requested.preferSameOutfit } : {}),
             });
           }
           draft.params.characterReferences = { enabled: slots.length > 0, slots };
@@ -5938,8 +6139,17 @@ export class PromptAgentService {
         },
       },
       {
-        name: 'create_prompt_library_item', label: '新建提示词库条目', description: '在提示词库创建片段。先读取 get_prompt_library_directories 返回的固定用途清单，按实际正文填写 purposes；单用途片段才能用于纯用途 Roll，目录名不表示用途。再用 directoryIds 指定真实目录，可多选；[] 明确保存为未归类。kind 仅兼容旧用途调用，不能代替当前用户目录。参考图请之后用页面或已有工具补充。',
-        parameters: Type.Object({ purposes: Type.Optional(Type.Array(Type.Union(PROMPT_PURPOSE_IDS.map(id => Type.Literal(id))))), pure: Type.Optional(Type.Boolean()), directoryIds: Type.Optional(Type.Array(Type.String(), { maxItems: 2000 })), kind: Type.Optional(Type.Union(['appearance', 'wardrobe', 'pose', 'expression', 'scene', 'camera', 'general'].map(value => Type.Literal(value)))), name: Type.String(), prompt: Type.String(), negativePrompt: Type.Optional(Type.String()), bilingual: Type.Optional(Type.String()), tags: Type.Optional(Type.Array(Type.String(), { maxItems: 12 })), description: Type.Optional(Type.String()), params: Type.Optional(Type.Any()), coverHistoryId: Type.Optional(Type.String()) }),
+        name: 'create_prompt_library_item', label: '新建提示词库条目', description: '在提示词库创建片段。支持 purposes、pure（单用途纯 Roll 标记）、polarity（positive/negative 极性）、references（词条附图）和 directoryIds 指定真实目录。',
+        parameters: Type.Object({
+          purposes: Type.Optional(Type.Array(Type.Union(PROMPT_PURPOSE_IDS.map(id => Type.Literal(id))))),
+          pure: Type.Optional(Type.Boolean()),
+          polarity: Type.Optional(Type.Union([Type.Literal('positive'), Type.Literal('negative')])),
+          references: Type.Optional(Type.Array(Type.Any(), { maxItems: 16 })),
+          directoryIds: Type.Optional(Type.Array(Type.String(), { maxItems: 2000 })),
+          kind: Type.Optional(Type.Union(['appearance', 'wardrobe', 'pose', 'expression', 'scene', 'camera', 'general'].map(value => Type.Literal(value)))),
+          name: Type.String(), prompt: Type.String(), negativePrompt: Type.Optional(Type.String()), bilingual: Type.Optional(Type.String()),
+          tags: Type.Optional(Type.Array(Type.String(), { maxItems: 12 })), description: Type.Optional(Type.String()), params: Type.Optional(Type.Any()), coverHistoryId: Type.Optional(Type.String()),
+        }),
         execute: async (_id, args) => {
           const name = text(args.name).trim().slice(0, 160);
           if (!name) throw new Error('条目名称不能为空');
@@ -5947,12 +6157,22 @@ export class PromptAgentService {
           const directoryIds = requestedDirectories === undefined ? undefined : await validateDirectoryIds(requestedDirectories);
           if (args.kind !== undefined && !isLibraryKind(args.kind) && args.kind !== 'general') throw new Error('提示词库分类无效');
           const kind = args.kind || 'general';
+          const purposes = readPromptPurposes(Object.hasOwn(args, 'purposes') ? args.purposes : args.params?._promptLibraryPurposes);
+          if (args.pure === true && purposes.length !== 1) throw new Error('标记为 pure 的单用途片段必须且只能包含 1 个 purpose');
           const body = {
             id: operationId(['create_prompt_library_item', args]), type: kind === 'general' ? 'preset' : kind, name,
             description: text(args.description).slice(0, 1000), basePrompt: text(args.prompt), negativePrompt: text(args.negativePrompt),
             tags: Array.isArray(args.tags) ? args.tags.slice(0, 12).map(value => text(value).slice(0, 80)) : [],
             modules: [], variableValues: { subject: '' },
-            params: { ...(args.params && typeof args.params === 'object' ? sanitizeParams(args.params) : {}), _promptLibraryPurposes: readPromptPurposes(Object.hasOwn(args, 'purposes') ? args.purposes : args.params?._promptLibraryPurposes), ...(kind === 'general' ? { _collectedPrompt: 1, _collectedCategory: 'general' } : {}), ...(directoryIds !== undefined || args.kind === undefined ? { [PROMPT_LIBRARY_DIRECTORY_IDS_KEY]: directoryIds || [] } : {}), _promptLibrary: { bilingual: text(args.bilingual), references: [] } },
+            params: {
+              ...(args.params && typeof args.params === 'object' ? sanitizeParams(args.params) : {}),
+              _promptLibraryPurposes: purposes,
+              ...(typeof args.pure === 'boolean' ? { _promptLibraryPure: args.pure } : {}),
+              ...(args.polarity === 'negative' ? { _promptLibraryPolarity: 'negative' } : {}),
+              ...(kind === 'general' ? { _collectedPrompt: 1, _collectedCategory: 'general' } : {}),
+              ...(directoryIds !== undefined || args.kind === undefined ? { [PROMPT_LIBRARY_DIRECTORY_IDS_KEY]: directoryIds || [] } : {}),
+              _promptLibrary: { bilingual: text(args.bilingual), references: Array.isArray(args.references) ? args.references.slice(0, 16) : [] },
+            },
           };
           if (args.coverHistoryId) {
             if (!project?.requestBuffer) throw new Error('电脑历史图片服务不可用');
@@ -5967,8 +6187,17 @@ export class PromptAgentService {
         },
       },
       {
-        name: 'update_prompt_library_item', label: '更新提示词库条目', description: '更新提示词库条目的名称、提示词、中文对照、标签、备注或生图参数；只传需要修改的字段。',
-        parameters: Type.Object({ id: Type.String(), purposes: Type.Optional(Type.Array(Type.Union(PROMPT_PURPOSE_IDS.map(id => Type.Literal(id))))), pure: Type.Optional(Type.Boolean()), directoryIds: Type.Optional(Type.Array(Type.String(), { maxItems: 2000 })), name: Type.Optional(Type.String()), prompt: Type.Optional(Type.String()), negativePrompt: Type.Optional(Type.String()), bilingual: Type.Optional(Type.String()), tags: Type.Optional(Type.Array(Type.String(), { maxItems: 12 })), description: Type.Optional(Type.String()), params: Type.Optional(Type.Any()), coverHistoryId: Type.Optional(Type.String()) }),
+        name: 'update_prompt_library_item', label: '更新提示词库条目', description: '更新提示词库条目的名称、提示词、中文对照、用途/单用途 pure、正负极性 polarity、词条附图 references、标签、备注或生图参数；只传需要修改的字段。',
+        parameters: Type.Object({
+          id: Type.String(),
+          purposes: Type.Optional(Type.Array(Type.Union(PROMPT_PURPOSE_IDS.map(id => Type.Literal(id))))),
+          pure: Type.Optional(Type.Boolean()),
+          polarity: Type.Optional(Type.Union([Type.Literal('positive'), Type.Literal('negative')])),
+          references: Type.Optional(Type.Array(Type.Any(), { maxItems: 16 })),
+          directoryIds: Type.Optional(Type.Array(Type.String(), { maxItems: 2000 })),
+          name: Type.Optional(Type.String()), prompt: Type.Optional(Type.String()), negativePrompt: Type.Optional(Type.String()), bilingual: Type.Optional(Type.String()),
+          tags: Type.Optional(Type.Array(Type.String(), { maxItems: 12 })), description: Type.Optional(Type.String()), params: Type.Optional(Type.Any()), coverHistoryId: Type.Optional(Type.String()),
+        }),
         execute: async (_id, args) => {
           const id = text(args.id).slice(0, 200);
           const currentValue = await readProject(`/api/chains/${encodeURIComponent(id)}`);
@@ -5984,10 +6213,18 @@ export class PromptAgentService {
           const requestedDirectories = Object.hasOwn(args, 'directoryIds') ? args.directoryIds : args.params?.[PROMPT_LIBRARY_DIRECTORY_IDS_KEY];
           if (requestedDirectories !== undefined) params[PROMPT_LIBRARY_DIRECTORY_IDS_KEY] = await validateDirectoryIds(requestedDirectories);
           if (args.purposes !== undefined || args.params?._promptLibraryPurposes !== undefined) params._promptLibraryPurposes = readPromptPurposes(Object.hasOwn(args, 'purposes') ? args.purposes : args.params._promptLibraryPurposes);
+          if (typeof args.pure === 'boolean') {
+            const effectivePurposes = Array.isArray(params._promptLibraryPurposes) ? params._promptLibraryPurposes : [];
+            if (args.pure && effectivePurposes.length !== 1) throw new Error('标记为 pure 的单用途片段必须且只能包含 1 个 purpose');
+            params._promptLibraryPure = args.pure;
+          }
+          if (args.polarity === 'negative') params._promptLibraryPolarity = 'negative';
+          else if (args.polarity === 'positive') delete params._promptLibraryPolarity;
           const previousMeta = current.params?._promptLibrary && typeof current.params._promptLibrary === 'object' ? current.params._promptLibrary : {};
           const incomingMeta = params._promptLibrary && typeof params._promptLibrary === 'object' ? params._promptLibrary : {};
           const meta = { ...previousMeta, ...incomingMeta };
           if (!Array.isArray(meta.references)) meta.references = [];
+          if (Array.isArray(args.references)) meta.references = args.references.slice(0, 16);
           if (typeof args.bilingual === 'string') meta.bilingual = text(args.bilingual);
           params._promptLibrary = meta;
           if (Object.keys(params).length) body.params = params;
@@ -6025,9 +6262,21 @@ export class PromptAgentService {
           return { content: jsonText({ ok: true, item: result.item, duplicate: result.duplicate === true }), details: result };
         },
       },
+      ...createExtendedAgentTools({
+        agent: this,
+        draft,
+        project,
+        readProject,
+        pending,
+        changed,
+        runPageCommand,
+        findHistory,
+        operationId,
+        maxImageBytes: MAX_AGENT_IMAGE_BYTES,
+      }),
     ].map(tool => ({ ...tool, execute: async (...args) => {
       if (tool.name === 'operate_current_page' && args[1]?.action === 'command' && args[1]?.command === 'restore_prompt_version') throw new Error('恢复旧稿请使用restore_prompt_version业务工具核验本对话版本');
-      const readOnly = isAgentReadTool(tool.name) || ['request_user_input', 'enable_tool_group', 'navigate_view', 'open_settings'].includes(tool.name) || tool.name === 'operate_current_page' && ['navigate', 'scroll', 'hover', 'press', 'click', 'wait', 'command', 'copy_image', 'double_click', 'select'].includes(args[1]?.action) || tool.name === 'request_local_image_folder_access' && args[1]?.access === 'read' || tool.name === 'run_roll_series' && args[1]?.stop === true;
+      const readOnly = isAgentReadTool(tool.name) || isExtendedToolReadOnly(tool.name, args[1]) || ['request_user_input', 'enable_tool_group', 'navigate_view', 'open_settings'].includes(tool.name) || tool.name === 'operate_current_page' && ['navigate', 'scroll', 'hover', 'press', 'click', 'wait', 'command', 'copy_image', 'double_click', 'select'].includes(args[1]?.action) || tool.name === 'request_local_image_folder_access' && args[1]?.access === 'read' || tool.name === 'run_roll_series' && args[1]?.stop === true;
       if (this.config.permissionMode === 'read_only' && !readOnly) throw new Error('当前为只读权限，不能修改项目、生成或保存图片；请由用户在权限菜单切换档位');
       const editsPagePrompt = tool.name === 'operate_current_page' && ['fill', 'press', 'click', 'select', 'check', 'command', 'drag', 'paste_image'].includes(args[1]?.action);
       const editsPrompt = ['update_prompts', 'set_characters', 'set_prompt_modules'].includes(tool.name) || editsPagePrompt;

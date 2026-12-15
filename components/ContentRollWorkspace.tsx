@@ -425,6 +425,61 @@ export const ContentRollWorkspace: React.FC<ContentRollWorkspaceProps> = ({ dire
     }
   };
 
+  useEffect(() => {
+    if (!active) return;
+    const onAgentContentRoll = (event: Event) => {
+      const detail = (event as CustomEvent<{ action?: string; slotId?: string; name?: string; resolve?: (v: unknown) => void }>).detail;
+      if (!detail?.resolve) return;
+      const action = String(detail.action || 'get_roll_state');
+      if (action === 'get_roll_state') {
+        detail.resolve({
+          active: true,
+          seed: current?.seed || '',
+          locked,
+          picks: Object.fromEntries(Object.entries(current?.picks || {}).map(([k, row]) => [k, { id: row.id, name: row.name, text: row.text, locked: Boolean(locked[k]) }])),
+        });
+        return;
+      }
+      if (action === 'draw') {
+        rollOnce();
+        detail.resolve({ ok: true, action: 'draw' });
+        return;
+      }
+      if (action === 'reroll_slot' && detail.slotId) {
+        rerollKind(detail.slotId);
+        detail.resolve({ ok: true, action: 'reroll_slot', slotId: detail.slotId });
+        return;
+      }
+      if (action === 'toggle_lock' && detail.slotId) {
+        const slotId = detail.slotId;
+        const wasLocked = Boolean(locked[slotId]);
+        setLocked(prev => {
+          const next = { ...prev };
+          if (next[slotId]) delete next[slotId];
+          else next[slotId] = current?.picks[slotId]?.id || 'locked';
+          return next;
+        });
+        detail.resolve({ ok: true, action: 'toggle_lock', slotId, locked: !wasLocked });
+        return;
+      }
+      if (action === 'apply_to_lab' && current && onApplyRoll && plan) {
+        void onApplyRoll(plan, activePicks)
+          .then(ok => detail.resolve?.({ ok, action: 'apply_to_lab' }))
+          .catch(error => detail.resolve?.({ ok: false, error: error instanceof Error ? error.message : '填入实验室失败' }));
+        return;
+      }
+      if (action === 'save_combination' && onSaveRoll && current) {
+        void onSaveRoll(String(detail.name || `内容 Roll ${new Date().toLocaleTimeString()}`), activePicks, current.seed, current.seeds || {})
+          .then(id => detail.resolve?.({ ok: true, action: 'save_combination', id }))
+          .catch(error => detail.resolve?.({ ok: false, error: error instanceof Error ? error.message : '保存组合失败' }));
+        return;
+      }
+      detail.resolve({ ok: false, error: '当前页面状态不支持该内容 Roll 操作或请先抽取一轮' });
+    };
+    window.addEventListener('nai-agent-content-roll', onAgentContentRoll);
+    return () => window.removeEventListener('nai-agent-content-roll', onAgentContentRoll);
+  });
+
   const doSave = async (copy = false) => {
     if (!current || !onSaveRoll || saving) return;
     const name = saveName.trim();

@@ -81,6 +81,18 @@ const toolLabels: Record<string, string> = {
   update_vibe: '更新氛围参考', update_character_reference: '更新精准参考', save_vibe_group: '保存氛围参考组合', request_vibe_encoding: '准备氛围参考编码',
   get_project_settings: '读取项目设置', set_anlas_budget: '设置 Anlas 预算', set_cloud_queue: '设置拼车队列',
   update_tag_dictionary: '更新 Tag 词库', manage_aitag: '管理 AITag', set_client_preferences: '调整界面偏好', navigate_view: '切换页面', set_chain_cover_from_history: '设置风格串封面',
+  run_image_postprocess: '图片后处理（导演工具/放大/增强）',
+  manage_comic_studio: '管理漫画工坊',
+  query_creation_footprint: '读取创作足迹与统计',
+  browse_external_galleries: '浏览外部素材站',
+  manage_content_roll: '管理一键内容 Roll 与词库关联',
+  manage_artists_and_roll: '管理画师库与 Roll 串',
+  manage_history_actions: '管理生成历史详情与状态',
+  manage_chains_and_inspirations: '风格串/角色/收藏高级管理',
+  manage_reference_assets: 'Vibe 与精准参考高级管理',
+  manage_sillytavern_sync: '管理酒馆同步',
+  manage_appearance_and_presets: '管理外观预设与 AI 整理',
+  manage_system_maintenance: '系统维护与脱敏 Key 池',
   // 仅供旧会话回执显示，运行时不再提供此工具。
   manage_artist_favorite: '管理画师收藏',
 };
@@ -1055,7 +1067,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
     const runSnapshot = structuredClone(props.draft);
     props.onRunStart(runSnapshot);
     let labChanged = false;
-    let navigationTarget: { view: 'list' | 'characters' | 'prompts' | 'library' | 'aitag' | 'danbooru' | 'inspiration' | 'history' | 'playground'; id?: string } | null = null;
+    let navigationTarget: { view: 'list' | 'characters' | 'content-library' | 'prompts' | 'content-roll' | 'content-roll-library' | 'library' | 'aitag' | 'danbooru' | 'pixiv' | 'codex' | 'inspiration' | 'history' | 'footprint' | 'playground' | 'comic' | 'roll'; id?: string } | null = null;
     const controller = new AbortController();
     try {
       const imageDisplay = getMobileImageDisplayPreferences();
@@ -1109,9 +1121,12 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
               window.dispatchEvent(new CustomEvent('nai-agent-safe-mode-change', { detail: patch.safeMode }));
             }
             if (patch.safeModeStartup !== undefined) localStorage.setItem('nai_safe_mode_startup', String(patch.safeModeStartup));
-            if (patch.imageLayout || patch.imageColumns !== undefined) {
+            if (patch.imageLayout || patch.imageColumns !== undefined || typeof patch.desktopColumns === 'number') {
               const current = getMobileImageDisplayPreferences();
-              setMobileImageDisplayPreferences({ layout: patch.imageLayout || current.layout, columns: patch.imageColumns ?? current.columns, desktopColumns: current.desktopColumns });
+              const nextDesktop = typeof patch.desktopColumns === 'number' && [1, 2, 3, 4, 5, 6, 7].includes(patch.desktopColumns)
+                ? (patch.desktopColumns as 1 | 2 | 3 | 4 | 5 | 6 | 7)
+                : current.desktopColumns;
+              setMobileImageDisplayPreferences({ layout: patch.imageLayout || current.layout, columns: patch.imageColumns ?? current.columns, desktopColumns: nextDesktop });
             }
             if (patch.mobileCacheLimit !== undefined) setMobileCacheLimitMb(patch.mobileCacheLimit);
             window.dispatchEvent(new CustomEvent('nai-agent-ui-preferences', { detail: patch }));

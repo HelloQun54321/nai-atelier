@@ -1,6 +1,6 @@
 import { getEntryPurposes } from './services/promptPurposes.mjs';
 import { getCustomChainTags, replaceCustomChainTags } from './services/chainTags';
-import { t, useLanguage } from './services/i18n';
+import { t, useLanguage, setLanguage, type Language } from './services/i18n';
 
 import React, { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import { Layout, type NotifyOptions, type ToastState } from './components/Layout';
@@ -8,7 +8,9 @@ import { ChainList } from './components/ChainList';
 import { useConfirmDialog } from './components/ConfirmDialog';
 import { ImageActivityProvider } from './components/SmartImage';
 import { db } from './services/dbService';
-import { collectionRevision, collectionSnapshot, subscribeCollection } from './services/collectionFavorites';
+import { addArtistPreferences, clearArtistPreference, collectionRevision, collectionSnapshot, ensureCollection, subscribeCollection } from './services/collectionFavorites';
+import { getPromptTidyState } from './services/promptTidyPresets';
+import { draw as drawContentRoll } from './services/contentRollDraw';
 import { api, NAI_ACCOUNTING_ERROR_EVENT } from './services/api';
 import { naiKeyPoolService } from './services/naiKeyPool';
 import { PROMPT_LIBRARY_COVER_CHANGED } from './services/promptLibraryCoverTemplate';
@@ -55,6 +57,7 @@ import {
   AppearancePreferences,
   DEFAULT_LAB_PAGE_LAYOUTS,
   loadAppearancePreferences,
+  normalizeAppearancePreferences,
   saveAppearancePreferences,
   ThemeMode,
 } from './services/appearancePreferences';
@@ -223,12 +226,176 @@ const App = () => {
     },
   });
   useAgentCommand({
-    name: 'open_settings', label: '打开全局设置', description: '打开全局设置窗口，可定位外观、生成、NovelAI、助手或数据维护分区。', parameters: { type: 'object', properties: { section: { enum: ['appearance', 'generation', 'novelai', 'agent', 'maintenance'] } } }, readOnly: true,
+    name: 'open_settings', label: '打开全局设置', description: '打开全局设置窗口，可定位全部 9 个分区（appearance/generation/novelai/agent/privacy/resources/connections/storage/about，兼容 maintenance）。', parameters: { type: 'object', properties: { section: { enum: ['appearance', 'generation', 'novelai', 'agent', 'privacy', 'resources', 'connections', 'storage', 'about', 'maintenance'] } } }, readOnly: true,
     scope: agentViewScope,
     execute: args => {
-      const section = ['appearance', 'generation', 'novelai', 'agent', 'maintenance'].includes(String(args.section)) ? String(args.section) : undefined;
+      const valid = ['appearance', 'generation', 'novelai', 'agent', 'privacy', 'resources', 'connections', 'storage', 'about', 'maintenance'];
+      const section = valid.includes(String(args.section)) ? String(args.section) : undefined;
       window.dispatchEvent(new CustomEvent('nai-open-global-settings', { detail: section ? { section } : {} }));
       return { opened: true, section: section || 'home' };
+    },
+  });
+  useAgentCommand({
+    name: 'run_image_postprocess',
+    label: '执行图片后处理（导演工具/放大/增强）',
+    description: '使用当前浏览器的 NovelAI Key 调用导演工具、独立 2× 放大或打开 5 档 Enhance。',
+    parameters: { type: 'object', properties: {} },
+    scope: agentViewScope,
+    execute: async args => {
+      const action = String(args.action || '');
+      if (action === 'enhance') {
+        const res = await new Promise<unknown>(resolve => {
+          let settled = false;
+          const done = (value: unknown) => { if (!settled) { settled = true; resolve(value); } };
+          window.dispatchEvent(new CustomEvent('nai-lab-run-enhance', { detail: { imageUrl: typeof args.historyId === 'string' && args.historyId ? `/api/local-history/${encodeURIComponent(args.historyId)}/image` : undefined, resolve: done } }));
+          window.setTimeout(() => done({ ok: false, error: '当前没有打开实验室编辑器，无法唤起一键增强' }), 1500);
+        });
+        return res;
+      }
+      const key = agentApiKey();
+      if (!key) throw new Error('请先在全局设置中配置 NovelAI API Key');
+      const historyId = typeof args.historyId === 'string' ? args.historyId.trim() : '';
+      const label = action === 'upscale' ? '独立 2× 高清放大' : `导演工具（${String(args.reqType || '')}）`;
+      const confirmed = await confirmAction({
+        title: `确认执行${label}？`,
+        message: String(args.reason || `将使用当前 NovelAI 账号执行${label}，可能消耗 Anlas。`),
+        confirmLabel: '确认执行',
+      });
+      if (!confirmed) throw new Error('用户取消了图片后处理');
+      if (action === 'upscale') {
+        if (!historyId) throw new Error('独立 2× 高清放大必须提供 historyId');
+        const response = await fetch('/api/nai/upscale', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+          body: JSON.stringify({ historyId }),
+        });
+        if (!response.ok) {
+          const err = await response.json().catch(() => ({ error: `放大失败 (${response.status})` }));
+          throw new Error(err.error || `放大失败 (${response.status})`);
+        }
+        const blob = await response.blob();
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('读取放大结果失败'));
+          reader.readAsDataURL(blob);
+        });
+        if (args.applyToBaseImage === true) {
+          window.dispatchEvent(new CustomEvent('nai-lab-apply-base-image', { detail: { imageUrl: dataUrl, source: 'director' } }));
+        }
+        return { ok: true, action: 'upscale', historyId, appliedToBaseImage: args.applyToBaseImage === true, byteLength: blob.size };
+      }
+      if (action === 'director_tool') {
+        const reqType = String(args.reqType || '');
+        if (!historyId) throw new Error('导演工具需要指定 historyId（或先保存当前图片到历史）');
+        const detailResp = await fetch(`/api/local-history/${encodeURIComponent(historyId)}`, { cache: 'no-store' });
+        const detailJson = detailResp.ok ? await detailResp.json().catch(() => ({})) : {};
+        const item = detailJson.item || detailJson;
+        const width = Number(item?.params?.width) || 832;
+        const height = Number(item?.params?.height) || 1216;
+        const response = await fetch('/api/nai/augment', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+          body: JSON.stringify({
+            req_type: reqType,
+            historyId,
+            width,
+            height,
+            ...(args.defry !== undefined ? { defry: Number(args.defry) } : {}),
+            ...(typeof args.prompt === 'string' ? { prompt: args.prompt } : {}),
+          }),
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(payload.error || `导演工具失败 (${response.status})`);
+        const firstImage = Array.isArray(payload.images) ? payload.images[0] : null;
+        if (args.applyToBaseImage === true && firstImage?.dataUrl) {
+          window.dispatchEvent(new CustomEvent('nai-lab-apply-base-image', { detail: { imageUrl: firstImage.dataUrl, source: 'director' } }));
+        }
+        return { ok: true, action: 'director_tool', reqType, imageCount: Array.isArray(payload.images) ? payload.images.length : 0, appliedToBaseImage: Boolean(args.applyToBaseImage === true && firstImage?.dataUrl) };
+      }
+      throw new Error('不支持的图片后处理动作');
+    },
+  });
+  useAgentCommand({
+    name: 'artist_favorites_command',
+    label: '读写画师收藏',
+    description: '读取、添加或移除用户收藏库中的画师偏好。',
+    parameters: { type: 'object', properties: {} },
+    scope: agentViewScope,
+    execute: async args => {
+      await ensureCollection();
+      const action = String(args.action || 'list');
+      if (action === 'list') {
+        const favorites = collectionSnapshot()
+          .filter(item => !item.archived && item.sourceType === 'artist')
+          .map(item => ({ id: item.id, tag: item.sourceId || item.title, title: item.title }));
+        return { count: favorites.length, items: favorites };
+      }
+      const tag = String(args.tag || '').trim();
+      if (!tag) throw new Error('缺少画师 tag');
+      if (action === 'remove') {
+        await clearArtistPreference(tag);
+        return { ok: true, action: 'remove', tag };
+      }
+      const result = await addArtistPreferences([tag]);
+      return { ok: result.failed.length === 0, action: 'add', ...result };
+    },
+  });
+  useAgentCommand({
+    name: 'appearance_preset_command',
+    label: '应用共享外观预设',
+    description: '按 ID 或样式参数将外观预设应用到当前设备。',
+    parameters: { type: 'object', properties: {} },
+    scope: agentViewScope,
+    execute: async args => {
+      const id = String(args.id || '').trim();
+      if (!id) throw new Error('应用外观预设必须提供 id');
+      const resp = await fetch('/api/appearance-presets', { cache: 'no-store' });
+      if (!resp.ok) throw new Error('读取外观预设失败');
+      const data = await resp.json();
+      const list = Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
+      const found = list.find((item: { id?: string }) => item?.id === id);
+      if (!found) throw new Error('找不到指定的外观预设');
+      const values = found.values && typeof found.values === 'object' ? found.values : found;
+      setAppearancePreferences(current => normalizeAppearancePreferences({ ...current, ...values, activeAppearancePresetId: id }));
+      return { ok: true, appliedPresetId: id, name: found.name || id };
+    },
+  });
+  useAgentCommand({
+    name: 'tidy_presets_command',
+    label: '读取 AI 整理预设',
+    description: '读取本机保存的 AI 提示词整理预设列表与草稿配置。',
+    parameters: { type: 'object', properties: {} },
+    readOnly: true,
+    scope: agentViewScope,
+    execute: () => getPromptTidyState(),
+  });
+  useAgentCommand({
+    name: 'content_roll_command',
+    label: '操作一键内容 Roll',
+    description: '读取或执行提示词库一键内容 Roll 抽词与状态操作。',
+    parameters: { type: 'object', properties: {} },
+    scope: agentViewScope,
+    execute: async args => {
+      const live = await new Promise<{ handled: boolean; result?: unknown }>(resolve => {
+        let settled = false;
+        const done = (result: unknown) => { if (!settled) { settled = true; resolve({ handled: true, result }); } };
+        window.dispatchEvent(new CustomEvent('nai-agent-content-roll', { detail: { ...args, resolve: done } }));
+        window.setTimeout(() => { if (!settled) { settled = true; resolve({ handled: false }); } }, 400);
+      });
+      if (live.handled) return live.result;
+      // 未挂载一键内容 Roll 页面时，直接用当前 chains 无头抽一轮或返回可用片段数。
+      const action = String(args.action || 'get_roll_state');
+      if (action === 'draw' || action === 'get_roll_state') {
+        const result = drawContentRoll({ chains, seed: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}` });
+        return {
+          headless: true,
+          action,
+          seed: result.seed,
+          picks: Object.fromEntries(Object.entries(result.picks).map(([k, row]) => [k, { id: row.id, name: row.name, text: row.text }])),
+        };
+      }
+      return { ok: false, error: '请先切换到一键内容 Roll 页面（navigate_view: content-roll）再执行该交互操作' };
     },
   });
   useAgentCommand({
@@ -603,25 +770,66 @@ const App = () => {
       if (['light', 'dark', 'system'].includes(detail.themeMode)) setThemeMode(detail.themeMode);
       if (typeof detail.safeMode === 'boolean') setSafeMode(detail.safeMode);
       if (typeof detail.safeModeStartup === 'boolean') setSafeModeStartup(detail.safeModeStartup);
+      if (['zh-CN', 'en-US', 'ja-JP'].includes(detail.language)) setLanguage(detail.language as Language);
+      const appearancePatch: Record<string, unknown> = {};
+      if (typeof detail.appearanceStyle === 'string') appearancePatch.surfaceStyle = detail.appearanceStyle;
+      if (typeof detail.accentColor === 'string') appearancePatch.accentColor = detail.accentColor;
+      if (typeof detail.density === 'string') appearancePatch.density = detail.density;
+      if (typeof detail.radius === 'string') appearancePatch.cornerStyle = detail.radius;
+      if (typeof detail.motion === 'string') appearancePatch.motionStyle = detail.motion;
+      if (typeof detail.fontScale === 'string') appearancePatch.fontScale = detail.fontScale;
+      if (typeof detail.rememberLastGeneration === 'boolean') appearancePatch.rememberGenerationSettings = detail.rememberLastGeneration;
+      if (typeof detail.streamPreview === 'boolean') appearancePatch.generationStreamPreview = detail.streamPreview;
+      if (typeof detail.continuousGeneration === 'boolean') appearancePatch.continuousGenerationEnabled = detail.continuousGeneration;
+      if (typeof detail.stripShareMetadata === 'boolean') appearancePatch.stripShareMetadata = detail.stripShareMetadata;
+      if (typeof detail.forceFreeResolution === 'boolean') appearancePatch.forceFreeResolution = detail.forceFreeResolution;
+      if (typeof detail.forceEmptySeed === 'boolean') appearancePatch.forceEmptySeed = detail.forceEmptySeed;
+      if (Object.keys(appearancePatch).length) {
+        setAppearancePreferences(current => normalizeAppearancePreferences({ ...current, ...appearancePatch }));
+      }
     };
     const navigate = (event: Event) => {
       const detail = (event as CustomEvent).detail || {};
-      if (['list', 'characters', 'content-library', 'prompts', 'content-roll', 'content-roll-library', 'library', 'aitag', 'danbooru', 'pixiv', 'codex', 'inspiration', 'history', 'footprint', 'playground', 'roll'].includes(detail.view)) {
+      if (['list', 'characters', 'content-library', 'prompts', 'content-roll', 'content-roll-library', 'library', 'aitag', 'danbooru', 'pixiv', 'codex', 'inspiration', 'history', 'footprint', 'playground', 'comic', 'roll'].includes(detail.view)) {
         void handleNavigateRef.current(detail.view, detail.id, { externalImport: detail.externalImport === true });
       }
     };
     const navigatePage = (event: Event) => {
       const detail = (event as CustomEvent).detail;
-      if (!detail || !['list', 'characters', 'content-library', 'prompts', 'content-roll', 'content-roll-library', 'library', 'aitag', 'danbooru', 'pixiv', 'codex', 'inspiration', 'history', 'footprint', 'playground', 'roll'].includes(detail.view)) { detail?.reject?.(new Error('页面不存在')); return; }
+      if (!detail || !['list', 'characters', 'content-library', 'prompts', 'content-roll', 'content-roll-library', 'library', 'aitag', 'danbooru', 'pixiv', 'codex', 'inspiration', 'history', 'footprint', 'playground', 'comic', 'roll'].includes(detail.view)) { detail?.reject?.(new Error('页面不存在')); return; }
       void handleNavigateRef.current(detail.view).then(detail.resolve, detail.reject);
+    };
+    const handleLabTab = (event: Event) => {
+      const detail = (event as CustomEvent<{ action?: string; tabId?: string; resolve?: (v: unknown) => void }>).detail;
+      if (!detail) return;
+      const labTabs = tabsStateRef.current.tabs.filter(tab => tab.kind === 'playground');
+      if (detail.action === 'list') {
+        detail.resolve?.({ activeTabId: tabsStateRef.current.activeTabId, tabs: labTabs.map(tab => ({ id: tab.id, chainId: tab.chainId, title: tab.title })) });
+        return;
+      }
+      if (detail.action === 'switch' && detail.tabId) {
+        const hit = labTabs.find(tab => tab.id === detail.tabId || tab.chainId === detail.tabId);
+        if (!hit) { detail.resolve?.({ ok: false, error: '找不到指定的实验室标签页' }); return; }
+        handleActivateTab(hit.id);
+        detail.resolve?.({ ok: true, activeTabId: hit.id, title: hit.title });
+        return;
+      }
+      if (detail.action === 'create') {
+        handleCreateLabDraft();
+        detail.resolve?.({ ok: true, created: true });
+        return;
+      }
+      detail.resolve?.({ ok: false, error: '不支持的实验室标签页操作' });
     };
     window.addEventListener('nai-agent-ui-preferences', applyPreferences);
     window.addEventListener('nai-agent-navigate', navigate);
     window.addEventListener('nai-agent-page-navigate', navigatePage);
+    window.addEventListener('nai-agent-lab-tab', handleLabTab);
     return () => {
       window.removeEventListener('nai-agent-ui-preferences', applyPreferences);
       window.removeEventListener('nai-agent-navigate', navigate);
       window.removeEventListener('nai-agent-page-navigate', navigatePage);
+      window.removeEventListener('nai-agent-lab-tab', handleLabTab);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

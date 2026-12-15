@@ -753,6 +753,77 @@ const requestWorkerJson = (path, req, workerPort, { method = 'GET', body, header
   upstream.end();
 });
 
+const AGENT_GATEWAY_ALLOWED_PREFIXES = [
+  '/api/nai/augment',
+  '/api/nai/upscale',
+  '/api/pixiv/',
+  '/api/codex/',
+  '/api/comic-fonts/',
+  '/api/st-chatu8/',
+  '/api/st-baibai/',
+  '/api/integrations/st-chatu8/',
+  '/api/integrations/st-baibai/',
+  '/api/image-tagger',
+  '/api/artist-samples/',
+  '/api/tag-dictionary',
+  '/api/local-maintenance/',
+  '/api/media/cache',
+  '/api/media/prewarm',
+  '/api/media/history-index/',
+  '/api/generation-timeout',
+  '/api/lan/',
+];
+
+const requestGatewayApi = (path, req, gatewayPort, { method = 'GET', body, rawBody, headers = {}, signal, timeoutMs = 60_000, responseType = 'json' } = {}) => new Promise((resolve, reject) => {
+  const safePath = String(path || '');
+  if (!safePath.startsWith('/api/') || safePath.includes('..') || !AGENT_GATEWAY_ALLOWED_PREFIXES.some(prefix => safePath === prefix || safePath.startsWith(prefix))) {
+    reject(Object.assign(new Error('不允许访问该本地网关接口'), { status: 403 }));
+    return;
+  }
+  const payload = rawBody !== undefined ? Buffer.from(rawBody) : (body === undefined ? null : Buffer.from(JSON.stringify(body)));
+  const upstream = httpRequest({
+    hostname: '127.0.0.1', port: gatewayPort, path: safePath, method, signal,
+    headers: {
+      accept: responseType === 'buffer' ? '*/*' : 'application/json',
+      ...(rawBody !== undefined ? { 'content-type': headers['content-type'] || 'application/octet-stream' } : { 'content-type': 'application/json' }),
+      cookie: req.headers.cookie || '',
+      ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}),
+      host: `127.0.0.1:${gatewayPort}`,
+      origin: `http://127.0.0.1:${gatewayPort}`,
+      'user-agent': req.headers['user-agent'] || 'NAI-Atelier-MediaGateway',
+      ...(isLoopbackIp(req.socket.remoteAddress) ? { 'x-nai-local-control': 'true' } : {}),
+      ...headers,
+      ...(payload ? { 'content-length': payload.length } : {}),
+    },
+  }, async upstreamRes => {
+    try {
+      const chunks = [];
+      for await (const chunk of upstreamRes) chunks.push(chunk);
+      const buffer = Buffer.concat(chunks);
+      const status = upstreamRes.statusCode || 500;
+      if (status >= 400) {
+        let parsed;
+        try { parsed = JSON.parse(buffer.toString('utf8') || '{}'); } catch { parsed = { error: buffer.toString('utf8') || '本地网关服务请求失败' }; }
+        const error = new Error(parsed.error || '本地网关服务请求失败');
+        error.status = status;
+        error.code = parsed.code;
+        reject(error);
+        return;
+      }
+      if (responseType === 'buffer') {
+        resolve({ buffer, contentType: String(upstreamRes.headers['content-type'] || 'application/octet-stream'), headers: upstreamRes.headers });
+        return;
+      }
+      const text = buffer.toString('utf8');
+      try { resolve(JSON.parse(text || '{}')); } catch { resolve({ raw: text }); }
+    } catch (error) { reject(error); }
+  });
+  upstream.setTimeout(timeoutMs, () => upstream.destroy(Object.assign(new Error('本地网关服务超时'), { code: 'ETIMEDOUT' })));
+  upstream.on('error', reject);
+  if (payload) upstream.write(payload);
+  upstream.end();
+});
+
 const requestTagDictionaryService = ({ path: servicePath, method = 'POST', body, timeoutMs = 10_000 }) => new Promise((resolve, reject) => {
   const payload = body ? Buffer.from(body) : null;
   const upstream = httpRequest({
@@ -5047,6 +5118,7 @@ const serveDistFile = async (req, res, url) => {
             keyHash: cloudQueueScope.keyHash,
             setQueuePreferences: setAgentQueuePreferences(cloudQueueScope),
             requestJson: (path, options) => requestWorkerJson(path, req, workerPort, options),
+            requestGatewayJson: (path, options) => requestGatewayApi(path, req, server.address().port, options),
             tagDictionary: method => requestTagDictionaryControl(method),
           }));
         }
@@ -5138,6 +5210,7 @@ const serveDistFile = async (req, res, url) => {
               generationQueue: action => agentGenerationQueue(cloudQueueScope.keyHash, action),
               inspectImageTags: agentInspectImageTags,
               requestJson: (path, options) => requestWorkerJson(path, req, workerPort, options),
+              requestGatewayJson: (path, options) => requestGatewayApi(path, req, server.address().port, options),
               readNaiBalance: () => readNaiBalanceForRequest(req, workerPort),
               getNaiRuntime,
               getQueuePreferences: () => ({ ...cloudQueueScope.preferences }),

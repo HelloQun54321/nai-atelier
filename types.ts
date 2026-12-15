@@ -333,7 +333,24 @@ export interface PromptAgentGenerationResult {
 
 export interface PromptAgentDraft {
   target?: { chainId: string; name?: string; mode: 'text-to-image' | 'image-to-image' | 'inpaint' | 'outpaint'; fingerprint: string };
-  editContext?: { baseImageAvailable: boolean; maskAvailable: boolean; strength: number; noise: number; focused: boolean };
+  editContext?: {
+    baseImageAvailable: boolean;
+    maskAvailable: boolean;
+    strength: number;
+    noise: number;
+    focused: boolean;
+    colorCorrect?: boolean;
+    minimumContextArea?: number;
+    imageToImageSizeMode?: 'original' | 'free' | 'custom';
+    outpaintRatioId?: string;
+    promptSource?: string;
+    baseImageSource?: string;
+    parentHistoryId?: string;
+    maskInverted?: boolean;
+  };
+  sectionLocks?: { positive?: boolean; negative?: boolean; references?: boolean; params?: boolean };
+  forceFreeResolution?: boolean;
+  forceEmptySeed?: boolean;
   basePrompt: string;
   subjectPrompt: string;
   negativePrompt: string;
@@ -347,12 +364,12 @@ export type PromptAgentAction =
   | { kind: 'set_modules'; patch: { modules: PromptModule[] } }
   | { kind: 'set_characters'; patch: { characters: CharacterParams[] } }
   | { kind: 'set_character_references'; patch: { characterReferences: NAIParams['characterReferences']; vibes?: NAIParams['vibes'] } }
-  | { kind: 'set_params'; patch: { params: NAIParams } }
+  | { kind: 'set_params'; patch: { params: NAIParams; editContext?: PromptAgentDraft['editContext'] } }
   | { kind: 'set_vibes'; patch: { vibes: NAIParams['vibes'] } }
   | { kind: 'request_generation'; patch: { reason?: string; requestId?: string; count?: number; placement?: 'end' | 'next' } }
-  | { kind: 'set_client_preferences'; patch: { themeMode?: 'light' | 'dark' | 'system'; safeMode?: boolean; safeModeStartup?: boolean; imageLayout?: 'masonry' | 'portrait' | 'square'; imageColumns?: 'auto' | 1 | 2 | 3; mobileCacheLimit?: 0 | 25 | 50 | 100 } }
+  | { kind: 'set_client_preferences'; patch: Record<string, unknown> & { themeMode?: 'light' | 'dark' | 'system'; safeMode?: boolean; safeModeStartup?: boolean; imageLayout?: 'masonry' | 'portrait' | 'square'; imageColumns?: 'auto' | 1 | 2 | 3; mobileCacheLimit?: 0 | 25 | 50 | 100 } }
   | { kind: 'manage_artist_favorite'; patch: { name: string; favorite: boolean } }
-  | { kind: 'navigate_view'; patch: { view: 'list' | 'characters' | 'prompts' | 'library' | 'aitag' | 'inspiration' | 'history' | 'playground'; id?: string } }
+  | { kind: 'navigate_view'; patch: { view: 'list' | 'characters' | 'content-library' | 'prompts' | 'content-roll' | 'content-roll-library' | 'library' | 'aitag' | 'danbooru' | 'pixiv' | 'codex' | 'inspiration' | 'history' | 'footprint' | 'playground' | 'comic' | 'roll'; id?: string } }
   | { kind: 'request_project_action'; patch: { action: string; resourceId?: string; title: string; consequence: string; payload?: Record<string, unknown>; requestId?: string } };
 
 export type ChainType = 'style' | 'character' | 'appearance' | 'wardrobe' | 'pose' | 'expression' | 'scene' | 'camera' | 'preset';

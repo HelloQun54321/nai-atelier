@@ -3460,7 +3460,39 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
 
     const agentCanvasFingerprint = useMemo(() => agentDraftFingerprint({ base: imageEditBaseImage, mask: imageEditMaskData, draft: activeEditDraft && { ...activeEditDraft, params: undefined, prompt: undefined, negativePrompt: undefined } }), [imageEditBaseImage, imageEditMaskData, activeEditDraft]);
     const currentAgentDraft = (raw = false): PromptAgentDraft => {
-        const content: PromptAgentDraft = activeEditDraft ? { editContext: { baseImageAvailable: Boolean(imageEditBaseImage), maskAvailable: Boolean(imageEditMaskData), strength: activeEditDraft.strength, noise: activeEditDraft.noise, focused: activeEditDraft.focused }, basePrompt: activeEditDraft.prompt, subjectPrompt: '', negativePrompt: activeEditDraft.negativePrompt, modules: [], params: activeEditDraft.params } : { basePrompt, subjectPrompt, negativePrompt, modules: modules.map(module => ({ ...module, isActive: activeModules[module.id] ?? module.isActive })), params };
+        const content: PromptAgentDraft = activeEditDraft ? {
+            editContext: {
+                baseImageAvailable: Boolean(imageEditBaseImage),
+                maskAvailable: Boolean(imageEditMaskData),
+                strength: activeEditDraft.strength,
+                noise: activeEditDraft.noise,
+                focused: activeEditDraft.focused,
+                colorCorrect: activeEditDraft.colorCorrect,
+                minimumContextArea: activeEditDraft.minimumContextArea,
+                imageToImageSizeMode: activeEditDraft.imageToImageSizeMode,
+                outpaintRatioId: activeEditDraft.outpaintRatioId,
+                promptSource: activeEditDraft.promptSource,
+                baseImageSource: activeEditDraft.baseImageSource,
+                parentHistoryId: activeEditDraft.parentHistoryId,
+            },
+            sectionLocks: activeModeLocks,
+            forceFreeResolution,
+            forceEmptySeed,
+            basePrompt: activeEditDraft.prompt,
+            subjectPrompt: '',
+            negativePrompt: activeEditDraft.negativePrompt,
+            modules: [],
+            params: activeEditDraft.params,
+        } : {
+            sectionLocks: activeModeLocks,
+            forceFreeResolution,
+            forceEmptySeed,
+            basePrompt,
+            subjectPrompt,
+            negativePrompt,
+            modules: modules.map(module => ({ ...module, isActive: activeModules[module.id] ?? module.isActive })),
+            params,
+        };
         const visible = normalizeAgentLabDraft(content);
         const exposeSections = raw || (sectionedPrompt && activeGenerationMode === 'text-to-image');
         return { ...(exposeSections ? content : visible), target: { chainId: chain.id, name: chain.name, mode: activeGenerationMode, fingerprint: agentDraftFingerprint({ content: visible, canvas: activeEditDraft ? agentCanvasFingerprint : null }) } };
@@ -3479,7 +3511,20 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     };
     const applyAgentDraft = (draft: PromptAgentDraft) => {
         if (draft.target?.mode && draft.target.mode !== 'text-to-image') {
-            updateEditDraft(draft.target.mode, { prompt: draft.basePrompt, negativePrompt: draft.negativePrompt, params: draft.params, promptSource: 'custom' });
+            const edit = draft.editContext;
+            updateEditDraft(draft.target.mode, {
+                prompt: draft.basePrompt,
+                negativePrompt: draft.negativePrompt,
+                params: draft.params,
+                promptSource: 'custom',
+                ...(typeof edit?.strength === 'number' ? { strength: edit.strength } : {}),
+                ...(typeof edit?.noise === 'number' ? { noise: edit.noise } : {}),
+                ...(typeof edit?.colorCorrect === 'boolean' ? { colorCorrect: edit.colorCorrect } : {}),
+                ...(typeof edit?.focused === 'boolean' ? { focused: edit.focused } : {}),
+                ...(typeof edit?.minimumContextArea === 'number' ? { minimumContextArea: edit.minimumContextArea } : {}),
+                ...(edit?.imageToImageSizeMode ? { imageToImageSizeMode: edit.imageToImageSizeMode } : {}),
+                ...(typeof edit?.outpaintRatioId === 'string' ? { outpaintRatioId: edit.outpaintRatioId } : {}),
+            });
             return draft;
         }
         setBasePrompt(draft.basePrompt);
@@ -3519,6 +3564,99 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         catch { return { restored: true, versionId: args.versionId, draft: applied, versionRecordSaved: false, warning: t('修改已应用，但版本记录保存失败，请勿重复应用') }; }
         return { restored: true, versionId: args.versionId, draft: applied };
     } });
+    useAgentCommand({
+        name: 'configure_lab_controls',
+        label: '控制实验室模式与选项',
+        description: '切换实验室 4 模式、更新板块锁、开关强制免费或强制空种子、从历史/收藏/最新预览/新建空白画布载入底图，或操作多实验室标签页。',
+        parameters: { type: 'object', properties: {} },
+        scope: () => agentPromptScopeRef.current,
+        execute: async args => {
+            const summary: Record<string, unknown> = { ok: true };
+            if (typeof args.generationMode === 'string' && ['text-to-image', 'image-to-image', 'inpaint', 'outpaint'].includes(args.generationMode)) {
+                await selectGenerationMode(args.generationMode as GenerationMode);
+                summary.generationMode = args.generationMode;
+            }
+            if (args.sectionLocks && typeof args.sectionLocks === 'object') {
+                const patch = args.sectionLocks as Partial<LabSectionLocks>;
+                const targetMode: GenerationMode = (typeof args.generationMode === 'string' && ['text-to-image', 'image-to-image', 'inpaint', 'outpaint'].includes(args.generationMode))
+                    ? (args.generationMode as GenerationMode)
+                    : activeGenerationMode;
+                updateWorkspace(previous => {
+                    if (targetMode === 'text-to-image') {
+                        const next = normalizeLabSectionLocks({ ...normalizeLabSectionLocks(previous.textToImage.locks), ...patch });
+                        return { ...previous, textToImage: { ...previous.textToImage, locks: Object.keys(next).length ? next : undefined } };
+                    }
+                    const draftItem = previous.edits[targetMode];
+                    const next = normalizeLabSectionLocks({ ...normalizeLabSectionLocks(draftItem.locks), ...patch });
+                    return { ...previous, edits: { ...previous.edits, [targetMode]: { ...draftItem, locks: Object.keys(next).length ? next : undefined } } };
+                });
+                summary.sectionLocks = patch;
+            }
+            if (typeof args.forceFreeResolution === 'boolean') {
+                onForceFreeResolutionChange?.(args.forceFreeResolution);
+                summary.forceFreeResolution = args.forceFreeResolution;
+            }
+            if (typeof args.forceEmptySeed === 'boolean') {
+                onForceEmptySeedChange?.(args.forceEmptySeed);
+                summary.forceEmptySeed = args.forceEmptySeed;
+            }
+            if (args.baseImage && typeof args.baseImage === 'object') {
+                const req = args.baseImage as { source?: string; id?: string; width?: number; height?: number };
+                if (req.source === 'history' && req.id) {
+                    await handleSendImageToImg2Img(`/api/local-history/${encodeURIComponent(req.id)}/image`, req.id, 'history');
+                    summary.baseImage = { source: 'history', id: req.id };
+                } else if (req.source === 'inspiration' && req.id) {
+                    await handleSendImageToImg2Img(`/api/inspirations/${encodeURIComponent(req.id)}/image`, undefined, 'inspiration');
+                    summary.baseImage = { source: 'inspiration', id: req.id };
+                } else if (req.source === 'latest_result') {
+                    const url = displayedPreviewImage || chain.previewImage;
+                    if (!url) throw new Error('当前实验室没有可用预览图');
+                    await handleSendImageToImg2Img(url, selectedPreviewItem?.id, selectedPreviewItem ? 'history' : 'generated');
+                    summary.baseImage = { source: 'latest_result' };
+                } else if (req.source === 'blank') {
+                    const width = Math.max(64, Math.min(2048, Math.round((Number(req.width) || params.width || 832) / 64) * 64));
+                    const height = Math.max(64, Math.min(2048, Math.round((Number(req.height) || params.height || 1216) / 64) * 64));
+                    const canvas = document.createElement('canvas');
+                    canvas.width = width;
+                    canvas.height = height;
+                    const ctx = canvas.getContext('2d');
+                    if (ctx) { ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, width, height); }
+                    await handleSendImageToImg2Img(canvas.toDataURL('image/png'), undefined, 'canvas');
+                    summary.baseImage = { source: 'blank', width, height };
+                }
+            }
+            if (args.labTab && typeof args.labTab === 'object') {
+                const tabReq = args.labTab as Record<string, unknown>;
+                const tabRes = await new Promise<unknown>(resolve => {
+                    let settled = false;
+                    const done = (value: unknown) => { if (!settled) { settled = true; resolve(value); } };
+                    window.dispatchEvent(new CustomEvent('nai-agent-lab-tab', { detail: { ...tabReq, resolve: done } }));
+                    window.setTimeout(() => done({ handled: false }), 1500);
+                });
+                summary.labTab = tabRes;
+            }
+            return summary;
+        },
+    });
+    useEffect(() => {
+        const onApplyBaseImage = (event: Event) => {
+            const detail = (event as CustomEvent<{ imageUrl?: string; parentHistoryId?: string; source?: ImageEditBaseImageSource }>).detail;
+            if (detail?.imageUrl) void handleSendImageToImg2Img(detail.imageUrl, detail.parentHistoryId, detail.source || 'director');
+        };
+        const onRunEnhance = (event: Event) => {
+            const detail = (event as CustomEvent<{ imageUrl?: string; resolve?: (v: unknown) => void }>).detail;
+            const targetUrl = detail?.imageUrl || displayedPreviewImage || imageEditBaseImage || chain.previewImage;
+            if (!targetUrl) { detail?.resolve?.({ ok: false, error: '当前实验室没有可增强的图片' }); return; }
+            handleOpenEnhance(targetUrl, selectedPreviewItem);
+            detail?.resolve?.({ ok: true, openedEnhanceModal: true });
+        };
+        window.addEventListener('nai-lab-apply-base-image', onApplyBaseImage);
+        window.addEventListener('nai-lab-run-enhance', onRunEnhance);
+        return () => {
+            window.removeEventListener('nai-lab-apply-base-image', onApplyBaseImage);
+            window.removeEventListener('nai-lab-run-enhance', onRunEnhance);
+        };
+    });
 
     const requestAgentGeneration = async (draft: PromptAgentDraft, reason?: string, onApproved?: () => Promise<void>, count = 1, placement?: GenerationPlacement): Promise<PromptAgentGenerationResult> => {
         // 未提交的任务也回完整回执：请求数与已保存数为 0，历史 ID 为空。
