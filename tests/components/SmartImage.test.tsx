@@ -2,17 +2,20 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ImageActivityProvider, SmartImage } from '../../components/SmartImage';
+import { clearLoadedImageCache, ImageActivityProvider, SmartImage } from '../../components/SmartImage';
 import { abortMobileThumbnailRequests, buildMediaUrl } from '../../services/mobileImageCache';
 
 class VisibilityObserver {
   static instances: VisibilityObserver[] = [];
-  target?: Element;
+  targets: Element[] = [];
   disconnect = vi.fn();
   constructor(private callback: IntersectionObserverCallback) { VisibilityObserver.instances.push(this); }
-  observe(target: Element) { this.target = target; }
-  emit(...states: boolean[]) {
-    this.callback(states.map(isIntersecting => ({ target: this.target, isIntersecting } as IntersectionObserverEntry)), this as unknown as IntersectionObserver);
+  observe(target: Element) { if (!this.targets.includes(target)) this.targets.push(target); }
+  unobserve(target: Element) { this.targets = this.targets.filter(item => item !== target); }
+  emit(...states: boolean[]) { this.emitAt(0, ...states); }
+  emitAt(index: number, ...states: boolean[]) {
+    const target = this.targets[index];
+    this.callback(states.map(isIntersecting => ({ target, isIntersecting } as IntersectionObserverEntry)), this as unknown as IntersectionObserver);
   }
 }
 
@@ -28,7 +31,7 @@ beforeEach(() => {
   });
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width);
 });
-afterEach(() => { cleanup(); abortMobileThumbnailRequests(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); clearLoadedImageCache(); abortMobileThumbnailRequests(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('共用缩略图加载', () => {
   it('AITag 同图切换本地源时保留旧画面，新图就绪后释放，失败仍显示重试', () => {
@@ -116,16 +119,30 @@ describe('共用缩略图加载', () => {
     expect(screen.getByRole('img').getAttribute('src')).toBe(buildMediaUrl(source, 'thumb-480'));
   });
 
-  it('同批先离开后进入预取区仍激活历史缩略图，离屏卡片继续等待', () => {
+  it('同批先离开后进入预取区仍激活历史缩略图，离屏卡片继续等待，且同容器共用单个观察器', () => {
     const source = '/api/local-history/synthetic/image';
     render(<><SmartImage src={source} thumbnailVariant="thumb-960" alt="历史图" /><SmartImage src="/offscreen.png" alt="离屏图" /></>);
+    expect(VisibilityObserver.instances).toHaveLength(1);
     expect(screen.queryByRole('img')).toBeNull();
-    act(() => VisibilityObserver.instances[0].emit(false, true));
+    act(() => VisibilityObserver.instances[0].emitAt(0, false, true));
     const image = screen.getByRole('img', { name: '历史图' });
     expect(image.getAttribute('src')).toBe(buildMediaUrl(source, 'thumb-960'));
     expect(image.getAttribute('loading')).toBe('eager');
     fireEvent.load(image);
     expect(screen.queryByRole('img', { name: '离屏图' })).toBeNull();
+  });
+
+  it('会话内已成功解码的缩略图重新挂载时直接可见，不闪现骨架占位', () => {
+    const source = '/api/local-history/synthetic-cached/image';
+    const first = render(<SmartImage eager thumbnailVariant="thumb-960" src={source} alt="缓存图" />);
+    const image = screen.getByRole('img', { name: '缓存图' });
+    expect(image.className).toContain('opacity-0');
+    Object.defineProperties(image, { naturalWidth: { value: 640 }, naturalHeight: { value: 960 } });
+    fireEvent.load(image);
+    first.unmount();
+    render(<SmartImage eager thumbnailVariant="thumb-960" src={source} alt="缓存图" />);
+    expect(screen.getByRole('img', { name: '缓存图' }).className).toContain('opacity-100');
+    expect(screen.queryByText('加载中…')).toBeNull();
   });
 
   it('渐进高清源也处理同批后续进入记录，不影响已显示的低清图', () => {
@@ -210,5 +227,22 @@ describe('共用缩略图加载', () => {
     view.rerender(draw(true));
     act(() => VisibilityObserver.instances.at(-1)!.emit(false, true));
     expect(screen.getByRole('img', { name: '待加载图' }).getAttribute('src')).toBe('/later.png');
+  });
+
+  it('已加载过的图片卸载再重新挂载时首帧直接呈现，不再闪现加载中占位', () => {
+    const first = render(<SmartImage src="/cached-card.png" alt="缓存图" />);
+    act(() => VisibilityObserver.instances[0].emit(true));
+    const img = screen.getByRole('img', { name: '缓存图' });
+    Object.defineProperties(img, { naturalWidth: { value: 640 }, naturalHeight: { value: 960 } });
+    fireEvent.load(img);
+    expect(img.className).toContain('opacity-100');
+    first.unmount();
+
+    // 虚拟滚动重新挂载同一张图：不需再等 IntersectionObserver，首帧直接 opacity-100 且无加载中
+    render(<SmartImage src="/cached-card.png" alt="缓存图" />);
+    const remounted = screen.getByRole('img', { name: '缓存图' });
+    expect(remounted.getAttribute('src')).toBe('/cached-card.png');
+    expect(remounted.className).toContain('opacity-100');
+    expect(screen.queryByText('加载中…')).toBeNull();
   });
 });

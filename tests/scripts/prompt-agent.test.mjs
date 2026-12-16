@@ -10,14 +10,14 @@ import { getSupportedThinkingLevels, InMemoryCredentialStore } from '@earendil-w
 import { createAgentThinkingMap } from '../../services/agentThinking.mjs';
 
 test('助手生图规则和能力回执跟随真实权限，完全访问不再索要口头或弹窗确认', () => isolated(async service => {
-  assert.match(buildSystemPrompt('zh-CN', 'full'), /完全访问：用户已授权生图及其 Anlas 费用/);
+  assert.match(buildSystemPrompt('zh-CN', 'full'), /完全访问：用户已授予全部操作权限/);
   assert.match(buildSystemPrompt('zh-CN', 'full'), /不再请求口头确认或弹窗批准/);
-  assert.match(buildSystemPrompt(), /标准：生图须由用户确认整轮费用/);
+  assert.match(buildSystemPrompt(), /标准：常规资料读写与 0 Anlas 免费单张生图直接执行/);
   assert.match(buildSystemPrompt('zh-CN', 'read_only'), /只读：不能生图/);
   const tools = service.createTools({ params: {} }, {}, () => {}, {});
   const caps = tools.find(tool => tool.name === 'get_agent_capabilities');
   service.config.permissionMode = 'full';
-  assert.ok(JSON.parse((await caps.execute('id', {})).content[0].text).limits.includes('完全访问已授权生图及费用，无需再次确认；Vibe 编码、删除和清空仍需用户确认'));
+  assert.ok(JSON.parse((await caps.execute('id', {})).content[0].text).limits.includes('完全访问已放开全部操作权限，生图、编码、写盘与删除操作均直接执行无需确认'));
   service.config.permissionMode = 'read_only';
   await assert.rejects(tools.find(tool => tool.name === 'request_generation').execute('id', {}), /只读/);
 }));
@@ -114,7 +114,15 @@ test('破限模式默认开启，严格校验开关，与权限原子保存且�
   assert.equal(service.publicConfig().creativeDirectRulesCustom, true);
   assert.ok(buildSystemPrompt('zh-CN', 'standard', true, service.publicConfig().creativeDirectRules).includes('自定义破限规则'));
   await assert.rejects(service.setCreativeDirectRules(1), /字符串/);
-  await assert.rejects(service.setCreativeDirectRules('x'.repeat(20001)), /过长/);
+  const longRule = '破限规则正文'.repeat(5000); // 30000 字符，不再受 2 万字限制
+  await service.setCreativeDirectRules(longRule);
+  assert.equal(service.publicConfig().creativeDirectRules, longRule);
+  assert.ok(buildSystemPrompt('zh-CN', 'standard', true, service.publicConfig().creativeDirectRules).includes(longRule));
+  await service.saveCreativeDirectPresets([{ id: 'long-preset', name: '超长破限预设', content: longRule }]);
+  assert.equal(service.publicConfig().creativeDirectPresets[0].content.length, longRule.length);
+  await service.saveCreativeDirectPresets([]);
+  await service.saveComicStoryboardConfig({ creativeDirectRuleSource: 'custom', creativeDirectCustomRules: longRule });
+  assert.equal(service.publicComicStoryboardConfig().creativeDirectCustomRules, longRule);
   await service.setCreativeDirectRules('');
   assert.equal(service.publicConfig().creativeDirectRules, UNRESTRICTED_RULES);
   assert.equal(service.publicConfig().creativeDirectRulesCustom, false);
@@ -176,7 +184,7 @@ test('破限模式进入真实 Pi 请求，切换只影响下一次任务，客�
     await service.run({ sessionId: session.id, message: 'synthetic second request', draft: { params: {} }, context: { clientSettings: { creativeDirect: true } } }, () => {});
     assert.ok(!requests[2].messages[0].content.includes('synthetic custom rules'));
     assert.deepEqual(requests[2].tools, requests[0].tools);
-    assert.match(requests[2].messages[0].content, /标准：生图须由用户确认整轮费用/);
+    assert.match(requests[2].messages[0].content, /标准：常规资料读写与 0 Anlas 免费单张生图直接执行/);
     assert.match(requests[2].messages[0].content, /不得要求或泄露 API Key/);
     const history = JSON.stringify(await service.readSession(session.id));
     assert.ok(history.includes('synthetic first request'));
@@ -634,7 +642,7 @@ test('复用真实历史结构与全部参数，修改后进入原有生图确�
   }, { agentSessionId: session.id, requestJson: async path => path.includes('page=0') ? { items: [history] } : history, getClientDraft: () => page });
   const call = (name, args = {}) => tools.find(tool => tool.name === name).execute('t', args);
   const reuse = JSON.parse((await call('reuse_generation_history')).content[0].text);
-  assert.equal(reuse.historyId, history.id); assert.equal(reuse.staged, true);
+  assert.equal(reuse.historyId, history.id); assert.equal(reuse.applied, true);
   assert.equal(draft.params.model, history.params.model); assert.equal(draft.params.seed, 678);
   assert.deepEqual(draft.params.characters, history.params.characters); assert.deepEqual(draft.modules, history.modules);
   assert.equal(draft.negativePrompt, ''); assert.equal(draft.target.fingerprint, 'p');
@@ -664,6 +672,10 @@ test('历史复用覆盖单输入框、编辑模式、无结构旧记录及只�
   const tools = service.createTools(draft, {}, () => {}, { requestJson: async () => ({ id: 'old', prompt: 'whole prompt', negativePrompt: 'whole negative', params: { model: 'nai-diffusion-4-full', seed: 42 } }) });
   const reuse = tools.find(t => t.name === 'reuse_generation_history'); await reuse.execute('t', { historyId: 'old' });
   assert.equal(draft.basePrompt, 'whole prompt'); assert.equal(draft.negativePrompt, 'whole negative'); assert.equal(draft.params.seed, 42);
+  const pollutedDraft = { params: {}, modules: [] };
+  const pollutedTools = service.createTools(pollutedDraft, {}, () => {}, { requestJson: async () => ({ id: 'edit-polluted', prompt: 'edit prompt b', basePrompt: 'stale text2img a', subjectPrompt: 'stale subject a', modules: [{ content: 'stale mod', isActive: true }], edit: { operation: 'image-to-image', strength: 0.7, noise: 0 }, negativePrompt: 'neg b', params: { model: 'nai-diffusion-5-full', seed: 99 } }) });
+  await pollutedTools.find(t => t.name === 'reuse_generation_history').execute('t', { historyId: 'edit-polluted' });
+  assert.equal(pollutedDraft.basePrompt, 'edit prompt b'); assert.equal(pollutedDraft.subjectPrompt, ''); assert.deepEqual(pollutedDraft.modules, []); assert.equal(pollutedDraft.negativePrompt, 'neg b');
   service.config.permissionMode = 'read_only'; const before = structuredClone(draft);
   await assert.rejects(reuse.execute('t', {}), /只读/); assert.deepEqual(draft, before);
 }));
@@ -2220,10 +2232,10 @@ test('Pi压缩：大量短消息未达完整窗口80%时不发摘要请求', () 
 }));
 
 test('Pi压缩：已折叠旧工具原文很大但请求未达80%时不反复摘要', () => isolated(async service => {
-  await service.saveCustomProvider({ ...customInput(), models: [{ id: 'a', contextWindow: 64000, maxTokens: 8192 }], apiKey: 'synthetic', select: true });
+  await service.saveCustomProvider({ ...customInput(), models: [{ id: 'a', contextWindow: 72000, maxTokens: 8192 }], apiKey: 'synthetic', select: true });
   // 整批折叠须有足够余量：规则与工具增长后，过小的结果批次可能刚好仍落在80%以上。
   const session = await service.createSession(), original = longToolRun(80, { chars: 6000 });
-  assert.ok(estimateContextTokens(original) > 64000, '原始旧工具内容确实大于模型窗口');
+  assert.ok(estimateContextTokens(original) > 72000, '原始旧工具内容确实大于模型窗口');
   await service.saveMessages(session.id, original);
   const previous = globalThis.fetch, requests = [], events = [];
   globalThis.fetch = async (_url, options) => { requests.push(JSON.parse(options.body)); return syntheticAgentStream({ text: '无需另发摘要' }, { input: 20000, output: 10 }); };
@@ -2232,7 +2244,7 @@ test('Pi压缩：已折叠旧工具原文很大但请求未达80%时不反复摘
   } finally { globalThis.fetch = previous; }
   assert.equal(requests.length, 2, '两次业务请求，没有额外摘要请求');
   assert.ok(requests.every(request => request.tools?.length > 0 && JSON.stringify(request.messages).includes('_agentFolded')));
-  assert.ok(requests.every(request => estimateContextTokens(request.messages) + estimateContextTokens(request.tools) < 64000 * .8), '实际完整请求（含规则和工具）必须低于80%');
+  assert.ok(requests.every(request => estimateContextTokens(request.messages) + estimateContextTokens(request.tools) < 72000 * .8), '实际完整请求（含规则和工具）必须低于80%');
   assert.equal(events.some(event => event.type === 'compaction_start'), false);
   const saved = await service.readSession(session.id);
   assert.deepEqual(saved.messages.slice(0, original.length), original);

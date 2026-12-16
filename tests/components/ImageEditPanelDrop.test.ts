@@ -11,7 +11,7 @@ import { getCopiedImageData } from '../../services/imageClipboardContext';
 vi.mock('../../components/ImageEditControls', () => ({
   ImageEditControls: (props: React.ComponentProps<typeof import('../../components/ImageEditControls').ImageEditControls>) => React.createElement('div', null,
     React.createElement('button', { onClick: props.onPasteImage, disabled: props.isBusy }, '粘贴'),
-    props.latestTextToImageItem && React.createElement('button', { onClick: () => props.onSelectImageSource(props.latestTextToImageItem!, 'generated'), disabled: props.isBusy }, '文生图最新'),
+    props.previewSourceItem && React.createElement('button', { onClick: () => props.onSelectImageSource(props.previewSourceItem!, 'generated'), disabled: props.isBusy }, '当前预览'),
     React.createElement('textarea', { 'aria-label': '提示词' }),
     React.createElement('input', { type: 'file', ref: props.fileInputRef, onChange: props.onFileChange }),
   ),
@@ -228,16 +228,16 @@ describe('ImageEditPanel 图片粘贴', () => {
     expect(props.onBaseImageChange).not.toHaveBeenCalled();
   });
 
-  it('文生图最新仍在保存时不能并发粘贴，避免两个底图互相覆盖', async () => {
+  it('当前预览仍在保存时不能并发粘贴，避免两个底图互相覆盖', async () => {
     const read = vi.fn(async () => []);
     mockClipboard(read);
     let finish!: () => void;
     const props = panelProps();
     props.onBaseImageChange.mockImplementation(() => new Promise<void>(resolve => { finish = resolve; }));
-    render(React.createElement(ImageEditPanel, { ...props, latestTextToImageItem: {
+    render(React.createElement(ImageEditPanel, { ...props, previewSourceItem: {
       id: 'latest', imageUrl: 'data:image/png;base64,bGF0ZXN0', prompt: 'latest', negativePrompt: '', params, createdAt: 1,
     } }));
-    fireEvent.click(screen.getByRole('button', { name: '文生图最新' }));
+    fireEvent.click(screen.getByRole('button', { name: '当前预览' }));
     fireEvent.click(screen.getByRole('button', { name: '粘贴' }));
     expect(read).not.toHaveBeenCalled();
     expect(props.onBaseImageChange).toHaveBeenCalledExactlyOnceWith('data:image/png;base64,bGF0ZXN0', 'generated', 'latest');

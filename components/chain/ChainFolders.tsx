@@ -83,7 +83,7 @@ export function ChainFolderNavigation({ store, selected, onSelect, chainIds, onM
   };
   const remove = async () => {
     if (!current || blocked) return;
-    if (!await confirm({ title: t('删除文件夹「{0}」？', [current.name]), message: t('仅移除本文件夹的归属，其他归属保留；无归属的风格串回到未整理。子文件夹移到上一级，同名时加编号。配方与图片保留。'), confirmLabel: t('删除文件夹'), tone: 'danger' })) return;
+    if (!await confirm({ title: t('删除文件夹「{0}」？', [current.name]), message: t('仅删除文件夹，里面的风格串与子文件夹都会保留。'), confirmLabel: t('删除文件夹'), tone: 'danger' })) return;
     try { await store.save(removeChainFolder(store.state, current.id)); onSelect(''); notify('文件夹已删除，风格串已保留', 'success'); }
     catch (cause) { notify(cause instanceof Error ? cause.message : '删除文件夹失败', 'error'); }
   };

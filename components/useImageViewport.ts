@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { observeResize } from '../services/sharedObservers';
 
 type Point = { x: number; y: number };
 export const clampImagePan = (pan: Point, width: number, height: number, box: { width: number; height: number }, zoom: number) => {
@@ -33,14 +34,16 @@ export function useImageViewport(key: React.Key, initial = {width:832,height:121
   useLayoutEffect(()=>{
     if(!stage)return;
     const measure=()=>{const rect=stage.getBoundingClientRect();if(rect.width>0&&rect.height>0)setBox({width:rect.width,height:rect.height});};
-    const observer=new ResizeObserver(measure);observer.observe(stage);measure();return()=>observer.disconnect();
+    const unobserve=observeResize(stage,measure);measure();return unobserve;
   },[stage]);
   useEffect(()=>{setView(current=>({...current,pan:clampImagePan(current.pan,width,height,box,current.zoom)}));},[width,height,box]);
+  const wheelRef=useRef<(event:WheelEvent)=>void>(()=>{});
+  wheelRef.current=(event:WheelEvent)=>{event.preventDefault();zoomAt(latest.current.zoom*Math.exp(-event.deltaY*.002),pointAt({x:event.clientX,y:event.clientY}));};
   useEffect(()=>{
     if(!stage)return;
-    const wheel=(event:WheelEvent)=>{event.preventDefault();zoomAt(latest.current.zoom*Math.exp(-event.deltaY*.002),pointAt({x:event.clientX,y:event.clientY}));};
+    const wheel=(event:WheelEvent)=>wheelRef.current(event);
     stage.addEventListener('wheel',wheel,{passive:false});return()=>stage.removeEventListener('wheel',wheel);
-  });
+  },[stage]);
   const start=(points:Point[],pinched=false)=>{
     const current=latest.current,point=points.length>=2?{x:(points[0].x+points[1].x)/2,y:(points[0].y+points[1].y)/2}:points[0];
     gesture.current={point,pan:current.pan,zoom:current.zoom,pinched:pinched||points.length>=2,moved:false,time:Date.now(),quick:false,...(points.length>=2?{distance:Math.hypot(points[0].x-points[1].x,points[0].y-points[1].y)}:{})};

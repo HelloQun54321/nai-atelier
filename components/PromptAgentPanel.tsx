@@ -21,8 +21,9 @@ import { AgentPermissionSelect } from './AgentPermissionSelect';
 import { AgentModelControl } from './AgentModelControl';
 import { useAgentRuntimeRecheck } from './useAgentRuntimeRecheck';
 import type { AgentDisplayPreferences } from '../services/agentDisplayPreferences';
-import { isAgentTaskRunning, type AgentCharacterReference, type AgentPromptApplied, type AgentPromptApplication, type AgentPromptBeforeApply, type AgentQuestionAnswer, type AgentQuestionRequest, type PromptAgentEvent, type PromptAgentTask } from '../services/promptAgent';
+import { isAgentTaskRunning, type AgentCharacterReference, type AgentPromptApplied, type AgentPromptApplication, type AgentPromptBeforeApply, type AgentPromptCheckpoint, type AgentQuestionAnswer, type AgentQuestionRequest, type PromptAgentEvent, type PromptAgentTask } from '../services/promptAgent';
 import { appearanceScrollBehavior } from '../services/appearancePreferences';
+import { beginSidebarTransition, endSidebarTransition } from '../services/sidebarTransition';
 import { beginExportTarget } from '../services/exportLocation';
 import { createUuid } from '../services/id';
 import { hasExposedModalOutside, isTopmostModal } from './useModalA11y';
@@ -80,6 +81,18 @@ const toolLabels: Record<string, string> = {
   update_vibe: '更新氛围参考', update_character_reference: '更新精准参考', save_vibe_group: '保存氛围参考组合', request_vibe_encoding: '准备氛围参考编码',
   get_project_settings: '读取项目设置', set_anlas_budget: '设置 Anlas 预算', set_cloud_queue: '设置拼车队列',
   update_tag_dictionary: '更新 Tag 词库', manage_aitag: '管理 AITag', set_client_preferences: '调整界面偏好', navigate_view: '切换页面', set_chain_cover_from_history: '设置风格串封面',
+  run_image_postprocess: '图片后处理（导演工具/放大/增强）',
+  manage_comic_studio: '管理漫画工坊',
+  query_creation_footprint: '读取创作足迹与统计',
+  browse_external_galleries: '浏览外部素材站',
+  manage_content_roll: '管理一键内容 Roll 与词库关联',
+  manage_artists_and_roll: '管理画师库与 Roll 串',
+  manage_history_actions: '管理生成历史详情与状态',
+  manage_chains_and_inspirations: '风格串/角色/收藏高级管理',
+  manage_reference_assets: 'Vibe 与精准参考高级管理',
+  manage_sillytavern_sync: '管理酒馆同步',
+  manage_appearance_and_presets: '管理外观预设与 AI 整理',
+  manage_system_maintenance: '系统维护与脱敏 Key 池',
   // 仅供旧会话回执显示，运行时不再提供此工具。
   manage_artist_favorite: '管理画师收藏',
 };
@@ -337,6 +350,9 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
   const [followingBottom, setFollowingBottom] = useState(true);
   const [visibleMessageCount, setVisibleMessageCount] = useState(60);
   const [hasOpened, setHasOpened] = useState(false);
+  // 首次挂载先以收起态绘制一帧，下一帧切入 visualOpen=true，确保首次打开与后续开关都有完整侧栏滑入/滑出动效。
+  const [visualOpen, setVisualOpen] = useState(() => Boolean(props.open && document.documentElement.dataset.motion === 'off'));
+  const prevVisualOpenRef = useRef(visualOpen);
   const [panelWidth, setPanelWidth] = useState(() => Math.min(680, Math.max(420, Number(localStorage.getItem('nai_agent_panel_width')) || 520)));
   const [mobileHeight, setMobileHeight] = useState(() => Math.min(92, Math.max(25, Number(localStorage.getItem('nai_agent_mobile_height')) || 68)));
   // 电脑端停靠助手与工作区并排、不是模态窗口，不能抢其他窗口的 Esc 与焦点循环；手机底部面板仍是模态。
@@ -457,6 +473,27 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
     localStorage.removeItem('nai_agent_fullscreen');
   }, [props.open]);
 
+  useEffect(() => {
+    const motionOff = document.documentElement.dataset.motion === 'off'
+      || Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+    if (!props.open) {
+      setVisualOpen(false);
+      return;
+    }
+    if (motionOff) {
+      setVisualOpen(true);
+      return;
+    }
+    let frame2 = 0;
+    const frame1 = window.requestAnimationFrame(() => {
+      frame2 = window.requestAnimationFrame(() => setVisualOpen(true));
+    });
+    return () => {
+      window.cancelAnimationFrame(frame1);
+      if (frame2) window.cancelAnimationFrame(frame2);
+    };
+  }, [props.open]);
+
   useLayoutEffect(() => {
     const textarea = inputRef.current;
     if (!textarea) return;
@@ -473,18 +510,22 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.style.setProperty('--agent-panel-width', `${panelWidth}px`);
+    const changed = prevVisualOpenRef.current !== visualOpen;
+    prevVisualOpenRef.current = visualOpen;
+    if (changed && window.innerWidth >= 1024) beginSidebarTransition(280);
     // Multiple editors can stay mounted at once. A closed panel must not clear
     // the docking class owned by the currently visible panel.
-    if (!props.open) return;
+    if (!visualOpen) return;
     root.classList.add('agent-panel-docked');
     return () => root.classList.remove('agent-panel-docked');
-  }, [props.open, panelWidth]);
+  }, [visualOpen, panelWidth]);
 
   const startDesktopResize = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (window.innerWidth < 1024) return;
     event.preventDefault();
     const startX = event.clientX;
     const startWidth = panelWidth;
+    document.documentElement.dataset.agentResizing = 'true';
     panelRef.current?.style.setProperty('transition', 'none');
     const move = (moveEvent: PointerEvent) => {
       const next = Math.min(680, Math.max(420, startWidth + startX - moveEvent.clientX));
@@ -499,6 +540,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
       const next = pendingPanelWidthRef.current;
       setPanelWidth(next);
       localStorage.setItem('nai_agent_panel_width', String(Math.round(next)));
+      delete document.documentElement.dataset.agentResizing;
       panelRef.current?.style.removeProperty('transition');
     };
     window.addEventListener('pointermove', move);
@@ -803,7 +845,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
       const blob = new Blob([`${JSON.stringify(log, null, 2)}\n`], { type: 'application/json;charset=utf-8' });
       const title = (activeSession?.title || 'agent').replace(/[\\/:*?"<>|]/g, '_').slice(0, 36);
       const { downloadFile } = await import('../services/fileDownload');
-      await downloadFile(blob, `nai-agent-log-${title || 'session'}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`, exportTarget);
+      await downloadFile(blob, `nai-agent-log-${title || 'session'}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`, exportTarget, { category: 'backups' });
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
       setLogExportError(error instanceof Error ? error.message : '导出日志失败');
@@ -910,8 +952,9 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
               const isHistoryMove = ['delete_history', 'clear_history', 'cleanup_history'].includes(patch.action);
               const isHistoryRestore = patch.action === 'restore_history';
               const isHistoryPurge = patch.action === 'purge_history';
-              // 永久删除每次单独确认，绝不能继承移入或当日通用删除授权。
-              const accepted = await confirmAction({ ...(isHistoryPurge ? {} : { rememberKey: `agent.project.${patch.action}`, rememberScope: isEncoding ? confirmationCostScope(approvalKey, encodingCost, 1, Number.POSITIVE_INFINITY, [patch.payload?.model, patch.payload?.informationExtracted]) : isLocalAccess ? [approvalKey, patch.payload] : patch.payload }), title: patch.title, message: patch.consequence, confirmLabel: isHistoryMove ? '移入回收站' : isHistoryPurge ? '永久删除，无法恢复' : isHistoryRestore ? '恢复所选历史' : isEncoding ? Number.isFinite(encodingCost) ? `消耗 ${encodingCost} Anlas 并生成` : '确认费用并生成' : isLocalAccess ? patch.payload?.access === 'write' ? '允许保存' : '允许读取' : '确认执行', ...(isEncoding || isLocalAccess ? {} : { tone: 'danger' as const }) });
+              const fullAccess = (await promptAgentService.getConfig().catch(() => null))?.permissionMode === 'full';
+              // 完全访问模式直接放行全部项目操作（含编码、删除、清空、写盘等）；标准模式继续弹窗确认。
+              const accepted = fullAccess ? true : await confirmAction({ ...(isHistoryPurge ? {} : { rememberKey: `agent.project.${patch.action}`, rememberScope: isEncoding ? confirmationCostScope(approvalKey, encodingCost, 1, Number.POSITIVE_INFINITY, [patch.payload?.model, patch.payload?.informationExtracted]) : isLocalAccess ? [approvalKey, patch.payload] : patch.payload }), title: patch.title, message: patch.consequence, confirmLabel: isHistoryMove ? '移入回收站' : isHistoryPurge ? '永久删除，无法恢复' : isHistoryRestore ? '恢复所选历史' : isEncoding ? Number.isFinite(encodingCost) ? `消耗 ${encodingCost} Anlas 并生成` : '确认费用并生成' : isLocalAccess ? patch.payload?.access === 'write' ? '允许保存' : '允许读取' : '确认执行', ...(isEncoding || isLocalAccess ? {} : { tone: 'danger' as const }) });
               if (!accepted) {
                 await promptAgentService.control(activeSessionId, 'confirm', patch.requestId, { requestId: patch.requestId, accepted: false }).catch(() => {});
                 setMessages(previous => [...previous, { id: createUuid(), role: 'agent', text: isLocalAccess ? '未开放该图片目录。' : '已取消该项目操作，没有修改数据。' }]);
@@ -948,7 +991,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
                   setMessages(previous => [...previous, { id: createUuid(), role: 'error', text: partial ? `该项目操作仅部分完成：已完成 ${receipt?.completedCount ?? '未知'} 项，失败 ${receipt?.failedCount ?? '未知'} 项。` : receipt?.error || '该项目操作未完成，请核对实际结果。' }]);
                   return;
                 }
-                setMessages(previous => [...previous, { id: createUuid(), role: 'agent', text: patch.action === 'grant_local_image_folder' ? `已允许本次对话${patch.payload?.access === 'write' ? '保存图片到' : '读取图片目录'}：${String(patch.payload?.directory || '')}。` : '已在你确认后完成该项目操作。' }]);
+                setMessages(previous => [...previous, { id: createUuid(), role: 'agent', text: patch.action === 'grant_local_image_folder' ? `已允许本次对话${patch.payload?.access === 'write' ? '保存图片到' : '读取图片目录'}：${String(patch.payload?.directory || '')}。` : fullAccess ? '已在完全访问权限下自动完成该项目操作。' : '已在你确认后完成该项目操作。' }]);
               } catch (error) {
                 const result = agentGenerationFailure(error);
                 if (approved) await promptAgentService.control(activeSessionId, 'finalize', patch.requestId, { requestId: patch.requestId, success: false, result }).catch(() => {});
@@ -1025,7 +1068,9 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
     const runSnapshot = structuredClone(props.draft);
     props.onRunStart(runSnapshot);
     let labChanged = false;
-    let navigationTarget: { view: 'list' | 'characters' | 'prompts' | 'library' | 'aitag' | 'danbooru' | 'inspiration' | 'history' | 'playground'; id?: string } | null = null;
+    let liveApplied = false;
+    let liveVersionPromise: Promise<AgentPromptCheckpoint | void> | null = null;
+    let navigationTarget: { view: 'list' | 'characters' | 'content-library' | 'prompts' | 'content-roll' | 'content-roll-library' | 'library' | 'aitag' | 'danbooru' | 'pixiv' | 'codex' | 'inspiration' | 'history' | 'footprint' | 'playground' | 'comic' | 'roll'; id?: string } | null = null;
     const controller = new AbortController();
     try {
       const imageDisplay = getMobileImageDisplayPreferences();
@@ -1079,9 +1124,12 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
               window.dispatchEvent(new CustomEvent('nai-agent-safe-mode-change', { detail: patch.safeMode }));
             }
             if (patch.safeModeStartup !== undefined) localStorage.setItem('nai_safe_mode_startup', String(patch.safeModeStartup));
-            if (patch.imageLayout || patch.imageColumns !== undefined) {
+            if (patch.imageLayout || patch.imageColumns !== undefined || typeof patch.desktopColumns === 'number') {
               const current = getMobileImageDisplayPreferences();
-              setMobileImageDisplayPreferences({ layout: patch.imageLayout || current.layout, columns: patch.imageColumns ?? current.columns, desktopColumns: current.desktopColumns });
+              const nextDesktop = typeof patch.desktopColumns === 'number' && [1, 2, 3, 4, 5, 6, 7].includes(patch.desktopColumns)
+                ? (patch.desktopColumns as 1 | 2 | 3 | 4 | 5 | 6 | 7)
+                : current.desktopColumns;
+              setMobileImageDisplayPreferences({ layout: patch.imageLayout || current.layout, columns: patch.imageColumns ?? current.columns, desktopColumns: nextDesktop });
             }
             if (patch.mobileCacheLimit !== undefined) setMobileCacheLimitMb(patch.mobileCacheLimit);
             window.dispatchEvent(new CustomEvent('nai-agent-ui-preferences', { detail: patch }));
@@ -1089,9 +1137,14 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
             navigationTarget = event.action.patch;
           } else {
             labChanged = true;
-            // The service mutates its isolated draft. Do not apply individual
-            // actions to React state while the user may still be editing; the
-            // complete draft is committed atomically in the done event.
+            // 工具修改实时直写当前编辑区未保存草稿（绝不自动保存风格串），并在首次写入前留存本轮快照供一键撤回。
+            if (event.draft) {
+              liveApplied = true;
+              if (!liveVersionPromise) {
+                liveVersionPromise = Promise.resolve(saveBeforePromptApplication(activeSessionId, 'before_apply')(runSnapshot, event.draft)).catch(() => undefined);
+              }
+              void Promise.resolve(currentPropsRef.current.onFinalDraft(event.draft, false)).catch(reportControlError);
+            }
           }
         }
         if (event.type === 'error') throw Object.assign(new Error(event.error), { detail: event.errorDetail });
@@ -1100,8 +1153,21 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
           setTaskSnapshot(previous => ({ ...previous, status: event.status || 'completed', pendingQuestions: [], finalDraft: event.draft, error: event.error, errorDetail: event.errorDetail, stopReason: event.stopReason }));
           if (event.promptChange) setMessages(previous => previous.map(item => item.id === responseId ? { ...item, promptChange: event.promptChange } : item));
           if ((labChanged || event.draftChanged) && completed) {
-            const applied = currentPropsRef.current.onFinalDraft(event.draft, !displayPreferences.autoApplyDraft, event.promptChange ? recordPromptApplication(event.promptChange, activeSessionId) : undefined, saveBeforePromptApplication(activeSessionId, 'before_apply', event.promptChange?.id));
-            void Promise.resolve(applied).catch(reportControlError);
+            if (liveApplied) {
+              const finalDraft = event.draft;
+              void Promise.resolve(currentPropsRef.current.onFinalDraft(finalDraft, false)).catch(reportControlError);
+              if (event.promptChange) {
+                const change = event.promptChange;
+                const record = recordPromptApplication(change, activeSessionId);
+                void Promise.resolve(liveVersionPromise).then(saved => {
+                  record(runSnapshot, finalDraft, saved ? { beforeVersionId: saved.versionId, selectedAfter: finalDraft } : undefined);
+                  if (saved?.finish) void saved.finish(finalDraft).catch(() => {});
+                }).catch(reportControlError);
+              }
+            } else {
+              const applied = currentPropsRef.current.onFinalDraft(event.draft, false, event.promptChange ? recordPromptApplication(event.promptChange, activeSessionId) : undefined, saveBeforePromptApplication(activeSessionId, 'before_apply', event.promptChange?.id));
+              void Promise.resolve(applied).catch(reportControlError);
+            }
           }
           if (navigationTarget) {
             window.dispatchEvent(new CustomEvent('nai-agent-navigate', { detail: navigationTarget }));
@@ -1110,7 +1176,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
           if (!completed) {
             const reason = event.error || (event.status === 'aborted' ? '任务已停止。' : '任务没有完成，请查看工具回执。');
             setMessages(previous => [...previous, { id: 'task-error-' + (event.runId || activeSessionId), role: 'error', text: reason, detail: event.errorDetail, resumable: resumableStop(event.status, event.stopReason) }]);
-          } else if (!event.message) setMessages(previous => previous.map(item => item.id === responseId && !item.text ? { ...item, text: labChanged ? (displayPreferences.autoApplyDraft ? '修改已提交；请核对实验室内容。' : '工作草稿已准备好，等待你查看并应用。') : '本轮处理已结束，请核对工具回执。' } : item));
+          } else if (!event.message) setMessages(previous => previous.map(item => item.id === responseId && !item.text ? { ...item, text: labChanged ? '修改已实时写入当前编辑区；可核对或一键撤回。' : '本轮处理已结束，请核对工具回执。' } : item));
           // 已完成但回复被截断等情况：结果照常交付，同时如实提示。
           const notice = completed ? event.error : undefined;
           if (notice) setMessages(previous => [...previous, { id: 'task-error-' + (event.runId || activeSessionId), role: 'error', text: notice, detail: event.errorDetail, resumable: resumableStop(event.status, event.stopReason) }]);
@@ -1269,7 +1335,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
       if (direction === 'save') { await savePromptChange(change, activeSessionId); return; }
       if (direction === 'apply') {
         const draft = applyAgentPromptChange(currentDraftRef.current, change, 'apply');
-        await currentPropsRef.current.onFinalDraft(draft, true, recordPromptApplication(change, activeSessionId), saveBeforePromptApplication(activeSessionId, 'before_apply', change.id));
+        await currentPropsRef.current.onFinalDraft(draft, false, recordPromptApplication(change, activeSessionId), saveBeforePromptApplication(activeSessionId, 'before_apply', change.id));
       } else {
         await currentPropsRef.current.onPromptChange(change, direction, saveBeforePromptApplication(activeSessionId, 'before_restore', change.id));
         await savePromptChange({ ...change, status: direction === 'undo' ? 'undone' : 'applied' }, activeSessionId);
@@ -1277,14 +1343,17 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
     },
   };
 
-  return createPortal(<div aria-hidden={!props.open} className={`agent-overlay pointer-events-none fixed inset-0 z-[1100] ${props.open ? 'agent-overlay--open' : 'agent-overlay--closed'}`}>
+  return createPortal(<div aria-hidden={!props.open} inert={!props.open || undefined} className={`agent-overlay pointer-events-none fixed inset-0 z-[1100] ${visualOpen ? 'agent-overlay--open' : 'agent-overlay--closed'}`}>
     <div
       ref={panelRef}
       role="dialog"
       aria-modal={docked ? undefined : 'true'}
       aria-label={t("助手控制面板")}
       data-agent-surface
-      className="agent-theme appearance-panel agent-panel pointer-events-auto absolute flex overflow-hidden border-gray-200 bg-gray-50 shadow-2xl transition-[width,height,border-radius] dark:border-gray-800 dark:bg-gray-950"
+      onTransitionEnd={event => {
+        if (event.target === event.currentTarget && event.propertyName === 'transform') endSidebarTransition();
+      }}
+      className="agent-theme appearance-panel agent-panel pointer-events-auto absolute flex overflow-hidden border-gray-200 bg-gray-50 shadow-2xl dark:border-gray-800 dark:bg-gray-950"
       style={{ '--agent-mobile-height': `${mobileHeight}dvh`, '--agent-width': `${panelWidth}px` } as React.CSSProperties}
     >
     <button type="button" aria-label={t("调整助手宽度")} onPointerDown={startDesktopResize} className="agent-resize-handle-desktop" />
@@ -1488,7 +1557,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
               {characterReferences.length > referenceLimit && <p className="w-full text-micro text-amber-600 dark:text-amber-400">{t('超出上限，仅保留前 {0} 个角色', [referenceLimit])}</p>}
             </div>
           )}
-          <textarea onPaste={event => { const files = Array.from(event.clipboardData.files); if (files.length) { event.preventDefault(); void addAttachments(files); } }} maxLength={8000} aria-label={t("任务要求")} ref={inputRef} value={input} disabled={!sessionReady} aria-autocomplete="list" aria-controls={showMentionList ? mentionListId : showSlashCommand ? commandListId : undefined} aria-haspopup="listbox" aria-activedescendant={showMentionList && mentionOptions.length ? `${mentionListId}-${Math.min(mentionActive, mentionOptions.length - 1)}` : showSlashCommand ? `${commandListId}-compact` : undefined} onFocus={() => { setSlashDismissed(false); }} onBlur={() => { setSlashDismissed(true); setMention(null); }} onSelect={event => syncMention(event.currentTarget.value, event.currentTarget.selectionStart ?? 0)} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onChange={event => { const next = event.target.value; setInput(next); setSlashDismissed(false); syncMention(next, event.target.selectionStart ?? next.length); if (!(event.nativeEvent as InputEvent).isComposing && !composing) setCharacterReferences(previous => previous.filter(reference => next.includes(`@${reference.name}`))); }} onKeyDown={handleComposerKeyDown} rows={1} placeholder={!sessionReady ? modelsLoaded ? t("先接入或选择模型服务…") : t("正在加载对话…") : running ? t("可以先写下一条，任务结束后发送…") : editingMessageId ? t("修改这条消息后重新发送…") : t("输入要求，或用 / 命令、@ 引用角色；也可以拖入项目里的图片和本地文件…")} className="agent-composer-input min-h-12 w-full min-w-0 resize-none bg-transparent px-1 py-2 text-sm leading-6 text-gray-900 outline-none placeholder:text-gray-400 disabled:cursor-wait disabled:opacity-55 dark:text-gray-100 dark:placeholder:text-gray-500" />
+          <textarea onPaste={event => { const files = Array.from(event.clipboardData.files); if (files.length) { event.preventDefault(); void addAttachments(files); } }} maxLength={8000} aria-label={t("任务要求")} ref={inputRef} value={input} disabled={!sessionReady} aria-autocomplete="list" aria-controls={showMentionList ? mentionListId : showSlashCommand ? commandListId : undefined} aria-haspopup="listbox" aria-activedescendant={showMentionList && mentionOptions.length ? `${mentionListId}-${Math.min(mentionActive, mentionOptions.length - 1)}` : showSlashCommand ? `${commandListId}-compact` : undefined} onFocus={() => { setSlashDismissed(false); }} onBlur={() => { setSlashDismissed(true); setMention(null); }} onSelect={event => syncMention(event.currentTarget.value, event.currentTarget.selectionStart ?? 0)} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onChange={event => { const next = event.target.value; setInput(next); setSlashDismissed(false); syncMention(next, event.target.selectionStart ?? next.length); if (!(event.nativeEvent as InputEvent).isComposing && !composing) setCharacterReferences(previous => previous.filter(reference => next.includes(`@${reference.name}`))); }} onKeyDown={handleComposerKeyDown} rows={1} placeholder={!sessionReady ? modelsLoaded ? t("先接入或选择模型服务…") : t("正在加载对话…") : running ? t("排队输入下一条…") : editingMessageId ? t("修改这条消息后重新发送…") : t("输入指令（/ 命令，@ 角色）…")} className="agent-composer-input min-h-12 w-full min-w-0 resize-none bg-transparent px-1 py-2 text-sm leading-6 text-gray-900 outline-none placeholder:text-gray-400 disabled:cursor-wait disabled:opacity-55 dark:text-gray-100 dark:placeholder:text-gray-500" />
           <div className="mt-1 flex min-w-0 items-center gap-2">
             <label title={!sessionReady ? t("请配置或选择模型服务") : attachmentsFull ? t("附件已满，先移除再添加") : t("添加图片或文字文件")} aria-disabled={!sessionReady || running || attachmentBusy || attachmentsFull} className={'flex h-9 w-9 flex-none items-center justify-center rounded-lg text-gray-500 dark:text-gray-400 ' + (sessionReady && !running && !attachmentsFull ? 'cursor-pointer hover:bg-gray-200/60 dark:hover:bg-gray-800' : 'cursor-not-allowed opacity-35')}><ImagePlus className="h-[18px] w-[18px]" /><input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif,image/svg+xml,application/pdf,text/*,.md,.json,.csv,.log,.yaml,.yml,.docx,.xlsx,.pptx" multiple hidden aria-label={t("选择图片或文字文件")} onChange={event => { void addAttachments(event.target.files); event.currentTarget.value = ''; }} disabled={!sessionReady || running || attachmentBusy || attachmentsFull} /></label>
             <AgentPermissionSelect disabled={running || compacting} />

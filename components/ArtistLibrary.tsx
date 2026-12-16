@@ -64,6 +64,8 @@ const EXCLUDE_FAVORITES_KEY = 'nai_artist_gacha_exclude_favorites';
 const EXCLUDE_BLOCKED_KEY = 'nai_artist_gacha_exclude_blocked';
 const readOnlySamples = () => localStorage.getItem(ONLY_SAMPLES_KEY) !== 'false';
 
+const getArtistItemKey = (artist: ArtistDictionaryEntry) => artist.name;
+
 export const ArtistLibrary: React.FC<ArtistLibraryProps> = ({ notify, onNavigateToPlayground, onOpenRoll, initialSearch, selectionFocusEnabled = true, enforceFreeStepLimit = true }) => {
   useLanguage();
     useSyncExternalStore(subscribeArtistSampleGeneration, artistSampleGenerationRevision);
@@ -133,7 +135,7 @@ export const ArtistLibrary: React.FC<ArtistLibraryProps> = ({ notify, onNavigate
     const sampledArtists = useMemo(() => [...new Map([...samplesByPack[samplePack].packed, ...samplesByPack[samplePack].ownArtists].map(entry => [entry.name, entry])).values()], [samplesByPack, samplePack]);
     const imageDisplay = useMobileImageDisplayPreferences('artists');
     // 瀑布流（masonry 布局时）：封面按真实宽高比完整显示，最短列分配互相补齐。
-    const [artistRatios, updateImageRatio] = useImageRatios();
+    const [artistRatios, updateImageRatio] = useImageRatios('artist');
     const frostedCaption = useGalleryFrostedCaption();
     const estimateArtistCardHeight = React.useCallback((artist: (typeof filteredArtists)[number], columnWidth: number) => {
       const ratio = artistRatios[`${cardPacks[artist.name] || samplePack}:${artist.name}`] || 2 / 3;
@@ -492,7 +494,7 @@ export const ArtistLibrary: React.FC<ArtistLibraryProps> = ({ notify, onNavigate
             .catch(error => {
                 console.warn('Artist tag catalog is unavailable:', error);
                 if (cancelled || generation !== catalogLoadGenerationRef.current) return;
-                const message = t('画师目录不可用，请在全局设置更新 Tag 词库。');
+                const message = t('画师目录不可用');
                 setCatalogError(message);
                 notify(message, 'error');
             })
@@ -619,7 +621,7 @@ export const ArtistLibrary: React.FC<ArtistLibraryProps> = ({ notify, onNavigate
     const filteredArtists = useMemo(() => !statusReady ? [] : !gachaArtists && localPagination ? matchedArtists.slice(0, sampleLimit) : matchedArtists, [matchedArtists, statusReady, gachaArtists, localPagination, sampleLimit]);
     const hasMoreVisible = localPagination ? matchedArtists.length > sampleLimit : hasMoreUnionCatalog;
     const loadMore = () => { if (localPagination) setSampleLimit(current => current + 100); else if (hasMoreCatalog) void loadNextCatalogPage(); else setSampleLimit(current => Math.max(current, loadedCatalogArtists.length) + 100); };
-    useGalleryLoadMore(scrollContainerRef, catalogSentinelRef, !gachaArtists && statusReady && hasMoreVisible && !loadMoreError && !isCatalogLoading && !searchError, loadMore, '800px 0px', localPagination ? sampleLimit : nextCatalogPageRef.current + ':' + catalogDisplayLimit);
+    useGalleryLoadMore(scrollContainerRef, catalogSentinelRef, !gachaArtists && statusReady && (!localCatalogBrowse || !sampleLoading && !sampleError) && hasMoreVisible && !loadMoreError && !isCatalogLoading && !isLoadingMoreCatalog && !searchError, loadMore, '800px 0px', localPagination ? sampleLimit : nextCatalogPageRef.current + ':' + catalogDisplayLimit);
     useEffect(() => { setSampleLimit(100); }, [searchTerm]);
 
     // 抽卡只读取本地 Tag 目录，不触发生图。
@@ -739,7 +741,7 @@ export const ArtistLibrary: React.FC<ArtistLibraryProps> = ({ notify, onNavigate
                                     { value: 'v5', label: 'V5 Full' },
                                 ]}
                             />
-                            <p role="status" className={`text-xs ${currentSampleError || download?.stage === 'error' || currentPackStatus?.phase === 'error' ? 'text-red-500' : 'text-gray-500'}`}>{sampleStatusText}{samplePack === 'v5' && hasLegacyV5Samples && <span className="block">{t('旧 Curated 样张已保留，不计入 Full 浏览')}</span>}</p>
+                            <p role="status" className={`text-xs ${currentSampleError || download?.stage === 'error' || currentPackStatus?.phase === 'error' ? 'text-red-500' : 'text-gray-500'}`}>{sampleStatusText}{samplePack === 'v5' && hasLegacyV5Samples && <span className="block">{t('已忽略旧 Curated 样张')}</span>}</p>
                         </div>
                         {usageState.status === 'loading' && <InlineSpinner label={t('正在统计画师使用…')} className="text-xs" />}
                         {usageState.status === 'error' && <p role="alert" className="flex items-center justify-between gap-2 text-xs text-red-500">{t('画师使用统计暂不可用')}<button type="button" className="shrink-0 underline" onClick={() => setUsageRetry(current => current + 1)}>{t('重试统计')}</button></p>}
@@ -808,10 +810,14 @@ export const ArtistLibrary: React.FC<ArtistLibraryProps> = ({ notify, onNavigate
                     {searchError || catalogError ? <>
                         {searchError || catalogError}
                         <button type="button" className="mobile-touch ml-2 rounded border border-gray-300 px-2 py-1 dark:border-gray-700" onClick={() => searchError ? setSearchRetry(current => current + 1) : setCatalogRetry(current => current + 1)}>{t('重试')}</button>
+                        {!searchError && catalogError && <button type="button" className="mobile-touch ml-2 rounded border border-gray-300 px-2 py-1 dark:border-gray-700" onClick={openSampleSettings}>{t('打开设置')}</button>}
                     </> : hasSearch ? <>
                         {t('没有匹配的画师')}
                         <button type="button" className="mobile-touch ml-2 rounded border border-gray-300 px-2 py-1 dark:border-gray-700" onClick={() => setSearchTerm('')}>{t('清除搜索')}</button>
-                    </> : usageFiltersActive || localCatalogBrowse || catalogPageReady ? t('没有匹配的画师') : t('画师目录不可用，请在全局设置更新 Tag 词库。')}
+                    </> : usageFiltersActive || localCatalogBrowse || catalogPageReady ? t('没有匹配的画师') : <>
+                        {t('画师目录不可用')}
+                        <button type="button" className="mobile-touch ml-2 rounded border border-gray-300 px-2 py-1 dark:border-gray-700" onClick={openSampleSettings}>{t('打开设置')}</button>
+                    </>}
                 </WorkspacePageState>}
                 {imageDisplay.layout === 'masonry' ? (
                     <ShortestColumnMasonry<ArtistDictionaryEntry>
@@ -819,7 +825,7 @@ export const ArtistLibrary: React.FC<ArtistLibraryProps> = ({ notify, onNavigate
                         stableColumns
                         items={filteredArtists}
                         columns={gridCols}
-                        getItemKey={artist => artist.name}
+                        getItemKey={getArtistItemKey}
                         estimateItemHeight={estimateArtistCardHeight}
                         renderItem={renderArtistCard}
                     />

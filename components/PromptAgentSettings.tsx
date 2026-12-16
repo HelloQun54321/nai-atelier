@@ -374,7 +374,7 @@ export const PromptAgentSettings: React.FC<PromptAgentSettingsProps> = ({ notify
         <SettingsCardHeader
           title={t('使用搜索 API')}
           icon={<Globe />}
-          description={t('兼容 DeepSeek 搜索协议（每千次 5 元，2026-11-01 前免费）')}
+          description={t('兼容 DeepSeek 搜索协议')}
           action={
             <SettingsSwitch
               label={t('使用搜索 API')}
@@ -396,7 +396,6 @@ export const PromptAgentSettings: React.FC<PromptAgentSettingsProps> = ({ notify
             {config?.searchApiKeyCustom && <button type="button" data-appearance="control" data-tone="neutral" onClick={() => { void saveSearchApi({ apiKey: '' }); }} disabled={searchSaving} className={SETTINGS_BTN_NEUTRAL}>{t('清除已保存 Key')}</button>}
           </div>
         </div>
-        <p className="mt-2 text-xs leading-5 text-gray-400 dark:text-gray-500">{config?.searchApiKeyCustom ? t('已保存搜索专用 Key') : config?.searchApiKeyConfigured ? t('使用同地址已配置连接') : t('未配置 Key，仍使用免费搜索')}</p>
       </section>
       <section aria-label={t("生图协作")} className={SETTINGS_CARD_CLASS}>
         <SettingsCardHeader title={t("生图协作")} icon={<Sparkles />} className="mb-2" />
@@ -407,7 +406,6 @@ export const PromptAgentSettings: React.FC<PromptAgentSettingsProps> = ({ notify
         <SettingsCardHeader
           title={t('破限模式')}
           icon={<ShieldAlert />}
-          description={t('直接输出创作成果，减少前置拒答与说教')}
           action={
             <SettingsSwitch
               label={t('破限模式')}

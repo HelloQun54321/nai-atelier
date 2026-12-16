@@ -310,7 +310,7 @@ test('settings drawer truly collapses, remembers its choice and stays folded whi
   const f = await extensionFixture(dom); f.extension.renderSettings();
   const panel = dom.window.document.querySelector('.npm-bridge-panel');
   assert.equal(panel.tagName, 'DETAILS'); assert.equal(panel.open, false);
-  assert.equal(panel.querySelector('summary').textContent.includes('智慧姬同步'), true);
+  assert.equal(panel.querySelector('summary').textContent.includes('智绘姬同步'), true);
   panel.open = true; panel.dispatchEvent(new dom.window.Event('toggle'));
   assert.equal(f.extension.settings().panelExpanded, true);
   panel.open = false; panel.dispatchEvent(new dom.window.Event('toggle'));

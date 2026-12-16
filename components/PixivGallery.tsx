@@ -4,6 +4,7 @@ import React, { FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState
 import {
   CircleUserRound,
   Clock,
+  Copy,
   FileSearch,
   Filter,
   FlaskConical,
@@ -31,7 +32,6 @@ import { DetailSidePanel, DetailImageStage, TagChipGroup } from './DetailPanel';
 import { useMobileHistoryLayer } from './MobileUI';
 import { ExternalImageTools } from './ExternalImageTools';
 import { ImageTaggerPanel } from './ImageTaggerPanel';
-import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { PromptLibraryCaptureButton } from './PromptLibraryAccess';
 import { ToolbarPopover, TOOLBAR_MENU_CLASS } from './ToolbarPopover';
 import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
@@ -174,6 +174,9 @@ const resolvePixivChainCover = async (illust: PixivIllust, pageIndex: number, ma
   }
   return buildAitagImageUrl(matchedImage) || undefined;
 };
+
+const getPixivHistoryKey = (item: { id: string }) => item.id;
+const getPixivIllustKey = (illust: PixivIllust) => illust.id;
 
 export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFocusEnabled = true, currentUser, notify, onNavigateToPlayground, onCreateArtistChain, onRefreshInspiration }) => {
   useLanguage();
@@ -669,6 +672,7 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
     const imageHeight = Math.max(1, columnWidth) / Math.max(0.1, getIllustRatio(illust));
     return imageHeight + (frostedCaption ? 2 : 36);
   }, [frostedCaption]);
+  const estimatePixivHistoryHeight = React.useCallback((_item: unknown, columnWidth: number) => columnWidth * 1.5 + (frostedCaption ? 2 : 36), [frostedCaption]);
   const renderPixivCard = (illust: PixivIllust) => {
     const title = illust.title || `Pixiv #${illust.id}`;
     const pageCount = pixivPageCount(illust);
@@ -1033,8 +1037,7 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
             <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-100 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300">
               <KeyRound className="h-6 w-6" aria-hidden="true" />
             </div>
-            <h2 className="text-center text-base font-black text-gray-800 dark:text-gray-100">{t("Pixiv 图库")}</h2>
-            <p className="mb-4 mt-1 text-center text-xs leading-relaxed text-gray-500">{t("账号密码仅输入 Pixiv 官方页面。")}</p>
+            <h2 className="mb-4 text-center text-base font-black text-gray-800 dark:text-gray-100">{t("Pixiv 图库")}</h2>
 
             {lanMode ? (
               <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-meta leading-relaxed text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300">{t("请在电脑上登录，手机共用")}</div>
@@ -1071,7 +1074,6 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
             <details className="mt-4 rounded-xl border border-gray-200 dark:border-gray-700">
               <summary className="cursor-pointer select-none rounded-xl px-3 py-2 text-meta font-bold text-gray-500 hover:text-indigo-600 dark:text-gray-400">{t("高级：手动连接")}</summary>
               <form onSubmit={handleConnect} className="border-t border-gray-100 p-3 dark:border-gray-800">
-                <p className="mb-3 text-meta leading-relaxed text-gray-500">{t("Token 加密保存在本机")}</p>
                 <label className="mb-1 block text-meta font-bold text-gray-500 dark:text-gray-400" htmlFor="pixiv-refresh-token">Refresh token</label>
                 <input
                   id="pixiv-refresh-token"
@@ -1336,8 +1338,8 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
                   stableColumns
                   items={historyItems}
                   columns={masonryColumns}
-                  getItemKey={item => item.id}
-                  estimateItemHeight={(_item, columnWidth) => columnWidth * 1.5 + (frostedCaption ? 2 : 36)}
+                  getItemKey={getPixivHistoryKey}
+                  estimateItemHeight={estimatePixivHistoryHeight}
                   renderItem={renderHistoryCard}
                 />
               ) : (
@@ -1353,9 +1355,10 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
           ) : items.length ? (
             imageDisplay.layout === 'masonry' ? (
               <ShortestColumnMasonry
+                stableColumns
                 items={items}
                 columns={masonryColumns}
-                getItemKey={illust => illust.id}
+                getItemKey={getPixivIllustKey}
                 estimateItemHeight={estimatePixivCardHeight}
                 renderItem={renderPixivCard}
               />
@@ -1365,7 +1368,7 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
               </div>
             )
           ) : !loading && (
-            <EmptyState className="min-h-72 py-10" icon={<Search className="h-8 w-8" />} title={t("没有找到作品")} hint={t("请尝试其他关键词、排行榜或关注列表。")} />
+            <EmptyState className="min-h-72 py-10" icon={<Search className="h-8 w-8" />} title={t("没有找到作品")} />
           )}
 
           {!showHistory && nextCursor && (
@@ -1467,6 +1470,17 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
                         </span>
                       </div>
                       <div className="flex flex-none items-center gap-1">
+                        {matchedAitagImage && <PromptLibraryCaptureButton text={aitagPromptText} compact />}
+                        {matchedAitagImage && aitagPromptText && (
+                          <IconButton
+                            label={t("复制提示词")}
+                            tone="ghost"
+                            className="!h-8 !w-8"
+                            onClick={() => void navigator.clipboard.writeText(aitagPromptText).then(() => notify(t('已复制提示词')), () => notify(t('无法复制，请手动选择文本'), 'error'))}
+                          >
+                            <Copy />
+                          </IconButton>
+                        )}
                         <IconButton
                           label={t("保存到风格串")}
                           tone="ghost"
@@ -1489,7 +1503,6 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
                     </div>
                     {matchedAitagImage ? (
                       <div className="appearance-group text-xs font-mono text-gray-700 dark:text-gray-300 leading-relaxed bg-white dark:bg-gray-950 border border-gray-200 dark:border-gray-800 rounded p-2 max-h-28 overflow-y-auto custom-scrollbar break-words">
-                        <PromptLibraryCaptureButton text={aitagPromptText} />
                         {aitagPromptText || <span className="text-gray-400">{t("暂无提示词")}</span>}
                       </div>
                     ) : (
@@ -1510,8 +1523,8 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
                     }))}
                   />
               ) : null} />
-              {reverseOpen && <ImagePreviewPortal><ImageTaggerPanel contextual open onClose={() => setReverseOpen(false)} notify={notify}
-                imageUrl={buildPixivMediaUrl(selected, selectedPage, 'original')} /></ImagePreviewPortal>}
+              {reverseOpen && <ImageTaggerPanel contextual open onClose={() => setReverseOpen(false)} notify={notify}
+                imageUrl={buildPixivMediaUrl(selected, selectedPage, 'original')} />}
 
               {/* 相关作品推荐（看了又看） */}
               <section className="border-t border-gray-200 pt-3 dark:border-gray-800">

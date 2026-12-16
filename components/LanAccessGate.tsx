@@ -9,6 +9,37 @@ interface LanAccessGateProps {
 
 type GateState = 'checking' | 'locked' | 'open' | 'error';
 
+const LAN_STATUS_TIMEOUT_MS = 6_000;
+const LAN_STATUS_RETRY_DELAY_MS = 400;
+const LAN_STATUS_MAX_ATTEMPTS = 2;
+const LAN_UNLOCK_TIMEOUT_MS = 10_000;
+
+const fetchWithTimeout = async (input: string, init: RequestInit, timeoutMs: number, externalSignal?: AbortSignal): Promise<Response> => {
+  const controller = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  const timer = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (timedOut) throw new Error('电脑端服务暂时不可用');
+    throw error;
+  } finally {
+    window.clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
+  }
+};
+
 export const LanAccessGate: React.FC<LanAccessGateProps> = ({ children }) => {
   useLanguage();
   const [state, setState] = useState<GateState>('checking');
@@ -16,29 +47,53 @@ export const LanAccessGate: React.FC<LanAccessGateProps> = ({ children }) => {
   const [message, setMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const checkAbortRef = useRef<AbortController | null>(null);
 
   const checkAccess = async () => {
-    try {
-      const response = await fetch('/api/lan/status', { cache: 'no-store' });
-      if (!response.ok) throw new Error('无法确认局域网访问状态');
-      const result = await response.json() as { authorized?: boolean };
-      setState(result.authorized ? 'open' : 'locked');
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : '电脑端服务暂时不可用');
-      setState('error');
+    checkAbortRef.current?.abort();
+    const controller = new AbortController();
+    checkAbortRef.current = controller;
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < LAN_STATUS_MAX_ATTEMPTS; attempt++) {
+      if (controller.signal.aborted) return;
+      try {
+        const response = await fetchWithTimeout('/api/lan/status', { cache: 'no-store' }, LAN_STATUS_TIMEOUT_MS, controller.signal);
+        if (controller.signal.aborted) return;
+        if (!response.ok) throw new Error('无法确认局域网访问状态');
+        const result = await response.json() as { authorized?: boolean };
+        if (controller.signal.aborted) return;
+        setState(result.authorized ? 'open' : 'locked');
+        return;
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        lastError = error;
+        if (attempt + 1 < LAN_STATUS_MAX_ATTEMPTS) {
+          await new Promise<void>(resolve => {
+            const delayTimer = window.setTimeout(resolve, LAN_STATUS_RETRY_DELAY_MS);
+            controller.signal.addEventListener('abort', () => { window.clearTimeout(delayTimer); resolve(); }, { once: true });
+          });
+        }
+      }
     }
+    if (controller.signal.aborted) return;
+    setMessage(lastError instanceof Error && lastError.message ? lastError.message : '电脑端服务暂时不可用');
+    setState('error');
   };
 
   useEffect(() => {
     void checkAccess();
     const requireAccess = () => {
+      checkAbortRef.current?.abort();
       abortMobileThumbnailRequests();
       setPin('');
       setMessage('访问已失效，请重新输入密码');
       setState('locked');
     };
     window.addEventListener('nai-lan-access-required', requireAccess);
-    return () => window.removeEventListener('nai-lan-access-required', requireAccess);
+    return () => {
+      checkAbortRef.current?.abort();
+      window.removeEventListener('nai-lan-access-required', requireAccess);
+    };
   }, []);
 
   useEffect(() => {
@@ -54,11 +109,11 @@ export const LanAccessGate: React.FC<LanAccessGateProps> = ({ children }) => {
     setSubmitting(true);
     setMessage('');
     try {
-      const response = await fetch('/api/lan/unlock', {
+      const response = await fetchWithTimeout('/api/lan/unlock', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pin }),
-      });
+      }, LAN_UNLOCK_TIMEOUT_MS);
       const result = await response.json().catch(() => ({})) as { error?: string; attemptsRemaining?: number };
       if (!response.ok) {
         const suffix = typeof result.attemptsRemaining === 'number' && result.attemptsRemaining > 0

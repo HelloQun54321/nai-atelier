@@ -45,10 +45,11 @@ export const AppearanceDetailEditor: React.FC<{ details?: ThemeDetails; onChange
     <label className="mt-3 flex items-center justify-between text-meta text-gray-600 dark:text-gray-300">{t('编辑范围')}<select aria-label={t('编辑范围')} value={scope} onChange={event => setScope(event.target.value as typeof scope)} className="rounded-lg border border-gray-300 bg-transparent px-2 dark:border-gray-600"><option value="common">{t('共用')}</option><option value="light">{t('浅色')}</option><option value="dark">{t('深色')}</option></select></label>
     <div className="mt-3 grid gap-3 sm:grid-cols-2">
       <DetailNumber field="globalOpacity" value={values?.globalOpacity} inheritedValue={effective?.globalOpacity ?? effective?.opacity ?? .85} onChange={value => updateNumber('globalOpacity', value)} />
-      <div className="flex items-center justify-between gap-2 text-meta text-gray-500 dark:text-gray-400 sm:col-span-2">
-        <span>{t('覆盖分层透明度（实验室面板独立）')}</span>
-        {values?.globalOpacity !== undefined && <button type="button" onClick={() => updateNumber('globalOpacity', undefined)} className="mobile-touch shrink-0 text-indigo-600 dark:text-indigo-300">{t('清除全局覆盖')}</button>}
-      </div>
+      {values?.globalOpacity !== undefined && (
+        <div className="flex items-center justify-end text-meta sm:col-span-2">
+          <button type="button" onClick={() => updateNumber('globalOpacity', undefined)} className="mobile-touch shrink-0 text-indigo-600 dark:text-indigo-300">{t('清除全局覆盖')}</button>
+        </div>
+      )}
       <DetailNumber field="labEditorOpacity" value={values?.labEditorOpacity} inheritedValue={scope === 'common' ? undefined : resolveThemeDetails(details, scope === 'dark')?.labEditorOpacity ?? (scope === 'dark' ? .6 : .425)} onChange={value => updateNumber('labEditorOpacity', value)} />
       {scope === 'common' && <><label className="text-meta text-gray-600 dark:text-gray-300">{t('界面字体')}<input aria-label={t('界面字体')} value={fontDraft} placeholder="system-ui, sans-serif" onChange={event => {
         const value = event.target.value;

@@ -47,7 +47,7 @@ import { useMobileHistoryLayer } from './MobileUI';
 import { createUuid } from '../services/id';
 import { mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { useStaleGuard } from './useStaleGuard';
-import { Check, FlaskConical, ImagePlus, Layers, LoaderCircle, SaveAll, SquareArrowOutUpRight } from 'lucide-react';
+import { Check, Copy, FlaskConical, ImagePlus, Layers, LoaderCircle, SaveAll, SquareArrowOutUpRight } from 'lucide-react';
 import { IconButton, InlineSpinner, PageSpinner, ToolbarButton, ToolbarSearch, WorkspaceChrome, WorkspaceToolbar } from './DesignSystem';
 import { DetailSidePanel } from './DetailPanel';
 import { useKeepAliveScrollRestore } from './useKeepAliveScrollRestore';
@@ -74,8 +74,9 @@ interface AitagGalleryProps {
 
 const PAGE_SIZE = 60;
 const FIRST_IMAGE_IDLE_DELAYS_MS = [1500, 3000, 6000];
-/** 依赖元数据的筛选等待后台补齐首图信息的上限；超时后按无法判断处理，不再阻挡后续加载。 */
+/** 依赖元数据的筛选等待后台补齐首图信息的上限；超时或连续多轮零推进后按无法判断处理，不再阻挡后续加载。 */
 const METADATA_WAIT_MS = 120_000;
+const METADATA_STALL_IDLE_ROUNDS = 4;
 
 const formatCount = (value?: number) => {
   const count = Number(value || 0);
@@ -496,15 +497,61 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
   useEffect(() => {
     pendingMetadataIdsRef.current = pendingMetadataItems.map(item => Number(item.id)).filter(Number.isFinite);
   });
-  // 裸画师名需要词库识别；只在启用画师串筛选时读取一次，读取前先按 artist: 等显式前缀判断。
+  // 裸画师名需要词库识别；进入 AITag 页面或启用画师串筛选时静默读取一次缓存到内存，用于卡片「无画师串」提示与筛选。
   useEffect(() => {
-    if (artistFilter === 'all' || knownArtists) return;
+    if ((!active && artistFilter === 'all') || knownArtists) return;
     let current = true;
     getArtistSampleDictionary()
       .then(entries => { if (current) setKnownArtists(new Set(entries.map(entry => normalizeRollArtistKey(entry.name)))); })
       .catch(() => { if (current) setKnownArtists(new Set()); });
     return () => { current = false; };
-  }, [artistFilter, knownArtists]);
+  }, [active, artistFilter, knownArtists]);
+  const artistMatchCache = useMemo(() => new Map<string, boolean>(), [knownArtists]);
+  const promptHasKnownArtist = (text: string) => {
+    const cached = artistMatchCache.get(text);
+    if (cached !== undefined) return cached;
+    const matched = aitagPromptHasArtistTags(text, knownArtists);
+    artistMatchCache.set(text, matched);
+    return matched;
+  };
+  const workPromptTextsCacheRef = useRef(
+    new WeakMap<AitagWorkSummary, { detail: AitagWorkDetail | undefined; texts: string[] }>(),
+  );
+  const getCachedWorkPromptTexts = (work: AitagWorkSummary, detail?: AitagWorkDetail) => {
+    const cached = workPromptTextsCacheRef.current.get(work);
+    if (cached && cached.detail === detail) return cached.texts;
+    const texts = getAitagWorkPromptTexts(work, detail);
+    workPromptTextsCacheRef.current.set(work, { detail, texts });
+    return texts;
+  };
+  const cardPromptStatusCacheRef = useRef(
+    new WeakMap<AitagWorkSummary, {
+      detail: AitagWorkDetail | undefined;
+      knownArtists: ReadonlySet<string> | null;
+      status: 'pending' | 'no-prompt' | 'no-artist' | 'ok';
+    }>(),
+  );
+  const getCardPromptStatus = (work: AitagWorkSummary, detail?: AitagWorkDetail) => {
+    const cached = cardPromptStatusCacheRef.current.get(work);
+    if (cached && cached.detail === detail && cached.knownArtists === knownArtists) {
+      return cached.status;
+    }
+    const firstImage = work.firstImage || work.first_image || detail?.images[0];
+    const hasLoadedMetadata = Boolean(
+      (detail && !detail.isPreviewOnly)
+      || work.firstImageMeta
+      || (firstImage && (firstImage.ai_json !== undefined || firstImage.prompt_text !== undefined)),
+    );
+    let status: 'pending' | 'no-prompt' | 'no-artist' | 'ok' = 'pending';
+    if (hasLoadedMetadata) {
+      const promptTexts = getCachedWorkPromptTexts(work, detail);
+      if (promptTexts.length === 0) status = 'no-prompt';
+      else if (knownArtists && knownArtists.size > 0 && !promptTexts.some(promptHasKnownArtist)) status = 'no-artist';
+      else status = 'ok';
+    }
+    cardPromptStatusCacheRef.current.set(work, { detail, knownArtists, status });
+    return status;
+  };
   const matchesMetadataFilters = useMemo(() => {
     const matches = new WeakMap<AitagWorkSummary, boolean>();
     const check = (work: AitagWorkSummary) => {
@@ -517,7 +564,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
         if (usage.unknown || (excludeVibe && usage.vibe) || (excludePrecise && usage.precise)) return false;
       }
       if (artistFilter === 'all' && !hasLocalPromptTerms) return true;
-      const texts = getAitagWorkPromptTexts(work, detail);
+      const texts = getCachedWorkPromptTexts(work, detail);
       if (artistFilter !== 'all' && texts.some(text => aitagPromptHasArtistTags(text, knownArtists)) !== (artistFilter === 'with')) return false;
       return matchesAitagPromptQuery(texts, promptQuery);
     };
@@ -648,6 +695,9 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
     const metaRatio = meta && meta.width > 0 && meta.height > 0 ? meta.width / meta.height : 0;
     const measuredRatio = aitagRatios[work.id] || aitagRatioCache[work.id] || metaRatio || getAitagImageRatio(firstImage);
     const ratioStyle = measuredRatio ? `${Math.round(measuredRatio * 1000)} / 1000` : '1';
+    const cardPromptStatus = getCardPromptStatus(work, detail);
+    const showNoPromptBadge = cardPromptStatus === 'no-prompt';
+    const showNoArtistBadge = cardPromptStatus === 'no-artist';
     return (
       <PressRevealSurface
         key={work.id}
@@ -708,16 +758,26 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
           </div>}
         </div>
         <div className="gallery-card-caption flex flex-1 flex-col justify-center gap-0.5 px-3 py-2">
-          {/* 参考类型贴作品名放在信息栏第一行，模型徽章在最后一行右端，均与风格串页面对齐。 */}
-          {(referenceUsage.precise || referenceUsage.vibe) && <div className="flex w-fit max-w-full items-center gap-1">
+          {/* 参考类型与缺失提示贴作品名放在信息栏第一行，模型徽章在最后一行右端，均与风格串页面对齐。 */}
+          {(referenceUsage.precise || referenceUsage.vibe || showNoPromptBadge || showNoArtistBadge) && <div className="flex w-fit max-w-full flex-wrap items-center gap-1">
             {referenceUsage.precise && (
-              <span className="gallery-card-badge rounded-full border border-cyan-200 bg-cyan-50 px-1.5 py-px text-micro font-medium text-cyan-700 dark:border-cyan-500/30 dark:bg-cyan-950/40 dark:text-cyan-300" title={t("精准参考")}>
-                {t("精准参考")}
+              <span data-badge-tone="precise" className="gallery-card-badge rounded-full border border-cyan-200 bg-cyan-50 text-cyan-700 dark:border-cyan-500/30 dark:bg-cyan-950/40 dark:text-cyan-300" title={t("精准参考")}>
+                {t("精准")}
               </span>
             )}
             {referenceUsage.vibe && (
-              <span className="gallery-card-badge rounded-full border border-violet-200 bg-violet-50 px-1.5 py-px text-micro font-medium text-violet-700 dark:border-violet-500/30 dark:bg-violet-950/40 dark:text-violet-300" title={t("氛围参考")}>
-                {t("氛围参考")}
+              <span data-badge-tone="vibe" className="gallery-card-badge rounded-full border border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-500/30 dark:bg-violet-950/40 dark:text-violet-300" title={t("氛围参考")}>
+                {t("氛围")}
+              </span>
+            )}
+            {showNoPromptBadge && (
+              <span data-badge-tone="no-prompt" data-aitag-prompt-status="no-prompt" className="gallery-card-badge rounded-full border border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-300" title={t("无提示词")}>
+                {t("无词")}
+              </span>
+            )}
+            {showNoArtistBadge && (
+              <span data-badge-tone="no-artist" data-aitag-artist-status="without" className="gallery-card-badge rounded-full border border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-300" title={t("无画师串")}>
+                {t("无画师")}
               </span>
             )}
           </div>}
@@ -734,10 +794,14 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
   };
   const cacheNeedsMoreData = isOfflineCache && visibleItems.length === 0;
   const isAitagConnected = !isOfflineCache && !error;
-  const hasPendingFirstImageCache = visibleItems.some(needsFirstImageCacheRefresh) || pendingMetadataItems.length > 0;
+  const hasPendingMetadata = pendingMetadataItems.length > 0;
+  const hasPendingFirstImageCache = visibleItems.some(needsFirstImageCacheRefresh) || hasPendingMetadata;
   // 一整页作品仍在等待元数据时暂停自动追加：继续拉页只会让后端排队补齐更多作品、频繁请求 aitag.win。
   const metadataBacklogFull = pendingMetadataItems.length >= PAGE_SIZE;
   const allowBackgroundChecks = active && documentVisible;
+  // 手上已拉出的待补齐元数据在切标签页或最小化窗口时继续读完并同步结果，不强行 abort 掐断；
+  // 自动往后翻页与下一页预取仍严格受 allowBackgroundChecks 约束，绝不在后台多翻页。
+  const canPollFirstImageCache = hasPendingMetadata || allowBackgroundChecks;
 
   useEffect(() => {
     const updateVisibility = () => setDocumentVisible(document.visibilityState === 'visible');
@@ -775,6 +839,8 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
   // 签名使用已生效的关键词、提示词与画师：输入框里尚未提交的草稿不影响当前结果的追加加载。
   const getQuerySignature = () => buildAitagQuerySignature(appliedQ, appliedPrompt, appliedAuthor, sort, rankMonth, cacheFilter);
   const appliedRemotePrompt = useMemo(() => parseAitagPromptQuery(appliedPrompt).remote, [appliedPrompt]);
+  // 本地细筛或指定画师会让单页命中率显著降低：提前更早触发自动追加并增大单批凑齐目标，避免刚滑几行就撞底等待。
+  const hasSparseFilter = hasLocalFilter || Boolean(appliedAuthor.trim());
   const appendNextPage = async () => {
     if (!allowBackgroundChecks || appendingRef.current || isLoading || metadataBacklogFull) return;
     appendingRef.current = true;
@@ -784,15 +850,14 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
       // 追加循环只在开头取一次守卫序号，且每页让位给用户触发的新加载：
       // 此前每页都 begin()，会持续作废在途的用户搜索，导致搜索结果被静默丢弃
       const appendSeq = loadGuard.begin();
-      // 开启本地筛选（模型、画师串、风格串或提示词细筛）时，稀疏命中会导致单页有效结果过少。
-      // 采用自适应自动连拉（最多连续批拉 4 页，或满足新增至少 15 个符合筛选的作品），填补视口空白。
+      // 开启本地筛选或指定画师时，稀疏命中会导致单页有效结果过少。
+      // 采用自适应自动连拉（最多连续批拉 4 页，或满足新增至少 20 个符合筛选的作品），填补视口空白并保持浏览余量。
       let currentPageToLoad = page + 1;
       let currentTotalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
       // 待补齐元数据的作品可能命中，计入潜在结果，避免为凑数连续拉取更多同样待定的页面。
       const countPotentialItems = (list: AitagWorkSummary[]) => list.filter(work => matchesLocalFilters(work) || isWorkMetadataPending(work)).length;
-      const hasSparseFilter = hasLocalFilter || Boolean(appliedAuthor.trim());
-      const currentVisibleCount = hasLocalFilter ? countPotentialItems(items) : visibleItems.length;
-      const targetVisibleCount = hasSparseFilter ? currentVisibleCount + 15 : currentVisibleCount + 1;
+      const currentVisibleCount = hasSparseFilter ? countPotentialItems(items) : visibleItems.length;
+      const targetVisibleCount = hasSparseFilter ? currentVisibleCount + 20 : currentVisibleCount + 1;
       const maxBatchPages = hasSparseFilter ? 4 : 1;
       // 无有效 prompt 的作品被过滤后，整页可能零贡献；此时突破 maxBatchPages 继续连拉，
       // 直到拿到至少一条有效条目（另有上限保护），避免列表空白卡住。
@@ -815,7 +880,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
           continue;
         }
         // 如果在筛选模式下已凑足目标增量，则停止连续拉取
-        if (!hasLocalFilter || countPotentialItems(aitagPageCache.items) >= targetVisibleCount) {
+        if (!hasSparseFilter || countPotentialItems(aitagPageCache.items) >= targetVisibleCount) {
           break;
         }
         currentTotalPages = Math.max(1, Math.ceil(aitagPageCache.total / PAGE_SIZE));
@@ -824,8 +889,9 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
       if (appendRun.current === run) { appendingRef.current = false; setIsAppending(false); }
     }
   };
-  // 页码前进即重新监听：本地筛选可能让新一页全部被隐藏，卡片不变也要能继续追加。
-  useGalleryLoadMore(mainScrollRef, appendSentinelRef, allowBackgroundChecks && hasNextPage && !isLoading && !isAppending && !appendError && !metadataBacklogFull, () => { void appendNextPage(); }, '1200px 0px', page);
+  // 页码前进即重新监听：本地筛选可能让新一页全部被隐藏，卡片不变也要能继续追加；
+  // 叠加筛选态放大预加载触发距离，确保用户滚到末尾前就开始补齐后续页。
+  useGalleryLoadMore(mainScrollRef, appendSentinelRef, allowBackgroundChecks && hasNextPage && !isLoading && !isAppending && !appendError && !metadataBacklogFull, () => { void appendNextPage(); }, hasSparseFilter ? '2400px 0px' : '1200px 0px', page);
 
   const loadWorks = async (
     targetPage = page,
@@ -1101,10 +1167,11 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
 
   useEffect(() => {
     // 筛选把作品全部隐藏时仍要轮询待补齐元数据的作品，否则它们永远无法按条件显示。
-    if (!allowBackgroundChecks || isLoading || isOfflineCache || (visibleItems.length === 0 && pendingMetadataItems.length === 0) || !hasPendingFirstImageCache) return;
+    if (!canPollFirstImageCache || isLoading || isOfflineCache || (visibleItems.length === 0 && pendingMetadataItems.length === 0) || !hasPendingFirstImageCache) return;
 
     let cancelled = false;
     let idleRounds = 0;
+    let metadataStallRounds = 0;
     let pollRounds = 0;
     let cancelIdleDelay = () => {};
     const controller = new AbortController();
@@ -1160,6 +1227,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
           const nextItems = Array.isArray(data.items) ? data.items : [];
           if (nextItems.length > 0) {
             idleRounds = 0;
+            metadataStallRounds = 0;
             nextItems.forEach(item => {
               const id = Number(item.id);
               if (!isAitagMetadataPending(item)) {
@@ -1182,6 +1250,15 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
               scheduleCacheStatusRefresh();
             }
           } else {
+            if (hasMetadataWaits()) {
+              metadataStallRounds++;
+              if (metadataStallRounds >= METADATA_STALL_IDLE_ROUNDS) {
+                // 连续多轮轮询无任何元数据推进（如上游熔断暂停），及时放行避免自动加载被死锁整整两分钟。
+                await refreshCurrentPageFromCache().catch(console.error);
+                giveUpRemainingMetadata();
+                return;
+              }
+            }
             if (idleRounds >= FIRST_IMAGE_IDLE_DELAYS_MS.length) {
               if (hasMetadataWaits()) {
                 // 后端仍在逐个补齐：沿用最长间隔继续等待，不提前放弃隐藏的作品。
@@ -1227,7 +1304,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
       cancelIdleDelay();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, appliedQ, appliedPrompt, sort, rankMonth, cacheFilter, isLoading, isOfflineCache, hasPendingFirstImageCache, metadataFilterActive, allowBackgroundChecks, chainFilter, savedChainWorkIds]);
+  }, [page, appliedQ, appliedPrompt, appliedAuthor, sort, rankMonth, cacheFilter, isLoading, isOfflineCache, hasPendingFirstImageCache, metadataFilterActive, canPollFirstImageCache, chainFilter, savedChainWorkIds]);
 
   useEffect(() => {
     if (!allowBackgroundChecks || !selectedId || !selectedDetail || selectedDetail.isPreviewOnly || detailHasFullyCachedImages(selectedDetail)) return;
@@ -1525,30 +1602,54 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
     loadWorks(nextPage, { resetScroll: true });
   };
 
+  const inFlightDetailRequestsRef = useRef<Map<number, Promise<AitagWorkDetail>>>(new Map());
+
   const getDetail = async (work: AitagWorkSummary, requireComplete = false) => {
     const cached = details[work.id];
     if (cached && !cached.isPreviewOnly && (!requireComplete || cached.images.length >= Math.max(getAitagWorkImageCount(work), getAitagWorkImageCount(cached.work)))) return cached;
 
-    const detail = await aitagService.getWork(work.id);
-    setDetails(prev => {
-      const nextDetails = { ...prev, [work.id]: detail };
-      aitagPageCache = { ...aitagPageCache, details: nextDetails };
-      return nextDetails;
-    });
-    setItems(prev => {
-      const nextItems = prev.map(item => item.id === work.id
-        ? {
-            ...item,
-            hasCachedDetail: true,
-            hasFullyCachedImages: detailHasFullyCachedImages(detail),
-          }
-        : item
-      );
-      aitagPageCache = { ...aitagPageCache, items: nextItems };
-      return nextItems;
-    });
-    refreshCacheStatus().catch(console.error);
-    return detail;
+    const existingRequest = inFlightDetailRequestsRef.current.get(work.id);
+    if (existingRequest) return existingRequest;
+
+    const request = (async () => {
+      const detail = await aitagService.getWork(work.id);
+      setDetails(prev => {
+        const nextDetails = { ...prev, [work.id]: detail };
+        aitagPageCache = { ...aitagPageCache, details: nextDetails };
+        return nextDetails;
+      });
+      setItems(prev => {
+        const nextItems = prev.map(item => item.id === work.id
+          ? {
+              ...item,
+              hasCachedDetail: true,
+              hasFullyCachedImages: detailHasFullyCachedImages(detail),
+            }
+          : item
+        );
+        aitagPageCache = { ...aitagPageCache, items: nextItems };
+        return nextItems;
+      });
+      refreshCacheStatus().catch(console.error);
+      return detail;
+    })();
+    inFlightDetailRequestsRef.current.set(work.id, request);
+    try {
+      return await request;
+    } finally {
+      if (inFlightDetailRequestsRef.current.get(work.id) === request) {
+        inFlightDetailRequestsRef.current.delete(work.id);
+      }
+    }
+  };
+
+  /** 列表首图占位态不含完整元数据；仅在确实缺元数据时才复用/补拉完整详情再取回对应图片。 */
+  const hasImageMetadata = (image?: AitagImage | null) => Boolean(image && getAitagMetadataText(image).trim());
+  const resolveImageWithMetadata = async (image: AitagImage, work: AitagWorkSummary | null | undefined, index = 0): Promise<AitagImage> => {
+    if (hasImageMetadata(image)) return image;
+    if (!work) return image;
+    const detail = await getDetail(work);
+    return detail.images.find(item => item.file_name === image.file_name) || detail.images[index] || detail.images[0] || image;
   };
 
   const parseImageImportData = (image: AitagImage) => {
@@ -1590,15 +1691,38 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
     }
   };
 
-  const importToPlayground = (image: AitagImage) => {
-    try {
-      const importData = parseImageImportData(image);
-      sessionStorage.setItem(IMPORT_SESSION_KEY, JSON.stringify({ ...importData, mode: 'prompt-fragments', fullMetadata: true, targetMode: 'text-to-image' }));
-      notify('参数已导入实验室，正在跳转...');
-      onNavigateToPlayground();
-    } catch (e: any) {
-      notify(e.message || '导入失败', 'error');
+  const importingImageRef = useRef<string | null>(null);
+  const [importingImage, setImportingImage] = useState<string | null>(null);
+  const commitImportToPlayground = (image: AitagImage) => {
+    const importData = parseImageImportData(image);
+    sessionStorage.setItem(IMPORT_SESSION_KEY, JSON.stringify({ ...importData, mode: 'prompt-fragments', fullMetadata: true, targetMode: 'text-to-image' }));
+    notify('参数已导入实验室，正在跳转...');
+    onNavigateToPlayground();
+  };
+  const importToPlayground = (image: AitagImage, index = 0) => {
+    if (hasImageMetadata(image)) {
+      try {
+        commitImportToPlayground(image);
+      } catch (e: any) {
+        notify(e.message || '导入失败', 'error');
+      }
+      return;
     }
+    const imageKey = `${image.work_id}-${image.file_name}`;
+    if (importingImageRef.current !== null) return;
+    importingImageRef.current = imageKey;
+    setImportingImage(imageKey);
+    void (async () => {
+      try {
+        const resolved = await resolveImageWithMetadata(image, selectedWork, index);
+        commitImportToPlayground(resolved);
+      } catch (e: any) {
+        notify(e.message || '导入失败', 'error');
+      } finally {
+        importingImageRef.current = null;
+        setImportingImage(null);
+      }
+    })();
   };
 
   const sendBaseImage = (image: AitagImage, operation: ImageEditOperation) => {
@@ -1634,12 +1758,8 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
     if (!image || savingWorkId !== null) return;
     setSavingWorkId(Number(work.id));
     try {
-      // 列表不再携带完整参数：缺元数据时按整组详情取回同一张图，保证存下的串带全提示词与参数。
-      let target = image;
-      if (!parseAitagAiJson(image.ai_json)) {
-        const detail = await getDetail(work);
-        target = detail.images.find(item => item.file_name === image.file_name) || detail.images[0] || image;
-      }
+      // 列表不再携带完整参数：缺元数据时复用/补拉整组详情取回同一张图，保证存下的串带全提示词与参数。
+      const target = await resolveImageWithMetadata(image, work, 0);
       await onCreateArtistChain(buildImageChain(target, 0, work), { openEditor: false });
       notify(t('已收录首图到风格串'));
     } catch (cause) {
@@ -1662,7 +1782,10 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
     savingImageRef.current = imageKey;
     setSavingImage(imageKey);
     try {
-      const chain = buildImageChain(image, index, selectedWork!);
+      const targetWork = selectedWork;
+      if (!targetWork) throw new Error('作品信息不可用');
+      const resolved = hasImageMetadata(image) ? image : await resolveImageWithMetadata(image, targetWork, index);
+      const chain = buildImageChain(resolved, index, targetWork);
       await onCreateArtistChain(chain, { openEditor });
       notify('已保存到风格串');
     } catch (e: any) {
@@ -1747,7 +1870,6 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
           <FilterToggleButton active={excludeVibe} onClick={() => changeLocalFilter(() => setExcludeVibe(!excludeVibe))}>{t('排除氛围参考')}</FilterToggleButton>
           <FilterToggleButton active={excludePrecise} onClick={() => changeLocalFilter(() => setExcludePrecise(!excludePrecise))}>{t('排除精准参考')}</FilterToggleButton>
         </div>
-        <p className="text-xs leading-5 text-gray-500 dark:text-gray-400">{t('按首图生成信息筛选')}</p>
       </div>
     </>;
   };
@@ -1804,9 +1926,11 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
             <PageSpinner />
           ) : visibleItems.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-gray-400">
-              {!error && (pendingMetadataItems.length > 0
-                ? <InlineSpinner label={t("正在读取 {0} 个作品的元数据", [pendingMetadataItems.length])} />
-                : <div className="text-sm">{cacheNeedsMoreData ? t("本地没有这一页，且当前无法联网获取") : t("没有匹配结果")}</div>)}
+              {!error && (isAppending
+                ? <InlineSpinner label={t("正在加载更多…")} />
+                : pendingMetadataItems.length > 0
+                  ? <InlineSpinner label={t("正在读取 {0} 个作品的元数据", [pendingMetadataItems.length])} />
+                  : <div className="text-sm">{cacheNeedsMoreData ? t("本地没有这一页，且当前无法联网获取") : t("没有匹配结果")}</div>)}
               {filterChips.length > 0 && <ToolbarButton onClick={resetFilters} className="mt-3">{t("清除筛选")}</ToolbarButton>}
             </div>
           ) : (
@@ -1831,11 +1955,11 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
           <div className="relative flex flex-col items-center gap-2 py-6">
             <div ref={appendSentinelRef} className="h-1 w-full" aria-hidden="true" />
             {/* 追加提示悬浮在底部留白内，absolute 不参与布局，出现/消失都不挤动下方统计行 */}
-            {isAppending && <InlineSpinner label={t('正在加载更多…')} className="pointer-events-none absolute left-1/2 top-1 -translate-x-1/2 text-xs" />}
+            {isAppending && visibleItems.length > 0 && <InlineSpinner label={t('正在加载更多…')} className="pointer-events-none absolute left-1/2 top-1 -translate-x-1/2 text-xs" />}
             {appendError && <div role="alert" className="flex items-center gap-2 text-xs text-red-600 dark:text-red-300"><span>{appendError}</span><ToolbarButton onClick={() => void appendNextPage()}>{t('重试加载')}</ToolbarButton></div>}
             <div className="flex justify-center items-center gap-2 text-xs text-gray-500">
               {hasNextPage
-                ? <ToolbarButton onClick={() => void appendNextPage()} disabled={isAppending || isLoading}>{t("加载更多")}</ToolbarButton>
+                ? <ToolbarButton onClick={() => void appendNextPage()} disabled={isAppending || isLoading || metadataBacklogFull} title={metadataBacklogFull ? t('正在读取待筛选作品的元数据，补齐后会自动继续加载') : undefined}>{t("加载更多")}</ToolbarButton>
                 : <span>{t("已全部加载")}</span>}
               {pendingMetadataItems.length > 0 && <InlineSpinner label={t("正在读取 {0} 个作品的元数据", [pendingMetadataItems.length])} className="text-xs" />}
             </div>
@@ -1909,18 +2033,24 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
             <div className="h-full flex items-center justify-center text-sm text-gray-400 text-center px-6">
               {t("选择作品")}</div>
           ) : isDetailLoading && !selectedDetail ? (
-            <div className="h-full flex items-center justify-center text-sm text-gray-400">{t("加载详情中...")}</div>
+            <div className="h-full flex items-center justify-center"><InlineSpinner label={t("加载详情中…")} /></div>
           ) : selectedDetail ? (
             <div className="space-y-4">
               {selectedImages.map(({ image, favorite }, index) => {
                     const promptText = extractAitagPrompt(image);
                     const generationLabels = getAitagGenerationLabels(image);
                     const modelLabel = getAitagModelLabel(image);
+                    const lightboxGallery = selectedImages.length > 1 ? selectedImages.map((entry, idx) => ({
+                      src: buildAitagImageUrl(entry.image),
+                      alt: t("AITAG 作品图片"),
+                      filename: `aitag-${entry.image.work_id}-p${idx + 1}.png`,
+                      favorite: entry.favorite,
+                    })) : undefined;
 
                     return (
                       <div key={image.id || `${image.work_id}-${image.file_name}`} className="appearance-content appearance-card rounded-2xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-900 overflow-hidden">
                         <PressRevealSurface touchActions="bar" className="appearance-media group relative">
-                          <ViewableImage src={buildAitagImageUrl(image)} alt={t("AITAG 作品图片")} filename={`aitag-${image.work_id}-p${index + 1}.png`} favorite={favorite} notify={notify} className="w-full max-h-[62vh] object-contain bg-black/5 dark:bg-black/20" loading="lazy" />
+                          <ViewableImage src={buildAitagImageUrl(image)} alt={t("AITAG 作品图片")} filename={`aitag-${image.work_id}-p${index + 1}.png`} favorite={favorite} notify={notify} gallery={lightboxGallery} galleryIndex={index} className="w-full max-h-[62vh] object-contain bg-black/5 dark:bg-black/20" loading="lazy" />
                           <ImageShareOverlay imageUrl={getMobileOriginalUrl(buildAitagImageUrl(image))} filename={`aitag-${image.work_id}-p${index + 1}.png`} favorite={favorite} notify={notify} />
                         </PressRevealSurface>
                         <div className="appearance-group p-3 space-y-3">
@@ -1940,15 +2070,24 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
                               </div>
                             </div>
                             <div className="flex flex-none gap-1">
-                              <IconButton label={t("保存到风格串")} tone="ghost" className="!text-emerald-600 dark:!text-emerald-400" disabled={savingImage !== null} aria-busy={savingImage === `${image.work_id}-${image.file_name}`} onClick={() => saveAsArtistChain(image, index)}>{savingImage === `${image.work_id}-${image.file_name}` ? <LoaderCircle className="animate-spin" /> : <Layers />}</IconButton>
-                              <IconButton label={t("导入实验室")} tone="ghost" onClick={() => importToPlayground(image)}><FlaskConical /></IconButton>
+                              <IconButton label={t("保存到风格串")} tone="ghost" className="!text-emerald-600 dark:!text-emerald-400" disabled={savingImage !== null} aria-busy={savingImage === `${image.work_id}-${image.file_name}`} onClick={() => void saveAsArtistChain(image, index)}>{savingImage === `${image.work_id}-${image.file_name}` ? <LoaderCircle className="animate-spin" /> : <Layers />}</IconButton>
+                              <IconButton label={t("导入实验室")} tone="ghost" disabled={importingImage !== null} aria-busy={importingImage === `${image.work_id}-${image.file_name}`} onClick={() => importToPlayground(image, index)}>{importingImage === `${image.work_id}-${image.file_name}` ? <LoaderCircle className="animate-spin" /> : <FlaskConical />}</IconButton>
                               <ToolbarPopover key={`${image.work_id}-${image.file_name}`} label="用作底图" title={t('用作底图')} icon={<ImagePlus />} iconOnly iconTone="ghost" disabled={!buildAitagImageUrl(image)} width={208}>
                                 {close => <>{([['image-to-image', '图生图'], ['inpaint', '局部重绘'], ['outpaint', '扩图']] as const).map(([operation, label]) => <button key={operation} type="button" className={TOOLBAR_MENU_CLASS} onClick={() => { close(); sendBaseImage(image, operation); }}><ImagePlus />{t(label)}</button>)}</>}
                               </ToolbarPopover>
                             </div>
                           </div>
-                          <div className="appearance-group text-xs font-mono text-gray-700 dark:text-gray-300 leading-relaxed bg-white dark:bg-gray-950 border border-gray-200 dark:border-gray-800 rounded p-2 max-h-28 overflow-y-auto custom-scrollbar break-words">
-                            <PromptLibraryCaptureButton text={promptText} />{promptText || <span className="text-gray-400">{t("暂无提示词")}</span>}
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-micro font-semibold text-gray-500 dark:text-gray-400">{t("提示词")}</span>
+                              <div className="flex flex-none items-center gap-0.5">
+                                <PromptLibraryCaptureButton text={promptText} compact />
+                                {promptText && <IconButton label={t("复制提示词")} tone="ghost" className="!h-8 !w-8" onClick={() => void navigator.clipboard.writeText(promptText).then(() => notify(t('已复制提示词')), () => notify(t('无法复制，请手动选择文本'), 'error'))}><Copy /></IconButton>}
+                              </div>
+                            </div>
+                            <div className="appearance-group text-xs font-mono text-gray-700 dark:text-gray-300 leading-relaxed bg-white dark:bg-gray-950 border border-gray-200 dark:border-gray-800 rounded p-2 max-h-28 overflow-y-auto custom-scrollbar break-words">
+                              {promptText || <span className="text-gray-400">{t("暂无提示词")}</span>}
+                            </div>
                           </div>
                         </div>
                       </div>

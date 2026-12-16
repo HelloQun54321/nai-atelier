@@ -60,7 +60,7 @@ const openTagger = async () => {
   return screen.findByRole('dialog', { name: '识别图片 Tag' });
 };
 const waitReady = async (dialog: HTMLElement) => {
-  await waitFor(() => expect((within(dialog).getByTitle(/也可在此按 Ctrl\+V/) as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() => expect((within(dialog).getByRole('button', { name: '点击、拖拽或粘贴图片' }) as HTMLButtonElement).disabled).toBe(false));
 };
 
 describe('角色提示词字段内的就地反推', () => {
@@ -100,9 +100,10 @@ describe('角色提示词字段内的就地反推', () => {
     vi.mocked(imageTaggerService.getStatus).mockResolvedValue({ model: model.id, downloaded: false, models: [missing], busy: false, downloadingModel: null });
     render(<Harness />);
     const dialog = await openTagger();
-    expect(await within(dialog).findByText('当前反推模型尚未下载，点右上角「反推模型」下载后才能识别图片。')).toBeTruthy();
+    expect(await within(dialog).findByText('未下载反推模型')).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: '下载模型' })).toBeTruthy();
     expect(within(dialog).getByRole('button', { name: '反推模型' })).toBeTruthy();
-    await waitFor(() => expect((within(dialog).getByTitle(/也可在此按 Ctrl\+V/) as HTMLButtonElement).disabled).toBe(true));
+    await waitFor(() => expect((within(dialog).getByRole('button', { name: '点击、拖拽或粘贴图片' }) as HTMLButtonElement).disabled).toBe(true));
   });
 
   it('识别页面里能直接下载与删除模型', async () => {

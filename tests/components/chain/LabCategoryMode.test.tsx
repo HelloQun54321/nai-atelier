@@ -63,7 +63,7 @@ describe('分类模式分页', () => {
     const tools = { chains: [], params: { width: 832, height: 1216, characters: [], useCoords: true } as unknown as NAIParams, setParams, onSettingsChange, onSaveCharacter: vi.fn() };
     const props = { tab: 'character' as const, base: '', negative: '', sections, characters: [] as CharacterParams[], tagAssist: false, negativeLocked: false, onBase: vi.fn(), onNegative: vi.fn(), onSections: vi.fn(), onLayout: vi.fn(), onCopy: vi.fn(), onAddCharacter: vi.fn(), onUpdateCharacter: vi.fn(), onRemoveCharacter: vi.fn(), characterTools: tools };
     const empty = render(<LabCategoryMode {...props} />);
-    expect(screen.getByText('暂无角色，点击上方添加')).toBeTruthy();
+    expect(screen.getByText('暂无角色')).toBeTruthy();
     expect(screen.getAllByRole('button', { name: '从角色库取用' })).toHaveLength(1);
     expect(screen.getAllByRole('button', { name: '添加角色' })).toHaveLength(1);
     expect(screen.queryByRole('button', { name: '角色定位' })).toBeNull();
@@ -146,21 +146,21 @@ describe('分类模式分页', () => {
     expect(within(appearance).getByRole('button', { name: '使用提示词' })).toBeTruthy();
     expect(within(clothing).getByRole('button', { name: '使用提示词' })).toBeTruthy();
     fireEvent.click(within(appearance).getByRole('button', { name: '使用提示词' }));
-    expect(screen.getByText(/当前栏：外貌与设定（只显示此用途片段）/)).toBeTruthy();
+    expect(within(screen.getByRole('dialog', { name: '使用提示词' })).getByText('外貌与设定')).toBeTruthy();
     expect(screen.queryByRole('tab', { name: '组合' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '关闭' }));
     fireEvent.click(within(clothing).getByRole('button', { name: '使用提示词' }));
-    expect(screen.getByText(/当前栏：服饰穿搭（只显示此用途片段）/)).toBeTruthy();
+    expect(within(screen.getByRole('dialog', { name: '使用提示词' })).getByText('服饰穿搭')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '关闭' }));
     fireEvent.click(screen.getByRole('button', { name: '用组合填充角色' }));
-    expect(screen.getByText(/当前角色（只显示含角色内容的组合与自定义角色）/)).toBeTruthy();
+    expect(within(screen.getByRole('dialog', { name: '使用提示词' })).getByText('角色组合')).toBeTruthy();
     expect(screen.queryByRole('tab', { name: '片段' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '关闭' }));
     view.rerender(<PromptLibraryContext.Provider value={{ chains: [], save: vi.fn() }}>
       <LabCategoryMode tab="scene" base="" negative="" sections={sections} characters={[empty]} tagAssist={false} negativeLocked={false} onBase={vi.fn()} onNegative={vi.fn()} onSections={vi.fn()} onLayout={vi.fn()} onCopy={vi.fn()} onAddCharacter={vi.fn()} onUpdateCharacter={vi.fn()} onRemoveCharacter={vi.fn()} />
     </PromptLibraryContext.Provider>);
     fireEvent.click(screen.getByRole('button', { name: '用组合填充场景' }));
-    expect(screen.getByText(/当前场景（只显示含画面内容的组合）/)).toBeTruthy();
+    expect(within(screen.getByRole('dialog', { name: '使用提示词' })).getByText('场景组合')).toBeTruthy();
     expect(screen.queryByRole('tab', { name: '片段' })).toBeNull();
   });
 

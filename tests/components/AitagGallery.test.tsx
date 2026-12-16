@@ -1440,3 +1440,254 @@ it('待补齐元数据的作品超过一页时，第一批完成后继续轮询�
   await act(async () => { waits.at(-1)!.resolve({ items: full.slice(60).map(work => ({ ...work, localFirstImageUrl: `/synthetic/${work.id}.png` })) }); });
   await waitFor(() => expect(visibleIds()).toHaveLength(70));
 });
+
+it('叠加筛选扩大预加载触发距离并在空首屏自动连拉时提示加载中，指定画师同样批量连拉', async () => {
+  const observers: Array<{ callback: IntersectionObserverCallback; options?: IntersectionObserverInit; targets: Element[] }> = [];
+  vi.stubGlobal('IntersectionObserver', class {
+    state: { callback: IntersectionObserverCallback; options?: IntersectionObserverInit; targets: Element[] };
+    constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+      this.state = { callback, options, targets: [] };
+      observers.push(this.state);
+    }
+    observe(target: Element) { this.state.targets.push(target); }
+    disconnect() { this.state.targets = []; }
+  });
+  const reach = () => {
+    const current = observers.filter(item => item.targets.length).at(-1);
+    current?.callback(current.targets.map(target => ({ target, isIntersecting: true } as IntersectionObserverEntry)), {} as IntersectionObserver);
+  };
+  let releasePage2!: () => void;
+  const page2Gate = new Promise<void>(resolve => { releasePage2 = resolve; });
+  mocks.search.mockImplementation(async options => {
+    if (options.author === '42') {
+      return {
+        items: [{ ...works[0], id: 100 + options.page, userId: 42, userName: 'author42', title: `合成作品 ${100 + options.page}` }],
+        rawItemCount: 60,
+        total: 600,
+        page: options.page,
+        page_size: 60,
+      };
+    }
+    if (options.page === 2) await page2Gate;
+    return {
+      items: options.page === 1 ? works : [{ ...works[0], id: 10 + options.page, title: `合成作品 ${10 + options.page}`, firstImage: { ...works[0].firstImage!, ai_json: { prompt: 'artist:synthetic, 1girl', seed: options.page } } }],
+      rawItemCount: 60,
+      total: 600,
+      page: options.page,
+      page_size: 60,
+    };
+  });
+  await setup('portrait');
+  expect(observers.at(-1)?.options?.rootMargin).toBe('1200px 0px');
+
+  fireEvent.click(screen.getByRole('button', { name: '筛选' }));
+  fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'with' } });
+  await waitFor(() => expect(observers.at(-1)?.options?.rootMargin).toBe('2400px 0px'));
+
+  await act(async () => { reach(); });
+  expect(screen.getByText('正在加载更多…')).toBeTruthy();
+  expect(screen.queryByText('没有匹配结果')).toBeNull();
+  await act(async () => { releasePage2(); });
+  await screen.findByRole('button', { name: '查看作品 合成作品 12' });
+
+  // 指定画师在无本地细筛时也应按稀疏筛选批量连拉（而非在第 1 页追加后即跳出）。
+  fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'all' } });
+  const authorInput = screen.getByLabelText('指定画师');
+  fireEvent.change(authorInput, { target: { value: '42' } });
+  fireEvent.keyDown(authorInput, { key: 'Enter' });
+  await screen.findByRole('button', { name: '查看作品 合成作品 101' });
+  expect(observers.at(-1)?.options?.rootMargin).toBe('2400px 0px');
+  await act(async () => { reach(); });
+  await waitFor(() => expect(mocks.search.mock.calls.filter(([options]) => options.author === '42' && options.page >= 2).length).toBeGreaterThanOrEqual(4));
+});
+
+it('元数据轮询连续多轮无推进时自动放行积压锁并恢复自动加载', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const listed = Array.from({ length: 60 }, (_, index) => ({
+      ...works[0], id: index + 1, title: `合成作品 ${index + 1}`,
+      firstImage: undefined, first_image: undefined, localFirstImageUrl: undefined, local_cover_url: undefined,
+    }));
+    const page2 = { ...works[0], id: 201, title: '合成作品 201', firstImage: { ...works[0].firstImage!, ai_json: { prompt: 'artist:synthetic', seed: 1 } } };
+    mocks.search.mockImplementation(async options => ({ items: options.page === 1 ? listed : [page2], total: 120, page: options.page, page_size: 60 }));
+    mocks.searchCache.mockResolvedValue({ items: [], total: 60, page: 1 });
+    mocks.waitForFirstImageCache.mockResolvedValue({ items: [] });
+
+    const reach = installAppendObserver();
+    await setup('portrait');
+    fireEvent.click(screen.getByRole('button', { name: '筛选' }));
+    fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'with' } });
+
+    const loadMoreBtn = screen.getByRole('button', { name: '加载更多' }) as HTMLButtonElement;
+    expect(loadMoreBtn.disabled).toBe(true);
+
+    // 推进连续空轮询退避，停滞后自动放行并允许继续加载下一页。
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    await waitFor(() => expect(loadMoreBtn.disabled).toBe(false));
+    await act(async () => { reach(); });
+    await screen.findByRole('button', { name: '查看作品 合成作品 201' });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('切到后台窗口时继续完成手上已开始的元数据读取，但不自动往后翻新页', async () => {
+  const full = promptWorks(['artist:synthetic_bg, 1girl', 'artist:synthetic_bg2, 1girl']);
+  const listed = full.map(work => ({
+    ...work,
+    firstImage: undefined,
+    first_image: undefined,
+    localFirstImageUrl: undefined,
+    local_cover_url: undefined,
+  }));
+  mocks.search.mockImplementation(async options => ({ items: options.page === 1 ? listed : [], total: 120, page: options.page, page_size: 60 }));
+  const waits: Array<{ signal?: AbortSignal; resolve: (value: { items: AitagWorkSummary[] }) => void }> = [];
+  mocks.waitForFirstImageCache.mockImplementation(options => new Promise(resolve => { waits.push({ signal: options?.signal, resolve }); }));
+
+  const visibilityDescriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+  try {
+    await setup('portrait');
+    const callsBeforeFilter = waits.length;
+    fireEvent.click(screen.getByRole('button', { name: '筛选' }));
+    fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'with' } });
+
+    await waitFor(() => expect(waits.length).toBeGreaterThan(callsBeforeFilter));
+    const activeWait = waits.at(-1)!;
+    expect(activeWait.signal?.aborted).toBe(false);
+
+    // 模拟浏览器切到后台：手上已开始的元数据轮询不被 abort 中断，且不触发下一页自动翻页。
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    fireEvent(document, new Event('visibilitychange'));
+    expect(activeWait.signal?.aborted).toBe(false);
+
+    const searchCountBeforeResolve = mocks.search.mock.calls.length;
+    await act(async () => {
+      activeWait.resolve({
+        items: full.map(work => ({ ...work, localFirstImageUrl: `/synthetic/${work.id}.png` })),
+      });
+    });
+
+    await waitFor(() => expect(visibleIds()).toEqual([1, 2]));
+    expect(mocks.search.mock.calls.length).toBe(searchCountBeforeResolve);
+  } finally {
+    if (visibilityDescriptor) {
+      Object.defineProperty(document, 'visibilityState', visibilityDescriptor);
+    } else {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    }
+    fireEvent(document, new Event('visibilitychange'));
+  }
+});
+
+it('详情仍在占位预览态时点击保存或导入实验室会复用在途详情请求，不再误报没有可导入的图片元数据', async () => {
+  const lightFirstImage = { ...works[0].firstImage!, ai_json: undefined, raw_json: undefined, prompt_text: undefined };
+  const lightWork = { ...works[0], firstImage: lightFirstImage };
+  const lightSecond = { ...works[1], firstImage: { ...works[1].firstImage!, ai_json: undefined, raw_json: undefined, prompt_text: undefined } };
+  mocks.search.mockResolvedValue({ items: [lightWork, lightSecond], total: 2, page: 1, page_size: 60 });
+
+  let resolveDetail!: (value: any) => void;
+  mocks.getWork.mockImplementation(() => new Promise(resolve => { resolveDetail = resolve; }));
+
+  await setup('portrait');
+  fireEvent.click(screen.getByRole('button', { name: '查看作品 合成作品 1' }));
+
+  // 详情请求尚未返回时，立刻点击右侧详情里的「保存到风格串」
+  const saveBtn = await screen.findByRole('button', { name: '保存到风格串' });
+  fireEvent.click(saveBtn);
+
+  // 复用同一个在途 getWork 请求，不重复发起，也不会立刻报错
+  expect(mocks.getWork).toHaveBeenCalledTimes(1);
+  expect(mocks.createChain).not.toHaveBeenCalled();
+
+  await act(async () => {
+    resolveDetail({ work: works[0], images: [works[0].firstImage!] });
+  });
+
+  await waitFor(() => expect(mocks.createChain).toHaveBeenCalledTimes(1));
+  expect(mocks.createChain.mock.calls[0][0].basePrompt).toContain('synthetic prompt 1');
+
+  // 同样验证详情占位态点击「导入实验室」也能等在途详情完成后正常导入
+  mocks.getWork.mockClear();
+  mocks.navigate.mockClear();
+  let resolveSecondDetail!: (value: any) => void;
+  mocks.getWork.mockImplementation(() => new Promise(resolve => { resolveSecondDetail = resolve; }));
+
+  fireEvent.click(screen.getByRole('button', { name: '查看作品 合成作品 2' }));
+  const importBtn = await screen.findByRole('button', { name: '导入实验室' });
+  fireEvent.click(importBtn);
+  expect(mocks.getWork).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    resolveSecondDetail({ work: works[1], images: [works[1].firstImage!] });
+  });
+  await waitFor(() => expect(mocks.navigate).toHaveBeenCalledTimes(1));
+});
+
+it('卡片在点开前即可正确标出参考语义色、无提示词与无画师串，且未补齐元数据时绝不误标', async () => {
+  const noPromptWork = {
+    ...works[0],
+    id: 501,
+    title: '空词作品',
+    firstImage: { ...works[0].firstImage!, work_id: 501, ai_json: undefined, prompt_text: undefined },
+    firstImageMeta: { model: '', promptText: '', width: 832, height: 1216, hasVibe: false, hasPrecise: false, hasMetadata: true },
+  };
+  const noArtistWork = {
+    ...works[0],
+    id: 502,
+    title: '纯标签无画师作品',
+    firstImage: { ...works[0].firstImage!, work_id: 502, ai_json: undefined, prompt_text: undefined },
+    firstImageMeta: { model: 'NovelAI Diffusion V5 Full', promptText: '1girl, maid, pillow', width: 832, height: 1216, hasVibe: true, hasPrecise: true, hasMetadata: true },
+  };
+  const withBareArtistWork = {
+    ...works[0],
+    id: 503,
+    title: '含裸画师名作品',
+    firstImage: { ...works[0].firstImage!, work_id: 503, ai_json: undefined, prompt_text: undefined },
+    firstImageMeta: { model: 'NovelAI Diffusion V5 Full', promptText: '1girl, synthetic bare, masterpiece', width: 832, height: 1216, hasVibe: false, hasPrecise: false, hasMetadata: true },
+  };
+  const pendingMetaWork = {
+    ...works[0],
+    id: 504,
+    title: '元数据待补齐作品',
+    firstImage: undefined,
+    first_image: undefined,
+    firstImageMeta: null,
+  };
+  mocks.search.mockResolvedValue({
+    items: [noPromptWork, noArtistWork, withBareArtistWork, pendingMetaWork],
+    total: 4,
+    page: 1,
+    page_size: 60,
+  });
+
+  await setup('portrait', true, undefined, false);
+  await screen.findByText('空词作品');
+
+  const cardOf = (id: number) => document.querySelector<HTMLElement>(`[data-gallery-work-id="${id}"]`)!;
+
+  // 1) 空提示词作品：只显示「无词」(no-prompt，悬停提示全称「无提示词」)，不重复叠加「无画师」
+  await waitFor(() => {
+    expect(cardOf(501).querySelector('[data-badge-tone="no-prompt"]')?.textContent).toBe('无词');
+  });
+  expect(cardOf(501).querySelector('[data-badge-tone="no-prompt"]')?.getAttribute('title')).toBe('无提示词');
+  expect(cardOf(501).querySelector('[data-badge-tone="no-artist"]')).toBeNull();
+
+  // 2) 有提示词但无画师串且带双参考：短标签 + 完整 title 提示，且不标无词
+  await waitFor(() => {
+    expect(cardOf(502).querySelector('[data-badge-tone="no-artist"]')?.textContent).toBe('无画师');
+  });
+  expect(cardOf(502).querySelector('[data-badge-tone="no-artist"]')?.getAttribute('title')).toBe('无画师串');
+  expect(cardOf(502).querySelector('[data-badge-tone="precise"]')?.textContent).toBe('精准');
+  expect(cardOf(502).querySelector('[data-badge-tone="precise"]')?.getAttribute('title')).toBe('精准参考');
+  expect(cardOf(502).querySelector('[data-badge-tone="vibe"]')?.textContent).toBe('氛围');
+  expect(cardOf(502).querySelector('[data-badge-tone="vibe"]')?.getAttribute('title')).toBe('氛围参考');
+  expect(cardOf(502).querySelector('[data-badge-tone="no-prompt"]')).toBeNull();
+
+  // 3) 命中裸画师词库的作品：不显示无画师串或无提示词
+  expect(cardOf(503).querySelector('[data-badge-tone="no-artist"]')).toBeNull();
+  expect(cardOf(503).querySelector('[data-badge-tone="no-prompt"]')).toBeNull();
+
+  // 4) 元数据尚未补齐的作品：不误标无提示词或无画师串
+  expect(cardOf(504).querySelector('[data-badge-tone="no-prompt"]')).toBeNull();
+  expect(cardOf(504).querySelector('[data-badge-tone="no-artist"]')).toBeNull();
+});

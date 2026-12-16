@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createLabImageEditDraft, createLabWorkspaceSession, deleteLabWorkspaceSession, getLabModeLabel, getLabWorkspaceAssetId, LAB_DEFAULT_PARAMS, loadLabWorkspaceSession, normalizeParams, openLabWorkspaceSession, saveLabWorkspaceSession } from '../../services/labWorkspace';
 import { DEFAULT_GENERATION_MEMORY_PREFERENCES, type GenerationMemoryPreferences } from '../../services/appearancePreferences';
+import type { NAIParams } from '../../types';
 
 const params = {
   model: 'nai-diffusion-4-5-full',
@@ -496,4 +497,15 @@ it('呈现形式正负与来源随草稿保存恢复，旧字段未提供时不�
   expect(restored.textToImage.params._promptSections).toMatchObject(sections);
   expect(restored.textToImage.negativePrompt).toBe('style negative');
   expect(normalizeParams({ ...LAB_DEFAULT_PARAMS, _promptSections: { scene: 'garden' } })._promptSections).not.toHaveProperty('presentation');
+});
+
+it('normalizeParams 自动剥离误混入的 _local_edit 与 _local_generation_duration_ms', () => {
+  const polluted = {
+    ...LAB_DEFAULT_PARAMS,
+    _local_edit: { operation: 'image-to-image', parentHistoryId: 'prev-1', strength: 0.73, noise: 0 },
+    _local_generation_duration_ms: 4200,
+  } as NAIParams & { _local_edit?: unknown };
+  const cleaned = normalizeParams(polluted);
+  expect(cleaned).not.toHaveProperty('_local_edit');
+  expect(cleaned).not.toHaveProperty('_local_generation_duration_ms');
 });

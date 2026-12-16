@@ -11,6 +11,49 @@ const SCOPES = ['minimal', 'code', 'full'];
 const CODE_FILE = /\.(?:ts|tsx|js|jsx|mjs|cjs)$/i;
 const PACKAGE_META_FILE = /^(?:package\.json|package-lock\.json)$/i;
 const STRICT_CONFIG_FILE = /^(?:tsconfig[^/]*\.json|vite\.config\.[^/]+|eslint\.config\.[^/]+|vitest\.config\.[^/]+|wrangler\.toml)$/i;
+const OFFICIAL_SYNC_FILES = new Set([
+  'scripts/media-gateway.mjs',
+  'services/naiRuntime.ts',
+  'services/naiUsage.ts',
+  'services/naiModels.ts',
+  'services/naiBillingDrift.ts',
+]);
+const TEST_FILE_PATTERN = /(?:^|\/)[^/]+\.(?:test|spec)\.[cm]?[jt]sx?$/i;
+
+/** 提取 wrangler.toml 中决定本地 --persist-to 数据路径的 D1/R2 定位键。 */
+export const extractWranglerStorageKeys = (raw) => {
+  const keys = [];
+  for (const line of String(raw ?? '').split(/\r?\n/)) {
+    const cleaned = line.replace(/#.*$/, '').trim();
+    const match = cleaned.match(/^(binding|database_name|database_id|bucket_name)\s*=\s*["']([^"']*)["']$/);
+    if (match) keys.push(`${match[1]}=${match[2]}`);
+  }
+  return keys;
+};
+
+/** 正式测试必须集中在 tests/ 目录，防止测试文件散落源码树。 */
+export const findMisplacedTestFiles = (files) => files
+  .map(file => file.replaceAll('\\', '/'))
+  .filter(file => TEST_FILE_PATTERN.test(file) && !file.startsWith('tests/'));
+
+export const hasOfficialSyncChange = (files) =>
+  files.some(file => OFFICIAL_SYNC_FILES.has(file.replaceAll('\\', '/')));
+
+const assertWranglerStorageKeysUnchanged = (root, files) => {
+  if (!files.includes('wrangler.toml') || process.env.NAI_ALLOW_STORAGE_KEY_CHANGE === '1') return;
+  let headRaw = '';
+  try {
+    headRaw = execFileSync('git', ['show', 'HEAD:wrangler.toml'], { cwd: root, windowsHide: true }).toString();
+  } catch {
+    return;
+  }
+  const stagedRaw = execFileSync('git', ['show', ':wrangler.toml'], { cwd: root, windowsHide: true }).toString();
+  const prevKeys = extractWranglerStorageKeys(headRaw);
+  const nextKeys = extractWranglerStorageKeys(stagedRaw);
+  if (JSON.stringify(prevKeys) !== JSON.stringify(nextKeys)) {
+    throw new Error('wrangler.toml 中的本地 D1/R2 存储定位键（database_id / database_name / bucket_name / binding）受保护，改动会导致本地数据路径切换为空库；如已获用户明确确认，请加 NAI_ALLOW_STORAGE_KEY_CHANGE=1 提交');
+  }
+};
 
 export const stripPackageVersion = (file, parsed) => {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return parsed;
@@ -53,9 +96,19 @@ const run = (root, snapshot, script, args, label) => {
 
 export const checkStaged = (root = fileURLToPath(new URL('../', import.meta.url)), scope = resolveCheckScope()) => {
   const files = stagedFiles(root);
+  assertWranglerStorageKeysUnchanged(root, files);
+  const misplacedTests = findMisplacedTestFiles(files);
+  if (misplacedTests.length) {
+    throw new Error(`正式测试必须集中在 tests/ 目录，发现散落源码目录的测试文件：\n${misplacedTests.map(file => `- ${file}`).join('\n')}`);
+  }
   const hasConfig = hasEngineeringConfigChange(root, files);
+  const hasSyncChange = hasOfficialSyncChange(files);
   // 工程配置改动会改变类型与构建规则，轻量模式一律升级为全量；仅升版本号的 package*.json 不触发升级。
   if (scope === 'code' && hasConfig) { console.log('[pre-commit] 暂存区含工程配置，升级为全量检查'); scope = 'full'; }
+  if (hasSyncChange) {
+    if (scope !== 'full') { console.log('[pre-commit] 暂存区含官方常量自动同步保护区文件，升级为全量检查'); scope = 'full'; }
+    console.log('[pre-commit] 提醒：已改动官方常量同步区，请确认已运行 npm run test:gateway 与 npm run test:live-sync');
+  }
   console.log(`[pre-commit] 暂存区密钥扫描（范围：${scope}）...`);
   const findings = scanRepository({ staged: true, cwd: root });
   if (findings.length) throw new Error('密钥扫描失败：\n' + findings.map(item => `${item.file}:${item.line} [${item.rule}]`).join('\n'));

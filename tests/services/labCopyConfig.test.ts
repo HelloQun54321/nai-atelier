@@ -1,9 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildLabCopySnapshot,
+  clearLabCopyHistory,
   formatLabCopyAsJson,
   formatLabCopyAsText,
   hasLabCopyableContent,
+  MAX_LAB_COPY_HISTORY,
+  readLabCopyHistory,
+  recordLabCopyHistory,
 } from '../../services/labCopyConfig';
 import { extractRawMetadataFromJsonText, parseNovelAIMetadata } from '../../services/metadataService';
 import type { NAIParams } from '../../types';
@@ -113,5 +117,63 @@ describe('labCopyConfig', () => {
     });
     expect(hasLabCopyableContent(emptySnap, { positive: true, negative: true, characters: true, params: false })).toBe(false);
     expect(hasLabCopyableContent(emptySnap, { positive: false, negative: false, characters: false, params: true })).toBe(true);
+  });
+});
+
+describe('labCopyHistory', () => {
+  const store = new Map<string, string>();
+  beforeEach(() => {
+    store.clear();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, value); },
+      removeItem: (key: string) => { store.delete(key); },
+      clear: () => { store.clear(); },
+    });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('记录无损 JSON 摘要、按内容去重并限制最多保留条数', () => {
+    const snap = buildLabCopySnapshot({
+      positive: '1girl, cinematic lighting',
+      negative: 'lowres',
+      params: sampleParams(),
+      sourceName: '测试画风',
+    });
+
+    const first = recordLabCopyHistory(snap, { positive: false, negative: false, characters: true, params: false }, 1000);
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatchObject({
+      label: '仅角色 (2)',
+      preview: '初音 · girl2, waving',
+      sourceName: '测试画风',
+      characterCount: 2,
+    });
+    const parsed = parseNovelAIMetadata(extractRawMetadataFromJsonText(first[0].json));
+    expect(parsed.copyParts).toEqual({ positive: false, negative: false, characters: true, params: false });
+    expect(parsed.params.characters).toHaveLength(2);
+
+    // 同一内容再次复制时去重置顶，不产生重复条目
+    const deduped = recordLabCopyHistory(snap, { positive: false, negative: false, characters: true, params: false }, 2000);
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0].copiedAt).toBe(2000);
+
+    // 超过上限时截断为 MAX_LAB_COPY_HISTORY
+    for (let i = 0; i < MAX_LAB_COPY_HISTORY + 3; i += 1) {
+      const nextSnap = buildLabCopySnapshot({
+        positive: `prompt_${i}`,
+        negative: '',
+        params: sampleParams({ characters: [] }),
+      });
+      recordLabCopyHistory(nextSnap, { positive: true, negative: false, characters: false, params: false }, 3000 + i);
+    }
+    const list = readLabCopyHistory();
+    expect(list).toHaveLength(MAX_LAB_COPY_HISTORY);
+    expect(list[0].preview).toBe(`prompt_${MAX_LAB_COPY_HISTORY + 2}`);
+
+    clearLabCopyHistory();
+    expect(readLabCopyHistory()).toEqual([]);
   });
 });

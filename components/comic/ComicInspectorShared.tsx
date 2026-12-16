@@ -227,6 +227,7 @@ export const AnchorCharacterPicker: React.FC<{
   <div className="space-y-1.5 rounded-lg border border-blue-200 bg-white p-1.5 dark:border-blue-800 dark:bg-gray-900">
     <button
       type="button"
+      aria-label={t('直接新建空白角色锚点')}
       onClick={onAddBlank}
       className="flex w-full items-center justify-center gap-1 rounded-md border border-dashed border-blue-300 bg-blue-50/70 px-2 py-1 text-[11px] font-semibold text-blue-700 transition hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-200"
     >
@@ -237,6 +238,7 @@ export const AnchorCharacterPicker: React.FC<{
       <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-gray-400" />
       <input
         type="text"
+        aria-label={t('搜索角色库或 Danbooru 角色')}
         value={query}
         onChange={e => onChangeQuery(e.target.value)}
         placeholder={t('搜自定义角色库或输入中/英文搜 Danbooru 角色…')}
@@ -321,7 +323,7 @@ export const BubbleAnchorEditor: React.FC<{
       value={anchor.bubbleText || ''}
       onClick={e => e.stopPropagation()}
       onChange={e => onChangeText(e.target.value)}
-      placeholder={dialogueMode === 'ai-text' ? t('短台词（直出）') : t('台词内容（画布上双击气泡也可直接编辑）')}
+      placeholder={dialogueMode === 'ai-text' ? t('短台词（直出）') : t('输入台词…')}
       className="w-full rounded border border-gray-200 bg-white px-2 py-1 text-[11px] dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
     />
     <div className="grid grid-cols-4 gap-1">

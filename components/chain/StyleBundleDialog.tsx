@@ -135,7 +135,7 @@ const StyleBundleDialogContent: React.FC<Props> = ({ chains, filteredChains, sel
       const latestChains = await db.getAllChains();
       const allChainIds = latestChains.filter(chain => chain.type === 'style' || !chain.type).map(chain => chain.id);
       const blob = await exportStyleBundle(exportChains, { allChainIds, coverMode, author, sourceUrl, note, onProgress: reportProgress });
-      const receipt = await downloadFile(blob, `NAI-Atelier-${new Date().toISOString().slice(0, 10)}.naia`, target);
+      const receipt = await downloadFile(blob, `NAI-Atelier-${new Date().toISOString().slice(0, 10)}.naia`, target, { category: 'presets' });
       if (receipt.saved || receipt.browserDownload) setLastExport(receipt);
       if (receipt.saved) notify(t('已导出 {0} 条风格串', [exportChains.length]), 'success');
       else if (receipt.browserDownload) notify(t('已开始下载分享包'));

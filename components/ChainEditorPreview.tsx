@@ -7,6 +7,7 @@ import { OriginalImage } from './SmartImage';
 import { CloudQueueButton, useCloudQueueStatus } from './CloudQueueStatus';
 import { isCloudQueueTaskActive } from '../services/cloudQueue';
 import { ImagePreviewActions } from './ImagePreviewActions';
+import { PreviewFilmstrip, type PreviewFilmstripItem } from './PreviewFilmstrip';
 import { GenerationCountControl, type GenerationCountControlProps } from './GenerationCountControl';
 import type { CollectionTarget } from '../services/collectionFavorites';
 import type { ImageGenerationData } from '../services/imageClipboardContext';
@@ -23,8 +24,15 @@ interface ChainEditorPreviewProps {
     handleSavePreview: () => void;
     onSaveArtistSample?: () => void;
     savingArtistSample?: boolean;
+    onAddToStyleChain?: () => void;
     /** 反推当前预览图，结果追加到全局正面提示词。 */
     onReverseTag?: () => void;
+    /** 一键将当前预览图设为图生图底图继续迭代。 */
+    onSendToImg2Img?: () => void;
+    /** 一键增强（Enhance）当前预览图。 */
+    onOpenEnhance?: () => void;
+    /** 打开官方导演工具处理当前预览图。 */
+    onOpenDirectorTools?: () => void;
     getDownloadFilename: () => string;
     generationData?: ImageGenerationData;
     favorite?: CollectionTarget;
@@ -36,6 +44,9 @@ interface ChainEditorPreviewProps {
     historyLabel?: string;
     onPreviousHistory?: () => void;
     onNextHistory?: () => void;
+    historyItems?: PreviewFilmstripItem[];
+    activeHistoryId?: string | null;
+    onSelectHistoryIndex?: (index: number) => void;
     canManageHistoryGroup?: boolean;
     onRemoveCurrentHistory?: () => void;
     onClearHistoryGroup?: () => void;
@@ -64,7 +75,11 @@ export const ChainEditorPreview: React.FC<ChainEditorPreviewProps> = ({
     handleSavePreview,
     onSaveArtistSample,
     savingArtistSample,
+    onAddToStyleChain,
     onReverseTag,
+    onSendToImg2Img,
+    onOpenEnhance,
+    onOpenDirectorTools,
     getDownloadFilename,
     generationData,
     favorite,
@@ -75,6 +90,9 @@ export const ChainEditorPreview: React.FC<ChainEditorPreviewProps> = ({
     historyLabel,
     onPreviousHistory,
     onNextHistory,
+    historyItems,
+    activeHistoryId,
+    onSelectHistoryIndex,
     canManageHistoryGroup = false,
     onRemoveCurrentHistory,
     onClearHistoryGroup,
@@ -136,7 +154,7 @@ export const ChainEditorPreview: React.FC<ChainEditorPreviewProps> = ({
 
                     {generatedImage ? (
                         <>
-                            <OriginalImage src={generatedImage} alt={resultAlt} className="max-w-full max-h-full object-contain shadow-2xl" />
+                            <OriginalImage src={generatedImage} alt={resultAlt} retainWhileLoading className="max-w-full max-h-full object-contain shadow-2xl" />
                             {historyLabel && (
                                 <div data-image-preview-footer className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded bg-black/60 px-3 py-1 text-xs text-white pointer-events-none">
                                     {historyLabel}
@@ -174,11 +192,23 @@ export const ChainEditorPreview: React.FC<ChainEditorPreviewProps> = ({
                         isUploading={isUploading}
                         onSaveArtistSample={onSaveArtistSample}
                         savingArtistSample={savingArtistSample}
+                        onAddToStyleChain={onAddToStyleChain}
                         onReverseTag={onReverseTag}
+                        onSendToImg2Img={onSendToImg2Img}
+                        onOpenEnhance={onOpenEnhance}
+                        onOpenDirectorTools={onOpenDirectorTools}
                     />
                 </PressRevealSurface>
 
-                <div className="mt-4 flex flex-none flex-col items-center">
+                {historyItems && historyItems.length >= 2 && onSelectHistoryIndex && (
+                    <PreviewFilmstrip
+                        items={historyItems}
+                        activeId={activeHistoryId}
+                        onSelect={onSelectHistoryIndex}
+                    />
+                )}
+
+                <div className={`${historyItems && historyItems.length >= 2 && onSelectHistoryIndex ? 'mt-2.5' : 'mt-4'} flex flex-none flex-col items-center`}>
                     {errorMsg && <div role="alert" className="mb-2 w-full max-w-sm rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-center text-xs text-red-600 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">{errorMsg}</div>}
                     <div className={`flex w-full items-stretch justify-center gap-2 ${hideGenerateButtonOnMobile ? 'hidden lg:flex' : ''}`}>
                     {generationCountControl ? <GenerationCountControl {...generationCountControl} generationProgress={generationProgress} showQueueStatus={showQueueStatus} onGenerate={handleGenerate} costLabel={generationCostLabel} unavailableLabel={unavailableLabel} busy={isGenerating} disabled={isGenerating || generationDisabled} /> : <>

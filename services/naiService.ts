@@ -6,6 +6,7 @@ import { resolveTransparentWeight } from './transparentBackground.mjs';
 import { getNaiRuntimeConfig, type NaiRuntimeConfig } from './naiRuntime';
 import { prepareImageEdit, transformCharacterCoordinatesForFocused, transformCharacterCoordinatesForOutpaint, type PreparedImageEdit } from './imageEdit';
 import { getActiveCharacters, withGenerationCharacters } from './characterPrompts';
+import { stripTransientHistoryParams } from './labWorkspace';
 import type { GenerationJobDescriptor } from './generationJob';
 
 /** 草稿坐标基于底图；只为实际请求转换，不能把 Focused 裁剪坐标写回整图历史。 */
@@ -74,6 +75,7 @@ export interface GenerationJobEditInput {
   mask?: string;
   strength: number;
   noise: number;
+  colorCorrect?: boolean;
   focused?: boolean;
   focusedRect?: { x: number; y: number; width: number; height: number };
   minimumContextArea?: number;
@@ -122,7 +124,8 @@ export const buildGenerationJobDescriptor = async (input: GenerationJobDescripto
   const { edit: _unusedHistoryEdit, ...historyBase } = input.history;
 
   if (input.operation === 'text-to-image') {
-    const draftParams: NAIParams = input.forceEmptySeed ? { ...params, seed: undefined } : params;
+    const cleanParams = stripTransientHistoryParams(params);
+    const draftParams: NAIParams = input.forceEmptySeed ? { ...cleanParams, seed: undefined } : cleanParams;
     const payload = buildNaiGenerationPayload(input.prompt, input.negative, draftParams, { runtime, stream });
     const modelInfo = validateGenerationCapabilities(draftParams, runtime);
     // 历史记录实际生效的负面词（固定档位模型请求时用空负面）与整图复现参数。
@@ -138,14 +141,18 @@ export const buildGenerationJobDescriptor = async (input: GenerationJobDescripto
   if (!edit) throw new Error('缺少图片编辑参数');
   const focused = Boolean(edit.focused && input.operation === 'inpaint');
   const randomSeed = Boolean(input.forceEmptySeed) || params.seed === undefined || params.seed === null || params.seed === -1;
+  const preserveTransparency = input.operation === 'image-to-image'
+    && params.transparent === true
+    && getRuntimeNaiModelInfo(params.model, runtime).supportsTransparentBackground;
   const prepared = preparedEdit ?? await prepareImageEdit({
     operation: input.operation, image: edit.image, mask: edit.mask,
     focused, focusedRect: edit.focusedRect, minimumContextArea: edit.minimumContextArea,
+    preserveTransparency,
   });
   const requestParams = buildImageEditRequestParams(params, prepared, input.operation, edit.expansion);
   const payload = buildNaiImageEditPayload(input.prompt, input.negative, randomSeed ? { ...requestParams, seed: -1 } : requestParams, {
     operation: input.operation, image: prepared.image, mask: prepared.mask,
-    strength: edit.strength, noise: edit.noise, focused,
+    strength: edit.strength, noise: edit.noise, colorCorrect: edit.colorCorrect === true, focused,
     minimumContextArea: edit.minimumContextArea,
     runtimeModels: runtime.models, runtime, stream,
   });

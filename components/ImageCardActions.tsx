@@ -1,5 +1,7 @@
 import React, { useLayoutEffect, useRef } from 'react';
 import { useGalleryFrostedCaption } from '../services/appearancePreferences';
+import { isSidebarTransitioning, subscribeSidebarTransition } from '../services/sidebarTransition';
+import { observeResize, subscribeWindowEvent } from '../services/sharedObservers';
 
 /** 先填满右列，再向左换列；窄图保留左侧操作，空间不足时只补足必需高度。 */
 export function imageCardActionLayout({ width, height, count, buttonWidth, buttonHeight, gap, inset, bottom, leftWidth, leftBottom, singleColumn = false }: {
@@ -20,10 +22,11 @@ type ImageCardActionsProps = React.HTMLAttributes<HTMLDivElement> & { singleColu
 
 type LayoutMeasure = () => (() => void) | undefined;
 const pendingLayouts = new Set<LayoutMeasure>();
+const deferredSidebarLayouts = new Set<LayoutMeasure>();
 let layoutFrame: number | null = null;
-// 整个图库缩放时先统一读尺寸，再统一写样式，避免每张卡片都迫使下一张同步排版。
-function scheduleLayout(measure: LayoutMeasure) {
-  pendingLayouts.add(measure);
+let sidebarUnsubscribe: (() => void) | null = null;
+
+function flushScheduledLayouts() {
   if (layoutFrame !== null) return;
   layoutFrame = requestAnimationFrame(() => {
     layoutFrame = null;
@@ -34,7 +37,35 @@ function scheduleLayout(measure: LayoutMeasure) {
   });
 }
 
-export const ImageCardActions: React.FC<ImageCardActionsProps> = ({ children, className = '', singleColumn = false, ...props }) => {
+// 整个图库缩放与批量挂载均先统一读尺寸再统一写样式，避免每张卡片强迫下一张同步回流；侧栏过渡期内延迟至停稳后一次性批量排布。
+function scheduleLayout(measure: LayoutMeasure) {
+  if (isSidebarTransitioning()) {
+    deferredSidebarLayouts.add(measure);
+    if (!sidebarUnsubscribe) {
+      sidebarUnsubscribe = subscribeSidebarTransition(active => {
+        if (active) return;
+        sidebarUnsubscribe?.();
+        sidebarUnsubscribe = null;
+        if (!deferredSidebarLayouts.size) return;
+        deferredSidebarLayouts.forEach(item => pendingLayouts.add(item));
+        deferredSidebarLayouts.clear();
+        flushScheduledLayouts();
+      });
+    }
+    return;
+  }
+  pendingLayouts.add(measure);
+  flushScheduledLayouts();
+}
+
+const isRelevantMutationTarget = (node: Node, observed: Map<HTMLElement, () => void>): boolean => {
+  if (!(node instanceof HTMLElement)) return false;
+  if (observed.has(node)) return true;
+  if (node.tagName === 'IMG' || node.classList.contains('smart-image-shimmer')) return false;
+  return true;
+};
+
+export const ImageCardActions: React.FC<ImageCardActionsProps> = React.memo(({ children, className = '', singleColumn = false, ...props }) => {
   const ref = useRef<HTMLDivElement>(null);
   const frostedCaption = useGalleryFrostedCaption();
   useLayoutEffect(() => {
@@ -44,7 +75,7 @@ export const ImageCardActions: React.FC<ImageCardActionsProps> = ({ children, cl
       ?? root.parentElement.querySelector<HTMLElement>('.mobile-gallery-frame') ?? root.parentElement;
     const card = frame.closest<HTMLElement>('.gallery-image-card, .press-reveal-surface') ?? root.parentElement;
     let captions: HTMLElement[] = [], left: HTMLElement[] = [], navigation: HTMLElement[] = [], items: HTMLElement[] = [];
-    let observed = new Set<HTMLElement>();
+    const observed = new Map<HTMLElement, () => void>();
     const originalMinHeight = frame.style.minHeight;
     const restoreFrame = () => {
       frame.style.minHeight = originalMinHeight;
@@ -89,8 +120,7 @@ export const ImageCardActions: React.FC<ImageCardActionsProps> = ({ children, cl
       };
     };
     const schedule = () => scheduleLayout(measure);
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
-    // JSX 引用、收藏色及忙碌图标变化不重测；只同步实际参与排布的节点。
+    // JSX 引用、收藏色及忙碌图标变化不重测；只同步实际参与排布的节点，并将读写合并入下一帧批次。
     const syncTargets = () => {
       captions = [...card.querySelectorAll<HTMLElement>('.gallery-card-caption, [data-image-action-caption]')];
       left = [...card.querySelectorAll<HTMLElement>(`[data-image-action-left]${frostedCaption ? ', .gallery-cover-source' : ''}`)];
@@ -98,23 +128,39 @@ export const ImageCardActions: React.FC<ImageCardActionsProps> = ({ children, cl
       items = [...root.querySelectorAll<HTMLElement>('button, [data-image-action-item]')];
       const next = new Set([frame, ...captions, ...left, ...navigation, ...items]);
       if (next.size === observed.size && [...next].every(element => observed.has(element))) return;
-      for (const element of observed) if (!next.has(element)) observer?.unobserve(element);
-      for (const element of next) if (!observed.has(element)) observer?.observe(element);
-      observed = next;
-      measure()?.();
+      for (const [element, unobserve] of observed) {
+        if (!next.has(element)) {
+          unobserve();
+          observed.delete(element);
+        }
+      }
+      for (const element of next) {
+        if (!observed.has(element)) observed.set(element, observeResize(element, schedule));
+      }
+      scheduleLayout(measure);
     };
     syncTargets();
-    const mutation = new MutationObserver(syncTargets);
+    const mutation = new MutationObserver(records => {
+      const relevant = records.some(record => {
+        if (record.type === 'attributes') return isRelevantMutationTarget(record.target, observed);
+        for (const node of record.addedNodes) if (isRelevantMutationTarget(node, observed)) return true;
+        for (const node of record.removedNodes) if (isRelevantMutationTarget(node, observed)) return true;
+        return false;
+      });
+      if (relevant) syncTargets();
+    });
     mutation.observe(card, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'data-image-action-item', 'data-image-action-caption', 'data-image-action-left'] });
-    window.addEventListener('resize', schedule);
+    const unsubscribeResize = subscribeWindowEvent('resize', schedule);
     return () => {
-      observer?.disconnect();
+      for (const unobserve of observed.values()) unobserve();
+      observed.clear();
       mutation.disconnect();
-      window.removeEventListener('resize', schedule);
+      unsubscribeResize();
       pendingLayouts.delete(measure);
+      deferredSidebarLayouts.delete(measure);
       if (!pendingLayouts.size && layoutFrame !== null) { cancelAnimationFrame(layoutFrame); layoutFrame = null; }
       restoreFrame();
     };
   }, [frostedCaption, singleColumn]);
   return <div {...props} ref={ref} data-card-action="true" className={`image-card-actions absolute right-2 top-2 z-20 gap-2 ${className}`}>{children}</div>;
-};
+});

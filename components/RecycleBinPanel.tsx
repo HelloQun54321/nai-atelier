@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ListChecks, MoreVertical, RefreshCw, RotateCcw, Trash2, X } from 'lucide-react';
-import { localHistory, type LocalHistoryCoverRef, type LocalHistoryRecycleBinItem } from '../services/localHistory';
+import { localHistory, type LocalHistoryCoverRef, type LocalHistoryOperationIssue, type LocalHistoryRecycleBinItem } from '../services/localHistory';
 import { getLanguage, t, useLanguage } from '../services/i18n';
 import { EmptyState, InlineSpinner, PageSpinner, ToolbarButton, WorkspaceChrome, WorkspaceToolbar } from './DesignSystem';
 import { compactCount, ToolbarCountBadge } from './ToolbarCountBadge';
@@ -54,6 +54,31 @@ export const formatHistoryBinReasons = (reasons: string[], coverRefs?: LocalHist
     } as Record<string, string>)[reason] || reason)
 )).join('、');
 
+/** 回收站与移入回收站的批量跳过/异常摘要：少量逐条展开，大量按原因聚合避免弹窗过长。 */
+export const summarizeHistoryBinIssues = (issues: LocalHistoryOperationIssue[], maxExamples = 5): string[] => {
+    if (!issues.length) return [];
+    const describe = (entry: LocalHistoryOperationIssue) => `${entry.id}: ${formatHistoryBinReasons(entry.reasons, entry.coverRefs)}`;
+    if (issues.length <= maxExamples) return issues.map(describe);
+
+    const reasonCounts = new Map<string, number>();
+    for (const issue of issues) {
+        const keys = issue.reasons.length ? issue.reasons : ['unknown'];
+        for (const reason of keys) {
+            reasonCounts.set(reason, (reasonCounts.get(reason) || 0) + 1);
+        }
+    }
+    const reasonSummary = [...reasonCounts.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .map(([reason, n]) => `${formatHistoryBinReasons([reason])} ×${n}`)
+        .join('、');
+    const previewCount = Math.min(3, maxExamples);
+    return [
+        t('原因汇总（共 {0} 项）：{1}', [issues.length, reasonSummary]),
+        ...issues.slice(0, previewCount).map(describe),
+        t('…其余 {0} 项已省略', [issues.length - previewCount]),
+    ];
+};
+
 /** 回收站独立浏览；只按完成回执移出条目，冲突和失败项保留选择供重试。 */
 export const RecycleBinPanel: React.FC<Props> = ({ onBack, notify, archive, onRetryMigration }) => {
     useLanguage();
@@ -73,7 +98,7 @@ export const RecycleBinPanel: React.FC<Props> = ({ onBack, notify, archive, onRe
     const [selected, setSelected] = useState<Set<string>>(new Set());
     const [viewer, setViewer] = useState<PanelItem | null>(null);
     const viewerRef = useRef(viewer); viewerRef.current = viewer;
-    const [detailsOpen, setDetailsOpen] = useState(true);
+    const [detailsOpen, setDetailsOpen] = useState(() => (typeof window === 'undefined' ? true : window.innerWidth >= 768));
     const [navigating, setNavigating] = useState(false);
     const navigationRef = useRef(0);
     const mounted = useRef(true);
@@ -170,7 +195,6 @@ export const RecycleBinPanel: React.FC<Props> = ({ onBack, notify, archive, onRe
     };
     const perform = async (operation: 'restore' | 'purge', ids: string[]) => {
         if (!ids.length || busyRef.current || loadingRef.current || navigating || archive) return;
-        if (ids.length > 500) { notify(t('每次最多操作 500 张，请减少选择后重试'), 'error'); return; }
         const snapshot = new Map(itemsRef.current.map(item => [item.id, item]));
         if (viewerRef.current) snapshot.set(viewerRef.current.id, viewerRef.current);
         const expectedVersions: Record<string, string> = {};
@@ -201,11 +225,43 @@ export const RecycleBinPanel: React.FC<Props> = ({ onBack, notify, archive, onRe
             }
             const message = t(operation === 'restore' ? '已恢复 {0} 张 · 跳过 {1} 张 · 失败 {2} 张' : '已永久删除 {0} 张 · 跳过 {1} 张 · 失败 {2} 张', [completed.size, result.skippedCount, result.failedCount]);
             if (result.skippedCount || result.failedCount) setNeedsRefresh(true);
-            const reasons = [...result.skipped, ...result.failed].map(entry => `${entry.id}: ${formatHistoryBinReasons(entry.reasons, entry.coverRefs)}`).join('\n');
-            const warnings = result.warnings.map(entry => `${entry.id}: ${formatHistoryBinReasons(entry.reasons, entry.coverRefs)}`).join('\n');
-            notify([message, reasons, warnings].filter(Boolean).join('\n'), result.skippedCount || result.failedCount ? 'error' : 'success');
+            const reasons = summarizeHistoryBinIssues([...result.skipped, ...result.failed]);
+            const warnings = summarizeHistoryBinIssues(result.warnings);
+            notify([message, ...reasons, ...warnings].filter(Boolean).join('\n'), result.skippedCount || result.failedCount ? 'error' : 'success');
         } catch (error) {
             notify(error instanceof Error ? error.message : t('回收站操作失败'), 'error');
+        } finally { busyRef.current = false; if (mounted.current) setBusy(false); }
+    };
+    const handlePurgeAll = async () => {
+        if (busyRef.current || loadingRef.current || navigating || archive || !count) return;
+        busyRef.current = true; setBusy(true);
+        try {
+            if (!await confirmAction({
+                title: t('清空回收站（共 {0} 张）？', [count]),
+                message: t('此操作不可恢复。回收站内所有记录、提示词与编辑信息将永久删除；仍被其他资料共享的原图可能保留。'),
+                confirmLabel: t('清空回收站'),
+                tone: 'danger',
+            })) return;
+            const result = await localHistory.purgeAllRecycleBin();
+            const completed = new Set(result.completedIds);
+            const remaining = itemsRef.current.filter(item => !completed.has(item.id));
+            itemsRef.current = remaining; setItems(remaining);
+            const nextCount = typeof result.remainingCount === 'number'
+                ? result.remainingCount
+                : Math.max(0, (count ?? 0) - completed.size);
+            setCount(nextCount);
+            setSelected(new Set());
+            if (viewerRef.current && completed.has(viewerRef.current.id)) {
+                navigationRef.current++;
+                setViewer(null);
+            }
+            if (result.skippedCount || result.failedCount || nextCount > 0) setNeedsRefresh(true);
+            const message = t('已永久删除 {0} 张 · 跳过 {1} 张 · 失败 {2} 张', [completed.size, result.skippedCount, result.failedCount]);
+            const reasons = summarizeHistoryBinIssues([...result.skipped, ...result.failed]);
+            const warnings = summarizeHistoryBinIssues(result.warnings);
+            notify([message, ...reasons, ...warnings].filter(Boolean).join('\n'), result.skippedCount || result.failedCount ? 'error' : 'success');
+        } catch (error) {
+            notify(error instanceof Error ? error.message : t('清空回收站失败'), 'error');
         } finally { busyRef.current = false; if (mounted.current) setBusy(false); }
     };
     const toggle = (id: string) => {
@@ -217,7 +273,7 @@ export const RecycleBinPanel: React.FC<Props> = ({ onBack, notify, archive, onRe
         try {
             const mask = archive ? await localHistory.getBrowserMigrationRecoveryMask(item.id, item.archiveBin) : await localHistory.getRecycleBinEditMask(item.id, item as LocalHistoryRecycleBinItem);
             if (!mask) throw new Error(t('蒙版不存在或已无法读取'));
-            const receipt = await downloadFile(mask, 'NAI-' + item.id + '-mask.png', target);
+            const receipt = await downloadFile(mask, 'NAI-' + item.id + '-mask.png', target, { category: 'images-postprocess' });
             if (receipt.saved) notify(t('蒙版已导出'), 'success');
         } catch (error) { notify(error instanceof Error ? error.message : t('蒙版导出失败'), 'error'); }
     };
@@ -231,7 +287,7 @@ export const RecycleBinPanel: React.FC<Props> = ({ onBack, notify, archive, onRe
     ];
     const toolbarAction = (label: string, icon: React.ReactNode, onClick: () => void, disabled: boolean, tone?: 'danger', shortLabel = label) =>
         <ToolbarButton key={label} tone={tone} aria-label={t(label)} title={t(label)} onClick={onClick} disabled={disabled}
-            className="mobile-touch w-10 !px-0 xl:w-auto xl:!px-3">{icon}<span className="hidden xl:inline">{t(shortLabel)}</span></ToolbarButton>;
+            className="mobile-touch w-[var(--workspace-toolbar-control-height,2.5rem)] !px-0 xl:w-auto xl:!px-3">{icon}<span className="hidden xl:inline">{t(shortLabel)}</span></ToolbarButton>;
 
     return <div className="workspace-canvas flex h-full min-h-0 flex-1 flex-col overflow-hidden" aria-label={t(archive ? '浏览器历史只读档案' : '历史回收站')}>
         <WorkspaceChrome><WorkspaceToolbar scrollable={false} className="!gap-1 lg:!gap-2">
@@ -246,16 +302,22 @@ export const RecycleBinPanel: React.FC<Props> = ({ onBack, notify, archive, onRe
             }, busy) : <>
                 <output aria-label={selectedLabel} title={selectedLabel} className="shrink-0 text-xs font-semibold tabular-nums text-gray-600 dark:text-gray-300"><span className="md:hidden">{compactCount(selected.size)}</span><span className="hidden md:inline">{selectedLabel}</span></output>
                 {mobile ? <ToolbarPopover label="更多操作" title={t('更多操作')} icon={<MoreVertical />} iconOnly disabled={busy}>
-                    {close => secondaryActions.map(({ label, Icon, disabled, action }) => <button key={label} type="button" disabled={busy || disabled}
-                        className={`${TOOLBAR_MENU_CLASS} disabled:opacity-40`} onClick={() => { close(); action(); }}><Icon />{t(label)}</button>)}
+                    {close => <>
+                        {secondaryActions.map(({ label, Icon, disabled, action }) => <button key={label} type="button" disabled={busy || disabled}
+                            className={`${TOOLBAR_MENU_CLASS} disabled:opacity-40`} onClick={() => { close(); action(); }}><Icon />{t(label)}</button>)}
+                        <button type="button" disabled={busy || loading || !count}
+                            className={`${TOOLBAR_MENU_CLASS} border-t border-gray-200 mt-1 pt-2 text-red-600 dark:border-gray-800 dark:text-red-400 disabled:opacity-40`}
+                            onClick={() => { close(); void handlePurgeAll(); }}><Trash2 />{t('清空回收站')}</button>
+                    </>}
                 </ToolbarPopover> : <div className="flex items-center gap-1">{secondaryActions.map(({ label, shortLabel, Icon, disabled, action }) =>
                     toolbarAction(label, <Icon />, action, busy || disabled, undefined, shortLabel))}</div>}
                 {toolbarAction('恢复选中', <RotateCcw />, () => void perform('restore', [...selected]), busy || !selected.size, undefined, '恢复')}
                 {toolbarAction('永久删除选中', <Trash2 />, () => void perform('purge', [...selected]), busy || !selected.size, 'danger', '永久删除')}
+                {!mobile && toolbarAction('清空回收站', <Trash2 />, () => void handlePurgeAll(), busy || loading || !count, 'danger', '清空回收站')}
             </>}
         </WorkspaceToolbar></WorkspaceChrome>
         <div ref={scrollRef} className="workspace-scroll-viewport min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
-            <p className="mb-4 text-xs text-gray-500">{t(archive ? '浏览器旧资料仅供只读浏览与导出。请连接本地服务完成迁移后再管理历史。' : '移入回收站不释放空间，也不会自动过期。恢复后回到生成历史。')}</p>
+            <p className="mb-4 text-xs text-gray-500">{t(archive ? '浏览器旧资料仅供只读浏览与导出。请连接本地服务完成迁移后再管理历史。' : '不会自动清理，永久删除后释放空间')}</p>
             {archive?.error && <p role="alert" className="mb-3 break-words text-sm">{archive.error}</p>}
             {needsRefresh && <p role="status" className="mb-3 text-sm">{t('回收站已变化，可刷新后重试；当前浏览与选择仍保留')}</p>}
             {loadFailed && <div role="alert" className="mb-4 flex items-center gap-3"><span>{t('回收站读取失败')}</span><ToolbarButton disabled={loading} onClick={() => void loadMore()}>{t('重试')}</ToolbarButton></div>}
@@ -271,8 +333,7 @@ export const RecycleBinPanel: React.FC<Props> = ({ onBack, notify, archive, onRe
             <div className="flex justify-center py-6">{loading && items.length > 0 ? <InlineSpinner /> : count !== null && items.length < count ? <ToolbarButton disabled={loading || busy} onClick={() => void loadMore()}>{t('加载更多')}</ToolbarButton> : count !== null && items.length > 0 ? <span className="text-xs text-gray-500">{t('已全部加载')}</span> : null}</div>
         </div>
         {viewer && <HistoryImageViewer item={viewer} index={Math.max(0, index)} total={count ?? items.length} navigating={busy || navigating || loading} favoritePending={false} hideFavorite hideDelete={Boolean(archive)} deleteLabel="永久删除" detailsOpen={detailsOpen} onDetailsChange={setDetailsOpen} onNavigate={delta => void navigate(delta)} onClose={() => { if (!busyRef.current) requestCloseViewer(); }} onFavorite={async () => {}} onDelete={() => void perform('purge', [viewer.id])} filename={`NAI-${viewer.id}.png`} notify={notify}>
-            {!archive && <div className="mb-4 flex gap-2"><ToolbarButton className="flex-1" disabled={busy} onClick={() => void perform('restore', [viewer.id])}><RotateCcw />{t('恢复')}</ToolbarButton><ToolbarButton tone="danger" disabled={busy} onClick={() => void perform('purge', [viewer.id])}>{t('永久删除')}</ToolbarButton></div>}
-            <p className="mb-3 text-xs">{t(archive ? '此档案只读；迁移完成后可在生成历史中使用。' : '需要导入实验室或复用编辑时，请先恢复到生成历史。')}</p>
+            {!archive && <div className="mb-4 flex gap-2"><ToolbarButton className="flex-1" disabled={busy} onClick={() => void perform('restore', [viewer.id])}><RotateCcw />{t('恢复')}</ToolbarButton><ToolbarButton tone="danger" disabled={busy} onClick={() => void perform('purge', [viewer.id])}><Trash2 />{t('永久删除')}</ToolbarButton></div>}
             {viewer.edit?.maskAvailable && <ToolbarButton disabled={busy} onClick={() => void exportMask(viewer)}>{t('导出原蒙版')}</ToolbarButton>}
             <ParamsViewer params={viewer.params} prompt={viewer.prompt} negativePrompt={viewer.negativePrompt ?? ''} edit={viewer.edit} notify={notify} />
             {(viewer.basePrompt !== undefined || viewer.subjectPrompt !== undefined || viewer.modules?.length) && <details className="mt-4"><summary>{t('结构化提示词')}</summary><pre className="mt-2 whitespace-pre-wrap break-words text-xs">{JSON.stringify({ basePrompt: viewer.basePrompt, subjectPrompt: viewer.subjectPrompt, modules: viewer.modules }, null, 2)}</pre></details>}

@@ -4,7 +4,7 @@ import type { GenerationPlacement } from '../services/generationTask';
 import type { PromptToolbarSlot } from './PromptLibraryAccess';
 import { t, useLanguage } from '../services/i18n';
 import type { GenerationCountControlProps } from './GenerationCountControl';
-import type { CharacterParams, PromptAgentDraft, PromptAgentGenerationResult, NAIParams, PromptChain } from '../types';
+import type { CharacterParams, LabSectionLockKey, LabSectionLocks, PromptAgentDraft, PromptAgentGenerationResult, NAIParams, PromptChain } from '../types';
 import { agentOperationError } from '../services/agentOperation.mjs';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { ImageEditBaseImageSource, ImageEditCanvasExpansion, ImageEditOperation, LabImageEditDraft, LocalGenItem } from '../types';
@@ -18,8 +18,10 @@ import type { CollectionTarget } from '../services/collectionFavorites';
 import { getCopiedImageData, type ImageGenerationData } from '../services/imageClipboardContext';
 import { ImageEditControls } from './ImageEditControls';
 import { ImageEditPreview } from './ImageEditPreview';
+import type { PreviewFilmstripItem } from './PreviewFilmstrip';
 import { useAgentCommand } from '../services/agentCommands';
 import { agentRect, paintAgentMask } from '../services/agentCanvas';
+import { Img2ImgBlankCanvasPicker } from './Img2ImgInlineCanvas';
 
 export interface ImageEditRequest {
   operation: ImageEditOperation;
@@ -32,6 +34,7 @@ export interface ImageEditRequest {
   mask?: string;
   strength: number;
   noise: number;
+  colorCorrect?: boolean;
   focused?: boolean;
   minimumContextArea?: number;
   expansion?: ImageEditCanvasExpansion;
@@ -76,10 +79,17 @@ interface ImageEditPanelProps {
   onPromptSource: (source: LabImageEditDraft['promptSource']) => void;
   onDraftChange: (patch: Partial<LabImageEditDraft> & { maskData?: string }) => void;
   onBaseImageChange: (dataUrl: string, source: ImageEditBaseImageSource, parentHistoryId?: string, meta?: { prompt?: string; negativePrompt?: string; params?: Partial<import('../types').NAIParams> }) => void | Promise<void>;
+  onClearBaseImage?: () => void | Promise<void>;
+  onOpenBaseDirectorTools?: (imageUrl: string, width: number, height: number) => void;
+  onSendBaseToInpaint?: (imageDataUrl: string) => void | Promise<void>;
+  /** 父层已知的底图关联词参（例如来自历史记录或当前预览图片）。 */
+  externalBaseMeta?: ImageGenerationData | null;
+  onApplyBaseMeta?: (meta: ImageGenerationData) => void;
   onCanvasChange: (imageData: string, maskData?: string) => void | Promise<void>;
   onGenerate: (request: ImageEditRequest, options?: { params: NAIParams; onApproved?: () => Promise<void>; agent?: boolean; count?: number; placement?: GenerationPlacement }) => Promise<PromptAgentGenerationResult | void>;
   onAgentGenerateReady?: (generate: (draft: PromptAgentDraft, onApproved?: () => Promise<void>, count?: number, placement?: GenerationPlacement) => Promise<PromptAgentGenerationResult | boolean>) => void;
-  latestTextToImageItem?: LocalGenItem;
+  previewSourceItem?: LocalGenItem;
+  previewSourceIsFallback?: boolean;
   onOpenLightbox: (image: string | null) => void;
   getDownloadFilename: () => string;
   generationData?: ImageGenerationData;
@@ -91,11 +101,20 @@ interface ImageEditPanelProps {
   historyLabel?: string;
   onPreviousHistory?: () => void;
   onNextHistory?: () => void;
+  historyItems?: PreviewFilmstripItem[];
+  activeHistoryId?: string | null;
+  onSelectHistoryIndex?: (index: number) => void;
   canManageHistoryGroup?: boolean;
   onRemoveCurrentHistory?: () => void;
   onClearHistoryGroup?: () => void;
+  onAddToStyleChain?: () => void;
+  onSendToImg2Img?: () => void;
+  onOpenEnhance?: () => void;
+  onOpenDirectorTools?: () => void;
   /** 移动端悬浮生成栏状态变更回调：父组件据此驱动右下角悬浮胶囊按钮（每次渲染都会回调，内容不变时父组件自行去重）。 */
   onGenerateBarChange?: (bar: { generate: () => void; queue: (placement: GenerationPlacement) => void; costLabel: string; canGenerate: boolean; canQueue: boolean; unavailableLabel?: string }) => void;
+  sectionLocks?: LabSectionLocks;
+  onToggleSectionLock?: (key: LabSectionLockKey) => void;
 }
 
 type MaskSnapshot = {
@@ -150,12 +169,20 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
   onNegativePromptChange,
   onPromptSource,
   onDraftChange,
+  sectionLocks,
+  onToggleSectionLock,
   onBaseImageChange,
+  onClearBaseImage,
+  onOpenBaseDirectorTools,
+  onSendBaseToInpaint,
+  externalBaseMeta = null,
+  onApplyBaseMeta,
   onCanvasChange,
   onGenerate,
   onAgentGenerateReady,
   generationCountControl,
-  latestTextToImageItem,
+  previewSourceItem,
+  previewSourceIsFallback = false,
   onOpenLightbox,
   getDownloadFilename,
   generationData,
@@ -166,9 +193,16 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
   historyLabel,
   onPreviousHistory,
   onNextHistory,
+  historyItems,
+  activeHistoryId,
+  onSelectHistoryIndex,
   canManageHistoryGroup,
   onRemoveCurrentHistory,
   onClearHistoryGroup,
+  onAddToStyleChain,
+  onSendToImg2Img,
+  onOpenEnhance,
+  onOpenDirectorTools,
   isGenerating = false,
   generationUnavailableLabel,
   generationProgress,
@@ -180,6 +214,45 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
   const agentScopeRef = useRef<HTMLDivElement>(null);
   const agentCommandScope = useId();
   const [agentCanvasRevision, setAgentCanvasRevision] = useState(0);
+  const [blankPickerOpen, setBlankPickerOpen] = useState(false);
+  // 图生图独立缓存当前底图的原图元数据，画板涂鸦或旋转后仍可按需点「读入原图词参」
+  const [cachedBaseMeta, setCachedBaseMeta] = useState<ImageGenerationData | null>(null);
+  const pendingUploadMetaRef = useRef<ImageGenerationData | null>(null);
+
+  // 外部导入新底图、清空底图或切离图生图时重置原图词参缓存
+  useEffect(() => {
+    if (operation !== 'image-to-image' || !baseImage) {
+      setCachedBaseMeta(null);
+      pendingUploadMetaRef.current = null;
+      return;
+    }
+    if (pendingUploadMetaRef.current) {
+      setCachedBaseMeta(pendingUploadMetaRef.current);
+      pendingUploadMetaRef.current = null;
+      return;
+    }
+    setCachedBaseMeta(null);
+    // 刷新页面恢复带元数据的本地上传底图时，静默探测一次 PNG 元数据（仅缓存，不自动覆盖草稿）
+    let cancelled = false;
+    if (!externalBaseMeta) {
+      void (async () => {
+        try {
+          const blob = await dataUrlToBlob(baseImage);
+          const rawMeta = await extractMetadata(new File([blob], 'base.png', { type: blob.type || 'image/png' }));
+          if (cancelled || !rawMeta) return;
+          const parsed = parseNovelAIMetadata(rawMeta);
+          if (parsed.prompt || parsed.params.characters?.some(character => character.prompt.trim())) {
+            setCachedBaseMeta({
+              prompt: parsed.prompt,
+              negativePrompt: parsed.negativePrompt,
+              params: parsed.params,
+            });
+          }
+        } catch { /* 非 PNG 或无元数据正常跳过 */ }
+      })();
+    }
+    return () => { cancelled = true; };
+  }, [operation, baseImageVersion, baseImage === null]);
   const maskCanvasRef = useRef<HTMLCanvasElement>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -793,10 +866,10 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
       });
       if (!isCurrent()) return;
       const inheritGenerationData = operation !== 'image-to-image';
-      let extractedMeta: ImageGenerationData | undefined = inheritGenerationData && source === 'clipboard' ? await getCopiedImageData(file) : undefined;
+      let extractedMeta: ImageGenerationData | undefined = source === 'clipboard' ? await getCopiedImageData(file) : undefined;
       // 项目内复制优先读取与实际像素匹配的配置；外部图片和上传共用元数据解析。
-      // 图生图换底图保留独立配置；完整生成信息通过工作台顶栏主动读取。
-      if (inheritGenerationData && !extractedMeta) {
+      // 图生图换底图不自动覆盖当前配置，但保留解析结果供用户按需点击「读入原图词参」。
+      if (!extractedMeta) {
         try {
           const rawMeta = await extractMetadata(file);
           if (rawMeta) {
@@ -814,8 +887,14 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
         }
       }
       if (!isCurrent()) return;
-      if (extractedMeta) await onBaseImageChange(dataUrl, source, undefined, extractedMeta);
-      else await onBaseImageChange(dataUrl, source);
+      if (!inheritGenerationData) {
+        pendingUploadMetaRef.current = extractedMeta || null;
+        await onBaseImageChange(dataUrl, source);
+      } else if (extractedMeta) {
+        await onBaseImageChange(dataUrl, source, undefined, extractedMeta);
+      } else {
+        await onBaseImageChange(dataUrl, source);
+      }
       // 等父层更新草稿后再由底图 effect 加载，避免沿用上一张图的已应用扩展量。
       if (isCurrent() && extractedMeta) {
         notify('已自动解析并带入底图提示词与参数', 'success');
@@ -1095,11 +1174,12 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
       canvasWidth: requestSize.width,
       canvasHeight: requestSize.height,
       params: operation === 'image-to-image' ? outputParams : undefined,
-      parentHistoryId: draft.baseImageSource === 'upload' || draft.baseImageSource === 'inspiration' || draft.baseImageSource === 'clipboard' ? undefined : draft.parentHistoryId,
+      parentHistoryId: draft.baseImageSource === 'upload' || draft.baseImageSource === 'inspiration' || draft.baseImageSource === 'clipboard' || draft.baseImageSource === 'canvas' || draft.baseImageSource === 'director' ? undefined : draft.parentHistoryId,
       baseImageSource: draft.baseImageSource,
       mask: operation === 'image-to-image' ? undefined : canvasToDataUrl(maskCanvas!),
       strength,
       noise,
+      colorCorrect: operation === 'image-to-image' ? Boolean(draft.colorCorrect) : undefined,
       focused: focused && operation === 'inpaint',
       minimumContextArea: focused && operation === 'inpaint' ? minimumContextArea : undefined,
       expansion: operation === 'outpaint' ? draft.appliedExpansion || emptyExpansion : undefined,
@@ -1192,10 +1272,15 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
     ...(supportsReferences ? [['reference', '参考']] as const : []),
     ['params', '参数'],
   ];
+  const lockedTabs = new Set<typeof mobileTab>();
+  if (sectionLocks?.positive || sectionLocks?.negative) lockedTabs.add('global');
+  if ((draft.params.characters || []).some(character => character.locked === true)) lockedTabs.add('character');
+  if (sectionLocks?.references) lockedTabs.add('reference');
+  if (sectionLocks?.params) lockedTabs.add('params');
 
   return (
     <div ref={agentScopeRef} data-agent-command-scope={agentCommandScope} data-agent-canvas-state={JSON.stringify({ operation, width: state.width, height: state.height, outputSize, imageToImageSizeMode: draft.imageToImageSizeMode || 'original', focusedRect: state.focusedRect, focused, revision: agentCanvasRevision, busy: isLoading || isImportingImage || isApplyingOutpaint, error })} aria-busy={isLoading || isImportingImage || isApplyingOutpaint} className="flex min-h-0 flex-1 flex-col">
-      <LabEditorTabs key={operation} value={mobileTab} options={mobileTabs} onChange={setMobileTab} />
+      <LabEditorTabs key={operation} value={mobileTab} options={mobileTabs} onChange={setMobileTab} lockedKeys={lockedTabs} />
       <div
         data-image-edit-drop-zone="true"
         tabIndex={-1}
@@ -1217,6 +1302,8 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
           draft={draft}
           layout={layout}
           mobileTab={mobileTab}
+          sectionLocks={sectionLocks}
+          onToggleSectionLock={onToggleSectionLock}
           fileInputRef={fileInputRef}
           forceEmptySeed={forceEmptySeed}
           onForceEmptySeedChange={onForceEmptySeedChange}
@@ -1241,7 +1328,8 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
             onFocusedInteractionMove: handleFocusedInteractionMove,
             onFocusedInteractionEnd: handleFocusedInteractionEnd,
           }}
-          latestTextToImageItem={latestTextToImageItem}
+          previewSourceItem={previewSourceItem}
+          previewSourceIsFallback={previewSourceIsFallback}
           selectableParams={draft.params}
           strength={strength}
           noise={noise}
@@ -1290,6 +1378,34 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
           }}
           onStrengthChange={value => { setStrength(value); onDraftChange({ strength: value }); }}
           onNoiseChange={value => { setNoise(value); onDraftChange({ noise: value }); }}
+          onColorCorrectChange={operation === 'image-to-image' ? (value => onDraftChange({ colorCorrect: value })) : undefined}
+          onOpenBlankCanvasPicker={operation === 'image-to-image' ? (() => setBlankPickerOpen(true)) : undefined}
+          onCommitInlineBaseImage={operation === 'image-to-image' ? (async dataUrl => {
+            await onCanvasChange(dataUrl);
+          }) : undefined}
+          onClearBaseImage={operation === 'image-to-image' && baseImage && onClearBaseImage ? (() => {
+            setState({ width: 0, height: 0, focusedRect: null });
+            if (imageCanvasRef.current) {
+              imageCanvasRef.current.width = 0;
+              imageCanvasRef.current.height = 0;
+            }
+            void onClearBaseImage();
+          }) : undefined}
+          onOpenBaseDirectorTools={operation === 'image-to-image' && baseImage && onOpenBaseDirectorTools ? (() => {
+            const canvas = imageCanvasRef.current;
+            const currentUrl = canvas && canvas.width > 0 && canvas.height > 0 ? canvasToDataUrl(canvas) : baseImage;
+            onOpenBaseDirectorTools(currentUrl, canvas?.width || state.width || draft.params.width, canvas?.height || state.height || draft.params.height);
+          }) : undefined}
+          onSendBaseToInpaint={operation === 'image-to-image' && baseImage && onSendBaseToInpaint ? (() => {
+            const canvas = imageCanvasRef.current;
+            const currentDataUrl = canvas && canvas.width > 0 && canvas.height > 0 ? canvasToDataUrl(canvas) : baseImage;
+            void onSendBaseToInpaint(currentDataUrl);
+          }) : undefined}
+          canImportBaseMeta={operation === 'image-to-image' && Boolean(baseImage) && Boolean(cachedBaseMeta || externalBaseMeta)}
+          onImportBaseMeta={operation === 'image-to-image' && onApplyBaseMeta ? (() => {
+            const targetMeta = cachedBaseMeta || externalBaseMeta;
+            if (targetMeta) onApplyBaseMeta(targetMeta);
+          }) : undefined}
           onBrushSizeChange={value => { setBrushSize(value); onDraftChange({ brushSize: value }); }}
           onFocusedChange={value => { setFocused(value); focusedSelectionArmedRef.current = value; if (!value) { focusedRectRef.current = null; setState(previous => ({ ...previous, focusedRect: null })); } onDraftChange({ focused: value, ...(value ? {} : { focusedRect: undefined }) }); }}
           onMinimumContextAreaChange={value => { setMinimumContextArea(value); onDraftChange({ minimumContextArea: value }); }}
@@ -1327,11 +1443,29 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
           historyLabel={historyLabel}
           onPreviousHistory={onPreviousHistory}
           onNextHistory={onNextHistory}
+          historyItems={historyItems}
+          activeHistoryId={activeHistoryId}
+          onSelectHistoryIndex={onSelectHistoryIndex}
           canManageHistoryGroup={canManageHistoryGroup}
           onRemoveCurrentHistory={onRemoveCurrentHistory}
           onClearHistoryGroup={onClearHistoryGroup}
+          onAddToStyleChain={onAddToStyleChain}
+          onSendToImg2Img={onSendToImg2Img}
+          onOpenEnhance={onOpenEnhance}
+          onOpenDirectorTools={onOpenDirectorTools}
         />
       </div>
+      {operation === 'image-to-image' && blankPickerOpen && (
+        <Img2ImgBlankCanvasPicker
+          open={blankPickerOpen}
+          defaultWidth={draft.params.width || 832}
+          defaultHeight={draft.params.height || 1216}
+          onClose={() => setBlankPickerOpen(false)}
+          onCreate={async dataUrl => {
+            await onBaseImageChange(dataUrl, 'canvas');
+          }}
+        />
+      )}
     </div>
   );
 };

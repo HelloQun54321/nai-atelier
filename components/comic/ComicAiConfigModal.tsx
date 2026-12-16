@@ -650,7 +650,7 @@ export const ComicAiConfigModal: React.FC<ComicAiConfigModalProps> = ({
 
                 {filteredSavedModels.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-gray-200 px-3 py-6 text-center text-gray-400 dark:border-gray-700">
-                    {availableModels.length === 0 ? t('暂无已保存的 API 连接，可点击右上「新建连接」或切换至「独立配置」') : t('没有匹配的模型')}
+                    {availableModels.length === 0 ? t('暂无已保存连接') : t('没有匹配的模型')}
                   </div>
                 ) : (
                   <div className="max-h-52 space-y-1 overflow-y-auto rounded-xl border border-gray-200/80 bg-gray-50/40 p-1.5 dark:border-gray-800 dark:bg-gray-950/30">

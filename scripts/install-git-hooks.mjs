@@ -7,11 +7,18 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const HOOK = `#!/bin/sh
+const PRE_COMMIT_HOOK = `#!/bin/sh
 # 由 scripts/install-git-hooks.mjs 生成：提交前质量门禁，任一失败即阻止提交
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
 node scripts/check-staged.mjs
+`;
+
+const COMMIT_MSG_HOOK = `#!/bin/sh
+# 由 scripts/install-git-hooks.mjs 生成：Conventional Commits 格式校验
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+node scripts/check-commit-msg.mjs "$1"
 `;
 
 export const installGitHooks = (projectDir = root) => {
@@ -27,11 +34,14 @@ export const installGitHooks = (projectDir = root) => {
   }
   const hooksDir = git('rev-parse', '--path-format=absolute', '--git-path', 'hooks');
   mkdirSync(hooksDir, { recursive: true });
-  const target = path.join(hooksDir, 'pre-commit');
-  writeFileSync(target, HOOK);
-  chmodSync(target, 0o755);
-  console.log(`pre-commit hook 已安装到 ${target}`);
-  return target;
+  const preCommit = path.join(hooksDir, 'pre-commit');
+  writeFileSync(preCommit, PRE_COMMIT_HOOK);
+  chmodSync(preCommit, 0o755);
+  const commitMsg = path.join(hooksDir, 'commit-msg');
+  writeFileSync(commitMsg, COMMIT_MSG_HOOK);
+  chmodSync(commitMsg, 0o755);
+  console.log(`git hooks 已安装到 ${hooksDir}（pre-commit, commit-msg）`);
+  return preCommit;
 };
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) installGitHooks();

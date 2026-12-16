@@ -102,7 +102,6 @@ export const AgentConnectionForm: React.FC<{
                 return <label key={level} className="flex min-h-8 items-center gap-2"><input type="checkbox" aria-label={t("支持思考档位：{0} ({1})", [t(AGENT_THINKING_LABELS[level]), model.id || index + 1])} checked={levels.includes(level)} onChange={event => { const next = AGENT_THINKING_LEVELS.filter(item => item === level ? event.target.checked : levels.includes(item)); const mapping = { ...model.thinkingLevelMap }; if (mapping[level] === null && event.target.checked) delete mapping[level]; patchModel(index, { thinkingLevels: next, thinkingLevelMap: createAgentThinkingMap(next, mapping), thinkingLevelsSource: 'manual' }); }} />{t(AGENT_THINKING_LABELS[level])}</label>;
               })}</div>{model.thinkingLevels?.length === 0 && <p role="alert" className="mt-2 text-xs text-red-600 dark:text-red-400">{t("至少选择一个思考档位")}</p>}</fieldset>}
               <p className="text-micro" title={t(sourceName(model.capabilityDetection?.tools))}>{t("工具：{0}", [model.tools === undefined ? t("未知") : model.tools ? t("支持") : t("不支持")])}</p>
-              {model.capabilityDetection?.imageInput === 'unknown' && <p className="text-micro">{t("图片能力未知，请手动确认。")}</p>}
             </div></details>
           </div>)}
         </div>

@@ -10,11 +10,10 @@ import { promptAgentService } from '../../services/promptAgent';
 afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); });
 it('生图协作偏好独立保存，不改变思考与工具展开状态', () => {
   render(<AgentGenerationOptions />);
-  const toggle = screen.getByRole('switch', { name: '自动应用提示词与参数' });
+  const toggle = screen.getByRole('switch', { name: '生成后在聊天展示图片' });
   expect(toggle.getAttribute('aria-checked')).toBe('true');
-  fireEvent.click(screen.getByRole('switch', { name: '自动应用提示词与参数' }));
-  fireEvent.click(screen.getByRole('switch', { name: '生成后在聊天展示图片' }));
-  expect(getAgentDisplayPreferences()).toEqual({ thinkingExpanded: false, toolsExpanded: false, autoApplyDraft: false, autoShowGenerated: false });
+  fireEvent.click(toggle);
+  expect(getAgentDisplayPreferences()).toEqual({ thinkingExpanded: false, toolsExpanded: false, autoShowGenerated: false });
 });
 const Transcript = ({ text = '合成思考' }) => {
   const preferences = useAgentDisplayPreferences();
@@ -29,7 +28,7 @@ it('默认折叠，思考和工具分别设置且保存，修改偏好同步更�
   await waitFor(() => expect(thinking().open).toBe(true)); expect(tools().open).toBe(false);
   fireEvent.click(screen.getByRole('switch', { name: '默认展开工具' }));
   await waitFor(() => expect(tools().open).toBe(true));
-  expect(getAgentDisplayPreferences()).toEqual({ thinkingExpanded: true, toolsExpanded: true, autoApplyDraft: true, autoShowGenerated: true });
+  expect(getAgentDisplayPreferences()).toEqual({ thinkingExpanded: true, toolsExpanded: true, autoShowGenerated: true });
   view.unmount(); render(<Transcript />);
   expect(thinking().open).toBe(true); expect(tools().open).toBe(true);
 });
@@ -57,7 +56,7 @@ it.each(['div', 'pre'] as const)('%s 实时输出持续跟随末尾，上翻暂�
 });
 it('损坏的显示偏好退回折叠，保持开关可用', () => {
   localStorage.setItem('nai_agent_display', '{broken');
-  expect(getAgentDisplayPreferences()).toEqual({ thinkingExpanded: false, toolsExpanded: false, autoApplyDraft: true, autoShowGenerated: true });
+  expect(getAgentDisplayPreferences()).toEqual({ thinkingExpanded: false, toolsExpanded: false, autoShowGenerated: true });
 });
 it('权限读取后切档并保存，保存失败保留旧档位，任务期间禁用选择', async () => {
   vi.spyOn(promptAgentService, 'getConfig').mockResolvedValue({ permissionMode: 'standard' } as Awaited<ReturnType<typeof promptAgentService.getConfig>>);

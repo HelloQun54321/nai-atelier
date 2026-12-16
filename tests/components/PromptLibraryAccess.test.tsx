@@ -52,7 +52,7 @@ it('从分类栏打开时按目录继承与显式用途筛选片段，仍可切�
     combo,
   ];
   render(<PromptLibraryContext.Provider value={{ chains: entries, directories, save: vi.fn() }}><PromptLibraryChooser value="" field={{ purposeId: 'appearance', roleId: 'role' }} onText={vi.fn()} onClose={vi.fn()} /></PromptLibraryContext.Provider>);
-  expect(screen.getByText(/当前栏：外貌与设定（只显示此用途片段）/)).toBeTruthy();
+  expect(screen.getByText('外貌与设定')).toBeTruthy();
   expect(screen.getByRole('tab', { name: '片段' })).toBeTruthy();
   expect(screen.getByRole('tab', { name: '组合' })).toBeTruthy();
   expect(screen.queryByRole('checkbox', { name: '全部目录' })).toBeNull();
@@ -62,7 +62,7 @@ it('从分类栏打开时按目录继承与显式用途筛选片段，仍可切�
   expect(screen.queryByText('白裙')).toBeNull();
   expect(screen.queryByText('未绑定外貌夹')).toBeNull();
   fireEvent.click(screen.getByRole('tab', { name: '组合' }));
-  expect(screen.getByText(/组合整套写入本角色/)).toBeTruthy();
+  expect(screen.getByText('外貌与设定 · 本角色')).toBeTruthy();
   expect(screen.getByText('红发白裙')).toBeTruthy();
 });
 
@@ -92,7 +92,7 @@ it('全局画风栏锁定画风配方，旧细项用途也归并进来', () => {
     { ...promptEntry, id: 'pose', name: '站立', basePrompt: 'standing', params: { ...LAB_DEFAULT_PARAMS, _promptLibraryDirectoryIds: ['style-root'], _promptLibraryPurposes: ['pose'] } },
   ];
   render(<PromptLibraryContext.Provider value={{ chains: entries, directories, save: vi.fn() }}><PromptLibraryChooser value="" field={{ purposeId: 'style' }} onText={vi.fn()} onClose={vi.fn()} /></PromptLibraryContext.Provider>);
-  expect(screen.getByText(/当前栏：画风配方（只显示此用途片段）/)).toBeTruthy();
+  expect(screen.getByText('画风配方')).toBeTruthy();
   expect(screen.queryByRole('checkbox', { name: '全部目录' })).toBeNull();
   expect(screen.getByText('水彩配方')).toBeTruthy();
   expect(screen.getByText('旧画师')).toBeTruthy();

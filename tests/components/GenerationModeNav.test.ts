@@ -15,37 +15,35 @@ beforeEach(() => {
 });
 
 describe('GenerationModeNav', () => {
-
-  it('电脑四种模式等分占满可用宽度并标记当前模式', () => {
+  it('电脑端显示当前模式下拉胶囊，点开菜单切换四种模式并关闭菜单', () => {
     const onSelect = vi.fn();
-    const { container } = render(React.createElement(GenerationModeNav, { activeMode: 'inpaint', onSelect }));
+    render(React.createElement(GenerationModeNav, { activeMode: 'inpaint', onSelect }));
 
     const nav = screen.getByRole('navigation', { name: '生成模式' });
-    expect(nav.getAttribute('data-mode-chrome')).toBe('segmented');
-    expect(nav.className).toContain('w-full');
-    expect(nav.className).toContain('max-w-3xl');
-    expect(nav.className).toContain('grid-cols-4');
-    expect(screen.getAllByRole('button')).toHaveLength(4);
-    expect(screen.getByRole('button', { name: '局部重绘' }).getAttribute('aria-current')).toBe('page');
-    expect(container.querySelectorAll('.min-w-0')).toHaveLength(4);
-    screen.getAllByRole('button').forEach(button => expect(button.className).toContain('whitespace-nowrap'));
+    expect(nav.getAttribute('data-mode-chrome')).toBe('dropdown');
+    const trigger = screen.getByRole('button', { name: '局部重绘' });
+    expect(trigger.getAttribute('aria-current')).toBe('page');
+    expect(trigger.getAttribute('aria-haspopup')).toBe('menu');
+    expect(screen.queryByRole('menu', { name: '生成模式' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: '扩图' }));
+    fireEvent.click(trigger);
+    const menu = screen.getByRole('menu', { name: '生成模式' });
+    expect(within(menu).getAllByRole('menuitemradio')).toHaveLength(4);
+    expect(within(menu).getByRole('menuitemradio', { name: '局部重绘' }).getAttribute('aria-checked')).toBe('true');
+
+    fireEvent.click(within(menu).getByRole('menuitemradio', { name: '扩图' }));
     expect(onSelect).toHaveBeenCalledWith('outpaint');
+    expect(screen.queryByRole('menu', { name: '生成模式' })).toBeNull();
   });
 
-  it('电脑生成进行中禁用模式切换：按钮不可点且不触发 onSelect', () => {
+  it('电脑生成进行中禁用模式下拉：不可展开且不触发 onSelect', () => {
     const onSelect = vi.fn();
     render(React.createElement(GenerationModeNav, { activeMode: 'inpaint', onSelect, disabled: true }));
 
-    const buttons = screen.getAllByRole('button');
-    expect(buttons).toHaveLength(4);
-    buttons.forEach(button => {
-      expect((button as HTMLButtonElement).disabled).toBe(true);
-      expect(button.className).toContain('disabled:cursor-not-allowed');
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: '扩图' }));
+    const trigger = screen.getByRole('button', { name: '局部重绘' }) as HTMLButtonElement;
+    expect(trigger.disabled).toBe(true);
+    fireEvent.click(trigger);
+    expect(screen.queryByRole('menu', { name: '生成模式' })).toBeNull();
     expect(onSelect).not.toHaveBeenCalled();
   });
 
@@ -61,14 +59,8 @@ describe('GenerationModeNav', () => {
 
     const nav = screen.getByRole('navigation', { name: '生成模式' });
     expect(nav.getAttribute('data-mode-chrome')).toBe('compact');
-    expect(nav.className).toContain('justify-start');
-    expect(nav.className).not.toContain('appearance-segmented');
     const trigger = screen.getByRole('button', { name: '文生图' });
     expect(trigger.getAttribute('aria-haspopup')).toBe('dialog');
-    expect(trigger.className).toContain('font-semibold');
-    expect(trigger.className).not.toContain('bg-white');
-    expect(trigger.className).not.toContain('shadow-sm');
-    expect(trigger.getAttribute('data-appearance')).toBeNull();
     expect(screen.queryByRole('button', { name: '图生图' })).toBeNull();
 
     fireEvent.click(trigger);
@@ -87,8 +79,8 @@ describe('GenerationModeNav', () => {
     }));
     const onSelect = vi.fn();
     render(React.createElement(GenerationModeNav, { activeMode: 'inpaint', onSelect, disabled: true }));
-    const trigger = screen.getByRole('button', { name: '局部重绘' });
-    expect((trigger as HTMLButtonElement).disabled).toBe(true);
+    const trigger = screen.getByRole('button', { name: '局部重绘' }) as HTMLButtonElement;
+    expect(trigger.disabled).toBe(true);
     fireEvent.click(trigger);
     expect(screen.queryByRole('dialog', { name: '生成模式' })).toBeNull();
     expect(onSelect).not.toHaveBeenCalled();

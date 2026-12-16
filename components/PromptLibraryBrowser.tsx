@@ -2,7 +2,7 @@ import type { PromptLibraryPanelActions } from './PromptLibrary';
 import { getEntryPurposes, promptPurposeLabel, type PromptPurposeId } from '../services/promptPurposes.mjs';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { Check, Copy, Folder, FolderCog, Heart, ImagePlus, ListChecks, RefreshCw, Tags, Trash2 } from 'lucide-react';
+import { Check, Copy, FlaskConical, Folder, FolderCog, Heart, ImagePlus, ListChecks, Pencil, RefreshCw, Tags, Trash2 } from 'lucide-react';
 import type { PromptChain } from '../types';
 import { t, useLanguage } from '../services/i18n';
 import { FRAGMENT_LABELS, getPromptCardBadges, getPromptEntryCopyText, isPromptLibraryCharacterProjection, parsePromptLibraryTags, projectCustomCharacterAsCombination, promptLibraryEntryLabel, type PromptFragmentKind } from '../services/promptLibraryEntries';
@@ -35,6 +35,13 @@ import { usePromptLibraryCoverActions } from './usePromptLibraryCoverActions';
 import { promptLibraryCoverContent } from '../services/promptLibraryCoverTemplate';
 import { fetchPromptLibraryUsageSummary } from '../services/promptLibraryUsage';
 import { useConfirmDialog } from './ConfirmDialog';
+import {
+  ReadingBookmarkEntry,
+  toggleCardReadingBookmark,
+  useReadingBookmarks,
+} from '../services/readingBookmarks';
+import { useReadingBookmarkTracker } from './useReadingBookmarkTracker';
+import { ReadingBookmarkButton } from './ReadingBookmarkButton';
 
 const SCOPES = [['items', '片段'], ['saved', '组合']] as const;
 const MEMORY_KEY = 'nai-prompt-library-browse';
@@ -201,6 +208,17 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
   const scrollRef = useRef<HTMLDivElement>(null);
   const selectionAnchor = useGallerySelectionAnchor(scrollRef, scrollRef, selectedId || null, React.useContext(ImageActivityContext), selectionFocusEnabled);
   const scrollPositions = useRef(useMemo(readScroll, []));
+  const scrollPersistTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const persistScrollPositions = useCallback(() => {
+    try { localStorage.setItem(SCROLL_KEY, JSON.stringify(scrollPositions.current)); } catch { /* 滚动记忆受限时保留本次会话位置。 */ }
+  }, []);
+  const schedulePersistScroll = useCallback(() => {
+    if (scrollPersistTimer.current) clearTimeout(scrollPersistTimer.current);
+    scrollPersistTimer.current = setTimeout(() => {
+      scrollPersistTimer.current = null;
+      persistScrollPositions();
+    }, 250);
+  }, [persistScrollPositions]);
   const aliveRef = useRef(true);
   const copyDetailTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -209,8 +227,13 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     return () => {
       aliveRef.current = false;
       if (copyDetailTimer.current) clearTimeout(copyDetailTimer.current);
+      if (scrollPersistTimer.current) {
+        clearTimeout(scrollPersistTimer.current);
+        scrollPersistTimer.current = null;
+        persistScrollPositions();
+      }
     };
-  }, []);
+  }, [persistScrollPositions]);
 
   const refreshUsage = useCallback(async () => {
     if (typeof fetch !== 'function') return;
@@ -283,6 +306,10 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     if (coverFilter === 'without') return base.filter(entry => !entry.chain.previewImage);
     return base;
   }, [folderEntries, memory, query, tags, coverFilter, directories]);
+
+  const shownById = useMemo(() => new Map(shown.map(entry => [entry.chain.id, entry])), [shown]);
+  const shownChains = useMemo(() => shown.map(entry => entry.chain), [shown]);
+  const galleryResetKey = useMemo(() => JSON.stringify([memory, query, tags, coverFilter]), [memory, query, tags, coverFilter]);
 
   const combinationTags = useMemo(() => categoryTree.nodes.map(node => node.name), [categoryTree]);
   const selected = entries.find(entry => entry.chain.id === selectedId);
@@ -538,6 +565,111 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     );
   };
 
+  interface PromptLibraryBookmarkState {
+    scope: PromptBrowseScope;
+    directoryIds: string[];
+    allDirectories: boolean;
+    unclassified: boolean;
+    favorites: boolean;
+    combinationCategory: string | null;
+    combinationUnclassified: boolean;
+    combinationFavorites: boolean;
+    sort: 'updated' | 'name';
+    query: string;
+    tags: string[];
+    coverFilter: 'all' | 'with' | 'without';
+  }
+  const { manual: manualPromptBookmarks } = useReadingBookmarks<PromptLibraryBookmarkState>('content-library');
+  const bookmarkedPromptIds = useMemo(() => new Set(manualPromptBookmarks.map(item => item.anchorId)), [manualPromptBookmarks]);
+
+  const buildPromptBookmarkDraft = useCallback((chain: PromptChain) => {
+    const entry = shownById.get(chain.id);
+    const label = chain.name?.trim() || entry?.summary.split(/[\r\n]/)[0].slice(0, 48) || t('未命名');
+    const summaryParts: string[] = [t(memory.scope === 'saved' ? '组合' : '片段')];
+    if (selectedDirectoryPath) summaryParts.push(selectedDirectoryPath);
+    if (query.trim()) summaryParts.push(`“${query.trim()}”`);
+    if (favoritesSelected) summaryParts.push(t('只看收藏'));
+    return {
+      label,
+      anchorId: chain.id,
+      previewImage: chain.previewImage || undefined,
+      summary: summaryParts.join(' · '),
+      state: {
+        scope: memory.scope,
+        directoryIds: [...memory.directoryIds],
+        allDirectories: memory.allDirectories,
+        unclassified: memory.unclassified,
+        favorites: memory.favorites,
+        combinationCategory: memory.combinationCategory,
+        combinationUnclassified: memory.combinationUnclassified,
+        combinationFavorites: memory.combinationFavorites,
+        sort: memory.sort,
+        query,
+        tags: [...tags],
+        coverFilter,
+      } as PromptLibraryBookmarkState,
+    };
+  }, [shownById, memory, selectedDirectoryPath, query, favoritesSelected, tags, coverFilter]);
+
+  const bookmarkTracker = useReadingBookmarkTracker<PromptLibraryBookmarkState>({
+    scope: 'content-library',
+    scrollRef,
+    selector: '[data-prompt-library-id]',
+    readId: element => element.dataset.promptLibraryId,
+    enabled: !countsPending && shown.length > 0,
+    resolveDraft: anchorId => {
+      const target = shownById.get(anchorId);
+      return target ? buildPromptBookmarkDraft(target.chain) : null;
+    },
+  });
+
+  const [pendingBookmarkJump, setPendingBookmarkJump] = useState<{ anchorId: string; token: number } | null>(null);
+  const jumpToPromptBookmark = useCallback((entry: ReadingBookmarkEntry<PromptLibraryBookmarkState>) => {
+    const nextState = entry.state || ({} as Partial<PromptLibraryBookmarkState>);
+    bookmarkTracker.suppressAutoTrack(1200);
+    setSelecting(false);
+    setSelectedIds(new Set());
+    const nextScope: PromptBrowseScope = nextState.scope === 'saved' ? 'saved' : 'items';
+    const validDirectoryIds = Array.isArray(nextState.directoryIds)
+      ? nextState.directoryIds.filter(id => directories.nodes.some(node => node.id === id))
+      : [];
+    const nextAllDirs = nextState.allDirectories !== undefined
+      ? (nextState.allDirectories || (!nextState.unclassified && validDirectoryIds.length === 0))
+      : true;
+    updateMemory({
+      ...memory,
+      scope: nextScope,
+      directoryIds: validDirectoryIds,
+      allDirectories: nextAllDirs,
+      unclassified: Boolean(nextState.unclassified),
+      favorites: Boolean(nextState.favorites),
+      combinationCategory: typeof nextState.combinationCategory === 'string' ? nextState.combinationCategory : null,
+      combinationUnclassified: Boolean(nextState.combinationUnclassified),
+      combinationFavorites: Boolean(nextState.combinationFavorites),
+      sort: nextState.sort === 'name' ? 'name' : 'updated',
+    });
+    setQuery(typeof nextState.query === 'string' ? nextState.query : '');
+    const nextTagScope = nextScope === 'saved' ? 'saved' : 'items';
+    setScopeTags(previous => ({
+      ...previous,
+      [nextTagScope]: Array.isArray(nextState.tags) ? nextState.tags : [],
+    }));
+    setCoverFilter(nextState.coverFilter === 'with' || nextState.coverFilter === 'without' ? nextState.coverFilter : 'all');
+    setPendingBookmarkJump({ anchorId: entry.anchorId, token: Date.now() });
+  }, [bookmarkTracker, directories.nodes, memory]);
+
+  useEffect(() => {
+    if (!pendingBookmarkJump || countsPending) return;
+    const anchorId = pendingBookmarkJump.anchorId;
+    if (!shownById.has(anchorId)) {
+      setPendingBookmarkJump(null);
+      notify(t('书签指向的提示词已不存在或被当前筛选隐藏'), 'error');
+      return;
+    }
+    setPendingBookmarkJump(null);
+    bookmarkTracker.scheduleJumpScroll(anchorId);
+  }, [pendingBookmarkJump, countsPending, shownById, notify, bookmarkTracker]);
+
   const toolbar = (
     <>
       <ToolbarButton data-agent-action="browse" aria-label={t(navigationExpanded ? '收起目录' : '展开目录')} title={[t(navigationExpanded ? '收起目录' : '展开目录'), selectedDirectoryPath || t('全部目录')].filter(Boolean).join(' · ')} aria-expanded={navigationExpanded} aria-controls={navigationId} active={navigationExpanded || (directoryScope ? !memory.allDirectories || memory.unclassified : memory.combinationCategory !== null || memory.combinationUnclassified)} onClick={toggleDirectories} className="mobile-touch !px-2.5 md:!px-3"><Folder className="h-4 w-4" /><span className="hidden max-w-24 truncate md:inline">{selectedDirectoryPath || t('全部目录')}</span></ToolbarButton>
@@ -576,6 +708,13 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
           </FilterPanelFooter>
         </div>}
       </ToolbarPopover>
+      <ReadingBookmarkButton<PromptLibraryBookmarkState>
+        scope="content-library"
+        disabled={countsPending}
+        onCaptureCurrent={() => bookmarkTracker.captureCurrentDraft()}
+        onJump={jumpToPromptBookmark}
+        notify={notify}
+      />
       <ToolbarSearch value={query} trailing={!countsPending && <ToolbarCountBadge inline total={scopeTotal} loaded={shown.length} />} aria-label={t('搜索名称、正文或标签')} placeholder={t(wide ? '搜索名称、正文或标签' : '搜索')}
         onChange={event => { setQuery(event.target.value); resetScroll(); }} className="max-[360px]:!pl-2" containerClassName="min-w-0 flex-1 md:max-w-none! max-[360px]:[&>svg]:hidden" />
       {canMultiSelect && (selecting ? (
@@ -684,19 +823,20 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
           onScroll={event => {
             selectionAnchor.onScroll();
             scrollPositions.current[memory.scope] = event.currentTarget.scrollTop;
-            try { localStorage.setItem(SCROLL_KEY, JSON.stringify(scrollPositions.current)); } catch { /* 滚动记忆受限时保留本次会话位置。 */ }
+            schedulePersistScroll();
+            bookmarkTracker.onScrollTrack();
           }}
           className="workspace-scroll-viewport min-h-0 min-w-0 flex-1 overflow-y-auto p-4 pb-28 md:p-6"
         >
           {shown.length ? (
             <PromptLibraryGallery
-              chains={shown.map(entry => entry.chain)}
+              chains={shownChains}
               scrollRef={scrollRef}
               fitColumns={!!selectedId}
               freezeColumns={Boolean(selected)}
-              resetKey={JSON.stringify([memory, query, tags, coverFilter])}
+              resetKey={galleryResetKey}
               renderCard={chain => {
-                const entry = shown.find(item => item.chain.id === chain.id)!;
+                const entry = shownById.get(chain.id)!;
                 const name = chain.name?.trim() || entry.summary.split(/[\r\n]/)[0].slice(0, 48) || t('未命名');
                 const summary = promptBrowseSummary(entry, query);
                 const bilingual = !chain.previewImage ? bilingualOf(chain) : '';
@@ -711,7 +851,12 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
                     selected={!selecting && selectedId === chain.id}
                     selecting={selecting}
                     checked={selectedIds.has(chain.id)}
+                    bookmarked={bookmarkedPromptIds.has(chain.id)}
                     onToggleSelect={() => toggleSelected(chain.id)}
+                    onToggleBookmark={() => {
+                      const res = toggleCardReadingBookmark('content-library', buildPromptBookmarkDraft(chain));
+                      notify(res.added ? t('已加入书签') : t('已移除书签'));
+                    }}
                     dimmed={!selecting && selectionFocusEnabled && !!selectedId && selectedId !== chain.id}
                     busy={deletingId === chain.id}
                     deleteDisabled={!!deletingId || bulkBusy}
@@ -727,7 +872,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
                     badges={getPromptCardBadges(chain, directories, categoryLabel)}
                     copyText={getPromptEntryCopyText(chain)}
                     usageCount={usageById.get(chain.id) || 0}
-                    onOpen={() => void selectEntry(chain)}
+                    onOpen={() => { bookmarkTracker.recordExplicitAnchor(chain.id); void selectEntry(chain); }}
                     onDelete={onDelete ? () => void remove(chain) : undefined}
                     onClearCover={onClearCover && chain.previewImage ? () => onClearCover(chain) : undefined}
                     notify={notify}
@@ -747,7 +892,6 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
           ) : (
             <EmptyState
               title={t(entries.length ? '没有匹配的提示词' : '提示词库还是空的')}
-              hint={t(entries.length ? '换个关键词，或清除筛选。' : '粘贴收录提示词。')}
               action={emptyFiltersActive ? <ToolbarButton onClick={resetAllFilters}>{t('清除筛选')}</ToolbarButton> : undefined}
             />
           )}
@@ -763,21 +907,6 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
             subInfo={promptLibraryEntryLabel(selected.chain, directories)}
             onClose={closeDetail}
             onBack={closeDetail}
-            headerActions={
-              <>
-                <ToolbarButton onClick={() => void copyDetailText(selected.chain)} aria-label={t('复制提示词')} title={t('复制提示词')}>
-                  {copiedDetail ? <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400" /> : <Copy className="h-4 w-4" />}
-                  <span className="hidden sm:inline">{t('复制')}</span>
-                </ToolbarButton>
-                <ToolbarButton onClick={() => onOpen(selected.chain)}>{t('编辑')}</ToolbarButton>
-                {isPromptLibraryCharacterProjection(selected.chain) && (
-                  <ToolbarButton onClick={() => (onSaveAs || onOpen)(selected.chain)}>{t('另存为新组合')}</ToolbarButton>
-                )}
-                {selected.section !== 'items' && (
-                  <ToolbarButton tone="primary" onClick={() => onUse(selected.chain)}>{t('送到实验室')}</ToolbarButton>
-                )}
-              </>
-            }
           >
             {selected.chain.previewImage ? (
               <div className="space-y-2">
@@ -810,6 +939,23 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
                 </ToolbarButton>
               </div>
             )}
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {selected.section !== 'items' && (
+                <ToolbarButton tone="primary" className="flex-1 min-w-[8rem]" onClick={() => onUse(selected.chain)}>
+                  <FlaskConical /><span>{t('送到实验室')}</span>
+                </ToolbarButton>
+              )}
+              <ToolbarButton onClick={() => onOpen(selected.chain)}>
+                <Pencil /><span>{t('编辑')}</span>
+              </ToolbarButton>
+              <ToolbarButton onClick={() => void copyDetailText(selected.chain)} aria-label={t('复制提示词')} title={t('复制提示词')}>
+                {copiedDetail ? <Check className="text-emerald-600 dark:text-emerald-400" /> : <Copy />}
+                <span>{t('复制')}</span>
+              </ToolbarButton>
+              {isPromptLibraryCharacterProjection(selected.chain) && (
+                <ToolbarButton onClick={() => (onSaveAs || onOpen)(selected.chain)}>{t('另存为新组合')}</ToolbarButton>
+              )}
+            </div>
             {selected.section === 'saved' && onUpdateTags && !isPromptLibraryCharacterProjection(selected.chain) ? (
               <PromptLibraryTagEditor
                 key={selected.chain.id}

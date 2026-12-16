@@ -1,8 +1,9 @@
 import { t, useLanguage } from '../services/i18n';
-import React from 'react';
+import React, { useContext } from 'react';
 import { FolderPlus } from 'lucide-react';
 import { ToolbarButton } from './DesignSystem';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
+import { ImageActivityContext } from './SmartImage';
 
 interface TagSelectionBarProps {
   count: number;
@@ -17,11 +18,13 @@ interface TagSelectionBarProps {
 
 /**
  * 目录只负责选择与取用；权重、角色站位等创作调整在实验室完成。
- * 手机底部导航高于工作区隔离层，浮动条需脱离工作区并抬到导航之上，否则主操作会被遮住。
+ * 手机底部导航高于工作区隔离层，浮动条需脱离工作区并抬到导航之上，否则主操作会被遮住；
+ * 保活视图切走后仍需通过 ImageActivityContext 隐藏，避免传送门浮层跨页面残留。
  */
 export const TagSelectionBar: React.FC<TagSelectionBarProps> = ({ count, unit, onClear, onCopy, onGroup, groupDisabled, onImport, onSendToRoll }) => {
   useLanguage();
-  if (!count) return null;
+  const active = useContext(ImageActivityContext);
+  if (!count || !active) return null;
   return <ImagePreviewPortal><div className="pointer-events-none fixed inset-x-0 bottom-[calc(4.25rem+env(safe-area-inset-bottom)+0.75rem)] z-[60] flex justify-center px-4 md:bottom-6">
     <div className="appearance-panel appearance-overlay pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-2xl border border-gray-200 bg-white/95 px-3 py-2.5 shadow-xl backdrop-blur dark:border-gray-800 dark:bg-gray-900/95">
       <span aria-live="polite" className="text-xs font-semibold text-gray-600 dark:text-gray-300">{t("已选 {0} {1}", [count, unit])}</span>

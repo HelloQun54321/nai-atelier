@@ -37,6 +37,8 @@ export interface CharacterParams {
   /** 标记当前 name 是否由词库角色 Tag 自动识别生成，便于换词自动更新且不覆盖手动改名。 */
   autoNamed?: boolean;
   enabled?: boolean; // 临时停用不删除内容；旧资料未记录时默认启用
+  /** 实验室上锁：导入或重置时保留此角色不被覆盖或删除，不影响手动编辑与出图。 */
+  locked?: boolean;
   prompt: string;
   negativePrompt?: string; // New: Per-character negative prompt
   x: number; // 0.0 to 1.0
@@ -228,8 +230,8 @@ export interface PromptSections {
 export type ImageEditOperation = 'image-to-image' | 'inpaint' | 'outpaint';
 export type ImageToImageSizeMode = 'original' | 'free' | 'custom';
 export type GenerationMode = 'text-to-image' | ImageEditOperation;
-/** 历史／灵感来源保留旧草稿与历史记录兼容；新底图入口使用上传、最新结果与剪贴板。 */
-export type ImageEditBaseImageSource = 'generated' | 'history' | 'upload' | 'inspiration' | 'clipboard';
+/** 历史／灵感来源保留旧草稿与历史记录兼容；新底图入口使用上传、最新结果、剪贴板、新建画布与导演工具。 */
+export type ImageEditBaseImageSource = 'generated' | 'history' | 'upload' | 'inspiration' | 'clipboard' | 'canvas' | 'director';
 
 export interface ImageEditCanvasExpansion {
   top: number;
@@ -244,6 +246,7 @@ export interface ImageEditMetadata {
   baseImageSource?: ImageEditBaseImageSource;
   strength?: number;
   noise?: number;
+  colorCorrect?: boolean;
   /** 旧版本把完整蒙版 Base64 直接写进历史；新记录只通过独立资产读取。 */
   maskData?: string;
   maskInverted?: boolean;
@@ -264,10 +267,21 @@ export interface ImageEditMetadata {
   promptSource?: 'current' | 'style-only' | 'history' | 'custom';
 }
 
+export type LabSectionLockKey = 'positive' | 'negative' | 'references' | 'params';
+
+/** 实验室各模式的板块锁：防导入与重置覆盖，不影响手动编辑；角色锁独立挂在每个 CharacterParams.locked 上。 */
+export interface LabSectionLocks {
+  positive?: boolean;
+  negative?: boolean;
+  references?: boolean;
+  params?: boolean;
+}
+
 export interface LabImageEditDraft {
   prompt: string;
   negativePrompt: string;
   params: NAIParams;
+  locks?: LabSectionLocks;
   imageToImageSizeMode?: ImageToImageSizeMode;
   baseImageRef?: string;
   baseImageSource?: ImageEditBaseImageSource;
@@ -275,6 +289,7 @@ export interface LabImageEditDraft {
   maskRef?: string;
   strength: number;
   noise: number;
+  colorCorrect?: boolean;
   brushSize: number;
   focused: boolean;
   /** Focused Inpainting 的官方上下文像素值（32–96，旧版 0–1 值会在读取时转换）。 */
@@ -298,6 +313,7 @@ export interface LabWorkspaceSession {
     negativePrompt: string;
     params: NAIParams;
     activeModules: Record<string, boolean>;
+    locks?: LabSectionLocks;
   };
   edits: Record<ImageEditOperation, LabImageEditDraft>;
   updatedAt: number;
@@ -317,7 +333,24 @@ export interface PromptAgentGenerationResult {
 
 export interface PromptAgentDraft {
   target?: { chainId: string; name?: string; mode: 'text-to-image' | 'image-to-image' | 'inpaint' | 'outpaint'; fingerprint: string };
-  editContext?: { baseImageAvailable: boolean; maskAvailable: boolean; strength: number; noise: number; focused: boolean };
+  editContext?: {
+    baseImageAvailable: boolean;
+    maskAvailable: boolean;
+    strength: number;
+    noise: number;
+    focused: boolean;
+    colorCorrect?: boolean;
+    minimumContextArea?: number;
+    imageToImageSizeMode?: 'original' | 'free' | 'custom';
+    outpaintRatioId?: string;
+    promptSource?: string;
+    baseImageSource?: string;
+    parentHistoryId?: string;
+    maskInverted?: boolean;
+  };
+  sectionLocks?: { positive?: boolean; negative?: boolean; references?: boolean; params?: boolean };
+  forceFreeResolution?: boolean;
+  forceEmptySeed?: boolean;
   basePrompt: string;
   subjectPrompt: string;
   negativePrompt: string;
@@ -331,12 +364,12 @@ export type PromptAgentAction =
   | { kind: 'set_modules'; patch: { modules: PromptModule[] } }
   | { kind: 'set_characters'; patch: { characters: CharacterParams[] } }
   | { kind: 'set_character_references'; patch: { characterReferences: NAIParams['characterReferences']; vibes?: NAIParams['vibes'] } }
-  | { kind: 'set_params'; patch: { params: NAIParams } }
+  | { kind: 'set_params'; patch: { params: NAIParams; editContext?: PromptAgentDraft['editContext'] } }
   | { kind: 'set_vibes'; patch: { vibes: NAIParams['vibes'] } }
   | { kind: 'request_generation'; patch: { reason?: string; requestId?: string; count?: number; placement?: 'end' | 'next' } }
-  | { kind: 'set_client_preferences'; patch: { themeMode?: 'light' | 'dark' | 'system'; safeMode?: boolean; safeModeStartup?: boolean; imageLayout?: 'masonry' | 'portrait' | 'square'; imageColumns?: 'auto' | 1 | 2 | 3; mobileCacheLimit?: 0 | 25 | 50 | 100 } }
+  | { kind: 'set_client_preferences'; patch: Record<string, unknown> & { themeMode?: 'light' | 'dark' | 'system'; safeMode?: boolean; safeModeStartup?: boolean; imageLayout?: 'masonry' | 'portrait' | 'square'; imageColumns?: 'auto' | 1 | 2 | 3; mobileCacheLimit?: 0 | 25 | 50 | 100 } }
   | { kind: 'manage_artist_favorite'; patch: { name: string; favorite: boolean } }
-  | { kind: 'navigate_view'; patch: { view: 'list' | 'characters' | 'prompts' | 'library' | 'aitag' | 'inspiration' | 'history' | 'playground'; id?: string } }
+  | { kind: 'navigate_view'; patch: { view: 'list' | 'characters' | 'content-library' | 'prompts' | 'content-roll' | 'content-roll-library' | 'library' | 'aitag' | 'danbooru' | 'pixiv' | 'codex' | 'inspiration' | 'history' | 'footprint' | 'playground' | 'comic' | 'roll'; id?: string } }
   | { kind: 'request_project_action'; patch: { action: string; resourceId?: string; title: string; consequence: string; payload?: Record<string, unknown>; requestId?: string } };
 
 export type ChainType = 'style' | 'character' | 'appearance' | 'wardrobe' | 'pose' | 'expression' | 'scene' | 'camera' | 'preset';

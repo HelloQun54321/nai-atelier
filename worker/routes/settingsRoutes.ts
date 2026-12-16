@@ -1,3 +1,4 @@
+import { IMPORTED_IMAGE_MAX_BYTES } from '../../services/imageLimits.mjs';
 import { ensureHistoryRecycleSchema } from './historyRecycleSchema';
 import { readPromptPurposes } from '../../services/promptPurposes.mjs';
 // LAN access, anlas budget, admin endpoints, NAI proxy (generate/upload),
@@ -129,7 +130,15 @@ export async function handleLanRoute(request: Request, env: Env, url: URL): Prom
   return null;
 }
 
+const localOwnerCache = new WeakMap<D1Database, { id: string; username: string; role: 'admin' }>();
+
+export function clearLocalOwnerCache(db: D1Database) {
+  localOwnerCache.delete(db);
+}
+
 export async function getLocalOwner(db: D1Database) {
+  const cached = localOwnerCache.get(db);
+  if (cached) return cached;
   const savedOwner = await db.prepare("SELECT value FROM settings WHERE key = 'personal_owner_id_v2'")
     .first<{value: string}>();
   let owner = savedOwner?.value
@@ -170,7 +179,9 @@ export async function getLocalOwner(db: D1Database) {
     await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('personal_owner_id_v2', ?)")
       .bind(owner!.id).run();
   }
-  return { ...owner!, role: 'admin' };
+  const resolved = { ...owner!, role: 'admin' as const };
+  localOwnerCache.set(db, resolved);
+  return resolved;
 }
 
 export async function removeLegacyLoggingStorage(db: D1Database) {
@@ -885,8 +896,8 @@ export async function handleSettingsRoute(ctx: RouteContext): Promise<Response |
       const rawExt = String(file.name.split('.').pop() || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8);
       const ext = extensionByType[rawExt];
       if (!ext) return error('仅支持上传 PNG、JPEG 或 WebP 图片', 400);
-      if (file.size > MAX_MANAGED_IMAGE_BYTES) {
-        return error(`图片不能超过 ${Math.floor(MAX_MANAGED_IMAGE_BYTES / 1024 / 1024)}MB`, 413);
+      if (file.size > IMPORTED_IMAGE_MAX_BYTES) {
+        return error(`图片不能超过 ${Math.floor(IMPORTED_IMAGE_MAX_BYTES / 1024 / 1024)}MB`, 413);
       }
       const filename = `${folder}/${currentUser.id}_${Date.now()}_${crypto.randomUUID()}.${ext}`;
       await env.BUCKET.put(filename, file.stream(), { httpMetadata: { contentType: `image/${ext}` } });
@@ -936,7 +947,7 @@ export async function handleSettingsRoute(ctx: RouteContext): Promise<Response |
     }
     const data = chainsResult.results.map((c: any) => ({
       id: c.id, userId: c.user_id, username: c.username, type: c.type || 'style', name: c.name, description: c.description,
-      tags: normalizeChainTags(parseStoredJson(c.tags, [])), previewImage: c.preview_image, base_prompt: c.base_prompt, // raw DB column needed? No, mapping below
+      tags: normalizeChainTags(parseStoredJson(c.tags, [])), previewImage: c.preview_image,
       basePrompt: c.base_prompt,
       negativePrompt: c.negative_prompt, modules: parseStoredJson(c.modules, []), params: parseChainParams(c.params),
       variableValues: parseStoredJson(c.variable_values, {}), guestHidden: c.guest_hidden === 1, createdAt: c.created_at, updatedAt: c.updated_at

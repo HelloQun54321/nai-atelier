@@ -454,12 +454,7 @@ export const ComicInsertPageModal: React.FC<ComicInsertPageModalProps> = ({
                 <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-dashed border-indigo-300 bg-indigo-50/70 text-indigo-500 dark:border-indigo-800 dark:bg-indigo-950/40">
                   <ImagePlus className="h-7 w-7" />
                 </div>
-                <div className="space-y-1">
-                  <p className="text-sm font-bold text-gray-800 dark:text-gray-100">{t('选择或拖入图片，统一调整为当前漫画画幅')}</p>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">
-                    {t('支持透明底 PNG / WebP / GIF / SVG / JPG，可一次导入多张并逐张拖拽定位与缩放')}
-                  </p>
-                </div>
+                <p className="text-sm font-bold text-gray-800 dark:text-gray-100">{t('选择或拖入图片')}</p>
                 <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                   <button
                     type="button"
@@ -708,8 +703,8 @@ export const ComicInsertPageModal: React.FC<ComicInsertPageModalProps> = ({
               {submitting
                 ? progressText
                 : items.length > 0
-                  ? t('已选 {0} 张 · 拖拽调位置，滚轮或滑块调大小', [items.length])
-                  : t('输出尺寸将自动统一为 {0} × {1}', [targetWidth, targetHeight])}
+                  ? t('已选 {0} 张', [items.length])
+                  : null}
             </span>
             <div className="flex items-center gap-2">
               <button

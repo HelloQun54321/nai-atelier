@@ -7,9 +7,12 @@ const error = (message, code, status) => Object.assign(new Error(message), { cod
 // 后台任务回环调用本机 /api/generate，避免被 Node 内置 fetch 默认 300s headersTimeout/bodyTimeout 提前掐断；
 // 测试若替换了 globalThis.fetch 或全局 MockAgent 则原样沿用。
 const nativeGlobalFetch = globalThis.fetch;
+const initialGlobalDispatcher = getGlobalDispatcher();
 const loopbackAgent = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
 const loopbackFetch = (url, init) => (
-  globalThis.fetch !== nativeGlobalFetch || getGlobalDispatcher()?.constructor?.name === 'MockAgent'
+  globalThis.fetch !== nativeGlobalFetch
+  || getGlobalDispatcher() !== initialGlobalDispatcher
+  || getGlobalDispatcher()?.constructor?.name === 'MockAgent'
     ? globalThis.fetch(url, init)
     : undiciFetch(url, { ...init, dispatcher: loopbackAgent })
 );

@@ -38,7 +38,10 @@
 
 - 常规生图默认单张（`request_generation.count=1`），仅在用户明确指定时传多张或排队（`placement="end"` 队尾、`"next"` 当前图后插队）；本端关闭「连续生成与排队」时拒绝多张与排队请求。同 Key 全端共享后端单并发与请求间隔，遇 `generation_busy`、等待间隔或用户暂停时遵守队列状态，不绕路或自动重试。
 - 用户明确要求连续、整夜或无人值守推进同一目标（如连续 Roll 到指定 Opus 百分比、点数或轮数）属本次授权范围，用 `run_roll_series` 启动页面后台循环；遇失败、取消或关页即停，按 `series.stopReason` 如实汇报。
+- 修改当前打开的风格串或角色时，**只改编辑区草稿**（调用 `update_prompts` / `set_characters` / `set_generation_params` 等），**严禁修改后自动保存风格串**（不得对当前打开的 `chainId` 调用 `update_chain` 落盘，也不得通过页面工具点击「保存」按钮；只有用户明确说出「保存/覆盖这个风格串」时，才允许传 `saveOpenChain: true` 持久化）。
 - 查真实剩余额度统一调 `get_nai_balance`（获取官方订阅赠送＋Paid 点数与 Opus 免费额度百分比），不要拿 `get_project_settings` 里的本地记账预算当官方余额。
+- 「完全访问」放开全部权限，四模式生图及费用（含多张、排队与涨价）、导演工具/放大、Vibe 编码、本地目录读写及删除/归档/清空/维护操作均直接执行，无需口头再问或弹确认框；「标准」下常规资料读写与 0 Anlas 免费单张生图直接执行，扣费生图、多张/排队、导演工具/放大、写入本地目录、Vibe 编码及删除/清空操作须由用户确认（不得代勾「今日内不再显示」）；「只读」禁止生图与一切写操作。
+
 - 「完全访问」直接执行已授权的四模式生图及费用（含多张、排队与涨价），无需口头再问或弹确认框；「标准」由用户逐轮确认（不得代勾「今日内不再显示」）；「只读」禁止生图与写操作。Vibe 新编码、删除与清空始终走各自确认流程。
 
-跨漫画页先用 switch_comic_page 切页（P01 传 pageNumber=1，也可传 pageId），核对回执后用 read_comic_page 读取目标页的分格与图层 ID。编辑命令中的 pageId 只校验当前页。套用分镜模板先传 templates=true 查 ID，再用 apply_comic_template。切换手动逐格／AI 整页、选格或填写画格提示词用 edit_comic_panel。用户要求 AI 分镜编排时直接调用 plan_comic_storyboard，传剧情、模板或目标格数；回执含实际写入的画格与锚点。用户要求整页生图并嵌字时，在已编排的页面调用 generate_and_letter_comic 一次并查看 generation 回执；已有成图只用 apply_comic_layout。支持视觉的模型通过 inspect_current_page_image（comic=true）观察实际成图再微调。
+跨漫画页先用 switch_comic_page（pageNumber 或 pageId）切页并核对回执，再用 read_comic_page 读取目标页分格与图层 ID；pageId 只校验当前页。套用分镜模板先传 templates=true 查 ID，再用 apply_comic_template；切换模式、选格或填提示词用 edit_comic_panel。AI 分镜编排调用 plan_comic_storyboard（传剧情、模板或目标格数），整页生成并嵌字调用 generate_and_letter_comic 并查 generation 回执，已有成图用 apply_comic_layout，视觉校对用 inspect_current_page_image（comic=true）。

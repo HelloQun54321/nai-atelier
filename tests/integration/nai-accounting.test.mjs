@@ -1,15 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { Miniflare, Log, LogLevel } from 'miniflare';
+import { Miniflare, convertV4MiniflareOptions, Log, LogLevel } from 'miniflare';
 import { fileURLToPath } from 'node:url';
 import { projectRoot } from '../support/workspace.mjs';
 
 test('真实 D1：并发重交、不同 Key 并发和事务回滚不会重复或半笔结算', async () => {
   const bundled = await build({ entryPoints: [fileURLToPath(new URL('../../worker/index.ts', import.meta.url))],
     absWorkingDir: projectRoot, bundle: true, format: 'esm', platform: 'browser', write: false, logLevel: 'silent' });
-  const mf = new Miniflare({ script: bundled.outputFiles[0].text, modules: true, compatibilityDate: '2026-04-09',
-    d1Databases: ['DB'], d1Persist: false, bindings: { PERSONAL_MODE_ENABLED: 'true', LOCAL_HISTORY_ENABLED: 'true' }, log: new Log(LogLevel.NONE) });
+  const mf = new Miniflare(convertV4MiniflareOptions({ script: bundled.outputFiles[0].text, modules: true, compatibilityDate: '2026-04-09',
+    d1Databases: ['DB'], d1Persist: false, bindings: { PERSONAL_MODE_ENABLED: 'true', LOCAL_HISTORY_ENABLED: 'true' }, log: new Log(LogLevel.NONE) }));
   const hash = 'a'.repeat(64), other = 'b'.repeat(64);
   const invoke = async (path, method, body) => mf.dispatchFetch('http://localhost/api/' + path, { method, body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
   const receipt = keyHash => ({ receiptId: crypto.randomUUID(), keyHash, action: 'generation', model: 'synthetic-v5', images: 1, cost: 2, opusImages: 0 });

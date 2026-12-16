@@ -113,7 +113,7 @@ const renderControls = (operation: 'image-to-image' | 'inpaint' | 'outpaint', ma
       onPointerMove: vi.fn(),
       onPointerUp: vi.fn(),
     },
-    latestTextToImageItem: historyItem,
+    previewSourceItem: historyItem,
     selectableParams: draft.params,
     baseImagePreview: positionSource?.image,
     outpaintSourceSize: positionSource,
@@ -322,14 +322,14 @@ describe('ImageEditControls', () => {
     expect(screen.getByRole('button', { name: '上传图片' })).toBeTruthy();
     const paste = screen.getByRole('button', { name: '粘贴' });
     expect(paste.title).toContain('Ctrl+V');
-    const latest = screen.getByRole('button', { name: '文生图最新' });
+    const latest = screen.getByRole('button', { name: '当前预览' });
     if (operation === 'image-to-image') {
       expect(paste.title).toContain('保留当前配置');
       expect(paste.title).not.toContain('带入图片配置');
-      expect(latest.title).toBe('取用最新结果作为底图 · 保留当前配置');
+      expect(latest.title).toBe('取用当前预览作为底图 · 保留当前配置');
     } else {
       expect(paste.title).toContain('带入图片配置');
-      expect(latest.title).toBe('取用最新结果及配置');
+      expect(latest.title).toBe('取用当前预览及配置');
     }
     fireEvent.click(paste);
     expect(onPasteImage).toHaveBeenCalledOnce();
@@ -400,7 +400,7 @@ describe('ImageEditControls', () => {
           width: 832, height: 1216, focusedRect: null, focused: false, isLoading: false,
           onPointerDown: vi.fn(), onPointerMove: vi.fn(), onPointerUp: vi.fn(),
         },
-        latestTextToImageItem: undefined,
+        previewSourceItem: undefined,
         selectableParams: draft.params,
         strength: draft.strength, noise: draft.noise, brushSize: draft.brushSize,
         focused: draft.focused, minimumContextArea: draft.minimumContextArea,
@@ -484,7 +484,7 @@ describe('ImageEditControls', () => {
         onPointerMove: vi.fn(),
         onPointerUp: vi.fn(),
       },
-      latestTextToImageItem: undefined,
+      previewSourceItem: undefined,
       selectableParams: draft.params,
       strength: draft.strength,
       noise: draft.noise,
@@ -539,7 +539,7 @@ describe('ImageEditControls', () => {
         onPointerMove: vi.fn(),
         onPointerUp: vi.fn(),
       },
-      latestTextToImageItem: undefined,
+      previewSourceItem: undefined,
       selectableParams: draft.params,
       strength: draft.strength,
       noise: draft.noise,
@@ -585,19 +585,16 @@ describe('ImageEditControls', () => {
     expect(screen.queryByText('扩展画布（像素）')).toBeNull();
   });
 
-  it.each(['image-to-image', 'inpaint', 'outpaint'] as const)('%s 底图入口统一为上传、文生图最新和粘贴', operation => {
+  it.each(['image-to-image', 'inpaint', 'outpaint'] as const)('%s 底图入口统一为上传、当前预览和粘贴', operation => {
     const { onSelectImageSource, onPasteImage } = renderControls(operation);
 
-    fireEvent.click(screen.getByRole('button', { name: /文生图最新/ }));
+    fireEvent.click(screen.getByRole('button', { name: /当前预览/ }));
     expect(onSelectImageSource).toHaveBeenCalledWith(expect.objectContaining({ id: 'history-1' }), 'generated');
     fireEvent.click(screen.getByRole('button', { name: '粘贴' }));
     expect(onPasteImage).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: '上传图片' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /选择历史图片|选择灵感图片/ })).toBeNull();
     expect(screen.queryByRole('dialog')).toBeNull();
-    const sourceGroup = screen.getByRole('button', { name: '粘贴' }).parentElement!;
-    expect(sourceGroup.querySelectorAll('button')).toHaveLength(3);
-    expect(sourceGroup.className).toContain('grid-cols-3');
   });
 
   it('扩图默认只显示自动边缘扩展与模拟画板摆放台，不直接暴露画笔工具', () => {
@@ -659,7 +656,7 @@ describe('ImageEditControls', () => {
         onPointerMove: vi.fn(),
         onPointerUp: vi.fn(),
       },
-      latestTextToImageItem: undefined,
+      previewSourceItem: undefined,
       selectableParams: draft.params,
       strength: draft.strength,
       noise: draft.noise,

@@ -1,7 +1,7 @@
 import { t, useLanguage, getLanguage } from '../services/i18n';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Copy, Eraser, EyeOff, Info, Languages, LoaderCircle, ScanSearch, Trash2, Undo2 } from 'lucide-react';
+import { Copy, Eraser, Eye, EyeOff, Info, Languages, LoaderCircle, ScanSearch, Trash2, Undo2 } from 'lucide-react';
 import type { PromptTagLibraryTarget } from './PromptTagLibraryInfo';
 import { InlineSpinner } from './DesignSystem';
 import { InfoPopover } from './InfoPopover';
@@ -14,13 +14,18 @@ import { lookupTagCatalogEntries, normalizeTagQuery, preloadTagDictionary, searc
 import { usePromptInputAutoHeight, usePromptTranslationAutoHeight, useTagTranslationMode } from '../services/appearancePreferences';
 import {
   parsePromptTags,
+  PromptDragSource,
+  PromptDropTarget,
   PromptTagToken,
   PromptTagTranslation,
   PromptWeightKind,
   insertPromptText,
   isNativePromptText,
+  movePromptTagUnits,
+  normalizeChineseCommas,
   resolvePromptTranslations,
   removePromptTagTokens,
+  splitTrailingTopLevelComma,
   subscribeTagTranslations,
   transformPromptWeight,
   translateMissingPromptTags,
@@ -30,6 +35,64 @@ import {
 
 /** 跟随内容时的上限，再长就内部滚动，避免把预览顶出视口。 */
 const PROMPT_AUTO_HEIGHT_MAX = 'min(60dvh, 28rem)';
+
+const collectScrollPositions = (el: HTMLElement) => {
+  const saved: Array<{ node: HTMLElement; top: number; left: number }> = [];
+  const seen = new Set<HTMLElement>();
+  let parent = el.parentElement;
+  while (parent) {
+    if (!seen.has(parent) && (parent.scrollTop !== 0 || parent.scrollLeft !== 0 || parent.scrollHeight > parent.clientHeight)) {
+      seen.add(parent);
+      saved.push({ node: parent, top: parent.scrollTop, left: parent.scrollLeft });
+    }
+    parent = parent.parentElement;
+  }
+  const scrollingElement = document.scrollingElement as HTMLElement | null;
+  if (scrollingElement && !seen.has(scrollingElement)) {
+    saved.push({ node: scrollingElement, top: scrollingElement.scrollTop, left: scrollingElement.scrollLeft });
+  }
+  return saved;
+};
+
+/**
+ * 测量并更新跟随内容高度，同时锁住自身与所有滚动祖先的滚动位置。
+ * 若直接将高度设为 'auto' 再读取 scrollHeight，同步回流会让外层滚动容器瞬间把 scrollTop
+ * 钳制回顶部（例如在下方点权重菜单加减权重时，视口会直接跳回上方文本输入框）。
+ */
+const fitElementAutoHeight = (
+  el: HTMLElement,
+  maxHeightCss: string,
+  options: { compensateWhenAboveViewport?: boolean } = {},
+) => {
+  const prevScrollTop = el.scrollTop;
+  const prevScrollLeft = el.scrollLeft;
+  const prevRect = el.getBoundingClientRect();
+  const prevHeight = prevRect.height || el.offsetHeight || parseFloat(el.style.height) || 0;
+  const ancestors = collectScrollPositions(el);
+  const anchorAncestor = options.compensateWhenAboveViewport
+    ? ancestors.find(({ node, top }) => top > 0 && prevRect.top < (node === document.scrollingElement ? 0 : node.getBoundingClientRect().top))
+    : undefined;
+
+  el.style.maxHeight = maxHeightCss;
+  el.style.height = 'auto';
+  const computed = getComputedStyle(el);
+  const min = parseFloat(computed.minHeight) || 40;
+  const max = parseFloat(computed.maxHeight) || Infinity;
+  const nextHeight = Math.min(max, Math.max(min, el.scrollHeight));
+  el.style.height = `${nextHeight}px`;
+
+  if (el.scrollTop !== prevScrollTop) el.scrollTop = prevScrollTop;
+  if (el.scrollLeft !== prevScrollLeft) el.scrollLeft = prevScrollLeft;
+
+  const delta = prevHeight > 0 ? nextHeight - prevHeight : 0;
+  for (const { node, top, left } of ancestors) {
+    const targetTop = anchorAncestor?.node === node && Math.abs(delta) >= 1
+      ? Math.max(0, top + delta)
+      : top;
+    if (node.scrollTop !== targetTop) node.scrollTop = targetTop;
+    if (node.scrollLeft !== left) node.scrollLeft = left;
+  }
+};
 
 interface CompletionTarget {
   query: string;
@@ -47,6 +110,16 @@ interface MutedPromptTag {
   tags?: string[];
   beforeTag?: string;
   afterTag?: string;
+  originalIndex?: number;
+}
+
+type TagInsertTarget =
+  | { kind: 'top'; index: number }
+  | { kind: 'group'; groupId: string; memberIndex: number };
+
+interface PromptHistoryEntry {
+  value: string;
+  mutedTags: MutedPromptTag[];
 }
 
 interface TagAutocompleteTextareaProps extends Omit<React.TextareaHTMLAttributes<HTMLTextAreaElement>, 'value' | 'onChange' | 'onCopy'> {
@@ -120,6 +193,34 @@ const formatPostCount = (count: number) => {
   return new Intl.NumberFormat(getLanguage(), { notation: count >= 10000 ? 'compact' : 'standard', maximumFractionDigits: 1 }).format(count);
 };
 
+type CompletionCategoryId = 'all' | 'library' | 'general' | 'character' | 'artist' | 'copyright' | 'meta';
+
+interface CompletionCategoryDef {
+  id: CompletionCategoryId;
+  label: string;
+  categories?: readonly number[];
+}
+
+const COMPLETION_CATEGORIES: readonly CompletionCategoryDef[] = [
+  { id: 'all', label: '全部' },
+  { id: 'library', label: '我的词库' },
+  { id: 'general', label: '普通', categories: [0, 6] },
+  { id: 'character', label: '角色', categories: [4] },
+  { id: 'artist', label: '画师', categories: [1] },
+  { id: 'copyright', label: '作品', categories: [3] },
+  { id: 'meta', label: '元数据', categories: [5] },
+];
+
+const CATEGORY_BADGE_CLASS: Record<number, string> = {
+  [-1]: 'bg-[color-mix(in_srgb,var(--nai-accent)_12%,transparent)] text-[var(--nai-accent)]',
+  0: 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300',
+  1: 'bg-rose-100/85 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300',
+  3: 'bg-purple-100/85 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300',
+  4: 'bg-emerald-100/85 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300',
+  5: 'bg-amber-100/85 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300',
+  6: 'bg-indigo-100/85 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300',
+};
+
 export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = ({
   value,
   onValueChange,
@@ -171,11 +272,17 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
   const blurTimerRef = useRef<number | null>(null);
   const searchTimerRef = useRef<number | null>(null);
   const listboxRef = useRef<HTMLDivElement>(null);
+  const listScrollRef = useRef<HTMLDivElement>(null);
+  const categoryTabRefs = useRef<Partial<Record<CompletionCategoryId, HTMLButtonElement | null>>>({});
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [suggestions, setSuggestions] = useState<PromptSuggestion[]>([]);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [target, setTarget] = useState<CompletionTarget | null>(null);
   const [completionSource, setCompletionSource] = useState<'prompt' | 'tag'>('prompt');
+  const [completionCategory, setCompletionCategory] = useState<CompletionCategoryId>('all');
+  const completionCategoryRef = useRef<CompletionCategoryId>('all');
+  const [completionArtistPrefix, setCompletionArtistPrefix] = useState(false);
+  const lastCompletionRef = useRef<{ value: string; caret: number; source: 'prompt' | 'tag' } | null>(null);
   const [popupStyle, setPopupStyle] = useState<React.CSSProperties>({});
   const popupStyleRef = useRef(popupStyle);
   const [isLoading, setIsLoading] = useState(false);
@@ -185,16 +292,30 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
   const [translationError, setTranslationError] = useState('');
   const [translationRevision, setTranslationRevision] = useState(0);
   const [selectedTagIds, setSelectedTagIds] = useState<Set<string>>(new Set());
+  const [selectedMutedIds, setSelectedMutedIds] = useState<Set<string>>(new Set());
+  const selectionAnchorRef = useRef<{ anchorId: string | null; baseIds: Set<string> }>({
+    anchorId: null,
+    baseIds: new Set(),
+  });
   const [mutedTags, setMutedTags] = useState<MutedPromptTag[]>([]);
   const mutedIdRef = useRef(0);
   const [tagInput, setTagInput] = useState('');
   const [tagComposing, setTagComposing] = useState(false);
-  const [insertionIndex, setInsertionIndex] = useState<number | null>(null);
-  const [editingTag, setEditingTag] = useState<{ id: string; start: number; end: number } | null>(null);
+  const [insertTarget, setInsertTarget] = useState<TagInsertTarget | null>(null);
+  const [editingTag, setEditingTag] = useState<{ id: string; start: number; end: number; token: PromptTagToken } | null>(null);
+  const [dragSource, setDragSource] = useState<PromptDragSource | null>(null);
+  const [dropTarget, setDropTarget] = useState<PromptDropTarget | null>(null);
+  const dragSourceRef = useRef<PromptDragSource | null>(null);
   const [clearActionState, setClearActionState] = useState<'cleared' | 'undone' | null>(null);
   // 清空与整理共用一次性撤销状态，按钮只在对应操作之后显示撤销。
   const [undoableAction, setUndoableAction] = useState<'clear' | 'tidy' | 'proofread'>('clear');
-  const historyRef = useRef({ value, past: [] as string[], future: [] as string[], typedAt: 0 });
+  const historyRef = useRef({
+    value,
+    mutedTags: [] as MutedPromptTag[],
+    past: [] as PromptHistoryEntry[],
+    future: [] as PromptHistoryEntry[],
+    typedAt: 0,
+  });
   const neutralGroupsRef = useRef({ value, groups: [] as Array<{ start: number; end: number }> });
   const [, refreshHistory] = useState(0);
   const editable = !disabled && !readOnly;
@@ -209,6 +330,10 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
     setTarget(null);
     setActiveIndex(-1);
     setIsLoading(false);
+    completionCategoryRef.current = 'all';
+    setCompletionCategory('all');
+    setCompletionArtistPrefix(false);
+    lastCompletionRef.current = null;
   }, []);
   const parsedTokens = useMemo(() => tagAssistEnabled ? parsePromptTags(value) : [], [tagAssistEnabled, value]);
   const promptTokens = useMemo(() => {
@@ -239,7 +364,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
       return { ...token, chinese: cached.get(token.lookupTag)?.chinese, source: cached.get(token.lookupTag)?.source || 'missing' as const };
     });
   }, [promptTokens, translations]);
-  const draftTokens = useMemo(() => tagAssistEnabled && showTranslations && (editingTag || insertionIndex !== null) ? parsePromptTags(tagInput).filter(token => !isLibraryOnlyQuery(token.lookupTag)) : [], [tagAssistEnabled, showTranslations, editingTag, insertionIndex, tagInput]);
+  const draftTokens = useMemo(() => tagAssistEnabled && showTranslations && (editingTag || insertTarget !== null) ? parsePromptTags(tagInput).filter(token => !isLibraryOnlyQuery(token.lookupTag)) : [], [tagAssistEnabled, showTranslations, editingTag, insertTarget, tagInput]);
   const [draftTranslations, setDraftTranslations] = useState<PromptTagTranslation[]>([]);
   const draftTranslationMap = useMemo(() => new Map([...translations, ...draftTranslations].filter(item => item.chinese).map(item => [item.lookupTag, item.chinese])), [translations, draftTranslations]);
   const draftChinese = draftTokens.map(token => isNativePromptText(token.displayTag) ? token.displayTag : draftTranslationMap.get(token.lookupTag) || t('待翻译')).join(', ') || t('待翻译');
@@ -278,60 +403,127 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
       <Info aria-hidden="true" className="h-3.5 w-3.5" />
     </button>;
   };
-  const selectUnitWithKeyboard = (event: React.KeyboardEvent<HTMLElement>) => {
+  const getUnitSpanAt = (tokens: readonly PromptTagToken[], index: number): [number, number] => {
+    const groupId = tokens[index]?.groupId;
+    if (!groupId) return [index, index];
+    let start = index;
+    let end = index;
+    while (start > 0 && tokens[start - 1].groupId === groupId) start--;
+    while (end + 1 < tokens.length && tokens[end + 1].groupId === groupId) end++;
+    return [start, end];
+  };
+  const selectTagUnit = (unitIds: readonly string[], shiftKey: boolean) => {
+    if (!unitIds.length) return;
+    setSelectedTagIds(current => {
+      const anchorId = selectionAnchorRef.current.anchorId;
+      const anchorIndex = shiftKey && anchorId ? promptTokens.findIndex(token => token.id === anchorId) : -1;
+      const targetIndex = promptTokens.findIndex(token => token.id === unitIds[0]);
+
+      if (shiftKey && anchorIndex >= 0 && targetIndex >= 0) {
+        const [anchorStart, anchorEnd] = getUnitSpanAt(promptTokens, anchorIndex);
+        const [targetStart, targetEnd] = getUnitSpanAt(promptTokens, targetIndex);
+        const rangeStart = Math.min(anchorStart, targetStart);
+        const rangeEnd = Math.max(anchorEnd, targetEnd);
+        const validIds = new Set(promptTokens.map(token => token.id));
+        const next = new Set([...selectionAnchorRef.current.baseIds].filter(id => validIds.has(id)));
+        for (let i = rangeStart; i <= rangeEnd; i++) next.add(promptTokens[i].id);
+        return next;
+      }
+
+      const allSelected = unitIds.every(id => current.has(id));
+      const next = new Set(current);
+      unitIds.forEach(id => (allSelected ? next.delete(id) : next.add(id)));
+      if (!allSelected) {
+        selectionAnchorRef.current = { anchorId: unitIds[0], baseIds: new Set(next) };
+      } else {
+        const remainingAnchor = anchorId && !unitIds.includes(anchorId) && next.has(anchorId)
+          ? anchorId
+          : [...next].at(-1) ?? null;
+        selectionAnchorRef.current = { anchorId: remainingAnchor, baseIds: new Set(next) };
+      }
+      return next;
+    });
+  };
+  const selectUnitWithKeyboard = (event: React.KeyboardEvent<HTMLElement>, unitIds: readonly string[]) => {
     if (event.target === event.currentTarget && !event.nativeEvent.isComposing && (event.key === 'Enter' || event.key === ' ')) {
-      event.preventDefault(); event.currentTarget.click();
+      event.preventDefault();
+      selectTagUnit(unitIds, event.shiftKey);
     }
   };
 
   useEffect(() => {
     if (historyRef.current.value === value) return;
-    historyRef.current = { value, past: [], future: [], typedAt: 0 };
+    historyRef.current = { value, mutedTags: [], past: [], future: [], typedAt: 0 };
     setClearActionState(null);
     neutralGroupsRef.current = { value, groups: [] };
+    selectionAnchorRef.current = { anchorId: null, baseIds: new Set() };
     setSelectedTagIds(new Set());
+    setSelectedMutedIds(new Set());
     setMutedTags([]);
     setTagInput('');
-    setInsertionIndex(null);
+    setInsertTarget(null);
     setEditingTag(null);
+    dragSourceRef.current = null;
+    setDragSource(null);
+    setDropTarget(null);
     closeSuggestions();
     refreshHistory(revision => revision + 1);
   }, [value, closeSuggestions]);
 
-  const commitValue = (next: string, typing = false) => {
-    if (!editable || next === value) return;
-    setInsertionIndex(null);
+  const commitState = (
+    nextValue: string,
+    nextMuted: MutedPromptTag[],
+    options: { typing?: boolean; keepInsertTarget?: boolean } = {},
+  ) => {
+    if (!editable) return;
+    const valueChanged = nextValue !== value;
+    const mutedChanged = nextMuted !== mutedTags;
+    if (!valueChanged && !mutedChanged) return;
+    if (!options.keepInsertTarget) setInsertTarget(null);
     setEditingTag(null);
     setClearActionState(null);
-    if (neutralGroupsRef.current.value !== next) neutralGroupsRef.current = { value: next, groups: [] };
+    if (neutralGroupsRef.current.value !== nextValue) neutralGroupsRef.current = { value: nextValue, groups: [] };
     const history = historyRef.current;
     const now = Date.now();
-    if (!typing || now - history.typedAt > 800 || !history.past.length || history.future.length) {
-      history.past.push(value);
+    if (!options.typing || mutedChanged || now - history.typedAt > 800 || !history.past.length || history.future.length) {
+      history.past.push({ value, mutedTags });
       if (history.past.length > 100) history.past.shift();
     }
     history.future = [];
-    history.value = next;
-    history.typedAt = typing ? now : 0;
-    onValueChange(next);
+    history.value = nextValue;
+    history.mutedTags = nextMuted;
+    history.typedAt = options.typing && !mutedChanged ? now : 0;
+    if (mutedChanged) setMutedTags(nextMuted);
+    if (valueChanged) onValueChange(nextValue);
     refreshHistory(revision => revision + 1);
+  };
+
+  const commitValue = (next: string, typing = false, keepInsertTarget = false) => {
+    commitState(next, mutedTags, { typing, keepInsertTarget });
   };
 
   const moveHistory = (redo = false) => {
     if (!editable) return false;
     const history = historyRef.current;
-    const next = (redo ? history.future : history.past).pop();
-    if (next === undefined) return false;
-    (redo ? history.past : history.future).push(value);
-    history.value = next;
+    const entry = (redo ? history.future : history.past).pop();
+    if (entry === undefined) return false;
+    (redo ? history.past : history.future).push({ value, mutedTags });
+    history.value = entry.value;
+    history.mutedTags = entry.mutedTags;
     history.typedAt = 0;
     setClearActionState(current => current === 'cleared' && !redo ? 'undone' : current === 'undone' && redo ? 'cleared' : null);
-    neutralGroupsRef.current = { value: next, groups: [] };
+    neutralGroupsRef.current = { value: entry.value, groups: [] };
+    selectionAnchorRef.current = { anchorId: null, baseIds: new Set() };
     setSelectedTagIds(new Set());
+    setSelectedMutedIds(new Set());
+    setMutedTags(entry.mutedTags);
     setTagInput('');
-    setInsertionIndex(null);
+    setInsertTarget(null);
     setEditingTag(null);
-    onValueChange(next);
+    dragSourceRef.current = null;
+    setDragSource(null);
+    setDropTarget(null);
+    if (entry.value !== value) onValueChange(entry.value);
     refreshHistory(revision => revision + 1);
     return true;
   };
@@ -412,11 +604,9 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
     const el = textareaRef.current;
     if (!el || !inputAutoHeight) return;
     fittingInputRef.current = true;
-    el.style.maxHeight = resolvedAutoHeightMax;
-    el.style.height = 'auto';
-    const min = parseFloat(getComputedStyle(el).minHeight) || 40;
-    const max = parseFloat(getComputedStyle(el).maxHeight) || Infinity;
-    el.style.height = `${Math.min(max, Math.max(min, el.scrollHeight))}px`;
+    fitElementAutoHeight(el, resolvedAutoHeightMax, {
+      compensateWhenAboveViewport: document.activeElement !== el,
+    });
     requestAnimationFrame(() => { fittingInputRef.current = false; });
   }, [inputAutoHeight, resolvedAutoHeightMax]);
 
@@ -424,11 +614,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
     const el = tagListRef.current;
     if (!el || !translationAutoHeight) return;
     fittingTranslationRef.current = true;
-    el.style.maxHeight = resolvedAutoHeightMax;
-    el.style.height = 'auto';
-    const min = parseFloat(getComputedStyle(el).minHeight) || 40;
-    const max = parseFloat(getComputedStyle(el).maxHeight) || Infinity;
-    el.style.height = `${Math.min(max, Math.max(min, el.scrollHeight))}px`;
+    fitElementAutoHeight(el, resolvedAutoHeightMax);
     requestAnimationFrame(() => { fittingTranslationRef.current = false; });
   }, [translationAutoHeight, resolvedAutoHeightMax]);
 
@@ -479,15 +665,16 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
 
   const clearSelection = () => {
     neutralGroupsRef.current.groups = [];
+    selectionAnchorRef.current = { anchorId: null, baseIds: new Set() };
     setSelectedTagIds(new Set());
+    setSelectedMutedIds(new Set());
   };
   const clearPrompt = () => {
-    if (!editable || !value) return;
+    if (!editable || (!value && !mutedTags.length)) return;
     clearSelection();
-    setMutedTags([]);
     setTagInput('');
     closeSuggestions();
-    commitValue('');
+    commitState('', []);
     setClearActionState('cleared');
     setUndoableAction('clear');
     textareaRef.current?.focus();
@@ -495,21 +682,32 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
   const applyPromptChange = (next: string, action: 'tidy' | 'proofread') => {
     if (!editable || next === value) return;
     clearSelection();
-    setMutedTags([]);
     setTagInput('');
     closeSuggestions();
-    commitValue(next);
+    commitState(next, []);
     setClearActionState('cleared');
     setUndoableAction(action);
   };
   const applyTidy = (next: string) => applyPromptChange(next, 'tidy');
   const applyProofread = (next: string) => applyPromptChange(next, 'proofread');
+  const toggleMutedSelection = (id: string) => {
+    setSelectedMutedIds(current => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
   const deleteSelected = () => {
-    if (!editable || !selectedTokens.length) return;
-    commitValue(removePromptTagTokens(value, selectedTokens));
+    if (!editable || (!selectedTokens.length && !selectedMutedIds.size)) return;
+    const nextValue = selectedTokens.length ? removePromptTagTokens(value, selectedTokens) : value;
+    const nextMuted = selectedMutedIds.size
+      ? mutedTags.filter(item => !selectedMutedIds.has(item.id))
+      : mutedTags;
+    commitState(nextValue, nextMuted);
     clearSelection();
   };
-  // 暂时屏蔽：选中 Tag 后直接从提示词移出，在翻译区原位留一条虚线胶囊供点按恢复。
+  // 暂时屏蔽：选中 Tag 后从提示词移出，在翻译区原位留一条虚线胶囊；可点选后恢复或彻底删除。
   const muteSelected = () => {
     if (!editable || !selectedTokens.length) return;
     const groups = new Map<string, PromptTagToken[]>();
@@ -520,6 +718,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
       const end = first.groupEnd ?? last.end ?? start;
       const before = promptTokens.filter(token => (token.groupEnd ?? token.end ?? 0) <= start).at(-1);
       const after = promptTokens.find(token => (token.groupStart ?? token.start ?? 0) >= end);
+      const firstIndex = promptTokens.findIndex(token => token.id === first.id);
       const chinese = members.map(member => currentTranslations.find(item => item.id === member.id)?.chinese).filter(Boolean).join(', ');
       return {
         id: `muted-${mutedIdRef.current++}`,
@@ -529,74 +728,137 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
         tags: members.map(member => member.lookupTag),
         beforeTag: before?.lookupTag,
         afterTag: after?.lookupTag,
+        originalIndex: firstIndex >= 0 ? firstIndex : undefined,
       };
     }).filter(item => item.raw.trim());
     if (!muted.length) return;
     const next = removePromptTagTokens(value, selectedTokens);
     if (next === value) return;
-    commitValue(next);
-    setMutedTags(current => [...current.filter(item => !muted.some(added => added.raw === item.raw)), ...muted]);
+    commitState(next, [...mutedTags, ...muted]);
     clearSelection();
   };
-  const unmuteTag = (id: string) => {
-    if (!editable) return;
-    const item = mutedTags.find(entry => entry.id === id);
-    if (!item || value.includes(item.raw)) return;
-    const tokens = parsePromptTags(value);
-    const afterToken = item.afterTag ? tokens.find(token => token.lookupTag === item.afterTag) : undefined;
-    const beforeToken = item.beforeTag ? [...tokens].reverse().find(token => token.lookupTag === item.beforeTag) : undefined;
-    const offset = afterToken ? afterToken.groupStart ?? afterToken.start ?? value.length
-      : beforeToken ? beforeToken.groupEnd ?? beforeToken.end ?? value.length
-        : value.length;
-    const { value: next } = insertPromptText(value, offset, item.raw);
-    if (next === value) return;
-    // 恢复项保留记录而不删除：撤销这次恢复会回到被屏蔽的状态，胶囊可再次显示并恢复原文。
-    commitValue(next);
+  const unmuteTagsByIds = (ids: readonly string[]) => {
+    if (!editable || !ids.length) return;
+    const idSet = new Set(ids);
+    const targets = mutedTags.filter(entry => idSet.has(entry.id));
+    if (!targets.length) return;
+    let nextValue = value;
+    for (const item of targets) {
+      const tokens = parsePromptTags(nextValue);
+      const afterToken = item.afterTag ? tokens.find(token => token.lookupTag === item.afterTag) : undefined;
+      const beforeToken = item.beforeTag ? [...tokens].reverse().find(token => token.lookupTag === item.beforeTag) : undefined;
+      const fallbackToken = item.originalIndex !== undefined ? tokens[item.originalIndex] : undefined;
+      const offset = afterToken ? afterToken.groupStart ?? afterToken.start ?? nextValue.length
+        : beforeToken ? beforeToken.groupEnd ?? beforeToken.end ?? nextValue.length
+          : fallbackToken ? fallbackToken.groupStart ?? fallbackToken.start ?? nextValue.length
+            : nextValue.length;
+      nextValue = insertPromptText(nextValue, offset, item.raw).value;
+    }
+    const nextMuted = mutedTags.filter(entry => !idSet.has(entry.id));
+    commitState(nextValue, nextMuted);
+    clearSelection();
   };
-  // 文本里已带回屏蔽原文（粘贴或撤销）时不重复显示恢复入口，但保留记录供再次撤销后使用。
-  const visibleMutedTags = mutedTags.filter(item => !value.includes(item.raw));
-  const insertTags = (text: string) => {
-    const addition = text.trim();
+  const unmuteSelected = () => unmuteTagsByIds([...selectedMutedIds]);
+  const visibleMutedTags = mutedTags;
+  const resolveInsertOffset = (targetSlot: TagInsertTarget | null): number => {
+    if (!targetSlot) return value.length;
+    if (targetSlot.kind === 'top') {
+      const token = promptTokens[targetSlot.index];
+      const previous = promptTokens[targetSlot.index - 1];
+      return token ? (token.groupId && token.groupId !== previous?.groupId ? token.groupStart : token.start) ?? value.length : value.length;
+    }
+    const members = promptTokens.filter(token => token.groupId === targetSlot.groupId);
+    if (!members.length) return value.length;
+    if (targetSlot.memberIndex < members.length) {
+      return members[targetSlot.memberIndex].start ?? value.length;
+    }
+    return members[members.length - 1].end ?? value.length;
+  };
+  const insertTagsAtTarget = (
+    text: string,
+    targetSlot: TagInsertTarget | null,
+    options: { keepOpen?: boolean; trailingComma?: boolean } = {},
+  ) => {
+    const addition = normalizeChineseCommas(text).trim();
     if (!editable || !addition) return;
-    const token = insertionIndex === null ? undefined : promptTokens[insertionIndex];
-    const previous = insertionIndex === null ? undefined : promptTokens[insertionIndex - 1];
-    const offset = token ? (token.groupId && token.groupId !== previous?.groupId ? token.groupStart : token.start) ?? value.length : value.length;
-    const { value: next, start } = insertPromptText(value, offset, addition);
-    commitValue(next);
-    setInsertionIndex(null);
+    const offset = resolveInsertOffset(targetSlot);
+    const { value: next, start } = insertPromptText(value, offset, addition, { trailingComma: options.trailingComma });
+    const addedCount = Math.max(1, parsePromptTags(addition).length);
+    commitValue(next, false, Boolean(options.keepOpen));
     setTagInput('');
     closeSuggestions();
     clearSelection();
+    if (options.keepOpen && targetSlot) {
+      const nextTokens = parsePromptTags(next);
+      if (targetSlot.kind === 'top') {
+        setInsertTarget({ kind: 'top', index: Math.min(nextTokens.length, targetSlot.index + addedCount) });
+      } else {
+        const updatedToken = nextTokens.find(token => token.start !== undefined && token.start >= start);
+        if (updatedToken?.groupId) {
+          setInsertTarget({ kind: 'group', groupId: updatedToken.groupId, memberIndex: targetSlot.memberIndex + addedCount });
+        } else {
+          setInsertTarget({ kind: 'top', index: nextTokens.length });
+        }
+      }
+      requestAnimationFrame(() => tagInputRef.current?.focus());
+    } else {
+      setInsertTarget(null);
+    }
     return { value: next, start };
   };
-  const finishTagInput = (text: string) => {
+  const insertTags = (text: string) => insertTagsAtTarget(text, insertTarget);
+  const finishTagInput = (text: string, options: { keepOpen?: boolean; trailingComma?: boolean; deleteOnEmptyEdit?: boolean } = {}) => {
     let committed: { value: string; start: number } | undefined;
     if (editingTag) {
-      const replacement = text.trim();
+      const replacement = normalizeChineseCommas(text).trim();
       if (replacement) {
         const next = value.slice(0, editingTag.start) + replacement + value.slice(editingTag.end);
         commitValue(next);
         committed = { value: next, start: editingTag.start };
+      } else if (options.deleteOnEmptyEdit) {
+        const next = removePromptTagTokens(value, [editingTag.token]);
+        if (next !== value) {
+          commitValue(next);
+          committed = { value: next, start: editingTag.start };
+        }
       }
-    } else committed = insertTags(text);
-    setTagInput('');
-    setInsertionIndex(null);
-    setEditingTag(null);
-    closeSuggestions();
+      setTagInput('');
+      setInsertTarget(null);
+      setEditingTag(null);
+      closeSuggestions();
+      return committed;
+    }
+    if (!text.trim()) {
+      setTagInput('');
+      setInsertTarget(null);
+      setEditingTag(null);
+      closeSuggestions();
+      return undefined;
+    }
+    committed = insertTagsAtTarget(text, insertTarget, {
+      keepOpen: options.keepOpen,
+      trailingComma: options.trailingComma,
+    });
+    if (!options.keepOpen) {
+      setTagInput('');
+      setInsertTarget(null);
+      setEditingTag(null);
+      closeSuggestions();
+    }
     return committed;
   };
   const editTag = (item: PromptTagToken) => {
     if (!editable || item.start === undefined || item.end === undefined) return;
     const raw = value.slice(item.start, item.end);
     // 正文可能与 artist: 或数值权重前缀重名，只替换真正的词。
-    const prefix = raw.match(/^[{\[\s]*(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)::\s*)?(?:\(?artists?\s*:\s*)?/i)?.[0] || '';
+    const prefix = raw.match(/^[{\[\s]*(?:(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+))?::\s*)?(?:\(?artists?\s*:\s*)?/i)?.[0] || '';
     const contentOffset = raw.indexOf(item.displayTag, prefix.length);
     if (contentOffset < 0) return;
     closeSuggestions();
     clearSelection();
-    setInsertionIndex(null);
+    setInsertTarget(null);
     setTagInput(item.displayTag);
-    setEditingTag({ id: item.id, start: item.start + contentOffset, end: item.start + contentOffset + item.displayTag.length });
+    setEditingTag({ id: item.id, start: item.start + contentOffset, end: item.start + contentOffset + item.displayTag.length, token: item });
     requestAnimationFrame(() => { tagInputRef.current?.focus(); tagInputRef.current?.select(); });
   };
   const copySelection = (event: React.ClipboardEvent, cut = false) => {
@@ -636,7 +898,18 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
       const next = new Set([...current].filter(id => validIds.has(id)));
       return next.size === current.size ? current : next;
     });
-  }, [promptTokens, selectedTagIds]);
+    const validMutedIds = new Set(mutedTags.map(item => item.id));
+    setSelectedMutedIds(current => {
+      const next = new Set([...current].filter(id => validMutedIds.has(id)));
+      return next.size === current.size ? current : next;
+    });
+    if (selectionAnchorRef.current.anchorId && !validIds.has(selectionAnchorRef.current.anchorId)) {
+      selectionAnchorRef.current.anchorId = null;
+    }
+    if (selectionAnchorRef.current.baseIds.size) {
+      selectionAnchorRef.current.baseIds = new Set([...selectionAnchorRef.current.baseIds].filter(id => validIds.has(id)));
+    }
+  }, [promptTokens, selectedTagIds, mutedTags]);
 
   const commitWeightInput = () => {
     if (!editable || weightKind !== 'numeric' || !weightInputEdited) return;
@@ -713,19 +986,27 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
     if (!editable || !tagAssistEnabled || !showTranslations) {
       setEditingTag(null);
       setTagInput('');
-      setInsertionIndex(null);
+      setInsertTarget(null);
+      dragSourceRef.current = null;
+      setDragSource(null);
+      setDropTarget(null);
       if (!editable || completionSource === 'tag') closeSuggestions();
     }
   }, [editable, completionSource, tagAssistEnabled, showTranslations, closeSuggestions]);
 
-  const refreshSuggestions = useCallback((nextValue = value, caret = textareaRef.current?.selectionStart ?? 0, source: 'prompt' | 'tag' = 'prompt') => {
+  const refreshSuggestions = useCallback((
+    nextValue = value,
+    caret = textareaRef.current?.selectionStart ?? 0,
+    source: 'prompt' | 'tag' = 'prompt',
+    options?: { category?: CompletionCategoryId; immediate?: boolean },
+  ) => {
     if (!completionEnabled || !editable || composingRef.current) return;
     if (blurTimerRef.current !== null) window.clearTimeout(blurTimerRef.current);
     if (searchTimerRef.current !== null) window.clearTimeout(searchTimerRef.current);
     blurTimerRef.current = null;
     searchTimerRef.current = null;
     // 同一输入框继续输入时保留旧候选，仅让旧查询失效，等完整新结果到达再替换。
-    if (source !== completionSource) setSuggestions([]);
+    if (source !== completionSource || options?.immediate) setSuggestions([]);
     setCompletionSource(source);
     const nextTarget = findCompletionTarget(nextValue, caret);
     setTarget(nextTarget);
@@ -735,25 +1016,70 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
     if (!nextTarget) {
       setSuggestions([]);
       setIsLoading(false);
+      completionCategoryRef.current = 'all';
+      setCompletionCategory('all');
+      setCompletionArtistPrefix(false);
+      lastCompletionRef.current = null;
       return;
     }
 
-    setIsLoading(true);
-    searchTimerRef.current = window.setTimeout(() => {
-      searchTimerRef.current = null;
-      const artistPrefix = /artists?:\s*$/i.test(nextValue.slice(0, nextTarget.replaceStart)) || source === 'tag' && editingTag && /artists?:\s*$/i.test(value.slice(0, editingTag.start));
-      const personal: PromptSuggestion[] = (personalLibrary && !artistPrefix ? searchLibraryEntries(personalLibrary.chains, nextTarget.query, libraryField) : []).map(entry => ({
+    lastCompletionRef.current = { value: nextValue, caret, source };
+    const artistPrefix = /artists?:\s*$/i.test(nextValue.slice(0, nextTarget.replaceStart))
+      || Boolean(source === 'tag' && editingTag && /artists?:\s*$/i.test(value.slice(0, editingTag.start)));
+    setCompletionArtistPrefix(artistPrefix);
+
+    const libraryOnly = isLibraryOnlyQuery(nextTarget.query);
+    const requestedCategory = options?.category ?? completionCategoryRef.current;
+    const effective: CompletionCategoryId = libraryOnly || !tagAssistEnabled
+      ? 'library'
+      : artistPrefix
+        ? 'artist'
+        : requestedCategory === 'library' && !personalLibrary
+          ? 'all'
+          : requestedCategory;
+
+    const runSearch = () => {
+      const personal: PromptSuggestion[] = (personalLibrary && !artistPrefix && (effective === 'all' || effective === 'library')
+        ? searchLibraryEntries(personalLibrary.chains, nextTarget.query, libraryField)
+        : []
+      ).map(entry => ({
         name: entry.name, chinese: libraryFieldText(entry, libraryField), category: -1, categoryLabel: t(librarySectionOf(entry) === 'saved' ? '组合' : librarySectionOf(entry) === 'originals' ? '原文' : '片段'), postCount: 0, isNovelAI: false, libraryEntry: entry,
       }));
-      void (tagAssistEnabled && !isLibraryOnlyQuery(nextTarget.query) ? searchTagDictionary(nextTarget.query) : Promise.resolve([])).then(results => {
-        if (requestId === requestIdRef.current) setSuggestions([...personal, ...results]);
+
+      if (effective === 'library') {
+        if (requestId === requestIdRef.current) {
+          setSuggestions(personal);
+          setIsLoading(false);
+        }
+        return;
+      }
+
+      const categoryDef = COMPLETION_CATEGORIES.find(item => item.id === effective);
+      const searchPromise = effective === 'all'
+        ? searchTagDictionary(nextTarget.query)
+        : searchTagDictionary(nextTarget.query, 20, { categories: categoryDef?.categories });
+
+      void searchPromise.then(results => {
+        if (requestId === requestIdRef.current) {
+          setSuggestions(effective === 'all' ? [...personal, ...results] : results);
+        }
       }).catch(error => {
-        if (requestId === requestIdRef.current) setSuggestions(personal);
+        if (requestId === requestIdRef.current) setSuggestions(effective === 'all' ? personal : []);
         console.warn('Tag autocomplete search failed:', error);
       }).finally(() => {
         if (requestId === requestIdRef.current) setIsLoading(false);
       });
-    }, 80);
+    };
+
+    setIsLoading(true);
+    if (options?.immediate) {
+      runSearch();
+    } else {
+      searchTimerRef.current = window.setTimeout(() => {
+        searchTimerRef.current = null;
+        runSearch();
+      }, 80);
+    }
   }, [editable, tagAssistEnabled, completionEnabled, personalLibrary, libraryField, value, editingTag, completionSource]);
 
   const selectSuggestion = (suggestion: PromptSuggestion) => {
@@ -787,10 +1113,43 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
     });
   };
 
-  const isOpen = completionEnabled && editable && (completionSource === 'prompt' || showTranslations) && Boolean(target && (suggestions.length > 0 || isLoading));
+  const libraryOnly = Boolean(target && isLibraryOnlyQuery(target.query));
+  const availableCategories = useMemo(() => {
+    if (libraryOnly || !tagAssistEnabled) return COMPLETION_CATEGORIES.filter(item => item.id === 'library');
+    if (completionArtistPrefix) return COMPLETION_CATEGORIES.filter(item => item.id === 'artist');
+    return COMPLETION_CATEGORIES.filter(item => item.id !== 'library' || Boolean(personalLibrary));
+  }, [libraryOnly, tagAssistEnabled, completionArtistPrefix, personalLibrary]);
+  const effectiveCategory: CompletionCategoryId = libraryOnly || !tagAssistEnabled
+    ? 'library'
+    : completionArtistPrefix
+      ? 'artist'
+      : (availableCategories.some(item => item.id === completionCategory) ? completionCategory : 'all');
+  const hasActiveCategoryFilter = effectiveCategory !== 'all' && !libraryOnly && !completionArtistPrefix && tagAssistEnabled;
+
+  const switchCompletionCategory = (nextCategory: CompletionCategoryId) => {
+    if (nextCategory === effectiveCategory) return;
+    completionCategoryRef.current = nextCategory;
+    setCompletionCategory(nextCategory);
+    const ctx = lastCompletionRef.current;
+    if (ctx) refreshSuggestions(ctx.value, ctx.caret, ctx.source, { category: nextCategory, immediate: true });
+    if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
+    categoryTabRefs.current[nextCategory]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  };
+
+  const isOpen = completionEnabled && editable && (completionSource === 'prompt' || showTranslations)
+    && Boolean(target && (suggestions.length > 0 || isLoading || hasActiveCategoryFilter));
   const handleCompletionKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) => {
     if (composingRef.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || !isOpen
       || event.currentTarget !== (completionSource === 'tag' ? tagInputRef.current : textareaRef.current)) return false;
+    if (event.key === 'Tab' && availableCategories.length > 1) {
+      event.preventDefault();
+      event.stopPropagation();
+      const currentIdx = availableCategories.findIndex(item => item.id === effectiveCategory);
+      const step = event.shiftKey ? -1 : 1;
+      const nextCategory = availableCategories[(currentIdx + step + availableCategories.length) % availableCategories.length].id;
+      switchCompletionCategory(nextCategory);
+      return true;
+    }
     if (suggestions.length > 0) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
@@ -817,7 +1176,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
 
   useEffect(() => {
     if (!isOpen) return;
-    const listbox = listboxRef.current;
+    const listbox = listScrollRef.current;
     const option = optionRefs.current[activeIndex];
     if (!listbox || !option) return;
 
@@ -846,7 +1205,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
         top: showUp ? undefined : rect.bottom + 4,
         bottom: showUp ? window.innerHeight - rect.top + 4 : undefined,
         width,
-        maxHeight: 'min(18rem, 42dvh)',
+        maxHeight: 'min(20rem, 45dvh)',
         zIndex: 9999,
       };
       if (Object.entries(next).every(([key, value]) => popupStyleRef.current[key as keyof React.CSSProperties] === value)) return;
@@ -892,16 +1251,133 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
     className={actionButtonClass}>
     {clearUndo ? <Undo2 aria-hidden="true" className="h-4 w-4" /> : <Eraser aria-hidden="true" className="h-4 w-4" />}
   </button>;
+  const isSameInsertTarget = (a: TagInsertTarget | null, b: TagInsertTarget) => {
+    if (!a || a.kind !== b.kind) return false;
+    return a.kind === 'top' && b.kind === 'top'
+      ? a.index === b.index
+      : a.kind === 'group' && b.kind === 'group' && a.groupId === b.groupId && a.memberIndex === b.memberIndex;
+  };
+  const isSameDropTarget = (a: PromptDropTarget | null, b: PromptDropTarget) => {
+    if (!a || a.kind !== b.kind) return false;
+    return a.kind === 'top' && b.kind === 'top'
+      ? a.beforeTokenIndex === b.beforeTokenIndex
+      : a.kind === 'group-member' && b.kind === 'group-member' && a.groupId === b.groupId && a.beforeMemberIndex === b.beforeMemberIndex;
+  };
+  const canDragUnits = editable && !editingTag && !insertTarget;
+  const endDrag = () => {
+    dragSourceRef.current = null;
+    setDragSource(null);
+    setDropTarget(null);
+  };
+  const startDrag = (event: React.DragEvent, source: PromptDragSource, previewText: string) => {
+    if (!canDragUnits) {
+      event.preventDefault();
+      return;
+    }
+    dragSourceRef.current = source;
+    setDragSource(source);
+    event.dataTransfer.effectAllowed = 'move';
+    try { event.dataTransfer.setData('text/plain', previewText); } catch { /* 忽略受限环境 */ }
+  };
+  const acceptDropTarget = (event: React.DragEvent, targetSlot: PromptDropTarget) => {
+    const active = dragSourceRef.current;
+    if (!active || !editable) return;
+    if (active.kind === 'group' && targetSlot.kind === 'group-member') return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = 'move';
+    setDropTarget(current => isSameDropTarget(current, targetSlot) ? current : targetSlot);
+  };
+  const executeDrop = (event: React.DragEvent, targetSlot: PromptDropTarget) => {
+    const active = dragSourceRef.current;
+    if (!active || !editable) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const next = movePromptTagUnits(value, active, targetSlot);
+    if (next !== value) {
+      commitValue(next);
+      clearSelection();
+    }
+    endDrag();
+  };
+  const isAddingAtEnd = insertTarget?.kind === 'top' && insertTarget.index === currentTranslations.length;
+  const handleTagInputChange = (raw: string, caret: number | null) => {
+    if (composingRef.current) {
+      setTagInput(raw);
+      return;
+    }
+    const normalized = normalizeChineseCommas(raw);
+    if (!editingTag && insertTarget) {
+      const split = splitTrailingTopLevelComma(normalized);
+      if (split) {
+        insertTagsAtTarget(split.committed, insertTarget, { keepOpen: true, trailingComma: true });
+        return;
+      }
+    }
+    setTagInput(normalized);
+    if (normalized !== raw && caret !== null) {
+      requestAnimationFrame(() => tagInputRef.current?.setSelectionRange(caret, caret));
+    }
+    refreshSuggestions(normalized, caret ?? normalized.length, 'tag');
+  };
+  const stepInsertTarget = (delta: -1 | 1) => {
+    if (!insertTarget || !promptTokens.length) return;
+    if (insertTarget.kind === 'top') {
+      const nextIdx = Math.max(0, Math.min(promptTokens.length, insertTarget.index + delta));
+      setInsertTarget({ kind: 'top', index: nextIdx });
+    } else {
+      const members = promptTokens.filter(token => token.groupId === insertTarget.groupId);
+      const nextMember = insertTarget.memberIndex + delta;
+      if (nextMember >= 0 && nextMember <= members.length) {
+        setInsertTarget({ kind: 'group', groupId: insertTarget.groupId, memberIndex: nextMember });
+      } else {
+        const groupFirstIdx = promptTokens.findIndex(token => token.groupId === insertTarget.groupId);
+        if (groupFirstIdx >= 0) {
+          setInsertTarget({ kind: 'top', index: nextMember < 0 ? groupFirstIdx : groupFirstIdx + members.length });
+        }
+      }
+    }
+    requestAnimationFrame(() => tagInputRef.current?.focus());
+  };
+  const deletePreviousInInsertMode = () => {
+    if (!editable || !insertTarget) return;
+    if (insertTarget.kind === 'top') {
+      if (insertTarget.index <= 0) return;
+      const targetToken = promptTokens[insertTarget.index - 1];
+      if (!targetToken) return;
+      const next = removePromptTagTokens(value, [targetToken]);
+      if (next !== value) {
+        commitValue(next, false, true);
+        setInsertTarget({ kind: 'top', index: Math.max(0, insertTarget.index - 1) });
+        requestAnimationFrame(() => tagInputRef.current?.focus());
+      }
+      return;
+    }
+    if (insertTarget.memberIndex <= 0) return;
+    const members = promptTokens.filter(token => token.groupId === insertTarget.groupId);
+    const targetToken = members[insertTarget.memberIndex - 1];
+    if (!targetToken) return;
+    const groupStartIdx = promptTokens.findIndex(token => token.groupId === insertTarget.groupId);
+    const next = removePromptTagTokens(value, [targetToken]);
+    if (next !== value) {
+      commitValue(next, false, true);
+      const nextTokens = parsePromptTags(next);
+      const surviving = groupStartIdx >= 0 ? nextTokens[groupStartIdx] : undefined;
+      if (members.length > 1 && surviving?.groupId) {
+        setInsertTarget({ kind: 'group', groupId: surviving.groupId, memberIndex: insertTarget.memberIndex - 1 });
+      } else {
+        setInsertTarget({ kind: 'top', index: Math.max(0, groupStartIdx) });
+      }
+      requestAnimationFrame(() => tagInputRef.current?.focus());
+    }
+  };
   const tagInputField = <span key="tag-input" className="inline-grid min-w-[4ch] max-w-full grid-cols-[minmax(0,1fr)] rounded-md border border-[var(--nai-accent)] bg-[color-mix(in_srgb,var(--nai-accent)_8%,transparent)] font-mono text-micro leading-tight ring-1 ring-inset ring-[color-mix(in_srgb,var(--nai-accent)_35%,transparent)]">
     <span aria-hidden="true" className="invisible min-w-0 whitespace-pre-wrap px-1 py-0.5 [grid-area:1/1] [overflow-wrap:anywhere]">{tagInput + '\u200b'}</span>
-    <textarea ref={tagInputRef} rows={1} cols={1} role="combobox" aria-label={t(editingTag ? '修改提示词' : insertionIndex === currentTranslations.length ? '添加提示词' : '插入提示词')} value={tagInput}
+    <textarea ref={tagInputRef} rows={1} cols={1} role="combobox" aria-label={t(editingTag ? '修改提示词' : isAddingAtEnd ? '添加提示词' : '插入提示词')} value={tagInput}
     aria-autocomplete="list" aria-expanded={isOpen && completionSource === 'tag'}
     aria-controls={isOpen && completionSource === 'tag' ? listboxId : undefined}
     aria-activedescendant={isOpen && completionSource === 'tag' && suggestions[activeIndex] ? `${listboxId}-${activeIndex}` : undefined}
-    onChange={event => {
-      setTagInput(event.target.value);
-      refreshSuggestions(event.target.value, event.target.selectionStart ?? event.target.value.length, 'tag');
-    }}
+    onChange={event => handleTagInputChange(event.target.value, event.target.selectionStart)}
     onFocus={event => {
       composingRef.current = false;
       setTagComposing(false);
@@ -918,41 +1394,100 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
       // Safari 的 compositionend 先于确认中文候选的 Enter 触发，此时只剩 keyCode 229 可识别。
       if (composingRef.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
       if (!(editingTag && event.key === 'Escape') && handleCompletionKeyDown(event)) return;
-      if (event.key === 'Enter') { event.preventDefault(); finishTagInput(tagInput); }
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setTagInput(''); setInsertionIndex(null); setEditingTag(null); closeSuggestions(); }
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        if (editingTag) {
+          finishTagInput(tagInput, { deleteOnEmptyEdit: true });
+        } else if (tagInput.trim()) {
+          finishTagInput(tagInput, { keepOpen: true, trailingComma: true });
+        } else {
+          setTagInput('');
+          setInsertTarget(null);
+          closeSuggestions();
+        }
+        return;
+      }
+      if (event.key === 'Backspace' && !editingTag && insertTarget && !tagInput && event.currentTarget.selectionStart === 0 && event.currentTarget.selectionEnd === 0) {
+        event.preventDefault();
+        deletePreviousInInsertMode();
+        return;
+      }
+      if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !editingTag && insertTarget && !tagInput) {
+        event.preventDefault();
+        stepInsertTarget(event.key === 'ArrowLeft' ? -1 : 1);
+        return;
+      }
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setTagInput(''); setInsertTarget(null); setEditingTag(null); closeSuggestions(); }
     }}
     onCompositionStart={() => { composingRef.current = true; setTagComposing(true); closeSuggestions(); }}
     onCompositionEnd={event => {
       composingRef.current = false;
       setTagComposing(false);
-      if (document.activeElement !== event.currentTarget) finishTagInput(event.currentTarget.value);
-      else refreshSuggestions(event.currentTarget.value, event.currentTarget.selectionStart ?? event.currentTarget.value.length, 'tag');
+      const raw = event.currentTarget.value;
+      const normalized = normalizeChineseCommas(raw);
+      if (document.activeElement !== event.currentTarget) {
+        finishTagInput(normalized);
+        return;
+      }
+      if (!editingTag && insertTarget) {
+        const split = splitTrailingTopLevelComma(normalized);
+        if (split) {
+          insertTagsAtTarget(split.committed, insertTarget, { keepOpen: true, trailingComma: true });
+          return;
+        }
+      }
+      if (normalized !== raw) {
+        const caret = event.currentTarget.selectionStart;
+        setTagInput(normalized);
+        if (caret !== null) requestAnimationFrame(() => tagInputRef.current?.setSelectionRange(caret, caret));
+      }
+      refreshSuggestions(normalized, event.currentTarget.selectionStart ?? normalized.length, 'tag');
     }}
     style={{ font: 'inherit', lineHeight: 'inherit', letterSpacing: 'inherit', color: 'inherit', minHeight: 0, height: '100%', width: '100%', padding: '0.125rem 0.25rem', border: 0, borderRadius: 'inherit', background: 'transparent', boxShadow: 'none', outline: 'none', outlineOffset: 0 }}
     className="min-w-0 resize-none overflow-hidden whitespace-pre-wrap outline-none [grid-area:1/1] [overflow-wrap:anywhere]" />
     {!editingTag && tagInput.trim() && <span className="min-w-0 max-w-full whitespace-pre-wrap px-1 pb-0.5 font-sans text-xs font-medium [grid-area:2/1] [overflow-wrap:anywhere]">{draftChinese}</span>}
   </span>;
-  const insertionAt = (index: number, placement: 'end' | 'edge' | 'inner' = 'end') => {
-    // 插入缝只留窄空白（决策：不显示加号／占位框）。不用 mobile-touch，且词间热区采用绝对定位贴附缝隙，
-    // 避免多行权重组占满整行时，独立 flex 插入缝被挤到下一行独自撑出整行空白。
+  const insertionSlot = (
+    targetSlot: TagInsertTarget,
+    placement: 'end' | 'edge' | 'inner' | 'group-start' | 'group-end',
+    ariaLabel: string,
+  ) => {
+    // 插入缝默认保持克制空白（不常驻加号），悬停/聚焦/拖拽经过时显露细竖线定位光标，不挂 mobile-touch 避免打乱换行。
     if (!editable) return null;
-    if (insertionIndex === index) return placement === 'end' ? tagInputField : null;
+    if (isSameInsertTarget(insertTarget, targetSlot)) return placement === 'end' ? tagInputField : null;
+    const dropSpec: PromptDropTarget = targetSlot.kind === 'top'
+      ? { kind: 'top', beforeTokenIndex: targetSlot.index }
+      : { kind: 'group-member', groupId: targetSlot.groupId, beforeMemberIndex: targetSlot.memberIndex };
+    const isDropActive = isSameDropTarget(dropTarget, dropSpec);
     const slotClass = placement === 'end'
-      ? `prompt-insert-slot inline-flex min-w-3 flex-1 ${currentTranslations.length ? 'min-h-8' : 'min-h-6'}`
+      ? `prompt-insert-slot inline-flex min-w-6 flex-1 items-center ${currentTranslations.length ? 'min-h-8' : 'min-h-6'}`
       : placement === 'inner'
-        ? 'prompt-insert-slot absolute -left-1.5 inset-y-0 z-10 inline-flex w-3 shrink-0'
-        : 'prompt-insert-slot absolute -left-3 inset-y-0 z-10 inline-flex w-3 shrink-0';
-    return <button key={`insert:${index}`} type="button" data-prompt-insert-slot={placement} aria-label={index < currentTranslations.length ? t('插入提示词：位置 {0}', [index + 1]) : t('在末尾插入提示词')}
+        ? 'prompt-insert-slot absolute -left-1.5 inset-y-0 z-10 inline-flex w-3 shrink-0 items-center justify-center'
+        : placement === 'group-start'
+          ? 'prompt-insert-slot relative -mx-1 my-0.5 inline-flex w-2.5 shrink-0 self-stretch items-center justify-center'
+          : placement === 'group-end'
+            ? 'prompt-insert-slot relative -mx-1 my-0.5 inline-flex w-2.5 shrink-0 self-stretch items-center justify-center'
+            : 'prompt-insert-slot absolute -left-2.5 inset-y-0 z-10 inline-flex w-3 shrink-0 items-center justify-center';
+    const showEmptyHint = placement === 'end' && currentTranslations.length === 0 && visibleMutedTags.length === 0;
+    return <button key={`insert:${targetSlot.kind === 'top' ? targetSlot.index : `${targetSlot.groupId}:${targetSlot.memberIndex}`}`}
+      type="button"
+      data-prompt-insert-slot={placement}
+      data-drop-active={isDropActive ? 'true' : undefined}
+      aria-label={ariaLabel}
       onMouseDown={event => { if (!editingTag) event.preventDefault(); event.stopPropagation(); }}
       onDoubleClick={event => event.stopPropagation()}
+      onDragOver={event => acceptDropTarget(event, dropSpec)}
+      onDrop={event => executeDrop(event, dropSpec)}
       onClick={event => {
         event.stopPropagation(); closeSuggestions();
         setEditingTag(null);
-        setInsertionIndex(index);
+        setInsertTarget(targetSlot);
         requestAnimationFrame(() => tagInputRef.current?.focus());
       }}
       style={{ outline: 'none' }}
-      className={`${slotClass} cursor-text rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--nai-accent)]`} />;
+      className={`${slotClass} cursor-text rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--nai-accent)]`}>
+      {showEmptyHint && <span className="pointer-events-none select-none text-xs text-gray-400 dark:text-gray-500">{t('添加提示词…')}</span>}
+    </button>;
   };
   const libraryAction = personalLibrary && promptLibraryActions !== false
     ? <PromptLibraryFieldActions value={value} onText={commitValue} field={libraryField} disabled={!editable} mode={promptLibraryActions === 'save' ? 'save' : 'both'} />
@@ -989,9 +1524,18 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
       if (!tagAssistEnabled || !showTranslations) return;
       if ((event.ctrlKey || event.metaKey) && !field && key === 'a') {
         event.preventDefault();
-        setSelectedTagIds(new Set(promptTokens.map(token => token.id)));
+        const allIds = new Set(promptTokens.map(token => token.id));
+        selectionAnchorRef.current = { anchorId: promptTokens[0]?.id ?? null, baseIds: new Set(allIds) };
+        setSelectedTagIds(allIds);
+        setSelectedMutedIds(new Set(mutedTags.map(item => item.id)));
       }
-      if (event.key === 'Escape' && selectedTagIds.size > 0) { event.preventDefault(); event.stopPropagation(); clearSelection(); }
+      if (!field && editable && (event.key === 'Delete' || event.key === 'Backspace') && (selectedTokens.length > 0 || selectedMutedIds.size > 0)) {
+        event.preventDefault();
+        event.stopPropagation();
+        deleteSelected();
+        return;
+      }
+      if (event.key === 'Escape' && (selectedTagIds.size > 0 || selectedMutedIds.size > 0)) { event.preventDefault(); event.stopPropagation(); clearSelection(); }
     }}>
       {clearActionSlotRef && clearActionTarget ? createPortal((libraryAction || tidyAction || copyAction) ? <span className="flex items-center gap-1">{promptActions}</span> : promptActions, clearActionTarget) : <div className="mb-1 flex justify-end gap-1">{promptActions}</div>}
       {librarySelection && <PromptLibraryChooser value={value} onText={commitValue} field={libraryField} initialEntry={librarySelection.entry} completion={librarySelection.edit} onClose={() => setLibrarySelection(null)} />}
@@ -1010,9 +1554,15 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
         aria-controls={completionEnabled && isOpen && completionSource === 'prompt' ? listboxId : undefined}
         aria-activedescendant={completionEnabled && isOpen && completionSource === 'prompt' && suggestions[activeIndex] ? `${listboxId}-${activeIndex}` : undefined}
         onChange={(event) => {
-          commitValue(event.target.value, true);
+          const raw = event.target.value;
+          const next = (!tagAssistEnabled || composingRef.current) ? raw : normalizeChineseCommas(raw);
+          const caret = event.target.selectionStart;
+          commitValue(next, true);
           clearSelection();
-          if (completionEnabled) refreshSuggestions(event.target.value, event.target.selectionStart);
+          if (next !== raw && caret !== null) {
+            requestAnimationFrame(() => textareaRef.current?.setSelectionRange(caret, caret));
+          }
+          if (completionEnabled) refreshSuggestions(next, caret ?? next.length);
         }}
         onFocus={(event) => {
           composingRef.current = false;
@@ -1045,11 +1595,18 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
         }}
         onCompositionEnd={(event) => {
           composingRef.current = false;
-          if (completionEnabled) refreshSuggestions(event.currentTarget.value, event.currentTarget.selectionStart);
+          const raw = event.currentTarget.value;
+          const next = tagAssistEnabled ? normalizeChineseCommas(raw) : raw;
+          const caret = event.currentTarget.selectionStart;
+          if (next !== raw) {
+            commitValue(next, true);
+            if (caret !== null) requestAnimationFrame(() => textareaRef.current?.setSelectionRange(caret, caret));
+          }
+          if (completionEnabled) refreshSuggestions(next, caret ?? next.length);
           onCompositionEnd?.(event);
         }}
       />
-      {hasHighlight && <div ref={highlightRef} aria-hidden="true" data-prompt-highlight-layer className="pointer-events-none absolute overflow-hidden" style={{ WebkitTextFillColor: 'currentColor' }}>
+      {hasHighlight && <div ref={highlightRef} aria-hidden="true" data-prompt-highlight-layer className="pointer-events-none absolute overflow-hidden" style={{ WebkitTextFillColor: 'currentColor', overflowAnchor: 'none' }}>
         {/* 保留原生输入与选区，只用同尺寸文字层显示逐段颜色。 */}
         <div ref={highlightTextRef} style={{ boxSizing: 'border-box', overflowWrap: 'break-word' }}>
           {(() => {
@@ -1069,7 +1626,58 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
 
       {libraryInfo && <React.Suspense fallback={null}><PromptTagLibraryInfo target={libraryInfo} onClose={() => setLibraryInfo(null)} /></React.Suspense>}
 
-      {tagAssistEnabled && showTranslations && (currentTranslations.length > 0 || visibleMutedTags.length > 0 || insertionIndex !== null) && (
+      {tagAssistEnabled && showTranslations && (editable || currentTranslations.length > 0 || visibleMutedTags.length > 0 || insertTarget !== null) && (() => {
+        const totalSelectedCount = selectedTokens.length + selectedMutedIds.size;
+        const onlyMutedSelected = selectedMutedIds.size > 0 && selectedTokens.length === 0;
+        const showToolbar = currentTranslations.length > 0 || visibleMutedTags.length > 0 || historyRef.current.past.length > 0;
+        const isDraggingToken = (tokenId: string) => dragSource?.kind === 'token' && dragSource.tokenId === tokenId
+          || (dragSource?.kind === 'selection' && dragSource.tokenIds.includes(tokenId));
+        const isDraggingGroup = (groupId: string, groupMemberIds: string[]) => (dragSource?.kind === 'group' && dragSource.groupId === groupId)
+          || (dragSource?.kind === 'selection' && groupMemberIds.every(id => dragSource.tokenIds.includes(id)));
+        const renderMuteOrRestoreButton = (sizeClass: string, iconClass: string) => onlyMutedSelected ? (
+          <button type="button"
+            aria-label={t("恢复隐藏的 Tag")}
+            title={t("恢复选中的 {0} 个隐藏 Tag", [selectedMutedIds.size])}
+            disabled={!editable}
+            onClick={unmuteSelected}
+            className={`mobile-touch flex ${sizeClass} shrink-0 items-center justify-center rounded-md text-amber-600 transition-colors hover:bg-amber-50 hover:text-amber-700 disabled:opacity-35 dark:text-amber-400 dark:hover:bg-amber-950/40 dark:hover:text-amber-300`}>
+            <Eye aria-hidden="true" className={iconClass} />
+          </button>
+        ) : (
+          <button type="button"
+            aria-label={t("屏蔽选中的 Tag")}
+            title={selectedTokens.length ? t("屏蔽选中的 {0} 个 Tag（可在翻译区点选虚线胶囊恢复或删除）", [selectedTokens.length]) : t("先点选上方 Tag，再点击屏蔽")}
+            disabled={!editable || !selectedTokens.length}
+            onClick={muteSelected}
+            className={`mobile-touch flex ${sizeClass} shrink-0 items-center justify-center rounded-md text-gray-500 transition-colors hover:bg-amber-50 hover:text-amber-600 disabled:opacity-35 dark:text-gray-300 dark:hover:bg-amber-950/40 dark:hover:text-amber-400`}>
+            <EyeOff aria-hidden="true" className={iconClass} />
+          </button>
+        );
+        const renderDeleteButton = (sizeClass: string, iconClass: string) => (
+          <button
+            type="button"
+            aria-label={totalSelectedCount ? t("删除选中的 Tag") : warningTokens.length ? t("选中疑似待删词") : t("删除选中的 Tag")}
+            title={totalSelectedCount ? t("删除选中的 {0} 个 Tag（可撤销）", [totalSelectedCount]) : warningTokens.length ? t("检测到 {0} 处疑似待删词：点击选中，再点一次删除", [warningTokens.length]) : t("先点选上方 Tag，再点击删除")}
+            disabled={!editable || (!totalSelectedCount && !warningTokens.length)}
+            onClick={() => {
+              if (totalSelectedCount) deleteSelected();
+              else if (warningTokens.length) setSelectedTagIds(new Set(warningTokens.map(token => token.id)));
+            }}
+            className={`relative mobile-touch flex ${sizeClass} shrink-0 items-center justify-center rounded-md text-gray-500 transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-35 dark:text-gray-300 dark:hover:bg-red-950/40 dark:hover:text-red-400`}
+          >
+            <Trash2 className={iconClass} aria-hidden="true" />
+            {warningTokens.length > 0 && (
+              <span
+                data-warning-indicator="true"
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 font-mono text-[10px] font-bold leading-none text-white ring-2 ring-white dark:ring-gray-900"
+              >
+                {warningTokens.length}
+              </span>
+            )}
+          </button>
+        );
+        return (
         <div className="prompt-tag-assist appearance-group mt-1 rounded-lg border border-gray-200 bg-gray-50/80 px-2.5 py-2 dark:border-gray-700 dark:bg-gray-900/55" aria-label={t("提示词中文翻译")} tabIndex={0}
           onCopy={event => copySelection(event)} onCut={event => copySelection(event, true)}
           onPaste={event => {
@@ -1078,7 +1686,25 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
             if (text.trim()) { event.preventDefault(); insertTags(text); }
           }}>
           {/* 触屏通过框外把手调高，内容区仍允许滚动传递，鼠标保留原生右下角拖拽。 */}
-          <div ref={tagListRef} data-empty={currentTranslations.length === 0 ? 'true' : 'false'} className={`flex flex-wrap content-start items-start gap-x-3 gap-y-1.5 overflow-y-auto px-3 py-1.5 ${currentTranslations.length ? 'min-h-12' : insertionIndex !== null ? 'min-h-10' : 'min-h-9'} ${translationAutoHeight ? 'h-auto' : currentTranslations.length ? (autoHeightMax ? 'h-auto' : 'h-36') : insertionIndex !== null ? 'h-auto' : 'h-9'} ${translationAutoHeight ? 'overscroll-contain' : 'pointer-fine:resize-y pointer-fine:overscroll-contain'}`} style={translationAutoHeight || autoHeightMax ? { maxHeight: resolvedAutoHeightMax } : undefined}>
+          <div ref={tagListRef} data-empty={currentTranslations.length === 0 ? 'true' : 'false'}
+            onClick={event => {
+              if (!editable || event.target !== event.currentTarget) return;
+              closeSuggestions();
+              setEditingTag(null);
+              setInsertTarget({ kind: 'top', index: currentTranslations.length });
+              requestAnimationFrame(() => tagInputRef.current?.focus());
+            }}
+            onDragOver={event => {
+              if (event.target === event.currentTarget) {
+                acceptDropTarget(event, { kind: 'top', beforeTokenIndex: currentTranslations.length });
+              }
+            }}
+            onDrop={event => {
+              if (event.target === event.currentTarget) {
+                executeDrop(event, { kind: 'top', beforeTokenIndex: currentTranslations.length });
+              }
+            }}
+            className={`flex flex-wrap content-start items-start gap-x-2.5 gap-y-1.5 overflow-y-auto px-3 py-1.5 ${currentTranslations.length ? 'min-h-12' : insertTarget !== null ? 'min-h-10' : 'min-h-9'} ${translationAutoHeight ? 'h-auto' : currentTranslations.length ? (autoHeightMax ? 'h-auto' : 'h-36') : insertTarget !== null ? 'h-auto' : 'h-9'} ${translationAutoHeight ? 'overscroll-contain' : 'pointer-fine:resize-y pointer-fine:overscroll-contain'}`} style={translationAutoHeight || autoHeightMax ? { maxHeight: resolvedAutoHeightMax } : undefined}>
             {(() => {
               // 权重组按连续区间渲染为单个胶囊：中间无间隔、强调色贯穿，选择粒度也是整组。
               const nodes: React.ReactNode[] = [];
@@ -1113,15 +1739,26 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                   }
                   if (found >= 0) index = groupEndAt(found);
                 }
+                if (index < 0 && item.originalIndex !== undefined && item.originalIndex < currentTranslations.length) {
+                  index = groupStartAt(item.originalIndex);
+                }
                 if (index < 0 || index >= currentTranslations.length) mutedEnd.push(item);
                 else mutedBefore.set(index, [...(mutedBefore.get(index) || []), item]);
               });
               const mutedUnit = (item: MutedPromptTag) => {
-                // 不额外加图标：只靠虚线、删除线与琥珀色标记，避免胶囊变宽挤动后面的 Tag。
+                // 单击选中（走底部恢复/删除按钮或 Delete 键），双击可快速恢复原文。
+                const selected = selectedMutedIds.has(item.id);
                 const hasInfo = Boolean(item.tags?.some(tag => catalogEntries.has(tag)));
-                return <button type="button" key={item.id} disabled={!editable} onClick={() => unmuteTag(item.id)}
-                  aria-label={t("恢复屏蔽的 Tag：{0}", [item.label])} title={t("点击恢复原文：{0}", [item.raw])}
-                  className={`mobile-touch inline-flex min-w-0 max-w-full flex-col rounded-md border border-dashed border-amber-300 bg-amber-50/60 px-2 py-1 text-left leading-tight text-amber-700 transition-colors hover:border-amber-400 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-400 dark:hover:border-amber-700 dark:hover:bg-amber-950/50 ${hasInfo ? 'pr-7' : ''}`}>
+                return <button type="button" key={item.id} disabled={!editable}
+                  data-prompt-muted="true"
+                  aria-pressed={selected}
+                  onClick={event => { event.stopPropagation(); toggleMutedSelection(item.id); }}
+                  onDoubleClick={event => { event.stopPropagation(); unmuteTagsByIds([item.id]); }}
+                  aria-label={t("已隐藏的 Tag：{0}", [item.label])}
+                  title={t("单击选中（可删除或恢复），双击直接恢复：{0}", [item.raw])}
+                  className={`prompt-tag-chip mobile-touch inline-flex min-w-0 max-w-full flex-col rounded-md border border-dashed px-2 py-1 text-left leading-tight transition-colors disabled:opacity-50 ${selected
+                    ? 'border-[var(--nai-accent)] bg-[color-mix(in_srgb,var(--nai-accent)_14%,transparent)] text-[var(--nai-accent)] ring-1 ring-inset ring-[color-mix(in_srgb,var(--nai-accent)_35%,transparent)]'
+                    : 'border-amber-300 bg-amber-50/60 text-amber-700 hover:border-amber-400 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-400 dark:hover:border-amber-700 dark:hover:bg-amber-950/50'} ${hasInfo ? 'pr-7' : ''}`}>
                   <span className="min-w-0 max-w-full whitespace-pre-wrap font-mono text-micro line-through [overflow-wrap:anywhere]">{item.label}</span>
                   {item.chinese && <span className="min-w-0 max-w-full whitespace-pre-wrap text-xs font-medium line-through opacity-70 [overflow-wrap:anywhere]">{item.chinese}</span>}
                 </button>;
@@ -1129,8 +1766,9 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
               while (cursor < currentTranslations.length) {
                 const mutedHere = mutedBefore.get(cursor);
                 const item = currentTranslations[cursor];
-                const slotActive = editable && insertionIndex === cursor;
-                const leadingSlot = slotActive ? null : insertionAt(cursor, 'edge');
+                const topSlot: TagInsertTarget = { kind: 'top', index: cursor };
+                const slotActive = editable && isSameInsertTarget(insertTarget, topSlot);
+                const leadingSlot = slotActive ? null : insertionSlot(topSlot, 'edge', t('插入提示词：位置 {0}', [cursor + 1]));
                 if (slotActive) nodes.push(tagInputField);
                 if (mutedHere?.length) {
                   nodes.push(
@@ -1143,26 +1781,46 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                 }
                 const unitLeadingSlot = mutedHere?.length ? null : leadingSlot;
                 if (!item.groupId) {
+                  const tokenIndex = cursor;
                   const selected = selectedTagIds.has(item.id);
                   const warningReason = warningTags?.get(item.lookupTag);
+                  const dragging = isDraggingToken(item.id);
+                  const afterSlotActive = isSameDropTarget(dropTarget, { kind: 'top', beforeTokenIndex: tokenIndex + 1 });
                   nodes.push(
                     <span key={`unit:${item.id}`} className="relative inline-flex max-w-full items-start">
                       {unitLeadingSlot}
                       <div
-                        role="button" tabIndex={0} data-agent-interaction="double_click" onKeyDown={selectUnitWithKeyboard}
+                        role="button" tabIndex={0} data-agent-interaction="double_click"
+                        data-prompt-tag-unit="single"
                         data-warning-tag={warningReason ? 'true' : undefined}
                         title={warningReason}
+                        draggable={canDragUnits}
+                        onDragStart={event => {
+                          const source: PromptDragSource = selected && selectedTagIds.size > 1
+                            ? { kind: 'selection', tokenIds: [...selectedTagIds] }
+                            : { kind: 'token', tokenId: item.id };
+                          startDrag(event, source, item.displayTag);
+                        }}
+                        onDragOver={event => {
+                          const rect = event.currentTarget.getBoundingClientRect();
+                          const before = event.clientX < rect.left + rect.width / 2;
+                          acceptDropTarget(event, { kind: 'top', beforeTokenIndex: before ? tokenIndex : tokenIndex + 1 });
+                        }}
+                        onDrop={event => {
+                          const rect = event.currentTarget.getBoundingClientRect();
+                          const before = event.clientX < rect.left + rect.width / 2;
+                          executeDrop(event, { kind: 'top', beforeTokenIndex: before ? tokenIndex : tokenIndex + 1 });
+                        }}
+                        onDragEnd={endDrag}
+                        onKeyDown={event => selectUnitWithKeyboard(event, [item.id])}
+                        onMouseDown={event => { if (event.shiftKey) event.preventDefault(); }}
                         onDoubleClick={() => editTag(item)}
-                        onClick={() => setSelectedTagIds(current => {
-                          const next = new Set(current);
-                          if (next.has(item.id)) next.delete(item.id); else next.add(item.id);
-                          return next;
-                        })}
-                        className={`relative inline-flex min-w-0 max-w-full flex-col rounded-md border px-2 py-1 text-left leading-tight transition-colors ${catalogEntries.has(item.lookupTag) ? 'pr-7' : ''} hover:border-[var(--nai-accent)] ${selected
+                        onClick={event => { event.stopPropagation(); selectTagUnit([item.id], event.shiftKey); }}
+                        className={`prompt-tag-chip relative inline-flex min-w-0 max-w-full flex-col rounded-md border px-2 py-1 text-left leading-tight transition-colors ${canDragUnits ? 'cursor-grab active:cursor-grabbing' : ''} ${dragging ? 'opacity-45 scale-[0.98]' : ''} ${catalogEntries.has(item.lookupTag) ? 'pr-7' : ''} hover:border-[var(--nai-accent)] ${selected
                           ? 'border-[var(--nai-accent)] bg-[color-mix(in_srgb,var(--nai-accent)_14%,transparent)]'
                           : warningReason
                             ? 'border-red-300 bg-red-50/50 dark:border-red-800/70 dark:bg-red-950/25'
-                            : 'appearance-group border-gray-200 bg-white/60 dark:border-gray-700 dark:bg-gray-900/50'}`}
+                            : 'border-gray-200 bg-white/60 dark:border-gray-700 dark:bg-gray-900/50'}`}
                         aria-pressed={selected}
                       >
                         <span className={`min-w-0 max-w-full whitespace-pre-wrap font-mono text-micro [overflow-wrap:anywhere] ${selected ? 'text-[var(--nai-accent)]' : warningReason ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-gray-400'}`} title={warningReason ? `${item.displayTag} — ${warningReason}` : item.displayTag}>
@@ -1171,6 +1829,9 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                         <span className={`min-w-0 max-w-full whitespace-pre-wrap text-xs font-medium [overflow-wrap:anywhere] ${selected ? 'text-[var(--nai-accent)]' : warningReason ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-gray-400'}`} title={editingTag?.id === item.id ? draftChinese : item.chinese ? (item.source === 'free' ? `${item.chinese}（${t("免费翻译")}）` : item.chinese) : item.source === 'artist' ? t("画师名保持原文") : t("词库暂无翻译")}>{editingTag?.id === item.id ? draftChinese : item.chinese || (item.source === 'artist' ? t("画师") : t("待翻译"))}</span>
                         {infoButton(item)}
                       </div>
+                      {afterSlotActive && tokenIndex === currentTranslations.length - 1 && (
+                        <span aria-hidden="true" className="pointer-events-none absolute -right-1.5 inset-y-0.5 z-20 w-0.5 rounded-full bg-[var(--nai-accent)]" />
+                      )}
                     </span>,
                   );
                   cursor += 1;
@@ -1182,6 +1843,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                   members.push(currentTranslations[cursor]);
                   cursor += 1;
                 }
+                const groupId = item.groupId;
                 const first = members[0];
                 const last = members[members.length - 1];
                 const openSyntax = first.groupKind === 'numeric' ? `${first.groupWeight || '1'}::`
@@ -1193,43 +1855,94 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                   : last.groupKind === 'brace' ? '}'.repeat(last.groupLevel || 1)
                     : last.groupKind === 'bracket' ? ']'.repeat(last.groupLevel || 1) : '';
                 const groupSelected = members.every(member => selectedTagIds.has(member.id));
-                const toggleGroupSelection = () => setSelectedTagIds(current => {
-                  const groupIds = members.map(member => member.id);
-                  const allSelected = groupIds.every(id => current.has(id));
-                  const next = new Set(current);
-                  groupIds.forEach(id => (allSelected ? next.delete(id) : next.add(id)));
-                  return next;
-                });
+                const groupIds = members.map(member => member.id);
+                const groupDragging = isDraggingGroup(groupId, groupIds);
                 const selectedTone = (selected: boolean, hasWarning = false) => selected
                   ? 'text-[var(--nai-accent)]'
                   : hasWarning ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-gray-400';
                 const groupTextTone = selectedTone(groupSelected);
+                const groupStartTarget: TagInsertTarget = { kind: 'group', groupId, memberIndex: 0 };
+                const groupEndTarget: TagInsertTarget = { kind: 'group', groupId, memberIndex: members.length };
+                const groupStartActive = editable && isSameInsertTarget(insertTarget, groupStartTarget);
+                const groupEndActive = editable && isSameInsertTarget(insertTarget, groupEndTarget);
+                const afterGroupDropActive = isSameDropTarget(dropTarget, { kind: 'top', beforeTokenIndex: groupIndex + members.length });
                 nodes.push(
-                  <span key={`unit:${item.groupId}`} className="relative inline-flex max-w-full items-start">
+                  <span key={`unit:${groupId}`} className="relative inline-flex max-w-full items-start">
                     {unitLeadingSlot}
                     <div
-                      role="button" tabIndex={0} onKeyDown={selectUnitWithKeyboard}
-                      onClick={toggleGroupSelection}
-                      className={`inline-flex max-w-full flex-wrap items-start overflow-hidden rounded-md border text-left leading-tight transition-colors hover:border-[var(--nai-accent)] ${groupSelected
+                      role="button" tabIndex={0}
+                      data-prompt-tag-unit="group"
+                      draggable={canDragUnits}
+                      onDragStart={event => {
+                        const source: PromptDragSource = groupSelected && selectedTagIds.size > groupIds.length
+                          ? { kind: 'selection', tokenIds: [...selectedTagIds] }
+                          : { kind: 'group', groupId };
+                        startDrag(event, source, members.map(m => m.displayTag).join(', '));
+                      }}
+                      onDragOver={event => {
+                        const active = dragSourceRef.current;
+                        if (!active) return;
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        const before = event.clientX < rect.left + rect.width / 2;
+                        acceptDropTarget(event, { kind: 'top', beforeTokenIndex: before ? groupIndex : groupIndex + members.length });
+                      }}
+                      onDrop={event => {
+                        const active = dragSourceRef.current;
+                        if (!active) return;
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        const before = event.clientX < rect.left + rect.width / 2;
+                        executeDrop(event, { kind: 'top', beforeTokenIndex: before ? groupIndex : groupIndex + members.length });
+                      }}
+                      onDragEnd={endDrag}
+                      onKeyDown={event => selectUnitWithKeyboard(event, groupIds)}
+                      onMouseDown={event => { if (event.shiftKey) event.preventDefault(); }}
+                      onClick={event => { event.stopPropagation(); selectTagUnit(groupIds, event.shiftKey); }}
+                      className={`prompt-tag-chip inline-flex max-w-full flex-wrap items-start rounded-md border text-left leading-tight transition-colors ${canDragUnits ? 'cursor-grab active:cursor-grabbing' : ''} ${groupDragging ? 'opacity-45 scale-[0.98]' : ''} hover:border-[var(--nai-accent)] ${groupSelected
                         ? 'border-[var(--nai-accent)] bg-[color-mix(in_srgb,var(--nai-accent)_14%,transparent)]'
-                        : 'appearance-group border-gray-200 bg-white/60 dark:border-gray-700 dark:bg-gray-900/50'}`}
+                        : 'border-gray-200 bg-white/60 dark:border-gray-700 dark:bg-gray-900/50'}`}
                       aria-pressed={groupSelected}
                     >
                       {openSyntax && <span title={openWeight ? t("原文缺少结尾 ::，补全后权重才会生效") : undefined} className={`shrink-0 py-1 pl-2 font-mono text-micro font-bold ${groupTextTone}`}>{openSyntax}</span>}
+                      {groupStartActive ? tagInputField : insertionSlot(groupStartTarget, 'group-start', t('在权重组开头插入提示词'))}
                       {members.map((member, memberIndex) => {
                         const memberSelected = selectedTagIds.has(member.id) || groupSelected;
                         const memberWarning = warningTags?.get(member.lookupTag);
                         const memberTextTone = selectedTone(memberSelected, Boolean(memberWarning));
                         const memberSlotIndex = groupIndex + memberIndex;
-                        const memberSlotActive = memberIndex > 0 && editable && insertionIndex === memberSlotIndex;
+                        const memberSlotTarget: TagInsertTarget = { kind: 'group', groupId, memberIndex };
+                        const memberSlotActive = memberIndex > 0 && editable && isSameInsertTarget(insertTarget, memberSlotTarget);
+                        const memberDraggable = canDragUnits && members.length > 1;
+                        const memberDragging = isDraggingToken(member.id);
                         return <React.Fragment key={member.id}>
                           {memberSlotActive && tagInputField}
                           <span
                             data-warning-tag={memberWarning ? 'true' : undefined}
+                            data-prompt-group-member="true"
                             title={memberWarning}
+                            draggable={memberDraggable}
+                            onDragStart={event => {
+                              if (!memberDraggable) return;
+                              event.stopPropagation();
+                              startDrag(event, { kind: 'token', tokenId: member.id }, member.displayTag);
+                            }}
+                            onDragOver={event => {
+                              const active = dragSourceRef.current;
+                              if (!active || active.kind === 'group') return;
+                              const rect = event.currentTarget.getBoundingClientRect();
+                              const before = event.clientX < rect.left + rect.width / 2;
+                              acceptDropTarget(event, { kind: 'group-member', groupId, beforeMemberIndex: before ? memberIndex : memberIndex + 1 });
+                            }}
+                            onDrop={event => {
+                              const active = dragSourceRef.current;
+                              if (!active || active.kind === 'group') return;
+                              const rect = event.currentTarget.getBoundingClientRect();
+                              const before = event.clientX < rect.left + rect.width / 2;
+                              executeDrop(event, { kind: 'group-member', groupId, beforeMemberIndex: before ? memberIndex : memberIndex + 1 });
+                            }}
+                            onDragEnd={endDrag}
                             data-agent-interaction="double_click" aria-label={member.displayTag} onDoubleClick={event => { event.stopPropagation(); editTag(member); }}
-                            className={`relative flex min-w-0 max-w-full flex-col px-2 py-1 ${catalogEntries.has(member.lookupTag) ? 'pr-7' : ''} ${memberIndex > 0 ? 'border-l border-gray-200 dark:border-gray-700' : ''}`}>
-                            {memberIndex > 0 && !memberSlotActive && insertionAt(memberSlotIndex, 'inner')}
+                            className={`relative flex min-w-0 max-w-full flex-col px-2 py-1 ${memberDraggable ? 'cursor-grab active:cursor-grabbing' : ''} ${memberDragging ? 'opacity-40' : ''} ${catalogEntries.has(member.lookupTag) ? 'pr-7' : ''} ${memberIndex > 0 ? 'border-l border-gray-200 dark:border-gray-700' : ''}`}>
+                            {memberIndex > 0 && !memberSlotActive && insertionSlot(memberSlotTarget, 'inner', t('插入提示词：位置 {0}', [memberSlotIndex + 1]))}
                             <span className={`min-w-0 max-w-full whitespace-pre-wrap font-mono text-micro [overflow-wrap:anywhere] ${memberTextTone}`} title={memberWarning ? `${member.displayTag} — ${memberWarning}` : member.displayTag}>
                               {editingTag?.id === member.id ? tagInputField : member.displayTag}
                             </span>
@@ -1238,16 +1951,21 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                           </span>
                         </React.Fragment>;
                       })}
+                      {groupEndActive ? tagInputField : insertionSlot(groupEndTarget, 'group-end', t('在权重组末尾插入提示词'))}
                       {closeSyntax && <span className={`shrink-0 py-1 pr-2 font-mono text-micro font-bold ${groupTextTone}`}>{closeSyntax}</span>}
                     </div>
+                    {afterGroupDropActive && groupIndex + members.length === currentTranslations.length && (
+                      <span aria-hidden="true" className="pointer-events-none absolute -right-1.5 inset-y-0.5 z-20 w-0.5 rounded-full bg-[var(--nai-accent)]" />
+                    )}
                   </span>,
                 );
               }
               nodes.push(...mutedEnd.map(mutedUnit));
               return nodes;
             })()}
-            {insertionAt(currentTranslations.length)}
+            {insertionSlot({ kind: 'top', index: currentTranslations.length }, 'end', t('在末尾插入提示词'))}
           </div>
+          {showToolbar && (
           <div className={`mt-1.5 border-t border-gray-200/70 pt-1.5 dark:border-gray-700/70 ${compactToolbar ? 'flex flex-col gap-1.5' : 'flex min-h-7 flex-wrap items-center gap-1'}`}>
             {compactToolbar ? (
               <>
@@ -1344,33 +2062,8 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                   )}
                   <div className="ml-auto flex shrink-0 items-center gap-1">
                     <button type="button" aria-label={t("撤销")} title={t("撤销")} disabled={!editable || !historyRef.current.past.length} onClick={() => moveHistory()} className="mobile-touch flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 disabled:opacity-35 dark:text-gray-300 dark:hover:bg-gray-800"><Undo2 className="h-3.5 w-3.5" /></button>
-                    <button type="button" aria-label={t("屏蔽选中的 Tag")} title={selectedTokens.length ? t("屏蔽选中的 {0} 个 Tag（可在翻译区点虚线胶囊恢复）", [selectedTokens.length]) : t("先点选上方 Tag，再点击屏蔽")}
-                      disabled={!editable || !selectedTokens.length} onClick={muteSelected}
-                      className="mobile-touch flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-gray-500 transition-colors hover:bg-amber-50 hover:text-amber-600 disabled:opacity-35 dark:text-gray-300 dark:hover:bg-amber-950/40 dark:hover:text-amber-400">
-                      <EyeOff aria-hidden="true" className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={selectedTokens.length ? t("删除选中的 Tag") : warningTokens.length ? t("选中疑似待删词") : t("删除选中的 Tag")}
-                      title={selectedTokens.length ? t("删除选中的 {0} 个 Tag（可撤销）", [selectedTokens.length]) : warningTokens.length ? t("检测到 {0} 处疑似待删词：点击选中，再点一次删除", [warningTokens.length]) : t("先点选上方 Tag，再点击删除")}
-                      disabled={!editable || (!selectedTokens.length && !warningTokens.length)}
-                      onClick={() => {
-                        if (selectedTokens.length) deleteSelected();
-                        else if (warningTokens.length) setSelectedTagIds(new Set(warningTokens.map(token => token.id)));
-                      }}
-                      className="relative mobile-touch flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-gray-500 transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-35 dark:text-gray-300 dark:hover:bg-red-950/40 dark:hover:text-red-400"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      {warningTokens.length > 0 && (
-                        <span
-                          data-warning-indicator="true"
-                          aria-hidden="true"
-                          className="pointer-events-none absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 font-mono text-[10px] font-bold leading-none text-white ring-2 ring-white dark:ring-gray-900"
-                        >
-                          {warningTokens.length}
-                        </span>
-                      )}
-                    </button>
+                    {renderMuteOrRestoreButton('h-7 w-7', 'h-3.5 w-3.5')}
+                    {renderDeleteButton('h-7 w-7', 'h-3.5 w-3.5')}
                   </div>
                 </div>
               </>
@@ -1466,38 +2159,15 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
             )}
             <div className="ml-auto flex shrink-0 items-center gap-1">
               <button type="button" aria-label={t("撤销")} title={t("撤销")} disabled={!editable || !historyRef.current.past.length} onClick={() => moveHistory()} className="mobile-touch flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 disabled:opacity-35 dark:text-gray-300 dark:hover:bg-gray-800"><Undo2 className="h-4 w-4" /></button>
-              <button type="button" aria-label={t("屏蔽选中的 Tag")} title={selectedTokens.length ? t("屏蔽选中的 {0} 个 Tag（可在翻译区点虚线胶囊恢复）", [selectedTokens.length]) : t("先点选上方 Tag，再点击屏蔽")}
-                disabled={!editable || !selectedTokens.length} onClick={muteSelected}
-                className="mobile-touch flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-gray-500 transition-colors hover:bg-amber-50 hover:text-amber-600 disabled:opacity-35 dark:text-gray-300 dark:hover:bg-amber-950/40 dark:hover:text-amber-400">
-                <EyeOff aria-hidden="true" className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                aria-label={selectedTokens.length ? t("删除选中的 Tag") : warningTokens.length ? t("选中疑似待删词") : t("删除选中的 Tag")}
-                title={selectedTokens.length ? t("删除选中的 {0} 个 Tag（可撤销）", [selectedTokens.length]) : warningTokens.length ? t("检测到 {0} 处疑似待删词：点击选中，再点一次删除", [warningTokens.length]) : t("先点选上方 Tag，再点击删除")}
-                disabled={!editable || (!selectedTokens.length && !warningTokens.length)}
-                onClick={() => {
-                  if (selectedTokens.length) deleteSelected();
-                  else if (warningTokens.length) setSelectedTagIds(new Set(warningTokens.map(token => token.id)));
-                }}
-                className="relative mobile-touch flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-gray-500 transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-35 dark:text-gray-300 dark:hover:bg-red-950/40 dark:hover:text-red-400"
-              >
-                <Trash2 className="h-4 w-4" aria-hidden="true" />
-                {warningTokens.length > 0 && (
-                  <span
-                    data-warning-indicator="true"
-                    aria-hidden="true"
-                    className="pointer-events-none absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 font-mono text-[10px] font-bold leading-none text-white ring-2 ring-white dark:ring-gray-900"
-                  >
-                    {warningTokens.length}
-                  </span>
-                )}
-              </button>
+              {renderMuteOrRestoreButton('h-8 w-8', 'h-4 w-4')}
+              {renderDeleteButton('h-8 w-8', 'h-4 w-4')}
             </div>
             </>}
           </div>
+          )}
         </div>
-      )}
+        );
+      })()}
 
       {isOpen && createPortal(
         <div
@@ -1508,39 +2178,92 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
           onBlur={event => {
             if (completionSource === 'tag' && event.relatedTarget !== tagInputRef.current && !event.currentTarget.contains(event.relatedTarget as Node)) finishTagInput(tagInput);
           }}
-          className={`appearance-panel appearance-overlay touch-pan-y overflow-y-auto rounded-xl border border-gray-200 bg-white select-none shadow-2xl dark:border-gray-800 dark:bg-gray-900 ${dropUp ? 'mb-1' : 'mt-1'}`}
+          className={`appearance-panel appearance-overlay flex flex-col overflow-hidden rounded-xl border border-gray-200 bg-white select-none shadow-2xl dark:border-gray-800 dark:bg-gray-900 ${dropUp ? 'mb-1' : 'mt-1'}`}
         >
-          {isLoading && suggestions.length === 0 ? (
-            <div className="px-3 py-2"><InlineSpinner label={t("正在加载 Tag…")} className="text-xs" /></div>
-          ) : suggestions.map((suggestion, index) => (
-            <React.Fragment key={suggestion.libraryEntry ? `library-${suggestion.libraryEntry.id}` : `${suggestion.category}-${suggestion.name}`}>
-            {(index === 0 || !!suggestion.libraryEntry !== !!suggestions[index - 1]?.libraryEntry) && <div role="presentation" className="appearance-group sticky top-0 border-b border-gray-200 bg-gray-50 px-3 py-1 text-xs font-semibold text-gray-500 dark:border-gray-700 dark:bg-gray-900">{t(suggestion.libraryEntry ? '我的提示词' : 'Tag')}</div>}
-            <button
-              ref={(element) => { optionRefs.current[index] = element; }}
-              id={`${listboxId}-${index}`}
-              type="button"
-              role="option"
-              aria-selected={index === activeIndex}
-              className={`w-full px-3 py-2 flex items-center gap-3 text-left text-sm border-b last:border-b-0 border-gray-100 dark:border-gray-800 ${index === activeIndex
-                ? 'bg-indigo-50 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-200'
-                : 'hover:bg-gray-50 dark:hover:bg-gray-800 text-gray-800 dark:text-gray-200'
-              }`}
-              onClick={() => selectSuggestion(suggestion)}
+          {(availableCategories.length > 1 || libraryOnly || completionArtistPrefix) && (
+            <div
+              role="group"
+              aria-label={t('补全分类')}
+              className="flex flex-none items-center gap-1.5 border-b border-gray-200/80 bg-gray-50/95 px-2 py-1.5 dark:border-gray-800 dark:bg-gray-900/95"
               onMouseDown={event => event.preventDefault()}
-              onPointerMove={() => setActiveIndex(index)}
             >
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-mono">{suggestion.name}</span>
-                <span className="block truncate text-xs text-gray-500 dark:text-gray-400 mt-0.5">{suggestion.chinese}</span>
-              </span>
-              <span className={`shrink-0 rounded px-1.5 py-0.5 text-micro ${suggestion.isNovelAI
-                ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/50 dark:text-purple-200'
-                : 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400'
-              }`}>{suggestion.categoryLabel}</span>
-              {!suggestion.libraryEntry && <span className="w-14 shrink-0 text-right text-micro text-gray-400">{formatPostCount(suggestion.postCount)}</span>}
-            </button>
-            </React.Fragment>
-          ))}
+              <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+                {availableCategories.map(category => {
+                  const active = category.id === effectiveCategory;
+                  return (
+                    <button
+                      key={category.id}
+                      ref={element => { categoryTabRefs.current[category.id] = element; }}
+                      type="button"
+                      aria-pressed={active}
+                      onMouseDown={event => event.preventDefault()}
+                      onClick={() => switchCompletionCategory(category.id)}
+                      className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors ${active
+                        ? 'bg-[var(--nai-accent)] text-white shadow-xs'
+                        : 'text-gray-600 hover:bg-gray-200/75 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-gray-100'
+                      }`}
+                    >
+                      {t(category.label)}
+                    </button>
+                  );
+                })}
+              </div>
+              {availableCategories.length > 1 && (
+                <span
+                  aria-hidden="true"
+                  title={t('按 Tab / Shift+Tab 切换分类')}
+                  className="hidden shrink-0 rounded border border-gray-200/90 bg-white/80 px-1 py-0.5 font-mono text-[10px] leading-none text-gray-400 dark:border-gray-700 dark:bg-gray-800/80 dark:text-gray-500 sm:inline"
+                >
+                  Tab
+                </span>
+              )}
+            </div>
+          )}
+          <div ref={listScrollRef} className="relative min-h-0 flex-1 touch-pan-y overflow-y-auto">
+            {isLoading && suggestions.length === 0 ? (
+              <div className="px-3 py-2"><InlineSpinner label={t("正在加载 Tag…")} className="text-xs" /></div>
+            ) : suggestions.length === 0 ? (
+              <div className="px-3 py-3 text-xs text-gray-500 dark:text-gray-400">
+                {(() => {
+                  const activeLabel = t(availableCategories.find(item => item.id === effectiveCategory)?.label || '当前分类');
+                  const isSingleAscii = Boolean(target && target.query.length === 1 && !/[\u3400-\u9fff]/.test(target.query));
+                  return isSingleAscii && effectiveCategory !== 'library'
+                    ? t('「{0}」暂无单字热门结果，继续输入第 2 个字符可查全库', [activeLabel])
+                    : t('「{0}」下暂无匹配项，按 Tab 可切换其他分类', [activeLabel]);
+                })()}
+              </div>
+            ) : suggestions.map((suggestion, index) => (
+              <React.Fragment key={suggestion.libraryEntry ? `library-${suggestion.libraryEntry.id}` : `${suggestion.category}-${suggestion.name}`}>
+              {effectiveCategory === 'all' && (index === 0 || !!suggestion.libraryEntry !== !!suggestions[index - 1]?.libraryEntry) && (
+                <div role="presentation" className="appearance-group sticky top-0 border-b border-gray-200 bg-gray-50 px-3 py-1 text-xs font-semibold text-gray-500 dark:border-gray-700 dark:bg-gray-900">{t(suggestion.libraryEntry ? '我的提示词' : 'Tag')}</div>
+              )}
+              <button
+                ref={(element) => { optionRefs.current[index] = element; }}
+                id={`${listboxId}-${index}`}
+                type="button"
+                role="option"
+                aria-selected={index === activeIndex}
+                className={`w-full px-3 py-2 flex items-center gap-3 text-left text-sm border-b last:border-b-0 border-gray-100 dark:border-gray-800 ${index === activeIndex
+                  ? 'bg-indigo-50 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-200'
+                  : 'hover:bg-gray-50 dark:hover:bg-gray-800 text-gray-800 dark:text-gray-200'
+                }`}
+                onClick={() => selectSuggestion(suggestion)}
+                onMouseDown={event => event.preventDefault()}
+                onPointerMove={() => setActiveIndex(index)}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-mono">{suggestion.name}</span>
+                  <span className="block truncate text-xs text-gray-500 dark:text-gray-400 mt-0.5">{suggestion.chinese}</span>
+                </span>
+                <span className={`shrink-0 rounded px-1.5 py-0.5 text-micro ${CATEGORY_BADGE_CLASS[suggestion.category] || (suggestion.isNovelAI
+                  ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/50 dark:text-purple-200'
+                  : 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400'
+                )}`}>{suggestion.categoryLabel}</span>
+                {!suggestion.libraryEntry && <span className="w-14 shrink-0 text-right text-micro text-gray-400">{formatPostCount(suggestion.postCount)}</span>}
+              </button>
+              </React.Fragment>
+            ))}
+          </div>
         </div>
         ,
         document.body

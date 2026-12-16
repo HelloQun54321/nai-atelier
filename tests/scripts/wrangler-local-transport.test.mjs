@@ -41,6 +41,27 @@ test('Wrangler 使用 Miniflare 本机转发扩展点，初次启动与重新配
   const wrapped = miniflareRequire('miniflare');
   assert.notEqual(wrapped.Miniflare, require('miniflare').Miniflare);
   assert.equal(typeof wrapped.Miniflare.prototype.setOptions, 'function');
+
+  // Miniflare 5 { config, dev } 结构兼容测试
+  const v5Options = wrapped.convertV4MiniflareOptions({
+    workers: [
+      { name: 'ProxyWorker', modules: [{ type: 'ESModule', path: 'proxy.mjs', contents: 'export default {}' }], compatibilityDate: '2026-04-09' },
+      { name: 'InspectorProxyWorker', modules: [{ type: 'ESModule', path: 'inspector.mjs', contents: 'export class InspectorProxyWorker { runtimeMessageBuffer() {} }' }], compatibilityDate: '2026-04-09' },
+    ],
+  });
+  const prevFlagV5 = process.env.NAI_WRANGLER_INSPECTOR;
+  delete process.env.NAI_WRANGLER_INSPECTOR;
+  try {
+    const configuredV5 = configureProxy(v5Options);
+    assert.equal(configuredV5.workers[0].dev.outboundService.type, 'fetcher');
+    assert.equal(typeof configuredV5.workers[0].dev.outboundService.handler, 'function');
+    const silencedV5 = configuredV5.workers[1].config.manifest.modules['inspector.mjs'].contents;
+    assert.match(silencedV5, /export class InspectorProxyWorker/);
+    assert.doesNotMatch(silencedV5, /runtimeMessageBuffer/);
+  } finally {
+    if (prevFlagV5 === undefined) delete process.env.NAI_WRANGLER_INSPECTOR;
+    else process.env.NAI_WRANGLER_INSPECTOR = prevFlagV5;
+  }
 });
 
 test('只取消 Miniflare 回环服务的空闲回收，普通 HTTP 服务保留默认设置', () => {

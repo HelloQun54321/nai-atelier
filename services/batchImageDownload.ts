@@ -1,5 +1,6 @@
 import type { ImageGenerationData } from './imageClipboardContext';
 import { beginExportTarget, openBatchExportSession, openExportDirectory, saveExportBlob, type BatchExportSession } from './exportLocation';
+import { combineExportRelativeDir, EXPORT_CATEGORY_DIRS, readCachedExportOrganize, type ExportCategory } from './exportOrganization';
 import type { NotifyFn } from '../components/Layout';
 import {
   getCleanSharedImages,
@@ -33,6 +34,8 @@ export interface BatchDownloadProgress {
 export interface BatchDownloadOptions {
   /** ZIP 打包前缀，如 NAI-历史导出 / NAI-收藏导出 / NAI-Roll导出 */
   archivePrefix?: string;
+  /** 导出内容大类（开启按类型分文件夹时写入对应子目录，如 图片/生成、图片/收藏） */
+  category?: ExportCategory;
   /** 按 createdAt 生成 YYYY-MM-DD 子目录（目录导出和 ZIP 内均生效） */
   groupByDate?: boolean;
   /** 目标目录已存在同名文件时跳过（增量导出） */
@@ -170,6 +173,14 @@ function formatArchiveTimestamp(now = new Date()): string {
   return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
 }
 
+function joinExportDirPath(root: string | undefined, relativeDir: string): string | undefined {
+  if (!root || !relativeDir) return root;
+  const separator = root.includes('\\') ? '\\' : '/';
+  const cleanRoot = root.replace(/[\\/]+$/, '');
+  const cleanRel = relativeDir.split('/').filter(Boolean).join(separator);
+  return cleanRel ? `${cleanRoot}${separator}${cleanRel}` : root;
+}
+
 const isAbortError = (error: unknown) =>
   (error instanceof DOMException && error.name === 'AbortError')
   || (error instanceof Error && error.name === 'AbortError');
@@ -201,7 +212,7 @@ export async function batchDownloadImages(
   if (total === 1 && !options.forceBatchForSingle && !options.forcePickDirectory && !options.session && !groupByDate) {
     const only = items[0];
     const prepared = await prepareSharedImageDownload(only.imageUrl, sanitizeExportFilename(only.filename, 'NAI.png'), clean, only.generationData, format);
-    await saveExportBlob(prepared.blob, prepared.filename, browserTarget);
+    await saveExportBlob(prepared.blob, prepared.filename, browserTarget, options.category ? { category: options.category } : undefined);
     options.onProgress?.({ completed: 1, total: 1, exported: 1, skipped: 0, failed: 0, partCount: 0, currentName: only.filename });
     return { mode: 'single', format, total: 1, exported: 1, skipped: 0, failed: 0, cancelled: false, partCount: 0, failures: [] };
   }
@@ -212,6 +223,8 @@ export async function batchDownloadImages(
     target: browserTarget,
   });
 
+  const organizeByCategory = session.organizeByCategory ?? readCachedExportOrganize();
+  const categoryDir = organizeByCategory && options.category ? EXPORT_CATEGORY_DIRS[options.category] : '';
   const planned = assignUniqueBatchFilenames(items, { groupByDate, clean, format });
   const failures: Array<{ id: string; filename: string; error: string }> = [];
   let completed = 0;
@@ -227,6 +240,7 @@ export async function batchDownloadImages(
 
   try {
     if ((session.kind === 'local-dir' || session.kind === 'browser-dir') && session.writeFile) {
+      const resolveItemDir = (dateDir: string) => combineExportRelativeDir(categoryDir, dateDir);
       // 增量导出预检：存在同名文件直接跳过，免去下载原图字节与清洗开销。
       const preSkipped = new Set<number>();
       if (skipExisting && session.checkExisting) {
@@ -234,7 +248,10 @@ export async function batchDownloadImages(
           if (options.signal?.aborted) { cancelled = true; break; }
           const slice = planned.slice(offset, offset + CHECK_EXISTING_CHUNK_SIZE);
           const existsFlags = await session.checkExisting(
-            slice.map(entry => ({ filename: entry.predictedFilename, relativeDir: entry.relativeDir || undefined })),
+            slice.map(entry => {
+              const targetDir = resolveItemDir(entry.relativeDir);
+              return { filename: entry.predictedFilename, relativeDir: targetDir || undefined };
+            }),
           );
           existsFlags.forEach((exists, idx) => {
             if (exists) preSkipped.add(offset + idx);
@@ -260,8 +277,9 @@ export async function batchDownloadImages(
             format,
           );
           if (options.signal?.aborted) { cancelled = true; break; }
+          const targetDir = resolveItemDir(entry.relativeDir);
           const receipt = await session.writeFile(prepared.blob, prepared.filename, {
-            relativeDir: entry.relativeDir || undefined,
+            relativeDir: targetDir || undefined,
             skipExisting,
             signal: options.signal,
           });
@@ -295,7 +313,9 @@ export async function batchDownloadImages(
         skipped,
         failed,
         cancelled,
-        directory: session.directory,
+        directory: session.kind === 'local-dir' && (exported > 0 || skipped > 0)
+          ? joinExportDirPath(session.directory, categoryDir)
+          : session.directory,
         partCount: 0,
         failures,
       };
@@ -321,7 +341,7 @@ export async function batchDownloadImages(
         ? `${archivePrefix}-${archiveStamp}-part${nextPartIndex}.zip`
         : `${archivePrefix}-${archiveStamp}.zip`;
       const zipBlob = await currentZip.generateAsync({ type: 'blob', compression: 'STORE' });
-      const receipt = await saveExportBlob(zipBlob, zipFilename, browserTarget);
+      const receipt = await saveExportBlob(zipBlob, zipFilename, browserTarget, options.category ? { category: options.category } : undefined);
       partCount++;
       currentZip = new JSZip();
       currentPartBytes = 0;

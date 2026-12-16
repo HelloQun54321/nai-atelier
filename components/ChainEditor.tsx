@@ -12,19 +12,21 @@ import { agentOperationError, agentGenerationFailure, normalizeAgentGenerationRe
 import { approveGenerationSeries, beginGenerationSeries, getGenerationSeriesSession, getQueuedGenerationSeries, stopGenerationSeriesSession, subscribeGenerationSeries, type GenerationSeriesSession } from '../services/generationSeries';
 import { cancelGenerationJob, type GenerationJobDescriptor, type GenerationJobStage, type GenerationJobState } from '../services/generationJob';
 import { getGenerationQueue, setGenerationQueuePaused, setGenerationInterval, type GenerationPlacement, type GenerationQueueSnapshot } from '../services/generationTask';
-import { AgentDraftReview } from './AgentDraftReview';
 
-import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { GenerationMode, ImageEditMetadata, ImageEditOperation, PromptChain, PromptModule, CharacterParams, NAIParams, LocalGenItem, PromptAgentDraft, PromptAgentGenerationResult, LabImageEditDraft, LabWorkspaceSession, PromptSections } from '../types';
+import React, { Suspense, useState, useEffect, useRef, useMemo } from 'react';
+import { GenerationMode, ImageEditBaseImageSource, ImageEditMetadata, ImageEditOperation, LabSectionLockKey, LabSectionLocks, PromptChain, PromptModule, CharacterParams, NAIParams, LocalGenItem, PromptAgentDraft, PromptAgentGenerationResult, LabImageEditDraft, LabWorkspaceSession, PromptSections } from '../types';
 import { compilePrompt, getEditableGlobalNegative, getEditableGlobalPrompt } from '../services/promptUtils';
 import { buildGenerationJobDescriptor } from '../services/naiService';
 import { localHistory } from '../services/localHistory';
+import { isSystemManagedHistorySource } from '../services/historyBrowse';
 import { api } from '../services/api';
 import { canSaveArtistSample, saveArtistOwnSample, type ArtistSampleTarget } from '../services/artistSampleDrafts';
-import { extractMetadata, parseNovelAIMetadata, IMPORT_SESSION_KEY, PendingImportData, PromptFragmentImport, BaseImageImport, extractRawMetadataFromJsonText } from '../services/metadataService';
+import { extractEmbeddedRefImages, extractMetadata, parseNovelAIMetadata, IMPORT_SESSION_KEY, PendingImportData, PromptFragmentImport, BaseImageImport, extractRawMetadataFromJsonText, isImportableMetadataText } from '../services/metadataService';
+import { applyForceFreeResolution, OPUS_FREE_PIXEL_LIMIT } from '../services/aspectRatio';
 import { ChainEditorParams } from './ChainEditorParams';
 import { ChainEditorPreview } from './ChainEditorPreview';
 import { ImagePreviewActions } from './ImagePreviewActions';
+import { HistoryLinkChainDialog } from './HistoryLinkChainDialog';
 import { MobileLabDock } from './MobileLabDock';
 import { ImageEditPanel, ImageEditRequest } from './ImageEditPanel';
 import { TagAutocompleteTextarea } from './TagAutocompleteTextarea';
@@ -32,8 +34,9 @@ import { dataUrlToBlob, prepareImageEdit, type PreparedImageEdit } from '../serv
 import { useConfirmDialog } from './ConfirmDialog';
 import { SmartImage } from './SmartImage';
 import { createUuid } from '../services/id';
-import { VibeManager } from './VibeManager';
-import { CharacterReferenceManager } from './CharacterReferenceManager';
+import { vibeService } from '../services/vibeService';
+import { characterReferenceService } from '../services/characterReferenceService';
+import { ReferenceWorkspace } from './reference/ReferenceWorkspace';
 import { buildImageEditMetadataPatch, buildPromptFragmentPatch, canSaveLabModeToLibrary, placeTagsInCharacterSlot } from '../services/labModeTools';
 import { normalizeVibeSelections } from '../services/vibeUtils';
 import { DEFAULT_GENERATION_MEMORY_PREFERENCES, type GenerationMemoryPreferences, type LabPageLayouts } from '../services/appearancePreferences';
@@ -44,7 +47,7 @@ import { estimateImageEditCost, estimateV45GenerationCost, applyEstimatorRuntime
 import { prepareGenerationWithPool, reportPoolKeyCooldown } from '../services/naiKeyPool';
 import { formatGenerationDuration, readGenerationDurationMs } from '../services/generationDuration';
 import { useNaiChannelMode } from '../services/naiChannel';
-import { cleanupLabWorkspaceAssets, consumeEditorSessionDiscarded, createBlankLabCharacter, createLabImageEditDraft, createLabWorkspaceSession, dataUrlToWorkspaceAsset, deleteLabWorkspaceAsset, getLabWorkspaceAssetId, getLabWorkspaceSessionKey, LAB_DEFAULT_PARAMS, mergePromptSections, openLabWorkspaceSession, readLabWorkspaceAsset, saveLabWorkspaceSession, saveLabWorkspaceAsset, blobToDataUrl, getLabModeLabel, normalizeParams } from '../services/labWorkspace';
+import { cleanupLabWorkspaceAssets, consumeEditorSessionDiscarded, createBlankLabCharacter, createLabImageEditDraft, createLabWorkspaceSession, dataUrlToWorkspaceAsset, deleteLabWorkspaceAsset, getLabWorkspaceAssetId, getLabWorkspaceSessionKey, LAB_DEFAULT_PARAMS, mergePromptSections, openLabWorkspaceSession, readLabWorkspaceAsset, saveLabWorkspaceSession, saveLabWorkspaceAsset, blobToDataUrl, getLabModeLabel, normalizeParams, stripTransientHistoryParams } from '../services/labWorkspace';
 import { DEFAULT_NAI_RUNTIME, useNaiRuntime } from '../services/naiRuntime';
 import { splitNovelAiPrompt } from '../services/promptImport';
 import { decideCurrentPreviewCover } from '../services/chainCover';
@@ -60,6 +63,12 @@ import { normalizePromptPunctuation, proofreadPrompt } from '../services/tagProo
 import { UNTESTED_CHAIN_TAG, WorkspaceChrome } from './DesignSystem';
 import { ChainEditorHeader, type LabProofreadCorrectionItem, type LabProofreadSummary } from './chain/ChainEditorHeader';
 import { buildLabCopySnapshot, describeLabCopySelection } from '../services/labCopyConfig';
+import { scaleImageDataUrlForEnhance } from '../services/naiEnhance';
+import type { EnhanceSubmitConfig } from './EnhanceImageModal';
+
+const DirectorToolsModal = React.lazy(() => import('./DirectorToolsModal').then(m => ({ default: m.DirectorToolsModal })));
+const EnhanceImageModal = React.lazy(() => import('./EnhanceImageModal').then(m => ({ default: m.EnhanceImageModal })));
+import { areAllLabSectionsLocked, countLockedCharacters, formatLockedNoticeSuffix, hasAnyLabLock, hasPreservedLocks, mergeImageEditDraftWithLocks, mergeParamsWithLocks, mergeTextToImageWithLocks, normalizeLabSectionLocks } from '../services/labLocks';
 import { ChainEditorPromptInputs } from './chain/ChainEditorPromptInputs';
 import { buildPromptSampleDraft, getPromptSampleSettings, type PromptSampleBridge, type PromptSampleDraft } from '../services/promptSampleSettings';
 import { LabCategoryMode, labCategoryTabOptions } from './chain/LabCategoryMode';
@@ -70,6 +79,8 @@ import { ChainEditorCharacters } from './chain/ChainEditorCharacters';
 import { PresetSection, PresetSource, PresetSourceBadge, PromptAgentOverlayController } from './chain/PresetSourceBadges';
 import { ImageTaggerPanel } from './ImageTaggerPanel';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
+import { LabSaveToStyleDialog, type LabSaveToStyleSelection } from './LabSaveToStyleDialog';
+import { isPlaygroundChainId } from '../services/workspaceTabs';
 
 export interface ChainEditorSaveHandle {
     canSave: boolean;
@@ -85,7 +96,8 @@ interface ChainEditorProps {
     chainsError?: string;
     onRetryChains?: () => void;
     onUpdateChain: (id: string, updates: Partial<PromptChain>) => Promise<void> | void;
-    onFork: (chain: PromptChain, targetType?: 'style' | 'character') => Promise<void> | void;
+    onFork: (chain: PromptChain, targetType?: 'style' | 'character', options?: { linkImageIds?: string[]; sourceDraftId?: string }) => Promise<void> | void;
+    onMergeToStyleChain?: (targetChainId: string, options: { linkImageIds: string[]; updateChain?: Partial<PromptChain>; sourceDraftId: string }) => Promise<void> | void;
     onCreateCharacter?: (chain: PromptChain) => Promise<void>;
     setIsDirty: (isDirty: boolean) => void;
     saveRef?: React.Ref<ChainEditorSaveHandle>;
@@ -102,6 +114,8 @@ interface ChainEditorProps {
     generationStreamPreview: boolean;
     forceEmptySeed?: boolean;
     onForceEmptySeedChange?: (enabled: boolean) => void;
+    forceFreeResolution?: boolean;
+    onForceFreeResolutionChange?: (enabled: boolean) => void;
     enforceFreeStepLimit?: boolean;
     continuousGenerationEnabled?: boolean;
     rememberGenerationSettings?: boolean;
@@ -115,8 +129,12 @@ interface ChainEditorProps {
     onOpenComic?: () => void;
 }
 
-export const ChainEditor: React.FC<ChainEditorProps> = ({ chain, labActive = true, allChains, chainsLoading, chainsError, onRetryChains, onUpdateChain, onFork, onCreateCharacter, setIsDirty, saveRef, notify, externalImportToken, sectionsRevision, agentOpenToken, tagAssistEnabled, onTagAssistEnabledChange, generationStreamPreview, forceEmptySeed = false, onForceEmptySeedChange, enforceFreeStepLimit = true, continuousGenerationEnabled = true, rememberGenerationSettings = true, generationMemory = DEFAULT_GENERATION_MEMORY_PREFERENCES, labPageLayouts, sectionedPrompt = false, onSectionedPromptChange, safeMode, onBack, onOpenComic, onContentRollForRole, onContentRollForGlobal }) => {
+const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true, allChains, chainsLoading, chainsError, onRetryChains, onUpdateChain, onFork, onMergeToStyleChain, onCreateCharacter, setIsDirty, saveRef, notify, externalImportToken, sectionsRevision, agentOpenToken, tagAssistEnabled, onTagAssistEnabledChange, generationStreamPreview, forceEmptySeed = false, onForceEmptySeedChange, forceFreeResolution = false, onForceFreeResolutionChange, enforceFreeStepLimit = true, continuousGenerationEnabled = true, rememberGenerationSettings = true, generationMemory = DEFAULT_GENERATION_MEMORY_PREFERENCES, labPageLayouts, sectionedPrompt = false, onSectionedPromptChange, safeMode, onBack, onOpenComic, onContentRollForRole, onContentRollForGlobal }) => {
   useLanguage();
+    const isPlayground = isPlaygroundChainId(chain.id);
+    const isExtraPlaygroundDraft = isPlayground && chain.id !== 'playground';
+    const [labSaveDialogOpen, setLabSaveDialogOpen] = useState(false);
+    const sessionGeneratedIdsRef = useRef<Set<string>>(new Set());
     const negativeClearActionSlotRef = useRef<HTMLSpanElement>(null);
     const [keyboardOffset, setKeyboardOffset] = useState(0);
     const confirmAction = useConfirmDialog();
@@ -156,7 +174,10 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     const continuousGenerationEnabledRef = useRef(continuousGenerationEnabled);
     continuousGenerationEnabledRef.current = continuousGenerationEnabled;
     useEffect(() => { if (!continuousGenerationEnabled) setGenerationCount(1); }, [continuousGenerationEnabled]);
-    const estimatedAnlasCost = estimateV45GenerationCost(params, opusSubscriptionActive, opusUsageExhausted);
+    const [artistSampleTarget, setArtistSampleTarget] = useState<ArtistSampleTarget | null>(null);
+    const effectiveFreeMaxArea = (naiRuntimeConfig || DEFAULT_NAI_RUNTIME).freeMaxArea || OPUS_FREE_PIXEL_LIMIT;
+    const effectiveCostParams = applyForceFreeResolution(params, Boolean(forceFreeResolution && !artistSampleTarget), effectiveFreeMaxArea);
+    const estimatedAnlasCost = estimateV45GenerationCost(effectiveCostParams, opusSubscriptionActive, opusUsageExhausted);
     const costStatusLabel = perUseChannel ? undefined : !novelaiSubscription ? novelaiSubscriptionLoading ? '费用确认中…' : '费用未知' : undefined;
     const generationCostLabel = costStatusLabel || formatGenerationCostLabel(estimatedAnlasCost * effectiveGenerationCount, params.model);
 
@@ -168,6 +189,17 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     // 反推入口：预览图与放大图的操作条带图打开；文生图、图生图的顶栏入口打开空面板，由用户自行上传图片。
     const [reverseTagImage, setReverseTagImage] = useState<string | null>(null);
     const [reverseTagOpen, setReverseTagOpen] = useState(false);
+    // 导演工具与一键增强（Enhance）浮层状态
+    const [directorModal, setDirectorModal] = useState<{ imageUrl: string; width: number; height: number } | null>(null);
+    const [enhanceModal, setEnhanceModal] = useState<{
+        imageUrl: string;
+        width: number;
+        height: number;
+        parentHistoryId?: string;
+        prompt: string;
+        negativePrompt: string;
+        params: NAIParams;
+    } | null>(null);
 
     // --- Testing State ---
     const [activeModules, setActiveModules] = useState<Record<string, boolean>>({});
@@ -326,12 +358,13 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     const [generationProgress, setGenerationProgress] = useState<{ step: number; total: number } | null>(null);
     const [isUploading, setIsUploading] = useState(false);
     const [generatedImage, setGeneratedImage] = useState<string | null>(null);
-    const [artistSampleTarget, setArtistSampleTarget] = useState<ArtistSampleTarget | null>(null);
     const artistSampleJobsRef = useRef(new Map<string, string>());
     const [savingArtistSample, setSavingArtistSample] = useState(false);
     const [artistSampleRandomSeed, setArtistSampleRandomSeed] = useState(false);
     useEffect(() => { setArtistSampleTarget(null); artistSampleJobsRef.current.clear(); }, [chain.id]);
     const [previewHistory, setPreviewHistory] = useState<LocalGenItem[]>([]);
+    const [linkStyleTarget, setLinkStyleTarget] = useState<{ ids: string[]; currentChainId?: string } | null>(null);
+    const [linkingStyleChain, setLinkingStyleChain] = useState(false);
     const [previewIndex, setPreviewIndex] = useState(0);
     const [previewMode, setPreviewMode] = useState<'history' | 'cover' | 'result' | 'unsaved'>('cover');
     const previewHistoryLoadRevisionRef = useRef(0);
@@ -352,8 +385,8 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     const [imageEditPreviewImage, setImageEditPreviewImage] = useState<string | null>(null);
     const lastSeriesPreviewRef = useRef<string | undefined>(undefined);
     const workspaceKey = getLabWorkspaceSessionKey(chain.id);
-    // 「记住上次生图设置」只作用于实验室：从风格串等入口打开时只保留本次页面会话草稿，不跨重启恢复。
-    const rememberWorkspaceAcrossRestarts = chain.id === 'playground' && rememberGenerationSettings;
+    // 「记住上次生图设置」作用于实验室及其多草稿：从风格串等入口打开时只保留本次页面会话草稿，不跨重启恢复。
+    const rememberWorkspaceAcrossRestarts = isPlayground && rememberGenerationSettings;
     const workspaceFallback = createLabWorkspaceSession(chain.basePrompt || '', String(chain.variableValues?.subject || ''), chain.negativePrompt || '', normalizeParams(chain.params), Object.fromEntries((chain.modules || []).map(module => [module.id, module.isActive])));
     // 首次进入编辑模式也带上完整风格模块；之后各模式沿用自己的独立草稿。
     for (const draft of Object.values(workspaceFallback.edits)) {
@@ -403,7 +436,6 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         if (!supportsReferences) setMobileEditorTab(tab => tab === 'reference' ? 'global' : tab);
     }, [supportsReferences]);
     const [promptToolbarSlot, setPromptToolbarSlot] = useState<PromptToolbarSlot | null>(null);
-    const [agentProposal, setAgentProposal] = useState<{ draft: PromptAgentDraft; onApplied?: AgentPromptApplied; beforeApply?: AgentPromptBeforeApply } | null>(null);
     const agentPromptScopeRef = useRef<HTMLDivElement>(null);
     const agentEditorMountedRef = useRef(true);
     useEffect(() => { agentEditorMountedRef.current = true; return () => { agentEditorMountedRef.current = false; }; }, []);
@@ -443,6 +475,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
 
     // --- Initialization ---
     const prevChainIdRef = useRef<string | null>(null);
+    const referenceImportTokenRef = useRef(0);
     const [presetSources, setPresetSources] = useState<Partial<Record<PresetSection, PresetSource>>>({});
     const [characterPresetSources, setCharacterPresetSources] = useState<Record<string, PresetSource>>({});
 
@@ -461,7 +494,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         setCharacterPresetSources({});
     };
 
-    const sourceChainId = chain.id === 'playground' ? 'playground' : chain.id;
+    const sourceChainId = chain.id;
     const activeGenerationMode = workspaceSession.activeMode;
     const sectionedActive = sectionedPrompt && activeGenerationMode === 'text-to-image';
     const showReference = sectionedActive ? categoryTab === 'reference' : mobileEditorTab === 'reference';
@@ -492,12 +525,44 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         queued: queueState ? queueState.waiting.map(task => ({ id: task.token, progress: { current: task.completed, total: task.total, position: task.position, stopping: false }, onCancel: () => { const local = queuedGenerations.find(session => session.token === task.token); if (local) stopGenerationSeriesSession(local); else void cancelGenerationJob(apiKey, task.token).catch(error => notify(error.message, 'error')); } })) : queuedGenerations.map(session => ({ id: session.token, progress: session.progress, onCancel: () => stopGenerationSeriesSession(session) })),
         queueDisabled: !apiKey || imageEditBaseLoading || Boolean(activeEditOperation && !imageEditGenerateBar?.canQueue) };
     const activeEditDraft = activeEditOperation ? workspaceSession.edits[activeEditOperation] : null;
+    const textToImageLocks = normalizeLabSectionLocks(workspaceSession.textToImage.locks);
+    const activeModeLocks: LabSectionLocks = activeEditOperation
+        ? normalizeLabSectionLocks(workspaceSession.edits[activeEditOperation].locks)
+        : textToImageLocks;
+    const activeModeCharacters = activeEditOperation
+        ? (workspaceSession.edits[activeEditOperation].params.characters || [])
+        : (params.characters || []);
     const activeLabLayout = labPageLayouts[activeGenerationMode];
-    const latestTextToImageItem = previewHistory.find(item => !item.edit);
+    const CHAIN_COVER_VIRTUAL_ID = '__chain_cover__';
+    const EDIT_PREVIEW_VIRTUAL_ID = '__edit_preview__';
+    const coverSourceHistoryIdRef = useRef<string | null>(null);
+    useEffect(() => { coverSourceHistoryIdRef.current = null; }, [chain.id]);
+    // 风格串已有封面时，作为独立封面预览项与无历史时的兜底来源（虚拟 ID 不落库）。
+    const chainCoverItem = useMemo<LocalGenItem | undefined>(() => {
+        if (isPlayground || !chain.previewImage) return undefined;
+        return {
+            id: CHAIN_COVER_VIRTUAL_ID,
+            imageUrl: chain.previewImage,
+            prompt: finalPrompt,
+            negativePrompt,
+            params: stripTransientHistoryParams(params),
+            createdAt: chain.updatedAt || chain.createdAt || 0,
+            isFavorite: false,
+        };
+    }, [isPlayground, chain.previewImage, chain.updatedAt, chain.createdAt, finalPrompt, negativePrompt, params]);
     const selectedPreviewItem = previewMode === 'history' ? previewHistory.find(item => item.imageUrl === generatedImage) || null : null;
     const selectedPreviewIndex = selectedPreviewItem ? previewHistory.indexOf(selectedPreviewItem) : previewIndex;
     const displayedPreviewImage = selectedPreviewItem?.imageUrl || generatedImage;
     const displayedPreviewItem = previewHistory.find(item => item.imageUrl === displayedPreviewImage);
+    const activeStageImage = displayedPreviewImage || (!isPlayground ? chain.previewImage : undefined) || null;
+    // 独立封面（风格串自带封面且不在当前历史中，也不是刚由历史中某张图设出来的同源封面）纳入胶片条与翻页队列。
+    const hasStandaloneCover = Boolean(
+        !isPlayground
+        && chain.previewImage
+        && !previewHistory.some(item => item.imageUrl === chain.previewImage)
+        && !(coverSourceHistoryIdRef.current && previewHistory.some(item => item.id === coverSourceHistoryIdRef.current)),
+    );
+    const totalPreviewCount = previewHistory.length + (hasStandaloneCover ? 1 : 0);
     // 移动端浮动圆圈：编辑模式显示最近一次编辑结果（底图已移入左侧「底图与导入」），文生图沿用最近生成结果
     const mobileFloatingPreviewImage = activeEditOperation
         ? imageEditPreviewImage
@@ -509,13 +574,64 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         setReverseTagOpen(true);
     };
     const imageEditPreviewItem = imageEditPreviewHistoryIndex >= 0 ? previewHistory[imageEditPreviewHistoryIndex] : null;
+    // 「当前预览」底图来源：优先取当前右侧预览区正在显示的图，右侧为空时顺滑回退到文生图当前预览 / 最新历史 / 封面。
+    const previewSource = useMemo<{ item?: LocalGenItem; isFallback: boolean }>(() => {
+        if (imageEditPreviewImage) {
+            if (imageEditPreviewItem) return { item: imageEditPreviewItem, isFallback: false };
+            if (chainCoverItem && imageEditPreviewImage === chain.previewImage) return { item: chainCoverItem, isFallback: false };
+            return {
+                item: {
+                    id: EDIT_PREVIEW_VIRTUAL_ID,
+                    imageUrl: imageEditPreviewImage,
+                    prompt: activeEditDraft?.prompt ?? finalPrompt,
+                    negativePrompt: activeEditDraft?.negativePrompt ?? negativePrompt,
+                    params: stripTransientHistoryParams(activeEditDraft?.params ?? params),
+                    createdAt: 0,
+                    isFavorite: false,
+                },
+                isFallback: false,
+            };
+        }
+        if (displayedPreviewItem) return { item: displayedPreviewItem, isFallback: true };
+        if (displayedPreviewImage) {
+            if (chainCoverItem && displayedPreviewImage === chain.previewImage) return { item: chainCoverItem, isFallback: true };
+            return {
+                item: {
+                    id: EDIT_PREVIEW_VIRTUAL_ID,
+                    imageUrl: displayedPreviewImage,
+                    prompt: finalPrompt,
+                    negativePrompt,
+                    params: stripTransientHistoryParams(params),
+                    createdAt: 0,
+                    isFavorite: false,
+                },
+                isFallback: true,
+            };
+        }
+        return { item: previewHistory[0] || chainCoverItem, isFallback: true };
+    }, [
+        imageEditPreviewImage,
+        imageEditPreviewItem,
+        chainCoverItem,
+        chain.previewImage,
+        activeEditDraft?.prompt,
+        activeEditDraft?.negativePrompt,
+        activeEditDraft?.params,
+        finalPrompt,
+        negativePrompt,
+        params,
+        displayedPreviewItem,
+        displayedPreviewImage,
+        previewHistory,
+    ]);
+    const previewSourceItem = previewSource.item;
     const imageEditPreviewDuration = formatGenerationDuration(readGenerationDurationMs(imageEditPreviewItem));
     const imageEditPreviewBaseLabel = imageEditPreviewHistoryIndex >= 0 ? `${imageEditPreviewHistoryIndex + 1} / ${previewHistory.length}` : undefined;
     const imageEditPreviewHistoryLabel = imageEditPreviewBaseLabel && imageEditPreviewDuration
         ? `${imageEditPreviewBaseLabel} · ${imageEditPreviewDuration}`
         : (imageEditPreviewBaseLabel || imageEditPreviewDuration || undefined);
     const currentPreviewCover = decideCurrentPreviewCover(displayedPreviewImage, chain.previewImage);
-    const hasPendingPreviewCover = chain.id !== 'playground' && chain.type === 'style' && currentPreviewCover.needsUpload;
+    const hasPendingPreviewCover = !isPlayground && chain.type === 'style' && currentPreviewCover.needsUpload;
     const canSaveCurrentChain = hasChanges || hasPendingPreviewCover;
     const lightboxItem = lightboxImg ? previewHistory.find(item => item.imageUrl === lightboxImg) || null : null;
     const lightboxDuration = formatGenerationDuration(readGenerationDurationMs(lightboxItem));
@@ -530,15 +646,45 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             ? `封面 · 历史 ${previewHistory.length} 张`
             : '当前封面';
 
-    const reloadPreviewHistory = async (targetSourceChainId = sourceChainId) => {
+    const reloadPreviewHistory = async (
+        targetSourceChainId = sourceChainId,
+        options?: { authoritative?: boolean },
+    ) => {
         const loadRevision = ++previewHistoryLoadRevisionRef.current;
         const selectionRevision = previewSelectionRevisionRef.current;
         const history = await localHistory.getBySourceChain(targetSourceChainId);
         if (!mountedRef.current || loadRevision !== previewHistoryLoadRevisionRef.current) return;
+        const activeSessionItem = getGenerationSeriesSession(chain.id)?.lastSavedItem;
+        if (options?.authoritative) {
+            const nextList = activeSessionItem
+                && (activeSessionItem.sourceChainId || 'playground') === targetSourceChainId
+                && !history.some(item => item.id === activeSessionItem.id)
+                ? [activeSessionItem, ...history]
+                : history;
+            const sorted = [...new Map(nextList.map(item => [item.id, item])).values()]
+                .sort((a, b) => b.createdAt - a.createdAt);
+            setPreviewHistory(sorted);
+            setGeneratedImage(current => {
+                if (!current || sorted.some(item => item.imageUrl === current)) return current;
+                if (sorted.length > 0) {
+                    setPreviewIndex(0);
+                    setPreviewMode('history');
+                    return sorted[0].imageUrl;
+                }
+                setPreviewIndex(0);
+                setPreviewMode('cover');
+                return null;
+            });
+            setImageEditPreviewImage(current => {
+                if (!current || sorted.some(item => item.imageUrl === current)) return current;
+                return sorted[0]?.imageUrl || null;
+            });
+            return;
+        }
         // 历史请求可能晚于本次生成完成；合并新结果，不能把预览拉回请求时的旧图。
         setPreviewHistory(previous => [...new Map([...history, ...previous].map(item => [item.id, item])).values()]
             .sort((a, b) => b.createdAt - a.createdAt));
-        if (getGenerationSeriesSession(chain.id)?.lastSavedItem || targetSourceChainId === 'playground' || selectionRevision !== previewSelectionRevisionRef.current) return;
+        if (activeSessionItem || targetSourceChainId === 'playground' || selectionRevision !== previewSelectionRevisionRef.current) return;
         setPreviewIndex(0);
         if (history.length > 0) {
             setPreviewMode('history');
@@ -550,8 +696,20 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     };
 
     const showHistoryAt = (index: number) => {
-        if (previewHistory.length === 0) return;
-        const nextIndex = (index + previewHistory.length) % previewHistory.length;
+        if (totalPreviewCount === 0) return;
+        const nextIndex = ((index % totalPreviewCount) + totalPreviewCount) % totalPreviewCount;
+        if (hasStandaloneCover && nextIndex === previewHistory.length && chain.previewImage) {
+            if (activeEditOperation) {
+                setImageEditPreviewImage(chain.previewImage);
+            } else {
+                previewSelectionRevisionRef.current += 1;
+                setPreviewIndex(nextIndex);
+                setPreviewMode('cover');
+                setGeneratedImage(null);
+            }
+            if (lightboxImg) setLightboxImg(chain.previewImage);
+            return;
+        }
         const nextImage = previewHistory[nextIndex].imageUrl;
         if (activeEditOperation) {
             setImageEditPreviewImage(nextImage);
@@ -566,9 +724,32 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         }
     };
 
-    const activePreviewIndex = activeEditOperation && imageEditPreviewHistoryIndex >= 0 ? imageEditPreviewHistoryIndex : selectedPreviewIndex;
+    const activePreviewIndex = activeEditOperation
+        ? (imageEditPreviewHistoryIndex >= 0
+            ? imageEditPreviewHistoryIndex
+            : (hasStandaloneCover && imageEditPreviewImage === chain.previewImage ? previewHistory.length : selectedPreviewIndex))
+        : (previewMode === 'cover' && hasStandaloneCover ? previewHistory.length : selectedPreviewIndex);
     const showPreviousHistory = () => showHistoryAt(activePreviewIndex - 1);
     const showNextHistory = () => showHistoryAt(activePreviewIndex + 1);
+    const previewFilmstripItems = useMemo(() => {
+        const items = previewHistory.map(item => ({
+            id: item.id,
+            imageUrl: item.imageUrl,
+            width: item.params?.width,
+            height: item.params?.height,
+            createdAt: item.createdAt,
+        }));
+        if (hasStandaloneCover && chain.previewImage) {
+            items.push({
+                id: CHAIN_COVER_VIRTUAL_ID,
+                imageUrl: chain.previewImage,
+                width: params.width,
+                height: params.height,
+                createdAt: chain.updatedAt || chain.createdAt || 0,
+            });
+        }
+        return items;
+    }, [previewHistory, hasStandaloneCover, chain.previewImage, params.width, params.height, chain.updatedAt, chain.createdAt]);
 
     const handleRemoveCurrentHistory = async (targetItem = selectedPreviewItem) => {
         if (!targetItem) return;
@@ -605,6 +786,73 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         }
     };
 
+    const handleOpenLinkStyleChain = (item?: LocalGenItem | null) => {
+        if (!item || isSystemManagedHistorySource(item.sourceChainId)) return;
+        setLinkStyleTarget({
+            ids: [item.id],
+            currentChainId: item.sourceChainType === 'style' ? item.sourceChainId : undefined,
+        });
+    };
+
+    const handleConfirmLinkStyleChain = async (targetChain: PromptChain) => {
+        if (!linkStyleTarget || linkingStyleChain) return;
+        setLinkingStyleChain(true);
+        try {
+            const result = await localHistory.linkToSourceChain(linkStyleTarget.ids, { id: targetChain.id, name: targetChain.name });
+            if (result.updatedCount > 0) {
+                const updatedSet = new Set(result.updatedIds);
+                if (!isPlayground && targetChain.id !== sourceChainId) {
+                    setPreviewHistory(previous => previous.filter(item => !updatedSet.has(item.id)));
+                } else {
+                    setPreviewHistory(previous => previous.map(item => (
+                        updatedSet.has(item.id)
+                            ? { ...item, sourceChainId: result.sourceChainId, sourceChainName: result.sourceChainName, sourceChainType: 'style' }
+                            : item
+                    )));
+                }
+                notify(t('已添加到风格串「{0}」', [result.sourceChainName]), 'success');
+                setLinkStyleTarget(null);
+            } else {
+                notify(t('该图片无法添加到风格串（系统托管来源受保护）'), 'error');
+            }
+        } catch (error) {
+            notify(error instanceof Error ? error.message : t('添加到风格串失败'), 'error');
+        } finally {
+            setLinkingStyleChain(false);
+        }
+    };
+
+    const reloadPreviewHistoryRef = useRef(reloadPreviewHistory);
+    reloadPreviewHistoryRef.current = reloadPreviewHistory;
+    useEffect(() => {
+        if (typeof localHistory.subscribe !== 'function') return;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        const scheduleReload = () => {
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(() => {
+                void reloadPreviewHistoryRef.current(sourceChainId, { authoritative: true });
+            }, 120);
+        };
+        const unsubscribe = localHistory.subscribe(change => {
+            if (
+                change.type === 'link'
+                || change.type === 'delete'
+                || change.type === 'move'
+                || change.type === 'purge'
+                || change.type === 'clear'
+                || change.type === 'cleanup'
+                || change.type === 'restore'
+                || (change.type === 'add' && change.external)
+            ) {
+                scheduleReload();
+            }
+        });
+        return () => {
+            unsubscribe();
+            if (timer) clearTimeout(timer);
+        };
+    }, [sourceChainId]);
+
     const handleClearHistoryGroup = async () => {
         if (previewHistory.length === 0) return;
         if (!await confirmAction({ rememberKey: 'editor.history-unlink',
@@ -632,9 +880,9 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     /* 实验室伪链把编辑区状态回推给 App：一键 Roll 的默认目标 / 写入基底与这里保持一致。
        其它真实链路（保存动作）仍按各自流程提交，这里只在 playground 上做轻量同步。 */
     useEffect(() => {
-        if (chain.id !== 'playground') return;
+        if (!isPlayground) return;
         void onUpdateChain(chain.id, {
-            params,
+            params: stripTransientHistoryParams(params),
             variableValues: { ...(chain.variableValues || {}), subject: subjectPrompt },
         });
     }, [chain.id, params, subjectPrompt]);
@@ -732,14 +980,43 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             activeModules: { ...initialModules },
         }, restoredFingerprint);
         editUndoHistoryRef.current = {};
-        setBaselineFingerprint(chain.id === 'playground' ? restoredFingerprint : persistedFingerprint);
-        if (restoredDiffers && chain.id !== 'playground') {
+        setBaselineFingerprint(isPlayground ? restoredFingerprint : persistedFingerprint);
+        if (restoredDiffers && !isPlayground) {
             notify('已恢复上次未保存的修改，保存后才会写回风格串');
         }
 
         void reloadPreviewHistory(sourceChainId);
     }, [chain.id, chain.basePrompt, chain.negativePrompt, chain.modules, chain.params, chain.name, chain.description, chain.variableValues]);
     // Dependency note: we still list props to satisfy linter, but the guard 'if (prevChainId === chain.id) return' blocks re-execution.
+
+    // 后台常驻的风格串标签：当该串在别的标签页（如实验室归并覆盖）或其他 localhost:3000 窗口被更新，
+    // 且本标签没有未保存的本地改动时，静默同步为最新配方；若有未保存改动则完整保护本地编辑。
+    useEffect(() => {
+        if (isPlayground || prevChainIdRef.current !== chain.id || hasChanges) return;
+        const persistedParams = normalizeParams(chain.params);
+        const persistedModules = (chain.modules || []).map(module => ({
+            ...module,
+            position: module.position || 'post' as const,
+        }));
+        const persistedActiveModules = Object.fromEntries(persistedModules.map(module => [module.id, module.isActive]));
+        const incomingSubject = String(chain.variableValues?.subject || '');
+        const incomingFingerprint = buildLabDirtyFingerprint({
+            basePrompt: chain.basePrompt || '',
+            subjectPrompt: incomingSubject,
+            negativePrompt: chain.negativePrompt || '',
+            params: persistedParams,
+            modules: persistedModules,
+            activeModules: persistedActiveModules,
+        });
+        if (!baselineFingerprint || incomingFingerprint === baselineFingerprint) return;
+        setBasePrompt(chain.basePrompt || '');
+        setNegativePrompt(chain.negativePrompt || '');
+        setSubjectPrompt(incomingSubject);
+        setParams(persistedParams);
+        setModules(persistedModules);
+        setActiveModules(persistedActiveModules);
+        setBaselineFingerprint(incomingFingerprint);
+    }, [isPlayground, hasChanges, baselineFingerprint, chain.id, chain.basePrompt, chain.negativePrompt, chain.modules, chain.params, chain.variableValues]);
 
     // 外部填入优先于重挂载恢复的旧草稿；正文为空也要同步。
     useEffect(() => {
@@ -789,8 +1066,8 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     const lightboxCloseBtnRef = useRef<HTMLButtonElement | null>(null);
     const lightboxOpenerRef = useRef<HTMLElement | null>(null);
     const lightboxSessionOpenRef = useRef(false);
-    const lightboxHistoryCountRef = useRef(previewHistory.length);
-    lightboxHistoryCountRef.current = previewHistory.length;
+    const lightboxHistoryCountRef = useRef(totalPreviewCount);
+    lightboxHistoryCountRef.current = totalPreviewCount;
     const lightboxNavRef = useRef({ showPreviousHistory, showNextHistory });
     lightboxNavRef.current = { showPreviousHistory, showNextHistory };
     const closeLightboxRef = useRef(() => setLightboxImg(null));
@@ -886,7 +1163,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             return;
         }
         setWorkspaceSession(previous => {
-            const nextTextToImage = { basePrompt, subjectPrompt, negativePrompt, params: { ...params }, activeModules: { ...activeModules } };
+            const nextTextToImage = { ...previous.textToImage, basePrompt, subjectPrompt, negativePrompt, params: { ...params }, activeModules: { ...activeModules } };
             if (JSON.stringify(previous.textToImage) === JSON.stringify(nextTextToImage)) return previous;
             return { ...previous, textToImage: nextTextToImage, updatedAt: Date.now() };
         });
@@ -894,6 +1171,50 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
 
     const updateWorkspace = (updater: (previous: LabWorkspaceSession) => LabWorkspaceSession) => {
         setWorkspaceSession(previous => ({ ...updater(previous), updatedAt: Date.now() }));
+    };
+
+    const toggleSectionLock = (key: LabSectionLockKey, targetMode: GenerationMode = activeGenerationMode) => {
+        updateWorkspace(previous => {
+            if (targetMode === 'text-to-image') {
+                const current = normalizeLabSectionLocks(previous.textToImage.locks);
+                const next = normalizeLabSectionLocks({ ...current, [key]: !current[key] });
+                return { ...previous, textToImage: { ...previous.textToImage, locks: Object.keys(next).length ? next : undefined } };
+            }
+            const draft = previous.edits[targetMode];
+            const current = normalizeLabSectionLocks(draft.locks);
+            const next = normalizeLabSectionLocks({ ...current, [key]: !current[key] });
+            return { ...previous, edits: { ...previous.edits, [targetMode]: { ...draft, locks: Object.keys(next).length ? next : undefined } } };
+        });
+    };
+
+    const unlockAllInMode = (targetMode: GenerationMode = activeGenerationMode) => {
+        if (targetMode === 'text-to-image') {
+            updateWorkspace(previous => ({ ...previous, textToImage: { ...previous.textToImage, locks: undefined } }));
+            if ((params.characters || []).some(character => character.locked)) {
+                setParams(previous => ({
+                    ...previous,
+                    characters: (previous.characters || []).map(character => character.locked ? { ...character, locked: undefined } : character),
+                }));
+            }
+            return;
+        }
+        updateWorkspace(previous => {
+            const draft = previous.edits[targetMode];
+            return {
+                ...previous,
+                edits: {
+                    ...previous.edits,
+                    [targetMode]: {
+                        ...draft,
+                        locks: undefined,
+                        params: {
+                            ...draft.params,
+                            characters: (draft.params.characters || []).map(character => character.locked ? { ...character, locked: undefined } : character),
+                        },
+                    },
+                },
+            };
+        });
     };
 
     const flushMaskSave = async (operation?: ImageEditOperation, updateSession = true) => {
@@ -1018,7 +1339,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 // 保存失败的终态会带完整未保存成图：先展示，再按失败态标注为未保存。
                 const previewState = session.state === 'failed' ? 'unsaved' as const : 'result' as const;
                 if (activeEditOperationRef.current) {
-                    if (chain.id !== 'playground') { setGeneratedImage(preview.image); setPreviewMode(previewState); }
+                    if (!isPlayground) { setGeneratedImage(preview.image); setPreviewMode(previewState); }
                     setImageEditPreviewImage(preview.image);
                 } else {
                     setGeneratedImage(preview.image);
@@ -1046,10 +1367,11 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                     ? { ...current, historyIds: [...new Set([...current.historyIds, ...session.historyIds])] } : current);
             if (!item || lastSeriesPreviewRef.current === item.id) return;
             lastSeriesPreviewRef.current = item.id;
+            sessionGeneratedIdsRef.current.add(item.id);
             previewSelectionRevisionRef.current += 1;
             setPreviewHistory(previous => [item, ...previous.filter(saved => saved.id !== item.id)]);
             if (item.edit && !keepPreview) setImageEditPreviewImage(item.imageUrl);
-            if (!keepPreview && (!item.edit || chain.id !== 'playground')) {
+            if (!keepPreview && (!item.edit || !isPlayground)) {
                 setGeneratedImage(item.imageUrl);
                 setPreviewIndex(0);
                 setPreviewMode('history');
@@ -1063,26 +1385,50 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         return subscribeGenerationSeries(sync);
     }, [chain.id]);
 
-    /** 仅重置单个编辑模式的持久化底图/蒙版资产与草稿；不触碰文生图与其他编辑模式。 */
+    /** 仅重置单个编辑模式的持久化底图/蒙版资产与草稿；不触碰文生图与其他编辑模式，并保留该模式已锁定的板块与角色。 */
     const resetEditOperation = async (operation: ImageEditOperation) => {
         const baseAssetId = getLabWorkspaceAssetId(workspaceKey, operation, 'base');
         const maskAssetId = getLabWorkspaceAssetId(workspaceKey, operation, 'mask');
         const previousDraft = workspaceSession.edits[operation];
         const currentEditDraft = activeEditOperation === operation && activeEditDraft ? activeEditDraft : previousDraft;
-        const defaultDraft = chain.id === 'playground'
+        const defaultDraft = isPlayground
             ? createLabImageEditDraft(operation, '', '', LAB_DEFAULT_PARAMS)
             : createLabImageEditDraft(operation, finalPrompt, negativePrompt, params);
+        const targetMaxCharacters = getRuntimeNaiModelInfo(
+            (currentEditDraft.locks?.params ? currentEditDraft.params.model : defaultDraft.params.model),
+            naiRuntimeConfig || DEFAULT_NAI_RUNTIME,
+        ).maxCharacters;
+        const merged = mergeImageEditDraftWithLocks(currentEditDraft, defaultDraft, currentEditDraft.locks, {
+            mode: 'reset',
+            dropIncomingCharactersWhenLockedOnReset: isPlayground,
+            maxCharacters: targetMaxCharacters,
+        });
+        const nextDraft: LabImageEditDraft = {
+            ...merged.next,
+            baseImageRef: undefined,
+            baseImageSource: undefined,
+            parentHistoryId: undefined,
+            maskRef: undefined,
+            resultImageRef: undefined,
+            focusedRect: undefined,
+            appliedExpansion: undefined,
+            expansion: { top: 0, right: 0, bottom: 0, left: 0 },
+            outpaintRatioId: operation === 'outpaint' ? '16:9' : undefined,
+            locks: currentEditDraft.locks,
+        };
         await Promise.all([
             deleteLabWorkspaceAsset(baseAssetId),
             deleteLabWorkspaceAsset(previousDraft.maskRef !== maskAssetId ? maskAssetId : undefined),
             deleteLabWorkspaceAsset(currentEditDraft.maskRef !== maskAssetId ? currentEditDraft.maskRef : undefined),
             deleteLabWorkspaceAsset(currentEditDraft.resultImageRef),
         ]).catch(error => console.warn('重置编辑模式资产失败:', error));
-        updateWorkspace(previous => ({ ...previous, edits: { ...previous.edits, [operation]: defaultDraft } }));
+        updateWorkspace(previous => ({ ...previous, edits: { ...previous.edits, [operation]: nextDraft } }));
+        return merged.preserved;
     };
 
-    const createEditDraftFromSource = async (operation: ImageEditOperation, sourceImage: string | undefined, source: 'generated' | 'history' | 'upload' | 'inspiration', parentHistoryId?: string, sourcePrompt = finalPrompt, sourceNegativePrompt = negativePrompt, sourceParams = params, editMetadata?: ImageEditMetadata, reuseEditMask = false) => {
-        const draft = createLabImageEditDraft(operation, sourcePrompt, sourceNegativePrompt, sourceParams, {
+    const createEditDraftFromSource = async (operation: ImageEditOperation, sourceImage: string | undefined, source: 'generated' | 'history' | 'upload' | 'inspiration', parentHistoryId?: string, sourcePrompt = finalPrompt, sourceNegativePrompt = negativePrompt, sourceParams = params, editMetadata?: ImageEditMetadata, reuseEditMask = false, respectLocks = false) => {
+        const previousDraft = workspaceSession.edits[operation];
+        const incomingDraft = createLabImageEditDraft(operation, sourcePrompt, sourceNegativePrompt, sourceParams, {
             baseImageSource: source,
             parentHistoryId,
             promptSource: (source === 'history' || source === 'inspiration') ? 'history' : 'current',
@@ -1095,6 +1441,17 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             outpaintRatioId: operation === 'outpaint' ? 'custom' : undefined,
             focusedRect: editMetadata?.focusedArea,
         });
+        const merged = respectLocks && previousDraft
+            ? mergeImageEditDraftWithLocks(previousDraft, incomingDraft, previousDraft.locks, {
+                maxCharacters: getRuntimeNaiModelInfo(
+                    (previousDraft.locks?.params ? previousDraft.params.model : incomingDraft.params.model),
+                    naiRuntimeConfig || DEFAULT_NAI_RUNTIME,
+                ).maxCharacters,
+            })
+            : null;
+        const draft: LabImageEditDraft = merged
+            ? { ...merged.next, locks: previousDraft?.locks }
+            : { ...incomingDraft, locks: previousDraft?.locks };
         let restoredMask: string | undefined;
         const baseAssetId = getLabWorkspaceAssetId(workspaceKey, operation, 'base');
         if (sourceImage) {
@@ -1109,9 +1466,8 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         const maskAssetId = getLabWorkspaceAssetId(workspaceKey, operation, 'mask');
         await deleteLabWorkspaceAsset(maskAssetId);
         // 重建草稿会丢弃旧结果引用；同步删除旧结果资产避免泄漏
-        const previousDraftForResult = workspaceSession.edits[operation];
-        if (previousDraftForResult?.resultImageRef) {
-            await deleteLabWorkspaceAsset(previousDraftForResult.resultImageRef).catch(error => console.warn('删除编辑结果资产失败:', error));
+        if (previousDraft?.resultImageRef) {
+            await deleteLabWorkspaceAsset(previousDraft.resultImageRef).catch(error => console.warn('删除编辑结果资产失败:', error));
         }
         if (reuseEditMask && parentHistoryId) {
             const maskBlob = await localHistory.getEditMask(parentHistoryId);
@@ -1122,6 +1478,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         }
         updateWorkspace(previous => ({ ...previous, activeMode: operation, edits: { ...previous.edits, [operation]: draft } }));
         setImageEditMaskData(restoredMask);
+        return merged?.preserved;
     };
 
     const selectGenerationMode = async (mode: GenerationMode) => {
@@ -1210,6 +1567,10 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
 
     const removeCharacter = (idx: number) => {
         if (!params.characters) return;
+        if (params.characters[idx]?.locked) {
+            notify('请先解锁后再删除此角色', 'error');
+            return;
+        }
         const newChars = [...params.characters];
         const removedId = newChars[idx]?.id;
         newChars.splice(idx, 1);
@@ -1254,10 +1615,96 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         return extractRawMetadataFromJsonText(await file.text());
     };
 
+    const resolveImportedReferences = async (
+        parsed: ReturnType<typeof parseNovelAIMetadata>,
+        mergedParams: NAIParams,
+        targetOperation: ImageEditOperation | null,
+        targetChainId: string,
+        embeddedRefImages?: Map<string, { mime: string; bytes: Uint8Array }>,
+    ) => {
+        const meta = parsed.importedAtelierMeta;
+        const embeddedVibe = parsed.params.vibes?.embedded;
+        if (!meta?.vibes?.slots.length && !meta?.characterReferences?.slots.length && !embeddedVibe) return;
+
+        const token = ++referenceImportTokenRef.current;
+        const initialVibes = mergedParams.vibes;
+        const initialCharacterRefs = mergedParams.characterReferences;
+
+        try {
+            const [vibeOutcome, charRefOutcome] = await Promise.all([
+                meta?.vibes?.slots.length
+                    ? vibeService.resolveImportedHints(meta.vibes.slots, {
+                        enabled: meta.vibes.enabled,
+                        normalizeStrengths: meta.vibes.normalizeStrengths,
+                        fallbackModel: mergedParams.model,
+                    }).catch(error => {
+                        notify(error instanceof Error ? error.message : '氛围参考导入失败', 'error');
+                        return null;
+                    })
+                    : embeddedVibe
+                        ? vibeService.resolveParams(mergedParams).then(resolved => ({
+                            vibes: resolved.vibes,
+                            missingNames: [] as string[],
+                        })).catch(error => {
+                            notify(error instanceof Error ? error.message : '氛围参考导入失败', 'error');
+                            return null;
+                        })
+                        : Promise.resolve(null),
+                meta?.characterReferences?.slots.length
+                    ? characterReferenceService.resolveImportedSlots(meta.characterReferences.slots, embeddedRefImages).then(res => ({
+                        characterReferences: {
+                            enabled: meta.characterReferences!.enabled && res.slots.length > 0,
+                            slots: res.slots,
+                        },
+                        missingNames: res.missingNames,
+                    })).catch(() => null)
+                    : Promise.resolve(null),
+            ]);
+
+            if (!mountedRef.current || referenceImportTokenRef.current !== token || prevChainIdRef.current !== targetChainId) return;
+
+            const applyPatch = (current: NAIParams): NAIParams => {
+                let changed = false;
+                let next = current;
+                if (vibeOutcome?.vibes && current.vibes === initialVibes) {
+                    next = { ...next, vibes: vibeOutcome.vibes };
+                    changed = true;
+                }
+                if (charRefOutcome?.characterReferences && current.characterReferences === initialCharacterRefs) {
+                    next = { ...next, characterReferences: charRefOutcome.characterReferences };
+                    changed = true;
+                }
+                return changed ? next : current;
+            };
+
+            if (targetOperation) {
+                updateWorkspace(previous => {
+                    const currentDraft = previous.edits[targetOperation];
+                    const nextParams = applyPatch(currentDraft.params);
+                    if (nextParams === currentDraft.params) return previous;
+                    return {
+                        ...previous,
+                        edits: { ...previous.edits, [targetOperation]: { ...currentDraft, params: nextParams } },
+                    };
+                });
+            } else {
+                setParams(previous => applyPatch(previous));
+            }
+
+            const missing = [...(vibeOutcome?.missingNames || []), ...(charRefOutcome?.missingNames || [])];
+            if (missing.length > 0) {
+                const preview = missing.slice(0, 3).join('、');
+                notify(`部分参考素材已不在本地库中，已跳过（${missing.length} 项：${preview}${missing.length > 3 ? '…' : ''}）`);
+            }
+        } catch {
+            // 参考异步还原失败时保留已导入的提示词与基础参数
+        }
+    };
+
     const applyRawMetadata = async (
         rawMeta: string,
         sourceLabel: string,
-        options?: { fromClipboardImage?: boolean },
+        options?: { fromClipboardImage?: boolean; embeddedRefImages?: Map<string, { mime: string; bytes: Uint8Array }> },
     ): Promise<boolean> => {
         if (!rawMeta) {
             notify(
@@ -1273,77 +1720,113 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             const parsed = parseNovelAIMetadata(rawMeta, activeEditDraft?.params || params, naiRuntimeConfig?.metadataModelMappings);
             const parts = parsed.copyParts;
             const isPartial = Boolean(parts && (!parts.positive || !parts.negative || !parts.characters || !parts.params));
+            const targetMaxCharacters = getRuntimeNaiModelInfo(
+                (activeModeLocks.params ? (activeEditDraft?.params || params).model : parsed.params.model),
+                naiRuntimeConfig || DEFAULT_NAI_RUNTIME,
+            ).maxCharacters;
             if (isPartial && parts) {
-                const mergePartialParams = (current: NAIParams): NAIParams => {
-                    const next: NAIParams = { ...current };
-                    if (parts.params) {
-                        Object.assign(next, {
-                            model: parsed.params.model,
-                            width: parsed.params.width,
-                            height: parsed.params.height,
-                            steps: parsed.params.steps,
-                            scale: parsed.params.scale,
-                            sampler: parsed.params.sampler,
-                            noiseSchedule: parsed.params.noiseSchedule,
-                            seed: parsed.params.seed,
-                            cfgRescale: parsed.params.cfgRescale,
-                            variety: parsed.params.variety,
-                            qualityToggle: parsed.params.qualityToggle,
-                            ucPreset: parsed.params.ucPreset,
-                            transparent: parsed.params.transparent,
-                            alphaMode: parsed.params.alphaMode,
-                            transparentWeight: parsed.params.transparentWeight,
-                        });
-                    }
-                    if (parts.characters) {
-                        next.characters = parsed.params.characters || [];
-                        next.useCoords = parsed.params.useCoords;
-                    }
-                    return next;
-                };
                 if (activeEditOperation && activeEditDraft) {
-                    updateEditDraft(activeEditOperation, {
-                        ...(parts.positive ? { prompt: parsed.prompt } : {}),
+                    const merged = mergeImageEditDraftWithLocks(activeEditDraft, {
+                        ...(parts.positive ? { prompt: parsed.prompt, promptSource: 'custom' as const } : {}),
                         ...(parts.negative ? { negativePrompt: parsed.negativePrompt } : {}),
-                        ...((parts.params || parts.characters) ? { params: mergePartialParams(activeEditDraft.params) } : {}),
+                        params: parsed.params,
+                    }, activeEditDraft.locks, {
+                        maxCharacters: targetMaxCharacters,
+                        replacePositive: parts.positive,
+                        replaceNegative: parts.negative,
+                        replaceParams: parts.params,
+                        replaceCharacters: parts.characters,
+                        replaceReferences: false,
                     });
-                } else {
-                    if (parts.positive) {
-                        setBasePrompt(parsed.prompt);
-                        setSubjectPrompt('');
+                    if (!merged.changed) {
+                        notify('所选板块均已锁定，未覆盖当前内容');
+                        return true;
                     }
-                    if (parts.negative) {
-                        setNegativePrompt(parsed.negativePrompt);
-                    }
-                    if (parts.params || parts.characters || parts.positive || parts.negative) {
-                        setParams(prev => {
-                            const merged = mergePartialParams(prev);
-                            if (parts.positive) return { ...merged, _promptSections: undefined };
-                            if (parts.negative && merged._promptSections) {
-                                return { ...merged, _promptSections: { ...merged._promptSections, sectionNegatives: undefined } };
-                            }
-                            return merged;
-                        });
-                    }
-                    markChange();
+                    updateEditDraft(activeEditOperation, merged.next);
+                    notify(`已导入：${describeLabCopySelection(parts)}${formatLockedNoticeSuffix(merged.preserved)}`);
+                    return true;
                 }
-                notify(`已导入：${describeLabCopySelection(parts)}`);
+                const currentTextState = { basePrompt, subjectPrompt, negativePrompt, modules, activeModules, params };
+                const incomingTextState = {
+                    basePrompt: parsed.prompt,
+                    subjectPrompt: '',
+                    negativePrompt: parsed.negativePrompt,
+                    modules,
+                    activeModules,
+                    params: normalizeParams({
+                        ...parsed.params,
+                        _promptSections: parts.positive ? undefined : params._promptSections,
+                    }),
+                };
+                const merged = mergeTextToImageWithLocks(currentTextState, incomingTextState, textToImageLocks, {
+                    maxCharacters: targetMaxCharacters,
+                    replacePositive: parts.positive,
+                    replaceNegative: parts.negative,
+                    replaceParams: parts.params,
+                    replaceCharacters: parts.characters,
+                    replaceReferences: false,
+                });
+                if (!merged.changed) {
+                    notify('所选板块均已锁定，未覆盖当前内容');
+                    return true;
+                }
+                setBasePrompt(merged.next.basePrompt);
+                setSubjectPrompt(merged.next.subjectPrompt);
+                setNegativePrompt(merged.next.negativePrompt);
+                setParams(merged.next.params);
+                markChange();
+                notify(`已导入：${describeLabCopySelection(parts)}${formatLockedNoticeSuffix(merged.preserved)}`);
                 return true;
             }
             if (activeEditOperation && activeEditDraft) {
-                updateEditDraft(activeEditOperation, buildImageEditMetadataPatch(parsed.prompt, parsed.negativePrompt, parsed.params));
+                const merged = mergeImageEditDraftWithLocks(
+                    activeEditDraft,
+                    buildImageEditMetadataPatch(parsed.prompt, parsed.negativePrompt, parsed.params),
+                    activeEditDraft.locks,
+                    { maxCharacters: targetMaxCharacters },
+                );
+                if (!merged.changed) {
+                    notify('当前板块均已锁定，未覆盖内容');
+                    return true;
+                }
+                updateEditDraft(activeEditOperation, merged.next);
+                if (!merged.preserved.references) {
+                    void resolveImportedReferences(parsed, merged.next.params, activeEditOperation, chain.id, options?.embeddedRefImages);
+                }
                 const modeLabel = activeEditOperation === 'image-to-image' ? '图生图' : activeEditOperation === 'inpaint' ? '局部重绘' : '扩图';
-                notify(`已将完整提示词、角色与生成参数导入当前${modeLabel}页面。`);
+                notify(`已将完整提示词、角色与生成参数导入当前${modeLabel}页面${formatLockedNoticeSuffix(merged.preserved)}。`);
                 return true;
             }
-            setBasePrompt(parsed.prompt);
-            setSubjectPrompt('');
-            setNegativePrompt(parsed.negativePrompt);
-            setParams(parsed.params);
-            setModules([]); setActiveModules({});
+            const disabledActiveModules = Object.fromEntries([...Object.keys(activeModules), ...modules.map(module => module.id)].map(id => [id, false]));
+            const merged = mergeTextToImageWithLocks(
+                { basePrompt, subjectPrompt, negativePrompt, modules, activeModules, params },
+                {
+                    basePrompt: parsed.prompt,
+                    subjectPrompt: '',
+                    negativePrompt: parsed.negativePrompt,
+                    modules: [],
+                    activeModules: disabledActiveModules,
+                    params: normalizeParams({ ...parsed.params, _promptSections: undefined }),
+                },
+                textToImageLocks,
+                { maxCharacters: targetMaxCharacters },
+            );
+            if (!merged.changed) {
+                notify('当前板块均已锁定，未覆盖内容');
+                return true;
+            }
+            setBasePrompt(merged.next.basePrompt);
+            setSubjectPrompt(merged.next.subjectPrompt);
+            setNegativePrompt(merged.next.negativePrompt);
+            setParams(merged.next.params);
+            if (!merged.preserved.references) {
+                void resolveImportedReferences(parsed, merged.next.params, null, chain.id, options?.embeddedRefImages);
+            }
+            setModules(merged.next.modules);
+            setActiveModules(merged.next.activeModules);
             clearPresetSources();
             markChange();
-            notify('已将完整提示词导入全局提示词，并恢复角色与生成参数。');
+            notify(`已将完整提示词导入全局提示词，并恢复角色与生成参数${formatLockedNoticeSuffix(merged.preserved)}。`);
             return true;
         } catch (e: any) {
             notify('解析失败: ' + e.message, 'error');
@@ -1368,11 +1851,14 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             return false;
         }
 
-        const rawMeta = await extractMetadata(normalizedFile);
+        const [rawMeta, embeddedRefImages] = await Promise.all([
+            extractMetadata(normalizedFile),
+            extractEmbeddedRefImages(normalizedFile),
+        ]);
         return await applyRawMetadata(
             rawMeta || '',
             options?.fromClipboard ? '剪贴板图片' : '图片',
-            { fromClipboardImage: options?.fromClipboard },
+            { fromClipboardImage: options?.fromClipboard, embeddedRefImages },
         );
     };
 
@@ -1380,6 +1866,10 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         const trimmed = rawText.trim();
         if (!trimmed) {
             notify('请先粘贴 JSON 配置或元数据文本', 'error');
+            return false;
+        }
+        if (!isImportableMetadataText(trimmed)) {
+            notify('当前内容是普通文本，不是可导入的 JSON 配置或完整元数据', 'error');
             return false;
         }
         const rawMeta = extractRawMetadataFromJsonText(trimmed);
@@ -1454,7 +1944,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             // 光标在输入框内时，仅接管“纯图片（不含纯文本）”以便直接导入，绝不劫持文字或 JSON 粘贴。
             if (!imageFile || hasPastedPlainText(event.clipboardData)) return;
         }
-        if (reverseTagOpen || lightboxImg || agentProposal) return;
+        if (reverseTagOpen || lightboxImg || directorModal || enhanceModal) return;
         const importPopoverOpen = Boolean(document.querySelector('[data-import-metadata-popover="true"]'));
         const otherDialog = Array.from(document.querySelectorAll('[role="dialog"]'))
             .some(dialog => !dialog.querySelector('[data-import-metadata-popover="true"]') && !dialog.hasAttribute('data-import-metadata-popover'));
@@ -1475,16 +1965,9 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         }
 
         const text = event.clipboardData.getData('text/plain')?.trim() || '';
-        if (text.startsWith('{') && text.endsWith('}')) {
-            try {
-                const parsed = JSON.parse(text);
-                if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-                    event.preventDefault();
-                    void importMetadataText(text, '剪贴板 JSON');
-                }
-            } catch {
-                // 非完整 JSON 普通文本静默放行
-            }
+        if (text.startsWith('{') && text.endsWith('}') && isImportableMetadataText(text)) {
+            event.preventDefault();
+            void importMetadataText(text, '剪贴板 JSON');
         }
     };
 
@@ -1607,7 +2090,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         if (event.defaultPrevented || event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)) return;
         const key = event.key.toLowerCase();
         if (key !== 'z' && key !== 'y') return;
-        if (modeTransitionRef.current || reverseTagOpen || lightboxImg || agentProposal) return;
+        if (modeTransitionRef.current || reverseTagOpen || lightboxImg || directorModal || enhanceModal) return;
         if (document.querySelector('[role="dialog"]')) return;
         if (isTextPasteTarget(event.target)) {
             const inPromptField = event.target instanceof Element && Boolean(event.target.closest('[data-lab-prompt-field="true"]'));
@@ -1744,21 +2227,27 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         setArtistSampleTarget(data.mode === 'prompt-fragments' ? data.artistSampleTarget || null : null);
         setArtistSampleRandomSeed(false);
         if (data.mode === 'base-image') {
+            const targetDraft = workspaceSession.edits[data.imageEditOperation];
             void createEditDraftFromSource(data.imageEditOperation, data.baseImageUrl, 'upload', undefined,
-                activeEditDraft?.prompt ?? finalPrompt, activeEditDraft?.negativePrompt ?? negativePrompt,
-                activeEditDraft?.params ?? params).catch(error => notify(error instanceof Error ? error.message : '底图读取失败', 'error'));
+                targetDraft?.prompt ?? activeEditDraft?.prompt ?? finalPrompt,
+                targetDraft?.negativePrompt ?? activeEditDraft?.negativePrompt ?? negativePrompt,
+                targetDraft?.params ?? activeEditDraft?.params ?? params,
+                undefined, false, true).catch(error => notify(error instanceof Error ? error.message : '底图读取失败', 'error'));
             return;
         }
         if (data.targetMode === 'text-to-image') {
             updateWorkspace(previous => ({ ...previous, activeMode: 'text-to-image' }));
         }
-        // 外部图库反推后点名要「角色提示词」：空白槽优先，其次新增一位，绝不覆盖已写好的角色。
+        // 外部图库反推后点名要「角色提示词」：空白槽优先，其次新增一位，绝不覆盖已写好的角色或已锁定角色。
         if (data.mode === 'append-character') {
             const tags = (data.prompt || '').trim();
             if (!tags) return;
             const tagCount = tags.split(',').filter(Boolean).length;
             const placed = placeTagsInCharacterSlot(params.characters || [], tags, activeModelInfo.maxCharacters, () => createBlankLabCharacter(params.characters || []));
-            if (placed.slot < 0) return;
+            if (placed.slot < 0) {
+                if (countLockedCharacters(params.characters) > 0) notify('所有角色槽位均已锁定，无法追加标签');
+                return;
+            }
             setParams({ ...params, characters: placed.characters });
             markChange();
             notify(placed.created
@@ -1770,24 +2259,75 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             const fragment: PromptFragmentImport = data.mode === 'prompt-fragments' ? data : { mode: 'prompt-fragments', prompt: data.prompt };
             if (data.targetMode !== 'text-to-image' && activeEditOperation && activeEditDraft) {
                 const patch = buildPromptFragmentPatch(activeEditDraft, fragment);
-                updateEditDraft(activeEditOperation, { ...patch, promptSource: 'custom' });
-                notify('已取用所选内容到当前模式');
+                const targetMaxCharacters = getRuntimeNaiModelInfo(
+                    (activeEditDraft.locks?.params ? activeEditDraft.params.model : (patch.params?.model ?? activeEditDraft.params.model)),
+                    naiRuntimeConfig || DEFAULT_NAI_RUNTIME,
+                ).maxCharacters;
+                const merged = mergeImageEditDraftWithLocks(activeEditDraft, { ...patch, promptSource: 'custom' }, activeEditDraft.locks, {
+                    maxCharacters: targetMaxCharacters,
+                    replacePositive: patch.prompt !== undefined,
+                    replaceNegative: patch.negativePrompt !== undefined,
+                    replaceParams: Boolean(fragment.fullMetadata || fragment.importSettings || fragment.importSeed || fragment.importModel),
+                    replaceCharacters: Boolean(fragment.fullMetadata || fragment.characters !== undefined),
+                    replaceReferences: Boolean(fragment.fullMetadata),
+                });
+                if (!merged.changed) {
+                    notify('目标板块均已锁定，未覆盖当前内容');
+                    return;
+                }
+                updateEditDraft(activeEditOperation, merged.next);
+                notify(`已取用所选内容到当前模式${formatLockedNoticeSuffix(merged.preserved)}`);
                 return;
             }
             const textDraft = workspaceSession.textToImage;
-            const patch = buildPromptFragmentPatch(data.targetMode === 'text-to-image'
-                ? { prompt: textDraft.basePrompt, negativePrompt: textDraft.negativePrompt, params: textDraft.params }
-                : { prompt: basePrompt, negativePrompt, params }, fragment);
-            if (patch.prompt !== undefined) setBasePrompt(patch.prompt);
-            if (patch.negativePrompt !== undefined) setNegativePrompt(patch.negativePrompt);
-            if (patch.params) setParams(patch.params);
-            if (fragment.fullMetadata) {
-                setSubjectPrompt(''); setModules([]);
-                setActiveModules(Object.fromEntries([...Object.keys(activeModules), ...modules.map(module => module.id)].map(id => [id, false])));
+            const currentBase = data.targetMode === 'text-to-image' ? textDraft.basePrompt : basePrompt;
+            const currentSubject = data.targetMode === 'text-to-image' ? textDraft.subjectPrompt : subjectPrompt;
+            const currentNegative = data.targetMode === 'text-to-image' ? textDraft.negativePrompt : negativePrompt;
+            const currentParams = data.targetMode === 'text-to-image' ? textDraft.params : params;
+            const patch = buildPromptFragmentPatch(
+                { prompt: currentBase, negativePrompt: currentNegative, params: currentParams },
+                fragment,
+            );
+            const targetMaxCharacters = getRuntimeNaiModelInfo(
+                (textToImageLocks.params ? currentParams.model : (patch.params?.model ?? currentParams.model)),
+                naiRuntimeConfig || DEFAULT_NAI_RUNTIME,
+            ).maxCharacters;
+            const disabledActiveModules = Object.fromEntries([...Object.keys(activeModules), ...modules.map(module => module.id)].map(id => [id, false]));
+            const merged = mergeTextToImageWithLocks(
+                { basePrompt: currentBase, subjectPrompt: currentSubject, negativePrompt: currentNegative, modules, activeModules, params: currentParams },
+                {
+                    basePrompt: patch.prompt ?? currentBase,
+                    subjectPrompt: fragment.fullMetadata ? '' : currentSubject,
+                    negativePrompt: patch.negativePrompt ?? currentNegative,
+                    modules: fragment.fullMetadata ? [] : modules,
+                    activeModules: fragment.fullMetadata ? disabledActiveModules : activeModules,
+                    params: patch.params ?? currentParams,
+                },
+                textToImageLocks,
+                {
+                    maxCharacters: targetMaxCharacters,
+                    replacePositive: patch.prompt !== undefined || Boolean(fragment.fullMetadata),
+                    replaceNegative: patch.negativePrompt !== undefined || Boolean(fragment.fullMetadata),
+                    replaceParams: Boolean(fragment.fullMetadata || fragment.importSettings || fragment.importSeed || fragment.importModel),
+                    replaceCharacters: Boolean(fragment.fullMetadata || fragment.characters !== undefined),
+                    replaceReferences: Boolean(fragment.fullMetadata),
+                },
+            );
+            if (!merged.changed) {
+                notify('目标板块均已锁定，未覆盖当前内容');
+                return;
+            }
+            setBasePrompt(merged.next.basePrompt);
+            setSubjectPrompt(merged.next.subjectPrompt);
+            setNegativePrompt(merged.next.negativePrompt);
+            setParams(merged.next.params);
+            if (fragment.fullMetadata && !textToImageLocks.positive) {
+                setModules(merged.next.modules);
+                setActiveModules(merged.next.activeModules);
                 clearPresetSources();
             }
             markChange();
-            notify('已取用所选内容到当前模式');
+            notify(`已取用所选内容到当前模式${formatLockedNoticeSuffix(merged.preserved)}`);
             return;
         }
         if (data.mode === 'image-edit' && data.baseImageUrl) {
@@ -1803,11 +2343,17 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 data.params ?? params,
                 data.editMetadata,
                 data.reuseEditMask === true,
-            );
-            notify('已载入底图，正在打开对应图片编辑模式。');
+                true,
+            ).then(preserved => {
+                notify(`已载入底图，正在打开对应图片编辑模式${formatLockedNoticeSuffix(preserved)}。`);
+            }).catch(error => notify(error instanceof Error ? error.message : '底图读取失败', 'error'));
             return;
         }
         if (data.mode === 'prompt-only') {
+            if (textToImageLocks.positive) {
+                notify('全局正面提示词已锁定，未覆盖当前内容');
+                return;
+            }
             setBasePrompt(data.prompt || '');
             setSubjectPrompt('');
             markChange();
@@ -1815,38 +2361,75 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             return;
         }
         if (data.mode === 'negative-only') {
+            if (textToImageLocks.negative) {
+                notify('全局负面提示词已锁定，未覆盖当前内容');
+                return;
+            }
             setNegativePrompt(data.negativePrompt || '');
             markChange();
             notify('已使用灵感的负面 Prompt。');
             return;
         }
         if (data.mode === 'params-only') {
-            setParams(data.params);
+            const targetMaxCharacters = getRuntimeNaiModelInfo(
+                (textToImageLocks.params ? params.model : data.params?.model),
+                naiRuntimeConfig || DEFAULT_NAI_RUNTIME,
+            ).maxCharacters;
+            const merged = mergeParamsWithLocks(params, data.params, textToImageLocks, {
+                maxCharacters: targetMaxCharacters,
+                replacePositive: false,
+                replaceNegative: false,
+                replaceParams: true,
+                replaceReferences: true,
+                replaceCharacters: true,
+            });
+            setParams(merged.params);
             markChange();
-            notify('已使用灵感的生成参数。');
+            notify(`已使用灵感的生成参数${formatLockedNoticeSuffix(merged.preserved)}。`);
             return;
         }
         const hasPromptStructure = typeof data.basePrompt === 'string' || typeof data.subjectPrompt === 'string' || Array.isArray(data.modules);
-        if (hasPromptStructure) {
-            const importedModules = (data.modules || []).map(module => ({ ...module, position: module.position || 'post' }));
-            setBasePrompt(data.basePrompt || '');
+        const importedModules = hasPromptStructure ? (data.modules || []).map(module => ({ ...module, position: module.position || 'post' })) : [];
+        const disabledActiveModules = Object.fromEntries([...Object.keys(activeModules), ...modules.map(module => module.id)].map(id => [id, false]));
+        const incomingTextState = {
+            basePrompt: hasPromptStructure ? (data.basePrompt || '') : (data.prompt || ''),
             // 没有显式主体正文时用四栏合并值兜底：旧串可能只留下 _promptSections。
-            setSubjectPrompt(data.subjectPrompt ?? mergePromptSections(data.params?._promptSections));
-            setModules(importedModules);
-            setActiveModules(Object.fromEntries(importedModules.map(module => [module.id, module.isActive])));
-        } else {
-            setBasePrompt(data.prompt || '');
-            setSubjectPrompt('');
+            subjectPrompt: hasPromptStructure ? (data.subjectPrompt ?? mergePromptSections(data.params?._promptSections)) : '',
+            negativePrompt: data.negativePrompt,
+            modules: importedModules,
+            activeModules: hasPromptStructure
+                ? Object.fromEntries(importedModules.map(module => [module.id, module.isActive]))
+                : disabledActiveModules,
+            params: hasPromptStructure ? data.params : normalizeParams({ ...data.params, _promptSections: undefined }),
+        };
+        const targetMaxCharacters = getRuntimeNaiModelInfo(
+            (textToImageLocks.params ? params.model : incomingTextState.params?.model),
+            naiRuntimeConfig || DEFAULT_NAI_RUNTIME,
+        ).maxCharacters;
+        const merged = mergeTextToImageWithLocks(
+            { basePrompt, subjectPrompt, negativePrompt, modules, activeModules, params },
+            incomingTextState,
+            textToImageLocks,
+            { maxCharacters: targetMaxCharacters },
+        );
+        if (!merged.changed) {
+            notify('目标板块均已锁定，未覆盖当前内容');
+            return;
         }
-        setNegativePrompt(data.negativePrompt);
-        setParams(data.params);
+        setBasePrompt(merged.next.basePrompt);
+        setSubjectPrompt(merged.next.subjectPrompt);
+        setModules(merged.next.modules);
+        setActiveModules(merged.next.activeModules);
+        setNegativePrompt(merged.next.negativePrompt);
+        setParams(merged.next.params);
         clearPresetSources();
         markChange();
         const charCount = data.params?.characters?.length || 0;
+        const lockedSuffix = formatLockedNoticeSuffix(merged.preserved);
         if (charCount > 0) {
-            notify(`已导入 ${charCount} 个多角色槽位与生成参数。`);
+            notify(`已导入 ${charCount} 个多角色槽位与生成参数${lockedSuffix}。`);
         } else {
-            notify(hasPromptStructure ? '已按原结构恢复提示词与生成参数。' : '已恢复全局提示词与生成参数。');
+            notify(`${hasPromptStructure ? '已按原结构恢复提示词与生成参数' : '已恢复全局提示词与生成参数'}${lockedSuffix}。`);
         }
     };
 
@@ -1880,7 +2463,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         // 实验室（playground）是临时试验田，不是真正的风格串：它永远没有持久封面。
         // 缺了这条豁免，实验室实例被 keep-alive 淘汰卸载时会把生成的图"自动设为封面"
         // 并弹提示，而用户此刻早已在其他页面。
-        if (chain.id === 'playground') return;
+        if (isPlayground) return;
         if (chain.type !== 'style' || chain.previewImage) return;
         if (!displayedPreviewImage || isUploading) return;
         try {
@@ -1905,7 +2488,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     }, []);
 
     const handleSaveAll = async () => {
-        if (isUploading || !canSaveActiveModeToLibrary || chain.id === 'playground') return false;
+        if (isUploading || !canSaveActiveModeToLibrary || isPlayground) return false;
         setIsUploading(true);
         const updatedModules = modules.map(m => ({
             ...m,
@@ -1923,7 +2506,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 basePrompt,
                 negativePrompt,
                 modules: updatedModules,
-                params,
+                params: stripTransientHistoryParams(params),
                 variableValues: varValues,
                 ...(cover.changed ? { previewImage: cover.previewImage } : {}),
             });
@@ -1936,7 +2519,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 basePrompt,
                 subjectPrompt,
                 negativePrompt,
-                params,
+                params: stripTransientHistoryParams(params),
                 modules: updatedModules,
                 activeModules,
             }));
@@ -1951,7 +2534,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     };
 
     React.useImperativeHandle(saveRef, () => ({
-        canSave: !isUploading && canSaveActiveModeToLibrary && chain.id !== 'playground',
+        canSave: !isUploading && canSaveActiveModeToLibrary && !isPlayground,
         save: handleSaveAll,
     }));
 
@@ -1959,9 +2542,12 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         if (isGenerating || modeTransitionRef.current) return;
         if (activeEditOperation) {
             const modeLabel = getLabModeLabel(activeEditOperation);
+            const editHasLocks = hasAnyLabLock(activeEditDraft?.locks, activeEditDraft?.params.characters);
             if (!await confirmAction({ rememberKey: 'editor.reset-edit', rememberScope: activeEditOperation,
                 title: `重置${modeLabel}？`,
-                message: `将清空${modeLabel}的底图、蒙版与提示词。此操作无法撤销。`,
+                message: editHasLocks
+                    ? `将清空${modeLabel}的底图、蒙版与未锁定内容（已锁定的板块与角色将保留）。此操作无法撤销。`
+                    : `将清空${modeLabel}的底图、蒙版与提示词。此操作无法撤销。`,
                 confirmLabel: '确认重置',
                 tone: 'danger',
             })) return;
@@ -1969,90 +2555,216 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             await flushMaskSave(activeEditOperation, false).catch(error => console.warn('重置编辑模式前保存蒙版失败:', error));
             cancelPendingMaskSave();
             editBaseResolveRevisionRef.current += 1;
-            await resetEditOperation(activeEditOperation);
+            const preserved = await resetEditOperation(activeEditOperation);
             setImageEditBaseImage(null);
             setImageEditPreviewImage(null);
             setImageEditMaskData(undefined);
-            if (chain.id !== 'playground') {
+            if (!isPlayground) {
                 setGeneratedImage(null);
                 setPreviewMode('cover');
             }
-            notify(`${modeLabel}已重置`);
+            notify(`${modeLabel}已重置${formatLockedNoticeSuffix(preserved)}`);
             return;
         }
 
-        if (!await confirmAction({ rememberKey: 'editor.reset-text', rememberScope: chain.id === 'playground' ? 'playground' : 'preset',
+        if (areAllLabSectionsLocked(textToImageLocks, params.characters)) {
+            notify('当前全部板块均已锁定，未重置任何内容');
+            return;
+        }
+
+        const textHasLocks = hasAnyLabLock(textToImageLocks, params.characters);
+        if (!await confirmAction({ rememberKey: 'editor.reset-text', rememberScope: isPlayground ? 'playground' : 'preset',
             title: '重置文生图？',
-            message: chain.id === 'playground'
-                ? '将恢复文生图的提示词、模块与参数为默认值。此操作无法撤销。'
-                : `将放弃当前修改，恢复「${chain.name}」已保存的内容。其他模式的草稿保留。`,
+            message: isPlayground
+                ? (textHasLocks
+                    ? '将恢复文生图未锁定的提示词、模块与参数为默认值（已锁定的板块与角色将保留）。此操作无法撤销。'
+                    : '将恢复文生图的提示词、模块与参数为默认值。此操作无法撤销。')
+                : (textHasLocks
+                    ? `将恢复「${chain.name}」未锁定的已保存内容（已锁定的板块与角色将保留）。其他模式的草稿保留。`
+                    : `将放弃当前修改，恢复「${chain.name}」已保存的内容。其他模式的草稿保留。`),
             confirmLabel: '确认重置',
             tone: 'danger',
         })) return;
 
-        const resetToSaved = chain.id !== 'playground';
+        const resetToSaved = !isPlayground;
         const restored = resetToSaved ? workspaceFallback.textToImage : createLabWorkspaceSession('', '', '', LAB_DEFAULT_PARAMS, {}).textToImage;
         const resetModules = resetToSaved ? (chain.modules || []).map(module => ({ ...module, position: module.position || 'post' as const })) : [];
+        const targetMaxCharacters = getRuntimeNaiModelInfo(
+            (textToImageLocks.params ? params.model : restored.params.model),
+            naiRuntimeConfig || DEFAULT_NAI_RUNTIME,
+        ).maxCharacters;
+        const merged = mergeTextToImageWithLocks(
+            { basePrompt, subjectPrompt, negativePrompt, modules, activeModules, params },
+            {
+                basePrompt: restored.basePrompt,
+                subjectPrompt: restored.subjectPrompt,
+                negativePrompt: restored.negativePrompt,
+                modules: resetModules,
+                activeModules: restored.activeModules,
+                params: restored.params,
+            },
+            textToImageLocks,
+            {
+                mode: 'reset',
+                dropIncomingCharactersWhenLockedOnReset: !resetToSaved,
+                maxCharacters: targetMaxCharacters,
+            },
+        );
         editorRevisionRef.current += 1;
-        setBasePrompt(restored.basePrompt);
-        setNegativePrompt(restored.negativePrompt);
-        setSubjectPrompt(restored.subjectPrompt);
-        setModules(resetModules);
-        setActiveModules(restored.activeModules);
-        setParams(restored.params);
-        if (resetToSaved) {
+        setBasePrompt(merged.next.basePrompt);
+        setNegativePrompt(merged.next.negativePrompt);
+        setSubjectPrompt(merged.next.subjectPrompt);
+        setModules(merged.next.modules);
+        setActiveModules(merged.next.activeModules);
+        setParams(merged.next.params);
+        if (resetToSaved && !hasPreservedLocks(merged.preserved)) {
             setChainTags(chain.tags || []);
         }
-        setBaselineFingerprint(buildLabDirtyFingerprint({
-            basePrompt: restored.basePrompt,
-            subjectPrompt: restored.subjectPrompt,
-            negativePrompt: restored.negativePrompt,
-            params: restored.params,
-            modules: resetModules,
-            activeModules: restored.activeModules,
-        }));
+        if (!resetToSaved || !hasPreservedLocks(merged.preserved)) {
+            setBaselineFingerprint(buildLabDirtyFingerprint({
+                basePrompt: merged.next.basePrompt,
+                subjectPrompt: merged.next.subjectPrompt,
+                negativePrompt: merged.next.negativePrompt,
+                params: merged.next.params,
+                modules: merged.next.modules,
+                activeModules: merged.next.activeModules,
+            }));
+        }
         clearPresetSources();
         setGeneratedImage(null);
         setPreviewMode('cover');
-        notify(resetToSaved ? '已恢复保存的内容' : '文生图已重置');
+        notify(`${resetToSaved ? '已恢复保存的内容' : '文生图已重置'}${formatLockedNoticeSuffix(merged.preserved)}`);
     };
 
-    const handleFork = async () => {
-        if (isUploading || !canSaveActiveModeToLibrary) return;
-        const targetType = chain.id === 'playground' || !isCharacterMode ? 'style' : 'character';
-        setIsUploading(true);
+    const buildForkChainPayload = async (nameOverride?: string, coverSourceOverride?: string | null) => {
+        const targetType: 'style' | 'character' = isPlayground || !isCharacterMode ? 'style' : 'character';
         const updatedModules = modules.map(m => ({
             ...m,
             isActive: activeModules[m.id] ?? true
         }));
         const sources = [...(chain.params._styleBundleSources || []), ...(params._styleBundleSources || [])];
         const shareSources = [...new Map(sources.map(source => [JSON.stringify(source), source])).values()];
-        try {
-            const cover = targetType === 'style'
-                ? await prepareCurrentPreviewCover(true)
-                : { previewImage: chain.previewImage, changed: false };
-            await onFork({
+        const cover = targetType === 'style'
+            ? await prepareCurrentPreviewCover(true, coverSourceOverride)
+            : { previewImage: chain.previewImage, changed: false };
+        return {
+            targetType,
+            updatedModules,
+            payload: {
                 ...chain,
-                name: chainName,
-                description: chain.id === 'playground' ? '' : chainDesc,
+                name: (nameOverride ?? chainName).trim() || chainName,
+                description: isPlayground ? '' : chainDesc,
                 tags: chainTags,
                 basePrompt,
                 negativePrompt,
                 modules: updatedModules,
-                params: { ...params, ...(shareSources.length ? { _styleBundleSources: shareSources } : {}) },
+                params: { ...stripTransientHistoryParams(params), ...(shareSources.length ? { _styleBundleSources: shareSources } : {}) },
                 variableValues: { 'subject': subjectPrompt },
                 previewImage: cover.previewImage,
-            }, targetType);
-            if (chain.id === 'playground') {
+            } as PromptChain,
+        };
+    };
+
+    const handleFork = async () => {
+        if (isUploading || !canSaveActiveModeToLibrary) return;
+        if (isPlayground) {
+            setLabSaveDialogOpen(true);
+            return;
+        }
+        setIsUploading(true);
+        try {
+            const { payload, targetType } = await buildForkChainPayload();
+            await onFork(payload, targetType);
+        } catch (error: any) {
+            notify(`保存失败：${error?.message || '未知错误'}`, 'error');
+        } finally {
+            setIsUploading(false);
+        }
+    };
+
+    const labLinkableTrialImages = useMemo(
+        () => (isPlayground ? previewHistory.filter(item => !isSystemManagedHistorySource(item.sourceChainId)) : []),
+        [isPlayground, previewHistory],
+    );
+
+    const labSaveDefaultSelectedIds = useMemo(() => {
+        if (!isPlayground || labLinkableTrialImages.length === 0) return [];
+        if (isExtraPlaygroundDraft) {
+            return labLinkableTrialImages.map(item => item.id);
+        }
+        const preferred = new Set<string>();
+        if (displayedPreviewItem && !isSystemManagedHistorySource(displayedPreviewItem.sourceChainId)) {
+            preferred.add(displayedPreviewItem.id);
+        }
+        for (const id of sessionGeneratedIdsRef.current) {
+            preferred.add(id);
+        }
+        const matched = labLinkableTrialImages.filter(item => preferred.has(item.id)).map(item => item.id);
+        return matched.length > 0 ? matched : [labLinkableTrialImages[0].id];
+    }, [displayedPreviewItem, isExtraPlaygroundDraft, isPlayground, labLinkableTrialImages]);
+
+    const handleConfirmLabSave = async (selection: LabSaveToStyleSelection) => {
+        if (isUploading) return;
+        setIsUploading(true);
+        try {
+            const selectedSet = new Set(selection.linkImageIds);
+            const coverCandidate = displayedPreviewItem && selectedSet.has(displayedPreviewItem.id)
+                ? displayedPreviewItem.imageUrl
+                : (labLinkableTrialImages.find(item => selectedSet.has(item.id))?.imageUrl || displayedPreviewImage);
+
+            if (selection.mode === 'create') {
+                const { payload, updatedModules } = await buildForkChainPayload(selection.name, coverCandidate);
+                await onFork(payload, 'style', {
+                    linkImageIds: selection.linkImageIds,
+                    sourceDraftId: chain.id,
+                });
                 setBaselineFingerprint(buildLabDirtyFingerprint({
                     basePrompt,
                     subjectPrompt,
                     negativePrompt,
-                    params,
+                    params: stripTransientHistoryParams(params),
                     modules: updatedModules,
                     activeModules,
                 }));
+                setLabSaveDialogOpen(false);
+                return;
             }
+
+            if (!selection.targetChainId) return;
+            let updateChainPayload: Partial<PromptChain> | undefined;
+            if (selection.updateExistingParams) {
+                const { payload } = await buildForkChainPayload(undefined, coverCandidate);
+                const existingTarget = allChains.find(item => item.id === selection.targetChainId);
+                updateChainPayload = {
+                    basePrompt: payload.basePrompt,
+                    negativePrompt: payload.negativePrompt,
+                    modules: payload.modules,
+                    params: payload.params,
+                    variableValues: payload.variableValues,
+                    ...(payload.previewImage && !existingTarget?.previewImage ? { previewImage: payload.previewImage } : {}),
+                };
+            }
+            if (onMergeToStyleChain) {
+                await onMergeToStyleChain(selection.targetChainId, {
+                    linkImageIds: selection.linkImageIds,
+                    updateChain: updateChainPayload,
+                    sourceDraftId: chain.id,
+                });
+            } else {
+                const targetChain = allChains.find(item => item.id === selection.targetChainId);
+                if (targetChain && selection.linkImageIds.length > 0) {
+                    await localHistory.linkToSourceChain(selection.linkImageIds, { id: targetChain.id, name: targetChain.name });
+                }
+                if (updateChainPayload) {
+                    await onUpdateChain(selection.targetChainId, updateChainPayload);
+                }
+                notify(t('已归入风格串「{0}」', [targetChain?.name || '']), 'success');
+            }
+            if (selection.linkImageIds.length > 0 && isExtraPlaygroundDraft) {
+                const moved = new Set(selection.linkImageIds);
+                setPreviewHistory(previous => previous.filter(item => !moved.has(item.id)));
+            }
+            setLabSaveDialogOpen(false);
         } catch (error: any) {
             notify(`保存失败：${error?.message || '未知错误'}`, 'error');
         } finally {
@@ -2064,7 +2776,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         if (!onCreateCharacter || isUploading) throw new Error('当前无法保存角色');
         setIsUploading(true);
         try {
-            const roleParams = activeEditOperation && activeEditDraft ? activeEditDraft.params : params;
+            const roleParams = stripTransientHistoryParams(activeEditOperation && activeEditDraft ? activeEditDraft.params : params);
             const coverSource = activeEditOperation ? imageEditPreviewImage : displayedPreviewImage;
             const cover = await prepareCurrentPreviewCover(true, coverSource);
             await onCreateCharacter({
@@ -2108,7 +2820,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     };
 
     const checkAndRemoveUntestedTag = () => {
-        if (chain.id && chain.id !== 'playground' && chainTags.includes(UNTESTED_CHAIN_TAG)) {
+        if (chain.id && !isPlayground && chainTags.includes(UNTESTED_CHAIN_TAG)) {
             const updatedTags = chainTags.filter(t => t !== UNTESTED_CHAIN_TAG);
             if (mountedRef.current) setChainTags(updatedTags);
             void onUpdateChain(chain.id, { tags: updatedTags });
@@ -2192,14 +2904,15 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
 
     /** 文生图：一次构建固定配置，随机种子交由后端每张重新抽取。 */
     const startTextToImageJob = async (draft: { basePrompt: string; subjectPrompt: string; negativePrompt: string; modules: PromptModule[]; params: NAIParams }, stream: boolean, approvedCost: number): Promise<GenerationJobDescriptor> => {
-        // 补图采用用户保存的固定 Seed，不被全局随机 Seed 偏好覆盖。
+        // 补图采用用户保存的固定 Seed 与尺寸，不被全局随机 Seed / 强制免费偏好覆盖。
         const randomSeed = artistSampleTarget ? artistSampleRandomSeed : forceEmptySeed;
+        const clampedDraftParams = applyForceFreeResolution(draft.params, Boolean(forceFreeResolution && !artistSampleTarget), effectiveFreeMaxArea);
         const activeParams: NAIParams = {
-            ...applyNaiModelSettings(draft.params, naiRuntimeConfig || DEFAULT_NAI_RUNTIME),
+            ...applyNaiModelSettings(clampedDraftParams, naiRuntimeConfig || DEFAULT_NAI_RUNTIME),
             ...(randomSeed ? { seed: undefined } : {}),
-            vibes: draft.params.vibes ? {
-                ...draft.params.vibes,
-                slots: normalizeVibeSelections(draft.params.vibes.slots, draft.params.vibes.normalizeStrengths),
+            vibes: clampedDraftParams.vibes ? {
+                ...clampedDraftParams.vibes,
+                slots: normalizeVibeSelections(clampedDraftParams.vibes.slots, clampedDraftParams.vibes.normalizeStrengths),
             } : undefined,
         };
         return buildGenerationJobDescriptor({
@@ -2209,7 +2922,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             params: activeParams, stream, forceEmptySeed: randomSeed, approvedCost,
             history: {
                 basePrompt: draft.basePrompt, subjectPrompt: draft.subjectPrompt, modules: draft.modules,
-                sourceChainId, sourceChainName: chainName, sourceChainType: chain.id === 'playground' ? 'playground' : chain.type,
+                sourceChainId, sourceChainName: chainName, sourceChainType: isPlayground ? 'playground' : chain.type,
             },
         });
     };
@@ -2238,8 +2951,12 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             return false;
         }
         if (!placement && (generationSeriesRef.current || generationInFlightRef.current || isGenerating || externalGenerationBusy)) return false;
-        const draft = structuredClone(sampleDraft ?? { basePrompt, subjectPrompt, negativePrompt,
+        const rawDraft = structuredClone(sampleDraft ?? { basePrompt, subjectPrompt, negativePrompt,
             modules: modules.map(module => ({ ...module, isActive: activeModules[module.id] ?? module.isActive })), params });
+        const draft = {
+            ...rawDraft,
+            params: applyForceFreeResolution(rawDraft.params, Boolean(forceFreeResolution && !sampleDraft && !artistSampleTarget), effectiveFreeMaxArea),
+        };
         const count = sampleDraft ? 1 : validateGenerationCount(effectiveGenerationCount);
         let submitKey = apiKey;
         let freshSubscription = novelaiSubscription;
@@ -2277,7 +2994,12 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         if ((!perUseChannel || poolCheck.pooled) && (count > 1 || placement)) {
             if (!await confirmAction({ rememberKey: 'generation.text-series', rememberScope: confirmationCostScope(submitKey, cost, count, anlasBudget.remaining, [draft.params.model, placement]),
                 title: placement ? placement === 'next' ? '排到下一位' : '加入生成队列' : '确认连续生成',
-                message: `使用本轮固定的提示词与参数，逐张生成并保存 ${count} 张图片。${cost > 0 ? `\n每张预计 ${cost} Anlas，整轮预计 ${totalCost} Anlas。` : '\n当前参数预计使用免费额度；如果转为付费，将停止后续生成。'}\n停止只取消后续请求，正在生成的图片仍会接收并保存。${totalCost > anlasBudget.remaining ? `\n\n⚠ 剩余预算 ${anlasBudget.remaining} 点不足以覆盖整轮消耗。` : ''}`,
+                message: [
+                    cost > 0
+                        ? t('连续生成 {0} 张，预计共 {1} Anlas（{2}/张）。', [count, totalCost, cost])
+                        : t('连续生成 {0} 张（免费额度，转付费自动停止）。', [count]),
+                    ...(totalCost > anlasBudget.remaining ? [t('⚠ 剩余预算 {0} 点不足以覆盖整轮消耗。', [anlasBudget.remaining])] : []),
+                ].join('\n\n'),
                 confirmLabel: cost > 0 ? `消耗约 ${totalCost} 点，生成 ${count} 张` : `生成 ${count} 张`,
                 ...(totalCost > anlasBudget.remaining ? { tone: 'danger' as const } : {}),
             })) return false;
@@ -2285,7 +3007,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             // 本地 Anlas 预算已用尽但仍需扣费：红色警告，由用户确认后才继续。
             if (!await confirmAction({ rememberKey: 'generation.text-budget', rememberScope: confirmationCostScope(submitKey, cost, 1, anlasBudget.remaining, draft.params.model),
                 title: 'Anlas 预算已用尽',
-                message: `本地预算已扣到 0，本次生成仍需消耗 ${cost} Anlas（共享账号额度），继续将透支你手动设定的预算线。\n\n若预算数字过期，可先到全局设置校准。`,
+                message: t('本地预算已用尽，本次仍将消耗 {0} Anlas，是否继续？', [cost]),
                 confirmLabel: `仍要消耗 ${cost} 点生成`,
                 tone: 'danger',
             })) return false;
@@ -2349,10 +3071,14 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         if (!options?.placement) setPreparingStage('preparing_references');
         try {
             try {
+                const preserveTransparency = request.operation === 'image-to-image'
+                    && editParamsSource.transparent === true
+                    && getRuntimeNaiModelInfo(editParamsSource.model, naiRuntimeConfig || DEFAULT_NAI_RUNTIME).supportsTransparentBackground;
                 preparedEdit = await prepareImageEdit({
                     operation: request.operation, image: request.image, mask: request.mask,
                     focused: Boolean(request.focused && request.operation === 'inpaint'),
                     focusedRect: request.focusedRect, minimumContextArea: request.minimumContextArea,
+                    preserveTransparency,
                 });
             } catch {
                 const message = '无法准备图片编辑底图或蒙版';
@@ -2404,13 +3130,18 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         if ((!perUseChannel || poolCheck.pooled) && !fullAccess && (count > 1 || options?.placement)) {
             if (!await confirmAction({ rememberKey: 'generation.edit-series', rememberScope: confirmationCostScope(submitKey, editCost, count, anlasBudget.remaining, [request.operation, options?.placement]),
                 title: options?.placement ? options.placement === 'next' ? '排到下一位' : '加入生成队列' : '确认连续生成',
-                message: `使用本轮固定的提示词、参数与底图，逐张生成并保存 ${count} 张图片。${editCost > 0 ? `\n每张预计 ${editCost} Anlas，整轮预计 ${totalCost} Anlas。` : '\n当前参数预计使用免费额度；如果转为付费，将停止后续生成。'}\n停止只取消后续请求，正在生成的图片仍会接收并保存。${totalCost > anlasBudget.remaining ? `\n\n⚠ 剩余预算 ${anlasBudget.remaining} 点不足以覆盖整轮消耗。` : ''}`,
+                message: [
+                    editCost > 0
+                        ? t('连续生成 {0} 张，预计共 {1} Anlas（{2}/张）。', [count, totalCost, editCost])
+                        : t('连续生成 {0} 张（免费额度，转付费自动停止）。', [count]),
+                    ...(totalCost > anlasBudget.remaining ? [t('⚠ 剩余预算 {0} 点不足以覆盖整轮消耗。', [anlasBudget.remaining])] : []),
+                ].join('\n\n'),
                 confirmLabel: editCost > 0 ? `消耗约 ${totalCost} 点，生成 ${count} 张` : `生成 ${count} 张`,
                 ...(totalCost > anlasBudget.remaining ? { tone: 'danger' as const } : {}),
             })) return stop('用户取消了生图请求', 'user_cancelled', 'cancelled');
         } else if (!perUseChannel && !fullAccess && editCost > 0 && anlasBudget.remaining <= 0) {
             if (!await confirmAction({ rememberKey: 'generation.edit-budget', rememberScope: confirmationCostScope(submitKey, editCost, 1, anlasBudget.remaining, request.operation), title: 'Anlas 预算已用尽', message: `本次图片编辑预计消耗 ${editCost} Anlas，继续将透支本地预算线。`, confirmLabel: `仍要消耗 ${editCost} 点`, tone: 'danger' })) return stop('用户取消了生图请求', 'user_cancelled', 'cancelled');
-        } else if (!perUseChannel && !fullAccess && (editCost > 0 || options?.agent) && !await confirmAction({ rememberKey: 'generation.edit', rememberScope: confirmationCostScope(submitKey, editCost, 1, anlasBudget.remaining, request.operation), title: '确认图片编辑', message: `本次${request.operation === 'image-to-image' ? '图生图' : request.operation === 'inpaint' ? '局部重绘' : '扩图'}本地结算估算消耗 ${editCost} Anlas；生成成功后会刷新当前 Key 的账号额度。${editCost > anlasBudget.remaining ? `\n\n⚠ 剩余预算 ${anlasBudget.remaining} 点不足以覆盖本次消耗。` : ''}`, confirmLabel: editCost > 0 ? `消耗 ${editCost} 点并生成` : '仍要生成' })) return stop('用户取消了生图请求', 'user_cancelled', 'cancelled');
+        } else if (!perUseChannel && !fullAccess && editCost > 0 && !await confirmAction({ rememberKey: 'generation.edit', rememberScope: confirmationCostScope(submitKey, editCost, 1, anlasBudget.remaining, request.operation), title: '确认图片编辑', message: [t('本次预计消耗 {0} Anlas。', [editCost]), ...(editCost > anlasBudget.remaining ? [t('⚠ 剩余预算 {0} 点不足以覆盖本次消耗。', [anlasBudget.remaining])] : [])].join('\n\n'), confirmLabel: `消耗 ${editCost} 点并生成` })) return stop('用户取消了生图请求', 'user_cancelled', 'cancelled');
         generationInFlightRef.current = true;
         if (mountedRef.current) {
             setIsGenerating(true);
@@ -2418,6 +3149,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         try {
             const editParams: NAIParams = {
                 ...editParamsSource,
+                _promptSections: undefined,
                 width: sourceWidth,
                 height: sourceHeight,
                 seed: forceEmptySeed ? undefined : editParamsSource.seed,
@@ -2429,20 +3161,19 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 operation: request.operation, prompt: request.prompt, negative: request.negativePrompt, params: editParams,
                 stream: generationStreamPreview && streamSupported, forceEmptySeed, apiKey: submitKey, estimatedCost: editCost, approvedCost: editCost,
                 history: {
-                    basePrompt, subjectPrompt,
-                    modules: modules.map(module => ({ ...module, isActive: activeModules[module.id] ?? module.isActive })),
-                    sourceChainId, sourceChainName: chainName, sourceChainType: chain.id === 'playground' ? 'playground' : chain.type,
+                    sourceChainId, sourceChainName: chainName, sourceChainType: isPlayground ? 'playground' : chain.type,
                     edit: {
                         operation: request.operation,
                         parentHistoryId: request.parentHistoryId,
                         baseImageSource: request.baseImageSource || (request.parentHistoryId ? 'history' : 'generated'),
-                        strength: request.strength, noise: request.noise, focused: request.focused,
+                        strength: request.strength, noise: request.noise, colorCorrect: request.colorCorrect, focused: request.focused,
                         minimumContextArea: request.minimumContextArea, focusedArea: request.focusedRect,
                         contextArea: request.minimumContextArea, canvasExpansion: request.expansion, promptSource: request.promptSource,
                     },
                 },
                 edit: {
                     image: request.image, mask: request.mask, strength: request.strength, noise: request.noise,
+                    colorCorrect: request.colorCorrect,
                     focused: request.focused, focusedRect: request.focusedRect,
                     minimumContextArea: request.minimumContextArea, expansion: request.expansion,
                 },
@@ -2463,6 +3194,247 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             generationInFlightRef.current = false;
             if (mountedRef.current) setIsGenerating(false);
         }
+    };
+
+    /** 读取图片原始像素尺寸（用于导演工具与 Enhance 弹窗，避免依赖历史字段缺省）。 */
+    const probeImageDimensions = async (imageUrl: string, fallbackWidth: number, fallbackHeight: number): Promise<{ width: number; height: number }> => {
+        try {
+            const response = await fetch(imageUrl);
+            if (!response.ok) return { width: fallbackWidth, height: fallbackHeight };
+            const blob = await response.blob();
+            if (typeof createImageBitmap === 'function') {
+                const bitmap = await createImageBitmap(blob);
+                const size = { width: bitmap.width || fallbackWidth, height: bitmap.height || fallbackHeight };
+                bitmap.close();
+                return size;
+            }
+        } catch { /* 读取失败时退回参数尺寸 */ }
+        return { width: fallbackWidth, height: fallbackHeight };
+    };
+
+    /** 单独清空当前编辑模式的底图，保留用户的提示词、角色、参考与参数。 */
+    const handleClearEditBaseImage = async (operation: ImageEditOperation) => {
+        cancelPendingMaskSave();
+        editBaseResolveRevisionRef.current += 1;
+        const currentDraft = workspaceSession.edits[operation];
+        await Promise.all([
+            deleteLabWorkspaceAsset(getLabWorkspaceAssetId(workspaceKey, operation, 'base')).catch(() => undefined),
+            deleteLabWorkspaceAsset(getLabWorkspaceAssetId(workspaceKey, operation, 'mask')).catch(() => undefined),
+            currentDraft?.resultImageRef ? deleteLabWorkspaceAsset(currentDraft.resultImageRef).catch(() => undefined) : Promise.resolve(),
+        ]);
+        if (!mountedRef.current) return;
+        updateEditDraft(operation, {
+            baseImageRef: undefined,
+            baseImageSource: undefined,
+            parentHistoryId: undefined,
+            maskRef: undefined,
+            maskData: undefined,
+            focusedRect: undefined,
+            expansion: { top: 0, right: 0, bottom: 0, left: 0 },
+            appliedExpansion: undefined,
+            resultImageRef: undefined,
+        });
+        if (activeEditOperationRef.current === operation) {
+            setImageEditBaseImage(null);
+            setImageEditMaskData(undefined);
+            setImageEditPreviewImage(null);
+            setImageEditBaseVersion(previous => previous + 1);
+            setImageEditBaseLoading(false);
+        }
+    };
+
+    /** 将图生图当前底图（含画板涂鸦）一键发往局部重绘，同时按板块锁继承非空词参。 */
+    const handleSendImg2ImgToInpaint = async (imageDataUrl: string) => {
+        if (!imageDataUrl || modeSwitchLocked) return;
+        try {
+            cancelPendingMaskSave();
+            const changeRevision = ++editBaseResolveRevisionRef.current;
+            const ref = await dataUrlToWorkspaceAsset(imageDataUrl, getLabWorkspaceAssetId(workspaceKey, 'inpaint', 'base'));
+            if (changeRevision !== editBaseResolveRevisionRef.current || !mountedRef.current) return;
+            await deleteLabWorkspaceAsset(getLabWorkspaceAssetId(workspaceKey, 'inpaint', 'mask')).catch(() => undefined);
+            const sourceDraft = workspaceSession.edits['image-to-image'];
+            const targetDraft = workspaceSession.edits.inpaint;
+            const previousResultRef = targetDraft?.resultImageRef;
+            const rawInherited: Partial<LabImageEditDraft> = {};
+            if (sourceDraft?.prompt?.trim()) {
+                rawInherited.prompt = sourceDraft.prompt;
+                rawInherited.promptSource = sourceDraft.promptSource;
+            }
+            if (sourceDraft?.negativePrompt?.trim()) rawInherited.negativePrompt = sourceDraft.negativePrompt;
+            if (sourceDraft?.params) rawInherited.params = { ...targetDraft.params, ...sourceDraft.params };
+            const merged = Object.keys(rawInherited).length > 0
+                ? mergeImageEditDraftWithLocks(targetDraft, rawInherited, targetDraft.locks, {
+                    maxCharacters: getRuntimeNaiModelInfo(
+                        (targetDraft.locks?.params ? targetDraft.params.model : (rawInherited.params?.model ?? targetDraft.params.model)),
+                        naiRuntimeConfig || DEFAULT_NAI_RUNTIME,
+                    ).maxCharacters,
+                })
+                : null;
+            updateWorkspace(previous => ({
+                ...previous,
+                activeMode: 'inpaint',
+                edits: {
+                    ...previous.edits,
+                    inpaint: {
+                        ...previous.edits.inpaint,
+                        baseImageRef: ref,
+                        baseImageSource: sourceDraft?.baseImageSource || 'canvas',
+                        parentHistoryId: undefined,
+                        maskRef: undefined,
+                        focusedRect: undefined,
+                        resultImageRef: undefined,
+                        ...(merged ? {
+                            ...(rawInherited.prompt !== undefined ? { prompt: merged.next.prompt, promptSource: merged.next.promptSource } : {}),
+                            ...(rawInherited.negativePrompt !== undefined ? { negativePrompt: merged.next.negativePrompt } : {}),
+                            ...(rawInherited.params !== undefined ? { params: merged.next.params } : {}),
+                        } : {}),
+                    },
+                },
+            }));
+            if (previousResultRef) void deleteLabWorkspaceAsset(previousResultRef).catch(() => undefined);
+            setImageEditBaseImage(imageDataUrl);
+            setImageEditBaseVersion(previous => previous + 1);
+            setImageEditMaskData(undefined);
+            setImageEditPreviewImage(null);
+            setImageEditBaseLoading(false);
+            notify(t('已发往局部重绘'), 'success');
+        } catch (err) {
+            notify(err instanceof Error ? err.message : t('发往局部重绘失败'), 'error');
+        }
+    };
+
+    /** 按用户主动点击把底图自带的原图词参合并进图生图草稿（严格遵循各板块锁）。 */
+    const handleApplyImg2ImgBaseMeta = (meta: { prompt?: string; negativePrompt?: string; params?: Partial<NAIParams> }) => {
+        const current = workspaceSession.edits['image-to-image'];
+        if (!current) return;
+        const rawInherited: Partial<LabImageEditDraft> = {};
+        if (meta.prompt !== undefined) {
+            rawInherited.prompt = meta.prompt;
+            rawInherited.promptSource = 'history';
+        }
+        if (meta.negativePrompt !== undefined) rawInherited.negativePrompt = meta.negativePrompt;
+        if (meta.params) rawInherited.params = { ...current.params, ...meta.params };
+        if (!Object.keys(rawInherited).length) {
+            notify(t('当前底图没有可导入的词参'), 'error');
+            return;
+        }
+        const merged = mergeImageEditDraftWithLocks(current, rawInherited, current.locks, {
+            maxCharacters: getRuntimeNaiModelInfo(
+                (current.locks?.params ? current.params.model : (rawInherited.params?.model ?? current.params.model)),
+                naiRuntimeConfig || DEFAULT_NAI_RUNTIME,
+            ).maxCharacters,
+        });
+        updateEditDraft('image-to-image', {
+            ...(rawInherited.prompt !== undefined ? { prompt: merged.next.prompt, promptSource: merged.next.promptSource } : {}),
+            ...(rawInherited.negativePrompt !== undefined ? { negativePrompt: merged.next.negativePrompt } : {}),
+            ...(rawInherited.params !== undefined ? { params: merged.next.params } : {}),
+        });
+        notify(`${t('已读入原图词参')}${formatLockedNoticeSuffix(merged.preserved)}`, 'success');
+    };
+
+    /** 将任意预览图或导演工具结果一键送入图生图作为底图，严守「不覆盖图生图词参」原则。 */
+    const handleSendImageToImg2Img = async (imageUrl: string, parentHistoryId?: string, source: ImageEditBaseImageSource = parentHistoryId ? 'history' : 'generated') => {
+        if (!imageUrl || modeSwitchLocked) return;
+        try {
+            let dataUrl = imageUrl;
+            if (!imageUrl.startsWith('data:')) {
+                const response = await fetch(imageUrl);
+                if (!response.ok) throw new Error(`读取图片失败（${response.status}）`);
+                dataUrl = await blobToDataUrl(await response.blob());
+            }
+            cancelPendingMaskSave();
+            const changeRevision = ++editBaseResolveRevisionRef.current;
+            const ref = await dataUrlToWorkspaceAsset(dataUrl, getLabWorkspaceAssetId(workspaceKey, 'image-to-image', 'base'));
+            if (changeRevision !== editBaseResolveRevisionRef.current || !mountedRef.current) return;
+            await deleteLabWorkspaceAsset(getLabWorkspaceAssetId(workspaceKey, 'image-to-image', 'mask')).catch(() => undefined);
+            const previousResultRef = workspaceSession.edits['image-to-image']?.resultImageRef;
+            updateWorkspace(previous => ({
+                ...previous,
+                activeMode: 'image-to-image',
+                edits: {
+                    ...previous.edits,
+                    'image-to-image': {
+                        ...previous.edits['image-to-image'],
+                        baseImageRef: ref,
+                        baseImageSource: source,
+                        parentHistoryId: (source === 'upload' || source === 'inspiration' || source === 'clipboard' || source === 'canvas' || source === 'director' || parentHistoryId === CHAIN_COVER_VIRTUAL_ID || parentHistoryId === EDIT_PREVIEW_VIRTUAL_ID) ? undefined : parentHistoryId,
+                        maskRef: undefined,
+                        focusedRect: undefined,
+                        resultImageRef: undefined,
+                    },
+                },
+            }));
+            if (previousResultRef) {
+                void deleteLabWorkspaceAsset(previousResultRef).catch(() => undefined);
+            }
+            setImageEditBaseImage(dataUrl);
+            setImageEditBaseVersion(previous => previous + 1);
+            setImageEditMaskData(undefined);
+            setImageEditPreviewImage(null);
+            setImageEditBaseLoading(false);
+            setLightboxImg(null);
+            notify(t('已设为图生图底图'), 'success');
+        } catch (err) {
+            notify(err instanceof Error ? err.message : t('设为图生图底图失败'), 'error');
+        }
+    };
+
+    const handleOpenDirectorTools = (imageUrl: string, fallbackWidth?: number, fallbackHeight?: number) => {
+        if (!imageUrl) return;
+        const w = fallbackWidth || activeEditDraft?.params.width || params.width || 832;
+        const h = fallbackHeight || activeEditDraft?.params.height || params.height || 1216;
+        setLightboxImg(null);
+        setDirectorModal({ imageUrl, width: w, height: h });
+        void probeImageDimensions(imageUrl, w, h).then(size => {
+            setDirectorModal(prev => (prev && prev.imageUrl === imageUrl ? { ...prev, ...size } : prev));
+        });
+    };
+
+    const handleOpenEnhance = (imageUrl: string, item?: LocalGenItem | null) => {
+        if (!imageUrl) return;
+        const sourceParams = normalizeParams(item?.params || activeEditDraft?.params || params);
+        const sourcePrompt = item?.prompt ?? (activeEditDraft ? activeEditDraft.prompt : finalPrompt);
+        const sourceNegative = item?.negativePrompt ?? (activeEditDraft ? activeEditDraft.negativePrompt : negativePrompt);
+        const w = sourceParams.width || 832;
+        const h = sourceParams.height || 1216;
+        setLightboxImg(null);
+        setEnhanceModal({
+            imageUrl,
+            width: w,
+            height: h,
+            parentHistoryId: item?.id,
+            prompt: sourcePrompt,
+            negativePrompt: sourceNegative,
+            params: sourceParams,
+        });
+        void probeImageDimensions(imageUrl, w, h).then(size => {
+            setEnhanceModal(prev => (prev && prev.imageUrl === imageUrl ? { ...prev, ...size } : prev));
+        });
+    };
+
+    const handleSubmitEnhance = async (config: EnhanceSubmitConfig) => {
+        const target = enhanceModal;
+        if (!target) return;
+        const preserveTransparency = target.params.transparent === true
+            && getRuntimeNaiModelInfo(target.params.model, naiRuntimeConfig || DEFAULT_NAI_RUNTIME).supportsTransparentBackground;
+        const scaled = await scaleImageDataUrlForEnhance(target.imageUrl, config.width, config.height, preserveTransparency);
+        const nextParams: NAIParams = { ...target.params, width: scaled.width, height: scaled.height };
+        setEnhanceModal(null);
+        await handleImageEditGenerate({
+            operation: 'image-to-image',
+            image: scaled.dataUrl,
+            canvasWidth: scaled.width,
+            canvasHeight: scaled.height,
+            params: nextParams,
+            parentHistoryId: target.parentHistoryId,
+            baseImageSource: target.parentHistoryId ? 'history' : 'generated',
+            strength: config.strength,
+            noise: config.noise,
+            colorCorrect: config.colorCorrect,
+            prompt: target.prompt,
+            negativePrompt: target.negativePrompt,
+            promptSource: 'history',
+        }, { params: nextParams });
     };
 
     /** 后台任务保存编辑结果后，把它作为当前模式的结果资产留出预览入口。 */
@@ -2486,7 +3458,39 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
 
     const agentCanvasFingerprint = useMemo(() => agentDraftFingerprint({ base: imageEditBaseImage, mask: imageEditMaskData, draft: activeEditDraft && { ...activeEditDraft, params: undefined, prompt: undefined, negativePrompt: undefined } }), [imageEditBaseImage, imageEditMaskData, activeEditDraft]);
     const currentAgentDraft = (raw = false): PromptAgentDraft => {
-        const content: PromptAgentDraft = activeEditDraft ? { editContext: { baseImageAvailable: Boolean(imageEditBaseImage), maskAvailable: Boolean(imageEditMaskData), strength: activeEditDraft.strength, noise: activeEditDraft.noise, focused: activeEditDraft.focused }, basePrompt: activeEditDraft.prompt, subjectPrompt: '', negativePrompt: activeEditDraft.negativePrompt, modules: [], params: activeEditDraft.params } : { basePrompt, subjectPrompt, negativePrompt, modules: modules.map(module => ({ ...module, isActive: activeModules[module.id] ?? module.isActive })), params };
+        const content: PromptAgentDraft = activeEditDraft ? {
+            editContext: {
+                baseImageAvailable: Boolean(imageEditBaseImage),
+                maskAvailable: Boolean(imageEditMaskData),
+                strength: activeEditDraft.strength,
+                noise: activeEditDraft.noise,
+                focused: activeEditDraft.focused,
+                colorCorrect: activeEditDraft.colorCorrect,
+                minimumContextArea: activeEditDraft.minimumContextArea,
+                imageToImageSizeMode: activeEditDraft.imageToImageSizeMode,
+                outpaintRatioId: activeEditDraft.outpaintRatioId,
+                promptSource: activeEditDraft.promptSource,
+                baseImageSource: activeEditDraft.baseImageSource,
+                parentHistoryId: activeEditDraft.parentHistoryId,
+            },
+            sectionLocks: activeModeLocks,
+            forceFreeResolution,
+            forceEmptySeed,
+            basePrompt: activeEditDraft.prompt,
+            subjectPrompt: '',
+            negativePrompt: activeEditDraft.negativePrompt,
+            modules: [],
+            params: activeEditDraft.params,
+        } : {
+            sectionLocks: activeModeLocks,
+            forceFreeResolution,
+            forceEmptySeed,
+            basePrompt,
+            subjectPrompt,
+            negativePrompt,
+            modules: modules.map(module => ({ ...module, isActive: activeModules[module.id] ?? module.isActive })),
+            params,
+        };
         const visible = normalizeAgentLabDraft(content);
         const exposeSections = raw || (sectionedPrompt && activeGenerationMode === 'text-to-image');
         return { ...(exposeSections ? content : visible), target: { chainId: chain.id, name: chain.name, mode: activeGenerationMode, fingerprint: agentDraftFingerprint({ content: visible, canvas: activeEditDraft ? agentCanvasFingerprint : null }) } };
@@ -2505,7 +3509,20 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     };
     const applyAgentDraft = (draft: PromptAgentDraft) => {
         if (draft.target?.mode && draft.target.mode !== 'text-to-image') {
-            updateEditDraft(draft.target.mode, { prompt: draft.basePrompt, negativePrompt: draft.negativePrompt, params: draft.params, promptSource: 'custom' });
+            const edit = draft.editContext;
+            updateEditDraft(draft.target.mode, {
+                prompt: draft.basePrompt,
+                negativePrompt: draft.negativePrompt,
+                params: draft.params,
+                promptSource: 'custom',
+                ...(typeof edit?.strength === 'number' ? { strength: edit.strength } : {}),
+                ...(typeof edit?.noise === 'number' ? { noise: edit.noise } : {}),
+                ...(typeof edit?.colorCorrect === 'boolean' ? { colorCorrect: edit.colorCorrect } : {}),
+                ...(typeof edit?.focused === 'boolean' ? { focused: edit.focused } : {}),
+                ...(typeof edit?.minimumContextArea === 'number' ? { minimumContextArea: edit.minimumContextArea } : {}),
+                ...(edit?.imageToImageSizeMode ? { imageToImageSizeMode: edit.imageToImageSizeMode } : {}),
+                ...(typeof edit?.outpaintRatioId === 'string' ? { outpaintRatioId: edit.outpaintRatioId } : {}),
+            });
             return draft;
         }
         setBasePrompt(draft.basePrompt);
@@ -2514,6 +3531,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         setModules(draft.modules);
         setActiveModules(Object.fromEntries(draft.modules.map(module => [module.id, module.isActive])));
         setParams(draft.params);
+        if (!isPlayground) markChange();
         return draft;
     };
     const applyGuardedAgentDraft = (proposed: PromptAgentDraft, onApplied?: AgentPromptApplied, beforeApply?: AgentPromptBeforeApply, restore = false) => {
@@ -2545,6 +3563,99 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         catch { return { restored: true, versionId: args.versionId, draft: applied, versionRecordSaved: false, warning: t('修改已应用，但版本记录保存失败，请勿重复应用') }; }
         return { restored: true, versionId: args.versionId, draft: applied };
     } });
+    useAgentCommand({
+        name: 'configure_lab_controls',
+        label: '控制实验室模式与选项',
+        description: '切换实验室 4 模式、更新板块锁、开关强制免费或强制空种子、从历史/收藏/最新预览/新建空白画布载入底图，或操作多实验室标签页。',
+        parameters: { type: 'object', properties: {} },
+        scope: () => agentPromptScopeRef.current,
+        execute: async args => {
+            const summary: Record<string, unknown> = { ok: true };
+            if (typeof args.generationMode === 'string' && ['text-to-image', 'image-to-image', 'inpaint', 'outpaint'].includes(args.generationMode)) {
+                await selectGenerationMode(args.generationMode as GenerationMode);
+                summary.generationMode = args.generationMode;
+            }
+            if (args.sectionLocks && typeof args.sectionLocks === 'object') {
+                const patch = args.sectionLocks as Partial<LabSectionLocks>;
+                const targetMode: GenerationMode = (typeof args.generationMode === 'string' && ['text-to-image', 'image-to-image', 'inpaint', 'outpaint'].includes(args.generationMode))
+                    ? (args.generationMode as GenerationMode)
+                    : activeGenerationMode;
+                updateWorkspace(previous => {
+                    if (targetMode === 'text-to-image') {
+                        const next = normalizeLabSectionLocks({ ...normalizeLabSectionLocks(previous.textToImage.locks), ...patch });
+                        return { ...previous, textToImage: { ...previous.textToImage, locks: Object.keys(next).length ? next : undefined } };
+                    }
+                    const draftItem = previous.edits[targetMode];
+                    const next = normalizeLabSectionLocks({ ...normalizeLabSectionLocks(draftItem.locks), ...patch });
+                    return { ...previous, edits: { ...previous.edits, [targetMode]: { ...draftItem, locks: Object.keys(next).length ? next : undefined } } };
+                });
+                summary.sectionLocks = patch;
+            }
+            if (typeof args.forceFreeResolution === 'boolean') {
+                onForceFreeResolutionChange?.(args.forceFreeResolution);
+                summary.forceFreeResolution = args.forceFreeResolution;
+            }
+            if (typeof args.forceEmptySeed === 'boolean') {
+                onForceEmptySeedChange?.(args.forceEmptySeed);
+                summary.forceEmptySeed = args.forceEmptySeed;
+            }
+            if (args.baseImage && typeof args.baseImage === 'object') {
+                const req = args.baseImage as { source?: string; id?: string; width?: number; height?: number };
+                if (req.source === 'history' && req.id) {
+                    await handleSendImageToImg2Img(`/api/local-history/${encodeURIComponent(req.id)}/image`, req.id, 'history');
+                    summary.baseImage = { source: 'history', id: req.id };
+                } else if (req.source === 'inspiration' && req.id) {
+                    await handleSendImageToImg2Img(`/api/inspirations/${encodeURIComponent(req.id)}/image`, undefined, 'inspiration');
+                    summary.baseImage = { source: 'inspiration', id: req.id };
+                } else if (req.source === 'latest_result') {
+                    const url = displayedPreviewImage || chain.previewImage;
+                    if (!url) throw new Error('当前实验室没有可用预览图');
+                    await handleSendImageToImg2Img(url, selectedPreviewItem?.id, selectedPreviewItem ? 'history' : 'generated');
+                    summary.baseImage = { source: 'latest_result' };
+                } else if (req.source === 'blank') {
+                    const width = Math.max(64, Math.min(2048, Math.round((Number(req.width) || params.width || 832) / 64) * 64));
+                    const height = Math.max(64, Math.min(2048, Math.round((Number(req.height) || params.height || 1216) / 64) * 64));
+                    const canvas = document.createElement('canvas');
+                    canvas.width = width;
+                    canvas.height = height;
+                    const ctx = canvas.getContext('2d');
+                    if (ctx) { ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, width, height); }
+                    await handleSendImageToImg2Img(canvas.toDataURL('image/png'), undefined, 'canvas');
+                    summary.baseImage = { source: 'blank', width, height };
+                }
+            }
+            if (args.labTab && typeof args.labTab === 'object') {
+                const tabReq = args.labTab as Record<string, unknown>;
+                const tabRes = await new Promise<unknown>(resolve => {
+                    let settled = false;
+                    const done = (value: unknown) => { if (!settled) { settled = true; resolve(value); } };
+                    window.dispatchEvent(new CustomEvent('nai-agent-lab-tab', { detail: { ...tabReq, resolve: done } }));
+                    window.setTimeout(() => done({ handled: false }), 1500);
+                });
+                summary.labTab = tabRes;
+            }
+            return summary;
+        },
+    });
+    useEffect(() => {
+        const onApplyBaseImage = (event: Event) => {
+            const detail = (event as CustomEvent<{ imageUrl?: string; parentHistoryId?: string; source?: ImageEditBaseImageSource }>).detail;
+            if (detail?.imageUrl) void handleSendImageToImg2Img(detail.imageUrl, detail.parentHistoryId, detail.source || 'director');
+        };
+        const onRunEnhance = (event: Event) => {
+            const detail = (event as CustomEvent<{ imageUrl?: string; resolve?: (v: unknown) => void }>).detail;
+            const targetUrl = detail?.imageUrl || displayedPreviewImage || imageEditBaseImage || chain.previewImage;
+            if (!targetUrl) { detail?.resolve?.({ ok: false, error: '当前实验室没有可增强的图片' }); return; }
+            handleOpenEnhance(targetUrl, selectedPreviewItem);
+            detail?.resolve?.({ ok: true, openedEnhanceModal: true });
+        };
+        window.addEventListener('nai-lab-apply-base-image', onApplyBaseImage);
+        window.addEventListener('nai-lab-run-enhance', onRunEnhance);
+        return () => {
+            window.removeEventListener('nai-lab-apply-base-image', onApplyBaseImage);
+            window.removeEventListener('nai-lab-run-enhance', onRunEnhance);
+        };
+    });
 
     const requestAgentGeneration = async (draft: PromptAgentDraft, reason?: string, onApproved?: () => Promise<void>, count = 1, placement?: GenerationPlacement): Promise<PromptAgentGenerationResult> => {
         // 未提交的任务也回完整回执：请求数与已保存数为 0，历史 ID 为空。
@@ -2598,21 +3709,30 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             if (!fullAccess && cost > 0 && anlasBudget.remaining <= 0) {
                 if (!await confirmAction({ rememberKey: 'agent.generation-budget', rememberScope: confirmationCostScope(submitKey, cost, count, anlasBudget.remaining, draft.params.model),
                     title: 'Anlas 预算已用尽',
-                    message: `${reason ? `${reason}\n\n` : ''}本地预算已扣到 0，本次生成仍需消耗 ${cost} Anlas（共享账号额度），继续将透支你手动设定的预算线。`,
+                    message: [
+                        ...(reason ? [reason] : []),
+                        t('本地预算已用尽，本次仍将消耗 {0} Anlas，是否继续？', [cost]),
+                    ].join('\n\n'),
                     confirmLabel: `仍要消耗 ${cost} 点生成`,
                     tone: 'danger',
                 })) throw agentOperationError('用户取消了生图请求', 'user_cancelled', 'cancelled');
             } else if ((!perUseChannel || poolCheck.pooled) && !fullAccess && (count > 1 || placement)) {
                 if (!await confirmAction({ rememberKey: 'agent.generation-series', rememberScope: confirmationCostScope(submitKey, cost, count, anlasBudget.remaining, [draft.params.model, placement]),
                     title: placement ? placement === 'next' ? '排到下一位' : '加入生成队列' : '确认连续生成',
-                    message: `${reason ? `${reason}\n\n` : ''}使用本轮固定的提示词与参数，逐张生成并保存 ${count} 张图片。${cost > 0 ? `\n每张预计 ${cost} Anlas，整轮预计 ${totalCost} Anlas。` : '\n当前参数预计使用免费额度；如果转为付费，将停止后续生成。'}\n停止只取消后续请求，正在生成的图片仍会接收并保存。${totalCost > anlasBudget.remaining ? `\n\n⚠ 剩余预算 ${anlasBudget.remaining} 点不足以覆盖整轮消耗。` : ''}`,
+                    message: [
+                        ...(reason ? [reason] : []),
+                        cost > 0
+                            ? t('连续生成 {0} 张，预计共 {1} Anlas（{2}/张）。', [count, totalCost, cost])
+                            : t('连续生成 {0} 张（免费额度，转付费自动停止）。', [count]),
+                        ...(totalCost > anlasBudget.remaining ? [t('⚠ 剩余预算 {0} 点不足以覆盖整轮消耗。', [anlasBudget.remaining])] : []),
+                    ].join('\n\n'),
                     confirmLabel: cost > 0 ? `消耗约 ${totalCost} 点，生成 ${count} 张` : `生成 ${count} 张`,
                     ...(totalCost > anlasBudget.remaining ? { tone: 'danger' as const } : {}),
                 })) throw agentOperationError('用户取消了生图请求', 'user_cancelled', 'cancelled');
-            } else if (!fullAccess && !await confirmAction({ rememberKey: 'agent.generation', rememberScope: confirmationCostScope(submitKey, cost, 1, anlasBudget.remaining, draft.params.model),
+            } else if (!fullAccess && cost > 0 && !await confirmAction({ rememberKey: 'agent.generation', rememberScope: confirmationCostScope(submitKey, cost, 1, anlasBudget.remaining, draft.params.model),
                 title: '助手已准备好生图',
                 message: `${reason ? `${reason}\n\n` : ''}预计本次${formatGenerationCostLabel(cost, draft.params.model)}。确认后才会提交给 NovelAI。${cost > anlasBudget.remaining ? `\n\n⚠ 剩余预算 ${anlasBudget.remaining} 点不足以覆盖本次消耗。` : ''}`,
-                confirmLabel: cost > 0 ? `消耗 ${cost} 点并生成` : '确认生成一张',
+                confirmLabel: `消耗 ${cost} 点并生成`,
             })) throw agentOperationError('用户取消了生图请求', 'user_cancelled', 'cancelled');
             return await submitTextToImageJob(structuredClone(draft), count, cost, { agent: true, autoApproveCost: fullAccess, placement, onApproved: approve, keyOverride: poolCheck.pooled ? submitKey : undefined });
         };
@@ -2634,7 +3754,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         } finally { setSavingArtistSample(false); }
     };
 
-    const savePreviewCover = async (previewImage: string) => {
+    const savePreviewCover = async (previewImage: string, sourceHistoryId?: string) => {
         const updatedModules = modules.map(m => ({ ...m, isActive: activeModules[m.id] ?? true }));
         await onUpdateChain(chain.id, {
             name: chainName,
@@ -2643,21 +3763,26 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             basePrompt,
             negativePrompt,
             modules: updatedModules,
-            params,
+            params: stripTransientHistoryParams(params),
             variableValues: { 'subject': subjectPrompt },
             previewImage,
         });
-        // 保存成功后显示实际封面，不让旧历史选择或迟到读取继续遮住新图。
+        // 源图本身就在当前历史队列里时，保持当前历史选中态不被踢出队列；仅临时未入库图或封面态才切回 cover。
         previewSelectionRevisionRef.current += 1;
-        setPreviewMode('cover');
-        setGeneratedImage(null);
-        setLightboxImg(current => current ? previewImage : null);
+        if (sourceHistoryId && previewHistory.some(item => item.id === sourceHistoryId)) {
+            coverSourceHistoryIdRef.current = sourceHistoryId;
+        } else {
+            coverSourceHistoryIdRef.current = null;
+            setPreviewMode('cover');
+            setGeneratedImage(null);
+            setLightboxImg(current => current ? previewImage : null);
+        }
         coverAutoSaveTriggeredRef.current = true;
         setBaselineFingerprint(buildLabDirtyFingerprint({
             basePrompt,
             subjectPrompt,
             negativePrompt,
-            params,
+            params: stripTransientHistoryParams(params),
             modules: updatedModules,
             activeModules,
         }));
@@ -2666,7 +3791,8 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
 
     const handleSavePreview = async () => {
         const coverImage = displayedPreviewImage;
-        if (!coverImage || chain.id === 'playground') return;
+        const sourceHistoryId = selectedPreviewItem?.id || displayedPreviewItem?.id;
+        if (!coverImage || isPlayground) return;
         if (await confirmAction({ rememberKey: 'editor.cover-current',
             title: '将当前图片设为封面并保存？',
             message: '替换原封面，并保存当前提示词与参数。',
@@ -2676,7 +3802,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             setIsUploading(true);
             try {
                 const cover = await prepareCurrentPreviewCover(true, coverImage);
-                if (cover.previewImage) await savePreviewCover(cover.previewImage);
+                if (cover.previewImage) await savePreviewCover(cover.previewImage, sourceHistoryId);
             } catch (e: unknown) {
                 const errMessage = e instanceof Error ? e.message : String(e);
                 notify('设置封面失败: ' + errMessage, 'error');
@@ -2694,7 +3820,8 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             ? activeEditDraft.negativePrompt
             : getEditableGlobalNegative(negativePrompt, params._promptSections),
         params: activeEditDraft?.params || params,
-    }), [activeEditDraft, basePrompt, subjectPrompt, negativePrompt, params]);
+        sourceName: isPlayground ? (chainName?.trim() || '自由实验室') : (chainName?.trim() || undefined),
+    }), [activeEditDraft, basePrompt, subjectPrompt, negativePrompt, params, chain.id, chainName]);
 
     const copyPromptToClipboard = (value: string, label: string) => {
         navigator.clipboard.writeText(value);
@@ -3185,7 +4312,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                             <FileInput className="h-6 w-6" />
                         </div>
                         <div className="text-base font-bold text-gray-900 dark:text-white">{t("松手导入配置")}</div>
-                        <div className="mt-1 text-sm text-gray-500 dark:text-gray-400">{t("PNG / WebP / JPEG / JSON · 替换提示词与参数")}</div>
+                        <div className="mt-1 text-sm text-gray-500 dark:text-gray-400">PNG / WebP / JPEG / JSON</div>
                     </div>
                 </div>
             )}
@@ -3215,6 +4342,8 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 handleSaveAll={handleSaveAll}
                 handleImportImage={handleImportImage}
                 onImportFromClipboard={importMetadataFromClipboard}
+                onImportMetadataText={importMetadataText}
+                onImportMetadataFile={importMetadataFile}
                 copySnapshot={labCopySnapshot}
                 onTranslateMissingPrompts={() => { void translateAllMissingPromptTags(); }}
                 translationPending={translationPending}
@@ -3229,6 +4358,10 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 notify={notify}
                 sectionedPrompt={sectionedActive}
                 onSectionedPromptChange={onSectionedPromptChange && activeGenerationMode === 'text-to-image' ? turnSectioned : undefined}
+                sectionLocks={activeModeLocks}
+                lockedCharacterCount={countLockedCharacters(activeModeCharacters)}
+                onToggleSectionLock={key => toggleSectionLock(key)}
+                onUnlockAllLocks={() => unlockAllInMode()}
             />
 
             </WorkspaceChrome>
@@ -3243,14 +4376,13 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
 
             <PromptAgentOverlayController
                 chainId={chain.id}
+                labActive={labActive}
                 openToken={agentOpenToken}
                 draft={currentAgentDraft()}
                 apiKey={apiKey}
                 onRunStart={() => { agentRunRevisionRef.current = editorRevisionRef.current; }}
-                onFinalDraft={(draft, reviewOnly, onApplied, beforeApply) => {
+                onFinalDraft={(draft, _reviewOnly, onApplied, beforeApply) => {
                     if (draft.target && (draft.target.chainId !== chain.id || draft.target.mode !== activeGenerationMode)) { notify('草稿属于其他作品或模式，请回到原目标后恢复', 'error'); return; }
-                    if (reviewOnly) { setAgentProposal({ draft, onApplied, beforeApply }); return; }
-                    if (draft.target ? draft.target.fingerprint !== currentAgentDraft().target?.fingerprint : editorRevisionRef.current !== agentRunRevisionRef.current) { setAgentProposal({ draft, onApplied, beforeApply }); return; }
                     return applyGuardedAgentDraft(draft, onApplied, beforeApply);
                 }}
                 onPromptChange={(change, direction, beforeApply) => {
@@ -3268,20 +4400,30 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 promptClassificationEnabled={sectionedActive}
                 characters={allChains}
             />
-            {agentProposal && (!agentProposal.draft.target || agentProposal.draft.target.chainId === chain.id && agentProposal.draft.target.mode === activeGenerationMode) && <AgentDraftReview current={currentAgentDraft()} proposed={agentProposal.draft} onClose={() => setAgentProposal(null)} onApply={async draft => { await applyGuardedAgentDraft(draft, agentProposal.onApplied, agentProposal.beforeApply); setAgentProposal(null); }}/>}
             {activeGenerationMode === 'text-to-image' ? <>
             <PromptLibraryRandomButton purposes={LAB_PICTURE_PURPOSES} toolbarSlot={promptToolbarSlot}
                 disabled={isGenerating || !sectionedActive} fallback={onContentRollForGlobal} />
-            {sectionedActive ? <LabEditorTabs key={`${chain.id}:sectioned`} value={categoryTab} options={labCategoryTabOptions(supportsReferences)} onChange={setCategoryTab} /> : <LabEditorTabs key={chain.id} value={mobileEditorTab} options={supportsReferences
+            {sectionedActive ? <LabEditorTabs key={`${chain.id}:sectioned`} value={categoryTab} options={labCategoryTabOptions(supportsReferences)} onChange={setCategoryTab} lockedKeys={new Set([
+                ...(textToImageLocks.positive || textToImageLocks.negative ? ['style'] : []),
+                ...(textToImageLocks.positive ? ['scene'] : []),
+                ...(countLockedCharacters(params.characters) > 0 ? ['character'] : []),
+                ...(textToImageLocks.references ? ['reference'] : []),
+                ...(textToImageLocks.params ? ['params'] : []),
+            ])} /> : <LabEditorTabs key={chain.id} value={mobileEditorTab} options={supportsReferences
                 ? [['global', '全局'], ['character', '角色'], ['reference', '参考'], ['params', '参数']]
-                : [['global', '全局'], ['character', '角色'], ['params', '参数']]} onChange={setMobileEditorTab} />}
+                : [['global', '全局'], ['character', '角色'], ['params', '参数']]} onChange={setMobileEditorTab} lockedKeys={new Set<'global' | 'character' | 'reference' | 'params'>([
+                ...(textToImageLocks.positive || textToImageLocks.negative ? ['global' as const] : []),
+                ...(countLockedCharacters(params.characters) > 0 ? ['character' as const] : []),
+                ...(textToImageLocks.references ? ['reference' as const] : []),
+                ...(textToImageLocks.params ? ['params' as const] : []),
+            ])} />}
 
             {/* Editor Content */}
             <div className="appearance-content chain-editor-body flex-1 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden bg-white dark:bg-gray-900">
                 {/* Left Panel - Editor */}
                 <div className="appearance-content chain-editor-main flex min-w-0 w-full lg:w-1/2 min-h-full flex-col border-b lg:border-b-0 lg:border-r border-gray-200 dark:border-gray-800 lg:overflow-y-auto bg-white dark:bg-gray-900 relative order-2 lg:order-1 lg:flex-1 shrink-0">
                     <div className="lab-editor-surface flex w-full max-w-3xl flex-col gap-6 p-4 pb-36 md:p-6 md:pb-24 mx-auto">
-                        {sectionedActive && <LabCategoryMode tab={categoryTab} base={basePrompt} negative={negativePrompt} sections={params._promptSections} layout={params._labSectionLayout} characters={params.characters || []} tagAssist={tagAssistEnabled} negativeLocked={isNaiMediumModel(params.model)} characterTools={{ chains: allChains, chainsLoading, chainsError, onRetryChains, onSaveCharacter: saveCharacterToLibrary, notify, freeformPosition: activeModelInfo.freeformCharacterPosition, params, setParams, onSettingsChange: () => markPresetSectionModified('settings') }} onBase={value => { setBasePrompt(value); markPresetSectionModified('base'); markChange(); }} onNegative={value => { setNegativePrompt(value); setParams(previous => ({ ...previous, _promptSections: previous._promptSections ? { ...previous._promptSections, sectionNegatives: undefined } : previous._promptSections })); markPresetSectionModified('negative'); markChange(); }} onSections={next => { setParams(previous => ({ ...previous, _promptSections: next })); setSubjectPrompt(subjectFromSections(next, params._labSectionLayout)); markPresetSectionModified('subject'); markChange(); }} onLayout={next => { setParams(previous => ({ ...previous, _labSectionLayout: next })); markChange(); }} onCopy={copyPromptToClipboard} onAddCharacter={addCharacter} onUpdateCharacter={updateCharacter} onRemoveCharacter={removeCharacter} />}
+                        {sectionedActive && <LabCategoryMode tab={categoryTab} base={basePrompt} negative={negativePrompt} sections={params._promptSections} layout={params._labSectionLayout} characters={params.characters || []} tagAssist={tagAssistEnabled} negativeLocked={isNaiMediumModel(params.model)} sectionLocks={textToImageLocks} onToggleSectionLock={key => toggleSectionLock(key, 'text-to-image')} characterTools={{ chains: allChains, chainsLoading, chainsError, onRetryChains, onSaveCharacter: saveCharacterToLibrary, notify, freeformPosition: activeModelInfo.freeformCharacterPosition, params, setParams, onSettingsChange: () => markPresetSectionModified('settings') }} onBase={value => { setBasePrompt(value); markPresetSectionModified('base'); markChange(); }} onNegative={value => { setNegativePrompt(value); setParams(previous => ({ ...previous, _promptSections: previous._promptSections ? { ...previous._promptSections, sectionNegatives: undefined } : previous._promptSections })); markPresetSectionModified('negative'); markChange(); }} onSections={next => { setParams(previous => ({ ...previous, _promptSections: next })); setSubjectPrompt(subjectFromSections(next, params._labSectionLayout)); markPresetSectionModified('subject'); markChange(); }} onLayout={next => { setParams(previous => ({ ...previous, _labSectionLayout: next })); markChange(); }} onCopy={copyPromptToClipboard} onAddCharacter={addCharacter} onUpdateCharacter={updateCharacter} onRemoveCharacter={removeCharacter} />}
                         <ChainEditorPromptInputs
                             prompt={basePrompt}
                             onPlainPromptChange={value => {
@@ -3305,6 +4447,8 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                             activeLabLayout={activeLabLayout}
                             mobileEditorTab={sectionedActive ? 'reference' : mobileEditorTab}
                             onReversePromptTag={openReverseTagPanel}
+                            locked={Boolean(textToImageLocks.positive)}
+                            onToggleLock={() => toggleSectionLock('positive', 'text-to-image')}
                         />
 
                         {/* Character Management (New V4.5) */}
@@ -3338,25 +4482,24 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                             mobileEditorTab={sectionedActive ? 'reference' : mobileEditorTab}
                         />
 
-                        {activeModelInfo.supportsCharacterReferences && <LabModuleSection
-                            moduleId="characterReference"
-                            label={t("精准参考")}
-                            defaultCollapsed={Boolean(activeLabLayout.collapsed.characterReference)}
-                            className={showReference ? 'block' : 'hidden'}
-                        >
-                            <CharacterReferenceManager
-                                params={params}
-                                setParams={setParams}
-                                markChange={markChange}
-                                notify={notify}
-                            />
-                        </LabModuleSection>}
+                        <ReferenceWorkspace
+                            params={params}
+                            setParams={setParams}
+                            markChange={markChange}
+                            apiKey={apiKey}
+                            notify={notify}
+                            visible={showReference}
+                            locked={Boolean(textToImageLocks.references)}
+                            onToggleLock={() => toggleSectionLock('references', 'text-to-image')}
+                        />
 
                         {/* Negative Prompt */}
                         <LabModuleSection
                             moduleId="negative"
                             label={t("全局负面提示词")}
                             defaultCollapsed={Boolean(activeLabLayout.collapsed.negative)}
+                            locked={Boolean(textToImageLocks.negative)}
+                            onToggleLock={() => toggleSectionLock('negative', 'text-to-image')}
                             className={!sectionedActive && mobileEditorTab === 'global' ? 'block' : 'hidden'}
                         >
                         <section className={isNaiMediumModel(params.model) ? 'nai-model-locked' : undefined} title={isNaiMediumModel(params.model) ? t('Medium 不支持负面提示词') : undefined}>
@@ -3385,26 +4528,15 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                         </section>
                         </LabModuleSection>
 
-                        {activeModelInfo.supportsVibes && <LabModuleSection
-                            moduleId="vibe"
-                            label="氛围参考"
-                            defaultCollapsed={Boolean(activeLabLayout.collapsed.vibe)}
-                            className={showReference ? 'block' : 'hidden'}
-                        >
-                            <VibeManager
-                                params={params}
-                                setParams={setParams}
-                                markChange={markChange}
-                                apiKey={apiKey}
-                                notify={notify}
-                            />
-                        </LabModuleSection>}
+                        {/* 氛围参考已整合进 ReferenceWorkspace 统一参考工作台 */}
 
                         {/* Params Component */}
                         <LabModuleSection
                             moduleId="params"
                             label={t("参数设置")}
                             defaultCollapsed={Boolean(activeLabLayout.collapsed.params)}
+                            locked={Boolean(textToImageLocks.params)}
+                            onToggleLock={() => toggleSectionLock('params', 'text-to-image')}
                             className={showParams ? 'block' : 'hidden'}
                         >
                         <ChainEditorParams
@@ -3416,6 +4548,8 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                             presetSource={presetSources.settings}
                             forceEmptySeed={artistSampleTarget ? artistSampleRandomSeed : forceEmptySeed}
                             onForceEmptySeedChange={artistSampleTarget ? setArtistSampleRandomSeed : onForceEmptySeedChange}
+                            forceFreeResolution={artistSampleTarget ? false : forceFreeResolution}
+                            onForceFreeResolutionChange={artistSampleTarget ? undefined : onForceFreeResolutionChange}
                             enforceFreeStepLimit={enforceFreeStepLimit}
                         />
                         </LabModuleSection>
@@ -3441,15 +4575,22 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                     isOwner={true}
                     isUploading={isUploading}
                     handleSavePreview={handleSavePreview}
+                    onAddToStyleChain={displayedPreviewItem && !isSystemManagedHistorySource(displayedPreviewItem.sourceChainId) ? () => handleOpenLinkStyleChain(displayedPreviewItem) : undefined}
                     onSaveArtistSample={canSaveArtistSample(displayedPreviewItem, artistSampleTarget) ? () => { void handleSaveArtistSample(); } : undefined}
                     savingArtistSample={savingArtistSample}
-                    onReverseTag={displayedPreviewImage ? () => { setReverseTagImage(displayedPreviewImage); setReverseTagOpen(true); } : undefined}
+                    onReverseTag={activeStageImage ? () => { setReverseTagImage(activeStageImage); setReverseTagOpen(true); } : undefined}
+                    onSendToImg2Img={activeStageImage ? () => { void handleSendImageToImg2Img(activeStageImage, displayedPreviewItem?.id); } : undefined}
+                    onOpenEnhance={activeStageImage ? () => handleOpenEnhance(activeStageImage, displayedPreviewItem) : undefined}
+                    onOpenDirectorTools={activeStageImage ? () => handleOpenDirectorTools(activeStageImage, displayedPreviewItem?.params?.width ?? params.width, displayedPreviewItem?.params?.height ?? params.height) : undefined}
                     getDownloadFilename={getDownloadFilename}
-                    hideCoverActions={chain.id === 'playground'}
-                    canNavigateHistory={previewHistory.length > 1 && (chain.id !== 'playground' || Boolean(displayedPreviewImage))}
+                    hideCoverActions={isPlayground}
+                    canNavigateHistory={totalPreviewCount > 1 && (!isPlayground || isExtraPlaygroundDraft || Boolean(activeStageImage))}
                     historyLabel={displayedPreviewImage ? currentPreviewPosition : undefined}
                     onPreviousHistory={showPreviousHistory}
                     onNextHistory={showNextHistory}
+                    historyItems={previewFilmstripItems}
+                    activeHistoryId={selectedPreviewItem?.id || displayedPreviewItem?.id || (previewMode === 'cover' && hasStandaloneCover ? CHAIN_COVER_VIRTUAL_ID : null)}
+                    onSelectHistoryIndex={showHistoryAt}
                     canManageHistoryGroup={Boolean(selectedPreviewItem)}
                     onRemoveCurrentHistory={handleRemoveCurrentHistory}
                     onClearHistoryGroup={handleClearHistoryGroup}
@@ -3475,6 +4616,8 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 operation={activeEditOperation}
                 draft={activeEditDraft}
                 layout={activeLabLayout}
+                sectionLocks={normalizeLabSectionLocks(activeEditDraft.locks)}
+                onToggleSectionLock={key => toggleSectionLock(key, activeEditOperation)}
                 maskData={imageEditMaskData}
                 generationUnavailableLabel={generationUnavailableLabel}
                 generationCostLabel={imageEditCostLabel}
@@ -3485,18 +4628,39 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 forceEmptySeed={forceEmptySeed}
                 onForceEmptySeedChange={onForceEmptySeedChange}
                 enforceFreeStepLimit={enforceFreeStepLimit}
-                latestTextToImageItem={latestTextToImageItem}
+                previewSourceItem={previewSourceItem}
+                previewSourceIsFallback={previewSource.isFallback}
                 onOpenLightbox={image => {
                     setLightboxImg(image);
                 }}
                 getDownloadFilename={getDownloadFilename}
-                canNavigateHistory={previewHistory.length > 1 && (chain.id !== 'playground' || Boolean(imageEditPreviewImage))}
+                canNavigateHistory={totalPreviewCount > 1 && (!isPlayground || isExtraPlaygroundDraft || Boolean(imageEditPreviewImage))}
                 historyLabel={imageEditPreviewHistoryLabel}
-                onPreviousHistory={() => showHistoryAt((imageEditPreviewHistoryIndex >= 0 ? imageEditPreviewHistoryIndex : previewIndex) - 1)}
-                onNextHistory={() => showHistoryAt((imageEditPreviewHistoryIndex >= 0 ? imageEditPreviewHistoryIndex : previewIndex) + 1)}
+                onPreviousHistory={() => showHistoryAt(activePreviewIndex - 1)}
+                onNextHistory={() => showHistoryAt(activePreviewIndex + 1)}
+                historyItems={previewFilmstripItems}
+                activeHistoryId={imageEditPreviewItem?.id || (hasStandaloneCover && imageEditPreviewImage === chain.previewImage ? CHAIN_COVER_VIRTUAL_ID : null)}
+                onSelectHistoryIndex={showHistoryAt}
                 canManageHistoryGroup={Boolean(imageEditPreviewItem)}
                 onRemoveCurrentHistory={() => { void handleRemoveCurrentHistory(imageEditPreviewItem); }}
                 onClearHistoryGroup={handleClearHistoryGroup}
+                onAddToStyleChain={imageEditPreviewItem && !isSystemManagedHistorySource(imageEditPreviewItem.sourceChainId) ? () => handleOpenLinkStyleChain(imageEditPreviewItem) : undefined}
+                onSendToImg2Img={imageEditPreviewImage ? () => { void handleSendImageToImg2Img(imageEditPreviewImage, imageEditPreviewItem?.id); } : undefined}
+                onOpenEnhance={imageEditPreviewImage ? () => handleOpenEnhance(imageEditPreviewImage, imageEditPreviewItem) : undefined}
+                onOpenDirectorTools={imageEditPreviewImage ? () => handleOpenDirectorTools(imageEditPreviewImage, imageEditPreviewItem?.params?.width, imageEditPreviewItem?.params?.height) : undefined}
+                onClearBaseImage={() => handleClearEditBaseImage(activeEditOperation)}
+                onOpenBaseDirectorTools={(imageUrl, w, h) => handleOpenDirectorTools(imageUrl, w, h)}
+                onSendBaseToInpaint={activeEditOperation === 'image-to-image' ? handleSendImg2ImgToInpaint : undefined}
+                externalBaseMeta={(() => {
+                    if (activeEditOperation !== 'image-to-image') return null;
+                    const linked = activeEditDraft.parentHistoryId
+                        ? previewHistory.find(item => item.id === activeEditDraft.parentHistoryId) || null
+                        : activeEditDraft.baseImageSource === 'generated'
+                            ? previewSourceItem || null
+                            : null;
+                    return linked ? { prompt: linked.prompt, negativePrompt: linked.negativePrompt, params: linked.params } : null;
+                })()}
+                onApplyBaseMeta={activeEditOperation === 'image-to-image' ? handleApplyImg2ImgBaseMeta : undefined}
                 apiKey={apiKey}
                 allChains={allChains}
                 chainsLoading={chainsLoading}
@@ -3537,18 +4701,34 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                     // 不回写捕获的旧提示词，避免异步保存期间覆盖后来编辑的内容。
                     const inheritedConfig: Partial<LabImageEditDraft> = {};
                     if (activeEditOperation !== 'image-to-image') {
+                        const rawInherited: Partial<LabImageEditDraft> = {};
                         if (meta) {
                             if (meta.prompt !== undefined) {
-                                inheritedConfig.prompt = meta.prompt;
-                                inheritedConfig.promptSource = (source === 'history' || source === 'inspiration') ? 'history' : 'current';
+                                rawInherited.prompt = meta.prompt;
+                                rawInherited.promptSource = (source === 'history' || source === 'inspiration') ? 'history' : 'current';
                             }
-                            if (meta.negativePrompt !== undefined) inheritedConfig.negativePrompt = meta.negativePrompt;
-                            if (meta.params) inheritedConfig.params = { ...activeEditDraft.params, ...meta.params };
-                        } else if (source === 'generated' && latestTextToImageItem) {
-                            inheritedConfig.prompt = latestTextToImageItem.prompt ?? finalPrompt ?? activeEditDraft.prompt;
-                            inheritedConfig.negativePrompt = latestTextToImageItem.negativePrompt ?? activeEditDraft.negativePrompt;
-                            if (latestTextToImageItem.params) inheritedConfig.params = { ...activeEditDraft.params, ...latestTextToImageItem.params };
-                            inheritedConfig.promptSource = 'current';
+                            if (meta.negativePrompt !== undefined) rawInherited.negativePrompt = meta.negativePrompt;
+                            if (meta.params) rawInherited.params = { ...activeEditDraft.params, ...meta.params };
+                        } else if (source === 'generated' && previewSourceItem) {
+                            const resolvedSourceItem = (parentHistoryId && previewHistory.find(item => item.id === parentHistoryId)) || previewSourceItem;
+                            rawInherited.prompt = resolvedSourceItem.prompt ?? finalPrompt ?? activeEditDraft.prompt;
+                            rawInherited.negativePrompt = resolvedSourceItem.negativePrompt ?? activeEditDraft.negativePrompt;
+                            if (resolvedSourceItem.params) rawInherited.params = { ...activeEditDraft.params, ...resolvedSourceItem.params };
+                            rawInherited.promptSource = 'current';
+                        }
+                        if (Object.keys(rawInherited).length > 0) {
+                            const mergedInherited = mergeImageEditDraftWithLocks(activeEditDraft, rawInherited, activeEditDraft.locks, {
+                                maxCharacters: getRuntimeNaiModelInfo(
+                                    (activeEditDraft.locks?.params ? activeEditDraft.params.model : (rawInherited.params?.model ?? activeEditDraft.params.model)),
+                                    naiRuntimeConfig || DEFAULT_NAI_RUNTIME,
+                                ).maxCharacters,
+                            });
+                            if (rawInherited.prompt !== undefined) {
+                                inheritedConfig.prompt = mergedInherited.next.prompt;
+                                inheritedConfig.promptSource = mergedInherited.next.promptSource;
+                            }
+                            if (rawInherited.negativePrompt !== undefined) inheritedConfig.negativePrompt = mergedInherited.next.negativePrompt;
+                            if (rawInherited.params !== undefined) inheritedConfig.params = mergedInherited.next.params;
                         }
                     }
 
@@ -3556,7 +4736,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                     updateEditDraft(activeEditOperation, {
                         baseImageRef: ref,
                         baseImageSource: source,
-                        parentHistoryId: (source === 'upload' || source === 'inspiration' || source === 'clipboard') ? undefined : parentHistoryId,
+                        parentHistoryId: (source === 'upload' || source === 'inspiration' || source === 'clipboard' || source === 'canvas' || source === 'director' || parentHistoryId === CHAIN_COVER_VIRTUAL_ID || parentHistoryId === EDIT_PREVIEW_VIRTUAL_ID) ? undefined : parentHistoryId,
                         maskRef: undefined,
                         maskData: undefined,
                         expansion: { top: 0, right: 0, bottom: 0, left: 0 },
@@ -3641,15 +4821,19 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                         canManageHistoryGroup={Boolean(lightboxItem)}
                         onRemoveCurrentHistory={() => { void handleRemoveCurrentHistory(lightboxItem); }}
                         onClearHistoryGroup={handleClearHistoryGroup}
-                        onSetCover={!activeEditOperation && chain.id !== 'playground' && lightboxImg === displayedPreviewImage ? handleSavePreview : undefined}
+                        onSetCover={!activeEditOperation && !isPlayground && lightboxImg === displayedPreviewImage ? handleSavePreview : undefined}
                         isUploading={isUploading}
+                        onAddToStyleChain={lightboxItem && !isSystemManagedHistorySource(lightboxItem.sourceChainId) ? () => handleOpenLinkStyleChain(lightboxItem) : undefined}
                         onSaveArtistSample={canSaveArtistSample(lightboxItem || undefined, artistSampleTarget) ? () => { void handleSaveArtistSample(lightboxItem || undefined); } : undefined}
                         savingArtistSample={savingArtistSample}
                         onReverseTag={() => { setReverseTagImage(lightboxImg); setReverseTagOpen(true); }}
+                        onSendToImg2Img={() => { void handleSendImageToImg2Img(lightboxImg, lightboxItem?.id); }}
+                        onOpenEnhance={() => handleOpenEnhance(lightboxImg, lightboxItem)}
+                        onOpenDirectorTools={() => handleOpenDirectorTools(lightboxImg, lightboxItem?.params?.width, lightboxItem?.params?.height)}
                         onBack={() => setLightboxImg(null)}
                         backButtonRef={lightboxCloseBtnRef}
                     />
-                    {previewHistory.length > 1 && (
+                    {totalPreviewCount > 1 && (
                         <button data-card-action="true" data-image-preview-navigation
                             className="appearance-media hover-reveal-touch absolute left-4 md:left-8 top-1/2 -translate-y-1/2 z-10 h-12 w-12 md:h-14 md:w-14 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors"
                             onClick={(e) => {
@@ -3664,7 +4848,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                             </svg>
                         </button>
                     )}
-                    {previewHistory.length > 1 && (
+                    {totalPreviewCount > 1 && (
                         <button data-card-action="true" data-image-preview-navigation
                             className="appearance-media hover-reveal-touch absolute right-4 md:right-8 top-1/2 -translate-y-1/2 z-10 h-12 w-12 md:h-14 md:w-14 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors"
                             onClick={(e) => {
@@ -3710,6 +4894,90 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 }}
             /></ImagePreviewPortal>}
 
+            {directorModal && (
+                <ImagePreviewPortal>
+                    <Suspense fallback={null}>
+                        <DirectorToolsModal
+                            open
+                            imageUrl={directorModal.imageUrl}
+                            sourceWidth={directorModal.width}
+                            sourceHeight={directorModal.height}
+                            apiKey={apiKey}
+                            opusActive={opusSubscriptionActive}
+                            perUseChannel={perUseChannel}
+                            notify={notify}
+                            onClose={() => setDirectorModal(null)}
+                            onUseAsBaseImage={(dataUrl) => handleSendImageToImg2Img(dataUrl, undefined, 'director')}
+                        />
+                    </Suspense>
+                </ImagePreviewPortal>
+            )}
+
+            {enhanceModal && (
+                <Suspense fallback={null}>
+                    <EnhanceImageModal
+                        open
+                        imageUrl={enhanceModal.imageUrl}
+                        sourceWidth={enhanceModal.width}
+                        sourceHeight={enhanceModal.height}
+                        params={enhanceModal.params}
+                        opusTier={opusSubscriptionActive ? novelaiSubscription?.tier : 0}
+                        opusUsageExhausted={opusUsageExhausted}
+                        perUseChannel={perUseChannel}
+                        isBusy={isGenerating || externalGenerationBusy}
+                        onClose={() => setEnhanceModal(null)}
+                        onSubmit={handleSubmitEnhance}
+                    />
+                </Suspense>
+            )}
+
+            <HistoryLinkChainDialog
+                open={Boolean(linkStyleTarget)}
+                count={linkStyleTarget?.ids.length || 0}
+                currentChainId={linkStyleTarget?.currentChainId}
+                chains={allChains}
+                busy={linkingStyleChain}
+                onSelect={handleConfirmLinkStyleChain}
+                onClose={() => setLinkStyleTarget(null)}
+            />
+
+            {isPlayground && (
+                <LabSaveToStyleDialog
+                    open={labSaveDialogOpen}
+                    defaultName={chainName}
+                    trialImages={labLinkableTrialImages}
+                    defaultSelectedIds={labSaveDefaultSelectedIds}
+                    coverImageId={displayedPreviewItem?.id}
+                    chains={allChains}
+                    busy={isUploading}
+                    onConfirm={handleConfirmLabSave}
+                    onClose={() => setLabSaveDialogOpen(false)}
+                />
+            )}
+
         </div></PromptLibraryWorkspace>
     );
 };
+
+// 持续隐藏在后台标签页中的编辑器跳过父级触发的重渲染，多开十余个编辑标签时切页零陪跑开销；
+// 一旦切回前台或收到外部导入 / Roll / 唤起助手指令，立即按最新 props 完整刷新。
+const areChainEditorPropsEqual = (prev: ChainEditorProps, next: ChainEditorProps): boolean => {
+    if (
+        !prev.labActive &&
+        !next.labActive &&
+        prev.externalImportToken === next.externalImportToken &&
+        prev.sectionsRevision === next.sectionsRevision &&
+        prev.agentOpenToken === next.agentOpenToken
+    ) {
+        return true;
+    }
+    const prevKeys = Object.keys(prev) as (keyof ChainEditorProps)[];
+    const nextKeys = Object.keys(next) as (keyof ChainEditorProps)[];
+    if (prevKeys.length !== nextKeys.length) return false;
+    for (const key of prevKeys) {
+        if (!Object.is(prev[key], next[key])) return false;
+    }
+    return true;
+};
+
+export const ChainEditor = React.memo(ChainEditorInner, areChainEditorPropsEqual);

@@ -58,7 +58,7 @@ export const AgentModelControl: React.FC<Props> = props => {
   const intensity = lastPosition ? draftPosition / lastPosition : 0;
   const particleCount = draftLevel === 'off' ? 0 : 5 + Math.round((lastPosition ? Math.round(draftPosition) / lastPosition : 0) * 19);
   const ultra = canThink && Math.round(draftPosition) === lastPosition && draftLevel !== 'off';
-  const actualView = props.activeModel ? view : 'models';
+  const actualView = canThink ? view : 'models';
   useEffect(() => {
     confirmedThinking.current = props.thinkingLevel;
     if (!thinkingPending.current) committedThinking.current = props.thinkingLevel;
@@ -137,13 +137,13 @@ export const AgentModelControl: React.FC<Props> = props => {
     </button>
     {props.open && createPortal(<div ref={popover} role="dialog" data-agent-surface aria-label={t("模型与思考")} data-ultra={ultra && actualView === 'thinking'} style={{ ...position, visibility: positioned ? 'visible' : 'hidden' }} onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } }} className="appearance-panel appearance-overlay agent-model-popover z-[1300] overflow-y-auto rounded-2xl border border-gray-200 bg-white p-3 shadow-xl dark:border-gray-700 dark:bg-gray-900">
       <div className="agent-model-heading">
-        {actualView === 'models' ? <button type="button" aria-label={t("选择模型")} onClick={() => setView('thinking')} disabled={!props.activeModel} className="flex items-center justify-center rounded-lg text-gray-500 disabled:opacity-50 dark:text-gray-400"><ArrowLeft className="h-4 w-4" /></button> : <span>{showProgress && <Loader2 className="h-3.5 w-3.5 animate-spin text-gray-400" />}</span>}
-        <span className="agent-thinking-title text-sm font-medium text-indigo-600 dark:text-indigo-400">{actualView === 'thinking' ? canThink ? t(agentThinkingLabels[draftLevel]) : t("模型设置") : t("选择模型")}</span>
+        {actualView === 'models' && canThink ? <button type="button" aria-label={t("选择模型")} onClick={() => setView('thinking')} className="flex items-center justify-center rounded-lg text-gray-500 disabled:opacity-50 dark:text-gray-400"><ArrowLeft className="h-4 w-4" /></button> : <span>{showProgress && <Loader2 className="h-3.5 w-3.5 animate-spin text-gray-400" />}</span>}
+        <span className="agent-thinking-title text-sm font-medium text-indigo-600 dark:text-indigo-400">{actualView === 'thinking' ? t(agentThinkingLabels[draftLevel]) : t("选择模型")}</span>
         <button type="button" aria-label={t("关闭模型菜单")} onClick={close} className="flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800"><X className="h-4 w-4" /></button>
       </div>
       {actualView === 'thinking' ? <>
         <button type="button" data-model-trigger disabled={busy} onClick={() => setView('models')} className="agent-model-name mx-auto flex max-w-full items-center gap-1 text-xs text-gray-500 dark:text-gray-400"><span className="truncate">{name}</span><ChevronRight className="h-3.5 w-3.5 shrink-0" /></button>
-        {canThink ? <div className="px-1 py-1">
+        <div className="px-1 py-1">
           <div className="agent-thinking-slider" data-dragging={dragging} data-saving={busy} data-empty={draftPosition === 0 && draftLevel === 'off'} style={{ '--agent-thinking-ratio': draftPosition / lastPosition } as React.CSSProperties}>
             <div aria-hidden="true" className="agent-thinking-track"><div className="agent-thinking-bed">{props.thinkingLevels.map((level, index) => <span key={level} className="agent-thinking-step" style={{ left: `calc(18px + (100% - 36px) * ${index / lastPosition})` }} />)}</div><div className="agent-thinking-fill"><div className="agent-thinking-ultra-wash" /><AgentThinkingParticles count={particleCount} intensity={intensity} /></div></div>
             <div aria-hidden="true" className="agent-thinking-thumb" />
@@ -155,7 +155,7 @@ export const AgentModelControl: React.FC<Props> = props => {
               onKeyDown={event => { const offset = ({ ArrowLeft: -1, ArrowDown: -1, PageDown: -1, ArrowRight: 1, ArrowUp: 1, PageUp: 1 } as Record<string, number>)[event.key]; if (offset !== undefined || event.key === 'Home' || event.key === 'End') { event.preventDefault(); interacting.current = true; setDraftPosition(event.key === 'Home' ? 0 : event.key === 'End' ? lastPosition : Math.max(0, Math.min(lastPosition, Math.round(draftPosition) + offset))); } }}
               onKeyUp={event => { if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) commitPosition(Number(event.currentTarget.value)); }} className="agent-thinking-range" />
           </div>
-        </div> : <p className="py-2 text-center text-xs text-gray-500 dark:text-gray-400">{t("当前模型不提供可调思考强度")}</p>}
+        </div>
       </> : <>
         {props.models.length > 8 && <input aria-label={t("搜索模型")} placeholder={t("搜索模型或服务…")} value={query} onChange={event => setQuery(event.target.value)} className={`${TOOLBAR_FIELD_CLASS} !mt-0 !mb-2 !h-9 text-xs`} />}
         <div className="max-h-64 space-y-1 overflow-y-auto">

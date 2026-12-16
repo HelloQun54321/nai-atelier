@@ -13,6 +13,7 @@ import { isTopmostModal, useModalA11y } from '../useModalA11y';
 import { useMobileHistoryLayer } from '../MobileUI';
 import { mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPreferences } from '../../services/imageDisplayPreferences';
 import { ShortestColumnMasonry, useMasonryColumnCount } from '../ShortestColumnMasonry';
+import { useGalleryLoadMore } from '../useGalleryLoadMore';
 import { useImageRatios } from '../useImageRatios';
 import { AnchoredToolbarPopover } from '../ToolbarPopover';
 import { getCustomChainTags } from '../../services/chainTags';
@@ -55,6 +56,7 @@ const ChainArtistContent: React.FC<Props> = ({ knownArtists, source, blocked, on
   const runtime = useNaiRuntime();
   const modelOptions = useMemo(() => getSelectableNaiModels(runtime), [runtime]);
   const gallery = useRef<HTMLDivElement>(null);
+  const sentinel = useRef<HTMLDivElement>(null);
   const display = useMobileImageDisplayPreferences('chains');
   const columns = useMasonryColumnCount(display, undefined, gallery, 240);
   const [ratios, updateRatio] = useImageRatios();
@@ -154,6 +156,7 @@ const ChainArtistContent: React.FC<Props> = ({ knownArtists, source, blocked, on
   const changeResults = () => { setVisibleLimit(60); if (gallery.current) gallery.current.scrollTop = 0; };
   const resultKey = JSON.stringify([query, artistsOnly, favOnly, untestedOnly, selectedModel, [...selectedTags].sort(), sort]);
   useEffect(() => { setRandomPriority([]); setRandomError(''); changeResults(); }, [resultKey]);
+  useGalleryLoadMore(gallery, sentinel, active && !loading && !favoritePending && filtered.length > visibleLimit, () => setVisibleLimit(value => value + 60), '500px', visibleLimit);
   const randomDisabled = !active || loading || Boolean(error) || favoritePending;
   const randomlySelect = () => {
     if (randomDisabled) return;
@@ -207,7 +210,6 @@ const ChainArtistContent: React.FC<Props> = ({ knownArtists, source, blocked, on
           <div><div className="mb-2 flex items-center justify-between text-xs"><span>{t('自定义标签')}</span>{selectedTags.size > 0 && <button type="button" className="mobile-touch px-2 text-gray-500" onClick={() => setSelectedTags(new Set())}>{t('清除标签筛选')}</button>}</div>
             {customTags.length > 12 && <ToolbarSearch aria-label={t('搜索自定义标签')} placeholder={t('搜索标签')} value={tagSearch} onChange={event => setTagSearch(event.target.value)} />}
             {!customTags.length ? <p className="text-xs text-gray-500">{t('暂无自定义标签')}</p> : <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">{tagOptions.map(tag => <button key={tag} type="button" aria-pressed={selectedTags.has(tag)} onClick={() => setSelectedTags(current => { const next = new Set(current); if (next.has(tag)) next.delete(tag); else next.add(tag); return next; })} className={`mobile-touch rounded-full px-3 py-1.5 text-xs ${selectedTags.has(tag) ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300' : 'appearance-group bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300'}`}>{tag}</button>)}{!tagOptions.length && <p className="text-xs text-gray-500">{t('没有匹配的标签')}</p>}</div>}
-            {selectedTags.size > 1 && <p className="mt-2 text-xs text-gray-500">{t('同时包含所选标签')}</p>}
           </div>
         </div>
       </AnchoredToolbarPopover>}
@@ -243,7 +245,9 @@ const ChainArtistContent: React.FC<Props> = ({ knownArtists, source, blocked, on
       <div ref={gallery} className="min-h-0 flex-1 overflow-y-auto px-3 pb-3" onScroll={event => { const node = event.currentTarget; if (node.scrollHeight - node.scrollTop - node.clientHeight < 400) setVisibleLimit(value => value + 60); }}>
         {(loading || favoritePending && favoriteStatus !== 'error') && <InlineSpinner label={t('加载中…')} className="p-3 text-xs" />}
         {!favoritePending && (display.layout === 'masonry' ? <ShortestColumnMasonry items={visible} columns={columns} getItemKey={chain => chain.id} estimateItemHeight={(chain, width) => width / ratio(chain) + 48} renderItem={renderChain} resetKey={resultKey} stableColumns /> : <div className={`${mobileGalleryClassName(display)} workspace-card-grid`} style={mobileGalleryStyle(display, columns)}>{visible.map(renderChain)}</div>)}
-        {!favoritePending && filtered.length > visibleLimit && <ToolbarButton className="my-2 w-full" onClick={() => setVisibleLimit(value => value + 60)}>{t('加载更多')}</ToolbarButton>}
+        <div ref={sentinel}>
+          {!favoritePending && filtered.length > visibleLimit && <ToolbarButton className="my-2 w-full" onClick={() => setVisibleLimit(value => value + 60)}>{t('加载更多')}</ToolbarButton>}
+        </div>
         {!loading && !favoritePending && !error && !filtered.length && <p className="p-5 text-center text-xs text-gray-500">{t('没有匹配的风格串')}</p>}
       </div>
     </div>

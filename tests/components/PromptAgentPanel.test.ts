@@ -250,7 +250,7 @@ describe('PromptAgentPanel 顶栏前端布局规范', () => {
     try {
       renderPanel(); await screen.findByText('保留的回答');
       const input = screen.getByRole('textbox', { name: '任务要求' });
-      expect(input.getAttribute('placeholder')).toBe('输入要求，或用 / 命令、@ 引用角色；也可以拖入项目里的图片和本地文件…');
+      expect(input.getAttribute('placeholder')).toBe('输入指令（/ 命令，@ 角色）…');
       fireEvent.change(input, { target: { value: '/' } });
       const list = screen.getByRole('listbox', { name: '助手命令' });
       const option = within(list).getByRole('option', { name: '/compact 压缩上下文' });
@@ -443,7 +443,6 @@ describe('PromptAgentPanel 顶栏前端布局规范', () => {
     renderPanel(); await screen.findByText('旧任务回答');
     expect(screen.getByRole('meter').getAttribute('aria-valuetext')).toContain('4,500');
     fireEvent.click(screen.getByRole('button', { name: '模型与思考设置' }));
-    fireEvent.click(within(screen.getByRole('dialog', { name: '模型与思考' })).getByRole('button', { name: 'deepseek-chat' }));
     fireEvent.click(await screen.findByRole('button', { name: '选择模型：other' }));
     await waitFor(() => expect(update).toHaveBeenCalledOnce());
     await waitFor(() => expect(screen.queryByRole('meter')).toBeNull());
@@ -829,17 +828,17 @@ describe('PromptAgentPanel 顶栏前端布局规范', () => {
     expect(controls.map(value => value.action)).toEqual(accepted ? ['confirm', 'finalize'] : ['confirm']);
     expect(controls[0].accepted).toBe(accepted); if (accepted) expect(controls[1].success).toBe(true);
   });
-  it('关闭自动应用时，完成后的修改进入审阅且图片展示偏好传到后端', async () => {
-    stubServices(); localStorage.setItem('nai_agent_display', JSON.stringify({ autoApplyDraft: false, autoShowGenerated: false }));
+  it('工具修改携带 draft 时实时直写当前编辑区，且图片展示偏好传到后端', async () => {
+    stubServices(); localStorage.setItem('nai_agent_display', JSON.stringify({ autoShowGenerated: false }));
     const apply = vi.fn();
     const run = vi.spyOn(promptAgentService, 'run').mockImplementation(async (input, onEvent) => {
-      onEvent({ type: 'action', action: { kind: 'update_prompts', patch: { basePrompt: 'new prompt' } } });
-      onEvent({ type: 'done', draft: { ...input.draft, basePrompt: 'new prompt' }, message: '已准备', provider: 'deepseek', model: 'deepseek-chat' });
+      onEvent({ type: 'action', action: { kind: 'update_prompts', patch: { basePrompt: 'live prompt' } }, draft: { ...input.draft, basePrompt: 'live prompt' } });
+      onEvent({ type: 'done', draft: { ...input.draft, basePrompt: 'live prompt' }, message: '已修改', provider: 'deepseek', model: 'deepseek-chat' });
     });
     renderPanel(false, { onFinalDraft: apply });
     const box = screen.getByRole('textbox', { name: '任务要求' }); await waitFor(() => expect((box as HTMLTextAreaElement).disabled).toBe(false));
     fireEvent.change(box, { target: { value: '调整提示词' } }); fireEvent.click(screen.getByRole('button', { name: '执行' }));
-    await waitFor(() => expect(apply).toHaveBeenCalledWith(expect.objectContaining({ basePrompt: 'new prompt' }), true, undefined, expect.any(Function)));
+    await waitFor(() => expect(apply).toHaveBeenCalledWith(expect.objectContaining({ basePrompt: 'live prompt' }), false));
     expect(run.mock.calls[0][0].context.clientSettings?.autoShowGenerated).toBe(false);
   });
   it('助手运行不读取或注入旧画师收藏名册，保留旧存储内容', async () => {
@@ -874,7 +873,6 @@ describe('PromptAgentPanel 顶栏前端布局规范', () => {
     vi.spyOn(promptAgentService, 'getTask').mockResolvedValue({});
     renderPanel();
     const summary = await screen.findByText('附件 设定.md · 12 字符');
-    expect(summary.tagName).toBe('SUMMARY');
     expect(summary.closest('details')?.open).toBe(false);
     expect(screen.getByText('按附件改写')).toBeTruthy();
   });
@@ -1006,7 +1004,7 @@ describe('PromptAgentPanel 顶栏前端布局规范', () => {
     const card = (await screen.findByText(title)).closest('section')!;
     expect(card.textContent).toContain(content);
     expect(card.querySelector('strong')).toBeNull();
-    expect(screen.getByText('框外说明').tagName).toBe('STRONG');
+    expect(screen.getByText('框外说明').closest('strong')).toBeTruthy();
     fireEvent.click(within(card).getByRole('button', { name: '复制' }));
     await waitFor(() => expect(copy).toHaveBeenCalledWith(content));
     expect(copy).toHaveBeenCalledTimes(1);
@@ -1033,7 +1031,7 @@ describe('PromptAgentPanel 顶栏前端布局规范', () => {
       emit({ type: 'text_delta', delta: ', soft light\n```\n**解释在框外**' });
       finish();
     });
-    expect(screen.getByText('解释在框外').tagName).toBe('STRONG');
+    expect(screen.getByText('解释在框外').closest('strong')).toBeTruthy();
     const card = screen.getByText('提示词').closest('section')!;
     expect(card.textContent).toContain('1.2::artist:sample::, soft light');
     expect(card.textContent).not.toContain('解释在框外');
@@ -1046,7 +1044,7 @@ describe('PromptAgentPanel 顶栏前端布局规范', () => {
     const card = (await screen.findByText('文本')).closest('section')!;
     expect(card.textContent).toContain(content);
     expect(card.textContent).not.toContain('外层之后');
-    expect(screen.getByText('外层之后').tagName).toBe('STRONG');
+    expect(screen.getByText('外层之后').closest('strong')).toBeTruthy();
   });
   it('自动中止显示具体原因，不应用草稿也不补已完成文案', async () => {
     stubServices(); const apply = vi.fn(), interrupted = vi.fn();

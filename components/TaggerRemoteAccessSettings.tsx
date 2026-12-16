@@ -130,13 +130,10 @@ export function TaggerRemoteAccessSettings() {
             onChange={event => { setOrigins(event.target.value); setMessage(''); }}
             rows={2}
             placeholder="https://atelier.example.com"
-            aria-describedby="tagger-remote-help tagger-remote-format tagger-remote-error"
+            aria-describedby="tagger-remote-help tagger-remote-error"
             aria-invalid={!!error}
             className={`${SETTINGS_TEXTAREA_CLASS} mt-1.5 resize-none font-mono`}
           />
-          <p id="tagger-remote-format" className="mt-1.5 text-meta leading-5 text-gray-500 dark:text-gray-400">
-            {t('填写协议、主机与端口（不含路径或通配符）')}
-          </p>
         </div>
 
         {(error || message || (!loading && loadError)) && (

@@ -162,8 +162,8 @@ const describeRestore = (load: ReturnType<typeof loadExtractDraft>) => {
   if (!load.draft || !hasExtractDraftContent(load.draft)) return '';
   const count = load.draft.candidates.length;
   return count
-    ? t('已恢复上次未完成的提取草稿（{0} 条候选），确认后才会入库。', [String(count)])
-    : t('已恢复上次未完成的提取草稿，确认后才会入库。');
+    ? t('已恢复上次草稿（{0} 条候选）', [String(count)])
+    : t('已恢复上次草稿');
 };
 
 /** 提示的种类：存储损坏／不可用属于持久状态，恢复成功提示则要随草稿清空而撤下。 */
@@ -789,9 +789,8 @@ export const PromptExtractDialog: React.FC<PromptExtractDialogProps> = ({ open, 
                   onChange={event => { const file = event.target.files?.[0]; if (file) void dropImage(file); }}
                 />
                 <ToolbarButton onClick={() => fileRef.current?.click()} disabled={analyzing || inputLocked} className="mobile-touch">
-                  <ImagePlus /><span>{t('选择图片')}</span>
+                  <ImagePlus /><span>{t('选择、拖入或粘贴图片')}</span>
                 </ToolbarButton>
-                <span className="text-xs text-gray-500 dark:text-gray-400">{t('或拖入、粘贴图片')}</span>
               </div>
               {image && (
                 <div className="mt-3 flex gap-3">
@@ -880,11 +879,11 @@ export const PromptExtractDialog: React.FC<PromptExtractDialogProps> = ({ open, 
                             aria-label={t('{0}提示词', [label])} className={`${DETAIL_FIELD_CLASS} h-20 resize-y font-mono!`}
                             tagAssistEnabled showTranslations allowAiTranslation />
                           {draft.needsTranslation && (
-                            <p className="mt-1 text-micro text-amber-600 dark:text-amber-400">{t('待补英文提示词（默认不勾选）')}</p>
+                            <p className="mt-1 text-micro text-amber-600 dark:text-amber-400">{t('待补英文提示词')}</p>
                           )}
                           {draft.needsReview && (
                             <p className="mt-1 text-micro text-amber-600 dark:text-amber-400">
-                              {t('权重结构待核对（{0}），默认不勾选', [draft.reviewNote || t('结构可疑')])}
+                              {t('权重结构待核对（{0}）', [draft.reviewNote || t('结构可疑')])}
                             </p>
                           )}
                           {draft.original && (

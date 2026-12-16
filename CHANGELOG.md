@@ -1,15 +1,253 @@
+## 2026-12-15
+- 规范本地导出目录结构：默认按内容大类自动分文件夹归档，并支持随时切回平铺模式（`services/exportOrganization.ts`、`services/exportLocation.ts`、`services/batchImageDownload.ts`、`scripts/export-locations.mjs`、`desktop/main.mjs`、`components/StorageLocationManager.tsx` 等）：
+  - **4 个清晰顶层大类目录**：导出到本地文件夹时默认自动按类型归入 `图片/`（下分 `生成/`、`收藏/`、`Roll/`、`后处理/`、`封面与素材/`）、`漫画/`、`参考与预设/`（`.naia`、Vibe、外观预设）、`备份与日志/`（Agent 日志、创作足迹 CSV、酒馆桥接包）；历史批量导出勾选按日期时自然叠加为 `图片/生成/YYYY-MM-DD/`，导完点击「打开文件夹」直达对应大类目录；
+  - **全站导出入口与时间戳对齐**：统一接入单图下载、收藏/历史/Roll 批量导出、导演工具、2× 放大、回收站蒙版、漫画导出、预设/Vibe 包、Agent 日志与创作足迹 CSV（不再绕过导出目录设置），并将漫画与导演工具的文件名时间戳统一为本地时区；
+  - **存储位置开关**：在「设置 → 存储位置 → 默认导出位置」新增「导出归档方式」选择（默认「按类型分文件夹」，可切回「平铺到根目录」）。
+- 重构瘦身创作助手草稿同步链路：改为工具调用实时直写当前编辑区，并移除冗余审核弹窗与开关（`scripts/prompt-agent.mjs`、`components/PromptAgentPanel.tsx`、`components/ChainEditor.tsx`、`components/AgentChatPreferences.tsx`、`services/agentDisplayPreferences.ts`，移除 `components/AgentDraftReview.tsx`）：
+  - **工具调用实时直写当前编辑区**：`update_prompts` / `set_characters` / `set_generation_params` / `set_prompt_modules` / `set_vibes` / `set_character_references` / `reuse_generation_history` 发出修改事件时即刻附带最新草稿并实时同步至当前前景编辑器（标记未保存，不自动保存风格串），消除“后端憋完一整轮才刷新页面、生图时输入框仍是旧词”的割裂感，同时精简工具回执与系统提示词；
+  - **保留一键撤回/重做，移除冗余弹窗与开关**：完整保留本轮开始前的版本快照及聊天内联 `AgentPromptDiff` 对比与一键撤回/重做能力，删除冗余的 `AgentDraftReview` 弹窗和「自动应用提示词与参数」开关。
+- 修复多标签页下创作助手绑错后台草稿的问题，并严禁修改当前风格串后自动落盘保存（`services/agentHostRegistry.ts`、`components/chain/PresetSourceBadges.tsx`、`App.tsx`、`components/ChainEditor.tsx`、`components/chain/ChainEditorHeader.tsx`、`services/agentWorkspace.ts`、`scripts/prompt-agent.mjs`、`PROJECT_AGENT.md`）：
+  - **创作助手全局单活宿主跟随当前前景页**：将原本分散挂载在各个 KeepAlive `ChainEditor` 中的 Portal 面板收归至 `App.tsx` 顶层唯一的 `GlobalPromptAgentHost`，实时自动绑定当前 `labActive === true` 的风格串或实验室编辑器，彻底根治切换标签页后助手仍读到后台默认 `V4.5 Full / 832×1216` 草稿或面板重叠的问题；
+  - **严禁助手修改后自动保存风格串**：`update_chain` 拦截对当前打开编辑中 `chainId` 的隐式落盘（仅用户明确要求保存并传 `saveOpenChain: true` 才放行），页面工具 `operate_current_page` 禁止点击编辑器保存按钮，草稿应用后仅填入输入框并标记未保存状态，由用户自行决定是否保存。
+- 调整创作助手三档权限边界并修复只读子命令误拦（`scripts/prompt-agent.mjs`、`scripts/agent-tools-extended.mjs`、`components/AgentPermissionSelect.tsx`、`components/PromptAgentPanel.tsx`、`components/ChainEditor.tsx`、`App.tsx`）：
+  - **默认「标准」档（`standard`）**：常规资料读写与 `0 Anlas` 免费单张文生图/图片编辑直接免确认执行；扣费生图、超预算、连续多张/排队、导演工具/独立放大、写入本地目录、Vibe 编码及删除/清空等高危操作继续弹窗确认；
+  - **「完全访问」档（`full`）**：彻底放开所有确认限制——生图及费用、导演工具/独立放大、Vibe 编码、本地目录读写以及删除/归档/清空回收站/批量维护操作均免弹窗自动执行，并同步更新权限菜单文案与系统提示词；
+  - **「只读」档（`read_only`）**：拆分 `list_artist_favorites` 与 `read_content_roll_state` 为独立 `readOnly: true` 前端命令，修复只读模式下查询画师收藏与一键内容 Roll 状态被误拦的问题，同时拦截所有写操作与图片后处理。
+- 全面补齐创作助手对 Atelier 全站功能的注册与核心工具漂移修复（`scripts/agent-tools-extended.mjs`、`scripts/prompt-agent.mjs`、`scripts/agent-directories.mjs`、`scripts/agent-page-tools.mjs`、`scripts/agent-runtime.mjs`、`scripts/media-gateway.mjs`、`scripts/build-desktop.mjs`、`scripts/build-android.mjs`、`App.tsx`、`components/ChainEditor.tsx`、`components/PromptAgentPanel.tsx`、`components/ContentRollWorkspace.tsx`、`types.ts`）：
+  - **严守 128 工具上限的全量域级注册（总计 121 个工具）**：拆出独立扩展模块注册 12 个域级聚合工具，完整覆盖导演工具/独立 2× 放大/5 档一键增强（`run_image_postprocess`）、漫画工坊书架/素材/字体/AI 分镜编排（`manage_comic_studio`）、创作足迹与用量/画师统计（`query_creation_footprint`）、Danbooru/Pixiv/所长法典外部素材站（`browse_external_galleries`）、一键内容 Roll 与提示词库封面/历史关联/标签/原文组合（`manage_content_roll`）、画师词库检索/收藏/屏蔽/样张包与 Roll 预设（`manage_artists_and_roll`）、历史完整详情/标星/来源绑定与回收站清空（`manage_history_actions`）、风格串批量/查重/多源封面/`.naia` 导入导出/角色覆写与收藏批量管理（`manage_chains_and_inspirations`）、Vibe 导入导出/引用查询/编码删除与精准参考多模式归属（`manage_reference_assets`）、酒馆插图8/柏宝绘同步（`manage_sillytavern_sync`）、共享外观预设与 AI 分类/整理/提取/词库生成（`manage_appearance_and_presets`），以及系统备份/缓存/超时/反推模型/样张包与**只读脱敏 Key 池摘要**（`manage_system_maintenance`）；所有高危与计费动作均挂接权限确认门禁，只读模式放行全部只读查询并拦截写操作；
+  - **修复核心工具漂移与实验室 4 模式扩展**：修复 V5 精准参考 `strength` 被截断至 `2.0` 的问题并补齐 `delta` 与 `preferSameOutfit`；放开尺寸上限至 `4096` 并补齐 `alphaMode`、角色 `locked`/`autoNamed`、图生图/局部重绘/扩图全套参数、板块锁、强制免费/强制空种子、底图载入与多实验室标签页控制；扩展目录树接入 `character-reference` 与 `vibe` 参考目录；扩展历史检索接入分页与 `/api/local-history/browse` 全量筛选；补齐提示词库 `pure`/`polarity`/`references` 与收藏库无 `historyId` 新建；修复 `navigate_view`/`operate_current_page` 漏掉 `'comic'` 等页面、`open_settings` 漏掉 5 个新分区以及 `request_delete_project_item(artist)` 坏链。
+- 移除创作助手与漫画自定义破限规则的 20,000 字符上限，并为创作助手侧边栏补齐丝滑推拉动效（`scripts/prompt-agent.mjs`、`scripts/media-gateway.mjs`、`components/chain/PresetSourceBadges.tsx`、`components/PromptAgentPanel.tsx`、`index.css`）：
+  - **取消破限规则字数上限**：移除 `AGENT_UNRESTRICTED_RULES_LIMIT` 对创作助手自定义破限正文、破限规则库预设及漫画专用破限规则的 2 万字拦截，并将网关对应配置/测试接口的请求体上限放宽至 `16 MB` / `32 MB`，超长自定义规则可完整保存并原样注入；
+  - **创作助手侧栏丝滑弹出与收起**：首次打开后保持面板挂载并先以收起态绘制首帧，移除覆盖 `transform`/`opacity` 的 `transition-[width,height,border-radius]` 冲突类，使首次打开、二次打开与关闭均走统一 `220ms cubic-bezier(.2, .8, .2, 1)` 滑入/滑出动效，并与左侧工作区 `margin-right` 推拉及 `sidebarTransition` 瀑布流稳定锁同步联动（手动拖拽调宽时自动关闭过渡避免滞后，尊重减少/关闭动效设置）。
+- 全面升级提示词输入框与翻译单元区的自由输入、隐藏删除、拖拽重排与液态玻璃视觉（`components/TagAutocompleteTextarea.tsx`、`services/tagTranslations.ts`、`services/promptTags.mjs`、`components/themeDetails.css`、`index.css`、`locales/messages.json`）：
+  - **中文逗号自动转英文**：开启 Tag 辅助时，文本框与单元区输入自动将中文逗号 `，` 替换为英文 `,`（保护双引号内的画面台词文本及输入法组字过程，不偏移光标）；
+  - **单元区自由连续输入与显性插入缝**：空提示词下常驻轻量单行单元入口；键入顶层逗号或按回车自动补齐 `, ` 并保持光标连续输入（空回车 / `Esc` 收起），空草稿按 `Backspace` 回删前词、左右方向键移动插入点，双击删空回车即删除；补齐权重组开头与结尾插入缝，并在悬停/聚焦/拖拽时显露细竖线光标；
+  - **隐藏（屏蔽）项可点选删除与恢复**：屏蔽胶囊改为单击选中（双击仍可快捷恢复），底部按钮自动切换为 `Eye`（恢复隐藏项）且支持点击 `Trash2` 或按 `Delete`/`Backspace` 彻底删除，屏蔽/恢复/删除统一纳入单条撤销历史，并根治旧版 `value.includes` 子串碰撞导致短词/重复词屏蔽后凭空消失的问题；
+  - **单元区桌面拖拽排序同步原文**：支持普通词、整组权重、多选批量拖动以及权重组内成员调序/拖出/拖入另一权重组，实时改写文本区且单次拖动支持 `Ctrl+Z` 一键撤销（触屏保持原生滚动不冲突）；
+  - **解析容错与液态玻璃视觉修复**：修复液态玻璃/磨砂主题下 `.appearance-group` 剥离所有 Tag 胶囊边框与底色的问题，恢复清晰轻边框与悬停强调色；对称清理前导残缺 `::` 并防止中间未闭合数值权重吞掉下一组权重。
+- 实验室参数「分辨率倍率」新增与种子「强制置空」同级的「强制免费」开关（`services/aspectRatio.ts`、`services/appearancePreferences.ts`、`components/ChainEditorParams.tsx`、`components/ChainEditor.tsx`、`components/StyleRollPage.tsx`、`components/GlobalSettings.tsx`、`App.tsx`、`locales/messages.json`）：开启后全局生效，不改写风格串保存的原始尺寸，在展示、费用估算、Roll 串与实际提交生图时自动将超限分辨率等比收敛至 `1.00×` 免费基准（同时锁定倍率快捷钮、数值框与滑块，画幅比例仍可自由切换；关闭即恢复原尺寸），并同步接入「全局设置 → 生成行为」。
+- 重构侧栏「Opus 额度」为展开细进度条 / 折叠圆环的卷尺式切线收卷动效，并移除实验室参数卡首行多余横线（`components/OpusUsageBar.tsx`、`components/ChainEditorParams.tsx`）：展开态改为「上行 `Opus 额度` + 百分比 / 中间 `3.2px` 细进度条 / 下行左张数右回满时间」与上方 `Anlas` 对齐同频，折叠时右端水平回抽并沿左轴切线顺时针卷合成居中 `2.2px` 细环（零旋转、水平尾段全程不倾斜、尊重减少/关闭动效设置）；同时去除「参数设置」中质量/负面预设下方的孤立 `border-b` 分隔线。
+- 对齐液态玻璃模式下桌面目录侧栏与上方标签栏/顶栏的左边缘（`components/themeDetails.css`）：为 `.workspace-category-navigation` 补齐 `margin-left: var(--nai-chrome-inset, 8px)`，消除 8px 左缘阶梯错位并为折叠导航的 `>` 展开按钮保留充足呼吸空间，收起时随 `margin 200ms` 顺滑归零不留空缝。
+- 修复液态玻璃/磨砂主题下「氛围参考」顶栏 `追加 ▾` 下拉与 `导入` 按钮边缘重叠错位的问题（`components/VibeManager.tsx`、`components/themeDetails.css`）：将组合按钮外框纳入 `appearance-segmented` 并为内嵌 `<select>` 加上 `data-composite-input="true"` 豁免主题控件强制高度与内盒样式，使两部分与左侧「上传 / 粘贴」按钮严丝合缝等高对齐。
+- 实验室「参考」面板（精准参考与氛围参考）新增就地每行列数切换（`components/reference/ReferenceStudioShared.tsx`、`components/CharacterReferenceManager.tsx`、`components/reference/referenceStudio.css`、`locales/messages.json`）：在筛选条右侧新增紧凑列数按钮，支持在 `自动 / 2 / 3 / 4 / 5 / 6` 列间即时切换并持久化共享（放开原 `168px` 卡宽与 `4` 列上限，5–6 列自动收紧卡片底栏与间距，手机窄屏按比例封顶防挤压）。
+- 收敛实验室与设置页多处非必要的常驻琥珀黄着色（`components/ImageEditControls.tsx`、`components/chain/ChainEditorHeader.tsx`、`components/SettingsUI.tsx`、`components/GlobalSettings.tsx`）：局部重绘的「聚焦重绘」勾选框、「最小上下文」滑块/数值框与「重新框选区域」按钮统一回主题强调色；顶栏右上角提示词校对图标不再常驻亮黄（校对中走强调色旋转、校对完成仍绿标提示）；设置页开关补充说明与本机密钥常驻说明改用柔和中性灰，「当前外观已修改」改用强调色，仅保留扣费、过期、缺编码等真正警示项为琥珀黄。
+- 优化自定义/拼车网关调用官方扩展接口（导演工具 `/ai/augment-image`、独立放大 `/ai/upscale`、Vibe 编码 `/ai/encode-vibe`）时的错误提示（`scripts/media-gateway.mjs`、`tests/scripts/gateway-augment.test.mjs`）：当自定义网关返回 `404 / 405 / 501`（未开放对应路由）时转为明确的中文说明与切换官方直连提示，同时自动解包上游 JSON 报错体，避免弹窗直接露出原始 `{"error":"not found."}`。
+- 实验室编辑三模式（图生图 / 局部重绘 / 扩图）底图快捷入口由「文生图最新」升级为「当前预览」（`components/ChainEditor.tsx`、`components/ImageEditPanel.tsx`、`components/ImageEditControls.tsx`、`locales/messages.json`）：优先直接取用右侧预览区当前正在显示的图片（支持底部胶片条任意历史图、独立封面及刚生成的图生图/重绘/扩图结果连续二改，并精准绑定该图的原图词参与历史来源）；右侧预览为空时自动回退到文生图当前预览、最新历史或风格串封面，既所见即所得又不中断刚切模式的一键取图链路。
+- 图片参数面板与大图预览新增「画师样张」实时解析查看（services/promptArtists.ts、components/PromptArtistSamples.tsx、components/ParamsViewer.tsx、components/ImageLightbox.tsx、locales/messages.json）：按图片实际正向提示词（含启用的角色正向）解析画师与多重权重，就地切换 V4.5 / V5 Full 对比本机画师样张图包并支持一键复制 Tag；全屏大图灯箱左上角新增「查看画师」入口，按 Escape 优先收起画师面板、切图自动清旧，仅在展开时按需加载（吸收自 PR #38 并适配当前主线多图灯箱与去重内嵌排布）。
+- 支持 Pixiv 64 MB 大原图取用与主动导入（services/imageLimits.mjs、scripts/media-gateway.mjs、services/pixivService.ts、worker/routes/settingsRoutes.ts、scripts/build-desktop.mjs）：将 Pixiv 图片代理、本地 R2 缩略图读取与主动图片上传上限统一放宽至 4 MB，Pixiv 原图代理超时延长至 90s（前端 @s），超限明确返回 !3 并修复旧足迹重复包装代理地址的问题（吸收自 PR #39）。
+- 修复宽屏桌面端（≥1280px）打开「历史 → 回收站」时顶栏按钮文字相互重叠的问题（index.css、components/RecycleBinPanel.tsx）：收窄桌面顶栏正方形图标钮尺寸锁死规则以排除响应式 *:w-auto 按钮，并让回收站顶栏按钮在中屏自动保持 ×34 纯图标方块、宽屏按内容自由展开显示完整文字，彻底消除文字溢出叠字。
+- 根治本机访问偶发永久卡死在「正在连接电脑端…」的问题（components/LanAccessGate.tsx、scripts/media-gateway.mjs）：前端 /api/lan/status（6s）与 /api/lan/unlock（10s）补齐超时取消与自动静默重试 1 次（卸载/重入时中止在途请求，超时后明确切出可点击「重新连接」错误态）；网关 proxyRequest 补齐上游首字节响应头超时销毁返回 (4（收到响应头即解除，不干扰大文件与长流）及幂等读请求/封面流在客户端断连时的上游套接字回收。
+## 2026-12-14
+- 修复复合带后缀数值输入框在液态玻璃/暗色模式下出现“盒中盒”双层底框的问题（`components/ChainEditorParams.tsx`、`components/GlobalSettings.tsx`、`components/themeDetails.css`、`index.css`）：为实验室分辨率倍率（`1.00×`）与全局设置生图超时（`分钟`）统一接入 `.composite-input-field` 与 `data-composite-input="true"`，由外层容器统一承担下沉槽底色、圆角与焦点环，内层 `<input>` 彻底透明无边框，并将倍率输入框与左侧快捷倍率分段条对齐为精确 `32px` 等高。
+- 重写液态玻璃黑夜模式为中性烟熏黑曜石材质（`public/themes/cupertino-liquid-glass.json`、`components/themeDetails.css`、`services/appearancePreferences.ts`）：用低饱和度中性炭黑与烟熏石墨灰（画布 `#0b0d12` / 侧栏与顶栏 `#161a23` / 面板 `#1c212c` / 边框 `#525b6d`）全面替换旧版偏蓝发闷的深海蓝暗色，收敛夜间玻璃顶沿内高光与底沿暗部收边、去掉满屏塑料白线框感，并恢复实验室输入框的半透明纯黑下沉槽与右侧预览区柔和烟熏底幕（白昼液态玻璃保持不变，本地已保存的旧版内置液态玻璃暗色自动平滑升级，不覆盖用户自定义配色）。
+- 为全站桌面目录 / 分类侧栏补齐丝滑推拉动效并消除过渡期瀑布流洗牌跳滚（`components/DirectoryTreeNavigation.tsx`、`components/InspirationGallery.tsx`、`components/StyleRollPage.tsx`、`components/ShortestColumnMasonry.tsx`、`components/ChainList.tsx`、`components/roll/StyleRollGallery.tsx`、`components/PixivGallery.tsx`、`components/GenHistory.tsx`、`index.css`）：风格串、角色库、画师库、提示词库、收藏库与 Roll 串的左侧目录侧栏由 0ms 硬切改为 `200ms` 宽度推拉 + 定宽内层轻滑淡入淡出（文字不折行挤压），接入 `sidebarTransition` 过渡护航；同步补齐风格串/Roll/Pixiv/历史瀑布流的 `stableColumns` 并在动画结束时按当前屏幕真实卡片坐标精准锚定滚动位置，彻底消除换列闪烁与二次跳滚。
+- 清理顶栏两处视觉干扰项（`components/DesignSystem.tsx`、`components/ListJumpButton.tsx`、`components/LabEditorTabs.tsx`、`components/themeDetails.css`、`index.css`、`App.tsx`）：
+  - **移除顶栏正中 `^` 收起小箭头**：去除压在搜索框与玻璃接缝正中的冗余折叠把手及残留样式，整条顶栏更干净连贯；
+  - **优化分页跳页按钮视觉**：AITag、Danbooru 与历史记录的跳页入口移除易误解为标签符号的 `#`，改为更自明的 `第 X / Y 页 ▾`（窄屏显示紧凑 `PX ▾`）；
+  - **收紧液态玻璃桌面顶栏高度**：将液态玻璃内置预设的 `toolbarHeight` 从 `52px` 压至 `44px`（与 `32px` 标签栏形成 `32:44` 比例，老配置自动平滑迁移，手机端维持 `52px` 触控底线）。
+- 全面优化多开工作区标签页的切换流畅度与响应速度（`App.tsx`、`components/ChainEditor.tsx`、`components/WorkspaceTabBar.tsx`、`components/themeDetails.css`、`components/DesignSystem.tsx`、`index.css`）：
+  - **冻结后台隐藏态编辑器**：`ChainEditor` 接入 `React.memo` 自定义门禁并稳定外部回调引用，多开多个风格串编辑/实验室标签时，后台隐藏页在切页时零陪跑重渲染，切回前台自动按最新 props 完整刷新；
+  - **用 `content-visibility: hidden` + `inert` 替换 `display: none`**：隐藏保活标签页跳过绘制但保留已算好的布局树与滚动位置，切回图库/编辑页不再整页重建布局或引爆 `ResizeObserver` 风暴，同时严密隔离焦点、点击与页内搜索；
+  - **移除液态玻璃深层 `:has()` 全树扫描**：改为 `data-chrome-joined` `O(1)` 状态属性控制两栏合体；
+  - **按下即切 + 延后落盘**：桌面标签栏支持左键按下瞬间切换（对齐 Chrome 原生手感），并延后 `180ms`（配 `pagehide` 兜底）将标签栏顺序写入 `localStorage`，不阻塞切换首帧。
+- 统一液态玻璃与磨砂主题下顶部标签栏与页面顶栏的视觉融合（`components/themeDetails.css`、`components/workspaceTabBar.css`、`components/DesignSystem.tsx`、`index.css`）：
+  - **画面贯通整块玻璃背后，彻底消除“上白下暗”与 5px 漏图缝隙**：将 `.workspace-tabbar` 纳入液态玻璃与磨砂材质体系；液态玻璃下主工作区延伸至窗口顶边，标签栏与顶栏合体悬浮于画面之上并统一光学模糊与高光，滚动瀑布流光影连续穿过整块双层玻璃背后（各页首屏、编辑区、目录与漫画页自动避让总高度）；
+  - **收起顶栏 / 无顶栏页自动独立成丸 & 激活标签随强调色高亮**：点 `^` 收起顶栏或切到无顶栏页面（如漫画）时，标签栏自动补全四角圆角独立悬浮；透图玻璃下的激活标签改用跟随全局强调色（`--nai-accent`）的柔和着色胶囊，无论底图明暗都能一眼辨认当前页；停靠创作助手顶边同步适配液态玻璃标签栏高度。
+- 合并实验室与风格串编辑器的桌面顶栏导航为清爽单行（`components/GenerationModeNav.tsx`、`components/ChainEditorModeHeader.tsx`、`components/chain/ChainEditorHeader.tsx`、`components/LabEditorTabs.tsx`、`index.css`、`components/themeDetails.css`）：
+  - **四模式收进定宽中性下拉胶囊**：桌面端将低频切换的「文生图 / 图生图 / 局部重绘 / 扩图」收合为统一中性描边下拉菜单（带模式图标，按当前语言最长模式名锁定宽度切换零抖动，生成中禁用），消除双排胶囊叠罗汉；
+  - **编辑分区内联进主顶栏左半区对称居中**：顶栏保持与下方编辑/预览一致的 `50% / 50%` 左右分栏，左半区右端配等宽镜像留白让 `全局 / 角色 / 参考 / 参数`（及编辑三模式 `底图`）严格居中落在左半区正中（窄屏优先收窄镜像留白防截断），移除第二行浮条释放约 42px 高度；窄屏、手机端或顶栏收起时自动回落为独立分区行并保留独立滚动记忆。
+- 修复桌面顶部标签栏两处交互与对齐细节（`components/WorkspaceTabBar.tsx`、`components/workspaceTabBar.css`、`components/themeDetails.css`）：
+  - **修复新建按钮（`+`）垂直偏移**：解除 `themeDetails.css` 对 `[role='tablist'] > button` 的 `34px` 高度覆盖，填充/液态玻璃主题下标签与 `+` 钮统一 `26px` 精准居中对齐；
+  - **改为 Chrome 式弹性压缩**：解除原 `min-width: 96px` 硬上限并统一常规标签基准宽 `156px`（悬停只做 `×` 透明度渐显、零宽度抖动），多开标签时平滑压缩至紧凑/纯图标态（`36px`），激活标签保持标题与 `×` 可读，不再开十来个就把前面标签顶出视口。
+- 精修图库卡片语义徽章视觉为「轻巧 11px 炭黑玻璃胶囊 + 5px 语义彩点 + 纯净白字」（`index.css`、`components/AitagGallery.tsx`、`components/ChainList.tsx`）：收紧胶囊高度并与 `V5 Full` 模型标同级，以冰青（`精准`）、薰衣草紫（`氛围`）、珊瑚红（`无词`）、淡银灰（`无画师`）小圆点区分语义，悬停卡片时顺滑泛出对应柔光，彻底消除深色底发闷与满屏抢戏感。
+- 增强图库卡片参考徽章辨识度，并为 AITag 卡片新增点开前可见的「无提示词 / 无画师串」提示标（`index.css`、`components/AitagGallery.tsx`、`components/ChainList.tsx`）：
+  - **参考徽章常驻高对比 + 悬停提亮**：磨砂底栏下「精准参考」（青色）与「氛围参考」（紫色）徽章改用常驻深半透底 + 亮语义色字与边框，悬停卡片时再提亮一档（常规底栏同步提亮），覆盖 AITag 与风格串两页；
+  - **AITag 卡片提前标注缺失项**：元数据已就绪但无提示词的作品标出「无提示词」（玫红警示），有提示词但既无 `artist:` 也未命中画师词库的作品在词库加载后标出「无画师串」（琥珀提示）；元数据尚未补齐时不误标，结果按文本内存缓存零滚动开销。
+- 优化瀑布流图库页开/关右侧详情栏时的滚动过渡手感（`components/ShortestColumnMasonry.tsx`、`components/useGallerySelectionAnchor.ts`）：
+  - **绘制前同步宽度投影握手**：在 `useLayoutEffect` 中直接检测并完成虚拟瀑布流的宽度重算与 `scrollTop` 投影，待新宽度落位后再启动单次平滑居中（对刚改写过 `scrollHeight` 的同帧 `smooth` 顺延一帧 16ms 避免被 Chromium 合成器吞掉），彻底消除开窗首帧滞后、二次打断与延迟反向跳滚；
+  - **统一卡片中心锚点与关窗共享目标**：瀑布流与选中定位统一以卡片中心对齐，并通过滚动容器共享当前选中/待关闭作品 ID，关闭详情导致 `aria-pressed` 消失后仍精准锁死同一张卡在原屏幕高度（误差 `< 1px`）。
+- 根治瀑布流图库页（AITag / Pixiv / Danbooru / 法典 / 收藏库 / 提示词库）开/关右侧详情面板时整屏闪现「加载中…」与锚点偶发跟丢的问题（`components/ShortestColumnMasonry.tsx`、`components/SmartImage.tsx`、`components/useGallerySelectionAnchor.ts`）：
+  - **虚拟瀑布流宽度变化同帧锚点投影**：开启虚拟切片的长列表在宽度变化时同步更新虚拟高度表，按新旧宽度真实估高比值缩放已知实测高度（不再清空高度表，精准适配磨砂底栏与常规信息栏），并在算新切片前同帧把 `scrollTop` 投影到同一锚点的新坐标，同时处理 `scroll` 先于 `ResizeObserver` 触发与卡片实测竞态——开/关右侧详情栏时眼前卡片零卸载重挂、零留白、平滑缩放不跳屏；
+  - **`SmartImage` 缓存命中首帧直出**：已加载过的图片记住其清晰度档位与地址，即使滚出很远再重新挂载也首帧直接呈现 `opacity-100`，不再闪现灰色「加载中…」；
+  - **选中锚点防误杀与防双倍偏移**：`useGallerySelectionAnchor` 识别瀑布流内部程序化坐标投影滚动，关闭详情保位期不再误清锚点，平滑居中动画期同步扣除瀑布流已施加位移避免二次跳屏。
+- 收紧桌面端顶部标签栏与页面工具栏高度，减少双层顶栏垂直占用（`components/workspaceTabBar.css`、`index.css`、`components/themeDetails.css`、`components/PixivGallery.css`、`components/DesignSystem.tsx`）：
+  - 桌面端标签栏由 `36px` 收紧至 `32px`（停靠创作助手顶边同步贴齐），标准密度工具栏由 `56px` 收紧至 `46px`（舒适 `50px` / 紧凑 `42px`），栏内控件统一按 `34px`（`32–36px`）对齐；
+  - 同步收紧液态玻璃悬浮工具栏上下外边距与首行列表顶距，释放约 30px 垂直图库与画布视野；手机端（`<768px`）保持原触控友好高度不变。
+- 修复 AITag 详情面板在占位预览态点击「保存到风格串」或「导入实验室」误报「没有可导入的图片元数据」的问题（`components/AitagGallery.tsx`）：为 `getDetail` 补上在途请求去重，并在单图保存/导入缺元数据时自动等待并复用当前正在拉取的完整详情（已有元数据时仍保持同步直通）。
+
+## 2026-12-13
+- 优化 AITag 切后台/切标签页时的元数据补齐体验（`components/AitagGallery.tsx`）：手上已拉出的待补齐元数据在切到其他标签页或最小化窗口时不再被强制中止，继续读完并同步回列表（自动往后翻页与下一页预取仍仅在前台可见时触发，零额外外网请求）。
+- 为 5 个本地积累列表页新增统一「阅读书签」功能（`services/readingBookmarks.ts`、`components/useReadingBookmarkTracker.ts`、`components/ReadingBookmarkButton.tsx`）：
+  - **覆盖页面**：风格串、生成历史、收藏库、提示词库（片段/组合）与 Roll 串；
+  - **自动记住「上次看到」+ 多条手动书签**：浏览停顿或点开作品时静默记录「上次看到」（首页顶部加载不覆写旧进度），顶栏书签浮层支持一键标记当前位置、查看缩略图与筛选摘要、原地重命名与删除，并在多标签/多窗口间通过 `storage` 实时同步；
+  - **卡片悬停精准打标**：5 个页面卡片悬停操作区新增书签开关（已打标卡片常亮琥珀色实心书签图标）；
+  - **精准恢复筛选与定位**：按「筛选快照 + 稳定条目 ID」恢复（生成历史自动反算精确页码、风格串随机排序改用确定性种子可 100% 复现、支持虚拟瀑布流离屏坐标直达与短时脉冲高亮）。
+- 修复共享代理节点下应用更新检查触发 GitHub API `HTTP 403` 限流的问题（`services/appReleases.mjs`、`services/appUpdateNotifier.ts`、`scripts/media-gateway.mjs`、`worker/index.ts`）：
+  - 手动点击「检查更新」时继续保留 `If-None-Match` ETag 条件请求（无新发布时命中 `304` 不扣每小时 60 次匿名配额）；
+  - 新增本地/Worker 只读代理 `GET /api/app-updates/releases.atom`（5 分钟内存缓存、零认证凭据），源码版遇 GitHub REST API 403/429 限流时自动无感回退解析官方公开 `releases.atom` 获取最新版本与更新说明；
+  - 兜底也不可用时将生硬的 `HTTP 403` 转为带恢复分钟数的人话限流提示。
+- 修复风格串「当前封面」被剥离出预览队列与操作受限的问题（`components/ChainEditor.tsx`）：
+  - 点击「设为封面」保存已在历史列表中的图片时不再强行踢出历史选中态；
+  - 独立封面纳入右侧胶片条与左右翻页/灯箱队列，生成新图后仍可随时点选切回封面；
+  - 「当前封面」与历史成图享有同等操作入口（悬停完整开放设为图生图底图、增强、导演工具与反推 Tag），且图生图/重绘/扩图的「文生图最新」在无历史记录时自动兜底取当前封面。
+- 图生图画板全面去 PS 化重构为「内嵌双层即时轻画板 + 悬浮胶囊全屏」（`components/Img2ImgInlineCanvas.tsx`、`services/img2imgCanvasEngine.ts`，移除原三栏重型 `Img2ImgPaintModal.tsx`）：
+  - **免弹窗拿笔即画**：直接嵌在图生图左侧「底图」区，底层原底图与顶层透明涂鸦层天然分离（橡皮与「清涂鸦」绝不破坏原底图，按住眼睛图标瞬看原图），每笔结束实时合成同步到生成画布，画完直接点右侧「生成」；
+  - **悬浮胶囊极简全屏**：点击画布右上角放大图标无缝展开为纯画布 + 顶部/底部圆角磨砂悬浮胶囊（保留画笔/硬柔边、橡皮、吸管、`Alt` 临时取色、油漆桶容差、原地 8 向裁剪与 64px 贴合、30 步撤销重做），彻底去除三栏 PS 骨架与低频修图工具，切换全屏零像素丢失；
+  - **轻量新建空白画布**：点击「新建画布」弹出紧凑小卡片选常用比例/自定义宽高与白/灰/透明底，直接落入内嵌画布起稿。
+- 图生图底图区新增「发往局部重绘」与「读入原图词参」快捷联动（`ImageEditControls.tsx`、`ImageEditPanel.tsx`、`ChainEditor.tsx`）：画板涂鸦或调整底图后可一键将合成底图连同非空词参送入局部重绘继续精修；换底图仍默认不覆盖提示词，同时静默保留底图原元数据（画板涂鸦或旋转后不丢失），按需点击底图信息行右侧「读入原图词参」即可在遵守板块锁的前提下填回原图词参。
+- 图生图全链路升级与官方能力全面对齐（新增多图层沉浸画板、官方 Director Tools、一键 Enhance、迭代工作流与底层协议修复）：
+  - **沉浸式多图层图生图画板（`services/img2imgCanvasEngine.ts`、`components/Img2ImgPaintModal.tsx`）**：支持「新建空白画布」（5 组常用尺寸 + 自定义宽高 + 白/灰/透明底）与「画板编辑」，通过顶层 `ImagePreviewPortal` 全屏无遮挡展开；内置画笔（圆/柔/方笔尖、压感支持）、橡皮擦、吸管（`Alt` 临时取色）、油漆桶（可调容差与按合成边界采样）、模糊、仿制图章、形状（直线/矩形/椭圆）、矩形/套索选区（移动、缩放、`Delete` 清空）、自由裁剪（8 向控点 + 常用比例锁 + 一键贴合 64px 合法尺寸）、旋转/翻转、30 步撤销重做、按住对比原图与多图层管理（会话内保存回底图不压平图层）；
+  - **官方导演工具 Director Tools 全链路（`scripts/media-gateway.mjs`、`services/naiAugment.ts`、`components/DirectorToolsModal.tsx`）**：网关新增 `POST /api/nai/augment` 转发 `/ai/augment-image` 并支持 `bg-removal` 多图 ZIP 全量解包；前端提供去除背景（3 变体切换 + 棋盘格透底对比）、提取线稿、生成草图、智能上色（提示词 + Defry）、表情转换（24 种官方情绪 + Defry + 补充词）与清理杂物，支持实时费用提示、付费确认、链式继续处理、导出下载与一键设为图生图底图；
+  - **一键增强 Enhance（`services/naiEnhance.ts`、`components/EnhanceImageModal.tsx`）**：在实验室右侧预览栏与灯箱新增增强入口，内置官方 5 档力度预设、可展开手动微调（Strength/Noise/色彩校正）、`1× / 1.5×` 缩放（64px 自动对齐与像素封顶保护）与实时 Opus/Anlas 费用估算，直接走现有图生图生成队列与胶片条对比；
+  - **高频迭代与底图控制增强（`ImageEditControls.tsx`、`ImagePreviewActions.tsx`、`ChainEditor.tsx`）**：右侧预览栏与灯箱新增「设为图生图底图」一键迭代入口（保持图生图草稿词参不被覆盖）；底图卡片新增左右 90° 旋转、水平/垂直翻转与独立「清空底图」按钮；自定义输出尺寸新增 5 组常用比例预设、宽高互换与锁定底图比例；开放图生图 `color_correct`（色彩校正）开关；
+  - **底层协议与边界 Bug 修复（`services/imageEdit.ts`、`services/naiPayload.ts`、`services/naiService.ts`、`worker/generationJobs.mjs`）**：修复 V5 透明背景开启时 `prepareImageEdit` 误把透明底图重新刷白的问题；修复固定或随机 `seed = 0` 时 `extra_noise_seed` 溢出为 `-1` 的问题。
+- 全栈前端加载、切页与传输性能优化（首屏主包体积缩减 66%，零新增依赖，构建零警告）：
+  - **多语翻译构建期按语种自动拆包（`vite.config.ts`、`locales/languages.mjs`、`services/localeLoader.ts`、`services/i18n.ts`）**：唯一事实源仍为 `locales/messages.json`，构建期自动切出 4 份单语异步分包；简体中文用户首屏实现 **0 KB 翻译包与 0 正则编译**，非简中仅按需加载当前单语，同时拆分 `vendor-react` / `vendor-icons` / `vendor-png` 并懒加载内容库/词库/随机搭配组件，主包由 `3,026 KB`（gzip `999 KB`）骤降至 `1,035 KB`（gzip `326 KB`），并清零全部 Vite 分包警告；
+  - **网关静态内存 LRU 缓存与实时 gzip 压缩（`scripts/media-gateway.mjs`）**：对不可变哈希静态产物启用 24 MB 内存缓存（含预压缩 gzip 字节），并对静态文本/词库分片及大 JSON 接口（`/api/chains`、`/api/local-history/browse` 等）自动流式 gzip 压缩，大幅降低手机 Wi-Fi 与电脑端加载传输量；
+  - **侧栏悬停与首屏空闲分包预取（`App.tsx`、`components/Layout.tsx`）**：鼠标悬停/聚焦侧栏导航项、创作助手或全局设置时提前静默拉取分包，首屏空闲后自动预热实验室与生成历史，切页零转圈；
+  - **多标签后台休眠与出图无闪屏切换（`FootprintOverview.tsx`、`index.css`、`SmartImage.tsx`、`ChainEditorPreview.tsx`）**：隐藏保活标签通过 `content-visibility: hidden` 彻底跳过布局绘制并暂停后台足迹轮播；实验室 `OriginalImage` 切图支持 `retainWhileLoading` 后台预解码后再原子换帧，消除出图落盘与胶片条切图闪白。
+- 优化 Windows 传统控制台启动窗口尺寸（`NaiPromptManager.bat`）：在非 Windows Terminal 环境下自动收紧为 `64 × 28` 紧凑窗口，刚好贴合启动日志显示区（保留原有英文头与完整中文状态输出）。
+- 修复直驱 Miniflare 5 秒空闲连接竞态与缩略图后台对账潜在卡顿：
+  - `scripts/miniflare-worker.mjs` 在 `ensureLoopbackKeepAlivePatch()` 中补齐 `Module.syncBuiltinESMExports()`，确保 ESM 导入的 Miniflare 内部回环服务器正确应用 `keepAliveTimeout = 0`，避免与网关 15 秒连接池在 5 秒空闲临界点碰撞引发偶发图片加载超时；
+  - `scripts/gateway-thumbnail-cache.mjs` 将 `reconcileDisk()` 孤儿清理优化为纯 `O(N)` 集合比对并按 64 个文件分片 `setImmediate` 让出事件循环，杜绝大缓存目录下清理阻塞主线程。
+- 进一步压缩冷启动后端初始化耗时（按需加载创作助手 + 延迟缩略图磁盘对账）：
+  - `scripts/media-gateway.mjs` 改为按需动态加载 `scripts/prompt-agent.mjs`（避开启动期静态解析 `pi-agent-core` / `pi-ai` 约 370ms），并在服务就绪 3 秒后后台静默预热，兼顾秒启与首次点开无延迟；
+  - `scripts/gateway-thumbnail-cache.mjs` 新增 `deferReconcile` 模式与 `reconcileDisk()`：启动期仅读 `index.json` 立即就绪，将大缓存目录的磁盘孤儿与 `.tmp` 对账清理推迟至就绪 8 秒后后台执行；同时为 `scripts/miniflare-worker.mjs` 显式指定 `modulesRoot`，确保数据目录迁移至项目外其他路径时直驱 Miniflare 同样正常启动。
+- 全面提速本地部署冷启动与热唤起体验（零新增依赖、不改变 `wrangler.toml` 与 `./local-data/` 存储结构，别人 `git pull` 后直接生效）：
+  - **同进程直驱 Miniflare（`scripts/miniflare-worker.mjs`）**：从 `wrangler.toml` 动态读取 D1/R2 绑定并以 100% 一致的 `./local-data/v3` 路径直接挂载 `dist/_worker.js`，彻底跳过 Wrangler CLI 启动与每次启动二次 esbuild 打包，同时保留回环连接池补丁、`ASSETS` 静态兜底，以及 `NAI_WORKER_ENGINE=wrangler` / 异常自动回退 `wrangler pages dev` 保险丝；
+  - **全链路并发启动（`scripts/local-server.mjs`、`scripts/media-gateway.mjs`）**：异步并行加载运行时模块与 Windows 代理探测，核心 Worker 与图片网关（缓存、Agent、Pixiv、双酒馆桥接内部同样并发初始化）同时起跑；将桌面快捷方式检查与旧日志清理移至打开浏览器之后后台执行；
+  - **代码未变热唤起秒开（`scripts/local-server-runtime.mjs`）**：启动占位服务新增代码与产物签名校验；服务已运行且代码未变时再次双击启动器直接秒开浏览器（`<100ms`），拉取新代码或传入 `--restart` 时照常自动重启构建；
+  - **跳过 `npm` 中转（`NaiPromptManager.bat`）**：改为直接读取 `.git/HEAD` 校验分支并直调 `node scripts\local-server.mjs`，省去每次启动拉起 `git` 与 `npm` CLI 的额外开销。
+- 优化本地启动器终端日志：过滤 wrangler 因启动期防卡死假代理触发的无害 `Proxy environment variables detected` 黄色警告（`NAI_WRANGLER_LOG=all` 仍完整透传），并将重启提示文案调整为「正在准备启动最新版本」，避免与随后的「代码未变化，跳过构建」自相矛盾。
+- 修复 Cloudflare Workers（workerd）本地启动报 `Disallowed operation called within global scope` 导致服务异常退出的问题：将 `services/workspaceSync.ts` 的 `originWindowId` 改为首次收发时惰性初始化，避免模块顶层全局作用域调用 `createUuid()`，并补充防回归单测。
+
+## 2026-12-12
+- 全站清理高/中优先级过度解释性说明文字并同步自明化交互（覆盖 69 个组件文件，保留费用、删除与密钥安全提示）：
+  - **全局设置、回收站与状态栏**：移除开关下方大量复述标题与操作教学型 `description`，按次渠道下直接隐藏空壳点数预算卡，精简回收站与存储路径文案，移除额度栏多余不等式与常驻科普，修正 `OpusUsageBar` 重复提示；
+  - **创作助手与图片反推**：模型无思考强度档位时点开直达模型列表、精简助手输入框占位词、合并上下文环重复提示并修正「标记」为 `tokens`；图片反推缺模型时改为直接提供「下载模型」按钮，移除重复模型副标题与冗长空态；
+  - **漫画工坊与风格抽卡**：清空切格/移图/抓手/缩放/文字工具的顶栏常驻操作教程与无选项空栏，移除模板卡两行描述与书架内部 `D1` 术语，精简插页弹窗、属性面板与画布占位文字，移除风格抽卡两处空态副文案；
+  - **核心实验室、参考、词库与图库**：精简连续生成/预算确认、参考归档科普、扩图无余量对齐行直接隐藏、批量导入顶底去重，「使用提示词」长括号改为紧凑标签，移除词库/历史/灵感/外部图库空态教程并补齐历史筛选空态「清除筛选」按钮，同步补齐 72 条四语翻译。
+- 新增三端分流自动更新通知与左下角 `NEW` 提醒（`1.276.0`，启动延迟 8 秒静默检查 + 每 12 小时自动检查）：
+  - **三端严格分流（`services/appReleases.mjs`）**：按运行时自动识别「源码版 / 桌面安装版（`.exe`）/ Android 独立版（`.apk` 预留渠道）」，各渠道仅接收属于自己的 GitHub Release（源码版支持纯更新说明 Release，安装版仍严格校验 `.exe` 附件，APK 仅认 `.apk` 附件），并支持 `ETag` 条件请求（304 不扣 GitHub API 限流配额）；
+  - **左下角 `NEW` 提醒与更新说明展示（`services/appUpdateNotifier.ts` / `Layout.tsx` / `GlobalSettings.tsx` / `AppUpdateManager.tsx`）**：发现更高版本且未读时，桌面端左下角「全局设置」（含折叠态角标）、手机端底部「设置」与「关于与系统」同步亮起 `NEW` 徽标，点开「关于与系统」即可直接阅读完整更新内容并自动消红点，直至下一个更高版本发布再提醒。
+- 补齐应用内多标签与多个 `localhost:3000` 浏览器窗口的跨页实时同步（`services/workspaceSync.ts`）：
+  - 基于 `BroadcastChannel`（附 `storage` 事件兜底）打通风格串、文件夹、提示词库目录、收藏与红心、精准参考、氛围参考/组合、画师样张与屏蔽画师在同窗口多标签及多浏览器窗口间的实时刷新；
+  - 补全 `localHistory` 移除风格串归属（`unlink`）事件广播与 `ChainEditor` 全量历史变更同步（含删除、回收站、恢复、跨窗口新增与移除归属），后台已打开且无未保存修改的风格串标签支持自动同步外部更新，并修复 `useReferenceFolders` 监听更新未按资料库类型过滤的问题。
+- 新增实验室与风格串预览区底部「最近生成」横向胶片条（`PreviewFilmstrip`，覆盖文生图、图生图、局部重绘与扩图四模式），并优化桌面端顶部标签栏与右侧创作助手的衔接：
+  - 胶片条位于主图与「生成」按钮之间（不与右侧创作助手抽屉和图上悬浮操作栏冲突），当前草稿/风格串达到 2 张及以上时自动出现；按真实宽高比呈现缩略图、支持滚轮横向滚动，当前预览大图对应项自动平滑居中并放大伴随强调色描边高亮；
+  - 顶部全局标签栏提升为工作区右侧列的通栏顶条（贯通至窗口最右侧并覆盖创作助手顶部），桌面端创作助手抽屉紧贴标签栏正下方展开。
+- 新增桌面端全局顶部多标签工作台、实验室多草稿档位与草稿带图转正能力（`1.275.0`，桌面 `md+` 专属，手机端保持原有导航不变）：
+  - **桌面端顶部标签栏（`WorkspaceTabBar`）**：类似浏览器/Figma/PS 的 `36px` 顶栏标签条，支持滚轮横滚、拖放排序、中键关闭、右键批量关闭（关闭其他/关闭右侧）、未保存修改圆点、后台出图动态指示点与刷新自动恢复；单实例页面（列表、历史、Roll、各资源库、足迹等）按页复用保活，风格串卡片点击自动以独立标签打开且切换时不触发离开拦截（仅关闭脏标签时确认）；
+  - **实验室多草稿档位**：顶栏右侧 `+` 一键新建独立实验室草稿（双击可重命名），每个草稿按独立 `playground:<id>` 隔离提示词、参数、参考图、编辑画布资产与本草稿试跑图列表；关闭草稿仅清理草稿状态，已生成的原图仍完整保留在生成历史中；
+  - **草稿「存为风格串」带图转正与归入已有串（`LabSaveToStyleDialog`）**：支持「存为新风格串」时可选勾选本草稿试跑图（全选/仅当前图/不带图）一次性归入新串并原地将标签转正为该风格串，亦支持直接「归入已有风格串」（含可选覆盖配方参数），解决实验室试跑多张图后无法随串打包带走或重复建串的问题。
+- 全面重构「精准参考」与「氛围参考」为实验室左半屏一体化参考工作台（覆盖文生图、图生图、局部重绘、扩图与风格串编辑页）：
+  - **彻底取消弹窗遮挡**：将精准参考与氛围参考合并进实验室左侧「参考」标签页（顶部互斥双页签 + 搜索/上传/粘贴/导入/锁定同行排布），全程保留右半屏成图预览与「生成」按钮可见，删去所有重复生图费用与冗余说明文案；
+  - **精准参考分模式资源池与跨模式互通之门**：新增「全部 / 角色 / 画风 / 服装 / 角色+画风」分模式分区（多模式归属向后兼容持久保存），单模式下上传或点选自动按该模式归类与上槽，并支持一键推开「互通」之门跨模式借图、就地归类或槽位副本跨模式叠加；槽位参数改用 4 枚模式胶囊（含 V5 同款服装与 V4.5 模型跳过标示）与紧凑直调滑轨；
+  - **氛围参考直调混音台与拼贴组合视图**：取消参数折叠，强度滑轨直接外露并支持归一化双层权重色带；「组合」视图升级为多图拼贴卡片网格，支持整区拖放与剪贴板粘贴入库；
+  - **全站同构画廊与左半屏内联详情**：列表全面接入全站同构瀑布流/网格卡片（`ShortestColumnMasonry` + `press-reveal-surface` 悬停显露详情），点选详情只在左半屏内部滑出检查器，顶栏就地编辑名称并收拢归档/导出图标钮、右侧统一白底卡片支持默认参数滑轨即时保存（按当前模型显隐默认保真度）与目录入口，完整保留编码变体管理、追加提取量付费确认与归档引用保护。
+- 全面重构「创作足迹」页面，改为顶栏四分页与作品驱动的宽屏画廊体验：
+  - **顶栏四分页与宽屏铺开**：在顶栏划分「概览 / 日历 / 配方 / 工坊」四个分页并联动「周 / 月 / 年」及具体周期选择，容器放宽至 `1920px` 12 栏网格并在中屏（`1024px+`）自动启用多栏，消除长页堆叠与大屏留白；
+  - **后端图片画廊聚合接口**：新增只读接口 `/api/local-history/footprint-gallery`，返回收藏优先的精选作品、每日/每月封面、最高产的一天、7×24 小时创作时钟、配方/画师/角色/标签封面、按时间轴跨天分散的收藏精选与「那年今日」（不含提示词，兼容 Android 系统 SQLite）；
+  - **概览、日历、配方与工坊视觉升级**：概览以 7 格杂志拼贴精选墙（主图慢速轮换）、单调平滑趋势曲线、最高产的一天、按时间轴展出的「收藏精选」长廊（直达收藏历史、杜绝卡整数张数露出废稿）呈现，并修正半透明主题下顶栏分段控件内边距；日历采用「每周产量条形图 + 全年 53 周纯色阶热力图 1:1 同列联动 + 竖版月度画册」与右侧「当日暗房展台」一体化左右布局（零横滚、零裁剪、悬停预览当日作品），并将创作时钟升级为真正的 24 小时环形表盘与星期节律条；配方页 Top 1–10 风格串全部以全图海报卡片呈现（无历史封面时兜底风格串封面），画师排行配圆形头像、角色配竖卡、标签用字号加权云；工坊集中展示 Key 用量、模型环形图、真实比例画幅框、创作方式与工坊资产，全页动效遵循全局动效偏好并补齐五语词典。
+- 强化「界面自明、少字无说教」设计约束并精简部分页面冗余说明文案：
+  - 在 `VIBER_INTENT.md`、`docs/PRODUCT_DECISIONS.md` 与 `AGENTS.md` 中明确禁写操作教学、复述下方内容的卡片副标题、实现机制自述及页面重复周期标签；
+  - 精简全局设置生图超时说明、提示词库系统提示词预览说明、漫画叠图空态与自定义素材库空态的冗余操作文案。
+- 媒体网关、缩略图缓存与 Worker 接口加速（降低首屏与高频翻页延迟）：
+  - 为媒体网关缩略图缓存新增 96MB / 2048 张热内存 LRU（热点缩略图免读磁盘毫秒级返回）、O(1) 增量字节与固定封面容量统计（消除每次未命中时的全量索引扫描），并将 `index.json` 写盘防抖拉长至 2.5s（上限 10s 并在停服时自动落盘）；
+  - 媒体网关回环转发至本地 Worker 改用 `keep-alive` 连接池（替代逐请求 `agent: false` 反复建连/拆连），停服时自动销毁空闲句柄；
+  - Worker 按 D1 实例缓存启动表结构检查、旧清理标记与 `getLocalOwner`（免去每次 `/api/*` 请求前的 6 次重复 SQL），为 `/api/local-history/browse` 的 `models`/`sources` 聚合元数据增加 30s 缓存并在任意历史写入/归并/回收站操作后即时失效，同时移除 `GET /api/chains` 冗余的 `base_prompt` 重复字段。
+- 瀑布流引擎升级为虚拟窗口渲染并接入客户端比例缓存（大幅提升千张以上长列表浏览帧率）：
+  - `ShortestColumnMasonry` 全面引入列内 `paddingTop`/`paddingBottom` 虚拟窗口与离屏分组自动卸载（含生成历史多日期段），长列表仅挂载可视区及上下缓冲区的数十张卡片，同时保持原有列宽连续缩放、悬停浮起与视觉风格零变化；
+  - 虚拟窗口滚动期间改用纯 JS 前缀高度二分追踪已浏览游标，仅在切片边界真正变化时触发一次 React 更新，并以共享 `ResizeObserver` 懒实测已挂载卡片真实高度，同步扩展 `useGalleryLoadMore`、`useRestoreListAnchor` 与 `useGallerySelectionAnchor` 支持虚拟化签名与离屏坐标跳转；
+  - 新增客户端图片自然宽高比 LRU 缓存（`services/imageRatioCache.ts`，2000 条内存 + 防抖本地持久化），接入风格串、历史、收藏、画师库、角色库、法典与 Roll 画风，重访列表首帧即按真实比例落位；同时为图卡补充安全的 `contain: layout style` 隔离单卡排版开销。
+- 列表卡片基础设施瘦身与全站页面重渲染治理（大幅降低长列表滑动与切页卡顿）：
+  - 新增全站共享观察器与事件池（`services/sharedObservers.ts`），将数百张卡片各自的 `IntersectionObserver`、`ResizeObserver`、`window` 监听与 `matchMedia` 监听收敛为按滚动容器复用的单例；
+  - 将 `ImageCardActions` 挂载与变更测排改为单帧统一读后写，消除批量挂载卡片时的同步回流风暴；`SmartImage` 补上会话级已加载缩略图秒开缓存与 GPU 合成层微光占位，并收敛预取窗口避免拥堵本地连接池；
+  - 修复 `PressRevealSurface` 挂载二次渲染及鼠标划过重渲染、`ImageShareActions` 收藏变更全页广播、`useGallerySelectionAnchor` 未选中时常驻全列表 DOM 监听、`useImageViewport` 滚轮监听每帧重绑；
+  - 将 `App.tsx` 12 个保活页拆分为独立窄依赖 memo 避免切页触发隐藏画廊重渲染；下沉 `StyleRollPage` 10Hz 秒表至单个生成中卡片叶子节点；为 `PromptLibraryBrowser` 滚动记忆加防抖并修复 `ChainList` / `StyleRollGallery` / `PromptLibraryBrowser` / `GenHistory` 等多页 O(N²) 与高频比例重排问题。
+- 修复桌面侧边栏展开/折叠动画卡顿与液态玻璃折射掉帧问题：
+  - 侧边栏过渡期间暂停液态玻璃顶栏的逐帧 SVG 位移贴图 PNG 编码及卡片逐帧尺寸观测，停稳后统一补算一次；
+  - 修复 `useMasonryColumnCount` 在宽度每像素变化时触发全页重渲染的问题（现仅在最终列数确实改变时更新，且侧栏动画中途不再跨阈值搬列重挂载）；
+  - 统一侧栏展开/折叠态图标横向锚点，取消导航项内边距/最大宽度逐帧布局过渡，文字改为纯合成层淡隐并平滑过渡 Anlas 栏高度。
+- 修复画师库／角色库多选底部浮动操作栏在切换页面后仍跨页面残留显示的问题：离开对应保活页面时自动隐藏浮动条，切回原页面时保留已选计数并恢复显示。
+- 生成历史清理与实验室归并风格串体验升级：
+  - **历史筛选支持「隐藏已收藏」**：在历史筛选面板中提供「只看收藏 / 隐藏已收藏」互斥切换；多选模式下卡片右上角常驻已收藏红心角标；取消手动多选移入回收站及回收站批量操作的 500 张上限，并在历史多选菜单补充「全选全部筛选结果」。
+  - **支持把实验室与历史图片手动添加到已有风格串**：新增「添加到风格串」共用选择器，可在历史多选、历史大图详情及实验室四模式预览/大图中直接将零散图片归并到指定风格串历史图组（自动保护 Roll 原图、画师样张与提示词库封面）；实验室顶栏保存按钮在宽屏显示「存为风格串」文字标签。
+- 全站资源库详情页与按钮布局统一：
+  - **共用详情壳与明显视觉修复**：修复详情侧栏移动端安全区、内容层叠与助手停靠态双返回钮问题；修复收藏详情「取消收藏」按钮贴边错位；修复历史大图「导入到实验室」错用软盘图标；修复回收站手机端大图默认展开详情遮屏、缺删除图标及抽屉收起箭头方向。
+  - **外站图库与收藏库统一**：AITag / Pixiv / 法典统一在提示词框上方提供紧凑的「收录提示词 + 复制提示词」标题栏，AITag 与法典补齐多图灯箱左右翻页；收藏详情底部按钮与底图模式菜单统一使用共用按钮规范。
+  - **提示词库、Roll 串、角色库与参考库统一**：提示词库组合详情将多枚操作钮从顶栏移至图片下方操作条，修正 AI 生成弹窗取消钮顺序；Roll 串桌面详情与角色库全端详情统一接入右侧 460px 详情栏（角色库电脑端现在也可直接编辑、复制与送实验室）；Vibe 与角色参考库详情统一区块顺序、支持点击放大原图，全站弹窗与详情页全面收口至统一关闭钮与按钮样式。
+
+## 2026-12-09
+- 修复 AITag 叠加多筛选条件时列表容易滑到底才触发加载以及全站多处列表页的同类自动加载缺陷：
+  - **AITag 叠加筛选与指定画师自动加载优化**：本地筛选与指定画师态统一扩大预加载触发距离至 `2400px`、修复指定画师批拉在第 1 页提前跳出的问题、单批凑齐目标提至 20 条；空首屏正在自动追拉后续页时居中显示「正在加载更多…」而非误报「没有匹配结果」；元数据积压期间禁用无效的「加载更多」点击，并在后端连续多轮零推进时自动放行积压锁恢复自动加载。
+  - **全站共用瀑布流与分页哨兵补齐**：区分瀑布流「首帧未测宽」与「筛选后真正空列表」（空列表自动回退底部哨兵继续拉下一页，避免画师库／角色库筛选首页 0 命中时卡死）；`useGalleryLoadMore` 支持哨兵延迟挂载自动补绑与保活切页恢复激活重检；同步修复 Danbooru 本地筛选追加状态与空态提示、画师库／角色库／风格串加载中状态漏判，以及 Roll 风格串画师选择弹窗统一接入 `useGalleryLoadMore`。
+
+## 2026-12-08
+- 完善同步模式全视图多选体验并移除意外跳转：
+  - **三视图全面支持多选与批量操作**：在「挑选」「待同步」「记录」三个视图中均支持直接点击卡片勾选、面板内「全选 / 反选 / 清空」，以及批量「加入待同步」「移出已选」「重试已选」「重新加入已选」；
+  - **彻底移除强制跳转**：同步模式下点击卡片绝不再跳进风格串编辑器，提交加入／移出／重新加入后始终停留在当前视图不弹走；
+  - **酒馆扩展写入成功状态清晰化**：柏宝绘写入配置并全部确认后，状态徽章改为「请刷新」（替代易误解为失败的「待确认／需处理」）。
+- 修复酒馆同步柏宝绘 Vibe 时报「Vibe 文件的编码哈希不匹配」导致整次同步失败的问题：
+  - 修复酒馆扩展（`sillytavern-extension/npm-bridge/index.js`）打包柏宝绘 Vibe 时将带原图条目误标为 `type: 'encoding'`、纯编码条目未以首条编码文本计算 `id` 哈希的问题；
+  - 后端柏宝绘桥接（`scripts/st-baibai-bridge.mjs`）同步入库前自动兼容归一旧版已安装扩展发来的错标 `type`/`id`，并保留原有 Vibe 分组关联。
+- 优化风格串页面的「智绘姬 / 柏宝绘」同步 UI，并全站统一改名为「智绘姬」：
+  - **收进单顶栏、不再占第二顶栏**：效仿「多选模式」改为顶栏紧凑胶囊触发器 + 玻璃浮层（手机端底部面板），目标切换、视图切页（挑选 / 待同步 / 记录）与记录状态筛选统一接入 `SegmentedControl`，同步开启时自动降级主顶栏「新建风格串」权重并在「更多」菜单标注开启状态。
+  - **修复磨砂标题模式下卡片底部发黑破版**：将 `.gallery-card-visual` 收束为仅包裹封面与标题层，使同步操作条与封面黑色渐变彻底隔离；同时在挑选态统一左上角圆圈勾选与不可选状态角标，在待同步／记录态升级彩色状态胶囊与带边框操作按钮，并修复切换目标时瀑布流不重排问题。
+  - **全站统一称呼**：将页面、设置、国际化词表与酒馆同步扩展文案中的「智慧姬」统一更名为「智绘姬」。
+- 修复源码版在较新 `@types/react` 下跑全量构建报类型错及更新 Tag 词库触发冗余前端重建的问题：
+  - 将批量导入文件夹与酒馆扩展导出两处非标准属性／实验性 API 从脆弱的 `@ts-expect-error` 改为跨类型库版本兼容写法，避免 `@types/react` 或 DOM 类型库升级后 `tsc -b` 报 `TS2578`／`TS2322`。
+  - 源码版与安装版统一由本地网关直接读取当前词库目录，更新／导入 Tag 词库不再触发 `npm run build`，且本地服务启动增量构建判断自动忽略 `public/tag-data` 变动，避免无代码改动时触发重编。
+
+## 2026-12-07
+- 优化图库与作品列表卡片的桌面悬停跟手感与合成层性能：
+  - 为图库卡片补充常态极轻静态贴地微影（悬停不做阴影重绘），悬停整卡微胀 `1.024`、轻抬 `-2px` 并配合 `step-end` 延迟降层防闪穿，封面同频微放 `1.025`，统一收敛为「170ms 轻弹到位 / 110ms 利落归位」纯 GPU 合成过渡；
+  - 卡片左右两侧悬浮圆钮在完整动效模式下新增对称向内轻滑、轻缩放及 `12ms` 极速错峰入场（150ms 进 / 85ms 0 延迟齐收），并为单颗圆钮补充悬停／按压轻触微弹；
+  - 将历史卡片悬停暗罩改为纯合成层 `opacity` 过渡，并清理已废弃且无引用的 `pointerTilt` 代码及全局 `pointermove` 监听。
+
+## 2026-12-06
+- 下载／导出／复制 PNG 支持内嵌氛围参考与精准参考信息（含压缩参考图），删除历史后用本地 PNG 导入实验室仍可恢复参考配置：
+  - **压缩 `AtelierMeta` 块与去重 `atRf` 参考图块**：未开启「隐私与分享」元数据清洗时，下载、批量导出与复制的 PNG 自动写入压缩 `iTXt` 块（氛围参考附带编码向量，超 3 MiB 自动降级仅保留索引哈希；精准参考保留资产 ID 与原图哈希）及二进制 `atRf` 块（将精准参考图按 NAI 规格上限缩放为高质 WebP 并按资产去重内嵌，单张 ≤ 1.5 MiB、总计 ≤ 8 MiB）；开启清洗（含「仅提示词」模式）时自动彻底剥离，不外泄原信息与参考图。
+  - **不依赖面板挂载的导入还原与 JSON 导出修补**：将 PNG 拖入或粘贴进实验室时（无论参考面板是否展开或是否处于编辑模式），自动按哈希／编码向量零费用还原氛围参考，并优先按原图哈希匹配本地无损精准参考图、本地缺失时自动解包内嵌参考图新建入库；同步修复导出 `.json` 生成信息丢失 D1 参考配置的问题。
+- 历史回收站新增「清空回收站」一键永久清理并优化批量跳过提示：
+  - 新增 `POST /api/local-history/recycle-bin/purge-all` 分批清理接口及回收站顶栏／手机菜单「清空回收站」入口（保持独立不可逆二次确认，不继承当日免确认，自动释放无其他引用的 R2 原图与蒙版）。
+  - 批量移入回收站或清理跳过条目超过 5 条时改为按原因聚合计数加代表示例，避免长串 ID 撑爆确认弹窗。
+- 修复文生图历史被错误标记为「图生图」及详情展示异常编辑区块的问题：
+  - 在历史入库与返回边界、实验室草稿归一化、板块锁定合并、创作助手参数清洗及风格串／角色保存链路全面剥离仅属于历史记录的 `_local_edit` 与耗时临时字段，既有被污染的本地草稿加载即自动恢复正常。
+- 修复漫画工坊导出图片文字歪斜与单列偏移问题：
+  - 修复单列竖排计算宽度时的居中偏移（导出不再向右偏移），补齐竖排括号、破折号、省略号与英文数字顺时针 90° 旋转、顿号句号右上偏置及自定义字体 `actualBoundingBox` 视觉居中；
+  - 导出前按本页字体显式触发加载并扩大 `FontFace` 字重范围匹配，同时对齐预览与导出的换行及气泡文字裁剪范围。
+- 升级 `wrangler` 至 `4.171.0`（同步 `workerd` 至 `1.20261201.1`），解决旧版 `workerd 2026-04-09` 在部分 Windows 环境启动即崩溃的问题；同步刷新桌面分发依赖锁并补齐缺失的运行脚本清单。
+
 ## 2026-12-05
+- 实验室顶栏「导入」浮层升级并修复剪贴板普通文本误覆盖全局提示词的问题：
+  - **新增「粘贴导入框」支持系统剪贴板历史自选粘贴**：在「选择文件」与「从剪贴板导入」下方新增紧凑粘贴输入框，点击后可直接按 `Win+V` / `Ctrl+V`（或手机输入法剪贴板历史）自选任意历史图片或 JSON，粘贴即自动导入并遵循当前板块／角色锁定保护。
+  - **新增工坊内「最近复制」快捷列表**：每次通过实验室顶栏「复制提示词与配置」复制时，自动在本地保存最近 6 条结构化配置摘要（显示范围标签、来源名、内容预览与时间，支持一键回导与清空），跨风格串搬运角色或参数不再受系统剪贴板被普通文本覆盖的影响。
+  - **拦截剪贴板普通文本防误覆盖**：修复通过「从剪贴板导入」读到普通提示词文本（如 `Win+V` 粘贴其他文本后切到当前剪贴板的纯词串）时被当作旧版完整元数据直接覆盖全局正面与角色的问题，现对非 JSON 且不含 `Steps:` 元数据标记的纯文本直接报错拦截。
 - 漫画助手可按页码或页面 ID 切到同一作品的另一页，并读回实际页码。快速切页时保留刚编辑的对白。
 - 漫画创作助手可一次调用原有 AI 分镜编排，按剧情和指定模板或格数写入引导格、镜头描述和锚点；与手动入口共用漫画 AI 配置。
 - 漫画工作台的创作助手可按 ID 切换分镜模板、选中手动格或 AI 引导格，定位并填写对应的提示词框。
 - 提高创作助手长会话摘要的输出上限。手动和自动压缩失败时，会提示是摘要被截断还是模型返回了工具调用，并保留原会话及上次成功的摘要。
 
 ## 2026-12-04
+- 提示词补全弹窗新增顶部吸顶分类筛选栏与 `Tab` 快捷键切类：
+  - **按 Danbooru 原生大类真检索过滤**：提供 `全部 / 我的词库 / 普通 / 角色 / 画师 / 作品 / 元数据` 分类切换，切到单类后直接把分类条件传给底层词库检索（最多返回 20 条，避免高频普通词挤掉画师／作品／角色），并在单字符英文限定画师或角色时同步纳入热门画师／角色清单。
+  - **快捷键与前缀自动定位**：浮层打开时支持 `Tab` / `Shift+Tab` 循环切换分类而不误补全、不丢输入框焦点；输入 `@名称` 自动定位「我的词库」，输入 `artist:` 自动锁定「画师」分类；空分类保持浮层展开并给出切类或续输提示，浮层关闭后自动重置回「全部」，右侧分类徽章同步区分颜色。
+- 修复漫画工坊在使用创作助手添加角色或切换角色锚点时容易反复找不到按钮、在锚点 1 和 2 之间打转的问题：
+  - **补齐原生可交互切换控件与清晰语义标签**：将 AI 整页与手动分镜锚点卡片的切换区从不可检索的 `<div>` 改为原生 `<button>`（带 `aria-expanded` / `aria-pressed` 与带序号标签），为「添加角色 / 场景或道具 / 气泡点」及角色选择器补齐明确无障碍名称，并为手动分镜画布点补充 `onClick` 响应与选中同步。
+  - **新增漫画工坊结构化页面命令**：在 `ComicStudio` 注册 `list_comic_anchors`、`add_comic_anchor` 与 `update_comic_anchor` 命令，并在页面视图映射补齐 `comic: '漫画工坊'`，让创作助手可直接按序号读写、新增、切换和编辑角色／场景／气泡锚点，同时通过同步引用避免连续调用读到旧闭包状态。
+- 修复提示词中输入 `@ @`（`@_@` 蚊香眼）及 `^_^`、`>_<`、`...`、`!?`、`:)` 等纯符号 Danbooru Tag 在翻译区消失的问题：`services/promptTags.mjs` 放宽有效 Tag 判定，保留纯符号颜文字与标点类真实 Tag，同时继续过滤键入中孤立的 `@`（避免误触提示词库引用）以及空括号／孤立权重符 `::`。
+- 实验室新增「板块与逐角色独立上锁」保护机制：
+  - **四模式各自独立并跨重启记住**：文生图、图生图、局部重绘、扩图各自维护一套独立的锁状态，支持在板块卡片标题栏就地锁定「全局正面 / 全局负面 / 参考 / 生成参数」，并在每个角色卡片头部独立锁定单个角色（同步阻止误删已锁角色）；分区 Tab、角色切换网格及顶栏「导入」按钮／浮层实时显示锁定标记并提供「全部解锁」。
+  - **统一保护全部导入与重置，不阻碍手动编辑**：从生成历史、风格串、Roll 串、AITag／法典／Pixiv／收藏库一键导入、本地拖图／选文件／剪贴板粘贴 JSON 以及点击「重置当前模式」时，均自动保留已锁定的板块与角色（未锁角色槽位正常替换或清空，锁定角色原位保留），不影响平时手动修改提示词或参数。
+- 修复图生图／局部重绘／扩图历史记录以「文生图」模式导入时，全局正面提示词串成先前文生图提示词的问题：编辑模式提交历史时不再夹带文生图草稿的 `basePrompt`／`subjectPrompt`／`modules` 与无关分栏 `_promptSections`；历史导入与创作助手复用历史对已落库的编辑记录或结构化拆分与真实 `prompt` 不一致的旧记录自动回退使用真实 `prompt`；同时在非结构化导入文生图时同步清空残留的旧模块与分栏。
 - 画师图包索引直接扫描原始字节，缩短首次建库等待；画师封面首次测宽后按目标尺寸请求缩略图，避免同一张图重复下载两个尺寸。
 - 本地 V5 Full 画师图包首次建立索引时同步核验分片摘要，浏览画师封面和翻图按单张图片的偏移读取；已有索引按需补齐偏移，保留原有收藏地址。
 - 漫画工作台支持创作助手按位置批量放置和调整矢量气泡、文字。已编排的 AI 整页可在生成成功后自动嵌字，视觉模型可读取合成预览继续校对。
 
 ## 2026-12-01
+- 提示词翻译区新增 `Shift + 点击`（及键盘 `Shift + Enter / Space`）范围连选：点击任一 Tag 或权重组作为起点后，按住 `Shift` 点击另一单元即可选中两者之间的全部单元，支持正反向连选、按住 `Shift` 反复改点终点实时收放范围、保留先前离散已选项，同时自动阻止 `Shift` 点击触发浏览器误选文本。
+- 修复实验室及编辑器在点击 Tag 权重菜单加减权重时页面跳回上方文本输入框的问题：`TagAutocompleteTextarea` 的跟随内容自动高度重算（`fitInputHeight` / `fitTranslationHeight`）在临时将高度置为 `auto` 测量前锁住并同步恢复自身及全部滚动祖先的滚动位置（上方输入框超出视口且折行增减时顺带补偿高度差），避免同步回流把视口拉回顶部或重置翻译区滚动进度。
 - 优化 Pixiv 作品列表卡片展示：主列表、足迹与相关推荐卡片统一移除作者名与点赞数，底部精简为单行「作品名 + 多页页数」左右排布（兼容磨砂与普通两种卡片外观），并在 AI 作品封面左上角显示紧凑 `AI` 角标。
 - Pixiv 详情页新增「按需查询 AITag 原始提示词」：后端透传 Pixiv 官方 `illust_ai_type` 并结合常见 AI 标签兜底，仅对 AI 作品在图片操作行尾显示手动查询图标按钮（非 AI 作品界面保持零变化，不做后台自动查询）；点击后通过新增的纯只读元数据通道（`GET /api/aitag/work/:id?metadata_only=1`）优先读取本地 D1／R2 缓存、未命中时仅拉取单次作品 JSON 而不下载套图（未收录时仅轻提示、不留空框）；查到后在图片操作行与原站标签之间按当前页码自动匹配展开紧凑的「AITag 提示词」区块，支持提示词摘录、「保存到风格串」（优先复用当前 Pixiv 页图源作封面并遵循共用「保存后跳转」偏好）与「导入实验室」（完整恢复正负词、角色、模型、Seed 与参数进文生图）。
 - AITag 新增画师展示与精准筛选：作品详情页副信息栏新增可点击的画师名，点按即可按画师数字 ID 查看该画师的全部作品；筛选面板新增「指定画师」输入框（支持输入画师名或数字 ID），在线检索时在服务端严格按画师字段二次过滤剔除标题／标签撞词杂项，本地离线缓存直接按画师 ID 或昵称精确查询，同时保持瀑布流卡片简洁不变。

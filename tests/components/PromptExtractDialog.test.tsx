@@ -588,7 +588,7 @@ it('刷新式恢复：重新挂载后从本端草稿恢复候选、编辑与勾�
   mocks.extract.mockClear();
   renderDialog();
 
-  expect(screen.getByText(/已恢复上次未完成的提取草稿/)).toBeTruthy();
+  expect(screen.getByText('已恢复上次草稿（4 条候选）')).toBeTruthy();
   expect(kindNames()).toEqual(['appearance', 'wardrobe', 'pose', 'camera']);
   expect((screen.getByLabelText('服饰名称') as HTMLInputElement).value).toBe('白裙');
   expect((fieldByLabel('提示词原文') as HTMLTextAreaElement).value).toContain('white hair');
@@ -837,7 +837,7 @@ it('只有文字的旧草稿被手动删空后，等待暂存、关开与重新�
   rerenderOpen(view, false);
   rerenderOpen(view, true);
   expect((fieldByLabel('提示词原文') as HTMLTextAreaElement).value).toBe('');
-  expect(screen.queryByText(/已恢复上次未完成的提取草稿/)).toBeNull();
+  expect(screen.queryByText(/已恢复上次草稿/)).toBeNull();
 
   view.unmount();
   renderDialog();

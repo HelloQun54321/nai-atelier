@@ -4,6 +4,7 @@
  * [POS]: 本地启动器在此连接浏览器、核心服务与数据存储。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { IMPORTED_IMAGE_MAX_BYTES } from '../services/imageLimits.mjs';
 import { vibeBaseModel, vibeModelKey } from '../services/vibeProtocol.mjs';
 import {
   filterEffectiveCharacterReferences,
@@ -20,21 +21,23 @@ import { execFile as nodeExecFile } from 'node:child_process';
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
-import { createServer, request as httpRequest } from 'node:http';
+import { Agent as HttpAgent, createServer, request as httpRequest } from 'node:http';
 import { connect as connectSocket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, extname, isAbsolute, join, normalize, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { createGzip, gzip as nodeGzip } from 'node:zlib';
 import { Agent, ProxyAgent, fetch as undiciFetch, getGlobalDispatcher } from 'undici';
-import { PromptAgentService } from './prompt-agent.mjs';
+const initialGlobalDispatcher = getGlobalDispatcher();
 import { handleTagTranslationRequest } from './free-tag-translator.mjs';
 import { StChatu8Bridge, installSillyTavernBridgeExtension } from './st-chatu8-bridge.mjs';
 import { StBaiBaiBridge } from './st-baibai-bridge.mjs';
 import { ImageTaggerService } from './image-tagger.mjs';
 import { MEDIA_REMOTE_HOSTS, CODEX_MEDIA_HOSTS, LAN_ACCESS_COOKIE } from '../worker/sharedWhitelist.mjs';
 import { fetchCodexData } from '../worker/codexRemote.mjs';
+import { LOCAL_RELEASE_ATOM_PATH, RELEASE_ATOM } from '../services/appReleases.mjs';
 import { DEFAULT_NAI_BILLING, estimateNaiBilling, isNaiBillingRules } from '../worker/naiBilling.mjs';
 import { normalizeCloudQueueCount } from '../worker/cloudQueueNumbers.mjs';
 import { getCloudQueueGenerationUrl } from '../worker/cloudQueueTarget.mjs';
@@ -77,6 +80,11 @@ const NAI_GENERATE_STREAM_URL = 'https://image.novelai.net/ai/generate-image-str
 const NAI_ENCODE_VIBE_URL = 'https://image.novelai.net/ai/encode-vibe';
 // 官方独立放大器：线性 2×（像素面积 4×），不走扩散重绘，只接受 V5 系列模型，倍率由接口固定。
 const NAI_UPSCALE_URL = 'https://image.novelai.net/ai/upscale';
+// 官方导演工具（Director Tools）：去背景 / 提线稿 / 草图 / 上色 / 换情绪 / 去杂。
+const NAI_AUGMENT_URL = 'https://image.novelai.net/ai/augment-image';
+const NAI_AUGMENT_REQ_TYPES = new Set(['bg-removal', 'lineart', 'sketch', 'declutter', 'colorize', 'emotion']);
+const MAX_AUGMENT_REQUEST_BYTES = 32 * 1024 * 1024;
+const MAX_AUGMENT_RESULT_BYTES = 64 * 1024 * 1024;
 const NAI_UPSCALE_MODEL = 'nai-diffusion-5-full';
 // 拼车等成员网关按官方网页默认校验 nai-diffusion-5-curated，拒收 5-full。
 const NAI_GATEWAY_UPSCALE_MODEL = 'nai-diffusion-5-curated';
@@ -710,10 +718,19 @@ const readJsonBody = async (req, limit) => {
   }
 };
 
+// 回环转发至本地 Worker 复用 keep-alive 连接池，省去每张缩略图与接口请求的 TCP 反复建连/拆连开销。
+const workerLoopbackAgent = new HttpAgent({
+  keepAlive: true,
+  keepAliveMsecs: 15_000,
+  maxSockets: 64,
+  maxFreeSockets: 16,
+  timeout: 15_000,
+});
+
 const requestWorkerJson = (path, req, workerPort, { method = 'GET', body, headers = {}, signal, timeoutMs = 30_000 } = {}) => new Promise((resolve, reject) => {
   const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
   const upstream = httpRequest({
-    hostname: '127.0.0.1', port: workerPort, path, method, signal, agent: false,
+    hostname: '127.0.0.1', port: workerPort, path, method, signal, agent: workerLoopbackAgent,
     headers: {
       accept: 'application/json', 'content-type': 'application/json', cookie: req.headers.cookie || '',
       host: getForwardHost(req), 'user-agent': req.headers['user-agent'] || 'NAI-Atelier-MediaGateway',
@@ -737,6 +754,77 @@ const requestWorkerJson = (path, req, workerPort, { method = 'GET', body, header
     } catch (error) { reject(error); }
   });
   upstream.setTimeout(timeoutMs, () => upstream.destroy(Object.assign(new Error('电脑数据服务超时'), { code: 'ETIMEDOUT' })));
+  upstream.on('error', reject);
+  if (payload) upstream.write(payload);
+  upstream.end();
+});
+
+const AGENT_GATEWAY_ALLOWED_PREFIXES = [
+  '/api/nai/augment',
+  '/api/nai/upscale',
+  '/api/pixiv/',
+  '/api/codex/',
+  '/api/comic-fonts/',
+  '/api/st-chatu8/',
+  '/api/st-baibai/',
+  '/api/integrations/st-chatu8/',
+  '/api/integrations/st-baibai/',
+  '/api/image-tagger',
+  '/api/artist-samples/',
+  '/api/tag-dictionary',
+  '/api/local-maintenance/',
+  '/api/media/cache',
+  '/api/media/prewarm',
+  '/api/media/history-index/',
+  '/api/generation-timeout',
+  '/api/lan/',
+];
+
+const requestGatewayApi = (path, req, gatewayPort, { method = 'GET', body, rawBody, headers = {}, signal, timeoutMs = 60_000, responseType = 'json' } = {}) => new Promise((resolve, reject) => {
+  const safePath = String(path || '');
+  if (!safePath.startsWith('/api/') || safePath.includes('..') || !AGENT_GATEWAY_ALLOWED_PREFIXES.some(prefix => safePath === prefix || safePath.startsWith(prefix))) {
+    reject(Object.assign(new Error('不允许访问该本地网关接口'), { status: 403 }));
+    return;
+  }
+  const payload = rawBody !== undefined ? Buffer.from(rawBody) : (body === undefined ? null : Buffer.from(JSON.stringify(body)));
+  const upstream = httpRequest({
+    hostname: '127.0.0.1', port: gatewayPort, path: safePath, method, signal,
+    headers: {
+      accept: responseType === 'buffer' ? '*/*' : 'application/json',
+      ...(rawBody !== undefined ? { 'content-type': headers['content-type'] || 'application/octet-stream' } : { 'content-type': 'application/json' }),
+      cookie: req.headers.cookie || '',
+      ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}),
+      host: `127.0.0.1:${gatewayPort}`,
+      origin: `http://127.0.0.1:${gatewayPort}`,
+      'user-agent': req.headers['user-agent'] || 'NAI-Atelier-MediaGateway',
+      ...(isLoopbackIp(req.socket.remoteAddress) ? { 'x-nai-local-control': 'true' } : {}),
+      ...headers,
+      ...(payload ? { 'content-length': payload.length } : {}),
+    },
+  }, async upstreamRes => {
+    try {
+      const chunks = [];
+      for await (const chunk of upstreamRes) chunks.push(chunk);
+      const buffer = Buffer.concat(chunks);
+      const status = upstreamRes.statusCode || 500;
+      if (status >= 400) {
+        let parsed;
+        try { parsed = JSON.parse(buffer.toString('utf8') || '{}'); } catch { parsed = { error: buffer.toString('utf8') || '本地网关服务请求失败' }; }
+        const error = new Error(parsed.error || '本地网关服务请求失败');
+        error.status = status;
+        error.code = parsed.code;
+        reject(error);
+        return;
+      }
+      if (responseType === 'buffer') {
+        resolve({ buffer, contentType: String(upstreamRes.headers['content-type'] || 'application/octet-stream'), headers: upstreamRes.headers });
+        return;
+      }
+      const text = buffer.toString('utf8');
+      try { resolve(JSON.parse(text || '{}')); } catch { resolve({ raw: text }); }
+    } catch (error) { reject(error); }
+  });
+  upstream.setTimeout(timeoutMs, () => upstream.destroy(Object.assign(new Error('本地网关服务超时'), { code: 'ETIMEDOUT' })));
   upstream.on('error', reject);
   if (payload) upstream.write(payload);
   upstream.end();
@@ -3245,6 +3333,25 @@ export const handleGenerateStreamRequest = async (req, res, lanSecret, workerPor
   }
 };
 
+const extractGatewayErrorText = detail => {
+  const text = String(detail || '').trim();
+  if (!text) return '';
+  try {
+    const parsed = JSON.parse(text);
+    if (typeof parsed?.error === 'string' && parsed.error.trim()) return parsed.error.trim();
+    if (typeof parsed?.message === 'string' && parsed.message.trim()) return parsed.message.trim();
+  } catch { /* 非 JSON 响应直接按纯文本返回 */ }
+  return text;
+};
+
+// 第三方/拼车网关未必实现全部官方扩展接口，遇到 404/405/501 时转为可读提示而非裸 JSON。
+const formatCustomGatewayFeatureError = (status, detail, featureLabel, endpointPath, fallbackLabel) => {
+  if (status === 404 || status === 405 || status === 501) {
+    return `当前自定义网关暂不支持${featureLabel}（未开放 ${endpointPath}），请切换官方直连 Key 或联系网关提供方`;
+  }
+  return extractGatewayErrorText(detail) || `${fallbackLabel} (${status})`;
+};
+
 export const handleVibeEncodeRequest = async (req, res, lanSecret, workerPort, vibeId, requestRemote, gatewayUrl = '', { generationTimeoutMs = 300_000 } = {}) => {
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
   if (!hasValidLanCookie(req, lanSecret)) return sendJson(res, 401, { error: '需要局域网访问密码', code: 'LAN_ACCESS_REQUIRED' });
@@ -3288,7 +3395,11 @@ export const handleVibeEncodeRequest = async (req, res, lanSecret, workerPort, v
         });
         if (!response.ok) {
           const detail = await response.text();
-          const error = new Error(gatewayUrl ? (detail || `网关编码失败 (${response.status})`) : response.status === 401 ? 'NovelAI API Key 无效' : response.status === 402 ? 'NovelAI Anlas 不足' : (detail || `NovelAI 编码失败 (${response.status})`));
+          const error = new Error(gatewayUrl
+            ? formatCustomGatewayFeatureError(response.status, detail, ' Vibe 编码', '/ai/encode-vibe', '网关编码失败')
+            : response.status === 401 ? 'NovelAI API Key 无效'
+              : response.status === 402 ? 'NovelAI Anlas 不足'
+                : (extractGatewayErrorText(detail) || `NovelAI 编码失败 (${response.status})`));
           error.status = response.status;
           throw error;
         }
@@ -3356,11 +3467,12 @@ export const handleNaiUpscaleRequest = async (req, res, lanSecret, workerPort, r
     });
     if (!response.ok) {
       const detail = await response.text();
-      const message = gatewayUrl ? (detail || `网关放大失败 (${response.status})`)
+      const message = gatewayUrl
+        ? formatCustomGatewayFeatureError(response.status, detail, '独立放大', '/ai/upscale', '网关放大失败')
         : response.status === 401 ? 'NovelAI API Key 无效'
           : response.status === 402 ? 'NovelAI Anlas 不足'
             : response.status === 400 && /standalone upscaling/i.test(detail) ? '当前模型不支持独立放大，请改用 V5 系列'
-              : (detail || `NovelAI 放大失败 (${response.status})`);
+              : (extractGatewayErrorText(detail) || `NovelAI 放大失败 (${response.status})`);
       return sendJson(res, response.status, { error: message });
     }
     const buffer = Buffer.from(await response.arrayBuffer());
@@ -3383,6 +3495,96 @@ export const handleNaiUpscaleRequest = async (req, res, lanSecret, workerPort, r
     const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
     return sendJson(res, Number(error.status) || (timedOut ? 504 : 502), {
       error: timedOut ? '电脑连接 NovelAI 放大服务超时，请检查电脑 VPN' : (error.message || 'NovelAI 放大失败'),
+      code: error.code,
+    });
+  }
+};
+
+/**
+ * 官方导演工具（Director Tools）：转发至 POST /ai/augment-image 并解包全部输出图
+ * （如 bg-removal 会一次返回 Masked / Generated / Blend 三张 PNG）。
+ */
+export const handleNaiAugmentRequest = async (req, res, lanSecret, workerPort, requestRemote, gatewayUrl = '', { generationTimeoutMs = 300_000 } = {}) => {
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
+  if (!hasValidLanCookie(req, lanSecret)) return sendJson(res, 401, { error: '需要局域网访问密码', code: 'LAN_ACCESS_REQUIRED' });
+  const authorization = String(req.headers.authorization || '');
+  if (!authorization.startsWith('Bearer ')) return sendJson(res, 401, { error: '缺少 NovelAI API Key' });
+  try {
+    const rawBody = await readRequestBody(req, MAX_AUGMENT_REQUEST_BYTES);
+    const body = JSON.parse(rawBody.toString('utf8'));
+    const reqType = typeof body?.req_type === 'string' ? body.req_type.trim() : '';
+    if (!NAI_AUGMENT_REQ_TYPES.has(reqType)) return sendJson(res, 400, { error: '不支持的导演工具类型' });
+    const width = Math.round(Number(body?.width));
+    const height = Math.round(Number(body?.height));
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width < 64 || height < 64 || width > 4096 || height > 4096 || width * height > 4_194_304) {
+      return sendJson(res, 400, { error: '图片尺寸超出官方导演工具支持范围（单边 64–4096，总像素 ≤ 4,194,304）' });
+    }
+    let imageBase64 = typeof body?.image === 'string' ? body.image.trim() : '';
+    if (imageBase64.startsWith('data:')) {
+      const comma = imageBase64.indexOf(',');
+      imageBase64 = comma >= 0 ? imageBase64.slice(comma + 1) : '';
+    }
+    if (!imageBase64 && typeof body?.historyId === 'string' && body.historyId.trim()) {
+      const original = await requestWorkerBuffer(`/api/local-history/${encodeURIComponent(body.historyId.trim())}/image`, req, workerPort);
+      if (original.status >= 400 || !original.buffer.length) return sendJson(res, original.status || 404, { error: '原图不存在，无法处理' });
+      if (original.buffer.length > MAX_UPSCALE_SOURCE_BYTES) return sendJson(res, 413, { error: '原图过大，无法处理' });
+      imageBase64 = original.buffer.toString('base64');
+    }
+    if (!imageBase64) return sendJson(res, 400, { error: '缺少待处理的源图片' });
+
+    const upstreamPayload = { req_type: reqType, width, height, image: imageBase64 };
+    if (reqType === 'colorize' || reqType === 'emotion') {
+      const defryNum = Number(body?.defry);
+      upstreamPayload.defry = Number.isFinite(defryNum) ? Math.max(0, Math.min(5, Math.round(defryNum))) : 0;
+      const promptText = typeof body?.prompt === 'string' ? body.prompt.trim().slice(0, 2000) : '';
+      if (promptText || reqType === 'emotion') upstreamPayload.prompt = promptText;
+    }
+
+    const response = await requestRemote(gatewayUrl ? `${gatewayUrl}/ai/augment-image` : NAI_AUGMENT_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': authorization },
+      body: JSON.stringify(upstreamPayload),
+      signal: AbortSignal.timeout(generationTimeoutMs),
+      ...(gatewayUrl ? { redirect: 'error' } : {}),
+    });
+    if (!response.ok) {
+      const detail = await response.text();
+      const message = gatewayUrl
+        ? formatCustomGatewayFeatureError(response.status, detail, '导演工具', '/ai/augment-image', '网关导演工具请求失败')
+        : response.status === 401 ? 'NovelAI API Key 无效'
+          : response.status === 402 ? 'NovelAI Anlas 不足'
+            : response.status === 429 ? 'NovelAI 请求过于频繁，请稍后重试'
+              : (extractGatewayErrorText(detail) || `NovelAI 导演工具处理失败 (${response.status})`);
+      return sendJson(res, response.status, { error: message });
+    }
+
+    const buffer = Buffer.from(await response.arrayBuffer());
+    const images = [];
+    if (buffer.length >= 4 && buffer[0] === 0x50 && buffer[1] === 0x4b) {
+      const { default: JSZip } = await import('jszip');
+      const zip = await JSZip.loadAsync(buffer);
+      const entries = Object.keys(zip.files)
+        .filter(name => !zip.files[name].dir && /\.(?:png|webp|jpe?g)$/i.test(name))
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+      if (!entries.length) return sendJson(res, 502, { error: 'NovelAI 返回的结果包内无有效图片' });
+      for (const name of entries.slice(0, 6)) {
+        const bytes = await zip.file(name).async('nodebuffer');
+        if (!bytes.length || bytes.length > MAX_AUGMENT_RESULT_BYTES) continue;
+        const mimeType = /\.webp$/i.test(name) ? 'image/webp' : /\.jpe?g$/i.test(name) ? 'image/jpeg' : 'image/png';
+        images.push({ name, mimeType, dataUrl: `data:${mimeType};base64,${bytes.toString('base64')}` });
+      }
+    } else if (buffer.length >= 128 && buffer.length <= MAX_AUGMENT_RESULT_BYTES) {
+      const mimeType = sniffBinaryImageMime(buffer) || 'image/png';
+      images.push({ name: 'image_0.png', mimeType, dataUrl: `data:${mimeType};base64,${buffer.toString('base64')}` });
+    }
+    if (!images.length) return sendJson(res, 502, { error: 'NovelAI 未返回有效的处理结果' });
+
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ reqType, width, height, images }));
+  } catch (error) {
+    const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+    return sendJson(res, Number(error.status) || (timedOut ? 504 : 502), {
+      error: timedOut ? '电脑连接 NovelAI 导演工具超时，请检查电脑 VPN' : (error.message || 'NovelAI 导演工具处理失败'),
       code: error.code,
     });
   }
@@ -3417,9 +3619,12 @@ export const getValidatedSource = value => {  const source = String(value || '')
   return { type: 'remote', source: url.toString() };
 };
 
-const readLimitedResponse = async response => {
+const readLimitedResponse = async (response, limit = INPUT_LIMIT) => {
   const declared = Number(response.headers.get('content-length') || 0);
-  if (declared > INPUT_LIMIT) throw new Error('Image is too large');
+  if (declared > limit) {
+    await response.body?.cancel().catch(() => {});
+    throw Object.assign(new Error('Image is too large'), { status: 413 });
+  }
   const reader = response.body?.getReader();
   if (!reader) return Buffer.alloc(0);
   const chunks = [];
@@ -3428,9 +3633,9 @@ const readLimitedResponse = async response => {
     const { value, done } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > INPUT_LIMIT) {
+    if (size > limit) {
       await reader.cancel();
-      throw new Error('Image is too large');
+      throw Object.assign(new Error('Image is too large'), { status: 413 });
     }
     chunks.push(Buffer.from(value));
   }
@@ -3439,7 +3644,7 @@ const readLimitedResponse = async response => {
 
 const requestWorkerBuffer = (source, req, workerPort, signal) => new Promise((resolve, reject) => {
   const upstream = httpRequest({
-    signal, hostname: '127.0.0.1', agent: false,
+    signal, hostname: '127.0.0.1', agent: workerLoopbackAgent,
     port: workerPort,
     path: source,
     method: 'GET',
@@ -3462,7 +3667,7 @@ const requestWorkerBuffer = (source, req, workerPort, signal) => new Promise((re
     try {
       for await (const chunk of upstreamRes) {
         size += chunk.length;
-        if (size > INPUT_LIMIT) throw new Error('Image is too large');
+        if (size > IMPORTED_IMAGE_MAX_BYTES) throw Object.assign(new Error('Image is too large'), { status: 413 });
         chunks.push(chunk);
       }
       resolve({ status: upstreamRes.statusCode || 200, headers: upstreamRes.headers, buffer: Buffer.concat(chunks, size) });
@@ -3557,7 +3762,7 @@ const fetchRemoteBufferOnce = async (source, remoteFetch, curlFetch) => {
     }
     let response = await remoteFetch(url, {
       redirect: 'manual',
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(host === PIXIV_IMAGE_HOST ? 90_000 : 20_000),
       headers,
     });
     // AITag 图床偶发拦截 Node TLS 指纹返回 403：回退 curl 浏览器指纹通道，正常 200 零开销。
@@ -3583,7 +3788,7 @@ const fetchRemoteBufferOnce = async (source, remoteFetch, curlFetch) => {
         retryAfter: response.headers.get('retry-after'),
       };
     }
-    const buffer = await readLimitedResponse(response);
+    const buffer = await readLimitedResponse(response, host === PIXIV_IMAGE_HOST ? IMPORTED_IMAGE_MAX_BYTES : INPUT_LIMIT);
     const mediaType = contentType.toLowerCase().split(';')[0].trim();
     const resolvedType = mediaType.startsWith('image/') ? mediaType : sniffImageMime(buffer);
     if (!resolvedType) throw new Error('Remote response is not an image');
@@ -3795,7 +4000,17 @@ export const handlePixivGalleryRequest = createPixivGalleryHandler({
   isPixivConnectionMutationAllowed,
 });
 
-export const proxyRequest = (req, res, workerPort, extraHeaders = {}) => new Promise(done => {
+const gzipAsync = promisify(nodeGzip);
+const COMPRESSIBLE_STATIC_EXTS = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg', '.txt']);
+const LARGE_JSON_PROXY_PREFIXES = ['/api/chains', '/api/local-history/browse', '/api/inspirations', '/api/vibes', '/api/character-references', '/api/local-history/footprint-gallery'];
+const acceptsGzip = req => /\bgzip\b/i.test(String(req.headers?.['accept-encoding'] || ''));
+const mergeVaryAcceptEncoding = existing => {
+  const value = String(existing || '').trim();
+  if (!value) return 'Accept-Encoding';
+  return /\baccept-encoding\b/i.test(value) ? value : `${value}, Accept-Encoding`;
+};
+
+export const proxyRequest = (req, res, workerPort, extraHeaders = {}, { headerTimeoutMs } = {}) => new Promise(done => {
   const headers = { ...req.headers };
   headers.host = getForwardHost(req);
   // The Worker uses this address for the LAN PIN rate limit.  Never retain a
@@ -3803,27 +4018,63 @@ export const proxyRequest = (req, res, workerPort, extraHeaders = {}) => new Pro
   // X-Forwarded-For on every attempt and bypass the PIN lockout.
   headers['x-forwarded-for'] = normalizeIp(req.socket.remoteAddress);
   headers['x-nai-client-ip'] = normalizeIp(req.socket.remoteAddress);
-  const upstream = httpRequest({ hostname: '127.0.0.1', port: workerPort, path: req.url, method: req.method, headers, agent: false }, upstreamRes => {
+  const reqPath = String(req.url || '').split('?')[0];
+  const isReadMethod = ['GET', 'HEAD', 'OPTIONS'].includes(req.method);
+  // 首字节响应头超时：防止复用陈旧 keep-alive 套接字或本地 Worker 偶发僵死导致浏览器永久悬空；
+  // 收到上游响应头后立即解除，不干扰大文件下载或长响应流。
+  const effectiveHeaderTimeoutMs = headerTimeoutMs ?? (reqPath === '/api/lan/status' ? 6_000 : isReadMethod ? 60_000 : 120_000);
+  const upstream = httpRequest({ hostname: '127.0.0.1', port: workerPort, path: req.url, method: req.method, headers, agent: workerLoopbackAgent }, upstreamRes => {
+    upstream.setTimeout(0);
     const responseHeaders = { ...upstreamRes.headers };
     // Node 将上游头名转为小写；覆盖时同样规范化，避免生成重复的 CORS 响应头。
     for (const [name, value] of Object.entries(extraHeaders)) responseHeaders[name.toLowerCase()] = value;
-    res.writeHead(upstreamRes.statusCode || 502, responseHeaders);
-    upstreamRes.pipe(res);
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    const contentType = String(responseHeaders['content-type'] || '').toLowerCase();
+    const contentLength = Number(responseHeaders['content-length'] || 0);
+    const shouldCompressJson = req.method === 'GET'
+      && (upstreamRes.statusCode || 502) === 200
+      && acceptsGzip(req)
+      && !responseHeaders['content-encoding']
+      && contentType.includes('application/json')
+      && (contentLength >= 4096 || (!contentLength && LARGE_JSON_PROXY_PREFIXES.some(prefix => reqPath === prefix || reqPath.startsWith(`${prefix}/`))));
+    if (shouldCompressJson) {
+      delete responseHeaders['content-length'];
+      responseHeaders['content-encoding'] = 'gzip';
+      responseHeaders.vary = mergeVaryAcceptEncoding(responseHeaders.vary);
+      res.writeHead(200, responseHeaders);
+      const gz = createGzip({ level: 4 });
+      upstreamRes.pipe(gz).pipe(res);
+      res.once('close', () => {
+        if (!res.writableFinished) {
+          upstreamRes.unpipe(gz);
+          gz.destroy();
+        }
+      });
+    } else {
+      res.writeHead(upstreamRes.statusCode || 502, responseHeaders);
+      upstreamRes.pipe(res);
+    }
+    if (!isReadMethod) {
       // 写请求断开后仍收完 Worker 回执，删除锁不能提前释放或被暂停的响应流挂住。
       const drain = () => { upstreamRes.unpipe(res); upstreamRes.resume(); };
       if (res.destroyed) drain(); else res.once('close', drain);
     }
   });
+  if (effectiveHeaderTimeoutMs > 0) {
+    upstream.setTimeout(effectiveHeaderTimeoutMs, () => {
+      upstream.destroy(Object.assign(new Error('Local service response timeout'), { code: 'ETIMEDOUT' }));
+    });
+  }
   upstream.once('close', done);
   upstream.on('error', error => {
     if (res.destroyed) return;
-    if (!res.headersSent) sendJson(res, 502, { error: `Local service unavailable: ${error.message}` });
-    else res.destroy(error);
+    if (!res.headersSent) {
+      const status = error?.code === 'ETIMEDOUT' ? 504 : 502;
+      sendJson(res, status, { error: status === 504 ? 'Local service timeout' : `Local service unavailable: ${error.message}` });
+    } else res.destroy(error);
   });
   req.pipe(upstream);
-  // 封面批次已无人查看时关闭代理流，让 Worker 撤销剩余检索。
-  if (req.url?.split('?')[0] === '/api/danbooru/covers') res.once('close', () => {
+  // 幂等读请求（以及流式封面批次检索）在客户端提前断连时立即回收上游连接，防止占满本地回环连接槽或浪费 Worker 检索。
+  if (isReadMethod || reqPath === '/api/danbooru/covers') res.once('close', () => {
     if (!res.writableFinished) upstream.destroy();
   });
 });
@@ -3863,7 +4114,7 @@ export async function handleImageTaggerRequest(req, res, url, lanSecret, imageTa
   } catch (error) { return sendJson(res, Number(error.status) || (statusRequest ? 503 : url.pathname === '/api/image-tagger' ? 500 : 400), { error: error.message || '反推模型操作失败' }); }
 }
 
-export async function createMediaGateway({ port = 3000, workerPort = 3001, lanSecret = '', outboundProxyUrl = '', pixivFetch, pixivTokenDir, pixivWebLogin, requestStorageSwitch, pickDirectory = pickStorageDirectory, pickArtistFile = pickArtistSampleFile } = {}) {
+export async function createMediaGateway({ port = 3000, workerPort = 3001, workerReady = null, lanSecret = '', outboundProxyUrl = '', pixivFetch, pixivTokenDir, pixivWebLogin, requestStorageSwitch, pickDirectory = pickStorageDirectory, pickArtistFile = pickArtistSampleFile } = {}) {
 // 静态前端资源直接由网关从 dist/ 提供：页面与资源加载不依赖 workerd，也不占用其请求槽。
 const STATIC_CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -3884,30 +4135,90 @@ const STATIC_CONTENT_TYPES = {
   '.map': 'application/json; charset=utf-8',
 };
 const DIST_ROOT = join(process.env.NAI_STORAGE_RUNTIME_ROOT || (process.env.NAI_PACKAGED === '1' ? process.env.NAI_APP_ROOT : process.cwd()), 'dist');
+// 不可变哈希静态产物内存 LRU 缓存（最多 64 文件 / 24 MB，含预压缩 gzip 字节，电脑与手机刷新零磁盘 IO）。
+const STATIC_CACHE_MAX_FILES = 64;
+const STATIC_CACHE_MAX_BYTES = 24 * 1024 * 1024;
+const staticFileCache = new Map();
+let staticCacheBytes = 0;
+const putStaticCache = (key, entry) => {
+  const bytes = entry.raw.length + (entry.gzipped?.length || 0);
+  if (bytes > 6 * 1024 * 1024) return;
+  if (staticFileCache.has(key)) {
+    const prev = staticFileCache.get(key);
+    staticCacheBytes -= prev.raw.length + (prev.gzipped?.length || 0);
+    staticFileCache.delete(key);
+  }
+  while (staticFileCache.size >= STATIC_CACHE_MAX_FILES || (staticCacheBytes + bytes > STATIC_CACHE_MAX_BYTES && staticFileCache.size > 0)) {
+    const oldestKey = staticFileCache.keys().next().value;
+    const oldest = staticFileCache.get(oldestKey);
+    staticCacheBytes -= oldest.raw.length + (oldest.gzipped?.length || 0);
+    staticFileCache.delete(oldestKey);
+  }
+  staticFileCache.set(key, entry);
+  staticCacheBytes += bytes;
+};
 const serveDistFile = async (req, res, url) => {
   let pathname = url.pathname;
   try { pathname = decodeURIComponent(pathname); } catch { return false; }
   if (pathname.includes('..') || pathname.includes('\0')) return false;
   const relative = pathname.replace(/^\/+/, '') || 'index.html';
-  const root = relative.startsWith('tag-data/') && process.env.NAI_TAG_DATA_DIR ? dirname(process.env.NAI_TAG_DATA_DIR)
-    : process.env.NAI_PACKAGED === '1' && relative.startsWith('tag-data/') ? join(process.cwd(), 'public') : DIST_ROOT;
+  const root = relative.startsWith('tag-data/')
+    ? (process.env.NAI_TAG_DATA_DIR ? dirname(process.env.NAI_TAG_DATA_DIR) : join(process.cwd(), 'public'))
+    : DIST_ROOT;
   const filePath = join(root, relative);
   if (!filePath.startsWith(root)) return false;
-  let data;
-  try { data = await readFile(filePath); } catch { return false; }
   const ext = extname(filePath).toLowerCase();
   // 带内容哈希的构建产物可永久缓存；入口与清单文件禁用缓存。
   const immutable = relative.startsWith('assets/') || /[.-][a-f0-9]{8,}\./i.test(relative);
+  const wantGzip = req.method !== 'HEAD' && acceptsGzip(req) && COMPRESSIBLE_STATIC_EXTS.has(ext);
+  let entry = immutable ? staticFileCache.get(filePath) : null;
+  if (entry) {
+    staticFileCache.delete(filePath);
+    staticFileCache.set(filePath, entry);
+  } else {
+    let raw;
+    try { raw = await readFile(filePath); } catch { return false; }
+    entry = { raw, gzipped: null };
+    if (immutable) putStaticCache(filePath, entry);
+  }
+  const contentType = STATIC_CONTENT_TYPES[ext] || 'application/octet-stream';
+  const cacheControl = immutable ? 'public, max-age=31536000, immutable' : 'no-cache';
+  if (wantGzip && entry.raw.length >= 1024) {
+    if (!entry.gzipped) {
+      const compressed = await gzipAsync(entry.raw, { level: 5 });
+      if (compressed.length < entry.raw.length) {
+        if (immutable) {
+          entry = { raw: entry.raw, gzipped: compressed };
+          putStaticCache(filePath, entry);
+        } else {
+          entry = { raw: entry.raw, gzipped: compressed };
+        }
+      }
+    }
+    if (entry.gzipped) {
+      res.writeHead(200, {
+        'Content-Type': contentType,
+        'Content-Encoding': 'gzip',
+        'Content-Length': entry.gzipped.length,
+        Vary: 'Accept-Encoding',
+        'Cache-Control': cacheControl,
+      });
+      res.end(entry.gzipped);
+      return true;
+    }
+  }
   res.writeHead(200, {
-    'Content-Type': STATIC_CONTENT_TYPES[ext] || 'application/octet-stream',
-    'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+    'Content-Type': contentType,
+    'Content-Length': entry.raw.length,
+    'Cache-Control': cacheControl,
+    ...(COMPRESSIBLE_STATIC_EXTS.has(ext) ? { Vary: 'Accept-Encoding' } : {}),
   });
-  res.end(data);
+  res.end(req.method === 'HEAD' ? undefined : entry.raw);
   return true;
 };
   const proxyAgent = outboundProxyUrl ? new ProxyAgent({ uri: outboundProxyUrl, headersTimeout: 0, bodyTimeout: 0 }) : null;
   const longWaitDirectAgent = outboundProxyUrl ? null : new Agent({ headersTimeout: 0, bodyTimeout: 0 });
-  const isGlobalMockDispatcher = () => getGlobalDispatcher()?.constructor?.name === 'MockAgent';
+  const isGlobalMockDispatcher = () => getGlobalDispatcher() !== initialGlobalDispatcher || getGlobalDispatcher()?.constructor?.name === 'MockAgent';
   const remoteFetch = (url, options = {}) => undiciFetch(url, { ...options, ...(proxyAgent ? { dispatcher: proxyAgent } : {}) });
   // 生图／排队中转等待可能超过 undici 默认 300s headersTimeout/bodyTimeout；交由业务 AbortSignal.timeout 精确控制。
   const generationRemoteFetch = (url, options = {}) => {
@@ -3924,6 +4235,9 @@ const serveDistFile = async (req, res, url) => {
   });
   const danbooruLimiter = createDanbooruLimiter();
   const danbooruDiskCache = createDanbooruDiskCache(join(process.env.NAI_RESOURCE_ROOT || join(process.cwd(), 'local-cache'), 'danbooru-queries'));
+  // GitHub releases.atom 公开订阅源短时内存缓存（5 分钟），避免重复点击检查时频繁外连。
+  const releaseAtomCache = { fetchedAt: 0, body: '', etag: '' };
+  const RELEASE_ATOM_CACHE_TTL_MS = 5 * 60 * 1000;
   let collectorReset = Promise.resolve();
   const styleCollector = new StyleCollector({
     worker: async (action, body) => {
@@ -3936,9 +4250,7 @@ const serveDistFile = async (req, res, url) => {
     modelMappings: () => getNaiRuntime().metadataModelMappings || {},
   });
   const collectorSubscribers = new Set();
-  // 服务重启默认关闭，并使上一进程尚未完成的提交失效。
-  collectorReset = styleCollector.worker('session', { session: '' }).catch(() => {});
-  await collectorReset;
+  // 服务重启默认关闭，并使上一进程尚未完成的提交失效（待 workerReady 后与 Vibe 恢复并行执行）。
   const cloudQueue = new CloudQueueCoordinator(remoteFetch);
   const tasks = new GenerationTasks();
   const imageTagger = new ImageTaggerService(remoteFetch, {
@@ -4144,7 +4456,31 @@ const serveDistFile = async (req, res, url) => {
     cache,
     loadOriginal: source => source.startsWith('/api/artist-samples/') ? artistSamples.readImage(source) : requestRemoteBuffer(source, remoteFetch),
   });
-  const promptAgent = new PromptAgentService({ lanSecret, outboundProxyUrl, getDefaultExportDirectory: () => getDefaultExportDirectory(process.cwd()) });
+  // 创作助手按需动态加载（避开启动期静态解析 pi-agent-core / pi-ai 约 0.4s 耗时），
+  // 并在服务就绪数秒后后台静默预热，兼顾秒启与首次点开无感知延迟。
+  let promptAgentInstance = null;
+  let promptAgentInitPromise = null;
+  const ensurePromptAgent = async () => {
+    if (promptAgentInstance) return promptAgentInstance;
+    if (!promptAgentInitPromise) {
+      promptAgentInitPromise = import('./prompt-agent.mjs')
+        .then(async ({ PromptAgentService }) => {
+          const instance = new PromptAgentService({
+            lanSecret,
+            outboundProxyUrl,
+            getDefaultExportDirectory: () => getDefaultExportDirectory(process.cwd()),
+          });
+          await instance.init();
+          promptAgentInstance = instance;
+          return instance;
+        })
+        .catch(error => {
+          promptAgentInitPromise = null;
+          throw error;
+        });
+    }
+    return promptAgentInitPromise;
+  };
   const stChatu8Bridge = new StChatu8Bridge({
     projectRoot: process.cwd(),
     requestWorkerJson: (path, options) => requestWorkerJson(path, internalWorkerRequest, workerPort, options),
@@ -4175,12 +4511,20 @@ const serveDistFile = async (req, res, url) => {
       await pixivGallery.importWebLoginTokens(tokens, { expectedGeneration: session.expectedGeneration });
     },
   });
-  await cache.init();
-  await promptAgent.init();
-  await stChatu8Bridge.init();
-  await stBaiBaiBridge.init();
-  await pixivGallery.init();
-  await recoverPendingVibeEncodings(workerPort);
+  // 本地子系统初始化互不依赖，并行执行并与 Worker 启动重叠以压缩冷启动耗时；
+  // 缩略图目录对账延后至服务就绪后后台执行，避免大缓存目录拖慢冷启动。
+  await Promise.all([
+    cache.init({ deferReconcile: true }),
+    stChatu8Bridge.init(),
+    stBaiBaiBridge.init(),
+    pixivGallery.init(),
+  ]);
+  if (workerReady) await workerReady;
+  collectorReset = styleCollector.worker('session', { session: '' }).catch(() => {});
+  await Promise.all([
+    collectorReset,
+    recoverPendingVibeEncodings(workerPort),
+  ]);
   stChatu8Bridge.startHistorySync();
   stBaiBaiBridge.startHistorySync();
   // 后台同步官方 Web 应用常量（模型清单、限额换算、免费门槛、成本系数）。
@@ -4292,7 +4636,7 @@ const serveDistFile = async (req, res, url) => {
     assertVibeEncodingIdle(vibeId);
     if (tasks.size || [...generationJobs.jobs.values()].some(job => !['succeeded', 'cancelled', 'failed'].includes(job.state))
       || [...activeWrites, ...activeHandlers].some(other => other !== req && !['GET', 'HEAD', 'OPTIONS'].includes(other.method))
-      || promptAgent.activeAgents.size || promptAgent.startingAgents.size || styleCollector.run || stChatu8Bridge.historySyncPromise || stBaiBaiBridge.historySyncPromise) {
+      || promptAgentInstance?.activeAgents.size || promptAgentInstance?.startingAgents.size || styleCollector.run || stChatu8Bridge.historySyncPromise || stBaiBaiBridge.historySyncPromise) {
       throw Object.assign(new Error('生成、助手、收集或资料写入尚未完成，暂时不能永久删除 Vibe'), { status: 409, code: 'vibe_delete_busy' });
     }
   };
@@ -4322,7 +4666,7 @@ const serveDistFile = async (req, res, url) => {
           if (item?.id !== vibeId || !Array.isArray(item.encodings) || item.encodings.some(entry => typeof entry?.id !== 'string')) throw new Error('无法核对');
           existingEncodingIds = item.encodings.map(entry => entry.id);
         }
-        await promptAgent.assertVibeNotReferenced(vibeId, encodingId, existingEncodingIds);
+        await (await ensurePromptAgent()).assertVibeNotReferenced(vibeId, encodingId, existingEncodingIds);
       } catch (cause) {
         const unreadable = String(cause?.message || '').includes('无法核对');
         const target = unreadable ? unreadableSources : sources;
@@ -4347,7 +4691,7 @@ const serveDistFile = async (req, res, url) => {
               existingEncodingIds = item.encodings.map(entry => entry.id);
             } catch { throw Object.assign(new Error('无法核对 Vibe 编码列表，暂时不能永久删除'), { status: 409 }); }
           }
-          await promptAgent.assertVibeNotReferenced(vibeId, encodingId, existingEncodingIds);
+          await (await ensurePromptAgent()).assertVibeNotReferenced(vibeId, encodingId, existingEncodingIds);
         }
         assertVibeDeletionIdle(req, vibeId);
         return await proxyRequest(req, res, workerPort);
@@ -4450,7 +4794,7 @@ const serveDistFile = async (req, res, url) => {
         if (req.method === 'POST' && preferences.enabled) bridge.startHistorySync();
         return;
       } catch (error) {
-        return sendJson(res, Number(error.status) || 400, { error: error.message || (isBaiBai ? '柏宝绘同步设置失败' : '智慧姬同步设置失败') });
+        return sendJson(res, Number(error.status) || 400, { error: error.message || (isBaiBai ? '柏宝绘同步设置失败' : '智绘姬同步设置失败') });
       }
     }
     if (url.pathname.startsWith('/api/integrations/st-chatu8/') || url.pathname.startsWith('/api/integrations/st-baibai/')) {
@@ -4571,6 +4915,11 @@ const serveDistFile = async (req, res, url) => {
     if (url.pathname === '/api/lan/unlock') return handleLanUnlock(req, res, { secret: lanSecret });
     if (url.pathname === '/api/lan/pin') return handleLanPinUpdate(req, res, { secret: lanSecret });
     if (url.pathname === '/api/lan/tagger-remote-access') return handleTaggerRemoteAccess(req, res, { secret: lanSecret });
+    // 先于路由分支按需加载创作助手（保持下方 /api/prompt-agent/ 分支体原样以兼容 Android 路由抽取）。
+    if (url.pathname.startsWith('/api/prompt-agent/') && !hasValidLanCookie(req, lanSecret)) {
+      return sendJson(res, 401, { error: '需要局域网访问密码', code: 'LAN_ACCESS_REQUIRED' });
+    }
+    const promptAgent = url.pathname.startsWith('/api/prompt-agent/') ? await ensurePromptAgent() : null;
     if (url.pathname.startsWith('/api/prompt-agent/')) {
       if (!hasValidLanCookie(req, lanSecret)) return sendJson(res, 401, { error: '需要局域网访问密码', code: 'LAN_ACCESS_REQUIRED' });
       try {
@@ -4636,12 +4985,12 @@ const serveDistFile = async (req, res, url) => {
         }
         if (url.pathname === '/api/prompt-agent/creative-direct-rules') {
           if (req.method !== 'PUT') return sendJson(res, 405, { error: 'Method not allowed' });
-          const body = JSON.parse((await readRequestBody(req, 128 * 1024)).toString('utf8') || '{}');
+          const body = JSON.parse((await readRequestBody(req, 16 * 1024 * 1024)).toString('utf8') || '{}');
           return sendJson(res, 200, await promptAgent.setCreativeDirectRules(body?.rules));
         }
         if (url.pathname === '/api/prompt-agent/creative-direct-presets') {
           if (req.method !== 'PUT') return sendJson(res, 405, { error: 'Method not allowed' });
-          const body = JSON.parse((await readRequestBody(req, 512 * 1024)).toString('utf8') || '{}');
+          const body = JSON.parse((await readRequestBody(req, 32 * 1024 * 1024)).toString('utf8') || '{}');
           return sendJson(res, 200, await promptAgent.saveCreativeDirectPresets(body?.presets));
         }
         if (url.pathname === '/api/prompt-agent/model-creative-direct') {
@@ -4775,6 +5124,7 @@ const serveDistFile = async (req, res, url) => {
             keyHash: cloudQueueScope.keyHash,
             setQueuePreferences: setAgentQueuePreferences(cloudQueueScope),
             requestJson: (path, options) => requestWorkerJson(path, req, workerPort, options),
+            requestGatewayJson: (path, options) => requestGatewayApi(path, req, server.address().port, options),
             tagDictionary: method => requestTagDictionaryControl(method),
           }));
         }
@@ -4791,7 +5141,7 @@ const serveDistFile = async (req, res, url) => {
         if (url.pathname === '/api/prompt-agent/comic-storyboard/config') {
           if (req.method === 'GET') return sendJson(res, 200, promptAgent.publicComicStoryboardConfig());
           if (req.method === 'PUT') {
-            const body = JSON.parse((await readRequestBody(req, 256 * 1024)).toString('utf8') || '{}');
+            const body = JSON.parse((await readRequestBody(req, 16 * 1024 * 1024)).toString('utf8') || '{}');
             return sendJson(res, 200, await promptAgent.saveComicStoryboardConfig(body));
           }
           return sendJson(res, 405, { error: 'Method not allowed' });
@@ -4803,12 +5153,12 @@ const serveDistFile = async (req, res, url) => {
         }
         if (url.pathname === '/api/prompt-agent/comic-storyboard/test') {
           if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
-          const body = JSON.parse((await readRequestBody(req, 128 * 1024)).toString('utf8') || '{}');
+          const body = JSON.parse((await readRequestBody(req, 16 * 1024 * 1024)).toString('utf8') || '{}');
           return sendJson(res, 200, await promptAgent.testComicStoryboardConfig(body));
         }
         if (url.pathname === '/api/prompt-agent/comic-storyboard') {
           if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
-          const body = JSON.parse((await readRequestBody(req, 256 * 1024)).toString('utf8') || '{}');
+          const body = JSON.parse((await readRequestBody(req, 16 * 1024 * 1024)).toString('utf8') || '{}');
           const controller = new AbortController();
           const abort = () => { if (!res.writableEnded) controller.abort(); };
           res.once('close', abort);
@@ -4873,6 +5223,7 @@ const serveDistFile = async (req, res, url) => {
               generationQueue: action => agentGenerationQueue(cloudQueueScope.keyHash, action),
               inspectImageTags: agentInspectImageTags,
               requestJson: (path, options) => requestWorkerJson(path, req, workerPort, options),
+              requestGatewayJson: (path, options) => requestGatewayApi(path, req, server.address().port, options),
               readNaiBalance: () => readNaiBalanceForRequest(req, workerPort),
               getNaiRuntime,
               getQueuePreferences: () => ({ ...cloudQueueScope.preferences }),
@@ -5110,6 +5461,61 @@ const serveDistFile = async (req, res, url) => {
         return sendJson(res, Number(error.status) || 502, payload);
       }
     }
+    if (url.pathname === LOCAL_RELEASE_ATOM_PATH) {
+      if (!hasValidLanCookie(req, lanSecret)) return sendJson(res, 401, { error: '需要局域网访问密码', code: 'LAN_ACCESS_REQUIRED' });
+      if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed' });
+      const now = Date.now();
+      if (releaseAtomCache.body && now - releaseAtomCache.fetchedAt < RELEASE_ATOM_CACHE_TTL_MS) {
+        res.writeHead(200, {
+          'Content-Type': 'application/atom+xml; charset=utf-8',
+          'Cache-Control': 'private, max-age=300',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.end(releaseAtomCache.body);
+        return;
+      }
+      const controller = new AbortController();
+      const abort = () => { if (!res.writableEnded) controller.abort(); };
+      res.once('close', abort);
+      try {
+        const upstreamHeaders = { Accept: 'application/atom+xml, application/xml;q=0.9, */*;q=0.1' };
+        if (releaseAtomCache.etag && releaseAtomCache.body) {
+          upstreamHeaders['If-None-Match'] = releaseAtomCache.etag;
+        }
+        const upstream = await remoteFetch(RELEASE_ATOM, {
+          headers: upstreamHeaders,
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
+        });
+        if (upstream.status === 304 && releaseAtomCache.body) {
+          releaseAtomCache.fetchedAt = Date.now();
+          res.writeHead(200, {
+            'Content-Type': 'application/atom+xml; charset=utf-8',
+            'Cache-Control': 'private, max-age=300',
+            'X-Content-Type-Options': 'nosniff',
+          });
+          res.end(releaseAtomCache.body);
+          return;
+        }
+        if (!upstream.ok) {
+          return sendJson(res, upstream.status === 429 ? 429 : 502, { error: `无法读取发行订阅（HTTP ${upstream.status}）` });
+        }
+        const xml = await upstream.text();
+        releaseAtomCache.fetchedAt = Date.now();
+        releaseAtomCache.body = xml;
+        releaseAtomCache.etag = upstream.headers?.get?.('etag') || releaseAtomCache.etag;
+        res.writeHead(200, {
+          'Content-Type': 'application/atom+xml; charset=utf-8',
+          'Cache-Control': 'private, max-age=300',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.end(xml);
+      } catch {
+        if (!res.destroyed) sendJson(res, 502, { error: '无法连接 GitHub 发行订阅，请稍后重试' });
+      } finally {
+        res.off('close', abort);
+      }
+      return;
+    }
     if (url.pathname === '/api/codex/data') {
       if (!hasValidLanCookie(req, lanSecret)) return sendJson(res, 401, { error: '需要局域网访问密码', code: 'LAN_ACCESS_REQUIRED' });
       if (req.method !== 'GET') return sendJson(res, 405, { error: '法典仅支持读取' });
@@ -5252,6 +5658,7 @@ const serveDistFile = async (req, res, url) => {
     const vibeEncodeMatch = url.pathname.match(/^\/api\/vibes\/([^/]+)\/encodings$/);
     if (vibeEncodeMatch) return handleVibeEncodeRequest(req, res, lanSecret, workerPort, decodeURIComponent(vibeEncodeMatch[1]), generationRemoteFetch, await readNaiGatewayUrl(req, workerPort), { generationTimeoutMs: currentGenerationTimeoutMs() });
     if (url.pathname === '/api/nai/upscale') return handleNaiUpscaleRequest(req, res, lanSecret, workerPort, generationRemoteFetch, await readNaiGatewayUrl(req, workerPort), { generationTimeoutMs: currentGenerationTimeoutMs() });
+    if (url.pathname === '/api/nai/augment') return handleNaiAugmentRequest(req, res, lanSecret, workerPort, generationRemoteFetch, await readNaiGatewayUrl(req, workerPort), { generationTimeoutMs: currentGenerationTimeoutMs() });
     if (url.pathname === '/api/media/history-index/status') {
       if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed' });
       if (!hasValidLanCookie(req, lanSecret)) return sendJson(res, 401, { error: '需要局域网访问密码', code: 'LAN_ACCESS_REQUIRED' });
@@ -5414,7 +5821,13 @@ const serveDistFile = async (req, res, url) => {
   });
   // 生图排队与流式连接可能超过 Node HTTP 默认 300s requestTimeout，由业务超时和读体超时分别约束。
   server.requestTimeout = 0;
+  let agentWarmupTimer = null;
+  let thumbReconcileTimer = null;
+  let historyIndexTimer = null;
   server.on('close', () => {
+    clearTimeout(agentWarmupTimer);
+    clearTimeout(thumbReconcileTimer);
+    clearTimeout(historyIndexTimer);
     void artistSamples.close();
     generationJobs.close();
     void imageTagger.pauseDownload();
@@ -5425,7 +5838,7 @@ const serveDistFile = async (req, res, url) => {
   });
   // close 可能等待 SSE 连接，先同步结束监听再进入 HTTP 关闭流程。
   const closeServer = server.close.bind(server);
-  server.close = (...args) => { artistSamples.close(); generationJobs.close(); void imageTagger.pauseDownload(); styleCollector.shutdown(); for (const subscriber of collectorSubscribers) subscriber.end(); return closeServer(...args); };
+  server.close = (...args) => { artistSamples.close(); generationJobs.close(); void imageTagger.pauseDownload(); styleCollector.shutdown(); cache.flushIndexWrite?.(); workerLoopbackAgent.destroy(); for (const subscriber of collectorSubscribers) subscriber.end(); return closeServer(...args); };
   const exitCollector = () => styleCollector.shutdown();
   process.once('exit', exitCollector);
   server.once('close', () => process.off('exit', exitCollector));
@@ -5445,14 +5858,14 @@ const serveDistFile = async (req, res, url) => {
   server.prepareStorageSwitch = () => {
     const otherRequest = req => !String(req.url).startsWith('/api/local-maintenance/storage');
     const writingHandler = req => otherRequest(req) && !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
-    if (tasks.size || [...activeWrites].some(otherRequest) || [...activeHandlers].some(writingHandler) || localBackupService.status.running || promptAgent.activeAgents.size || promptAgent.startingAgents.size
+    if (tasks.size || [...activeWrites].some(otherRequest) || [...activeHandlers].some(writingHandler) || localBackupService.status.running || promptAgentInstance?.activeAgents.size || promptAgentInstance?.startingAgents.size
       || styleCollector.run || imageTagger.busy || imageTagger.changing || imageTagger.download || artistSamples.busy() || stChatu8Bridge.historySyncPromise || stBaiBaiBridge.historySyncPromise || historyIndexStatus.running || cache.activeJobs) {
       throw new Error('请先结束生成、助手、收集、备份、模型或词库任务，再切换存储位置');
     }
     updating = true;
   };
   server.prepareUpdate = () => {
-    if (tasks.size || activeWrites.size || activeHandlers.size || localBackupService.status.running || promptAgent.activeAgents.size || promptAgent.startingAgents.size
+    if (tasks.size || activeWrites.size || activeHandlers.size || localBackupService.status.running || promptAgentInstance?.activeAgents.size || promptAgentInstance?.startingAgents.size
       || styleCollector.run || imageTagger.busy || imageTagger.changing || imageTagger.download || artistSamples.busy() || stChatu8Bridge.historySyncPromise || stBaiBaiBridge.historySyncPromise || historyIndexStatus.running) {
       throw new Error('生成、Agent、收集、备份或数据写入仍在进行，请完成并关闭收集模式后再安装');
     }
@@ -5464,8 +5877,13 @@ const serveDistFile = async (req, res, url) => {
     server.once('error', reject);
     server.listen(port, '0.0.0.0', resolve);
   });
-  // 历史缩略图预热延迟到页面与首次浏览就绪后再启动，避免抢占启动期资源。
-  setTimeout(() => void buildHistoryIndex(), 35_000).unref?.();
+  // 就绪后后台静默预热创作助手与对账缩略图孤儿文件；历史缩略图预热延迟 35 秒，避免抢占启动资源。
+  agentWarmupTimer = setTimeout(() => { void ensurePromptAgent().catch(() => {}); }, 3_000);
+  agentWarmupTimer.unref?.();
+  thumbReconcileTimer = setTimeout(() => { void cache.reconcileDisk().catch(() => {}); }, 8_000);
+  thumbReconcileTimer.unref?.();
+  historyIndexTimer = setTimeout(() => void buildHistoryIndex(), 35_000);
+  historyIndexTimer.unref?.();
   return server;
 }
 

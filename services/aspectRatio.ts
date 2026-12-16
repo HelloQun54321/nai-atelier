@@ -295,3 +295,49 @@ export const detectClosestAspectRatio = (width: number, height: number): { prese
   const scale = Number(Math.max(1.0, Math.min(maxInfo.maxScale, Math.round(rawScale * 20) / 20)).toFixed(2));
   return { preset: bestPreset, scale };
 };
+
+/**
+ * 将超出免费像素上限的分辨率等比收敛到 Opus 免费基准（均为 64 的倍数且 totalPixels <= freeMaxArea）。
+ * 已处于免费范围内时原样返回，避免破坏用户自选的小尺寸或非标准免费分辨率。
+ */
+export const clampToFreeResolution = (
+  width: number,
+  height: number,
+  freeMaxArea: number = OPUS_FREE_PIXEL_LIMIT,
+): { width: number; height: number } => {
+  const safeW = Number(width) || 832;
+  const safeH = Number(height) || 1216;
+  const limit = Number(freeMaxArea) > 0 ? freeMaxArea : OPUS_FREE_PIXEL_LIMIT;
+  if (safeW * safeH <= limit) return { width: safeW, height: safeH };
+
+  const detected = detectClosestAspectRatio(safeW, safeH);
+  const baseRatio = detected.preset.baseWidth / detected.preset.baseHeight;
+  const currentRatio = safeW / safeH;
+  if (Math.abs(currentRatio - baseRatio) / baseRatio < 0.06 && detected.preset.baseWidth * detected.preset.baseHeight <= limit) {
+    return { width: detected.preset.baseWidth, height: detected.preset.baseHeight };
+  }
+
+  const scaleFactor = Math.sqrt(limit / (safeW * safeH));
+  let clampedW = Math.max(GENERATION_MIN_DIMENSION, Math.floor((safeW * scaleFactor) / RESOLUTION_STEP) * RESOLUTION_STEP);
+  let clampedH = Math.max(GENERATION_MIN_DIMENSION, Math.floor((safeH * scaleFactor) / RESOLUTION_STEP) * RESOLUTION_STEP);
+  while (clampedW * clampedH > limit && (clampedW > RESOLUTION_STEP || clampedH > RESOLUTION_STEP)) {
+    if (clampedW >= clampedH && clampedW > RESOLUTION_STEP) clampedW -= RESOLUTION_STEP;
+    else if (clampedH > RESOLUTION_STEP) clampedH -= RESOLUTION_STEP;
+    else break;
+  }
+  return { width: clampedW, height: clampedH };
+};
+
+/** 开启「强制免费」时返回收敛到免费像素上限的参数副本；关闭或原尺寸已免费时原样返回。 */
+export const applyForceFreeResolution = <T extends { width?: number; height?: number }>(
+  params: T,
+  forceFreeResolution: boolean,
+  freeMaxArea: number = OPUS_FREE_PIXEL_LIMIT,
+): T => {
+  if (!forceFreeResolution) return params;
+  const w = Number(params.width) || 832;
+  const h = Number(params.height) || 1216;
+  const clamped = clampToFreeResolution(w, h, freeMaxArea);
+  if (clamped.width === w && clamped.height === h) return params;
+  return { ...params, width: clamped.width, height: clamped.height };
+};

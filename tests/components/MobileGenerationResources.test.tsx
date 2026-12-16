@@ -275,6 +275,5 @@ describe('手机实验室账户资源', () => {
     expect(status.parentElement?.parentElement?.className).toContain('max-w-sm');
     expect(within(dialog).getAllByText('本地预算')).toHaveLength(1);
     expect(within(dialog).getAllByText('官方余额')).toHaveLength(1);
-    expect(within(dialog).getAllByText('本地预算 ≠ 官方余额')).toHaveLength(1);
   });
 });

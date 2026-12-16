@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { getEditableGlobalNegative, getGlobalPromptSectionKeys, compilePrompt, getEditableGlobalPrompt, mergePromptFields, NAI_QUALITY_TAGS, NAI_UC_PRESETS } from '../../services/promptUtils';
+import { getEditableGlobalNegative, getGlobalPromptSectionKeys, compilePrompt, getEditableGlobalPrompt, hasConsistentStructuredHistoryPrompt, mergePromptFields, NAI_QUALITY_TAGS, NAI_UC_PRESETS } from '../../services/promptUtils';
 
 const mod = (content: string, position: 'pre' | 'post', isActive = true) =>
   ({ content, position, isActive, id: content, name: content } as any);
@@ -86,4 +86,43 @@ it('呈现形式在既有分类后编译，整段正负合并保留原画风与�
   expect(getEditableGlobalPrompt('1.2::artist:name::', subject)).toBe('1.2::artist:name::, ' + subject);
   expect(getEditableGlobalNegative('bad anatomy', sections)).toBe('bad anatomy, single panel');
   expect(compilePrompt({ basePrompt: 'style', modules: [] }, subject)).toContain('{comic panel, split screen}');
+});
+
+describe('hasConsistentStructuredHistoryPrompt', () => {
+  it('文生图结构化拼接与 prompt 一致时返回 true', () => {
+    expect(hasConsistentStructuredHistoryPrompt({
+      prompt: 'artist:a, pre, 1girl, post',
+      basePrompt: 'artist:a',
+      subjectPrompt: '1girl',
+      modules: [
+        { id: '1', name: '前置', content: 'pre', isActive: true, position: 'pre' },
+        { id: '2', name: '关闭', content: 'off', isActive: false, position: 'post' },
+        { id: '3', name: '后置', content: 'post', isActive: true, position: 'post' },
+      ],
+    })).toBe(true);
+  });
+
+  it('带 edit 或 _local_edit 的图片编辑记录始终回退真实 prompt', () => {
+    expect(hasConsistentStructuredHistoryPrompt({
+      prompt: 'prompt b',
+      basePrompt: 'prompt a',
+      subjectPrompt: '',
+      modules: [],
+      edit: { operation: 'image-to-image', strength: 0.7, noise: 0 },
+    })).toBe(false);
+    expect(hasConsistentStructuredHistoryPrompt({
+      prompt: 'prompt b',
+      basePrompt: 'prompt b',
+      params: { width: 832, height: 1216, steps: 28, scale: 5, sampler: 'k_euler_ancestral', _local_edit: { operation: 'inpaint' } } as any,
+    })).toBe(false);
+  });
+
+  it('结构化字段与实际 prompt 不一致时拒绝使用脏拆分', () => {
+    expect(hasConsistentStructuredHistoryPrompt({
+      prompt: 'prompt b',
+      basePrompt: 'prompt a',
+      subjectPrompt: '',
+      modules: [],
+    })).toBe(false);
+  });
 });

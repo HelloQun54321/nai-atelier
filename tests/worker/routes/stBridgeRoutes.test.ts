@@ -30,7 +30,7 @@ function fixture(enabled = true) {
   };
   return { sqlite, invoke };
 }
-describe('本机持久化智慧姬同步设置与发送范围（隔离存储）', () => {
+describe('本机持久化智绘姬同步设置与发送范围（隔离存储）', () => {
   it('初次为空；只保存现有风格及无 type 的旧风格，去重并跨请求保留', async () => {
     const f = fixture();
     expect(await (await f.invoke())?.json()).toEqual({ chainIds: [] });
@@ -97,7 +97,7 @@ describe('本机持久化智慧姬同步设置与发送范围（隔离存储）'
     }
     f.sqlite.close();
   });
-  it('柏宝绘路由与智慧姬独立隔离：各自开关、待同步列表与 external_source 互不干扰', async () => {
+  it('柏宝绘路由与智绘姬独立隔离：各自开关、待同步列表与 external_source 互不干扰', async () => {
     const f = fixture(false);
     const bbPref = '/api/st-baibai/preferences';
     const bbWs = '/api/st-baibai/workspace';
@@ -107,7 +107,7 @@ describe('本机持久化智慧姬同步设置与发送范围（隔离存储）'
     expect(await (await f.invoke('GET', undefined, 'user', bbPref))?.json()).toEqual({ enabled: false });
     expect((await f.invoke('POST', { action: 'enqueue', chainIds: ['a'] }, 'user', bbWs))?.status).toBe(409);
     await f.invoke('POST', { enabled: true }, 'user', bbPref);
-    // 开启柏宝绘不影响智慧姬开关
+    // 开启柏宝绘不影响智绘姬开关
     expect(await (await f.invoke('GET', undefined, 'user', '/api/st-chatu8/preferences'))?.json()).toEqual({ enabled: false });
     const queued = await (await f.invoke('POST', { action: 'enqueue', chainIds: ['a', 'v5'] }, 'user', bbWs))?.json();
     expect(queued.chainIds).toEqual(['a', 'v5']);

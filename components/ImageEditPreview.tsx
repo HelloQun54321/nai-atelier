@@ -2,6 +2,7 @@ import { t, useLanguage } from '../services/i18n';
 import React from 'react';
 import { ImageEditOperation } from '../types';
 import { ChainEditorPreview } from './ChainEditorPreview';
+import type { PreviewFilmstripItem } from './PreviewFilmstrip';
 import type { CollectionTarget } from '../services/collectionFavorites';
 import type { ImageGenerationData } from '../services/imageClipboardContext';
 import type { GenerationCountControlProps } from './GenerationCountControl';
@@ -31,9 +32,16 @@ interface ImageEditPreviewProps {
   historyLabel?: string;
   onPreviousHistory?: () => void;
   onNextHistory?: () => void;
+  historyItems?: PreviewFilmstripItem[];
+  activeHistoryId?: string | null;
+  onSelectHistoryIndex?: (index: number) => void;
   canManageHistoryGroup?: boolean;
   onRemoveCurrentHistory?: () => void;
   onClearHistoryGroup?: () => void;
+  onAddToStyleChain?: () => void;
+  onSendToImg2Img?: () => void;
+  onOpenEnhance?: () => void;
+  onOpenDirectorTools?: () => void;
 }
 
 const getOperationLabel = (operation: ImageEditOperation) => operation === 'image-to-image' ? '图生图' : operation === 'inpaint' ? '局部重绘' : '扩图';
@@ -41,8 +49,8 @@ const getOperationLabel = (operation: ImageEditOperation) => operation === 'imag
 export const ImageEditPreview: React.FC<ImageEditPreviewProps> = ({
   operation, image, error, generationCostLabel, isGenerating = false, generationProgress, generationCountControl, isLoading = false,
   canGenerate, generationDisabled, unavailableLabel,
-  onGenerate, onOpenLightbox, getDownloadFilename, generationData, favorite, notify, canNavigateHistory, historyLabel, onPreviousHistory, onNextHistory,
-  canManageHistoryGroup, onRemoveCurrentHistory, onClearHistoryGroup, historyId, historyCreatedAt,
+  onGenerate, onOpenLightbox, getDownloadFilename, generationData, favorite, notify, canNavigateHistory, historyLabel, onPreviousHistory, onNextHistory, historyItems, activeHistoryId, onSelectHistoryIndex,
+  canManageHistoryGroup, onRemoveCurrentHistory, onClearHistoryGroup, onAddToStyleChain, onSendToImg2Img, onOpenEnhance, onOpenDirectorTools, historyId, historyCreatedAt,
 }) => {
   useLanguage();
   const isGenerationDisabled = generationDisabled !== undefined
@@ -71,9 +79,16 @@ export const ImageEditPreview: React.FC<ImageEditPreviewProps> = ({
         historyLabel={historyLabel}
         onPreviousHistory={onPreviousHistory}
         onNextHistory={onNextHistory}
+        historyItems={historyItems}
+        activeHistoryId={activeHistoryId}
+        onSelectHistoryIndex={onSelectHistoryIndex}
         canManageHistoryGroup={canManageHistoryGroup}
         onRemoveCurrentHistory={onRemoveCurrentHistory}
         onClearHistoryGroup={onClearHistoryGroup}
+        onAddToStyleChain={onAddToStyleChain}
+        onSendToImg2Img={onSendToImg2Img}
+        onOpenEnhance={onOpenEnhance}
+        onOpenDirectorTools={onOpenDirectorTools}
         generationCostLabel={generationCostLabel}
         unavailableLabel={unavailableLabel || (isLoading ? t("画布加载中…") : isGenerationDisabled && !isGenerating ? t("请先选择底图") : undefined)}
         emptyLabel={t("暂无生成结果")}

@@ -28,7 +28,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-describe('设置里的智慧姬同步开关', () => {
+describe('设置里的智绘姬同步开关', () => {
   it('浏览器接管下载与真实落盘使用不同反馈，取消不能提示完成', async () => {
     preferences.enabled = true;
     vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response(JSON.stringify({ files: { 'index.js': '// synthetic' } }))));
@@ -41,11 +41,11 @@ describe('设置里的智慧姬同步开关', () => {
     await waitFor(() => expect(download).toHaveBeenCalledTimes(2));
     await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
     expect(notify).toHaveBeenCalledTimes(1);
-    expect(notify).not.toHaveBeenCalledWith('智慧姬同步扩展包已下载 (npm-bridge.zip)');
+    expect(notify).not.toHaveBeenCalledWith('智绘姬同步扩展包已下载 (npm-bridge.zip)');
   });
   it('关闭时只有开关与说明；开启后显示安装配置，勾选使用持久化接口', async () => {
     const view = render(React.createElement(SillyTavernBridgeExport, { notify: vi.fn() }));
-    const toggle = screen.getByRole('switch', { name: '智慧姬同步' });
+    const toggle = screen.getByRole('switch', { name: '智绘姬同步' });
     expect(toggle.getAttribute('aria-checked')).toBe('false'); expect(fetch).not.toHaveBeenCalled();
     expect(screen.queryByTitle('SillyTavern 本地安装根目录')).toBeNull();
     fireEvent.click(toggle); expect(save).toHaveBeenCalledWith(true);
@@ -59,7 +59,7 @@ describe('设置里的智慧姬同步开关', () => {
   it('读写等待时防止重复操作；失败显示原因与手动重读', async () => {
     const notify = vi.fn(); preferences.ready = false;
     const view = render(React.createElement(SillyTavernBridgeExport, { notify }));
-    const toggle = screen.getByRole('switch', { name: '智慧姬同步' }) as HTMLButtonElement;
+    const toggle = screen.getByRole('switch', { name: '智绘姬同步' }) as HTMLButtonElement;
     expect(toggle.disabled).toBe(true);
     preferences.ready = true; preferences.busy = true; view.rerender(React.createElement(SillyTavernBridgeExport, { notify }));
     expect(toggle.disabled).toBe(true);
@@ -70,7 +70,7 @@ describe('设置里的智慧姬同步开关', () => {
   });
   it('柏宝绘同步独立开关互不干扰，单独开启时共享目录与扩展安装入口', async () => {
     const view = render(React.createElement(SillyTavernBridgeExport, { notify: vi.fn() }));
-    const chatu8Toggle = screen.getByRole('switch', { name: '智慧姬同步' });
+    const chatu8Toggle = screen.getByRole('switch', { name: '智绘姬同步' });
     const baiBaiToggle = screen.getByRole('switch', { name: '柏宝绘同步' });
     expect(chatu8Toggle.getAttribute('aria-checked')).toBe('false');
     expect(baiBaiToggle.getAttribute('aria-checked')).toBe('false');
@@ -82,7 +82,7 @@ describe('设置里的智慧姬同步开关', () => {
     view.rerender(React.createElement(SillyTavernBridgeExport, { notify: vi.fn() }));
     await waitFor(() => expect(screen.getByRole('button', { name: '扫描柏宝绘历史' })).toBeTruthy());
     expect(screen.getByRole('button', { name: '一键安装 / 更新扩展' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: '扫描智慧姬历史' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '扫描智绘姬历史' })).toBeNull();
   });
   it('检测到 TauriTavern 与 SillyTavern 并存时显示快速切换与准确扩展路径', async () => {
     baiBaiPreferences.enabled = true;
@@ -143,9 +143,9 @@ describe('设置里的智慧姬同步开关', () => {
       });
       vi.stubGlobal('fetch', fetchMock);
       render(React.createElement(SillyTavernBridgeExport, { notify: vi.fn() }));
-      await vi.waitFor(() => expect(screen.getByRole('button', { name: '扫描智慧姬历史' }).textContent).toContain('扫描中…'));
+      await vi.waitFor(() => expect(screen.getByRole('button', { name: '扫描智绘姬历史' }).textContent).toContain('扫描中…'));
       await vi.advanceTimersByTimeAsync(2100);
-      await vi.waitFor(() => expect(screen.getByRole('button', { name: '扫描智慧姬历史' }).textContent).toContain('扫描历史'));
+      await vi.waitFor(() => expect(screen.getByRole('button', { name: '扫描智绘姬历史' }).textContent).toContain('扫描历史'));
       expect(screen.getByText(/历史 128 张/)).toBeTruthy();
     } finally {
       vi.useRealTimers();

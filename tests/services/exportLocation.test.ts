@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Capacitor } from '@capacitor/core';
-import { beginExportTarget, getExportLocation, openExportDirectory, pickExportDirectory, saveExportBlob, setExportMode } from '../../services/exportLocation';
+import { beginExportTarget, getExportLocation, openExportDirectory, pickExportDirectory, saveExportBlob, setExportMode, setExportOrganizeByCategory } from '../../services/exportLocation';
 
 beforeEach(() => { localStorage.clear(); vi.stubGlobal('location', { hostname: 'phone-on-lan.invalid' }); });
 afterEach(() => { vi.useRealTimers(); delete window.atelierExports; delete (window as unknown as { showDirectoryPicker?: unknown }).showDirectoryPicker; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -164,4 +164,18 @@ it('刷新后未打开设置也在本次下载前读取记住的句柄并请求�
   handle.requestPermission.mockResolvedValue('denied');
   await expect(fresh.saveExportBlob(new Blob(['copy']), 'blocked.png')).rejects.toThrow('写入权限未允许');
   expect(write).toHaveBeenCalledTimes(1);
+});
+
+it('默认按内容大类写入顶层子目录，切换平铺模式后回退根目录', async () => {
+  const save = vi.fn().mockResolvedValue({ saved: true, cancelled: false, path: 'D:\\exports\\图片\\生成\\NAI-1.png' });
+  window.atelierExports = { save };
+  await saveExportBlob(new Blob(['png']), 'NAI-1.png', undefined, { category: 'images-generated' });
+  expect(save).toHaveBeenLastCalledWith({ data: 'cG5n', filename: 'NAI-1.png', relativeDir: '图片/生成' });
+
+  await saveExportBlob(new Blob(['naia']), 'NAI-Atelier-2026-12-15.naia');
+  expect(save).toHaveBeenLastCalledWith({ data: 'bmFpYQ==', filename: 'NAI-Atelier-2026-12-15.naia', relativeDir: '参考与预设' });
+
+  await setExportOrganizeByCategory(false);
+  await saveExportBlob(new Blob(['png']), 'NAI-2.png', undefined, { category: 'images-generated' });
+  expect(save).toHaveBeenLastCalledWith({ data: 'cG5n', filename: 'NAI-2.png' });
 });

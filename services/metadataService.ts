@@ -6,7 +6,7 @@
  * 1. 从 PNG 文本块或 NovelAI Stealth PNG 中读取原始元数据字符串
  * 2. 将原始字符串解析为结构化的 { prompt, negativePrompt, params } 对象
  *
- * 解析逻辑严格参照 NOVELAI_API_DOCS.md 与 promptUtils.ts 中的常量定义
+ * 解析逻辑参照 services/naiModels.ts 与 services/promptUtils.ts 中的模型与常量定义
  */
 
 import { NAIParams, CharacterParams, ImageEditMetadata } from '../types';
@@ -14,8 +14,10 @@ import { NAI_QUALITY_TAGS, NAI_UC_PRESETS } from './promptUtils';
 import { createUuid } from './id';
 import { joinNaiTextPrompt, resolveTransparentWeight, splitNaiTextPrompt } from './transparentBackground.mjs';
 import { resolveNaiMetadataModel } from './naiModels';
-import { extractImageMetadata, extractNovelAiStealthMetadataFromRgba, isWebpWithAlpha } from './pngMetadata.mjs';
+import { extractAtelierEmbeddedRefImages, extractImageMetadata, extractNovelAiStealthMetadataFromRgba, isWebpWithAlpha } from './pngMetadata.mjs';
 import { DEFAULT_NOISE_SCHEDULE, normalizeNoiseSchedule, parseSamplerWithSchedule } from './naiNoiseSchedule.mjs';
+import type { ImportedVibeHint } from './vibeService';
+import type { ImportedCharacterReferenceHint } from './characterReferenceService';
 export { extractNovelAiMetadataFromPng, extractNovelAiStealthMetadataFromRgba } from './pngMetadata.mjs';
 
 // ========== 类型定义 ==========
@@ -66,6 +68,19 @@ export interface ParsedNAIData {
         negative: boolean;
         characters: boolean;
         params: boolean;
+    };
+    /** 从 PNG AtelierMeta 块或工坊 JSON 快照读取的参考资产线索 */
+    importedAtelierMeta?: {
+        model?: string;
+        vibes?: {
+            enabled: boolean;
+            normalizeStrengths: boolean;
+            slots: ImportedVibeHint[];
+        };
+        characterReferences?: {
+            enabled: boolean;
+            slots: ImportedCharacterReferenceHint[];
+        };
     };
 }
 
@@ -122,6 +137,20 @@ const extractWebpStealthMetadataInBrowser = async (bytes: Uint8Array): Promise<s
     }
 };
 
+/** 从 PNG 文件的 `atRf` 二进制块提取内嵌精准参考图（非 PNG 或损坏时安全返回空映射）。 */
+export const extractEmbeddedRefImages = async (file: File): Promise<Map<string, { mime: string; bytes: Uint8Array }>> => {
+    if (file.type && file.type !== 'image/png') return new Map();
+    if (!file.type && !/\.png$/i.test(file.name || '')) return new Map();
+    try {
+        const buffer = typeof file.arrayBuffer === 'function'
+            ? await file.arrayBuffer()
+            : await new Response(file).arrayBuffer();
+        return extractAtelierEmbeddedRefImages(new Uint8Array(buffer));
+    } catch {
+        return new Map();
+    }
+};
+
 /**
  * 从 PNG / WebP / JPEG 文件中提取元数据原始字符串
  * PNG 优先读取标准文本块，未命中时回退到 NovelAI Alpha Stealth 元数据；WebP/JPEG 读取 EXIF UserComment 或 WebP Alpha Stealth
@@ -155,6 +184,47 @@ export const extractMetadata = async (file: File): Promise<string | null> => {
 // ========== 核心解析纯函数 ==========
 
 /**
+ * 判断纯文本是否为可导入的 NovelAI / Atelier 元数据（有效 JSON 配置或含 `Steps:` 的旧版纯文本参数）。
+ * 用于拦截剪贴板中的普通提示词片段，避免被当作旧版完整元数据覆盖当前画风与角色。
+ */
+export const isImportableMetadataText = (rawText: string): boolean => {
+    const trimmed = rawText.trim();
+    if (!trimmed) return false;
+
+    if (trimmed.startsWith('{')) {
+        try {
+            const parsed = JSON.parse(trimmed);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                const comment = parsed.Comment ?? parsed.comment;
+                if (comment && typeof comment === 'object') return true;
+                if (typeof comment === 'string' && comment.trim()) return true;
+                if (parsed.atelierCopyParts && typeof parsed.atelierCopyParts === 'object') return true;
+                if (parsed.v4_prompt || parsed.v4_negative_prompt) return true;
+                if (
+                    typeof parsed.prompt === 'string'
+                    || typeof parsed.uc === 'string'
+                    || parsed.steps != null
+                    || typeof parsed.sampler === 'string'
+                    || typeof parsed.model === 'string'
+                    || parsed.scale != null
+                    || parsed.seed != null
+                    || parsed.width != null
+                    || parsed.height != null
+                ) {
+                    return true;
+                }
+                if (typeof parsed.Description === 'string' && parsed.Description.trim()) return true;
+                return false;
+            }
+        } catch {
+            // 允许以 NovelAI 强调花括号 `{tag}` 开头的旧版纯文本元数据继续向下检查 `Steps:`。
+        }
+    }
+
+    return /\bSteps:\s*\d+/i.test(trimmed);
+};
+
+/**
  * 从 JSON 文本中提取元数据原始字符串（ChainEditor 导入用）。
  * 优先级：Comment 为对象 → 序列化返回；Comment 为字符串 → 直接返回；
  * 本身就是生成参数 JSON（prompt/steps/v4_prompt/uc）→ 整体返回；
@@ -163,6 +233,31 @@ export const extractMetadata = async (file: File): Promise<string | null> => {
 export const extractRawMetadataFromJsonText = (jsonText: string): string => {
     try {
         const json = JSON.parse(jsonText);
+        // 工坊「下载生成信息」导出的 JSON 快照：若附带原始 metadata 且 params 含参考信息，把两者无损合并
+        if (typeof json.prompt === 'string' && json.params && typeof json.params === 'object' && !Array.isArray(json.params)) {
+            if (typeof json.metadata === 'string' && json.metadata.trim().startsWith('{')) {
+                try {
+                    const metaObj = JSON.parse(json.metadata);
+                    if (metaObj && typeof metaObj === 'object' && !Array.isArray(metaObj)) {
+                        const existingAtelier = metaObj._atelier_meta && typeof metaObj._atelier_meta === 'object' ? metaObj._atelier_meta : undefined;
+                        const mergedAtelier = existingAtelier || (json.params.vibes || json.params.characterReferences ? {
+                            v: 1,
+                            ...(typeof json.params.model === 'string' ? { model: json.params.model } : {}),
+                            ...(json.params.vibes ? { vibes: json.params.vibes } : {}),
+                            ...(json.params.characterReferences ? { characterReferences: json.params.characterReferences } : {}),
+                        } : undefined);
+                        return JSON.stringify({
+                            ...metaObj,
+                            ...(mergedAtelier ? { _atelier_meta: mergedAtelier } : {}),
+                        });
+                    }
+                } catch {
+                    // 回退到下方标准分支
+                }
+            }
+            return JSON.stringify(json);
+        }
+
         const comment = json.Comment ?? json.comment;
 
         if (comment && typeof comment === 'object') {
@@ -229,6 +324,7 @@ export const parseNovelAIMetadata = (
     let negative: string = '';
     const newParams: NAIParams = { ...defaultParams };
     let copyParts: ParsedNAIData['copyParts'];
+    let importedAtelierMeta: ParsedNAIData['importedAtelierMeta'];
     let explicitQualityToggle: boolean | undefined;
     let explicitUcPreset: number | undefined;
 
@@ -255,6 +351,18 @@ export const parseNovelAIMetadata = (
             // 基础字段提取
             if (typeof json.prompt === 'string') prompt = json.prompt;
             if (json.uc) negative = json.uc;
+            else if (typeof json.negativePrompt === 'string') negative = json.negativePrompt;
+            const jsonParams = json.params && typeof json.params === 'object' && !Array.isArray(json.params) ? json.params : null;
+            if (jsonParams) {
+                for (const key of ['model', 'width', 'height', 'steps', 'scale', 'sampler', 'noiseSchedule', 'seed', 'cfgRescale', 'qualityToggle', 'ucPreset', 'useCoords', 'variety', 'transparent', 'transparentWeight', 'alphaMode'] as const) {
+                    if (jsonParams[key] !== undefined && json[key] === undefined) {
+                        (newParams as unknown as Record<string, unknown>)[key] = jsonParams[key];
+                    }
+                }
+                if (Array.isArray(jsonParams.characters) && !json.v4_prompt) {
+                    newParams.characters = jsonParams.characters;
+                }
+            }
             if (json.steps != null) newParams.steps = json.steps;
             if (json.scale != null) newParams.scale = json.scale;
             if (json.seed != null && json.seed !== 0) newParams.seed = json.seed;
@@ -279,6 +387,86 @@ export const parseNovelAIMetadata = (
                     normalizeStrengths: typeof json.normalize_reference_strength_multiple === 'boolean' ? json.normalize_reference_strength_multiple : total <= 1.01,
                     ...(encodings.length ? { embedded: { model: importedModel || '', encodings, strengths,
                         ...(Array.isArray(json.reference_information_extracted_multiple) ? { information: json.reference_information_extracted_multiple } : {}) } } : {}) };
+            }
+            const rawAtelierMeta = (json._atelier_meta && typeof json._atelier_meta === 'object' && !Array.isArray(json._atelier_meta) && json._atelier_meta.v === 1)
+                ? json._atelier_meta
+                : (jsonParams && (jsonParams.vibes || jsonParams.characterReferences)
+                    ? {
+                        model: typeof jsonParams.model === 'string' ? jsonParams.model : undefined,
+                        vibes: jsonParams.vibes,
+                        characterReferences: jsonParams.characterReferences,
+                    }
+                    : null);
+            if (rawAtelierMeta) {
+                const metaModel = typeof rawAtelierMeta.model === 'string' && rawAtelierMeta.model.trim()
+                    ? rawAtelierMeta.model.trim()
+                    : (importedModel || newParams.model || '');
+                if (metaModel && !importedModel) newParams.model = metaModel;
+                const parsedMeta: NonNullable<ParsedNAIData['importedAtelierMeta']> = {
+                    ...(metaModel ? { model: metaModel } : {}),
+                };
+                if (rawAtelierMeta.vibes && typeof rawAtelierMeta.vibes === 'object' && Array.isArray(rawAtelierMeta.vibes.slots)) {
+                    const vibeSlots: ImportedVibeHint[] = rawAtelierMeta.vibes.slots
+                        .filter((slot: unknown): slot is Record<string, unknown> => Boolean(slot && typeof slot === 'object'))
+                        .slice(0, 16)
+                        .map((slot: Record<string, unknown>) => ({
+                            ...(typeof slot.vibeId === 'string' ? { vibeId: slot.vibeId } : {}),
+                            ...(typeof slot.vibeName === 'string' ? { vibeName: slot.vibeName } : {}),
+                            ...(typeof slot.encodingId === 'string' ? { encodingId: slot.encodingId } : {}),
+                            ...(typeof slot.encodingHash === 'string' ? { encodingHash: slot.encodingHash } : {}),
+                            ...(typeof slot.model === 'string' ? { model: slot.model } : {}),
+                            informationExtracted: typeof slot.informationExtracted === 'number' && Number.isFinite(slot.informationExtracted) ? slot.informationExtracted : 1,
+                            ...(typeof slot.informationKnown === 'boolean' ? { informationKnown: slot.informationKnown } : {}),
+                            strength: typeof slot.strength === 'number' && Number.isFinite(slot.strength) ? slot.strength : 0.6,
+                            ...(typeof slot.effectiveStrength === 'number' && Number.isFinite(slot.effectiveStrength) ? { effectiveStrength: slot.effectiveStrength } : {}),
+                            ...(typeof slot.encoding === 'string' && slot.encoding ? { encoding: slot.encoding } : {}),
+                        }));
+                    if (vibeSlots.length) {
+                        const enabled = Boolean(rawAtelierMeta.vibes.enabled);
+                        const normalizeStrengths = Boolean(rawAtelierMeta.vibes.normalizeStrengths);
+                        parsedMeta.vibes = { enabled, normalizeStrengths, slots: vibeSlots };
+                        const embeddedSlots = vibeSlots.filter(slot => Boolean(slot.encoding));
+                        if (!newParams.vibes && embeddedSlots.length === vibeSlots.length) {
+                            const embeddedModel = embeddedSlots.find(s => s.model)?.model || metaModel || baseParams?.model || '';
+                            newParams.vibes = {
+                                enabled,
+                                slots: [],
+                                normalizeStrengths,
+                                embedded: {
+                                    model: embeddedModel,
+                                    encodings: embeddedSlots.map(s => s.encoding!),
+                                    strengths: embeddedSlots.map(s => s.strength),
+                                    information: embeddedSlots.map(s => s.informationExtracted),
+                                },
+                            };
+                        }
+                    }
+                }
+                if (rawAtelierMeta.characterReferences && typeof rawAtelierMeta.characterReferences === 'object' && Array.isArray(rawAtelierMeta.characterReferences.slots)) {
+                    const refSlots: ImportedCharacterReferenceHint[] = rawAtelierMeta.characterReferences.slots
+                        .filter((slot: unknown): slot is Record<string, unknown> => Boolean(slot && typeof slot === 'object'))
+                        .slice(0, 16)
+                        .map((slot: Record<string, unknown>) => ({
+                            ...(typeof slot.assetId === 'string' ? { assetId: slot.assetId } : {}),
+                            ...(typeof slot.assetName === 'string' ? { assetName: slot.assetName } : {}),
+                            ...(typeof slot.sourceHash === 'string' ? { sourceHash: slot.sourceHash } : {}),
+                            ...(typeof slot.embedKey === 'string' ? { embedKey: slot.embedKey } : {}),
+                            type: (['character', 'style', 'costume', 'character_style', 'delta'].includes(String(slot.type)) ? String(slot.type) : 'character_style') as ImportedCharacterReferenceHint['type'],
+                            ...(typeof slot.preferSameOutfit === 'boolean' ? { preferSameOutfit: slot.preferSameOutfit } : {}),
+                            strength: typeof slot.strength === 'number' && Number.isFinite(slot.strength) ? slot.strength : 1,
+                            fidelity: typeof slot.fidelity === 'number' && Number.isFinite(slot.fidelity) ? slot.fidelity : 1,
+                            ...(typeof slot.informationExtracted === 'number' && Number.isFinite(slot.informationExtracted) ? { informationExtracted: slot.informationExtracted } : {}),
+                        }));
+                    if (refSlots.length) {
+                        parsedMeta.characterReferences = {
+                            enabled: Boolean(rawAtelierMeta.characterReferences.enabled),
+                            slots: refSlots,
+                        };
+                    }
+                }
+                if (parsedMeta.vibes || parsedMeta.characterReferences) {
+                    importedAtelierMeta = parsedMeta;
+                }
             }
             if (json.width != null) newParams.width = json.width;
             if (json.height != null) newParams.height = json.height;
@@ -435,5 +623,11 @@ export const parseNovelAIMetadata = (
         }
     }
 
-    return copyParts ? { prompt, negativePrompt: negative, params: newParams, copyParts } : { prompt, negativePrompt: negative, params: newParams };
+    return {
+        prompt,
+        negativePrompt: negative,
+        params: newParams,
+        ...(copyParts ? { copyParts } : {}),
+        ...(importedAtelierMeta ? { importedAtelierMeta } : {}),
+    };
 };

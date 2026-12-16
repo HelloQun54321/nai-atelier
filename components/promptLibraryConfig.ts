@@ -30,7 +30,6 @@ export interface PromptLibraryKindConfig {
   tagPlaceholder: string;
   generateHint: string;
   emptyTitle: string;
-  emptyHint: string;
   facets: PromptLibraryFacet[];
 }
 
@@ -49,7 +48,6 @@ export const PROMPT_LIBRARY_KINDS: Record<PromptLibraryKind, PromptLibraryKindCo
     defaultName: "新形象",
     tagPlaceholder: "银发, 红瞳, 短发",
     emptyTitle: "人物形象库还是空的",
-    emptyHint: "新建条目或用一句话生成提示词。",
     facets: [
       {"key":"hair","label":"发色","options":["","黑","棕","金","银白","红","蓝","粉","绿","渐变","亚麻色","栗色","灰","紫","橙","白色","双色","挑染"],"multiple":false},
       {"key":"hairstyle","label":"发型","options":["","短发","长发","马尾","双马尾","丸子头","卷发","齐刘海","麻花辫","波波头","公主切","盘发","狼尾","空气刘海","中分","侧分","呆毛","编发"],"multiple":false},
@@ -90,7 +88,6 @@ export const PROMPT_LIBRARY_KINDS: Record<PromptLibraryKind, PromptLibraryKindCo
     defaultName: "新服饰",
     tagPlaceholder: "连衣裙, 夏, 甜美",
     emptyTitle: "服饰库还是空的",
-    emptyHint: "新建条目或用一句话生成提示词。",
     facets: [
       {"key":"season","label":"季节","options":["","春","夏","秋","冬","四季","初春","盛夏","深秋","隆冬","梅雨"],"multiple":false},
       {"key":"occasion","label":"场合","options":["","日常","约会","职场","宴会","海边","校园","居家","运动","婚礼","派对","节日","旅行","正式","休闲","演出"],"multiple":false},
@@ -137,7 +134,6 @@ export const PROMPT_LIBRARY_KINDS: Record<PromptLibraryKind, PromptLibraryKindCo
     defaultName: "新姿势",
     tagPlaceholder: "坐姿, 回头, 动态",
     emptyTitle: "姿势库还是空的",
-    emptyHint: "新建条目或用一句话生成提示词。",
     facets: [
       {"key":"posture","label":"姿态","options":["","站姿","坐姿","躺姿","跪姿","蹲姿","跳跃","行走","趴姿","倒立","蜷缩","劈叉","弯腰","后仰","前倾","侧身","悬浮"],"multiple":false},
       {"key":"motion","label":"动态","options":["","静态","动态","张力","放松","舒展","奔跑","转身","挥手","漂浮","颤抖","伸展"],"multiple":false},
@@ -169,7 +165,6 @@ export const PROMPT_LIBRARY_KINDS: Record<PromptLibraryKind, PromptLibraryKindCo
     defaultName: "新场景",
     tagPlaceholder: "雨天, 夜晚, 霓虹",
     emptyTitle: "场景及补充库还是空的",
-    emptyHint: "新建条目或用一句话生成提示词。",
     facets: [
       {"key":"subject","label":"主体","options":["","单人","双人","多人","无人物","一名男性","一名女性","男女各一","群像"],"multiple":false},
       {"key":"scene","label":"场景","options":["","室内","室外","街道","校园","森林","海边","咖啡厅","卧室","废墟","神社","教室","图书馆","医院","车站","天台","浴室","厨房","公园","花田","雨中","走廊"],"multiple":false},
@@ -202,7 +197,6 @@ export const PROMPT_LIBRARY_KINDS: Record<PromptLibraryKind, PromptLibraryKindCo
     defaultName: "新表情",
     tagPlaceholder: "含泪, 勉强微笑, 泛红眼角",
     emptyTitle: "表情状态库还是空的",
-    emptyHint: "新建条目或用一句话生成提示词。",
     facets: [
       {"key":"emotion","label":"情绪基调","options":["","平静","喜悦","害羞","愤怒","悲伤","恐惧","惊讶","厌恶","兴奋","疲倦","空虚","魅惑","委屈","怀念"],"multiple":false},
       {"key":"expression","label":"可见表情","options":["","微笑","大笑","假笑","苦笑","冷笑","含泪微笑","嘟嘴","咬唇","挑眉","皱眉","闭眼","半睁眼","面无表情","张口"],"multiple":true},
@@ -230,7 +224,6 @@ export const PROMPT_LIBRARY_KINDS: Record<PromptLibraryKind, PromptLibraryKindCo
     defaultName: "新镜头",
     tagPlaceholder: "全身, 低角度, 广角, 浅景深",
     emptyTitle: "镜头画面库还是空的",
-    emptyHint: "新建条目或用一句话生成提示词。",
     facets: [
       {"key":"shot","label":"景别","options":["","特写","大特写","面部特写","半身","七分身","全身","远景","中景","近景","超远景"],"multiple":false},
       {"key":"angle","label":"俯仰角","options":["","平视","低角度","高角度","俯拍","仰拍","鸟瞰","虫眼"],"multiple":false},

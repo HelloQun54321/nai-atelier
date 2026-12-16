@@ -2,7 +2,7 @@ import { PromptPurposePicker } from './PromptPurposePicker';
 import { PROMPT_PURPOSE_GROUPS, PROMPT_PURPOSES, getEntryPurposes, promptPurposeLabel, readPromptPurposes, type PromptPurposeId } from '../services/promptPurposes.mjs';
 import { promptLibraryCategoryLabel, listPromptLibraryCustomCharacters, PROMPT_LIBRARY_CHARACTER_ROOT, type PromptLibraryCategoryTreeState } from '../services/promptLibraryCategoryTree';
 import { promptLibraryCategoryNames } from '../services/promptLibraryCategories';
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, createContext, lazy, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BookmarkPlus, ChevronDown, Dice5, Library, Undo2, X } from 'lucide-react';
 import type { NAIParams, PromptChain } from '../types';
@@ -21,8 +21,8 @@ import { TOOLBAR_FIELD_CLASS } from './ToolbarPopover';
 import { ToolbarCountCaption } from './ToolbarCountCaption';
 import { isTopmostModal, useModalA11y } from './useModalA11y';
 import { useMobileHistoryLayer } from './MobileUI';
-import { ContentRollWorkspace } from './ContentRollWorkspace';
 import { CollectionTagInput } from './inspiration/CollectionControls';
+const ContentRollWorkspace = lazy(() => import('./ContentRollWorkspace').then(m => ({ default: m.ContentRollWorkspace })));
 import { PromptCaptureDialog } from './PromptCaptureDialog';
 import { mergePromptSections, resolvePromptSections } from '../services/labWorkspace';
 import { projectSectionedPrompt, writeSectionText } from '../services/labSections';
@@ -320,11 +320,11 @@ export function PromptLibraryChooser({ value, onText, onClose, field = {}, initi
     {!onApplied && <>{!lockedSection && <div className="flex flex-wrap gap-2" role="tablist" aria-label={t('提示词类型')}>{Object.entries(CHOOSER_SECTION_LABELS).map(([key, label]) => <ToolbarButton key={key} role="tab" active={section === key} aria-selected={section === key} onClick={() => { setSection(key as PromptLibrarySection); setTag(key === 'saved' ? '' : field.purposeId || ''); setEntry(null); }}>{t(label)}</ToolbarButton>)}</div>}
     <input type="search" aria-label={t('搜索提示词库')} value={query} onChange={event => setQuery(event.target.value)} placeholder={t('搜索名称、标签或提示词')} className={TOOLBAR_FIELD_CLASS} />
     {purposeLockedFragments
-      ? <p className="text-xs text-gray-500">{t('当前栏：{0}（只显示此用途片段）', [t(promptPurposeLabel(field.purposeId!))])}</p>
+      ? <p className="text-xs text-gray-500">{t(promptPurposeLabel(field.purposeId!))}</p>
       : lockedSection === 'saved'
-        ? <p className="text-xs text-gray-500">{t(combinationScopeFilter === 'character' ? '当前角色（只显示含角色内容的组合与自定义角色）' : combinationScopeFilter === 'global' ? '当前场景（只显示含画面内容的组合）' : '整段模式（只显示组合；插单个片段可输入 @ 补全）')}</p>
+        ? <p className="text-xs text-gray-500">{t(combinationScopeFilter === 'character' ? '角色组合' : combinationScopeFilter === 'global' ? '场景组合' : '组合')}</p>
       : purposeLockedCombinations
-        ? <p className="text-xs text-gray-500">{t(field.roleId ? '当前栏：{0}（组合整套写入本角色）' : '当前栏：{0}（组合整套写入全局）', [t(promptPurposeLabel(field.purposeId!))])}</p>
+        ? <p className="text-xs text-gray-500">{t(field.roleId ? '{0} · 本角色' : '{0} · 全局', [t(promptPurposeLabel(field.purposeId!))])}</p>
       : <div className="flex gap-2">{section === 'items' && library?.directories && <PromptLibraryDirectoryPicker state={library.directories} selectedIds={directoryIds} onChange={ids => { setDirectoryIds(ids); setUnclassified(false); }} includeAll allSelected={allDirectories} onAllChange={value => { setAllDirectories(value); setUnclassified(false); }} includeUnclassified unclassifiedSelected={unclassified} onUnclassifiedChange={value => { setUnclassified(value); setAllDirectories(false); setDirectoryIds([]); }} />}{section === 'items' && !library?.directories && <select aria-label={t('用途类别')} value={kind} onChange={event => setKind(event.target.value as PromptFragmentKind | '')} className={TOOLBAR_FIELD_CLASS}><option value="">{t('全部')}</option>{Object.entries(FRAGMENT_LABELS).filter(([key]) => key !== 'extra').map(([key, label]) => <option key={key} value={key}>{t(label)}</option>)}</select>}
       {(section === 'saved' || !library?.directories) && <select aria-label={t(section === 'saved' ? '文件夹' : '用途 Tag')} value={tag} onChange={event => setTag(event.target.value)} className={TOOLBAR_FIELD_CLASS}><option value="">{t('全部标签')}</option>{section === 'saved' ? tags.map(value => <option key={value} value={value}>{promptLibraryCategoryLabel(library?.categoryTree, value)}</option>) : PROMPT_PURPOSE_GROUPS.map(group => <optgroup key={group.id} label={t(group.label)}>{group.purposes.map(id => <option key={id} value={id}>{t(promptPurposeLabel(id))}</option>)}</optgroup>)}</select>}</div>}
     {lockedSection === 'saved' && (section === 'saved' || !library?.directories) && <select aria-label={t('文件夹')} value={tag} onChange={event => setTag(event.target.value)} className={TOOLBAR_FIELD_CLASS}><option value="">{t('全部标签')}</option>{tags.map(value => <option key={value} value={value}>{promptLibraryCategoryLabel(library?.categoryTree, value)}</option>)}</select>}
@@ -423,11 +423,14 @@ export function PromptLibrarySaveDialog({ text, field = {}, onClose, initialPara
   </LibraryDialog>;
 }
 
-export function PromptLibraryCaptureButton({ text, params }: { text: string; params?: Partial<NAIParams> }) {
+export function PromptLibraryCaptureButton({ text, params, compact = false }: { text: string; params?: Partial<NAIParams>; compact?: boolean }) {
   const library = usePromptLibrary();
   const [open, setOpen] = useState(false);
   if (!library) return null;
-  return <><ToolbarButton disabled={!text.trim()} onClick={event => { event.preventDefault(); event.stopPropagation(); setOpen(true); }} title={t('收录到提示词库')}><BookmarkPlus /><span>{t('收录提示词')}</span></ToolbarButton>{open && <PromptLibrarySaveDialog text={text} initialParams={params} onClose={() => setOpen(false)} />}</>;
+  const trigger = compact
+    ? <IconButton label={t('收录提示词')} title={t('收录到提示词库')} tone="ghost" className="!h-8 !w-8" disabled={!text.trim()} onClick={event => { event.preventDefault(); event.stopPropagation(); setOpen(true); }}><BookmarkPlus /></IconButton>
+    : <ToolbarButton disabled={!text.trim()} onClick={event => { event.preventDefault(); event.stopPropagation(); setOpen(true); }} title={t('收录到提示词库')}><BookmarkPlus /><span>{t('收录提示词')}</span></ToolbarButton>;
+  return <>{trigger}{open && <PromptLibrarySaveDialog text={text} initialParams={params} onClose={() => setOpen(false)} />}</>;
 }
 
 const FIELD_ACTION_EVENT = 'nai-prompt-library-field-action';
@@ -476,7 +479,7 @@ export function PromptLibraryRandomButton({ roleId, purposes, disabled, fallback
   return <>{placeTrigger(<>{!roleId && workspace.canUndo && (variant === 'menu'
     ? <ToolbarActionRow icon={<Undo2 className="h-4 w-4" />} label="撤销上次填入" onClick={workspace.undo} />
     : <IconButton label="撤销上次填入" onClick={workspace.undo}><Undo2 /></IconButton>)}{trigger}</>)}
-    {open && <LibraryDialog wide title="提示词搭配" className="content-roll-dialog" bodyClassName="flex min-h-0 flex-1 flex-col overflow-hidden" headerActions={<span className="content-roll-target truncate rounded-full border border-gray-200 px-3 py-1 text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400">{roleId ? t('角色 {0}', [String((params.characters || []).findIndex(role => role.id === roleId) + 1)]) : t('全局提示词')}</span>} onClose={() => setOpen(false)}><DirectoryStatus /><div ref={setToolbarSlot} className="content-roll-dialog-tools border-b border-gray-200 dark:border-gray-800" />{!library.directoriesError && (!library.reloadDirectories || library.directories) && <ContentRollWorkspace active={active} chains={library.chains} chainsLoading={library.chainsLoading} chainsError={library.chainsError} onRetryChains={library.onRetryChains} categoryNames={library.categoryNames} categoryTree={library.categoryTree} directories={library.directories} embedded toolbarSlot={toolbarSlot} notify={setNotice} notice={rollConflict ? t('已保留手动修改的内容') : notice}
+    {open && <LibraryDialog wide title="提示词搭配" className="content-roll-dialog" bodyClassName="flex min-h-0 flex-1 flex-col overflow-hidden" headerActions={<span className="content-roll-target truncate rounded-full border border-gray-200 px-3 py-1 text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400">{roleId ? t('角色 {0}', [String((params.characters || []).findIndex(role => role.id === roleId) + 1)]) : t('全局提示词')}</span>} onClose={() => setOpen(false)}><DirectoryStatus /><div ref={setToolbarSlot} className="content-roll-dialog-tools border-b border-gray-200 dark:border-gray-800" />{!library.directoriesError && (!library.reloadDirectories || library.directories) && <Suspense fallback={<PageSpinner />}><ContentRollWorkspace active={active} chains={library.chains} chainsLoading={library.chainsLoading} chainsError={library.chainsError} onRetryChains={library.onRetryChains} categoryNames={library.categoryNames} categoryTree={library.categoryTree} directories={library.directories} embedded toolbarSlot={toolbarSlot} notify={setNotice} notice={rollConflict ? t('已保留手动修改的内容') : notice}
       playgroundParams={params} entryTarget={entryTarget} allowedPurposes={purposes ?? (roleId ? LAB_SUBJECT_PURPOSES : LAB_PICTURE_PURPOSES)}
       renderApplyPreview={(picks, target) => {
         const result = applyRollSelection(workspace.state, picks, target, workspace.rollReceipt);
@@ -536,7 +539,7 @@ export function PromptLibraryRandomButton({ roleId, purposes, disabled, fallback
         return true;
       }}
       canUndo={workspace.canUndo} onUndoApply={async () => { workspace.undo(); return true; }}
-      onSaveRoll={async (name, picks, _seed, _seeds, _copy, tags) => { await library.save(createCombinationData(name, picks, tags)); return name; }} />}
+      onSaveRoll={async (name, picks, _seed, _seeds, _copy, tags) => { await library.save(createCombinationData(name, picks, tags)); return name; }} /></Suspense>}
       </LibraryDialog>}
   </>;
 }

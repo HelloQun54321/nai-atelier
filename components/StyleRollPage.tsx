@@ -17,6 +17,7 @@ import { getSampledArtistTags } from '../services/artistSampleDrafts';
 import type { ArtistDictionaryEntry } from '../services/tagDictionary';
 import { loadRollBlocklist, loadRollExperiment, loadRollExperiments, loadRollHistory, ROLL_BLOCKLIST_CHANGED, rollCandidateImages, saveRollBlocklist, saveRollExperiment, deleteRollExperiment } from '../services/styleRollApi';
 import { normalizeRollArtistKey } from '../services/styleRollSeed';
+import { applyForceFreeResolution, OPUS_FREE_PIXEL_LIMIT } from '../services/aspectRatio';
 import { beginRollGeneration, readRollApiKey } from '../services/styleRollGeneration';
 import { api, notifyLanAccessRequired, parseErrorResponse } from '../services/api';
 import { parseHttpError } from '../services/httpErrors.mjs';
@@ -45,6 +46,7 @@ import { ImageShareActions } from './ImageShareActions';
 import { ImageCardActions } from './ImageCardActions';
 import { PressRevealSurface } from './PressRevealSurface';
 import { MobileDetailView } from './MobileUI';
+import { DetailSidePanel } from './DetailPanel';
 import { StyleRollSetup } from './roll/StyleRollSetup';
 import { normalizeArtistUsageKey } from '../services/artistParticipation';
 import { StyleRollChainArtistDialog } from './roll/StyleRollChainArtistDialog';
@@ -53,6 +55,7 @@ import { StyleRollRuleFields } from './roll/StyleRollRuleFields';
 import { clearArtistPreference, collectionRevision, collectionSnapshot, collectionTargetActive, ensureCollection, subscribeCollection, toggleArtistPreference } from '../services/collectionFavorites';
 import { StyleRollGallery } from './roll/StyleRollGallery';
 import { RollRecordNavigation } from './roll/RollRecordNavigation';
+import { beginSidebarTransition, endSidebarTransition } from '../services/sidebarTransition';
 import { useGallerySelectionAnchor } from './useGallerySelectionAnchor';
 import { useCloudQueueStatus } from './CloudQueueStatus';
 import { isCloudQueueTaskActive } from '../services/cloudQueue';
@@ -60,6 +63,13 @@ import { isRealCloudQueueWaiting, resolveGenerationStatus } from '../services/ge
 import { useMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { useMasonryColumnCount } from './ShortestColumnMasonry';
 import { useKeepAliveScrollRestore } from './useKeepAliveScrollRestore';
+import {
+  ReadingBookmarkEntry,
+  toggleCardReadingBookmark,
+  useReadingBookmarks,
+} from '../services/readingBookmarks';
+import { useReadingBookmarkTracker } from './useReadingBookmarkTracker';
+import { ReadingBookmarkButton } from './ReadingBookmarkButton';
 import { batchDownloadImages, notifyBatchExportResult, type BatchDownloadProgress } from '../services/batchImageDownload';
 import type { NotifyFn } from './Layout';
 
@@ -68,6 +78,8 @@ interface Props {
   /** 与实验室共用的全局「强制清空种子」：打开后 Roll 的生成配置也按随机种子提交。 */
   forceEmptySeed?: boolean;
   onForceEmptySeedChange?: (enabled: boolean) => void;
+  forceFreeResolution?: boolean;
+  onForceFreeResolutionChange?: (enabled: boolean) => void;
   continuousGenerationEnabled?: boolean;
   notify: NotifyFn;
   onSaveChain: (chain: PromptChain) => Promise<PromptChain>;
@@ -105,7 +117,7 @@ const ArtistFavoriteButton: React.FC<{ tag: string; sampleUrl?: string }> = ({ t
   </button>;
 };
 
-export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStepLimit, generationStreamPreview, forceEmptySeed = false, onForceEmptySeedChange, selectionFocusEnabled = true, continuousGenerationEnabled = true, notify, onSaveChain, onOpenChain, onNavigateToPlayground, onOpenArtistLibrary, initialPinned }) => {
+export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStepLimit, generationStreamPreview, forceEmptySeed = false, onForceEmptySeedChange, forceFreeResolution = false, onForceFreeResolutionChange, selectionFocusEnabled = true, continuousGenerationEnabled = true, notify, onSaveChain, onOpenChain, onNavigateToPlayground, onOpenArtistLibrary, initialPinned }) => {
   useLanguage();
   const confirm = useConfirmDialog();
   const alertDialog = useAlertDialog();
@@ -168,11 +180,14 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
     const multiplier = roundRules.preferredMultiplier ?? 1;
     if (Number.isFinite(multiplier)) setPreferredSliderMax(max => Math.max(max, multiplier));
   }, [roundRules.preferredMultiplier]);
-  const toggleRecords = () => setRecordsExpanded(current => {
-    const next = !current;
-    try { localStorage.setItem('nai-roll-records-expanded', String(next)); } catch { /* 本端偏好不可写时仍可展开。 */ }
-    return next;
-  });
+  const toggleRecords = () => {
+    if (!isMobile) beginSidebarTransition(240);
+    setRecordsExpanded(current => {
+      const next = !current;
+      try { localStorage.setItem('nai-roll-records-expanded', String(next)); } catch { /* 本端偏好不可写时仍可展开。 */ }
+      return next;
+    });
+  };
   const currentRecordName = experiment?.name || experiments.find(item => item.id === experimentId)?.name || '';
   const [savingProgress, setSavingProgress] = useState<{ completed: number; total: number } | null>(null);
   const [saveFailures, setSaveFailures] = useState<{ experimentId: string; ids: string[]; unprocessed: number; needsReload: boolean; messages: string[] } | null>(null);
@@ -250,6 +265,84 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   const cost = experiment ? estimateV45GenerationCost(experiment.template.params, isActiveOpusSubscription(subscription.info), subscription.info?.usage?.isNegative ?? true) : 0;
   const costLabel = !subscription.info ? t(subscription.loading ? '费用确认中…' : '费用未知') : t(formatGenerationCostLabel(cost, experiment?.template.params.model));
   const visible = useMemo(() => experiment ? rollWorkspaceCandidates(experiment, images, { filter: 'all', roundId: '', query, sort: 'new' }, chineseNames, favoriteIds) : [], [experiment, images, query, chineseNames, favoriteIds]);
+
+  interface RollBookmarkState {
+    experimentId: string;
+    query: string;
+  }
+  const { manual: manualRollBookmarks } = useReadingBookmarks<RollBookmarkState>('roll');
+  const bookmarkedCandidateIds = useMemo(() => new Set(manualRollBookmarks.map(entry => entry.anchorId)), [manualRollBookmarks]);
+
+  const buildRollBookmarkDraft = useCallback((candidate: RollCandidate) => {
+    if (!experiment) return null;
+    const candidateIndex = experiment.candidates.findIndex(item => item.id === candidate.id) + 1;
+    const topArtists = candidate.tags.slice(0, 2).map(entry => entry.tag).join(', ');
+    const label = topArtists ? `#${candidateIndex} · ${topArtists}` : t('候选 {0}', [candidateIndex]);
+    const summaryParts: string[] = [experiment.name];
+    if (query.trim()) summaryParts.push(`“${query.trim()}”`);
+    return {
+      label,
+      anchorId: candidate.id,
+      previewImage: images.get(candidate.id)?.imageUrl || undefined,
+      summary: summaryParts.join(' · '),
+      state: {
+        experimentId: experiment.id,
+        query,
+      } as RollBookmarkState,
+    };
+  }, [experiment, images, query]);
+
+  const bookmarkTracker = useReadingBookmarkTracker<RollBookmarkState>({
+    scope: 'roll',
+    scrollRef,
+    selector: '[data-gallery-work-id]',
+    readId: element => element.dataset.galleryWorkId,
+    enabled: Boolean(experiment && visible.length > 0 && !loading && !detailLoading),
+    resolveDraft: anchorId => {
+      const target = visible.find(candidate => candidate.id === anchorId);
+      return target ? buildRollBookmarkDraft(target) : null;
+    },
+  });
+
+  const handleToggleCandidateBookmark = useCallback((candidate: RollCandidate) => {
+    const draft = buildRollBookmarkDraft(candidate);
+    if (!draft) return;
+    const res = toggleCardReadingBookmark('roll', draft);
+    notify(res.added ? t('已加入书签') : t('已移除书签'));
+  }, [buildRollBookmarkDraft, notify]);
+
+  const [pendingBookmarkJump, setPendingBookmarkJump] = useState<{ experimentId: string; anchorId: string; token: number } | null>(null);
+  const jumpToRollBookmark = useCallback((entry: ReadingBookmarkEntry<RollBookmarkState>) => {
+    const targetExpId = typeof entry.state?.experimentId === 'string' ? entry.state.experimentId : '';
+    const targetQuery = typeof entry.state?.query === 'string' ? entry.state.query : '';
+    if (targetExpId && !experiments.some(item => item.id === targetExpId && !item.archived)) {
+      notify(t('书签指向的 Roll 记录已不存在'), 'error');
+      return;
+    }
+    bookmarkTracker.suppressAutoTrack(1400);
+    setSelecting(false);
+    setSelectedIds(new Set());
+    setSelectedId('');
+    setQuery(targetQuery);
+    if (targetExpId && targetExpId !== experimentId) {
+      setExperimentId(targetExpId);
+    }
+    setPendingBookmarkJump({ experimentId: targetExpId || experimentId, anchorId: entry.anchorId, token: Date.now() });
+  }, [bookmarkTracker, experimentId, experiments, notify]);
+
+  useEffect(() => {
+    if (!pendingBookmarkJump) return;
+    if (loading || detailLoading) return;
+    if (!experiment || (pendingBookmarkJump.experimentId && experiment.id !== pendingBookmarkJump.experimentId)) return;
+    const anchorId = pendingBookmarkJump.anchorId;
+    if (!visible.some(candidate => candidate.id === anchorId)) {
+      setPendingBookmarkJump(null);
+      notify(t('书签指向的候选已不存在或被当前筛选隐藏'), 'error');
+      return;
+    }
+    setPendingBookmarkJump(null);
+    bookmarkTracker.scheduleJumpScroll(anchorId);
+  }, [pendingBookmarkJump, loading, detailLoading, experiment, visible, notify, bookmarkTracker]);
   const chosen = visible.filter(candidate => selectedIds.has(candidate.id));
   const visibleFavorited = historyReady && collectionSettled ? visible.filter(candidate => rollFavoriteMatches(candidate, images, favoriteIds, true)) : [];
   const visibleUnfavorited = historyReady && collectionSettled ? visible.filter(candidate => rollFavoriteMatches(candidate, images, favoriteIds, false)) : [];
@@ -473,11 +566,12 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
         void subscription.refreshIfStale();
       }
       if (!key) { const message = t('请先在“全局设置”中配置 NovelAI API Key'); reportGeneration(message); return { ok: false, reason: 'error', error: message }; }
-      const eachCost = perUseNaiChannel && !poolCheck.pooled ? 0 : estimateV45GenerationCost(target.template.params, isActiveOpusSubscription(activeSub), activeSub?.usage?.isNegative ?? true), totalCost = eachCost * candidates.length;
-      if (totalCost > 0 && !options.skipConfirmation && !await confirm({ rememberKey: 'roll.generate', rememberScope: confirmationCostScope(key, eachCost, candidates.length, budget.remaining, target.template.params.model), title: budget.remaining <= 0 ? 'Anlas 预算已用尽' : '确认生成图片',
+      const effectiveRollParams = applyForceFreeResolution(target.template.params, forceFreeResolution, runtime.freeMaxArea || OPUS_FREE_PIXEL_LIMIT);
+      const eachCost = perUseNaiChannel && !poolCheck.pooled ? 0 : estimateV45GenerationCost(effectiveRollParams, isActiveOpusSubscription(activeSub), activeSub?.usage?.isNegative ?? true), totalCost = eachCost * candidates.length;
+      if (totalCost > 0 && !options.skipConfirmation && !await confirm({ rememberKey: 'roll.generate', rememberScope: confirmationCostScope(key, eachCost, candidates.length, budget.remaining, effectiveRollParams.model), title: budget.remaining <= 0 ? 'Anlas 预算已用尽' : '确认生成图片',
         message: t('本轮生成 {0} 张，预计共消耗 {1} Anlas。本地剩余预算：{2}。', [candidates.length, totalCost, budget.remaining]),
         confirmLabel: t('消耗 {0} 点并生成', [totalCost]), ...(totalCost > budget.remaining ? { tone: 'danger' as const } : {}) })) return { ok: false, reason: 'declined' };
-      const started = await beginRollGeneration(target, candidates.length === 1 ? candidates[0] : candidates, key, eachCost, generationStreamPreview && getRuntimeNaiModelInfo(target.template.params.model, runtime).supportsStreamedResponses, currentRollRound(target)?.id, forceEmptySeed);
+      const started = await beginRollGeneration(target, candidates.length === 1 ? candidates[0] : candidates, key, eachCost, generationStreamPreview && getRuntimeNaiModelInfo(effectiveRollParams.model, runtime).supportsStreamedResponses, currentRollRound(target)?.id, forceEmptySeed, forceFreeResolution);
       const receipt = await started.settle;
       if (!receipt.success && receipt.outcome !== 'cancelled' && /429|502|503|限流|并发|超时/.test(String(receipt.error || ''))) {
         reportPoolKeyCooldown(key);
@@ -1103,28 +1197,14 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
     paused: session?.state === 'paused',
   }) : null;
   const generatingCandidateId = working && session?.state !== 'paused' && !session?.awaiting ? previewCandidateId : undefined;
-  // 0.1s 实时生成秒表，与实验室生成按钮同源：仅在真实生成（非暂停／保存／公共队列等待）期间跳动。
+  // 0.1s 实时生成秒表下沉至当前生成中卡片的独立叶子组件，避免 10Hz 整页与全图库重渲染。
   const isGeneratingLive = Boolean(
     working && session && !session.awaiting && !session.progress?.stopping
     && session.state !== 'paused' && session.state !== 'saving'
     && !isRealCloudQueueWaiting(activeCloudQueue)
     && session.state === 'generating',
   );
-  const [liveElapsedMs, setLiveElapsedMs] = useState(0);
   const liveTimerResetKey = `${generatingCandidateId ?? ''}:${session?.progress.current ?? 0}`;
-  useEffect(() => {
-    if (!isGeneratingLive) {
-      setLiveElapsedMs(0);
-      return;
-    }
-    const startedAt = Date.now();
-    setLiveElapsedMs(0);
-    const timer = window.setInterval(() => {
-      setLiveElapsedMs(Date.now() - startedAt);
-    }, 100);
-    return () => window.clearInterval(timer);
-  }, [isGeneratingLive, liveTimerResetKey]);
-  const liveElapsedLabel = isGeneratingLive && liveElapsedMs >= 100 ? formatGenerationDuration(liveElapsedMs) : '';
   const [bulkDownloadProgress, setBulkDownloadProgress] = useState<BatchDownloadProgress | null>(null);
   const bulkDownloadAbortRef = useRef<AbortController | null>(null);
   const pendingBatchCount = continuousGenerationEnabled ? Math.min(24, roundPending.length) : Math.min(1, roundPending.length);
@@ -1150,6 +1230,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
       });
       const result = await batchDownloadImages(batchItems, {
         archivePrefix: 'NAI-Roll导出',
+        category: 'images-roll',
         signal: controller.signal,
         onProgress: next => setBulkDownloadProgress(next),
       });
@@ -1177,6 +1258,13 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
           </ToolbarButton>}
 
         {/* 中间：以搜索框为界，左侧记录切换、右侧管理与执行操作。 */}
+        <ReadingBookmarkButton<RollBookmarkState>
+          scope="roll"
+          disabled={loading}
+          onCaptureCurrent={() => bookmarkTracker.captureCurrentDraft()}
+          onJump={jumpToRollBookmark}
+          notify={notify}
+        />
         <ToolbarSearch value={query} trailing={experiment && <ToolbarCountBadge inline total={round && roundPending.length > 0 ? round.candidateIds.length : visible.length} loaded={round && roundPending.length > 0 ? round.candidateIds.filter(id => images.has(id)).length : undefined} />} onChange={event => { setQuery(event.target.value); setSelectedId(''); selectionAnchor.clearAnchor(); }} aria-label={t('搜索画师、中文名或编号')} placeholder={t('搜索画师、中文名或编号')} containerClassName="min-w-0 flex-1 !max-w-none md:!max-w-none" disabled={!experiment} />
 
         {/* 右侧集群：多选（激活时原位弹出小菜单）、主 CTA、设置与更多。 */}
@@ -1461,20 +1549,46 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
     </WorkspaceToolbar>
     </WorkspaceChrome>
     <div className="flex min-h-0 min-w-0 flex-1">
-      {!isMobile && recordsExpanded && <RollRecordNavigation records={experiments} selectedId={experimentId} generatingRecordId={session ? experiments.find(item => rollSourceId(item.id) === session.scope)?.id : undefined} busy={frozen || preparing} loading={loading}
-        className="workspace-fixed-pane workspace-category-navigation appearance-panel hidden min-h-0 w-52 flex-none flex-col overflow-hidden border-r border-gray-200 p-3 dark:border-gray-800 md:flex"
-        onSelect={id => setExperimentId(id)} onCreate={createRecord}
-        onRename={(id, name) => renameRecord(id, name)} onDelete={deleteRecord} onDeleteMany={deleteRecords} onPurgeArchived={purgeArchived} />}
+      {!isMobile && (
+        <aside
+          aria-label={t('Roll 记录')}
+          aria-hidden={!recordsExpanded || undefined}
+          inert={!recordsExpanded || undefined}
+          data-expanded={recordsExpanded ? 'true' : 'false'}
+          onTransitionEnd={event => {
+            if (event.target === event.currentTarget && event.propertyName === 'width') endSidebarTransition();
+          }}
+          className="workspace-fixed-pane workspace-category-navigation workspace-category-drawer appearance-panel hidden min-h-0 w-52 flex-none overflow-hidden border-r border-gray-200 dark:border-gray-800 md:flex md:flex-col"
+        >
+          <div className="workspace-category-drawer__inner flex h-full min-h-0 w-52 flex-col p-3">
+            <RollRecordNavigation records={experiments} selectedId={experimentId} generatingRecordId={session ? experiments.find(item => rollSourceId(item.id) === session.scope)?.id : undefined} busy={frozen || preparing} loading={loading}
+              className="flex min-h-0 flex-1 flex-col overflow-hidden"
+              onSelect={id => setExperimentId(id)} onCreate={createRecord}
+              onRename={(id, name) => renameRecord(id, name)} onDelete={deleteRecord} onDeleteMany={deleteRecords} onPurgeArchived={purgeArchived} />
+          </div>
+        </aside>
+      )}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-    {(loading || detailLoading) && !experiment ? <PageSpinner className="workspace-scroll-viewport overflow-y-auto" /> : !experiment ? <EmptyState className="workspace-scroll-viewport flex-1 overflow-y-auto p-6" icon={<Dice5 className="h-8 w-8" />} title={t('Roll 出你的画风')} hint={libraryLoading ? t('正在读取画师词库…') : libraryError || t('从画师库抽取组合，一键出图，只保存喜欢的候选。')} action={<div className="flex flex-wrap items-center justify-center gap-2"><ToolbarButton tone="primary" disabled={!canStart} onClick={() => runRound()}><Dice5 />{t('开始第一轮')}</ToolbarButton></div>} />
-      : <div className="relative flex min-h-0 flex-1">
-        <StyleRollGallery experiment={experiment} candidates={visible} images={images} favoriteIds={favoriteIds} columns={rollColumns} preview={livePreview} positions={roundPositions} pendingBatchCount={pendingBatchCount} generationState={{ generatingId: generatingCandidateId, nextId: nextPendingId, running: working, paused: session?.state === 'paused', awaiting: Boolean(session?.awaiting), saving: session?.state === 'saving', stopping: Boolean(session?.progress?.stopping), status: activeStatus, liveElapsedLabel, error: generationError && generationError.experimentId === experiment.id ? generationError : null }} onGenerate={id => { const candidate = experiment.candidates.find(item => item.id === id); if (candidate) void generate([candidate], experiment); }} onGeneratePending={() => generatePending()} onResume={resume} onCancel={cancelSession} onApprove={approve} historyReady={historyReady} historyLoading={historyLoading} selectedId={selectedId} selectionFocusEnabled={selectionFocusEnabled} selecting={selecting} selectedIds={selectedIds} onSelect={setSelectedId} onToggle={id => setSelectedIds(current => { const next = new Set(current); next.has(id) ? next.delete(id) : next.add(id); return next; })} onSave={id => saveCandidate(id)} onArchive={id => deleteCandidates([id])} busy={frozen} savingCandidateId={savingCandidateId} emptyState={(() => {
+    {(loading || detailLoading) && !experiment ? <PageSpinner className="workspace-scroll-viewport overflow-y-auto" /> : !experiment ? <EmptyState className="workspace-scroll-viewport flex-1 overflow-y-auto p-6" icon={<Dice5 className="h-8 w-8" />} title={t('Roll 出你的画风')} hint={libraryLoading ? t('正在读取画师词库…') : libraryError || undefined} action={<div className="flex flex-wrap items-center justify-center gap-2"><ToolbarButton tone="primary" disabled={!canStart} onClick={() => runRound()}><Dice5 />{t('开始第一轮')}</ToolbarButton></div>} />
+      : <div className={`aitag-split relative grid min-h-0 flex-1 grid-cols-1 ${!isMobile && selected ? 'lg:grid-cols-[minmax(0,1fr)_460px]' : ''}`}>
+        <StyleRollGallery experiment={experiment} candidates={visible} images={images} favoriteIds={favoriteIds} bookmarkedIds={bookmarkedCandidateIds} onToggleBookmark={handleToggleCandidateBookmark} columns={rollColumns} preview={livePreview} positions={roundPositions} pendingBatchCount={pendingBatchCount} generationState={{ generatingId: generatingCandidateId, nextId: nextPendingId, running: working, paused: session?.state === 'paused', awaiting: Boolean(session?.awaiting), saving: session?.state === 'saving', stopping: Boolean(session?.progress?.stopping), status: activeStatus, liveTimerActive: isGeneratingLive, liveTimerResetKey, error: generationError && generationError.experimentId === experiment.id ? generationError : null }} onGenerate={id => { const candidate = experiment.candidates.find(item => item.id === id); if (candidate) void generate([candidate], experiment); }} onGeneratePending={() => generatePending()} onResume={resume} onCancel={cancelSession} onApprove={approve} historyReady={historyReady} historyLoading={historyLoading} selectedId={selectedId} selectionFocusEnabled={selectionFocusEnabled} selecting={selecting} selectedIds={selectedIds} onSelect={id => { if (id) bookmarkTracker.recordExplicitAnchor(id); setSelectedId(id); }} onToggle={id => setSelectedIds(current => { const next = new Set(current); next.has(id) ? next.delete(id) : next.add(id); return next; })} onSave={id => saveCandidate(id)} onArchive={id => deleteCandidates([id])} busy={frozen} savingCandidateId={savingCandidateId} emptyState={(() => {
           const hasAnyCandidates = experiment.candidates.some(candidate => !candidate.archived);
-          if (!hasAnyCandidates) return { title: t('还没有 Roll 候选'), hint: t('调整上方设置后点击开始，即可批量随机探索画风组合。'), actionLabel: t('开始第一轮'), actionPrimary: true, actionDisabled: !canStart, onAction: () => runRound() };
+          if (!hasAnyCandidates) return { title: t('还没有 Roll 候选'), actionLabel: t('开始第一轮'), actionPrimary: true, actionDisabled: !canStart, onAction: () => runRound() };
           const hasQuery = Boolean(query.trim());
           return { title: t('暂无匹配候选'), actionLabel: hasQuery ? t('清空搜索') : undefined, onAction: hasQuery ? () => setQuery('') : undefined };
-        })()} scrollRef={scrollRef} onScroll={() => { selectionAnchor.onScroll(); rememberScroll(); }} notify={notify} />
-        {!isMobile && selected && <aside className="workspace-fixed-pane appearance-surface flex w-84 max-w-[40%] flex-none flex-col border-l border-gray-200/80 bg-white/95 backdrop-blur-md dark:border-gray-800/80 dark:bg-gray-900/95 xl:w-92 shadow-sm"><div className="appearance-surface flex items-center justify-between border-b border-gray-200 px-4 py-2 dark:border-gray-800"><strong className="appearance-surface text-sm">{t('候选 {0}', [experiment.candidates.indexOf(selected) + 1])}</strong><div className="flex items-center gap-1">{detailActions}<IconButton label="关闭候选详情" onClick={() => setSelectedId('')}><X /></IconButton></div></div><div className="appearance-surface min-h-0 flex-1 overflow-y-auto">{detail}</div></aside>}
+        })()} scrollRef={scrollRef} onScroll={() => { selectionAnchor.onScroll(); rememberScroll(); bookmarkTracker.onScrollTrack(); }} notify={notify} />
+        {!isMobile && selected && (
+          <DetailSidePanel
+            open
+            title={t('候选 {0}', [experiment.candidates.indexOf(selected) + 1])}
+            headerActions={detailActions}
+            closeLabel="关闭候选详情"
+            onClose={() => setSelectedId('')}
+            onBack={() => setSelectedId('')}
+          >
+            {detail}
+          </DetailSidePanel>
+        )}
       </div>}
       </div>
     </div>
@@ -1486,7 +1600,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
     </MobileBottomSheet></ImagePreviewPortal>}
     {experiment && isMobile && <ImagePreviewPortal><MobileDetailView open={Boolean(selected) && !setup} title={t('候选 {0}', [experiment.candidates.findIndex(candidate => candidate.id === selectedId) + 1])} onClose={() => setSelectedId('')} actions={detailActions}>{detail}</MobileDetailView></ImagePreviewPortal>}
     {active && chainTarget !== null && chainTarget === experimentId && !setup && <StyleRollChainArtistDialog knownArtists={knownArtists} source={chainArtistSource} blocked={[...blocklist, ...excludedArtistTags]} onConfirm={source => { if (active && !frozen && !working && chainTarget === experimentId) setChainArtistSource(source); }} onClose={() => setChainTarget(null)} />}
-    {setup && <StyleRollSetup key={setup.id} initial={setup} enforceFreeStepLimit={enforceFreeStepLimit} forceEmptySeed={forceEmptySeed} onForceEmptySeedChange={onForceEmptySeedChange} onClose={() => setSetup(null)} onSave={async value => { await store(value); if (!experiments.some(item => item.id === value.id)) setExperimentId(value.id); }} />}
+    {setup && <StyleRollSetup key={setup.id} initial={setup} enforceFreeStepLimit={enforceFreeStepLimit} forceEmptySeed={forceEmptySeed} onForceEmptySeedChange={onForceEmptySeedChange} forceFreeResolution={forceFreeResolution} onForceFreeResolutionChange={onForceFreeResolutionChange} onClose={() => setSetup(null)} onSave={async value => { await store(value); if (!experiments.some(item => item.id === value.id)) setExperimentId(value.id); }} />}
     {artistDialogOpen && <StyleRollArtistDialog enforceFreeStepLimit={enforceFreeStepLimit} library={libraryEntries} loading={libraryLoading} libraryError={libraryError} pinned={pinnedArtists} onPinnedChange={setPinnedArtists} blocked={blocklist} onBlockedChange={updateBlocklist} excluded={excludedArtistTags} onExcludedChange={tags => setArtistOverrides(current => current.map(artist => ({ ...artist, excluded: tags.includes(artist.tag) })))} rules={roundRules} onClose={() => setArtistDialogOpen(false)} />}
     {lightbox && <ImageLightbox src={lightbox.imageUrl} generationData={lightbox} favorite={{ imageUrl: lightbox.imageUrl, sourceType: 'history', sourceId: lightbox.id }} notify={notify} onClose={() => setLightbox(null)}>
       {formatGenerationDuration(readGenerationDurationMs(lightbox)) && <div data-image-preview-footer className="pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 rounded bg-black/60 px-3 py-1.5 text-xs tabular-nums text-white">{new Date(lightbox.createdAt).toLocaleString(getLanguage())} · {formatGenerationDuration(readGenerationDurationMs(lightbox))}</div>}

@@ -148,6 +148,33 @@ describe('tagDictionary reset 竞态', () => {
     expect(second.map(s => s.name)).toEqual(['beautiful']);
     expect(fetchMock).toHaveBeenCalledTimes(0);
   });
+
+  it('按分类编号过滤词条且不被高频普通词挤出，单字符查询限定画师／角色时纳入热门榜单', async () => {
+    const shard: ShardEntry[] = [
+      ['star_sky', '星空', 0, 50000, 1],
+      ['star_light', '星光', 0, 40000, 1],
+      ['star_artist', '星画师', 1, 800, 1],
+      ['star_series', '星之作品', 3, 600, 0],
+      ['star_hero', '星主角', 4, 500, 1],
+      ['star_meta', '星元数据', 5, 300, 0],
+    ];
+    const manifest = {
+      ...makeManifest('cat'),
+      shards: { st: 'shard-st-cat.json' },
+      popular: { s: [['sky', '天空', 0, 99999, 1]] as ShardEntry[] },
+      popularArtists: [['sakimichan', '画师S', 1, 30000, 1]] as ShardEntry[],
+      popularCharacters: [['saber', '阿尔托莉雅', 4, 90000, 1]] as ShardEntry[],
+    };
+    const fetchMock = vi.fn(async (url: string) => respondJson(String(url).includes('manifest.json') ? manifest : shard));
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect((await searchTagDictionary('st', 10, { categories: [1] })).map(item => item.name)).toEqual(['star_artist']);
+    expect((await searchTagDictionary('st', 10, { categories: [3] })).map(item => item.name)).toEqual(['star_series']);
+    expect((await searchTagDictionary('st', 10, { categories: [4] })).map(item => item.name)).toEqual(['star_hero']);
+    expect((await searchTagDictionary('st', 10, { categories: [5] })).map(item => item.name)).toEqual(['star_meta']);
+    expect((await searchTagDictionary('s', 10, { categories: [1] })).map(item => item.name)).toEqual(['sakimichan']);
+    expect((await searchTagDictionary('s', 10, { categories: [4] })).map(item => item.name)).toEqual(['saber']);
+  });
 });
 
 it('本机尚无词库（清单 404）时提示去设置下载，其他失败保留状态码，均可再次请求', async () => {

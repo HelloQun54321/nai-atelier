@@ -34,7 +34,7 @@ interface SillyTavernBridgeExportProps {
 
 const BRIDGE_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev';
 const FALLBACK_MANIFEST = JSON.stringify({
-  display_name: '酒馆同步（智慧姬 / 柏宝绘）',
+  display_name: '酒馆同步（智绘姬 / 柏宝绘）',
   loading_order: 110,
   requires: [],
   optional: ['st-chatu8', 'ST-BaiBai-Image'],
@@ -42,7 +42,7 @@ const FALLBACK_MANIFEST = JSON.stringify({
   css: `style.css?v=${BRIDGE_VERSION}`,
   author: 'HelloQun54321',
   version: BRIDGE_VERSION,
-  description: '同步工坊精选风格串、Vibe 与历史图片（支持智慧姬 / 柏宝绘）。',
+  description: '同步工坊精选风格串、Vibe 与历史图片（支持智绘姬 / 柏宝绘）。',
 }, null, 2);
 
 interface DetectedTavernRoot {
@@ -178,7 +178,7 @@ export const SillyTavernBridgeExport: React.FC<SillyTavernBridgeExportProps> = (
 
   const handleToggleChatu8 = async (enabled: boolean) => {
     try { await setStChatu8Enabled(enabled); }
-    catch (error) { notify(error instanceof Error ? error.message : '保存智慧姬同步设置失败'); }
+    catch (error) { notify(error instanceof Error ? error.message : '保存智绘姬同步设置失败'); }
   };
 
   const handleToggleBaiBai = async (enabled: boolean) => {
@@ -322,7 +322,7 @@ export const SillyTavernBridgeExport: React.FC<SillyTavernBridgeExportProps> = (
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(data?.error || '扫描酒馆历史失败');
       applyTargetStatus(target, data, false);
-      notify(`${target === 'st-baibai' ? '柏宝绘' : '智慧姬'}历史扫描完成，共关联 ${Number(data?.linkedHistory || 0)} 张原图`);
+      notify(`${target === 'st-baibai' ? '柏宝绘' : '智绘姬'}历史扫描完成，共关联 ${Number(data?.linkedHistory || 0)} 张原图`);
     } catch (err: any) {
       notify(`扫描历史失败：${err?.message || '未知错误'}`);
     } finally {
@@ -350,8 +350,8 @@ export const SillyTavernBridgeExport: React.FC<SillyTavernBridgeExportProps> = (
       }
       const blob = await zip.generateAsync({ type: 'blob' });
       const { downloadFile } = await import('../services/fileDownload');
-      const receipt = await downloadFile(blob, 'npm-bridge.zip', exportTarget);
-      notify(receipt.browserDownload ? '已交给浏览器下载 (npm-bridge.zip)' : '智慧姬同步扩展包已下载 (npm-bridge.zip)');
+      const receipt = await downloadFile(blob, 'npm-bridge.zip', exportTarget, { category: 'backups' });
+      notify(receipt.browserDownload ? '已交给浏览器下载 (npm-bridge.zip)' : '智绘姬同步扩展包已下载 (npm-bridge.zip)');
     } catch (err: any) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
       notify(`下载失败：${err?.message || '未知错误'}`);
@@ -367,8 +367,21 @@ export const SillyTavernBridgeExport: React.FC<SillyTavernBridgeExportProps> = (
     }
     setExporting(true);
     try {
-      // @ts-expect-error Window.showDirectoryPicker is experimental but supported in Chromium
-      const dirHandle = await window.showDirectoryPicker({
+      interface ExportDirectoryHandle {
+        name?: string;
+        getDirectoryHandle: (name: string, options?: { create?: boolean }) => Promise<ExportDirectoryHandle>;
+        getFileHandle: (name: string, options?: { create?: boolean }) => Promise<{
+          createWritable: () => Promise<{ write: (data: string) => Promise<void>; close: () => Promise<void> }>;
+        }>;
+      }
+      const showDirectoryPicker = (window as Window & {
+        showDirectoryPicker?: (options?: { id?: string; mode?: 'read' | 'readwrite' }) => Promise<ExportDirectoryHandle>;
+      }).showDirectoryPicker;
+      if (!showDirectoryPicker) {
+        void handleDownloadZip();
+        return;
+      }
+      const dirHandle = await showDirectoryPicker({
         id: 'sillytavern-extension-export',
         mode: 'readwrite',
       });
@@ -431,11 +444,11 @@ export const SillyTavernBridgeExport: React.FC<SillyTavernBridgeExportProps> = (
   return (
     <div className="space-y-3">
       <div className={SETTINGS_DIVIDE_CLASS}>
-        {/* 智慧姬同步独立开关 */}
+        {/* 智绘姬同步独立开关 */}
         <div className="pb-1">
           <SettingsSwitchRow
-            label="智慧姬同步"
-            description="双向同步工坊精选与酒馆预设"
+            label="智绘姬同步"
+            description="工坊精选与酒馆预设"
             checked={chatu8Preferences.enabled}
             disabled={!chatu8Preferences.ready || chatu8Preferences.busy || installing || exporting}
             onChange={next => { void handleToggleChatu8(next); }}
@@ -447,7 +460,7 @@ export const SillyTavernBridgeExport: React.FC<SillyTavernBridgeExportProps> = (
         <div className="pt-1">
           <SettingsSwitchRow
             label="柏宝绘同步"
-            description="同步柏宝绘预设、Vibe 与历史图（写回后需刷新酒馆）"
+            description="预设、Vibe 与历史图"
             checked={baiBaiPreferences.enabled}
             disabled={!baiBaiPreferences.ready || baiBaiPreferences.busy || installing || exporting}
             onChange={next => { void handleToggleBaiBai(next); }}
@@ -562,15 +575,15 @@ export const SillyTavernBridgeExport: React.FC<SillyTavernBridgeExportProps> = (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="min-w-0">
                     {chatu8Status.connected
-                      ? t("智慧姬 · 风格串 {0} · Vibe 组 {1} · 历史 {2} 张", [chatu8Status.linkedArtists, chatu8Status.linkedGroups, chatu8Status.linkedHistory])
-                      : t("智慧姬：未检测到酒馆目录（历史零拷贝与导入封面需绑定有效路径）")}
+                      ? t("智绘姬 · 风格串 {0} · Vibe 组 {1} · 历史 {2} 张", [chatu8Status.linkedArtists, chatu8Status.linkedGroups, chatu8Status.linkedHistory])
+                      : t("智绘姬：未检测到酒馆目录")}
                     {chatu8Status.lastSyncAt > 0 && ` · ${t("上次同步 {0}", [new Date(chatu8Status.lastSyncAt).toLocaleTimeString(getLanguage(), { hour12: false })])}`}
                   </span>
                   {chatu8Status.connected && (
                     <button
                       type="button"
                       data-appearance="control" data-tone="neutral"
-                      aria-label={t("扫描智慧姬历史")}
+                      aria-label={t("扫描智绘姬历史")}
                       disabled={scanningTarget === 'st-chatu8' || chatu8Status.historySyncing}
                       onClick={() => void handleScanHistory('st-chatu8')}
                       className="appearance-group mobile-touch inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-gray-300 bg-white px-2.5 text-micro font-bold text-gray-700 transition hover:bg-gray-50 disabled:opacity-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
@@ -587,7 +600,7 @@ export const SillyTavernBridgeExport: React.FC<SillyTavernBridgeExportProps> = (
                   <span className="min-w-0">
                     {baiBaiStatus.connected
                       ? t("柏宝绘 · 风格串 {0} · Vibe {1} · 历史 {2} 张", [baiBaiStatus.linkedArtists, baiBaiStatus.linkedVibes, baiBaiStatus.linkedHistory])
-                      : t("柏宝绘：未检测到酒馆目录（历史零拷贝与导入封面需绑定有效路径）")}
+                      : t("柏宝绘：未检测到酒馆目录")}
                     {baiBaiStatus.lastSyncAt > 0 && ` · ${t("上次同步 {0}", [new Date(baiBaiStatus.lastSyncAt).toLocaleTimeString(getLanguage(), { hour12: false })])}`}
                   </span>
                   {baiBaiStatus.connected && (

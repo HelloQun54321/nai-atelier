@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { emptyChainFolders, readChainFolders, type ChainFolderState } from './chainFolders';
+import { publishWorkspaceSync, subscribeWorkspaceSync } from './workspaceSync';
 
 const CHAIN_FOLDERS_UPDATED = 'nai-chain-folders-updated';
 
 export async function saveChainFolders(next: ChainFolderState): Promise<ChainFolderState> {
   const saved = readChainFolders(await api.put('/chain-folders', readChainFolders(next)));
   window.dispatchEvent(new CustomEvent<ChainFolderState>(CHAIN_FOLDERS_UPDATED, { detail: saved }));
+  publishWorkspaceSync('chain-folders', { state: saved });
   return saved;
 }
 
@@ -38,12 +40,20 @@ export function useChainFolders(enabled: boolean) {
     const projectChanged = (event: Event) => {
       if ((event as CustomEvent<{ resource?: string }>).detail?.resource === 'chain_folders') void refresh();
     };
+    const unsubscribeSync = enabled
+      ? subscribeWorkspaceSync('chain-folders', event => {
+        const incoming = event.detail?.state;
+        if (incoming) accept(readChainFolders(incoming));
+        else void refresh();
+      })
+      : () => {};
     if (enabled) {
       window.addEventListener('focus', focus);
       window.addEventListener(CHAIN_FOLDERS_UPDATED, updated);
       window.addEventListener('nai-project-data-changed', projectChanged);
     }
     return () => {
+      unsubscribeSync();
       window.removeEventListener('focus', focus);
       window.removeEventListener(CHAIN_FOLDERS_UPDATED, updated);
       window.removeEventListener('nai-project-data-changed', projectChanged);

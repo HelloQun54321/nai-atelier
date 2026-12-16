@@ -87,7 +87,6 @@ it('保存默认不选用，测试模型和图片用途显式选择，发现列�
   expect(screen.queryByLabelText(/Token 美元/)).toBeNull();
   expect(screen.getByLabelText('图片输入能力 a').closest('label')?.title).toBe('未知');
   expect(screen.getByLabelText('推理能力 a').closest('label')?.title).toBe('名称推断');
-  expect(screen.getByText('图片能力未知，请手动确认。')).toBeTruthy();
 });
 
 it('发现模型列表滚动到末尾会自动连续载入后续模型', () => {

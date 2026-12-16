@@ -16,3 +16,4 @@ export function normalizeAgentLabDraft(draft: PromptAgentDraft): PromptAgentDraf
 export function restoreUnchangedAgentLabFields(stored: PromptAgentDraft, proposed: PromptAgentDraft): PromptAgentDraft;
 
 export function compilePrompt(chain: Pick<import('../types').PromptChain, 'basePrompt' | 'modules'>, subjectPrompt?: string, activeModulesOnly?: boolean): string;
+export function hasConsistentStructuredHistoryPrompt(item: Partial<import('../types').LocalGenItem> | null | undefined): boolean;

@@ -1,9 +1,14 @@
-import { useEffect, useState } from 'react';
+import { convertIndexedToRgb, decode, encode } from 'fast-png';
+import { useSyncExternalStore } from 'react';
+import { subscribeWindowEvent } from './sharedObservers';
+import type { CharacterReferenceAsset, CharacterReferenceSelection, NAIParams, VibeAsset } from '../types';
 import { beginImageClipboardCopy, rememberCopiedImage, type ImageGenerationData } from './imageClipboardContext';
 import { extractNovelAiMetadataFromPng, extractNovelAiStealthMetadataFromRgba, extractPngMetadata } from './pngMetadata.mjs';
 import { parseNovelAIMetadata } from './metadataService';
 import { normalizeNoiseSchedule } from './naiNoiseSchedule.mjs';
-import { beginExportTarget, saveExportBlob, type ExportReceipt } from './exportLocation';
+import { beginExportTarget, saveExportBlob, type ExportReceipt, type ExportSaveOptions } from './exportLocation';
+import { vibeService } from './vibeService';
+import { characterReferenceService } from './characterReferenceService';
 
 export const IMAGE_SHARING_STORAGE_KEY = 'nai_clean_shared_images';
 export const IMAGE_SHARING_TEXT_STORAGE_KEY = 'nai_shared_image_custom_text';
@@ -59,60 +64,35 @@ export const setImageDownloadFormat = (value: ImageDownloadFormat) => {
   window.dispatchEvent(new Event(CHANGE_EVENT));
 };
 
-export const useImageDownloadFormat = () => {
-  const [format, setFormat] = useState(getImageDownloadFormat);
-  useEffect(() => {
-    const update = () => setFormat(getImageDownloadFormat());
-    window.addEventListener(CHANGE_EVENT, update);
-    window.addEventListener('storage', update);
-    return () => {
-      window.removeEventListener(CHANGE_EVENT, update);
-      window.removeEventListener('storage', update);
-    };
-  }, []);
-  return format;
+const subscribeImageSharing = (listener: () => void) => {
+  const unsubChange = subscribeWindowEvent(CHANGE_EVENT, listener);
+  const unsubStorage = subscribeWindowEvent('storage', listener);
+  return () => { unsubChange(); unsubStorage(); };
 };
 
-export const useSharedImageCleanContent = () => {  const [content, setContent] = useState(getSharedImageCleanContent);
-  useEffect(() => {
-    const update = () => setContent(getSharedImageCleanContent());
-    window.addEventListener(CHANGE_EVENT, update);
-    window.addEventListener('storage', update);
-    return () => {
-      window.removeEventListener(CHANGE_EVENT, update);
-      window.removeEventListener('storage', update);
-    };
-  }, []);
-  return content;
-};
+export const useImageDownloadFormat = () => useSyncExternalStore(
+  subscribeImageSharing,
+  getImageDownloadFormat,
+  () => 'png' as ImageDownloadFormat,
+);
 
-export const useSharedImageCustomText = () => {
-  const [text, setText] = useState(getSharedImageCustomText);
-  useEffect(() => {
-    const update = () => setText(getSharedImageCustomText());
-    window.addEventListener(CHANGE_EVENT, update);
-    window.addEventListener('storage', update);
-    return () => {
-      window.removeEventListener(CHANGE_EVENT, update);
-      window.removeEventListener('storage', update);
-    };
-  }, []);
-  return text;
-};
+export const useSharedImageCleanContent = () => useSyncExternalStore(
+  subscribeImageSharing,
+  getSharedImageCleanContent,
+  () => 'all' as SharedImageCleanContent,
+);
 
-export const useCleanSharedImages = () => {
-  const [enabled, setEnabled] = useState(getCleanSharedImages);
-  useEffect(() => {
-    const update = () => setEnabled(getCleanSharedImages());
-    window.addEventListener(CHANGE_EVENT, update);
-    window.addEventListener('storage', update);
-    return () => {
-      window.removeEventListener(CHANGE_EVENT, update);
-      window.removeEventListener('storage', update);
-    };
-  }, []);
-  return enabled;
-};
+export const useSharedImageCustomText = () => useSyncExternalStore(
+  subscribeImageSharing,
+  getSharedImageCustomText,
+  () => '',
+);
+
+export const useCleanSharedImages = () => useSyncExternalStore(
+  subscribeImageSharing,
+  getCleanSharedImages,
+  () => false,
+);
 
 const isPng = (bytes: Uint8Array) => PNG_SIGNATURE.every((value, index) => bytes[index] === value);
 const concat = (parts: Uint8Array[]) => {
@@ -140,27 +120,400 @@ const readPngChunks = (bytes: Uint8Array) => {
   throw new Error('PNG 图片缺少结束标记');
 };
 
+const ATELIER_META_KEYWORD = 'AtelierMeta';
+const ATELIER_REF_IMAGE_CHUNK = 'atRf';
+const MAX_ATELIER_META_JSON_BYTES = 3 * 1024 * 1024;
+const MAX_ATELIER_REF_IMAGE_BYTES = 1536 * 1024;
+const MAX_ATELIER_REF_IMAGES_TOTAL_BYTES = 8 * 1024 * 1024;
+const ATELIER_REF_IMAGE_MAX_EDGE = 1472;
+const META_CACHE_TTL_MS = 60_000;
+const ALLOWED_REF_IMAGE_MIMES = new Set(['image/webp', 'image/png', 'image/jpeg']);
+
+export interface AtelierEmbeddedRefImage {
+  key: string;
+  mime: string;
+  bytes: Uint8Array;
+}
+
+export interface AtelierPngVibeSlotMeta {
+  vibeId: string;
+  vibeName?: string;
+  encodingId: string;
+  encodingHash?: string;
+  model?: string;
+  informationExtracted: number;
+  informationKnown?: boolean;
+  strength: number;
+  effectiveStrength?: number;
+  encoding?: string;
+}
+
+export interface AtelierPngCharacterRefSlotMeta {
+  assetId: string;
+  assetName?: string;
+  sourceHash?: string;
+  embedKey?: string;
+  type: CharacterReferenceSelection['type'];
+  preferSameOutfit?: boolean;
+  strength: number;
+  fidelity: number;
+  informationExtracted?: number;
+}
+
+export interface AtelierPngReferenceMeta {
+  v: 1;
+  model?: string;
+  vibes?: {
+    enabled: boolean;
+    normalizeStrengths: boolean;
+    slots: AtelierPngVibeSlotMeta[];
+  };
+  characterReferences?: {
+    enabled: boolean;
+    slots: AtelierPngCharacterRefSlotMeta[];
+  };
+}
+
+const crc32 = (bytes: Uint8Array) => {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+};
+
+const buildPngChunk = (type: string, data: Uint8Array) => {
+  const encoder = new TextEncoder();
+  const chunk = new Uint8Array(data.length + 12);
+  const view = new DataView(chunk.buffer);
+  view.setUint32(0, data.length);
+  chunk.set(encoder.encode(type), 4);
+  chunk.set(data, 8);
+  view.setUint32(chunk.length - 4, crc32(chunk.subarray(4, chunk.length - 4)));
+  return chunk;
+};
+
+const readPngTextKeyword = (chunk: { type: string; bytes: Uint8Array }): string | null => {
+  if (!['tEXt', 'zTXt', 'iTXt'].includes(chunk.type)) return null;
+  const payload = chunk.bytes.subarray(8, chunk.bytes.length - 4);
+  const nullIndex = payload.indexOf(0);
+  if (nullIndex <= 0) return null;
+  return new TextDecoder('iso-8859-1').decode(payload.subarray(0, nullIndex));
+};
+
+const deflateBytes = async (input: Uint8Array): Promise<Uint8Array | null> => {
+  if (typeof CompressionStream !== 'function') return null;
+  try {
+    const stream = new Blob([Uint8Array.from(input).buffer]).stream().pipeThrough(new CompressionStream('deflate'));
+    const reader = stream.getReader();
+    const parts: Uint8Array[] = [];
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) parts.push(value);
+    }
+    return concat(parts);
+  } catch {
+    return null;
+  }
+};
+
+export const buildCompressedITxtChunk = async (keyword: string, text: string): Promise<Uint8Array> => {
+  if (keyword.includes('\0')) throw new Error('PNG 块关键字无效');
+  const encoder = new TextEncoder();
+  const keywordBytes = encoder.encode(keyword);
+  const rawBytes = encoder.encode(text);
+  const compressed = await deflateBytes(rawBytes);
+  const isCompressed = Boolean(compressed && compressed.length < rawBytes.length);
+  const payloadBytes = isCompressed ? compressed! : rawBytes;
+  const header = new Uint8Array([
+    ...keywordBytes,
+    0,
+    isCompressed ? 1 : 0, // compression flag
+    0, // compression method: zlib/deflate
+    0, // language tag terminator
+    0, // translated keyword terminator
+  ]);
+  return buildPngChunk('iTXt', concat([header, payloadBytes]));
+};
+
+export const buildAtelierRefImageChunk = (item: AtelierEmbeddedRefImage): Uint8Array => {
+  const encoder = new TextEncoder();
+  const mimeBytes = encoder.encode(item.mime);
+  const keyBytes = encoder.encode(item.key);
+  if (!mimeBytes.length || mimeBytes.length > 255 || !keyBytes.length || keyBytes.length > 65535) {
+    throw new Error('内嵌参考图元数据头部无效');
+  }
+  const header = new Uint8Array(8 + mimeBytes.length + keyBytes.length);
+  header[0] = 65; // A
+  header[1] = 84; // T
+  header[2] = 82; // R
+  header[3] = 70; // F
+  header[4] = 1;  // version 1
+  header[5] = mimeBytes.length;
+  header[6] = (keyBytes.length >>> 8) & 0xff;
+  header[7] = keyBytes.length & 0xff;
+  header.set(mimeBytes, 8);
+  header.set(keyBytes, 8 + mimeBytes.length);
+  return buildPngChunk(ATELIER_REF_IMAGE_CHUNK, concat([header, item.bytes]));
+};
+
+export const embedAtelierMetaIntoPng = async (
+  source: Uint8Array,
+  meta: AtelierPngReferenceMeta,
+  refImages: AtelierEmbeddedRefImage[] = [],
+): Promise<Uint8Array> => {
+  const chunks = readPngChunks(source);
+  const kept = chunks.filter(
+    chunk => chunk.type !== 'IEND'
+      && chunk.type !== ATELIER_REF_IMAGE_CHUNK
+      && readPngTextKeyword(chunk) !== ATELIER_META_KEYWORD,
+  );
+  const iend = chunks[chunks.length - 1];
+  const metaChunk = await buildCompressedITxtChunk(ATELIER_META_KEYWORD, JSON.stringify(meta));
+  const refChunks: Uint8Array[] = [];
+  const seenKeys = new Set<string>();
+  let totalRefBytes = 0;
+  for (const item of refImages) {
+    if (!item?.key || seenKeys.has(item.key) || !ALLOWED_REF_IMAGE_MIMES.has(item.mime)) continue;
+    if (!item.bytes.length || item.bytes.length > MAX_ATELIER_REF_IMAGE_BYTES) continue;
+    if (refChunks.length >= 16 || totalRefBytes + item.bytes.length > MAX_ATELIER_REF_IMAGES_TOTAL_BYTES) break;
+    seenKeys.add(item.key);
+    totalRefBytes += item.bytes.length;
+    refChunks.push(buildAtelierRefImageChunk(item));
+  }
+  return concat([source.slice(0, 8), ...kept.map(chunk => chunk.bytes), metaChunk, ...refChunks, iend.bytes]);
+};
+
+const vibeAssetCache = new Map<string, { value: VibeAsset; expiresAt: number }>();
+const vibeEncodingCache = new Map<string, { value: { encoding: string; encodingHash?: string; model?: string }; expiresAt: number }>();
+const charRefCache = new Map<string, { value: CharacterReferenceAsset; expiresAt: number }>();
+const charRefImageCache = new Map<string, { value: { mime: string; bytes: Uint8Array }; expiresAt: number }>();
+
+const canvasToEncodedBlob = (canvas: HTMLCanvasElement, mime: string, quality: number) =>
+  new Promise<Blob | null>(resolve => canvas.toBlob(blob => resolve(blob), mime, quality));
+
+/** 将精准参考图压缩为贴合 NAI 上限分辨率的高质 WebP（不支持时回退 JPEG 或合格原图）。 */
+export const compressReferenceImageForPng = async (blob: Blob): Promise<{ mime: string; bytes: Uint8Array } | null> => {
+  const rawBytes = new Uint8Array(await blob.arrayBuffer());
+  const rawMime = ALLOWED_REF_IMAGE_MIMES.has(blob.type) ? blob.type : '';
+  if (typeof createImageBitmap === 'function' && typeof document !== 'undefined') {
+    try {
+      const bitmap = await createImageBitmap(blob);
+      try {
+        const longest = Math.max(bitmap.width, bitmap.height);
+        const scale = longest > ATELIER_REF_IMAGE_MAX_EDGE ? ATELIER_REF_IMAGE_MAX_EDGE / longest : 1;
+        const width = Math.max(1, Math.round(bitmap.width * scale));
+        const height = Math.max(1, Math.round(bitmap.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(bitmap, 0, 0, width, height);
+          let encoded = await canvasToEncodedBlob(canvas, 'image/webp', 0.88);
+          if (!encoded || encoded.type !== 'image/webp') {
+            encoded = await canvasToEncodedBlob(canvas, 'image/jpeg', 0.90);
+          }
+          if (encoded && ALLOWED_REF_IMAGE_MIMES.has(encoded.type)) {
+            const encodedBytes = new Uint8Array(await encoded.arrayBuffer());
+            if (encodedBytes.length > 0 && encodedBytes.length <= MAX_ATELIER_REF_IMAGE_BYTES) {
+              // 若原图已足够小且未超尺寸上限，优先保留体积更小者
+              if (scale === 1 && rawMime && rawBytes.length > 0 && rawBytes.length <= encodedBytes.length) {
+                return { mime: rawMime, bytes: rawBytes };
+              }
+              return { mime: encoded.type, bytes: encodedBytes };
+            }
+          }
+        }
+      } finally {
+        bitmap.close();
+      }
+    } catch {
+      // 解码失败时回退到原图合格检查
+    }
+  }
+  if (rawMime && rawBytes.length > 0 && rawBytes.length <= MAX_ATELIER_REF_IMAGE_BYTES) {
+    return { mime: rawMime, bytes: rawBytes };
+  }
+  return null;
+};
+
+const readTimedCache = <T,>(cache: Map<string, { value: T; expiresAt: number }>, key: string): T | null => {
+  const entry = cache.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt < Date.now()) { cache.delete(key); return null; }
+  return entry.value;
+};
+
+const writeTimedCache = <T,>(cache: Map<string, { value: T; expiresAt: number }>, key: string, value: T) => {
+  if (cache.size >= 200) cache.clear();
+  cache.set(key, { value, expiresAt: Date.now() + META_CACHE_TTL_MS });
+};
+
+export const buildAtelierReferenceBundle = async (
+  params?: Partial<NAIParams> | null,
+): Promise<{ meta: AtelierPngReferenceMeta; refImages: AtelierEmbeddedRefImage[] } | null> => {
+  if (!params) return null;
+  const activeVibes = params.vibes?.enabled && params.vibes.slots.length > 0 ? params.vibes : null;
+  const activeRefs = params.characterReferences?.enabled && params.characterReferences.slots.length > 0 ? params.characterReferences : null;
+  if (!activeVibes && !activeRefs) return null;
+
+  const meta: AtelierPngReferenceMeta = {
+    v: 1,
+    ...(typeof params.model === 'string' && params.model ? { model: params.model } : {}),
+  };
+  const refImages: AtelierEmbeddedRefImage[] = [];
+
+  if (activeVibes) {
+    const slots = await Promise.all(activeVibes.slots.map(async (slot): Promise<AtelierPngVibeSlotMeta> => {
+      let asset = readTimedCache(vibeAssetCache, slot.vibeId);
+      if (!asset && slot.vibeId) {
+        try {
+          asset = await vibeService.get(slot.vibeId);
+          if (asset) writeTimedCache(vibeAssetCache, slot.vibeId, asset);
+        } catch {
+          // 资产已被删除或离线时仍保留槽位索引
+        }
+      }
+      const encKey = `${slot.vibeId}:${slot.encodingId}`;
+      let encData = readTimedCache(vibeEncodingCache, encKey);
+      if (!encData && slot.vibeId && slot.encodingId) {
+        try {
+          const fetched = await vibeService.getEncodingData(slot.vibeId, slot.encodingId);
+          if (fetched?.encoding) {
+            encData = {
+              encoding: fetched.encoding,
+              encodingHash: fetched.variant?.encodingHash,
+              model: fetched.variant?.model,
+            };
+            writeTimedCache(vibeEncodingCache, encKey, encData);
+          }
+        } catch {
+          // 编码读取失败时静默降级为仅索引
+        }
+      }
+      const variant = asset?.encodings?.find(item => item.id === slot.encodingId);
+      const encodingHash = encData?.encodingHash || variant?.encodingHash;
+      const slotModel = encData?.model || variant?.model;
+      return {
+        vibeId: slot.vibeId,
+        ...(slot.vibeName || asset?.name ? { vibeName: slot.vibeName || asset?.name } : {}),
+        encodingId: slot.encodingId,
+        ...(encodingHash ? { encodingHash } : {}),
+        ...(slotModel ? { model: slotModel } : {}),
+        informationExtracted: slot.informationExtracted,
+        ...(slot.informationKnown !== undefined ? { informationKnown: slot.informationKnown } : {}),
+        strength: slot.strength,
+        ...(slot.effectiveStrength !== undefined ? { effectiveStrength: slot.effectiveStrength } : {}),
+        ...(encData?.encoding ? { encoding: encData.encoding } : {}),
+      };
+    }));
+    meta.vibes = {
+      enabled: true,
+      normalizeStrengths: Boolean(activeVibes.normalizeStrengths),
+      slots,
+    };
+  }
+
+  if (activeRefs) {
+    const refImagesByKey = new Map<string, AtelierEmbeddedRefImage>();
+    let totalRefBytes = 0;
+    const slots = await Promise.all(activeRefs.slots.map(async (slot): Promise<AtelierPngCharacterRefSlotMeta> => {
+      let asset = readTimedCache(charRefCache, slot.assetId);
+      if (!asset && slot.assetId) {
+        try {
+          asset = await characterReferenceService.get(slot.assetId);
+          if (asset) writeTimedCache(charRefCache, slot.assetId, asset);
+        } catch {
+          // 原素材已删除时仍保留索引信息
+        }
+      }
+      const embedKey = asset?.sourceHash || slot.assetId;
+      let hasEmbeddedImage = embedKey ? refImagesByKey.has(embedKey) : false;
+      if (embedKey && !hasEmbeddedImage && refImagesByKey.size < 16) {
+        let compressed = readTimedCache(charRefImageCache, slot.assetId);
+        if (!compressed) {
+          const imageUrl = asset?.originalImageUrl || (slot.assetId ? `/api/character-references/${encodeURIComponent(slot.assetId)}/image` : '');
+          if (imageUrl) {
+            try {
+              const resp = await fetch(imageUrl);
+              if (resp.ok) {
+                const compressedResult = await compressReferenceImageForPng(await resp.blob());
+                if (compressedResult) {
+                  compressed = compressedResult;
+                  writeTimedCache(charRefImageCache, slot.assetId, compressedResult);
+                }
+              }
+            } catch {
+              // 离线或拉取失败时静默降级为仅索引哈希
+            }
+          }
+        }
+        if (compressed && totalRefBytes + compressed.bytes.length <= MAX_ATELIER_REF_IMAGES_TOTAL_BYTES) {
+          if (!refImagesByKey.has(embedKey)) {
+            refImagesByKey.set(embedKey, { key: embedKey, mime: compressed.mime, bytes: compressed.bytes });
+            totalRefBytes += compressed.bytes.length;
+          }
+          hasEmbeddedImage = true;
+        }
+      }
+      return {
+        assetId: slot.assetId,
+        ...(slot.assetName || asset?.name ? { assetName: slot.assetName || asset?.name } : {}),
+        ...(asset?.sourceHash ? { sourceHash: asset.sourceHash } : {}),
+        ...(hasEmbeddedImage && embedKey ? { embedKey } : {}),
+        type: slot.type,
+        ...(slot.preferSameOutfit !== undefined ? { preferSameOutfit: slot.preferSameOutfit } : {}),
+        strength: slot.strength,
+        fidelity: slot.fidelity,
+        ...(slot.informationExtracted !== undefined ? { informationExtracted: slot.informationExtracted } : {}),
+      };
+    }));
+    refImages.push(...refImagesByKey.values());
+    meta.characterReferences = {
+      enabled: true,
+      slots,
+    };
+  }
+
+  // 防膨胀：超过 3 MiB 时剥离完整 Vibe 向量，降级为纯哈希与 ID 索引
+  if (meta.vibes && new TextEncoder().encode(JSON.stringify(meta)).length > MAX_ATELIER_META_JSON_BYTES) {
+    meta.vibes = {
+      ...meta.vibes,
+      slots: meta.vibes.slots.map(({ encoding: _dropped, ...rest }) => rest),
+    };
+  }
+  return { meta, refImages };
+};
+
+export const buildAtelierReferenceMeta = async (params?: Partial<NAIParams> | null): Promise<AtelierPngReferenceMeta | null> => {
+  const bundle = await buildAtelierReferenceBundle(params);
+  return bundle?.meta ?? null;
+};
+
+const applyReferenceMetaToBlob = async (blob: Blob, params?: Partial<NAIParams> | null): Promise<Blob> => {
+  if (!params) return blob;
+  try {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    if (!isPng(bytes)) return blob;
+    const bundle = await buildAtelierReferenceBundle(params);
+    if (!bundle) return blob;
+    const updated = await embedAtelierMetaIntoPng(bytes, bundle.meta, bundle.refImages);
+    return new Blob([updated.slice().buffer], { type: 'image/png' });
+  } catch {
+    return blob;
+  }
+};
+
 const sharingTextChunks = (text: string, parameters: Record<string, unknown>) => {
   if (text.includes('\0')) throw new Error('自定义图片文本不能包含空字符');
   const entries: string[][] = [];
   if (text.trim()) { entries.push(['Description', text]); parameters.prompt = text; }
   if (Object.keys(parameters).length) entries.push(['Comment', JSON.stringify(parameters)]);
   const encoder = new TextEncoder();
-  return entries.map(([keyword, value]) => {
-    const data = concat([encoder.encode(keyword), new Uint8Array(5), encoder.encode(value)]);
-    const chunk = new Uint8Array(data.length + 12);
-    const view = new DataView(chunk.buffer);
-    view.setUint32(0, data.length);
-    chunk.set(encoder.encode('iTXt'), 4);
-    chunk.set(data, 8);
-    let crc = 0xffffffff;
-    for (const byte of chunk.subarray(4, chunk.length - 4)) {
-      crc ^= byte;
-      for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
-    }
-    view.setUint32(chunk.length - 4, (crc ^ 0xffffffff) >>> 0);
-    return chunk;
-  });
+  return entries.map(([keyword, value]) => buildPngChunk('iTXt', concat([encoder.encode(keyword), new Uint8Array(5), encoder.encode(value)])));
 };
 
 // 只重建已知参数，不携带未知文本、提示词、参考原料或原签名；缺失项不补默认值。
@@ -244,7 +597,6 @@ export const cleanPngForSharing = async (source: Uint8Array, customText = '', co
   const signature = source.slice(0, 8);
   const kept = chunks.filter(chunk => PIXEL_CHUNKS.has(chunk.type) || COLOR_CHUNKS.has(chunk.type));
   const stripped = concat([signature, ...kept.map(chunk => chunk.bytes)]);
-  const { decode, encode, convertIndexedToRgb } = await import('fast-png');
   const decoded = decode(stripped, { checkCrc: true });
   const png = decoded.palette?.[0]?.length === 4
     ? { ...decoded, data: convertIndexedToRgb(decoded), channels: 4, depth: 8 as const }
@@ -384,10 +736,19 @@ export const prepareSharedImageDownload = async (
   format: ImageDownloadFormat = getImageDownloadFormat(),
 ): Promise<{ blob: Blob; filename: string; isJson: boolean }> => {
   if (format === 'json') {
-    // 选了 JSON 就只导生成信息：页面快照优先，没有就从 PNG 自带元数据里取。
+    // 选了 JSON 就只导生成信息：优先读 PNG 元数据并补齐 D1 中的参考配置。
     const blob = await readImage(source);
     const fromPng = await readGenerationFromPng(blob);
-    const payload: ImageGenerationData | undefined = fromPng?.data ?? (hasImageGenerationData(data) ? data : undefined);
+    const payload: ImageGenerationData | undefined = fromPng?.data
+      ? {
+          ...fromPng.data,
+          params: {
+            ...fromPng.data.params,
+            ...(!fromPng.data.params?.vibes && data?.params?.vibes ? { vibes: data.params.vibes } : {}),
+            ...(!fromPng.data.params?.characterReferences && data?.params?.characterReferences ? { characterReferences: data.params.characterReferences } : {}),
+          },
+        }
+      : (hasImageGenerationData(data) ? data : undefined);
     const name = filename.replace(/\.[^.]+$/, '') || 'NAI';
     return {
       blob: imageGenerationBlob(filename, payload, fromPng?.raw),
@@ -395,7 +756,8 @@ export const prepareSharedImageDownload = async (
       isJson: true,
     };
   }
-  const blob = await prepareImage(source, clean, false, getSharedImageCustomText(), getSharedImageCleanContent());
+  const rawBlob = await prepareImage(source, clean, false, getSharedImageCustomText(), getSharedImageCleanContent());
+  const blob = !clean && data?.params ? await applyReferenceMetaToBlob(rawBlob, data.params) : rawBlob;
   return {
     blob,
     filename: imageSharingFilename(filename, blob, clean),
@@ -403,10 +765,16 @@ export const prepareSharedImageDownload = async (
   };
 };
 
-export const downloadSharedImage = async (source: string, filename: string, clean = getCleanSharedImages(), data?: ImageGenerationData): Promise<ExportReceipt> => {
+export const downloadSharedImage = async (
+  source: string,
+  filename: string,
+  clean = getCleanSharedImages(),
+  data?: ImageGenerationData,
+  options?: ExportSaveOptions,
+): Promise<ExportReceipt> => {
   const target = beginExportTarget();
   const prepared = await prepareSharedImageDownload(source, filename, clean, data);
-  return saveExportBlob(prepared.blob, prepared.filename, target);
+  return saveExportBlob(prepared.blob, prepared.filename, target, options);
 };
 
 export const copySharedImage = async (source: string, clean = getCleanSharedImages(), data?: ImageGenerationData) => {
@@ -418,7 +786,10 @@ export const copySharedImage = async (source: string, clean = getCleanSharedImag
   const customText = getSharedImageCustomText();
   const content = getSharedImageCleanContent();
   const original = readImage(source);
-  const png = original.then(blob => prepareImageBlob(blob, clean, true, customText, content));
+  const png = original.then(async blob => {
+    const prepared = await prepareImageBlob(blob, clean, true, customText, content);
+    return !clean && data?.params ? applyReferenceMetaToBlob(prepared, data.params) : prepared;
+  });
   void png.catch(() => {}); // 浏览器拒绝剪贴板时仍接住尚未完成的图片读取错误。
   try {
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);

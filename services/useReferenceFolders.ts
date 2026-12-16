@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { emptyReferenceFolders, readReferenceFolders, type ReferenceFolderKind, type ReferenceFolderState } from './referenceFolders';
+import { publishWorkspaceSync, subscribeWorkspaceSync } from './workspaceSync';
 
 const REFERENCE_FOLDERS_UPDATED = 'nai-reference-folders-updated';
+type ReferenceFolderUpdatedDetail = { kind: ReferenceFolderKind; state: ReferenceFolderState };
 
 export async function saveReferenceFolders(kind: ReferenceFolderKind, next: ReferenceFolderState): Promise<ReferenceFolderState> {
   const saved = readReferenceFolders(await api.put(`/reference-folders/${kind}`, readReferenceFolders(next)));
-  window.dispatchEvent(new CustomEvent<ReferenceFolderState>(REFERENCE_FOLDERS_UPDATED, { detail: saved }));
+  window.dispatchEvent(new CustomEvent<ReferenceFolderUpdatedDetail>(REFERENCE_FOLDERS_UPDATED, { detail: { kind, state: saved } }));
+  publishWorkspaceSync('reference-folders', { kind, state: saved });
   return saved;
 }
 
@@ -34,7 +37,22 @@ export function useReferenceFolders(kind: ReferenceFolderKind, enabled: boolean)
   useEffect(() => {
     void reload();
     const focus = () => void reload();
-    const updated = (event: Event) => accept((event as CustomEvent<ReferenceFolderState>).detail);
+    const updated = (event: Event) => {
+      const detail = (event as CustomEvent<ReferenceFolderUpdatedDetail | ReferenceFolderState>).detail;
+      if (detail && 'kind' in detail) {
+        if (detail.kind === kind) accept(detail.state);
+        return;
+      }
+      if (detail) accept(detail);
+    };
+    const unsubscribeSync = enabled
+      ? subscribeWorkspaceSync('reference-folders', event => {
+        if (event.detail?.kind !== kind) return;
+        const incoming = event.detail?.state;
+        if (incoming) accept(readReferenceFolders(incoming));
+        else void refresh();
+      })
+      : () => {};
     const projectChanged = (event: Event) => {
       if ((event as CustomEvent<{ resource?: string }>).detail?.resource === `reference_folders:${kind}`) void refresh();
     };
@@ -44,6 +62,7 @@ export function useReferenceFolders(kind: ReferenceFolderKind, enabled: boolean)
       window.addEventListener('nai-project-data-changed', projectChanged);
     }
     return () => {
+      unsubscribeSync();
       window.removeEventListener('focus', focus);
       window.removeEventListener(REFERENCE_FOLDERS_UPDATED, updated);
       window.removeEventListener('nai-project-data-changed', projectChanged);

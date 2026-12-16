@@ -1,9 +1,17 @@
 import { t, useLanguage } from '../../services/i18n';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect } from 'react';
 import { Copy } from 'lucide-react';
 import type { PromptAgentDraft, PromptAgentGenerationResult, PromptChain } from '../../types';
 import type { AgentPromptChange } from '../../services/agentPromptChanges.mjs';
 import type { AgentPromptApplied, AgentPromptBeforeApply } from '../../services/promptAgent';
+import {
+    closeAgentHost,
+    mountGlobalAgentHost,
+    openAgentHost,
+    removeAgentHostBinding,
+    upsertAgentHostBinding,
+    useAgentHostState,
+} from '../../services/agentHostRegistry';
 
 const PromptAgentPanel = React.lazy(() => import('../PromptAgentPanel').then(module => ({ default: module.PromptAgentPanel })));
 
@@ -42,6 +50,7 @@ export const PresetSourceBadges: React.FC<{ sources: Record<string, PresetSource
 
 interface PromptAgentOverlayControllerProps {
     chainId: string;
+    labActive?: boolean;
     openToken?: number;
     draft: PromptAgentDraft;
     apiKey: string;
@@ -57,9 +66,36 @@ interface PromptAgentOverlayControllerProps {
     characters?: PromptChain[];
 }
 
-/** Keep the overlay's visibility local so opening it does not rerender the editor. */
+const StandaloneAgentHostFallback: React.FC<{ chainId: string }> = ({ chainId }) => {
+    const host = useAgentHostState();
+    const binding = host.binding;
+    if (host.hasGlobalHost || host.activeChainId !== chainId || !binding || (!host.mounted && !host.open)) return null;
+    return (
+        <React.Suspense fallback={null}><PromptAgentPanel
+            open={host.open}
+            onClose={closeAgentHost}
+            draft={binding.draft}
+            apiKey={binding.apiKey}
+            onRunStart={binding.onRunStart}
+            onFinalDraft={binding.onFinalDraft}
+            onRequestGeneration={binding.onRequestGeneration}
+            onGenerationInterrupted={binding.onGenerationInterrupted}
+            onPromptChange={binding.onPromptChange}
+            tagAssistEnabled={binding.tagAssistEnabled}
+            splitPromptFields={binding.splitPromptFields}
+            promptClassificationEnabled={binding.promptClassificationEnabled}
+            characters={binding.characters}
+        /></React.Suspense>
+    );
+};
+
+/**
+ * 将当前编辑器实例注册到全局单活创作助手宿主，彻底避免多标签页 KeepAlive 下
+ * Portal 面板停留在后台旧草稿或重叠显示的问题。
+ */
 export const PromptAgentOverlayController: React.FC<PromptAgentOverlayControllerProps> = ({
     chainId,
+    labActive = true,
     openToken,
     draft,
     apiKey,
@@ -73,39 +109,71 @@ export const PromptAgentOverlayController: React.FC<PromptAgentOverlayController
     promptClassificationEnabled,
     characters,
 }) => {
-  useLanguage();
-    const [open, setOpen] = useState(false);
+    useLanguage();
+
+    useLayoutEffect(() => {
+        upsertAgentHostBinding({
+            chainId,
+            labActive,
+            draft,
+            apiKey,
+            onRunStart,
+            onFinalDraft,
+            onRequestGeneration,
+            onGenerationInterrupted,
+            onPromptChange,
+            tagAssistEnabled,
+            splitPromptFields,
+            promptClassificationEnabled,
+            characters,
+        });
+    });
+
+    useEffect(() => () => {
+        removeAgentHostBinding(chainId);
+    }, [chainId]);
 
     useEffect(() => {
-        if (openToken) setOpen(true);
-    }, [openToken]);
+        if (openToken) openAgentHost(chainId);
+    }, [openToken, chainId]);
+
+    return <StandaloneAgentHostFallback chainId={chainId} />;
+};
+
+/** App 顶层唯一挂载的创作助手宿主：永远绑定当前前景激活的编辑器草稿，切换标签页时面板平滑不断联。 */
+export const GlobalPromptAgentHost: React.FC = () => {
+    useLanguage();
+    const host = useAgentHostState();
+
+    useEffect(() => mountGlobalAgentHost(), []);
 
     useEffect(() => {
         const handleOpen = (event: Event) => {
             const requestedChainId = (event as CustomEvent<{ chainId?: string }>).detail?.chainId;
-            if (requestedChainId === chainId) setOpen(true);
+            openAgentHost(requestedChainId);
         };
         window.addEventListener('nai-open-prompt-agent', handleOpen);
         return () => window.removeEventListener('nai-open-prompt-agent', handleOpen);
-    }, [chainId]);
+    }, []);
 
-    if (!open) return null;
+    const binding = host.binding;
+    if (!binding || (!host.mounted && !host.open)) return null;
 
     return (
         <React.Suspense fallback={null}><PromptAgentPanel
-            open={open}
-            onClose={() => setOpen(false)}
-            draft={draft}
-            apiKey={apiKey}
-            onRunStart={onRunStart}
-            onFinalDraft={onFinalDraft}
-            onRequestGeneration={onRequestGeneration}
-            onGenerationInterrupted={onGenerationInterrupted}
-            onPromptChange={onPromptChange}
-            tagAssistEnabled={tagAssistEnabled}
-            splitPromptFields={splitPromptFields}
-            promptClassificationEnabled={promptClassificationEnabled}
-            characters={characters}
+            open={host.open}
+            onClose={closeAgentHost}
+            draft={binding.draft}
+            apiKey={binding.apiKey}
+            onRunStart={binding.onRunStart}
+            onFinalDraft={binding.onFinalDraft}
+            onRequestGeneration={binding.onRequestGeneration}
+            onGenerationInterrupted={binding.onGenerationInterrupted}
+            onPromptChange={binding.onPromptChange}
+            tagAssistEnabled={binding.tagAssistEnabled}
+            splitPromptFields={binding.splitPromptFields}
+            promptClassificationEnabled={binding.promptClassificationEnabled}
+            characters={binding.characters}
         /></React.Suspense>
     );
 };

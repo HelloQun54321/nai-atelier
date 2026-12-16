@@ -1,5 +1,6 @@
 import { t, useLanguage } from '../services/i18n';
 import React, { useState } from 'react';
+import { ToolbarButton } from './DesignSystem';
 
 interface Props {
   name: string;
@@ -41,6 +42,6 @@ export const AssetDefaultsForm: React.FC<Props> = ({ name, strength, fidelity, m
       const upper = field === 'strength' ? strengthMax : max;
       return <label key={field}><span className="mb-1 block text-xs font-bold text-gray-500">{field === 'strength' ? t("默认强度") : t("默认保真度")}</span><input type="number" min={Number.isFinite(min) ? min : undefined} max={Number.isFinite(upper) ? upper : undefined} step="0.01" value={draft[field]} disabled={saving} onChange={event => setDraft({ ...draft, [field]: event.target.value })} className="h-9 w-full rounded-lg border border-gray-200 bg-transparent px-3 text-sm dark:border-gray-800" /></label>;
     })}</div>
-    <div className="flex items-center justify-between gap-2"><span role="status" className="text-xs text-gray-500">{t(message)}</span><button type="submit" disabled={!valid || !dirty || saving} className="mobile-touch h-9 rounded-lg bg-emerald-700 px-3 text-xs font-bold text-white disabled:opacity-40">{saving ? t("保存中…") : t("保存资料")}</button></div>
+    <div className="flex items-center justify-between gap-2"><span role="status" className="text-xs text-gray-500">{t(message)}</span><ToolbarButton type="submit" tone="save" disabled={!valid || !dirty || saving} className="mobile-touch">{saving ? t("保存中…") : t("保存资料")}</ToolbarButton></div>
   </form>;
 };

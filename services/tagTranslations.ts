@@ -84,15 +84,277 @@ export const removePromptTagTokens = (prompt: string, selectedTokens: PromptTagT
 export type PromptWeightAction = 'up' | 'down' | 'remove' | 'numeric';
 export type PromptWeightKind = 'brace' | 'bracket' | 'numeric';
 
-/** 在指定偏移插入一段 Tag：沿用翻译区插入规则补齐前后分隔符，供屏蔽后恢复原位使用。 */
-export const insertPromptText = (prompt: string, offset: number, addition: string): { value: string; start: number } => {
-  const text = addition.trim();
+/**
+ * 将双引号外的中文逗号「，」自动替换为英文逗号「,」。
+ * 保留直双引号 "..." 与中文引号 “...” 内部的画面台词文本，且字符等长不偏移光标位置。
+ */
+export const normalizeChineseCommas = (text: string): string => {
+  if (!text.includes('，')) return text;
+  let inStraightQuote = false;
+  let curlyDepth = 0;
+  let out = '';
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '"' && text[i - 1] !== '\\') {
+      inStraightQuote = !inStraightQuote;
+      out += ch;
+    } else if (ch === '“') {
+      curlyDepth += 1;
+      out += ch;
+    } else if (ch === '”' && curlyDepth > 0) {
+      curlyDepth -= 1;
+      out += ch;
+    } else if (ch === '，' && !inStraightQuote && curlyDepth === 0) {
+      out += ',';
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+};
+
+/**
+ * 检查草稿末尾是否出现了顶层逗号（不在 {}、[]、数值权重 ::...:: 或双引号内部）。
+ * 命中时返回逗号前的可提交正文与逗号后残留草稿，支持单元区键入逗号即时落成胶囊并连续输入。
+ */
+export const splitTrailingTopLevelComma = (text: string): { committed: string; rest: string } | null => {
+  let braceDepth = 0;
+  let bracketDepth = 0;
+  let inStraightQuote = false;
+  let curlyDepth = 0;
+  let numericStart = -1;
+  let segmentStart = 0;
+  let lastTopComma = -1;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '"' && text[i - 1] !== '\\') {
+      inStraightQuote = !inStraightQuote;
+      continue;
+    }
+    if (ch === '“') { curlyDepth += 1; continue; }
+    if (ch === '”' && curlyDepth > 0) { curlyDepth -= 1; continue; }
+    if (inStraightQuote || curlyDepth > 0) continue;
+
+    if (ch === ':' && text[i + 1] === ':') {
+      if (numericStart >= 0) {
+        numericStart = -1;
+        segmentStart = i + 2;
+      } else {
+        const prefix = text.slice(segmentStart, i).trim();
+        if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(prefix)) numericStart = i;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === '{') braceDepth += 1;
+    else if (ch === '}' && braceDepth > 0) braceDepth -= 1;
+    else if (ch === '[') bracketDepth += 1;
+    else if (ch === ']' && bracketDepth > 0) bracketDepth -= 1;
+    else if ((ch === ',' || ch === '，') && braceDepth === 0 && bracketDepth === 0 && numericStart < 0) {
+      lastTopComma = i;
+      segmentStart = i + 1;
+    }
+  }
+
+  if (lastTopComma < 0) return null;
+  const rest = text.slice(lastTopComma + 1);
+  // 仅当顶层逗号在末尾（其后只有空白）时触发即时提交，避免粘贴多词草稿中途打断编辑。
+  if (rest.trim().length > 0) return null;
+  const committed = text.slice(0, lastTopComma).trim();
+  if (!committed) return null;
+  return { committed, rest: '' };
+};
+
+export interface InsertPromptTextOptions {
+  /** 在末尾追加时自动补齐结尾 ", "，便于回车后继续连续输入。 */
+  trailingComma?: boolean;
+}
+
+/** 在指定偏移插入一段 Tag：沿用翻译区插入规则补齐前后分隔符，兼容权重组首尾与屏蔽后原位恢复。 */
+export const insertPromptText = (
+  prompt: string,
+  offset: number,
+  addition: string,
+  options: InsertPromptTextOptions = {},
+): { value: string; start: number } => {
+  const text = normalizeChineseCommas(addition.trim());
   const position = Math.max(0, Math.min(prompt.length, offset));
   if (!text) return { value: prompt, start: position };
   const before = prompt.slice(0, position), after = prompt.slice(position);
-  const prefix = !before.trim() ? before : /[,，|\n]\s*$/.test(before) ? before + (/\s$/.test(before) ? '' : ' ') : `${before.trimEnd()}, `;
-  const suffix = after ? /[,，|\n]$/.test(text) ? ' ' : ', ' : '';
+  // 权重组开头（成对中未闭合的开头 :: 或 { / [ 之后）不补前置逗号，避免生成 `2::, tag::`；闭合 :: 之后仍须补 `, `。
+  const colonPairCount = (before.match(/::/g) || []).length;
+  const atNumericOpen = /::\s*$/.test(before) && colonPairCount % 2 === 1;
+  const atGroupOpen = atNumericOpen || /[{[]\s*$/.test(before);
+  const prefix = !before.trim() || atGroupOpen
+    ? before
+    : /[,，|\n]\s*$/.test(before)
+      ? before + (/\s$/.test(before) ? '' : ' ')
+      : `${before.trimEnd()}, `;
+  // 权重组结尾（:: / } / ] 之前）或后文已以分隔符开头时不补后置逗号，避免生成 `2::tag, ::` 或双逗号。
+  const atGroupClose = /^\s*(?:::|[}\]])/.test(after);
+  const afterStartsWithDelim = /^\s*[,，|\n]/.test(after);
+  const endsWithDelim = /[,，|\n]\s*$/.test(text);
+  let suffix = '';
+  if (after.trim()) {
+    if (!atGroupClose && !afterStartsWithDelim) suffix = endsWithDelim ? ' ' : ', ';
+  } else if (options.trailingComma && !atGroupClose) {
+    suffix = endsWithDelim ? (/\s$/.test(text) ? '' : ' ') : ', ';
+  }
   return { value: prefix + text + suffix + after, start: prefix.length };
+};
+
+export type PromptDragSource =
+  | { kind: 'group'; groupId: string }
+  | { kind: 'token'; tokenId: string }
+  | { kind: 'selection'; tokenIds: string[] };
+
+export type PromptDropTarget =
+  | { kind: 'top'; beforeTokenIndex: number }
+  | { kind: 'group-member'; groupId: string; beforeMemberIndex: number };
+
+/**
+ * 拖拽重排提示词单元并同步更新原文：
+ * 支持普通词重排、整组权重重排、多选批量拖动，以及权重组内成员调序、拖出组或拖入另一组。
+ */
+export const movePromptTagUnits = (
+  prompt: string,
+  source: PromptDragSource,
+  target: PromptDropTarget,
+): string => {
+  const tokens = parsePromptTags(prompt);
+  if (!tokens.length) return prompt;
+
+  const groupMembers = new Map<string, PromptTagToken[]>();
+  tokens.forEach(token => {
+    if (token.groupId) groupMembers.set(token.groupId, [...(groupMembers.get(token.groupId) || []), token]);
+  });
+
+  // 解析被拖动的 token 集合与需要重新插入的原文片段。
+  const movingTokens: PromptTagToken[] = [];
+  const movingChunks: string[] = [];
+  let draggingWholeGroup = false;
+
+  if (source.kind === 'group') {
+    const members = groupMembers.get(source.groupId);
+    if (!members?.length) return prompt;
+    draggingWholeGroup = true;
+    movingTokens.push(...members);
+    const first = members[0];
+    const start = first.groupStart ?? first.start ?? 0;
+    const end = first.groupEnd ?? members[members.length - 1].end ?? start;
+    const raw = prompt.slice(start, end).trim();
+    if (raw) movingChunks.push(raw);
+  } else if (source.kind === 'token') {
+    const token = tokens.find(item => item.id === source.tokenId);
+    if (!token || token.start === undefined || token.end === undefined) return prompt;
+    const members = token.groupId ? groupMembers.get(token.groupId) : undefined;
+    // 单成员权重组视为整体拖动（除非拖入另一个权重组，此时剥离外层权重作为普通成员并入）。
+    if (members && members.length === 1 && target.kind === 'top') {
+      draggingWholeGroup = true;
+      movingTokens.push(token);
+      const start = token.groupStart ?? token.start;
+      const end = token.groupEnd ?? token.end;
+      const raw = prompt.slice(start, end).trim();
+      if (raw) movingChunks.push(raw);
+    } else {
+      movingTokens.push(token);
+      const raw = prompt.slice(token.start, token.end).trim();
+      if (raw) movingChunks.push(raw);
+    }
+  } else {
+    const idSet = new Set(source.tokenIds);
+    const visitedGroups = new Set<string>();
+    for (const token of tokens) {
+      if (!idSet.has(token.id)) continue;
+      if (token.groupId) {
+        if (visitedGroups.has(token.groupId)) continue;
+        const members = groupMembers.get(token.groupId) || [];
+        if (members.every(member => idSet.has(member.id))) {
+          visitedGroups.add(token.groupId);
+          movingTokens.push(...members);
+          const start = members[0].groupStart ?? members[0].start ?? 0;
+          const end = members[0].groupEnd ?? members[members.length - 1].end ?? start;
+          const raw = prompt.slice(start, end).trim();
+          if (raw) movingChunks.push(raw);
+          if (target.kind === 'group-member') draggingWholeGroup = true;
+          continue;
+        }
+      }
+      if (token.start !== undefined && token.end !== undefined) {
+        movingTokens.push(token);
+        const raw = prompt.slice(token.start, token.end).trim();
+        if (raw) movingChunks.push(raw);
+      }
+    }
+  }
+
+  if (!movingTokens.length || !movingChunks.length) return prompt;
+  // 禁止把整组权重直接嵌套进另一权重组，避免产出破坏语法的嵌套 ::。
+  if (draggingWholeGroup && target.kind === 'group-member') return prompt;
+
+  const movingKeySet = new Set(movingTokens.map(token => `${token.start}:${token.end}`));
+  const remainingOriginal = tokens.filter(token => !movingKeySet.has(`${token.start}:${token.end}`));
+  const remainingIndexOf = (token: PromptTagToken) =>
+    remainingOriginal.findIndex(item => item.start === token.start && item.end === token.end);
+
+  // 定位目标在移除源项之后的锚点位置（利用剩余 token 顺序一一对应）。
+  const removedPrompt = removePromptTagTokens(prompt, movingTokens);
+  const removedTokens = parsePromptTags(removedPrompt);
+  if (removedTokens.length !== remainingOriginal.length) return prompt;
+
+  const addition = movingChunks.join(', ');
+  let insertOffset = removedPrompt.length;
+
+  if (target.kind === 'top') {
+    const clampedIndex = Math.max(0, Math.min(tokens.length, target.beforeTokenIndex));
+    // 找到目标位置及之后的第一个未被拖动的 token 作为后锚点。
+    let anchorToken: PromptTagToken | undefined;
+    for (let i = clampedIndex; i < tokens.length; i += 1) {
+      if (!movingKeySet.has(`${tokens[i].start}:${tokens[i].end}`)) {
+        anchorToken = tokens[i];
+        break;
+      }
+    }
+    if (anchorToken) {
+      const remIdx = remainingIndexOf(anchorToken);
+      const mapped = removedTokens[remIdx];
+      if (!mapped) return prompt;
+      insertOffset = mapped.groupStart ?? mapped.start ?? removedPrompt.length;
+    } else {
+      insertOffset = removedPrompt.length;
+    }
+  } else {
+    const targetMembers = groupMembers.get(target.groupId);
+    if (!targetMembers?.length) return prompt;
+    const remainingTargetMembers = targetMembers.filter(member => !movingKeySet.has(`${member.start}:${member.end}`));
+    if (!remainingTargetMembers.length) return prompt;
+    const clampedMemberIdx = Math.max(0, Math.min(targetMembers.length, target.beforeMemberIndex));
+    // 找到目标组内在该位置及之后的第一个未被拖动成员。
+    let anchorMember: PromptTagToken | undefined;
+    for (let i = clampedMemberIdx; i < targetMembers.length; i += 1) {
+      if (!movingKeySet.has(`${targetMembers[i].start}:${targetMembers[i].end}`)) {
+        anchorMember = targetMembers[i];
+        break;
+      }
+    }
+    if (anchorMember) {
+      const remIdx = remainingIndexOf(anchorMember);
+      const mapped = removedTokens[remIdx];
+      if (!mapped || mapped.start === undefined) return prompt;
+      insertOffset = mapped.start;
+    } else {
+      // 放在目标组最后一个剩余成员之后、闭合符号之前。
+      const lastRemaining = remainingTargetMembers[remainingTargetMembers.length - 1];
+      const remIdx = remainingIndexOf(lastRemaining);
+      const mapped = removedTokens[remIdx];
+      if (!mapped || mapped.end === undefined) return prompt;
+      insertOffset = mapped.end;
+    }
+  }
+
+  const { value: next } = insertPromptText(removedPrompt, insertOffset, addition);
+  return next === prompt ? prompt : next;
 };
 
 /** 数值权重保留最多十二位小数消除浮点尾差；NovelAI 支持负向权重，不设 0.1 下限。 */

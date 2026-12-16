@@ -14,7 +14,7 @@ import {
   Sparkles,
   Trash2,
   UserPlus,
-  Wand2,
+  WandSparkles,
   X,
 } from 'lucide-react';
 import type { PromptChain } from '../../types';
@@ -616,6 +616,8 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
           <div className="flex flex-wrap gap-1.5">
             <button
               type="button"
+              aria-label={t('添加角色锚点')}
+              aria-expanded={characterPickerOpen}
               onClick={() => setCharacterPickerOpen(open => !open)}
               className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${characterPickerOpen ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/50 dark:text-indigo-200' : 'border-gray-200/90 bg-white text-gray-700 hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-200'}`}
             >
@@ -624,6 +626,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
             </button>
             <button
               type="button"
+              aria-label={t('添加场景或道具锚点')}
               onClick={() => addAnchorToAiPage('scene')}
               className="inline-flex items-center gap-1 rounded-lg border border-gray-200/90 bg-white px-2.5 py-1 text-[11px] font-medium text-gray-700 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-200"
             >
@@ -633,6 +636,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
             {draft.dialogueMode !== 'clean-vector' && (
               <button
                 type="button"
+                aria-label={t('添加气泡锚点')}
                 onClick={() => addAnchorToAiPage('bubble')}
                 className="inline-flex items-center gap-1 rounded-lg border border-gray-200/90 bg-white px-2.5 py-1 text-[11px] font-medium text-gray-700 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-200"
               >
@@ -677,7 +681,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
 
           {aiPage.anchors.length === 0 ? (
             <p className="rounded-lg border border-dashed border-gray-200 px-3 py-3 text-center text-[11px] text-gray-400 dark:border-gray-700">
-              {t('暂无定位点，可点击 AI 编排或手动添加')}
+              {t('暂无定位点')}
             </p>
           ) : (
             <div className="space-y-1.5">
@@ -692,7 +696,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                     <div className="flex items-center gap-1.5">
                       <input
                         type="checkbox"
-                        aria-label={t('启用锚点')}
+                        aria-label={t('启用锚点 {0}：{1}', [idx + 1, anchor.label || t(ANCHOR_META[anchor.kind].label)])}
                         checked={anchor.enabled}
                         onClick={e => e.stopPropagation()}
                         onChange={e => onUpdateAiPage(cur => ({
@@ -701,13 +705,28 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                         }), true)}
                         className="rounded accent-indigo-600"
                       />
-                      <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${ANCHOR_META[anchor.kind].badgeClass}`}>
+                      <button
+                        type="button"
+                        aria-expanded={isExpanded}
+                        aria-pressed={isExpanded}
+                        aria-label={t('切换到锚点 {0}：{1}', [idx + 1, anchor.label || t(ANCHOR_META[anchor.kind].label)])}
+                        onClick={e => {
+                          e.stopPropagation();
+                          onSelect({ kind: 'ai-anchor', id: anchor.id });
+                        }}
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${ANCHOR_META[anchor.kind].badgeClass}`}
+                      >
                         {idx + 1} · {t(ANCHOR_META[anchor.kind].label)}
-                      </span>
+                      </button>
                       <input
                         type="text"
+                        aria-label={t('锚点 {0} 名称', [idx + 1])}
                         value={anchor.label}
-                        onClick={e => e.stopPropagation()}
+                        onFocus={() => onSelect({ kind: 'ai-anchor', id: anchor.id })}
+                        onClick={e => {
+                          e.stopPropagation();
+                          onSelect({ kind: 'ai-anchor', id: anchor.id });
+                        }}
                         onChange={e => onUpdateAiPage(cur => ({
                           ...cur,
                           anchors: cur.anchors.map(a => a.id === anchor.id ? { ...a, label: e.target.value } : a),
@@ -716,7 +735,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                       />
                       <button
                         type="button"
-                        aria-label={t('删除整页锚点')}
+                        aria-label={t('删除锚点 {0}：{1}', [idx + 1, anchor.label || t(ANCHOR_META[anchor.kind].label)])}
                         onClick={e => {
                           e.stopPropagation();
                           onUpdateAiPage(cur => ({
@@ -782,25 +801,18 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
             </span>
           </summary>
           <div className="space-y-2.5 border-t border-gray-200/70 px-2.5 pt-2.5 pb-2.5 dark:border-gray-800">
-            <div className="space-y-1.5">
-              <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-gray-800 dark:text-gray-100">
-                <input
-                  type="checkbox"
-                  checked={lockMode !== 'txt2img'}
-                  onChange={e => onUpdateAiPage(cur => ({
-                    ...cur,
-                    layoutLockMode: e.target.checked ? 'infill' : 'txt2img',
-                  }), true)}
-                  className="rounded accent-indigo-600"
-                />
-                <span>{t('严格按画布框线出图')}</span>
-              </label>
-              <p className="text-[10px] leading-relaxed text-gray-500 dark:text-gray-400">
-                {lockMode !== 'txt2img'
-                  ? t('按你画好的格线精准填充，斜切与叠框不跑形')
-                  : t('画布格与锚点仅作位置参考，具体分格与框线由 AI 自由发挥')}
-              </p>
-            </div>
+            <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-gray-800 dark:text-gray-100">
+              <input
+                type="checkbox"
+                checked={lockMode !== 'txt2img'}
+                onChange={e => onUpdateAiPage(cur => ({
+                  ...cur,
+                  layoutLockMode: e.target.checked ? 'infill' : 'txt2img',
+                }), true)}
+                className="rounded accent-indigo-600"
+              />
+              <span>{t('严格按画布框线出图')}</span>
+            </label>
 
             {isLocked && (
               <div className="grid grid-cols-2 gap-1.5">
@@ -987,7 +999,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                 aria-pressed={Boolean(inpaintDraft)}
                 className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition disabled:opacity-50 ${inpaintDraft ? 'border-rose-500 bg-rose-50 text-rose-700 dark:border-rose-500 dark:bg-rose-950/50 dark:text-rose-200' : 'border-gray-200 bg-white text-gray-700 hover:border-rose-400 hover:text-rose-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200'}`}
               >
-                <Wand2 className="h-3.5 w-3.5 text-rose-500" />
+                <WandSparkles className="h-3.5 w-3.5 text-rose-500" />
                 <span>{inpaintDraft ? t('重绘模式中') : t('单格局部重绘')}</span>
               </button>
             </div>
@@ -1049,7 +1061,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
             {inpaintDraft && (
               <div className="space-y-2.5 rounded-xl border border-rose-200/80 bg-rose-50/30 p-2.5 dark:border-rose-900/60 dark:bg-rose-950/20">
                 <div className="space-y-1">
-                  <span className="block text-[11px] font-medium text-gray-600 dark:text-gray-300">{t('快选目标格（或直接在画布拖红框）')}</span>
+                  <span className="block text-[11px] font-medium text-gray-600 dark:text-gray-300">{t('目标格')}</span>
                   <div className="flex flex-wrap gap-1">
                     {aiPage.guidePanels.map((gp, idx) => (
                       <button
@@ -1107,6 +1119,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                     <div className="flex gap-1">
                       <button
                         type="button"
+                        aria-label={t('添加重绘角色锚点')}
                         onClick={() => onUpdateInpaintDraft(cur => ({
                           ...cur,
                           anchors: [...cur.anchors, {
@@ -1126,6 +1139,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                       </button>
                       <button
                         type="button"
+                        aria-label={t('添加重绘物件锚点')}
                         onClick={() => onUpdateInpaintDraft(cur => ({
                           ...cur,
                           anchors: [...cur.anchors, {
@@ -1191,7 +1205,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                   onClick={onRunInpaint}
                   className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-rose-500 disabled:opacity-50"
                 >
-                  {inpaintingAiPage ? <InlineSpinner className="h-3.5 w-3.5 text-white" /> : <Wand2 className="h-3.5 w-3.5" />}
+                  {inpaintingAiPage ? <InlineSpinner className="h-3.5 w-3.5 text-white" /> : <WandSparkles className="h-3.5 w-3.5" />}
                   <span>{inpaintingAiPage ? (aiGenerationStageText || t('局部重绘中…')) : t('重绘选中区域')}</span>
                 </button>
               </div>

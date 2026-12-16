@@ -11,7 +11,7 @@ const unwrapToken = (raw, start = 0, group) => {
   const tokenEnd = leading >= 0 ? tokenStart + value.length : start + raw.length;
   value = value.replace(/^[{\[\s]+/, '').replace(/[}\]\s]+$/, '').trim();
   value = value.replace(/^\{+([\s\S]*?)\}+$/, '$1').replace(/^\[+([\s\S]*?)\]+$/, '$1').trim();
-  value = value.replace(/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)::\s*/, '').replace(/\s*::$/, '').trim();
+  value = value.replace(/^(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+))?::\s*/, '').replace(/\s*::$/, '').trim();
   value = value.replace(/^\(([\s\S]*?)(?::\s*[+-]?(?:\d+(?:\.\d+)?|\.\d+))\)$/, '$1').trim();
   value = value.replace(/^\(([\s\S]*)\)$/, '$1').trim();
   const artistPrefix = /^artists?\s*:\s*/i.test(value);
@@ -20,10 +20,16 @@ const unwrapToken = (raw, start = 0, group) => {
   return { displayTag: value, lookupTag: normalizeTagQuery(value), start: tokenStart, end: tokenEnd, ...(artistPrefix ? { artistPrefix: true } : {}), ...metadata };
 };
 
+const isMeaningfulTag = value => Boolean(value) && (
+  /[\p{L}\p{N}]/u.test(value)
+  || (!/^[:{}[\]()\s,，|]+$/.test(value) && !/^[-._@]$/.test(value))
+  || /^[:;][)(/|\\<>]+$/.test(value)
+);
+
 const parseSegment = (prompt, rawStart, rawEnd, group) =>
   [...prompt.slice(rawStart, rawEnd).matchAll(/[^,，\n|]+/g)].flatMap(match => {
     const token = unwrapToken(match[0], rawStart + match.index, group);
-    return token.lookupTag && /[\p{L}\p{N}]/u.test(token.lookupTag) ? [token] : [];
+    return isMeaningfulTag(token.lookupTag) ? [token] : [];
   });
 
 export const parsePromptTags = prompt => {
@@ -86,10 +92,31 @@ export const parsePromptTags = prompt => {
   for (let i = 0; i < prompt.length; i += 1) {
     const char = prompt[i];
     if (char === ':' && prompt[i + 1] === ':' && numericStart >= 0) {
-      flush(i + 2, numericStart + 2, i);
-      segmentStart = i + 2;
-      numericStart = -1;
-      i += 1;
+      // 若当前数值组内部已过分隔符，且紧贴 :: 之前是纯数字、:: 之后紧跟正文，说明前一组漏写闭合 ::，此处是下一组新权重的开头。
+      const innerSlice = prompt.slice(numericStart + 2, i);
+      const lastDelim = Math.max(
+        innerSlice.lastIndexOf(','),
+        innerSlice.lastIndexOf('，'),
+        innerSlice.lastIndexOf('\n'),
+        innerSlice.lastIndexOf('|'),
+      );
+      const candidateWeight = lastDelim >= 0 ? innerSlice.slice(lastDelim + 1).trim() : '';
+      const afterColons = prompt.slice(i + 2);
+      const looksLikeNewWeight = lastDelim >= 0
+        && /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(candidateWeight)
+        && /^\s*[^,，\n|\s]/.test(afterColons);
+      if (looksLikeNewWeight) {
+        const splitAt = numericStart + 2 + lastDelim;
+        flush(splitAt, numericStart + 2, splitAt);
+        segmentStart = splitAt + 1;
+        numericStart = i;
+        i += 1;
+      } else {
+        flush(i + 2, numericStart + 2, i);
+        segmentStart = i + 2;
+        numericStart = -1;
+        i += 1;
+      }
     } else if (char === ':' && prompt[i + 1] === ':' && numericStart < 0) {
       const prefix = prompt.slice(segmentStart, i).trim();
       if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(prefix)) numericStart = i;

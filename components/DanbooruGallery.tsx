@@ -17,13 +17,12 @@ import { IMPORT_SESSION_KEY, PendingImportData, type BaseImageImport } from '../
 import { Inspiration, NAIParams, User, type ImageEditOperation } from '../types';
 import { mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { useStaleGuard } from './useStaleGuard';
-import { EmptyState, IconButton, PageSpinner, ToolbarButton, ToolbarSearch, WorkspaceChrome, WorkspaceToolbar } from './DesignSystem';
+import { EmptyState, IconButton, InlineSpinner, PageSpinner, ToolbarButton, ToolbarSearch, WorkspaceChrome, WorkspaceToolbar } from './DesignSystem';
 import { ToolbarCountBadge } from './ToolbarCountBadge';
 import { ListJumpButton } from './ListJumpButton';
 import { DetailSidePanel, DetailImageStage, TagChipGroup } from './DetailPanel';
 import { ExternalImageTools } from './ExternalImageTools';
 import { ImageTaggerPanel } from './ImageTaggerPanel';
-import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { FilterPanelFooter, FilterToggleButton, TOOLBAR_FIELD_CLASS, TOOLBAR_LABEL_CLASS, TOOLBAR_MENU_CLASS, ToolbarPopover } from './ToolbarPopover';
 import { useMobileHistoryLayer } from './MobileUI';
 import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
@@ -82,6 +81,9 @@ type DanbooruSort = 'rank' | 'score' | 'favcount' | 'latest';
 type DanbooruRating = 'all' | 'g' | 's' | 'q' | 'e';
 type DanbooruRatio = 'all' | 'portrait' | 'landscape' | 'square';
 
+const getDanbooruHistoryKey = (item: { id: string }) => item.id;
+const getDanbooruPostKey = (post: DanbooruPost) => String(post.id);
+
 export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, selectionFocusEnabled = true, notify, onNavigateToPlayground, onRefreshInspiration }) => {
   useLanguage();
   const imageDisplay = useMobileImageDisplayPreferences('danbooru');
@@ -103,6 +105,7 @@ export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, select
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(active);
+  const [isAppending, setIsAppending] = useState(false);
   const [error, setError] = useState('');
   const retryLoad = useRef<(() => Promise<void>) | null>(null);
   const [appendError, setAppendError] = useState('');
@@ -163,6 +166,8 @@ export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, select
     nextPagePrefetchRef.current?.controller.abort();
     nextPagePrefetchRef.current = null;
     prewarm.current?.cancel();
+    appendingRef.current = false;
+    setIsAppending(false);
   };
 
   // 记录足迹
@@ -279,6 +284,7 @@ export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, select
   };
 
   // 排行榜与名额不足的 solo 查询在本地筛选；边界与普通搜索的上游条件一致。
+  const hasLocalFilter = !showHistory && (rating !== 'all' || ratio !== 'all' || soloOnly);
   const displayedItems = useMemo(() => {
     if (showHistory) return items;
     return items.filter(post => matchesDanbooruImageFilters(post, { rating, ratio, subject: soloOnly ? 'solo' : 'all' }));
@@ -290,6 +296,7 @@ export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, select
     const beforeQuery = queryRef.current;
     const beforeSeq = loadSeqRef.current;
     appendingRef.current = true;
+    setIsAppending(true);
     setAppendError('');
     try {
       // 优先消费投机预取的下一页（预取失败则回退正常请求）
@@ -313,7 +320,10 @@ export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, select
       setAppendError(message);
       notify(message, 'error');
     } finally {
-      appendingRef.current = false;
+      if (loadGuard.isCurrent(beforeSeq)) {
+        appendingRef.current = false;
+        setIsAppending(false);
+      }
     }
   };
 
@@ -334,7 +344,7 @@ export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, select
   // 追加完成后若哨兵仍在视口（用户停在底部/快速滚动）会立即再触发，
   // 实现不间断连续加载；内容增长使哨兵移出视口后自然停止。
   const appendSentinelRef = useRef<HTMLDivElement>(null);
-  useGalleryLoadMore(scrollRef, appendSentinelRef, active && !showHistory && hasMore && !loading && !error && !appendError, () => { void appendNextPage(); }, '1200px 0px', page);
+  useGalleryLoadMore(scrollRef, appendSentinelRef, active && !showHistory && hasMore && !loading && !isAppending && !error && !appendError, () => { void appendNextPage(); }, hasLocalFilter ? '2400px 0px' : '1200px 0px', page);
 
   // 瀑布流（masonry 布局时）：真实宽高比完整显示，最短列分配互相补齐。
   const masonryColumns = useMasonryColumnCount(imageDisplay, undefined, galleryContentRef, undefined, false, Boolean(selected));
@@ -347,6 +357,7 @@ export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, select
     const imageHeight = Math.max(1, columnWidth) / Math.max(0.1, getPostRatio(post));
     return imageHeight + (frostedCaption ? 2 : 52);
   }, [frostedCaption]);
+  const estimateDanbooruHistoryHeight = React.useCallback((_item: unknown, columnWidth: number) => columnWidth * 1.5 + (frostedCaption ? 2 : 52), [frostedCaption]);
 
   const renderHistoryCard = (item: GalleryHistoryItem) => (
     <PressRevealSurface as="article" key={item.id} style={{ contentVisibility: 'visible' }} data-gallery-work-id={item.sourceId} className={`appearance-group mobile-gallery-item gallery-image-card group relative flex-col overflow-hidden rounded-lg border bg-white transition-[filter,box-shadow,border-color] duration-150 dark:bg-gray-800 ${selectionFocusEnabled && selectedId !== null && selectedId !== Number(item.sourceId) ? 'brightness-[.7]' : ''} ${selectedId === Number(item.sourceId) ? 'border-indigo-500 ring-2 ring-indigo-500' : 'border-gray-200 dark:border-gray-700 hover:border-indigo-500'}`}>
@@ -563,8 +574,8 @@ export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, select
                   stableColumns
                   items={historyItems}
                   columns={masonryColumns}
-                  getItemKey={item => item.id}
-                  estimateItemHeight={(_item, columnWidth) => columnWidth * 1.5 + (frostedCaption ? 2 : 52)}
+                  getItemKey={getDanbooruHistoryKey}
+                  estimateItemHeight={estimateDanbooruHistoryHeight}
                   renderItem={renderHistoryCard}
                 />
               ) : (
@@ -583,7 +594,7 @@ export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, select
                 stableColumns
                 items={displayedItems}
                 columns={masonryColumns}
-                getItemKey={post => String(post.id)}
+                getItemKey={getDanbooruPostKey}
                 estimateItemHeight={estimateDanbooruCardHeight}
                 renderItem={renderDanbooruCard}
               />
@@ -592,16 +603,21 @@ export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, select
                 {displayedItems.map(renderDanbooruCard)}
               </div>
             )
-          ) : !loading && !error && (
-            <EmptyState className="min-h-72 py-10" icon={<Search className="h-8 w-8" />} title={t("没有找到匹配图片")} hint={t("请尝试放宽筛选条件或更换搜索词。")} />
-          )}
+          ) : !loading && !error && (isAppending ? (
+            <div className="flex min-h-72 items-center justify-center py-10">
+              <InlineSpinner label={t('正在加载更多…')} />
+            </div>
+          ) : (
+            <EmptyState className="min-h-72 py-10" icon={<Search className="h-8 w-8" />} title={t("没有找到匹配图片")} />
+          ))}
 
           {!showHistory && !error && (!loading || displayedItems.length > 0) && (
             <div className="mt-5 flex flex-col items-center gap-3 pb-4">
               <div ref={appendSentinelRef} className="h-1 w-full" aria-hidden="true" />
+              {isAppending && displayedItems.length > 0 && <InlineSpinner label={t('正在加载更多…')} className="text-xs" />}
               {appendError && <div role="alert" className="flex items-center gap-2 text-xs text-red-600 dark:text-red-300"><span>{appendError}</span><ToolbarButton onClick={() => void appendNextPage()}>{t('重试加载')}</ToolbarButton></div>}
               {hasMore
-                ? <ToolbarButton onClick={() => void appendNextPage()} disabled={loading}>{t('加载更多')}</ToolbarButton>
+                ? <ToolbarButton onClick={() => void appendNextPage()} disabled={loading || isAppending}>{t('加载更多')}</ToolbarButton>
                 : <span className="text-xs text-gray-500">{t('已全部加载')}</span>}
             </div>
           )}
@@ -636,8 +652,8 @@ export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, select
               <TagChipGroup chips={selected.tags[category].map(tag => ({ label: tag.replaceAll('_', ' '), onClick: () => { setInput(tag); void handleApplyFilter({ inputVal: tag }); } }))} />
                 </section>)}
               </>} />
-            {reverseOpen && <ImagePreviewPortal><ImageTaggerPanel contextual open onClose={() => setReverseOpen(false)} notify={notify}
-              imageUrl={selected.sampleUrl ? getMobileOriginalUrl(selected.sampleUrl) : undefined} /></ImagePreviewPortal>}
+            {reverseOpen && <ImageTaggerPanel contextual open onClose={() => setReverseOpen(false)} notify={notify}
+              imageUrl={selected.sampleUrl ? getMobileOriginalUrl(selected.sampleUrl) : undefined} />}
           </div> : <div className="flex h-full items-center justify-center px-8 text-center text-sm text-gray-400">{t("选择作品")}</div>}
         </DetailSidePanel>
       </div>

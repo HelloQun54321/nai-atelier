@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, type RefObject } from 'react';
+import { isSidebarTransitioning, subscribeSidebarTransition } from '../services/sidebarTransition';
 
 // 按实际像素距离生成圆角矩形法线；宽工具栏的边缘不能随整张贴图拉宽。
 export const createGlassDisplacementMap = (width: number, height: number, radius: number) => {
@@ -31,7 +32,19 @@ export const useGlassRefraction = (ref: RefObject<HTMLElement | null>) => {
     if (!element || typeof CSS === 'undefined' || !CSS.supports?.('backdrop-filter', 'url("#nai-glass-lens")')) return;
     const root = document.documentElement;
     let svg: SVGSVGElement | undefined, geometry = '';
-    const clear = () => { svg?.remove(); svg = undefined; geometry = ''; element.style.removeProperty('--nai-glass-contour'); };
+    let resizeTimer: number | null = null;
+    let deferredForSidebar = false;
+    const cancelPendingResize = () => {
+      if (resizeTimer !== null) {
+        window.clearTimeout(resizeTimer);
+        resizeTimer = null;
+      }
+      deferredForSidebar = false;
+    };
+    const clear = () => {
+      cancelPendingResize();
+      svg?.remove(); svg = undefined; geometry = ''; element.style.removeProperty('--nai-glass-contour');
+    };
     const update = () => {
       if (root.dataset.themeMaterial !== 'glass' || root.dataset.themeRefraction !== 'true') { clear(); return; }
       const width = element.offsetWidth, height = element.offsetHeight;
@@ -60,10 +73,30 @@ export const useGlassRefraction = (ref: RefObject<HTMLElement | null>) => {
       }
       svg?.querySelector('feDisplacementMap')?.setAttribute('scale', getComputedStyle(root).getPropertyValue('--nai-glass-refraction').trim());
     };
+    const onResize = () => {
+      // 首次从 0 尺寸展开立即生成；后续尺寸变化防抖，避免拖动或侧栏过渡每帧在主线程编 PNG。
+      if (!geometry) { update(); return; }
+      if (isSidebarTransitioning()) {
+        if (resizeTimer !== null) { window.clearTimeout(resizeTimer); resizeTimer = null; }
+        deferredForSidebar = true;
+        return;
+      }
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
+        resizeTimer = null;
+        update();
+      }, 120);
+    };
     update();
-    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update); resize?.observe(element);
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(onResize); resize?.observe(element);
+    const unsubscribeSidebar = subscribeSidebarTransition(active => {
+      if (!active && deferredForSidebar) {
+        deferredForSidebar = false;
+        update();
+      }
+    });
     const theme = new MutationObserver(update);
     theme.observe(root, { attributes: true, attributeFilter: ['class', 'style', 'data-theme-material', 'data-theme-refraction'] });
-    return () => { resize?.disconnect(); theme.disconnect(); clear(); };
+    return () => { unsubscribeSidebar(); resize?.disconnect(); theme.disconnect(); clear(); };
   }, [id, ref]);
 };

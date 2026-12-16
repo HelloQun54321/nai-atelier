@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join, resolve, sep } from 'node:path';
-import { mkdtemp, writeFile, readdir, rm, readFile, mkdir } from 'node:fs/promises';
+import { mkdtemp, writeFile, readdir, rm, readFile, mkdir, utimes } from 'node:fs/promises';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir, platform } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
@@ -32,6 +33,42 @@ test('启动依赖检查实际 CLI，缺失时遵循锁文件且不指定包名�
     assert.equal(files.get(join(root, 'package.json')), manifest);
     if (fixture.files.includes(lock)) assert.equal(files.get(lock), locked);
     assert.ok(commands.every(command => !command.includes('wrangler') && !command.includes('--save-dev')));
+  }
+});
+
+test('启动增量构建判断忽略 public/tag-data 变动，但仍响应其他静态资源更新', async () => {
+  const source = await readFile(new URL('../../scripts/local-server.mjs', import.meta.url), 'utf8');
+  const body = source.slice(source.indexOf('const BUILD_OUTPUTS ='), source.indexOf('/** 清理历史 wrangler'));
+  const root = await mkdtemp(join(tmpdir(), 'nai-needs-build-'));
+  try {
+    await mkdir(join(root, 'dist'), { recursive: true });
+    await mkdir(join(root, 'public', 'tag-data'), { recursive: true });
+    await mkdir(join(root, 'public', 'tag-data.staging'), { recursive: true });
+    await writeFile(join(root, 'public', 'app-icon.png'), 'icon');
+    await writeFile(join(root, 'dist', 'index.html'), 'html');
+    await writeFile(join(root, 'dist', '_worker.js'), 'worker');
+    const past = new Date(Date.now() - 60_000);
+    const built = new Date(Date.now() - 30_000);
+    const future = new Date(Date.now() + 10_000);
+    await utimes(join(root, 'public', 'app-icon.png'), past, past);
+    await utimes(join(root, 'dist', 'index.html'), built, built);
+    await utimes(join(root, 'dist', '_worker.js'), built, built);
+    // 模拟词库更新与原子替换同时刷新 tag-data、staging 与 public 目录本身时间戳。
+    await writeFile(join(root, 'public', 'tag-data', 'manifest.json'), '{"count":1}');
+    await writeFile(join(root, 'public', 'tag-data.staging', 'tmp.json'), '{}');
+    await utimes(join(root, 'public', 'tag-data', 'manifest.json'), future, future);
+    await utimes(join(root, 'public', 'tag-data.staging', 'tmp.json'), future, future);
+    await utimes(join(root, 'public'), future, future);
+
+    const needsBuild = new Function('APP_ROOT', 'join', 'existsSync', 'statSync', 'readdirSync', `${body}; return needsBuild;`)(root, join, existsSync, statSync, readdirSync);
+    assert.equal(needsBuild(), false);
+
+    await writeFile(join(root, 'public', 'app-icon.png'), 'icon-v2');
+    await utimes(join(root, 'public', 'app-icon.png'), future, future);
+    assert.equal(needsBuild(), true);
+  } finally {
+    assert.ok(resolve(root).startsWith(resolve(tmpdir()) + sep + 'nai-needs-build-'));
+    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -345,4 +382,58 @@ test('真实构建期间可快速合并第二次启动，构建失败释放占�
     assert.ok(resolve(root).startsWith(resolve(tmpdir()) + sep + 'nai-launcher-build-'));
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('热唤起：服务已运行且代码签名一致时直接复用不重启；签名变化或 --restart 时照常重启', async () => {
+  const occupied = () => Promise.reject(Object.assign(new Error('in use'), { code: 'EADDRINUSE' }));
+  const response = payload => ({ ok: true, json: async () => payload });
+  const runningIdentity = { app: 'nai-atelier-local-launcher', projectDir, pid: 4321, phase: 'running', signature: 'v1:100:200' };
+
+  let stops = 0;
+  let reused = 0;
+  const reusedResult = await prepareLocalServerLaunch(projectDir, {
+    reserve: occupied,
+    fetchImpl: async () => response(runningIdentity),
+    restart: async () => { stops++; return 4321; },
+    portBusy: async () => true,
+    reuseIfUnchanged: true,
+    expectedSignature: 'v1:100:200',
+    onReuse: () => { reused++; },
+    log: () => {},
+  });
+  assert.equal(reusedResult, null);
+  assert.equal(stops, 0);
+  assert.equal(reused, 1);
+
+  const guard = { close: async () => {} };
+  let reserveCalls = 0;
+  const changedResult = await prepareLocalServerLaunch(projectDir, {
+    reserve: () => { reserveCalls++; return reserveCalls === 1 ? occupied() : Promise.resolve(guard); },
+    fetchImpl: async () => response(runningIdentity),
+    restart: async () => { stops++; return 4321; },
+    portBusy: async () => false,
+    reuseIfUnchanged: true,
+    expectedSignature: 'v1:100:999',
+    onReuse: () => { reused++; },
+    log: () => {},
+  });
+  assert.equal(changedResult, guard);
+  assert.equal(stops, 1);
+  assert.equal(reused, 1);
+
+  reserveCalls = 0;
+  const forcedResult = await prepareLocalServerLaunch(projectDir, {
+    reserve: () => { reserveCalls++; return reserveCalls === 1 ? occupied() : Promise.resolve(guard); },
+    fetchImpl: async () => response(runningIdentity),
+    restart: async () => { stops++; return 4321; },
+    portBusy: async () => false,
+    reuseIfUnchanged: true,
+    expectedSignature: 'v1:100:200',
+    forceRestart: true,
+    onReuse: () => { reused++; },
+    log: () => {},
+  });
+  assert.equal(forcedResult, guard);
+  assert.equal(stops, 2);
+  assert.equal(reused, 1);
 });

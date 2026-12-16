@@ -11,7 +11,7 @@ export const THEME_DETAIL_NUMBERS = {
   panelRadius: [0, 36, 16, 1],
   cardRadius: [0, 32, 16, 1],
   spacing: [.2, .3, .25, .005],
-  toolbarHeight: [44, 72, 56, 1],
+  toolbarHeight: [40, 72, 46, 1],
   chromeInset: [0, 16, 0, 1],
   blur: [0, 40, 22, 1],
   saturation: [100, 200, 130, 5],

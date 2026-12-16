@@ -119,7 +119,7 @@ const setStatus = (message, state = '') => {
   if (node) { node.textContent = message; node.title = message; node.dataset.state = state; }
   const badge = document.querySelector('.npm-bridge-summary-status');
   if (badge) {
-    badge.textContent = state === 'working' ? '同步中' : state === 'success' ? '已核对' : state === 'error' ? '需处理' : state === 'pending' ? '待确认' : '待连接';
+    badge.textContent = state === 'working' ? '同步中' : state === 'success' ? '已核对' : state === 'refresh' ? '请刷新' : state === 'error' ? '需处理' : state === 'pending' ? '待确认' : '待连接';
     badge.title = message; badge.dataset.state = state;
   }
 };
@@ -700,8 +700,14 @@ const readBaiBaiVibes = async (bridgeSettings, { force = false } = {}) => {
         }
         if (!rawData || typeof rawData !== 'object' || !rawData.encodings || typeof rawData.encodings !== 'object') continue;
         const encodings = {};
+        let firstEncodingText = '';
+        let firstEncodingInfo = 1;
         for (const [modelKey, enc] of Object.entries(rawData.encodings)) {
           if (typeof enc?.encoding === 'string' && enc.encoding) {
+            if (!firstEncodingText) {
+              firstEncodingText = enc.encoding;
+              firstEncodingInfo = typeof enc.infoExtracted === 'number' ? enc.infoExtracted : 1;
+            }
             encodings[modelKey] = {
               [VIBE_ENCODING_KEY]: {
                 encoding: enc.encoding,
@@ -710,25 +716,25 @@ const readBaiBaiVibes = async (bridgeSettings, { force = false } = {}) => {
             };
           }
         }
-        if (!Object.keys(encodings).length) continue;
+        if (!firstEncodingText) continue;
         const cleanImage = String(rawData.image || '').replace(/^data:image\/[^;]+;base64,/i, '');
-        let sourceHash = cleanImage ? await canonicalVibeHash({ image: cleanImage }) : '';
-        if (!/^[a-f0-9]{64}$/.test(sourceHash)) {
-          sourceHash = await hashText(vibe.fingerprint || baiBaiVibeFingerprint(rawData.encodings));
-        }
-        const firstEnc = Object.values(rawData.encodings)[0];
+        const imageHash = cleanImage ? await canonicalVibeHash({ image: cleanImage }) : '';
+        const hasValidImage = /^[a-f0-9]{64}$/.test(imageHash);
+        // 与 NovelAI .naiv4vibe 规范对齐：有原图时 type='image' 且 id 为原图哈希；纯编码时 type='encoding' 且 id 为首条编码文本哈希。
+        const docType = hasValidImage ? 'image' : 'encoding';
+        const sourceHash = hasValidImage ? imageHash : await hashText(firstEncodingText);
         const document = {
           identifier: 'novelai-vibe-transfer',
           version: 1,
-          type: 'encoding',
-          image: cleanImage,
+          type: docType,
+          image: hasValidImage ? cleanImage : '',
           thumbnail: String(rawData.thumbnail || ''),
           id: sourceHash,
           encodings,
           name: String(vibe.name || '导入的 Vibe'),
           importInfo: {
             model: Object.keys(encodings)[0] || 'v4-5full',
-            information_extracted: typeof firstEnc?.infoExtracted === 'number' ? firstEnc.infoExtracted : 1,
+            information_extracted: firstEncodingInfo,
             strength: Number.isFinite(Number(vibe.strength)) ? Number(vibe.strength) : 0.6,
           },
         };
@@ -985,7 +991,7 @@ async function syncChatu8({ quiet = false, manual = !quiet } = {}) {
   const status = await statusResponse.json().catch(() => ({}));
   if (!statusResponse.ok) throw new Error(status.error || `连接器返回 ${statusResponse.status}`);
   if (status.enabled !== true) {
-    return { active: false, message: '智慧姬同步已关闭，请在 Atelier 设置中开启。', state: 'idle' };
+    return { active: false, message: '智绘姬同步已关闭，请在 Atelier 设置中开启。', state: 'idle' };
   }
   const currentSignature = stSyncSignature();
   const localChanged = !lastStSignature || currentSignature !== lastStSignature;
@@ -1012,7 +1018,7 @@ async function syncChatu8({ quiet = false, manual = !quiet } = {}) {
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || `连接器返回 ${response.status}`);
   if (result.enabled !== true) {
-    return { active: false, message: '智慧姬同步已关闭，本次同步已停止。', state: 'idle' };
+    return { active: false, message: '智绘姬同步已关闭，本次同步已停止。', state: 'idle' };
   }
   const receipts = [];
   const appliedArtists = await applyArtists(result.artists || [], receipts);
@@ -1124,7 +1130,7 @@ async function syncBaiBai({ quiet = false, manual = !quiet } = {}) {
   const summary = counts
     ? `导入 ${counts.created} · 更新 ${counts.updated}${manual ? ` · 接收确认 ${confirmed}${pending ? ` · 待确认 ${pending}` : ''}` : ' · 只读核对'} · Vibe ${vibeData.all.size} · 历史 ${historyCount}${refreshHint}`
     : `同步完成：Vibe ${vibeData.all.size} · 历史 ${historyCount}${refreshHint}`;
-  const state = pending ? 'pending' : wroteBack ? 'pending' : (result.artistSnapshotComplete === true || !manual) ? 'success' : 'pending';
+  const state = pending ? 'pending' : wroteBack ? 'refresh' : (result.artistSnapshotComplete === true || !manual) ? 'success' : 'pending';
   return { active: true, wroteBack, message: summary, state };
 }
 
@@ -1139,12 +1145,12 @@ async function syncNow({ quiet = false, manual = !quiet } = {}) {
   syncing = true;
   const button = document.querySelector('.npm-bridge-sync');
   if (button) button.disabled = true;
-  if (!quiet) setStatus(hasChatu8 && hasBaiBai ? '正在同步智慧姬与柏宝绘…' : hasBaiBai ? '柏宝绘同步：正在检查开关…' : '智慧姬同步：正在检查开关…', 'working');
+  if (!quiet) setStatus(hasChatu8 && hasBaiBai ? '正在同步智绘姬与柏宝绘…' : hasBaiBai ? '柏宝绘同步：正在检查开关…' : '智绘姬同步：正在检查开关…', 'working');
   try {
     const outcomes = [];
     if (hasChatu8) {
       const outcome = await syncChatu8({ quiet, manual });
-      outcomes.push({ name: '智慧姬', ...outcome });
+      outcomes.push({ name: '智绘姬', ...outcome });
     }
     if (hasBaiBai) {
       const outcome = await syncBaiBai({ quiet, manual });
@@ -1154,7 +1160,7 @@ async function syncNow({ quiet = false, manual = !quiet } = {}) {
     const activeOutcomes = outcomes.filter(item => item.active);
     if (!activeOutcomes.length) {
       if (outcomes.length === 1) setStatus(outcomes[0].message, outcomes[0].state);
-      else setStatus('智慧姬与柏宝绘同步均已关闭，请在 Atelier 设置中开启。', 'idle');
+      else setStatus('智绘姬与柏宝绘同步均已关闭，请在 Atelier 设置中开启。', 'idle');
     } else if (activeOutcomes.length === 1 && outcomes.length === 1) {
       setStatus(activeOutcomes[0].message, activeOutcomes[0].state);
     } else {
@@ -1178,9 +1184,9 @@ async function syncNow({ quiet = false, manual = !quiet } = {}) {
 const panelTitle = () => {
   const hasChatu8 = Boolean(chatu8());
   const hasBaiBai = Boolean(baibai());
-  if (hasChatu8 && hasBaiBai) return '智慧姬 / 柏宝绘同步';
+  if (hasChatu8 && hasBaiBai) return '智绘姬 / 柏宝绘同步';
   if (hasBaiBai && !hasChatu8) return '柏宝绘同步';
-  return '智慧姬同步';
+  return '智绘姬同步';
 };
 
 const renderSettings = () => {

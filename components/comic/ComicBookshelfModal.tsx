@@ -223,10 +223,12 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
             <h2 className="text-sm font-bold text-gray-900 dark:text-gray-100">
               {viewMode === 'reader' ? `${t('整话阅读')} · ${selectedBook.title}` : t('漫画书架')}
             </h2>
-            <span className={`hidden items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium sm:inline-flex ${syncedToServer ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300' : 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'}`}>
-              <span className={`h-1.5 w-1.5 rounded-full ${syncedToServer ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-              {syncedToServer ? t('D1 已同步 · 回收站引用受保护') : t('本地暂存（重启后端后自动同步 D1）')}
-            </span>
+            {!syncedToServer && (
+              <span className="hidden items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:bg-amber-950/50 dark:text-amber-300 sm:inline-flex">
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                {t('仅本地暂存')}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -418,7 +420,7 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-bold text-gray-800 dark:text-gray-100">{selectedBook.title}</h3>
-                  <p className="text-[11px] text-gray-400">{t('共 {0} 页 · 拖拽排序', [selectedBook.pages.length])}</p>
+                  <p className="text-[11px] text-gray-400">{t('共 {0} 页', [selectedBook.pages.length])}</p>
                 </div>
                 <div className="flex items-center gap-1.5">
                   {onOpenInsertPage && (

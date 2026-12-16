@@ -90,7 +90,7 @@ export const AnlasBalanceBar: React.FC<AnlasBalanceBarProps> = ({ collapsed = fa
         </dl>
       )}
       {balanceKnown && <dl className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-micro text-gray-500 dark:text-gray-400"><dt>{t(gateway ? '成员分配 / Paid' : "订阅赠送 / Paid")}</dt><dd className="tabular-nums">{balance!.fixedTrainingStepsLeft.toLocaleString(getLanguage())} / {balance!.purchasedTrainingSteps.toLocaleString(getLanguage())}</dd></dl>}
-      <p className="mt-2 text-micro text-gray-500 dark:text-gray-400">{gatewayManaged ? t('可用点数由成员网关管理') : t(!info ? '本地预算 ≠ 账号余额' : gateway ? "本地预算 ≠ 网关余额" : "本地预算 ≠ 官方余额")}</p>
+      {gatewayManaged && <p className="mt-2 text-micro text-gray-500 dark:text-gray-400">{t('可用点数由成员网关管理')}</p>}
       {error && <p role="status" className="mt-2 break-words text-xs text-amber-600 dark:text-amber-400">{total === null ? t("余额未知") : t("显示上次余额")}：{t(error)}</p>}
     </section>
   );
@@ -99,7 +99,7 @@ export const AnlasBalanceBar: React.FC<AnlasBalanceBarProps> = ({ collapsed = fa
     <button type="button" onClick={refreshAll} disabled={loading} title={title}
       aria-label={refreshLabel}
       aria-busy={loading}
-      className={`flex w-full cursor-pointer select-none items-center border-b border-gray-200 text-left outline-none transition hover:bg-gray-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 disabled:cursor-wait dark:border-gray-800/80 dark:hover:bg-gray-800/70 ${collapsed ? 'h-[60px] justify-center px-0' : 'h-11 justify-between gap-2 px-3'} ${className}`}>
+      className={`flex w-full cursor-pointer select-none items-center overflow-hidden border-b border-gray-200 text-left outline-none transition-[height,background-color] duration-200 hover:bg-gray-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 disabled:cursor-wait dark:border-gray-800/80 dark:hover:bg-gray-800/70 ${collapsed ? 'h-[60px] justify-center px-0' : 'h-11 justify-between gap-2 px-3'} ${className}`}>
       <span className={collapsed ? 'flex min-w-0 flex-col items-center gap-1' : 'contents'} aria-hidden="true">
         <span className={`flex shrink-0 items-center ${collapsed ? '' : 'gap-1.5'}`}>
           <span className="relative flex shrink-0 text-indigo-600 dark:text-indigo-300">

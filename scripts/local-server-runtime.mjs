@@ -106,28 +106,44 @@ export const restartOwnedLocalServer = async (projectDir, { fetchImpl = fetch, e
 };
 
 /** 内核持有的启动占位从构建前持续到退出，进程崩溃也不会留下文件锁。 */
-export const reserveLocalLauncher = async (projectDir, port = LOCAL_LAUNCHER_PORT) => {
+export const reserveLocalLauncher = async (projectDir, port = LOCAL_LAUNCHER_PORT, { initialSignature = '' } = {}) => {
   let phase = 'starting';
+  let signature = initialSignature;
   const server = createServer((req, res) => {
     res.setHeader('Connection', 'close');
     res.setHeader('Cache-Control', 'no-store');
     if (req.method !== 'GET' || req.url !== launcherPath) { res.writeHead(404).end(); return; }
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.end(JSON.stringify({ app: launcherMarker, projectDir: resolve(projectDir), pid: process.pid, phase }));
+    res.end(JSON.stringify({ app: launcherMarker, projectDir: resolve(projectDir), pid: process.pid, phase, ...(signature ? { signature } : {}) }));
   });
   await new Promise((ready, reject) => {
     server.once('error', reject);
     server.listen({ port, host: '127.0.0.1', exclusive: true }, ready);
   });
   return {
-    markRunning: () => { phase = 'running'; },
+    markRunning: nextSignature => {
+      phase = 'running';
+      if (typeof nextSignature === 'string' && nextSignature) signature = nextSignature;
+    },
     close: () => new Promise(done => { server.close(done); server.closeAllConnections(); }),
     port: server.address().port,
   };
 };
 
-/** 所有完整启动入口共用此检查；已运行则重启，启动中则合并连续点击。 */
-export const prepareLocalServerLaunch = async (projectDir, { port = LOCAL_LAUNCHER_PORT, servicePort = 3000, reserve = reserveLocalLauncher, fetchImpl = fetch, restart = restartOwnedLocalServer, portBusy = isLocalPortBusy, log = console.log } = {}) => {
+/** 所有完整启动入口共用此检查；默认已运行则重启，开启 reuseIfUnchanged 且代码签名一致时直接复用秒开。 */
+export const prepareLocalServerLaunch = async (projectDir, {
+  port = LOCAL_LAUNCHER_PORT,
+  servicePort = 3000,
+  reserve = reserveLocalLauncher,
+  fetchImpl = fetch,
+  restart = restartOwnedLocalServer,
+  portBusy = isLocalPortBusy,
+  log = console.log,
+  reuseIfUnchanged = false,
+  expectedSignature = '',
+  forceRestart = false,
+  onReuse = null,
+} = {}) => {
   let guard;
   try {
     guard = await reserve(projectDir, port);
@@ -137,9 +153,14 @@ export const prepareLocalServerLaunch = async (projectDir, { port = LOCAL_LAUNCH
     if (identity?.app !== launcherMarker || !sameProject(identity.projectDir, projectDir) || !Number.isSafeInteger(identity.pid) || identity.pid <= 0) throw new Error('启动检查端口被其他程序或无法确认身份的实例占用，已停止重复启动，请检查原窗口');
     if (identity.phase === 'starting') { log('NAI Atelier 已在启动中，已关闭多余启动器，请等待原窗口完成。'); return null; }
     if (identity.phase !== 'running') throw new Error('无法确认原实例状态，已停止重复启动，请检查原窗口');
+    if (reuseIfUnchanged && !forceRestart && expectedSignature && identity.signature === expectedSignature && await portBusy(servicePort)) {
+      log('NAI Atelier 已在运行且代码未变化，直接打开页面。');
+      if (typeof onReuse === 'function') await onReuse(identity);
+      return null;
+    }
     log('正在重启当前项目的本地服务（会结束原服务上的未完成任务）...');
     const pid = await restart(projectDir, { port, identityPath: launcherPath, expectedPid: identity.pid, fetchImpl, portBusy });
-    log(`原服务进程 ${pid} 已停止，将构建并启动最新版本。`);
+    log(`原服务进程 ${pid} 已停止，正在准备启动最新版本。`);
     // 原实例停止后仍须原子争用，不能让同时点击的两个启动器都继续构建。
     try { guard = await reserve(projectDir, port); }
     catch (error) { if (error.code !== 'EADDRINUSE') throw error; log('另一个启动器已接管启动，本窗口结束。'); return null; }
@@ -148,7 +169,7 @@ export const prepareLocalServerLaunch = async (projectDir, { port = LOCAL_LAUNCH
     if (await portBusy(servicePort)) {
       log('正在检查并重启当前项目的已有服务（会结束原服务上的未完成任务）...');
       const pid = await restart(projectDir, { port: servicePort, fetchImpl, portBusy });
-      log(`原服务进程 ${pid} 已停止，将构建并启动最新版本。`);
+      log(`原服务进程 ${pid} 已停止，正在准备启动最新版本。`);
     }
     if (await portBusy(servicePort)) throw new Error(`${servicePort} 端口尚未释放，已停止继续启动，请检查原窗口`);
     return guard;

@@ -35,7 +35,6 @@ describe('Anlas 预算／余额布局', () => {
     expect(screen.getByText('本地预算').nextElementSibling?.textContent).toBe('1,666 点');
     expect(screen.queryByText('官方余额')).toBeNull();
     expect(screen.getByRole('button').title).toContain('网关实际扣费');
-    expect(screen.getByText('本地预算 ≠ 网关余额')).toBeTruthy();
   });
   it('成员网关独立钱包不显示本地 1666 预算，展开、收起与详情均直接展示网关点数并支持五语', () => {
     const account = subscription(2500);

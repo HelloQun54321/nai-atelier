@@ -425,6 +425,61 @@ export const ContentRollWorkspace: React.FC<ContentRollWorkspaceProps> = ({ dire
     }
   };
 
+  useEffect(() => {
+    if (!active) return;
+    const onAgentContentRoll = (event: Event) => {
+      const detail = (event as CustomEvent<{ action?: string; slotId?: string; name?: string; resolve?: (v: unknown) => void }>).detail;
+      if (!detail?.resolve) return;
+      const action = String(detail.action || 'get_roll_state');
+      if (action === 'get_roll_state') {
+        detail.resolve({
+          active: true,
+          seed: current?.seed || '',
+          locked,
+          picks: Object.fromEntries(Object.entries(current?.picks || {}).map(([k, row]) => [k, { id: row.id, name: row.name, text: row.text, locked: Boolean(locked[k]) }])),
+        });
+        return;
+      }
+      if (action === 'draw') {
+        rollOnce();
+        detail.resolve({ ok: true, action: 'draw' });
+        return;
+      }
+      if (action === 'reroll_slot' && detail.slotId) {
+        rerollKind(detail.slotId);
+        detail.resolve({ ok: true, action: 'reroll_slot', slotId: detail.slotId });
+        return;
+      }
+      if (action === 'toggle_lock' && detail.slotId) {
+        const slotId = detail.slotId;
+        const wasLocked = Boolean(locked[slotId]);
+        setLocked(prev => {
+          const next = { ...prev };
+          if (next[slotId]) delete next[slotId];
+          else next[slotId] = current?.picks[slotId]?.id || 'locked';
+          return next;
+        });
+        detail.resolve({ ok: true, action: 'toggle_lock', slotId, locked: !wasLocked });
+        return;
+      }
+      if (action === 'apply_to_lab' && current && onApplyRoll && plan) {
+        void onApplyRoll(plan, activePicks)
+          .then(ok => detail.resolve?.({ ok, action: 'apply_to_lab' }))
+          .catch(error => detail.resolve?.({ ok: false, error: error instanceof Error ? error.message : '填入实验室失败' }));
+        return;
+      }
+      if (action === 'save_combination' && onSaveRoll && current) {
+        void onSaveRoll(String(detail.name || `内容 Roll ${new Date().toLocaleTimeString()}`), activePicks, current.seed, current.seeds || {})
+          .then(id => detail.resolve?.({ ok: true, action: 'save_combination', id }))
+          .catch(error => detail.resolve?.({ ok: false, error: error instanceof Error ? error.message : '保存组合失败' }));
+        return;
+      }
+      detail.resolve({ ok: false, error: '当前页面状态不支持该内容 Roll 操作或请先抽取一轮' });
+    };
+    window.addEventListener('nai-agent-content-roll', onAgentContentRoll);
+    return () => window.removeEventListener('nai-agent-content-roll', onAgentContentRoll);
+  });
+
   const doSave = async (copy = false) => {
     if (!current || !onSaveRoll || saving) return;
     const name = saveName.trim();
@@ -545,7 +600,7 @@ export const ContentRollWorkspace: React.FC<ContentRollWorkspaceProps> = ({ dire
           {detail ? <span className="content-roll-result-tags font-mono text-xs text-gray-500 dark:text-gray-400"> · {detail}</span> : null}
           {constraint && <span data-content-roll-constraint={kind} className="ml-1 inline-flex align-middle"><InfoPopover label="说明" content={constraint} /></span>}
         </p>
-        {interactionGateHint && <p data-content-roll-interaction-gate className="mt-0.5 text-xs leading-5 text-amber-700 dark:text-amber-300">{t('角色不足 2 人，互动默认不参与')}</p>}
+        {interactionGateHint && <p data-content-roll-interaction-gate className="mt-0.5 text-xs leading-5 text-amber-700 dark:text-amber-300">{t('需 ≥2 名角色')}</p>}
       </div>
       <div className="content-roll-row-actions flex items-center justify-end gap-0.5">
         <IconButton label={locked[kind] ? '已固定' : '固定'} title={t(locked[kind] ? '解除固定' : '固定这一条')} aria-pressed={!!locked[kind]} disabled={!filled || !checked || applying || saving} onClick={() => toggleLock(kind)} className={locked[kind] ? 'text-indigo-600 dark:text-indigo-300' : ''}>{locked[kind] ? <Lock /> : <LockOpen />}<span className="sr-only">{t(locked[kind] ? '已固定' : '固定')}</span></IconButton>
@@ -592,13 +647,12 @@ export const ContentRollWorkspace: React.FC<ContentRollWorkspaceProps> = ({ dire
             {countsPending ? <>{chainsLoading ? <InlineSpinner label={t('加载中…')} /> : <span>{t(chainsError || '读取失败')}</span>}{chainsError && !chainsLoading && onRetryChains && <button type="button" className="mobile-touch px-2 text-indigo-600 dark:text-indigo-300" onClick={onRetryChains}>{t('重试')}</button>}</>
               : !hasCandidates ? <span>{t('当前范围暂无可抽取片段')}</span> : !selectedCount ? <span>{t('请选择参与抽取的用途')}</span> : null}
             {directories && !countsPending && excludedCount > 0 && <ToolbarPopover label={t('{0} 条未参与随机', [excludedCount])} title={t('查看原因')} icon={<Info />} width={360} zIndex={2100} className="content-roll-exclusions">
-              <div data-content-roll-exclusions><p className="text-sm">{t('仅抽取已标注对应单用途的片段')}</p><p className="mt-2 text-xs">{([
+              <div data-content-roll-exclusions><p className="text-sm">{t('仅单用途片段参与')}</p><p className="mt-2 text-xs">{([
                 ['unmarked', '未标注'], ['mixed', '多用途混合'], ['negative_only', '负面专用'], ['empty_prompt', '空正文'], ['non_fragment', '非片段'],
               ] as const).filter(([reason]) => excludedCandidates[reason]).map(([reason, label]) => t('{0} {1} 条', [t(label), excludedCandidates[reason]!])).join(' · ')}</p></div>
             </ToolbarPopover>}
             {current && <ToolbarPopover label="抽取记录" title={t('抽取记录')} icon={<Copy />} width={480} zIndex={2100} className="content-roll-exclusions">
-              <p className="break-all text-xs text-gray-500">{t('组合随机码 {0}', [current?.seed || '—'])}</p>
-              <p className="mt-1 text-xs text-gray-500">{t('仅用于复现本组，非生图 Seed')}</p>
+              <p className="break-all text-xs text-gray-500">{t('组合复现码 {0}', [current?.seed || '—'])}</p>
               <ToolbarButton className="mt-3" onClick={() => void copyEvidence()}><Copy />{t('复制组合数据')}</ToolbarButton>
               <pre data-content-roll-evidence="true" className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap break-all font-mono text-xs text-gray-500">{evidenceText}</pre>
             </ToolbarPopover>}
@@ -609,7 +663,7 @@ export const ContentRollWorkspace: React.FC<ContentRollWorkspaceProps> = ({ dire
             <h3 className="text-sm font-medium text-gray-700 dark:text-gray-200">{t(entryTarget ? '填入预览' : '当前组合')}</h3>
             {previewReady && <button type="button" className="mobile-touch shrink-0 text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300" onClick={() => setPreviewExpanded(value => !value)} aria-expanded={previewExpanded}>{t(previewExpanded ? '收起全文' : '展开全文')}</button>}
           </div>
-          {!previewReady ? <p className="content-roll-preview-empty mt-1.5 text-sm text-gray-500 dark:text-gray-400" data-content-roll-apply-preview="true">{t(missingTarget ? '目标角色已不存在，请重新打开随机搭配' : selectedCount ? '抽一次后在此预览填入内容' : '勾选用途并抽取后在此预览')}</p> : <>
+          {!previewReady ? <p className="content-roll-preview-empty mt-1.5 text-sm text-gray-500 dark:text-gray-400" data-content-roll-apply-preview="true">{t(missingTarget ? '目标角色已不存在，请重新打开随机搭配' : '暂无抽取结果')}</p> : <>
             {!entryTarget && !onUseCombination && range !== 'global' && <ToolbarSelect label="选择写入的目标角色" value={targetId} containerClassName="mt-2 w-full" disabled={applying} onChange={event => { targetTouched.current = true; setTargetId(event.target.value); setConfirming(false); }}>
               {playgroundRoles.length > 0 && <option value="all-enabled">{t('所有启用角色')}</option>}<option value="new">{t('新建角色')}</option>{playgroundRoles.map(role => <option key={role.id} value={role.id}>{role.label}</option>)}
             </ToolbarSelect>}

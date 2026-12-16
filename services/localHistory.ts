@@ -2,7 +2,8 @@
 import { ImageEditMetadata, LocalGenItem, NAIParams } from '../types';
 import { api } from './api';
 import { createUuid } from './id';
-import { buildBrowserHistoryOrder, historyBrowseParams, type HistoryBrowseOrder, type HistoryBrowseQuery } from './historyBrowse';
+import { buildBrowserHistoryOrder, historyBrowseParams, isSystemManagedHistorySource, resolveHistoryFavoriteFilter, type HistoryBrowseOrder, type HistoryBrowseQuery } from './historyBrowse';
+export { isSystemManagedHistorySource } from './historyBrowse';
 
 const DB_NAME = 'NAI_History_DB';
 const STORE_NAME = 'generations';
@@ -86,12 +87,23 @@ const binVersion = (item: LocalHistoryRecycleBinItem): string => item.version ||
 const uniqueHistoryIds = (ids: string[]) => [...new Set(ids.map(id => String(id || '').trim()).filter(Boolean))];
 
 export type LocalHistoryChange = {
-    type: 'add' | 'delete' | 'clear' | 'cleanup' | 'favorite' | 'remote-takeover' | 'move' | 'restore' | 'purge' | 'migration-failed';
+    type: 'add' | 'delete' | 'clear' | 'cleanup' | 'favorite' | 'link' | 'remote-takeover' | 'move' | 'restore' | 'purge' | 'migration-failed';
     completedIds?: string[];
     id?: string;
     favorite?: boolean;
+    sourceChainId?: string;
     external?: boolean;
 };
+
+export interface LocalHistoryLinkResult {
+    updatedCount: number;
+    skippedCount: number;
+    updatedIds: string[];
+    skippedIds: string[];
+    sourceChainId: string;
+    sourceChainName: string;
+    sourceChainType: 'style';
+}
 
 export interface LocalHistoryDateRange extends HistoryBrowseQuery {
     /** 本次浏览的轻量索引；生成/收藏变化不会静默改变浏览顺序。 */
@@ -313,6 +325,17 @@ class LocalHistoryService {
     async purgeRecycleBin(ids: string[], expectedVersions: Record<string, string>): Promise<LocalHistoryOperationResult> {
         if (!expectedVersions || uniqueHistoryIds(ids).some(id => !expectedVersions[id])) throw new Error('缺少确认时的回收站版本，请重新选择记录');
         return await this.isRemoteEnabled() ? this.remoteBinOperation('purge', { ids: uniqueHistoryIds(ids), ...(expectedVersions ? { expectedVersions } : {}) }) : this.browserBinOperation('purge', uniqueHistoryIds(ids), undefined, undefined, expectedVersions);
+    }
+
+    async purgeAllRecycleBin(): Promise<LocalHistoryOperationResult & { remainingCount?: number }> {
+        if (!(await this.isRemoteEnabled())) {
+            throw new Error('请先连接本地服务完成浏览器历史迁移，再清空回收站');
+        }
+        const result: LocalHistoryOperationResult & { remainingCount?: number } = await api.post('/local-history/recycle-bin/purge-all', {});
+        if (result.completedIds?.length) {
+            this.emit({ type: 'purge', completedIds: result.completedIds, id: result.completedIds.length === 1 ? result.completedIds[0] : undefined });
+        }
+        return result;
     }
 
     private async remoteBinOperation(operation: LocalHistoryOperationResult['operation'], input: { ids?: string[]; previewToken?: string; protectedIds?: string[]; expectedVersions?: Record<string, string> }): Promise<LocalHistoryOperationResult> {
@@ -730,9 +753,93 @@ class LocalHistoryService {
         });
     }
 
+    async linkToSourceChain(ids: string[], target: { id: string; name: string }): Promise<LocalHistoryLinkResult> {
+        const uniqueIds = uniqueHistoryIds(ids);
+        const empty: LocalHistoryLinkResult = {
+            updatedCount: 0,
+            skippedCount: 0,
+            updatedIds: [],
+            skippedIds: [],
+            sourceChainId: target.id,
+            sourceChainName: target.name,
+            sourceChainType: 'style',
+        };
+        if (!uniqueIds.length || !target.id) return empty;
+
+        if (await this.isRemoteEnabled()) {
+            let updatedCount = 0;
+            let skippedCount = 0;
+            const updatedIds: string[] = [];
+            const skippedIds: string[] = [];
+            let resolvedName = target.name;
+            for (let offset = 0; offset < uniqueIds.length; offset += 500) {
+                const slice = uniqueIds.slice(offset, offset + 500);
+                const result = await api.post('/local-history/link-source', { ids: slice, sourceChainId: target.id });
+                updatedCount += Number(result.updatedCount || 0);
+                skippedCount += Number(result.skippedCount || 0);
+                if (Array.isArray(result.updatedIds)) updatedIds.push(...result.updatedIds);
+                if (Array.isArray(result.skippedIds)) skippedIds.push(...result.skippedIds);
+                if (typeof result.sourceChainName === 'string' && result.sourceChainName) resolvedName = result.sourceChainName;
+            }
+            if (updatedCount > 0) this.emit({ type: 'link', sourceChainId: target.id, completedIds: updatedIds });
+            return {
+                updatedCount,
+                skippedCount,
+                updatedIds,
+                skippedIds,
+                sourceChainId: target.id,
+                sourceChainName: resolvedName,
+                sourceChainType: 'style',
+            };
+        }
+
+        const db = await this.open();
+        return new Promise((resolve, reject) => {
+            const transaction = db.transaction([STORE_NAME], 'readwrite');
+            const store = transaction.objectStore(STORE_NAME);
+            const updatedIds: string[] = [];
+            const skippedIds: string[] = [];
+
+            uniqueIds.forEach(id => {
+                const request = store.get(id);
+                request.onsuccess = () => {
+                    const item = request.result as LocalGenItem | undefined;
+                    if (!item || isSystemManagedHistorySource(item.sourceChainId)) {
+                        skippedIds.push(id);
+                        return;
+                    }
+                    const updated: LocalGenItem = {
+                        ...item,
+                        sourceChainId: target.id,
+                        sourceChainName: target.name,
+                        sourceChainType: 'style',
+                    };
+                    store.put(updated);
+                    updatedIds.push(id);
+                };
+                request.onerror = () => reject(request.error);
+            });
+
+            transaction.oncomplete = () => {
+                if (updatedIds.length > 0) this.emit({ type: 'link', sourceChainId: target.id, completedIds: updatedIds });
+                resolve({
+                    updatedCount: updatedIds.length,
+                    skippedCount: skippedIds.length,
+                    updatedIds,
+                    skippedIds,
+                    sourceChainId: target.id,
+                    sourceChainName: target.name,
+                    sourceChainType: 'style',
+                });
+            };
+            transaction.onerror = () => reject(transaction.error);
+        });
+    }
+
     async unlinkFromSourceChain(id: string): Promise<LocalGenItem | null> {
         if (await this.isRemoteEnabled()) {
             const result = await api.put(`/local-history/${encodeURIComponent(id)}/unlink`, {});
+            if (result.item) this.emit({ type: 'link', id, completedIds: [id] });
             return result.item || null;
         }
         const db = await this.open();
@@ -749,13 +856,17 @@ class LocalHistoryService {
                     return;
                 }
 
+                const previousSourceChainId = item.sourceChainId;
                 const updated: LocalGenItem = { ...item };
                 delete updated.sourceChainId;
                 delete updated.sourceChainName;
                 delete updated.sourceChainType;
 
                 const updateRequest = store.put(updated);
-                updateRequest.onsuccess = () => resolve(updated);
+                updateRequest.onsuccess = () => {
+                    this.emit({ type: 'link', id, completedIds: [id], sourceChainId: previousSourceChainId });
+                    resolve(updated);
+                };
                 updateRequest.onerror = () => reject(updateRequest.error);
             };
 
@@ -767,7 +878,9 @@ class LocalHistoryService {
         if (!sourceChainId) return 0;
         if (await this.isRemoteEnabled()) {
             const result = await api.post('/local-history/unlink-source', { sourceChainId });
-            return Number(result.count || 0);
+            const count = Number(result.count || 0);
+            if (count > 0) this.emit({ type: 'link', sourceChainId });
+            return count;
         }
         const db = await this.open();
 
@@ -784,7 +897,10 @@ class LocalHistoryService {
             const request = index.openCursor(IDBKeyRange.only(sourceChainId));
             let unlinkedCount = 0;
 
-            transaction.oncomplete = () => resolve(unlinkedCount);
+            transaction.oncomplete = () => {
+                if (unlinkedCount > 0) this.emit({ type: 'link', sourceChainId });
+                resolve(unlinkedCount);
+            };
             transaction.onerror = () => reject(transaction.error);
 
             request.onsuccess = (event) => {
@@ -818,8 +934,12 @@ class LocalHistoryService {
         if (uniqueIds.length === 0) return 0;
 
         if (await this.isRemoteEnabled()) {
-            const result = await api.post('/local-history/favorites', { ids: uniqueIds, favorite });
-            const count = Number(result.updatedCount || 0);
+            let count = 0;
+            for (let offset = 0; offset < uniqueIds.length; offset += 200) {
+                const slice = uniqueIds.slice(offset, offset + 200);
+                const result = await api.post('/local-history/favorites', { ids: slice, favorite });
+                count += Number(result.updatedCount || 0);
+            }
             if (count > 0) this.emit({ type: 'favorite', id: uniqueIds.length === 1 ? uniqueIds[0] : undefined, favorite });
             return count;
         }
@@ -934,7 +1054,9 @@ class LocalHistoryService {
             const params = new URLSearchParams({ page: String(Math.max(0, page)), pageSize: String(Math.max(1, pageSize)) });
             if (range?.from) params.set('from', String(range.from));
             if (range?.to) params.set('to', String(range.to));
-            if (range?.favoriteOnly) params.set('favorite', '1');
+            const favoriteFilter = resolveHistoryFavoriteFilter(range);
+            if (favoriteFilter === 'favorite') params.set('favorite', '1');
+            else if (favoriteFilter === 'unfavorited') params.set('favorite', '0');
             if (!includeCount) params.set('includeCount', '0');
             const result = await api.get(`/local-history?${params.toString()}`);
             return { items: result.items || [], ...(includeCount ? { count: Number(result.count || 0) } : {}) };
@@ -973,7 +1095,8 @@ class LocalHistoryService {
                 }
 
                 const item = normalizeHistoryItem(cursor.value as LocalGenItem);
-                if (range?.favoriteOnly && !item.isFavorite) {
+                const favoriteFilter = resolveHistoryFavoriteFilter(range);
+                if ((favoriteFilter === 'favorite' && !item.isFavorite) || (favoriteFilter === 'unfavorited' && item.isFavorite)) {
                     cursor.continue();
                     return;
                 }
@@ -1005,7 +1128,9 @@ class LocalHistoryService {
             const params = new URLSearchParams();
             if (range?.from) params.set('from', String(range.from));
             if (range?.to) params.set('to', String(range.to));
-            if (range?.favoriteOnly) params.set('favorite', '1');
+            const favoriteFilter = resolveHistoryFavoriteFilter(range);
+            if (favoriteFilter === 'favorite') params.set('favorite', '1');
+            else if (favoriteFilter === 'unfavorited') params.set('favorite', '0');
             const result = await api.get(`/local-history/count${params.toString() ? `?${params.toString()}` : ''}`);
             return Number(result.count || 0);
         }
@@ -1021,7 +1146,8 @@ class LocalHistoryService {
                 ? IDBKeyRange.bound(range.from ?? 0, range.to ?? Number.MAX_SAFE_INTEGER)
                 : undefined;
             const index = store.index('createdAt');
-            if (!range?.favoriteOnly) {
+            const favoriteFilter = resolveHistoryFavoriteFilter(range);
+            if (favoriteFilter === 'all') {
                 const request = index.count(keyRange);
                 request.onsuccess = () => resolve(request.result);
                 request.onerror = () => reject(request.error);
@@ -1036,7 +1162,8 @@ class LocalHistoryService {
                     resolve(count);
                     return;
                 }
-                if ((cursor.value as LocalGenItem).isFavorite) count++;
+                const isFav = Boolean((cursor.value as LocalGenItem).isFavorite);
+                if ((favoriteFilter === 'favorite' && isFav) || (favoriteFilter === 'unfavorited' && !isFav)) count++;
                 cursor.continue();
             };
             request.onerror = () => reject(request.error);

@@ -166,16 +166,7 @@ async function runTagUpdate(updateScript, outboundProxyUrl, { sourceFile = '', i
     }
     if (updateResult !== 'updated') throw new Error('更新脚本没有返回有效结果');
 
-    updateState.phase = 'building';
-    updateState.message = '正在应用新词库…';
-    if (PACKAGED) {
-      // 安装版由网关直接读取用户词库，无需 npm 或修改已安装的前端资源。
-    } else if (process.platform === 'win32') {
-      await runCommand(process.env.comspec || 'cmd.exe', ['/d', '/s', '/c', 'npm.cmd run build']);
-    } else {
-      await runCommand('npm', ['run', 'build']);
-    }
-
+    // 源码版与安装版均由本地网关直接读取词库目录，无需触发前端或 TypeScript 重建。
     updateState.phase = 'completed';
     updateState.message = 'Tag 词库更新完成';
   } catch (error) {

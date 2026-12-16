@@ -3,7 +3,7 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ConfirmDialogOptions } from '../../components/ConfirmDialog';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { RecycleBinPanel, formatHistoryBinReasons } from '../../components/RecycleBinPanel';
+import { RecycleBinPanel, formatHistoryBinReasons, summarizeHistoryBinIssues } from '../../components/RecycleBinPanel';
 import { HistoryImageViewer } from '../../components/HistoryImageViewer';
 import { downloadFile } from '../../services/fileDownload';
 import { localHistory, type LocalHistoryOperationResult, type LocalHistoryRecycleBinItem } from '../../services/localHistory';
@@ -12,7 +12,7 @@ const { confirmAction, listeners } = vi.hoisted(() => ({ confirmAction: vi.fn<(o
 vi.mock('../../services/fileDownload', () => ({ downloadFile: vi.fn(async () => ({ saved: true, cancelled: false })) }));
 vi.mock('../../services/exportLocation', () => ({ beginExportTarget: () => ({}) }));
 vi.mock('../../components/ConfirmDialog', () => ({ useConfirmDialog: () => confirmAction }));
-vi.mock('../../services/localHistory', () => ({ localHistory: { getRecycleBinPage: vi.fn(), getRecycleBinItem: vi.fn(), restoreFromRecycleBin: vi.fn(), purgeRecycleBin: vi.fn(), getBrowserMigrationRecoveryMask: vi.fn(), getRecycleBinEditMask: vi.fn(), subscribe: (listener: (event: { type: string }) => void) => { listeners.add(listener); return () => listeners.delete(listener); } } }));
+vi.mock('../../services/localHistory', () => ({ localHistory: { getRecycleBinPage: vi.fn(), getRecycleBinItem: vi.fn(), restoreFromRecycleBin: vi.fn(), purgeRecycleBin: vi.fn(), purgeAllRecycleBin: vi.fn(), getBrowserMigrationRecoveryMask: vi.fn(), getRecycleBinEditMask: vi.fn(), subscribe: (listener: (event: { type: string }) => void) => { listeners.add(listener); return () => listeners.delete(listener); } } }));
 vi.mock('../../components/SmartImage', () => ({ ImageActivityContext: React.createContext(true), SmartImage: ({ src, alt, className }: React.ImgHTMLAttributes<HTMLImageElement>) => <img src={src} alt={alt} className={className} />, OriginalImage: ({ src, alt, className, onLoad, onError, style }: React.ImgHTMLAttributes<HTMLImageElement>) => <img src={src} alt={alt} className={className} onLoad={onLoad} onError={onError} style={style} /> }));
 vi.mock('../../components/ParamsViewer', () => ({ ParamsViewer: (props: { prompt: string; negativePrompt: string; params: unknown; edit: unknown }) => <div data-testid="full-params">{JSON.stringify(props)}</div> }));
 vi.mock('../../services/collectionFavorites', () => ({ collectionTargetActive: () => false, subscribeCollection: () => () => {}, collectionRevision: () => 0, ensureCollection: vi.fn(async () => []), toggleCollectionTarget: vi.fn() }));
@@ -31,6 +31,7 @@ beforeEach(() => {
     vi.mocked(localHistory.getRecycleBinItem).mockImplementation(async id => items.find(item => item.id === id) || null);
     vi.mocked(localHistory.restoreFromRecycleBin).mockResolvedValue(receipt(['bin-1']));
     vi.mocked(localHistory.purgeRecycleBin).mockResolvedValue(receipt(['bin-1'], 'purge'));
+    vi.mocked(localHistory.purgeAllRecycleBin).mockResolvedValue({ ...receipt(['bin-1', 'bin-2'], 'purge'), remainingCount: 0 });
     confirmAction.mockResolvedValue(false);
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -42,6 +43,8 @@ it('原图详情完整传递 prompt/negative/params/edit，列表和详情均无
     expect(screen.queryByRole('button', { name: '收藏' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '查看回收站图片 bin-1' }));
     const dialog = await screen.findByRole('dialog', { name: '历史图片查看器' });
+    expect(within(dialog).queryByLabelText('图片详情面板')).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: '图片详情' }));
     expect(within(dialog).queryByRole('button', { name: '收藏' })).toBeNull();
     expect(within(dialog).getByRole('img', { name: '历史生成图片预览' }).getAttribute('src')).toBe(items[0].imageUrl);
     expect(screen.getByTestId('full-params').textContent).toContain('full prompt 1');
@@ -90,6 +93,7 @@ it('分页连续追加，详情下一张越过首批末尾且操作后定位邻�
     await waitFor(() => expect(localHistory.getRecycleBinItem).toHaveBeenLastCalledWith('bin-61'));
     expect(container.querySelectorAll('[data-recycle-bin-id]')).toHaveLength(61);
     vi.mocked(localHistory.restoreFromRecycleBin).mockResolvedValue(receipt(['bin-61']));
+    fireEvent.click(within(dialog).getByRole('button', { name: '图片详情' }));
     fireEvent.click(within(dialog).getByRole('button', { name: '恢复' }));
     await waitFor(() => expect(within(dialog).getByRole('img', { name: '历史生成图片预览' }).getAttribute('src')).toBe(many[59].imageUrl));
 });
@@ -141,6 +145,7 @@ it('浏览器active与bin残留均只读浏览原图、完整参数与蒙版导�
     const dialog = await screen.findByRole('dialog', { name: '历史图片查看器' });
     expect(within(dialog).queryByRole('button', { name: '永久删除' })).toBeNull(); expect(within(dialog).queryByRole('button', { name: '收藏' })).toBeNull();
     expect(within(dialog).getByRole('img', { name: '历史生成图片预览' }).getAttribute('src')).toBe(active.imageUrl);
+    fireEvent.click(within(dialog).getByRole('button', { name: '图片详情' }));
     fireEvent.click(within(dialog).getByRole('button', { name: '导出原蒙版' }));
     await waitFor(() => expect(localHistory.getBrowserMigrationRecoveryMask).toHaveBeenCalledWith('archive-active', false));
     expect(downloadFile).toHaveBeenCalledWith(expect.any(Blob), 'NAI-archive-active-mask.png', expect.anything());
@@ -160,6 +165,7 @@ it('同ID的active/bin迁移冲突档案不互相覆盖，邻图与原蒙版来�
     fireEvent.click(within(viewer).getByRole('button', { name: '下一张图片' }));
     await waitFor(() => expect(within(viewer).getByRole('img', { name: '历史生成图片预览' }).getAttribute('src')).toBe(bin.imageUrl));
     expect(within(viewer).getByText('2 / 2')).toBeTruthy();
+    fireEvent.click(within(viewer).getByRole('button', { name: '图片详情' }));
     fireEvent.click(within(viewer).getByRole('button', { name: '导出原蒙版' }));
     await waitFor(() => expect(localHistory.getBrowserMigrationRecoveryMask).toHaveBeenCalledWith('same-id', true));
     fireEvent.click(within(viewer).getByRole('button', { name: '上一张图片' }));
@@ -176,4 +182,38 @@ it('formatHistoryBinReasons 对封面引用展示具体条目类别与名称，�
         { id: 'c1', name: '爱丽丝', type: 'character' },
         { id: 'p2', name: '夜景灯光', type: 'scene' },
     ])).toBe('已被用作封面（提示词库「银发飘扬」、风格串「厚涂水彩」、角色「爱丽丝」 等 4 项）');
+});
+
+it('summarizeHistoryBinIssues 少量逐条展示，大量按原因聚合避免弹窗过长', () => {
+    const small = [
+        { id: 'h1', reasons: ['favorite'] },
+        { id: 'h2', reasons: ['chain'], coverRefs: [{ id: 's1', name: '厚涂', type: 'style' }] },
+    ];
+    expect(summarizeHistoryBinIssues(small)).toEqual([
+        'h1: 有效收藏或收藏正在保存',
+        'h2: 已被用作封面（风格串「厚涂」）',
+    ]);
+
+    const many = [
+        ...Array.from({ length: 6 }, (_, idx) => ({ id: `fav-${idx}`, reasons: ['favorite'] })),
+        { id: 'c-1', reasons: ['chain'] },
+    ];
+    const lines = summarizeHistoryBinIssues(many);
+    expect(lines[0]).toContain('原因汇总（共 7 项）');
+    expect(lines[0]).toContain('有效收藏或收藏正在保存 ×6');
+    expect(lines[0]).toContain('创作配方仍在引用 ×1');
+    expect(lines[lines.length - 1]).toBe('…其余 4 项已省略');
+});
+
+it('清空回收站触发独立危险确认且不附带 rememberKey，确认后批量清理列表', async () => {
+    vi.stubGlobal('innerWidth', 1280);
+    const { notify } = await setup();
+    confirmAction.mockResolvedValueOnce(true);
+    fireEvent.click(screen.getByRole('button', { name: '清空回收站' }));
+    await waitFor(() => expect(confirmAction).toHaveBeenCalledOnce());
+    expect(confirmAction.mock.calls[0][0]).toMatchObject({ title: '清空回收站（共 2 张）？', tone: 'danger' });
+    expect(confirmAction.mock.calls[0][0]).not.toHaveProperty('rememberKey');
+    await waitFor(() => expect(localHistory.purgeAllRecycleBin).toHaveBeenCalledOnce());
+    await waitFor(() => expect(screen.getByText('回收站为空')).toBeTruthy());
+    expect(notify).toHaveBeenCalledWith('已永久删除 2 张 · 跳过 0 张 · 失败 0 张', 'success');
 });

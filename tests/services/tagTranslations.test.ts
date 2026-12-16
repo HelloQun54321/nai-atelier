@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { resetTagDictionaryCache } from '../../services/tagDictionary';
-import { formatNumericWeight, insertPromptText, parsePromptTags, removePromptTagTokens, resolvePromptTranslations, translateMissingPromptTags, transformPromptWeight, wrapPromptTag, wrapPromptTagTokens } from '../../services/tagTranslations';
+import { formatNumericWeight, insertPromptText, movePromptTagUnits, normalizeChineseCommas, parsePromptTags, removePromptTagTokens, resolvePromptTranslations, splitTrailingTopLevelComma, translateMissingPromptTags, transformPromptWeight, wrapPromptTag, wrapPromptTagTokens } from '../../services/tagTranslations';
 
 describe('removePromptTagTokens', () => {
   it.each([
@@ -41,6 +41,23 @@ describe('parsePromptTags', () => {
       '1girl',
       'blue eyes',
     ]);
+  });
+
+  it('保留 @ @、^_^、...、:) 等纯符号 Danbooru Tag，同时忽略孤立的 @ 与空权重语法', () => {
+    const prompt = 'kabedon, @ @, @_@, 1.2::@ @::, ^_^, >_<, ..., !?, :), @, ::, {{}}, ., -';
+    const tags = parsePromptTags(prompt);
+    expect(tags.map(item => item.lookupTag)).toEqual([
+      '@ @',
+      '@ @',
+      '@ @',
+      '^ ^',
+      '> <',
+      '...',
+      '!?',
+      ':)',
+    ].reduce<string[]>((acc, item) => [...acc, item], ['kabedon']));
+    expect(tags[3]).toMatchObject({ displayTag: '@ @', lookupTag: '@ @', groupKind: 'numeric', groupWeight: '1.2' });
+    expect(removePromptTagTokens('kabedon, @ @, blush', [parsePromptTags('kabedon, @ @, blush')[1]])).toBe('kabedon, blush');
   });
 
   it('翻译查询会剥离常见权重语法，但保留原始展示文本', () => {
@@ -228,6 +245,68 @@ describe('insertPromptText', () => {
     expect(insertPromptText('a', 1, 'b')).toEqual({ value: 'a, b', start: 3 });
     expect(insertPromptText('a,', 2, 'b')).toEqual({ value: 'a, b', start: 3 });
     expect(insertPromptText('', 0, '-0.34::low complexity::')).toEqual({ value: '-0.34::low complexity::', start: 0 });
+  });
+
+  it('支持末尾自动补逗号，以及权重组开头与结尾干净插入不产多余逗号', () => {
+    expect(insertPromptText('1girl', 5, 'blue eyes', { trailingComma: true })).toEqual({ value: '1girl, blue eyes, ', start: 7 });
+    expect(insertPromptText('', 0, '1girl', { trailingComma: true })).toEqual({ value: '1girl, ', start: 0 });
+    expect(insertPromptText('2::alpha, beta::', 3, 'first')).toEqual({ value: '2::first, alpha, beta::', start: 3 });
+    expect(insertPromptText('2::alpha, beta::', 14, 'last')).toEqual({ value: '2::alpha, beta, last::', start: 16 });
+    expect(insertPromptText('2::alpha, beta,::', 14, 'last')).toEqual({ value: '2::alpha, beta, last,::', start: 16 });
+    expect(insertPromptText('{alpha}', 1, 'first')).toEqual({ value: '{first, alpha}', start: 1 });
+    expect(insertPromptText('{alpha}', 6, 'last')).toEqual({ value: '{alpha, last}', start: 8 });
+    expect(insertPromptText('2::alpha::', 10, 'beta')).toEqual({ value: '2::alpha::, beta', start: 12 });
+    expect(insertPromptText('1::a::, 2::beta::', 11, 'first')).toEqual({ value: '1::a::, 2::first, beta::', start: 11 });
+  });
+});
+
+describe('中文逗号替换与解析容错', () => {
+  it('自动替换双引号外的中文逗号，保留画面台词引号内的中文逗号', () => {
+    expect(normalizeChineseCommas('1girl，blue eyes，2::smile::')).toBe('1girl,blue eyes,2::smile::');
+    expect(normalizeChineseCommas('1girl，Text: "你好，世界"，smile')).toBe('1girl,Text: "你好，世界",smile');
+    expect(normalizeChineseCommas('1girl，Text: “别动，站住”，smile')).toBe('1girl,Text: “别动，站住”,smile');
+  });
+
+  it('仅在顶层末尾逗号触发即时切分，权重组与括号内部逗号不误拆', () => {
+    expect(splitTrailingTopLevelComma('1girl,')).toEqual({ committed: '1girl', rest: '' });
+    expect(splitTrailingTopLevelComma('1girl， ')).toEqual({ committed: '1girl', rest: '' });
+    expect(splitTrailingTopLevelComma('1.2::a, b')).toBeNull();
+    expect(splitTrailingTopLevelComma('1.2::a, b::,')).toEqual({ committed: '1.2::a, b::', rest: '' });
+    expect(splitTrailingTopLevelComma('{a, b},')).toEqual({ committed: '{a, b}', rest: '' });
+    expect(splitTrailingTopLevelComma('alpha, beta')).toBeNull();
+  });
+
+  it('对称清理无数值前导 ::，并防止中间未闭合数值权重吞掉下一组权重', () => {
+    const stray = parsePromptTags('masterpiece,::wet skin,steam::, :)');
+    expect(stray.map(item => item.displayTag)).toEqual(['masterpiece', 'wet skin', 'steam', ':)']);
+
+    const unclosedMid = parsePromptTags('1.2::a, b, 1.5::c::');
+    expect(unclosedMid.map(item => ({ d: item.displayTag, w: item.groupWeight, c: item.groupClosed }))).toEqual([
+      { d: 'a', w: '1.2', c: false },
+      { d: 'b', w: '1.2', c: false },
+      { d: 'c', w: '1.5', c: true },
+    ]);
+  });
+});
+
+describe('movePromptTagUnits 拖拽重排', () => {
+  it('支持普通词重排、整组权重重排、组内成员调序、拖出组与拖入组', () => {
+    const base = 'a, 2::b, c::, d';
+    const tokens = parsePromptTags(base);
+    // 普通词 d 拖到最前
+    expect(movePromptTagUnits(base, { kind: 'token', tokenId: tokens[3].id }, { kind: 'top', beforeTokenIndex: 0 })).toBe('d, a, 2::b, c::');
+    // 整组 2::b, c:: 拖到最前
+    expect(movePromptTagUnits(base, { kind: 'group', groupId: tokens[1].groupId! }, { kind: 'top', beforeTokenIndex: 0 })).toBe('2::b, c::, a, d');
+    // 组内成员 c 调序到 b 之前
+    expect(movePromptTagUnits(base, { kind: 'token', tokenId: tokens[2].id }, { kind: 'group-member', groupId: tokens[1].groupId!, beforeMemberIndex: 0 })).toBe('a, 2::c, b::, d');
+    // 组内成员 b 拖出到末尾
+    expect(movePromptTagUnits(base, { kind: 'token', tokenId: tokens[1].id }, { kind: 'top', beforeTokenIndex: 4 })).toBe('a, 2::c::, d, b');
+    // 普通词 a 拖入权重组末尾
+    expect(movePromptTagUnits(base, { kind: 'token', tokenId: tokens[0].id }, { kind: 'group-member', groupId: tokens[1].groupId!, beforeMemberIndex: 2 })).toBe('2::b, c, a::, d');
+    // 禁止整组直接嵌套进另一权重组
+    const twoGroups = '1.5::x::, 2::b, c::';
+    const gTokens = parsePromptTags(twoGroups);
+    expect(movePromptTagUnits(twoGroups, { kind: 'group', groupId: gTokens[0].groupId! }, { kind: 'group-member', groupId: gTokens[1].groupId!, beforeMemberIndex: 0 })).toBe(twoGroups);
   });
 });
 

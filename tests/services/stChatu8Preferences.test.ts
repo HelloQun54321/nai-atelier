@@ -13,7 +13,7 @@ beforeEach(async () => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-describe('智慧姬同步全局开关', () => {
+describe('智绘姬同步全局开关', () => {
   it('默认关闭，非风格页面或游客不读取；同页多入口共用读取与开关', async () => {
     const inactive = renderHook(() => useStChatu8Preferences(false));
     expect(inactive.result.current.enabled).toBe(false); expect(get).not.toHaveBeenCalled(); inactive.unmount();
@@ -60,7 +60,7 @@ describe('智慧姬同步全局开关', () => {
     get.mockResolvedValueOnce({ enabled: 'true' });
     await act(async () => { window.dispatchEvent(new Event('focus')); });
     await waitFor(() => expect(result.current.enabled).toBe(false));
-    expect(result.current.error).toBe('智慧姬同步设置响应无效');
+    expect(result.current.error).toBe('智绘姬同步设置响应无效');
   });
   it('跨页消息触发重读；浏览器禁止通知时保存仍成功', async () => {
     let receive!: () => void; const broadcast = vi.fn(); const close = vi.fn();

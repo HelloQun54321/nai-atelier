@@ -158,13 +158,13 @@ it.each([false, true])('嵌入=%s：长目录只在列表滚动，标题操作�
   const fixedHeader = screen.getByText('业务抬头').parentElement!;
   expect(fixedHeader.classList.contains('directory-tree-header')).toBe(true);
   expect(list.classList.contains('directory-tree-scroll-viewport')).toBe(true);
-  expect(fixedHeader.parentElement).toBe(pane); expect(fixedHeader.className).toContain('shrink-0');
+  expect(pane.contains(fixedHeader)).toBe(true); expect(fixedHeader.parentElement).toBe(list.parentElement); expect(fixedHeader.className).toContain('shrink-0');
   for (const name of ['新建目录', '重命名目录', '删除目录']) expect(fixedHeader.contains(screen.getByRole('button', { name }))).toBe(true);
   expect(fixedHeader.contains(screen.getByTitle('文件夹'))).toBe(true);
   expect(list.contains(screen.getByRole('button', { name: '目录 119' }))).toBe(true);
   expect(list.contains(fixedHeader)).toBe(false);
   expect(mobileTrigger().className).toContain('shrink-0');
-  expect(mobileTrigger().parentElement).toBe(pane);
+  expect(mobileTrigger().parentElement).toBe(list.parentElement);
   expect(screen.getByText('业务状态').parentElement?.className).toContain('shrink-0');
   expect(list.contains(screen.getByText('业务状态'))).toBe(false);
   expect(pane.className).not.toContain('sticky'); expect(fixedHeader.className).not.toContain('sticky');

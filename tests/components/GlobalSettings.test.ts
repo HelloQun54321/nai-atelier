@@ -232,13 +232,12 @@ describe('GlobalSettings', () => {
   it('记住上次生图设置默认开启；可独立选择记忆内容，关闭主开关后保留选择', async () => {
     const changed = vi.fn<(preferences: AppearancePreferences) => void>();
     render(React.createElement(SettingsHarness, { onAppearancePreferencesChange: changed }));
-    expect(screen.queryByRole('switch', { name: '记住上次生图设置' })).toBeNull();
+    expect(screen.queryByRole('switch', { name: '实验室记住上次生图设置' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /生图与实验室/ }));
-    const toggle = await screen.findByRole('switch', { name: '记住上次生图设置' });
+    const toggle = await screen.findByRole('switch', { name: '实验室记住上次生图设置' });
     expect(toggle.getAttribute('aria-checked')).toBe('true');
     const fields = ['参数设置', '全局正向提示词', '全局负面提示词', '角色正向提示词', '角色负面提示词'];
     for (const field of fields) expect((screen.getByRole('checkbox', { name: field }) as HTMLInputElement).checked).toBe(true);
-    expect(screen.getByText('仅作用于实验室')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('checkbox', { name: '全局正向提示词' }));
     fireEvent.click(screen.getByRole('checkbox', { name: '全局负面提示词' }));
@@ -261,7 +260,7 @@ describe('GlobalSettings', () => {
   it('生图设置不再展示已精简的冗余开关与实验室模块默认展开配置', async () => {
     render(React.createElement(SettingsHarness));
     fireEvent.click(screen.getByRole('button', { name: /生图与实验室/ }));
-    await screen.findByRole('switch', { name: '记住上次生图设置' });
+    await screen.findByRole('switch', { name: '实验室记住上次生图设置' });
     expect(screen.queryByRole('switch', { name: '提示词分类编辑' })).toBeNull();
     expect(screen.queryByRole('checkbox', { name: '导入后自动分类' })).toBeNull();
     expect(screen.queryByRole('switch', { name: /连续生成与排队/ })).toBeNull();
@@ -325,8 +324,7 @@ describe('GlobalSettings', () => {
     expect(container.textContent).not.toMatch(/独立页面中打开|主题预设、防社死|连接信息和本地数据维护/);
     const entries = screen.getAllByRole('button', { name: '隐私与分享' });
     fireEvent.click(entries.at(-1)!);
-    const toggle = await screen.findByRole('switch', { name: '分享图片时移除生成信息' });
-    expect(screen.getByText('复制／下载时自动清洗')).toBeTruthy();
+    const toggle = await screen.findByRole('switch', { name: '复制或下载图片时移除生成信息' });
     fireEvent.click(toggle);
     expect(getCleanSharedImages()).toBe(true);
   });
@@ -428,9 +426,9 @@ describe('GlobalSettings', () => {
     try {
       render(React.createElement(SettingsHarness, { initialSection: 'novelai' }));
       expect(await screen.findByText('正在读取配置…')).toBeTruthy();
-      expect(screen.queryByText('还没有保存的密钥，在下方添加第一把。')).toBeNull();
+      expect(screen.queryByText('暂无密钥')).toBeNull();
       await act(async () => resolveList([]));
-      expect(await screen.findByText('还没有保存的密钥，在下方添加第一把。')).toBeTruthy();
+      expect(await screen.findByText('暂无密钥')).toBeTruthy();
     } finally { list.mockRestore(); }
   });
 
@@ -440,9 +438,9 @@ describe('GlobalSettings', () => {
       render(React.createElement(SettingsHarness, { initialSection: 'novelai' }));
       const alert = await screen.findByRole('alert');
       expect(alert.textContent).toContain('读取失败，请重试');
-      expect(screen.queryByText('还没有保存的密钥，在下方添加第一把。')).toBeNull();
+      expect(screen.queryByText('暂无密钥')).toBeNull();
       fireEvent.click(within(alert).getByRole('button', { name: '重试' }));
-      expect(await screen.findByText('还没有保存的密钥，在下方添加第一把。')).toBeTruthy();
+      expect(await screen.findByText('暂无密钥')).toBeTruthy();
       expect(screen.queryByRole('alert')).toBeNull();
     } finally { list.mockRestore(); }
   });
@@ -614,7 +612,7 @@ describe('GlobalSettings', () => {
       addEventListener: vi.fn(), removeEventListener: vi.fn(),
     })));
     const view = render(React.createElement(SettingsHarness, { initialSection: 'privacy' }));
-    const toggle = await screen.findByRole('switch', { name: '分享图片时移除生成信息' });
+    const toggle = await screen.findByRole('switch', { name: '复制或下载图片时移除生成信息' });
     expect(toggle.getAttribute('aria-checked')).toBe('false');
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-checked')).toBe('true');
@@ -622,8 +620,7 @@ describe('GlobalSettings', () => {
     expect(localStorage.getItem(IMAGE_SHARING_STORAGE_KEY)).toBe('true');
     view.unmount();
     render(React.createElement(SettingsHarness, { initialSection: 'privacy' }));
-    expect((await screen.findByRole('switch', { name: '分享图片时移除生成信息' })).getAttribute('aria-checked')).toBe('true');
-    expect(screen.getByText('复制／下载时自动清洗')).toBeTruthy();
+    expect((await screen.findByRole('switch', { name: '复制或下载图片时移除生成信息' })).getAttribute('aria-checked')).toBe('true');
   });
   it('图片悬浮按钮的下载格式默认原图，可切到生成信息并写入设置', async () => {
     render(React.createElement(SettingsHarness, { initialSection: 'privacy' }));
@@ -644,7 +641,7 @@ describe('GlobalSettings', () => {
     // 桌面端侧栏已有常驻安全模式开关，设置页不再重复展示主开关，仅保留子选项。
     expect(screen.queryByRole('switch', { name: /^安全模式/ })).toBeNull();
 
-    const cleanToggle = await screen.findByRole('switch', { name: '分享图片时移除生成信息' });
+    const cleanToggle = await screen.findByRole('switch', { name: '复制或下载图片时移除生成信息' });
     const cleanContent = screen.getByRole('combobox', { name: '清洗内容' }) as HTMLSelectElement;
     const customText = screen.getByRole('textbox', { name: '自定义文本' }) as HTMLInputElement;
     const startupSafeToggle = screen.getByRole('switch', { name: '启动时自动开启安全模式' });
@@ -670,7 +667,7 @@ describe('GlobalSettings', () => {
 
     view.unmount();
     render(React.createElement(SettingsHarness, { initialSection: 'privacy' }));
-    const reopenedToggle = await screen.findByRole('switch', { name: '分享图片时移除生成信息' });
+    const reopenedToggle = await screen.findByRole('switch', { name: '复制或下载图片时移除生成信息' });
     const reopenedCleanContent = screen.getByRole('combobox', { name: '清洗内容' }) as HTMLSelectElement;
     const reopenedText = screen.getByRole('textbox', { name: '自定义文本' }) as HTMLInputElement;
     expect(reopenedToggle.getAttribute('aria-checked')).toBe('true');
@@ -754,7 +751,6 @@ describe('GlobalSettings', () => {
     render(React.createElement(SettingsHarness, { initialSection: 'novelai' }));
     const quota = await screen.findByRole('status', { name: /Opus 额度 196%/ });
     expect(screen.getByText('≈3391 张')).toBeTruthy();
-    expect(screen.getByText('V5 等受限模型共用额度')).toBeTruthy();
     const columns = screen.getByText('剩余额度').parentElement?.parentElement;
     expect(columns?.className).toContain('grid-cols-2');
     expect(screen.getByText('≈3391 张').parentElement?.parentElement).toBe(columns);
@@ -767,7 +763,6 @@ describe('GlobalSettings', () => {
     render(React.createElement(SettingsHarness, { initialSection: 'novelai' }));
     const balanceRow = await screen.findByRole('button', { name: /个人剩余预算 1,666 点.*账号剩余点数 300 点/ });
     expect(balanceRow.title).toContain('订阅赠送：100 点；Paid Anlas：200 点');
-    expect(screen.getByText('本地预算 ≠ 官方余额')).toBeTruthy();
     fireEvent.click(balanceRow);
     expect(subscriptionFixture.refresh).toHaveBeenCalledTimes(1);
     expect((screen.getByRole('spinbutton', { name: '可支配 Anlas 点数' }) as HTMLInputElement).value).toBe('1666');
@@ -888,7 +883,7 @@ describe('GlobalSettings', () => {
     expect(screen.queryByRole('switch', { name: /^安全模式/ })).toBeNull();
     expect(await screen.findByRole('switch', { name: /同时隐藏作品名称/ })).toBeTruthy();
     expect(screen.getByRole('switch', { name: '启动时自动开启安全模式' })).toBeTruthy();
-    expect((await screen.findByRole('switch', { name: '分享图片时移除生成信息' })).getAttribute('aria-checked')).toBe('false');
+    expect((await screen.findByRole('switch', { name: '复制或下载图片时移除生成信息' })).getAttribute('aria-checked')).toBe('false');
 
     // 切换至「本地资源与模型」
     fireEvent.click(screen.getByRole('button', { name: /本地资源与模型/ }));
@@ -903,7 +898,7 @@ describe('GlobalSettings', () => {
     // 切换至「存储与备份」：桌面端不展示手机缓存与电脑只读缓存
     fireEvent.click(screen.getByRole('button', { name: /存储与备份/ }));
     expect(await screen.findByText('重要数据备份')).toBeTruthy();
-    expect(screen.queryByText('手机图片缓存')).toBeNull();
+    expect(screen.queryByText('缩略图缓存')).toBeNull();
     expect(screen.queryByText('电脑缩略图缓存')).toBeNull();
 
     // 切换至「关于与系统」：应用更新、桌面启动器与软件内声明（不再展示独立本地服务状态卡）。
@@ -1129,7 +1124,7 @@ describe('GlobalSettings', () => {
     view.unmount();
 
     render(React.createElement(SettingsHarness, { initialSection: 'storage' }));
-    expect(await screen.findByRole('heading', { name: '手机图片缓存' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: '缩略图缓存' })).toBeTruthy();
     expect(screen.queryByText('电脑缩略图缓存')).toBeNull();
   });
 it('Agent 能看到普通外观设置和关闭入口，NovelAI 密钥区域仍不可读取', async () => {

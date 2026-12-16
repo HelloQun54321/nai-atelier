@@ -7,7 +7,7 @@
 
   **[简体中文](./README.md) · [繁體中文](./README.zh-TW.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md)**
 
-  [![Version](https://img.shields.io/badge/version-1.268.1-6366f1?style=flat-square)](./CHANGELOG.md)
+  [![Version](https://img.shields.io/badge/version-1.284.4-6366f1?style=flat-square)](./CHANGELOG.md)
   [![NovelAI](https://img.shields.io/badge/NovelAI-V4%20%7C%20V4.5%20%7C%20V5-8b5cf6?style=flat-square)](https://novelai.net/)
   [![Local First](https://img.shields.io/badge/data-local--first-10b981?style=flat-square)](#-本地数据主权与备份)
   [![Mobile](https://img.shields.io/badge/mobile-LAN%20optimized-0ea5e9?style=flat-square)](#-手机局域网创作体验)
@@ -48,7 +48,7 @@ NAI Atelier 是运行在个人电脑或 Android 手机上的 NovelAI 本地创�
   <a href="./docs/screenshots/desktop-presets-gallery.webp">
     <img src="./docs/screenshots/desktop-presets-gallery.webp" width="860" alt="桌面端风格串与预设资产库" />
   </a>
-  <p><em>自适应瀑布流、层级文件夹、Opus 额度实时换算、智慧姬同步与剪贴板收集小窗</em></p>
+  <p><em>自适应瀑布流、层级文件夹、Opus 额度实时换算、智绘姬同步与剪贴板收集小窗</em></p>
 </div>
 
 <div align="center">
@@ -192,7 +192,7 @@ flowchart LR
 ### 🕘 生成历史、回收站与创作足迹
 
 - **无损落盘与强制回收站**：每张成图的原始 PNG 与完整参数即时存入本地 D1 + R2。单删、批量删与按时间／数量清理**一律先移入回收站**，已被收藏、提示词库或活动 Roll 候选引用的原图自动受保护跳过，杜绝手滑误删。
-- **创作足迹与 Key 用量统计**：按周／月／年联动展示创作热力图、常驻画师与风格串排行（点击任意统计项可直达对应筛选的历史作品），并以通栏清晰列出保管箱各把 Key 的生图张数、模型分布、估算 Anlas 与 Opus 额度张数，支持导出聚合 CSV。
+- **创作足迹与 Key 用量统计**：顶栏分设「概览 / 日历 / 配方 / 工坊」四分页并联动周／月／年周期，呈现作品精选墙、收藏精选长廊与那年今日、每周条形图与全年纯色热力图 1:1 联动的日历与当日展台、24 小时创作时钟、风格串海报与常驻画师／角色／标签排行（点击直达对应历史筛选），以及模型环形图、真实比例画幅、工坊资产与保管箱各把 Key 的生图张数、估算 Anlas 和 Opus 额度统计，支持导出聚合 CSV。
 
 ### ✦ 创作助手：直连工坊业务的 AI 搭档
 
@@ -317,7 +317,7 @@ flowchart TD
 
 ## 🔗 生态互通与扩展（st-chatu8 联动）
 
-- **酒馆双向资产互通（SillyTavern / TauriTavern 联动）**：内置共用酒馆扩展，支持原生 SillyTavern 与 TauriTavern，可将工坊精选的风格串、封面与永久 Vibe 同步至 [st-chatu8（智慧姬）](https://github.com/damoshen123/st-chatu8) 与 [ST-BaiBai-Image（柏宝绘）](https://github.com/baibai-git/ST-BaiBai-Image)，并零拷贝索引酒馆生成的历史原图。详见 [SillyTavern 桥接指南](./docs/SILLYTAVERN_BRIDGE.md)。
+- **酒馆双向资产互通（SillyTavern / TauriTavern 联动）**：内置共用酒馆扩展，支持原生 SillyTavern 与 TauriTavern，可将工坊精选的风格串、封面与永久 Vibe 同步至 [st-chatu8（智绘姬）](https://github.com/damoshen123/st-chatu8) 与 [ST-BaiBai-Image（柏宝绘）](https://github.com/baibai-git/ST-BaiBai-Image)，并零拷贝索引酒馆生成的历史原图。详见 [SillyTavern 桥接指南](./docs/SILLYTAVERN_BRIDGE.md)。
 - **多人拼车公共队列与生图中转**：支持按 Key 配置 `st-chatu` 协议公共排队（仅用 Key 指纹协调顺序，支持查看前方人数与自定义 15 字个性语，不上传原 Key 与提示词），也支持填入兼容 NovelAI 接口的第三方生图中转地址。
 
 ---
@@ -349,7 +349,7 @@ flowchart TD
 
 - 源自 [kirafishy/NaiPromptManager](https://github.com/kirafishy/NaiPromptManager)（MIT）二次开发并独立维护，现整体采用 [GNU AGPL-3.0 许可证](./LICENSE)（原 MIT 版权与上游声明完整保留于 [NOTICE](./NOTICE)）；
 - 感谢 [@ffdkj](https://github.com/ffdkj) 维护的 [Danbooru 中英对照翻译数据库](https://github.com/ffdkj/ffdkj-Danbooru_Tag-Chinese-English-Translation-Table)；
-- 感谢 [@damoshen123](https://github.com/damoshen123) 的 [st-chatu8](https://github.com/damoshen123/st-chatu8)：智慧姬资产互通与拼车公共排队协议深度参考了该项目；
+- 感谢 [@damoshen123](https://github.com/damoshen123) 的 [st-chatu8](https://github.com/damoshen123/st-chatu8)：智绘姬资产互通与拼车公共排队协议深度参考了该项目；
 - 感谢 [@baibai-git](https://github.com/baibai-git) 的 [ST-BaiBai-Image（柏宝绘）](https://github.com/baibai-git/ST-BaiBai-Image)：柏宝绘的画师串、Vibe 与生图历史零拷贝联动适配参考了该项目的存储与侧写元数据约定；
 - 感谢 [@sdnwls](https://github.com/sdnwls) 的 [nai-style-lab](https://github.com/sdnwls/nai-style-lab)：Roll 串的随机抽卡与画风探索体验受该项目启发并结合工坊独立实现；
 - 感谢 [@yexi-by](https://github.com/yexi-by) 的 [dsh-unrestricted](https://github.com/yexi-by/dsh-unrestricted)：创作助手「破限模式」的交付契约设计参考了该项目；

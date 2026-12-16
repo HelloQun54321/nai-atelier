@@ -36,7 +36,7 @@ export const placeTagsInCharacterSlot = (
   createBlank: () => CharacterParams,
 ): { characters: CharacterParams[]; slot: number; created: boolean } => {
   const trimmed = tags.trim();
-  const blank = characters.findIndex(character => !(character.prompt || '').trim());
+  const blank = characters.findIndex(character => !character.locked && !(character.prompt || '').trim());
   if (blank >= 0) {
     const next = [...characters];
     next[blank] = { ...next[blank], prompt: mergePromptFields(next[blank].prompt, trimmed) };
@@ -46,11 +46,17 @@ export const placeTagsInCharacterSlot = (
     const next = [...characters, { ...createBlank(), prompt: trimmed }];
     return { characters: next, slot: next.length - 1, created: true };
   }
-  const last = characters.length - 1;
-  if (last < 0) return { characters, slot: -1, created: false };
+  let lastUnlocked = -1;
+  for (let index = characters.length - 1; index >= 0; index -= 1) {
+    if (!characters[index].locked) {
+      lastUnlocked = index;
+      break;
+    }
+  }
+  if (lastUnlocked < 0) return { characters, slot: -1, created: false };
   const next = [...characters];
-  next[last] = { ...next[last], prompt: mergePromptFields(next[last].prompt, trimmed) };
-  return { characters: next, slot: last, created: false };
+  next[lastUnlocked] = { ...next[lastUnlocked], prompt: mergePromptFields(next[lastUnlocked].prompt, trimmed) };
+  return { characters: next, slot: lastUnlocked, created: false };
 };
 
 export const canSaveLabModeToLibrary = (mode: GenerationMode): boolean => mode === 'text-to-image';

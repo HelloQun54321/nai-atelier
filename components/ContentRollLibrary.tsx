@@ -141,7 +141,6 @@ export const ContentRollLibrary: React.FC<ContentRollLibraryProps> = ({ section 
             </div>}
           </article>;
         }} /> : countsPending ? <PromptLibraryReadStatus chainsLoading={chainsLoading} chainsError={chainsError} onRetryChains={onRetryChains} /> : <EmptyState icon={<Layers className="h-7 w-7" />} title={t(records.length ? '没有符合搜索条件的记录' : section === 'originals' ? '原文还是空的' : '组合库还是空的')}
-        hint={records.length ? undefined : t(section === 'originals' ? '收录提示词，保留原文。' : '新建组合，或随机搭配。')}
         action={records.length ? <ToolbarButton onClick={() => { setQuery(''); resetScroll(); }}>{t('清除筛选')}</ToolbarButton> : undefined} />}
     </div>
     <HistoryImagePicker zIndex={embedded ? 1950 : undefined} allowImportParams={false} open={active && !!coverFor} onClose={() => setCoverFor(null)} onSelect={async (item: LocalGenItem) => {

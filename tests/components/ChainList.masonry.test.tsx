@@ -220,13 +220,17 @@ describe('ChainList 最短列筛选与加载', () => {
     const parents = oldCards.map(card => card.parentElement);
     expect(container.querySelector('[data-return-item-id="chain-0"] .mobile-gallery-frame')?.getAttribute('style')).toContain(`--mobile-image-ratio: ${832 / 1216}`);
     expect(container.querySelector('[data-return-item-id="chain-4"] .mobile-gallery-frame')?.getAttribute('style')).toContain(`--mobile-image-ratio: ${4 / 3}`);
-    // 有封面先用生成比例预留，无封面仍4:3；随后不同横/竖图返回，旧节点不搬列。
+    // 有封面先用生成比例预留，无封面仍4:3；随后不同横/竖图按帧批量返回，旧节点不搬列。
     for (const [index, size] of [[0, [600, 1400]], [1, [1500, 600]], [2, [700, 1300]]] as const) {
       const image = screen.getByTestId(`preview-风格 ${index}`);
       Object.defineProperties(image, { naturalWidth: { configurable: true, value: size[0] }, naturalHeight: { configurable: true, value: size[1] } });
       fireEvent.load(image);
-      expect(container.querySelector(`[data-return-item-id="chain-${index}"] .mobile-gallery-frame`)?.getAttribute('style')).toContain(`--mobile-image-ratio: ${size[0] / size[1]}`);
     }
+    await waitFor(() => {
+      for (const [index, size] of [[0, [600, 1400]], [1, [1500, 600]], [2, [700, 1300]]] as const) {
+        expect(container.querySelector(`[data-return-item-id="chain-${index}"] .mobile-gallery-frame`)?.getAttribute('style')).toContain(`--mobile-image-ratio: ${size[0] / size[1]}`);
+      }
+    });
     // 使用浏览器列高，而不是图片估算值；右列都是4:3无封面卡，已经实际结束得更早。
     columns.forEach((column, index) => vi.spyOn(column, 'getBoundingClientRect').mockReturnValue({ height: index === 4 ? 1200 : 20000 } as DOMRect));
     const root = container.querySelector<HTMLElement>('.min-h-0.flex-1.overflow-y-auto')!;

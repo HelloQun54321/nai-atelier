@@ -8,7 +8,7 @@ import { GenHistory } from '../../components/GenHistory';
 import { HistoryImagePicker } from '../../components/HistoryImagePicker';
 import { localHistory } from '../../services/localHistory';
 import { copySharedImage, downloadSharedImage, setCleanSharedImages } from '../../services/imageSharing';
-import type { LocalGenItem } from '../../types';
+import type { LocalGenItem, PromptChain } from '../../types';
 import { db } from '../../services/dbService';
 import { buildBrowserHistoryOrder } from '../../services/historyBrowse';
 import { LANGUAGES, setLanguage, t } from '../../services/i18n';
@@ -26,6 +26,7 @@ vi.mock('../../services/localHistory', () => ({ localHistory: {
     prepare: vi.fn(async () => 0), subscribe: (listener: (event: { type: string; id?: string; external?: boolean; favorite?: boolean }) => void) => { listeners.add(listener); return () => listeners.delete(listener); },
     getRecycleBinCapabilities: vi.fn(), getBrowserMigrationRecovery: vi.fn(), getBrowserMigrationRecoveryMask: vi.fn(),
     getPage: vi.fn(), getBrowseOrder: vi.fn(), setFavorite: vi.fn(async () => 1), delete: vi.fn(),
+    linkToSourceChain: vi.fn(),
     previewMove: vi.fn(), moveToRecycleBin: vi.fn(), getRecycleBinPage: vi.fn(), getRecycleBinItem: vi.fn(), restoreFromRecycleBin: vi.fn(), purgeRecycleBin: vi.fn(),
     countOlderThan: vi.fn(async () => 0), getCount: vi.fn(async () => 2), deleteOlderThan: vi.fn(), keepOnly: vi.fn(),
 } }));
@@ -166,7 +167,7 @@ describe('历史缩略图就地操作', () => {
         const image = within(cards[0]).getByRole('img');
         Object.defineProperties(image, { naturalWidth: { configurable: true, value: 1200 }, naturalHeight: { configurable: true, value: 800 } });
         fireEvent.load(image);
-        expect(imageRender).toHaveBeenCalledWith(items[0].imageUrl);
+        await waitFor(() => expect(imageRender).toHaveBeenCalledWith(items[0].imageUrl));
         expect(imageRender).not.toHaveBeenCalledWith(items[1].imageUrl);
         imageRender.mockClear();
         fireEvent.click(within(cards[0]).getByRole('button', { name: '收藏' }));
@@ -482,6 +483,33 @@ describe('历史详情导入实验室', () => {
         fireEvent.click(screen.getByRole('button', { name: '下一张图片' }));
         await waitFor(() => expect(screen.getByText('2 / 2')).toBeTruthy());
         expect((screen.getByRole('combobox', { name: '实验室导入模式' }) as HTMLSelectElement).value).toBe('text-to-image');
+    });
+
+    it('带 edit 或脏 basePrompt 的历史记录以文生图导入时回退真实 prompt，不串成旧文生图词', async () => {
+        const pollutedEditItem = {
+            ...items[0],
+            id: 'polluted-edit',
+            prompt: 'prompt b, actual edit prompt',
+            negativePrompt: 'neg b',
+            basePrompt: 'prompt a, stale text2img prompt',
+            subjectPrompt: 'subject a',
+            modules: [{ id: 'm1', name: '旧模块', content: 'stale module', isActive: true, position: 'post' as const }],
+            edit: { operation: 'image-to-image' as const, strength: 0.7, noise: 0 },
+        };
+        vi.mocked(localHistory.getPage).mockResolvedValue({ items: [pollutedEditItem, items[1]], count: 2 });
+        const { navigate } = await openDetails();
+        fireEvent.click(screen.getByRole('button', { name: '导入到实验室' }));
+        await waitFor(() => expect(navigate).toHaveBeenCalledOnce());
+        const data = JSON.parse(sessionStorage.getItem('nai_pending_import')!);
+        expect(data).toEqual({
+            prompt: 'prompt b, actual edit prompt',
+            negativePrompt: 'neg b',
+            params: pollutedEditItem.params,
+            targetMode: 'text-to-image',
+        });
+        expect(data.basePrompt).toBeUndefined();
+        expect(data.subjectPrompt).toBeUndefined();
+        expect(data.modules).toBeUndefined();
     });
 
 });
@@ -998,4 +1026,86 @@ it('历史图被用作提示词库或风格串封面时，预览确认与移入�
     await waitFor(() => expect(confirmAction).toHaveBeenCalledOnce());
     expect(confirmAction.mock.calls[0][0].message).toContain('已被用作封面（提示词库「月下长发」、风格串「复古赛璐璐」）');
     await waitFor(() => expect(notify).toHaveBeenCalledWith(expect.stringContaining('已被用作封面（提示词库「月下长发」、风格串「复古赛璐璐」）'), 'error'));
+});
+
+it('多选模式仍保留已收藏红心角标，且超过 500 张也可全选筛选结果移入回收站', async () => {
+    const bulkIds = Array.from({ length: 520 }, (_, i) => `bulk-${i}`);
+    const pageItems = [
+        { ...items[0], id: 'bulk-0', isFavorite: true },
+        { ...items[1], id: 'bulk-1', isFavorite: false },
+    ];
+    vi.mocked(localHistory.getBrowseOrder).mockResolvedValue({ ids: bulkIds, models: [], sources: [] });
+    vi.mocked(localHistory.getPage).mockResolvedValue({ items: pageItems, count: bulkIds.length });
+    vi.mocked(localHistory.previewMove).mockResolvedValueOnce({
+        previewToken: 'bulk-520', expiresAt: Date.now() + 60000, requestedCount: 520, movableCount: 519, skippedCount: 1, skipped: [{ id: 'bulk-0', reasons: ['favorite'] }],
+    });
+    vi.mocked(localHistory.moveToRecycleBin).mockResolvedValueOnce({
+        operation: 'move', requestedCount: 520, completedCount: 519, completedIds: bulkIds.slice(1), skippedCount: 1, failedCount: 0,
+        movedCount: 519, restoredCount: 0, purgedCount: 0, warnings: [], skipped: [{ id: 'bulk-0', reasons: ['favorite'] }], failed: [],
+        success: false, ok: false, outcome: 'partial', partial: true, deletedCount: 519,
+    });
+    confirmAction.mockResolvedValueOnce(true);
+    const { notify } = await setup();
+    fireEvent.click(screen.getByRole('button', { name: '批量选择图片' }));
+    const favCard = document.querySelector('[data-history-id="bulk-0"]') as HTMLElement;
+    const normalCard = document.querySelector('[data-history-id="bulk-1"]') as HTMLElement;
+    expect(within(favCard).getByLabelText('已收藏')).toBeTruthy();
+    expect(within(normalCard).queryByLabelText('已收藏')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^批量操作/ }));
+    const menu = within(screen.getByRole('dialog', { name: /^已选 / }));
+    fireEvent.click(menu.getByRole('button', { name: '全选全部筛选结果' }));
+    fireEvent.click(menu.getByRole('button', { name: '移入回收站' }));
+    await waitFor(() => expect(localHistory.previewMove).toHaveBeenCalledWith(expect.objectContaining({ ids: bulkIds })));
+    expect(notify).not.toHaveBeenCalledWith(expect.stringContaining('500'), 'error');
+});
+
+it('隐藏已收藏筛选下收藏图片后立即从当前列表移除', async () => {
+    const { cards } = await setup();
+    fireEvent.click(screen.getByRole('button', { name: /^筛选/ }));
+    fireEvent.click(screen.getByRole('button', { name: '隐藏已收藏' }));
+    await waitFor(() => expect(localHistory.getBrowseOrder).toHaveBeenLastCalledWith(expect.objectContaining({ favoriteFilter: 'unfavorited', favoriteOnly: false })));
+    const firstCard = document.querySelector(`[data-history-id="${items[0].id}"]`) as HTMLElement;
+    expect(firstCard).toBeTruthy();
+    fireEvent.click(within(firstCard).getByRole('button', { name: '收藏' }));
+    await waitFor(() => expect(document.querySelector(`[data-history-id="${items[0].id}"]`)).toBeNull());
+    expect(cards.length).toBe(2);
+});
+
+it('历史多选支持批量添加到已有风格串并更新归属', async () => {
+    const styleChain: PromptChain = {
+        id: 'style-target',
+        userId: 'local',
+        type: 'style' as const,
+        name: '水彩画风',
+        description: '',
+        tags: ['watercolor'],
+        basePrompt: 'watercolor',
+        negativePrompt: '',
+        modules: [],
+        params: {} as PromptChain['params'],
+        variableValues: {},
+        createdAt: 1,
+        updatedAt: 2,
+    };
+    vi.mocked(localHistory.linkToSourceChain).mockResolvedValueOnce({
+        updatedCount: 2,
+        skippedCount: 0,
+        updatedIds: items.map(item => item.id),
+        skippedIds: [],
+        sourceChainId: styleChain.id,
+        sourceChainName: styleChain.name,
+        sourceChainType: 'style',
+    });
+    const notify = vi.fn();
+    render(<div className="agent-stage"><GenHistory currentUser={{ id: 'local', username: 'owner', role: 'user', createdAt: 1 }} chains={[styleChain]} notify={notify} /></div>);
+    await waitFor(() => expect(document.querySelectorAll('.mobile-gallery-item').length).toBe(2));
+    fireEvent.click(screen.getByRole('button', { name: '批量选择图片' }));
+    fireEvent.click(screen.getByRole('button', { name: /^批量操作/ }));
+    const menu = within(screen.getByRole('dialog', { name: /^已选 / }));
+    fireEvent.click(menu.getByRole('button', { name: '全选本页' }));
+    fireEvent.click(menu.getByRole('button', { name: '添加到风格串' }));
+    const picker = await screen.findByRole('dialog', { name: '将 2 张图片添加到风格串' });
+    fireEvent.click(within(picker).getByRole('button', { name: /水彩画风/ }));
+    await waitFor(() => expect(localHistory.linkToSourceChain).toHaveBeenCalledWith(items.map(item => item.id), { id: 'style-target', name: '水彩画风' }));
+    await waitFor(() => expect(notify).toHaveBeenCalledWith('已将 2 张图片添加到风格串「水彩画风」', 'success'));
 });

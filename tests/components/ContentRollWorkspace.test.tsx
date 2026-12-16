@@ -41,7 +41,7 @@ it('空结果时填入预览收成一行提示，不占大块空白', () => {
   render(<ContentRollWorkspace active embedded entryTarget={{ mode: 'global' }} allowedPurposes={LAB_PICTURE_PURPOSES} chains={[]} notify={vi.fn()} />);
   const preview = document.querySelector('[data-content-roll-apply]')!;
   expect(preview.getAttribute('data-empty')).toBe('true');
-  expect(preview.textContent).toContain('抽一次后在此预览填入内容');
+  expect(preview.textContent).toContain('暂无抽取结果');
   expect(screen.queryByRole('button', { name: '展开全文' })).toBeNull();
   expect(preview.querySelectorAll('[data-content-roll-apply-row]')).toHaveLength(0);
 });

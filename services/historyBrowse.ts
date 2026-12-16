@@ -1,10 +1,12 @@
 import type { LocalGenItem } from '../types';
 
 export type HistorySort = 'newest' | 'oldest' | 'favorite' | 'random';
+export type HistoryFavoriteFilter = 'all' | 'favorite' | 'unfavorited';
 export interface HistoryBrowseQuery {
   from?: number;
   to?: number;
   favoriteOnly?: boolean;
+  favoriteFilter?: HistoryFavoriteFilter;
   sort?: HistorySort;
   seed?: string;
   search?: string;
@@ -12,6 +14,16 @@ export interface HistoryBrowseQuery {
   operation?: string;
   source?: string;
 }
+
+/** 兼容旧版 favoriteOnly 与新版三态筛选，返回统一的收藏过滤模式。 */
+export const resolveHistoryFavoriteFilter = (
+  query?: Pick<HistoryBrowseQuery, 'favoriteFilter' | 'favoriteOnly'>,
+): HistoryFavoriteFilter => {
+  if (query?.favoriteFilter === 'favorite' || query?.favoriteFilter === 'unfavorited' || query?.favoriteFilter === 'all') {
+    return query.favoriteFilter;
+  }
+  return query?.favoriteOnly ? 'favorite' : 'all';
+};
 export interface HistoryBrowseOrder {
   ids: string[];
   models: string[];
@@ -19,6 +31,12 @@ export interface HistoryBrowseOrder {
 }
 export const HISTORY_SORT_LABELS: Record<HistorySort, string> = {
   newest: '最新优先', oldest: '最早优先', favorite: '最近收藏', random: '随机浏览',
+};
+
+/** 系统托管来源（Roll 候选原图、画师样张、提示词库封面）受保护，不允许手动改写为普通风格串归属。 */
+export const isSystemManagedHistorySource = (sourceChainId?: string | null): boolean => {
+  const value = String(sourceChainId || '');
+  return value.startsWith('roll:') || value.startsWith('artist-sample:') || value.startsWith('prompt-library-cover:');
 };
 
 /** 固定种子的洗牌：输入先按 ID 排序，数据库返回顺序不影响结果。只处理索引，不读取原图。 */
@@ -42,15 +60,16 @@ export const shuffleHistoryIds = (ids: string[], seed: string): string[] => {
 /** 浏览器旧数据读取遵循与本地服务相同的查找语义，不重新建立权威存储。 */
 export const buildBrowserHistoryOrder = (items: LocalGenItem[], query: HistoryBrowseQuery): HistoryBrowseOrder => {
   const needle = query.search?.trim().toLocaleLowerCase();
+  const favoriteFilter = resolveHistoryFavoriteFilter(query);
   const filtered = items.filter(item =>
     (!query.from || item.createdAt >= query.from) && (!query.to || item.createdAt <= query.to)
-    && (!query.favoriteOnly || item.isFavorite)
+    && (favoriteFilter === 'all' || (favoriteFilter === 'favorite' ? Boolean(item.isFavorite) : !item.isFavorite))
     && (!query.model || item.params?.model === query.model)
     && (!query.source || (item.sourceChainId || 'playground') === query.source)
     && (!query.operation || (item.edit?.operation || 'text-to-image') === query.operation)
     && (!needle || [item.prompt, item.negativePrompt, item.sourceChainName].some(text => text?.toLocaleLowerCase().includes(needle))),
   );
-  const sort = query.sort === 'favorite' && !query.favoriteOnly ? 'newest' : query.sort || 'newest';
+  const sort = query.sort === 'favorite' && favoriteFilter !== 'favorite' ? 'newest' : query.sort || 'newest';
   filtered.sort((a, b) => {
     const time = sort === 'favorite' ? (b.favoriteAt ?? b.createdAt) - (a.favoriteAt ?? a.createdAt)
       : sort === 'oldest' ? a.createdAt - b.createdAt : b.createdAt - a.createdAt;
@@ -73,6 +92,8 @@ export const historyBrowseParams = (query: HistoryBrowseQuery): URLSearchParams 
     const value = query[key];
     if (value !== undefined && value !== '') params.set(key, String(value));
   }
-  if (query.favoriteOnly) params.set('favorite', '1');
+  const favoriteFilter = resolveHistoryFavoriteFilter(query);
+  if (favoriteFilter === 'favorite') params.set('favorite', '1');
+  else if (favoriteFilter === 'unfavorited') params.set('favorite', '0');
   return params;
 };

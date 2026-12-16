@@ -3,7 +3,8 @@ import { Check, FolderOpen, HardDrive, LoaderCircle } from 'lucide-react';
 import { t, useLanguage } from '../services/i18n';
 import { isAndroidApp } from '../services/platform';
 import { getStorageLocationStatus, openStorageDirectory, pickStorageDirectory, setStorageCacheDirectory, switchStorageDataDirectory, type StorageLocationStatus } from '../services/storageLocations';
-import { clearExportDirectory, getExportLocation, pickExportDirectory, setExportMode, type ExportLocation, type ExportMode } from '../services/exportLocation';
+import { clearExportDirectory, getExportLocation, pickExportDirectory, setExportMode, setExportOrganizeByCategory, type ExportLocation, type ExportMode } from '../services/exportLocation';
+import { EXPORT_TOP_LEVEL_SUMMARY } from '../services/exportOrganization';
 import { ToolbarButton } from './DesignSystem';
 import { useConfirmDialog } from './ConfirmDialog';
 import { SETTINGS_BTN_ICON, SETTINGS_BTN_NEUTRAL, SETTINGS_BTN_PRIMARY, SETTINGS_DIVIDE_CLASS, SETTINGS_SUBPANEL_CLASS, SettingsCardHeader, SettingsSelect } from './SettingsUI';
@@ -129,6 +130,11 @@ export function StorageLocationManager({ notify }: { notify: (message: string, t
     if (next) setExports(next);
     return Boolean(next);
   }, mode === 'directory' && !exports?.directory ? 'selecting' : 'saving');
+  const toggleExportOrganize = (enabled: boolean) => void perform('export', async () => {
+    const next = await setExportOrganizeByCategory(enabled);
+    setExports(next);
+    return true;
+  }, 'saving');
   const changeExport = () => void perform('export', async () => {
     const next = await pickExportDirectory();
     if (next) setExports(next);
@@ -188,18 +194,28 @@ export function StorageLocationManager({ notify }: { notify: (message: string, t
             <SettingsSelect aria-label={t('导出保存方式')} title={t('导出保存方式')} value={exports?.mode || 'system'} disabled={!exports || pending('export') || migrating} onChange={event => exportMode(event.target.value as ExportMode)} containerClassName="min-w-0">
               <option value="system">{t('系统默认')}</option><option value="directory" disabled={!exports?.canPickDirectory}>{t('自定义文件夹')}</option><option value="ask" disabled={!exports?.canAsk}>{t('每次询问')}</option>
             </SettingsSelect>
+            {!android && (
+              <SettingsSelect aria-label={t('导出归档方式')} title={t('导出归档方式')} value={exports?.organizeByCategory === false ? 'flat' : 'category'} disabled={!exports || pending('export') || migrating} onChange={event => toggleExportOrganize(event.target.value === 'category')} containerClassName="min-w-0">
+                <option value="category">{t('按类型分文件夹')}</option><option value="flat">{t('平铺到根目录')}</option>
+              </SettingsSelect>
+            )}
           </div>
           <div className={`${SETTINGS_SUBPANEL_CLASS} flex min-w-0 flex-wrap items-center gap-2 px-3 py-2.5`}>
             <div className="min-w-0 flex-1 basis-40">
               <p className="text-xs text-gray-500 dark:text-gray-400">{t('当前导出目录')}</p>
               <p className="mt-1 truncate font-mono text-xs text-gray-800 dark:text-gray-200" title={exportDirectory}>{exportDirectory}</p>
+              {!android && exports?.organizeByCategory !== false && (
+                <p className="mt-1 truncate text-[11px] text-gray-500 dark:text-gray-400">{t('子目录：{0}', [EXPORT_TOP_LEVEL_SUMMARY])}</p>
+              )}
             </div>
             <div className="flex flex-none items-center gap-2">
               {exports?.canPickDirectory && <button type="button" data-appearance="control" data-tone="primary" className={SETTINGS_BTN_PRIMARY} aria-label={t('更改默认导出位置')} disabled={pickerOpen || pending('export') || migrating} onClick={changeExport}>{t('更改')}</button>}
               {exports?.directory && <button type="button" data-appearance="control" data-tone="neutral" className={SETTINGS_BTN_NEUTRAL} disabled={pending('export') || migrating} onClick={() => void perform('export', async () => { setExports(await clearExportDirectory()); return true; })}>{t('清除')}</button>}
             </div>
           </div>
-          <p className="text-xs leading-5 text-gray-500 dark:text-gray-400">{exports?.platform === 'android' && exports.mode === 'system' ? t('图片保存至相册，其余由系统询问') : t('未指定路径时默认导出至此目录')}</p>
+          {exports?.platform === 'android' && exports.mode === 'system' && (
+            <p className="text-xs leading-5 text-gray-500 dark:text-gray-400">{t('图片保存至相册，其余由系统询问')}</p>
+          )}
           {renderFeedback('export')}
         </div>
       </div>

@@ -1,13 +1,16 @@
-import { spawn, execSync, spawnSync } from 'child_process';
+import { spawn, execSync, execFile, spawnSync } from 'child_process';
 import { createInterface } from 'node:readline';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs';
 import { connect as connectNet, createServer as createNetServer } from 'net';
 import { randomBytes, randomInt } from 'crypto';
 import { platform } from 'os';
 import { resolve as resolvePath, dirname, join } from 'node:path';
+import { promisify } from 'node:util';
 import { resolveStorageDataRoot, getStoragePreferences, storageResourcePaths, launchStorageSwitch, assertStorageNotSwitching, requestDesktopStorageDirectory } from './storage-locations.mjs';
 import { requestDesktopArtistSampleFile } from './artist-samples.mjs';
 import { getLanUrls, LOCAL_LAUNCHER_PORT, prepareLocalServerLaunch } from './local-server-runtime.mjs';
+
+const execFileAsync = promisify(execFile);
 
 const IS_WINDOWS = platform() === 'win32';
 const IS_TERMUX = process.env.TERMUX_VERSION || existsSync('/data/data/com.termux');
@@ -101,15 +104,15 @@ function normalizeProxyUrl(value) {
   return /^[a-z][a-z\d+.-]*:\/\//i.test(target) ? target : `http://${target}`;
 }
 
-function getOutboundProxyUrl() {
+async function getOutboundProxyUrlAsync() {
   const environmentProxy = process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy;
   if (environmentProxy) return normalizeProxyUrl(environmentProxy);
   if (!IS_WINDOWS) return '';
   try {
     const key = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings';
-    const enabled = execSync(`reg query "${key}" /v ProxyEnable`, { encoding: 'utf8', windowsHide: true });
+    const { stdout: enabled } = await execFileAsync('reg', ['query', key, '/v', 'ProxyEnable'], { encoding: 'utf8', windowsHide: true, timeout: 2000 });
     if (!/ProxyEnable\s+REG_DWORD\s+0x1/i.test(enabled)) return '';
-    const result = execSync(`reg query "${key}" /v ProxyServer`, { encoding: 'utf8', windowsHide: true });
+    const { stdout: result } = await execFileAsync('reg', ['query', key, '/v', 'ProxyServer'], { encoding: 'utf8', windowsHide: true, timeout: 2000 });
     return normalizeProxyUrl(result.match(/ProxyServer\s+REG_SZ\s+(.+)/i)?.[1]);
   } catch {
     return '';
@@ -193,21 +196,45 @@ const BUILD_INPUTS = [
   'package.json', 'package-lock.json', 'tsconfig.json', 'vite.config.ts',
   'components', 'config', 'services', 'worker', 'public'
 ];
+const IGNORED_PUBLIC_ENTRIES = new Set(['tag-data', 'tag-data.staging']);
 
-function getNewestMtime(path) {
-  if (!existsSync(path)) return 0;
-  const stats = statSync(path);
+function getNewestMtime(targetPath, ignoreEntries = null) {
+  if (!existsSync(targetPath)) return 0;
+  const stats = statSync(targetPath);
   if (!stats.isDirectory()) return stats.mtimeMs;
-  return readdirSync(path, { withFileTypes: true }).reduce((latest, entry) => {
-    return Math.max(latest, getNewestMtime(`${path}/${entry.name}`));
-  }, stats.mtimeMs);
+  // 跳过运行时词库目录时，不计父目录自身 mtime（词库原子替换或删除会刷新 public 时间戳）。
+  const initial = ignoreEntries ? 0 : stats.mtimeMs;
+  return readdirSync(targetPath, { withFileTypes: true }).reduce((latest, entry) => {
+    if (ignoreEntries?.has(entry.name)) return latest;
+    return Math.max(latest, getNewestMtime(`${targetPath}/${entry.name}`));
+  }, initial);
 }
 
 function needsBuild() {
   if (BUILD_OUTPUTS.some(path => !existsSync(join(APP_ROOT, path)))) return true;
   const oldestOutput = Math.min(...BUILD_OUTPUTS.map(path => statSync(join(APP_ROOT, path)).mtimeMs));
-  const newestInput = Math.max(...BUILD_INPUTS.map(path => getNewestMtime(join(APP_ROOT, path))));
+  const newestInput = Math.max(...BUILD_INPUTS.map(path => getNewestMtime(join(APP_ROOT, path), path === 'public' ? IGNORED_PUBLIC_ENTRIES : null)));
   return newestInput > oldestOutput;
+}
+
+/**
+ * 计算当前代码与产物的轻量签名，用于判断运行中实例是否已为最新代码。
+ * 若前端/Worker 需要重新构建，直接返回空字符串以触发正常重启构建。
+ */
+function computeLaunchSignature() {
+  if (PACKAGED) return `packaged:${process.env.npm_package_version || ''}`;
+  try {
+    if (needsBuild()) return '';
+    const parts = [
+      ...BUILD_OUTPUTS.map(p => Math.trunc(statSync(join(APP_ROOT, p)).mtimeMs)),
+      Math.trunc(getNewestMtime(join(APP_ROOT, 'scripts'))),
+      Math.trunc(getNewestMtime(join(APP_ROOT, 'wrangler.toml'))),
+      Math.trunc(getNewestMtime(join(APP_ROOT, 'package.json'))),
+    ];
+    return `v1:${parts.join(':')}`;
+  } catch {
+    return '';
+  }
 }
 /** 清理历史 wrangler pages dev 临时产物：每次 pages dev 都会新建一个 tmp 目录，旧目录不再使用。 */
 function cleanupStaleWranglerTmp() {
@@ -248,26 +275,30 @@ function cleanupStaleWranglerLogs() {
 }
 
 /**
- * 隐藏 wrangler 高频请求日志（[wrangler:info] GET/POST/...），保留横幅、Ready 与错误。
+ * 隐藏 wrangler 高频请求日志（[wrangler:info] GET/POST/...）与已知的假代理提示，保留横幅、Ready 与真实错误。
  */
-function quietWranglerRequests(stream, seen = {}) {
+function quietWranglerOutput(stream, target, seen = {}, onReady = null) {
   const rl = createInterface({ input: stream });
   rl.on('line', line => {
     // 看门狗据此判断 wrangler 是否活过启动期：黑洞特征是长时间零输出，
     // 因此任意一行输出（含 Proxy 提示、banner、Ready）都视为进程活着。
     seen.value = true;
-    if (/^\[wrangler:info\] (GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD) /.test(line)) return;
-    process.stdout.write(`${line}\n`);
+    const plain = line.replace(/\x1b\[[0-9;]*m/g, '').trim();
+    if (onReady && plain.includes('Ready on http://')) onReady();
+    if (/^\[wrangler:info\] (GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD) /.test(plain)) return;
+    if (plain.includes("Proxy environment variables detected. We'll use your proxy for fetch requests.")) return;
+    target.write(`${line}\n`);
   });
 }
 
-// NAI_WRANGLER_LOG=all：仍然必须持续消费 stdout 并推进看门狗标记，
+// NAI_WRANGLER_LOG=all：仍然必须持续消费输出管道并推进看门狗标记，
 // 否则 64KB 管道缓冲写满后 wrangler 阻塞假死、看门狗误判后杀掉健康进程。
-function fullWranglerLog(stream, seen = {}) {
+function fullWranglerLog(stream, target, seen = {}, onReady = null) {
   const rl = createInterface({ input: stream });
   rl.on('line', line => {
     seen.value = true;
-    process.stdout.write(`${line}\n`);
+    if (onReady && line.includes('Ready on http://')) onReady();
+    target.write(`${line}\n`);
   });
 }
 
@@ -310,25 +341,7 @@ function openBrowser(url) {
   }
 }
 
-async function openWhenReady() {
-  if (process.env.NAI_NO_BROWSER === '1') return;
-
-  for (let i = 0; i < 60; i++) {
-    try {
-      await fetch(LOCAL_URL, { cache: 'no-store' });
-      console.log(`Opening browser: ${DISPLAY_URL}`);
-      openBrowser(DISPLAY_URL);
-      return;
-    } catch {
-      // Server is still starting.
-    }
-    await new Promise(resolve => setTimeout(resolve, 1000));
-  }
-
-  console.log(`Please open manually: ${DISPLAY_URL}`);
-}
-
-async function waitForWorker(port, { outputSeen = () => true, onWranglerRestart = null } = {}) {
+async function waitForWorker(port, { outputSeen = () => true, onWranglerRestart = null, readySignal = null } = {}) {
   const startedAt = Date.now();
   // A large local R2 store can take longer to recover after an interrupted
   // workerd process. Do not kill a healthy recovery just because the usual
@@ -337,6 +350,8 @@ async function waitForWorker(port, { outputSeen = () => true, onWranglerRestart 
   const notices = [8_000, 20_000, 35_000, 60_000, 90_000, 120_000, 150_000];
   let noticeIndex = 0;
   let restartAttempted = false;
+  let readyHinted = false;
+  readySignal?.then(() => { readyHinted = true; });
   while (Date.now() - startedAt < timeoutMs) {
     try {
       const response = await fetch(`http://127.0.0.1:${port}/api/lan/status`, { cache: 'no-store', signal: AbortSignal.timeout(1500) });
@@ -357,7 +372,10 @@ async function waitForWorker(port, { outputSeen = () => true, onWranglerRestart 
       console.log(`\x1b[33m核心页面服务仍在启动（已等待 ${Math.round(elapsed / 1000)} 秒）...\x1b[0m`);
       noticeIndex += 1;
     }
-    await new Promise(resolve => setTimeout(resolve, 500));
+    const waitStep = readyHinted ? 60 : (elapsed < 3000 ? 120 : 400);
+    await (readySignal && !readyHinted
+      ? Promise.race([readySignal, new Promise(resolve => setTimeout(resolve, waitStep))])
+      : new Promise(resolve => setTimeout(resolve, waitStep)));
   }
   throw new Error('核心页面服务启动超过 3 分钟，请关闭此窗口后重新启动；若再次出现，请保留本窗口中的红色错误信息');
 }
@@ -391,12 +409,25 @@ async function findAvailableWorkerPort(preferredPort = 3001) {
 }
 
 async function startServer() {
-  const { startTagUpdateServer } = await import('./tag-update-server.mjs');
-  const { createMediaGateway } = await import('./media-gateway.mjs');
+  // 并发加载运行时模块与检测系统代理、可用端口，消除启动前串行等待。
+  const [
+    { startTagUpdateServer },
+    { createMediaGateway },
+    { startDirectMiniflareWorker },
+    outboundProxyUrl,
+    workerPort,
+  ] = await Promise.all([
+    import('./tag-update-server.mjs'),
+    import('./media-gateway.mjs'),
+    import('./miniflare-worker.mjs'),
+    getOutboundProxyUrlAsync(),
+    findAvailableWorkerPort(Number(process.env.NAI_WORKER_PORT || 3001)),
+  ]);
   const lanAccess = loadLanAccessConfig();
-  const outboundProxyUrl = getOutboundProxyUrl();
   const lanUrls = getLanUrls(GATEWAY_PORT);
-  const workerPort = await findAvailableWorkerPort(Number(process.env.NAI_WORKER_PORT || 3001));
+  const gatewayOutboundProxy = await resolveGatewayProxyUrl(outboundProxyUrl);
+  const tagUpdateServer = startTagUpdateServer({ outboundProxyUrl: gatewayOutboundProxy });
+
   console.log(`\x1b[32m启动本地服务 (端口 ${GATEWAY_PORT})...\x1b[0m`);
   console.log('\x1b[90m数据存储位置: ./local-data/\x1b[0m');
   console.log(`\x1b[90m电脑访问地址: ${DISPLAY_URL}\x1b[0m`);
@@ -408,28 +439,7 @@ async function startServer() {
     console.log('\x1b[33m未检测到可用的家庭网络地址。\x1b[0m');
   }
   console.log('');
-  
-  const args = [
-    'pages', 'dev', resolvePath(APP_ROOT, 'dist'),
-    '--persist-to', './local-data',
-    '--binding', 'LOCAL_HISTORY_ENABLED=true',
-    '--binding', 'PERSONAL_MODE_ENABLED=true',
-    '--binding', `LAN_ACCESS_PIN=${lanAccess.pin}`,
-    '--binding', `LAN_ACCESS_SECRET=${lanAccess.secret}`,
-    '--binding', `AITAG_LOCAL_PROXY_URL=${LOCAL_URL}/__internal/aitag-fetch`,
-    '--binding', `DANBOORU_LOCAL_PROXY_URL=${LOCAL_URL}/__internal/danbooru-fetch`,
-    '--binding', `TAG_DICTIONARY_LOCAL_ORIGIN=${LOCAL_URL}`,
-    '--ip', '127.0.0.1',
-    '--port', String(workerPort),
-    '--compatibility-date', '2024-04-01',
-    '--show-interactive-dev-session=false'
-  ];
-  
-  const wranglerEnv = resolveWranglerStartupEnv();
-  const gatewayOutboundProxy = await resolveGatewayProxyUrl(outboundProxyUrl);
-  const tagUpdateServer = startTagUpdateServer({ outboundProxyUrl: gatewayOutboundProxy });
-  console.log(`\x1b[90mWrangler 出站代理: ${wranglerEnv.HTTPS_PROXY}（快速失败，跳过启动期外连检查与 npm 更新检查）\x1b[0m`);
-  console.log(`\x1b[90mWrangler 调试日志: ${wranglerEnv.WRANGLER_LOG_PATH}（可通过环境变量 WRANGLER_LOG_PATH 覆盖）\x1b[0m`);
+
   // Tag 数据不再随仓库分发（上游未声明许可）：缺失时提示用户自行安装。
   try {
     if (!existsSync(join(resourcePaths.tagData, 'manifest.json'))) {
@@ -438,39 +448,21 @@ async function startServer() {
       console.log(notice);
     }
   } catch { /* 检测失败不阻断启动 */ }
-  // Launch Wrangler's actual CLI process directly. The old cmd -> .cmd wrapper
-  // chain left Miniflare descendants behind when startup failed on Windows.
-  const wranglerCli = resolvePath(APP_ROOT, 'node_modules/wrangler/wrangler-dist/cli.js');
-  console.log('\x1b[36m核心页面服务正在启动，请稍候（需恢复本地 D1/R2 存储，数据量越大耗时越长）...\x1b[0m');
-  const wranglerSeen = { value: false };
-  const spawnWrangler = () => {
-    const child = spawn(process.execPath, ['--no-warnings', '--experimental-vm-modules', '--require', resolvePath(APP_ROOT, 'scripts/wrangler-local-transport.cjs'), wranglerCli, ...args], { stdio: ['inherit', 'pipe', 'inherit'], shell: false, env: { ...process.env, ...wranglerEnv } });
-    // 默认过滤高频请求日志；NAI_WRANGLER_LOG=all 透传完整输出（仍持续消费管道并推进看门狗）
-    if (process.env.NAI_WRANGLER_LOG === 'all') fullWranglerLog(child.stdout, wranglerSeen);
-    else quietWranglerRequests(child.stdout, wranglerSeen);
-    child.on('error', (err) => {
-      console.error('\x1b[31m启动失败:\x1b[0m', err.message);
-      cleanup();
-      process.exit(1);
-    });
-    child.on('exit', (code) => {
-      // 被看门狗淘汰的旧实例：其 exit 事件可能在重启标志复位后才触发，必须静默。
-      if (child.isRetired) return;
-      mediaGateway?.close();
-      tagUpdateServer.close();
-      launcherGuard?.close();
-      if (shuttingDown) return;
-      if (code !== 0 && code !== null) {
-        console.error(`\x1b[31m服务异常退出，退出码: ${code}\x1b[0m`);
-      }
-      process.exit(code || 0);
-    });
-    return child;
+
+  const workerBindings = {
+    LOCAL_HISTORY_ENABLED: 'true',
+    PERSONAL_MODE_ENABLED: 'true',
+    LAN_ACCESS_PIN: lanAccess.pin,
+    LAN_ACCESS_SECRET: lanAccess.secret,
+    AITAG_LOCAL_PROXY_URL: `${LOCAL_URL}/__internal/aitag-fetch`,
+    DANBOORU_LOCAL_PROXY_URL: `${LOCAL_URL}/__internal/danbooru-fetch`,
+    TAG_DICTIONARY_LOCAL_ORIGIN: LOCAL_URL,
   };
-  let child = spawnWrangler();
+
+  let child = null;
+  let directWorker = null;
   let mediaGateway = null;
   let shuttingDown = false;
-  let wranglerRestarting = false;
 
   const cleanup = () => {
     if (shuttingDown) return;
@@ -479,31 +471,102 @@ async function startServer() {
     mediaGateway?.close();
     tagUpdateServer.stopUpdates();
     tagUpdateServer.close();
-    terminateProcessTree(child.pid);
+    if (directWorker) {
+      const workerToClose = directWorker;
+      directWorker = null;
+      void workerToClose.dispose().catch(() => {});
+    }
+    if (child?.pid) terminateProcessTree(child.pid);
   };
   stopPackagedService = () => { cleanup(); process.exit(0); };
 
   process.once('SIGINT', () => { cleanup(); process.exit(0); });
   process.once('SIGTERM', () => { cleanup(); process.exit(0); });
 
-  try {
+  const startWranglerFallback = async () => {
+    const args = [
+      'pages', 'dev', resolvePath(APP_ROOT, 'dist'),
+      '--persist-to', './local-data',
+      ...Object.entries(workerBindings).flatMap(([key, value]) => ['--binding', `${key}=${value}`]),
+      '--ip', '127.0.0.1',
+      '--port', String(workerPort),
+      '--compatibility-date', '2024-04-01',
+      '--show-interactive-dev-session=false',
+    ];
+    const wranglerEnv = resolveWranglerStartupEnv();
+    console.log(`\x1b[90mWrangler 出站代理: ${wranglerEnv.HTTPS_PROXY}（快速失败，跳过启动期外连检查与 npm 更新检查）\x1b[0m`);
+    console.log(`\x1b[90mWrangler 调试日志: ${wranglerEnv.WRANGLER_LOG_PATH}（可通过环境变量 WRANGLER_LOG_PATH 覆盖）\x1b[0m`);
+    const wranglerCli = resolvePath(APP_ROOT, 'node_modules/wrangler/wrangler-dist/cli.js');
+    console.log('\x1b[36m核心页面服务正在启动（Wrangler 模式），请稍候...\x1b[0m');
+    const wranglerSeen = { value: false };
+    let resolveReadySignal;
+    let readySignal = new Promise(done => { resolveReadySignal = done; });
+    const spawnWrangler = () => {
+      const proc = spawn(process.execPath, ['--no-warnings', '--experimental-vm-modules', '--require', resolvePath(APP_ROOT, 'scripts/wrangler-local-transport.cjs'), wranglerCli, ...args], { stdio: ['inherit', 'pipe', 'pipe'], shell: false, env: { ...process.env, ...wranglerEnv } });
+      if (process.env.NAI_WRANGLER_LOG === 'all') {
+        fullWranglerLog(proc.stdout, process.stdout, wranglerSeen, resolveReadySignal);
+        fullWranglerLog(proc.stderr, process.stderr, wranglerSeen, resolveReadySignal);
+      } else {
+        quietWranglerOutput(proc.stdout, process.stdout, wranglerSeen, resolveReadySignal);
+        quietWranglerOutput(proc.stderr, process.stderr, wranglerSeen, resolveReadySignal);
+      }
+      proc.on('error', err => {
+        console.error('\x1b[31m启动失败:\x1b[0m', err.message);
+        cleanup();
+        process.exit(1);
+      });
+      proc.on('exit', code => {
+        if (proc.isRetired) return;
+        mediaGateway?.close();
+        tagUpdateServer.close();
+        launcherGuard?.close();
+        if (shuttingDown) return;
+        if (code !== 0 && code !== null) {
+          console.error(`\x1b[31m服务异常退出，退出码: ${code}\x1b[0m`);
+        }
+        process.exit(code || 0);
+      });
+      return proc;
+    };
+    child = spawnWrangler();
     await waitForWorker(workerPort, {
       outputSeen: () => wranglerSeen.value,
+      readySignal,
       onWranglerRestart: async () => {
         console.log('\x1b[33mwrangler 启动 25 秒无输出（疑似代理出口黑洞），自动重启 wrangler 一次...\x1b[0m');
-        wranglerRestarting = true;
         child.isRetired = true;
         terminateProcessTree(child.pid);
+        readySignal = new Promise(done => { resolveReadySignal = done; });
         child = spawnWrangler();
-        wranglerRestarting = false;
-        // 等待端口与进程彻底释放，避免重启后抢端口失败。
         await new Promise(resolve => setTimeout(resolve, 1500));
       },
     });
-    console.log(`\x1b[32m核心页面服务已就绪（耗时 ${bootElapsedSec()} 秒，含本地 D1/R2 存储恢复）。\x1b[0m`);
-    // 网关初始化以本地轻量步骤为主，偶发环境卡顿不应让窗口无限静默：90 秒未就绪即报错退出。
-    console.log('\x1b[36m图片网关初始化中（缩略图缓存、Agent、Pixiv、桥接）...\x1b[0m');
-    const gatewayStartedAt = Date.now();
+  };
+
+  const forceWrangler = process.env.NAI_WORKER_ENGINE === 'wrangler' || process.env.NAI_WRANGLER_INSPECTOR === '1';
+  const startWorker = async () => {
+    const workerStartedAt = Date.now();
+    if (!forceWrangler) {
+      try {
+        console.log('\x1b[36m核心页面服务与图片网关正在并行启动...\x1b[0m');
+        directWorker = await startDirectMiniflareWorker({
+          appRoot: APP_ROOT,
+          distDir: resolvePath(APP_ROOT, 'dist'),
+          persistTo: './local-data',
+          port: workerPort,
+          bindings: workerBindings,
+        });
+        console.log(`\x1b[32m核心页面服务已就绪（耗时 ${((Date.now() - workerStartedAt) / 1000).toFixed(1)} 秒，直驱 Miniflare）。\x1b[0m`);
+        return;
+      } catch (error) {
+        console.log(`\x1b[33m直驱 Miniflare 未就绪（${error.message}），自动回退 Wrangler 启动...\x1b[0m`);
+      }
+    }
+    await startWranglerFallback();
+    console.log(`\x1b[32m核心页面服务已就绪（耗时 ${((Date.now() - workerStartedAt) / 1000).toFixed(1)} 秒）。\x1b[0m`);
+  };
+
+  try {
     let storageSwitchPending = false;
     const requestStorageSwitch = async request => {
       if (storageSwitchPending) throw new Error('已有存储切换正在进行，请等待完成');
@@ -515,32 +578,56 @@ async function startServer() {
           if (!process.connected) throw new Error('桌面应用连接中断，未切换数据目录');
           process.send({ type: 'atelier-storage-switch', request });
         } else {
+          const waitPids = child?.pid ? [process.pid, child.pid] : [process.pid];
           await launchStorageSwitch({ ...request, anchor: STORAGE_ANCHOR, source: request.kind === 'data' ? DATA_ROOT : process.env.NAI_RESOURCE_ROOT, workspace: process.cwd(), mode: 'source', runtime: APP_ROOT,
-            currentCacheDir: resourcePreference.cacheDir || '', currentResourceLayout: resourcePreference.resourceLayout, waitPids: [process.pid, child.pid],
+            currentCacheDir: resourcePreference.cacheDir || '', currentResourceLayout: resourcePreference.resourceLayout, waitPids,
             restart: { command: process.execPath, args: [join(APP_ROOT, 'scripts', 'local-server.mjs')], cwd: APP_ROOT, env: { ...process.env, NAI_NO_BROWSER: '1' } } });
           setTimeout(stopPackagedService, 500);
         }
         return { restartRequired: true, phase: 'waiting_stop' };
       } catch (error) { storageSwitchPending = false; mediaGateway.cancelUpdate(); tagUpdateServer.cancelUpdate(); throw error; }
     };
-    mediaGateway = await Promise.race([
-      createMediaGateway({ port: GATEWAY_PORT, workerPort, lanSecret: lanAccess.secret, outboundProxyUrl: gatewayOutboundProxy, requestStorageSwitch,
-        ...(PACKAGED ? { pickDirectory: initialPath => requestDesktopStorageDirectory(process, initialPath), pickArtistFile: initialPath => requestDesktopArtistSampleFile(process, initialPath) } : {}) }),
+
+    // 核心服务与图片网关真正并行初始化：网关内部先并行完成缓存/Agent/桥接/Pixiv，待 workerReady 后收尾并立刻监听。
+    const workerReadyPromise = startWorker();
+    const gatewayPromise = Promise.race([
+      createMediaGateway({
+        port: GATEWAY_PORT,
+        workerPort,
+        workerReady: workerReadyPromise,
+        lanSecret: lanAccess.secret,
+        outboundProxyUrl: gatewayOutboundProxy,
+        requestStorageSwitch,
+        ...(PACKAGED ? { pickDirectory: initialPath => requestDesktopStorageDirectory(process, initialPath), pickArtistFile: initialPath => requestDesktopArtistSampleFile(process, initialPath) } : {}),
+      }),
       new Promise((_, reject) => setTimeout(() => reject(new Error('图片网关初始化超过 90 秒（可能为系统繁忙或磁盘异常），请关闭窗口后重试')), 90_000)),
     ]);
+
+    [, mediaGateway] = await Promise.all([workerReadyPromise, gatewayPromise]);
     preparePackagedUpdate = () => {
       tagUpdateServer.prepareUpdate();
       try { mediaGateway.prepareUpdate(); }
       catch (error) { tagUpdateServer.cancelUpdate(); throw error; }
     };
     cancelPackagedUpdate = () => { storageSwitchPending = false; mediaGateway.cancelUpdate(); tagUpdateServer.cancelUpdate(); };
-    console.log(`\x1b[32m图片网关已就绪（耗时 ${((Date.now() - gatewayStartedAt) / 1000).toFixed(1)} 秒），手机列表将按需使用缩略图。\x1b[0m`);
+
+    launcherGuard.markRunning(computeLaunchSignature());
     console.log(`\x1b[32m全部就绪，总耗时 ${bootElapsedSec()} 秒。\x1b[0m`);
-    launcherGuard.markRunning();
-    // 该模块间接导入备份服务，必须在数据根和资源环境就绪后再加载。
-    const { ensureDesktopLauncher } = await import('./desktop-launcher.mjs');
-    await ensureDesktopLauncher({ projectDir: APP_ROOT });
-    openWhenReady();
+    if (process.env.NAI_NO_BROWSER !== '1') {
+      console.log(`Opening browser: ${DISPLAY_URL}`);
+      openBrowser(DISPLAY_URL);
+    }
+    // 桌面快捷方式检查与历史日志清理移到后台执行，不阻塞打开浏览器。
+    if (process.env.NAI_NO_DESKTOP_SHORTCUT !== '1') {
+      setTimeout(() => {
+        void import('./desktop-launcher.mjs')
+          .then(({ ensureDesktopLauncher }) => ensureDesktopLauncher({ projectDir: APP_ROOT }))
+          .catch(() => {});
+      }, 1000).unref?.();
+    }
+    setTimeout(() => {
+      try { cleanupStaleWranglerTmp(); cleanupStaleWranglerLogs(); } catch { /* 后台清理忽略 */ }
+    }, 5000).unref?.();
   } catch (error) {
     console.error(`\x1b[31m本地服务启动失败: ${error.message}\x1b[0m`);
     cleanup();
@@ -550,15 +637,28 @@ async function startServer() {
 
 console.log('\x1b[36m=== NAI Atelier 本地部署 ===\x1b[0m');
 
+const forceRestart = process.argv.includes('--restart');
+const launchSignature = computeLaunchSignature();
+
 // 检查服务的 fetch 尚有异步句柄在收尾，Windows 上强制 process.exit 会触发 libuv 断言。
-// 默认定向重启已运行的实例；旧 --restart 参数仍兼容，不再要求手工传入。
+// 代码未变化且服务已在运行时直接热唤起浏览器（秒开）；代码变化或传 --restart 时自动定向重启构建最新版。
 try {
-  launcherGuard = await prepareLocalServerLaunch(process.cwd(), { port: LAUNCHER_PORT, servicePort: GATEWAY_PORT });
+  launcherGuard = await prepareLocalServerLaunch(process.cwd(), {
+    port: LAUNCHER_PORT,
+    servicePort: GATEWAY_PORT,
+    reuseIfUnchanged: !PACKAGED,
+    expectedSignature: launchSignature,
+    forceRestart,
+    onReuse: () => {
+      if (process.env.NAI_NO_BROWSER !== '1') {
+        console.log(`Opening browser: ${DISPLAY_URL}`);
+        openBrowser(DISPLAY_URL);
+      }
+    },
+  });
   if (launcherGuard) {
     await ensureDependencies();
     await buildLatest();
-    cleanupStaleWranglerTmp();
-    cleanupStaleWranglerLogs();
     await startServer();
   }
 } catch (error) {

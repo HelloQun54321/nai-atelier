@@ -22,9 +22,45 @@ import {
 } from './promptLibraryLinkRoutes';
 import { readNaiKeyUsage } from './naiUsageStats';
 import { readCreationFootprintAssets } from './creationFootprintAssets';
+import { readFootprintGallery } from './creationFootprintGallery';
 
 // 同一数据库的并发入口共用初始化，失败后允许下一次请求重试。
 const inspirationSchemas = new WeakMap<D1Database, Promise<void>>();
+
+interface HistoryBrowseMetaCacheEntry {
+  models: string[];
+  sources: Array<{ id: string; name: string }>;
+  expiresAt: number;
+}
+const HISTORY_BROWSE_META_TTL_MS = 30_000;
+const historyBrowseMetaCache = new WeakMap<D1Database, Map<string, HistoryBrowseMetaCacheEntry>>();
+
+/** 历史表发生增删改、归并或回收站移入恢复后立即失效浏览筛选项缓存。 */
+export function invalidateHistoryBrowseMeta(db: D1Database, userId?: string) {
+  const byUser = historyBrowseMetaCache.get(db);
+  if (!byUser) return;
+  if (userId) byUser.delete(userId);
+  else byUser.clear();
+}
+
+function readCachedHistoryBrowseMeta(db: D1Database, userId: string): HistoryBrowseMetaCacheEntry | null {
+  const entry = historyBrowseMetaCache.get(db)?.get(userId);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    historyBrowseMetaCache.get(db)?.delete(userId);
+    return null;
+  }
+  return entry;
+}
+
+function writeCachedHistoryBrowseMeta(db: D1Database, userId: string, models: string[], sources: Array<{ id: string; name: string }>) {
+  let byUser = historyBrowseMetaCache.get(db);
+  if (!byUser) {
+    byUser = new Map();
+    historyBrowseMetaCache.set(db, byUser);
+  }
+  byUser.set(userId, { models, sources, expiresAt: Date.now() + HISTORY_BROWSE_META_TTL_MS });
+}
 function ensureInspirationSchema(db: D1Database): Promise<void> {
   const existing = inspirationSchemas.get(db);
   if (existing) return existing;
@@ -247,7 +283,10 @@ export function mapLocalHistoryRow(row: any) {
   const hasStructuredPrompt = Number(row.structure_version || 0) >= 1;
   const storedParams = parseStoredJson(row.params, {});
   const mappedParams = storedParams && typeof storedParams === 'object'
-    ? { ...storedParams, ...(storedParams._local_edit ? { _local_edit: sanitizeLocalHistoryEdit(storedParams._local_edit) } : {}) }
+    ? (() => {
+      const { _local_edit: _ignoredEdit, ...rest } = storedParams;
+      return rest;
+    })()
     : {};
   const rawDurationMs = Number(storedParams?._local_generation_duration_ms);
   const generationDurationMs = Number.isFinite(rawDurationMs) && rawDurationMs > 0 ? Math.round(rawDurationMs) : undefined;
@@ -556,6 +595,7 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
     if (!env.BUCKET) return error('Local history storage is unavailable', 503);
     await ensureLocalHistorySchema(db);
     await ensureInspirationSchema(db);
+    try {
 
     const importingBin = path === '/api/local-history/recycle-bin/import' && method === 'POST';
     const importingActive = path === '/api/local-history/import' && method === 'POST';
@@ -776,6 +816,19 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
       });
     }
 
+    if (path === '/api/local-history/footprint-gallery' && method === 'GET') {
+      // 只读：足迹页的图片层（每日封面、精选、配方封面、里程碑），不返回提示词。
+      const tzOffsetMinutes = Math.max(-840, Math.min(840, Math.trunc(Number(url.searchParams.get('tzOffset')) || 0)));
+      const now = Math.trunc(Number(url.searchParams.get('now')) || Date.now());
+      const from = Math.max(0, Math.trunc(Number(url.searchParams.get('from')) || 0));
+      const rawTo = Math.trunc(Number(url.searchParams.get('to')) || 0);
+      const to = rawTo > 0 ? Math.min(rawTo, now) : now;
+      if (to < from) return error('Invalid footprint range', 400);
+      // 画师索引补建失败只影响画师/角色/标签封面，不拖垮整组图片。
+      await ensureArtistHistoryIndex(db, currentUser.id, env).catch(() => undefined);
+      return json(await readFootprintGallery(db, currentUser.id, { from, to, offsetSeconds: tzOffsetMinutes * 60, now }, localHistoryImageUrl));
+    }
+
     const imageMatch = path.match(/^\/api\/local-history\/([^/]+)\/image$/);
     if (imageMatch && method === 'GET') {
       const id = decodeURIComponent(imageMatch[1]);
@@ -832,8 +885,10 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
         const timestamp = Number(url.searchParams.get(key));
         if (Number.isFinite(timestamp) && timestamp > 0) { where.push(`created_at ${operator} ?`); values.push(timestamp); }
       }
-      const favorite = url.searchParams.get('favorite') === '1';
-      if (favorite) where.push('COALESCE(is_favorite, 0) = 1');
+      const favoriteParam = url.searchParams.get('favorite');
+      const favorite = favoriteParam === '1';
+      if (favoriteParam === '1') where.push('COALESCE(is_favorite, 0) = 1');
+      else if (favoriteParam === '0') where.push('COALESCE(is_favorite, 0) = 0');
       const modelExpr = "CASE WHEN json_valid(params) THEN json_extract(params, '$.model') END";
       const operationExpr = "COALESCE(CASE WHEN json_valid(params) THEN json_extract(params, '$._local_edit.operation') END, 'text-to-image')";
       const model = url.searchParams.get('model');
@@ -852,16 +907,26 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
       const ordering = sort === 'oldest' ? 'created_at ASC, id ASC'
         : sort === 'favorite' && favorite ? 'COALESCE(favorite_at, created_at) DESC, created_at DESC, id DESC'
         : 'created_at DESC, id DESC';
-      const [rows, models, sources] = await Promise.all([
+      const cachedMeta = readCachedHistoryBrowseMeta(db, currentUser.id);
+      const [rows, meta] = await Promise.all([
         db.prepare(`SELECT id FROM local_generation_history WHERE ${where.join(' AND ')} ORDER BY ${ordering}`).bind(...values).all<{id: string}>(),
-        db.prepare(`SELECT DISTINCT ${modelExpr} AS model FROM local_generation_history WHERE user_id = ? ORDER BY model`).bind(currentUser.id).all<{model: string | null}>(),
-        db.prepare("SELECT COALESCE(NULLIF(source_chain_id, ''), 'playground') AS id, MAX(source_chain_name) AS name FROM local_generation_history WHERE user_id = ? GROUP BY COALESCE(NULLIF(source_chain_id, ''), 'playground') ORDER BY name").bind(currentUser.id).all<{id: string; name: string | null}>(),
+        cachedMeta
+          ? Promise.resolve(cachedMeta)
+          : Promise.all([
+              db.prepare(`SELECT DISTINCT ${modelExpr} AS model FROM local_generation_history WHERE user_id = ? ORDER BY model`).bind(currentUser.id).all<{model: string | null}>(),
+              db.prepare("SELECT COALESCE(NULLIF(source_chain_id, ''), 'playground') AS id, MAX(source_chain_name) AS name FROM local_generation_history WHERE user_id = ? GROUP BY COALESCE(NULLIF(source_chain_id, ''), 'playground') ORDER BY name").bind(currentUser.id).all<{id: string; name: string | null}>(),
+            ]).then(([modelsRes, sourcesRes]) => {
+              const resolvedModels = modelsRes.results.map(row => row.model).filter((value): value is string => Boolean(value));
+              const resolvedSources = sourcesRes.results.map(row => ({ id: row.id, name: row.name || (row.id === 'playground' ? '自由实验室' : '已移除的预设') }));
+              writeCachedHistoryBrowseMeta(db, currentUser.id, resolvedModels, resolvedSources);
+              return { models: resolvedModels, sources: resolvedSources };
+            }),
       ]);
       const ids = rows.results.map(row => row.id);
       return json({
         ids: sort === 'random' ? shuffleHistoryIds(ids, (url.searchParams.get('seed') || '').slice(0, 200)) : ids,
-        models: models.results.map(row => row.model).filter(Boolean),
-        sources: sources.results.map(row => ({ id: row.id, name: row.name || (row.id === 'playground' ? '自由实验室' : '已移除的预设') })),
+        models: meta.models,
+        sources: meta.sources,
       });
     }
 
@@ -898,9 +963,13 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
       const from = Number(url.searchParams.get('from') || 0);
       const to = Number(url.searchParams.get('to') || 0);
       const includeCount = url.searchParams.get('includeCount') !== '0';
-      const favoriteOnly = url.searchParams.get('favorite') === '1';
+      const favoriteParam = url.searchParams.get('favorite');
       const dateWhere = from || to ? ` AND created_at >= ? AND created_at <= ?` : '';
-      const favoriteWhere = favoriteOnly ? ' AND COALESCE(is_favorite, 0) = 1' : '';
+      const favoriteWhere = favoriteParam === '1'
+        ? ' AND COALESCE(is_favorite, 0) = 1'
+        : favoriteParam === '0'
+          ? ' AND COALESCE(is_favorite, 0) = 0'
+          : '';
       const dateValues = from || to ? [from || 0, to || Number.MAX_SAFE_INTEGER] : [];
       const count = includeCount
         ? await db.prepare(`SELECT COUNT(*) AS count FROM local_generation_history WHERE user_id = ?${dateWhere}${favoriteWhere}`)
@@ -916,9 +985,13 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
     if (path === '/api/local-history/count' && method === 'GET') {
       const from = Number(url.searchParams.get('from') || 0);
       const to = Number(url.searchParams.get('to') || 0);
-      const favoriteOnly = url.searchParams.get('favorite') === '1';
+      const favoriteParam = url.searchParams.get('favorite');
       const dateWhere = from || to ? ' AND created_at >= ? AND created_at <= ?' : '';
-      const favoriteWhere = favoriteOnly ? ' AND COALESCE(is_favorite, 0) = 1' : '';
+      const favoriteWhere = favoriteParam === '1'
+        ? ' AND COALESCE(is_favorite, 0) = 1'
+        : favoriteParam === '0'
+          ? ' AND COALESCE(is_favorite, 0) = 0'
+          : '';
       const dateValues = from || to ? [from || 0, to || Number.MAX_SAFE_INTEGER] : [];
       const result = await db.prepare(`SELECT COUNT(*) AS count FROM local_generation_history WHERE user_id = ?${dateWhere}${favoriteWhere}`)
         .bind(currentUser.id, ...dateValues).first<{count: number}>();
@@ -994,16 +1067,14 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
       }
       // 以图片真实尺寸为准覆盖宽高；保留 steps/scale/sampler/seed 等其他生成参数
       const rawParams = body.params && typeof body.params === 'object' && !Array.isArray(body.params) ? body.params : {};
-      const normalizedEdit = sanitizeLocalHistoryEdit(body.edit);
+      const { _local_edit: rawLegacyEdit, ...restRawParams } = rawParams;
+      const normalizedEdit = sanitizeLocalHistoryEdit(body.edit)
+        ?? (importing ? sanitizeLocalHistoryEdit(rawLegacyEdit) : undefined);
       const editWithAvailability = normalizedEdit
         ? { ...normalizedEdit, ...(editMask ? { maskAvailable: true } : {}) }
         : undefined;
-      const sanitizedRawParams = {
-        ...rawParams,
-        ...(rawParams._local_edit ? { _local_edit: sanitizeLocalHistoryEdit(rawParams._local_edit) } : {}),
-      };
       const normalizedParams: any = {
-        ...sanitizedRawParams,
+        ...restRawParams,
         width,
         height,
         ...(editWithAvailability ? { _local_edit: editWithAvailability } : {}),
@@ -1187,6 +1258,63 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
       return json({ count: Number(result?.count || 0) });
     }
 
+    if (path === '/api/local-history/link-source' && method === 'POST') {
+      if (currentUser.role === 'guest') return error('Forbidden', 403);
+      const body = await request.json() as any;
+      const rawIds = Array.isArray(body?.ids) ? body.ids : [];
+      if (!rawIds.length || rawIds.length > 500 || rawIds.some((id: unknown) => typeof id !== 'string' || !id.trim() || id.length > 200)) {
+        return error('历史记录 ID 无效（每批最多 500 项）', 400);
+      }
+      const ids: string[] = Array.from(new Set((rawIds as string[]).map(id => id.trim())));
+      const sourceChainId = typeof body?.sourceChainId === 'string' ? body.sourceChainId.trim() : '';
+      if (!sourceChainId || sourceChainId.length > 200) return error('目标风格串无效', 400);
+
+      const chain = await db.prepare('SELECT id, name, type FROM chains WHERE id = ?')
+        .bind(sourceChainId).first<{ id: string; name: string; type: string | null }>();
+      if (!chain) return error('目标风格串不存在', 404);
+      if ((chain.type || 'style') !== 'style') return error('只能添加到风格串', 400);
+
+      // 保护系统托管来源（Roll 候选原图、画师样张、提示词库封面），避免破坏引用保护与统计隔离。
+      const isSystemSource = (value: string | null | undefined) => {
+        const text = String(value || '');
+        return text.startsWith('roll:') || text.startsWith('artist-sample:') || text.startsWith('prompt-library-cover:');
+      };
+      const eligibleIds: string[] = [];
+      const skippedIds: string[] = [];
+      for (let offset = 0; offset < ids.length; offset += 99) {
+        const slice = ids.slice(offset, offset + 99);
+        const { results } = await db.prepare(`SELECT id, source_chain_id FROM local_generation_history WHERE user_id = ? AND id IN (${slice.map(() => '?').join(',')})`)
+          .bind(currentUser.id, ...slice).all<{ id: string; source_chain_id: string | null }>();
+        const found = new Map(results.map(row => [row.id, row]));
+        for (const id of slice) {
+          const row = found.get(id);
+          if (!row || isSystemSource(row.source_chain_id)) skippedIds.push(id);
+          else eligibleIds.push(id);
+        }
+      }
+
+      let updatedCount = 0;
+      for (let offset = 0; offset < eligibleIds.length; offset += 95) {
+        const slice = eligibleIds.slice(offset, offset + 95);
+        const result = await db.prepare(`
+          UPDATE local_generation_history
+          SET source_chain_id = ?, source_chain_name = ?, source_chain_type = 'style'
+          WHERE user_id = ? AND id IN (${slice.map(() => '?').join(',')})
+        `).bind(chain.id, chain.name, currentUser.id, ...slice).run();
+        updatedCount += Number(result.meta?.changes || 0);
+      }
+
+      return json({
+        updatedCount,
+        skippedCount: skippedIds.length,
+        updatedIds: eligibleIds,
+        skippedIds,
+        sourceChainId: chain.id,
+        sourceChainName: chain.name,
+        sourceChainType: 'style',
+      });
+    }
+
     if (path === '/api/local-history/unlink-source' && method === 'POST') {
       const { sourceChainId } = await request.json() as any;
       const result = await db.prepare(`
@@ -1231,6 +1359,11 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
       if (!row) return json({ success: true });
       const result = await deleteHistoryRows([row]);
       return json(result, result.skippedCount ? 409 : 200);
+    }
+    } finally {
+      if (method !== 'GET' && path !== '/api/local-history/browse-page') {
+        invalidateHistoryBrowseMeta(db, currentUser.id);
+      }
     }
   }
 

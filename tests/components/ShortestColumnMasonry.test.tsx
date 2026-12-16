@@ -2,7 +2,8 @@
 import React from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { ShortestColumnMasonry } from '../../components/ShortestColumnMasonry';
+import { findVirtualMasonryItemMetrics, ShortestColumnMasonry, useMasonryColumnCount } from '../../components/ShortestColumnMasonry';
+import { beginSidebarTransition, endSidebarTransition } from '../../services/sidebarTransition';
 
 let resize: (width: number) => void;
 let frames: Map<number, FrameRequestCallback>;
@@ -34,9 +35,8 @@ it('首帧同步量宽后立即分列，不先空出加载更多落点', () => {
     observe() {}
     disconnect() {}
   });
-  Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
-    configurable: true,
-    get(this: HTMLElement) { return this.classList.contains('chain-masonry') ? 800 : 0; },
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains('chain-masonry') ? 800 : 0;
   });
   const { container } = render(<ShortestColumnMasonry items={items.slice(0, 12)} columns={4} getItemKey={getItemKey} estimateItemHeight={() => 100} renderItem={item => <img alt={item} src={`/synthetic/${item}.png`} />} />);
   expect(container.querySelectorAll('.chain-masonry-column')).toHaveLength(4);
@@ -245,4 +245,203 @@ it('千张卡片滚动只二分测量列边界，同帧合并且不响应其他�
   expect(frames.size).toBe(1);
   unmount();
   expect(frames.size).toBe(0);
+});
+
+it('useMasonryColumnCount 在列数不变的连续缩放中不触发重渲染，侧栏过渡期冻结跨列切换并在结束后落位一次', () => {
+  vi.stubGlobal('innerWidth', 1400);
+  vi.stubGlobal('innerHeight', 900);
+  const renders = vi.fn();
+  const Probe = () => {
+    const ref = React.useRef<HTMLDivElement>(null);
+    const columns = useMasonryColumnCount({ layout: 'masonry', columns: 2, desktopColumns: 5 }, undefined, ref);
+    renders(columns);
+    return <div ref={ref} data-columns={columns} />;
+  };
+  const { container, unmount } = render(<Probe />);
+  // 初始 ResizeObserver 回调 width=800 -> Math.floor(812 / 212) = 3 列
+  expect(container.querySelector('[data-columns]')?.getAttribute('data-columns')).toBe('3');
+  renders.mockClear();
+
+  // 在同一 3 列区间内（630~830px）逐像素变化，不应引发任何 React 重渲染
+  for (const w of [810, 820, 830, 790, 760, 720, 800]) {
+    act(() => resize(w));
+  }
+  expect(renders).not.toHaveBeenCalled();
+
+  // 侧栏折叠过渡期间跨过 4 列阈值（900px），动画中不中途换列，结束后一次性更新到 4 列
+  beginSidebarTransition(5000);
+  act(() => resize(860));
+  act(() => resize(920));
+  expect(renders).not.toHaveBeenCalled();
+  expect(container.querySelector('[data-columns]')?.getAttribute('data-columns')).toBe('3');
+  act(() => endSidebarTransition());
+  expect(renders).toHaveBeenCalledTimes(1);
+  expect(renders).toHaveBeenLastCalledWith(4);
+  expect(container.querySelector('[data-columns]')?.getAttribute('data-columns')).toBe('4');
+  unmount();
+});
+
+it('长列表在有效滚动视口中启用虚拟窗口：仅挂载可见与缓冲区卡片，滚动平滑推进并支持离屏坐标查询', () => {
+  const many = Array.from({ length: 600 }, (_, index) => `item-${index}`);
+  const { container } = render(
+    <div data-scroll className="workspace-scroll-viewport" style={{ overflowY: 'auto' }}>
+      <ShortestColumnMasonry
+        items={many}
+        columns={5}
+        getItemKey={getItemKey}
+        estimateItemHeight={() => 300}
+        renderItem={item => <article data-card={item}>{item}</article>}
+      />
+    </div>,
+  );
+  const scroll = container.querySelector<HTMLElement>('[data-scroll]')!;
+  Object.defineProperty(scroll, 'clientHeight', { configurable: true, get: () => 800 });
+  act(() => scroll.dispatchEvent(new Event('scroll')));
+  flushFrames();
+
+  const masonry = container.querySelector<HTMLElement>('.chain-masonry')!;
+  expect(masonry.getAttribute('data-masonry-virtual')).toBe('true');
+  const mountedTop = container.querySelectorAll('[data-card]');
+  // 600 张卡在 800px 视口 + 900px 上下缓冲内仅挂载约 30~50 张，而非全量 600 张。
+  expect(mountedTop.length).toBeGreaterThan(15);
+  expect(mountedTop.length).toBeLessThan(80);
+  const firstCol = container.querySelectorAll<HTMLElement>('.chain-masonry-column')[0];
+  expect(firstCol.style.paddingTop).toBe('');
+  expect(parseInt(firstCol.style.paddingBottom, 10)).toBeGreaterThan(20000);
+
+  // 滚到中部 18000px 后，顶部卡片卸载、paddingTop 撑起精确高度、中部卡片挂载。
+  scroll.scrollTop = 18000;
+  act(() => scroll.dispatchEvent(new Event('scroll')));
+  flushFrames();
+  const mountedMid = container.querySelectorAll('[data-card]');
+  expect(mountedMid.length).toBeGreaterThan(15);
+  expect(mountedMid.length).toBeLessThan(80);
+  expect(container.querySelector('[data-card="item-0"]')).toBeNull();
+  expect(parseInt(firstCol.style.paddingTop, 10)).toBeGreaterThan(15000);
+  expect(parseInt(firstCol.style.paddingBottom, 10)).toBeGreaterThan(10000);
+
+  // 即使 item-0 已被虚拟卸载，仍能通过虚拟坐标查询器拿到精确偏移供锚点跳转使用。
+  const metrics = findVirtualMasonryItemMetrics(scroll, 'item-0');
+  expect(metrics).toEqual({ top: 0, height: 300 });
+});
+
+it('离屏小分组（如生成历史旧日期段）整组卸载卡片并保持精确占位高度，滚回后恢复挂载', () => {
+  const smallGroup = Array.from({ length: 15 }, (_, index) => `day-${index}`);
+  const { container } = render(
+    <div data-scroll className="workspace-scroll-viewport" style={{ overflowY: 'auto' }}>
+      <ShortestColumnMasonry
+        items={smallGroup}
+        columns={5}
+        getItemKey={getItemKey}
+        estimateItemHeight={() => 300}
+        renderItem={item => <article data-card={item}>{item}</article>}
+      />
+    </div>,
+  );
+  const scroll = container.querySelector<HTMLElement>('[data-scroll]')!;
+  Object.defineProperty(scroll, 'clientHeight', { configurable: true, get: () => 800 });
+  // 在顶部时小分组全量挂载。
+  act(() => scroll.dispatchEvent(new Event('scroll')));
+  flushFrames();
+  expect(container.querySelectorAll('[data-card]')).toHaveLength(15);
+
+  // 滚远到 5000px 后该日期段整体离屏，挂载卡数降为 0，但列高 minHeight 完整保留。
+  scroll.scrollTop = 5000;
+  act(() => scroll.dispatchEvent(new Event('scroll')));
+  flushFrames();
+  expect(container.querySelectorAll('[data-card]')).toHaveLength(0);
+  const firstCol = container.querySelectorAll<HTMLElement>('.chain-masonry-column')[0];
+  expect(parseInt(firstCol.style.minHeight, 10)).toBe(300 * 3 + 12 * 2);
+
+  // 滚回顶部后整组重新挂载。
+  scroll.scrollTop = 0;
+  act(() => scroll.dispatchEvent(new Event('scroll')));
+  flushFrames();
+  expect(container.querySelectorAll('[data-card]')).toHaveLength(15);
+});
+
+it('虚拟长列表开/关右侧详情改变宽度时，同帧投影滚动锚点且不卸载当前卡片', () => {
+  let simulatedWidth = 1400;
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains('chain-masonry') ? simulatedWidth : 0;
+  });
+  const observedByTarget = new Map<Element, ResizeObserverCallback>();
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe(target: Element) {
+      observedByTarget.set(target, this.callback);
+      if (target.classList.contains('chain-masonry')) {
+        this.callback([{ target, contentRect: { width: simulatedWidth } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
+      }
+    }
+    unobserve(target: Element) { observedByTarget.delete(target); }
+    disconnect() {}
+  });
+  const resizeContainer = (width: number) => {
+    simulatedWidth = width;
+    for (const [target, cb] of observedByTarget.entries()) {
+      if (target.classList.contains('chain-masonry')) {
+        cb([{ target, contentRect: { width } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+      }
+    }
+  };
+
+  const longItems = Array.from({ length: 200 }, (_, index) => `work-${index}`);
+  let rootScrollHeight = 20000;
+  const { container } = render(
+    <div data-scroll className="workspace-scroll-viewport" style={{ overflowY: 'auto' }}>
+      <ShortestColumnMasonry
+        items={longItems}
+        columns={5}
+        getItemKey={getItemKey}
+        estimateItemHeight={(_item, colWidth) => colWidth * 1.5 + 44}
+        renderItem={item => <article data-gallery-work-id={item} data-card={item}>{item}</article>}
+      />
+    </div>,
+  );
+  const scroll = container.querySelector<HTMLElement>('[data-scroll]')!;
+  Object.defineProperty(scroll, 'clientHeight', { configurable: true, get: () => 800 });
+  Object.defineProperty(scroll, 'scrollHeight', { configurable: true, get: () => rootScrollHeight });
+
+  // 初始宽度 1400px，滚动到深处（约列表中部）
+  act(() => resizeContainer(1400));
+  scroll.scrollTop = 7500;
+  act(() => scroll.dispatchEvent(new Event('scroll')));
+  flushFrames();
+
+  const beforeCards = Array.from(container.querySelectorAll<HTMLElement>('[data-card]'));
+  expect(beforeCards.length).toBeGreaterThan(10);
+  expect(beforeCards.length).toBeLessThan(120);
+  const midCard = beforeCards[Math.floor(beforeCards.length / 2)];
+  const midKey = midCard.dataset.card!;
+
+  // 模拟打开 460px 右侧详情面板（容器从 1400px 骤缩至 940px）：
+  // 锚点卡片节点应被保留（零卸载重挂），scrollTop 同步同比缩小。
+  rootScrollHeight = 14000;
+  act(() => resizeContainer(940));
+  flushFrames();
+  const afterOpenCard = container.querySelector<HTMLElement>(`[data-card="${midKey}"]`);
+  expect(afterOpenCard).toBe(midCard);
+  expect(scroll.scrollTop).toBeLessThan(7000);
+  expect(scroll.scrollTop).toBeGreaterThan(4000);
+
+  // 模拟关闭右侧详情面板（恢复 1400px）：同一卡片节点依然零卸载，scrollTop 同步回升。
+  rootScrollHeight = 20000;
+  act(() => resizeContainer(1400));
+  flushFrames();
+  const afterCloseCard = container.querySelector<HTMLElement>(`[data-card="${midKey}"]`);
+  expect(afterCloseCard).toBe(midCard);
+  expect(scroll.scrollTop).toBeGreaterThan(6800);
+
+  // 模拟浏览器在打开详情变窄后先 clamp scrollTop 并触发 scroll（早于 ResizeObserver）：
+  // 应立即同步新宽度并投影锚点，所有 5 列均有卡片，绝不出现单列残留或卸载当前卡片。
+  simulatedWidth = 940;
+  rootScrollHeight = 14000;
+  scroll.scrollTop = 4200;
+  act(() => scroll.dispatchEvent(new Event('scroll')));
+  flushFrames();
+  expect(container.querySelector<HTMLElement>(`[data-card="${midKey}"]`)).toBe(midCard);
+  const columns = Array.from(container.querySelectorAll<HTMLElement>('.chain-masonry-column'));
+  expect(columns).toHaveLength(5);
+  columns.forEach(col => expect(col.querySelectorAll('[data-card]').length).toBeGreaterThan(0));
 });

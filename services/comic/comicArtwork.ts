@@ -69,6 +69,11 @@ export const resolveComicFont = (fontId?: ComicFontFamily): ComicFontPreset => {
   return COMIC_FONT_PRESETS.find(item => item.id === fontId) || COMIC_FONT_PRESETS[0];
 };
 
+/** 预览与导出共用的字重解析，保证常规与加粗在两端的字重一致。 */
+export const resolveComicTextWeight = (fontMeta: ComicFontPreset, bold = false): number => (
+  bold ? Math.max(800, fontMeta.defaultWeight) : fontMeta.defaultWeight
+);
+
 export interface ComicBubbleShapeMeta {
   id: ComicBubbleShape;
   label: string;

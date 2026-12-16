@@ -61,7 +61,7 @@ it('整理后可查看去掉了哪些段，重复词单独标出；撤销或继�
   expect(toggle.textContent).toBe('去掉 2');
   fireEvent.click(toggle);
   const panel = screen.getByRole('dialog', { name: '这次去掉的内容' });
-  expect(within(panel).getByText('按原文顺序共 2 段，其中 1 段是重复词。')).toBeTruthy();
+  expect(within(panel).getByText('2 段 · 重复 1')).toBeTruthy();
   expect(within(within(panel).getByRole('list', { name: '去掉的段' })).getAllByRole('listitem').map(item => item.textContent)).toEqual(['1girl', 'artist:a重复']);
   fireEvent.click(within(panel).getByRole('button', { name: '撤销整理' }));
   expect(textarea().value).toBe('artist:a, 1girl, artist:a');
@@ -243,7 +243,7 @@ it('校对按钮对齐词库写法与标点，可就地查看改动并撤销', a
   expect(toggle.textContent).toBe('改动 2');
   fireEvent.click(toggle);
   const panel = screen.getByRole('dialog', { name: '这次改动的 Tag' });
-  expect(within(panel).getByText('按原文顺序共 1 个 Tag；另有 1 处中文标点换成英文。')).toBeTruthy();
+  expect(within(panel).getByText('1 个 Tag · 1 处标点')).toBeTruthy();
   expect(within(within(panel).getByRole('list', { name: '改动的 Tag' })).getAllByRole('listitem').map(item => item.textContent)).toEqual(['HatSune_Miku→hatsune miku']);
   fireEvent.click(within(panel).getByRole('button', { name: '撤销校对' }));
   expect(textarea().value).toBe('HatSune_Miku，1girl');
@@ -274,7 +274,7 @@ it('词库未就绪时只统一标点，如实提示并列出改动', async () =
   expect(notify).toHaveBeenLastCalledWith('Tag 词库未就绪，只统一了 1 处标点', 'error');
   fireEvent.click(screen.getByRole('button', { name: '查看改动的 1 处' }));
   const panel = screen.getByRole('dialog', { name: '这次改动的 Tag' });
-  expect(within(panel).getByText('没有 Tag 需要改写法，1 处中文标点换成英文。')).toBeTruthy();
+  expect(within(panel).getByText('已统一 1 处中文标点')).toBeTruthy();
 });
 
 it('提示词为空时如实提示，不调用校对', async () => {

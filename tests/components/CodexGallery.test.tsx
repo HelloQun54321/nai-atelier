@@ -368,10 +368,11 @@ it('原图读取失败时阻止导入和保存，不悄悄回退展示词；重�
   expect((screen.getByRole('button', { name: '保存到风格串' }) as HTMLButtonElement).disabled).toBe(true);
 });
 
-it('原图可读但不含 NAI 元数据时显示条目来源，直接导入已知正负词和角色', async () => {
+it('原图可读但不含 NAI 元数据时直接导入已知正负词和角色', async () => {
   mocks.metadata.mockResolvedValueOnce(null);
   setup(); fireEvent.click(await screen.findByRole('button', { name: /合成词条/ }));
-  await screen.findByText('无可用原图配置，取用条目内容');
+  await waitFor(() => expect(mocks.metadata).toHaveBeenCalledOnce());
+  await waitFor(() => expect((screen.getByRole('button', { name: '导入实验室' }) as HTMLButtonElement).disabled).toBe(false));
   expect(screen.queryByRole('alert')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '导入实验室' }));
   const value = JSON.parse(sessionStorage.getItem(IMPORT_SESSION_KEY)!);
@@ -379,11 +380,11 @@ it('原图可读但不含 NAI 元数据时显示条目来源，直接导入已�
   expect(value.params).toBeUndefined(); expect(value.fullMetadata).toBeUndefined(); expect(mocks.navigate).toHaveBeenCalledOnce();
 });
 
-it('部分原图元数据仍一键取用所有已知字段，并标明未提供的参数保留当前设置', async () => {
+it('部分原图元数据仍一键取用所有已知字段，未提供的参数保留当前设置', async () => {
   const partial = { ...metadata, negativePrompt: undefined, rawNegative: '', params: { steps: 20, sampler: 'k_euler', seed: 0 } };
   mocks.metadata.mockResolvedValueOnce(partial);
   setup(); fireEvent.click(await screen.findByRole('button', { name: /合成词条/ }));
-  await screen.findByText('部分元数据，缺项沿用当前设置');
+  await ready();
   fireEvent.click(screen.getByRole('button', { name: '导入实验室' }));
   expect(JSON.parse(sessionStorage.getItem(IMPORT_SESSION_KEY)!)).toMatchObject({ fullMetadata: true, partialMetadata: true, params: partial.params, importSettings: true, importSeed: true, importModel: false });
 });

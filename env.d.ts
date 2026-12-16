@@ -7,6 +7,11 @@ declare module '*.json?raw' {
   export default content;
 }
 
+declare module 'virtual:atelier-locale/*' {
+  const pack: Record<string, string>;
+  export default pack;
+}
+
 interface Window {
   atelierLanguage?: { initial: string; set: (language: string) => Promise<void> };
 }

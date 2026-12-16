@@ -37,13 +37,25 @@ import { InteractionPopover } from './InteractionPopover';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { useMobileHistoryLayer } from './MobileUI';
 import { isTopmostModal, useModalA11y } from './useModalA11y';
+import { beginSidebarTransition, endSidebarTransition } from '../services/sidebarTransition';
+import { useAppUpdateNotice } from '../services/appUpdateNotifier';
 
-const GlobalSettings = React.lazy(() => import('./GlobalSettings').then(module => ({ default: module.GlobalSettings })));
+const loadGlobalSettings = () => import('./GlobalSettings');
+const GlobalSettings = React.lazy(() => loadGlobalSettings().then(module => ({ default: module.GlobalSettings })));
+let settingsPrefetched = false;
+const prefetchGlobalSettings = () => {
+  if (settingsPrefetched) return;
+  settingsPrefetched = true;
+  void loadGlobalSettings().catch(() => { settingsPrefetched = false; });
+};
 
-const MobileNavButton: React.FC<{ label: string; active: boolean; icon: React.ElementType; onClick: () => void }> = ({ label, active, icon: Icon, onClick }) => (
+const MobileNavButton: React.FC<{ label: string; active: boolean; icon: React.ElementType; badgeDot?: boolean; onClick: () => void }> = ({ label, active, icon: Icon, badgeDot = false, onClick }) => (
   <button onClick={onClick} className={`relative flex min-h-14 flex-1 flex-col items-center justify-center gap-1 ${active ? 'text-indigo-600 dark:text-indigo-400' : 'text-gray-500 dark:text-gray-500'}`}>
     {active && <span className="absolute top-0 h-0.5 w-8 rounded-full bg-indigo-500" />}
-    <span className="flex h-6 w-6 items-center justify-center"><Icon aria-hidden="true" className="h-[19px] w-[19px]" strokeWidth={1.8} /></span>
+    <span className="relative flex h-6 w-6 items-center justify-center">
+      <Icon aria-hidden="true" className="h-[19px] w-[19px]" strokeWidth={1.8} />
+      {badgeDot && <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-indigo-500 ring-2 ring-white dark:ring-gray-950" />}
+    </span>
     <span className="text-micro font-medium">{t(label)}</span>
   </button>
 );
@@ -71,6 +83,7 @@ export interface ToastState {
 
 interface LayoutProps {
   children: ReactNode;
+  topBar?: ReactNode;
   onNavigate: (view: AppView, id?: string) => void;
   currentView: string;
   activeView?: string;
@@ -92,6 +105,8 @@ interface LayoutProps {
   hideNav?: boolean;
   notify: NotifyFn;
   onOpenAgent: () => void;
+  onPrefetchView?: (view: AppView) => void;
+  onPrefetchAgent?: () => void;
 }
 
 const icons = {
@@ -137,10 +152,11 @@ const readMobileAgentDock = (): MobileAgentDock => {
   return { side: 'left', y: 0.82 };
 };
 
-export const Layout: React.FC<LayoutProps> = ({ children, onNavigate, currentView, activeView = currentView, isDark, themeMode, setThemeMode, appearancePreferences, setAppearancePreferences, safeMode, safeModeStartup, safeModeHideTitles, setSafeModeStartup, setSafeModeHideTitles, toggleSafeMode, toast, onToastPause, onToastResume, onToastDismiss, hideNav, notify, onOpenAgent }) => {
+export const Layout: React.FC<LayoutProps> = ({ children, topBar, onNavigate, currentView, activeView = currentView, isDark, themeMode, setThemeMode, appearancePreferences, setAppearancePreferences, safeMode, safeModeStartup, safeModeHideTitles, setSafeModeStartup, setSafeModeHideTitles, toggleSafeMode, toast, onToastPause, onToastResume, onToastDismiss, hideNav, notify, onOpenAgent, onPrefetchView, onPrefetchAgent }) => {
   useLanguage();
   const anlasBudget = useAnlasBudget();
   const novelaiSubscription = useNovelaiUsage();
+  const updateNotice = useAppUpdateNotice();
   // 按次渠道不提供点数与额度：侧栏不渲染这两行，底部容器变矮后助手按钮随之下移。
   const naiChannelMode = useNaiChannelMode();
   const [showSettings, setShowSettings] = useState(false);
@@ -227,8 +243,12 @@ export const Layout: React.FC<LayoutProps> = ({ children, onNavigate, currentVie
     if (!workspace) return;
     const syncEditorLayout = () => {
       const agentDocked = document.documentElement.classList.contains('agent-panel-docked');
+      if (!agentDocked) {
+        workspace.classList.remove('workspace-editor-compact');
+        return;
+      }
       // 编辑与预览各保留至少 280px；不能因打开助手就把常规桌面降成上下长页。
-      workspace.classList.toggle('workspace-editor-compact', agentDocked && workspace.clientWidth < 560);
+      workspace.classList.toggle('workspace-editor-compact', workspace.clientWidth < 560);
     };
     syncEditorLayout();
     const observer = new ResizeObserver(syncEditorLayout);
@@ -253,6 +273,15 @@ export const Layout: React.FC<LayoutProps> = ({ children, onNavigate, currentVie
     setShowResources(false);
     onNavigate(id as AppView);
   };
+
+  const setSidebarCollapsedAnimated = (next: boolean) => {
+    setSidebarCollapsed(current => {
+      if (current === next) return current;
+      beginSidebarTransition();
+      return next;
+    });
+  };
+  useEffect(() => () => endSidebarTransition(), []);
 
   useEffect(() => {
     localStorage.setItem('nai_sidebar_collapsed', String(sidebarCollapsed));
@@ -282,6 +311,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, onNavigate, currentVie
   const startSidebarResize = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0) return;
     event.preventDefault();
+    endSidebarTransition();
     const startX = event.clientX;
     const startWidth = sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : sidebarWidth;
     setIsSidebarResizing(true);
@@ -402,48 +432,58 @@ export const Layout: React.FC<LayoutProps> = ({ children, onNavigate, currentVie
       {/* 实验室／编辑／漫画（hideNav）与 Roll 页均由页内就地展示出图与排队状态，不再叠加全局右下角浮条。 */}
       <CloudQueueStatus hidden={Boolean(hideNav || activeView === 'roll' || currentView === 'roll')} />
 
-      <aside data-collapsed={sidebarCollapsed} data-resizing={isSidebarResizing} style={{ width: sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : sidebarWidth }} className={`app-sidebar relative z-40 hidden flex-shrink-0 flex-col border-r border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-950 md:flex ${isSidebarResizing ? '' : 'transition-[width] duration-200'}`}>
-        {sidebarCollapsed ? (
-          <div className="relative flex h-14 flex-none items-center justify-center px-2">
-            <button
-              type="button"
-              onClick={() => setSidebarCollapsed(false)}
-              className="flex h-9 w-9 flex-none cursor-pointer items-center justify-center rounded-xl border border-[var(--nai-accent)]/20 bg-[var(--nai-accent)]/15 text-[var(--nai-accent)] shadow-xs outline-none transition hover:scale-105 hover:bg-[var(--nai-accent)]/25 focus-visible:ring-2 focus-visible:ring-indigo-500"
-              data-safe-mode-ignore="true"
-              aria-label={t("展开侧边栏")}
-              title={t("NAI Atelier（点击展开侧边栏）")}
-            >
-              <Palette className="h-5 w-5" strokeWidth={2.2} />
-            </button>
-            <button
-              type="button"
-              onClick={() => setSidebarCollapsed(false)}
-              className="appearance-group absolute -right-3 top-1/2 z-50 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-600 shadow-sm outline-none transition hover:border-indigo-400 hover:bg-indigo-50 hover:text-indigo-600 focus-visible:ring-2 focus-visible:ring-indigo-500 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 dark:hover:border-indigo-500 dark:hover:bg-gray-800 dark:hover:text-indigo-400"
-              aria-label={t("展开侧边栏")}
-              title={t("展开侧边栏")}
-            >
-              <ChevronRight className="h-3.5 w-3.5" strokeWidth={2.5} />
-            </button>
-          </div>
-        ) : (
-          <div className="flex h-14 flex-none items-center gap-2.5 px-3">
-            <div className="flex h-8 w-8 flex-none items-center justify-center rounded-xl border border-[var(--nai-accent)]/20 bg-[var(--nai-accent)]/15 text-[var(--nai-accent)] shadow-xs transition-colors" data-safe-mode-ignore="true" aria-hidden="true">
-              <Palette className="h-4.5 w-4.5" strokeWidth={2.2} />
-            </div>
-            <span className="min-w-0 flex-1 truncate text-sm font-bold tracking-wide text-gray-800 dark:text-gray-200">NAI Atelier</span>
-            <button
-              type="button"
-              onClick={() => setSidebarCollapsed(true)}
-              className="flex h-7 w-7 flex-none items-center justify-center rounded-lg text-gray-400 outline-none transition hover:bg-gray-100 hover:text-indigo-600 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 dark:hover:bg-gray-800"
-              aria-label={t("折叠侧边栏")}
-              title={t("折叠侧边栏")}
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-          </div>
-        )}
+      <aside
+        data-collapsed={sidebarCollapsed}
+        data-resizing={isSidebarResizing}
+        onTransitionEnd={event => {
+          if (event.target === event.currentTarget && event.propertyName === 'width') endSidebarTransition();
+        }}
+        style={{ width: sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : sidebarWidth }}
+        className={`app-sidebar relative z-40 hidden flex-shrink-0 flex-col border-r border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-950 md:flex ${isSidebarResizing ? '' : 'transition-[width] duration-200 ease-out'}`}
+      >
+        <div className="relative flex h-14 flex-none items-center pl-[18px] pr-3">
+          {sidebarCollapsed ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsedAnimated(false)}
+                className="flex h-8 w-8 flex-none cursor-pointer items-center justify-center rounded-xl border border-[var(--nai-accent)]/20 bg-[var(--nai-accent)]/15 text-[var(--nai-accent)] shadow-xs outline-none transition hover:scale-105 hover:bg-[var(--nai-accent)]/25 focus-visible:ring-2 focus-visible:ring-indigo-500"
+                data-safe-mode-ignore="true"
+                aria-label={t("展开侧边栏")}
+                title={t("NAI Atelier（点击展开侧边栏）")}
+              >
+                <Palette className="h-4.5 w-4.5" strokeWidth={2.2} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsedAnimated(false)}
+                className="appearance-group absolute -right-3 top-1/2 z-50 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-600 shadow-sm outline-none transition hover:border-indigo-400 hover:bg-indigo-50 hover:text-indigo-600 focus-visible:ring-2 focus-visible:ring-indigo-500 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 dark:hover:border-indigo-500 dark:hover:bg-gray-800 dark:hover:text-indigo-400"
+                aria-label={t("展开侧边栏")}
+                title={t("展开侧边栏")}
+              >
+                <ChevronRight className="h-3.5 w-3.5" strokeWidth={2.5} />
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="flex h-8 w-8 flex-none items-center justify-center rounded-xl border border-[var(--nai-accent)]/20 bg-[var(--nai-accent)]/15 text-[var(--nai-accent)] shadow-xs transition-colors" data-safe-mode-ignore="true" aria-hidden="true">
+                <Palette className="h-4.5 w-4.5" strokeWidth={2.2} />
+              </div>
+              <span className="app-sidebar-label ml-2.5 min-w-0 flex-1 truncate whitespace-nowrap text-sm font-bold tracking-wide text-gray-800 dark:text-gray-200">NAI Atelier</span>
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsedAnimated(true)}
+                className="flex h-7 w-7 flex-none items-center justify-center rounded-lg text-gray-400 outline-none transition hover:bg-gray-100 hover:text-indigo-600 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 dark:hover:bg-gray-800"
+                aria-label={t("折叠侧边栏")}
+                title={t("折叠侧边栏")}
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+            </>
+          )}
+        </div>
 
-        <nav className={`app-sidebar-nav min-h-0 flex-1 overflow-y-auto py-2 ${sidebarCollapsed ? 'px-2' : 'px-3'}`}>
+        <nav className="app-sidebar-nav min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2.5 py-2">
           {desktopGroups.map((group, groupIndex) => <div key={group.label} className={groupIndex ? 'mt-2 border-t border-gray-100 pt-2 dark:border-gray-800' : ''}>
             <div aria-hidden={sidebarCollapsed} className="app-sidebar-group-label mb-1 overflow-hidden whitespace-nowrap px-3 text-micro font-bold uppercase tracking-[0.16em] text-gray-500 dark:text-gray-400">{t(group.label)}</div>
             <div className="space-y-1">{group.items.map(item => {
@@ -461,23 +501,23 @@ export const Layout: React.FC<LayoutProps> = ({ children, onNavigate, currentVie
                     aria-controls={sidebarCollapsed ? showExternalBrowsePopover ? 'external-gallery-popover' : undefined : 'external-gallery-links'}
                     aria-haspopup={sidebarCollapsed ? 'dialog' : undefined}
                     onClick={() => sidebarCollapsed ? setShowExternalBrowsePopover(value => !value) : toggleExternalBrowseExpanded()}
-                    className={`app-sidebar-nav-item relative flex h-11 items-center rounded-xl outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${sidebarCollapsed ? 'mx-auto aspect-square justify-center px-0' : 'w-full px-3'} ${active ? 'bg-indigo-50 font-bold text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300' : 'font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100'}`}
+                    className={`app-sidebar-nav-item relative flex h-11 w-full items-center overflow-hidden rounded-xl pl-[15px] pr-2.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${active ? 'bg-indigo-50 font-bold text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300' : 'font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100'}`}
                   >
                     {active && <span className="absolute left-0 top-2 bottom-2 w-0.5 rounded-full bg-indigo-500" />}
-                    <item.icon aria-hidden="true" className={`${sidebarCollapsed ? 'h-[18px] w-[18px]' : 'h-4 w-4'} flex-none`} strokeWidth={1.85} />
-                    <span aria-hidden={sidebarCollapsed} className="app-sidebar-label ml-2.5 flex min-w-0 flex-1 flex-col justify-center overflow-hidden text-left text-[13px] leading-[1.15]">
+                    <item.icon aria-hidden="true" className="h-[18px] w-[18px] flex-none" strokeWidth={1.85} />
+                    <span aria-hidden={sidebarCollapsed} className="app-sidebar-label ml-2.5 flex min-w-0 flex-1 flex-col justify-center overflow-hidden whitespace-nowrap text-left text-[13px] leading-[1.15]">
                       <span className="truncate">{t(item.label)}</span>
                       {!externalBrowseExpanded && externalActiveItem && <span className={`truncate text-micro font-normal ${active ? 'text-current opacity-80' : 'text-gray-400'}`}>{t(externalActiveItem.label)}</span>}
                     </span>
-                    <ChevronRight aria-hidden="true" className={`app-sidebar-label ml-auto h-3.5 w-3.5 flex-none transition-transform ${externalBrowseExpanded ? 'rotate-90' : ''}`} />
+                    <ChevronRight aria-hidden="true" className={`app-sidebar-label ml-auto h-3.5 w-3.5 flex-none transition-[transform,opacity] ${externalBrowseExpanded ? 'rotate-90' : ''}`} />
                   </button>
                   <div id="external-gallery-links" hidden={!externalBrowseExpanded} inert={sidebarCollapsed} aria-hidden={sidebarCollapsed} className="app-sidebar-sources"><div className="min-h-0 space-y-1 overflow-hidden pl-3">
                     {externalItems.map(source => {
                       const sourceActive = activeView === source.id;
-                      return <button key={source.id} type="button" aria-current={sourceActive ? 'page' : undefined} onClick={() => onNavigate(source.id as AppView)} className={`relative flex h-11 w-full items-center rounded-xl px-3 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${sourceActive ? 'bg-indigo-50 font-bold text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300' : 'font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100'}`}>
+                      return <button key={source.id} type="button" aria-current={sourceActive ? 'page' : undefined} onMouseEnter={() => onPrefetchView?.(source.id as AppView)} onFocus={() => onPrefetchView?.(source.id as AppView)} onClick={() => onNavigate(source.id as AppView)} className={`relative flex h-11 w-full items-center overflow-hidden rounded-xl px-3 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${sourceActive ? 'bg-indigo-50 font-bold text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300' : 'font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100'}`}>
                         {sourceActive && <span className="absolute left-0 top-2 bottom-2 w-0.5 rounded-full bg-indigo-500" />}
                         <source.icon aria-hidden="true" className="h-4 w-4 flex-none" strokeWidth={1.85} />
-                        <span className="ml-2.5 min-w-0 truncate text-[13px]">{t(source.label)}</span>
+                        <span className="ml-2.5 min-w-0 truncate whitespace-nowrap text-[13px]">{t(source.label)}</span>
                       </button>;
                     })}
                   </div></div>
@@ -485,7 +525,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, onNavigate, currentVie
                     <div>
                       {externalItems.map(source => {
                         const sourceActive = activeView === source.id;
-                        return <button key={source.id} type="button" aria-current={sourceActive ? 'page' : undefined} onClick={() => navigateFromExternalPopover(source.id)} className={`flex h-8 min-h-8 [@media(pointer:coarse)]:min-h-11 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${sourceActive ? 'bg-indigo-50 font-bold text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300' : 'font-medium text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}>
+                        return <button key={source.id} type="button" aria-current={sourceActive ? 'page' : undefined} onMouseEnter={() => onPrefetchView?.(source.id as AppView)} onFocus={() => onPrefetchView?.(source.id as AppView)} onClick={() => navigateFromExternalPopover(source.id)} className={`flex h-8 min-h-8 [@media(pointer:coarse)]:min-h-11 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${sourceActive ? 'bg-indigo-50 font-bold text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300' : 'font-medium text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}>
                           <source.icon aria-hidden="true" className="h-4 w-4 flex-none" strokeWidth={1.85} /><span className="min-w-0 truncate">{t(source.label)}</span>
                         </button>;
                       })}
@@ -494,35 +534,38 @@ export const Layout: React.FC<LayoutProps> = ({ children, onNavigate, currentVie
                 </React.Fragment>;
               }
               const active = activeView === item.id;
-              return <button key={item.id} type="button" title={sidebarCollapsed ? t(item.label) : undefined} aria-label={t(item.label)} aria-current={active ? 'page' : undefined} onClick={() => onNavigate(item.id as AppView)} className={`app-sidebar-nav-item relative flex h-11 items-center rounded-xl outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${sidebarCollapsed ? 'mx-auto aspect-square justify-center px-0' : 'w-full px-3'} ${active ? 'bg-indigo-50 font-bold text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300' : 'font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100'}`}>
+              return <button key={item.id} type="button" title={sidebarCollapsed ? t(item.label) : undefined} aria-label={t(item.label)} aria-current={active ? 'page' : undefined} onMouseEnter={() => onPrefetchView?.(item.id as AppView)} onFocus={() => onPrefetchView?.(item.id as AppView)} onClick={() => onNavigate(item.id as AppView)} className={`app-sidebar-nav-item relative flex h-11 w-full items-center overflow-hidden rounded-xl pl-[15px] pr-2.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${active ? 'bg-indigo-50 font-bold text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300' : 'font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100'}`}>
                 {active && <span className="absolute left-0 top-2 bottom-2 w-0.5 rounded-full bg-indigo-500" />}
-                <item.icon aria-hidden="true" className={`${sidebarCollapsed ? 'h-[18px] w-[18px]' : 'h-4 w-4'} flex-none`} strokeWidth={1.85} />
-                <span aria-hidden={sidebarCollapsed} className="app-sidebar-label ml-2.5 min-w-0 truncate text-[13px]">{t(item.label)}</span>
+                <item.icon aria-hidden="true" className="h-[18px] w-[18px] flex-none" strokeWidth={1.85} />
+                <span aria-hidden={sidebarCollapsed} className="app-sidebar-label ml-2.5 min-w-0 truncate whitespace-nowrap text-[13px]">{t(item.label)}</span>
               </button>;
             })}</div>
           </div>)}
         </nav>
 
-        <div className={`app-sidebar-nav flex flex-none flex-col gap-2 border-t border-gray-200 py-2 dark:border-gray-800 ${sidebarCollapsed ? 'px-2' : 'px-3'}`}>
-          <button type="button" onClick={onOpenAgent} title={sidebarCollapsed ? t("创作助手") : undefined} aria-label={t("创作助手")} className={`app-sidebar-nav-item flex items-center rounded-xl bg-indigo-700 text-white shadow-md shadow-indigo-500/15 outline-none transition hover:bg-indigo-600 focus-visible:ring-2 focus-visible:ring-indigo-400 dark:border dark:border-indigo-400/25 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:shadow-lg dark:shadow-indigo-950/40 dark:hover:from-indigo-500 dark:hover:to-violet-600 ${sidebarCollapsed ? 'mx-auto h-11 w-11 justify-center px-0' : 'h-11 w-full px-3'}`}><Sparkles className="h-5 w-5 flex-none" /><span aria-hidden={sidebarCollapsed} className="app-sidebar-label ml-2 truncate text-sm font-bold">{t("创作助手")}</span></button>
+        <div className="app-sidebar-nav flex flex-none flex-col gap-2 overflow-hidden border-t border-gray-200 px-2.5 py-2 dark:border-gray-800">
+          <button type="button" onMouseEnter={onPrefetchAgent} onFocus={onPrefetchAgent} onClick={onOpenAgent} title={sidebarCollapsed ? t("创作助手") : undefined} aria-label={t("创作助手")} className="app-sidebar-nav-item flex h-11 w-full items-center overflow-hidden rounded-xl bg-indigo-700 pl-[14px] pr-3 text-white shadow-md shadow-indigo-500/15 outline-none transition-colors hover:bg-indigo-600 focus-visible:ring-2 focus-visible:ring-indigo-400 dark:border dark:border-indigo-400/25 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:shadow-lg dark:shadow-indigo-950/40 dark:hover:from-indigo-500 dark:hover:to-violet-600"><Sparkles className="h-5 w-5 flex-none" /><span aria-hidden={sidebarCollapsed} className="app-sidebar-label ml-2.5 truncate whitespace-nowrap text-sm font-bold">{t("创作助手")}</span></button>
           <div className="appearance-group overflow-hidden rounded-xl border border-gray-200 bg-gray-50/70 dark:border-gray-800/80 dark:bg-gray-900/80">
             {naiChannelMode !== 'per-use' && <>
               <AnlasBalanceBar collapsed={sidebarCollapsed} budget={anlasBudget} subscription={novelaiSubscription} />
               <OpusUsageBar collapsed={sidebarCollapsed} />
             </>}
-            <button type="button" onClick={toggleSafeMode} title={sidebarCollapsed ? t("安全模式：{0}", [safeMode ? t('开') : t('关')]) : undefined} aria-label={t("安全模式：{0}", [safeMode ? t('开') : t('关')])} aria-pressed={safeMode} className={`app-sidebar-nav-item relative flex h-11 w-full items-center border-b border-gray-200 text-gray-600 outline-none transition hover:bg-gray-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 dark:border-gray-800/80 dark:text-gray-300 dark:hover:bg-gray-800/70 ${sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-3'}`}><span className="flex min-w-0 items-center"><span className="relative flex-none"><ShieldCheck className={`h-5 w-5 ${safeMode ? 'text-emerald-700 dark:text-emerald-400' : ''}`} />{sidebarCollapsed && safeMode && <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full border border-white bg-emerald-500 dark:border-gray-900" />}</span><span aria-hidden={sidebarCollapsed} className="app-sidebar-label ml-2 truncate text-xs font-medium">{t("安全模式")}</span></span>{!sidebarCollapsed && <span className={`relative h-6 w-11 flex-none rounded-full transition-colors ${safeMode ? 'bg-emerald-500' : 'bg-gray-300 dark:bg-gray-700'}`}><span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${safeMode ? 'translate-x-5' : 'translate-x-0'}`} /></span>}</button>
-            <button type="button" onClick={() => { setSettingsSection('home'); setShowSettings(true); }} title={sidebarCollapsed ? t("全局设置") : undefined} aria-label={t("全局设置")} className={`app-sidebar-nav-item flex h-11 w-full items-center text-gray-600 outline-none transition hover:bg-gray-100 hover:text-gray-900 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 dark:text-gray-300 dark:hover:bg-gray-800/70 dark:hover:text-white ${sidebarCollapsed ? 'justify-center px-0' : 'px-3'}`}><Settings className="h-5 w-5 flex-none" /><span aria-hidden={sidebarCollapsed} className="app-sidebar-label ml-2 truncate text-xs font-medium">{t("全局设置")}</span></button>
+            <button type="button" onClick={toggleSafeMode} title={sidebarCollapsed ? t("安全模式：{0}", [safeMode ? t('开') : t('关')]) : undefined} aria-label={t("安全模式：{0}", [safeMode ? t('开') : t('关')])} aria-pressed={safeMode} className="app-sidebar-nav-item relative flex h-11 w-full items-center overflow-hidden border-b border-gray-200 pl-[13px] pr-3 text-gray-600 outline-none transition-colors hover:bg-gray-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 dark:border-gray-800/80 dark:text-gray-300 dark:hover:bg-gray-800/70"><span className="flex min-w-0 flex-1 items-center"><span className="relative flex-none"><ShieldCheck className={`h-5 w-5 ${safeMode ? 'text-emerald-700 dark:text-emerald-400' : ''}`} />{sidebarCollapsed && safeMode && <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full border border-white bg-emerald-500 dark:border-gray-900" />}</span><span aria-hidden={sidebarCollapsed} className="app-sidebar-label ml-2 truncate whitespace-nowrap text-xs font-medium">{t("安全模式")}</span></span><span aria-hidden={sidebarCollapsed} className={`app-sidebar-label relative ml-2 h-6 w-11 flex-none rounded-full transition-[background-color,opacity] ${safeMode ? 'bg-emerald-500' : 'bg-gray-300 dark:bg-gray-700'}`}><span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${safeMode ? 'translate-x-5' : 'translate-x-0'}`} /></span></button>
+            <button type="button" onMouseEnter={prefetchGlobalSettings} onFocus={prefetchGlobalSettings} onClick={() => { setSettingsSection('home'); setShowSettings(true); }} title={sidebarCollapsed ? (updateNotice.hasUnreadUpdate ? t("全局设置（发现新版本 v{0}）", [updateNotice.latestVersion]) : t("全局设置")) : undefined} aria-label={updateNotice.hasUnreadUpdate ? t("全局设置（发现新版本 v{0}）", [updateNotice.latestVersion]) : t("全局设置")} className="app-sidebar-nav-item flex h-11 w-full items-center overflow-hidden pl-[13px] pr-3 text-gray-600 outline-none transition-colors hover:bg-gray-100 hover:text-gray-900 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 dark:text-gray-300 dark:hover:bg-gray-800/70 dark:hover:text-white"><span className="relative flex-none"><Settings className="h-5 w-5" />{sidebarCollapsed && updateNotice.hasUnreadUpdate && <span aria-hidden="true" className="absolute -right-1 -top-1 h-2 w-2 rounded-full border border-white bg-indigo-500 dark:border-gray-900" />}</span><span aria-hidden={sidebarCollapsed} className="app-sidebar-label ml-2 min-w-0 flex-1 truncate whitespace-nowrap text-left text-xs font-medium">{t("全局设置")}</span>{updateNotice.hasUnreadUpdate && <span aria-hidden={sidebarCollapsed} className="app-sidebar-label ml-1.5 flex-none rounded-full bg-indigo-600 px-1.5 py-0.5 text-[9px] font-bold leading-none tracking-wider text-white dark:bg-indigo-500">NEW</span>}</button>
           </div>
         </div>
 
         {!sidebarCollapsed && <button type="button" aria-label={t("调整侧边栏宽度")} data-agent-interaction="resize" title={t("拖动调整宽度；双击恢复默认")} onPointerDown={startSidebarResize} onDoubleClick={() => { setSidebarCollapsed(false); setSidebarWidth(SIDEBAR_DEFAULT_WIDTH); localStorage.setItem('nai_sidebar_width', String(SIDEBAR_DEFAULT_WIDTH)); }} className="group absolute -right-1 top-0 bottom-0 z-30 hidden w-2 cursor-col-resize outline-none md:block"><span className={`absolute inset-y-0 left-1/2 w-px -translate-x-1/2 transition-colors ${isSidebarResizing ? 'bg-indigo-500' : 'bg-transparent group-hover:bg-indigo-400'}`} /></button>}
       </aside>
 
-      <main ref={workspaceRef} className={`app-workspace workspace-container relative isolate flex min-w-0 flex-1 flex-col overflow-hidden bg-white transition-colors duration-300 dark:bg-gray-900 ${hideNav ? 'pb-0' : 'pb-[calc(4.25rem+env(safe-area-inset-bottom))]'} md:pb-0`}>
-      {children}</main>
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {topBar}
+        <main ref={workspaceRef} className={`app-workspace workspace-container relative isolate flex min-w-0 flex-1 flex-col overflow-hidden bg-white transition-colors duration-300 dark:bg-gray-900 ${hideNav ? 'pb-0' : 'pb-[calc(4.25rem+env(safe-area-inset-bottom))]'} md:pb-0`}>
+        {children}</main>
+      </div>
 
       {/* 提示置于 <main> 的 isolate 层叠上下文之外，确保压在 ImagePreviewPortal 弹窗（z-[1250]）之上，同时仍相对除去侧边栏的工作区居中。 */}
-      {toast && <div role={toast.type === "error" ? "alert" : "status"} data-agent-notification={toast.type} style={{ '--nai-toast-left': `${sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : sidebarWidth}px` } as React.CSSProperties} className={`pointer-events-none absolute inset-x-0 z-[2300] flex justify-center px-4 md:left-[var(--nai-toast-left)] ${activeView === 'comic' ? 'top-14 md:top-16' : 'top-4 md:top-6'}`}><div onMouseEnter={onToastPause} onMouseLeave={onToastResume} onFocus={onToastPause} onBlur={onToastResume} className={`pointer-events-auto flex max-w-full items-center justify-center gap-2.5 rounded-xl px-5 py-3 text-center shadow-xl ${toast.type === 'error' ? 'bg-red-500 text-white' : 'appearance-contrast bg-gray-800 text-white dark:bg-white dark:text-gray-900'}`}>{toast.type === 'error' ? <XCircle className="h-4 w-4 flex-none" /> : <CheckCircle2 className="h-4 w-4 flex-none" />}<span className="min-w-0 break-words text-sm font-medium">{t(toast.message)}</span>{toast.action && <button type="button" onClick={() => { const action = toast.action; onToastDismiss?.(); void action?.onClick(); }} className={`ml-1 inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${toast.type === 'error' ? 'bg-white/20 text-white hover:bg-white/30' : 'bg-white/15 text-white hover:bg-white/25 dark:bg-gray-900/10 dark:text-gray-900 dark:hover:bg-gray-900/20'}`}>{t(toast.action.label)}</button>}</div></div>}
+      {toast && <div role={toast.type === "error" ? "alert" : "status"} data-agent-notification={toast.type} style={{ '--nai-toast-left': `${sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : sidebarWidth}px` } as React.CSSProperties} className={`app-workspace-toast pointer-events-none absolute inset-x-0 z-[2300] flex justify-center px-4 md:left-[var(--nai-toast-left)] ${activeView === 'comic' ? 'top-14 md:top-20' : 'top-4 md:top-12'}`}><div onMouseEnter={onToastPause} onMouseLeave={onToastResume} onFocus={onToastPause} onBlur={onToastResume} className={`pointer-events-auto flex max-w-full items-center justify-center gap-2.5 rounded-xl px-5 py-3 text-center shadow-xl ${toast.type === 'error' ? 'bg-red-500 text-white' : 'appearance-contrast bg-gray-800 text-white dark:bg-white dark:text-gray-900'}`}>{toast.type === 'error' ? <XCircle className="h-4 w-4 flex-none" /> : <CheckCircle2 className="h-4 w-4 flex-none" />}<span className="min-w-0 break-words text-sm font-medium">{t(toast.message)}</span>{toast.action && <button type="button" onClick={() => { const action = toast.action; onToastDismiss?.(); void action?.onClick(); }} className={`ml-1 inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${toast.type === 'error' ? 'bg-white/20 text-white hover:bg-white/30' : 'bg-white/15 text-white hover:bg-white/25 dark:bg-gray-900/10 dark:text-gray-900 dark:hover:bg-gray-900/20'}`}>{t(toast.action.label)}</button>}</div></div>}
 
       {!showResources && !showSettings && <button
         type="button"
@@ -545,7 +588,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, onNavigate, currentVie
           <MobileNavButton label={t("资源库")} active={resourceActive || showResources} icon={icons.resources} onClick={() => { if (showResources) requestResourcesClose(); else setShowResources(true); }} />
           <MobileNavButton label={t("实验室")} active={activeView === 'playground' || activeView === 'comic'} icon={icons.lab} onClick={() => navigateMobile('playground')} />
           <MobileNavButton label={t("历史")} active={activeView === 'history' || activeView === 'footprint'} icon={icons.history} onClick={() => navigateMobile('history')} />
-          <MobileNavButton label={t("设置")} active={showSettings} icon={icons.settings} onClick={() => { setSettingsSection('home'); setShowSettings(true); }} />
+          <MobileNavButton label={t("设置")} active={showSettings} icon={icons.settings} badgeDot={updateNotice.hasUnreadUpdate} onClick={() => { setSettingsSection('home'); setShowSettings(true); }} />
         </div>
       </>}
 

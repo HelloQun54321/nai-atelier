@@ -3,19 +3,19 @@ import { PressRevealSurface } from './PressRevealSurface';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useGlassRefraction } from './useGlassRefraction';
-import { toggleTopbarCollapsed, useTopbarCollapsed } from '../services/workspaceTopbar';
-import { ArrowLeft, ChevronDown, ChevronUp, Inbox, LoaderCircle, Search, X } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Inbox, LoaderCircle, Search, X } from 'lucide-react';
 export { UNTESTED_CHAIN_TAG, isUntestedChain } from '../services/chainStatus';
 
 /** 弹层/面板右上角的关闭钮：复用 IconButton 的中性色阶与圆角。 */
-export const CloseButton: React.FC<{ onClick: (e: React.MouseEvent) => void; label?: string; className?: string; size?: 'sm' | 'md'; 'data-agent-action'?: 'browse' }> = ({ onClick, label = '关闭', className = '', size = 'md', 'data-agent-action': agentAction }) => (
+export const CloseButton: React.FC<{ onClick: (e: React.MouseEvent) => void; label?: string; className?: string; size?: 'sm' | 'md'; disabled?: boolean; 'data-agent-action'?: 'browse' }> = ({ onClick, label = '关闭', className = '', size = 'md', disabled = false, 'data-agent-action': agentAction }) => (
   <button
     data-agent-action={agentAction} data-appearance="control" data-control-kind="icon" data-tone="neutral"
     type="button"
+    disabled={disabled}
     aria-label={t(label)}
     title={t(label)}
     onClick={onClick}
-    className={`flex flex-none items-center justify-center rounded-xl border text-gray-500 transition hover:border-gray-300 hover:bg-gray-50 hover:text-gray-900 focus-visible:ring-2 focus-visible:ring-indigo-500 outline-none dark:border-gray-800 dark:bg-gray-900/90 dark:text-gray-300 dark:hover:border-gray-700 dark:hover:bg-gray-800 dark:hover:text-white ${
+    className={`flex flex-none items-center justify-center rounded-xl border border-gray-200 bg-white text-gray-500 transition hover:border-gray-300 hover:bg-gray-50 hover:text-gray-900 focus-visible:ring-2 focus-visible:ring-indigo-500 outline-none disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-800 dark:bg-gray-900/90 dark:text-gray-300 dark:hover:border-gray-700 dark:hover:bg-gray-800 dark:hover:text-white ${
       size === 'sm' ? 'h-9 w-9' : 'h-10 w-10'
     } [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0 ${className}`}
   >
@@ -71,7 +71,7 @@ export const PageSpinner: React.FC<{ label?: string; className?: string; fill?: 
     // 每个保活视图持有自己的加载圈：圈圈 portal 进所在视图容器，随该视图一起隐藏。
     // 若直接钉到 `.app-workspace`，后台保活页面的旧圈会穿透 hidden 容器，一直盖在当前页面上。
     const anchor = anchorRef.current;
-    const node = anchor?.closest('[data-keep-alive-view]') || anchor?.closest('.app-workspace') || anchor?.closest('main') || anchor?.parentElement || null;
+    const node = anchor?.closest('[data-keep-alive-view], [data-keep-alive-edit]') || anchor?.closest('.app-workspace') || anchor?.closest('main') || anchor?.parentElement || null;
     setHost(node);
   }, [fill]);
   const body = (
@@ -123,19 +123,12 @@ export const EmptyState: React.FC<{ icon?: React.ReactNode; title: string; hint?
 /** 把顶栏及状态行叠在滚动内容上，实际高度同时用于首屏留白和焦点避让。 */
 export const WorkspaceChrome: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const ref = useRef<HTMLDivElement>(null);
-  const collapsed = useTopbarCollapsed();
   useLayoutEffect(() => {
     const chrome = ref.current, host = chrome?.parentElement;
     if (!chrome || !host) return;
     const previous = host.style.getPropertyValue('--workspace-chrome-height');
     let height = 0;
     const measure = () => {
-      // 收起时无论隐藏与否都归零，让滚动内容真正顶到页面边缘。
-      if (collapsed) {
-        height = 0;
-        host.style.setProperty('--workspace-chrome-height', '0px');
-        return;
-      }
       const next = chrome.offsetHeight;
       // 缓存页面隐藏时保留上次高度，重新显示不会先把内容拉到顶栏下面。
       if (next > 0 && next !== height) {
@@ -151,28 +144,9 @@ export const WorkspaceChrome: React.FC<{ children: React.ReactNode }> = ({ child
       if (previous) host.style.setProperty('--workspace-chrome-height', previous);
       else host.style.removeProperty('--workspace-chrome-height');
     };
-  }, [collapsed]);
-  // 收起后只剩把手，抬高一层，避免被同为 z-30 的后续兄弟（实验室分区条）盖住而无法展开。
-  // 手机不渲染把手，顶栏独占整行，把原先让给把手的左列宽度还给控件。
-  return <div ref={ref} className={`workspace-chrome relative ${collapsed ? 'z-[31]' : 'z-30'} grid flex-none grid-cols-1 md:flex md:flex-col`}>
-    {/* 把手只在电脑保留：手机收起态由 getTopbarCollapsed 直接按展开处理，无需恢复入口。 */}
-    <button
-      type="button"
-      data-workspace-topbar-toggle="true"
-      aria-expanded={!collapsed}
-      aria-label={collapsed ? t('展开顶栏') : t('收起顶栏')}
-      title={collapsed ? t('展开顶栏') : t('收起顶栏')}
-      onClick={() => toggleTopbarCollapsed()}
-      className={`group ${collapsed ? 'absolute left-0 top-0' : 'self-start'} z-40 flex h-11 min-h-11 w-11 min-w-11 items-center justify-center overflow-hidden rounded-full border border-gray-200 bg-[var(--nai-toolbar-surface)] px-2 text-micro font-semibold leading-none text-gray-600 shadow-sm backdrop-blur-[18px] backdrop-saturate-125 transition-all duration-150 max-lg:hidden hover:border-indigo-500 hover:bg-indigo-600 hover:text-white focus-visible:border-indigo-500 focus-visible:bg-indigo-700 focus-visible:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/60 dark:border-gray-800/80 dark:text-gray-100 dark:hover:border-indigo-400 dark:hover:bg-indigo-600 md:absolute md:left-1/2 md:top-0 md:h-5 md:min-h-0 md:w-auto md:-translate-x-1/2`}
-    >
-      {/* 矢量箭头：顶栏展开时指上（收起），收起后指下（展开）；不用 CSS border 三角以免叠影。 */}
-      {collapsed
-        ? <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0 md:h-3 md:w-3" strokeWidth={2.5} />
-        : <ChevronUp aria-hidden="true" className="h-3.5 w-3.5 shrink-0 md:h-3 md:w-3" strokeWidth={2.5} />}
-      <span className="hidden max-w-0 overflow-hidden whitespace-nowrap opacity-0 transition-all duration-150 md:block md:group-hover:ml-1 md:group-hover:max-w-12 md:group-hover:opacity-100 md:group-focus-visible:ml-1 md:group-focus-visible:max-w-12 md:group-focus-visible:opacity-100">{collapsed ? t('展开') : t('收起')}</span>
-    </button>
-    {/* 收起时只切换可见性：实验室三分区依赖顶栏测量，重建子树会让共用底板丢失。 */}
-    <div className={collapsed ? 'hidden' : 'flex min-w-0 flex-col md:contents'}>{children}</div>
+  }, []);
+  return <div ref={ref} className="workspace-chrome relative z-30 grid flex-none grid-cols-1 md:flex md:flex-col">
+    <div className="flex min-w-0 flex-col md:contents">{children}</div>
   </div>;
 };
 

@@ -25,13 +25,13 @@
           "border": "#94a8bb"
         },
         "dark": {
-          "canvas": "#07182c",
-          "sidebar": "#0b2038",
-          "toolbar": "#0b2038",
-          "panel": "#10283f",
-          "text": "#edf6ff",
-          "mutedText": "#b1c9df",
-          "border": "#648ba8"
+          "canvas": "#0b0d12",
+          "sidebar": "#161a23",
+          "toolbar": "#161a23",
+          "panel": "#1c212c",
+          "text": "#f2f4f8",
+          "mutedText": "#9aa3b4",
+          "border": "#525b6d"
         }
       },
       "details": {
@@ -43,7 +43,7 @@
         "iconStroke": 1.65,
         "controlHeight": 36,
         "spacing": 0.25,
-        "toolbarHeight": 52,
+        "toolbarHeight": 44,
         "chromeInset": 8,
         "material": "glass",
         "controlStyle": "filled",
@@ -72,13 +72,13 @@
           "panelOpacity": 0.82
         },
         "dark": {
-          "highlight": 0.22,
+          "highlight": 0.14,
           "borderOpacity": 0.24,
-          "controlShadow": 0.1,
-          "sidebarOpacity": 0.38,
-          "toolbarOpacity": 0.34,
-          "panelOpacity": 0.62,
-          "labEditorOpacity": 0.58
+          "controlShadow": 0.14,
+          "sidebarOpacity": 0.56,
+          "toolbarOpacity": 0.52,
+          "panelOpacity": 0.72,
+          "labEditorOpacity": 0.68
         }
       }
     }

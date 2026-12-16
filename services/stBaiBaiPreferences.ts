@@ -57,7 +57,7 @@ export async function setStBaiBaiEnabled(enabled: boolean) {
   finally { if (writing === pending) writing = undefined; }
 }
 
-/** 柏宝绘同步独立开关；与智慧姬同步互相隔离，互不干扰。 */
+/** 柏宝绘同步独立开关；与智绘姬同步互相隔离，互不干扰。 */
 export function useStBaiBaiPreferences(active = true) {
   const preferences = useSyncExternalStore(subscribe, () => active ? value : disabled, () => disabled);
   useEffect(() => {

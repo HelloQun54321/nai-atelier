@@ -11,7 +11,7 @@ const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 const publish = (next: typeof disabled) => { value = next; listeners.forEach(listener => listener()); };
 const readEnabled = (response: { enabled?: unknown }) => {
-  if (typeof response?.enabled !== 'boolean') throw new Error('智慧姬同步设置响应无效');
+  if (typeof response?.enabled !== 'boolean') throw new Error('智绘姬同步设置响应无效');
   return response.enabled;
 };
 
@@ -25,7 +25,7 @@ export async function refreshStChatu8Preferences() {
       if (ticket === revision) publish({ enabled, ready: true, busy: false, error: '' });
     } catch (error) {
       // 未能确认开启时保持关闭；普通列表不弹出重复报错，设置页可手动重读。
-      if (ticket === revision) publish({ enabled: false, ready: true, busy: false, error: error instanceof Error ? error.message : '读取智慧姬同步设置失败' });
+      if (ticket === revision) publish({ enabled: false, ready: true, busy: false, error: error instanceof Error ? error.message : '读取智绘姬同步设置失败' });
     }
   })();
   reading = pending;
@@ -49,7 +49,7 @@ export async function setStChatu8Enabled(enabled: boolean) {
         }
       } catch { /* 浏览器禁用跨页通知时，仍可在回到前台时重读；保存结果不受影响。 */ }
     } catch (error) {
-      if (ticket === revision) publish({ ...value, busy: false, error: error instanceof Error ? error.message : '保存智慧姬同步设置失败' });
+      if (ticket === revision) publish({ ...value, busy: false, error: error instanceof Error ? error.message : '保存智绘姬同步设置失败' });
       throw error;
     }
   })();

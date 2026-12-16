@@ -177,12 +177,13 @@ vi.mock('../../components/ImageEditPanel', () => ({ ImageEditPanel: (props: Imag
   <output aria-label="编辑结果">{props.previewImage}</output>
   <output aria-label="编辑步数">{props.generationProgress && `${props.generationProgress.step}/${props.generationProgress.total}`}</output>
   {props.canNavigateHistory && <button onClick={props.onNextHistory}>浏览编辑下一张</button>}
+  {props.onSelectHistoryIndex && <button onClick={() => props.onSelectHistoryIndex?.(1)}>选择第2张历史</button>}
   {props.canManageHistoryGroup && <button onClick={props.onRemoveCurrentHistory}>移除编辑历史</button>}
   <button onClick={() => { void props.onBaseImageChange('data:image/png;base64,cGFzdGVk', 'clipboard', 'old-parent'); }}>粘贴合成底图</button>
   <button onClick={() => { void props.onBaseImageChange('data:image/png;base64,AQID', 'upload', undefined, { prompt: '', negativePrompt: '', params: { ...props.draft.params, characters: [{ id: 'imported', prompt: 'imported character', x: 0.2, y: 0.8 }] } }); }}>上传分角色底图</button>
   <button onClick={() => props.onDraftChange({ params: { ...props.draft.params, characters: [{ id: 'edited', prompt: 'edited character', negativePrompt: 'edited negative', x: 0.3, y: 0.7 }], useCoords: true } })}>修改编辑角色</button>
   <button onClick={() => { void props.onBaseImageChange('data:image/png;base64,AQID', 'clipboard', undefined, { prompt: 'copied scene', negativePrompt: 'copied negative', params: { ...props.draft.params, characters: [{ id: 'copied', prompt: 'copied role', negativePrompt: 'copied role negative', x: 0.2, y: 0.8 }] } }); }}>粘贴分角色底图</button>
-  {props.latestTextToImageItem && <button onClick={() => { void props.onBaseImageChange(props.latestTextToImageItem!.imageUrl, 'generated', props.latestTextToImageItem!.id); }}>文生图最新</button>}
+  {props.previewSourceItem && <button onClick={() => { void props.onBaseImageChange(props.previewSourceItem!.imageUrl, 'generated', props.previewSourceItem!.id); }}>当前预览</button>}
   <button onClick={() => props.onDraftChange({ params: { ...props.draft.params, characters: [] } })}>清空编辑角色</button>
   <output aria-label="编辑生成不可用原因">{props.generationUnavailableLabel}</output>
   <button disabled={Boolean(props.generationUnavailableLabel)} onClick={() => { void props.onGenerate({ operation: props.operation, image: 'data:image/png;base64,AQID', canvasWidth: 832, canvasHeight: 1216, strength: 1, noise: 0, prompt: props.draft.prompt, negativePrompt: props.draft.negativePrompt, promptSource: props.draft.promptSource, baseImageSource, parentHistoryId: linkedParentHistoryId }); }}>生成合成编辑</button>
@@ -597,9 +598,8 @@ it('文生图全局负词清空位于复制旁，撤销只恢复负词，切模�
   fireEvent.click(clear);
   expect(negative.value).toBe(''); expect(textPrompt().value).toBe(initialPositive); expect(document.activeElement).toBe(negative);
   fireEvent.click(within(actions).getByRole('button', { name: '撤销清空' })); expect(negative.value).toBe(chain.negativePrompt);
-  fireEvent.click(screen.getByRole('button', { name: '图生图' }));
-  await waitFor(() => expect((screen.getByRole('button', { name: '文生图' }) as HTMLButtonElement).disabled).toBe(false));
-  fireEvent.click(screen.getByRole('button', { name: '文生图' }));
+  await switchTo('图生图');
+  await switchTo('文生图');
   const reconnected = (await screen.findByTitle('复制全局负面提示词')).parentElement!;
   expect(within(reconnected).getByRole('button', { name: '清空当前提示词' })).toBeTruthy();
   expect(within(reconnected).queryByRole('button', { name: '撤销清空' })).toBeNull();
@@ -645,8 +645,16 @@ it.each([false, true])('队列忙碌=%s 时按需查询，隐藏页暂停，回�
   } finally { view.unmount(); visibility.mockRestore(); vi.useRealTimers(); }
 });
 const switchTo = async (label: string) => {
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: label })); });
-  await waitFor(() => expect((screen.getByRole('button', { name: label }) as HTMLButtonElement).disabled).toBe(false));
+  const nav = screen.getByRole('navigation', { name: '生成模式' });
+  const trigger = within(nav).getByRole('button');
+  await act(async () => { fireEvent.click(trigger); });
+  const menu = screen.getByRole('menu', { name: '生成模式' });
+  await act(async () => { fireEvent.click(within(menu).getByRole('menuitemradio', { name: label })); });
+  await waitFor(() => {
+    const activeTrigger = within(screen.getByRole('navigation', { name: '生成模式' })).getByRole('button') as HTMLButtonElement;
+    expect(activeTrigger.textContent).toContain(label);
+    expect(activeTrigger.disabled).toBe(false);
+  });
 };
 
 beforeEach(() => {
@@ -1354,6 +1362,74 @@ describe('历史明确指定实验室导入模式', () => {
     expect(saved.textToImage).toMatchObject({ basePrompt: 'imported base', subjectPrompt: '1girl, blue dress', negativePrompt: 'imported negative' });
     expect(sessionStorage.getItem('nai_pending_import')).toBeNull();
   });
+  it('非结构化文生图导入会清空上一轮残留的模块与分栏', async () => {
+    const session = fallback();
+    session.textToImage.basePrompt = 'prompt a';
+    session.textToImage.subjectPrompt = 'subject a';
+    session.textToImage.params = { ...chain.params, _promptSections: { scene: 'stale scene a' } };
+    saveLabWorkspaceSession(chain.id, session);
+    const view = setup();
+    await waitFor(() => expect(textPrompt().value).toBe('prompt a, subject a'));
+    sessionStorage.setItem('nai_pending_import', JSON.stringify({
+      targetMode: 'text-to-image',
+      prompt: 'prompt b',
+      negativePrompt: 'neg b',
+      params: { ...chain.params, _promptSections: { scene: 'stale edit scene a' } },
+    }));
+    view.rerender(<ChainEditor {...view.props} externalImportToken={1} />);
+    await waitFor(() => expect(textPrompt().value).toBe('prompt b'));
+    const saved = loadLabWorkspaceSession(chain.id, fallback());
+    expect(saved.textToImage.basePrompt).toBe('prompt b');
+    expect(saved.textToImage.subjectPrompt).toBe('');
+    expect(saved.textToImage.activeModules).toEqual({ light: false });
+    expect(saved.textToImage.params._promptSections).toBeUndefined();
+    expect(state.agent?.draft.modules).toEqual([]);
+  });
+  it('板块锁与逐角色锁同时保护导入与重置，且与编辑模式彼此独立', async () => {
+    const session = fallback();
+    session.textToImage.basePrompt = 'locked style a';
+    session.textToImage.subjectPrompt = '';
+    session.textToImage.negativePrompt = 'old neg a';
+    session.textToImage.locks = { positive: true, params: true };
+    session.textToImage.params = {
+      ...chain.params,
+      model: 'nai-diffusion-5-full',
+      steps: 28,
+      characters: [
+        { id: 'c1', name: '固定主角', prompt: '1girl, keep me', x: 0.2, y: 0.5, locked: true },
+        { id: 'c2', name: '临时配角', prompt: '1boy, replace me', x: 0.8, y: 0.5 },
+      ],
+    };
+    session.edits['image-to-image'].prompt = 'edit prompt b';
+    session.edits['image-to-image'].locks = { negative: true };
+    saveLabWorkspaceSession(chain.id, session);
+
+    const view = setup();
+    await waitFor(() => expect(textPrompt().value).toBe('locked style a'));
+
+    sessionStorage.setItem('nai_pending_import', JSON.stringify({
+      targetMode: 'text-to-image',
+      prompt: 'imported prompt x',
+      negativePrompt: 'imported neg x',
+      params: {
+        ...chain.params,
+        model: 'nai-diffusion-4-5-full',
+        steps: 36,
+        characters: [{ id: 'imp1', prompt: '1girl, newcomer', x: 0.5, y: 0.5 }],
+      },
+    }));
+    view.rerender(<ChainEditor {...view.props} externalImportToken={1} />);
+
+    await waitFor(() => expect(state.agent?.draft.negativePrompt).toBe('imported neg x'));
+    const savedAfterImport = loadLabWorkspaceSession(chain.id, fallback());
+    expect(savedAfterImport.textToImage.basePrompt).toBe('locked style a');
+    expect(savedAfterImport.textToImage.negativePrompt).toBe('imported neg x');
+    expect(savedAfterImport.textToImage.params.model).toBe('nai-diffusion-5-full');
+    expect(savedAfterImport.textToImage.params.steps).toBe(28);
+    expect(savedAfterImport.textToImage.params.characters?.map(c => c.prompt)).toEqual(['1girl, keep me', '1girl, newcomer']);
+    expect(savedAfterImport.textToImage.locks).toEqual({ positive: true, params: true });
+    expect(savedAfterImport.edits['image-to-image'].locks).toEqual({ negative: true });
+  });
   it.each(['image-to-image', 'inpaint', 'outpaint'] as const)('%s 载入指定底图，空提示词和负面词保持为空', async operation => {
     sessionStorage.setItem('nai_pending_import', JSON.stringify({ mode: 'image-edit', imageEditOperation: operation,
       baseImageUrl: 'data:image/png;base64,AQID', parentHistoryId: 'synthetic-parent', prompt: '', negativePrompt: '',
@@ -1591,7 +1667,7 @@ describe('自由实验室图片只保留本次打开', () => {
 });
 
 describe('统一工作台真实状态链路', () => {
-  it.each(['上传分角色底图', '粘贴分角色底图', '文生图最新'])('图生图%s 只换底图，提示词、负面词与角色参数保持独立', async action => {
+  it.each(['上传分角色底图', '粘贴分角色底图', '当前预览'])('图生图%s 只换底图，提示词、负面词与角色参数保持独立', async action => {
     const character = { id: 'current-role', prompt: 'current role', negativePrompt: 'current role negative', x: 0.4, y: 0.6 };
     const session = fallback();
     session.activeMode = 'image-to-image';
@@ -2049,21 +2125,6 @@ it.each(['text-to-image', 'image-to-image', 'inpaint', 'outpaint'] as const)('Ag
     await switchTo('文生图'); expect(textPrompt().value).toBe('saved style, subject');
   }
 });
-it('手动修改冲突保留两份，选择字段后才应用', async () => {
-  setup(); await waitFor(() => expect(state.agent?.draft.basePrompt).toBe('saved style'));
-  const snapshot = state.agent!.draft;
-  fireEvent.change(textPrompt(), { target: { value: 'manual edit' } });
-  await act(async () => state.agent!.onFinalDraft({ ...snapshot, basePrompt: 'Agent edit' }));
-  expect(textPrompt().value).toBe('manual edit');
-  const dialog = screen.getByRole('dialog', { name: '查看助手草稿差异' });
-  // 差异默认只显示改动：删除的 manual 与新增的 Agent 分别标出，共用词按需展开。
-  expect(dialog.textContent).toContain('−manual'); expect(dialog.textContent).toContain('+Agent');
-  fireEvent.click(within(dialog).getByRole('checkbox', { name: '主体提示词' }));
-  expect((within(dialog).getByRole('checkbox', { name: '主体提示词' }) as HTMLInputElement).checked).toBe(false);
-  fireEvent.click(within(dialog).getByRole('button', { name: '应用选中修改' }));
-  expect(textPrompt().value).toBe('Agent edit');
-});
-
 it.each(['text-to-image', 'image-to-image', 'inpaint', 'outpaint'] as const)('Agent %s 提示词可撤回重做，回执来自真实应用且不生成', async mode => {
   const session = fallback(); session.activeMode = mode;
   saveLabWorkspaceSession(chain.id, session); setup();
@@ -2082,20 +2143,6 @@ it.each(['text-to-image', 'image-to-image', 'inpaint', 'outpaint'] as const)('Ag
   expect(() => state.agent!.onPromptChange(change, 'undo')).toThrow('未覆盖');
   expect(state.agent!.draft.basePrompt).toBe('later manual content');
   expect(state.startJob).not.toHaveBeenCalled();
-});
-
-it('Agent 审阅仅回传用户实际选择的提示词修改', async () => {
-  setup(); await waitFor(() => expect(state.agent?.draft.target?.mode).toBe('text-to-image'));
-  const before = structuredClone(state.agent!.draft), receipt = vi.fn();
-  const gate = vi.fn(async () => ({ versionId: 'review-before' }));
-  await act(async () => state.agent!.onFinalDraft({ ...before, basePrompt: 'chosen', negativePrompt: 'not chosen' }, true, receipt, gate));
-  expect(receipt).not.toHaveBeenCalled();
-  expect(gate).not.toHaveBeenCalled();
-  const dialog = screen.getByRole('dialog', { name: '查看助手草稿差异' });
-  fireEvent.click(within(dialog).getByRole('checkbox', { name: '负面提示词' }));
-  fireEvent.click(within(dialog).getByRole('button', { name: '应用选中修改' }));
-  await waitFor(() => expect(receipt).toHaveBeenCalledWith(before, expect.objectContaining({ basePrompt: 'chosen', negativePrompt: before.negativePrompt }), expect.objectContaining({ beforeVersionId: 'review-before' })));
-  expect(gate).toHaveBeenCalledExactlyOnceWith(before, expect.objectContaining({ basePrompt: 'chosen', negativePrompt: before.negativePrompt }));
 });
 
 it('Agent版本已应用但finish失败只报告记录错误，不重放页面修改', async () => {
@@ -2117,19 +2164,6 @@ it.each([false, true])('其他模式的助手草稿不会进入当前模式，�
   expect(screen.queryByRole('dialog', { name: '查看助手草稿差异' })).toBeNull();
   expect((screen.getByLabelText('编辑提示词') as HTMLInputElement).value).not.toBe('old target edit');
   await switchTo('文生图'); expect(textPrompt().value).toBe('saved style, subject');
-});
-
-it('助手审阅只在原目标展示，切模式保留提议与人工内容', async () => {
-  setup(); await waitFor(() => expect(state.agent?.draft.target?.mode).toBe('text-to-image'));
-  const snapshot = state.agent!.draft;
-  fireEvent.change(textPrompt(), { target: { value: 'manual edit' } });
-  await act(async () => state.agent!.onFinalDraft({ ...snapshot, basePrompt: 'Agent edit' }, true));
-  expect(screen.getByRole('dialog', { name: '查看助手草稿差异' })).toBeTruthy();
-  await switchTo('图生图');
-  expect(screen.queryByRole('dialog', { name: '查看助手草稿差异' })).toBeNull();
-  await switchTo('文生图');
-  expect(textPrompt().value).toBe('manual edit');
-  expect(screen.getByRole('dialog', { name: '查看助手草稿差异' }).textContent).toContain('+Agent');
 });
 
 it.each(['text-to-image', 'image-to-image', 'inpaint', 'outpaint'] as const)('完全访问下 Agent %s 的免费、付费、预算不足和排队请求直接生成', async mode => {
@@ -2498,13 +2532,33 @@ describe('后台任务只提交一次并只观察后端状态', () => {
     state.history.mockResolvedValue([{ id: 'latest', imageUrl: 'data:image/png;base64,AQID', prompt: 'latest prompt', negativePrompt: 'latest negative', params: chain.params, createdAt: 1 }]);
     setupSeries({ ...chain, previewImage: 'data:image/png;base64,AQID' });
     await switchTo('图生图');
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: '文生图最新' })));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '当前预览' })));
     await waitFor(() => expect(screen.getByLabelText('编辑底图').textContent).toBe('data:image/png;base64,AQID'));
     await act(async () => fireEvent.click(screen.getByRole('button', { name: '生成合成编辑' })));
     await waitFor(() => expect(state.startJob).toHaveBeenCalledOnce());
     expect(state.buildDescriptor.mock.calls[0][0].history.edit).toMatchObject({ parentHistoryId: 'latest', baseImageSource: 'generated' });
     expect(state.startJob.mock.calls[0][3]).toBe(1);
     await waitFor(() => expect(getGenerationSeriesSession(chain.id)).toBeNull());
+  });
+
+  it('当前预览优先导入右侧正在查看的历史或编辑结果，局部重绘并同步继承该图提示词', async () => {
+    state.history.mockResolvedValue([
+      { id: 'txt-latest', imageUrl: 'data:image/png;base64,AQID', prompt: 'latest txt prompt', negativePrompt: 'latest neg', params: chain.params, createdAt: 2 },
+      { id: 'edit-second', imageUrl: 'data:image/png;base64,BAUG', prompt: 'second edit prompt', negativePrompt: 'second neg', params: chain.params, createdAt: 1, edit: { operation: 'image-to-image', strength: 0.6, noise: 0 } },
+    ]);
+    setup({ ...chain, previewImage: 'data:image/png;base64,AQID' });
+    await switchTo('局部重绘');
+    await waitFor(() => expect(screen.getByRole('button', { name: '选择第2张历史' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '选择第2张历史' }));
+    await waitFor(() => expect(screen.getByLabelText('编辑结果').textContent).toBe('data:image/png;base64,BAUG'));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '当前预览' })));
+    await waitFor(() => expect(screen.getByLabelText('编辑底图').textContent).toBe('data:image/png;base64,BAUG'));
+    expect(loadLabWorkspaceSession(chain.id, fallback()).edits.inpaint).toMatchObject({
+      parentHistoryId: 'edit-second',
+      baseImageSource: 'generated',
+      prompt: 'second edit prompt',
+      negativePrompt: 'second neg',
+    });
   });
 
   it('带蒙版的编辑把原始蒙版一并交给后端', async () => {
@@ -2886,6 +2940,13 @@ describe('后台任务只提交一次并只观察后端状态', () => {
     expect(state.startJob.mock.calls[0][3]).toBe(2);
     expect(state.startJob.mock.calls[0][4]).toBeUndefined();
     expect(state.buildDescriptor.mock.calls[0][0].operation).toBe(operation);
+    if (operation !== 'text-to-image') {
+      const descriptorInput = state.buildDescriptor.mock.calls[0][0];
+      expect(descriptorInput.history.basePrompt).toBeUndefined();
+      expect(descriptorInput.history.subjectPrompt).toBeUndefined();
+      expect(descriptorInput.history.modules).toBeUndefined();
+      expect(descriptorInput.params._promptSections).toBeUndefined();
+    }
     expect(state.addHistory).not.toHaveBeenCalled();
     expect(state.notifySaved).toHaveBeenCalledTimes(2);
     await waitFor(() => expect(getGenerationSeriesSession(chain.id)).toBeNull());

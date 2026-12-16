@@ -53,4 +53,17 @@ describe('参考目录数据', () => {
   it('空资料库是稳定初始值', () => {
     expect(emptyReferenceFolders()).toEqual({ revision: 0, folders: [], assignments: {} });
   });
+
+  it('精准参考模式归属支持多选、去重、清理与严格校验', () => {
+    const start = readReferenceFolders({ ...state(), modes: { 'ref-1': ['character', 'style', 'character'] } });
+    expect(start.modes).toEqual({ 'ref-1': ['character', 'style'] });
+    const updated = readReferenceFolders({
+      ...start,
+      modes: { 'ref-1': ['style'], 'ref-2': [] },
+    });
+    expect(updated.modes).toEqual({ 'ref-1': ['style'] });
+    const cleared = readReferenceFolders({ ...start, modes: { 'ref-1': [] } });
+    expect('modes' in cleared).toBe(false);
+    expect(() => readReferenceFolders({ revision: 0, folders: [], assignments: {}, modes: { 'ref-1': ['unknown'] } })).toThrow('模式归属无效');
+  });
 });

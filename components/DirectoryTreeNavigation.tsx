@@ -1,7 +1,8 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Folder, Heart, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { flattenDirectoryTree, type DirectoryTreeNode } from '../services/directoryTree.mjs';
 import { t, useLanguage } from '../services/i18n';
+import { beginSidebarTransition, endSidebarTransition } from '../services/sidebarTransition';
 import { ToolbarButton } from './DesignSystem';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { MobileBottomSheet } from './MobileUI';
@@ -245,7 +246,15 @@ export function DirectoryTreeNavigation({ id, label, title, className, asideProp
       {nodeActions?.(value)}
     </div>;
   };
-  if (!expanded) return <aside id={navigationId} hidden aria-label={label} className="hidden" data-directory-selected={mobileValue} />;
+  const prevExpandedRef = useRef(expanded);
+  useLayoutEffect(() => {
+    const changed = prevExpandedRef.current !== expanded;
+    prevExpandedRef.current = expanded;
+    if (!changed || embedded || isMobile) return;
+    beginSidebarTransition(240);
+  }, [expanded, embedded, isMobile]);
+
+  if ((embedded || isMobile) && !expanded) return <aside id={navigationId} hidden aria-label={label} className="hidden" data-directory-selected={mobileValue} />;
   // 手机直达：只挂选择面板，不占顶栏下方中间条；电脑仍展开侧栏树。
   if (mobileDirectSheet && isMobile) {
     return <>
@@ -253,7 +262,8 @@ export function DirectoryTreeNavigation({ id, label, title, className, asideProp
       {pickerSheet}
     </>;
   }
-  return <aside {...asideProps} id={navigationId} aria-label={label} data-directory-selected={mobileValue} className={`directory-tree-navigation flex min-h-0 flex-col overflow-hidden ${embedded ? 'w-full md:h-full' : `workspace-category-navigation appearance-panel workspace-fixed-pane flex-none border-b border-gray-200 p-3 dark:border-gray-800 ${widthClassName} md:border-b-0 md:border-r`} ${className || ''} ${asideProps?.className || ''}`}>
+  const innerWidthClass = embedded ? 'w-full' : widthClassName.replace(/\bmd:/g, '');
+  const content = <>
     <div className="directory-tree-header shrink-0">{header}
     <div className="mb-2 flex items-center justify-between gap-1"><span title={title} className="min-w-0 truncate text-xs font-semibold text-gray-500">{title}</span><div className="flex shrink-0 gap-1">
       {onCreate && <ToolbarButton aria-label={createLabel ?? t('新建目录')} title={createLabel ?? t('新建目录')} disabled={disabled || actionDisabled} onClick={() => onCreate(current?.id ?? null)} className="!px-2"><Plus className="h-4 w-4" /></ToolbarButton>}
@@ -273,5 +283,28 @@ export function DirectoryTreeNavigation({ id, label, title, className, asideProp
       {dropTarget !== undefined && dropTarget !== null && <p role="status" className="break-words px-2 pt-1 text-xs text-indigo-600 dark:text-indigo-300">{t('移入目录「{0}」', [tree.find(node => node.id === dropTarget)?.path.join(' / ') || ''])}</p>}
     </nav>
     {footer && <div className="shrink-0">{footer}</div>}
+  </>;
+  if (embedded) {
+    return <aside {...asideProps} id={navigationId} aria-label={label} data-directory-selected={mobileValue} className={`directory-tree-navigation flex min-h-0 w-full flex-col overflow-hidden md:h-full ${className || ''} ${asideProps?.className || ''}`}>
+      {content}
+    </aside>;
+  }
+  return <aside
+    {...asideProps}
+    id={navigationId}
+    aria-label={label}
+    aria-hidden={!expanded || undefined}
+    inert={!expanded || undefined}
+    data-expanded={expanded ? 'true' : 'false'}
+    data-directory-selected={mobileValue}
+    onTransitionEnd={event => {
+      asideProps?.onTransitionEnd?.(event);
+      if (event.target === event.currentTarget && event.propertyName === 'width') endSidebarTransition();
+    }}
+    className={`directory-tree-navigation workspace-category-navigation workspace-category-drawer appearance-panel workspace-fixed-pane flex min-h-0 flex-none flex-col overflow-hidden border-b border-gray-200 dark:border-gray-800 ${widthClassName} ${expanded ? '' : 'max-md:hidden'} md:border-b-0 md:border-r ${className || ''} ${asideProps?.className || ''}`}
+  >
+    <div className={`workspace-category-drawer__inner flex h-full min-h-0 flex-col p-3 ${innerWidthClass}`}>
+      {content}
+    </div>
   </aside>;
 }

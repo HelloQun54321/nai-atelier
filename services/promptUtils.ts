@@ -15,4 +15,4 @@ export const NAI_UC_PRESETS = {
 
 export { mergePromptFields, getEditableGlobalPrompt, getEditableGlobalNegative } from './agentLabSync.mjs';
 
-export { compilePrompt } from './agentLabSync.mjs';
+export { compilePrompt, hasConsistentStructuredHistoryPrompt } from './agentLabSync.mjs';

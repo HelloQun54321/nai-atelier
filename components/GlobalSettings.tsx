@@ -1,5 +1,5 @@
 import { t, useLanguage, getLanguage, setLanguage, LANGUAGES, type Language } from '../services/i18n';
-import { BUILTIN_APPEARANCE_PRESETS, CUPERTINO_LIQUID_GLASS_PRESET, DEFAULT_ACTIVE_APPEARANCE_PRESET } from '../services/builtinAppearancePresets';
+import { BUILTIN_APPEARANCE_PRESETS, DEFAULT_ACTIVE_APPEARANCE_PRESET } from '../services/builtinAppearancePresets';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useModalA11y, isTopmostModal } from './useModalA11y';
 import { TagDictionaryUpdater } from './TagDictionaryUpdater';
@@ -16,6 +16,7 @@ import { DesktopLauncherManager } from './DesktopLauncherManager';
 import { AndroidStorageManager } from './AndroidStorageManager';
 import { isAndroidApp } from '../services/platform';
 import { AppUpdateManager } from './AppUpdateManager';
+import { markAppUpdateSeen, useAppUpdateNotice } from '../services/appUpdateNotifier';
 import { ProjectNotice } from './ProjectNotice';
 import { SillyTavernBridgeExport } from './SillyTavernBridgeExport';
 import {
@@ -50,7 +51,6 @@ import { getCloudQueueGenerationUrl } from '../worker/cloudQueueTarget.mjs';
 import {
   AppearancePreferences,
   AppearancePreset,
-  BUILTIN_APPEARANCE_PRESET,
   CornerStyle,
   DEFAULT_FREE_TAG_TRANSLATION_PROVIDERS,
   FontScale,
@@ -234,6 +234,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
   const [floatingControlSize, setFloatingControlSize] = useFloatingControlSize();
   const [imageDisplayFollowsGlobal, setImageDisplayFollowsGlobal] = useState(true);
   const android = isAndroidApp();
+  const updateNotice = useAppUpdateNotice();
   const visibleNavGroups = settingsNavGroups
     .map(group => ({ ...group, items: group.items.filter(item => !android || !item.desktopOnly) }))
     .filter(group => group.items.length > 0);
@@ -709,7 +710,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
     const target = beginExportTarget();
     const blob = new Blob([serializeAppearancePresets(presets)], { type: 'application/json' });
     const { downloadFile } = await import('../services/fileDownload');
-    return downloadFile(blob, filename, target);
+    return downloadFile(blob, filename, target, { category: 'presets' });
   };
 
   const applyPreset = (preset: AppearancePreset) => {
@@ -807,6 +808,12 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
     reader.readAsText(file);
   };
 
+  useEffect(() => {
+    if (open && activeSection === 'about' && updateNotice.hasUnreadUpdate) {
+      markAppUpdateSeen(updateNotice.latestVersion);
+    }
+  }, [open, activeSection, updateNotice.hasUnreadUpdate, updateNotice.latestVersion]);
+
   if (!open) return null;
 
   const activeSectionMeta = activeSection === 'home' ? null : visibleSections.find(section => section.id === activeSection) || null;
@@ -847,7 +854,10 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                   const active = activeSection === item.id;
                   return <button key={item.id} type="button" aria-current={active ? 'page' : undefined} onClick={() => setActiveSection(item.id)} className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition-colors ${active ? 'appearance-group bg-white text-indigo-600 shadow-sm ring-1 ring-gray-200 dark:bg-gray-800 dark:text-indigo-300 dark:ring-gray-700' : 'text-gray-600 hover:bg-white/70 dark:text-gray-300 dark:hover:bg-gray-800/60'}`}>
                     <SectionIcon className="h-4 w-4 flex-none" />
-                    <span className="min-w-0 truncate"><b className="block truncate text-sm">{t(item.label)}</b></span>
+                    <span className="min-w-0 flex-1 truncate"><b className="block truncate text-sm">{t(item.label)}</b></span>
+                    {item.id === 'about' && updateNotice.hasUnreadUpdate && (
+                      <span className="ml-auto flex-none rounded-full bg-indigo-600 px-1.5 py-0.5 text-[9px] font-bold leading-none tracking-wider text-white dark:bg-indigo-500">NEW</span>
+                    )}
                   </button>;
                 })}
               </div>
@@ -865,6 +875,9 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                     return <button key={item.id} type="button" onClick={() => setActiveSection(item.id)} className="appearance-group flex min-h-20 items-center gap-3.5 rounded-2xl border border-gray-200 bg-white p-3.5 text-left shadow-sm transition hover:border-indigo-300 hover:bg-indigo-50/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:border-gray-700 dark:bg-gray-900 dark:hover:border-indigo-700 dark:hover:bg-indigo-950/20">
                       <span className="flex h-9 w-9 flex-none items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300"><SectionIcon className="h-4.5 w-4.5" /></span>
                       <span className="min-w-0 flex-1"><b className="block truncate text-sm text-gray-900 dark:text-white">{t(item.label)}</b></span>
+                      {item.id === 'about' && updateNotice.hasUnreadUpdate && (
+                        <span className="flex-none rounded-full bg-indigo-600 px-1.5 py-0.5 text-[9px] font-bold leading-none tracking-wider text-white dark:bg-indigo-500">NEW</span>
+                      )}
                       <ChevronRight className="h-4 w-4 flex-none text-gray-400" />
                     </button>;
                   })}
@@ -982,7 +995,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                   {!themeLibrary.ready && !themeLibrary.error && <p role="status" className="mb-2 text-meta text-gray-500 dark:text-gray-400">{t('正在同步工坊主题库…')}</p>}
                   {themeLibrary.error && <div role="alert" className="mb-2 flex items-center gap-2 text-meta text-red-600 dark:text-red-300"><span>{t('主题库同步失败，修改尚未保存，请重试')}</span><button type="button" data-appearance="control" data-tone="neutral" onClick={() => themeLibrary.refresh()} className={SETTINGS_BTN_INLINE}>{t('重试')}</button></div>}
                   {appearanceModified && <div className="mb-3 flex flex-wrap items-center gap-2 text-meta">
-                    <span role="status" className="text-amber-600 dark:text-amber-400">{t('当前外观已修改')}</span>
+                    <span role="status" className="text-indigo-600 dark:text-indigo-400">{t('当前外观已修改')}</span>
                     {activePreset && !activePreset.isBuiltin && <button type="button" disabled={themeLibraryBusy} data-appearance="control" data-tone="neutral" onClick={() => themeLibrary.change(() => sharedAppearancePresets.update({ ...activePreset, ...appearanceValues(appearancePreferences) }))} className={SETTINGS_BTN_INLINE}>{t('保存修改')}</button>}
                     <button type="button" data-appearance="control" data-tone="neutral" onClick={() => handleExportSinglePreset({ id: 'current-appearance', name: t('当前外观'), createdAt: Date.now(), ...appearanceValues(appearancePreferences) })} className={SETTINGS_BTN_INLINE}>{t('导出当前外观')}</button>
                   </div>}
@@ -1081,25 +1094,18 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                                     {t("取消")}</button>
                                 </div>
                               ) : (
-                                <>
-                                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                                    <b className="truncate text-sm text-gray-900 dark:text-white">{preset.isBuiltin ? t(preset.name) : preset.name}</b>
-                                    {preset.isBuiltin && (
-                                      <span className="inline-flex items-center gap-0.5 rounded bg-gray-100 px-1.5 py-0.5 text-mini font-medium text-gray-500 dark:bg-gray-800 dark:text-gray-400" title={t("内置主题（锁定保护不可删除）")}>
-                                        <Lock className="h-2.5 w-2.5" />{t("内置锁定")}</span>
-                                    )}
-                                    {isSelected && (
-                                      <span className="text-micro font-semibold text-indigo-600 dark:text-indigo-300">
-                                        {t("当前使用（{0}）", [isDark ? t('深色版本') : t('浅色版本')])}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <span className="mt-0.5 block text-xs leading-5 text-gray-500 dark:text-gray-400">
-                                    {preset.id === BUILTIN_APPEARANCE_PRESET.id ? t("当前出厂默认：浅色透光（晴空蓝）。")
-                                      : preset.id === CUPERTINO_LIQUID_GLASS_PRESET.id ? t("液态玻璃质感，带边缘高光与柔和圆角。")
-                                      : t("{0} · {1}密度 · {2}圆角", [preset.themeMode === 'dark' ? t('深色') : preset.themeMode === 'light' ? t('浅色') : t('跟随系统'), preset.density === 'compact' ? t('紧凑') : preset.density === 'comfortable' ? t('舒展') : t('标准'), preset.corners === 'sharp' ? t('锐利') : preset.corners === 'soft' ? t('柔和') : t('标准')])}
-                                  </span>
-                                </>
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                  <b className="truncate text-sm text-gray-900 dark:text-white">{preset.isBuiltin ? t(preset.name) : preset.name}</b>
+                                  {preset.isBuiltin && (
+                                    <span className="inline-flex items-center gap-0.5 rounded bg-gray-100 px-1.5 py-0.5 text-mini font-medium text-gray-500 dark:bg-gray-800 dark:text-gray-400" title={t("内置主题（锁定保护不可删除）")}>
+                                      <Lock className="h-2.5 w-2.5" />{t("内置锁定")}</span>
+                                  )}
+                                  {isSelected && (
+                                    <span className="text-micro font-semibold text-indigo-600 dark:text-indigo-300">
+                                      {t("当前使用（{0}）", [isDark ? t('深色版本') : t('浅色版本')])}
+                                    </span>
+                                  )}
+                                </div>
                               )}
                             </div>
                             <AppearancePresetPreview preset={preset} isDark={isDark} accentColor={effectiveAccent} />
@@ -1160,9 +1166,8 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                 </div>
 
                 <div className="mt-4 border-t border-gray-200/70 pt-3 dark:border-gray-700/70">
-                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="mb-3">
                     <span className="text-xs font-bold text-gray-700 dark:text-gray-200">{t("通用显示偏好")}</span>
-                    <span className="text-micro text-gray-500 dark:text-gray-400">{t("切换主题预设时保持不变")}</span>
                   </div>
                   <div className="mb-4">
                     <div className="mb-2 flex items-center justify-between"><span className="text-xs font-semibold text-gray-600 dark:text-gray-300">{t("强调色")}</span><span className="font-mono text-micro uppercase text-gray-400">{effectiveAccent}</span></div>
@@ -1193,13 +1198,11 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                     checked={appearancePreferences.gallerySelectionFocus}
                     onChange={next => updateAppearance({ gallerySelectionFocus: next })}
                     label="选中作品聚焦模式"
-                    description="选中时淡化其他作品并居中"
                   />
                   <SettingsSwitchRow
                     checked={appearancePreferences.galleryFrostedCaption}
                     onChange={next => updateAppearance({ galleryFrostedCaption: next })}
                     label="全图磨砂卡片"
-                    description="图片铺满卡片，名称叠在底部"
                   />
                   <SettingsSwitchRow
                     checked={appearancePreferences.galleryHoverFloat}
@@ -1220,8 +1223,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                 <SettingsSwitchRow
                   checked={appearancePreferences.rememberGenerationSettings}
                   onChange={next => updateAppearance({ rememberGenerationSettings: next })}
-                  label="记住上次生图设置"
-                  description="仅作用于实验室"
+                  label="实验室记住上次生图设置"
                 />
                 {appearancePreferences.rememberGenerationSettings && <div className="mt-2 border-t border-gray-100 pt-3 dark:border-gray-800/80">
                   <div className="flex flex-wrap gap-2 text-xs text-gray-700 dark:text-gray-300">
@@ -1242,11 +1244,11 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
               <SettingsCard title={t("生成行为")} icon={<Sparkles />} bodyClassName={SETTINGS_DIVIDE_CLASS}>
                 <SettingsSwitchRow checked={appearancePreferences.generationStreamPreview} onChange={next => updateAppearance({ generationStreamPreview: next })} label="生成过程预览" />
                 <SettingsSwitchRow checked={appearancePreferences.enforceFreeStepLimit} onChange={next => updateAppearance({ enforceFreeStepLimit: next })} label="生成步数锁定在免费额度内" description="关闭后，超出免费步数将消耗 Anlas。" />
+                <SettingsSwitchRow checked={appearancePreferences.forceFreeResolution} onChange={next => updateAppearance({ forceFreeResolution: next })} label="强制使用免费分辨率" description="开启后，超出免费像素的分辨率会自动收敛到 1.00× 免费基准，不改写风格串原尺寸。" />
                 <div className="space-y-2.5 py-2.5">
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0">
                       <div className="text-xs font-semibold text-gray-800 dark:text-gray-100">{t("生图等待超时")}</div>
-                      <p className="mt-0.5 text-micro text-gray-500 dark:text-gray-400">{t("单张生图及排队的最长等待时间（1～60 分钟），适用于排队较久的中转或 API。")}</p>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
                       <div role="group" aria-label={t("生图等待超时")} className="appearance-segmented grid grid-cols-4 gap-1">
@@ -1269,10 +1271,11 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                           );
                         })}
                       </div>
-                      <label className="inline-flex h-9 items-center gap-1 rounded-xl border border-gray-200 bg-white px-2.5 transition focus-within:border-indigo-500 dark:border-gray-700 dark:bg-gray-900 dark:focus-within:border-indigo-400">
+                      <label className="composite-input-field inline-flex h-9 items-center gap-1 rounded-xl border border-gray-200 bg-white px-2.5 transition focus-within:border-indigo-500 dark:border-gray-700 dark:bg-gray-900 dark:focus-within:border-indigo-400">
                         <input
                           type="text"
                           inputMode="numeric"
+                          data-composite-input="true"
                           aria-label={t("自定义生图等待超时（分钟）")}
                           disabled={generationTimeoutSaving}
                           value={generationTimeoutDraft}
@@ -1285,7 +1288,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                               event.currentTarget.blur();
                             }
                           }}
-                          className="w-10 bg-transparent text-right font-mono text-xs font-semibold tabular-nums text-gray-800 outline-none disabled:opacity-50 dark:text-gray-100"
+                          className="h-full w-10 bg-transparent text-right font-mono text-xs font-semibold tabular-nums text-gray-800 outline-none disabled:opacity-50 dark:text-gray-100"
                         />
                         <span className="text-micro text-gray-500 dark:text-gray-400">{t("分钟")}</span>
                       </label>
@@ -1301,7 +1304,6 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0">
                       <div className="text-xs font-semibold text-gray-800 dark:text-gray-100">{t("Tag 缺失项翻译")}</div>
-                      <p className="mt-0.5 text-micro text-gray-500 dark:text-gray-400">{t("未命中本地词库时，默认用内置免费翻译补齐，也可切换为创作助手模型。")}</p>
                     </div>
                     <div role="group" aria-label={t("Tag 缺失项翻译")} className="appearance-segmented grid shrink-0 grid-cols-2 gap-1.5 sm:w-52">
                       {([['free', '免费翻译'], ['ai', '创作助手 AI']] as const).map(([mode, label]) => (
@@ -1472,7 +1474,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                   <button type="button" data-appearance="control" data-tone="neutral" onClick={() => { void refreshVault().catch(() => {}); }} className={`${SETTINGS_BTN_INLINE} shrink-0`}>{t('重试')}</button>
                 </div>}
                 {keyVaultLoaded && keyVault.length === 0 && (
-                  <p className="rounded-xl border border-dashed border-gray-300 px-3 py-4 text-center text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400">{t("还没有保存的密钥，在下方添加第一把。")}</p>
+                  <p className="rounded-xl border border-dashed border-gray-300 px-3 py-4 text-center text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400">{t("暂无密钥")}</p>
                 )}
                 {(() => {
                   const eligiblePoolKeys = keyVault.filter(entry => entry.billingMode !== 'per-use');
@@ -1491,12 +1493,11 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                           });
                         }}
                         label="Key 池自动轮询"
-                        description="优先选用 Opus 额度最充足的密钥"
                         className="!py-1"
                       />
                       {keyPool.config.enabled && (
                         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-gray-200/80 pt-2 text-micro text-gray-500 dark:border-gray-700 dark:text-gray-400">
-                          <span>{t('已入池 {0} 把密钥 · 满圈率优先（按次渠道不参与）', [keyPool.members.length])}</span>
+                          <span>{t('已入池 {0} 把', [keyPool.members.length])}</span>
                           <button type="button" data-appearance="control" data-tone="neutral" onClick={() => void keyPool.refresh()} className={SETTINGS_BTN_INLINE}>{t('刷新池额度')}</button>
                         </div>
                       )}
@@ -1660,7 +1661,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                   </button>
                   <button type="button" data-appearance="control" data-tone="primary" onClick={() => void addKeyEntry()} className={SETTINGS_BTN_PRIMARY}>{t("添加")}</button>
                 </div>
-                <p className="pt-0.5 text-meta leading-5 text-amber-600 dark:text-amber-400">{t("Key 明文保存在本机，局域网访问需密码")}</p>
+                <p className="pt-0.5 text-meta leading-5 text-gray-500 dark:text-gray-400">{t("Key 明文保存在本机，局域网访问需密码")}</p>
               </div>
             </SettingsCard>
 
@@ -1697,12 +1698,6 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
               </SettingsCard>
             )}
 
-            {naiChannelMode === 'per-use' && (
-              <SettingsCard title={t("Anlas 点数预算")} headingLevel={4} icon={<Sparkles />}>
-                <p className="text-xs leading-5 text-gray-500 dark:text-gray-400">{t("按次渠道自行计费，不统计点数与额度")}</p>
-              </SettingsCard>
-            )}
-
             <div className={naiChannelMode === 'per-use' ? 'hidden' : 'space-y-4'}>
               <SettingsCard title={t("Anlas 点数预算")} headingLevel={4} icon={<Sparkles />} bodyClassName="space-y-3">
                 <AnlasBalanceBar variant="details" budget={anlasBudget} subscription={novelaiSubscription} />
@@ -1723,7 +1718,6 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                 title={t("个人使用统计（当前密钥）")}
                 headingLevel={4}
                 icon={<Database />}
-                description={t("仅统计本机操作，按 Key 累计")}
                 action={
                   anlasBudget.personal && (anlasBudget.personal.anlasSpent > 0 || anlasBudget.personal.opusImages > 0) ? (
                     <button type="button" data-appearance="control" data-tone="danger" onClick={async () => {
@@ -1783,7 +1777,6 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                     checked={safeMode}
                     onChange={() => toggleSafeMode()}
                     label="安全模式（防社死）"
-                    description="点击图片临时显示"
                     icon={<Shield />}
                   />
                 )}
@@ -1791,7 +1784,6 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                   checked={safeModeHideTitles}
                   onChange={next => setSafeModeHideTitles(next)}
                   label="同时隐藏作品名称"
-                  description="点击名称临时显示"
                 />
                 <SettingsSwitchRow
                   checked={safeModeStartup}
@@ -1807,8 +1799,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                     try { setCleanSharedImages(next); }
                     catch { notify('设置保存失败，请检查浏览器存储权限', 'error'); }
                   }}
-                  label="分享图片时移除生成信息"
-                  description="复制／下载时自动清洗"
+                  label="复制或下载图片时移除生成信息"
                 />
                 <div className={`${SETTINGS_SUBPANEL_CLASS} space-y-3`}>
                   <div className="block">
@@ -1844,7 +1835,6 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                       catch { notify('设置保存失败，请检查浏览器存储权限', 'error'); }
                     }}
                     label="图片悬浮按钮下载生成信息（JSON）"
-                    description="无生成信息时仍下载原图"
                   />
                 </div>
               </SettingsCard>
@@ -1919,7 +1909,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
               <SettingsCard><StorageLocationManager notify={notify} /></SettingsCard>
               <SettingsCard><DataBackupManager notify={notify} /></SettingsCard>
               {isMobile && (
-                <SettingsCard title={t("手机图片缓存")} headingLevel={4} icon={<Smartphone />} description={t("仅缩略图，不影响原图。")} bodyClassName="space-y-2.5">
+                <SettingsCard title={t("缩略图缓存")} headingLevel={4} icon={<Smartphone />} bodyClassName="space-y-2.5">
                   <div className="appearance-segmented grid grid-cols-4 gap-2">
                     {[0, 25, 50, 100].map(value => <button key={value} type="button" data-appearance="control" data-tone="neutral" aria-pressed={getMobileCacheLimitMb() === value} onClick={() => { setMobileCacheLimitMb(value); setMobileCacheStats(getMobileCacheStats()); }} className={`${SETTINGS_SEGMENT_CLASS} ${getMobileCacheLimitMb() === value ? SETTINGS_SEGMENT_ON : SETTINGS_SEGMENT_OFF}`}>{value === 0 ? t("关闭") : `${value} MB`}</button>)}
                   </div>

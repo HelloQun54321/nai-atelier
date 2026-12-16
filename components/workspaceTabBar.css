@@ -1,0 +1,276 @@
+.workspace-tabbar {
+  position: relative;
+  display: none;
+  height: var(--workspace-tabbar-height, 32px);
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  flex: none;
+  align-items: flex-end;
+  gap: 4px;
+  padding: 3px 8px 0;
+  overflow: hidden;
+  border-bottom: 1px solid rgb(229 231 235 / 0.9);
+  background-color: rgb(243 244 246 / 0.85);
+  user-select: none;
+}
+
+@media (min-width: 768px) {
+  .workspace-tabbar {
+    display: flex;
+  }
+}
+
+.dark .workspace-tabbar {
+  border-bottom-color: rgb(31 41 55 / 0.95);
+  background-color: rgb(3 7 18 / 0.92);
+}
+
+.workspace-tabbar-strip {
+  display: flex;
+  min-width: 0;
+  flex: 0 1 auto;
+  align-items: flex-end;
+  gap: 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.workspace-tabbar-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.workspace-tab {
+  position: relative;
+  display: inline-flex;
+  height: 28px;
+  width: 156px;
+  min-width: 36px;
+  max-width: 180px;
+  flex: 0 1 156px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 0 9px;
+  overflow: hidden;
+  border-radius: 8px 8px 0 0;
+  border: 1px solid transparent;
+  border-bottom: none;
+  color: rgb(75 85 99);
+  background: transparent;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.workspace-tab:hover {
+  color: rgb(17 24 39);
+  background: rgb(255 255 255 / 0.65);
+}
+
+.dark .workspace-tab {
+  color: rgb(156 163 175);
+}
+
+.dark .workspace-tab:hover {
+  color: rgb(243 244 246);
+  background: rgb(17 24 39 / 0.65);
+}
+
+.workspace-tab[data-active='true'] {
+  z-index: 2;
+  min-width: 72px;
+  flex-shrink: 0.45;
+  margin-bottom: -1px;
+  height: 29px;
+  padding-bottom: 1px;
+  color: rgb(17 24 39);
+  font-weight: 600;
+  background: rgb(255 255 255);
+  border-color: rgb(229 231 235 / 0.95);
+  box-shadow: 0 -1px 4px rgb(15 23 42 / 0.04);
+}
+
+.dark .workspace-tab[data-active='true'] {
+  color: rgb(249 250 251);
+  background: rgb(17 24 39);
+  border-color: rgb(31 41 55 / 0.95);
+  box-shadow: 0 -1px 6px rgb(0 0 0 / 0.25);
+}
+
+.workspace-tab[data-drag-over='true']::before {
+  content: '';
+  position: absolute;
+  left: -2px;
+  top: 5px;
+  bottom: 5px;
+  width: 2px;
+  border-radius: 2px;
+  background: rgb(99 102 241);
+}
+
+.workspace-tab-close {
+  display: inline-flex;
+  height: 18px;
+  width: 18px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  color: rgb(156 163 175);
+  opacity: 0;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+/* 像 Chrome 一样拥挤时统一隐藏非激活标签的 ×（悬停也不改变布局宽度，杜绝抽搐），超窄时居中显示图标。 */
+.workspace-tabbar-strip[data-crowded='true'] .workspace-tab:not([data-active='true']):not([data-dirty='true']) .workspace-tab-close {
+  display: none;
+}
+
+.workspace-tabbar-strip[data-icon-only='true'] .workspace-tab:not([data-active='true']) {
+  justify-content: center;
+  padding: 0 6px;
+  gap: 0;
+}
+
+.workspace-tabbar-strip[data-icon-only='true'] .workspace-tab:not([data-active='true']) .workspace-tab-label {
+  display: none;
+}
+
+.workspace-tab:hover .workspace-tab-close,
+.workspace-tab:focus-within .workspace-tab-close,
+.workspace-tab[data-active='true'] .workspace-tab-close,
+.workspace-tab[data-dirty='true'] .workspace-tab-close {
+  opacity: 1;
+}
+
+.workspace-tab-close:hover {
+  color: rgb(17 24 39);
+  background: rgb(229 231 235 / 0.85);
+}
+
+.dark .workspace-tab-close:hover {
+  color: rgb(249 250 251);
+  background: rgb(55 65 81 / 0.85);
+}
+
+.workspace-tab-dirty-dot {
+  display: inline-block;
+  height: 7px;
+  width: 7px;
+  border-radius: 9999px;
+  background: rgb(99 102 241);
+}
+
+.workspace-tab-close:hover .workspace-tab-dirty-dot {
+  display: none;
+}
+
+.workspace-tab-close-icon-on-dirty {
+  display: none;
+}
+
+.workspace-tab-close:hover .workspace-tab-close-icon-on-dirty {
+  display: inline-flex;
+}
+
+.workspace-tab-add {
+  display: inline-flex;
+  height: 24px;
+  width: 24px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 2px;
+  border-radius: 7px;
+  color: rgb(107 114 128);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.workspace-tab-add:hover {
+  color: rgb(79 70 229);
+  background: rgb(255 255 255 / 0.9);
+}
+
+.dark .workspace-tab-add {
+  color: rgb(156 163 175);
+}
+
+.dark .workspace-tab-add:hover {
+  color: rgb(165 180 252);
+  background: rgb(31 41 55 / 0.9);
+}
+
+/* 填充或液态玻璃主题下标签栏是圆角胶囊槽（32px 高），统一用 24px 完整四边圆角胶囊并留足上下呼吸余量，防止 overflow-y 裁切底边。 */
+html:is([data-control-style='filled'], [data-theme-material='glass']) .workspace-tabbar {
+  align-items: center;
+  padding: 0 8px;
+}
+
+html:is([data-control-style='filled'], [data-theme-material='glass']) .workspace-tabbar-strip {
+  height: 100%;
+  align-items: center;
+  padding-block: 2px;
+}
+
+html:is([data-control-style='filled'], [data-theme-material='glass']) .workspace-tab,
+html:is([data-control-style='filled'], [data-theme-material='glass']) .workspace-tab[data-active='true'] {
+  height: 24px;
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: 1px solid transparent;
+  border-radius: var(--workspace-control-radius, 10px);
+  background-clip: padding-box;
+}
+
+html:is([data-theme-material='glass'], [data-theme-material='frosted']) .workspace-tab {
+  color: var(--nai-segment-text, rgb(55 65 81));
+  border-color: transparent;
+}
+
+html:is([data-theme-material='glass'], [data-theme-material='frosted']) .workspace-tab:hover {
+  background: color-mix(in srgb, var(--nai-panel-solid-surface, #ffffff) 38%, transparent);
+}
+
+/* 透图玻璃背景下，激活标签跟随全局强调色做柔和着色胶囊，色彩严控在圆角内（无彩色外溢光晕），无论底图明暗都能一眼辨认。 */
+html:is([data-theme-material='glass'], [data-theme-material='frosted']) .workspace-tab[data-active='true'] {
+  color: var(--nai-accent-text-700, #3730a3);
+  background: color-mix(in srgb, var(--nai-accent, #4f46e5) 18%, color-mix(in srgb, var(--nai-panel-solid-surface, #ffffff) 88%, transparent));
+  border-color: color-mix(in srgb, var(--nai-accent, #4f46e5) 40%, transparent);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.06), inset 0 1px 0 rgb(255 255 255 / 0.65);
+}
+
+html:is([data-theme-material='glass'], [data-theme-material='frosted']) .workspace-tab[data-active='true'] .workspace-tab-close {
+  color: color-mix(in srgb, var(--nai-accent-text-700, #3730a3) 68%, transparent);
+}
+
+html:is([data-theme-material='glass'], [data-theme-material='frosted']) .workspace-tab[data-active='true'] .workspace-tab-close:hover {
+  color: var(--nai-accent-text-700, #3730a3);
+  background: color-mix(in srgb, var(--nai-accent, #4f46e5) 16%, transparent);
+}
+
+html:is([data-theme-material='glass'], [data-theme-material='frosted']).dark .workspace-tab[data-active='true'] {
+  color: var(--nai-accent-text-300, #c7d2fe);
+  background: color-mix(in srgb, var(--nai-accent, #6366f1) 28%, color-mix(in srgb, var(--nai-panel-solid-surface, #111827) 82%, transparent));
+  border-color: color-mix(in srgb, var(--nai-accent, #6366f1) 48%, transparent);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.24), inset 0 1px 0 color-mix(in srgb, var(--nai-accent, #6366f1) 30%, rgb(255 255 255 / 0.16));
+}
+
+html:is([data-theme-material='glass'], [data-theme-material='frosted']).dark .workspace-tab[data-active='true'] .workspace-tab-close {
+  color: color-mix(in srgb, var(--nai-accent-text-300, #c7d2fe) 72%, transparent);
+}
+
+html:is([data-theme-material='glass'], [data-theme-material='frosted']).dark .workspace-tab[data-active='true'] .workspace-tab-close:hover {
+  color: var(--nai-accent-text-300, #c7d2fe);
+  background: color-mix(in srgb, var(--nai-accent, #6366f1) 24%, transparent);
+}
+
+html:is([data-control-style='filled'], [data-theme-material='glass']) .workspace-tabbar > .workspace-tab-add {
+  height: 24px;
+  width: 24px;
+  margin-bottom: 0;
+  align-self: center;
+  border-radius: var(--workspace-control-radius, 8px);
+}

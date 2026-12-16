@@ -1,4 +1,5 @@
 import { downloadFile } from '../fileDownload';
+import { formatLocalExportStamp } from '../exportOrganization';
 import { localHistory } from '../localHistory';
 import { resolveBubbleTextBox } from './comicAssets';
 import {
@@ -6,8 +7,10 @@ import {
   computeAutoFitFontSize,
   drawComicBubbleOnCanvas,
   resolveComicFont,
+  resolveComicTextWeight,
   seededUnit,
 } from './comicArtwork';
+import { ensureComicFontsReady } from './comicFonts';
 import type { ComicBook } from './comicBookshelf';
 import { getPanelBoundingBox } from './comicGeometry';
 import {
@@ -42,7 +45,22 @@ const tracePanelPath = (ctx: CanvasRenderingContext2D, panel: ComicPanel, pageW:
   ctx.closePath();
 };
 
-const drawWrappedText = (
+// 竖排下需顺时针旋转 90° 的字符（括号、破折号、省略号、连接号与拉丁字母数字）
+const VERTICAL_ROTATED_CHAR_RE = /^[「」『』（）()［］[\]【】《》〈〉〔〕｛｝{}—―─…⋯～~–=＝_<>A-Za-z0-9-]$/;
+// 日/中文竖排位于字格右上角的顿号与句逗号
+const VERTICAL_TOP_RIGHT_PUNCT_RE = /^[、。，．]$/;
+
+const strokeAndFillText = (ctx: CanvasRenderingContext2D, text: string, x: number, y: number, fontSize: number, strokeColor?: string) => {
+  if (strokeColor) {
+    ctx.lineWidth = Math.max(2, fontSize * 0.14);
+    ctx.strokeStyle = strokeColor;
+    ctx.lineJoin = 'round';
+    ctx.strokeText(text, x, y);
+  }
+  ctx.fillText(text, x, y);
+};
+
+export const drawWrappedText = (
   ctx: CanvasRenderingContext2D,
   text: string,
   cx: number,
@@ -59,7 +77,7 @@ const drawWrappedText = (
   const clean = text.trim();
   if (!clean) return;
   const fontMeta = resolveComicFont(fontFamily);
-  const weight = bold ? Math.max(800, fontMeta.defaultWeight) : fontMeta.defaultWeight;
+  const weight = resolveComicTextWeight(fontMeta, bold);
   ctx.save();
   ctx.font = `${weight} ${fontSize}px ${fontMeta.cssFamily}`;
   ctx.fillStyle = color;
@@ -67,8 +85,8 @@ const drawWrappedText = (
   ctx.textBaseline = 'middle';
 
   if (writingMode === 'vertical') {
-    const colGap = fontSize * 1.25;
-    const charStep = fontSize * 1.08;
+    const colGap = fontSize * 1.22;
+    const charStep = fontSize * 1.05;
     const maxCharsPerCol = Math.max(1, Math.floor(maxHeight / charStep));
     const paragraphs = clean.split('\n');
     const columns: string[][] = [];
@@ -79,20 +97,36 @@ const drawWrappedText = (
         columns.push(chars.slice(i, i + maxCharsPerCol));
       }
     }
-    const totalW = Math.max(1, columns.length - 1) * colGap;
+    const totalW = Math.max(0, columns.length - 1) * colGap;
     columns.forEach((col, colIdx) => {
       // 日漫竖排从右往左排
       const x = cx + totalW / 2 - colIdx * colGap;
       const colH = Math.max(0, col.length - 1) * charStep;
       col.forEach((ch, rowIdx) => {
         const y = cy - colH / 2 + rowIdx * charStep;
-        if (strokeColor) {
-          ctx.lineWidth = Math.max(2, fontSize * 0.14);
-          ctx.strokeStyle = strokeColor;
-          ctx.lineJoin = 'round';
-          ctx.strokeText(ch, x, y);
+        if (VERTICAL_ROTATED_CHAR_RE.test(ch)) {
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.rotate(Math.PI / 2);
+          strokeAndFillText(ctx, ch, 0, 0, fontSize, strokeColor);
+          ctx.restore();
+          return;
         }
-        ctx.fillText(ch, x, y);
+        if (VERTICAL_TOP_RIGHT_PUNCT_RE.test(ch)) {
+          strokeAndFillText(ctx, ch, x + fontSize * 0.28, y - fontSize * 0.28, fontSize, strokeColor);
+          return;
+        }
+        const metrics = typeof ctx.measureText === 'function' ? ctx.measureText(ch) : undefined;
+        const ascent = metrics?.actualBoundingBoxAscent;
+        const descent = metrics?.actualBoundingBoxDescent;
+        if (typeof ascent === 'number' && typeof descent === 'number' && Number.isFinite(ascent) && Number.isFinite(descent) && (ascent > 0 || descent > 0)) {
+          ctx.save();
+          ctx.textBaseline = 'alphabetic';
+          strokeAndFillText(ctx, ch, x, y + (ascent - descent) / 2, fontSize, strokeColor);
+          ctx.restore();
+        } else {
+          strokeAndFillText(ctx, ch, x, y, fontSize, strokeColor);
+        }
       });
     });
     ctx.restore();
@@ -113,17 +147,11 @@ const drawWrappedText = (
     }
     if (line || para === '') lines.push(line);
   }
-  const lineH = fontSize * 1.28;
+  const lineH = fontSize * 1.22;
   const totalH = Math.max(0, lines.length - 1) * lineH;
   lines.forEach((line, idx) => {
     const y = cy - totalH / 2 + idx * lineH;
-    if (strokeColor) {
-      ctx.lineWidth = Math.max(2, fontSize * 0.14);
-      ctx.strokeStyle = strokeColor;
-      ctx.lineJoin = 'round';
-      ctx.strokeText(line, cx, y);
-    }
-    ctx.fillText(line, cx, y);
+    strokeAndFillText(ctx, line, cx, y, fontSize, strokeColor);
   });
   ctx.restore();
 };
@@ -277,10 +305,11 @@ export const renderComicPageToBlob = async (rawPage: ComicPageDraft): Promise<Bl
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('浏览器画布初始化失败');
 
-  // 等待已注册字体就绪，避免刚导入字体立即导出时回退为系统字体
-  if (typeof document !== 'undefined' && document.fonts?.ready) {
-    await document.fonts.ready.catch(() => {});
-  }
+  // 确保内置/自定义漫画字体已完成目录同步与字重加载，避免跨页/书架直接导出时回退系统字体
+  await ensureComicFontsReady([
+    ...page.bubbles.map(b => b.fontFamily),
+    ...page.texts.map(item => item.fontFamily || 'impact'),
+  ]);
 
   // 纸张底色
   ctx.fillStyle = page.backgroundColor || '#ffffff';
@@ -517,6 +546,10 @@ export const renderComicPageToBlob = async (rawPage: ComicPageDraft): Promise<Bl
           textBox.height,
           bubble.writingMode,
         );
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(textBox.x, textBox.y, textBox.width, textBox.height);
+        ctx.clip();
         drawWrappedText(
           ctx,
           bubble.text,
@@ -531,6 +564,7 @@ export const renderComicPageToBlob = async (rawPage: ComicPageDraft): Promise<Bl
           false,
           bubble.fontFamily,
         );
+        ctx.restore();
         ctx.restore();
       }
       ctx.restore();
@@ -590,10 +624,10 @@ export const exportComicPageAndArchive = async (
 ): Promise<{ historyId?: string; archiveError?: string; filename: string }> => {
   const blob = await renderComicPageToBlob(page);
   const safeName = (page.title || 'comic-page').replace(/[\\/:*?"<>|]+/g, '_').trim() || 'comic-page';
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const stamp = formatLocalExportStamp();
   const filename = `${safeName}_${stamp}.png`;
 
-  await downloadFile(blob, filename);
+  await downloadFile(blob, filename, undefined, { category: 'comic' });
 
   // 已确认决策：导出整页 PNG 时同步归档一份整页成品到生成历史，方便回看、收藏与后续书架引用保护
   try {
@@ -655,9 +689,9 @@ export const exportComicBookAsZip = async (
 
   const zipBlob = await zip.generateAsync({ type: 'blob' });
   const safeBookName = (book.title || 'comic-book').replace(/[\\/:*?"<>|]+/g, '_').trim() || 'comic-book';
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const stamp = formatLocalExportStamp();
   const filename = `${safeBookName}_${total}p_${stamp}.zip`;
-  await downloadFile(zipBlob, filename);
+  await downloadFile(zipBlob, filename, undefined, { category: 'comic' });
   return { filename, pageCount: total };
 };
 
@@ -671,9 +705,9 @@ export const exportComicBookProjectJson = async (book: ComicBook): Promise<{ fil
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
   const safeBookName = (book.title || 'comic-project').replace(/[\\/:*?"<>|]+/g, '_').trim() || 'comic-project';
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const stamp = formatLocalExportStamp();
   const filename = `${safeBookName}_${stamp}.comic.json`;
-  await downloadFile(blob, filename);
+  await downloadFile(blob, filename, undefined, { category: 'comic' });
   return { filename };
 };
 

@@ -210,7 +210,7 @@ it('模型收藏待实测与AND标签交集，收藏刷新仍保留已选来源�
   click(filterButton('只看收藏')); click(filterButton('只看待实测'));
   await screen.findByRole('checkbox', { name: '串 a' });
   click(filterButton('red')); click(filterButton('blue'));
-  expect(screen.getByText('同时包含所选标签')).toBeTruthy(); expect(screen.queryByRole('button', { name: 'AITag' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'AITag' })).toBeNull();
   expect(screen.getAllByRole('checkbox', { name: /^串 / })).toHaveLength(1);
   expect(screen.getByText('匹配 1 条 · 共 3 条')).toBeTruthy();
   act(() => { mocks.favorites.delete('a'); mocks.favoriteChanged?.(); });

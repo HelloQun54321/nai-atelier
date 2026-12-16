@@ -4,7 +4,7 @@ import { ImagePlus, Tags, Upload, X } from 'lucide-react';
 import type { PromptChain } from '../../types';
 import { ImagePreviewPortal } from '../ImagePreviewPortal';
 import { useModalA11y, isTopmostModal } from '../useModalA11y';
-import { IconButton, ToolbarButton } from '../DesignSystem';
+import { CloseButton, IconButton, ToolbarButton } from '../DesignSystem';
 import { api } from '../../services/api';
 import { SmartImage } from '../SmartImage';
 import { HistoryImagePicker } from '../HistoryImagePicker';
@@ -133,7 +133,7 @@ const ChainInfoForm: React.FC<ChainInfoModalProps> = ({ chain, onSave, onClose, 
         onClick={() => { const enabled = !tagAssistEnabled; onTagAssistEnabledChange(enabled); notify(`Tag 辅助已${enabled ? '开启' : '关闭'}`); }}
         className={tagAssistEnabled ? '!border-indigo-300 !bg-indigo-50 !text-indigo-600 dark:!border-indigo-800 dark:!bg-indigo-950/40 dark:!text-indigo-300' : ''}>
         <span className="relative block"><Tags /><span aria-hidden="true" className="absolute -bottom-1.5 -right-1.5 text-mini font-black leading-none">{tagAssistEnabled ? 'o' : '−'}</span></span>
-      </IconButton>}<IconButton label={t("关闭")} disabled={saving} onClick={close}><X /></IconButton></div></div>
+      </IconButton>}<CloseButton disabled={saving} onClick={close} /></div></div>
       {character && <section aria-label={t('角色封面')} className="mb-4 space-y-3">
         {coverFile ? coverObjectUrl && <SmartImage src={coverObjectUrl} alt={t('角色封面')} containerClassName="relative w-full overflow-hidden rounded-xl" className="block max-h-64 w-full object-contain" />
           : previewImage ? <SmartImage src={previewImage} alt={t('角色封面')} containerClassName="relative w-full overflow-hidden rounded-xl" className="block max-h-64 w-full object-contain" />
@@ -169,7 +169,7 @@ const ChainInfoForm: React.FC<ChainInfoModalProps> = ({ chain, onSave, onClose, 
       <div className="mt-4 text-xs font-semibold text-gray-500">{t("自定义标签")}</div>
       <div className="mt-2 flex flex-wrap gap-1.5">{tags.map(tag => <span key={tag} className="flex items-center gap-1 rounded-full bg-gray-100 px-2 py-1 text-xs text-gray-600 dark:bg-gray-800 dark:text-gray-300">{tag}<button type="button" aria-label={t("移除标签 {0}", [tag])} disabled={saving} onClick={() => setTags(previous => previous.filter(value => value !== tag))}><X className="h-3 w-3" /></button></span>)}</div>
       <input aria-label={t("添加标签")} value={newTag} disabled={saving} onChange={event => setNewTag(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); addTag(); } }} placeholder={t("添加标签，回车确认")} className={fieldClass} />
-      <div className="mt-5 flex justify-end gap-2"><ToolbarButton disabled={saving} onClick={close}>{t("取消")}</ToolbarButton><ToolbarButton type="submit" disabled={saving || !name.trim()} className="!border-emerald-300 !bg-emerald-50 !text-emerald-700 dark:!border-emerald-900 dark:!bg-emerald-950/40 dark:!text-emerald-300">{saving ? t("保存中…") : t("保存")}</ToolbarButton></div>
+      <div className="mt-5 flex justify-end gap-2"><ToolbarButton disabled={saving} onClick={close}>{t("取消")}</ToolbarButton><ToolbarButton type="submit" tone="save" disabled={saving || !name.trim()}>{saving ? t("保存中…") : t("保存")}</ToolbarButton></div>
     </form>
     {character && <HistoryImagePicker open={historyOpen} zIndex={1600} allowImportParams={false} onClose={() => setHistoryOpen(false)} onSelect={item => {
       if (savingRef.current) return;
