@@ -14,7 +14,6 @@ import { CharacterLibrary } from '../../components/CharacterLibrary';
 vi.mock('../../services/useCatalogGroups', () => ({ useCatalogGroups: () => ({ state: { revision: 0, groups: [], memberships: {} }, ready: true, busy: false, error: '', save: async () => {}, reload: async () => {} }) }));
 import type { PromptChain } from '../../types';
 import { IMPORT_SESSION_KEY } from '../../services/metadataService';
-import { operateAgentPage, readAgentPage } from '../../services/agentWorkspace';
 import { startGenerationJob } from '../../services/generationJob';
 import { copySharedImage, downloadSharedImage } from '../../services/imageSharing';
 import { clearImageDisplayPageOverride, getMobileImageDisplayPreferences, setMobileImageDisplayPreferences } from '../../services/imageDisplayPreferences';
@@ -370,19 +369,6 @@ describe.each<Kind>(['artist', 'character'])('%s 目录只负责 Tag 取用', ki
     expect(root.scrollTop).toBe(200);
     expect(scrollCalls).toEqual([]);
     cards.forEach(card => expect(card.className).not.toContain('brightness-'));
-  });
-
-  it.each([1280, 390])('Agent 在宽度 %s 选择卡片并读取真实状态，重复 check 不取消选择', async width => {
-    const { container } = renderLibrary(kind, width); container.dataset.agentView = kind === 'artist' ? 'library' : 'characters';
-    await screen.findByTestId(`cover-${entriesFor(kind)[0].name}`);
-    const page = readAgentPage({ query: `选择${kind === 'artist' ? '画师' : '角色'}：` }), card = page.controls[0]; expect(card.pressed).toBe(false);
-    let pending!: ReturnType<typeof operateAgentPage>;
-    act(() => { pending = operateAgentPage({ action: 'check', snapshotId: page.snapshotId, controlId: card.id, checked: true }); }); await pending;
-    let current = readAgentPage({ controlId: card.id }); expect(current.controls[0].pressed).toBe(true);
-    act(() => { pending = operateAgentPage({ action: 'check', snapshotId: current.snapshotId, controlId: card.id, checked: true }); }); await pending;
-    expect(readAgentPage({ controlId: card.id }).controls[0].pressed).toBe(true);
-    fireEvent.keyDown(screen.getByRole('button', { name: card.label }), { key: ' ' });
-    current = readAgentPage({ controlId: card.id }); expect(current.controls[0].pressed).toBe(false); expect(startGenerationJob).not.toHaveBeenCalled();
   });
   it.each([1280, 390])('宽度 %s 保留核心入口，不藏起旧测试功能', async width => {
     const { container } = renderLibrary(kind, width);

@@ -72,11 +72,11 @@ export const PromptLibraryDirectoryPicker: React.FC<{
     </div>;
   if (popover) return <div className={`content-roll-directory min-w-0 ${className}`} title={summary}>
     <ToolbarPopover label={summary} title={t('选择目录')} icon={<Folder />} width={360} zIndex={2100} disabled={disabled}>
-      {(close, mobile) => <>{!mobile && <div className="mb-2 flex items-center justify-between gap-2"><span className="text-sm font-semibold">{t('选择目录')}</span><button data-agent-action="browse" type="button" className="mobile-touch px-2 text-sm" onClick={close}>{t('完成')}</button></div>}{checklist}</>}
+      {(close, mobile) => <>{!mobile && <div className="mb-2 flex items-center justify-between gap-2"><span className="text-sm font-semibold">{t('选择目录')}</span><button type="button" className="mobile-touch px-2 text-sm" onClick={close}>{t('完成')}</button></div>}{checklist}</>}
     </ToolbarPopover>
   </div>;
   return <details className={`min-w-0 ${className}`}>
-    <summary data-agent-action="browse" className="appearance-input mobile-touch flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-sm dark:border-gray-700 [&::-webkit-details-marker]:hidden">
+    <summary className="appearance-input mobile-touch flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-sm dark:border-gray-700 [&::-webkit-details-marker]:hidden">
       <Folder className="h-4 w-4 shrink-0" /><span className="shrink-0">{t('选择目录')}</span><span className="min-w-0 flex-1 truncate text-gray-500 dark:text-gray-400" title={summary}>{summary}</span><ChevronDown className="h-4 w-4 shrink-0" />
     </summary>
     <div className="mt-2">{checklist}</div>

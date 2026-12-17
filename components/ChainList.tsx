@@ -619,7 +619,7 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
     return (
     <PressRevealSurface pressDisabled={syncSelection.open || selecting} key={chain.id} data-safe-mode-work="true" data-return-item-id={chain.id}
       role={selecting || syncSelection.open ? 'checkbox' : 'button'}
-      data-agent-action={selecting || syncSelection.open ? 'select' : 'browse'}
+
       aria-label={selecting ? t('选择风格串：{0}', [chain.name]) : syncSelection.open ? t(syncSelection.target === 'st-baibai' ? "柏宝绘同步：{0}" : "智绘姬同步：{0}", [chain.name]) : t("打开{0}：{1}", [chain.type === 'character' ? t('自定义角色') : t('风格串'), chain.name])}
       aria-checked={selecting ? selectedIds.has(chain.id) : syncSelection.open ? syncSelection.selected.has(chain.id) : undefined}
       aria-disabled={selecting ? bulkDeleteBusy : syncSelection.open ? syncSelection.busy || !syncCanSelect : undefined}
@@ -829,7 +829,7 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
       <div className="mx-auto flex min-h-0 w-full max-w-[1920px] flex-1 flex-col">
         <WorkspaceChrome>
 <WorkspaceToolbar>
-          {!isGuest && type === 'style' && <ToolbarButton data-agent-action="browse" aria-label={t(foldersExpanded ? '收起文件夹' : '展开文件夹')} title={[t(foldersExpanded ? '收起文件夹' : '展开文件夹'), activeFolderLabel].join(' · ')} aria-expanded={foldersExpanded} active={foldersExpanded || activeFolder !== '*'} disabled={folderStore.busy} onClick={toggleFolders} className="!px-2.5 md:!px-3"><Folder className="h-4 w-4" /><span className="hidden max-w-24 truncate md:inline">{activeFolderLabel}</span></ToolbarButton>}
+          {!isGuest && type === 'style' && <ToolbarButton aria-label={t(foldersExpanded ? '收起文件夹' : '展开文件夹')} title={[t(foldersExpanded ? '收起文件夹' : '展开文件夹'), activeFolderLabel].join(' · ')} aria-expanded={foldersExpanded} active={foldersExpanded || activeFolder !== '*'} disabled={folderStore.busy} onClick={toggleFolders} className="!px-2.5 md:!px-3"><Folder className="h-4 w-4" /><span className="hidden max-w-24 truncate md:inline">{activeFolderLabel}</span></ToolbarButton>}
           <div ref={filterHostRef} className="flex-none">
             <ToolbarPopover title={t("筛选与排序")} width={320} count={filterCount} active={filtersActive} open={showFilters} onOpenChange={setShowFilters}>
               {(close, mobile) => renderFilterContent(close, mobile)}
@@ -845,7 +845,7 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
             />
           )}
           <ToolbarSearch value={searchTerm} loading={isLoading && filteredChains.length > 0} trailing={!loadError && (!isLoading || filteredChains.length > 0) && <ToolbarCountBadge inline total={filteredChains.length} loaded={Math.min(visibleCount, filteredChains.length)} />} onChange={event => setSearchTerm(event.target.value)} placeholder={t("搜索{0}", [title])} containerClassName="min-w-0 flex-1 md:max-w-none!" />
-          {!isGuest && type === 'style' && onOpenRoll && <ToolbarButton data-agent-action="browse" aria-label={t('Roll 串')} title={t('Roll 串')} onClick={onOpenRoll} className="mobile-touch md:hidden !px-2.5"><Dice5 className="h-4 w-4" /></ToolbarButton>}
+          {!isGuest && type === 'style' && onOpenRoll && <ToolbarButton aria-label={t('Roll 串')} title={t('Roll 串')} onClick={onOpenRoll} className="mobile-touch md:hidden !px-2.5"><Dice5 className="h-4 w-4" /></ToolbarButton>}
           {!isGuest && type === 'style' && (selecting && onBulkDelete ? (
             <SelectionActionMenu
               selectedCount={selectedChains.length}

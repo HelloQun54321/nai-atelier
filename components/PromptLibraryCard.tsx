@@ -193,7 +193,6 @@ export const PromptLibraryCard = React.memo(function PromptLibraryCard({
 
   const commonProps = {
     as: 'article' as const,
-    'data-agent-action': selecting ? 'select' : 'browse',
     role: selecting ? ('checkbox' as const) : ('button' as const),
     tabIndex: 0,
     'aria-label': selecting ? t('选择提示词：{0}', [name]) : (openLabel || t('查看{0}', [name])),

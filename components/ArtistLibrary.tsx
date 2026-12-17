@@ -34,7 +34,6 @@ import { useKeepAliveScrollRestore } from './useKeepAliveScrollRestore';
 import { useGalleryLoadMore } from './useGalleryLoadMore';
 
 import { artistSampleGenerationBusy, artistSampleGenerationRevision, getArtistSampleGeneration, getGeneratedArtistSamples, readArtistSampleApiKey, subscribeArtistSampleGeneration } from '../services/artistSampleGeneration';
-import { useAgentCommand } from '../services/agentCommands';
 import { useCatalogGroupBrowser } from './CatalogGroups';
 
 interface CartItem {
@@ -159,7 +158,7 @@ export const ArtistLibrary: React.FC<ArtistLibraryProps> = ({ notify, onNavigate
                                     data-gallery-work-id={artist.name}
                                     data-safe-mode-work="true"
                                     role="button"
-                                    data-agent-action="select"
+
                                     aria-label={t("选择画师：{0}", [artist.name])}
                                     aria-pressed={isSelected}
                                     tabIndex={0}
@@ -680,40 +679,6 @@ export const ArtistLibrary: React.FC<ArtistLibraryProps> = ({ notify, onNavigate
         leaveGacha();
         requestAnimationFrame(() => scrollContainerRef.current?.scrollTo({ top: catalogScrollTopRef.current }));
     };
-
-    useAgentCommand({
-        name: 'get_artist_sample_status', label: '读取画师样张状态', description: '读取指定画师与样张包的生成、保存、失败或取消状态。', parameters: { type: 'object', properties: { tag: { type: 'string' }, pack: { enum: ['v45', 'v5'] } }, required: ['tag'] }, readOnly: true, scope: () => agentRootRef.current,
-        execute: args => {
-            const tag = String(args.tag || '').trim();
-            const pack: ArtistSamplePack = args.pack === 'v5' ? 'v5' : 'v45';
-            if (!tag) throw new Error('请提供画师 Tag');
-            const state = getArtistSampleGeneration(tag, pack);
-            return state ? {
-                tag, pack, phase: state.phase, error: state.error || '', hasPreview: Boolean(state.preview),
-                historyIds: state.target.historyIds,
-                session: state.session ? { state: state.session.state, queued: state.session.queued, progress: state.session.progress, awaiting: state.session.awaiting || null } : null,
-            } : { tag, pack, phase: 'idle' };
-        },
-    });
-    useAgentCommand({
-        name: 'generate_artist_sample', label: '生成或补充画师样张', description: '为指定画师生成样张并归档；按当前权限直接生成或等待页面费用确认。', parameters: { type: 'object', properties: { tag: { type: 'string' }, pack: { enum: ['v45', 'v5'] }, regenerate: { type: 'boolean' } }, required: ['tag'] }, scope: () => agentRootRef.current,
-        execute: args => {
-            const tag = String(args.tag || '').trim();
-            const pack: ArtistSamplePack = args.pack === 'v5' ? 'v5' : 'v45';
-            if (!tag) throw new Error('请提供画师 Tag');
-            if (!readArtistSampleApiKey()) throw new Error('请先在全局设置中配置 NovelAI API Key');
-            if (requesting.current) throw new Error('已有样张请求正在等待费用确认');
-            if (artistSampleGenerationBusy(getArtistSampleGeneration(tag, pack))) throw new Error('这位画师已有样张正在生成，请等待完成');
-            const template = sampleData.templates[pack];
-            if (!template) {
-                setSampleSettings({ tag, pack, generateAfterSave: true, regenerate: args.regenerate === true });
-                return { started: false, requiresSettings: true, note: '还没有保存样张模板，已在页面打开设置。' };
-            }
-            validateArtistSampleTemplate(pack, template);
-            const started = supplementSample(tag, pack, args.regenerate === true, { skipConfirmation: args.agentPermissionMode === 'full' });
-            return { started, tag, pack, regenerate: args.regenerate === true, note: started ? '已发起样张生成；费用确认由页面处理，进度用 get_artist_sample_status 读取。' : '未能发起，请检查页面状态。' };
-        },
-    });
 
     return (
         <div ref={agentRootRef} className="workspace-canvas flex-1 flex flex-col h-full bg-gray-50 dark:bg-gray-900 overflow-hidden relative">

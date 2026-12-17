@@ -7,6 +7,7 @@ import { ConfirmDialogProvider } from '../../components/ConfirmDialog';
 import { NAIParams } from '../../types';
 import { promptAgentService, type PromptAgentEvent, type PromptAgentCompactionResult, type PromptAgentSession } from '../../services/promptAgent';
 import { promptAgentCoordinator } from '../../services/promptAgentCoordinator';
+import { setAgentActiveView } from '../../services/agentCommands';
 import { createAgentPromptChange, type AgentPromptChange } from '../../services/agentPromptChanges.mjs';
 import type { PromptAgentDraft } from '../../types';
 import { normalizeAgentLabDraft, restoreUnchangedAgentLabFields } from '../../services/agentLabSync.mjs';
@@ -740,9 +741,7 @@ describe('PromptAgentPanel 顶栏前端布局规范', () => {
   });
   it('页面读取栏跟随当前页面，移除恢复和撤销，回答用量常驻展开', async () => {
     stubServices();
-    const workspace = document.createElement('main'); workspace.dataset.agentView = 'history'; document.body.append(workspace);
-    workspace.innerHTML = '<button>打开作品</button>';
-    const controlRect = vi.spyOn(workspace.querySelector('button')!, 'getBoundingClientRect');
+    setAgentActiveView('history');
     try {
       vi.spyOn(promptAgentService, 'getSession').mockResolvedValue([{ role: 'agent', id: 'a', text: '收到', model: 'model', usage: { input: 10, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 12 } }]);
       renderPanel(true);
@@ -750,10 +749,9 @@ describe('PromptAgentPanel 顶栏前端布局规范', () => {
       expect(screen.queryByRole('button', { name: '撤销修改' })).toBeNull();
       expect(screen.queryByText('上次完成的草稿已保留。')).toBeNull();
       expect((await screen.findByLabelText('回答用量')).closest('details')).toBeNull();
-      workspace.dataset.agentView = 'characters'; fireEvent(window, new Event('nai-workspace-changed'));
+      act(() => { setAgentActiveView('characters'); });
       expect(screen.getByText(/已读取：角色库/)).toBeTruthy();
-      expect(controlRect).not.toHaveBeenCalled();
-    } finally { workspace.remove(); }
+    } finally { setAgentActiveView('list'); }
   });
   it.each([
     { receipt: { ok: false, success: false, partial: true, outcome: 'partial', completedCount: 2, failedCount: 1, resultId: 'directory-result' }, text: '该项目操作仅部分完成：已完成 2 项，失败 1 项。' },

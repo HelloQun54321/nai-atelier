@@ -754,6 +754,7 @@ const requestWorkerJson = (path, req, workerPort, { method = 'GET', body, header
 });
 
 const AGENT_GATEWAY_ALLOWED_PREFIXES = [
+  '/api/nai/generate',
   '/api/nai/augment',
   '/api/nai/upscale',
   '/api/pixiv/',

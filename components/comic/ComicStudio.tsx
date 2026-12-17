@@ -3869,7 +3869,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   });
 
   return (
-    <div ref={comicAgentScopeRef} data-agent-view="comic" className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-transparent">
+    <div ref={comicAgentScopeRef} className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-transparent">
       <ComicToolbar
         draft={draft}
         bookTitle={activeBook?.title}

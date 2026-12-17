@@ -556,7 +556,7 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
   const categoryActive = collection !== 'all' || Boolean(boardId);
   const activeFilterCount = Number(Boolean(sourceFilter)) + tagFilter.length;
   const tagChips = tagFilter.map(tag => ({ key: tag, label: `#${tag}`, onRemove: () => setTagFilter(previous => previous.filter(value => value !== tag)) }));
-  const renderBoardHandle = (board: InspirationBoard) => <button type="button" data-card-action="true" data-agent-interaction="drag" aria-label={t("排序收藏夹：{0}", [board.name])} title={t("拖动排序；上下方向键调整")}
+  const renderBoardHandle = (board: InspirationBoard) => <button type="button" data-card-action="true" aria-label={t("排序收藏夹：{0}", [board.name])} title={t("拖动排序；上下方向键调整")}
       disabled={boards.filter(candidate => (candidate.parentId || null) === (board.parentId || null)).length < 2 || currentUser.role === 'guest'} aria-disabled={Boolean(busy)}
       className="mobile-touch flex h-10 w-6 shrink-0 touch-none items-center justify-center rounded-lg text-gray-400 hover:text-indigo-600 active:cursor-grabbing disabled:opacity-20 aria-disabled:opacity-20 cursor-grab dark:hover:text-indigo-300"
       onClick={event => event.stopPropagation()}
@@ -679,7 +679,7 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
   return <div {...fileDropProps} data-collection-file-dropzone="true" className="workspace-canvas relative flex min-h-0 flex-1 flex-col bg-gray-50 dark:bg-gray-950">
     <WorkspaceChrome>
 <WorkspaceToolbar>
-      <ToolbarButton data-agent-action="browse" aria-label={t(navOpen ? '收起收藏分类' : '展开收藏分类')} aria-expanded={navOpen} aria-controls={navigationId}
+      <ToolbarButton aria-label={t(navOpen ? '收起收藏分类' : '展开收藏分类')} aria-expanded={navOpen} aria-controls={navigationId}
         title={[t(navOpen ? '收起收藏分类' : '展开收藏分类'), boardId ? boards.find(board => board.id === boardId)?.name || t('收藏夹') : sourceFilter ? t(collectionSourceLabel(sourceFilter)) : t(collection === 'unorganized' ? '未整理' : '全部')].join(' · ')}
         active={navOpen || collection !== 'all' || Boolean(boardId) || Boolean(sourceFilter)} onClick={toggleNavigation} className="mobile-touch !px-2.5 md:!px-3"><Folder className="h-4 w-4" /><span className="hidden max-w-24 truncate md:inline">{boardId ? boards.find(board => board.id === boardId)?.name || t('收藏夹') : sourceFilter ? t(collectionSourceLabel(sourceFilter)) : collection === 'unorganized' ? t('未整理') : t('全部')}</span></ToolbarButton>
       <ToolbarPopover title={t("筛选收藏")} open={showFilters} onOpenChange={setShowFilters} count={activeFilterCount} width={360}>

@@ -135,7 +135,7 @@ export const StyleRollGallery: React.FC<Props> = React.memo(({ experiment, candi
     const liveTimerResetKey = generationState?.liveTimerResetKey || '';
 
     return <PressRevealSurface key={candidate.id} pressDisabled={selecting} role={selecting ? 'checkbox' : 'button'} tabIndex={0}
-      data-agent-action="select" data-gallery-work-id={candidate.id} data-safe-mode-work="true" data-generating={isActiveGenerating ? 'true' : undefined}
+ data-gallery-work-id={candidate.id} data-safe-mode-work="true" data-generating={isActiveGenerating ? 'true' : undefined}
       aria-label={t(selecting ? '选择候选 {0}' : '查看候选 {0}', [index])} aria-checked={selecting ? selected : undefined} aria-pressed={selecting ? undefined : selected} aria-disabled={selecting ? busy : undefined}
       onClick={activate} onKeyDown={event => { if (event.target === event.currentTarget && ['Enter', ' '].includes(event.key)) { event.preventDefault(); activate(); } }}
       className={`appearance-group mobile-gallery-item gallery-image-card gallery-card-visual group relative flex min-w-0 cursor-pointer flex-col overflow-hidden rounded-lg border bg-white shadow-sm text-left transition-all duration-200 dark:bg-gray-850 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${isActiveGenerating ? 'roll-card-generating' : ''} ${selected ? '!border-indigo-500 ring-2 ring-indigo-500/25 shadow-md shadow-indigo-500/10' : 'border-gray-200/90 hover:border-indigo-400 hover:shadow-md dark:border-gray-800/80 dark:hover:border-indigo-500/50'} ${!selecting && selectionFocusEnabled && selectedId && !selected ? 'brightness-[.7]' : ''}`}>

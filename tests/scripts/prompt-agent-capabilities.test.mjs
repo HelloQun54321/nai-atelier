@@ -25,15 +25,15 @@ test('参考读取失败或编码失效整次保留草稿，明确空列表仍�
       throw new Error('synthetic read failure');
     } });
     for (const id of ['missing', 'failed']) {
-      await assert.rejects(call('set_vibes', { slots: [{ vibeId: 'valid', encodingId: 'encoding', strength: 1 }, { vibeId: id, encodingId: 'bad', strength: 1 }] }));
+      await assert.rejects(call('set_references', { kind: 'vibes', vibeSlots: [{ vibeId: 'valid', encodingId: 'encoding', strength: 1 }, { vibeId: id, encodingId: 'bad', strength: 1 }] }));
       assert.deepEqual(draft, before);
-      await assert.rejects(call('set_character_references', { slots: [{ assetId: 'valid' }, { assetId: id }] }));
+      await assert.rejects(call('set_references', { kind: 'character_references', referenceSlots: [{ assetId: 'valid' }, { assetId: id }] }));
       assert.deepEqual(draft, before);
     }
-    await assert.rejects(call('set_vibes', { slots: [{ vibeId: 'valid', encodingId: 'missing', strength: 1 }] }));
+    await assert.rejects(call('set_references', { kind: 'vibes', vibeSlots: [{ vibeId: 'valid', encodingId: 'missing', strength: 1 }] }));
     assert.deepEqual(draft, before);
-    await call('set_vibes', { slots: [] });
-    await call('set_character_references', { slots: [] });
+    await call('set_references', { kind: 'vibes', vibeSlots: [] });
+    await call('set_references', { kind: 'character_references', referenceSlots: [] });
     assert.deepEqual(draft.params.vibes.slots, []);
     assert.deepEqual(draft.params.characterReferences.slots, []);
   } finally { removeWorkspace(root); }
@@ -49,18 +49,18 @@ test('收藏读取保留归属，创建和更新直接传递归属增减而不�
       if (path.startsWith('/api/local-history/')) return { item: { id: 'history', prompt: 'original' } };
       return { item: { id: 'saved', boardId: 'a', boardIds: ['a', 'b'], analysis: { boards: ['a', 'b'] } } };
     } });
-    const read = await call('get_inspiration', { id: 'saved' });
+    const read = await call('manage_inspirations', { action: 'get', id: 'saved' });
     assert.deepEqual(read.boardIds, ['a', 'b']);
     assert.deepEqual(read.analysis, { boards: ['a', 'b'] });
-    await call('create_inspiration', { title: '合成', historyId: 'history', boardIds: ['a', 'b'], addBoardIds: ['c'], removeBoardIds: ['b'] });
+    await call('manage_inspirations', { action: 'create', title: '合成', historyId: 'history', boardIds: ['a', 'b'], addBoardIds: ['c'], removeBoardIds: ['b'] });
     assert.deepEqual(writes[0].boardIds, ['a', 'b']);
     assert.deepEqual(writes[0].addBoardIds, ['c']);
     assert.deepEqual(writes[0].removeBoardIds, ['b']);
-    await call('update_inspiration', { id: 'saved', addBoardIds: ['d'], removeBoardIds: ['a'] });
+    await call('manage_inspirations', { action: 'update', id: 'saved', addBoardIds: ['d'], removeBoardIds: ['a'] });
     assert.equal(Object.hasOwn(writes[1], 'boardIds'), false);
     assert.deepEqual(writes[1].addBoardIds, ['d']);
     assert.deepEqual(writes[1].removeBoardIds, ['a']);
-    await call('update_inspiration', { id: 'saved', boardId: 'legacy' });
+    await call('manage_inspirations', { action: 'update', id: 'saved', boardId: 'legacy' });
     assert.equal(writes[2].boardId, 'legacy');
   } finally { removeWorkspace(root); }
 });
@@ -70,9 +70,9 @@ test('能力报告区分模型工具状态和运行设备文件根', async () =>
   try {
     for (const tools of [true, false, undefined]) {
       const service = new PromptAgentService({ lanSecret: 'synthetic', configFile: root, runtimePlatform: 'android' });
-      const result = await toolsFor(service, { params: {} }, {}, { tools })('get_agent_capabilities');
+      const result = await toolsFor(service, { params: {} }, {}, { tools })('search_knowledge', { action: 'get_capabilities' });
       assert.equal(result.model.toolsStatus, tools === undefined ? 'unknown' : tools ? 'supported' : 'unsupported');
-      assert.deepEqual(result.localImages.roots, ['/documents']);
+      assert.deepEqual(result.localFiles.roots, ['/documents']);
     }
   } finally { removeWorkspace(root); }
 });
@@ -86,14 +86,14 @@ test('收集浮窗无需页面连接，校验有限操作并执行真实服务�
       getStyleCollectorState: () => ({ available: true, running: true }),
       controlStyleCollector: (action, id) => { operations.push({ action, id }); return { available: true, running: true, mode: id }; },
     });
-    assert.equal((await call('get_style_collector_state')).running, true);
-    assert.equal((await call('control_style_collector', { action: 'mode', mode: 'content', category: 'scene' })).mode, 'content');
+    assert.equal((await call('manage_settings_and_system', { action: 'get_collector_state' })).running, true);
+    assert.equal((await call('manage_settings_and_system', { action: 'control_collector', collectorAction: 'mode', mode: 'content', category: 'scene' })).mode, 'content');
     assert.deepEqual(operations, [{ action: 'mode', id: 'content' }]);
-    for (const args of [{ action: 'delete' }, { action: 'mode', mode: 'invalid' }, { action: 'category', category: 'invalid' }]) await assert.rejects(call('control_style_collector', args), /无效/);
+    for (const args of [{ collectorAction: 'delete' }, { collectorAction: 'mode', mode: 'invalid' }, { collectorAction: 'category', category: 'invalid' }]) await assert.rejects(call('manage_settings_and_system', { action: 'control_collector', ...args }), /无效/);
     assert.equal(operations.length, 1);
     service.config.permissionMode = 'read_only';
-    await assert.rejects(call('control_style_collector', { action: 'start' }), /只读/);
-    assert.equal((await call('get_style_collector_state')).running, true);
+    await assert.rejects(call('manage_settings_and_system', { action: 'control_collector', collectorAction: 'start' }), /只读/);
+    assert.equal((await call('manage_settings_and_system', { action: 'get_collector_state' })).running, true);
   } finally { removeWorkspace(root); }
 });
 
@@ -106,14 +106,14 @@ test('缺少收集服务或独立Android准确报告不可用，服务失败不�
       const call = toolsFor(service, { params: {} }, runtimePlatform === 'android' ? {
         getStyleCollectorState: () => ({ available: false }), controlStyleCollector: () => { calls++; },
       } : {});
-      assert.equal((await call('get_style_collector_state')).available, false);
-      assert.equal((await call('get_agent_capabilities')).collector.available, false);
-      await assert.rejects(call('control_style_collector', { action: 'start' }), /不支持|未连接/);
+      assert.equal((await call('manage_settings_and_system', { action: 'get_collector_state' })).available, false);
+      assert.equal((await call('search_knowledge', { action: 'get_capabilities' })).collector.available, false);
+      await assert.rejects(call('manage_settings_and_system', { action: 'control_collector', collectorAction: 'start' }), /不支持|未连接/);
       assert.equal(calls, 0);
     }
     const service = new PromptAgentService({ lanSecret: 'synthetic', configFile: root });
     const call = toolsFor(service, { params: {} }, { getStyleCollectorState: () => ({ available: true }), controlStyleCollector: () => { throw new Error('synthetic collector failed'); } });
-    await assert.rejects(call('control_style_collector', { action: 'start' }), /synthetic collector failed/);
+    await assert.rejects(call('manage_settings_and_system', { action: 'control_collector', collectorAction: 'start' }), /synthetic collector failed/);
   } finally { removeWorkspace(root); }
 });
 
@@ -128,7 +128,7 @@ test('历史复用只规范化本轮工作正文，保留顺序并清除重复�
     };
     const original = structuredClone(history);
     const draft = { basePrompt: '', subjectPrompt: '', negativePrompt: '', modules: [], params: {}, target: { mode: 'text-to-image' } };
-    await toolsFor(service, draft, { requestJson: async () => ({ item: history }) })('reuse_generation_history', { historyId: 'history' });
+    await toolsFor(service, draft, { requestJson: async () => ({ item: history }) })('manage_history', { action: 'reuse', historyId: 'history' });
     assert.equal(draft.basePrompt, 'artist');
     assert.equal(draft.subjectPrompt, 'sky');
     assert.equal(draft.modules[0].id, 'pre');
@@ -166,30 +166,30 @@ test('统一目录无需页面可分页读取30项、创建移动与增减归属
     };
     const tools = service.createTools({ params: {} }, {}, event => events.push(event), { requestJson });
     const call = async (name, args) => JSON.parse((await tools.find(tool => tool.name === name).execute('directory', args)).content[0].text);
-    for (const name of ['list_directories', 'get_directory_members', 'create_directory', 'update_directory', 'set_directory_memberships', 'request_delete_directory']) assert.ok(AGENT_TOOL_GROUPS.library.includes(name), name);
-    const first = await call('list_directories', { scope: 'chains', limit: 30 });
+    assert.ok(AGENT_TOOL_GROUPS.library.includes('manage_directories'));
+    const first = await call('manage_directories', { action: 'list', scope: 'chains', limit: 30 });
     assert.equal(first.items.length, 30);
     assert.equal(first.nextOffset, 30);
-    const second = await call('list_directories', { scope: 'chains', offset: first.nextOffset });
+    const second = await call('manage_directories', { action: 'list', scope: 'chains', offset: first.nextOffset });
     assert.equal(second.items[0].id, 'd30');
     assert.equal(second.nextOffset, null);
     assert.deepEqual([...first.items, ...second.items].map(value => value.id), state.folders.map(value => value.id));
-    const legacy = await call('list_inspiration_boards', { limit: 30 });
+    const legacy = await call('manage_inspirations', { action: 'list_boards', limit: 30 });
     assert.equal(legacy.items.length, 30);
     assert.equal(legacy.nextOffset, 30);
-    assert.equal((await call('get_directory_members', { scope: 'chains', directoryId: 'd0' })).items[0].id, 'member');
-    const created = await call('create_directory', { scope: 'chains', name: '新目录' });
-    await call('update_directory', { scope: 'chains', id: created.id, name: '已改名', parentId: 'd1' });
+    assert.equal((await call('manage_directories', { action: 'get_members', scope: 'chains', directoryId: 'd0' })).items[0].id, 'member');
+    const created = await call('manage_directories', { action: 'create', scope: 'chains', name: '新目录' });
+    await call('manage_directories', { action: 'update', scope: 'chains', id: created.id, name: '已改名', parentId: 'd1' });
     assert.equal(state.folders.find(value => value.id === created.id).parentId, 'd1');
-    await call('set_directory_memberships', { scope: 'chains', memberIds: ['member'], addDirectoryIds: ['d1'], removeDirectoryIds: ['d0'] });
+    await call('manage_directories', { action: 'set_memberships', scope: 'chains', memberIds: ['member'], addDirectoryIds: ['d1'], removeDirectoryIds: ['d0'] });
     assert.deepEqual(state.assignments.member, ['d1']);
     assert.ok(events.some(event => event.type === 'project_changed' && event.resource === 'chain_folders'));
     assert.ok(events.some(event => event.type === 'project_changed' && event.resource === 'chains'));
     service.config.permissionMode = 'read_only';
     const count = requests.length;
-    for (const name of ['create_directory', 'update_directory', 'set_directory_memberships', 'request_delete_directory']) await assert.rejects(call(name, { scope: 'chains', id: 'd0', name: '拒绝', memberIds: ['member'] }), /只读/);
+    for (const action of ['create', 'update', 'set_memberships', 'delete']) await assert.rejects(call('manage_directories', { action, scope: 'chains', id: 'd0', name: '拒绝', memberIds: ['member'] }), /只读/);
     assert.equal(requests.length, count);
-    assert.equal((await call('list_directories', { scope: 'chains' })).scope, 'chains');
+    assert.equal((await call('manage_directories', { action: 'list', scope: 'chains' })).scope, 'chains');
   } finally { removeWorkspace(root); }
 });
 
@@ -226,19 +226,18 @@ test('队列与反推无需页面可工作，只读可查，缺服务与scope不
       requestJson: async () => ({ item: { id: 'history' } }), requestBuffer: async () => ({ buffer: bytes, mimeType: 'image/png' }),
       inspectImageTags: async (buffer, options) => { assert.deepEqual(buffer, bytes); assert.deepEqual(options, { threshold: .6 }); return { model: 'test', tags: [{ name: 'blue hair', confidence: .9 }], character: [], general: [{ name: 'blue hair', confidence: .9 }], rating: null }; },
     });
-    assert.equal((await call('get_generation_status')).completed, 1);
-    assert.equal((await call('control_generation', { action: 'pause' })).paused, true);
-    await assert.rejects(call('control_generation', { action: 'cancel', scope: 'page' }), /scope/);
+    assert.equal((await call('manage_generation_queue', { action: 'status' })).completed, 1);
+    assert.equal((await call('manage_generation_queue', { action: 'pause' })).paused, true);
     assert.deepEqual(actions, ['read', 'pause']);
     service.config.permissionMode = 'read_only';
-    const tagged = await call('inspect_image_tags', { source: 'project', kind: 'history', id: 'history', threshold: .6 });
+    const tagged = await call('inspect_media', { action: 'inspect_tags', source: 'project', kind: 'history', id: 'history', threshold: .6 });
     assert.equal(tagged.tags[0].chinese, '蓝发');
     assert.equal(tagged.general[0].chinese, '蓝发');
-    assert.equal((await call('get_generation_status')).total, 3);
-    await assert.rejects(call('control_generation', { action: 'resume' }), /只读/);
+    assert.equal((await call('manage_generation_queue', { action: 'status' })).total, 3);
+    await assert.rejects(call('manage_generation_queue', { action: 'resume' }), /只读/);
     const missing = toolsFor(service, { params: {} });
-    await assert.rejects(missing('get_generation_status'), /未连接/);
-    await assert.rejects(missing('inspect_image_tags', { source: 'project', kind: 'history', id: 'history' }), /未连接/);
+    await assert.rejects(missing('manage_generation_queue', { action: 'status' }), /未连接/);
+    await assert.rejects(missing('inspect_media', { action: 'inspect_tags', source: 'project', kind: 'history', id: 'history' }), /未连接/);
   } finally { removeWorkspace(root); }
 });
 
@@ -257,21 +256,21 @@ test('组合分类独立于片段目录，真实包装保留长字段续读与�
       return { tree: { revision: 1, nodes: [{ id: '*', name: '*', parentId: null }, { id: '分类', name: '分类', parentId: null }] } };
     } });
     const call = async (name, args) => JSON.parse((await tools.find(tool => tool.name === name).execute('combo', args)).content[0].text);
-    const listed = await call('list_directories', { scope: 'chains' });
+    const listed = await call('manage_directories', { action: 'list', scope: 'chains' });
     const partial = listed.items.find(value => value.id === 'long');
     assert.ok(partial.partialFields.includes('name'));
     assert.equal(listed.nextOffset, null);
     let offset = 0, content = '';
     do {
-      const page = await call('list_directories', { scope: 'chains', directoryId: 'long', field: 'name', offset });
+      const page = await call('manage_directories', { action: 'list', scope: 'chains', directoryId: 'long', field: 'name', offset });
       content += page.content;
       offset = page.nextOffset;
     } while (offset !== null);
     assert.equal(JSON.parse(content), longName);
-    assert.equal((await call('list_directories', { scope: 'combinations' })).items.length, 2);
-    const members = await call('get_directory_members', { scope: 'combinations', directoryId: '*' });
+    assert.equal((await call('manage_directories', { action: 'list', scope: 'combinations' })).items.length, 2);
+    const members = await call('manage_directories', { action: 'get_members', scope: 'combinations', directoryId: '*' });
     assert.deepEqual(members.items.map(value => value.id), ['combo']);
-    const result = await call('set_directory_memberships', { scope: 'combinations', memberIds: ['combo'], addDirectoryIds: ['*'] });
+    const result = await call('manage_directories', { action: 'set_memberships', scope: 'combinations', memberIds: ['combo'], addDirectoryIds: ['*'] });
     assert.deepEqual(result.completedIds, ['combo']);
     assert.deepEqual(result.failedItems, []);
     assert.ok(events.some(event => event.resource === 'prompt_library_directories'));
@@ -291,13 +290,14 @@ test('Roll与样张持久资料只读工具无需页面，完整模板可续读�
       assert.equal(path, '/api/artist-sample-data');
       return { templates: { v5: template }, samples: [{ id: 'sample', pack: 'v5', tag: 'artist', imageUrl: '/api/assets/sample', createdAt: 1 }] };
     } });
-    const roll = await call('get_roll_state');
+    const roll = await call('manage_style_roll', { action: 'get_state' });
     assert.equal(roll.items[0].id, 'roll');
     assert.equal(roll.runtime.status, 'not_queried');
-    const sample = await call('get_artist_sample_status', { tag: 'artist', pack: 'v5' });
+    assert.equal(roll.series.running, false);
+    const sample = await call('manage_artists', { action: 'get_sample_status', tag: 'artist', pack: 'v5' });
     assert.equal(sample.samples[0].id, 'sample');
     assert.equal(sample.runtime.status, 'not_queried');
-    for (const [name, args] of [['get_roll_state', { experimentId: 'roll' }], ['get_artist_sample_status', { tag: 'artist', pack: 'v5' }]]) {
+    for (const [name, args] of [['manage_style_roll', { action: 'get_state', experimentId: 'roll' }], ['manage_artists', { action: 'get_sample_status', tag: 'artist', pack: 'v5' }]]) {
       let offset = 0, text = '';
       do { const page = await call(name, { ...args, field: 'template', fieldOffset: offset }); text += page.text; offset = page.nextOffset; } while (offset !== null);
       assert.deepEqual(JSON.parse(text), template);
@@ -326,9 +326,9 @@ test('组合文件夹只由角色库维护：目录删除被拒绝，不写入�
     }, project);
     const call = (name, args) => tools.find(tool => tool.name === name).execute('receipt', args);
     // 组合文件夹由角色库投影产生：目录接口只能拒绝，不能写入或冒充完成。
-    await assert.rejects(call('request_delete_directory', { scope: 'combinations', id: 'parent' }), /组合文件夹只保留「角色」/);
+    await assert.rejects(call('manage_directories', { action: 'delete', scope: 'combinations', id: 'parent' }), /组合文件夹只保留「角色」/);
     assert.match(String((await execution)?.message || ''), /组合文件夹只保留「角色」/);
-    await assert.rejects(call('update_directory', { scope: 'combinations', id: 'parent', name: '改名' }), /组合文件夹只保留「角色」/);
+    await assert.rejects(call('manage_directories', { action: 'update', scope: 'combinations', id: 'parent', name: '改名' }), /组合文件夹只保留「角色」/);
     assert.equal(writes.length, 0);
     assert.ok(audits.some(event => event.type === 'project_action_failed'));
     assert.equal(audits.some(event => event.type === 'project_action_completed' || event.type === 'project_action_partial'), false);
@@ -349,10 +349,10 @@ test('旧收藏夹新增修改排序和确认删除都发布目录刷新事件',
       service.pendingConfirmations.get(patch.requestId).approved = true;
       execution = service.executeConfirmedProjectAction({ sessionId: 's', confirmationRequestId: patch.requestId, action: patch.action, resourceId: patch.resourceId, payload: patch.payload }, project);
     }, project);
-    for (const [index, [name, args]] of [
-      ['create_inspiration_board', { name: '新夹' }], ['update_inspiration_board', { id: 'b', name: '改名' }], ['reorder_inspiration_boards', { ids: ['b'] }], ['delete_inspiration_board', { id: 'b' }],
+    for (const [index, args] of [
+      { action: 'create_board', name: '新夹' }, { action: 'update_board', id: 'b', name: '改名' }, { action: 'reorder_boards', ids: ['b'] }, { action: 'delete_board', id: 'b' },
     ].entries()) {
-      await tools.find(tool => tool.name === name).execute('board', args);
+      await tools.find(tool => tool.name === 'manage_inspirations').execute('board', args);
       assert.equal(events.filter(event => event.resource === 'inspiration_boards').length, index + 1);
     }
     await execution;
@@ -364,34 +364,26 @@ test('助手能读取官方点数与 Opus 额度，未连接时明确报错', as
   try {
     const service = new PromptAgentService({ lanSecret: 'synthetic', configFile: root });
     const missing = toolsFor(service, { params: {} });
-    await assert.rejects(missing('get_nai_balance'), /未连接官方额度查询/);
+    await assert.rejects(missing('manage_generation_queue', { action: 'balance' }), /未连接官方额度查询/);
     const call = toolsFor(service, { params: {} }, { readNaiBalance: async () => ({ available: true, source: 'official', points: 9997, subscribedPoints: 10000, purchasedPoints: 0, opus: { percent: 86, isNegative: false } }) });
-    const result = await call('get_nai_balance');
+    const result = await call('manage_generation_queue', { action: 'balance' });
     assert.equal(result.points, 9997);
     assert.equal(result.opus.percent, 86);
     const settings = toolsFor(service, { params: {} }, { requestJson: async () => ({ remaining: 3333 }), readNaiBalance: async () => ({ available: true, points: 9997 }) });
-    const projectSettings = await settings('get_project_settings');
+    const projectSettings = await settings('manage_settings_and_system', { action: 'get_settings' });
     assert.equal(projectSettings.naiBalance.points, 9997);
     assert.equal(projectSettings.anlasBudget.remaining, 3333);
   } finally { removeWorkspace(root); }
 });
 
-test('连续 Roll 工具可在只读权限下停止循环，启动仍需生成权限', async () => {
+test('连续 Roll 工具可在只读权限下停止后端循环，启动仍需非只读权限', async () => {
   const root = createWorkspace('agent-roll-series-');
   try {
     const service = new PromptAgentService({ lanSecret: 'synthetic', configFile: root });
-    const commands = [];
-    const project = { requestUI: async request => {
-      if (request.action === 'read') return { view: 'roll', snapshotId: 'snap', commands: [{ name: 'run_roll_series' }] };
-      if (request.action === 'command') { commands.push(request.args); return { result: { running: false, stopReason: 'user_stop' } }; }
-      return {};
-    } };
     service.config.permissionMode = 'read_only';
-    const call = toolsFor(service, { params: {} }, project);
-    const stopped = await call('run_roll_series', { stop: true });
-    assert.equal(stopped.stopReason, 'user_stop');
-    assert.deepEqual(commands, [{ stop: true }]);
-    await assert.rejects(call('run_roll_series', { maxRounds: 3 }), /只读权限/);
-    assert.equal(commands.length, 1);
+    const call = toolsFor(service, { params: {} }, {});
+    const stopped = await call('manage_style_roll', { action: 'stop_series' });
+    assert.equal(stopped.running, false);
+    await assert.rejects(call('manage_style_roll', { action: 'run_series', maxRounds: 3 }), /只读权限/);
   } finally { removeWorkspace(root); }
 });

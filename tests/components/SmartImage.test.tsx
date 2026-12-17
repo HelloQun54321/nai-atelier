@@ -63,7 +63,6 @@ describe('共用缩略图加载', () => {
     const view = render(<SmartImage eager src={source} thumbnailVariant="thumb-960" previewTransform="artist-sample-padding-v2" alt="图包预览" onLoad={onLoad} />);
     const image = screen.getByRole('img');
     expect(image.getAttribute('src')).toBe(buildMediaUrl(source, 'thumb-960', 'artist-sample-padding-v2'));
-    expect(image.getAttribute('data-agent-original-src')).toBe(source);
     Object.defineProperties(image, { naturalWidth: { value: 610 }, naturalHeight: { value: 768 } });
     fireEvent.load(image);
     expect(dimensions).toHaveBeenLastCalledWith(610, 768);

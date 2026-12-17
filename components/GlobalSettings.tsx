@@ -826,7 +826,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
         role="dialog"
         aria-modal="true"
         aria-label={t("全局设置")}
-        data-agent-page-title={t(activeSectionMeta?.label) || t("全局设置")}
+
         className="settings-dialog ui-modal-enter operation-dialog flex flex-col border border-gray-200 bg-white shadow-2xl dark:border-gray-800 dark:bg-gray-900"
         onMouseDown={event => event.stopPropagation()}
       >
@@ -839,7 +839,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
               <h2 className="truncate text-base font-bold text-gray-900 dark:text-white md:text-lg">{t(activeSectionMeta?.label) || t("全局设置")}</h2>
             </div>
           </div>
-          <button data-agent-action="browse" type="button" onClick={requestClose} data-appearance="control" data-tone="neutral" className="mobile-touch flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200" aria-label={t("关闭全局设置")}>
+          <button type="button" onClick={requestClose} data-appearance="control" data-tone="neutral" className="mobile-touch flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200" aria-label={t("关闭全局设置")}>
             <X className="h-[18px] w-[18px]" />
           </button>
         </div>
@@ -1449,7 +1449,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
             <SettingsCard
               title={t("密钥保管箱")}
               icon={<KeyRound />}
-              data-agent-private="true"
+
               bodyClassName="space-y-3"
               action={keyVaultLoaded && keyVault.some(entry => entry.billingMode !== 'per-use') ? (
                 <button

@@ -166,7 +166,7 @@ const HistoryCard = React.memo(function HistoryCard({
     return (
         <PressRevealSurface pressDisabled={selectionMode}
             data-history-id={item.id}
-            data-agent-action={selectionMode ? undefined : 'browse'}
+
             role="button"
             tabIndex={0}
             aria-label={t("查看生成于 {0} 的图片", [createdAt])}
@@ -1653,7 +1653,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                             >
                                 {t("取消")}</button>
                             <button
-                                data-agent-action="business" onClick={handleCleanConfirm}
+ onClick={handleCleanConfirm}
                                 disabled={moveBusy || !cleanPreview || cleanPreview === 'error' || !Number.isFinite(cleanMode === 'days' ? cleanDays : cleanCount) || (cleanMode === 'days' ? cleanDays : cleanCount) < 1}
                                 className="flex-1 py-2 bg-red-600 hover:bg-red-500 text-white rounded-xl font-bold disabled:opacity-50 disabled:cursor-not-allowed"
                             >

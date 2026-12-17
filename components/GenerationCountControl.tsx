@@ -236,7 +236,7 @@ export const GenerationCountControl: React.FC<GenerationCountControlProps> = ({ 
       {continuousGenerationEnabled && <span>{`${completed}/${total}`}</span>}{paused && !queueState?.pausing ? <Play aria-hidden="true" className="h-3.5 w-3.5" /> : <Pause aria-hidden="true" className="h-3.5 w-3.5" />}
     </ToolbarButton>}
     <div ref={anchorRef} role="group" className={'generation-action-button generation-action-button--workbench flex min-w-0 flex-1 items-stretch overflow-hidden rounded-full text-sm font-semibold lg:rounded-xl ' + (dock ? 'generation-action-button--dock !h-11 !min-h-11 !max-h-11 !min-w-0 ' : '') + (showCloudQueue && !dock ? 'max-lg:!min-w-0 ' : '') + (executing ? 'generation-action-button--loading' : '')}>
-      <button type="button" data-agent-action="business" aria-disabled={primaryBlocked}
+      <button type="button" aria-disabled={primaryBlocked}
       {...(dock ? { 'aria-label': primaryTitle, title: primaryTitle } : {})}
       onClick={() => { if (!primaryBlocked) { close(); onGenerate?.(); } }}
       onKeyDown={event => { if (hasMenuContent && event.altKey && event.key === 'ArrowDown') { event.preventDefault(); setOpen(true); } }}

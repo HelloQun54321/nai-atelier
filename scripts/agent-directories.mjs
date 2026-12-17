@@ -44,7 +44,7 @@ export function createAgentDirectories(requestJson, { catalogMembers, resultStor
     if (JSON.stringify(value).length <= 12000 && !compactAgentValue(value).omitted) return value;
     const resultId = randomUUID(); receipts.set(resultId, value);
     while (receipts.size > 4) receipts.delete(receipts.keys().next().value);
-    return { scope: value.scope, id: value.id, operation: value.operation, ok: value.ok, partial: value.ok === false && (value.completedIds?.length || 0) > 0, completedCount: value.completedIds?.length ?? null, failedCount: value.failedItems?.length ?? null, resultId, note: '操作回执较长，请用 list_directories(scope,resultId,field:result,offset) 续读完整JSON；不重放已成功操作' };
+    return { scope: value.scope, id: value.id, operation: value.operation, ok: value.ok, partial: value.ok === false && (value.completedIds?.length || 0) > 0, completedCount: value.completedIds?.length ?? null, failedCount: value.failedItems?.length ?? null, resultId, note: '操作回执较长，请用 manage_directories(action:"list",scope,resultId,field:"result",offset) 续读完整JSON；不重放已成功操作' };
   };
   const config = scope => { const value = scopes[scope]; if (!Object.hasOwn(scopes, scope)) throw new Error('目录 scope 无效'); return value; };
   const load = async scope => {

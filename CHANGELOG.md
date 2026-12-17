@@ -1,3 +1,9 @@
+## 2026-12-17
+- 彻底重构创作助手为「纯后端无头领域服务 + 30 个内聚域工具 + 极薄状态桥」架构，完全移除 DOM 模拟点击与逐轮页面扫描层（`scripts/agent-headless-engines.mjs`、`scripts/agent-tools-creative.mjs`、`scripts/agent-tools-library.mjs`、`scripts/agent-tools-system.mjs`、`scripts/prompt-agent.mjs`、`scripts/agent-ui-bridge.mjs`、`scripts/agent-runtime.mjs`、`scripts/media-gateway.mjs`、`services/agentCommands.ts`、`services/promptAgentCoordinator.ts`、`components/PromptAgentPanel.tsx`、`App.tsx`、`PROJECT_AGENT.md`，移除 `scripts/agent-page-tools.mjs`、`scripts/agent-tools-extended.mjs`、`services/agentWorkspace.ts`、`services/agentTransfer.ts`）：
+  - **第一阶段（后端直连替换 UI 旁路 + 拔除 DOM 点击器）**：将图片后处理（导演工具 / 独立 2× 放大并自动入历史）、画师偏好收藏、本机文件直导（`.naia` / `.json` / `.naiv4vibe` / `.naiv4vibebundle` / 图片）与项目直出下沉至后端服务直接调用 Worker 与网关接口；彻底删除 `read_current_page`、`operate_current_page`、`inspect_current_page_image`、`attach_local_files`、`save_page_export_to_folder` 及前端整树 DOM 扫描与 `<input type="file">` / Blob 下载劫持链路；
+  - **第二阶段（创作引擎全面无头化）**：Style Roll 抽卡、补齐待生图候选、保存候选到风格串与后台连续 Roll（内置 Opus 百分比 / 点数 / 最大轮数 / 遇错即停护栏）、画师样张生成及一键内容 Roll 全部改由后端无头引擎（`HeadlessStyleRollEngine` 等）独立执行，不再劫持或跳转用户当前浏览页面；
+  - **第三阶段（工具内聚与全站 UI 解耦）**：将原 122 个碎片工具收拢为 30 个内聚域级工具（创作与无头生图 14 个、资料库 7 个、系统与交互 9 个），工具 Schema Token 占用下降约 2/3 并补齐混合读写工具的只读折叠与上下文余量保护；批量清除 51 个前端组件中过时的 `data-agent-*` DOM 自动化属性，并将桥接层收敛为仅负责草稿实时同步、像素/漫画画布结构化指令与可选页面导航的极薄状态桥（同步更新桌面端与 Android 打包清单及测试）。
+
 ## 2026-12-15
 - 规范本地导出目录结构：默认按内容大类自动分文件夹归档，并支持随时切回平铺模式（`services/exportOrganization.ts`、`services/exportLocation.ts`、`services/batchImageDownload.ts`、`scripts/export-locations.mjs`、`desktop/main.mjs`、`components/StorageLocationManager.tsx` 等）：
   - **4 个清晰顶层大类目录**：导出到本地文件夹时默认自动按类型归入 `图片/`（下分 `生成/`、`收藏/`、`Roll/`、`后处理/`、`封面与素材/`）、`漫画/`、`参考与预设/`（`.naia`、Vibe、外观预设）、`备份与日志/`（Agent 日志、创作足迹 CSV、酒馆桥接包）；历史批量导出勾选按日期时自然叠加为 `图片/生成/YYYY-MM-DD/`，导完点击「打开文件夹」直达对应大类目录；

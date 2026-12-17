@@ -425,15 +425,13 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
 
   it('exposes clickable anchor switchers and structured comic anchor commands for the AI assistant', async () => {
     renderStudio();
-    const appScope = document.querySelector<HTMLElement>('[data-agent-view="comic"]');
-    expect(appScope).toBeTruthy();
 
-    const commandNames = getAgentCommands(appScope).map(cmd => cmd.name);
+    const commandNames = getAgentCommands().map(cmd => cmd.name);
     expect(commandNames).toEqual(expect.arrayContaining(['list_comic_anchors', 'add_comic_anchor', 'update_comic_anchor']));
 
     // 通过结构化命令直接添加角色锚点 1 与 2，并分别切回编辑（手动逐格模式）
-    await executeAgentCommand(appScope, 'add_comic_anchor', { kind: 'character', label: '主角甲', prompt: '1boy, black hair', x: 0.3, y: 0.5 }, false);
-    await executeAgentCommand(appScope, 'add_comic_anchor', { kind: 'character', label: '女主乙', prompt: '1girl, silver hair', x: 0.7, y: 0.5 }, false);
+    await executeAgentCommand('add_comic_anchor', { kind: 'character', label: '主角甲', prompt: '1boy, black hair', x: 0.3, y: 0.5 }, false);
+    await executeAgentCommand('add_comic_anchor', { kind: 'character', label: '女主乙', prompt: '1girl, silver hair', x: 0.7, y: 0.5 }, false);
 
     const switch1 = await screen.findByRole('button', { name: '切换到锚点 1：主角甲' });
     const switch2 = await screen.findByRole('button', { name: '切换到锚点 2：女主乙' });
@@ -444,8 +442,8 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(switch1.getAttribute('aria-expanded')).toBe('true');
     expect(switch2.getAttribute('aria-expanded')).toBe('false');
 
-    await executeAgentCommand(appScope, 'update_comic_anchor', { index: 2, prompt: '1girl, silver hair, smiling' }, false);
-    const listed = await executeAgentCommand(appScope, 'list_comic_anchors', {}, true) as { anchors: Array<{ index: number; label: string; prompt: string; selected: boolean }> };
+    await executeAgentCommand('update_comic_anchor', { index: 2, prompt: '1girl, silver hair, smiling' }, false);
+    const listed = await executeAgentCommand('list_comic_anchors', {}, true) as { anchors: Array<{ index: number; label: string; prompt: string; selected: boolean }> };
     expect(listed.anchors).toHaveLength(2);
     expect(listed.anchors[1]).toMatchObject({ index: 2, label: '女主乙', prompt: '1girl, silver hair, smiling', selected: true });
     await waitFor(() => {
@@ -454,8 +452,8 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
 
     // 切到 AI 整页模式同样支持结构化添加、切换与按序号更新锚点
     fireEvent.click(screen.getByRole('button', { name: 'AI 整页' }));
-    await executeAgentCommand(appScope, 'add_comic_anchor', { kind: 'character', label: '整页角色一', prompt: '1girl, red scarf' }, false);
-    await executeAgentCommand(appScope, 'add_comic_anchor', { kind: 'character', label: '整页角色二', prompt: '1boy, glasses' }, false);
+    await executeAgentCommand('add_comic_anchor', { kind: 'character', label: '整页角色一', prompt: '1girl, red scarf' }, false);
+    await executeAgentCommand('add_comic_anchor', { kind: 'character', label: '整页角色二', prompt: '1boy, glasses' }, false);
     const aiSwitch1 = await screen.findByRole('button', { name: '切换到锚点 1：整页角色一' });
     fireEvent.click(aiSwitch1);
     expect(aiSwitch1.getAttribute('aria-expanded')).toBe('true');

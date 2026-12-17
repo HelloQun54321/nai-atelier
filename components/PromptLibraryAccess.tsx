@@ -164,7 +164,7 @@ export function LibraryDialog({ title, onClose, children, busy = false, wide = f
   }, [active, busy, onClose, ref]);
   return <ImagePreviewPortal><div hidden={!active} className={active ? 'fixed inset-0 z-[1900] flex items-center justify-center bg-black/40 p-3 backdrop-blur-sm' : 'hidden'}>
     <div ref={ref} role="dialog" aria-modal="true" aria-label={t(title)} className={`content-library appearance-panel flex max-h-[90dvh] w-full ${wide ? 'max-w-[1400px]' : 'max-w-2xl'} flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900 ${className}`}>
-      <header data-toolbar-caption-host={caption ? 'true' : undefined} className={`flex shrink-0 items-center gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-700 ${caption ? 'relative' : ''}`}><h2 className="min-w-0 flex-1 truncate font-semibold">{t(title)}</h2>{caption}{headerActions}<IconButton data-agent-action="browse" label="关闭" disabled={busy} onClick={onClose}><X /></IconButton></header>
+      <header data-toolbar-caption-host={caption ? 'true' : undefined} className={`flex shrink-0 items-center gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-700 ${caption ? 'relative' : ''}`}><h2 className="min-w-0 flex-1 truncate font-semibold">{t(title)}</h2>{caption}{headerActions}<IconButton label="关闭" disabled={busy} onClick={onClose}><X /></IconButton></header>
       <div className={`min-h-0 ${bodyClassName}`}>{children}</div>
     </div>
   </div></ImagePreviewPortal>;

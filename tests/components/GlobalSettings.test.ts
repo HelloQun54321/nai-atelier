@@ -7,7 +7,6 @@ import { DEFAULT_APPEARANCE_PREFERENCES, AppearancePreferences, appearanceValues
 import { downloadFile } from '../../services/fileDownload';
 import { ConfirmDialogProvider } from '../../components/ConfirmDialog';
 import { GlobalSettings } from '../../components/GlobalSettings';
-import { readAgentPage } from '../../services/agentWorkspace';
 import { getCleanSharedImages, getSharedImageCustomText, getSharedImageCleanContent, getImageDownloadFormat, IMAGE_SHARING_STORAGE_KEY, IMAGE_SHARING_TEXT_STORAGE_KEY, IMAGE_SHARING_CONTENT_STORAGE_KEY, IMAGE_DOWNLOAD_FORMAT_STORAGE_KEY } from '../../services/imageSharing';
 import { naiKeyVault } from '../../services/naiKeyVault';
 import { naiKeyPoolService } from '../../services/naiKeyPool';
@@ -1127,14 +1126,5 @@ describe('GlobalSettings', () => {
     expect(await screen.findByRole('heading', { name: '缩略图缓存' })).toBeTruthy();
     expect(screen.queryByText('电脑缩略图缓存')).toBeNull();
   });
-it('Agent 能看到普通外观设置和关闭入口，NovelAI 密钥区域仍不可读取', async () => {
-  render(React.createElement(SettingsHarness, { initialSection: 'appearance' }));
-  const page = readAgentPage({ query: '关闭' }); expect(page.controls.some(item => item.actions.includes('click'))).toBe(true);
-  expect(readAgentPage().text).toContain('外观');
-  cleanup(); subscriptionFixture.expired = true;
-  render(React.createElement(SettingsHarness, { initialSection: 'novelai' }));
-  await screen.findByText('测试过期订阅');
-  expect(JSON.stringify(readAgentPage())).not.toMatch(/pst-settings-expired|测试过期订阅/);
-});
 
 });

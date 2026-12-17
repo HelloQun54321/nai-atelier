@@ -160,7 +160,7 @@ export const ConfirmDialogProvider: React.FC<{ children: React.ReactNode }> = ({
                             </div>
                         </div>
                         {options.rememberKey && <label className="mt-4 flex min-h-11 cursor-pointer items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
-                            <input type="checkbox" data-agent-action="business" checked={remember} disabled={isSaving} onChange={event => setRemember(event.target.checked)} className="h-4 w-4 accent-indigo-600" />
+                            <input type="checkbox" checked={remember} disabled={isSaving} onChange={event => setRemember(event.target.checked)} className="h-4 w-4 accent-indigo-600" />
                             {t('今日内不再显示')}
                         </label>}
                         <div className={`${options.rememberKey ? 'mt-2' : 'mt-6'} grid gap-3 md:flex md:justify-end ${options.hideCancel ? (options.actionLabel ? 'grid-cols-2' : 'grid-cols-1') : options.onSave ? 'grid-cols-1 md:flex-wrap' : 'grid-cols-2'}`}>
@@ -168,7 +168,7 @@ export const ConfirmDialogProvider: React.FC<{ children: React.ReactNode }> = ({
                                 type="button"
                                 autoFocus
                                 disabled={isSaving}
-                                data-agent-action="browse"
+
                                 onClick={() => closeDialog(false)}
                                 className={`appearance-group mobile-touch rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-750 dark:focus:ring-offset-gray-900 ${options.onSave ? 'order-3 min-h-11 md:order-2' : ''}`}
                             >
@@ -177,14 +177,14 @@ export const ConfirmDialogProvider: React.FC<{ children: React.ReactNode }> = ({
                             {options.actionLabel && <button
                                 type="button"
                                 disabled={isSaving}
-                                data-agent-action="business"
+
                                 onClick={async () => { try { await options.onAction?.(); } finally { closeDialog(true, 'confirm'); } }}
                                 className="mobile-touch rounded-xl bg-indigo-700 px-4 py-2 text-sm font-bold text-white shadow-lg shadow-indigo-600/20 transition-colors hover:bg-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:opacity-50 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 dark:focus:ring-offset-gray-850"
                             >{t(options.actionLabel)}</button>}
                             <button
                                 type="button"
                                 disabled={isSaving}
-                                data-agent-action="business"
+
                                 onClick={() => closeDialog(true, 'confirm')}
                                 className={`mobile-touch rounded-xl px-4 py-2 text-sm font-bold transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 disabled:opacity-50 dark:focus:ring-offset-gray-850 ${options.onSave
                                     ? 'order-2 min-h-11 bg-red-600 text-white shadow-lg shadow-red-600/20 hover:bg-red-500 focus:ring-red-500 md:order-1 md:mr-auto'
@@ -199,7 +199,7 @@ export const ConfirmDialogProvider: React.FC<{ children: React.ReactNode }> = ({
                                 type="button"
                                 disabled={isSaving}
                                 aria-busy={isSaving}
-                                data-agent-action="business"
+
                                 onClick={() => { void saveAndClose(); }}
                                 className="mobile-touch order-1 min-h-11 rounded-xl bg-emerald-700 px-4 py-2 text-sm font-bold text-white shadow-lg shadow-emerald-600/20 transition-colors hover:bg-emerald-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2 disabled:opacity-50 dark:focus:ring-offset-gray-900 md:order-3"
                             >{isSaving ? t('保存中…') : t('保存并离开')}</button>}

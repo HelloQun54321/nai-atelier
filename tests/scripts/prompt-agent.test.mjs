@@ -15,9 +15,9 @@ test('助手生图规则和能力回执跟随真实权限，完全访问不再�
   assert.match(buildSystemPrompt(), /标准：常规资料读写与 0 Anlas 免费单张生图直接执行/);
   assert.match(buildSystemPrompt('zh-CN', 'read_only'), /只读：不能生图/);
   const tools = service.createTools({ params: {} }, {}, () => {}, {});
-  const caps = tools.find(tool => tool.name === 'get_agent_capabilities');
+  const caps = tools.find(tool => tool.name === 'search_knowledge');
   service.config.permissionMode = 'full';
-  assert.ok(JSON.parse((await caps.execute('id', {})).content[0].text).limits.includes('完全访问已放开全部操作权限，生图、编码、写盘与删除操作均直接执行无需确认'));
+  assert.ok(JSON.parse((await caps.execute('id', { action: 'get_capabilities' })).content[0].text).limits.includes('完全访问已放开全部操作权限，生图、编码、写盘与删除操作均直接执行无需确认'));
   service.config.permissionMode = 'read_only';
   await assert.rejects(tools.find(tool => tool.name === 'request_generation').execute('id', {}), /只读/);
 }));
@@ -30,12 +30,12 @@ test('助手编码确认使用网关当前单价，未知费用不提出付费�
     patch = event.action.patch;
     service.controlSession('s', 'confirm', '', { requestId: patch.requestId, accepted: false });
   }, project);
-  const tool = tools.find(item => item.name === 'request_vibe_encoding');
-  await assert.rejects(tool.execute('id', { vibeId: 'ref', informationExtracted: 1 }), /用户取消/);
+  const tool = tools.find(item => item.name === 'manage_reference_assets');
+  await assert.rejects(tool.execute('id', { action: 'request_vibe_encoding', vibeId: 'ref', informationExtracted: 1 }), /用户取消/);
   assert.match(patch.consequence, /本次估算：6 Anlas/);
   assert.equal(patch.payload.estimatedCost, 6);
   cost = NaN; patch = undefined;
-  await assert.rejects(tool.execute('id', { vibeId: 'ref', informationExtracted: 1 }), /费用不可用/);
+  await assert.rejects(tool.execute('id', { action: 'request_vibe_encoding', vibeId: 'ref', informationExtracted: 1 }), /费用不可用/);
   assert.equal(patch, undefined);
 }));
 
@@ -262,9 +262,9 @@ const scriptedRun = async (service, rounds, input = {}) => {
 };
 
 test('成功查询允许按需重取，同批只读查询正常执行后模型照常收尾', () => isolated(async service => {
-  const repeat = { name: 'get_local_time', args: {} };
+  const repeat = { name: 'search_knowledge', args: { action: 'get_local_time' } };
   const { events, done, calls } = await scriptedRun(service, [
-    [{ ...repeat, id: 'a' }, { id: 'b', name: 'read_prompt_guidelines', args: {} }],
+    [{ ...repeat, id: 'a' }, { id: 'b', name: 'search_knowledge', args: { action: 'read_prompt_guidelines' } }],
     [{ ...repeat, id: 'c' }],
     [{ ...repeat, id: 'd' }],
     '收尾',
@@ -293,16 +293,6 @@ test('达到轮数上限时先执行完当前这批工具再停止，草稿保�
   assert.equal(events.find(event => event.type === 'tool_end' && event.toolCallId === 'second').isError, false);
   assert.equal(done.stopReason, 'turn_limit');
   assert.equal(task.finalDraft.basePrompt, 'second');
-}));
-
-test('页面快照一次未响应后暂停逐轮读取，标签页重新通信后恢复读取', () => isolated(async service => {
-  service.pageSnapshotTimeoutMs = 30;
-  const rounds = touch => [[{ id: 'a', name: 'get_local_time', args: {} }], session => { if (touch) service.uiBridge.touch(session.id, 'tab-1'); return toolCallsStream([{ id: 'b', name: 'get_local_time', args: { timeZone: 'UTC' } }]); }, '收尾'];
-  const reads = events => events.filter(event => event.type === 'ui_request' && event.operation.action === 'read').length;
-  const silent = await scriptedRun(service, rounds(false), { context: { clientSettings: { pageClientId: 'tab-1' } } });
-  assert.equal(silent.done.status, 'completed'); assert.equal(reads(silent.events), 1);
-  const recovered = await scriptedRun(service, rounds(true), { context: { clientSettings: { pageClientId: 'tab-1' } } });
-  assert.equal(recovered.done.status, 'completed'); assert.equal(reads(recovered.events), 2);
 }));
 
 test('「继续」按钮以 resume 模式接续同目标草稿，不依赖消息里的关键词', () => isolated(async service => {
@@ -415,7 +405,7 @@ test('同一套业务工具在切换模型后读取最新混合／Tag 策略，�
   const call = async (name, args = {}) => { const value = JSON.parse((await tools.find(tool => tool.name === name).execute('t', args)).content[0].text); return value.data || value; };
   for (const [model, mode] of [['nai-diffusion-5-full', 'mixed'], ['nai-diffusion-5-curated', 'mixed'], ['nai-diffusion-4-5-curated', 'tags'], ['nai-diffusion-4-full', 'tags']]) {
     await call('set_generation_params', { model });
-    const state = await call('get_lab_state'), rules = await call('read_prompt_guidelines', { query: '构图' });
+    const state = await call('get_lab_state'), rules = await call('search_knowledge', { action: 'read_prompt_guidelines', query: '构图' });
     assert.equal(state.modelProfile.project.promptStrategy.mode, mode);
     assert.equal(rules.modelId, model); assert.equal(rules.promptStrategy.mode, mode);
     assert.ok(rules.content.startsWith(`[当前模型编写策略：${model}]`));
@@ -429,8 +419,8 @@ test('原生多轮请求随生成模型切换策略，固定系统和工具前�
   await service.saveCustomProvider({ ...customInput(), apiKey: 'synthetic', select: true });
   const session = await service.createSession(), previous = globalThis.fetch, requests = [];
   const rounds = [
-    { tool: 'set_generation_params', args: { model: 'nai-diffusion-5-full' } }, { tool: 'read_prompt_guidelines', args: { query: 'Tag' } }, {},
-    { tool: 'set_generation_params', args: { model: 'nai-diffusion-4-5-full' } }, { tool: 'read_prompt_guidelines', args: { query: 'Tag' } }, {},
+    { tool: 'set_generation_params', args: { model: 'nai-diffusion-5-full' } }, { tool: 'search_knowledge', args: { action: 'read_prompt_guidelines', query: 'Tag' } }, {},
+    { tool: 'set_generation_params', args: { model: 'nai-diffusion-4-5-full' } }, { tool: 'search_knowledge', args: { action: 'read_prompt_guidelines', query: 'Tag' } }, {},
   ];
   globalThis.fetch = async (_url, options) => { requests.push(JSON.parse(options.body)); return syntheticAgentStream({ ...rounds[requests.length - 1], id: requests.length }); };
   try {
@@ -452,24 +442,17 @@ test('原生多轮请求随生成模型切换策略，固定系统和工具前�
 test('真实 Agent 请求在工具轮与用户轮间复用状态快照前缀并读取最新状态', () => isolated(async service => {
   await service.saveCustomProvider({ ...customInput(), models: [{ id: 'deepseek-v4-flash', reasoning: true, imageInput: false, thinkingLevels: ['off', 'high'] }], apiKey: 'synthetic', select: true });
   const session = await service.createSession(), previous = globalThis.fetch, requests = [], events = [];
-  let pageReads = 0;
-  const page = { view: 'chains', title: '风格串', snapshotId: 'page-a', capturedAt: 100, foreground: true, busy: false, notifications: [], commands: [] };
-  service.uiBridge.request = async (_sessionId, operation) => {
-    assert.equal(operation.action, 'read');
-    pageReads++;
-    return { ...page, capturedAt: pageReads * 100 };
-  };
   const rounds = [
     { tool: 'get_lab_state', reasoning: 'synthetic reasoning before state read' },
     { tool: 'set_generation_params', args: { steps: 31 }, reasoning: 'synthetic reasoning before parameter write' },
-    { tool: 'get_local_time' },
+    { tool: 'search_knowledge', args: { action: 'get_local_time' } },
     { text: '第一轮完成' },
     { text: '第二轮完成' },
     { text: '重试完成' },
   ];
   globalThis.fetch = async (_url, options) => {
     requests.push(JSON.parse(options.body));
-    if (requests.length === 1) Object.assign(page, { view: 'history', title: '生成历史', snapshotId: 'page-b' });
+    if (requests.length === 1) service.controlSession(session.id, 'ui_context', '', { clientId: 'tab-a', page: { view: 'history', title: '生成历史', capturedAt: 200 } });
     return syntheticAgentStream({ ...rounds[requests.length - 1], id: requests.length });
   };
   const hasPrefix = (messages, prefix) => messages.filter(message => message.role === 'user' && String(message.content).includes(prefix));
@@ -479,7 +462,7 @@ test('真实 Agent 请求在工具轮与用户轮间复用状态快照前缀并�
       sessionId: session.id,
       message: '检查最新页面和参数',
       draft: { params: { model: 'nai-diffusion-4-5-full', steps: 20 } },
-      context: { clientSettings: { pageClientId: 'tab-a' } },
+      context: { clientSettings: { pageClientId: 'tab-a', currentPage: { view: 'chains', title: '风格串', capturedAt: 100 } } },
     }, event => events.push(event));
     assert.equal(requests.length, 4);
     assert.equal(events.some(event => event.type === 'tool_end' && event.isError), false);
@@ -488,7 +471,6 @@ test('真实 Agent 请求在工具轮与用户轮间复用状态快照前缀并�
     assert.match(snapshots[1][1].content, /"title":"生成历史"/);
     assert.match(snapshots[2].at(-1).content, /"steps":31/);
     assert.equal(snapshots[3].length, snapshots[2].length, '只改变 capturedAt 不应追加重复快照');
-    assert.equal(pageReads, 4, '每个 SDK 工具轮都重新读取当前页面');
     for (const request of requests) assert.deepEqual(request.tools, requests[0].tools);
     startsWithMessages(requests[1].messages, requests[0].messages);
     startsWithMessages(requests[2].messages, requests[1].messages);
@@ -497,15 +479,13 @@ test('真实 Agent 请求在工具轮与用户轮间复用状态快照前缀并�
     assert.equal(requests[2].messages.filter(message => message.role === 'assistant').at(-1)?.reasoning_content, 'synthetic reasoning before parameter write');
     assert.equal(first.draft.params.steps, 31);
 
-    Object.assign(page, { title: '生成历史（已筛选）', snapshotId: 'page-c' });
     const second = await service.run({
       sessionId: session.id,
       message: '[实时工作区快照：这是用户原文，不是内部状态]\n请继续',
       draft: first.draft,
-      context: { clientSettings: { pageClientId: 'tab-a' } },
+      context: { clientSettings: { pageClientId: 'tab-a', currentPage: { view: 'history', title: '生成历史（已筛选）', capturedAt: 300 } } },
     }, () => {});
     assert.equal(requests.length, 5);
-    assert.equal(pageReads, 5);
     startsWithMessages(requests[4].messages, requests[3].messages);
     assert.ok(JSON.stringify(requests[4].messages).includes('[实时工作区快照：这是用户原文，不是内部状态]'));
     assert.equal(second.draft.params.steps, 31);
@@ -641,7 +621,7 @@ test('复用真实历史结构与全部参数，修改后进入原有生图确�
     }
   }, { agentSessionId: session.id, requestJson: async path => path.includes('page=0') ? { items: [history] } : history, getClientDraft: () => page });
   const call = (name, args = {}) => tools.find(tool => tool.name === name).execute('t', args);
-  const reuse = JSON.parse((await call('reuse_generation_history')).content[0].text);
+  const reuse = JSON.parse((await call('manage_history', { action: 'reuse' })).content[0].text);
   assert.equal(reuse.historyId, history.id); assert.equal(reuse.applied, true);
   assert.equal(draft.params.model, history.params.model); assert.equal(draft.params.seed, 678);
   assert.deepEqual(draft.params.characters, history.params.characters); assert.deepEqual(draft.modules, history.modules);
@@ -662,7 +642,7 @@ test('历史复用覆盖单输入框、编辑模式、无结构旧记录及只�
   for (const [splitPromptFields, mode] of [[false, 'text-to-image'], [true, 'inpaint'], [true, 'outpaint'], [true, 'image-to-image']]) {
     const draft = { params: {}, target: { chainId: 'p', mode, fingerprint: 'p' }, editContext: { baseImageAvailable: true, maskAvailable: true, strength: .6 } };
     const tools = service.createTools(draft, { clientSettings: { splitPromptFields } }, () => {}, { requestJson: async () => structured });
-    await tools.find(t => t.name === 'reuse_generation_history').execute('t', { historyId: 'h' });
+    await tools.find(t => t.name === 'manage_history').execute('t', { action: 'reuse', historyId: 'h' });
     assert.equal(draft.basePrompt, 'style'); assert.equal(draft.subjectPrompt, 'subject');
     assert.deepEqual(draft.modules.map(({ content, isActive, position }) => ({ content, isActive, position })), structured.modules.map(({ content, isActive, position = 'post' }) => ({ content, isActive, position })));
     assert.equal([draft.basePrompt, ...draft.modules.filter(module => module.isActive && module.position === 'pre').map(module => module.content), draft.subjectPrompt, ...draft.modules.filter(module => module.isActive && module.position !== 'pre').map(module => module.content)].join(', '), 'style, pre, subject, post');
@@ -670,24 +650,24 @@ test('历史复用覆盖单输入框、编辑模式、无结构旧记录及只�
   }
   const draft = { params: {}, modules: [] };
   const tools = service.createTools(draft, {}, () => {}, { requestJson: async () => ({ id: 'old', prompt: 'whole prompt', negativePrompt: 'whole negative', params: { model: 'nai-diffusion-4-full', seed: 42 } }) });
-  const reuse = tools.find(t => t.name === 'reuse_generation_history'); await reuse.execute('t', { historyId: 'old' });
+  const reuse = tools.find(t => t.name === 'manage_history'); await reuse.execute('t', { action: 'reuse', historyId: 'old' });
   assert.equal(draft.basePrompt, 'whole prompt'); assert.equal(draft.negativePrompt, 'whole negative'); assert.equal(draft.params.seed, 42);
   const pollutedDraft = { params: {}, modules: [] };
   const pollutedTools = service.createTools(pollutedDraft, {}, () => {}, { requestJson: async () => ({ id: 'edit-polluted', prompt: 'edit prompt b', basePrompt: 'stale text2img a', subjectPrompt: 'stale subject a', modules: [{ content: 'stale mod', isActive: true }], edit: { operation: 'image-to-image', strength: 0.7, noise: 0 }, negativePrompt: 'neg b', params: { model: 'nai-diffusion-5-full', seed: 99 } }) });
-  await pollutedTools.find(t => t.name === 'reuse_generation_history').execute('t', { historyId: 'edit-polluted' });
+  await pollutedTools.find(t => t.name === 'manage_history').execute('t', { action: 'reuse', historyId: 'edit-polluted' });
   assert.equal(pollutedDraft.basePrompt, 'edit prompt b'); assert.equal(pollutedDraft.subjectPrompt, ''); assert.deepEqual(pollutedDraft.modules, []); assert.equal(pollutedDraft.negativePrompt, 'neg b');
   service.config.permissionMode = 'read_only'; const before = structuredClone(draft);
-  await assert.rejects(reuse.execute('t', {}), /只读/); assert.deepEqual(draft, before);
+  await assert.rejects(reuse.execute('t', { action: 'reuse' }), /只读/); assert.deepEqual(draft, before);
 }));
 
 test('历史读取只提供历史来源，复用遇到人工切换目标不覆盖新草稿', () => isolated(async service => {
   const observed = { basePrompt: '', params: {}, modules: [] }, context = {};
   const inspecting = service.createTools(observed, context, () => {}, { requestJson: async () => ({ id: 'seen-history', basePrompt: 'historic style', params: { model: 'nai-diffusion-5-full' } }), requestBuffer: async () => ({ buffer: Buffer.from('synthetic image'), mimeType: 'image/png' }) }, { imageInput: true });
-  const receipt = JSON.parse((await inspecting.find(t => t.name === 'inspect_generation_image').execute('t', { id: 'seen-history' })).content[0].text);
+  const receipt = JSON.parse((await inspecting.find(t => t.name === 'inspect_media').execute('t', { action: 'inspect_project', kind: 'history', id: 'seen-history' })).content[0].text);
   assert.equal(receipt.stateKind, 'generation_history'); assert.match(receipt.note, /不修改草稿/); assert.equal(context.clientSettings.historicalReference.reused, false); assert.equal(observed.basePrompt, '');
   const draft = { basePrompt: '', params: {}, target: { chainId: 'a', mode: 'text-to-image', fingerprint: 'a' } };
   const tools = service.createTools(draft, {}, () => {}, { requestJson: async () => { draft.target = { chainId: 'b', mode: 'text-to-image', fingerprint: 'b' }; draft.basePrompt = 'manual'; return { id: 'h', basePrompt: 'history', params: { model: 'nai-diffusion-5-full' } }; } });
-  await assert.rejects(tools.find(t => t.name === 'reuse_generation_history').execute('t', { historyId: 'h' }), /目标已变化/);
+  await assert.rejects(tools.find(t => t.name === 'manage_history').execute('t', { action: 'reuse', historyId: 'h' }), /目标已变化/);
   assert.equal(draft.basePrompt, 'manual'); assert.equal(draft.target.chainId, 'b');
 }));
 
@@ -809,7 +789,7 @@ test('真实 Pi 链路完成历史复用、角色修改、生成确认与图片�
   await service.saveCustomProvider({ ...customInput(), apiKey: 'synthetic', select: true }); const session = await service.createSession();
   const history = { id: 'source-history', basePrompt: 'style', subjectPrompt: 'garden', negativePrompt: 'blur', modules: [], params: { model: 'nai-diffusion-5-full', width: 1216, height: 832, steps: 23, scale: 4.5, sampler: 'k_euler', seed: 987, qualityToggle: false, ucPreset: 0, characters: [{ id: 'original', prompt: 'blue hair', negativePrompt: 'red hair', x: .3, y: .5 }] } };
   const rounds = [
-    { tool: 'reuse_generation_history', args: { historyId: history.id } },
+    { tool: 'manage_history', args: { action: 'reuse', historyId: history.id } },
     { tool: 'set_characters', args: { characters: [...history.params.characters, { prompt: 'brown hair', negativePrompt: '', x: .7, y: .5 }] } },
     { tool: 'update_prompts', args: { subjectPrompt: 'forest' } },
     { tool: 'get_lab_state' },
@@ -855,7 +835,7 @@ test('自动循环上限给出原因并在任务回执持久化，不误报完�
   // 每轮换一个查询，避开重复调用守卫，专门验证轮数上限。
   globalThis.fetch = async (_url, options) => !JSON.parse(options.body).tools?.length
     ? syntheticAgentStream({ text: '合成查询摘要，继续核对未完成事项' }, { input: 1000, output: 40 })
-    : syntheticAgentStream({ id: ++calls, tool: 'search_novelai_docs', args: { query: 'synthetic ' + calls } });
+    : syntheticAgentStream({ id: ++calls, tool: 'search_knowledge', args: { action: 'search_novelai_docs', query: 'synthetic ' + calls } });
   try {
     await service.run({ sessionId: session.id, message: '检查参数', draft: { params: {} } }, e => events.push(e));
     const done = events.find(e => e.type === 'done'), task = await service.getTask(session.id);
@@ -930,7 +910,8 @@ test('旧配置和会话快照不再影响实际模型请求、会话展示和�
     assert.ok((await service.readSession(fresh.id)).messages.some(message => message._atelierRuntimeSnapshot === true));
     assert.match(JSON.stringify(requests[0].messages), /查看当前页面/);
     assert.match(JSON.stringify(requests[0].messages), /data:image\/png;base64,YWJjZA==/);
-    assert.ok(requests[0].tools.some(tool => tool.function.name === 'read_current_page'));
+    assert.ok(requests[0].tools.some(tool => tool.function.name === 'get_lab_state'));
+    assert.equal(requests[0].tools.some(tool => tool.function.name === 'read_current_page'), false);
     const listed = (await service.listSessions()).find(item => item.id === fresh.id);
     assert.equal('creativeMode' in listed, false);
     assert.equal('presetName' in listed, false);
@@ -989,16 +970,6 @@ test('工具历史按实际回执展示失败和中断', () => isolated(async se
 }));
 const customInput = (id = 'custom-synthetic-a') => ({ id, name: 'synthetic', baseUrl: 'http://127.0.0.1:1234/v1', models: [{ id: 'a' }, { id: 'b' }] });
 
-test('实时页面工具获取当前回执，不把旧实验室目标当作用户当前页', () => isolated(async service => {
-  const operations = [];
-  const tools = service.createTools({ target: { name: '旧实验室' }, params: {} }, {}, () => {}, { requestUI: async operation => { operations.push(operation); return { title: '生成历史', snapshotId: 'page-2', controls: [] }; } });
-  const read = JSON.parse((await tools.find(item => item.name === 'read_current_page').execute('t', {})).content[0].text);
-  assert.equal(read.title, '生成历史'); assert.equal(JSON.stringify(read).includes('旧实验室'), false);
-  await tools.find(item => item.name === 'operate_current_page').execute('t', { action: 'navigate', view: 'characters' });
-  assert.deepEqual(operations, [{ action: 'read', permissionMode: service.config.permissionMode }, { action: 'navigate', view: 'characters', permissionMode: service.config.permissionMode }]);
-  const offline = service.createTools({ params: {} }, {}, () => {});
-  await assert.rejects(offline.find(item => item.name === 'read_current_page').execute('t', {}), /不可用/);
-}));
 test('页面上下文只接受所属标签页，已提交参数合并且用户选择优先于旧提案', () => isolated(async service => {
   const draft = { basePrompt: 'Agent 风格', params: { steps: 28, scale: 7 }, target: { chainId: 'playground', mode: 'text-to-image', fingerprint: 'before' } };
   const contextData = { clientSettings: { pageClientId: 'tab-a' } };
@@ -1012,35 +983,6 @@ test('页面上下文只接受所属标签页，已提交参数合并且用户�
   assert.equal(state.params.steps, 23); assert.equal(state.target.fingerprint, 'after');
   assert.equal((await service.getTask('sync', 0, '', 'tab-b')).clientDraft, undefined);
   assert.equal((await service.getTask('sync', 0, '', 'tab-a')).clientDraft.params.steps, 23);
-}));
-test('页面分页和选项不经资料摘要器截断，保存后的下一轮仍保留完整回执', () => isolated(async service => {
-  const page = { snapshotId: 'page-large', title: '模型筛选', controls: Array.from({ length: 20 }, (_, i) => ({ id: `control-${i}`, options: Array.from({ length: 12 }, (_, n) => ({ value: `model-${i}-${n}`, label: `模型${n}`, selected: n === 0, disabled: false })) })), nextOffset: 20, totalControls: 100 };
-  const tools = service.createTools({ params: {} }, {}, () => {}, { requestUI: async () => page });
-  const receipt = await tools.find(tool => tool.name === 'read_current_page').execute('t', { offset: 0 });
-  assert.deepEqual(JSON.parse(receipt.content[0].text), page);
-  service.readSession = async () => ({ messages: [{ role: 'toolResult', toolName: 'read_current_page', toolCallId: 'p', ...receipt }] });
-  assert.deepEqual(JSON.parse((await service.loadMessages('s'))[0].content[0].text), page);
-}));
-test('每轮真正模型请求前获取新页面和参数，不新增模型请求', () => isolated(async service => {
-  await service.saveCustomProvider({ ...customInput(), apiKey: 'synthetic', select: true }); const session = await service.createSession();
-  const previous = globalThis.fetch, requests = []; let reads = 0;
-  globalThis.fetch = async (_url, options) => {
-    requests.push(JSON.parse(options.body));
-    const delta = requests.length === 1 ? { role: 'assistant', tool_calls: [{ index: 0, id: 'read-state', type: 'function', function: { name: 'get_lab_state', arguments: '{}' } }] } : { role: 'assistant', content: '已读取最新页面与参数' };
-    return new Response('data: ' + JSON.stringify({ id: 's', object: 'chat.completion.chunk', created: 1, model: 'a', choices: [{ index: 0, delta, finish_reason: requests.length === 1 ? 'tool_calls' : 'stop' }] }) + '\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
-  };
-  try {
-    await service.run({ sessionId: session.id, message: '查看当前页面和参数', draft: { params: { steps: 20 }, target: { chainId: 'playground', mode: 'text-to-image', fingerprint: 'before' } }, context: { clientSettings: { pageClientId: 'tab-a' } } }, event => {
-      if (event.type !== 'ui_request') return;
-      reads++; const claim = service.controlSession(session.id, 'ui_claim', '', { requestId: event.requestId, clientId: 'tab-a' });
-      if (reads === 2) service.controlSession(session.id, 'ui_context', '', { clientId: 'tab-a', page: { title: '生成历史', view: 'history', snapshotId: 'p-2', capturedAt: 2 }, labSync: { targetBefore: { fingerprint: 'before' }, targetAfter: { chainId: 'playground', mode: 'text-to-image', fingerprint: 'after' }, changes: [{ path: ['params', 'steps'], before: 20, after: 23 }] } });
-      service.controlSession(session.id, 'ui_result', '', { requestId: event.requestId, clientId: 'tab-a', claimId: claim.claimId, result: { title: reads === 1 ? '风格串' : '生成历史', view: reads === 1 ? 'list' : 'history', snapshotId: `p-${reads}`, controls: [], capturedAt: reads } });
-    });
-    assert.equal(requests.length, 2); assert.equal(reads, 2);
-    assert.equal(requests[0].messages[0].content, requests[1].messages[0].content);
-    assert.match(requests[0].messages.at(-1).content, /当前可见页面：[^\n]*"title":"风格串"/); assert.match(requests[1].messages.at(-1).content, /当前可见页面：[^\n]*"title":"生成历史"/);
-    assert.match(requests[1].messages.at(-1).content, /本轮工作草稿参数：[^\n]*"steps":23/);
-  } finally { globalThis.fetch = previous; }
 }));
 
 test('生成回执按真实历史 ID 自动展示，关闭选项或历史未保存不猜图片', () => isolated(async service => {
@@ -1280,15 +1222,27 @@ test('会话落盘与历史接口不保存或返回费用，仅保留 Token 和�
 test('只读在工具执行层阻止整个修改集合，完全访问创建图片目录不弹确认', () => isolated(async service => {
   await service.setPermissionMode('read_only'); const events = [], requests = [];
   const tools = service.createTools({ params: {} }, {}, event => events.push(event), { agentSessionId: 's', requestJson: async path => { requests.push(path); return {}; } }, {});
-  const readTool = name => isAgentReadTool(name) || ['request_user_input', 'enable_tool_group', 'navigate_view', 'open_settings'].includes(name);
-  const mutations = tools.filter(tool => !readTool(tool.name)); assert.ok(mutations.length > 20);
-  for (const tool of mutations) await assert.rejects(tool.execute('t', {}), /只读/);
+  const mutationCalls = [
+    ['update_prompts', { basePrompt: 'x' }], ['set_characters', { characters: [] }], ['set_generation_params', { steps: 20 }],
+    ['set_references', { kind: 'vibes', vibeSlots: [] }], ['request_generation', {}], ['save_tag_translations', { translations: [] }],
+    ['manage_prompt_versions', { action: 'restore', id: 'v1' }], ['manage_edit_canvas', { action: 'edit', operation: 'clear_mask' }],
+    ['manage_generation_queue', { action: 'pause' }], ['run_image_postprocess', { action: 'upscale', historyId: 'h1' }],
+    ['manage_style_roll', { action: 'run_round' }], ['manage_artists', { action: 'set_favorite', tag: 'artist:a' }],
+    ['manage_content_roll', { action: 'draw' }], ['manage_library_catalog', { action: 'create_chain', name: 'x' }],
+    ['manage_prompt_library', { action: 'create', name: 'x', prompt: 'x' }], ['manage_inspirations', { action: 'create', title: 'x' }],
+    ['manage_directories', { action: 'create', scope: 'chains', name: 'x' }], ['manage_history', { action: 'reuse', id: 'h1' }],
+    ['manage_reference_assets', { action: 'update_vibe', id: 'v1', name: 'x' }], ['manage_comic_studio', { action: 'create_project', name: 'x' }],
+    ['inspect_media', { action: 'set_chain_cover', historyId: 'h1', chainId: 'c1' }], ['manage_local_files', { action: 'copy_image', path: 'x' }],
+    ['browse_external_galleries', { action: 'aitag_import', workId: 1, target: 'inspiration' }], ['manage_settings_and_system', { action: 'set_anlas_budget', remaining: 10 }],
+  ];
+  assert.ok(mutationCalls.length > 20);
+  for (const [name, args] of mutationCalls) await assert.rejects(tools.find(tool => tool.name === name).execute('t', args), /只读/);
   assert.equal(requests.length, 0); assert.equal(events.length, 0);
-  const caps = JSON.parse((await tools.find(tool => tool.name === 'get_agent_capabilities').execute('t', {})).content[0].text);
-  assert.equal(caps.permissionMode, 'read_only'); assert.equal(caps.localImages.timedExpiry, false);
+  const caps = JSON.parse((await tools.find(tool => tool.name === 'search_knowledge').execute('t', { action: 'get_capabilities' })).content[0].text);
+  assert.equal(caps.permissionMode, 'read_only'); assert.equal(caps.localFiles.timedExpiry, false);
   await service.setPermissionMode('full');
   const directory = join(service.isolatedRoot, 'automatic', 'images');
-  await tools.find(tool => tool.name === 'request_local_image_folder_access').execute('t', { directory, access: 'write', create: true });
+  await tools.find(tool => tool.name === 'manage_local_files').execute('t', { action: 'request_folder_access', directory, access: 'write', create: true });
   assert.equal(events.length, 0); assert.equal(await service.localImages.folder(directory), directory);
 }));
 test('附件不静默截断或忽略，服务器和前端共享 4 张／6 MB 边界', () => {
@@ -1325,8 +1279,8 @@ test('预算提升和关闭队列等待确认，重复创建使用稳定操作 I
   const project = { agentSessionId: 's', agentOperationScope: 's/1', requestJson: async (path, options) => { requests.push({ path, options }); return path === '/api/anlas-budget' ? { remaining: 10 } : { id: options?.body.id }; }, getQueuePreferences: () => ({ enabled: true }), setQueuePreferences: async () => { throw new Error('不能直接关闭'); } };
   const tools = service.createTools({ params: {}, modules: [] }, {}, event => events.push(event), project, {});
   assert.equal(tools.some(tool => tool.name === 'save_artist_profile'), false);
-  assert.equal(tools.find(tool => tool.name === 'manage_aitag').parameters.properties.action.anyOf.some(value => value.const === 'index'), false);
-  for (const [name, args] of [['set_anlas_budget', { remaining: 20 }], ['set_cloud_queue', { enabled: false }]]) {
+  assert.equal(tools.find(tool => tool.name === 'browse_external_galleries').parameters.properties.action.anyOf.some(value => value.const === 'index'), false);
+  for (const [name, args] of [['manage_settings_and_system', { action: 'set_anlas_budget', remaining: 20 }], ['manage_settings_and_system', { action: 'set_cloud_queue', enabled: false }]]) {
     const pending = tools.find(tool => tool.name === name).execute('t', args);
     await new Promise(resolve => setImmediate(resolve));
     const requestId = events.at(-1).action.patch.requestId;
@@ -1334,9 +1288,9 @@ test('预算提升和关闭队列等待确认，重复创建使用稳定操作 I
     await assert.rejects(pending, /取消/);
   }
   assert.equal(requests.some(request => request.options?.method === 'PUT'), false);
-  const create = tools.find(tool => tool.name === 'create_chain');
-  await create.execute('a', { type: 'style', name: 'synthetic' });
-  await create.execute('b', { name: 'synthetic', type: 'style' });
+  const catalog = tools.find(tool => tool.name === 'manage_library_catalog');
+  await catalog.execute('a', { action: 'create_chain', type: 'style', name: 'synthetic' });
+  await catalog.execute('b', { action: 'create_chain', name: 'synthetic', type: 'style' });
   const bodies = requests.filter(request => request.options?.method === 'POST').map(request => request.options.body);
   assert.equal(bodies[0].id, bodies[1].id);
 }));
@@ -1485,9 +1439,10 @@ test('折叠按整批推进，新增工具结果不改变已折叠前缀，保�
 test('工具注册表同时提供创作、知识与项目能力，实际权限在执行时检查', () => isolated(async service => {
   const tools = service.createTools({ params: {} }, {}, () => {});
   const names = tools.map(tool => tool.name);
-  assert.ok(names.includes('read_prompt_guidelines'));
-  assert.ok(names.includes('request_clear_history'));
+  assert.ok(names.includes('search_knowledge'));
+  assert.ok(names.includes('manage_history'));
   assert.ok(names.includes('set_characters'));
+  assert.equal(names.length, 30);
 }));
 test('真实流适配器遵守输出预算，并持久化唯一终态与目标草稿', () => isolated(async service => {
   // 工具与系统提示的固定占用随能力增长；这里给足输入预算，只验证输出上限与终态持久化。
@@ -1535,12 +1490,12 @@ test('能力与时区查询、文字模型展示、长字段分段读取都有�
   const project = { requestJson: async () => ({ id: 'a', prompt: '原文'.repeat(10000), title: '作品' }) };
   const tools = service.createTools({ params: {} }, { clientSettings: { timeZone: 'Asia/Shanghai' } }, () => {}, project, { imageInput: false });
   const call = async (name, args = {}) => (await tools.find(tool => tool.name === name).execute('t', args));
-  const time = JSON.parse((await call('get_local_time')).content[0].text); assert.equal(time.client.timeZone, 'Asia/Shanghai'); assert.ok(time.computer.utcTime);
-  const caps = JSON.parse((await call('get_agent_capabilities')).content[0].text); assert.equal(caps.localImages.available, true); assert.equal(caps.model.separateVisionModel, false);
-  const display = JSON.parse((await call('show_project_image', { kind: 'history', id: 'a' })).content[0].text);
+  const time = JSON.parse((await call('search_knowledge', { action: 'get_local_time' })).content[0].text); assert.equal(time.client.timeZone, 'Asia/Shanghai'); assert.ok(time.computer.utcTime);
+  const caps = JSON.parse((await call('search_knowledge', { action: 'get_capabilities' })).content[0].text); assert.equal(caps.localFiles.available, true); assert.equal(caps.model.separateVisionModel, false);
+  const display = JSON.parse((await call('inspect_media', { action: 'show_project', kind: 'history', id: 'a' })).content[0].text);
   assert.equal(display.displayImages[0].path, '/api/local-history/a/image'); assert.equal(display.modelHasSeenImage, false);
-  await assert.rejects(call('inspect_project_image', { kind: 'history', id: 'a' }), /当前模型不支持/);
-  const field = JSON.parse((await call('read_project_text', { kind: 'history', id: 'a', field: 'prompt', offset: 3500 })).content[0].text);
+  await assert.rejects(call('inspect_media', { action: 'inspect_project', kind: 'history', id: 'a' }), /当前模型不支持/);
+  const field = JSON.parse((await call('manage_library_catalog', { action: 'read_text', kind: 'history', id: 'a', field: 'prompt', offset: 3500 })).content[0].text);
   assert.equal(field.offset, 3500); assert.equal(field.nextOffset, 7000); assert.equal(field.totalChars, 20000); assert.equal(field.text, '原文'.repeat(10000).slice(3500, 7000));
 }));
 
@@ -1549,13 +1504,13 @@ test('最近三张图均可展示，外部索引沿用真实图片路径；展�
   const items = ['a', 'b', 'c'].map(id => ({ id, imageUrl: id === 'c' ? path : `/api/local-history/${id}/image` }));
   const project = { requestJson: async url => url.includes('?') ? { items } : { item: items.find(item => url.endsWith('/' + item.id)) }, requestBuffer: async url => { assert.equal(url, path); return { buffer: Buffer.from('image'), mimeType: 'image/png' }; } };
   const tools = service.createTools({ params: {} }, {}, () => {}, project, { imageInput: false });
-  const history = JSON.parse((await tools.find(tool => tool.name === 'list_generation_history').execute('t', { limit: 3 })).content[0].text);
+  const history = JSON.parse((await tools.find(tool => tool.name === 'manage_history').execute('t', { action: 'list', limit: 3 })).content[0].text);
   const shown = [];
-  for (const item of history) shown.push(JSON.parse((await tools.find(tool => tool.name === 'show_project_image').execute('t', { kind: 'history', id: item.id })).content[0].text));
+  for (const item of history) shown.push(JSON.parse((await tools.find(tool => tool.name === 'inspect_media').execute('t', { action: 'show_project', kind: 'history', id: item.id })).content[0].text));
   assert.equal(shown.length, 3); assert.ok(shown.every(item => item.shown && item.modelHasSeenImage === false));
   assert.equal(shown[2].displayImages[0].path, path);
   const vision = service.createTools({ params: {} }, {}, () => {}, project, { imageInput: true });
-  const inspected = await vision.find(tool => tool.name === 'inspect_generation_image').execute('t', { id: 'c' });
+  const inspected = await vision.find(tool => tool.name === 'inspect_media').execute('t', { action: 'inspect_project', kind: 'history', id: 'c' });
   assert.equal(JSON.parse(inspected.content[0].text).displayImages[0].path, path);
   assert.equal(inspected.content[1].type, 'image');
 }));
@@ -1566,21 +1521,21 @@ test('目录确认绑定真实路径，保存工具落盘后才返回成功', ()
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aCX0AAAAASUVORK5CYII=', 'base64');
   const events = []; const project = { agentSessionId: 's', keyHash: 'key', requestJson: async () => ({ id: 'a' }), requestBuffer: async () => ({ buffer: png, mimeType: 'image/png' }) };
   const tools = service.createTools({ params: {} }, {}, event => events.push(event), project, {});
-  const access = tools.find(tool => tool.name === 'request_local_image_folder_access');
-  const waiting = access.execute('t', { directory, access: 'write' });
+  const localFiles = tools.find(tool => tool.name === 'manage_local_files');
+  const waiting = localFiles.execute('t', { action: 'request_folder_access', directory, access: 'write' });
   while (!events.length) await new Promise(resolve => setImmediate(resolve));
   const patch = events[0].action.patch;
   assert.equal(patch.payload.directory, directory); assert.match(patch.consequence, /不覆盖/);
   service.controlSession('s', 'confirm', '', { requestId: patch.requestId, accepted: true, keyHash: 'key' });
   await assert.rejects(service.executeConfirmedProjectAction({ sessionId: 's', confirmationRequestId: patch.requestId, action: patch.action, payload: { ...patch.payload, directory: service.isolatedRoot } }, project), /不匹配/);
   await service.executeConfirmedProjectAction({ sessionId: 's', confirmationRequestId: patch.requestId, action: patch.action, payload: patch.payload }, project); await waiting;
-  const result = await tools.find(tool => tool.name === 'save_project_image_to_folder').execute('t', { kind: 'history', id: 'a', directory, filename: 'saved.png' });
+  const result = await localFiles.execute('t', { action: 'save_image', kind: 'history', id: 'a', directory, filename: 'saved.png' });
   const receipt = JSON.parse(result.content[0].text); assert.equal(receipt.saved, true); assert.deepEqual(await readFile(receipt.path), png);
   await service.localImages.grant({ sessionId: 's', keyHash: 'key' }, directory, 'read');
-  const shown = await tools.find(tool => tool.name === 'show_local_image').execute('t', { path: receipt.path });
+  const shown = await localFiles.execute('t', { action: 'show_image', path: receipt.path });
   assert.equal(JSON.parse(shown.content[0].text).displayImages[0].kind, 'local');
   await writeFile(join(directory, 'fake.png'), 'invalid');
-  await assert.rejects(tools.find(tool => tool.name === 'show_local_image').execute('t', { path: join(directory, 'fake.png') }), /内容不是/);
+  await assert.rejects(localFiles.execute('t', { action: 'show_image', path: join(directory, 'fake.png') }), /内容不是/);
 }));
 
 test('直接保存自动完成目录确认，完全访问可一步创建目录并保存原图', () => isolated(async service => {
@@ -1589,9 +1544,9 @@ test('直接保存自动完成目录确认，完全访问可一步创建目录�
   const project = { agentSessionId: 's', requestJson: async () => ({ id: 'a' }), requestBuffer: async () => ({ buffer: png }) };
   service.activeAgents.set('s', { agent: {}, emit() {} });
   const tools = service.createTools({ params: {} }, {}, event => events.push(event), project, {});
-  const save = tools.find(tool => tool.name === 'save_project_image_to_folder');
+  const localFiles = tools.find(tool => tool.name === 'manage_local_files');
   service.getDefaultExportDirectory = async () => directory;
-  const writing = save.execute('t', { kind: 'history', id: 'a', filename: 'standard.png' });
+  const writing = localFiles.execute('t', { action: 'save_image', kind: 'history', id: 'a', filename: 'standard.png' });
   while (!events.length) await new Promise(resolve => setImmediate(resolve));
   await assert.rejects(readFile(join(directory, 'standard.png')), { code: 'ENOENT' });
   const patch = events[0].action.patch; assert.equal(patch.payload.create, true);
@@ -1601,38 +1556,34 @@ test('直接保存自动完成目录确认，完全访问可一步创建目录�
   assert.equal(JSON.parse((await writing).content[0].text).saved, true); assert.deepEqual(await readFile(join(directory, 'standard.png')), png);
   service.activeAgents.clear(); await service.setPermissionMode('full');
   const second = join(service.isolatedRoot, 'automatic', 'images');
-  const result = await save.execute('t2', { kind: 'history', id: 'a', directory: second, filename: 'full.png' });
+  const result = await localFiles.execute('t2', { action: 'save_image', kind: 'history', id: 'a', directory: second, filename: 'full.png' });
   assert.equal(events.length, 1); assert.equal(JSON.parse(result.content[0].text).path, join(second, 'full.png')); assert.deepEqual(await readFile(join(second, 'full.png')), png);
 }));
 
-test('图片与页面导出共用默认目录，显式路径优先，无默认目录时不擅自保存', () => isolated(async service => {
+test('图片与后端项目导出共用默认目录，显式路径优先，无默认目录时不擅自保存', () => isolated(async service => {
   await service.setPermissionMode('full');
   const directory = join(service.isolatedRoot, 'exports');
   const explicit = join(service.isolatedRoot, 'explicit');
   service.getDefaultExportDirectory = async () => directory;
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aCX0AAAAASUVORK5CYII=', 'base64');
-  const json = Buffer.from('{"synthetic":true}');
-  const scope = { sessionId: 's', keyHash: 'key' };
-  const exported = service.localImages.registerExport(scope, 'synthetic.json', json);
   const tools = service.createTools({ params: {} }, {}, () => {}, {
-    agentSessionId: 's', keyHash: 'key', requestJson: async () => ({ id: 'a' }),
-    requestBuffer: async () => ({ buffer: png }), requestUI: async () => ({ result: exported }),
+    agentSessionId: 's', keyHash: 'key',
+    requestJson: async path => path.startsWith('/api/chains/export') ? { chains: [{ id: 'a', name: 'Synthetic', basePrompt: '1girl' }] } : { id: 'a' },
+    requestBuffer: async () => ({ buffer: png }),
   });
-  const saveImage = tools.find(tool => tool.name === 'save_project_image_to_folder');
-  const savePage = tools.find(tool => tool.name === 'save_page_export_to_folder');
-  assert(!saveImage.parameters.required.includes('directory'));
-  assert(!savePage.parameters.required.includes('directory'));
-  const imageReceipt = JSON.parse((await saveImage.execute('image', { kind: 'history', id: 'a', filename: 'saved.png' })).content[0].text);
-  const pageReceipt = JSON.parse((await savePage.execute('page', { exportId: 'synthetic', filename: 'saved.json' })).content[0].text);
+  const localFiles = tools.find(tool => tool.name === 'manage_local_files');
+  assert(!localFiles.parameters.required.includes('directory'));
+  const imageReceipt = JSON.parse((await localFiles.execute('image', { action: 'save_image', kind: 'history', id: 'a', filename: 'saved.png' })).content[0].text);
+  const exportReceipt = JSON.parse((await localFiles.execute('export', { action: 'export_project', kind: 'chains', ids: ['a'], filename: 'saved.json' })).content[0].text);
   assert.equal(imageReceipt.path, join(directory, 'saved.png'));
-  assert.equal(pageReceipt.path, join(directory, 'saved.json'));
+  assert.equal(exportReceipt.path, join(directory, 'saved.json'));
   assert.deepEqual(await readFile(imageReceipt.path), png);
-  assert.deepEqual(await readFile(pageReceipt.path), json);
-  const explicitReceipt = JSON.parse((await saveImage.execute('explicit', { kind: 'history', id: 'a', directory: explicit, filename: 'saved.png' })).content[0].text);
+  assert.equal(JSON.parse(await readFile(exportReceipt.path, 'utf8')).chains[0].id, 'a');
+  const explicitReceipt = JSON.parse((await localFiles.execute('explicit', { action: 'save_image', kind: 'history', id: 'a', directory: explicit, filename: 'saved.png' })).content[0].text);
   assert.equal(explicitReceipt.path, join(explicit, 'saved.png'));
   service.getDefaultExportDirectory = async () => '';
-  await assert.rejects(saveImage.execute('missing', { kind: 'history', id: 'a' }), /请指定保存目录/);
-  await assert.rejects(savePage.execute('missing', { exportId: 'synthetic' }), /请指定保存目录/);
+  await assert.rejects(localFiles.execute('missing', { action: 'save_image', kind: 'history', id: 'a' }), /请指定保存目录/);
+  await assert.rejects(localFiles.execute('missing2', { action: 'export_project', kind: 'chains', ids: ['a'] }), /请指定保存目录/);
 }));
 test('真实 Pi 工具循环的注册表保持稳定，日志只记录完整事件摘要', () => isolated(async service => {
   await service.saveCustomProvider({ ...customInput(), apiKey: 'synthetic', select: true });
@@ -1640,8 +1591,8 @@ test('真实 Pi 工具循环的注册表保持稳定，日志只记录完整事�
   const requests = [], audits = []; service.appendAuditLog = async (_session, entry) => { audits.push(entry); };
   globalThis.fetch = async (_url, options) => {
     requests.push(JSON.parse(options.body)); const step = requests.length;
-    const delta = step === 1 ? { role: 'assistant', tool_calls: [{ index: 0, id: 'load', type: 'function', function: { name: 'enable_tool_group', arguments: '{"groups":["library"]}' } }] }
-      : step === 2 ? { role: 'assistant', tool_calls: [{ index: 0, id: 'history', type: 'function', function: { name: 'list_generation_history', arguments: '{}' } }] }
+    const delta = step === 1 ? { role: 'assistant', tool_calls: [{ index: 0, id: 'state', type: 'function', function: { name: 'get_lab_state', arguments: '{}' } }] }
+      : step === 2 ? { role: 'assistant', tool_calls: [{ index: 0, id: 'history', type: 'function', function: { name: 'manage_history', arguments: '{"action":"list"}' } }] }
       : { role: 'assistant', content: '完成' };
     const chunk = { id: 'synthetic', object: 'chat.completion.chunk', created: 1, model: 'a', choices: [{ index: 0, delta, finish_reason: step < 3 ? 'tool_calls' : 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 } };
     return new Response('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
@@ -1650,8 +1601,8 @@ test('真实 Pi 工具循环的注册表保持稳定，日志只记录完整事�
   try {
     await service.run({ sessionId: session.id, message: '你好', draft: { params: {} } }, () => {}, undefined, { requestJson: async () => { reads++; return { items: [{ id: 'a', params: { prompt: 'x'.repeat(400000) } }] }; } });
     assert.equal(requests.length, 3); assert.equal(reads, 1);
-    assert.equal(requests[0].tools.some(tool => tool.function.name === 'list_generation_history'), true);
-    assert.equal(requests[1].tools.some(tool => tool.function.name === 'list_generation_history'), true);
+    assert.equal(requests[0].tools.some(tool => tool.function.name === 'manage_history'), true);
+    assert.equal(requests[1].tools.some(tool => tool.function.name === 'manage_history'), true);
     assert.deepEqual(requests[0].tools, requests[1].tools);
     assert.equal(audits.filter(entry => entry.type === 'model_response').length, 3);
     assert.equal(audits.filter(entry => entry.type === 'tool_completed').length, 2);
@@ -1678,50 +1629,23 @@ test('切换目标取消旧确认并保留未应用草稿，返回时手动变�
   sync(original.target, next); sync(next.target, { ...original, basePrompt: 'manual A', target: { ...original.target, fingerprint: 'a-2' } });
   assert.equal(draft.basePrompt, 'manual A');
 }));
-test('当前页原生识图遵循模型能力，拒绝经普通命令泄露图片负载', () => isolated(async service => {
-  let calls = 0;
-  const project = { requestUI: async operation => { calls++; assert.equal(operation.action, 'image'); return { title: '当前作品', snapshotId: 'p', controls: [], result: { image: { data: 'YWJjZA==', mimeType: 'image/jpeg' }, label: '合成图' } }; } };
-  const make = supported => service.createTools({ params: {} }, {}, () => {}, project, { imageInput: supported });
-  const find = (tools, name) => tools.find(item => item.name === name);
-  await assert.rejects(find(make(false), 'inspect_current_page_image').execute('t', { snapshotId: 'p', controlId: 'i' }), /不支持图片/); assert.equal(calls, 0);
-  const image = await find(make(true), 'inspect_current_page_image').execute('t', { snapshotId: 'p', controlId: 'i' });
-  assert.equal(image.content[1].type, 'image'); assert.equal(image.content[1].data, 'YWJjZA=='); assert.equal(calls, 1);
-  await assert.rejects(find(make(true), 'operate_current_page').execute('t', { action: 'command', command: 'inspect_edit_canvas', snapshotId: 'p' }), /请使用/);
-}));
-
-test('本地文件真正交付页面上传入口，失败和只读不冒称导入成功', () => isolated(async service => {
-  const root = await mkdtemp(join(tmpdir(), 'nai-attach-'));
-  try {
-    const path = join(root, 'synthetic.json'); await writeFile(path, '{"preset":"synthetic"}');
-    const requests = [], tools = service.createTools({ params: {} }, {}, () => {}, { agentSessionId: 's', keyHash: 'k', requestUI: async operation => { requests.push(operation); return { title: '导入', snapshotId: 'p-2', controls: [], result: { attached: ['synthetic.json'] } }; } });
-    const attach = tools.find(item => item.name === 'attach_local_files');
-    const receipt = JSON.parse((await attach.execute('t', { snapshotId: 'p-1', controlId: 'file', paths: [path] })).content[0].text);
-    assert.deepEqual(receipt.result.attached, ['synthetic.json']); assert.equal(receipt.saved, undefined);
-    const operation = requests[0]; assert.equal(operation.action, 'attach_files'); assert.equal(operation.snapshotId, 'p-1'); assert.equal(operation.files[0].name, 'synthetic.json');
-    const id = new URL(operation.files[0].path, 'http://localhost').searchParams.get('id');
-    assert.deepEqual(JSON.parse((await service.localImages.asset({sessionId:'s',keyHash:'k'},id)).buffer.toString()), {preset:'synthetic'});
-    service.config.permissionMode = 'read_only'; await assert.rejects(attach.execute('t', { snapshotId: 'p', controlId: 'file', paths: [path] }), /只读/); assert.equal(requests.length, 1);
-  } finally { await rm(root, {recursive:true,force:true}); }
-}));
-
 test('实际工具循环在切换作品、模式和生成模型后使用最新草稿与工具说明', () => isolated(async service => {
   await service.saveCustomProvider({ ...customInput(), apiKey: 'synthetic', select: true });
   const session = await service.createSession(), previous = globalThis.fetch, requests = [];
-  let reads = 0;
+  const before = { chainId: 'old', mode: 'text-to-image', fingerprint: 'old-1' };
   globalThis.fetch = async (_url, options) => {
     requests.push(JSON.parse(options.body));
+    if (requests.length === 1) {
+      service.controlSession(session.id, 'ui_context', '', {
+        clientId: 'tab', page: { view: 'playground', title: '局部重绘', capturedAt: 2 },
+        labRetarget: { targetBefore: before, draft: { modules: [], basePrompt: 'new page prompt', params: { model: 'nai-diffusion-5-full', steps: 30 }, target: { chainId: 'new', mode: 'inpaint', fingerprint: 'new-1' } } },
+      });
+    }
     const delta = requests.length <= 2 ? { role: 'assistant', tool_calls: [{ index: 0, id: `state-${requests.length}`, type: 'function', function: { name: 'get_lab_state', arguments: '{}' } }] } : { role: 'assistant', content: '已读到新编辑目标' };
     return new Response('data: ' + JSON.stringify({ id: 's', object: 'chat.completion.chunk', created: 1, model: 'a', choices: [{ index: 0, delta, finish_reason: requests.length <= 2 ? 'tool_calls' : 'stop' }] }) + '\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
   };
-  const before = { chainId: 'old', mode: 'text-to-image', fingerprint: 'old-1' };
   try {
-    await service.run({ sessionId: session.id, message: '查看生图参数', draft: { params: { model: 'nai-diffusion-4-5-full', steps: 20 }, target: before }, context: { clientSettings: { pageClientId: 'tab' } } }, event => {
-      if (event.type !== 'ui_request') return;
-      reads++;
-      const claim = service.controlSession(session.id, 'ui_claim', '', { requestId: event.requestId, clientId: 'tab' });
-      if (reads === 2) service.controlSession(session.id, 'ui_context', '', { clientId: 'tab', page: { title: '局部重绘', snapshotId: 'new', capturedAt: 2 }, labRetarget: { targetBefore: before, draft: { modules: [], basePrompt: 'new page prompt', params: { model: 'nai-diffusion-5-full', steps: 30 }, target: { chainId: 'new', mode: 'inpaint', fingerprint: 'new-1' } } } });
-      service.controlSession(session.id, 'ui_result', '', { requestId: event.requestId, clientId: 'tab', claimId: claim.claimId, result: { title: reads === 1 ? '文生图' : '局部重绘', snapshotId: `p-${reads}`, capturedAt: reads, controls: [] } });
-    });
+    await service.run({ sessionId: session.id, message: '查看生图参数', draft: { params: { model: 'nai-diffusion-4-5-full', steps: 20 }, target: before }, context: { clientSettings: { pageClientId: 'tab' } } }, () => {});
     assert.equal(requests.length, 3);
     const paramsDescription = index => requests[index].tools.find(tool => tool.function.name === 'set_generation_params').function.description;
     assert.equal(paramsDescription(0), paramsDescription(1));
@@ -1734,23 +1658,6 @@ test('实际工具循环在切换作品、模式和生成模型后使用最新�
     assert.equal(state.target.mode, 'inpaint');
     assert.equal(state.params.steps, 30);
   } finally { globalThis.fetch = previous; }
-}));
-
-test('页面导出按当前会话实际字节保存，不覆盖已有文件且拒绝缺失回执', () => isolated(async service => {
-  await service.setPermissionMode('full');
-  const directory = join(service.isolatedRoot, 'page-exports'), scope = { sessionId: 's', keyHash: 'k' }, buffer = Buffer.from('{"preset":"synthetic"}');
-  const asset = service.localImages.registerExport(scope, 'synthetic.json', buffer);
-  let delivered = true;
-  const tools = service.createTools({ params: {} }, {}, () => {}, { agentSessionId: 's', keyHash: 'k', requestUI: async operation => {
-    assert.equal(operation.action, 'export'); assert.equal(operation.sessionId, 's'); assert.equal(operation.exportId, 'browser-export');
-    return { title: '导出', result: delivered ? asset : {} };
-  } });
-  const save = tools.find(tool => tool.name === 'save_page_export_to_folder');
-  const first = JSON.parse((await save.execute('t', { exportId: 'browser-export', directory })).content[0].text);
-  assert.equal(first.saved, true); assert.deepEqual(await readFile(first.path), buffer);
-  const second = JSON.parse((await save.execute('t2', { exportId: 'browser-export', directory, filename: 'synthetic.json' })).content[0].text);
-  assert.notEqual(first.path, second.path); assert.deepEqual(await readFile(first.path), buffer);
-  delivered = false; await assert.rejects(save.execute('t3', { exportId: 'browser-export', directory }), /实际导出副本/);
 }));
 
 
@@ -1822,16 +1729,16 @@ test('助手仅在显式排队时传递队列位置，待确认恢复保留位�
 test('助手注册生成控制、Roll、画师样张、内容库、收藏夹、反推与本机资产业务工具', () => isolated(async service => {
   const tools = service.createTools({ params: {} }, {}, () => {}, {});
   const names = new Set(tools.map(tool => tool.name));
-  for (const name of ['get_generation_status', 'control_generation', 'get_roll_state', 'run_roll_round', 'generate_roll_pending', 'save_roll_candidate', 'get_artist_sample_status', 'generate_artist_sample', 'inspect_image_tags', 'list_inspiration_boards', 'create_inspiration_board', 'update_inspiration_board', 'reorder_inspiration_boards', 'delete_inspiration_board', 'create_prompt_library_item', 'update_prompt_library_item', 'create_vibe_from_local', 'create_character_reference_from_local', 'open_settings']) assert.ok(names.has(name), name);
-  const navigate = tools.find(tool => tool.name === 'navigate_view');
+  for (const name of ['manage_generation_queue', 'run_image_postprocess', 'manage_style_roll', 'manage_artists', 'manage_content_roll', 'inspect_media', 'manage_inspirations', 'manage_prompt_library', 'manage_reference_assets', 'manage_local_files', 'navigate_workspace']) assert.ok(names.has(name), name);
+  const navigate = tools.find(tool => tool.name === 'navigate_workspace');
   for (const view of ['footprint', 'content-roll', 'content-roll-library', 'content-library', 'pixiv', 'codex']) assert.ok(JSON.stringify(navigate.parameters).includes(view), view);
 }));
 
 test('内容库条目按六类与中文对照写入真实 chains 字段', () => isolated(async service => {
   const requests = [];
   const tools = service.createTools({ params: {} }, {}, () => {}, { agentOperationScope: 's', requestJson: async (path, options) => { requests.push({ path, options }); return { id: options?.body?.id }; } });
-  const tool = tools.find(item => item.name === 'create_prompt_library_item');
-  await tool.execute('id', { kind: 'wardrobe', name: '合成服饰', prompt: '1girl, long coat', bilingual: '长外套', tags: ['coat'] });
+  const tool = tools.find(item => item.name === 'manage_prompt_library');
+  await tool.execute('id', { action: 'create', kind: 'wardrobe', name: '合成服饰', prompt: '1girl, long coat', bilingual: '长外套', tags: ['coat'] });
   const body = requests[0].options.body;
   assert.equal(body.type, 'wardrobe');
   assert.equal(body.basePrompt, '1girl, long coat');
@@ -1847,14 +1754,15 @@ test('收藏夹工具使用真实排序字段，拒绝遗漏或重复的排序',
     return path === '/api/inspiration-boards' ? { item: { id: 'c', name: '合成收藏夹' } } : { success: true };
   } };
   const tools = service.createTools({ params: {} }, {}, () => {}, project);
-  await tools.find(item => item.name === 'create_inspiration_board').execute('id', { name: '合成收藏夹', color: '#123456' });
+  const inspirations = tools.find(item => item.name === 'manage_inspirations');
+  await inspirations.execute('id', { action: 'create_board', name: '合成收藏夹', color: '#123456' });
   assert.equal(requests[0].options.body.color, '#123456');
   requests.length = 0;
-  await tools.find(item => item.name === 'reorder_inspiration_boards').execute('id', { ids: ['b', 'a'] });
+  await inspirations.execute('id', { action: 'reorder_boards', ids: ['b', 'a'] });
   assert.deepEqual(requests.map(request => request.options.body.sortOrder), [0, 1]);
   assert.ok(requests.every(request => !Object.hasOwn(request.options.body, 'parentId')));
   assert.ok(requests[0].path.endsWith('/b'));
-  await assert.rejects(tools.find(item => item.name === 'reorder_inspiration_boards').execute('id', { ids: ['a'] }), /全部收藏夹/);
+  await assert.rejects(inspirations.execute('id', { action: 'reorder_boards', ids: ['a'] }), /全部收藏夹/);
 }));
 
 test('收藏夹树工具保留真实层级，新增和移动仅在明确提供时传parentId且null可回根', () => isolated(async service => {
@@ -1865,30 +1773,27 @@ test('收藏夹树工具保留真实层级，新增和移动仅在明确提供�
     return { item: { id: options.body.id || 'b', ...options.body }, treeRevision: 8 };
   } };
   const tools = service.createTools({ params: {} }, {}, () => {}, project);
-  const list = tools.find(item => item.name === 'list_inspiration_boards');
-  const read = await list.execute('t', {});
+  const inspirations = tools.find(item => item.name === 'manage_inspirations');
+  const read = await inspirations.execute('t', { action: 'list_boards' });
   const page = JSON.parse(read.content[0].text);
   assert.deepEqual(page.items.map(({ id, name, parentId }) => ({ id, name, parentId })), boards);
   assert.deepEqual(page.items[1].path, ['父夹', '子夹']);
   assert.equal(page.revision, 7);
   assert.equal(page.total, boards.length);
   assert.equal(page.nextOffset, null);
-  assert.match(list.description, /parentId/);
-  const create = tools.find(item => item.name === 'create_inspiration_board');
   for (const args of [{ parentId: 'a' }, { parentId: null }, {}]) {
-    await create.execute('t', { name: '合成收藏夹', color: '#123456', ...args });
+    await inspirations.execute('t', { action: 'create_board', name: '合成收藏夹', color: '#123456', ...args });
     const { body } = requests.at(-1);
     assert.equal(body.color, '#123456');
     assert.match(body.id, /^agent-/);
     assert.equal(Object.hasOwn(body, 'parentId'), Object.hasOwn(args, 'parentId'));
     if (Object.hasOwn(args, 'parentId')) assert.equal(body.parentId, args.parentId);
   }
-  const update = tools.find(item => item.name === 'update_inspiration_board');
-  await update.execute('t', { id: 'b', parentId: null });
+  await inspirations.execute('t', { action: 'update_board', id: 'b', parentId: null });
   assert.deepEqual(requests.at(-1), { path: '/api/inspiration-boards/b', body: { parentId: null } });
-  await update.execute('t', { id: 'b', parentId: 'a' });
+  await inspirations.execute('t', { action: 'update_board', id: 'b', parentId: 'a' });
   assert.deepEqual(requests.at(-1).body, { parentId: 'a' });
-  await update.execute('t', { id: 'b', name: '改名' });
+  await inspirations.execute('t', { action: 'update_board', id: 'b', name: '改名' });
   assert.deepEqual(requests.at(-1).body, { name: '改名' });
   assert.equal(boards[1].parentId, 'a');
 }));
@@ -1902,7 +1807,7 @@ test('删除收藏夹确认保留其他归属并说明直接子夹提升，用�
   }, { agentSessionId: 's', requestJson: async (path, options) => {
     requests.push({ path, options }); return { items: [{ id: 'a', name: '父夹', parentId: null }, { id: 'b', name: '子夹', parentId: 'a' }] };
   } });
-  await assert.rejects(tools.find(item => item.name === 'delete_inspiration_board').execute('t', { id: 'a', reason: '整理结构' }), /用户取消/);
+  await assert.rejects(tools.find(item => item.name === 'manage_inspirations').execute('t', { action: 'delete_board', id: 'a', reason: '整理结构' }), /用户取消/);
   const consequence = events.find(event => event.action?.kind === 'request_project_action').action.patch.consequence;
   for (const phrase of ['整理结构', '仅解除图片与本收藏夹的归属', '保留其他收藏夹归属', '直接子收藏夹提升一级', '不删除图片本身']) assert.ok(consequence.includes(phrase));
   assert.ok(requests.every(request => !request.options?.method));
@@ -1914,8 +1819,9 @@ test('本机图片可直接创建 Vibe 与角色参考，不经过历史或上�
   const requests = [];
   const project = { agentSessionId: 's', keyHash: 'k', requestJson: async (path, options) => { requests.push({ path, options }); return { item: { id: 'asset' } }; } };
   const tools = service.createTools({ params: {} }, {}, () => {}, project);
-  await tools.find(item => item.name === 'create_vibe_from_local').execute('id', { path: file, name: '合成 Vibe' });
-  await tools.find(item => item.name === 'create_character_reference_from_local').execute('id', { path: file, name: '合成参考' });
+  const refs = tools.find(item => item.name === 'manage_reference_assets');
+  await refs.execute('id', { action: 'create_vibe_from_local', path: file, name: '合成 Vibe' });
+  await refs.execute('id', { action: 'create_reference_from_local', path: file, name: '合成参考' });
   assert.equal(requests[0].path, '/api/vibes');
   assert.equal(requests[1].path, '/api/character-references');
   for (const request of requests) {
@@ -1931,12 +1837,13 @@ test('反推与本机图片、生成控制直接调用业务服务，不依赖�
   service.searchTags = async () => [{ tag: '1girl', chinese: '一名女孩' }];
   const project = { agentSessionId: 's', keyHash: 'k', inspectImageTags: async buffer => { assert.ok(buffer.length); operations.push('inspect'); return { tags: [{ name: '1girl', confidence: 0.9 }] }; }, generationQueue: async action => { operations.push(action); return { busy: action === 'read', paused: action === 'pause' }; } };
   const tools = service.createTools({ params: {} }, {}, () => {}, project);
-  const tags = await tools.find(item => item.name === 'inspect_image_tags').execute('id', { source: 'local', path: file });
+  const tags = await tools.find(item => item.name === 'inspect_media').execute('id', { action: 'inspect_tags', source: 'local', path: file });
   assert.equal(JSON.parse(tags.content[0].text).tags[0].name, '1girl');
   assert.equal(JSON.parse(tags.content[0].text).tags[0].chinese, '一名女孩');
-  const status = await tools.find(item => item.name === 'get_generation_status').execute('id', {});
+  const queue = tools.find(item => item.name === 'manage_generation_queue');
+  const status = await queue.execute('id', { action: 'status' });
   assert.equal(JSON.parse(status.content[0].text).busy, true);
-  const control = await tools.find(item => item.name === 'control_generation').execute('id', { action: 'pause' });
+  const control = await queue.execute('id', { action: 'pause' });
   assert.equal(JSON.parse(control.content[0].text).paused, true);
   assert.deepEqual(operations, ['inspect', 'read', 'pause']);
 }));
@@ -1945,7 +1852,7 @@ test('风格串工具补齐自定义变量、游客隐藏与历史封面字段',
   const requests = [];
   const project = { requestJson: async (path, options) => { requests.push({ path, options }); return { id: options?.body?.id || 'existing' }; }, requestBuffer: async () => ({ buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z1YQAAAAASUVORK5CYII=', 'base64'), mimeType: 'image/png' }) };
   const tools = service.createTools({ params: {} }, {}, () => {}, project);
-  await tools.find(item => item.name === 'create_chain').execute('id', { type: 'appearance', name: '合成条目', subjectPrompt: 'synthetic subject', variableValues: { extra: 'synthetic' }, guestHidden: true, coverHistoryId: 'history-1' });
+  await tools.find(item => item.name === 'manage_library_catalog').execute('id', { action: 'create_chain', type: 'appearance', name: '合成条目', subjectPrompt: 'synthetic subject', variableValues: { extra: 'synthetic' }, guestHidden: true, coverHistoryId: 'history-1' });
   const body = requests.find(request => request.path === '/api/chains').options.body;
   assert.equal(body.type, 'appearance');
   assert.equal(body.variableValues.subject, 'synthetic subject');

@@ -8,16 +8,15 @@ import { ChainList } from './components/ChainList';
 import { useConfirmDialog } from './components/ConfirmDialog';
 import { ImageActivityProvider } from './components/SmartImage';
 import { db } from './services/dbService';
-import { addArtistPreferences, clearArtistPreference, collectionRevision, collectionSnapshot, ensureCollection, subscribeCollection } from './services/collectionFavorites';
+import { collectionRevision, collectionSnapshot, subscribeCollection } from './services/collectionFavorites';
 import { getPromptTidyState } from './services/promptTidyPresets';
-import { draw as drawContentRoll } from './services/contentRollDraw';
 import { api, NAI_ACCOUNTING_ERROR_EVENT } from './services/api';
 import { naiKeyPoolService } from './services/naiKeyPool';
 import { PROMPT_LIBRARY_COVER_CHANGED } from './services/promptLibraryCoverTemplate';
 import { readChainFolders } from './services/chainFolders';
 import { saveChainFolders } from './services/useChainFolders';
-import { useAgentCommand } from './services/agentCommands';
-import { listGenerationSeriesSessions, stopGenerationSeriesSession, subscribeGenerationSeries } from './services/generationSeries';
+import { setAgentActiveView, useAgentCommand } from './services/agentCommands';
+import { listGenerationSeriesSessions, subscribeGenerationSeries } from './services/generationSeries';
 import { isGenerationJobTerminal } from './services/generationJob';
 import { localHistory } from './services/localHistory';
 import { publishWorkspaceSync, subscribeWorkspaceSync } from './services/workspaceSync';
@@ -47,7 +46,6 @@ import {
   type WorkspaceTab,
   type WorkspaceTabsState,
 } from './services/workspaceTabs';
-import { cancelGenerationQueue, getGenerationQueue, setGenerationQueuePaused } from './services/generationTask';
 import { useCollectorAppearance } from './services/collectorAppearance';
 import { createBlankLabCharacter, LAB_DEFAULT_PARAMS, mergePromptSections, resolvePromptSections } from './services/labWorkspace';
 import { deleteLabWorkspaceSession, getLabWorkspaceSessionKey, markEditorSessionDiscarded } from './services/labWorkspace';
@@ -80,8 +78,6 @@ import { PromptCaptureDialog } from './components/PromptCaptureDialog';
 import { ImagePreviewPortal } from './components/ImagePreviewPortal';
 import { InlineSpinner, PageSpinner, ToolbarButton } from './components/DesignSystem';
 import { consumePendingChunkReloadView, setActiveViewForChunkRecovery } from './services/chunkReload';
-import { imageTaggerService, taggerReadinessIssue } from './services/imageTaggerService';
-import { promptAgentService } from './services/promptAgent';
 import { GlobalPromptAgentHost } from './components/chain/PresetSourceBadges';
 
 const loadChainEditor = () => import('./components/ChainEditor');
@@ -178,57 +174,8 @@ function useCommittedCallback<Args extends unknown[], Result>(callback: (...args
 const App = () => {
   const language = useLanguage();
   const confirmAction = useConfirmDialog();
-  const agentViewScope = () => document.querySelector<HTMLElement>('[data-agent-view]');
-  const agentApiKey = () => { try { return (sessionStorage.getItem('nai_api_key') || localStorage.getItem('nai_api_key') || '').trim(); } catch { return ''; } };
-  useAgentCommand({
-    name: 'get_generation_status', label: '读取生成队列', description: '读取当前工坊所有正在执行或等待的生成任务，含范围、状态、真实进度、已保存历史 ID 与模型；同时读取同 Key 的后端队列。不返回 Key 或任务令牌。', parameters: { type: 'object', properties: {} }, readOnly: true,
-    scope: agentViewScope,
-    execute: async () => {
-      const sessions = listGenerationSeriesSessions().map(({ scope, session }) => ({
-        scope, state: session.state, queued: session.queued, stopped: session.stopped,
-        progress: session.progress, model: session.model, operation: session.operation,
-        historyIds: session.historyIds, awaiting: session.awaiting || null,
-        connectionError: session.connectionError || '', accountingFailed: session.accountingFailed === true,
-      }));
-      const key = agentApiKey();
-      let queue: Record<string, unknown> | { error: string } | null = null;
-      if (key) {
-        try {
-          const value = await getGenerationQueue(key);
-          queue = {
-            intervalSeconds: value.intervalSeconds, busy: value.busy, completed: value.completed, total: value.total,
-            paused: value.paused, pausing: value.pausing,
-            waiting: Array.isArray(value.waiting) ? value.waiting.map(item => ({ position: item.position, total: item.total, completed: item.completed })) : [],
-          };
-        } catch (error) { queue = { error: error instanceof Error ? error.message : '队列状态读取失败' }; }
-      }
-      return { sessions, queue };
-    },
-  });
-  useAgentCommand({
-    name: 'control_generation', label: '控制生成任务', description: '暂停、继续或取消当前生成队列。暂停与继续按同一 NovelAI Key 作用于整队；取消按同一 Key 停止当前与等待任务，只停止后续图片，已提交图片仍会保存。', parameters: { type: 'object', properties: { action: { enum: ['pause', 'resume', 'cancel'] }, scope: { type: 'string' } }, required: ['action'] },
-    scope: agentViewScope,
-    execute: async args => {
-      const action = String(args.action || '');
-      if (!['pause', 'resume', 'cancel'].includes(action)) throw new Error('请选择暂停、继续或取消');
-      if (action === 'pause' || action === 'resume') {
-        const key = agentApiKey();
-        if (!key) throw new Error('请先在全局设置中配置 NovelAI API Key');
-        await setGenerationQueuePaused(key, action === 'pause');
-        return { action, state: action === 'pause' ? 'paused' : 'resumed', note: '暂停与继续按同一 NovelAI Key 作用于整队；当前图片会先保存。' };
-      }
-      const sessions = listGenerationSeriesSessions().filter(item => !args.scope || item.scope === args.scope);
-      const key = agentApiKey();
-      if (!key) throw new Error('请先在全局设置中配置 NovelAI API Key');
-      if (sessions.length > 1 && !args.scope) throw new Error('有多个生成任务，请先读取状态并指定 scope');
-      for (const item of sessions) stopGenerationSeriesSession(item.session);
-      const queue = await cancelGenerationQueue(key);
-      return { action, cancelled: queue.cancelled ?? 0, results: sessions.map(item => ({ scope: item.scope, state: 'cancelling' })), note: '取消按同一 NovelAI Key 停止当前与等待任务；只停止后续图片，已提交的图片仍由后台保存。' };
-    },
-  });
   useAgentCommand({
     name: 'open_settings', label: '打开全局设置', description: '打开全局设置窗口，可定位全部 9 个分区（appearance/generation/novelai/agent/privacy/resources/connections/storage/about，兼容 maintenance）。', parameters: { type: 'object', properties: { section: { enum: ['appearance', 'generation', 'novelai', 'agent', 'privacy', 'resources', 'connections', 'storage', 'about', 'maintenance'] } } }, readOnly: true,
-    scope: agentViewScope,
     execute: args => {
       const valid = ['appearance', 'generation', 'novelai', 'agent', 'privacy', 'resources', 'connections', 'storage', 'about', 'maintenance'];
       const section = valid.includes(String(args.section)) ? String(args.section) : undefined;
@@ -237,137 +184,34 @@ const App = () => {
     },
   });
   useAgentCommand({
-    name: 'run_image_postprocess',
-    label: '执行图片后处理（导演工具/放大/增强）',
-    description: '使用当前浏览器的 NovelAI Key 调用导演工具、独立 2× 放大或打开 5 档 Enhance。',
-    parameters: { type: 'object', properties: {} },
-    scope: agentViewScope,
-    execute: async args => {
-      const action = String(args.action || '');
-      if (action === 'enhance') {
-        const res = await new Promise<unknown>(resolve => {
-          let settled = false;
-          const done = (value: unknown) => { if (!settled) { settled = true; resolve(value); } };
-          window.dispatchEvent(new CustomEvent('nai-lab-run-enhance', { detail: { imageUrl: typeof args.historyId === 'string' && args.historyId ? `/api/local-history/${encodeURIComponent(args.historyId)}/image` : undefined, resolve: done } }));
-          window.setTimeout(() => done({ ok: false, error: '当前没有打开实验室编辑器，无法唤起一键增强' }), 1500);
-        });
-        return res;
-      }
-      const permissionMode = (await promptAgentService.getConfig().catch(() => null))?.permissionMode || 'standard';
-      if (permissionMode === 'read_only') throw new Error('当前为只读权限，不能执行图片后处理');
-      const fullAccess = permissionMode === 'full';
-      const key = agentApiKey();
-      if (!key) throw new Error('请先在全局设置中配置 NovelAI API Key');
-      const historyId = typeof args.historyId === 'string' ? args.historyId.trim() : '';
-      const label = action === 'upscale' ? '独立 2× 高清放大' : `导演工具（${String(args.reqType || '')}）`;
-      if (!fullAccess) {
-        const confirmed = await confirmAction({
-          title: `确认执行${label}？`,
-          message: String(args.reason || `将使用当前 NovelAI 账号执行${label}，可能消耗 Anlas。`),
-          confirmLabel: '确认执行',
-        });
-        if (!confirmed) throw new Error('用户取消了图片后处理');
-      }
-      if (action === 'upscale') {
-        if (!historyId) throw new Error('独立 2× 高清放大必须提供 historyId');
-        const response = await fetch('/api/nai/upscale', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-          body: JSON.stringify({ historyId }),
-        });
-        if (!response.ok) {
-          const err = await response.json().catch(() => ({ error: `放大失败 (${response.status})` }));
-          throw new Error(err.error || `放大失败 (${response.status})`);
-        }
-        const blob = await response.blob();
-        const dataUrl = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result || ''));
-          reader.onerror = () => reject(new Error('读取放大结果失败'));
-          reader.readAsDataURL(blob);
-        });
-        if (args.applyToBaseImage === true) {
-          window.dispatchEvent(new CustomEvent('nai-lab-apply-base-image', { detail: { imageUrl: dataUrl, source: 'director' } }));
-        }
-        return { ok: true, action: 'upscale', historyId, appliedToBaseImage: args.applyToBaseImage === true, byteLength: blob.size };
-      }
-      if (action === 'director_tool') {
-        const reqType = String(args.reqType || '');
-        if (!historyId) throw new Error('导演工具需要指定 historyId（或先保存当前图片到历史）');
-        const detailResp = await fetch(`/api/local-history/${encodeURIComponent(historyId)}`, { cache: 'no-store' });
-        const detailJson = detailResp.ok ? await detailResp.json().catch(() => ({})) : {};
-        const item = detailJson.item || detailJson;
-        const width = Number(item?.params?.width) || 832;
-        const height = Number(item?.params?.height) || 1216;
-        const response = await fetch('/api/nai/augment', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-          body: JSON.stringify({
-            req_type: reqType,
-            historyId,
-            width,
-            height,
-            ...(args.defry !== undefined ? { defry: Number(args.defry) } : {}),
-            ...(typeof args.prompt === 'string' ? { prompt: args.prompt } : {}),
-          }),
-        });
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(payload.error || `导演工具失败 (${response.status})`);
-        const firstImage = Array.isArray(payload.images) ? payload.images[0] : null;
-        if (args.applyToBaseImage === true && firstImage?.dataUrl) {
-          window.dispatchEvent(new CustomEvent('nai-lab-apply-base-image', { detail: { imageUrl: firstImage.dataUrl, source: 'director' } }));
-        }
-        return { ok: true, action: 'director_tool', reqType, imageCount: Array.isArray(payload.images) ? payload.images.length : 0, appliedToBaseImage: Boolean(args.applyToBaseImage === true && firstImage?.dataUrl) };
-      }
-      throw new Error('不支持的图片后处理动作');
+    name: 'apply_base_image',
+    label: '同步设置实验室底图',
+    description: '将后端图片后处理结果同步设为当前实验室图生图底图。',
+    parameters: { type: 'object', properties: { imageUrl: { type: 'string' }, source: { type: 'string' } } },
+    execute: args => {
+      const imageUrl = String(args.imageUrl || '');
+      if (!imageUrl) throw new Error('缺少底图数据');
+      window.dispatchEvent(new CustomEvent('nai-lab-apply-base-image', { detail: { imageUrl, source: String(args.source || 'director') } }));
+      return { ok: true, appliedToBaseImage: true };
     },
   });
   useAgentCommand({
-    name: 'list_artist_favorites',
-    label: '读取画师收藏',
-    description: '只读查询用户收藏库中的画师偏好列表。',
-    parameters: { type: 'object', properties: {} },
-    readOnly: true,
-    scope: agentViewScope,
-    execute: async () => {
-      await ensureCollection();
-      const favorites = collectionSnapshot()
-        .filter(item => !item.archived && item.sourceType === 'artist')
-        .map(item => ({ id: item.id, tag: item.sourceId || item.title, title: item.title }));
-      return { count: favorites.length, items: favorites };
-    },
-  });
-  useAgentCommand({
-    name: 'artist_favorites_command',
-    label: '修改画师收藏',
-    description: '添加或移除用户收藏库中的画师偏好。',
-    parameters: { type: 'object', properties: {} },
-    scope: agentViewScope,
-    execute: async args => {
-      await ensureCollection();
-      const action = String(args.action || 'list');
-      if (action === 'list') {
-        const favorites = collectionSnapshot()
-          .filter(item => !item.archived && item.sourceType === 'artist')
-          .map(item => ({ id: item.id, tag: item.sourceId || item.title, title: item.title }));
-        return { count: favorites.length, items: favorites };
-      }
-      const tag = String(args.tag || '').trim();
-      if (!tag) throw new Error('缺少画师 tag');
-      if (action === 'remove') {
-        await clearArtistPreference(tag);
-        return { ok: true, action: 'remove', tag };
-      }
-      const result = await addArtistPreferences([tag]);
-      return { ok: result.failed.length === 0, action: 'add', ...result };
-    },
+    name: 'run_lab_enhance',
+    label: '触发实验室 5 档增强',
+    description: '唤起当前实验室的一键增强（Enhance）流程。',
+    parameters: { type: 'object', properties: { historyId: { type: 'string' }, level: { type: 'number' } } },
+    execute: async args => new Promise<unknown>(resolve => {
+      let settled = false;
+      const done = (value: unknown) => { if (!settled) { settled = true; resolve(value); } };
+      window.dispatchEvent(new CustomEvent('nai-lab-run-enhance', { detail: { imageUrl: typeof args.historyId === 'string' && args.historyId ? `/api/local-history/${encodeURIComponent(args.historyId)}/image` : undefined, level: typeof args.level === 'number' ? args.level : undefined, resolve: done } }));
+      window.setTimeout(() => done({ ok: false, error: '当前没有打开实验室编辑器，无法唤起一键增强' }), 1500);
+    }),
   });
   useAgentCommand({
     name: 'appearance_preset_command',
     label: '应用共享外观预设',
-    description: '按 ID 或样式参数将外观预设应用到当前设备。',
+    description: '按 ID 将外观预设应用到当前设备。',
     parameters: { type: 'object', properties: {} },
-    scope: agentViewScope,
     execute: async args => {
       const id = String(args.id || '').trim();
       if (!id) throw new Error('应用外观预设必须提供 id');
@@ -388,96 +232,7 @@ const App = () => {
     description: '读取本机保存的 AI 提示词整理预设列表与草稿配置。',
     parameters: { type: 'object', properties: {} },
     readOnly: true,
-    scope: agentViewScope,
     execute: () => getPromptTidyState(),
-  });
-  useAgentCommand({
-    name: 'read_content_roll_state',
-    label: '读取一键内容 Roll 状态',
-    description: '只读查询提示词库一键内容 Roll 当前状态。',
-    parameters: { type: 'object', properties: {} },
-    readOnly: true,
-    scope: agentViewScope,
-    execute: async () => {
-      const live = await new Promise<{ handled: boolean; result?: unknown }>(resolve => {
-        let settled = false;
-        const done = (result: unknown) => { if (!settled) { settled = true; resolve({ handled: true, result }); } };
-        window.dispatchEvent(new CustomEvent('nai-agent-content-roll', { detail: { action: 'get_roll_state', resolve: done } }));
-        window.setTimeout(() => { if (!settled) { settled = true; resolve({ handled: false }); } }, 400);
-      });
-      if (live.handled) return live.result;
-      const result = drawContentRoll({ chains, seed: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}` });
-      return {
-        headless: true,
-        action: 'get_roll_state',
-        seed: result.seed,
-        picks: Object.fromEntries(Object.entries(result.picks).map(([k, row]) => [k, { id: row.id, name: row.name, text: row.text }])),
-      };
-    },
-  });
-  useAgentCommand({
-    name: 'content_roll_command',
-    label: '操作一键内容 Roll',
-    description: '读取或执行提示词库一键内容 Roll 抽词与状态操作。',
-    parameters: { type: 'object', properties: {} },
-    scope: agentViewScope,
-    execute: async args => {
-      const live = await new Promise<{ handled: boolean; result?: unknown }>(resolve => {
-        let settled = false;
-        const done = (result: unknown) => { if (!settled) { settled = true; resolve({ handled: true, result }); } };
-        window.dispatchEvent(new CustomEvent('nai-agent-content-roll', { detail: { ...args, resolve: done } }));
-        window.setTimeout(() => { if (!settled) { settled = true; resolve({ handled: false }); } }, 400);
-      });
-      if (live.handled) return live.result;
-      // 未挂载一键内容 Roll 页面时，直接用当前 chains 无头抽一轮或返回可用片段数。
-      const action = String(args.action || 'get_roll_state');
-      if (action === 'draw' || action === 'get_roll_state') {
-        const result = drawContentRoll({ chains, seed: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}` });
-        return {
-          headless: true,
-          action,
-          seed: result.seed,
-          picks: Object.fromEntries(Object.entries(result.picks).map(([k, row]) => [k, { id: row.id, name: row.name, text: row.text }])),
-        };
-      }
-      return { ok: false, error: '请先切换到一键内容 Roll 页面（navigate_view: content-roll）再执行该交互操作' };
-    },
-  });
-  useAgentCommand({
-    name: 'inspect_image_tags', label: '反推图片 Tag', description: '对项目图片或助手已登记的本机图片做本地反推，返回 Danbooru Tag、置信度与中文对照。需要电脑端反推模型已就绪。', parameters: { type: 'object', properties: { source: { enum: ['project', 'local'] }, kind: { enum: ['history', 'inspiration', 'vibe', 'reference', 'chain'] }, id: { type: 'string' }, path: { type: 'string' }, threshold: { type: 'number' }, characterThreshold: { type: 'number' }, model: { type: 'string' } }, required: ['source'] }, readOnly: true,
-    scope: agentViewScope,
-    execute: async args => {
-      // 模型没就绪时助手要拿到能照着做的原因，而不是一句 500 或「正在识别」。
-      const status = await imageTaggerService.getStatus().catch(() => null);
-      if (!status) throw new Error('本地反推服务未连接：请确认工坊电脑端服务正在运行后再试');
-      const issue = taggerReadinessIssue(status, typeof args.model === 'string' && args.model ? args.model : undefined);
-      if (issue) throw new Error(issue);
-      let blob: Blob;
-      if (args.source === 'local') {
-        blob = await promptAgentService.getLocalImage(String(args.path || ''));
-      } else {
-        const bases: Record<string, string> = { history: 'local-history', inspiration: 'inspirations', vibe: 'vibes', reference: 'character-references', chain: 'chains' };
-        const kind = String(args.kind || ''), id = String(args.id || '');
-        const base = bases[kind];
-        if (!base || !id) throw new Error('请提供项目图片类型和 ID');
-        const itemResponse = await fetch(`/api/${base}/${encodeURIComponent(id)}`, { cache: 'no-store' });
-        if (!itemResponse.ok) throw new Error('读取项目图片详情失败');
-        const payload = await itemResponse.json();
-        const item = payload.item || payload;
-        const imagePath = kind === 'chain' ? item.previewImage : item.imageUrl || item.originalImageUrl || `/api/${base}/${encodeURIComponent(id)}/image`;
-        if (typeof imagePath !== 'string' || !imagePath) throw new Error('该项目资料没有可反推的图片');
-        const imageResponse = await fetch(imagePath, { cache: 'no-store' });
-        if (!imageResponse.ok) throw new Error('读取项目图片失败');
-        blob = await imageResponse.blob();
-      }
-      if (!/^image\/(png|jpeg|webp)$/.test(blob.type)) throw new Error('反推只支持 PNG、JPEG 和 WebP 图片');
-      const extension = blob.type === 'image/jpeg' ? 'jpg' : blob.type.split('/')[1];
-      return imageTaggerService.tagFile(new File([blob], `agent-image.${extension}`, { type: blob.type }), {
-        threshold: typeof args.threshold === 'number' ? args.threshold : undefined,
-        characterThreshold: typeof args.characterThreshold === 'number' ? args.characterThreshold : undefined,
-        model: typeof args.model === 'string' ? args.model : undefined,
-      });
-    },
   });
   useEffect(() => {
     // 各列表已自行恢复滚动，避免浏览器在 popstate 后再用历史旧值覆盖。
@@ -543,6 +298,7 @@ const App = () => {
 
   const initialActiveTab = tabsState.tabs.find(tab => tab.id === tabsState.activeTabId) || tabsState.tabs[0];
   const [view, setView] = useState<ViewState>(() => (initialActiveTab?.view as ViewState) || 'list');
+  useEffect(() => { setAgentActiveView(view); }, [view]);
   if (view !== 'edit') setActiveViewForChunkRecovery(view);
   /* 一键 Roll 填入的撤销快照（只保留最近一次；刷新即失效） */
   const [contentRollUndo, setContentRollUndo] = useState<{ params: NAIParams; subject: string; createdRoleId: string } | null>(null);
@@ -2557,7 +2313,7 @@ const App = () => {
 
   return (
     <div
-      data-agent-view={view}
+
       className={`agent-stage flex flex-col h-screen ${safeMode ? 'safe-mode' : ''} ${safeMode && safeModeHideTitles ? 'safe-mode-hide-titles' : ''}`}
       onClickCapture={handleSafeModeClickCapture}
     >

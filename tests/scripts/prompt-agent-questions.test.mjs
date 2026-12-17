@@ -123,15 +123,14 @@ test('停止、目标与Key变化取消问题且不代答', () => isolated(async
   }
 }));
 
-test('问题参数边界拒绝且只读select转交页面二次判定', () => isolated(async service => {
+test('问题参数边界拒绝且只读权限拦截非只读客户端画布命令', () => isolated(async service => {
   runState(service);
   for (const value of [[], Array(4).fill(questions[0]), [{ ...questions[0], options: questions[0].options.slice(0, 1) }], [questions[0], questions[0]]]) await assert.rejects(service.askUser('session', value, () => {}));
   service.config.permissionMode = 'read_only';
   const operations = [];
-  const tools = service.createTools({ params: {} }, {}, () => {}, { requestUI: async operation => { operations.push(operation); if (operation.controlId === 'editable') throw new Error('页面只允许browse选择'); return { snapshotId: 'page', controls: [] }; } });
-  const operate = tools.find(item => item.name === 'operate_current_page');
-  await operate.execute('id', { action: 'select', controlId: 'browse', permissionMode: 'full' });
+  const tools = service.createTools({ params: {} }, {}, () => {}, { requestUI: async operation => { operations.push(operation); return { ok: true, result: { width: 832, height: 1216 } }; } });
+  const canvas = tools.find(item => item.name === 'manage_edit_canvas');
+  await canvas.execute('id', { action: 'get_state' });
   assert.equal(operations[0].permissionMode, 'read_only');
-  await assert.rejects(operate.execute('id', { action: 'select', controlId: 'editable' }), /browse/);
-  await assert.rejects(operate.execute('id', { action: 'fill', controlId: 'browse' }), /只读/);
+  await assert.rejects(canvas.execute('id', { action: 'edit', operation: 'clear_mask' }), /只读/);
 }));

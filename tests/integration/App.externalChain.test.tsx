@@ -1579,7 +1579,7 @@ it('实验室输入及通知不刷新保活画师页，真实资料更新并保�
   fireEvent.click(screen.getByRole('button', { name: '切换合成选中聚焦' }));
   expect(screen.getByTestId('artist-focus').textContent).not.toBe(focusBefore);
   await act(async () => { window.dispatchEvent(new CustomEvent('nai-agent-safe-mode-change', { detail: false })); });
-  expect(document.querySelector('[data-agent-view]')?.classList.contains('safe-mode')).toBe(false);
+  expect(document.querySelector('.safe-mode')).toBeNull();
   const language = getLanguage();
   await act(async () => { setLanguage(language === 'en' ? 'zh-CN' : 'en'); });
   expect(document.documentElement.lang).not.toBe(language);

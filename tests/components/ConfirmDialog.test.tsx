@@ -131,7 +131,6 @@ it('手机保存中连续返回保持当前层，完成后才退出并清理该�
 it.each(['继续编辑', 'Escape', '遮罩'])('勾选后%s不记授权，下次仍显示且复选框重新取消', async action => {
   const { dialog, opener, result } = setup();
   const checkbox = within(dialog).getByRole('checkbox') as HTMLInputElement;
-  expect(checkbox.getAttribute('data-agent-action')).toBe('business');
   expect(checkbox.checked).toBe(false); fireEvent.click(checkbox);
   if (action === 'Escape') fireEvent.keyDown(window, { key: 'Escape' });
   else if (action === '遮罩') fireEvent.click(dialog.parentElement!);

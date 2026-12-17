@@ -350,7 +350,7 @@ export const SmartImage: React.FC<SmartImageProps> = React.memo(({
         <img
           key={`${imageSrc}:${retryToken}`}
           src={imageSrc}
-          data-agent-original-src={getMobileOriginalUrl(src)}
+
           alt={imageSrc === displaySrc ? alt : ''}
           aria-hidden={imageSrc !== displaySrc || undefined}
           className={`${className} ${loaded || (showRetained && imageSrc === lastLoadedSrc) ? 'opacity-100' : 'opacity-0'} ${imageSrc !== displaySrc ? 'absolute inset-0 pointer-events-none' : ''}`}
@@ -454,7 +454,7 @@ export const OriginalImage: React.FC<OriginalImageProps> = React.memo(({ src, de
   return (
     <img
       src={displaySrc}
-      data-agent-original-src={gatewaySrc}
+
       decoding={decoding}
       onError={event => {
         if (displaySrc !== src) {

@@ -99,7 +99,6 @@ export interface SettingsCardProps {
   action?: React.ReactNode;
   className?: string;
   bodyClassName?: string;
-  'data-agent-private'?: string;
   children: React.ReactNode;
 }
 
@@ -116,14 +115,13 @@ export const SettingsCard: React.FC<SettingsCardProps> = ({
   action,
   className = '',
   bodyClassName = '',
-  'data-agent-private': agentPrivate,
   children,
 }) => (
   <section
     id={id}
     aria-label={ariaLabel}
     aria-labelledby={ariaLabelledBy}
-    data-agent-private={agentPrivate}
+
     className={`${SETTINGS_CARD_CLASS} ${className}`}
   >
     {title !== undefined && (

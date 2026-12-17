@@ -53,17 +53,17 @@ test('只读工具实时读取完整自定义树和父目录实际候选，不�
     return path === '/api/prompt-library/directories' ? directories : entries;
   } });
   const call = async (name, args = {}) => content(await tools.find(tool => tool.name === name).execute('t', args));
-  const tree = await call('get_prompt_library_directories');
+  const tree = await call('manage_prompt_library', { action: 'get_directories' });
   assert.deepEqual(tree.directories.find(item => item.directoryId === 'deep').directoryPath, ['我的创作', '雨中关系', '牵手']);
-  assert.ok(AGENT_TOOL_GROUPS.library.includes('search_prompt_library_items'));
-  const selected = await call('search_prompt_library_items', { directoryIds: ['custom'] });
+  assert.ok(AGENT_TOOL_GROUPS.library.includes('manage_prompt_library'));
+  const selected = await call('manage_prompt_library', { action: 'search', directoryIds: ['custom'] });
   assert.equal(selected.total, 1);
   assert.equal(selected.items[0].prompt, 'holding hands');
   assert.equal(selected.items[0].negativePrompt, 'alone');
   assert.equal(selected.items[0].directories[0].target, 'character');
-  assert.deepEqual((await call('search_prompt_library_items', { directoryIds: [] })).items.map(item => item.id), ['b']);
-  assert.equal((await call('search_prompt_library_items')).total, 2);
-  await assert.rejects(call('search_prompt_library_items', { directoryIds: ['deleted'] }), /目录不存在/);
+  assert.deepEqual((await call('manage_prompt_library', { action: 'search', directoryIds: [] })).items.map(item => item.id), ['b']);
+  assert.equal((await call('manage_prompt_library', { action: 'search' })).total, 2);
+  await assert.rejects(call('manage_prompt_library', { action: 'search', directoryIds: ['deleted'] }), /目录不存在/);
   assert.ok(requests.every(request => !request.options?.method));
 }));
 
@@ -75,21 +75,20 @@ test('片段创建更新使用真实目录、多归属和显式未归类，未�
     if (!options?.method) return current;
     writes.push({ path, body: options.body }); return { id: options.body.id || 'fragment' };
   } });
-  const create = tools.find(tool => tool.name === 'create_prompt_library_item');
-  const update = tools.find(tool => tool.name === 'update_prompt_library_item');
-  await create.execute('t', { name: '雨中同行', prompt: 'holding hands', directoryIds: ['deep', 'rain', 'deep'] });
+  const promptLib = tools.find(tool => tool.name === 'manage_prompt_library');
+  await promptLib.execute('t', { action: 'create', name: '雨中同行', prompt: 'holding hands', directoryIds: ['deep', 'rain', 'deep'] });
   assert.deepEqual(writes[0].body.params._promptLibraryDirectoryIds, ['deep', 'rain']);
   assert.equal(writes[0].body.type, 'preset');
-  await update.execute('t', { id: 'fragment', prompt: 'new prompt', directoryIds: [] });
+  await promptLib.execute('t', { action: 'update', id: 'fragment', prompt: 'new prompt', directoryIds: [] });
   assert.equal(writes[1].body.basePrompt, 'new prompt');
   assert.equal(writes[1].body.params.kept, true);
   assert.deepEqual(writes[1].body.params._promptLibraryDirectoryIds, []);
-  await assert.rejects(create.execute('t', { name: 'x', prompt: 'x', directoryIds: ['missing'] }), /目录不存在/);
-  await assert.rejects(create.execute('t', { name: 'x', prompt: 'x', directoryIds: null }), /必须是数组/);
-  await assert.rejects(update.execute('t', { id: 'fragment', params: { _promptLibraryDirectoryIds: ['missing'] } }), /目录不存在/);
+  await assert.rejects(promptLib.execute('t', { action: 'create', name: 'x', prompt: 'x', directoryIds: ['missing'] }), /目录不存在/);
+  await assert.rejects(promptLib.execute('t', { action: 'create', name: 'x', prompt: 'x', directoryIds: null }), /必须是数组/);
+  await assert.rejects(promptLib.execute('t', { action: 'update', id: 'fragment', params: { _promptLibraryDirectoryIds: ['missing'] } }), /目录不存在/);
   assert.equal(writes.length, 2);
   service.config.permissionMode = 'read_only';
-  await assert.rejects(create.execute('t', { name: 'x', prompt: 'x', directoryIds: ['deep'] }), /只读/);
+  await assert.rejects(promptLib.execute('t', { action: 'create', name: 'x', prompt: 'x', directoryIds: ['deep'] }), /只读/);
 }));
 
 test('生成预览依据当前路径与选择，响应携带目录快照且未知或未选目录不静默丢弃', t => isolated(t, async service => {
@@ -138,7 +137,7 @@ test('角色动态分栏、负面和目录来源及v2组合快照经过Agent工�
   assert.equal(draft.params.characters[0].sections['directory:deep'], 'holding hands');
   assert.equal(draft.params.characters[0].sectionNegatives['directory:deep'], 'alone');
   assert.deepEqual(draft.params.characters[0].sectionMeta['directory:deep'].directoryPath, ['我的创作', '雨中关系', '牵手']);
-  const read = content(await tools.find(tool => tool.name === 'get_chain').execute('t', { id: 'bundle' }));
+  const read = content(await tools.find(tool => tool.name === 'manage_library_catalog').execute('t', { action: 'get_chain', id: 'bundle' }));
   assert.deepEqual(read.params._rollContentSnapshot, snapshot);
 }));
 
@@ -205,13 +204,13 @@ test('Agent 固定用途清单、纯用途查询、创建更新和分类栏位�
     return path === '/api/chains' ? [pure, mixed] : pure;
   } });
   const call = async (name, args = {}) => content(await tools.find(tool => tool.name === name).execute('t', args));
-  assert.deepEqual((await call('get_prompt_library_directories')).purposes.map(item => item.id), [...PROMPT_PURPOSE_IDS]);
-  assert.deepEqual((await call('search_prompt_library_items', { purposes: ['clothing'], pure: true })).items.map(item => item.id), ['a']);
-  assert.deepEqual((await call('search_prompt_library_items', { pure: true })).items.map(item => item.id), ['a']);
-  await call('create_prompt_library_item', { name: 'dress', prompt: 'dress', purposes: ['clothing'], directoryIds: [] });
+  assert.deepEqual((await call('manage_prompt_library', { action: 'get_directories' })).purposes.map(item => item.id), [...PROMPT_PURPOSE_IDS]);
+  assert.deepEqual((await call('manage_prompt_library', { action: 'search', purposes: ['clothing'], pure: true })).items.map(item => item.id), ['a']);
+  assert.deepEqual((await call('manage_prompt_library', { action: 'search', pure: true })).items.map(item => item.id), ['a']);
+  await call('manage_prompt_library', { action: 'create', name: 'dress', prompt: 'dress', purposes: ['clothing'], directoryIds: [] });
   assert.deepEqual(writes[0].params._promptLibraryPurposes, ['clothing']);
-  await call('update_prompt_library_item', { id: 'a', purposes: ['clothing', 'pose'] });
+  await call('manage_prompt_library', { action: 'update', id: 'a', purposes: ['clothing', 'pose'] });
   assert.deepEqual(writes[1].params._promptLibraryPurposes, ['clothing', 'pose']);
-  await assert.rejects(call('update_prompt_library_item', { id: 'a', purposes: ['custom'] }), /用途 Tag 无效/);
+  await assert.rejects(call('manage_prompt_library', { action: 'update', id: 'a', purposes: ['custom'] }), /用途 Tag 无效/);
   assert.equal(writes.length, 2);
 }));

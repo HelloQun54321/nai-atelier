@@ -218,7 +218,7 @@ export function DirectoryTreeNavigation({ id, label, title, className, asideProp
             const icon = option.id === DIRECTORY_FAVORITES_ID ? <Heart className="h-4 w-4 flex-none" /> : <Folder className="h-4 w-4 flex-none" />;
             // 多选摘要行只用 aria-disabled，避免 disabled 从无障碍树里消失导致测试／读屏找不到。
             if (option.disabled) return <div key={`${option.id}:${option.name}`} role="option" data-value={option.id} aria-selected={false} aria-disabled="true" className={rowClass}>{icon}<span className="min-w-0 flex-1 truncate">{option.name}</span></div>;
-            const button = <button key={actions ? undefined : `${option.id}:${option.name}`} type="button" role="option" data-agent-action="browse" data-value={option.id} aria-label={option.name} aria-selected={active} disabled={disabled} onClick={() => pickDirectory(option.id)} className={rowClass}>{icon}{renderNodeLabel(option.name, meta)}</button>;
+            const button = <button key={actions ? undefined : `${option.id}:${option.name}`} type="button" role="option" data-value={option.id} aria-label={option.name} aria-selected={active} disabled={disabled} onClick={() => pickDirectory(option.id)} className={rowClass}>{icon}{renderNodeLabel(option.name, meta)}</button>;
             return actions
               ? <div key={`${option.id}:${option.name}`} className="flex min-w-0 items-center gap-1">{button}{actions}</div>
               : button;
@@ -233,9 +233,9 @@ export function DirectoryTreeNavigation({ id, label, title, className, asideProp
     const meta = nodeMeta?.(value);
     const hasChildren = node && parents.has(value);
     return <div key={value} onDragOverCapture={event => hoverDirectory(event, node?.id)} onDropCapture={event => dropDirectory(event, node?.id)} onDragLeave={event => { if (directoryPayload(event) && !(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDropTarget(undefined); }} className={`directory-tree-row group mobile-touch flex min-w-0 items-center gap-2 rounded-lg text-left text-sm ${active ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'} ${node && dropTarget === value ? 'ring-2 ring-indigo-500' : ''} ${disabled ? 'opacity-50' : ''}`} style={{ paddingLeft: 8 + Math.min(depth, 6) * 14 }}>
-      {hasChildren ? <button data-agent-action="browse" type="button" disabled={disabled} aria-label={t(open(node) ? '收起目录「{0}」' : '展开目录「{0}」', [path])} aria-expanded={open(node)} onClick={event => { event.stopPropagation(); toggleBranch(node); }} className="flex h-11 w-4 flex-none items-center justify-center rounded focus-visible:outline-2 focus-visible:outline-indigo-500"><>{open(node) ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}</></button> : <span aria-hidden="true" className="w-4 flex-none" />}
+      {hasChildren ? <button type="button" disabled={disabled} aria-label={t(open(node) ? '收起目录「{0}」' : '展开目录「{0}」', [path])} aria-expanded={open(node)} onClick={event => { event.stopPropagation(); toggleBranch(node); }} className="flex h-11 w-4 flex-none items-center justify-center rounded focus-visible:outline-2 focus-visible:outline-indigo-500"><>{open(node) ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}</></button> : <span aria-hidden="true" className="w-4 flex-none" />}
       {nodeLeading?.(value)}
-      <button {...props} data-agent-action="browse" type="button" disabled={disabled} draggable={node && onMove ? moveAvailable : props.draggable} onDragStart={event => {
+      <button {...props} type="button" disabled={disabled} draggable={node && onMove ? moveAvailable : props.draggable} onDragStart={event => {
         if (!node || !onMove) { props.onDragStart?.(event); return; }
         if (!moveAvailable) { event.preventDefault(); return; }
         event.stopPropagation(); event.dataTransfer.setData(dragMime, node.id); event.dataTransfer.effectAllowed = 'move';
@@ -272,7 +272,7 @@ export function DirectoryTreeNavigation({ id, label, title, className, asideProp
       {onReset && <ToolbarButton aria-label={resetLabel ?? t('恢复默认目录树')} title={resetLabel ?? t('恢复默认目录树')} disabled={disabled || actionDisabled} onClick={onReset} className="!px-2"><RotateCcw className="h-4 w-4" /></ToolbarButton>}
     </div></div></div>
     {/* 嵌入模式在手机侧栏内显示路径条；直达模式仅桌面走到这里，路径条用 md:hidden 藏起（真机不占位，无 Tailwind 的单测仍可点开）。 */}
-    <button type="button" data-agent-action="browse" data-appearance="control" data-tone="neutral" data-value={mobileValue} aria-label={pickerTitle} title={pickerTitle} aria-haspopup="dialog" aria-expanded={pickerOpen} disabled={disabled} onClick={() => { if (!disabled) setPickerOpen(true); }} className="mobile-touch flex min-h-11 w-full min-w-0 shrink-0 items-center gap-2 rounded-lg border border-gray-300 bg-transparent px-2 py-2 text-left text-sm text-gray-700 dark:border-gray-700 dark:text-gray-200 md:hidden">
+    <button type="button" data-appearance="control" data-tone="neutral" data-value={mobileValue} aria-label={pickerTitle} title={pickerTitle} aria-haspopup="dialog" aria-expanded={pickerOpen} disabled={disabled} onClick={() => { if (!disabled) setPickerOpen(true); }} className="mobile-touch flex min-h-11 w-full min-w-0 shrink-0 items-center gap-2 rounded-lg border border-gray-300 bg-transparent px-2 py-2 text-left text-sm text-gray-700 dark:border-gray-700 dark:text-gray-200 md:hidden">
       <span className="min-w-0 flex-1 truncate">{mobileLabel}</span>
       <ChevronDown className="h-4 w-4 flex-none opacity-60" aria-hidden="true" />
     </button>

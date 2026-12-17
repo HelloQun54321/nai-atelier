@@ -2004,7 +2004,7 @@ it.each(['image-to-image', 'inpaint', 'outpaint'] as const)('图片模式原稿 
   const [before, after] = receipt.mock.calls[0];
   expect(before.basePrompt).toBe('  old,, tag, \n');
   const change = createAgentPromptChange(before, after, 'raw-punctuation');
-  const readRaw = async () => (await executeAgentCommand(view.container, 'get_prompt_version_state', {}, true) as { draft: import('../../types').PromptAgentDraft }).draft;
+  const readRaw = async () => (await executeAgentCommand('get_prompt_version_state', {}, true) as { draft: import('../../types').PromptAgentDraft }).draft;
   await act(async () => state.agent!.onPromptChange(change, 'undo'));
   const undone = await readRaw();
   expect(undone.basePrompt).toBe(before.basePrompt); expect(undone.negativePrompt).toBe(before.negativePrompt);
@@ -2050,22 +2050,22 @@ it('Agent版本门禁保存期间手改与卸载拒绝覆盖，不把迟到保�
 
 it('Agent版本命令精确恢复旧分栏，先存当前稿，缺可信会话及目标变化均拒绝', async () => {
   const view = setup(); await waitFor(() => expect(state.agent?.draft.target?.mode).toBe('text-to-image'));
-  const read = () => executeAgentCommand(view.container, 'get_prompt_version_state', {}, true) as Promise<{ draft: import('../../types').PromptAgentDraft }>;
+  const read = () => executeAgentCommand('get_prompt_version_state', {}, true) as Promise<{ draft: import('../../types').PromptAgentDraft }>;
   const current = (await read()).draft;
   const content = { ...current, basePrompt: 'old raw base', subjectPrompt: 'old raw subject', params: { ...current.params, _promptSections: { 'purpose:place': 'old raw place' } } };
   const args = { content, expectedContent: current, versionId: 'restore-me' };
-  await expect(executeAgentCommand(view.container, 'restore_prompt_version', { ...args, sessionId: 'forged' }, false)).rejects.toThrow('缺少版本所属对话');
+  await expect(executeAgentCommand('restore_prompt_version', { ...args, sessionId: 'forged' }, false)).rejects.toThrow('缺少版本所属对话');
   state.savePromptVersion.mockRejectedValueOnce(new Error('版本不能写入'));
-  await expect(executeAgentCommand(view.container, 'restore_prompt_version', { ...args, agentSessionId: 'original-session' }, false)).rejects.toThrow('版本不能写入');
+  await expect(executeAgentCommand('restore_prompt_version', { ...args, agentSessionId: 'original-session' }, false)).rejects.toThrow('版本不能写入');
   expect((await read()).draft.basePrompt).toBe(current.basePrompt);
-  await act(async () => { await executeAgentCommand(view.container, 'restore_prompt_version', { ...args, agentSessionId: 'original-session' }, false); });
+  await act(async () => { await executeAgentCommand('restore_prompt_version', { ...args, agentSessionId: 'original-session' }, false); });
   const restored = (await read()).draft;
   expect(restored.basePrompt).toBe('old raw base'); expect(restored.subjectPrompt).toBe('old raw subject');
   expect(restored.params._promptSections?.['purpose:place']).toBe('old raw place');
   expect(state.savePromptVersion).toHaveBeenLastCalledWith('original-session', expect.objectContaining({ reason: 'before_restore', draft: expect.objectContaining({ basePrompt: current.basePrompt }) }));
   expect(state.finishPromptVersion).toHaveBeenLastCalledWith('original-session', 'old-page', expect.objectContaining({ basePrompt: 'old raw base' }));
   await switchTo('图生图');
-  await expect(executeAgentCommand(view.container, 'restore_prompt_version', { ...args, agentSessionId: 'original-session' }, false)).rejects.toThrow('目标已变化');
+  await expect(executeAgentCommand('restore_prompt_version', { ...args, agentSessionId: 'original-session' }, false)).rejects.toThrow('目标已变化');
 });
 
 it.each(['text-to-image', 'image-to-image', 'inpaint', 'outpaint'] as const)('Agent %s 读取完整旧负面并准确删除，撤回重做保留原来源', async mode => {

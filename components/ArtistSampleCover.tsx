@@ -117,7 +117,7 @@ export const ArtistSampleCover: React.FC<{
       const next = await toggleArtistPreference(tag, imageUrl, imageUrl ? favorite : undefined);
       notify(t(next ? '已偏好画师：{0}' : '已取消偏好画师：{0}', [tag]), 'success');
     })}>
-      {generation?.phase !== 'save_failed' && (!hasSample || onGenerate) && <button type="button" data-card-action="true" data-agent-action="business" aria-label={generateLabel} title={generateLabel} disabled={pending}
+      {generation?.phase !== 'save_failed' && (!hasSample || onGenerate) && <button type="button" data-card-action="true" aria-label={generateLabel} title={generateLabel} disabled={pending}
         onPointerDown={stopCardAction} onKeyDown={stopCardAction} onClick={event => { stopCardAction(event); (hasSample ? onGenerate : onSupplement)?.(); }}
         className={`${IMAGE_CARD_ACTION_CLASS} hover-reveal-md flex items-center justify-center`}>
         <span className="relative" aria-hidden="true"><ImagePlus className="h-4 w-4" />{hasSample && <RefreshCw className="appearance-contrast absolute -bottom-1.5 -right-1.5 h-3 w-3 rounded-full bg-gray-900 p-px" />}</span>

@@ -1,7 +1,7 @@
 import { confirmationCostScope } from '../services/dailyConfirmation';
 import { t, useLanguage, getLanguage } from '../services/i18n';
 import './AgentSurface.css';
-import { getLastAgentPageRead, observeAgentPage, readAgentPage, readAgentPageHeading, type AgentPageSnapshot } from '../services/agentWorkspace';
+import { getAgentActiveView, getAgentViewLabel, subscribeAgentView } from '../services/agentCommands';
 import { normalizeAgentGenerationResult, agentGenerationFailure, agentOperationError } from '../services/agentOperation.mjs';
 import { getAgentContextUsage } from '../services/agentContextUsage';
 import { AgentProjectImage } from './AgentProjectImage';
@@ -397,7 +397,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
     const pendingQuestions = task.pendingQuestions?.filter(request => !answeredQuestionsRef.current.has(questionKey(request)));
     return { ...task, pendingQuestions, status: task.status === 'waiting_user_input' && task.pendingQuestions?.length && !pendingQuestions?.length ? 'running' : task.status };
   };
-  const [pageRead, setPageRead] = useState<Pick<AgentPageSnapshot, 'title' | 'capturedAt'> | null>(getLastAgentPageRead);
+  const [pageRead, setPageRead] = useState<{ title: string; capturedAt: number } | null>(() => ({ title: getAgentViewLabel(getAgentActiveView()), capturedAt: Date.now() }));
   const currentDraftRef = useRef(props.draft);
   currentDraftRef.current = props.draft;
   const currentPropsRef = useRef(props);
@@ -441,13 +441,11 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
   const interruptGeneration = () => (generationInterruptRef.current || currentPropsRef.current.onGenerationInterrupted)?.();
   useEffect(() => {
     if (!props.open) return;
-    const update = (event: Event) => setPageRead((event as CustomEvent<AgentPageSnapshot>).detail);
-    const refresh = () => { setPageRead(readAgentPageHeading()); };
-    window.addEventListener('nai-agent-page-read', update);
+    const refresh = () => { setPageRead({ title: getAgentViewLabel(getAgentActiveView()), capturedAt: Date.now() }); };
+    const stopView = subscribeAgentView(refresh);
     window.addEventListener('nai-workspace-changed', refresh);
-    const stopObserving = observeAgentPage(refresh);
     refresh();
-    return () => { stopObserving(); window.removeEventListener('nai-agent-page-read', update); window.removeEventListener('nai-workspace-changed', refresh); };
+    return () => { stopView(); window.removeEventListener('nai-workspace-changed', refresh); };
   }, [props.open]);
   const uiActiveRef = useRef(props.open);
   const currentKeyRef = useRef(props.apiKey);
@@ -1076,7 +1074,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
       const imageDisplay = getMobileImageDisplayPreferences();
       await promptAgentCoordinator.run({ apiKey: props.apiKey, sessionId: activeSessionId, message: prompt, mode: effectiveMode, images: effectiveMode === 'prompt' ? imageAttachments.map(({ data, mimeType }) => ({ data, mimeType })) : [], characterReferences: effectiveMode === 'prompt' ? activeReferences : [], draft: props.draft, context: { clientSettings: {
         language: getLanguage(),
-        currentPage: (() => { const page = readAgentPage(); return { view: page.view, title: page.title, snapshotId: page.snapshotId, capturedAt: page.capturedAt }; })(),
+        currentPage: (() => { const view = getAgentActiveView(); return { view, title: getAgentViewLabel(view), capturedAt: Date.now() }; })(),
         themeMode: localStorage.getItem('nai_theme') || 'system', safeMode: localStorage.getItem('nai_safe_mode') === 'true', safeModeStartup: readSafeModeStartupPreference(),
         imageLayout: imageDisplay.layout, imageColumns: imageDisplay.columns, mobileCache: getMobileCacheStats(), novelAiKeyConfigured: Boolean(props.apiKey),
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,

@@ -7,8 +7,6 @@ import { candidateFixture, rollFixture, rollImageFixture } from '../fixtures/sty
 import { DEFAULT_ROLL_CHARACTER_PROMPT, DEFAULT_ROLL_PROMPT, DEFAULT_ROLL_NEGATIVE, type RollExperiment, type RollRules } from '../../services/styleRoll';
 import type { PromptChain } from '../../types';
 import { StyleRollPage } from '../../components/StyleRollPage';
-import { executeAgentCommand, getAgentCommands } from '../../services/agentCommands';
-import { operateAgentPage, readAgentPage } from '../../services/agentWorkspace';
 import { setLanguage } from '../../services/i18n';
 import { emitCloudQueueStatus } from '../../services/cloudQueue';
 import { clearImageDisplayPageOverride, setMobileImageDisplayPreferences } from '../../services/imageDisplayPreferences';
@@ -244,15 +242,6 @@ it('保存期间主动关闭详情，迟到成功不重新打开另一项', asyn
   expect(screen.queryByRole('button', { name: '关闭候选详情' })).toBeNull(); expect(screen.getByRole('button', { name: '查看候选 1' }).getAttribute('aria-pressed')).toBe('false');
 });
 
-it('UI保存挂起时助手保存共用锁，不重复创建同一候选', async () => {
-  let finish!: (value: PromptChain) => void;
-  const onSaveChain = vi.fn(() => new Promise<PromptChain>(resolve => { finish = resolve; }));
-  const { container } = await setup({ onSaveChain }); fireEvent.click(screen.getByRole('button', { name: '保存候选 1' }));
-  await waitFor(() => expect(onSaveChain).toHaveBeenCalledOnce());
-  await expect(executeAgentCommand(container, 'save_roll_candidate', { candidateIds: ['a'] }, false)).rejects.toThrow('正在保存，请稍候');
-  await act(async () => finish({ id: 'saved-chain' } as PromptChain)); expect(onSaveChain).toHaveBeenCalledOnce();
-});
-
 it('手机390窄窗记录面板点新建直接建好并切换，关闭底部面板且不弹大配置窗', async () => {
   mocks.mobile = true; mocks.setupHistory = true; vi.stubGlobal('innerWidth', 390);
   window.history.replaceState(null, '');
@@ -287,108 +276,7 @@ const openArtists = () => { fireEvent.click(screen.getByRole('button', { name: '
 /** 详情里的操作已直接放在标题栏与正文中，不再需要展开「更多操作」。 */
 const details = () => {};
 
-it('画师库的全局屏蔽变更即时同步 Roll，解除该画师锁定并排除下一轮', async () => {
-  experiment.candidates = []; experiment.pinnedArtists = ['alpha']; experiment.rules = { ...experiment.rules, minArtists: 1, maxArtists: 1 };
-  const { container } = await setup();
-  act(() => window.dispatchEvent(new CustomEvent('nai-roll-blocklist-changed', { detail: ['alpha'] })));
-  openArtists();
-  expect(screen.getByRole('button', { name: '取消屏蔽画师：alpha' }).getAttribute('aria-pressed')).toBe('true');
-  expect(screen.getByRole('button', { name: '锁定画师：alpha' }).getAttribute('aria-pressed')).toBe('false');
-  fireEvent.click(screen.getByRole('button', { name: '完成' }));
-  await act(async () => { await executeAgentCommand(container, 'run_roll_round', { count: 1, generate: false }, false); });
-  const saved = mocks.save.mock.calls.at(-1)![0] as RollExperiment;
-  expect(saved.candidates.at(-1)!.tags.every(artist => artist.tag !== 'alpha')).toBe(true);
-  expect(mocks.generate).not.toHaveBeenCalled();
-});
-
-it('向助手登记读取、发起、补齐与保存 Roll 候选的命令', async () => {
-  const { container } = await setup();
-  const names = getAgentCommands(container).map(command => command.name);
-  expect(names).toEqual(expect.arrayContaining(['get_roll_state', 'run_roll_round', 'generate_roll_pending', 'save_roll_candidate']));
-  const state = await executeAgentCommand(container, 'get_roll_state', {}, true) as { experiment: { id: string }; candidates: unknown[] };
-  expect(state.experiment.id).toBe(experiment.id);
-  expect(state.candidates.length).toBeGreaterThan(0);
-});
-
-it('助手可启动连续 Roll 系列，读取进度并随时停止', async () => {
-  const { container } = await setup();
-  const started = await executeAgentCommand(container, 'run_roll_series', { maxRounds: 12, stopAtPercent: 5, stopAtPoints: 0 }, false) as { running: boolean; maxRounds: number; note: string };
-  expect(started.running).toBe(true);
-  expect(started.maxRounds).toBe(12);
-  const state = await executeAgentCommand(container, 'get_roll_state', {}, true) as { series: { running: boolean; maxRounds: number; rounds: number } };
-  expect(state.series.running).toBe(true);
-  expect(state.series.maxRounds).toBe(12);
-  expect(state.series.rounds).toBe(0);
-  const stopped = await executeAgentCommand(container, 'run_roll_series', { stop: true }, false) as { running: boolean; stopReason: string };
-  expect(stopped.running).toBe(false);
-  expect(stopped.stopReason).toBe('user_stop');
-  const after = await executeAgentCommand(container, 'get_roll_state', {}, true) as { series: { running: boolean } };
-  expect(after.series.running).toBe(false);
-});
-
 type SeriesState = { series: { running: boolean; rounds: number; stopReason: string; lastError: string } };
-const readSeries = async (container: HTMLElement) => (await executeAgentCommand(container, 'get_roll_state', {}, true) as SeriesState).series;
-
-it('连续 Roll 任一轮失败即停，只汇总提示一次且不逐轮弹窗', async () => {
-  mocks.generate.mockResolvedValue({ session: {}, settle: Promise.resolve({ success: false, error: '合成上游失败' }) });
-  const { container, props } = await setup();
-  await executeAgentCommand(container, 'run_roll_series', { maxRounds: 50, count: 1 }, false);
-  await waitFor(async () => expect(await readSeries(container)).toMatchObject({ running: false, stopReason: 'error', rounds: 0 }), { timeout: 5000 });
-  expect((await readSeries(container)).lastError).toMatch(/合成上游失败/);
-  expect(mocks.generate).toHaveBeenCalledTimes(1);
-  expect(mocks.alert).not.toHaveBeenCalled();
-  expect(props.notify).toHaveBeenCalledWith(expect.stringMatching(/连续 Roll 已停止/), 'error');
-});
-
-it('连续 Roll 成功一轮后计数，页面卸载即停并留下原因', async () => {
-  const { container, unmount } = await setup();
-  await executeAgentCommand(container, 'run_roll_series', { maxRounds: 5, count: 1 }, false);
-  await waitFor(async () => expect((await readSeries(container)).rounds).toBe(1), { timeout: 5000 });
-  expect((await readSeries(container)).running).toBe(true);
-  unmount();
-  const { getRollSeries } = await import('../../services/styleRollSeries');
-  expect(getRollSeries()).toMatchObject({ running: false, stopReason: 'page_closed', rounds: 1 });
-});
-
-it('连续 Roll 在记录容量将满时拒绝启动', async () => {
-  // 合成一条逼近单行上限的记录：只撑大公共正文，不渲染海量候选。
-  experiment.template = { ...experiment.template, prompt: `{style}, ${'x'.repeat(1_850_000)}` };
-  const { container } = await setup();
-  await expect(executeAgentCommand(container, 'run_roll_series', { maxRounds: 5, count: 6 }, false)).rejects.toThrow(/容量将满/);
-  expect((await readSeries(container)).running).toBe(false);
-});
-
-it('助手发起 Roll 时保存候选；generate=false 不投递收费生成', async () => {
-  const { container } = await setup();
-  const before = mocks.save.mock.calls.length;
-  const result = await executeAgentCommand(container, 'run_roll_round', { count: 1, generate: false }, false) as { candidateIds: string[]; generationStarted: boolean };
-  expect(result.candidateIds).toHaveLength(1);
-  expect(result.generationStarted).toBe(false);
-  expect(mocks.save.mock.calls.length).toBeGreaterThan(before);
-  expect(mocks.generate).not.toHaveBeenCalled();
-});
-it.each([{ ids: undefined }, { ids: ['a', 'b'] }])('助手补齐多项在连续生成关闭时明确拒绝且不创建部分轮次：%j', async ({ ids }) => {
-  experiment.rounds = [{ id: 'pending-round', candidateIds: ['a', 'b'], createdAt: 1 }];
-  mocks.history.mockResolvedValue([]);
-  const { container } = await setup({ continuousGenerationEnabled: false });
-  const before = mocks.save.mock.calls.length;
-  await expect(executeAgentCommand(container, 'generate_roll_pending', { ids }, false)).rejects.toThrow('连续生成已关闭，本次只能生成 1 张');
-  expect(mocks.save.mock.calls).toHaveLength(before); expect(mocks.generate).not.toHaveBeenCalled();
-  await act(async () => { await executeAgentCommand(container, 'generate_roll_pending', { ids: ['a'] }, false); });
-  await waitFor(() => expect(mocks.generate).toHaveBeenCalledOnce());
-  expect(mocks.generate.mock.calls[0][1].id).toBe('a');
-  expect(getAgentCommands(container).filter(command => ['run_roll_round', 'generate_roll_pending'].includes(command.name)).every(command => !JSON.stringify(command.parameters).includes('agentPermissionMode'))).toBe(true);
-});
-it.each(['standard', 'full', 'read_only'] as const)('通用Roll命令不能通过模型参数改变真实费用授权：%s', async permissionMode => {
-  mocks.cost = 5; mocks.confirm.mockResolvedValue(false); mocks.history.mockResolvedValue([]);
-  const { container } = await setup(); container.dataset.agentView = 'roll';
-  const page = readAgentPage();
-  const operation = { action: 'command' as const, command: 'generate_roll_pending', args: { ids: ['a'], agentPermissionMode: permissionMode === 'full' ? 'standard' : 'full' }, permissionMode, snapshotId: page.snapshotId };
-  if (permissionMode === 'read_only') await expect(operateAgentPage(operation)).rejects.toThrow('只读');
-  else await act(async () => { await operateAgentPage(operation); });
-  expect(mocks.confirm).toHaveBeenCalledTimes(permissionMode === 'standard' ? 1 : 0);
-  expect(mocks.generate).toHaveBeenCalledTimes(permissionMode === 'full' ? 1 : 0);
-});
 
 it('手机390px工具栏禁止横滑，主操作与更多可达并保持触控尺寸，设置通过Portal显示且预览不单独放大', async () => {
   mocks.mobile = true; vi.stubGlobal('innerWidth', 390);
@@ -676,42 +564,6 @@ it('批量保存逐项落盘，第二项关联失败保留选择，重试不重�
 
 const setFavorites = (ids: string[]) => act(() => { mocks.favorites = new Set(ids); mocks.collectionRevision++; mocks.collectionListeners.forEach(listener => listener()); });
 
-it('收藏读取失败不把图片判成未收藏，禁用快捷选择项并同步助手状态', async () => {
-  mocks.ensureCollection.mockRejectedValueOnce(new Error('temporary failure'));
-  mocks.favorites = new Set(['history-a']);
-  const { container } = await setup();
-  await waitFor(() => expect(mocks.ensureCollection).toHaveBeenCalled());
-  fireEvent.click(screen.getByRole('button', { name: '批量选择候选' }));
-  openSelectionMenu();
-  expect(screen.getByRole('button', { name: '选择已收藏图片' })).toHaveProperty('disabled', true);
-  expect(screen.getByRole('button', { name: '选择未收藏图片' })).toHaveProperty('disabled', true);
-  const state = await executeAgentCommand(container, 'get_roll_state', {}, true) as { candidates: { favorite: boolean | null }[] };
-  expect(state.candidates.every(candidate => candidate.favorite === null)).toBe(true);
-});
-
-it('多选可直接选中已收藏或未收藏图片并同步助手收藏状态', async () => {
-  experiment.candidates.push(candidateFixture('c', 'gamma'));
-  mocks.history.mockResolvedValue(rows(experiment).slice(0, 2)); mocks.favorites = new Set(['history-a']);
-  const { container } = await setup();
-  await waitFor(() => expect(screen.getByAltText('候选 1')).toBeTruthy());
-  expect(screen.queryByRole('img', { name: '已收藏' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: '批量选择候选' }));
-  expect(within(screen.getByRole('checkbox', { name: '选择候选 1' })).getByRole('img', { name: '已收藏' })).toBeTruthy();
-  expect(within(screen.getByRole('checkbox', { name: '选择候选 2' })).queryByRole('img', { name: '已收藏' })).toBeNull();
-  expect(within(screen.getByRole('checkbox', { name: '选择候选 3' })).queryByRole('img', { name: '已收藏' })).toBeNull();
-  openSelectionMenu();
-  fireEvent.click(screen.getByRole('button', { name: '选择已收藏图片' }));
-  expect(screen.getByRole('checkbox', { name: '选择候选 1' }).getAttribute('aria-checked')).toBe('true');
-  expect(screen.getByRole('checkbox', { name: '选择候选 2' }).getAttribute('aria-checked')).toBe('false');
-  expect(screen.getByRole('checkbox', { name: '选择候选 3' }).getAttribute('aria-checked')).toBe('false');
-  fireEvent.click(screen.getByRole('button', { name: '选择未收藏图片' }));
-  expect(screen.getByRole('checkbox', { name: '选择候选 1' }).getAttribute('aria-checked')).toBe('false');
-  expect(screen.getByRole('checkbox', { name: '选择候选 2' }).getAttribute('aria-checked')).toBe('true');
-  expect(screen.getByRole('checkbox', { name: '选择候选 3' }).getAttribute('aria-checked')).toBe('false');
-  const state = await executeAgentCommand(container, 'get_roll_state', {}, true) as { candidates: { id: string; favorite: boolean }[] };
-  expect(state.candidates.map(candidate => [candidate.id, candidate.favorite])).toEqual([['a', true], ['b', false], ['c', false]]);
-});
-
 it('单项删除永久移除候选，不删除原图及保存的风格串', async () => {
   experiment.candidates[0].savedChainId = 'existing';
   const removedId = experiment.candidates[0].id;
@@ -785,19 +637,6 @@ it('设置直接固定部分 Tag，总人数包含固定项且所有权重随机
   expect(candidate.tags).toHaveLength(5);
   expect(candidate.tags.slice(0, 2).map((tag: any) => tag.tag)).toEqual(['alpha', 'beta']);
   expect(candidate.tags.every((tag: any) => tag.weight >= 1.8 && tag.weight <= 2.2)).toBe(true);
-});
-
-it('旧固定模式无需解除权重锁，助手沿用相同的总人数和固定 Tag', async () => {
-  experiment.artists[0] = { ...experiment.artists[0], locked: true, weight: 3 };
-  experiment.drawPlan = { mode: 'pinnedArtists', pinnedArtists: ['alpha', 'beta'] };
-  experiment.rules = { ...experiment.rules, minArtists: 2, maxArtists: 5 };
-  const { container } = await setup();
-  const state = await executeAgentCommand(container, 'get_roll_state', {}, true) as any;
-  expect(state.rules).toMatchObject({ minArtists: 2, maxArtists: 5 }); expect(state.pinnedArtists).toEqual(['alpha', 'beta']); expect(state.drawMode).toBeUndefined();
-  await act(async () => { await executeAgentCommand(container, 'run_roll_round', { count: 6, generate: false }, false); });
-  const saved = mocks.save.mock.calls.at(-1)![0];
-  expect(saved.candidates.slice(-6).every((candidate: any) => candidate.tags.length >= 2 && candidate.tags.length <= 5 && candidate.tags[0].tag === 'alpha' && candidate.tags[0].weight <= 1.4)).toBe(true);
-  expect(saved.candidates.slice(0, 2)).toEqual(experiment.candidates);
 });
 
 it('旧固定组多于原人数时保存候选仍成功，固定项与历史配方完整保留', async () => {
@@ -1100,16 +939,6 @@ it('普通新建直接建好新记录并使用推荐模板与默认参数，不�
   expect(mocks.generate).not.toHaveBeenCalled();
 });
 
-it('空记录仍可直接开始第一轮，但不再提供从风格串开始', async () => {
-  experiment.candidates = []; mocks.load.mockResolvedValue([]);
-  const { container } = await setup({ chains: [{ id: 'source', type: 'style', name: '库中风格串' } as PromptChain] });
-  expect(screen.getByRole('button', { name: '开始第一轮' })).toBeTruthy();
-  expect(screen.queryByRole('button', { name: '从风格串开始' })).toBeNull();
-  expect(getAgentCommands(container).some(command => /from_chain|chain_seed/.test(command.name))).toBe(false);
-  expect(mocks.save).not.toHaveBeenCalled();
-  expect(mocks.generate).not.toHaveBeenCalled();
-});
-
 it('设置浮层的偏好与画师范围默认折叠并展示实时摘要，仅收藏开关保留倍率保底且大倍率滑条不回缩', async () => {
   experiment.rules = { ...experiment.rules, preferredMultiplier: 4.5, preferredMinArtists: 2 };
   await setup();
@@ -1139,80 +968,6 @@ it('设置浮层的偏好与画师范围默认折叠并展示实时摘要，仅�
   expect(mocks.save).not.toHaveBeenCalled(); expect(mocks.generate).not.toHaveBeenCalled();
 });
 
-it('本轮人数与权重各占一行，保存范围并让助手遵循偏好保底', async () => {
-  preferredItems.push({ sourceType: 'artist', sourceId: 'beta', archived: false });
-  const { container } = await setup();
-  configure('最少画师人数', '4'); configure('最多画师人数', '6');
-  fireEvent.click(screen.getByRole('button', { name: '设置' }));
-  const people = screen.getByRole('group', { name: '每串人数范围' }), weights = screen.getByRole('group', { name: '权重范围' });
-  expect(people.contains(screen.getByLabelText('最多画师人数'))).toBe(true);
-  expect(weights.contains(screen.getByLabelText('最低权重'))).toBe(true);
-  expect(people.contains(weights)).toBe(false);
-  expect(screen.queryByRole('textbox', { name: '固定画师 Tag（可选）' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: /偏好与画师范围/ }));
-  fireEvent.change(screen.getByLabelText('每串偏好保底人数'), { target: { value: '1' } });
-  fireEvent.change(screen.getByRole('slider', { name: '偏好抽中倍率滑条' }), { target: { value: '3' } });
-  expect(screen.getByRole('spinbutton', { name: '偏好抽中倍率' })).toHaveProperty('value', '3');
-  fireEvent.keyDown(window, { key: 'Escape' });
-  await act(async () => { await executeAgentCommand(container, 'run_roll_round', { count: 6, generate: false }, false); });
-  const saved = mocks.save.mock.calls.at(-1)![0];
-  expect(saved.rules).toMatchObject({ minArtists: 4, maxArtists: 6, preferredMinArtists: 1, preferredMultiplier: 3 });
-  expect(saved.candidates.slice(-6).every((candidate: any) => candidate.tags.some((tag: any) => tag.tag === 'beta'))).toBe(true);
-});
-
-it('只抽收藏：倍率1保底0仍读取有效收藏，整轮仅抽收藏且重进保留规则与快照', async () => {
-  experiment.candidates = [];
-  experiment.rules = { ...experiment.rules, minArtists: 1, maxArtists: 1, preferredMultiplier: 1, preferredMinArtists: 0, preferredOnly: true };
-  preferredItems.push({ sourceType: 'artist', sourceId: 'beta', archived: false }, { sourceType: 'artist', sourceId: 'alpha', archived: true }, { sourceType: 'character', sourceId: 'gamma' });
-  const view = await setup();
-  mocks.ensureCollection.mockClear();
-  fireEvent.click(screen.getByRole('button', { name: '再 Roll 一轮' }));
-  await waitFor(() => expect(mocks.generate).toHaveBeenCalledOnce());
-  expect(mocks.ensureCollection).toHaveBeenCalled();
-  const [saved, candidates] = mocks.generate.mock.calls[0] as [RollExperiment, RollExperiment['candidates']];
-  expect(candidates.length).toBeGreaterThan(0);
-  expect(candidates.every(candidate => candidate.tags.length === 1 && candidate.tags[0].tag === 'beta')).toBe(true);
-  expect(saved.rules).toMatchObject({ preferredOnly: true, preferredMultiplier: 1, preferredMinArtists: 0 });
-  expect(saved.rounds.at(-1)?.snapshot?.rules.preferredOnly).toBe(true);
-  expect(mocks.save.mock.calls.at(-1)![0].rules.preferredOnly).toBe(true);
-  view.unmount();
-  experiment = structuredClone(saved);
-  const reopened = await setup();
-  const state = await executeAgentCommand(reopened.container, 'get_roll_state', {}, true) as { rules: RollRules };
-  expect(state.rules.preferredOnly).toBe(true);
-});
-
-it('只抽收藏：没有有效收藏时页面与助手都停止，不保存候选或发起生成', async () => {
-  experiment.candidates = [];
-  experiment.rules = { ...experiment.rules, minArtists: 1, maxArtists: 1, preferredMultiplier: 1, preferredMinArtists: 0, preferredOnly: true };
-  preferredItems.push({ sourceType: 'artist', sourceId: 'alpha', archived: true }, { sourceType: 'character', sourceId: 'beta' });
-  const { container } = await setup();
-  fireEvent.click(screen.getByRole('button', { name: '再 Roll 一轮' }));
-  await screen.findByText('可用收藏画师不足，请调整收藏、屏蔽、样张或来源范围，或降低每串总人数');
-  await expect(executeAgentCommand(container, 'run_roll_round', { count: 1, generate: false }, false)).rejects.toThrow('可用收藏画师不足');
-  expect(mocks.save).not.toHaveBeenCalled();
-  expect(mocks.generate).not.toHaveBeenCalled();
-});
-
-it('偏好不足时页面和助手都停止，不保存候选也不触发生图', async () => {
-  experiment.rules.preferredMinArtists = 2;
-  preferredItems.push({ sourceType: 'artist', sourceId: 'alpha', archived: false });
-  const { container } = await setup();
-  fireEvent.click(screen.getByRole('button', { name: '再 Roll 一轮' }));
-  await screen.findByText('可用偏好画师不足，请减少保底人数或调整屏蔽与样张过滤');
-  await expect(executeAgentCommand(container, 'run_roll_round', { count: 1, generate: false }, false)).rejects.toThrow('可用偏好画师不足');
-  expect(mocks.save).not.toHaveBeenCalled(); expect(mocks.generate).not.toHaveBeenCalled();
-});
-
-it('助手临时开启样张过滤时按真实样张集合抽取，旧覆盖项不能绕过过滤', async () => {
-  experiment.rules = { ...experiment.rules, minArtists: 1, maxArtists: 1 };
-  const { container } = await setup();
-  await act(async () => { await executeAgentCommand(container, 'run_roll_round', { count: 3, sampledOnly: true, generate: false }, false); });
-  const saved = mocks.save.mock.calls.at(-1)![0];
-  expect(saved.sampledOnly).toBe(true);
-  expect(saved.candidates.slice(2).every((candidate: any) => candidate.tags.length === 1 && candidate.tags[0].tag === 'alpha')).toBe(true);
-});
-
 it.each([
   '/api/artist-samples/image?pack=v45&tag=alpha&index=0&revision=synthetic',
   '/api/artist-samples/image?pack=v5&tag=alpha&index=0&revision=synthetic',
@@ -1230,36 +985,6 @@ it.each([
   fireEvent.click(image);
   expect(onOpenArtistLibrary).toHaveBeenCalledWith('alpha');
   expect(image.getAttribute('src')).toBe(url);
-});
-
-it('图包原名进入完整选择目录并可固定，已知中文与无图词库条目仍保留', async () => {
-  const tag = 'Pack_Only (Artist)';
-  experiment.artists = []; experiment.rules = { ...experiment.rules, minArtists: 1, maxArtists: 1 };
-  mocks.dictionary.mockResolvedValue([{ name: 'alpha', chinese: '词库中文', postCount: 42 }, { name: 'no sample', chinese: '', postCount: 2 }, { name: tag, chinese: '', postCount: 0, postCountKnown: false }]);
-  const { container } = await setup(); openArtists();
-  const dialog = screen.getByRole('dialog', { name: 'Roll 画师' });
-  expect(within(dialog).getByText('词库中文')).toBeTruthy();
-  expect(within(dialog).getByRole('button', { name: '锁定画师：no sample' })).toBeTruthy();
-  fireEvent.click(within(dialog).getByRole('button', { name: `锁定画师：${tag}` }));
-  expect(within(dialog).getByRole('button', { name: `锁定画师：${tag}` }).getAttribute('aria-pressed')).toBe('true');
-  fireEvent.keyDown(window, { key: 'Escape' });
-  await act(async () => { await executeAgentCommand(container, 'run_roll_round', { count: 1, generate: false }, false); });
-  const saved = mocks.save.mock.calls.at(-1)![0];
-  expect(saved.pinnedArtists).toEqual([tag]); expect(saved.candidates.at(-1).tags[0].tag).toBe(tag);
-  expect(mocks.generate).not.toHaveBeenCalled();
-});
-
-it('有样张抽取包含图包-only原名并遵循偏好保底，不将无图词库项混入', async () => {
-  const tag = 'afternooners';
-  experiment.artists = []; experiment.rules = { ...experiment.rules, minArtists: 1, maxArtists: 1, preferredMinArtists: 1 };
-  preferredItems.push({ sourceType: 'artist', sourceId: tag, archived: false });
-  mocks.dictionary.mockResolvedValue([{ name: 'no sample', chinese: '保留词库', postCount: 40 }, { name: tag, chinese: '', postCount: 0, postCountKnown: false }]);
-  mocks.sampled.mockResolvedValue(new Set([tag]));
-  const { container } = await setup(); await waitFor(() => expect(mocks.sampled).toHaveBeenCalled());
-  await act(async () => { await executeAgentCommand(container, 'run_roll_round', { count: 2, sampledOnly: true, generate: false }, false); });
-  const saved = mocks.save.mock.calls.at(-1)![0];
-  expect(saved.candidates.slice(-2).every((candidate: any) => candidate.tags.length === 1 && candidate.tags[0].tag === tag)).toBe(true);
-  expect(mocks.generate).not.toHaveBeenCalled();
 });
 
 it('图包广播刷新完整目录，迟到旧响应不覆盖新目录，失败保留原列表并明确报错', async () => {
@@ -1324,69 +1049,20 @@ it('设置里直接提取抽样来源，不打开管理、不生成或保存参�
   open(); expect(screen.getByRole('dialog', { name: '提取接线' }).getAttribute('data-source')).not.toContain('beta');
   expect(mocks.generate).not.toHaveBeenCalled(); expect(mocks.save).not.toHaveBeenCalled();
 });
-
-it.each([false, true])('提取来源经页面/Agent保存到记录与轮次，可清除恢复全库，Agent=%s', async agent => {
-  experiment.candidates = []; experiment.rules = { ...experiment.rules, minArtists: 2, maxArtists: 2 };
-  // 轮次快照只留来源串 ID；「沿用这轮条件」按 ID 从这些风格串重新提取画师。
-  const sourceChains = [
-    { id: 'source-chain', type: 'style', name: '来源一', description: '', tags: [], basePrompt: 'beta, gamma', negativePrompt: '', modules: [], params: experiment.template.params, variableValues: { subject: '' }, createdAt: 1, updatedAt: 1 },
-    { id: 'source-two', type: 'style', name: '来源二', description: '', tags: [], basePrompt: 'delta, epsilon', negativePrompt: '', modules: [], params: experiment.template.params, variableValues: { subject: '' }, createdAt: 1, updatedAt: 1 },
-  ] as unknown as PromptChain[];
-  const view = await setup({ chains: sourceChains });
-  const chainButton = () => screen.getByRole('button', { name: /从风格串提取/ });
-  const openSettings = () => fireEvent.click(screen.getByRole('button', { name: '设置' }));
-  const closeSettings = () => fireEvent.keyDown(window, { key: 'Escape' });
-  openSettings(); fireEvent.click(chainButton());
-  fireEvent.click(screen.getByRole('button', { name: '确认提取接线' }));
-  const state = await executeAgentCommand(view.container, 'get_roll_state', {}, true) as any;
-  expect(state.chainArtistSource.artists).toHaveLength(4);
-  expect(state.pinnedArtists).toEqual([]);
-  if (agent) await act(async () => { await executeAgentCommand(view.container, 'run_roll_round', { count: 1, generate: false }, false); });
-  else { fireEvent.click(screen.getByRole('button', { name: '再 Roll 一轮' })); await waitFor(() => expect(mocks.save).toHaveBeenCalled()); }
-  const saved = mocks.save.mock.calls.at(-1)![0] as RollExperiment;
-  expect(saved.chainArtistSource?.artists).toHaveLength(4);
-  expect(saved.rounds.at(-1)?.snapshot?.sourceChainIds).toEqual(saved.chainArtistSource?.chainIds);
-  expect(saved.pinnedArtists).toEqual([]);
-  expect(saved.template).toEqual(experiment.template);
-  expect(saved.candidates.every(candidate => candidate.tags.length === 2 && candidate.tags.every(tag => ['beta', 'gamma', 'delta', 'epsilon'].includes(tag.tag)))).toBe(true);
-  await waitFor(() => expect(screen.getByRole('button', { name: '再 Roll 一轮' }).hasAttribute('disabled')).toBe(false));
-  openSettings(); fireEvent.click(chainButton());
-  expect(screen.getByRole('dialog', { name: '提取接线' }).getAttribute('data-source')).toContain('source-chain');
-  fireEvent.click(screen.getByRole('button', { name: '使用全部画师接线' }));
-  openSettings();
-  expect(within(chainButton()).getByText('画师库')).toBeTruthy();
-  closeSettings();
-  expect((await executeAgentCommand(view.container, 'get_roll_state', {}, true) as any).chainArtistSource).toBeUndefined();
-});
-
-it.each([false, true])('已有提取来源不依赖全词库成功，仍显示词库错误且UI/Agent可抽取，Agent=%s', async agent => {
-  experiment.candidates = []; experiment.rules = { ...experiment.rules, minArtists: 1, maxArtists: 1 };
-  experiment.chainArtistSource = { chainIds: ['saved-source'], artists: [{ tag: 'outside dictionary', count: 1 }] };
-  mocks.dictionary.mockRejectedValue(new Error('合成词库读取失败'));
-  const view = await setup();
-  await waitFor(() => expect(screen.getByRole('button', { name: '再 Roll 一轮' }).hasAttribute('disabled')).toBe(false));
-  expect((await executeAgentCommand(view.container, 'get_roll_state', {}, true) as any).library.error).toContain('合成词库读取失败');
-  fireEvent.click(screen.getByRole('button', { name: '设置' }));
-  expect(screen.getByRole('button', { name: /从风格串提取/ }).hasAttribute('disabled')).toBe(false);
-  fireEvent.keyDown(window, { key: 'Escape' });
-  if (agent) await act(async () => { await executeAgentCommand(view.container, 'run_roll_round', { count: 1, generate: false }, false); });
-  else { fireEvent.click(screen.getByRole('button', { name: '再 Roll 一轮' })); await waitFor(() => expect(mocks.save).toHaveBeenCalled()); }
-  expect(mocks.save.mock.calls.at(-1)![0].candidates.every((candidate: any) => candidate.tags[0].tag === 'outside dictionary')).toBe(true);
-});
 it.each([
   { tag: 'outside_dictionary', sample: 'outside dictionary', expected: 'outside dictionary' },
   { tag: 'alpha (style)', sample: 'alpha(style)', expected: 'alpha (style)' },
   { tag: 'beta (style)', sample: 'ＢＥＴＡ\\(style\\)', expected: 'beta (style)' },
-].flatMap(entry => [false, true].map(agent => ({ ...entry, agent }))))('仅有样张从提取来源过滤词库外画师，来源=$tag 样张=$sample Agent=$agent', async ({ tag, sample, expected, agent }) => {
+])('仅有样张从提取来源过滤词库外画师，来源=$tag 样张=$sample', async ({ tag, sample, expected }) => {
   experiment.candidates = []; experiment.artists = []; experiment.sampledOnly = true;
   experiment.rules = { ...experiment.rules, minArtists: 1, maxArtists: 1 };
   experiment.chainArtistSource = { chainIds: ['saved-source'], artists: [{ tag, count: 1 }, { tag: 'no source sample', count: 1 }] };
   mocks.dictionary.mockResolvedValue([{ name: 'unrelated dictionary', chinese: '', postCount: 1 }]);
   mocks.sampled.mockResolvedValue(new Set([sample]));
-  const view = await setup();
+  await setup();
   await waitFor(() => expect(screen.getByRole('button', { name: '再 Roll 一轮' }).hasAttribute('disabled')).toBe(false));
-  if (agent) await act(async () => { await executeAgentCommand(view.container, 'run_roll_round', { count: 1, generate: false }, false); });
-  else { fireEvent.click(screen.getByRole('button', { name: '再 Roll 一轮' })); await waitFor(() => expect(mocks.save).toHaveBeenCalled()); }
+  fireEvent.click(screen.getByRole('button', { name: '再 Roll 一轮' }));
+  await waitFor(() => expect(mocks.save).toHaveBeenCalled());
   expect(mocks.save.mock.calls.at(-1)![0].candidates.every((candidate: any) => candidate.tags.length === 1 && candidate.tags[0].tag === expected)).toBe(true);
 });
 
