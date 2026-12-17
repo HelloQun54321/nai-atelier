@@ -37,7 +37,7 @@ import { createUuid } from '../services/id';
 import { vibeService } from '../services/vibeService';
 import { characterReferenceService } from '../services/characterReferenceService';
 import { ReferenceWorkspace } from './reference/ReferenceWorkspace';
-import { buildImageEditMetadataPatch, buildPromptFragmentPatch, canSaveLabModeToLibrary, placeTagsInCharacterSlot } from '../services/labModeTools';
+import { buildImageEditMetadataPatch, buildPromptFragmentPatch, canSaveLabModeToLibrary, placeCharactersInSlots, placeTagsInCharacterSlot } from '../services/labModeTools';
 import { normalizeVibeSelections } from '../services/vibeUtils';
 import { DEFAULT_GENERATION_MEMORY_PREFERENCES, type GenerationMemoryPreferences, type LabPageLayouts } from '../services/appearancePreferences';
 import { isActiveOpusSubscription, useNovelaiUsage } from '../services/naiUsage';
@@ -2238,18 +2238,71 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         if (data.targetMode === 'text-to-image') {
             updateWorkspace(previous => ({ ...previous, activeMode: 'text-to-image' }));
         }
-        // 外部图库反推后点名要「角色提示词」：空白槽优先，其次新增一位，绝不覆盖已写好的角色或已锁定角色。
+        // 角色库导入 / 外部图库反推点名要「角色提示词」：空白槽优先，其次新增一位，绝不覆盖全局画风或已有/已锁定角色。
         if (data.mode === 'append-character') {
+            const incomingCharacters = Array.isArray(data.params?.characters) ? data.params.characters : [];
+            const useActiveEditDraft = data.targetMode !== 'text-to-image' && Boolean(activeEditOperation && activeEditDraft);
+            const targetParams = useActiveEditDraft ? activeEditDraft!.params : params;
+            const targetLocks = useActiveEditDraft ? activeEditDraft!.locks : textToImageLocks;
+            const targetMaxCharacters = getRuntimeNaiModelInfo(
+                targetParams.model,
+                naiRuntimeConfig || DEFAULT_NAI_RUNTIME,
+            ).maxCharacters;
+
+            if (incomingCharacters.length > 0) {
+                const placed = placeCharactersInSlots(
+                    targetParams.characters || [],
+                    incomingCharacters,
+                    targetMaxCharacters,
+                    current => createBlankLabCharacter(current),
+                );
+                if (placed.addedCount === 0) {
+                    if (countLockedCharacters(targetParams.characters) > 0 && (targetParams.characters || []).length >= targetMaxCharacters) {
+                        notify('角色槽位已满且存在锁定角色，未加入新角色');
+                    } else {
+                        notify(t('当前模型最多支持 {0} 个角色提示词，未加入新角色', [targetMaxCharacters]));
+                    }
+                    return;
+                }
+                const nextParams: NAIParams = {
+                    ...targetParams,
+                    characters: placed.characters,
+                    ...(data.params?.useCoords === false && !targetLocks?.params ? { useCoords: false } : {}),
+                };
+                if (useActiveEditDraft) {
+                    updateEditDraft(activeEditOperation!, { params: nextParams });
+                } else {
+                    setParams(nextParams);
+                    markChange();
+                }
+                if (placed.addedCount === 1 && placed.skippedCount === 0) {
+                    const slotIndex = placed.filledSlots[0];
+                    const name = placed.characters[slotIndex]?.name?.trim();
+                    notify(name
+                        ? t('已将「{0}」加入角色 {1}', [name, slotIndex + 1])
+                        : t('已将角色加入角色 {0}', [slotIndex + 1]));
+                } else if (placed.skippedCount > 0) {
+                    notify(t('已将 {0} 个角色加入独立角色槽（{1} 个超出当前模型上限未加入）', [placed.addedCount, placed.skippedCount]));
+                } else {
+                    notify(t('已将 {0} 个角色加入独立角色槽', [placed.addedCount]));
+                }
+                return;
+            }
+
             const tags = (data.prompt || '').trim();
             if (!tags) return;
             const tagCount = tags.split(',').filter(Boolean).length;
-            const placed = placeTagsInCharacterSlot(params.characters || [], tags, activeModelInfo.maxCharacters, () => createBlankLabCharacter(params.characters || []));
+            const placed = placeTagsInCharacterSlot(targetParams.characters || [], tags, targetMaxCharacters, () => createBlankLabCharacter(targetParams.characters || []));
             if (placed.slot < 0) {
-                if (countLockedCharacters(params.characters) > 0) notify('所有角色槽位均已锁定，无法追加标签');
+                if (countLockedCharacters(targetParams.characters) > 0) notify('所有角色槽位均已锁定，无法追加标签');
                 return;
             }
-            setParams({ ...params, characters: placed.characters });
-            markChange();
+            if (useActiveEditDraft) {
+                updateEditDraft(activeEditOperation!, { params: { ...targetParams, characters: placed.characters } });
+            } else {
+                setParams({ ...targetParams, characters: placed.characters });
+                markChange();
+            }
             notify(placed.created
                 ? t('已把 {0} 个 Tag 加进新的角色 {1}', [tagCount, placed.slot + 1])
                 : t('已把 {0} 个 Tag 追加到角色 {1} 的提示词', [tagCount, placed.slot + 1]));

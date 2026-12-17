@@ -592,11 +592,37 @@ it('角色送往独立槽位时默认 AI 构图，目录不强制站位', async 
   fireEvent.click(await screen.findByTestId(`cover-${fixtures.characters[1].name}`));
   fireEvent.click(screen.getByRole('button', { name: '导入实验室' }));
   const imported = JSON.parse(sessionStorage.getItem(IMPORT_SESSION_KEY)!);
+  expect(imported.mode).toBe('append-character');
   expect(imported.params.useCoords).toBe(false);
   expect(imported.params.characters.map((character: { prompt: string; x: number; y: number }) => ({ prompt: character.prompt, x: character.x, y: character.y })))
     .toEqual(fixtures.characters.map(character => ({ prompt: character.name, x: 0.5, y: 0.5 })));
   expect(view.navigate).toHaveBeenCalledOnce();
   expect(startGenerationJob).not.toHaveBeenCalled();
+});
+
+it('角色详情页点击「导入实验室」走独立角色槽通道，携带名称与专属负面而不覆盖全局参数', async () => {
+  const customWithCover = {
+    ...custom,
+    previewImage: '/synthetic-custom-cover.webp',
+    basePrompt: 'silver hair, red eyes',
+    negativePrompt: 'bad anatomy',
+  };
+  const view = renderLibrary('character', 1280, [customWithCover]);
+  const card = await screen.findByRole('button', { name: `选择角色：${customWithCover.name}` });
+  fireEvent.click(card.querySelector('button.h-full.w-full')!);
+  fireEvent.click(screen.getByRole('button', { name: '导入实验室' }));
+  const imported = JSON.parse(sessionStorage.getItem(IMPORT_SESSION_KEY)!);
+  expect(imported.mode).toBe('append-character');
+  expect(imported.params.characters).toHaveLength(1);
+  expect(imported.params.characters[0]).toMatchObject({
+    name: customWithCover.name,
+    prompt: 'silver hair, red eyes',
+    negativePrompt: 'bad anatomy',
+    x: 0.5,
+    y: 0.5,
+  });
+  expect(imported.params.steps).toBeUndefined();
+  expect(view.navigate).toHaveBeenCalledOnce();
 });
 
 it('自定义角色卡片铅笔编辑正负提示词，不显示文字编辑或切入工作台', async () => {

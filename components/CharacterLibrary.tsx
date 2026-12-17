@@ -8,6 +8,7 @@ import { appearanceScrollBehavior } from '../services/appearancePreferences';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NAIParams, PromptChain } from '../types';
 import { compilePrompt } from '../services/promptUtils';
+import { characterSlotFromLibraryChain } from '../services/promptLibraryEntries';
 import { compareLibraryTags } from '../services/tagLibrary';
 import { drawLibraryIndices } from '../services/libraryRandom';
 import { IMPORT_SESSION_KEY } from '../services/metadataService';
@@ -694,12 +695,35 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
     notify(card.chain ? '完整角色提示词已复制' : '角色 Tag 已复制');
   };
 
-  const sendToPlayground = (card: CharacterCard) => {
-    const chain = card.chain;
-    sessionStorage.setItem(IMPORT_SESSION_KEY, JSON.stringify({
+  const buildCharacterSlot = (card: CharacterCard) => {
+    if (card.chain) {
+      const slot = characterSlotFromLibraryChain(card.chain);
+      return {
+        ...slot,
+        name: card.name || slot.name,
+        x: 0.5,
+        y: 0.5,
+      };
+    }
+    return {
+      name: card.name,
       prompt: cardPromptText(card),
-      negativePrompt: chain?.negativePrompt || '',
-      params: chain?.params || DEFAULT_PARAMS,
+      negativePrompt: '',
+      x: 0.5,
+      y: 0.5,
+    };
+  };
+
+  /** 送往实验室独立角色槽（保留当前全局画风、参数与已锁定角色）。 */
+  const sendToPlayground = (card: CharacterCard) => {
+    const slot = buildCharacterSlot(card);
+    sessionStorage.setItem(IMPORT_SESSION_KEY, JSON.stringify({
+      mode: 'append-character',
+      prompt: slot.prompt || cardPromptText(card),
+      negativePrompt: slot.negativePrompt || '',
+      params: {
+        characters: [{ id: createUuid(), ...slot }],
+      },
     }));
     onNavigateToPlayground();
   };
@@ -742,24 +766,20 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
     notify(`已复制 ${selectedCards.length} 个角色提示词`);
   };
 
-  /** 选中角色送往独立槽位，默认交给 AI 构图；手动站位在实验室设置。 */
+  /** 选中角色送往独立槽位，默认交给 AI 构图且保留当前全局画风；手动站位在实验室设置。 */
   const importAllSelected = () => {
     if (selectedCards.length === 0) return;
     const count = selectedCards.length;
     const characters = selectedCards.map((card, idx) => ({
       id: `char-${Date.now()}-${idx}`,
-      prompt: cardPromptText(card),
-      negativePrompt: card.chain?.negativePrompt || '',
-      x: 0.5,
-      y: 0.5,
+      ...buildCharacterSlot(card),
     }));
 
-    const firstChain = selectedCards.find(card => card.chain)?.chain;
     sessionStorage.setItem(IMPORT_SESSION_KEY, JSON.stringify({
+      mode: 'append-character',
       prompt: '',
-      negativePrompt: firstChain?.negativePrompt || '',
+      negativePrompt: '',
       params: {
-        ...(firstChain?.params || DEFAULT_PARAMS),
         characters,
         useCoords: false,
       },
