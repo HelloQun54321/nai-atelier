@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChainEditorCharacters, type ChainEditorCharactersProps } from '../../../components/chain/ChainEditorCharacters';
 import { DEFAULT_LAB_PAGE_LAYOUTS } from '../../../services/appearancePreferences';
-import type { NAIParams } from '../../../types';
+import type { NAIParams, PromptChain } from '../../../types';
 import * as PromptLibraryAccess from '../../../components/PromptLibraryAccess';
 import { PromptLibraryContext } from '../../../components/PromptLibraryAccess';
 
@@ -115,12 +115,12 @@ describe('共用角色编辑器', () => {
     openLibrary();
     expect(random.mock.calls.some(([props]) => props.roleId === 'a' && JSON.stringify(props.purposes) === JSON.stringify(purposes))).toBe(true);
     expect(document.querySelector('[aria-label="random-a"]')?.closest('[role="dialog"]')).toBeTruthy();
-    fireEvent.click(within(screen.getByRole('dialog', { name: '使用提示词' })).getByRole('button', { name: '关闭' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: '从角色库取用' })).getByRole('button', { name: '关闭' }));
     const switch2 = screen.getAllByRole('button', { name: /角色 2/ }).find(node => node.hasAttribute('aria-pressed'))!;
     fireEvent.click(switch2);
     openLibrary();
     expect(random.mock.calls.some(([props]) => props.roleId === 'b' && JSON.stringify(props.purposes) === JSON.stringify(purposes))).toBe(true);
-    fireEvent.click(within(screen.getByRole('dialog', { name: '使用提示词' })).getByRole('button', { name: '关闭' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: '从角色库取用' })).getByRole('button', { name: '关闭' }));
     fireEvent.keyDown(switch2, { key: 'ArrowLeft', altKey: true });
     // 重排后原角色 a 仍保留固化默认名「角色 1」（现位于第 2 槽）
     selectCharacter(/角色 1/);
@@ -163,12 +163,84 @@ describe('共用角色编辑器', () => {
     expect(screen.queryByRole('switch', { name: '启用角色 1' })).toBeNull();
   });
 
-  it('角色卡从库取用打开统一取用弹层，关闭后回到角色编辑器', () => {
-    render(<Harness library={{ showCharacterReference: true }} />);
+  it('角色卡从角色库取用直接列出自定义角色，一键填入名称与正负提示词，Esc 关闭；组合入口另开提示词组合', () => {
+    const customCharacter: PromptChain = {
+      id: 'char-alice',
+      userId: 'owner',
+      type: 'character',
+      name: '爱丽丝',
+      description: '金发少女',
+      tags: ['原创'],
+      basePrompt: 'blonde hair, blue dress',
+      negativePrompt: 'lowres, bad hands',
+      modules: [],
+      params: { ...initial, characters: [] },
+      variableValues: { subject: 'holding tea cup' },
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const styleChain: PromptChain = {
+      ...customCharacter,
+      id: 'style-1',
+      type: 'style',
+      name: '油画风格',
+      basePrompt: 'oil painting',
+    };
+    render(<Harness library={{ showCharacterReference: true, allChains: [customCharacter, styleChain] }} />);
     openLibrary();
-    expect(screen.getByRole('dialog', { name: '使用提示词' })).toBeTruthy();
+    const dialog = screen.getByRole('dialog', { name: '从角色库取用' });
+    expect(within(dialog).getByRole('button', { name: /爱丽丝/ })).toBeTruthy();
+    expect(within(dialog).queryByText('油画风格')).toBeNull();
+    fireEvent.change(within(dialog).getByRole('searchbox', { name: '搜索角色库角色' }), { target: { value: '金发' } });
+    expect(within(dialog).getByRole('button', { name: /爱丽丝/ })).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: /爱丽丝/ }));
+    expect(screen.queryByRole('dialog', { name: '从角色库取用' })).toBeNull();
+    expect(draft().characters?.[0]).toMatchObject({
+      id: 'a',
+      name: '爱丽丝',
+      prompt: 'blonde hair, blue dress, holding tea cup',
+      negativePrompt: 'lowres, bad hands',
+      x: 0.223,
+      y: 0.887,
+    });
+    expect(draft().characters?.[1]).toEqual(initial.characters![1]);
+
+    openLibrary();
+    expect(screen.getByRole('dialog', { name: '从角色库取用' })).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: '从角色库取用' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '用组合填充角色' }));
+    expect(within(screen.getByRole('dialog', { name: '使用提示词' })).getByText('角色组合')).toBeTruthy();
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: '使用提示词' })).toBeNull();
+  });
+
+  it('无角色时整段模式也支持直接从角色库取用并创建角色槽', () => {
+    const customCharacter: PromptChain = {
+      id: 'char-miku',
+      userId: 'owner',
+      type: 'character',
+      name: '初音',
+      description: '',
+      tags: [],
+      basePrompt: 'twintails, aqua hair',
+      negativePrompt: 'short hair',
+      modules: [],
+      params: { ...initial, characters: [] },
+      variableValues: { subject: '' },
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    render(<Harness initialParams={{ ...initial, characters: [] }} library={{ showCharacterReference: true, allChains: [customCharacter] }} />);
+    fireEvent.click(screen.getByRole('button', { name: '从角色库取用' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: '从角色库取用' })).getByRole('button', { name: /初音/ }));
+    expect(draft().characters).toHaveLength(1);
+    expect(draft().characters?.[0]).toMatchObject({
+      name: '初音',
+      prompt: 'twintails, aqua hair',
+      negativePrompt: 'short hair',
+    });
   });
 
   it('完整角色原文框默认可跟随内容且无高度把手，动态目录正负词合并显示', () => {
@@ -221,7 +293,7 @@ describe('共用角色编辑器', () => {
     const onContentRollForRole = vi.fn();
     render(<Harness onContentRollForRole={onContentRollForRole} library={{ showCharacterReference: true }} />);
     openLibrary();
-    expect(within(screen.getByRole('dialog', { name: '使用提示词' })).getByRole('button', { name: 'random-a' })).toBeTruthy();
+    expect(within(screen.getByRole('dialog', { name: '从角色库取用' })).getByRole('button', { name: 'random-a' })).toBeTruthy();
     cleanup();
     render(<Harness canEdit={false} library={{ showCharacterReference: true }} />);
     expect((screen.getByRole('button', { name: '从角色库取用' }) as HTMLButtonElement).disabled).toBe(true);

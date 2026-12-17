@@ -2,17 +2,16 @@ import { promptPurposeLabel, type PromptPurposeId } from '../../services/promptP
 import { t, useLanguage } from '../../services/i18n';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeftRight, BookmarkPlus, ChevronDown, ChevronRight, Library, Lock, LockOpen, MoreVertical, Trash2, UserRound, UserRoundSearch, X } from 'lucide-react';
+import { ArrowLeftRight, BookmarkPlus, ChevronDown, ChevronRight, Library, Lock, LockOpen, MoreVertical, Trash2, UserRoundSearch, X } from 'lucide-react';
 import { TagAutocompleteTextarea } from '../TagAutocompleteTextarea';
 import { PromptLibraryChooser, PromptLibraryFieldActions, PromptLibraryRandomButton } from '../PromptLibraryAccess';
 import { CharacterPositionStage } from './CharacterPositionStage';
 import { CharacterSlotHeader } from './CharacterSlotHeader';
+import { CharacterLibraryPickerDialog } from './CharacterLibraryPickerDialog';
 import { ImagePreviewPortal } from '../ImagePreviewPortal';
-import { SmartImage } from '../SmartImage';
-import { IconButton, InlineSpinner, PageSpinner, ToolbarSearch } from '../DesignSystem';
-import { useModalA11y } from '../useModalA11y';
-import { compilePrompt, getEditableGlobalNegative } from '../../services/promptUtils';
-import { characterSlotFromLibraryChain } from '../../services/promptLibraryEntries';
+import { IconButton } from '../DesignSystem';
+import { isTopmostModal, useModalA11y } from '../useModalA11y';
+import { getEditableGlobalNegative } from '../../services/promptUtils';
 import { compileCharacterContent, getCharacterSectionKeys, hasCharacterSections, reorderCharacter } from '../../services/characterPrompts';
 import { applyManualInteractionAttribution, classifyInteractionMode, extractInteractionActionTag, type InteractionAttributionMode } from '../../services/contentRollInteraction';
 import { resolveManualCharacterNamePatch } from '../../services/characterAutoName';
@@ -214,46 +213,33 @@ function ZonePane({ zone, sections, layout, disabled, tagAssist, focusedId, onFo
   </section>;
 }
 
-function CharacterLibraryDialog({ action, chains, chainsLoading, chainsError, onRetryChains, onSaveCharacter, onClose, onApply, onRandom, randomDisabled }: {
-  action: { kind: 'save'; character: CharacterParams } | { kind: 'reference'; index: number };
-  chains: PromptChain[]; chainsLoading?: boolean; chainsError?: string; onRetryChains?: () => void;
+function SaveCharacterDialog({ character, onSaveCharacter, onClose }: {
+  character: CharacterParams;
   onSaveCharacter?: (character: CharacterParams, name: string) => Promise<void>;
   onClose: () => void;
-  onApply: (index: number, character: Pick<CharacterParams, 'prompt' | 'negativePrompt' | 'name' | 'sections' | 'sectionNegatives' | 'sectionMeta'>) => void;
-  onRandom?: () => void;
-  randomDisabled?: boolean;
 }) {
   useLanguage();
   const [name, setName] = useState('');
-  const [query, setQuery] = useState('');
   const [saving, setSaving] = useState(false);
   const ref = useModalA11y<HTMLDivElement>(true);
-  const characters = chains.filter(item => item.type === 'character');
-  const needle = query.trim().toLocaleLowerCase();
-  const shown = characters.filter(item => !needle || [item.name, item.description, item.basePrompt, item.negativePrompt, ...(item.tags || [])].join(' ').toLocaleLowerCase().includes(needle));
-  const showRandom = action.kind === 'reference' && action.index >= 0 && Boolean(onRandom);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !saving && !event.defaultPrevented && isTopmostModal(ref.current)) {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose, saving, ref]);
   return <ImagePreviewPortal><div className="ui-backdrop-enter fixed inset-0 z-[1250] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm" onMouseDown={event => { if (event.target === event.currentTarget && !saving) onClose(); }}>
-    <div ref={ref} role="dialog" aria-modal="true" aria-label={t(action.kind === 'save' ? '收录到角色库' : '从角色库取用')} className="appearance-panel ui-modal-enter max-h-[min(80dvh,36rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-gray-200 bg-white p-5 shadow-2xl dark:border-gray-800 dark:bg-gray-900" onClick={event => event.stopPropagation()}>
-      {action.kind === 'save' ? <form onSubmit={event => { event.preventDefault(); if (!onSaveCharacter || !name.trim() || saving) return; setSaving(true); void onSaveCharacter(action.character, name.trim()).then(onClose).finally(() => setSaving(false)); }}>
+    <div ref={ref} role="dialog" aria-modal="true" aria-label={t('收录到角色库')} className="appearance-panel ui-modal-enter max-h-[min(80dvh,36rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-gray-200 bg-white p-5 shadow-2xl dark:border-gray-800 dark:bg-gray-900" onClick={event => event.stopPropagation()}>
+      <form onSubmit={event => { event.preventDefault(); if (!onSaveCharacter || !name.trim() || saving) return; setSaving(true); void onSaveCharacter(character, name.trim()).then(onClose).finally(() => setSaving(false)); }}>
         <h2 className="text-base font-bold">{t('收录到角色库')}</h2>
         <label className="mt-4 block text-xs font-semibold text-gray-500">{t('角色名称')}<input autoFocus value={name} disabled={saving} onChange={event => setName(event.target.value)} placeholder={t('输入角色名称')} className="mt-1.5 h-11 w-full rounded-xl border border-gray-200 bg-white px-3 text-sm dark:border-gray-700 dark:bg-gray-800" /></label>
         <div className="mt-5 flex justify-end gap-2"><button type="button" disabled={saving} onClick={onClose} className="mobile-touch rounded-xl px-4 text-sm text-gray-500">{t('取消')}</button><button type="submit" disabled={!name.trim() || saving} className="mobile-touch rounded-xl bg-emerald-700 px-4 text-sm font-bold text-white disabled:opacity-40">{saving ? t('正在保存…') : t('保存')}</button></div>
-      </form> : <>
-        <div className="mb-3 flex items-center justify-between"><h2 className="text-base font-bold">{t('从角色库取用')}</h2><button type="button" onClick={onClose} className="mobile-touch rounded px-2 py-1 text-gray-500">{t('关闭')}</button></div>
-        {showRandom && <div className="mb-3">
-          <button type="button" disabled={randomDisabled} className="mobile-touch inline-flex items-center gap-1.5 rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-40 dark:border-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-200" onClick={() => { onRandom?.(); onClose(); }}>{t('随机搭配')}</button>
-        </div>}
-        <p className="mb-2 text-xs font-semibold text-gray-500">{t('点选已有角色')}</p>
-        <ToolbarSearch autoFocus aria-label={t('搜索角色库角色')} placeholder={t('搜索角色名称、标签或提示词')} value={query} onChange={event => setQuery(event.target.value)} containerClassName="mb-3 md:max-w-none!" />
-        <div className="space-y-2">{shown.map(item => <button key={item.id} type="button" onClick={() => { onApply(action.index, characterSlotFromLibraryChain(item)); onClose(); }} className="mobile-touch flex w-full items-center gap-3 rounded-xl border border-gray-200 p-2 text-left hover:border-indigo-400 dark:border-gray-700 dark:hover:border-indigo-500">
-          {item.previewImage ? <SmartImage src={item.previewImage} alt="" containerClassName="relative h-12 w-12 flex-none overflow-hidden rounded-lg bg-gray-100 dark:bg-gray-800" className="h-full w-full object-cover" /> : <span className="flex h-12 w-12 flex-none items-center justify-center rounded-lg bg-gray-100 text-gray-500 dark:bg-gray-800"><UserRound className="h-5 w-5" /></span>}
-          <span className="min-w-0"><b className="block truncate text-sm">{item.name}</b><span className="block truncate text-xs text-gray-500">{compilePrompt(item, item.variableValues?.subject || '')}</span></span>
-        </button>)}</div>
-        {chainsLoading && (characters.length ? <InlineSpinner className="w-full py-4" /> : <PageSpinner fill={false} className="py-8" />)}
-        {!chainsLoading && chainsError && <div role="alert" className="flex items-center justify-center gap-3 py-4 text-sm text-red-600">{t(chainsError)}{onRetryChains && <button type="button" onClick={onRetryChains} className="mobile-touch rounded border border-current px-3 py-1">{t('重试')}</button>}</div>}
-        {!chainsLoading && !chainsError && characters.length === 0 && <p className="py-10 text-center text-sm text-gray-500">{t('角色库中暂无自定义角色')}</p>}
-        {!chainsLoading && !chainsError && characters.length > 0 && shown.length === 0 && <p className="py-10 text-center text-sm text-gray-500">{t('没有匹配的角色')}</p>}
-      </>}
+      </form>
     </div>
   </div></ImagePreviewPortal>;
 }
@@ -731,15 +717,44 @@ export function LabCategoryMode({ tab, base, negative, sections, layout, charact
         )}
       </article>
 
-      {libraryAction && characterTools && <CharacterLibraryDialog action={libraryAction} chains={characterTools.chains} chainsLoading={characterTools.chainsLoading} chainsError={characterTools.chainsError} onRetryChains={characterTools.onRetryChains} onSaveCharacter={characterTools.onSaveCharacter} onClose={() => setLibraryAction(null)} onRandom={libraryAction.kind === 'reference' && libraryAction.index >= 0 ? () => {
-        document.querySelector(`[data-character-random="${characters[libraryAction.index]?.id}"] button`)?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-      } : undefined} randomDisabled={disabled} onApply={(index, next) => {
-        if (index < 0) {
-          const id = createUuid();
-          characterTools.setParams({ ...characterTools.params, characters: [...(characterTools.params.characters || []), { id, ...next, x: 0.5, y: 0.5 }] });
-          setActiveCharacterId(id);
-        } else onUpdateCharacter(index, next);
-      }} />}
+      {libraryAction?.kind === 'save' && characterTools && (
+        <SaveCharacterDialog
+          character={libraryAction.character}
+          onSaveCharacter={characterTools.onSaveCharacter}
+          onClose={() => setLibraryAction(null)}
+        />
+      )}
+      {libraryAction?.kind === 'reference' && characterTools && (
+        <CharacterLibraryPickerDialog
+          chains={characterTools.chains}
+          chainsLoading={characterTools.chainsLoading}
+          chainsError={characterTools.chainsError}
+          onRetryChains={characterTools.onRetryChains}
+          onClose={() => setLibraryAction(null)}
+          randomAction={libraryAction.index >= 0 ? (
+            <button
+              type="button"
+              disabled={disabled}
+              className="mobile-touch inline-flex items-center gap-1.5 rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-40 dark:border-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-200"
+              onClick={() => {
+                document.querySelector(`[data-character-random="${characters[libraryAction.index]?.id}"] button`)?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+                setLibraryAction(null);
+              }}
+            >
+              {t('随机搭配')}
+            </button>
+          ) : undefined}
+          onSelect={next => {
+            if (libraryAction.index < 0) {
+              const id = createUuid();
+              characterTools.setParams({ ...characterTools.params, characters: [...(characterTools.params.characters || []), { id, ...next, x: 0.5, y: 0.5 }] });
+              setActiveCharacterId(id);
+            } else {
+              onUpdateCharacter(libraryAction.index, next);
+            }
+          }}
+        />
+      )}
       {comboRoleId && <PromptLibraryChooser value="" onText={() => {}} field={{ roleId: comboRoleId, lockedSection: 'saved', targetScope: 'character' }} onClose={() => setComboRoleId('')} />}
     </section>}
 
