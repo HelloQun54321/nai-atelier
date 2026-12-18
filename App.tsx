@@ -403,7 +403,17 @@ const App = () => {
           next.add(makeEditTabId(scope));
         }
       }
-      setGeneratingTabIds(next);
+      // 内容未变时保留原 Set 引用，避免流式预览逐帧广播触发整棵 App 重渲染。
+      setGeneratingTabIds(prev => {
+        if (prev.size === next.size) {
+          let same = true;
+          for (const id of next) {
+            if (!prev.has(id)) { same = false; break; }
+          }
+          if (same) return prev;
+        }
+        return next;
+      });
     };
     syncGenerating();
     return subscribeGenerationSeries(syncGenerating);
@@ -1244,13 +1254,13 @@ const App = () => {
     void handleNavigate('roll');
   };
 
-  const handleUpdatePlaygroundChain = async (id: string, updates: Partial<PromptChain>) => {
+  const handleUpdatePlaygroundChain = useCallback(async (id: string, updates: Partial<PromptChain>) => {
     setPlaygroundChains(prev => {
       const existing = prev[id];
       if (!existing) return prev;
       return { ...prev, [id]: { ...existing, ...updates } };
     });
-  };
+  }, []);
 
   // 按计划更新角色及全局分栏，保留旧正文和撤销快照。
   const handleApplyContentRoll = async (plan: ContentRollApplyPlan): Promise<boolean> => {
@@ -1384,20 +1394,20 @@ const App = () => {
   };
 
   /* 实验室入口固定落点，面板内只选择参与分类。 */
-  const handleContentRollForRole = (index: number) => {
+  const handleContentRollForRole = useCommittedCallback((index: number) => {
     const character = (playgroundChain?.params?.characters || [])[index];
     if (!character) return;
     setContentRollEntryTarget({ mode: 'existing', id: String(character.id) });
     setContentRollOpen(true);
     keepViewMounted('content-library');
     setView('content-library');
-  };
-  const handleContentRollForGlobal = () => {
+  });
+  const handleContentRollForGlobal = useCommittedCallback(() => {
     setContentRollEntryTarget({ mode: 'global' });
     setContentRollOpen(true);
     keepViewMounted('content-library');
     setView('content-library');
-  };
+  });
 
   const handleUndoContentRoll = async (): Promise<boolean> => {
     if (!contentRollUndo) return false;
@@ -1715,14 +1725,14 @@ const App = () => {
   };
 
   const getSelectedChain = () => chains.find(c => c.id === selectedId);
-  const handleReturnFromEditor = () => {
+  const handleReturnFromEditor = useCommittedCallback(() => {
     const selectedChain = getSelectedChain();
     // 传 id 作为 returnTargetId：
     // 1. 确保列表渲染批次（visibleCount）包含该卡片及之前的所有卡片，保证容器拥有足够的高度恢复原滚动位置；
     // 2. useKeepAliveScrollRestore 精确恢复离开前的像素级滚动位置；
     // 3. 若目标卡片仍在视口内则不强制居中，若因排序变动离开视口则由 useRestoreListAnchor 兜底滚回可见范围。
     void handleNavigate(chainLibraryView(selectedChain?.type), selectedChain?.id || selectedId, { refreshData: false });
-  };
+  });
 
   const handleTagAssistEnabledChange = useCallback((enabled: boolean) => {
     setAppearancePreferences(current => ({ ...current, tagAssistEnabled: enabled }));

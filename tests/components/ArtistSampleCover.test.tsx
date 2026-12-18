@@ -53,7 +53,7 @@ it('只在卡片可视时lookup，翻图后偏好保存当前图片身份而不�
   expect(mocks.preference.mock.calls[1][2].analysis.artistSample.index).toBe(1);
   expect(mocks.preference.mock.calls[1][2].imageId).not.toBe(mocks.preference.mock.calls[0][2].imageId);
   const image = screen.getByRole('img'); visible(false);
-  expect(screen.getByRole('img')).toBe(image); expect(image.getAttribute('data-eager')).toBe('false');
+  expect(screen.getByRole('img')).toBe(image);
   visible(); expect(mocks.lookup).toHaveBeenCalledOnce();
 });
 

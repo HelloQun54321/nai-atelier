@@ -164,4 +164,16 @@ describe('工具栏弹层位置与连续操作', () => {
     fireEvent.click(within(panel).getByRole('button', { name: '关闭' }));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
+
+  it('关闭时不执行 children 渲染函数，展开后才渲染内容', () => {
+    const renderChildren = vi.fn((close: () => void) => <button onClick={close}>已展开内容</button>);
+    render(<ToolbarPopover title="惰性筛选">{renderChildren}</ToolbarPopover>);
+    expect(renderChildren).not.toHaveBeenCalled();
+    const trigger = screen.getByRole('button', { name: '筛选' });
+    fireEvent.click(trigger);
+    expect(renderChildren).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '已展开内容' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(renderChildren).toHaveBeenCalledTimes(1);
+  });
 });

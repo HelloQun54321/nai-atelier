@@ -432,12 +432,44 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   useEffect(() => { if (active && experimentId) void refreshHistory(experimentId); }, [active, experimentId, refreshHistory]);
   useEffect(() => localHistory.subscribe(() => { if (selectedExperimentRef.current) void refreshHistory(selectedExperimentRef.current); }), [refreshHistory]);
   useEffect(() => {
+    const isSameSession = (prev: GenerationSeriesSession | null, next: GenerationSeriesSession | null, includeLive: boolean) => {
+      if (prev === next) return true;
+      if (!prev || !next) return false;
+      const sameIdentity = prev.scope === next.scope
+        && prev.token === next.token
+        && prev.key === next.key
+        && prev.state === next.state
+        && prev.stopped === next.stopped
+        && prev.queued === next.queued;
+      if (!includeLive) return sameIdentity;
+      return sameIdentity
+        && prev.stage === next.stage
+        && prev.steps === next.steps
+        && prev.count === next.count
+        && prev.previewVersion === next.previewVersion
+        && prev.preview?.image === next.preview?.image
+        && prev.preview?.step === next.preview?.step
+        && prev.progress.current === next.progress.current
+        && prev.progress.total === next.progress.total
+        && prev.progress.stopping === next.progress.stopping
+        && prev.progress.position === next.progress.position
+        && prev.historyIds.length === next.historyIds.length
+        && prev.cloudQueueTaskId === next.cloudQueueTaskId
+        && prev.connectionError === next.connectionError
+        && prev.accountingFailed === next.accountingFailed
+        && prev.accountingError === next.accountingError
+        && prev.cleanupError === next.cleanupError
+        && prev.awaiting?.cost === next.awaiting?.cost
+        && prev.awaiting?.completedCount === next.awaiting?.completedCount
+        && prev.awaiting?.requestedCount === next.awaiting?.requestedCount;
+    };
     const update = () => {
-      const found = experiments.map(item => getGenerationSeriesSession(rollSourceId(item.id))).find(Boolean);
-      setSession(found ? { ...found } : null);
+      const found = experiments.map(item => getGenerationSeriesSession(rollSourceId(item.id))).find(Boolean) ?? null;
+      // 后台保活时只跟踪会话启停与状态，忽略流式预览帧；切回前台再同步完整快照。
+      setSession(prev => (isSameSession(prev, found, active) ? prev : (found ? { ...found } : null)));
     };
     update(); return subscribeGenerationSeries(update);
-  }, [experiments]);
+  }, [active, experiments]);
   // 重新打开页面先接回可恢复会话：任务还在就恢复小框，服务已重启则留下中断记录。
   useEffect(() => { if (active) void restoreGenerationSeriesSessions(); }, [active]);
 

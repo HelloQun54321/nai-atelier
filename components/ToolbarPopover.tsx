@@ -179,10 +179,10 @@ export const ToolbarPopover: React.FC<{
     window.addEventListener('resize', update);
     return () => window.removeEventListener('resize', update);
   }, [mobile, setOpen]);
-  const content = typeof children === 'function' ? children(close, mobile) : children;
   const countValue = typeof count === 'function' ? count(mobile) : count;
   const triggerActive = active ?? countValue > 0;
   const accessibleLabel = `${t(label)}${countValue > 0 ? ` ${countValue}` : ''}`;
+  // 仅在展开时计算弹层内容，避免列表页大量收起的筛选/设置弹层在父级重渲染时白做 React 工作。
   return <div ref={anchorRef} className={`flex-none ${className}`}>
     {iconOnly ? <IconButton label={accessibleLabel} title={title} tone={iconTone} active={triggerActive} disabled={disabled} onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="dialog" className="relative">
       {icon}
@@ -191,6 +191,8 @@ export const ToolbarPopover: React.FC<{
       {icon}<span className="toolbar-responsive-label hidden md:inline">{t(label)}</span>
       {countValue > 0 && <span aria-hidden="true" data-filter-count={countValue} className="pointer-events-none absolute -right-1 -top-1 flex min-w-4 items-center justify-center rounded-full bg-indigo-600 px-1 text-mini font-bold leading-4 text-white ring-2 ring-white tabular-nums dark:ring-gray-900">{countValue}</span>}
     </ToolbarButton>}
-    {open && (mobile ? <ImagePreviewPortal><MobileBottomSheet open title={title} zIndex={zIndex} onClose={close}>{content}</MobileBottomSheet></ImagePreviewPortal> : <AnchoredToolbarPopover anchorRef={anchorRef} title={title} width={width} above={above} compact={compact} zIndex={zIndex} onClose={close}>{content}</AnchoredToolbarPopover>)}
+    {open && (mobile
+      ? <ImagePreviewPortal><MobileBottomSheet open title={title} zIndex={zIndex} onClose={close}>{typeof children === 'function' ? children(close, mobile) : children}</MobileBottomSheet></ImagePreviewPortal>
+      : <AnchoredToolbarPopover anchorRef={anchorRef} title={title} width={width} above={above} compact={compact} zIndex={zIndex} onClose={close}>{typeof children === 'function' ? children(close, mobile) : children}</AnchoredToolbarPopover>)}
   </div>;
 };

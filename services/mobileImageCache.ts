@@ -13,6 +13,7 @@ const DEFAULT_LIMIT_MB = 100;
 const PRUNE_RATIO = 0.9;
 const ACCESS_FLUSH_DELAY_MS = 5_000;
 const PRUNE_DELAY_MS = 2_000;
+const STATS_FLUSH_DELAY_MS = 400;
 
 export type MediaVariant = 'thumb-160' | 'thumb-240' | 'thumb-320' | 'thumb-480' | 'thumb-640' | 'thumb-960' | 'original';
 export type MediaPreviewTransform = 'artist-sample-padding-v2';
@@ -47,6 +48,9 @@ const pendingAccessUpdates = new Map<string, number>();
 let databasePromise: Promise<IDBDatabase> | null = null;
 let accessFlushTimer: number | null = null;
 let pruneTimer: number | null = null;
+let statsFlushTimer: number | null = null;
+let pendingStats: CacheStats | null = null;
+let statsFlushListenersBound = false;
 let migrationPromise: Promise<void> | null = null;
 let cacheGeneration = 0;
 // 401 广播节流：并发多图同时 401 时只广播一次，避免 LanAccessGate 反复锁屏
@@ -65,6 +69,7 @@ const broadcastLanAccessRequired = () => {
 const emitCacheChanged = () => window.dispatchEvent(new CustomEvent('nai-mobile-cache-changed'));
 
 const readStats = (): CacheStats => {
+  if (pendingStats) return { ...pendingStats };
   try {
     const saved = JSON.parse(localStorage.getItem(STATS_KEY) || '{}') as Partial<CacheStats>;
     return {
@@ -76,7 +81,14 @@ const readStats = (): CacheStats => {
   }
 };
 
-const writeStats = (stats: CacheStats) => {
+export const flushMobileCacheStats = () => {
+  if (statsFlushTimer !== null) {
+    window.clearTimeout(statsFlushTimer);
+    statsFlushTimer = null;
+  }
+  if (!pendingStats) return;
+  const stats = pendingStats;
+  pendingStats = null;
   try {
     localStorage.setItem(STATS_KEY, JSON.stringify({
       count: Math.max(0, Math.round(stats.count)),
@@ -86,6 +98,42 @@ const writeStats = (stats: CacheStats) => {
     // Cache statistics are best-effort and must never block image display.
   }
   emitCacheChanged();
+};
+
+const cancelPendingStats = () => {
+  if (statsFlushTimer !== null) {
+    window.clearTimeout(statsFlushTimer);
+    statsFlushTimer = null;
+  }
+  pendingStats = null;
+};
+
+const bindStatsFlushListeners = () => {
+  if (statsFlushListenersBound || typeof window === 'undefined') return;
+  statsFlushListenersBound = true;
+  window.addEventListener('pagehide', flushMobileCacheStats);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flushMobileCacheStats();
+    });
+  }
+};
+
+const writeStats = (stats: CacheStats, options?: { immediate?: boolean }) => {
+  pendingStats = {
+    count: Math.max(0, Math.round(stats.count)),
+    bytes: Math.max(0, Math.round(stats.bytes)),
+  };
+  if (options?.immediate) {
+    flushMobileCacheStats();
+    return;
+  }
+  bindStatsFlushListeners();
+  if (statsFlushTimer !== null) return;
+  statsFlushTimer = window.setTimeout(() => {
+    statsFlushTimer = null;
+    flushMobileCacheStats();
+  }, STATS_FLUSH_DELAY_MS);
 };
 
 const openCacheDatabase = () => {
@@ -217,7 +265,7 @@ const migrateLegacyMetadata = async () => {
     cursorRequest.onerror = () => reject(cursorRequest.error || new Error('Unable to migrate image cache metadata'));
   })).then(stats => {
     localStorage.setItem(MIGRATION_KEY, '1');
-    writeStats(stats);
+    writeStats(stats, { immediate: true });
   }).finally(() => { migrationPromise = null; });
   return migrationPromise;
 };
@@ -258,7 +306,7 @@ export const refreshMobileCacheMetadata = async () => {
     };
     cursorRequest.onerror = () => reject(cursorRequest.error || new Error('Unable to scan cache metadata'));
   })).catch(() => readStats());
-  writeStats(stats);
+  writeStats(stats, { immediate: true });
   try { localStorage.removeItem(LEGACY_META_KEY); } catch { /* Ignore storage failures. */ }
   return { ...stats, limitMb: getMobileCacheLimitMb() };
 };
@@ -266,6 +314,7 @@ export const refreshMobileCacheMetadata = async () => {
 export const clearMobileThumbnailCache = async () => {
   cacheGeneration++;
   pendingAccessUpdates.clear();
+  cancelPendingStats();
   if ('indexedDB' in window) {
     await runTransaction([THUMBNAIL_STORE, METADATA_STORE], 'readwrite', transaction => {
       transaction.objectStore(THUMBNAIL_STORE).clear();
