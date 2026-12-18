@@ -100,6 +100,8 @@ async function initializeInspirationSchema(db: D1Database) {
     if (!columns.has(statement.split(' ')[5])) await addColumnIfMissing(db, statement);
   }
   await db.prepare('CREATE INDEX IF NOT EXISTS idx_inspirations_board ON inspirations(user_id, board_id, archived, is_pinned, created_at DESC)').run();
+  await db.prepare('CREATE INDEX IF NOT EXISTS idx_inspirations_user_pinned_created ON inspirations(user_id, is_pinned DESC, created_at DESC)').run();
+  await db.prepare('CREATE INDEX IF NOT EXISTS idx_inspirations_pinned_created ON inspirations(is_pinned DESC, created_at DESC)').run();
   await db.prepare('CREATE INDEX IF NOT EXISTS idx_inspirations_source ON inspirations(user_id, source_type, source_id)').run();
   await db.prepare('CREATE INDEX IF NOT EXISTS idx_inspirations_image_key ON inspirations(image_key)').run();
   await db.prepare('CREATE INDEX IF NOT EXISTS idx_inspirations_image_url ON inspirations(image_url)').run();
@@ -226,6 +228,12 @@ export async function ensureLocalHistorySchema(db: D1Database) {
     ON local_generation_history(user_id, external_source, external_id)`).run();
   await db.prepare(`CREATE INDEX IF NOT EXISTS idx_local_history_user_favorite_created
     ON local_generation_history(user_id, is_favorite, created_at DESC)`).run();
+  await db.prepare(`CREATE INDEX IF NOT EXISTS idx_local_history_user_created_id
+    ON local_generation_history(user_id, created_at DESC, id DESC)`).run();
+  await db.prepare(`CREATE INDEX IF NOT EXISTS idx_local_history_user_fav_sort
+    ON local_generation_history(user_id, is_favorite, favorite_at DESC, created_at DESC, id DESC)`).run();
+  await db.prepare(`CREATE INDEX IF NOT EXISTS idx_local_history_user_source_chain
+    ON local_generation_history(user_id, source_chain_id, created_at DESC)`).run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS local_usage_events (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,

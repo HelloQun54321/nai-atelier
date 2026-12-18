@@ -574,6 +574,8 @@ export async function ensureAitagCacheSchema(db: D1Database) {
   await db.prepare('CREATE INDEX IF NOT EXISTS idx_aitag_works_cover_status ON aitag_works(cover_status)').run();
   await db.prepare('CREATE INDEX IF NOT EXISTS idx_aitag_works_cached_at ON aitag_works(cached_at)').run();
   await db.prepare('CREATE INDEX IF NOT EXISTS idx_aitag_works_favorite ON aitag_works(source_sort, is_favorite, favorite_at)').run();
+  await db.prepare('CREATE INDEX IF NOT EXISTS idx_aitag_works_fav_only ON aitag_works(favorite_at DESC) WHERE is_favorite = 1').run();
+  await db.prepare('CREATE INDEX IF NOT EXISTS idx_aitag_works_user_id ON aitag_works(user_id)').run();
   await db.prepare('CREATE INDEX IF NOT EXISTS idx_aitag_details_cached_at ON aitag_work_details(cached_at)').run();
 }
 

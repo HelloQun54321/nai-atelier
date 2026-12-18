@@ -3,7 +3,7 @@ import http from 'node:http';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
-import { createMediaGateway, proxyRequest } from '../../scripts/media-gateway.mjs';
+import { createMediaGateway, matchesIfNoneMatch, proxyRequest } from '../../scripts/media-gateway.mjs';
 
 const PROJECT_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
@@ -81,6 +81,95 @@ test('createMediaGateway 对 dist 静态大 JS/CSS 启用 gzip 压缩与不可�
     if (prevRoot === undefined) delete process.env.NAI_STORAGE_RUNTIME_ROOT;
     else process.env.NAI_STORAGE_RUNTIME_ROOT = prevRoot;
   }
+});
+
+test('proxyRequest 对无 Content-Length 的大 GET/POST JSON 响应启用 gzip，小 JSON 与 SSE 保持透传', async () => {
+  const bigJson = JSON.stringify({ items: Array.from({ length: 160 }, (_, i) => ({ id: `h-${i}`, prompt: 'masterpiece, best quality, detailed lighting' })) });
+  const smallJson = JSON.stringify({ items: [{ id: 'only-1' }] });
+  const sseBody = `data: ${'x'.repeat(5000)}\n\n`;
+  const upstream = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      if (req.url === '/api/local-history/browse-page' && req.method === 'POST') {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.write(bigJson.slice(0, 1200));
+        res.end(bigJson.slice(1200));
+        return;
+      }
+      if (req.url === '/api/aitag/works' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(bigJson);
+        return;
+      }
+      if (req.url === '/api/artists' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(smallJson);
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
+      res.end(sseBody);
+    });
+  });
+  await new Promise(done => upstream.listen(0, '127.0.0.1', done));
+  const upstreamPort = upstream.address().port;
+
+  const proxy = http.createServer((req, res) => {
+    void proxyRequest(req, res, upstreamPort);
+  });
+  await new Promise(done => proxy.listen(0, '127.0.0.1', done));
+  const proxyPort = proxy.address().port;
+
+  try {
+    const rawRequest = (method, path, body = '') => new Promise((resolve, reject) => {
+      const req = http.request({
+        host: '127.0.0.1',
+        port: proxyPort,
+        path,
+        method,
+        headers: { 'Accept-Encoding': 'gzip', ...(body ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } : {}) },
+      }, res => {
+        const chunks = [];
+        res.on('data', chunk => chunks.push(chunk));
+        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+      });
+      req.on('error', reject);
+      if (body) req.write(body);
+      req.end();
+    });
+
+    const postRes = await rawRequest('POST', '/api/local-history/browse-page', JSON.stringify({ ids: ['h-0'] }));
+    assert.equal(postRes.status, 200);
+    assert.equal(postRes.headers['content-encoding'], 'gzip');
+    assert.match(String(postRes.headers.vary || ''), /Accept-Encoding/i);
+    assert.equal(gunzipSync(postRes.body).toString('utf8'), bigJson);
+
+    const getRes = await rawRequest('GET', '/api/aitag/works');
+    assert.equal(getRes.status, 200);
+    assert.equal(getRes.headers['content-encoding'], 'gzip');
+    assert.equal(gunzipSync(getRes.body).toString('utf8'), bigJson);
+
+    const smallRes = await rawRequest('GET', '/api/artists');
+    assert.equal(smallRes.status, 200);
+    assert.equal(smallRes.headers['content-encoding'], undefined);
+    assert.equal(smallRes.body.toString('utf8'), smallJson);
+
+    const sseRes = await rawRequest('GET', '/api/events');
+    assert.equal(sseRes.status, 200);
+    assert.equal(sseRes.headers['content-encoding'], undefined);
+    assert.equal(sseRes.body.toString('utf8'), sseBody);
+  } finally {
+    await new Promise(done => proxy.close(done));
+    await new Promise(done => upstream.close(done));
+  }
+});
+
+test('matchesIfNoneMatch 支持弱 ETag 与逗号分隔多值列表', () => {
+  assert.equal(matchesIfNoneMatch('"nai-abc"', '"nai-abc"'), true);
+  assert.equal(matchesIfNoneMatch('W/"nai-abc"', '"nai-abc"'), true);
+  assert.equal(matchesIfNoneMatch('"other", W/"nai-abc", "third"', '"nai-abc"'), true);
+  assert.equal(matchesIfNoneMatch('"other"', 'W/"nai-abc"'), false);
+  assert.equal(matchesIfNoneMatch('*', '"nai-abc"'), true);
+  assert.equal(matchesIfNoneMatch('', '"nai-abc"'), false);
 });
 
 test('proxyRequest 上游首字节响应头超时后自动销毁并返回 504，不永久挂死', async () => {

@@ -158,6 +158,9 @@ export class ThumbnailCache {
     this.writeTimer = null;
     this.firstPendingWriteAt = 0;
     this.indexWritePromise = Promise.resolve();
+    this.pruneTimer = null;
+    this.prunePromise = null;
+    this.pruneDirty = false;
   }
 
   recomputeAccounting() {
@@ -317,17 +320,70 @@ export class ThumbnailCache {
     this.writeTimer.unref?.();
   }
 
-  async withJobSlot(task, priority = 0) {
+  async withJobSlot(task, priority = 0, signal) {
+    const createAbortError = () => signal?.reason ?? new DOMException('Aborted', 'AbortError');
+    if (signal?.aborted) throw createAbortError();
+    const wakeNext = () => {
+      while (this.jobQueue.length) {
+        const next = this.jobQueue.shift();
+        if (next.settled) continue;
+        next.cleanup();
+        next.resolve();
+        return;
+      }
+    };
     // 循环等待而非一次判断：被唤醒者恢复执行前，并发的早到调用可能已把槽位占满，
-    // 单次 if 会短暂突破并发上限（sharp 内存尖峰）
+    // 单次 if 会短暂突破并发上限（sharp 内存尖峰）；已取消的排队请求直接移出队列，不占槽位。
     while (this.activeJobs >= this.concurrency) {
-      await new Promise(resolve => { this.jobQueue.push({ resolve, priority }); this.jobQueue.sort((a, b) => a.priority - b.priority); });
+      if (signal?.aborted) throw createAbortError();
+      await new Promise((resolve, reject) => {
+        const waiter = { resolve, reject, priority, settled: false, cleanup: () => {} };
+        const onAbort = () => {
+          if (waiter.settled) return;
+          waiter.settled = true;
+          const index = this.jobQueue.indexOf(waiter);
+          if (index >= 0) this.jobQueue.splice(index, 1);
+          reject(createAbortError());
+        };
+        waiter.cleanup = () => {
+          waiter.settled = true;
+          signal?.removeEventListener('abort', onAbort);
+        };
+        this.jobQueue.push(waiter);
+        this.jobQueue.sort((a, b) => a.priority - b.priority);
+        signal?.addEventListener('abort', onAbort, { once: true });
+      });
+      if (signal?.aborted) {
+        wakeNext();
+        throw createAbortError();
+      }
     }
     this.activeJobs++;
     try { return await task(); } finally {
       this.activeJobs--;
-      this.jobQueue.shift()?.resolve();
+      wakeNext();
     }
+  }
+
+  /** 将超限淘汰移出实时缩略图槽位，合并到后台定时任务执行，避免清理阻塞并发出图。 */
+  schedulePrune(delayMs = 1500) {
+    if (this.pinnedBytes <= PIN_CACHE_LIMIT && this.totalBytes <= CACHE_LIMIT) return;
+    this.pruneDirty = true;
+    if (this.pruneTimer || this.prunePromise) return;
+    this.pruneTimer = setTimeout(() => {
+      this.pruneTimer = null;
+      this.runBackgroundPrune();
+    }, delayMs);
+    this.pruneTimer.unref?.();
+  }
+
+  runBackgroundPrune() {
+    if (!this.pruneDirty || this.prunePromise) return;
+    this.pruneDirty = false;
+    this.prunePromise = this.prune().catch(() => {}).finally(() => {
+      this.prunePromise = null;
+      if (this.pruneDirty) this.schedulePrune(200);
+    });
   }
 
   async prune() {
@@ -399,11 +455,13 @@ export class ThumbnailCache {
     this.setEntry(key, { file, size: buffer.length, accessedAt: Date.now(), source, variant, pinned });
     this.putHotThumbnail(key, buffer);
     this.scheduleIndexWrite();
-    await this.prune();
+    this.schedulePrune();
     return { etag: `"nai-${key}"` };
   }
 
-  async get(source, variant, loadOriginal, { pinned = false, priority = 0, previewTransform = '' } = {}) {
+  async get(source, variant, loadOriginal, { pinned = false, priority = 0, previewTransform = '', signal } = {}) {
+    const createAbortError = () => signal?.reason ?? new DOMException('Aborted', 'AbortError');
+    if (signal?.aborted) throw createAbortError();
     const key = this.keyFor(source, variant, previewTransform);
     const existing = this.entries[key];
     if (existing) {
@@ -418,6 +476,7 @@ export class ThumbnailCache {
       }
       try {
         const buffer = await readFile(join(CACHE_DIR, existing.file));
+        if (signal?.aborted) throw createAbortError();
         existing.accessedAt = Date.now();
         this.putHotThumbnail(key, buffer);
         // 请求标记为固定保留时升级该条目的 pinned 状态（封面图不再被 LRU 淘汰）。
@@ -426,35 +485,72 @@ export class ThumbnailCache {
           this.scheduleIndexWrite();
         }
         return { buffer, etag: `"nai-${key}"` };
-      } catch { this.removeEntry(key); }
-    }
-    if (this.inFlight.has(key)) return this.inFlight.get(key);
-    const promise = this.withJobSlot(async () => {
-      const original = await this.sourceMemoryCache.get(source, loadOriginal, 30_000);
-      if (original.status >= 400) {
-        const error = new Error('Source image was not found');
-        error.status = original.status;
-        throw error;
+      } catch (readError) {
+        if (signal?.aborted || readError?.name === 'AbortError') throw readError;
+        this.removeEntry(key);
       }
-      const { default: sharp } = await import('sharp');
-      const image = sharp(original.buffer, { failOn: 'warning', limitInputPixels: 100_000_000 }).rotate();
-      const crop = /^artist-sample-padding-v[12]$/.test(previewTransform) ? await getArtistSamplePreviewCrop(image) : null;
-      if (crop) image.extract(crop);
-      const output = await image
-        .resize({ width: THUMB_WIDTHS.get(variant), height: THUMB_WIDTHS.get(variant), fit: 'inside', withoutEnlargement: true })
-        .webp({ quality: variant === 'thumb-960' ? 78 : 72, effort: variant === 'thumb-960' ? 3 : 4 })
-        .toBuffer();
-      const file = `${key}.webp`;
-      const temp = join(CACHE_DIR, `${key}.${process.pid}.${Date.now()}.tmp`);
-      await writeFile(temp, output);
-      await rename(temp, join(CACHE_DIR, file));
-      this.setEntry(key, { file, size: output.length, accessedAt: Date.now(), source, variant, pinned });
-      this.putHotThumbnail(key, output);
-      this.scheduleIndexWrite();
-      await this.prune();
-      return { buffer: output, etag: `"nai-${key}"` };
-    }, priority).finally(() => this.inFlight.delete(key));
-    this.inFlight.set(key, promise);
-    return promise;
+    }
+    let shared = this.inFlight.get(key);
+    if (!shared) {
+      const controller = new AbortController();
+      const jobSignal = controller.signal;
+      const created = { controller, users: 0, done: false, promise: null };
+      created.promise = this.withJobSlot(async () => {
+        const original = await this.sourceMemoryCache.get(source, loadOriginal, 30_000, jobSignal);
+        if (jobSignal.aborted) throw jobSignal.reason ?? new DOMException('Aborted', 'AbortError');
+        if (original.status >= 400) {
+          const error = new Error('Source image was not found');
+          error.status = original.status;
+          throw error;
+        }
+        const { default: sharp } = await import('sharp');
+        const image = sharp(original.buffer, { failOn: 'warning', limitInputPixels: 100_000_000 }).rotate();
+        const crop = /^artist-sample-padding-v[12]$/.test(previewTransform) ? await getArtistSamplePreviewCrop(image) : null;
+        if (jobSignal.aborted) throw jobSignal.reason ?? new DOMException('Aborted', 'AbortError');
+        if (crop) image.extract(crop);
+        const output = await image
+          .resize({ width: THUMB_WIDTHS.get(variant), height: THUMB_WIDTHS.get(variant), fit: 'inside', withoutEnlargement: true })
+          .webp({ quality: variant === 'thumb-960' ? 78 : 72, effort: 2 })
+          .toBuffer();
+        if (jobSignal.aborted) throw jobSignal.reason ?? new DOMException('Aborted', 'AbortError');
+        const file = `${key}.webp`;
+        const temp = join(CACHE_DIR, `${key}.${process.pid}.${Date.now()}.tmp`);
+        await writeFile(temp, output);
+        await rename(temp, join(CACHE_DIR, file));
+        this.setEntry(key, { file, size: output.length, accessedAt: Date.now(), source, variant, pinned });
+        this.putHotThumbnail(key, output);
+        this.scheduleIndexWrite();
+        this.schedulePrune();
+        return { buffer: output, etag: `"nai-${key}"` };
+      }, priority, jobSignal).finally(() => {
+        created.done = true;
+        if (this.inFlight.get(key) === created) this.inFlight.delete(key);
+      });
+      shared = created;
+      this.inFlight.set(key, shared);
+    }
+    // 同 key 并发请求共享任务引用计数：仅当所有等待方都取消时才中止底层排队/拉取。
+    shared.users++;
+    return new Promise((resolve, reject) => {
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
+        signal?.removeEventListener('abort', onAbort);
+        if (--shared.users === 0 && !shared.done) {
+          shared.controller.abort();
+          if (this.inFlight.get(key) === shared) this.inFlight.delete(key);
+        }
+      };
+      const onAbort = () => {
+        release();
+        reject(createAbortError());
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      shared.promise.then(
+        value => { if (!released) { release(); resolve(value); } },
+        err => { if (!released) { release(); reject(err); } },
+      );
+    });
   }
 }

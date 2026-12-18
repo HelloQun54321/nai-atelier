@@ -72,3 +72,72 @@ test('ThumbnailCache 支持延迟磁盘对账并在后台清理孤儿与临时�
     removeWorkspace(workspace);
   }
 });
+
+test('ThumbnailCache 支持 AbortSignal 取消排队任务且共享 inFlight 仅在全部等待方取消时中止', async () => {
+  const workspace = createWorkspace('thumb-abort-');
+  const previousRoot = process.env.NAI_RESOURCE_ROOT;
+  process.env.NAI_RESOURCE_ROOT = workspace;
+  try {
+    const { ThumbnailCache } = await import(`../../scripts/gateway-thumbnail-cache.mjs?abort=${Date.now()}`);
+    const cache = new ThumbnailCache(1);
+    await cache.init();
+
+    // 占满唯一槽位后，排队任务被取消应立即出队且不占用后续槽位。
+    let releaseFirst;
+    const first = cache.withJobSlot(() => new Promise(resolve => { releaseFirst = resolve; }), 0);
+    const queuedAbort = new AbortController();
+    let queuedStarted = false;
+    const queued = cache.withJobSlot(async () => { queuedStarted = true; }, 0, queuedAbort.signal);
+    queuedAbort.abort();
+    await assert.rejects(queued, err => err?.name === 'AbortError');
+    assert.equal(cache.jobQueue.length, 0);
+    releaseFirst('done');
+    assert.equal(await first, 'done');
+    assert.equal(queuedStarted, false);
+
+    // 共享 inFlight：仅 1 个等待方取消不应中止仍在等待的另一方；全部取消才中止上游。
+    const { default: sharp } = await import('sharp');
+    const tinyPng = await sharp({ create: { width: 8, height: 8, channels: 3, background: { r: 100, g: 120, b: 140 } } }).png().toBuffer();
+    let resolveLoad;
+    let loadAborted = false;
+    const c1 = new AbortController();
+    const c2 = new AbortController();
+    const loader = signal => new Promise((resolve, reject) => {
+      resolveLoad = () => resolve({ status: 200, headers: { 'content-type': 'image/png' }, buffer: tinyPng });
+      signal?.addEventListener('abort', () => {
+        loadAborted = true;
+        reject(new DOMException('Aborted', 'AbortError'));
+      }, { once: true });
+    });
+    const p1 = cache.get('/api/assets/shared-abort-1.png', 'thumb-160', loader, { signal: c1.signal });
+    const p2 = cache.get('/api/assets/shared-abort-1.png', 'thumb-160', loader, { signal: c2.signal });
+    c1.abort();
+    await assert.rejects(p1, err => err?.name === 'AbortError');
+    assert.equal(loadAborted, false);
+    resolveLoad();
+    const res2 = await p2;
+    assert.ok(res2.buffer.length > 0);
+    assert.equal(loadAborted, false);
+
+    let allAborted = false;
+    const c3 = new AbortController();
+    const p3 = cache.get('/api/assets/shared-abort-2.png', 'thumb-160', signal => new Promise((_, reject) => {
+      signal?.addEventListener('abort', () => {
+        allAborted = true;
+        reject(new DOMException('Aborted', 'AbortError'));
+      }, { once: true });
+    }), { signal: c3.signal });
+    await new Promise(resolve => setImmediate(resolve));
+    c3.abort();
+    await assert.rejects(p3, err => err?.name === 'AbortError');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(allAborted, true);
+    assert.equal(cache.inFlight.size, 0);
+
+    await cache.flushIndexWrite();
+  } finally {
+    if (previousRoot === undefined) delete process.env.NAI_RESOURCE_ROOT;
+    else process.env.NAI_RESOURCE_ROOT = previousRoot;
+    removeWorkspace(workspace);
+  }
+});

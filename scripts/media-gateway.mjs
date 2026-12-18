@@ -3740,9 +3740,10 @@ const parseRetryAfterMs = (headerValue, fallbackMs) => {
   return fallbackMs;
 };
 
-const fetchRemoteBufferOnce = async (source, remoteFetch, curlFetch) => {
+const fetchRemoteBufferOnce = async (source, remoteFetch, curlFetch, signal) => {
   let current = source;
   for (let redirects = 0; redirects < 4; redirects++) {
+    signal?.throwIfAborted?.();
     const url = new URL(current);
     const host = url.hostname.toLowerCase();
     if (url.protocol !== 'https:' || (url.port && url.port !== '443') || !(ALLOWED_REMOTE_HOSTS.has(host) || host === PIXIV_IMAGE_HOST)) throw new Error('Remote image redirect is not allowed');
@@ -3755,16 +3756,18 @@ const fetchRemoteBufferOnce = async (source, remoteFetch, curlFetch) => {
       headers.referer = AITAG_REFERER;
       headers['user-agent'] = AITAG_BROWSER_HEADERS['user-agent'];
     }
+    const timeoutSignal = AbortSignal.timeout(host === PIXIV_IMAGE_HOST ? 90_000 : 20_000);
     let response = await remoteFetch(url, {
       redirect: 'manual',
-      signal: AbortSignal.timeout(host === PIXIV_IMAGE_HOST ? 90_000 : 20_000),
+      signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
       headers,
     });
     // AITag 图床偶发拦截 Node TLS 指纹返回 403：回退 curl 浏览器指纹通道，正常 200 零开销。
     if (isAitagHost && response.status === 403 && typeof curlFetch === 'function') {
       try {
-        response = await curlFetch(url, 'image');
-      } catch {
+        response = await curlFetch(url, 'image', signal);
+      } catch (curlError) {
+        if (signal?.aborted || curlError?.name === 'AbortError') throw curlError;
         // curl 不可用或失败时保留原 403 响应。
       }
     }
@@ -3795,26 +3798,38 @@ const fetchRemoteBufferOnce = async (source, remoteFetch, curlFetch) => {
 export const requestRemoteBuffer = async (source, remoteFetch = fetch, options = {}) => {
   const curlFetch = options.curlFetch === undefined ? requestAitagWithCurl : options.curlFetch;
   const retryDelaysMs = Array.isArray(options.retryDelaysMs) ? options.retryDelaysMs : [300, 900];
+  const signal = options.signal;
   let lastResult = null;
   let lastError = null;
 
   for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+    signal?.throwIfAborted?.();
     try {
-      const result = await fetchRemoteBufferOnce(source, remoteFetch, curlFetch);
+      const result = await fetchRemoteBufferOnce(source, remoteFetch, curlFetch, signal);
       if (!RETRYABLE_REMOTE_IMAGE_STATUS.has(result.status) || attempt === retryDelaysMs.length) {
         const { retryAfter: _retryAfter, ...clean } = result;
         return clean;
       }
       lastResult = result;
       const waitMs = parseRetryAfterMs(result.retryAfter, retryDelaysMs[attempt]);
-      if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs));
+      if (waitMs > 0) await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, waitMs);
+        const onAbort = () => { clearTimeout(timer); reject(signal.reason ?? new DOMException('Aborted', 'AbortError')); };
+        if (signal?.aborted) onAbort();
+        else signal?.addEventListener('abort', onAbort, { once: true });
+      });
     } catch (error) {
-      if (NON_RETRYABLE_REMOTE_IMAGE_ERROR.test(error?.message || '') || attempt === retryDelaysMs.length) {
+      if (signal?.aborted || error?.name === 'AbortError' || NON_RETRYABLE_REMOTE_IMAGE_ERROR.test(error?.message || '') || attempt === retryDelaysMs.length) {
         throw error;
       }
       lastError = error;
       const waitMs = retryDelaysMs[attempt];
-      if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs));
+      if (waitMs > 0) await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, waitMs);
+        const onAbort = () => { clearTimeout(timer); reject(signal.reason ?? new DOMException('Aborted', 'AbortError')); };
+        if (signal?.aborted) onAbort();
+        else signal?.addEventListener('abort', onAbort, { once: true });
+      });
     }
   }
 
@@ -3825,7 +3840,7 @@ export const requestRemoteBuffer = async (source, remoteFetch = fetch, options =
   throw lastError || new Error('Remote image fetch failed');
 };
 
-const requestAitagWithCurl = async (target, targetType) => {
+const requestAitagWithCurl = async (target, targetType, signal) => {
   const tempDirectory = await mkdtemp(join(tmpdir(), 'nai-aitag-'));
   const outputPath = join(tempDirectory, 'response.bin');
   const accept = targetType === 'json'
@@ -3847,7 +3862,7 @@ const requestAitagWithCurl = async (target, targetType) => {
       '--header', `Referer: ${AITAG_BROWSER_HEADERS.referer}`,
       '--header', `User-Agent: ${AITAG_BROWSER_HEADERS['user-agent']}`,
       target.toString(),
-    ], { windowsHide: true, timeout: 35_000, maxBuffer: 64 * 1024 });
+    ], { windowsHide: true, timeout: 35_000, maxBuffer: 64 * 1024, signal });
     const [statusText, contentType = ''] = String(stdout).trim().split(/\r?\n/, 2);
     const status = Number(statusText);
     if (!Number.isInteger(status) || status < 100 || status > 599) throw new Error('AITag curl returned an invalid status');
@@ -3997,12 +4012,22 @@ export const handlePixivGalleryRequest = createPixivGalleryHandler({
 
 const gzipAsync = promisify(nodeGzip);
 const COMPRESSIBLE_STATIC_EXTS = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg', '.txt']);
-const LARGE_JSON_PROXY_PREFIXES = ['/api/chains', '/api/local-history/browse', '/api/inspirations', '/api/vibes', '/api/character-references', '/api/local-history/footprint-gallery'];
+const JSON_GZIP_MIN_BYTES = 4096;
 const acceptsGzip = req => /\bgzip\b/i.test(String(req.headers?.['accept-encoding'] || ''));
 const mergeVaryAcceptEncoding = existing => {
   const value = String(existing || '').trim();
   if (!value) return 'Accept-Encoding';
   return /\baccept-encoding\b/i.test(value) ? value : `${value}, Accept-Encoding`;
+};
+
+/** 匹配弱 ETag（W/"..."）与逗号分隔的 If-None-Match 列表，与 Worker 侧规则一致。 */
+export const matchesIfNoneMatch = (headerValue, etag) => {
+  if (!headerValue || !etag) return false;
+  const target = String(etag).trim().replace(/^W\//i, '');
+  return String(headerValue).split(',').some(part => {
+    const candidate = part.trim();
+    return candidate === '*' || candidate.replace(/^W\//i, '') === target;
+  });
 };
 
 export const proxyRequest = (req, res, workerPort, extraHeaders = {}, { headerTimeoutMs } = {}) => new Promise(done => {
@@ -4015,6 +4040,7 @@ export const proxyRequest = (req, res, workerPort, extraHeaders = {}, { headerTi
   headers['x-nai-client-ip'] = normalizeIp(req.socket.remoteAddress);
   const reqPath = String(req.url || '').split('?')[0];
   const isReadMethod = ['GET', 'HEAD', 'OPTIONS'].includes(req.method);
+  const isCompressibleMethod = req.method === 'GET' || req.method === 'POST';
   // 首字节响应头超时：防止复用陈旧 keep-alive 套接字或本地 Worker 偶发僵死导致浏览器永久悬空；
   // 收到上游响应头后立即解除，不干扰大文件下载或长响应流。
   const effectiveHeaderTimeoutMs = headerTimeoutMs ?? (reqPath === '/api/lan/status' ? 6_000 : isReadMethod ? 60_000 : 120_000);
@@ -4024,26 +4050,84 @@ export const proxyRequest = (req, res, workerPort, extraHeaders = {}, { headerTi
     // Node 将上游头名转为小写；覆盖时同样规范化，避免生成重复的 CORS 响应头。
     for (const [name, value] of Object.entries(extraHeaders)) responseHeaders[name.toLowerCase()] = value;
     const contentType = String(responseHeaders['content-type'] || '').toLowerCase();
-    const contentLength = Number(responseHeaders['content-length'] || 0);
-    const shouldCompressJson = req.method === 'GET'
+    const rawContentLength = responseHeaders['content-length'];
+    const parsedContentLength = rawContentLength !== undefined && rawContentLength !== '' ? Number(rawContentLength) : NaN;
+    const hasContentLength = Number.isFinite(parsedContentLength) && parsedContentLength >= 0;
+    const canCompressJson = isCompressibleMethod
       && (upstreamRes.statusCode || 502) === 200
       && acceptsGzip(req)
       && !responseHeaders['content-encoding']
       && contentType.includes('application/json')
-      && (contentLength >= 4096 || (!contentLength && LARGE_JSON_PROXY_PREFIXES.some(prefix => reqPath === prefix || reqPath.startsWith(`${prefix}/`))));
-    if (shouldCompressJson) {
+      && !contentType.includes('event-stream')
+      && !contentType.includes('ndjson');
+    const pipeGzipped = (initialChunks = []) => {
       delete responseHeaders['content-length'];
       responseHeaders['content-encoding'] = 'gzip';
       responseHeaders.vary = mergeVaryAcceptEncoding(responseHeaders.vary);
+      if (res.destroyed) {
+        upstreamRes.resume();
+        return;
+      }
       res.writeHead(200, responseHeaders);
       const gz = createGzip({ level: 4 });
-      upstreamRes.pipe(gz).pipe(res);
+      gz.pipe(res);
+      for (const chunk of initialChunks) gz.write(chunk);
+      upstreamRes.pipe(gz);
       res.once('close', () => {
         if (!res.writableFinished) {
           upstreamRes.unpipe(gz);
           gz.destroy();
         }
       });
+    };
+    if (canCompressJson && hasContentLength && parsedContentLength >= JSON_GZIP_MIN_BYTES) {
+      pipeGzipped();
+    } else if (canCompressJson && !hasContentLength) {
+      // Worker 省略 Content-Length 时先缓冲至阈值：达到 4KB 立即切 gzip 流，小响应原样直发。
+      const initialChunks = [];
+      let initialBytes = 0;
+      let decided = false;
+      const cleanup = () => {
+        upstreamRes.removeListener('data', onData);
+        upstreamRes.removeListener('end', onEnd);
+        upstreamRes.removeListener('error', onError);
+      };
+      const onData = chunk => {
+        if (decided) return;
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        initialChunks.push(buf);
+        initialBytes += buf.length;
+        if (initialBytes >= JSON_GZIP_MIN_BYTES) {
+          decided = true;
+          cleanup();
+          pipeGzipped(initialChunks);
+        }
+      };
+      const onEnd = () => {
+        if (decided) return;
+        decided = true;
+        cleanup();
+        if (res.destroyed) return;
+        const payload = initialChunks.length === 1 ? initialChunks[0] : Buffer.concat(initialChunks, initialBytes);
+        delete responseHeaders['transfer-encoding'];
+        responseHeaders['content-length'] = String(payload.length);
+        res.writeHead(200, responseHeaders);
+        res.end(payload);
+      };
+      const onError = () => {
+        if (decided) return;
+        decided = true;
+        cleanup();
+        if (!res.headersSent && !res.destroyed) {
+          res.writeHead(502, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Upstream response failed' }));
+        } else if (!res.destroyed) {
+          res.destroy();
+        }
+      };
+      upstreamRes.on('data', onData);
+      upstreamRes.once('end', onEnd);
+      upstreamRes.once('error', onError);
     } else {
       res.writeHead(upstreamRes.statusCode || 502, responseHeaders);
       upstreamRes.pipe(res);
@@ -5729,77 +5813,94 @@ const serveDistFile = async (req, res, url) => {
       if (previewTransform && (!/^artist-sample-padding-v[12]$/.test(previewTransform) || !supportsArtistPreview)) {
         return sendJson(res, 400, { error: 'Invalid image preview transform' });
       }
-      const loadOriginal = () => validated.type === 'local'
-        ? requestWorkerBuffer(validated.source, req, workerPort)
-        : validated.type === 'artist-sample' ? artistSamples.readImage(validated.source)
-        : validated.type === 'st-chatu8-history'
-          ? stChatu8Bridge.readHistoryImage(validated.externalId).then(image => ({
-            status: 200,
-            buffer: image.buffer,
-            headers: { 'content-type': image.contentType },
-          }))
-        : validated.type === 'st-baibai-history'
-          ? stBaiBaiBridge.readHistoryImage(validated.externalId).then(image => ({
-            status: 200,
-            buffer: image.buffer,
-            headers: { 'content-type': image.contentType },
-          }))
-        : requestRemoteBuffer(validated.source, remoteFetch);
+      const controller = new AbortController();
+      // 客户端提前断开/滚离时取消排队及无其他等待方的上游拉取；GET 结束即触发 req close，故以 res 未完成为准。
+      const onClose = () => { if (!res.writableFinished) controller.abort(); };
+      const onAborted = () => controller.abort();
+      res.once?.('close', onClose);
+      req.once?.('aborted', onAborted);
+      try {
+        const loadOriginal = signal => validated.type === 'local'
+          ? requestWorkerBuffer(validated.source, req, workerPort, signal)
+          : validated.type === 'artist-sample' ? artistSamples.readImage(validated.source)
+          : validated.type === 'st-chatu8-history'
+            ? stChatu8Bridge.readHistoryImage(validated.externalId).then(image => ({
+              status: 200,
+              buffer: image.buffer,
+              headers: { 'content-type': image.contentType },
+            }))
+          : validated.type === 'st-baibai-history'
+            ? stBaiBaiBridge.readHistoryImage(validated.externalId).then(image => ({
+              status: 200,
+              buffer: image.buffer,
+              headers: { 'content-type': image.contentType },
+            }))
+          : requestRemoteBuffer(validated.source, remoteFetch, { signal });
 
-      if (variant === 'original') {
-        let isProxyRequiredOriginal = false;
-        if (validated.type === 'remote') {
-          try {
-            const originalUrl = new URL(validated.source);
-            const host = originalUrl.hostname.toLowerCase();
-            isProxyRequiredOriginal = originalUrl.protocol === 'https:'
-              && (!originalUrl.port || originalUrl.port === '443')
-              && (host === PIXIV_IMAGE_HOST || host === AITAG_IMAGE_HOST || host === 'aitag.win' || host === 'cdn.donmai.us' || CODEX_MEDIA_HOSTS.includes(host));
-          } catch {}
-        }
-        // 防盗链图床及法典原图经网关返回，避免 Referer 缺失或跨域阻断配置读取与图片取用。
-        if (validated.type === 'local' || (validated.type === 'remote' && !isProxyRequiredOriginal)) {
-          const location = validated.type === 'local'
-            ? new URL(validated.source, `http://${req.headers.host || 'localhost'}`).toString()
-            : validated.source;
-          res.writeHead(302, {
-            Location: location,
+        if (variant === 'original') {
+          let isProxyRequiredOriginal = false;
+          if (validated.type === 'remote') {
+            try {
+              const originalUrl = new URL(validated.source);
+              const host = originalUrl.hostname.toLowerCase();
+              isProxyRequiredOriginal = originalUrl.protocol === 'https:'
+                && (!originalUrl.port || originalUrl.port === '443')
+                && (host === PIXIV_IMAGE_HOST || host === AITAG_IMAGE_HOST || host === 'aitag.win' || host === 'cdn.donmai.us' || CODEX_MEDIA_HOSTS.includes(host));
+            } catch {}
+          }
+          // 防盗链图床及法典原图经网关返回，避免 Referer 缺失或跨域阻断配置读取与图片取用。
+          if (validated.type === 'local' || (validated.type === 'remote' && !isProxyRequiredOriginal)) {
+            const location = validated.type === 'local'
+              ? new URL(validated.source, `http://${req.headers.host || 'localhost'}`).toString()
+              : validated.source;
+            res.writeHead(302, {
+              Location: location,
+              'Cache-Control': 'private, max-age=3600',
+              'X-Content-Type-Options': 'nosniff',
+            });
+            return res.end();
+          }
+          const original = await loadOriginal(controller.signal);
+          if (controller.signal.aborted || res.destroyed) return;
+          if (original.status >= 400) return sendJson(res, original.status, { error: 'Source image was not found' });
+          res.writeHead(200, {
+            'Content-Type': original.headers['content-type'] || 'application/octet-stream',
+            'Content-Length': original.buffer.length,
             'Cache-Control': 'private, max-age=3600',
             'X-Content-Type-Options': 'nosniff',
           });
+          return res.end(original.buffer);
+        }
+
+        // pin=1 表示固定保留（画师/角色封面缩略图），不参与 LRU 淘汰。
+        const pinned = url.searchParams.get('pin') === '1';
+        const thumbnail = await cache.get(validated.source, variant, loadOriginal, { pinned, previewTransform, signal: controller.signal });
+        if (controller.signal.aborted || res.destroyed) return;
+        if (matchesIfNoneMatch(req.headers['if-none-match'], thumbnail.etag)) {
+          res.writeHead(304, {
+            ETag: thumbnail.etag,
+            'Cache-Control': 'private, max-age=31536000, immutable',
+          });
           return res.end();
         }
-        const original = await loadOriginal();
-        if (original.status >= 400) return sendJson(res, original.status, { error: 'Source image was not found' });
         res.writeHead(200, {
-          'Content-Type': original.headers['content-type'] || 'application/octet-stream',
-          'Content-Length': original.buffer.length,
-          'Cache-Control': 'private, max-age=3600',
+          'Content-Type': 'image/webp',
+          'Content-Length': thumbnail.buffer.length,
+          'Cache-Control': 'private, max-age=31536000, immutable',
+          ETag: thumbnail.etag,
+          'X-Nai-Thumbnail-Bytes': thumbnail.buffer.length,
           'X-Content-Type-Options': 'nosniff',
         });
-        return res.end(original.buffer);
+        res.end(thumbnail.buffer);
+      } catch (error) {
+        if (controller.signal.aborted || error?.name === 'AbortError' || res.destroyed || res.writableEnded) return;
+        throw error;
+      } finally {
+        res.removeListener?.('close', onClose);
+        req.removeListener?.('aborted', onAborted);
       }
-
-      // pin=1 表示固定保留（画师/角色封面缩略图），不参与 LRU 淘汰。
-      const pinned = url.searchParams.get('pin') === '1';
-      const thumbnail = await cache.get(validated.source, variant, loadOriginal, { pinned, previewTransform });
-      if (req.headers['if-none-match'] === thumbnail.etag) {
-        res.writeHead(304, {
-          ETag: thumbnail.etag,
-          'Cache-Control': 'private, max-age=31536000, immutable',
-        });
-        return res.end();
-      }
-      res.writeHead(200, {
-        'Content-Type': 'image/webp',
-        'Content-Length': thumbnail.buffer.length,
-        'Cache-Control': 'private, max-age=31536000, immutable',
-        ETag: thumbnail.etag,
-        'X-Nai-Thumbnail-Bytes': thumbnail.buffer.length,
-        'X-Content-Type-Options': 'nosniff',
-      });
-      res.end(thumbnail.buffer);
     } catch (error) {
+      if (res.destroyed || res.writableEnded) return;
       sendJson(res, Number(error.status) || 502, { error: error.message || 'Image processing failed' });
     }
   };

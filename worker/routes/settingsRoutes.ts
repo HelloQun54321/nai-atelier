@@ -17,6 +17,17 @@ import { json, error, parseStoredJson, MAX_MANAGED_IMAGE_BYTES, type D1Database,
 
 const LAN_SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
 const lanAccessAttempts = new Map<string, { failures: number; blockedUntil: number }>();
+const chainsIndexesEnsured = new WeakSet<object>();
+
+/** 为已存在的 chains 表幂等补齐列表排序索引，同一数据库实例仅执行一次。 */
+async function ensureChainsIndexes(db: D1Database) {
+  if (chainsIndexesEnsured.has(db)) return;
+  await db.batch([
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_chains_updated ON chains(updated_at DESC)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_chains_guest_updated ON chains(guest_hidden, updated_at DESC)'),
+  ]);
+  chainsIndexesEnsured.add(db);
+}
 
 export const isLoopbackHostname = (hostname: string) => {
   const normalized = hostname.replace(/^\[|\]$/g, '').toLowerCase();
@@ -945,6 +956,7 @@ export async function handleSettingsRoute(ctx: RouteContext): Promise<Response |
         throw e;
       }
     }
+    await ensureChainsIndexes(db);
     const data = chainsResult.results.map((c: any) => ({
       id: c.id, userId: c.user_id, username: c.username, type: c.type || 'style', name: c.name, description: c.description,
       tags: normalizeChainTags(parseStoredJson(c.tags, [])), previewImage: c.preview_image,
