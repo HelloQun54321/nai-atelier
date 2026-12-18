@@ -314,12 +314,14 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
   }, [activeDirectorySelection, directoryById]);
   const hasFilters = Boolean(filter.query || activeDirectorySelection || filterCount);
   const clearFilters = () => changeFilter({ ...defaults(), scope: filter.scope });
-  const sourceLabel = mode === 'community' ? t('共创广场') : filter.scope === 'all' ? t('全部书目') : boot?.books.find(book => book.id === bookId)?.title || t('选择书目');
+  const activeBook = mode === 'books' && filter.scope === 'book' ? boot?.books.find(book => book.id === bookId) : undefined;
+  const sourceLabel = mode === 'community' ? t('共创广场') : filter.scope === 'all' ? t('全部书目') : activeBook?.title || t('选择书目');
   const bookVolumes = useMemo(() => {
     const query = deferredBookSearch.trim().toLocaleLowerCase();
     const matchedBooks = (boot?.books || []).filter(book => {
       if (!query) return true;
-      return [book.title, book.author, bookKinds[book.type] || '', book.nsfw ? 'nsfw 成人' : '', book.hasOriginal ? '原图 original' : '']
+      const contributorText = (book.contributors || []).map(item => `${item.name} ${item.role}`).join(' ');
+      return [book.title, book.author, book.source || '', contributorText, bookKinds[book.type] || '', book.nsfw ? 'nsfw 成人' : '', book.hasOriginal ? '原图 original' : '']
         .join(' ').toLocaleLowerCase().includes(query);
     });
     const grouped = new Map<string, CodexBook[]>();
@@ -534,6 +536,42 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
   const field = (label: string, content: React.ReactNode) => <label className={TOOLBAR_LABEL_CLASS}>{t(label)}{content}</label>;
   const select = (label: string, name: keyof Filters, values: [string, string][]) => field(label, <select aria-label={t(label)} className={TOOLBAR_FIELD_CLASS} value={String(filter[name])} onChange={event => changeFilter({ [name]: event.target.value })}>{values.map(([value, text]) => <option key={value} value={value}>{t(text)}</option>)}</select>);
 
+  const renderBookAttribution = (book: CodexBook, { collapsible = false }: { collapsible?: boolean } = {}) => {
+    const contributors = book.contributors || [];
+    const links = book.links || [];
+    if (!contributors.length && !links.length && !book.source) return null;
+    const body = <div className="space-y-2 text-xs text-gray-600 dark:text-gray-300">
+      {book.source && !contributors.length && <p className="break-words">{book.source}</p>}
+      {contributors.length > 0 && <ul className="space-y-1">
+        {contributors.map((contributor, index) => <li key={`${contributor.name}:${contributor.role}:${index}`} className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 leading-relaxed">
+          {contributor.url
+            ? <a href={contributor.url} target="_blank" rel="noreferrer" className="font-medium text-indigo-600 hover:underline dark:text-indigo-400">{contributor.name}↗</a>
+            : <span className="font-medium text-gray-800 dark:text-gray-100">{contributor.name}</span>}
+          {contributor.role && <span className="text-gray-500 dark:text-gray-400">· {contributor.role}</span>}
+        </li>)}
+      </ul>}
+      {links.length > 0 && <div className="flex flex-wrap gap-x-3 gap-y-1 pt-0.5">
+        {links.map(link => <a key={link.url} href={link.url} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline dark:text-indigo-400">{link.label}↗</a>)}
+      </div>}
+    </div>;
+    if (collapsible) {
+      return <details open={contributors.length <= 3} className="appearance-group rounded-xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-950">
+        <summary className="flex min-h-9 cursor-pointer items-center justify-between gap-2 px-3 text-xs font-semibold text-gray-700 dark:text-gray-200">
+          <span>{t('来源与署名')}</span>
+          {contributors.length > 0 && <span className="font-normal text-gray-400 dark:text-gray-500">{t('{0} 位贡献者', [contributors.length])}</span>}
+        </summary>
+        <div className="px-3 pb-2.5">{body}</div>
+      </details>;
+    }
+    return <div className="border-t border-gray-200/80 pt-2.5 dark:border-gray-800">
+      <div className="mb-1.5 flex items-center justify-between gap-2 text-micro font-semibold text-gray-500 dark:text-gray-400">
+        <span className="truncate">{t('署名')} · {book.title}</span>
+        {contributors.length > 0 && <span className="flex-none font-normal opacity-75">{t('{0} 位贡献者', [contributors.length])}</span>}
+      </div>
+      <div className="max-h-28 overflow-y-auto pr-1 custom-scrollbar">{body}</div>
+    </div>;
+  };
+
   return <div className="flex h-full min-h-0 flex-col">
     <WorkspaceChrome>
 <WorkspaceToolbar>
@@ -552,7 +590,10 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
               </div>
               {volume.items.map(book => {
                 const isSelected = mode === 'books' && filter.scope === 'book' && book.id === bookId;
-                const meta = [book.author, String(book.entryCount), book.version].filter(Boolean).join(' · ');
+                const creditNames = book.contributors?.length
+                  ? [...new Set(book.contributors.map(item => item.name))].join(' / ')
+                  : book.author;
+                const meta = [creditNames, String(book.entryCount), book.version].filter(Boolean).join(' · ');
                 return <button type="button" key={book.id} aria-pressed={isSelected} className={`block w-full rounded-lg px-2.5 py-2 text-left transition hover:bg-gray-100 dark:hover:bg-gray-800/80 ${isSelected ? 'bg-indigo-50/80 text-indigo-600 dark:bg-indigo-950/40 dark:text-indigo-300' : ''}`} onClick={() => { close(); selectBook(book.id); }}>
                   <span className="flex items-center gap-1.5">
                     <span className="min-w-0 flex-1 truncate text-sm font-medium">{book.title}</span>
@@ -564,6 +605,7 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
               })}
             </section>)}
           </div>
+          {activeBook && renderBookAttribution(activeBook)}
         </div>}
       </ToolbarPopover>
       <ToolbarButton
@@ -744,6 +786,10 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
               try { const next = await loadCodexBook(book, boot); setData(current => ({ ...current, books: next })); setBookId(id); setMode('books'); setFilters(current => ({ ...current, books: defaults() })); setSelectedKeys(current => ({ ...current, books: next.entries.find(entry => entry.id === entryId)?.key || null })); setPages(current => ({ ...current, books: 0 })); } catch (cause) { notify(String(cause), 'error'); }
             }} />}
             {mode === 'community' && <p className="text-xs text-gray-500 dark:text-gray-400">{selected.createdAt ? new Date(selected.createdAt).toLocaleDateString() : ''} · {t('站内点赞')} {selected.likeCount}</p>}
+            {mode === 'books' && (() => {
+              const selectedBook = boot?.books.find(book => book.id === selected.bookId);
+              return selectedBook ? renderBookAttribution(selectedBook, { collapsible: true }) : null;
+            })()}
           </div>;
         })()}
       </DetailSidePanel>

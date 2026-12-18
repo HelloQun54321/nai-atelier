@@ -255,3 +255,34 @@ describe('法典目录树构建与搜索过滤', () => {
     expect(filteredNodes.map(node => node.id)).toEqual(['book:second', 'book:second/场景', 'book:second/场景/室内']);
   });
 });
+
+describe('法典书目署名与外部来源链接规范化', () => {
+  it('保留完整 contributors[] 角色与合法 http/https 外链，自动过滤不安全协议与空项', () => {
+    const [parsed] = normalizeCodexBooks([{
+      id: 'credited',
+      title: '署名测试法典',
+      author: '作者甲',
+      source: '作者甲 · 署名测试法典',
+      contributors: [
+        { name: '作者甲', role: '法典原作者' },
+        { name: '作者乙', role: '配图数据提供', url: 'https://example.com/b' },
+        { name: '危险链接', role: '测试', url: 'javascript:alert(1)' },
+        { name: '   ', role: '空名忽略' },
+      ],
+      links: [
+        { label: '源站', url: 'https://prompt-vault-gallery.pages.dev' },
+        { label: '非法协议', url: 'data:text/html,boom' },
+        { label: '', url: 'https://example.com/empty-label' },
+      ],
+    }]);
+    expect(parsed.source).toBe('作者甲 · 署名测试法典');
+    expect(parsed.contributors).toEqual([
+      { name: '作者甲', role: '法典原作者' },
+      { name: '作者乙', role: '配图数据提供', url: 'https://example.com/b' },
+      { name: '危险链接', role: '测试' },
+    ]);
+    expect(parsed.links).toEqual([
+      { label: '源站', url: 'https://prompt-vault-gallery.pages.dev/' },
+    ]);
+  });
+});

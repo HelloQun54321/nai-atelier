@@ -26,10 +26,13 @@ export interface CodexEntry {
   nsfw: boolean; r18g: boolean; createdAt: number; likeCount: number; updates: string[]; isNew: boolean;
   perImagePrompts?: boolean;
 }
+export interface CodexContributor { name: string; role: string; url?: string }
+export interface CodexLink { label: string; url: string }
 export interface CodexBook {
   id: string; title: string; type: string; author: string; version: string; entryCount: number;
   nsfw: boolean; hasOriginal: boolean; originalSections: string[]; exampleModel: string;
   dataUrl: string; assetBaseUrl: string; assetPathMode: string;
+  source: string; contributors: CodexContributor[]; links: CodexLink[];
 }
 export interface CodexBootstrap {
   release: string; baseUrl: string; books: CodexBook[]; media: Raw;
@@ -62,6 +65,37 @@ export async function fetchCodexJson(url: string, file?: { size: number; sha256:
   return JSON.parse(new TextDecoder().decode(bytes));
 }
 
+const safeExternalHttpUrl = (value: unknown): string | undefined => {
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined;
+    return url.href;
+  } catch {
+    return undefined;
+  }
+};
+
+const normalizeCodexContributors = (value: unknown): CodexContributor[] => Array.isArray(value)
+  ? value.flatMap(raw => {
+    const item = object(raw);
+    const name = String(item.name || '').trim();
+    if (!name) return [];
+    const role = String(item.role || '').trim();
+    const url = safeExternalHttpUrl(item.url);
+    return [{ name, role, ...(url ? { url } : {}) }];
+  })
+  : [];
+
+const normalizeCodexLinks = (value: unknown): CodexLink[] => Array.isArray(value)
+  ? value.flatMap(raw => {
+    const item = object(raw);
+    const label = String(item.label || '').trim();
+    const url = safeExternalHttpUrl(item.url);
+    return label && url ? [{ label, url }] : [];
+  })
+  : [];
+
 export function normalizeCodexBooks(value: unknown): CodexBook[] {
   if (!Array.isArray(value) || !value.length) throw new Error('法典书目格式无效');
   const ids = new Set<string>();
@@ -74,7 +108,8 @@ export function normalizeCodexBooks(value: unknown): CodexBook[] {
     return { id, title: String(item.title || id), type: String(item.type || 'codex'), author: String(item.author || ''),
       version: String(item.version || ''), entryCount: Number(item.entryCount) || 0, nsfw: Boolean(item.nsfw),
       hasOriginal: item.hasOriginal === true, originalSections: strings(item.originalSections), exampleModel: String(item.exampleModel || ''),
-      dataUrl, assetBaseUrl: String(item.assetBaseUrl || ''), assetPathMode: String(item.assetPathMode || '') };
+      dataUrl, assetBaseUrl: String(item.assetBaseUrl || ''), assetPathMode: String(item.assetPathMode || ''),
+      source: String(item.source || ''), contributors: normalizeCodexContributors(item.contributors), links: normalizeCodexLinks(item.links) };
   });
 }
 
@@ -102,7 +137,20 @@ export async function loadCodexBootstrap(refresh = false, signal?: AbortSignal):
     if (signal?.aborted) throw signal.reason;
     const cached = bootstrap || await readCodexCache<CodexBootstrap>('bootstrap');
     if (!cached) throw cause;
-    bootstrap = { ...cached, offline: true, error: cause instanceof Error ? cause.message : '法典连接失败' };
+    const normalizedCached: CodexBootstrap = {
+      ...cached,
+      books: Array.isArray(cached.books)
+        ? cached.books.map(book => ({
+          ...book,
+          source: typeof book.source === 'string' ? book.source : '',
+          contributors: normalizeCodexContributors(book.contributors),
+          links: normalizeCodexLinks(book.links),
+        }))
+        : [],
+      offline: true,
+      error: cause instanceof Error ? cause.message : '法典连接失败',
+    };
+    bootstrap = normalizedCached;
     return bootstrap;
   }
 }

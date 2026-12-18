@@ -30,7 +30,7 @@ vi.mock('../../components/SmartImage', async original => ({ ...await original<ty
 import { CodexGallery, codexCollectionImage } from '../../components/CodexGallery';
 import { IMPORT_SESSION_KEY } from '../../services/metadataService';
 
-const book = { id: 'synthetic', title: '合成书目', hasOriginal: true, type: 'codex', author: '作者', version: 'V5', entryCount: 1, originalSections: [], nsfw: false, exampleModel: '', dataUrl: '', assetBaseUrl: '', assetPathMode: '' };
+const book = { id: 'synthetic', title: '合成书目', hasOriginal: true, type: 'codex', author: '作者', version: 'V5', entryCount: 1, originalSections: [], nsfw: false, exampleModel: '', dataUrl: '', assetBaseUrl: '', assetPathMode: '', source: '', contributors: [], links: [] };
 const boot: CodexBootstrap = { release: 'r-abc', books: [book], media: {}, baseUrl: 'https://assets.quicktagcloud.com/data/releases/r-abc', files: {} };
 const entry: CodexEntry = { key: 'codex:synthetic:one', id: 'one', source: 'codex', bookId: 'synthetic', bookTitle: '合成书目', title: '合成词条', path: ['绘画'], prompt: 'weighted prompt', negative: 'source negative', characters: [{ label: '角色', prompt: 'girl', negative: 'boy' }], note: '说明', author: '作者', sourceUrl: 'https://novelai.quicktagcloud.com/share/synthetic/one',
   images: [0, 1].map(page => ({ id: `image-${page}`, url: `https://assets.quicktagcloud.com/images/synthetic/${page}.jpg`, originalUrl: `https://assets.quicktagcloud.com/originals/synthetic/${page}.png`, width: 640, height: 960, raw: '', parameterSource: '' })), coverIndex: 0, nsfw: false, r18g: false, createdAt: 1000, likeCount: 10, updates: [], isNew: false };
@@ -505,4 +505,42 @@ it('纯文本词条标题栏同样常驻批量保存，可直接保存并按跳�
   fireEvent.click(await screen.findByRole('button', { name: '批量保存风格串' }));
   await waitFor(() => expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ name: '纯文本词条', basePrompt: 'weighted prompt' }), { openEditor: false }));
   expect(navigateChains).toHaveBeenCalledOnce();
+});
+
+it('书目选择器与详情面板完整展示 contributors[] 协作者角色与来源链接，并支持按协作者名搜索书目', async () => {
+  const creditedBook = {
+    ...book,
+    id: 'credited_book',
+    title: '梦神·涩涩法典',
+    author: '梦神',
+    source: '梦神 · 涩涩法典',
+    contributors: [
+      { name: '梦神', role: '法典原作者 / 数据维护' },
+      { name: '无间的种', role: '配图数据提供', url: 'https://example.com/contributor' },
+    ],
+    links: [{ label: '数据来源 · prompt-vault-gallery', url: 'https://prompt-vault-gallery.pages.dev/' }],
+  };
+  const creditedEntry: CodexEntry = { ...entry, key: 'codex:credited_book:one', bookId: 'credited_book', bookTitle: '梦神·涩涩法典' };
+  mocks.bootstrap.mockResolvedValue({ ...boot, books: [creditedBook] });
+  mocks.book.mockResolvedValue({ release: boot.release, entries: [creditedEntry] });
+  setup();
+  await screen.findByText('合成词条');
+
+  // 1) 书目选择器内完整展示当前书目署名与来源链接，且可用协作者名检索书目。
+  fireEvent.click(screen.getByTitle('法典来源'));
+  const dialog = screen.getByRole('dialog', { name: '法典来源' });
+  expect(within(dialog).getByText('法典原作者 / 数据维护', { exact: false })).toBeTruthy();
+  expect(within(dialog).getByRole('link', { name: '无间的种↗' }).getAttribute('href')).toBe('https://example.com/contributor');
+  expect(within(dialog).getByRole('link', { name: '数据来源 · prompt-vault-gallery↗' }).getAttribute('href')).toBe('https://prompt-vault-gallery.pages.dev/');
+  fireEvent.change(within(dialog).getByPlaceholderText('搜索书目'), { target: { value: '无间的种' } });
+  expect(within(dialog).getByRole('button', { name: /梦神·涩涩法典/ })).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole('button', { name: /梦神·涩涩法典/ }));
+
+  // 2) 打开详情面板后，「来源与署名」块直接展开并列出完整协作者与来源链接。
+  fireEvent.click(await screen.findByRole('button', { name: /合成词条/ }));
+  await ready();
+  expect(screen.getByText('来源与署名')).toBeTruthy();
+  expect(screen.getByText('2 位贡献者')).toBeTruthy();
+  expect(screen.getByRole('link', { name: '无间的种↗' }).getAttribute('href')).toBe('https://example.com/contributor');
+  expect(screen.getByRole('link', { name: '数据来源 · prompt-vault-gallery↗' }).getAttribute('href')).toBe('https://prompt-vault-gallery.pages.dev/');
 });
