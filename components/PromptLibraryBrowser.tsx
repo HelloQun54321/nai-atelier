@@ -1,8 +1,16 @@
 import type { PromptLibraryPanelActions } from './PromptLibrary';
-import { getEntryPurposes, promptPurposeLabel, type PromptPurposeId } from '../services/promptPurposes.mjs';
+import {
+  getEntryPurposes,
+  getPromptPurposeCandidateStatus,
+  normalizePromptPurposeId,
+  PROMPT_PURPOSE_GROUPS,
+  PROMPT_PURPOSE_IDS,
+  promptPurposeLabel,
+  type PromptPurposeId,
+} from '../services/promptPurposes.mjs';
 import React, { useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createPortal, flushSync } from 'react-dom';
-import { Check, Copy, FlaskConical, Folder, FolderCog, Heart, ImagePlus, ListChecks, Pencil, RefreshCw, Tags, Trash2 } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { BookOpen, Check, Copy, FlaskConical, Folder, FolderCog, Heart, ImagePlus, ListChecks, Pencil, Plus, RefreshCw, Tags, Trash2 } from 'lucide-react';
 import type { PromptChain } from '../types';
 import { t, useLanguage } from '../services/i18n';
 import { FRAGMENT_LABELS, getPromptCardBadges, getPromptEntryCopyText, isPromptLibraryCharacterProjection, parsePromptLibraryTags, projectCustomCharacterAsCombination, promptLibraryEntryLabel, type PromptFragmentKind } from '../services/promptLibraryEntries';
@@ -57,7 +65,23 @@ const readScroll = (): Partial<Record<PromptBrowseScope, number>> => {
   } catch { return {}; }
 };
 
-const readMemory = (directories: PromptLibraryTreeState): { scope: PromptBrowseScope; directoryIds: string[]; allDirectories: boolean; unclassified: boolean; favorites: boolean; combinationFavorites: boolean; combinationCategory: string | null; combinationUnclassified: boolean; sort: 'updated' | 'name' } => {
+export type PromptPurposeStatusFilter = 'all' | 'eligible' | 'unmarked' | 'mixed';
+
+const normalizePurposeIds = (value: unknown): PromptPurposeId[] => {
+  if (!Array.isArray(value)) return [];
+  const normalized = new Set<string>();
+  for (const id of value) {
+    if (typeof id !== 'string') continue;
+    const mapped = normalizePromptPurposeId(id);
+    if ((PROMPT_PURPOSE_IDS as readonly string[]).includes(mapped)) normalized.add(mapped);
+  }
+  return PROMPT_PURPOSE_IDS.filter(id => normalized.has(id)) as PromptPurposeId[];
+};
+
+const normalizePurposeStatus = (value: unknown): PromptPurposeStatusFilter =>
+  value === 'eligible' || value === 'unmarked' || value === 'mixed' ? value : 'all';
+
+const readMemory = (directories: PromptLibraryTreeState): { scope: PromptBrowseScope; directoryIds: string[]; allDirectories: boolean; unclassified: boolean; favorites: boolean; combinationFavorites: boolean; combinationCategory: string | null; combinationUnclassified: boolean; purposes: PromptPurposeId[]; purposeStatus: PromptPurposeStatusFilter; sort: 'updated' | 'name' } => {
   try {
     const value = JSON.parse(localStorage.getItem(MEMORY_KEY) || '{}');
     const scope = SCOPES.some(([key]) => key === value.scope) ? value.scope : 'items';
@@ -67,8 +91,8 @@ const readMemory = (directories: PromptLibraryTreeState): { scope: PromptBrowseS
     const directoryIds = Array.isArray(value.directoryIds) ? value.directoryIds.filter((id: unknown) => typeof id === 'string') : legacyId ? [legacyId] : [];
     const unclassified = value.unclassified === true;
     const allDirectories = typeof value.allDirectories === 'boolean' ? (value.allDirectories || (!directoryIds.length && !unclassified)) : !hasDirectoryPreference;
-    return { scope, favorites: value.favorites === true, combinationFavorites: value.combinationFavorites === true, combinationCategory: typeof value.combinationCategory === 'string' ? value.combinationCategory : null, combinationUnclassified: value.combinationUnclassified === true, directoryIds, allDirectories, unclassified, sort: value.sort === 'name' ? 'name' : 'updated' };
-  } catch { return { scope: 'items', favorites: false, combinationFavorites: false, combinationCategory: null, combinationUnclassified: false, directoryIds: [], allDirectories: true, unclassified: false, sort: 'updated' }; }
+    return { scope, favorites: value.favorites === true, combinationFavorites: value.combinationFavorites === true, combinationCategory: typeof value.combinationCategory === 'string' ? value.combinationCategory : null, combinationUnclassified: value.combinationUnclassified === true, directoryIds, allDirectories, unclassified, purposes: normalizePurposeIds(value.purposes), purposeStatus: normalizePurposeStatus(value.purposeStatus), sort: value.sort === 'name' ? 'name' : 'updated' };
+  } catch { return { scope: 'items', favorites: false, combinationFavorites: false, combinationCategory: null, combinationUnclassified: false, directoryIds: [], allDirectories: true, unclassified: false, purposes: [], purposeStatus: 'all', sort: 'updated' }; }
 };
 
 export interface PromptLibraryBrowserProps extends PromptLibraryReadState {
@@ -86,6 +110,7 @@ export interface PromptLibraryBrowserProps extends PromptLibraryReadState {
   onBatchUpdateDirectories?: (ids: string[], changes: Record<string, boolean>) => Promise<void>;
   onBatchUpdateTags?: (ids: string[], tags: string[]) => Promise<void>;
   onClearCover?: (chain: PromptChain) => Promise<void>;
+  onCapture?: () => void;
   onExtract?: () => void;
   onUpdateTags?: (chain: PromptChain, tags: string[]) => Promise<void>;
   onSelectingChange?: (selecting: boolean) => void;
@@ -130,6 +155,8 @@ export const PromptBrowseHighlight: React.FC<{ text: string; query?: string; mat
 const PromptLibraryBrowserCardItem = React.memo(function PromptLibraryBrowserCardItem({
   chain,
   directories,
+  omitDirectoryIds,
+  purposeStatus,
   categoryLabel,
   name,
   summaryText,
@@ -161,6 +188,8 @@ const PromptLibraryBrowserCardItem = React.memo(function PromptLibraryBrowserCar
 }: {
   chain: PromptChain;
   directories: PromptLibraryTreeState;
+  omitDirectoryIds?: string[];
+  purposeStatus?: 'unmarked' | 'mixed';
   categoryLabel: (name: string) => string;
   name: string;
   summaryText: string;
@@ -191,7 +220,10 @@ const PromptLibraryBrowserCardItem = React.memo(function PromptLibraryBrowserCar
   onManageCoverGeneration: (chainId: string, action: 'approve' | 'resume') => Promise<void>;
 }) {
   const label = useMemo(() => promptLibraryEntryLabel(chain, directories), [chain, directories]);
-  const badges = useMemo(() => getPromptCardBadges(chain, directories, categoryLabel), [chain, directories, categoryLabel]);
+  const badges = useMemo(
+    () => getPromptCardBadges(chain, directories, categoryLabel, omitDirectoryIds ? { omitDirectoryIds } : undefined),
+    [chain, directories, categoryLabel, omitDirectoryIds],
+  );
   const copyText = useMemo(() => getPromptEntryCopyText(chain), [chain]);
   const titleNode = useMemo(() => <PromptBrowseHighlight text={name} matcher={highlightRegex} />, [name, highlightRegex]);
   const summaryNode = useMemo(() => <PromptBrowseHighlight text={summaryText} matcher={highlightRegex} />, [summaryText, highlightRegex]);
@@ -222,6 +254,7 @@ const PromptLibraryBrowserCardItem = React.memo(function PromptLibraryBrowserCar
       summary={summaryNode}
       bilingualPreview={bilingualPreview}
       badges={badges}
+      purposeStatus={purposeStatus}
       copyText={copyText}
       usageCount={usageCount}
       onOpen={handleOpen}
@@ -255,7 +288,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
   onBatchUpdateDirectories,
   onBatchUpdateTags,
   onClearCover,
-  onExtract,
+  onCapture,
   onUpdateTags,
   onSelectingChange,
   onActiveDirectoryIdsChange,
@@ -412,15 +445,45 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     return !tags.some(tag => folderIds.has(tag));
   }), [directoryEntries, memory.scope, memory.combinationCategory, memory.combinationUnclassified, memory.combinationFavorites, favorites.ids, selectedCategoryIds, folderIds]);
 
+  const purposeCounts = useMemo(() => {
+    const counts = new Map<PromptPurposeId, number>();
+    if (memory.scope !== 'items') return counts;
+    for (const entry of directoryEntries) {
+      for (const id of getEntryPurposes(entry.chain, directories)) {
+        counts.set(id as PromptPurposeId, (counts.get(id as PromptPurposeId) || 0) + 1);
+      }
+    }
+    return counts;
+  }, [memory.scope, directoryEntries, directories]);
+
+  const purposeStatusCounts = useMemo(() => {
+    const counts = { all: 0, eligible: 0, unmarked: 0, mixed: 0 };
+    if (memory.scope !== 'items') return counts;
+    counts.all = directoryEntries.length;
+    for (const entry of directoryEntries) {
+      const status = getPromptPurposeCandidateStatus(entry.chain, undefined, directories);
+      if (status.eligible) counts.eligible += 1;
+      else if (status.reason === 'unmarked') counts.unmarked += 1;
+      else if (status.reason === 'mixed') counts.mixed += 1;
+    }
+    return counts;
+  }, [memory.scope, directoryEntries, directories]);
+
   const shown = useMemo(() => {
-    const base = filterPromptBrowseEntries(folderEntries, {
+    let base = filterPromptBrowseEntries(folderEntries, {
       ...memory,
       scope: memory.scope === 'items' ? 'all' : 'saved',
       kind: '',
       query: deferredQuery,
       tags: memory.scope === 'saved' ? tags : [],
-      purposes: [],
+      purposes: memory.scope === 'items' ? memory.purposes : [],
     }, directories);
+    if (memory.scope === 'items' && memory.purposeStatus !== 'all') {
+      base = base.filter(entry => {
+        const status = getPromptPurposeCandidateStatus(entry.chain, undefined, directories);
+        return memory.purposeStatus === 'eligible' ? status.eligible : status.reason === memory.purposeStatus;
+      });
+    }
     if (coverFilter === 'with') return base.filter(entry => Boolean(entry.chain.previewImage));
     if (coverFilter === 'without') return base.filter(entry => !entry.chain.previewImage);
     return base;
@@ -478,7 +541,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     const entry = entries.find(item => item.chain.id === focusEntryId)!;
     const scope = entry.section === 'saved' ? 'saved' : 'items';
     setQuery(''); setCoverFilter('all'); setScopeTags(previous => ({ ...previous, [scope]: [] }));
-    setMemory(previous => entry.section === 'saved' ? { ...previous, scope, combinationCategory: null, combinationUnclassified: false, combinationFavorites: false } : { ...previous, scope, directoryIds: [], allDirectories: true, unclassified: false, favorites: false });
+    setMemory(previous => entry.section === 'saved' ? { ...previous, scope, combinationCategory: null, combinationUnclassified: false, combinationFavorites: false } : { ...previous, scope, directoryIds: [], allDirectories: true, unclassified: false, favorites: false, purposes: [], purposeStatus: 'all' });
     void selectEntry(entry.chain);
   }, [focusEntryId, entries]);
 
@@ -659,19 +722,13 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     }
   };
 
-  const openFromFilter = async (close: () => void, isMobileFilter: boolean, callback?: () => void) => {
-    // 沿用筛选层返回顺序，避免手机异步返回关掉后续弹层。
-    const returned = isMobileFilter && window.history.state?.__naiMobileLayer?.startsWith('sheet-')
-      ? new Promise<void>(resolve => window.addEventListener('popstate', () => resolve(), { once: true })) : null;
-    flushSync(close);
-    if (returned) await returned;
-    toolbarSlot?.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')?.focus({ preventScroll: true });
-    callback?.();
-  };
-
-  const filterCount = (memory.scope === 'saved' ? tags.length : 0) + Number(favoritesSelected) + Number(coverFilter !== 'all');
+  const filterCount = (memory.scope === 'saved' ? tags.length : memory.purposes.length + Number(memory.purposeStatus !== 'all')) + Number(favoritesSelected) + Number(coverFilter !== 'all');
   const activeFilters = filterCount > 0 || memory.sort !== 'updated';
   const emptyFiltersActive = filterCount > 0 || Boolean(query) || (directoryScope ? !memory.allDirectories || memory.unclassified : memory.combinationCategory !== null || memory.combinationUnclassified);
+  const omitDirectoryIds = useMemo(
+    () => (directoryScope && !memory.allDirectories && !memory.unclassified && memory.directoryIds.length ? memory.directoryIds : undefined),
+    [directoryScope, memory.allDirectories, memory.unclassified, memory.directoryIds],
+  );
 
   const resetAllFilters = () => {
     setTags([]);
@@ -680,7 +737,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     updateMemory(
       memory.scope === 'saved'
         ? { ...memory, combinationFavorites: false, combinationCategory: null, combinationUnclassified: false, sort: 'updated' }
-        : { ...memory, favorites: false, directoryIds: [], allDirectories: true, unclassified: false, sort: 'updated' },
+        : { ...memory, favorites: false, directoryIds: [], allDirectories: true, unclassified: false, purposes: [], purposeStatus: 'all', sort: 'updated' },
     );
   };
 
@@ -693,6 +750,8 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     combinationCategory: string | null;
     combinationUnclassified: boolean;
     combinationFavorites: boolean;
+    purposes: PromptPurposeId[];
+    purposeStatus: PromptPurposeStatusFilter;
     sort: 'updated' | 'name';
     query: string;
     tags: string[];
@@ -722,6 +781,8 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
         combinationCategory: memory.combinationCategory,
         combinationUnclassified: memory.combinationUnclassified,
         combinationFavorites: memory.combinationFavorites,
+        purposes: [...memory.purposes],
+        purposeStatus: memory.purposeStatus,
         sort: memory.sort,
         query,
         tags: [...tags],
@@ -765,6 +826,8 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
       combinationCategory: typeof nextState.combinationCategory === 'string' ? nextState.combinationCategory : null,
       combinationUnclassified: Boolean(nextState.combinationUnclassified),
       combinationFavorites: Boolean(nextState.combinationFavorites),
+      purposes: normalizePurposeIds(nextState.purposes),
+      purposeStatus: normalizePurposeStatus(nextState.purposeStatus),
       sort: nextState.sort === 'name' ? 'name' : 'updated',
     });
     setQuery(typeof nextState.query === 'string' ? nextState.query : '');
@@ -791,14 +854,10 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
 
   const toolbar = (
     <>
-      <ToolbarButton aria-label={t(navigationExpanded ? '收起目录' : '展开目录')} title={[t(navigationExpanded ? '收起目录' : '展开目录'), selectedDirectoryPath || t('全部目录')].filter(Boolean).join(' · ')} aria-expanded={navigationExpanded} aria-controls={navigationId} active={navigationExpanded || (directoryScope ? !memory.allDirectories || memory.unclassified : memory.combinationCategory !== null || memory.combinationUnclassified)} onClick={toggleDirectories} className="mobile-touch !px-2.5 md:!px-3"><Folder className="h-4 w-4" /><span className="hidden max-w-24 truncate md:inline">{selectedDirectoryPath || t('全部目录')}</span></ToolbarButton>
-      {!mobile && wide && <SegmentedControl ariaLabel={t('提示词库分区')} value={memory.scope} onChange={setScope} options={SCOPES.map(([scope, label]) => ({ value: scope, label }))} />}
-      {!mobile && !wide && <select aria-label={t('提示词库范围')} value={memory.scope} onChange={event => setScope(event.target.value as PromptBrowseScope)}
-        className="appearance-input mobile-touch h-10 w-24 shrink-0 rounded-xl border border-gray-200 bg-transparent px-3 text-sm dark:border-gray-700">
-        {SCOPES.map(([scope, label]) => <option key={scope} value={scope}>{t(label)}</option>)}
-      </select>}
-      <ToolbarPopover label="筛选" title={t(memory.scope === 'saved' ? '筛选组合' : '筛选提示词库')} width={320} count={filterCount} active={activeFilters}>
-        {(close, isMobileFilter) => <div className="space-y-3.5">
+      <ToolbarButton aria-label={t(navigationExpanded ? '收起文件夹' : '展开文件夹')} title={[t(navigationExpanded ? '收起文件夹' : '展开文件夹'), selectedDirectoryPath || t('全部文件夹')].filter(Boolean).join(' · ')} aria-expanded={navigationExpanded} aria-controls={navigationId} active={navigationExpanded || (directoryScope ? !memory.allDirectories || memory.unclassified : memory.combinationCategory !== null || memory.combinationUnclassified)} onClick={toggleDirectories} className="mobile-touch !px-2.5 md:!px-3"><Folder className="h-4 w-4" /><span className="hidden max-w-24 truncate md:inline">{selectedDirectoryPath || t('全部文件夹')}</span></ToolbarButton>
+      {!mobile && <SegmentedControl ariaLabel={t('提示词库分区')} size={wide ? 'md' : 'sm'} value={memory.scope} onChange={setScope} options={SCOPES.map(([scope, label]) => ({ value: scope, label }))} />}
+      <ToolbarPopover label="筛选" title={t(memory.scope === 'saved' ? '筛选组合' : '筛选提示词库')} width={340} count={filterCount} active={activeFilters}>
+        {(_close, isMobileFilter) => <div className="space-y-3.5">
           <FilterToggleButton active={favoritesSelected} tone="rose" icon={<Heart className={favoritesSelected ? 'fill-current' : ''} />} onClick={toggleFavorites}>{t('只看收藏')}</FilterToggleButton>
           <div>
             <span className={TOOLBAR_LABEL_CLASS}>{t('封面')}</span>
@@ -808,6 +867,75 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
               <FilterToggleButton active={coverFilter === 'without'} onClick={() => { setCoverFilter('without'); resetScroll(); }}>{t('无封面')}</FilterToggleButton>
             </div>
           </div>
+          {directoryScope && (
+            <>
+              <div>
+                <span className={TOOLBAR_LABEL_CLASS}>{t('抽取状态')}</span>
+                <div className="mt-1.5 grid grid-cols-2 gap-1.5" role="group" aria-label={t('抽取状态')}>
+                  {([
+                    ['all', '全部'],
+                    ['eligible', '可抽取'],
+                    ['unmarked', '未标记'],
+                    ['mixed', '混合'],
+                  ] as const).map(([value, label]) => (
+                    <FilterToggleButton
+                      key={value}
+                      active={memory.purposeStatus === value}
+                      tone={value === 'unmarked' || value === 'mixed' ? 'amber' : 'indigo'}
+                      onClick={() => updateMemory({ ...memory, purposeStatus: value })}
+                    >
+                      <span>{t(label)}</span>
+                      <span className="ml-1 tabular-nums opacity-65">{purposeStatusCounts[value]}</span>
+                    </FilterToggleButton>
+                  ))}
+                </div>
+              </div>
+              <fieldset className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <legend className={TOOLBAR_LABEL_CLASS}>{t('用途')}</legend>
+                  {memory.purposes.length > 0 && (
+                    <button
+                      type="button"
+                      className="mobile-touch text-xs font-semibold text-indigo-600 dark:text-indigo-300"
+                      onClick={() => updateMemory({ ...memory, purposes: [] })}
+                    >
+                      {t('重置')}
+                    </button>
+                  )}
+                </div>
+                <div className="space-y-2.5">
+                  {PROMPT_PURPOSE_GROUPS.map(group => (
+                    <div key={group.id}>
+                      <div className="mb-1 text-micro font-semibold text-gray-400 dark:text-gray-500">{t(group.label)}</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {group.purposes.map(id => {
+                          const purposeId = id as PromptPurposeId;
+                          const active = memory.purposes.includes(purposeId);
+                          const count = purposeCounts.get(purposeId) || 0;
+                          return (
+                            <FilterToggleButton
+                              key={purposeId}
+                              active={active}
+                              className="!h-8 !w-auto !px-2.5"
+                              onClick={() => {
+                                const next = active
+                                  ? memory.purposes.filter(item => item !== purposeId)
+                                  : [...memory.purposes, purposeId];
+                                updateMemory({ ...memory, purposes: next });
+                              }}
+                            >
+                              <span>{t(promptPurposeLabel(purposeId))}</span>
+                              <span className="ml-1 tabular-nums opacity-65">{count}</span>
+                            </FilterToggleButton>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </fieldset>
+            </>
+          )}
           {isMobileFilter && <label className={TOOLBAR_LABEL_CLASS}>{t('提示词库范围')}<select aria-label={t('提示词库范围')} value={memory.scope} onChange={event => setScope(event.target.value as PromptBrowseScope)} className={TOOLBAR_FIELD_CLASS}>{SCOPES.map(([scope, label]) => <option key={scope} value={scope}>{t(label)}</option>)}</select></label>}
           {memory.scope === 'saved' && (
             <div className="space-y-2">
@@ -821,10 +949,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
           )}
           <label className={TOOLBAR_LABEL_CLASS}>{t('排序')}<select aria-label={t('排序')} value={memory.sort} className={TOOLBAR_FIELD_CLASS}
             onChange={event => updateMemory({ ...memory, sort: event.target.value as 'updated' | 'name' })}><option value="updated">{t('最近更新')}</option><option value="name">{t('名称')}</option></select></label>
-          <FilterPanelFooter onReset={() => { setTags([]); setQuery(''); setCoverFilter('all'); updateMemory(memory.scope === 'saved' ? { ...memory, combinationFavorites: false } : { ...memory, favorites: false }); }}>
-            <ToolbarButton onClick={() => { close(); coverActions.openCoverSettings(); }}>{t('封面生成设置')}</ToolbarButton>
-            {isMobileFilter && onExtract && <ToolbarButton onClick={() => void openFromFilter(close, isMobileFilter, onExtract)}>{t('AI 提取分类')}</ToolbarButton>}
-          </FilterPanelFooter>
+          <FilterPanelFooter onReset={() => { setTags([]); setQuery(''); setCoverFilter('all'); updateMemory(memory.scope === 'saved' ? { ...memory, combinationFavorites: false, sort: 'updated' } : { ...memory, favorites: false, purposes: [], purposeStatus: 'all', sort: 'updated' }); }} />
         </div>}
       </ToolbarPopover>
       <ReadingBookmarkButton<PromptLibraryBookmarkState>
@@ -1006,7 +1131,6 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
               chains={shownChains}
               scrollRef={scrollRef}
               fitColumns={!!selectedId}
-              freezeColumns={Boolean(selected)}
               resetKey={galleryResetKey}
               renderCard={chain => {
                 const entry = shownById.get(chain.id)!;
@@ -1017,10 +1141,16 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
                 const coverGeneration = coverActions.getGeneration(chain.id);
                 const coverBusy = coverActions.isBusy(chain.id);
                 const draggableCard = Boolean(directoryScope && onMoveEntriesToDirectory && !directoriesBusy && !bulkBusy);
+                const rawPurposeStatus = isFragmentScope(entry) && !isPromptLibraryCharacterProjection(chain)
+                  ? getPromptPurposeCandidateStatus(chain, undefined, directories).reason
+                  : '';
+                const purposeStatus = rawPurposeStatus === 'unmarked' || rawPurposeStatus === 'mixed' ? rawPurposeStatus : undefined;
                 return (
                   <PromptLibraryBrowserCardItem
                     chain={chain}
                     directories={directories}
+                    omitDirectoryIds={omitDirectoryIds}
+                    purposeStatus={purposeStatus}
                     categoryLabel={categoryLabel}
                     name={name}
                     summaryText={summary || t('还没有提示词')}
@@ -1059,8 +1189,19 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
             favorites.status === 'error' ? <EmptyState title={t('收藏库加载失败，请稍后重试')} /> : <PageSpinner />
           ) : (
             <EmptyState
+              className="py-20"
+              icon={<BookOpen className="h-8 w-8" aria-hidden="true" />}
               title={t(entries.length ? '没有匹配的提示词' : '提示词库还是空的')}
-              action={emptyFiltersActive ? <ToolbarButton onClick={resetAllFilters}>{t('清除筛选')}</ToolbarButton> : undefined}
+              action={
+                emptyFiltersActive ? (
+                  <ToolbarButton onClick={resetAllFilters}>{t('清除筛选')}</ToolbarButton>
+                ) : !entries.length && onCapture ? (
+                  <ToolbarButton tone="primary" onClick={onCapture}>
+                    <Plus />
+                    <span>{t('粘贴收录')}</span>
+                  </ToolbarButton>
+                ) : undefined
+              }
             />
           )}
         </div>

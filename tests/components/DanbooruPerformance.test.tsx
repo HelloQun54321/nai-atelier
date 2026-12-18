@@ -66,6 +66,29 @@ it('详情分栏打开时冻结容器宽度，列数不随临时挤压变化', (
   rerender(<Gallery freeze={false} />); act(() => resize(1500)); expectColumns(5);
   act(() => resize(900)); expectColumns(4);
 });
+it('开启 fitExplicitColumns 时优先响应真实容器宽度，不被 freezeContainerWidth 锁死旧列数', () => {
+  vi.stubGlobal('innerWidth', 1600); vi.stubGlobal('innerHeight', 900);
+  let resize!: (width: number) => void;
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: ResizeObserverCallback) { resize = width => callback([{ contentRect: { width } }] as ResizeObserverEntry[], this as unknown as ResizeObserver); }
+    observe() { resize(1100); }
+    disconnect() {}
+  });
+  const preferences: MobileImageDisplayPreferences = { layout: 'masonry', columns: 'auto', desktopColumns: 4 };
+  function Gallery({ fit, freeze }: { fit: boolean; freeze: boolean }) {
+    const ref = React.useRef<HTMLDivElement>(null);
+    const count = useMasonryColumnCount(preferences, undefined, ref, 180, fit, freeze);
+    return <div ref={ref} data-testid="columns">{count}</div>;
+  }
+  const expectColumns = (value: number) => expect(screen.getByTestId('columns').textContent).toBe(String(value));
+  const { rerender } = render(<Gallery fit={false} freeze={false} />);
+  act(() => resize(1100)); expectColumns(4);
+  // 目录树+460px详情同开：开启 fit 后即使同时传 freeze，仍按变窄后的容器宽度收敛。
+  rerender(<Gallery fit freeze />);
+  act(() => resize(560)); expectColumns(2);
+  act(() => resize(1100)); expectColumns(4);
+  act(() => resize(320)); expectColumns(1);
+});
 it('桌面兜底列数不能覆盖明确偏好，手机列数与横屏始终遵循有效偏好', () => {
   const preferences: MobileImageDisplayPreferences = { layout: 'masonry', columns: 'auto', desktopColumns: 'auto' };
   expect(resolveMasonryColumnCount(preferences, 390, false, 6)).toBe(2);

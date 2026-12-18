@@ -1995,6 +1995,7 @@ const App = () => {
           onGenerateCreate={createLibraryChain}
           onViewCaptured={setLibraryFocusId}
           browse={(toolbarSlot, actions) => <PromptLibraryBrowser chains={chains} {...chainReadState} selectionFocusEnabled={appearancePreferences.gallerySelectionFocus} toolbarSlot={toolbarSlot} notify={notify}
+            onCapture={actions?.onCapture}
             onExtract={actions?.onExtract}
             onSelectingChange={actions?.onSelectingChange} onActiveDirectoryIdsChange={actions?.onActiveDirectoryIdsChange}
             registerCoverSettingsOpener={actions?.registerCoverSettingsOpener} registerSelectionStarter={actions?.registerSelectionStarter}
