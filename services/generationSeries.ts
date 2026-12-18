@@ -50,6 +50,8 @@ export interface GenerationSeriesSession {
     resumable?: boolean;
     /** 可恢复会话的页面归属，供 Roll 串找回中断的轮次。 */
     meta?: GenerationSeriesMeta;
+    /** 本标签页独立指定或池避忙借用的密钥：不跟随全局活动 Key 切换而中断。 */
+    isolatedKey?: boolean;
 }
 
 /** 后端任务已随服务重启结束、但本地还留着记录的中断会话。 */
@@ -130,8 +132,14 @@ const handlePageHide = () => {
 };
 
 const checkKeys = () => {
-    const key = sessionStorage.getItem('nai_api_key') || localStorage.getItem('nai_api_key') || '';
-    for (const list of groups.values()) for (const { session } of list) if (session.key !== key) stopGenerationSeriesSession(session);
+    const key = (sessionStorage.getItem('nai_api_key') || localStorage.getItem('nai_api_key') || '').trim();
+    for (const list of groups.values()) for (const { session } of list) {
+        if (session.isolatedKey) {
+            if (!key) stopGenerationSeriesSession(session);
+            continue;
+        }
+        if (session.key !== key) stopGenerationSeriesSession(session);
+    }
 };
 
 let watchersInstalled = false;
@@ -150,6 +158,30 @@ const installWatchers = () => {
 
 export const getGenerationSeriesSession = (scope: string) => (groups.get(scope) || []).find(entry => !entry.session.queued)?.session || null;
 export const getQueuedGenerationSeries = (scope: string) => (groups.get(scope) || []).filter(entry => entry.session.queued).map(entry => entry.session);
+/** 返回当前所有正在运行或排队中的生成会话所占用的密钥集合，供多标签页避忙并发与状态展示使用。 */
+export const getActiveGenerationKeys = (): Set<string> => {
+    const active = new Set<string>();
+    for (const list of groups.values()) {
+        for (const { session } of list) {
+            if (!isGenerationJobTerminal(session.state) && session.key.trim()) {
+                active.add(session.key.trim());
+            }
+        }
+    }
+    return active;
+};
+/** 仅停止指定密钥的在途生成会话（如在保管箱删除该密钥时）。 */
+export const stopGenerationSeriesForKey = (apiKey: string) => {
+    const target = apiKey.trim();
+    if (!target) return;
+    for (const list of groups.values()) {
+        for (const { session } of list) {
+            if (session.key.trim() === target && !isGenerationJobTerminal(session.state)) {
+                stopGenerationSeriesSession(session);
+            }
+        }
+    }
+};
 /** 助手读取所有正在监督的生成会话；不返回 Key，只给状态与真实进度。 */
 export const listGenerationSeriesSessions = () => [...groups].flatMap(([scope, entries]) => entries.map(entry => ({ scope, session: entry.session })));
 export const subscribeGenerationSeries = (listener: () => void) => {
@@ -356,6 +388,8 @@ export const beginGenerationSeries = (options: {
     /** 刷新/重开页面后仍保留小框（Roll 串）；关闭页面只会暂停，不会取消。 */
     resumable?: boolean;
     meta?: GenerationSeriesMeta;
+    /** 本次任务使用独立指定的密钥，不随全局主 Key 切换被中止。 */
+    isolatedKey?: boolean;
 }): { session: GenerationSeriesSession; settle: Promise<PromptAgentGenerationResult> } => {
     validateGenerationCount(options.count);
     const key = options.key.trim();
@@ -368,6 +402,7 @@ export const beginGenerationSeries = (options: {
         ...(options.placement ? { placement: options.placement } : {}),
         ...(options.resumable ? { resumable: true } : {}),
         ...(options.meta ? { meta: options.meta } : {}),
+        ...(options.isolatedKey ? { isolatedKey: true } : {}),
         progress: { current: 0, total: options.count, stopping: false }, stopped: false,
         queued: Boolean(options.placement), state: options.placement ? 'waiting' : 'preparing', historyIds: [],
     };

@@ -4,6 +4,7 @@ import {
   getPoolMaxOpusPercent,
   naiKeyPoolService,
   prepareGenerationWithPool,
+  refreshKeyPoolSnapshots,
   reportPoolKeyCooldown,
   selectBestPoolMember,
 } from '../../services/naiKeyPool';
@@ -218,5 +219,60 @@ describe('Key 池自动轮询（满圈率优先）', () => {
     expect(lowStages).toEqual(['checking_pool']);
     expect(blocked).toMatchObject({ pooled: true, ok: false, code: 'pool_exhausted' });
     vi.restoreAllMocks();
+  });
+
+  it('开启避忙并发时自动跳过忙碌的 Key 且不改写全局活动 Key；关闭避忙或全忙时保持原满圈率优先策略', async () => {
+    const entries: NaiKeyEntry[] = [
+      entry('k1', '主号', 'STA1N-busy-1'),
+      entry('k2', '副号', 'STA1N-idle-2'),
+    ];
+    let savedPool: unknown = { enabled: true, memberIds: ['k1', 'k2'], avoidBusy: true };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/nai-key-vault') return responseFor({ entries });
+      if (url === '/api/nai-key-vault/pool') {
+        if (init?.method === 'PUT' && init.body) savedPool = JSON.parse(String(init.body));
+        return responseFor({ pool: savedPool });
+      }
+      if (url.startsWith('/api/novelai-subscription')) {
+        const auth = (init?.headers as Record<string, string> | undefined)?.Authorization || '';
+        const percent = auth.includes('STA1N-busy-1') ? 100 : 60;
+        return responseFor({
+          active: true, tier: 3,
+          usage: { percent, isNegative: false, timeUntilNextPercent: 0 },
+        });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    setActiveNaiKey('STA1N-busy-1');
+    await naiKeyPoolService.set({ enabled: true, memberIds: ['k1', 'k2'], avoidBusy: true });
+    await refreshKeyPoolSnapshots(true);
+
+    // k1 满额但正忙 → 开启避忙时选空闲的 k2 并发发车，且保留全局活动 Key 仍是 k1
+    const concurrent = await prepareGenerationWithPool({
+      model: 'nai-diffusion-5-full',
+      estimatedCostWithOpus: 0,
+      busyKeys: new Set(['STA1N-busy-1']),
+    });
+    expect(concurrent).toMatchObject({ pooled: true, ok: true, key: 'STA1N-idle-2' });
+    expect(readActiveNaiKey()).toBe('STA1N-busy-1');
+
+    // 全池都忙 → 回退满圈率最高的 k1 排队，不报错
+    const allBusy = await prepareGenerationWithPool({
+      model: 'nai-diffusion-5-full',
+      estimatedCostWithOpus: 0,
+      busyKeys: new Set(['STA1N-busy-1', 'STA1N-idle-2']),
+    });
+    expect(allBusy).toMatchObject({ pooled: true, ok: true, key: 'STA1N-busy-1' });
+
+    // 关闭避忙开关 → 即使 k1 正在忙，也继续按满圈率选 k1
+    await naiKeyPoolService.set({ enabled: true, memberIds: ['k1', 'k2'], avoidBusy: false });
+    const noAvoid = await prepareGenerationWithPool({
+      model: 'nai-diffusion-5-full',
+      estimatedCostWithOpus: 0,
+      busyKeys: new Set(['STA1N-busy-1']),
+    });
+    expect(noAvoid).toMatchObject({ pooled: true, ok: true, key: 'STA1N-busy-1' });
   });
 });

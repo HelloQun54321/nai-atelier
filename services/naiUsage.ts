@@ -394,13 +394,19 @@ export const requestNovelaiSubscription = (apiKey: string): Promise<NovelaiSubsc
   return request;
 };
 
-/** 生图完成后（以及定期）刷新 NovelAI 订阅限额状态；返回本次拉到的最新快照。 */
-export const useNovelaiUsage = () => {
-  const initialKey = (sessionStorage.getItem('nai_api_key') || localStorage.getItem('nai_api_key') || '').trim();
-  const initialSnapshot = usageSnapshotCache.get(initialKey);
+/** 生图完成后（以及定期）刷新 NovelAI 订阅限额状态；支持可选 overrideKey 独立追踪某把密钥。 */
+export const useNovelaiUsage = (overrideKey?: string, options?: { perUse?: boolean }) => {
+  const explicitKey = typeof overrideKey === 'string' ? overrideKey.trim() : '';
+  const explicitPerUse = options?.perUse === true;
+  const resolveKey = useCallback(
+    () => explicitKey || (sessionStorage.getItem('nai_api_key') || localStorage.getItem('nai_api_key') || '').trim(),
+    [explicitKey],
+  );
+  const initialKey = resolveKey();
+  const initialSnapshot = explicitPerUse ? undefined : usageSnapshotCache.get(initialKey);
   const [info, setInfo] = useState<NovelaiSubscriptionInfo | null>(initialSnapshot?.info || null);
   const [fetchedAt, setFetchedAt] = useState(initialSnapshot?.fetchedAt || 0);
-  const [loading, setLoading] = useState(!initialSnapshot);
+  const [loading, setLoading] = useState(!explicitPerUse && Boolean(initialKey) && !initialSnapshot);
   const [error, setError] = useState<string | null>(null);
   // 展示与生成前校验必须从同一份缓存初始化，否则有效期内会显示额度却返回 null。
   const infoRef = useRef<NovelaiSubscriptionInfo | null>(initialSnapshot?.info || null);
@@ -408,11 +414,11 @@ export const useNovelaiUsage = () => {
   const activeKeyRef = useRef(initialSnapshot ? initialKey : '');
 
   const refresh = useCallback(async (): Promise<NovelaiSubscriptionInfo | null> => {
-    // 与 GlobalSettings 相同的读取顺序，保证设置里改 Key 后下一次刷新即生效。
-    const apiKey = (sessionStorage.getItem('nai_api_key') || localStorage.getItem('nai_api_key') || '').trim();
+    // 与 GlobalSettings 相同的读取顺序，保证设置里改 Key 或本页切 Key 后下一次刷新即生效。
+    const apiKey = resolveKey();
     if (activeKeyRef.current !== apiKey) {
       activeKeyRef.current = apiKey;
-      const cached = apiKey ? usageSnapshotCache.get(apiKey) : undefined;
+      const cached = !explicitPerUse && apiKey ? usageSnapshotCache.get(apiKey) : undefined;
       infoRef.current = cached?.info || null;
       fetchedAtRef.current = cached?.fetchedAt || 0;
       setInfo(cached?.info || null);
@@ -429,7 +435,8 @@ export const useNovelaiUsage = () => {
       return null;
     }
     // 按次渠道不提供官方订阅/点数数据：不请求、不重试，界面也不显示额度行。
-    if (getNaiChannelMode() === 'per-use' || (await resolveNaiChannelMode()) === 'per-use') {
+    const isPerUse = explicitKey ? explicitPerUse : (getNaiChannelMode() === 'per-use' || (await resolveNaiChannelMode()) === 'per-use');
+    if (isPerUse) {
       infoRef.current = null;
       fetchedAtRef.current = 0;
       setInfo(null);
@@ -465,14 +472,14 @@ export const useNovelaiUsage = () => {
     } finally {
       if (activeKeyRef.current === apiKey) setLoading(false);
     }
-  }, []);
+  }, [resolveKey, explicitKey, explicitPerUse]);
 
   /** 快照仍在有效期内时直接复用，避免生成前无谓等待。 */
   const refreshIfStale = useCallback(async (): Promise<NovelaiSubscriptionInfo | null> => {
-    const apiKey = (sessionStorage.getItem('nai_api_key') || localStorage.getItem('nai_api_key') || '').trim();
+    const apiKey = resolveKey();
     if (apiKey === activeKeyRef.current && infoRef.current && Date.now() - fetchedAtRef.current < USAGE_SNAPSHOT_TTL) return infoRef.current;
     return refresh();
-  }, [refresh]);
+  }, [refresh, resolveKey]);
 
   useEffect(() => {
     void refreshIfStale();

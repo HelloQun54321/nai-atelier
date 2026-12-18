@@ -1,4 +1,7 @@
 ## 2026-12-18
+- 支持多标签页独立手动切 Key 生成与 Key 池可开关「多标签页自动避忙并发」（`components/GenerationCountControl.tsx`、`components/ChainEditor.tsx`、`components/GlobalSettings.tsx`、`services/naiKeyPool.ts`、`services/generationSeries.ts`、`services/naiUsage.ts`、`worker/routes/naiKeyVaultRoutes.ts`）：
+  - **生成选项就地切 Key 并外露短名**：多把密钥时在生成按钮右侧 `▾`「生成选项」面板顶部新增「使用密钥」选择器（展示每把 Key 的名称、忙碌状态、Opus 余额或按次标记），手动指定后自动在 `▾` 按钮上亮出钥匙图标与短名，仅对当前标签页生效且完整覆盖文生图/图生图/局部重绘/扩图四模式（单 Key 用户不显示、零打扰）；切换后本页费用估算、队列暂停与生成间隔同步跟随该密钥。
+  - **Key 池自动避忙并发（可开关）**：在「全局设置 → NovelAI → Key 池自动轮询」内新增「多标签页自动避忙并发」开关（默认开启，可随时关闭）；开启后若其他标签页正占用某把 Key 生图，新发起的标签页会自动挑选池内空闲密钥并行出图且不改写全局活动 Key；独立密钥与并发会话不再因全局切 Key 被误杀，仅在清空或删除对应密钥时安全停止。
 - 移除跨页面全局右下角生成队列浮条 `CloudQueueStatus`（`components/Layout.tsx`、`components/CloudQueueStatus.tsx`）：跨页生成状态已由顶部标签页直观呈现，不再在其他页面右下角叠加遮挡内容的浮条，保留实验室页内就地排队按钮与状态展示。
 - 重构「所长法典」的书目选择与目录导航：复用统一文件夹目录树并按四卷分组展示书目（`components/CodexGallery.tsx`、`components/DirectoryTreeNavigation.tsx`、`services/codexService.ts`）：
   - **复用左侧可折叠多级目录树**：将原本无折叠、无计数、按拼音打乱顺序的扁平目录弹窗升级为复用 `DirectoryTreeNavigation` 的可折叠左侧目录树（桌面常驻可收起并适配液态玻璃样式，手机直达底部面板）；严格按原书词条首次出现顺序建树并显示每级节点实时条数，大书默认折叠一级分支并内置目录搜索（匹配时自动展开祖先链路）；「全部书目」模式下自动以书名为一级父节点挂载各自目录，「共创广场」模式下同一侧栏无缝切换为广场分类树。

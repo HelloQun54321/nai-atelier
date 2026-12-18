@@ -308,6 +308,37 @@ it('关闭连续生成时空闲只保留单张生成，重新开启后恢复工�
   expect(count).toHaveBeenLastCalledWith(2);
 });
 
+it('多把密钥时在生成选项内提供「使用密钥」并在右侧按钮外露短名，单把密钥不打扰', () => {
+  const onSelectKeyId = vi.fn();
+  const options = [
+    { id: 'k1', name: '主号', busy: true, remainingPercent: 80 },
+    { id: 'k2', name: '副号', busy: false, remainingPercent: 95 },
+    { id: 'k3', name: '按次通道', perUse: true },
+  ];
+  const view = render(<GenerationCountControl {...props} keyOptions={[options[0]]} selectedKeyId="" onSelectKeyId={onSelectKeyId} />);
+  fireEvent.click(screen.getByRole('button', { name: '生成选项' }));
+  expect(screen.queryByLabelText('使用密钥')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '生成选项' }));
+
+  view.rerender(<GenerationCountControl {...props} keyOptions={options} selectedKeyId="" autoKeyLabel="自动（Key 池）" onSelectKeyId={onSelectKeyId} />);
+  const triggerDefault = screen.getByRole('button', { name: '生成选项' });
+  expect(triggerDefault.textContent).toBe('');
+  fireEvent.click(triggerDefault);
+  const select = screen.getByLabelText('使用密钥') as HTMLSelectElement;
+  expect(select.value).toBe('');
+  expect(select.textContent).toContain('自动（Key 池）');
+  expect(select.textContent).toContain('主号 · 生成中');
+  expect(select.textContent).toContain('副号 · 95%');
+  expect(select.textContent).toContain('按次通道 · 按次');
+  fireEvent.change(select, { target: { value: 'k2' } });
+  expect(onSelectKeyId).toHaveBeenCalledWith('k2');
+
+  view.rerender(<GenerationCountControl {...props} keyOptions={options} selectedKeyId="k2" autoKeyLabel="自动（Key 池）" onSelectKeyId={onSelectKeyId} />);
+  const triggerLocked = screen.getByRole('button', { name: '生成选项 · 副号' });
+  expect(triggerLocked.textContent).toContain('副号');
+  expect(triggerLocked.getAttribute('title')).toBe('使用密钥：副号');
+});
+
 it('关闭连续生成时保留真实忙碌、暂停与系列管理，但不把空队伍当成正在生成', () => {
   const toggle = vi.fn(), queue = vi.fn(), generate = vi.fn();
   const view = render(<GenerationCountControl {...props} continuousGenerationEnabled={false} onTogglePause={toggle} onQueue={queue} onGenerate={generate} queueState={state} />);

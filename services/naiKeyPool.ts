@@ -50,6 +50,8 @@ const fetchSubscription = (apiKey: string) => naiUsage.requestNovelaiSubscriptio
 export interface NaiKeyPoolConfig {
   enabled: boolean;
   memberIds: string[];
+  /** 多标签页并发生成时，自动优先挑选当前未在生图的空闲池内密钥（默认开启）。 */
+  avoidBusy?: boolean;
 }
 
 export interface PoolMemberStatus {
@@ -92,6 +94,8 @@ export interface PoolGenerationCheck {
   minPercent?: number;
   /** 已有任务排队中时保持当前活动 Key，不中途切换以免中断在途任务。 */
   preserveActiveKey?: boolean;
+  /** 当前已在生成中的密钥集合；开启避忙并发时优先选空闲池成员并行出图。 */
+  busyKeys?: ReadonlySet<string>;
   /** 进入发车前同步联网轮询池额度时的阶段回调，供按钮精准展示当前动作。 */
   onStage?: (stage: 'checking_pool') => void;
 }
@@ -121,7 +125,11 @@ const sanitizePoolConfig = (raw: unknown, vault?: NaiKeyEntry[] | null): NaiKeyP
       memberIds.push(item);
     }
   }
-  return { enabled: rec.enabled === true && memberIds.length > 0, memberIds };
+  return {
+    enabled: rec.enabled === true && memberIds.length > 0,
+    memberIds,
+    avoidBusy: rec.avoidBusy !== false,
+  };
 };
 
 const readLocalPool = (vault?: NaiKeyEntry[] | null): NaiKeyPoolConfig => {
@@ -150,13 +158,15 @@ const writeLocalPool = (config: NaiKeyPoolConfig) => {
 export const selectBestPoolMember = (
   candidates: PoolCandidateSnapshot[],
   activeKey: string,
-  options: { requireOpusQuota?: boolean; minPercent?: number; hysteresis?: number; now?: number } = {},
+  options: { requireOpusQuota?: boolean; minPercent?: number; hysteresis?: number; now?: number; busyKeys?: ReadonlySet<string>; avoidBusy?: boolean } = {},
 ): PoolSelectionResult => {
   const {
     requireOpusQuota = true,
     minPercent = 0,
     hysteresis = DEFAULT_HYSTERESIS,
     now = Date.now(),
+    busyKeys,
+    avoidBusy = false,
   } = options;
   const normalizedActive = activeKey.trim();
   const validCandidates = candidates.filter(item => item.entry.billingMode !== 'per-use' && item.entry.key.trim());
@@ -204,7 +214,12 @@ export const selectBestPoolMember = (
     };
   }
 
-  eligible.sort((a, b) => {
+  const idleEligible = avoidBusy && busyKeys && busyKeys.size > 0
+    ? eligible.filter(item => !busyKeys.has(item.entry.key.trim()))
+    : [];
+  const pool = idleEligible.length > 0 ? idleEligible : eligible;
+
+  pool.sort((a, b) => {
     if (Math.abs(b.fillRatio - a.fillRatio) > 1e-6) return b.fillRatio - a.fillRatio;
     if (Math.abs(b.remainingPercent - a.remainingPercent) > 1e-6) return b.remainingPercent - a.remainingPercent;
     if (hysteresis <= 0 && normalizedActive) {
@@ -215,8 +230,8 @@ export const selectBestPoolMember = (
     return a.order - b.order;
   });
 
-  const best = eligible[0];
-  const current = normalizedActive ? eligible.find(item => item.entry.key === normalizedActive) : undefined;
+  const best = pool[0];
+  const current = normalizedActive ? pool.find(item => item.entry.key === normalizedActive) : undefined;
   if (hysteresis > 0 && current && best.fillRatio - current.fillRatio <= hysteresis) {
     return {
       ok: true,
@@ -398,9 +413,13 @@ export const prepareGenerationWithPool = async (check: PoolGenerationCheck): Pro
   }
 
   const activeKey = readActiveNaiKey().trim();
+  const avoidBusy = config.avoidBusy !== false;
+  const hasBusyKeys = Boolean(check.busyKeys && check.busyKeys.size > 0);
   const pickOptions = {
     requireOpusQuota: isOpusUsageLimitedModel(check.model),
     minPercent: check.minPercent ?? 0,
+    busyKeys: avoidBusy ? check.busyKeys : undefined,
+    avoidBusy,
   };
   const pickFrom = (statuses: PoolMemberStatus[]) => selectBestPoolMember(
     statuses.map(item => ({
@@ -434,7 +453,9 @@ export const prepareGenerationWithPool = async (check: PoolGenerationCheck): Pro
   if (!picked.ok) {
     return { pooled: true, ok: false, code: picked.code, message: picked.message };
   }
-  if (picked.switched && !check.preserveActiveKey) {
+  // 若当前已有其他标签页在用别的 Key 生成，本次仅在当前页独立借用空闲 Key 并发发车，不改写全局活动 Key 以免中断在途任务。
+  const keepGlobalActiveKey = Boolean(check.preserveActiveKey || (hasBusyKeys && check.busyKeys?.has(activeKey)));
+  if (picked.switched && !keepGlobalActiveKey) {
     setActiveNaiKey(picked.entry.key);
   }
   return {
@@ -625,6 +646,10 @@ export const useNaiKeyPool = (options: { loadRemote?: boolean } = {}) => {
     const current = naiKeyPoolService.getCachedConfig();
     return naiKeyPoolService.set({ ...current, enabled });
   }, []);
+  const setAvoidBusy = useCallback((avoidBusy: boolean) => {
+    const current = naiKeyPoolService.getCachedConfig();
+    return naiKeyPoolService.set({ ...current, avoidBusy });
+  }, []);
   const toggleMember = useCallback((entryId: string) => {
     const current = naiKeyPoolService.getCachedConfig();
     const exists = current.memberIds.includes(entryId);
@@ -634,8 +659,9 @@ export const useNaiKeyPool = (options: { loadRemote?: boolean } = {}) => {
     return naiKeyPoolService.set({
       enabled: memberIds.length > 0 ? current.enabled : false,
       memberIds,
+      avoidBusy: current.avoidBusy,
     });
   }, []);
 
-  return { config, members, activeMember, refresh, setConfig, setEnabled, toggleMember };
+  return { config, members, activeMember, refresh, setConfig, setEnabled, setAvoidBusy, toggleMember };
 };

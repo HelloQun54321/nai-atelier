@@ -25,6 +25,8 @@ export interface NaiKeyEntry {
 export interface NaiKeyPoolConfig {
   enabled: boolean;
   memberIds: string[];
+  /** 多标签页并发生成时，自动优先挑选当前未在生图的空闲池内密钥（默认开启）。 */
+  avoidBusy?: boolean;
 }
 
 const VAULT_SETTINGS_KEY = 'nai_key_vault';
@@ -90,7 +92,11 @@ const sanitizeKeyPool = (raw: unknown, vault: NaiKeyEntry[]): NaiKeyPoolConfig =
       }
     }
   }
-  return { enabled: rec.enabled === true && memberIds.length > 0, memberIds };
+  return {
+    enabled: rec.enabled === true && memberIds.length > 0,
+    memberIds,
+    avoidBusy: rec.avoidBusy !== false,
+  };
 };
 
 export const readKeyPool = async (db: D1Database, vault?: NaiKeyEntry[]): Promise<NaiKeyPoolConfig> => {
