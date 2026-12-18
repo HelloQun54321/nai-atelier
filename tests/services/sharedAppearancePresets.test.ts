@@ -7,13 +7,14 @@ import { BUILTIN_APPEARANCE_PRESET } from '../../services/appearancePreferences'
 vi.mock('../../services/api', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }));
 const { isBuiltin: _builtin, ...base } = BUILTIN_APPEARANCE_PRESET;
 const legacy = { ...base, id: 'legacy', name: '旧主题' };
+const { galleryPointerTilt: _retiredTilt, ...serializedLegacy } = legacy;
 beforeEach(() => { localStorage.clear(); vi.resetAllMocks(); });
 describe('共享主题客户端', () => {
   it('旧主题上传成功后才记住完成，原件副本保留；后续只取共享库，不重新上传缓存', async () => {
     vi.mocked(api.get).mockResolvedValue({ presets: [] });
     vi.mocked(api.post).mockResolvedValue({ version: 3, presets: [legacy] });
     expect(await sharedAppearancePresets.load([legacy])).toEqual([legacy]);
-    expect(api.post).toHaveBeenCalledWith('/appearance-presets/migrate', expect.objectContaining({ presets: [legacy] }));
+    expect(api.post).toHaveBeenCalledWith('/appearance-presets/migrate', expect.objectContaining({ presets: [serializedLegacy] }));
     expect(localStorage.getItem('nai_legacy_appearance_presets_v1')).toContain('旧主题');
     expect(await sharedAppearancePresets.load([legacy])).toEqual([]);
     expect(api.post).toHaveBeenCalledTimes(1);

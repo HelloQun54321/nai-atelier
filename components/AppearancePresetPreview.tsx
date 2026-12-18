@@ -1,7 +1,7 @@
 import React from 'react';
 import { Dices, FileDown, FlaskConical, Heart, History, Languages, Layers, Library, Paintbrush, Palette, RotateCcw, Save, Settings, ShieldCheck, Sparkles, Users } from 'lucide-react';
 import type { AppearancePreset } from '../services/appearancePreferences';
-import { mixThemeColor, resolveThemePalette, themeAccentColors, themeForeground } from '../services/themePalette';
+import { DEFAULT_SURFACE_OPACITIES, mixThemeColor, resolveThemePalette, themeAccentColors, themeForeground } from '../services/themePalette';
 import { resolveThemeDetails } from '../services/themeDetails';
 import { t } from '../services/i18n';
 
@@ -25,6 +25,11 @@ export const AppearancePresetPreview: React.FC<{ preset: AppearancePreset; isDar
       const translucent = preset.surfaces === 'translucent';
       const glass = translucent && details?.material === 'glass';
       const surface = (color: string, opacity: number) => translucent ? `color-mix(in srgb, ${color} ${opacity * 100}%, transparent)` : color;
+      const opacities = DEFAULT_SURFACE_OPACITIES[dark ? 'dark' : 'light'];
+      const sidebarOpacity = details?.globalOpacity ?? details?.sidebarOpacity ?? details?.opacity ?? opacities.sidebar;
+      const toolbarOpacity = details?.globalOpacity ?? details?.toolbarOpacity ?? details?.opacity ?? opacities.toolbar;
+      const panelOpacity = details?.globalOpacity ?? details?.panelOpacity ?? details?.opacity ?? opacities.panel;
+      const labEditorOpacity = details?.labEditorOpacity ?? (dark ? .6 : panelOpacity * .5);
       const navigationFill = details?.controlStyle === 'filled' ? action : mixThemeColor(accent, colors.sidebar, dark ? .15 : .08);
       const navigationText = details?.controlStyle === 'filled' ? onAction : themeAccentColors(accent, dark)[dark ? 300 : 600];
       const border = mixThemeColor(colors.border, colors.panel, details?.borderOpacity ?? .45);
@@ -45,7 +50,7 @@ export const AppearancePresetPreview: React.FC<{ preset: AppearancePreset; isDar
           lineHeight: details?.lineHeight ?? 1.5, letterSpacing: `${details?.letterSpacing ?? 0}em`,
           boxShadow: glass ? 'inset 0 1px 0 #ffffff66' : undefined,
         }}>
-          <div data-preview-part="sidebar" className="flex min-h-0 min-w-0 flex-col overflow-hidden" style={{ ...pane(colors.sidebar, details?.globalOpacity ?? details?.sidebarOpacity ?? .82), padding: unit(gap) }}>
+          <div data-preview-part="sidebar" className="flex min-h-0 min-w-0 flex-col overflow-hidden" style={{ ...pane(colors.sidebar, sidebarOpacity), padding: unit(gap) }}>
             <div className="flex items-center gap-2" style={{ padding: unit(gap), fontWeight: details?.strongWeight ?? 600 }}><Palette style={{ ...icon, color: accent }} /><span className="truncate">NAI Atelier</span></div>
             <div style={{ padding: `${unit(gap)} ${unit(8)}`, color: colors.mutedText, fontSize: '.75em' }}>{t('工作区')}</div>
             {[[Layers, '风格串'], [FlaskConical, '实验室'], [Dices, 'Roll 串'], [Paintbrush, '画师库'], [Users, '角色库'], [Library, '提示词库'], [Heart, '收藏库'], [History, '历史']].map(([Icon, label]) => {
@@ -60,16 +65,16 @@ export const AppearancePresetPreview: React.FC<{ preset: AppearancePreset; isDar
             </div>
           </div>
           <div className="grid min-h-0 min-w-0" style={{ gridTemplateRows: 'auto minmax(0, 1fr)' }}>
-            <div data-preview-part="toolbar" className="grid grid-cols-2 items-center" style={{ ...pane(colors.toolbar, details?.globalOpacity ?? details?.toolbarOpacity ?? .78), padding: unit(6), gap: unit(4) }}>
+            <div data-preview-part="toolbar" className="grid grid-cols-2 items-center" style={{ ...pane(colors.toolbar, toolbarOpacity), padding: unit(6), gap: unit(4) }}>
               <div className="grid min-w-0 grid-cols-4" style={{ gap: unit(4) }}>{['文生图', '图生图', '局部重绘', '扩图'].map((label, index) => <span key={label} data-preview-part={index === 0 ? 'selected' : undefined} className="truncate text-center" style={{ ...control, padding: `${unit(6)} 0`, fontSize: '.8em', backgroundColor: index === 0 ? action : 'transparent', color: index === 0 ? onAction : colors.mutedText, fontWeight: index === 0 ? details?.strongWeight ?? 600 : 400 }}>{t(label)}</span>)}</div>
               <div className="flex items-center justify-end" style={{ gap: unit(18), paddingRight: unit(8), color: colors.mutedText }}>{[FileDown, Languages, RotateCcw, Save].map((ToolIcon, index) => <ToolIcon key={index} style={icon} />)}</div>
             </div>
             <div data-preview-part="workspace" className="grid min-h-0 min-w-0" style={{ gridTemplateColumns: '50% minmax(0, 1fr)', gap: unit(gap) }}>
               <div className="flex min-h-0 min-w-0 flex-col">
-                <div className="grid grid-cols-3" style={{ ...pane(colors.toolbar, details?.globalOpacity ?? details?.toolbarOpacity ?? .78), padding: unit(4), marginBottom: unit(gap) }}>
+                <div className="grid grid-cols-3" style={{ ...pane(colors.toolbar, toolbarOpacity), padding: unit(4), marginBottom: unit(gap) }}>
                   {['全局', '角色', '参数'].map((label, index) => <span key={label} className="truncate text-center" style={{ ...control, fontSize: '.85em', backgroundColor: index === 0 ? action : 'transparent', color: index === 0 ? onAction : colors.mutedText }}>{t(label)}</span>)}
                 </div>
-                <div data-preview-part="content" className="min-h-0 min-w-0 flex-1 overflow-hidden" style={{ ...pane(colors.panel, details?.labEditorOpacity ?? (dark ? .6 : .425)), padding: unit(gap), border: `1px solid ${border}`, borderRadius: unit(panelRadius), marginBottom: unit(gap) }}>
+                <div data-preview-part="content" className="min-h-0 min-w-0 flex-1 overflow-hidden" style={{ ...pane(colors.panel, labEditorOpacity), padding: unit(gap), border: `1px solid ${border}`, borderRadius: unit(panelRadius), marginBottom: unit(gap) }}>
                   <div style={{ fontWeight: details?.strongWeight ?? 600, marginBottom: unit(gap), fontSize: '.85em' }}>{t('全局提示词')}</div>
                   {[
                     ['画师串', 'masterpiece, best quality, soft light', 'masterpiece · best quality'],

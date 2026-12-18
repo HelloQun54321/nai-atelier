@@ -61,12 +61,12 @@
 | `panelRadius` | `0`～`36`（参考 `16`） | px，面板与弹窗圆角 |
 | `cardRadius` | `0`～`32`（参考 `16`） | px，图片卡片圆角（多行输入 ≤16px） |
 | `spacing` | `0.2`～`0.3`（参考 `0.25`） | rem，间距基准 |
-| `toolbarHeight` | `44`～`72`（参考 `56`） | px，顶栏基准高度 |
+| `toolbarHeight` | `40`～`72`（参考 `46`） | px，顶栏基准高度 |
 | `chromeInset` | `0`～`16`（参考 `0`） | px，桌面玻璃侧栏／顶栏外留边 |
 | `material` | `frosted`、`glass` | 磨砂或带高光／边缘折射／追光的液态玻璃（仅 `surfaces: "translucent"` 生效） |
 | `blur` | `0`～`40`（参考 `22`） | px，背景模糊半径 |
 | `saturation` | `100`～`200`（参考 `130`） | %，背景饱和度 |
-| `opacity` | `0`～`1`（参考 `0.85`） | 默认表面不透明度 |
+| `opacity` | `0`～`1`（参考 `0.82`／深色 `0.85`） | 默认表面不透明度 |
 | `globalOpacity` | `0`～`1`（可选） | 全局不透明度覆盖（不影响文字／作品像素及独立的实验室编辑面） |
 | `sidebarOpacity`、`toolbarOpacity`、`panelOpacity` | `0`～`1` | 侧栏、顶栏、弹窗独立不透明度，缺省继承 `opacity` |
 | `labEditorOpacity` | `0`～`1` | 实验室左侧独立编辑模块不透明度（支持明暗覆盖） |

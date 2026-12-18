@@ -88,7 +88,7 @@ describe('可分享的高级主题能力', () => {
     expect(root.style.getPropertyValue('--nai-border-opacity')).toBe('');
     applyAppearancePreferences(DEFAULT_APPEARANCE_PREFERENCES, false);
     expect(root.dataset.controlStyle).toBe(DEFAULT_APPEARANCE_PREFERENCES.details?.controlStyle);
-    // 出厂默认主题自带分层不透明度与控制阴影，清除覆盖后应回到默认值。
+    // 出厂默认主题不附带高级 details，清除覆盖后应移除内联变量并回退样式表默认。
   const defaultLight = (resolveThemeDetails(DEFAULT_APPEARANCE_PREFERENCES.details, false) ?? {}) as ThemeDetails;
   for (const key of ['--nai-panel-opacity', '--nai-sidebar-opacity', '--nai-toolbar-opacity', '--nai-control-shadow']) {
     const current = root.style.getPropertyValue(key);
@@ -141,6 +141,23 @@ describe('可分享的高级主题能力', () => {
     expect(root.style.getPropertyValue('--workspace-control-radius')).toBe('');
     expect(root.dataset.themeDetails).toBeUndefined();
     expect(root.style.getPropertyValue('--nai-glass-refraction')).toBe('');
+  });
+
+  it('未显式指定 material 时编辑单项细节不强制切入 frosted，且每次应用与重置都会派发 nai-theme-change', () => {
+    const root = document.documentElement;
+    const onThemeChange = vi.fn();
+    window.addEventListener('nai-theme-change', onThemeChange);
+    try {
+      applyAppearancePreferences({ ...DEFAULT_APPEARANCE_PREFERENCES, surfaces: 'translucent', details: { controlHeight: 36 } }, false);
+      expect(root.dataset.themeDetails).toBe('true');
+      expect(root.dataset.themeMaterial).toBeUndefined();
+      expect(root.style.getPropertyValue('--nai-control-height')).toBe('36px');
+      applyAppearancePreferences(DEFAULT_APPEARANCE_PREFERENCES, false);
+      expect(root.dataset.themeDetails).toBeUndefined();
+      expect(onThemeChange).toHaveBeenCalledTimes(2);
+    } finally {
+      window.removeEventListener('nai-theme-change', onThemeChange);
+    }
   });
 
   it('玻璃光照只响应鼠标和完整动效，减少动效与触屏不追踪，清理会移除监听', () => {
@@ -226,5 +243,33 @@ describe('可分享的高级主题能力', () => {
       move(first); cleanup(); flush(); expect(lit()).toEqual([]);
       move(second); flush(); expect(lit()).toEqual([]);
     } finally { cleanup(); panel.remove(); }
+  });
+
+  it('标签栏接入追光，同一目标连续移动复用缓存尺寸而不重复读取布局，粗指针不追踪', () => {
+    const mm = vi.fn(() => ({ matches: false }));
+    vi.stubGlobal('matchMedia', mm);
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(0); return 1; });
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+    const tabbar = document.createElement('div');
+    tabbar.className = 'workspace-tabbar';
+    document.body.append(tabbar);
+    const rectSpy = vi.spyOn(tabbar, 'getBoundingClientRect').mockReturnValue({ left: 10, top: 20, width: 300, height: 40, right: 310, bottom: 60, x: 10, y: 20, toJSON: () => ({}) } as DOMRect);
+    const cleanup = initThemeLight();
+    const move = (x: number, y = 30) => tabbar.dispatchEvent(Object.assign(new Event('pointermove', { bubbles: true }), { pointerType: 'mouse', clientX: x, clientY: y }));
+    try {
+      applyAppearancePreferences({ ...DEFAULT_APPEARANCE_PREFERENCES, surfaces: 'translucent', details: { material: 'glass' } }, false);
+      move(50);
+      move(120);
+      move(200);
+      const light = document.querySelector<HTMLElement>('.nai-theme-light');
+      expect(light?.dataset.lightKind).toBe('chrome');
+      expect(light?.style.getPropertyValue('--nai-light-x')).toBe('190px');
+      expect(rectSpy).toHaveBeenCalledTimes(1);
+      expect(mm).toHaveBeenCalledTimes(1);
+    } finally {
+      rectSpy.mockRestore();
+      cleanup();
+      tabbar.remove();
+    }
   });
 });

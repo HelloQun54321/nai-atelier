@@ -1,4 +1,4 @@
-import { HEX_COLOR_PATTERN, resolveThemePalette, ThemePalettes } from './themePalette';
+import { DEFAULT_SURFACE_OPACITIES, HEX_COLOR_PATTERN, resolveThemePalette, ThemePalettes } from './themePalette';
 
 export const THEME_DETAIL_NUMBERS = {
   fontSize: [14, 20, 16, .5],
@@ -15,11 +15,11 @@ export const THEME_DETAIL_NUMBERS = {
   chromeInset: [0, 16, 0, 1],
   blur: [0, 40, 22, 1],
   saturation: [100, 200, 130, 5],
-  opacity: [0, 1, .85, .01],
+  opacity: [0, 1, DEFAULT_SURFACE_OPACITIES.light.panel, .01],
   globalOpacity: [0, 1, .6, .01],
-  sidebarOpacity: [0, 1, .76, .01],
-  toolbarOpacity: [0, 1, .82, .01],
-  panelOpacity: [0, 1, .94, .01],
+  sidebarOpacity: [0, 1, DEFAULT_SURFACE_OPACITIES.light.sidebar, .01],
+  toolbarOpacity: [0, 1, DEFAULT_SURFACE_OPACITIES.light.toolbar, .01],
+  panelOpacity: [0, 1, DEFAULT_SURFACE_OPACITIES.light.panel, .01],
   labEditorOpacity: [0, 1, .6, .01],
   borderOpacity: [0, 1, .45, .05],
   controlShadow: [0, 1, .25, .05],
@@ -76,11 +76,15 @@ export const resolveThemeDetails = (input: ThemeDetails | undefined, isDark: boo
   const resolved = { ...common, ...(isDark ? dark : light) };
   return {
     ...resolved,
-    labEditorOpacity: resolved.labEditorOpacity ?? (isDark ? .6 : (resolved.panelOpacity ?? resolved.opacity ?? .85) * .5),
+    labEditorOpacity: resolved.labEditorOpacity ?? (isDark ? .6 : (resolved.panelOpacity ?? resolved.opacity ?? DEFAULT_SURFACE_OPACITIES.light.panel) * .5),
   };
 };
 
 const DETAIL_VARIABLES = ['--font-sans', '--spacing', '--workspace-toolbar-height', '--workspace-control-radius', '--workspace-card-radius', '--nai-control-height', '--nai-panel-radius', '--nai-chrome-inset', '--nai-icon-stroke', '--nai-line-height', '--nai-letter-spacing', '--nai-strong-weight', '--nai-glass-sidebar', '--nai-glass-toolbar', '--nai-glass-blur', '--nai-glass-saturation', '--nai-glass-opacity', '--nai-glass-highlight', '--nai-shadow-strength', '--nai-motion-duration', '--nai-motion-curve'];
+
+const emitThemeChange = () => {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('nai-theme-change'));
+};
 
 export const applyThemeDetails = (root: HTMLElement, input: ThemeDetails | undefined, options: { fontScale: string; density: string; surfaces: string; palette?: ThemePalettes }) => {
   const details = resolveThemeDetails(input, root.classList.contains('dark'));
@@ -92,10 +96,15 @@ export const applyThemeDetails = (root: HTMLElement, input: ThemeDetails | undef
   delete root.dataset.themeMaterial;
   delete root.dataset.themeRefraction;
   delete root.dataset.controlStyle;
-  if (!details) return;
+  if (!details) {
+    emitThemeChange();
+    return;
+  }
   root.dataset.themeDetails = 'true';
   if (details.controlStyle) root.dataset.controlStyle = details.controlStyle;
-  root.dataset.themeMaterial = options.surfaces === 'translucent' ? details.material || 'frosted' : 'solid';
+  // 未显式指定 material 时不再强制切入 frosted，避免改单个细节参数就触发整套磨砂材质切换。
+  if (options.surfaces !== 'translucent') root.dataset.themeMaterial = 'solid';
+  else if (details.material) root.dataset.themeMaterial = details.material;
   const density = options.density === 'compact' ? .9 : options.density === 'comfortable' ? 1.1 : 1;
   const set = (key: string, value: string | number) => root.style.setProperty(key, String(value));
   const palette = resolveThemePalette(options.palette, root.classList.contains('dark'));
@@ -128,15 +137,32 @@ export const applyThemeDetails = (root: HTMLElement, input: ThemeDetails | undef
   if (root.dataset.themeMaterial === 'glass' && details.refraction) {
     root.dataset.themeRefraction = 'true';
   }
+  emitThemeChange();
 };
+
+const LIGHT_TARGET_SELECTOR = '[data-appearance="control"][data-tone="neutral"], .workspace-tabbar, .workspace-command-bar, .app-sidebar, .settings-navigation, .app-mobile-nav, .mobile-page-header, .mobile-detail-header, .mobile-detail-footer';
+const LIGHT_DISABLE_QUERY = '(prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce), (pointer: coarse)';
 
 export const initThemeLight = () => {
   let frame = 0;
   let active: HTMLElement | null = null;
+  let metrics: { rect: DOMRect; radius: string } | null = null;
   let light: HTMLDivElement | null = null;
+  // 缓存 matchMedia 实例，避免每次 pointermove 重复查询；若运行期函数引用变化（如测试替换 stub）则自动重绑。
+  let cachedMatchMediaFn: typeof window.matchMedia | null = null;
+  let disableQuery: MediaQueryList | null = null;
+  const isLightDisabled = () => {
+    const fn = typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia : null;
+    if (!fn) return false;
+    if (fn !== cachedMatchMediaFn) {
+      cachedMatchMediaFn = fn;
+      disableQuery = fn(LIGHT_DISABLE_QUERY);
+    }
+    return Boolean(disableQuery?.matches);
+  };
   const move = (event: PointerEvent) => {
-    if (document.documentElement.dataset.themeMaterial !== 'glass' || document.documentElement.dataset.motion !== 'full' || event.pointerType !== 'mouse' || matchMedia('(prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce)').matches) { clear(); return; }
-    const target = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-appearance="control"][data-tone="neutral"], .workspace-command-bar, .app-sidebar, .settings-navigation, .app-mobile-nav, .mobile-page-header, .mobile-detail-header, .mobile-detail-footer') : null;
+    if (document.documentElement.dataset.themeMaterial !== 'glass' || document.documentElement.dataset.motion !== 'full' || event.pointerType !== 'mouse' || isLightDisabled()) { clear(); return; }
+    const target = event.target instanceof Element ? event.target.closest<HTMLElement>(LIGHT_TARGET_SELECTOR) : null;
     if (!target) { clear(); return; }
     if (active !== target) { clear(); active = target; }
     cancelAnimationFrame(frame);
@@ -144,15 +170,18 @@ export const initThemeLight = () => {
       if (active !== target) return;
       frame = 0;
       if (!target.isConnected) { clear(); return; }
-      const rect = target.getBoundingClientRect();
+      if (!metrics) {
+        metrics = { rect: target.getBoundingClientRect(), radius: getComputedStyle(target).borderRadius };
+      }
       if (!light) {
         light = document.createElement('div');
         light.className = 'nai-theme-light'; light.dataset.themeLight = 'true';
         light.setAttribute('aria-hidden', 'true'); document.body.append(light);
       }
-      // 动态光斑只画在独立无滤镜层，不改玻璃节点的背景，避免触发整片背景重绘。
+      // 动态光斑只画在独立无滤镜层，不改玻璃节点的背景，避免触发整片背景重绘；同一目标复用缓存的尺寸与圆角。
+      const { rect, radius } = metrics;
       light.dataset.lightKind = target.matches('[data-appearance="control"]') ? 'control' : 'chrome';
-      Object.assign(light.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px`, borderRadius: getComputedStyle(target).borderRadius });
+      Object.assign(light.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px`, borderRadius: radius });
       light.style.setProperty('--nai-light-x', `${event.clientX - rect.left}px`);
       light.style.setProperty('--nai-light-y', `${event.clientY - rect.top}px`);
     });
@@ -161,6 +190,7 @@ export const initThemeLight = () => {
     cancelAnimationFrame(frame); frame = 0;
     light?.remove(); light = null;
     active = null;
+    metrics = null;
   };
   const leave = (event: PointerEvent) => { if (!event.relatedTarget) clear(); };
   const visibility = () => { if (document.hidden) clear(); };
