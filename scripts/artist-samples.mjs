@@ -431,10 +431,32 @@ export function createArtistSamples({ cacheDir, loadPreferences, savePreferences
     }) } : {}), ...(canManage && path ? { path } : {}), phase, progress, processedBytes, totalBytes, count, revision, ...(error ? { error } : {}) })) };
   };
   const match = (pack, tag) => Object.hasOwn(pack.entries, tag) ? tag : pack.aliases.get(normalize(tag));
+  const MAX_LOOKUP_BATCH_SIZE = 100;
+  const buildLookupResult = (id, pack, isReady, tag) => {
+    const key = isReady ? match(pack, tag) : null;
+    return { pack: id, ...(pack.model ? { model: pack.model } : {}), revision: pack.revision, tag, ...(key ? { canonicalTag: key } : {}), imageCount: key ? pack.entries[key].count : 0, sourceUrl: pack.sourceUrl };
+  };
   const lookup = async (id, tag) => {
     await initialized; const pack = get(id); const ready = await verify(pack);
-    const key = ready && visible(pack) ? match(pack, tag) : null;
-    return { pack: id, ...(pack.model ? { model: pack.model } : {}), revision: pack.revision, tag, ...(key ? { canonicalTag: key } : {}), imageCount: key ? pack.entries[key].count : 0, sourceUrl: pack.sourceUrl };
+    return buildLookupResult(id, pack, ready && visible(pack), tag);
+  };
+  /** 批量查询画师样张元信息：一次校验图包并去重，复用单条 lookup 的返回结构。 */
+  const lookupBatch = async (id, tags) => {
+    await initialized; const pack = get(id);
+    if (!Array.isArray(tags)) throw failure('缺少画师标签列表');
+    const uniqueTags = [];
+    const seen = new Set();
+    for (const raw of tags) {
+      if (typeof raw !== 'string' || seen.has(raw)) continue;
+      seen.add(raw);
+      uniqueTags.push(raw);
+      if (uniqueTags.length > MAX_LOOKUP_BATCH_SIZE) throw failure(`单次批量查询最多支持 ${MAX_LOOKUP_BATCH_SIZE} 个画师标签`);
+    }
+    const ready = await verify(pack);
+    const isReady = ready && visible(pack);
+    const results = Object.create(null);
+    for (const tag of uniqueTags) results[tag] = buildLookupResult(id, pack, isReady, tag);
+    return { pack: id, ...(pack.model ? { model: pack.model } : {}), revision: pack.revision, results };
   };
   const readImage = async source => {
     await initialized;
@@ -703,7 +725,7 @@ export function createArtistSamples({ cacheDir, loadPreferences, savePreferences
     } else throw failure('未知图包操作');
     return {};
   };
-  return { status, lookup, readImage, control, catalog: async id => { await initialized; const pack = get(id), ready = await verify(pack); return { pack: id, ...(pack.model ? { model: pack.model } : {}), revision: pack.revision, tags: ready && visible(pack) ? Object.keys(pack.entries) : [] }; }, downloading: () => Boolean(activeDownload), busy: () => Boolean(activeDownload || pickerOpen || [...packs.values()].some(pack => pack.phase === 'indexing')), close: () => { closed = true; for (const pack of packs.values()) pack.controller?.abort(); activeDownload?.controller.abort(); return activeDownload?.promise || Promise.resolve(); } };
+  return { status, lookup, lookupBatch, readImage, control, catalog: async id => { await initialized; const pack = get(id), ready = await verify(pack); return { pack: id, ...(pack.model ? { model: pack.model } : {}), revision: pack.revision, tags: ready && visible(pack) ? Object.keys(pack.entries) : [] }; }, downloading: () => Boolean(activeDownload), busy: () => Boolean(activeDownload || pickerOpen || [...packs.values()].some(pack => pack.phase === 'indexing')), close: () => { closed = true; for (const pack of packs.values()) pack.controller?.abort(); activeDownload?.controller.abort(); return activeDownload?.promise || Promise.resolve(); } };
 }
 
 let picking = false;

@@ -1,7 +1,7 @@
 import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, ImageIcon, ImagePlus, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react';
 import { t, useLanguage } from '../services/i18n';
-import { buildArtistSampleImageUrl, getArtistSampleLookup, getAvailableArtistSampleIndices, isArtistOwnSampleRemoved, isArtistOwnSampleForPack, isArtistSampleSourceForPack, type ArtistOwnSample, type ArtistSampleLookup, type ArtistSamplePack, type ArtistSampleRemoval } from '../services/artistSamples';
+import { buildArtistSampleImageUrl, getArtistSampleLookup, getAvailableArtistSampleIndices, isArtistOwnSampleRemoved, isArtistOwnSampleForPack, isArtistSampleSourceForPack, peekArtistSampleLookup, type ArtistOwnSample, type ArtistSampleLookup, type ArtistSamplePack, type ArtistSampleRemoval } from '../services/artistSamples';
 import { ImageActivityContext, SmartImage } from './SmartImage';
 import type { ArtistSampleGeneration } from '../services/artistSampleGeneration';
 import { IMAGE_CARD_ACTION_CLASS } from './ImageShareActions';
@@ -38,7 +38,6 @@ export const ArtistSampleCover: React.FC<{
   const active = useContext(ImageActivityContext);
   const rootRef = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
-  const [lookupResult, setLookupResult] = useState<{ identity: string; data: ArtistSampleLookup }>();
   const [error, setError] = useState('');
   const [imageError, setImageError] = useState(false);
   const [index, setIndex] = useState(0);
@@ -48,12 +47,18 @@ export const ArtistSampleCover: React.FC<{
   const [deleting, setDeleting] = useState(false);
   const deleteLock = useRef(false);
   const identity = JSON.stringify([pack, tag, revision]);
+  const [lookupResult, setLookupResult] = useState<{ identity: string; data: ArtistSampleLookup } | undefined>(() => {
+    const cached = hasPackSample && revision ? peekArtistSampleLookup(pack, tag, revision) : undefined;
+    return cached ? { identity, data: cached } : undefined;
+  });
   const availableOwn = ownSamples.filter(sample => (pack !== 'v5' || isArtistOwnSampleForPack(sample, pack)) && !isArtistOwnSampleRemoved(sample, removedSamples));
   const ownIds = JSON.stringify(availableOwn.map(sample => sample.id));
   const previousOwn = useRef({ identity, ids: availableOwn.map(sample => sample.id) });
   const lookup = lookupResult?.identity === identity && isArtistSampleSourceForPack(pack, lookupResult.data) ? lookupResult.data : undefined;
   useLayoutEffect(() => {
-    setLookupResult(undefined); setError(''); setImageError(false); setIndex(0);
+    const cached = hasPackSample && revision ? peekArtistSampleLookup(pack, tag, revision) : undefined;
+    setLookupResult(cached ? { identity, data: cached } : undefined);
+    setError(''); setImageError(false); setIndex(0); setRetry(0);
   }, [identity]);
   useLayoutEffect(() => {
     if (previousOwn.current.identity === identity && availableOwn.some(sample => !previousOwn.current.ids.includes(sample.id))) setIndex(0);
@@ -64,13 +69,14 @@ export const ArtistSampleCover: React.FC<{
     const node = rootRef.current;
     if (!node || !('IntersectionObserver' in window)) { setVisible(true); return; }
     const root = findScrollRootFast(node);
-    return observeIntersection(node, { root }, entries => setVisible(Boolean(entries[entries.length - 1]?.isIntersecting)));
+    // 提前 360px 预取视口下方卡片的样张元信息，滚动进入可视区时可直接展示封面。
+    return observeIntersection(node, { root, rootMargin: '360px 0px' }, entries => setVisible(Boolean(entries[entries.length - 1]?.isIntersecting)));
   }, [active, identity]);
   useEffect(() => {
     if (!active || !visible || !hasPackSample || lookup) return;
     const controller = new AbortController();
     setError('');
-    void getArtistSampleLookup(pack, tag, controller.signal).then(result => {
+    void getArtistSampleLookup(pack, tag, controller.signal, retry > 0 ? { revision, skipCache: true } : { revision }).then(result => {
       if (!isArtistSampleSourceForPack(pack, result)) throw new Error(t('当前图包未确认为 V5 Full，原文件已保留'));
       if (!controller.signal.aborted) setLookupResult({ identity, data: result });
     }).catch(cause => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : t('样张读取失败')); });

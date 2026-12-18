@@ -929,3 +929,37 @@ test('样张包版本不符或文件损坏时拒绝导入且不改动现有来�
   } finally { await service?.close(); removeWorkspace(root); }
 });
 
+test('lookupBatch 复用单查语义、去重、校验上限并安全处理特殊键名', async () => {
+  const root = createWorkspace('artist-lookup-batch-'); let service;
+  try {
+    const path = join(root, 'artist_thumbnail_nai'), cacheDir = join(root, 'cache');
+    const jpeg = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#336699' } }).jpeg().toBuffer();
+    await writeFile(path, JSON.stringify({ '画师_(a)': [jpeg.toString('base64')], '__proto__': [jpeg.toString('base64')], 'A_B': [jpeg.toString('base64')], 'a b': [jpeg.toString('base64')] }));
+    service = createArtistSamples({ cacheDir, loadPreferences: async () => ({ artistSamplePacks: { v45: path } }), savePreferences: async () => {}, pickFile: async () => ({ cancelled: true }) });
+    const pack = await ready(service);
+    assert.equal(pack.phase, 'ready');
+
+    const batch = await service.lookupBatch('v45', ['画师 (a)', '画师 (a)', 'unknown', 'a_b', 'A_B', '__proto__', 123]);
+    assert.equal(batch.pack, 'v45');
+    assert.equal(batch.revision, pack.revision);
+    assert.deepEqual(Object.keys(batch.results).sort(), ['A_B', '__proto__', 'a_b', 'unknown', '画师 (a)'].sort());
+    assert.deepEqual(batch.results['画师 (a)'], await service.lookup('v45', '画师 (a)'));
+    assert.deepEqual(batch.results['unknown'], await service.lookup('v45', 'unknown'));
+    assert.deepEqual(batch.results['a_b'], await service.lookup('v45', 'a_b'));
+    assert.deepEqual(batch.results['A_B'], await service.lookup('v45', 'A_B'));
+    assert.deepEqual(batch.results['__proto__'], await service.lookup('v45', '__proto__'));
+
+    // 空数组与刚好 100 个唯一标签（含重复项）均允许通过
+    const empty = await service.lookupBatch('v45', []);
+    assert.deepEqual(Object.keys(empty.results), []);
+    const hundred = Array.from({ length: 100 }, (_, i) => `tag_${i}`);
+    const hundredResult = await service.lookupBatch('v45', [...hundred, 'tag_0', 'tag_1']);
+    assert.equal(Object.keys(hundredResult.results).length, 100);
+
+    // 超过 100 个唯一标签与非数组参数均拒绝
+    await assert.rejects(service.lookupBatch('v45', [...hundred, 'tag_100']), /100/);
+    await assert.rejects(service.lookupBatch('v45', 'not-an-array'), /画师标签列表/);
+    await assert.rejects(service.lookupBatch('unknown', ['a']), /未知/);
+  } finally { await service?.close(); removeWorkspace(root); }
+});
+

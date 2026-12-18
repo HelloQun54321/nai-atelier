@@ -4783,6 +4783,10 @@ const serveDistFile = async (req, res, url) => {
         if (req.method === 'GET' && url.pathname === '/api/artist-samples/status') return sendJson(res, 200, await artistSamples.status(canManage));
         if (req.method === 'GET' && url.pathname === '/api/artist-samples/catalog') return sendJson(res, 200, await artistSamples.catalog(url.searchParams.get('pack')));
         if (req.method === 'GET' && url.pathname === '/api/artist-samples/lookup') return sendJson(res, 200, await artistSamples.lookup(url.searchParams.get('pack'), url.searchParams.get('tag') || ''));
+        if (req.method === 'POST' && url.pathname === '/api/artist-samples/lookup-batch') {
+          const body = await readJsonBody(req, 64 * 1024);
+          return sendJson(res, 200, await artistSamples.lookupBatch(body.pack ?? 'v45', body.tags));
+        }
         if (req.method === 'GET' && url.pathname === '/api/artist-samples/image') {
           const image = await artistSamples.readImage(url.pathname + url.search);
           res.writeHead(200, { 'Content-Type': image.headers['content-type'], 'Content-Length': image.buffer.length, 'Cache-Control': 'private, max-age=3600' }); return res.end(image.buffer);

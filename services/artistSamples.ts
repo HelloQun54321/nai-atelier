@@ -45,6 +45,223 @@ export interface ArtistSamplePackStatus {
 export interface ArtistSampleStatus { available: boolean; canManage: boolean; packs: ArtistSamplePackStatus[]; downloadDirectory?: string }
 export interface ArtistSampleCatalog { pack: ArtistSamplePack; revision: string; tags: string[]; model?: string }
 export interface ArtistSampleLookup { pack: ArtistSamplePack; revision: string; tag: string; canonicalTag?: string; imageCount: number; sourceUrl: string; model?: string }
+export interface ArtistSampleLookupBatch { pack: ArtistSamplePack; revision: string; model?: string; results: Record<string, ArtistSampleLookup | null> }
+export interface ArtistSampleLookupOptions { revision?: string; skipCache?: boolean }
+
+const MAX_LOOKUP_CACHE_SIZE = 1500;
+const LOOKUP_BATCH_WINDOW_MS = 16;
+const LOOKUP_BATCH_MAX_TAGS = 60;
+
+const lookupCache = new Map<string, ArtistSampleLookup>();
+const packRevisions = new Map<ArtistSamplePack, string>();
+let cacheEpoch = 0;
+let batchEndpointUnsupported = false;
+
+const lookupCacheKey = (pack: ArtistSamplePack, revision: string, tag: string) => `${pack}:${revision}:${tag}`;
+
+const purgePackLookupCache = (pack: ArtistSamplePack) => {
+  const prefix = `${pack}:`;
+  for (const key of lookupCache.keys()) {
+    if (key.startsWith(prefix)) lookupCache.delete(key);
+  }
+};
+
+const syncPackRevision = (pack: ArtistSamplePack, revision: unknown) => {
+  if (typeof revision !== 'string') return;
+  const previous = packRevisions.get(pack);
+  if (previous !== undefined && previous !== revision) purgePackLookupCache(pack);
+  packRevisions.set(pack, revision);
+};
+
+const writeLookupCache = (pack: ArtistSamplePack, result: ArtistSampleLookup, epoch: number) => {
+  if (epoch !== cacheEpoch || !result || typeof result.revision !== 'string') return;
+  syncPackRevision(pack, result.revision);
+  const key = lookupCacheKey(pack, result.revision, result.tag);
+  if (lookupCache.has(key)) lookupCache.delete(key);
+  else if (lookupCache.size >= MAX_LOOKUP_CACHE_SIZE) {
+    const oldest = lookupCache.keys().next().value;
+    if (oldest !== undefined) lookupCache.delete(oldest);
+  }
+  lookupCache.set(key, result);
+};
+
+/** 同步读取已缓存的画师样张查询结果，避免已知卡片切换或重挂载时再次闪烁。 */
+export const peekArtistSampleLookup = (pack: ArtistSamplePack, tag: string, revision?: string): ArtistSampleLookup | undefined => {
+  const effectiveRevision = revision ?? packRevisions.get(pack);
+  if (effectiveRevision === undefined) return undefined;
+  const key = lookupCacheKey(pack, effectiveRevision, tag);
+  const cached = lookupCache.get(key);
+  if (!cached) return undefined;
+  // LRU 触碰刷新
+  lookupCache.delete(key);
+  lookupCache.set(key, cached);
+  return cached;
+};
+
+/** 清空样张查询缓存（可选限定单个模型包），并递增代数防止旧请求回填脏数据。 */
+export const clearArtistSampleLookupCache = (pack?: ArtistSamplePack) => {
+  cacheEpoch += 1;
+  batchEndpointUnsupported = false;
+  if (pack) {
+    purgePackLookupCache(pack);
+    packRevisions.delete(pack);
+  } else {
+    lookupCache.clear();
+    packRevisions.clear();
+  }
+};
+
+const createAbortError = (signal?: AbortSignal) => {
+  if (signal?.reason !== undefined) return signal.reason;
+  return new DOMException('aborted', 'AbortError');
+};
+
+interface LookupWaiter {
+  resolve: (value: ArtistSampleLookup) => void;
+  reject: (reason?: unknown) => void;
+  signal?: AbortSignal;
+  onAbort?: () => void;
+  settled: boolean;
+}
+
+interface PendingPackBatch {
+  timer: number | null;
+  tags: Map<string, Set<LookupWaiter>>;
+}
+
+const pendingLookupBatches = new Map<ArtistSamplePack, PendingPackBatch>();
+
+const settleWaiter = (waiter: LookupWaiter, handler: () => void) => {
+  if (waiter.settled) return false;
+  waiter.settled = true;
+  if (waiter.signal && waiter.onAbort) waiter.signal.removeEventListener('abort', waiter.onAbort);
+  handler();
+  return true;
+};
+
+const emptyLookupResult = (pack: ArtistSamplePack, tag: string, batch: ArtistSampleLookupBatch): ArtistSampleLookup => ({
+  pack,
+  revision: batch.revision || '',
+  tag,
+  imageCount: 0,
+  sourceUrl: '',
+  ...(batch.model ? { model: batch.model } : {}),
+});
+
+const fetchSingleLookupForWaiters = (pack: ArtistSamplePack, tag: string, waiters: Set<LookupWaiter>, epoch: number) => {
+  const active = [...waiters].filter(waiter => !waiter.settled);
+  if (!active.length) return;
+  const controller = new AbortController();
+  let remaining = active.length;
+  for (const waiter of active) {
+    const prevOnAbort = waiter.onAbort;
+    if (waiter.signal && prevOnAbort) waiter.signal.removeEventListener('abort', prevOnAbort);
+    const onAbort = () => {
+      if (!settleWaiter(waiter, () => waiter.reject(createAbortError(waiter.signal)))) return;
+      waiters.delete(waiter);
+      remaining -= 1;
+      if (remaining === 0) controller.abort();
+    };
+    waiter.onAbort = onAbort;
+    waiter.signal?.addEventListener('abort', onAbort, { once: true });
+    if (waiter.signal?.aborted) onAbort();
+  }
+  if (remaining === 0) return;
+  void request<ArtistSampleLookup>(`lookup?${new URLSearchParams({ pack, tag })}`, { signal: controller.signal }).then(result => {
+    writeLookupCache(pack, { ...result, tag: result.tag ?? tag }, epoch);
+    for (const waiter of [...waiters]) {
+      settleWaiter(waiter, () => waiter.resolve(result));
+    }
+    waiters.clear();
+  }).catch(error => {
+    for (const waiter of [...waiters]) {
+      settleWaiter(waiter, () => waiter.reject(error));
+    }
+    waiters.clear();
+  });
+};
+
+const flushLookupBatch = (pack: ArtistSamplePack) => {
+  const pending = pendingLookupBatches.get(pack);
+  if (!pending) return;
+  if (pending.timer !== null) {
+    window.clearTimeout(pending.timer);
+    pending.timer = null;
+  }
+  pendingLookupBatches.delete(pack);
+  const tagMap = pending.tags;
+  if (!tagMap.size) return;
+
+  const epoch = cacheEpoch;
+  if (batchEndpointUnsupported) {
+    for (const [tag, waiters] of tagMap) fetchSingleLookupForWaiters(pack, tag, waiters, epoch);
+    return;
+  }
+
+  const tags = [...tagMap.keys()];
+  const controller = new AbortController();
+  let activeCount = 0;
+  for (const [, waiters] of tagMap) {
+    for (const waiter of [...waiters]) {
+      if (waiter.settled) { waiters.delete(waiter); continue; }
+      activeCount += 1;
+      const prevOnAbort = waiter.onAbort;
+      if (waiter.signal && prevOnAbort) waiter.signal.removeEventListener('abort', prevOnAbort);
+      const onAbort = () => {
+        if (!settleWaiter(waiter, () => waiter.reject(createAbortError(waiter.signal)))) return;
+        waiters.delete(waiter);
+        activeCount -= 1;
+        // 仅当同一批次内所有调用方均取消时，才中止共享 HTTP 请求。
+        if (activeCount === 0) controller.abort();
+      };
+      waiter.onAbort = onAbort;
+      waiter.signal?.addEventListener('abort', onAbort, { once: true });
+      if (waiter.signal?.aborted) onAbort();
+    }
+  }
+  const activeTags = tags.filter(tag => (tagMap.get(tag)?.size ?? 0) > 0);
+  if (!activeTags.length || activeCount === 0) return;
+
+  void request<ArtistSampleLookupBatch>('lookup-batch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pack, tags: activeTags }),
+    signal: controller.signal,
+  }).then(batch => {
+    if (!batch || typeof batch.results !== 'object' || batch.results === null) {
+      throw new Error(t('样张读取失败'));
+    }
+    if (epoch === cacheEpoch) syncPackRevision(pack, batch.revision);
+    for (const tag of activeTags) {
+      const waiters = tagMap.get(tag);
+      if (!waiters || !waiters.size) continue;
+      if (!Object.prototype.hasOwnProperty.call(batch.results, tag)) {
+        fetchSingleLookupForWaiters(pack, tag, waiters, epoch);
+        continue;
+      }
+      const raw = batch.results[tag];
+      const result = raw === null ? emptyLookupResult(pack, tag, batch) : raw;
+      if (raw !== null) writeLookupCache(pack, { ...result, tag: result.tag ?? tag }, epoch);
+      for (const waiter of [...waiters]) settleWaiter(waiter, () => waiter.resolve(result));
+      waiters.clear();
+    }
+  }).catch(error => {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 405)) {
+      batchEndpointUnsupported = true;
+      for (const tag of activeTags) {
+        const waiters = tagMap.get(tag);
+        if (waiters?.size) fetchSingleLookupForWaiters(pack, tag, waiters, epoch);
+      }
+      return;
+    }
+    for (const tag of activeTags) {
+      const waiters = tagMap.get(tag);
+      if (!waiters) continue;
+      for (const waiter of [...waiters]) settleWaiter(waiter, () => waiter.reject(error));
+      waiters.clear();
+    }
+  });
+};
 import { publishWorkspaceSync, subscribeWorkspaceSync } from './workspaceSync';
 export const ARTIST_SAMPLES_CHANGED = 'nai-artist-samples-changed';
 export const broadcastArtistSamplesChanged = () => {
@@ -52,6 +269,7 @@ export const broadcastArtistSamplesChanged = () => {
   publishWorkspaceSync('artist-samples');
 };
 if (typeof window !== 'undefined') {
+  window.addEventListener(ARTIST_SAMPLES_CHANGED, () => { clearArtistSampleLookupCache(); });
   subscribeWorkspaceSync('artist-samples', () => {
     window.dispatchEvent(new Event(ARTIST_SAMPLES_CHANGED));
   });
@@ -78,9 +296,60 @@ const request = async <T>(path: string, init: RequestInit = {}, timeout = 15_000
   } finally { window.clearTimeout(timer); init.signal?.removeEventListener('abort', cancel); }
 };
 
-export const getArtistSampleStatus = (signal?: AbortSignal) => request<ArtistSampleStatus>('status', { signal });
-export const getArtistSampleCatalog = (pack: ArtistSamplePack) => request<ArtistSampleCatalog>(`catalog?${new URLSearchParams({ pack })}`);
-export const getArtistSampleLookup = (pack: ArtistSamplePack, tag: string, signal?: AbortSignal) => request<ArtistSampleLookup>(`lookup?${new URLSearchParams({ pack, tag })}`, { signal });
+export const getArtistSampleStatus = async (signal?: AbortSignal) => {
+  const status = await request<ArtistSampleStatus>('status', { signal });
+  if (Array.isArray(status?.packs)) {
+    for (const pack of status.packs) syncPackRevision(pack.id, pack.revision);
+  }
+  return status;
+};
+export const getArtistSampleCatalog = async (pack: ArtistSamplePack) => {
+  const catalog = await request<ArtistSampleCatalog>(`catalog?${new URLSearchParams({ pack })}`);
+  if (catalog) syncPackRevision(pack, catalog.revision);
+  return catalog;
+};
+/** 批量合并并缓存画师样张查询；若服务端不支持 lookup-batch（404/405）则自动回退单条 GET。 */
+export const getArtistSampleLookup = (pack: ArtistSamplePack, tag: string, signal?: AbortSignal, options?: ArtistSampleLookupOptions): Promise<ArtistSampleLookup> => {
+  if (signal?.aborted) return Promise.reject(createAbortError(signal));
+  if (options?.skipCache) {
+    const rev = options.revision ?? packRevisions.get(pack);
+    if (rev !== undefined) lookupCache.delete(lookupCacheKey(pack, rev, tag));
+  } else {
+    const cached = peekArtistSampleLookup(pack, tag, options?.revision);
+    if (cached) return Promise.resolve(cached);
+  }
+  return new Promise<ArtistSampleLookup>((resolve, reject) => {
+    let pending = pendingLookupBatches.get(pack);
+    if (!pending) {
+      pending = { timer: null, tags: new Map() };
+      pendingLookupBatches.set(pack, pending);
+    }
+    let waiters = pending.tags.get(tag);
+    if (!waiters) {
+      waiters = new Set();
+      pending.tags.set(tag, waiters);
+    }
+    const waiter: LookupWaiter = { resolve, reject, signal, settled: false };
+    const onAbort = () => {
+      if (!settleWaiter(waiter, () => reject(createAbortError(signal)))) return;
+      waiters!.delete(waiter);
+      if (waiters!.size === 0) pending!.tags.delete(tag);
+      if (pending!.tags.size === 0 && pending!.timer !== null) {
+        window.clearTimeout(pending!.timer);
+        pending!.timer = null;
+        if (pendingLookupBatches.get(pack) === pending) pendingLookupBatches.delete(pack);
+      }
+    };
+    waiter.onAbort = onAbort;
+    waiters.add(waiter);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    if (pending.tags.size >= LOOKUP_BATCH_MAX_TAGS) {
+      flushLookupBatch(pack);
+    } else if (pending.timer === null) {
+      pending.timer = window.setTimeout(() => flushLookupBatch(pack), LOOKUP_BATCH_WINDOW_MS);
+    }
+  });
+};
 export const buildArtistSampleImageUrl = (pack: ArtistSamplePack, tag: string, index: number, revision: string) => `/api/artist-samples/image?${new URLSearchParams({ pack, tag, index: String(index), revision })}`;
 export type ArtistSamplePackAction = 'pick' | 'cancel' | 'reindex' | 'remove' | 'download' | 'pause' | 'import' | 'useOriginal' | 'deleteStore';
 export const controlArtistSamplePack = async (action: ArtistSamplePackAction, pack: ArtistSamplePack, file?: string) => {
