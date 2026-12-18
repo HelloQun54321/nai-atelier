@@ -36,6 +36,7 @@ import { PromptLibraryCaptureButton } from './PromptLibraryAccess';
 import { ToolbarPopover, TOOLBAR_MENU_CLASS } from './ToolbarPopover';
 import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
 import { SmartImage } from './SmartImage';
+import { createCardImagePrefetchController, findLoadedDisplayUrl } from '../services/imagePreload';
 import { ImageShareOverlay } from './ImageShareActions';
 import { getMobileOriginalUrl } from '../services/mobileImageCache';
 import { PressRevealSurface } from './PressRevealSurface';
@@ -204,6 +205,9 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
   const onScrollRestore = useKeepAliveScrollRestore(scrollRef, 'pixiv', { skipRestore: selectionAnchor.hasAnchor });
   const [selectedPage, setSelectedPage] = useState(0);
   const [zoomPage, setZoomPage] = useState<number | null>(null);
+  const prefetchRef = useRef<ReturnType<typeof createCardImagePrefetchController> | null>(null);
+  if (!prefetchRef.current) prefetchRef.current = createCardImagePrefetchController();
+  useEffect(() => () => { prefetchRef.current?.cancel(); }, []);
   const [reverseOpen, setReverseOpen] = useState(false);
   const [navigateAfterSave] = useNavigateAfterSave();
   const [aitagDetail, setAitagDetail] = useState<AitagWorkDetail | null>(null);
@@ -683,8 +687,17 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
     // 会让每张封面的上游流量放大 5-10 倍。square 档是方形裁切版，仅作最后回退。
     // 原图不在卡片上升级加载——点开详情才加载原图（详情页自带 preview→original 链）。
     const previewSrc = illust.urls.medium || illust.urls.large || illust.urls.thumb;
+    const hoverPrefetchUrl = buildPixivPreviewMediaUrl(illust, 0);
+    const pressPrefetchUrl = buildPixivMediaUrl(illust, 0, 'original');
     return <MediaCardShell pressReveal key={illust.id} data-gallery-work-id={illust.id} data-safe-mode-work="true" selected={selectedId === illust.id} className={`mobile-gallery-item gallery-image-card group relative flex-col ${selectionFocusEnabled && selectedId !== null && selectedId !== illust.id ? 'brightness-[.7]' : ''}`}>
-      <button type="button" onClick={() => openDetail(illust)} className="gallery-card-visual block w-full text-left">
+      <button
+        type="button"
+        onPointerEnter={() => prefetchRef.current?.onPointerEnter(hoverPrefetchUrl)}
+        onPointerLeave={() => prefetchRef.current?.onPointerLeave()}
+        onPointerDown={() => prefetchRef.current?.onPointerDown(pressPrefetchUrl)}
+        onClick={() => openDetail(illust)}
+        className="gallery-card-visual block w-full text-left"
+      >
         <div className="appearance-media mobile-gallery-frame relative aspect-[3/4] overflow-hidden bg-gray-200 dark:bg-gray-800" style={{ '--mobile-image-ratio': ratio } as React.CSSProperties}>
           <SmartImage
             src={previewSrc}
@@ -718,6 +731,9 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
       <MediaCardShell pressReveal key={item.id} style={{ contentVisibility: 'visible' }} data-gallery-work-id={item.sourceId} selected={selectedId === String(item.sourceId)} className={`mobile-gallery-item gallery-image-card group relative flex-col ${selectionFocusEnabled && selectedId !== null && selectedId !== String(item.sourceId) ? 'brightness-[.7]' : ''}`}>
         <button
           type="button"
+          onPointerEnter={() => prefetchRef.current?.onPointerEnter(item.previewUrl ? getMobileOriginalUrl(item.previewUrl) : '')}
+          onPointerLeave={() => prefetchRef.current?.onPointerLeave()}
+          onPointerDown={() => prefetchRef.current?.onPointerDown(item.sampleUrl ? getMobileOriginalUrl(item.sampleUrl) : '')}
           onClick={() => {
             const existing = items.find(p => p.id === String(item.sourceId));
             if (existing) {
@@ -1016,6 +1032,20 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
     return { ...existing, ...updates };
   };
   const currentPageCount = selected ? pixivPageCount(selected) : 1;
+  const selectedCardPreviewSrc = selected ? (selected.urls.medium || selected.urls.large || selected.urls.thumb) : '';
+  const selectedDetailPlaceholder = selected && selectedPage === 0
+    ? (findLoadedDisplayUrl(selectedCardPreviewSrc) ?? undefined)
+    : undefined;
+  const zoomPlaceholder = selected && zoomPage !== null
+    ? (findLoadedDisplayUrl(buildPixivPreviewMediaUrl(selected, zoomPage))
+      ?? (zoomPage === 0 ? findLoadedDisplayUrl(selectedCardPreviewSrc) : null)
+      ?? undefined)
+    : undefined;
+  const zoomPreloadSrcs = selected && zoomPage !== null && currentPageCount > 1
+    ? [zoomPage - 1, zoomPage + 1]
+        .filter(pageIdx => pageIdx >= 0 && pageIdx < currentPageCount)
+        .map(pageIdx => buildPixivMediaUrl(selected, pageIdx, 'original'))
+    : undefined;
   const headerText = mode === 'user' && userContext
     ? `画师：${userContext.name}`
     : mode === 'search'
@@ -1410,6 +1440,7 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
                 <button type="button" className="block w-full cursor-zoom-in" aria-label={t("放大查看 Pixiv 图片")} onClick={() => setZoomPage(selectedPage)}><SmartImage
                   eager
                   src={buildPixivPreviewMediaUrl(selected, selectedPage)}
+                  placeholderSrc={selectedDetailPlaceholder}
                   upgradeSrc={buildPixivMediaUrl(selected, selectedPage, 'original')}
                   upgradeVariant="original"
                   alt={t("{0} 第 {1} 页", [selected.title, selectedPage + 1])}
@@ -1417,7 +1448,7 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
                 /></button>
                 <ImageShareOverlay imageUrl={buildPixivMediaUrl(selected, selectedPage, 'original')} filename={`pixiv-${selected.id}-p${selectedPage + 1}.png`} favorite={collectionImage(selected, selectedPage)} notify={notify} />
               </DetailImageStage>
-              {zoomPage !== null && <ImageLightbox src={buildPixivMediaUrl(selected, zoomPage, 'original')} alt={t("{0} 第 {1} 页", [selected.title, zoomPage + 1])} filename={`pixiv-${selected.id}-p${zoomPage + 1}.png`} favorite={collectionImage(selected, zoomPage)} notify={notify} onClose={() => setZoomPage(null)} pager={{ index: zoomPage, count: currentPageCount, onChange: next => { setZoomPage(next); setSelectedPage(next); } }} />}
+              {zoomPage !== null && <ImageLightbox src={buildPixivMediaUrl(selected, zoomPage, 'original')} placeholderSrc={zoomPlaceholder} preloadSrcs={zoomPreloadSrcs} alt={t("{0} 第 {1} 页", [selected.title, zoomPage + 1])} filename={`pixiv-${selected.id}-p${zoomPage + 1}.png`} favorite={collectionImage(selected, zoomPage)} notify={notify} onClose={() => setZoomPage(null)} pager={{ index: zoomPage, count: currentPageCount, onChange: next => { setZoomPage(next); setSelectedPage(next); } }} />}
               {selected.type === 'ugoira' && (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-meta text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300">
                   {t("动图首帧 · 在 Pixiv 查看动画")}</div>
@@ -1544,7 +1575,15 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
                           key={rel.id}
                           className="appearance-media group relative aspect-[3/4] overflow-hidden rounded-lg border border-gray-200 bg-gray-100 dark:border-gray-700 dark:bg-gray-800 hover:border-indigo-500"
                         >
-                          <button type="button" onClick={() => openDetail(rel)} className="h-full w-full" aria-label={t("查看相关作品 {0}", [rel.title])}>
+                          <button
+                            type="button"
+                            onPointerEnter={() => prefetchRef.current?.onPointerEnter(buildPixivPreviewMediaUrl(rel, 0))}
+                            onPointerLeave={() => prefetchRef.current?.onPointerLeave()}
+                            onPointerDown={() => prefetchRef.current?.onPointerDown(buildPixivMediaUrl(rel, 0, 'original'))}
+                            onClick={() => openDetail(rel)}
+                            className="h-full w-full"
+                            aria-label={t("查看相关作品 {0}", [rel.title])}
+                          >
                             <SmartImage
                               src={rel.urls.medium || rel.urls.large || rel.urls.thumb || getPixivCurrentPageUrl(rel, 0)}
                               alt={rel.title}

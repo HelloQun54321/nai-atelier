@@ -2,7 +2,7 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearLoadedImageCache, ImageActivityProvider, SmartImage } from '../../components/SmartImage';
+import { clearLoadedImageCache, findLoadedDisplayUrl, ImageActivityProvider, prefetchImageUrl, SmartImage } from '../../components/SmartImage';
 import { abortMobileThumbnailRequests, buildMediaUrl } from '../../services/mobileImageCache';
 
 class VisibilityObserver {
@@ -31,7 +31,7 @@ beforeEach(() => {
   });
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width);
 });
-afterEach(() => { cleanup(); clearLoadedImageCache(); abortMobileThumbnailRequests(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); clearLoadedImageCache(); abortMobileThumbnailRequests(); delete document.documentElement.dataset.scrolling; vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('共用缩略图加载', () => {
   it('AITag 同图切换本地源时保留旧画面，新图就绪后释放，失败仍显示重试', () => {
@@ -232,5 +232,113 @@ describe('共用缩略图加载', () => {
     expect(remounted.getAttribute('src')).toBe('/cached-card.png');
     expect(remounted.className).toContain('opacity-100');
     expect(screen.queryByText('加载中…')).toBeNull();
+  });
+
+  it('快速甩屏期间延迟激活并支持离屏撤回释放连接，已加载卡片离开视口仍保持显示', () => {
+    vi.useFakeTimers();
+    document.documentElement.dataset.scrolling = 'true';
+    render(<>
+      <SmartImage src="/fling-skip.png" alt="甩过图" />
+      <SmartImage src="/fling-stay.png" alt="停稳图" />
+    </>);
+    const observer = VisibilityObserver.instances[0];
+    act(() => observer.emitAt(0, true));
+    act(() => observer.emitAt(1, true));
+    expect(screen.queryByRole('img', { name: '甩过图' })).toBeNull();
+    expect(screen.queryByRole('img', { name: '停稳图' })).toBeNull();
+
+    // 甩过图在延迟窗口内离开视口：永不发起请求。
+    act(() => observer.emitAt(0, false));
+    act(() => { vi.advanceTimersByTime(100); });
+    expect(screen.queryByRole('img', { name: '甩过图' })).toBeNull();
+    const stayImage = screen.getByRole('img', { name: '停稳图' });
+    expect(stayImage.getAttribute('src')).toBe('/fling-stay.png');
+
+    // 停稳图尚未加载完又离开视口：撤回激活释放 HTTP/1.1 连接。
+    act(() => observer.emitAt(1, false));
+    expect(screen.queryByRole('img', { name: '停稳图' })).toBeNull();
+
+    // 重新进入并完成解码后，再次离开视口仍保留显示。
+    act(() => observer.emitAt(1, true));
+    act(() => { vi.advanceTimersByTime(100); });
+    const reloaded = screen.getByRole('img', { name: '停稳图' });
+    fireEvent.load(reloaded);
+    act(() => observer.emitAt(1, false));
+    expect(screen.getByRole('img', { name: '停稳图' }).className).toContain('opacity-100');
+  });
+
+  it('滚动中命中会话缓存的图片仍 0ms 直接呈现，无需等待甩屏延迟', () => {
+    const source = '/cached-during-scroll.png';
+    const first = render(<SmartImage eager src={source} alt="缓存图" />);
+    const img = screen.getByRole('img', { name: '缓存图' });
+    Object.defineProperties(img, { naturalWidth: { value: 400 }, naturalHeight: { value: 600 } });
+    fireEvent.load(img);
+    expect(findLoadedDisplayUrl(source)).toBe(source);
+    first.unmount();
+
+    vi.useFakeTimers();
+    document.documentElement.dataset.scrolling = 'true';
+    render(<SmartImage src={source} alt="缓存图" />);
+    expect(screen.getByRole('img', { name: '缓存图' }).className).toContain('opacity-100');
+    expect(screen.queryByText('加载中…')).toBeNull();
+  });
+
+  it('移动端隐藏保活标签页时释放 ObjectURL，切回后自动恢复', async () => {
+    vi.mocked(window.matchMedia).mockReturnValue({ matches: true } as MediaQueryList);
+    const originalCreate = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
+    const originalRevoke = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
+    const revokeSpy = vi.fn();
+    let seq = 0;
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: vi.fn(() => `blob:synthetic-${++seq}`) });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: revokeSpy });
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => ({
+      ok: true,
+      blob: async () => new Blob(['synthetic'], { type: 'image/webp' }),
+    })));
+    try {
+      const source = '/api/local-history/mobile-tab/image';
+      const view = render(<ImageActivityProvider active><SmartImage eager src={source} alt="手机页图" /></ImageActivityProvider>);
+      await waitFor(() => expect(screen.getByRole('img', { name: '手机页图' }).getAttribute('src')).toBe('blob:synthetic-1'));
+      view.rerender(<ImageActivityProvider active={false}><SmartImage eager src={source} alt="手机页图" /></ImageActivityProvider>);
+      expect(revokeSpy).toHaveBeenCalledWith('blob:synthetic-1');
+      expect(screen.queryByRole('img', { name: '手机页图' })).toBeNull();
+      view.rerender(<ImageActivityProvider active><SmartImage eager src={source} alt="手机页图" /></ImageActivityProvider>);
+      await waitFor(() => expect(screen.getByRole('img', { name: '手机页图' }).getAttribute('src')).toBe('blob:synthetic-2'));
+      view.unmount();
+    } finally {
+      if (originalCreate) Object.defineProperty(URL, 'createObjectURL', originalCreate);
+      else delete (URL as Partial<typeof URL>).createObjectURL;
+      if (originalRevoke) Object.defineProperty(URL, 'revokeObjectURL', originalRevoke);
+      else delete (URL as Partial<typeof URL>).revokeObjectURL;
+    }
+  });
+
+  it('详情 placeholderSrc 垫底时不闪加载中，主图就绪后无缝切换', () => {
+    const view = render(<SmartImage eager src="/full.png" placeholderSrc="/thumb.png" alt="详情图" />);
+    const placeholder = view.container.querySelector('img[aria-hidden="true"]');
+    expect(placeholder?.getAttribute('src')).toBe('/thumb.png');
+    expect(screen.queryByText('加载中…')).toBeNull();
+    const main = screen.getByRole('img', { name: '详情图' });
+    expect(main.className).toContain('opacity-0');
+    fireEvent.load(main);
+    expect(view.container.querySelector('img[aria-hidden="true"]')).toBeNull();
+    expect(screen.getByRole('img', { name: '详情图' }).className).toContain('opacity-100');
+  });
+
+  it('prefetchImageUrl 限制并发数为 2 并支持取消最早的在途预取', () => {
+    const signals: AbortSignal[] = [];
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => {
+      if (init?.signal) signals.push(init.signal);
+      return new Promise(() => {});
+    }));
+    prefetchImageUrl('/prefetch-1.png');
+    prefetchImageUrl('/prefetch-2.png');
+    const cancel3 = prefetchImageUrl('/prefetch-3.png');
+    expect(signals).toHaveLength(3);
+    expect(signals[0].aborted).toBe(true);
+    expect(signals[1].aborted).toBe(false);
+    expect(signals[2].aborted).toBe(false);
+    cancel3();
+    expect(signals[2].aborted).toBe(true);
   });
 });

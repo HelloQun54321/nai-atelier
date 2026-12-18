@@ -24,8 +24,6 @@ interface HistoryImagePickerProps {
   scopeChainId?: string | null;
 }
 
-const HISTORY_THUMBNAIL_VARIANT = 'thumb-960';
-
 const getImageRatio = (item: LocalGenItem) => {
   const width = Number(item.params?.width);
   const height = Number(item.params?.height);
@@ -201,7 +199,7 @@ export const HistoryImagePicker: React.FC<HistoryImagePickerProps> = ({ open, on
                   aria-label={t("选择历史生成图片，{0}", [new Date(item.createdAt).toLocaleString(getLanguage())])}
                 >
                   <div className="appearance-media w-full overflow-hidden bg-gray-100 dark:bg-gray-950" style={{ aspectRatio: getImageRatio(item) }}>
-                    <SmartImage src={item.imageUrl} thumbnailVariant={HISTORY_THUMBNAIL_VARIANT} alt={t("历史生成图片")} className="h-full w-full object-contain transition-transform group-hover:scale-[1.02]" />
+                    <SmartImage src={item.imageUrl} alt={t("历史生成图片")} className="h-full w-full object-contain transition-transform group-hover:scale-[1.02]" />
                   </div>
                   <div className="truncate border-t border-gray-100 px-2 py-2 text-meta text-gray-600 dark:border-gray-700 dark:text-gray-300">{getHistoryTypeLabel(item)} · {new Date(item.createdAt).toLocaleString(getLanguage())}</div>
                 </button>

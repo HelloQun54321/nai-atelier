@@ -41,6 +41,7 @@ import { normalizeChainTags } from '../services/chainTags';
 import { IMPORT_SESSION_KEY, parseNovelAIMetadata, type BaseImageImport } from '../services/metadataService';
 import { NAIParams, PromptChain, User, type ImageEditOperation } from '../types';
 import { SmartImage } from './SmartImage';
+import { createCardImagePrefetchController, findLoadedDisplayUrl } from '../services/imagePreload';
 import { GalleryModelBadge } from './GalleryModelBadge';
 import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
 import { useMobileHistoryLayer } from './MobileUI';
@@ -229,14 +230,11 @@ const AitagPreviewFallback: React.FC<{ work: AitagWorkSummary; onRetry: () => vo
   </div>
 );
 
-const AitagPreviewImage: React.FC<{ work: AitagWorkSummary; detail?: AitagWorkDetail; imageFit: 'contain' | 'cover'; onImageLoad?: (width: number, height: number) => void; onResolveFirstImage: () => Promise<unknown>; notify: AitagGalleryProps['notify']; favorite: CollectionTarget; onFavoriteChange: (active: boolean) => void }> = ({ work, detail, imageFit, onImageLoad, onResolveFirstImage, notify, favorite, onFavoriteChange }) => {
-  useLanguage();
+const getAitagCardCandidates = (work: AitagWorkSummary, detail?: AitagWorkDetail | null): string[] => {
   const firstImage = work.firstImage;
   const legacyFirstImage = work.first_image;
   const detailImage = detail?.images?.[0];
-  // 详情缓存完成后的本地首图优先于远程源；按实际地址建立签名，
-  // 无关的收藏／比例重渲染保留失败进度，新增本地源才重新选择。
-  const candidates = uniqueUrls([
+  return uniqueUrls([
     work.localFirstImageUrl || '',
     work.local_cover_url || '',
     firstImage?.local_image_url || '',
@@ -249,6 +247,16 @@ const AitagPreviewImage: React.FC<{ work: AitagWorkSummary; detail?: AitagWorkDe
     work.remote_cover_url || '',
     buildAitagPreviewUrl(work),
   ]);
+};
+
+const AitagPreviewImage: React.FC<{ work: AitagWorkSummary; detail?: AitagWorkDetail; imageFit: 'contain' | 'cover'; onImageLoad?: (width: number, height: number) => void; onResolveFirstImage: () => Promise<unknown>; notify: AitagGalleryProps['notify']; favorite: CollectionTarget; onFavoriteChange: (active: boolean) => void }> = ({ work, detail, imageFit, onImageLoad, onResolveFirstImage, notify, favorite, onFavoriteChange }) => {
+  useLanguage();
+  const firstImage = work.firstImage;
+  const legacyFirstImage = work.first_image;
+  const detailImage = detail?.images?.[0];
+  // 详情缓存完成后的本地首图优先于远程源；按实际地址建立签名，
+  // 无关的收藏／比例重渲染保留失败进度，新增本地源才重新选择。
+  const candidates = getAitagCardCandidates(work, detail);
   const candidatesKey = JSON.stringify(candidates);
   const [candidatePosition, setCandidatePosition] = useState({ key: candidatesKey, index: 0 });
   // 缓存完成后的新候选优先从本地首图开始，旧候选的失败进度不能挡住新源。
@@ -404,6 +412,9 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
   const [items, setItems] = useState<AitagWorkSummary[]>(() => mergeAitagWorks([], aitagPageCache.items));
   const [details, setDetails] = useState<Record<number, AitagWorkDetail>>(() => aitagPageCache.details);
   const [selectedId, setSelectedId] = useState<number | null>(() => aitagPageCache.selectedId);
+  const prefetchRef = useRef<ReturnType<typeof createCardImagePrefetchController> | null>(null);
+  if (!prefetchRef.current) prefetchRef.current = createCardImagePrefetchController();
+  useEffect(() => () => { prefetchRef.current?.cancel(); }, []);
   /** 保存后该作品会移出「未保存」筛选：记录它原来的列与列内位置，交给同列下一张接替居中。 */
   const pendingSavedAnchor = useRef<{ columnIndex: number; indexInColumn: number } | null>(null);
   const selectionAnchor = useGallerySelectionAnchor(mainScrollRef, galleryContentRef, selectedId, active, selectionFocusEnabled);
@@ -698,6 +709,10 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
     const cardPromptStatus = getCardPromptStatus(work, detail);
     const showNoPromptBadge = cardPromptStatus === 'no-prompt';
     const showNoArtistBadge = cardPromptStatus === 'no-artist';
+    const prefetchUrl = (() => {
+      const candidate = getAitagCardCandidates(work, detail)[0];
+      return candidate ? getMobileOriginalUrl(candidate) : '';
+    })();
     return (
       <PressRevealSurface
         key={work.id}
@@ -707,7 +722,10 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
         aria-pressed={isSelected}
         aria-label={t("查看作品 {0}", [work.title || `#${work.id}`])}
         tabIndex={0}
- onClick={() => loadDetail(work)}
+        onPointerEnter={() => prefetchRef.current?.onPointerEnter(prefetchUrl)}
+        onPointerLeave={() => prefetchRef.current?.onPointerLeave()}
+        onPointerDown={() => prefetchRef.current?.onPointerDown(prefetchUrl)}
+        onClick={() => loadDetail(work)}
         onKeyDown={e => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
@@ -2040,8 +2058,12 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
                     const promptText = extractAitagPrompt(image);
                     const generationLabels = getAitagGenerationLabels(image);
                     const modelLabel = getAitagModelLabel(image);
+                    const detailCardPlaceholder = index === 0 && selectedWork
+                      ? getAitagCardCandidates(selectedWork, selectedDetail).map(candidate => findLoadedDisplayUrl(candidate)).find(Boolean) ?? undefined
+                      : undefined;
                     const lightboxGallery = selectedImages.length > 1 ? selectedImages.map((entry, idx) => ({
                       src: buildAitagImageUrl(entry.image),
+                      placeholderSrc: idx === 0 ? detailCardPlaceholder : undefined,
                       alt: t("AITAG 作品图片"),
                       filename: `aitag-${entry.image.work_id}-p${idx + 1}.png`,
                       favorite: entry.favorite,
@@ -2050,7 +2072,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
                     return (
                       <div key={image.id || `${image.work_id}-${image.file_name}`} className="appearance-content appearance-card rounded-2xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-900 overflow-hidden">
                         <PressRevealSurface touchActions="bar" className="appearance-media group relative">
-                          <ViewableImage src={buildAitagImageUrl(image)} alt={t("AITAG 作品图片")} filename={`aitag-${image.work_id}-p${index + 1}.png`} favorite={favorite} notify={notify} gallery={lightboxGallery} galleryIndex={index} className="w-full max-h-[62vh] object-contain bg-black/5 dark:bg-black/20" loading="lazy" />
+                          <ViewableImage src={buildAitagImageUrl(image)} placeholderSrc={detailCardPlaceholder} alt={t("AITAG 作品图片")} filename={`aitag-${image.work_id}-p${index + 1}.png`} favorite={favorite} notify={notify} gallery={lightboxGallery} galleryIndex={index} className="w-full max-h-[62vh] object-contain bg-black/5 dark:bg-black/20" loading={index === 0 ? 'eager' : 'lazy'} />
                           <ImageShareOverlay imageUrl={getMobileOriginalUrl(buildAitagImageUrl(image))} filename={`aitag-${image.work_id}-p${index + 1}.png`} favorite={favorite} notify={notify} />
                         </PressRevealSurface>
                         <div className="appearance-group p-3 space-y-3">

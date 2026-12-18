@@ -27,10 +27,11 @@ import { FilterPanelFooter, FilterToggleButton, TOOLBAR_FIELD_CLASS, TOOLBAR_LAB
 import { useMobileHistoryLayer } from './MobileUI';
 import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
 import { SmartImage } from './SmartImage';
+import { createCardImagePrefetchController, findLoadedDisplayUrl } from '../services/imagePreload';
 import { ImageShareOverlay } from './ImageShareActions';
 import { PressRevealSurface } from './PressRevealSurface';
-import { ViewableImage } from './ImageLightbox';
-import { buildMediaUrl, getMobileOriginalUrl, selectThumbnailVariant } from '../services/mobileImageCache';
+import { ImageLightbox } from './ImageLightbox';
+import { getMobileOriginalUrl, selectThumbnailVariant } from '../services/mobileImageCache';
 import { createMediaPrewarmSession } from '../services/mediaPrewarm';
 import { galleryHistoryService, GalleryHistoryItem } from '../services/galleryHistoryService';
 import { Clock } from 'lucide-react';
@@ -83,6 +84,19 @@ type DanbooruRatio = 'all' | 'portrait' | 'landscape' | 'square';
 
 const getDanbooruHistoryKey = (item: { id: string }) => item.id;
 const getDanbooruPostKey = (post: DanbooruPost) => String(post.id);
+const isTinyDanbooruPreview = (url: string) => /\/180x180\//.test(url);
+
+/** 小卡片优先拉取 previewUrl 避免走 850px+ sampleUrl；180px 极小图在高分屏大目标下保留 sampleUrl 防糊。 */
+const resolveDanbooruCardSrc = (post: Pick<DanbooruPost, 'previewUrl' | 'sampleUrl'>, effectiveTargetPx: number) => {
+  const preview = post.previewUrl || '';
+  const sample = post.sampleUrl || '';
+  if (!preview) return sample;
+  if (!sample || preview === sample) return preview;
+  if (effectiveTargetPx <= 480 && (!isTinyDanbooruPreview(preview) || effectiveTargetPx <= 240)) {
+    return preview;
+  }
+  return sample;
+};
 
 export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, selectionFocusEnabled = true, notify, onNavigateToPlayground, onRefreshInspiration }) => {
   useLanguage();
@@ -99,7 +113,12 @@ export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, select
   const [historyItems, setHistoryItems] = useState<GalleryHistoryItem[]>([]);
   const [items, setItems] = useState<DanbooruPost[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [zoomOpen, setZoomOpen] = useState(false);
   const [reverseOpen, setReverseOpen] = useState(false);
+  useEffect(() => { setZoomOpen(false); }, [selectedId]);
+  const prefetchRef = useRef<ReturnType<typeof createCardImagePrefetchController> | null>(null);
+  if (!prefetchRef.current) prefetchRef.current = createCardImagePrefetchController();
+  useEffect(() => () => { prefetchRef.current?.cancel(); }, []);
   const selectionAnchor = useGallerySelectionAnchor(scrollRef, galleryContentRef, selectedId, active, selectionFocusEnabled);
   const onScrollRestore = useKeepAliveScrollRestore(scrollRef, 'danbooru', { skipRestore: selectionAnchor.hasAnchor });
   const [page, setPage] = useState(1);
@@ -132,7 +151,7 @@ export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, select
     const promise = danbooruService.search({ query, page: page + 1, limit: PAGE_SIZE, signal: controller.signal })
       .then(result => {
         if (controller.signal.aborted || !activeRef.current || !loadGuard.isCurrent(seq)) return null;
-        prewarmSources(result.items.map(item => item.sampleUrl), seq);
+        prewarmSources(result.items.map(item => resolveDanbooruCardSrc(item, estimateCardTargetPx())), seq);
         return result;
       })
       .catch(() => null);
@@ -348,6 +367,18 @@ export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, select
 
   // 瀑布流（masonry 布局时）：真实宽高比完整显示，最短列分配互相补齐。
   const masonryColumns = useMasonryColumnCount(imageDisplay, undefined, galleryContentRef, undefined, false, Boolean(selected));
+  const estimateCardTargetPx = () => {
+    const dpr = Math.max(1, typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1);
+    const frameWidth = galleryContentRef.current?.clientWidth
+      ? galleryContentRef.current.clientWidth / Math.max(1, masonryColumns)
+      : (typeof window !== 'undefined' ? Math.min(window.innerWidth, 1280) : 960) / Math.max(1, masonryColumns);
+    return Math.ceil(Math.max(120, frameWidth) * dpr);
+  };
+  const cardTargetPx = estimateCardTargetPx();
+  const selectedCardSrc = selected ? resolveDanbooruCardSrc(selected, cardTargetPx) : '';
+  const selectedPlaceholderSrc = selected
+    ? (findLoadedDisplayUrl(selectedCardSrc) ?? findLoadedDisplayUrl(selected.sampleUrl) ?? undefined)
+    : undefined;
   const getPostRatio = (post: DanbooruPost) => {
     const ratio = Number(post.width) / Math.max(1, Number(post.height) || 1);
     return Number.isFinite(ratio) && ratio > 0 ? ratio : 0.75;
@@ -359,10 +390,15 @@ export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, select
   }, [frostedCaption]);
   const estimateDanbooruHistoryHeight = React.useCallback((_item: unknown, columnWidth: number) => columnWidth * 1.5 + (frostedCaption ? 2 : 52), [frostedCaption]);
 
-  const renderHistoryCard = (item: GalleryHistoryItem) => (
+  const renderHistoryCard = (item: GalleryHistoryItem) => {
+    const cardSrc = resolveDanbooruCardSrc(item, cardTargetPx);
+    return (
     <PressRevealSurface as="article" key={item.id} data-gallery-work-id={item.sourceId} className={`appearance-group mobile-gallery-item gallery-image-card group relative flex-col overflow-hidden rounded-lg border bg-white transition-[filter,box-shadow,border-color] duration-150 dark:bg-gray-800 ${selectionFocusEnabled && selectedId !== null && selectedId !== Number(item.sourceId) ? 'brightness-[.7]' : ''} ${selectedId === Number(item.sourceId) ? 'border-indigo-500 ring-2 ring-indigo-500' : 'border-gray-200 dark:border-gray-700 hover:border-indigo-500'}`}>
       <button
         type="button"
+        onPointerEnter={() => prefetchRef.current?.onPointerEnter(item.sampleUrl ? getMobileOriginalUrl(item.sampleUrl) : '')}
+        onPointerLeave={() => prefetchRef.current?.onPointerLeave()}
+        onPointerDown={() => prefetchRef.current?.onPointerDown(item.sampleUrl ? getMobileOriginalUrl(item.sampleUrl) : '')}
         onClick={() => {
           selectionAnchor.prepareSelection(Number(item.sourceId));
           const existing = items.find(p => p.id === Number(item.sourceId));
@@ -397,7 +433,7 @@ export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, select
         className="gallery-card-visual block w-full text-left"
       >
         <div className="appearance-media mobile-gallery-frame relative aspect-[3/4] overflow-hidden bg-gray-200 dark:bg-gray-800">
-          <SmartImage src={item.sampleUrl} alt={item.title} />
+          <SmartImage src={cardSrc} alt={item.title} />
         </div>
         <div className="gallery-card-caption p-2.5">
           <p className="truncate text-xs font-bold">{item.title}</p>
@@ -406,11 +442,13 @@ export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, select
       </button>
       {item.sampleUrl && <ImageShareOverlay imageUrl={getMobileOriginalUrl(item.sampleUrl)} filename={`danbooru-${item.sourceId}.png`} favorite={{ imageUrl: item.sampleUrl, title: item.title, sourceType: 'danbooru', sourceId: String(item.sourceId), sourceUrl: 'https://danbooru.donmai.us/posts/' + encodeURIComponent(String(item.sourceId)) }} notify={notify} />}
     </PressRevealSurface>
-  );
+    );
+  };
 
   const renderDanbooruCard = (post: DanbooruPost) => {
     const title = post.tags.character[0] || post.tags.artist[0] || `#${post.id}`;
     const ratio = `${post.width || 3} / ${post.height || 4}`;
+    const cardSrc = resolveDanbooruCardSrc(post, cardTargetPx);
     return (
       <PressRevealSurface as="article"
         key={post.id} data-gallery-work-id={post.id}
@@ -419,12 +457,19 @@ export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, select
           selectedId === post.id ? 'border-indigo-500 ring-2 ring-indigo-500' : 'border-gray-200 dark:border-gray-700 hover:border-indigo-500'
         }`}
       >
-        <button type="button" onClick={() => { selectionAnchor.prepareSelection(post.id); setSelectedId(post.id); }} className="gallery-card-visual block w-full text-left">
+        <button
+          type="button"
+          onPointerEnter={() => prefetchRef.current?.onPointerEnter(post.sampleUrl ? getMobileOriginalUrl(post.sampleUrl) : '')}
+          onPointerLeave={() => prefetchRef.current?.onPointerLeave()}
+          onPointerDown={() => prefetchRef.current?.onPointerDown(post.sampleUrl ? getMobileOriginalUrl(post.sampleUrl) : '')}
+          onClick={() => { selectionAnchor.prepareSelection(post.id); setSelectedId(post.id); }}
+          className="gallery-card-visual block w-full text-left"
+        >
           <div
             className="appearance-media mobile-gallery-frame relative aspect-[3/4] overflow-hidden bg-gray-200 dark:bg-gray-800"
             style={{ '--mobile-image-ratio': ratio } as React.CSSProperties}
           >
-            <SmartImage src={post.sampleUrl} alt={title.replaceAll('_', ' ')} />
+            <SmartImage src={cardSrc} alt={title.replaceAll('_', ' ')} />
             {!frostedCaption && <div className="absolute inset-x-0 bottom-0 flex items-end justify-between bg-gradient-to-t from-black/75 to-transparent px-2 pb-2 pt-8 text-micro text-white">
               <span>♥ {formatCount(post.favCount)}</span>
               <span>▲ {formatCount(post.score)}</span>
@@ -635,9 +680,28 @@ export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, select
         >
           {selected ? <div className="space-y-4">
             <DetailImageStage pressResetKey={selected.id}>
-              <ViewableImage src={selected.sampleUrl} alt={`Danbooru #${selected.id}`} filename={`danbooru-${selected.id}.${selected.fileExt}`} favorite={collectionImage(selected)} notify={notify} className="max-h-[62vh] w-full object-contain" />
+              <button type="button" className="block w-full cursor-zoom-in" aria-label={t("放大查看：{0}", [`Danbooru #${selected.id}`])} onClick={() => setZoomOpen(true)}>
+                <SmartImage
+                  eager
+                  src={selected.sampleUrl || selectedCardSrc}
+                  placeholderSrc={selectedPlaceholderSrc}
+                  upgradeSrc={selected.sampleUrl ? getMobileOriginalUrl(selected.sampleUrl) : undefined}
+                  upgradeVariant="original"
+                  alt={`Danbooru #${selected.id}`}
+                  className="max-h-[62vh] w-full object-contain"
+                />
+              </button>
               {selected.sampleUrl && <ImageShareOverlay imageUrl={getMobileOriginalUrl(selected.sampleUrl)} filename={`danbooru-${selected.id}.${selected.fileExt}`} favorite={collectionImage(selected)} notify={notify} />}
             </DetailImageStage>
+            {zoomOpen && <ImageLightbox
+              src={selected.sampleUrl}
+              placeholderSrc={selectedPlaceholderSrc}
+              alt={`Danbooru #${selected.id}`}
+              filename={`danbooru-${selected.id}.${selected.fileExt}`}
+              favorite={collectionImage(selected)}
+              notify={notify}
+              onClose={() => setZoomOpen(false)}
+            />}
             <ExternalImageTools key={`danbooru:${selected.id}`} source="danbooru"
               sourcePrompt={danbooruPromptTags(selected)} sourceCopy={danbooruAllTags(selected).join(', ')} onImport={importToPlayground} notify={notify}
               trailingAction={<>

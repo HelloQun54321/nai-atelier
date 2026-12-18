@@ -2,6 +2,14 @@ import { t, useLanguage } from '../services/i18n';
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { isSidebarTransitioning, subscribeSidebarTransition } from '../services/sidebarTransition';
 import { findScrollRootFast, observeIntersection, observeResize } from '../services/sharedObservers';
+import { isDocumentScrolling, subscribeScrollActivity } from '../services/scrollActivity';
+import {
+  clearImagePreloadCache,
+  forgetLoadedDisplayUrl,
+  isDisplayUrlLoaded,
+  recordLoadedDisplayUrl,
+} from '../services/imagePreload';
+export { findLoadedDisplayUrl, prefetchImageUrl, useNeighborImagePreload, createCardImagePrefetchController } from '../services/imagePreload';
 import {
   acquireMobileThumbnailUrl,
   buildMediaUrl,
@@ -21,7 +29,9 @@ export const ImageActivityProvider: React.FC<React.PropsWithChildren<{ active: b
 );
 
 const MAX_LOADED_IMAGE_CACHE = 4000;
-const loadedImageUrls = new Set<string>();
+/** 快速甩屏时延迟激活未缓存图片，避免滑过视口的卡片瞬间占满 HTTP/1.1 并发连接池。 */
+const SCROLL_ACTIVATE_DEFER_MS = 75;
+
 const loadedDisplayBySourceKey = new Map<string, { url: string; variantWidth: number }>();
 
 const buildLoadedSourceKey = (
@@ -31,16 +41,11 @@ const buildLoadedSourceKey = (
   pin?: boolean,
 ): string => `${src}\0${thumbnailVariant || ''}\0${previewTransform || ''}\0${pin ? '1' : '0'}`;
 
-const isImageUrlLoaded = (url: string): boolean => Boolean(url) && !url.startsWith('blob:') && loadedImageUrls.has(url);
+const isImageUrlLoaded = isDisplayUrlLoaded;
 
-const markImageUrlLoaded = (url: string, sourceKey?: string, variantWidth = 0) => {
+const markImageUrlLoaded = (url: string, sourceKey?: string, variantWidth = 0, baseSrc?: string) => {
   if (!url || url.startsWith('blob:')) return;
-  loadedImageUrls.delete(url);
-  loadedImageUrls.add(url);
-  if (loadedImageUrls.size > MAX_LOADED_IMAGE_CACHE) {
-    const oldest = loadedImageUrls.values().next().value;
-    if (oldest !== undefined) loadedImageUrls.delete(oldest);
-  }
+  recordLoadedDisplayUrl(url, variantWidth, baseSrc);
   if (sourceKey) {
     loadedDisplayBySourceKey.delete(sourceKey);
     loadedDisplayBySourceKey.set(sourceKey, { url, variantWidth });
@@ -51,8 +56,8 @@ const markImageUrlLoaded = (url: string, sourceKey?: string, variantWidth = 0) =
   }
 };
 
-const forgetImageUrlLoaded = (url: string, sourceKey?: string) => {
-  if (url) loadedImageUrls.delete(url);
+const forgetImageUrlLoaded = (url: string, sourceKey?: string, baseSrc?: string) => {
+  forgetLoadedDisplayUrl(url, baseSrc);
   if (sourceKey && loadedDisplayBySourceKey.get(sourceKey)?.url === url) {
     loadedDisplayBySourceKey.delete(sourceKey);
   }
@@ -72,8 +77,8 @@ const resolveCachedLoadedDisplay = (
 };
 
 export const clearLoadedImageCache = () => {
-  loadedImageUrls.clear();
   loadedDisplayBySourceKey.clear();
+  clearImagePreloadCache();
 };
 
 interface SmartImageProps {
@@ -85,6 +90,8 @@ interface SmartImageProps {
   /** 渐进升级：低清 src 先显示，卡片接近/进入视口（或 eager 详情）后叠加更清晰源，加载完成淡入、失败静默保留低清。 */
   upgradeSrc?: string;
   upgradeVariant?: MediaVariant;
+  /** 详情首帧复用：列表已解码的缩略图地址，主图完成前 0ms 垫底展示，不闪加载中占位。 */
+  placeholderSrc?: string;
   /** 同一图片切换到本地缓存时，保留已显示画面直到新地址加载完成。 */
   retainWhileLoading?: boolean;
   /** 请求缩略图时附加 pin=1：网关将该图标记为固定保留，不参与 LRU 淘汰（封面图持久本地化）。 */
@@ -103,6 +110,7 @@ export const SmartImage: React.FC<SmartImageProps> = React.memo(({
   previewTransform,
   upgradeSrc,
   upgradeVariant,
+  placeholderSrc,
   retainWhileLoading = false,
   className = 'h-full w-full object-cover',
   containerClassName = 'relative h-full w-full overflow-hidden bg-gray-200 dark:bg-gray-900',
@@ -121,6 +129,7 @@ export const SmartImage: React.FC<SmartImageProps> = React.memo(({
   }
   const initialCached = initialCachedRef.current;
   const [activatedSrc, setActivatedSrc] = useState(() => (initialCached ? src : ''));
+  const activatedSrcRef = useRef(initialCached ? src : '');
   const [displaySrc, setDisplaySrc] = useState(() => initialCached?.url ?? '');
   const displaySrcRef = useRef(initialCached?.url ?? '');
   const [variantWidth, setVariantWidth] = useState(() => {
@@ -129,15 +138,36 @@ export const SmartImage: React.FC<SmartImageProps> = React.memo(({
   });
   const variantFloorRef = useRef(variantWidth);
   const [loaded, setLoaded] = useState(() => Boolean(initialCached));
+  const loadedRef = useRef(Boolean(initialCached));
   const [lastLoadedSrc, setLastLoadedSrc] = useState(() => initialCached?.url ?? '');
+  const lastLoadedSrcRef = useRef(initialCached?.url ?? '');
   const [failed, setFailed] = useState(false);
+  const failedRef = useRef(false);
   const [useOriginal, setUseOriginal] = useState(false);
+  const useOriginalRef = useRef(false);
   const [retryToken, setRetryToken] = useState(0);
   const [upgradeActivatedSrc, setUpgradeActivatedSrc] = useState('');
+  const upgradeActivatedSrcRef = useRef('');
   const [upgradeDisplaySrc, setUpgradeDisplaySrc] = useState('');
+  const upgradeDisplaySrcRef = useRef('');
   const [upgradeLoaded, setUpgradeLoaded] = useState(false);
+  const upgradeLoadedRef = useRef(false);
   const [upgradeFailed, setUpgradeFailed] = useState(false);
+  const upgradeFailedRef = useRef(false);
   const previousResetDepsRef = useRef({ src, previewTransform, retryToken });
+
+  // 同步 refs，用于在回调与 effect 中跳过无意义的 setState。
+  activatedSrcRef.current = activatedSrc;
+  loadedRef.current = loaded;
+  lastLoadedSrcRef.current = lastLoadedSrc;
+  failedRef.current = failed;
+  useOriginalRef.current = useOriginal;
+  upgradeActivatedSrcRef.current = upgradeActivatedSrc;
+  upgradeDisplaySrcRef.current = upgradeDisplaySrc;
+  upgradeLoadedRef.current = upgradeLoaded;
+  upgradeFailedRef.current = upgradeFailed;
+
+  const previousUpgradeResetRef = useRef({ upgradeTarget: upgradeSrc && upgradeSrc !== src ? upgradeSrc : undefined, retryToken });
 
   useEffect(() => { onErrorRef.current = onError; }, [onError]);
 
@@ -188,42 +218,102 @@ export const SmartImage: React.FC<SmartImageProps> = React.memo(({
         variantFloorRef.current = cached.variantWidth;
         setVariantWidth(cached.variantWidth);
       }
-      displaySrcRef.current = cached.url;
-      setDisplaySrc(cached.url);
-      setActivatedSrc(src);
-      setLoaded(true);
-      setFailed(false);
-      setUseOriginal(false);
+      if (displaySrcRef.current !== cached.url) {
+        displaySrcRef.current = cached.url;
+        setDisplaySrc(cached.url);
+      }
+      if (activatedSrcRef.current !== src) {
+        activatedSrcRef.current = src;
+        setActivatedSrc(src);
+      }
+      if (!loadedRef.current) { loadedRef.current = true; setLoaded(true); }
+      if (failedRef.current) { failedRef.current = false; setFailed(false); }
+      if (useOriginalRef.current) { useOriginalRef.current = false; setUseOriginal(false); }
       return;
     }
-    setLoaded(false);
-    setFailed(false);
-    setUseOriginal(false);
-    setDisplaySrc('');
-    displaySrcRef.current = '';
-    setActivatedSrc('');
+    if (loadedRef.current) { loadedRef.current = false; setLoaded(false); }
+    if (failedRef.current) { failedRef.current = false; setFailed(false); }
+    if (useOriginalRef.current) { useOriginalRef.current = false; setUseOriginal(false); }
+    if (displaySrcRef.current) { displaySrcRef.current = ''; setDisplaySrc(''); }
+    if (activatedSrcRef.current) { activatedSrcRef.current = ''; setActivatedSrc(''); }
   }, [src, previewTransform, retryToken, thumbnailVariant, pin, viewActive]);
 
-  // 懒加载激活：仅在页面可见时挂载共享观察器；隐藏期间不激活任何新图片。
+  // 懒加载与甩屏保护：图片未加载完成前持续跟踪视口相交。
+  // - 快速甩屏时延迟激活（~75ms），停稳或已命中缓存立即激活；
+  // - 尚未加载完成即离开预取区时回退激活态，中止在途 HTTP/1.1 请求避免堵死 6 连接池。
   useEffect(() => {
-    if (!viewActive || !src || activatedSrc === src) return;
+    if (!viewActive || !src || loaded || failed) return;
     const node = containerRef.current;
     if (!node || eager || !('IntersectionObserver' in window)) {
-      setActivatedSrc(src);
+      if (activatedSrcRef.current !== src) {
+        activatedSrcRef.current = src;
+        setActivatedSrc(src);
+      }
+      return;
+    }
+    const cached = retryToken === 0 ? resolveCachedLoadedDisplay(src, thumbnailVariant, previewTransform, pin, viewActive) : null;
+    if (cached) {
+      if (activatedSrcRef.current !== src) {
+        activatedSrcRef.current = src;
+        setActivatedSrc(src);
+      }
       return;
     }
     const root = findScrollRootFast(node);
     // 提前约 0.75 屏预取缩略图：滚到时已就绪，又不会一次性发出过多并发请求堵塞 6 连接池。
     const preloadDistance = Math.min(900, Math.max(480, Math.round((root?.clientHeight || window.innerHeight || 800) * 0.75)));
-    let unobserve = () => {};
-    unobserve = observeIntersection(node, { root, rootMargin: `${preloadDistance}px 0px` }, entries => {
-      // 同一目标可能在一批内先离开再进入；不能漏掉后续的进入记录。
-      if (!entries.some(entry => entry.isIntersecting)) return;
-      setActivatedSrc(src);
-      unobserve();
+    let inPreloadZone = false;
+    let deferTimer: number | null = null;
+    const clearDefer = () => {
+      if (deferTimer !== null) {
+        window.clearTimeout(deferTimer);
+        deferTimer = null;
+      }
+    };
+    const activateNow = () => {
+      clearDefer();
+      if (activatedSrcRef.current !== src) {
+        activatedSrcRef.current = src;
+        setActivatedSrc(src);
+      }
+    };
+    const unobserve = observeIntersection(node, { root, rootMargin: `${preloadDistance}px 0px` }, entries => {
+      const latest = entries[entries.length - 1];
+      if (!latest) return;
+      if (latest.isIntersecting) {
+        inPreloadZone = true;
+        if (activatedSrcRef.current === src) return;
+        if (!isDocumentScrolling()) {
+          activateNow();
+          return;
+        }
+        if (deferTimer === null) {
+          deferTimer = window.setTimeout(() => {
+            deferTimer = null;
+            if (inPreloadZone) activateNow();
+          }, SCROLL_ACTIVATE_DEFER_MS);
+        }
+        return;
+      }
+      inPreloadZone = false;
+      clearDefer();
+      // 尚未解码完成就已甩出视口：撤回激活以释放 HTTP/1.1 在途连接。
+      if (activatedSrcRef.current === src && !loadedRef.current && !failedRef.current) {
+        activatedSrcRef.current = '';
+        setActivatedSrc('');
+      }
     });
-    return () => unobserve();
-  }, [eager, src, viewActive, activatedSrc]);
+    const unsubscribeScroll = subscribeScrollActivity(active => {
+      if (!active && inPreloadZone && activatedSrcRef.current !== src) {
+        activateNow();
+      }
+    });
+    return () => {
+      clearDefer();
+      unobserve();
+      unsubscribeScroll();
+    };
+  }, [eager, src, viewActive, loaded, failed, retryToken, thumbnailVariant, previewTransform, pin]);
 
   // 页面隐藏时已激活的图保持展示（见上方激活 effect）；只有真正激活过的源才算可渲染。
   const activated = eager || activatedSrc === src;
@@ -232,46 +322,104 @@ export const SmartImage: React.FC<SmartImageProps> = React.memo(({
 
   // 升级源随目标变化重置；页面隐藏/显示不重置（与主图同样保留已显示内容）。
   useEffect(() => {
-    setUpgradeActivatedSrc('');
-    setUpgradeDisplaySrc('');
-    setUpgradeLoaded(false);
-    setUpgradeFailed(false);
+    const prev = previousUpgradeResetRef.current;
+    if (prev.upgradeTarget === upgradeTarget && prev.retryToken === retryToken) return;
+    previousUpgradeResetRef.current = { upgradeTarget, retryToken };
+    if (upgradeActivatedSrcRef.current) { upgradeActivatedSrcRef.current = ''; setUpgradeActivatedSrc(''); }
+    if (upgradeDisplaySrcRef.current) { upgradeDisplaySrcRef.current = ''; setUpgradeDisplaySrc(''); }
+    if (upgradeLoadedRef.current) { upgradeLoadedRef.current = false; setUpgradeLoaded(false); }
+    if (upgradeFailedRef.current) { upgradeFailedRef.current = false; setUpgradeFailed(false); }
   }, [upgradeTarget, retryToken]);
 
-  // 升级源懒加载激活：仅在页面可见时进行。
+  // 升级源懒加载激活：同样带未完成离屏撤回与甩屏延迟。
   useEffect(() => {
-    if (!viewActive || !upgradeTarget || upgradeActivatedSrc === upgradeTarget) return;
+    if (!viewActive || !upgradeTarget || upgradeLoaded || upgradeFailed) return;
     const node = containerRef.current;
     if (!node || eager || !('IntersectionObserver' in window)) {
-      setUpgradeActivatedSrc(upgradeTarget);
+      if (upgradeActivatedSrcRef.current !== upgradeTarget) {
+        upgradeActivatedSrcRef.current = upgradeTarget;
+        setUpgradeActivatedSrc(upgradeTarget);
+      }
       return;
     }
     const root = findScrollRootFast(node);
     // 升级源只在卡片接近/进入视口时触发，避免与低清首屏同时抢带宽。
     const upgradeDistance = Math.max(root?.clientHeight ? Math.round(root.clientHeight * 0.2) : 0, 160);
-    let unobserve = () => {};
-    unobserve = observeIntersection(node, { root, rootMargin: `${upgradeDistance}px 0px` }, entries => {
-      if (!entries.some(entry => entry.isIntersecting)) return;
-      setUpgradeActivatedSrc(upgradeTarget);
-      unobserve();
+    let inUpgradeZone = false;
+    let deferTimer: number | null = null;
+    const clearDefer = () => {
+      if (deferTimer !== null) {
+        window.clearTimeout(deferTimer);
+        deferTimer = null;
+      }
+    };
+    const activateNow = () => {
+      clearDefer();
+      if (upgradeActivatedSrcRef.current !== upgradeTarget) {
+        upgradeActivatedSrcRef.current = upgradeTarget;
+        setUpgradeActivatedSrc(upgradeTarget);
+      }
+    };
+    const unobserve = observeIntersection(node, { root, rootMargin: `${upgradeDistance}px 0px` }, entries => {
+      const latest = entries[entries.length - 1];
+      if (!latest) return;
+      if (latest.isIntersecting) {
+        inUpgradeZone = true;
+        if (upgradeActivatedSrcRef.current === upgradeTarget) return;
+        if (!isDocumentScrolling()) {
+          activateNow();
+          return;
+        }
+        if (deferTimer === null) {
+          deferTimer = window.setTimeout(() => {
+            deferTimer = null;
+            if (inUpgradeZone) activateNow();
+          }, SCROLL_ACTIVATE_DEFER_MS);
+        }
+        return;
+      }
+      inUpgradeZone = false;
+      clearDefer();
+      if (upgradeActivatedSrcRef.current === upgradeTarget && !upgradeLoadedRef.current && !upgradeFailedRef.current) {
+        upgradeActivatedSrcRef.current = '';
+        setUpgradeActivatedSrc('');
+      }
     });
-    return () => unobserve();
-  }, [eager, upgradeTarget, viewActive, upgradeActivatedSrc]);
+    const unsubscribeScroll = subscribeScrollActivity(active => {
+      if (!active && inUpgradeZone && upgradeActivatedSrcRef.current !== upgradeTarget) {
+        activateNow();
+      }
+    });
+    return () => {
+      clearDefer();
+      unobserve();
+      unsubscribeScroll();
+    };
+  }, [eager, upgradeTarget, viewActive, upgradeLoaded, upgradeFailed]);
 
   const upgradeActivated = Boolean(upgradeTarget) && (eager || upgradeActivatedSrc === upgradeTarget);
 
   useEffect(() => {
     if (!activated || !src) {
-      displaySrcRef.current = '';
-      setDisplaySrc('');
+      if (displaySrcRef.current) { displaySrcRef.current = ''; setDisplaySrc(''); }
+      return;
+    }
+    // 移动端隐藏保活标签页时主动释放 ObjectURL，避免 4~5 个页面常驻内存；切回时从 IDB 无感恢复。
+    if (!viewActive) {
+      if (isMobileViewport() && displaySrcRef.current.startsWith('blob:')) {
+        displaySrcRef.current = '';
+        setDisplaySrc('');
+        if (loadedRef.current) { loadedRef.current = false; setLoaded(false); }
+      }
       return;
     }
     const showImage = (url: string) => {
       // 原图回退或非网关源的地址不随缩略档位变化；同地址不会再触发 load，不能重置为透明。
       if (displaySrcRef.current === url) return;
       displaySrcRef.current = url;
-      setLoaded(retryToken === 0 && isImageUrlLoaded(url));
-      setFailed(false);
+      const nextLoaded = retryToken === 0 && isImageUrlLoaded(url);
+      if (loadedRef.current !== nextLoaded) { loadedRef.current = nextLoaded; setLoaded(nextLoaded); }
+      if (failedRef.current) { failedRef.current = false; setFailed(false); }
       setDisplaySrc(url);
     };
     if (useOriginal || !canUseMediaGateway(src)) {
@@ -290,75 +438,103 @@ export const SmartImage: React.FC<SmartImageProps> = React.memo(({
     resource.promise.then(objectUrl => {
       if (active) showImage(objectUrl);
     }).catch(error => {
-      if (active && error?.name !== 'AbortError') setUseOriginal(true);
+      if (active && error?.name !== 'AbortError' && !useOriginalRef.current) {
+        useOriginalRef.current = true;
+        setUseOriginal(true);
+      }
     });
     return () => {
       active = false;
       resource.release();
     };
-  }, [activated, pin, src, useOriginal, variant, previewTransform, retryToken]);
+  }, [activated, viewActive, pin, src, useOriginal, variant, previewTransform, retryToken]);
 
   useEffect(() => {
     if (!upgradeActivated || !upgradeTarget) {
-      setUpgradeDisplaySrc('');
+      if (upgradeDisplaySrcRef.current) { upgradeDisplaySrcRef.current = ''; setUpgradeDisplaySrc(''); }
       return;
     }
-    setUpgradeLoaded(false);
-    setUpgradeFailed(false);
+    if (!viewActive) {
+      if (isMobileViewport() && upgradeDisplaySrcRef.current.startsWith('blob:')) {
+        upgradeDisplaySrcRef.current = '';
+        setUpgradeDisplaySrc('');
+        if (upgradeLoadedRef.current) { upgradeLoadedRef.current = false; setUpgradeLoaded(false); }
+      }
+      return;
+    }
+    const showUpgrade = (url: string) => {
+      if (upgradeDisplaySrcRef.current === url) return;
+      upgradeDisplaySrcRef.current = url;
+      const nextLoaded = retryToken === 0 && isImageUrlLoaded(url);
+      if (upgradeLoadedRef.current !== nextLoaded) { upgradeLoadedRef.current = nextLoaded; setUpgradeLoaded(nextLoaded); }
+      if (upgradeFailedRef.current) { upgradeFailedRef.current = false; setUpgradeFailed(false); }
+      setUpgradeDisplaySrc(url);
+    };
     if (!canUseMediaGateway(upgradeTarget)) {
-      setUpgradeLoaded(retryToken === 0 && isImageUrlLoaded(upgradeTarget));
-      setUpgradeDisplaySrc(upgradeTarget);
+      showUpgrade(upgradeTarget);
       return;
     }
     const upgradeUrl = buildMediaUrl(upgradeTarget, upgradeVariant ?? 'thumb-960', previewTransform);
     if (!isMobileViewport()) {
-      setUpgradeLoaded(retryToken === 0 && isImageUrlLoaded(upgradeUrl));
-      setUpgradeDisplaySrc(upgradeUrl);
+      showUpgrade(upgradeUrl);
       return;
     }
     const resource = acquireMobileThumbnailUrl(upgradeUrl);
     let active = true;
     resource.promise.then(objectUrl => {
-      if (active) setUpgradeDisplaySrc(objectUrl);
+      if (active) showUpgrade(objectUrl);
     }).catch(() => {
       // 移动端缓存失败时回退到网关 URL，不再尝试直连远程源。
-      if (active) setUpgradeDisplaySrc(upgradeUrl);
+      if (active) showUpgrade(upgradeUrl);
     });
     return () => {
       active = false;
       resource.release();
     };
-  }, [upgradeActivated, upgradeTarget, upgradeVariant, previewTransform, retryToken]);
+  }, [upgradeActivated, viewActive, upgradeTarget, upgradeVariant, previewTransform, retryToken]);
 
   const handleImageError = () => {
-    forgetImageUrlLoaded(displaySrcRef.current, sourceCacheKey);
-    if (!useOriginal && canUseMediaGateway(src)) {
+    forgetImageUrlLoaded(displaySrcRef.current, sourceCacheKey, src);
+    if (!useOriginalRef.current && canUseMediaGateway(src)) {
+      useOriginalRef.current = true;
       setUseOriginal(true);
       return;
     }
-    setFailed(true);
+    if (!failedRef.current) { failedRef.current = true; setFailed(true); }
     onErrorRef.current?.();
   };
 
   const imageSources = activated && displaySrc && !failed ? [displaySrc] : [];
   const showRetained = retainWhileLoading && Boolean(lastLoadedSrc) && !loaded && !failed;
   if (showRetained && lastLoadedSrc !== displaySrc) imageSources.unshift(lastLoadedSrc);
+  const showPlaceholder = Boolean(placeholderSrc && placeholderSrc !== displaySrc && !loaded && !failed && !upgradeLoaded);
 
   return (
     <div ref={containerRef} className={containerClassName}>
+      {showPlaceholder && (
+        <img
+          src={placeholderSrc}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          className={`${className} opacity-100`}
+        />
+      )}
       {imageSources.map(imageSrc => (
         <img
           key={`${imageSrc}:${retryToken}`}
           src={imageSrc}
-
           alt={imageSrc === displaySrc ? alt : ''}
           aria-hidden={imageSrc !== displaySrc || undefined}
-          className={`${className} ${loaded || (showRetained && imageSrc === lastLoadedSrc) ? 'opacity-100' : 'opacity-0'} ${imageSrc !== displaySrc ? 'absolute inset-0 pointer-events-none' : ''}`}
+          className={`${className} ${loaded || (showRetained && imageSrc === lastLoadedSrc) ? 'opacity-100' : 'opacity-0'} ${(imageSrc !== displaySrc || (showPlaceholder && !loaded)) ? 'absolute inset-0 pointer-events-none' : ''}`}
           onLoad={event => {
             if (imageSrc !== displaySrc) return;
-            if (event.currentTarget.naturalWidth > 0) markImageUrlLoaded(displaySrc, sourceCacheKey, variantFloorRef.current);
-            setLoaded(true);
-            if (retainWhileLoading) setLastLoadedSrc(displaySrc);
+            if (event.currentTarget.naturalWidth > 0) markImageUrlLoaded(displaySrc, sourceCacheKey, variantFloorRef.current, src);
+            if (!loadedRef.current) { loadedRef.current = true; setLoaded(true); }
+            if (retainWhileLoading && lastLoadedSrcRef.current !== displaySrc) {
+              lastLoadedSrcRef.current = displaySrc;
+              setLastLoadedSrc(displaySrc);
+            }
             onLoad?.(event);
           }}
           onError={imageSrc === displaySrc ? handleImageError : undefined}
@@ -375,18 +551,18 @@ export const SmartImage: React.FC<SmartImageProps> = React.memo(({
           aria-hidden="true"
           className={`${className} absolute inset-0 pointer-events-none transition-opacity duration-300 ${upgradeLoaded ? 'opacity-100' : 'opacity-0'}`}
           onLoad={event => {
-            if (event.currentTarget.naturalWidth > 0) markImageUrlLoaded(upgradeDisplaySrc);
-            setUpgradeLoaded(true);
+            if (event.currentTarget.naturalWidth > 0) markImageUrlLoaded(upgradeDisplaySrc, undefined, 960, upgradeTarget);
+            if (!upgradeLoadedRef.current) { upgradeLoadedRef.current = true; setUpgradeLoaded(true); }
           }}
           onError={() => {
-            forgetImageUrlLoaded(upgradeDisplaySrc);
-            setUpgradeFailed(true);
+            forgetImageUrlLoaded(upgradeDisplaySrc, undefined, upgradeTarget);
+            if (!upgradeFailedRef.current) { upgradeFailedRef.current = true; setUpgradeFailed(true); }
           }}
           decoding="async"
           loading="eager"
         />
       )}
-      {activated && !loaded && !failed && !upgradeLoaded && !(retainWhileLoading && lastLoadedSrc) && <div className="smart-image-shimmer absolute inset-0 flex items-center justify-center text-xs text-gray-400"><span>{t("加载中…")}</span></div>}
+      {activated && !loaded && !failed && !upgradeLoaded && !showPlaceholder && !(retainWhileLoading && lastLoadedSrc) && <div className="smart-image-shimmer absolute inset-0 flex items-center justify-center text-xs text-gray-400"><span>{t("加载中…")}</span></div>}
       {activated && failed && !upgradeLoaded && (
         <button
           type="button"

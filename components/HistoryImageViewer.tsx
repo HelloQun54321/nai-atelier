@@ -9,6 +9,8 @@ import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { ImageShareActions } from './ImageShareActions';
 import type { NotifyFn } from './Layout';
 import { OriginalImage } from './SmartImage';
+import { findLoadedDisplayUrl, useNeighborImagePreload } from '../services/imagePreload';
+import { getMobileOriginalUrl } from '../services/mobileImageCache';
 import { isTopmostModal, useModalA11y } from './useModalA11y';
 import './historyViewer.css';
 import { useImageViewport } from './useImageViewport';
@@ -32,6 +34,10 @@ interface Props {
   hideDelete?: boolean;
   deleteLabel?: string;
   deleteDisabled?: boolean;
+  /** 列表已解码缩略图地址：打开或翻页时作为 0ms 首帧占位，原图就绪后无缝覆盖。 */
+  placeholderSrc?: string;
+  /** 相邻条目大图地址（±1），用于后台轻量预载让左右翻页瞬开。 */
+  preloadSrcs?: string[];
   filename: string;
   notify: NotifyFn;
   children: React.ReactNode;
@@ -51,6 +57,12 @@ export const HistoryImageViewer: React.FC<Props> = props => {
   const detailsRef = useRef<HTMLElement>(null);
   const [imageFailed, setImageFailed] = useState(false);
   const [retry, setRetry] = useState(0);
+  const currentImageKey = `${item.id}:${retry}`;
+  const [fullLoadedKey, setFullLoadedKey] = useState<string | null>(null);
+  const resolvedPlaceholder = props.placeholderSrc ?? findLoadedDisplayUrl(item.imageUrl);
+  const fullSrc = getMobileOriginalUrl(item.imageUrl);
+  const showPlaceholder = Boolean(resolvedPlaceholder && resolvedPlaceholder !== fullSrc && !imageFailed && fullLoadedKey !== currentImageKey);
+  useNeighborImagePreload(props.preloadSrcs, true);
   const view = useImageViewport(item.id, imageSize(item), delta => {
     if (!navigating && index + delta >= 0 && index + delta < total) onNavigate(delta);
   });
@@ -87,7 +99,8 @@ export const HistoryImageViewer: React.FC<Props> = props => {
         <div className="history-viewer-content">
           <div className="history-viewer-image-column">
             <PressRevealSurface elementRef={stageRef} pressResetKey={item.id} touchActions="bar" aria-label={t("历史图片平移与缩放")} className={`history-viewer-stage ${zoom > 1 ? 'history-viewer-stage--zoomed' : ''}`} {...view.handlers}>
-              <OriginalImage key={`${item.id}:${retry}`} src={item.imageUrl} alt={t("历史生成图片预览")} draggable={false} data-safe-mode-ignore="true" className="history-viewer-image" style={{ ...view.imageStyle, visibility: imageFailed ? 'hidden' : undefined }} onLoad={view.onLoad} onError={() => setImageFailed(true)} />
+              {showPlaceholder && <img src={resolvedPlaceholder!} alt="" aria-hidden="true" draggable={false} className="history-viewer-image pointer-events-none" style={view.imageStyle} />}
+              <OriginalImage key={currentImageKey} src={item.imageUrl} alt={t("历史生成图片预览")} draggable={false} loading="eager" data-safe-mode-ignore="true" className={`history-viewer-image ${showPlaceholder ? 'opacity-0' : ''}`} style={{ ...view.imageStyle, visibility: imageFailed ? 'hidden' : undefined }} onLoad={event => { setFullLoadedKey(currentImageKey); view.onLoad(event); }} onError={() => setImageFailed(true)} />
               {imageFailed && <button data-card-action="true" className="history-viewer-error" onClick={() => { setImageFailed(false); setRetry(value => value + 1); }}>{t("原图加载失败 · 重试")}</button>}
               {!props.hideDelete && <div data-card-action="true" className="hover-reveal-touch history-viewer-manage">
                 <button className="history-viewer-button history-viewer-delete" aria-label={t(props.deleteLabel || "删除这张历史图片")} disabled={navigating || props.deleteDisabled} onClick={props.onDelete}><Trash2 /></button>
