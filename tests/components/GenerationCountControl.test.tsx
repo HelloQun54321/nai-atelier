@@ -308,7 +308,7 @@ it('关闭连续生成时空闲只保留单张生成，重新开启后恢复工�
   expect(count).toHaveBeenLastCalledWith(2);
 });
 
-it('多把密钥时在生成选项内提供「使用密钥」并在右侧按钮外露短名，单把密钥不打扰', () => {
+it('多把密钥时在生成选项内提供「使用密钥」并在主按钮底部展示密钥名，单把密钥不打扰', () => {
   const onSelectKeyId = vi.fn();
   const options = [
     { id: 'k1', name: '主号', busy: true, remainingPercent: 80 },
@@ -334,9 +334,17 @@ it('多把密钥时在生成选项内提供「使用密钥」并在右侧按钮�
   expect(onSelectKeyId).toHaveBeenCalledWith('k2');
 
   view.rerender(<GenerationCountControl {...props} keyOptions={options} selectedKeyId="k2" autoKeyLabel="自动（Key 池）" onSelectKeyId={onSelectKeyId} />);
-  const triggerLocked = screen.getByRole('button', { name: '生成选项 · 副号' });
-  expect(triggerLocked.textContent).toContain('副号');
-  expect(triggerLocked.getAttribute('title')).toBe('使用密钥：副号');
+  const primary = screen.getByRole('button', { name: /生成.*副号/ });
+  expect(primary.textContent).toContain('副号');
+  const triggerLocked = screen.getByRole('button', { name: '生成选项' });
+  expect(triggerLocked.textContent).toBe('');
+  expect(triggerLocked.getAttribute('title')).toBe('生成选项 · 使用密钥：副号');
+
+  // 手机底栏同样在主按钮内双行展示密钥名，右侧保持紧凑图标钮。
+  view.rerender(<GenerationCountControl {...props} layout="dock" keyOptions={options} selectedKeyId="k2" autoKeyLabel="自动（Key 池）" onSelectKeyId={onSelectKeyId} />);
+  const dockPrimary = screen.getByRole('button', { name: /生成.*使用密钥：副号/ });
+  expect(dockPrimary.textContent).toContain('副号');
+  expect(screen.getByRole('button', { name: '生成选项' }).textContent).toBe('');
 });
 
 it('关闭连续生成时保留真实忙碌、暂停与系列管理，但不把空队伍当成正在生成', () => {

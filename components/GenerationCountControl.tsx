@@ -168,7 +168,11 @@ export const GenerationCountControl: React.FC<GenerationCountControlProps> = ({ 
   const pauseDisabled = pausePending || series?.stopping || queueState?.pausing || (!occupied && !paused);
   const pauseLabel = t(queueState?.pausing ? "暂停中…" : paused ? "继续生成" : "暂停生成");
   const pauseTitle = t(queueState?.pausing ? "当前图片保存后暂停" : paused ? "继续生成" : "暂停生成");
-  const primaryTitle = [primaryLabel, !primaryUnavailable && !occupied && costLabel ? costLabel : null].filter(Boolean).join(' · ');
+  const primaryTitle = [
+    primaryLabel,
+    !primaryUnavailable && !occupied && costLabel ? costLabel : null,
+    selectedKeyOption ? t("使用密钥：{0}", [selectedKeyOption.name]) : null,
+  ].filter(Boolean).join(' · ');
   const panel = <>
     {dock && !primaryUnavailable && costLabel && <p role="status" className="rounded-lg px-2 py-2 text-center text-sm text-gray-600 dark:text-gray-300">{t("预计费用：{0}", [costLabel])}</p>}
     {dockShowPause && <button type="button" disabled={pauseDisabled} onClick={() => { (onTogglePause || onStop)?.(); }}
@@ -282,41 +286,49 @@ export const GenerationCountControl: React.FC<GenerationCountControlProps> = ({ 
       onClick={() => { if (!primaryBlocked) { close(); onGenerate?.(); } }}
       onKeyDown={event => { if (hasMenuContent && event.altKey && event.key === 'ArrowDown') { event.preventDefault(); setOpen(true); } }}
       className={'mobile-touch relative z-[1] flex min-w-0 flex-1 items-stretch rounded-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 lg:rounded-xl ' + (dock ? '!h-11 ' : '') + (executing ? 'generation-action-button--loading !bg-none !bg-transparent !shadow-none !filter-none' : '')}>
-      <span className={'relative flex min-w-0 flex-1 items-center justify-center gap-x-1.5 ' + (dock ? 'h-11 flex-nowrap overflow-hidden px-3 text-sm' : 'flex-wrap gap-y-0.5 px-4 py-2 ') + (showCloudQueue && !dock ? 'max-lg:!px-2 ' : '') + (primaryBlocked && !occupied ? 'opacity-50' : '')}>
-        {primaryIcon}
-        <span>{primaryLabel}</span>
-        {liveElapsedLabel && <span className="whitespace-nowrap text-xs font-medium tabular-nums opacity-90">{liveElapsedLabel}</span>}
-        {showPrimaryCount && <span className="whitespace-nowrap text-xs font-medium opacity-80">{t("{0} 张", [count])}</span>}
-        {showPrimaryCost && costLabel && <span className="generation-action-button__cost whitespace-nowrap">{costLabel}</span>}
+      <span className={'relative flex min-w-0 flex-1 items-center justify-center ' + (selectedKeyOption ? (dock ? 'h-11 flex-col gap-0.5 overflow-hidden px-3 py-1' : 'min-h-[3.125rem] flex-col gap-0.5 px-4 py-1.5 ') : (dock ? 'h-11 flex-nowrap gap-x-1.5 overflow-hidden px-3 text-sm' : 'flex-wrap gap-x-1.5 gap-y-0.5 px-4 py-2 ')) + (showCloudQueue && !dock ? 'max-lg:!px-2 ' : '') + (primaryBlocked && !occupied ? 'opacity-50' : '')}>
+        {selectedKeyOption ? <>
+          <span className={'flex max-w-full items-center justify-center gap-x-1.5 ' + (dock ? 'flex-nowrap text-[13px] leading-none' : 'flex-wrap gap-y-0.5 leading-tight')}>
+            {primaryIcon}
+            <span>{primaryLabel}</span>
+            {liveElapsedLabel && <span className="whitespace-nowrap text-xs font-medium tabular-nums opacity-90">{liveElapsedLabel}</span>}
+            {showPrimaryCount && <span className="whitespace-nowrap text-xs font-medium opacity-80">{t("{0} 张", [count])}</span>}
+            {showPrimaryCost && costLabel && <span className="generation-action-button__cost whitespace-nowrap">{costLabel}</span>}
+          </span>
+          <span className={'flex max-w-full items-center justify-center gap-1 font-medium leading-none opacity-80 ' + (dock ? 'text-[10px]' : 'text-[11px]')}>
+            <KeyRound aria-hidden="true" className="h-2.5 w-2.5 shrink-0" />
+            <span className="truncate">{selectedKeyOption.name}</span>
+          </span>
+        </> : <>
+          {primaryIcon}
+          <span>{primaryLabel}</span>
+          {liveElapsedLabel && <span className="whitespace-nowrap text-xs font-medium tabular-nums opacity-90">{liveElapsedLabel}</span>}
+          {showPrimaryCount && <span className="whitespace-nowrap text-xs font-medium opacity-80">{t("{0} 张", [count])}</span>}
+          {showPrimaryCost && costLabel && <span className="generation-action-button__cost whitespace-nowrap">{costLabel}</span>}
+        </>}
       </span>
     </button>
     </div>
     {dock && hasMenuContent && <ToolbarButton
-      aria-label={selectedKeyOption ? `${t("生成选项")} · ${selectedKeyOption.name}` : t("生成选项")}
-      title={selectedKeyOption ? t("使用密钥：{0}", [selectedKeyOption.name]) : t("生成选项")}
+      aria-label={t("生成选项")}
+      title={selectedKeyOption ? t("生成选项 · 使用密钥：{0}", [selectedKeyOption.name]) : t("生成选项")}
       aria-haspopup="dialog"
       aria-expanded={open}
-      active={Boolean(selectedKeyOption)}
-      className={`appearance-reading-surface mobile-touch !h-11 justify-center rounded-full shrink-0 ${selectedKeyOption ? '!px-2.5 !gap-1' : '!w-11 !px-0'}`}
+      className="appearance-reading-surface mobile-touch !h-11 !w-11 !px-0 justify-center rounded-full shrink-0"
       onClick={() => setOpen(value => !value)}
     >
-      {selectedKeyOption && <KeyRound aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}
-      {selectedKeyOption && <span className="max-w-14 truncate text-xs font-semibold">{selectedKeyOption.name}</span>}
-      <ChevronDown aria-hidden="true" className={'h-4 w-4 shrink-0 transition-transform ' + (open ? ' rotate-180' : '')} />
+      <ChevronDown aria-hidden="true" className={'h-4 w-4 transition-transform ' + (open ? ' rotate-180' : '')} />
     </ToolbarButton>}
     {hasRightWing && <div className="generation-count-control__right-wing flex shrink-0 items-stretch gap-2 lg:absolute lg:inset-y-0 lg:left-full lg:ml-2.5">
       {hasMenuContent && <ToolbarButton
-        aria-label={selectedKeyOption ? `${t("生成选项")} · ${selectedKeyOption.name}` : t("生成选项")}
-        title={selectedKeyOption ? t("使用密钥：{0}", [selectedKeyOption.name]) : t("生成选项")}
+        aria-label={t("生成选项")}
+        title={selectedKeyOption ? t("生成选项 · 使用密钥：{0}", [selectedKeyOption.name]) : t("生成选项")}
         aria-haspopup="dialog"
         aria-expanded={open}
-        active={Boolean(selectedKeyOption)}
-        className={`appearance-reading-surface mobile-touch !h-auto min-h-10 justify-center rounded-full lg:rounded-xl shrink-0 ${selectedKeyOption ? '!px-2.5 !gap-1.5' : '!w-11 !px-0'}`}
+        className="appearance-reading-surface mobile-touch !h-auto min-h-10 !w-11 !px-0 justify-center rounded-full lg:rounded-xl shrink-0"
         onClick={() => setOpen(value => !value)}
       >
-        {selectedKeyOption && <KeyRound aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}
-        {selectedKeyOption && <span className="max-w-20 truncate text-xs font-semibold">{selectedKeyOption.name}</span>}
-        <ChevronDown aria-hidden="true" className={'h-4 w-4 shrink-0 transition-transform ' + (open ? ' rotate-180' : '')} />
+        <ChevronDown aria-hidden="true" className={'h-4 w-4 transition-transform ' + (open ? ' rotate-180' : '')} />
       </ToolbarButton>}
       {showQueueStatus && <CloudQueueButton generationProgress={generationProgress} />}
     </div>}
