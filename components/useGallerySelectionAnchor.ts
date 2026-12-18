@@ -13,6 +13,8 @@ interface SelectionAnchor {
   id: string | number;
   /** null 表示居中；主动滚动或关闭详情后保留当前屏幕高度。 */
   offset: number | null;
+  /** 用户接管滚动后记录卡片上一次文档坐标，仅补偿真实布局重排位移，绝不把中键自动滚动往回拽。 */
+  cardPosition?: number;
 }
 
 /** 点击作品平滑居中，按作品身份补偿重排，避免侧栏展开后定位到另一张图。 */
@@ -27,6 +29,7 @@ export const useGallerySelectionAnchor = (
   const previousRef = useRef({ selectedId: null as string | number | null, active: false, enabled: true });
   const closingRef = useRef(false);
   const suspendedRef = useRef(false);
+  const adjustmentFrameRef = useRef<number | null>(null);
   const writtenScrollRef = useRef<number | null>(null);
   const smoothTargetRef = useRef<number | null>(null);
   const smoothCardPositionRef = useRef<number | null>(null);
@@ -86,9 +89,26 @@ export const useGallerySelectionAnchor = (
     const offset = readOffset();
     if (offset === null) return;
     const cardPosition = root.scrollTop + offset;
+    const clamp = (top: number) => Math.max(0, Math.min(root.scrollHeight - root.clientHeight, top));
+    // 用户已接管滚动位置（offset !== null 且非居中动画）：只补偿卡片自身的纯布局重排位移，
+    // 绝不拿滞后的 offset 反算 scrollTop 把鼠标中键自动滚动往回拽。
+    if (!smooth && smoothTargetRef.current === null && anchor.offset !== null && anchor.cardPosition !== undefined) {
+      const layoutShift = cardPosition - anchor.cardPosition;
+      if (Math.abs(layoutShift) <= 1) {
+        anchor.offset = offset;
+        return;
+      }
+      const compensatedTop = clamp(root.scrollTop + layoutShift);
+      anchor.cardPosition = cardPosition;
+      if (Math.abs(root.scrollTop - compensatedTop) > 1) {
+        root.scrollTo({ top: compensatedTop, behavior: 'instant' });
+        writtenScrollRef.current = root.scrollTop;
+        anchor.offset = cardPosition - root.scrollTop;
+      }
+      return;
+    }
     const style = getComputedStyle(root);
     const targetOffset = anchor.offset ?? (root.clientHeight + (parseFloat(style.scrollPaddingTop) || 0) - (parseFloat(style.scrollPaddingBottom) || 0)) / 2;
-    const clamp = (top: number) => Math.max(0, Math.min(root.scrollHeight - root.clientHeight, top));
     const nextTop = clamp(cardPosition - targetOffset);
     const currentMasonryDelta = getMasonryScrollDelta(root);
     const alreadyCompensated = smoothCardPositionRef.current === null
@@ -191,9 +211,14 @@ export const useGallerySelectionAnchor = (
     if (!enabled || !active || !hasAnchor || !root || !content) return;
     const previousOverflowAnchor = root.style.overflowAnchor;
     root.style.overflowAnchor = 'none';
-    let adjustmentFrame: number | null = null;
     let inputFrame: number | null = null;
     let observedCard: HTMLElement | null = null;
+    const cancelAdjustmentFrame = () => {
+      if (adjustmentFrameRef.current !== null) {
+        cancelAnimationFrame(adjustmentFrameRef.current);
+        adjustmentFrameRef.current = null;
+      }
+    };
     const resize = new ResizeObserver(() => {
       if (!anchorRef.current) return;
       // 尺寸回调发生在绘制前，立即补偿；瀑布流随后重建由 DOM 观察补偿。
@@ -208,9 +233,9 @@ export const useGallerySelectionAnchor = (
       if (card) resize.observe(card);
     };
     const schedule = () => {
-      if (!anchorRef.current || adjustmentFrame !== null) return;
-      adjustmentFrame = requestAnimationFrame(() => {
-        adjustmentFrame = null;
+      if (!anchorRef.current || adjustmentFrameRef.current !== null) return;
+      adjustmentFrameRef.current = requestAnimationFrame(() => {
+        adjustmentFrameRef.current = null;
         if (!anchorRef.current) return;
         observeCard();
         adjust();
@@ -233,8 +258,7 @@ export const useGallerySelectionAnchor = (
       stopSmoothScroll();
       suspendedRef.current = true;
       writtenScrollRef.current = null;
-      if (adjustmentFrame !== null) cancelAnimationFrame(adjustmentFrame);
-      adjustmentFrame = null;
+      cancelAdjustmentFrame();
       if (inputFrame !== null) cancelAnimationFrame(inputFrame);
       inputFrame = requestAnimationFrame(() => {
         inputFrame = null;
@@ -251,7 +275,7 @@ export const useGallerySelectionAnchor = (
       root.style.overflowAnchor = previousOverflowAnchor;
       resize.disconnect();
       mutation.disconnect();
-      if (adjustmentFrame !== null) cancelAnimationFrame(adjustmentFrame);
+      cancelAdjustmentFrame();
       if (inputFrame !== null) cancelAnimationFrame(inputFrame);
       deferredWidthSyncUnsubRef.current?.();
       deferredWidthSyncUnsubRef.current = null;
@@ -274,7 +298,10 @@ export const useGallerySelectionAnchor = (
       if (!enabled) return;
       stopSmoothScroll();
       const offset = readOffset();
-      if (anchorRef.current && offset !== null) anchorRef.current.offset = offset;
+      if (anchorRef.current && offset !== null) {
+        anchorRef.current.offset = offset;
+        anchorRef.current.cardPosition = undefined;
+      }
       if (anchorRef.current) setMasonryAnchorKey(rootRef.current, String(anchorRef.current.id));
       closingRef.current = true;
     },
@@ -305,12 +332,20 @@ export const useGallerySelectionAnchor = (
         writtenScrollRef.current = root.scrollTop;
         return;
       }
+      // 收到用户真实滚动（含鼠标中键自动滚动）：取消排队补偿并记录当前文档坐标，仅补偿后续真实布局重排，绝不往回拽。
+      if (adjustmentFrameRef.current !== null) {
+        cancelAnimationFrame(adjustmentFrameRef.current);
+        adjustmentFrameRef.current = null;
+      }
       if (selectedId === null) {
         anchorRef.current = null;
         setMasonryAnchorKey(root, null);
       } else {
         const offset = readOffset();
-        if (offset !== null) anchorRef.current.offset = offset;
+        if (offset !== null) {
+          anchorRef.current.offset = offset;
+          anchorRef.current.cardPosition = root.scrollTop + offset;
+        }
       }
     },
   };

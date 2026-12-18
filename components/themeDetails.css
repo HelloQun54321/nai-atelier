@@ -352,8 +352,8 @@ html:root[data-theme-details='true'][data-theme-material='glass'] :is(.workspace
   backdrop-filter: var(--nai-glass-filter);
 }
 @supports (backdrop-filter: url('#nai-glass-lens') blur(1px)) {
-  html[data-theme-details='true'][data-theme-material='glass'][data-theme-refraction='true']:not([data-sidebar-transitioning='true']):not([data-scrolling='true']) :is(.workspace-tabbar, .workspace-command-bar, .appearance-panel) {
-    /* 先扩散背景再弯折边缘，避免折射被后续模糊抹平；侧栏过渡与滚动期间暂退回纯模糊防 SVG 逐帧重算卡顿。 */
+  html[data-theme-details='true'][data-theme-material='glass'][data-theme-refraction='true']:not([data-sidebar-transitioning='true']) :is(.workspace-tabbar, .workspace-command-bar, .appearance-panel) {
+    /* 先扩散背景再弯折边缘，避免折射被后续模糊抹平；侧栏过渡 200ms 内暂退回纯模糊防 SVG 逐帧重算卡顿。 */
     -webkit-backdrop-filter: var(--nai-glass-filter) var(--nai-glass-contour, );
     backdrop-filter: var(--nai-glass-filter) var(--nai-glass-contour, );
   }

@@ -45,7 +45,7 @@ export const resolveMasonryColumnCount = (
 const DESKTOP_MIN_CARD_WIDTH = 200;
 const DEFAULT_MIN_CARD_WIDTH = 180;
 const VIRTUALIZE_MIN_ITEMS = 48;
-const MIN_OVERSCAN_PX = 900;
+const MIN_OVERSCAN_PX = 1600;
 
 /** 自动列数按图库宽度约束；详情分栏可临时限制明确列数，不改用户偏好或手机列数。
  *  `freezeContainerWidth` 在详情分栏打开时冻结容器宽度采样：并排详情会挤窄列表，
@@ -936,6 +936,18 @@ export const ShortestColumnMasonry = <T,>({
       finishMasonryWidthSync(root);
     }
   }, [columnWidth, computed, containerWidth]);
+
+  // 详情栏开/关等由 React 引发的容器宽度变化，在绘制前同步拉起宽度投影，
+  // 避免先画一帧旧 paddingTop 再等 ResizeObserver 补算造成的双向跳动与平滑滚动打断。
+  useLayoutEffect(() => {
+    if (!lastSlicesRef.current || isSidebarTransitioning()) return;
+    const element = containerRef.current;
+    if (!element) return;
+    const liveWidth = element.clientWidth || element.getBoundingClientRect().width;
+    if (liveWidth > 0 && latestWidth.current > 0 && Math.abs(liveWidth - latestWidth.current) > 1) {
+      applyWidthRef.current(liveWidth);
+    }
+  });
 
   // 提交后记录非虚拟化列的实测高度并失效偏移缓存（供纯尾追加与后续组使用，不在 useMemo 或每次渲染中读写 DOM）。
   useLayoutEffect(() => {
