@@ -112,10 +112,6 @@ vi.mock('../../components/ArtistLibrary', () => ({ ArtistLibrary: (props: any) =
 } }));
 vi.mock('../../components/InspirationGallery', () => ({ InspirationGallery: (props: any) => <><div data-testid="collection-items" data-has-lab-order={String(Object.hasOwn(props, 'labModuleOrder'))}>{(props.inspirationsData || []).filter((item: any) => !item.archived).map((item: any) => item.title).join(',')}</div><ExternalGallery {...props} /></> }));
 vi.mock('../../components/StyleRollPage', () => ({ StyleRollPage: ({ onSaveChain, onNavigateToPlayground, chains }: any) => <div><span data-testid="roll-chains">{chains.map((chain: PromptChain) => chain.id).join(',')}</span><button onClick={() => void onSaveChain(source)}>保存 Roll 候选</button><button onClick={onNavigateToPlayground}>Roll 送往实验室</button></div> }));
-vi.mock('../../components/PromptLibrary', async importOriginal => ({ ...(await importOriginal<typeof import('../../components/PromptLibrary')>()), PromptLibraryHub: ({ chains, onCreate }: any) => <div>
-  <span data-testid="prompt-library-chains">{chains.map((chain: PromptChain) => chain.id).join(',')}</span>
-  <button onClick={() => void onCreate('合成服饰', '', 'wardrobe')}>新建合成服饰</button>
-</div> }));
 
 beforeEach(() => {
   vi.clearAllMocks(); localStorage.clear(); sessionStorage.clear();
@@ -163,8 +159,18 @@ const setup = async (entry = 'aitag') => {
   else await screen.findByRole('button', { name: '保存合成作品' });
 };
 const selectPromptScope = (scope: 'items' | 'saved') => {
+  const tablist = screen.queryByRole('tablist', { name: '提示词库分区' });
+  if (tablist) {
+    fireEvent.click(within(tablist).getByRole('tab', { name: scope === 'items' ? '片段' : '组合' }));
+    return;
+  }
   if (!screen.queryByRole('combobox', { name: '提示词库范围' })) fireEvent.click(screen.getByRole('button', { name: '筛选' }));
   fireEvent.change(screen.getByRole('combobox', { name: '提示词库范围' }), { target: { value: scope } });
+};
+const currentPromptScope = () => {
+  const tablist = screen.queryByRole('tablist', { name: '提示词库分区' });
+  if (tablist) return within(tablist).getByRole('tab', { name: '组合' }).getAttribute('aria-selected') === 'true' ? 'saved' : 'items';
+  return (screen.getByRole('combobox', { name: '提示词库范围' }) as HTMLSelectElement).value;
 };
 /** 卡片已无铅笔：先打开详情，再点顶栏「编辑」。 */
 const openCombinationEditor = async (name: string) => {
@@ -265,8 +271,8 @@ it('助手改角色名后组合投影卡片同步回读，保留页面与搜索�
   mocks.getAllChains.mockImplementation(async () => records);
   await setup('prompts');
   selectPromptScope('saved');
-  if (screen.queryByRole('button', { name: '展开目录' })) fireEvent.click(screen.getByRole('button', { name: '展开目录' }));
-  await screen.findByRole('button', { name: '分类「角色」' });
+  if (screen.queryByRole('button', { name: '展开文件夹' })) fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
+  await screen.findByRole('button', { name: '文件夹「角色」' });
   expect(screen.getByRole('button', { name: '查看旧分类' })).toBeTruthy();
   fireEvent.change(screen.getByRole('searchbox', { name: '搜索名称、正文或标签' }), { target: { value: '保持现场' } });
   let finishOld!: (value: string[]) => void;
@@ -274,17 +280,17 @@ it('助手改角色名后组合投影卡片同步回读，保留页面与搜索�
   records = [customCharacter('old-char', '新分类'), { ...combo, tags: ['角色'] }];
   mocks.getPromptLibraryTagNames.mockResolvedValue(['角色']);
   act(() => window.dispatchEvent(new CustomEvent('nai-project-data-changed', { detail: { resource: 'chains' } })));
-  await waitFor(() => expect(screen.getByRole('combobox', { name: '提示词库范围' })).toHaveProperty('value', 'saved'));
+  await waitFor(() => expect(currentPromptScope()).toBe('saved'));
   expect((screen.getByRole('searchbox', { name: '搜索名称、正文或标签' }) as HTMLInputElement).value).toBe('保持现场');
   fireEvent.change(screen.getByRole('searchbox', { name: '搜索名称、正文或标签' }), { target: { value: '' } });
   await waitFor(() => expect(screen.getByRole('button', { name: '查看新分类' })).toBeTruthy());
   expect(screen.queryByRole('button', { name: '查看旧分类' })).toBeNull();
-  expect(screen.queryByRole('button', { name: '分类「旧分类」' })).toBeNull();
-  expect(screen.queryByRole('button', { name: '分类「新分类」' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '文件夹「旧分类」' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '文件夹「新分类」' })).toBeNull();
   await act(async () => { finishOld(['旧分类']); });
   await act(async () => { await Promise.resolve(); });
-  expect(screen.queryByRole('button', { name: '分类「旧分类」' })).toBeNull();
-  expect(screen.getByRole('combobox', { name: '提示词库范围' })).toHaveProperty('value', 'saved');
+  expect(screen.queryByRole('button', { name: '文件夹「旧分类」' })).toBeNull();
+  expect(currentPromptScope()).toBe('saved');
 });
 
 it('空自定义角色投影为组合卡片，冷回读后保存与详情可选用「角色」标签', async () => {
@@ -293,11 +299,11 @@ it('空自定义角色投影为组合卡片，冷回读后保存与详情可选�
   mocks.getAllChains.mockResolvedValue([emptyChar]);
   await setup('prompts');
   selectPromptScope('saved');
-  fireEvent.click(screen.getByRole('button', { name: '展开目录' }));
-  await screen.findByRole('button', { name: '分类「角色」' });
+  fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
+  await screen.findByRole('button', { name: '文件夹「角色」' });
   expect(screen.getByRole('button', { name: '查看未来项目' })).toBeTruthy();
-  expect(screen.queryByRole('button', { name: '分类「未来项目」' })).toBeNull();
-  expect(screen.queryByRole('button', { name: '新建目录' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '文件夹「未来项目」' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '新建文件夹' })).toBeNull();
   cleanup(); mocks.getAllChains.mockClear();
   const snapshot = contentSnapshotOf({ picks: { scene: { kind: 'scene', text: 'night', filled: true } } }, '2026-10-21')!;
   const combo = { ...saved, id: 'empty-directory-combo', name: '准备分类的组合', type: 'preset', tags: [], params: { _rollContentSnapshot: snapshot } } as unknown as PromptChain;
@@ -331,12 +337,12 @@ it('组合范围不提供目录管理，筛选芯片只列「角色」', async (
   ] as unknown as PromptChain[]);
   await setup('prompts');
   selectPromptScope('saved');
-  fireEvent.click(screen.getByRole('button', { name: '展开目录' }));
-  const navigation = await screen.findByRole('complementary', { name: '组合分类导航' });
-  expect(within(navigation).queryByRole('button', { name: '新建目录' })).toBeNull();
-  expect(within(navigation).queryByRole('button', { name: '编辑目录' })).toBeNull();
-  expect(within(navigation).queryByRole('button', { name: '分类「来源类」' })).toBeNull();
-  fireEvent.click(within(navigation).getByRole('button', { name: '分类「角色」' }));
+  fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
+  const navigation = await screen.findByRole('complementary', { name: '组合文件夹导航' });
+  expect(within(navigation).queryByRole('button', { name: '新建文件夹' })).toBeNull();
+  expect(within(navigation).queryByRole('button', { name: '编辑文件夹' })).toBeNull();
+  expect(within(navigation).queryByRole('button', { name: '文件夹「来源类」' })).toBeNull();
+  fireEvent.click(within(navigation).getByRole('button', { name: '文件夹「角色」' }));
   fireEvent.click(screen.getByRole('button', { name: '筛选' }));
   expect(screen.getByRole('button', { name: '角色' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: '角色 / 来源类' })).toBeNull();
@@ -351,8 +357,8 @@ it('组合范围不提供新建目录入口', async () => {
   mocks.getAllChains.mockResolvedValue([customCharacter('empty', '空角色')]);
   await setup('prompts');
   selectPromptScope('saved');
-  if (screen.queryByRole('button', { name: '展开目录' })) fireEvent.click(screen.getByRole('button', { name: '展开目录' }));
-  expect(screen.queryByRole('button', { name: '新建目录' })).toBeNull();
+  if (screen.queryByRole('button', { name: '展开文件夹' })) fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
+  expect(screen.queryByRole('button', { name: '新建文件夹' })).toBeNull();
   expect(mocks.savePromptLibraryTagNames).not.toHaveBeenCalled();
   expect(mocks.updateChain).not.toHaveBeenCalled();
 });
@@ -373,17 +379,17 @@ it('真实App按角色投影浏览组合夹，片段目录与组合内容保持�
 
   await setup('prompts');
   selectPromptScope('items');
-  fireEvent.click(screen.getByRole('button', { name: '展开目录' }));
-  const fragmentNav = screen.getByRole('complementary', { name: '提示词目录导航' });
+  fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
+  const fragmentNav = screen.getByRole('complementary', { name: '提示词文件夹导航' });
   fireEvent.click(within(fragmentNav).getByRole('button', { name: '画面与场景 / 场景地点' }));
   expect(document.querySelector('[data-prompt-library-entry="nested-category-fragment"]')).toBeTruthy();
 
   selectPromptScope('saved');
-  fireEvent.click(screen.getByRole('button', { name: '展开目录' }));
-  const categoryNav = screen.getByRole('complementary', { name: '组合分类导航' });
-  expect(within(categoryNav).queryByRole('button', { name: '新建目录' })).toBeNull();
-  expect(within(categoryNav).queryByRole('button', { name: '分类「父类」' })).toBeNull();
-  fireEvent.click(within(categoryNav).getByRole('button', { name: '分类「角色」' }));
+  fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
+  const categoryNav = screen.getByRole('complementary', { name: '组合文件夹导航' });
+  expect(within(categoryNav).queryByRole('button', { name: '新建文件夹' })).toBeNull();
+  expect(within(categoryNav).queryByRole('button', { name: '文件夹「父类」' })).toBeNull();
+  fireEvent.click(within(categoryNav).getByRole('button', { name: '文件夹「角色」' }));
   expect(document.querySelector('[data-prompt-library-entry="nested-category-combo"]')).toBeTruthy();
   expect(document.querySelector('[data-prompt-library-entry="parent-char"]')).toBeTruthy();
   expect(document.querySelector('[data-prompt-library-entry="child-char"]')).toBeTruthy();
@@ -478,8 +484,8 @@ it('真实主导航拖放只移动片段目录的父级，保留子树和条目�
 
   await setup('prompts');
   selectPromptScope('items');
-  fireEvent.click(screen.getByRole('button', { name: '展开目录' }));
-  const fragmentNav = screen.getByRole('complementary', { name: '提示词目录导航' });
+  fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
+  const fragmentNav = screen.getByRole('complementary', { name: '提示词文件夹导航' });
   await dragDirectoryToRoot(fragmentNav, '片段根目录 / 片段子目录');
   await waitFor(() => expect(mocks.saveDirectories).toHaveBeenCalledTimes(1));
   expect(mocks.saveDirectories.mock.calls[0][0].nodes).toEqual([
@@ -501,8 +507,8 @@ it('片段目录拖放遇到CAS冲突会重新读取真实树，不显示保存�
 
   await setup('prompts');
   selectPromptScope('items');
-  fireEvent.click(screen.getByRole('button', { name: '展开目录' }));
-  const fragmentNav = screen.getByRole('complementary', { name: '提示词目录导航' });
+  fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
+  const fragmentNav = screen.getByRole('complementary', { name: '提示词文件夹导航' });
   mocks.saveDirectories.mockRejectedValueOnce(new Error('提示词目录已在其他窗口更新，请读取最新目录后重试'));
   directoryTree = { revision: 9, nodes: [{ id: '片段子目录', name: '片段子目录', parentId: '远程片段父目录' }, { id: '片段根目录', name: '片段根目录', parentId: null }, { id: '远程片段父目录', name: '远程片段父目录', parentId: null }] };
   await dragDirectoryToRoot(fragmentNav, '片段根目录 / 片段子目录');
@@ -526,20 +532,20 @@ it('共享导航新增目录沿用当前上级，全部视图新增根目录，�
 
   await setup('prompts');
   selectPromptScope('items');
-  fireEvent.click(screen.getByRole('button', { name: '展开目录' }));
-  const fragmentNav = screen.getByRole('complementary', { name: '提示词目录导航' });
+  fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
+  const fragmentNav = screen.getByRole('complementary', { name: '提示词文件夹导航' });
   fireEvent.click(within(fragmentNav).getByRole('button', { name: '片段根目录 / 片段子目录' }));
-  fireEvent.click(within(fragmentNav).getByRole('button', { name: '新建目录' }));
-  let directoryDialog = await screen.findByRole('dialog', { name: '新建目录' });
-  expect((within(directoryDialog).getByRole('combobox', { name: '上级目录' }) as HTMLSelectElement).value).toBe('fragment-child');
-  fireEvent.change(within(directoryDialog).getByRole('textbox', { name: '名称' }), { target: { value: '片段孙目录' } });
+  fireEvent.click(within(fragmentNav).getByRole('button', { name: '新建文件夹' }));
+  let directoryDialog = await screen.findByRole('dialog', { name: '新建文件夹' });
+  expect((within(directoryDialog).getByRole('combobox', { name: '上级文件夹' }) as HTMLSelectElement).value).toBe('fragment-child');
+  fireEvent.change(within(directoryDialog).getByRole('textbox', { name: '文件夹名称' }), { target: { value: '片段孙目录' } });
   fireEvent.click(within(directoryDialog).getByRole('button', { name: '保存' }));
   await waitFor(() => expect(directoryTree.nodes).toContainEqual(expect.objectContaining({ name: '片段孙目录', parentId: 'fragment-child' })));
   fireEvent.click(within(fragmentNav).getByRole('button', { name: '全部' }));
-  fireEvent.click(within(fragmentNav).getByRole('button', { name: '新建目录' }));
-  directoryDialog = await screen.findByRole('dialog', { name: '新建目录' });
-  expect((within(directoryDialog).getByRole('combobox', { name: '上级目录' }) as HTMLSelectElement).value).toBe('');
-  fireEvent.change(within(directoryDialog).getByRole('textbox', { name: '名称' }), { target: { value: '片段根新目录' } });
+  fireEvent.click(within(fragmentNav).getByRole('button', { name: '新建文件夹' }));
+  directoryDialog = await screen.findByRole('dialog', { name: '新建文件夹' });
+  expect((within(directoryDialog).getByRole('combobox', { name: '上级文件夹' }) as HTMLSelectElement).value).toBe('');
+  fireEvent.change(within(directoryDialog).getByRole('textbox', { name: '文件夹名称' }), { target: { value: '片段根新目录' } });
   fireEvent.click(within(directoryDialog).getByRole('button', { name: '保存' }));
   await waitFor(() => expect(directoryTree.nodes).toContainEqual(expect.objectContaining({ name: '片段根新目录', parentId: null })));
 
@@ -560,29 +566,32 @@ it('主导航标题编辑可改名和上级，删除取消或保存失败时保�
   ] };
   await setup('prompts');
   selectPromptScope('items');
-  fireEvent.click(screen.getByRole('button', { name: '展开目录' }));
-  const nav = screen.getByRole('complementary', { name: '提示词目录导航' });
+  fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
+  const nav = screen.getByRole('complementary', { name: '提示词文件夹导航' });
   fireEvent.click(within(nav).getByRole('button', { name: '原上级 / 待编辑目录' }));
-  fireEvent.click(within(nav).getByRole('button', { name: '编辑目录' }));
-  const editDialog = await screen.findByRole('dialog', { name: '编辑目录' });
-  expect((within(editDialog).getByRole('textbox', { name: '名称' }) as HTMLInputElement).value).toBe('待编辑目录');
-  expect((within(editDialog).getByRole('combobox', { name: '上级目录' }) as HTMLSelectElement).value).toBe('fragment-root');
-  fireEvent.change(within(editDialog).getByRole('textbox', { name: '名称' }), { target: { value: '已重命名目录' } });
-  fireEvent.change(within(editDialog).getByRole('combobox', { name: '上级目录' }), { target: { value: '' } });
+  fireEvent.click(within(nav).getByRole('button', { name: '更多操作' }));
+  fireEvent.click(await screen.findByRole('button', { name: '编辑文件夹' }));
+  const editDialog = await screen.findByRole('dialog', { name: '编辑文件夹' });
+  expect((within(editDialog).getByRole('textbox', { name: '文件夹名称' }) as HTMLInputElement).value).toBe('待编辑目录');
+  expect((within(editDialog).getByRole('combobox', { name: '上级文件夹' }) as HTMLSelectElement).value).toBe('fragment-root');
+  fireEvent.change(within(editDialog).getByRole('textbox', { name: '文件夹名称' }), { target: { value: '已重命名目录' } });
+  fireEvent.change(within(editDialog).getByRole('combobox', { name: '上级文件夹' }), { target: { value: '' } });
   fireEvent.click(within(editDialog).getByRole('button', { name: '保存' }));
   await waitFor(() => expect(directoryTree.nodes.find(node => node.id === 'fragment-child')).toMatchObject({ name: '已重命名目录', parentId: null }));
   expect(fragment.params).toEqual(originalFragment.params);
   expect(fragment.basePrompt).toBe(originalFragment.basePrompt);
 
   mocks.confirm.mockResolvedValueOnce(false);
-  fireEvent.click(within(nav).getByRole('button', { name: '删除目录' }));
+  fireEvent.click(within(nav).getByRole('button', { name: '更多操作' }));
+  fireEvent.click(await screen.findByRole('button', { name: '删除文件夹' }));
   await waitFor(() => expect(mocks.confirm).toHaveBeenCalledTimes(1));
   expect(directoryTree.nodes.some(node => node.id === 'fragment-child')).toBe(true);
   expect(mocks.saveDirectories).toHaveBeenCalledTimes(1);
 
   mocks.confirm.mockResolvedValueOnce(true);
   mocks.saveDirectories.mockRejectedValueOnce(new Error('目录并发保存失败'));
-  fireEvent.click(within(nav).getByRole('button', { name: '删除目录' }));
+  fireEvent.click(within(nav).getByRole('button', { name: '更多操作' }));
+  fireEvent.click(await screen.findByRole('button', { name: '删除文件夹' }));
   await waitFor(() => expect(screen.getByText('目录并发保存失败', { selector: '[role="status"]' })).toBeTruthy());
   expect(directoryTree.nodes.some(node => node.id === 'fragment-child')).toBe(true);
   expect(document.querySelector('[role="status"][data-type="success"]')).toBeNull();
@@ -603,23 +612,23 @@ it('片段目录独立导航保留搜索标签，其他范围不受目录限制�
   ]);
   await setup('prompts');
   fireEvent.change(screen.getByRole('searchbox', { name: '搜索名称、正文或标签' }), { target: { value: 'night' } });
-  fireEvent.change(screen.getByRole('combobox', { name: '提示词库范围' }), { target: { value: 'items' } });
+  selectPromptScope('items');
   expect(screen.queryByRole('tablist', { name: '提示词分类' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '筛选' }));
   fireEvent.click(screen.getByRole('button', { name: '封面' }));
   expect(screen.queryByRole('button', { name: '管理目录' })).toBeNull();
   fireEvent.keyDown(window, { key: 'Escape' });
-  fireEvent.click(screen.getByRole('button', { name: '展开目录' }));
+  fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
   fireEvent.click(screen.getByRole('button', { name: '全部' }));
-  expect((screen.getByRole('combobox', { name: '提示词库范围' }) as HTMLSelectElement).value).toBe('items');
+  expect(currentPromptScope()).toBe('items');
   expect(screen.queryByRole('button', { name: '查看夜间组合' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '画面与场景 / 场景地点' }));
-  expect(screen.getByRole('button', { name: '收起目录' }).title).toContain('画面与场景 / 场景地点');
+  expect(screen.getByRole('button', { name: '收起文件夹' }).title).toContain('画面与场景 / 场景地点');
   expect(screen.getByRole('button', { name: '查看夜景' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: '查看夜间动作' })).toBeNull();
   expect((screen.getByRole('searchbox', { name: '搜索名称、正文或标签' }) as HTMLInputElement).value).toBe('night');
   fireEvent.click(screen.getByRole('button', { name: '人物 / 动作姿态' }));
-  expect(screen.getByRole('button', { name: '收起目录' }).title).toContain('人物 / 动作姿态');
+  expect(screen.getByRole('button', { name: '收起文件夹' }).title).toContain('人物 / 动作姿态');
   expect(screen.getByRole('button', { name: '查看夜间动作' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: '查看未分类动作' })).toBeNull();
   expect((screen.getByRole('searchbox', { name: '搜索名称、正文或标签' }) as HTMLInputElement).value).toBe('night');
@@ -627,7 +636,7 @@ it('片段目录独立导航保留搜索标签，其他范围不受目录限制�
   expect(screen.getByRole('button', { name: '封面' }).getAttribute('aria-pressed')).toBe('true');
   fireEvent.keyDown(window, { key: 'Escape' });
   expect(screen.queryByRole('button', { name: '查看夜间原文' })).toBeNull();
-  fireEvent.change(screen.getByRole('combobox', { name: '提示词库范围' }), { target: { value: 'saved' } });
+  selectPromptScope('saved');
   expect(screen.getByRole('button', { name: '查看夜间组合' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: /^筛选/ }));
   expect(screen.queryByRole('button', { name: '夜间' })).toBeNull();
@@ -640,7 +649,7 @@ it.each(['all', 'originals'] as const)('旧浏览范围 %s 只读回落到片段
   const preference = { scope, sort: 'name' };
   localStorage.setItem('nai-prompt-library-browse', JSON.stringify(preference));
   await setup('prompts');
-  expect((screen.getByRole('combobox', { name: '提示词库范围' }) as HTMLSelectElement).value).toBe('items');
+  expect(currentPromptScope()).toBe('items');
   expect(localStorage.getItem('nai-prompt-library-browse')).toBe(JSON.stringify(preference));
 });
 
@@ -655,7 +664,7 @@ it.each(['items', 'saved'] as const)('提示词卡片删除%s：取消与失败�
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   try {
     await setup('prompts');
-    fireEvent.change(screen.getByRole('combobox', { name: '提示词库范围' }), { target: { value: scope } });
+    selectPromptScope(scope);
     fireEvent.click(screen.getByRole('button', { name: '查看删除目标' }));
     const detail = await screen.findByLabelText('删除目标', { selector: 'aside' });
     mocks.confirm.mockResolvedValueOnce(false);
@@ -716,20 +725,20 @@ it('内容库粘贴原文直接保存，查看回执打开原文详情且不修�
   const text = '  {{snow}}, 1.2::hair::\r\n[smile]  ';
   mocks.createChainWithData.mockImplementation(async (name, description, data, type) => ({ ...saved, ...data, id: data.params?._collectedCategory ? 'organized-fragment' : 'captured', name, description, type }));
   await setup('prompts');
-  fireEvent.click(screen.getByRole('button', { name: '粘贴收录' }));
+  fireEvent.click(screen.getAllByRole('button', { name: '粘贴收录' })[0]);
   fireEvent.paste(screen.getByRole('textbox', { name: '提示词原文' }), { clipboardData: { getData: () => text } });
   fireEvent.change(screen.getByRole('combobox', { name: '分类' }), { target: { value: '' } });
   fireEvent.click(screen.getByRole('button', { name: '保存原文' }));
   await waitFor(() => expect(mocks.createChainWithData).toHaveBeenCalledWith('{{snow}}, 1.2::hair::', '', { type: 'preset', name: '{{snow}}, 1.2::hair::', tags: [], basePrompt: text, params: { _collectedPrompt: 1, _promptLibraryPurposes: [] } }, 'preset'));
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '粘贴收录' })).toBeNull());
-  expect((screen.getByRole('combobox', { name: '提示词库范围' }) as HTMLSelectElement).value).toBe('items');
+  expect(currentPromptScope()).toBe('items');
   fireEvent.click(await screen.findByRole('button', { name: '查看' }));
   const detail = await screen.findByRole('complementary', { name: '{{snow}}, 1.2::hair::' });
   expect(detail.textContent).toContain(text);
   fireEvent.click(within(detail).getByRole('button', { name: '编辑' }));
   const editor = await screen.findByRole('dialog', { name: '编辑原文' });
   fireEvent.change(within(editor).getByRole('combobox', { name: '分类' }), { target: { value: 'fragment' } });
-  fireEvent.click(within(editor).getByText('选择目录'));
+  fireEvent.click(within(editor).getByText('选择文件夹'));
   fireEvent.click(within(editor).getByRole('button', { name: '展开目录「画面与场景」' }));
   fireEvent.click(within(editor).getByRole('checkbox', { name: '画面与场景 / 场景地点' }));
   fireEvent.click(within(editor).getByRole('button', { name: '另存片段' }));
@@ -813,11 +822,11 @@ it('App读取实际用户目录后，粘贴收录将所选深层目录归属保�
   mocks.createChainWithData.mockImplementation(async (name, description, data, type) => ({ ...saved, ...data, id: 'custom-captured', name, description, type }));
   await setup('prompts');
   const reads = mocks.getAllChains.mock.calls.length;
-  fireEvent.click(screen.getByRole('button', { name: '粘贴收录' }));
+  fireEvent.click(screen.getAllByRole('button', { name: '粘贴收录' })[0]);
   const dialog = await screen.findByRole('dialog', { name: '粘贴收录' });
   fireEvent.change(within(dialog).getByRole('textbox', { name: '提示词原文' }), { target: { value: '1.2::blue eyes::' } });
   fireEvent.change(within(dialog).getByRole('combobox', { name: '分类' }), { target: { value: 'fragment' } });
-  fireEvent.click(within(dialog).getByText('选择目录'));
+  fireEvent.click(within(dialog).getByText('选择文件夹'));
   fireEvent.click(within(dialog).getByRole('button', { name: '展开目录「我的素材」' }));
   fireEvent.click(within(dialog).getByRole('checkbox', { name: '我的素材 / 局部描述' }));
   fireEvent.click(within(dialog).getByRole('button', { name: '保存片段' }));
@@ -832,10 +841,10 @@ it('粘贴原文可选指定分类，直接创建对应条目库记录', async (
   const text = 'snow, night';
   mocks.createChainWithData.mockImplementation(async (name, description, data, type) => ({ ...saved, ...data, id: 'captured-category', name, description, type }));
   await setup('prompts');
-  fireEvent.click(screen.getByRole('button', { name: '粘贴收录' }));
+  fireEvent.click(screen.getAllByRole('button', { name: '粘贴收录' })[0]);
   fireEvent.paste(screen.getByRole('textbox', { name: '提示词原文' }), { clipboardData: { getData: () => text } });
   fireEvent.change(screen.getByRole('combobox', { name: '分类' }), { target: { value: 'fragment' } });
-  fireEvent.click(screen.getByText('选择目录'));
+  fireEvent.click(screen.getByText('选择文件夹'));
   fireEvent.click(screen.getByRole('button', { name: '展开目录「人物」' }));
   fireEvent.click(screen.getByRole('checkbox', { name: '人物 / 外貌与设定' }));
   fireEvent.click(screen.getByRole('button', { name: '保存片段' }));
@@ -849,13 +858,13 @@ it('主库全部视图同时检索片段与收录原文，真实收录回执可�
     { ...saved, id: 'other', name: '另一个片段', type: 'scene', basePrompt: 'beach' },
   ]);
   await setup('prompts');
-  expect((screen.getByRole('combobox', { name: '提示词库范围' }) as HTMLSelectElement).value).toBe('items');
+  expect(currentPromptScope()).toBe('items');
   fireEvent.change(screen.getByRole('searchbox', { name: '搜索名称、正文或标签' }), { target: { value: 'forest' } });
   expect(screen.getByRole('button', { name: '查看旧原文' })).toBeTruthy();
   expect(screen.getByRole('button', { name: '查看旧片段' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: '查看另一个片段' })).toBeNull();
   mocks.createChainWithData.mockImplementationOnce(async (name, description, data, type) => ({ ...saved, ...data, id: 'captured-with-tags', name, description, type }));
-  fireEvent.click(screen.getByRole('button', { name: '粘贴收录' }));
+  fireEvent.click(screen.getAllByRole('button', { name: '粘贴收录' })[0]);
   fireEvent.change(screen.getByRole('textbox', { name: '提示词原文' }), { target: { value: 'new_sky' } });
   fireEvent.change(screen.getByRole('combobox', { name: '分类' }), { target: { value: '' } });
   openPurposeGroup('画面与场景'); fireEvent.click(screen.getByRole('button', { name: '光影与氛围' }));
@@ -1126,7 +1135,7 @@ it('旧组合库入口映射到组合库，载入打开面板，关闭保留原�
   fireEvent.click(screen.getByRole('button', { name: 'content-roll-library' }));
   await openCombinationEditor('已存夜景');
   expect(await screen.findByRole('dialog', { name: '搭配' })).toBeTruthy();
-  expect((screen.getByRole('combobox', { name: '提示词库范围' }) as HTMLSelectElement).value).toBe('saved');
+  expect(currentPromptScope()).toBe('saved');
   expect(document.querySelector('[data-content-roll-row="directory:environment-scene"]')?.textContent).toContain('night');
   fireEvent.click(screen.getByRole('button', { name: '关闭搭配面板' }));
   expect(screen.queryByRole('dialog', { name: '搭配' })).toBeNull();
@@ -1165,7 +1174,7 @@ it('提示词库创建使用完整回执并留在当前库，不重新下载整�
     ...saved, id: 'new-fragment', type: 'preset', name: '合成片段', basePrompt: 'synthetic fragment',
     params: { _collectedPrompt: 1, _promptLibraryPurposes: [] },
   });
-  fireEvent.click(screen.getByRole('button', { name: '粘贴收录' }));
+  fireEvent.click(screen.getAllByRole('button', { name: '粘贴收录' })[0]);
   fireEvent.paste(screen.getByRole('textbox', { name: '提示词原文' }), { clipboardData: { getData: () => 'synthetic fragment' } });
   fireEvent.click(screen.getByRole('button', { name: '保存片段' }));
   await waitFor(() => expect(mocks.createChainWithData).toHaveBeenCalled());

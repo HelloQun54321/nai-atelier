@@ -13,9 +13,9 @@ it('手机浮层按需挂载目录且只保留一处标题，勾选仍使用完�
     const change = vi.fn();
     render(<PromptLibraryDirectoryPicker popover state={createDefaultPromptLibraryTree()} selectedIds={[]} allSelected onChange={change} onAllChange={vi.fn()} />);
     expect(screen.queryByRole('checkbox', { name: '人物' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '全部目录' }));
-    expect(screen.getByRole('dialog', { name: '选择目录' })).toBeTruthy();
-    expect(screen.getAllByText('选择目录')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: '全部文件夹' }));
+    expect(screen.getByRole('dialog', { name: '选择文件夹' })).toBeTruthy();
+    expect(screen.getAllByText('选择文件夹')).toHaveLength(1);
     fireEvent.click(screen.getByRole('checkbox', { name: '人物' }));
     expect(change).toHaveBeenCalledWith(['person']);
   } finally {
@@ -32,7 +32,7 @@ it('范围筛选选中所有根不代表全部，切回全部只调用范围回�
     return <PromptLibraryDirectoryPicker state={state} selectedIds={selectedIds} allSelected={allSelected} onAllChange={value => { allChange(value); setAllSelected(value); }} onChange={ids => { change(ids); setSelectedIds(ids); }} />;
   }
   render(<Harness />);
-  const all = screen.getByRole('checkbox', { name: '全部目录' }) as HTMLInputElement;
+  const all = screen.getByRole('checkbox', { name: '全部文件夹' }) as HTMLInputElement;
   expect(all.checked).toBe(false);
   fireEvent.click(all); expect(all.checked).toBe(true);
   expect(allChange).toHaveBeenLastCalledWith(true); expect(change).not.toHaveBeenCalled();
@@ -47,7 +47,7 @@ it('归属编辑没有范围回调时，全选仍选择全部根节点并可取�
     return <PromptLibraryDirectoryPicker state={state} selectedIds={selectedIds} onChange={ids => { change(ids); setSelectedIds(ids); }} />;
   }
   render(<Harness />);
-  const all = screen.getByRole('checkbox', { name: '全部目录' }) as HTMLInputElement;
+  const all = screen.getByRole('checkbox', { name: '全部文件夹' }) as HTMLInputElement;
   fireEvent.click(all); expect(all.checked).toBe(true);
   expect(change).toHaveBeenLastCalledWith(state.nodes.filter(node => node.parentId === null).map(node => node.id));
   fireEvent.click(all); expect(all.checked).toBe(false); expect(change).toHaveBeenLastCalledWith([]);
@@ -59,7 +59,7 @@ it('默认收起目录，摘要保留选中路径；展开与收起分支不修�
   const details = view.container.querySelector('details')!;
   expect(details.open).toBe(false);
   expect(details.querySelector('summary')?.textContent).toContain('人物 / 外貌与设定');
-  fireEvent.click(screen.getByText('选择目录'));
+  fireEvent.click(screen.getByText('选择文件夹'));
   expect(details.open).toBe(true);
   expect(screen.queryByRole('checkbox', { name: '人物 / 外貌与设定' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '展开目录「人物」' }));
@@ -79,7 +79,7 @@ it('默认全选可切成单目录，选择父目录后取消子目录会保留�
       onChange={ids => { change(ids); setSelectedIds(ids); }} onAllChange={value => { allChange(value); setAllSelected(value); }} />;
   };
   const view = render(<Harness />);
-  fireEvent.click(screen.getByText('选择目录'));
+  fireEvent.click(screen.getByText('选择文件夹'));
   fireEvent.click(screen.getByRole('button', { name: '展开目录「人物」' }));
   fireEvent.click(screen.getByRole('checkbox', { name: '人物 / 外貌与设定' }));
   expect(allChange).toHaveBeenLastCalledWith(false);
@@ -95,7 +95,7 @@ it('父目录筛选覆盖后代，切换目标时保留完整路径并禁用其�
   const state = createDefaultPromptLibraryTree();
   const change = vi.fn();
   render(<PromptLibraryDirectoryPicker state={state} selectedIds={[]} onChange={change} allSelected={false} target="character" />);
-  fireEvent.click(screen.getByText('选择目录'));
+  fireEvent.click(screen.getByText('选择文件夹'));
   fireEvent.click(screen.getByRole('button', { name: '展开目录「人物」' }));
   const person = screen.getByRole('checkbox', { name: '人物' });
   expect(person.hasAttribute('disabled')).toBe(false);
@@ -119,7 +119,7 @@ it('深层目录缩进封顶，手机仍能看到名称与勾选框', () => {
   const state = { revision: 0, nodes };
   const path = nodes.map(node => node.name).join(' / ');
   render(<PromptLibraryDirectoryPicker state={state} selectedIds={[]} onChange={vi.fn()} includeAll={false} />);
-  fireEvent.click(screen.getByText('选择目录'));
+  fireEvent.click(screen.getByText('选择文件夹'));
   for (let index = 0; index < nodes.length - 1; index++) fireEvent.click(screen.getByRole('button', { name: `展开目录「${nodes.slice(0, index + 1).map(node => node.name).join(' / ')}」` }));
   const checkbox = screen.getByRole('checkbox', { name: path });
   expect(checkbox.closest('label')?.parentElement?.style.paddingLeft).toBe('84px');
@@ -135,7 +135,7 @@ it('混合目标的父目录不可选，允许目录限制仍显示完整路径�
   ] };
   const change = vi.fn();
   const view = render(<PromptLibraryDirectoryPicker state={state} target="character" directoryIds={['deep']} selectedIds={[]} onChange={change} />);
-  fireEvent.click(screen.getByText('选择目录'));
+  fireEvent.click(screen.getByText('选择文件夹'));
   fireEvent.click(screen.getByRole('button', { name: '展开目录「混合」' }));
   fireEvent.click(screen.getByRole('button', { name: '展开目录「混合 / 人物」' }));
   expect(screen.getByRole('checkbox', { name: '混合' }).hasAttribute('disabled')).toBe(true);

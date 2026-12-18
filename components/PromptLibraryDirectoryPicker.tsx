@@ -51,7 +51,7 @@ export const PromptLibraryDirectoryPicker: React.FC<{
       onChange(normalizePromptLibraryDirectorySelection(state, [...current, id]));
     }
   };
-  const summary = allSelected ? t('全部目录') : [...selected.map(id => getPromptLibraryDirectoryPath(state, id).map(node => node.name).join(' / ')), ...(unclassifiedSelected ? [t('未归类')] : [])].filter(Boolean).join('、') || t('未归类');
+  const summary = allSelected ? t('全部文件夹') : [...selected.map(id => getPromptLibraryDirectoryPath(state, id).map(node => node.name).join(' / ')), ...(unclassifiedSelected ? [t('未归类')] : [])].filter(Boolean).join('、') || t('未归类');
   const allChecked = onAllChange ? allSelected : allSelected || all.length > 0 && all.length === selected.length && all.every(id => selected.includes(id));
   const checklist = <div className={`${popover ? 'max-h-[45dvh]' : 'max-h-64'} space-y-1 overflow-y-auto overscroll-contain`}>
     {includeAll && <label className="mobile-touch flex min-h-10 items-center gap-2 rounded-lg px-2 text-sm hover:bg-gray-100 dark:hover:bg-gray-800">
@@ -60,7 +60,7 @@ export const PromptLibraryDirectoryPicker: React.FC<{
         if (onAllChange) { onAllChange(next); if (!next) onChange([]); }
         else onChange(next ? all : []);
       }} />
-      <span>{t('全部目录')}</span>
+      <span>{t('全部文件夹')}</span>
     </label>}
       <DirectoryTreeChecklist collapsible nodes={state.nodes} selectedIds={state.nodes.filter(node => covered(node.id)).map(node => node.id)}
         disabled={disabled} disabledIds={state.nodes.filter(node => !selectableIds.has(node.id)).map(node => node.id)}
@@ -71,14 +71,17 @@ export const PromptLibraryDirectoryPicker: React.FC<{
     </label>}
     </div>;
   if (popover) return <div className={`content-roll-directory min-w-0 ${className}`} title={summary}>
-    <ToolbarPopover label={summary} title={t('选择目录')} icon={<Folder />} width={360} zIndex={2100} disabled={disabled}>
-      {(close, mobile) => <>{!mobile && <div className="mb-2 flex items-center justify-between gap-2"><span className="text-sm font-semibold">{t('选择目录')}</span><button type="button" className="mobile-touch px-2 text-sm" onClick={close}>{t('完成')}</button></div>}{checklist}</>}
+    <ToolbarPopover label={summary} title={t('选择文件夹')} icon={<Folder />} width={360} zIndex={2100} disabled={disabled}>
+      {(close, mobile) => <>{!mobile && <div className="mb-2 flex items-center justify-between gap-2"><span className="text-sm font-semibold">{t('选择文件夹')}</span><button type="button" className="mobile-touch px-2 text-sm" onClick={close}>{t('完成')}</button></div>}{checklist}</>}
     </ToolbarPopover>
   </div>;
-  return <details className={`min-w-0 ${className}`}>
-    <summary className="appearance-input mobile-touch flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-sm dark:border-gray-700 [&::-webkit-details-marker]:hidden">
-      <Folder className="h-4 w-4 shrink-0" /><span className="shrink-0">{t('选择目录')}</span><span className="min-w-0 flex-1 truncate text-gray-500 dark:text-gray-400" title={summary}>{summary}</span><ChevronDown className="h-4 w-4 shrink-0" />
+  return <details className={`group/fold min-w-0 rounded-xl border border-gray-200/80 bg-gray-50/40 dark:border-gray-800 dark:bg-gray-900/35 ${className}`}>
+    <summary className="mobile-touch flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-100/70 dark:text-gray-200 dark:hover:bg-gray-800/50 [&::-webkit-details-marker]:hidden">
+      <Folder className="h-4 w-4 shrink-0 text-gray-400" />
+      <span className="shrink-0">{t('选择文件夹')}</span>
+      <span className="min-w-0 flex-1 truncate text-right text-xs font-normal text-gray-500 dark:text-gray-400" title={summary}>{summary}</span>
+      <ChevronDown className="h-4 w-4 shrink-0 text-gray-400 transition-transform group-open/fold:rotate-180" />
     </summary>
-    <div className="mt-2">{checklist}</div>
+    <div className="border-t border-gray-200/70 px-3 pb-3 pt-2.5 dark:border-gray-800/80">{checklist}</div>
   </details>;
 };

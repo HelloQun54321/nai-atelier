@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
 import { PromptPurposePicker } from '../../components/PromptPurposePicker';
 import { PROMPT_PURPOSE_GROUPS, PROMPT_PURPOSES } from '../../services/promptPurposes.mjs';
 import { openPurposeGroup } from '../support/promptPurposeGroups';
+
+afterEach(cleanup);
 
 it('用途选择的三组顺序一致，收起保留选择，所有 10 个用途都可进入', () => {
   const change = vi.fn();
@@ -20,4 +22,19 @@ it('用途选择的三组顺序一致，收起保留选择，所有 10 个用途
   fireEvent.click(screen.getByRole('button', { name: '人物' }));
   openPurposeGroup('人物');
   expect(screen.getByRole('button', { name: '服饰穿搭' }).getAttribute('aria-pressed')).toBe('true');
+});
+
+it('平铺模式下 10 个用途直接分组展示，隐藏重复 legend', () => {
+  const change = vi.fn();
+  render(<PromptPurposePicker flat hideLabel value={['pose']} onChange={change} />);
+  expect(screen.queryByText('用途 Tag')).toBeNull();
+  for (const group of PROMPT_PURPOSE_GROUPS) {
+    const section = screen.getByText(group.label).closest('section')!;
+    for (const id of group.purposes) {
+      expect(within(section).getByRole('button', { name: PROMPT_PURPOSES.find(item => item.id === id)!.label })).toBeTruthy();
+    }
+  }
+  expect(screen.getByRole('button', { name: '动作姿态' }).getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(screen.getByRole('button', { name: '动作姿态' }));
+  expect(change).toHaveBeenLastCalledWith([]);
 });

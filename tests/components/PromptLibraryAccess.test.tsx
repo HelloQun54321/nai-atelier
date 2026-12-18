@@ -21,13 +21,13 @@ it('取用目录范围从未归类或具体目录切回全部时包含两种片�
   expect(screen.queryByRole('combobox', { name: '用途 Tag' })).toBeNull();
   fireEvent.click(screen.getByRole('checkbox', { name: '未归类' }));
   expect(screen.getByText('未归类候选')).toBeTruthy(); expect(screen.queryByText('目录内候选')).toBeNull();
-  fireEvent.click(screen.getByRole('checkbox', { name: '全部目录' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: '全部文件夹' }));
   expect(screen.getByText('未归类候选')).toBeTruthy(); expect(screen.getByText('目录内候选')).toBeTruthy();
   expect((screen.getByRole('checkbox', { name: '未归类' }) as HTMLInputElement).checked).toBe(false);
   fireEvent.click(screen.getByRole('checkbox', { name: '我的目录' }));
   expect(screen.queryByText('未归类候选')).toBeNull(); expect(screen.getByText('目录内候选')).toBeTruthy();
-  expect((screen.getByRole('checkbox', { name: '全部目录' }) as HTMLInputElement).checked).toBe(false);
-  fireEvent.click(screen.getByRole('checkbox', { name: '全部目录' }));
+  expect((screen.getByRole('checkbox', { name: '全部文件夹' }) as HTMLInputElement).checked).toBe(false);
+  fireEvent.click(screen.getByRole('checkbox', { name: '全部文件夹' }));
   expect(screen.getByText('未归类候选')).toBeTruthy(); expect(screen.getByText('目录内候选')).toBeTruthy();
 });
 
@@ -55,7 +55,7 @@ it('从分类栏打开时按目录继承与显式用途筛选片段，仍可切�
   expect(screen.getByText('外貌与设定')).toBeTruthy();
   expect(screen.getByRole('tab', { name: '片段' })).toBeTruthy();
   expect(screen.getByRole('tab', { name: '组合' })).toBeTruthy();
-  expect(screen.queryByRole('checkbox', { name: '全部目录' })).toBeNull();
+  expect(screen.queryByRole('checkbox', { name: '全部文件夹' })).toBeNull();
   expect(screen.queryByRole('combobox', { name: '用途 Tag' })).toBeNull();
   expect(screen.getByText('红发')).toBeTruthy();
   expect(screen.getByText('目录继承外貌')).toBeTruthy();
@@ -93,7 +93,7 @@ it('全局画风栏锁定画风配方，旧细项用途也归并进来', () => {
   ];
   render(<PromptLibraryContext.Provider value={{ chains: entries, directories, save: vi.fn() }}><PromptLibraryChooser value="" field={{ purposeId: 'style' }} onText={vi.fn()} onClose={vi.fn()} /></PromptLibraryContext.Provider>);
   expect(screen.getByText('画风配方')).toBeTruthy();
-  expect(screen.queryByRole('checkbox', { name: '全部目录' })).toBeNull();
+  expect(screen.queryByRole('checkbox', { name: '全部文件夹' })).toBeNull();
   expect(screen.getByText('水彩配方')).toBeTruthy();
   expect(screen.getByText('旧画师')).toBeTruthy();
   expect(screen.queryByText('站立')).toBeNull();

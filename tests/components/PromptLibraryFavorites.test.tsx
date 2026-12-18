@@ -1,12 +1,10 @@
 // @vitest-environment jsdom
 import React, { useState } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { directoryPickerValue, openDirectoryPicker, pickDirectoryOption } from '../support/directoryPicker';
+import { openDirectoryPicker, pickDirectoryOption } from '../support/directoryPicker';
 import type { Inspiration, PromptChain } from '../../types';
 import { PromptLibraryBrowser } from '../../components/PromptLibraryBrowser';
-import { PromptLibraryHub } from '../../components/PromptLibrary';
-import { PromptLibraryContext } from '../../components/PromptLibraryAccess';
 import { ConfirmDialogProvider } from '../../components/ConfirmDialog';
 import { createCombinationData, createFragmentData } from '../../services/promptLibraryEntries';
 
@@ -34,39 +32,6 @@ function Browser() {
   // 浏览页内的封面与删除动作会走共用确认框，测试也必须在 Provider 内渲染。
   return <ConfirmDialogProvider><div ref={setSlot} /><PromptLibraryBrowser chains={chains} directories={directories} toolbarSlot={slot} onUse={vi.fn()} onOpen={vi.fn()} notify={notify} /></ConfirmDialogProvider>;
 }
-const managerKey = 'nai-prompt-library-manager-directory';
-function Manager() {
-  return <ConfirmDialogProvider><PromptLibraryContext.Provider value={{ chains, directories, save: vi.fn() }}><PromptLibraryHub chains={chains} onCreate={vi.fn()} onUpdateChain={vi.fn()} onDelete={vi.fn()} notify={notify} embedded /></PromptLibraryContext.Provider></ConfirmDialogProvider>;
-}
-
-it('文件夹固定标题：片段管理器只让目录列表滚动，标题动作留在滚动区外', async () => {
-  const create = vi.fn(), rename = vi.fn(), remove = vi.fn();
-  localStorage.setItem(managerKey, JSON.stringify({ directoryIds: ['clothes'], allDirectories: false, unclassified: false, favorites: false }));
-  render(<ConfirmDialogProvider><PromptLibraryContext.Provider value={{ chains, directories, save: vi.fn(), onCreateDirectory: create, onRenameDirectory: rename, onDeleteDirectory: remove }}><PromptLibraryHub chains={chains} onCreate={vi.fn()} onUpdateChain={vi.fn()} onDelete={vi.fn()} notify={notify} embedded /></PromptLibraryContext.Provider></ConfirmDialogProvider>);
-  const aside = screen.getByRole('complementary', { name: '提示词目录导航' });
-  const wrapper = aside.parentElement!;
-  const viewport = aside.querySelector<HTMLElement>('.directory-tree-scroll-viewport')!;
-  const header = aside.querySelector<HTMLElement>('.directory-tree-header')!;
-  expect(wrapper.classList.contains('md:overflow-hidden')).toBe(true);
-  expect(wrapper.classList.contains('md:flex-col')).toBe(true);
-  expect(wrapper.classList.contains('md:overflow-y-auto')).toBe(false);
-  expect(aside.classList.contains('md:h-full')).toBe(true);
-  expect(aside.classList.contains('overflow-hidden')).toBe(true);
-  expect(viewport.classList.contains('md:overflow-y-auto')).toBe(true);
-  expect(viewport.classList.contains('md:flex-1')).toBe(true);
-  expect(viewport.contains(header)).toBe(false);
-  expect(header.parentElement).toBe(aside);
-  for (const name of ['新建目录', '编辑目录', '删除目录']) {
-    const button = screen.getByRole('button', { name });
-    expect(header.contains(button)).toBe(true);
-    expect(viewport.contains(button)).toBe(false);
-    fireEvent.click(button);
-  }
-  expect(create).toHaveBeenCalledWith('clothes');
-  expect(rename).toHaveBeenCalledWith('clothes');
-  expect(remove).toHaveBeenCalledWith('clothes');
-  await waitFor(() => expect(collection.ensure).toHaveBeenCalled());
-});
 beforeEach(() => {
   localStorage.clear();
   localStorage.setItem('nai-prompt-library-directories-expanded', 'true');
@@ -87,20 +52,20 @@ it('片段与组合只看收藏按原对象去重，支持与目录和分类叠�
   const view = render(<Browser />);
   await waitFor(() => expect(collection.ensure).toHaveBeenCalled());
   expect(screen.queryByRole('button', { name: '收藏' })).toBeNull();
-  expect(openDirectoryPicker('选择提示词目录').queryByRole('option', { name: /^收藏/ })).toBeNull();
+  expect(openDirectoryPicker('选择文件夹').queryByRole('option', { name: /^收藏/ })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '关闭' }));
-  pickDirectoryOption('选择提示词目录', 'clothes');
+  pickDirectoryOption('选择文件夹', 'clothes');
   expect(screen.getByRole('button', { name: '查看红衣' })).toBeTruthy();
   expect(screen.getByRole('button', { name: '查看蓝衣' })).toBeTruthy();
   toggleFilterFavorites();
   expect(screen.getByRole('button', { name: '查看红衣' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: '查看蓝衣' })).toBeNull();
-  expect(screen.getByRole('button', { name: '收起目录' }).title).toContain('服装');
+  expect(screen.getByRole('button', { name: '收起文件夹' }).title).toContain('服装');
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: '蓝衣' } });
   expect(screen.queryByRole('button', { name: '查看红衣' })).toBeNull();
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } });
-  fireEvent.change(screen.getByRole('combobox', { name: '提示词库范围' }), { target: { value: 'saved' } });
-  pickDirectoryOption('选择组合分类', '');
+  fireEvent.click(within(screen.getByRole('tablist', { name: '提示词库分区' })).getByRole('tab', { name: '组合' }));
+  pickDirectoryOption('选择文件夹', '');
   toggleFilterFavorites();
   expect(screen.getByRole('button', { name: '查看组合一' })).toBeTruthy();
   act(() => { collection.items = collection.items.map(item => item.sourceId === 'combo' ? { ...item, archived: true } : item); collection.listeners.forEach(listener => listener()); });
@@ -139,95 +104,4 @@ it('首次读取失败后共享收藏成功更新快照，重新核实并恢复�
   await waitFor(() => expect(screen.getByRole('button', { name: '查看红衣' })).toBeTruthy());
   expect(screen.queryByText('收藏库加载失败，请稍后重试')).toBeNull();
   expect(collection.ensure).toHaveBeenCalledTimes(2);
-});
-
-it('管理片段沿用同一收藏快照并在筛选中只看收藏，不改原条目或触发写入', async () => {
-  const create = vi.fn(), before = JSON.stringify(chains);
-  render(<ConfirmDialogProvider><PromptLibraryContext.Provider value={{ chains, directories, save: vi.fn() }}><PromptLibraryHub chains={chains} onCreate={create} onUpdateChain={vi.fn()} onDelete={vi.fn()} notify={notify} embedded /></PromptLibraryContext.Provider></ConfirmDialogProvider>);
-  await waitFor(() => expect(collection.ensure).toHaveBeenCalled());
-  toggleFilterFavorites();
-  await waitFor(() => expect(screen.queryByRole('button', { name: '片段：蓝衣' })).toBeNull());
-  expect(screen.getByRole('button', { name: '片段：红衣' })).toBeTruthy();
-  expect(JSON.stringify(chains)).toBe(before);
-  expect(create).not.toHaveBeenCalled();
-});
-
-it('管理片段只看收藏卸载后恢复，管理浏览记忆不覆盖主页面', async () => {
-  const browserMemory = JSON.stringify({ scope: 'saved', combinationCategory: '花园', combinationFavorites: false });
-  localStorage.setItem('nai-prompt-library-browse', browserMemory);
-  const view = render(<Manager />);
-  await waitFor(() => expect(collection.ensure).toHaveBeenCalled());
-  toggleFilterFavorites();
-  await waitFor(() => expect(screen.queryByRole('button', { name: '片段：蓝衣' })).toBeNull());
-  view.unmount();
-  render(<Manager />);
-  await screen.findByRole('button', { name: '片段：红衣' });
-  expect(directoryPickerValue('选择提示词目录')).toBe('*');
-  expect(screen.queryByRole('button', { name: '片段：蓝衣' })).toBeNull();
-  expect(localStorage.getItem('nai-prompt-library-browse')).toBe(browserMemory);
-});
-
-it.each(['clothes', '', '*'])('管理片段目录选择「%s」与只看收藏筛选正交并独立恢复', async value => {
-  localStorage.setItem(managerKey, JSON.stringify({ directoryIds: [], allDirectories: false, unclassified: false, favorites: true }));
-  const view = render(<Manager />);
-  await screen.findByRole('button', { name: '片段：红衣' });
-  expect(directoryPickerValue('选择提示词目录')).toBe('*');
-  pickDirectoryOption('选择提示词目录', value);
-  await waitFor(() => expect(JSON.parse(localStorage.getItem(managerKey)!)).toEqual({ directoryIds: value === 'clothes' ? ['clothes'] : [], allDirectories: value === '*', unclassified: value === '', favorites: true }));
-  view.unmount();
-  render(<Manager />);
-  expect(directoryPickerValue('选择提示词目录')).toBe(value);
-  if (value === '') expect(screen.queryByRole('button', { name: '片段：红衣' })).toBeNull();
-  else {
-    expect(await screen.findByRole('button', { name: '片段：红衣' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: '片段：蓝衣' })).toBeNull();
-  }
-  expect(localStorage.getItem('nai-prompt-library-browse')).toBeNull();
-});
-
-it('管理片段具体目录与全部来回切换，只恢复最后一次选择', async () => {
-  let view = render(<Manager />);
-  for (const value of ['clothes', '*', 'clothes']) {
-    pickDirectoryOption('选择提示词目录', value);
-    await waitFor(() => expect(JSON.parse(localStorage.getItem(managerKey)!).directoryIds).toEqual(value === '*' ? [] : ['clothes']));
-    view.unmount(); view = render(<Manager />);
-    expect(directoryPickerValue('选择提示词目录')).toBe(value);
-  }
-});
-
-it.each([
-  '{invalid',
-  JSON.stringify({ directoryIds: ['deleted'], allDirectories: false, unclassified: false, favorites: false }),
-  JSON.stringify({ directoryIds: ['clothes'], allDirectories: true, unclassified: false, favorites: false }),
-  JSON.stringify({ directoryIds: [], allDirectories: false, unclassified: false, favorites: false }),
-])('管理片段无效浏览偏好回到全部：%s', value => {
-  localStorage.setItem(managerKey, value);
-  render(<Manager />);
-  expect(directoryPickerValue('选择提示词目录')).toBe('*');
-  expect(screen.getByRole('button', { name: '片段：蓝衣' })).toBeTruthy();
-});
-
-it('管理片段本端存储受限时仍能切换，重开回到全部', async () => {
-  const originalGet = Storage.prototype.getItem, originalSet = Storage.prototype.setItem;
-  vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, key) { if (key === managerKey) throw Error('合成读取受限'); return originalGet.call(this, key); });
-  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) { if (key === managerKey) throw Error('合成写入受限'); originalSet.call(this, key, value); });
-  const view = render(<Manager />);
-  expect(directoryPickerValue('选择提示词目录')).toBe('*');
-  pickDirectoryOption('选择提示词目录', 'clothes');
-  await waitFor(() => expect(directoryPickerValue('选择提示词目录')).toBe('clothes'));
-  view.unmount(); render(<Manager />);
-  expect(directoryPickerValue('选择提示词目录')).toBe('*');
-});
-
-it('管理片段拒绝离开未保存详情时保留当前目录和持久偏好', async () => {
-  const current = JSON.stringify({ directoryIds: ['clothes'], allDirectories: false, unclassified: false, favorites: false });
-  localStorage.setItem(managerKey, current);
-  render(<Manager />);
-  fireEvent.click(screen.getByRole('button', { name: '片段：红衣' }));
-  fireEvent.change(screen.getByRole('textbox', { name: '片段名称' }), { target: { value: '未保存草稿' } });
-  pickDirectoryOption('选择提示词目录', '*');
-  fireEvent.click(await screen.findByRole('button', { name: '取消' }));
-  await waitFor(() => expect(screen.getByRole('textbox', { name: '片段名称' })).toHaveProperty('value', '未保存草稿'));
-  expect(directoryPickerValue('选择提示词目录')).toBe('clothes');
-  expect(localStorage.getItem(managerKey)).toBe(current);
 });

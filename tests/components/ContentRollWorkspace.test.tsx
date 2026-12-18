@@ -24,7 +24,7 @@ function editorControl(role: 'textbox' | 'combobox', options: Parameters<typeof 
 }
 function chooseDirectory(label: string) {
   const done = screen.queryByRole('button', { name: '完成' }); if (done) fireEvent.click(done);
-  fireEvent.click(screen.getByTitle('选择目录'));
+  fireEvent.click(screen.getByTitle('选择文件夹'));
   fireEvent.click(screen.getByRole('checkbox', { name: label }));
   fireEvent.click(screen.getByRole('button', { name: '完成' }));
 }
@@ -77,7 +77,7 @@ it('切目录和重抽保留未参与的结果及勾选，固定项不移动，�
   fireEvent.click(screen.getByRole('checkbox', { name: '参与「动作姿态」的抽取' }));
   chooseDirectory('人物');
   expect(screen.getByRole('checkbox', { name: '参与「动作姿态」的抽取' })).toHaveProperty('checked', false);
-  chooseDirectory('全部目录');
+  chooseDirectory('全部文件夹');
   expect(screen.getByRole('checkbox', { name: '参与「动作姿态」的抽取' })).toHaveProperty('checked', false);
   fireEvent.click(screen.getByRole('button', { name: '再抽未固定项' }));
   expect(document.querySelector('[data-content-roll-row="purpose:clothing"]')).toBe(clothing);
@@ -144,7 +144,7 @@ it('全部目录包含未归类片段，连续抽取、手写、历史和重开�
   const props = { active: true, directories: tree, chains: [entry], allowedPurposes: LAB_PICTURE_PURPOSES, entryTarget: { mode: 'global' as const }, notify: vi.fn() };
   let view = render(<ContentRollWorkspace {...props} />);
   const assertAll = () => {
-    expect(document.querySelector('[title="全部目录"]')).toBeTruthy();
+    expect(document.querySelector('[title="全部文件夹"]')).toBeTruthy();
     expect(editorControl('combobox', { name: '选择场景地点片段' }).querySelectorAll('option')).toHaveLength(2);
   };
   openPurposeGroup('画面与场景'); assertAll();
@@ -157,14 +157,14 @@ it('全部目录包含未归类片段，连续抽取、手写、历史和重开�
   view.unmount(); view = render(<ContentRollWorkspace {...props} />);
   openPurposeGroup('画面与场景'); assertAll();
   chooseDirectory(tree.nodes[0].name);
-  expect(document.querySelector('[title="全部目录"]')).toBeNull();
+  expect(document.querySelector('[title="全部文件夹"]')).toBeNull();
   expect(editorControl('combobox', { name: '选择场景地点片段' }).querySelectorAll('option')).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: '再抽未固定项' }));
   view.unmount(); view = render(<ContentRollWorkspace {...props} />);
   openPurposeGroup('画面与场景');
-  expect(document.querySelector('[title="全部目录"]')).toBeNull();
+  expect(document.querySelector('[title="全部文件夹"]')).toBeNull();
   expect(editorControl('combobox', { name: '选择场景地点片段' }).querySelectorAll('option')).toHaveLength(1);
-  chooseDirectory('全部目录'); assertAll();
+  chooseDirectory('全部文件夹'); assertAll();
   fireEvent.click(screen.getByRole('button', { name: '再抽未固定项' })); assertAll();
   view.unmount(); render(<ContentRollWorkspace {...props} />);
   openPurposeGroup('画面与场景'); assertAll();
@@ -673,7 +673,7 @@ it('旧草稿兼容目录键且保留参与状态，刷新不会自动加入后�
   expect((screen.getByRole('checkbox', { name: '参与「旧服饰」的抽取' }) as HTMLInputElement).checked).toBe(false);
   view.unmount();
   render(<ContentRollWorkspace active directories={{ ...legacyTree, nodes: [...legacyTree.nodes, { id: 'new-root', parentId: null, name: '新根', target: 'character' }] }} chains={[]} notify={vi.fn()} />);
-  fireEvent.click(screen.getByTitle('选择目录'));
+  fireEvent.click(screen.getByTitle('选择文件夹'));
   expect((screen.getByRole('checkbox', { name: '新根' }) as HTMLInputElement).checked).toBe(false);
 });
 

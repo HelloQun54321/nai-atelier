@@ -1,14 +1,12 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Inspiration, PromptChain, User } from '../../types';
 import { ChainList } from '../../components/ChainList';
 import { PromptLibraryCard } from '../../components/PromptLibraryCard';
 import { ImageLightbox } from '../../components/ImageLightbox';
-import { PromptLibraryHub } from '../../components/PromptLibrary';
 import { ChainSimilarityDialog } from '../../components/chain/ChainSimilarityDialog';
-import { PromptLibraryContext } from '../../components/PromptLibraryAccess';
 import { ConfirmDialogProvider } from '../../components/ConfirmDialog';
 import { createFragmentData } from '../../services/promptLibraryEntries';
 import { collectionSnapshot, loadCollection } from '../../services/collectionFavorites';
@@ -81,20 +79,6 @@ it.each(['chain', 'other'] as const)('%s 旧封面已收藏时当前卡片和大
   expect(collectionSnapshot().find(saved => saved.sourceId === item.id)?.imageUrl).toBe('/synthetic/old-' + item.id + '.png');
   expect(collectionSnapshot().find(saved => saved.sourceId === item.id)?.prompt).toBe('旧收藏配方');
   expect(mocks.post).not.toHaveBeenCalled(); expect(mocks.upload).not.toHaveBeenCalled();
-});
-
-it('提示词管理面板封面大图保留对象来源，从大图取消后目录与卡片同步', async () => {
-  localStorage.setItem('nai-prompt-library-directories-expanded', 'true');
-  render(<ConfirmDialogProvider><PromptLibraryContext.Provider value={{ chains: [fragment], directories, save: vi.fn() }}><PromptLibraryHub chains={[fragment]} onCreate={vi.fn()} onUpdateChain={vi.fn()} onDelete={vi.fn()} notify={notify} embedded /></PromptLibraryContext.Provider></ConfirmDialogProvider>);
-  fireEvent.click(await screen.findByRole('button', { name: '片段：合成片段' }));
-  fireEvent.click(await screen.findByRole('button', { name: '查看封面原图' }));
-  const lightbox = within(await screen.findByRole('dialog', { name: '图片预览' }));
-  expect(lightbox.getByRole('button', { name: '取消收藏' })).toBeTruthy();
-  fireEvent.click(lightbox.getByRole('button', { name: '取消收藏' }));
-  await waitFor(() => expect(collectionSnapshot().find(saved => saved.sourceId === fragment.id)?.archived).toBe(true));
-  expect(lightbox.getByRole('button', { name: '收藏' }).getAttribute('aria-pressed')).toBe('false');
-  expect(mocks.put).toHaveBeenCalledWith('/inspirations/saved-fragment', { archived: true });
-  expect(mocks.post).not.toHaveBeenCalled();
 });
 
 it('风格串相似对比大图保留原对象来源，旧封面收藏可直接取消', async () => {

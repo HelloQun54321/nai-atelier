@@ -145,6 +145,10 @@ interface TagAutocompleteTextareaProps extends Omit<React.TextareaHTMLAttributes
   autoHeightMax?: string;
   /** 窄侧栏紧凑双行权重与操作栏排版，避免折成松散三行。 */
   compactToolbar?: boolean;
+  /** 为 true 时仅在选中 Tag 后显示权重控制栏，平时收起减噪。 */
+  weightControlsOnSelect?: boolean;
+  /** 为 true 时未翻译的普通 Tag 芯片只展示英文，不渲染「待翻译」占位。 */
+  hideUntranslatedPlaceholder?: boolean;
   /** 提供时在清空按钮前渲染统一纯图标「复制」按钮，组成 Copy + Eraser 尾组。 */
   onCopy?: (value: string) => void;
   copyTitle?: string;
@@ -238,6 +242,8 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
   warningTags,
   autoHeightMax,
   compactToolbar = false,
+  weightControlsOnSelect = false,
+  hideUntranslatedPlaceholder = false,
   onCopy,
   copyTitle,
   disabled,
@@ -1630,6 +1636,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
         const totalSelectedCount = selectedTokens.length + selectedMutedIds.size;
         const onlyMutedSelected = selectedMutedIds.size > 0 && selectedTokens.length === 0;
         const showToolbar = currentTranslations.length > 0 || visibleMutedTags.length > 0 || historyRef.current.past.length > 0;
+        const showWeightControls = !weightControlsOnSelect || selectedTokens.length > 0;
         const isDraggingToken = (tokenId: string) => dragSource?.kind === 'token' && dragSource.tokenId === tokenId
           || (dragSource?.kind === 'selection' && dragSource.tokenIds.includes(tokenId));
         const isDraggingGroup = (groupId: string, groupMemberIds: string[]) => (dragSource?.kind === 'group' && dragSource.groupId === groupId)
@@ -1670,7 +1677,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
               <span
                 data-warning-indicator="true"
                 aria-hidden="true"
-                className="pointer-events-none absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 font-mono text-[10px] font-bold leading-none text-white ring-2 ring-white dark:ring-gray-900"
+                className="pointer-events-none absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 font-mono text-micro font-bold leading-none text-white ring-2 ring-white dark:ring-gray-900"
               >
                 {warningTokens.length}
               </span>
@@ -1826,7 +1833,9 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                         <span className={`min-w-0 max-w-full whitespace-pre-wrap font-mono text-micro [overflow-wrap:anywhere] ${selected ? 'text-[var(--nai-accent)]' : warningReason ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-gray-400'}`} title={warningReason ? `${item.displayTag} — ${warningReason}` : item.displayTag}>
                           {editingTag?.id === item.id ? tagInputField : item.displayTag}
                         </span>
-                        <span className={`min-w-0 max-w-full whitespace-pre-wrap text-xs font-medium [overflow-wrap:anywhere] ${selected ? 'text-[var(--nai-accent)]' : warningReason ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-gray-400'}`} title={editingTag?.id === item.id ? draftChinese : item.chinese ? (item.source === 'free' ? `${item.chinese}（${t("免费翻译")}）` : item.chinese) : item.source === 'artist' ? t("画师名保持原文") : t("词库暂无翻译")}>{editingTag?.id === item.id ? draftChinese : item.chinese || (item.source === 'artist' ? t("画师") : t("待翻译"))}</span>
+                        {(editingTag?.id === item.id || Boolean(item.chinese) || item.source === 'artist' || !hideUntranslatedPlaceholder) && (
+                          <span className={`min-w-0 max-w-full whitespace-pre-wrap text-xs font-medium [overflow-wrap:anywhere] ${selected ? 'text-[var(--nai-accent)]' : warningReason ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-gray-400'}`} title={editingTag?.id === item.id ? draftChinese : item.chinese ? (item.source === 'free' ? `${item.chinese}（${t("免费翻译")}）` : item.chinese) : item.source === 'artist' ? t("画师名保持原文") : t("词库暂无翻译")}>{editingTag?.id === item.id ? draftChinese : item.chinese || (item.source === 'artist' ? t("画师") : t("待翻译"))}</span>
+                        )}
                         {infoButton(item)}
                       </div>
                       {afterSlotActive && tokenIndex === currentTranslations.length - 1 && (
@@ -1946,7 +1955,9 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                             <span className={`min-w-0 max-w-full whitespace-pre-wrap font-mono text-micro [overflow-wrap:anywhere] ${memberTextTone}`} title={memberWarning ? `${member.displayTag} — ${memberWarning}` : member.displayTag}>
                               {editingTag?.id === member.id ? tagInputField : member.displayTag}
                             </span>
-                            <span className={`min-w-0 max-w-full whitespace-pre-wrap text-xs font-medium [overflow-wrap:anywhere] ${memberTextTone}`} title={editingTag?.id === member.id ? draftChinese : member.chinese ? (member.source === 'free' ? `${member.chinese}（${t("免费翻译")}）` : member.chinese) : member.source === 'artist' ? t("画师名保持原文") : t("词库暂无翻译")}>{editingTag?.id === member.id ? draftChinese : member.chinese || (member.source === 'artist' ? t("画师") : t("待翻译"))}</span>
+                            {(editingTag?.id === member.id || Boolean(member.chinese) || member.source === 'artist' || !hideUntranslatedPlaceholder) && (
+                              <span className={`min-w-0 max-w-full whitespace-pre-wrap text-xs font-medium [overflow-wrap:anywhere] ${memberTextTone}`} title={editingTag?.id === member.id ? draftChinese : member.chinese ? (member.source === 'free' ? `${member.chinese}（${t("免费翻译")}）` : member.chinese) : member.source === 'artist' ? t("画师名保持原文") : t("词库暂无翻译")}>{editingTag?.id === member.id ? draftChinese : member.chinese || (member.source === 'artist' ? t("画师") : t("待翻译"))}</span>
+                            )}
                             {infoButton(member)}
                           </span>
                         </React.Fragment>;
@@ -1970,7 +1981,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
             {compactToolbar ? (
               <>
                 {/* 窄栏第 1 行：权重类型 + 添加 + 增减 + 移除，紧凑单行排布 */}
-                <div className="flex flex-wrap items-center gap-1">
+                {showWeightControls && <div className="flex flex-wrap items-center gap-1">
                   <div role="group" aria-label={t("权重类型")} title={t("权重类型")} className="appearance-group appearance-segmented flex h-7 shrink-0 items-stretch gap-0.5 overflow-hidden rounded-md bg-gray-100/90 p-0.5 ring-1 ring-inset ring-gray-200 dark:bg-gray-800/90 dark:ring-gray-700">
                     <button
                       type="button"
@@ -2042,7 +2053,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                     disabled={!editable || !selectedTokens.length}
                     className={`mobile-touch ml-auto h-7 shrink-0 whitespace-nowrap rounded-md border px-1.5 text-meta font-semibold transition-colors disabled:pointer-events-none disabled:opacity-45 ${selectedTokens.length ? 'border-[color-mix(in_srgb,var(--nai-accent)_45%,transparent)] text-[var(--nai-accent)] hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)]' : 'border-gray-200 text-gray-500 dark:border-gray-700 dark:text-gray-400'}`}
                   >{t("移除权重")}</button>
-                </div>
+                </div>}
                 {/* 窄栏第 2 行：翻译缺失项 + 右对齐撤销/屏蔽/删除（不再出现孤立第 3 行） */}
                 <div className="flex items-center gap-1">
                   {translationError && <InfoPopover label={t("翻译失败详情")} preserveSelection content={translationError} className="mobile-touch h-7 min-w-0 flex-1 truncate text-left text-micro text-red-500 underline decoration-dotted underline-offset-2">{translationError}</InfoPopover>}
@@ -2068,6 +2079,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                 </div>
               </>
             ) : <>
+            {showWeightControls && <>
             <div className="flex shrink-0 items-center gap-1 whitespace-nowrap">
               <div role="group" aria-label={t("权重类型")} title={t("权重类型")} className="appearance-group appearance-segmented flex h-8 shrink-0 items-stretch gap-0.5 overflow-hidden rounded-md bg-gray-100/90 p-0.5 ring-1 ring-inset ring-gray-200 max-md:h-11 dark:bg-gray-800/90 dark:ring-gray-700">
               <button
@@ -2142,6 +2154,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
               disabled={!editable || !selectedTokens.length}
               className={`mobile-touch h-8 shrink-0 whitespace-nowrap rounded-md border px-2 py-1 text-meta font-semibold transition-colors disabled:pointer-events-none disabled:opacity-45 ${selectedTokens.length ? 'border-[color-mix(in_srgb,var(--nai-accent)_45%,transparent)] text-[var(--nai-accent)] hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)]' : 'border-gray-200 text-gray-500 dark:border-gray-700 dark:text-gray-400'}`}
             >{t("移除权重")}</button>
+            </>}
             {translationError && <InfoPopover label={t("翻译失败详情")} preserveSelection content={translationError} className="mobile-touch h-8 min-w-0 flex-1 truncate text-left text-micro text-red-500 underline decoration-dotted underline-offset-2">{translationError}</InfoPopover>}
             {allowAiTranslation && editable && (missingTags.length > 0 || (tagTranslationMode === 'ai' && freeTranslatedTags.length > 0)) && (
               <button
@@ -2198,7 +2211,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                       aria-pressed={active}
                       onMouseDown={event => event.preventDefault()}
                       onClick={() => switchCompletionCategory(category.id)}
-                      className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors ${active
+                      className={`shrink-0 rounded-md px-2 py-0.5 text-meta font-medium transition-colors ${active
                         ? 'bg-[var(--nai-accent)] text-white shadow-xs'
                         : 'text-gray-600 hover:bg-gray-200/75 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-gray-100'
                       }`}
@@ -2212,7 +2225,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                 <span
                   aria-hidden="true"
                   title={t('按 Tab / Shift+Tab 切换分类')}
-                  className="hidden shrink-0 rounded border border-gray-200/90 bg-white/80 px-1 py-0.5 font-mono text-[10px] leading-none text-gray-400 dark:border-gray-700 dark:bg-gray-800/80 dark:text-gray-500 sm:inline"
+                  className="hidden shrink-0 rounded border border-gray-200/90 bg-white/80 px-1 py-0.5 font-mono text-micro leading-none text-gray-400 dark:border-gray-700 dark:bg-gray-800/80 dark:text-gray-500 sm:inline"
                 >
                   Tab
                 </span>

@@ -48,8 +48,9 @@ const VIRTUALIZE_MIN_ITEMS = 48;
 const MIN_OVERSCAN_PX = 1600;
 
 /** 自动列数按图库宽度约束；详情分栏可临时限制明确列数，不改用户偏好或手机列数。
- *  `freezeContainerWidth` 在详情分栏打开时冻结容器宽度采样：并排详情会挤窄列表，
- *  不冻结就会 5 列→4 列→5 列地重排两次；窗口 resize 仍按视口断点正常收敛。 */
+ *  `freezeContainerWidth` 在详情分栏打开且未开启 `fitExplicitColumns` 时冻结容器宽度采样：
+ *  并排详情会挤窄列表，不冻结就会 5 列→4 列→5 列地重排两次；
+ *  开启 `fitExplicitColumns` 时必须持续按真实容器宽度收敛，避免目录树与详情同开时压扁卡片。 */
 export const useMasonryColumnCount = (preferences: MobileImageDisplayPreferences, desktopOverride?: number, containerRef?: RefObject<HTMLElement | null>, minimumCardWidth = DEFAULT_MIN_CARD_WIDTH, fitExplicitColumns = false, freezeContainerWidth = false): number => {
   const [viewport, setViewport] = useState(() => ({
     width: typeof window === 'undefined' ? 0 : window.innerWidth,
@@ -65,13 +66,15 @@ export const useMasonryColumnCount = (preferences: MobileImageDisplayPreferences
   // 弹窗／预览自行指定了卡片宽度或开启拟合时，已经按自己的容器排过版，仍以显式列数优先；
   // 主图库沿用默认卡宽时才做窄窗兜底，避免向右操作列撑高图片框。
   const clampNarrow = preferences.desktopColumns === 'auto' || fitExplicitColumns || minimumCardWidth === DEFAULT_MIN_CARD_WIDTH;
+  // 显式要求拟合容器宽度时优先于冻结，防止窄分栏下沿用宽容器的旧列数。
+  const shouldFreeze = freezeContainerWidth && !fitExplicitColumns;
   const latestWidthRef = useRef(0);
   const [clamped, setClamped] = useState<{ requested: number; floor: number; columns: number } | null>(null);
   const clampedRef = useRef(clamped);
   clampedRef.current = clamped;
   useEffect(() => {
     const element = containerRef?.current;
-    if (!desktop || !clampNarrow || !element || freezeContainerWidth || typeof ResizeObserver === 'undefined') return;
+    if (!desktop || !clampNarrow || !element || shouldFreeze || typeof ResizeObserver === 'undefined') return;
     let deferred = false;
     const applyWidth = (width: number) => {
       // 隐藏的零宽度不改变列数；图片为主的工作区可沿用同一布局并要求更大的预览。
@@ -104,7 +107,7 @@ export const useMasonryColumnCount = (preferences: MobileImageDisplayPreferences
       observer.disconnect();
       unsubscribe();
     };
-  }, [containerRef, desktop, clampNarrow, freezeContainerWidth, requested, floor]);
+  }, [containerRef, desktop, clampNarrow, shouldFreeze, requested, floor]);
   if (!desktop || !clampNarrow) return requested;
   if (clamped && clamped.requested === requested && clamped.floor === floor) return clamped.columns;
   if (latestWidthRef.current > 0) return Math.min(requested, Math.max(1, Math.floor((latestWidthRef.current + 12) / (floor + 12))));

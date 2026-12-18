@@ -99,7 +99,7 @@ it('提取发送当前目录树并显示完整路径，可修改目录后保存�
   expect(mocks.extract.mock.calls[0][0]).toEqual({ mode: 'text', text: 'watercolor, paper', directories });
   expect(screen.queryByRole('combobox', { name: '水彩纸张分类' })).toBeNull();
   fireEvent.click(screen.getByRole('checkbox', { name: '未归类' }));
-  fireEvent.click(screen.getByText('选择目录'));
+  fireEvent.click(screen.getByText('选择文件夹'));
   fireEvent.click(screen.getByRole('button', { name: '展开目录「绘画方式」' }));
   fireEvent.click(screen.getByRole('checkbox', { name: '绘画方式 / 水彩' }));
   fireEvent.click(screen.getByRole('button', { name: '保存所选片段（1）' }));

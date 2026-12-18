@@ -180,7 +180,7 @@ it('真实目录切换实时跟随目录继承并保持显式用途为空，手�
   render(<PromptCaptureDialog open directories={directories} initialCategory="general" initialDirectoryIds={['person-pose']} onSave={onSave} onClose={vi.fn()} />);
   expect(screen.getByText('跟随目录：动作姿态')).toBeTruthy();
   fireEvent.change(screen.getByRole('textbox', { name: '提示词原文' }), { target: { value: 'standing' } });
-  fireEvent.click(screen.getByText('选择目录'));
+  fireEvent.click(screen.getByText('选择文件夹'));
   fireEvent.click(screen.getByRole('checkbox', { name: '动作姿态' }));
   fireEvent.click(screen.getByRole('checkbox', { name: '场景地点' }));
   expect(screen.getByText('跟随目录：场景地点')).toBeTruthy();
@@ -196,7 +196,7 @@ it('真实目录切换实时跟随目录继承并保持显式用途为空，手�
   fireEvent.click(screen.getByRole('button', { name: '恢复默认' }));
   expect(screen.getByText('跟随目录：动作姿态')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '光影与氛围' }));
-  fireEvent.click(screen.getByText('选择目录'));
+  fireEvent.click(screen.getByText('选择文件夹'));
   fireEvent.click(screen.getByRole('checkbox', { name: '场景地点' }));
   fireEvent.change(screen.getByRole('textbox', { name: '提示词原文' }), { target: { value: 'warm dusk' } });
   fireEvent.click(screen.getByRole('button', { name: '保存片段' }));
