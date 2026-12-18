@@ -9,6 +9,7 @@ import { CODEX_ASSETS, CODEX_SITE, validateCodexDataUrl } from '../worker/codexR
 import { CODEX_MEDIA_HOSTS } from '../worker/sharedWhitelist.mjs';
 import { readCodexCache, writeCodexCache } from './codexCache';
 import { hasCollectibleNaiMetadata } from './pngMetadata.mjs';
+import type { DirectoryTreeNode } from './directoryTree.mjs';
 
 type Raw = Record<string, any>;
 const object = (value: unknown): Raw => value && typeof value === 'object' && !Array.isArray(value) ? value as Raw : {};
@@ -279,6 +280,124 @@ export async function loadCodexAuxiliary(boot: CodexBootstrap, file: string): Pr
   const data = object(await fetchCodexJson(`${boot.baseUrl}/${file}`, boot.files[file]));
   await writeCodexCache(key, { release: boot.release, data });
   return data;
+}
+
+export interface CodexDirectoryTreeResult {
+  nodes: DirectoryTreeNode[];
+  counts: Map<string, number>;
+  unclassifiedCount: number;
+  totalCount: number;
+}
+
+export const CODEX_BOOK_PREFIX = 'book:';
+
+/**
+ * 按词条首次出现顺序构建法典只读目录树并统计每节点及后代总条数：
+ * - 单书模式保留原书作者的章节编排顺序（不强行按字母重排）；
+ * - 全书模式以各书名为一级父节点，其下挂载各自目录；
+ * - 共创广场模式将分类构建为同款一级目录节点。
+ */
+export function buildCodexDirectoryTree(
+  entries: readonly CodexEntry[],
+  { groupByBook = false, community = false }: { groupByBook?: boolean; community?: boolean } = {},
+): CodexDirectoryTreeResult {
+  const nodes: DirectoryTreeNode[] = [];
+  const seen = new Set<string>();
+  const counts = new Map<string, number>();
+  let unclassifiedCount = 0;
+
+  const ensureNode = (id: string, name: string, parentId: string | null) => {
+    if (!seen.has(id)) {
+      seen.add(id);
+      nodes.push({ id, name, parentId });
+    }
+  };
+  const bump = (id: string) => counts.set(id, (counts.get(id) || 0) + 1);
+
+  for (const entry of entries) {
+    if (community) {
+      if (!entry.path.length) {
+        unclassifiedCount += 1;
+        continue;
+      }
+      const uniqueCategories = new Set(entry.path.filter(Boolean));
+      for (const category of uniqueCategories) {
+        ensureNode(category, category, null);
+        bump(category);
+      }
+      continue;
+    }
+
+    if (groupByBook) {
+      const bookNodeId = `${CODEX_BOOK_PREFIX}${entry.bookId}`;
+      ensureNode(bookNodeId, entry.bookTitle || entry.bookId, null);
+      bump(bookNodeId);
+      let parentId: string = bookNodeId;
+      for (let i = 0; i < entry.path.length; i += 1) {
+        const segment = entry.path[i];
+        if (!segment) continue;
+        const id = `${bookNodeId}/${entry.path.slice(0, i + 1).join('/')}`;
+        ensureNode(id, segment, parentId);
+        bump(id);
+        parentId = id;
+      }
+      continue;
+    }
+
+    if (!entry.path.length) {
+      unclassifiedCount += 1;
+      continue;
+    }
+    let parentId: string | null = null;
+    for (let i = 0; i < entry.path.length; i += 1) {
+      const segment = entry.path[i];
+      if (!segment) continue;
+      const id = entry.path.slice(0, i + 1).join('/');
+      ensureNode(id, segment, parentId);
+      bump(id);
+      parentId = id;
+    }
+  }
+
+  return { nodes, counts, unclassifiedCount, totalCount: entries.length };
+}
+
+/** 根据关键词过滤目录树，自动保留所有命中节点及其祖先链路。 */
+export function filterCodexDirectoryTree(
+  nodes: readonly DirectoryTreeNode[],
+  query: string,
+): DirectoryTreeNode[] {
+  const needle = query.trim().toLocaleLowerCase();
+  if (!needle) return [...nodes];
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  const keep = new Set<string>();
+  for (const node of nodes) {
+    if (node.name.toLocaleLowerCase().includes(needle) || node.id.toLocaleLowerCase().includes(needle)) {
+      let current: DirectoryTreeNode | undefined = node;
+      while (current) {
+        keep.add(current.id);
+        current = current.parentId ? byId.get(current.parentId) : undefined;
+      }
+    }
+  }
+  return nodes.filter(node => keep.has(node.id));
+}
+
+export function codexEntryMatchesDirectory(entry: CodexEntry, selectedPath: string, groupByBook: boolean): boolean {
+  if (!selectedPath || selectedPath === '*') return true;
+  if (selectedPath === '#unclassified') return entry.path.length === 0;
+  if (groupByBook && selectedPath.startsWith(CODEX_BOOK_PREFIX)) {
+    const rest = selectedPath.slice(CODEX_BOOK_PREFIX.length);
+    const slash = rest.indexOf('/');
+    const targetBookId = slash < 0 ? rest : rest.slice(0, slash);
+    if (entry.bookId !== targetBookId) return false;
+    if (slash < 0) return true;
+    const subPath = rest.slice(slash + 1);
+    const joined = entry.path.join('/');
+    return joined === subPath || joined.startsWith(`${subPath}/`);
+  }
+  const joined = entry.path.join('/');
+  return joined === selectedPath || joined.startsWith(`${selectedPath}/`);
 }
 
 export function codexEntryMatches(entry: CodexEntry, query: string): boolean {

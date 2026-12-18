@@ -27,6 +27,8 @@ export interface DirectoryTreeNavigationProps {
   allLabel?: string;
   unclassifiedLabel?: string;
   hideSpecial?: boolean;
+  hideUnclassified?: boolean;
+  defaultCollapseRoots?: boolean;
   virtualNodes?: readonly { id: string; name: string }[];
   embedded?: boolean;
   widthClassName?: string;
@@ -60,7 +62,7 @@ const readBranches = (key: string): Record<string, boolean> => {
 };
 const DIRECTORY_DRAG_MIME = 'application/x-nai-directory-node-';
 
-export function DirectoryTreeNavigation({ id, label, title, className, asideProps, nodes, selectedId, selectedIds, onSelect, expanded, preferenceKey, counts, totalCount, unclassifiedCount, allLabel, unclassifiedLabel, hideSpecial = false, virtualNodes = [], embedded = false, widthClassName = 'md:w-52', disabled = false, actionDisabled = disabled, header, footer, onCreate, onRename, onDelete, onMove, onReset, onRequestClose, selectLabel, createLabel, renameLabel, deleteLabel, resetLabel, nodeProps, nodeMeta, nodeActions, nodeLeading }: DirectoryTreeNavigationProps) {
+export function DirectoryTreeNavigation({ id, label, title, className, asideProps, nodes, selectedId, selectedIds, onSelect, expanded, preferenceKey, counts, totalCount, unclassifiedCount, allLabel, unclassifiedLabel, hideSpecial = false, hideUnclassified = false, defaultCollapseRoots = false, virtualNodes = [], embedded = false, widthClassName = 'md:w-52', disabled = false, actionDisabled = disabled, header, footer, onCreate, onRename, onDelete, onMove, onReset, onRequestClose, selectLabel, createLabel, renameLabel, deleteLabel, resetLabel, nodeProps, nodeMeta, nodeActions, nodeLeading }: DirectoryTreeNavigationProps) {
   useLanguage();
   const generatedId = useId();
   const navigationId = id || generatedId;
@@ -147,7 +149,7 @@ export function DirectoryTreeNavigation({ id, label, title, className, asideProp
       return { key: preferenceKey, branches: { ...current, ...Object.fromEntries(changes.map(value => [value, true])) } };
     });
   }, [ancestors, preferenceKey]);
-  const open = (node: DirectoryTreeNode) => branches[node.id] ?? (node.parentId == null || ancestors.has(node.id));
+  const open = (node: DirectoryTreeNode) => branches[node.id] ?? ((!defaultCollapseRoots && node.parentId == null) || ancestors.has(node.id));
   const toggleBranch = (node: DirectoryTreeNode) => {
     const next = { ...branches, [node.id]: !open(node) };
     setView({ key: preferenceKey, branches: next });
@@ -164,7 +166,10 @@ export function DirectoryTreeNavigation({ id, label, title, className, asideProp
   const selectedVirtual = virtualNodes.filter(node => selected.has(node.id));
   const selectionCount = currentSelection.length + selectedVirtual.length + Number(selected.has(''));
   const mobileValue = !hideSpecial && selected.has('*') ? '*' : selectionCount > 1 ? '#selected' : currentSelection[0]?.id ?? selectedVirtual[0]?.id ?? (!hideSpecial && selected.has('') ? '' : '#selected');
-  const special = [...(hideSpecial ? [] : [{ id: '*', name: allLabel ?? t('全部') }, { id: '', name: unclassifiedLabel ?? t('未归类') }]), ...virtualNodes];
+  const special = [
+    ...(hideSpecial ? [] : [{ id: '*', name: allLabel ?? t('全部') }, ...(hideUnclassified ? [] : [{ id: '', name: unclassifiedLabel ?? t('未归类') }])]),
+    ...virtualNodes,
+  ];
   const count = (value: string) => value === '*' ? totalCount ?? counts?.get(value) : value === '' ? unclassifiedCount ?? counts?.get(value) : counts?.get(value);
   const countNode = (value: string) => count(value) === undefined ? null : <span id={countIds.get(value)} className="shrink-0 text-xs tabular-nums opacity-60">{count(value)}</span>;
   const optionLabel = (value: string, name: string) => count(value) === undefined ? name : `${name} (${count(value)})`;

@@ -1,4 +1,7 @@
 ## 2026-12-18
+- 重构「所长法典」的书目选择与目录导航：复用统一文件夹目录树并按四卷分组展示书目（`components/CodexGallery.tsx`、`components/DirectoryTreeNavigation.tsx`、`services/codexService.ts`）：
+  - **复用左侧可折叠多级目录树**：将原本无折叠、无计数、按拼音打乱顺序的扁平目录弹窗升级为复用 `DirectoryTreeNavigation` 的可折叠左侧目录树（桌面常驻可收起并适配液态玻璃样式，手机直达底部面板）；严格按原书词条首次出现顺序建树并显示每级节点实时条数，大书默认折叠一级分支并内置目录搜索（匹配时自动展开祖先链路）；「全部书目」模式下自动以书名为一级父节点挂载各自目录，「共创广场」模式下同一侧栏无缝切换为广场分类树。
+  - **四卷分组书目选择器**：将「共创广场」与「全部书目」独立置于顶栏来源面板上方快捷区，下方 15 本书按「法典 / 画师／画风 / 构图／服装／场景 / 精选图包」四卷清晰分组并统计每卷书数与总条数，直接展示作者、`含原图` 与 `NSFW` 徽标。
 - 修复本地启动器 TUI 日志将 `esbuild` 正常构建汇总误报为红点告警，以及 `⚡` 等 BMP 区宽 Emoji 导致日志卡片右边框偏移 1 列的问题（`scripts/local-server.mjs`、`scripts/launcher-tui.mjs`）：按内容区分构建 `stderr` 中的真实错误/告警与普通进度，补齐 BMP 区 Emoji 宽字符宽度计算，并对连续重复日志行自动去重。
 - 升级本地终端启动器为晴空蓝真彩毛玻璃仪表盘，新增手机扫码直连、热键控制与五语系统语言适配（`NaiPromptManager.bat`、`scripts/launcher-tui.mjs`、`scripts/launcher-shell.mjs`、`scripts/local-server.mjs`、`scripts/build-desktop.mjs`）：
   - **Windows 终端外壳美化**：通过 Windows Terminal 官方 JSON Fragment 自动注册隐藏专属配置（不修改用户 `settings.json`），采用项目默认主题强调色晴空蓝 `#0d8bf2` 与暗色底 `#0d0f14`、84% 亚克力毛玻璃、融合标签与 `Cascadia Mono` 字体，默认收紧窗口尺寸贴合卡片；未安装 Windows Terminal 时异步通过 Win32 DWM 兜底深色沉浸标题栏与轻微半透明。
