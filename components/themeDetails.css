@@ -348,6 +348,15 @@ html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-the
 html[data-theme-details='true'][data-theme-material='glass'] .settings-navigation { --nai-glass-surface-reflection: none; background-color: color-mix(in srgb, var(--nai-sidebar-surface) calc(var(--nai-global-opacity, 100%) * .2), transparent) !important; }
 /* 菜单、抽屉与覆盖子页保留阅读承托，普通窗口和导航仍使用各自的透明度。 */
 html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :is(.appearance-popover, .appearance-overlay) { --nai-layer-opacity: max(82%, var(--nai-global-opacity, var(--nai-panel-opacity, var(--nai-glass-opacity, 85%)))); }
+@supports (appearance: base-select) {
+  html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) select:not([multiple]):not([size])::picker(select) {
+    background-color: color-mix(in srgb, var(--nai-glass-surface, var(--nai-panel-solid-surface, #ffffff)) max(86%, var(--nai-global-opacity, var(--nai-panel-opacity, var(--nai-glass-opacity, 86%)))), transparent);
+    border-color: color-mix(in srgb, var(--nai-panel-border, rgb(209 213 219)) var(--nai-border-opacity, 72%), transparent);
+    -webkit-backdrop-filter: var(--nai-glass-filter, blur(22px) saturate(150%));
+    backdrop-filter: var(--nai-glass-filter, blur(22px) saturate(150%));
+    box-shadow: var(--nai-glass-edge, inset 0 1px 0 rgb(255 255 255 / .55)), var(--nai-glass-shadow, 0 14px 36px -8px rgb(0 0 0 / .18), 0 2px 8px -2px rgb(0 0 0 / .08));
+  }
+}
 html[data-theme-material='glass'] [data-appearance='control'][data-tone='neutral'] {
   border-color: color-mix(in srgb, var(--nai-panel-border) 65%, transparent);
   background-color: transparent;
@@ -729,6 +738,15 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
   }
   html:root[data-design-theme] :is(label, legend, summary, .text-gray-400, .text-gray-500, [class~='dark:text-gray-400'], [class~='dark:text-gray-500']) { color: var(--nai-accessible-text) !important; }
   html:root[data-design-theme] :is(input, select, textarea, [data-appearance='control']) { background-color: var(--nai-accessible-surface) !important; color: var(--nai-accessible-text) !important; border-color: currentColor !important; }
+  @supports (appearance: base-select) {
+    html:root[data-design-theme] select:not([multiple]):not([size])::picker(select) {
+      background-color: var(--nai-accessible-surface) !important;
+      color: var(--nai-accessible-text) !important;
+      border-color: currentColor !important;
+      -webkit-backdrop-filter: none !important;
+      backdrop-filter: none !important;
+    }
+  }
   html:root[data-design-theme] :is(input, textarea)::placeholder { color: var(--nai-accessible-text) !important; opacity: 1; }
   html:root[data-design-theme] :is(button, a, input, select, textarea, [tabindex]):focus-visible { outline: 3px solid currentColor !important; outline-offset: 3px !important; }
   html:root[data-design-theme] :is([aria-current='page'], [aria-selected='true'], [aria-pressed='true'], [data-active='true']) { outline: 2px solid currentColor !important; outline-offset: -2px; }
@@ -741,6 +759,12 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
   html:root[data-design-theme] body { background: Canvas !important; color: CanvasText; }
   html:root select :is(option, optgroup) { background-color: Canvas !important; color: CanvasText !important; }
   html:root select :is(option, optgroup):disabled { color: GrayText !important; }
+  @supports (appearance: base-select) {
+    html:root select:not([multiple]):not([size]),
+    html:root select:not([multiple]):not([size])::picker(select) {
+      appearance: auto !important;
+    }
+  }
   html:root[data-design-theme] :is(.app-sidebar, .workspace-tabbar, .workspace-command-bar, .app-mobile-nav, .settings-navigation, .settings-dialog, .operation-dialog, .appearance-panel, .appearance-group, .appearance-reading-surface, .mobile-sheet, .chain-editor-main, .chain-editor-preview) {
     background: Canvas !important; color: CanvasText !important;
     border: 1px solid CanvasText !important;

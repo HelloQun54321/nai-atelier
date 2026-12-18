@@ -605,6 +605,132 @@ html:root select :is(option, optgroup) {
 html:root.dark select :is(option, optgroup) { color: var(--color-gray-100, CanvasText); }
 html:root select :is(option, optgroup):disabled { color: var(--color-gray-500, GrayText); }
 
+/* 现代 Chromium（135+）原生可定制下拉：全站表单 <select> 统一呈现圆角浮层、主题强调色选中态与右侧对勾；旧内核自动无损回退原生样式。 */
+@supports (appearance: base-select) {
+  html:root select:not([multiple]):not([size]),
+  html:root select:not([multiple]):not([size])::picker(select) {
+    appearance: base-select;
+  }
+
+  html:root select:not([multiple]):not([size]) {
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.375rem;
+  }
+
+  /* 其余原生 <select> 用细线箭头替代系统粗三角，展开时平滑旋转；自带 Lucide 箭头的 .appearance-none 仍保持隐藏。 */
+  html:root select:not([multiple]):not([size]):not(.appearance-none)::picker-icon {
+    content: "";
+    flex: none;
+    width: 0.875rem;
+    height: 0.875rem;
+    margin-inline-start: auto;
+    color: currentColor;
+    opacity: 0.58;
+    background-color: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+    transition: transform 160ms ease, opacity 160ms ease;
+  }
+
+  html:root select:not([multiple]):not([size]):not(.appearance-none):open::picker-icon {
+    transform: rotate(180deg);
+    opacity: 0.85;
+  }
+
+  /* 展开浮层对齐 GenerationModeNav：圆角卡片、柔和阴影、跟明暗与主题色自适应。 */
+  html:root select:not([multiple]):not([size])::picker(select) {
+    margin-block: 6px;
+    padding: 0.3125rem;
+    min-width: anchor-size(width);
+    max-width: min(24rem, calc(100vw - 1.5rem));
+    max-height: min(20rem, 50dvh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: min(var(--nai-panel-radius, 1rem), 1.125rem);
+    border: 1px solid color-mix(in srgb, var(--nai-panel-border, rgb(209 213 219)) 88%, transparent);
+    background-color: color-mix(in srgb, var(--nai-panel-solid-surface, #ffffff) 96%, transparent);
+    color: var(--color-gray-700, #374151);
+    box-shadow: var(--nai-panel-shadow, 0 12px 32px rgb(15 23 42 / 0.14), 0 2px 6px rgb(15 23 42 / 0.06));
+  }
+
+  html:root.dark select:not([multiple]):not([size])::picker(select) {
+    background-color: color-mix(in srgb, var(--nai-panel-solid-surface, #171b24) 96%, transparent);
+    border-color: var(--nai-panel-border, rgb(255 255 255 / 0.12));
+    color: var(--color-gray-200, #e5e7eb);
+  }
+
+  html:root select:not([multiple]):not([size]) option {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.4375rem 0.6875rem;
+    border-radius: min(var(--workspace-control-radius, 0.625rem), 0.75rem);
+    background-color: transparent;
+    color: inherit;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1.35;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  html:root select:not([multiple]):not([size]) option:not(:disabled):is(:hover, :focus-visible) {
+    background-color: rgb(15 23 42 / 0.055);
+    outline: none;
+  }
+
+  html:root.dark select:not([multiple]):not([size]) option:not(:disabled):is(:hover, :focus-visible) {
+    background-color: rgb(255 255 255 / 0.075);
+  }
+
+  html:root select:not([multiple]):not([size]) option:checked {
+    background-color: color-mix(in srgb, var(--nai-accent, #0d8bf2) 11%, transparent);
+    color: var(--color-indigo-700, color-mix(in srgb, var(--nai-accent, #0d8bf2) 84%, black));
+    font-weight: 600;
+  }
+
+  html:root.dark select:not([multiple]):not([size]) option:checked {
+    background-color: color-mix(in srgb, var(--nai-accent, #0d8bf2) 20%, transparent);
+    color: var(--color-indigo-300, color-mix(in srgb, var(--nai-accent, #0d8bf2) 60%, white));
+  }
+
+  html:root select:not([multiple]):not([size]) option:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  /* 选中项对勾置于右侧，对齐 GenerationModeNav 的细线强调色勾选。 */
+  html:root select:not([multiple]):not([size]) option::checkmark {
+    content: "";
+    order: 1;
+    flex: none;
+    width: 0.875rem;
+    height: 0.875rem;
+    margin-inline-start: auto;
+    color: var(--color-indigo-600, var(--nai-accent, #0d8bf2));
+    background-color: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
+  }
+
+  html:root.dark select:not([multiple]):not([size]) option::checkmark {
+    color: var(--color-indigo-400, color-mix(in srgb, var(--nai-accent, #0d8bf2) 78%, white));
+  }
+
+  html:root select:not([multiple]):not([size]) optgroup {
+    padding-block: 0.125rem;
+    background-color: transparent;
+  }
+
+  html:root select:not([multiple]):not([size]) optgroup legend {
+    padding: 0.3125rem 0.6875rem 0.1875rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--color-gray-400, #9ca3af);
+  }
+}
+
 /* 配色接管沿用现有工具类；语义色、图片遮罩和作品像素不变。 */
 html[data-design-theme='nai-atelier'] :where(.text-indigo-50, .text-violet-50) { color: var(--nai-accent-text-50); }
 html[data-design-theme='nai-atelier'].dark :where([class~='dark:text-indigo-50'], [class~='dark:text-violet-50']) { color: var(--nai-accent-text-50); }

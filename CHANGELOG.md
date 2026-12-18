@@ -1,4 +1,5 @@
 ## 2026-12-18
+- 全局统一原生 `<select>` 下拉菜单视觉风格，对齐「文生图」自绘菜单的圆角浮层质感（`index.css`、`components/themeDetails.css`、`docs/PRODUCT_DECISIONS.md`）：基于 `@supports (appearance: base-select)` + `::picker(select)` 渐进增强，全站 40 个组件约 100 处表单下拉一次性升级为圆角卡片、柔和阴影、明暗与液态玻璃/磨砂自适应底色、主题强调色选中态与右侧细线对勾，同时为无自定义箭头的下拉统一细线旋转箭头并完整保留高对比度/强制色模式与旧版浏览器原生回退。
 - 修复「生成选项」浮层内「使用密钥」与「随机浮动」下拉框长名称未提前省略、文字与右侧下三角重叠的问题（`components/GenerationCountControl.tsx`）：改为 `appearance-none + truncate + pr-8` 搭配独立 `<ChevronDown>` 图标并统一右列宽度 `w-40` 对齐，长密钥名在箭头前自动以 `…` 截断且悬停可看全称。
 - 修复「生成选项」浮层打开时默认高亮首个密钥下拉框的蓝色焦点环，以及主生成按钮双行密钥小字在 `leading-none + truncate` 下底部截断的问题（`components/GenerationCountControl.tsx`、`components/ToolbarPopover.tsx`、`components/useModalA11y.ts`）。
 - 优化多标签页手动切 Key 时的生成按钮视觉层级（`components/GenerationCountControl.tsx`）：将当前标签页手动指定密钥的名称从右侧 `▾` 按钮移入主「生成」按钮内部底部居中第二行小字（桌面端微增至 `50px`，手机底栏紧凑双行），右侧 `▾` 按钮恢复原本的素色小方钮，保持按钮区居中对称与主操作唯一强调色焦点。
