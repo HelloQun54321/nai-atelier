@@ -2,7 +2,7 @@ import { useGalleryFrostedCaption } from '../services/appearancePreferences';
 import { collectionSnapshot, ensureCollection, readLegacyFavoriteIds, subscribeCollection } from '../services/collectionFavorites';
 import { t, useLanguage, getLanguage } from '../services/i18n';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { PromptChain, ChainType } from '../types';
 import { MobileOverflowMenu, type ToolbarOverflowItem } from './MobileUI';
@@ -90,6 +90,307 @@ const chainPreviewRatio = (chain: PromptChain, measured?: number) => {
 
 const getChainItemKey = (chain: PromptChain) => chain.id;
 
+const chainSearchTextCache = new WeakMap<PromptChain, string>();
+const getChainSearchText = (chain: PromptChain): string => {
+  let cached = chainSearchTextCache.get(chain);
+  if (cached === undefined) {
+    cached = `${(chain.name || '').toLowerCase()}\n${(chain.description || '').toLowerCase()}`;
+    chainSearchTextCache.set(chain, cached);
+  }
+  return cached;
+};
+
+interface ChainCardMeta {
+  referenceSummary: ReturnType<typeof chainReferenceSummary>;
+  customTagSet: Set<string>;
+  showPreciseTag: boolean;
+  showVibeTag: boolean;
+  untested: boolean;
+  exportable: boolean;
+  model: string;
+}
+
+const buildChainCardMeta = (chain: PromptChain): ChainCardMeta => {
+  const referenceSummary = chainReferenceSummary(chain);
+  const customTagSet = new Set(getCustomChainTags(chain.tags));
+  return {
+    referenceSummary,
+    customTagSet,
+    showPreciseTag: referenceSummary.characterReferences <= 0 && customTagSet.has('精准参考'),
+    showVibeTag: referenceSummary.vibes <= 0 && customTagSet.has('氛围参考'),
+    untested: isUntestedChain(chain),
+    exportable: isStChatu8ExportableChain(chain),
+    model: chain.params?.model?.trim() || DEFAULT_NAI_MODEL,
+  };
+};
+
+/** 风格串/角色卡（React.memo）：布尔与数值以原始值传入，回调由父级 ref 稳定持有，避免单卡变化触发全列表重建。 */
+const ChainCard = React.memo(function ChainCard({
+  chain,
+  meta,
+  type,
+  measuredRatio,
+  isGuest,
+  selecting,
+  isSelected,
+  isBookmarked,
+  bookmarkEnabled,
+  draggable,
+  bulkDeleteBusy,
+  syncOpen,
+  syncView,
+  syncTarget,
+  syncBusy,
+  syncSelected,
+  syncCanSelect,
+  syncUnavailableInPick,
+  syncUnavailableInView,
+  syncEntry,
+  notify,
+  onToggleSelect,
+  onToggleSync,
+  onOpen,
+  onDelete,
+  onToggleBookmark,
+  onSendToPlayground,
+  onEditInfo,
+  onDragStart,
+  onSyncAction,
+  onImageLoadRatio,
+}: {
+  chain: PromptChain;
+  meta: ChainCardMeta;
+  type: ChainType;
+  measuredRatio?: number;
+  isGuest: boolean;
+  selecting: boolean;
+  isSelected: boolean;
+  isBookmarked: boolean;
+  bookmarkEnabled: boolean;
+  draggable: boolean;
+  bulkDeleteBusy: boolean;
+  syncOpen: boolean;
+  syncView: string;
+  syncTarget: StSyncTarget;
+  syncBusy: boolean;
+  syncSelected: boolean;
+  syncCanSelect: boolean;
+  syncUnavailableInPick: boolean;
+  syncUnavailableInView: boolean;
+  syncEntry?: Parameters<typeof wisdomEntryLabel>[0];
+  notify: (msg: string, type?: 'success' | 'error') => void;
+  onToggleSelect: (chainId: string) => void;
+  onToggleSync: (chainId: string) => void;
+  onOpen: (chainId: string) => void;
+  onDelete: (chain: PromptChain) => void;
+  onToggleBookmark: (chain: PromptChain) => void;
+  onSendToPlayground: (chain: PromptChain) => void;
+  onEditInfo: (chain: PromptChain) => void;
+  onDragStart: (event: React.DragEvent<HTMLElement>, chainId: string) => void;
+  onSyncAction: (action: 'requeue' | 'remove', chainId: string) => void;
+  onImageLoadRatio: (chainId: string, width: number, height: number) => void;
+}) {
+  const { referenceSummary, showPreciseTag, showVibeTag, untested, exportable } = meta;
+  const showSyncFooter = Boolean(syncOpen && syncView !== 'pick' && syncEntry);
+  const ratio = chainPreviewRatio(chain, measuredRatio);
+  const syncBadgeTone = !syncEntry
+    ? ''
+    : syncEntry.status === 'synced'
+      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+      : syncEntry.status === 'removed'
+        ? 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300'
+        : syncEntry.error
+          ? 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300'
+          : 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300';
+  const syncDotTone = !syncEntry
+    ? ''
+    : syncEntry.status === 'synced'
+      ? 'bg-emerald-500'
+      : syncEntry.status === 'removed'
+        ? 'bg-gray-400'
+        : syncEntry.error
+          ? 'bg-red-500'
+          : 'bg-amber-500';
+  const syncPickPillTone = !syncEntry
+    ? 'bg-white/90 text-gray-600 dark:bg-gray-900/90 dark:text-gray-300'
+    : syncEntry.status === 'synced'
+      ? 'bg-emerald-600/90 text-white'
+      : syncEntry.status === 'removed'
+        ? 'bg-gray-800/85 text-gray-100'
+        : syncEntry.error
+          ? 'bg-red-600/90 text-white'
+          : 'bg-amber-600/90 text-white';
+
+  const handleActivate = () => {
+    if (selecting) onToggleSelect(chain.id);
+    else if (syncOpen) onToggleSync(chain.id);
+    else onOpen(chain.id);
+  };
+
+  return (
+    <PressRevealSurface
+      pressDisabled={syncOpen || selecting}
+      data-safe-mode-work="true"
+      data-return-item-id={chain.id}
+      role={selecting || syncOpen ? 'checkbox' : 'button'}
+      aria-label={selecting ? t('选择风格串：{0}', [chain.name]) : syncOpen ? t(syncTarget === 'st-baibai' ? '柏宝绘同步：{0}' : '智绘姬同步：{0}', [chain.name]) : t('打开{0}：{1}', [chain.type === 'character' ? t('自定义角色') : t('风格串'), chain.name])}
+      aria-checked={selecting ? isSelected : syncOpen ? syncSelected : undefined}
+      aria-disabled={selecting ? bulkDeleteBusy : syncOpen ? syncBusy || !syncCanSelect : undefined}
+      tabIndex={0}
+      draggable={draggable}
+      onDragStart={event => onDragStart(event, chain.id)}
+      onKeyDown={event => {
+        if (event.target === event.currentTarget && (event.key === ' ' || event.key === 'Enter')) {
+          event.preventDefault();
+          handleActivate();
+        }
+      }}
+      onClick={handleActivate}
+      className={`appearance-group mobile-gallery-item gallery-image-card group bg-white dark:bg-gray-850 border border-gray-200 dark:border-gray-800/80 hover:border-indigo-500 dark:hover:border-indigo-500/50 rounded-xl overflow-hidden transition-[border-color,box-shadow,transform] duration-200 hover:shadow-xl hover:shadow-indigo-500/10 flex flex-col cursor-pointer relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selecting && isSelected || syncOpen && syncSelected ? '!border-indigo-500 ring-2 ring-indigo-500/20' : ''} ${syncUnavailableInView ? '!cursor-default opacity-65' : ''}`}
+    >
+      {/* 磨砂标题遮罩只包裹封面与标题层，避免溢出压黑底部的同步操作条。 */}
+      <div className="gallery-card-visual relative flex min-w-0 flex-1 flex-col">
+        <div
+          className="appearance-media mobile-gallery-frame md:aspect-square bg-gray-200 dark:bg-gray-900 relative border-b border-gray-200 dark:border-gray-700 overflow-hidden flex items-center justify-center"
+          style={{ '--mobile-image-ratio': String(ratio) } as React.CSSProperties}
+        >
+          {(selecting || syncCanSelect) && (
+            <span aria-hidden="true" className={`absolute left-2 top-2 z-20 flex h-7 w-7 items-center justify-center rounded-full border shadow ${(selecting ? isSelected : syncSelected) ? 'border-indigo-500 bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 text-white' : 'border-white/80 bg-black/55 text-transparent'}`}>
+              <Check className="h-4 w-4" />
+            </span>
+          )}
+          {syncUnavailableInPick && (
+            <span className={`absolute left-2 top-2 z-20 rounded-full px-2 py-0.5 text-micro font-semibold shadow-sm ${syncPickPillTone}`}>
+              {!exportable ? t('仅 V4.5 / V5') : wisdomEntryLabel(syncEntry!, syncTarget)}
+            </span>
+          )}
+          {syncUnavailableInView && !syncUnavailableInPick && !exportable && (
+            <span className="absolute left-2 top-2 z-20 rounded-full bg-white/95 px-2 py-0.5 text-micro font-semibold text-gray-600 shadow-sm dark:bg-gray-900/95 dark:text-gray-300">
+              {t('仅 V4.5 / V5')}
+            </span>
+          )}
+          {!selecting && !syncOpen && !isGuest && <div data-card-action="true" data-image-action-left className="hover-reveal-md absolute left-2 top-2 z-20">
+            <button type="button" onClick={event => { event.stopPropagation(); onDelete(chain); }} className={`${IMAGE_CARD_ACTION_CLASS} ${IMAGE_CARD_ACTION_TONE.delete} inline-flex items-center justify-center`} aria-label={t('删除：{0}', [chain.name])} title={t('删除')}><Trash2 className="h-4 w-4" /></button>
+          </div>}
+          {/* 图片取用与编辑共同换列；无封面时仍保留编辑。 */}
+          {!selecting && !syncOpen && (chain.previewImage || !isGuest) && <ImageCardActions>
+            {chain.previewImage && <ImageShareActions variant="card" className="flex-col" imageUrl={getMobileOriginalUrl(chain.previewImage)} filename={`${chain.name || 'cover'}.png`} notify={notify} favorite={{ imageUrl: chain.previewImage, title: chain.name, sourceType: chain.type === 'character' ? 'character' : 'chain', sourceId: chain.id, prompt: chain.basePrompt, negativePrompt: chain.negativePrompt, params: chain.params }} />}
+            {bookmarkEnabled && <CardBookmarkActionButton active={isBookmarked} label={chain.name} onToggle={() => onToggleBookmark(chain)} />}
+            {!isGuest && type === 'style' && <button type="button" onClick={event => { event.stopPropagation(); onSendToPlayground(chain); }} className={`hover-reveal-md ${IMAGE_CARD_ACTION_CLASS} inline-flex shrink-0 items-center justify-center transition`} title={t('发送到实验室')} aria-label={t('发送到实验室：{0}', [chain.name])}><FlaskConical className="h-4 w-4" /></button>}
+            {!isGuest && <button type="button" onClick={event => { event.stopPropagation(); onEditInfo(chain); }} className={`hover-reveal-md ${IMAGE_CARD_ACTION_CLASS} inline-flex shrink-0 items-center justify-center transition`} title={t('编辑信息')} aria-label={t('编辑{0}信息：{1}', [chain.type === 'character' ? t('自定义角色') : t('风格串'), chain.name])}><Pencil className="h-4 w-4" /></button>}
+          </ImageCardActions>}
+          {chain.previewImage ? (
+            <div className="w-full h-full relative group/img">
+              <SmartImage
+                src={chain.previewImage}
+                alt={chain.name}
+                className="w-full h-full object-contain"
+                onLoad={event => {
+                  const image = event.currentTarget;
+                  if (image.naturalWidth > 0 && image.naturalHeight > 0) onImageLoadRatio(chain.id, image.naturalWidth, image.naturalHeight);
+                }}
+              />
+            </div>
+          ) : (
+            <div className="text-gray-400 dark:text-gray-700">
+              {type === 'character' ? (
+                <User className="h-12 w-12" strokeWidth={1.5} />
+              ) : (
+                <Image className="h-12 w-12" strokeWidth={1.5} />
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="gallery-card-caption flex h-12 flex-col justify-center px-3">
+          {(untested || referenceSummary.characterReferences > 0 || referenceSummary.vibes > 0 || showPreciseTag || showVibeTag) && (
+            <div className="mb-0.5 flex w-fit max-w-full items-center gap-1">
+              {untested && (
+                <div
+                  className="gallery-chain-status flex items-center gap-1 rounded-full bg-amber-100 px-1.5 py-px text-micro font-medium text-amber-700 dark:bg-amber-950/50 dark:text-amber-300"
+                  title={t('待实测：在此风格串生成后自动去除')}
+                >
+                  <EyeOff aria-hidden="true" className="h-3 w-3 shrink-0 text-amber-500 dark:text-amber-400" />
+                  <span>{t('待实测')}</span>
+                </div>
+              )}
+              {referenceSummary.characterReferences > 0 ? (
+                <span data-badge-tone="precise" className="gallery-card-badge flex items-center gap-1 rounded-full border border-cyan-200 bg-cyan-50 text-cyan-700 dark:border-cyan-500/30 dark:bg-cyan-950/40 dark:text-cyan-300" title={t('精准参考 ({0})', [referenceSummary.characterReferences])}>
+                  <ScanSearch aria-hidden="true" className="h-3 w-3 shrink-0" />
+                  {referenceSummary.characterReferences}
+                </span>
+              ) : showPreciseTag ? (
+                <span data-badge-tone="precise" className="gallery-card-badge rounded-full border border-cyan-200 bg-cyan-50 text-cyan-700 dark:border-cyan-500/30 dark:bg-cyan-950/40 dark:text-cyan-300" title={t('精准参考')}>{t('精准')}</span>
+              ) : null}
+              {referenceSummary.vibes > 0 ? (
+                <span data-badge-tone="vibe" className="gallery-card-badge flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-500/30 dark:bg-violet-950/40 dark:text-violet-300" title={t('氛围参考 ({0})', [referenceSummary.vibes])}>
+                  <Sparkles aria-hidden="true" className="h-3 w-3 shrink-0" />
+                  {referenceSummary.vibes}
+                </span>
+              ) : showVibeTag ? (
+                <span data-badge-tone="vibe" className="gallery-card-badge rounded-full border border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-500/30 dark:bg-violet-950/40 dark:text-violet-300" title={t('氛围参考')}>{t('氛围')}</span>
+              ) : null}
+            </div>
+          )}
+          <div className="flex items-center justify-between">
+            <h3 data-safe-mode-title="true" className="w-full truncate pr-1 text-sm font-bold text-gray-900 dark:text-gray-100 md:pr-2" title={chain.name}>{chain.name}</h3>
+            <GalleryModelBadge model={chain.params?.model} className="ml-1" />
+          </div>
+        </div>
+      </div>
+      {showSyncFooter && syncEntry && (
+        <div className="relative z-[3] border-t border-gray-200/80 bg-white px-2.5 py-2 dark:border-gray-800 dark:bg-gray-850" onClick={event => event.stopPropagation()}>
+          <div className="flex items-center justify-between gap-2">
+            <span className={`inline-flex min-w-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-micro font-semibold ${syncBadgeTone}`}>
+              <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${syncDotTone}`} />
+              <span className="truncate">{wisdomEntryLabel(syncEntry, syncTarget)}</span>
+            </span>
+            <div className="flex flex-none items-center gap-1.5">
+              {syncEntry.status === 'pending' ? (
+                <>
+                  {syncEntry.error && exportable && (
+                    <button
+                      type="button"
+                      disabled={syncBusy}
+                      onClick={() => onSyncAction('requeue', chain.id)}
+                      className="mobile-touch inline-flex h-7 items-center rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-950/80"
+                      aria-label={t('重试：{0}', [chain.name])}
+                    >
+                      {t('重试')}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={syncBusy}
+                    onClick={() => onSyncAction('remove', chain.id)}
+                    className="mobile-touch inline-flex h-7 items-center rounded-lg border border-gray-200 bg-gray-50 px-2.5 text-xs font-semibold text-gray-600 transition hover:border-gray-300 hover:bg-gray-100 hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-300 dark:hover:border-gray-600 dark:hover:bg-gray-800 dark:hover:text-white"
+                    aria-label={t('移出待同步：{0}', [chain.name])}
+                  >
+                    {t('移出')}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={syncBusy || !exportable}
+                  onClick={() => onSyncAction('requeue', chain.id)}
+                  className="mobile-touch inline-flex h-7 items-center rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-950/80"
+                  aria-label={t('重新加入待同步：{0}', [chain.name])}
+                >
+                  {t('重新加入')}
+                </button>
+              )}
+            </div>
+          </div>
+          {syncEntry.error && <p className="mt-1.5 truncate text-xs text-red-600 dark:text-red-400" title={t(syncEntry.error)}>{t(syncEntry.error)}</p>}
+          {!exportable && <p className="mt-1 text-xs text-gray-400">{t('当前模型不可同步')}</p>}
+          {syncView === 'records' && <p className="mt-1 truncate text-micro text-gray-400 dark:text-gray-500">{t('最近核对 {0}', [new Date(syncEntry.lastVerifiedAt).toLocaleString(getLanguage())])}</p>}
+        </div>
+      )}
+    </PressRevealSurface>
+  );
+});
+
 export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, onSelect, onDelete, onBulkDelete, onRefresh, onBundleImported, onReloadTags, onUpdateChain, onNavigateToPlayground, onOpenRoll, notify, isLoading, loadError, isGuest = false, returnTargetId }) => {
   useLanguage();
   const confirmAction = useConfirmDialog();
@@ -100,6 +401,7 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
   const [newName, setNewName] = useState('');
   const [newDesc, setNewDesc] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
+  const deferredSearchTerm = useDeferredValue(searchTerm);
   const [selectedModel, setSelectedModel] = useState('');
   const [selectedTags, setSelectedTags] = useState<Set<string>>(new Set());
   const [tagSearch, setTagSearch] = useState('');
@@ -299,10 +601,18 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
   const runtime = useNaiRuntime();
   const modelFilterOptions = useMemo(() => getSelectableNaiModels(runtime), [runtime]);
 
-  // 从当前资料类型的完整列表生成选项，编辑／导入后即时更新，不被其他筛选缩掉。
+  // 从当前资料类型的完整列表生成选项与卡片派生元数据，避免每渲染逐卡重算参考槽与标签集合。
   const typeChains = useMemo(() => chains.filter(chain => chain.type === type || (!chain.type && type === 'style')), [chains, type]);
-  const customTagOptions = useMemo(() => [...new Set(typeChains
-    .flatMap(chain => getCustomChainTags(chain.tags)))].sort((a, b) => a.localeCompare(b, 'zh-CN')), [typeChains]);
+  const chainMetaById = useMemo(() => {
+    const map = new Map<string, ChainCardMeta>();
+    for (const chain of typeChains) map.set(chain.id, buildChainCardMeta(chain));
+    return map;
+  }, [typeChains]);
+  const customTagOptions = useMemo(() => {
+    const tags = new Set<string>();
+    chainMetaById.forEach(meta => meta.customTagSet.forEach(tag => tags.add(tag)));
+    return [...tags].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  }, [chainMetaById]);
   useEffect(() => {
     // 管理回读后先映射已选标签，避免重命名期间被旧的筛选清理逻辑摘除。
     if (tagManagerOpen) return;
@@ -338,52 +648,52 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
     setRandomNonce(count => count + 1);
   };
 
-  // 自定义标签可组合筛选；待实测独立于用户分类。
+  // 单趟过滤 + WeakMap 预索引检索文本；自定义标签可组合筛选，待实测独立于用户分类。
   const filteredChains = useMemo(() => {
-    return chains
-      .filter(c =>
-        (c.type === type || (!c.type && type === 'style')) && // Backward compat: default to style if no type
-        (c.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-         c.description.toLowerCase().includes(searchTerm.toLowerCase()))
-      )
-      .filter(c => !favoritesOnly || favorites.has(c.id))
-      .filter(c => !untestedOnly || isUntestedChain(c))
-      .filter(c => !vibesOnly || chainReferenceSummary(c).vibes > 0)
-      .filter(c => !characterRefsOnly || chainReferenceSummary(c).characterReferences > 0)
-      .filter(c => !selectedModel || (c.params?.model?.trim() || DEFAULT_NAI_MODEL) === selectedModel)
-      .filter(c => type !== 'style' || isGuest || activeFolder === '*' || (activeFolder === '' ? !getChainFolderIds(folderStore.state, c.id).length : getChainFolderIds(folderStore.state, c.id).some(folder => matchingFolderIds.has(folder))))
-      .filter(c => {
-        if (selectedTags.size === 0) return true;
-        const tags = new Set(getCustomChainTags(c.tags));
-        return [...selectedTags].every(tag => tags.has(tag));
-      })
-      .filter(c => selecting || syncSelection.accepts(c.id))
-      .slice()
-      .sort((a, b) => {
-        if (sortOption === 'random') {
-          const ra = randomOrder.get(a.id);
-          const rb = randomOrder.get(b.id);
-          if (ra !== undefined && rb !== undefined) return ra - rb;
-          if (ra !== undefined) return -1;
-          if (rb !== undefined) return 1;
-        }
-        const ca = a.createdAt || 0;
-        const cb = b.createdAt || 0;
-        const ua = a.updatedAt || ca;
-        const ub = b.updatedAt || cb;
-        switch (sortOption) {
-          case 'created_asc':
-            return ca - cb;
-          case 'created_desc':
-            return cb - ca;
-          case 'updated_asc':
-            return ua - ub;
-          case 'updated_desc':
-          default:
-            return ub - ua;
-        }
-      });
-  }, [chains, type, searchTerm, favoritesOnly, untestedOnly, vibesOnly, characterRefsOnly, favorites, selectedModel, selectedTags, sortOption, randomOrder, selecting, syncSelection.open, syncSelection.view, syncSelection.recordFilter, syncSelection.entries, activeFolder, matchingFolderIds, folderStore.state, isGuest]);
+    const keyword = deferredSearchTerm.toLowerCase();
+    const requiredTags = selectedTags.size > 0 ? [...selectedTags] : null;
+    const filterByFolder = type === 'style' && !isGuest && activeFolder !== '*';
+    const matched = typeChains.filter(chain => {
+      if (keyword && !getChainSearchText(chain).includes(keyword)) return false;
+      if (favoritesOnly && !favorites.has(chain.id)) return false;
+      const meta = chainMetaById.get(chain.id);
+      if (untestedOnly && !meta?.untested) return false;
+      if (vibesOnly && (meta?.referenceSummary.vibes ?? 0) <= 0) return false;
+      if (characterRefsOnly && (meta?.referenceSummary.characterReferences ?? 0) <= 0) return false;
+      if (selectedModel && (meta?.model ?? DEFAULT_NAI_MODEL) !== selectedModel) return false;
+      if (filterByFolder) {
+        const folderIds = getChainFolderIds(folderStore.state, chain.id);
+        if (activeFolder === '' ? folderIds.length > 0 : !folderIds.some(folder => matchingFolderIds.has(folder))) return false;
+      }
+      if (requiredTags && !requiredTags.every(tag => meta?.customTagSet.has(tag))) return false;
+      if (!selecting && !syncSelection.accepts(chain.id)) return false;
+      return true;
+    });
+    return matched.sort((a, b) => {
+      if (sortOption === 'random') {
+        const ra = randomOrder.get(a.id);
+        const rb = randomOrder.get(b.id);
+        if (ra !== undefined && rb !== undefined) return ra - rb;
+        if (ra !== undefined) return -1;
+        if (rb !== undefined) return 1;
+      }
+      const ca = a.createdAt || 0;
+      const cb = b.createdAt || 0;
+      const ua = a.updatedAt || ca;
+      const ub = b.updatedAt || cb;
+      switch (sortOption) {
+        case 'created_asc':
+          return ca - cb;
+        case 'created_desc':
+          return cb - ca;
+        case 'updated_asc':
+          return ua - ub;
+        case 'updated_desc':
+        default:
+          return ub - ua;
+      }
+    });
+  }, [typeChains, chainMetaById, type, deferredSearchTerm, favoritesOnly, untestedOnly, vibesOnly, characterRefsOnly, favorites, selectedModel, selectedTags, sortOption, randomOrder, selecting, syncSelection.open, syncSelection.view, syncSelection.recordFilter, syncSelection.entries, activeFolder, matchingFolderIds, folderStore.state, isGuest]);
 
   // 批量删除只针对当前筛选；隐藏项与已消失项不保留选择。
   const selectedChains = useMemo(() => filteredChains.filter(chain => selectedIds.has(chain.id)), [filteredChains, selectedIds]);
@@ -431,7 +741,7 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
     }
   };
 
-  const resultKey = JSON.stringify([type, searchTerm, favOnly, untestedOnly, vibesOnly, characterRefsOnly, selectedModel, [...selectedTags].sort(), sortOption, sortOption === 'random' ? randomNonce : 0, syncSelection.target, syncSelection.view, syncSelection.recordFilter, syncSelection.open, type === 'style' ? activeFolder : '*']);
+  const resultKey = JSON.stringify([type, deferredSearchTerm, favOnly, untestedOnly, vibesOnly, characterRefsOnly, selectedModel, [...selectedTags].sort(), sortOption, sortOption === 'random' ? randomNonce : 0, syncSelection.target, syncSelection.view, syncSelection.recordFilter, syncSelection.open, type === 'style' ? activeFolder : '*']);
   useEffect(() => setVisibleCount(RENDER_BATCH_SIZE), [resultKey]);
   const expandedReturnTarget = useRef<string | undefined>(undefined);
   const returnResultKey = useRef(resultKey);
@@ -566,214 +876,121 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
     bookmarkTracker.scheduleJumpScroll(anchorId);
   }, [pendingBookmarkJump, isLoading, favoritesOnly, favoritesReady, filteredChains, visibleCount, notify, bookmarkTracker]);
 
-  // 卡片预计高度用于新卡分列；尺寸返回只修正高度，旧卡保留原列。
+  // 卡片预计高度用于新卡分列；通过 ref 读取最新比例与同步态，避免回调反复重建。
   const frostedCaption = useGalleryFrostedCaption();
+  const previewRatiosRef = useRef(previewRatios);
+  previewRatiosRef.current = previewRatios;
+  const syncSelectionRef = useRef(syncSelection);
+  syncSelectionRef.current = syncSelection;
   const estimateChainCardHeight = useCallback(
     (chain: PromptChain, columnWidth: number) => {
-      const ratio = chainPreviewRatio(chain, previewRatios[chain.id]);
-      const hasSyncFooter = syncSelection.open && syncSelection.view !== 'pick' && syncSelection.entries.has(chain.id);
+      const ratio = chainPreviewRatio(chain, previewRatiosRef.current[chain.id]);
+      const sync = syncSelectionRef.current;
+      const hasSyncFooter = sync.open && sync.view !== 'pick' && sync.entries.has(chain.id);
       return Math.max(1, columnWidth) / Math.max(0.1, ratio) + (frostedCaption ? 2 : 50) + (hasSyncFooter ? 56 : 0);
     },
-    [previewRatios, syncSelection.open, syncSelection.view, syncSelection.entries, frostedCaption],
+    [frostedCaption],
   );
 
+  // 卡片回调通过 ref 稳定化，确保 ChainCard 的 React.memo 生效。
+  const cardActionsRef = useRef({
+    toggleSelected,
+    syncSelection,
+    bookmarkEnabled,
+    bookmarkTracker,
+    onSelect,
+    handleDelete,
+    buildChainBookmarkDraft,
+    sendToPlayground,
+    setInfoChain,
+    selecting,
+    selectedIds,
+    selectedChains,
+    notify,
+  });
+  cardActionsRef.current = {
+    toggleSelected,
+    syncSelection,
+    bookmarkEnabled,
+    bookmarkTracker,
+    onSelect,
+    handleDelete,
+    buildChainBookmarkDraft,
+    sendToPlayground,
+    setInfoChain,
+    selecting,
+    selectedIds,
+    selectedChains,
+    notify,
+  };
+  const handleCardToggleSelect = useCallback((chainId: string) => cardActionsRef.current.toggleSelected(chainId), []);
+  const handleCardToggleSync = useCallback((chainId: string) => cardActionsRef.current.syncSelection.toggle(chainId), []);
+  const handleCardOpen = useCallback((chainId: string) => {
+    const actions = cardActionsRef.current;
+    if (actions.bookmarkEnabled) actions.bookmarkTracker.recordExplicitAnchor(chainId);
+    actions.onSelect(chainId);
+  }, []);
+  const handleCardDelete = useCallback((chain: PromptChain) => { void cardActionsRef.current.handleDelete(chain); }, []);
+  const handleCardToggleBookmark = useCallback((chain: PromptChain) => {
+    const actions = cardActionsRef.current;
+    const res = toggleCardReadingBookmark('list', actions.buildChainBookmarkDraft(chain));
+    actions.notify(res.added ? t('已加入书签') : t('已移除书签'));
+  }, []);
+  const handleCardSendToPlayground = useCallback((chain: PromptChain) => cardActionsRef.current.sendToPlayground(chain), []);
+  const handleCardEditInfo = useCallback((chain: PromptChain) => cardActionsRef.current.setInfoChain(chain), []);
+  const handleCardDragStart = useCallback((event: React.DragEvent<HTMLElement>, chainId: string) => {
+    const actions = cardActionsRef.current;
+    const ids = actions.selecting && actions.selectedIds.has(chainId) ? actions.selectedChains.map(item => item.id) : [chainId];
+    event.dataTransfer.setData(CHAIN_FOLDER_DRAG_TYPE, JSON.stringify(ids));
+    event.dataTransfer.effectAllowed = 'link';
+  }, []);
+  const handleCardSyncAction = useCallback((action: 'requeue' | 'remove', chainId: string) => {
+    void cardActionsRef.current.syncSelection.actOnEntries(action, [chainId]);
+  }, []);
+
+  const syncSelectableSet = syncSelection.selectable ?? syncSelection.available;
+  const cardDraggable = type === 'style' && !isGuest && !syncSelection.open && folderStore.ready && !folderStore.busy && !bulkDeleteBusy;
   const renderChainCard = (chain: PromptChain) => {
-    const referenceSummary = chainReferenceSummary(chain);
-    // AITag 保存的串没有真实参考槽，参考类型以标签形式保留；此时用文字徽标显示，参数里有参考数量时仍显示数量。
-    const referenceTags = new Set(getCustomChainTags(chain.tags));
-    const showPreciseTag = referenceSummary.characterReferences <= 0 && referenceTags.has('精准参考');
-    const showVibeTag = referenceSummary.vibes <= 0 && referenceTags.has('氛围参考');
+    const meta = chainMetaById.get(chain.id) ?? buildChainCardMeta(chain);
     const syncEntry = syncSelection.open ? syncSelection.entries.get(chain.id) : undefined;
-    const syncSelectableSet = syncSelection.selectable ?? syncSelection.available;
     const syncCanSelect = syncSelection.open && syncSelectableSet.has(chain.id);
     const syncUnavailableInPick = syncSelection.open && syncSelection.view === 'pick' && !syncSelection.available.has(chain.id);
     const syncUnavailableInView = syncSelection.open && !syncCanSelect;
-    const showSyncFooter = Boolean(syncSelection.open && syncSelection.view !== 'pick' && syncEntry);
-    const syncBadgeTone = !syncEntry
-      ? ''
-      : syncEntry.status === 'synced'
-        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
-        : syncEntry.status === 'removed'
-          ? 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300'
-          : syncEntry.error
-            ? 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300'
-            : 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300';
-    const syncDotTone = !syncEntry
-      ? ''
-      : syncEntry.status === 'synced'
-        ? 'bg-emerald-500'
-        : syncEntry.status === 'removed'
-          ? 'bg-gray-400'
-          : syncEntry.error
-            ? 'bg-red-500'
-            : 'bg-amber-500';
-    const syncPickPillTone = !syncEntry
-      ? 'bg-white/90 text-gray-600 dark:bg-gray-900/90 dark:text-gray-300'
-      : syncEntry.status === 'synced'
-        ? 'bg-emerald-600/90 text-white'
-        : syncEntry.status === 'removed'
-          ? 'bg-gray-800/85 text-gray-100'
-          : syncEntry.error
-            ? 'bg-red-600/90 text-white'
-            : 'bg-amber-600/90 text-white';
     return (
-    <PressRevealSurface pressDisabled={syncSelection.open || selecting} key={chain.id} data-safe-mode-work="true" data-return-item-id={chain.id}
-      role={selecting || syncSelection.open ? 'checkbox' : 'button'}
-
-      aria-label={selecting ? t('选择风格串：{0}', [chain.name]) : syncSelection.open ? t(syncSelection.target === 'st-baibai' ? "柏宝绘同步：{0}" : "智绘姬同步：{0}", [chain.name]) : t("打开{0}：{1}", [chain.type === 'character' ? t('自定义角色') : t('风格串'), chain.name])}
-      aria-checked={selecting ? selectedIds.has(chain.id) : syncSelection.open ? syncSelection.selected.has(chain.id) : undefined}
-      aria-disabled={selecting ? bulkDeleteBusy : syncSelection.open ? syncSelection.busy || !syncCanSelect : undefined}
-      tabIndex={0}
-      draggable={type === 'style' && !isGuest && !syncSelection.open && folderStore.ready && !folderStore.busy && !bulkDeleteBusy}
-      onDragStart={event => { event.dataTransfer.setData(CHAIN_FOLDER_DRAG_TYPE, JSON.stringify(selecting && selectedIds.has(chain.id) ? selectedChains.map(item => item.id) : [chain.id])); event.dataTransfer.effectAllowed = 'link'; }}
-      onKeyDown={event => { if (event.target === event.currentTarget && (event.key === ' ' || event.key === 'Enter')) { event.preventDefault(); if (selecting) toggleSelected(chain.id); else if (syncSelection.open) syncSelection.toggle(chain.id); else { if (bookmarkEnabled) bookmarkTracker.recordExplicitAnchor(chain.id); onSelect(chain.id); } } }}
-      onClick={() => { if (selecting) toggleSelected(chain.id); else if (syncSelection.open) syncSelection.toggle(chain.id); else { if (bookmarkEnabled) bookmarkTracker.recordExplicitAnchor(chain.id); onSelect(chain.id); } }}
-      className={`appearance-group mobile-gallery-item gallery-image-card group bg-white dark:bg-gray-850 border border-gray-200 dark:border-gray-800/80 hover:border-indigo-500 dark:hover:border-indigo-500/50 rounded-xl overflow-hidden transition-[border-color,box-shadow,transform] duration-200 hover:shadow-xl hover:shadow-indigo-500/10 flex flex-col cursor-pointer relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selecting && selectedIds.has(chain.id) || syncSelection.open && syncSelection.selected.has(chain.id) ? '!border-indigo-500 ring-2 ring-indigo-500/20' : ''} ${syncUnavailableInView ? '!cursor-default opacity-65' : ''}`}>
-      {/* 磨砂标题遮罩只包裹封面与标题层，避免溢出压黑底部的同步操作条。 */}
-      <div className="gallery-card-visual relative flex min-w-0 flex-1 flex-col">
-      {/* Preview Image */}
-      <div
-          className="appearance-media mobile-gallery-frame md:aspect-square bg-gray-200 dark:bg-gray-900 relative border-b border-gray-200 dark:border-gray-700 overflow-hidden flex items-center justify-center"
-          style={{ '--mobile-image-ratio': String(chainPreviewRatio(chain, previewRatios[chain.id])) } as React.CSSProperties}
-      >
-          {(selecting || syncCanSelect) && (
-            <span aria-hidden="true" className={`absolute left-2 top-2 z-20 flex h-7 w-7 items-center justify-center rounded-full border shadow ${(selecting ? selectedIds.has(chain.id) : syncSelection.selected.has(chain.id)) ? 'border-indigo-500 bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 text-white' : 'border-white/80 bg-black/55 text-transparent'}`}>
-              <Check className="h-4 w-4" />
-            </span>
-          )}
-          {syncUnavailableInPick && (
-            <span className={`absolute left-2 top-2 z-20 rounded-full px-2 py-0.5 text-micro font-semibold shadow-sm ${syncPickPillTone}`}>
-              {!isStChatu8ExportableChain(chain) ? t("仅 V4.5 / V5") : wisdomEntryLabel(syncEntry!, syncSelection.target)}
-            </span>
-          )}
-          {syncUnavailableInView && !syncUnavailableInPick && !isStChatu8ExportableChain(chain) && (
-            <span className="absolute left-2 top-2 z-20 rounded-full bg-white/95 px-2 py-0.5 text-micro font-semibold text-gray-600 shadow-sm dark:bg-gray-900/95 dark:text-gray-300">
-              {t("仅 V4.5 / V5")}
-            </span>
-          )}
-          {!selecting && !syncSelection.open && !isGuest && <div data-card-action="true" data-image-action-left className="hover-reveal-md absolute left-2 top-2 z-20">
-            <button type="button" onClick={event => { event.stopPropagation(); void handleDelete(chain); }} className={`${IMAGE_CARD_ACTION_CLASS} ${IMAGE_CARD_ACTION_TONE.delete} inline-flex items-center justify-center`} aria-label={t('删除：{0}', [chain.name])} title={t('删除')}><Trash2 className="h-4 w-4" /></button>
-          </div>}
-          {/* 图片取用与编辑共同换列；无封面时仍保留编辑。 */}
-          {!selecting && !syncSelection.open && (chain.previewImage || !isGuest) && <ImageCardActions>
-            {chain.previewImage && <ImageShareActions variant="card" className="flex-col" imageUrl={getMobileOriginalUrl(chain.previewImage)} filename={`${chain.name || 'cover'}.png`} notify={notify} favorite={{ imageUrl: chain.previewImage, title: chain.name, sourceType: chain.type === 'character' ? 'character' : 'chain', sourceId: chain.id, prompt: chain.basePrompt, negativePrompt: chain.negativePrompt, params: chain.params }} />}
-            {bookmarkEnabled && <CardBookmarkActionButton active={bookmarkedChainIds.has(chain.id)} label={chain.name} onToggle={() => {
-              const res = toggleCardReadingBookmark('list', buildChainBookmarkDraft(chain));
-              notify(res.added ? t('已加入书签') : t('已移除书签'));
-            }} />}
-            {!isGuest && type === 'style' && <button type="button" onClick={event => { event.stopPropagation(); sendToPlayground(chain); }} className={`hover-reveal-md ${IMAGE_CARD_ACTION_CLASS} inline-flex shrink-0 items-center justify-center transition`} title={t("发送到实验室")} aria-label={t("发送到实验室：{0}", [chain.name])}><FlaskConical className="h-4 w-4" /></button>}
-            {!isGuest && <button type="button" onClick={event => { event.stopPropagation(); setInfoChain(chain); }} className={`hover-reveal-md ${IMAGE_CARD_ACTION_CLASS} inline-flex shrink-0 items-center justify-center transition`} title={t("编辑信息")} aria-label={t("编辑{0}信息：{1}", [chain.type === 'character' ? t('自定义角色') : t('风格串'), chain.name])}><Pencil className="h-4 w-4" /></button>}
-          </ImageCardActions>}
-          {chain.previewImage ? (
-              <div className="w-full h-full relative group/img">
-                  <SmartImage
-                      src={chain.previewImage}
-                      alt={chain.name}
-                      className="w-full h-full object-contain"
-                      onLoad={event => {
-                        const image = event.currentTarget;
-                        if (image.naturalWidth > 0 && image.naturalHeight > 0) updatePreviewRatio(chain.id, image.naturalWidth, image.naturalHeight);
-                      }}
-                  />
-              </div>
-          ) : (
-              <div className="text-gray-400 dark:text-gray-700">
-                   {type === 'character' ? (
-                      <User className="h-12 w-12" strokeWidth={1.5} />
-                   ) : (
-                      <Image className="h-12 w-12" strokeWidth={1.5} />
-                   )}
-              </div>
-          )}
-      </div>
-
-      <div className="gallery-card-caption flex h-12 flex-col justify-center px-3">
-        {/* 待实测与参考标识贴着作品名放在标题栏内，不再压在封面底部。 */}
-        {(isUntestedChain(chain) || referenceSummary.characterReferences > 0 || referenceSummary.vibes > 0 || showPreciseTag || showVibeTag) && (
-          <div className="mb-0.5 flex w-fit max-w-full items-center gap-1">
-            {isUntestedChain(chain) && (
-              <div
-                className="gallery-chain-status flex items-center gap-1 rounded-full bg-amber-100 px-1.5 py-px text-micro font-medium text-amber-700 dark:bg-amber-950/50 dark:text-amber-300"
-                title={t("待实测：在此风格串生成后自动去除")}
-              >
-                <EyeOff aria-hidden="true" className="h-3 w-3 shrink-0 text-amber-500 dark:text-amber-400" />
-                <span>{t("待实测")}</span>
-              </div>
-            )}
-            {referenceSummary.characterReferences > 0 ? (
-              <span data-badge-tone="precise" className="gallery-card-badge flex items-center gap-1 rounded-full border border-cyan-200 bg-cyan-50 text-cyan-700 dark:border-cyan-500/30 dark:bg-cyan-950/40 dark:text-cyan-300" title={t("精准参考 ({0})", [referenceSummary.characterReferences])}>
-                <ScanSearch aria-hidden="true" className="h-3 w-3 shrink-0" />
-                {referenceSummary.characterReferences}
-              </span>
-            ) : showPreciseTag ? (
-              <span data-badge-tone="precise" className="gallery-card-badge rounded-full border border-cyan-200 bg-cyan-50 text-cyan-700 dark:border-cyan-500/30 dark:bg-cyan-950/40 dark:text-cyan-300" title={t("精准参考")}>{t("精准")}</span>
-            ) : null}
-            {referenceSummary.vibes > 0 ? (
-              <span data-badge-tone="vibe" className="gallery-card-badge flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-500/30 dark:bg-violet-950/40 dark:text-violet-300" title={t("氛围参考 ({0})", [referenceSummary.vibes])}>
-                <Sparkles aria-hidden="true" className="h-3 w-3 shrink-0" />
-                {referenceSummary.vibes}
-              </span>
-            ) : showVibeTag ? (
-              <span data-badge-tone="vibe" className="gallery-card-badge rounded-full border border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-500/30 dark:bg-violet-950/40 dark:text-violet-300" title={t("氛围参考")}>{t("氛围")}</span>
-            ) : null}
-          </div>
-        )}
-        <div className="flex items-center justify-between">
-          <h3 data-safe-mode-title="true" className="w-full truncate pr-1 text-sm font-bold text-gray-900 dark:text-gray-100 md:pr-2" title={chain.name}>{chain.name}</h3>
-          <GalleryModelBadge model={chain.params?.model} className="ml-1" />
-        </div>
-      </div>
-      </div>
-      {showSyncFooter && syncEntry && (
-        <div className="relative z-[3] border-t border-gray-200/80 bg-white px-2.5 py-2 dark:border-gray-800 dark:bg-gray-850" onClick={event => event.stopPropagation()}>
-          <div className="flex items-center justify-between gap-2">
-            <span className={`inline-flex min-w-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-micro font-semibold ${syncBadgeTone}`}>
-              <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${syncDotTone}`} />
-              <span className="truncate">{wisdomEntryLabel(syncEntry, syncSelection.target)}</span>
-            </span>
-            <div className="flex flex-none items-center gap-1.5">
-              {syncEntry.status === 'pending' ? (
-                <>
-                  {syncEntry.error && isStChatu8ExportableChain(chain) && (
-                    <button
-                      type="button"
-                      disabled={syncSelection.busy}
-                      onClick={() => void syncSelection.actOnEntries('requeue', [chain.id])}
-                      className="mobile-touch inline-flex h-7 items-center rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-950/80"
-                      aria-label={t("重试：{0}", [chain.name])}
-                    >
-                      {t("重试")}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    disabled={syncSelection.busy}
-                    onClick={() => void syncSelection.actOnEntries('remove', [chain.id])}
-                    className="mobile-touch inline-flex h-7 items-center rounded-lg border border-gray-200 bg-gray-50 px-2.5 text-xs font-semibold text-gray-600 transition hover:border-gray-300 hover:bg-gray-100 hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-300 dark:hover:border-gray-600 dark:hover:bg-gray-800 dark:hover:text-white"
-                    aria-label={t("移出待同步：{0}", [chain.name])}
-                  >
-                    {t("移出")}
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  disabled={syncSelection.busy || !isStChatu8ExportableChain(chain)}
-                  onClick={() => void syncSelection.actOnEntries('requeue', [chain.id])}
-                  className="mobile-touch inline-flex h-7 items-center rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-950/80"
-                  aria-label={t("重新加入待同步：{0}", [chain.name])}
-                >
-                  {t("重新加入")}
-                </button>
-              )}
-            </div>
-          </div>
-          {syncEntry.error && <p className="mt-1.5 truncate text-xs text-red-600 dark:text-red-400" title={t(syncEntry.error)}>{t(syncEntry.error)}</p>}
-          {!isStChatu8ExportableChain(chain) && <p className="mt-1 text-xs text-gray-400">{t("当前模型不可同步")}</p>}
-          {syncSelection.view === 'records' && <p className="mt-1 truncate text-micro text-gray-400 dark:text-gray-500">{t("最近核对 {0}", [new Date(syncEntry.lastVerifiedAt).toLocaleString(getLanguage())])}</p>}
-        </div>
-      )}
-    </PressRevealSurface>
+      <ChainCard
+        key={chain.id}
+        chain={chain}
+        meta={meta}
+        type={type}
+        measuredRatio={previewRatios[chain.id]}
+        isGuest={isGuest}
+        selecting={selecting}
+        isSelected={selecting && selectedIds.has(chain.id)}
+        isBookmarked={bookmarkEnabled && bookmarkedChainIds.has(chain.id)}
+        bookmarkEnabled={bookmarkEnabled}
+        draggable={cardDraggable}
+        bulkDeleteBusy={bulkDeleteBusy}
+        syncOpen={syncSelection.open}
+        syncView={syncSelection.view}
+        syncTarget={syncSelection.target}
+        syncBusy={syncSelection.busy}
+        syncSelected={syncSelection.open && syncSelection.selected.has(chain.id)}
+        syncCanSelect={syncCanSelect}
+        syncUnavailableInPick={syncUnavailableInPick}
+        syncUnavailableInView={syncUnavailableInView}
+        syncEntry={syncEntry}
+        notify={notify}
+        onToggleSelect={handleCardToggleSelect}
+        onToggleSync={handleCardToggleSync}
+        onOpen={handleCardOpen}
+        onDelete={handleCardDelete}
+        onToggleBookmark={handleCardToggleBookmark}
+        onSendToPlayground={handleCardSendToPlayground}
+        onEditInfo={handleCardEditInfo}
+        onDragStart={handleCardDragStart}
+        onSyncAction={handleCardSyncAction}
+        onImageLoadRatio={updatePreviewRatio}
+      />
     );
   };
 
@@ -992,14 +1209,16 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
       {infoChain && <ChainInfoModal key={infoChain.id} chain={infoChain} onSave={onUpdateChain} onClose={() => setInfoChain(null)} notify={notify} />}
       {moveIds && type === 'style' && <ChainFolderMembershipDialog store={folderStore} ids={moveIds} onSave={setFolderMemberships} onClose={() => setMoveIds(null)} />}
       {tagManagerOpen && !isGuest && <ChainTagManager key={type} chains={typeChains} isLoading={isLoading} loadError={loadError} onRefresh={onReloadTags || onRefresh} onClose={() => setTagManagerOpen(false)} notify={notify} onTagChanged={(from, to) => setSelectedTags(current => new Set([...current].flatMap(tag => tag === from ? to ? [to] : [] : [tag])))} />}
-      {/* Folder Batch Import Modal */}
-      <FolderBatchImportModal
-        isOpen={isFolderImportOpen}
-        existingChains={chains}
-        onClose={() => setIsFolderImportOpen(false)}
-        onSuccess={onRefresh}
-        notify={notify}
-      />
+      {/* Folder Batch Import Modal：仅打开时挂载，避免常驻开销 */}
+      {isFolderImportOpen && (
+        <FolderBatchImportModal
+          isOpen
+          existingChains={chains}
+          onClose={() => setIsFolderImportOpen(false)}
+          onSuccess={onRefresh}
+          notify={notify}
+        />
+      )}
     </div>
   );
 };

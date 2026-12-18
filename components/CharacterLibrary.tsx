@@ -5,7 +5,7 @@ import { PressRevealSurface } from './PressRevealSurface';
 import { ViewableImage } from './ImageLightbox';
 import { useImageRatios } from './useImageRatios';
 import { appearanceScrollBehavior } from '../services/appearancePreferences';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { NAIParams, PromptChain } from '../types';
 import { compilePrompt } from '../services/promptUtils';
 import { characterSlotFromLibraryChain } from '../services/promptLibraryEntries';
@@ -102,6 +102,178 @@ const LazyImage = SmartImage;
 
 const getCharacterGroupKey = (group: CharacterCardGroup) => group.id;
 
+const compiledPromptCache = new WeakMap<PromptChain, string>();
+const getCompiledChainPrompt = (chain: PromptChain): string => {
+  let cached = compiledPromptCache.get(chain);
+  if (cached === undefined) {
+    cached = compilePrompt(chain, chain.variableValues?.subject || '');
+    compiledPromptCache.set(chain, cached);
+  }
+  return cached;
+};
+
+/** 角色卡片（React.memo）：缓存提示词与变体收藏，配合稳定回调避免单卡操作触发全列表重渲染。 */
+const CharacterLibraryCard = React.memo(function CharacterLibraryCard({
+  card,
+  familyId,
+  familyCount,
+  isExpanded,
+  selected,
+  dimmed,
+  measuredRatio,
+  masonry,
+  dragEnabled,
+  linkVariantFavorites,
+  groupCatalogReady,
+  favoriteVariants,
+  promptText,
+  notify,
+  onToggleFamily,
+  onToggleSelect,
+  onOpenLightbox,
+  onEditCatalog,
+  onEditCustom,
+  onDeleteCustom,
+  onFavoriteChange,
+  onCandidateChange,
+  onImageLoad,
+  onDragStart,
+  onDragEnd,
+}: {
+  card: CharacterCard;
+  familyId?: string;
+  familyCount?: number;
+  isExpanded: boolean;
+  selected: boolean;
+  dimmed: boolean;
+  measuredRatio?: number;
+  masonry: boolean;
+  dragEnabled: boolean;
+  linkVariantFavorites: boolean;
+  groupCatalogReady: boolean;
+  favoriteVariants?: CharacterVariantFavorite[];
+  promptText: string;
+  notify: (message: string, type?: 'success' | 'error') => void;
+  onToggleFamily: (familyId: string) => void;
+  onToggleSelect: (card: CharacterCard) => void;
+  onOpenLightbox: (card: CharacterCard) => void;
+  onEditCatalog: (card: CharacterCard) => void;
+  onEditCustom: (chain: PromptChain) => void;
+  onDeleteCustom: (card: CharacterCard) => void;
+  onFavoriteChange: (card: CharacterCard) => void;
+  onCandidateChange: (key: string, candidate: { id: number; sampleUrl: string; width?: number; height?: number } | null) => void;
+  onImageLoad: (key: string, width: number, height: number) => void;
+  onDragStart: (event: React.DragEvent<HTMLElement>, key: string) => void;
+  onDragEnd: () => void;
+}) {
+  const handleCardCandidateChange = useCallback(
+    (candidate: { id: number; sampleUrl: string; width?: number; height?: number } | null) => onCandidateChange(card.key, candidate),
+    [onCandidateChange, card.key],
+  );
+  const handleCardImageLoad = useCallback(
+    (width: number, height: number) => onImageLoad(card.key, width, height),
+    [onImageLoad, card.key],
+  );
+  const handleCardFavoriteChange = useCallback(() => onFavoriteChange(card), [onFavoriteChange, card]);
+  const handleCardEditCatalog = useCallback(() => onEditCatalog(card), [onEditCatalog, card]);
+  const favoriteRecipe = useMemo(
+    () => ({ prompt: promptText, negativePrompt: card.chain?.negativePrompt, params: card.chain?.params }),
+    [promptText, card.chain?.negativePrompt, card.chain?.params],
+  );
+  const hasFamily = Boolean(familyId && familyCount);
+
+  return (
+    <PressRevealSurface
+      as="article"
+      draggable={dragEnabled}
+      onDragStart={event => onDragStart(event, card.key)}
+      onDragEnd={onDragEnd}
+      data-gallery-work-id={card.key}
+      data-safe-mode-work="true"
+      data-return-item-id={card.kind === 'custom' ? card.chain?.id : undefined}
+      role="button"
+      aria-label={hasFamily ? t(isExpanded ? '收起角色变体：{0}' : '展开角色变体：{0}', [card.name]) : t('选择角色：{0}', [card.name])}
+      aria-expanded={hasFamily ? isExpanded : undefined}
+      tabIndex={0}
+      onClick={() => (familyId ? onToggleFamily(familyId) : onToggleSelect(card))}
+      onKeyDown={event => {
+        if (event.target !== event.currentTarget || !['Enter', ' '].includes(event.key)) return;
+        event.preventDefault();
+        if (familyId) onToggleFamily(familyId);
+        else onToggleSelect(card);
+      }}
+      aria-pressed={selected}
+      className={`appearance-group mobile-gallery-item gallery-image-card gallery-card-visual group relative flex-col overflow-hidden rounded-2xl border bg-white transition-[filter,box-shadow,border-color] duration-150 cursor-pointer dark:bg-gray-850 ${dimmed ? 'brightness-[.7]' : ''} ${selected ? 'border-indigo-500 ring-2 ring-indigo-500/20' : 'border-gray-200 hover:border-indigo-400 dark:border-gray-800 dark:hover:border-indigo-600'}`}
+    >
+      <div className="appearance-media mobile-gallery-frame relative md:aspect-[2/3] overflow-hidden bg-gray-200 dark:bg-gray-900" style={{ '--mobile-image-ratio': measuredRatio ? `${Math.round(measuredRatio * 1000)} / 1000` : '2 / 3' } as React.CSSProperties}>
+        {card.kind === 'catalog' && card.tagName ? (
+          <DanbooruCover
+            tag={card.tagName}
+            kind="character"
+            alt={card.name}
+            fixedSrc={card.previewImage}
+            showSourceBadge={false}
+            imageClassName={masonry && !measuredRatio ? 'h-full w-full object-contain' : undefined}
+            notify={notify}
+            favoritePending={linkVariantFavorites && !groupCatalogReady}
+            favoriteVariants={favoriteVariants}
+            favoriteRecipe={favoriteRecipe}
+            onEdit={handleCardEditCatalog}
+            onFavoriteChange={handleCardFavoriteChange}
+            onCandidateChange={handleCardCandidateChange}
+            onImageLoad={handleCardImageLoad}
+          />
+        ) : card.previewImage ? (
+          <button className="h-full w-full" onClick={event => { event.stopPropagation(); onOpenLightbox(card); }}>
+            <LazyImage src={card.previewImage} alt={card.name} className={masonry && !measuredRatio ? 'h-full w-full object-contain' : undefined} onLoad={event => onImageLoad(card.key, event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)} />
+          </button>
+        ) : (
+          <div className="absolute inset-0 flex flex-col items-center justify-center px-2 text-center text-gray-400">
+            {card.kind === 'catalog' ? <Tag className="h-8 w-8" /> : <UserRound className="h-8 w-8" />}
+            <span className="mt-2 text-meta">{t('暂无封面')}</span>
+          </div>
+        )}
+        {card.kind === 'custom' && card.chain && <>
+          <div data-card-action="true" data-image-action-left className="hover-reveal-md absolute left-2 top-2 z-20">
+            <button type="button" aria-label={t('删除这个自定义角色')} title={t('删除')} onClick={event => { event.stopPropagation(); onDeleteCustom(card); }} className={`${IMAGE_CARD_ACTION_CLASS} ${IMAGE_CARD_ACTION_TONE.delete} inline-flex items-center justify-center`}><Trash2 className="h-4 w-4" /></button>
+          </div>
+          <ImageCardActions>
+            {card.previewImage && <ImageShareActions variant="card" className="flex-col" imageUrl={getMobileOriginalUrl(card.previewImage)} filename={`character-${card.name}.png`} notify={notify} favorite={{ imageUrl: card.previewImage, sourceType: 'character', sourceId: card.chain?.id || card.key, title: card.name, prompt: card.chain?.basePrompt, negativePrompt: card.chain?.negativePrompt, params: card.chain?.params }} />}
+            <button type="button" aria-label={t('编辑自定义角色信息')} title={t('编辑信息')} onClick={event => { event.stopPropagation(); onEditCustom(card.chain!); }} className={`hover-reveal-md ${IMAGE_CARD_ACTION_CLASS} inline-flex shrink-0 items-center justify-center transition`}><Pencil className="h-4 w-4" /></button>
+          </ImageCardActions>
+        </>}
+        {selected && (
+          <div className="pointer-events-none absolute inset-0 z-10 border-4 border-indigo-500/80" />
+        )}
+      </div>
+      <div className="gallery-card-caption p-3">
+        <div className="flex items-center justify-between gap-1.5">
+          <h2 data-safe-mode-title="true" className="truncate text-sm font-bold text-gray-900 dark:text-white" title={card.name}>{selected && <Check aria-hidden="true" className="mr-1 inline h-3 w-3 text-indigo-600 dark:text-indigo-400" strokeWidth={4} />}{hasFamily ? <button type="button" aria-label={t('选择角色：{0}', [card.name])} aria-pressed={selected} onClick={event => { event.stopPropagation(); onToggleSelect(card); }} className="max-w-full truncate text-left">{card.name}</button> : card.name}</h2>
+          {card.kind === 'custom' ? (
+            <span className="gallery-card-badge flex-none rounded bg-indigo-50 px-1.5 py-0.5 text-micro font-semibold text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-300">{t('自定义')}</span>
+          ) : (
+            <span className="gallery-card-badge flex-none rounded bg-gray-100 px-1.5 py-0.5 text-micro font-medium text-gray-500 dark:bg-gray-800 dark:text-gray-400">Danbooru</span>
+          )}
+        </div>
+        {hasFamily && <div className="mt-1 flex items-center gap-1 text-xs font-semibold text-indigo-600 dark:text-indigo-300">{t('{0} 种形态', [familyCount!])}<ChevronDown aria-hidden="true" className={`h-3.5 w-3.5 ${isExpanded ? 'rotate-180' : ''}`} /></div>}
+        {card.kind === 'catalog' ? <>
+          <div data-safe-mode-title="true" className="mt-0.5 truncate font-mono text-micro text-gray-400" title={card.tagName}>{card.tagName}</div>
+          <div className="gallery-card-meta mt-1 flex items-center justify-between gap-1 text-micro">
+            <span className="text-gray-500">{t('作品 {0}', [(card.postCount || 0).toLocaleString(getLanguage())])}</span>
+            {card.matchReason && <span className="gallery-card-badge truncate rounded bg-gray-100 px-1.5 py-0.5 text-gray-500 dark:bg-gray-700 dark:text-gray-300" title={t('匹配：{0}', [card.matchReason])}>{t('匹配：{0}', [card.matchReason])}</span>}
+          </div>
+        </> : (card.chain?.basePrompt || card.chain?.description) ? (
+          <div className="gallery-card-meta mt-1 flex items-center justify-between gap-1.5 text-micro">
+            <div className="truncate font-mono text-gray-400 dark:text-gray-500" title={card.chain?.basePrompt || card.chain?.description || ''}>
+              {card.chain?.basePrompt || card.chain?.description}
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </PressRevealSurface>
+  );
+});
+
 export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
   chains,
   chainsLoading = false,
@@ -133,66 +305,81 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
       updateImageRatio(key, candidate.width!, candidate.height!);
     }, [updateImageRatio]);
     const frostedCaption = useGalleryFrostedCaption();
+    const cardRatiosRef = React.useRef(cardRatios);
+    cardRatiosRef.current = cardRatios;
     const estimateCharacterCardHeight = React.useCallback((card: CharacterCard, columnWidth: number) => {
-      const ratio = cardRatios[card.key] || 2 / 3;
+      const ratio = cardRatiosRef.current[card.key] || 2 / 3;
       const imageHeight = Math.max(1, columnWidth) / Math.max(0.1, ratio);
       return imageHeight + (frostedCaption ? 2 : 82);
-    }, [cardRatios, frostedCaption]);
+    }, [frostedCaption]);
+    const cardActionsRef = useRef<{
+      toggleFamily: (id: string) => void;
+      toggleSelect: (card: CharacterCard) => void;
+      setLightbox: (card: CharacterCard | null) => void;
+      editCatalog: (card: CharacterCard) => void;
+      editCustom: (chain: PromptChain) => void;
+      deleteCustom: (card: CharacterCard) => Promise<void>;
+      favoriteChange: (card: CharacterCard) => void;
+      dragProps: (key: string) => React.HTMLAttributes<HTMLElement>;
+    }>({
+      toggleFamily: () => {},
+      toggleSelect: () => {},
+      setLightbox: () => {},
+      editCatalog: () => {},
+      editCustom: () => {},
+      deleteCustom: async () => {},
+      favoriteChange: () => {},
+      dragProps: () => ({}),
+    });
+    const handleCardToggleFamily = useCallback((id: string) => cardActionsRef.current.toggleFamily(id), []);
+    const handleCardToggleSelect = useCallback((card: CharacterCard) => cardActionsRef.current.toggleSelect(card), []);
+    const handleCardOpenLightbox = useCallback((card: CharacterCard) => cardActionsRef.current.setLightbox(card), []);
+    const handleCardEditCatalog = useCallback((card: CharacterCard) => cardActionsRef.current.editCatalog(card), []);
+    const handleCardEditCustom = useCallback((chain: PromptChain) => cardActionsRef.current.editCustom(chain), []);
+    const handleCardDeleteCustom = useCallback((card: CharacterCard) => { void cardActionsRef.current.deleteCustom(card); }, []);
+    const handleCardFavoriteChange = useCallback((card: CharacterCard) => cardActionsRef.current.favoriteChange(card), []);
+    const handleCardDragStart = useCallback((event: React.DragEvent<HTMLElement>, key: string) => {
+      cardActionsRef.current.dragProps(key).onDragStart?.(event);
+    }, []);
+    const handleCardDragEnd = useCallback((event: React.DragEvent<HTMLElement>) => {
+      cardActionsRef.current.dragProps('').onDragEnd?.(event);
+    }, []);
+    const handleCardDragEndNoArg = useCallback(() => {
+      handleCardDragEnd({} as React.DragEvent<HTMLElement>);
+    }, [handleCardDragEnd]);
     const renderCharacterCard = (card: CharacterCard, family?: CharacterCardGroup) => {
-            const selected = selectedKeys.has(card.key);
-            return (
-              <PressRevealSurface as="article" key={card.key} {...groups.cardDragProps(card.key)} data-gallery-work-id={card.key} data-safe-mode-work="true" data-return-item-id={card.kind === 'custom' ? card.chain?.id : undefined} role="button" aria-label={family ? t(expandedFamilies.has(family.id) ? "收起角色变体：{0}" : "展开角色变体：{0}", [card.name]) : t("选择角色：{0}", [card.name])} aria-expanded={family ? expandedFamilies.has(family.id) : undefined} tabIndex={0} onClick={() => family ? toggleFamily(family.id) : toggleSelect(card)} onKeyDown={event => {
-                if (event.target !== event.currentTarget || !['Enter', ' '].includes(event.key)) return;
-                event.preventDefault(); if (family) toggleFamily(family.id); else toggleSelect(card);
-              }} aria-pressed={selected} className={`appearance-group mobile-gallery-item gallery-image-card gallery-card-visual group relative flex-col overflow-hidden rounded-2xl border bg-white transition-[filter,box-shadow,border-color] duration-150 cursor-pointer dark:bg-gray-850 ${selectionFocusEnabled && selectedKeys.size > 0 && !selected ? 'brightness-[.7]' : ''} ${selected ? 'border-indigo-500 ring-2 ring-indigo-500/20' : 'border-gray-200 hover:border-indigo-400 dark:border-gray-800 dark:hover:border-indigo-600'}`}>
-                <div className="appearance-media mobile-gallery-frame relative md:aspect-[2/3] overflow-hidden bg-gray-200 dark:bg-gray-900" style={{ '--mobile-image-ratio': cardRatios[card.key] ? `${Math.round(cardRatios[card.key] * 1000)} / 1000` : '2 / 3' } as React.CSSProperties}>
-                  {card.kind === 'catalog' && card.tagName ? <DanbooruCover tag={card.tagName} kind="character" alt={card.name} fixedSrc={card.previewImage} showSourceBadge={false} imageClassName={imageDisplay.layout === 'masonry' && !cardRatios[card.key] ? 'h-full w-full object-contain' : undefined} notify={notify} favoritePending={linkVariantFavorites && !groupCatalogReady} favoriteVariants={favoriteVariants(card)} favoriteRecipe={{ prompt: cardPromptText(card), negativePrompt: card.chain?.negativePrompt, params: card.chain?.params }} onEdit={() => editCatalog(card)} onFavoriteChange={() => toggleFavorite(card, collectionSnapshot().some(item => item.sourceType === 'character' && item.sourceId === (card.tagName || card.chain?.id || card.key) && !item.archived))} onCandidateChange={candidate => updateCandidateRatio(card.key, candidate)} onImageLoad={(width, height) => updateImageRatio(card.key, width, height)} /> : card.previewImage ? (
-                    <button className="h-full w-full" onClick={event => { event.stopPropagation(); setLightbox(card); }}><LazyImage src={card.previewImage} alt={card.name} className={imageDisplay.layout === 'masonry' && !cardRatios[card.key] ? 'h-full w-full object-contain' : undefined} onLoad={event => updateImageRatio(card.key, event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)} /></button>
-                  ) : (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center px-2 text-center text-gray-400">
-                      {card.kind === 'catalog' ? <Tag className="h-8 w-8" /> : <UserRound className="h-8 w-8" />}
-                      <span className="mt-2 text-meta">{t("暂无封面")}</span>
-                    </div>
-                  )}
-                  {card.kind === 'custom' && card.chain && <>
-                    <div data-card-action="true" data-image-action-left className="hover-reveal-md absolute left-2 top-2 z-20">
-                      <button type="button" aria-label={t('删除这个自定义角色')} title={t('删除')} onClick={event => { event.stopPropagation(); void deleteCustom(card); }} className={`${IMAGE_CARD_ACTION_CLASS} ${IMAGE_CARD_ACTION_TONE.delete} inline-flex items-center justify-center`}><Trash2 className="h-4 w-4" /></button>
-                    </div>
-                    <ImageCardActions>
-                      {card.previewImage && <ImageShareActions variant="card" className="flex-col" imageUrl={getMobileOriginalUrl(card.previewImage)} filename={`character-${card.name}.png`} notify={notify} favorite={{ imageUrl: card.previewImage, sourceType: 'character', sourceId: card.chain?.id || card.key, title: card.name, prompt: card.chain?.basePrompt, negativePrompt: card.chain?.negativePrompt, params: card.chain?.params }} />}
-                      <button type="button" aria-label={t('编辑自定义角色信息')} title={t('编辑信息')} onClick={event => { event.stopPropagation(); setInfoCatalog(undefined); setInfoChain(card.chain!); }} className={`hover-reveal-md ${IMAGE_CARD_ACTION_CLASS} inline-flex shrink-0 items-center justify-center transition`}><Pencil className="h-4 w-4" /></button>
-                    </ImageCardActions>
-                  </>}
-                  {selected && (
-                    <div className="pointer-events-none absolute inset-0 z-10 border-4 border-indigo-500/80" />
-                  )}
-                </div>
-                <div className="gallery-card-caption p-3">
-                  <div className="flex items-center justify-between gap-1.5">
-                    <h2 data-safe-mode-title="true" className="truncate text-sm font-bold text-gray-900 dark:text-white" title={card.name}>{selected && <Check aria-hidden="true" className="mr-1 inline h-3 w-3 text-indigo-600 dark:text-indigo-400" strokeWidth={4} />}{family ? <button type="button" aria-label={t("选择角色：{0}", [card.name])} aria-pressed={selected} onClick={event => { event.stopPropagation(); toggleSelect(card); }} className="max-w-full truncate text-left">{card.name}</button> : card.name}</h2>
-                    {card.kind === 'custom' ? (
-                      <span className="gallery-card-badge flex-none rounded bg-indigo-50 px-1.5 py-0.5 text-micro font-semibold text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-300">{t("自定义")}</span>
-                    ) : (
-                      <span className="gallery-card-badge flex-none rounded bg-gray-100 px-1.5 py-0.5 text-micro font-medium text-gray-500 dark:bg-gray-800 dark:text-gray-400">Danbooru</span>
-                    )}
-                  </div>
-                  {family && <div className="mt-1 flex items-center gap-1 text-xs font-semibold text-indigo-600 dark:text-indigo-300">{t('{0} 种形态', [family.members.length])}<ChevronDown aria-hidden="true" className={`h-3.5 w-3.5 ${expandedFamilies.has(family.id) ? 'rotate-180' : ''}`} /></div>}
-                  {card.kind === 'catalog' ? <>
-                    <div data-safe-mode-title="true" className="mt-0.5 truncate font-mono text-micro text-gray-400" title={card.tagName}>{card.tagName}</div>
-                    <div className="gallery-card-meta mt-1 flex items-center justify-between gap-1 text-micro">
-                      <span className="text-gray-500">{t("作品 {0}", [(card.postCount || 0).toLocaleString(getLanguage())])}</span>
-                      {card.matchReason && <span className="gallery-card-badge truncate rounded bg-gray-100 px-1.5 py-0.5 text-gray-500 dark:bg-gray-700 dark:text-gray-300" title={t("匹配：{0}", [card.matchReason])}>{t("匹配：{0}", [card.matchReason])}</span>}
-                    </div>
-                  </> : (card.chain?.basePrompt || card.chain?.description) ? (
-                    <div className="gallery-card-meta mt-1 flex items-center justify-between gap-1.5 text-micro">
-                      <div className="truncate font-mono text-gray-400 dark:text-gray-500" title={card.chain?.basePrompt || card.chain?.description || ''}>
-                        {card.chain?.basePrompt || card.chain?.description}
-                      </div>
-                    </div>
-                  ) : null}
-                </div>
-              </PressRevealSurface>
-            );
+      const selected = selectedKeys.has(card.key);
+      const dragEnabled = Boolean(groups.cardDragProps(card.key).draggable);
+      return (
+        <CharacterLibraryCard
+          key={card.key}
+          card={card}
+          familyId={family?.id}
+          familyCount={family?.members.length}
+          isExpanded={Boolean(family && expandedFamilies.has(family.id))}
+          selected={selected}
+          dimmed={selectionFocusEnabled && selectedKeys.size > 0 && !selected}
+          measuredRatio={cardRatios[card.key]}
+          masonry={imageDisplay.layout === 'masonry'}
+          dragEnabled={dragEnabled}
+          linkVariantFavorites={linkVariantFavorites}
+          groupCatalogReady={groupCatalogReady}
+          favoriteVariants={card.tagName ? favoriteVariantsByTag.get(card.tagName) : undefined}
+          promptText={cardPromptText(card)}
+          notify={notify}
+          onToggleFamily={handleCardToggleFamily}
+          onToggleSelect={handleCardToggleSelect}
+          onOpenLightbox={handleCardOpenLightbox}
+          onEditCatalog={handleCardEditCatalog}
+          onEditCustom={handleCardEditCustom}
+          onDeleteCustom={handleCardDeleteCustom}
+          onFavoriteChange={handleCardFavoriteChange}
+          onCandidateChange={updateCandidateRatio}
+          onImageLoad={updateImageRatio}
+          onDragStart={handleCardDragStart}
+          onDragEnd={handleCardDragEndNoArg}
+        />
+      );
     };
 
   const confirmAction = useConfirmDialog();
@@ -200,6 +387,7 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
   const [infoCatalog, setInfoCatalog] = useState<{ tag: string; name: string } | undefined>();
   const catalogCreates = useRef(new Map<string, { creationId: string; data: Partial<PromptChain>; id?: string }>());
   const [searchTerm, setSearchTerm] = useState('');
+  const deferredSearchTerm = useDeferredValue(searchTerm);
   const [sort, setSort] = useState<CharacterDictionarySort>(() => {
     const saved = localStorage.getItem('nai_character_sort');
     return saved === 'least' || saved === 'name-asc' || saved === 'name-desc' ? saved : 'popular';
@@ -507,7 +695,7 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
       const current = customChains.find(chain => chain.id === card.chain?.id);
       return current ? [customToCard(current)] : [];
     });
-    const query = searchTerm.trim().toLowerCase();
+    const query = deferredSearchTerm.trim().toLowerCase();
     // "只看收藏"（无搜索词时）以收藏清单为准渲染：词库是无限分页加载的，按"已加载子集"
     // 过滤会让未加载页的收藏永远显示不出来。自定义角色取本地链，词库角色取已加载条目 →
     // 收藏快照 → 按键名兜底（名称/封面来自本地已有角色链）。
@@ -545,7 +733,7 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
       }
       return cards.sort((left, right) => compareLibraryTags(left, right, sort));
     }
-    const catalog = (grouped || query && groupCatalogReady ? filterCharacterDictionaryEntries(groupedCatalogPool, searchTerm, sort) : query ? searchResults : loadedCatalog).map(catalogToCard);
+    const catalog = (grouped || query && groupCatalogReady ? filterCharacterDictionaryEntries(groupedCatalogPool, deferredSearchTerm, sort) : query ? searchResults : loadedCatalog).map(catalogToCard);
     const custom = customChains
       .filter(chain => !query || chain.name.toLowerCase().includes(query) || chain.basePrompt.toLowerCase().includes(query))
       .map(customToCard)
@@ -553,7 +741,7 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
     let cards = tab === 'catalog' ? catalog : tab === 'custom' ? custom : [...custom, ...catalog];
     if (showFavOnly) cards = cards.filter(card => favorites.has(card.key));
     return cards;
-  }, [grouped, groupedCatalogPool, catalogToCard, customChains, customToCard, favoriteDetails, favorites, gachaCards, loadedCatalog, persistedCatalog, searchResults, searchTerm, showFavOnly, sort, tab, groupCatalogReady]);
+  }, [grouped, groupedCatalogPool, catalogToCard, customChains, customToCard, favoriteDetails, favorites, gachaCards, loadedCatalog, persistedCatalog, searchResults, deferredSearchTerm, showFavOnly, sort, tab, groupCatalogReady]);
   const groupCards = useMemo(() => grouped && !groups.ready && !customSource ? [] : ungroupedCards.filter(card => groups.matches(card.key)), [grouped, groups.ready, customSource, ungroupedCards, groups.matches]);
   const cardGroups = useMemo((): CharacterCardGroup[] => {
     const eligible = new Map<string, CharacterCard>();
@@ -565,7 +753,7 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
           if (groups.matches('catalog:' + entry.name) && (!showFavOnly || favorites.has('catalog:' + entry.name))) candidates.set(entry.name, entry);
         }
       }
-      for (const entry of filterCharacterDictionaryEntries([...candidates.values()], searchTerm, sort)) {
+      for (const entry of filterCharacterDictionaryEntries([...candidates.values()], deferredSearchTerm, sort)) {
         const card = catalogToCard(entry); eligible.set(card.key, card);
       }
     }
@@ -573,9 +761,9 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
     return groupCharacterVariantKeys(groupCards.map(card => card.key), variantIndex, new Set(eligible.keys())).map(group => ({
       id: group.id, representative: eligible.get(group.representativeKey)!, members: group.memberKeys.map(key => eligible.get(key)!),
     }));
-  }, [gachaCards, tab, groups.matches, showFavOnly, favorites, searchTerm, sort, catalogToCard, groupCards, variantIndex]);
-  const visibleGroups = (grouped || Boolean(searchTerm.trim())) && !gachaCards ? cardGroups.slice(0, groupLimit) : cardGroups;
-  const localPagination = grouped || Boolean(searchTerm.trim());
+  }, [gachaCards, tab, groups.matches, showFavOnly, favorites, deferredSearchTerm, sort, catalogToCard, groupCards, variantIndex]);
+  const visibleGroups = (grouped || Boolean(deferredSearchTerm.trim())) && !gachaCards ? cardGroups.slice(0, groupLimit) : cardGroups;
+  const localPagination = grouped || Boolean(deferredSearchTerm.trim());
   const hasMoreVisible = localPagination ? cardGroups.length > groupLimit : nextPage < pageCount;
   useGalleryLoadMore(scrollRef, sentinelRef, !gachaCards && hasMoreVisible && !loadMoreError && !isLoading && !isLoadingMore && !resultError, () => { void loadMore(); }, '800px', localPagination ? groupLimit : nextPage);
   useEffect(() => { setLoadMoreError(''); }, [sort, groups.activeGroup, searchTerm]);
@@ -638,19 +826,43 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
     });
   };
 
-  /** 已保存角色取完整配方，尚无个人覆写的词库角色直接取原 Tag。 */
-  const cardPromptText = (card: CharacterCard): string => card.chain
-    ? compilePrompt(card.chain, card.chain.variableValues?.subject || '')
-    : card.tagName || card.name;
+  /** 已保存角色取完整配方，尚无个人覆写的词库角色直接取原 Tag（按链对象 WeakMap 缓存）。 */
+  const cardPromptText = useCallback((card: CharacterCard): string => (
+    card.chain ? getCompiledChainPrompt(card.chain) : card.tagName || card.name
+  ), []);
 
-  const favoriteVariants = (card: CharacterCard): CharacterVariantFavorite[] | undefined => {
-    if (!linkVariantFavorites || !card.tagName) return undefined;
-    const family = variantIndex.get(normalizeTagQuery(card.tagName));
-    return family && family.length > 1 ? family.map(entry => {
-      const chain = persistedCatalog.get(entry.name.toLowerCase());
-      return { tag: entry.name, title: entry.chinese || entry.name, fixedSrc: chain?.previewImage, prompt: chain ? compilePrompt(chain, chain.variableValues?.subject || '') : entry.name, negativePrompt: chain?.negativePrompt, params: chain?.params };
-    }) : undefined;
-  };
+  // 按角色变体族缓存 favoriteVariants 数组，避免每次渲染对每张卡重建数组并重跑 compilePrompt。
+  const favoriteVariantsByTag = useMemo(() => {
+    const map = new Map<string, CharacterVariantFavorite[]>();
+    if (!linkVariantFavorites || !variantIndex.size) return map;
+    const builtByFamily = new Map<readonly CharacterDictionaryEntry[], CharacterVariantFavorite[]>();
+    for (const family of variantIndex.values()) {
+      if (family.length <= 1) continue;
+      let built = builtByFamily.get(family);
+      if (!built) {
+        built = family.map(entry => {
+          const chain = persistedCatalog.get(entry.name.toLowerCase());
+          return {
+            tag: entry.name,
+            title: entry.chinese || entry.name,
+            fixedSrc: chain?.previewImage,
+            prompt: chain ? getCompiledChainPrompt(chain) : entry.name,
+            negativePrompt: chain?.negativePrompt,
+            params: chain?.params,
+          };
+        });
+        builtByFamily.set(family, built);
+      }
+      for (const entry of family) {
+        if (!map.has(entry.name)) map.set(entry.name, built);
+      }
+    }
+    return map;
+  }, [linkVariantFavorites, variantIndex, persistedCatalog]);
+
+  const favoriteVariants = (card: CharacterCard): CharacterVariantFavorite[] | undefined => (
+    card.tagName ? favoriteVariantsByTag.get(card.tagName) : undefined
+  );
 
   const backfillLatest = useRef({ enabled: false, favorites, variantIndex, persistedCatalog });
   backfillLatest.current = { enabled: active && linkVariantFavorites, favorites, variantIndex, persistedCatalog };
@@ -842,6 +1054,17 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
       return next;
     });
     notify('自定义角色已删除');
+  };
+
+  cardActionsRef.current = {
+    toggleFamily,
+    toggleSelect,
+    setLightbox,
+    editCatalog,
+    editCustom: chain => { setInfoCatalog(undefined); setInfoChain(chain); },
+    deleteCustom,
+    favoriteChange: card => toggleFavorite(card, collectionSnapshot().some(item => item.sourceType === 'character' && item.sourceId === (card.tagName || card.chain?.id || card.key) && !item.archived)),
+    dragProps: groups.cardDragProps,
   };
 
   const submitCreate = () => {

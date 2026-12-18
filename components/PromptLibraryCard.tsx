@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bookmark, Check, Copy, FileText, Folder, Image as ImageIcon, ImagePlus, Layers, LoaderCircle, Trash2 } from 'lucide-react';
 import type { PromptChain } from '../types';
 import { t } from '../services/i18n';
@@ -12,6 +12,8 @@ import { ImageCardActions } from './ImageCardActions';
 import { IMAGE_CARD_ACTION_CLASS, IMAGE_CARD_ACTION_TONE, ImageShareActions } from './ImageShareActions';
 import { CardBookmarkActionButton } from './ReadingBookmarkButton';
 import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
+import { useGalleryLoadMore } from './useGalleryLoadMore';
+import { useImageRatios } from './useImageRatios';
 import { useConfirmDialog } from './ConfirmDialog';
 import { PromptLibraryCoverGenerateButton, PromptLibraryCoverGenerationStatus } from './usePromptLibraryCoverActions';
 import { promptLibraryCoverGenerationBusy, type PromptLibraryCoverGeneration } from '../services/promptLibraryCoverGeneration';
@@ -463,17 +465,50 @@ export const PromptLibraryCard = React.memo(function PromptLibraryCard({
   );
 });
 
+const PROMPT_GRID_BATCH = 60;
+
 export function PromptLibraryGallery({ chains, scrollRef, fitColumns = false, freezeColumns = false, resetKey, renderCard }: {
   chains: PromptChain[]; scrollRef: React.RefObject<HTMLDivElement | null>; fitColumns?: boolean; freezeColumns?: boolean; resetKey: string; renderCard: (chain: PromptChain) => React.ReactNode;
 }) {
   const preferences = useMobileImageDisplayPreferences();
   const frosted = useGalleryFrostedCaption();
   const columns = useMasonryColumnCount(preferences, undefined, scrollRef, 180, fitColumns, freezeColumns);
+  const [imageRatios] = useImageRatios('prompt-library');
+  const imageRatiosRef = useRef(imageRatios);
+  imageRatiosRef.current = imageRatios;
   const estimatePromptCardHeight = useCallback(
-    (chain: PromptChain, width: number) => (chain.previewImage ? width * 1.5 + (frosted ? 4 : 68) : 168),
+    (chain: PromptChain, width: number) => {
+      if (!chain.previewImage) return 168;
+      const ratio = imageRatiosRef.current[chain.id] || 2 / 3;
+      return Math.max(1, width) / Math.max(0.1, ratio) + (frosted ? 4 : 68);
+    },
     [frosted],
   );
-  return preferences.layout === 'masonry'
+  // 非瀑布流网格模式按批渐进挂载，避免上千条目一次性全部创建 DOM。
+  const [gridVisibleCount, setGridVisibleCount] = useState(PROMPT_GRID_BATCH);
+  const gridSentinelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { setGridVisibleCount(PROMPT_GRID_BATCH); }, [resetKey]);
+  const isMasonry = preferences.layout === 'masonry';
+  useGalleryLoadMore(
+    scrollRef,
+    gridSentinelRef,
+    !isMasonry && gridVisibleCount < chains.length,
+    () => setGridVisibleCount(count => count + PROMPT_GRID_BATCH),
+    '600px 0px',
+    gridVisibleCount,
+  );
+  const visibleGridChains = useMemo(() => (isMasonry ? chains : chains.slice(0, gridVisibleCount)), [isMasonry, chains, gridVisibleCount]);
+  return isMasonry
     ? <ShortestColumnMasonry items={chains} columns={columns} resetKey={resetKey} getItemKey={getPromptLibraryChainKey} estimateItemHeight={estimatePromptCardHeight} renderItem={renderCard} />
-    : <div className={`${mobileGalleryClassName(preferences)} workspace-card-grid workspace-character-grid items-start`} style={mobileGalleryStyle(preferences, columns)}>{chains.map(chain => <React.Fragment key={chain.id}>{renderCard(chain)}</React.Fragment>)}</div>;
+    : <>
+      <div className={`${mobileGalleryClassName(preferences)} workspace-card-grid workspace-character-grid items-start`} style={mobileGalleryStyle(preferences, columns)}>{visibleGridChains.map(chain => <React.Fragment key={chain.id}>{renderCard(chain)}</React.Fragment>)}</div>
+      {gridVisibleCount < chains.length && (
+        <div className="flex justify-center py-6">
+          <button type="button" onClick={() => setGridVisibleCount(count => count + PROMPT_GRID_BATCH)} className="appearance-group mobile-touch rounded-xl border border-gray-300 bg-white px-5 text-sm font-bold text-gray-600 shadow-sm dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300">
+            {t('加载更多（{0}）', [chains.length - gridVisibleCount])}
+          </button>
+          <div ref={gridSentinelRef} className="h-4 w-full max-w-40" aria-hidden="true" />
+        </div>
+      )}
+    </>;
 }

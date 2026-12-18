@@ -33,7 +33,7 @@ export function useCatalogGroupBrowser(kind: CatalogGroupKind, selectedKeys: rea
   const [view, setView] = useState(() => ({ scope, ...preference(scope) }));
   const current = view.scope === scope ? view : { scope, ...preference(scope) };
   const expanded = Boolean(current.expanded), requested = current.active ?? '*';
-  const virtualGroups = navigationOptions?.virtualGroups ?? [];
+  const virtualGroups = navigationOptions?.virtualGroups;
   const virtualGroup = virtualGroups?.find(group => group.id === requested);
   const activeGroup = !virtualGroup && data.ready && requested !== '*' && requested !== '' && !data.state.groups.some(group => group.id === requested) ? '*' : requested;
   const [dialog, setDialog] = useState<{ scope: string; keys: string[]; editing?: string; parentId?: string | null } | null>(null);
@@ -62,8 +62,11 @@ export function useCatalogGroupBrowser(kind: CatalogGroupKind, selectedKeys: rea
     }
     return values;
   }, [catalogKeys, data.ready, data.error, data.state, kind]);
-  const navigationCounts = new Map<string, number | string>(counts ?? [['*', '—'], ['', '—'], ...data.state.groups.map(group => [group.id, '—'] as [string, string])]);
-  for (const group of virtualGroups ?? []) navigationCounts.set(group.id, group.count ?? '—');
+  const navigationCounts = useMemo(() => {
+    const next = new Map<string, number | string>(counts ?? [['*', '—'], ['', '—'], ...data.state.groups.map(group => [group.id, '—'] as [string, string])]);
+    for (const group of virtualGroups ?? []) next.set(group.id, group.count ?? '—');
+    return next;
+  }, [counts, data.state.groups, virtualGroups]);
   const currentGroup = data.state.groups.find(group => group.id === activeGroup);
   const blocked = !data.ready || data.busy || removing || dropping || Boolean(data.error);
   const dragBlocked = blocked || !active || Boolean(dialog);

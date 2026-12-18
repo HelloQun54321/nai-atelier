@@ -1,6 +1,6 @@
 import { useGalleryFrostedCaption } from '../services/appearancePreferences';
 import { t, useLanguage } from '../services/i18n';
-import React, { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Download, Folder, FolderCog, GripVertical, ListChecks, LoaderCircle, Plus, Sparkles, Tags, Trash2 } from 'lucide-react';
 import { db } from '../services/dbService';
@@ -186,12 +186,13 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
   const detailTagSuggestions = useMemo(() => allTags.map(([tag]) => tag).sort((a, b) => a.localeCompare(b)), [allTags]);
   const matchingTags = useMemo(() => allTags.filter(([tag]) => tag.toLowerCase().includes(tagQuery.trim().toLowerCase())), [allTags, tagQuery]);
 
-  // 搜索防抖：击键不再即时触发对全量 items 的过滤重算
+  // 搜索防抖 + 并发延迟：击键不即时触发全量 items 过滤重算，且保持大集合渲染流畅
   const [debouncedSearch, setDebouncedSearch] = useState('');
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedSearch(search), 250);
     return () => window.clearTimeout(timer);
   }, [search]);
+  const deferredSearch = useDeferredValue(debouncedSearch);
 
   // 侧栏来源计数与收藏夹名称查找：避免每次渲染 O(来源数×items) 与每卡 O(boards)
   const sourceCounts = useMemo(() => {
@@ -221,7 +222,7 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
   }, [items, boardAncestors]);
 
   const filtered = useMemo(() => {
-    const query = debouncedSearch.trim().toLowerCase();
+    const query = deferredSearch.trim().toLowerCase();
     return items.filter(item => {
       if (item.archived) return false;
       if (collection === 'unorganized' && getCollectionBoardIds(item).length) return false;
@@ -233,7 +234,7 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
     }).sort((a, b) => {
       return b.createdAt - a.createdAt;
     });
-  }, [items, collection, filteredBoardIds, sourceFilter, tagFilter, debouncedSearch]);
+  }, [items, collection, filteredBoardIds, sourceFilter, tagFilter, deferredSearch]);
 
   const groups = useMemo(() => sortCollectionGroups(groupCollectionItems(filtered), sort), [filtered, sort]);
   const allGroups = useMemo(() => new Map(groupCollectionItems(items.filter(item => !item.archived)).map(group => [collectionGroupKey(group[0]), group])), [items]);
@@ -298,10 +299,12 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
     },
   });
 
+  const buildBookmarkDraftRef = useRef(buildInspirationBookmarkDraft);
+  buildBookmarkDraftRef.current = buildInspirationBookmarkDraft;
   const handleToggleGroupBookmark = useCallback((group: Inspiration[]) => {
-    const res = toggleCardReadingBookmark('inspiration', buildInspirationBookmarkDraft(group));
+    const res = toggleCardReadingBookmark('inspiration', buildBookmarkDraftRef.current(group));
     notify(res.added ? t('已加入书签') : t('已移除书签'));
-  }, [buildInspirationBookmarkDraft, notify]);
+  }, [notify]);
 
   const [pendingBookmarkJump, setPendingBookmarkJump] = useState<{ anchorId: string; token: number } | null>(null);
   const jumpToInspirationBookmark = useCallback((entry: ReadingBookmarkEntry<InspirationBookmarkState>) => {
@@ -622,17 +625,22 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
 
   const frostedCaption = useGalleryFrostedCaption();
   const [imageRatios, updateImageRatio] = useImageRatios('inspiration');
+  const imageRatiosRef = useRef(imageRatios);
+  imageRatiosRef.current = imageRatios;
   const estimateCollectionCardHeight = React.useCallback((group: Inspiration[], columnWidth: number) => {
     const item = group[0];
-    const ratio = imageRatios[item.id] || (item.params?.width && item.params?.height ? item.params.width / item.params.height : 832 / 1216);
+    const ratio = imageRatiosRef.current[item.id] || (item.params?.width && item.params?.height ? item.params.width / item.params.height : 832 / 1216);
     return Math.max(1, columnWidth) / ratio
       + (frostedCaption ? 2 : item.tags?.length ? 72 : 48);
-  }, [frostedCaption, imageRatios]);
+  }, [frostedCaption]);
+  const dragContextRef = useRef({ items, selectedIds, currentUser });
+  dragContextRef.current = { items, selectedIds, currentUser };
   const startCardDrag = useCallback((event: React.DragEvent<HTMLElement>, ids: string[], selected: boolean) => {
-    draggedIdsRef.current = selected ? items.filter(item => selectedIds.has(item.id) && canEditItem(item, currentUser)).map(item => item.id) : ids;
+    const { items: latestItems, selectedIds: latestSelected, currentUser: latestUser } = dragContextRef.current;
+    draggedIdsRef.current = selected ? latestItems.filter(item => latestSelected.has(item.id) && canEditItem(item, latestUser)).map(item => item.id) : ids;
     event.dataTransfer.effectAllowed = 'copy';
     event.dataTransfer.setData('application/x-nai-collection-items', JSON.stringify(draggedIdsRef.current));
-  }, [items, selectedIds, currentUser]);
+  }, []);
   const endCardDrag = useCallback(() => { draggedIdsRef.current = []; setDropTarget(null); }, []);
   const openGroupWithTrack = useCallback((key: string) => {
     bookmarkTracker.recordExplicitAnchor(key);
@@ -770,20 +778,28 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
     </WorkspaceToolbar>
 
     </WorkspaceChrome>
-    <ImagePreviewPortal>
-      <MobileBottomSheet open={mobileNavigationOpen} title={t('收藏分类')} onClose={() => setMobileNavigationOpen(false)}>
-        {renderNavigation()}
-      </MobileBottomSheet>
-      <MobileBottomSheet open={bulkFolderOpen && isMobileViewport()} title={t('设置收藏夹')} onClose={() => setBulkFolderOpen(false)}>
-        {bulkFolderContent}
-      </MobileBottomSheet>
-      <MobileBottomSheet open={bulkTagOpen && isMobileViewport()} title={t('批量添加标签')} onClose={() => setBulkTagOpen(false)}>
-        <div className="space-y-3">
-          <CollectionTagInput aria-label={t("添加标签")} onPick={setBulkTag} disabled={Boolean(busy) || !selectedIds.size} value={bulkTag} suggestions={allTags.map(([tag]) => tag)} onChange={event => setBulkTag(event.target.value)} placeholder={t("输入或选择标签，多个用逗号分隔")} className="mobile-touch h-11 w-full rounded-xl border border-gray-200 bg-white px-3 text-sm outline-none dark:border-gray-700 dark:bg-gray-900" />
-          <ToolbarButton tone="primary" className="w-full" disabled={Boolean(busy) || !selectedIds.size || !bulkTag.trim()} onClick={async () => { if (await addBulkTags()) setBulkTagOpen(false); }}>{t('添加')}</ToolbarButton>
-        </div>
-      </MobileBottomSheet>
-    </ImagePreviewPortal>
+    {(mobileNavigationOpen || (isMobileViewport() && (bulkFolderOpen || bulkTagOpen))) && (
+      <ImagePreviewPortal>
+        {mobileNavigationOpen && (
+          <MobileBottomSheet open title={t('收藏分类')} onClose={() => setMobileNavigationOpen(false)}>
+            {renderNavigation()}
+          </MobileBottomSheet>
+        )}
+        {bulkFolderOpen && isMobileViewport() && (
+          <MobileBottomSheet open title={t('设置收藏夹')} onClose={() => setBulkFolderOpen(false)}>
+            {bulkFolderContent}
+          </MobileBottomSheet>
+        )}
+        {bulkTagOpen && isMobileViewport() && (
+          <MobileBottomSheet open title={t('批量添加标签')} onClose={() => setBulkTagOpen(false)}>
+            <div className="space-y-3">
+              <CollectionTagInput aria-label={t("添加标签")} onPick={setBulkTag} disabled={Boolean(busy) || !selectedIds.size} value={bulkTag} suggestions={allTags.map(([tag]) => tag)} onChange={event => setBulkTag(event.target.value)} placeholder={t("输入或选择标签，多个用逗号分隔")} className="mobile-touch h-11 w-full rounded-xl border border-gray-200 bg-white px-3 text-sm outline-none dark:border-gray-700 dark:bg-gray-900" />
+              <ToolbarButton tone="primary" className="w-full" disabled={Boolean(busy) || !selectedIds.size || !bulkTag.trim()} onClick={async () => { if (await addBulkTags()) setBulkTagOpen(false); }}>{t('添加')}</ToolbarButton>
+            </div>
+          </MobileBottomSheet>
+        )}
+      </ImagePreviewPortal>
+    )}
     <div data-workspace-body className="flex min-h-0 flex-1">
       <aside
         id={navigationId}

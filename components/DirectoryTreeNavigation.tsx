@@ -120,8 +120,12 @@ export function DirectoryTreeNavigation({ id, label, title, className, asideProp
       onMove?.(source.id, parentId);
     }
   };
-  const selectedKey = JSON.stringify(selectedIds ?? [selectedId]);
-  const selected = useMemo(() => new Set<string>(JSON.parse(selectedKey)), [selectedKey]);
+  const selectedCacheRef = useRef<{ key: string; set: Set<string> }>({ key: '', set: new Set() });
+  const selectedKey = selectedIds ? `L:${selectedIds.join('\0')}` : `S:${selectedId}`;
+  if (selectedCacheRef.current.key !== selectedKey) {
+    selectedCacheRef.current = { key: selectedKey, set: new Set<string>(selectedIds ?? [selectedId]) };
+  }
+  const selected = selectedCacheRef.current.set;
   const ancestors = useMemo(() => {
     const values = new Set<string>();
     for (const value of selected) for (let parent = byId.get(value)?.parentId; parent != null; parent = byId.get(parent)?.parentId) {
@@ -173,13 +177,24 @@ export function DirectoryTreeNavigation({ id, label, title, className, asideProp
   const count = (value: string) => value === '*' ? totalCount ?? counts?.get(value) : value === '' ? unclassifiedCount ?? counts?.get(value) : counts?.get(value);
   const countNode = (value: string) => count(value) === undefined ? null : <span id={countIds.get(value)} className="shrink-0 text-xs tabular-nums opacity-60">{count(value)}</span>;
   const optionLabel = (value: string, name: string) => count(value) === undefined ? name : `${name} (${count(value)})`;
-  const mobileOptions = [
-    ...(mobileValue === '#selected' ? [{ id: '#selected', name: t('已选 {0} 个目录', [selectionCount]), disabled: true as const }] : []),
-    ...special.map(node => ({ id: node.id, name: optionLabel(node.id, node.name), disabled: false as const })),
-    ...tree.map(node => ({ id: node.id, name: optionLabel(node.id, node.path.join(' / ')), disabled: false as const })),
-  ];
-  const mobileLabel = mobileOptions.find(option => option.id === mobileValue)?.name
-    ?? (mobileValue === '#selected' ? t('已选 {0} 个目录', [selectionCount]) : selectLabel ?? t('选择目录'));
+  const mobileOptions = useMemo(() => {
+    if (!pickerOpen) return [];
+    return [
+      ...(mobileValue === '#selected' ? [{ id: '#selected', name: t('已选 {0} 个目录', [selectionCount]), disabled: true as const }] : []),
+      ...special.map(node => ({ id: node.id, name: optionLabel(node.id, node.name), disabled: false as const })),
+      ...tree.map(node => ({ id: node.id, name: optionLabel(node.id, node.path.join(' / ')), disabled: false as const })),
+    ];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickerOpen, mobileValue, selectionCount, special, tree, counts, totalCount, unclassifiedCount]);
+  const mobileLabel = useMemo(() => {
+    if (mobileValue === '#selected') return t('已选 {0} 个目录', [selectionCount]);
+    const specialMatch = special.find(node => node.id === mobileValue);
+    if (specialMatch) return optionLabel(specialMatch.id, specialMatch.name);
+    const treeMatch = tree.find(node => node.id === mobileValue);
+    if (treeMatch) return optionLabel(treeMatch.id, treeMatch.path.join(' / '));
+    return selectLabel ?? t('选择目录');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mobileValue, selectionCount, special, tree, counts, totalCount, unclassifiedCount, selectLabel]);
   const pickerTitle = selectLabel ?? t('选择目录');
   const closePicker = () => {
     setPickerOpen(false);

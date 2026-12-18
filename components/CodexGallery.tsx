@@ -1,6 +1,6 @@
 import { PromptLibraryCaptureButton } from './PromptLibraryAccess';
 import { useGalleryFrostedCaption } from '../services/appearancePreferences';
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BookOpen, ChevronLeft, ChevronRight, Copy, FlaskConical, FolderTree, Globe, Heart, ImagePlus, Layers, Library, LoaderCircle, SaveAll, SquareArrowOutUpRight } from 'lucide-react';
 import { t, useLanguage } from '../services/i18n';
 import type { User, ImageEditOperation, PromptChain } from '../types';
@@ -62,6 +62,21 @@ export function codexCollectionImage(entry: CodexEntry, page: number): Collectio
 const groupTarget = (entry: CodexEntry): CollectionTarget => ({ ...codexCollectionImage(entry, entry.coverIndex), groupSize: entry.images.length,
   getGroup: async () => entry.images.map((_, page) => codexCollectionImage(entry, page)),
 });
+// 筛选与卡片局部收藏态判定只读取来源标识与图片 URL，避免逐卡解析提示词并分配完整分析对象。
+const codexTargetStub = (entry: CodexEntry, page: number): CollectionImage => {
+  const image = entry.images[page];
+  return {
+    imageUrl: image.originalUrl || image.url,
+    sourceType: entry.source,
+    sourceId: entry.source === 'codex' ? `${entry.bookId}:${entry.id}` : entry.id,
+    imageId: image.id,
+  };
+};
+const codexGroupTargetStub = (entry: CodexEntry): CollectionTarget => ({
+  ...codexTargetStub(entry, entry.coverIndex),
+  groupSize: entry.images.length,
+  getGroup: async () => entry.images.map((_, page) => codexCollectionImage(entry, page)),
+});
 
 const COVER_ERROR_RE = /Failed to fetch and store external image|外链响应不是支持的|封面不是支持的|保存封面失败|封面地址无效|封面必须是|本地封面|外链图片|读取 AITag 封面失败/;
 const hasImportableContent = (value?: PromptFragmentImport) => Boolean(
@@ -70,6 +85,51 @@ const hasImportableContent = (value?: PromptFragmentImport) => Boolean(
 );
 
 const getCodexEntryKey = (entry: CodexEntry) => entry.key;
+
+/** 法典卡片（React.memo）：回调由父级 ref 稳定持有，详情开关/单图加载/搜索不重渲染无关卡片。 */
+const CodexCard = React.memo(function CodexCard({
+  entry,
+  measuredRatio,
+  isSelected,
+  dimmed,
+  frostedCaption,
+  masonry,
+  mode,
+  scopeAll,
+  partial,
+  notify,
+  onOpen,
+  onImageRatio,
+}: {
+  entry: CodexEntry;
+  measuredRatio?: number;
+  isSelected: boolean;
+  dimmed: boolean;
+  frostedCaption: boolean;
+  masonry: boolean;
+  mode: Mode;
+  scopeAll: boolean;
+  partial: boolean;
+  notify: (message: string, type?: 'success' | 'error') => void;
+  onOpen: (entry: CodexEntry) => void;
+  onImageRatio: (key: string, width: number, height: number) => void;
+}) {
+  const image = entry.images[entry.coverIndex];
+  const imageRatio = image ? measuredRatio || (image.width && image.height ? image.width / image.height : 0.75) : 0.75;
+  const favorite = useMemo(() => (image ? groupTarget(entry) : undefined), [entry, image]);
+  return (
+    <MediaCardShell pressReveal data-gallery-work-id={entry.key} data-safe-mode-work="true" selected={isSelected} className={`mobile-gallery-item ${image ? 'gallery-image-card' : ''} group relative flex-col ${dimmed ? 'brightness-[.7]' : ''}`}>
+      <button type="button" onClick={() => onOpen(entry)} className={`block w-full text-left ${image ? 'gallery-card-visual' : ''}`}>
+        {image ? <div className="appearance-media mobile-gallery-frame relative aspect-[3/4] overflow-hidden bg-gray-200 dark:bg-gray-800" style={{ '--mobile-image-ratio': `${imageRatio}` } as React.CSSProperties}>
+          <SmartImage src={image.url} alt={entry.title} className={masonry && !measuredRatio ? 'h-full w-full object-contain' : undefined} onLoad={event => onImageRatio(entry.key, event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)} />
+          {!frostedCaption && (entry.images.length > 1 || partial) && <span className="absolute bottom-2 right-2 rounded-full bg-black/60 px-2 py-1 text-micro text-white">{partial ? `${t('部分已收藏')} · ` : ''}{t('{0}页', [entry.images.length])}</span>}
+        </div> : <div className="appearance-group max-h-40 overflow-hidden bg-gray-50 p-3 text-xs leading-relaxed text-gray-500 dark:bg-gray-950">{entry.prompt || entry.characters.map(character => character.prompt).join('\n') || entry.note}</div>}
+        <div className={`p-2.5 ${image ? 'gallery-card-caption' : ''}`}>{frostedCaption && image && (entry.images.length > 1 || partial) && <span className="gallery-card-meta mb-1 block text-micro">{partial ? `${t('部分已收藏')} · ` : ''}{t('{0}页', [entry.images.length])}</span>}<p data-safe-mode-title="true" className="truncate text-xs font-bold">{entry.title}</p><p className="gallery-card-meta mt-1 truncate text-micro text-gray-500">{mode === 'books' ? [scopeAll && entry.bookTitle, entry.path.join(' / ') || (!scopeAll && entry.bookTitle)].filter(Boolean).join(' · ') : entry.author || entry.path.join(' / ')}</p></div>
+      </button>
+      {image && favorite && <ImageShareOverlay imageUrl={getMobileOriginalUrl(image.originalUrl || image.url)} filename={`${entry.id}.png`} favorite={favorite} notify={notify} />}
+    </MediaCardShell>
+  );
+});
 
 export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: boolean; currentUser: User; notify: (message: string, type?: 'success' | 'error') => void; onNavigateToPlayground: () => void; onCreateArtistChain: (chain: PromptChain, options?: { openEditor?: boolean }) => Promise<void>; onNavigateToChains?: () => void }> = ({ active, selectionFocusEnabled = true, currentUser, notify, onNavigateToPlayground, onCreateArtistChain, onNavigateToChains }) => {
   const [imageRatios, updateImageRatio] = useImageRatios('codex');
@@ -114,6 +174,9 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
   const display = useMobileImageDisplayPreferences('codex');
   const columns = useMasonryColumnCount(display, undefined, galleryRef, undefined, false, Boolean(selectedKeys[mode]));
   const filter = filters[mode];
+  const deferredQuery = useDeferredValue(filter.query);
+  const deferredBookSearch = useDeferredValue(bookSearch);
+  const deferredDirectorySearch = useDeferredValue(directorySearch);
   const result = data[mode];
   useEffect(() => {
     const message = error || result?.error || boot?.error || '';
@@ -208,8 +271,8 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
     [entries, groupByBook, mode],
   );
   const visibleDirectoryNodes = useMemo(
-    () => filterCodexDirectoryTree(directoryTree.nodes, directorySearch),
-    [directoryTree.nodes, directorySearch],
+    () => filterCodexDirectoryTree(directoryTree.nodes, deferredDirectorySearch),
+    [directoryTree.nodes, deferredDirectorySearch],
   );
   const directoryById = useMemo(
     () => new Map(directoryTree.nodes.map(node => [node.id, node])),
@@ -217,19 +280,19 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
   );
   const updates = useMemo(() => [...new Set(entries.flatMap(entry => entry.updates))].sort((a, b) => b.localeCompare(a, undefined, { numeric: true })), [entries]);
   const filtered = useMemo(() => {
-    const matched = entries.filter(entry => codexEntryMatches(entry, filter.query)
+    const matched = entries.filter(entry => codexEntryMatches(entry, deferredQuery)
       && (mode === 'books'
         ? codexEntryMatchesDirectory(entry, filter.path, groupByBook)
         : (!filter.category || (filter.category === '#unclassified' ? entry.path.length === 0 : entry.path.includes(filter.category))))
       && (filter.rating === 'all' || (filter.rating === 'normal' ? !entry.nsfw && !entry.r18g : filter.rating === 'r18g' ? entry.r18g : entry.nsfw && !entry.r18g))
       && (filter.images === 'all' || (filter.images === 'original' ? entry.images.some(image => image.originalUrl) : filter.images === 'none' ? !entry.images.length : entry.images.length > 0))
       && (!filter.update || (filter.update === 'latest' ? entry.isNew || entry.updates.includes(updates[0]) : entry.updates.includes(filter.update)))
-      && (!filter.favorite || entry.images.some((_, i) => collectionTargetActive(codexCollectionImage(entry, i)))));
+      && (!filter.favorite || entry.images.some((_, i) => collectionTargetActive(codexTargetStub(entry, i)))));
     if (filter.sort === 'name') matched.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
     if (filter.sort === 'new' || (mode === 'community' && filter.sort === 'default')) matched.sort((a, b) => b.createdAt - a.createdAt);
     if (filter.sort === 'likes') matched.sort((a, b) => b.likeCount - a.likeCount);
     return matched;
-  }, [entries, filter, updates, favoritesVersion, mode, groupByBook]);
+  }, [entries, deferredQuery, filter.path, filter.category, filter.rating, filter.images, filter.update, filter.favorite, filter.sort, updates, favoritesVersion, mode, groupByBook]);
   const filterCount = [filter.update, filter.favorite, filter.rating !== 'all', filter.images !== 'all', filter.sort !== 'default'].filter(Boolean).length;
   useGalleryLoadMore(scrollRef, loadMoreRef, active && !loading && filtered.length > visibleLimit,
     () => setVisibleLimit(value => value + 120), '600px 0px', visibleLimit);
@@ -253,7 +316,7 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
   const clearFilters = () => changeFilter({ ...defaults(), scope: filter.scope });
   const sourceLabel = mode === 'community' ? t('共创广场') : filter.scope === 'all' ? t('全部书目') : boot?.books.find(book => book.id === bookId)?.title || t('选择书目');
   const bookVolumes = useMemo(() => {
-    const query = bookSearch.trim().toLocaleLowerCase();
+    const query = deferredBookSearch.trim().toLocaleLowerCase();
     const matchedBooks = (boot?.books || []).filter(book => {
       if (!query) return true;
       return [book.title, book.author, bookKinds[book.type] || '', book.nsfw ? 'nsfw 成人' : '', book.hasOriginal ? '原图 original' : '']
@@ -273,7 +336,7 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
         const total = items.reduce((sum, item) => sum + item.entryCount, 0);
         return { kind, label: bookKinds[kind], items, total };
       });
-  }, [boot?.books, bookSearch]);
+  }, [boot?.books, deferredBookSearch]);
   const selectedTreeId = !activeDirectorySelection ? '*' : activeDirectorySelection === '#unclassified' ? '' : activeDirectorySelection;
   const handleDirectorySelect = (id: string) => {
     const nextValue = id === '*' ? '' : id === '' ? '#unclassified' : id;
@@ -424,27 +487,50 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
     <div className="px-3 pb-2.5"><PromptLibraryCaptureButton text={text} /><pre className={`max-h-28 overflow-auto custom-scrollbar whitespace-pre-wrap break-words text-xs leading-relaxed text-gray-700 dark:text-gray-300 ${mono ? 'font-mono' : 'font-sans'}`}>{text}</pre></div>
   </details> : null;
   const frostedCaption = useGalleryFrostedCaption();
+  const imageRatiosRef = useRef(imageRatios);
+  imageRatiosRef.current = imageRatios;
   const estimateHeight = useCallback((entry: CodexEntry, width: number) => {
     const image = entry.images[entry.coverIndex];
-    const ratio = image ? imageRatios[entry.key] || (image.width && image.height ? image.width / image.height : 0.75) : 0.75;
+    const ratio = image ? imageRatiosRef.current[entry.key] || (image.width && image.height ? image.width / image.height : 0.75) : 0.75;
     return image ? width / ratio + (frostedCaption ? 2 : 55) : 160;
-  }, [frostedCaption, imageRatios]);
-  const renderCard = (entry: CodexEntry) => {
-    const image = entry.images[entry.coverIndex];
-    const partial = image && !collectionTargetComplete(groupTarget(entry)) && entry.images.some((_, i) => collectionTargetActive(codexCollectionImage(entry, i)));
-    const imageRatio = image ? imageRatios[entry.key] || (image.width && image.height ? image.width / image.height : 0.75) : 0.75;
-    return <MediaCardShell pressReveal key={entry.key} data-gallery-work-id={entry.key} data-safe-mode-work="true" selected={selectedKey === entry.key} className={`mobile-gallery-item ${image ? 'gallery-image-card' : ''} group relative flex-col ${selectionFocusEnabled && selectedKey && selectedKey !== entry.key ? 'brightness-[.7]' : ''}`}>
-      <button type="button" onClick={() => { anchor.prepareSelection(entry.key); setSelectedKeys(current => ({ ...current, [mode]: entry.key })); setPages(current => ({ ...current, [mode]: entry.coverIndex })); }} className={`block w-full text-left ${image ? 'gallery-card-visual' : ''}`}>
-        {image ? <div className="appearance-media mobile-gallery-frame relative aspect-[3/4] overflow-hidden bg-gray-200 dark:bg-gray-800" style={{ '--mobile-image-ratio': `${imageRatio}` } as React.CSSProperties}>
-          <SmartImage src={image.url} alt={entry.title} className={display.layout === 'masonry' && !imageRatios[entry.key] ? 'h-full w-full object-contain' : undefined} onLoad={event => updateImageRatio(entry.key, event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)} />
-          {!frostedCaption && (entry.images.length > 1 || partial) && <span className="absolute bottom-2 right-2 rounded-full bg-black/60 px-2 py-1 text-micro text-white">{partial ? `${t('部分已收藏')} · ` : ''}{t('{0}页', [entry.images.length])}</span>}
-        </div> : <div className="appearance-group max-h-40 overflow-hidden bg-gray-50 p-3 text-xs leading-relaxed text-gray-500 dark:bg-gray-950">{entry.prompt || entry.characters.map(character => character.prompt).join('\n') || entry.note}</div>}
-        <div className={`p-2.5 ${image ? 'gallery-card-caption' : ''}`}>{frostedCaption && image && (entry.images.length > 1 || partial) && <span className="gallery-card-meta mb-1 block text-micro">{partial ? `${t('部分已收藏')} · ` : ''}{t('{0}页', [entry.images.length])}</span>}<p data-safe-mode-title="true" className="truncate text-xs font-bold">{entry.title}</p><p className="gallery-card-meta mt-1 truncate text-micro text-gray-500">{mode === 'books' ? [filter.scope === 'all' && entry.bookTitle, entry.path.join(' / ') || (filter.scope === 'book' && entry.bookTitle)].filter(Boolean).join(' · ') : entry.author || entry.path.join(' / ')}</p></div>
-      </button>
-      {image && <ImageShareOverlay imageUrl={getMobileOriginalUrl(image.originalUrl || image.url)} filename={`${entry.id}.png`} favorite={groupTarget(entry)} notify={notify} />}
-    </MediaCardShell>;
+  }, [frostedCaption]);
+  const openCodexEntryRef = useRef<(entry: CodexEntry) => void>(() => {});
+  openCodexEntryRef.current = entry => {
+    anchor.prepareSelection(entry.key);
+    setSelectedKeys(current => ({ ...current, [mode]: entry.key }));
+    setPages(current => ({ ...current, [mode]: entry.coverIndex }));
   };
+  const handleOpenCodexEntry = useCallback((entry: CodexEntry) => openCodexEntryRef.current(entry), []);
   const visibleEntries = useMemo(() => filtered.slice(0, visibleLimit), [filtered, visibleLimit]);
+  const partialByEntryKey = useMemo(() => {
+    void favoritesVersion;
+    const map = new Map<string, boolean>();
+    for (const entry of visibleEntries) {
+      const image = entry.images[entry.coverIndex];
+      if (!image) continue;
+      const partial = !collectionTargetComplete(codexGroupTargetStub(entry))
+        && entry.images.some((_, i) => collectionTargetActive(codexTargetStub(entry, i)));
+      if (partial) map.set(entry.key, true);
+    }
+    return map;
+  }, [visibleEntries, favoritesVersion]);
+  const renderCard = (entry: CodexEntry) => (
+    <CodexCard
+      key={entry.key}
+      entry={entry}
+      measuredRatio={imageRatios[entry.key]}
+      isSelected={selectedKey === entry.key}
+      dimmed={Boolean(selectionFocusEnabled && selectedKey && selectedKey !== entry.key)}
+      frostedCaption={frostedCaption}
+      masonry={display.layout === 'masonry'}
+      mode={mode}
+      scopeAll={filter.scope === 'all'}
+      partial={Boolean(partialByEntryKey.get(entry.key))}
+      notify={notify}
+      onOpen={handleOpenCodexEntry}
+      onImageRatio={updateImageRatio}
+    />
+  );
   const field = (label: string, content: React.ReactNode) => <label className={TOOLBAR_LABEL_CLASS}>{t(label)}{content}</label>;
   const select = (label: string, name: keyof Filters, values: [string, string][]) => field(label, <select aria-label={t(label)} className={TOOLBAR_FIELD_CLASS} value={String(filter[name])} onChange={event => changeFilter({ [name]: event.target.value })}>{values.map(([value, text]) => <option key={value} value={value}>{t(text)}</option>)}</select>);
 

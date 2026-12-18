@@ -1,6 +1,6 @@
 import type { PromptLibraryPanelActions } from './PromptLibrary';
 import { getEntryPurposes, promptPurposeLabel, type PromptPurposeId } from '../services/promptPurposes.mjs';
-import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { Check, Copy, FlaskConical, Folder, FolderCog, Heart, ImagePlus, ListChecks, Pencil, RefreshCw, Tags, Trash2 } from 'lucide-react';
 import type { PromptChain } from '../types';
@@ -32,6 +32,7 @@ import { emptyPromptLibraryCategoryTree, listPromptLibraryCustomCharacters, PROM
 import { PromptLibraryCategoryNavigation } from './PromptLibraryCategoryNavigation';
 import { usePromptLibraryFavorites } from './usePromptLibraryFavorites';
 import { usePromptLibraryCoverActions } from './usePromptLibraryCoverActions';
+import type { PromptLibraryCoverGeneration } from '../services/promptLibraryCoverGeneration';
 import { promptLibraryCoverContent } from '../services/promptLibraryCoverTemplate';
 import { fetchPromptLibraryUsageSummary } from '../services/promptLibraryUsage';
 import { useConfirmDialog } from './ConfirmDialog';
@@ -105,13 +106,18 @@ export interface PromptLibraryBrowserProps extends PromptLibraryReadState {
   notify: (message: string, kind?: 'success' | 'error') => void;
 }
 
-export const PromptBrowseHighlight: React.FC<{ text: string; query: string }> = ({ text, query }) => {
+const compilePromptHighlightRegex = (query: string): RegExp | null => {
   const key = normalizeBrowseText(query);
-  if (!key) return <>{text}</>;
-  const matcher = new RegExp(key.split(' ').map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), 'gi');
+  if (!key) return null;
+  return new RegExp(key.split(' ').map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), 'gi');
+};
+
+export const PromptBrowseHighlight: React.FC<{ text: string; query?: string; matcher?: RegExp | null }> = ({ text, query = '', matcher }) => {
+  const regex = matcher !== undefined ? matcher : compilePromptHighlightRegex(query);
+  if (!regex) return <>{text}</>;
   const parts: React.ReactNode[] = [];
   let offset = 0;
-  for (const match of text.matchAll(matcher)) {
+  for (const match of text.matchAll(regex)) {
     const index = match.index;
     parts.push(text.slice(offset, index), <mark key={index} className="rounded bg-amber-200/60 text-inherit dark:bg-amber-500/30">{match[0]}</mark>);
     offset = index + match[0].length;
@@ -119,6 +125,117 @@ export const PromptBrowseHighlight: React.FC<{ text: string; query: string }> = 
   parts.push(text.slice(offset));
   return <>{parts}</>;
 };
+
+/** 提示词库卡片包装层（React.memo）：将 badges/copyText/高亮节点收口到卡片内部记忆化，并配合稳定回调让内层 Memo 真正命中。 */
+const PromptLibraryBrowserCardItem = React.memo(function PromptLibraryBrowserCardItem({
+  chain,
+  directories,
+  categoryLabel,
+  name,
+  summaryText,
+  bilingualPreview,
+  highlightRegex,
+  selected,
+  selecting,
+  checked,
+  bookmarked,
+  dimmed,
+  busy,
+  deleteDisabled,
+  draggable,
+  usageCount,
+  coverGeneration,
+  coverBusy,
+  coverDisabled,
+  hasDelete,
+  hasClearCover,
+  notify,
+  onToggleSelect,
+  onToggleBookmark,
+  onDragStart,
+  onOpen,
+  onDelete,
+  onClearCover,
+  onGenerateCover,
+  onManageCoverGeneration,
+}: {
+  chain: PromptChain;
+  directories: PromptLibraryTreeState;
+  categoryLabel: (name: string) => string;
+  name: string;
+  summaryText: string;
+  bilingualPreview?: string;
+  highlightRegex: RegExp | null;
+  selected: boolean;
+  selecting: boolean;
+  checked: boolean;
+  bookmarked: boolean;
+  dimmed: boolean;
+  busy: boolean;
+  deleteDisabled: boolean;
+  draggable: boolean;
+  usageCount: number;
+  coverGeneration?: PromptLibraryCoverGeneration;
+  coverBusy: boolean;
+  coverDisabled: boolean;
+  hasDelete: boolean;
+  hasClearCover: boolean;
+  notify: (message: string, kind?: 'success' | 'error') => void;
+  onToggleSelect: (id: string) => void;
+  onToggleBookmark: (chain: PromptChain) => void;
+  onDragStart: (event: React.DragEvent<HTMLElement>, chainId: string) => void;
+  onOpen: (chain: PromptChain) => void;
+  onDelete: (chain: PromptChain) => void;
+  onClearCover: (chain: PromptChain) => Promise<void>;
+  onGenerateCover: (chain: PromptChain) => void;
+  onManageCoverGeneration: (chainId: string, action: 'approve' | 'resume') => Promise<void>;
+}) {
+  const label = useMemo(() => promptLibraryEntryLabel(chain, directories), [chain, directories]);
+  const badges = useMemo(() => getPromptCardBadges(chain, directories, categoryLabel), [chain, directories, categoryLabel]);
+  const copyText = useMemo(() => getPromptEntryCopyText(chain), [chain]);
+  const titleNode = useMemo(() => <PromptBrowseHighlight text={name} matcher={highlightRegex} />, [name, highlightRegex]);
+  const summaryNode = useMemo(() => <PromptBrowseHighlight text={summaryText} matcher={highlightRegex} />, [summaryText, highlightRegex]);
+  const handleToggleSelect = useCallback(() => onToggleSelect(chain.id), [onToggleSelect, chain.id]);
+  const handleToggleBookmark = useCallback(() => onToggleBookmark(chain), [onToggleBookmark, chain]);
+  const handleDragStart = useCallback((event: React.DragEvent<HTMLElement>) => onDragStart(event, chain.id), [onDragStart, chain.id]);
+  const handleOpen = useCallback(() => onOpen(chain), [onOpen, chain]);
+  const handleDelete = useCallback(() => onDelete(chain), [onDelete, chain]);
+  const handleClearCover = useCallback(() => onClearCover(chain), [onClearCover, chain]);
+  const handleGenerateCover = useCallback(() => onGenerateCover(chain), [onGenerateCover, chain]);
+
+  return (
+    <PromptLibraryCard
+      chain={chain}
+      label={label}
+      selected={selected}
+      selecting={selecting}
+      checked={checked}
+      bookmarked={bookmarked}
+      onToggleSelect={handleToggleSelect}
+      onToggleBookmark={handleToggleBookmark}
+      dimmed={dimmed}
+      busy={busy}
+      deleteDisabled={deleteDisabled}
+      draggable={draggable}
+      onDragStart={draggable ? handleDragStart : undefined}
+      title={titleNode}
+      summary={summaryNode}
+      bilingualPreview={bilingualPreview}
+      badges={badges}
+      copyText={copyText}
+      usageCount={usageCount}
+      onOpen={handleOpen}
+      onDelete={hasDelete ? handleDelete : undefined}
+      onClearCover={hasClearCover ? handleClearCover : undefined}
+      notify={notify}
+      coverGeneration={coverGeneration}
+      coverBusy={coverBusy}
+      coverDisabled={coverDisabled}
+      onGenerateCover={handleGenerateCover}
+      onManageCoverGeneration={onManageCoverGeneration}
+    />
+  );
+});
 
 /** 汇总浏览卡片；角色投影与组合同夹，支持多选整理、拖拽归类与右侧就地编辑。 */
 export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
@@ -179,6 +296,8 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
   const toggleDirectories = () => setNavigationOpen(!navigationExpanded);
 
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
+  const highlightRegex = useMemo(() => compilePromptHighlightRegex(deferredQuery), [deferredQuery]);
   const [scopeTags, setScopeTags] = useState<{ items: string[]; saved: string[] }>({ items: [], saved: [] });
   const [coverFilter, setCoverFilter] = useState<'all' | 'with' | 'without'>('all');
   const tagScope = memory.scope === 'saved' ? 'saved' : 'items';
@@ -298,18 +417,18 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
       ...memory,
       scope: memory.scope === 'items' ? 'all' : 'saved',
       kind: '',
-      query,
+      query: deferredQuery,
       tags: memory.scope === 'saved' ? tags : [],
       purposes: [],
     }, directories);
     if (coverFilter === 'with') return base.filter(entry => Boolean(entry.chain.previewImage));
     if (coverFilter === 'without') return base.filter(entry => !entry.chain.previewImage);
     return base;
-  }, [folderEntries, memory, query, tags, coverFilter, directories]);
+  }, [folderEntries, memory, deferredQuery, tags, coverFilter, directories]);
 
   const shownById = useMemo(() => new Map(shown.map(entry => [entry.chain.id, entry])), [shown]);
   const shownChains = useMemo(() => shown.map(entry => entry.chain), [shown]);
-  const galleryResetKey = useMemo(() => JSON.stringify([memory, query, tags, coverFilter]), [memory, query, tags, coverFilter]);
+  const galleryResetKey = useMemo(() => JSON.stringify([memory, deferredQuery, tags, coverFilter]), [memory, deferredQuery, tags, coverFilter]);
 
   const combinationTags = useMemo(() => categoryTree.nodes.map(node => node.name), [categoryTree]);
   const selected = entries.find(entry => entry.chain.id === selectedId);
@@ -767,6 +886,60 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     </>
   );
 
+  // 卡片操作统一走 ref 包装，避免状态变化导致所有未受影响的卡片 Memo 失效。
+  const cardActionsRef = useRef({
+    toggleSelected,
+    buildPromptBookmarkDraft,
+    selecting,
+    selectedIds,
+    selectedEntries,
+    bookmarkTracker,
+    selectEntry,
+    remove,
+    onClearCover,
+    coverActions,
+    notify,
+  });
+  cardActionsRef.current = {
+    toggleSelected,
+    buildPromptBookmarkDraft,
+    selecting,
+    selectedIds,
+    selectedEntries,
+    bookmarkTracker,
+    selectEntry,
+    remove,
+    onClearCover,
+    coverActions,
+    notify,
+  };
+  const handleCardToggleSelect = useCallback((id: string) => cardActionsRef.current.toggleSelected(id), []);
+  const handleCardToggleBookmark = useCallback((chain: PromptChain) => {
+    const { buildPromptBookmarkDraft: buildDraft, notify: sendNotify } = cardActionsRef.current;
+    const res = toggleCardReadingBookmark('content-library', buildDraft(chain));
+    sendNotify(res.added ? t('已加入书签') : t('已移除书签'));
+  }, []);
+  const handleCardDragStart = useCallback((event: React.DragEvent<HTMLElement>, chainId: string) => {
+    const { selecting: isSelecting, selectedIds: activeSelectedIds, selectedEntries: activeEntries } = cardActionsRef.current;
+    const ids = isSelecting && activeSelectedIds.has(chainId) ? activeEntries.map(item => item.id) : [chainId];
+    event.dataTransfer.setData(PROMPT_LIBRARY_ENTRY_DRAG_TYPE, JSON.stringify(ids));
+    event.dataTransfer.effectAllowed = 'link';
+  }, []);
+  const handleCardOpen = useCallback((chain: PromptChain) => {
+    cardActionsRef.current.bookmarkTracker.recordExplicitAnchor(chain.id);
+    void cardActionsRef.current.selectEntry(chain);
+  }, []);
+  const handleCardDelete = useCallback((chain: PromptChain) => {
+    void cardActionsRef.current.remove(chain);
+  }, []);
+  const handleCardClearCover = useCallback(async (chain: PromptChain) => {
+    const clear = cardActionsRef.current.onClearCover;
+    if (clear) await clear(chain);
+  }, []);
+  const handleCardGenerateCover = useCallback((chain: PromptChain) => {
+    cardActionsRef.current.coverActions.requestCover(chain);
+  }, []);
+
   // 计算批量目录设置弹窗的勾选与半选态
   const batchSelectedDirIds: string[] = [];
   const batchMixedDirIds: string[] = [];
@@ -838,48 +1011,43 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
               renderCard={chain => {
                 const entry = shownById.get(chain.id)!;
                 const name = chain.name?.trim() || entry.summary.split(/[\r\n]/)[0].slice(0, 48) || t('未命名');
-                const summary = promptBrowseSummary(entry, query);
+                const summary = promptBrowseSummary(entry, deferredQuery);
                 const bilingual = !chain.previewImage ? bilingualOf(chain) : '';
                 void coverActions.revision;
                 const coverGeneration = coverActions.getGeneration(chain.id);
                 const coverBusy = coverActions.isBusy(chain.id);
                 const draggableCard = Boolean(directoryScope && onMoveEntriesToDirectory && !directoriesBusy && !bulkBusy);
                 return (
-                  <PromptLibraryCard
+                  <PromptLibraryBrowserCardItem
                     chain={chain}
-                    label={promptLibraryEntryLabel(chain, directories)}
+                    directories={directories}
+                    categoryLabel={categoryLabel}
+                    name={name}
+                    summaryText={summary || t('还没有提示词')}
+                    bilingualPreview={bilingual && bilingual !== summary ? bilingual : undefined}
+                    highlightRegex={highlightRegex}
                     selected={!selecting && selectedId === chain.id}
                     selecting={selecting}
                     checked={selectedIds.has(chain.id)}
                     bookmarked={bookmarkedPromptIds.has(chain.id)}
-                    onToggleSelect={() => toggleSelected(chain.id)}
-                    onToggleBookmark={() => {
-                      const res = toggleCardReadingBookmark('content-library', buildPromptBookmarkDraft(chain));
-                      notify(res.added ? t('已加入书签') : t('已移除书签'));
-                    }}
                     dimmed={!selecting && selectionFocusEnabled && !!selectedId && selectedId !== chain.id}
                     busy={deletingId === chain.id}
                     deleteDisabled={!!deletingId || bulkBusy}
                     draggable={draggableCard}
-                    onDragStart={draggableCard ? event => {
-                      const ids = selecting && selectedIds.has(chain.id) ? selectedEntries.map(item => item.id) : [chain.id];
-                      event.dataTransfer.setData(PROMPT_LIBRARY_ENTRY_DRAG_TYPE, JSON.stringify(ids));
-                      event.dataTransfer.effectAllowed = 'link';
-                    } : undefined}
-                    title={<PromptBrowseHighlight text={name} query={query} />}
-                    summary={<PromptBrowseHighlight text={summary || t('还没有提示词')} query={query} />}
-                    bilingualPreview={bilingual && bilingual !== summary ? bilingual : undefined}
-                    badges={getPromptCardBadges(chain, directories, categoryLabel)}
-                    copyText={getPromptEntryCopyText(chain)}
                     usageCount={usageById.get(chain.id) || 0}
-                    onOpen={() => { bookmarkTracker.recordExplicitAnchor(chain.id); void selectEntry(chain); }}
-                    onDelete={onDelete ? () => void remove(chain) : undefined}
-                    onClearCover={onClearCover && chain.previewImage ? () => onClearCover(chain) : undefined}
-                    notify={notify}
                     coverGeneration={coverGeneration}
                     coverBusy={coverBusy}
                     coverDisabled={!promptLibraryCoverContent(chain)}
-                    onGenerateCover={() => coverActions.requestCover(chain)}
+                    hasDelete={Boolean(onDelete)}
+                    hasClearCover={Boolean(onClearCover && chain.previewImage)}
+                    notify={notify}
+                    onToggleSelect={handleCardToggleSelect}
+                    onToggleBookmark={handleCardToggleBookmark}
+                    onDragStart={handleCardDragStart}
+                    onOpen={handleCardOpen}
+                    onDelete={handleCardDelete}
+                    onClearCover={handleCardClearCover}
+                    onGenerateCover={handleCardGenerateCover}
                     onManageCoverGeneration={coverActions.manageGeneration}
                   />
                 );

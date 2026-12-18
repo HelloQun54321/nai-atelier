@@ -174,6 +174,7 @@ const HistoryCard = React.memo(function HistoryCard({
     selectionMode,
     isFavoritePending,
     moveDisabled,
+    singleColumn,
     onToggleSelect,
     onOpen,
     onFavorite,
@@ -191,6 +192,7 @@ const HistoryCard = React.memo(function HistoryCard({
     selectionMode: boolean;
     isFavoritePending: boolean;
     moveDisabled: boolean;
+    singleColumn: boolean;
     onToggleSelect: (itemId: string) => void;
     onOpen: (item: LocalGenItem) => void;
     onFavorite: (item: LocalGenItem) => Promise<void>;
@@ -226,7 +228,7 @@ const HistoryCard = React.memo(function HistoryCard({
             }}
         >
             <div className="appearance-media mobile-gallery-frame md:aspect-square relative w-full overflow-hidden bg-gray-200 dark:bg-gray-900" style={{ '--mobile-image-ratio': `${ratio}` } as React.CSSProperties}>
-                <SmartImage src={item.imageUrl} thumbnailVariant={HISTORY_THUMBNAIL_VARIANT} alt={t("生成于 {0} 的图片", [createdAt])} className={`w-full h-full ${preserveRatioUntilMeasured && !measuredRatio ? 'object-contain' : 'object-cover'}`} onLoad={event => {
+                <SmartImage src={item.imageUrl} thumbnailVariant={singleColumn ? HISTORY_THUMBNAIL_VARIANT : undefined} alt={t("生成于 {0} 的图片", [createdAt])} className={`w-full h-full ${preserveRatioUntilMeasured && !measuredRatio ? 'object-contain' : 'object-cover'}`} onLoad={event => {
                     const image = event.currentTarget;
                     const imageRatio = image.naturalWidth / Math.max(1, image.naturalHeight);
                     if (Number.isFinite(imageRatio) && imageRatio > 0) onImageLoadRatio(item.id, imageRatio);
@@ -306,6 +308,11 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
     const [browseOptions, setBrowseOptions] = useState<Omit<HistoryBrowseOrder, 'ids'>>({ models: [], sources: [] });
     const [newImageCount, setNewImageCount] = useState(0);
     const dateRangeRef = useRef<LocalHistoryDateRange>({ sort: 'newest', browseKey: createUuid() });
+    const viewActive = useContext(ImageActivityContext);
+    const viewActiveRef = useRef(viewActive);
+    viewActiveRef.current = viewActive;
+    const dirtyHistoryRef = useRef(false);
+    const dirtyHistoryReloadRef = useRef(false);
     const historyChangeRef = useRef<(change: { type: string; id?: string; favorite?: boolean; external?: boolean }) => void>(() => {});
     const changeRequestRef = useRef(0);
     const [migrationProgress, setMigrationProgress] = useState<{ current: number; total: number } | null>(null);
@@ -816,9 +823,24 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
 
     historyChangeRef.current = change => {
         if (change.type === 'migration-failed') { void readMigrationStatus(true); return; }
-        if (change.type === 'remote-takeover') void readMigrationStatus(true);
+        if (change.type === 'remote-takeover') {
+            if (!viewActiveRef.current) {
+                dirtyHistoryRef.current = true;
+                dirtyHistoryReloadRef.current = true;
+                return;
+            }
+            void readMigrationStatus(true);
+        }
         if (!['add', 'favorite', 'move', 'restore'].includes(change.type) && !change.external) return;
         if (moveBusyRef.current && change.type === 'move') return;
+        // 隐藏的 keep-alive 历史页只标记脏状态，切回前台时再统一刷新，避免后台无效请求与重渲染。
+        if (!viewActiveRef.current) {
+            dirtyHistoryRef.current = true;
+            if (change.type === 'favorite' || change.type === 'delete' || change.external) {
+                dirtyHistoryReloadRef.current = true;
+            }
+            return;
+        }
         if (change.type === 'delete' && change.id) { void removeBrowseItems(new Set([change.id])); return; }
         if (change.type === 'favorite' && change.id && typeof change.favorite === 'boolean') {
             const activeFavoriteFilter = resolveHistoryFavoriteFilter(dateRangeRef.current);
@@ -899,8 +921,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
     }, [initialQuery?.token]);
 
     // keep-alive 下组件只在首次挂载时加载一次：若当时数据源短暂异常（返回 0 条），
-    // 页面会一直停留在空态直到手动刷新。视图重新激活且当前数据为空时自动重载。
-    const viewActive = useContext(ImageActivityContext);
+    // 或后台期间收到数据变更，切回激活时统一补刷。
     useEffect(() => () => {
         if (!managementAfterBackRef.current) return;
         window.removeEventListener('popstate', managementAfterBackRef.current);
@@ -908,8 +929,18 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
     }, [viewActive]);
     const prevViewActiveRef = useRef(false);
     useEffect(() => {
-        if (viewActive && !prevViewActiveRef.current && totalCount === 0) {
-            void refreshPageRef.current(1, true);
+        if (viewActive && !prevViewActiveRef.current) {
+            const wasDirty = dirtyHistoryRef.current;
+            const needsReload = dirtyHistoryReloadRef.current;
+            dirtyHistoryRef.current = false;
+            dirtyHistoryReloadRef.current = false;
+            if (totalCount === 0 || needsReload) {
+                setCacheState({});
+                inflightPagesRef.current = {};
+                void refreshPageRef.current(totalCount === 0 ? 1 : currentPageRef.current, true);
+            } else if (wasDirty) {
+                historyChangeRef.current({ type: 'add' });
+            }
         }
         prevViewActiveRef.current = viewActive;
     }, [totalCount, viewActive]);
@@ -1315,15 +1346,17 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
     }, [items, browseQuery.sort, language]);
     const selectionFavoritePending = Array.from(selectedIds).some(id => pendingFavoriteIds.has(id));
 
-    // 历史卡预计高度：图片区（列宽 / 图片比例）+ 边框 2px；列间距由 ShortestColumnMasonry 统一累加，手机上不再有时间行。
+    // 历史卡预计高度：图片区（列宽 / 图片比例）+ 边框 2px；通过 ref 读取最新比例，避免图片加载重建回调。
+    const actualImageRatiosRef = useRef(actualImageRatios);
+    actualImageRatiosRef.current = actualImageRatios;
     const estimateHistoryCardHeight = useCallback(
         (item: LocalGenItem, columnWidth: number) => {
             // 估算高度 = 图区（列宽 / 展示比例）+ 边框；与卡片实测共用同一比例解析，不重复加 gap
-            const ratio = resolveHistoryImageRatio(item, actualImageRatios[item.id]);
+            const ratio = resolveHistoryImageRatio(item, actualImageRatiosRef.current[item.id]);
             const imageHeight = Math.max(1, columnWidth) / Math.max(0.1, ratio);
             return imageHeight + 2;
         },
-        [actualImageRatios],
+        [],
     );
 
     // 卡片回调全部以 item 作参数、useCallback 保持稳定：某一张图加载完成/收藏状态变化时，
@@ -1371,6 +1404,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
             selectionMode={selectionMode}
             isFavoritePending={pendingFavoriteIds.has(item.id)}
             moveDisabled={moveBusy || moveCapability !== 'remote'}
+            singleColumn={masonryColumns === 1}
             onToggleSelect={handleToggleSelect}
             onOpen={handleOpenHistoryItem}
             onFavorite={handleCardFavorite}
@@ -1708,23 +1742,23 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
             </ImagePreviewPortal>)}
 
         </div>
-        <HistoryExportDialog
-            open={showExportModal}
+        {showExportModal && <HistoryExportDialog
+            open
             onClose={() => setShowExportModal(false)}
             currentQuery={browseQuery}
             filteredCount={totalCount}
             filteredOrderIds={dateRangeRef.current.orderIds}
             notify={notify}
-        />
-        <HistoryLinkChainDialog
-            open={Boolean(linkStyleTarget)}
-            count={linkStyleTarget?.ids.length || 0}
-            currentChainId={linkStyleTarget?.currentChainId}
+        />}
+        {linkStyleTarget && <HistoryLinkChainDialog
+            open
+            count={linkStyleTarget.ids.length}
+            currentChainId={linkStyleTarget.currentChainId}
             chains={chains}
             busy={linkingStyleChain}
             onSelect={handleConfirmLinkStyleChain}
             onClose={() => setLinkStyleTarget(null)}
-        />
+        />}
         {showMigrationArchive && migrationArchive && <RecycleBinPanel archive={migrationArchive} onRetryMigration={retryMigration} onBack={() => setShowMigrationArchive(false)} notify={notify} />}
         {showRecycleBin && !showMigrationArchive && <RecycleBinPanel onBack={() => setShowRecycleBin(false)} notify={notify} />}
     </>);
