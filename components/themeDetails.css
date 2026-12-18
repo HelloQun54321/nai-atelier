@@ -4,21 +4,35 @@
   .atelier-theme-preview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @layer theme-accessibility, theme-state;
+/* 默认各层不透明度与 services/themePalette.ts 及 index.css 保持同源。 */
+html[data-theme-details='true'] {
+  --nai-default-sidebar-opacity: 82%;
+  --nai-default-toolbar-opacity: 76%;
+  --nai-default-panel-opacity: 82%;
+}
+html[data-theme-details='true'].dark {
+  --nai-default-sidebar-opacity: 82%;
+  --nai-default-toolbar-opacity: 78%;
+  --nai-default-panel-opacity: 85%;
+}
+/* 排版与控件几何仅在显式参数存在时生效，避免默认主题微调单一滑块时意外改写字阶与圆角。 */
 html[data-theme-details='true'] body {
-  line-height: var(--nai-line-height, 1.5);
-  letter-spacing: var(--nai-letter-spacing, normal);
+  line-height: var(--nai-line-height, inherit);
+  letter-spacing: var(--nai-letter-spacing, inherit);
+}
+html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) body {
   -webkit-font-smoothing: antialiased;
 }
 html[data-theme-details='true'] .font-semibold { font-weight: var(--nai-strong-weight, 600); }
 html[data-theme-details='true'] .font-bold { font-weight: min(900, calc(var(--nai-strong-weight, 600) + 100)); }
 html[data-theme-details='true'] .font-extrabold { font-weight: min(900, calc(var(--nai-strong-weight, 600) + 200)); }
-/* 常用操作与字段标签独立于元信息字阶，字号偏好仍按 rem 缩放。 */
-html[data-theme-details='true'] :is(button, label, legend, summary, select):where(.text-xs, .text-meta, .text-micro),
-html[data-theme-details='true'] :is(.settings-content, .chain-editor-main) :where(.text-xs.font-bold, .text-xs.font-semibold) { font-size: .8125rem; }
+/* 常用操作与字段标签独立于元信息字阶，字号偏好仍按 rem 缩放（仅限磨砂/玻璃材质主题）。 */
+html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :is(button, label, legend, summary, select):where(.text-xs, .text-meta, .text-micro),
+html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :is(.settings-content, .chain-editor-main) :where(.text-xs.font-bold, .text-xs.font-semibold) { font-size: .8125rem; }
 html[data-theme-details='true'] .lucide { stroke-width: var(--nai-icon-stroke, revert-layer); }
-html[data-theme-details='true'] button:where(.rounded, .rounded-md, .rounded-lg, .rounded-xl, .rounded-2xl) { border-radius: var(--workspace-control-radius); }
+html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) button:where(.rounded, .rounded-md, .rounded-lg, .rounded-xl, .rounded-2xl) { border-radius: var(--workspace-control-radius); }
 /* 仅矮工具栏分段（如权重类型）缩小选项圆角并吃满高度；模式／分区 Tab 仍用主题控件圆角，避免被一并压扁。 */
-html[data-theme-details='true'] .appearance-segmented.flex.h-8 > button {
+html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .appearance-segmented.flex.h-8 > button {
   border-radius: max(0.25rem, calc(var(--workspace-control-radius) * 0.35));
 }
 html[data-control-style='filled'] .appearance-segmented.flex.h-8 > button {
@@ -26,33 +40,42 @@ html[data-control-style='filled'] .appearance-segmented.flex.h-8 > button {
   min-height: 0;
   align-self: stretch;
 }
-html[data-theme-details='true'] [data-appearance='control'] {
+html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) [data-appearance='control'] {
   border-radius: var(--workspace-control-radius);
+}
+html[data-theme-details='true'] [data-appearance='control'] {
   height: var(--nai-control-height, revert-layer);
   min-height: var(--nai-control-height, revert-layer);
-  transition-duration: var(--nai-motion-duration, 180ms);
-  transition-timing-function: var(--nai-motion-curve, ease);
+  transition-duration: var(--nai-motion-duration, revert-layer);
+  transition-timing-function: var(--nai-motion-curve, revert-layer);
 }
 html[data-theme-details='true'] [data-control-kind='icon'] { width: var(--nai-control-height, revert-layer); min-width: var(--nai-control-height, revert-layer); padding: 0; }
-html[data-theme-details='true'] :where(input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):not([data-composite-input='true']), select:not([data-composite-input='true'])) {
+html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :where(input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):not([data-composite-input='true']), select:not([data-composite-input='true'])) {
   border-radius: var(--workspace-control-radius);
+}
+html[data-theme-details='true'] :where(input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):not([data-composite-input='true']), select:not([data-composite-input='true'])) {
   min-height: var(--nai-control-height, revert-layer);
   height: var(--nai-control-height, revert-layer);
 }
-html[data-theme-details='true'] textarea { border-radius: min(var(--workspace-card-radius), 16px); }
+html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) textarea { border-radius: min(var(--workspace-card-radius), 16px); }
 html[data-theme-details='true'][data-theme-material] :is(.appearance-panel, .settings-dialog, .operation-dialog) { border-radius: var(--nai-panel-radius, var(--radius-2xl)); }
 html[data-theme-details='true'][data-theme-material] :is(.appearance-panel, .settings-dialog, .operation-dialog) { box-shadow: 0 12px 40px rgb(0 0 0 / calc(.16 * var(--nai-shadow-strength, 1))), 0 1px 6px rgb(0 0 0 / .05); }
-html[data-theme-details='true'] :is(.media-card, .prompt-text-card) { border-radius: var(--workspace-card-radius); }
-html[data-theme-details='true'] [role='tablist'] { border-radius: var(--workspace-control-radius); }
-html[data-theme-details='true'] [role='tablist'] [role='tab'] { border-radius: var(--workspace-control-radius); }
-html[data-theme-details='true'] [role='tab'][aria-selected='true'] { box-shadow: 0 1px 4px rgb(0 0 0 / .12), inset 0 1px 0 rgb(255 255 255 / .2); }
-html[data-theme-details='true'] :is(.ui-modal-enter, .ui-sheet-enter) { animation-duration: var(--nai-motion-duration, 180ms); animation-timing-function: var(--nai-motion-curve, ease); }
+html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :is(.media-card, .prompt-text-card) { border-radius: var(--workspace-card-radius); }
+html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) [role='tablist'] { border-radius: var(--workspace-control-radius); }
+html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) [role='tablist'] [role='tab'] { border-radius: var(--workspace-control-radius); }
+html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) [role='tab'][aria-selected='true'] { box-shadow: 0 1px 4px rgb(0 0 0 / .12), inset 0 1px 0 rgb(255 255 255 / .2); }
+html[data-theme-details='true'] :is(.ui-modal-enter, .ui-sheet-enter) { animation-duration: var(--nai-motion-duration, revert-layer); animation-timing-function: var(--nai-motion-curve, revert-layer); }
 
 /* 导航与操作层用玻璃，内容分组沿用薄透表面，不再堆叠模糊。 */
-html[data-theme-details='true'] :is(.appearance-panel, .settings-dialog, .operation-dialog) { --nai-layer-opacity: var(--nai-global-opacity, var(--nai-panel-opacity, var(--nai-glass-opacity, 85%))); }
-html[data-theme-details='true'] .app-sidebar { --nai-glass-surface: var(--nai-glass-sidebar); --nai-layer-opacity: var(--nai-global-opacity, var(--nai-sidebar-opacity, var(--nai-glass-opacity, 85%))); }
-html[data-theme-details='true'] :is(.workspace-tabbar, .workspace-command-bar, .app-mobile-nav, .mobile-page-header, .mobile-detail-header, .mobile-detail-footer) { --nai-glass-surface: var(--nai-glass-toolbar); --nai-layer-opacity: var(--nai-global-opacity, var(--nai-toolbar-opacity, var(--nai-glass-opacity, 85%))); }
-html[data-theme-details='true'][data-theme-material='frosted'] :is(.app-sidebar, .workspace-tabbar, .workspace-command-bar, .app-mobile-nav, .appearance-panel, .settings-dialog, .operation-dialog) {
+html[data-theme-details='true'] :is(.appearance-panel, .settings-dialog, .operation-dialog) { --nai-layer-opacity: var(--nai-global-opacity, var(--nai-panel-opacity, var(--nai-glass-opacity, var(--nai-default-panel-opacity, 82%)))); }
+html[data-theme-details='true'] .app-sidebar { --nai-glass-surface: var(--nai-glass-sidebar); --nai-layer-opacity: var(--nai-global-opacity, var(--nai-sidebar-opacity, var(--nai-glass-opacity, var(--nai-default-sidebar-opacity, 82%)))); }
+html[data-theme-details='true'] :is(.workspace-tabbar, .workspace-command-bar, .app-mobile-nav, .mobile-page-header, .mobile-detail-header, .mobile-detail-footer) { --nai-glass-surface: var(--nai-glass-toolbar); --nai-layer-opacity: var(--nai-global-opacity, var(--nai-toolbar-opacity, var(--nai-glass-opacity, var(--nai-default-toolbar-opacity, 76%)))); }
+/* 侧栏背后为纯色静态画布：磨砂模式只保留半透色并清除默认光晕圆点，不叠无意义模糊以保持 Windows ClearType 锐利。 */
+html[data-theme-details='true'][data-theme-material='frosted'] .app-sidebar {
+  background-color: color-mix(in srgb, var(--nai-glass-surface, var(--nai-panel-solid-surface)) var(--nai-layer-opacity), transparent) !important;
+  background-image: none;
+}
+html[data-theme-details='true'][data-theme-material='frosted'] :is(.workspace-tabbar, .workspace-command-bar, .app-mobile-nav, .mobile-page-header, .mobile-detail-header, .mobile-detail-footer, .appearance-panel, .settings-dialog, .operation-dialog) {
   background-color: color-mix(in srgb, var(--nai-glass-surface, var(--nai-panel-solid-surface)) var(--nai-layer-opacity), transparent) !important;
   /* 前缀声明放在标准声明之前，避免生产优化只留下 WebKit 版本。 */
   -webkit-backdrop-filter: blur(var(--nai-glass-blur, 22px)) saturate(var(--nai-glass-saturation, 130%));
@@ -112,7 +135,7 @@ html[data-surfaces='translucent'] .workspace-mode-tabs:not([data-inline-header='
 html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :is(.app-workspace, .workspace-canvas, .appearance-content) { background-color: transparent !important; }
 html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .appearance-group:is(div, section, article, details) { border-width: 0 !important; }
 html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :is(.appearance-surface, .appearance-group) {
-  background-color: color-mix(in srgb, var(--nai-panel-solid-surface) var(--nai-global-opacity, var(--nai-panel-opacity, var(--nai-glass-opacity, 85%))), transparent) !important;
+  background-color: color-mix(in srgb, var(--nai-panel-solid-surface) var(--nai-global-opacity, var(--nai-panel-opacity, var(--nai-glass-opacity, var(--nai-default-panel-opacity, 82%)))), transparent) !important;
   -webkit-backdrop-filter: blur(var(--nai-glass-blur, 24px)) saturate(var(--nai-glass-saturation, 130%));
   backdrop-filter: blur(var(--nai-glass-blur, 24px)) saturate(var(--nai-glass-saturation, 130%));
 }
@@ -148,15 +171,13 @@ html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-the
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
-html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .gallery-image-card .gallery-card-footer,
+/* 常规流底栏位于图片下方静态画布上，仅用半透填充承托，避免无意义的背景模糊开销。 */
 html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']):not([data-gallery-frosted-caption='true']) .gallery-image-card .gallery-card-caption {
-  background-color: color-mix(in srgb, var(--nai-panel-solid-surface) var(--nai-global-opacity, var(--nai-panel-opacity, var(--nai-glass-opacity, 85%))), transparent) !important;
-  -webkit-backdrop-filter: blur(var(--nai-glass-blur, 24px)) saturate(var(--nai-glass-saturation, 130%));
-  backdrop-filter: blur(var(--nai-glass-blur, 24px)) saturate(var(--nai-glass-saturation, 130%));
+  background-color: color-mix(in srgb, var(--nai-panel-solid-surface) var(--nai-global-opacity, var(--nai-panel-opacity, var(--nai-glass-opacity, var(--nai-default-panel-opacity, 82%)))), transparent) !important;
 }
 /* 长时间编辑与主操作需要稳定对比，留透色给底板，导航仍保持原来的轻透材质。 */
 html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .appearance-reading-surface {
-  background-color: color-mix(in srgb, var(--nai-panel-solid-surface) var(--nai-global-opacity, max(90%, var(--nai-panel-opacity, var(--nai-glass-opacity, 85%)))), transparent) !important;
+  background-color: color-mix(in srgb, var(--nai-panel-solid-surface) var(--nai-global-opacity, max(90%, var(--nai-panel-opacity, var(--nai-glass-opacity, var(--nai-default-panel-opacity, 82%))))), transparent) !important;
   color: var(--color-gray-900);
 }
 html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']).dark .appearance-reading-surface { color: var(--color-gray-100); }
@@ -213,19 +234,18 @@ html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-the
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
+/* 实验室编辑卡位于静态画布上，仅保留半透底色与高光描边，避免大面积背景模糊拖慢绘制与字形渲染。 */
 html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .lab-editor-surface .lab-module-section {
   background-color: color-mix(in srgb, var(--nai-panel-solid-surface) var(--nai-lab-editor-opacity, 60%), transparent) !important;
   border: 1px solid color-mix(in srgb, var(--nai-panel-border) 28%, transparent) !important;
   border-radius: var(--nai-panel-radius, 18px);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / var(--nai-glass-highlight, .3)), inset 1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .3) / 3)) !important;
   overflow: visible;
-  -webkit-backdrop-filter: blur(var(--nai-glass-blur, 22px)) saturate(var(--nai-glass-saturation, 135%));
-  backdrop-filter: blur(var(--nai-glass-blur, 22px)) saturate(var(--nai-glass-saturation, 135%));
 }
 /* 夜间卡片收轻镜面高光，避免暗底出现发亮塑料线框；输入框改用半透明黑槽，恢复清晰凹凸层级。 */
 html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']).dark .lab-editor-surface .lab-module-section {
   border-color: rgb(255 255 255 / .08) !important;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / min(.12, calc(var(--nai-glass-highlight, .14) * .7))), 0 8px 24px -10px rgb(0 0 0 / .44) !important;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / calc(.18 * var(--nai-glass-highlight, .14) / (var(--nai-glass-highlight, .14) + .12))), 0 8px 24px -10px rgb(0 0 0 / .44) !important;
 }
 html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']).dark .lab-editor-surface {
   --nai-editor-field-fill: 32%;
@@ -305,31 +325,34 @@ html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-the
 html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .generation-action-button--workbench:not(.generation-action-button--loading) .generation-action-button__cost { color: inherit; background: transparent; }
 html[data-theme-details='true'][data-theme-material='glass'] {
   --nai-glass-filter: blur(var(--nai-glass-blur, 24px)) saturate(var(--nai-glass-saturation, 170%));
-  /* 反光只贴近玻璃边缘；整块低亮度灰渐变会被合成成横向色阶。 */
-  --nai-glass-surface-sheen: linear-gradient(180deg, rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .28)) 0px, rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .08)) 12px, transparent 36px);
-  --nai-glass-control-sheen: linear-gradient(180deg, rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .16)), transparent 70%);
-  --nai-glass-edge: inset 0 1px 0 rgb(255 255 255 / min(.8, calc(var(--nai-glass-highlight, .6) * 2.5))), inset 1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .7)), inset -1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .2)), inset 0 -1px 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .4));
+  /* 高光使用平滑渐近曲线 h/(h+k)，避免硬截断造成滑块高区死区，并贴合默认浅色 0.38 / 深色 0.14 观感。 */
+  --nai-glass-surface-sheen: linear-gradient(180deg, rgb(255 255 255 / calc(var(--nai-glass-highlight, .38) * .28)) 0px, rgb(255 255 255 / calc(var(--nai-glass-highlight, .38) * .08)) 12px, transparent 36px);
+  --nai-glass-control-sheen: linear-gradient(180deg, rgb(255 255 255 / calc(var(--nai-glass-highlight, .38) * .16)), transparent 70%);
+  --nai-glass-edge: inset 0 1px 0 rgb(255 255 255 / calc(.98 * var(--nai-glass-highlight, .38) / (var(--nai-glass-highlight, .38) + .1))), inset 1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .38) * .7)), inset -1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .38) * .2)), inset 0 -1px 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .38) * .4));
   --nai-glass-shadow: 0 12px 32px -8px rgb(0 0 0 / calc(.18 * var(--nai-shadow-strength, 1))), 0 2px 6px -2px rgb(0 0 0 / calc(.12 * var(--nai-shadow-strength, 1)));
 }
 /* 黑夜玻璃是中性烟熏黑曜石材质：顶部仅保留极细腻镜面折光、底沿改用暗部收边并加深悬浮阴影，杜绝满屏发光白线框。 */
 html[data-theme-details='true'][data-theme-material='glass'].dark {
-  --nai-glass-surface-sheen: linear-gradient(180deg, rgb(255 255 255 / min(.06, calc(var(--nai-glass-highlight, .14) * .24))) 0px, transparent 22px);
-  --nai-glass-control-sheen: linear-gradient(180deg, rgb(255 255 255 / min(.08, calc(var(--nai-glass-highlight, .14) * .22))), transparent 70%);
-  --nai-glass-edge: inset 0 1px 0 rgb(255 255 255 / min(.15, calc(var(--nai-glass-highlight, .14) * .85))), inset 1px 0 0 rgb(255 255 255 / min(.06, calc(var(--nai-glass-highlight, .14) * .28))), inset -1px 0 0 rgb(255 255 255 / min(.04, calc(var(--nai-glass-highlight, .14) * .16))), inset 0 -1px 0 rgb(0 0 0 / .36);
+  --nai-glass-surface-sheen: linear-gradient(180deg, rgb(255 255 255 / calc(.09 * var(--nai-glass-highlight, .14) / (var(--nai-glass-highlight, .14) + .24))) 0px, transparent 22px);
+  --nai-glass-control-sheen: linear-gradient(180deg, rgb(255 255 255 / calc(.11 * var(--nai-glass-highlight, .14) / (var(--nai-glass-highlight, .14) + .36))), transparent 70%);
+  --nai-glass-edge: inset 0 1px 0 rgb(255 255 255 / calc(.24 * var(--nai-glass-highlight, .14) / (var(--nai-glass-highlight, .14) + .14))), inset 1px 0 0 rgb(255 255 255 / calc(.1 * var(--nai-glass-highlight, .14) / (var(--nai-glass-highlight, .14) + .22))), inset -1px 0 0 rgb(255 255 255 / calc(.065 * var(--nai-glass-highlight, .14) / (var(--nai-glass-highlight, .14) + .26))), inset 0 -1px 0 rgb(0 0 0 / .36);
   --nai-glass-shadow: 0 14px 36px -8px rgb(0 0 0 / calc(.52 * var(--nai-shadow-strength, 1))), 0 2px 8px -2px rgb(0 0 0 / calc(.34 * var(--nai-shadow-strength, 1)));
 }
+/* 侧栏背后是纯色静态画布，保留玻璃色泽与描边但省去背景模糊，恢复 Windows ClearType 锐利字形。 */
 html:root[data-theme-details='true'][data-theme-material='glass'] :is(.app-sidebar, .workspace-tabbar, .workspace-command-bar, .app-mobile-nav, .appearance-panel, .settings-dialog, .operation-dialog, .mobile-page-header, .mobile-detail-header, .mobile-detail-footer) {
   --nai-glass-contour: initial;
   --nai-glass-surface-reflection: var(--nai-glass-surface-sheen);
   background-color: color-mix(in srgb, var(--nai-glass-surface, var(--nai-panel-solid-surface)) var(--nai-layer-opacity), transparent) !important;
   background-image: var(--nai-glass-surface-reflection);
   border-color: color-mix(in srgb, var(--nai-panel-border) var(--nai-border-opacity, 65%), transparent) !important;
-  -webkit-backdrop-filter: var(--nai-glass-filter);
-  backdrop-filter: var(--nai-glass-filter);
   box-shadow: var(--nai-glass-edge), var(--nai-glass-shadow);
 }
+html:root[data-theme-details='true'][data-theme-material='glass'] :is(.workspace-tabbar, .workspace-command-bar, .app-mobile-nav, .appearance-panel, .settings-dialog, .operation-dialog, .mobile-page-header, .mobile-detail-header, .mobile-detail-footer) {
+  -webkit-backdrop-filter: var(--nai-glass-filter);
+  backdrop-filter: var(--nai-glass-filter);
+}
 @supports (backdrop-filter: url('#nai-glass-lens') blur(1px)) {
-  html[data-theme-details='true'][data-theme-material='glass'][data-theme-refraction='true']:not([data-sidebar-transitioning='true']) :is(.app-sidebar, .workspace-command-bar, .app-mobile-nav, .appearance-panel, .settings-dialog, .operation-dialog, .mobile-page-header, .mobile-detail-header, .mobile-detail-footer) {
+  html[data-theme-details='true'][data-theme-material='glass'][data-theme-refraction='true']:not([data-sidebar-transitioning='true']) :is(.workspace-tabbar, .workspace-command-bar, .appearance-panel) {
     /* 先扩散背景再弯折边缘，避免折射被后续模糊抹平；侧栏过渡 200ms 内暂退回纯模糊防 SVG 逐帧重算卡顿。 */
     -webkit-backdrop-filter: var(--nai-glass-filter) var(--nai-glass-contour, );
     backdrop-filter: var(--nai-glass-filter) var(--nai-glass-contour, );
@@ -347,10 +370,10 @@ html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-the
 }
 html[data-theme-details='true'][data-theme-material='glass'] .settings-navigation { --nai-glass-surface-reflection: none; background-color: color-mix(in srgb, var(--nai-sidebar-surface) calc(var(--nai-global-opacity, 100%) * .2), transparent) !important; }
 /* 菜单、抽屉与覆盖子页保留阅读承托，普通窗口和导航仍使用各自的透明度。 */
-html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :is(.appearance-popover, .appearance-overlay) { --nai-layer-opacity: max(82%, var(--nai-global-opacity, var(--nai-panel-opacity, var(--nai-glass-opacity, 85%)))); }
+html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :is(.appearance-popover, .appearance-overlay) { --nai-layer-opacity: max(82%, var(--nai-global-opacity, var(--nai-panel-opacity, var(--nai-glass-opacity, var(--nai-default-panel-opacity, 82%))))); }
 @supports (appearance: base-select) {
   html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) select:not([multiple]):not([size])::picker(select) {
-    background-color: color-mix(in srgb, var(--nai-glass-surface, var(--nai-panel-solid-surface, #ffffff)) max(86%, var(--nai-global-opacity, var(--nai-panel-opacity, var(--nai-glass-opacity, 86%)))), transparent);
+    background-color: color-mix(in srgb, var(--nai-glass-surface, var(--nai-panel-solid-surface, #ffffff)) max(86%, var(--nai-global-opacity, var(--nai-panel-opacity, var(--nai-glass-opacity, var(--nai-default-panel-opacity, 82%))))), transparent);
     border-color: color-mix(in srgb, var(--nai-panel-border, rgb(209 213 219)) var(--nai-border-opacity, 72%), transparent);
     -webkit-backdrop-filter: var(--nai-glass-filter, blur(22px) saturate(150%));
     backdrop-filter: var(--nai-glass-filter, blur(22px) saturate(150%));
@@ -368,20 +391,26 @@ html[data-theme-material='glass'] .app-sidebar [aria-current] { background-color
 /* 只给真正的滑动轨道加内阴影：轨道内含圆点 span。role=switch 的工具按钮（如「收集模式」）
    最后一个 span 是文字标签，不能吃这条阴影，否则文字外会出现一个很浅的小方框。 */
 html[data-theme-material='glass'] [role='switch'] > span:last-child:has(> span) { box-shadow: inset 0 1px 2px rgb(0 0 0 / .12); }
-/* 菜单内边距与内外圆角关联，仍保留原有紧凑模式和主题参数。 */
-html[data-theme-material='glass'] .appearance-popover:not([data-compact='true']) { padding: clamp(6px, calc(var(--nai-panel-radius, 16px) - var(--workspace-control-radius)), 12px); }
+/* 菜单内边距置于 components 层，显式传入 Tailwind p-* 工具类时始终优先。 */
+@layer components {
+  html[data-theme-material='glass'] .appearance-popover:not([data-compact='true']) { padding: clamp(6px, calc(var(--nai-panel-radius, 16px) - var(--workspace-control-radius)), 12px); }
+}
 html[data-theme-material='glass'] .workspace-page-heading { padding-inline: max(8px, calc(var(--nai-panel-radius, 16px) - var(--workspace-control-radius))); }
 /* 主操作不再叠玻璃高光：那层白色反光会盖掉按钮自身的靛蓝→紫罗兰渐变，
    使得「新建风格串」这类按钮和侧栏「创作助手」明明是同一套类名却显示成两个样。
    这里不再输出 background-image，交给按钮类上的 dark:bg-gradient-to-r。 */
-/* 普通工具图标常态透明；在工具层覆盖旧的 !bg 辅助填充，语义主操作保留原义。 */
+/* 普通工具图标常态透明；在工具层覆盖旧的 !bg 辅助填充，高对比/强制色模式下让位给无障碍层。 */
 @layer utilities {
-html:root[data-theme-material='glass'] [data-appearance='control'][data-control-kind='icon'][data-tone='neutral']:not([data-active='true']):not([aria-pressed='true']) {
-  background-color: transparent !important;
-  background-image: none;
-  border-color: color-mix(in srgb, currentColor 18%, transparent);
-  box-shadow: none;
-}
+  @media not (prefers-contrast: more) {
+    @media not (forced-colors: active) {
+      html:root[data-theme-material='glass'] [data-appearance='control'][data-control-kind='icon'][data-tone='neutral']:not([data-active='true']):not([aria-pressed='true']) {
+        background-color: transparent !important;
+        background-image: none;
+        border-color: color-mix(in srgb, currentColor 18%, transparent);
+        box-shadow: none;
+      }
+    }
+  }
 }
 html[data-theme-details='true'][data-theme-material='glass'] [data-appearance='control'][data-tone='neutral'][aria-expanded='true']:not([data-active='true']) {
   background-color: color-mix(in srgb, var(--nai-control-surface, var(--nai-panel-solid-surface)) 90%, var(--nai-accent));
@@ -521,7 +550,7 @@ html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-ma
 /* 手机详情盖在图片上，需要自己的承托；桌面并排详情沿用窗口材质。 */
 @media (max-width: 767px) {
   html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .history-viewer .history-viewer-details {
-    background-color: color-mix(in srgb, var(--nai-panel-solid-surface) var(--nai-global-opacity, var(--nai-panel-opacity, var(--nai-glass-opacity, 85%))), transparent) !important;
+    background-color: color-mix(in srgb, var(--nai-panel-solid-surface) var(--nai-global-opacity, var(--nai-panel-opacity, var(--nai-glass-opacity, var(--nai-default-panel-opacity, 82%)))), transparent) !important;
     -webkit-backdrop-filter: blur(var(--nai-glass-blur, 24px));
     backdrop-filter: blur(var(--nai-glass-blur, 24px));
   }
@@ -582,11 +611,11 @@ html[data-control-style='filled'] :is(button, a, input, select, textarea, [tabin
 .nai-theme-light { display: none; position: fixed; z-index: 2147483647; pointer-events: none; contain: strict; }
 html[data-theme-material='glass'] {
   --nai-light-color: var(--nai-accent);
-  --nai-light-opacity: min(12%, calc(var(--nai-glass-highlight, .6) * 22%));
+  --nai-light-opacity: calc((var(--nai-glass-highlight, .38) / (var(--nai-glass-highlight, .38) + .44)) * 18%);
 }
 html[data-theme-material='glass'].dark {
   --nai-light-color: white;
-  --nai-light-opacity: min(22%, calc(var(--nai-glass-highlight, .6) * 120%));
+  --nai-light-opacity: calc((var(--nai-glass-highlight, .14) / (var(--nai-glass-highlight, .14) + .14)) * 34%);
 }
 html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-theme-light='true'][data-light-kind='chrome'] {
   display: block;
@@ -644,32 +673,32 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
   html:root[data-theme-details='true'][data-theme-material='glass'] .workspace-tabbar[data-chrome-joined='true'] {
     border-bottom-width: 0 !important;
     border-radius: var(--nai-panel-radius, 22px) var(--nai-panel-radius, 22px) 0 0;
-    background-image: linear-gradient(180deg, rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .16)) 0px, transparent 14px);
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / min(.8, calc(var(--nai-glass-highlight, .6) * 2.5))), inset 1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .7)), inset -1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .2));
+    background-image: linear-gradient(180deg, rgb(255 255 255 / calc(var(--nai-glass-highlight, .38) * .16)) 0px, transparent 14px);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / calc(.98 * var(--nai-glass-highlight, .38) / (var(--nai-glass-highlight, .38) + .1))), inset 1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .38) * .7)), inset -1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .38) * .2));
   }
   html:root[data-theme-details='true'][data-theme-material='glass'].dark .workspace-tabbar[data-chrome-joined='true'] {
-    background-image: linear-gradient(180deg, rgb(255 255 255 / min(.05, calc(var(--nai-glass-highlight, .14) * .22))) 0px, transparent 14px);
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / min(.15, calc(var(--nai-glass-highlight, .14) * .85))), inset 1px 0 0 rgb(255 255 255 / min(.06, calc(var(--nai-glass-highlight, .14) * .28))), inset -1px 0 0 rgb(255 255 255 / min(.04, calc(var(--nai-glass-highlight, .14) * .16)));
+    background-image: linear-gradient(180deg, rgb(255 255 255 / calc(.08 * var(--nai-glass-highlight, .14) / (var(--nai-glass-highlight, .14) + .22))) 0px, transparent 14px);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / calc(.24 * var(--nai-glass-highlight, .14) / (var(--nai-glass-highlight, .14) + .14))), inset 1px 0 0 rgb(255 255 255 / calc(.1 * var(--nai-glass-highlight, .14) / (var(--nai-glass-highlight, .14) + .22))), inset -1px 0 0 rgb(255 255 255 / calc(.065 * var(--nai-glass-highlight, .14) / (var(--nai-glass-highlight, .14) + .26)));
   }
+  /* backdrop-filter 由上方基础玻璃与折射规则继承，避免高优先级选择器抹掉 --nai-glass-contour。 */
   html:root[data-theme-details='true'][data-theme-material='glass'] .workspace-tabbar[data-chrome-joined='true'] + .app-workspace .workspace-chrome .workspace-command-bar {
     margin: 0 var(--nai-chrome-inset, 8px) 4px;
     border-top-color: color-mix(in srgb, var(--nai-panel-border) 28%, transparent) !important;
     border-radius: 0 0 var(--nai-panel-radius, 22px) var(--nai-panel-radius, 22px);
     background-image: none;
-    -webkit-backdrop-filter: var(--nai-glass-filter);
-    backdrop-filter: var(--nai-glass-filter);
-    box-shadow: inset 1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .7)), inset -1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .2)), inset 0 -1px 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .6) * .4)), var(--nai-glass-shadow);
+    box-shadow: inset 1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .38) * .7)), inset -1px 0 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .38) * .2)), inset 0 -1px 0 rgb(255 255 255 / calc(var(--nai-glass-highlight, .38) * .4)), var(--nai-glass-shadow);
   }
   html:root[data-theme-details='true'][data-theme-material='glass'].dark .workspace-tabbar[data-chrome-joined='true'] + .app-workspace .workspace-chrome .workspace-command-bar {
     border-top-color: rgb(255 255 255 / .06) !important;
-    box-shadow: inset 1px 0 0 rgb(255 255 255 / min(.06, calc(var(--nai-glass-highlight, .14) * .28))), inset -1px 0 0 rgb(255 255 255 / min(.04, calc(var(--nai-glass-highlight, .14) * .16))), inset 0 -1px 0 rgb(0 0 0 / .36), var(--nai-glass-shadow);
+    box-shadow: inset 1px 0 0 rgb(255 255 255 / calc(.1 * var(--nai-glass-highlight, .14) / (var(--nai-glass-highlight, .14) + .22))), inset -1px 0 0 rgb(255 255 255 / calc(.065 * var(--nai-glass-highlight, .14) / (var(--nai-glass-highlight, .14) + .26))), inset 0 -1px 0 rgb(0 0 0 / .36), var(--nai-glass-shadow);
   }
   html[data-theme-material='glass'] .workspace-sub-bar {
     margin: 0 var(--nai-chrome-inset, 8px) var(--nai-chrome-inset, 8px);
     border-width: 1px;
     border-radius: var(--workspace-control-radius, 12px);
-    -webkit-backdrop-filter: blur(var(--nai-glass-blur, 18px)) saturate(var(--nai-glass-saturation, 125%));
-    backdrop-filter: blur(var(--nai-glass-blur, 18px)) saturate(var(--nai-glass-saturation, 125%));
+    -webkit-backdrop-filter: var(--nai-glass-filter, blur(var(--nai-glass-blur, 18px)) saturate(var(--nai-glass-saturation, 125%)));
+    backdrop-filter: var(--nai-glass-filter, blur(var(--nai-glass-blur, 18px)) saturate(var(--nai-glass-saturation, 125%)));
+    box-shadow: var(--nai-glass-edge, none), var(--nai-glass-shadow, none);
   }
   html[data-theme-material='glass'] :is(.settings-dialog, .operation-dialog) .workspace-command-bar { margin: 0; border-width: 0 0 1px; border-radius: 0; }
   /* 电脑侧栏导航项跟随全局密度缩放，经典实色与液态玻璃疏密一致；触屏仍用下方 44px 底线。 */
@@ -694,10 +723,10 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
   html[data-theme-material='glass'][data-motion='full'] .appearance-popover { animation-name: nai-glass-popover-in; }
   html[data-theme-material='glass'][data-motion='full'] .appearance-popover-content { animation: ui-fade-in var(--nai-motion-duration, 180ms) ease-out; }
 }
-/* 缩放期间使用普通玻璃，避免 SVG 背景透镜与入场合成产生空白帧。 */
+/* 入场动画不覆写 backdrop-filter，避免动画结束瞬间从纯模糊硬切到 --nai-glass-contour 折射。 */
 @keyframes nai-glass-popover-in {
-  from { opacity: 0; transform: scale(.92, .86); -webkit-backdrop-filter: var(--nai-glass-filter); backdrop-filter: var(--nai-glass-filter); }
-  to { opacity: 1; transform: scale(1); -webkit-backdrop-filter: var(--nai-glass-filter); backdrop-filter: var(--nai-glass-filter); }
+  from { opacity: 0; transform: scale(.96); }
+  to { opacity: 1; transform: scale(1); }
 }
 /* 仅对窄屏或主输入为触控的设备（手机/平板）锁 44px 底线，避免误伤带触屏的 Windows 鼠键电脑。 */
 @media (max-width: 767px), (pointer: coarse) {
@@ -712,7 +741,7 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
   html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .chain-editor-main { --nai-control-surface: var(--nai-panel-solid-surface); }
   html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .lab-editor-surface .lab-module-section { background-color: var(--nai-panel-solid-surface) !important; }
   html[data-theme-details='true'][data-theme-material='glass'] .ui-backdrop-enter:has(> :is(.settings-dialog, .operation-dialog)) { background-color: rgb(0 0 0 / .55); }
-  html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :is(.app-sidebar, .workspace-tabbar, .workspace-command-bar, .app-mobile-nav, .appearance-surface, .appearance-group, .appearance-reading-surface, .appearance-panel, .settings-dialog, .operation-dialog, .mobile-page-header, .mobile-detail-header, .mobile-detail-footer) { background-color: var(--nai-glass-surface, var(--nai-panel-solid-surface)) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+  html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :is(.app-sidebar, .workspace-tabbar, .workspace-command-bar, .workspace-sub-bar, .app-mobile-nav, .appearance-surface, .appearance-group, .appearance-reading-surface, .appearance-panel, .settings-dialog, .operation-dialog, .mobile-page-header, .mobile-detail-header, .mobile-detail-footer, .gallery-card-caption) { background-color: var(--nai-glass-surface, var(--nai-panel-solid-surface)) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
   html[data-theme-material='glass'] [data-appearance='control'][data-tone='neutral']:not([data-active='true']) { background-color: var(--nai-control-surface, var(--nai-panel-solid-surface)) !important; }
   html[data-theme-material='glass'][data-control-style='filled'] :is(.appearance-popover, .mobile-sheet) button[aria-pressed='false'] { background-color: var(--nai-control-surface, var(--nai-panel-solid-surface)) !important; }
   html[data-theme-material='glass'][data-control-style='filled'] :is(input, select, textarea) { background-color: var(--nai-control-surface, var(--nai-panel-solid-surface)) !important; }
@@ -720,16 +749,16 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
 @supports not (backdrop-filter: blur(1px)) {
   html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .chain-editor-main { --nai-control-surface: var(--nai-panel-solid-surface); }
   html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .lab-editor-surface .lab-module-section { background-color: var(--nai-panel-solid-surface) !important; }
-  html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :is(.app-sidebar, .workspace-tabbar, .workspace-command-bar, .app-mobile-nav, .appearance-surface, .appearance-group, .appearance-reading-surface, .appearance-panel, .settings-dialog, .operation-dialog, .mobile-page-header, .mobile-detail-header, .mobile-detail-footer) { background-color: var(--nai-glass-surface, var(--nai-panel-solid-surface)) !important; }
+  html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :is(.app-sidebar, .workspace-tabbar, .workspace-command-bar, .workspace-sub-bar, .app-mobile-nav, .appearance-surface, .appearance-group, .appearance-reading-surface, .appearance-panel, .settings-dialog, .operation-dialog, .mobile-page-header, .mobile-detail-header, .mobile-detail-footer, .gallery-card-caption) { background-color: var(--nai-glass-surface, var(--nai-panel-solid-surface)) !important; }
   html[data-theme-material='glass'][data-control-style='filled'] :is(input, select, textarea) { background-color: var(--nai-control-surface, var(--nai-panel-solid-surface)) !important; }
 }
 
-/* 此层的 important 声明优先于普通主题覆盖，作品像素与画布保持原样。 */
+/* 此层的 important 声明在 index.css 预置层序中最早声明，优先于 Tailwind 工具层及普通主题覆盖。 */
 @layer theme-accessibility {
 @media (prefers-contrast: more) {
   html[data-design-theme] { --nai-accessible-surface: #fff; --nai-accessible-text: #000; }
   html[data-design-theme].dark { --nai-accessible-surface: #151515; --nai-accessible-text: #fff; }
-  html:root[data-design-theme] :is(.app-sidebar, .workspace-tabbar, .workspace-command-bar, .app-mobile-nav, .settings-navigation, .settings-dialog, .operation-dialog, .appearance-panel, .appearance-group, .appearance-reading-surface, .mobile-sheet, .chain-editor-main, .chain-editor-preview) {
+  html:root[data-design-theme] :is(.app-sidebar, .workspace-tabbar, .workspace-command-bar, .workspace-sub-bar, .app-mobile-nav, .settings-navigation, .settings-dialog, .operation-dialog, .appearance-surface, .appearance-panel, .appearance-group, .appearance-reading-surface, .mobile-sheet, .mobile-page-header, .mobile-detail-header, .mobile-detail-footer, .lab-editor-surface .lab-module-section, .gallery-card-caption, .chain-editor-main, .chain-editor-preview) {
     background-color: var(--nai-accessible-surface) !important;
     background-image: none !important;
     color: var(--nai-accessible-text) !important;
@@ -765,7 +794,7 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
       appearance: auto !important;
     }
   }
-  html:root[data-design-theme] :is(.app-sidebar, .workspace-tabbar, .workspace-command-bar, .app-mobile-nav, .settings-navigation, .settings-dialog, .operation-dialog, .appearance-panel, .appearance-group, .appearance-reading-surface, .mobile-sheet, .chain-editor-main, .chain-editor-preview) {
+  html:root[data-design-theme] :is(.app-sidebar, .workspace-tabbar, .workspace-command-bar, .workspace-sub-bar, .app-mobile-nav, .settings-navigation, .settings-dialog, .operation-dialog, .appearance-surface, .appearance-panel, .appearance-group, .appearance-reading-surface, .mobile-sheet, .mobile-page-header, .mobile-detail-header, .mobile-detail-footer, .lab-editor-surface .lab-module-section, .gallery-card-caption, .chain-editor-main, .chain-editor-preview) {
     background: Canvas !important; color: CanvasText !important;
     border: 1px solid CanvasText !important;
     -webkit-backdrop-filter: none !important; backdrop-filter: none !important;

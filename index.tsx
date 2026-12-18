@@ -21,8 +21,7 @@ restoreAppearancePreferences();
 restoreFloatingControlSize();
 initThemeLight();
 restoreUpdateDrafts();
-// 门禁和错误边界在 App 外层，系统变化时仍需更新；App 挂载后继续管理即时修改。
-window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', restoreAppearancePreferences);
+// 系统明暗变化由 App.tsx 中的监听器统一管理并负责卸载清理，避免双监听重复覆盖。
 restoreRememberedNaiKey();
 const root = ReactDOM.createRoot(rootElement);
 root.render(

@@ -1,4 +1,6 @@
 
+/* 提前声明无障碍层，确保其 !important 在 CSS 级联第 5 版中优先于 Tailwind 工具层及普通覆盖。 */
+@layer theme-accessibility;
 @import "tailwindcss";
 @import "./components/themeDetails.css";
 @import "./components/operationDialog.css";
@@ -475,7 +477,7 @@ html[data-design-theme='nai-atelier'] {
   --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Segoe UI", "Microsoft YaHei UI", sans-serif;
   --nai-canvas: #eef1f7;
   --nai-sidebar-surface: #fbfcff;
-  --nai-toolbar-surface: rgb(255 255 255 / 0.92);
+  --nai-toolbar-surface: #ffffff;
   --nai-panel-surface: #ffffff;
   --nai-panel-solid-surface: #ffffff;
   --nai-panel-border: rgb(180 188 207 / 0.56);
@@ -529,7 +531,7 @@ html[data-design-theme='nai-atelier'] {
 html[data-design-theme='nai-atelier'].dark {
   --nai-canvas: #0d0f14;
   --nai-sidebar-surface: #12151c;
-  --nai-toolbar-surface: rgb(18 21 28 / 0.88);
+  --nai-toolbar-surface: #12151c;
   --nai-panel-surface: #171b24;
   --nai-panel-solid-surface: #171b24;
   --nai-panel-border: rgb(255 255 255 / 0.08);
@@ -989,6 +991,7 @@ html[data-design-theme='nai-atelier'].dark .app-sidebar {
 html[data-design-theme='nai-atelier'] .workspace-command-bar,
 html[data-design-theme='nai-atelier'] .app-mobile-nav {
   background-color: var(--nai-toolbar-surface) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(125%);
   backdrop-filter: blur(18px) saturate(125%);
 }
 
@@ -1025,8 +1028,7 @@ html[data-surfaces='translucent'].dark {
   --nai-panel-surface: rgb(23 27 36 / 0.85);
 }
 
-/* 非玻璃材质侧栏背后无流动内容，取消无意义的 backdrop-filter 以保留 Windows ClearType 锐利字形。 */
-html[data-surfaces='translucent']:is([data-theme-material='glass'], [data-theme-material='frosted']) .app-sidebar,
+/* 侧栏背后无流动内容，全材质取消无意义的 backdrop-filter 以保留 Windows ClearType 锐利字形。 */
 html[data-surfaces='translucent'] .settings-dialog,
 html[data-surfaces='translucent'] .settings-navigation,
 html[data-surfaces='translucent'] .operation-dialog,
@@ -1035,6 +1037,7 @@ html[data-surfaces='translucent'] .mobile-page-header,
 html[data-surfaces='translucent'] .mobile-detail-header,
 html[data-surfaces='translucent'] .mobile-detail-footer,
 html[data-surfaces='translucent'] .appearance-panel {
+  -webkit-backdrop-filter: blur(22px) saturate(130%);
   backdrop-filter: blur(22px) saturate(130%);
 }
 
