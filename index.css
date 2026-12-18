@@ -1388,6 +1388,12 @@ html:root[data-design-theme='nai-atelier']:not([data-theme-material='glass']):no
   contain-intrinsic-size: auto 320px;
 }
 
+/* 回收站列表行级离屏跳过布局与绘制，降低长列表滚动开销。 */
+.recycle-bin-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 122px;
+}
+
 @media (min-width: 1024px) {
 .agent-panel-docked {
   --agent-docked-width: min(var(--agent-panel-width, 520px), calc(100vw - 40rem));
