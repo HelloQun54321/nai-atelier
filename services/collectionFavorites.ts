@@ -238,6 +238,10 @@ function computeAitagDetailCacheKey(detail: AitagWorkDetail): string {
 }
 
 async function loadImageFavorites(user: User, chainSnapshot?: readonly PromptChain[]) {
+  const scope = ownerKey(user);
+  const fetchAitagFavorites = () => (typeof api.getWithEtag === 'function'
+    ? api.getWithEtag('/aitag/favorites', { scope })
+    : api.get('/aitag/favorites'));
   const [history, details, legacyChains] = await Promise.all([
     (async () => {
       const result: LocalGenItem[] = [];
@@ -260,7 +264,7 @@ async function loadImageFavorites(user: User, chainSnapshot?: readonly PromptCha
         }
       }
     })(),
-    api.get('/aitag/favorites').catch((cause: unknown) => {
+    fetchAitagFavorites().catch((cause: unknown) => {
       // 独立手机的旧运行时尚无此只读入口，已保存收藏仍可继续使用。
       if (cause instanceof ApiError && cause.status === 404) return [];
       throw cause;
@@ -296,7 +300,10 @@ export async function loadCollection(user?: User, chainSnapshot?: readonly Promp
   loadingUsesChainSnapshot = chainSnapshot !== undefined;
   loading = (async () => {
     const startedAt = revision;
-    const [stored, { favorites, parsed }] = await Promise.all([api.get('/inspirations') as Promise<Inspiration[]>, loadImageFavorites(requestUser, chainSnapshot)]);
+    const fetchInspirations = () => (typeof api.getWithEtag === 'function'
+      ? api.getWithEtag('/inspirations', { scope: key })
+      : api.get('/inspirations')) as Promise<Inspiration[]>;
+    const [stored, { favorites, parsed }] = await Promise.all([fetchInspirations(), loadImageFavorites(requestUser, chainSnapshot)]);
     if (requestedOwner !== key) return [];
     if (revision !== startedAt) return items;
     owner = requestUser;

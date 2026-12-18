@@ -574,7 +574,7 @@ const App = () => {
   }, []);
 
   // Agent 事件桥接：导航实现在下方定义，经 ref 接入以保持监听只注册一次。
-  const handleNavigateRef = useRef<(view: ViewState, id?: string, options?: { externalImport?: boolean; refreshData?: boolean }) => Promise<void>>(async () => {});
+  const handleNavigateRef = useRef<(view: ViewState, id?: string, options?: { externalImport?: boolean; refreshData?: boolean; skipDirtyGuard?: boolean }) => Promise<void>>(async () => {});
   useEffect(() => {
     const applyPreferences = (event: Event) => {
       const detail = (event as CustomEvent).detail || {};
@@ -1173,9 +1173,9 @@ const App = () => {
     setTabsState(prev => reorderTabInState(prev, fromTabId, toTabId));
   });
 
-  const handleNavigate = useCommittedCallback(async (newView: ViewState, id?: string, options: { externalImport?: boolean; refreshData?: boolean } = {}) => {
+  const handleNavigate = useCommittedCallback(async (newView: ViewState, id?: string, options: { externalImport?: boolean; refreshData?: boolean; skipDirtyGuard?: boolean } = {}) => {
     // 手机端没有多标签保活，离开未保存编辑页时仍弹确认；桌面端编辑页保活在顶栏，切页不打断。
-    if (!desktopTabsEnabled && view === 'edit' && selectedId && dirtyEditIds[selectedId]) {
+    if (!options.skipDirtyGuard && !desktopTabsEnabled && view === 'edit' && selectedId && dirtyEditIds[selectedId]) {
       const ok = await confirmCloseEditChain(selectedId);
       if (!ok) return;
     }
@@ -1424,17 +1424,89 @@ const App = () => {
     return true;
   };
 
+  const prependCreatedChain = useCommittedCallback((saved: PromptChain) => {
+    recentCreatedChainsRef.current.set(saved.id, { chain: saved, revision: ++chainCreateRevisionRef.current });
+    setChains(current => [saved, ...current.filter(item => item.id !== saved.id)]);
+    setLastChainFetch(prev => (prev > 0 ? Date.now() : 0));
+  });
+
+  // 按服务端回执或本地已知字段增量更新单条/多条链，避免单次保存触发全量重拉。
+  const patchChainsInState = useCommittedCallback((
+    patches: Array<{
+      id: string;
+      updates: Partial<PromptChain>;
+      serverMeta?: { updatedAt?: number | null; previewImage?: string | null; params?: PromptChain['params']; tags?: string[] } | void;
+    }>,
+  ): boolean => {
+    if (!patches.length) return true;
+    const byId = new Map(patches.map(patch => [patch.id, patch]));
+    const existingIds = new Set(chains.map(chain => chain.id));
+    let allFound = true;
+    for (const id of byId.keys()) {
+      if (!existingIds.has(id)) {
+        allFound = false;
+        break;
+      }
+    }
+    setChains(current => {
+      const updated: PromptChain[] = [];
+      const rest: PromptChain[] = [];
+      for (const chain of current) {
+        const patch = byId.get(chain.id);
+        if (!patch) {
+          rest.push(chain);
+          continue;
+        }
+        const meta = patch.serverMeta;
+        const nextPreview = meta && meta.previewImage !== undefined
+          ? (meta.previewImage ?? undefined)
+          : patch.updates.previewImage !== undefined
+            ? (patch.updates.previewImage && patch.updates.previewImage.startsWith('blob:') ? chain.previewImage : patch.updates.previewImage)
+            : chain.previewImage;
+        const nextTags = meta && meta.tags !== undefined
+          ? meta.tags
+          : patch.updates.tags !== undefined
+            ? patch.updates.tags
+            : chain.tags;
+        const nextParams = meta && meta.params !== undefined
+          ? meta.params
+          : patch.updates.params !== undefined
+            ? patch.updates.params
+            : chain.params;
+        const nextUpdatedAt = meta && meta.updatedAt != null
+          ? meta.updatedAt
+          : Math.max(Number(chain.updatedAt || 0) + 1, Date.now());
+        const next: PromptChain = {
+          ...chain,
+          ...patch.updates,
+          previewImage: nextPreview,
+          tags: nextTags,
+          params: nextParams,
+          updatedAt: nextUpdatedAt,
+        };
+        const recent = recentCreatedChainsRef.current.get(chain.id);
+        if (recent) recentCreatedChainsRef.current.set(chain.id, { ...recent, chain: next });
+        updated.push(next);
+      }
+      if (!updated.length) return current;
+      updated.sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
+      return [...updated, ...rest];
+    });
+    return allFound;
+  });
+
   const handleCreateChain = useCommittedCallback(async (name: string, desc: string, type: ChainType, folderId?: string) => {
     setLoading(true);
     try {
-      const newId = await db.createChain(name, desc, undefined, type);
+      const saved = await db.createChainWithData(name, desc, undefined, type);
+      const newId = saved.id;
       if (type === 'style' && folderId) {
         try {
           const folders = readChainFolders(await api.get('/chain-folders', { cache: 'no-store' }));
           await saveChainFolders({ ...folders, assignments: { ...folders.assignments, [newId]: [folderId] } });
         } catch { notify('风格串已创建，但设置文件夹失败；请在列表中重新设置', 'error'); }
       }
-      await refreshData(true);
+      prependCreatedChain(saved);
       handleNavigate('edit', newId);
     } catch (e) {
       console.error('创建风格串失败', e);
@@ -1448,9 +1520,7 @@ const App = () => {
     const saved = creationId
       ? await db.createChainWithData(name, description, data, type, creationId)
       : await db.createChainWithData(name, description, data, type);
-    recentCreatedChainsRef.current.set(saved.id, { chain: saved, revision: ++chainCreateRevisionRef.current });
-    setChains(current => [saved, ...current.filter(item => item.id !== saved.id)]);
-    setLastChainFetch(0);
+    prependCreatedChain(saved);
     return saved.id;
   });
 
@@ -1463,7 +1533,8 @@ const App = () => {
     const isFromPlayground = isPlaygroundChainId(chain.id);
     const name = chain.name + (isFromPlayground ? '' : ' (Fork)');
     try {
-      const newId = await db.createChain(name, chain.description, chain, finalType); // Persist type on fork
+      const saved = await db.createChainWithData(name, chain.description, chain, finalType); // Persist type on fork
+      const newId = saved.id;
       const linkedIds = options?.linkImageIds?.filter(Boolean) || [];
       let linkedCount = 0;
       if (finalType === 'style' && linkedIds.length > 0) {
@@ -1474,7 +1545,7 @@ const App = () => {
           console.warn('归并试跑图到新建风格串失败:', linkError);
         }
       }
-      await refreshData(true);
+      prependCreatedChain(saved);
       if (isFromPlayground && finalType === 'style') {
         const sourceDraftId = options?.sourceDraftId || chain.id;
         const sourceTabId = makePlaygroundTabId(sourceDraftId);
@@ -1510,7 +1581,7 @@ const App = () => {
           return next;
         });
       }
-      void handleNavigate(targetView, undefined, { refreshData: false });
+      void handleNavigate(targetView, undefined, { refreshData: false, skipDirtyGuard: true });
     } catch (e) {
       console.error('Fork 风格串失败', e);
       throw e;
@@ -1544,10 +1615,7 @@ const App = () => {
 
   const handleSaveCharacterToLibrary = useCommittedCallback(async (chain: PromptChain) => {
     const saved = await db.createChainWithData(chain.name, chain.description, chain, 'character');
-    recentCreatedChainsRef.current.set(saved.id, { chain: saved, revision: ++chainCreateRevisionRef.current });
-    setChains(current => [saved, ...current.filter(item => item.id !== saved.id)]);
-    setLastChainFetch(0);
-    await refreshData(true);
+    prependCreatedChain(saved);
   });
 
   const handleUpdateChain = useCommittedCallback(async (id: string, updates: Partial<PromptChain>) => {
@@ -1558,17 +1626,23 @@ const App = () => {
         && typeof updates.name === 'string'
         && updates.name.trim()
         && updates.name.trim() !== existing.name;
-      await db.updateChain(id, updates);
+      const serverMeta = await db.updateChain(id, updates);
+      const patches: Array<{ id: string; updates: Partial<PromptChain>; serverMeta?: typeof serverMeta }> = [
+        { id, updates, serverMeta },
+      ];
       if (renamedCustomCharacter) {
         const from = existing!.name;
         const to = updates.name!.trim();
         for (const patch of promptLibraryCategoryUpdates(chains, from, to)) {
           if (patch.id === id) continue;
-          await db.updateChain(patch.id, { tags: patch.tags });
+          const patchMeta = await db.updateChain(patch.id, { tags: patch.tags });
+          patches.push({ id: patch.id, updates: { tags: patch.tags }, serverMeta: patchMeta });
         }
         setLibraryCategoryChange(previous => ({ from, to, token: (previous?.token || 0) + 1 }));
       }
-      await refreshData(true);
+      const patchedAll = patchChainsInState(patches);
+      // 本地缺少目标条目时回退一次条件刷新，确保列表状态一致。
+      if (!patchedAll) await refreshData(true);
     } catch (e) {
       console.error('保存风格串失败', e);
       throw e;
@@ -1683,14 +1757,15 @@ const App = () => {
       .map(id => chains.find(chain => chain.id === id))
       .filter((chain): chain is PromptChain => Boolean(chain));
     if (!targets.length) return;
-    let moved = 0;
+    const patches: Array<{ id: string; updates: Partial<PromptChain>; serverMeta?: Awaited<ReturnType<typeof db.updateChain>> }> = [];
     for (const chain of targets) {
-      await db.updateChain(chain.id, buildDirectoryMoveUpdates(chain, [targetDirectoryId], libraryDirectories));
-      moved++;
+      const updates = buildDirectoryMoveUpdates(chain, [targetDirectoryId], libraryDirectories);
+      const serverMeta = await db.updateChain(chain.id, updates);
+      patches.push({ id: chain.id, updates, serverMeta });
     }
-    await refreshData(true);
+    if (!patchChainsInState(patches)) await refreshData(true);
     const folderName = getPromptLibraryDirectoryPath(libraryDirectories, targetDirectoryId).map(node => node.name).join(' / ') || targetDirectoryId;
-    notify(t('已移动 {0} 条到「{1}」', [moved, folderName]));
+    notify(t('已移动 {0} 条到「{1}」', [patches.length, folderName]));
   };
 
   const handleBatchUpdateLibraryDirectories = async (ids: string[], changes: Record<string, boolean>) => {
@@ -1699,15 +1774,18 @@ const App = () => {
       .map(id => chains.find(chain => chain.id === id))
       .filter((chain): chain is PromptChain => Boolean(chain));
     if (!targets.length) return;
+    const patches: Array<{ id: string; updates: Partial<PromptChain>; serverMeta?: Awaited<ReturnType<typeof db.updateChain>> }> = [];
     for (const chain of targets) {
       const next = new Set(getPromptLibraryEntryDirectoryIds(chain, libraryDirectories));
       for (const [dirId, checked] of Object.entries(changes)) {
         if (checked) next.add(dirId);
         else next.delete(dirId);
       }
-      await db.updateChain(chain.id, buildDirectoryMoveUpdates(chain, [...next], libraryDirectories));
+      const updates = buildDirectoryMoveUpdates(chain, [...next], libraryDirectories);
+      const serverMeta = await db.updateChain(chain.id, updates);
+      patches.push({ id: chain.id, updates, serverMeta });
     }
-    await refreshData(true);
+    if (!patchChainsInState(patches)) await refreshData(true);
     notify(t('已保存'));
   };
 
@@ -1717,10 +1795,13 @@ const App = () => {
       .filter((chain): chain is PromptChain => Boolean(chain))
       .filter(chain => !isPromptLibraryCharacterProjection(chain));
     if (!targets.length) return;
+    const patches: Array<{ id: string; updates: Partial<PromptChain>; serverMeta?: Awaited<ReturnType<typeof db.updateChain>> }> = [];
     for (const chain of targets) {
-      await db.updateChain(chain.id, { tags: replaceCustomChainTags(chain.tags, tags) });
+      const updates = { tags: replaceCustomChainTags(chain.tags, tags) };
+      const serverMeta = await db.updateChain(chain.id, updates);
+      patches.push({ id: chain.id, updates, serverMeta });
     }
-    await refreshData(true);
+    if (!patchChainsInState(patches)) await refreshData(true);
     notify(t('标签已更新'));
   };
 
@@ -2055,8 +2136,9 @@ const App = () => {
           chains={chains}
           onCreateArtistChain={handleCreateChainFromAitag}
           onSetChainCover={async (chainId, imageUrl) => {
-            await db.updateChain(chainId, { previewImage: imageUrl });
-            await refreshData(true);
+            const updates = { previewImage: imageUrl };
+            const serverMeta = await db.updateChain(chainId, updates);
+            if (!patchChainsInState([{ id: chainId, updates, serverMeta }])) await refreshData(true);
           }}
         />;
       case 'footprint':

@@ -3,6 +3,23 @@
 import { json, error, addColumnIfMissing, clampInt, sleep, type D1Database, type Env, type RouteContext } from './types';
 import { buildAitagFirstImageMeta as buildAitagFirstImageMetaCore } from '../../services/aitagMetadataCore';
 
+/** 比较 If-None-Match 请求头（支持弱标签 W/、多值列表与 *）是否命中当前 ETag。 */
+export function matchesIfNoneMatch(headerValue: string | null | undefined, etag: string): boolean {
+  if (!headerValue || !etag) return false;
+  const normalize = (value: string) => value.trim().replace(/^W\//i, '');
+  const target = normalize(etag);
+  return headerValue.split(',').some(part => {
+    const token = normalize(part);
+    return token === '*' || token === target;
+  });
+}
+
+function buildAitagFavoritesEtag(rowCount: number, minId: number, maxId: number, maxFav: number, maxUpd: number, maxFi: number, maxDet: number) {
+  return rowCount === 0
+    ? 'W/"aitag-fav-0"'
+    : `W/"aitag-fav-${rowCount}-${minId}-${maxId}-${maxFav}-${maxUpd}-${maxFi}-${maxDet}"`;
+}
+
 const AITAG_BASE_URL = 'https://aitag.win';
 const AITAG_IMAGE_BASE_URL = 'https://ai-img.10118899.xyz/';
 const AITAG_MIN_PAGE_SIZE = 60;
@@ -577,6 +594,7 @@ export async function ensureAitagCacheSchema(db: D1Database) {
   await db.prepare('CREATE INDEX IF NOT EXISTS idx_aitag_works_fav_only ON aitag_works(favorite_at DESC) WHERE is_favorite = 1').run();
   await db.prepare('CREATE INDEX IF NOT EXISTS idx_aitag_works_user_id ON aitag_works(user_id)').run();
   await db.prepare('CREATE INDEX IF NOT EXISTS idx_aitag_details_cached_at ON aitag_work_details(cached_at)').run();
+  await db.prepare('CREATE INDEX IF NOT EXISTS idx_aitag_details_updated_at ON aitag_work_details(updated_at)').run();
 }
 
 async function cacheAitagWorks(
@@ -1142,18 +1160,25 @@ function stripAitagFirstImageAiJson(firstImage: any) {
 }
 
 function mapAitagWorkRow(row: any) {
+  return mapAitagWorkRowWithDetail(row);
+}
+
+/** 供已解析 detail_json 的调用方复用结果，避免对大 JSON 重复解析两次。 */
+function mapAitagWorkRowWithDetail(row: any, preParsedDetail?: any) {
   let parsed: any = null;
   let firstImage: any = null;
-  let detail: any = null;
+  let detail: any = preParsedDetail === undefined ? null : preParsedDetail;
   try {
     parsed = row.raw_json ? JSON.parse(row.raw_json) : null;
   } catch {}
   try {
     firstImage = row.first_image_json ? JSON.parse(row.first_image_json) : null;
   } catch {}
-  try {
-    detail = row.detail_json ? JSON.parse(row.detail_json) : null;
-  } catch {}
+  if (preParsedDetail === undefined && row.detail_json) {
+    try {
+      detail = JSON.parse(row.detail_json);
+    } catch {}
+  }
   // 列表类查询只回传图片张数（整份详情平均 144 KB），收藏等仍带 detail_json 的旧路径照常解析。
   const detailImageCount = detail ? getAitagDetailImages(detail).length : Number(row.detail_image_count ?? 0);
   const detailCacheInfo = detail
@@ -1678,21 +1703,76 @@ export async function handleAitagRoute(ctx: RouteContext): Promise<Response | nu
   }
 
   if (path === '/api/aitag/favorites' && method === 'GET') {
-    const rows = await db.prepare(`SELECT w.*, d.detail_json FROM aitag_works w
+    const isMissingAitagTable = (cause: unknown) => /no such table: aitag_(works|work_details)\b/i.test(String(cause));
+    const ifNoneMatch = request.headers.get('If-None-Match');
+    if (ifNoneMatch) {
+      const meta = await db.prepare(`SELECT
+          COUNT(*) AS row_count,
+          COALESCE(MIN(w.id), 0) AS min_id,
+          COALESCE(MAX(w.id), 0) AS max_id,
+          COALESCE(MAX(COALESCE(w.favorite_at, 0)), 0) AS max_fav,
+          COALESCE(MAX(COALESCE(w.updated_at, 0)), 0) AS max_upd,
+          COALESCE(MAX(COALESCE(w.first_image_cached_at, 0)), 0) AS max_fi,
+          COALESCE((SELECT MAX(updated_at) FROM aitag_work_details), 0) AS max_det
+        FROM aitag_works w
+        WHERE w.is_favorite = 1`).first<any>().catch((cause: unknown) => {
+          if (isMissingAitagTable(cause)) return { row_count: 0, min_id: 0, max_id: 0, max_fav: 0, max_upd: 0, max_fi: 0, max_det: 0 };
+          throw cause;
+        });
+      if (meta) {
+        const metaEtag = buildAitagFavoritesEtag(
+          Number(meta.row_count || 0),
+          Number(meta.min_id || 0),
+          Number(meta.max_id || 0),
+          Number(meta.max_fav || 0),
+          Number(meta.max_upd || 0),
+          Number(meta.max_fi || 0),
+          Number(meta.max_det || 0),
+        );
+        if (matchesIfNoneMatch(ifNoneMatch, metaEtag)) {
+          return new Response(null, { status: 304, headers: { ETag: metaEtag, 'Cache-Control': 'no-store' } });
+        }
+      }
+    }
+    const rows = await db.prepare(`SELECT w.*, d.detail_json,
+        COALESCE((SELECT MAX(updated_at) FROM aitag_work_details), 0) AS max_detail_updated_at
+      FROM aitag_works w
       LEFT JOIN aitag_work_details d ON d.work_id = w.id
       WHERE w.is_favorite = 1 ORDER BY w.favorite_at DESC`).all<any>().catch((cause: unknown) => {
         // 尚未使用 AITag 的旧库没有缓存表，读取收藏不应触发建表检查。
-        if (/no such table: aitag_(works|work_details)\b/i.test(String(cause))) return { results: [] };
+        if (isMissingAitagTable(cause)) return { results: [] };
         throw cause;
       });
     const seen = new Set<number>();
     const details: any[] = [];
+    let minId = Infinity;
+    let maxId = -Infinity;
+    let maxFav = 0;
+    let maxUpd = 0;
+    let maxFi = 0;
+    let maxDet = 0;
     for (const row of rows.results) {
+      const numericId = Number(row.id);
+      if (Number.isFinite(numericId)) {
+        if (numericId < minId) minId = numericId;
+        if (numericId > maxId) maxId = numericId;
+      }
+      const favAt = Number(row.favorite_at || 0);
+      if (favAt > maxFav) maxFav = favAt;
+      const updAt = Number(row.updated_at || 0);
+      if (updAt > maxUpd) maxUpd = updAt;
+      const fiAt = Number(row.first_image_cached_at || 0);
+      if (fiAt > maxFi) maxFi = fiAt;
+      const detAt = Number(row.max_detail_updated_at || 0);
+      if (detAt > maxDet) maxDet = detAt;
       if (seen.has(row.id)) continue;
       seen.add(row.id);
-      const work = mapAitagWorkRow(row);
-      let detail: any;
-      try { detail = JSON.parse(row.detail_json || 'null'); } catch { /* 使用已缓存首图。 */ }
+      // 仅对去重后的作品解析一次 detail_json，避免在 mapAitagWorkRow 内外重复解析大 JSON。
+      let detail: any = null;
+      if (row.detail_json) {
+        try { detail = JSON.parse(row.detail_json); } catch { /* 使用已缓存首图。 */ }
+      }
+      const work = mapAitagWorkRowWithDetail(row, detail);
       if (detail?._detailR2Key) {
         const hydrated = await hydrateAitagDetailFromR2(env, detail);
         if (hydrated) detail = hydrated;
@@ -1701,7 +1781,17 @@ export async function handleAitagRoute(ctx: RouteContext): Promise<Response | nu
       const first = work.firstImage || work.first_image;
       details.push({ work, images: images.length ? images : first ? [first] : [] });
     }
-    return json(details, 200, { 'Cache-Control': 'no-store' });
+    const rowCount = rows.results.length;
+    const etag = buildAitagFavoritesEtag(
+      rowCount,
+      rowCount && Number.isFinite(minId) ? minId : 0,
+      rowCount && Number.isFinite(maxId) ? maxId : 0,
+      maxFav,
+      maxUpd,
+      maxFi,
+      rowCount ? maxDet : 0,
+    );
+    return json(details, 200, { 'Cache-Control': 'no-store', ETag: etag });
   }
 
   const favoriteMatch = path.match(/^\/api\/aitag\/work\/(\d+)\/favorite$/);

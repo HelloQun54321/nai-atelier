@@ -8,6 +8,7 @@ import { ensureArtistChainUsage, readArtistChainCounts } from './artistChainUsag
 import { json, error, addColumnIfMissing, clampInt, parseStoredJson, MAX_MANAGED_IMAGE_BYTES, type D1Database, type D1Result, type Env, type RouteContext } from './types';
 import { parseImageData, parseUploadedImage, exactArrayBuffer, ensureVibeSchema, ensureCharacterReferenceSchema } from './vibeRoutes';
 import { deleteR2File, deleteR2Files, processImageUpload } from './settingsRoutes';
+import { matchesIfNoneMatch } from './aitagRoutes';
 import { normalizeChainTags } from '../../services/chainTags';
 import { shuffleHistoryIds } from '../../services/historyBrowse';
 import { applyCollectionBoardUpdates, getCollectionBoardIds, normalizeCollectionTagNames } from '../../services/inspirationUtils';
@@ -107,6 +108,7 @@ async function initializeInspirationSchema(db: D1Database) {
   await db.prepare('CREATE INDEX IF NOT EXISTS idx_inspirations_image_url ON inspirations(image_url)').run();
   await db.prepare('CREATE INDEX IF NOT EXISTS idx_inspirations_source_url ON inspirations(source_url)').run();
   await db.prepare('CREATE INDEX IF NOT EXISTS idx_inspirations_source_type_id ON inspirations(source_type, source_id)').run();
+  await db.prepare('CREATE INDEX IF NOT EXISTS idx_inspirations_updated_created ON inspirations(updated_at DESC, created_at DESC)').run();
   await db.prepare('CREATE INDEX IF NOT EXISTS idx_inspiration_boards_sort ON inspiration_boards(user_id, sort_order, created_at)').run();
 }
 
@@ -947,7 +949,7 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
       const ids = [...new Set(body.ids as string[])];
       if (!ids.length) return json({ items: [] });
       const pages = await Promise.all([ids.slice(0, 99), ids.slice(99)].filter(page => page.length).map(page =>
-        db.prepare(`SELECT * FROM local_generation_history WHERE user_id = ? AND id IN (${page.map(() => '?').join(',')})`)
+        db.prepare(`SELECT id, is_favorite, favorite_at, prompt, negative_prompt, params, base_prompt, subject_prompt, modules, structure_version, source_chain_id, source_chain_name, source_chain_type, external_source, external_id, created_at FROM local_generation_history WHERE user_id = ? AND id IN (${page.map(() => '?').join(',')})`)
           .bind(currentUser.id, ...page).all<any>(),
       ));
       const rows = new Map(pages.flatMap(result => result.results).map(row => [row.id, mapLocalHistoryRow(row)]));
@@ -1518,10 +1520,42 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
     const sourceType = url.searchParams.get('sourceType');
     const sourceId = url.searchParams.get('sourceId');
     if ((url.searchParams.has('sourceType') || url.searchParams.has('sourceId')) && (!['pixiv', 'danbooru'].includes(sourceType || '') || !sourceId || sourceId.length > 100)) return error('无效的图片来源', 400);
-    const result = sourceType && sourceId
-      ? await db.prepare('SELECT * FROM inspirations WHERE user_id = ? AND source_type = ? AND source_id = ? ORDER BY is_pinned DESC, created_at DESC').bind(currentUser.id, sourceType, sourceId).all<any>()
-      : await db.prepare('SELECT * FROM inspirations ORDER BY is_pinned DESC, created_at DESC').all<any>();
-    return json(result.results.map(mapInspirationRow));
+    if (sourceType && sourceId) {
+      const result = await db.prepare('SELECT * FROM inspirations WHERE user_id = ? AND source_type = ? AND source_id = ? ORDER BY is_pinned DESC, created_at DESC').bind(currentUser.id, sourceType, sourceId).all<any>();
+      return json(result.results.map(mapInspirationRow));
+    }
+    const ETAG_MOD = 1_000_000_007;
+    const buildInspirationsEtag = (count: number, maxUpdatedAt: number, maxCreatedAt: number, sumTsMod: number) =>
+      `W/"inspirations-${count}-${maxUpdatedAt}-${maxCreatedAt}-${sumTsMod}"`;
+    const ifNoneMatch = request.headers.get('If-None-Match');
+    if (ifNoneMatch) {
+      const meta = await db.prepare(`SELECT
+          COUNT(*) AS cnt,
+          COALESCE(MAX(COALESCE(updated_at, 0)), 0) AS max_u,
+          COALESCE(MAX(COALESCE(created_at, 0)), 0) AS max_c,
+          COALESCE(SUM(COALESCE(COALESCE(updated_at, created_at), 0) % ${ETAG_MOD}), 0) AS sum_t
+        FROM inspirations`).first<{ cnt: number; max_u: number; max_c: number; sum_t: number }>();
+      if (meta) {
+        const metaEtag = buildInspirationsEtag(Number(meta.cnt || 0), Number(meta.max_u || 0), Number(meta.max_c || 0), Number(meta.sum_t || 0));
+        if (matchesIfNoneMatch(ifNoneMatch, metaEtag)) {
+          return new Response(null, { status: 304, headers: { ETag: metaEtag, 'Cache-Control': 'no-store' } });
+        }
+      }
+    }
+    const result = await db.prepare('SELECT * FROM inspirations ORDER BY is_pinned DESC, created_at DESC').all<any>();
+    let maxUpdatedAt = 0;
+    let maxCreatedAt = 0;
+    let sumTsMod = 0;
+    const items = result.results.map((row: any) => {
+      const upd = Math.trunc(Number(row.updated_at || 0));
+      const crt = Math.trunc(Number(row.created_at || 0));
+      if (upd > maxUpdatedAt) maxUpdatedAt = upd;
+      if (crt > maxCreatedAt) maxCreatedAt = crt;
+      sumTsMod += Math.trunc(Number(row.updated_at ?? row.created_at ?? 0)) % ETAG_MOD;
+      return mapInspirationRow(row);
+    });
+    const etag = buildInspirationsEtag(result.results.length, maxUpdatedAt, maxCreatedAt, sumTsMod);
+    return json(items, 200, { ETag: etag, 'Cache-Control': 'no-store' });
   }
   if (path === '/api/inspirations' && method === 'POST') {
     if (currentUser.role === 'guest') return error('Forbidden', 403);

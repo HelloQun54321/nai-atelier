@@ -131,8 +131,8 @@ export async function syncPromptLibraryCover(db: D1Database, chainIds: unknown[]
         WHERE l.chain_id = ? AND COALESCE(h.image_key, '') <> ''
         ORDER BY h.created_at ASC, h.id ASC LIMIT 1`).bind(chainId).first<{ image_key: string }>();
       if (!first?.image_key) continue;
-      await db.prepare(`UPDATE chains SET preview_image = ?
-        WHERE id = ? AND COALESCE(TRIM(preview_image), '') = ''`).bind(`/api/assets/${encodeURIComponent(first.image_key)}`, chainId).run();
+      await db.prepare(`UPDATE chains SET preview_image = ?, updated_at = MAX(COALESCE(updated_at, 0) + 1, ?)
+        WHERE id = ? AND COALESCE(TRIM(preview_image), '') = ''`).bind(`/api/assets/${encodeURIComponent(first.image_key)}`, Date.now(), chainId).run();
       updated += 1;
     } catch (cause) {
       console.error('提示词库自动封面写入失败', cause);
