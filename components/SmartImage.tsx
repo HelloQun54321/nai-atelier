@@ -2,7 +2,7 @@ import { t, useLanguage } from '../services/i18n';
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { isSidebarTransitioning, subscribeSidebarTransition } from '../services/sidebarTransition';
 import { findScrollRootFast, observeIntersection, observeResize } from '../services/sharedObservers';
-import { isDocumentScrolling, subscribeScrollActivity } from '../services/scrollActivity';
+import { isFastScrolling, subscribeFastScroll } from '../services/scrollActivity';
 import {
   clearImagePreloadCache,
   forgetLoadedDisplayUrl,
@@ -283,7 +283,8 @@ export const SmartImage: React.FC<SmartImageProps> = React.memo(({
       if (latest.isIntersecting) {
         inPreloadZone = true;
         if (activatedSrcRef.current === src) return;
-        if (!isDocumentScrolling()) {
+        // 仅在高速甩屏时延迟激活；中键匀速自动滚动与正常浏览 0 延迟立刻预加载，避免卡片滚进视口后才高度变化。
+        if (!isFastScrolling()) {
           activateNow();
           return;
         }
@@ -303,7 +304,7 @@ export const SmartImage: React.FC<SmartImageProps> = React.memo(({
         setActivatedSrc('');
       }
     });
-    const unsubscribeScroll = subscribeScrollActivity(active => {
+    const unsubscribeScroll = subscribeFastScroll(active => {
       if (!active && inPreloadZone && activatedSrcRef.current !== src) {
         activateNow();
       }
@@ -366,7 +367,7 @@ export const SmartImage: React.FC<SmartImageProps> = React.memo(({
       if (latest.isIntersecting) {
         inUpgradeZone = true;
         if (upgradeActivatedSrcRef.current === upgradeTarget) return;
-        if (!isDocumentScrolling()) {
+        if (!isFastScrolling()) {
           activateNow();
           return;
         }
@@ -385,7 +386,7 @@ export const SmartImage: React.FC<SmartImageProps> = React.memo(({
         setUpgradeActivatedSrc('');
       }
     });
-    const unsubscribeScroll = subscribeScrollActivity(active => {
+    const unsubscribeScroll = subscribeFastScroll(active => {
       if (!active && inUpgradeZone && upgradeActivatedSrcRef.current !== upgradeTarget) {
         activateNow();
       }

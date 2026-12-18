@@ -1,6 +1,7 @@
 import { Fragment, ReactNode, RefObject, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { isSidebarTransitioning, subscribeSidebarTransition } from '../services/sidebarTransition';
+import { isDocumentScrolling } from '../services/scrollActivity';
 import { findScrollRootFast, observeResize, subscribeWindowEvent } from '../services/sharedObservers';
 import { ImageActivityContext } from './SmartImage';
 import { notifyGalleryLoadMoreRoot } from './useGalleryLoadMore';
@@ -719,13 +720,14 @@ export const ShortestColumnMasonry = <T,>({
       return heights.get(key)!;
     };
     let retained = previous;
-    // 尺寸返回只整理未浏览的纯尾部，避免插到另一列的可见卡片前面。
-    if (previous.size && keys.length === committed.current.keys.length && columnWidth === committed.current.columnWidth) {
+    // 尺寸返回只整理未浏览的纯尾部，避免插到另一列的可见卡片前面；滚动进行中严禁搬列，防止自动滚动抽搐。
+    if (previous.size && keys.length === committed.current.keys.length && columnWidth === committed.current.columnWidth && !isDocumentScrolling()) {
       const changed = items.map(item => estimate(item, columnWidth)).some((height, index) => height !== committed.current.heights.get(keys[index]));
       const vp = viewportRef.current;
+      const liveScrollTop = vp.root ? vp.root.scrollTop : vp.scrollTop;
       const viewport = !changed ? undefined
         : lastSlicesRef.current && prevMetricsRef.current.length === committed.current.layout.length && vp.viewportHeight > 0
-          ? computeVirtualViewport(committed.current.layout, prevMetricsRef.current, readKey, indices, vp.scrollTop, vp.viewportHeight, vp.containerOffsetTop)
+          ? computeVirtualViewport(committed.current.layout, prevMetricsRef.current, readKey, indices, liveScrollTop, vp.viewportHeight, vp.containerOffsetTop)
           : viewportSnapshotRef.current && viewportSnapshotRef.current.tops.length === usedColumns
             ? { viewedThrough: viewedThrough.current, bottom: viewportSnapshotRef.current.bottom, tops: viewportSnapshotRef.current.tops }
             : undefined;
@@ -781,31 +783,37 @@ export const ShortestColumnMasonry = <T,>({
         if (nextHeight !== base.heights.get(key)) changed = true;
       }
       if (changed) {
-        let retained = stableColumns ? base.placement : new Map<string, number>();
-        if (stableColumns && retained.size > 0) {
-          const vp = viewportRef.current;
-          const viewport = lastSlicesRef.current && prevMetricsRef.current.length === base.layout.length && vp.viewportHeight > 0
-            ? computeVirtualViewport(base.layout, prevMetricsRef.current, readKey, base.indices, vp.scrollTop, vp.viewportHeight, vp.containerOffsetTop)
-            : viewportSnapshotRef.current && viewportSnapshotRef.current.tops.length === usedColumns
-              ? { viewedThrough: viewedThrough.current, bottom: viewportSnapshotRef.current.bottom, tops: viewportSnapshotRef.current.tops }
-              : undefined;
-          if (viewport) {
-            viewedThrough.current = Math.max(viewedThrough.current, viewport.viewedThrough);
-            const prefixHeights = new Array<number>(usedColumns).fill(0);
-            let end = -1;
-            for (; end + 1 < items.length && (end < viewedThrough.current || prefixHeights.some((height, column) => viewport.tops[column] + height < viewport.bottom));) {
-              end++;
-              const column = base.placement.get(base.keys[end])!;
-              prefixHeights[column] += nextHeights.get(base.keys[end])! + gap;
+        // 滚动进行中仅更新高度表、保持已分配列纹丝不动，避免中键自动滚动时在视口边缘搬列引起抽搐。
+        if (stableColumns && isDocumentScrolling()) {
+          computed = { ...base, heights: nextHeights };
+        } else {
+          let retained = stableColumns ? base.placement : new Map<string, number>();
+          if (stableColumns && retained.size > 0) {
+            const vp = viewportRef.current;
+            const liveScrollTop = vp.root ? vp.root.scrollTop : vp.scrollTop;
+            const viewport = lastSlicesRef.current && prevMetricsRef.current.length === base.layout.length && vp.viewportHeight > 0
+              ? computeVirtualViewport(base.layout, prevMetricsRef.current, readKey, base.indices, liveScrollTop, vp.viewportHeight, vp.containerOffsetTop)
+              : viewportSnapshotRef.current && viewportSnapshotRef.current.tops.length === usedColumns
+                ? { viewedThrough: viewedThrough.current, bottom: viewportSnapshotRef.current.bottom, tops: viewportSnapshotRef.current.tops }
+                : undefined;
+            if (viewport) {
+              viewedThrough.current = Math.max(viewedThrough.current, viewport.viewedThrough);
+              const prefixHeights = new Array<number>(usedColumns).fill(0);
+              let end = -1;
+              for (; end + 1 < items.length && (end < viewedThrough.current || prefixHeights.some((height, column) => viewport.tops[column] + height < viewport.bottom));) {
+                end++;
+                const column = base.placement.get(base.keys[end])!;
+                prefixHeights[column] += nextHeights.get(base.keys[end])! + gap;
+              }
+              if (end < items.length - 1) retained = new Map(base.keys.slice(0, end + 1).map(key => [key, base.placement.get(key)!]));
             }
-            if (end < items.length - 1) retained = new Map(base.keys.slice(0, end + 1).map(key => [key, base.placement.get(key)!]));
           }
+          const estimate = (item: T) => nextHeights.get(readKey(item)) ?? 200;
+          const placement = new Map<string, number>();
+          const layout = computeShortestColumnAssignment(items, usedColumns, estimate, columnWidth,
+            stableColumns ? { previous: retained, next: placement, key: readKey } : undefined, gap);
+          computed = { ...base, layout, placement, heights: nextHeights };
         }
-        const estimate = (item: T) => nextHeights.get(readKey(item)) ?? 200;
-        const placement = new Map<string, number>();
-        const layout = computeShortestColumnAssignment(items, usedColumns, estimate, columnWidth,
-          stableColumns ? { previous: retained, next: placement, key: readKey } : undefined, gap);
-        computed = { ...base, layout, placement, heights: nextHeights };
       }
     }
   }
@@ -1004,6 +1012,7 @@ export const ShortestColumnMasonry = <T,>({
 
   // 滚动同步：更新虚拟渲染窗口（仅切片边界实际变化时触发一次 React 渲染）并推进已浏览游标。
   // 移除 computed 依赖（内部读 computedRef/committed/columnMetricsRef），避免追加与比例返回反复拆装监听。
+  const scheduleSyncRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     const element = containerRef.current;
     if (!element) return;
@@ -1076,6 +1085,7 @@ export const ShortestColumnMasonry = <T,>({
       });
     };
 
+    scheduleSyncRef.current = scheduleSync;
     syncViewportAndViewed();
     const target = root || window;
     target.addEventListener('scroll', scheduleSync, { passive: true });
@@ -1097,12 +1107,22 @@ export const ShortestColumnMasonry = <T,>({
       }
     });
     return () => {
+      if (scheduleSyncRef.current === scheduleSync) scheduleSyncRef.current = null;
       target.removeEventListener('scroll', scheduleSync);
       unobserveRoot();
       unsubscribeSidebar();
       if (frame !== null) cancelAnimationFrame(frame);
     };
   }, [stableColumns, virtualizeEnabled, viewActive]);
+
+  // 翻页追加或列表结构变化后轻量同步一次虚拟切片，避免不拆装监听导致新页切片滞后一拍；首帧挂载已同步，不重复预约 rAF。
+  const lastSyncedSignatureRef = useRef(virtualSignature);
+  useEffect(() => {
+    if (lastSyncedSignatureRef.current === virtualSignature) return;
+    lastSyncedSignatureRef.current = virtualSignature;
+    if (!virtualizeEnabled) return;
+    scheduleSyncRef.current?.();
+  }, [virtualSignature, virtualizeEnabled]);
 
   // 保活视图切回可见时首帧同步一次滚动位置，立即挂载恢复位置对应的虚拟切片。
   useLayoutEffect(() => {

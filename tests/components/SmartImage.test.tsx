@@ -234,9 +234,9 @@ describe('共用缩略图加载', () => {
     expect(screen.queryByText('加载中…')).toBeNull();
   });
 
-  it('快速甩屏期间延迟激活并支持离屏撤回释放连接，已加载卡片离开视口仍保持显示', () => {
+  it('高速甩屏期间延迟激活并支持离屏撤回释放连接，已加载卡片离开视口仍保持显示', () => {
     vi.useFakeTimers();
-    document.documentElement.dataset.scrolling = 'true';
+    document.documentElement.dataset.fastScrolling = 'true';
     render(<>
       <SmartImage src="/fling-skip.png" alt="甩过图" />
       <SmartImage src="/fling-stay.png" alt="停稳图" />
@@ -265,9 +265,21 @@ describe('共用缩略图加载', () => {
     fireEvent.load(reloaded);
     act(() => observer.emitAt(1, false));
     expect(screen.getByRole('img', { name: '停稳图' }).className).toContain('opacity-100');
+    delete document.documentElement.dataset.fastScrolling;
   });
 
-  it('滚动中命中会话缓存的图片仍 0ms 直接呈现，无需等待甩屏延迟', () => {
+  it('普通匀速滚动（非高速甩屏）时 0 延迟立刻预加载，不拖慢自动滚动体验', () => {
+    vi.useFakeTimers();
+    document.documentElement.dataset.scrolling = 'true';
+    delete document.documentElement.dataset.fastScrolling;
+    render(<SmartImage src="/steady-auto-scroll.png" alt="匀速图" />);
+    const observer = VisibilityObserver.instances[0];
+    act(() => observer.emitAt(0, true));
+    expect(screen.getByRole('img', { name: '匀速图' }).getAttribute('src')).toBe('/steady-auto-scroll.png');
+    delete document.documentElement.dataset.scrolling;
+  });
+
+  it('高速甩屏中命中会话缓存的图片仍 0ms 直接呈现，无需等待甩屏延迟', () => {
     const source = '/cached-during-scroll.png';
     const first = render(<SmartImage eager src={source} alt="缓存图" />);
     const img = screen.getByRole('img', { name: '缓存图' });
@@ -277,10 +289,11 @@ describe('共用缩略图加载', () => {
     first.unmount();
 
     vi.useFakeTimers();
-    document.documentElement.dataset.scrolling = 'true';
+    document.documentElement.dataset.fastScrolling = 'true';
     render(<SmartImage src={source} alt="缓存图" />);
     expect(screen.getByRole('img', { name: '缓存图' }).className).toContain('opacity-100');
     expect(screen.queryByText('加载中…')).toBeNull();
+    delete document.documentElement.dataset.fastScrolling;
   });
 
   it('移动端隐藏保活标签页时释放 ObjectURL，切回后自动恢复', async () => {

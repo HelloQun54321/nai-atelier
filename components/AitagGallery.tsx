@@ -682,15 +682,19 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
   }, []);
   const masonryColumns = useMasonryColumnCount(imageDisplay, undefined, galleryContentRef, undefined, false, Boolean(selectedWork));
   const frostedCaption = useGalleryFrostedCaption();
+  const aitagRatiosRef = useRef(aitagRatios);
+  aitagRatiosRef.current = aitagRatios;
+  const detailsRef = useRef(details);
+  detailsRef.current = details;
   const estimateAitagCardHeight = React.useCallback((work: AitagWorkSummary, columnWidth: number) => {
-    const image = work.firstImage || work.first_image || details[work.id]?.images[0];
+    const image = work.firstImage || work.first_image || detailsRef.current[work.id]?.images[0];
     const meta = work.firstImageMeta;
-    // 列表下发的宽高比可直接用于估高，不必等首图下载完成再测量。
+    // 列表下发的宽高比可直接用于估高，不必等首图下载完成再测量；通过 ref 读最新比例避免每 150ms 触发瀑布流重建。
     const metaRatio = meta && meta.width > 0 && meta.height > 0 ? meta.width / meta.height : undefined;
-    const ratio = aitagRatios[work.id] || aitagRatioCache[work.id] || metaRatio || getAitagImageRatio(image) || 1;
+    const ratio = aitagRatiosRef.current[work.id] || aitagRatioCache[work.id] || metaRatio || getAitagImageRatio(image) || 1;
     const imageHeight = Math.max(1, columnWidth) / Math.max(0.1, ratio);
     return imageHeight + (frostedCaption ? 2 : 70);
-  }, [aitagRatios, details, frostedCaption]);
+  }, [frostedCaption]);
   const renderAitagCard = (work: AitagWorkSummary) => {
     const isSaved = savedChainWorkIds.has(Number(work.id));
     const savedLabel = t(isSaved ? '已收录到风格串' : '未收录到风格串');
@@ -1927,7 +1931,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
           ref={mainScrollRef}
           onScroll={() => { selectionAnchor.onScroll(); onMainScrollRestore(); }}
           style={{ overflowAnchor: 'none' }}
-          className={`${selectedWork ? 'hidden lg:block' : 'block'} workspace-scroll-viewport min-h-0 overflow-y-auto p-4 md:p-6`}
+          className={`${selectedWork ? 'hidden lg:block' : 'block'} workspace-scroll-viewport min-h-0 overflow-x-hidden overflow-y-auto p-4 md:p-6`}
         >
           {error && (
             <div className={`mb-4 rounded border px-4 py-3 text-sm ${

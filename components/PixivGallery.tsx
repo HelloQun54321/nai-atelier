@@ -1336,7 +1336,7 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
       </WorkspaceToolbar>
       </WorkspaceChrome>
       <div className={`aitag-split relative grid min-h-0 flex-1 grid-cols-1 ${selected ? 'lg:grid-cols-[minmax(0,1fr)_460px]' : ''}`}>
-        <main ref={scrollRef} onScroll={() => { selectionAnchor.onScroll(); onScrollRestore(); }} className={`${selected ? 'hidden lg:block' : 'block'} workspace-scroll-viewport min-h-0 overflow-y-auto p-3 md:p-5`}>
+        <main ref={scrollRef} onScroll={() => { selectionAnchor.onScroll(); onScrollRestore(); }} className={`${selected ? 'hidden lg:block' : 'block'} workspace-scroll-viewport min-h-0 overflow-x-hidden overflow-y-auto p-3 md:p-5`}>
           <div ref={galleryContentRef}>
           {showHistory ? (
             <div className="mb-3 flex items-center justify-between text-xs text-gray-500">
