@@ -1841,6 +1841,14 @@ html[data-motion='off'] :is(.agent-overlay, .agent-panel, .workspace-container, 
 .chain-masonry { overflow-anchor: none; }
 .chain-masonry { display: grid; width: 100%; align-items: start; }
 .chain-masonry-column { display: flex; flex-direction: column; gap: .75rem; min-width: 0; }
+/* 虚拟瀑布流已按视口与缓冲区精准挂载/卸载卡片；挂载态卡片必须按真实比例排版，
+   禁止叠加 .media-card 的 content-visibility: auto（否则屏外重挂退回 320px 假高度，
+   与真实 padTop 产生 ±138px / ±105px 差值，导致向上滚动时各列各自上下猛跳）。 */
+.chain-masonry .media-card,
+.chain-masonry-column > * {
+  content-visibility: visible;
+  contain-intrinsic-size: none;
+}
 .chain-masonry .mobile-gallery-frame { aspect-ratio: var(--mobile-image-ratio, 2 / 3) !important; }
 
 /* VIP 用户样式：无限循环动画只在动效偏好为「完整」时启用，reduced/off 下静止。 */
