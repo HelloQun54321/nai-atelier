@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { availableParallelism, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { createResponseMemoryCache } from './media-memory-cache.mjs';
@@ -8,6 +8,7 @@ const CACHE_VERSION = 'v1';
 const HISTORY_THUMBNAIL_CACHE_VERSION = 'v2';
 const CACHE_DIR = join(process.env.NAI_RESOURCE_ROOT || join(process.cwd(), 'local-cache'), 'thumbnails');
 const CACHE_INDEX = join(CACHE_DIR, 'index.json');
+const CACHE_JOURNAL = join(CACHE_DIR, 'index.journal.ndjson');
 const CACHE_LIMIT = 1024 * 1024 * 1024;
 const CACHE_PRUNE_TARGET = 900 * 1024 * 1024;
 // pinned 封面缓存总量上限：封面单张数十 KB，正常画师/角色数量级远达不到；
@@ -15,6 +16,8 @@ const CACHE_PRUNE_TARGET = 900 * 1024 * 1024;
 // 反噬普通缩略图缓存（prune 目标永不达成）和磁盘占用。
 const PIN_CACHE_LIMIT = 256 * 1024 * 1024;
 const PIN_CACHE_TARGET = 200 * 1024 * 1024;
+const JOURNAL_COMPACT_MAX_OPS = 2000;
+const JOURNAL_COMPACT_MAX_BYTES = 512 * 1024;
 
 export const THUMB_WIDTHS = new Map([
   ['thumb-160', 160],
@@ -141,8 +144,9 @@ const INDEX_WRITE_DEBOUNCE_MS = 2500;
 const INDEX_WRITE_MAX_WAIT_MS = 10_000;
 
 export class ThumbnailCache {
-  constructor(concurrency = THUMBNAIL_JOB_CONCURRENCY) {
-    this.entries = {};
+  constructor(concurrency = THUMBNAIL_JOB_CONCURRENCY, limits = {}) {
+    // 按插入顺序维护 LRU：头部最久未访问，尾部最新访问，移动与淘汰均无需全表排序。
+    this.entries = new Map();
     this.inFlight = new Map();
     this.sourceMemoryCache = createResponseMemoryCache({ maxEntries: 16, maxBytes: 32 * 1024 * 1024 });
     // 热缩略图字节驻留内存 LRU（最多 2048 张 / 96MB）：命中时零磁盘 readFile，直接 <0.2ms 返回。
@@ -154,10 +158,23 @@ export class ThumbnailCache {
     this.pinnedCount = 0;
     this.activeJobs = 0;
     this.concurrency = concurrency;
+    this.cacheLimit = limits.cacheLimit ?? CACHE_LIMIT;
+    this.cachePruneTarget = limits.cachePruneTarget ?? CACHE_PRUNE_TARGET;
+    this.pinCacheLimit = limits.pinCacheLimit ?? PIN_CACHE_LIMIT;
+    this.pinCacheTarget = limits.pinCacheTarget ?? PIN_CACHE_TARGET;
+    this.journalCompactMaxOps = limits.journalCompactMaxOps ?? JOURNAL_COMPACT_MAX_OPS;
+    this.journalCompactMaxBytes = limits.journalCompactMaxBytes ?? JOURNAL_COMPACT_MAX_BYTES;
     this.jobQueue = [];
     this.writeTimer = null;
     this.firstPendingWriteAt = 0;
     this.indexWritePromise = Promise.resolve();
+    this.journalBuffer = [];
+    this.journalBufferBytes = 0;
+    this.lastBufferedTouchKey = null;
+    this.journalDiskOps = 0;
+    this.journalDiskBytes = 0;
+    this.journalNeedsLeadingNewline = false;
+    this.needsCompact = false;
     this.pruneTimer = null;
     this.prunePromise = null;
     this.pruneDirty = false;
@@ -168,7 +185,7 @@ export class ThumbnailCache {
     let pinnedBytes = 0;
     let entryCount = 0;
     let pinnedCount = 0;
-    for (const entry of Object.values(this.entries)) {
+    for (const entry of this.entries.values()) {
       const size = Math.max(0, Number(entry?.size || 0));
       entryCount += 1;
       totalBytes += size;
@@ -183,8 +200,8 @@ export class ThumbnailCache {
     this.pinnedCount = pinnedCount;
   }
 
-  setEntry(key, entry) {
-    const previous = this.entries[key];
+  _putEntryInMemory(key, entry) {
+    const previous = this.entries.get(key);
     if (previous) {
       const prevSize = Math.max(0, Number(previous.size || 0));
       this.totalBytes -= prevSize;
@@ -193,9 +210,10 @@ export class ThumbnailCache {
         this.pinnedBytes -= prevSize;
         this.pinnedCount -= 1;
       }
+      this.entries.delete(key);
     }
     const nextSize = Math.max(0, Number(entry?.size || 0));
-    this.entries[key] = entry;
+    this.entries.set(key, entry);
     this.totalBytes += nextSize;
     this.entryCount += 1;
     if (entry?.pinned) {
@@ -204,8 +222,26 @@ export class ThumbnailCache {
     }
   }
 
+  setEntry(key, entry) {
+    this._putEntryInMemory(key, entry);
+    this.recordJournalOp({ op: 'put', k: key, e: entry });
+  }
+
+  touchEntry(key, entry, { pinned = false } = {}) {
+    const now = Date.now();
+    // 请求标记为固定保留时升级该条目的 pinned 状态（封面图不再被普通 LRU 淘汰）。
+    if (pinned && !entry.pinned) {
+      this.setEntry(key, { ...entry, accessedAt: now, pinned: true });
+      return;
+    }
+    entry.accessedAt = now;
+    this.entries.delete(key);
+    this.entries.set(key, entry);
+    this.recordJournalOp({ op: 'touch', k: key, at: now });
+  }
+
   removeEntry(key) {
-    const previous = this.entries[key];
+    const previous = this.entries.get(key);
     if (!previous) return;
     const prevSize = Math.max(0, Number(previous.size || 0));
     this.totalBytes = Math.max(0, this.totalBytes - prevSize);
@@ -214,8 +250,26 @@ export class ThumbnailCache {
       this.pinnedBytes = Math.max(0, this.pinnedBytes - prevSize);
       this.pinnedCount = Math.max(0, this.pinnedCount - 1);
     }
-    delete this.entries[key];
+    this.entries.delete(key);
     this.evictHotThumbnail(key);
+    this.recordJournalOp({ op: 'del', k: key });
+  }
+
+  recordJournalOp(record) {
+    // 合并紧邻的同 key touch，避免连续热点命中重复膨胀日志。
+    if (record.op === 'touch' && this.journalBuffer.length > 0 && this.lastBufferedTouchKey === record.k) {
+      const line = `${JSON.stringify(record)}\n`;
+      const prev = this.journalBuffer[this.journalBuffer.length - 1];
+      this.journalBufferBytes += Buffer.byteLength(line, 'utf8') - Buffer.byteLength(prev, 'utf8');
+      this.journalBuffer[this.journalBuffer.length - 1] = line;
+      this.scheduleIndexWrite();
+      return;
+    }
+    const line = `${JSON.stringify(record)}\n`;
+    this.journalBuffer.push(line);
+    this.journalBufferBytes += Buffer.byteLength(line, 'utf8');
+    this.lastBufferedTouchKey = record.op === 'touch' ? record.k : null;
+    this.scheduleIndexWrite();
   }
 
   getHotThumbnail(key) {
@@ -247,37 +301,94 @@ export class ThumbnailCache {
 
   async init({ deferReconcile = false } = {}) {
     await mkdir(CACHE_DIR, { recursive: true });
-    try { this.entries = JSON.parse(await readFile(CACHE_INDEX, 'utf8')); } catch { this.entries = {}; }
+    const nextEntries = new Map();
+    try {
+      const raw = JSON.parse(await readFile(CACHE_INDEX, 'utf8'));
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        // 启动加载旧版 index.json 时仅按 accessedAt 升序排一次，后续全生命周期 O(1) 维护 LRU。
+        const sorted = Object.entries(raw)
+          .filter(([, entry]) => entry && typeof entry === 'object')
+          .sort((a, b) => Number(a[1].accessedAt || 0) - Number(b[1].accessedAt || 0));
+        for (const [key, entry] of sorted) nextEntries.set(key, entry);
+      }
+    } catch {
+      // 索引不存在或损坏时从空表开始，后续由磁盘回填或日志重放恢复。
+    }
+    this.entries = nextEntries;
+    this.journalDiskOps = 0;
+    this.journalDiskBytes = 0;
+    this.journalNeedsLeadingNewline = false;
+    this.needsCompact = false;
+    try {
+      const rawJournal = await readFile(CACHE_JOURNAL, 'utf8');
+      this.journalDiskBytes = Buffer.byteLength(rawJournal, 'utf8');
+      if (rawJournal.length > 0 && !rawJournal.endsWith('\n')) {
+        // 上次异常退出可能截断末尾一行，标记下次追加前先补换行，避免拼接破坏新日志。
+        this.journalNeedsLeadingNewline = true;
+      }
+      const lines = rawJournal.split('\n');
+      for (let i = 0; i < lines.length; i += 1) {
+        const line = lines[i].trim();
+        if (!line) continue;
+        let record;
+        try {
+          record = JSON.parse(line);
+        } catch {
+          if (i < lines.length - 1) console.warn('[cache] 跳过损坏的缩略图索引日志行');
+          continue;
+        }
+        if (!record || typeof record !== 'object' || typeof record.k !== 'string') continue;
+        if (record.op === 'put' && record.e && typeof record.e === 'object') {
+          this.entries.delete(record.k);
+          this.entries.set(record.k, record.e);
+          this.journalDiskOps += 1;
+        } else if (record.op === 'touch') {
+          const existing = this.entries.get(record.k);
+          if (existing) {
+            existing.accessedAt = Number(record.at || existing.accessedAt || Date.now());
+            this.entries.delete(record.k);
+            this.entries.set(record.k, existing);
+          }
+          this.journalDiskOps += 1;
+        } else if (record.op === 'del') {
+          this.entries.delete(record.k);
+          this.journalDiskOps += 1;
+        }
+      }
+    } catch (err) {
+      if (err?.code !== 'ENOENT') console.warn('[cache] 读取缩略图索引日志失败:', err?.message || err);
+    }
     this.recomputeAccounting();
     if (!deferReconcile) await this.reconcileDisk();
   }
 
-  /** 核对磁盘文件与内存索引：移除已失效条目并分片清理 .tmp 与孤儿缓存文件（O(N) 不阻塞事件循环）。 */
+  /** 核对磁盘文件与内存索引：移除已失效条目、分片清理 .tmp 与孤儿缓存文件，并压缩索引日志。 */
   async reconcileDisk() {
     let fileList;
     try { fileList = await readdir(CACHE_DIR); } catch { return; }
     const files = new Set(fileList);
     let dirty = false;
-    for (const [key, entry] of Object.entries(this.entries)) {
+    for (const [key, entry] of this.entries) {
       if (!entry?.file || !files.has(entry.file)) {
-        delete this.entries[key];
+        this.entries.delete(key);
+        this.evictHotThumbnail(key);
         dirty = true;
       }
     }
     if (dirty) this.recomputeAccounting();
     const referencedFiles = new Set();
-    for (const entry of Object.values(this.entries)) {
+    for (const entry of this.entries.values()) {
       if (entry?.file) referencedFiles.add(entry.file);
     }
     const candidates = [];
     for (const file of files) {
-      if (file === 'index.json') continue;
+      if (file === 'index.json' || file === 'index.journal.ndjson') continue;
       if (file.endsWith('.tmp') || !referencedFiles.has(file)) candidates.push(file);
     }
     if (candidates.length) {
       // 删除前统一重建一次当前引用集合（O(N)），避免后台期间误删刚刚写入的新缓存文件。
       const latestReferenced = new Set();
-      for (const entry of Object.values(this.entries)) {
+      for (const entry of this.entries.values()) {
         if (entry?.file) latestReferenced.add(entry.file);
       }
       for (let i = 0; i < candidates.length; i += 1) {
@@ -287,22 +398,71 @@ export class ThumbnailCache {
         if (i % 64 === 63) await new Promise(resolve => setImmediate(resolve));
       }
     }
-    if (dirty) this.scheduleIndexWrite();
+    if (dirty || this.journalDiskOps > 0 || this.journalBuffer.length > 0 || this.needsCompact) {
+      await this.compactIndex();
+    }
   }
 
-  flushIndexWrite({ force = false } = {}) {
-    if (!force && !this.writeTimer) return this.indexWritePromise;
+  compactIndex() {
     if (this.writeTimer) {
       clearTimeout(this.writeTimer);
       this.writeTimer = null;
     }
     this.firstPendingWriteAt = 0;
-    const snapshot = `${JSON.stringify(this.entries)}\n`;
+    this.journalBuffer = [];
+    this.journalBufferBytes = 0;
+    this.lastBufferedTouchKey = null;
+    this.needsCompact = false;
+    this.journalNeedsLeadingNewline = false;
+    // 落盘保持与旧版 index.json 兼容的对象结构（按键顺序即 LRU 顺序）。
+    const snapshot = `${JSON.stringify(Object.fromEntries(this.entries))}\n`;
     this.indexWritePromise = this.indexWritePromise.catch(() => {}).then(async () => {
-      const temporary = `${CACHE_INDEX}.${process.pid}.tmp`;
+      const temporary = `${CACHE_INDEX}.${process.pid}.${Date.now()}.tmp`;
       await writeFile(temporary, snapshot, 'utf8');
       await rename(temporary, CACHE_INDEX);
-    }).catch(() => {});
+      await unlink(CACHE_JOURNAL).catch(err => {
+        if (err?.code !== 'ENOENT') throw err;
+      });
+      this.journalDiskOps = 0;
+      this.journalDiskBytes = 0;
+    }).catch(() => {
+      this.needsCompact = true;
+    });
+    return this.indexWritePromise;
+  }
+
+  flushIndexWrite({ force = false } = {}) {
+    if (this.pruneTimer) {
+      clearTimeout(this.pruneTimer);
+      this.pruneTimer = null;
+    }
+    if (!force && !this.writeTimer && !this.journalBuffer.length) return this.indexWritePromise;
+    if (this.writeTimer) {
+      clearTimeout(this.writeTimer);
+      this.writeTimer = null;
+    }
+    this.firstPendingWriteAt = 0;
+    const batchOps = this.journalBuffer.length;
+    const batchBytes = this.journalBufferBytes;
+    const shouldCompact = this.needsCompact
+      || (this.journalDiskOps + batchOps >= this.journalCompactMaxOps)
+      || (this.journalDiskBytes + batchBytes >= this.journalCompactMaxBytes);
+    if (shouldCompact) return this.compactIndex();
+    if (!batchOps) return this.indexWritePromise;
+    const prefix = this.journalNeedsLeadingNewline ? '\n' : '';
+    const payload = prefix + this.journalBuffer.join('');
+    const payloadBytes = Buffer.byteLength(payload, 'utf8');
+    this.journalBuffer = [];
+    this.journalBufferBytes = 0;
+    this.lastBufferedTouchKey = null;
+    this.journalNeedsLeadingNewline = false;
+    this.indexWritePromise = this.indexWritePromise.catch(() => {}).then(async () => {
+      await appendFile(CACHE_JOURNAL, payload, 'utf8');
+      this.journalDiskOps += batchOps;
+      this.journalDiskBytes += payloadBytes;
+    }).catch(() => {
+      this.needsCompact = true;
+    });
     return this.indexWritePromise;
   }
 
@@ -367,7 +527,7 @@ export class ThumbnailCache {
 
   /** 将超限淘汰移出实时缩略图槽位，合并到后台定时任务执行，避免清理阻塞并发出图。 */
   schedulePrune(delayMs = 1500) {
-    if (this.pinnedBytes <= PIN_CACHE_LIMIT && this.totalBytes <= CACHE_LIMIT) return;
+    if (this.pinnedBytes <= this.pinCacheLimit && this.totalBytes <= this.cacheLimit) return;
     this.pruneDirty = true;
     if (this.pruneTimer || this.prunePromise) return;
     this.pruneTimer = setTimeout(() => {
@@ -387,35 +547,47 @@ export class ThumbnailCache {
   }
 
   async prune() {
-    // O(1) 快速退出：常规写入未触及上限时跳过全表扫描。
-    if (this.pinnedBytes <= PIN_CACHE_LIMIT && this.totalBytes <= CACHE_LIMIT) return;
+    // O(1) 快速退出：常规写入未触及上限时跳过扫描。
+    if (this.pinnedBytes <= this.pinCacheLimit && this.totalBytes <= this.cacheLimit) return;
 
-    // 先约束 pinned 总量：超过上限时按最久未访问淘汰固定封面
-    if (this.pinnedBytes > PIN_CACHE_LIMIT) {
-      const pinnedOldest = Object.entries(this.entries)
-        .filter(([, entry]) => entry.pinned)
-        .sort((a, b) => Number(a[1].accessedAt || 0) - Number(b[1].accessedAt || 0));
-      for (const [key, entry] of pinnedOldest) {
-        await unlink(join(CACHE_DIR, entry.file)).catch(() => {});
-        this.removeEntry(key);
-        if (this.pinnedBytes <= PIN_CACHE_TARGET) break;
+    // 先约束 pinned 总量：Map 头部即最久未访问，按 O(k) 顺序淘汰固定封面。
+    if (this.pinnedBytes > this.pinCacheLimit) {
+      const pinnedToEvict = [];
+      let projectedPinnedBytes = this.pinnedBytes;
+      for (const [key, entry] of this.entries) {
+        if (!entry?.pinned) continue;
+        pinnedToEvict.push([key, entry, entry.accessedAt]);
+        projectedPinnedBytes -= Math.max(0, Number(entry.size || 0));
+        if (projectedPinnedBytes <= this.pinCacheTarget) break;
       }
-      console.warn(`[cache] pinned 封面缓存超过 ${PIN_CACHE_LIMIT >> 20}MB 上限，已按最久未访问淘汰到 ${PIN_CACHE_TARGET >> 20}MB 以内`);
-      this.scheduleIndexWrite();
+      for (const [key, entry, snapshotAt] of pinnedToEvict) {
+        if (this.entries.get(key) !== entry || entry.accessedAt !== snapshotAt) continue;
+        await unlink(join(CACHE_DIR, entry.file)).catch(() => {});
+        if (this.entries.get(key) !== entry) continue;
+        this.removeEntry(key);
+        if (this.pinnedBytes <= this.pinCacheTarget) break;
+      }
+      console.warn(`[cache] pinned 封面缓存超过 ${this.pinCacheLimit >> 20}MB 上限，已按最久未访问淘汰到 ${this.pinCacheTarget >> 20}MB 以内`);
     }
 
-    if (this.totalBytes <= CACHE_LIMIT) return;
+    if (this.totalBytes <= this.cacheLimit) return;
     // 只淘汰普通（非固定）缩略图；pinned 封面图（画师/角色 Tag 当前封面）永久保留，
-    // 不受 1GB 容量限制影响。
-    const oldest = Object.entries(this.entries)
-      .filter(([, entry]) => !entry.pinned)
-      .sort((a, b) => Number(a[1].accessedAt || 0) - Number(b[1].accessedAt || 0));
-    for (const [key, entry] of oldest) {
-      await unlink(join(CACHE_DIR, entry.file)).catch(() => {});
-      this.removeEntry(key);
-      if (this.totalBytes <= CACHE_PRUNE_TARGET) break;
+    // 不受容量限制影响。直接从 LRU Map 头部按 O(k) 顺序淘汰。
+    const toEvict = [];
+    let projectedTotalBytes = this.totalBytes;
+    for (const [key, entry] of this.entries) {
+      if (entry?.pinned) continue;
+      toEvict.push([key, entry, entry.accessedAt]);
+      projectedTotalBytes -= Math.max(0, Number(entry.size || 0));
+      if (projectedTotalBytes <= this.cachePruneTarget) break;
     }
-    this.scheduleIndexWrite();
+    for (const [key, entry, snapshotAt] of toEvict) {
+      if (this.entries.get(key) !== entry || entry.accessedAt !== snapshotAt) continue;
+      await unlink(join(CACHE_DIR, entry.file)).catch(() => {});
+      if (this.entries.get(key) !== entry) continue;
+      this.removeEntry(key);
+      if (this.totalBytes <= this.cachePruneTarget) break;
+    }
   }
 
   keyFor(source, variant, previewTransform = '') {
@@ -427,7 +599,7 @@ export class ThumbnailCache {
   }
 
   has(source, variant, { previewTransform = '' } = {}) {
-    return Boolean(this.entries[this.keyFor(source, variant, previewTransform)]);
+    return this.entries.has(this.keyFor(source, variant, previewTransform));
   }
 
   stats() {
@@ -436,14 +608,14 @@ export class ThumbnailCache {
       bytes: this.totalBytes,
       pinnedCount: this.pinnedCount,
       pinnedBytes: this.pinnedBytes,
-      limitBytes: CACHE_LIMIT,
-      pinnedLimitBytes: PIN_CACHE_LIMIT,
+      limitBytes: this.cacheLimit,
+      pinnedLimitBytes: this.pinCacheLimit,
     };
   }
 
   /** 该缩略图是否已标记为固定保留（封面图）。 */
   isPinned(source, variant, { previewTransform = '' } = {}) {
-    return this.entries[this.keyFor(source, variant, previewTransform)]?.pinned === true;
+    return this.entries.get(this.keyFor(source, variant, previewTransform))?.pinned === true;
   }
 
   async put(source, variant, buffer, { pinned = false, previewTransform = '' } = {}) {
@@ -454,7 +626,6 @@ export class ThumbnailCache {
     await rename(temp, join(CACHE_DIR, file));
     this.setEntry(key, { file, size: buffer.length, accessedAt: Date.now(), source, variant, pinned });
     this.putHotThumbnail(key, buffer);
-    this.scheduleIndexWrite();
     this.schedulePrune();
     return { etag: `"nai-${key}"` };
   }
@@ -463,27 +634,18 @@ export class ThumbnailCache {
     const createAbortError = () => signal?.reason ?? new DOMException('Aborted', 'AbortError');
     if (signal?.aborted) throw createAbortError();
     const key = this.keyFor(source, variant, previewTransform);
-    const existing = this.entries[key];
+    const existing = this.entries.get(key);
     if (existing) {
       const hotBuffer = this.getHotThumbnail(key);
       if (hotBuffer) {
-        existing.accessedAt = Date.now();
-        if (pinned && !existing.pinned) {
-          this.setEntry(key, { ...existing, pinned: true });
-          this.scheduleIndexWrite();
-        }
+        this.touchEntry(key, existing, { pinned });
         return { buffer: hotBuffer, etag: `"nai-${key}"` };
       }
       try {
         const buffer = await readFile(join(CACHE_DIR, existing.file));
         if (signal?.aborted) throw createAbortError();
-        existing.accessedAt = Date.now();
         this.putHotThumbnail(key, buffer);
-        // 请求标记为固定保留时升级该条目的 pinned 状态（封面图不再被 LRU 淘汰）。
-        if (pinned && !existing.pinned) {
-          this.setEntry(key, { ...existing, pinned: true });
-          this.scheduleIndexWrite();
-        }
+        this.touchEntry(key, existing, { pinned });
         return { buffer, etag: `"nai-${key}"` };
       } catch (readError) {
         if (signal?.aborted || readError?.name === 'AbortError') throw readError;
@@ -519,7 +681,6 @@ export class ThumbnailCache {
         await rename(temp, join(CACHE_DIR, file));
         this.setEntry(key, { file, size: output.length, accessedAt: Date.now(), source, variant, pinned });
         this.putHotThumbnail(key, output);
-        this.scheduleIndexWrite();
         this.schedulePrune();
         return { buffer: output, etag: `"nai-${key}"` };
       }, priority, jobSignal).finally(() => {
