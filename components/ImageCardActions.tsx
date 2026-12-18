@@ -58,24 +58,25 @@ function scheduleLayout(measure: LayoutMeasure) {
   flushScheduledLayouts();
 }
 
-const isRelevantMutationTarget = (node: Node, observed: Map<HTMLElement, () => void>): boolean => {
-  if (!(node instanceof HTMLElement)) return false;
-  if (observed.has(node)) return true;
-  if (node.tagName === 'IMG' || node.classList.contains('smart-image-shimmer')) return false;
-  return true;
-};
+const sameElements = (a: readonly HTMLElement[], b: readonly HTMLElement[]): boolean => (
+  a.length === b.length && a.every((element, index) => element === b[index])
+);
 
 export const ImageCardActions: React.FC<ImageCardActionsProps> = React.memo(({ children, className = '', singleColumn = false, ...props }) => {
   const ref = useRef<HTMLDivElement>(null);
   const frostedCaption = useGalleryFrostedCaption();
+  const syncTargetsRef = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
     const root = ref.current;
-    if (!root?.parentElement) return;
+    if (!root?.parentElement) {
+      syncTargetsRef.current = null;
+      return;
+    }
     const frame = root.closest<HTMLElement>('.mobile-gallery-frame')
       ?? root.parentElement.querySelector<HTMLElement>('.mobile-gallery-frame') ?? root.parentElement;
     const card = frame.closest<HTMLElement>('.gallery-image-card, .press-reveal-surface') ?? root.parentElement;
     let captions: HTMLElement[] = [], left: HTMLElement[] = [], navigation: HTMLElement[] = [], items: HTMLElement[] = [];
-    const observed = new Map<HTMLElement, () => void>();
+    let initialized = false;
     const originalMinHeight = frame.style.minHeight;
     const restoreFrame = () => {
       frame.style.minHeight = originalMinHeight;
@@ -120,41 +121,33 @@ export const ImageCardActions: React.FC<ImageCardActionsProps> = React.memo(({ c
       };
     };
     const schedule = () => scheduleLayout(measure);
-    // JSX 引用、收藏色及忙碌图标变化不重测；只同步实际参与排布的节点，并将读写合并入下一帧批次。
+    // 仅观察卡片 frame 尺寸变化（共享单例 ResizeObserver），移除每卡 MutationObserver 与逐按钮观察。
+    // children 更新时只比对参与排布的 DOM 节点引用，JSX/选中态/忙图标变化不触发测量。
     const syncTargets = () => {
-      captions = [...card.querySelectorAll<HTMLElement>('.gallery-card-caption, [data-image-action-caption]')];
-      left = [...card.querySelectorAll<HTMLElement>(`[data-image-action-left]${frostedCaption ? ', .gallery-cover-source' : ''}`)];
-      navigation = [...frame.querySelectorAll<HTMLElement>('.gallery-cover-navigation')];
-      items = [...root.querySelectorAll<HTMLElement>('button, [data-image-action-item]')];
-      const next = new Set([frame, ...captions, ...left, ...navigation, ...items]);
-      if (next.size === observed.size && [...next].every(element => observed.has(element))) return;
-      for (const [element, unobserve] of observed) {
-        if (!next.has(element)) {
-          unobserve();
-          observed.delete(element);
-        }
-      }
-      for (const element of next) {
-        if (!observed.has(element)) observed.set(element, observeResize(element, schedule));
-      }
+      const nextCaptions = [...card.querySelectorAll<HTMLElement>('.gallery-card-caption, [data-image-action-caption]')];
+      const nextLeft = [...card.querySelectorAll<HTMLElement>(`[data-image-action-left]${frostedCaption ? ', .gallery-cover-source' : ''}`)];
+      const nextNavigation = [...frame.querySelectorAll<HTMLElement>('.gallery-cover-navigation')];
+      const nextItems = [...root.querySelectorAll<HTMLElement>('button, [data-image-action-item]')];
+      const unchanged = initialized
+        && sameElements(captions, nextCaptions)
+        && sameElements(left, nextLeft)
+        && sameElements(navigation, nextNavigation)
+        && sameElements(items, nextItems);
+      if (unchanged) return;
+      initialized = true;
+      captions = nextCaptions;
+      left = nextLeft;
+      navigation = nextNavigation;
+      items = nextItems;
       scheduleLayout(measure);
     };
+    syncTargetsRef.current = syncTargets;
     syncTargets();
-    const mutation = new MutationObserver(records => {
-      const relevant = records.some(record => {
-        if (record.type === 'attributes') return isRelevantMutationTarget(record.target, observed);
-        for (const node of record.addedNodes) if (isRelevantMutationTarget(node, observed)) return true;
-        for (const node of record.removedNodes) if (isRelevantMutationTarget(node, observed)) return true;
-        return false;
-      });
-      if (relevant) syncTargets();
-    });
-    mutation.observe(card, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'data-image-action-item', 'data-image-action-caption', 'data-image-action-left'] });
+    const unobserveFrame = observeResize(frame, schedule);
     const unsubscribeResize = subscribeWindowEvent('resize', schedule);
     return () => {
-      for (const unobserve of observed.values()) unobserve();
-      observed.clear();
-      mutation.disconnect();
+      if (syncTargetsRef.current === syncTargets) syncTargetsRef.current = null;
+      unobserveFrame();
       unsubscribeResize();
       pendingLayouts.delete(measure);
       deferredSidebarLayouts.delete(measure);
@@ -162,5 +155,8 @@ export const ImageCardActions: React.FC<ImageCardActionsProps> = React.memo(({ c
       restoreFrame();
     };
   }, [frostedCaption, singleColumn]);
+  useLayoutEffect(() => {
+    syncTargetsRef.current?.();
+  }, [children, frostedCaption, singleColumn]);
   return <div {...props} ref={ref} data-card-action="true" className={`image-card-actions absolute right-2 top-2 z-20 gap-2 ${className}`}>{children}</div>;
 });
