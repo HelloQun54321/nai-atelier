@@ -107,10 +107,3 @@ export const CloudQueueButton: React.FC<{ className?: string; generationProgress
       : <AnchoredToolbarPopover anchorRef={anchorRef} title={t("Key 排队")} above compact width={320} onClose={close}>{details}</AnchoredToolbarPopover>)}
   </div>;
 };
-
-export const CloudQueueStatus: React.FC<{ hidden?: boolean }> = ({ hidden = false }) => {
-  useLanguage();
-  const status = useCloudQueueStatus();
-  if (!status || hidden || (status.phase === 'completed' && !status.cleanupError)) return null;
-  return <div role="status" className={`queue-status-surface ${statusTone(status)} fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] left-1/2 z-[1180] w-[calc(100%-1.5rem)] max-w-sm -translate-x-1/2 rounded-2xl px-4 py-3 text-white shadow-xl md:bottom-5 md:left-auto md:right-5 md:w-80 md:translate-x-0`}><QueueStatusBody status={status} /></div>;
-};

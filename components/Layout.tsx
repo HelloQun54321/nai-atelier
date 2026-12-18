@@ -30,7 +30,6 @@ import { useNovelaiUsage } from '../services/naiUsage';
 import { AnlasBalanceBar } from './AnlasBalanceBar';
 import { useNaiChannelMode } from '../services/naiChannel';
 import { AppearancePreferences, ThemeMode } from '../services/appearancePreferences';
-import { CloudQueueStatus } from './CloudQueueStatus';
 import { OpusUsageBar } from './OpusUsageBar';
 import { DanbooruIcon, PixivIcon } from './PlatformIcons';
 import { InteractionPopover } from './InteractionPopover';
@@ -429,9 +428,6 @@ export const Layout: React.FC<LayoutProps> = ({ children, topBar, onNavigate, cu
 
   return (
     <div className="workspace-canvas relative flex h-[100dvh] bg-gray-50 font-sans text-gray-900 transition-colors duration-300 dark:bg-gray-900 dark:text-gray-100">
-      {/* 实验室／编辑／漫画（hideNav）与 Roll 页均由页内就地展示出图与排队状态，不再叠加全局右下角浮条。 */}
-      <CloudQueueStatus hidden={Boolean(hideNav || activeView === 'roll' || currentView === 'roll')} />
-
       <aside
         data-collapsed={sidebarCollapsed}
         data-resizing={isSidebarResizing}

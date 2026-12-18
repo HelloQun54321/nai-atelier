@@ -4,7 +4,7 @@ import { emitCloudQueueStatus, getCachedCloudQueuePreferences, getCloudQueuePref
 import { api } from '../../services/api';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { CloudQueueStatus, InlineCloudQueueStatus } from '../../components/CloudQueueStatus';
+import { InlineCloudQueueStatus } from '../../components/CloudQueueStatus';
 
 const waitingStatus = (taskId: string) => ({
   taskId,
@@ -107,11 +107,10 @@ describe('cloud queue key scoping', () => {
     expect(getCurrentCloudQueueStatus()?.cleanupError).toBeUndefined();
   });
 
-  it('正常完成后立即隐藏行内和跨页面提示，内部终态自动清理', async () => {
+  it('正常完成后立即隐藏行内提示，内部终态自动清理', async () => {
     vi.useFakeTimers();
     emitCloudQueueStatus({ taskId: 'done', phase: 'completed' });
     expect(renderToStaticMarkup(createElement(InlineCloudQueueStatus))).toBe('');
-    expect(renderToStaticMarkup(createElement(CloudQueueStatus))).toBe('');
     await vi.advanceTimersByTimeAsync(1500);
     expect(getCurrentCloudQueueStatus()).toBeNull();
   });
@@ -119,7 +118,7 @@ describe('cloud queue key scoping', () => {
   it.each(['cancelled', 'error'] as const)('%s 终态自行收尾，不依赖生成入口另设计时器', async phase => {
     vi.useFakeTimers();
     emitCloudQueueStatus({ taskId: 'done', phase });
-    expect(renderToStaticMarkup(createElement(CloudQueueStatus))).not.toBe('');
+    expect(renderToStaticMarkup(createElement(InlineCloudQueueStatus))).not.toBe('');
     await vi.advanceTimersByTimeAsync(phase === 'error' ? 8000 : 1500);
     expect(getCurrentCloudQueueStatus()).toBeNull();
   });
