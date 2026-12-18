@@ -185,26 +185,30 @@ export const GenerationCountControl: React.FC<GenerationCountControlProps> = ({ 
     {hasKeySelector && <div className="flex min-h-10 items-center justify-center gap-2 rounded-lg px-2 py-1 text-sm text-gray-700 dark:text-gray-200">
       <KeyRound aria-hidden="true" className="h-4 w-4 flex-none text-gray-400 dark:text-gray-500" />
       <label htmlFor={keySelectId} className="w-14 shrink-0">{t("使用密钥")}</label>
-      <select
-        id={keySelectId}
-        aria-label={t("使用密钥")}
-        value={selectedKeyOption ? selectedKeyOption.id : ''}
-        disabled={keySelectorDisabled}
-        onChange={event => onSelectKeyId?.(event.target.value)}
-        className="mobile-touch h-8 min-w-0 flex-1 rounded-lg border border-gray-200 bg-gray-50 px-2 text-sm font-semibold outline-none focus-visible:border-indigo-500 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-950"
-      >
-        <option value="">{autoKeyLabel || t("默认密钥")}</option>
-        {keyOptions!.map(item => {
-          const suffix = item.busy
-            ? ` · ${t("生成中")}`
-            : item.perUse
-              ? ` · ${t("按次")}`
-              : item.remainingPercent !== null && item.remainingPercent !== undefined
-                ? ` · ${Math.round(item.remainingPercent)}%`
-                : '';
-          return <option key={item.id} value={item.id}>{item.name}{suffix}</option>;
-        })}
-      </select>
+      <div className="relative w-40 shrink-0">
+        <select
+          id={keySelectId}
+          aria-label={t("使用密钥")}
+          title={selectedKeyOption ? selectedKeyOption.name : (autoKeyLabel || t("默认密钥"))}
+          value={selectedKeyOption ? selectedKeyOption.id : ''}
+          disabled={keySelectorDisabled}
+          onChange={event => onSelectKeyId?.(event.target.value)}
+          className="mobile-touch h-8 w-full appearance-none truncate rounded-lg border border-gray-200 bg-gray-50 pl-2.5 pr-8 text-sm font-semibold outline-none focus-visible:border-indigo-500 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-950"
+        >
+          <option value="">{autoKeyLabel || t("默认密钥")}</option>
+          {keyOptions!.map(item => {
+            const suffix = item.busy
+              ? ` · ${t("生成中")}`
+              : item.perUse
+                ? ` · ${t("按次")}`
+                : item.remainingPercent !== null && item.remainingPercent !== undefined
+                  ? ` · ${Math.round(item.remainingPercent)}%`
+                  : '';
+            return <option key={item.id} value={item.id}>{item.name}{suffix}</option>;
+          })}
+        </select>
+        <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-500 dark:text-gray-400" />
+      </div>
     </div>}
     {continuousGenerationEnabled && <div className="flex min-h-10 items-center justify-center gap-2 rounded-lg px-2 py-1 text-sm text-gray-700 dark:text-gray-200">
       <Images aria-hidden="true" className="h-4 w-4 flex-none text-gray-400 dark:text-gray-500" />
@@ -247,20 +251,23 @@ export const GenerationCountControl: React.FC<GenerationCountControlProps> = ({ 
     {continuousGenerationEnabled && onIntervalJitterChange && <div className="flex min-h-10 items-center justify-center gap-2 rounded-lg px-2 py-1 text-sm text-gray-700 dark:text-gray-200" title={t("可选模式：开启后每次生成在间隔基础上随机浮动，避免固定节奏被判定为脚本刷图；关闭时按固定间隔等待。")}>
       <Shuffle aria-hidden="true" className="h-4 w-4 flex-none text-gray-400 dark:text-gray-500" />
       <label htmlFor={jitterId} className="w-14 shrink-0">{t("随机浮动")}</label>
-      <select
-        id={jitterId}
-        aria-label={t("间隔随机浮动幅度")}
-        value={intervalJitterPercent}
-        disabled={intervalPending}
-        onChange={event => {
-          const next = validateGenerationIntervalJitter(Number(event.target.value));
-          if (next !== intervalJitterPercent) onIntervalJitterChange(next);
-        }}
-        className="mobile-touch h-8 min-w-0 flex-1 rounded-lg border border-gray-200 bg-gray-50 px-2 text-sm font-semibold outline-none focus-visible:border-indigo-500 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-950"
-      >
-        <option value={0}>{t("关闭（固定间隔）")}</option>
-        {[10, 20, 30, 50].map(percent => <option key={percent} value={percent}>{t("±{0}%", [percent])}</option>)}
-      </select>
+      <div className="relative w-40 shrink-0">
+        <select
+          id={jitterId}
+          aria-label={t("间隔随机浮动幅度")}
+          value={intervalJitterPercent}
+          disabled={intervalPending}
+          onChange={event => {
+            const next = validateGenerationIntervalJitter(Number(event.target.value));
+            if (next !== intervalJitterPercent) onIntervalJitterChange(next);
+          }}
+          className="mobile-touch h-8 w-full appearance-none truncate rounded-lg border border-gray-200 bg-gray-50 pl-2.5 pr-8 text-sm font-semibold outline-none focus-visible:border-indigo-500 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-950"
+        >
+          <option value={0}>{t("关闭（固定间隔）")}</option>
+          {[10, 20, 30, 50].map(percent => <option key={percent} value={percent}>{t("±{0}%", [percent])}</option>)}
+        </select>
+        <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-500 dark:text-gray-400" />
+      </div>
     </div>}
     {continuousGenerationEnabled && onQueue && <div className="mt-1 space-y-0.5 border-t border-gray-200 pt-1 dark:border-gray-800">
       <button type="button" disabled={blocked} onClick={() => { close(); onQueue('end'); }} className={TOOLBAR_MENU_CLASS + ' min-h-10 justify-center disabled:cursor-not-allowed disabled:opacity-40'}><ListEnd aria-hidden="true" className="text-gray-400 dark:text-gray-500" />{t("加入队列")}</button>
