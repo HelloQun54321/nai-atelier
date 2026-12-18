@@ -340,6 +340,19 @@ it('一键复制文本与卡片去重徽标按条目类型正确生成', () => {
     { key: 'tag:角色', label: '角色', kind: 'tag' },
     { key: 'tag:夜色', label: '夜色', kind: 'tag' },
   ]);
+
+  const multiFolder = chain(createFragmentData('blue dress', '礼服', 'general', '', ['person-wardrobe', 'environment-scene']));
+  expect(getPromptCardBadges(multiFolder, directories, undefined, { omitDirectoryIds: ['person-wardrobe'] })).toEqual([
+    { key: 'dir:environment-scene', label: '场景地点', kind: 'folder' },
+  ]);
+  expect(getPromptCardBadges(multiFolder, directories, undefined, { omitDirectoryIds: ['person-wardrobe', 'environment-scene'] })).toEqual([]);
+  const negInFolder = chain({
+    ...createFragmentData('bad hands', '负面词', 'general', '', ['person-wardrobe']),
+    params: { _collectedPrompt: 1, _collectedCategory: 'general', _promptLibraryDirectoryIds: ['person-wardrobe'], _promptLibraryPolarity: 'negative' } as unknown as NAIParams,
+  });
+  expect(getPromptCardBadges(negInFolder, directories, undefined, { omitDirectoryIds: ['person-wardrobe'] })).toEqual([
+    { key: 'negative', label: '负面', kind: 'negative' },
+  ]);
 });
 
 it('移动目录同步清空冗余默认用途以实时继承新目录，仍保留人工覆盖与负面标记', () => {

@@ -488,13 +488,18 @@ export function createFragmentData(text: string, name: string, kind: PromptFragm
 export interface PromptCardBadge {
   key: string;
   label: string;
-  kind: 'folder' | 'purpose' | 'tag' | 'character' | 'negative';
+  kind: 'folder' | 'tag' | 'character' | 'negative';
 }
 
 /** 供卡片一键复制使用的真实文本：组合拼接各分栏正词，片段／原文返回正文。 */
 export function getPromptEntryCopyText(chain: PromptChain): string {
   if (isContentRecord(chain)) return libraryEntryText(chain).trim();
   return (collectedPromptText(chain) || chain.basePrompt || '').trim();
+}
+
+export interface PromptCardBadgeOptions {
+  /** 选中具体文件夹浏览时省略这些夹的徽章，避免每张卡片重复显示当前夹名。 */
+  omitDirectoryIds?: string[];
 }
 
 /**
@@ -505,6 +510,7 @@ export function getPromptCardBadges(
   chain: PromptChain,
   directories?: PromptLibraryTreeState,
   categoryLabel?: (tag: string) => string,
+  options?: PromptCardBadgeOptions,
 ): PromptCardBadge[] {
   if (isPromptLibraryCharacterProjection(chain)) {
     return [{ key: 'char', label: t('自定义角色'), kind: 'character' }];
@@ -516,6 +522,7 @@ export function getPromptCardBadges(
   }
   const badges: PromptCardBadge[] = [];
   const seenLabels = new Set<string>();
+  const omitIds = options?.omitDirectoryIds?.length ? new Set(options.omitDirectoryIds) : null;
   const params = paramsBag(chain.params);
   if (params._promptLibraryPolarity === 'negative') {
     const negLabel = t('负面');
@@ -524,6 +531,7 @@ export function getPromptCardBadges(
   }
   if (directories) {
     for (const id of getPromptLibraryEntryDirectoryIds(chain, directories)) {
+      if (omitIds?.has(id)) continue;
       const folderName = getPromptLibraryDirectoryPath(directories, id).at(-1)?.name;
       if (!folderName) continue;
       const normalized = folderName.toLocaleLowerCase();

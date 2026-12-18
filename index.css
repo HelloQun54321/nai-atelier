@@ -257,8 +257,8 @@ html:root :is(.media-card, .gallery-image-card) :is(.mobile-gallery-frame, .gall
     border-color: rgb(255 255 255 / .28);
     transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
   }
-  /* 语义参考/缺失提示胶囊（方案 A）：轻巧 11px 身材 + 5px 语义彩点，克制通透不臃肿。 */
-  .gallery-card-caption .gallery-card-badge[data-badge-tone] {
+  /* 语义参考/缺失提示与提示词库徽章（方案 A）：轻巧 11px 身材 + 5px 语义彩点（含 svg 图标时隐藏圆点）。 */
+  :is(.gallery-card-caption, .prompt-text-card) .gallery-card-badge[data-badge-tone] {
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -269,27 +269,38 @@ html:root :is(.media-card, .gallery-image-card) :is(.mobile-gallery-frame, .gall
     padding: 1.5px 6px;
     transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
   }
-  .gallery-card-caption .gallery-card-badge[data-badge-tone]:not(:has(svg))::before {
+  :is(.gallery-card-caption, .prompt-text-card) .gallery-card-badge[data-badge-tone]:not(:has(svg))::before {
     content: '';
     width: 5px;
     height: 5px;
     border-radius: 9999px;
     flex: none;
   }
-  .gallery-card-caption .gallery-card-badge[data-badge-tone='precise']:not(:has(svg))::before {
+  :is(.gallery-card-caption, .prompt-text-card) .gallery-card-badge[data-badge-tone='precise']:not(:has(svg))::before {
     background: #38bdf8;
     box-shadow: 0 0 5px rgb(56 189 248 / .65);
   }
-  .gallery-card-caption .gallery-card-badge[data-badge-tone='vibe']:not(:has(svg))::before {
+  :is(.gallery-card-caption, .prompt-text-card) .gallery-card-badge[data-badge-tone='vibe']:not(:has(svg))::before {
     background: #c084fc;
     box-shadow: 0 0 5px rgb(192 132 252 / .65);
   }
-  .gallery-card-caption .gallery-card-badge[data-badge-tone='no-prompt']:not(:has(svg))::before {
+  :is(.gallery-card-caption, .prompt-text-card) .gallery-card-badge[data-badge-tone='no-prompt']:not(:has(svg))::before {
     background: #fb7185;
     box-shadow: 0 0 5px rgb(251 113 133 / .65);
   }
-  .gallery-card-caption .gallery-card-badge[data-badge-tone='no-artist']:not(:has(svg))::before {
+  :is(.gallery-card-caption, .prompt-text-card) .gallery-card-badge[data-badge-tone='no-artist']:not(:has(svg))::before {
     background: rgb(203 213 225 / .8);
+  }
+  :is(.gallery-card-caption, .prompt-text-card) .gallery-card-badge[data-badge-tone='character']:not(:has(svg))::before {
+    background: #10b981;
+    box-shadow: 0 0 5px rgb(16 185 129 / .45);
+  }
+  :is(.gallery-card-caption, .prompt-text-card) .gallery-card-badge[data-badge-tone='negative']:not(:has(svg))::before {
+    background: #f59e0b;
+    box-shadow: 0 0 5px rgb(245 158 11 / .45);
+  }
+  :is(.gallery-card-caption, .prompt-text-card) .gallery-card-badge[data-badge-tone='tag']:not(:has(svg))::before {
+    background: rgb(148 163 184 / .85);
   }
   /* 磨砂底栏：统一清透炭黑玻璃底 + 干净白字（避免泥巴色），悬停卡片顺滑泛出对应柔光。 */
   html[data-gallery-frosted-caption='true'] .gallery-card-caption .gallery-card-badge[data-badge-tone] {
@@ -297,8 +308,20 @@ html:root :is(.media-card, .gallery-image-card) :is(.mobile-gallery-frame, .gall
     background: rgb(15 23 42 / .56);
     border-color: rgb(255 255 255 / .18);
   }
-  html[data-gallery-frosted-caption='true'] .gallery-card-caption .gallery-card-badge[data-badge-tone='no-artist'] {
-    color: rgb(226 232 240 / .84) !important;
+  html[data-gallery-frosted-caption='true'] .gallery-card-caption .gallery-card-badge[data-badge-tone='no-artist'],
+  html[data-gallery-frosted-caption='true'] .gallery-card-caption .gallery-card-badge[data-badge-tone='tag'] {
+    color: rgb(226 232 240 / .88) !important;
+  }
+  html[data-gallery-frosted-caption='true'] .gallery-card-caption .gallery-card-badge[data-badge-tone='character']:not(:has(svg))::before {
+    background: #34d399;
+    box-shadow: 0 0 5px rgb(52 211 153 / .6);
+  }
+  html[data-gallery-frosted-caption='true'] .gallery-card-caption .gallery-card-badge[data-badge-tone='negative']:not(:has(svg))::before {
+    background: #fbbf24;
+    box-shadow: 0 0 5px rgb(251 191 36 / .6);
+  }
+  html[data-gallery-frosted-caption='true'] .gallery-card-caption .gallery-card-badge[data-badge-tone='tag']:not(:has(svg))::before {
+    background: rgb(203 213 225 / .78);
   }
   html[data-gallery-frosted-caption='true'] .gallery-card-caption .gallery-card-badge[data-badge-tone='precise'] svg {
     color: #38bdf8 !important;
@@ -326,19 +349,40 @@ html:root :is(.media-card, .gallery-image-card) :is(.mobile-gallery-frame, .gall
     background: rgb(30 41 59 / .76);
     border-color: rgb(203 213 225 / .42);
   }
-  /* 非磨砂常规底栏：同样用干净中性底 + 语义小彩点，悬停轻亮边框，避免高饱和色块杂乱。 */
-  html:not([data-gallery-frosted-caption='true']) .gallery-card-caption .gallery-card-badge[data-badge-tone] {
+  html[data-gallery-frosted-caption='true'] .gallery-card-visual:hover .gallery-card-caption .gallery-card-badge[data-badge-tone='character'] {
+    color: #ecfdf5 !important;
+    background: rgb(6 78 59 / .74);
+    border-color: rgb(52 211 153 / .58);
+  }
+  html[data-gallery-frosted-caption='true'] .gallery-card-visual:hover .gallery-card-caption .gallery-card-badge[data-badge-tone='negative'] {
+    color: #fffbeb !important;
+    background: rgb(120 53 15 / .74);
+    border-color: rgb(251 191 36 / .58);
+  }
+  /* 非磨砂常规底栏与文字卡：同样用干净中性底 + 语义小彩点，悬停轻亮边框，避免高饱和色块杂乱。 */
+  html:not([data-gallery-frosted-caption='true']) .gallery-card-caption .gallery-card-badge[data-badge-tone],
+  .prompt-text-card .gallery-card-badge[data-badge-tone] {
     color: rgb(51 65 85);
     background-color: rgb(248 250 252);
     border-color: rgb(226 232 240);
   }
-  html.dark:not([data-gallery-frosted-caption='true']) .gallery-card-caption .gallery-card-badge[data-badge-tone] {
+  html.dark:not([data-gallery-frosted-caption='true']) .gallery-card-caption .gallery-card-badge[data-badge-tone],
+  html.dark .prompt-text-card .gallery-card-badge[data-badge-tone] {
     color: rgb(226 232 240);
     background-color: rgb(30 41 59 / .72);
     border-color: rgb(51 65 85 / .8);
   }
-  html:not([data-gallery-frosted-caption='true']) .gallery-card-caption .gallery-card-badge[data-badge-tone='no-artist']:not(:has(svg))::before {
+  html:not([data-gallery-frosted-caption='true']) .gallery-card-caption .gallery-card-badge[data-badge-tone='no-artist']:not(:has(svg))::before,
+  .prompt-text-card .gallery-card-badge[data-badge-tone='tag']:not(:has(svg))::before {
     background: rgb(148 163 184);
+  }
+  html.dark .prompt-text-card .gallery-card-badge[data-badge-tone='character']:not(:has(svg))::before,
+  html.dark:not([data-gallery-frosted-caption='true']) .gallery-card-caption .gallery-card-badge[data-badge-tone='character']:not(:has(svg))::before {
+    background: #34d399;
+  }
+  html.dark .prompt-text-card .gallery-card-badge[data-badge-tone='negative']:not(:has(svg))::before,
+  html.dark:not([data-gallery-frosted-caption='true']) .gallery-card-caption .gallery-card-badge[data-badge-tone='negative']:not(:has(svg))::before {
+    background: #fbbf24;
   }
   html:not([data-gallery-frosted-caption='true']) .gallery-card-visual:hover .gallery-card-caption .gallery-card-badge[data-badge-tone='precise'] {
     border-color: rgb(56 189 248 / .7);
@@ -369,6 +413,53 @@ html:root :is(.media-card, .gallery-image-card) :is(.mobile-gallery-frame, .gall
   }
   html.dark:not([data-gallery-frosted-caption='true']) .gallery-card-visual:hover .gallery-card-caption .gallery-card-badge[data-badge-tone='no-artist'] {
     border-color: rgb(148 163 184 / .6);
+  }
+  html:not([data-gallery-frosted-caption='true']) .gallery-card-visual:hover .gallery-card-caption .gallery-card-badge[data-badge-tone='character'],
+  .prompt-text-card:hover .gallery-card-badge[data-badge-tone='character'] {
+    border-color: rgb(16 185 129 / .58);
+    background-color: rgb(236 253 245);
+  }
+  html.dark:not([data-gallery-frosted-caption='true']) .gallery-card-visual:hover .gallery-card-caption .gallery-card-badge[data-badge-tone='character'],
+  html.dark .prompt-text-card:hover .gallery-card-badge[data-badge-tone='character'] {
+    border-color: rgb(52 211 153 / .52);
+    background-color: rgb(6 78 59 / .52);
+  }
+  html:not([data-gallery-frosted-caption='true']) .gallery-card-visual:hover .gallery-card-caption .gallery-card-badge[data-badge-tone='negative'],
+  .prompt-text-card:hover .gallery-card-badge[data-badge-tone='negative'] {
+    border-color: rgb(245 158 11 / .62);
+    background-color: rgb(255 251 235);
+  }
+  html.dark:not([data-gallery-frosted-caption='true']) .gallery-card-visual:hover .gallery-card-caption .gallery-card-badge[data-badge-tone='negative'],
+  html.dark .prompt-text-card:hover .gallery-card-badge[data-badge-tone='negative'] {
+    border-color: rgb(251 191 36 / .54);
+    background-color: rgb(120 53 15 / .52);
+  }
+  /* 提示词库片段用途异常微点：正常可抽取态不渲染；仅未标记（空心灰环）与混合（低饱和琥珀点）克制提示。 */
+  .prompt-purpose-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-radius: 9999px;
+    flex: none;
+  }
+  .prompt-purpose-dot[data-purpose-status='unmarked'] {
+    border: 1.5px solid rgb(100 116 139 / .65);
+    background: transparent;
+  }
+  html.dark .prompt-purpose-dot[data-purpose-status='unmarked'] {
+    border-color: rgb(148 163 184 / .65);
+  }
+  html[data-gallery-frosted-caption='true'] .gallery-card-caption .prompt-purpose-dot[data-purpose-status='unmarked'] {
+    border-color: rgb(255 255 255 / .68);
+  }
+  .prompt-purpose-dot[data-purpose-status='mixed'] {
+    background: rgb(217 119 6 / .72);
+  }
+  html.dark .prompt-purpose-dot[data-purpose-status='mixed'] {
+    background: rgb(251 191 36 / .68);
+  }
+  html[data-gallery-frosted-caption='true'] .gallery-card-caption .prompt-purpose-dot[data-purpose-status='mixed'] {
+    background: rgb(252 211 77 / .8);
   }
   html[data-gallery-frosted-caption='true'] .gallery-card-visual > .mobile-gallery-frame {
     border-bottom-width: 0;
@@ -401,6 +492,31 @@ html.dark .gallery-image-card {
     var(--tw-ring-offset-shadow, 0 0 #0000),
     var(--tw-ring-shadow, 0 0 #0000),
     0 2px 8px -2px rgb(0 0 0 / .32) !important;
+}
+/* 文字卡与图卡对齐明暗双套贴地微影（html:root 匹配上方重置规则的权重，保留选中外圈 ring）。 */
+html:root .prompt-text-card {
+  box-shadow:
+    var(--tw-ring-offset-shadow, 0 0 #0000),
+    var(--tw-ring-shadow, 0 0 #0000),
+    0 1px 2px rgb(15 23 42 / .06),
+    0 4px 12px -4px rgb(15 23 42 / .08) !important;
+}
+html.dark:root .prompt-text-card {
+  box-shadow:
+    var(--tw-ring-offset-shadow, 0 0 #0000),
+    var(--tw-ring-shadow, 0 0 #0000),
+    0 2px 8px -2px rgb(0 0 0 / .32) !important;
+}
+/* 组合文字卡用左侧细强调边轻度区分，不额外堆叠图标或文字标签。 */
+.prompt-text-card[data-prompt-card-variant='combination']::before {
+  content: '';
+  position: absolute;
+  inset-block: 12px;
+  inset-inline-start: 0;
+  width: 3px;
+  border-radius: 0 9999px 9999px 0;
+  background: color-mix(in srgb, var(--nai-accent) 62%, transparent);
+  pointer-events: none;
 }
 .gallery-image-card,
 .prompt-text-card {
@@ -444,12 +560,12 @@ html.dark .gallery-image-card {
     transition: scale 170ms cubic-bezier(.2, 0, 0, 1), opacity 300ms ease, filter 160ms ease;
   }
   /* 悬浮圆钮自身的轻触微弹：独立使用 CSS scale 属性，与显隐位移 transform 叠加不冲突。 */
-  html[data-motion='full'] :is(.gallery-image-card, .media-card) :is(.image-card-actions, [data-card-action], [data-image-action-left]) button.nai-float-btn:hover:not(:disabled),
-  html[data-motion='full'] :is(.gallery-image-card, .media-card) button[data-card-action].nai-float-btn:hover:not(:disabled) {
+  html[data-motion='full'] :is(.gallery-image-card, .media-card, .prompt-text-card) :is(.image-card-actions, [data-card-action], [data-image-action-left]) button.nai-float-btn:hover:not(:disabled),
+  html[data-motion='full'] :is(.gallery-image-card, .media-card, .prompt-text-card) button[data-card-action].nai-float-btn:hover:not(:disabled) {
     scale: 1.08;
   }
-  html[data-motion='full'] :is(.gallery-image-card, .media-card) :is(.image-card-actions, [data-card-action], [data-image-action-left]) button.nai-float-btn:active:not(:disabled),
-  html[data-motion='full'] :is(.gallery-image-card, .media-card) button[data-card-action].nai-float-btn:active:not(:disabled) {
+  html[data-motion='full'] :is(.gallery-image-card, .media-card, .prompt-text-card) :is(.image-card-actions, [data-card-action], [data-image-action-left]) button.nai-float-btn:active:not(:disabled),
+  html[data-motion='full'] :is(.gallery-image-card, .media-card, .prompt-text-card) button[data-card-action].nai-float-btn:active:not(:disabled) {
     scale: .92;
   }
 }
@@ -2192,8 +2308,8 @@ html:root[data-theme-details='true'].dark .lab-editor-surface .lab-category-mode
 .nai-float-btn,
 button.mobile-size-locked[class*='rounded-full'],
 button[data-image-preview-navigation],
-:is(.gallery-image-card, .media-card) :is(.image-card-actions, [data-card-action], [data-image-action-left], [data-image-preview-navigation]) button,
-:is(.gallery-image-card, .media-card) button[data-card-action] {
+:is(.gallery-image-card, .media-card, .prompt-text-card) :is(.image-card-actions, [data-card-action], [data-image-action-left], [data-image-preview-navigation]) button,
+:is(.gallery-image-card, .media-card, .prompt-text-card) button[data-card-action] {
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
@@ -2208,8 +2324,8 @@ button[data-image-preview-navigation],
 .nai-float-btn > svg,
 button.mobile-size-locked[class*='rounded-full'] > svg,
 button[data-image-preview-navigation] > svg,
-:is(.gallery-image-card, .media-card) :is(.image-card-actions, [data-card-action], [data-image-action-left], [data-image-preview-navigation]) button > svg,
-:is(.gallery-image-card, .media-card) button[data-card-action] > svg {
+:is(.gallery-image-card, .media-card, .prompt-text-card) :is(.image-card-actions, [data-card-action], [data-image-action-left], [data-image-preview-navigation]) button > svg,
+:is(.gallery-image-card, .media-card, .prompt-text-card) button[data-card-action] > svg {
   display: block;
   flex: none;
   margin: 0 !important;

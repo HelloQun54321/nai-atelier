@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bookmark, Check, Copy, FileText, Folder, Image as ImageIcon, ImagePlus, Layers, LoaderCircle, Trash2 } from 'lucide-react';
+import { Check, Copy, Folder, Image as ImageIcon, LoaderCircle, Trash2 } from 'lucide-react';
 import type { PromptChain } from '../types';
 import { t } from '../services/i18n';
 import { getCustomChainTags } from '../services/chainTags';
@@ -18,20 +18,15 @@ import { useConfirmDialog } from './ConfirmDialog';
 import { PromptLibraryCoverGenerateButton, PromptLibraryCoverGenerationStatus } from './usePromptLibraryCoverActions';
 import { promptLibraryCoverGenerationBusy, type PromptLibraryCoverGeneration } from '../services/promptLibraryCoverGeneration';
 
-const BADGE_CLASS: Record<PromptCardBadge['kind'], string> = {
-  folder: 'gallery-card-badge inline-flex max-w-28 items-center gap-1 truncate rounded-md bg-gray-100 px-1.5 py-0.5 text-micro text-gray-600 dark:bg-gray-800 dark:text-gray-300',
-  purpose: 'gallery-card-badge inline-flex max-w-28 truncate rounded-md bg-indigo-50 px-1.5 py-0.5 text-micro text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300',
-  character: 'gallery-card-badge inline-flex max-w-28 truncate rounded-md bg-emerald-50 px-1.5 py-0.5 text-micro text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300',
-  negative: 'gallery-card-badge inline-flex max-w-24 truncate rounded-md bg-amber-50 px-1.5 py-0.5 text-micro text-amber-700 dark:bg-amber-950/50 dark:text-amber-300',
-  tag: 'gallery-card-badge inline-flex max-w-24 truncate rounded-md bg-gray-100 px-1.5 py-0.5 text-micro text-gray-600 dark:bg-gray-800 dark:text-gray-300',
-};
+/** 统一采用全站 data-badge-tone 中性胶囊 + 语义彩点/图标，文件夹走带 Folder 图标的中性胶囊。 */
+const CARD_BADGE_BASE_CLASS = 'gallery-card-badge inline-flex min-w-0 max-w-28 items-center gap-1 rounded-full border';
 
 const stopActionEvent = (event: React.SyntheticEvent) => { event.stopPropagation(); };
 
 /**
  * 提示词库混合形态卡片：
  * - 有封面（含流式生成中预览）：沿用全站 2:3 磨砂视觉图卡；
- * - 无封面：紧凑轻爽文字卡（标题 + 提示词正文预览 + 去重分类胶囊 + 悬停一键复制/生成封面/删除）。
+ * - 无封面：紧凑轻爽文字卡（标题 + 提示词正文预览 + 去重分类胶囊 + 右侧竖排圆钮操作）。
  */
 const getPromptLibraryChainKey = (chain: PromptChain) => chain.id;
 
@@ -43,6 +38,7 @@ export const PromptLibraryCard = React.memo(function PromptLibraryCard({
   bilingualPreview,
   tagContent,
   badges,
+  purposeStatus,
   copyText,
   usageCount = 0,
   openLabel,
@@ -76,6 +72,8 @@ export const PromptLibraryCard = React.memo(function PromptLibraryCard({
   bilingualPreview?: string;
   tagContent?: React.ReactNode;
   badges?: PromptCardBadge[];
+  /** 仅在片段无法作为单一用途纯片段抽取时传入（未标记/混合）；正常可抽取态不展示。 */
+  purposeStatus?: 'unmarked' | 'mixed';
   copyText?: string;
   usageCount?: number;
   openLabel?: string;
@@ -176,15 +174,41 @@ export const PromptLibraryCard = React.memo(function PromptLibraryCard({
     if (tagContent) return tagContent;
     if (badges) {
       return badges.map(badge => (
-        <span key={badge.key} className={BADGE_CLASS[badge.kind]}>
+        <span key={badge.key} data-badge-tone={badge.kind} className={CARD_BADGE_BASE_CLASS}>
           {badge.kind === 'folder' && <Folder className="h-3 w-3 shrink-0 opacity-70" aria-hidden="true" />}
           <span className="truncate">{badge.label}</span>
         </span>
       ));
     }
     return getCustomChainTags(chain.tags).slice(0, 3).map(tag => (
-      <span key={tag} className={BADGE_CLASS.tag}>{tag}</span>
+      <span key={tag} data-badge-tone="tag" className={CARD_BADGE_BASE_CLASS}>
+        <span className="truncate">{tag}</span>
+      </span>
     ));
+  };
+
+  const purposeStatusLabel = purposeStatus === 'unmarked'
+    ? t('未标记用途')
+    : purposeStatus === 'mixed'
+      ? t('混合用途')
+      : '';
+
+  const renderMetaTail = (usageClassName: string) => {
+    if (!purposeStatusLabel && usageCount <= 0) return null;
+    return (
+      <span className="ml-auto flex shrink-0 items-center gap-1.5">
+        {purposeStatus && (
+          <span
+            role="img"
+            aria-label={purposeStatusLabel}
+            title={purposeStatusLabel}
+            data-purpose-status={purposeStatus}
+            className="prompt-purpose-dot"
+          />
+        )}
+        {usageCount > 0 && <span className={usageClassName}>{t('{0} 图', [usageCount])}</span>}
+      </span>
+    );
   };
 
   const handleActivate = () => {
@@ -345,7 +369,7 @@ export const PromptLibraryCard = React.memo(function PromptLibraryCard({
           <h3 data-safe-mode-title className={`${summary ? 'mt-1' : ''} min-w-0 truncate text-sm font-bold text-gray-800 dark:text-gray-100`}>{title ?? name}</h3>
           <div className="gallery-card-meta mt-1.5 flex min-w-0 flex-wrap items-center gap-1">
             {renderBadgeRow()}
-            {usageCount > 0 && <span className="ml-auto text-micro tabular-nums opacity-75">{t('{0} 图', [usageCount])}</span>}
+            {renderMetaTail('text-micro tabular-nums opacity-75')}
           </div>
         </div>
       </PressRevealSurface>
@@ -355,48 +379,27 @@ export const PromptLibraryCard = React.memo(function PromptLibraryCard({
   return (
     <PressRevealSurface
       {...commonProps}
+      data-prompt-card-variant={combination ? 'combination' : 'fragment'}
       className={`appearance-group prompt-text-card group relative flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-gray-200/80 bg-white p-3.5 text-left transition-[filter,border-color] focus-visible:outline-2 focus-visible:outline-indigo-500 dark:border-gray-800 dark:bg-gray-850 ${activeHighlight ? 'border-indigo-500 ring-2 ring-indigo-500/20' : ''} ${!selecting && dimmed ? 'brightness-[.7]' : ''}`}
     >
-      <div className="flex items-start gap-2">
-        {selecting ? (
+      <div className={`flex items-start gap-2 ${!selecting && bookmarked && onToggleBookmark ? 'pr-9' : ''}`}>
+        {selecting && (
           <span
             aria-hidden="true"
             className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors ${checked ? 'border-indigo-500 bg-indigo-600 text-white' : 'border-gray-300 bg-transparent text-transparent dark:border-gray-600'}`}
           >
             <Check className="h-3.5 w-3.5" />
           </span>
-        ) : (
-          <span
-            aria-hidden="true"
-            className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${combination ? 'bg-violet-50 text-violet-600 dark:bg-violet-950/50 dark:text-violet-300' : 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-300'}`}
-          >
-            {combination ? <Layers className="h-3.5 w-3.5" /> : <FileText className="h-3.5 w-3.5" />}
-          </span>
         )}
-        <h3 data-safe-mode-title className="min-w-0 flex-1 truncate pt-0.5 text-sm font-bold text-gray-900 dark:text-gray-100">
+        <h3 data-safe-mode-title className="min-w-0 flex-1 truncate text-sm font-bold text-gray-900 dark:text-gray-100">
           {title ?? name}
         </h3>
       </div>
 
       {!selecting && (
-        <div
-          data-card-action
-          onClick={stopActionEvent}
-          onPointerDown={stopActionEvent}
-          onKeyDown={stopActionEvent}
-          className={`${bookmarked ? '' : 'hover-reveal-md'} absolute right-2 top-2 z-20 flex items-center gap-0.5 rounded-xl bg-white/95 p-0.5 shadow-sm ring-1 ring-black/5 dark:bg-gray-850/95 dark:ring-white/10`}
-        >
+        <ImageCardActions singleColumn>
           {onToggleBookmark && (
-            <button
-              type="button"
-              aria-pressed={bookmarked}
-              aria-label={bookmarked ? t('移除书签：{0}', [name]) : t('加入书签：{0}', [name])}
-              title={bookmarked ? t('移除书签') : t('加入书签')}
-              onClick={event => { event.stopPropagation(); onToggleBookmark(); }}
-              className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${bookmarked ? 'bg-amber-500 text-white hover:bg-amber-600' : 'text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100'}`}
-            >
-              <Bookmark className={`h-3.5 w-3.5 ${bookmarked ? 'fill-current' : ''}`} />
-            </button>
+            <CardBookmarkActionButton active={bookmarked} label={name} onToggle={onToggleBookmark} />
           )}
           {effectiveCopyText && (
             <button
@@ -404,22 +407,17 @@ export const PromptLibraryCard = React.memo(function PromptLibraryCard({
               aria-label={t('复制提示词')}
               title={t('复制提示词')}
               onClick={event => void handleCopyPrompt(event)}
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100"
+              className={`hover-reveal-md inline-flex items-center justify-center ${IMAGE_CARD_ACTION_CLASS}`}
             >
-              {copied ? <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+              {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
             </button>
           )}
           {onGenerateCover && (
-            <button
-              type="button"
-              aria-label={t('生成封面')}
-              title={t('生成封面')}
+            <PromptLibraryCoverGenerateButton
+              hasCover={Boolean(chain.previewImage)}
               disabled={busy || coverBusy || coverDisabled}
-              onClick={event => { event.stopPropagation(); onGenerateCover(); }}
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100"
-            >
-              <ImagePlus className="h-3.5 w-3.5" />
-            </button>
+              onClick={onGenerateCover}
+            />
           )}
           {onDelete && (
             <button
@@ -428,27 +426,25 @@ export const PromptLibraryCard = React.memo(function PromptLibraryCard({
               aria-label={t('删除「{0}」', [name])}
               title={t('删除')}
               onClick={event => { event.stopPropagation(); onDelete(); }}
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-red-950/50 dark:hover:text-red-400"
+              className={`hover-reveal-md inline-flex items-center justify-center disabled:opacity-50 ${IMAGE_CARD_ACTION_CLASS} ${IMAGE_CARD_ACTION_TONE.delete}`}
             >
-              {busy ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+              {busy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
             </button>
           )}
           {actions}
-        </div>
+        </ImageCardActions>
       )}
 
       {bilingualPreview && (
-        <p className="mt-1.5 line-clamp-1 break-words text-xs text-gray-500 dark:text-gray-400">{bilingualPreview}</p>
+        <p className="mt-1.5 line-clamp-1 break-words font-sans text-xs leading-snug text-gray-500 dark:text-gray-400">{bilingualPreview}</p>
       )}
-      <p className={`${bilingualPreview ? 'mt-1' : 'mt-2'} line-clamp-5 break-words font-mono text-xs leading-relaxed text-gray-600 dark:text-gray-300`}>
+      <p className={`${bilingualPreview ? 'mt-1' : 'mt-2'} line-clamp-5 break-words font-mono text-xs leading-relaxed text-gray-700 dark:text-gray-200`}>
         {summary || chain.basePrompt || t('还没有提示词')}
       </p>
 
-      <div className={`mt-3 flex min-w-0 flex-wrap items-center gap-1.5 ${coverStatusVisible ? 'pr-9' : ''}`}>
+      <div className={`mt-auto flex min-w-0 flex-wrap items-center gap-1 pt-3 ${coverStatusVisible ? 'pr-9' : ''}`}>
         {renderBadgeRow()}
-        {usageCount > 0 && (
-          <span className="ml-auto text-micro tabular-nums text-gray-400 dark:text-gray-500">{t('{0} 图', [usageCount])}</span>
-        )}
+        {renderMetaTail('text-micro tabular-nums text-gray-400 dark:text-gray-500')}
       </div>
 
       {!selecting && onGenerateCover && onManageCoverGeneration && (

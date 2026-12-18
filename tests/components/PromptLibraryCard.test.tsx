@@ -110,3 +110,66 @@ it('取消清除封面确认时不写回', async () => {
   await act(async () => { await Promise.resolve(); });
   expect(clear).not.toHaveBeenCalled();
 });
+
+it('徽章统一使用 data-badge-tone 中性胶囊，purposeStatus 仅在异常时展示微点', () => {
+  const badges = [
+    { key: 'dir:light', label: '光照', kind: 'folder' as const },
+    { key: 'neg', label: '负面', kind: 'negative' as const },
+    { key: 'char', label: '自定义角色', kind: 'character' as const },
+    { key: 'tag:a', label: '夜色', kind: 'tag' as const },
+  ];
+  const view = render(<PromptLibraryCard chain={chain} badges={badges} onOpen={vi.fn()} notify={vi.fn()} />);
+  for (const kind of ['folder', 'negative', 'character', 'tag']) {
+    const badge = document.querySelector(`[data-badge-tone="${kind}"]`);
+    expect(badge).not.toBeNull();
+    expect(badge?.className).toContain('gallery-card-badge');
+    expect(badge?.className).not.toMatch(/bg-(indigo|emerald|amber)-50/);
+  }
+  expect(document.querySelector('[data-purpose-status]')).toBeNull();
+
+  view.rerender(<PromptLibraryCard chain={chain} badges={badges} purposeStatus="unmarked" onOpen={vi.fn()} notify={vi.fn()} />);
+  const unmarkedDot = document.querySelector('[data-purpose-status="unmarked"]');
+  expect(unmarkedDot?.getAttribute('title')).toBe('未标记用途');
+
+  view.rerender(<PromptLibraryCard chain={{ ...chain, previewImage: undefined }} badges={badges} purposeStatus="mixed" onOpen={vi.fn()} notify={vi.fn()} />);
+  const mixedDot = document.querySelector('[data-purpose-status="mixed"]');
+  expect(mixedDot?.getAttribute('title')).toBe('混合用途');
+});
+
+it('文字卡使用右侧竖排圆钮操作、无重复图标块，并区分组合形态与中英排版', () => {
+  const textChain = { ...chain, previewImage: undefined } as PromptChain;
+  const comboChain = { ...textChain, ...createCombinationData('夜景组合', { scene: { kind: 'scene', text: 'night sky', filled: true } }) } as PromptChain;
+  const view = render(
+    <PromptLibraryCard
+      chain={textChain}
+      bilingualPreview="柔和光线"
+      bookmarked
+      onToggleBookmark={vi.fn()}
+      onDelete={vi.fn()}
+      onOpen={vi.fn()}
+      notify={vi.fn()}
+    />,
+  );
+  const article = document.querySelector('.prompt-text-card') as HTMLElement;
+  expect(article.getAttribute('data-prompt-card-variant')).toBe('fragment');
+  expect(article.querySelector('.image-card-actions')).not.toBeNull();
+  expect(article.querySelector('h3')?.previousElementSibling).toBeNull();
+  const bookmarkButton = screen.getByRole('button', { name: '移除书签：柔光' });
+  expect(bookmarkButton.className).toContain('!bg-amber-500');
+  expect(bookmarkButton.className).not.toContain('hover-reveal-md');
+  expect(screen.getByText('柔和光线').className).toContain('font-sans');
+  expect(screen.getByText('soft light').className).toContain('font-mono');
+
+  view.rerender(
+    <PromptLibraryCard
+      chain={comboChain}
+      selecting
+      checked
+      onToggleSelect={vi.fn()}
+      onOpen={vi.fn()}
+      notify={vi.fn()}
+    />,
+  );
+  expect(document.querySelector('.prompt-text-card')?.getAttribute('data-prompt-card-variant')).toBe('combination');
+  expect(document.querySelector('.prompt-text-card')?.getAttribute('aria-checked')).toBe('true');
+});
