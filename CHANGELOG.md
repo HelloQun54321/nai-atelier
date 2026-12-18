@@ -1,3 +1,6 @@
+## 2026-12-19
+- 修复液态玻璃边缘折射的几何计算、宽屏清晰度与拖拽性能，并补齐标签栏与实验室顶栏折射（`components/useGlassRefraction.ts`、`components/DesignSystem.tsx`、`components/WorkspaceTabBar.tsx`、`components/chain/ChainEditorHeader.tsx`、`components/PromptAgentPanel.tsx`）：支持四角圆角与合体接缝开放边（`bottom`/`top` 接缝无扭曲）、贴图改为按面积封顶并改用朝内凸面采样、新增 32 项全局共享 LRU 缓存、停止监听无关 `root.style`（改为订阅 `nai-theme-change` 并在侧栏/创作助手拖拽期间暂停重绘与清理残留监听）。
+
 ## 2026-12-18
 - 全局统一原生 `<select>` 下拉菜单视觉风格，对齐「文生图」自绘菜单的圆角浮层质感（`index.css`、`components/themeDetails.css`、`docs/PRODUCT_DECISIONS.md`）：基于 `@supports (appearance: base-select)` + `::picker(select)` 渐进增强，全站 40 个组件约 100 处表单下拉一次性升级为圆角卡片、柔和阴影、明暗与液态玻璃/磨砂自适应底色、主题强调色选中态与右侧细线对勾，同时为无自定义箭头的下拉统一细线旋转箭头并完整保留高对比度/强制色模式与旧版浏览器原生回退。
 - 修复「生成选项」浮层内「使用密钥」与「随机浮动」下拉框长名称未提前省略、文字与右侧下三角重叠的问题（`components/GenerationCountControl.tsx`）：改为 `appearance-none + truncate + pr-8` 搭配独立 `<ChevronDown>` 图标并统一右列宽度 `w-40` 对齐，长密钥名在箭头前自动以 `…` 截断且悬停可看全称。

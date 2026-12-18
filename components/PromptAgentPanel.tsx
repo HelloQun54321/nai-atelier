@@ -378,6 +378,10 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const pendingPanelWidthRef = useRef(panelWidth);
   const pendingMobileHeightRef = useRef(mobileHeight);
+  const desktopResizeCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => {
+    desktopResizeCleanupRef.current?.();
+  }, []);
   const messageActionsRef = useRef({
     loadEarlier: () => {},
     copy: (_message: PanelMessage) => {},
@@ -521,6 +525,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
   const startDesktopResize = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (window.innerWidth < 1024) return;
     event.preventDefault();
+    desktopResizeCleanupRef.current?.();
     const startX = event.clientX;
     const startWidth = panelWidth;
     document.documentElement.dataset.agentResizing = 'true';
@@ -531,16 +536,21 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
       document.documentElement.style.setProperty('--agent-panel-width', `${next}px`);
       panelRef.current?.style.setProperty('--agent-width', `${next}px`);
     };
-    const stop = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', stop);
       window.removeEventListener('pointercancel', stop);
+      delete document.documentElement.dataset.agentResizing;
+      panelRef.current?.style.removeProperty('transition');
+      if (desktopResizeCleanupRef.current === cleanup) desktopResizeCleanupRef.current = null;
+    };
+    const stop = () => {
+      cleanup();
       const next = pendingPanelWidthRef.current;
       setPanelWidth(next);
       localStorage.setItem('nai_agent_panel_width', String(Math.round(next)));
-      delete document.documentElement.dataset.agentResizing;
-      panelRef.current?.style.removeProperty('transition');
     };
+    desktopResizeCleanupRef.current = cleanup;
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', stop, { once: true });
     window.addEventListener('pointercancel', stop, { once: true });
