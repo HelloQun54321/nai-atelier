@@ -1834,7 +1834,11 @@ html[data-motion='off'] :is(.agent-overlay, .agent-panel, .workspace-container, 
  * ChainList 最短列瀑布流：外层 Grid 只生成等宽列，每列 flex column 自上而下堆积，
  * 不依赖 CSS column-count 的自动平衡（小数量时会在最右侧留下完整空列）。
  * 列数由组件按偏好与视口解析后以内联样式注入，此处的 --chain-masonry-columns 仅为兜底。
+ * 虚拟瀑布流与全站列表滚动容器统一关闭浏览器原生 scroll anchoring，
+ * 避免顶部卡片挂载/卸载或图片实测高度回填时与虚拟 paddingTop 互搏导致反向回弹与大跳。
  */
+.workspace-scroll-viewport,
+.chain-masonry { overflow-anchor: none; }
 .chain-masonry { display: grid; width: 100%; align-items: start; }
 .chain-masonry-column { display: flex; flex-direction: column; gap: .75rem; min-width: 0; }
 .chain-masonry .mobile-gallery-frame { aspect-ratio: var(--mobile-image-ratio, 2 / 3) !important; }
