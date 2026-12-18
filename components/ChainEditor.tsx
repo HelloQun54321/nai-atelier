@@ -193,8 +193,8 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
     // Opus 限额透支后，受限额模型（V5）的小图不再免费，费用估算需同步。
     const novelaiStatus = useNovelaiUsage(selectedKeyEntry?.key || undefined, { perUse: perUseChannel });
     const { info: novelaiSubscription, usage: novelaiUsage, loading: novelaiSubscriptionLoading, refreshIfStale: refreshUsageIfStale } = novelaiStatus;
-    // 本地 Anlas 预算（账号整体，手动校准）：用尽后扣费生成需要红色警告。
-    const anlasBudget = useAnlasBudget();
+    // 本地 Anlas 预算（账号整体，手动校准）：用尽后扣费生成需要红色警告；本页手动选 Key 时独立追踪对应 Key。
+    const anlasBudget = useAnlasBudget(selectedKeyEntry?.key || undefined, { perUse: perUseChannel });
     const opusUsageExhausted = novelaiUsage?.isNegative === true;
     // Opus 免费档资格来自「活跃 Opus 订阅」：订阅过期或非 Opus 时没有免费额度，
     // 费用必须按付费档算，避免显示“免费/消耗额度”却实际扣点数。
@@ -211,9 +211,9 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
     const [artistSampleTarget, setArtistSampleTarget] = useState<ArtistSampleTarget | null>(null);
     const effectiveFreeMaxArea = (naiRuntimeConfig || DEFAULT_NAI_RUNTIME).freeMaxArea || OPUS_FREE_PIXEL_LIMIT;
     const effectiveCostParams = applyForceFreeResolution(params, Boolean(forceFreeResolution && !artistSampleTarget), effectiveFreeMaxArea);
-    const estimatedAnlasCost = estimateV45GenerationCost(effectiveCostParams, opusSubscriptionActive, opusUsageExhausted);
+    const estimatedAnlasCost = perUseChannel ? 0 : estimateV45GenerationCost(effectiveCostParams, opusSubscriptionActive, opusUsageExhausted);
     const costStatusLabel = perUseChannel ? undefined : !novelaiSubscription ? novelaiSubscriptionLoading ? '费用确认中…' : '费用未知' : undefined;
-    const generationCostLabel = costStatusLabel || formatGenerationCostLabel(estimatedAnlasCost * effectiveGenerationCount, params.model);
+    const generationCostLabel = costStatusLabel || formatGenerationCostLabel(estimatedAnlasCost * effectiveGenerationCount, params.model, perUseChannel);
 
     // --- New: Subject/Variable Prompt State ---
     const [subjectPrompt, setSubjectPrompt] = useState('');
@@ -3128,9 +3128,10 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             notify(message, 'error');
             return false;
         }
-        const cost = perUseChannel && !poolCheck.pooled ? 0 : estimateV45GenerationCost(draft.params, isActiveOpusSubscription(freshSubscription), freshSubscription?.usage?.isNegative ?? true);
+        const effectivePerUse = perUseChannel && !poolCheck.pooled;
+        const cost = effectivePerUse ? 0 : estimateV45GenerationCost(draft.params, isActiveOpusSubscription(freshSubscription), freshSubscription?.usage?.isNegative ?? true);
         const totalCost = cost * count;
-        if ((!perUseChannel || poolCheck.pooled) && (count > 1 || placement)) {
+        if (!effectivePerUse && (count > 1 || placement)) {
             if (!await confirmAction({ rememberKey: 'generation.text-series', rememberScope: confirmationCostScope(submitKey, cost, count, anlasBudget.remaining, [draft.params.model, placement]),
                 title: placement ? placement === 'next' ? '排到下一位' : '加入生成队列' : '确认连续生成',
                 message: [
@@ -3142,7 +3143,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                 confirmLabel: cost > 0 ? `消耗约 ${totalCost} 点，生成 ${count} 张` : `生成 ${count} 张`,
                 ...(totalCost > anlasBudget.remaining ? { tone: 'danger' as const } : {}),
             })) return false;
-        } else if (!perUseChannel && cost > 0 && anlasBudget.remaining <= 0) {
+        } else if (!effectivePerUse && cost > 0 && anlasBudget.remaining <= 0) {
             // 本地 Anlas 预算已用尽但仍需扣费：红色警告，由用户确认后才继续。
             if (!await confirmAction({ rememberKey: 'generation.text-budget', rememberScope: confirmationCostScope(submitKey, cost, 1, anlasBudget.remaining, draft.params.model),
                 title: 'Anlas 预算已用尽',
@@ -3150,7 +3151,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                 confirmLabel: `仍要消耗 ${cost} 点生成`,
                 tone: 'danger',
             })) return false;
-        } else if (!perUseChannel && cost > 0 && !await confirmAction({ rememberKey: 'generation.text', rememberScope: confirmationCostScope(submitKey, cost, 1, anlasBudget.remaining, draft.params.model),
+        } else if (!effectivePerUse && cost > 0 && !await confirmAction({ rememberKey: 'generation.text', rememberScope: confirmationCostScope(submitKey, cost, 1, anlasBudget.remaining, draft.params.model),
             title: '确认生成图片',
             message: (() => {
                 const effectiveRefCount = draft.params.characterReferences?.enabled
@@ -3183,12 +3184,13 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
     const imageEditCostLabel = (operation: ImageEditOperation, focused: boolean, context?: { width: number; height: number; focusedRect?: { x: number; y: number; width: number; height: number } | null; minimumContextArea?: number }) => {
         const focusedReady = operation === 'inpaint' && focused && Boolean(context?.focusedRect && context.focusedRect.width >= 2 && context.focusedRect.height >= 2);
         if (operation === 'inpaint' && focused && !focusedReady) return '';
+        const costParams = activeEditDraft?.params || params;
+        if (perUseChannel) return formatGenerationCostLabel(0, costParams.model, true);
         if (costStatusLabel) return costStatusLabel;
         // strength=0 是合法值（完全保留原图、几乎不重绘）；不能用 || 回退到默认 0.7
         const editStrength = activeEditDraft?.strength !== undefined ? activeEditDraft.strength : (operation === 'image-to-image' ? 0.7 : 1);
-        const costParams = activeEditDraft?.params || params;
         const cost = estimateImageEditCost(costParams, operation, editStrength, focusedReady, opusSubscriptionActive ? novelaiSubscription?.tier : 0, opusUsageExhausted, context);
-        return formatGenerationCostLabel(cost * effectiveGenerationCount, costParams.model);
+        return formatGenerationCostLabel(cost * effectiveGenerationCount, costParams.model, false);
     };
 
     const handleImageEditGenerate = async (request: ImageEditRequest, options?: { params?: NAIParams; onApproved?: () => Promise<void>; agent?: boolean; count?: number; placement?: GenerationPlacement }): Promise<PromptAgentGenerationResult> => {
@@ -3266,7 +3268,8 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             notify(message, 'error');
             return stop(message, 'missing_key');
         }
-        const editCost = perUseChannel && !poolCheck.pooled ? 0 : estimateImageEditCost(editParamsSource, request.operation, request.strength, Boolean(request.focused), isActiveOpusSubscription(freshSubscription) ? freshSubscription!.tier : 0, freshSubscription?.usage?.isNegative ?? true, {
+        const effectivePerUse = perUseChannel && !poolCheck.pooled;
+        const editCost = effectivePerUse ? 0 : estimateImageEditCost(editParamsSource, request.operation, request.strength, Boolean(request.focused), isActiveOpusSubscription(freshSubscription) ? freshSubscription!.tier : 0, freshSubscription?.usage?.isNegative ?? true, {
             width: sourceWidth,
             height: sourceHeight,
             focusedRect: request.focusedRect,
@@ -3274,7 +3277,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         });
         const totalCost = editCost * count;
         // 标准权限只确认一次，完全访问沿用授权；提交后由后端费用状态机继续裁决。
-        if ((!perUseChannel || poolCheck.pooled) && !fullAccess && (count > 1 || options?.placement)) {
+        if (!effectivePerUse && !fullAccess && (count > 1 || options?.placement)) {
             if (!await confirmAction({ rememberKey: 'generation.edit-series', rememberScope: confirmationCostScope(submitKey, editCost, count, anlasBudget.remaining, [request.operation, options?.placement]),
                 title: options?.placement ? options.placement === 'next' ? '排到下一位' : '加入生成队列' : '确认连续生成',
                 message: [
@@ -3286,9 +3289,9 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                 confirmLabel: editCost > 0 ? `消耗约 ${totalCost} 点，生成 ${count} 张` : `生成 ${count} 张`,
                 ...(totalCost > anlasBudget.remaining ? { tone: 'danger' as const } : {}),
             })) return stop('用户取消了生图请求', 'user_cancelled', 'cancelled');
-        } else if (!perUseChannel && !fullAccess && editCost > 0 && anlasBudget.remaining <= 0) {
+        } else if (!effectivePerUse && !fullAccess && editCost > 0 && anlasBudget.remaining <= 0) {
             if (!await confirmAction({ rememberKey: 'generation.edit-budget', rememberScope: confirmationCostScope(submitKey, editCost, 1, anlasBudget.remaining, request.operation), title: 'Anlas 预算已用尽', message: `本次图片编辑预计消耗 ${editCost} Anlas，继续将透支本地预算线。`, confirmLabel: `仍要消耗 ${editCost} 点`, tone: 'danger' })) return stop('用户取消了生图请求', 'user_cancelled', 'cancelled');
-        } else if (!perUseChannel && !fullAccess && editCost > 0 && !await confirmAction({ rememberKey: 'generation.edit', rememberScope: confirmationCostScope(submitKey, editCost, 1, anlasBudget.remaining, request.operation), title: '确认图片编辑', message: [t('本次预计消耗 {0} Anlas。', [editCost]), ...(editCost > anlasBudget.remaining ? [t('⚠ 剩余预算 {0} 点不足以覆盖本次消耗。', [anlasBudget.remaining])] : [])].join('\n\n'), confirmLabel: `消耗 ${editCost} 点并生成` })) return stop('用户取消了生图请求', 'user_cancelled', 'cancelled');
+        } else if (!effectivePerUse && !fullAccess && editCost > 0 && !await confirmAction({ rememberKey: 'generation.edit', rememberScope: confirmationCostScope(submitKey, editCost, 1, anlasBudget.remaining, request.operation), title: '确认图片编辑', message: [t('本次预计消耗 {0} Anlas。', [editCost]), ...(editCost > anlasBudget.remaining ? [t('⚠ 剩余预算 {0} 点不足以覆盖本次消耗。', [anlasBudget.remaining])] : [])].join('\n\n'), confirmLabel: `消耗 ${editCost} 点并生成` })) return stop('用户取消了生图请求', 'user_cancelled', 'cancelled');
         generationInFlightRef.current = true;
         if (mountedRef.current) {
             setIsGenerating(true);
@@ -3854,11 +3857,12 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             } else {
                 void refreshUsageIfStale();
             }
-            const cost = perUseChannel && !poolCheck.pooled ? 0 : estimateV45GenerationCost(draft.params, isActiveOpusSubscription(freshSubscription), freshSubscription?.usage?.isNegative ?? true);
+            const effectivePerUse = perUseChannel && !poolCheck.pooled;
+            const cost = effectivePerUse ? 0 : estimateV45GenerationCost(draft.params, isActiveOpusSubscription(freshSubscription), freshSubscription?.usage?.isNegative ?? true);
             const totalCost = cost * count;
             const fullAccess = permissionMode === 'full';
             // 完全访问已授权生图费用，其他权限仍逐轮确认。
-            if (!fullAccess && cost > 0 && anlasBudget.remaining <= 0) {
+            if (!effectivePerUse && !fullAccess && cost > 0 && anlasBudget.remaining <= 0) {
                 if (!await confirmAction({ rememberKey: 'agent.generation-budget', rememberScope: confirmationCostScope(submitKey, cost, count, anlasBudget.remaining, draft.params.model),
                     title: 'Anlas 预算已用尽',
                     message: [
@@ -3868,7 +3872,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                     confirmLabel: `仍要消耗 ${cost} 点生成`,
                     tone: 'danger',
                 })) throw agentOperationError('用户取消了生图请求', 'user_cancelled', 'cancelled');
-            } else if ((!perUseChannel || poolCheck.pooled) && !fullAccess && (count > 1 || placement)) {
+            } else if (!effectivePerUse && !fullAccess && (count > 1 || placement)) {
                 if (!await confirmAction({ rememberKey: 'agent.generation-series', rememberScope: confirmationCostScope(submitKey, cost, count, anlasBudget.remaining, [draft.params.model, placement]),
                     title: placement ? placement === 'next' ? '排到下一位' : '加入生成队列' : '确认连续生成',
                     message: [
@@ -3881,9 +3885,9 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                     confirmLabel: cost > 0 ? `消耗约 ${totalCost} 点，生成 ${count} 张` : `生成 ${count} 张`,
                     ...(totalCost > anlasBudget.remaining ? { tone: 'danger' as const } : {}),
                 })) throw agentOperationError('用户取消了生图请求', 'user_cancelled', 'cancelled');
-            } else if (!fullAccess && cost > 0 && !await confirmAction({ rememberKey: 'agent.generation', rememberScope: confirmationCostScope(submitKey, cost, 1, anlasBudget.remaining, draft.params.model),
+            } else if (!effectivePerUse && !fullAccess && cost > 0 && !await confirmAction({ rememberKey: 'agent.generation', rememberScope: confirmationCostScope(submitKey, cost, 1, anlasBudget.remaining, draft.params.model),
                 title: '助手已准备好生图',
-                message: `${reason ? `${reason}\n\n` : ''}预计本次${formatGenerationCostLabel(cost, draft.params.model)}。确认后才会提交给 NovelAI。${cost > anlasBudget.remaining ? `\n\n⚠ 剩余预算 ${anlasBudget.remaining} 点不足以覆盖本次消耗。` : ''}`,
+                message: `${reason ? `${reason}\n\n` : ''}预计本次${formatGenerationCostLabel(cost, draft.params.model, effectivePerUse)}。确认后才会提交给 NovelAI。${cost > anlasBudget.remaining ? `\n\n⚠ 剩余预算 ${anlasBudget.remaining} 点不足以覆盖本次消耗。` : ''}`,
                 confirmLabel: `消耗 ${cost} 点并生成`,
             })) throw agentOperationError('用户取消了生图请求', 'user_cancelled', 'cancelled');
             return await submitTextToImageJob(structuredClone(draft), count, cost, {
@@ -4948,6 +4952,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
 
             {!lightboxImg && <MobileLabDock
                 apiKey={effectiveApiKey}
+                perUseChannel={perUseChannel}
                 budget={anlasBudget}
                 subscription={novelaiStatus}
                 runtime={naiRuntimeConfig}

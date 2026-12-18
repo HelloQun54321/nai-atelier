@@ -1,4 +1,5 @@
 ## 2026-12-18
+- 修复标签页「生成选项」中手动切到按次渠道密钥时，生成按钮误按全局非按次模式显示点数费用（如 `30 Anlas`）的问题（`services/anlasBudget.ts`、`components/ChainEditor.tsx`、`components/EnhanceImageModal.tsx`、`components/MobileLabDock.tsx`、`components/MobileGenerationResources.tsx`）：`formatGenerationCostLabel` 与 `useAnlasBudget` 支持显式接收本页覆盖密钥与按次状态，文生图、图生图/重绘/扩图、一键增强弹窗及手机底栏均双向同步遵循当前标签页所选密钥的计费模式。
 - 支持多标签页独立手动切 Key 生成与 Key 池可开关「多标签页自动避忙并发」（`components/GenerationCountControl.tsx`、`components/ChainEditor.tsx`、`components/GlobalSettings.tsx`、`services/naiKeyPool.ts`、`services/generationSeries.ts`、`services/naiUsage.ts`、`worker/routes/naiKeyVaultRoutes.ts`）：
   - **生成选项就地切 Key 并外露短名**：多把密钥时在生成按钮右侧 `▾`「生成选项」面板顶部新增「使用密钥」选择器（展示每把 Key 的名称、忙碌状态、Opus 余额或按次标记），手动指定后自动在 `▾` 按钮上亮出钥匙图标与短名，仅对当前标签页生效且完整覆盖文生图/图生图/局部重绘/扩图四模式（单 Key 用户不显示、零打扰）；切换后本页费用估算、队列暂停与生成间隔同步跟随该密钥。
   - **Key 池自动避忙并发（可开关）**：在「全局设置 → NovelAI → Key 池自动轮询」内新增「多标签页自动避忙并发」开关（默认开启，可随时关闭）；开启后若其他标签页正占用某把 Key 生图，新发起的标签页会自动挑选池内空闲密钥并行出图且不改写全局活动 Key；独立密钥与并发会话不再因全局切 Key 被误杀，仅在清空或删除对应密钥时安全停止。

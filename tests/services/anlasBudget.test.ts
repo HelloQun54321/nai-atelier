@@ -4,6 +4,8 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { afterEach, beforeEach, vi } from 'vitest';
 import { ANLAS_BUDGET_CHANGED_EVENT, applyEstimatorRuntime, estimateImageEditCost, estimateV45GenerationCost, formatGenerationCostLabel, gatewayManagedAnlasBalance, hashNaiApiKey, isOpusUsageLimitedModel, usageForCostEstimate, useAnlasBudget } from '../../services/anlasBudget';
+import { resolveNaiChannelMode } from '../../services/naiChannel';
+import { naiKeyVault } from '../../services/naiKeyVault';
 import { DEFAULT_NAI_RUNTIME } from '../../services/naiRuntime';
 import { isActiveOpusSubscription, NOVELAI_USAGE_REFRESH_EVENT, NOVELAI_USAGE_SNAPSHOT_EVENT } from '../../services/naiUsage';
 
@@ -177,6 +179,83 @@ describe('formatGenerationCostLabel', () => {
       expect(formatGenerationCostLabel(estimateImageEditCost(params, operation, 1, false, 3, false), model)).toBe(label);
     }
     expect(formatGenerationCostLabel(estimateImageEditCost(params, 'inpaint', 1, true, 3, false), model)).toBe(label);
+  });
+
+  it('单页显式覆盖按次或非按次密钥时，费用提示优先遵循本页 perUse 状态', async () => {
+    const perUseKey = 'test-per-use-key';
+    const officialKey = 'test-official-key';
+    const listSpy = vi.spyOn(naiKeyVault, 'list').mockResolvedValue([
+      { id: 'k-per-use', name: 'RBQ站', key: perUseKey, gatewayUrl: 'https://relay.example.com', billingMode: 'per-use', createdAt: 1 },
+      { id: 'k-official', name: '官方车', key: officialKey, createdAt: 2 },
+    ]);
+    try {
+      sessionStorage.setItem('nai_api_key', officialKey);
+      await resolveNaiChannelMode();
+      // 全局为官方渠道，本页切到按次渠道：不得误显示 30 Anlas。
+      expect(formatGenerationCostLabel(30, 'nai-diffusion-5-full', true)).toBe('按渠道计费');
+      expect(formatGenerationCostLabel(0, 'nai-diffusion-5-full', true)).toBe('按渠道计费');
+
+      sessionStorage.setItem('nai_api_key', perUseKey);
+      await resolveNaiChannelMode();
+      expect(formatGenerationCostLabel(30, 'nai-diffusion-5-full')).toBe('按渠道计费');
+      // 全局为按次渠道，本页切回普通渠道：应恢复真实费用/额度提示。
+      expect(formatGenerationCostLabel(30, 'nai-diffusion-5-full', false)).toBe('30 Anlas');
+      expect(formatGenerationCostLabel(0, 'nai-diffusion-5-full', false)).toBe('消耗 Opus 额度');
+      expect(formatGenerationCostLabel(0, 'nai-diffusion-4-5-full', false)).toBe('免费');
+    } finally {
+      sessionStorage.clear();
+      listSpy.mockResolvedValue([]);
+      await resolveNaiChannelMode();
+      listSpy.mockRestore();
+    }
+  });
+});
+
+describe('useAnlasBudget 单页密钥覆盖', () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('本页覆盖为按次密钥时跳过预算请求，覆盖为普通密钥时按目标 Key 拉取独立预算', async () => {
+    const perUseKey = 'test-tab-per-use';
+    const officialKey = 'test-tab-official';
+    const officialHash = await hashNaiApiKey(officialKey);
+    const listSpy = vi.spyOn(naiKeyVault, 'list').mockResolvedValue([
+      { id: 'k-per-use', name: '按次站', key: perUseKey, gatewayUrl: 'https://relay.example.com', billingMode: 'per-use', createdAt: 1 },
+      { id: 'k-official', name: '普通站', key: officialKey, createdAt: 2 },
+    ]);
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const keyHash = new URL(String(input), 'http://local.test').searchParams.get('keyHash');
+      if (keyHash === officialHash) return responseFor({ remaining: 640, personal: {} });
+      return responseFor({ remaining: 1666, personal: {} });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      sessionStorage.setItem('nai_api_key', officialKey);
+      await resolveNaiChannelMode();
+      const perUseHook = renderHook(() => useAnlasBudget(perUseKey, { perUse: true }));
+      await waitFor(() => expect(perUseHook.result.current.loading).toBe(false));
+      expect(fetchMock).not.toHaveBeenCalled();
+      perUseHook.unmount();
+
+      sessionStorage.setItem('nai_api_key', perUseKey);
+      await resolveNaiChannelMode();
+      const officialHook = renderHook(() => useAnlasBudget(officialKey, { perUse: false }));
+      await waitFor(() => expect(officialHook.result.current.remaining).toBe(640));
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(String(fetchMock.mock.calls[0]?.[0] || '')).toContain(`keyHash=${officialHash}`);
+      officialHook.unmount();
+    } finally {
+      sessionStorage.clear();
+      listSpy.mockResolvedValue([]);
+      await resolveNaiChannelMode();
+    }
   });
 });
 
