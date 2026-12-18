@@ -1,3 +1,9 @@
+## 2026-12-18
+- 升级本地终端启动器为晴空蓝真彩毛玻璃仪表盘，新增手机扫码直连、热键控制与五语系统语言适配（`NaiPromptManager.bat`、`scripts/launcher-tui.mjs`、`scripts/launcher-shell.mjs`、`scripts/local-server.mjs`、`scripts/build-desktop.mjs`）：
+  - **Windows 终端外壳美化**：通过 Windows Terminal 官方 JSON Fragment 自动注册隐藏专属配置（不修改用户 `settings.json`），采用项目默认主题强调色晴空蓝 `#0d8bf2` 与暗色底 `#0d0f14`、84% 亚克力毛玻璃、融合标签与 `Cascadia Mono` 字体，默认收紧窗口尺寸贴合卡片；未安装 Windows Terminal 时异步通过 Win32 DWM 兜底深色沉浸标题栏与轻微半透明。
+  - **零依赖真彩 TUI 仪表盘与手机扫码**：启用备用屏幕缓冲区 + 同步输出原地覆写（消除滚屏重复历史帧）并按窗口宽高实时双向居中；内建标准 QR Code 编码器以高对比白底半块字符渲染手机局域网扫码，同屏精简展示电脑/手机入口、访问密码、出站代理、真实数据目录与 Tag 词库就绪状态（移除内部 `:3002` 与常规引擎噪音行，后台出现告警/错误时在底栏亮出计数徽标），支持 `[O]` 打开页面、`[R]` 原地重启、`[L]` 切换实时日志、`[Q]` 退出；打包版、CI 与非交互输出自动退回纯文本日志。
+  - **五语系统语言自动适配**：完整支持 `zh-CN / zh-TW / en / ja / ko`，按 `NAI_LANG` 环境变量、Windows 首选显示语言（与代理检测并行核对）、Unix `LANG` 与 `Intl` 区域格式自动匹配并按当前语种动态对齐左栏标签列宽。
+
 ## 2026-12-17
 - 修复从角色库详情页或多选栏点击「导入实验室」时覆盖全局画风提示词与生成参数的问题（`components/CharacterLibrary.tsx`、`components/ChainEditor.tsx`、`services/labModeTools.ts`）：统一改为走 `append-character` 独立角色槽通道，优先写入未锁定的空白角色槽并在模型上限内自动新增，完整带入角色名、正负面提示词及分类模式分栏结构，同时保留当前全局画风、参数与已有/已锁定角色（同步支持文生图与图生图/局部重绘/扩图）。
 - 修复整段编辑模式及图片编辑模式下角色槽「从角色库取用」错开提示词组合弹窗的问题（`components/chain/CharacterLibraryPickerDialog.tsx`、`components/chain/ChainEditorCharacters.tsx`、`components/chain/LabCategoryMode.tsx`）：抽离整段与分类模式共用的角色库取用弹窗，直接列出并搜索角色库中的自定义角色、一键填入角色名与正负提示词（含空角色态直接从角色库新建槽位），并在整段模式角色栏独立保留「用组合填充角色」入口。
