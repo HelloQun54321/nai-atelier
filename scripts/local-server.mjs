@@ -221,18 +221,24 @@ const runStartupCommand = command => new Promise((done, reject) => {
   });
   const tail = [];
   if (captureForTui) {
-    const forward = (stream, level) => {
+    // esbuild / npm 会把正常构建汇总（如 "⚡ Done in 56ms"）写到 stderr，按内容区分真正错误与普通信息
+    const classifyStderr = line => {
+      if (/\b(?:error|failed|err!|exception|fatal|enoent|eacces|syntaxerror|typeerror)\b|失败|错误/i.test(line)) return 'error';
+      if (/\bwarn(?:ing)?\b|警告/i.test(line)) return 'warn';
+      return 'info';
+    };
+    const forward = (stream, isStderr) => {
       const rl = createInterface({ input: stream });
       rl.on('line', line => {
         const clean = line.trim();
         if (!clean) return;
         tail.push(clean);
         if (tail.length > 25) tail.shift();
-        launcherTui.log(level, clean);
+        launcherTui.log(isStderr ? classifyStderr(clean) : 'info', clean);
       });
     };
-    if (child.stdout) forward(child.stdout, 'info');
-    if (child.stderr) forward(child.stderr, 'error');
+    if (child.stdout) forward(child.stdout, false);
+    if (child.stderr) forward(child.stderr, true);
   }
   child.once('error', reject);
   child.once('exit', (code, signal) => {

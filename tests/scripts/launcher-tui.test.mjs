@@ -162,6 +162,7 @@ describe('launcher-tui and launcher-shell', () => {
           showHotkeys: true,
           mode: 'logs',
           logs: [
+            { level: 'info', text: '⚡ Done in 56ms' },
             { level: 'info', text: 'Tag 更新服务: http://127.0.0.1:3002' },
             { level: 'warn', text: '未检测到 Tag 词库数据' },
             { level: 'error', text: '模拟错误日志输出测试' },

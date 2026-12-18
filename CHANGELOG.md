@@ -1,4 +1,5 @@
 ## 2026-12-18
+- 修复本地启动器 TUI 日志将 `esbuild` 正常构建汇总误报为红点告警，以及 `⚡` 等 BMP 区宽 Emoji 导致日志卡片右边框偏移 1 列的问题（`scripts/local-server.mjs`、`scripts/launcher-tui.mjs`）：按内容区分构建 `stderr` 中的真实错误/告警与普通进度，补齐 BMP 区 Emoji 宽字符宽度计算，并对连续重复日志行自动去重。
 - 升级本地终端启动器为晴空蓝真彩毛玻璃仪表盘，新增手机扫码直连、热键控制与五语系统语言适配（`NaiPromptManager.bat`、`scripts/launcher-tui.mjs`、`scripts/launcher-shell.mjs`、`scripts/local-server.mjs`、`scripts/build-desktop.mjs`）：
   - **Windows 终端外壳美化**：通过 Windows Terminal 官方 JSON Fragment 自动注册隐藏专属配置（不修改用户 `settings.json`），采用项目默认主题强调色晴空蓝 `#0d8bf2` 与暗色底 `#0d0f14`、84% 亚克力毛玻璃、融合标签与 `Cascadia Mono` 字体，默认收紧窗口尺寸贴合卡片；未安装 Windows Terminal 时异步通过 Win32 DWM 兜底深色沉浸标题栏与轻微半透明。
   - **零依赖真彩 TUI 仪表盘与手机扫码**：启用备用屏幕缓冲区 + 同步输出原地覆写（消除滚屏重复历史帧）并按窗口宽高实时双向居中；内建标准 QR Code 编码器以高对比白底半块字符渲染手机局域网扫码，同屏精简展示电脑/手机入口、访问密码、出站代理、真实数据目录与 Tag 词库就绪状态（移除内部 `:3002` 与常规引擎噪音行，后台出现告警/错误时在底栏亮出计数徽标），支持 `[O]` 打开页面、`[R]` 原地重启、`[L]` 切换实时日志、`[Q]` 退出；打包版、CI 与非交互输出自动退回纯文本日志。
