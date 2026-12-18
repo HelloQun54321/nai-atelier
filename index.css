@@ -2118,7 +2118,6 @@ html[data-motion='full'] .queue-status-spinner {
   background: linear-gradient(100deg, rgb(0 0 0 / 0) 20%, rgb(255 255 255 / 0.45) 50%, rgb(0 0 0 / 0) 80%);
   transform: translate3d(-100%, 0, 0);
   animation: smart-image-shimmer-sweep 1.4s ease-in-out infinite;
-  will-change: transform;
 }
 .dark .smart-image-shimmer::before {
   background: linear-gradient(100deg, rgb(0 0 0 / 0) 20%, rgb(255 255 255 / 0.09) 50%, rgb(0 0 0 / 0) 80%);

@@ -302,7 +302,7 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
   // 移动详情层的焦点管理已内置在 MobileDetailView 内。
   const createDialogRef = useModalA11y<HTMLDivElement>(showCreate);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const gridColumns = useMasonryColumnCount(imageDisplay, undefined, scrollRef);
+  const gridColumns = useMasonryColumnCount(imageDisplay, undefined, scrollRef, undefined, false, Boolean(lightbox));
   const sentinelRef = useRef<HTMLDivElement>(null);
   const catalogGenerationRef = useRef(0);
   const searchGenerationRef = useRef(0);

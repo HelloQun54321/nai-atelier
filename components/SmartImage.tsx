@@ -386,7 +386,7 @@ export const SmartImage: React.FC<SmartImageProps> = React.memo(({
           loading="eager"
         />
       )}
-      {activated && !loaded && !failed && !upgradeLoaded && !(retainWhileLoading && lastLoadedSrc) && <div className="smart-image-shimmer absolute inset-0 flex items-center justify-center text-xs text-gray-400"><span className="animate-pulse">{t("加载中…")}</span></div>}
+      {activated && !loaded && !failed && !upgradeLoaded && !(retainWhileLoading && lastLoadedSrc) && <div className="smart-image-shimmer absolute inset-0 flex items-center justify-center text-xs text-gray-400"><span>{t("加载中…")}</span></div>}
       {activated && failed && !upgradeLoaded && (
         <button
           type="button"

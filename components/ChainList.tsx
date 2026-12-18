@@ -637,17 +637,17 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
           style={{ '--mobile-image-ratio': String(chainPreviewRatio(chain, previewRatios[chain.id])) } as React.CSSProperties}
       >
           {(selecting || syncCanSelect) && (
-            <span aria-hidden="true" className={`absolute left-2 top-2 z-20 flex h-7 w-7 items-center justify-center rounded-full border shadow backdrop-blur ${(selecting ? selectedIds.has(chain.id) : syncSelection.selected.has(chain.id)) ? 'border-indigo-500 bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 text-white' : 'border-white/80 bg-black/35 text-transparent'}`}>
+            <span aria-hidden="true" className={`absolute left-2 top-2 z-20 flex h-7 w-7 items-center justify-center rounded-full border shadow ${(selecting ? selectedIds.has(chain.id) : syncSelection.selected.has(chain.id)) ? 'border-indigo-500 bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 text-white' : 'border-white/80 bg-black/55 text-transparent'}`}>
               <Check className="h-4 w-4" />
             </span>
           )}
           {syncUnavailableInPick && (
-            <span className={`absolute left-2 top-2 z-20 rounded-full px-2 py-0.5 text-micro font-semibold shadow-sm backdrop-blur ${syncPickPillTone}`}>
+            <span className={`absolute left-2 top-2 z-20 rounded-full px-2 py-0.5 text-micro font-semibold shadow-sm ${syncPickPillTone}`}>
               {!isStChatu8ExportableChain(chain) ? t("仅 V4.5 / V5") : wisdomEntryLabel(syncEntry!, syncSelection.target)}
             </span>
           )}
           {syncUnavailableInView && !syncUnavailableInPick && !isStChatu8ExportableChain(chain) && (
-            <span className="absolute left-2 top-2 z-20 rounded-full bg-white/90 px-2 py-0.5 text-micro font-semibold text-gray-600 shadow-sm backdrop-blur dark:bg-gray-900/90 dark:text-gray-300">
+            <span className="absolute left-2 top-2 z-20 rounded-full bg-white/95 px-2 py-0.5 text-micro font-semibold text-gray-600 shadow-sm dark:bg-gray-900/95 dark:text-gray-300">
               {t("仅 V4.5 / V5")}
             </span>
           )}

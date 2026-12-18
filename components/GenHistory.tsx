@@ -21,6 +21,7 @@ import { useKeepAliveScrollRestore } from './useKeepAliveScrollRestore';
 import { useGalleryLoadMore } from './useGalleryLoadMore';
 import { useImageRatios } from './useImageRatios';
 import { subscribeWindowEvent } from '../services/sharedObservers';
+import { isDocumentScrolling, subscribeScrollActivity } from '../services/scrollActivity';
 import { getLabModeLabel, stripTransientHistoryParams } from '../services/labWorkspace';
 import { collectionTargetActive, syncHistoryCollectionFavorites } from '../services/collectionFavorites';
 import { IMAGE_CARD_ACTION_CLASS, IMAGE_CARD_ACTION_TONE, ImageShareActions } from './ImageShareActions';
@@ -85,24 +86,67 @@ const getDownloadFilename = (createdAt = Date.now()) => {
     return `NAI-${timestamp}.png`;
 };
 
-const prewarmHistoryThumbnails = async (items: LocalGenItem[]) => {
-    const sources = items.map(item => item.imageUrl).filter(canUseMediaGateway);
-    let cursor = 0;
-    const workers = Array.from({ length: Math.min(4, sources.length) }, async () => {
-        while (cursor < sources.length) {
-            const source = sources[cursor++];
+const HISTORY_PREWARM_CONCURRENCY = 2;
+const prewarmQueue: string[] = [];
+const prewarmInFlight = new Set<string>();
+let prewarmActiveWorkers = 0;
+
+const waitUntilScrollIdle = async () => {
+    while (isDocumentScrolling()) {
+        await new Promise<void>(resolve => {
+            let settled = false;
+            const finish = () => {
+                if (settled) return;
+                settled = true;
+                unsubscribe();
+                window.clearTimeout(timer);
+                resolve();
+            };
+            const unsubscribe = subscribeScrollActivity(active => {
+                if (!active) finish();
+            });
+            const timer = window.setTimeout(finish, 200);
+        });
+    }
+};
+
+const drainHistoryPrewarmQueue = () => {
+    while (prewarmActiveWorkers < HISTORY_PREWARM_CONCURRENCY && prewarmQueue.length > 0) {
+        prewarmActiveWorkers += 1;
+        void (async () => {
             try {
-                const response = await fetch(buildMediaUrl(source, HISTORY_THUMBNAIL_VARIANT), {
-                    cache: 'force-cache',
-                    credentials: 'same-origin',
-                });
-                if (response.ok) await response.arrayBuffer();
-            } catch {
-                // Adjacent-page warming is best-effort and must not affect navigation.
+                while (prewarmQueue.length > 0) {
+                    await waitUntilScrollIdle();
+                    const source = prewarmQueue.shift();
+                    if (!source) break;
+                    try {
+                        const response = await fetch(buildMediaUrl(source, HISTORY_THUMBNAIL_VARIANT), {
+                            cache: 'force-cache',
+                            credentials: 'same-origin',
+                        });
+                        if (response.ok) await response.arrayBuffer();
+                    } catch {
+                        // 相邻页预热仅作尽力优化，不应影响翻页。
+                    } finally {
+                        prewarmInFlight.delete(source);
+                    }
+                }
+            } finally {
+                prewarmActiveWorkers -= 1;
+                if (prewarmQueue.length > 0) drainHistoryPrewarmQueue();
             }
-        }
-    });
-    await Promise.all(workers);
+        })();
+    }
+};
+
+const prewarmHistoryThumbnails = (items: LocalGenItem[]) => {
+    for (const item of items) {
+        const source = item.imageUrl;
+        if (!canUseMediaGateway(source) || prewarmInFlight.has(source)) continue;
+        prewarmInFlight.add(source);
+        prewarmQueue.push(source);
+    }
+    drainHistoryPrewarmQueue();
 };
 
 /**
@@ -188,7 +232,7 @@ const HistoryCard = React.memo(function HistoryCard({
                     if (Number.isFinite(imageRatio) && imageRatio > 0) onImageLoadRatio(item.id, imageRatio);
                 }} />
                 <div className="pointer-events-none absolute inset-0 bg-black/20 opacity-0 transition-opacity duration-200 group-hover:opacity-100" />
-                {selectionMode && <div className={`absolute left-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-full border text-sm font-bold shadow backdrop-blur transition ${isSelected ? 'border-indigo-500 bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 text-white' : 'border-white/80 bg-black/35 text-transparent'}`}>{isSelected ? '✓' : ''}</div>}
+                {selectionMode && <div className={`absolute left-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-full border text-sm font-bold shadow transition ${isSelected ? 'border-indigo-500 bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 text-white' : 'border-white/80 bg-black/55 text-transparent'}`}>{isSelected ? '✓' : ''}</div>}
                 {selectionMode && isFavorited && (
                     <span
                         data-history-favorite-badge="true"
@@ -1271,13 +1315,13 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
     }, [items, browseQuery.sort, language]);
     const selectionFavoritePending = Array.from(selectedIds).some(id => pendingFavoriteIds.has(id));
 
-    // 历史卡预计高度：图片区（列宽 / 图片比例）+ 边框 2px + 列间 12px 间距；手机上不再有时间行。
+    // 历史卡预计高度：图片区（列宽 / 图片比例）+ 边框 2px；列间距由 ShortestColumnMasonry 统一累加，手机上不再有时间行。
     const estimateHistoryCardHeight = useCallback(
         (item: LocalGenItem, columnWidth: number) => {
-            // 估算高度 = 图区（列宽 / 展示比例）+ 边框 + 列距；与卡片实测共用同一比例解析
+            // 估算高度 = 图区（列宽 / 展示比例）+ 边框；与卡片实测共用同一比例解析，不重复加 gap
             const ratio = resolveHistoryImageRatio(item, actualImageRatios[item.id]);
             const imageHeight = Math.max(1, columnWidth) / Math.max(0.1, ratio);
-            return imageHeight + 2 + 12;
+            return imageHeight + 2;
         },
         [actualImageRatios],
     );

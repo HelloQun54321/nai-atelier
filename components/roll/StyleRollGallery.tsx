@@ -138,13 +138,13 @@ export const StyleRollGallery: React.FC<Props> = React.memo(({ experiment, candi
  data-gallery-work-id={candidate.id} data-safe-mode-work="true" data-generating={isActiveGenerating ? 'true' : undefined}
       aria-label={t(selecting ? '选择候选 {0}' : '查看候选 {0}', [index])} aria-checked={selecting ? selected : undefined} aria-pressed={selecting ? undefined : selected} aria-disabled={selecting ? busy : undefined}
       onClick={activate} onKeyDown={event => { if (event.target === event.currentTarget && ['Enter', ' '].includes(event.key)) { event.preventDefault(); activate(); } }}
-      className={`appearance-group mobile-gallery-item gallery-image-card gallery-card-visual group relative flex min-w-0 cursor-pointer flex-col overflow-hidden rounded-lg border bg-white shadow-sm text-left transition-all duration-200 dark:bg-gray-850 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${isActiveGenerating ? 'roll-card-generating' : ''} ${selected ? '!border-indigo-500 ring-2 ring-indigo-500/25 shadow-md shadow-indigo-500/10' : 'border-gray-200/90 hover:border-indigo-400 hover:shadow-md dark:border-gray-800/80 dark:hover:border-indigo-500/50'} ${!selecting && selectionFocusEnabled && selectedId && !selected ? 'brightness-[.7]' : ''}`}>
+      className={`appearance-group mobile-gallery-item gallery-image-card gallery-card-visual group relative flex min-w-0 cursor-pointer flex-col overflow-hidden rounded-lg border bg-white shadow-sm text-left transition-[transform,opacity,background-color,border-color] duration-200 dark:bg-gray-850 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${isActiveGenerating ? 'roll-card-generating' : ''} ${selected ? '!border-indigo-500 ring-2 ring-indigo-500/25 shadow-md shadow-indigo-500/10' : 'border-gray-200/90 hover:border-indigo-400 hover:shadow-md dark:border-gray-800/80 dark:hover:border-indigo-500/50'} ${!selecting && selectionFocusEnabled && selectedId && !selected ? 'brightness-[.7]' : ''}`}>
 
       {isActiveGenerating && <span aria-hidden="true" className="roll-card-orbit-glow" />}
 
       {!selecting && <div data-image-action-left className="absolute left-2.5 top-2.5 z-20 flex flex-col items-start gap-1.5">
         <div data-card-action="true" className="hover-reveal-md">
-          <button type="button" aria-label={t('删除候选 {0}', [index])} title={t('删除')} disabled={busy} onClick={event => { event.stopPropagation(); onArchive(candidate.id); }} className="nai-float-btn mobile-size-locked flex items-center justify-center rounded-full bg-black/50 text-white shadow-md transition-all hover:scale-110 hover:bg-red-600 active:scale-95 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">
+          <button type="button" aria-label={t('删除候选 {0}', [index])} title={t('删除')} disabled={busy} onClick={event => { event.stopPropagation(); onArchive(candidate.id); }} className="nai-float-btn mobile-size-locked flex items-center justify-center rounded-full bg-black/50 text-white shadow-md transition-[transform,opacity,background-color,border-color] hover:scale-110 hover:bg-red-600 active:scale-95 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">
             <Trash2 className="h-3.5 w-3.5" />
           </button>
         </div>
@@ -174,7 +174,7 @@ export const StyleRollGallery: React.FC<Props> = React.memo(({ experiment, candi
                   return <>
                     <p className={`line-clamp-3 max-w-full break-words text-xs font-medium ${error.tone === 'warning' ? 'text-amber-700 dark:text-amber-300' : 'text-red-600 dark:text-red-300'}`} title={error.message}>{error.message}</p>
                     {(canResumeBatch ? onGeneratePending : onGenerate) && (
-                      <button type="button" disabled={busy} aria-label={retryLabel} title={retryLabel} onClick={fire(canResumeBatch ? onGeneratePending : () => onGenerate?.(candidate.id))} className={`mobile-touch inline-flex h-12 w-12 items-center justify-center rounded-full text-white shadow-md transition-all hover:scale-105 active:scale-95 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${retryTone}`}>
+                      <button type="button" disabled={busy} aria-label={retryLabel} title={retryLabel} onClick={fire(canResumeBatch ? onGeneratePending : () => onGenerate?.(candidate.id))} className={`mobile-touch inline-flex h-12 w-12 items-center justify-center rounded-full text-white shadow-md transition-[transform,opacity,background-color,border-color] hover:scale-105 active:scale-95 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${retryTone}`}>
                         <RotateCw className="h-5 w-5" />
                       </button>
                     )}
@@ -243,7 +243,7 @@ export const StyleRollGallery: React.FC<Props> = React.memo(({ experiment, candi
         {selecting ? (
           <>
             {favoriteIds?.has(candidate.id) && <span role="img" aria-label={t('已收藏')} title={t('已收藏')} className="pointer-events-none absolute right-2 top-2 z-20 flex h-7 w-7 items-center justify-center rounded-full border border-rose-400 bg-rose-500 text-white shadow"><Heart className="h-3.5 w-3.5 fill-current" /></span>}
-            <span aria-hidden="true" className={`absolute left-1.5 top-1.5 z-20 flex h-7 w-7 items-center justify-center rounded-full border shadow backdrop-blur transition-all ${selected ? 'border-indigo-500 bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 text-white scale-105' : 'border-white/80 bg-black/35 text-transparent hover:scale-105'}`}><Check className="h-4 w-4" /></span>
+            <span aria-hidden="true" className={`absolute left-1.5 top-1.5 z-20 flex h-7 w-7 items-center justify-center rounded-full border shadow transition-[transform,opacity,background-color,border-color] ${selected ? 'border-indigo-500 bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 text-white scale-105' : 'border-white/80 bg-black/55 text-transparent hover:scale-105'}`}><Check className="h-4 w-4" /></span>
           </>
         ) : (
           <>
@@ -259,7 +259,7 @@ export const StyleRollGallery: React.FC<Props> = React.memo(({ experiment, candi
                   aria-busy={savingCandidateId === candidate.id}
                   disabled={busy}
                   onClick={event => { event.stopPropagation(); onSave(candidate.id); }}
-                  className={`hover-reveal-md ${IMAGE_CARD_ACTION_CLASS} ${IMAGE_CARD_ACTION_TONE.save} inline-flex items-center justify-center rounded-full shadow-lg transition-all hover:scale-110 active:scale-95 disabled:cursor-wait disabled:opacity-40`}
+                  className={`hover-reveal-md ${IMAGE_CARD_ACTION_CLASS} ${IMAGE_CARD_ACTION_TONE.save} inline-flex items-center justify-center rounded-full shadow-lg transition-[transform,opacity,background-color,border-color] hover:scale-110 active:scale-95 disabled:cursor-wait disabled:opacity-40`}
                 >
                   {savingCandidateId === candidate.id ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
                 </button>
