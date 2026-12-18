@@ -191,7 +191,7 @@ export const GenerationCountControl: React.FC<GenerationCountControlProps> = ({ 
         value={selectedKeyOption ? selectedKeyOption.id : ''}
         disabled={keySelectorDisabled}
         onChange={event => onSelectKeyId?.(event.target.value)}
-        className="mobile-touch h-8 min-w-0 flex-1 rounded-lg border border-gray-200 bg-gray-50 px-2 text-sm font-semibold outline-none focus:border-indigo-500 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-950"
+        className="mobile-touch h-8 min-w-0 flex-1 rounded-lg border border-gray-200 bg-gray-50 px-2 text-sm font-semibold outline-none focus-visible:border-indigo-500 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-950"
       >
         <option value="">{autoKeyLabel || t("默认密钥")}</option>
         {keyOptions!.map(item => {
@@ -256,7 +256,7 @@ export const GenerationCountControl: React.FC<GenerationCountControlProps> = ({ 
           const next = validateGenerationIntervalJitter(Number(event.target.value));
           if (next !== intervalJitterPercent) onIntervalJitterChange(next);
         }}
-        className="mobile-touch h-8 min-w-0 flex-1 rounded-lg border border-gray-200 bg-gray-50 px-2 text-sm font-semibold outline-none focus:border-indigo-500 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-950"
+        className="mobile-touch h-8 min-w-0 flex-1 rounded-lg border border-gray-200 bg-gray-50 px-2 text-sm font-semibold outline-none focus-visible:border-indigo-500 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-950"
       >
         <option value={0}>{t("关闭（固定间隔）")}</option>
         {[10, 20, 30, 50].map(percent => <option key={percent} value={percent}>{t("±{0}%", [percent])}</option>)}
@@ -286,16 +286,16 @@ export const GenerationCountControl: React.FC<GenerationCountControlProps> = ({ 
       onClick={() => { if (!primaryBlocked) { close(); onGenerate?.(); } }}
       onKeyDown={event => { if (hasMenuContent && event.altKey && event.key === 'ArrowDown') { event.preventDefault(); setOpen(true); } }}
       className={'mobile-touch relative z-[1] flex min-w-0 flex-1 items-stretch rounded-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 lg:rounded-xl ' + (dock ? '!h-11 ' : '') + (executing ? 'generation-action-button--loading !bg-none !bg-transparent !shadow-none !filter-none' : '')}>
-      <span className={'relative flex min-w-0 flex-1 items-center justify-center ' + (selectedKeyOption ? (dock ? 'h-11 flex-col gap-0.5 overflow-hidden px-3 py-1' : 'min-h-[3.125rem] flex-col gap-0.5 px-4 py-1.5 ') : (dock ? 'h-11 flex-nowrap gap-x-1.5 overflow-hidden px-3 text-sm' : 'flex-wrap gap-x-1.5 gap-y-0.5 px-4 py-2 ')) + (showCloudQueue && !dock ? 'max-lg:!px-2 ' : '') + (primaryBlocked && !occupied ? 'opacity-50' : '')}>
+      <span className={'relative flex min-w-0 flex-1 items-center justify-center ' + (selectedKeyOption ? (dock ? 'h-11 flex-col overflow-hidden px-3 py-0.5' : 'min-h-[3.25rem] flex-col gap-0.5 px-4 py-1.5 ') : (dock ? 'h-11 flex-nowrap gap-x-1.5 overflow-hidden px-3 text-sm' : 'flex-wrap gap-x-1.5 gap-y-0.5 px-4 py-2 ')) + (showCloudQueue && !dock ? 'max-lg:!px-2 ' : '') + (primaryBlocked && !occupied ? 'opacity-50' : '')}>
         {selectedKeyOption ? <>
-          <span className={'flex max-w-full items-center justify-center gap-x-1.5 ' + (dock ? 'flex-nowrap text-[13px] leading-none' : 'flex-wrap gap-y-0.5 leading-tight')}>
+          <span className={'flex max-w-full items-center justify-center gap-x-1.5 leading-tight ' + (dock ? 'flex-nowrap text-[13px]' : 'flex-wrap gap-y-0.5')}>
             {primaryIcon}
             <span>{primaryLabel}</span>
             {liveElapsedLabel && <span className="whitespace-nowrap text-xs font-medium tabular-nums opacity-90">{liveElapsedLabel}</span>}
             {showPrimaryCount && <span className="whitespace-nowrap text-xs font-medium opacity-80">{t("{0} 张", [count])}</span>}
             {showPrimaryCost && costLabel && <span className="generation-action-button__cost whitespace-nowrap">{costLabel}</span>}
           </span>
-          <span className={'flex max-w-full items-center justify-center gap-1 font-medium leading-none opacity-80 ' + (dock ? 'text-[10px]' : 'text-[11px]')}>
+          <span className={'flex max-w-full items-center justify-center gap-1 font-medium leading-snug opacity-80 ' + (dock ? 'text-[10px]' : 'text-[11px]')}>
             <KeyRound aria-hidden="true" className="h-2.5 w-2.5 shrink-0" />
             <span className="truncate">{selectedKeyOption.name}</span>
           </span>
@@ -332,6 +332,6 @@ export const GenerationCountControl: React.FC<GenerationCountControlProps> = ({ 
       </ToolbarButton>}
       {showQueueStatus && <CloudQueueButton generationProgress={generationProgress} />}
     </div>}
-    {open && hasMenuContent && (mobile || dock ? <ImagePreviewPortal><MobileBottomSheet open title={t("生成选项")} onClose={close}>{panel}</MobileBottomSheet></ImagePreviewPortal> : <AnchoredToolbarPopover anchorRef={anchorRef} title={t("生成选项")} above compact width={280} onClose={close}>{panel}</AnchoredToolbarPopover>)}
+    {open && hasMenuContent && (mobile || dock ? <ImagePreviewPortal><MobileBottomSheet open title={t("生成选项")} onClose={close}>{panel}</MobileBottomSheet></ImagePreviewPortal> : <AnchoredToolbarPopover anchorRef={anchorRef} title={t("生成选项")} above compact initialFocus="container" width={280} onClose={close}>{panel}</AnchoredToolbarPopover>)}
   </div>;
 };

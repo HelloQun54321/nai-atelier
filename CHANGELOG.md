@@ -1,4 +1,5 @@
 ## 2026-12-18
+- 修复「生成选项」浮层打开时默认高亮首个密钥下拉框的蓝色焦点环，以及主生成按钮双行密钥小字在 `leading-none + truncate` 下底部截断的问题（`components/GenerationCountControl.tsx`、`components/ToolbarPopover.tsx`、`components/useModalA11y.ts`）。
 - 优化多标签页手动切 Key 时的生成按钮视觉层级（`components/GenerationCountControl.tsx`）：将当前标签页手动指定密钥的名称从右侧 `▾` 按钮移入主「生成」按钮内部底部居中第二行小字（桌面端微增至 `50px`，手机底栏紧凑双行），右侧 `▾` 按钮恢复原本的素色小方钮，保持按钮区居中对称与主操作唯一强调色焦点。
 - 修复标签页「生成选项」中手动切到按次渠道密钥时，生成按钮误按全局非按次模式显示点数费用（如 `30 Anlas`）的问题（`services/anlasBudget.ts`、`components/ChainEditor.tsx`、`components/EnhanceImageModal.tsx`、`components/MobileLabDock.tsx`、`components/MobileGenerationResources.tsx`）：`formatGenerationCostLabel` 与 `useAnlasBudget` 支持显式接收本页覆盖密钥与按次状态，文生图、图生图/重绘/扩图、一键增强弹窗及手机底栏均双向同步遵循当前标签页所选密钥的计费模式。
 - 支持多标签页独立手动切 Key 生成与 Key 池可开关「多标签页自动避忙并发」（`components/GenerationCountControl.tsx`、`components/ChainEditor.tsx`、`components/GlobalSettings.tsx`、`services/naiKeyPool.ts`、`services/generationSeries.ts`、`services/naiUsage.ts`、`worker/routes/naiKeyVaultRoutes.ts`）：

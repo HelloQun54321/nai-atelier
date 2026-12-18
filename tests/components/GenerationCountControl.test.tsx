@@ -325,6 +325,7 @@ it('多把密钥时在生成选项内提供「使用密钥」并在主按钮底�
   expect(triggerDefault.textContent).toBe('');
   fireEvent.click(triggerDefault);
   const select = screen.getByLabelText('使用密钥') as HTMLSelectElement;
+  expect(document.activeElement).not.toBe(select);
   expect(select.value).toBe('');
   expect(select.textContent).toContain('自动（Key 池）');
   expect(select.textContent).toContain('主号 · 生成中');

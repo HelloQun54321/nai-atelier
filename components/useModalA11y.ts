@@ -69,7 +69,13 @@ const getFocusable = (root: HTMLElement | null) => {
  * 不在本 hook 内重复绑定，避免与手势返回等路径双发。
  * 返回的 ref 应挂在弹层的内容容器（role="dialog" 节点）上。
  */
-export const useModalA11y = <T extends HTMLElement = HTMLElement>(open: boolean) => {
+export interface UseModalA11yOptions {
+  /** 无显式 autoFocus 时的初始焦点：'first' 移入首个控件（默认，适合确认框），'container' 停在弹层容器自身（避免点击打开浮层时给首个 select/input 亮蓝框）。 */
+  initialFocus?: 'first' | 'container';
+}
+
+export const useModalA11y = <T extends HTMLElement = HTMLElement>(open: boolean, options?: UseModalA11yOptions) => {
+  const initialFocus = options?.initialFocus ?? 'first';
   const dialogRef = useRef<T>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
 
@@ -85,10 +91,16 @@ export const useModalA11y = <T extends HTMLElement = HTMLElement>(open: boolean)
       // 让弹层容器本身可聚焦（对话框卸载时移除该临时 tabindex 不必要——容器随 open 一并卸载）。
       if (!dialog.hasAttribute('tabindex')) dialog.setAttribute('tabindex', '-1');
       // 各弹层的 autoFocus 目标（取消钮/搜索框/名称输入）均位于首个可聚焦位置，
-      // React 挂载时已聚焦，这里仅在无 autoFocus 时兜底移入第一个可聚焦元素。
+      // React 挂载时已聚焦，这里仅在无 autoFocus 时按需移入首个控件或停留在弹层容器。
       const autoFocused = dialog.querySelector<HTMLElement>('[autofocus]');
-      const focusable = getFocusable(dialog);
-      if (!autoFocused) (focusable[0] ?? dialog)?.focus();
+      if (!autoFocused) {
+        if (initialFocus === 'container') {
+          dialog.focus({ preventScroll: true });
+        } else {
+          const focusable = getFocusable(dialog);
+          (focusable[0] ?? dialog)?.focus();
+        }
+      }
     }
 
     // Tab 圈禁：焦点在弹层外或到达首/末元素时折返。
@@ -105,7 +117,7 @@ export const useModalA11y = <T extends HTMLElement = HTMLElement>(open: boolean)
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
       const activeElement = document.activeElement;
-      if (event.shiftKey && (activeElement === first || !root.contains(activeElement))) {
+      if (event.shiftKey && (activeElement === first || activeElement === root || !root.contains(activeElement))) {
         event.preventDefault();
         last.focus();
       } else if (!event.shiftKey && (activeElement === last || !root.contains(activeElement))) {
@@ -123,7 +135,7 @@ export const useModalA11y = <T extends HTMLElement = HTMLElement>(open: boolean)
         target.focus({ preventScroll: true });
       }
     };
-  }, [open]);
+  }, [open, initialFocus]);
 
   return dialogRef;
 };

@@ -81,9 +81,9 @@ export function getToolbarPopoverPosition(anchor: { left: number; width: number;
   return { left, top, width, maxHeight: Math.max(0, above ? top - 12 : viewportHeight - top - 12), transformOrigin: `${originX}px ${above ? 'bottom' : 'top'}` };
 }
 
-const PopoverSurface: React.FC<{ title: string; position: ReturnType<typeof getToolbarPopoverPosition>; above?: boolean; compact?: boolean; zIndex?: number; onClose: () => void; children: React.ReactNode }> = ({ title, position, above, compact, zIndex, onClose, children }) => {
+const PopoverSurface: React.FC<{ title: string; position: ReturnType<typeof getToolbarPopoverPosition>; above?: boolean; compact?: boolean; initialFocus?: 'first' | 'container'; zIndex?: number; onClose: () => void; children: React.ReactNode }> = ({ title, position, above, compact, initialFocus = 'first', zIndex, onClose, children }) => {
   useLanguage();
-  const panelRef = useModalA11y<HTMLDivElement>(true);
+  const panelRef = useModalA11y<HTMLDivElement>(true, { initialFocus });
   useGlassRefraction(panelRef);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -92,7 +92,7 @@ const PopoverSurface: React.FC<{ title: string; position: ReturnType<typeof getT
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [onClose, panelRef]);
-  return <div ref={panelRef} role="dialog" aria-modal="true" aria-label={title} data-compact={compact || undefined} style={{ ...position, ...(zIndex !== undefined ? { zIndex: zIndex + 1 } : {}) }} className={`appearance-panel appearance-popover fixed z-[2101] -translate-x-1/2 ${above ? '-translate-y-full' : ''} overflow-y-auto overflow-x-hidden rounded-xl border border-gray-200 bg-white ${compact ? 'p-1.5' : 'p-4'} shadow-xl dark:border-gray-800 dark:bg-gray-900`}><div className="appearance-popover-content">{children}</div></div>;
+  return <div ref={panelRef} role="dialog" aria-modal="true" aria-label={title} data-compact={compact || undefined} style={{ ...position, ...(zIndex !== undefined ? { zIndex: zIndex + 1 } : {}) }} className={`appearance-panel appearance-popover fixed z-[2101] -translate-x-1/2 ${above ? '-translate-y-full' : ''} overflow-y-auto overflow-x-hidden rounded-xl border border-gray-200 bg-white outline-none focus:outline-none focus-visible:!outline-none ${compact ? 'p-1.5' : 'p-4'} shadow-xl dark:border-gray-800 dark:bg-gray-900`}><div className="appearance-popover-content">{children}</div></div>;
 };
 
 /** 桌面弹层以按钮为中心，并脱离工作区裁切和隔离层。 */
@@ -102,11 +102,12 @@ export const AnchoredToolbarPopover: React.FC<{
   width?: number;
   above?: boolean;
   compact?: boolean;
+  initialFocus?: 'first' | 'container';
   allowMobile?: boolean;
   zIndex?: number;
   onClose: () => void;
   children: React.ReactNode;
-}> = ({ anchorRef, title, width = 384, above = false, compact = false, allowMobile = false, zIndex, onClose, children }) => {
+}> = ({ anchorRef, title, width = 384, above = false, compact = false, initialFocus = 'first', allowMobile = false, zIndex, onClose, children }) => {
   useLanguage();
   const requestClose = useMobileHistoryLayer(allowMobile, onClose, 'anchored-popover');
   const [position, setPosition] = useState({ left: 0, top: 0, width: 0, maxHeight: 0, transformOrigin: 'center top' });
@@ -139,7 +140,7 @@ export const AnchoredToolbarPopover: React.FC<{
   }, [anchorRef, width, above, allowMobile, onClose]);
   return <ImagePreviewPortal>
     <div className="fixed inset-0 z-[2100]" style={{ zIndex }} onClick={requestClose} />
-    <PopoverSurface title={title} position={position} above={above} compact={compact} zIndex={zIndex} onClose={requestClose}>{children}</PopoverSurface>
+    <PopoverSurface title={title} position={position} above={above} compact={compact} initialFocus={initialFocus} zIndex={zIndex} onClose={requestClose}>{children}</PopoverSurface>
   </ImagePreviewPortal>;
 };
 
