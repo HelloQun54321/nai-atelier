@@ -6,6 +6,7 @@ import { beginSidebarTransition, endSidebarTransition } from '../services/sideba
 import { ToolbarButton } from './DesignSystem';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { MobileBottomSheet } from './MobileUI';
+import { ToolbarOverflowMenu } from './ToolbarOverflowMenu';
 
 export const DIRECTORY_FAVORITES_ID = '#favorites';
 
@@ -48,6 +49,10 @@ export interface DirectoryTreeNavigationProps {
   renameLabel?: string;
   deleteLabel?: string;
   resetLabel?: string;
+  /** 为 true 时，桌面端表头仅常驻「+」与「⋯」溢出菜单，编辑/删除/恢复默认收进菜单（手机直达面板仍保留直达按钮）。 */
+  collapseHeaderActions?: boolean;
+  /** 覆盖表头溢出菜单的 aria-label/title（仅 collapseHeaderActions 开启时生效）。 */
+  overflowLabel?: string;
   nodeProps?: (id: string) => React.HTMLAttributes<HTMLButtonElement>;
   nodeMeta?: (id: string) => React.ReactNode;
   nodeActions?: (id: string, context?: { closePicker?: () => void }) => React.ReactNode;
@@ -62,7 +67,7 @@ const readBranches = (key: string): Record<string, boolean> => {
 };
 const DIRECTORY_DRAG_MIME = 'application/x-nai-directory-node-';
 
-export function DirectoryTreeNavigation({ id, label, title, className, asideProps, nodes, selectedId, selectedIds, onSelect, expanded, preferenceKey, counts, totalCount, unclassifiedCount, allLabel, unclassifiedLabel, hideSpecial = false, hideUnclassified = false, defaultCollapseRoots = false, virtualNodes = [], embedded = false, widthClassName = 'md:w-52', disabled = false, actionDisabled = disabled, header, footer, onCreate, onRename, onDelete, onMove, onReset, onRequestClose, selectLabel, createLabel, renameLabel, deleteLabel, resetLabel, nodeProps, nodeMeta, nodeActions, nodeLeading }: DirectoryTreeNavigationProps) {
+export function DirectoryTreeNavigation({ id, label, title, className, asideProps, nodes, selectedId, selectedIds, onSelect, expanded, preferenceKey, counts, totalCount, unclassifiedCount, allLabel, unclassifiedLabel, hideSpecial = false, hideUnclassified = false, defaultCollapseRoots = false, virtualNodes = [], embedded = false, widthClassName = 'md:w-52', disabled = false, actionDisabled = disabled, header, footer, onCreate, onRename, onDelete, onMove, onReset, onRequestClose, selectLabel, createLabel, renameLabel, deleteLabel, resetLabel, collapseHeaderActions = false, overflowLabel, nodeProps, nodeMeta, nodeActions, nodeLeading }: DirectoryTreeNavigationProps) {
   useLanguage();
   const generatedId = useId();
   const navigationId = id || generatedId;
@@ -218,6 +223,11 @@ export function DirectoryTreeNavigation({ id, label, title, className, asideProp
     {onReset && <ToolbarButton aria-label={resetLabel ?? t('恢复默认目录树')} title={resetLabel ?? t('恢复默认目录树')} disabled={disabled || actionDisabled} onClick={() => openManagement(onReset)} className="!px-2"><RotateCcw className="h-4 w-4" /></ToolbarButton>}
   </>;
   const hasManagement = !!(onCreate || onRename && current || onDelete && current || onReset);
+  const overflowItems = collapseHeaderActions ? [
+    ...(onRename ? [{ label: renameLabel ?? t('重命名目录'), icon: <Pencil className="h-4 w-4" />, disabled: disabled || actionDisabled || !current, onClick: () => { if (current) onRename(current.id); } }] : []),
+    ...(onDelete ? [{ label: deleteLabel ?? t('删除目录'), icon: <Trash2 className="h-4 w-4" />, disabled: disabled || actionDisabled || !current, tone: 'danger' as const, onClick: () => { if (current) onDelete(current.id); } }] : []),
+    ...(onReset ? [{ label: resetLabel ?? t('恢复默认目录树'), icon: <RotateCcw className="h-4 w-4" />, disabled: disabled || actionDisabled, onClick: onReset }] : []),
+  ] : [];
   const renderNodeLabel = (text: string, metaNode?: React.ReactNode) => metaNode ? (
     <span className="min-w-0 flex-1">
       <span className="block truncate leading-tight">{text}</span>
@@ -287,9 +297,13 @@ export function DirectoryTreeNavigation({ id, label, title, className, asideProp
     <div className="directory-tree-header shrink-0">{header}
     <div className="mb-2 flex items-center justify-between gap-1"><span title={title} className="min-w-0 truncate text-xs font-semibold text-gray-500">{title}</span><div className="flex shrink-0 gap-1">
       {onCreate && <ToolbarButton aria-label={createLabel ?? t('新建目录')} title={createLabel ?? t('新建目录')} disabled={disabled || actionDisabled} onClick={() => onCreate(current?.id ?? null)} className="!px-2"><Plus className="h-4 w-4" /></ToolbarButton>}
-      {current && onRename && <ToolbarButton aria-label={renameLabel ?? t('重命名目录')} title={renameLabel ?? t('重命名目录')} disabled={disabled || actionDisabled} onClick={() => onRename(current.id)} className="!px-2"><Pencil className="h-4 w-4" /></ToolbarButton>}
-      {current && onDelete && <ToolbarButton aria-label={deleteLabel ?? t('删除目录')} title={deleteLabel ?? t('删除目录')} disabled={disabled || actionDisabled} onClick={() => onDelete(current.id)} className="!px-2"><Trash2 className="h-4 w-4" /></ToolbarButton>}
-      {onReset && <ToolbarButton aria-label={resetLabel ?? t('恢复默认目录树')} title={resetLabel ?? t('恢复默认目录树')} disabled={disabled || actionDisabled} onClick={onReset} className="!px-2"><RotateCcw className="h-4 w-4" /></ToolbarButton>}
+      {collapseHeaderActions ? (
+        <ToolbarOverflowMenu items={overflowItems} label={overflowLabel ?? '更多操作'} disabled={disabled || actionDisabled} />
+      ) : <>
+        {current && onRename && <ToolbarButton aria-label={renameLabel ?? t('重命名目录')} title={renameLabel ?? t('重命名目录')} disabled={disabled || actionDisabled} onClick={() => onRename(current.id)} className="!px-2"><Pencil className="h-4 w-4" /></ToolbarButton>}
+        {current && onDelete && <ToolbarButton aria-label={deleteLabel ?? t('删除目录')} title={deleteLabel ?? t('删除目录')} disabled={disabled || actionDisabled} onClick={() => onDelete(current.id)} className="!px-2"><Trash2 className="h-4 w-4" /></ToolbarButton>}
+        {onReset && <ToolbarButton aria-label={resetLabel ?? t('恢复默认目录树')} title={resetLabel ?? t('恢复默认目录树')} disabled={disabled || actionDisabled} onClick={onReset} className="!px-2"><RotateCcw className="h-4 w-4" /></ToolbarButton>}
+      </>}
     </div></div></div>
     {/* 嵌入模式在手机侧栏内显示路径条；直达模式仅桌面走到这里，路径条用 md:hidden 藏起（真机不占位，无 Tailwind 的单测仍可点开）。 */}
     <button type="button" data-appearance="control" data-tone="neutral" data-value={mobileValue} aria-label={pickerTitle} title={pickerTitle} aria-haspopup="dialog" aria-expanded={pickerOpen} disabled={disabled} onClick={() => { if (!disabled) setPickerOpen(true); }} className="mobile-touch flex min-h-11 w-full min-w-0 shrink-0 items-center gap-2 rounded-lg border border-gray-300 bg-transparent px-2 py-2 text-left text-sm text-gray-700 dark:border-gray-700 dark:text-gray-200 md:hidden">

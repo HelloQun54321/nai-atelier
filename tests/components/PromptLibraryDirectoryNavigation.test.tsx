@@ -41,7 +41,7 @@ it('条目读取状态：目录未就绪的零计数显示未知，保留非零�
 
 it('目录导航沿用文件夹布局，父目录含后代计数去重，全部与未归类分别统计', () => {
   render(<PromptLibraryDirectoryNavigation {...props()} />);
-  const aside = screen.getByRole('complementary', { name: '提示词目录导航' });
+  const aside = screen.getByRole('complementary', { name: '提示词文件夹导航' });
   expect(aside.id).toBe('prompt-directories');
   expect(aside.className).toContain('workspace-fixed-pane');
   expect(aside.className).toContain('workspace-category-navigation');
@@ -51,7 +51,7 @@ it('目录导航沿用文件夹布局，父目录含后代计数去重，全部�
   const viewport = screen.getByRole('navigation');
   expect(viewport.classList.contains('directory-tree-scroll-viewport')).toBe(true);
   expect(viewport.className).toContain('md:overflow-y-auto');
-  const header = screen.getByText('提示词目录').closest('.directory-tree-header');
+  const header = screen.getByText('文件夹').closest('.directory-tree-header');
   expect(aside.contains(header)).toBe(true);
   expect(header?.parentElement).toBe(viewport.parentElement);
   expect(viewport.contains(header)).toBe(false);
@@ -67,11 +67,11 @@ it('全部统计真实原文和组合，原文归入未归类，混入风格串�
   expect(librarySectionOf(combination)).toBe('saved');
   const assets = [{ id: 'style', type: 'style', params: {} }, { id: 'character', type: 'character', params: {} }] as PromptChain[];
   render(<PromptLibraryDirectoryNavigation {...props()} entries={[...entries, ...assets]} />);
-  expect(screen.getByText('提示词目录')).toBeTruthy();
+  expect(screen.getByText('文件夹')).toBeTruthy();
   expect(describedCount(screen.getByRole('button', { name: '全部' }))).toBe('6');
   expect(describedCount(screen.getByRole('button', { name: '未归类' }))).toBe('3');
   expect(describedCount(screen.getByRole('button', { name: '人物' }))).toBe('2');
-  expect(openDirectoryPicker('选择提示词目录').getByRole('option', { name: '全部 (6)' })).toBeTruthy();
+  expect(openDirectoryPicker('选择文件夹').getByRole('option', { name: '全部 (6)' })).toBeTruthy();
 });
 
 it('点击目录单独定位，展开箭头仅展开分支且在本端记忆，不改选择或资料', () => {
@@ -116,10 +116,10 @@ it('收起不占导航空间，手机只显示紧凑路径选择器，嵌入窗�
   expect(aside.className).not.toContain('workspace-fixed-pane');
   expect(screen.getByRole('navigation').className).toContain('hidden');
   expect(screen.getByRole('navigation').className).toContain('md:block');
-  const trigger = screen.getByRole('button', { name: '选择提示词目录' });
+  const trigger = screen.getByRole('button', { name: '选择文件夹' });
   expect(trigger.className).toContain('md:hidden');
-  expect(openDirectoryPicker('选择提示词目录').getByRole('option', { name: '人物 / 服装 / 上衣 (1)' })).toBeTruthy();
-  pickDirectoryOption('选择提示词目录', 'shirt');
+  expect(openDirectoryPicker('选择文件夹').getByRole('option', { name: '人物 / 服装 / 上衣 (1)' })).toBeTruthy();
+  pickDirectoryOption('选择文件夹', 'shirt');
   expect(p.onSelect).toHaveBeenCalledWith({ directoryIds: ['shirt'], allDirectories: false, unclassified: false });
 });
 
@@ -127,8 +127,8 @@ it('旧多选混合未归类保持每项高亮，手机选择器不会误显示�
   render(<PromptLibraryDirectoryNavigation {...props()} selectedIds={['shirt']} allSelected={false} unclassified />);
   expect(screen.getByRole('button', { name: '人物 / 服装 / 上衣' }).getAttribute('aria-current')).toBe('page');
   expect(screen.getByRole('button', { name: '未归类' }).getAttribute('aria-current')).toBe('page');
-  expect(directoryPickerValue('选择提示词目录')).toBe('#selected');
-  expect(openDirectoryPicker('选择提示词目录').getByRole('option', { name: '已选 2 个目录' })).toBeTruthy();
+  expect(directoryPickerValue('选择文件夹')).toBe('#selected');
+  expect(openDirectoryPicker('选择文件夹').getByRole('option', { name: '已选 2 个目录' })).toBeTruthy();
 });
 
 it('浏览导航拖动把真实节点与目标上级交给持久化回调，不修改条目或选择', () => {
@@ -152,30 +152,40 @@ it('浏览导航拖动把真实节点与目标上级交给持久化回调，不�
 it('共享标题加号在全部范围请求根层新增，选中深层目录时请求其子目录', () => {
   const create = vi.fn(); const p = props(); const before = JSON.stringify({ state, entries });
   const view = render(<PromptLibraryDirectoryNavigation {...p} onCreate={create} />);
-  fireEvent.click(screen.getByRole('button', { name: '新建目录' }));
+  fireEvent.click(screen.getByRole('button', { name: '新建文件夹' }));
   expect(create).toHaveBeenLastCalledWith(null);
   view.rerender(<PromptLibraryDirectoryNavigation {...p} onCreate={create} allSelected={false} selectedIds={['shirt']} />);
-  fireEvent.click(screen.getByRole('button', { name: '新建目录' }));
+  fireEvent.click(screen.getByRole('button', { name: '新建文件夹' }));
   expect(create).toHaveBeenLastCalledWith('shirt');
   expect(p.onSelect).not.toHaveBeenCalled();
   expect(JSON.stringify({ state, entries })).toBe(before);
 });
 
-it('标题编辑删除作用于当前目录，同时每行文件夹提供直接编辑按钮而不改变选中目录', () => {
-  const p = props(); const rename = vi.fn(); const remove = vi.fn();
-  render(<PromptLibraryDirectoryNavigation {...p} allSelected={false} selectedIds={['shirt']} onRename={rename} onDelete={remove} />);
-  fireEvent.click(screen.getByRole('button', { name: '编辑目录' }));
-  fireEvent.click(screen.getByRole('button', { name: '删除目录' }));
+it('表头溢出菜单收起编辑、删除与恢复默认，行内不常驻编辑按钮，未选文件夹时禁用编辑和删除', () => {
+  const p = props(); const rename = vi.fn(); const remove = vi.fn(); const onReset = vi.fn();
+  const view = render(<PromptLibraryDirectoryNavigation {...p} onRename={rename} onDelete={remove} onReset={onReset} />);
+  expect(screen.queryByRole('button', { name: '编辑文件夹' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '删除文件夹' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '恢复默认文件夹' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+  expect((screen.getByRole('button', { name: '编辑文件夹' }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole('button', { name: '删除文件夹' }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole('button', { name: '恢复默认文件夹' }) as HTMLButtonElement).disabled).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: '恢复默认文件夹' }));
+  expect(onReset).toHaveBeenCalledOnce();
+
+  view.rerender(<PromptLibraryDirectoryNavigation {...p} allSelected={false} selectedIds={['shirt']} onRename={rename} onDelete={remove} onReset={onReset} />);
+  expect(screen.queryByRole('button', { name: /编辑目录「/ })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+  fireEvent.click(screen.getByRole('button', { name: '编辑文件夹' }));
   expect(rename).toHaveBeenCalledWith('shirt');
+  fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+  fireEvent.click(screen.getByRole('button', { name: '删除文件夹' }));
   expect(remove).toHaveBeenCalledWith('shirt');
-  fireEvent.click(screen.getByRole('button', { name: '编辑目录「人物 / 服装 / 上衣」' }));
-  expect(rename).toHaveBeenLastCalledWith('shirt');
-  fireEvent.click(screen.getByRole('button', { name: '编辑目录「场景」' }));
-  expect(rename).toHaveBeenLastCalledWith('world');
   expect(p.onSelect).not.toHaveBeenCalled();
 });
 
-it('文件夹行内直接展示绑定与继承的机器用途标签，未绑定分组保持简洁', () => {
+it('文件夹保持单行纯净，用途信息保留在悬停 title 中', () => {
   const taggedState: PromptLibraryTreeState = {
     revision: 2,
     nodes: [
@@ -189,18 +199,27 @@ it('文件夹行内直接展示绑定与继承的机器用途标签，未绑定�
   };
   render(<PromptLibraryDirectoryNavigation {...props()} state={taggedState} onRename={vi.fn()} />);
   const unboundButton = screen.getByRole('button', { name: '未绑定分组' });
-  expect(within(unboundButton).queryByText(/用途|仅文件夹/)).toBeNull();
   expect(unboundButton.textContent).toBe('未绑定分组0');
-  expect(within(screen.getByRole('button', { name: '站姿参考' })).getByText('动作姿态')).toBeTruthy();
-  expect(within(screen.getByRole('button', { name: '人物 / 服饰穿搭' })).getAllByText('服饰穿搭')).toHaveLength(2);
+  expect(unboundButton.getAttribute('title')).toBe('未绑定分组 · 未绑定用途（仅作文件夹）');
+  const customPose = screen.getByRole('button', { name: '站姿参考' });
+  expect(within(customPose).queryByText('动作姿态')).toBeNull();
+  expect(customPose.getAttribute('title')).toBe('站姿参考 · 默认用途：动作姿态');
+  const wardrobe = screen.getByRole('button', { name: '人物 / 服饰穿搭' });
+  expect(within(wardrobe).getAllByText('服饰穿搭')).toHaveLength(1);
+  expect(wardrobe.getAttribute('title')).toBe('人物 / 服饰穿搭 · 默认用途：服饰穿搭');
   fireEvent.click(screen.getByRole('button', { name: '展开目录「人物 / 服饰穿搭」' }));
-  expect(within(screen.getByRole('button', { name: '人物 / 服饰穿搭 / 汉服' })).getByText('服饰穿搭')).toBeTruthy();
-  expect(within(screen.getByRole('button', { name: '人物 / 服饰穿搭 / 杂记' })).getByText('仅文件夹')).toBeTruthy();
+  const hanfu = screen.getByRole('button', { name: '人物 / 服饰穿搭 / 汉服' });
+  expect(within(hanfu).queryByText('服饰穿搭')).toBeNull();
+  expect(hanfu.getAttribute('title')).toBe('人物 / 服饰穿搭 / 汉服 · 继承用途：服饰穿搭');
+  const notes = screen.getByRole('button', { name: '人物 / 服饰穿搭 / 杂记' });
+  expect(within(notes).queryByText('仅文件夹')).toBeNull();
+  expect(notes.getAttribute('title')).toBe('人物 / 服饰穿搭 / 杂记 · 未绑定用途（仅作文件夹）');
 });
 
-it('只读导航隐藏重置按钮，可写导航经确认后重置目录树并回到全部范围', async () => {
+it('只读导航隐藏重置入口，可写导航经溢出菜单确认后重置文件夹并回到全部范围', async () => {
   const readonlyView = render(<PromptLibraryDirectoryNavigation {...props()} />);
-  expect(screen.queryByRole('button', { name: '恢复默认目录树' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '更多操作' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '恢复默认文件夹' })).toBeNull();
   readonlyView.unmount();
 
   const p = { ...props(), allSelected: false, selectedIds: ['shirt'] };
@@ -216,17 +235,20 @@ it('只读导航隐藏重置按钮，可写导航经确认后重置目录树并�
         <PromptLibraryDirectoryNavigation {...p} onCreate={vi.fn()} />
       </ConfirmDialogProvider>,
     );
-    fireEvent.click(screen.getByRole('button', { name: '恢复默认目录树' }));
-    expect(screen.getByRole('heading', { name: '恢复默认目录树？' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+    fireEvent.click(screen.getByRole('button', { name: '恢复默认文件夹' }));
+    expect(screen.getByRole('heading', { name: '恢复默认文件夹？' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     expect(postSpy).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: '恢复默认目录树' }));
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+    fireEvent.click(screen.getByRole('button', { name: '恢复默认文件夹' }));
     fireEvent.click(screen.getByRole('button', { name: '恢复默认' }));
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('版本冲突，请重试'));
     expect(p.onSelect).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: '恢复默认目录树' }));
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+    fireEvent.click(screen.getByRole('button', { name: '恢复默认文件夹' }));
     fireEvent.click(screen.getByRole('button', { name: '恢复默认' }));
     await waitFor(() => expect(postSpy).toHaveBeenCalledTimes(2));
     expect(postSpy).toHaveBeenLastCalledWith('/prompt-library/directories/reset', { revision: 1 });

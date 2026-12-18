@@ -1,5 +1,4 @@
 import React, { useMemo, useState } from 'react';
-import { Pencil, Tag } from 'lucide-react';
 import type { PromptChain } from '../types';
 import { t, useLanguage } from '../services/i18n';
 import { resetPromptLibraryDirectories } from '../services/promptLibraryDirectories';
@@ -65,7 +64,6 @@ export function PromptLibraryDirectoryNavigation({
   const [resetError, setResetError] = useState('');
   const nodeById = useMemo(() => new Map(state.nodes.map(node => [node.id, node])), [state.nodes]);
   const knownNodeIds = useMemo(() => new Set(state.nodes.map(node => node.id)), [state.nodes]);
-  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
   const describeNodePurpose = (nodeId: string) => {
     const node = nodeById.get(nodeId);
@@ -111,16 +109,16 @@ export function PromptLibraryDirectoryNavigation({
   const handleReset = async () => {
     if (disabled || resetting) return;
     if (onReset) { onReset(); return; }
-    const message = t('将恢复为默认的 3 组 10 个分类目录：旧预设目录中的片段会自动迁入新分类，自定义或已移除目录中的片段会移至「未归类」并保留原有用途，所有提示词正文不会被修改或删除。');
+    const message = t('将恢复为默认的 3 组 10 个文件夹；自定义或已移除文件夹中的片段移至「未归类」并保留用途，提示词内容不受影响。');
     const confirmed = confirmAction
       ? await confirmAction({
-          title: t('恢复默认目录树？'),
+          title: t('恢复默认文件夹？'),
           message,
           confirmLabel: t('恢复默认'),
           cancelLabel: t('取消'),
           tone: 'danger',
         })
-      : (typeof window !== 'undefined' && typeof window.confirm === 'function' ? window.confirm(`${t('恢复默认目录树？')}\n${message}`) : false);
+      : (typeof window !== 'undefined' && typeof window.confirm === 'function' ? window.confirm(`${t('恢复默认文件夹？')}\n${message}`) : false);
     if (!confirmed) return;
     setResetting(true);
     setResetError('');
@@ -128,7 +126,7 @@ export function PromptLibraryDirectoryNavigation({
       await resetPromptLibraryDirectories(state.revision);
       onSelect({ directoryIds: [], allDirectories: true, unclassified: false });
     } catch (error) {
-      setResetError(error instanceof Error ? error.message : t('恢复默认目录树失败'));
+      setResetError(error instanceof Error ? error.message : t('恢复默认文件夹失败'));
     } finally {
       setResetting(false);
     }
@@ -137,8 +135,8 @@ export function PromptLibraryDirectoryNavigation({
   return (
     <DirectoryTreeNavigation
       id={id}
-      label={t('提示词目录导航')}
-      title={t('提示词目录')}
+      label={t('提示词文件夹导航')}
+      title={t('文件夹')}
       className="prompt-library-directory-navigation"
       nodes={state.nodes}
       selectedId={allSelected ? '*' : unclassified && !selectedIds.length ? '' : selectedIds.length === 1 && !unclassified ? selectedIds[0] : '#selected'}
@@ -157,55 +155,13 @@ export function PromptLibraryDirectoryNavigation({
       actionDisabled={disabled || resetting}
       embedded={embedded}
       widthClassName="md:w-60"
-      selectLabel={t('选择提示词目录')}
-      renameLabel={t('编辑目录')}
-      resetLabel={t('恢复默认目录树')}
+      selectLabel={t('选择文件夹')}
+      createLabel={t('新建文件夹')}
+      renameLabel={t('编辑文件夹')}
+      deleteLabel={t('删除文件夹')}
+      resetLabel={t('恢复默认文件夹')}
+      collapseHeaderActions
       header={resetError ? <div role="alert" className="mb-2 rounded-lg bg-red-50 px-2.5 py-1.5 text-xs text-red-700 dark:bg-red-950/40 dark:text-red-300">{resetError}</div> : undefined}
-      nodeMeta={nodeId => {
-        const info = describeNodePurpose(nodeId);
-        if (!info) return null;
-        if (info.effectivePurpose) {
-          return (
-            <span className={info.isInherited
-              ? 'inline-flex max-w-full items-center gap-1 rounded border border-dashed border-gray-300/90 px-1.5 py-0.5 text-[10px] leading-none text-gray-500 dark:border-gray-600/80 dark:text-gray-400'
-              : 'inline-flex max-w-full items-center gap-1 rounded bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-indigo-700 dark:bg-indigo-400/15 dark:text-indigo-300'}>
-              <Tag className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">{t(promptPurposeLabel(info.effectivePurpose))}</span>
-            </span>
-          );
-        }
-        if (info.node.purpose === 'none') {
-          return (
-            <span className="inline-flex max-w-full items-center rounded bg-gray-100 px-1.5 py-0.5 text-[10px] leading-none text-gray-500 dark:bg-gray-800 dark:text-gray-400">
-              {t('仅文件夹')}
-            </span>
-          );
-        }
-        return null;
-      }}
-      nodeActions={onRename ? (nodeId, context) => {
-        const node = nodeById.get(nodeId);
-        if (!node) return null;
-        const pathLabel = getPromptLibraryDirectoryPath(state, nodeId).map(item => item.name).join(' / ');
-        const isSelected = selectedSet.has(nodeId);
-        return (
-          <button
-            type="button"
-            disabled={disabled}
-            aria-label={t('编辑目录「{0}」', [pathLabel])}
-            title={t('编辑目录（改名 / 设置默认用途）')}
-            onClick={event => {
-              event.stopPropagation();
-              if (disabled) return;
-              context?.closePicker?.();
-              onRename(nodeId);
-            }}
-            className={`mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-opacity hover:bg-gray-200/70 hover:text-gray-900 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-indigo-500 disabled:pointer-events-none disabled:opacity-30 dark:hover:bg-gray-700/70 dark:hover:text-gray-100 ${isSelected ? 'text-indigo-600 opacity-90 dark:text-indigo-300' : 'text-gray-500 opacity-45 group-hover:opacity-100 group-focus-within:opacity-100 dark:text-gray-400'}`}
-          >
-            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-        );
-      } : undefined}
       nodeProps={nodeId => {
         const info = describeNodePurpose(nodeId);
         const pathLabel = info ? getPromptLibraryDirectoryPath(state, nodeId).map(node => node.name).join(' / ') : '';

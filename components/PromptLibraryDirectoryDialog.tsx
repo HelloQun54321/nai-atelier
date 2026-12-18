@@ -16,7 +16,7 @@ export interface PromptLibraryDirectoryDialogProps {
   onClose: () => void;
 }
 
-/** 目录操作复用共用窗口，一次保存即生效。 */
+/** 文件夹操作复用共用窗口，一次保存即生效。 */
 export function PromptLibraryDirectoryDialog({ state, editingId, initialParentId, onSave, onReload, onClose }: PromptLibraryDirectoryDialogProps) {
   useLanguage();
   const existing = state.nodes.find(node => node.id === editingId);
@@ -37,7 +37,7 @@ export function PromptLibraryDirectoryDialog({ state, editingId, initialParentId
     if (pending.current || !name.trim()) return;
     pending.current = true; setBusy(true); setError('');
     try {
-      if (editingId && !existing) throw new Error('目录不存在');
+      if (editingId && !existing) throw new Error('文件夹不存在');
       const id = editingId || createdId;
       const node: PromptLibraryDirectory = {
         id,
@@ -59,8 +59,8 @@ export function PromptLibraryDirectoryDialog({ state, editingId, initialParentId
     catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { pending.current = false; setBusy(false); }
   };
-  return <DirectoryNodeDialog title={editingId ? '编辑目录' : '新建目录'} nodes={state.nodes} editingId={editingId}
-    name={name} parentId={parentId} onNameChange={setName} onParentChange={setParentId} maxLength={100}
+  return <DirectoryNodeDialog title={editingId ? '编辑文件夹' : '新建文件夹'} nodes={state.nodes} editingId={editingId}
+    name={name} parentId={parentId} nameLabel={t('文件夹名称')} parentLabel={t('上级文件夹')} onNameChange={setName} onParentChange={setParentId} maxLength={100}
     onSubmit={save} onClose={onClose} busy={busy} error={error}>
     <label className="mt-3 block text-xs text-gray-500">
       <span>{t('默认用途')}</span>
@@ -86,11 +86,11 @@ export function PromptLibraryDirectoryDialog({ state, editingId, initialParentId
       </select>
     </label>
     <details className="mt-3 text-xs text-gray-500">
-      <summary className="cursor-pointer">{t('目录目标范围')}</summary>
-      <select aria-label={t('目录目标范围')} value={target} disabled={busy} onChange={event => setTarget(event.target.value as typeof target)} className={`${TOOLBAR_FIELD_CLASS} mt-2!`}>
+      <summary className="cursor-pointer">{t('文件夹目标范围')}</summary>
+      <select aria-label={t('文件夹目标范围')} value={target} disabled={busy} onChange={event => setTarget(event.target.value as typeof target)} className={`${TOOLBAR_FIELD_CLASS} mt-2!`}>
         <option value="">{t('继承上级范围')}</option><option value="global">{t('全局内容')}</option><option value="character">{t('人物内容')}</option>
       </select>
     </details>
-    {error && onReload && <ToolbarButton className="mt-3" disabled={busy} onClick={() => void reload()}>{t('重新读取目录')}</ToolbarButton>}
+    {error && onReload && <ToolbarButton className="mt-3" disabled={busy} onClick={() => void reload()}>{t('重新读取文件夹')}</ToolbarButton>}
   </DirectoryNodeDialog>;
 }

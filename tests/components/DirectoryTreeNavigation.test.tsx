@@ -329,3 +329,34 @@ it('全部、来源和独立用户根目录对齐，真实子目录保留缩进�
   expect(p.onSelect).toHaveBeenCalledWith('other');
   expect(nodes.find(node => node.id === 'other')).toEqual({ id: 'other', name: '另一根' });
 });
+
+it('collapseHeaderActions：桌面表头仅常驻新建与溢出菜单，手机直达面板仍保留直达按钮', () => {
+  const onCreate = vi.fn(), onRename = vi.fn(), onDelete = vi.fn(), onReset = vi.fn();
+  const p = { ...props(), collapseHeaderActions: true, onCreate, onRename, onDelete, onReset, createLabel: '新建文件夹', renameLabel: '编辑文件夹', deleteLabel: '删除文件夹', resetLabel: '恢复默认文件夹' };
+  const view = render(<DirectoryTreeNavigation {...p} />);
+  expect(screen.getByRole('button', { name: '新建文件夹' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '编辑文件夹' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '删除文件夹' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '恢复默认文件夹' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+  expect((screen.getByRole('button', { name: '编辑文件夹' }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole('button', { name: '删除文件夹' }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: '恢复默认文件夹' }));
+  expect(onReset).toHaveBeenCalledOnce();
+
+  view.rerender(<DirectoryTreeNavigation {...p} selectedId="child" />);
+  fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+  fireEvent.click(screen.getByRole('button', { name: '编辑文件夹' }));
+  expect(onRename).toHaveBeenCalledWith('child');
+  fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+  fireEvent.click(screen.getByRole('button', { name: '删除文件夹' }));
+  expect(onDelete).toHaveBeenCalledWith('child');
+  view.unmount();
+
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: String(query).includes('max-width: 767px'), media: query, addEventListener() {}, removeEventListener() {} }));
+  render(<DirectoryTreeNavigation {...p} selectedId="child" onRequestClose={vi.fn()} selectLabel="选择文件夹" />);
+  const header = screen.getByRole('dialog', { name: '选择文件夹' }).querySelector('header')!;
+  for (const name of ['新建文件夹', '编辑文件夹', '删除文件夹', '恢复默认文件夹']) {
+    expect(within(header).getByRole('button', { name })).toBeTruthy();
+  }
+});

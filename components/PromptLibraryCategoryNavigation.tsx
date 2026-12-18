@@ -31,8 +31,8 @@ export function PromptLibraryCategoryNavigation({ id, chains, customCharacters: 
   }, [tree, entries, names, countsPending]);
   const folderIds = useMemo(() => new Set(tree.nodes.map(node => node.id)), [tree]);
   const uncategorized = useMemo(() => entries.filter(chain => !getCustomChainTags(chain.tags).some(tag => folderIds.has(tag))).length, [entries, folderIds]);
-  return <DirectoryTreeNavigation id={id} label={t('组合分类导航')} title={t('组合分类')} selectLabel={t('选择组合分类')} nodes={nodes}
+  return <DirectoryTreeNavigation id={id} label={t('组合文件夹导航')} title={t('文件夹')} selectLabel={t('选择文件夹')} nodes={nodes}
     selectedId={selected !== null ? encode(selected) : unclassified ? '' : '*'} onSelect={value => onSelect({ category: value.startsWith('category:') ? value.slice('category:'.length) : null, unclassified: value === '' })}
     expanded={expanded} disabled={disabled} onRequestClose={onRequestClose} preferenceKey="nai-prompt-library-combination-category-branches" counts={counts} totalCount={countsPending && !entries.length ? '—' : entries.length} unclassifiedCount={countsPending && !uncategorized ? '—' : uncategorized}
-    nodeProps={value => value.startsWith('category:') ? { 'aria-label': t('分类「{0}」', [value.slice('category:'.length)]) } : {}} />;
+    nodeProps={value => value.startsWith('category:') ? { 'aria-label': t('文件夹「{0}」', [value.slice('category:'.length)]) } : {}} />;
 }
