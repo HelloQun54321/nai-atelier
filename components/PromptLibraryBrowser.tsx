@@ -9,7 +9,7 @@ import {
 } from '../services/promptPurposes.mjs';
 import React, { useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { BookOpen, Check, Copy, CopyPlus, FlaskConical, Folder, FolderCog, Heart, Image as ImageIcon, ImageOff, ImagePlus, ListChecks, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Check, Copy, CopyPlus, FlaskConical, Folder, FolderCog, Heart, Image as ImageIcon, ImageOff, ImagePlus, Library, ListChecks, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import type { LocalGenItem, PromptChain } from '../types';
 import { t, useLanguage } from '../services/i18n';
 import { getPromptCardBadges, getPromptCombinationInfo, getPromptEntryCopyText, isPromptLibraryCharacterProjection, promptLibraryEntryLabel } from '../services/promptLibraryEntries';
@@ -1522,7 +1522,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
           ) : (
             <EmptyState
               className="min-h-[60vh]"
-              icon={<BookOpen aria-hidden="true" />}
+              icon={<Library aria-hidden="true" />}
               title={t(entries.length ? (memory.scope === 'saved' ? '没有匹配的组合' : '没有匹配的片段') : '提示词库还是空的')}
               action={
                 emptyFiltersActive ? (

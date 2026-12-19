@@ -1,4 +1,6 @@
 ## 2026-12-19
+- v1.289.39 简化全站 `EmptyState` 为透明无底框图标，并修正提示词库空态图标与侧栏一致（`components/DesignSystem.tsx`、`components/PromptLibraryBrowser.tsx`）：
+  - `EmptyState` 移除图标圆角背景框与边框，改为纯透明居中的 `40×40` 线条图标；提示词库空态图标由误用的 `BookOpen` 改为与侧栏一致的 `Library`。
 - v1.289.38 扁平化 7 项用途 Tag 选择器并重做全站 `EmptyState` 居中与视觉（`components/PromptPurposePicker.tsx`、`components/DesignSystem.tsx`、`components/PromptLibraryBrowser.tsx`、`components/PromptCombinationComposerDialog.tsx`、`components/PromptCaptureDialog.tsx`、`components/PromptLibraryGenerateDialog.tsx`、`components/ChainList.tsx`、`components/InspirationGallery.tsx`）：
   - **用途 Tag 平铺去冗余**：仅有 7 项用途不再按「人物 / 画面与场景」分组或二次折叠，全站各弹窗与筛选浮层统一直接平铺一排；外层折叠标题已展示标签时通过 `hideLabel` 去掉重复标题。
   - **全站空态居中与去双层框**：`WorkspacePageState` 移除会导致抽屉展开时空态偏左的横向 `translateX` 偏移，改为在当前内容区内真正居中；`EmptyState` 去掉笨重的双层 `.appearance-group` 方块外壳，统一规范所有传入图标的尺寸（`28×28` 居中）并收紧图文间距；顺手统一 `ChainList` 与 `InspirationGallery` 的空态样式。

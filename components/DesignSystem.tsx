@@ -89,14 +89,14 @@ export const InlineSpinner: React.FC<{ label?: string; className?: string }> = (
   </div>
 );
 
-/** 列表/网格空态：统一居中、统一图标尺寸与轻量无双层框视觉。 */
+/** 列表/网格空态：统一居中、透明无底框图标与简洁图文排版。 */
 export const EmptyState: React.FC<{ icon?: React.ReactNode; title: string; hint?: string; action?: React.ReactNode; className?: string }> = ({ icon, title, hint, action, className = '' }) => (
   <WorkspacePageState className={`min-h-60 items-center text-center ${className}`}>
     <div className="flex max-w-md flex-col items-center px-6 py-8">
-      <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gray-100/90 text-gray-400 ring-1 ring-gray-200/70 dark:bg-gray-800/70 dark:text-gray-400 dark:ring-gray-700/60 [&>svg]:h-7 [&>svg]:w-7 [&>svg]:shrink-0">
+      <div className="flex items-center justify-center text-gray-400/80 dark:text-gray-500 [&>svg]:h-10 [&>svg]:w-10 [&>svg]:shrink-0 [&>svg]:stroke-[1.5]">
         {icon ?? <Inbox aria-hidden="true" />}
       </div>
-      <p className="mt-4 text-sm font-semibold text-gray-700 dark:text-gray-200">{title}</p>
+      <p className="mt-3 text-sm font-semibold text-gray-700 dark:text-gray-200">{title}</p>
       {hint && <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-gray-500 dark:text-gray-400">{t(hint)}</p>}
       {action && <div className="mt-4">{action}</div>}
     </div>
