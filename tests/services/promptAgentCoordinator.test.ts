@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from 'vitest';
+import { MAX_TEXT_CHARS } from '../../services/agentAttachments';
 import { promptAgentCoordinator, agentDraftFingerprint } from '../../services/promptAgentCoordinator';
 import { promptAgentService } from '../../services/promptAgent';
 import type { PromptAgentDraft } from '../../types';
@@ -56,6 +57,14 @@ it('输入与图片按会话隔离，文字可以跨组件恢复', () => {
   expect(promptAgentCoordinator.loadComposer('a').text).toBe('draft a');
   expect(promptAgentCoordinator.loadComposer('b').attachments).toEqual([]);
   expect(agentDraftFingerprint({ prompt: 'a' })).not.toBe(agentDraftFingerprint({ prompt: 'b' }));
+});
+
+it('长草稿持久化上限与 MAX_TEXT_CHARS 对齐，不截断长剧本', () => {
+  const overLimit = '剧'.repeat(MAX_TEXT_CHARS + 50);
+  promptAgentCoordinator.saveComposer('long-script', overLimit, []);
+  const stored = sessionStorage.getItem('nai-agent-composer-long-script') || '';
+  expect(stored.length).toBe(MAX_TEXT_CHARS);
+  sessionStorage.removeItem('nai-agent-composer-long-script');
 });
 
 it('浏览器禁用草稿存储仍能继续输入，不抛异常阻断界面', () => {

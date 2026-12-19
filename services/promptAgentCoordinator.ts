@@ -12,7 +12,7 @@ import {
   subscribeAgentView,
 } from './agentCommands';
 import { subscribeAgentHost } from './agentHostRegistry';
-import type { AgentAttachment } from './agentAttachments';
+import { MAX_TEXT_CHARS, type AgentAttachment } from './agentAttachments';
 
 type RunInput = Parameters<typeof promptAgentService.run>[0];
 const active = new Map<string, Promise<void>>();
@@ -211,7 +211,7 @@ export const promptAgentCoordinator = {
     if (!sessionId) return;
     composers.set(sessionId, { text, attachments: attachments.slice(0, 10) });
     while (composers.size > 8) composers.delete(composers.keys().next().value!);
-    try { sessionStorage.setItem(`nai-agent-composer-${sessionId}`, text.slice(0, 8000)); } catch { /* ignore */ }
+    try { sessionStorage.setItem(`nai-agent-composer-${sessionId}`, text.slice(0, MAX_TEXT_CHARS)); } catch { /* ignore */ }
   },
   loadComposer(sessionId: string) {
     const saved = composers.get(sessionId);

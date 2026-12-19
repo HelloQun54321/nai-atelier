@@ -1,4 +1,5 @@
 ## 2026-12-19
+- v1.289.45 解除创作助手输入框 8000 字硬限制，粘贴或发送超长文本自动转为 `.md` 附件，并同步放宽后端用户消息上限至 800,000 字符（支持完整传递长剧本与多附件，修复运行中粘贴长文本被拦截的问题）（`components/PromptAgentPanel.tsx`、`services/promptAgentCoordinator.ts`、`scripts/prompt-agent.mjs`、`locales/messages.json`）。
 - v1.289.44 修复风格串选择弹窗触底自动续载并恢复原弹窗尺寸（`components/StyleChainPickerDialog.tsx`）：
   - 恢复弹窗宽度为原本的 `max-w-4xl` 与 `h-[min(86dvh,780px)]`（左侧抽屉 `md:w-56`），不再私自放大弹窗。
   - 参照 `StyleRollArtistDialog` 在滚动容器上直接挂 `onScroll` 距底 `< 600px` 续载（叠加首屏不足滚动自动补齐），不再单一依赖 `IntersectionObserver` 导致卡在「加载更多」。

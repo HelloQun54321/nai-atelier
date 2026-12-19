@@ -7,7 +7,7 @@ import { getAgentContextUsage } from '../services/agentContextUsage';
 import { AgentProjectImage } from './AgentProjectImage';
 import { InlineSpinner } from './DesignSystem';
 import { extractAgentMedia } from '../services/agentMedia';
-import { agentAttachmentsText, isImageFile, prepareAgentFile, splitAgentAttachmentSegments, stripAgentAttachmentText, MAX_IMAGE_ATTACHMENTS, MAX_TEXT_ATTACHMENTS, type AgentAttachment, type AgentTextAttachment } from '../services/agentAttachments';
+import { agentAttachmentsText, isImageFile, prepareAgentFile, splitAgentAttachmentSegments, stripAgentAttachmentText, MAX_IMAGE_ATTACHMENTS, MAX_TEXT_ATTACHMENTS, MAX_TEXT_CHARS, type AgentAttachment, type AgentTextAttachment } from '../services/agentAttachments';
 import { findCharacterMention, matchCatalogCharacters, matchCustomCharacters, matchLooseCatalogEntries, mergeCharacterMentionOptions, toAgentCharacterReference, type AgentCharacterMentionOption, type AgentCharacterMentionQuery } from '../services/agentCharacterMentions';
 import { getNaiModelInfo, getRuntimeNaiModelInfo } from '../services/naiModels';
 import { getNaiRuntimeConfig } from '../services/naiRuntime';
@@ -39,6 +39,30 @@ import { readSafeModeStartupPreference } from '../services/safeModePreferences';
 import { clearMobileThumbnailCache, getMobileCacheStats, setMobileCacheLimitMb } from '../services/mobileImageCache';
 import { ArrowDown, ArrowUp, ArrowLeft, Bot, Check, ChevronDown, Copy, Download, Expand, ImagePlus, List, Minimize2, MoreVertical, Pencil, Play, Plus, RotateCcw, Square, Trash2, X } from 'lucide-react';
 import { TOOLBAR_FIELD_CLASS } from './ToolbarPopover';
+
+const AUTO_ATTACH_PASTE_CHARS = 4_000;
+const AUTO_ATTACH_TOTAL_CHARS = 8_000;
+const nextPastedTextFileName = (existing: readonly AgentAttachment[]) => {
+  const names = new Set(existing.map(item => item.name));
+  if (!names.has('长文本.md')) return '长文本.md';
+  let index = 2;
+  while (names.has(`长文本-${index}.md`)) index += 1;
+  return `长文本-${index}.md`;
+};
+
+const toAutoTextAttachment = (raw: string, existing: readonly AgentAttachment[]): AgentTextAttachment => {
+  const truncated = raw.length > MAX_TEXT_CHARS;
+  return {
+    kind: 'text',
+    data: '',
+    mimeType: 'text/markdown',
+    name: nextPastedTextFileName(existing),
+    bytes: raw.length,
+    text: truncated ? raw.slice(0, MAX_TEXT_CHARS) : raw,
+    note: '文本文件',
+    ...(truncated ? { truncated: true } : {}),
+  };
+};
 
 interface PromptAgentPanelProps {
   open: boolean;
@@ -1038,14 +1062,21 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
   const run = async (suggestion?: string, mode: 'prompt' | 'retry' | 'resume' = 'prompt') => {
     if (mode === 'prompt' && !editingMessageId && !/[\r\n]/.test(suggestion ?? input) && (suggestion ?? input).trim().toLowerCase() === '/compact') { executeSlashCommand(); return; }
     if (running || compacting) return;
-    const typed = (suggestion ?? input).trim();
+    const rawTyped = (suggestion ?? input).trim();
     const imageAttachments = attachments.filter(attachment => attachment.kind === 'image');
+    const existingTextAttachments = attachments.filter(attachment => attachment.kind === 'text');
+    // 非粘贴拼接等路径使正文超过 8000 字符时，发送前自动封装为 .md 附件，避免丢失或阻塞。
+    const autoTextAttachment = mode === 'prompt' && rawTyped.length > AUTO_ATTACH_TOTAL_CHARS && existingTextAttachments.length < MAX_TEXT_ATTACHMENTS
+      ? toAutoTextAttachment(rawTyped, attachments)
+      : null;
+    const effectiveAttachments = autoTextAttachment ? [...attachments, autoTextAttachment] : attachments;
+    const typed = autoTextAttachment ? '' : rawTyped;
     // 文字类文件并进消息正文，图片仍走看图通道；两者都不要求用户改输入框。
-    const attachmentText = mode === 'prompt' ? agentAttachmentsText(attachments) : '';
+    const attachmentText = mode === 'prompt' ? agentAttachmentsText(effectiveAttachments) : '';
     const prompt = [typed, attachmentText].filter(Boolean).join('\n\n')
       || (mode === 'prompt' && imageAttachments.length ? '请分析我附带的图片，并结合项目内容给出建议。' : '');
     // 引用标签与正文保持一致：正文里已经没有 @名称 的引用不再发送。
-    const activeReferences = characterReferences.filter(reference => typed.includes(`@${reference.name}`));
+    const activeReferences = characterReferences.filter(reference => rawTyped.includes(`@${reference.name}`));
     if (!sessionReady || modelChanging || attachmentLoadingRef.current || !activeSessionId || !activeSession || (mode !== 'retry' && !prompt)) return;
     if (mode === 'prompt' && !editingMessageId && imageAttachments.length && !supportsImages) {
       setMessages(previous => [...previous, { id: createUuid(), role: 'error', text: '当前模型不支持图片输入，请在发送键旁选择支持图片的模型。' }]);
@@ -1508,7 +1539,6 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
         </div>
           <div onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={event => { if (event.dataTransfer.files.length) { event.preventDefault(); void addAttachments(event.dataTransfer.files); } }} className="appearance-surface relative mx-3 mb-3 rounded-2xl border border-gray-200 bg-gray-50/60 p-3 pb-[max(.75rem,env(safe-area-inset-bottom))] focus-within:border-gray-400 dark:border-gray-700 dark:bg-gray-900/80 dark:focus-within:border-gray-500 md:mx-5" aria-busy={!sessionReady}>
           {editingMessageId && !running && <div className="mb-2 flex items-center rounded-xl bg-amber-50 px-3 py-1.5 text-meta text-amber-700 dark:bg-amber-950/40 dark:text-amber-300"><b>{t("正在编辑旧消息")}</b><span className="ml-1">{t("发送后将替换后续回答")}</span><span className="flex-1" /><button type="button" onClick={() => { setEditingMessageId(''); setInput(''); setCharacterReferences([]); setMention(null); setReferenceLimitNotice(''); }} className="font-bold">{t("取消")}</button></div>}
-          {input.length >= 7000 && <p className="mb-2 text-micro text-gray-500">{t("任务要求 {0} / 8000 字符，请分段发送。", [input.length])}</p>}
           {attachmentBusy && <p role="status" className="pointer-events-none absolute bottom-full right-2 z-20 mb-1 rounded-lg bg-gray-100 px-2 py-1 text-micro font-bold text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200">{t("正在处理图片副本…")}</p>}
           {attachmentError && <p role="alert" className="pointer-events-none absolute bottom-full left-2 z-20 mb-1 rounded-lg bg-red-50 px-2 py-1 text-micro font-bold text-red-600 shadow dark:bg-red-950/40 dark:text-red-300">{attachmentError}</p>}
           {showSlashCommand && <div id={commandListId} role="listbox" aria-label={t('助手命令')} className="appearance-panel appearance-overlay absolute inset-x-0 bottom-full z-20 mb-2 max-w-full overflow-hidden rounded-xl border border-gray-200 bg-white p-1.5 shadow-lg dark:border-gray-700 dark:bg-gray-900">
@@ -1565,7 +1595,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
               {characterReferences.length > referenceLimit && <p className="w-full text-micro text-amber-600 dark:text-amber-400">{t('超出上限，仅保留前 {0} 个角色', [referenceLimit])}</p>}
             </div>
           )}
-          <textarea onPaste={event => { const files = Array.from(event.clipboardData.files); if (files.length) { event.preventDefault(); void addAttachments(files); } }} maxLength={8000} aria-label={t("任务要求")} ref={inputRef} value={input} disabled={!sessionReady} aria-autocomplete="list" aria-controls={showMentionList ? mentionListId : showSlashCommand ? commandListId : undefined} aria-haspopup="listbox" aria-activedescendant={showMentionList && mentionOptions.length ? `${mentionListId}-${Math.min(mentionActive, mentionOptions.length - 1)}` : showSlashCommand ? `${commandListId}-compact` : undefined} onFocus={() => { setSlashDismissed(false); }} onBlur={() => { setSlashDismissed(true); setMention(null); }} onSelect={event => syncMention(event.currentTarget.value, event.currentTarget.selectionStart ?? 0)} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onChange={event => { const next = event.target.value; setInput(next); setSlashDismissed(false); syncMention(next, event.target.selectionStart ?? next.length); if (!(event.nativeEvent as InputEvent).isComposing && !composing) setCharacterReferences(previous => previous.filter(reference => next.includes(`@${reference.name}`))); }} onKeyDown={handleComposerKeyDown} rows={1} placeholder={!sessionReady ? modelsLoaded ? t("先接入或选择模型服务…") : t("正在加载对话…") : running ? t("排队输入下一条…") : editingMessageId ? t("修改这条消息后重新发送…") : t("输入指令（/ 命令，@ 角色）…")} className="agent-composer-input min-h-12 w-full min-w-0 resize-none bg-transparent px-1 py-2 text-sm leading-6 text-gray-900 outline-none placeholder:text-gray-400 disabled:cursor-wait disabled:opacity-55 dark:text-gray-100 dark:placeholder:text-gray-500" />
+          <textarea onPaste={event => { const files = Array.from(event.clipboardData.files); if (files.length) { event.preventDefault(); void addAttachments(files); return; } if (!sessionReady || running || attachmentLoadingRef.current) return; const pasted = event.clipboardData.getData('text/plain'); if (!pasted || !pasted.trim()) return; const target = event.currentTarget; const selectionLength = Math.max(0, (target.selectionEnd ?? 0) - (target.selectionStart ?? 0)); const projectedLength = input.length - selectionLength + pasted.length; if (pasted.length >= AUTO_ATTACH_PASTE_CHARS || projectedLength > AUTO_ATTACH_TOTAL_CHARS) { event.preventDefault(); void addAttachments([new File([pasted], nextPastedTextFileName(attachments), { type: 'text/markdown' })]); } }} aria-label={t("任务要求")} ref={inputRef} value={input} disabled={!sessionReady} aria-autocomplete="list" aria-controls={showMentionList ? mentionListId : showSlashCommand ? commandListId : undefined} aria-haspopup="listbox" aria-activedescendant={showMentionList && mentionOptions.length ? `${mentionListId}-${Math.min(mentionActive, mentionOptions.length - 1)}` : showSlashCommand ? `${commandListId}-compact` : undefined} onFocus={() => { setSlashDismissed(false); }} onBlur={() => { setSlashDismissed(true); setMention(null); }} onSelect={event => syncMention(event.currentTarget.value, event.currentTarget.selectionStart ?? 0)} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onChange={event => { const next = event.target.value; setInput(next); setSlashDismissed(false); syncMention(next, event.target.selectionStart ?? next.length); if (!(event.nativeEvent as InputEvent).isComposing && !composing) setCharacterReferences(previous => previous.filter(reference => next.includes(`@${reference.name}`))); }} onKeyDown={handleComposerKeyDown} rows={1} placeholder={!sessionReady ? modelsLoaded ? t("先接入或选择模型服务…") : t("正在加载对话…") : running ? t("排队输入下一条…") : editingMessageId ? t("修改这条消息后重新发送…") : t("输入指令（/ 命令，@ 角色）…")} className="agent-composer-input min-h-12 w-full min-w-0 resize-none bg-transparent px-1 py-2 text-sm leading-6 text-gray-900 outline-none placeholder:text-gray-400 disabled:cursor-wait disabled:opacity-55 dark:text-gray-100 dark:placeholder:text-gray-500" />
           <div className="mt-1 flex min-w-0 items-center gap-2">
             <label title={!sessionReady ? t("请配置或选择模型服务") : attachmentsFull ? t("附件已满，先移除再添加") : t("添加图片或文字文件")} aria-disabled={!sessionReady || running || attachmentBusy || attachmentsFull} className={'flex h-9 w-9 flex-none items-center justify-center rounded-lg text-gray-500 dark:text-gray-400 ' + (sessionReady && !running && !attachmentsFull ? 'cursor-pointer hover:bg-gray-200/60 dark:hover:bg-gray-800' : 'cursor-not-allowed opacity-35')}><ImagePlus className="h-[18px] w-[18px]" /><input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif,image/svg+xml,application/pdf,text/*,.md,.json,.csv,.log,.yaml,.yml,.docx,.xlsx,.pptx" multiple hidden aria-label={t("选择图片或文字文件")} onChange={event => { void addAttachments(event.target.files); event.currentTarget.value = ''; }} disabled={!sessionReady || running || attachmentBusy || attachmentsFull} /></label>
             <AgentPermissionSelect disabled={running || compacting} />

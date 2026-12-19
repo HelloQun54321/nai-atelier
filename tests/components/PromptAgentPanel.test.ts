@@ -1653,4 +1653,71 @@ describe('创作助手引用上限跟随模型', () => {
     const list = await screen.findByRole('listbox', { name: '引用角色库角色' });
     expect(within(list).getByText('角色库 · 最多引用 32 个')).toBeTruthy();
   });
+
+  it('移除输入框字数上限，粘贴长文本自动转为 .md 附件并支持重名编号', async () => {
+    promptAgentCoordinator.saveComposer('session-1', '', []);
+    stubServices();
+    vi.spyOn(promptAgentService, 'getSession').mockResolvedValue([]);
+    vi.spyOn(promptAgentService, 'getTask').mockResolvedValue({});
+    renderPanel();
+    const input = screen.getByRole('textbox', { name: '任务要求' }) as HTMLTextAreaElement;
+    await waitFor(() => expect(input.disabled).toBe(false));
+    expect(input.getAttribute('maxlength')).toBeNull();
+
+    const longPaste = '# 第1幕\n'.repeat(1_000);
+    fireEvent.paste(input, { clipboardData: { files: [], getData: (type: string) => (type === 'text/plain' ? longPaste : '') } });
+    expect(await screen.findByText('长文本.md')).toBeTruthy();
+
+    fireEvent.change(input, { target: { value: 'a'.repeat(7_600) } });
+    fireEvent.paste(input, { clipboardData: { files: [], getData: (type: string) => (type === 'text/plain' ? 'b'.repeat(600) : '') } });
+    expect(await screen.findByText('长文本-2.md')).toBeTruthy();
+    expect(input.value.length).toBe(7_600);
+  });
+
+  it('非粘贴超长正文发送时自动封装为 .md 附件，不丢失内容', async () => {
+    promptAgentCoordinator.saveComposer('session-1', '', []);
+    stubServices();
+    vi.spyOn(promptAgentService, 'getSession').mockResolvedValue([]);
+    vi.spyOn(promptAgentService, 'getTask').mockResolvedValue({});
+    const runSpy = vi.spyOn(promptAgentCoordinator, 'run').mockResolvedValue(undefined);
+    renderPanel();
+    const input = screen.getByRole('textbox', { name: '任务要求' }) as HTMLTextAreaElement;
+    await waitFor(() => expect(input.disabled).toBe(false));
+
+    const longBody = '剧'.repeat(9_000);
+    fireEvent.change(input, { target: { value: longBody } });
+    fireEvent.click(screen.getByRole('button', { name: '执行' }));
+
+    await waitFor(() => expect(runSpy).toHaveBeenCalledTimes(1));
+    const sent = runSpy.mock.calls[0][0].message;
+    expect(sent).toContain('[附件：长文本.md · 9,000 字符]');
+    expect(sent).toContain(longBody);
+    expect(sent).toContain('[/附件]');
+    expect(input.value).toBe('');
+  });
+
+  it('任务运行中粘贴长文本不拦截吞掉，放行进输入框', async () => {
+    promptAgentCoordinator.saveComposer('session-1', '', []);
+    stubServices();
+    vi.spyOn(promptAgentService, 'getSession').mockResolvedValue([]);
+    vi.spyOn(promptAgentService, 'getTask').mockResolvedValue({});
+    let finishRun!: () => void;
+    vi.spyOn(promptAgentCoordinator, 'run').mockImplementation(() => new Promise<undefined>(resolve => { finishRun = () => resolve(undefined); }));
+    renderPanel();
+    const input = screen.getByRole('textbox', { name: '任务要求' }) as HTMLTextAreaElement;
+    await waitFor(() => expect(input.disabled).toBe(false));
+
+    fireEvent.change(input, { target: { value: '先执行一个任务' } });
+    fireEvent.click(screen.getByRole('button', { name: '执行' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '停止' })).toBeTruthy());
+
+    const longPaste = '# 长剧本\n'.repeat(1_000);
+    const pasteEvent = new Event('paste', { bubbles: true, cancelable: true }) as Event & { clipboardData: unknown };
+    Object.defineProperty(pasteEvent, 'clipboardData', { value: { files: [], getData: (type: string) => (type === 'text/plain' ? longPaste : '') } });
+    const notPrevented = input.dispatchEvent(pasteEvent);
+    expect(notPrevented).toBe(true);
+    expect(screen.queryByText('长文本.md')).toBeNull();
+
+    finishRun();
+  });
 });

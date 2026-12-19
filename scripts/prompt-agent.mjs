@@ -124,6 +124,9 @@ const clamp = (value, min, max, fallback = min) => {
   return Number.isFinite(number) ? Math.max(min, Math.min(max, number)) : fallback;
 };
 const text = value => String(value ?? '').slice(0, 30_000);
+// 对话消息正文容量：覆盖单次最多 6 个 120,000 字符文本附件（含标记头）与用户指令，同时保留异常超大请求安全上限。
+export const MAX_AGENT_USER_MESSAGE_CHARS = 800_000;
+const userText = value => String(value ?? '').slice(0, MAX_AGENT_USER_MESSAGE_CHARS);
 const isLoopbackHostname = hostname => {
   const normalized = String(hostname || '').replace(/^\[|\]$/g, '').toLowerCase();
   return normalized === 'localhost' || normalized.endsWith('.localhost') || normalized === '::1' || /^127(?:\.\d{1,3}){3}$/.test(normalized);
@@ -4191,7 +4194,7 @@ export class PromptAgentService {
     const index = Number(String(messageId || '').replace(/^saved-/, ''));
     const value = await this.readSession(sessionId);
     if (!Number.isInteger(index) || !isConversationUserMessage(value.messages?.[index])) throw Object.assign(new Error('找不到要编辑的用户消息'), { status: 404 });
-    const nextContent = text(content).trim().slice(0, 8_000);
+    const nextContent = userText(content).trim();
     if (!nextContent) throw Object.assign(new Error('消息不能为空'), { status: 400 });
     const original = value.messages[index];
     const references = characterReferences === undefined ? undefined : sanitizeAgentCharacterReferences(characterReferences);
@@ -4799,7 +4802,7 @@ export class PromptAgentService {
       mimeType: String(image?.mimeType || 'image/png').split(';')[0],
       base64Chars: String(image?.data || '').replace(/^data:[^;]+;base64,/, '').length,
     }));
-    const requestUserText = text(input?.message).slice(0, 8_000);
+    const requestUserText = userText(input?.message);
     audit('run_requested', {
       mode: ['retry', 'resume'].includes(input?.mode) ? input.mode : 'prompt',
       // 审计瘦身：不落 prompt 原文，只留 sha256 短 hash + 长度。
@@ -5114,11 +5117,11 @@ export class PromptAgentService {
           for (let index = messages.length - 1; index >= 0; index -= 1) if (isConversationUserMessage(messages[index])) { lastUser = index; break; }
           if (lastUser < 0) throw Object.assign(new Error('没有可以重试的用户消息'), { status: 400 });
           agent.state.messages = messages.slice(0, lastUser + 1);
-          audit('retry_continued', { lastUserMessageIndex: lastUser, lastUserMessageHash: shorthandHash(agentMessageText(agent.state.messages[lastUser]) || text(input?.message).slice(0, 8_000), 16) });
+          audit('retry_continued', { lastUserMessageIndex: lastUser, lastUserMessageHash: shorthandHash(agentMessageText(agent.state.messages[lastUser]) || userText(input?.message), 16) });
           await agent.continue();
         } else {
           const images = sanitizeAgentImages(input?.images);
-          const userMessageText = text(input?.message).slice(0, 8_000);
+          const userMessageText = userText(input?.message);
           const actualUserMessage = userMessageText;
           const promptImages = images;
           if (images.length && !modelInfo.imageInput) throw Object.assign(new Error(imageCapabilityError(modelInfo) + '；不会调用其他模型'), { status: 400 });

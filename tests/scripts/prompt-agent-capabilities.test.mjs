@@ -1,7 +1,7 @@
 import '../support/node-environment.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PromptAgentService } from '../../scripts/prompt-agent.mjs';
+import { MAX_AGENT_USER_MESSAGE_CHARS, PromptAgentService } from '../../scripts/prompt-agent.mjs';
 import { createWorkspace, removeWorkspace } from '../support/workspace.mjs';
 import { AGENT_TOOL_GROUPS } from '../../scripts/agent-runtime.mjs';
 
@@ -386,4 +386,57 @@ test('连续 Roll 工具可在只读权限下停止后端循环，启动仍需�
     assert.equal(stopped.running, false);
     await assert.rejects(call('manage_style_roll', { action: 'run_series', maxRounds: 3 }), /只读权限/);
   } finally { removeWorkspace(root); }
+});
+
+test('用户长消息与 Markdown 文本附件在运行和编辑时不被 8000/30000 字符截断', async () => {
+  const root = createWorkspace('agent-long-message-');
+  const previousFetch = globalThis.fetch;
+  try {
+    const service = new PromptAgentService({ lanSecret: 'synthetic', configFile: root });
+    await service.init();
+    const audits = [];
+    service.appendAuditLog = async (_sessionId, event) => { audits.push(event); };
+    await service.saveCustomProvider({
+      name: '合成模型',
+      api: 'openai-completions',
+      baseUrl: 'https://example.invalid/v1',
+      models: [{ id: 'long-ctx', contextWindow: 256000, maxTokens: 4096 }],
+      apiKey: 'synthetic',
+      select: true,
+    });
+    const session = await service.createSession();
+    const bodyText = '分镜第1幕：雨夜天台。'.repeat(3500);
+    const tailMarker = '<<<END_MARKER_40K>>>';
+    const longAttachmentMessage = `请按附件编排分镜\n\n[附件：长文本.md · ${bodyText.length.toLocaleString('en-US')} 字符]\n${bodyText}${tailMarker}\n[/附件]`;
+    assert.ok(longAttachmentMessage.length > 35_000);
+
+    const requests = [];
+    globalThis.fetch = async (_url, options) => {
+      requests.push(JSON.parse(options.body));
+      const chunk = JSON.stringify({ choices: [{ delta: { content: '已收到完整长文本' }, finish_reason: 'stop' }] });
+      return new Response(`data: ${chunk}\n\ndata: [DONE]\n\n`, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    };
+
+    await service.run({ sessionId: session.id, message: longAttachmentMessage, draft: { params: {} } }, () => {});
+    assert.equal(requests.length, 1);
+    assert.ok(JSON.stringify(requests[0].messages).includes(tailMarker), '发送给模型的请求正文丢失尾部标记');
+
+    const submittedAudit = audits.find(event => event.type === 'prompt_submitted');
+    assert.equal(submittedAudit.actualUserMessage.length, longAttachmentMessage.length);
+
+    const history = await service.getSessionHistory(session.id);
+    const userMsg = history.find(item => item.role === 'user');
+    assert.equal(userMsg.text, longAttachmentMessage);
+
+    const revisedMessage = `${longAttachmentMessage}\n补充：保持黑白网点。`;
+    const revisedHistory = await service.reviseSessionMessage(session.id, userMsg.id, revisedMessage);
+    assert.equal(revisedHistory.find(item => item.id === userMsg.id).text, revisedMessage);
+
+    const oversized = 'A'.repeat(MAX_AGENT_USER_MESSAGE_CHARS + 5000);
+    const cappedHistory = await service.reviseSessionMessage(session.id, userMsg.id, oversized);
+    assert.equal(cappedHistory.find(item => item.id === userMsg.id).text.length, MAX_AGENT_USER_MESSAGE_CHARS);
+  } finally {
+    globalThis.fetch = previousFetch;
+    removeWorkspace(root);
+  }
 });
