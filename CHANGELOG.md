@@ -1,4 +1,5 @@
 ## 2026-12-19
+- v1.289.52 提示词库顶栏「更多」菜单补齐「查找重复项」与「导入 / 导出提示词包」（`services/promptLibraryMaintenance.ts`、`components/PromptLibraryMaintenanceDialogs.tsx`、`components/ContentLibraryPage.tsx`、`components/PromptLibraryBrowser.tsx`、`App.tsx`、`locales/messages.json`）：支持按片段/组合检测完全相同与高相似条目、优先推荐保留带封面条目并批量清理；支持按全部/仅片段/仅组合导出 JSON 分享包与导入时自动检测并跳过已存在重复项，还原目录、用途与中文双语备注。
 - v1.289.51 新建/编辑组合弹窗新增一行「7 类用途随机组合」抽选条与单段重抽（`components/PromptCombinationComposerDialog.tsx`、`locales/messages.json`）：仅在组合模式显示，支持按 7 类机器用途点亮范围（缺片段自动置灰）、点击「抽一次」实时生成组合成分与完整预览（不自动保存，满意后再点保存组合），且每段支持单独点「换一条」微调；同步修复默认空数组引用引发的潜在重渲染循环。
 - v1.289.50 修正提示词库无图卡片正反位置：上方 `2:3` 画幅区固定显示纯英文 Tag 原文，下方底栏与有图卡片完全一致显示中文备注与标题（`components/PromptLibraryCard.tsx`）。
 - v1.289.49 统一提示词库无图卡片为 `2:3` 英文正文排版卡并修复封面生成全局设置未生效问题（`components/PromptLibraryCard.tsx`、`components/PromptLibraryCoverSettingsDialog.tsx`、`components/usePromptLibraryCoverActions.tsx`、`services/appearancePreferences.ts`）：无图卡与有图卡采用一致的 `2:3` 画幅与底栏结构（画幅区优雅展示英文提示词正文，底栏展示中文备注、标题与文件夹胶囊，彻底消除生成中状态与右上角按钮重叠）；封面生成严格遵循全局「流式预览」开关，封面设置弹窗双向接入全局「强制清空种子」与「限制免费分辨率」开关。

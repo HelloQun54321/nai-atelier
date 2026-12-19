@@ -2142,7 +2142,7 @@ const App = () => {
             onReverseForComposer={actions?.onReverseForComposer}
             composerReverseText={actions?.composerReverseText}
             onSelectingChange={actions?.onSelectingChange} onScopeChange={actions?.onScopeChange} onActiveDirectoryIdsChange={actions?.onActiveDirectoryIdsChange}
-            registerCoverSettingsOpener={actions?.registerCoverSettingsOpener} registerSelectionStarter={actions?.registerSelectionStarter} registerCombinationComposerOpener={actions?.registerCombinationComposerOpener}
+            registerCoverSettingsOpener={actions?.registerCoverSettingsOpener} registerDuplicatesOpener={actions?.registerDuplicatesOpener} registerPackageOpener={actions?.registerPackageOpener} registerSelectionStarter={actions?.registerSelectionStarter} registerCombinationComposerOpener={actions?.registerCombinationComposerOpener}
             directories={libraryDirectories} onCreateDirectory={openLibraryDirectories} onRenameDirectory={editLibraryDirectory} onDeleteDirectory={deleteLibraryDirectory} onMoveDirectory={moveLibraryDirectory} directoriesBusy={movingLibraryDirectory}
             categoryNames={libraryCategoryNames || []} categoryTree={libraryCategoryTree} categoryChange={libraryCategoryChange}
             onCreateCategory={handleCreateLibraryCategory}
@@ -2181,12 +2181,13 @@ const App = () => {
             onClearCover={async chain => { await handleUpdateChain(chain.id, { previewImage: '' }); }}
             onSelectCoverFromHistory={async (chain, previewImage) => { await handleUpdateChain(chain.id, { previewImage }); }}
             onRenameChain={async (chain, nextName) => { await handleUpdateChain(chain.id, { name: nextName }); }}
-            onSaveFragment={async (text, name, directoryIds, purposes, negativePrompt) => {
+            onSaveFragment={async (text, name, directoryIds, purposes, negativePrompt, bilingual, description) => {
               const data = prepareCollectedPrompt(text, name, 'general');
-              return createLibraryChain(data.name, '', data.type, {
+              const extraMeta = bilingual?.trim() ? { _promptLibrary: { bilingual: bilingual.trim(), references: [] } } : {};
+              return createLibraryChain(data.name, description?.trim() || '', data.type, {
                 ...data,
                 negativePrompt: negativePrompt?.trim() || '',
-                params: { ...data.params, _promptLibraryPurposes: purposes || [], _promptLibraryDirectoryIds: directoryIds } as NAIParams,
+                params: { ...data.params, ...extraMeta, _promptLibraryPurposes: purposes || [], _promptLibraryDirectoryIds: directoryIds } as NAIParams,
               });
             }}
             onSaveCombination={async (data, editingId) => {

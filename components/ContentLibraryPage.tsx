@@ -1,6 +1,6 @@
 import { t, useLanguage } from '../services/i18n';
 import React, { Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { ClipboardPaste, Dice5, Image as ImageIcon, ImagePlus, ListChecks, Plus, Sparkles, X } from 'lucide-react';
+import { ClipboardPaste, Dice5, Image as ImageIcon, ImagePlus, ListChecks, Package, Plus, ScanSearch, Sparkles, X } from 'lucide-react';
 import { IconButton, PageSpinner, ToolbarButton, WorkspaceChrome, WorkspaceToolbar } from './DesignSystem';
 import { ToolbarOverflowMenu } from './ToolbarOverflowMenu';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
@@ -29,6 +29,8 @@ export interface ContentLibraryBrowseActions {
   onScopeChange: (scope: 'items' | 'saved') => void;
   onActiveDirectoryIdsChange: (directoryIds: string[]) => void;
   registerCoverSettingsOpener: (opener: (() => void) | null) => void;
+  registerDuplicatesOpener: (opener: (() => void) | null) => void;
+  registerPackageOpener: (opener: (() => void) | null) => void;
   registerSelectionStarter: (starter: (() => void) | null, available?: boolean) => void;
   registerCombinationComposerOpener: (opener: (() => void) | null) => void;
 }
@@ -136,9 +138,13 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
   const [canStartSelection, setCanStartSelection] = useState(false);
   const [hasSelectionStarter, setHasSelectionStarter] = useState(false);
   const [hasCoverSettingsOpener, setHasCoverSettingsOpener] = useState(false);
+  const [hasDuplicatesOpener, setHasDuplicatesOpener] = useState(false);
+  const [hasPackageOpener, setHasPackageOpener] = useState(false);
   const [hasCombinationComposerOpener, setHasCombinationComposerOpener] = useState(false);
   const [mobile, setMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768);
   const coverSettingsOpenerRef = useRef<(() => void) | null>(null);
+  const duplicatesOpenerRef = useRef<(() => void) | null>(null);
+  const packageOpenerRef = useRef<(() => void) | null>(null);
   const selectionStarterRef = useRef<(() => void) | null>(null);
   const combinationComposerOpenerRef = useRef<(() => void) | null>(null);
 
@@ -165,6 +171,16 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
   const registerCoverSettingsOpener = useCallback((opener: (() => void) | null) => {
     coverSettingsOpenerRef.current = opener;
     setHasCoverSettingsOpener(Boolean(opener));
+  }, []);
+
+  const registerDuplicatesOpener = useCallback((opener: (() => void) | null) => {
+    duplicatesOpenerRef.current = opener;
+    setHasDuplicatesOpener(Boolean(opener));
+  }, []);
+
+  const registerPackageOpener = useCallback((opener: (() => void) | null) => {
+    packageOpenerRef.current = opener;
+    setHasPackageOpener(Boolean(opener));
   }, []);
 
   const registerSelectionStarter = useCallback((starter: (() => void) | null, available = true) => {
@@ -194,6 +210,8 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
     onScopeChange: setActiveScope,
     onActiveDirectoryIdsChange: setActiveDirectoryIds,
     registerCoverSettingsOpener,
+    registerDuplicatesOpener,
+    registerPackageOpener,
     registerSelectionStarter,
     registerCombinationComposerOpener,
   };
@@ -202,10 +220,11 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
     ? <div role="tabpanel" hidden={section !== key} id={`${id}-${key}-panel`} aria-labelledby={`${id}-${key}-tab`} data-content-library-pane={key} className={section === key ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}><Suspense fallback={<Loading />}>{node()}</Suspense></div>
     : null;
 
-  // 顶栏「更多」保持极致克制：仅留低频设置（桌面只放封面生成设置，手机外加多选）；
-  // AI 生成 / AI 提取 / 图片反推均收纳到新建弹窗内部。
+  // 顶栏「更多」保持克制，与风格串页对齐：查找重复项、导入/导出提示词包、封面生成设置（手机外加多选）。
   const browseOverflowItems: ToolbarOverflowItem[] = [
     ...(mobile && hasSelectionStarter && !selecting ? [{ label: '多选', icon: <ListChecks />, onClick: () => selectionStarterRef.current?.(), disabled: !canStartSelection }] : []),
+    ...(hasDuplicatesOpener ? [{ label: '查找重复项', icon: <ScanSearch />, onClick: () => duplicatesOpenerRef.current?.() }] : []),
+    ...(hasPackageOpener ? [{ label: '导入 / 导出提示词包', icon: <Package />, onClick: () => packageOpenerRef.current?.() }] : []),
     ...(hasCoverSettingsOpener ? [{ label: '封面生成设置', icon: <ImageIcon />, onClick: () => coverSettingsOpenerRef.current?.() }] : []),
   ];
 

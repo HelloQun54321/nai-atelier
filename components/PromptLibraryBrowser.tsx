@@ -12,7 +12,7 @@ import { createPortal } from 'react-dom';
 import { Check, Copy, CopyPlus, FlaskConical, Folder, FolderCog, Heart, Image as ImageIcon, ImageOff, ImagePlus, Library, ListChecks, Pencil, Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
 import type { LocalGenItem, PromptChain } from '../types';
 import { t, useLanguage } from '../services/i18n';
-import { getPromptCardBadges, getPromptCombinationInfo, getPromptEntryCopyText, isPromptLibraryCharacterProjection, promptLibraryEntryLabel } from '../services/promptLibraryEntries';
+import { getPromptCardBadges, getPromptCombinationInfo, getPromptEntryCopyText, isPromptLibraryCharacterProjection, librarySectionOf, promptLibraryEntryLabel } from '../services/promptLibraryEntries';
 import { filterPromptBrowseEntries, normalizeBrowseText, promptBrowseEntries, promptBrowseSummary, type PromptBrowseScope } from '../services/promptLibraryBrowse';
 import { EmptyState, IconButton, PageSpinner, ToolbarButton, ToolbarSearch } from './DesignSystem';
 import { LibraryDialog, PromptLibraryReadStatus, usePromptLibrary, type PromptLibraryReadState } from './PromptLibraryAccess';
@@ -29,6 +29,7 @@ import { useMobileHistoryLayer } from './MobileUI';
 import { bilingualOf } from '../services/contentRoll';
 import { PromptLibraryCombinationDetail } from './PromptLibraryCombinationDetail';
 import { PromptCombinationComposerDialog } from './PromptCombinationComposerDialog';
+import { PromptLibraryDuplicatesDialog, PromptLibraryPackageDialog } from './PromptLibraryMaintenanceDialogs';
 import { getCustomChainTags } from '../services/chainTags';
 import { createDefaultPromptLibraryTree, getPromptLibraryDirectoryPath, getPromptLibraryEntryDirectoryIds, isPromptLibraryFragmentEntry, LEGACY_PROMPT_LIBRARY_DIRECTORY_IDS, selectPromptLibraryDirectoryEntries, type PromptLibraryTreeState } from '../services/promptLibraryTree.mjs';
 import { PROMPT_LIBRARY_ENTRY_DRAG_TYPE, type PromptLibraryDirectorySelection } from './PromptLibraryDirectoryNavigation';
@@ -116,7 +117,15 @@ export interface PromptLibraryBrowserProps extends PromptLibraryReadState {
   onGenerate?: (target?: 'fragment' | 'combination', initialCombinationTags?: string[], categoryTree?: PromptLibraryCategoryTreeState) => void;
   onUpdateTags?: (chain: PromptChain, tags: string[]) => Promise<void>;
   onRenameChain?: (chain: PromptChain, nextName: string) => Promise<void> | void;
-  onSaveFragment?: (text: string, name: string, directoryIds: string[], purposes: PromptPurposeId[], negativePrompt?: string) => Promise<string | void>;
+  onSaveFragment?: (
+    text: string,
+    name: string,
+    directoryIds: string[],
+    purposes: PromptPurposeId[],
+    negativePrompt?: string,
+    bilingual?: string,
+    description?: string,
+  ) => Promise<string | void>;
   onSaveCombination?: (data: Partial<PromptChain>, editingId?: string) => Promise<string | void>;
   onReverseForComposer?: () => void;
   composerReverseText?: { text: string; token: number } | null;
@@ -125,6 +134,8 @@ export interface PromptLibraryBrowserProps extends PromptLibraryReadState {
   onScopeChange?: (scope: 'items' | 'saved') => void;
   onActiveDirectoryIdsChange?: (directoryIds: string[]) => void;
   registerCoverSettingsOpener?: (opener: (() => void) | null) => void;
+  registerDuplicatesOpener?: (opener: (() => void) | null) => void;
+  registerPackageOpener?: (opener: (() => void) | null) => void;
   registerSelectionStarter?: (starter: (() => void) | null, available?: boolean) => void;
   registerCombinationComposerOpener?: (opener: (() => void) | null) => void;
   categoryNames?: string[];
@@ -318,6 +329,8 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
   onScopeChange,
   onActiveDirectoryIdsChange,
   registerCoverSettingsOpener,
+  registerDuplicatesOpener,
+  registerPackageOpener,
   registerSelectionStarter,
   registerCombinationComposerOpener,
   categoryNames = [],
@@ -658,10 +671,47 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     setSelectedId(target.chain.id);
   }, [entries, notify]);
 
+  const [duplicatesOpen, setDuplicatesOpen] = useState(false);
+  const [packageOpen, setPackageOpen] = useState(false);
+
   useEffect(() => {
     registerCoverSettingsOpener?.(coverActions.openCoverSettings);
     return () => registerCoverSettingsOpener?.(null);
   }, [registerCoverSettingsOpener, coverActions.openCoverSettings]);
+
+  const openDuplicatesDialog = useCallback(() => setDuplicatesOpen(true), []);
+  const openPackageDialog = useCallback(() => setPackageOpen(true), []);
+
+  useEffect(() => {
+    if (!onBulkDelete && !onDelete) {
+      registerDuplicatesOpener?.(null);
+      return undefined;
+    }
+    registerDuplicatesOpener?.(openDuplicatesDialog);
+    return () => registerDuplicatesOpener?.(null);
+  }, [registerDuplicatesOpener, openDuplicatesDialog, onBulkDelete, onDelete]);
+
+  useEffect(() => {
+    registerPackageOpener?.(openPackageDialog);
+    return () => registerPackageOpener?.(null);
+  }, [registerPackageOpener, openPackageDialog]);
+
+  const handleDeleteDuplicateIds = useCallback(async (ids: string[]) => {
+    if (!ids.length) return;
+    if (onBulkDelete) {
+      const result = await onBulkDelete(ids, () => {});
+      if (result.errorCount > 0) {
+        throw new Error(t('部分重复项删除失败（剩余 {0} 条）', [result.remainingIds.length]));
+      }
+    } else if (onDelete) {
+      const byId = new Map(chains.map(item => [item.id, item]));
+      for (const id of ids) {
+        const target = byId.get(id);
+        if (target) await onDelete(target);
+      }
+    }
+    if (selectedId && ids.includes(selectedId)) setSelectedId('');
+  }, [chains, onBulkDelete, onDelete, selectedId]);
 
   const canMultiSelect = Boolean(onBulkDelete || onBatchUpdateDirectories || onBatchUpdateCombinationDirectories || onBatchUpdateTags);
   const selectedEntries = useMemo(() => shown.map(item => item.chain).filter(chain => selectedIds.has(chain.id)), [shown, selectedIds]);
@@ -1663,6 +1713,38 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
           }}
         />
       </>
+    )}
+    {duplicatesOpen && (
+      <ImagePreviewPortal>
+        <PromptLibraryDuplicatesDialog
+          open={duplicatesOpen}
+          chains={chains}
+          initialScope={memory.scope === 'saved' ? 'saved' : 'items'}
+          onDeleteIds={handleDeleteDuplicateIds}
+          onOpenEntry={chain => {
+            const targetScope = librarySectionOf(chain) === 'saved' ? 'saved' : 'items';
+            if (targetScope !== memory.scope) {
+              updateMemory({ ...memory, scope: targetScope });
+            }
+            setSelectedId(chain.id);
+          }}
+          notify={notify}
+          onClose={() => setDuplicatesOpen(false)}
+        />
+      </ImagePreviewPortal>
+    )}
+    {packageOpen && (
+      <ImagePreviewPortal>
+        <PromptLibraryPackageDialog
+          open={packageOpen}
+          chains={chains}
+          directories={directories}
+          onImportFragment={onSaveFragment}
+          onImportCombination={onSaveCombination}
+          notify={notify}
+          onClose={() => setPackageOpen(false)}
+        />
+      </ImagePreviewPortal>
     )}
     {batchDirOpen && (
       <LibraryDialog title="设置文件夹" busy={bulkBusy} onClose={() => { if (!bulkBusy) setBatchDirOpen(false); }}>
