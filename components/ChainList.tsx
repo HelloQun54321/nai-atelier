@@ -14,9 +14,9 @@ import type { ChainSimilaritySession } from './chain/ChainSimilarityDialog';
 import { getMobileOriginalUrl } from '../services/mobileImageCache';
 import { mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
-import { Check, EyeOff, FlaskConical, FolderDown, Heart, Image, Link2, ListChecks, Package, Pencil, Plus, ScanSearch, Shuffle, Sparkles, Tags, Trash2, User } from 'lucide-react';
+import { Check, EyeOff, FlaskConical, FolderDown, Heart, Image, Layers, Link2, ListChecks, Package, Pencil, Plus, ScanSearch, Shuffle, Sparkles, Tags, Trash2, User } from 'lucide-react';
 import { SelectionActionMenu } from './SelectionActionMenu';
-import { CloseButton, InlineSpinner, PageSpinner, ToolbarButton, ToolbarSearch, WorkspacePageState, WorkspaceChrome, WorkspaceToolbar, isUntestedChain } from './DesignSystem';
+import { CloseButton, EmptyState, InlineSpinner, PageSpinner, ToolbarButton, ToolbarSearch, WorkspacePageState, WorkspaceChrome, WorkspaceToolbar, isUntestedChain } from './DesignSystem';
 import { ToolbarCountBadge } from './ToolbarCountBadge';
 import { GalleryModelBadge } from './GalleryModelBadge';
 import { DEFAULT_NAI_MODEL, getSelectableNaiModels } from '../services/naiModels';
@@ -1132,15 +1132,19 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
         <div ref={chainScrollRef} onScroll={() => { onScrollRestore(); bookmarkTracker.onScrollTrack(); }} className="workspace-scroll-viewport min-h-0 min-w-0 flex-1 overflow-y-auto p-3 md:p-5">
             {filteredChains.length > 0 && !isLoading && loadError && <div role="alert" className="mb-3 flex items-center justify-center gap-2 text-center text-sm text-gray-500">{t(loadError)}<button type="button" onClick={onRefresh} className="mobile-touch underline">{t('重试')}</button></div>}
           {filteredChains.length === 0 && (isLoading || loadError) ? (isLoading ? <PageSpinner /> : <WorkspacePageState role="alert" className="py-20 text-center text-sm text-gray-500">{t(loadError || '')}{loadError && <button type="button" onClick={onRefresh} className="mobile-touch ml-2 underline">{t('重试')}</button>}</WorkspacePageState>) : favoritesOnly && !favoritesReady ? (favoritesError ? <WorkspacePageState role="alert" className="py-20 text-center text-sm text-gray-500">{favoritesError}<button type="button" className="mobile-touch ml-2 underline" onClick={() => setFavoritesRetry(value => value + 1)}>{t('重新加载')}</button></WorkspacePageState> : <PageSpinner />) : filteredChains.length === 0 ? emptyFiltersActive ? (
-            <WorkspacePageState className="min-h-60 items-center py-12 text-center text-sm text-gray-500 dark:text-gray-400">
-              <p>{t("无匹配结果")}</p>
-              <button type="button" onClick={() => { resetFilters(); setSearchTerm(''); if (type === 'style' && !isGuest) selectFolder('*'); }} className="mobile-touch mt-2 px-3 text-xs font-semibold text-indigo-600 dark:text-indigo-400">{t("清除筛选")}</button>
-            </WorkspacePageState>
+            <EmptyState
+              className="min-h-60"
+              icon={<Layers aria-hidden="true" />}
+              title={t("无匹配结果")}
+              action={<button type="button" onClick={() => { resetFilters(); setSearchTerm(''); if (type === 'style' && !isGuest) selectFolder('*'); }} className="mobile-touch px-3 text-xs font-semibold text-indigo-600 dark:text-indigo-400">{t("清除筛选")}</button>}
+            />
           ) : (
-            <WorkspacePageState className="min-h-[50vh] items-center py-12 text-center">
-              <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">{syncSelection.open ? syncSelection.view === 'pending' ? t("暂无待同步风格串") : syncSelection.view === 'records' ? t("暂无同步记录") : t("暂无可同步的风格串。") : t("暂无数据")}</p>
-              {!isGuest && !selecting && !syncSelection.open && <button onClick={() => setIsModalOpen(true)} className="text-sm font-medium text-indigo-600 hover:text-indigo-500 dark:text-indigo-400">{t(createLabel)}</button>}
-            </WorkspacePageState>
+            <EmptyState
+              className="min-h-[50vh]"
+              icon={<Layers aria-hidden="true" />}
+              title={syncSelection.open ? syncSelection.view === 'pending' ? t("暂无待同步风格串") : syncSelection.view === 'records' ? t("暂无同步记录") : t("暂无可同步的风格串。") : t("暂无数据")}
+              action={!isGuest && !selecting && !syncSelection.open ? <ToolbarButton tone="primary" onClick={() => setIsModalOpen(true)}><Plus /><span>{t(createLabel)}</span></ToolbarButton> : undefined}
+            />
           ) : (
             /* Grid Layout */
             <>

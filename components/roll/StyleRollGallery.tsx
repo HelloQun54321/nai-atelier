@@ -309,6 +309,7 @@ export const StyleRollGallery: React.FC<Props> = React.memo(({ experiment, candi
       : <div className={`${mobileGalleryClassName(display)} workspace-card-grid workspace-roll-grid`} style={mobileGalleryStyle(display, columns)}>{candidates.map(renderCard)}</div>
       : <EmptyState
         className="h-full min-h-60"
+        icon={<Dice5 aria-hidden="true" />}
         title={emptyState?.title ?? t('暂无匹配候选')}
         hint={emptyState?.hint}
         action={emptyState?.actionLabel && emptyState.onAction ? <ToolbarButton tone={emptyState.actionPrimary ? 'primary' : 'neutral'} disabled={emptyState.actionDisabled} onClick={emptyState.onAction}>{emptyState.actionLabel}</ToolbarButton> : undefined}

@@ -32,7 +32,7 @@ import { ImageCardActions } from './ImageCardActions';
 import { getMobileOriginalUrl } from '../services/mobileImageCache';
 import { mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
-import { Check, ChevronDown, Copy, Dice5, FlaskConical, Heart, LoaderCircle, Pencil, Plus, Settings2, Tag, Trash2, UserRound } from 'lucide-react';
+import { Check, ChevronDown, CircleUserRound, Copy, Dice5, FlaskConical, Heart, LoaderCircle, Pencil, Plus, Settings2, Tag, Trash2, UserRound } from 'lucide-react';
 import { CloseButton, InlineSpinner, PageSpinner, ToolbarButton, ToolbarLink, ToolbarSearch, WorkspaceChrome, WorkspaceToolbar, EmptyState } from './DesignSystem';
 import { useModalA11y } from './useModalA11y';
 import { FilterPanelFooter, FilterToggleButton, TOOLBAR_FIELD_CLASS, TOOLBAR_LABEL_CLASS, ToolbarPopover } from './ToolbarPopover';
@@ -1157,7 +1157,7 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
           <EmptyState
             title={t("没有找到符合条件的角色")}
             className="py-20"
-            icon={<UserRound className="h-8 w-8" aria-hidden="true" />}
+            icon={<CircleUserRound aria-hidden="true" />}
           />
         )}
       </div>

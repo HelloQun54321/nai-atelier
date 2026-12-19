@@ -1,4 +1,6 @@
 ## 2026-12-19
+- v1.289.40 补齐全站其余 4 处空态图标与侧栏导航一致（`components/CharacterLibrary.tsx`、`components/InspirationGallery.tsx`、`components/ChainList.tsx`、`components/roll/StyleRollGallery.tsx`）：
+  - 角色库改用 `CircleUserRound`、收藏库改用 `Heart`、风格串改用 `EmptyState` + `Layers`、Roll 候选空态补上 `Dice5`，与 `components/Layout.tsx` 侧栏图标逐一对齐。
 - v1.289.39 简化全站 `EmptyState` 为透明无底框图标，并修正提示词库空态图标与侧栏一致（`components/DesignSystem.tsx`、`components/PromptLibraryBrowser.tsx`）：
   - `EmptyState` 移除图标圆角背景框与边框，改为纯透明居中的 `40×40` 线条图标；提示词库空态图标由误用的 `BookOpen` 改为与侧栏一致的 `Library`。
 - v1.289.38 扁平化 7 项用途 Tag 选择器并重做全站 `EmptyState` 居中与视觉（`components/PromptPurposePicker.tsx`、`components/DesignSystem.tsx`、`components/PromptLibraryBrowser.tsx`、`components/PromptCombinationComposerDialog.tsx`、`components/PromptCaptureDialog.tsx`、`components/PromptLibraryGenerateDialog.tsx`、`components/ChainList.tsx`、`components/InspirationGallery.tsx`）：

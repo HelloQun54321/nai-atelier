@@ -2,7 +2,7 @@ import { useGalleryFrostedCaption } from '../services/appearancePreferences';
 import { t, useLanguage } from '../services/i18n';
 import React, { useCallback, useContext, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Download, Folder, FolderCog, GripVertical, ListChecks, LoaderCircle, Plus, Sparkles, Tags, Trash2 } from 'lucide-react';
+import { Download, Folder, FolderCog, GripVertical, Heart, ListChecks, LoaderCircle, Plus, Tags, Trash2 } from 'lucide-react';
 import { db } from '../services/dbService';
 import { MobileBottomSheet, MobileOverflowMenu } from './MobileUI';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
@@ -841,14 +841,14 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
         </> : loadError ? null : activeFilterCount > 0 || categoryActive || search.trim() || debouncedSearch.trim() ? (
           <EmptyState
             className="min-h-[45vh] px-6"
-            icon={<Sparkles aria-hidden="true" />}
+            icon={<Heart aria-hidden="true" />}
             title={t("无匹配结果")}
             action={<button type="button" onClick={() => { setSearch(''); setDebouncedSearch(''); setTagFilter([]); setTagQuery(''); setSourceFilter(''); setBoardId(''); setCollection('all'); }} className="mobile-touch px-3 text-xs font-semibold text-indigo-600 dark:text-indigo-400">{t("清除筛选")}</button>}
           />
         ) : (
           <EmptyState
             className="min-h-[45vh] px-6"
-            icon={<Sparkles className="h-8 w-8" />}
+            icon={<Heart aria-hidden="true" />}
             title={t("这里还没有匹配的收藏")}
             action={<button type="button" disabled={currentUser.role === 'guest' || Boolean(busy)} onClick={() => openImport()} className="mobile-touch rounded-xl bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 px-5 py-2.5 text-sm font-bold text-white disabled:opacity-40">{t("加入第一条收藏")}</button>}
           />
