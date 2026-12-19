@@ -1,5 +1,4 @@
 import { isAndroidApp } from './platform';
-import { captureAgentExport } from './agentTransfer';
 import { openStorageDirectory } from './storageLocations';
 import { createUuid } from './id';
 import {
@@ -335,7 +334,6 @@ export async function saveExportBlob(blob: Blob, filename: string, target = begi
       if (error instanceof Error && error.message === '已取消保存') throw new DOMException('已取消保存', 'AbortError');
       throw error;
     } finally { await native.file({ action: 'delete', path, cache: true }).catch(() => {}); }
-    captureAgentExport(blob, filename);
     return { saved: true, cancelled: false };
   }
   const computeSubdir = (organizeByCategory: boolean) => resolveExportRelativeDir({
@@ -381,12 +379,10 @@ export async function saveExportBlob(blob: Blob, filename: string, target = begi
   if (result?.cancelled) throw new DOMException('已取消保存', 'AbortError');
   if (result && !result.browserDownload) {
     if (!result.saved) throw new Error('导出文件未写入');
-    captureAgentExport(blob, result.filename || filename);
     return result;
   }
   const url = URL.createObjectURL(blob), anchor = document.createElement('a');
   anchor.href = url; anchor.download = filename; document.body.appendChild(anchor);
   try { anchor.click(); } finally { anchor.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
-  captureAgentExport(blob, filename);
   return { saved: false, cancelled: false, browserDownload: true };
 }

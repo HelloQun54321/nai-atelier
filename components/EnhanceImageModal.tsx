@@ -130,9 +130,7 @@ export const EnhanceImageModal: React.FC<EnhanceImageModalProps> = ({
     );
   }, [opusTier, opusUsageExhausted, params, perUseChannel, strength, targetSize.height, targetSize.width]);
 
-  const costLabel = perUseChannel
-    ? t('按渠道计费')
-    : t(formatGenerationCostLabel(estimatedCost, params.model));
+  const costLabel = t(formatGenerationCostLabel(estimatedCost, params.model, perUseChannel));
 
   if (!open) return null;
 

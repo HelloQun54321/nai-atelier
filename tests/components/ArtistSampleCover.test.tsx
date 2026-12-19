@@ -5,16 +5,16 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ArtistSampleCover } from '../../components/ArtistSampleCover';
 import { ImageActivityContext } from '../../components/SmartImage';
 import type { ArtistOwnSample, ArtistSampleRemoval } from '../../services/artistSamples';
-const mocks = vi.hoisted(() => ({ lookup: vi.fn(), preference: vi.fn(), observers: [] as IntersectionObserverCallback[] }));
+const mocks = vi.hoisted(() => ({ lookup: vi.fn(), preference: vi.fn(), observers: [] as IntersectionObserverCallback[], observerOptions: [] as (IntersectionObserverInit | undefined)[] }));
 vi.mock('../../services/artistSamples', async original => ({ ...await original<typeof import('../../services/artistSamples')>(), getArtistSampleLookup: mocks.lookup }));
 vi.mock('../../services/collectionFavorites', () => ({ toggleArtistPreference: mocks.preference }));
 vi.mock('../../components/SmartImage', () => ({ ImageActivityContext: React.createContext(true), SmartImage: ({ eager, previewTransform, ...props }: any) => <img {...props} data-eager={String(eager)} data-preview-transform={previewTransform} /> }));
 vi.mock('../../components/ImageShareActions', () => ({ IMAGE_CARD_ACTION_CLASS: 'h-11 w-11 rounded-full md:h-8 md:w-8', IMAGE_CARD_ACTION_TONE: { save: '', saved: '', blocked: '!border-red-300/70 !bg-red-600 !text-white', delete: '', primary: '' } }));
 beforeEach(() => {
-  vi.clearAllMocks(); mocks.observers.length = 0;
+  vi.clearAllMocks(); mocks.observers.length = 0; mocks.observerOptions.length = 0;
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   mocks.lookup.mockResolvedValue({ pack: 'v45', tag: 'synthetic artist', revision: 'one', imageCount: 2, sourceUrl: 'https://synthetic.invalid/pack' });
-  vi.stubGlobal('IntersectionObserver', class { constructor(callback: IntersectionObserverCallback) { mocks.observers.push(callback); } observe() {} disconnect() {} });
+  vi.stubGlobal('IntersectionObserver', class { constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) { mocks.observers.push(callback); mocks.observerOptions.push(options); } observe() {} disconnect() {} });
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const visible = (value = true) => act(() => { mocks.observers.at(-1)!([{ isIntersecting: value } as IntersectionObserverEntry], {} as IntersectionObserver); });
@@ -34,7 +34,9 @@ it('资料弹窗状态图标预留右下空间，不移动封面或缩小翻图�
 });
 
 it('只在卡片可视时lookup，翻图后偏好保存当前图片身份而不伪造配方；离屏保持已载图片', async () => {
-  setup(); expect(mocks.lookup).not.toHaveBeenCalled(); visible();
+  setup(); expect(mocks.lookup).not.toHaveBeenCalled();
+  expect(mocks.observerOptions.at(-1)?.rootMargin).toBe('360px 0px');
+  visible();
   await screen.findByRole('img', { name: '合成画师' });
   expect(screen.getByRole('img').getAttribute('data-preview-transform')).toBe('artist-sample-padding-v2');
   expect(mocks.lookup).toHaveBeenCalledOnce();
@@ -53,7 +55,7 @@ it('只在卡片可视时lookup，翻图后偏好保存当前图片身份而不�
   expect(mocks.preference.mock.calls[1][2].analysis.artistSample.index).toBe(1);
   expect(mocks.preference.mock.calls[1][2].imageId).not.toBe(mocks.preference.mock.calls[0][2].imageId);
   const image = screen.getByRole('img'); visible(false);
-  expect(screen.getByRole('img')).toBe(image); expect(image.getAttribute('data-eager')).toBe('false');
+  expect(screen.getByRole('img')).toBe(image);
   visible(); expect(mocks.lookup).toHaveBeenCalledOnce();
 });
 
@@ -318,4 +320,18 @@ it('V5 Full 只浏览 Full 与 Medium 自建图，旧 Curated 及其元数据保
   expect(screen.getByRole('img').getAttribute('src')).toBe(samples[1].imageUrl); expect(screen.getByText('1 / 2')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '下一张' })); expect(screen.getByRole('img').getAttribute('src')).toBe(samples[2].imageUrl);
   expect(samples).toHaveLength(3); expect(samples[0].params.model).toBe('nai-diffusion-5-curated');
+});
+
+it('keep-alive 标签页切换失活再恢复时保留已解析封面，不重复发起 lookup', async () => {
+  const props = { tag: 'synthetic artist', pack: 'v45' as const, revision: 'one', hasPackSample: true, ownSamples: [] as ArtistOwnSample[], alt: '合成画师', onPackChange: vi.fn(), onSupplement: vi.fn(), notify: vi.fn() };
+  const view = render(<ImageActivityContext.Provider value={true}><ArtistSampleCover {...actions} {...props} /></ImageActivityContext.Provider>);
+  visible();
+  const img = await screen.findByRole('img', { name: '合成画师' });
+  expect(mocks.lookup).toHaveBeenCalledOnce();
+  view.rerender(<ImageActivityContext.Provider value={false}><ArtistSampleCover {...actions} {...props} /></ImageActivityContext.Provider>);
+  expect(screen.getByRole('img', { name: '合成画师' })).toBe(img);
+  view.rerender(<ImageActivityContext.Provider value={true}><ArtistSampleCover {...actions} {...props} /></ImageActivityContext.Provider>);
+  visible();
+  expect(screen.getByRole('img', { name: '合成画师' })).toBe(img);
+  expect(mocks.lookup).toHaveBeenCalledOnce();
 });

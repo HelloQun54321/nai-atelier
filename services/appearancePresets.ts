@@ -45,7 +45,12 @@ export const appearanceMatchesPreset = (preferences: AppearancePreferences, pres
 
 export const serializeAppearancePresets = (presets: AppearancePreset[]): string => JSON.stringify({
   version: APPEARANCE_FORMAT_VERSION,
-  presets: presets.map(preset => ({ id: preset.id, name: preset.name, createdAt: preset.createdAt, ...appearanceValues(preset) })),
+  presets: presets.map(preset => {
+    const values = { ...appearanceValues(preset) };
+    // 新导出不再写出已退役的 galleryPointerTilt 字段；导入与本地存档仍兼容读取旧值。
+    delete (values as Partial<typeof values>).galleryPointerTilt;
+    return { id: preset.id, name: preset.name, createdAt: preset.createdAt, ...values };
+  }),
 }, null, 2);
 
 export const validateAppearancePreset = (input: unknown): AppearancePreset | null => {

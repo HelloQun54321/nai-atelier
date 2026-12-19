@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: 读取画师目录、分组与样张索引。
+ * [OUTPUT]: 渲染画师筛选结果并预取可见样张。
+ * [POS]: 工作区画师库，按筛选条件缓存列表。
+ * [PROTOCOL]: Update this header on change, then check CLAUDE.md
+ */
 import { drawLibraryIndices } from '../services/libraryRandom';
 import { useGalleryFrostedCaption } from '../services/appearancePreferences';
 import { clearArtistPreference, collectionSnapshot, ensureCollection, subscribeCollection } from '../services/collectionFavorites';
@@ -10,7 +16,7 @@ import { PressRevealSurface } from './PressRevealSurface';
 import { useImageRatios } from './useImageRatios';
 import { appearanceScrollBehavior } from '../services/appearancePreferences';
 
-import React, { useContext, useState, useEffect, useRef, useMemo, useCallback, useSyncExternalStore } from 'react';
+import React, { useContext, useDeferredValue, useState, useEffect, useRef, useMemo, useCallback, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { compareLibraryTags, matchesArtistSearch, parseArtistSearchTerms } from '../services/tagLibrary';
 import { IMPORT_SESSION_KEY } from '../services/metadataService';
@@ -26,15 +32,14 @@ import { ToolbarCountBadge } from './ToolbarCountBadge';
 import { useArtistSampleActions, ArtistSampleGenerationStatus } from './useArtistSampleActions';
 import { indexArtistSampleGallery } from '../services/artistSampleGallery';
 import { ArtistSampleCover } from './ArtistSampleCover';
-import { ARTIST_SAMPLES_CHANGED, getArtistSampleCatalog, getArtistSampleDictionary, getArtistSampleStatus, mergeArtistSampleDictionary, isArtistOwnSampleForPack, isArtistSampleSourceForPack, normalizeArtistSampleTag, type ArtistSampleCatalog, type ArtistSamplePack, type ArtistSampleStatus } from '../services/artistSamples';
+import { ARTIST_SAMPLES_CHANGED, getArtistSampleCatalog, getArtistSampleDictionary, getArtistSampleStatus, mergeArtistSampleDictionary, isArtistOwnSampleForPack, isArtistSampleSourceForPack, normalizeArtistSampleTag, type ArtistOwnSample, type ArtistSampleCatalog, type ArtistSamplePack, type ArtistSampleRemoval, type ArtistSampleStatus } from '../services/artistSamples';
 import { getArtistSampleData, validateArtistSampleTemplate, type ArtistSampleData } from '../services/artistSampleDrafts';
 import { ImageActivityContext } from './SmartImage';
 import { useGallerySelectionAnchor } from './useGallerySelectionAnchor';
 import { useKeepAliveScrollRestore } from './useKeepAliveScrollRestore';
 import { useGalleryLoadMore } from './useGalleryLoadMore';
 
-import { artistSampleGenerationBusy, artistSampleGenerationRevision, getArtistSampleGeneration, getGeneratedArtistSamples, readArtistSampleApiKey, subscribeArtistSampleGeneration } from '../services/artistSampleGeneration';
-import { useAgentCommand } from '../services/agentCommands';
+import { artistSampleGenerationBusy, artistSampleGenerationRevision, getArtistSampleGeneration, getGeneratedArtistSamples, type ArtistSampleGeneration, subscribeArtistSampleGeneration } from '../services/artistSampleGeneration';
 import { useCatalogGroupBrowser } from './CatalogGroups';
 
 interface CartItem {
@@ -65,6 +70,147 @@ const EXCLUDE_BLOCKED_KEY = 'nai_artist_gacha_exclude_blocked';
 const readOnlySamples = () => localStorage.getItem(ONLY_SAMPLES_KEY) !== 'false';
 
 const getArtistItemKey = (artist: ArtistDictionaryEntry) => artist.name;
+const EMPTY_OWN_SAMPLES: ArtistOwnSample[] = [];
+
+/** 画师卡片（React.memo）：稳定回调与常量空数组，让内层 ArtistSampleCover 真正命中 memo。 */
+const ArtistCard = React.memo(function ArtistCard({
+  artist,
+  effectivePack,
+  isSelected,
+  dimmed,
+  measuredRatio,
+  preferred,
+  blocked,
+  blockPending,
+  busy,
+  generation,
+  revision,
+  hasPackSample,
+  packTag,
+  sampleStatusText,
+  ownSamples,
+  removedSamples,
+  masonry,
+  dragEnabled,
+  chainUsage,
+  imageUsage,
+  usageLoading,
+  hasUsageIndex,
+  notify,
+  onToggleCart,
+  onPackChange,
+  onBlock,
+  onDeleteSample,
+  onSupplement,
+  onImageLoad,
+  onManageGeneration,
+  onDragStart,
+  onDragEnd,
+}: {
+  artist: ArtistDictionaryEntry;
+  effectivePack: ArtistSamplePack;
+  isSelected: boolean;
+  dimmed: boolean;
+  measuredRatio?: number;
+  preferred: boolean;
+  blocked: boolean;
+  blockPending: boolean;
+  busy: boolean;
+  generation?: ArtistSampleGeneration;
+  revision: string;
+  hasPackSample: boolean;
+  packTag?: string;
+  sampleStatusText?: string;
+  ownSamples: ArtistOwnSample[];
+  removedSamples?: ArtistSampleRemoval[];
+  masonry: boolean;
+  dragEnabled: boolean;
+  chainUsage: number;
+  imageUsage: number;
+  usageLoading: boolean;
+  hasUsageIndex: boolean;
+  notify: (msg: string, type?: 'success' | 'error') => void;
+  onToggleCart: (name: string) => void;
+  onPackChange: (name: string, pack: ArtistSamplePack) => void;
+  onBlock: (name: string) => Promise<void>;
+  onDeleteSample: (removal: ArtistSampleRemoval) => Promise<void>;
+  onSupplement: (tag: string, pack: ArtistSamplePack, regenerate?: boolean) => void;
+  onImageLoad: (ratioKey: string, width: number, height: number) => void;
+  onManageGeneration: (tag: string, pack: ArtistSamplePack, action: 'approve' | 'resume') => Promise<void>;
+  onDragStart: (event: React.DragEvent<HTMLElement>, key: string) => void;
+  onDragEnd: () => void;
+}) {
+  const ratioKey = `${effectivePack}:${artist.name}`;
+  const handleBlock = useCallback(() => onBlock(artist.name), [onBlock, artist.name]);
+  const handlePackChange = useCallback((pack: ArtistSamplePack) => onPackChange(artist.name, pack), [onPackChange, artist.name]);
+  const handleSupplement = useCallback(() => onSupplement(artist.name, effectivePack), [onSupplement, artist.name, effectivePack]);
+  const handleGenerate = useCallback(() => onSupplement(artist.name, effectivePack, true), [onSupplement, artist.name, effectivePack]);
+  const handleImageLoad = useCallback((width: number, height: number) => onImageLoad(ratioKey, width, height), [onImageLoad, ratioKey]);
+  const usageLabel = hasUsageIndex
+    ? t('收录 {0} 串 · 生成 {1} 张', [chainUsage, imageUsage])
+    : t('收录 — 串 · 生成 — 张');
+
+  return (
+    <PressRevealSurface
+      draggable={dragEnabled}
+      onDragStart={event => onDragStart(event, 'artist:' + artist.name)}
+      onDragEnd={onDragEnd}
+      pressResetKey={effectivePack}
+      data-gallery-work-id={artist.name}
+      data-safe-mode-work="true"
+      role="button"
+      aria-label={t('选择画师：{0}', [artist.name])}
+      aria-pressed={isSelected}
+      tabIndex={0}
+      className={`appearance-group mobile-gallery-item gallery-image-card gallery-card-visual group relative flex-col bg-white dark:bg-gray-800 rounded-lg overflow-hidden border transition-[filter,box-shadow,border-color] duration-150 cursor-pointer ${dimmed ? 'brightness-[.7]' : ''} ${isSelected ? 'border-indigo-500 ring-2 ring-indigo-500' : 'border-gray-200 dark:border-gray-700 hover:border-indigo-500'}`}
+      onClick={() => onToggleCart(artist.name)}
+      onKeyDown={event => {
+        if (event.target !== event.currentTarget || !['Enter', ' '].includes(event.key)) return;
+        event.preventDefault();
+        onToggleCart(artist.name);
+      }}
+    >
+      <div className="appearance-media mobile-gallery-frame md:aspect-[2/3] relative overflow-hidden bg-gray-200 dark:bg-gray-900" style={{ '--mobile-image-ratio': measuredRatio ? `${Math.round(measuredRatio * 1000)} / 1000` : '2 / 3' } as React.CSSProperties}>
+        <ArtistSampleCover
+          generation={generation}
+          pending={busy}
+          preferred={preferred}
+          blocked={blocked}
+          blockPending={blockPending}
+          onBlock={handleBlock}
+          tag={artist.name}
+          pack={effectivePack}
+          onPackChange={handlePackChange}
+          revision={revision}
+          hasPackSample={hasPackSample}
+          packTag={packTag}
+          sampleStatusText={sampleStatusText}
+          ownSamples={ownSamples}
+          removedSamples={removedSamples}
+          onDelete={onDeleteSample}
+          alt={artist.chinese || artist.name}
+          onSupplement={handleSupplement}
+          onGenerate={handleGenerate}
+          imageClassName={masonry ? 'h-full w-full object-contain' : undefined}
+          notify={notify}
+          onImageLoad={handleImageLoad}
+        />
+        {isSelected && (
+          <div className="absolute inset-0 border-4 border-indigo-500/80 pointer-events-none" />
+        )}
+      </div>
+      <div className="gallery-card-caption p-2 md:p-3 bg-white dark:bg-gray-800 text-center border-t border-gray-100 dark:border-gray-700">
+        <div data-safe-mode-title="true" title={artist.name} className={`text-xs md:text-sm font-bold truncate ${isSelected ? 'text-indigo-600' : 'text-gray-700 dark:text-gray-300'}`}>{isSelected && <Check aria-hidden="true" className="mr-1 inline h-3 w-3" strokeWidth={4} />}{artist.name}</div>
+        {artist.chinese && <div data-safe-mode-title="true" className="mt-0.5 truncate text-micro text-gray-400" title={artist.chinese}>{artist.chinese}</div>}
+        {artist.postCountKnown !== false && Number.isFinite(artist.postCount) && <div className="gallery-card-meta mt-0.5 text-micro font-mono text-gray-500" title={t('Danbooru 关联作品数')}>{t('作品 {0}', [artist.postCount.toLocaleString(getLanguage())])}</div>}
+        <div className="gallery-card-meta mt-0.5 truncate text-micro tabular-nums text-gray-500" title={hasUsageIndex ? usageLabel : usageLoading ? t('正在统计画师使用…') : undefined}>
+          {usageLabel}
+        </div>
+      </div>
+      <ArtistSampleGenerationStatus tag={artist.name} pack={effectivePack} generation={generation} busy={busy} hasOwnSamples={ownSamples.length > 0} supplementSample={onSupplement} manageGeneration={onManageGeneration} />
+    </PressRevealSurface>
+  );
+});
 
 export const ArtistLibrary: React.FC<ArtistLibraryProps> = ({ notify, onNavigateToPlayground, onOpenRoll, initialSearch, selectionFocusEnabled = true, enforceFreeStepLimit = true }) => {
   useLanguage();
@@ -137,87 +283,107 @@ export const ArtistLibrary: React.FC<ArtistLibraryProps> = ({ notify, onNavigate
     // 瀑布流（masonry 布局时）：封面按真实宽高比完整显示，最短列分配互相补齐。
     const [artistRatios, updateImageRatio] = useImageRatios('artist');
     const frostedCaption = useGalleryFrostedCaption();
-    const estimateArtistCardHeight = React.useCallback((artist: (typeof filteredArtists)[number], columnWidth: number) => {
-      const ratio = artistRatios[`${cardPacks[artist.name] || samplePack}:${artist.name}`] || 2 / 3;
+    const artistRatiosRef = useRef(artistRatios);
+    artistRatiosRef.current = artistRatios;
+    const cardPacksRef = useRef(cardPacks);
+    cardPacksRef.current = cardPacks;
+    const estimateArtistCardHeight = React.useCallback((artist: ArtistDictionaryEntry, columnWidth: number) => {
+      const ratio = artistRatiosRef.current[`${cardPacksRef.current[artist.name] || samplePack}:${artist.name}`] || 2 / 3;
       const imageHeight = Math.max(1, columnWidth) / Math.max(0.1, ratio);
       return imageHeight + (frostedCaption ? 2 : 92);
-    }, [artistRatios, frostedCaption, cardPacks, samplePack]);
-    const renderArtistCard = (artist: (typeof filteredArtists)[number]) => {
-                            const isSelected = !!cart.find(c => c.name === artist.name);
-                            const effectivePack = cardPacks[artist.name] || samplePack;
-                            const samples = samplesByPack[effectivePack];
-                            const artistOwnSamples = samples.ownNames.has(artist.name) ? samples.own.filter(sample => sample.tag === artist.name || (!samples.ownTags.has(artist.name) && normalizeArtistSampleTag(sample.tag) === normalizeArtistSampleTag(artist.name))) : [];
-                            const ratioKey = `${effectivePack}:${artist.name}`;
-                            const generation = getArtistSampleGeneration(artist.name, effectivePack);
-                            const busy = artistSampleGenerationBusy(generation) || requestingTarget === ratioKey;
+    }, [frostedCaption, samplePack]);
+    const ownSamplesByPack = useMemo(() => {
+      const result: Record<ArtistSamplePack, Map<string, ArtistOwnSample[]>> = { v45: new Map(), v5: new Map() };
+      for (const pack of SAMPLE_PACKS) {
+        const samples = samplesByPack[pack];
+        const byName = new Map<string, ArtistOwnSample[]>();
+        for (const sample of samples.own) {
+          const direct = byName.get(sample.tag) || [];
+          direct.push(sample);
+          byName.set(sample.tag, direct);
+        }
+        result[pack] = byName;
+      }
+      return result;
+    }, [samplesByPack]);
+    const artistCardActionsRef = useRef<{
+      toggleCart: (name: string) => void;
+      packChange: (name: string, pack: ArtistSamplePack) => void;
+      block: (name: string) => Promise<void>;
+      dragProps: (key: string) => React.HTMLAttributes<HTMLElement>;
+    }>({
+      toggleCart: () => {},
+      packChange: () => {},
+      block: async () => {},
+      dragProps: () => ({}),
+    });
+    const handleArtistToggleCart = useCallback((name: string) => artistCardActionsRef.current.toggleCart(name), []);
+    const handleArtistPackChange = useCallback((name: string, pack: ArtistSamplePack) => artistCardActionsRef.current.packChange(name, pack), []);
+    const handleArtistBlock = useCallback((name: string) => artistCardActionsRef.current.block(name), []);
+    const handleArtistDragStart = useCallback((event: React.DragEvent<HTMLElement>, key: string) => {
+      artistCardActionsRef.current.dragProps(key).onDragStart?.(event);
+    }, []);
+    const handleArtistDragEnd = useCallback(() => {
+      artistCardActionsRef.current.dragProps('').onDragEnd?.({} as React.DragEvent<HTMLElement>);
+    }, []);
+    const renderArtistCard = (artist: ArtistDictionaryEntry) => {
+      const isSelected = cartNames.has(artist.name);
+      const effectivePack = cardPacks[artist.name] || samplePack;
+      const samples = samplesByPack[effectivePack];
+      const ownSamples = samples.ownNames.has(artist.name)
+        ? (ownSamplesByPack[effectivePack].get(artist.name) ?? samples.own.filter(sample => sample.tag === artist.name || (!samples.ownTags.has(artist.name) && normalizeArtistSampleTag(sample.tag) === normalizeArtistSampleTag(artist.name))))
+        : EMPTY_OWN_SAMPLES;
+      const ratioKey = `${effectivePack}:${artist.name}`;
+      const generation = getArtistSampleGeneration(artist.name, effectivePack);
+      const busy = artistSampleGenerationBusy(generation) || requestingTarget === ratioKey;
+      const normalizedKey = normalizeRollArtistKey(artist.name);
+      const dragEnabled = Boolean(groups.cardDragProps('artist:' + artist.name).draggable);
 
-                            return (
-                                <PressRevealSurface
-                                    {...groups.cardDragProps('artist:' + artist.name)}
-                                    key={artist.name}
-                                    pressResetKey={effectivePack}
-                                    data-gallery-work-id={artist.name}
-                                    data-safe-mode-work="true"
-                                    role="button"
-                                    data-agent-action="select"
-                                    aria-label={t("选择画师：{0}", [artist.name])}
-                                    aria-pressed={isSelected}
-                                    tabIndex={0}
-                                    className={`appearance-group mobile-gallery-item gallery-image-card gallery-card-visual group relative flex-col bg-white dark:bg-gray-800 rounded-lg overflow-hidden border transition-[filter,box-shadow,border-color] duration-150 cursor-pointer ${selectionFocusEnabled && cart.length > 0 && !isSelected ? 'brightness-[.7]' : ''} ${isSelected ? 'border-indigo-500 ring-2 ring-indigo-500' : 'border-gray-200 dark:border-gray-700 hover:border-indigo-500'}`}
-                                    onClick={() => toggleCart(artist.name)}
-                                    onKeyDown={event => {
-                                        if (event.target !== event.currentTarget || !['Enter', ' '].includes(event.key)) return;
-                                        event.preventDefault(); toggleCart(artist.name);
-                                    }}
-                                >
-                                    <div className="appearance-media mobile-gallery-frame md:aspect-[2/3] relative overflow-hidden bg-gray-200 dark:bg-gray-900" style={{ '--mobile-image-ratio': artistRatios[ratioKey] ? `${Math.round(artistRatios[ratioKey] * 1000)} / 1000` : '2 / 3' } as React.CSSProperties}>
-                                        <ArtistSampleCover
-                                            generation={generation}
-                                            pending={busy}
-                                            preferred={favoriteKeys.has(normalizeRollArtistKey(artist.name))}
-                                            blocked={blockedKeys.has(normalizeRollArtistKey(artist.name))}
-                                            blockPending={blockSaving}
-                                            onBlock={() => toggleBlockedArtist(artist.name)}
-                                            tag={artist.name}
-                                            pack={effectivePack}
-                                            onPackChange={pack => setCardPacks(previous => ({ ...previous, [artist.name]: pack }))}
-                                            revision={sampleCatalogs[effectivePack]?.revision || ''}
-                                            hasPackSample={samples.packedNames.has(artist.name)}
-                                            packTag={samples.packTagNames.has(artist.name) ? artist.name : samples.normalizedPackTags.get(normalizeArtistSampleTag(artist.name))}
-                                            sampleStatusText={onlySamples && !sampleCatalogs[effectivePack] ? getSampleStatusText(effectivePack) : undefined}
-                                            ownSamples={artistOwnSamples}
-                                            removedSamples={sampleData.removedSamples}
-                                            onDelete={removeSample}
-                                            alt={artist.chinese || artist.name}
-                                            onSupplement={() => { supplementSample(artist.name, effectivePack); }}
-                                            onGenerate={() => { supplementSample(artist.name, effectivePack, true); }}
-                                            imageClassName={imageDisplay.layout === 'masonry' ? 'h-full w-full object-contain' : undefined}
-                                            notify={notify}
-                                            onImageLoad={(width, height) => updateImageRatio(ratioKey, width, height)}
-                                        />
-                                        {isSelected && (
-                                            <div className="absolute inset-0 border-4 border-indigo-500/80 pointer-events-none" />
-                                        )}
-                                    </div>
-                                    <div className="gallery-card-caption p-2 md:p-3 bg-white dark:bg-gray-800 text-center border-t border-gray-100 dark:border-gray-700">
-                                        <div data-safe-mode-title="true" title={artist.name} className={`text-xs md:text-sm font-bold truncate ${isSelected ? 'text-indigo-600' : 'text-gray-700 dark:text-gray-300'}`}>{isSelected && <Check aria-hidden="true" className="mr-1 inline h-3 w-3" strokeWidth={4} />}{artist.name}</div>
-                                        {artist.chinese && <div data-safe-mode-title="true" className="mt-0.5 truncate text-micro text-gray-400" title={artist.chinese}>{artist.chinese}</div>}
-                                        {artist.postCountKnown !== false && Number.isFinite(artist.postCount) && <div className="gallery-card-meta mt-0.5 text-micro font-mono text-gray-500" title={t("Danbooru 关联作品数")}>{t("作品 {0}", [artist.postCount.toLocaleString(getLanguage())])}</div>}
-                                        <div className="gallery-card-meta mt-0.5 truncate text-micro tabular-nums text-gray-500" title={usageIndex ? t('收录 {0} 串 · 生成 {1} 张', [artistUsageCount(artist.name, usageIndex, 'chains'), artistUsageCount(artist.name, usageIndex, 'images')]) : usageState.status === 'loading' ? t('正在统计画师使用…') : undefined}>
-                                            {usageIndex
-                                                ? t('收录 {0} 串 · 生成 {1} 张', [artistUsageCount(artist.name, usageIndex, 'chains'), artistUsageCount(artist.name, usageIndex, 'images')])
-                                                : t('收录 — 串 · 生成 — 张')}
-                                        </div>
-                                    </div>
-                                    <ArtistSampleGenerationStatus tag={artist.name} pack={effectivePack} generation={generation} busy={busy} hasOwnSamples={artistOwnSamples.length > 0} supplementSample={supplementSample} manageGeneration={manageGeneration} />
-                                </PressRevealSurface>
-                            )
+      return (
+        <ArtistCard
+          key={artist.name}
+          artist={artist}
+          effectivePack={effectivePack}
+          isSelected={isSelected}
+          dimmed={selectionFocusEnabled && cartNames.size > 0 && !isSelected}
+          measuredRatio={artistRatios[ratioKey]}
+          preferred={favoriteKeys.has(normalizedKey)}
+          blocked={blockedKeys.has(normalizedKey)}
+          blockPending={blockSaving}
+          busy={busy}
+          generation={generation}
+          revision={sampleCatalogs[effectivePack]?.revision || ''}
+          hasPackSample={samples.packedNames.has(artist.name)}
+          packTag={samples.packTagNames.has(artist.name) ? artist.name : samples.normalizedPackTags.get(normalizeArtistSampleTag(artist.name))}
+          sampleStatusText={onlySamples && !sampleCatalogs[effectivePack] ? getSampleStatusText(effectivePack) : undefined}
+          ownSamples={ownSamples}
+          removedSamples={sampleData.removedSamples}
+          masonry={imageDisplay.layout === 'masonry'}
+          dragEnabled={dragEnabled}
+          chainUsage={usageIndex ? artistUsageCount(artist.name, usageIndex, 'chains') : 0}
+          imageUsage={usageIndex ? artistUsageCount(artist.name, usageIndex, 'images') : 0}
+          usageLoading={usageState.status === 'loading'}
+          hasUsageIndex={Boolean(usageIndex)}
+          notify={notify}
+          onToggleCart={handleArtistToggleCart}
+          onPackChange={handleArtistPackChange}
+          onBlock={handleArtistBlock}
+          onDeleteSample={removeSample}
+          onSupplement={supplementSample}
+          onImageLoad={updateImageRatio}
+          onManageGeneration={manageGeneration}
+          onDragStart={handleArtistDragStart}
+          onDragEnd={handleArtistDragEnd}
+        />
+      );
     };
 
     const [searchTerm, setSearchTerm] = useState('');
-    const searchTerms = useMemo(() => parseArtistSearchTerms(searchTerm), [searchTerm]);
+    const deferredSearchTerm = useDeferredValue(searchTerm);
+    const searchTerms = useMemo(() => parseArtistSearchTerms(deferredSearchTerm), [deferredSearchTerm]);
     const hasSearch = searchTerms.length > 0;
     const [cart, setCart] = useState<CartItem[]>([]);
+    const cartNames = useMemo(() => new Set(cart.map(item => item.name)), [cart]);
     const [favorites, setFavorites] = useState<Set<string>>(new Set());
     const [preferredStatus, setPreferredStatus] = useState<ArtistStatusLoad>('loading');
     const [preferredRetry, setPreferredRetry] = useState(0);
@@ -361,7 +527,7 @@ export const ArtistLibrary: React.FC<ArtistLibraryProps> = ({ notify, onNavigate
     const localUsageBrowse = isArtistUsageSort(artistSort) || usageFiltersActive;
     const localCatalogBrowse = localUsageBrowse || groupBrowse || statusBrowse || favoriteBrowse;
     const isCatalogLoading = !onlySamples && !localCatalogBrowse && (hasSearch ? catalogSearchLoading : catalogPageLoading);
-    const resultKey = JSON.stringify([searchTerm, onlySamples, statusFilter, favOnly, artistSort, chainUsageFilter, imageUsageFilter, samplePack, groups.activeGroup]);
+    const resultKey = JSON.stringify([deferredSearchTerm, onlySamples, statusFilter, favOnly, artistSort, chainUsageFilter, imageUsageFilter, samplePack, groups.activeGroup]);
     const onScrollRestore = useKeepAliveScrollRestore(scrollContainerRef, 'library', { skipRestore: selectionAnchor.hasAnchor, resetKey: resultKey, onReset: selectionAnchor.clearAnchor });
     const catalogSearchRequestRef = useRef(0);
     const catalogSentinelRef = useRef<HTMLDivElement>(null);
@@ -567,12 +733,19 @@ export const ArtistLibrary: React.FC<ArtistLibraryProps> = ({ notify, onNavigate
 
     const toggleCart = (name: string, e?: React.MouseEvent) => {
         if (e) e.stopPropagation();
-        if (cart.find(i => i.name === name)) {
+        if (cartNames.has(name)) {
             setCart(cart.filter(i => i.name !== name));
         } else {
             setFocusedName(name);
             setCart([...cart, { name }]);
         }
+    };
+
+    artistCardActionsRef.current = {
+        toggleCart,
+        packChange: (name, pack) => setCardPacks(previous => ({ ...previous, [name]: pack })),
+        block: toggleBlockedArtist,
+        dragProps: groups.cardDragProps,
     };
 
     const formatTag = (item: CartItem) => (usePrefix ? 'artist:' : '') + item.name;
@@ -599,24 +772,28 @@ export const ArtistLibrary: React.FC<ArtistLibraryProps> = ({ notify, onNavigate
         onNavigateToPlayground?.();
     };
 
-    const availableArtists = useMemo(() => {
-        if (gachaArtists) return gachaArtists.slice().sort((left, right) => usageIndex
-            ? compareArtistUsage(left, right, artistSort, usageIndex)
-            : compareLibraryTags(left, right, dictionarySort(artistSort)));
-        if (groupBrowse) return (usageSortedArtists || []);
+    const matchedArtists = useMemo(() => {
+        if (gachaArtists) {
+            const sorted = gachaArtists.slice().sort((left, right) => usageIndex
+                ? compareArtistUsage(left, right, artistSort, usageIndex)
+                : compareLibraryTags(left, right, dictionarySort(artistSort)));
+            return sorted.filter(artist => {
+                if (groupBrowse && (!groups.ready || groups.error || !groups.matches('artist:' + artist.name))) return false;
+                return matchesFavoriteArtist(artist.name) && matchesStatus(artist.name) && matchesArtistSearch(artist, searchTerms);
+            });
+        }
+        // usageSortedArtists 已在单次遍历内完成分组、样张、收藏、状态、搜索及使用量排序，避免重复过滤与排序。
         if (usageSortedArtists) return usageSortedArtists;
+        if (groupBrowse) return [];
         if (onlySamples) return sampledArtists
-            .filter(entry => matchesArtistSearch(entry, searchTerms))
-            .slice().sort((left, right) => compareLibraryTags(left, right, dictionarySort(artistSort)));
-        return hasSearch ? [...new Map([...catalogSearchResults, ...packOnlyArtists.filter(entry => matchesArtistSearch(entry, searchTerms))].map(entry => [entry.name, entry])).values()]
-            .sort((left, right) => compareLibraryTags(left, right, dictionarySort(artistSort)))
+            .filter(entry => matchesFavoriteArtist(entry.name) && matchesStatus(entry.name) && matchesArtistSearch(entry, searchTerms))
+            .sort((left, right) => compareLibraryTags(left, right, dictionarySort(artistSort)));
+        const source = hasSearch
+            ? [...new Map([...catalogSearchResults, ...packOnlyArtists.filter(entry => matchesArtistSearch(entry, searchTerms))].map(entry => [entry.name, entry])).values()]
+                .sort((left, right) => compareLibraryTags(left, right, dictionarySort(artistSort)))
             : visibleCatalogArtists;
-    }, [catalogSearchResults, gachaArtists, visibleCatalogArtists, searchTerms, hasSearch, onlySamples, sampledArtists, packOnlyArtists, artistSort, usageSortedArtists, usageIndex, groupBrowse]);
-
-    const matchedArtists = useMemo(() => availableArtists.filter(artist => {
-        if (groupBrowse && (!groups.ready || groups.error || !groups.matches('artist:' + artist.name))) return false;
-        return matchesFavoriteArtist(artist.name) && matchesStatus(artist.name) && matchesArtistSearch(artist, searchTerms);
-    }), [availableArtists, matchesFavoriteArtist, matchesStatus, searchTerms, groupBrowse, groups.ready, groups.error, groups.matches]);
+        return source.filter(artist => matchesFavoriteArtist(artist.name) && matchesStatus(artist.name));
+    }, [gachaArtists, usageIndex, artistSort, usageSortedArtists, groupBrowse, groups.ready, groups.error, groups.matches, onlySamples, sampledArtists, hasSearch, catalogSearchResults, packOnlyArtists, visibleCatalogArtists, matchesFavoriteArtist, matchesStatus, searchTerms]);
     const localPagination = localCatalogBrowse || onlySamples || hasSearch;
     const filteredArtists = useMemo(() => !statusReady ? [] : !gachaArtists && localPagination ? matchedArtists.slice(0, sampleLimit) : matchedArtists, [matchedArtists, statusReady, gachaArtists, localPagination, sampleLimit]);
     const hasMoreVisible = localPagination ? matchedArtists.length > sampleLimit : hasMoreUnionCatalog;
@@ -680,40 +857,6 @@ export const ArtistLibrary: React.FC<ArtistLibraryProps> = ({ notify, onNavigate
         leaveGacha();
         requestAnimationFrame(() => scrollContainerRef.current?.scrollTo({ top: catalogScrollTopRef.current }));
     };
-
-    useAgentCommand({
-        name: 'get_artist_sample_status', label: '读取画师样张状态', description: '读取指定画师与样张包的生成、保存、失败或取消状态。', parameters: { type: 'object', properties: { tag: { type: 'string' }, pack: { enum: ['v45', 'v5'] } }, required: ['tag'] }, readOnly: true, scope: () => agentRootRef.current,
-        execute: args => {
-            const tag = String(args.tag || '').trim();
-            const pack: ArtistSamplePack = args.pack === 'v5' ? 'v5' : 'v45';
-            if (!tag) throw new Error('请提供画师 Tag');
-            const state = getArtistSampleGeneration(tag, pack);
-            return state ? {
-                tag, pack, phase: state.phase, error: state.error || '', hasPreview: Boolean(state.preview),
-                historyIds: state.target.historyIds,
-                session: state.session ? { state: state.session.state, queued: state.session.queued, progress: state.session.progress, awaiting: state.session.awaiting || null } : null,
-            } : { tag, pack, phase: 'idle' };
-        },
-    });
-    useAgentCommand({
-        name: 'generate_artist_sample', label: '生成或补充画师样张', description: '为指定画师生成样张并归档；按当前权限直接生成或等待页面费用确认。', parameters: { type: 'object', properties: { tag: { type: 'string' }, pack: { enum: ['v45', 'v5'] }, regenerate: { type: 'boolean' } }, required: ['tag'] }, scope: () => agentRootRef.current,
-        execute: args => {
-            const tag = String(args.tag || '').trim();
-            const pack: ArtistSamplePack = args.pack === 'v5' ? 'v5' : 'v45';
-            if (!tag) throw new Error('请提供画师 Tag');
-            if (!readArtistSampleApiKey()) throw new Error('请先在全局设置中配置 NovelAI API Key');
-            if (requesting.current) throw new Error('已有样张请求正在等待费用确认');
-            if (artistSampleGenerationBusy(getArtistSampleGeneration(tag, pack))) throw new Error('这位画师已有样张正在生成，请等待完成');
-            const template = sampleData.templates[pack];
-            if (!template) {
-                setSampleSettings({ tag, pack, generateAfterSave: true, regenerate: args.regenerate === true });
-                return { started: false, requiresSettings: true, note: '还没有保存样张模板，已在页面打开设置。' };
-            }
-            validateArtistSampleTemplate(pack, template);
-            const started = supplementSample(tag, pack, args.regenerate === true, { skipConfirmation: args.agentPermissionMode === 'full' });
-            return { started, tag, pack, regenerate: args.regenerate === true, note: started ? '已发起样张生成；费用确认由页面处理，进度用 get_artist_sample_status 读取。' : '未能发起，请检查页面状态。' };
-        },
-    });
 
     return (
         <div ref={agentRootRef} className="workspace-canvas flex-1 flex flex-col h-full bg-gray-50 dark:bg-gray-900 overflow-hidden relative">

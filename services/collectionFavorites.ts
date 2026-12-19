@@ -190,7 +190,58 @@ export function mergeCollectionFavorites(stored: Inspiration[], favorites: Inspi
   return result.map(item => ({ ...item, tags: getCollectionTags(item) }));
 }
 
+/** 用流式双通道哈希替代整包 JSON.stringify，避免收藏刷新分配大字符串同时保留内容变更精确失效。 */
+function computeAitagDetailCacheKey(detail: AitagWorkDetail): string {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  const mixChar = (ch: number) => {
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  };
+  const mixString = (value: string) => {
+    mixChar(value.length);
+    for (let i = 0; i < value.length; i++) mixChar(value.charCodeAt(i));
+    mixChar(0xff);
+  };
+  const seen = new WeakSet<object>();
+  const mixValue = (value: unknown, depth: number) => {
+    if (value === null) { mixChar(0); return; }
+    if (value === undefined) { mixChar(1); return; }
+    const type = typeof value;
+    if (type === 'string') { mixChar(2); mixString(value as string); return; }
+    if (type === 'number' || type === 'boolean' || type === 'bigint') { mixChar(3); mixString(String(value)); return; }
+    if (type !== 'object' || depth > 16) return;
+    const obj = value as Record<string, unknown>;
+    if (seen.has(obj)) return;
+    seen.add(obj);
+    if (Array.isArray(obj)) {
+      mixChar(4);
+      mixChar(obj.length);
+      for (let i = 0; i < obj.length; i++) mixValue(obj[i], depth + 1);
+      return;
+    }
+    const keys = Object.keys(obj);
+    mixChar(5);
+    mixChar(keys.length);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      mixString(k);
+      mixValue(obj[k], depth + 1);
+    }
+  };
+  mixValue(detail, 0);
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  const work = detail.work as { id?: number | string; updated_at?: number | string; favoriteAt?: number | string; favorite_at?: number | string };
+  const stamp = work.updated_at ?? work.favoriteAt ?? work.favorite_at ?? '';
+  return `${work.id ?? ''}:${stamp}:${detail.images?.length ?? 0}:${(h2 >>> 0).toString(36)}${(h1 >>> 0).toString(36)}`;
+}
+
 async function loadImageFavorites(user: User, chainSnapshot?: readonly PromptChain[]) {
+  const scope = ownerKey(user);
+  const fetchAitagFavorites = () => (typeof api.getWithEtag === 'function'
+    ? api.getWithEtag('/aitag/favorites', { scope })
+    : api.get('/aitag/favorites'));
   const [history, details, legacyChains] = await Promise.all([
     (async () => {
       const result: LocalGenItem[] = [];
@@ -213,7 +264,7 @@ async function loadImageFavorites(user: User, chainSnapshot?: readonly PromptCha
         }
       }
     })(),
-    api.get('/aitag/favorites').catch((cause: unknown) => {
+    fetchAitagFavorites().catch((cause: unknown) => {
       // 独立手机的旧运行时尚无此只读入口，已保存收藏仍可继续使用。
       if (cause instanceof ApiError && cause.status === 404) return [];
       throw cause;
@@ -223,7 +274,7 @@ async function loadImageFavorites(user: User, chainSnapshot?: readonly PromptCha
   const previous = owner && ownerKey(owner) === ownerKey(user) ? aitagCache : new Map<string, Inspiration[]>();
   const parsed = new Map<string, Inspiration[]>();
   const aitag = details.flatMap(detail => {
-    const key = JSON.stringify(detail);
+    const key = computeAitagDetailCacheKey(detail);
     const favorites = previous.get(key) || aitagFavorites(detail, user);
     parsed.set(key, favorites);
     return favorites;
@@ -249,7 +300,10 @@ export async function loadCollection(user?: User, chainSnapshot?: readonly Promp
   loadingUsesChainSnapshot = chainSnapshot !== undefined;
   loading = (async () => {
     const startedAt = revision;
-    const [stored, { favorites, parsed }] = await Promise.all([api.get('/inspirations') as Promise<Inspiration[]>, loadImageFavorites(requestUser, chainSnapshot)]);
+    const fetchInspirations = () => (typeof api.getWithEtag === 'function'
+      ? api.getWithEtag('/inspirations', { scope: key })
+      : api.get('/inspirations')) as Promise<Inspiration[]>;
+    const [stored, { favorites, parsed }] = await Promise.all([fetchInspirations(), loadImageFavorites(requestUser, chainSnapshot)]);
     if (requestedOwner !== key) return [];
     if (revision !== startedAt) return items;
     owner = requestUser;

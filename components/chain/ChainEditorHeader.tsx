@@ -4,7 +4,7 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import { ClipboardPaste, Copy, FileInput, FolderOpen, Languages, ListTree, LoaderCircle, Lock, MoreVertical, RotateCcw, Save, ScanSearch, SpellCheck, Tags, Undo2 } from 'lucide-react';
 import { GenerationMode, LabSectionLockKey, LabSectionLocks } from '../../types';
 import { ChainEditorModeHeader } from '../ChainEditorModeHeader';
-import { IconButton, ToolbarActionRow as ActionRow, ToolbarButton } from '../DesignSystem';
+import { IconButton, ToolbarActionRow as ActionRow, ToolbarButton, useCommandBarRefraction } from '../DesignSystem';
 import type { PromptToolbarSlot } from '../PromptLibraryAccess';
 import { MobileBottomSheet } from '../MobileUI';
 import { AnchoredToolbarPopover, FilterToggleButton, TOOLBAR_LABEL_CLASS, TOOLBAR_MENU_CLASS } from '../ToolbarPopover';
@@ -151,6 +151,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
     const copyAnchorRef = useRef<HTMLDivElement>(null);
     const proofreadAnchorRef = useRef<HTMLDivElement>(null);
     const headerRef = useRef<HTMLElement>(null);
+    useCommandBarRefraction(headerRef);
     const moreAnchorRef = useRef<HTMLDivElement>(null);
     const isPlayground = isPlaygroundChainId(chainId);
     const [actionsOpen, setActionsOpen] = useState(false);
@@ -312,7 +313,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
         }
     };
     const renderSaveOptions = () => <div className="space-y-1">
-        <button type="button" data-agent-action="save-chain" className={`${TOOLBAR_MENU_CLASS} disabled:cursor-not-allowed disabled:opacity-40`} disabled={!canSaveCurrentChain || isUploading} onClick={() => { closeSaveActions(); handleSaveAll(); }}><Save />{saveDetail}</button>
+        <button type="button" className={`${TOOLBAR_MENU_CLASS} disabled:cursor-not-allowed disabled:opacity-40`} disabled={!canSaveCurrentChain || isUploading} onClick={() => { closeSaveActions(); handleSaveAll(); }}><Save />{saveDetail}</button>
         <button type="button" className={`${TOOLBAR_MENU_CLASS} disabled:cursor-not-allowed disabled:opacity-40`} disabled={isUploading} onClick={() => { closeSaveActions(); handleFork(); }}><Copy />{forkLabel}</button>
     </div>;
     const executeLabCopy = async (selection: LabCopySelection) => {

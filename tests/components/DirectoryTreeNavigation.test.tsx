@@ -3,7 +3,6 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DIRECTORY_FAVORITES_ID, DirectoryTreeNavigation } from '../../components/DirectoryTreeNavigation';
-import { readAgentPage, operateAgentPage } from '../../services/agentWorkspace';
 
 beforeEach(() => {
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }));
@@ -21,29 +20,6 @@ const pickMobile = (value: string, name = '选择目录') => {
   fireEvent.click(openMobilePicker(name).getByRole('option', { name: (_, element) => element.getAttribute('data-value') === value }));
 };
 const mobileOptionValues = (name = '选择目录') => Array.from(openMobilePicker(name).getAllByRole('option')).map(option => option.getAttribute('data-value'));
-
-it('只读助手能展开真实共用目录并用手机目录选择浏览，不开放新建或编辑动作', async () => {
-  const p = props(), create = vi.fn();
-  const Browser = () => {
-    const [selectedId, setSelectedId] = React.useState('*');
-    return <main data-agent-view="list" className="agent-stage"><DirectoryTreeNavigation {...p} selectedId={selectedId} onSelect={id => { p.onSelect(id); setSelectedId(id); }} onCreate={create} /></main>;
-  };
-  render(<Browser />);
-  let page = readAgentPage({ query: '展开目录' });
-  await act(async () => { await operateAgentPage({ action: 'click', snapshotId: page.snapshotId, controlId: page.controls[0].id, permissionMode: 'read_only' }); });
-  expect(screen.getByRole('button', { name: '根 / 子项 / 末层' })).toBeTruthy(); expect(p.onSelect).not.toHaveBeenCalled();
-  page = readAgentPage({ query: '选择目录' });
-  await act(async () => { await operateAgentPage({ action: 'click', snapshotId: page.snapshotId, controlId: page.controls[0].id, permissionMode: 'read_only' }); });
-  page = readAgentPage({ query: '根 / 子项 / 末层' });
-  const leaf = page.controls.find(control => control.actions.includes('click') && control.label === '根 / 子项 / 末层' && control.role === 'option')
-    || page.controls.find(control => control.actions.includes('click') && control.label === '根 / 子项 / 末层');
-  expect(leaf).toBeTruthy();
-  await act(async () => { await operateAgentPage({ action: 'click', snapshotId: page.snapshotId, controlId: leaf!.id, permissionMode: 'read_only' }); });
-  expect(p.onSelect).toHaveBeenCalledWith('leaf');
-  page = readAgentPage({ query: '新建目录' });
-  await expect(operateAgentPage({ action: 'click', snapshotId: page.snapshotId, controlId: page.controls[0].id, permissionMode: 'read_only' })).rejects.toThrow('只读');
-  expect(create).not.toHaveBeenCalled();
-});
 
 it('手机直达模式：展开即打开选择面板，管理按钮在标题栏，选中后回调收起且无中间路径条', () => {
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: String(query).includes('max-width: 767px'), media: query, addEventListener() {}, removeEventListener() {} }));

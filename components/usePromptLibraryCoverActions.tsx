@@ -253,9 +253,9 @@ export function PromptLibraryCoverGenerationStatus({ chainId, generation, busy, 
       {label !== generation?.error && <span role="status" className="w-full">{t(label)}</span>}
       {generation?.error && <span role="alert" className="max-h-16 w-full overflow-y-auto break-words text-center text-red-600 dark:text-red-300">{t(generation.error)}</span>}
       {generation?.phase === 'save_failed' && <button type="button" className="mobile-touch min-h-11 px-2 font-semibold text-indigo-600 dark:text-indigo-300" onClick={() => { flushSync(() => setOpen(false)); void retryPromptLibraryCoverSave(chainId); }}>{t('重试写封面')}</button>}
-      {!busy && !hasCover && generation?.phase === 'failed' && generation.preview && <button type="button" data-agent-action="business" className="mobile-touch min-h-11 px-2 font-semibold text-indigo-600 dark:text-indigo-300" onClick={() => { flushSync(() => setOpen(false)); onRetryGenerate(); }}>{t('重新生成封面')}</button>}
-      {generation?.session?.awaiting && <button type="button" data-agent-action="business" className="mobile-touch min-h-11 px-2 underline" onClick={() => { flushSync(() => setOpen(false)); void manageGeneration(chainId, 'approve'); }}>{t('确认费用')}</button>}
-      {generation?.session?.state === 'paused' && <button type="button" data-agent-action="business" className="mobile-touch min-h-11 px-2 underline" onClick={() => { flushSync(() => setOpen(false)); void manageGeneration(chainId, 'resume'); }}>{t('继续')}</button>}
+      {!busy && !hasCover && generation?.phase === 'failed' && generation.preview && <button type="button" className="mobile-touch min-h-11 px-2 font-semibold text-indigo-600 dark:text-indigo-300" onClick={() => { flushSync(() => setOpen(false)); onRetryGenerate(); }}>{t('重新生成封面')}</button>}
+      {generation?.session?.awaiting && <button type="button" className="mobile-touch min-h-11 px-2 underline" onClick={() => { flushSync(() => setOpen(false)); void manageGeneration(chainId, 'approve'); }}>{t('确认费用')}</button>}
+      {generation?.session?.state === 'paused' && <button type="button" className="mobile-touch min-h-11 px-2 underline" onClick={() => { flushSync(() => setOpen(false)); void manageGeneration(chainId, 'resume'); }}>{t('继续')}</button>}
       {generation?.session && <button type="button" className="mobile-touch min-h-11 px-2 underline" disabled={generation.session.stopped} onClick={() => { flushSync(() => setOpen(false)); stopGenerationSeriesSession(generation.session!); }}>{t(generation.session.stopped ? '取消中…' : '取消')}</button>}
     </div></InteractionPopover></ImagePreviewPortal>}
   </div>;
@@ -267,7 +267,7 @@ export function PromptLibraryCoverGenerateButton({ hasCover, disabled, onClick }
   onClick: () => void;
 }) {
   const label = t(hasCover ? '重新生成封面' : '生成封面');
-  return <button type="button" data-card-action data-agent-action="business" disabled={disabled} aria-label={label} title={label}
+  return <button type="button" data-card-action disabled={disabled} aria-label={label} title={label}
     onClick={event => { event.stopPropagation(); onClick(); }}
     className={`hover-reveal-md inline-flex items-center justify-center ${IMAGE_CARD_ACTION_CLASS}`}>
     <span className="relative" aria-hidden="true">

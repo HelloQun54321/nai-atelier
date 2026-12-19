@@ -214,3 +214,25 @@ it('只有照片可用时仍可显示，不增加无封面情况，画师候选�
   apiGet.mockResolvedValue(result([photo, post(2, 'synthetic')]));
   expect((await settle(danbooruService.getCoverSet('synthetic', 'artist'))).candidates.map(item => item.id)).toEqual([1, 2]);
 });
+
+it('封面缓存持久化做防抖合并，定时或 pagehide 时才写入 localStorage', async () => {
+  const setItem = vi.spyOn(Storage.prototype, 'setItem');
+  try {
+    apiGet.mockImplementation(async path => {
+      const tag = new URL(path, 'http://localhost').searchParams.get('tags')!.split(' ')[0];
+      return result([post(1, tag)]);
+    });
+    const { danbooruService } = await import('../../services/danbooruService');
+    await danbooruService.getCoverSet('tag_a', 'artist');
+    await danbooruService.getCoverSet('tag_b', 'artist');
+    expect(setItem).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(setItem).toHaveBeenCalledTimes(1);
+    await danbooruService.getCoverSet('tag_c', 'artist');
+    expect(setItem).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(setItem).toHaveBeenCalledTimes(2);
+  } finally {
+    setItem.mockRestore();
+  }
+});

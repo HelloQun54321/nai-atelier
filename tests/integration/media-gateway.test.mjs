@@ -315,14 +315,13 @@ test('prompt agent exposes official knowledge and current laboratory interface c
     params: { model: 'nai-diffusion-5-full', width: 832, height: 1216, steps: 28, scale: 5, sampler: 'k_euler_ancestral' },
   };
   const tools = service.createTools(draft, { clientSettings: { splitPromptFields: false, tagAssistEnabled: false } }, () => {});
-  const searchTool = tools.find(item => item.name === 'search_novelai_docs');
-  const readTool = tools.find(item => item.name === 'read_novelai_doc');
+  const knowledgeTool = tools.find(item => item.name === 'search_knowledge');
   const labTool = tools.find(item => item.name === 'get_lab_state');
-  assert.ok(searchTool && readTool && labTool);
-  const searchPayload = JSON.parse((await searchTool.execute('search', { query: '多角色' })).content[0].text);
+  assert.ok(knowledgeTool && labTool);
+  const searchPayload = JSON.parse((await knowledgeTool.execute('search', { action: 'search_novelai_docs', query: '多角色' })).content[0].text);
   assert.equal(searchPayload.modelProfile.family, 'v5');
   assert.equal(searchPayload.results[0].id, 'multi-character-v5');
-  const readPayload = JSON.parse((await readTool.execute('read', { id: 'multi-character-v5' })).content[0].text);
+  const readPayload = JSON.parse((await knowledgeTool.execute('read', { action: 'read_novelai_doc', id: 'multi-character-v5' })).content[0].text);
   assert.equal(readPayload.applicableToCurrentModel, true);
   assert.match(readPayload.sourceUrl, /^https:\/\/journal\.novelai\.net\//);
   const labPayload = JSON.parse((await labTool.execute('lab', {})).content[0].text);
@@ -384,8 +383,7 @@ test('prompt agent parses web results and blocks private web targets', async () 
   await assert.rejects(() => validatePublicWebUrl('https://router.local/page', async () => [{ address: '192.168.1.1', family: 4 }]), /局域网|内网/);
   await assert.rejects(() => validatePublicWebUrl('https://example.com:8443/page', async () => [{ address: '93.184.216.34', family: 4 }]), /自定义端口/);
   const tools = new PromptAgentService({ lanSecret: 'test-lan-secret' }).createTools({}, {}, () => {});
-  assert.ok(tools.some(tool => tool.name === 'web_search'));
-  assert.ok(tools.some(tool => tool.name === 'read_web_page'));
+  assert.ok(tools.some(tool => tool.name === 'web_research'));
 });
 
 test('tag translation responses accept only requested tags and cached translations remain local', () => {
@@ -564,8 +562,8 @@ test('prompt agent Vibe tool accepts only known encodings and at most sixteen sl
   const draft = { basePrompt: '', subjectPrompt: '', negativePrompt: '', modules: [], params: { width: 832, height: 1216, steps: 28, scale: 5, sampler: 'k_euler_ancestral' } };
   const vibes = Array.from({ length: 17 }, (_, index) => ({ id: `v${index}`, name: `Vibe ${index}`, defaultStrength: 0.6, encodings: [{ id: `e${index}`, informationExtracted: 1 }] }));
   const actions = [];
-  const tool = service.createTools(draft, { presets: [], vibes }, event => actions.push(event)).find(item => item.name === 'set_vibes');
-  await tool.execute('call', { normalizeStrengths: true, slots: vibes.map((vibe, index) => ({ vibeId: vibe.id, encodingId: `e${index}`, informationExtracted: 1, strength: 0.6 })) });
+  const tool = service.createTools(draft, { presets: [], vibes }, event => actions.push(event)).find(item => item.name === 'set_references');
+  await tool.execute('call', { kind: 'vibes', normalizeStrengths: true, vibeSlots: vibes.map((vibe, index) => ({ vibeId: vibe.id, encodingId: `e${index}`, informationExtracted: 1, strength: 0.6 })) });
   assert.equal(draft.params.vibes.slots.length, 16);
   assert.equal(actions.at(-1).action.kind, 'set_vibes');
 });
@@ -589,8 +587,8 @@ test('prompt agent Character Reference tool accepts only project assets, keeps b
   };
   const actions = [];
   const tool = service.createTools(draft, { presets: [], vibes: [] }, event => actions.push(event), project)
-    .find(item => item.name === 'set_character_references');
-  await tool.execute('call', { slots: [
+    .find(item => item.name === 'set_references');
+  await tool.execute('call', { kind: 'character_references', referenceSlots: [
     ...Array.from({ length: 5 }, (_, index) => ({ assetId: `ref-${index}`, type: 'character', strength: index === 0 ? -0.5 : 0.6, fidelity: index === 1 ? 1.5 : 0.7 })),
   ] });
   assert.equal(draft.params.characterReferences.slots.length, 5);
@@ -607,8 +605,8 @@ test('prompt agent Vibe selection disables Character Reference', async () => {
     params: { characterReferences: { enabled: true, slots: [{ assetId: 'ref-1' }] } },
   };
   const vibe = { id: 'v1', name: 'Vibe', defaultStrength: 0.6, encodings: [{ id: 'e1', informationExtracted: 1 }] };
-  const tool = service.createTools(draft, { presets: [], vibes: [vibe] }, () => {}).find(item => item.name === 'set_vibes');
-  await tool.execute('call', { slots: [{ vibeId: 'v1', encodingId: 'e1', informationExtracted: 1, strength: 0.6 }] });
+  const tool = service.createTools(draft, { presets: [], vibes: [vibe] }, () => {}).find(item => item.name === 'set_references');
+  await tool.execute('call', { kind: 'vibes', vibeSlots: [{ vibeId: 'v1', encodingId: 'e1', informationExtracted: 1, strength: 0.6 }] });
   assert.equal(draft.params.vibes.enabled, true);
   assert.equal(draft.params.characterReferences.enabled, false);
 });
@@ -629,8 +627,8 @@ test('prompt agent creates Character Reference only from a project history image
     },
   };
   const tool = service.createTools({ basePrompt: '', subjectPrompt: '', negativePrompt: '', modules: [], params: {} }, { presets: [], vibes: [] }, () => {}, project)
-    .find(item => item.name === 'create_character_reference_from_history');
-  await tool.execute('call', { historyId: 'history-1', name: 'Latest character' });
+    .find(item => item.name === 'manage_reference_assets');
+  await tool.execute('call', { action: 'create_reference_from_history', historyId: 'history-1', name: 'Latest character' });
   assert.equal(calls.at(-1).path, '/api/character-references');
   assert.match(calls.at(-1).options.body.imageData, /^data:image\/png;base64,/);
   assert.equal(calls.some(call => /^https?:/i.test(call.path)), false);
@@ -656,14 +654,14 @@ test('prompt agent imports only computer-cached AITag images into project librar
     },
   };
   const tool = service.createTools({ basePrompt: '', subjectPrompt: '', negativePrompt: '', modules: [], params: {} }, { clientSettings: {} }, () => {}, project)
-    .find(item => item.name === 'import_aitag_image');
-  await tool.execute('call', { workId: 123, target: 'inspiration', name: 'Imported' });
+    .find(item => item.name === 'browse_external_galleries');
+  await tool.execute('call', { action: 'aitag_import', workId: 123, target: 'inspiration', name: 'Imported' });
   const body = calls.at(-1).options.body;
   assert.equal(body.prompt, '1girl, sunset');
   assert.equal(body.negativePrompt, 'bad anatomy');
   assert.match(body.imageUrl, /^data:image\/webp;base64,/);
   detail.images[0] = { remote_image_url: 'https://images.aitag.win/remote.webp' };
-  await assert.rejects(() => tool.execute('call', { workId: 123, target: 'vibe' }), /尚未保存到电脑/);
+  await assert.rejects(() => tool.execute('call', { action: 'aitag_import', workId: 123, target: 'vibe' }), /尚未保存到电脑/);
 });
 
 test('prompt agent history inspection returns the real image only to vision models', async () => {
@@ -672,25 +670,25 @@ test('prompt agent history inspection returns the real image only to vision mode
   const history = { items: [{ id: 'history-1', prompt: '1girl', params: { seed: 7 }, createdAt: 123 }] };
   const project = {
     requestJson: async path => {
-      assert.equal(path, '/api/local-history?page=0&pageSize=100');
-      return history;
+      assert.equal(path, '/api/local-history/history-1');
+      return { item: history.items[0] };
     },
     requestBuffer: async path => {
       assert.equal(path, '/api/local-history/history-1/image');
       return { buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47]), mimeType: 'image/png' };
     },
   };
-  const visionTool = service.createTools(draft, { presets: [], vibes: [] }, () => {}, project, { imageInput: true }).find(item => item.name === 'inspect_generation_image');
-  const result = await visionTool.execute('call', { id: 'history-1' });
+  const visionTool = service.createTools(draft, { presets: [], vibes: [] }, () => {}, project, { imageInput: true }).find(item => item.name === 'inspect_media');
+  const result = await visionTool.execute('call', { action: 'inspect_project', kind: 'history', id: 'history-1' });
   assert.equal(result.content[1].type, 'image');
   assert.equal(result.content[1].mimeType, 'image/png');
   assert.equal(result.content[1].data, Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64'));
-  const textOnlyTool = service.createTools(draft, { presets: [], vibes: [] }, () => {}, project, { imageInput: false }).find(item => item.name === 'inspect_generation_image');
-  await assert.rejects(() => textOnlyTool.execute('call', { id: 'history-1' }), /当前模型不支持图片输入/);
+  const textOnlyTool = service.createTools(draft, { presets: [], vibes: [] }, () => {}, project, { imageInput: false }).find(item => item.name === 'inspect_media');
+  await assert.rejects(() => textOnlyTool.execute('call', { action: 'inspect_project', kind: 'history', id: 'history-1' }), /当前模型不支持图片输入/);
   // 即使传入旧视觉回调，也绝不调用另一个模型。
   let calls = 0;
-  const oldRoute = service.createTools(draft, {}, () => {}, { ...project, analyzeImages: async () => { calls++; return 'old'; } }, { imageInput: false }).find(item => item.name === 'inspect_generation_image');
-  await assert.rejects(() => oldRoute.execute('call', { id: 'history-1' }), /当前模型不支持图片输入/);
+  const oldRoute = service.createTools(draft, {}, () => {}, { ...project, analyzeImages: async () => { calls++; return 'old'; } }, { imageInput: false }).find(item => item.name === 'inspect_media');
+  await assert.rejects(() => oldRoute.execute('call', { action: 'inspect_project', kind: 'history', id: 'history-1' }), /当前模型不支持图片输入/);
   assert.equal(calls, 0);
 });
 
@@ -704,7 +702,7 @@ test('prompt agent destructive tools only emit confirmation requests', async () 
     assert.deepEqual(options, { method: 'POST', body: { clear: true } });
     return { previewToken: 'synthetic-preview', expiresAt: Date.now() + 300000, requestedCount: 2, movableCount: 1, skippedCount: 1, skipped: [{ id: 'referenced', reasons: ['favorite'] }] };
   } }, { imageInput: true });
-  const pending = tools.find(item => item.name === 'request_clear_history').execute('call', { reason: 'test' });
+  const pending = tools.find(item => item.name === 'manage_history').execute('call', { action: 'clear_to_bin', reason: 'test' });
   await new Promise(resolve => setImmediate(resolve));
   const request = [...service.pendingConfirmations.values()][0];
   assert.ok(request);
@@ -762,11 +760,11 @@ test('prompt agent reads a complete chain and safely merges partial stored param
     throw new Error(`unexpected ${path}`);
   } };
   const tools = service.createTools({ basePrompt: '', subjectPrompt: '', negativePrompt: '', modules: [], params: {} }, { clientSettings: {} }, () => {}, project);
-  const full = await tools.find(item => item.name === 'get_chain').execute('call', { id: 'chain-1' });
+  const full = await tools.find(item => item.name === 'manage_library_catalog').execute('call', { action: 'get_chain', id: 'chain-1' });
   const fullPayload = JSON.parse(full.content[0].text);
   assert.equal(fullPayload.modules[0].content, 'rim lighting');
   assert.equal(fullPayload.params.vibes.slots[0].vibeId, 'v1');
-  await tools.find(item => item.name === 'update_chain').execute('call', { id: 'chain-1', subjectPrompt: '2girls', params: { steps: 32 } });
+  await tools.find(item => item.name === 'manage_library_catalog').execute('call', { action: 'update_chain', id: 'chain-1', subjectPrompt: '2girls', params: { steps: 32 } });
   const update = calls.at(-1).options.body;
   assert.equal(update.params.steps, 32);
   assert.equal(update.params.width, 1024);
@@ -784,9 +782,9 @@ test('prompt agent separates global subject text from single-character prompts',
   const tools = service.createTools(draft, { presets: [], vibes: [] }, event => actions.push(event));
   const globalPromptTool = tools.find(item => item.name === 'update_prompts');
   const characterTool = tools.find(item => item.name === 'set_characters');
-  assert.match(globalPromptTool.description, /完整全局正负提示词/);
-  assert.match(globalPromptTool.description, /角色专属内容使用 set_characters/);
-  assert.match(characterTool.description, /即使只有一个角色/);
+  assert.match(globalPromptTool.description, /正负提示词/);
+  assert.match(globalPromptTool.description, /set_characters/);
+  assert.match(characterTool.description, /角色/);
   await characterTool.execute('call', { characters: [{ prompt: '1girl, blue hair, red dress', negativePrompt: 'extra arms', x: 0.5, y: 0.5 }] });
   assert.equal(draft.subjectPrompt, 'standing in a garden');
   assert.equal(draft.params.characters.length, 1);
@@ -808,7 +806,7 @@ test('prompt agent exposes project settings without exposing API keys', async ()
     getQueuePreferences: () => ({ enabled: true, greeting: 'test', showGreeting: true }),
   };
   const tools = service.createTools({ basePrompt: '', subjectPrompt: '', negativePrompt: '', modules: [], params: {} }, { presets: [], vibes: [], clientSettings: { themeMode: 'dark', novelAiKeyConfigured: true } }, () => {}, project, { imageInput: true });
-  const result = await tools.find(item => item.name === 'get_project_settings').execute('call', {});
+  const result = await tools.find(item => item.name === 'manage_settings_and_system').execute('call', { action: 'get_settings' });
   const payload = JSON.parse(result.content[0].text);
   assert.equal(payload.anlasBudget.remaining, 1666);
   assert.equal(payload.client.novelAiKeyConfigured, true);

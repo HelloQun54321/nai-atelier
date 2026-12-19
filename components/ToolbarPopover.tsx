@@ -81,9 +81,9 @@ export function getToolbarPopoverPosition(anchor: { left: number; width: number;
   return { left, top, width, maxHeight: Math.max(0, above ? top - 12 : viewportHeight - top - 12), transformOrigin: `${originX}px ${above ? 'bottom' : 'top'}` };
 }
 
-const PopoverSurface: React.FC<{ title: string; position: ReturnType<typeof getToolbarPopoverPosition>; above?: boolean; compact?: boolean; zIndex?: number; onClose: () => void; children: React.ReactNode }> = ({ title, position, above, compact, zIndex, onClose, children }) => {
+const PopoverSurface: React.FC<{ title: string; position: ReturnType<typeof getToolbarPopoverPosition>; above?: boolean; compact?: boolean; initialFocus?: 'first' | 'container'; zIndex?: number; onClose: () => void; children: React.ReactNode }> = ({ title, position, above, compact, initialFocus = 'first', zIndex, onClose, children }) => {
   useLanguage();
-  const panelRef = useModalA11y<HTMLDivElement>(true);
+  const panelRef = useModalA11y<HTMLDivElement>(true, { initialFocus });
   useGlassRefraction(panelRef);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -92,7 +92,7 @@ const PopoverSurface: React.FC<{ title: string; position: ReturnType<typeof getT
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [onClose, panelRef]);
-  return <div ref={panelRef} role="dialog" aria-modal="true" aria-label={title} data-compact={compact || undefined} style={{ ...position, ...(zIndex !== undefined ? { zIndex: zIndex + 1 } : {}) }} className={`appearance-panel appearance-popover fixed z-[2101] -translate-x-1/2 ${above ? '-translate-y-full' : ''} overflow-y-auto overflow-x-hidden rounded-xl border border-gray-200 bg-white ${compact ? 'p-1.5' : 'p-4'} shadow-xl dark:border-gray-800 dark:bg-gray-900`}><div className="appearance-popover-content">{children}</div></div>;
+  return <div ref={panelRef} role="dialog" aria-modal="true" aria-label={title} data-compact={compact || undefined} style={{ ...position, ...(zIndex !== undefined ? { zIndex: zIndex + 1 } : {}) }} className={`appearance-panel appearance-popover fixed z-[2101] -translate-x-1/2 ${above ? '-translate-y-full' : ''} overflow-y-auto overflow-x-hidden rounded-xl border border-gray-200 bg-white outline-none focus:outline-none focus-visible:!outline-none ${compact ? 'p-1.5' : 'p-4'} shadow-xl dark:border-gray-800 dark:bg-gray-900`}><div className="appearance-popover-content">{children}</div></div>;
 };
 
 /** 桌面弹层以按钮为中心，并脱离工作区裁切和隔离层。 */
@@ -102,11 +102,12 @@ export const AnchoredToolbarPopover: React.FC<{
   width?: number;
   above?: boolean;
   compact?: boolean;
+  initialFocus?: 'first' | 'container';
   allowMobile?: boolean;
   zIndex?: number;
   onClose: () => void;
   children: React.ReactNode;
-}> = ({ anchorRef, title, width = 384, above = false, compact = false, allowMobile = false, zIndex, onClose, children }) => {
+}> = ({ anchorRef, title, width = 384, above = false, compact = false, initialFocus = 'first', allowMobile = false, zIndex, onClose, children }) => {
   useLanguage();
   const requestClose = useMobileHistoryLayer(allowMobile, onClose, 'anchored-popover');
   const [position, setPosition] = useState({ left: 0, top: 0, width: 0, maxHeight: 0, transformOrigin: 'center top' });
@@ -139,7 +140,7 @@ export const AnchoredToolbarPopover: React.FC<{
   }, [anchorRef, width, above, allowMobile, onClose]);
   return <ImagePreviewPortal>
     <div className="fixed inset-0 z-[2100]" style={{ zIndex }} onClick={requestClose} />
-    <PopoverSurface title={title} position={position} above={above} compact={compact} zIndex={zIndex} onClose={requestClose}>{children}</PopoverSurface>
+    <PopoverSurface title={title} position={position} above={above} compact={compact} initialFocus={initialFocus} zIndex={zIndex} onClose={requestClose}>{children}</PopoverSurface>
   </ImagePreviewPortal>;
 };
 
@@ -178,18 +179,20 @@ export const ToolbarPopover: React.FC<{
     window.addEventListener('resize', update);
     return () => window.removeEventListener('resize', update);
   }, [mobile, setOpen]);
-  const content = typeof children === 'function' ? children(close, mobile) : children;
   const countValue = typeof count === 'function' ? count(mobile) : count;
   const triggerActive = active ?? countValue > 0;
   const accessibleLabel = `${t(label)}${countValue > 0 ? ` ${countValue}` : ''}`;
+  // 仅在展开时计算弹层内容，避免列表页大量收起的筛选/设置弹层在父级重渲染时白做 React 工作。
   return <div ref={anchorRef} className={`flex-none ${className}`}>
-    {iconOnly ? <IconButton data-agent-action="browse" label={accessibleLabel} title={title} tone={iconTone} active={triggerActive} disabled={disabled} onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="dialog" className="relative">
+    {iconOnly ? <IconButton label={accessibleLabel} title={title} tone={iconTone} active={triggerActive} disabled={disabled} onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="dialog" className="relative">
       {icon}
       {countValue > 0 && <span aria-hidden="true" data-filter-count={countValue} className="pointer-events-none absolute -right-1 -top-1 flex min-w-4 items-center justify-center rounded-full bg-indigo-600 px-1 text-mini font-bold leading-4 text-white ring-2 ring-white tabular-nums dark:ring-gray-900">{countValue}</span>}
-    </IconButton> : <ToolbarButton data-agent-action="browse" disabled={disabled} active={triggerActive} onClick={() => setOpen(!open)} aria-label={accessibleLabel} aria-expanded={open} aria-haspopup="dialog" title={title} className="mobile-touch relative !px-2.5 md:!px-3">
+    </IconButton> : <ToolbarButton disabled={disabled} active={triggerActive} onClick={() => setOpen(!open)} aria-label={accessibleLabel} aria-expanded={open} aria-haspopup="dialog" title={title} className="mobile-touch relative !px-2.5 md:!px-3">
       {icon}<span className="toolbar-responsive-label hidden md:inline">{t(label)}</span>
       {countValue > 0 && <span aria-hidden="true" data-filter-count={countValue} className="pointer-events-none absolute -right-1 -top-1 flex min-w-4 items-center justify-center rounded-full bg-indigo-600 px-1 text-mini font-bold leading-4 text-white ring-2 ring-white tabular-nums dark:ring-gray-900">{countValue}</span>}
     </ToolbarButton>}
-    {open && (mobile ? <ImagePreviewPortal><MobileBottomSheet open title={title} zIndex={zIndex} onClose={close}>{content}</MobileBottomSheet></ImagePreviewPortal> : <AnchoredToolbarPopover anchorRef={anchorRef} title={title} width={width} above={above} compact={compact} zIndex={zIndex} onClose={close}>{content}</AnchoredToolbarPopover>)}
+    {open && (mobile
+      ? <ImagePreviewPortal><MobileBottomSheet open title={title} zIndex={zIndex} onClose={close}>{typeof children === 'function' ? children(close, mobile) : children}</MobileBottomSheet></ImagePreviewPortal>
+      : <AnchoredToolbarPopover anchorRef={anchorRef} title={title} width={width} above={above} compact={compact} zIndex={zIndex} onClose={close}>{typeof children === 'function' ? children(close, mobile) : children}</AnchoredToolbarPopover>)}
   </div>;
 };

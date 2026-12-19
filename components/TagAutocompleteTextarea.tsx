@@ -1790,7 +1790,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                     <span key={`unit:${item.id}`} className="relative inline-flex max-w-full items-start">
                       {unitLeadingSlot}
                       <div
-                        role="button" tabIndex={0} data-agent-interaction="double_click"
+                        role="button" tabIndex={0}
                         data-prompt-tag-unit="single"
                         data-warning-tag={warningReason ? 'true' : undefined}
                         title={warningReason}
@@ -1940,7 +1940,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                               executeDrop(event, { kind: 'group-member', groupId, beforeMemberIndex: before ? memberIndex : memberIndex + 1 });
                             }}
                             onDragEnd={endDrag}
-                            data-agent-interaction="double_click" aria-label={member.displayTag} onDoubleClick={event => { event.stopPropagation(); editTag(member); }}
+ aria-label={member.displayTag} onDoubleClick={event => { event.stopPropagation(); editTag(member); }}
                             className={`relative flex min-w-0 max-w-full flex-col px-2 py-1 ${memberDraggable ? 'cursor-grab active:cursor-grabbing' : ''} ${memberDragging ? 'opacity-40' : ''} ${catalogEntries.has(member.lookupTag) ? 'pr-7' : ''} ${memberIndex > 0 ? 'border-l border-gray-200 dark:border-gray-700' : ''}`}>
                             {memberIndex > 0 && !memberSlotActive && insertionSlot(memberSlotTarget, 'inner', t('插入提示词：位置 {0}', [memberSlotIndex + 1]))}
                             <span className={`min-w-0 max-w-full whitespace-pre-wrap font-mono text-micro [overflow-wrap:anywhere] ${memberTextTone}`} title={memberWarning ? `${member.displayTag} — ${memberWarning}` : member.displayTag}>

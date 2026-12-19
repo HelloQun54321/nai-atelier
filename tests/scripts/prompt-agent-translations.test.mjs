@@ -133,7 +133,7 @@ test('助手补译按20项分页，拒绝写入本轮提示词以外的词', asy
   }
 });
 
-for (const name of ['set_characters', 'set_prompt_modules']) {
+for (const name of ['set_characters', 'set_references']) {
   test(`${name} 修改也补齐未改动的全局负面词`, async () => {
     const root = createWorkspace('agent-translations-entry-');
     try {
@@ -143,7 +143,7 @@ for (const name of ['set_characters', 'set_prompt_modules']) {
       const call = translationTools(service, { basePrompt: 'existing global', negativePrompt: 'existing negative', modules: [], params: {} });
       const args = name === 'set_characters'
         ? { characters: [{ id: 'c', prompt: 'new character', negativePrompt: 'new negative' }] }
-        : { modules: [{ name: '模块', content: 'new module', isActive: true, position: 'post' }] };
+        : { kind: 'modules', modules: [{ name: '模块', content: 'new module', isActive: true, position: 'post' }] };
       const hint = translationHint(await call(name, args));
       assert.deepEqual([...hint.missingTags].sort(), ['existing global', 'existing negative', ...(name === 'set_characters' ? ['new character', 'new negative'] : ['new module'])].sort());
     } finally {
@@ -188,13 +188,13 @@ for (const library of [false, true]) {
         return { item: structuredClone(current) };
       } };
       const call = translationTools(service, { params: {} }, [], project);
-      const created = await call(library ? 'create_prompt_library_item' : 'create_chain', library
-        ? { name: '素材', prompt: 'old positive', negativePrompt: 'old negative', purposes: [] }
-        : { type: 'style', name: '素材', basePrompt: 'old positive', subjectPrompt: 'old subject', negativePrompt: 'old negative' });
+      const created = await call(library ? 'manage_prompt_library' : 'manage_library_catalog', library
+        ? { action: 'create', name: '素材', prompt: 'old positive', negativePrompt: 'old negative', purposes: [] }
+        : { action: 'create_chain', type: 'style', name: '素材', basePrompt: 'old positive', subjectPrompt: 'old subject', negativePrompt: 'old negative' });
       assert.deepEqual(translationHint(created).missingTags.sort(), ['old positive', 'old negative', ...(!library ? ['old subject'] : [])].sort());
-      const updated = await call(library ? 'update_prompt_library_item' : 'update_chain', { id: current.id, negativePrompt: 'new negative' });
+      const updated = await call(library ? 'manage_prompt_library' : 'manage_library_catalog', { action: library ? 'update' : 'update_chain', id: current.id, negativePrompt: 'new negative' });
       assert.deepEqual(translationHint(updated).missingTags.sort(), ['old positive', 'new negative', ...(!library ? ['old subject'] : [])].sort());
-      assert.equal(translationHint(await call(library ? 'update_prompt_library_item' : 'update_chain', { id: current.id, name: '改名' })), undefined);
+      assert.equal(translationHint(await call(library ? 'manage_prompt_library' : 'manage_library_catalog', { action: library ? 'update' : 'update_chain', id: current.id, name: '改名' })), undefined);
     } finally {
       removeWorkspace(root);
     }
@@ -225,41 +225,4 @@ test('词库不可用仍能补译长Tag，后续草稿修改清除已删除的�
   } finally {
     removeWorkspace(root);
   }
-});
-
-test('页面提交同步草稿后补齐完整提示词，纯浏览和未提交编辑不触发', async () => {
-  const root = createWorkspace('agent-translations-page-');
-  try {
-    const service = new PromptAgentService({ lanSecret: 'synthetic', configFile: root });
-    await service.init();
-    let queries = 0;
-    service.searchTags = async () => { queries++; return []; };
-    const draft = { basePrompt: 'user original', negativePrompt: 'global negative', modules: [], target: { chainId: 'same', mode: 'text-to-image', fingerprint: 'before' }, params: { characters: [{ id: 'c', prompt: 'character original', negativePrompt: 'old negative' }] } };
-    const call = translationTools(service, draft, [], { requestUI: async operation => {
-      // 与协调器约定一致：页面提交先同步完整草稿，再交付页面回执。
-      if (operation.action === 'press' && operation.key === 'Enter') {
-        draft.basePrompt = 'user original, added tag';
-        draft.params.characters[0].negativePrompt = 'old negative, added negative';
-        draft.target.fingerprint = 'after-text-edit';
-      }
-      if (operation.action === 'click' && operation.controlId === 'other-work') { draft.target.chainId = 'other'; draft.basePrompt = 'other work tag'; }
-      if (operation.action === 'click' && operation.controlId === 'other-mode') { draft.target.mode = 'inpaint'; draft.basePrompt = 'other mode tag'; }
-      return { snapshotId: 'synthetic-page', view: 'playground', title: '实验室', capturedAt: 1, commands: [], controls: [], totalControls: 0, text: '', viewport: { width: 1200, height: 800 }, scroll: { top: 0, left: 0, height: 800, clientHeight: 800 } };
-    } });
-    for (const args of [{ action: 'double_click', controlId: 'tag' }, { action: 'fill', controlId: 'tag', value: 'added tag' }, { action: 'scroll', direction: 'down' }]) {
-      assert.equal(translationHint(await call('operate_current_page', { snapshotId: 'synthetic-page', ...args })), undefined);
-    }
-    assert.equal(queries, 0);
-    const receipt = await call('operate_current_page', { action: 'press', snapshotId: 'synthetic-page', controlId: 'tag', key: 'Enter' });
-    const hint = translationHint(receipt);
-    assert.deepEqual(hint.missingTags.sort(), ['user original', 'added tag', 'global negative', 'character original', 'old negative', 'added negative'].sort());
-    assert.equal(receipt.content.some(block => block.text?.includes('"staged":true')), false);
-    assert.equal(JSON.parse(receipt.content[0].text).snapshotId, 'synthetic-page');
-    const saved = translationHint(await call('save_tag_translations', { items: hint.missingTags.map(tag => ({ tag, chinese: `译文：${tag}` })) }));
-    assert.equal(saved.remaining, 0);
-    assert.equal(service.lookupTagTranslations(['added negative'])[0].chinese, '译文：added negative');
-    const queryCount = queries;
-    for (const controlId of ['other-work', 'other-mode']) assert.equal(translationHint(await call('operate_current_page', { action: 'click', snapshotId: 'synthetic-page', controlId })), undefined);
-    assert.equal(queries, queryCount, '切换作品或模式只同步现场，不把另一份正文当作本次编辑');
-  } finally { removeWorkspace(root); }
 });

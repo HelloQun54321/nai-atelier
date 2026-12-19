@@ -10,7 +10,7 @@ import { PromptAgentAction, PromptAgentDraft } from '../types';
 import { parseErrorResponse } from './api';
 import { isAgentImagePath } from './agentMedia';
 import { agentConnectionEndpoint } from './agentConnection.mjs';
-import { getAgentPageClientId, type AgentPageOperation } from './agentWorkspace';
+import { getAgentPageClientId, type AgentClientOperation } from './agentCommands';
 import { stableOperationId } from './operationId';
 import type { PromptLibraryTreeState } from './promptLibraryDirectories';
 import { getLanguage } from './i18n';
@@ -319,7 +319,7 @@ export interface PromptAgentHistoryMessage {
   tools?: Array<{ id: string; name: string; args?: unknown; result?: unknown; state: 'running' | 'done' | 'error' | 'interrupted' }>;
 }
 
-export interface AgentPageRequest { requestId: string; operation: AgentPageOperation; clientId?: string; expiresAt?: number; claimId?: string }
+export interface AgentPageRequest { requestId: string; operation: AgentClientOperation; clientId?: string; expiresAt?: number; claimId?: string }
 export interface AgentUserQuestion { id: string; prompt: string; options: Array<{ id: string; label: string; description?: string }> }
 export interface AgentQuestionRequest { requestId: string; runId: string; questions: AgentUserQuestion[] }
 export interface AgentQuestionAnswer { questionId: string; optionId?: string; customText?: string; label?: string }

@@ -46,10 +46,38 @@ export const isQueueCancelledError = (error: unknown): boolean => {
 /** 401 时按结构化 code 通知全局 LAN 解锁流程。 */
 export const notifyLanAccessRequired = (res: Response) => {
   if (res.status !== 401 || typeof window === 'undefined') return;
+  clearEtagCache();
   void res.clone().json().then(payload => {
     const code = (payload as Record<string, unknown> | null)?.code;
     if (code === 'LAN_ACCESS_REQUIRED') window.dispatchEvent(new CustomEvent('nai-lan-access-required'));
   }).catch(() => { /* 非 JSON 的 401 响应体无需处理。 */ });
+};
+
+const ETAG_CACHE_MAX_ENTRIES = 16;
+const etagCache = new Map<string, { etag: string; data: unknown }>();
+
+/** 清理客户端内存 ETag 缓存（可按路径前缀清理；鉴权失效时全清）。 */
+const clearEtagCache = (endpointPrefix?: string) => {
+  if (!endpointPrefix) {
+    etagCache.clear();
+    return;
+  }
+  for (const key of etagCache.keys()) {
+    const sep = key.indexOf('\0');
+    const endpoint = sep >= 0 ? key.slice(sep + 1) : key;
+    if (endpoint.startsWith(endpointPrefix)) etagCache.delete(key);
+  }
+};
+
+const cloneCachedPayload = <T>(data: T): T => (Array.isArray(data) ? [...data] as T : data);
+
+const setEtagCacheEntry = (key: string, etag: string, data: unknown) => {
+  if (etagCache.has(key)) etagCache.delete(key);
+  else if (etagCache.size >= ETAG_CACHE_MAX_ENTRIES) {
+    const oldest = etagCache.keys().next().value;
+    if (oldest !== undefined) etagCache.delete(oldest);
+  }
+  etagCache.set(key, { etag, data });
 };
 
 const handleResponse = async (res: Response) => {
@@ -145,6 +173,42 @@ export const api = {
     });
     return handleResponse(res);
   },
+
+  /** 带内存 ETag / If-None-Match 的条件 GET：命中 304 时零字节复用已解析结果。 */
+  getWithEtag: async (endpoint: string, options: { cache?: RequestCache; signal?: AbortSignal; scope?: string } = {}) => {
+    const cacheKey = options.scope ? `${options.scope}\0${endpoint}` : endpoint;
+    const cached = etagCache.get(cacheKey);
+    const extraHeaders = cached ? { 'If-None-Match': cached.etag } : undefined;
+    const res = await fetch(`${API_BASE}${endpoint}`, {
+      headers: getHeaders(extraHeaders),
+      cache: options.cache || 'no-store',
+      signal: options.signal,
+    });
+    if (res.status === 304) {
+      const latest = etagCache.get(cacheKey);
+      if (latest) {
+        // 命中后移至 Map 尾部，维持 LRU 顺序。
+        setEtagCacheEntry(cacheKey, latest.etag, latest.data);
+        return cloneCachedPayload(latest.data);
+      }
+      // 在途期间缓存被清理或淘汰，自动退回无条件读取一次。
+      const fallback = await fetch(`${API_BASE}${endpoint}`, {
+        headers: getHeaders(),
+        cache: options.cache || 'no-store',
+        signal: options.signal,
+      });
+      const fallbackEtag = fallback.headers.get('ETag');
+      const fallbackData = await handleResponse(fallback);
+      if (fallbackEtag) setEtagCacheEntry(cacheKey, fallbackEtag, fallbackData);
+      return cloneCachedPayload(fallbackData);
+    }
+    const etag = res.headers.get('ETag');
+    const data = await handleResponse(res);
+    if (etag) setEtagCacheEntry(cacheKey, etag, data);
+    return cloneCachedPayload(data);
+  },
+
+  clearEtagCache,
 
   post: async (endpoint: string, data: any) => {
     const res = await fetch(`${API_BASE}${endpoint}`, {

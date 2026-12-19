@@ -1,11 +1,12 @@
 import { PromptLibraryCaptureButton } from './PromptLibraryAccess';
 import { useGalleryFrostedCaption } from '../services/appearancePreferences';
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { BookOpen, ChevronLeft, ChevronRight, Copy, FlaskConical, FolderTree, Heart, ImagePlus, Layers, LoaderCircle, SaveAll, SquareArrowOutUpRight } from 'lucide-react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { BookOpen, ChevronLeft, ChevronRight, Copy, FlaskConical, FolderTree, Globe, Heart, ImagePlus, Layers, Library, LoaderCircle, SaveAll, SquareArrowOutUpRight } from 'lucide-react';
 import { t, useLanguage } from '../services/i18n';
 import type { User, ImageEditOperation, PromptChain } from '../types';
 import { IMPORT_SESSION_KEY, type BaseImageImport, type PromptFragmentImport } from '../services/metadataService';
-import { codexCharactersToParams, codexEntryMatches, codexPromptImport, loadCodexBook, loadCodexBootstrap, loadCodexCommunity, readCodexImageFile, readCodexImageMetadata, resolveCodexPagePrompts, type CodexBootstrap, type CodexEntry, type CodexImageMetadata, type CodexResult } from '../services/codexService';
+import { CODEX_BOOK_PREFIX, buildCodexDirectoryTree, codexCharactersToParams, codexEntryMatches, codexEntryMatchesDirectory, codexPromptImport, filterCodexDirectoryTree, loadCodexBook, loadCodexBootstrap, loadCodexCommunity, readCodexImageFile, readCodexImageMetadata, resolveCodexPagePrompts, type CodexBook, type CodexBootstrap, type CodexEntry, type CodexImageMetadata, type CodexResult } from '../services/codexService';
+import { DirectoryTreeNavigation } from './DirectoryTreeNavigation';
 import { collectionRevision, collectionTargetActive, collectionTargetComplete, subscribeCollection, type CollectionImage, type CollectionTarget } from '../services/collectionFavorites';
 import { useNavigateAfterSave } from '../services/externalSavePreference';
 import { mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
@@ -33,8 +34,17 @@ import { PressRevealSurface } from './PressRevealSurface';
 
 type Mode = 'books' | 'community';
 type Filters = { query: string; scope: 'book' | 'all'; path: string; category: string; rating: string; images: string; favorite: boolean; update: string; sort: string };
+const EMPTY_ENTRIES: CodexEntry[] = [];
 const defaults = (): Filters => ({ query: '', scope: 'book', path: '', category: '', rating: 'all', images: 'all', favorite: false, update: '', sort: 'default' });
 const savedBook = () => { try { return localStorage.getItem('nai-codex-book') || ''; } catch { return ''; } };
+const readCodexDirectoryExpanded = () => {
+  try {
+    const saved = localStorage.getItem('nai-codex-directory-expanded');
+    if (saved === 'true' || saved === 'false') return saved === 'true';
+  } catch { /* 本地偏好不可读时回退按视口默认。 */ }
+  return typeof window !== 'undefined' ? window.innerWidth >= 768 : true;
+};
+const BOOK_VOLUME_ORDER = ['codex', 'string', 'composition', 'pack'] as const;
 const bookKinds: Record<string, string> = { codex: '法典', string: '画师／画风', composition: '构图／服装／场景', pack: '精选图包' };
 
 export function codexCollectionImage(entry: CodexEntry, page: number): CollectionImage {
@@ -52,6 +62,21 @@ export function codexCollectionImage(entry: CodexEntry, page: number): Collectio
 const groupTarget = (entry: CodexEntry): CollectionTarget => ({ ...codexCollectionImage(entry, entry.coverIndex), groupSize: entry.images.length,
   getGroup: async () => entry.images.map((_, page) => codexCollectionImage(entry, page)),
 });
+// 筛选与卡片局部收藏态判定只读取来源标识与图片 URL，避免逐卡解析提示词并分配完整分析对象。
+const codexTargetStub = (entry: CodexEntry, page: number): CollectionImage => {
+  const image = entry.images[page];
+  return {
+    imageUrl: image.originalUrl || image.url,
+    sourceType: entry.source,
+    sourceId: entry.source === 'codex' ? `${entry.bookId}:${entry.id}` : entry.id,
+    imageId: image.id,
+  };
+};
+const codexGroupTargetStub = (entry: CodexEntry): CollectionTarget => ({
+  ...codexTargetStub(entry, entry.coverIndex),
+  groupSize: entry.images.length,
+  getGroup: async () => entry.images.map((_, page) => codexCollectionImage(entry, page)),
+});
 
 const COVER_ERROR_RE = /Failed to fetch and store external image|外链响应不是支持的|封面不是支持的|保存封面失败|封面地址无效|封面必须是|本地封面|外链图片|读取 AITag 封面失败/;
 const hasImportableContent = (value?: PromptFragmentImport) => Boolean(
@@ -60,6 +85,51 @@ const hasImportableContent = (value?: PromptFragmentImport) => Boolean(
 );
 
 const getCodexEntryKey = (entry: CodexEntry) => entry.key;
+
+/** 法典卡片（React.memo）：回调由父级 ref 稳定持有，详情开关/单图加载/搜索不重渲染无关卡片。 */
+const CodexCard = React.memo(function CodexCard({
+  entry,
+  measuredRatio,
+  isSelected,
+  dimmed,
+  frostedCaption,
+  masonry,
+  mode,
+  scopeAll,
+  partial,
+  notify,
+  onOpen,
+  onImageRatio,
+}: {
+  entry: CodexEntry;
+  measuredRatio?: number;
+  isSelected: boolean;
+  dimmed: boolean;
+  frostedCaption: boolean;
+  masonry: boolean;
+  mode: Mode;
+  scopeAll: boolean;
+  partial: boolean;
+  notify: (message: string, type?: 'success' | 'error') => void;
+  onOpen: (entry: CodexEntry) => void;
+  onImageRatio: (key: string, width: number, height: number) => void;
+}) {
+  const image = entry.images[entry.coverIndex];
+  const imageRatio = image ? measuredRatio || (image.width && image.height ? image.width / image.height : 0.75) : 0.75;
+  const favorite = useMemo(() => (image ? groupTarget(entry) : undefined), [entry, image]);
+  return (
+    <MediaCardShell pressReveal data-gallery-work-id={entry.key} data-safe-mode-work="true" selected={isSelected} className={`mobile-gallery-item ${image ? 'gallery-image-card' : ''} group relative flex-col ${dimmed ? 'brightness-[.7]' : ''}`}>
+      <button type="button" onClick={() => onOpen(entry)} className={`block w-full text-left ${image ? 'gallery-card-visual' : ''}`}>
+        {image ? <div className="appearance-media mobile-gallery-frame relative aspect-[3/4] overflow-hidden bg-gray-200 dark:bg-gray-800" style={{ '--mobile-image-ratio': `${imageRatio}` } as React.CSSProperties}>
+          <SmartImage src={image.url} alt={entry.title} className={masonry && !measuredRatio ? 'h-full w-full object-contain' : undefined} onLoad={event => onImageRatio(entry.key, event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)} />
+          {!frostedCaption && (entry.images.length > 1 || partial) && <span className="absolute bottom-2 right-2 rounded-full bg-black/60 px-2 py-1 text-micro text-white">{partial ? `${t('部分已收藏')} · ` : ''}{t('{0}页', [entry.images.length])}</span>}
+        </div> : <div className="appearance-group max-h-40 overflow-hidden bg-gray-50 p-3 text-xs leading-relaxed text-gray-500 dark:bg-gray-950">{entry.prompt || entry.characters.map(character => character.prompt).join('\n') || entry.note}</div>}
+        <div className={`p-2.5 ${image ? 'gallery-card-caption' : ''}`}>{frostedCaption && image && (entry.images.length > 1 || partial) && <span className="gallery-card-meta mb-1 block text-micro">{partial ? `${t('部分已收藏')} · ` : ''}{t('{0}页', [entry.images.length])}</span>}<p data-safe-mode-title="true" className="truncate text-xs font-bold">{entry.title}</p><p className="gallery-card-meta mt-1 truncate text-micro text-gray-500">{mode === 'books' ? [scopeAll && entry.bookTitle, entry.path.join(' / ') || (!scopeAll && entry.bookTitle)].filter(Boolean).join(' · ') : entry.author || entry.path.join(' / ')}</p></div>
+      </button>
+      {image && favorite && <ImageShareOverlay imageUrl={getMobileOriginalUrl(image.originalUrl || image.url)} filename={`${entry.id}.png`} favorite={favorite} notify={notify} />}
+    </MediaCardShell>
+  );
+});
 
 export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: boolean; currentUser: User; notify: (message: string, type?: 'success' | 'error') => void; onNavigateToPlayground: () => void; onCreateArtistChain: (chain: PromptChain, options?: { openEditor?: boolean }) => Promise<void>; onNavigateToChains?: () => void }> = ({ active, selectionFocusEnabled = true, currentUser, notify, onNavigateToPlayground, onCreateArtistChain, onNavigateToChains }) => {
   const [imageRatios, updateImageRatio] = useImageRatios('codex');
@@ -89,6 +159,11 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
   const [reading, setReading] = useState(false);
   const [bookSearch, setBookSearch] = useState('');
   const [directorySearch, setDirectorySearch] = useState('');
+  const [directoryExpanded, setDirectoryExpanded] = useState(readCodexDirectoryExpanded);
+  const setDirectoryOpen = (next: boolean) => setDirectoryExpanded(() => {
+    try { localStorage.setItem('nai-codex-directory-expanded', String(next)); } catch { /* 存储受限时仍可切换。 */ }
+    return next;
+  });
   const bootstrapRefresh = useRef(0);
   const contentRefresh = useRef(0);
   const requestRevision = useRef(0);
@@ -99,6 +174,9 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
   const display = useMobileImageDisplayPreferences('codex');
   const columns = useMasonryColumnCount(display, undefined, galleryRef, undefined, false, Boolean(selectedKeys[mode]));
   const filter = filters[mode];
+  const deferredQuery = useDeferredValue(filter.query);
+  const deferredBookSearch = useDeferredValue(bookSearch);
+  const deferredDirectorySearch = useDeferredValue(directorySearch);
   const result = data[mode];
   useEffect(() => {
     const message = error || result?.error || boot?.error || '';
@@ -106,7 +184,7 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
     alertedError.current = message;
     alertDialog(message);
   }, [error, result?.error, boot?.error, alertDialog]);
-  const entries = result?.entries || [];
+  const entries = result?.entries ?? EMPTY_ENTRIES;
   const selectedKey = selectedKeys[mode];
   const selected = entries.find(entry => entry.key === selectedKey);
   const page = pages[mode];
@@ -182,32 +260,91 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
     setMode('books');
     if (id === bookId && filters.books.scope === 'book') return;
     setBookId(id);
+    setDirectorySearch('');
     try { localStorage.setItem('nai-codex-book', id); } catch { /* 浏览偏好不影响读取。 */ }
     changeFilter({ scope: 'book', path: '', update: '' }, 'books');
     setData(current => ({ ...current, books: undefined }));
   };
-  const paths = useMemo(() => [...new Set(entries.flatMap(entry => entry.path.map((_, i) => entry.path.slice(0, i + 1).join('/'))))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), [entries]);
+  const groupByBook = mode === 'books' && filter.scope === 'all';
+  const directoryTree = useMemo(
+    () => buildCodexDirectoryTree(entries, { groupByBook, community: mode === 'community' }),
+    [entries, groupByBook, mode],
+  );
+  const visibleDirectoryNodes = useMemo(
+    () => filterCodexDirectoryTree(directoryTree.nodes, deferredDirectorySearch),
+    [directoryTree.nodes, deferredDirectorySearch],
+  );
+  const directoryById = useMemo(
+    () => new Map(directoryTree.nodes.map(node => [node.id, node])),
+    [directoryTree.nodes],
+  );
   const updates = useMemo(() => [...new Set(entries.flatMap(entry => entry.updates))].sort((a, b) => b.localeCompare(a, undefined, { numeric: true })), [entries]);
-  const categories = useMemo(() => [...new Set(entries.flatMap(entry => entry.path))], [entries]);
   const filtered = useMemo(() => {
-    const matched = entries.filter(entry => codexEntryMatches(entry, filter.query)
-      && (!filter.path || entry.path.join('/').startsWith(`${filter.path}/`) || entry.path.join('/') === filter.path)
-      && (!filter.category || entry.path.includes(filter.category))
+    const matched = entries.filter(entry => codexEntryMatches(entry, deferredQuery)
+      && (mode === 'books'
+        ? codexEntryMatchesDirectory(entry, filter.path, groupByBook)
+        : (!filter.category || (filter.category === '#unclassified' ? entry.path.length === 0 : entry.path.includes(filter.category))))
       && (filter.rating === 'all' || (filter.rating === 'normal' ? !entry.nsfw && !entry.r18g : filter.rating === 'r18g' ? entry.r18g : entry.nsfw && !entry.r18g))
       && (filter.images === 'all' || (filter.images === 'original' ? entry.images.some(image => image.originalUrl) : filter.images === 'none' ? !entry.images.length : entry.images.length > 0))
       && (!filter.update || (filter.update === 'latest' ? entry.isNew || entry.updates.includes(updates[0]) : entry.updates.includes(filter.update)))
-      && (!filter.favorite || entry.images.some((_, i) => collectionTargetActive(codexCollectionImage(entry, i)))));
+      && (!filter.favorite || entry.images.some((_, i) => collectionTargetActive(codexTargetStub(entry, i)))));
     if (filter.sort === 'name') matched.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
     if (filter.sort === 'new' || (mode === 'community' && filter.sort === 'default')) matched.sort((a, b) => b.createdAt - a.createdAt);
     if (filter.sort === 'likes') matched.sort((a, b) => b.likeCount - a.likeCount);
     return matched;
-  }, [entries, filter, updates, favoritesVersion, mode]);
-  const filterCount = [filter.category, filter.update, filter.favorite, filter.rating !== 'all', filter.images !== 'all', filter.sort !== 'default'].filter(Boolean).length;
+  }, [entries, deferredQuery, filter.path, filter.category, filter.rating, filter.images, filter.update, filter.favorite, filter.sort, updates, favoritesVersion, mode, groupByBook]);
+  const filterCount = [filter.update, filter.favorite, filter.rating !== 'all', filter.images !== 'all', filter.sort !== 'default'].filter(Boolean).length;
   useGalleryLoadMore(scrollRef, loadMoreRef, active && !loading && filtered.length > visibleLimit,
     () => setVisibleLimit(value => value + 120), '600px 0px', visibleLimit);
-  const hasFilters = Boolean(filter.query || filter.path || filterCount);
+  const activeDirectorySelection = mode === 'books' ? filter.path : filter.category;
+  const activeDirectoryNode = activeDirectorySelection && activeDirectorySelection !== '#unclassified' ? directoryById.get(activeDirectorySelection) : undefined;
+  const activeDirectoryLabel = activeDirectorySelection === '#unclassified'
+    ? t('未归类')
+    : activeDirectoryNode?.name || (activeDirectorySelection ? activeDirectorySelection.replace(CODEX_BOOK_PREFIX, '').split('/').at(-1) || '' : '');
+  const activeDirectoryFullPath = useMemo(() => {
+    if (!activeDirectorySelection) return '';
+    if (activeDirectorySelection === '#unclassified') return t('未归类');
+    const segments: string[] = [];
+    let current = directoryById.get(activeDirectorySelection);
+    while (current) {
+      segments.push(current.name);
+      current = current.parentId ? directoryById.get(current.parentId) : undefined;
+    }
+    return segments.length ? segments.reverse().join(' / ') : activeDirectorySelection.replace(CODEX_BOOK_PREFIX, '');
+  }, [activeDirectorySelection, directoryById]);
+  const hasFilters = Boolean(filter.query || activeDirectorySelection || filterCount);
   const clearFilters = () => changeFilter({ ...defaults(), scope: filter.scope });
-  const sourceLabel = mode === 'community' ? t('共创广场') : filter.scope === 'all' ? t('全部书目') : boot?.books.find(book => book.id === bookId)?.title || t('选择书目');
+  const activeBook = mode === 'books' && filter.scope === 'book' ? boot?.books.find(book => book.id === bookId) : undefined;
+  const sourceLabel = mode === 'community' ? t('共创广场') : filter.scope === 'all' ? t('全部书目') : activeBook?.title || t('选择书目');
+  const bookVolumes = useMemo(() => {
+    const query = deferredBookSearch.trim().toLocaleLowerCase();
+    const matchedBooks = (boot?.books || []).filter(book => {
+      if (!query) return true;
+      const contributorText = (book.contributors || []).map(item => `${item.name} ${item.role}`).join(' ');
+      return [book.title, book.author, book.source || '', contributorText, bookKinds[book.type] || '', book.nsfw ? 'nsfw 成人' : '', book.hasOriginal ? '原图 original' : '']
+        .join(' ').toLocaleLowerCase().includes(query);
+    });
+    const grouped = new Map<string, CodexBook[]>();
+    for (const book of matchedBooks) {
+      const key = bookKinds[book.type] ? book.type : 'codex';
+      const bucket = grouped.get(key) || [];
+      bucket.push(book);
+      grouped.set(key, bucket);
+    }
+    return BOOK_VOLUME_ORDER
+      .filter(kind => grouped.has(kind))
+      .map(kind => {
+        const items = grouped.get(kind)!;
+        const total = items.reduce((sum, item) => sum + item.entryCount, 0);
+        return { kind, label: bookKinds[kind], items, total };
+      });
+  }, [boot?.books, deferredBookSearch]);
+  const selectedTreeId = !activeDirectorySelection ? '*' : activeDirectorySelection === '#unclassified' ? '' : activeDirectorySelection;
+  const handleDirectorySelect = (id: string) => {
+    const nextValue = id === '*' ? '' : id === '' ? '#unclassified' : id;
+    if (mode === 'books') changeFilter({ path: nextValue });
+    else changeFilter({ category: nextValue });
+  };
   const copy = async (text: string) => { try { await navigator.clipboard.writeText(text); notify(t('已复制提示词')); } catch { notify(t('无法复制，请手动选择文本'), 'error'); } };
   const applyImport = () => {
     if (!importValue || !canImport || reading) return;
@@ -352,53 +489,141 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
     <div className="px-3 pb-2.5"><PromptLibraryCaptureButton text={text} /><pre className={`max-h-28 overflow-auto custom-scrollbar whitespace-pre-wrap break-words text-xs leading-relaxed text-gray-700 dark:text-gray-300 ${mono ? 'font-mono' : 'font-sans'}`}>{text}</pre></div>
   </details> : null;
   const frostedCaption = useGalleryFrostedCaption();
+  const imageRatiosRef = useRef(imageRatios);
+  imageRatiosRef.current = imageRatios;
   const estimateHeight = useCallback((entry: CodexEntry, width: number) => {
     const image = entry.images[entry.coverIndex];
-    const ratio = image ? imageRatios[entry.key] || (image.width && image.height ? image.width / image.height : 0.75) : 0.75;
+    const ratio = image ? imageRatiosRef.current[entry.key] || (image.width && image.height ? image.width / image.height : 0.75) : 0.75;
     return image ? width / ratio + (frostedCaption ? 2 : 55) : 160;
-  }, [frostedCaption, imageRatios]);
-  const renderCard = (entry: CodexEntry) => {
-    const image = entry.images[entry.coverIndex];
-    const partial = image && !collectionTargetComplete(groupTarget(entry)) && entry.images.some((_, i) => collectionTargetActive(codexCollectionImage(entry, i)));
-    const imageRatio = image ? imageRatios[entry.key] || (image.width && image.height ? image.width / image.height : 0.75) : 0.75;
-    return <MediaCardShell pressReveal key={entry.key} data-gallery-work-id={entry.key} data-safe-mode-work="true" selected={selectedKey === entry.key} className={`mobile-gallery-item ${image ? 'gallery-image-card' : ''} group relative flex-col ${selectionFocusEnabled && selectedKey && selectedKey !== entry.key ? 'brightness-[.7]' : ''}`}>
-      <button data-agent-action="browse" type="button" onClick={() => { anchor.prepareSelection(entry.key); setSelectedKeys(current => ({ ...current, [mode]: entry.key })); setPages(current => ({ ...current, [mode]: entry.coverIndex })); }} className={`block w-full text-left ${image ? 'gallery-card-visual' : ''}`}>
-        {image ? <div className="appearance-media mobile-gallery-frame relative aspect-[3/4] overflow-hidden bg-gray-200 dark:bg-gray-800" style={{ '--mobile-image-ratio': `${imageRatio}` } as React.CSSProperties}>
-          <SmartImage src={image.url} alt={entry.title} className={display.layout === 'masonry' && !imageRatios[entry.key] ? 'h-full w-full object-contain' : undefined} onLoad={event => updateImageRatio(entry.key, event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)} />
-          {!frostedCaption && (entry.images.length > 1 || partial) && <span className="absolute bottom-2 right-2 rounded-full bg-black/60 px-2 py-1 text-micro text-white">{partial ? `${t('部分已收藏')} · ` : ''}{t('{0}页', [entry.images.length])}</span>}
-        </div> : <div className="appearance-group max-h-40 overflow-hidden bg-gray-50 p-3 text-xs leading-relaxed text-gray-500 dark:bg-gray-950">{entry.prompt || entry.characters.map(character => character.prompt).join('\n') || entry.note}</div>}
-        <div className={`p-2.5 ${image ? 'gallery-card-caption' : ''}`}>{frostedCaption && image && (entry.images.length > 1 || partial) && <span className="gallery-card-meta mb-1 block text-micro">{partial ? `${t('部分已收藏')} · ` : ''}{t('{0}页', [entry.images.length])}</span>}<p data-safe-mode-title="true" className="truncate text-xs font-bold">{entry.title}</p><p className="gallery-card-meta mt-1 truncate text-micro text-gray-500">{mode === 'books' ? [filter.scope === 'all' && entry.bookTitle, entry.path.join(' / ') || (filter.scope === 'book' && entry.bookTitle)].filter(Boolean).join(' · ') : entry.author || entry.path.join(' / ')}</p></div>
-      </button>
-      {image && <ImageShareOverlay imageUrl={getMobileOriginalUrl(image.originalUrl || image.url)} filename={`${entry.id}.png`} favorite={groupTarget(entry)} notify={notify} />}
-    </MediaCardShell>;
+  }, [frostedCaption]);
+  const openCodexEntryRef = useRef<(entry: CodexEntry) => void>(() => {});
+  openCodexEntryRef.current = entry => {
+    anchor.prepareSelection(entry.key);
+    setSelectedKeys(current => ({ ...current, [mode]: entry.key }));
+    setPages(current => ({ ...current, [mode]: entry.coverIndex }));
   };
+  const handleOpenCodexEntry = useCallback((entry: CodexEntry) => openCodexEntryRef.current(entry), []);
   const visibleEntries = useMemo(() => filtered.slice(0, visibleLimit), [filtered, visibleLimit]);
+  const partialByEntryKey = useMemo(() => {
+    void favoritesVersion;
+    const map = new Map<string, boolean>();
+    for (const entry of visibleEntries) {
+      const image = entry.images[entry.coverIndex];
+      if (!image) continue;
+      const partial = !collectionTargetComplete(codexGroupTargetStub(entry))
+        && entry.images.some((_, i) => collectionTargetActive(codexTargetStub(entry, i)));
+      if (partial) map.set(entry.key, true);
+    }
+    return map;
+  }, [visibleEntries, favoritesVersion]);
+  const renderCard = (entry: CodexEntry) => (
+    <CodexCard
+      key={entry.key}
+      entry={entry}
+      measuredRatio={imageRatios[entry.key]}
+      isSelected={selectedKey === entry.key}
+      dimmed={Boolean(selectionFocusEnabled && selectedKey && selectedKey !== entry.key)}
+      frostedCaption={frostedCaption}
+      masonry={display.layout === 'masonry'}
+      mode={mode}
+      scopeAll={filter.scope === 'all'}
+      partial={Boolean(partialByEntryKey.get(entry.key))}
+      notify={notify}
+      onOpen={handleOpenCodexEntry}
+      onImageRatio={updateImageRatio}
+    />
+  );
   const field = (label: string, content: React.ReactNode) => <label className={TOOLBAR_LABEL_CLASS}>{t(label)}{content}</label>;
   const select = (label: string, name: keyof Filters, values: [string, string][]) => field(label, <select aria-label={t(label)} className={TOOLBAR_FIELD_CLASS} value={String(filter[name])} onChange={event => changeFilter({ [name]: event.target.value })}>{values.map(([value, text]) => <option key={value} value={value}>{t(text)}</option>)}</select>);
 
-  return <div className="flex h-full min-h-0 flex-col" data-agent-page-scope="codex" data-agent-page-title={t('所长法典')}>
+  const renderBookAttribution = (book: CodexBook, { collapsible = false }: { collapsible?: boolean } = {}) => {
+    const contributors = book.contributors || [];
+    const links = book.links || [];
+    if (!contributors.length && !links.length && !book.source) return null;
+    const body = <div className="space-y-2 text-xs text-gray-600 dark:text-gray-300">
+      {book.source && !contributors.length && <p className="break-words">{book.source}</p>}
+      {contributors.length > 0 && <ul className="space-y-1">
+        {contributors.map((contributor, index) => <li key={`${contributor.name}:${contributor.role}:${index}`} className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 leading-relaxed">
+          {contributor.url
+            ? <a href={contributor.url} target="_blank" rel="noreferrer" className="font-medium text-indigo-600 hover:underline dark:text-indigo-400">{contributor.name}↗</a>
+            : <span className="font-medium text-gray-800 dark:text-gray-100">{contributor.name}</span>}
+          {contributor.role && <span className="text-gray-500 dark:text-gray-400">· {contributor.role}</span>}
+        </li>)}
+      </ul>}
+      {links.length > 0 && <div className="flex flex-wrap gap-x-3 gap-y-1 pt-0.5">
+        {links.map(link => <a key={link.url} href={link.url} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline dark:text-indigo-400">{link.label}↗</a>)}
+      </div>}
+    </div>;
+    if (collapsible) {
+      return <details open={contributors.length <= 3} className="appearance-group rounded-xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-950">
+        <summary className="flex min-h-9 cursor-pointer items-center justify-between gap-2 px-3 text-xs font-semibold text-gray-700 dark:text-gray-200">
+          <span>{t('来源与署名')}</span>
+          {contributors.length > 0 && <span className="font-normal text-gray-400 dark:text-gray-500">{t('{0} 位贡献者', [contributors.length])}</span>}
+        </summary>
+        <div className="px-3 pb-2.5">{body}</div>
+      </details>;
+    }
+    return <div className="border-t border-gray-200/80 pt-2.5 dark:border-gray-800">
+      <div className="mb-1.5 flex items-center justify-between gap-2 text-micro font-semibold text-gray-500 dark:text-gray-400">
+        <span className="truncate">{t('署名')} · {book.title}</span>
+        {contributors.length > 0 && <span className="flex-none font-normal opacity-75">{t('{0} 位贡献者', [contributors.length])}</span>}
+      </div>
+      <div className="max-h-28 overflow-y-auto pr-1 custom-scrollbar">{body}</div>
+    </div>;
+  };
+
+  return <div className="flex h-full min-h-0 flex-col">
     <WorkspaceChrome>
 <WorkspaceToolbar>
-      <ToolbarPopover label={sourceLabel} title={t('法典来源')} icon={<BookOpen />} width={440} className="[&>button>span]:inline [&>button>span]:max-w-20 sm:[&>button>span]:max-w-40 [&>button>span]:truncate">
-        {close => <div className="space-y-2">
-          <button type="button" className={TOOLBAR_MENU_CLASS} aria-pressed={mode === 'community'} onClick={() => { setMode('community'); setVisibleLimit(120); close(); }}>{t('共创广场')}</button>
-          <button type="button" className={TOOLBAR_MENU_CLASS} aria-pressed={mode === 'books' && filter.scope === 'all'} onClick={() => { setMode('books'); if (filters.books.scope !== 'all') changeFilter({ scope: 'all', path: '', update: '' }, 'books'); close(); }}>{t('全部书目')}</button>
+      <ToolbarPopover label={sourceLabel} title={t('法典来源')} icon={<BookOpen />} width={480} className="[&>button>span]:inline [&>button>span]:max-w-20 sm:[&>button>span]:max-w-44 [&>button>span]:truncate">
+        {close => <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" className={`${TOOLBAR_MENU_CLASS} justify-center border border-gray-200/80 dark:border-gray-800 ${mode === 'community' ? '!border-indigo-400/60 !bg-indigo-50/70 !text-indigo-600 dark:!bg-indigo-950/40 dark:!text-indigo-300' : ''}`} aria-pressed={mode === 'community'} onClick={() => { setMode('community'); setDirectorySearch(''); setVisibleLimit(120); close(); }}><Globe className="h-4 w-4 flex-none" />{t('共创广场')}</button>
+            <button type="button" className={`${TOOLBAR_MENU_CLASS} justify-center border border-gray-200/80 dark:border-gray-800 ${mode === 'books' && filter.scope === 'all' ? '!border-indigo-400/60 !bg-indigo-50/70 !text-indigo-600 dark:!bg-indigo-950/40 dark:!text-indigo-300' : ''}`} aria-pressed={mode === 'books' && filter.scope === 'all'} onClick={() => { setMode('books'); setDirectorySearch(''); if (filters.books.scope !== 'all') changeFilter({ scope: 'all', path: '', update: '' }, 'books'); close(); }}><Library className="h-4 w-4 flex-none" />{t('全部书目')}</button>
+          </div>
           <ToolbarSearch value={bookSearch} onChange={event => setBookSearch(event.target.value)} placeholder={t('搜索书目')} />
-          {boot?.books.filter(book => [book.title, book.author, bookKinds[book.type]].join(' ').toLocaleLowerCase().includes(bookSearch.trim().toLocaleLowerCase())).map(book => <button type="button" key={book.id} aria-pressed={mode === 'books' && filter.scope === 'book' && book.id === bookId} className={`block w-full rounded-lg p-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-800 ${mode === 'books' && filter.scope === 'book' && book.id === bookId ? 'text-indigo-600 dark:text-indigo-300' : ''}`} onClick={() => { close(); selectBook(book.id); }}><span>{book.title}</span><span className="mt-1 block text-xs text-gray-500">{t(bookKinds[book.type] || '法典')} · {book.entryCount} · {book.version}</span></button>)}
+          <div className="max-h-[58vh] space-y-3 overflow-y-auto pr-1 custom-scrollbar">
+            {bookVolumes.length === 0 ? <p className="py-4 text-center text-xs text-gray-500">{t('没有符合条件的书目')}</p> : bookVolumes.map(volume => <section key={volume.kind} aria-label={t(volume.label)} className="space-y-1">
+              <div className="flex items-center justify-between px-2 pt-1 text-micro font-semibold text-gray-500 dark:text-gray-400">
+                <span>{t(volume.label)}</span>
+                <span className="tabular-nums opacity-75">{t('{0} 本 · {1} 条', [volume.items.length, volume.total])}</span>
+              </div>
+              {volume.items.map(book => {
+                const isSelected = mode === 'books' && filter.scope === 'book' && book.id === bookId;
+                const creditNames = book.contributors?.length
+                  ? [...new Set(book.contributors.map(item => item.name))].join(' / ')
+                  : book.author;
+                const meta = [creditNames, String(book.entryCount), book.version].filter(Boolean).join(' · ');
+                return <button type="button" key={book.id} aria-pressed={isSelected} className={`block w-full rounded-lg px-2.5 py-2 text-left transition hover:bg-gray-100 dark:hover:bg-gray-800/80 ${isSelected ? 'bg-indigo-50/80 text-indigo-600 dark:bg-indigo-950/40 dark:text-indigo-300' : ''}`} onClick={() => { close(); selectBook(book.id); }}>
+                  <span className="flex items-center gap-1.5">
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium">{book.title}</span>
+                    {book.hasOriginal && <span className="flex-none rounded bg-indigo-50 px-1.5 py-0.5 text-micro font-medium text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300">{t('含原图')}</span>}
+                    {book.nsfw && <span className="flex-none rounded bg-rose-50 px-1.5 py-0.5 text-micro font-medium text-rose-600 dark:bg-rose-500/15 dark:text-rose-300">NSFW</span>}
+                  </span>
+                  <span className="mt-0.5 block truncate text-xs text-gray-500 dark:text-gray-400">{meta}</span>
+                </button>;
+              })}
+            </section>)}
+          </div>
+          {activeBook && renderBookAttribution(activeBook)}
         </div>}
       </ToolbarPopover>
-      {mode === 'books' && <ToolbarPopover label={filter.path.split('/').at(-1) || '目录'} title={filter.path || t('目录')} icon={<FolderTree />} width={360} active={Boolean(filter.path)} className="[&>button>span]:max-w-24 [&>button>span]:truncate">
-        {close => <div className="space-y-2">
-          <ToolbarSearch aria-label={t('搜索目录')} value={directorySearch} onChange={event => setDirectorySearch(event.target.value)} placeholder={t('搜索目录')} />
-          <button type="button" className={TOOLBAR_MENU_CLASS} aria-pressed={!filter.path} onClick={() => { changeFilter({ path: '' }); close(); }}>{t('全部目录')}</button>
-          {paths.filter(path => path.toLocaleLowerCase().includes(directorySearch.trim().toLocaleLowerCase())).map(path => <button type="button" key={path} title={path} aria-label={path} aria-pressed={filter.path === path} className={`${TOOLBAR_MENU_CLASS} ${filter.path === path ? '!text-indigo-600 dark:!text-indigo-300' : ''}`} style={{ paddingLeft: `${12 + (path.split('/').length - 1) * 12}px` }} onClick={() => { changeFilter({ path }); close(); }}>{directorySearch ? path : path.split('/').at(-1)}</button>)}
-        </div>}
-      </ToolbarPopover>}
+      <ToolbarButton
+        aria-label={activeDirectoryLabel || t('目录')}
+        title={activeDirectoryFullPath || t(directoryExpanded ? '收起目录' : '展开目录')}
+        aria-expanded={directoryExpanded}
+        active={directoryExpanded || Boolean(activeDirectorySelection)}
+        onClick={() => setDirectoryOpen(!directoryExpanded)}
+        className="!px-2.5 md:!px-3"
+      >
+        <FolderTree className="h-4 w-4" />
+        <span className="hidden max-w-24 truncate sm:inline">{activeDirectoryLabel || t('目录')}</span>
+      </ToolbarButton>
       <ToolbarPopover title={t('法典筛选')} width={360} count={filterCount}>
         {close => <div className="space-y-3.5">
           <FilterToggleButton active={filter.favorite} tone="rose" icon={<Heart className={filter.favorite ? 'fill-current' : ''} />} onClick={() => changeFilter({ favorite: !filter.favorite })}>{t('本地已收藏')}</FilterToggleButton>
           <div className="grid grid-cols-2 gap-3">
-            {mode === 'books' ? select('内容更新', 'update', [['', '全部'], ['latest', '最近更新'], ...updates.map(update => [update, update] as [string, string])]) : select('分类', 'category', [['', '全部'], ...categories.map(category => [category, category] as [string, string])])}
+            {mode === 'books' && select('内容更新', 'update', [['', '全部'], ['latest', '最近更新'], ...updates.map(update => [update, update] as [string, string])])}
             {select('内容分级', 'rating', [['all', '全部'], ['normal', '常规'], ['nsfw', '成人'], ['r18g', '重口']])}
             {select('图片', 'images', [['all', '全部'], ['image', '有配图'], ['original', '有可用原图'], ['none', '纯文本']])}
             {select('排序', 'sort', mode === 'community' ? [['default', '最新投稿'], ['likes', '站内点赞'], ['name', '名称 A → Z']] : [['default', '书目顺序'], ['name', '名称 A → Z']])}
@@ -411,7 +636,29 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
       <ToolbarSearch value={filter.query} loading={loading} trailing={result && !loading && <ToolbarCountBadge inline total={filtered.length} loaded={Math.min(visibleLimit, filtered.length)} />} onChange={event => changeFilter({ query: event.target.value })} placeholder={t('标题、提示词、作者或说明')} containerClassName="min-w-0 md:max-w-none!" />
     </WorkspaceToolbar>
     </WorkspaceChrome>
-    <div className={`aitag-split relative grid min-h-0 flex-1 grid-cols-1 ${selected ? 'lg:grid-cols-[minmax(0,1fr)_460px]' : ''}`}>
+    <div data-workspace-body className="flex min-h-0 flex-1 flex-col md:flex-row">
+      <DirectoryTreeNavigation
+        label={mode === 'community' ? t('广场分类目录') : t('法典目录')}
+        title={mode === 'community' ? t('分类') : t('目录')}
+        className="codex-directory-navigation"
+        widthClassName="md:w-56"
+        nodes={visibleDirectoryNodes}
+        selectedId={selectedTreeId}
+        onSelect={handleDirectorySelect}
+        expanded={directoryExpanded}
+        preferenceKey={`nai-codex-tree-${mode === 'community' ? 'community' : filter.scope === 'all' ? 'all' : bookId}`}
+        counts={directoryTree.counts}
+        totalCount={directoryTree.totalCount}
+        unclassifiedCount={directoryTree.unclassifiedCount}
+        allLabel={mode === 'community' ? t('全部分类') : t('全部目录')}
+        hideUnclassified={directoryTree.unclassifiedCount === 0}
+        defaultCollapseRoots={!directorySearch.trim()}
+        selectLabel={mode === 'community' ? t('选择分类') : t('选择目录')}
+        onRequestClose={() => setDirectoryOpen(false)}
+        header={directoryTree.nodes.length > 6 ? <div className="mb-2"><ToolbarSearch aria-label={t('搜索目录')} value={directorySearch} onChange={event => setDirectorySearch(event.target.value)} placeholder={t('搜索目录')} /></div> : undefined}
+        footer={directorySearch.trim() && visibleDirectoryNodes.length === 0 ? <p className="px-2 py-2 text-xs text-gray-500">{t('无匹配目录')}</p> : undefined}
+      />
+      <div className={`aitag-split relative grid min-h-0 min-w-0 flex-1 grid-cols-1 ${selected ? 'lg:grid-cols-[minmax(0,1fr)_460px]' : ''}`}>
       <div ref={scrollRef} onScroll={() => { scrollRestore(); anchor.onScroll(); }} className={`${selected ? 'hidden lg:block' : 'block'} workspace-scroll-viewport min-h-0 overflow-y-auto p-3`}>
         <div ref={galleryRef}>
           {loading && !result ? <PageSpinner /> : !filtered.length ? <EmptyState className="min-h-60" icon={<BookOpen />} title={t(error ? '法典读取失败' : '没有符合条件的内容')} action={error ? <ToolbarButton onClick={() => setReload(value => value + 1)}>{t('重试')}</ToolbarButton> : hasFilters ? <ToolbarButton onClick={clearFilters}>{t('清除筛选')}</ToolbarButton> : undefined} /> : <>
@@ -525,7 +772,11 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
             {selected.path.length > 0 && <TagChipGroup chips={selected.path.map((segment, index) => ({
               label: segment,
               onClick: () => mode === 'books'
-                ? changeFilter({ path: selected.path.slice(0, index + 1).join('/') })
+                ? changeFilter({
+                    path: groupByBook
+                      ? `${CODEX_BOOK_PREFIX}${selected.bookId}/${selected.path.slice(0, index + 1).join('/')}`
+                      : selected.path.slice(0, index + 1).join('/'),
+                  })
                 : changeFilter({ category: segment }),
             }))} />}
             {selectedImage?.raw && (metadata || !pagePrompts?.ownPrompt) && promptSection('当前图片原文', selectedImage.raw)}
@@ -535,9 +786,14 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
               try { const next = await loadCodexBook(book, boot); setData(current => ({ ...current, books: next })); setBookId(id); setMode('books'); setFilters(current => ({ ...current, books: defaults() })); setSelectedKeys(current => ({ ...current, books: next.entries.find(entry => entry.id === entryId)?.key || null })); setPages(current => ({ ...current, books: 0 })); } catch (cause) { notify(String(cause), 'error'); }
             }} />}
             {mode === 'community' && <p className="text-xs text-gray-500 dark:text-gray-400">{selected.createdAt ? new Date(selected.createdAt).toLocaleDateString() : ''} · {t('站内点赞')} {selected.likeCount}</p>}
+            {mode === 'books' && (() => {
+              const selectedBook = boot?.books.find(book => book.id === selected.bookId);
+              return selectedBook ? renderBookAttribution(selectedBook, { collapsible: true }) : null;
+            })()}
           </div>;
         })()}
       </DetailSidePanel>
+      </div>
     </div>
   </div>;
 };

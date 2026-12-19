@@ -48,6 +48,8 @@ export async function ensureVibeSchema(db: D1Database) {
       SELECT id, vibe_id, model, model_key, information_extracted, encoding_key, encoding_hash, created_at, parameters, information_known FROM vibe_encodings
       UNION ALL
       SELECT id, vibe_id, model, model_key, information_extracted, encoding_key, encoding_hash, created_at, parameters, information_known FROM vibe_encoding_variants`),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_vibe_assets_archived_updated ON vibe_assets(archived, updated_at DESC)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_vibe_groups_updated ON vibe_groups(updated_at DESC)'),
   ]);
   vibeSchemaEnsured.add(db);
 }

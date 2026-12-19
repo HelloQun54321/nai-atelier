@@ -8,7 +8,6 @@ import { ConfirmDialogProvider } from '../../components/ConfirmDialog';
 /** ImagePreviewActions 依赖确认弹窗上下文（官方放大前的二次确认），这里统一提供。 */
 const renderInDialog = (ui: Parameters<typeof render>[0]) => render(ui, { wrapper: ConfirmDialogProvider });
 import { ImageEditPreview } from '../../components/ImageEditPreview';
-import { CloudQueueStatus } from '../../components/CloudQueueStatus';
 import { emitCloudQueueStatus, getCloudQueuePreferences, reportCloudQueueCleanupError } from '../../services/cloudQueue';
 import { setCleanSharedImages } from '../../services/imageSharing';
 
@@ -159,8 +158,6 @@ describe('生成后的操作恢复', () => {
     fireEvent.click(button);
     expect(onGenerate).toHaveBeenCalledTimes(1);
     view.unmount();
-    renderInDialog(React.createElement(CloudQueueStatus));
-    expect(screen.queryByRole('status')).toBeNull();
   });
 
   it.each(['error', 'cancelled', 'cleanup-error'] as const)('%s 提示与可点击生成按钮并存', phase => {

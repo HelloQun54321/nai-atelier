@@ -2,7 +2,7 @@
  * [INPUT]: 读取模型流、工具请求和用量。
  * [OUTPUT]: 提供助手运行预算、输出守卫与工具分组。
  * [POS]: 助手会话服务调用这些运行时规则。
- * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ * [PROTOCOL]: Update this header on change, then check CLAUDE.md
  */
 import { createHash } from 'node:crypto';
 import { createAssistantMessageEventStream, isRetryableAssistantError } from '@earendil-works/pi-ai';
@@ -105,10 +105,10 @@ export const createAgentRunBudget = ({ maxTurns = 512, maxOutputTokens = 4_194_3
   };
 };
 
-/** 查询类工具：只读取资料或页面，不改变项目、草稿与页面状态。 */
-export const isAgentReadTool = name => /^(get_|list_|search_|read_|inspect_|show_|query_)/.test(String(name || '')) || name === 'web_search';
-// 可与同批其他查询并行的工具：不经页面连接、不导航工作区、不占用本机反推。新增工具默认串行。
-const PARALLEL_READ_TOOLS = new Set(['get_local_time', 'list_local_images', 'list_local_files', 'show_local_image', 'inspect_local_image', 'show_project_image', 'inspect_project_image', 'read_project_text', 'read_prompt_guidelines', 'search_novelai_docs', 'read_novelai_doc', 'web_search', 'read_web_page', 'get_lab_state', 'search_tags', 'search_character_catalog', 'search_vibes', 'search_character_references', 'get_project_overview', 'get_prompt_library_directories', 'search_prompt_library_items', 'search_project_library', 'get_chain', 'get_inspiration', 'list_generation_history', 'list_history_recycle_bin', 'get_history_recycle_bin_item', 'read_history_operation_result', 'inspect_generation_image', 'list_vibe_groups', 'search_aitag', 'get_aitag_work', 'get_project_settings', 'list_inspiration_boards', 'query_creation_footprint']);
+/** 查询类工具：只读取资料，不改变项目、草稿与客户端状态。 */
+export const isAgentReadTool = name => /^(get_|list_|search_|read_|query_)/.test(String(name || ''));
+// 可与同批其他查询并行的只读工具：完全走后端、不修改草稿、不经前端桥接。新增工具默认串行。
+const PARALLEL_READ_TOOLS = new Set(['get_lab_state', 'search_knowledge', 'query_creation_footprint', 'web_research']);
 export const isAgentParallelTool = name => PARALLEL_READ_TOOLS.has(name);
 
 // 时间戳、快照编号等每次读取都会变化的字段不参与“结果是否相同”的判断。
@@ -243,11 +243,19 @@ export const agentStopInfo = reason => {
 };
 
 export const AGENT_TOOL_GROUPS = {
-  creative: ['get_lab_state', 'reuse_generation_history', 'update_prompts', 'save_tag_translations', 'set_characters', 'set_generation_params', 'request_generation', 'run_image_postprocess', 'manage_comic_studio', 'search_tags', 'search_novelai_docs', 'read_novelai_doc', 'read_prompt_guidelines', 'set_prompt_modules', 'set_vibes', 'set_character_references', 'get_generation_status', 'control_generation', 'switch_comic_page', 'plan_comic_storyboard', 'get_roll_state', 'run_roll_round', 'run_roll_series', 'generate_roll_pending', 'save_roll_candidate', 'manage_artists_and_roll', 'manage_content_roll', 'get_artist_sample_status', 'generate_artist_sample', 'inspect_image_tags', 'get_nai_balance'],
-  library: ['list_directories', 'get_directory_members', 'create_directory', 'update_directory', 'set_directory_memberships', 'request_delete_directory', 'get_prompt_library_directories', 'search_prompt_library_items', 'get_project_overview', 'search_project_library', 'get_chain', 'get_inspiration', 'read_project_text', 'list_generation_history', 'manage_history_actions', 'list_history_recycle_bin', 'get_history_recycle_bin_item', 'read_history_operation_result', 'inspect_generation_image', 'show_project_image', 'inspect_project_image', 'search_character_catalog', 'search_vibes', 'search_character_references', 'create_chain', 'update_chain', 'manage_chains_and_inspirations', 'create_inspiration', 'update_inspiration', 'list_vibe_groups', 'manage_reference_assets', 'search_aitag', 'get_aitag_work', 'import_aitag_image', 'browse_external_galleries', 'query_creation_footprint', 'create_character_reference_from_history', 'create_vibe_from_history', 'create_vibe_from_local', 'create_character_reference_from_local', 'set_chain_cover_from_history', 'update_vibe', 'update_character_reference', 'save_vibe_group', 'request_vibe_encoding', 'list_inspiration_boards', 'create_inspiration_board', 'update_inspiration_board', 'reorder_inspiration_boards', 'delete_inspiration_board', 'create_prompt_library_item', 'update_prompt_library_item', 'navigate_view'],
-  maintenance: ['list_prompt_versions', 'read_prompt_version', 'restore_prompt_version', 'request_user_input', 'get_project_settings', 'get_project_overview', 'get_style_collector_state', 'control_style_collector', 'request_delete_project_item', 'request_clear_history', 'request_cleanup_history', 'request_restore_history', 'request_purge_history', 'set_anlas_budget', 'set_cloud_queue', 'update_tag_dictionary', 'manage_aitag', 'manage_sillytavern_sync', 'manage_appearance_and_presets', 'manage_system_maintenance', 'set_client_preferences', 'request_clear_mobile_cache', 'navigate_view', 'open_settings'],
-  web: ['web_search', 'read_web_page'],
-  local_files: ['request_local_image_folder_access', 'list_local_images', 'list_local_files', 'show_local_image', 'inspect_local_image', 'save_project_image_to_folder', 'copy_local_image', 'attach_local_files', 'save_page_export_to_folder'],
+  creative: [
+    'get_lab_state', 'update_prompts', 'set_characters', 'set_generation_params', 'set_references',
+    'request_generation', 'save_tag_translations', 'manage_prompt_versions', 'manage_edit_canvas',
+    'manage_generation_queue', 'run_image_postprocess', 'manage_style_roll', 'manage_artists', 'manage_content_roll',
+  ],
+  library: [
+    'manage_library_catalog', 'manage_prompt_library', 'manage_inspirations', 'manage_directories',
+    'manage_history', 'manage_reference_assets', 'manage_comic_studio',
+  ],
+  system: [
+    'inspect_media', 'manage_local_files', 'search_knowledge', 'browse_external_galleries',
+    'web_research', 'query_creation_footprint', 'manage_settings_and_system', 'navigate_workspace', 'request_user_input',
+  ],
 };
 export const localTimeInfo = (now = new Date(), timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone) => {
   const parts = new Intl.DateTimeFormat('sv-SE', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZoneName: 'longOffset' }).formatToParts(now);

@@ -53,7 +53,7 @@ test('85层目录与全路径经过实际工具预算可分段取全，nextOffse
     let offset = 0;
     const ids = [];
     do {
-      const page = await call('get_prompt_library_directories', { offset, limit: 100 });
+      const page = await call('manage_prompt_library', { action: 'get_directories', offset, limit: 100 });
       assert.deepEqual(page.purposes.map(item => item.id), [...PROMPT_PURPOSE_IDS]);
       assert.equal(page.limit, page.nodes.length);
       assert.equal(page.directories.length, page.nodes.length);
@@ -63,9 +63,9 @@ test('85层目录与全路径经过实际工具预算可分段取全，nextOffse
       offset = page.nextOffset;
     } while (true);
     assert.deepEqual(ids, tree.nodes.map(node => node.id));
-    const path = JSON.parse(await readAll(call, 'get_prompt_library_directories', { directoryId: 'd84', field: 'directoryPath' }));
+    const path = JSON.parse(await readAll(call, 'manage_prompt_library', { action: 'get_directories', directoryId: 'd84', field: 'directoryPath' }));
     assert.deepEqual(path, tree.nodes.map(node => node.name));
-    assert.equal((await call('get_prompt_library_directories', { directoryId: 'd84' })).pathLength, 85);
+    assert.equal((await call('manage_prompt_library', { action: 'get_directories', directoryId: 'd84' })).pathLength, 85);
   }, tree);
 });
 
@@ -77,7 +77,7 @@ test('110条长摘要请求limit100也不跳项，正文/目录/自由标签均�
     let offset = 0;
     const ids = [];
     do {
-      const page = await call('search_prompt_library_items', { offset, limit: 100 });
+      const page = await call('manage_prompt_library', { action: 'search', offset, limit: 100 });
       assert.equal(page.limit, page.items.length);
       assert.ok(page.items.length <= 30);
       ids.push(...page.items.map(item => item.id));
@@ -87,7 +87,7 @@ test('110条长摘要请求limit100也不跳项，正文/目录/自由标签均�
     } while (true);
     assert.deepEqual(ids, entries.map(item => item.id));
     for (const query of ['片段 109', '正文109', '自由主题', '人物与叙事', '雨中关系']) {
-      const page = await call('search_prompt_library_items', { query });
+      const page = await call('manage_prompt_library', { action: 'search', query });
       assert.equal(page.total, ['片段 109', '正文109'].includes(query) ? 1 : 110);
       assert.equal(page.items[0].promptLength, entries[Number(page.items[0].id)].basePrompt.length);
     }
@@ -101,15 +101,15 @@ test('get_chain完整恢复长正文和45项组合JSON，字段读取拒绝原�
   })) };
   const entry = fragment('long', { basePrompt: prompt, params: { _rollContentSnapshot: snapshot } });
   return fixture(t, [entry], async ({ call }) => {
-    const initial = await call('get_chain', { id: entry.id });
+    const initial = await call('manage_library_catalog', { action: 'get_chain', id: entry.id });
     assert.equal(initial.partial, true);
     assert.ok(initial.fields.some(item => item.field === 'basePrompt' && item.length === prompt.length));
-    assert.equal(await readAll(call, 'get_chain', { id: entry.id, field: 'basePrompt' }), prompt);
-    const read = JSON.parse(await readAll(call, 'get_chain', { id: entry.id, field: 'params._rollContentSnapshot' }));
+    assert.equal(await readAll(call, 'manage_library_catalog', { action: 'get_chain', id: entry.id, field: 'basePrompt' }), prompt);
+    const read = JSON.parse(await readAll(call, 'manage_library_catalog', { action: 'get_chain', id: entry.id, field: 'params._rollContentSnapshot' }));
     assert.deepEqual(read, snapshot);
-    assert.equal(await readAll(call, 'get_chain', { id: entry.id, field: 'params._rollContentSnapshot.items.44.text' }), snapshot.items[44].text);
+    assert.equal(await readAll(call, 'manage_library_catalog', { action: 'get_chain', id: entry.id, field: 'params._rollContentSnapshot.items.44.text' }), snapshot.items[44].text);
     for (const field of ['params.__proto__', 'constructor', 'params.toString', 'local-data', 'params..secret']) {
-      await assert.rejects(call('get_chain', { id: entry.id, field }), /字段/);
+      await assert.rejects(call('manage_library_catalog', { action: 'get_chain', id: entry.id, field }), /字段/);
     }
   });
 });
@@ -123,30 +123,30 @@ test('片段/原文/组合分区、负面极性、多用途any/all和纯用途�
     { id: 'saved', name: '组合', type: 'preset', params: { _rollContentSnapshot: { version: 2, items: [{ text: 'snapshot-only-body', negative: 'snapshot-only-negative' }] } } },
   ];
   return fixture(t, entries, async ({ call }) => {
-    const items = (await call('search_prompt_library_items', { section: 'items' })).items;
+    const items = (await call('manage_prompt_library', { action: 'search', section: 'items' })).items;
     assert.deepEqual(items.map(item => item.pureEligibility.reason), ['eligible', 'mixed', 'unmarked', 'negative_only', 'empty_prompt']);
     const negative = items.find(item => item.id === 'negative');
     assert.equal(negative.prompt, ''); assert.equal(negative.negativePrompt, 'bad anatomy');
     assert.equal(negative.polarity, 'negative'); assert.equal(negative.negativePromptField, 'basePrompt');
-    assert.deepEqual((await call('search_prompt_library_items', { purposes: ['clothing', 'pose'], purposeMatch: 'all' })).items.map(item => item.id), ['mixed']);
-    assert.equal((await call('search_prompt_library_items', { purposes: ['clothing', 'pose'] })).total, 4);
-    assert.deepEqual((await call('search_prompt_library_items', { pure: true })).items.map(item => item.id), ['pure']);
-    assert.equal((await call('search_prompt_library_items', { section: 'originals' })).items[0].id, 'original');
+    assert.deepEqual((await call('manage_prompt_library', { action: 'search', purposes: ['clothing', 'pose'], purposeMatch: 'all' })).items.map(item => item.id), ['mixed']);
+    assert.equal((await call('manage_prompt_library', { action: 'search', purposes: ['clothing', 'pose'] })).total, 4);
+    assert.deepEqual((await call('manage_prompt_library', { action: 'search', pure: true })).items.map(item => item.id), ['pure']);
+    assert.equal((await call('manage_prompt_library', { action: 'search', section: 'originals' })).items[0].id, 'original');
     for (const query of ['snapshot-only-body', 'snapshot-only-negative']) {
-      const page = await call('search_prompt_library_items', { section: 'all', query });
+      const page = await call('manage_prompt_library', { action: 'search', section: 'all', query });
       assert.equal(page.total, 1); assert.equal(page.items[0].section, 'saved');
       assert.equal(page.items[0].pureEligibility.reason, 'non_fragment');
       assert.equal(page.items[0].snapshot.field, 'params._rollContentSnapshot');
     }
-    await assert.rejects(call('search_prompt_library_items', { purposeMatch: 'guess' }), /匹配方式/);
+    await assert.rejects(call('manage_prompt_library', { action: 'search', purposeMatch: 'guess' }), /匹配方式/);
   });
 });
 
 test('创建更新超过4000字的正负词原样提交，不裁切或折叠换行', t => fixture(t, [fragment('entry')], async ({ call, writes }) => {
   const prompt = '🌧️, 1.2::red dress::\n'.repeat(600);
   const negativePrompt = 'bad anatomy,\n'.repeat(600);
-  await call('create_prompt_library_item', { name: '长片段', prompt, negativePrompt, directoryIds: [] });
-  await call('update_prompt_library_item', { id: 'entry', prompt, negativePrompt });
+  await call('manage_prompt_library', { action: 'create', name: '长片段', prompt, negativePrompt, directoryIds: [] });
+  await call('manage_prompt_library', { action: 'update', id: 'entry', prompt, negativePrompt });
   for (const write of writes) {
     assert.equal(write.basePrompt, prompt);
     assert.equal(write.negativePrompt, negativePrompt);
@@ -166,16 +166,16 @@ test('组合用途读取canonical unitId及明确旧角色栏，不从itemId/目
     } } },
   ];
   return fixture(t, entries, async ({ call }) => {
-    const page = await call('search_prompt_library_items', { section: 'saved', purposes: ['clothing'] });
+    const page = await call('manage_prompt_library', { action: 'search', section: 'saved', purposes: ['clothing'] });
     assert.deepEqual(page.items.map(item => item.id), ['scoped', 'legacy']);
     assert.deepEqual(page.items[0].purposes, ['clothing', 'pose']);
     assert.deepEqual(page.items[1].purposes, ['clothing']);
     assert.equal(page.items[0].pureEligibility.reason, 'non_fragment');
     assert.deepEqual(page.items[0].pureEligibility.purposes, page.items[0].purposes);
-    const both = await call('search_prompt_library_items', { section: 'all', purposes: ['clothing', 'pose'], purposeMatch: 'all', query: 'snapshot coat' });
+    const both = await call('manage_prompt_library', { action: 'search', section: 'all', purposes: ['clothing', 'pose'], purposeMatch: 'all', query: 'snapshot coat' });
     assert.deepEqual(both.items.map(item => item.id), ['scoped']);
-    assert.equal((await call('search_prompt_library_items', { section: 'saved', purposes: ['camera', 'place', 'expression'] })).total, 0);
-    assert.equal((await call('search_prompt_library_items', { section: 'saved', purposes: ['clothing'], pure: true })).total, 0);
+    assert.equal((await call('manage_prompt_library', { action: 'search', section: 'saved', purposes: ['camera', 'place', 'expression'] })).total, 0);
+    assert.equal((await call('manage_prompt_library', { action: 'search', section: 'saved', purposes: ['clothing'], pure: true })).total, 0);
   });
 });
 
@@ -191,11 +191,11 @@ test('通用资料三类摘要limit100使用effectiveLimit与nextPage，不受�
     requests.push({ page, limit });
     return { page, limit, hasMore: Object.fromEntries(kinds.map(kind => [kind, (page + 1) * limit < rows[kind].length])),
       ...Object.fromEntries(kinds.map(kind => [kind, rows[kind].slice(page * limit, (page + 1) * limit)])) };
-  } }).find(tool => tool.name === 'search_project_library');
+  } }).find(tool => tool.name === 'manage_library_catalog');
   const ids = Object.fromEntries(kinds.map(kind => [kind, []]));
   let page = 0;
   do {
-    const result = JSON.parse((await tool.execute('test', { kind: 'all', page, limit: 100 })).content[0].text);
+    const result = JSON.parse((await tool.execute('test', { action: 'search', kind: 'all', page, limit: 100 })).content[0].text);
     assert.equal(result._agentNotice, undefined);
     assert.equal(result.effectiveLimit, 5);
     assert.equal(result.inspirations[0].rating, 'favorite');
@@ -212,35 +212,36 @@ test('通用资料三类摘要limit100使用effectiveLimit与nextPage，不受�
 test('真实库回执可折叠且保留目录分页与长字段ID/offset恢复信息，原配对和全文不改', t => fixture(t,
   Array.from({ length: 4 }, (_, index) => fragment(String(index), { basePrompt: 'weighted prompt, '.repeat(700) })), async ({ call }) => {
     const cases = [
-      ['get_prompt_library_directories', { offset: 0 }],
-      ['search_prompt_library_items', { offset: 0 }],
-      ['get_chain', { id: '0', field: 'basePrompt', offset: 127, limit: 2000 }],
+      ['manage_prompt_library', { action: 'get_directories', offset: 0 }],
+      ['manage_prompt_library', { action: 'search', offset: 0 }],
+      ['manage_library_catalog', { action: 'get_chain', id: '0', field: 'basePrompt', offset: 127, limit: 2000 }],
     ];
     const messages = [];
     for (const [name, args] of cases) {
       const result = await call(name, args);
       const text = JSON.stringify(result);
       assert.ok(text.length > 800);
-      messages.push({ role: 'assistant', content: [{ type: 'toolCall', id: name, name, arguments: args }] },
-        { role: 'toolResult', toolName: name, toolCallId: name, content: [{ type: 'text', text }] });
+      const callId = `${name}:${args.action}`;
+      messages.push({ role: 'assistant', content: [{ type: 'toolCall', id: callId, name, arguments: args }] },
+        { role: 'toolResult', toolName: name, toolCallId: callId, content: [{ type: 'text', text }] });
     }
     const original = structuredClone(messages);
     const folded = foldAgentToolResults(messages, 3);
     assert.equal(folded.folded, 3);
     assert.deepEqual(messages, original);
     for (let index = 0; index < cases.length; index++) {
-      const [tool] = cases[index];
+      const [tool, args] = cases[index];
       assert.equal(folded.messages[index * 2], messages[index * 2]);
       const receipt = folded.messages[index * 2 + 1];
-      assert.equal(receipt.toolCallId, tool);
+      assert.equal(receipt.toolCallId, `${tool}:${args.action}`);
       const result = JSON.parse(receipt.content[0].text);
       assert.match(result.libraryRead.note, /nextOffset/);
       assert.equal(result.libraryRead.offset, cases[index][1].offset);
-      if (tool === 'get_chain') {
+      if (tool === 'manage_library_catalog') {
         assert.equal(result.libraryRead.id, '0');
         assert.equal(result.libraryRead.field, 'basePrompt');
         assert.equal(result.libraryRead.nextOffset, 2127);
-        const reread = await call(tool, result.libraryRead);
+        const reread = await call(tool, { action: 'get_chain', ...result.libraryRead });
         assert.equal(reread.content, JSON.parse(messages[index * 2 + 1].content[0].text).content);
       }
     }

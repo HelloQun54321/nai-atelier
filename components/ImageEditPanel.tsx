@@ -1279,7 +1279,7 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
   if (sectionLocks?.params) lockedTabs.add('params');
 
   return (
-    <div ref={agentScopeRef} data-agent-command-scope={agentCommandScope} data-agent-canvas-state={JSON.stringify({ operation, width: state.width, height: state.height, outputSize, imageToImageSizeMode: draft.imageToImageSizeMode || 'original', focusedRect: state.focusedRect, focused, revision: agentCanvasRevision, busy: isLoading || isImportingImage || isApplyingOutpaint, error })} aria-busy={isLoading || isImportingImage || isApplyingOutpaint} className="flex min-h-0 flex-1 flex-col">
+    <div ref={agentScopeRef} aria-busy={isLoading || isImportingImage || isApplyingOutpaint} className="flex min-h-0 flex-1 flex-col">
       <LabEditorTabs key={operation} value={mobileTab} options={mobileTabs} onChange={setMobileTab} lockedKeys={lockedTabs} />
       <div
         data-image-edit-drop-zone="true"

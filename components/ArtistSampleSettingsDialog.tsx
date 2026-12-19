@@ -112,7 +112,7 @@ const ArtistSampleSettingsDialogContent: React.FC<ArtistSampleSettingsDialogProp
         {validationError && <p role="alert" className="mt-2 break-words text-xs text-red-600 dark:text-red-300">{t(validationError)}</p>}
         {error && <p role="alert" className="mt-2 break-words text-xs text-red-600 dark:text-red-300">{t(error)}{!template && <button type="button" disabled={busy} className="mobile-touch ml-2 underline" onClick={() => setRetry(value => value + 1)}>{t('重试读取配置')}</button>}</p>}
       </div>
-      <footer className="flex flex-none justify-end gap-2 border-t border-gray-200 px-4 py-3 dark:border-gray-700"><ToolbarButton disabled={busy} onClick={close} className="mobile-touch">{t('取消')}</ToolbarButton><ToolbarButton tone="primary" disabled={loading || busy || !template || Boolean(validationError)} data-agent-action={generateAfterSave ? 'business' : undefined} onClick={() => void save()} className="mobile-touch">{saving ? t('保存中…') : generateAfterSave ? t('保存并生成样张') : t('保存配置')}</ToolbarButton></footer>
+      <footer className="flex flex-none justify-end gap-2 border-t border-gray-200 px-4 py-3 dark:border-gray-700"><ToolbarButton disabled={busy} onClick={close} className="mobile-touch">{t('取消')}</ToolbarButton><ToolbarButton tone="primary" disabled={loading || busy || !template || Boolean(validationError)} onClick={() => void save()} className="mobile-touch">{saving ? t('保存中…') : generateAfterSave ? t('保存并生成样张') : t('保存配置')}</ToolbarButton></footer>
     </div>
   </div>;
 };

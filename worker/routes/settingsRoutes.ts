@@ -8,7 +8,7 @@ import { LAN_ACCESS_COOKIE, CODEX_MEDIA_HOSTS } from '../sharedWhitelist.mjs';
 import { MEDIA_VARIANTS, validateMediaSource } from '../mediaValidation';
 import { normalizeChainTags } from '../../services/chainTags';
 import { DEFAULT_IMAGE_TAGGER_MODEL, findImageTaggerModel } from '../../services/imageTaggerModels.mjs';
-import { buildAitagImageFetch, getAitagImageCacheKeys } from './aitagRoutes';
+import { buildAitagImageFetch, getAitagImageCacheKeys, matchesIfNoneMatch } from './aitagRoutes';
 import { deletePromptLibraryLinksByChain, deletePromptLibraryLinksByChains, queuePromptLibraryLinkBackfill, recomputePromptLibraryLinksForChain } from './promptLibraryLinkRoutes';
 import { ensureLocalHistorySchema } from './historyRoutes';
 import { syncArtistChainUsage, syncArtistChainUsageForDeleted } from './artistChainUsage';
@@ -17,6 +17,17 @@ import { json, error, parseStoredJson, MAX_MANAGED_IMAGE_BYTES, type D1Database,
 
 const LAN_SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
 const lanAccessAttempts = new Map<string, { failures: number; blockedUntil: number }>();
+const chainsIndexesEnsured = new WeakSet<object>();
+
+/** 为已存在的 chains 表幂等补齐列表排序索引，同一数据库实例仅执行一次。 */
+async function ensureChainsIndexes(db: D1Database) {
+  if (chainsIndexesEnsured.has(db)) return;
+  await db.batch([
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_chains_updated ON chains(updated_at DESC)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_chains_guest_updated ON chains(guest_hidden, updated_at DESC)'),
+  ]);
+  chainsIndexesEnsured.add(db);
+}
 
 export const isLoopbackHostname = (hostname: string) => {
   const normalized = hostname.replace(/^\[|\]$/g, '').toLowerCase();
@@ -926,6 +937,34 @@ export async function handleSettingsRoute(ctx: RouteContext): Promise<Response |
   if (path === '/api/chains' && method === 'GET') {
     // 游客不返回 guest_hidden=1 的记录
     const isGuestUser = currentUser.role === 'guest';
+    const scope = isGuestUser ? 'guest' : 'all';
+    const ETAG_MOD = 1_000_000_007;
+    const buildChainsEtag = (count: number, maxUpdatedAt: number, sumUpdatedAtMod: number) =>
+      `W/"chains-${scope}-${count}-${maxUpdatedAt}-${sumUpdatedAtMod}"`;
+    await ensureChainsIndexes(db);
+    const ifNoneMatch = request.headers.get('If-None-Match');
+    if (ifNoneMatch) {
+      const metaSql = isGuestUser
+        ? `SELECT COUNT(*) AS cnt, COALESCE(MAX(COALESCE(updated_at, 0)), 0) AS max_u, COALESCE(SUM(COALESCE(updated_at, 0) % ${ETAG_MOD}), 0) AS sum_u FROM chains WHERE guest_hidden = 0`
+        : `SELECT COUNT(*) AS cnt, COALESCE(MAX(COALESCE(updated_at, 0)), 0) AS max_u, COALESCE(SUM(COALESCE(updated_at, 0) % ${ETAG_MOD}), 0) AS sum_u FROM chains`;
+      let meta: { cnt?: number; max_u?: number; sum_u?: number } | null;
+      try {
+        meta = await db.prepare(metaSql).first<{ cnt: number; max_u: number; sum_u: number }>();
+      } catch (e: any) {
+        if (isMissingColumnError(e)) {
+          await initDB();
+          meta = await db.prepare(metaSql).first<{ cnt: number; max_u: number; sum_u: number }>();
+        } else {
+          throw e;
+        }
+      }
+      if (meta) {
+        const metaEtag = buildChainsEtag(Number(meta.cnt || 0), Number(meta.max_u || 0), Number(meta.sum_u || 0));
+        if (matchesIfNoneMatch(ifNoneMatch, metaEtag)) {
+          return new Response(null, { status: 304, headers: { ETag: metaEtag, 'Cache-Control': 'no-store' } });
+        }
+      }
+    }
     let chainsResult;
     try {
       if (isGuestUser) {
@@ -945,14 +984,22 @@ export async function handleSettingsRoute(ctx: RouteContext): Promise<Response |
         throw e;
       }
     }
-    const data = chainsResult.results.map((c: any) => ({
-      id: c.id, userId: c.user_id, username: c.username, type: c.type || 'style', name: c.name, description: c.description,
-      tags: normalizeChainTags(parseStoredJson(c.tags, [])), previewImage: c.preview_image,
-      basePrompt: c.base_prompt,
-      negativePrompt: c.negative_prompt, modules: parseStoredJson(c.modules, []), params: parseChainParams(c.params),
-      variableValues: parseStoredJson(c.variable_values, {}), guestHidden: c.guest_hidden === 1, createdAt: c.created_at, updatedAt: c.updated_at
-    }));
-    return json(data);
+    let maxUpdatedAt = 0;
+    let sumUpdatedAtMod = 0;
+    const data = chainsResult.results.map((c: any) => {
+      const updatedTs = Math.trunc(Number(c.updated_at || 0));
+      if (updatedTs > maxUpdatedAt) maxUpdatedAt = updatedTs;
+      sumUpdatedAtMod += updatedTs % ETAG_MOD;
+      return {
+        id: c.id, userId: c.user_id, username: c.username, type: c.type || 'style', name: c.name, description: c.description,
+        tags: normalizeChainTags(parseStoredJson(c.tags, [])), previewImage: c.preview_image,
+        basePrompt: c.base_prompt,
+        negativePrompt: c.negative_prompt, modules: parseStoredJson(c.modules, []), params: parseChainParams(c.params),
+        variableValues: parseStoredJson(c.variable_values, {}), guestHidden: c.guest_hidden === 1, createdAt: c.created_at, updatedAt: c.updated_at
+      };
+    });
+    const etag = buildChainsEtag(chainsResult.results.length, maxUpdatedAt, sumUpdatedAtMod);
+    return json(data, 200, { ETag: etag, 'Cache-Control': 'no-store' });
   }
   if (path === '/api/chains' && method === 'POST') {
     if (currentUser.role === 'guest') return error('Forbidden', 403);
@@ -1160,7 +1207,13 @@ export async function handleSettingsRoute(ctx: RouteContext): Promise<Response |
       }
       catch (cause) { console.error('提示词库归属重算失败，条目已保存', cause); }
     }
-    return json({ success: true, updatedAt: savedUpdatedAt });
+    return json({
+      success: true,
+      updatedAt: savedUpdatedAt,
+      ...(updates.previewImage !== undefined ? { previewImage: updates.previewImage } : {}),
+      ...(updates.params !== undefined ? { params: updates.params } : {}),
+      ...(updates.tags !== undefined ? { tags: normalizeChainTags(updates.tags) } : {}),
+    });
   }
   if (path === '/api/chains/bulk-delete' && method === 'POST') {
     if (currentUser.role === 'guest') return error('Forbidden', 403);

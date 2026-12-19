@@ -14,6 +14,7 @@ import { isTopmostModal } from './useModalA11y';
 
 interface MobileGenerationResourcesProps {
   apiKey: string;
+  perUseChannel?: boolean;
   budget: Pick<ReturnType<typeof useAnlasBudget>, 'remaining' | 'loading'>;
   subscription: ReturnType<typeof useNovelaiUsage>;
   runtime: NaiRuntimeConfig | null;
@@ -25,9 +26,10 @@ interface MobileGenerationResourcesProps {
 /** 四模式共用手机资源入口；复用工作台状态，不另建预算、订阅轮询或费用规则。 */
 const OPUS_RING = 2 * Math.PI * 10;
 
-export const MobileGenerationResources: React.FC<MobileGenerationResourcesProps> = ({ apiKey, budget, subscription, runtime, keyboardOffset = 0, variant = 'footer' }) => {
+export const MobileGenerationResources: React.FC<MobileGenerationResourcesProps> = ({ apiKey, perUseChannel, budget, subscription, runtime, keyboardOffset = 0, variant = 'footer' }) => {
   useLanguage();
   const naiChannelMode = useNaiChannelMode();
+  const isPerUseChannel = perUseChannel ?? (naiChannelMode === 'per-use');
   const [open, setOpen] = useState(false);
   const [keyName, setKeyName] = useState<{ key: string; name: string } | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -105,7 +107,7 @@ export const MobileGenerationResources: React.FC<MobileGenerationResourcesProps>
     } else navigate();
   };
   // 按次渠道没有点数与额度可看，手机底部只保留生成相关操作。
-  if (naiChannelMode === 'per-use') return null;
+  if (isPerUseChannel) return null;
   const AccountIcon = budget.loading || loading ? LoaderCircle : Gem;
   const sheet = <ImagePreviewPortal>
     <MobileBottomSheet open={open} title={t("账户资源")} onClose={() => setOpen(false)} footer={<button type="button" onClick={openSettings} className="mobile-touch w-full rounded-xl bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 px-4 text-sm font-semibold text-white">{t("账户设置")}</button>}>

@@ -53,6 +53,71 @@ it('只读汇总不同榜单的同一收藏组，完整详情优先，旧记录�
   expect(queries).toHaveLength(1); expect(queries[0]).toMatch(/^SELECT/);
 });
 
+it('收藏列表支持 ETag / If-None-Match 304：未变更时零 detail_json 读取，变更或详情更新后立即失效，重复榜单仅解析一次 detail_json', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  try {
+    sqlite.exec(INIT_SQL);
+    const queries: string[] = [];
+    const db = { prepare(sql: string) {
+      queries.push(sql);
+      let values: any[] = [];
+      return {
+        bind(...bound: any[]) { values = bound; return this; },
+        async run() { return { success: true, meta: sqlite.prepare(sql).run(...values) }; },
+        async all() { return { results: sqlite.prepare(sql).all(...values) }; },
+        async first() { return sqlite.prepare(sql).get(...values) || null; },
+      };
+    } } as unknown as D1Database;
+    await invoke(db, '/api/aitag/cache/search');
+    const detail = { work: { id: 10 }, images: [{ id: 1, work_id: 10, file_name: '10_p0', local_image_url: '/api/assets/aitag/10.webp' }] };
+    sqlite.prepare(`INSERT INTO aitag_works (id, source_sort, source_page, source_index, title, ai_type, is_favorite, favorite_at, updated_at, first_image_cached_at, raw_json)
+      VALUES (10, 'new', 1, 0, 'fav', 'nai', 1, 100, 100, 50, '{}'),
+             (10, 'monthly', 1, 0, 'fav', 'nai', 1, 100, 100, 50, '{}')`).run();
+    sqlite.prepare('INSERT INTO aitag_work_details (work_id, detail_json, cached_at, updated_at) VALUES (10, ?, 100, 100)').run(JSON.stringify(detail));
+
+    const callFav = (ifNoneMatch?: string) => {
+      const url = new URL('http://localhost/api/aitag/favorites');
+      const headers = ifNoneMatch ? { 'If-None-Match': ifNoneMatch } : undefined;
+      return handleAitagRoute({ db, url, path: url.pathname, method: 'GET', request: new Request(url, { headers }), currentUser: { id: 'owner' } } as RouteContext);
+    };
+
+    const parseSpy = vi.spyOn(JSON, 'parse');
+    queries.length = 0;
+    const first = (await callFav())!;
+    const detailParses = parseSpy.mock.calls.filter(([text]) => typeof text === 'string' && text.includes('10_p0')).length;
+    parseSpy.mockRestore();
+    expect(first.status).toBe(200);
+    const etag = first.headers.get('ETag')!;
+    expect(etag).toMatch(/^W\/"aitag-fav-/);
+    expect(first.headers.get('Cache-Control')).toBe('no-store');
+    expect(await first.json()).toHaveLength(1);
+    expect(detailParses).toBe(1);
+
+    queries.length = 0;
+    const hit = (await callFav(etag))!;
+    expect(hit.status).toBe(304);
+    expect(hit.headers.get('ETag')).toBe(etag);
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).not.toContain('detail_json');
+
+    // 详情更新时间变化后必须重新返回 200 和新 ETag
+    sqlite.prepare('UPDATE aitag_work_details SET updated_at = 200 WHERE work_id = 10').run();
+    const afterDetailUpdate = (await callFav(etag))!;
+    expect(afterDetailUpdate.status).toBe(200);
+    const nextEtag = afterDetailUpdate.headers.get('ETag')!;
+    expect(nextEtag).not.toBe(etag);
+
+    // 取消收藏后返回空数组和新 ETag，空状态也支持 304
+    sqlite.prepare('UPDATE aitag_works SET is_favorite = 0, favorite_at = NULL, updated_at = 300 WHERE id = 10').run();
+    const empty = (await callFav(nextEtag))!;
+    expect(empty.status).toBe(200);
+    expect(await empty.json()).toEqual([]);
+    const emptyEtag = empty.headers.get('ETag')!;
+    expect(emptyEtag).toBe('W/"aitag-fav-0"');
+    expect((await callFav(emptyEtag))!.status).toBe(304);
+  } finally { sqlite.close(); }
+});
+
 it('尚无 AITag 缓存表时返回空收藏，不触发建表；真实读取异常继续报错', async () => {
   const all = vi.fn().mockRejectedValueOnce(new Error('D1_ERROR: no such table: aitag_works: SQLITE_ERROR'))
     .mockRejectedValueOnce(new Error('D1_ERROR: no such table: aitag_work_details: SQLITE_ERROR'))

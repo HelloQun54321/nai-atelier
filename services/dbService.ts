@@ -30,7 +30,9 @@ class DBService {
 
   // --- Chains ---
   async getAllChains(): Promise<PromptChain[]> {
-    const chains: PromptChain[] = await api.get('/chains');
+    const chains: PromptChain[] = typeof api.getWithEtag === 'function'
+      ? await api.getWithEtag('/chains')
+      : await api.get('/chains');
     return chains.map(sanitizeChain);
   }
 
@@ -88,11 +90,18 @@ class DBService {
     return sanitizeChain(chain);
   }
 
-  async updateChain(id: string, updates: Partial<PromptChain>): Promise<void> {
+  async updateChain(id: string, updates: Partial<PromptChain>): Promise<{
+    success?: boolean;
+    updatedAt?: number | null;
+    previewImage?: string | null;
+    params?: PromptChain['params'];
+    tags?: string[];
+  } | void> {
     if (isSessionOnlyUrl(updates.previewImage)) delete updates.previewImage;
     if (updates.tags !== undefined) updates = { ...updates, tags: normalizeChainTags(updates.tags) };
-    await api.put(`/chains/${id}`, updates);
+    const result = await api.put(`/chains/${id}`, updates);
     publishWorkspaceSync('chains', { action: 'update', id });
+    return result;
   }
 
   async deleteChain(id: string): Promise<void> {
@@ -172,7 +181,10 @@ class DBService {
   }
 
   async getAllInspirations(user?: User, chainSnapshot?: readonly PromptChain[]): Promise<Inspiration[]> {
-    return user ? loadCollection(user, chainSnapshot) : api.get('/inspirations');
+    if (user) return loadCollection(user, chainSnapshot);
+    return typeof api.getWithEtag === 'function'
+      ? api.getWithEtag('/inspirations')
+      : api.get('/inspirations');
   }
 
   async getInspirationsBySource(sourceType: 'danbooru' | 'pixiv', sourceId: string): Promise<Inspiration[]> {

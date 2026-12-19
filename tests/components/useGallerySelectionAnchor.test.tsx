@@ -438,4 +438,23 @@ describe('作品选择定位', () => {
     expect(root.querySelector<HTMLElement>(`[data-gallery-work-id="${targetId}"]`)).toBe(targetCard);
     expect(root.scrollTop).toBeGreaterThan(6400);
   });
+
+  it('打开详情后中键连续自动滚动（无 wheel 事件）时，异步 DOM 变更不把 scrollTop 往回拽', async () => {
+    const { root } = setup();
+    expect(root.scrollTop).toBe(1650);
+    scrollTo.mockClear();
+
+    // 模拟用户中键连续向下自动滚动（只发 scroll 事件，不发 wheel/pointerdown）：
+    root.scrollTop = 1920;
+    fireEvent.scroll(root);
+    // 下一帧自动滚动继续把 scrollTop 推进到 1960，同时卡片属性变更触发 MutationObserver -> schedule -> adjust：
+    root.scrollTop = 1960;
+    await act(async () => {
+      root.querySelector('[data-gallery-work-id="2"]')!.setAttribute('style', 'opacity: 1');
+    });
+    act(() => vi.advanceTimersByTime(32));
+    // 卡片文档坐标未变，adjust 绝不能把 1960 往回拉回 1920！
+    expect(root.scrollTop).toBe(1960);
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
 });

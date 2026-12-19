@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import React, { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { operateAgentPage, readAgentPage } from '../../services/agentWorkspace';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetTagDictionaryCache } from '../../services/tagDictionary';
 import * as tagDictionary from '../../services/tagDictionary';
@@ -315,15 +314,6 @@ describe('TagAutocompleteTextarea 输入优先交互', () => {
     expect(chip.getAttribute('aria-pressed')).toBe('false');
     expect((screen.getByRole('combobox', { name: 'Prompt' }) as HTMLTextAreaElement).value).toBe('masterpiece, masterpiece lighting');
   });
-  it('Agent 填写后保留焦点，读取 body 中真实候选并点击完成补全', async () => {
-    render(React.createElement('main', { 'data-agent-view': 'playground' }, React.createElement(Harness)));
-    const page = readAgentPage({ query: 'Prompt' }); let operation!: ReturnType<typeof operateAgentPage>;
-    act(() => { operation = operateAgentPage({ action: 'fill', snapshotId: page.snapshotId, controlId: page.controls[0].id, value: 'ma', commit: false }); });
-    await screen.findAllByRole('option'); await operation;
-    const popup = readAgentPage({ query: 'masterpiece' }); expect(popup.foreground).toBe('listbox');
-    act(() => { operation = operateAgentPage({ action: 'click', snapshotId: popup.snapshotId, controlId: popup.controls[0].id }); }); await operation;
-    expect((screen.getByRole('combobox', { name: 'Prompt' }) as HTMLTextAreaElement).value).toContain('masterpiece'); expect(screen.queryByRole('listbox')).toBeNull();
-  });
   beforeEach(() => {
     resetTagDictionaryCache();
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
@@ -349,19 +339,6 @@ describe('TagAutocompleteTextarea 输入优先交互', () => {
     const textarea = screen.getByRole('combobox', { name: 'Prompt' }) as HTMLTextAreaElement;
     fireEvent.change(textarea, { target: { value: 'masterpiece, ' } });
     expect(textarea.value).toBe('masterpiece, ');
-  });
-
-  it.each(['masterpiece', '1.2::masterpiece, alpha::'])('助手可双击普通词或权重组成员原位编辑，标记不暴露拖动：%s', async initial => {
-    render(React.createElement('main', { 'data-agent-view': 'playground' }, React.createElement(Harness, { initial, showTranslations: true })));
-    await within(screen.getByLabelText('提示词中文翻译')).findByText('杰作');
-    const page = readAgentPage();
-    const control = page.controls.find(item => item.actions.includes('double_click') && item.label.includes('masterpiece'))!;
-    expect(control).toBeTruthy(); expect(control.actions).not.toContain('drag');
-    await act(async () => { await operateAgentPage({ action: 'double_click', controlId: control.id, snapshotId: page.snapshotId }); });
-    const input = screen.getByRole('combobox', { name: '修改提示词' }) as HTMLTextAreaElement;
-    expect(input.value).toBe('masterpiece');
-    fireEvent.change(input, { target: { value: 'replacement' } }); fireEvent.keyDown(input, { key: 'Enter' });
-    expect((screen.getByRole('combobox', { name: 'Prompt' }) as HTMLTextAreaElement).value).toBe(initial.replace('masterpiece', 'replacement'));
   });
 
   it('双击译文修改同一份原文，改词立即去掉旧译文并按新词匹配，文本框修改也同步', async () => {

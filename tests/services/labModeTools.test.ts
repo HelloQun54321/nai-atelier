@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createLabImageEditDraft } from '../../services/labWorkspace';
-import { appendTagsToImageEditDraft, buildImageEditMetadataPatch, buildPromptFragmentPatch, canSaveLabModeToLibrary, mergePresetSettings, placeTagsInCharacterSlot } from '../../services/labModeTools';
+import { appendTagsToImageEditDraft, buildImageEditMetadataPatch, buildPromptFragmentPatch, canSaveLabModeToLibrary, mergePresetSettings, placeCharactersInSlots, placeTagsInCharacterSlot } from '../../services/labModeTools';
 import type { CharacterParams } from '../../types';
 
 const params = {
@@ -89,5 +89,63 @@ describe('外部反推写进角色提示词', () => {
     expect(placed).toMatchObject({ slot: 0, created: false });
     expect(placed.characters).toHaveLength(1);
     expect(placed.characters[0].prompt).toBe('blue hair, sitting');
+  });
+});
+
+describe('角色库导入到独立角色槽', () => {
+  const createBlank = (current: CharacterParams[]): CharacterParams => ({
+    id: `slot-${current.length + 1}`,
+    name: `角色 ${current.length + 1}`,
+    prompt: '',
+    negativePrompt: '',
+    x: 0.5,
+    y: 0.5,
+  });
+
+  it('优先填入未锁定空白槽，保留已有角色与锁定槽，并带入角色名、负面与分栏', () => {
+    const existing: CharacterParams[] = [
+      { id: 'locked-empty', name: '保留位', prompt: '', negativePrompt: '', x: 0.2, y: 0.3, locked: true },
+      { id: 'filled', name: '已有角色', prompt: 'red hair', negativePrompt: 'hat', x: 0.7, y: 0.4 },
+      { id: 'blank', name: '角色 3', prompt: '   ', negativePrompt: '', x: 0.5, y: 0.5 },
+    ];
+    const placed = placeCharactersInSlots(existing, [
+      { name: '爱丽丝', prompt: 'blonde hair, blue dress', negativePrompt: 'bad hands' },
+      { name: '女仆Saber', prompt: 'holding tray', negativePrompt: 'lowres', sections: { 'purpose:appearance': 'blonde hair' } },
+    ], 6, createBlank);
+
+    expect(placed.addedCount).toBe(2);
+    expect(placed.filledSlots).toEqual([2, 3]);
+    expect(placed.createdCount).toBe(1);
+    expect(placed.skippedCount).toBe(0);
+    expect(placed.characters[0]).toEqual(existing[0]);
+    expect(placed.characters[1]).toEqual(existing[1]);
+    expect(placed.characters[2]).toMatchObject({
+      id: 'blank',
+      name: '爱丽丝',
+      prompt: 'blonde hair, blue dress',
+      negativePrompt: 'bad hands',
+    });
+    expect(placed.characters[3]).toMatchObject({
+      name: '女仆Saber',
+      prompt: 'holding tray',
+      negativePrompt: 'lowres',
+      sections: { 'purpose:appearance': 'blonde hair' },
+    });
+  });
+
+  it('不把仅有分栏内容的槽位当作空白槽，并在超出模型上限时停止新增', () => {
+    const existing: CharacterParams[] = [
+      { id: 'sectioned', name: '分栏角色', prompt: '', sections: { 'purpose:clothing': 'kimono' }, x: 0.5, y: 0.5 },
+    ];
+    const placed = placeCharactersInSlots(existing, [
+      { name: '角色A', prompt: '1girl, silver hair', negativePrompt: 'blurry' },
+      { name: '角色B', prompt: '1girl, black hair', negativePrompt: '' },
+    ], 2, createBlank);
+
+    expect(placed.addedCount).toBe(1);
+    expect(placed.skippedCount).toBe(1);
+    expect(placed.characters).toHaveLength(2);
+    expect(placed.characters[0]).toEqual(existing[0]);
+    expect(placed.characters[1]).toMatchObject({ name: '角色A', prompt: '1girl, silver hair', negativePrompt: 'blurry' });
   });
 });

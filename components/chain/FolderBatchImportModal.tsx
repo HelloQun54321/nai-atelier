@@ -1439,7 +1439,7 @@ export const FolderBatchImportModal: React.FC<FolderBatchImportModalProps> = ({
                     {t("返回")}</button>
                   <button
                     type="button"
-                    data-agent-action="business" onClick={executeDeleteJunkFiles}
+ onClick={executeDeleteJunkFiles}
                     disabled={isDeleting || selectedCleanupIds.size === 0}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white shadow-md hover:bg-rose-500 disabled:opacity-40 transition active:scale-[0.98]"
                   >

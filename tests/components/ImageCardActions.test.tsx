@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ImageCardActions, imageCardActionLayout } from '../../components/ImageCardActions';
 
@@ -139,26 +139,28 @@ it('同一帧的重复尺寸通知只测一次，多张卡片共用单例观察�
   expect(read).not.toHaveBeenCalled();
 });
 
-it('按钮增减与保存按钮替换为状态标记只调整当前观察目标，空操作恢复封面高度', async () => {
+it('按钮增减与保存按钮替换为状态标记只重算布局而不增减观察目标，空操作恢复封面高度', async () => {
   const view = mockGeometry();
   view.resize({ width: 120, height: 80, size: 44 });
   const originalFavorite = screen.getByRole('button', { name: '收藏' });
+  view.observe.mockClear();
+  view.unobserve.mockClear();
   view.rerender(view.draw({ count: 3 }));
   await act(async () => {});
   view.flush();
   expect(view.frame.style.minHeight).toBe('224px');
   expect(view.group.style.gridTemplateRows).toBe('repeat(3, 44px)');
-  expect(view.unobserve).toHaveBeenCalled();
+  expect(view.observe).not.toHaveBeenCalled();
+  expect(view.unobserve).not.toHaveBeenCalled();
   view.rerender(view.draw({ saved: false }));
   await act(async () => {});
   view.flush();
-  const save = screen.getByRole('button', { name: '保存' });
-  expect(view.observe).toHaveBeenCalledWith(save);
+  expect(screen.getByRole('button', { name: '保存' })).toBeTruthy();
+  expect(view.observe).not.toHaveBeenCalled();
   view.rerender(view.draw());
   await act(async () => {});
   view.flush();
-  expect(view.unobserve).toHaveBeenCalledWith(save);
-  expect(view.observe).toHaveBeenCalledWith(screen.getByText('已保存'));
+  expect(screen.getByText('已保存')).toBeTruthy();
   expect(screen.getByRole('button', { name: '收藏' })).toBe(originalFavorite);
   view.rerender(view.draw({ count: 0 }));
   await act(async () => {});
@@ -170,19 +172,17 @@ it('按钮增减与保存按钮替换为状态标记只调整当前观察目标�
   expect(view.disconnect).not.toHaveBeenCalled();
 });
 
-it('子组件自身增添按钮、标题类型切换和翻图按钮出现仍更新换列与避让', async () => {
+it('不创建 per-card MutationObserver，仅观察卡片 frame 单个目标，标题与翻图变化仍更新换列与避让', async () => {
+  const mutationCtor = vi.fn();
+  vi.stubGlobal('MutationObserver', class {
+    constructor() { mutationCtor(); }
+    observe() {}
+    disconnect() {}
+  });
   const view = mockGeometry({ siblingActions: true });
-  const Sharing = () => {
-    const [extra, setExtra] = React.useState(false);
-    return <><button onClick={() => setExtra(value => !value)}>切换操作</button>{extra && <button>新增操作</button>}</>;
-  };
-  view.rerender(view.draw({ children: <Sharing /> }));
-  await act(async () => {});
-  view.flush();
-  fireEvent.click(screen.getByRole('button', { name: '切换操作' }));
-  await act(async () => {});
-  view.flush();
-  expect(view.observe).toHaveBeenCalledWith(screen.getByRole('button', { name: '新增操作' }));
+  expect(mutationCtor).not.toHaveBeenCalled();
+  expect(view.observe).toHaveBeenCalledTimes(1);
+  expect(view.observe).toHaveBeenCalledWith(view.frame);
   view.rerender(view.draw({ hasNavigation: true }));
   await act(async () => {});
   view.flush();
@@ -198,6 +198,7 @@ it('子组件自身增添按钮、标题类型切换和翻图按钮出现仍更�
   view.flush();
   expect(view.frame.style.minHeight).toBe('108px');
   expect(view.callbacks).toHaveLength(1);
+  expect(mutationCtor).not.toHaveBeenCalled();
 });
 
 it('磨砂信息栏开关仍重新取避让范围，卸载释放全部观察与布局', () => {
@@ -237,10 +238,11 @@ it.each([false, true])('实测图片与标题布局，支持操作在图片内�
   expect(view.frame.style.minHeight).toBe('');
 });
 
-it('画师卡片为底部翻图和名称同时留位，状态图标也计入换列', () => {
+it('画师卡片为底部翻图和名称同时留位，状态图标也计入换列且不额外观察翻图按钮', () => {
   const view = mockGeometry({ navigation: true });
   expect(view.group.style.gridTemplateRows).toBe('repeat(1, 32px)');
   expect(view.frame.style.getPropertyValue('--image-card-caption-height')).toBe('60px');
   expect(view.frame.style.minHeight).toBe('148px');
-  expect(view.observe).toHaveBeenCalledWith(screen.getByRole('button', { name: '翻图' }));
+  expect(view.observe).toHaveBeenCalledTimes(1);
+  expect(view.observe).toHaveBeenCalledWith(view.frame);
 });

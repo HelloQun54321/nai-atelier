@@ -150,7 +150,7 @@ export const DanbooruCover: React.FC<DanbooruCoverProps> = React.memo(({ tag, ki
       }
     };
     if (loadedKey.current !== key) void load();
-    return () => { active = false; controller.abort(); prewarm.current?.cancel(); if (sessionRef.current === session) sessionRef.current++; };
+    return () => { active = false; controller.abort(); lastPrewarmKey.current = ''; prewarm.current?.cancel(); if (sessionRef.current === session) sessionRef.current++; };
   }, [activated, viewActive, browseSaved, fixedSrc, kind, tag, retryToken]);
 
   const candidates = coverSet?.candidates || [];
@@ -164,22 +164,39 @@ export const DanbooruCover: React.FC<DanbooruCoverProps> = React.memo(({ tag, ki
   const nextIndex = candidates.findIndex((candidate, index) => (candidateIndex === null || index > candidateIndex) && Boolean(sourceFor(candidate)));
   const canBrowse = candidates.length > 0;
   useEffect(() => { onCandidateChange?.(currentCandidate && displayedSrc ? { ...currentCandidate, sampleUrl: displayedSrc } : null); }, [currentCandidate, displayedSrc, onCandidateChange]);
+  const nextPrewarmUrl = nextIndex >= 0 ? candidates[nextIndex]?.sampleUrl || '' : '';
+  const lastPrewarmKey = useRef('');
+  // 离开视图或卸载时显式撤销预热租约；仅可见性抖动且目标未变时不重复 cancel+enqueue。
+  useEffect(() => {
+    if (!viewActive) {
+      lastPrewarmKey.current = '';
+      prewarm.current?.cancel();
+    }
+  }, [viewActive]);
+  useEffect(() => () => { prewarm.current?.cancel(); }, []);
   // 当前图片走显示请求优先通道；仅在附近预热紧接着的一个候选，档位跟随卡片与屏幕倍率。
   useEffect(() => {
-    if (!activated || !visible || !viewActive || !rootRef.current || nextIndex < 0) return;
+    if (!activated || !visible || !viewActive || !rootRef.current || !nextPrewarmUrl) return;
     const node = rootRef.current;
-    let previousVariant = '';
+    let resizeTimer: ReturnType<typeof setTimeout> | null = null;
     const warm = () => {
       const variant = selectThumbnailVariant(node.clientWidth * Math.max(1, window.devicePixelRatio || 1));
-      if (variant === previousVariant) return;
-      previousVariant = variant;
+      const key = `${variant}:${nextPrewarmUrl}`;
+      if (key === lastPrewarmKey.current) return;
+      lastPrewarmKey.current = key;
       prewarm.current?.cancel();
-      prewarm.current?.enqueue([candidates[nextIndex].sampleUrl], variant, true);
+      prewarm.current?.enqueue([nextPrewarmUrl], variant, true);
     };
     warm();
-    const unobserve = observeResize(node, warm);
-    return () => { unobserve(); prewarm.current?.cancel(); };
-  }, [activated, visible, viewActive, candidates, nextIndex]);
+    const unobserve = observeResize(node, () => {
+      if (resizeTimer !== null) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => { resizeTimer = null; warm(); }, 180);
+    });
+    return () => {
+      if (resizeTimer !== null) clearTimeout(resizeTimer);
+      unobserve();
+    };
+  }, [activated, visible, viewActive, nextPrewarmUrl]);
   const loadNextCandidatePage = async (automatic = false) => {
     if (!coverSet || loadingMoreRef.current
       || (!automatic && !coverSet.hasMore)
@@ -277,7 +294,7 @@ export const DanbooruCover: React.FC<DanbooruCoverProps> = React.memo(({ tag, ki
       {onEdit && <button type="button" data-card-action="true" title={t('编辑信息')} aria-label={t('编辑信息')} onClick={event => { event.stopPropagation(); onEdit(); }} className={`hover-reveal-md inline-flex shrink-0 items-center justify-center ${IMAGE_CARD_ACTION_CLASS}`}><Pencil className="h-4 w-4" /></button>}
     </ImageCardActions>}
     {displayedSrc ? <>
-      <SmartImage key={displayedSrc} src={displayedSrc} alt={alt} className={imageClassName} pin eager={visible} onError={() => { setFailedSources(previous => new Set(previous).add(displayedSrc)); if (displayedSrc === fixedSrc) setBrowseSaved(true); }} onLoad={event => {
+      <SmartImage key={displayedSrc} src={displayedSrc} alt={alt} className={imageClassName} pin onError={() => { setFailedSources(previous => new Set(previous).add(displayedSrc)); if (displayedSrc === fixedSrc) setBrowseSaved(true); }} onLoad={event => {
         const image = event.currentTarget;
         if (image.naturalWidth > 0 && image.naturalHeight > 0) {
           onImageLoad?.(image.naturalWidth, image.naturalHeight);

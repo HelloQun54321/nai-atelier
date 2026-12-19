@@ -24,6 +24,7 @@ import {
 } from '../services/workspaceTabs';
 import { DanbooruIcon, PixivIcon } from './PlatformIcons';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
+import { useGlassRefraction } from './useGlassRefraction';
 import './workspaceTabBar.css';
 
 interface WorkspaceTabBarProps {
@@ -86,6 +87,7 @@ const WorkspaceTabBarInner: React.FC<WorkspaceTabBarProps> = ({
 }) => {
   useLanguage();
   const barRef = useRef<HTMLDivElement>(null);
+  useGlassRefraction(barRef, joinedWithChrome ? { edges: { bottom: false } } : undefined);
   const stripRef = useRef<HTMLDivElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
   const [editingTabId, setEditingTabId] = useState<string | null>(null);

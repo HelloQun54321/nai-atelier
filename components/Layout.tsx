@@ -30,7 +30,6 @@ import { useNovelaiUsage } from '../services/naiUsage';
 import { AnlasBalanceBar } from './AnlasBalanceBar';
 import { useNaiChannelMode } from '../services/naiChannel';
 import { AppearancePreferences, ThemeMode } from '../services/appearancePreferences';
-import { CloudQueueStatus } from './CloudQueueStatus';
 import { OpusUsageBar } from './OpusUsageBar';
 import { DanbooruIcon, PixivIcon } from './PlatformIcons';
 import { InteractionPopover } from './InteractionPopover';
@@ -429,9 +428,6 @@ export const Layout: React.FC<LayoutProps> = ({ children, topBar, onNavigate, cu
 
   return (
     <div className="workspace-canvas relative flex h-[100dvh] bg-gray-50 font-sans text-gray-900 transition-colors duration-300 dark:bg-gray-900 dark:text-gray-100">
-      {/* 实验室／编辑／漫画（hideNav）与 Roll 页均由页内就地展示出图与排队状态，不再叠加全局右下角浮条。 */}
-      <CloudQueueStatus hidden={Boolean(hideNav || activeView === 'roll' || currentView === 'roll')} />
-
       <aside
         data-collapsed={sidebarCollapsed}
         data-resizing={isSidebarResizing}
@@ -555,7 +551,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, topBar, onNavigate, cu
           </div>
         </div>
 
-        {!sidebarCollapsed && <button type="button" aria-label={t("调整侧边栏宽度")} data-agent-interaction="resize" title={t("拖动调整宽度；双击恢复默认")} onPointerDown={startSidebarResize} onDoubleClick={() => { setSidebarCollapsed(false); setSidebarWidth(SIDEBAR_DEFAULT_WIDTH); localStorage.setItem('nai_sidebar_width', String(SIDEBAR_DEFAULT_WIDTH)); }} className="group absolute -right-1 top-0 bottom-0 z-30 hidden w-2 cursor-col-resize outline-none md:block"><span className={`absolute inset-y-0 left-1/2 w-px -translate-x-1/2 transition-colors ${isSidebarResizing ? 'bg-indigo-500' : 'bg-transparent group-hover:bg-indigo-400'}`} /></button>}
+        {!sidebarCollapsed && <button type="button" aria-label={t("调整侧边栏宽度")} title={t("拖动调整宽度；双击恢复默认")} onPointerDown={startSidebarResize} onDoubleClick={() => { setSidebarCollapsed(false); setSidebarWidth(SIDEBAR_DEFAULT_WIDTH); localStorage.setItem('nai_sidebar_width', String(SIDEBAR_DEFAULT_WIDTH)); }} className="group absolute -right-1 top-0 bottom-0 z-30 hidden w-2 cursor-col-resize outline-none md:block"><span className={`absolute inset-y-0 left-1/2 w-px -translate-x-1/2 transition-colors ${isSidebarResizing ? 'bg-indigo-500' : 'bg-transparent group-hover:bg-indigo-400'}`} /></button>}
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -565,7 +561,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, topBar, onNavigate, cu
       </div>
 
       {/* 提示置于 <main> 的 isolate 层叠上下文之外，确保压在 ImagePreviewPortal 弹窗（z-[1250]）之上，同时仍相对除去侧边栏的工作区居中。 */}
-      {toast && <div role={toast.type === "error" ? "alert" : "status"} data-agent-notification={toast.type} style={{ '--nai-toast-left': `${sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : sidebarWidth}px` } as React.CSSProperties} className={`app-workspace-toast pointer-events-none absolute inset-x-0 z-[2300] flex justify-center px-4 md:left-[var(--nai-toast-left)] ${activeView === 'comic' ? 'top-14 md:top-20' : 'top-4 md:top-12'}`}><div onMouseEnter={onToastPause} onMouseLeave={onToastResume} onFocus={onToastPause} onBlur={onToastResume} className={`pointer-events-auto flex max-w-full items-center justify-center gap-2.5 rounded-xl px-5 py-3 text-center shadow-xl ${toast.type === 'error' ? 'bg-red-500 text-white' : 'appearance-contrast bg-gray-800 text-white dark:bg-white dark:text-gray-900'}`}>{toast.type === 'error' ? <XCircle className="h-4 w-4 flex-none" /> : <CheckCircle2 className="h-4 w-4 flex-none" />}<span className="min-w-0 break-words text-sm font-medium">{t(toast.message)}</span>{toast.action && <button type="button" onClick={() => { const action = toast.action; onToastDismiss?.(); void action?.onClick(); }} className={`ml-1 inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${toast.type === 'error' ? 'bg-white/20 text-white hover:bg-white/30' : 'bg-white/15 text-white hover:bg-white/25 dark:bg-gray-900/10 dark:text-gray-900 dark:hover:bg-gray-900/20'}`}>{t(toast.action.label)}</button>}</div></div>}
+      {toast && <div role={toast.type === "error" ? "alert" : "status"} style={{ '--nai-toast-left': `${sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : sidebarWidth}px` } as React.CSSProperties} className={`app-workspace-toast pointer-events-none absolute inset-x-0 z-[2300] flex justify-center px-4 md:left-[var(--nai-toast-left)] ${activeView === 'comic' ? 'top-14 md:top-20' : 'top-4 md:top-12'}`}><div onMouseEnter={onToastPause} onMouseLeave={onToastResume} onFocus={onToastPause} onBlur={onToastResume} className={`pointer-events-auto flex max-w-full items-center justify-center gap-2.5 rounded-xl px-5 py-3 text-center shadow-xl ${toast.type === 'error' ? 'bg-red-500 text-white' : 'appearance-contrast bg-gray-800 text-white dark:bg-white dark:text-gray-900'}`}>{toast.type === 'error' ? <XCircle className="h-4 w-4 flex-none" /> : <CheckCircle2 className="h-4 w-4 flex-none" />}<span className="min-w-0 break-words text-sm font-medium">{t(toast.message)}</span>{toast.action && <button type="button" onClick={() => { const action = toast.action; onToastDismiss?.(); void action?.onClick(); }} className={`ml-1 inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${toast.type === 'error' ? 'bg-white/20 text-white hover:bg-white/30' : 'bg-white/15 text-white hover:bg-white/25 dark:bg-gray-900/10 dark:text-gray-900 dark:hover:bg-gray-900/20'}`}>{t(toast.action.label)}</button>}</div></div>}
 
       {!showResources && !showSettings && <button
         type="button"

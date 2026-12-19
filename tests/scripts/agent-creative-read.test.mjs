@@ -73,9 +73,9 @@ test('真实工具包装下大候选和轮次摘要受12k预算约束，完整JS
       const items = query.has('itemId') ? [all.find(item => item.id === query.get('itemId'))] : all.slice(offset, offset + limit);
       return { kind: rounds ? 'rounds' : 'candidates', experiment: { id: 'experiment', template: { prompt: 'template' } }, items, total: all.length, offset, limit, nextOffset: offset + items.length < all.length ? offset + items.length : null };
     } });
-    const tool = tools.find(item => item.name === 'get_roll_state');
+    const tool = tools.find(item => item.name === 'manage_style_roll');
     const call = async args => {
-      const result = await tool.execute('synthetic', { experimentId: 'experiment', ...args });
+      const result = await tool.execute('synthetic', { action: 'get_state', experimentId: 'experiment', ...args });
       return { raw: result.content[0].text, data: JSON.parse(result.content[0].text) };
     };
     const candidates = await call({ limit: 30 });

@@ -7,6 +7,20 @@
     <title>NAI Atelier · NovelAI 创作工坊</title>
     <link rel="icon" type="image/png" href="/app-icon.png">
     <!-- 依赖由 Vite 本地打包，不再使用 esm.sh CDN importmap（上游零构建时代遗留）。 -->
+    <!-- 首帧绘制前同步明暗属性与底色，避免深色用户冷启动白闪。 -->
+    <style>html.dark{background-color:#0d0f14}html:not(.dark){background-color:#eef1f7}</style>
+    <script>
+      try {
+        var raw = localStorage.getItem('nai_appearance_preferences');
+        var mode = raw ? JSON.parse(raw).themeMode : localStorage.getItem('nai_theme');
+        if (mode !== 'light' && mode !== 'dark' && mode !== 'system') mode = 'light';
+        var isDark = mode === 'dark' || (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        var root = document.documentElement;
+        root.classList.toggle('dark', isDark);
+        root.dataset.themeMode = mode;
+        root.style.colorScheme = isDark ? 'dark' : 'light';
+      } catch (e) {}
+    </script>
     <link rel="stylesheet" href="/index.css">
 </head>
   <body class="antialiased h-screen overflow-hidden bg-gray-50 text-gray-900 transition-colors duration-300 dark:bg-gray-950 dark:text-gray-100">

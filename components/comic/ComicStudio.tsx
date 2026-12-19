@@ -26,7 +26,7 @@ import {
   type GenerationSeriesSession,
 } from '../../services/generationSeries';
 import { flushSync } from 'react-dom';
-import { useAgentCommand } from '../../services/agentCommands';
+import { getAgentCommands, useAgentCommand } from '../../services/agentCommands';
 import { applyComicLayout, bubbleStyleLayout } from '../../services/comic/comicAgentLayout';
 import { bubbleLayoutBlocker, planComicBubbles } from '../../services/comic/comicSmartLayout';
 import { createUuid } from '../../services/id';
@@ -397,7 +397,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const [, setSessionTick] = useState(0);
 
   const studioRef = useRef<HTMLDivElement>(null);
-  const comicAgentScopeRef = studioRef;
   const currentDraft = useRef(draft);
   currentDraft.current = draft;
   const agentRun = useRef<{ pageId: string; requestId: string; state: string; error?: string; ids?: string[] } | null>(null);
@@ -2826,6 +2825,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       bookId: activeBookId, pageNumber: activePageIndex >= 0 ? activePageIndex + 1 : null, pageCount: activeBook?.pages.length,
       pageId: draft.id, width: draft.width, height: draft.height, generation: agentRun.current,
       creationMode: draft.creationMode, selection, inspectorTab,
+      commands: getAgentCommands().filter(({ name }) => name.split('_').includes('comic')),
       ...(args.templates === true ? { templates: [
         ...COMIC_LAYOUT_TEMPLATES.map(({ id, label, panelCount }) => ({ id, label, panelCount })),
         ...customTemplates.map(({ id, label, panels }) => ({ id, label, panelCount: panels.length })),
@@ -2898,7 +2898,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   });
   useAgentCommand({
     name: 'layout_comic_bubbles', label: '智能气泡排版',
-    description: '按对白在原画格内批量排版，调整位置、宽高、字号和尾尖。视觉模型先用 inspect_current_page_image(comic=true,hideLettering=true) 看底图，标出人脸和说话者。无视觉时只做几何避让，不猜人脸。排除 read_comic_page 中带 layoutBlocked 的气泡。',
+    description: '按对白在原画格内批量排版，调整位置、宽高、字号和尾尖。视觉模型先用 inspect_comic_canvas(hideLettering=true) 看底图，标出人脸和说话者。无视觉时只做几何避让，不猜人脸。排除 read_comic_page 中带 layoutBlocked 的气泡。',
     scope: () => studioRef.current,
     parameters: {
       pageId: layoutParameters.pageId, ids: '已有气泡 ID 数组，1..100 个。任一目标无法排版则整批不写入。',
@@ -2954,7 +2954,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     },
   });
   useAgentCommand({
-    name: 'inspect_comic_canvas', label: '查看漫画合成预览', description: '用 inspect_current_page_image 的 comic=true 观察漫画页面。', parameters: { hideLettering: 'true 隐藏气泡和独立文字' }, readOnly: true, scope: () => studioRef.current,
+    name: 'inspect_comic_canvas', label: '查看漫画合成预览', description: '观察漫画画布或隐藏嵌字的底图。', parameters: { hideLettering: 'true 隐藏气泡和独立文字' }, readOnly: true, scope: () => studioRef.current,
     execute: async args => {
       const hideLettering = args.hideLettering === true;
       const preview = hideLettering ? { ...draft, bubbles: [], texts: [] } : draft;
@@ -3922,7 +3922,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     description: '读取当前漫画页（AI 整页或手动分镜格）的全部角色／场景／气泡锚点（含 1 起始序号、id、标签、提示词与坐标）。',
     parameters: { type: 'object', properties: { panelId: { type: 'string', description: '手动模式下可选指定分镜格 id；省略时读取当前选中格' } } },
     readOnly: true,
-    scope: () => comicAgentScopeRef.current,
+    scope: () => studioRef.current,
     execute: (args) => {
       const currentDraft = latestComicDraftRef.current;
       const currentSelection = latestComicSelectionRef.current;
@@ -3986,7 +3986,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         panelId: { type: 'string', description: '手动模式下可选指定分镜格 id' },
       },
     },
-    scope: () => comicAgentScopeRef.current,
+    scope: () => studioRef.current,
     execute: (args) => {
       const currentDraft = latestComicDraftRef.current;
       const currentSelection = latestComicSelectionRef.current;
@@ -4063,7 +4063,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         remove: { type: 'boolean', description: '设为 true 时删除该锚点' },
       },
     },
-    scope: () => comicAgentScopeRef.current,
+    scope: () => studioRef.current,
     execute: (args) => {
       const currentDraft = latestComicDraftRef.current;
       const currentSelection = latestComicSelectionRef.current;
@@ -4136,7 +4136,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   });
 
   return (
-    <div ref={studioRef} data-agent-view="comic" className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-transparent">
+    <div ref={studioRef} className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-transparent">
       <ComicToolbar
         draft={draft}
         bookTitle={activeBook?.title}

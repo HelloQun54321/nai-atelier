@@ -2,8 +2,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { LocalGenItem } from '../../types';
 import {
-    approveGenerationSeries, beginGenerationSeries, getGenerationSeriesSession, getQueuedGenerationSeries,
-    listInterruptedGenerationSeries, restoreGenerationSeriesSessions, stopGenerationSeriesSession, subscribeGenerationSeries,
+    approveGenerationSeries, beginGenerationSeries, getActiveGenerationKeys, getGenerationSeriesSession, getQueuedGenerationSeries,
+    listInterruptedGenerationSeries, restoreGenerationSeriesSessions, stopGenerationSeriesForKey, stopGenerationSeriesSession, subscribeGenerationSeries,
 } from '../../services/generationSeries';
 import type { GenerationJobDescriptor, GenerationJobSnapshot } from '../../services/generationJob';
 import { createElement } from 'react';
@@ -404,6 +404,32 @@ it('Key 变更后旧 Key 归属的会话被取消', async () => {
     await vi.advanceTimersByTimeAsync(1_000);
     await expect(settle).resolves.toMatchObject({ outcome: 'cancelled', code: 'user_stopped' });
     expect(getGenerationSeriesSession(scope)).toBeNull();
+});
+
+it('isolatedKey 会话随多标签页独立运行：切换全局 Key 不误杀，仅清空或定向删除该 Key 时停止', async () => {
+    const scope = nextScope();
+    sessionStorage.setItem('nai_api_key', 'global-key');
+    const { session, settle } = beginGenerationSeries({
+        scope, key: 'tab-second-key', count: 1, agent: false, isolatedKey: true, descriptor: descriptor(),
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getActiveGenerationKeys().has('tab-second-key')).toBe(true);
+
+    // 切换全局活动 Key 不中断本页独立密钥会话
+    sessionStorage.setItem('nai_api_key', 'another-global-key');
+    window.dispatchEvent(new Event('nai-api-key-changed'));
+    expect(session.stopped).toBe(false);
+    expect(job.cancel).not.toHaveBeenCalled();
+
+    // 删除该密钥时定向停止
+    stopGenerationSeriesForKey('tab-second-key');
+    expect(session.stopped).toBe(true);
+    expect(job.cancel).toHaveBeenCalledWith('tab-second-key', session.token);
+
+    job.get.mockResolvedValue(snapshot({ state: 'cancelled', completedCount: 0, requestedCount: 1, historyIds: [] }));
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(settle).resolves.toMatchObject({ outcome: 'cancelled', code: 'user_stopped' });
+    expect(getActiveGenerationKeys().has('tab-second-key')).toBe(false);
 });
 
 it('临时观察失败只就地提示并保留归属，恢复后仍按后端终态回执', async () => {

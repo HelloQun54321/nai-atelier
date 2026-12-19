@@ -45,6 +45,7 @@ import {
 } from '../services/generationTimeout';
 import { naiKeyVault, NaiKeyEntry } from '../services/naiKeyVault';
 import { useNaiKeyPool } from '../services/naiKeyPool';
+import { stopGenerationSeriesForKey } from '../services/generationSeries';
 import { readActiveNaiKey } from '../services/naiKeyStorage';
 import { PromptAgentSettings } from './PromptAgentSettings';
 import { getCloudQueueGenerationUrl } from '../worker/cloudQueueTarget.mjs';
@@ -624,6 +625,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
       tone: 'danger',
     })) return;
     await naiKeyVault.remove(entry.id);
+    stopGenerationSeriesForKey(entry.key);
     if (entry.id === revealedKeyId) setRevealedKeyId('');
     if (active) {
       naiKeyVault.clearActive();
@@ -826,7 +828,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
         role="dialog"
         aria-modal="true"
         aria-label={t("全局设置")}
-        data-agent-page-title={t(activeSectionMeta?.label) || t("全局设置")}
+
         className="settings-dialog ui-modal-enter operation-dialog flex flex-col border border-gray-200 bg-white shadow-2xl dark:border-gray-800 dark:bg-gray-900"
         onMouseDown={event => event.stopPropagation()}
       >
@@ -839,7 +841,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
               <h2 className="truncate text-base font-bold text-gray-900 dark:text-white md:text-lg">{t(activeSectionMeta?.label) || t("全局设置")}</h2>
             </div>
           </div>
-          <button data-agent-action="browse" type="button" onClick={requestClose} data-appearance="control" data-tone="neutral" className="mobile-touch flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200" aria-label={t("关闭全局设置")}>
+          <button type="button" onClick={requestClose} data-appearance="control" data-tone="neutral" className="mobile-touch flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200" aria-label={t("关闭全局设置")}>
             <X className="h-[18px] w-[18px]" />
           </button>
         </div>
@@ -1449,7 +1451,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
             <SettingsCard
               title={t("密钥保管箱")}
               icon={<KeyRound />}
-              data-agent-private="true"
+
               bodyClassName="space-y-3"
               action={keyVaultLoaded && keyVault.some(entry => entry.billingMode !== 'per-use') ? (
                 <button
@@ -1496,10 +1498,24 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                         className="!py-1"
                       />
                       {keyPool.config.enabled && (
-                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-gray-200/80 pt-2 text-micro text-gray-500 dark:border-gray-700 dark:text-gray-400">
-                          <span>{t('已入池 {0} 把', [keyPool.members.length])}</span>
-                          <button type="button" data-appearance="control" data-tone="neutral" onClick={() => void keyPool.refresh()} className={SETTINGS_BTN_INLINE}>{t('刷新池额度')}</button>
-                        </div>
+                        <>
+                          <div className="mt-2 border-t border-gray-200/80 pt-2 dark:border-gray-700">
+                            <SettingsSwitchRow
+                              checked={keyPool.config.avoidBusy !== false}
+                              onChange={avoidBusy => {
+                                void keyPool.setAvoidBusy(avoidBusy).then(saved => {
+                                  notify(saved.avoidBusy !== false ? t('已开启多标签页自动避忙并发') : t('已关闭多标签页自动避忙并发'), 'success');
+                                });
+                              }}
+                              label="多标签页自动避忙并发"
+                              className="!py-1"
+                            />
+                          </div>
+                          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-gray-200/80 pt-2 text-micro text-gray-500 dark:border-gray-700 dark:text-gray-400">
+                            <span>{t('已入池 {0} 把', [keyPool.members.length])}</span>
+                            <button type="button" data-appearance="control" data-tone="neutral" onClick={() => void keyPool.refresh()} className={SETTINGS_BTN_INLINE}>{t('刷新池额度')}</button>
+                          </div>
+                        </>
                       )}
                     </div>
                   );

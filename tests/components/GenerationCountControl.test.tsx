@@ -308,6 +308,46 @@ it('关闭连续生成时空闲只保留单张生成，重新开启后恢复工�
   expect(count).toHaveBeenLastCalledWith(2);
 });
 
+it('多把密钥时在生成选项内提供「使用密钥」并在主按钮底部展示密钥名，单把密钥不打扰', () => {
+  const onSelectKeyId = vi.fn();
+  const options = [
+    { id: 'k1', name: '主号', busy: true, remainingPercent: 80 },
+    { id: 'k2', name: '副号', busy: false, remainingPercent: 95 },
+    { id: 'k3', name: '按次通道', perUse: true },
+  ];
+  const view = render(<GenerationCountControl {...props} keyOptions={[options[0]]} selectedKeyId="" onSelectKeyId={onSelectKeyId} />);
+  fireEvent.click(screen.getByRole('button', { name: '生成选项' }));
+  expect(screen.queryByLabelText('使用密钥')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '生成选项' }));
+
+  view.rerender(<GenerationCountControl {...props} keyOptions={options} selectedKeyId="" autoKeyLabel="自动（Key 池）" onSelectKeyId={onSelectKeyId} />);
+  const triggerDefault = screen.getByRole('button', { name: '生成选项' });
+  expect(triggerDefault.textContent).toBe('');
+  fireEvent.click(triggerDefault);
+  const select = screen.getByLabelText('使用密钥') as HTMLSelectElement;
+  expect(document.activeElement).not.toBe(select);
+  expect(select.value).toBe('');
+  expect(select.textContent).toContain('自动（Key 池）');
+  expect(select.textContent).toContain('主号 · 生成中');
+  expect(select.textContent).toContain('副号 · 95%');
+  expect(select.textContent).toContain('按次通道 · 按次');
+  fireEvent.change(select, { target: { value: 'k2' } });
+  expect(onSelectKeyId).toHaveBeenCalledWith('k2');
+
+  view.rerender(<GenerationCountControl {...props} keyOptions={options} selectedKeyId="k2" autoKeyLabel="自动（Key 池）" onSelectKeyId={onSelectKeyId} />);
+  const primary = screen.getByRole('button', { name: /生成.*副号/ });
+  expect(primary.textContent).toContain('副号');
+  const triggerLocked = screen.getByRole('button', { name: '生成选项' });
+  expect(triggerLocked.textContent).toBe('');
+  expect(triggerLocked.getAttribute('title')).toBe('生成选项 · 使用密钥：副号');
+
+  // 手机底栏同样在主按钮内双行展示密钥名，右侧保持紧凑图标钮。
+  view.rerender(<GenerationCountControl {...props} layout="dock" keyOptions={options} selectedKeyId="k2" autoKeyLabel="自动（Key 池）" onSelectKeyId={onSelectKeyId} />);
+  const dockPrimary = screen.getByRole('button', { name: /生成.*使用密钥：副号/ });
+  expect(dockPrimary.textContent).toContain('副号');
+  expect(screen.getByRole('button', { name: '生成选项' }).textContent).toBe('');
+});
+
 it('关闭连续生成时保留真实忙碌、暂停与系列管理，但不把空队伍当成正在生成', () => {
   const toggle = vi.fn(), queue = vi.fn(), generate = vi.fn();
   const view = render(<GenerationCountControl {...props} continuousGenerationEnabled={false} onTogglePause={toggle} onQueue={queue} onGenerate={generate} queueState={state} />);

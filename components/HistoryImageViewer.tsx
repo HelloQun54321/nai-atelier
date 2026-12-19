@@ -9,6 +9,8 @@ import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { ImageShareActions } from './ImageShareActions';
 import type { NotifyFn } from './Layout';
 import { OriginalImage } from './SmartImage';
+import { findLoadedDisplayUrl, useNeighborImagePreload } from '../services/imagePreload';
+import { getMobileOriginalUrl } from '../services/mobileImageCache';
 import { isTopmostModal, useModalA11y } from './useModalA11y';
 import './historyViewer.css';
 import { useImageViewport } from './useImageViewport';
@@ -32,6 +34,10 @@ interface Props {
   hideDelete?: boolean;
   deleteLabel?: string;
   deleteDisabled?: boolean;
+  /** 列表已解码缩略图地址：打开或翻页时作为 0ms 首帧占位，原图就绪后无缝覆盖。 */
+  placeholderSrc?: string;
+  /** 相邻条目大图地址（±1），用于后台轻量预载让左右翻页瞬开。 */
+  preloadSrcs?: string[];
   filename: string;
   notify: NotifyFn;
   children: React.ReactNode;
@@ -51,6 +57,12 @@ export const HistoryImageViewer: React.FC<Props> = props => {
   const detailsRef = useRef<HTMLElement>(null);
   const [imageFailed, setImageFailed] = useState(false);
   const [retry, setRetry] = useState(0);
+  const currentImageKey = `${item.id}:${retry}`;
+  const [fullLoadedKey, setFullLoadedKey] = useState<string | null>(null);
+  const resolvedPlaceholder = props.placeholderSrc ?? findLoadedDisplayUrl(item.imageUrl);
+  const fullSrc = getMobileOriginalUrl(item.imageUrl);
+  const showPlaceholder = Boolean(resolvedPlaceholder && resolvedPlaceholder !== fullSrc && !imageFailed && fullLoadedKey !== currentImageKey);
+  useNeighborImagePreload(props.preloadSrcs, true);
   const view = useImageViewport(item.id, imageSize(item), delta => {
     if (!navigating && index + delta >= 0 && index + delta < total) onNavigate(delta);
   });
@@ -79,33 +91,34 @@ export const HistoryImageViewer: React.FC<Props> = props => {
     <div className="history-viewer-layer" onClick={onClose}>
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={t("历史图片查看器")} className={`history-viewer appearance-panel ${props.detailsOpen ? 'history-viewer--details' : ''}`} onClick={event => event.stopPropagation()}>
         <header className="history-viewer-header">
-          <button data-agent-action="browse" type="button" className="history-viewer-button history-viewer-return" aria-label={t("返回历史列表")} onClick={onClose}><ArrowLeft /></button>
+          <button type="button" className="history-viewer-button history-viewer-return" aria-label={t("返回历史列表")} onClick={onClose}><ArrowLeft /></button>
           <div className="history-viewer-caption"><span>{new Date(item.createdAt).toLocaleString(getLanguage())}</span><small>{getNaiModelDisplayLabel(item.params?.model)} · {natural.width} × {natural.height}{item.sourceChainName ? ` · ${item.sourceChainName}` : ''}{durationLabel ? ` · ${durationLabel}` : ''}</small></div>
           <span className="history-viewer-counter" aria-live="polite">{index + 1} / {total}</span>
-          <button data-agent-action="browse" type="button" className="history-viewer-button" title={t("查看提示词与参数")} aria-label={t("图片详情")} aria-expanded={props.detailsOpen} onClick={() => props.onDetailsChange(!props.detailsOpen)}><Info /></button>
+          <button type="button" className="history-viewer-button" title={t("查看提示词与参数")} aria-label={t("图片详情")} aria-expanded={props.detailsOpen} onClick={() => props.onDetailsChange(!props.detailsOpen)}><Info /></button>
         </header>
         <div className="history-viewer-content">
           <div className="history-viewer-image-column">
-            <PressRevealSurface elementRef={stageRef} pressResetKey={item.id} touchActions="bar" data-agent-interaction="pan" aria-label={t("历史图片平移与缩放")} className={`history-viewer-stage ${zoom > 1 ? 'history-viewer-stage--zoomed' : ''}`} {...view.handlers}>
-              <OriginalImage key={`${item.id}:${retry}`} src={item.imageUrl} alt={t("历史生成图片预览")} draggable={false} data-safe-mode-ignore="true" className="history-viewer-image" style={{ ...view.imageStyle, visibility: imageFailed ? 'hidden' : undefined }} onLoad={view.onLoad} onError={() => setImageFailed(true)} />
+            <PressRevealSurface elementRef={stageRef} pressResetKey={item.id} touchActions="bar" aria-label={t("历史图片平移与缩放")} className={`history-viewer-stage ${zoom > 1 ? 'history-viewer-stage--zoomed' : ''}`} {...view.handlers}>
+              {showPlaceholder && <img src={resolvedPlaceholder!} alt="" aria-hidden="true" draggable={false} className="history-viewer-image pointer-events-none" style={view.imageStyle} />}
+              <OriginalImage key={currentImageKey} src={item.imageUrl} alt={t("历史生成图片预览")} draggable={false} loading="eager" data-safe-mode-ignore="true" className={`history-viewer-image ${showPlaceholder ? 'opacity-0' : ''}`} style={{ ...view.imageStyle, visibility: imageFailed ? 'hidden' : undefined }} onLoad={event => { setFullLoadedKey(currentImageKey); view.onLoad(event); }} onError={() => setImageFailed(true)} />
               {imageFailed && <button data-card-action="true" className="history-viewer-error" onClick={() => { setImageFailed(false); setRetry(value => value + 1); }}>{t("原图加载失败 · 重试")}</button>}
               {!props.hideDelete && <div data-card-action="true" className="hover-reveal-touch history-viewer-manage">
                 <button className="history-viewer-button history-viewer-delete" aria-label={t(props.deleteLabel || "删除这张历史图片")} disabled={navigating || props.deleteDisabled} onClick={props.onDelete}><Trash2 /></button>
               </div>}
               <ImageShareActions key={item.id} imageUrl={item.imageUrl} filename={props.filename} generationData={{ prompt: item.prompt, negativePrompt: item.negativePrompt, params: item.params }} notify={props.notify} variant="card" className="history-viewer-share" showFavorite={!props.hideFavorite} favorite={props.hideFavorite ? undefined : favoriteTarget} favoriteActive={Boolean(item.isFavorite)} favoritePending={props.favoritePending} onToggleFavorite={props.hideFavorite ? undefined : props.onFavorite} />
-              <button data-agent-action="browse" data-card-action="true" className="hover-reveal-touch history-viewer-button history-viewer-previous" aria-label={t("上一张图片")} disabled={index <= 0 || navigating} onClick={() => onNavigate(-1)}><ChevronLeft /></button>
-              <button data-agent-action="browse" data-card-action="true" className="hover-reveal-touch history-viewer-button history-viewer-next" aria-label={t("下一张图片")} disabled={index >= total - 1 || navigating} onClick={() => onNavigate(1)}><ChevronRight /></button>
+              <button data-card-action="true" className="hover-reveal-touch history-viewer-button history-viewer-previous" aria-label={t("上一张图片")} disabled={index <= 0 || navigating} onClick={() => onNavigate(-1)}><ChevronLeft /></button>
+              <button data-card-action="true" className="hover-reveal-touch history-viewer-button history-viewer-next" aria-label={t("下一张图片")} disabled={index >= total - 1 || navigating} onClick={() => onNavigate(1)}><ChevronRight /></button>
               {navigating && <span role="status" className="history-viewer-loading"><LoaderCircle className="animate-spin" />{t("正在加载图片")}</span>}
             </PressRevealSurface>
             <footer className="history-viewer-zoom">
-              <button data-agent-action="browse" className="history-viewer-button" aria-label={t("缩小图片")} disabled={zoom <= 1} onClick={() => zoomAt(zoom / 1.25)}><Minus /></button>
+              <button className="history-viewer-button" aria-label={t("缩小图片")} disabled={zoom <= 1} onClick={() => zoomAt(zoom / 1.25)}><Minus /></button>
               <span aria-label={t("图片缩放比例")}>{Math.round(fit * zoom * 100)}%</span>
-              <button data-agent-action="browse" className="history-viewer-button" aria-label={t("放大图片")} disabled={zoom >= maxZoom} onClick={() => zoomAt(zoom * 1.25)}><Plus /></button>
-              <button data-agent-action="browse" className="history-viewer-button" onClick={reset} title={t("快捷键 0")}><Maximize />{t("适应窗口")}</button>
-              <button data-agent-action="browse" className="history-viewer-button" onClick={() => zoomAt(1 / fit)} title={t("快捷键 1")}>100%</button>
+              <button className="history-viewer-button" aria-label={t("放大图片")} disabled={zoom >= maxZoom} onClick={() => zoomAt(zoom * 1.25)}><Plus /></button>
+              <button className="history-viewer-button" onClick={reset} title={t("快捷键 0")}><Maximize />{t("适应窗口")}</button>
+              <button className="history-viewer-button" onClick={() => zoomAt(1 / fit)} title={t("快捷键 1")}>100%</button>
             </footer>
           </div>
-          {props.detailsOpen && <aside ref={detailsRef} className="history-viewer-details appearance-group" aria-label={t("图片详情面板")}><div className="history-viewer-details-heading"><strong>{t("图片详情")}</strong><button data-agent-action="browse" className="history-viewer-button" aria-label={t("收起图片详情")} onClick={() => props.onDetailsChange(false)}><ChevronDown className="md:hidden" /><ChevronRight className="hidden md:block" /></button></div>{props.children}</aside>}
+          {props.detailsOpen && <aside ref={detailsRef} className="history-viewer-details appearance-group" aria-label={t("图片详情面板")}><div className="history-viewer-details-heading"><strong>{t("图片详情")}</strong><button className="history-viewer-button" aria-label={t("收起图片详情")} onClick={() => props.onDetailsChange(false)}><ChevronDown className="md:hidden" /><ChevronRight className="hidden md:block" /></button></div>{props.children}</aside>}
         </div>
       </div>
     </div>

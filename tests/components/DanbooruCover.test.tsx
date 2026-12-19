@@ -358,6 +358,9 @@ it('附近卡片进入屏幕后提级且不重启查询，只为可见卡片预�
   expect(covers).toHaveBeenCalledTimes(1); expect(queued()).toHaveLength(1);
   act(() => observers[1]([{ isIntersecting: false, boundingClientRect: { top: 950, bottom: 1200 }, rootBounds: { top: 0, bottom: 900 } }]));
   expect(options.priority!()).toBe(1050); expect(options.signal!.aborted).toBe(false);
+  // 可见性抖动但目标候选与档位未变时，不重复发送 cancel + enqueue 预热请求。
+  act(() => observers[1]([{ isIntersecting: true }]));
+  expect(queued()).toHaveLength(1);
   act(() => observers[0]([{ isIntersecting: false }]));
   expect(options.signal!.aborted).toBe(true);
 });

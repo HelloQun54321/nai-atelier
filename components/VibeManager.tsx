@@ -1231,7 +1231,7 @@ export const VibeManager: React.FC<VibeManagerProps> = ({
                     return (
                       <div
                         key={`${slot.vibeId}-${index}`}
-                        data-agent-object={`氛围参考 ${index + 1}：${slot.vibeName || slot.vibeId}`}
+
                         draggable
                         onDragStart={() => setDragIndex(index)}
                         onDragOver={event => event.preventDefault()}

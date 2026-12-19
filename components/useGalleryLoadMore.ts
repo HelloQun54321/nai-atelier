@@ -1,6 +1,16 @@
 import { RefObject, useContext, useLayoutEffect, useRef } from 'react';
 import { ImageActivityContext } from './SmartImage';
 
+// 瀑布流异步测得首宽或切换空状态时主动通知所在滚动根重绑列尾，替代全子树 MutationObserver。
+const rootListeners = new WeakMap<HTMLElement, Set<() => void>>();
+
+export const notifyGalleryLoadMoreRoot = (root: HTMLElement | null | undefined) => {
+  if (!root) return;
+  const listeners = rootListeners.get(root);
+  if (!listeners?.size) return;
+  listeners.forEach(listener => listener());
+};
+
 /** 瀑布流按任一列的实际末尾追加；普通网格继续使用原列表底部哨兵。 */
 export const useGalleryLoadMore = (
   rootRef: RefObject<HTMLElement | null>,
@@ -14,11 +24,15 @@ export const useGalleryLoadMore = (
   const viewActive = useContext(ImageActivityContext);
   const activeEnabled = enabled && viewActive;
   const latestLoadMore = useRef(loadMore);
+  const observeEndsRef = useRef<(() => void) | null>(null);
   useLayoutEffect(() => { latestLoadMore.current = loadMore; }, [loadMore]);
   // DOM 更新时即解绑旧观察器，避免列尾变化与旧回调同时追加。
   useLayoutEffect(() => {
     const root = rootRef.current;
-    if (!activeEnabled || !root || !('IntersectionObserver' in window)) return;
+    if (!activeEnabled || !root || !('IntersectionObserver' in window)) {
+      observeEndsRef.current = null;
+      return;
+    }
     let requested = false;
     let targets: Element[] = [];
     let cards: Element[] = [];
@@ -31,6 +45,7 @@ export const useGalleryLoadMore = (
       }
     }, { root, rootMargin });
     const observeEnds = () => {
+      if (disposed) return;
       const sentinel = sentinelRef.current;
       // 分组列表只看最后一组；首帧还未测出列宽时等列尾出现，不误把空容器当成触底。
       // 但瀑布流明确为空列表（data-masonry-empty，常见于筛选后当前页 0 命中）时必须回退底部哨兵继续拉下一页。
@@ -65,21 +80,27 @@ export const useGalleryLoadMore = (
       observer.disconnect();
       targets.forEach(target => observer.observe(target));
     };
+    observeEndsRef.current = observeEnds;
     observeEnds();
-    const listSelector = '.chain-masonry, .chain-masonry-column, .workspace-card-grid, [data-masonry-load-end]';
-    const mutation = new MutationObserver(records => {
-      const sentinel = sentinelRef.current;
-      const shouldUpdate = records.some(record => {
-        if (record.type === 'attributes') return true;
-        if (record.target instanceof Element && record.target.matches(listSelector)) return true;
-        return [...record.addedNodes, ...record.removedNodes].some(node => node instanceof Element
-          && (node.matches(listSelector)
-            || Boolean(node.querySelector(listSelector))
-            || (sentinel !== null && (node === sentinel || node.contains(sentinel)))));
-      });
-      if (shouldUpdate) observeEnds();
-    });
-    mutation.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-masonry-empty', 'data-masonry-signature'] });
-    return () => { disposed = true; observer.disconnect(); mutation.disconnect(); };
+    let listeners = rootListeners.get(root);
+    if (!listeners) {
+      listeners = new Set();
+      rootListeners.set(root, listeners);
+    }
+    listeners.add(observeEnds);
+    return () => {
+      disposed = true;
+      if (observeEndsRef.current === observeEnds) observeEndsRef.current = null;
+      const set = rootListeners.get(root);
+      if (set) {
+        set.delete(observeEnds);
+        if (set.size === 0) rootListeners.delete(root);
+      }
+      observer.disconnect();
+    };
   }, [rootRef, sentinelRef, activeEnabled, rootMargin, progress]);
+  // 宿主每次提交后轻量核对列尾/哨兵节点引用（无子树 MutationObserver），仅在目标或卡片列表实际变更时重绑。
+  useLayoutEffect(() => {
+    observeEndsRef.current?.();
+  });
 };

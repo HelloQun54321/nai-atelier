@@ -28,7 +28,9 @@ export const useKeepAliveScrollRestore = (
   const lastActivatedAtRef = useRef(0);
   const isRestoringRef = useRef(false);
   const restoreTimerRef = useRef<number | null>(null);
+  const stopChasingRef = useRef<(() => void) | null>(null);
   const previousResetKeyRef = useRef(options?.resetKey);
+  const previousSkipRestoreRef = useRef(options?.skipRestore);
 
   // 主动查询变化与保活恢复不同：清缓存并停止旧位置追赶，初次挂载仍恢复浏览位置。
   useLayoutEffect(() => {
@@ -61,11 +63,17 @@ export const useKeepAliveScrollRestore = (
   };
 
   // 1. 同步首帧恢复（在 DOM 布局完成后、绘制前执行，消除页面切回时的视觉跳跃）。
-  //    注意：容器隐藏（clientHeight === 0）时仍更新激活时间戳——恢复动作由 restore()
-  //    内部忽略，但时间戳保证后续容器恢复可见瞬间的虚假 0 事件落入 250ms 保护窗口。
+  //    注意：若当前视图本来就是可见且已有滚动位置，仅 skipRestore 从 true 变 false（例如关闭详情后用户开始滚动），
+  //    不能覆盖当前滚动位置或重启 50ms 追赶把用户往回拉。
   useLayoutEffect(() => {
+    const wasSkipped = previousSkipRestoreRef.current;
+    previousSkipRestoreRef.current = options?.skipRestore;
     const root = scrollRef.current;
     if (!root || !active || options?.skipRestore) return;
+    if (wasSkipped && root.scrollTop > 0) {
+      scrollCache.set(viewKey, root.scrollTop);
+      return;
+    }
     lastActivatedAtRef.current = Date.now();
     restore();
   }, [active, viewKey, options?.skipRestore, options?.trigger, options?.resetKey]);
@@ -77,6 +85,8 @@ export const useKeepAliveScrollRestore = (
 
     const saved = scrollCache.get(viewKey);
     if (saved === undefined || saved <= 0) return;
+    // 用户已经在非零位置正常浏览/滚动（如刚关闭详情栏触发 skipRestore 变化），无需再追赶旧缓存。
+    if (root.scrollTop > 0 && Math.abs(root.scrollTop - saved) <= 2) return;
 
     // 恢复锁在容器隐藏期间也保持，防止 hidden -> visible 过渡瞬间的 0 事件冲刷有效缓存
     isRestoringRef.current = true;
@@ -97,7 +107,9 @@ export const useKeepAliveScrollRestore = (
         chaseTimeoutId = null;
       }
       isRestoringRef.current = false;
+      if (stopChasingRef.current === stopChasing) stopChasingRef.current = null;
     };
+    stopChasingRef.current = stopChasing;
 
     const tryRestore = () => {
       const currentRoot = scrollRef.current;
@@ -153,6 +165,10 @@ export const useKeepAliveScrollRestore = (
     // 作品定位接管时，显式清零是筛选重置，不能恢复动画中间的位置。
     if (!options?.skipRestore && root.scrollTop === 0 && saved > 0 && (isRestoringRef.current || Date.now() - lastActivatedAtRef.current < 250)) {
       return;
+    }
+    // 用户在追赶期间主动产生非零滚动（如中键自动滚动或拖滚动条），立即停止旧位置追赶，避免每 50ms 被拉回。
+    if (isRestoringRef.current && root.scrollTop > 0 && Math.abs(root.scrollTop - saved) > 2) {
+      stopChasingRef.current?.();
     }
     scrollCache.set(viewKey, root.scrollTop);
   };

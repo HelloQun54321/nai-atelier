@@ -2,7 +2,6 @@ import { longPress } from '../support/touchEvents';
 // @vitest-environment jsdom
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { operateAgentPage, readAgentPage } from '../../services/agentWorkspace';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PromptChain } from '../../types';
 import { ChainList } from '../../components/ChainList';
@@ -354,32 +353,6 @@ const clickOverflowItem = async (name: RegExp, scope: 'desktop' | 'mobile' = 'de
 };
 
 describe('风格串列表的酒馆筛选交互', () => {
-  it.each(['desktop', 'mobile'])('Agent 在 %s 从大量卡片打开真实筛选浮层，读取选项并选中 V5 后实际过滤列表', async surface => {
-    render(React.createElement('main', { 'data-agent-view': 'list' }, React.createElement(ChainList, { ...props(), chains: [...Array.from({ length: 40 }, (_, i) => chain(`old-${i}`, `旧风格${i}`)), chain('v5', 'V5 作品', 'nai-diffusion-5-full')] })));
-    const page = readAgentPage({ query: '筛选' }), trigger = page.controls.find(item => item.label === '筛选')!;
-    let operation!: ReturnType<typeof operateAgentPage>;
-    act(() => { operation = operateAgentPage({ action: 'click', snapshotId: page.snapshotId, controlId: trigger.id, expect: { label: '模型筛选' } }); });
-    await operation;
-    const filter = readAgentPage({ query: '模型筛选' }); expect(filter.title).toBe('筛选与排序');
-    expect(filter.controls[0].options?.some(option => option.value === 'nai-diffusion-5-full')).toBe(true);
-    act(() => { operation = operateAgentPage({ action: 'select', snapshotId: filter.snapshotId, controlId: filter.controls[0].id, value: 'nai-diffusion-5-full' }); });
-    expect((await operation).verification?.control?.value).toBe('nai-diffusion-5-full');
-    expect(screen.getByText('V5 作品')).toBeTruthy(); expect(screen.queryByText('旧风格0')).toBeNull();
-  });
-  it('无封面卡片可直接读取并打开，子按钮回车不触发父卡片', async () => {
-    const p = props(); render(React.createElement('main', { 'data-agent-view': 'list' }, React.createElement(ChainList, p)));
-    const page = readAgentPage({ query: '打开风格串：风格 A' }); expect(page.controls).toHaveLength(1);
-    let operation!: ReturnType<typeof operateAgentPage>;
-    act(() => { operation = operateAgentPage({ action: 'press', snapshotId: page.snapshotId, controlId: page.controls[0].id, key: 'Enter' }); }); await operation;
-    expect(p.onSelect).toHaveBeenCalledExactlyOnceWith('a');
-    const edit = screen.getByRole('button', { name: '编辑风格串信息：风格 A' });
-    // 无封面时编辑仍在右上角标组里，且不登记为左侧操作组。
-    expect(edit.parentElement!.classList.contains('image-card-actions')).toBe(true);
-    expect(edit.parentElement!.hasAttribute('data-image-action-left')).toBe(false);
-    expect(screen.queryByRole('button', { name: '下载图片' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '复制图片' })).toBeNull();
-    fireEvent.keyDown(edit, { key: 'Enter' }); expect(p.onSelect).toHaveBeenCalledTimes(1);
-  });
   it.each(['desktop', 'mobile'])('%s 自定义标签可组合模型与状态筛选，多选要求同时包含，选项不被结果缩掉', surface => {
     const items = [
       { ...chain('a', '夜景 A'), tags: ['aitag', 'NAI', '星空', '水面', '待实测'] },

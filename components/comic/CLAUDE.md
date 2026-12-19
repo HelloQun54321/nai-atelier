@@ -1,7 +1,7 @@
 # components/comic/
 > L2 | Parent: [../../CLAUDE.md](../../CLAUDE.md)
 
-- `ComicStudio.tsx`：持有当前页和撤销栈。`read_comic_page` 返回气泡 ID、图片标记和 `layoutBlocked`。`style_comic_bubbles` 和 `layout_comic_bubbles` 复用嵌字提交。排版前等待字体加载，草稿变化时拒绝写入。`inspect_comic_canvas` 可在副本中隐藏文字和气泡。
+- `ComicStudio.tsx`：持有当前页和撤销栈。`read_comic_page` 返回漫画命令参数、气泡 ID、图片标记和 `layoutBlocked`。`style_comic_bubbles` 和 `layout_comic_bubbles` 复用嵌字提交。排版前等待字体加载，草稿变化时拒绝写入。`inspect_comic_canvas` 可在副本中隐藏文字和气泡。
 - `ComicCanvas.tsx`：渲染当前页并接收指针编辑。图片底图不应用矢量填色和边框。
 - `ComicCanvasArtwork.tsx`：提供画布绘制与混合模式转换。
 - `ComicCanvasContextMenu.tsx`：展示选中对象的右键操作。

@@ -131,6 +131,25 @@ export class AgentLocalImages {
     this.images.set(id, { ...scope, keyHash: scope.keyHash || '', path: file.path, file: true });
     return { path: '/api/prompt-agent/local-file?sessionId=' + encodeURIComponent(scope.sessionId) + '&id=' + id, name: file.name, ...(relativePath ? { relativePath } : {}) };
   }
+  async listDirectoryFilePaths(scope, directory) {
+    const root = await this.folder(directory), result = []; let total = 0;
+    const walk = async (path, depth) => {
+      if (depth > 8) throw new Error('文件夹层级超过 8 层，请选择更具体的目录');
+      for (const entry of await readdir(path, { withFileTypes: true })) {
+        const candidate = join(path, entry.name);
+        if (entry.isSymbolicLink()) continue;
+        await this.checkProtected(candidate);
+        if (entry.isDirectory()) await walk(candidate, depth + 1);
+        else if (/\.(png|jpe?g|webp|gif)$/i.test(entry.name) || creativeFile(entry.name)) {
+          if (result.length >= 200) throw new Error('单次最多 200 个创作文件，请选择更小的目录');
+          total += (await stat(candidate)).size;
+          if (total > 128 * 1024 * 1024) throw new Error('本次导入总量超过 128 MB，请选择更小的目录');
+          result.push({ path: candidate, name: entry.name, relativePath: relative(dirname(root), candidate).split(sep).join('/') });
+        }
+      }
+    };
+    await walk(root, 0); return result;
+  }
   async directoryFiles(scope, directory) {
     const root = await this.folder(directory), result = []; let total = 0;
     const walk = async (path, depth) => {

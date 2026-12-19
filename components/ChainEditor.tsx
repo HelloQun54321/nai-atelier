@@ -9,7 +9,7 @@ import { applyAgentPromptChange, pickPromptVersionContent, restorePromptVersion 
 import { promptAgentService, type AgentPromptApplied, type AgentPromptBeforeApply, type AgentPromptCheckpoint } from '../services/promptAgent';
 import { useAgentCommand } from '../services/agentCommands';
 import { agentOperationError, agentGenerationFailure, normalizeAgentGenerationResult, validateGenerationCount, validateGenerationPlacement } from '../services/agentOperation.mjs';
-import { approveGenerationSeries, beginGenerationSeries, getGenerationSeriesSession, getQueuedGenerationSeries, stopGenerationSeriesSession, subscribeGenerationSeries, type GenerationSeriesSession } from '../services/generationSeries';
+import { approveGenerationSeries, beginGenerationSeries, getActiveGenerationKeys, getGenerationSeriesSession, getQueuedGenerationSeries, stopGenerationSeriesSession, subscribeGenerationSeries, type GenerationSeriesSession } from '../services/generationSeries';
 import { cancelGenerationJob, type GenerationJobDescriptor, type GenerationJobStage, type GenerationJobState } from '../services/generationJob';
 import { getGenerationQueue, setGenerationQueuePaused, setGenerationInterval, type GenerationPlacement, type GenerationQueueSnapshot } from '../services/generationTask';
 
@@ -37,14 +37,15 @@ import { createUuid } from '../services/id';
 import { vibeService } from '../services/vibeService';
 import { characterReferenceService } from '../services/characterReferenceService';
 import { ReferenceWorkspace } from './reference/ReferenceWorkspace';
-import { buildImageEditMetadataPatch, buildPromptFragmentPatch, canSaveLabModeToLibrary, placeTagsInCharacterSlot } from '../services/labModeTools';
+import { buildImageEditMetadataPatch, buildPromptFragmentPatch, canSaveLabModeToLibrary, placeCharactersInSlots, placeTagsInCharacterSlot } from '../services/labModeTools';
 import { normalizeVibeSelections } from '../services/vibeUtils';
 import { DEFAULT_GENERATION_MEMORY_PREFERENCES, type GenerationMemoryPreferences, type LabPageLayouts } from '../services/appearancePreferences';
-import { isActiveOpusSubscription, useNovelaiUsage } from '../services/naiUsage';
+import { getCachedNovelaiSubscription, isActiveOpusSubscription, usageRemainingPercent, useNovelaiUsage } from '../services/naiUsage';
 import { applyNaiModelSettings, getRuntimeNaiModelInfo, getSelectableNaiModels, isNaiMediumModel } from '../services/naiModels';
 import { filterEffectiveCharacterReferences } from '../services/preciseReferenceProtocol.mjs';
 import { estimateImageEditCost, estimateV45GenerationCost, applyEstimatorRuntime, formatGenerationCostLabel, useAnlasBudget } from '../services/anlasBudget';
-import { prepareGenerationWithPool, reportPoolKeyCooldown } from '../services/naiKeyPool';
+import { prepareGenerationWithPool, reportPoolKeyCooldown, useNaiKeyPool } from '../services/naiKeyPool';
+import { naiKeyVault, type NaiKeyEntry } from '../services/naiKeyVault';
 import { formatGenerationDuration, readGenerationDurationMs } from '../services/generationDuration';
 import { useNaiChannelMode } from '../services/naiChannel';
 import { cleanupLabWorkspaceAssets, consumeEditorSessionDiscarded, createBlankLabCharacter, createLabImageEditDraft, createLabWorkspaceSession, dataUrlToWorkspaceAsset, deleteLabWorkspaceAsset, getLabWorkspaceAssetId, getLabWorkspaceSessionKey, LAB_DEFAULT_PARAMS, mergePromptSections, openLabWorkspaceSession, readLabWorkspaceAsset, saveLabWorkspaceSession, saveLabWorkspaceAsset, blobToDataUrl, getLabModeLabel, normalizeParams, stripTransientHistoryParams } from '../services/labWorkspace';
@@ -154,13 +155,46 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
     const [modules, setModules] = useState<PromptModule[]>(chain.modules || []);
     // Default Seed to undefined (random), UC Preset to 4 (None)
     const [params, setParams] = useState<NAIParams>(() => normalizeParams(chain.params));
+    // --- Per-Tab Key Override & Pool ---
+    const [apiKey, setApiKey] = useState(() => sessionStorage.getItem('nai_api_key') || localStorage.getItem('nai_api_key') || '');
+    const [vaultKeys, setVaultKeys] = useState<NaiKeyEntry[]>([]);
+    const [selectedKeyId, setSelectedKeyId] = useState('');
+    const [activeGenerationKeys, setActiveGenerationKeys] = useState<Set<string>>(() => getActiveGenerationKeys());
+    const keyPool = useNaiKeyPool({ loadRemote: true });
+    useEffect(() => {
+        let cancelled = false;
+        const loadVault = () => {
+            void naiKeyVault.list().then(list => {
+                if (cancelled) return;
+                setVaultKeys(list);
+                setSelectedKeyId(current => (current && !list.some(item => item.id === current) ? '' : current));
+            }).catch(() => {});
+        };
+        loadVault();
+        window.addEventListener('nai-key-vault-changed', loadVault);
+        return () => {
+            cancelled = true;
+            window.removeEventListener('nai-key-vault-changed', loadVault);
+        };
+    }, []);
+    useEffect(() => {
+        const syncKeys = () => setActiveGenerationKeys(getActiveGenerationKeys());
+        syncKeys();
+        return subscribeGenerationSeries(syncKeys);
+    }, []);
+    const selectedKeyEntry = useMemo(
+        () => (selectedKeyId ? vaultKeys.find(item => item.id === selectedKeyId) || null : null),
+        [selectedKeyId, vaultKeys],
+    );
+    const effectiveApiKey = selectedKeyEntry?.key || apiKey;
+    const globalPerUseChannel = useNaiChannelMode() === 'per-use';
+    // 按次渠道不估算官方点数与额度，也不做费用确认；本页手动选 Key 时以该 Key 的计费方式为准。
+    const perUseChannel = selectedKeyEntry ? selectedKeyEntry.billingMode === 'per-use' : globalPerUseChannel;
     // Opus 限额透支后，受限额模型（V5）的小图不再免费，费用估算需同步。
-    const novelaiStatus = useNovelaiUsage();
-// 按次渠道不估算官方点数与额度，也不做费用确认。
-const perUseChannel = useNaiChannelMode() === 'per-use';
+    const novelaiStatus = useNovelaiUsage(selectedKeyEntry?.key || undefined, { perUse: perUseChannel });
     const { info: novelaiSubscription, usage: novelaiUsage, loading: novelaiSubscriptionLoading, refreshIfStale: refreshUsageIfStale } = novelaiStatus;
-    // 本地 Anlas 预算（账号整体，手动校准）：用尽后扣费生成需要红色警告。
-    const anlasBudget = useAnlasBudget();
+    // 本地 Anlas 预算（账号整体，手动校准）：用尽后扣费生成需要红色警告；本页手动选 Key 时独立追踪对应 Key。
+    const anlasBudget = useAnlasBudget(selectedKeyEntry?.key || undefined, { perUse: perUseChannel });
     const opusUsageExhausted = novelaiUsage?.isNegative === true;
     // Opus 免费档资格来自「活跃 Opus 订阅」：订阅过期或非 Opus 时没有免费额度，
     // 费用必须按付费档算，避免显示“免费/消耗额度”却实际扣点数。
@@ -177,9 +211,9 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     const [artistSampleTarget, setArtistSampleTarget] = useState<ArtistSampleTarget | null>(null);
     const effectiveFreeMaxArea = (naiRuntimeConfig || DEFAULT_NAI_RUNTIME).freeMaxArea || OPUS_FREE_PIXEL_LIMIT;
     const effectiveCostParams = applyForceFreeResolution(params, Boolean(forceFreeResolution && !artistSampleTarget), effectiveFreeMaxArea);
-    const estimatedAnlasCost = estimateV45GenerationCost(effectiveCostParams, opusSubscriptionActive, opusUsageExhausted);
+    const estimatedAnlasCost = perUseChannel ? 0 : estimateV45GenerationCost(effectiveCostParams, opusSubscriptionActive, opusUsageExhausted);
     const costStatusLabel = perUseChannel ? undefined : !novelaiSubscription ? novelaiSubscriptionLoading ? '费用确认中…' : '费用未知' : undefined;
-    const generationCostLabel = costStatusLabel || formatGenerationCostLabel(estimatedAnlasCost * effectiveGenerationCount, params.model);
+    const generationCostLabel = costStatusLabel || formatGenerationCostLabel(estimatedAnlasCost * effectiveGenerationCount, params.model, perUseChannel);
 
     // --- New: Subject/Variable Prompt State ---
     const [subjectPrompt, setSubjectPrompt] = useState('');
@@ -238,7 +272,6 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     }, [hasChanges, setIsDirty]);
 
     // --- Generation State ---
-    const [apiKey, setApiKey] = useState(() => sessionStorage.getItem('nai_api_key') || localStorage.getItem('nai_api_key') || '');
     const [isImageGenerating, setIsGenerating] = useState(false);
 
     const [generationSeries, setGenerationSeries] = useState(() => getGenerationSeriesSession(chain.id)?.progress || null);
@@ -255,8 +288,8 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     const isGenerating = preparingGeneration || isImageGenerating || Boolean(generationSeries);
     // 图片编辑本地底图／蒙版预处理尚未发往后端，仍允许用户切回其它模式（迟到错误按提交模式丢弃）。
     const modeSwitchLocked = (preparingGeneration && preparingStage !== 'preparing_references') || isImageGenerating || Boolean(generationSeries);
-    const latestGenerationStateRef = useRef({ apiKey, subscription: novelaiStatus, isGenerating });
-    latestGenerationStateRef.current = { apiKey, subscription: novelaiStatus, isGenerating };
+    const latestGenerationStateRef = useRef({ apiKey: effectiveApiKey, subscription: novelaiStatus, isGenerating });
+    latestGenerationStateRef.current = { apiKey: effectiveApiKey, subscription: novelaiStatus, isGenerating };
     const [queueSnapshot, setQueueSnapshot] = useState<{ state: GenerationQueueSnapshot; epoch: number } | null>(null);
     const [pausePending, setPausePending] = useState(false);
     const [intervalPending, setIntervalPending] = useState(false);
@@ -280,7 +313,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
       intervalRevisionRef.current++;
       minExternalQueueEpochRef.current = ++queueEpochRef.current;
       postGenSyncEpochRef.current = 0;
-      if (!apiKey) { refreshQueueRef.current = null; return; }
+      if (!effectiveApiKey) { refreshQueueRef.current = null; return; }
       let cancelled = false, reading = false, pendingForce = false, lastRead = -Infinity, busy = false;
       const refresh = async (force = false) => {
         if (cancelled || document.hidden) return;
@@ -293,7 +326,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         const revision = intervalRevisionRef.current;
         const startedEpoch = queueEpochRef.current;
         try {
-          const status = await getGenerationQueue(apiKey);
+          const status = await getGenerationQueue(effectiveApiKey);
           if (!cancelled && revision === intervalRevisionRef.current && Number.isSafeInteger(status.total) && typeof status.paused === 'boolean') {
             busy = status.total > status.completed;
             setQueueSnapshot({ state: status, epoch: startedEpoch });
@@ -313,7 +346,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
       void refresh(true); const timer = setInterval(() => { void refresh(); }, 1000);
       document.addEventListener('visibilitychange', onVisible);
       return () => { cancelled = true; refreshQueueRef.current = null; clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
-    }, [apiKey]);
+    }, [effectiveApiKey]);
     const queueFreshForExternalCheck = Boolean(queueSnapshot && queueSnapshot.epoch >= minExternalQueueEpochRef.current);
     const queueState: GenerationQueueSnapshot | null = queueSnapshot
       ? (!isGenerating && !queueFreshForExternalCheck
@@ -322,32 +355,41 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
       : null;
     const postGenSyncTargetEpoch = !isGenerating ? postGenSyncEpochRef.current : 0;
     useEffect(() => {
-      if (!apiKey || isGenerating || postGenSyncTargetEpoch <= 0) return;
+      if (!effectiveApiKey || isGenerating || postGenSyncTargetEpoch <= 0) return;
       if ((queueSnapshot?.epoch ?? 0) >= postGenSyncTargetEpoch) return;
       refreshQueueRef.current?.(true);
-    }, [apiKey, isGenerating, postGenSyncTargetEpoch]);
+    }, [effectiveApiKey, isGenerating, postGenSyncTargetEpoch]);
     const toggleQueuePause = async () => {
       if (pausePending) return;
+      const targetKey = effectiveApiKey;
       setPausePending(true);
       try {
-        const state = queueState || await getGenerationQueue(apiKey);
+        const state = queueState || await getGenerationQueue(targetKey);
         if (typeof state.paused !== 'boolean') throw new Error('后端尚未支持暂停队列，请重启工坊后再试');
-        const next = await setGenerationQueuePaused(apiKey, !state.paused);
-        if (latestGenerationStateRef.current.apiKey === apiKey) setQueueSnapshot({ state: next, epoch: queueEpochRef.current });
-      } catch (error) { if (latestGenerationStateRef.current.apiKey === apiKey) notify((error as Error).message, 'error'); }
-      finally { if (latestGenerationStateRef.current.apiKey === apiKey) setPausePending(false); }
+        const next = await setGenerationQueuePaused(targetKey, !state.paused);
+        if (latestGenerationStateRef.current.apiKey === targetKey) setQueueSnapshot({ state: next, epoch: queueEpochRef.current });
+      } catch (error) { if (latestGenerationStateRef.current.apiKey === targetKey) notify((error as Error).message, 'error'); }
+      finally { if (latestGenerationStateRef.current.apiKey === targetKey) setPausePending(false); }
     };
     const changeGenerationInterval = async (seconds: number, jitterPercent?: number) => {
-      if (intervalPending || !apiKey) return;
+      if (intervalPending || !effectiveApiKey) return;
+      const targetKey = effectiveApiKey;
       const revision = ++intervalRevisionRef.current;
       setIntervalPending(true);
       try {
-        const next = await setGenerationInterval(apiKey, seconds, jitterPercent);
-        if (latestGenerationStateRef.current.apiKey === apiKey && revision === intervalRevisionRef.current) setQueueSnapshot({ state: next, epoch: queueEpochRef.current });
-      } catch (error) { if (latestGenerationStateRef.current.apiKey === apiKey) notify((error as Error).message, 'error'); }
-      finally { if (latestGenerationStateRef.current.apiKey === apiKey && revision === intervalRevisionRef.current) { intervalRevisionRef.current++; setIntervalPending(false); } }
+        const next = await setGenerationInterval(targetKey, seconds, jitterPercent);
+        if (latestGenerationStateRef.current.apiKey === targetKey && revision === intervalRevisionRef.current) setQueueSnapshot({ state: next, epoch: queueEpochRef.current });
+      } catch (error) { if (latestGenerationStateRef.current.apiKey === targetKey) notify((error as Error).message, 'error'); }
+      finally { if (latestGenerationStateRef.current.apiKey === targetKey && revision === intervalRevisionRef.current) { intervalRevisionRef.current++; setIntervalPending(false); } }
     };
-    const externalGenerationBusy = queueFreshForExternalCheck && Boolean(queueState && queueState.total > queueState.completed) && !isGenerating;
+    // 本页自动模式且开启 Key 池避忙并发时，只要池内尚有其他空闲可用 Key，就不因当前默认 Key 正被别页占用而锁死主按钮。
+    const canAvoidBusyConcurrently = Boolean(
+      !selectedKeyEntry
+      && keyPool.config.enabled
+      && keyPool.config.avoidBusy !== false
+      && keyPool.members.some(member => member.availableForOpus && !activeGenerationKeys.has(member.entry.key.trim())),
+    );
+    const externalGenerationBusy = !canAvoidBusyConcurrently && queueFreshForExternalCheck && Boolean(queueState && queueState.total > queueState.completed) && !isGenerating;
     const generationUnavailableLabel = externalGenerationBusy ? t("此 Key 正在生成") : queueState?.paused ? t("队列已暂停") : undefined;
     const stopGenerationSeries = React.useCallback(() => {
         if (!generationSeriesRef.current) return;
@@ -510,20 +552,48 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     };
     useEffect(() => { setGenerationError(null); }, [activeGenerationMode, chain.id]);
     const generationSession = getGenerationSeriesSession(chain.id);
-    const generationState: GenerationJobState = generationSession?.key === apiKey
+    const generationState: GenerationJobState = generationSession
         ? (generationSession.state === 'waiting' && generationSession.progress.current >= generationSession.progress.total ? 'saving' : generationSession.state)
         : (preparingGeneration || isImageGenerating) ? 'preparing' : 'waiting';
-    const generationStage: GenerationJobStage | undefined = generationSession?.key === apiKey
+    const generationStage: GenerationJobStage | undefined = generationSession
         ? generationSession.stage
         : (preparingStage && preparingStage !== 'preparing' ? preparingStage : undefined);
+    const generationKeyOptions = useMemo(() => vaultKeys.map(entry => {
+        const trimmed = entry.key.trim();
+        const poolMember = keyPool.members.find(member => member.entry.id === entry.id);
+        const cached = entry.billingMode !== 'per-use' ? getCachedNovelaiSubscription(trimmed) : null;
+        const info = poolMember?.info ?? cached;
+        const remainingPercent = info?.usage ? usageRemainingPercent(info.usage) : null;
+        return {
+            id: entry.id,
+            name: entry.name,
+            busy: activeGenerationKeys.has(trimmed),
+            perUse: entry.billingMode === 'per-use',
+            remainingPercent,
+        };
+    }), [vaultKeys, keyPool.members, activeGenerationKeys]);
+    const activeGlobalKeyEntry = useMemo(
+        () => vaultKeys.find(item => item.key.trim() === apiKey.trim()) || null,
+        [vaultKeys, apiKey],
+    );
+    const autoKeyLabel = keyPool.config.enabled
+        ? t('自动（Key 池）')
+        : activeGlobalKeyEntry
+            ? t('默认（{0}）', [activeGlobalKeyEntry.name])
+            : t('默认密钥');
     const generationCountControl = { continuousGenerationEnabled, count: effectiveGenerationCount, onCountChange: setGenerationCount, series: generationSeries, onStop: stopGenerationSeries, queueState, onTogglePause: () => { void toggleQueuePause(); }, pausePending,
         generationState, generationStage,
-        intervalSeconds: queueState?.intervalSeconds, onIntervalChange: (seconds: number) => { void changeGenerationInterval(seconds); }, intervalPending: intervalPending || !apiKey,
+        intervalSeconds: queueState?.intervalSeconds, onIntervalChange: (seconds: number) => { void changeGenerationInterval(seconds); }, intervalPending: intervalPending || !effectiveApiKey,
         intervalJitterPercent: queueState?.intervalJitterPercent ?? 0,
         onIntervalJitterChange: (percent: number) => { void changeGenerationInterval(queueState?.intervalSeconds ?? 2, percent); },
+        keyOptions: generationKeyOptions,
+        selectedKeyId,
+        onSelectKeyId: setSelectedKeyId,
+        autoKeyLabel,
+        keySelectorDisabled: isGenerating,
         onQueue: continuousGenerationEnabled ? (placement: GenerationPlacement) => { void (activeEditOperation ? imageEditQueueFnRef.current?.(placement) : handleGenerate(placement)); } : undefined,
-        queued: queueState ? queueState.waiting.map(task => ({ id: task.token, progress: { current: task.completed, total: task.total, position: task.position, stopping: false }, onCancel: () => { const local = queuedGenerations.find(session => session.token === task.token); if (local) stopGenerationSeriesSession(local); else void cancelGenerationJob(apiKey, task.token).catch(error => notify(error.message, 'error')); } })) : queuedGenerations.map(session => ({ id: session.token, progress: session.progress, onCancel: () => stopGenerationSeriesSession(session) })),
-        queueDisabled: !apiKey || imageEditBaseLoading || Boolean(activeEditOperation && !imageEditGenerateBar?.canQueue) };
+        queued: queueState ? queueState.waiting.map(task => ({ id: task.token, progress: { current: task.completed, total: task.total, position: task.position, stopping: false }, onCancel: () => { const local = queuedGenerations.find(session => session.token === task.token); if (local) stopGenerationSeriesSession(local); else void cancelGenerationJob(effectiveApiKey, task.token).catch(error => notify(error.message, 'error')); } })) : queuedGenerations.map(session => ({ id: session.token, progress: session.progress, onCancel: () => stopGenerationSeriesSession(session) })),
+        queueDisabled: !effectiveApiKey || imageEditBaseLoading || Boolean(activeEditOperation && !imageEditGenerateBar?.canQueue) };
     const activeEditDraft = activeEditOperation ? workspaceSession.edits[activeEditOperation] : null;
     const textToImageLocks = normalizeLabSectionLocks(workspaceSession.textToImage.locks);
     const activeModeLocks: LabSectionLocks = activeEditOperation
@@ -2238,18 +2308,71 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         if (data.targetMode === 'text-to-image') {
             updateWorkspace(previous => ({ ...previous, activeMode: 'text-to-image' }));
         }
-        // 外部图库反推后点名要「角色提示词」：空白槽优先，其次新增一位，绝不覆盖已写好的角色或已锁定角色。
+        // 角色库导入 / 外部图库反推点名要「角色提示词」：空白槽优先，其次新增一位，绝不覆盖全局画风或已有/已锁定角色。
         if (data.mode === 'append-character') {
+            const incomingCharacters = Array.isArray(data.params?.characters) ? data.params.characters : [];
+            const useActiveEditDraft = data.targetMode !== 'text-to-image' && Boolean(activeEditOperation && activeEditDraft);
+            const targetParams = useActiveEditDraft ? activeEditDraft!.params : params;
+            const targetLocks = useActiveEditDraft ? activeEditDraft!.locks : textToImageLocks;
+            const targetMaxCharacters = getRuntimeNaiModelInfo(
+                targetParams.model,
+                naiRuntimeConfig || DEFAULT_NAI_RUNTIME,
+            ).maxCharacters;
+
+            if (incomingCharacters.length > 0) {
+                const placed = placeCharactersInSlots(
+                    targetParams.characters || [],
+                    incomingCharacters,
+                    targetMaxCharacters,
+                    current => createBlankLabCharacter(current),
+                );
+                if (placed.addedCount === 0) {
+                    if (countLockedCharacters(targetParams.characters) > 0 && (targetParams.characters || []).length >= targetMaxCharacters) {
+                        notify('角色槽位已满且存在锁定角色，未加入新角色');
+                    } else {
+                        notify(t('当前模型最多支持 {0} 个角色提示词，未加入新角色', [targetMaxCharacters]));
+                    }
+                    return;
+                }
+                const nextParams: NAIParams = {
+                    ...targetParams,
+                    characters: placed.characters,
+                    ...(data.params?.useCoords === false && !targetLocks?.params ? { useCoords: false } : {}),
+                };
+                if (useActiveEditDraft) {
+                    updateEditDraft(activeEditOperation!, { params: nextParams });
+                } else {
+                    setParams(nextParams);
+                    markChange();
+                }
+                if (placed.addedCount === 1 && placed.skippedCount === 0) {
+                    const slotIndex = placed.filledSlots[0];
+                    const name = placed.characters[slotIndex]?.name?.trim();
+                    notify(name
+                        ? t('已将「{0}」加入角色 {1}', [name, slotIndex + 1])
+                        : t('已将角色加入角色 {0}', [slotIndex + 1]));
+                } else if (placed.skippedCount > 0) {
+                    notify(t('已将 {0} 个角色加入独立角色槽（{1} 个超出当前模型上限未加入）', [placed.addedCount, placed.skippedCount]));
+                } else {
+                    notify(t('已将 {0} 个角色加入独立角色槽', [placed.addedCount]));
+                }
+                return;
+            }
+
             const tags = (data.prompt || '').trim();
             if (!tags) return;
             const tagCount = tags.split(',').filter(Boolean).length;
-            const placed = placeTagsInCharacterSlot(params.characters || [], tags, activeModelInfo.maxCharacters, () => createBlankLabCharacter(params.characters || []));
+            const placed = placeTagsInCharacterSlot(targetParams.characters || [], tags, targetMaxCharacters, () => createBlankLabCharacter(targetParams.characters || []));
             if (placed.slot < 0) {
-                if (countLockedCharacters(params.characters) > 0) notify('所有角色槽位均已锁定，无法追加标签');
+                if (countLockedCharacters(targetParams.characters) > 0) notify('所有角色槽位均已锁定，无法追加标签');
                 return;
             }
-            setParams({ ...params, characters: placed.characters });
-            markChange();
+            if (useActiveEditDraft) {
+                updateEditDraft(activeEditOperation!, { params: { ...targetParams, characters: placed.characters } });
+            } else {
+                setParams({ ...targetParams, characters: placed.characters });
+                markChange();
+            }
             notify(placed.created
                 ? t('已把 {0} 个 Tag 加进新的角色 {1}', [tagCount, placed.slot + 1])
                 : t('已把 {0} 个 Tag 追加到角色 {1} 的提示词', [tagCount, placed.slot + 1]));
@@ -2854,12 +2977,16 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
 
     /** 提交一次有限后台任务：POST 一次后只观察后端状态与结果，本页不再逐张请求或落库。 */
     const runBackgroundJob = async (descriptor: GenerationJobDescriptor, count: number,
-        options?: { agent?: boolean; autoApproveCost?: boolean; onApproved?: () => Promise<void>; placement?: GenerationPlacement; onCompleted?: (item: LocalGenItem) => void | Promise<void>; keyOverride?: string }): Promise<PromptAgentGenerationResult> => {
-        const submitKey = options?.keyOverride || apiKey;
+        options?: { agent?: boolean; autoApproveCost?: boolean; onApproved?: () => Promise<void>; placement?: GenerationPlacement; onCompleted?: (item: LocalGenItem) => void | Promise<void>; keyOverride?: string; isolatedKey?: boolean }): Promise<PromptAgentGenerationResult> => {
+        const submitKey = options?.keyOverride || effectiveApiKey;
         // 描述符构建与批准回调都是异步的：提交前必须确认 Key 仍是本轮开始时的 Key，不能把旧任务投给新 Key。
         const assertSubmitKey = () => {
+            if (options?.keyOverride) {
+                if (!submitKey.trim()) throw agentOperationError('NovelAI Key 已变化，已取消本次生成', 'key_changed');
+                return;
+            }
             const storedKey = sessionStorage.getItem('nai_api_key') || localStorage.getItem('nai_api_key') || '';
-            if (storedKey !== submitKey || (!options?.keyOverride && latestGenerationStateRef.current.apiKey !== submitKey)) throw agentOperationError('NovelAI Key 已变化，已取消本次生成', 'key_changed');
+            if (storedKey !== submitKey || latestGenerationStateRef.current.apiKey !== submitKey) throw agentOperationError('NovelAI Key 已变化，已取消本次生成', 'key_changed');
         };
         try {
             validateGenerationCount(count);
@@ -2872,7 +2999,15 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             assertSubmitKey();
             // 确认或准备期间关闭偏好后，不再投递尚未提交的多张/排队任务。
             assertGenerationPreference(count, options?.placement);
-            const { session, settle } = beginGenerationSeries({ scope: chain.id, key: submitKey, count, agent: Boolean(options?.agent), placement: options?.placement, descriptor: { ...descriptor, ...(options?.autoApproveCost ? { autoApproveCost: true } : {}) } });
+            const { session, settle } = beginGenerationSeries({
+                scope: chain.id,
+                key: submitKey,
+                count,
+                agent: Boolean(options?.agent),
+                placement: options?.placement,
+                isolatedKey: Boolean(options?.isolatedKey || (options?.keyOverride && options.keyOverride !== apiKey)),
+                descriptor: { ...descriptor, ...(options?.autoApproveCost ? { autoApproveCost: true } : {}) },
+            });
             const sampleTargetId = !descriptor.history.edit ? artistSampleTarget?.id : undefined;
             if (sampleTargetId) artistSampleJobsRef.current.set(session.token, sampleTargetId);
             if (!options?.placement) generationSeriesRef.current = session;
@@ -2928,7 +3063,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     };
 
     const submitTextToImageJob = async (draft: { basePrompt: string; subjectPrompt: string; negativePrompt: string; modules: PromptModule[]; params: NAIParams }, count: number, approvedCost: number,
-        options?: { agent?: boolean; autoApproveCost?: boolean; onApproved?: () => Promise<void>; placement?: GenerationPlacement; keyOverride?: string }): Promise<PromptAgentGenerationResult> => {
+        options?: { agent?: boolean; autoApproveCost?: boolean; onApproved?: () => Promise<void>; placement?: GenerationPlacement; keyOverride?: string; isolatedKey?: boolean }): Promise<PromptAgentGenerationResult> => {
         generationInFlightRef.current = true;
         try {
             const streamSupported = getRuntimeNaiModelInfo(applyNaiModelSettings(draft.params, naiRuntimeConfig || DEFAULT_NAI_RUNTIME).model, naiRuntimeConfig || DEFAULT_NAI_RUNTIME).supportsStreamedResponses;
@@ -2958,17 +3093,21 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             params: applyForceFreeResolution(rawDraft.params, Boolean(forceFreeResolution && !sampleDraft && !artistSampleTarget), effectiveFreeMaxArea),
         };
         const count = sampleDraft ? 1 : validateGenerationCount(effectiveGenerationCount);
-        let submitKey = apiKey;
+        const manualKey = selectedKeyEntry?.key || '';
+        let submitKey = manualKey || apiKey;
         let freshSubscription = novelaiSubscription;
         if (!placement) setPreparingStage('preparing');
-        let poolCheck: Awaited<ReturnType<typeof prepareGenerationWithPool>>;
+        let poolCheck: Awaited<ReturnType<typeof prepareGenerationWithPool>> = { pooled: false };
         try {
-            poolCheck = await prepareGenerationWithPool({
-                model: draft.params.model,
-                estimatedCostWithOpus: estimateV45GenerationCost(draft.params, true, false),
-                preserveActiveKey: Boolean(placement),
-                onStage: stage => { if (!placement) setPreparingStage(stage); },
-            });
+            if (!manualKey) {
+                poolCheck = await prepareGenerationWithPool({
+                    model: draft.params.model,
+                    estimatedCostWithOpus: estimateV45GenerationCost(draft.params, true, false),
+                    preserveActiveKey: Boolean(placement),
+                    busyKeys: getActiveGenerationKeys(),
+                    onStage: stage => { if (!placement) setPreparingStage(stage); },
+                });
+            }
         } finally {
             if (!placement) setPreparingStage(null);
         }
@@ -2989,9 +3128,10 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             notify(message, 'error');
             return false;
         }
-        const cost = perUseChannel && !poolCheck.pooled ? 0 : estimateV45GenerationCost(draft.params, isActiveOpusSubscription(freshSubscription), freshSubscription?.usage?.isNegative ?? true);
+        const effectivePerUse = perUseChannel && !poolCheck.pooled;
+        const cost = effectivePerUse ? 0 : estimateV45GenerationCost(draft.params, isActiveOpusSubscription(freshSubscription), freshSubscription?.usage?.isNegative ?? true);
         const totalCost = cost * count;
-        if ((!perUseChannel || poolCheck.pooled) && (count > 1 || placement)) {
+        if (!effectivePerUse && (count > 1 || placement)) {
             if (!await confirmAction({ rememberKey: 'generation.text-series', rememberScope: confirmationCostScope(submitKey, cost, count, anlasBudget.remaining, [draft.params.model, placement]),
                 title: placement ? placement === 'next' ? '排到下一位' : '加入生成队列' : '确认连续生成',
                 message: [
@@ -3003,7 +3143,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 confirmLabel: cost > 0 ? `消耗约 ${totalCost} 点，生成 ${count} 张` : `生成 ${count} 张`,
                 ...(totalCost > anlasBudget.remaining ? { tone: 'danger' as const } : {}),
             })) return false;
-        } else if (!perUseChannel && cost > 0 && anlasBudget.remaining <= 0) {
+        } else if (!effectivePerUse && cost > 0 && anlasBudget.remaining <= 0) {
             // 本地 Anlas 预算已用尽但仍需扣费：红色警告，由用户确认后才继续。
             if (!await confirmAction({ rememberKey: 'generation.text-budget', rememberScope: confirmationCostScope(submitKey, cost, 1, anlasBudget.remaining, draft.params.model),
                 title: 'Anlas 预算已用尽',
@@ -3011,7 +3151,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 confirmLabel: `仍要消耗 ${cost} 点生成`,
                 tone: 'danger',
             })) return false;
-        } else if (!perUseChannel && cost > 0 && !await confirmAction({ rememberKey: 'generation.text', rememberScope: confirmationCostScope(submitKey, cost, 1, anlasBudget.remaining, draft.params.model),
+        } else if (!effectivePerUse && cost > 0 && !await confirmAction({ rememberKey: 'generation.text', rememberScope: confirmationCostScope(submitKey, cost, 1, anlasBudget.remaining, draft.params.model),
             title: '确认生成图片',
             message: (() => {
                 const effectiveRefCount = draft.params.characterReferences?.enabled
@@ -3022,7 +3162,11 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             confirmLabel: `消耗 ${cost} 点并生成`,
         })) return false;
         try {
-            return (await submitTextToImageJob(draft, count, cost, { placement, keyOverride: poolCheck.pooled ? submitKey : undefined })).success;
+            return (await submitTextToImageJob(draft, count, cost, {
+                placement,
+                keyOverride: manualKey || (poolCheck.pooled ? submitKey : undefined),
+                isolatedKey: Boolean(manualKey || (poolCheck.pooled && submitKey !== apiKey)),
+            })).success;
         } catch (error) {
             const message = error instanceof Error ? error.message : '图片生成失败';
             if (mountedRef.current) { setErrorMsg(message); notify(message, 'error'); }
@@ -3040,12 +3184,13 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
     const imageEditCostLabel = (operation: ImageEditOperation, focused: boolean, context?: { width: number; height: number; focusedRect?: { x: number; y: number; width: number; height: number } | null; minimumContextArea?: number }) => {
         const focusedReady = operation === 'inpaint' && focused && Boolean(context?.focusedRect && context.focusedRect.width >= 2 && context.focusedRect.height >= 2);
         if (operation === 'inpaint' && focused && !focusedReady) return '';
+        const costParams = activeEditDraft?.params || params;
+        if (perUseChannel) return formatGenerationCostLabel(0, costParams.model, true);
         if (costStatusLabel) return costStatusLabel;
         // strength=0 是合法值（完全保留原图、几乎不重绘）；不能用 || 回退到默认 0.7
         const editStrength = activeEditDraft?.strength !== undefined ? activeEditDraft.strength : (operation === 'image-to-image' ? 0.7 : 1);
-        const costParams = activeEditDraft?.params || params;
         const cost = estimateImageEditCost(costParams, operation, editStrength, focusedReady, opusSubscriptionActive ? novelaiSubscription?.tier : 0, opusUsageExhausted, context);
-        return formatGenerationCostLabel(cost * effectiveGenerationCount, costParams.model);
+        return formatGenerationCostLabel(cost * effectiveGenerationCount, costParams.model, false);
     };
 
     const handleImageEditGenerate = async (request: ImageEditRequest, options?: { params?: NAIParams; onApproved?: () => Promise<void>; agent?: boolean; count?: number; placement?: GenerationPlacement }): Promise<PromptAgentGenerationResult> => {
@@ -3065,9 +3210,10 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         const fullAccess = permissionMode === 'full';
         const editParamsSource = options?.params || request.params || activeEditDraft?.params || params;
         let preparedEdit: PreparedImageEdit;
-        let submitKey = apiKey;
+        const manualKey = selectedKeyEntry?.key || '';
+        let submitKey = manualKey || apiKey;
         let freshSubscription = latestGenerationStateRef.current.subscription.info;
-        let poolCheck: Awaited<ReturnType<typeof prepareGenerationWithPool>>;
+        let poolCheck: Awaited<ReturnType<typeof prepareGenerationWithPool>> = { pooled: false };
         if (!options?.placement) setPreparingStage('preparing_references');
         try {
             try {
@@ -3087,17 +3233,20 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 return stop(message, 'invalid_base_image');
             }
             if (!options?.placement) setPreparingStage('preparing');
-            poolCheck = await prepareGenerationWithPool({
-                model: editParamsSource.model,
-                estimatedCostWithOpus: estimateImageEditCost(editParamsSource, request.operation, request.strength, Boolean(request.focused), 3, false, {
-                    width: preparedEdit.sourceWidth,
-                    height: preparedEdit.sourceHeight,
-                    focusedRect: request.focusedRect,
-                    minimumContextArea: request.minimumContextArea,
-                }),
-                preserveActiveKey: Boolean(options?.placement),
-                onStage: stage => { if (!options?.placement) setPreparingStage(stage); },
-            });
+            if (!manualKey) {
+                poolCheck = await prepareGenerationWithPool({
+                    model: editParamsSource.model,
+                    estimatedCostWithOpus: estimateImageEditCost(editParamsSource, request.operation, request.strength, Boolean(request.focused), 3, false, {
+                        width: preparedEdit.sourceWidth,
+                        height: preparedEdit.sourceHeight,
+                        focusedRect: request.focusedRect,
+                        minimumContextArea: request.minimumContextArea,
+                    }),
+                    preserveActiveKey: Boolean(options?.placement),
+                    busyKeys: getActiveGenerationKeys(),
+                    onStage: stage => { if (!options?.placement) setPreparingStage(stage); },
+                });
+            }
         } finally {
             if (!options?.placement) setPreparingStage(null);
         }
@@ -3119,7 +3268,8 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             notify(message, 'error');
             return stop(message, 'missing_key');
         }
-        const editCost = perUseChannel && !poolCheck.pooled ? 0 : estimateImageEditCost(editParamsSource, request.operation, request.strength, Boolean(request.focused), isActiveOpusSubscription(freshSubscription) ? freshSubscription!.tier : 0, freshSubscription?.usage?.isNegative ?? true, {
+        const effectivePerUse = perUseChannel && !poolCheck.pooled;
+        const editCost = effectivePerUse ? 0 : estimateImageEditCost(editParamsSource, request.operation, request.strength, Boolean(request.focused), isActiveOpusSubscription(freshSubscription) ? freshSubscription!.tier : 0, freshSubscription?.usage?.isNegative ?? true, {
             width: sourceWidth,
             height: sourceHeight,
             focusedRect: request.focusedRect,
@@ -3127,7 +3277,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
         });
         const totalCost = editCost * count;
         // 标准权限只确认一次，完全访问沿用授权；提交后由后端费用状态机继续裁决。
-        if ((!perUseChannel || poolCheck.pooled) && !fullAccess && (count > 1 || options?.placement)) {
+        if (!effectivePerUse && !fullAccess && (count > 1 || options?.placement)) {
             if (!await confirmAction({ rememberKey: 'generation.edit-series', rememberScope: confirmationCostScope(submitKey, editCost, count, anlasBudget.remaining, [request.operation, options?.placement]),
                 title: options?.placement ? options.placement === 'next' ? '排到下一位' : '加入生成队列' : '确认连续生成',
                 message: [
@@ -3139,9 +3289,9 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 confirmLabel: editCost > 0 ? `消耗约 ${totalCost} 点，生成 ${count} 张` : `生成 ${count} 张`,
                 ...(totalCost > anlasBudget.remaining ? { tone: 'danger' as const } : {}),
             })) return stop('用户取消了生图请求', 'user_cancelled', 'cancelled');
-        } else if (!perUseChannel && !fullAccess && editCost > 0 && anlasBudget.remaining <= 0) {
+        } else if (!effectivePerUse && !fullAccess && editCost > 0 && anlasBudget.remaining <= 0) {
             if (!await confirmAction({ rememberKey: 'generation.edit-budget', rememberScope: confirmationCostScope(submitKey, editCost, 1, anlasBudget.remaining, request.operation), title: 'Anlas 预算已用尽', message: `本次图片编辑预计消耗 ${editCost} Anlas，继续将透支本地预算线。`, confirmLabel: `仍要消耗 ${editCost} 点`, tone: 'danger' })) return stop('用户取消了生图请求', 'user_cancelled', 'cancelled');
-        } else if (!perUseChannel && !fullAccess && editCost > 0 && !await confirmAction({ rememberKey: 'generation.edit', rememberScope: confirmationCostScope(submitKey, editCost, 1, anlasBudget.remaining, request.operation), title: '确认图片编辑', message: [t('本次预计消耗 {0} Anlas。', [editCost]), ...(editCost > anlasBudget.remaining ? [t('⚠ 剩余预算 {0} 点不足以覆盖本次消耗。', [anlasBudget.remaining])] : [])].join('\n\n'), confirmLabel: `消耗 ${editCost} 点并生成` })) return stop('用户取消了生图请求', 'user_cancelled', 'cancelled');
+        } else if (!effectivePerUse && !fullAccess && editCost > 0 && !await confirmAction({ rememberKey: 'generation.edit', rememberScope: confirmationCostScope(submitKey, editCost, 1, anlasBudget.remaining, request.operation), title: '确认图片编辑', message: [t('本次预计消耗 {0} Anlas。', [editCost]), ...(editCost > anlasBudget.remaining ? [t('⚠ 剩余预算 {0} 点不足以覆盖本次消耗。', [anlasBudget.remaining])] : [])].join('\n\n'), confirmLabel: `消耗 ${editCost} 点并生成` })) return stop('用户取消了生图请求', 'user_cancelled', 'cancelled');
         generationInFlightRef.current = true;
         if (mountedRef.current) {
             setIsGenerating(true);
@@ -3181,7 +3331,8 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             const result = await runBackgroundJob(job, count, {
                 agent: options?.agent, autoApproveCost: fullAccess, placement: options?.placement, onApproved: options?.onApproved,
                 onCompleted: persistEditResultAsset,
-                keyOverride: poolCheck.pooled ? submitKey : undefined,
+                keyOverride: manualKey || (poolCheck.pooled ? submitKey : undefined),
+                isolatedKey: Boolean(manualKey || (poolCheck.pooled && submitKey !== apiKey)),
             });
             if (result.success && !options?.agent) notify('图片编辑完成，结果已保存为新的历史图片', 'success');
             return result;
@@ -3681,17 +3832,21 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             }
             const permissionMode = (await promptAgentService.getConfig()).permissionMode;
             if (permissionMode === 'read_only') throw agentOperationError('当前为只读权限，不能生成图片', 'agent_read_only');
-            let submitKey = apiKey;
+            const manualKey = selectedKeyEntry?.key || '';
+            let submitKey = manualKey || apiKey;
             let freshSubscription = novelaiSubscription;
             if (!placement) setPreparingStage('preparing');
-            let poolCheck: Awaited<ReturnType<typeof prepareGenerationWithPool>>;
+            let poolCheck: Awaited<ReturnType<typeof prepareGenerationWithPool>> = { pooled: false };
             try {
-                poolCheck = await prepareGenerationWithPool({
-                    model: draft.params.model,
-                    estimatedCostWithOpus: estimateV45GenerationCost(draft.params, true, false),
-                    preserveActiveKey: Boolean(placement),
-                    onStage: stage => { if (!placement) setPreparingStage(stage); },
-                });
+                if (!manualKey) {
+                    poolCheck = await prepareGenerationWithPool({
+                        model: draft.params.model,
+                        estimatedCostWithOpus: estimateV45GenerationCost(draft.params, true, false),
+                        preserveActiveKey: Boolean(placement),
+                        busyKeys: getActiveGenerationKeys(),
+                        onStage: stage => { if (!placement) setPreparingStage(stage); },
+                    });
+                }
             } finally {
                 if (!placement) setPreparingStage(null);
             }
@@ -3702,11 +3857,12 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             } else {
                 void refreshUsageIfStale();
             }
-            const cost = perUseChannel && !poolCheck.pooled ? 0 : estimateV45GenerationCost(draft.params, isActiveOpusSubscription(freshSubscription), freshSubscription?.usage?.isNegative ?? true);
+            const effectivePerUse = perUseChannel && !poolCheck.pooled;
+            const cost = effectivePerUse ? 0 : estimateV45GenerationCost(draft.params, isActiveOpusSubscription(freshSubscription), freshSubscription?.usage?.isNegative ?? true);
             const totalCost = cost * count;
             const fullAccess = permissionMode === 'full';
             // 完全访问已授权生图费用，其他权限仍逐轮确认。
-            if (!fullAccess && cost > 0 && anlasBudget.remaining <= 0) {
+            if (!effectivePerUse && !fullAccess && cost > 0 && anlasBudget.remaining <= 0) {
                 if (!await confirmAction({ rememberKey: 'agent.generation-budget', rememberScope: confirmationCostScope(submitKey, cost, count, anlasBudget.remaining, draft.params.model),
                     title: 'Anlas 预算已用尽',
                     message: [
@@ -3716,7 +3872,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                     confirmLabel: `仍要消耗 ${cost} 点生成`,
                     tone: 'danger',
                 })) throw agentOperationError('用户取消了生图请求', 'user_cancelled', 'cancelled');
-            } else if ((!perUseChannel || poolCheck.pooled) && !fullAccess && (count > 1 || placement)) {
+            } else if (!effectivePerUse && !fullAccess && (count > 1 || placement)) {
                 if (!await confirmAction({ rememberKey: 'agent.generation-series', rememberScope: confirmationCostScope(submitKey, cost, count, anlasBudget.remaining, [draft.params.model, placement]),
                     title: placement ? placement === 'next' ? '排到下一位' : '加入生成队列' : '确认连续生成',
                     message: [
@@ -3729,12 +3885,19 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                     confirmLabel: cost > 0 ? `消耗约 ${totalCost} 点，生成 ${count} 张` : `生成 ${count} 张`,
                     ...(totalCost > anlasBudget.remaining ? { tone: 'danger' as const } : {}),
                 })) throw agentOperationError('用户取消了生图请求', 'user_cancelled', 'cancelled');
-            } else if (!fullAccess && cost > 0 && !await confirmAction({ rememberKey: 'agent.generation', rememberScope: confirmationCostScope(submitKey, cost, 1, anlasBudget.remaining, draft.params.model),
+            } else if (!effectivePerUse && !fullAccess && cost > 0 && !await confirmAction({ rememberKey: 'agent.generation', rememberScope: confirmationCostScope(submitKey, cost, 1, anlasBudget.remaining, draft.params.model),
                 title: '助手已准备好生图',
-                message: `${reason ? `${reason}\n\n` : ''}预计本次${formatGenerationCostLabel(cost, draft.params.model)}。确认后才会提交给 NovelAI。${cost > anlasBudget.remaining ? `\n\n⚠ 剩余预算 ${anlasBudget.remaining} 点不足以覆盖本次消耗。` : ''}`,
+                message: `${reason ? `${reason}\n\n` : ''}预计本次${formatGenerationCostLabel(cost, draft.params.model, effectivePerUse)}。确认后才会提交给 NovelAI。${cost > anlasBudget.remaining ? `\n\n⚠ 剩余预算 ${anlasBudget.remaining} 点不足以覆盖本次消耗。` : ''}`,
                 confirmLabel: `消耗 ${cost} 点并生成`,
             })) throw agentOperationError('用户取消了生图请求', 'user_cancelled', 'cancelled');
-            return await submitTextToImageJob(structuredClone(draft), count, cost, { agent: true, autoApproveCost: fullAccess, placement, onApproved: approve, keyOverride: poolCheck.pooled ? submitKey : undefined });
+            return await submitTextToImageJob(structuredClone(draft), count, cost, {
+                agent: true,
+                autoApproveCost: fullAccess,
+                placement,
+                onApproved: approve,
+                keyOverride: manualKey || (poolCheck.pooled ? submitKey : undefined),
+                isolatedKey: Boolean(manualKey || (poolCheck.pooled && submitKey !== apiKey)),
+            });
         };
         try {
             return await execute();
@@ -4379,7 +4542,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                 labActive={labActive}
                 openToken={agentOpenToken}
                 draft={currentAgentDraft()}
-                apiKey={apiKey}
+                apiKey={effectiveApiKey}
                 onRunStart={() => { agentRunRevisionRef.current = editorRevisionRef.current; }}
                 onFinalDraft={(draft, _reviewOnly, onApplied, beforeApply) => {
                     if (draft.target && (draft.target.chainId !== chain.id || draft.target.mode !== activeGenerationMode)) { notify('草稿属于其他作品或模式，请回到原目标后恢复', 'error'); return; }
@@ -4486,7 +4649,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                             params={params}
                             setParams={setParams}
                             markChange={markChange}
-                            apiKey={apiKey}
+                            apiKey={effectiveApiKey}
                             notify={notify}
                             visible={showReference}
                             locked={Boolean(textToImageLocks.references)}
@@ -4661,7 +4824,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                     return linked ? { prompt: linked.prompt, negativePrompt: linked.negativePrompt, params: linked.params } : null;
                 })()}
                 onApplyBaseMeta={activeEditOperation === 'image-to-image' ? handleApplyImg2ImgBaseMeta : undefined}
-                apiKey={apiKey}
+                apiKey={effectiveApiKey}
                 allChains={allChains}
                 chainsLoading={chainsLoading}
                 chainsError={chainsError}
@@ -4788,7 +4951,8 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
             /> : null}
 
             {!lightboxImg && <MobileLabDock
-                apiKey={apiKey}
+                apiKey={effectiveApiKey}
+                perUseChannel={perUseChannel}
                 budget={anlasBudget}
                 subscription={novelaiStatus}
                 runtime={naiRuntimeConfig}
@@ -4902,7 +5066,7 @@ const perUseChannel = useNaiChannelMode() === 'per-use';
                             imageUrl={directorModal.imageUrl}
                             sourceWidth={directorModal.width}
                             sourceHeight={directorModal.height}
-                            apiKey={apiKey}
+                            apiKey={effectiveApiKey}
                             opusActive={opusSubscriptionActive}
                             perUseChannel={perUseChannel}
                             notify={notify}

@@ -1,13 +1,13 @@
 import { LAB_SUBJECT_PURPOSES } from '../../services/labPromptLayout';
 import { t, useLanguage } from '../../services/i18n';
 import React, { useEffect, useRef, useState } from 'react';
-import { BookmarkPlus, ChevronDown, ChevronRight, Lock, LockOpen, Trash2, UserRoundSearch } from 'lucide-react';
+import { BookmarkPlus, ChevronDown, ChevronRight, Library, Lock, LockOpen, Trash2, UserRoundSearch } from 'lucide-react';
 import { CharacterParams, NAIParams, PromptChain } from '../../types';
 import { LabPageLayout } from '../../services/appearancePreferences';
 import { LabModuleSection } from '../LabModuleSection';
 import { TagAutocompleteTextarea } from '../TagAutocompleteTextarea';
 import type { PromptTidyOptions } from '../PromptTidyActions';
-import { PromptLibraryChooser, PromptLibraryRandomButton } from '../PromptLibraryAccess';
+import { PromptLibraryChooser, PromptLibraryRandomButton, usePromptLibrary } from '../PromptLibraryAccess';
 import { PresetSection, PresetSource, PresetSourceBadges } from './PresetSourceBadges';
 import { mergePromptFields } from '../../services/promptUtils';
 import { ImageTaggerPanel } from '../ImageTaggerPanel';
@@ -16,11 +16,13 @@ import { resolveManualCharacterNamePatch } from '../../services/characterAutoNam
 import { useCharacterAutoRename } from './useCharacterAutoRename';
 import { CharacterPositionStage } from './CharacterPositionStage';
 import { CharacterSlotHeader } from './CharacterSlotHeader';
+import { CharacterLibraryPickerDialog } from './CharacterLibraryPickerDialog';
 import { getRuntimeNaiModelInfo, isNaiMediumModel } from '../../services/naiModels';
 import { useNaiRuntime } from '../../services/naiRuntime';
 import { ImagePreviewPortal } from '../ImagePreviewPortal';
 import { useModalA11y, isTopmostModal } from '../useModalA11y';
 import { IconButton } from '../DesignSystem';
+import { createUuid } from '../../services/id';
 
 export interface ChainEditorCharactersProps {
     params: NAIParams;
@@ -77,6 +79,10 @@ export const ChainEditorCharacters: React.FC<ChainEditorCharactersProps> = ({
     freeformPosition = false,
     positionImage,
     positionSize,
+    allChains,
+    chainsLoading,
+    chainsError,
+    onRetryChains,
     showCharacterReference = false,
     canSaveCharacter = false,
     onSaveCharacter,
@@ -86,6 +92,11 @@ export const ChainEditorCharacters: React.FC<ChainEditorCharactersProps> = ({
 }) => {
   useLanguage();
     const runtime = useNaiRuntime();
+    const promptLibrary = usePromptLibrary();
+    const libraryChains = allChains ?? promptLibrary?.chains ?? [];
+    const libraryLoading = chainsLoading ?? (allChains === undefined ? promptLibrary?.chainsLoading : false);
+    const libraryError = chainsError ?? (allChains === undefined ? promptLibrary?.chainsError : undefined);
+    const libraryRetry = onRetryChains ?? (allChains === undefined ? promptLibrary?.onRetryChains : undefined);
     const maxCharacters = getRuntimeNaiModelInfo(params.model, runtime).maxCharacters;
     const legacyNegatives = (params as NAIParams & { _characterSectionsNegatives?: Record<string, unknown> })._characterSectionsNegatives;
     const actionSlots = useRef(new Map<string, React.RefObject<HTMLSpanElement | null>>());
@@ -98,13 +109,14 @@ export const ChainEditorCharacters: React.FC<ChainEditorCharactersProps> = ({
     const [openNegativeIds, setOpenNegativeIds] = useState<Record<string, boolean>>({});
     const [saveTarget, setSaveTarget] = useState<CharacterParams | null>(null);
     const [libraryCharacterId, setLibraryCharacterId] = useState('');
+    const [comboCharacterId, setComboCharacterId] = useState('');
     const [taggerCharacterId, setTaggerCharacterId] = useState('');
     const [characterName, setCharacterName] = useState('');
     const [editingNameId, setEditingNameId] = useState('');
     const [nameDraft, setNameDraft] = useState('');
     const [savingCharacter, setSavingCharacter] = useState(false);
     // 换模式／换串时收起取用与反推浮层，避免把旧角色的结果带回新上下文。
-    useEffect(() => { setLibraryCharacterId(''); setTaggerCharacterId(''); }, [scopeKey]);
+    useEffect(() => { setLibraryCharacterId(''); setComboCharacterId(''); setTaggerCharacterId(''); }, [scopeKey]);
     // 与分类编辑一致：页头网格切换，一次只编辑当前角色；空选／删后落到仍存在的槽，避免排序后漂到别的角色。
     const resolvedCharacterId = characters.some(item => item.id === activeCharacterId) ? activeCharacterId : characters[0]?.id || '';
     const shownCharacterIndex = characters.length ? Math.max(0, characters.findIndex(item => item.id === resolvedCharacterId)) : -1;
@@ -162,6 +174,9 @@ export const ChainEditorCharacters: React.FC<ChainEditorCharactersProps> = ({
     const openTagger = (id: string) => setTaggerCharacterId(id);
     const libraryIndex = characters.findIndex(item => item.id === libraryCharacterId);
     const libraryTarget = libraryIndex >= 0 ? { character: characters[libraryIndex], index: libraryIndex, compiled: compileCharacterContent(characters[libraryIndex], legacyNegatives) } : null;
+    const libraryPickerOpen = libraryCharacterId === '__new__' || Boolean(libraryTarget);
+    const comboIndex = characters.findIndex(item => item.id === comboCharacterId);
+    const comboTarget = comboIndex >= 0 ? { character: characters[comboIndex], index: comboIndex, compiled: compileCharacterContent(characters[comboIndex], legacyNegatives) } : null;
     const taggerIndex = characters.findIndex(item => item.id === taggerCharacterId);
     const taggerTarget = taggerIndex >= 0 ? { character: characters[taggerIndex], index: taggerIndex } : null;
 
@@ -185,6 +200,16 @@ export const ChainEditorCharacters: React.FC<ChainEditorCharactersProps> = ({
                 onAddCharacter={addCharacter}
                 maxCharacters={maxCharacters}
                 onReorderCharacters={handleReorder}
+                emptyExtraAction={showCharacterReference && canEdit ? (
+                    <button
+                        type="button"
+                        onClick={() => openLibrary('__new__')}
+                        className="mobile-touch inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 text-xs font-medium text-gray-600 transition-colors hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800/80 dark:text-gray-300 dark:hover:bg-gray-800"
+                    >
+                        <UserRoundSearch className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{t('从角色库取用')}</span>
+                    </button>
+                ) : undefined}
             />
 
             {params.useCoords === true && positionOpen && <CharacterPositionStage key={scopeKey} characters={characters} freeform={freeformPosition}
@@ -272,9 +297,14 @@ export const ChainEditorCharacters: React.FC<ChainEditorCharactersProps> = ({
                                 </div>
                                 <div className="character-tools ml-auto flex shrink-0 items-center gap-1">
                                     {showCharacterReference && (
-                                        <IconButton label={t('从角色库取用')} title={t('从角色库取用')} tone="ghost" disabled={!canEdit} onClick={() => openLibrary(char.id)}>
-                                            <UserRoundSearch className="h-4 w-4" aria-hidden="true" />
-                                        </IconButton>
+                                        <>
+                                            <IconButton label={t('从角色库取用')} title={t('从角色库取用')} tone="ghost" disabled={!canEdit} onClick={() => openLibrary(char.id)}>
+                                                <UserRoundSearch className="h-4 w-4" aria-hidden="true" />
+                                            </IconButton>
+                                            <IconButton label={t('用组合填充角色')} title={t('用组合填充此角色')} tone="ghost" disabled={!canEdit} onClick={() => setComboCharacterId(char.id)}>
+                                                <Library className="h-4 w-4" aria-hidden="true" />
+                                            </IconButton>
+                                        </>
                                     )}
                                     {canSaveCharacter && onSaveCharacter && (
                                         <IconButton label={t('收录到角色库')} title={t('收录到角色库')} tone="ghost" disabled={(!char.prompt.trim() && !hasCharacterSections(char)) || savingCharacter} onClick={() => { setCharacterName(''); setSaveTarget(char); }}>
@@ -371,11 +401,49 @@ export const ChainEditorCharacters: React.FC<ChainEditorCharactersProps> = ({
             </form>
         </div>
     </div></ImagePreviewPortal>}
-    {libraryTarget && <PromptLibraryChooser value={libraryTarget.compiled.prompt} onText={text => updateCharacter(libraryTarget.index, {
+    {libraryPickerOpen && (
+        <CharacterLibraryPickerDialog
+            chains={libraryChains}
+            chainsLoading={libraryLoading}
+            chainsError={libraryError}
+            onRetryChains={libraryRetry}
+            onClose={() => setLibraryCharacterId('')}
+            randomAction={libraryTarget ? (
+                <PromptLibraryRandomButton
+                    roleId={libraryTarget.character.id}
+                    purposes={LAB_SUBJECT_PURPOSES}
+                    disabled={!canEdit}
+                    fallback={canEdit && onContentRollForRole ? () => onContentRollForRole(libraryTarget.index) : undefined}
+                />
+            ) : undefined}
+            onSelect={slot => {
+                if (libraryCharacterId === '__new__') {
+                    if (characters.length >= maxCharacters) {
+                        notify?.(`当前模型最多支持 ${maxCharacters} 个角色提示词`, 'error');
+                        return;
+                    }
+                    const id = createUuid();
+                    setParams({ ...params, characters: [...characters, { id, ...slot, x: 0.5, y: 0.5 }] });
+                    markChange();
+                    setActiveCharacterId(id);
+                    return;
+                }
+                if (!libraryTarget) return;
+                updateCharacter(libraryTarget.index, slot);
+                setOpenNegativeIds(prev => {
+                    if (!(libraryTarget.character.id in prev)) return prev;
+                    const next = { ...prev };
+                    delete next[libraryTarget.character.id];
+                    return next;
+                });
+            }}
+        />
+    )}
+    {comboTarget && <PromptLibraryChooser value={comboTarget.compiled.prompt} onText={text => updateCharacter(comboTarget.index, {
         prompt: text, sections: undefined, sectionNegatives: undefined,
-        sectionMeta: legacyNegatives || hasCharacterSections(libraryTarget.character) ? Object.fromEntries(getCharacterSectionKeys(libraryTarget.character).map(key => [key, { source: 'manual' }])) : libraryTarget.character.sectionMeta,
-    })} field={{ roleId: libraryTarget.character.id, lockedSection: 'saved', targetScope: 'character' }} whole onClose={() => setLibraryCharacterId('')}
-        headerActions={<PromptLibraryRandomButton roleId={libraryTarget.character.id} purposes={LAB_SUBJECT_PURPOSES} disabled={!canEdit} fallback={canEdit && onContentRollForRole ? () => onContentRollForRole(libraryTarget.index) : undefined} />} />}
+        sectionMeta: legacyNegatives || hasCharacterSections(comboTarget.character) ? Object.fromEntries(getCharacterSectionKeys(comboTarget.character).map(key => [key, { source: 'manual' }])) : comboTarget.character.sectionMeta,
+    })} field={{ roleId: comboTarget.character.id, lockedSection: 'saved', targetScope: 'character' }} whole onClose={() => setComboCharacterId('')}
+        headerActions={<PromptLibraryRandomButton roleId={comboTarget.character.id} purposes={LAB_SUBJECT_PURPOSES} disabled={!canEdit} fallback={canEdit && onContentRollForRole ? () => onContentRollForRole(comboTarget.index) : undefined} />} />}
     {taggerTarget && <ImagePreviewPortal><ImageTaggerPanel contextual open hideSendToLab onClose={() => setTaggerCharacterId('')} notify={notify ?? (() => {})} actionLabel={t('追加 {count} 个 Tag 到此角色')}
         onInsert={tags => { updateCharacter(taggerTarget.index, { prompt: mergePromptFields(taggerTarget.character.prompt, tags) }); setTaggerCharacterId(''); }} /></ImagePreviewPortal>}
     </>);

@@ -284,7 +284,7 @@ export const OutpaintCanvasStage: React.FC<OutpaintCanvasStageProps> = ({
 
             {/* 可拖拽的原图内框 */}
             <div
-              data-agent-interaction="drag" aria-label={t("扩图底图摆放")} onPointerDown={handlePointerDown}
+ aria-label={t("扩图底图摆放")} onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
               onPointerCancel={handlePointerUp}

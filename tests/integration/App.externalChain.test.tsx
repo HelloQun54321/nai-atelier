@@ -247,7 +247,7 @@ it('文件夹内新建通过真实App回调广播保存回执，返回时保留�
     expect(put).toHaveBeenCalledWith('/chain-folders', { ...folders, assignments: persisted.assignments });
     expect(updated).toHaveBeenCalledTimes(1);
     expect((updated.mock.calls[0][0] as CustomEvent).detail).toEqual(persisted);
-    expect(mocks.createChain).toHaveBeenCalledTimes(1);
+    expect(mocks.createChainWithData).toHaveBeenCalledTimes(1);
     fireEvent.click(await screen.findByRole('button', { name: '返回资料库' }));
     await waitFor(() => expect(screen.getByTestId('view').textContent).toBe('list'));
     expect(screen.getByTestId('list').textContent).toContain(saved.id);
@@ -1311,7 +1311,7 @@ it.each([
   fireEvent.click(screen.getByRole('button', { name: '修改合成草稿' }));
   fireEvent.click(await screen.findByRole('button', { name: action }));
   await waitFor(() => expect(screen.getByText(message)).toBeTruthy());
-  expect(mocks.createChain).toHaveBeenCalledWith(`${chain.name} (Fork)`, chain.description, chain, targetType);
+  expect(mocks.createChainWithData).toHaveBeenCalledWith(`${chain.name} (Fork)`, chain.description, chain, targetType);
   await waitFor(() => expect(screen.getByTestId('view').textContent).toBe(targetType === 'character' ? 'characters' : 'list'));
   expect(sessionStorage.getItem(key)).toBe('已另存的合成草稿');
   expect(consumeEditorSessionDiscarded(chain.id)).toBe(false);
@@ -1324,7 +1324,7 @@ it.each([
 it.each(['另存为新串', '另存为角色'])('%s失败后保留编辑草稿，再切页仍提醒未保存', async action => {
   const chain = { ...source, id: 'source-style' };
   mocks.getAllChains.mockResolvedValue([chain]);
-  mocks.createChain.mockRejectedValueOnce(new Error('合成另存失败'));
+  mocks.createChainWithData.mockRejectedValueOnce(new Error('合成另存失败'));
   mocks.confirm.mockResolvedValue(false);
   vi.spyOn(console, 'error').mockImplementation(() => {});
   await setup(); fireEvent.click(screen.getByRole('button', { name: 'list' }));
@@ -1334,7 +1334,7 @@ it.each(['另存为新串', '另存为角色'])('%s失败后保留编辑草稿�
   sessionStorage.setItem(key, '另存失败后保留的合成草稿');
   fireEvent.click(screen.getByRole('button', { name: '修改合成草稿' }));
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: action })); });
-  expect(mocks.createChain).toHaveBeenCalledOnce();
+  expect(mocks.createChainWithData).toHaveBeenCalledOnce();
   expect(screen.getByTestId('view').textContent).toBe('edit');
   fireEvent.click(screen.getByRole('button', { name: 'library' }));
   await waitFor(() => expect(mocks.confirm).toHaveBeenCalledOnce());
@@ -1530,6 +1530,7 @@ it('保存中离开再返回来源页，旧保存完成也不打断新的浏览�
 
 it('共享收藏已加载时直接进入收藏库，跨页面爱心保存或取消立即更新页面，不追加整库请求', async () => {
   const get = vi.spyOn(api, 'get').mockImplementation(async () => []);
+  const getWithEtag = vi.spyOn(api, 'getWithEtag').mockImplementation(async () => []);
   const post = vi.spyOn(api, 'post').mockImplementation(async (_path, body) => ({ item: body }));
   const put = vi.spyOn(api, 'put').mockResolvedValue({ success: true });
   const history = vi.spyOn(localHistory, 'getPage').mockResolvedValue({ items: [], count: 0 });
@@ -1542,16 +1543,16 @@ it('共享收藏已加载时直接进入收藏库，跨页面爱心保存或取�
     expect(screen.getByTestId('collection-items').dataset.hasLabOrder).toBe('false');
     expect(mocks.getAllInspirations).not.toHaveBeenCalled();
     const image = { imageUrl: '/synthetic/instant.png', title: '立即显示的新收藏', sourceType: 'character' as const, sourceId: 'instant' };
-    const reads = get.mock.calls.length;
+    const reads = get.mock.calls.length + getWithEtag.mock.calls.length;
     await act(async () => { await collection.toggleCollectionTarget(image); });
     expect(screen.getByTestId('collection-items').textContent).toBe(image.title);
-    expect(get).toHaveBeenCalledTimes(reads); expect(mocks.getAllInspirations).not.toHaveBeenCalled();
+    expect(get.mock.calls.length + getWithEtag.mock.calls.length).toBe(reads); expect(mocks.getAllInspirations).not.toHaveBeenCalled();
     await act(async () => { await collection.toggleCollectionTarget(image); });
     expect(screen.getByTestId('collection-items').textContent).toBe('');
-    expect(get).toHaveBeenCalledTimes(reads); expect(mocks.getAllInspirations).not.toHaveBeenCalled();
+    expect(get.mock.calls.length + getWithEtag.mock.calls.length).toBe(reads); expect(mocks.getAllInspirations).not.toHaveBeenCalled();
     await act(async () => { window.dispatchEvent(new Event('nai-project-data-changed')); });
     expect(mocks.getAllInspirations).toHaveBeenCalledOnce();
-  } finally { get.mockRestore(); post.mockRestore(); put.mockRestore(); history.mockRestore(); }
+  } finally { get.mockRestore(); getWithEtag.mockRestore(); post.mockRestore(); put.mockRestore(); history.mockRestore(); }
 });
 
 it('实验室输入及通知不刷新保活画师页，真实资料更新并保留草稿及最新返回目标', async () => {
@@ -1579,7 +1580,7 @@ it('实验室输入及通知不刷新保活画师页，真实资料更新并保�
   fireEvent.click(screen.getByRole('button', { name: '切换合成选中聚焦' }));
   expect(screen.getByTestId('artist-focus').textContent).not.toBe(focusBefore);
   await act(async () => { window.dispatchEvent(new CustomEvent('nai-agent-safe-mode-change', { detail: false })); });
-  expect(document.querySelector('[data-agent-view]')?.classList.contains('safe-mode')).toBe(false);
+  expect(document.querySelector('.safe-mode')).toBeNull();
   const language = getLanguage();
   await act(async () => { setLanguage(language === 'en' ? 'zh-CN' : 'en'); });
   expect(document.documentElement.lang).not.toBe(language);

@@ -10,6 +10,7 @@ import { SmartImage } from './SmartImage';
 
 export interface MobileLabDockProps {
   apiKey: string;
+  perUseChannel?: boolean;
   budget: Pick<ReturnType<typeof useAnlasBudget>, 'remaining' | 'loading'>;
   subscription: ReturnType<typeof useNovelaiUsage>;
   runtime: NaiRuntimeConfig | null;
@@ -25,7 +26,7 @@ export interface MobileLabDockProps {
  * 电脑预览列与侧栏资源不变。
  */
 export const MobileLabDock: React.FC<MobileLabDockProps> = ({
-  apiKey, budget, subscription, runtime, keyboardOffset = 0, previewImage, errorMsg, onOpenLightbox, generation,
+  apiKey, perUseChannel, budget, subscription, runtime, keyboardOffset = 0, previewImage, errorMsg, onOpenLightbox, generation,
 }) => {
   useLanguage();
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -75,6 +76,7 @@ export const MobileLabDock: React.FC<MobileLabDockProps> = ({
         <MobileGenerationResources
           variant="dock"
           apiKey={apiKey}
+          perUseChannel={perUseChannel}
           budget={budget}
           subscription={subscription}
           runtime={runtime}

@@ -6,7 +6,7 @@ React 19.2.3 + TypeScript 5.9.3 + Vite 6.4.3 + Wrangler 4.171.0 + Vitest 3.2.7
 
 ## 创作助手与漫画工作台
 
-- [scripts/](scripts/CLAUDE.md) 注册助手工具，转发当前页面命令。
+- [scripts/](scripts/CLAUDE.md) 注册域工具。后端执行资料操作，`services/agentCommands.ts` 派发内存草稿与画布命令。
 - [components/comic/](components/comic/CLAUDE.md) 持有当前漫画页和撤销栈。
 - [services/comic/](services/comic/CLAUDE.md) 定义草稿结构、图层规则、智能排版和渲染逻辑。排版只使用给定的避让框与说话者坐标，不另调视觉模型。
 - [tests/](tests/CLAUDE.md) 分别验证草稿变换、页面桥和助手权限。

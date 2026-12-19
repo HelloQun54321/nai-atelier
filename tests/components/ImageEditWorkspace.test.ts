@@ -223,8 +223,7 @@ describe('ImageEditControls', () => {
     };
     const view = render(React.createElement(ImageEditPanel, props));
     fireEvent.click(screen.getByRole('tab', { name: '角色' }));
-    fireEvent.click(screen.getByRole('button', { name: '角色 1 的更多操作' }));
-    fireEvent.click(screen.getByRole('button', { name: '从角色库引用' }));
+    fireEvent.click(screen.getByRole('button', { name: '从角色库取用' }));
     expect(screen.getByText('加载中…')).toBeTruthy();
     expect(screen.queryByText('角色库中暂无自定义角色')).toBeNull();
     view.rerender(React.createElement(ImageEditPanel, { ...props, chainsLoading: false, chainsError: '角色库读取失败' }));

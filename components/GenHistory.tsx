@@ -1,7 +1,7 @@
 import { t, useLanguage, getLanguage } from '../services/i18n';
 import { PressRevealSurface } from './PressRevealSurface';
 
-import React, { useCallback, useContext, useMemo, useState, useEffect, useRef } from 'react';
+import React, { useCallback, useContext, useLayoutEffect, useMemo, useState, useEffect, useRef } from 'react';
 import { LocalHistoryDateRange, LocalHistoryPage, type LocalHistoryMovePreview, type LocalHistoryMoveSelection, localHistory } from '../services/localHistory';
 import { GenerationMode, LocalGenItem, PromptChain, User } from '../types';
 import { PAGINATION_CONFIG } from '../config/pagination';
@@ -20,7 +20,8 @@ import { buildMediaUrl, canUseMediaGateway } from '../services/mobileImageCache'
 import { useKeepAliveScrollRestore } from './useKeepAliveScrollRestore';
 import { useGalleryLoadMore } from './useGalleryLoadMore';
 import { useImageRatios } from './useImageRatios';
-import { subscribeWindowEvent } from '../services/sharedObservers';
+import { observeIntersection, subscribeWindowEvent } from '../services/sharedObservers';
+import { isDocumentScrolling, subscribeScrollActivity } from '../services/scrollActivity';
 import { getLabModeLabel, stripTransientHistoryParams } from '../services/labWorkspace';
 import { collectionTargetActive, syncHistoryCollectionFavorites } from '../services/collectionFavorites';
 import { IMAGE_CARD_ACTION_CLASS, IMAGE_CARD_ACTION_TONE, ImageShareActions } from './ImageShareActions';
@@ -85,24 +86,67 @@ const getDownloadFilename = (createdAt = Date.now()) => {
     return `NAI-${timestamp}.png`;
 };
 
-const prewarmHistoryThumbnails = async (items: LocalGenItem[]) => {
-    const sources = items.map(item => item.imageUrl).filter(canUseMediaGateway);
-    let cursor = 0;
-    const workers = Array.from({ length: Math.min(4, sources.length) }, async () => {
-        while (cursor < sources.length) {
-            const source = sources[cursor++];
+const HISTORY_PREWARM_CONCURRENCY = 2;
+const prewarmQueue: string[] = [];
+const prewarmInFlight = new Set<string>();
+let prewarmActiveWorkers = 0;
+
+const waitUntilScrollIdle = async () => {
+    while (isDocumentScrolling()) {
+        await new Promise<void>(resolve => {
+            let settled = false;
+            const finish = () => {
+                if (settled) return;
+                settled = true;
+                unsubscribe();
+                window.clearTimeout(timer);
+                resolve();
+            };
+            const unsubscribe = subscribeScrollActivity(active => {
+                if (!active) finish();
+            });
+            const timer = window.setTimeout(finish, 200);
+        });
+    }
+};
+
+const drainHistoryPrewarmQueue = () => {
+    while (prewarmActiveWorkers < HISTORY_PREWARM_CONCURRENCY && prewarmQueue.length > 0) {
+        prewarmActiveWorkers += 1;
+        void (async () => {
             try {
-                const response = await fetch(buildMediaUrl(source, HISTORY_THUMBNAIL_VARIANT), {
-                    cache: 'force-cache',
-                    credentials: 'same-origin',
-                });
-                if (response.ok) await response.arrayBuffer();
-            } catch {
-                // Adjacent-page warming is best-effort and must not affect navigation.
+                while (prewarmQueue.length > 0) {
+                    await waitUntilScrollIdle();
+                    const source = prewarmQueue.shift();
+                    if (!source) break;
+                    try {
+                        const response = await fetch(buildMediaUrl(source, HISTORY_THUMBNAIL_VARIANT), {
+                            cache: 'force-cache',
+                            credentials: 'same-origin',
+                        });
+                        if (response.ok) await response.arrayBuffer();
+                    } catch {
+                        // 相邻页预热仅作尽力优化，不应影响翻页。
+                    } finally {
+                        prewarmInFlight.delete(source);
+                    }
+                }
+            } finally {
+                prewarmActiveWorkers -= 1;
+                if (prewarmQueue.length > 0) drainHistoryPrewarmQueue();
             }
-        }
-    });
-    await Promise.all(workers);
+        })();
+    }
+};
+
+const prewarmHistoryThumbnails = (items: LocalGenItem[]) => {
+    for (const item of items) {
+        const source = item.imageUrl;
+        if (!canUseMediaGateway(source) || prewarmInFlight.has(source)) continue;
+        prewarmInFlight.add(source);
+        prewarmQueue.push(source);
+    }
+    drainHistoryPrewarmQueue();
 };
 
 /**
@@ -130,6 +174,7 @@ const HistoryCard = React.memo(function HistoryCard({
     selectionMode,
     isFavoritePending,
     moveDisabled,
+    singleColumn,
     onToggleSelect,
     onOpen,
     onFavorite,
@@ -147,6 +192,7 @@ const HistoryCard = React.memo(function HistoryCard({
     selectionMode: boolean;
     isFavoritePending: boolean;
     moveDisabled: boolean;
+    singleColumn: boolean;
     onToggleSelect: (itemId: string) => void;
     onOpen: (item: LocalGenItem) => void;
     onFavorite: (item: LocalGenItem) => Promise<void>;
@@ -166,7 +212,7 @@ const HistoryCard = React.memo(function HistoryCard({
     return (
         <PressRevealSurface pressDisabled={selectionMode}
             data-history-id={item.id}
-            data-agent-action={selectionMode ? undefined : 'browse'}
+
             role="button"
             tabIndex={0}
             aria-label={t("查看生成于 {0} 的图片", [createdAt])}
@@ -182,13 +228,13 @@ const HistoryCard = React.memo(function HistoryCard({
             }}
         >
             <div className="appearance-media mobile-gallery-frame md:aspect-square relative w-full overflow-hidden bg-gray-200 dark:bg-gray-900" style={{ '--mobile-image-ratio': `${ratio}` } as React.CSSProperties}>
-                <SmartImage src={item.imageUrl} thumbnailVariant={HISTORY_THUMBNAIL_VARIANT} alt={t("生成于 {0} 的图片", [createdAt])} className={`w-full h-full ${preserveRatioUntilMeasured && !measuredRatio ? 'object-contain' : 'object-cover'}`} onLoad={event => {
+                <SmartImage src={item.imageUrl} thumbnailVariant={singleColumn ? HISTORY_THUMBNAIL_VARIANT : undefined} alt={t("生成于 {0} 的图片", [createdAt])} className={`w-full h-full ${preserveRatioUntilMeasured && !measuredRatio ? 'object-contain' : 'object-cover'}`} onLoad={event => {
                     const image = event.currentTarget;
                     const imageRatio = image.naturalWidth / Math.max(1, image.naturalHeight);
                     if (Number.isFinite(imageRatio) && imageRatio > 0) onImageLoadRatio(item.id, imageRatio);
                 }} />
                 <div className="pointer-events-none absolute inset-0 bg-black/20 opacity-0 transition-opacity duration-200 group-hover:opacity-100" />
-                {selectionMode && <div className={`absolute left-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-full border text-sm font-bold shadow backdrop-blur transition ${isSelected ? 'border-indigo-500 bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 text-white' : 'border-white/80 bg-black/35 text-transparent'}`}>{isSelected ? '✓' : ''}</div>}
+                {selectionMode && <div className={`absolute left-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-full border text-sm font-bold shadow transition ${isSelected ? 'border-indigo-500 bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 text-white' : 'border-white/80 bg-black/55 text-transparent'}`}>{isSelected ? '✓' : ''}</div>}
                 {selectionMode && isFavorited && (
                     <span
                         data-history-favorite-badge="true"
@@ -217,6 +263,173 @@ const HistoryCard = React.memo(function HistoryCard({
 });
 
 const getHistoryItemKey = (item: LocalGenItem) => item.id;
+
+const HISTORY_GROUP_ROOT_MARGIN = '1600px 0px';
+const HISTORY_GROUP_ESTIMATED_GAP = 12;
+
+interface CachedHistoryGroupHeight {
+    height: number;
+    count: number;
+    columns: number;
+}
+
+const estimateHistoryGroupHeight = (
+    items: LocalGenItem[],
+    columns: number,
+    containerWidth: number,
+    estimateItemHeight: (item: LocalGenItem, columnWidth: number) => number,
+) => {
+    const safeColumns = Math.max(1, columns);
+    const totalGap = Math.max(0, safeColumns - 1) * HISTORY_GROUP_ESTIMATED_GAP;
+    const columnWidth = Math.max(120, (Math.max(240, containerWidth) - totalGap) / safeColumns);
+    const colHeights = new Array<number>(safeColumns).fill(0);
+    for (const item of items) {
+        let target = 0;
+        for (let i = 1; i < safeColumns; i += 1) {
+            if (colHeights[i] < colHeights[target]) target = i;
+        }
+        colHeights[target] += estimateItemHeight(item, columnWidth) + HISTORY_GROUP_ESTIMATED_GAP;
+    }
+    return Math.max(120, Math.round(Math.max(...colHeights)));
+};
+
+/**
+ * 历史日期分组视口窗口容器：通过 sharedObservers 共用同一个 IntersectionObserver，
+ * 离屏超 1600px 时缓存实测高度并卸载重型 ShortestColumnMasonry / 网格节点，
+ * 将滚动监听、ResizeObserver 与 DOM 节点稳定收敛在 O(1)。
+ */
+const HistoryGroupSection: React.FC<{
+    groupKey: string;
+    label: string;
+    items: LocalGenItem[];
+    scrollRootRef: React.RefObject<HTMLDivElement | null>;
+    heightCacheRef: React.MutableRefObject<Map<string, CachedHistoryGroupHeight>>;
+    viewActiveRef: React.RefObject<boolean>;
+    initiallyMounted: boolean;
+    forceMounted: boolean;
+    imageDisplay: ReturnType<typeof useMobileImageDisplayPreferences>;
+    columns: number;
+    estimateItemHeight: (item: LocalGenItem, columnWidth: number) => number;
+    renderItem: (item: LocalGenItem) => React.ReactNode;
+}> = ({
+    groupKey,
+    label,
+    items,
+    scrollRootRef,
+    heightCacheRef,
+    viewActiveRef,
+    initiallyMounted,
+    forceMounted,
+    imageDisplay,
+    columns,
+    estimateItemHeight,
+    renderItem,
+}) => {
+    const hasIO = typeof window !== 'undefined' && typeof window.IntersectionObserver === 'function';
+    const [isNear, setIsNear] = useState(() => initiallyMounted || !hasIO);
+    const sectionRef = useRef<HTMLElement>(null);
+    const bodyRef = useRef<HTMLDivElement>(null);
+    const itemsLengthRef = useRef(items.length);
+    itemsLengthRef.current = items.length;
+    const columnsRef = useRef(columns);
+    columnsRef.current = columns;
+    const forceMountedRef = useRef(forceMounted);
+    forceMountedRef.current = forceMounted;
+    const mounted = isNear || forceMounted || !hasIO;
+
+    useEffect(() => {
+        if (initiallyMounted) setIsNear(true);
+    }, [initiallyMounted]);
+
+    const measureAndCacheHeight = useCallback(() => {
+        const body = bodyRef.current;
+        if (!body) return;
+        const measured = body.getBoundingClientRect().height || body.offsetHeight;
+        if (measured > 0) {
+            heightCacheRef.current.set(groupKey, {
+                height: measured,
+                count: itemsLengthRef.current,
+                columns: columnsRef.current,
+            });
+        }
+    }, [groupKey, heightCacheRef]);
+
+    // 取消置顶前在布局清理阶段记录实测高度（此时 DOM 尚未卸载），避免滚动条跳动。
+    useLayoutEffect(() => {
+        if (!forceMounted) return;
+        return () => {
+            measureAndCacheHeight();
+        };
+    }, [forceMounted, measureAndCacheHeight]);
+
+    useEffect(() => {
+        if (!hasIO) return;
+        const section = sectionRef.current;
+        if (!section) return;
+        const root = scrollRootRef.current;
+        return observeIntersection(section, { root, rootMargin: HISTORY_GROUP_ROOT_MARGIN }, entries => {
+            const entry = entries[entries.length - 1];
+            if (!entry) return;
+            // keep-alive 隐藏或打开回收站时容器高度为 0，禁止此时误判离屏并清空缓存高度。
+            if (!viewActiveRef.current) return;
+            const currentRoot = scrollRootRef.current;
+            if (currentRoot && currentRoot.clientHeight <= 0) return;
+            if (entry.rootBounds && entry.rootBounds.height <= 0) return;
+            if (entry.isIntersecting) {
+                setIsNear(true);
+                return;
+            }
+            if (!forceMountedRef.current) measureAndCacheHeight();
+            setIsNear(false);
+        });
+    }, [hasIO, scrollRootRef, viewActiveRef, measureAndCacheHeight]);
+
+    let placeholderHeight = 0;
+    if (!mounted) {
+        const cached = heightCacheRef.current.get(groupKey);
+        if (cached && cached.count === items.length && cached.columns === columns) {
+            placeholderHeight = Math.round(cached.height);
+        } else if (cached && cached.count > 0 && cached.columns > 0) {
+            placeholderHeight = Math.max(
+                120,
+                Math.round(cached.height * (items.length / cached.count) * (cached.columns / Math.max(1, columns))),
+            );
+        } else {
+            const width = scrollRootRef.current?.clientWidth || (typeof window === 'undefined' ? 1024 : window.innerWidth);
+            placeholderHeight = estimateHistoryGroupHeight(items, columns, width, estimateItemHeight);
+        }
+    }
+
+    return (
+        <section ref={sectionRef} data-history-group={groupKey}>
+            {label && <div className="mb-2 flex items-center gap-2 py-1.5">
+                <CalendarDays className="h-4 w-4 text-indigo-500" />
+                <h2 className="text-sm font-bold text-gray-700 dark:text-gray-200">{t(label)}</h2>
+                <span className="text-xs text-gray-400">{t("{0} 张", [items.length])}</span>
+            </div>}
+            {mounted ? (
+                <div ref={bodyRef}>
+                    {imageDisplay.layout === 'masonry' ? (
+                        <ShortestColumnMasonry
+                            stableColumns
+                            items={items}
+                            columns={columns}
+                            getItemKey={getHistoryItemKey}
+                            estimateItemHeight={estimateItemHeight}
+                            renderItem={renderItem}
+                        />
+                    ) : (
+                        <div className={`${mobileGalleryClassName(imageDisplay)} workspace-card-grid workspace-history-grid`} style={mobileGalleryStyle(imageDisplay, columns)}>
+                            {items.map(renderItem)}
+                        </div>
+                    )}
+                </div>
+            ) : (
+                <div data-history-group-placeholder="true" aria-hidden="true" style={{ height: `${placeholderHeight}px` }} />
+            )}
+        </section>
+    );
+};
 
 export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNavigateToPlayground, onRefreshInspiration, initialQuery, onOpenFootprint }) => {
   const language = useLanguage();
@@ -262,6 +475,11 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
     const [browseOptions, setBrowseOptions] = useState<Omit<HistoryBrowseOrder, 'ids'>>({ models: [], sources: [] });
     const [newImageCount, setNewImageCount] = useState(0);
     const dateRangeRef = useRef<LocalHistoryDateRange>({ sort: 'newest', browseKey: createUuid() });
+    const viewActive = useContext(ImageActivityContext);
+    const viewActiveRef = useRef(viewActive);
+    viewActiveRef.current = viewActive;
+    const dirtyHistoryRef = useRef(false);
+    const dirtyHistoryReloadRef = useRef(false);
     const historyChangeRef = useRef<(change: { type: string; id?: string; favorite?: boolean; external?: boolean }) => void>(() => {});
     const changeRequestRef = useRef(0);
     const [migrationProgress, setMigrationProgress] = useState<{ current: number; total: number } | null>(null);
@@ -589,6 +807,24 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
     // 追加完成后若哨兵仍在视口（用户停在底部/快速滚动）会立即再触发，
     // 实现不间断连续加载；内容增长使哨兵移出视口后自然停止。
     const historyScrollRef = useRef<HTMLDivElement>(null);
+    const historyGroupHeightsRef = useRef<Map<string, CachedHistoryGroupHeight>>(new Map());
+    const [pinnedItemId, setPinnedItemId] = useState<string | null>(null);
+    const pinnedTimerRef = useRef<number | null>(null);
+    const pinHistoryItemTemporarily = useCallback((id: string | null) => {
+        if (pinnedTimerRef.current !== null) {
+            window.clearTimeout(pinnedTimerRef.current);
+            pinnedTimerRef.current = null;
+        }
+        setPinnedItemId(id);
+        if (!id) return;
+        pinnedTimerRef.current = window.setTimeout(() => {
+            pinnedTimerRef.current = null;
+            setPinnedItemId(current => current === id ? null : current);
+        }, 2000);
+    }, []);
+    useEffect(() => () => {
+        if (pinnedTimerRef.current !== null) window.clearTimeout(pinnedTimerRef.current);
+    }, []);
     const masonryColumns = useMasonryColumnCount(imageDisplay, undefined, historyScrollRef);
     const onScrollRestore = useKeepAliveScrollRestore(historyScrollRef, 'history');
     const historyPageSentinelRef = useRef<HTMLDivElement>(null);
@@ -659,6 +895,8 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
             const nextRange: LocalHistoryDateRange = { ...savedQuery, browseKey: createUuid() };
             dateRangeRef.current = nextRange;
             setCacheState({}); inflightPagesRef.current = {};
+            historyGroupHeightsRef.current.clear();
+            pinHistoryItemTemporarily(null);
             try {
                 const order = await localHistory.getBrowseOrder(nextRange);
                 if (dateRangeRef.current.browseKey !== nextRange.browseKey) return;
@@ -684,8 +922,9 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
         const targetId = pendingHistoryBookmarkRef.current;
         if (!targetId) return;
         pendingHistoryBookmarkRef.current = null;
+        pinHistoryItemTemporarily(targetId);
         bookmarkTracker.scheduleJumpScroll(targetId);
-    }, [bookmarkTracker, notify]);
+    }, [bookmarkTracker, notify, pinHistoryItemTemporarily]);
 
     const navigateToHistoryIndex = async (targetIndex: number): Promise<void> => {
         if (navigationBusyRef.current || !lightboxRef.current) return;
@@ -763,18 +1002,34 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
         const id = returnItemRef.current;
         if (!id) return;
         returnItemRef.current = null;
+        pinHistoryItemTemporarily(id);
         const frame = window.requestAnimationFrame(() => {
             const card = Array.from(historyScrollRef.current?.querySelectorAll<HTMLElement>('[data-history-id]') || []).find(node => node.dataset.historyId === id);
             card?.scrollIntoView?.({ block: 'nearest' }); card?.focus({ preventScroll: true });
         });
         return () => window.cancelAnimationFrame(frame);
-    }, [lightbox]);
+    }, [lightbox, pinHistoryItemTemporarily]);
 
     historyChangeRef.current = change => {
         if (change.type === 'migration-failed') { void readMigrationStatus(true); return; }
-        if (change.type === 'remote-takeover') void readMigrationStatus(true);
+        if (change.type === 'remote-takeover') {
+            if (!viewActiveRef.current) {
+                dirtyHistoryRef.current = true;
+                dirtyHistoryReloadRef.current = true;
+                return;
+            }
+            void readMigrationStatus(true);
+        }
         if (!['add', 'favorite', 'move', 'restore'].includes(change.type) && !change.external) return;
         if (moveBusyRef.current && change.type === 'move') return;
+        // 隐藏的 keep-alive 历史页只标记脏状态，切回前台时再统一刷新，避免后台无效请求与重渲染。
+        if (!viewActiveRef.current) {
+            dirtyHistoryRef.current = true;
+            if (change.type === 'favorite' || change.type === 'delete' || change.external) {
+                dirtyHistoryReloadRef.current = true;
+            }
+            return;
+        }
         if (change.type === 'delete' && change.id) { void removeBrowseItems(new Set([change.id])); return; }
         if (change.type === 'favorite' && change.id && typeof change.favorite === 'boolean') {
             const activeFavoriteFilter = resolveHistoryFavoriteFilter(dateRangeRef.current);
@@ -793,6 +1048,8 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                 dateRangeRef.current = { ...dateRangeRef.current, orderIds: order.ids, browseKey: createUuid() };
                 setBrowseOptions({ models: order.models, sources: order.sources });
                 setCacheState({}); inflightPagesRef.current = {};
+                historyGroupHeightsRef.current.clear();
+                pinHistoryItemTemporarily(null);
                 void refreshPageRef.current(1, true);
                 return;
             }
@@ -807,6 +1064,8 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
             if (nearTop && !lightboxRef.current && dateRangeRef.current.sort === 'newest') {
                 dateRangeRef.current = { ...dateRangeRef.current, orderIds: order.ids, browseKey: createUuid() };
                 setCacheState({}); inflightPagesRef.current = {};
+                historyGroupHeightsRef.current.clear();
+                pinHistoryItemTemporarily(null);
                 setNewImageCount(0); void refreshPageRef.current(1, true);
             } else setNewImageCount(added);
         }).catch(() => { /* 后台更新失败不覆盖已加载图片；下一次数据事件会重新检查。 */ });
@@ -828,6 +1087,8 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
         setFavoriteOnly(resolveHistoryFavoriteFilter(query) === 'favorite');
         dateRangeRef.current = { ...query, browseKey: createUuid() };
         setCacheState({}); inflightPagesRef.current = {};
+        historyGroupHeightsRef.current.clear();
+        pinHistoryItemTemporarily(null);
         currentPageRef.current = 1;
         exitSelectionMode();
         void goToPage(1, true);
@@ -855,8 +1116,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
     }, [initialQuery?.token]);
 
     // keep-alive 下组件只在首次挂载时加载一次：若当时数据源短暂异常（返回 0 条），
-    // 页面会一直停留在空态直到手动刷新。视图重新激活且当前数据为空时自动重载。
-    const viewActive = useContext(ImageActivityContext);
+    // 或后台期间收到数据变更，切回激活时统一补刷。
     useEffect(() => () => {
         if (!managementAfterBackRef.current) return;
         window.removeEventListener('popstate', managementAfterBackRef.current);
@@ -864,8 +1124,18 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
     }, [viewActive]);
     const prevViewActiveRef = useRef(false);
     useEffect(() => {
-        if (viewActive && !prevViewActiveRef.current && totalCount === 0) {
-            void refreshPageRef.current(1, true);
+        if (viewActive && !prevViewActiveRef.current) {
+            const wasDirty = dirtyHistoryRef.current;
+            const needsReload = dirtyHistoryReloadRef.current;
+            dirtyHistoryRef.current = false;
+            dirtyHistoryReloadRef.current = false;
+            if (totalCount === 0 || needsReload) {
+                setCacheState({});
+                inflightPagesRef.current = {};
+                void refreshPageRef.current(totalCount === 0 ? 1 : currentPageRef.current, true);
+            } else if (wasDirty) {
+                historyChangeRef.current({ type: 'add' });
+            }
         }
         prevViewActiveRef.current = viewActive;
     }, [totalCount, viewActive]);
@@ -1271,15 +1541,17 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
     }, [items, browseQuery.sort, language]);
     const selectionFavoritePending = Array.from(selectedIds).some(id => pendingFavoriteIds.has(id));
 
-    // 历史卡预计高度：图片区（列宽 / 图片比例）+ 边框 2px + 列间 12px 间距；手机上不再有时间行。
+    // 历史卡预计高度：图片区（列宽 / 图片比例）+ 边框 2px；通过 ref 读取最新比例，避免图片加载重建回调。
+    const actualImageRatiosRef = useRef(actualImageRatios);
+    actualImageRatiosRef.current = actualImageRatios;
     const estimateHistoryCardHeight = useCallback(
         (item: LocalGenItem, columnWidth: number) => {
-            // 估算高度 = 图区（列宽 / 展示比例）+ 边框 + 列距；与卡片实测共用同一比例解析
-            const ratio = resolveHistoryImageRatio(item, actualImageRatios[item.id]);
+            // 估算高度 = 图区（列宽 / 展示比例）+ 边框；与卡片实测共用同一比例解析，不重复加 gap
+            const ratio = resolveHistoryImageRatio(item, actualImageRatiosRef.current[item.id]);
             const imageHeight = Math.max(1, columnWidth) / Math.max(0.1, ratio);
-            return imageHeight + 2 + 12;
+            return imageHeight + 2;
         },
-        [actualImageRatios],
+        [],
     );
 
     // 卡片回调全部以 item 作参数、useCallback 保持稳定：某一张图加载完成/收藏状态变化时，
@@ -1327,6 +1599,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
             selectionMode={selectionMode}
             isFavoritePending={pendingFavoriteIds.has(item.id)}
             moveDisabled={moveBusy || moveCapability !== 'remote'}
+            singleColumn={masonryColumns === 1}
             onToggleSelect={handleToggleSelect}
             onOpen={handleOpenHistoryItem}
             onFavorite={handleCardFavorite}
@@ -1336,6 +1609,8 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
             notify={notify}
         />
     );
+
+    const activeAnchorId = lightbox?.id ?? pinnedItemId;
 
     return (<>
         <div style={showRecycleBin || showMigrationArchive ? { display: 'none' } : undefined} className="workspace-canvas flex-1 flex flex-col h-full bg-gray-50 dark:bg-gray-900 overflow-hidden">
@@ -1489,27 +1764,23 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                 ) : (
                     <>
                         <div className="space-y-6">
-                          {historyGroups.map(group => <section key={group.key}>
-                            {group.label && <div className="mb-2 flex items-center gap-2 py-1.5">
-                              <CalendarDays className="h-4 w-4 text-indigo-500" />
-                              <h2 className="text-sm font-bold text-gray-700 dark:text-gray-200">{t(group.label)}</h2>
-                              <span className="text-xs text-gray-400">{t("{0} 张", [group.items.length])}</span>
-                            </div>}
-                            {imageDisplay.layout === 'masonry' ? (
-                              <ShortestColumnMasonry
-                                stableColumns
-                                items={group.items}
-                                columns={masonryColumns}
-                                getItemKey={getHistoryItemKey}
-                                estimateItemHeight={estimateHistoryCardHeight}
-                                renderItem={renderHistoryCard}
-                              />
-                            ) : (
-                              <div className={`${mobileGalleryClassName(imageDisplay)} workspace-card-grid workspace-history-grid`} style={mobileGalleryStyle(imageDisplay, masonryColumns)}>
-                                {group.items.map(renderHistoryCard)}
-                              </div>
-                            )}
-                          </section>)}
+                          {historyGroups.map((group, index) => (
+                            <HistoryGroupSection
+                              key={group.key}
+                              groupKey={group.key}
+                              label={group.label}
+                              items={group.items}
+                              scrollRootRef={historyScrollRef}
+                              heightCacheRef={historyGroupHeightsRef}
+                              viewActiveRef={viewActiveRef}
+                              initiallyMounted={index < 3 || group.key === 'ordered'}
+                              forceMounted={group.key === 'ordered' || (activeAnchorId !== null && group.items.some(item => item.id === activeAnchorId))}
+                              imageDisplay={imageDisplay}
+                              columns={masonryColumns}
+                              estimateItemHeight={estimateHistoryCardHeight}
+                              renderItem={renderHistoryCard}
+                            />
+                          ))}
                         </div>
                         {/* 底部分页信息：跳页已移到顶栏，这里只报当前范围与加载状态。 */}
                         <div className="mt-12 md:mt-16">
@@ -1653,7 +1924,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                             >
                                 {t("取消")}</button>
                             <button
-                                data-agent-action="business" onClick={handleCleanConfirm}
+ onClick={handleCleanConfirm}
                                 disabled={moveBusy || !cleanPreview || cleanPreview === 'error' || !Number.isFinite(cleanMode === 'days' ? cleanDays : cleanCount) || (cleanMode === 'days' ? cleanDays : cleanCount) < 1}
                                 className="flex-1 py-2 bg-red-600 hover:bg-red-500 text-white rounded-xl font-bold disabled:opacity-50 disabled:cursor-not-allowed"
                             >
@@ -1664,23 +1935,23 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
             </ImagePreviewPortal>)}
 
         </div>
-        <HistoryExportDialog
-            open={showExportModal}
+        {showExportModal && <HistoryExportDialog
+            open
             onClose={() => setShowExportModal(false)}
             currentQuery={browseQuery}
             filteredCount={totalCount}
             filteredOrderIds={dateRangeRef.current.orderIds}
             notify={notify}
-        />
-        <HistoryLinkChainDialog
-            open={Boolean(linkStyleTarget)}
-            count={linkStyleTarget?.ids.length || 0}
-            currentChainId={linkStyleTarget?.currentChainId}
+        />}
+        {linkStyleTarget && <HistoryLinkChainDialog
+            open
+            count={linkStyleTarget.ids.length}
+            currentChainId={linkStyleTarget.currentChainId}
             chains={chains}
             busy={linkingStyleChain}
             onSelect={handleConfirmLinkStyleChain}
             onClose={() => setLinkStyleTarget(null)}
-        />
+        />}
         {showMigrationArchive && migrationArchive && <RecycleBinPanel archive={migrationArchive} onRetryMigration={retryMigration} onBack={() => setShowMigrationArchive(false)} notify={notify} />}
         {showRecycleBin && !showMigrationArchive && <RecycleBinPanel onBack={() => setShowRecycleBin(false)} notify={notify} />}
     </>);

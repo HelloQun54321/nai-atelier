@@ -91,10 +91,10 @@ test('只读免费搜索实际进入stub并允许后续网页读取，旧工具�
   const tools = service.createTools({ basePrompt: 'original', subjectPrompt: '', negativePrompt: '', modules: [], params: {} }, {}, () => {}, {});
   const execute = async (name, args = {}) => JSON.parse((await tools.find(tool => tool.name === name).execute('synthetic', args)).content[0].text);
   await service.setPermissionMode('read_only');
-  const search = await execute('web_search', { query: 'synthetic query' });
+  const search = await execute('web_research', { action: 'search', query: 'synthetic query' });
   assert.equal(search.provider, 'duckduckgo'); assert.equal(search.results[0].url, 'https://example.com/source');
-  const page = await execute('read_web_page', { url: search.results[0].url });
+  const page = await execute('web_research', { action: 'read_page', url: search.results[0].url });
   assert.match(page.content, /Verified synthetic body/); assert.equal(calls.length, 2);
-  for (const [name, args] of [['update_prompts', { basePrompt: 'changed' }], ['request_generation', {}], ['set_generation_params', { steps: 50 }], ['set_prompt_modules', { modules: [] }], ['save_tag_translations', { translations: [] }]]) await assert.rejects(execute(name, args), /只读/);
-  await assert.rejects(execute('read_web_page', { url: 'https://example.com/not-from-search' }), /本轮/);
+  for (const [name, args] of [['update_prompts', { basePrompt: 'changed' }], ['request_generation', {}], ['set_generation_params', { steps: 50 }], ['set_references', { kind: 'modules', modules: [] }], ['save_tag_translations', { items: [] }]]) await assert.rejects(execute(name, args), /只读/);
+  await assert.rejects(execute('web_research', { action: 'read_page', url: 'https://example.com/not-from-search' }), /本轮/);
 }));

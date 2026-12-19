@@ -75,9 +75,9 @@ export const usageForCostEstimate = async (
   return fresh?.usage?.isNegative === true;
 };
 
-/** 生成按钮的费用提示：V5 等受限模型的免费档也会消耗 Opus 额度。按次渠道不显示官方估算。 */
-export const formatGenerationCostLabel = (cost: number, model?: string): string => {
-  if (getNaiChannelMode() === 'per-use') return '按渠道计费';
+/** 生成按钮的费用提示：V5 等受限模型的免费档也会消耗 Opus 额度。按次渠道不显示官方估算；可显式传入本页覆盖的 perUse 状态。 */
+export const formatGenerationCostLabel = (cost: number, model?: string, perUse?: boolean): string => {
+  if (perUse ?? getNaiChannelMode() === 'per-use') return '按渠道计费';
   const usesOpusAllowance = isOpusUsageLimitedModel(model);
   if (cost > 0) return `${cost} Anlas`;
   return usesOpusAllowance ? '消耗 Opus 额度' : '免费';
@@ -135,8 +135,8 @@ export const getActiveKeyHash = async () => {
 };
 
 export const anlasBudgetService = {
-  get: async (): Promise<AnlasBudgetState> => {
-    const keyHash = await getActiveKeyHash();
+  get: async (keyHashOverride?: string): Promise<AnlasBudgetState> => {
+    const keyHash = keyHashOverride !== undefined ? keyHashOverride : await getActiveKeyHash();
     return api.get(`/anlas-budget${keyHash ? `?keyHash=${keyHash}` : ''}`);
   },
   set: async (remaining: number): Promise<AnlasBudgetState> => {
@@ -150,41 +150,56 @@ export const anlasBudgetService = {
   resetPersonal: async (keyHash: string): Promise<AnlasBudgetState> => api.delete('/anlas-budget', { keyHash }),
 };
 
-export const useAnlasBudget = () => {
+export const useAnlasBudget = (overrideKey?: string, options?: { perUse?: boolean }) => {
+  const explicitKey = typeof overrideKey === 'string' ? overrideKey.trim() : '';
+  const explicitPerUse = options?.perUse === true;
+  const readTargetKey = useCallback(
+    () => explicitKey || (sessionStorage.getItem('nai_api_key') || localStorage.getItem('nai_api_key') || '').trim(),
+    [explicitKey],
+  );
+  const getTargetKeyHash = useCallback(() => hashNaiApiKey(readTargetKey()), [readTargetKey]);
   const [state, setState] = useState<AnlasBudgetState>({ remaining: DEFAULT_ANLAS_BUDGET });
   const [personal, setPersonal] = useState<AnlasPersonalUsage | null>(null);
-  const [loading, setLoading] = useState(true);
-  const readActiveKey = () => (sessionStorage.getItem('nai_api_key') || localStorage.getItem('nai_api_key') || '').trim();
-  const [managedBalance, setManagedBalance] = useState<number | null>(() => gatewayManagedAnlasBalance(getCachedNovelaiSubscription(readActiveKey())));
+  const [loading, setLoading] = useState(!explicitPerUse);
+  const [managedBalance, setManagedBalance] = useState<number | null>(() =>
+    explicitPerUse ? null : gatewayManagedAnlasBalance(getCachedNovelaiSubscription(readTargetKey())),
+  );
   // 刚收到结算预算时，不要再被同一次消耗触发的官方余额刷新覆盖成旧值。
   const lastBudgetEventRef = useRef<{ keyHash: string; at: number } | null>(null);
   const refresh = useCallback(async () => {
-    const requestedKeyHash = await getActiveKeyHash();
+    const requestedKeyHash = await getTargetKeyHash();
     // 按次渠道没有本地预算概念：不读取、不刷新，也不触发预算耗尽确认。
-    if (getNaiChannelMode() === 'per-use' || (await resolveNaiChannelMode()) === 'per-use') {
+    const isPerUse = explicitKey ? explicitPerUse : (getNaiChannelMode() === 'per-use' || (await resolveNaiChannelMode()) === 'per-use');
+    if (isPerUse) {
+      setManagedBalance(null);
       setLoading(false);
       return;
     }
     try {
-      const next = await anlasBudgetService.get();
-      const currentKeyHash = await getActiveKeyHash();
+      const next = await anlasBudgetService.get(requestedKeyHash);
+      const currentKeyHash = await getTargetKeyHash();
       if (currentKeyHash !== requestedKeyHash) return;
       setState(next);
       setPersonal(requestedKeyHash ? next.personal?.[requestedKeyHash] || null : null);
     } catch {
       // Keep the safe default visible while the local data service is starting.
     } finally {
-      if (await getActiveKeyHash() === requestedKeyHash) setLoading(false);
+      if (await getTargetKeyHash() === requestedKeyHash) setLoading(false);
     }
-  }, []);
+  }, [explicitKey, explicitPerUse, getTargetKeyHash]);
 
   useEffect(() => {
+    lastBudgetEventRef.current = null;
+    setState({ remaining: DEFAULT_ANLAS_BUDGET });
+    setPersonal(null);
+    setManagedBalance(explicitPerUse ? null : gatewayManagedAnlasBalance(getCachedNovelaiSubscription(readTargetKey())));
+    setLoading(!explicitPerUse);
     void refresh();
     const update = (event: Event) => {
       const detail = (event as CustomEvent<Partial<AnlasBudgetState> & { keyHash?: string; refreshPersonal?: boolean }>).detail;
       const eventKeyHash = typeof detail?.keyHash === 'string' ? detail.keyHash : null;
       if (eventKeyHash === null) return;
-      void getActiveKeyHash().then(currentKeyHash => {
+      void getTargetKeyHash().then(currentKeyHash => {
         if (currentKeyHash !== eventKeyHash) return;
         const { keyHash: _keyHash, refreshPersonal: _refreshPersonal, ...stateDetail } = detail;
         if (Number.isFinite(stateDetail.remaining)) lastBudgetEventRef.current = { keyHash: eventKeyHash, at: Date.now() };
@@ -198,23 +213,25 @@ export const useAnlasBudget = () => {
     };
     const refreshProjectChange = () => void refresh();
     const refreshKeyChange = () => {
+      if (explicitKey) return;
       lastBudgetEventRef.current = null;
       setState({ remaining: DEFAULT_ANLAS_BUDGET });
       setPersonal(null);
-      setManagedBalance(gatewayManagedAnlasBalance(getCachedNovelaiSubscription(readActiveKey())));
+      setManagedBalance(gatewayManagedAnlasBalance(getCachedNovelaiSubscription(readTargetKey())));
       setLoading(true);
       void refresh();
     };
     const onUsageSnapshot = (event: Event) => {
+      if (explicitPerUse) return;
       const detail = (event as CustomEvent<{ apiKey?: string; info?: NovelaiSubscriptionInfo }>).detail;
-      if (!detail || detail.apiKey !== readActiveKey()) return;
+      if (!detail || detail.apiKey !== readTargetKey()) return;
       setManagedBalance(gatewayManagedAnlasBalance(detail.info));
     };
     // 生图与编码结算都在后台扣减预算，完成后统一派发这个事件；
     // 不在这里重读，侧栏就会一直停在生成前的剩余预算上。
     const refreshAfterSpend = () => {
       // 同一次消耗已经带着权威预算派发过事件，官方余额查询通常更旧；立刻重读会把数字拉回去。
-      void getActiveKeyHash().then(currentKeyHash => {
+      void getTargetKeyHash().then(currentKeyHash => {
         const settled = lastBudgetEventRef.current;
         if (settled && settled.keyHash === currentKeyHash && Date.now() - settled.at < 1000) return;
         void refresh();
@@ -232,7 +249,7 @@ export const useAnlasBudget = () => {
       window.removeEventListener(NOVELAI_USAGE_REFRESH_EVENT, refreshAfterSpend);
       window.removeEventListener(NOVELAI_USAGE_SNAPSHOT_EVENT, onUsageSnapshot);
     };
-  }, [refresh]);
+  }, [explicitKey, explicitPerUse, getTargetKeyHash, readTargetKey, refresh]);
 
   return { ...state, remaining: managedBalance !== null ? managedBalance : state.remaining, managedByGateway: managedBalance !== null, personal, loading, refresh };
 };

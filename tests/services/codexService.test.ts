@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({ cache: new Map<string, unknown>(), extract: vi
 vi.mock('../../services/codexCache', () => ({ readCodexCache: async (key: string) => mocks.cache.get(key), writeCodexCache: async (key: string, value: unknown) => { mocks.cache.set(key, value); } }));
 vi.mock('../../services/api', () => ({ notifyLanAccessRequired: vi.fn(), parseErrorResponse: async () => new Error('upstream failed') }));
 vi.mock('../../services/metadataService', async original => ({ ...await original<typeof import('../../services/metadataService')>(), extractMetadata: mocks.extract }));
-import { codexEntryMatches, codexMediaUrl, codexPromptImport, fetchCodexJson, loadCodexBook, normalizeCodexBooks, normalizeCodexEntries, readCodexImageFile, readCodexImageMetadata, resolveCodexNote, resolveCodexPagePrompts, type CodexBootstrap } from '../../services/codexService';
+import { buildCodexDirectoryTree, codexEntryMatches, codexEntryMatchesDirectory, codexMediaUrl, codexPromptImport, fetchCodexJson, filterCodexDirectoryTree, loadCodexBook, normalizeCodexBooks, normalizeCodexEntries, readCodexImageFile, readCodexImageMetadata, resolveCodexNote, resolveCodexPagePrompts, type CodexBootstrap } from '../../services/codexService';
 import { buildPromptFragmentPatch } from '../../services/labModeTools';
 import { buildNaiGenerationPayload } from '../../services/naiPayload';
 
@@ -210,5 +210,79 @@ describe('原图元数据', () => {
   });
   it.each([null, 'scene\nSteps: 20, Sampler: Euler', JSON.stringify({ prompt: 'SD text', negative_prompt: 'bad', steps: 20, sampler: 'Euler', model: 'SD' }), JSON.stringify({ '3': { class_type: 'KSampler' } })])('SD、Comfy、无元数据返回不可取用配置', async raw => {
     mocks.extract.mockResolvedValue(raw); expect(await readCodexImageMetadata(file)).toBeNull();
+  });
+});
+
+describe('法典目录树构建与搜索过滤', () => {
+  const sampleEntries = [
+    ...normalizeCodexEntries({ entries: [
+      { id: '1', title: '一', path: ['编纂者杂项', '常用画风'] },
+      { id: '2', title: '二', path: ['人外种族', '动物娘化'] },
+      { id: '3', title: '三', path: ['人外种族', '西幻魔物'] },
+      { id: '4', title: '四', path: [] },
+    ] }, book, media),
+    ...normalizeCodexEntries({ entries: [
+      { id: '5', title: '五', path: ['场景', '室内'] },
+    ] }, normalizeCodexBooks([{ id: 'second', title: '第二本书' }])[0], media),
+  ];
+
+  it('单书模式保留首次出现顺序、准确统计父子条数并分离未归类项', () => {
+    const singleBook = sampleEntries.slice(0, 4);
+    const tree = buildCodexDirectoryTree(singleBook);
+    expect(tree.nodes.map(node => `${node.parentId ?? 'root'}->${node.id}`)).toEqual([
+      'root->编纂者杂项',
+      '编纂者杂项->编纂者杂项/常用画风',
+      'root->人外种族',
+      '人外种族->人外种族/动物娘化',
+      '人外种族->人外种族/西幻魔物',
+    ]);
+    expect(tree.counts.get('人外种族')).toBe(2);
+    expect(tree.counts.get('人外种族/动物娘化')).toBe(1);
+    expect(tree.unclassifiedCount).toBe(1);
+    expect(codexEntryMatchesDirectory(singleBook[3], '#unclassified', false)).toBe(true);
+    expect(codexEntryMatchesDirectory(singleBook[1], '人外种族', false)).toBe(true);
+  });
+
+  it('全书模式按书名分根挂载各自目录，并支持关键词保留祖先链过滤', () => {
+    const tree = buildCodexDirectoryTree(sampleEntries, { groupByBook: true });
+    expect(tree.nodes.filter(node => node.parentId === null).map(node => node.name)).toEqual(['合成书目', '第二本书']);
+    expect(tree.counts.get('book:synthetic')).toBe(4);
+    expect(tree.counts.get('book:second/场景/室内')).toBe(1);
+    expect(codexEntryMatchesDirectory(sampleEntries[4], 'book:second/场景', true)).toBe(true);
+    expect(codexEntryMatchesDirectory(sampleEntries[0], 'book:second/场景', true)).toBe(false);
+
+    const filteredNodes = filterCodexDirectoryTree(tree.nodes, '室内');
+    expect(filteredNodes.map(node => node.id)).toEqual(['book:second', 'book:second/场景', 'book:second/场景/室内']);
+  });
+});
+
+describe('法典书目署名与外部来源链接规范化', () => {
+  it('保留完整 contributors[] 角色与合法 http/https 外链，自动过滤不安全协议与空项', () => {
+    const [parsed] = normalizeCodexBooks([{
+      id: 'credited',
+      title: '署名测试法典',
+      author: '作者甲',
+      source: '作者甲 · 署名测试法典',
+      contributors: [
+        { name: '作者甲', role: '法典原作者' },
+        { name: '作者乙', role: '配图数据提供', url: 'https://example.com/b' },
+        { name: '危险链接', role: '测试', url: 'javascript:alert(1)' },
+        { name: '   ', role: '空名忽略' },
+      ],
+      links: [
+        { label: '源站', url: 'https://prompt-vault-gallery.pages.dev' },
+        { label: '非法协议', url: 'data:text/html,boom' },
+        { label: '', url: 'https://example.com/empty-label' },
+      ],
+    }]);
+    expect(parsed.source).toBe('作者甲 · 署名测试法典');
+    expect(parsed.contributors).toEqual([
+      { name: '作者甲', role: '法典原作者' },
+      { name: '作者乙', role: '配图数据提供', url: 'https://example.com/b' },
+      { name: '危险链接', role: '测试' },
+    ]);
+    expect(parsed.links).toEqual([
+      { label: '源站', url: 'https://prompt-vault-gallery.pages.dev/' },
+    ]);
   });
 });

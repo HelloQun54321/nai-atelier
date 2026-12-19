@@ -59,7 +59,11 @@ export interface DanbooruCoverSet {
 }
 
 type StoredCover = DanbooruCoverSet & { updatedAt: number };
+const COVER_CACHE_PERSIST_DELAY_MS = 1000;
 let coverCache: Record<string, StoredCover> | null = null;
+let persistCoverTimer: ReturnType<typeof setTimeout> | null = null;
+let persistCoverDirty = false;
+let persistListenersBound = false;
 const coverRequest = createDanbooruRequestPool<DanbooruCoverSet>();
 const searchRequest = createDanbooruRequestPool<DanbooruSearchResult>();
 let randomRequestId = 0;
@@ -74,13 +78,41 @@ const readCoverCache = () => {
   return coverCache!;
 };
 
-const persistCoverCache = () => {
+/** 立即将待落盘的封面缓存写入 localStorage（供页面隐藏/退出及测试调用）。 */
+export const flushCoverCache = () => {
+  if (persistCoverTimer !== null) {
+    clearTimeout(persistCoverTimer);
+    persistCoverTimer = null;
+  }
+  if (!persistCoverDirty) return;
+  persistCoverDirty = false;
   const cache = readCoverCache();
   const entries = Object.entries(cache)
     .sort((a, b) => b[1].updatedAt - a[1].updatedAt)
     .slice(0, COVER_CACHE_LIMIT);
   coverCache = Object.fromEntries(entries);
   try { localStorage.setItem(COVER_CACHE_KEY, JSON.stringify(coverCache)); } catch { /* Optional cache. */ }
+};
+
+const bindCoverPersistListeners = () => {
+  if (persistListenersBound || typeof window === 'undefined') return;
+  persistListenersBound = true;
+  window.addEventListener('pagehide', flushCoverCache);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flushCoverCache();
+    });
+  }
+};
+
+const persistCoverCache = () => {
+  persistCoverDirty = true;
+  bindCoverPersistListeners();
+  if (persistCoverTimer !== null) return;
+  persistCoverTimer = setTimeout(() => {
+    persistCoverTimer = null;
+    flushCoverCache();
+  }, COVER_CACHE_PERSIST_DELAY_MS);
 };
 
 const normalizeSingleTag = async (rawValue: string) => {
@@ -363,4 +395,4 @@ const getCoverCandidatePage = async (tag: string, kind: 'artist' | 'character', 
 
 const getCover = async (tag: string, kind: 'artist' | 'character') => (await getCoverSet(tag, kind)).representative;
 
-export const danbooruService = { search, getCover, getCoverSet, getCoverCandidatePage, getCoverFallback };
+export const danbooruService = { search, getCover, getCoverSet, getCoverCandidatePage, getCoverFallback, flushCoverCache };

@@ -1,8 +1,17 @@
+/**
+ * [INPUT]: 接收发起会话的客户端命令与回执。
+ * [OUTPUT]: 按会话匹配响应，为画布预览保留图片预算。
+ * [POS]: 助手运行时与发起标签页之间的状态桥。
+ * [PROTOCOL]: Update this header on change, then check CLAUDE.md
+ */
 import { randomUUID } from 'node:crypto';
-/** 页面请求由发起标签页认领；重连仅恢复尚在等待的请求，不重放历史操作。 */
+/**
+ * 极薄客户端状态/命令桥（Live State Bridge）：
+ * 仅用于与发起标签页协作处理内存态草稿、像素/漫画画布指令与可选视图跳转，不扫描或模拟点击 DOM。
+ */
 export class AgentUiBridge {
   pending = new Map();
-  // 标签页最近一次与服务通信的时间：认领、回执、页面推送或任务轮询都算仍在线。
+  // 标签页最近一次与服务通信的时间：认领、回执、草稿推送或任务轮询都算仍在线。
   seen = new Map();
   touch(sessionId, clientId) {
     if (!sessionId || !clientId) return;
@@ -12,7 +21,7 @@ export class AgentUiBridge {
   }
   seenSince(sessionId, clientId, time) { return (this.seen.get(`${sessionId}\u0000${clientId}`) || 0) > time; }
   request(sessionId, operation, emit, signal, timeout = 20_000, clientId = '') {
-    if (signal?.aborted) return Promise.reject(new Error('页面操作已停止'));
+    if (signal?.aborted) return Promise.reject(new Error('客户端操作已停止'));
     const requestId = randomUUID();
     return new Promise((resolve, reject) => {
       const finish = (error, result) => {
@@ -20,8 +29,8 @@ export class AgentUiBridge {
         if (error) { try { emit({ type: 'ui_cancel', requestId, clientId }); } catch { /* 流已断开，失效请求不会再出现在恢复列表。 */ } }
         if (error) reject(error); else resolve(result);
       };
-      const abort = () => finish(new Error('页面操作已停止'));
-      const timer = setTimeout(() => finish(new Error('当前页面未响应，不能把旧实验室草稿当成实时页面')), timeout);
+      const abort = () => finish(new Error('客户端操作已停止'));
+      const timer = setTimeout(() => finish(new Error('当前客户端未响应，请确认页面仍处于打开状态')), timeout);
       const expiresAt = Date.now() + timeout;
       this.pending.set(requestId, { sessionId, clientId, operation, expiresAt, finish, emit, claimId: '' });
       signal?.addEventListener('abort', abort, { once: true });
@@ -34,10 +43,9 @@ export class AgentUiBridge {
     return [...this.pending].filter(([, item]) => item.sessionId === sessionId && item.clientId === clientId && item.expiresAt > Date.now()).map(([requestId, item]) => ({ requestId, operation: item.operation, clientId, expiresAt: item.expiresAt, claimId: item.claimId }));
   }
   owned(sessionId, payload) {
-    // 迟到的认领虽然会被拒绝，但证明这个标签页仍在响应。
     this.touch(sessionId, payload?.clientId);
     const pending = this.pending.get(payload?.requestId);
-    if (!pending || pending.sessionId !== sessionId || pending.expiresAt <= Date.now() || pending.clientId && pending.clientId !== payload.clientId) throw Object.assign(new Error('页面请求已过期或不属于当前标签页'), { status: 409 });
+    if (!pending || pending.sessionId !== sessionId || pending.expiresAt <= Date.now() || pending.clientId && pending.clientId !== payload.clientId) throw Object.assign(new Error('客户端请求已过期或不属于当前标签页'), { status: 409 });
     return pending;
   }
   claim(sessionId, payload) {
@@ -48,15 +56,18 @@ export class AgentUiBridge {
   }
   reply(sessionId, payload) {
     const pending = this.owned(sessionId, payload);
-    if (pending.clientId && (!pending.claimId || payload.claimId !== pending.claimId)) throw Object.assign(new Error('页面请求尚未认领或回执令牌无效'), { status: 409 });
+    if (pending.clientId && (!pending.claimId || payload.claimId !== pending.claimId)) throw Object.assign(new Error('客户端请求尚未认领或回执令牌无效'), { status: 409 });
     if (payload.error) pending.finish(new Error(String(payload.error).slice(0, 500)));
     else {
       const result = payload.result;
-      const imageReply = pending.operation.action === 'image' || pending.operation.action === 'command' && ['inspect_edit_canvas', 'inspect_comic_canvas'].includes(pending.operation.command);
-      if (!result || typeof result.title !== 'string' || typeof result.snapshotId !== 'string' || !Array.isArray(result.controls) || JSON.stringify(result).length > (imageReply ? 1_600_000 : 50_000)) throw Object.assign(new Error('页面回执格式无效'), { status: 400 });
+      const imageReply = pending.operation.action === 'command' && ['inspect_edit_canvas', 'inspect_comic_canvas'].includes(pending.operation.command);
+      const serialized = JSON.stringify(result ?? null);
+      if (result === undefined || typeof serialized !== 'string' || serialized.length > (imageReply ? 1_600_000 : 65_536)) {
+        throw Object.assign(new Error('客户端回执格式无效或体积超限'), { status: 400 });
+      }
       pending.finish(null, result);
     }
     return { ok: true };
   }
-  cancel(sessionId) { for (const item of this.pending.values()) if (item.sessionId === sessionId) item.finish(new Error('页面操作已停止')); }
+  cancel(sessionId) { for (const item of this.pending.values()) if (item.sessionId === sessionId) item.finish(new Error('客户端操作已停止')); }
 }

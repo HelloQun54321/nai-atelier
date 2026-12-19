@@ -1,15 +1,15 @@
 import { t, useLanguage } from '../services/i18n';
 import { PressRevealSurface } from './PressRevealSurface';
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useGlassRefraction } from './useGlassRefraction';
 import { ArrowLeft, ChevronDown, Inbox, LoaderCircle, Search, X } from 'lucide-react';
 export { UNTESTED_CHAIN_TAG, isUntestedChain } from '../services/chainStatus';
 
 /** 弹层/面板右上角的关闭钮：复用 IconButton 的中性色阶与圆角。 */
-export const CloseButton: React.FC<{ onClick: (e: React.MouseEvent) => void; label?: string; className?: string; size?: 'sm' | 'md'; disabled?: boolean; 'data-agent-action'?: 'browse' }> = ({ onClick, label = '关闭', className = '', size = 'md', disabled = false, 'data-agent-action': agentAction }) => (
+export const CloseButton: React.FC<{ onClick: (e: React.MouseEvent) => void; label?: string; className?: string; size?: 'sm' | 'md'; disabled?: boolean }> = ({ onClick, label = '关闭', className = '', size = 'md', disabled = false }) => (
   <button
-    data-agent-action={agentAction} data-appearance="control" data-control-kind="icon" data-tone="neutral"
+ data-appearance="control" data-control-kind="icon" data-tone="neutral"
     type="button"
     disabled={disabled}
     aria-label={t(label)}
@@ -24,9 +24,9 @@ export const CloseButton: React.FC<{ onClick: (e: React.MouseEvent) => void; lab
 );
 
 /** 返回钮：常用于移动端覆盖层标题行左侧。 */
-export const BackButton: React.FC<{ onClick: (e: React.MouseEvent) => void; label?: string; className?: string; 'data-agent-action'?: 'browse' }> = ({ onClick, label = '返回', className = '', 'data-agent-action': agentAction }) => (
+export const BackButton: React.FC<{ onClick: (e: React.MouseEvent) => void; label?: string; className?: string }> = ({ onClick, label = '返回', className = '' }) => (
   <button
-    data-agent-action={agentAction} data-appearance="control" data-control-kind="icon" data-tone="neutral"
+ data-appearance="control" data-control-kind="icon" data-tone="neutral"
     type="button"
     aria-label={t(label)}
     title={t(label)}
@@ -150,6 +150,41 @@ export const WorkspaceChrome: React.FC<{ children: React.ReactNode }> = ({ child
   </div>;
 };
 
+const isJoinedWithTabbar = (element: HTMLElement | null): boolean => {
+  if (!element || !element.closest('.workspace-chrome')) return false;
+  if (element.closest('.settings-dialog, .operation-dialog')) return false;
+  if (typeof window !== 'undefined' && window.matchMedia && !window.matchMedia('(min-width: 768px)').matches) return false;
+  const workspace = element.closest('.app-workspace');
+  const prev = workspace?.previousElementSibling;
+  return Boolean(prev?.classList.contains('workspace-tabbar') && prev.getAttribute('data-chrome-joined') === 'true');
+};
+
+/** 顶栏与标签栏在桌面端合体时关闭顶边折射，避免拼缝处产生弧形折光。 */
+export const useCommandBarRefraction = (ref: RefObject<HTMLElement | null>) => {
+  const [joined, setJoined] = useState<boolean | null>(null);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    const workspace = element?.closest('.app-workspace');
+    const tabbar = workspace?.previousElementSibling?.classList.contains('workspace-tabbar')
+      ? workspace.previousElementSibling
+      : null;
+    const sync = () => setJoined(isJoinedWithTabbar(element));
+    sync();
+    const observer = tabbar && typeof MutationObserver !== 'undefined' ? new MutationObserver(sync) : null;
+    if (tabbar && observer) observer.observe(tabbar, { attributes: true, attributeFilter: ['data-chrome-joined'] });
+    const mq = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(min-width: 768px)') : null;
+    mq?.addEventListener?.('change', sync);
+    return () => {
+      observer?.disconnect();
+      mq?.removeEventListener?.('change', sync);
+    };
+  }, [ref]);
+  useGlassRefraction(ref, {
+    enabled: joined !== null,
+    edges: joined ? { top: false } : undefined,
+  });
+};
+
 export const WorkspaceToolbar: React.FC<{
   children: React.ReactNode;
   className?: string;
@@ -157,7 +192,7 @@ export const WorkspaceToolbar: React.FC<{
   scrollable?: boolean;
 }> = ({ children, className = '', scrollable = true }) => {
   const surface = useRef<HTMLElement>(null);
-  useGlassRefraction(surface);
+  useCommandBarRefraction(surface);
   return <header ref={surface} className={`workspace-page-heading workspace-command-bar relative z-30 flex flex-none items-center gap-2 overflow-visible border-b border-gray-200 bg-white px-3 py-0 dark:border-gray-800/80 dark:bg-gray-900/90 md:px-5 ${className}`}>
     {scrollable ? <div className="workspace-toolbar-scroll flex min-w-0 flex-1 items-center gap-2 self-stretch md:contents">{children}</div> : children}
   </header>;

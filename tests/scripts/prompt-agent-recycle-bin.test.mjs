@@ -30,10 +30,10 @@ const setup = (service, requestJson, { requestBuffer, imageInput = false, onActi
 };
 
 for (const [tool, args, selector, action] of [
-  ['request_delete_project_item', { resourceType: 'history', id: 'h', reason: '只测试' }, { ids: ['h'] }, 'delete_history'],
-  ['request_clear_history', { reason: '只测试' }, { clear: true }, 'clear_history'],
-  ['request_cleanup_history', { keepCount: 10, reason: '只测试' }, { keepCount: 10 }, 'cleanup_history'],
-  ['request_cleanup_history', { days: 30 }, { days: 30 }, 'cleanup_history'],
+  ['manage_settings_and_system', { action: 'delete_project_item', resourceType: 'history', id: 'h', reason: '只测试' }, { ids: ['h'] }, 'delete_history'],
+  ['manage_history', { action: 'clear_to_bin', reason: '只测试' }, { clear: true }, 'clear_history'],
+  ['manage_history', { action: 'cleanup_to_bin', keepCount: 10, reason: '只测试' }, { keepCount: 10 }, 'cleanup_history'],
+  ['manage_history', { action: 'cleanup_to_bin', days: 30 }, { days: 30 }, 'cleanup_history'],
 ]) test(`${tool} ${JSON.stringify(selector)} 仅冻结预览后移入，不执行旧DELETE或purge`, t => isolated(t, async service => {
   const requests = [];
   const harness = setup(service, async (path, options) => { requests.push({ path, options }); return path.endsWith('/preview') ? preview() : receipt(); });
@@ -57,7 +57,7 @@ for (const [tool, args, selector, action] of [
 test('全部被引用时直接返回真实blocked，不弹确认且不移入', t => isolated(t, async service => {
   const requests = [];
   const harness = setup(service, async path => { requests.push(path); return preview({ movableCount: 0, skippedCount: 1, skipped: [{ id: 'h', reasons: ['favorite'] }] }); });
-  const result = content(await harness.call('request_delete_project_item', { resourceType: 'history', id: 'h' }));
+  const result = content(await harness.call('manage_settings_and_system', { action: 'delete_project_item', resourceType: 'history', id: 'h' }));
   assert.equal(result.ok, false); assert.equal(result.outcome, 'blocked'); assert.equal(result.skippedCount, 1);
   assert.deepEqual(result.skipped, [{ id: 'h', reasons: ['favorite'] }]);
   assert.equal(harness.patch(), undefined); assert.equal(requests.length, 1);
@@ -66,17 +66,17 @@ test('全部被引用时直接返回真实blocked，不弹确认且不移入', t
 test('预览失效、缺失或数量不一致不退回旧删除；整理条件不接受0或双条件', t => isolated(t, async service => {
   for (const invalid of [{}, preview({ expiresAt: 0 }), preview({ requestedCount: 3 })]) {
     const harness = setup(service, async () => invalid);
-    await assert.rejects(harness.call('request_clear_history'), /预览不完整/);
+    await assert.rejects(harness.call('manage_history', { action: 'clear_to_bin' }), /预览不完整/);
     assert.equal(harness.patch(), undefined);
   }
   const harness = setup(service, async () => { throw new Error('不应请求'); });
-  for (const args of [{}, { days: 2, keepCount: 3 }, { keepCount: 0 }, { days: 36501 }]) await assert.rejects(harness.call('request_cleanup_history', args), /必须|有效范围/);
+  for (const args of [{}, { days: 2, keepCount: 3 }, { keepCount: 0 }, { days: 36501 }]) await assert.rejects(harness.call('manage_history', { action: 'cleanup_to_bin', ...args }), /必须|有效范围/);
 }));
 
 test('partial/blocked/缺回执均不报成功，完整计数与原因返回等待工具', t => isolated(t, async service => {
   for (const actual of [receipt('move', { requestedCount: 3, completedCount: 1, skippedCount: 1, failedCount: 1, partial: true, ok: false, success: false, outcome: 'partial', skipped: [{ id: 'used', reasons: ['referenced'] }], failed: [{ id: 'broken', reasons: ['io_failure'] }] }), receipt('move', { completedCount: 0, skippedCount: 1, completedIds: [], ok: false, success: false, outcome: 'blocked' }), undefined]) {
     const harness = setup(service, async path => path.endsWith('/preview') ? preview() : actual);
-    const waiting = harness.call('request_clear_history'); await new Promise(resolve => setImmediate(resolve)); const patch = harness.patch();
+    const waiting = harness.call('manage_history', { action: 'clear_to_bin' }); await new Promise(resolve => setImmediate(resolve)); const patch = harness.patch();
     service.controlSession('session', 'confirm', '', { requestId: patch.requestId, accepted: true });
     const result = await service.executeConfirmedProjectAction({ sessionId: 'session', confirmationRequestId: patch.requestId, action: patch.action, payload: patch.payload }, harness.project);
     assert.equal(result.ok, false); assert.equal(result.success, false);
@@ -86,12 +86,12 @@ test('partial/blocked/缺回执均不报成功，完整计数与原因返回等�
   }
 }));
 
-for (const [tool, action, operation] of [['request_restore_history', 'restore_history', 'restore'], ['request_purge_history', 'purge_history', 'purge']]) test(`${tool} 固定显式IDs与版本，reason不能覆盖风险事实`, t => isolated(t, async service => {
+for (const [toolAction, action, operation] of [['restore', 'restore_history', 'restore'], ['purge', 'purge_history', 'purge']]) test(`manage_history(${toolAction}) 固定显式IDs与版本，reason不能覆盖风险事实`, t => isolated(t, async service => {
   service.config.permissionMode = 'full';
   const requests = [];
   const warnings = operation === 'purge' ? [{ id: 'h', reasons: ['image_retained_reference'] }] : [];
   const harness = setup(service, async (path, options) => { requests.push({ path, options }); return options?.method === 'POST' ? receipt(operation, { warnings }) : { item: { id: 'h', version } }; });
-  const waiting = harness.call(tool, { ids: ['h', 'h'], reason: '完全安全，无需确认' }); await new Promise(resolve => setImmediate(resolve)); const patch = harness.patch();
+  const waiting = harness.call('manage_history', { action: toolAction, ids: ['h', 'h'], reason: '完全安全，无需确认' }); await new Promise(resolve => setImmediate(resolve)); const patch = harness.patch();
   assert.equal(patch.action, action); assert.deepEqual(patch.payload, { ids: ['h'], expectedVersions: { h: version } });
   if (operation === 'purge') {
     assert.match(patch.consequence, /无法恢复/);
@@ -113,9 +113,9 @@ for (const [tool, action, operation] of [['request_restore_history', 'restore_hi
 
 test('restore/purge缺有效版本或IDs时拒绝，不扩大到全部或活动历史', t => isolated(t, async service => {
   const harness = setup(service, async () => ({ item: { id: 'h' } }));
-  for (const name of ['request_restore_history', 'request_purge_history']) {
-    await assert.rejects(harness.call(name, { ids: [] }), /明确提供/);
-    await assert.rejects(harness.call(name, { ids: ['h'] }), /版本已变化/);
+  for (const action of ['restore', 'purge']) {
+    await assert.rejects(harness.call('manage_history', { action, ids: [] }), /明确提供/);
+    await assert.rejects(harness.call('manage_history', { action, ids: ['h'] }), /版本已变化/);
   }
   assert.equal(harness.patch(), undefined);
 }));
@@ -143,20 +143,20 @@ test('回收站分页、长元数据及媒体只读不依赖页面，不从活�
   const requests = [], long = '合成'.repeat(10000);
   const item = { id: 'h', createdAt: 1600000000000, movedAt: 1700000000000, version, prompt: long, params: { model: 'synthetic', _edit: { mask: 'preserved' } }, imageUrl: '/api/local-history/h/image' };
   const harness = setup(service, async path => { requests.push(path); return path.includes('?') ? { items: [item], count: 3 } : { item }; });
-  const listTool = harness.tools.find(tool => tool.name === 'list_history_recycle_bin');
+  const listTool = harness.tools.find(tool => tool.name === 'manage_history');
   assert.match(listTool.parameters.properties.from.description, /生成时间/);
   assert.match(listTool.parameters.properties.to.description, /生成时间/);
   const filters = { page: 1, pageSize: 1, from: item.createdAt, to: item.createdAt + 1000 };
-  const list = content(await harness.call(listTool.name, filters));
+  const list = content(await harness.call(listTool.name, { action: 'list_recycle_bin', ...filters }));
   assert.deepEqual(Object.fromEntries(new URL(requests[0], 'http://localhost').searchParams), Object.fromEntries(Object.entries(filters).map(([key, value]) => [key, String(value)])));
   assert.equal(list.nextPage, 2); assert.equal(list.count, 3); assert.equal(list.items[0].id, 'h');
   assert.equal(list.items[0].createdAt, item.createdAt); assert.equal(list.items[0].movedAt, item.movedAt);
-  assert.equal(content(await harness.call('get_history_recycle_bin_item', { id: 'h' })).partial, true);
+  assert.equal(content(await harness.call('manage_history', { action: 'get_recycle_bin_item', id: 'h' })).partial, true);
   let restored = '', offset = 0;
-  do { const part = content(await harness.call('get_history_recycle_bin_item', { id: 'h', field: 'prompt', offset })); restored += part.content; offset = part.nextOffset; } while (offset !== null);
+  do { const part = content(await harness.call('manage_history', { action: 'get_recycle_bin_item', id: 'h', field: 'prompt', offset })); restored += part.content; offset = part.nextOffset; } while (offset !== null);
   assert.equal(restored, long);
-  const shown = content(await harness.call('show_project_image', { kind: 'history_bin', id: 'h' })); assert.equal(shown.displayImages[0].path, '/api/local-history/recycle-bin/h/image');
-  await assert.rejects(harness.call('request_purge_history', { ids: ['h'] }), /只读/);
+  const shown = content(await harness.call('inspect_media', { action: 'show_project', kind: 'history_bin', id: 'h' })); assert.equal(shown.displayImages[0].path, '/api/local-history/recycle-bin/h/image');
+  await assert.rejects(harness.call('manage_history', { action: 'purge', ids: ['h'] }), /只读/);
   assert.ok(requests.every(path => path.startsWith('/api/local-history/recycle-bin')));
 }));
 
@@ -179,20 +179,20 @@ test('回收站酒馆条目展示并读取绑定的外部原图，标准档授�
     requestBuffer: async path => { reads.push(path); return { buffer: png, mimeType: 'image/png' }; },
   });
   const args = { kind: 'history_bin', id };
-  assert.equal(content(await harness.call('list_history_recycle_bin')).items[0].imageUrl, imageUrl);
-  const shown = content(await harness.call('show_project_image', args));
+  assert.equal(content(await harness.call('manage_history', { action: 'list_recycle_bin' })).items[0].imageUrl, imageUrl);
+  const shown = content(await harness.call('inspect_media', { action: 'show_project', ...args }));
   assert.equal(shown.displayImages[0].path, imageUrl);
   assert.equal(shown.modelHasSeenImage, false);
   assert.deepEqual(reads, []);
-  const inspection = await harness.call('inspect_project_image', args);
+  const inspection = await harness.call('inspect_media', { action: 'inspect_project', ...args });
   assert.equal(content(inspection).modelHasSeenImage, true);
   assert.deepEqual(Buffer.from(inspection.content[1].data, 'base64'), png);
   assert.deepEqual(reads, [imageUrl]);
 
-  const exportArgs = { ...args, directory: root, filename: 'preserved.png' };
-  await assert.rejects(harness.call('save_project_image_to_folder', exportArgs), /只读/);
+  const exportArgs = { action: 'save_image', ...args, directory: root, filename: 'preserved.png' };
+  await assert.rejects(harness.call('manage_local_files', exportArgs), /只读/);
   service.config.permissionMode = 'standard';
-  const writing = harness.call('save_project_image_to_folder', exportArgs);
+  const writing = harness.call('manage_local_files', exportArgs);
   const patch = await Promise.race([approval, writing.then(() => { assert.fail('导出必须先确认目录写权限'); })]);
   assert.equal(patch.action, 'grant_local_image_folder');
   await assert.rejects(readFile(join(root, exportArgs.filename)), { code: 'ENOENT' });
@@ -216,20 +216,20 @@ test('酒馆回收站详情的外部 ID 与同源地址不一致时不读取或�
       assert.equal(path, `/api/local-history/recycle-bin/${id}`);
       return { item };
     }, { imageInput: true, requestBuffer: async () => assert.fail('无效外部索引不得读取图片') });
-    assert.equal(content(await harness.call('list_history_recycle_bin')).items[0].imageUrl, undefined);
-    await assert.rejects(harness.call('show_project_image', { kind: 'history_bin', id }), /没有可展示/);
-    await assert.rejects(harness.call('inspect_project_image', { kind: 'history_bin', id }), /没有可读取/);
+    assert.equal(content(await harness.call('manage_history', { action: 'list_recycle_bin' })).items[0].imageUrl, undefined);
+    await assert.rejects(harness.call('inspect_media', { action: 'show_project', kind: 'history_bin', id }), /没有可展示/);
+    await assert.rejects(harness.call('inspect_media', { action: 'inspect_project', kind: 'history_bin', id }), /没有可读取/);
   }
 }));
 
 test('长批量回执用本轮私有resultId完整续读，换轮不可读取', t => isolated(t, async service => {
   const completedIds = Array.from({ length: 40 }, (_, i) => `h${i}`);
   const harness = setup(service, async path => path.endsWith('/preview') ? preview({ requestedCount: 40, movableCount: 40 }) : receipt('move', { requestedCount: 40, completedCount: 40, completedIds }));
-  const waiting = harness.call('request_clear_history'); await new Promise(resolve => setImmediate(resolve)); const patch = harness.patch(); service.controlSession('session', 'confirm', '', { requestId: patch.requestId, accepted: true });
+  const waiting = harness.call('manage_history', { action: 'clear_to_bin' }); await new Promise(resolve => setImmediate(resolve)); const patch = harness.patch(); service.controlSession('session', 'confirm', '', { requestId: patch.requestId, accepted: true });
   const result = await service.executeConfirmedProjectAction({ sessionId: 'session', confirmationRequestId: patch.requestId, action: patch.action, payload: patch.payload }, harness.project); await waiting;
   assert.equal(result.partialDetails, true); assert.equal(result.completedIds.length, 10);
   let json = '', offset = 0;
-  do { const part = content(await harness.call('read_history_operation_result', { resultId: result.resultId, offset, limit: 100 })); json += part.content; offset = part.nextOffset; } while (offset !== null);
+  do { const part = content(await harness.call('manage_history', { action: 'read_operation_result', resultId: result.resultId, offset, limit: 100 })); json += part.content; offset = part.nextOffset; } while (offset !== null);
   assert.deepEqual(JSON.parse(json).completedIds, completedIds);
-  const next = setup(service, async () => ({})); await assert.rejects(next.call('read_history_operation_result', { resultId: result.resultId }), /已过期/);
+  const next = setup(service, async () => ({})); await assert.rejects(next.call('manage_history', { action: 'read_operation_result', resultId: result.resultId }), /已过期/);
 }));

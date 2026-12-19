@@ -30,7 +30,7 @@ vi.mock('../../components/SmartImage', async original => ({ ...await original<ty
 import { CodexGallery, codexCollectionImage } from '../../components/CodexGallery';
 import { IMPORT_SESSION_KEY } from '../../services/metadataService';
 
-const book = { id: 'synthetic', title: '合成书目', hasOriginal: true, type: 'codex', author: '作者', version: 'V5', entryCount: 1, originalSections: [], nsfw: false, exampleModel: '', dataUrl: '', assetBaseUrl: '', assetPathMode: '' };
+const book = { id: 'synthetic', title: '合成书目', hasOriginal: true, type: 'codex', author: '作者', version: 'V5', entryCount: 1, originalSections: [], nsfw: false, exampleModel: '', dataUrl: '', assetBaseUrl: '', assetPathMode: '', source: '', contributors: [], links: [] };
 const boot: CodexBootstrap = { release: 'r-abc', books: [book], media: {}, baseUrl: 'https://assets.quicktagcloud.com/data/releases/r-abc', files: {} };
 const entry: CodexEntry = { key: 'codex:synthetic:one', id: 'one', source: 'codex', bookId: 'synthetic', bookTitle: '合成书目', title: '合成词条', path: ['绘画'], prompt: 'weighted prompt', negative: 'source negative', characters: [{ label: '角色', prompt: 'girl', negative: 'boy' }], note: '说明', author: '作者', sourceUrl: 'https://novelai.quicktagcloud.com/share/synthetic/one',
   images: [0, 1].map(page => ({ id: `image-${page}`, url: `https://assets.quicktagcloud.com/images/synthetic/${page}.jpg`, originalUrl: `https://assets.quicktagcloud.com/originals/synthetic/${page}.png`, width: 640, height: 960, raw: '', parameterSource: '' })), coverIndex: 0, nsfw: false, r18g: false, createdAt: 1000, likeCount: 10, updates: [], isNew: false };
@@ -55,8 +55,9 @@ beforeEach(() => {
   mocks.create.mockReset().mockResolvedValue(undefined);
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
-it('手机明确当前来源，全书卡片保留书名，目录和筛选独立可达并可清空结果条件', async () => {
+it('手机明确当前来源，全书卡片保留书名，目录树按书分根且筛选可清空条件', async () => {
   vi.stubGlobal('innerWidth', 390);
+  vi.stubGlobal('matchMedia', (media: string) => ({ media, matches: media.includes('767px'), addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   mocks.bootstrap.mockResolvedValue({ ...boot, books: [book, { ...book, id: 'second', title: '另一本书' }] });
   mocks.book.mockImplementation(async value => ({ entries: [{ ...entry, key: value.id, bookId: value.id, bookTitle: value.title, title: value.id === 'second' ? '另一个词条' : entry.title, path: ['绘画', value.id === 'second' ? '白天' : '夜景'] }] }));
   setup(); await screen.findByTitle(/共 1$/);
@@ -70,8 +71,8 @@ it('手机明确当前来源，全书卡片保留书名，目录和筛选独立�
   expect(screen.getByText('合成书目 · 绘画 / 夜景')).toBeTruthy();
   expect(screen.getByText('另一本书 · 绘画 / 白天')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '目录' }));
-  fireEvent.click(within(screen.getByRole('dialog', { name: '目录' })).getByRole('button', { name: '绘画/夜景' }));
-  expect(screen.queryByRole('dialog')).toBeNull();
+  fireEvent.click(within(screen.getByRole('listbox', { name: '选择目录' })).getByRole('option', { name: '合成书目 / 绘画 / 夜景 (1)' }));
+  expect(screen.queryByRole('listbox', { name: '选择目录' })).toBeNull();
   expect(screen.getByTitle(/共 1$/)).toBeTruthy();
   expect(screen.queryByRole('button', { name: /另一个词条/ })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '筛选' }));
@@ -174,18 +175,60 @@ it('未进入页面不读取法典；紧凑图标一键导入，不打开确认�
     replace: true, importSettings: true, importSeed: true, importModel: true, params: metadata.params, characters: metadata.params.characters });
   expect(mocks.navigate).toHaveBeenCalledOnce(); expect(mocks.file).toHaveBeenCalledOnce();
 });
-it('共创广场默认按投稿时间排序，并保留书目返回状态', async () => {
+it('共创广场默认按投稿时间排序，同侧栏支持分类筛选，并保留书目返回状态', async () => {
   setup(); await screen.findByRole('button', { name: /合成词条/ });
   fireEvent.change(screen.getByPlaceholderText('标题、提示词、作者或说明'), { target: { value: 'weighted prompt' } });
-  fireEvent.click(screen.getByRole('button', { name: '目录' }));
-  fireEvent.click(within(screen.getByRole('dialog', { name: '目录' })).getByRole('button', { name: '绘画' }));
+  const sidebar = screen.getByRole('complementary', { name: '法典目录' });
+  fireEvent.click(within(sidebar).getByRole('button', { name: '绘画' }));
   chooseSource('共创广场');
   await screen.findByRole('button', { name: /新投稿/ });
+  const communitySidebar = screen.getByRole('complementary', { name: '广场分类目录' });
+  expect(within(communitySidebar).getByRole('button', { name: '全部分类' })).toBeTruthy();
   const cards = screen.getAllByRole('button').filter(button => /新投稿|旧投稿/.test(button.textContent || ''));
   expect(cards.map(button => button.textContent)).toEqual([expect.stringContaining('新投稿'), expect.stringContaining('旧投稿')]);
   chooseSource(/合成书目/); await screen.findByRole('button', { name: /合成词条/ });
   expect((screen.getByPlaceholderText('标题、提示词、作者或说明') as HTMLInputElement).value).toBe('weighted prompt');
-  expect(screen.getByRole('button', { name: '绘画' }).getAttribute('title')).toBe('绘画');
+  expect(screen.getByRole('button', { name: '绘画', expanded: true }).getAttribute('title')).toBe('绘画');
+});
+
+it('书目按四卷分组并展示作者/原图/NSFW 徽标，左侧目录树默认折叠根节点并可展开筛选', async () => {
+  mocks.bootstrap.mockResolvedValue({
+    ...boot,
+    books: [
+      { ...book, id: 'b1', title: '常规法典', type: 'codex', author: '戒红所', hasOriginal: true, nsfw: false, entryCount: 2 },
+      { ...book, id: 'b2', title: '成人法典', type: 'codex', author: '梦神', hasOriginal: false, nsfw: true, entryCount: 10 },
+      { ...book, id: 'b3', title: '画师词典', type: 'string', author: '花枝鱼', hasOriginal: true, nsfw: false, entryCount: 300 },
+    ],
+  });
+  mocks.book.mockResolvedValue({
+    release: boot.release,
+    entries: [
+      { ...entry, key: 'e1', id: 'e1', bookId: 'b1', bookTitle: '常规法典', title: '场景条目', path: ['各式场景', '室外'] },
+      { ...entry, key: 'e2', id: 'e2', bookId: 'b1', bookTitle: '常规法典', title: '种族条目', path: ['人外种族', '动物娘化'] },
+    ],
+  });
+  setup();
+  await screen.findByRole('button', { name: /场景条目/ });
+
+  fireEvent.click(screen.getByTitle('法典来源'));
+  const sourceDialog = screen.getByRole('dialog', { name: '法典来源' });
+  expect(within(sourceDialog).getByRole('region', { name: '法典' })).toBeTruthy();
+  expect(within(sourceDialog).getByRole('region', { name: '画师／画风' })).toBeTruthy();
+  expect(within(sourceDialog).getByText('NSFW')).toBeTruthy();
+  expect(within(sourceDialog).getAllByText('含原图').length).toBeGreaterThanOrEqual(2);
+  fireEvent.click(screen.getByTitle('法典来源'));
+
+  const sidebar = screen.getByRole('complementary', { name: '法典目录' });
+  // 一级目录按词条首次出现顺序排列且默认折叠子目录
+  const topButtons = within(sidebar).getAllByRole('button').map(btn => btn.getAttribute('aria-label'));
+  expect(topButtons.indexOf('各式场景')).toBeGreaterThan(-1);
+  expect(topButtons.indexOf('人外种族')).toBeGreaterThan(topButtons.indexOf('各式场景'));
+  expect(within(sidebar).queryByRole('button', { name: '各式场景 / 室外' })).toBeNull();
+
+  fireEvent.click(within(sidebar).getByRole('button', { name: '展开目录「各式场景」' }));
+  fireEvent.click(within(sidebar).getByRole('button', { name: '各式场景 / 室外' }));
+  expect(screen.getByRole('button', { name: /场景条目/ })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /种族条目/ })).toBeNull();
 });
 it('原图参数读取迟到时不会改写另一页的默认导入', async () => {
   let finish!: (value: CodexImageMetadata) => void; mocks.metadata.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
@@ -462,4 +505,42 @@ it('纯文本词条标题栏同样常驻批量保存，可直接保存并按跳�
   fireEvent.click(await screen.findByRole('button', { name: '批量保存风格串' }));
   await waitFor(() => expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ name: '纯文本词条', basePrompt: 'weighted prompt' }), { openEditor: false }));
   expect(navigateChains).toHaveBeenCalledOnce();
+});
+
+it('书目选择器与详情面板完整展示 contributors[] 协作者角色与来源链接，并支持按协作者名搜索书目', async () => {
+  const creditedBook = {
+    ...book,
+    id: 'credited_book',
+    title: '梦神·涩涩法典',
+    author: '梦神',
+    source: '梦神 · 涩涩法典',
+    contributors: [
+      { name: '梦神', role: '法典原作者 / 数据维护' },
+      { name: '无间的种', role: '配图数据提供', url: 'https://example.com/contributor' },
+    ],
+    links: [{ label: '数据来源 · prompt-vault-gallery', url: 'https://prompt-vault-gallery.pages.dev/' }],
+  };
+  const creditedEntry: CodexEntry = { ...entry, key: 'codex:credited_book:one', bookId: 'credited_book', bookTitle: '梦神·涩涩法典' };
+  mocks.bootstrap.mockResolvedValue({ ...boot, books: [creditedBook] });
+  mocks.book.mockResolvedValue({ release: boot.release, entries: [creditedEntry] });
+  setup();
+  await screen.findByText('合成词条');
+
+  // 1) 书目选择器内完整展示当前书目署名与来源链接，且可用协作者名检索书目。
+  fireEvent.click(screen.getByTitle('法典来源'));
+  const dialog = screen.getByRole('dialog', { name: '法典来源' });
+  expect(within(dialog).getByText('法典原作者 / 数据维护', { exact: false })).toBeTruthy();
+  expect(within(dialog).getByRole('link', { name: '无间的种↗' }).getAttribute('href')).toBe('https://example.com/contributor');
+  expect(within(dialog).getByRole('link', { name: '数据来源 · prompt-vault-gallery↗' }).getAttribute('href')).toBe('https://prompt-vault-gallery.pages.dev/');
+  fireEvent.change(within(dialog).getByPlaceholderText('搜索书目'), { target: { value: '无间的种' } });
+  expect(within(dialog).getByRole('button', { name: /梦神·涩涩法典/ })).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole('button', { name: /梦神·涩涩法典/ }));
+
+  // 2) 打开详情面板后，「来源与署名」块直接展开并列出完整协作者与来源链接。
+  fireEvent.click(await screen.findByRole('button', { name: /合成词条/ }));
+  await ready();
+  expect(screen.getByText('来源与署名')).toBeTruthy();
+  expect(screen.getByText('2 位贡献者')).toBeTruthy();
+  expect(screen.getByRole('link', { name: '无间的种↗' }).getAttribute('href')).toBe('https://example.com/contributor');
+  expect(screen.getByRole('link', { name: '数据来源 · prompt-vault-gallery↗' }).getAttribute('href')).toBe('https://prompt-vault-gallery.pages.dev/');
 });

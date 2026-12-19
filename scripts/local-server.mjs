@@ -9,6 +9,14 @@ import { promisify } from 'node:util';
 import { resolveStorageDataRoot, getStoragePreferences, storageResourcePaths, launchStorageSwitch, assertStorageNotSwitching, requestDesktopStorageDirectory } from './storage-locations.mjs';
 import { requestDesktopArtistSampleFile } from './artist-samples.mjs';
 import { getLanUrls, LOCAL_LAUNCHER_PORT, prepareLocalServerLaunch } from './local-server-runtime.mjs';
+import { createLauncherTui, shouldEnableLauncherTui } from './launcher-tui.mjs';
+import { enhanceLegacyConsoleWindow, ensureWindowsTerminalFragment } from './launcher-shell.mjs';
+
+const RESTART_EXIT_CODE = 42;
+let appVersion = '';
+try {
+  appVersion = JSON.parse(readFileSync(join(process.env.NAI_PACKAGED === '1' ? resolvePath(process.env.NAI_APP_ROOT) : process.cwd(), 'package.json'), 'utf8')).version || '';
+} catch { /* ignore */ }
 
 const execFileAsync = promisify(execFile);
 
@@ -118,6 +126,21 @@ async function getOutboundProxyUrlAsync() {
     return '';
   }
 }
+/** Windows 下异步核对用户系统显示语言（PreferredUILanguages），与代理检测并行执行，不阻塞启动。 */
+async function getWindowsUiLanguageAsync() {
+  if (!IS_WINDOWS || process.env.NAI_LANG) return '';
+  try {
+    const key = 'HKCU\\Control Panel\\Desktop';
+    const { stdout } = await execFileAsync('reg', ['query', key, '/v', 'PreferredUILanguages'], { encoding: 'utf8', windowsHide: true, timeout: 1500 });
+    const match = stdout.match(/PreferredUILanguages\s+REG_MULTI_SZ\s+([^\r\n]+)/i);
+    if (!match) return '';
+    // REG_MULTI_SZ 多值以 \0 分隔，取首位首选显示语言
+    return match[1].split(/\\0|\0/)[0]?.trim() || '';
+  } catch {
+    return '';
+  }
+}
+
 /** 常见本机代理软件（Clash Verge / mihomo / v2rayN 等）的混合端口。 */
 const LOCAL_PROXY_PORTS = [7897, 7890, 10809, 10808, 2080, 8888, 1080, 6152, 7891, 10801];
 
@@ -158,11 +181,71 @@ async function resolveGatewayProxyUrl(systemProxyUrl) {
   return port ? `http://127.0.0.1:${port}` : systemProxyUrl;
 }
 
+const LAUNCHER_TUI_ENABLED = shouldEnableLauncherTui({ packaged: PACKAGED });
+let activeCleanup = () => {};
+let launcherTui = null;
+const requestTuiQuit = () => {
+  launcherTui?.stop();
+  activeCleanup();
+  process.exit(0);
+};
+const requestTuiRestart = () => {
+  launcherTui?.stop();
+  activeCleanup();
+  if (process.env.NAI_LAUNCHER_LOOP === '1') {
+    process.exit(RESTART_EXIT_CODE);
+  }
+  const child = spawn(process.execPath, [resolvePath(APP_ROOT, 'scripts/local-server.mjs'), '--restart'], {
+    cwd: APP_ROOT,
+    stdio: 'inherit',
+  });
+  child.on('exit', code => process.exit(code ?? 0));
+};
+launcherTui = createLauncherTui({
+  version: appVersion,
+  displayUrl: DISPLAY_URL,
+  enabled: LAUNCHER_TUI_ENABLED,
+  onOpenBrowser: url => openBrowser(url),
+  onRestart: requestTuiRestart,
+  onQuit: requestTuiQuit,
+});
+
 // 构建与安装不阻塞启动身份接口，连续点击可以快速识别“启动中”。
 const runStartupCommand = command => new Promise((done, reject) => {
-  const child = spawn(command, { cwd: APP_ROOT, stdio: 'inherit', shell: IS_WINDOWS ? process.env.ComSpec || 'cmd.exe' : '/bin/sh', windowsHide: true });
+  const captureForTui = Boolean(launcherTui?.active);
+  const child = spawn(command, {
+    cwd: APP_ROOT,
+    stdio: captureForTui ? ['ignore', 'pipe', 'pipe'] : 'inherit',
+    shell: IS_WINDOWS ? process.env.ComSpec || 'cmd.exe' : '/bin/sh',
+    windowsHide: true,
+  });
+  const tail = [];
+  if (captureForTui) {
+    // esbuild / npm 会把正常构建汇总（如 "⚡ Done in 56ms"）写到 stderr，按内容区分真正错误与普通信息
+    const classifyStderr = line => {
+      if (/\b(?:error|failed|err!|exception|fatal|enoent|eacces|syntaxerror|typeerror)\b|失败|错误/i.test(line)) return 'error';
+      if (/\bwarn(?:ing)?\b|警告/i.test(line)) return 'warn';
+      return 'info';
+    };
+    const forward = (stream, isStderr) => {
+      const rl = createInterface({ input: stream });
+      rl.on('line', line => {
+        const clean = line.trim();
+        if (!clean) return;
+        tail.push(clean);
+        if (tail.length > 25) tail.shift();
+        launcherTui.log(isStderr ? classifyStderr(clean) : 'info', clean);
+      });
+    };
+    if (child.stdout) forward(child.stdout, false);
+    if (child.stderr) forward(child.stderr, true);
+  }
   child.once('error', reject);
-  child.once('exit', (code, signal) => code === 0 ? done() : reject(new Error(`启动步骤失败（${signal || code}）`)));
+  child.once('exit', (code, signal) => {
+    if (code === 0) { done(); return; }
+    const detail = tail.length > 0 ? `：${tail[tail.length - 1]}` : '';
+    reject(new Error(`启动步骤失败（${signal || code}）${detail}`));
+  });
 });
 
 async function ensureDependencies() {
@@ -185,6 +268,7 @@ async function ensureDependencies() {
   
   const localWrangler = join(APP_ROOT, 'node_modules/wrangler/wrangler-dist/cli.js');
   if (!existsSync(localWrangler)) {
+    if (typeof launcherTui !== 'undefined') launcherTui?.setStatusKey?.('statusDepsRestore');
     console.log('\x1b[33m本地运行依赖缺失，正在按项目配置恢复...\x1b[0m');
     await runStartupCommand(existsSync(join(APP_ROOT, 'package-lock.json')) ? 'npm ci' : 'npm install');
   }
@@ -287,6 +371,10 @@ function quietWranglerOutput(stream, target, seen = {}, onReady = null) {
     if (onReady && plain.includes('Ready on http://')) onReady();
     if (/^\[wrangler:info\] (GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD) /.test(plain)) return;
     if (plain.includes("Proxy environment variables detected. We'll use your proxy for fetch requests.")) return;
+    if (launcherTui?.active) {
+      launcherTui.log(target === process.stderr ? 'error' : 'info', plain);
+      return;
+    }
     target.write(`${line}\n`);
   });
 }
@@ -298,6 +386,10 @@ function fullWranglerLog(stream, target, seen = {}, onReady = null) {
   rl.on('line', line => {
     seen.value = true;
     if (onReady && line.includes('Ready on http://')) onReady();
+    if (launcherTui?.active) {
+      launcherTui.log(target === process.stderr ? 'error' : 'info', line);
+      return;
+    }
     target.write(`${line}\n`);
   });
 }
@@ -305,18 +397,24 @@ function fullWranglerLog(stream, target, seen = {}, onReady = null) {
 async function buildLatest() {
   if (PACKAGED) return;
   if (!needsBuild()) {
+    launcherTui.setStep('deps', 'done', '', 'stepDepsUnchanged');
     console.log('\x1b[90m代码未变化，跳过构建。\x1b[0m');
     return;
   }
+  launcherTui.setStep('deps', 'active', '', 'stepDepsBuilding');
+  launcherTui.setStatusKey('statusBuilding');
   console.log('\x1b[33m正在构建最新版本（本地快速构建，跳过类型检查）...\x1b[0m');
   const startedAt = Date.now();
   try {
     await runStartupCommand('npm run build:local');
   } catch {
+    launcherTui.setStep('deps', 'error', '', 'stepDepsBuildFailed');
     console.error('\x1b[31m构建失败\x1b[0m');
     throw new Error('构建失败');
   }
-  console.log(`\x1b[90m构建完成，耗时 ${((Date.now() - startedAt) / 1000).toFixed(1)} 秒。\x1b[0m`);
+  const buildSec = ((Date.now() - startedAt) / 1000).toFixed(1);
+  launcherTui.setStep('deps', 'done', '', 'stepDepsBuilt', [buildSec]);
+  console.log(`\x1b[90m构建完成，耗时 ${buildSec} 秒。\x1b[0m`);
 }
 
 function openBrowser(url) {
@@ -409,20 +507,23 @@ async function findAvailableWorkerPort(preferredPort = 3001) {
 }
 
 async function startServer() {
-  // 并发加载运行时模块与检测系统代理、可用端口，消除启动前串行等待。
+  // 并发加载运行时模块与检测系统代理、系统显示语言、可用端口，消除启动前串行等待。
   const [
     { startTagUpdateServer },
     { createMediaGateway },
     { startDirectMiniflareWorker },
     outboundProxyUrl,
+    windowsUiLang,
     workerPort,
   ] = await Promise.all([
     import('./tag-update-server.mjs'),
     import('./media-gateway.mjs'),
     import('./miniflare-worker.mjs'),
     getOutboundProxyUrlAsync(),
+    getWindowsUiLanguageAsync(),
     findAvailableWorkerPort(Number(process.env.NAI_WORKER_PORT || 3001)),
   ]);
+  if (windowsUiLang) launcherTui.setLanguage(windowsUiLang);
   const lanAccess = loadLanAccessConfig();
   const lanUrls = getLanUrls(GATEWAY_PORT);
   const gatewayOutboundProxy = await resolveGatewayProxyUrl(outboundProxyUrl);
@@ -440,14 +541,38 @@ async function startServer() {
   }
   console.log('');
 
+  let missingTagNoticeKey = '';
+  let tagInstalled = false;
+  let tagCount = 0;
   // Tag 数据不再随仓库分发（上游未声明许可）：缺失时提示用户自行安装。
   try {
-    if (!existsSync(join(resourcePaths.tagData, 'manifest.json'))) {
+    const manifestPath = join(resourcePaths.tagData, 'manifest.json');
+    if (!existsSync(manifestPath)) {
+      missingTagNoticeKey = 'noticeTagsMissing';
       const notice = '\x1b[33m未检测到 Tag 词库数据\x1b[0m\n'
         + (PACKAGED ? '\x1b[33m  请在「设置 → Tag 词库」安装词库。\x1b[0m' : '\x1b[33m  Tag 自动补全、画师/角色目录将不可用。请运行 npm run update:tags 下载并生成（数据来自 ffdkj 的中英 Tag 数据库，仅本地使用）。\x1b[0m');
       console.log(notice);
+    } else {
+      tagInstalled = true;
+      // 只截取 manifest 头部元数据读取总词条数，不解析整个分片索引表
+      const head = readFileSync(manifestPath, 'utf8').slice(0, 1024);
+      const countMatch = head.match(/"count"\s*:\s*(\d+)/);
+      tagCount = countMatch ? Number(countMatch[1]) : 0;
     }
   } catch { /* 检测失败不阻断启动 */ }
+
+  const displayDataPath = join(DATA_ROOT, 'local-data');
+  const proxyLabel = gatewayOutboundProxy ? gatewayOutboundProxy.replace(/^https?:\/\//i, '') : '';
+  launcherTui.setMeta({
+    displayUrl: DISPLAY_URL,
+    lanUrls,
+    lanPin: lanAccess.pin,
+    proxyLabel,
+    dataPath: displayDataPath,
+    tagInstalled,
+    tagCount,
+    noticeKey: missingTagNoticeKey,
+  });
 
   const workerBindings = {
     LOCAL_HISTORY_ENABLED: 'true',
@@ -478,10 +603,11 @@ async function startServer() {
     }
     if (child?.pid) terminateProcessTree(child.pid);
   };
-  stopPackagedService = () => { cleanup(); process.exit(0); };
+  activeCleanup = cleanup;
+  stopPackagedService = () => { launcherTui.stop(); cleanup(); process.exit(0); };
 
-  process.once('SIGINT', () => { cleanup(); process.exit(0); });
-  process.once('SIGTERM', () => { cleanup(); process.exit(0); });
+  process.once('SIGINT', () => { launcherTui.stop(); cleanup(); process.exit(0); });
+  process.once('SIGTERM', () => { launcherTui.stop(); cleanup(); process.exit(0); });
 
   const startWranglerFallback = async () => {
     const args = [
@@ -544,8 +670,11 @@ async function startServer() {
   };
 
   const forceWrangler = process.env.NAI_WORKER_ENGINE === 'wrangler' || process.env.NAI_WRANGLER_INSPECTOR === '1';
+  let workerEngineLabel = 'Miniflare 直驱';
   const startWorker = async () => {
     const workerStartedAt = Date.now();
+    launcherTui.setStep('worker', 'active', '', 'stepWorkerParallel');
+    launcherTui.setStatusKey('statusParallel');
     if (!forceWrangler) {
       try {
         console.log('\x1b[36m核心页面服务与图片网关正在并行启动...\x1b[0m');
@@ -556,14 +685,21 @@ async function startServer() {
           port: workerPort,
           bindings: workerBindings,
         });
-        console.log(`\x1b[32m核心页面服务已就绪（耗时 ${((Date.now() - workerStartedAt) / 1000).toFixed(1)} 秒，直驱 Miniflare）。\x1b[0m`);
+        const sec = ((Date.now() - workerStartedAt) / 1000).toFixed(1);
+        workerEngineLabel = 'Miniflare 直驱';
+        launcherTui.setStep('worker', 'done', `Miniflare · ${sec}s`);
+        console.log(`\x1b[32m核心页面服务已就绪（耗时 ${sec} 秒，直驱 Miniflare）。\x1b[0m`);
         return;
       } catch (error) {
         console.log(`\x1b[33m直驱 Miniflare 未就绪（${error.message}），自动回退 Wrangler 启动...\x1b[0m`);
       }
     }
+    workerEngineLabel = 'Wrangler 模式';
+    launcherTui.setStep('worker', 'active', '', 'stepWorkerWrangler');
     await startWranglerFallback();
-    console.log(`\x1b[32m核心页面服务已就绪（耗时 ${((Date.now() - workerStartedAt) / 1000).toFixed(1)} 秒）。\x1b[0m`);
+    const sec = ((Date.now() - workerStartedAt) / 1000).toFixed(1);
+    launcherTui.setStep('worker', 'done', `Wrangler · ${sec}s`);
+    console.log(`\x1b[32m核心页面服务已就绪（耗时 ${sec} 秒）。\x1b[0m`);
   };
 
   try {
@@ -589,6 +725,7 @@ async function startServer() {
     };
 
     // 核心服务与图片网关真正并行初始化：网关内部先并行完成缓存/Agent/桥接/Pixiv，待 workerReady 后收尾并立刻监听。
+    launcherTui.setStep('gateway', 'active', '', 'stepGatewayInit');
     const workerReadyPromise = startWorker();
     const gatewayPromise = Promise.race([
       createMediaGateway({
@@ -604,6 +741,7 @@ async function startServer() {
     ]);
 
     [, mediaGateway] = await Promise.all([workerReadyPromise, gatewayPromise]);
+    launcherTui.setStep('gateway', 'done', '', 'stepGatewayPort', [GATEWAY_PORT]);
     preparePackagedUpdate = () => {
       tagUpdateServer.prepareUpdate();
       try { mediaGateway.prepareUpdate(); }
@@ -612,12 +750,22 @@ async function startServer() {
     cancelPackagedUpdate = () => { storageSwitchPending = false; mediaGateway.cancelUpdate(); tagUpdateServer.cancelUpdate(); };
 
     launcherGuard.markRunning(computeLaunchSignature());
-    console.log(`\x1b[32m全部就绪，总耗时 ${bootElapsedSec()} 秒。\x1b[0m`);
+    const totalSec = bootElapsedSec();
+    console.log(`\x1b[32m全部就绪，总耗时 ${totalSec} 秒。\x1b[0m`);
+    launcherTui.markRunning({
+      elapsedSec: totalSec,
+      fallbackNoticeKey: workerEngineLabel === 'Wrangler 模式' ? 'noticeWranglerFallback' : '',
+    });
     if (process.env.NAI_NO_BROWSER !== '1') {
       console.log(`Opening browser: ${DISPLAY_URL}`);
       openBrowser(DISPLAY_URL);
     }
-    // 桌面快捷方式检查与历史日志清理移到后台执行，不阻塞打开浏览器。
+    // 桌面快捷方式、Windows Terminal 毛玻璃配置检查与历史日志清理移到后台执行，不阻塞打开浏览器。
+    if (IS_WINDOWS && !PACKAGED) {
+      setTimeout(() => {
+        try { ensureWindowsTerminalFragment({ projectDir: APP_ROOT }); } catch { /* 后台同步忽略 */ }
+      }, 800).unref?.();
+    }
     if (process.env.NAI_NO_DESKTOP_SHORTCUT !== '1') {
       setTimeout(() => {
         void import('./desktop-launcher.mjs')
@@ -629,13 +777,17 @@ async function startServer() {
       try { cleanupStaleWranglerTmp(); cleanupStaleWranglerLogs(); } catch { /* 后台清理忽略 */ }
     }, 5000).unref?.();
   } catch (error) {
+    launcherTui.markError(error.message);
+    launcherTui.stop({ preserveScreen: true });
     console.error(`\x1b[31m本地服务启动失败: ${error.message}\x1b[0m`);
     cleanup();
     process.exit(1);
   }
 }
 
-console.log('\x1b[36m=== NAI Atelier 本地部署 ===\x1b[0m');
+if (!LAUNCHER_TUI_ENABLED) {
+  console.log('\x1b[36m=== NAI Atelier 本地部署 ===\x1b[0m');
+}
 
 const forceRestart = process.argv.includes('--restart');
 const launchSignature = computeLaunchSignature();
@@ -657,12 +809,17 @@ try {
     },
   });
   if (launcherGuard) {
+    launcherTui.start();
+    enhanceLegacyConsoleWindow();
+    launcherTui.setStep('deps', 'active', '', 'stepDepsCheck');
     await ensureDependencies();
     await buildLatest();
     await startServer();
   }
 } catch (error) {
   await launcherGuard?.close();
+  launcherTui.markError(error.message);
+  launcherTui.stop({ preserveScreen: true });
   console.error(`\x1b[31m重启未完成：${error.message}\x1b[0m`);
   process.exitCode = 1;
 }

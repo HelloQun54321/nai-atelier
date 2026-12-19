@@ -15,6 +15,11 @@ export const DEFAULT_THEME_PALETTES: Record<'light' | 'dark', ThemePalette> = {
   light: { canvas: '#eef1f7', sidebar: '#fbfcff', toolbar: '#ffffff', panel: '#ffffff', text: '#171e2d', mutedText: '#58667d', border: '#b4bccf' },
   dark: { canvas: '#0d0f14', sidebar: '#12151c', toolbar: '#12151c', panel: '#171b24', text: '#f0f2f8', mutedText: '#939db5', border: '#2f3647' },
 };
+/** 默认透光表面不透明度（浅色 / 深色统一事实源，与 index.css 保持一致）。 */
+export const DEFAULT_SURFACE_OPACITIES: Record<'light' | 'dark', { sidebar: number; toolbar: number; panel: number }> = {
+  light: { sidebar: 0.82, toolbar: 0.76, panel: 0.82 },
+  dark: { sidebar: 0.82, toolbar: 0.78, panel: 0.85 },
+};
 
 export const normalizeThemePalettes = (input: unknown): ThemePalettes | undefined => {
   if (!input || typeof input !== 'object') return undefined;
@@ -78,12 +83,13 @@ export const themePaletteVariables = (palettes: ThemePalettes | undefined, isDar
   const overrides = normalizeThemePalettes(palettes)?.[isDark ? 'dark' : 'light'];
   if (!overrides) return {};
   const palette = resolveThemePalette(palettes, isDark);
-  const surface = (color: string, opacity: number) => translucent ? `color-mix(in srgb, ${color} ${opacity}%, transparent)` : color;
+  const opacities = DEFAULT_SURFACE_OPACITIES[isDark ? 'dark' : 'light'];
+  const surface = (color: string, opacity: number) => translucent ? `color-mix(in srgb, ${color} ${Math.round(opacity * 100)}%, transparent)` : color;
   const result: Record<string, string> = {
     '--nai-canvas': palette.canvas,
-    '--nai-sidebar-surface': surface(palette.sidebar, 82),
-    '--nai-toolbar-surface': surface(palette.toolbar, 78),
-    '--nai-panel-surface': surface(palette.panel, 85),
+    '--nai-sidebar-surface': surface(palette.sidebar, opacities.sidebar),
+    '--nai-toolbar-surface': surface(palette.toolbar, opacities.toolbar),
+    '--nai-panel-surface': surface(palette.panel, opacities.panel),
     '--nai-panel-solid-surface': palette.panel,
     '--nai-panel-border': palette.border,
     '--nai-panel-shadow': `0 18px 55px color-mix(in srgb, ${palette.text} ${isDark ? 25 : 11}%, transparent)`,

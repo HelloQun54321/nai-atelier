@@ -38,15 +38,15 @@ interface DetailSidePanelProps {
 export const DetailSidePanel: React.FC<DetailSidePanelProps> = ({ open, title, sensitiveTitle = false, subInfo, sourceUrl, headerActions, onClose, closeLabel, onBack, bodyRef, onBodyScroll, children }) => (
   <aside
     data-safe-mode-work={sensitiveTitle ? 'true' : undefined}
-    data-agent-page-scope={open ? 'detail' : undefined}
-    data-agent-page-title={t("作品详情：{0}", [title])}
+
+
     aria-hidden={!open}
     className={`aitag-detail-panel appearance-surface ${open ? 'aitag-detail-panel--open flex' : 'aitag-detail-panel--closed hidden'} fixed inset-0 z-[1250] min-h-0 flex-col border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-950 lg:static lg:z-auto lg:border-l`}
     aria-label={title}
   >
     <header className="flex min-h-14 flex-none items-center justify-between gap-2 border-b border-gray-200 px-4 pt-[env(safe-area-inset-top)] dark:border-gray-800 lg:h-14 lg:pt-0">
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        {onBack && <BackButton data-agent-action="browse" onClick={onBack} className="mobile-touch aitag-detail-back lg:hidden" />}
+        {onBack && <BackButton onClick={onBack} className="mobile-touch aitag-detail-back lg:hidden" />}
         <div className="min-w-0">
           <p data-safe-mode-title={sensitiveTitle ? 'true' : undefined} className="truncate text-sm font-bold">{title}</p>
           {subInfo && <p className="truncate text-micro text-gray-500 dark:text-gray-400">{subInfo}</p>}
@@ -55,7 +55,7 @@ export const DetailSidePanel: React.FC<DetailSidePanelProps> = ({ open, title, s
       <div className="flex flex-none items-center gap-2">
         {sourceUrl && <IconLink label={t("查看原帖")} href={sourceUrl} target="_blank" rel="noreferrer"><ExternalLink /></IconLink>}
         {headerActions}
-        <CloseButton data-agent-action="browse" label={closeLabel} onClick={onClose} className="aitag-detail-close hidden lg:inline-flex" />
+        <CloseButton label={closeLabel} onClick={onClose} className="aitag-detail-close hidden lg:inline-flex" />
       </div>
     </header>
     <div ref={bodyRef} onScroll={onBodyScroll} className="min-h-0 flex-1 overflow-y-auto p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] lg:pb-4">{children}</div>
@@ -79,9 +79,9 @@ export const DetailImageStage: React.FC<DetailImageStageProps> = ({ pager, child
     <PressRevealSurface pressResetKey={pressResetKey} touchActions="bar" className="group relative overflow-hidden rounded-2xl bg-black/5 dark:bg-black/30">{children}</PressRevealSurface>
     {pager && pager.count > 1 && (
       <div className="flex items-center justify-center gap-3">
-        <IconButton data-agent-action="browse" label={t("上一页")} disabled={pager.page <= 0} onClick={pager.onPrev}><ChevronLeft /></IconButton>
+        <IconButton label={t("上一页")} disabled={pager.page <= 0} onClick={pager.onPrev}><ChevronLeft /></IconButton>
         <span className="text-xs font-bold text-gray-500 dark:text-gray-400">{pager.page + 1} / {pager.count}</span>
-        <IconButton data-agent-action="browse" label={t("下一页")} disabled={pager.page >= pager.count - 1} onClick={pager.onNext}><ChevronRight /></IconButton>
+        <IconButton label={t("下一页")} disabled={pager.page >= pager.count - 1} onClick={pager.onNext}><ChevronRight /></IconButton>
       </div>
     )}
   </div>

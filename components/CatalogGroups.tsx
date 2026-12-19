@@ -33,7 +33,7 @@ export function useCatalogGroupBrowser(kind: CatalogGroupKind, selectedKeys: rea
   const [view, setView] = useState(() => ({ scope, ...preference(scope) }));
   const current = view.scope === scope ? view : { scope, ...preference(scope) };
   const expanded = Boolean(current.expanded), requested = current.active ?? '*';
-  const virtualGroups = navigationOptions?.virtualGroups ?? [];
+  const virtualGroups = navigationOptions?.virtualGroups;
   const virtualGroup = virtualGroups?.find(group => group.id === requested);
   const activeGroup = !virtualGroup && data.ready && requested !== '*' && requested !== '' && !data.state.groups.some(group => group.id === requested) ? '*' : requested;
   const [dialog, setDialog] = useState<{ scope: string; keys: string[]; editing?: string; parentId?: string | null } | null>(null);
@@ -62,8 +62,11 @@ export function useCatalogGroupBrowser(kind: CatalogGroupKind, selectedKeys: rea
     }
     return values;
   }, [catalogKeys, data.ready, data.error, data.state, kind]);
-  const navigationCounts = new Map<string, number | string>(counts ?? [['*', '—'], ['', '—'], ...data.state.groups.map(group => [group.id, '—'] as [string, string])]);
-  for (const group of virtualGroups ?? []) navigationCounts.set(group.id, group.count ?? '—');
+  const navigationCounts = useMemo(() => {
+    const next = new Map<string, number | string>(counts ?? [['*', '—'], ['', '—'], ...data.state.groups.map(group => [group.id, '—'] as [string, string])]);
+    for (const group of virtualGroups ?? []) next.set(group.id, group.count ?? '—');
+    return next;
+  }, [counts, data.state.groups, virtualGroups]);
   const currentGroup = data.state.groups.find(group => group.id === activeGroup);
   const blocked = !data.ready || data.busy || removing || dropping || Boolean(data.error);
   const dragBlocked = blocked || !active || Boolean(dialog);
@@ -123,7 +126,7 @@ export function useCatalogGroupBrowser(kind: CatalogGroupKind, selectedKeys: rea
   return {
     ...data, activeGroup, selectGroup, expanded,
     matches, cardDragProps, canAssign: selectedKeys.length > 0 && data.ready && !data.busy && !data.error, openAssignDialog: () => { if (selectedKeys.length > 0 && data.ready && !data.busy && !data.error) setDialog({ scope, keys: [...new Set(selectedKeys)] }); },
-    toolbar: <><ToolbarButton data-agent-action="browse" aria-label={t('分组导航')} title={[t(expanded ? '收起分类' : '展开分类'), label, navigationOptions?.activeFilterLabel].filter(Boolean).join(' · ')} aria-controls={navigationId} aria-expanded={expanded} active={expanded || activeGroup !== '*' || Boolean(navigationOptions?.activeFilterLabel)} onClick={() => update({ expanded: !expanded })} className="!px-2.5 md:!px-3"><Folder /><span className="hidden max-w-24 truncate md:inline">{label}</span></ToolbarButton>
+    toolbar: <><ToolbarButton aria-label={t('分组导航')} title={[t(expanded ? '收起分类' : '展开分类'), label, navigationOptions?.activeFilterLabel].filter(Boolean).join(' · ')} aria-controls={navigationId} aria-expanded={expanded} active={expanded || activeGroup !== '*' || Boolean(navigationOptions?.activeFilterLabel)} onClick={() => update({ expanded: !expanded })} className="!px-2.5 md:!px-3"><Folder /><span className="hidden max-w-24 truncate md:inline">{label}</span></ToolbarButton>
 
       {dialog?.scope === scope && <GroupDialog key={dialog.editing ?? 'members'} keys={dialog.keys} resolveMembershipKeys={navigationOptions?.resolveMembershipKeys} editing={dialog.editing} parentId={dialog.parentId} state={data.state} save={data.save} busy={data.busy} onClose={() => setDialog(null)} onSaved={selectGroup} notify={notify} />}</>,
     navigation: <DirectoryTreeNavigation id={navigationId} label={t('分组导航')} title={t('分组')} nodes={data.state.groups} selectedId={activeGroup} onSelect={selectGroup} expanded={expanded}

@@ -12,7 +12,8 @@ const BIN_STORE_NAME = 'recycleBin';
 const BIN_EDIT_MASK_STORE_NAME = 'recycleBinEditMasks';
 const DB_VERSION = 5;
 const HISTORY_THUMBNAIL_MAX_EDGE = 960;
-const HISTORY_THUMBNAIL_VARIANT = 'thumb-960';
+/** 历史入库预热母版缩略档位；列表小卡片应由 SmartImage 按渲染宽度与 DPR 自动选档。 */
+export const HISTORY_THUMBNAIL_VARIANT = 'thumb-960';
 
 type LocalHistoryAddSource = Pick<LocalGenItem, 'basePrompt' | 'subjectPrompt' | 'modules' | 'sourceChainId' | 'sourceChainName' | 'sourceChainType' | 'edit'> & {
     editMask?: Blob;

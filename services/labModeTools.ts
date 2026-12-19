@@ -3,6 +3,7 @@ import { mergePromptFields } from './promptUtils';
 import { resolveTransparentWeight } from './transparentBackground.mjs';
 import type { PromptFragmentImport } from './metadataService';
 import { normalizeParams } from './labWorkspace';
+import { hasCharacterSections } from './characterPrompts';
 
 export function buildPromptFragmentPatch(current: { prompt: string; negativePrompt: string; params: NAIParams }, data: PromptFragmentImport) {
   if (data.fullMetadata) {
@@ -57,6 +58,83 @@ export const placeTagsInCharacterSlot = (
   const next = [...characters];
   next[lastUnlocked] = { ...next[lastUnlocked], prompt: mergePromptFields(next[lastUnlocked].prompt, trimmed) };
   return { characters: next, slot: lastUnlocked, created: false };
+};
+
+export type ImportedCharacterSlot = Partial<Pick<
+  CharacterParams,
+  'name' | 'prompt' | 'negativePrompt' | 'sections' | 'sectionNegatives' | 'sectionMeta' | 'x' | 'y' | 'enabled'
+>>;
+
+const isBlankCharacterSlot = (character: CharacterParams): boolean => (
+  !(character.prompt || '').trim()
+  && !(character.negativePrompt || '').trim()
+  && !hasCharacterSections(character)
+);
+
+/**
+ * 将角色库导入的 1~N 个角色依次填入独立角色槽：
+ * 优先复用未锁定的空白槽位，其次在模型上限内新建槽位；
+ * 绝不覆盖已有内容的角色槽或已锁定角色，也不改动全局提示词。
+ */
+export const placeCharactersInSlots = (
+  characters: CharacterParams[],
+  incoming: ImportedCharacterSlot[],
+  maxCharacters: number,
+  createBlank: (current: CharacterParams[]) => CharacterParams,
+): { characters: CharacterParams[]; addedCount: number; filledSlots: number[]; createdCount: number; skippedCount: number } => {
+  const next = [...characters];
+  const filledSlots: number[] = [];
+  let createdCount = 0;
+  let skippedCount = 0;
+
+  for (const item of incoming) {
+    const hasContent = Boolean(
+      (item.prompt || '').trim()
+      || (item.negativePrompt || '').trim()
+      || hasCharacterSections({ id: '', prompt: item.prompt || '', x: 0.5, y: 0.5, sections: item.sections, sectionNegatives: item.sectionNegatives }),
+    );
+    if (!hasContent) continue;
+
+    const patch: Partial<CharacterParams> = {
+      ...(item.name?.trim() ? { name: item.name.trim() } : {}),
+      prompt: item.prompt || '',
+      negativePrompt: item.negativePrompt || '',
+      sections: item.sections,
+      sectionNegatives: item.sectionNegatives,
+      sectionMeta: item.sectionMeta,
+      ...(item.enabled !== undefined ? { enabled: item.enabled } : {}),
+    };
+
+    const blankIndex = next.findIndex(character => !character.locked && isBlankCharacterSlot(character));
+    if (blankIndex >= 0) {
+      next[blankIndex] = { ...next[blankIndex], ...patch };
+      filledSlots.push(blankIndex);
+      continue;
+    }
+
+    if (next.length < maxCharacters) {
+      const blank = createBlank(next);
+      next.push({
+        ...blank,
+        ...patch,
+        x: item.x ?? blank.x,
+        y: item.y ?? blank.y,
+      });
+      filledSlots.push(next.length - 1);
+      createdCount += 1;
+      continue;
+    }
+
+    skippedCount += 1;
+  }
+
+  return {
+    characters: next,
+    addedCount: filledSlots.length,
+    filledSlots,
+    createdCount,
+    skippedCount,
+  };
 };
 
 export const canSaveLabModeToLibrary = (mode: GenerationMode): boolean => mode === 'text-to-image';

@@ -91,7 +91,7 @@
     transition: opacity 140ms cubic-bezier(.2, 0, 0, 1), transform 150ms cubic-bezier(.2, 0, 0, 1);
   }
   /* 键盘焦点、程序触发和长按显露直接归位，不加错峰延迟。 */
-  html[data-motion='full'] .press-reveal-surface:is([data-press-revealed="true"], :focus-visible, :has(button:focus-visible), [data-agent-hover]) :is(
+  html[data-motion='full'] .press-reveal-surface:is([data-press-revealed="true"], :focus-visible, :has(button:focus-visible)) :is(
     .image-card-actions :is(.hover-reveal-md, .hover-reveal-lg),
     [data-image-action-left]:is(.hover-reveal-md, .hover-reveal-lg) > button,
     button[data-image-action-left]:is(.hover-reveal-md, .hover-reveal-lg),
@@ -115,10 +115,7 @@
 .press-reveal-surface:focus-visible .hover-reveal-touch,
 .press-reveal-surface:has(button:focus-visible) .hover-reveal-md,
 .press-reveal-surface:has(button:focus-visible) .hover-reveal-lg,
-.press-reveal-surface:has(button:focus-visible) .hover-reveal-touch,
-.press-reveal-surface[data-agent-hover] .hover-reveal-md,
-.press-reveal-surface[data-agent-hover] .hover-reveal-lg,
-.press-reveal-surface[data-agent-hover] .hover-reveal-touch { opacity: 1; pointer-events: auto; }
+.press-reveal-surface:has(button:focus-visible) .hover-reveal-touch { opacity: 1; pointer-events: auto; }
 .press-reveal-surface { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .press-reveal-surface input,
 .press-reveal-surface textarea { -webkit-user-select: text; user-select: text; }
@@ -150,8 +147,7 @@
 .press-reveal-surface[data-mobile-ui='true']:hover :is(.hover-reveal-md, .hover-reveal-lg, .hover-reveal-touch),
 .press-reveal-surface[data-mobile-ui='true'][data-press-revealed='true'] :is(.hover-reveal-md, .hover-reveal-lg, .hover-reveal-touch),
 .press-reveal-surface[data-mobile-ui='true']:focus-visible :is(.hover-reveal-md, .hover-reveal-lg, .hover-reveal-touch),
-.press-reveal-surface[data-mobile-ui='true']:has(button:focus-visible) :is(.hover-reveal-md, .hover-reveal-lg, .hover-reveal-touch),
-.press-reveal-surface[data-mobile-ui='true'][data-agent-hover] :is(.hover-reveal-md, .hover-reveal-lg, .hover-reveal-touch) {
+.press-reveal-surface[data-mobile-ui='true']:has(button:focus-visible) :is(.hover-reveal-md, .hover-reveal-lg, .hover-reveal-touch) {
   opacity: 0;
   pointer-events: none;
 }

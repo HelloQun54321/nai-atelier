@@ -445,3 +445,79 @@ it('虚拟长列表开/关右侧详情改变宽度时，同帧投影滚动锚点
   expect(columns).toHaveLength(5);
   columns.forEach(col => expect(col.querySelectorAll('[data-card]').length).toBeGreaterThan(0));
 });
+
+it('追加卡片或传入引用变化但高度不变的 estimateItemHeight 时，不拆装滚动监听或可见卡片 ResizeObserver', () => {
+  const observed = new Map<Element, ResizeObserverCallback>();
+  const observeSpy = vi.fn((target: Element) => {
+    observed.set(target, () => {});
+  });
+  const unobserveSpy = vi.fn((target: Element) => {
+    observed.delete(target);
+  });
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe(target: Element) {
+      observeSpy(target);
+      if (target.classList.contains('chain-masonry')) {
+        this.callback([{ target, contentRect: { width: 1000 } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
+      }
+    }
+    unobserve(target: Element) { unobserveSpy(target); }
+    disconnect() {}
+  });
+
+  const baseItems = Array.from({ length: 80 }, (_, index) => `k-${index}`);
+  const addScrollSpy = vi.spyOn(HTMLElement.prototype, 'addEventListener');
+  const removeScrollSpy = vi.spyOn(HTMLElement.prototype, 'removeEventListener');
+  const { container, rerender } = render(
+    <div data-scroll className="workspace-scroll-viewport" style={{ overflowY: 'auto' }}>
+      <ShortestColumnMasonry
+        items={baseItems}
+        columns={4}
+        getItemKey={getItemKey}
+        estimateItemHeight={() => 300}
+        renderItem={item => <article data-card={item}>{item}</article>}
+      />
+    </div>,
+  );
+  const scroll = container.querySelector<HTMLElement>('[data-scroll]')!;
+  Object.defineProperty(scroll, 'clientHeight', { configurable: true, get: () => 800 });
+  act(() => scroll.dispatchEvent(new Event('scroll')));
+  flushFrames();
+
+  const initialScrollAdds = addScrollSpy.mock.calls.filter(([type]) => type === 'scroll').length;
+  addScrollSpy.mockClear();
+  removeScrollSpy.mockClear();
+  observeSpy.mockClear();
+  unobserveSpy.mockClear();
+
+  // 1) 新建引用但返回完全相同高度的 estimateItemHeight：零监听/观察器拆装
+  rerender(
+    <div data-scroll className="workspace-scroll-viewport" style={{ overflowY: 'auto' }}>
+      <ShortestColumnMasonry
+        items={baseItems}
+        columns={4}
+        getItemKey={getItemKey}
+        estimateItemHeight={() => 300}
+        renderItem={item => <article data-card={item}>{item}</article>}
+      />
+    </div>,
+  );
+  // 2) 尾部追加新条目：不重新注册 scroll listener，也不卸载原有可见卡片 ResizeObserver
+  rerender(
+    <div data-scroll className="workspace-scroll-viewport" style={{ overflowY: 'auto' }}>
+      <ShortestColumnMasonry
+        items={[...baseItems, 'k-80', 'k-81']}
+        columns={4}
+        getItemKey={getItemKey}
+        estimateItemHeight={() => 300}
+        renderItem={item => <article data-card={item}>{item}</article>}
+      />
+    </div>,
+  );
+
+  expect(initialScrollAdds).toBeGreaterThanOrEqual(1);
+  expect(addScrollSpy.mock.calls.filter(([type]) => type === 'scroll')).toHaveLength(0);
+  expect(removeScrollSpy.mock.calls.filter(([type]) => type === 'scroll')).toHaveLength(0);
+  expect(unobserveSpy).not.toHaveBeenCalled();
+});

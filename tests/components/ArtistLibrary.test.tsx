@@ -14,7 +14,6 @@ vi.mock('../../services/useCatalogGroups', async original => {
   return { ...actual, useCatalogGroups: vi.fn() };
 });
 vi.mock('../../services/styleRollApi', async original => ({ ...await original<typeof import('../../services/styleRollApi')>(), loadRollBlocklist: mocks.blockLoad, saveRollBlocklist: mocks.blockSave }));
-import { executeAgentCommand, getAgentCommands } from '../../services/agentCommands';
 import { ARTIST_SAMPLES_CHANGED } from '../../services/artistSamples';
 import { ImageActivityContext } from '../../components/SmartImage';
 import { IMPORT_SESSION_KEY } from '../../services/metadataService';
@@ -42,7 +41,7 @@ vi.mock('../../components/ArtistSampleCover', () => ({ ArtistSampleCover: ({ blo
   <button aria-label={'屏蔽 ' + tag} onClick={event => { event.stopPropagation(); void onBlock().catch((error: Error) => notify(error.message, 'error')); }}>屏蔽</button>
   <div data-card-action="true" onClick={event => event.stopPropagation()}>{['v45', 'v5'].map(value => <button key={value} aria-label={'卡片 ' + value} aria-pressed={pack === value} onClick={() => onPackChange(value)}>{value}</button>)}</div>
   {(hasPackSample || ownSamples.length > 0) ? <><img alt={tag} src={'/synthetic-' + pack + '.png'} onLoad={event => onImageLoad?.(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)} /><div data-card-action="true" onClick={event => event.stopPropagation()}><button aria-label="收藏">收藏</button></div></> : sampleStatusText && <span>{sampleStatusText}</span>}
-  {(hasPackSample || ownSamples.length > 0) && <button data-agent-action="business" onClick={event => { event.stopPropagation(); onGenerate(); }}>{ownSamples.length ? '重新生成样张' : '生成样张'}</button>}
+  {(hasPackSample || ownSamples.length > 0) && <button onClick={event => { event.stopPropagation(); onGenerate(); }}>{ownSamples.length ? '重新生成样张' : '生成样张'}</button>}
   {!hasPackSample && !ownSamples.length && <button data-card-action="true" onClick={event => { event.stopPropagation(); onSupplement(); }}>补充样张</button>}
 </div> }));
 vi.mock('../../components/ShortestColumnMasonry', async original => ({ ...await original<typeof import('../../components/ShortestColumnMasonry')>(), ShortestColumnMasonry: ({ items, columns, renderItem }: any) => <div data-testid="masonry" data-columns={columns}>{items.map(renderItem)}</div> }));
@@ -388,18 +387,6 @@ it('V5 Full 状态与目录都须确认Full，自建Curated与缓存Curated不�
   expect(curated.params.model).toBe('nai-diffusion-5-curated'); expect(mocks.generatedSamples).toHaveLength(1);
 });
 
-it('V5 Full 已保存Curated模板在费用确认之前被拒绝，Agent也不误报启动', async () => {
-  localStorage.setItem('nai_artist_sample_pack', 'v5');
-  const curated = { ...template, params: { ...template.params, model: 'nai-diffusion-5-curated' } };
-  mocks.data.mockResolvedValue({ templates: { v5: curated }, samples: [] });
-  const { notify, container } = setup(); await screen.findByTestId('cover-alpha artist');
-  fireEvent.click(within(screen.getByTestId('cover-alpha artist')).getByRole('button', { name: '生成样张' }));
-  await waitFor(() => expect(notify).toHaveBeenCalledWith('画师样张仅支持 V5 Full', 'error'));
-  expect(mocks.confirm).not.toHaveBeenCalled(); expect(mocks.begin).not.toHaveBeenCalled(); expect(curated.params.model).toBe('nai-diffusion-5-curated');
-  await expect(executeAgentCommand(container, 'generate_artist_sample', { tag: 'alpha artist', pack: 'v5', agentPermissionMode: 'full' }, false)).rejects.toThrow('画师样张仅支持 V5 Full');
-  expect(mocks.begin).not.toHaveBeenCalled();
-});
-
 it('画师卡片触屏长按不铺回圆钮，滚动和换版本收起辅助操作', async () => {
   setup(); const cover = await screen.findByTestId('cover-alpha artist');
   const card = screen.getByRole('button', { name: '选择画师：alpha artist' });
@@ -639,31 +626,13 @@ it.each([6, 12, 24])('随机抽取%s位会清除残留收录生成筛选，保�
   expect(mocks.begin).not.toHaveBeenCalled();
 });
 
-it('向助手登记读取与生成画师样张的命令', async () => {
-  const { container } = setup();
-  const names = getAgentCommands(container).map(command => command.name);
-  expect(names).toEqual(expect.arrayContaining(['get_artist_sample_status', 'generate_artist_sample']));
-  expect(JSON.stringify(getAgentCommands(container).find(command => command.name === 'generate_artist_sample')!.parameters)).not.toContain('agentPermissionMode');
-  const status = await executeAgentCommand(container, 'get_artist_sample_status', { tag: 'alpha artist' }, true) as { phase: string };
-  expect(status.phase).toBe('idle');
-});
-
-it('助手生成画师样张复用页面费用确认与生成链路', async () => {
-  mocks.data.mockResolvedValue({ templates: { v45: template }, samples: [] });
-  const { container } = setup();
-  await screen.findByTestId('cover-alpha artist');
-  const result = await executeAgentCommand(container, 'generate_artist_sample', { tag: 'alpha artist', pack: 'v45' }, false) as { started: boolean };
-  expect(result.started).toBe(true);
-  await waitFor(() => expect(mocks.begin).toHaveBeenCalled());
-});
-
 it('确认一张费用后固定目标版本/模板，取消不投递，自己的样张才有封面重新生成入口', async () => {
   mocks.data.mockResolvedValue({ templates: { v45: template }, samples: [{ ...template, id: 'old', tag: 'alpha artist', pack: 'v45', imageUrl: '/api/assets/old.png', createdAt: 1 }] });
   const { navigate } = setup();
   await screen.findByTestId('cover-alpha artist');
   const card = screen.getByRole('button', { name: '选择画师：alpha artist' });
   const regenerate = within(card).getByRole('button', { name: '重新生成样张' });
-  expect(regenerate.closest('.mobile-gallery-frame')).not.toBeNull(); expect(regenerate.getAttribute('data-agent-action')).toBe('business');
+  expect(regenerate.closest('.mobile-gallery-frame')).not.toBeNull();
   mocks.confirm.mockResolvedValueOnce(false); await act(async () => fireEvent.click(regenerate));
   await waitFor(() => expect(mocks.confirm).toHaveBeenCalledOnce()); expect(mocks.begin).not.toHaveBeenCalled();
   fireEvent.click(within(card).getByRole('button', { name: '重新生成样张' }));

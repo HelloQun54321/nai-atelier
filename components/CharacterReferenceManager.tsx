@@ -786,7 +786,7 @@ export const CharacterReferenceManager: React.FC<Props> = ({
                     return (
                       <div
                         key={`${slot.assetId}-${index}`}
-                        data-agent-object={`精准参考 ${index + 1}：${slot.assetName || slot.assetId}`}
+
                         className={`rounded-xl border p-2.5 transition-colors ${
                           unsupportedCostume
                             ? 'border-amber-300/80 bg-amber-50/40 dark:border-amber-800/70 dark:bg-amber-950/20'

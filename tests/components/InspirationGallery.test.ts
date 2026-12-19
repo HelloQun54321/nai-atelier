@@ -6,7 +6,6 @@ import { act, cleanup, fireEvent, render, screen, within, waitFor } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InspirationGallery } from '../../components/InspirationGallery';
 import { InspirationDetail } from '../../components/inspiration/InspirationDetail';
-import { readAgentPage } from '../../services/agentWorkspace';
 import { Inspiration, User } from '../../types';
 import { db } from '../../services/dbService';
 import { copySharedImage } from '../../services/imageSharing';
@@ -431,7 +430,7 @@ it.each(['v45', 'v5'])('%s图包收藏列表与详情预览裁边按实际比例
   fireEvent.click(within(card).getByRole('button', { name: '复制图片' }));
   await waitFor(() => expect(copySharedImage).toHaveBeenLastCalledWith(item.imageUrl, false));
   fireEvent.click(image.closest('button')!);
-  const detail = container.querySelector<HTMLElement>('[data-agent-page-scope="detail"]')!;
+  const detail = container.querySelector<HTMLElement>('aside.aitag-detail-panel--open')!;
   expect(within(detail).getByRole('img', { name: item.title }).getAttribute('src')).toBe(buildMediaUrl(item.imageUrl, 'thumb-960', 'artist-sample-padding-v2'));
   fireEvent.click(within(detail).getByRole('button', { name: '复制图片' }));
   await waitFor(() => expect(copySharedImage).toHaveBeenLastCalledWith(item.imageUrl, false));
@@ -527,7 +526,7 @@ it.each([390, 1280])('宽度 %s：接近底部自动连续展开超过三批收�
   await waitFor(() => expect(view.container.querySelectorAll('article')).toHaveLength(185), { timeout: 15000 });
   expect(screen.queryByRole('button', { name: /^加载更多/ })).toBeNull();
   fireEvent.click(screen.getByRole('img', { name: '连续收藏 184' }));
-  expect(view.container.querySelector('[data-agent-page-scope="detail"]')).toBeTruthy();
+  expect(view.container.querySelector('aside.aitag-detail-panel--open')).toBeTruthy();
   expect(db.getAllInspirations).not.toHaveBeenCalled();
 });
 
@@ -624,7 +623,7 @@ it('新建的 0 页标签立即进入详情、批量添加及手动收录选择�
   expect(db.bulkUpdateInspirations).not.toHaveBeenCalled(); expect(db.updateInspiration).not.toHaveBeenCalled();
   fireEvent.click(within(manager).getByRole('button', { name: '关闭' }));
   fireEvent.click(within(view.container).getByText(mockInspirations[0].title).closest('article')!.querySelector('img')!.closest('button')!);
-  const detail = document.querySelector<HTMLElement>('[data-agent-page-scope="detail"]')!;
+  const detail = document.querySelector<HTMLElement>('aside.aitag-detail-panel--open')!;
   fireEvent.click(within(detail).getByRole('button', { name: '添加标签' }));
   fireEvent.click(within(detail).getByRole('button', { name: '选择已有标签' }));
   fireEvent.click(within(screen.getByRole('dialog', { name: '选择已有标签' })).getByRole('button', { name: '#构图分类' }));
@@ -680,10 +679,10 @@ it('收藏卡片右上复制图片不选择或打开详情，详情图片保持�
   expect(within(card).queryByRole('button', { name: '选择收藏' })).toBeNull();
   fireEvent.click(copy);
   await waitFor(() => expect(copySharedImage).toHaveBeenLastCalledWith(mockInspirations[0].imageUrl, false));
-  expect(document.querySelector('[data-agent-page-scope="detail"]')).toBeNull();
+  expect(document.querySelector('aside.aitag-detail-panel--open')).toBeNull();
   expect(within(card).queryByRole('button', { name: '选择收藏' })).toBeNull();
   fireEvent.click(within(card).getByRole('img').closest('button')!);
-  const detail = document.querySelector<HTMLElement>('[data-agent-page-scope="detail"]')!;
+  const detail = document.querySelector<HTMLElement>('aside.aitag-detail-panel--open')!;
   const detailCopy = within(detail).getByRole('button', { name: '复制图片' });
   expect(detailCopy.closest('section')!.classList.contains('press-reveal-surface')).toBe(true);
   expect(detailCopy.closest('.image-card-actions')!.className).toContain('absolute right-2 top-2');
@@ -1048,17 +1047,6 @@ it.each([390, 1280])('宽度 %s 的收藏夹使用标题加号和同色文件夹
   fireEvent.click(create);
   expect(screen.getByRole('dialog', { name: '新建收藏夹' })).toBeTruthy();
   expect(db.updateInspirationBoard).not.toHaveBeenCalled();
-});
-
-it('实际新建收藏夹窗口和颜色选择可被 Agent 读取', async () => {
-  render(React.createElement(InspirationGallery, { currentUser: mockUser, inspirationsData: mockInspirations, onRefresh: vi.fn(), notify: vi.fn() }));
-  fireEvent.click(await screen.findByRole('button', { name: /新建收藏夹/ }));
-  const name = screen.getByRole('textbox', { name: '名称' });
-  expect(name.getAttribute('placeholder')).toBe('例如：电影感光影'); expect(name.hasAttribute('maxlength')).toBe(false);
-  expect(document.activeElement).toBe(name);
-  const page = readAgentPage({ limit: 20 }); expect(page.title).toBe('新建收藏夹');
-  expect(page.controls.some(item => item.label.includes('名称') || item.role === 'input')).toBe(true);
-  expect(page.controls.filter(item => item.pressed !== undefined)).not.toHaveLength(0);
 });
 
 it('手机管理当前收藏夹可修改名称与颜色，编辑焦点正确，关闭后回到原分类面板', async () => {
@@ -1741,7 +1729,7 @@ it.each([390, 1280])('宽度 %s：作品组只显示一张首图卡片，点开�
   expect(within(panel).queryAllByRole('button', { name: '收藏' })).toHaveLength(0);
   expect(within(panel).getAllByRole('button', { name: '修改收藏标题' })).toHaveLength(3);
   expect(within(panel).getAllByRole('textbox', { name: '提示词' }).map(input => (input as HTMLTextAreaElement).value)).toEqual(['prompt-0', 'prompt-1', 'prompt-2']);
-  expect(document.querySelector('[data-agent-page-title^="收藏详情"]')).toBeNull();
+  expect(document.querySelector('aside.aitag-detail-panel--open')).toBeNull();
   expect(document.querySelector('.ui-modal-enter')).toBeNull();
   rerender(React.createElement(InspirationGallery, { currentUser: mockUser, inspirationsData: [...groupedImages.map(image => image.id === 'group-1' ? { ...image, archived: true } : image), mockInspirations[0]], onRefresh: vi.fn(async () => {}), notify: vi.fn() }));
   expect(within(panel).getAllByRole('img')).toHaveLength(2);

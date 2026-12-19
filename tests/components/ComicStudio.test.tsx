@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * [INPUT]: 挂载漫画工作台，通过助手页面桥与界面发送操作。
+ * [INPUT]: 挂载漫画工作台，通过客户端命令桥与界面发送操作。
  * [OUTPUT]: 验证分镜、嵌字、气泡样式、底图预览、智能排版、撤销与切页。
  * [POS]: 检查工作台与助手共享的草稿状态。
  * [PROTOCOL]: Update this header on change, then check CLAUDE.md
@@ -17,9 +17,8 @@ import * as comicExporter from '../../services/comic/comicExporter';
 import * as generationSeries from '../../services/generationSeries';
 import * as naiKeyPool from '../../services/naiKeyPool';
 import * as naiService from '../../services/naiService';
-import { operateAgentPage, readAgentPage } from '../../services/agentWorkspace';
 import { promptAgentService } from '../../services/promptAgent';
-import { executeAgentCommand, getAgentCommands } from '../../services/agentCommands';
+import { executeAgentClientOperation, executeAgentCommand, getAgentCommands } from '../../services/agentCommands';
 import type { PromptChain } from '../../types';
 
 const mockChains: PromptChain[] = [
@@ -86,13 +85,13 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
     vi.spyOn(comicBookshelfService, 'saveBook').mockImplementation(async book => ({ book, syncedToServer: true }));
     renderStudio();
-    const read = () => executeAgentCommand(document.body, 'read_comic_page', {}, true) as Promise<{
+    const read = () => executeAgentCommand('read_comic_page', {}, true) as Promise<{
       bookId: string; pageId: string; pageNumber: number; texts: { text: string }[];
     }>;
-    const go = (args: Record<string, unknown>) => operateAgentPage({
-      action: 'command', command: 'switch_comic_page', snapshotId: readAgentPage().snapshotId, permissionMode: 'read_only', args,
+    const go = (args: Record<string, unknown>) => executeAgentClientOperation({
+      action: 'command', command: 'switch_comic_page', permissionMode: 'read_only', args,
     });
-    const letter = (pageId: string, text: string) => executeAgentCommand(document.body, 'apply_comic_layout', {
+    const letter = (pageId: string, text: string) => executeAgentCommand('apply_comic_layout', {
       pageId, items: [{ kind: 'text', x: 0.5, y: 0.5, text }],
     }, false);
     const first = await read();
@@ -118,21 +117,21 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
   it('lets either assistant session switch templates and address the same prompt editors by panel ID', async () => {
     vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
     renderStudio();
-    const read = () => executeAgentCommand(document.body, 'read_comic_page', { templates: true }, true) as Promise<{
+    const read = () => executeAgentCommand('read_comic_page', { templates: true }, true) as Promise<{
       pageId: string; creationMode: string; templates: { id: string }[]; panels: { id: string }[];
     }>;
     const { pageId, templates } = await read();
     expect(templates).toContainEqual(expect.objectContaining({ id: 'two-horizontal' }));
-    const apply = (args: Record<string, unknown>) => executeAgentCommand(document.body, 'apply_comic_template', { pageId, ...args }, false);
-    const edit = (args: Record<string, unknown>, readOnly = false) => executeAgentCommand(document.body, 'edit_comic_panel', { pageId, ...args }, readOnly);
+    const apply = (args: Record<string, unknown>) => executeAgentCommand('apply_comic_template', { pageId, ...args }, false);
+    const edit = (args: Record<string, unknown>, readOnly = false) => executeAgentCommand('edit_comic_panel', { pageId, ...args }, readOnly);
     await apply({ templateId: 'two-horizontal', mode: 'manual' });
     const { panels } = await read();
     expect(panels).toHaveLength(2);
     for (const [index, agentSessionId, prompt] of [[0, 'first', 'rain'], [1, 'second', 'sun']] as const) {
-      const page = readAgentPage();
-      expect(page.commands?.some(cmd => cmd.name === 'edit_comic_panel')).toBe(true);
-      const receipt = await operateAgentPage({
-        action: 'command', command: 'edit_comic_panel', agentSessionId, snapshotId: page.snapshotId,
+      const commands = getAgentCommands();
+      expect(commands.some(cmd => cmd.name === 'edit_comic_panel')).toBe(true);
+      const receipt = await executeAgentClientOperation({
+        action: 'command', command: 'edit_comic_panel', agentSessionId,
         args: { pageId, mode: 'manual', panelId: panels[index].id, prompt },
       });
       expect(receipt.result).toMatchObject({ pageId, mode: 'manual', panelId: panels[index].id, updated: ['prompt'] });
@@ -155,11 +154,11 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
   it('助手只读观察无字底图，按人脸框排版，整批撤销不丢台词', async () => {
     vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
     renderStudio();
-    const read = () => executeAgentCommand(document.body, 'read_comic_page', {}, true) as Promise<{
+    const read = () => executeAgentCommand('read_comic_page', {}, true) as Promise<{
       pageId: string; bubbles: { id: string; text: string; x: number; y: number }[];
     }>;
     const { pageId } = await read();
-    await executeAgentCommand(document.body, 'apply_comic_layout', { pageId, items: [
+    await executeAgentCommand('apply_comic_layout', { pageId, items: [
       { kind: 'bubble', x: 0.48, y: 0.13, text: '一' }, { kind: 'bubble', x: 0.52, y: 0.13, text: '二' },
       { kind: 'text', x: 0.45, y: 0.85, text: '砰' },
     ] }, false);
@@ -170,7 +169,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     try {
       vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValueOnce({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
       vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/jpeg;base64,YQ==');
-      const preview = await executeAgentCommand(document.body, 'inspect_comic_canvas', { hideLettering: true }, true);
+      const preview = await executeAgentCommand('inspect_comic_canvas', { hideLettering: true }, true);
       expect(preview).toMatchObject({ canvas: { pageId, hideLettering: true } });
       expect(render.mock.calls[0][0]).toMatchObject({ bubbles: [], texts: [] });
       expect(close).toHaveBeenCalledOnce();
@@ -178,10 +177,10 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     } finally { vi.unstubAllGlobals(); }
     const args = { pageId, ids: bubbles.map(b => b.id), avoid: [{ x: 0.4, y: 0.02, width: 0.2, height: 0.24 }] };
     const command = 'layout_comic_bubbles';
-    await expect(executeAgentCommand(document.body, command, args, true)).rejects.toThrow('只读');
-    const page = readAgentPage();
-    expect(page.commands?.some(cmd => cmd.name === command)).toBe(true);
-    const receipt = await operateAgentPage({ action: 'command', command, snapshotId: page.snapshotId, args });
+    await expect(executeAgentCommand(command, args, true)).rejects.toThrow('只读');
+    const commands = getAgentCommands();
+    expect(commands.some(cmd => cmd.name === command)).toBe(true);
+    const receipt = await executeAgentClientOperation({ action: 'command', command, args });
     expect(receipt.result).toMatchObject({ pageId, ids: args.ids, avoidCount: 1 });
     const moved = (await read()).bubbles;
     expect(moved.map(b => b.text)).toEqual(['一', '二']);
@@ -193,11 +192,11 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
   it('助手按 ID 批量改气泡样式，拒绝只读和过期操作，整批一次撤销', async () => {
     vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
     renderStudio();
-    const read = () => executeAgentCommand(document.body, 'read_comic_page', {}, true) as Promise<{
+    const read = () => executeAgentCommand('read_comic_page', {}, true) as Promise<{
       pageId: string; bubbles: { id: string; text: string }[];
     }>;
     const { pageId } = await read();
-    await executeAgentCommand(document.body, 'apply_comic_layout', {
+    await executeAgentCommand('apply_comic_layout', {
       pageId, items: ['甲', '乙', '丙'].map((text, i) => ({ kind: 'bubble', text, x: 0.2 + i * 0.3, y: 0.3 })),
     }, false);
     const { bubbles } = await read();
@@ -205,11 +204,11 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     const style = { shape: 'shout', fillColor: '#FFF0CC', strokeColor: '#662211', strokeWidth: 5, textColor: '#aa2200', width: 0.32, height: 0.22, fontSize: 32 };
     const command = 'style_comic_bubbles';
     const args = { pageId, ids, style };
-    await expect(executeAgentCommand(document.body, command, args, true)).rejects.toThrow('只读');
-    await expect(executeAgentCommand(document.body, command, { ...args, pageId: 'old' }, false)).rejects.toThrow('切换');
-    const page = readAgentPage();
-    expect(page.commands?.find(item => item.name === command)?.parameters.style).toMatchObject({ shape: expect.stringContaining('shout') });
-    const receipt = await operateAgentPage({ action: 'command', command, snapshotId: page.snapshotId, args });
+    await expect(executeAgentCommand(command, args, true)).rejects.toThrow('只读');
+    await expect(executeAgentCommand(command, { ...args, pageId: 'old' }, false)).rejects.toThrow('切换');
+    const commands = getAgentCommands();
+    expect(commands.find(item => item.name === command)?.parameters.style).toMatchObject({ shape: expect.stringContaining('shout') });
+    const receipt = await executeAgentClientOperation({ action: 'command', command, args });
     expect(receipt.result).toEqual({ pageId, ids });
     expect((await read()).bubbles).toEqual([{ ...bubbles[0], ...style }, bubbles[1], { ...bubbles[2], ...style }]);
     fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '撤销' }));
@@ -220,7 +219,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
     renderStudio();
     const command = (name: string, args = {}, readOnly = false) =>
-      executeAgentCommand(document.body, name, args, readOnly);
+      executeAgentCommand(name, args, readOnly);
     const read = async () => await command('read_comic_page', {}, true) as {
       pageId: string; texts: { id: string; x: number; y: number; text: string }[];
     };
@@ -254,8 +253,8 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     } as ReturnType<typeof generationSeries.beginGenerationSeries>);
     renderStudio();
     const args = { requestId: 'first', pageId: draft.id, agentPermissionMode: 'full', items: [{ kind: 'bubble', x: 0.2, y: 0.3, text: '你好' }] };
-    const start = () => executeAgentCommand(document.body, 'generate_and_letter_comic', args, false);
-    const read = () => executeAgentCommand(document.body, 'read_comic_page', {}, true);
+    const start = () => executeAgentCommand('generate_and_letter_comic', args, false);
+    const read = () => executeAgentCommand('read_comic_page', {}, true);
     await start();
     await waitFor(async () => expect(await read()).toMatchObject({ hasGeneratedImage: true, generation: { state: 'succeeded' }, bubbles: [{ text: '你好', x: 0.2, y: 0.3 }] }));
     await start();
@@ -358,7 +357,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     const plan = vi.spyOn(promptAgentService, 'planComicStoryboard').mockResolvedValue(response);
     const generate = vi.spyOn(generationSeries, 'beginGenerationSeries');
     renderStudio();
-    const run = (args: Record<string, unknown>, readOnly = false) => executeAgentCommand(document.body, 'plan_comic_storyboard', args, readOnly);
+    const run = (args: Record<string, unknown>, readOnly = false) => executeAgentCommand('plan_comic_storyboard', args, readOnly);
     const args = { storyPrompt: '山中阵雨', templateId: 'two-horizontal', operationId: 's/test' };
     await expect(run(args, true)).rejects.toThrow('只读');
     await expect(run({ ...args, targetPanelCount: 4 })).rejects.toThrow('不一致');
@@ -373,11 +372,11 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     let finish!: (value: typeof response) => void;
     plan.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     const controller = new AbortController();
-    const cancelled = executeAgentCommand(document.body, 'plan_comic_storyboard', { storyPrompt: '取消' }, false, controller.signal);
+    const cancelled = executeAgentCommand('plan_comic_storyboard', { storyPrompt: '取消' }, false, controller.signal);
     controller.abort();
     finish(response);
     await expect(cancelled).rejects.toThrow();
-    expect(await executeAgentCommand(document.body, 'read_comic_page', {}, true)).toMatchObject({ story: '山中阵雨' });
+    expect(await executeAgentCommand('read_comic_page', {}, true)).toMatchObject({ story: '山中阵雨' });
 
     plan.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     const pending = run({ storyPrompt: '旧页', targetPanelCount: 3 });
@@ -385,7 +384,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(within(screen.getByLabelText('作品组漫画列表')).getByRole('button', { name: /新建一页/ }));
     finish(response);
     await expect(pending).rejects.toThrow('未写入');
-    expect(await executeAgentCommand(document.body, 'read_comic_page', {}, true)).toMatchObject({ story: '' });
+    expect(await executeAgentCommand('read_comic_page', {}, true)).toMatchObject({ story: '' });
     expect(generate).not.toHaveBeenCalled();
   });
 
@@ -659,15 +658,13 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
 
   it('exposes clickable anchor switchers and structured comic anchor commands for the AI assistant', async () => {
     renderStudio();
-    const appScope = document.querySelector<HTMLElement>('[data-agent-view="comic"]');
-    expect(appScope).toBeTruthy();
 
-    const commandNames = getAgentCommands(appScope).map(cmd => cmd.name);
+    const commandNames = getAgentCommands().map(cmd => cmd.name);
     expect(commandNames).toEqual(expect.arrayContaining(['list_comic_anchors', 'add_comic_anchor', 'update_comic_anchor']));
 
     // 通过结构化命令直接添加角色锚点 1 与 2，并分别切回编辑（手动逐格模式）
-    await executeAgentCommand(appScope, 'add_comic_anchor', { kind: 'character', label: '主角甲', prompt: '1boy, black hair', x: 0.3, y: 0.5 }, false);
-    await executeAgentCommand(appScope, 'add_comic_anchor', { kind: 'character', label: '女主乙', prompt: '1girl, silver hair', x: 0.7, y: 0.5 }, false);
+    await executeAgentCommand('add_comic_anchor', { kind: 'character', label: '主角甲', prompt: '1boy, black hair', x: 0.3, y: 0.5 }, false);
+    await executeAgentCommand('add_comic_anchor', { kind: 'character', label: '女主乙', prompt: '1girl, silver hair', x: 0.7, y: 0.5 }, false);
 
     const switch1 = await screen.findByRole('button', { name: '切换到锚点 1：主角甲' });
     const switch2 = await screen.findByRole('button', { name: '切换到锚点 2：女主乙' });
@@ -678,8 +675,8 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(switch1.getAttribute('aria-expanded')).toBe('true');
     expect(switch2.getAttribute('aria-expanded')).toBe('false');
 
-    await executeAgentCommand(appScope, 'update_comic_anchor', { index: 2, prompt: '1girl, silver hair, smiling' }, false);
-    const listed = await executeAgentCommand(appScope, 'list_comic_anchors', {}, true) as { anchors: Array<{ index: number; label: string; prompt: string; selected: boolean }> };
+    await executeAgentCommand('update_comic_anchor', { index: 2, prompt: '1girl, silver hair, smiling' }, false);
+    const listed = await executeAgentCommand('list_comic_anchors', {}, true) as { anchors: Array<{ index: number; label: string; prompt: string; selected: boolean }> };
     expect(listed.anchors).toHaveLength(2);
     expect(listed.anchors[1]).toMatchObject({ index: 2, label: '女主乙', prompt: '1girl, silver hair, smiling', selected: true });
     await waitFor(() => {
@@ -688,8 +685,8 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
 
     // 切到 AI 整页模式同样支持结构化添加、切换与按序号更新锚点
     fireEvent.click(screen.getByRole('button', { name: 'AI 整页' }));
-    await executeAgentCommand(appScope, 'add_comic_anchor', { kind: 'character', label: '整页角色一', prompt: '1girl, red scarf' }, false);
-    await executeAgentCommand(appScope, 'add_comic_anchor', { kind: 'character', label: '整页角色二', prompt: '1boy, glasses' }, false);
+    await executeAgentCommand('add_comic_anchor', { kind: 'character', label: '整页角色一', prompt: '1girl, red scarf' }, false);
+    await executeAgentCommand('add_comic_anchor', { kind: 'character', label: '整页角色二', prompt: '1boy, glasses' }, false);
     const aiSwitch1 = await screen.findByRole('button', { name: '切换到锚点 1：整页角色一' });
     fireEvent.click(aiSwitch1);
     expect(aiSwitch1.getAttribute('aria-expanded')).toBe('true');

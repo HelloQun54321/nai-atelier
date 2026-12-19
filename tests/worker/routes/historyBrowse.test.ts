@@ -172,4 +172,31 @@ describe('历史浏览查询（隔离 SQLite，无真实资产）', () => {
     expect(statements.some(sql => /GROUP BY/i.test(sql))).toBe(true);
     expect(afterLink.sources.some(item => item.id === 'fresh-chain' && item.name === '新归并风格')).toBe(true);
   });
+
+  it('GET /api/inspirations 全量读取支持 ETag / If-None-Match 304 且在新增/更新后立即失效', async () => {
+    sqlite.exec('DELETE FROM inspirations');
+    sqlite.prepare('INSERT INTO inspirations (id, user_id, title, image_url, prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run('insp-1', 'owner', '灵感一', '/api/assets/1.png', 'sky', 100, 100);
+    const callInspirations = (ifNoneMatch?: string) => {
+      const url = new URL('http://localhost/api/inspirations');
+      const headers = ifNoneMatch ? { 'If-None-Match': ifNoneMatch } : undefined;
+      return handleHistoryRoute({ request: new Request(url, { headers }), url, path: url.pathname, method: 'GET', db, currentUser: { id: 'owner', role: 'admin' }, env: { BUCKET: bucket } } as unknown as RouteContext);
+    };
+    const first = (await callInspirations())!;
+    expect(first.status).toBe(200);
+    const etag = first.headers.get('ETag')!;
+    expect(etag).toMatch(/^W\/"inspirations-/);
+    expect(await first.json()).toHaveLength(1);
+
+    statements.length = 0;
+    const hit = (await callInspirations(etag))!;
+    expect(hit.status).toBe(304);
+    expect(statements).toHaveLength(1);
+    expect(statements[0]).toContain('COUNT(*)');
+
+    sqlite.prepare('UPDATE inspirations SET updated_at = 200, title = ? WHERE id = ?').run('灵感一改', 'insp-1');
+    const afterUpdate = (await callInspirations(etag))!;
+    expect(afterUpdate.status).toBe(200);
+    expect(afterUpdate.headers.get('ETag')).not.toBe(etag);
+    expect((await afterUpdate.json())[0].title).toBe('灵感一改');
+  });
 });

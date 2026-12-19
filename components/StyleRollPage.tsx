@@ -34,7 +34,6 @@ import { IMPORT_SESSION_KEY } from '../services/metadataService';
 import { createUuid } from '../services/id';
 import { useAlertDialog, useConfirmDialog } from './ConfirmDialog';
 import { useNaiChannelMode } from '../services/naiChannel';
-import { useAgentCommand } from '../services/agentCommands';
 import { EmptyState, IconButton, PageSpinner, ToolbarButton, ToolbarSearch, WorkspaceChrome, WorkspaceToolbar } from './DesignSystem';
 import { ToolbarPopover, TOOLBAR_FIELD_CLASS } from './ToolbarPopover';
 import { SelectionActionMenu } from './SelectionActionMenu';
@@ -433,12 +432,44 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   useEffect(() => { if (active && experimentId) void refreshHistory(experimentId); }, [active, experimentId, refreshHistory]);
   useEffect(() => localHistory.subscribe(() => { if (selectedExperimentRef.current) void refreshHistory(selectedExperimentRef.current); }), [refreshHistory]);
   useEffect(() => {
+    const isSameSession = (prev: GenerationSeriesSession | null, next: GenerationSeriesSession | null, includeLive: boolean) => {
+      if (prev === next) return true;
+      if (!prev || !next) return false;
+      const sameIdentity = prev.scope === next.scope
+        && prev.token === next.token
+        && prev.key === next.key
+        && prev.state === next.state
+        && prev.stopped === next.stopped
+        && prev.queued === next.queued;
+      if (!includeLive) return sameIdentity;
+      return sameIdentity
+        && prev.stage === next.stage
+        && prev.steps === next.steps
+        && prev.count === next.count
+        && prev.previewVersion === next.previewVersion
+        && prev.preview?.image === next.preview?.image
+        && prev.preview?.step === next.preview?.step
+        && prev.progress.current === next.progress.current
+        && prev.progress.total === next.progress.total
+        && prev.progress.stopping === next.progress.stopping
+        && prev.progress.position === next.progress.position
+        && prev.historyIds.length === next.historyIds.length
+        && prev.cloudQueueTaskId === next.cloudQueueTaskId
+        && prev.connectionError === next.connectionError
+        && prev.accountingFailed === next.accountingFailed
+        && prev.accountingError === next.accountingError
+        && prev.cleanupError === next.cleanupError
+        && prev.awaiting?.cost === next.awaiting?.cost
+        && prev.awaiting?.completedCount === next.awaiting?.completedCount
+        && prev.awaiting?.requestedCount === next.awaiting?.requestedCount;
+    };
     const update = () => {
-      const found = experiments.map(item => getGenerationSeriesSession(rollSourceId(item.id))).find(Boolean);
-      setSession(found ? { ...found } : null);
+      const found = experiments.map(item => getGenerationSeriesSession(rollSourceId(item.id))).find(Boolean) ?? null;
+      // 后台保活时只跟踪会话启停与状态，忽略流式预览帧；切回前台再同步完整快照。
+      setSession(prev => (isSameSession(prev, found, active) ? prev : (found ? { ...found } : null)));
     };
     update(); return subscribeGenerationSeries(update);
-  }, [experiments]);
+  }, [active, experiments]);
   // 重新打开页面先接回可恢复会话：任务还在就恢复小框，服务已重启则留下中断记录。
   useEffect(() => { if (active) void restoreGenerationSeriesSessions(); }, [active]);
 
@@ -1079,102 +1110,10 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
         </div>;
       })}</div>
     </div>
-    {!selectedImage && <ToolbarButton data-agent-action="business" tone="primary" className="!h-11 w-full" disabled={busy || loading || preparing || Boolean(session) || historyLoading || !historyReady || selected.archived} onClick={() => void generate()}>{preparing ? <LoaderCircle className="animate-spin" /> : <ImagePlus />}{t('生成图片')} · {costLabel}</ToolbarButton>}
+    {!selectedImage && <ToolbarButton tone="primary" className="!h-11 w-full" disabled={busy || loading || preparing || Boolean(session) || historyLoading || !historyReady || selected.archived} onClick={() => void generate()}>{preparing ? <LoaderCircle className="animate-spin" /> : <ImagePlus />}{t('生成图片')} · {costLabel}</ToolbarButton>}
     {!historyLoading && !historyReady && <p className="text-xs text-amber-600 dark:text-amber-400">{t('历史暂不可用，请重新加载后再生成。')}</p>}
   </div> : null;
 
-  useAgentCommand({
-    name: 'get_roll_state', label: '读取 Roll 串状态', description: '读取当前 Roll 串记录、当前轮、候选出图与保存状态、生成会话。', parameters: { type: 'object', properties: {} }, readOnly: true, scope: () => rootRef.current,
-    execute: () => ({
-      experiment: experiment ? { id: experiment.id, name: experiment.name, archived: experiment.archived === true, rounds: experiment.rounds.length } : null,
-      round: round ? { id: round.id, candidateIds: round.candidateIds, closedAt: round.closedAt || null } : null,
-      candidates: experiment ? experiment.candidates.map(candidate => ({
-        id: candidate.id, tags: candidate.tags, archived: candidate.archived === true,
-        savedChainId: candidate.savedChainId || '', hasImage: images.has(candidate.id), favorite: collectionSettled ? favoriteIds.has(candidate.id) : null,
-      })) : [],
-      session: session ? { scope: session.scope, state: session.state, queued: session.queued, progress: session.progress, awaiting: session.awaiting || null } : null,
-      library: { count: library.length, loading: libraryLoading, error: libraryError, sampledOnly, effectiveCount: effectiveLibrary.length, sampledReady: sampledTags !== null },
-      count, rules: roundRules, pinnedArtists, chainArtistSource,
-      series: (() => { const series = getRollSeries(); return { running: series.running, experimentId: series.experimentId, rounds: series.rounds, maxRounds: series.maxRounds, stopAtPercent: series.stopAtPercent, stopAtPoints: series.stopAtPoints, stopReason: series.stopReason, stopLabel: series.stopReason ? ROLL_SERIES_STOP_LABELS[series.stopReason] : '', lastError: series.lastError, roundInFlight: series.inFlight, opusPercent: seriesOpusPercent, points: seriesAccountPoints }; })(),
-    }),
-  });
-  useAgentCommand({
-    name: 'run_roll_round', label: '发起 Roll 一轮', description: '按当前规则抽取候选并保存；generate 为真时按权限直接生成或等待页面费用确认。', parameters: { type: 'object', properties: { count: { type: 'number' }, generate: { type: 'boolean' }, sampledOnly: { type: 'boolean' } } }, scope: () => rootRef.current,
-    execute: async args => {
-      if (session || generatingRef.current) throw new Error('已有图片正在生成，请先等待或取消');
-      if (getRollSeries().running) throw new Error('连续 Roll 正在进行，请先停止');
-      if (args.generate !== false && !readRollApiKey()) throw new Error('请先在全局设置中配置 NovelAI API Key');
-      if (args.generate !== false && experiment && (!historyReady || historyLoading)) throw new Error('历史暂不可用，请重新加载后再生成');
-      const requested = Math.max(1, Math.min(24, Math.floor(Number(args.count) || count)));
-      if (!continuousGenerationEnabled && requested > 1) throw new Error('连续生成已关闭，本次只能生成 1 张');
-      const useSamples = typeof args.sampledOnly === 'boolean' ? args.sampledOnly : sampledOnly;
-      const { saved, created, candidates } = await createRound(requested, useSamples);
-      if (args.generate !== false) void generate(candidates, saved, { skipConfirmation: args.agentPermissionMode === 'full' });
-      return { experimentId: saved.id, roundId: created.id, candidateIds: created.candidateIds, generationStarted: args.generate !== false, note: args.generate !== false ? '已发起生成；费用确认由页面处理，进度用 get_generation_status 读取。' : '候选已抽取并保存，尚未消耗 Anlas。' };
-    },
-  });
-  useAgentCommand({
-    name: 'run_roll_series', label: '连续 Roll 串', description: '让当前 Roll 记录连续 Roll：每轮抽取并生成，等本批结束后进入下一轮，直到 Opus 额度降到 stopAtPercent（默认 5）、点数降到 stopAtPoints（默认 0）或达到 maxRounds。任何一轮失败、取消、未确认费用、记录容量将满、切换记录或页面关闭都会立即停止且不重试；循环只在 Roll 页面打开期间运行，刷新后不续跑。调用立即返回；用 get_roll_state 的 series 读取进度与 stopReason，传 stop 立即停止。', parameters: { type: 'object', properties: { maxRounds: { type: 'number' }, stopAtPercent: { type: 'number' }, stopAtPoints: { type: 'number' }, count: { type: 'number' }, stop: { type: 'boolean' } } }, scope: () => rootRef.current,
-    execute: args => {
-      if (args.stop === true) {
-        stopRollSeries('user_stop');
-        const series = getRollSeries();
-        return { running: series.running, rounds: series.rounds, stopReason: series.stopReason };
-      }
-      if (!experiment) throw new Error('先选择要连续 Roll 的画风记录');
-      if (getRollSeries().running) throw new Error('连续 Roll 已在进行，请先停止');
-      if (session || generatingRef.current) throw new Error('已有图片正在生成，请先等待或取消');
-      if (!continuousGenerationEnabled) throw new Error('连续生成已关闭，无法连续 Roll');
-      if (!readRollApiKey()) throw new Error('请先在全局设置中配置 NovelAI API Key');
-      const requested = Number(args.count);
-      const roundSize = Number.isFinite(requested) ? Math.max(1, Math.min(24, Math.floor(requested))) : count;
-      if (rollSeriesWouldOverflow(experiment, roundSize)) throw new Error(ROLL_SERIES_STOP_LABELS.record_full);
-      if (roundSize !== count) setCount(roundSize);
-      const series = startRollSeries({
-        experimentId: experiment.id,
-        maxRounds: Math.max(1, Math.min(5000, Math.floor(Number(args.maxRounds) || 500))),
-        stopAtPercent: Math.max(0, Math.min(100, Number.isFinite(Number(args.stopAtPercent)) ? Number(args.stopAtPercent) : 5)),
-        stopAtPoints: Math.max(0, Math.floor(Number(args.stopAtPoints) || 0)),
-        // 完全访问沿用已授权的费用；标准权限每轮仍走页面费用确认，未确认即停。
-        skipConfirmation: args.agentPermissionMode === 'full',
-      });
-      return { running: true, experimentId: experiment.id, maxRounds: series.maxRounds, stopAtPercent: series.stopAtPercent, stopAtPoints: series.stopAtPoints, opusPercent: seriesOpusPercent, points: seriesAccountPoints, note: '已在 Roll 页面启动连续 Roll，每轮结束自动进入下一轮；任何失败都会停止，请用 get_roll_state 核对 stopReason。' };
-    },
-  });
-  useAgentCommand({
-    name: 'generate_roll_pending', label: '补齐 Roll 候选', description: '为当前轮未出图的候选发起生成，最多 24 张。', parameters: { type: 'object', properties: { ids: { type: 'array', items: { type: 'string' } } } }, scope: () => rootRef.current,
-    execute: async args => {
-      if (!experiment || !historyReady || historyLoading || session || generatingRef.current) throw new Error('当前不能发起生成，请先读取状态');
-      const ids = Array.isArray(args.ids) ? args.ids.map(value => String(value)).slice(0, 24) : undefined;
-      const pending = rollPendingCandidates(experiment, images, ids).slice(0, 24);
-      if (!continuousGenerationEnabled && pending.length > 1) throw new Error('连续生成已关闭，本次只能生成 1 张');
-      if (!pending.length) return { generationStarted: false, ids: [], note: '没有待生成候选。' };
-      let source = experiment;
-      if (ids || !round || round.closedAt) source = await store({ ...experiment, rounds: [...experiment.rounds.map(item => item.id === round?.id && !item.closedAt ? { ...item, closedAt: Date.now() } : item), { id: createUuid(), candidateIds: pending.map(candidate => candidate.id), createdAt: Date.now() }] });
-      setSelectedId(''); setSelecting(false); setSelectedIds(new Set());
-      void generate(pending, source, { skipConfirmation: args.agentPermissionMode === 'full' });
-      return { experimentId: source.id, ids: pending.map(candidate => candidate.id), generationStarted: true };
-    },
-  });
-  useAgentCommand({
-    name: 'save_roll_candidate', label: '保存 Roll 候选为风格串', description: '把已出图的候选保存为风格串；candidateIds 省略时保存当前选中候选，单次最多 8 个。', parameters: { type: 'object', properties: { candidateIds: { type: 'array', items: { type: 'string' } } } }, scope: () => rootRef.current,
-    execute: async args => {
-      if (!experiment) throw new Error('当前没有 Roll 串记录');
-      if (busyRef.current || loadingRef.current) throw new Error(t('正在保存，请稍候'));
-      const ids = Array.isArray(args.candidateIds) && args.candidateIds.length ? args.candidateIds.map(value => String(value)).slice(0, 8) : selectedId ? [selectedId] : [];
-      if (!ids.length) throw new Error('请选择要保存的候选');
-      busyRef.current = true; setBusy(true);
-      try {
-      let current = experiment; const saved = [];
-      for (const id of ids) {
-        if (!images.has(id)) throw new Error(`候选 ${id} 还没有生成图片，无法保存`);
-        current = await persistCandidate(current, id);
-        saved.push({ candidateId: id, chainId: current.candidates.find(candidate => candidate.id === id)?.savedChainId || '' });
-      }
-      return { saved };
-      } finally { busyRef.current = false; if (mounted.current) setBusy(false); }
-    },
-  });
   const roundPending = experiment ? rollPendingCandidates(experiment, images) : [];
   // 流式预览跟随本轮第一张还没出图的候选；保存后自然移到下一张。
   const previewCandidateId = round && !round.closedAt ? round.candidateIds.find(id => !images.has(id)) : undefined;
@@ -1335,7 +1274,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
           ) : (
             <ToolbarButton className="max-md:hidden xl:min-w-[92px]" aria-label={t('批量选择候选')} title={t('多选')} disabled={frozen || !experiment || !visible.length} onClick={() => { setSelectedId(''); setSelecting(true); setSelectedIds(new Set()); }}><ListChecks /><span className="toolbar-responsive-label hidden xl:inline">{t('多选')}</span></ToolbarButton>
           )}
-          <ToolbarButton aria-label={t(experiment ? '再 Roll 一轮' : '开始 Roll')} title={t('本轮将生成 {0} 张，点击后确认费用', [count])} data-agent-action="business" tone="primary" disabled={!canStart} className="mobile-touch !px-2.5 font-bold shadow-sm transition-transform active:scale-95 md:!px-3" onClick={() => runRound()}><Dice5 className="h-4 w-4" /><span className="toolbar-responsive-label hidden md:inline">{t(experiment ? '再 Roll 一轮' : '开始 Roll')}</span></ToolbarButton>
+          <ToolbarButton aria-label={t(experiment ? '再 Roll 一轮' : '开始 Roll')} title={t('本轮将生成 {0} 张，点击后确认费用', [count])} tone="primary" disabled={!canStart} className="mobile-touch !px-2.5 font-bold shadow-sm transition-transform active:scale-95 md:!px-3" onClick={() => runRound()}><Dice5 className="h-4 w-4" /><span className="toolbar-responsive-label hidden md:inline">{t(experiment ? '再 Roll 一轮' : '开始 Roll')}</span></ToolbarButton>
           <div className="flex flex-none items-center max-md:hidden">
           <ToolbarPopover label={t('设置')} title={t('设置')} icon={<Settings2 />} iconOnly iconTone="ghost" disabled={frozen || working} width={360} open={settingsOpen} onOpenChange={open => { setSettingsOpen(open); if (open) void loadQueueInterval(); else { setPrefsExpanded(false); setDiversityExpanded(false); setIntervalExpanded(false); setPruneExpanded(false); } }}>
             {close => {

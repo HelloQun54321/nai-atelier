@@ -217,7 +217,7 @@ export const ImageEditCanvas: React.FC<ImageEditCanvasProps> = ({
     <CanvasLayer fullscreen={isFullscreen}>
     <div
       role={isFullscreen ? 'dialog' : undefined}
-      data-agent-command-scope={isFullscreen ? agentCommandScope : undefined}
+
       aria-modal={isFullscreen ? true : undefined}
       aria-label={isFullscreen ? t("全屏大画板精修") : undefined}
       className={

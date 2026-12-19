@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CloudQueueButton, CloudQueueStatus, InlineCloudQueueStatus } from '../../components/CloudQueueStatus';
+import { CloudQueueButton, InlineCloudQueueStatus } from '../../components/CloudQueueStatus';
 import { emitCloudQueueStatus, getCloudQueuePreferences } from '../../services/cloudQueue';
 
 beforeEach(() => {
@@ -16,7 +16,6 @@ afterEach(() => { cleanup(); emitCloudQueueStatus(null); vi.unstubAllGlobals(); 
 describe('公共队列数量展示', () => {
   for (const { name, renderStatus } of [
     { name: '行内状态', renderStatus: () => renderToStaticMarkup(createElement(InlineCloudQueueStatus)) },
-    { name: '全局状态', renderStatus: () => renderToStaticMarkup(createElement(CloudQueueStatus)) },
   ]) {
     it.each([
       ['preparing', '准备生成…'], ['joining', '加入队列中…'], ['ready', '即将生成…'],

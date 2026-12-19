@@ -34,7 +34,7 @@ test('每工具改写先留旧稿，备份失败不发布；异常任务仍可�
   await assert.rejects(call('update_prompts', { basePrompt: 'must not publish' }), /backup/);
   assert.deepEqual(value, previous); assert.equal(events.length, count);
   service.savePromptVersion = save;
-  assert.equal((await call('list_prompt_versions')).total, 3);
+  assert.equal((await call('manage_prompt_versions', { action: 'list' })).total, 3);
   await service.saveMessages(session.id, [{ role: 'user', content: 'failed synthetic task' }]);
   assert.equal((await service.readSession(session.id)).promptVersions.length, 3);
 }));
@@ -49,13 +49,13 @@ test('会话隔离、无固定裁剪、长正文分页及并发消息改名编�
   await restored.init();
   const call = toolsFor(restored, draft(), a.id), other = toolsFor(restored, draft(), b.id);
   const all = []; let offset = 0;
-  do { const page = await call('list_prompt_versions', { offset, limit: 20 }); all.push(...page.items); offset = page.nextOffset; } while (offset !== null);
+  do { const page = await call('manage_prompt_versions', { action: 'list', offset, limit: 20 }); all.push(...page.items); offset = page.nextOffset; } while (offset !== null);
   assert.equal(all.length, 41); assert.equal(new Set(all.map(item => item.id)).size, 41);
   let json = ''; offset = 0;
-  do { const page = await call('read_prompt_version', { id: all[0].id, offset }); json += page.text; offset = page.nextOffset; } while (offset !== null);
+  do { const page = await call('manage_prompt_versions', { action: 'read', id: all[0].id, offset }); json += page.text; offset = page.nextOffset; } while (offset !== null);
   assert.equal(JSON.parse(json).content.basePrompt, original.basePrompt);
-  assert.equal((await other('list_prompt_versions')).total, 0);
-  await assert.rejects(other('read_prompt_version', { id: all[0].id }), /本对话/);
+  assert.equal((await other('manage_prompt_versions', { action: 'list' })).total, 0);
+  await assert.rejects(other('manage_prompt_versions', { action: 'read', id: all[0].id }), /本对话/);
   const beforeClear = await restored.readSession(a.id);
   await restored.resetSession(a.id); assert.equal((await restored.listPromptVersions(a.id)).total, 0);
   await restored.writeSession(a.id, beforeClear); assert.equal((await restored.listPromptVersions(a.id)).total, 0);
@@ -70,17 +70,17 @@ test('恢复前保存当前版，手改/错目标/只读拒绝且恢复仍静默
   const call = toolsFor(service, value, session.id);
   await call('update_prompts', { basePrompt: 'edited' });
   const old = (await service.listPromptVersions(session.id)).items[0];
-  await call('restore_prompt_version', { id: old.id });
+  await call('manage_prompt_versions', { action: 'restore', id: old.id });
   assert.equal(value.basePrompt, 'original'); assert.equal(value.params.steps, 28); assert.equal(value.params.characters[0].x, .2);
   assert.equal((await service.listPromptVersions(session.id)).total, 2);
-  const result = await call('restore_prompt_version', { id: old.id });
+  const result = await call('manage_prompt_versions', { action: 'restore', id: old.id });
   assert.ok(result.tagTranslations.missingTags.includes('original'));
   value.basePrompt = 'manual unknown';
-  await assert.rejects(call('restore_prompt_version', { id: old.id, force: true }), /手改/);
-  value.target.chainId = 'other'; await assert.rejects(call('restore_prompt_version', { id: old.id }), /作品/);
+  await assert.rejects(call('manage_prompt_versions', { action: 'restore', id: old.id, force: true }), /手改/);
+  value.target.chainId = 'other'; await assert.rejects(call('manage_prompt_versions', { action: 'restore', id: old.id }), /作品/);
   service.config.permissionMode = 'read_only';
-  await call('list_prompt_versions'); await call('read_prompt_version', { id: old.id });
-  await assert.rejects(call('restore_prompt_version', { id: old.id }), /只读/);
+  await call('manage_prompt_versions', { action: 'list' }); await call('manage_prompt_versions', { action: 'read', id: old.id });
+  await assert.rejects(call('manage_prompt_versions', { action: 'restore', id: old.id }), /只读/);
 }));
 
 test('资产两入口写前保存，条件冲突不重试，恢复仅提示词并保留当前参数', () => isolated(async service => {
@@ -96,14 +96,14 @@ test('资产两入口写前保存，条件冲突不重试，恢复仅提示词�
     return { success: true, updatedAt: current.updatedAt };
   } };
   const call = toolsFor(service, draft(), session.id, project);
-  await call('update_chain', { id: 'asset', basePrompt: 'asset new' });
+  await call('manage_library_catalog', { action: 'update_chain', id: 'asset', basePrompt: 'asset new' });
   const old = (await service.listPromptVersions(session.id)).items[0];
   current.params.steps = 35;
-  await call('restore_prompt_version', { id: old.id });
+  await call('manage_prompt_versions', { action: 'restore', id: old.id });
   assert.equal(current.basePrompt, 'asset old'); assert.equal(current.params.steps, 35); assert.equal(writes.at(-1).previewImage, undefined);
   current.type = 'appearance';
   conflict = true; const before = writes.length;
-  await assert.rejects(call('update_prompt_library_item', { id: 'asset', prompt: 'failed update' }), /CAS/);
+  await assert.rejects(call('manage_prompt_library', { action: 'update', id: 'asset', prompt: 'failed update' }), /CAS/);
   assert.equal(writes.length, before + 1); assert.equal(current.basePrompt, 'asset old');
   assert.equal((await service.listPromptVersions(session.id)).total, 3);
 }));
@@ -117,9 +117,9 @@ test('重复浏览前置原稿去重，计划结果不能冒充真实已应用�
   assert.equal(version.afterFingerprint, undefined); assert.ok(version.plannedFingerprint);
   const working = await service.savePromptVersion(session.id, { draft: original, afterDraft: planned, source: 'working' });
   const call = toolsFor(service, structuredClone(planned), session.id);
-  await assert.rejects(call('restore_prompt_version', { id: working.id }), /手改/);
+  await assert.rejects(call('manage_prompt_versions', { action: 'restore', id: working.id }), /手改/);
   await service.finishPromptVersion(session.id, working.id, planned);
-  await call('restore_prompt_version', { id: working.id });
+  await call('manage_prompt_versions', { action: 'restore', id: working.id });
 }));
 
 test('真实应用回执取已存raw原稿，保存伴随正文修改的旧分栏清理', () => isolated(async service => {
@@ -147,7 +147,8 @@ test('保存旧稿期间手改优先，页面恢复命令不能绕过业务版�
   const call = toolsFor(service, value, session.id, {}, events);
   await assert.rejects(call('update_prompts', { basePrompt: 'outdated planned' }), /已变化/);
   assert.equal(value.basePrompt, 'manual during backup'); assert.equal(events.length, 0);
-  await assert.rejects(call('operate_current_page', { action: 'command', command: 'restore_prompt_version', args: { content: { basePrompt: 'fake' }, versionId: 'fake' } }), /业务工具/);
+  const tools = service.createTools(value, {}, event => events.push(event), { agentSessionId: session.id });
+  assert.equal(tools.some(item => item.name === 'operate_current_page'), false);
 }));
 
 test('资产写后按Worker真实规范化回读记版本与补译，回读失败不重放或伪登记', () => isolated(async service => {
@@ -161,12 +162,12 @@ test('资产写后按Worker真实规范化回读记版本与补译，回读失�
     return { success: true, updatedAt: current.updatedAt };
   } };
   const call = toolsFor(service, draft(), session.id, project);
-  const result = await call('update_chain', { id: 'asset', basePrompt: 'new' });
+  const result = await call('manage_library_catalog', { action: 'update_chain', id: 'asset', basePrompt: 'new' });
   assert.ok(result.tagTranslations.missingTags.includes('worker normalized negative'));
   assert.equal((await service.readSession(session.id)).promptVersions[0].afterFingerprint, service.promptVersionFingerprint(current));
   const priorRequest = project.requestJson;
   const broken = toolsFor(service, draft(), session.id, { requestJson: async (path, options) => { const value = await priorRequest(path, options); if (options) readsFail = true; return value; } });
-  const failedRead = await broken('update_prompt_library_item', { id: 'asset', prompt: 'another' });
+  const failedRead = await broken('manage_prompt_library', { action: 'update', id: 'asset', prompt: 'another' });
   assert.equal(failedRead.ok, true); assert.equal(failedRead.verified, false); assert.equal(failedRead.versionRecorded, false);
   assert.equal(writes, 2); assert.equal((await service.readSession(session.id)).promptVersions.at(-1).afterFingerprint, undefined);
 }));
@@ -179,13 +180,13 @@ test('工作稿恢复回执失败仍按实际暂存成功报告，不伪报失�
   const finish = service.finishPromptVersion;
   service.finishPromptVersion = async () => { throw new Error('synthetic receipt failure'); };
   const tools = service.createTools(value, {}, event => events.push(event), { agentSessionId: session.id });
-  const restored = await tools.find(item => item.name === 'restore_prompt_version').execute('test', { id: old.id });
+  const restored = await tools.find(item => item.name === 'manage_prompt_versions').execute('test', { action: 'restore', id: old.id });
   assert.equal(value.basePrompt, 'original');
   assert.ok(restored.content.some(item => item.type === 'text' && JSON.parse(item.text).versionRecorded === false));
   service.finishPromptVersion = finish;
   const save = service.savePromptVersion.bind(service);
   service.savePromptVersion = async (...args) => { const saved = await save(...args); value.basePrompt = 'manual during restore'; return saved; };
   const count = events.length;
-  await assert.rejects(call('restore_prompt_version', { id: old.id }), /已变化/);
+  await assert.rejects(call('manage_prompt_versions', { action: 'restore', id: old.id }), /已变化/);
   assert.equal(value.basePrompt, 'manual during restore'); assert.equal(events.length, count);
 }));
