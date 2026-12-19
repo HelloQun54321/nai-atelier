@@ -13,7 +13,7 @@ import { createPortal } from 'react-dom';
 import { BookOpen, Check, Copy, CopyPlus, FlaskConical, Folder, FolderCog, Heart, ImageOff, ImagePlus, ListChecks, Pencil, Plus, RefreshCw, Tags, Trash2 } from 'lucide-react';
 import type { PromptChain } from '../types';
 import { t, useLanguage } from '../services/i18n';
-import { FRAGMENT_LABELS, getPromptCardBadges, getPromptEntryCopyText, isPromptLibraryCharacterProjection, parsePromptLibraryTags, projectCustomCharacterAsCombination, promptLibraryEntryLabel, type PromptFragmentKind } from '../services/promptLibraryEntries';
+import { getPromptCardBadges, getPromptEntryCopyText, isPromptLibraryCharacterProjection, parsePromptLibraryTags, projectCustomCharacterAsCombination, promptLibraryEntryLabel } from '../services/promptLibraryEntries';
 import { filterPromptBrowseEntries, normalizeBrowseText, promptBrowseEntries, promptBrowseSummary, type PromptBrowseScope } from '../services/promptLibraryBrowse';
 import { EmptyState, IconButton, PageSpinner, ToolbarButton, ToolbarSearch } from './DesignSystem';
 import { LibraryDialog, PromptLibraryReadStatus, usePromptLibrary, type PromptLibraryReadState } from './PromptLibraryAccess';
@@ -22,17 +22,16 @@ import { ToolbarOverflowMenu } from './ToolbarOverflowMenu';
 import { SelectionActionMenu } from './SelectionActionMenu';
 import { ToolbarCountBadge } from './ToolbarCountBadge';
 import { PromptLibraryCard, PromptLibraryGallery } from './PromptLibraryCard';
-import { ViewableImage } from './ImageLightbox';
 import { useGallerySelectionAnchor } from './useGallerySelectionAnchor';
 import { ImageActivityContext } from './SmartImage';
-import { DetailImageStage, DetailSidePanel } from './DetailPanel';
+import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { useMobileHistoryLayer } from './MobileUI';
-import { bilingualOf, contentRead } from '../services/contentRoll';
-import { PromptLibraryTagEditor } from './PromptLibraryTagEditor';
+import { bilingualOf } from '../services/contentRoll';
+import { PromptLibraryCombinationDetail } from './PromptLibraryCombinationDetail';
+import { PromptCombinationComposerDialog } from './PromptCombinationComposerDialog';
 import { CollectionTagInput } from './inspiration/CollectionControls';
 import { promptLibraryCategoryNames } from '../services/promptLibraryCategories';
 import { getCustomChainTags } from '../services/chainTags';
-import { ImageShareOverlay } from './ImageShareActions';
 import { createDefaultPromptLibraryTree, getPromptLibraryDirectoryPath, getPromptLibraryEntryDirectoryIds, isPromptLibraryFragmentEntry, LEGACY_PROMPT_LIBRARY_DIRECTORY_IDS, selectPromptLibraryDirectoryEntries, type PromptLibraryTreeState } from '../services/promptLibraryTree.mjs';
 import { PROMPT_LIBRARY_ENTRY_DRAG_TYPE, type PromptLibraryDirectorySelection } from './PromptLibraryDirectoryNavigation';
 import { DirectoryTreeChecklist } from './DirectoryTreeChecklist';
@@ -115,10 +114,15 @@ export interface PromptLibraryBrowserProps extends PromptLibraryReadState {
   onCapture?: () => void;
   onExtract?: () => void;
   onUpdateTags?: (chain: PromptChain, tags: string[]) => Promise<void>;
+  onRenameChain?: (chain: PromptChain, nextName: string) => Promise<void> | void;
+  onSaveCombination?: (data: Partial<PromptChain>, editingId?: string) => Promise<string | void>;
+  tagAssistEnabled?: boolean;
   onSelectingChange?: (selecting: boolean) => void;
+  onScopeChange?: (scope: 'items' | 'saved') => void;
   onActiveDirectoryIdsChange?: (directoryIds: string[]) => void;
   registerCoverSettingsOpener?: (opener: (() => void) | null) => void;
   registerSelectionStarter?: (starter: (() => void) | null, available?: boolean) => void;
+  registerCombinationComposerOpener?: (opener: (() => void) | null) => void;
   categoryNames?: string[];
   categoryTree?: PromptLibraryCategoryTreeState;
   categoriesBusy?: boolean;
@@ -296,10 +300,15 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
   onClearCover,
   onCapture,
   onUpdateTags,
+  onRenameChain,
+  onSaveCombination,
+  tagAssistEnabled = true,
   onSelectingChange,
+  onScopeChange,
   onActiveDirectoryIdsChange,
   registerCoverSettingsOpener,
   registerSelectionStarter,
+  registerCombinationComposerOpener,
   categoryNames = [],
   categoryTree: suppliedCategoryTree,
   categoriesBusy,
@@ -352,6 +361,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
   const setTags = (next: string[] | ((previous: string[]) => string[])) => setScopeTags(previous => ({ ...previous, [tagScope]: typeof next === 'function' ? next(previous[tagScope]) : next }));
 
   const [selectedId, setSelectedId] = useState('');
+  const [composerState, setComposerState] = useState<{ open: boolean; chain: PromptChain | null }>({ open: false, chain: null });
   const [selecting, setSelecting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -540,7 +550,6 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
 
   const combinationTags = useMemo(() => categoryTree.nodes.map(node => node.name), [categoryTree]);
   const selected = entries.find(entry => entry.chain.id === selectedId);
-  const selectedRead = selected?.section === 'saved' ? contentRead((selected.chain.params as unknown as Record<string, unknown>)?._rollContentSnapshot) : null;
   // 所选条目被删除（含详情页溢出菜单删除）且列表刷新后，同步清空 selectedId，避免残留选中态影响列数与聚焦淡出。
   useEffect(() => {
     if (selectedId && !chainsLoading && !entries.some(entry => entry.chain.id === selectedId)) {
@@ -607,10 +616,36 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
   }, [toolbarSlot]);
 
   useEffect(() => { onSelectingChange?.(selecting); }, [selecting, onSelectingChange]);
+  useEffect(() => { onScopeChange?.(memory.scope === 'saved' ? 'saved' : 'items'); }, [memory.scope, onScopeChange]);
   useEffect(() => {
     if (!onActiveDirectoryIdsChange) return;
     onActiveDirectoryIdsChange(memory.scope === 'items' && !memory.allDirectories && !memory.unclassified ? memory.directoryIds : []);
   }, [memory.scope, memory.allDirectories, memory.unclassified, memory.directoryIds, onActiveDirectoryIdsChange]);
+
+  const openNewCombinationComposer = useCallback(() => {
+    setComposerState({ open: true, chain: null });
+  }, []);
+
+  useEffect(() => {
+    registerCombinationComposerOpener?.(onSaveCombination ? openNewCombinationComposer : null);
+    return () => registerCombinationComposerOpener?.(null);
+  }, [registerCombinationComposerOpener, onSaveCombination, openNewCombinationComposer]);
+
+  const handleOpenFragmentFromCombination = useCallback((fragmentId: string) => {
+    const target = entries.find(item => item.chain.id === fragmentId && item.section === 'items');
+    if (!target) {
+      notify(t('原片段已不存在'), 'error');
+      return;
+    }
+    setQuery('');
+    setCoverFilter('all');
+    setMemory(previous => {
+      const next = { ...previous, scope: 'items' as const, directoryIds: [], allDirectories: true, unclassified: false, favorites: false, purposes: [], purposeStatus: 'all' as const };
+      try { localStorage.setItem(MEMORY_KEY, JSON.stringify(next)); } catch { /* 本端存储受限时仍可切换。 */ }
+      return next;
+    });
+    setSelectedId(target.chain.id);
+  }, [entries, notify]);
 
   useEffect(() => {
     registerCoverSettingsOpener?.(coverActions.openCoverSettings);
@@ -931,7 +966,13 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
       <IconButton
         label="编辑"
         tone="ghost"
-        onClick={() => onOpen(selected.chain)}
+        onClick={() => {
+          if (selected.section === 'saved' && !isPromptLibraryCharacterProjection(selected.chain) && onSaveCombination) {
+            setComposerState({ open: true, chain: selected.chain });
+            return;
+          }
+          onOpen(selected.chain);
+        }}
       >
         <Pencil />
       </IconButton>
@@ -1451,10 +1492,15 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
             <EmptyState
               className="py-20"
               icon={<BookOpen className="h-8 w-8" aria-hidden="true" />}
-              title={t(entries.length ? '没有匹配的提示词' : '提示词库还是空的')}
+              title={t(entries.length ? (memory.scope === 'saved' ? '还没有组合' : '没有匹配的提示词') : '提示词库还是空的')}
               action={
                 emptyFiltersActive ? (
                   <ToolbarButton onClick={resetAllFilters}>{t('清除筛选')}</ToolbarButton>
+                ) : memory.scope === 'saved' && onSaveCombination ? (
+                  <ToolbarButton tone="primary" onClick={openNewCombinationComposer}>
+                    <Plus />
+                    <span>{t('新建组合')}</span>
+                  </ToolbarButton>
                 ) : !entries.length && onCapture ? (
                   <ToolbarButton tone="primary" onClick={onCapture}>
                     <Plus />
@@ -1473,108 +1519,42 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
             onUse: () => { void handleUseEntry(selected.chain); },
           })
         ) : (
-          <DetailSidePanel
-            open
-            title={selected.chain.name || selected.summary.slice(0, 48) || t('未命名')}
-            sensitiveTitle
-            subInfo={promptLibraryEntryLabel(selected.chain, directories)}
+          <PromptLibraryCombinationDetail
+            chain={selected.chain}
+            allChains={chains}
+            directories={directories}
+            combinationTags={combinationTags}
+            categoryLabel={categoryLabel}
             headerActions={detailHeaderActions}
+            notify={notify}
             onClose={closeDetail}
-            onBack={closeDetail}
-          >
-            <div className="space-y-4">
-              {selected.chain.previewImage && (
-                <DetailImageStage pressResetKey={selected.chain.id}>
-                  <ViewableImage
-                    src={selected.chain.previewImage}
-                    alt={selected.chain.name}
-                    notify={notify}
-                    favorite={{ imageUrl: selected.chain.previewImage, title: selected.chain.name, sourceType: 'other', sourceId: selected.chain.id }}
-                    className="block h-auto max-h-[40vh] w-full object-contain"
-                  />
-                  <ImageShareOverlay
-                    imageUrl={selected.chain.previewImage}
-                    filename={selected.chain.name + '.png'}
-                    notify={notify}
-                    favorite={{ imageUrl: selected.chain.previewImage, title: selected.chain.name, sourceType: 'other', sourceId: selected.chain.id }}
-                  />
-                </DetailImageStage>
-              )}
-              {selected.section === 'saved' && onUpdateTags && !isPromptLibraryCharacterProjection(selected.chain) ? (
-                <div className="[&>section]:mt-0">
-                  <PromptLibraryTagEditor
-                    key={selected.chain.id}
-                    tags={getCustomChainTags(selected.chain.tags)}
-                    suggestions={combinationTags}
-                    suggestionLabel={categoryLabel}
-                    onSave={nextTags => onUpdateTags(selected.chain, nextTags)}
-                  />
-                </div>
-              ) : (() => {
-                const detailTags = isPromptLibraryCharacterProjection(selected.chain)
-                  ? getCustomChainTags(selected.chain.tags)
-                  : getEntryPurposes(selected.chain, directories).map(id => t(promptPurposeLabel(id)));
-                return detailTags.length > 0 ? (
-                  <div className="flex flex-wrap gap-1">
-                    {detailTags.map(tag => (
-                      <span key={tag} className="appearance-group rounded px-2 py-1 text-xs">{tag}</span>
-                    ))}
-                  </div>
-                ) : null;
-              })()}
-              {selectedRead?.ok ? (
-                <div className="space-y-2.5">
-                  {selectedRead.items.map(item => (
-                    <section key={item.itemId || `${item.scope}:${item.unitId}:${item.directoryPath.join('/')}`} className="appearance-group rounded-xl border border-gray-200/80 bg-gray-50/70 p-3 dark:border-gray-800 dark:bg-gray-900/60">
-                      <h3 className="text-xs font-semibold text-gray-500 dark:text-gray-400">
-                        {item.directoryPath.join(' / ') || item.directoryName || t(FRAGMENT_LABELS[item.unitId as PromptFragmentKind] || item.unitId)}
-                      </h3>
-                      <p className="mt-1 whitespace-pre-wrap break-words font-mono text-sm">{item.text}</p>
-                      {item.negative && <p className="mt-1.5 whitespace-pre-wrap break-words text-xs text-amber-700 dark:text-amber-300">{t('负面提示词')}：{item.negative}</p>}
-                      {item.constraintNotes && <p className="mt-1 whitespace-pre-wrap break-words text-xs text-gray-500">{item.constraintNotes}</p>}
-                    </section>
-                  ))}
-                  {selectedRead.roles.map(role => (
-                    <section key={role.key} className="appearance-group rounded-xl border border-gray-200/80 bg-gray-50/70 p-3 dark:border-gray-800 dark:bg-gray-900/60">
-                      <h3 className="text-sm font-semibold">{role.name}</h3>
-                      {Object.entries(role.sections).map(([kind, text]) => (
-                        <div key={kind} className="mt-2.5">
-                          <h4 className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t(FRAGMENT_LABELS[kind as PromptFragmentKind] || kind)}</h4>
-                          <p className="mt-1 whitespace-pre-wrap break-words font-mono text-sm">{text}</p>
-                          {role.negatives[kind]?.text && <p className="mt-1 whitespace-pre-wrap break-words text-xs text-amber-700 dark:text-amber-300">{t('负面提示词')}：{role.negatives[kind].text}</p>}
-                          {role.negatives[kind]?.note && <p className="mt-1 whitespace-pre-wrap break-words text-xs text-gray-500">{role.negatives[kind].note}</p>}
-                        </div>
-                      ))}
-                    </section>
-                  ))}
-                  {Object.entries(selectedRead.global).filter(([, field]) => field.provided).map(([kind, field]) => (
-                    <section key={kind} className="appearance-group rounded-xl border border-gray-200/80 bg-gray-50/70 p-3 dark:border-gray-800 dark:bg-gray-900/60">
-                      <h3 className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t(FRAGMENT_LABELS[kind as PromptFragmentKind] || kind)}</h3>
-                      <p className="mt-1 whitespace-pre-wrap break-words font-mono text-sm">{field.text}</p>
-                      {field.negative?.text && <p className="mt-1.5 whitespace-pre-wrap break-words text-xs text-amber-700 dark:text-amber-300">{t('负面提示词')}：{field.negative.text}</p>}
-                      {field.negative?.note && <p className="mt-1 whitespace-pre-wrap break-words text-xs text-gray-500">{field.negative.note}</p>}
-                    </section>
-                  ))}
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <h3 className="text-xs text-gray-500">{t('提示词原文')}</h3>
-                  <p className="whitespace-pre-wrap break-words font-mono text-sm">{selected.chain.basePrompt || t('还没有提示词')}</p>
-                  {bilingualOf(selected.chain) && <p className="whitespace-pre-wrap break-words text-sm text-gray-500">{bilingualOf(selected.chain)}</p>}
-                  {selected.chain.negativePrompt && (
-                    <div className="pt-2">
-                      <h3 className="text-xs text-gray-500">{t('负面提示词')}</h3>
-                      <p className="mt-2 whitespace-pre-wrap break-words font-mono text-sm">{selected.chain.negativePrompt}</p>
-                    </div>
-                  )}
-                </div>
-              )}
-              {selected.chain.description && <p className="whitespace-pre-wrap break-words text-sm text-gray-500">{selected.chain.description}</p>}
-            </div>
-          </DetailSidePanel>
+            onRename={onRenameChain}
+            onUpdateTags={onUpdateTags}
+            onOpenFragment={handleOpenFragmentFromCombination}
+          />
         ))}
       </div>
     </div>
+    {onSaveCombination && (
+      <ImagePreviewPortal>
+        <PromptCombinationComposerDialog
+          open={composerState.open}
+          initialChain={composerState.chain}
+          initialTags={composerState.chain ? undefined : (memory.scope === 'saved' && memory.combinationCategory && memory.combinationCategory !== PROMPT_LIBRARY_CHARACTER_ROOT ? [memory.combinationCategory] : [])}
+          fragments={libraryChains}
+          directories={directories}
+          categoryTree={categoryTree}
+          categoryNames={categoryNames}
+          categoryLabel={categoryLabel}
+          tagAssistEnabled={tagAssistEnabled}
+          onSave={onSaveCombination}
+          onSaved={savedId => {
+            if (savedId) setSelectedId(savedId);
+          }}
+          onClose={() => setComposerState({ open: false, chain: null })}
+        />
+      </ImagePreviewPortal>
+    )}
     {batchDirOpen && (
       <LibraryDialog title="设置文件夹" busy={bulkBusy} onClose={() => { if (!bulkBusy) setBatchDirOpen(false); }}>
         <p className="text-sm text-gray-500">{t('已选 {0} 条', [selectedEntries.length])}</p>

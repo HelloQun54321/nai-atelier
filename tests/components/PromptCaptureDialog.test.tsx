@@ -202,3 +202,29 @@ it('真实目录切换实时跟随目录继承并保持显式用途为空，手�
   fireEvent.click(screen.getByRole('button', { name: '保存片段' }));
   await waitFor(() => expect(onSave).toHaveBeenLastCalledWith('warm dusk', '', 'general', [], ['person-pose', 'environment-scene'], ['atmosphere']));
 });
+
+it('开启 allowCombination 后由用户显式选择存为片段或组合，存组合时隐藏用途并传组合文件夹', async () => {
+  const { createDefaultPromptLibraryTree } = await import('../../services/promptLibraryDirectories');
+  const directories = createDefaultPromptLibraryTree();
+  const onSave = vi.fn().mockResolvedValue('combo-raw');
+  render(
+    <PromptCaptureDialog
+      open
+      directories={directories}
+      allowCombination
+      combinationFolders={['夜景', '角色']}
+      initialCategory="general"
+      onSave={onSave}
+      onClose={vi.fn()}
+    />,
+  );
+  const select = screen.getByRole('combobox', { name: '分类' }) as HTMLSelectElement;
+  expect(select.value).toBe('fragment');
+  fireEvent.change(select, { target: { value: 'combination' } });
+  expect(screen.queryByText('用途 Tag')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '夜景' }));
+  fireEvent.change(screen.getByRole('textbox', { name: '提示词原文' }), { target: { value: '1girl, starry night, long dress' } });
+  fireEvent.change(screen.getByRole('textbox', { name: '名称（可选）' }), { target: { value: '星空长裙' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存组合' }));
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith('1girl, starry night, long dress', '星空长裙', 'combination', ['夜景'], undefined, []));
+});

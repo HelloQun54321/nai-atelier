@@ -22,7 +22,7 @@ import { inferPurposesFromDirectoryIds, LEGACY_PROMPT_LIBRARY_DIRECTORY_IDS, typ
 import { PromptLibraryDirectoryPicker } from './PromptLibraryDirectoryPicker';
 import { useConfirmDialog } from './ConfirmDialog';
 
-export function PromptCaptureDialog({ open, onClose, onSave, onSaved, initialText = '', initialName = '', initialCategory = '', initialTags = '', initialPurposes = [], editing = false, categoryDisabled = false, directories, initialDirectoryIds, directoriesError, reloadDirectories }: {
+export function PromptCaptureDialog({ open, onClose, onSave, onSaved, initialText = '', initialName = '', initialCategory = '', initialTags = '', initialPurposes = [], editing = false, categoryDisabled = false, directories, initialDirectoryIds, directoriesError, reloadDirectories, allowCombination = false, combinationFolders = [], combinationFolderLabel }: {
   open: boolean; onClose: () => void; onSave: (text: string, name: string, category: string, tags: string[], directoryIds?: string[], purposes?: PromptPurposeId[]) => Promise<string | void>;
   onSaved?: (id?: string) => void;
   initialText?: string; initialName?: string; initialCategory?: string; initialTags?: string; initialPurposes?: PromptPurposeId[];
@@ -32,6 +32,9 @@ export function PromptCaptureDialog({ open, onClose, onSave, onSaved, initialTex
   initialDirectoryIds?: string[];
   directoriesError?: string;
   reloadDirectories?: () => Promise<void>;
+  allowCombination?: boolean;
+  combinationFolders?: string[];
+  combinationFolderLabel?: (tag: string) => string;
 }) {
   const resolveInitialDirs = (dirs?: string[], cat = '') =>
     dirs || (cat && cat in LEGACY_PROMPT_LIBRARY_DIRECTORY_IDS ? [LEGACY_PROMPT_LIBRARY_DIRECTORY_IDS[cat as keyof typeof LEGACY_PROMPT_LIBRARY_DIRECTORY_IDS]] : []);
@@ -41,13 +44,15 @@ export function PromptCaptureDialog({ open, onClose, onSave, onSaved, initialTex
   const [category, setCategory] = useState(initialCategory);
   const [directoryIds, setDirectoryIds] = useState<string[]>(() => resolveInitialDirs(initialDirectoryIds, initialCategory));
   const [tags, setTags] = useState(initialTags);
+  const [comboTags, setComboTags] = useState<string[]>([]);
   const [purposes, setPurposes] = useState<PromptPurposeId[]>(() => normalizeInitialPurposes(initialPurposes));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const confirm = useConfirmDialog();
   const initialDraft = useRef({ text, name, category, tags, directoryIds, purposes });
   const closing = useRef(false);
-  const saveCategory = categoryDisabled ? '' : directories ? category ? 'general' : '' : category;
+  const isCombinationMode = Boolean(allowCombination && directories && !editing && !categoryDisabled && category === 'combination');
+  const saveCategory = categoryDisabled ? '' : isCombinationMode ? 'combination' : directories ? category ? 'general' : '' : category;
   const pending = useRef(false);
   const wasOpen = useRef(open);
   const lastInitial = useRef({ text: initialText, name: initialName, category: initialCategory, tags: initialTags, purposes: JSON.stringify(initialPurposes), directories: JSON.stringify(initialDirectoryIds) });
@@ -90,12 +95,25 @@ export function PromptCaptureDialog({ open, onClose, onSave, onSaved, initialTex
   }, [open, text, name, category, tags, directoryIds, purposes, onClose, dialog]);
   const save = async (keepOpen = false) => {
     if (pending.current || directoriesError) return false;
-    try { prepareCollectedPrompt(text, name, saveCategory); } catch (e) { setError(t((e as Error).message)); return false; }
+    if (isCombinationMode) {
+      if (!text.trim()) { setError(t('组合还没有内容')); return false; }
+    } else {
+      try { prepareCollectedPrompt(text, name, saveCategory); } catch (e) { setError(t((e as Error).message)); return false; }
+    }
     pending.current = true; setBusy(true); setError('');
     let id: string | void;
     try {
-      const parsedTags = [...new Set(tags.split(/[,，]/).map(value => value.trim()).filter(Boolean))];
-      id = await onSave(text, name, saveCategory, parsedTags, directories && saveCategory ? directoryIds : undefined, purposes);
+      const parsedTags = isCombinationMode
+        ? [...new Set(comboTags)]
+        : [...new Set(tags.split(/[,，]/).map(value => value.trim()).filter(Boolean))];
+      id = await onSave(
+        text,
+        name,
+        saveCategory,
+        parsedTags,
+        !isCombinationMode && directories && saveCategory ? directoryIds : undefined,
+        isCombinationMode ? [] : purposes,
+      );
     }
     catch (e) { setError(t(editing ? '保存失败：{0}' : '收录失败：{0}', [(e as Error).message])); return false; }
     finally { pending.current = false; setBusy(false); }
@@ -106,7 +124,7 @@ export function PromptCaptureDialog({ open, onClose, onSave, onSaved, initialTex
       setPurposes([]);
       return true;
     }
-    setCategory(initialCategory); setTags(''); setPurposes([]); onClose();
+    setCategory(initialCategory); setTags(''); setComboTags([]); setPurposes([]); onClose();
     return true;
   };
   if (!open) return null;
@@ -132,12 +150,47 @@ export function PromptCaptureDialog({ open, onClose, onSave, onSaved, initialTex
         }} placeholder={t('在这里粘贴提示词，按原文保存')} /></label>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block text-sm">{t('名称（可选）')}<input aria-label={t('名称（可选）')} className={`${TOOLBAR_FIELD_CLASS} mt-2`} value={name} maxLength={200} disabled={busy} onChange={event => setName(event.target.value)} /></label>
-        <label className="block text-sm">{t('分类')}<select aria-label={t('分类')} className={`${TOOLBAR_FIELD_CLASS} mt-2`} value={directories ? category ? 'fragment' : '' : saveCategory} disabled={busy || categoryDisabled || !!directoriesError} onChange={event => setCategory(event.target.value)}>
-          <option value="">{t('原文（不分类）')}</option>
-          {directories ? <option value="fragment">{t('片段')}</option> : COLLECTED_PROMPT_CATEGORIES.map(item => <option key={item.kind} value={item.kind}>{t(item.label)}</option>)}
+        <label className="block text-sm">{t('分类')}<select aria-label={t('分类')} className={`${TOOLBAR_FIELD_CLASS} mt-2`} value={isCombinationMode ? 'combination' : directories ? category ? 'fragment' : '' : saveCategory} disabled={busy || categoryDisabled || !!directoriesError} onChange={event => setCategory(event.target.value)}>
+          {allowCombination && directories && !editing ? (
+            <>
+              <option value="fragment">{t('片段')}</option>
+              <option value="combination">{t('组合')}</option>
+            </>
+          ) : (
+            <>
+              <option value="">{t('原文（不分类）')}</option>
+              {directories ? <option value="fragment">{t('片段')}</option> : COLLECTED_PROMPT_CATEGORIES.map(item => <option key={item.kind} value={item.kind}>{t(item.label)}</option>)}
+            </>
+          )}
         </select></label>
       </div>
-      {directories && !!category && !categoryDisabled && (
+      {isCombinationMode && combinationFolders.length > 0 && (
+        <div className="space-y-1.5">
+          <span className="text-sm text-gray-700 dark:text-gray-200">{t('组合文件夹')}</span>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('组合文件夹')}>
+            {combinationFolders.map(folder => {
+              const active = comboTags.includes(folder);
+              return (
+                <button
+                  key={folder}
+                  type="button"
+                  disabled={busy}
+                  aria-pressed={active}
+                  onClick={() => setComboTags(current => (current.includes(folder) ? current.filter(item => item !== folder) : [...current, folder]))}
+                  className={`mobile-touch rounded-full border px-2.5 py-1 text-xs transition-colors ${
+                    active
+                      ? 'border-indigo-500 bg-indigo-50 font-semibold text-indigo-700 dark:border-indigo-400/70 dark:bg-indigo-950/50 dark:text-indigo-200'
+                      : 'border-gray-200 text-gray-600 hover:border-gray-300 dark:border-gray-700 dark:text-gray-300'
+                  }`}
+                >
+                  {combinationFolderLabel ? combinationFolderLabel(folder) : folder}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {directories && !!category && !isCombinationMode && !categoryDisabled && (
         <PromptLibraryDirectoryPicker
           state={directories}
           selectedIds={directoryIds}
@@ -146,26 +199,28 @@ export function PromptCaptureDialog({ open, onClose, onSave, onSaved, initialTex
         />
       )}
       {directoriesError && <p role="alert" className="text-sm text-red-600">{directoriesError}{reloadDirectories && <ToolbarButton onClick={() => void reloadDirectories().catch(() => {})}>{t('重试')}</ToolbarButton>}</p>}
-      <details className="min-w-0">
-        <summary className="appearance-input mobile-touch flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-sm dark:border-gray-700 [&::-webkit-details-marker]:hidden">
-          <span className="shrink-0">{t('用途 Tag')}</span>
-          <span className="min-w-0 flex-1 truncate text-gray-500 dark:text-gray-400" title={purposeSummary}>{purposeSummary}</span>
-          <ChevronDown className="h-4 w-4 shrink-0" />
-        </summary>
-        <div className="mt-2 space-y-2">
-          {purposes.length > 0 && (
-            <div className="flex justify-end">
-              <button type="button" disabled={busy} onClick={() => setPurposes([])} className="mobile-touch text-xs font-semibold text-indigo-600 hover:underline disabled:opacity-40 dark:text-indigo-300">
-                {t('恢复默认')}
-              </button>
-            </div>
-          )}
-          <PromptPurposePicker label="用途 Tag" value={purposes} onChange={setPurposes} disabled={busy} />
-        </div>
-      </details>
+      {!isCombinationMode && (
+        <details className="min-w-0">
+          <summary className="appearance-input mobile-touch flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-sm dark:border-gray-700 [&::-webkit-details-marker]:hidden">
+            <span className="shrink-0">{t('用途 Tag')}</span>
+            <span className="min-w-0 flex-1 truncate text-gray-500 dark:text-gray-400" title={purposeSummary}>{purposeSummary}</span>
+            <ChevronDown className="h-4 w-4 shrink-0" />
+          </summary>
+          <div className="mt-2 space-y-2">
+            {purposes.length > 0 && (
+              <div className="flex justify-end">
+                <button type="button" disabled={busy} onClick={() => setPurposes([])} className="mobile-touch text-xs font-semibold text-indigo-600 hover:underline disabled:opacity-40 dark:text-indigo-300">
+                  {t('恢复默认')}
+                </button>
+              </div>
+            )}
+            <PromptPurposePicker label="用途 Tag" value={purposes} onChange={setPurposes} disabled={busy} />
+          </div>
+        </details>
+      )}
       {error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>}
       </div>
-      <footer className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-gray-200 p-4 dark:border-gray-700"><ToolbarButton disabled={busy} onClick={requestClose}>{t('取消')}</ToolbarButton>{!editing && <ToolbarButton tone="save" disabled={busy || !!directoriesError || !text.trim()} onClick={() => void save(true)}>{t(busy ? '保存中…' : '保存并继续')}</ToolbarButton>}<ToolbarButton tone="save" disabled={busy || !!directoriesError || !text.trim()} onClick={() => void save()}>{t(busy ? '保存中…' : editing ? (saveCategory ? '另存片段' : '保存修改') : (saveCategory ? '保存片段' : '保存原文'))}</ToolbarButton></footer>
+      <footer className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-gray-200 p-4 dark:border-gray-700"><ToolbarButton disabled={busy} onClick={requestClose}>{t('取消')}</ToolbarButton>{!editing && <ToolbarButton tone="save" disabled={busy || !!directoriesError || !text.trim()} onClick={() => void save(true)}>{t(busy ? '保存中…' : '保存并继续')}</ToolbarButton>}<ToolbarButton tone="save" disabled={busy || !!directoriesError || !text.trim()} onClick={() => void save()}>{t(busy ? '保存中…' : editing ? (saveCategory ? '另存片段' : '保存修改') : isCombinationMode ? '保存组合' : (saveCategory ? '保存片段' : '保存原文'))}</ToolbarButton></footer>
     </div>
   </div>;
 }

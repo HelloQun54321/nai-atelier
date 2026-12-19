@@ -1,13 +1,13 @@
-import { getEntryPurposes, getExplicitEntryPurposes, normalizePromptPurposeId, normalizePromptPurposeSectionKey, purposeSectionKey, isCreativeSectionKey, isPurposeSectionKey, promptPurposeLabel, REMOVED_PROMPT_PURPOSE_IDS, type PromptPurposeId } from './promptPurposes.mjs';
+import { getEntryPurposes, getExplicitEntryPurposes, normalizePromptPurposeId, normalizePromptPurposeSectionKey, purposeSectionKey, isCreativeSectionKey, isPurposeSectionKey, promptPurposeLabel, PROMPT_PURPOSE_IDS, REMOVED_PROMPT_PURPOSE_IDS, type PromptPurposeId } from './promptPurposes.mjs';
 import { t } from './i18n';
 import type { CharacterParams, CharacterSectionContent, NAIParams, PromptChain, PromptSectionSource } from '../types';
-import { rollItemKey, rollSectionKey, contentRead, contentSnapshotOf, isContentRecord, isDirectorySectionKey, KINDS, META, type RollRow } from './contentRoll';
+import { CONTENT_FORMAT, CONTENT_VERSION, GLOBAL_KEYS, rollItemKey, rollSectionKey, contentRead, contentSnapshotOf, isContentRecord, isDirectorySectionKey, KINDS, META, type ContentItem, type ContentRead, type RollRow } from './contentRoll';
 import { createUuid } from './id';
 import { collectedPromptText, prepareCollectedPrompt } from './collectedPrompt';
 import type { PromptLibraryKind } from './promptAgent';
 import { applyPromptText, type PromptApplyMode } from './promptApply';
 import { getCustomChainTags } from './chainTags';
-import { isPromptLibraryFragmentEntry, getPromptLibraryDirectoryPath, getPromptLibraryEntryDirectoryIds, resolveExplicitPurposesAfterDirectoryMove, type PromptLibraryTreeState } from './promptLibraryDirectories';
+import { isPromptLibraryFragmentEntry, getPromptLibraryDirectoryPath, getPromptLibraryDirectoryPurpose, getPromptLibraryEntryDirectoryIds, resolveExplicitPurposesAfterDirectoryMove, type PromptLibraryTreeState } from './promptLibraryDirectories';
 import { LEGACY_PROMPT_LIBRARY_DIRECTORY_IDS, PROMPT_LIBRARY_PURPOSE_FROM_DIRECTORY } from './promptLibraryTree.mjs';
 import { compileCharacterContent, hasCharacterSections } from './characterPrompts';
 import { compilePrompt } from './promptUtils';
@@ -424,6 +424,308 @@ export function createCombinationData(name: string, picks: Record<string, RollRo
   const snapshot = contentSnapshotOf({ picks: libraryPicksWithSources(picks) }, new Date().toISOString());
   if (!snapshot) throw new Error('组合还没有内容');
   return { name: name.trim() || '新组合', type: 'preset', tags: parsePromptLibraryTags(tags.join(',')), params: { _rollContentSnapshot: snapshot } as unknown as NAIParams };
+}
+
+export type PromptCombinationMode = 'character' | 'raw' | 'assembled';
+
+export interface PromptCombinationPart {
+  key: string;
+  unitId: string;
+  label: string;
+  purposeId?: PromptPurposeId;
+  roleName?: string;
+  entryId?: string;
+  entryName?: string;
+  directoryId?: string;
+  directoryPath?: string[];
+  scope: 'global' | 'character';
+  text: string;
+  negative?: string;
+  constraintNotes?: string;
+  sourceKind: 'library' | 'manual';
+}
+
+export interface PromptCombinationInfo {
+  mode: PromptCombinationMode;
+  fullPrompt: string;
+  fullNegative: string;
+  parts: PromptCombinationPart[];
+}
+
+export interface PromptCombinationPartInput {
+  entryId?: string;
+  entryName?: string;
+  purposeId?: PromptPurposeId;
+  directoryId?: string;
+  directoryName?: string;
+  directoryPath?: string[];
+  scope?: 'global' | 'character';
+  unitId?: string;
+  text: string;
+  negative?: string;
+  constraintNotes?: string;
+}
+
+const VALID_PURPOSE_SET = new Set<string>(PROMPT_PURPOSE_IDS);
+const LEGACY_KIND_TO_PURPOSE: Record<string, PromptPurposeId> = {
+  appearance: 'appearance',
+  wardrobe: 'clothing',
+  pose: 'pose',
+  expression: 'pose',
+  scene: 'place',
+  camera: 'camera',
+};
+const CHARACTER_PURPOSES = new Set<PromptPurposeId>(['appearance', 'clothing', 'pose']);
+
+const resolvePartPurposeId = (unitId: string, directoryId?: string, directories?: PromptLibraryTreeState): PromptPurposeId | undefined => {
+  if (unitId in LEGACY_KIND_TO_PURPOSE) return LEGACY_KIND_TO_PURPOSE[unitId];
+  if (isPurposeSectionKey(unitId)) {
+    const normalized = normalizePromptPurposeId(unitId.slice(8));
+    if (VALID_PURPOSE_SET.has(normalized)) return normalized as PromptPurposeId;
+  }
+  const dirId = directoryId || (isDirectorySectionKey(unitId) ? unitId.slice('directory:'.length) : '');
+  if (dirId && directories) {
+    const inferred = getPromptLibraryDirectoryPurpose(directories, dirId);
+    if (inferred) {
+      const normalized = normalizePromptPurposeId(inferred);
+      if (VALID_PURPOSE_SET.has(normalized)) return normalized as PromptPurposeId;
+    }
+  }
+  return undefined;
+};
+
+/** 统一解析组合的模式（角色投影 / 整段摘录 / 片段拼装）、完整提示词与有序成分清单。 */
+export function getPromptCombinationInfo(
+  chain: PromptChain,
+  suppliedRead?: ContentRead | null,
+  directories?: PromptLibraryTreeState,
+): PromptCombinationInfo {
+  const params = paramsBag(chain.params);
+  const read = suppliedRead !== undefined ? suppliedRead : (isContentRecord(chain) ? contentRead(params._rollContentSnapshot) : null);
+  const parts: PromptCombinationPart[] = [];
+
+  if (read?.ok) {
+    read.items.forEach((item, index) => {
+      const purposeId = resolvePartPurposeId(item.unitId, item.directoryId, directories);
+      const meta = (item.meta || {}) as Record<string, unknown>;
+      const entryId = typeof meta.entryId === 'string' && meta.entryId.trim() ? meta.entryId.trim() : undefined;
+      const entryName = typeof meta.entryName === 'string' && meta.entryName.trim() ? meta.entryName.trim() : undefined;
+      const label = isDirectorySectionKey(item.unitId) && item.directoryPath.length
+        ? item.directoryPath.join(' / ')
+        : purposeId
+          ? t(promptPurposeLabel(purposeId))
+          : (item.directoryPath.join(' / ') || item.directoryName || t(FRAGMENT_LABELS[item.unitId] || item.unitId));
+      parts.push({
+        key: `item:${index}:${entryId || item.itemId || item.unitId}`,
+        unitId: item.unitId,
+        label,
+        purposeId,
+        entryId,
+        entryName,
+        directoryId: item.directoryId || undefined,
+        directoryPath: item.directoryPath.length ? item.directoryPath : undefined,
+        scope: item.scope,
+        text: item.text,
+        negative: item.negative || undefined,
+        constraintNotes: item.constraintNotes || undefined,
+        sourceKind: entryId ? 'library' : 'manual',
+      });
+    });
+
+    const multiRole = read.roles.length > 1;
+    read.roles.forEach((role, roleIndex) => {
+      for (const [kind, text] of Object.entries(role.sections)) {
+        if (!text?.trim()) continue;
+        const purposeId = resolvePartPurposeId(kind, undefined, directories);
+        const meta = (role.meta[kind] || {}) as Record<string, unknown>;
+        const entryId = typeof meta.entryId === 'string' && meta.entryId.trim() ? meta.entryId.trim() : undefined;
+        const entryName = typeof meta.entryName === 'string' && meta.entryName.trim() ? meta.entryName.trim() : undefined;
+        const neg = role.negatives[kind];
+        parts.push({
+          key: `role:${roleIndex}:${role.key}:${kind}`,
+          unitId: kind,
+          label: purposeId ? t(promptPurposeLabel(purposeId)) : t(FRAGMENT_LABELS[kind] || kind),
+          purposeId,
+          roleName: multiRole ? role.name : undefined,
+          entryId,
+          entryName,
+          scope: 'character',
+          text: text.trim(),
+          negative: neg?.text?.trim() || undefined,
+          constraintNotes: neg?.note?.trim() || undefined,
+          sourceKind: entryId ? 'library' : 'manual',
+        });
+      }
+    });
+
+    for (const [kind, field] of Object.entries(read.global)) {
+      if (!field.provided || !field.text?.trim()) continue;
+      const purposeId = resolvePartPurposeId(kind, undefined, directories);
+      const meta = (field.meta || {}) as Record<string, unknown>;
+      const entryId = typeof meta.entryId === 'string' && meta.entryId.trim() ? meta.entryId.trim() : undefined;
+      const entryName = typeof meta.entryName === 'string' && meta.entryName.trim() ? meta.entryName.trim() : undefined;
+      parts.push({
+        key: `global:${kind}`,
+        unitId: kind,
+        label: purposeId ? t(promptPurposeLabel(purposeId)) : t(FRAGMENT_LABELS[kind] || kind),
+        purposeId,
+        entryId,
+        entryName,
+        scope: 'global',
+        text: field.text.trim(),
+        negative: field.negative?.text?.trim() || undefined,
+        constraintNotes: field.negative?.note?.trim() || undefined,
+        sourceKind: entryId ? 'library' : 'manual',
+      });
+    }
+  }
+
+  const hasLegacyGlobal = Boolean(read?.ok && GLOBAL_KEYS.some(k => read.global[k]?.provided));
+  const explicitKind = params._promptLibraryCombinationKind;
+  let mode: PromptCombinationMode = 'assembled';
+  if (isPromptLibraryCharacterProjection(chain)) {
+    mode = 'character';
+  } else if (
+    explicitKind === 'raw'
+    || (!read?.ok)
+    || (explicitKind !== 'assembled' && read.roles.length === 0 && !hasLegacyGlobal && read.items.length === 1 && read.items[0].unitId === 'extra' && !read.items[0].meta?.entryId)
+  ) {
+    mode = 'raw';
+  }
+
+  const fullPrompt = mode === 'raw' && parts.length === 1
+    ? parts[0].text
+    : parts.length > 0
+      ? parts.map(part => part.text.trim()).filter(Boolean).join(', ')
+      : (collectedPromptText(chain) || chain.basePrompt || '').trim();
+
+  const fullNegative = parts.length > 0
+    ? mergeDistinctParts(parts.map(part => part.negative))
+    : (chain.negativePrompt || '').trim();
+
+  return { mode, fullPrompt, fullNegative, parts };
+}
+
+/** 创建「整段摘录型」组合：完整原文直接归入组合大区，不自动拆分也不强塞进片段未归类。 */
+export function createRawCombinationData(text: string, name: string, tags: string[] = [], negative = ''): Partial<PromptChain> {
+  const trimmed = text.trim();
+  if (!trimmed) throw new Error('组合还没有内容');
+  const trimmedNegative = negative.trim();
+  const autoName = trimmed.split(/[\r\n,，]/)[0].slice(0, 32).trim();
+  const items: ContentItem[] = [{
+    unitId: 'extra',
+    directoryId: '',
+    directoryName: '整段组合',
+    directoryPath: ['整段组合'],
+    scope: 'global',
+    text: trimmed,
+    negative: trimmedNegative,
+    constraintNotes: '',
+    meta: { source: 'raw' },
+  }];
+  const snapshot = {
+    format: CONTENT_FORMAT,
+    version: CONTENT_VERSION,
+    savedAt: new Date().toISOString(),
+    algo: 'manual-v1',
+    roll: { seed: '', seeds: {}, checks: {}, locks: {} },
+    roles: [],
+    global: {},
+    items,
+  };
+  return {
+    name: name.trim() || autoName || '新组合',
+    type: 'preset',
+    basePrompt: trimmed,
+    negativePrompt: trimmedNegative,
+    tags: parsePromptLibraryTags(tags.join(',')),
+    params: { _rollContentSnapshot: snapshot, _promptLibraryCombinationKind: 'raw' } as unknown as NAIParams,
+  };
+}
+
+/** 创建「片段拼装型」组合：按所选顺序保留每条成分的来源片段 ID、名称与正文。 */
+export function createAssembledCombinationData(
+  name: string,
+  parts: readonly PromptCombinationPartInput[],
+  tags: string[] = [],
+): Partial<PromptChain> {
+  const items: ContentItem[] = [];
+  const nameHints: string[] = [];
+  for (const part of parts) {
+    const trimmed = String(part.text || '').trim();
+    if (!trimmed) continue;
+    const purposeId = part.purposeId && VALID_PURPOSE_SET.has(part.purposeId) ? part.purposeId : undefined;
+    const unitId = part.unitId && (isCreativeSectionKey(part.unitId) || part.unitId === 'extra')
+      ? part.unitId
+      : purposeId
+        ? purposeSectionKey(purposeId)
+        : part.directoryId
+          ? `directory:${part.directoryId}`
+          : 'extra';
+    const scope: 'global' | 'character' = part.scope || (purposeId && CHARACTER_PURPOSES.has(purposeId) ? 'character' : 'global');
+    const directoryPath = part.directoryPath?.filter(Boolean) || (purposeId ? [promptPurposeLabel(purposeId)] : part.directoryName ? [part.directoryName] : ['补充']);
+    const directoryName = part.directoryName || directoryPath.at(-1) || (purposeId ? promptPurposeLabel(purposeId) : '补充');
+    const entryId = part.entryId?.trim() || undefined;
+    const entryName = part.entryName?.trim() || undefined;
+    if (entryName && nameHints.length < 2) nameHints.push(entryName);
+    items.push({
+      unitId,
+      directoryId: isDirectorySectionKey(unitId) ? unitId.slice('directory:'.length) : (part.directoryId || ''),
+      directoryName,
+      directoryPath,
+      scope,
+      text: trimmed,
+      negative: String(part.negative || '').trim(),
+      constraintNotes: String(part.constraintNotes || '').trim(),
+      meta: entryId
+        ? { source: 'library', entryId, ...(entryName ? { entryName } : {}), entryType: unitId, entryBasePrompt: trimmed }
+        : { source: 'manual', ...(entryName ? { entryName } : {}) },
+    });
+  }
+  if (!items.length) throw new Error('组合还没有内容');
+  const fullPrompt = items.map(item => item.text).join(', ');
+  const fullNegative = mergeDistinctParts(items.map(item => item.negative));
+  const fallbackName = nameHints.join(' + ') || fullPrompt.split(/[\r\n,，]/)[0].slice(0, 32).trim() || '新组合';
+  const snapshot = {
+    format: CONTENT_FORMAT,
+    version: CONTENT_VERSION,
+    savedAt: new Date().toISOString(),
+    algo: 'manual-v1',
+    roll: { seed: '', seeds: {}, checks: {}, locks: {} },
+    roles: [],
+    global: {},
+    items,
+  };
+  return {
+    name: name.trim() || fallbackName,
+    type: 'preset',
+    basePrompt: fullPrompt,
+    negativePrompt: fullNegative,
+    tags: parsePromptLibraryTags(tags.join(',')),
+    params: { _rollContentSnapshot: snapshot, _promptLibraryCombinationKind: 'assembled' } as unknown as NAIParams,
+  };
+}
+
+/** 从片段条目生成一条可直接加入组合的成分项。 */
+export function buildCombinationPartFromFragment(fragment: PromptChain, directories?: PromptLibraryTreeState): PromptCombinationPartInput {
+  const purposes = getEntryPurposes(fragment, directories);
+  const purposeId = purposes.length === 1 ? purposes[0] : undefined;
+  const dirIds = directories ? getPromptLibraryEntryDirectoryIds(fragment, directories) : [];
+  const primaryDirId = dirIds[0];
+  const dirPath = primaryDirId && directories ? getPromptLibraryDirectoryPath(directories, primaryDirId).map(node => node.name) : [];
+  const text = (collectedPromptText(fragment) || fragment.basePrompt || '').trim();
+  const negative = (fragment.negativePrompt || '').trim();
+  return {
+    entryId: fragment.id,
+    entryName: fragment.name?.trim() || text.split(/[\r\n,，]/)[0].slice(0, 32).trim() || t('未命名'),
+    purposeId,
+    directoryId: primaryDirId,
+    directoryName: purposeId ? promptPurposeLabel(purposeId) : (dirPath.at(-1) || undefined),
+    directoryPath: dirPath.length ? dirPath : (purposeId ? [promptPurposeLabel(purposeId)] : undefined),
+    scope: purposeId && CHARACTER_PURPOSES.has(purposeId) ? 'character' : 'global',
+    text,
+    negative: negative || undefined,
+  };
 }
 
 export function workspacePicks(params: Partial<NAIParams>, roleId?: string, directories?: PromptLibraryTreeState): Record<string, RollRow> {

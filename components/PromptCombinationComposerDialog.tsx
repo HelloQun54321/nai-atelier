@@ -1,0 +1,667 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, Check, Folder, Layers, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import type { PromptChain } from '../types';
+import { getCustomChainTags } from '../services/chainTags';
+import { contentRead } from '../services/contentRoll';
+import { t, useLanguage } from '../services/i18n';
+import type { PromptLibraryCategoryTreeState } from '../services/promptLibraryCategoryTree';
+import { getPromptLibraryDirectoryPath, getPromptLibraryEntryDirectoryIds, type PromptLibraryTreeState } from '../services/promptLibraryDirectories';
+import {
+  buildCombinationPartFromFragment,
+  createAssembledCombinationData,
+  createRawCombinationData,
+  getPromptCombinationInfo,
+  librarySectionOf,
+  type PromptCombinationPartInput,
+} from '../services/promptLibraryEntries';
+import { promptPurposeLabel, type PromptPurposeId } from '../services/promptPurposes.mjs';
+import { IconButton, ToolbarButton } from './DesignSystem';
+import { TagAutocompleteTextarea } from './TagAutocompleteTextarea';
+import { TOOLBAR_FIELD_CLASS } from './ToolbarPopover';
+import { isTopmostModal, useModalA11y } from './useModalA11y';
+import { useMobileHistoryLayer } from './MobileUI';
+
+const PURPOSE_DOT_CLASS: Record<PromptPurposeId, string> = {
+  appearance: 'bg-sky-500',
+  clothing: 'bg-violet-500',
+  pose: 'bg-emerald-500',
+  interaction: 'bg-pink-500',
+  place: 'bg-teal-500',
+  atmosphere: 'bg-amber-500',
+  camera: 'bg-indigo-500',
+};
+
+interface DraftPart extends PromptCombinationPartInput {
+  draftId: string;
+}
+
+export interface PromptCombinationComposerDialogProps {
+  open: boolean;
+  initialChain?: PromptChain | null;
+  initialMode?: 'assembled' | 'raw';
+  initialTags?: string[];
+  fragments: PromptChain[];
+  directories?: PromptLibraryTreeState;
+  categoryTree?: PromptLibraryCategoryTreeState;
+  categoryNames?: string[];
+  categoryLabel?: (name: string) => string;
+  tagAssistEnabled?: boolean;
+  onSave: (data: Partial<PromptChain>, editingId?: string) => Promise<string | void>;
+  onSaved?: (id?: string) => void;
+  onClose: () => void;
+}
+
+const nextDraftId = (() => {
+  let seq = 0;
+  return () => {
+    seq += 1;
+    return `part-${seq}-${Date.now()}`;
+  };
+})();
+
+/** 新建或编辑组合弹窗：支持「片段拼装」（选片段、排顺序、保留来源成分）与「整段提示词」双模式。 */
+export function PromptCombinationComposerDialog({
+  open,
+  initialChain = null,
+  initialMode = 'assembled',
+  initialTags = [],
+  fragments,
+  directories,
+  categoryTree,
+  categoryNames = [],
+  categoryLabel,
+  tagAssistEnabled = true,
+  onSave,
+  onSaved,
+  onClose,
+}: PromptCombinationComposerDialogProps) {
+  useLanguage();
+  const dialogRef = useModalA11y<HTMLDivElement>(open);
+  const editingId = initialChain?.id;
+  const [mode, setMode] = useState<'assembled' | 'raw'>(initialMode);
+  const [name, setName] = useState('');
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [parts, setParts] = useState<DraftPart[]>([]);
+  const [editingPartId, setEditingPartId] = useState<string | null>(null);
+  const [rawText, setRawText] = useState('');
+  const [rawNegative, setRawNegative] = useState('');
+  const [showRawNegative, setShowRawNegative] = useState(false);
+
+  // 左侧片段挑选筛选
+  const [search, setSearch] = useState('');
+  const [folderFilter, setFolderFilter] = useState<string>('all');
+
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const pendingRef = useRef(false);
+
+  const requestClose = () => {
+    if (pendingRef.current) return false;
+    onClose();
+    return true;
+  };
+  useMobileHistoryLayer(open, requestClose, 'prompt-combination-composer');
+
+  // 每次打开时根据 initialChain 初始化草稿
+  useEffect(() => {
+    if (!open) return;
+    setError('');
+    setSearch('');
+    setFolderFilter('all');
+    setEditingPartId(null);
+    if (initialChain) {
+      const snapshot = (initialChain.params as unknown as Record<string, unknown> | undefined)?._rollContentSnapshot;
+      const read = snapshot ? contentRead(snapshot) : null;
+      const info = getPromptCombinationInfo(initialChain, read, directories);
+      const nextMode: 'assembled' | 'raw' = info.mode === 'raw' ? 'raw' : 'assembled';
+      setMode(nextMode);
+      setName(initialChain.name || '');
+      setSelectedTags(getCustomChainTags(initialChain.tags));
+      if (nextMode === 'raw') {
+        setRawText(info.fullPrompt);
+        setRawNegative(info.fullNegative);
+        setShowRawNegative(Boolean(info.fullNegative));
+        setParts([]);
+      } else {
+        setParts(info.parts.map(part => ({
+          draftId: nextDraftId(),
+          entryId: part.entryId,
+          entryName: part.entryName,
+          purposeId: part.purposeId,
+          directoryId: part.directoryId,
+          directoryName: part.label,
+          directoryPath: part.directoryPath,
+          scope: part.scope,
+          unitId: part.unitId,
+          text: part.text,
+          negative: part.negative,
+          constraintNotes: part.constraintNotes,
+        })));
+        setRawText(info.fullPrompt);
+        setRawNegative(info.fullNegative);
+        setShowRawNegative(Boolean(info.fullNegative));
+      }
+      return;
+    }
+    setMode(initialMode);
+    setName('');
+    setSelectedTags(initialTags.filter(Boolean));
+    setParts([]);
+    setRawText('');
+    setRawNegative('');
+    setShowRawNegative(false);
+  }, [open, initialChain, initialMode, initialTags, directories]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented && isTopmostModal(dialogRef.current)) {
+        event.preventDefault();
+        requestClose();
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [open, dialogRef]);
+
+  const folderOptions = useMemo(() => {
+    const names = new Set<string>([...categoryNames, ...selectedTags]);
+    for (const node of categoryTree?.nodes || []) names.add(node.id);
+    return [...names].filter(Boolean);
+  }, [categoryNames, categoryTree, selectedTags]);
+
+  const fragmentItems = useMemo(
+    () => fragments.filter(item => librarySectionOf(item) === 'items'),
+    [fragments],
+  );
+
+  const filteredFragments = useMemo(() => {
+    const q = search.trim().toLocaleLowerCase();
+    return fragmentItems.filter(item => {
+      if (folderFilter !== 'all' && directories) {
+        const ids = getPromptLibraryEntryDirectoryIds(item, directories);
+        if (folderFilter === 'unclassified') {
+          if (ids.length > 0) return false;
+        } else if (!ids.includes(folderFilter)) {
+          return false;
+        }
+      }
+      if (!q) return true;
+      const hay = `${item.name || ''}\n${item.basePrompt || ''}`.toLocaleLowerCase();
+      return hay.includes(q);
+    });
+  }, [fragmentItems, folderFilter, directories, search]);
+
+  const pickedEntryIds = useMemo(
+    () => new Set(parts.map(part => part.entryId).filter((id): id is string => Boolean(id))),
+    [parts],
+  );
+
+  const assembledPreview = useMemo(
+    () => parts.map(part => part.text.trim()).filter(Boolean).join(', '),
+    [parts],
+  );
+
+  const switchMode = (nextMode: 'assembled' | 'raw') => {
+    if (nextMode === mode) return;
+    if (nextMode === 'raw') {
+      if (!rawText.trim() && assembledPreview) setRawText(assembledPreview);
+    } else if (!parts.length && rawText.trim()) {
+      setParts([{
+        draftId: nextDraftId(),
+        directoryName: t('手动补充'),
+        directoryPath: [t('手动补充')],
+        scope: 'global',
+        unitId: 'extra',
+        text: rawText.trim(),
+        negative: rawNegative.trim() || undefined,
+      }]);
+    }
+    setMode(nextMode);
+    setError('');
+  };
+
+  const toggleFragment = (fragment: PromptChain) => {
+    if (pickedEntryIds.has(fragment.id)) {
+      setParts(current => current.filter(part => part.entryId !== fragment.id));
+      return;
+    }
+    const built = buildCombinationPartFromFragment(fragment, directories);
+    if (!built.text.trim()) return;
+    setParts(current => [...current, { ...built, draftId: nextDraftId() }]);
+    setError('');
+  };
+
+  const addManualPart = () => {
+    const draftId = nextDraftId();
+    setParts(current => [...current, {
+      draftId,
+      directoryName: t('手动补充'),
+      directoryPath: [t('手动补充')],
+      scope: 'global',
+      unitId: 'extra',
+      text: '',
+    }]);
+    setEditingPartId(draftId);
+  };
+
+  const movePart = (index: number, delta: -1 | 1) => {
+    const nextIndex = index + delta;
+    if (nextIndex < 0 || nextIndex >= parts.length) return;
+    setParts(current => {
+      const copy = [...current];
+      const [moved] = copy.splice(index, 1);
+      copy.splice(nextIndex, 0, moved);
+      return copy;
+    });
+  };
+
+  const removePart = (draftId: string) => {
+    setParts(current => current.filter(part => part.draftId !== draftId));
+    if (editingPartId === draftId) setEditingPartId(null);
+  };
+
+  const updatePartText = (draftId: string, text: string) => {
+    setParts(current => current.map(part => (part.draftId === draftId ? { ...part, text } : part)));
+  };
+
+  const toggleFolderTag = (tag: string) => {
+    setSelectedTags(current => (current.includes(tag) ? current.filter(item => item !== tag) : [...current, tag]));
+  };
+
+  const canSave = mode === 'raw' ? Boolean(rawText.trim()) : parts.some(part => Boolean(part.text.trim()));
+
+  const handleSubmit = async () => {
+    if (pendingRef.current || !canSave) return;
+    setError('');
+    let data: Partial<PromptChain>;
+    try {
+      data = mode === 'raw'
+        ? createRawCombinationData(rawText, name, selectedTags, rawNegative)
+        : createAssembledCombinationData(name, parts, selectedTags);
+    } catch (cause) {
+      setError(t((cause as Error).message));
+      return;
+    }
+    pendingRef.current = true;
+    setBusy(true);
+    try {
+      const savedId = await onSave(data, editingId);
+      onSaved?.(typeof savedId === 'string' ? savedId : editingId);
+      onClose();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t('保存组合失败'));
+    } finally {
+      pendingRef.current = false;
+      setBusy(false);
+    }
+  };
+
+  if (!open) return null;
+
+  return (
+    <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/45 p-3 backdrop-blur-sm">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t(editingId ? '编辑组合' : '新建组合')}
+        className="content-library appearance-panel flex max-h-[90dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900"
+      >
+        {/* 顶栏 */}
+        <header className="flex shrink-0 items-center gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-800">
+          <Layers className="h-5 w-5 text-indigo-500" />
+          <h2 className="min-w-0 flex-1 truncate font-semibold">{t(editingId ? '编辑组合' : '新建组合')}</h2>
+          <div
+            role="tablist"
+            aria-label={t('组合方式')}
+            className="grid shrink-0 grid-cols-2 gap-1 rounded-lg border border-gray-200/80 bg-gray-100/80 p-0.5 dark:border-gray-700 dark:bg-gray-950/60"
+          >
+            {([
+              ['assembled', t('片段拼装')],
+              ['raw', t('整段提示词')],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={mode === key}
+                disabled={busy}
+                onClick={() => switchMode(key)}
+                className={`mobile-touch rounded-md px-2.5 py-1 text-xs transition-colors ${
+                  mode === key
+                    ? 'bg-white font-semibold text-indigo-600 shadow-xs dark:bg-gray-800 dark:text-indigo-300'
+                    : 'font-medium text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <IconButton label={t('关闭')} disabled={busy} onClick={requestClose}>
+            <X />
+          </IconButton>
+        </header>
+
+        {/* 元信息行：名称 + 文件夹胶囊 */}
+        <div className="shrink-0 space-y-2.5 border-b border-gray-200/80 px-4 py-3 dark:border-gray-800">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <input
+              aria-label={t('组合名称')}
+              value={name}
+              maxLength={200}
+              disabled={busy}
+              placeholder={t('组合名称（留空自动命名）')}
+              onChange={event => setName(event.target.value)}
+              className={`${TOOLBAR_FIELD_CLASS} min-w-[200px] flex-1 !py-1.5 text-sm`}
+            />
+            {folderOptions.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t('组合文件夹')}>
+                {folderOptions.map(tag => {
+                  const active = selectedTags.includes(tag);
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      disabled={busy}
+                      aria-pressed={active}
+                      onClick={() => toggleFolderTag(tag)}
+                      className={`mobile-touch inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors ${
+                        active
+                          ? 'border-indigo-500 bg-indigo-50 font-semibold text-indigo-700 dark:border-indigo-400/70 dark:bg-indigo-950/50 dark:text-indigo-200'
+                          : 'border-gray-200 text-gray-600 hover:border-gray-300 dark:border-gray-700 dark:text-gray-300'
+                      }`}
+                    >
+                      <Folder aria-hidden="true" className="h-3 w-3 shrink-0" />
+                      <span>{categoryLabel ? categoryLabel(tag) : tag}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* 主体区域 */}
+        {mode === 'assembled' ? (
+          <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-gray-200/80 overflow-hidden dark:divide-gray-800 md:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)] md:divide-x md:divide-y-0">
+            {/* 左列：从片段库挑选 */}
+            <div className="flex min-h-0 flex-col overflow-hidden p-3.5">
+              <div className="shrink-0 space-y-2">
+                <div className="relative">
+                  <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
+                  <input
+                    type="search"
+                    aria-label={t('搜索片段')}
+                    value={search}
+                    disabled={busy}
+                    placeholder={t('搜索片段名称或提示词')}
+                    onChange={event => setSearch(event.target.value)}
+                    className={`${TOOLBAR_FIELD_CLASS} !py-1.5 !pl-8 text-xs`}
+                  />
+                </div>
+                {directories && directories.nodes.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setFolderFilter('all')}
+                      className={`rounded-full px-2 py-0.5 text-micro font-medium transition-colors ${folderFilter === 'all' ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300'}`}
+                    >
+                      {t('全部')}
+                    </button>
+                    {directories.nodes.map(node => (
+                      <button
+                        key={node.id}
+                        type="button"
+                        onClick={() => setFolderFilter(node.id)}
+                        className={`rounded-full px-2 py-0.5 text-micro font-medium transition-colors ${folderFilter === node.id ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300'}`}
+                      >
+                        {node.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="mt-2.5 min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
+                {filteredFragments.length ? filteredFragments.map(fragment => {
+                  const picked = pickedEntryIds.has(fragment.id);
+                  const dirIds = directories ? getPromptLibraryEntryDirectoryIds(fragment, directories) : [];
+                  const folderName = dirIds[0] && directories
+                    ? getPromptLibraryDirectoryPath(directories, dirIds[0]).at(-1)?.name
+                    : undefined;
+                  const snippet = (fragment.basePrompt || '').trim();
+                  return (
+                    <button
+                      key={fragment.id}
+                      type="button"
+                      disabled={busy || !snippet}
+                      aria-pressed={picked}
+                      onClick={() => toggleFragment(fragment)}
+                      className={`mobile-touch flex w-full items-start gap-2 rounded-xl border px-2.5 py-2 text-left transition-colors ${
+                        picked
+                          ? 'border-indigo-400/80 bg-indigo-50/70 dark:border-indigo-500/60 dark:bg-indigo-950/35'
+                          : 'border-gray-200/80 bg-gray-50/40 hover:border-gray-300 hover:bg-gray-50 dark:border-gray-800 dark:bg-gray-900/40 dark:hover:border-gray-700'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                          picked
+                            ? 'border-indigo-600 bg-indigo-600 text-white'
+                            : 'border-gray-300 dark:border-gray-600'
+                        }`}
+                      >
+                        {picked ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3 opacity-60" />}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-xs font-semibold text-gray-800 dark:text-gray-100">
+                            {fragment.name || t('未命名')}
+                          </span>
+                          {folderName && (
+                            <span className="shrink-0 rounded-full bg-gray-200/70 px-1.5 py-0.25 text-micro text-gray-500 dark:bg-gray-800 dark:text-gray-400">
+                              {folderName}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 line-clamp-2 break-words font-mono text-micro text-gray-500 dark:text-gray-400">
+                          {snippet || t('空片段')}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                }) : (
+                  <div className="py-10 text-center text-xs text-gray-400 dark:text-gray-500">
+                    {fragmentItems.length ? t('没有匹配的片段') : t('片段库还是空的，可以先切到「整段提示词」或点右侧「手动补充一段」')}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* 右列：已选成分清单 + 实时完整预览 */}
+            <div className="flex min-h-0 flex-col overflow-hidden p-3.5">
+              <div className="flex shrink-0 items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-gray-600 dark:text-gray-300">
+                  {t('组合成分')} · {parts.length}
+                </span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={addManualPart}
+                  className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-950/40"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{t('手动补充一段')}</span>
+                </button>
+              </div>
+
+              <div className="mt-2 min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5">
+                {parts.length ? (
+                  <div className="divide-y divide-gray-200/70 overflow-hidden rounded-xl border border-gray-200/80 bg-gray-50/50 dark:divide-gray-800/80 dark:border-gray-800 dark:bg-gray-900/40">
+                    {parts.map((part, index) => {
+                      const dotClass = part.purposeId ? PURPOSE_DOT_CLASS[part.purposeId] : 'bg-gray-400';
+                      const label = part.purposeId
+                        ? t(promptPurposeLabel(part.purposeId))
+                        : (part.directoryName || t('手动补充'));
+                      const isEditing = editingPartId === part.draftId;
+                      return (
+                        <div key={part.draftId} className="space-y-1.5 px-2.5 py-2">
+                          <div className="flex items-center gap-1.5">
+                            <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`} />
+                            <span className="shrink-0 text-micro font-semibold text-gray-500 dark:text-gray-400">{label}</span>
+                            <span className="min-w-0 flex-1 truncate text-xs font-medium text-gray-800 dark:text-gray-100">
+                              {part.entryName || (part.entryId ? t('引用片段') : t('手动补充'))}
+                            </span>
+                            <div className="flex shrink-0 items-center gap-0.5">
+                              <button
+                                type="button"
+                                aria-label={t('上移')}
+                                disabled={busy || index === 0}
+                                onClick={() => movePart(index, -1)}
+                                className="inline-flex h-6 w-6 items-center justify-center rounded text-gray-400 hover:bg-gray-200/70 hover:text-gray-700 disabled:opacity-30 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                              >
+                                <ArrowUp className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={t('下移')}
+                                disabled={busy || index === parts.length - 1}
+                                onClick={() => movePart(index, 1)}
+                                className="inline-flex h-6 w-6 items-center justify-center rounded text-gray-400 hover:bg-gray-200/70 hover:text-gray-700 disabled:opacity-30 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                              >
+                                <ArrowDown className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={t('编辑此段')}
+                                disabled={busy}
+                                onClick={() => setEditingPartId(isEditing ? null : part.draftId)}
+                                className={`inline-flex h-6 w-6 items-center justify-center rounded ${isEditing ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300' : 'text-gray-400 hover:bg-gray-200/70 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200'}`}
+                              >
+                                <Pencil className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={t('移除此段')}
+                                disabled={busy}
+                                onClick={() => removePart(part.draftId)}
+                                className="inline-flex h-6 w-6 items-center justify-center rounded text-gray-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                          </div>
+                          {isEditing ? (
+                            <textarea
+                              aria-label={t('编辑段落正文')}
+                              rows={2}
+                              value={part.text}
+                              disabled={busy}
+                              placeholder={t('输入这段提示词…')}
+                              onChange={event => updatePartText(part.draftId, event.target.value)}
+                              className={`${TOOLBAR_FIELD_CLASS} !py-1.5 font-mono! text-xs`}
+                            />
+                          ) : (
+                            <p className="line-clamp-2 break-words font-mono text-micro leading-relaxed text-gray-600 dark:text-gray-300">
+                              {part.text || t('空段落')}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="flex h-28 items-center justify-center rounded-xl border border-dashed border-gray-200 px-4 text-center text-xs text-gray-400 dark:border-gray-800 dark:text-gray-500">
+                    {t('从左侧勾选片段即可拼成组合')}
+                  </div>
+                )}
+              </div>
+
+              {/* 实时完整提示词预览 */}
+              <div className="mt-3 shrink-0 space-y-1 border-t border-gray-200/80 pt-2.5 dark:border-gray-800">
+                <span className="text-micro font-semibold text-gray-500 dark:text-gray-400">{t('完整提示词预览')}</span>
+                <div
+                  data-combination-preview="true"
+                  className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-gray-200/80 bg-gray-50/80 px-2.5 py-2 font-mono text-xs leading-relaxed text-gray-700 dark:border-gray-800 dark:bg-gray-950/60 dark:text-gray-200"
+                >
+                  {assembledPreview || <span className="font-sans text-gray-400 dark:text-gray-500">{t('选择片段后在此预览拼装结果')}</span>}
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+            <div>
+              <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t('完整提示词')}</span>
+              <TagAutocompleteTextarea
+                value={rawText}
+                onValueChange={value => { setRawText(value); setError(''); }}
+                tagAssistEnabled={tagAssistEnabled}
+                showTranslations
+                allowAiTranslation
+                collapsibleTranslations
+                libraryEnabled={false}
+                promptLibraryActions={false}
+                compactToolbar
+                weightControlsOnSelect
+                hideUntranslatedPlaceholder
+                autoHeightMax="200px"
+                disabled={busy}
+                aria-label={t('完整提示词')}
+                placeholder={t('粘贴或输入完整组合提示词…')}
+                containerClassName="mt-1.5"
+                className="w-full min-h-36 rounded-xl border border-gray-200 bg-transparent px-3 py-2 font-mono text-sm outline-none focus:border-indigo-500 dark:border-gray-700"
+              />
+            </div>
+            {showRawNegative ? (
+              <div>
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t('负面提示词')}</span>
+                  {!rawNegative.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => setShowRawNegative(false)}
+                      className="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                    >
+                      {t('收起')}
+                    </button>
+                  )}
+                </div>
+                <textarea
+                  aria-label={t('负面提示词')}
+                  rows={2}
+                  value={rawNegative}
+                  disabled={busy}
+                  onChange={event => setRawNegative(event.target.value)}
+                  className={`${TOOLBAR_FIELD_CLASS} mt-1.5 font-mono! text-xs`}
+                />
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowRawNegative(true)}
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>{t('负面提示词')}</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {error && (
+          <p role="alert" className="shrink-0 px-4 pb-1 text-xs text-red-600 dark:text-red-400">{error}</p>
+        )}
+
+        {/* 底栏 */}
+        <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-gray-200 px-4 py-3 dark:border-gray-800">
+          <ToolbarButton disabled={busy} onClick={requestClose}>{t('取消')}</ToolbarButton>
+          <ToolbarButton tone="save" disabled={busy || !canSave} onClick={() => { void handleSubmit(); }}>
+            {t(busy ? '保存中…' : editingId ? '保存修改' : '保存组合')}
+          </ToolbarButton>
+        </footer>
+      </div>
+    </div>
+  );
+}

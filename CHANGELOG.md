@@ -1,4 +1,7 @@
 ## 2026-12-19
+- v1.289.32 重构提示词库「组合」详情页排版（完整提示词 + 有序成分清单与原片段跳转），并新增手动片段拼装/编辑弹窗与收录直选片段/组合（`components/PromptLibraryCombinationDetail.tsx`、`components/PromptCombinationComposerDialog.tsx`、`components/PromptCaptureDialog.tsx`、`components/PromptLibraryBrowser.tsx`、`components/ContentLibraryPage.tsx`、`services/promptLibraryEntries.ts`、`App.tsx`、`docs/PRODUCT_DECISIONS.md`）：
+  - **组合详情重排与成分可追溯**：新增 `PromptLibraryCombinationDetail` 对齐片段详情规范（原地改名、标题下 `📁 文件夹` 浮层胶囊与类型徽标，移除正文旧标签大框）；第一视点展示「完整提示词」及默认收起的逐词翻译 / AI 翻译，片段拼装组合在下方展示紧凑「组合成分」清单（5px 用途色点 + 栏位/目录路径 + 可点击直跳原片段的来源芯片，已删片段保留正文并温和标注，手动补充单独标记），整段摘录组合不显示空成分区。
+  - **手动拼装 / 编辑组合与用户显式收录**：新增 `PromptCombinationComposerDialog` 支持「片段拼装」（左侧搜索/按夹勾选片段、右侧排序/微调/手动补充并实时预览完整提示词）与「整段提示词」双模式新建和原位编辑；`PromptCaptureDialog` 接入 `allowCombination` 由用户显式选择存为「片段」或「组合」（绝不自动猜测拆分），浏览组合大区时顶栏主按钮自动切为「新建组合」。
 - v1.289.31 提示词库文件夹抽屉改为顶部固定「片段 | 组合」双盘切换栏，不再把组合堆在片段目录底部（`components/PromptLibraryUnifiedNavigation.tsx`、`components/PromptLibraryBrowser.tsx`、`docs/PRODUCT_DECISIONS.md`）：
   - 抽屉与手机底部面板最顶部固定等宽双盘选项卡（无顶栏分段胶囊、不套圆角控件挤压样式、不随文件夹列表滚动），下方表头与滚动树仅渲染当前激活盘的文件夹并各自记忆上次所选目录，防止片段建多文件夹后把组合顶出屏幕。
 - v1.289.30 提示词库合并为左侧统一双盘文件夹抽屉（「片段」「组合」），移除顶栏分段切换与手机端范围下拉（`components/PromptLibraryUnifiedNavigation.tsx`、`components/PromptLibraryBrowser.tsx`、`docs/PRODUCT_DECISIONS.md`）：

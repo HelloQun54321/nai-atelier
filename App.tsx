@@ -70,7 +70,7 @@ import { createUuid } from './services/id';
 import type { HistoryBrowseQuery } from './services/historyBrowse';
 import type { ContentLibrarySection } from './components/ContentLibraryPage';
 import { LibraryDialog, PromptLibraryContext, PromptLibraryRequestEnabledContext, PromptLibraryUseDialog, type WorkspaceAccess } from './components/PromptLibraryAccess';
-import { buildDirectoryMoveUpdates, parsePromptLibraryTags, applyCombinationPicksToCharacter, combinationPicks, createCharacterDataFromCombinationPicks, createCombinationData, isPromptLibraryCharacterProjection, libraryPicksWithSources, librarySectionOf, PROMPT_LIBRARY_CHARACTER_SOURCE_KEY } from './services/promptLibraryEntries';
+import { buildDirectoryMoveUpdates, parsePromptLibraryTags, applyCombinationPicksToCharacter, combinationPicks, createCharacterDataFromCombinationPicks, createCombinationData, createRawCombinationData, isPromptLibraryCharacterProjection, libraryPicksWithSources, librarySectionOf, PROMPT_LIBRARY_CHARACTER_SOURCE_KEY } from './services/promptLibraryEntries';
 import { promptLibraryCategoryUpdates } from './services/promptLibraryCategories';
 import { getPromptLibraryDirectoryPath, getPromptLibraryEntryDirectoryIds, loadPromptLibraryDirectories, removePromptLibraryDirectory, savePromptLibraryDirectories, PROMPT_LIBRARY_DIRECTORIES_CHANGED, type PromptLibraryTreeState } from './services/promptLibraryDirectories';
 import { createPromptLibraryCategory, deletePromptLibraryCategory, emptyPromptLibraryCategoryTree, listPromptLibraryCustomCharacters, loadPromptLibraryCategoryTree, projectPromptLibraryCategoryTree, PROMPT_LIBRARY_CHARACTER_ROOT, promptLibraryCategoryLabel, updatePromptLibraryCategory, updatePromptLibraryCategoryMemberships, type PromptLibraryCategoryTreeState } from './services/promptLibraryCategoryTree';
@@ -2121,20 +2121,25 @@ const App = () => {
         </div>;
         return <ContentLibraryPage
           directories={libraryDirectories}
+          combinationFolders={libraryCategoryTree.nodes.map(node => node.id)}
           section={contentLibrarySection}
           onSectionChange={setContentLibrarySection}
           active={view === 'content-library'}
           onCapture={async (text, name, category, tags, directoryIds, purposes) => {
+            if (category === 'combination') {
+              const data = createRawCombinationData(text, name, tags || []);
+              return createLibraryChain(data.name || '新组合', '', 'preset', data);
+            }
             const data = prepareCollectedPrompt(text, name, category);
             return createLibraryChain(data.name, '', data.type, { ...data, tags, params: { ...data.params, _promptLibraryPurposes: purposes || [], ...(directoryIds !== undefined ? { _promptLibraryDirectoryIds: directoryIds } : {}) } as NAIParams });
           }}
           onGenerateCreate={createLibraryChain}
           onViewCaptured={setLibraryFocusId}
-          browse={(toolbarSlot, actions) => <PromptLibraryBrowser chains={chains} {...chainReadState} selectionFocusEnabled={appearancePreferences.gallerySelectionFocus} toolbarSlot={toolbarSlot} notify={notify}
+          browse={(toolbarSlot, actions) => <PromptLibraryBrowser chains={chains} {...chainReadState} selectionFocusEnabled={appearancePreferences.gallerySelectionFocus} tagAssistEnabled={appearancePreferences.tagAssistEnabled} toolbarSlot={toolbarSlot} notify={notify}
             onCapture={actions?.onCapture}
             onExtract={actions?.onExtract}
-            onSelectingChange={actions?.onSelectingChange} onActiveDirectoryIdsChange={actions?.onActiveDirectoryIdsChange}
-            registerCoverSettingsOpener={actions?.registerCoverSettingsOpener} registerSelectionStarter={actions?.registerSelectionStarter}
+            onSelectingChange={actions?.onSelectingChange} onScopeChange={actions?.onScopeChange} onActiveDirectoryIdsChange={actions?.onActiveDirectoryIdsChange}
+            registerCoverSettingsOpener={actions?.registerCoverSettingsOpener} registerSelectionStarter={actions?.registerSelectionStarter} registerCombinationComposerOpener={actions?.registerCombinationComposerOpener}
             directories={libraryDirectories} onCreateDirectory={openLibraryDirectories} onRenameDirectory={editLibraryDirectory} onDeleteDirectory={deleteLibraryDirectory} onMoveDirectory={moveLibraryDirectory} directoriesBusy={movingLibraryDirectory}
             categoryNames={libraryCategoryNames || []} categoryTree={libraryCategoryTree} categoryChange={libraryCategoryChange}
             onCreateCategory={handleCreateLibraryCategory}
@@ -2148,6 +2153,25 @@ const App = () => {
             onBatchUpdateDirectories={handleBatchUpdateLibraryDirectories}
             onBatchUpdateTags={handleBatchUpdateLibraryTags}
             onClearCover={async chain => { await handleUpdateChain(chain.id, { previewImage: '' }); }}
+            onRenameChain={async (chain, nextName) => { await handleUpdateChain(chain.id, { name: nextName }); }}
+            onSaveCombination={async (data, editingId) => {
+              if (editingId) {
+                const existing = chains.find(item => item.id === editingId);
+                if (!existing) throw new Error(t('原组合已不存在，请新建组合'));
+                await handleUpdateChain(editingId, {
+                  name: data.name || existing.name,
+                  basePrompt: data.basePrompt ?? existing.basePrompt,
+                  negativePrompt: data.negativePrompt ?? existing.negativePrompt,
+                  tags: replaceCustomChainTags(existing.tags, data.tags || []),
+                  params: { ...existing.params, ...data.params } as NAIParams,
+                });
+                notify(t('已保存组合'));
+                return editingId;
+              }
+              const createdId = await createLibraryChain(data.name || '新组合', '', 'preset', data);
+              notify(t('已保存组合'));
+              return createdId;
+            }}
             renderEntryEditor={(entry, controls) => <Suspense fallback={<PageSpinner fill={false} className="py-16" />}><PromptLibraryEntryEditor entry={entry} chains={chains} panel panelActionsRef={controls.actionsRef}
               tagAssistEnabled={appearancePreferences.tagAssistEnabled}
               onCreate={createLibraryChain} onUpdateChain={handleUpdateChain} onDelete={handleDelete} notify={notify} onClose={controls.onClose} onUse={controls.onUse} /></Suspense>}

@@ -1,6 +1,6 @@
 import { t, useLanguage } from '../services/i18n';
 import React, { Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { ClipboardPaste, Dice5, Image as ImageIcon, ImagePlus, ListChecks, Plus, Sparkles, WandSparkles, X } from 'lucide-react';
+import { ClipboardPaste, Dice5, Image as ImageIcon, ImagePlus, Layers, ListChecks, Plus, Sparkles, WandSparkles, X } from 'lucide-react';
 import { IconButton, PageSpinner, ToolbarButton, WorkspaceChrome, WorkspaceToolbar } from './DesignSystem';
 import { ToolbarOverflowMenu } from './ToolbarOverflowMenu';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
@@ -23,9 +23,11 @@ export interface ContentLibraryBrowseActions {
   onGenerate?: () => void;
   onReverse?: () => void;
   onSelectingChange: (selecting: boolean) => void;
+  onScopeChange: (scope: 'items' | 'saved') => void;
   onActiveDirectoryIdsChange: (directoryIds: string[]) => void;
   registerCoverSettingsOpener: (opener: (() => void) | null) => void;
   registerSelectionStarter: (starter: (() => void) | null, available?: boolean) => void;
+  registerCombinationComposerOpener: (opener: (() => void) | null) => void;
 }
 
 const SECTIONS: ReadonlyArray<readonly [ContentLibrarySection, string]> = [
@@ -35,6 +37,7 @@ const SECTIONS: ReadonlyArray<readonly [ContentLibrarySection, string]> = [
 
 interface ContentLibraryPageProps {
   directories?: PromptLibraryTreeState;
+  combinationFolders?: string[];
   section: ContentLibrarySection;
   onSectionChange: (section: ContentLibrarySection) => void;
   active?: boolean;
@@ -89,6 +92,7 @@ const RollDialog: React.FC<{ open: boolean; title?: string; onClose: () => void;
 /** 两个主分区按需保留，搭配独立打开；隐藏面板保留草稿和原列表位置。 */
 export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
   directories,
+  combinationFolders = [],
   section: requestedSection,
   onSectionChange,
   active = true,
@@ -119,13 +123,16 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
   const [reverseOpen, setReverseOpen] = useState(false);
   const [captured, setCaptured] = useState<{ id?: string } | null>(null);
   const [selecting, setSelecting] = useState(false);
+  const [activeScope, setActiveScope] = useState<'items' | 'saved'>('items');
   const [activeDirectoryIds, setActiveDirectoryIds] = useState<string[]>([]);
   const [canStartSelection, setCanStartSelection] = useState(false);
   const [hasSelectionStarter, setHasSelectionStarter] = useState(false);
   const [hasCoverSettingsOpener, setHasCoverSettingsOpener] = useState(false);
+  const [hasCombinationComposerOpener, setHasCombinationComposerOpener] = useState(false);
   const [mobile, setMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768);
   const coverSettingsOpenerRef = useRef<(() => void) | null>(null);
   const selectionStarterRef = useRef<(() => void) | null>(null);
+  const combinationComposerOpenerRef = useRef<(() => void) | null>(null);
 
   const rollLabel = rollTitle || (browse ? '搭配' : '随机搭配');
 
@@ -158,23 +165,34 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
     setCanStartSelection(Boolean(starter && available));
   }, []);
 
+  const registerCombinationComposerOpener = useCallback((opener: (() => void) | null) => {
+    combinationComposerOpenerRef.current = opener;
+    setHasCombinationComposerOpener(Boolean(opener));
+  }, []);
+
   const browseActions: ContentLibraryBrowseActions = {
     onExtract: onExtractSave ? () => setExtractOpen(true) : undefined,
     onCapture: onCapture ? () => setCaptureOpen(true) : undefined,
     onGenerate: onGenerateCreate ? () => setGenerateOpen(true) : undefined,
     onReverse: onCapture ? () => setReverseOpen(true) : undefined,
     onSelectingChange: setSelecting,
+    onScopeChange: setActiveScope,
     onActiveDirectoryIdsChange: setActiveDirectoryIds,
     registerCoverSettingsOpener,
     registerSelectionStarter,
+    registerCombinationComposerOpener,
   };
 
   const pane = (key: ContentLibrarySection, node: () => React.ReactNode) => mounted.has(key)
     ? <div role="tabpanel" hidden={section !== key} id={`${id}-${key}-panel`} aria-labelledby={`${id}-${key}-tab`} data-content-library-pane={key} className={section === key ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}><Suspense fallback={<Loading />}>{node()}</Suspense></div>
     : null;
 
+  const showComposeAsPrimary = activeScope === 'saved' && hasCombinationComposerOpener;
+
   const browseOverflowItems: ToolbarOverflowItem[] = [
     ...(mobile && hasSelectionStarter && !selecting ? [{ label: '多选', icon: <ListChecks />, onClick: () => selectionStarterRef.current?.(), disabled: !canStartSelection }] : []),
+    ...(!showComposeAsPrimary && hasCombinationComposerOpener ? [{ label: '新建组合', icon: <Layers />, onClick: () => combinationComposerOpenerRef.current?.() }] : []),
+    ...(showComposeAsPrimary && onCapture ? [{ label: '粘贴收录', icon: <ClipboardPaste />, onClick: () => setCaptureOpen(true) }] : []),
     ...(onGenerateCreate ? [{ label: 'AI 生成片段', icon: <Sparkles />, onClick: () => setGenerateOpen(true) }] : []),
     ...(onExtractSave ? [{ label: 'AI 提取分类', icon: <WandSparkles />, onClick: () => setExtractOpen(true) }] : []),
     ...(onCapture ? [{ label: '图片反推 Tag', icon: <ImagePlus />, onClick: () => setReverseOpen(true) }] : []),
@@ -203,7 +221,11 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
         <div ref={setToolbarSlot} className={`content-library-tools flex min-w-0 flex-1 items-center gap-2 ${browse ? '!order-none !basis-0 !gap-2' : ''}`} />
         {browse ? (<>
           <ToolbarButton className="mobile-touch !px-2.5 md:!px-3" onClick={() => onRollOpenChange(true)} aria-label={t(rollLabel)} title={t(rollLabel)} aria-haspopup="dialog"><Dice5 /><span className="toolbar-responsive-label hidden xl:inline">{t(rollLabel)}</span></ToolbarButton>
-          {onCapture && <ToolbarButton tone="primary" className="mobile-touch !px-2.5 md:!px-3" onClick={() => setCaptureOpen(true)} aria-label={t('粘贴收录')} title={t('粘贴收录')} aria-haspopup="dialog"><Plus /><span className="toolbar-responsive-label hidden xl:inline">{t('粘贴收录')}</span></ToolbarButton>}
+          {showComposeAsPrimary ? (
+            <ToolbarButton tone="primary" className="mobile-touch !px-2.5 md:!px-3" onClick={() => combinationComposerOpenerRef.current?.()} aria-label={t('新建组合')} title={t('新建组合')} aria-haspopup="dialog"><Plus /><span className="toolbar-responsive-label hidden xl:inline">{t('新建组合')}</span></ToolbarButton>
+          ) : onCapture ? (
+            <ToolbarButton tone="primary" className="mobile-touch !px-2.5 md:!px-3" onClick={() => setCaptureOpen(true)} aria-label={t('粘贴收录')} title={t('粘贴收录')} aria-haspopup="dialog"><Plus /><span className="toolbar-responsive-label hidden xl:inline">{t('粘贴收录')}</span></ToolbarButton>
+          ) : null}
           <ToolbarOverflowMenu items={browseOverflowItems} />
         </>) : <>
           {onCapture && <ToolbarButton onClick={() => setReverseOpen(true)} aria-label={t('图片反推 Tag')} title={t('从图片反推 Tag 并新建条目')} aria-haspopup="dialog"><ImagePlus /><span className="hidden sm:inline">{t('图片反推')}</span></ToolbarButton>}
@@ -219,7 +241,7 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
       {saved && pane('saved', () => saved(section === 'saved' ? toolbarSlot : null))}</>}
     </div>
     {rollMounted && <ImagePreviewPortal><RollDialog title={rollLabel} open={active && rollOpen} onClose={() => onRollOpenChange(false)}>{roll}</RollDialog></ImagePreviewPortal>}
-    {onCapture && <ImagePreviewPortal><PromptCaptureDialog directories={directories} initialCategory="general" initialDirectoryIds={activeDirectoryIds} open={active && captureOpen} onClose={() => setCaptureOpen(false)} onSave={onCapture} onSaved={id => { setCaptured({ id }); onCaptureSaved?.(id); }} /></ImagePreviewPortal>}
+    {onCapture && <ImagePreviewPortal><PromptCaptureDialog directories={directories} allowCombination combinationFolders={combinationFolders} initialCategory={activeScope === 'saved' ? 'combination' : 'general'} initialDirectoryIds={activeDirectoryIds} open={active && captureOpen} onClose={() => setCaptureOpen(false)} onSave={onCapture} onSaved={id => { setCaptured({ id }); onCaptureSaved?.(id); }} /></ImagePreviewPortal>}
     {onGenerateCreate && <PromptLibraryGenerateDialog open={active && generateOpen} onClose={() => setGenerateOpen(false)} onCreate={onGenerateCreate} onSaved={onGenerateSaved} directories={directories} initialDirectoryIds={activeDirectoryIds} notify={notify ?? (() => {})} />}
     {onExtractSave && <ImagePreviewPortal><PromptExtractDialog directories={directories} open={active && extractOpen} onClose={() => setExtractOpen(false)} notify={notify ?? (() => {})} onSave={onExtractSave} /></ImagePreviewPortal>}
     {onCapture && reverseOpen && <ImagePreviewPortal><ImageTaggerPanel
