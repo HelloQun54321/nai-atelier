@@ -79,8 +79,12 @@ export interface StyleChainPickerDialogProps {
   onClose: () => void;
 }
 
-/** 全站统一的风格串选择弹窗：复用左侧文件夹抽屉、全局瀑布流与磨砂图卡，含完整搜索与筛选。 */
-export const StyleChainPickerDialog: React.FC<StyleChainPickerDialogProps> = ({
+/** 全站统一的风格串选择弹窗：仅在打开时挂载内容，确保瀑布流、自动加载与列宽测量首帧即拿到真实 DOM。 */
+export const StyleChainPickerDialog: React.FC<StyleChainPickerDialogProps> = props => (
+  props.open ? <StyleChainPickerDialogContent {...props} /> : null
+);
+
+const StyleChainPickerDialogContent: React.FC<StyleChainPickerDialogProps> = ({
   open,
   title = '选择风格串',
   chains: suppliedChains,
@@ -330,12 +334,13 @@ export const StyleChainPickerDialog: React.FC<StyleChainPickerDialogProps> = ({
   }, [resultKey, open]);
 
   const visibleChains = useMemo(() => filteredChains.slice(0, visibleCount), [filteredChains, visibleCount]);
-  const masonryColumns = useMasonryColumnCount(imageDisplay, undefined, scrollRef);
+  // 严格跟随全局桌面/手机列数设置，仅在弹窗容器过窄时按 180px 最小卡宽收拢。
+  const masonryColumns = useMasonryColumnCount(imageDisplay, undefined, scrollRef, 180, true);
 
   useGalleryLoadMore(
     scrollRef,
     loadSentinelRef,
-    open && visibleCount < filteredChains.length,
+    visibleCount < filteredChains.length,
     () => setVisibleCount(count => count + PICKER_BATCH_SIZE),
     '600px 0px',
     visibleCount,
@@ -344,7 +349,7 @@ export const StyleChainPickerDialog: React.FC<StyleChainPickerDialogProps> = ({
   const estimateCardHeight = useCallback(
     (chain: PromptChain, columnWidth: number) => {
       const ratio = ratiosRef.current[chain.id] || (chain.previewImage ? 2 / 3 : 1);
-      return Math.max(1, columnWidth) / Math.max(0.1, ratio) + (frosted ? 4 : 52);
+      return Math.max(1, columnWidth) / Math.max(0.1, ratio) + (frosted ? 2 : 50);
     },
     [frosted],
   );
@@ -484,8 +489,6 @@ export const StyleChainPickerDialog: React.FC<StyleChainPickerDialogProps> = ({
     );
   }, [currentChainId, selectedId, pendingId, favorites, metaById, imageRatios, isWorking, handleChoose, reportImageRatio]);
 
-  if (!open) return null;
-
   return (
     <ImagePreviewPortal>
       <div
@@ -500,7 +503,7 @@ export const StyleChainPickerDialog: React.FC<StyleChainPickerDialogProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={t(title)}
-          className="appearance-panel ui-modal-enter flex h-[min(90dvh,860px)] w-full max-w-6xl flex-col overflow-hidden rounded-t-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-700 dark:bg-gray-900 sm:rounded-2xl"
+          className="appearance-panel ui-modal-enter flex h-[min(90dvh,880px)] w-full max-w-[min(96vw,1440px)] flex-col overflow-hidden rounded-t-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-700 dark:bg-gray-900 sm:rounded-2xl"
           onMouseDown={event => event.stopPropagation()}
         >
           {/* 顶栏 */}
@@ -663,10 +666,12 @@ export const StyleChainPickerDialog: React.FC<StyleChainPickerDialogProps> = ({
             <DirectoryTreeNavigation
               label={t('文件夹')}
               title={t('文件夹')}
+              className="!mt-0"
               nodes={folderNodes}
               selectedId={selectedFolder}
               onSelect={id => setSelectedFolder(id)}
               expanded={foldersExpanded}
+              widthClassName="md:w-64"
               preferenceKey="nai-style-chain-picker-folder-branches"
               counts={folderCounts.counts}
               totalCount={folderCounts.total}

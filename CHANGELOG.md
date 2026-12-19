@@ -1,4 +1,7 @@
 ## 2026-12-19
+- v1.289.43 修复风格串选择弹窗打开时无法自动加载、瀑布流测宽错位与左侧计数被截断（`components/StyleChainPickerDialog.tsx`）：
+  - 将弹窗内容拆为仅在 `open` 时挂载的子组件，确保 `useGalleryLoadMore`、`useMasonryColumnCount` 与 `ShortestColumnMasonry` 首帧即绑定真实滚动容器（彻底修复自动加载与列尾/虚拟窗口错位）。
+  - 弹窗宽度扩展为 `max-w-[min(96vw,1440px)]` 并按真实容器宽度拟合全局列数设置；左侧文件夹抽屉加宽至 `md:w-64` 并添加 `!mt-0` 防止继承外层顶栏避让高度或截断 4 位计数。
 - v1.289.42 统一风格串选择弹窗改用左侧折叠文件夹抽屉 + 全局瀑布流与磨砂图卡（`components/StyleChainPickerDialog.tsx`）：
   - 移除顶部横向文件夹滚条，改用与风格串主页一致的左侧 `DirectoryTreeNavigation` 折叠抽屉及顶栏文件夹按钮。
   - 列表完全对齐全局 `ShortestColumnMasonry` 瀑布流 / 网格偏好、按批加载与 `.gallery-image-card` / `.gallery-card-visual` / `.gallery-card-caption` 结构，自动适配全局磨砂底栏叠加与真实图片宽高比。
