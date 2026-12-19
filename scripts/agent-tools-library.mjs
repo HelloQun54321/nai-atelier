@@ -21,6 +21,24 @@ const normalizeTagList = prompt => text(prompt)
   .map(part => part.replace(/^[+-]?\d+(?:\.\d+)?::|::$/g, '').replace(/[{}[\]]/g, '').trim())
   .filter(Boolean);
 
+const COMIC_CANVAS_COMMANDS = [
+  'get_comic_studio_state',
+  'list_comic_templates',
+  'list_comic_anchors',
+  'apply_comic_template',
+  'apply_comic_storyboard',
+  'add_comic_anchor',
+  'update_comic_anchor',
+];
+
+const pickDefined = (source, keys) => {
+  const out = {};
+  for (const key of keys) {
+    if (source[key] !== undefined) out[key] = source[key];
+  }
+  return out;
+};
+
 const directoryScope = Type.Union(['chains', 'artists', 'characters', 'prompts', 'combinations', 'inspirations', 'character-reference', 'vibe'].map(v => Type.Literal(v)));
 
 export const LIBRARY_READ_ACTIONS = {
@@ -1093,7 +1111,7 @@ export function createLibraryAgentTools(ctx) {
     {
       name: 'manage_comic_studio',
       label: '管理漫画工坊',
-      description: '管理漫画书架、自定义素材、漫画字体、AI 整页分镜编排与独立模型配置及漫画画布锚点指令。',
+      description: '管理漫画书架、自定义素材、漫画字体、读取当前漫画页与分镜模板列表、直接套用分镜模板、AI 整页分镜编排（plan_storyboard）并应用到当前页、画布锚点管理与独立 AI 配置。',
       parameters: Type.Object({
         action: Type.Union([
           Type.Literal('list_books'), Type.Literal('get_book'), Type.Literal('create_book'), Type.Literal('update_book'), Type.Literal('delete_book'),
@@ -1104,8 +1122,25 @@ export function createLibraryAgentTools(ctx) {
         ]),
         id: Type.Optional(Type.String()),
         name: Type.Optional(Type.String()),
-        payload: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
-        command: Type.Optional(Type.String({ description: 'canvas_command 命令名（list_comic_anchors/add_comic_anchor/update_comic_anchor）' })),
+        payload: Type.Optional(Type.Record(Type.String(), Type.Unknown(), {
+          description: '附加参数对象（顶层同名可选字段会合并覆盖 payload）。plan_storyboard：{ storyPrompt（必填）, targetPanelCount（2..8）, width, height, colorMode（color|monochrome）, dialogueMode（clean-vector|empty-bubble|ai-text）, castCharacters（[{ name, prompt }]）, existingGuidePanels（[{ label, x, y, width, height, points? }]）, preserveExistingLayout（bool）}；apply_comic_template：{ templateId（必填）, custom（bool）, scope（full|top|bottom|left|right）}；apply_comic_storyboard：直接传 plan_storyboard 返回对象（含 title/layoutHint/guidePanels/anchors）；list_comic_templates：{ category }。',
+        })),
+        command: Type.Optional(Type.Union(COMIC_CANVAS_COMMANDS.map(cmd => Type.Literal(cmd)), {
+          description: 'canvas_command 命令名：只读 get_comic_studio_state（当前漫画页/分镜格/画布尺寸/模板数量）、list_comic_templates（内置与自定义分镜模板列表）、list_comic_anchors（当前页锚点列表）；写入 apply_comic_template（套用模板）、apply_comic_storyboard（应用 plan_storyboard 结果）、add_comic_anchor（新增锚点）、update_comic_anchor（更新锚点）。',
+        })),
+        storyPrompt: Type.Optional(Type.String({ description: 'plan_storyboard：本页剧情大纲或分镜台本（与 payload.storyPrompt 等价）' })),
+        targetPanelCount: Type.Optional(Type.Number({ minimum: 2, maximum: 8, description: 'plan_storyboard：目标分镜格数（2~8）' })),
+        width: Type.Optional(Type.Number({ description: 'plan_storyboard：画布宽度（默认 832）' })),
+        height: Type.Optional(Type.Number({ description: 'plan_storyboard：画布高度（默认 1216）' })),
+        colorMode: Type.Optional(Type.Union([Type.Literal('color'), Type.Literal('monochrome')], { description: 'plan_storyboard：色彩模式' })),
+        dialogueMode: Type.Optional(Type.Union([Type.Literal('clean-vector'), Type.Literal('empty-bubble'), Type.Literal('ai-text')], { description: 'plan_storyboard：对白策略' })),
+        castCharacters: Type.Optional(Type.Array(Type.Object({ name: Type.String(), prompt: Type.Optional(Type.String()) }), { maxItems: 8, description: 'plan_storyboard：参演角色列表' })),
+        existingGuidePanels: Type.Optional(Type.Array(Type.Record(Type.String(), Type.Unknown()), { maxItems: 10, description: 'plan_storyboard：当前画布参考格坐标' })),
+        preserveExistingLayout: Type.Optional(Type.Boolean({ description: 'plan_storyboard：是否保留现有格坐标（默认 true）' })),
+        templateId: Type.Optional(Type.String({ description: 'apply_comic_template：分镜模板 ID（先调 list_comic_templates 获取）' })),
+        custom: Type.Optional(Type.Boolean({ description: 'apply_comic_template：是否为自定义模板（省略时自动匹配）' })),
+        scope: Type.Optional(Type.Union([Type.Literal('full'), Type.Literal('top'), Type.Literal('bottom'), Type.Literal('left'), Type.Literal('right')], { description: 'apply_comic_template：套用区域（默认 full）' })),
+        category: Type.Optional(Type.String({ description: 'list_comic_templates：模板分类过滤（省略或 all 返回全部）' })),
         reason: Type.Optional(Type.String()),
       }),
       execute: async (_id, args) => {
@@ -1128,12 +1163,31 @@ export function createLibraryAgentTools(ctx) {
           case 'delete_font': { if (!id) throw new Error('删除漫画字体必须提供 id'); return pending('delete_comic_font', id, `删除漫画字体「${text(args.name || id).slice(0, 100)}」？`, [text(args.reason), '确认后将移除本地字体文件。'].filter(Boolean).join('\n'), { id }); }
           case 'get_ai_config': return { content: jsonText(agent.publicComicStoryboardConfig()) };
           case 'save_ai_config': return { content: jsonText(await agent.saveComicStoryboardConfig(payload)) };
-          case 'plan_storyboard': return { content: jsonText(await agent.planComicStoryboard(payload)) };
+          case 'plan_storyboard': {
+            const storyboardInput = {
+              ...payload,
+              ...pickDefined(args, ['storyPrompt', 'targetPanelCount', 'width', 'height', 'colorMode', 'dialogueMode', 'castCharacters', 'existingGuidePanels', 'preserveExistingLayout']),
+            };
+            return { content: jsonText(await agent.planComicStoryboard(storyboardInput)) };
+          }
           case 'canvas_command': {
             const cmd = text(args.command).trim();
-            if (!cmd) throw new Error('canvas_command 必须提供 command');
-            const res = await runClientCommand(cmd, payload);
-            return { content: jsonText(res?.result ?? res), details: res?.result ?? res };
+            if (!cmd) throw new Error(`canvas_command 必须提供 command（支持：${COMIC_CANVAS_COMMANDS.join(' / ')}）`);
+            if (!COMIC_CANVAS_COMMANDS.includes(cmd)) throw new Error(`不支持的漫画画布命令「${cmd}」，支持：${COMIC_CANVAS_COMMANDS.join(' / ')}`);
+            const commandPayload = {
+              ...payload,
+              ...pickDefined(args, ['templateId', 'custom', 'scope', 'category']),
+            };
+            try {
+              const res = await runClientCommand(cmd, commandPayload);
+              return { content: jsonText(res?.result ?? res), details: res?.result ?? res };
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error || '未知错误');
+              if (/未挂载/.test(message)) {
+                throw new Error(`漫画工坊画布命令「${cmd}」不可用（当前可能未打开漫画工坊页面）：${message}。请先调用 navigate_workspace({ view: "comic" }) 打开漫画工坊后再重试。`);
+              }
+              throw error;
+            }
           }
           default:
             throw new Error('不支持的漫画工坊操作');

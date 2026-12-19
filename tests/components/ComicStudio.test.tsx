@@ -6,6 +6,8 @@ import { ConfirmDialogProvider } from '../../components/ConfirmDialog';
 import { ComicStudio } from '../../components/comic/ComicStudio';
 import { promptAgentService } from '../../services/promptAgent';
 import { executeAgentCommand, getAgentCommands } from '../../services/agentCommands';
+import { saveCustomComicTemplate } from '../../services/comic/comicCustomTemplates';
+import { rectToPolygon } from '../../services/comic/comicGeometry';
 import type { PromptChain } from '../../types';
 
 const mockChains: PromptChain[] = [
@@ -457,5 +459,177 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     const aiSwitch1 = await screen.findByRole('button', { name: '切换到锚点 1：整页角色一' });
     fireEvent.click(aiSwitch1);
     expect(aiSwitch1.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('registers state, template listing/apply, and storyboard apply canvas commands for the AI assistant', async () => {
+    const customSaved = saveCustomComicTemplate('双格对开自定义', [
+      {
+        id: 'c1',
+        name: '上格',
+        points: rectToPolygon(0.02, 0.02, 0.96, 0.46),
+        rotation: 0,
+        zIndex: 1,
+        borderColor: '#111827',
+        borderWidth: 3,
+        backgroundColor: '#f8fafc',
+        prompt: '',
+        negativePrompt: '',
+        anchors: [],
+        useCoords: true,
+      },
+      {
+        id: 'c2',
+        name: '下格',
+        points: rectToPolygon(0.02, 0.52, 0.96, 0.46),
+        rotation: 0,
+        zIndex: 2,
+        borderColor: '#111827',
+        borderWidth: 3,
+        backgroundColor: '#f8fafc',
+        prompt: '',
+        negativePrompt: '',
+        anchors: [],
+        useCoords: true,
+      },
+    ]);
+    const customTemplateId = customSaved[0].id;
+
+    renderStudio();
+
+    const commands = getAgentCommands();
+    const byName = new Map(commands.map(cmd => [cmd.name, cmd]));
+    expect(byName.get('get_comic_studio_state')?.readOnly).toBe(true);
+    expect(byName.get('list_comic_templates')?.readOnly).toBe(true);
+    expect(byName.get('apply_comic_template')?.readOnly).toBe(false);
+    expect(byName.get('apply_comic_storyboard')?.readOnly).toBe(false);
+
+    // 1. 读取漫画工坊状态摘要
+    const initialState = await executeAgentCommand('get_comic_studio_state', {}, true) as {
+      book: { id: string; title: string; pageCount: number };
+      page: { id: string; title: string; index: number };
+      canvas: { width: number; height: number; gutterPx: number };
+      creationMode: string;
+      panels: { count: number; items: Array<{ index: number; id: string }> };
+      guidePanels: { count: number };
+      templates: { builtinCount: number; customCount: number };
+    };
+    expect(initialState.book.id).toBeTruthy();
+    expect(initialState.page.id).toBeTruthy();
+    expect(initialState.canvas).toMatchObject({ width: 832, height: 1216, gutterPx: 14 });
+    expect(initialState.creationMode).toBe('manual');
+    expect(initialState.panels.count).toBeGreaterThan(0);
+    expect(initialState.templates.builtinCount).toBeGreaterThan(0);
+    expect(initialState.templates.customCount).toBe(1);
+
+    // 2. 查询全部与按分类过滤的分镜模板
+    const allTemplates = await executeAgentCommand('list_comic_templates', {}, true) as {
+      builtin: Array<{ id: string; label: string; category: string; panelCount: number; description: string }>;
+      custom: Array<{ id: string; label: string; panelCount: number }>;
+    };
+    expect(allTemplates.builtin.length).toBe(initialState.templates.builtinCount);
+    expect(allTemplates.custom).toEqual([
+      expect.objectContaining({ id: customTemplateId, label: '双格对开自定义', panelCount: 2 }),
+    ]);
+
+    const filteredTemplates = await executeAgentCommand('list_comic_templates', { category: 'hero' }, true) as {
+      builtin: Array<{ id: string; category: string }>;
+    };
+    expect(filteredTemplates.builtin.length).toBeGreaterThan(0);
+    expect(filteredTemplates.builtin.every(tpl => tpl.category === 'hero')).toBe(true);
+
+    // 3. 无效模板 ID 报错并提示 list_comic_templates
+    await expect(
+      executeAgentCommand('apply_comic_template', { templateId: 'non-existent-template' }, false),
+    ).rejects.toThrow(/list_comic_templates/);
+
+    // 4. 直接套用内置与自定义模板（无阻塞弹窗），支持 top/bottom 区域
+    const targetBuiltin = allTemplates.builtin.find(tpl => tpl.id === 'single-splash') || allTemplates.builtin[0];
+    const appliedBuiltin = await executeAgentCommand('apply_comic_template', {
+      templateId: targetBuiltin.id,
+      scope: 'full',
+    }, false) as { ok: boolean; templateId: string; custom: boolean; scope: string; mode: string; panelCount: number };
+    expect(appliedBuiltin).toMatchObject({
+      ok: true,
+      templateId: targetBuiltin.id,
+      custom: false,
+      scope: 'full',
+      mode: 'manual',
+      panelCount: targetBuiltin.panelCount,
+    });
+
+    const appliedCustom = await executeAgentCommand('apply_comic_template', {
+      templateId: customTemplateId,
+      custom: true,
+      scope: 'top',
+    }, false) as { ok: boolean; templateId: string; custom: boolean; scope: string; panelCount: number };
+    expect(appliedCustom).toMatchObject({
+      ok: true,
+      templateId: customTemplateId,
+      custom: true,
+      scope: 'top',
+    });
+    expect(appliedCustom.panelCount).toBeGreaterThanOrEqual(2);
+
+    // 5. 应用 AI 整页分镜编排（切换至 ai-page，写入引导格、锚点与可选气泡，并支持追加模式）
+    const appliedBoard = await executeAgentCommand('apply_comic_storyboard', {
+      title: '雨夜偶遇',
+      summary: '女主在雨夜街头奔跑并遇见撑伞的少年。',
+      layoutHint: '2-panel vertical manga page, crisp white gutters',
+      guidePanels: [
+        { label: '第 1 格', summary: '雨夜街景远景', visualNote: 'wide shot, rainy street', x: 0.04, y: 0.04, width: 0.92, height: 0.44 },
+        { label: '第 2 格', summary: '转角回眸特写', visualNote: 'close-up, looking back', x: 0.04, y: 0.52, width: 0.92, height: 0.44 },
+      ],
+      anchors: [
+        { kind: 'character', label: '女主·雨中奔跑', prompt: '1girl, silver hair, running in rain', x: 0.5, y: 0.25 },
+      ],
+      bubbles: [
+        { shape: 'oval', text: '等等！', x: 0.72, y: 0.16 },
+      ],
+    }, false) as {
+      ok: boolean;
+      creationMode: string;
+      title: string;
+      guidePanelCount: number;
+      anchorCount: number;
+      bubbleCount: number;
+    };
+    expect(appliedBoard).toMatchObject({
+      ok: true,
+      creationMode: 'ai-page',
+      title: '雨夜偶遇',
+      guidePanelCount: 2,
+      anchorCount: 1,
+      bubbleCount: 1,
+    });
+
+    const appendedBoard = await executeAgentCommand('apply_comic_storyboard', {
+      replaceExisting: false,
+      anchors: [
+        { kind: 'character', label: '少年·撑伞', prompt: '1boy, black hair, holding umbrella', x: 0.48, y: 0.72 },
+      ],
+    }, false) as { anchorCount: number; guidePanelCount: number; bubbleCount: number };
+    expect(appendedBoard).toMatchObject({ guidePanelCount: 2, anchorCount: 2, bubbleCount: 1 });
+
+    // 验证只读状态查询已反映最新编排结果，且锚点命令可读取新编排的锚点
+    const finalState = await executeAgentCommand('get_comic_studio_state', {}, true) as {
+      creationMode: string;
+      page: { title: string };
+      guidePanels: { count: number };
+      anchorCount: number;
+      bubbleCount: number;
+    };
+    expect(finalState).toMatchObject({
+      creationMode: 'ai-page',
+      page: { title: '雨夜偶遇' },
+      guidePanels: { count: 2 },
+      anchorCount: 2,
+      bubbleCount: 1,
+    });
+    const anchors = await executeAgentCommand('list_comic_anchors', {}, true) as {
+      creationMode: string;
+      anchors: Array<{ label: string }>;
+    };
+    expect(anchors.creationMode).toBe('ai-page');
+    expect(anchors.anchors.map(a => a.label)).toEqual(['女主·雨中奔跑', '少年·撑伞']);
   });
 });

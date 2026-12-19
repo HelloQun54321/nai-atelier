@@ -258,3 +258,87 @@ test('后端无头引擎：画师收藏读写、无头内容 Roll、无头画师
   assert.equal(resArtist.blocked, true);
   assert.deepEqual(confirmedCalls.find(c => c.m === 'PUT').b.artists, ['artist:old', 'artist:foo']);
 });
+
+test('manage_comic_studio 参数契约、只读画布命令白名单、顶层兼容与未打开提示', async () => {
+  const uiCalls = [];
+  const planInputs = [];
+  const roSvc = createSvc('read_only');
+  const roTools = Object.fromEntries(roSvc.createTools({ params: {} }, { clientSettings: {} }, () => {}, {
+    requestUI: async op => {
+      uiCalls.push(op);
+      return { ok: true, result: { command: op.command, args: op.args } };
+    },
+  }, { imageInput: true }).map(t => [t.name, t]));
+
+  const comicTool = roTools.manage_comic_studio;
+  const commandEnum = (comicTool.parameters.properties.command.anyOf || []).map(item => item.const);
+  assert.deepEqual(commandEnum, [
+    'get_comic_studio_state',
+    'list_comic_templates',
+    'list_comic_anchors',
+    'apply_comic_template',
+    'apply_comic_storyboard',
+    'add_comic_anchor',
+    'update_comic_anchor',
+  ]);
+  for (const field of ['storyPrompt', 'targetPanelCount', 'colorMode', 'dialogueMode', 'castCharacters', 'existingGuidePanels', 'preserveExistingLayout', 'templateId', 'custom', 'scope', 'category']) {
+    assert.ok(field in comicTool.parameters.properties, `缺少顶层可选字段 ${field}`);
+  }
+
+  for (const roCmd of ['get_comic_studio_state', 'list_comic_templates', 'list_comic_anchors']) {
+    const res = JSON.parse((await comicTool.execute('ro', { action: 'canvas_command', command: roCmd, category: roCmd === 'list_comic_templates' ? '4-panel' : undefined })).content[0].text);
+    assert.equal(res.command, roCmd);
+  }
+  assert.equal(uiCalls[1].args.category, '4-panel');
+
+  for (const rwCmd of ['apply_comic_template', 'apply_comic_storyboard', 'add_comic_anchor', 'update_comic_anchor', 'unknown_cmd']) {
+    await assert.rejects(() => comicTool.execute('rw', { action: 'canvas_command', command: rwCmd }), /只读权限/);
+  }
+
+  const fullSvc = createSvc('full');
+  fullSvc.planComicStoryboard = async input => {
+    planInputs.push(input);
+    return { layoutHint: '4-panel', guidePanels: [], anchors: [] };
+  };
+  const fullCalls = [];
+  const fullTools = Object.fromEntries(fullSvc.createTools({ params: {} }, { clientSettings: {} }, () => {}, {
+    requestUI: async op => {
+      fullCalls.push(op);
+      if (op.args?.templateId === 'missing-page') throw new Error('当前客户端未挂载「apply_comic_template」命令');
+      return { ok: true, result: { applied: op.args } };
+    },
+  }, { imageInput: true }).map(t => [t.name, t]));
+
+  await fullTools.manage_comic_studio.execute('p1', {
+    action: 'plan_storyboard',
+    storyPrompt: '顶层剧情',
+    targetPanelCount: 4,
+    payload: { storyPrompt: '旧剧情', colorMode: 'monochrome' },
+  });
+  assert.deepEqual(planInputs[0], { storyPrompt: '顶层剧情', targetPanelCount: 4, colorMode: 'monochrome' });
+
+  await fullTools.manage_comic_studio.execute('p2', {
+    action: 'plan_storyboard',
+    payload: { storyPrompt: '纯 payload 剧情', dialogueMode: 'ai-text' },
+  });
+  assert.deepEqual(planInputs[1], { storyPrompt: '纯 payload 剧情', dialogueMode: 'ai-text' });
+
+  await fullTools.manage_comic_studio.execute('t1', {
+    action: 'canvas_command',
+    command: 'apply_comic_template',
+    templateId: 'grid-2x2',
+    scope: 'top',
+    payload: { templateId: 'old', custom: false },
+  });
+  assert.deepEqual(fullCalls[0].args, { templateId: 'grid-2x2', scope: 'top', custom: false });
+
+  await assert.rejects(
+    () => fullTools.manage_comic_studio.execute('t2', { action: 'canvas_command', command: 'apply_comic_template', templateId: 'missing-page' }),
+    /navigate_workspace.*comic/,
+  );
+
+  await assert.rejects(
+    () => fullTools.manage_comic_studio.execute('t3', { action: 'canvas_command', command: 'nonexistent_cmd' }),
+    /不支持的漫画画布命令/,
+  );
+});

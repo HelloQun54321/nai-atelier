@@ -48,19 +48,40 @@ export const createDefaultLayers = (): ComicLayerState => ({
   stickers: { visible: true, locked: false, order: 3 },
 });
 
-export type ComicTemplateScope = 'full' | 'left' | 'right';
+export type ComicTemplateScope = 'full' | 'left' | 'right' | 'top' | 'bottom';
+
+export const isPointInTemplateScope = (
+  cx: number,
+  cy: number,
+  scope: ComicTemplateScope = 'full',
+): boolean => {
+  if (scope === 'left') return cx < 0.5;
+  if (scope === 'right') return cx >= 0.5;
+  if (scope === 'top') return cy < 0.5;
+  if (scope === 'bottom') return cy >= 0.5;
+  return true;
+};
 
 export const remapNormalizedPointsToScope = (
   points: ComicPoint[],
   scope: ComicTemplateScope = 'full',
   gutterX = 0.012,
+  gutterY = gutterX,
 ): ComicPoint[] => {
   if (scope === 'full') return points.map(pt => ({ ...pt }));
-  const halfSpan = Math.max(0.2, 0.5 - gutterX * 0.6);
-  const startX = scope === 'left' ? 0 : 1 - halfSpan;
+  if (scope === 'left' || scope === 'right') {
+    const halfSpan = Math.max(0.2, 0.5 - gutterX * 0.6);
+    const startX = scope === 'left' ? 0 : 1 - halfSpan;
+    return points.map(pt => ({
+      x: Math.round((startX + pt.x * halfSpan) * 10000) / 10000,
+      y: pt.y,
+    }));
+  }
+  const halfSpanY = Math.max(0.2, 0.5 - gutterY * 0.6);
+  const startY = scope === 'top' ? 0 : 1 - halfSpanY;
   return points.map(pt => ({
-    x: Math.round((startX + pt.x * halfSpan) * 10000) / 10000,
-    y: pt.y,
+    x: pt.x,
+    y: Math.round((startY + pt.y * halfSpanY) * 10000) / 10000,
   }));
 };
 
@@ -74,10 +95,11 @@ export const buildTemplatePanelsForScope = (
   const gx = gutterPx / Math.max(1, pageWidth);
   const gy = gutterPx / Math.max(1, pageHeight);
   const template = COMIC_LAYOUT_TEMPLATES.find(item => item.id === templateId) || COMIC_LAYOUT_TEMPLATES[0];
-  const localGx = scope === 'full' ? gx : gx * 2;
-  return template.buildPanels(localGx, gy).map(panel => ({
+  const localGx = scope === 'left' || scope === 'right' ? gx * 2 : gx;
+  const localGy = scope === 'top' || scope === 'bottom' ? gy * 2 : gy;
+  return template.buildPanels(localGx, localGy).map(panel => ({
     ...panel,
-    points: remapNormalizedPointsToScope(panel.points, scope, gx),
+    points: remapNormalizedPointsToScope(panel.points, scope, gx, gy),
   }));
 };
 

@@ -351,7 +351,7 @@ const DOMAIN_READ_ACTIONS = { ...CREATIVE_READ_ACTIONS, ...LIBRARY_READ_ACTIONS,
 const isToolCallReadOnly = (toolName, args) => {
   if (isAgentReadTool(toolName) || toolName === 'request_user_input') return true;
   if (toolName === 'manage_local_files' && args?.action === 'request_folder_access' && args?.access === 'read') return true;
-  if (toolName === 'manage_comic_studio' && args?.action === 'canvas_command') return ['list_comic_anchors'].includes(String(args?.command || ''));
+  if (toolName === 'manage_comic_studio' && args?.action === 'canvas_command') return ['get_comic_studio_state', 'list_comic_templates', 'list_comic_anchors'].includes(String(args?.command || ''));
   const allowed = DOMAIN_READ_ACTIONS[toolName];
   return Boolean(allowed && allowed.has(String(args?.action || '')));
 };
