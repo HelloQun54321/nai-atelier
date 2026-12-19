@@ -10,8 +10,8 @@ import {
 } from '../services/promptLibraryCoverTemplate';
 import { getPromptLibraryCoverTemplate, savePromptLibraryCoverTemplate } from '../services/promptLibraryCoverApi';
 import { getNaiRuntimeConfig, useNaiRuntime } from '../services/naiRuntime';
-import type { RollTemplate } from '../services/styleRoll';
 import GenerationTemplateEditor from './GenerationTemplateEditor';
+import { PromptLibraryCoverActorsEditor } from './PromptLibraryCoverActorsEditor';
 import { ImageActivityContext } from './SmartImage';
 
 interface PromptLibraryCoverSettingsDialogProps {
@@ -33,7 +33,7 @@ const PromptLibraryCoverSettingsDialogContent: React.FC<PromptLibraryCoverSettin
   const runtime = useNaiRuntime();
   const runtimeRef = useRef(runtime);
   runtimeRef.current = runtime;
-  const [template, setTemplate] = useState<RollTemplate>();
+  const [template, setTemplate] = useState<PromptLibraryCoverTemplate>();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [presetBusy, setPresetBusy] = useState(false);
@@ -46,7 +46,7 @@ const PromptLibraryCoverSettingsDialogContent: React.FC<PromptLibraryCoverSettin
   const validationError = useMemo(() => {
     if (!template) return '';
     try {
-      validatePromptLibraryCoverTemplate(template as PromptLibraryCoverTemplate);
+      validatePromptLibraryCoverTemplate(template);
       return '';
     } catch (cause) { return cause instanceof Error ? cause.message : String(cause); }
   }, [template]);
@@ -87,7 +87,7 @@ const PromptLibraryCoverSettingsDialogContent: React.FC<PromptLibraryCoverSettin
     setSaving(true);
     setError('');
     try {
-      const value = template as PromptLibraryCoverTemplate;
+      const value = template;
       validatePromptLibraryCoverTemplate(value);
       if (active.current) {
         await savePromptLibraryCoverTemplate(value);
@@ -109,13 +109,33 @@ const PromptLibraryCoverSettingsDialogContent: React.FC<PromptLibraryCoverSettin
       <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
         {loading ? <InlineSpinner label={t('正在读取配置…')} className="text-sm" /> : template && <fieldset disabled={saving} className="min-w-0"><GenerationTemplateEditor
           value={template}
-          onChange={value => setTemplate(value)}
+          onChange={value => setTemplate(value as PromptLibraryCoverTemplate)}
           disabled={saving}
           enforceFreeStepLimit={enforceFreeStepLimit}
           recommendedTemplate={recommendedTemplate}
           promptLabel="公共提示词（{content} 为条目正文位置）"
           characterHint="可用 {character} 定位"
           onBusyChange={setPresetBusy}
+          characterSlot={<PromptLibraryCoverActorsEditor
+            autoAdaptByPurpose={template.autoAdaptByPurpose ?? true}
+            sceneCoverMode={template.sceneCoverMode ?? 'empty'}
+            characters={template.params.characters || []}
+            legacyCharacterPrompt={template.characterPrompt}
+            disabled={busy}
+            onChange={patch => setTemplate(current => {
+              if (!current) return current;
+              const next: PromptLibraryCoverTemplate = {
+                ...current,
+                ...(patch.autoAdaptByPurpose !== undefined ? { autoAdaptByPurpose: patch.autoAdaptByPurpose } : {}),
+                ...(patch.sceneCoverMode !== undefined ? { sceneCoverMode: patch.sceneCoverMode } : {}),
+                ...(patch.characters !== undefined ? { params: { ...current.params, characters: patch.characters } } : {}),
+              };
+              if (patch.clearLegacyCharacterPrompt) {
+                delete next.characterPrompt;
+              }
+              return next;
+            })}
+          />}
         /></fieldset>}
         {validationError && <p role="alert" className="mt-2 break-words text-xs text-red-600 dark:text-red-300">{t(validationError)}</p>}
         {error && <p role="alert" className="mt-2 break-words text-xs text-red-600 dark:text-red-300">{t(error)}{!template && <button type="button" disabled={busy} className="mobile-touch ml-2 underline" onClick={() => setRetry(value => value + 1)}>{t('重试读取配置')}</button>}</p>}

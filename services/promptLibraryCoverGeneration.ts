@@ -1,9 +1,10 @@
 import type { LocalGenItem, PromptChain } from '../types';
 import { applyPromptLibraryCoverFromHistory } from './promptLibraryCoverApi';
 import {
-  broadcastPromptLibraryCoverChanged, buildPromptLibraryCoverPrompt,
+  broadcastPromptLibraryCoverChanged, compilePromptLibraryCoverRequest,
   promptLibraryCoverContent, validatePromptLibraryCoverTemplate, type PromptLibraryCoverTemplate,
 } from './promptLibraryCoverTemplate';
+import type { PromptLibraryTreeState } from './promptLibraryDirectories';
 import { buildGenerationJobDescriptor } from './naiService';
 import { beginGenerationSeries, subscribeGenerationSeries, type GenerationSeriesSession } from './generationSeries';
 import { getRuntimeNaiModelInfo } from './naiModels';
@@ -43,6 +44,7 @@ export async function beginPromptLibraryCoverGeneration(
   stream: boolean,
   regenerate = false,
   isActive?: () => boolean,
+  directories?: PromptLibraryTreeState,
 ): Promise<void> {
   const chainId = chain.id;
   const scope = promptLibraryCoverGenerationKey(chainId);
@@ -60,14 +62,14 @@ export async function beginPromptLibraryCoverGeneration(
   }
   try {
     const runtime = await getNaiRuntimeConfig();
-    const prompt = buildPromptLibraryCoverPrompt(template, content);
+    const { prompt, params } = compilePromptLibraryCoverRequest(template, chain, directories);
     const descriptor = await buildGenerationJobDescriptor({
       operation: 'text-to-image',
       prompt,
       negative: template.negativePrompt,
-      params: structuredClone(template.params),
+      params,
       forceEmptySeed: regenerate,
-      stream: stream && getRuntimeNaiModelInfo(template.params.model, runtime).supportsStreamedResponses,
+      stream: stream && getRuntimeNaiModelInfo(params.model, runtime).supportsStreamedResponses,
       approvedCost,
       history: {
         basePrompt: prompt,

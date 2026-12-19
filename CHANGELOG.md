@@ -1,4 +1,5 @@
 ## 2026-12-19
+- v1.289.47 提示词库封面生成支持按用途自动适配底板、原生多角色默认演员与搭档配置、从人物片段/角色库一键载入及场景纯空镜/带主角切换（`services/promptLibraryCoverTemplate.ts`、`services/promptLibraryCoverGeneration.ts`、`worker/routes/promptLibraryCoverRoutes.ts`、`components/PromptLibraryCoverActorsEditor.tsx`、`components/PromptLibraryCoverSettingsDialog.tsx`、`components/usePromptLibraryCoverActions.tsx`、`locales/messages.json`）。
 - v1.289.46 为漫画工坊补齐 `get_comic_studio_state`/`list_comic_templates`/`apply_comic_template`/`apply_comic_storyboard` 结构化画布命令（支持上/下半页范围与免弹窗套用模板），补全后端 `manage_comic_studio` 参数 Schema、只读折叠白名单与未挂载引导，并在 `PROJECT_AGENT.md` 补充漫画分镜工作流规则（`components/comic/ComicStudio.tsx`、`services/comic/comicGeometry.ts`、`scripts/agent-tools-library.mjs`、`scripts/prompt-agent.mjs`、`PROJECT_AGENT.md`）。
 - v1.289.45 解除创作助手输入框 8000 字硬限制，粘贴或发送超长文本自动转为 `.md` 附件，并同步放宽后端用户消息上限至 800,000 字符（支持完整传递长剧本与多附件，修复运行中粘贴长文本被拦截的问题）（`components/PromptAgentPanel.tsx`、`services/promptAgentCoordinator.ts`、`scripts/prompt-agent.mjs`、`locales/messages.json`）。
 - v1.289.44 修复风格串选择弹窗触底自动续载并恢复原弹窗尺寸（`components/StyleChainPickerDialog.tsx`）：

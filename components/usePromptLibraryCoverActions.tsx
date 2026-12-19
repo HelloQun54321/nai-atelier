@@ -22,6 +22,7 @@ import { useNaiChannelMode } from '../services/naiChannel';
 import { approveGenerationSeries, stopGenerationSeriesSession } from '../services/generationSeries';
 import { setGenerationQueuePaused } from '../services/generationTask';
 import { useConfirmDialog } from './ConfirmDialog';
+import { PromptLibraryContext } from './PromptLibraryAccess';
 import { PromptLibraryCoverSettingsDialog } from './PromptLibraryCoverSettingsDialog';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { InteractionPopover } from './InteractionPopover';
@@ -39,6 +40,9 @@ export function usePromptLibraryCoverActions({ active, notify }: {
   notify: (message: string, type?: 'success' | 'error') => void;
 }) {
   const confirm = useConfirmDialog();
+  const library = useContext(PromptLibraryContext);
+  const directoriesRef = useRef(library?.directories);
+  directoriesRef.current = library?.directories;
   const budget = useAnlasBudget();
   const perUseNaiChannel = useNaiChannelMode() === 'per-use';
   const subscription = useNovelaiUsage();
@@ -94,7 +98,7 @@ export function usePromptLibraryCoverActions({ active, notify }: {
       })) return;
       if (!activeRef.current) return;
       if (readPromptLibraryCoverApiKey() !== key) throw new Error('NovelAI Key 已变化，请重新发起生成');
-      void beginPromptLibraryCoverGeneration(chain, snapshot, key, cost, true, regenerate, () => activeRef.current)
+      void beginPromptLibraryCoverGeneration(chain, snapshot, key, cost, true, regenerate, () => activeRef.current, directoriesRef.current)
         .catch(error => notify((error as Error).message, 'error'));
     } catch (error) { notify(t((error as Error).message), 'error'); }
     finally { requesting.current = false; setRequestingTarget(''); }
@@ -147,7 +151,7 @@ export function usePromptLibraryCoverActions({ active, notify }: {
       if (!activeRef.current) return;
       if (readPromptLibraryCoverApiKey() !== key) throw new Error('NovelAI Key 已变化，请重新发起生成');
       for (const chain of eligible) {
-        void beginPromptLibraryCoverGeneration(chain, snapshot, key, unitCost, true, Boolean(chain.previewImage), () => activeRef.current)
+        void beginPromptLibraryCoverGeneration(chain, snapshot, key, unitCost, true, Boolean(chain.previewImage), () => activeRef.current, directoriesRef.current)
           .catch(error => notify((error as Error).message, 'error'));
       }
       notify(t('已加入封面生成队列（{0} 条）', [eligible.length]));

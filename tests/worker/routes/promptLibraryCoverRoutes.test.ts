@@ -118,3 +118,78 @@ it('历史落盘后按 marker 写回 chains.previewImage，并可 apply 重试',
   expect(apply).toBeTruthy();
   expect(await apply!.json()).toEqual({ previewImage: '/api/assets/history%2Fcover.png' });
 });
+
+it('parseTemplate 支持并透传 autoAdaptByPurpose、sceneCoverMode 与 params.characters，拒绝非法字段', async () => {
+  const { handlePromptLibraryCoverRoute, parseTemplate } = await import('../../../worker/routes/promptLibraryCoverRoutes');
+  const fullTemplate = {
+    prompt: 'masterpiece, {content}',
+    negativePrompt: 'lowres',
+    autoAdaptByPurpose: true,
+    sceneCoverMode: 'with-lead',
+    params: {
+      model: 'nai-diffusion-4-5-full',
+      width: 832,
+      height: 1216,
+      steps: 28,
+      scale: 5,
+      sampler: 'k_euler_ancestral',
+      seed: 0,
+      characters: [
+        { id: 'c1', name: '主角', enabled: true, prompt: '1girl, silver hair', negativePrompt: 'bad hands', x: 0.3, y: 0.5 },
+        { id: 'c2', name: '搭档', enabled: true, prompt: '1boy, black hair', negativePrompt: '', x: 0.7, y: 0.5 },
+      ],
+    },
+  };
+
+  let saved = '';
+  mocks.prepare.mockImplementation((sql: string) => {
+    if (sql.includes('INSERT INTO settings')) {
+      return { bind: (_key: string, value: string) => ({ run: async () => { saved = value; return { success: true }; } }) };
+    }
+    if (sql.includes('SELECT value FROM settings')) {
+      return { bind: () => ({ first: async () => (saved ? { value: saved } : null) }) };
+    }
+    return { bind: () => ({ run: async () => ({ success: true }), first: async () => null }) };
+  });
+
+  const post = await handlePromptLibraryCoverRoute(context({
+    method: 'POST',
+    request: new Request('http://localhost/api/prompt-library-cover-data', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'template', template: fullTemplate }),
+    }),
+  }));
+  expect(post!.status).toBe(200);
+  const loaded = await handlePromptLibraryCoverRoute(context());
+  expect(await loaded!.json()).toEqual({ template: fullTemplate });
+
+  expect(() => parseTemplate({ ...fullTemplate, autoAdaptByPurpose: 'invalid' })).toThrow('自动适配');
+  expect(() => parseTemplate({ ...fullTemplate, sceneCoverMode: 'unknown' })).toThrow('场景封面模式');
+  expect(() => parseTemplate({
+    ...fullTemplate,
+    params: { ...fullTemplate.params, characters: 'not-array' },
+  })).toThrow('角色提示词列表');
+  expect(() => parseTemplate({
+    ...fullTemplate,
+    params: {
+      ...fullTemplate.params,
+      characters: Array.from({ length: 7 }, (_, i) => ({ id: `c${i}`, prompt: '1girl', x: 0.5, y: 0.5 })),
+    },
+  })).toThrow('6');
+  expect(() => parseTemplate({
+    ...fullTemplate,
+    params: {
+      ...fullTemplate.params,
+      characters: [{ id: 'c1', prompt: '1girl, {content}', x: 0.5, y: 0.5 }],
+    },
+  })).toThrow('替换位');
+
+  const badPost = await handlePromptLibraryCoverRoute(context({
+    method: 'POST',
+    request: new Request('http://localhost/api/prompt-library-cover-data', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'template', template: { ...fullTemplate, sceneCoverMode: 'bad' } }),
+    }),
+  }));
+  expect(badPost!.status).toBe(400);
+});

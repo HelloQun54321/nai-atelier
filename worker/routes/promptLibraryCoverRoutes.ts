@@ -4,6 +4,36 @@ import { error, json, type RouteContext } from './types';
 
 const SETTINGS_KEY = (userId: string) => `prompt_library_cover_template_v1:${userId}`;
 const validText = (value: unknown, maximum = 32_000): value is string => typeof value === 'string' && value.length <= maximum;
+const hasCoverPlaceholder = (value: string): boolean => /\{(?:content|character)\}/.test(value);
+const validSceneCoverMode = (value: unknown): value is 'empty' | 'with-lead' => value === 'empty' || value === 'with-lead';
+
+const validCharacterSectionMap = (value: unknown): boolean => {
+  if (value === undefined) return true;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return Object.values(value as Record<string, unknown>).every(entry => (
+    entry === undefined || (validText(entry) && !hasCoverPlaceholder(entry))
+  ));
+};
+
+const validCharacterItem = (value: unknown): boolean => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const item = value as Record<string, unknown>;
+  if (item.id !== undefined && (typeof item.id !== 'string' || !item.id || item.id.length > 100)) return false;
+  if (item.enabled !== undefined && typeof item.enabled !== 'boolean') return false;
+  if (item.prompt !== undefined && (!validText(item.prompt) || hasCoverPlaceholder(item.prompt))) return false;
+  if (item.negativePrompt !== undefined && (!validText(item.negativePrompt) || hasCoverPlaceholder(item.negativePrompt))) return false;
+  if (item.uc !== undefined && (!validText(item.uc) || hasCoverPlaceholder(item.uc))) return false;
+  if (item.x !== undefined && (typeof item.x !== 'number' || !Number.isFinite(item.x) || item.x < 0 || item.x > 1)) return false;
+  if (item.y !== undefined && (typeof item.y !== 'number' || !Number.isFinite(item.y) || item.y < 0 || item.y > 1)) return false;
+  if (!validCharacterSectionMap(item.sections)) return false;
+  if (!validCharacterSectionMap(item.sectionNegatives)) return false;
+  return true;
+};
+
+const validCharacters = (value: unknown): boolean => (
+  value === undefined || (Array.isArray(value) && value.length <= 6 && value.every(validCharacterItem))
+);
+
 const validParams = (value: unknown): boolean => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const params = value as Record<string, unknown>;
@@ -12,22 +42,46 @@ const validParams = (value: unknown): boolean => {
     && [params.width, params.height].every(item => Number.isSafeInteger(item) && Number(item) >= 64 && Number(item) <= 4096 && Number(item) % 64 === 0)
     && Number.isSafeInteger(params.steps) && Number(params.steps) >= 1 && Number(params.steps) <= 50
     && Number.isFinite(params.scale) && Number(params.scale) >= 0 && Number(params.scale) <= 10
-    && typeof params.sampler === 'string' && params.sampler.length < 100;
+    && typeof params.sampler === 'string' && params.sampler.length <= 100;
 };
 
-const parseTemplate = (value: unknown) => {
+export const parseTemplate = (value: unknown) => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Object.assign(new Error('封面模板无效'), { status: 400 });
-  const template = value as { prompt?: unknown; negativePrompt?: unknown; characterPrompt?: unknown; params?: unknown };
+  const template = value as {
+    prompt?: unknown;
+    negativePrompt?: unknown;
+    characterPrompt?: unknown;
+    autoAdaptByPurpose?: unknown;
+    sceneCoverMode?: unknown;
+    params?: unknown;
+  };
   const prompt = template.prompt;
   const character = template.characterPrompt;
   if (!validText(prompt) || !validText(template.negativePrompt) || prompt.split('{content}').length !== 2 || prompt.split('{character}').length > 2 ||
-    (character !== undefined && (!validText(character) || /\{(?:content|character)\}/.test(character))) || !validParams(template.params)) {
+    (character !== undefined && (!validText(character) || hasCoverPlaceholder(character)))) {
     throw Object.assign(new Error('公共提示词需要且只能包含一个 {content} 占位符，角色提示词不能包含替换位'), { status: 400 });
+  }
+  if (template.autoAdaptByPurpose !== undefined && typeof template.autoAdaptByPurpose !== 'boolean') {
+    throw Object.assign(new Error('按用途自动适配设置无效'), { status: 400 });
+  }
+  if (template.sceneCoverMode !== undefined && !validSceneCoverMode(template.sceneCoverMode)) {
+    throw Object.assign(new Error('场景封面模式设置无效'), { status: 400 });
+  }
+  if (!template.params || typeof template.params !== 'object' || Array.isArray(template.params)) {
+    throw Object.assign(new Error('请设置有效的文生图参数与固定 Seed'), { status: 400 });
+  }
+  if (!validCharacters((template.params as Record<string, unknown>).characters)) {
+    throw Object.assign(new Error('角色提示词列表无效，最多支持 6 个角色且不能包含替换位'), { status: 400 });
+  }
+  if (!validParams(template.params)) {
+    throw Object.assign(new Error('请设置有效的文生图参数与固定 Seed'), { status: 400 });
   }
   return {
     prompt,
     negativePrompt: template.negativePrompt,
     ...(typeof character === 'string' ? { characterPrompt: character } : {}),
+    ...(typeof template.autoAdaptByPurpose === 'boolean' ? { autoAdaptByPurpose: template.autoAdaptByPurpose } : {}),
+    ...(validSceneCoverMode(template.sceneCoverMode) ? { sceneCoverMode: template.sceneCoverMode } : {}),
     params: template.params,
   };
 };

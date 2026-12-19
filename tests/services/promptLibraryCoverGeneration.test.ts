@@ -78,9 +78,33 @@ it('再次生成只令本次描述符使用新随机 Seed，模板保持不变',
   const template = getDefaultPromptLibraryCoverTemplate();
   await service.beginPromptLibraryCoverGeneration(chain, template, 'synthetic-key', 0, false, true);
   expect(mocks.build).toHaveBeenCalledWith(expect.objectContaining({
-    forceEmptySeed: true, params: { ...template.params, seed: 0 },
+    forceEmptySeed: true,
+    params: expect.objectContaining({ model: template.params.model, width: template.params.width, height: template.params.height, seed: 0 }),
   }));
   expect(template.params.seed).toBe(0);
+  expect(template.params.characters).toEqual([]);
+});
+
+it('传入 directories 时按目录推导用途编译请求并写入 history.basePrompt', async () => {
+  const service = await import('../../services/promptLibraryCoverGeneration');
+  const { createDefaultPromptLibraryTree } = await import('../../services/promptLibraryTree.mjs');
+  const tree = createDefaultPromptLibraryTree();
+  const placeChain = {
+    ...chain,
+    id: 'place-frag',
+    basePrompt: 'misty mountain shrine',
+    params: { _collectedCategory: 'general', _promptLibraryDirectoryIds: ['environment-scene'] },
+  } as unknown as PromptChain;
+  const template = {
+    ...getDefaultPromptLibraryCoverTemplate(),
+    prompt: 'masterpiece, {content}',
+    sceneCoverMode: 'empty' as const,
+  };
+  await service.beginPromptLibraryCoverGeneration(placeChain, template, 'synthetic-key', 0, false, false, undefined, tree);
+  const input = mocks.build.mock.calls[0][0];
+  expect(input.prompt).toBe('masterpiece, no humans, scenery, wide atmospheric view, misty mountain shrine');
+  expect(input.history.basePrompt).toBe(input.prompt);
+  expect(input.params.characters).toEqual([]);
 });
 
 it('写封面失败可只重试 apply，不重发生成', async () => {
