@@ -73,7 +73,7 @@ import { LibraryDialog, PromptLibraryContext, PromptLibraryRequestEnabledContext
 import { buildDirectoryMoveUpdates, parsePromptLibraryTags, applyCombinationPicksToCharacter, combinationPicks, createCharacterDataFromCombinationPicks, createCombinationData, isPromptLibraryCharacterProjection, libraryPicksWithSources, librarySectionOf, PROMPT_LIBRARY_CHARACTER_SOURCE_KEY } from './services/promptLibraryEntries';
 import { promptLibraryCategoryUpdates } from './services/promptLibraryCategories';
 import { getPromptLibraryDirectoryPath, getPromptLibraryEntryDirectoryIds, loadPromptLibraryDirectories, removePromptLibraryDirectory, savePromptLibraryDirectories, PROMPT_LIBRARY_DIRECTORIES_CHANGED, type PromptLibraryTreeState } from './services/promptLibraryDirectories';
-import { emptyPromptLibraryCategoryTree, listPromptLibraryCustomCharacters, loadPromptLibraryCategoryTree, projectPromptLibraryCategoryTree, type PromptLibraryCategoryTreeState } from './services/promptLibraryCategoryTree';
+import { createPromptLibraryCategory, deletePromptLibraryCategory, emptyPromptLibraryCategoryTree, listPromptLibraryCustomCharacters, loadPromptLibraryCategoryTree, projectPromptLibraryCategoryTree, PROMPT_LIBRARY_CHARACTER_ROOT, promptLibraryCategoryLabel, updatePromptLibraryCategory, updatePromptLibraryCategoryMemberships, type PromptLibraryCategoryTreeState } from './services/promptLibraryCategoryTree';
 import { PromptCaptureDialog } from './components/PromptCaptureDialog';
 import { ImagePreviewPortal } from './components/ImagePreviewPortal';
 import { InlineSpinner, PageSpinner, ToolbarButton } from './components/DesignSystem';
@@ -331,6 +331,8 @@ const App = () => {
   const libraryDirectoryMovePending = useRef(false);
   const [libraryCategoryChange, setLibraryCategoryChange] = useState<{ from: string; to: string; token: number }>();
   const categoryRevisionRef = useRef(0);
+  const [categoriesBusy, setCategoriesBusy] = useState(false);
+  const categoryActionPending = useRef(false);
   const openLibraryDirectories = React.useCallback((parentId: string | null) => { setLibraryDirectoryEditingId(undefined); setLibraryDirectoryCreateParent(parentId); setLibraryDirectoriesOpen(true); }, []);
   const editLibraryDirectory = React.useCallback((id: string) => { setLibraryDirectoryCreateParent(undefined); setLibraryDirectoryEditingId(id); setLibraryDirectoriesOpen(true); }, []);
 
@@ -514,6 +516,14 @@ const App = () => {
     scheduleToastDismiss(durationMs);
   }, [scheduleToastDismiss]);
 
+  const saveLibraryDirectoryState = React.useCallback(async (next: PromptLibraryTreeState) => {
+    ++directoryLoadRevision.current;
+    const saved = await savePromptLibraryDirectories(next);
+    ++directoryLoadRevision.current;
+    setLibraryDirectories(saved);
+    setLibraryDirectoriesError('');
+    return saved;
+  }, []);
   const moveLibraryDirectory = useCommittedCallback(async (id: string, parentId: string | null) => {
     const node = libraryDirectories?.nodes.find(item => item.id === id);
     if (libraryDirectoryMovePending.current || !libraryDirectories || !node || node.parentId === parentId) return;
@@ -533,9 +543,10 @@ const App = () => {
     if (!libraryDirectories || !node || libraryDirectoryMovePending.current) return;
     libraryDirectoryMovePending.current = true; setMovingLibraryDirectory(true);
     try {
-      if (!await confirmAction({ title: t('删除目录「{0}」？', [node.name]), message: t('只删除目录，子目录提升到上级；关联条目会变为未归类。'), confirmLabel: t('删除目录'), tone: 'danger' })) return;
+      if (!await confirmAction({ title: t('删除文件夹「{0}」？', [node.name]), message: t('只删除文件夹，子文件夹提升到上级；关联条目会变为未归类。'), confirmLabel: t('删除文件夹'), tone: 'danger' })) return;
       ++directoryLoadRevision.current;
-      await savePromptLibraryDirectories(removePromptLibraryDirectory(libraryDirectories, id));
+      const saved = await savePromptLibraryDirectories(removePromptLibraryDirectory(libraryDirectories, id));
+      ++directoryLoadRevision.current; setLibraryDirectories(saved); setLibraryDirectoriesError('');
       notify(t('已保存'));
     } catch (error) {
       await reloadLibraryDirectories().catch(() => {});
@@ -1758,14 +1769,19 @@ const App = () => {
       .filter((chain): chain is PromptChain => Boolean(chain));
     if (!targets.length) return;
     const patches: Array<{ id: string; updates: Partial<PromptChain>; serverMeta?: Awaited<ReturnType<typeof db.updateChain>> }> = [];
-    for (const chain of targets) {
-      const updates = buildDirectoryMoveUpdates(chain, [targetDirectoryId], libraryDirectories);
-      const serverMeta = await db.updateChain(chain.id, updates);
-      patches.push({ id: chain.id, updates, serverMeta });
+    try {
+      for (const chain of targets) {
+        const updates = buildDirectoryMoveUpdates(chain, [targetDirectoryId], libraryDirectories);
+        const serverMeta = await db.updateChain(chain.id, updates);
+        patches.push({ id: chain.id, updates, serverMeta });
+      }
+      if (!patchChainsInState(patches)) await refreshData(true);
+      const folderName = getPromptLibraryDirectoryPath(libraryDirectories, targetDirectoryId).map(node => node.name).join(' / ') || targetDirectoryId;
+      notify(t('已移动 {0} 条到「{1}」', [patches.length, folderName]));
+    } catch (error) {
+      if (patches.length && !patchChainsInState(patches)) await refreshData(true).catch(() => {});
+      notify(error instanceof Error ? t(error.message) : t('保存失败，请稍后重试'), 'error');
     }
-    if (!patchChainsInState(patches)) await refreshData(true);
-    const folderName = getPromptLibraryDirectoryPath(libraryDirectories, targetDirectoryId).map(node => node.name).join(' / ') || targetDirectoryId;
-    notify(t('已移动 {0} 条到「{1}」', [patches.length, folderName]));
   };
 
   const handleBatchUpdateLibraryDirectories = async (ids: string[], changes: Record<string, boolean>) => {
@@ -1775,18 +1791,23 @@ const App = () => {
       .filter((chain): chain is PromptChain => Boolean(chain));
     if (!targets.length) return;
     const patches: Array<{ id: string; updates: Partial<PromptChain>; serverMeta?: Awaited<ReturnType<typeof db.updateChain>> }> = [];
-    for (const chain of targets) {
-      const next = new Set(getPromptLibraryEntryDirectoryIds(chain, libraryDirectories));
-      for (const [dirId, checked] of Object.entries(changes)) {
-        if (checked) next.add(dirId);
-        else next.delete(dirId);
+    try {
+      for (const chain of targets) {
+        const next = new Set(getPromptLibraryEntryDirectoryIds(chain, libraryDirectories));
+        for (const [dirId, checked] of Object.entries(changes)) {
+          if (checked) next.add(dirId);
+          else next.delete(dirId);
+        }
+        const updates = buildDirectoryMoveUpdates(chain, [...next], libraryDirectories);
+        const serverMeta = await db.updateChain(chain.id, updates);
+        patches.push({ id: chain.id, updates, serverMeta });
       }
-      const updates = buildDirectoryMoveUpdates(chain, [...next], libraryDirectories);
-      const serverMeta = await db.updateChain(chain.id, updates);
-      patches.push({ id: chain.id, updates, serverMeta });
+      if (!patchChainsInState(patches)) await refreshData(true);
+      notify(t('已保存'));
+    } catch (error) {
+      if (patches.length && !patchChainsInState(patches)) await refreshData(true).catch(() => {});
+      throw error;
     }
-    if (!patchChainsInState(patches)) await refreshData(true);
-    notify(t('已保存'));
   };
 
   const handleBatchUpdateLibraryTags = async (ids: string[], tags: string[]) => {
@@ -1804,6 +1825,121 @@ const App = () => {
     if (!patchChainsInState(patches)) await refreshData(true);
     notify(t('标签已更新'));
   };
+
+  const applyLibraryCategoryTreeState = (tree: PromptLibraryCategoryTreeState) => {
+    ++directoryLoadRevision.current;
+    ++categoryRevisionRef.current;
+    setLibraryCategoryTree(tree);
+    setLibraryCategoryNames(tree.nodes.filter(node => node.id !== PROMPT_LIBRARY_CHARACTER_ROOT).map(node => node.name));
+    setLibraryDirectoriesError('');
+  };
+
+  const handleCreateLibraryCategory = useCommittedCallback(async (name: string, parentId: string | null) => {
+    if (categoryActionPending.current) return;
+    categoryActionPending.current = true; setCategoriesBusy(true);
+    ++directoryLoadRevision.current;
+    ++categoryRevisionRef.current;
+    try {
+      const result = await createPromptLibraryCategory(name, parentId);
+      applyLibraryCategoryTreeState(result.tree);
+      if (!result.ok) {
+        await reloadLibraryDirectories().catch(() => {});
+        throw new Error(result.failedItems[0]?.error || t('保存失败，请稍后重试'));
+      }
+      notify(t('已保存'));
+    } catch (error) {
+      await reloadLibraryDirectories().catch(() => {});
+      throw error;
+    } finally { categoryActionPending.current = false; setCategoriesBusy(false); }
+  });
+
+  const handleUpdateLibraryCategory = useCommittedCallback(async (id: string, patch: { name?: string; parentId?: string | null }) => {
+    if (categoryActionPending.current) return;
+    categoryActionPending.current = true; setCategoriesBusy(true);
+    ++directoryLoadRevision.current;
+    ++categoryRevisionRef.current;
+    try {
+      const result = await updatePromptLibraryCategory(id, patch);
+      applyLibraryCategoryTreeState(result.tree);
+      const nextName = typeof patch.name === 'string' && patch.name.trim() ? patch.name.trim() : id;
+      const renamed = nextName !== id;
+      if (renamed && result.ok) {
+        const patches = promptLibraryCategoryUpdates(chains, id, nextName).map(item => ({ id: item.id, updates: { tags: item.tags } }));
+        if ((patches.length && !patchChainsInState(patches)) || (result.completedIds.length && patches.length < result.completedIds.length)) {
+          await refreshData(true);
+        }
+        setLibraryCategoryChange(previous => ({ from: id, to: nextName, token: (previous?.token || 0) + 1 }));
+      } else if (renamed || !result.ok) {
+        await refreshData(true).catch(() => {});
+      }
+      if (!result.ok) {
+        await reloadLibraryDirectories().catch(() => {});
+        throw new Error(result.failedItems[0]?.error || t('保存失败，请稍后重试'));
+      }
+      notify(t('已保存'));
+    } catch (error) {
+      await reloadLibraryDirectories().catch(() => {});
+      throw error;
+    } finally { categoryActionPending.current = false; setCategoriesBusy(false); }
+  });
+
+  const handleDeleteLibraryCategory = useCommittedCallback(async (id: string) => {
+    if (categoryActionPending.current) return;
+    categoryActionPending.current = true; setCategoriesBusy(true);
+    ++directoryLoadRevision.current;
+    ++categoryRevisionRef.current;
+    try {
+      const result = await deletePromptLibraryCategory(id);
+      applyLibraryCategoryTreeState(result.tree);
+      if (result.ok && result.completedIds.length) {
+        const completedSet = new Set(result.completedIds);
+        const patches = chains
+          .filter(chain => completedSet.has(chain.id))
+          .map(chain => ({ id: chain.id, updates: { tags: (chain.tags || []).filter(tag => tag.trim() !== id) } }));
+        if (patches.length < result.completedIds.length || !patchChainsInState(patches)) await refreshData(true);
+      } else if (!result.ok) {
+        await refreshData(true).catch(() => {});
+        await reloadLibraryDirectories().catch(() => {});
+        throw new Error(result.failedItems[0]?.error || t('保存失败，请稍后重试'));
+      }
+      notify(t('已保存'));
+    } catch (error) {
+      await reloadLibraryDirectories().catch(() => {});
+      throw error;
+    } finally { categoryActionPending.current = false; setCategoriesBusy(false); }
+  });
+
+  const handleMoveCombinationsToCategory = useCommittedCallback(async (ids: string[], targetCategoryId: string) => {
+    const targetIds = [...new Set(ids)].filter(id => {
+      const chain = chains.find(item => item.id === id);
+      return !chain || !isPromptLibraryCharacterProjection(chain);
+    });
+    if (!targetIds.length || categoryActionPending.current) return;
+    categoryActionPending.current = true; setCategoriesBusy(true);
+    ++directoryLoadRevision.current;
+    ++categoryRevisionRef.current;
+    try {
+      const result = await updatePromptLibraryCategoryMemberships(targetIds, [targetCategoryId], []);
+      applyLibraryCategoryTreeState(result.tree);
+      if (result.completedIds.length) {
+        const completedSet = new Set(result.completedIds);
+        const patches = chains
+          .filter(chain => completedSet.has(chain.id))
+          .map(chain => ({ id: chain.id, updates: { tags: [...new Set([...(chain.tags || []), targetCategoryId])] } }));
+        if (patches.length < result.completedIds.length || !patchChainsInState(patches)) await refreshData(true);
+      }
+      if (!result.ok) {
+        await refreshData(true).catch(() => {});
+        await reloadLibraryDirectories().catch(() => {});
+        throw new Error(result.failedItems[0]?.error || t('保存失败，请稍后重试'));
+      }
+      const folderName = promptLibraryCategoryLabel(result.tree, targetCategoryId);
+      notify(t('已移动 {0} 条到「{1}」', [result.completedIds.length, folderName]));
+    } catch (error) {
+      await reloadLibraryDirectories().catch(() => {});
+      throw error;
+    } finally { categoryActionPending.current = false; setCategoriesBusy(false); }
+  });
 
   const getSelectedChain = () => chains.find(c => c.id === selectedId);
   const handleReturnFromEditor = useCommittedCallback(() => {
@@ -2001,6 +2137,11 @@ const App = () => {
             registerCoverSettingsOpener={actions?.registerCoverSettingsOpener} registerSelectionStarter={actions?.registerSelectionStarter}
             directories={libraryDirectories} onCreateDirectory={openLibraryDirectories} onRenameDirectory={editLibraryDirectory} onDeleteDirectory={deleteLibraryDirectory} onMoveDirectory={moveLibraryDirectory} directoriesBusy={movingLibraryDirectory}
             categoryNames={libraryCategoryNames || []} categoryTree={libraryCategoryTree} categoryChange={libraryCategoryChange}
+            onCreateCategory={handleCreateLibraryCategory}
+            onUpdateCategory={handleUpdateLibraryCategory}
+            onDeleteCategory={handleDeleteLibraryCategory}
+            onMoveCombinationsToCategory={handleMoveCombinationsToCategory}
+            categoriesBusy={categoriesBusy}
             onDelete={handleDeleteLibraryEntry}
             onBulkDelete={handleBulkDelete}
             onMoveEntriesToDirectory={handleMoveLibraryEntriesToDirectory}
@@ -2253,7 +2394,7 @@ const App = () => {
   };
   const contentLibraryContent = useMemo(() => renderViewContent('content-library'), [
     isContentLibraryActive, chains, loading, chainsError, currentUser, contentLibrarySection, contentRollOpen, contentRollEntryTarget, contentRollEditId,
-    playgroundChain, contentRollUndo, contentRollSeed, libraryFocusId, libraryCategoryNames, libraryCategoryChange, libraryCategoryTree, libraryDirectories, libraryDirectoriesError, movingLibraryDirectory, appearancePreferences.tagAssistEnabled, appearancePreferences.gallerySelectionFocus, language,
+    playgroundChain, contentRollUndo, contentRollSeed, libraryFocusId, libraryCategoryNames, libraryCategoryChange, libraryCategoryTree, categoriesBusy, libraryDirectories, libraryDirectoriesError, movingLibraryDirectory, appearancePreferences.tagAssistEnabled, appearancePreferences.gallerySelectionFocus, language,
   ]);
   const saveLibraryEntry = useCommittedCallback(async (data: Partial<PromptChain>) => {
     if (data.id) { await handleUpdateChain(data.id, data); return; }
@@ -2481,7 +2622,7 @@ const App = () => {
             <div className="flex flex-wrap gap-2">{contentRead((libraryEditEntry.params as { _rollContentSnapshot?: unknown })?._rollContentSnapshot).roles.map((role, index) =>
               <ToolbarButton key={role.key} onClick={() => { handleLoadContentRoll(libraryEditEntry, index); setLibraryEditEntry(null); }}>{role.name || t('角色 {0}', [String(index + 1)])}</ToolbarButton>)}</div>
           </LibraryDialog>}
-          {libraryDirectories && libraryDirectoriesOpen && <PromptLibraryDirectoryDialog key={libraryDirectoryEditingId || 'create'} state={libraryDirectories} editingId={libraryDirectoryEditingId} initialParentId={libraryDirectoryCreateParent} onClose={() => setLibraryDirectoriesOpen(false)} onSave={savePromptLibraryDirectories} onReload={reloadLibraryDirectories} />}
+          {libraryDirectories && libraryDirectoriesOpen && <PromptLibraryDirectoryDialog key={libraryDirectoryEditingId || 'create'} state={libraryDirectories} editingId={libraryDirectoryEditingId} initialParentId={libraryDirectoryCreateParent} onClose={() => setLibraryDirectoriesOpen(false)} onSave={saveLibraryDirectoryState} onReload={reloadLibraryDirectories} />}
         </Suspense>
       </Layout>
       <GlobalPromptAgentHost />

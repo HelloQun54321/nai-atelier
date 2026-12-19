@@ -38,7 +38,7 @@ import { PROMPT_LIBRARY_ENTRY_DRAG_TYPE, PromptLibraryDirectoryNavigation, type 
 import { DirectoryTreeChecklist } from './DirectoryTreeChecklist';
 import { getDirectoryDescendantIds } from '../services/directoryTree.mjs';
 import { emptyPromptLibraryCategoryTree, listPromptLibraryCustomCharacters, PROMPT_LIBRARY_CHARACTER_ROOT, projectPromptLibraryCategoryTree, promptLibraryCategoryLabel, type PromptLibraryCategoryTreeState } from '../services/promptLibraryCategoryTree';
-import { PromptLibraryCategoryNavigation } from './PromptLibraryCategoryNavigation';
+import { PROMPT_LIBRARY_COMBINATION_DRAG_TYPE, PromptLibraryCategoryNavigation } from './PromptLibraryCategoryNavigation';
 import { usePromptLibraryFavorites } from './usePromptLibraryFavorites';
 import { usePromptLibraryCoverActions } from './usePromptLibraryCoverActions';
 import type { PromptLibraryCoverGeneration } from '../services/promptLibraryCoverGeneration';
@@ -121,6 +121,10 @@ export interface PromptLibraryBrowserProps extends PromptLibraryReadState {
   categoryNames?: string[];
   categoryTree?: PromptLibraryCategoryTreeState;
   categoriesBusy?: boolean;
+  onCreateCategory?: (name: string, parentId: string | null) => Promise<void>;
+  onUpdateCategory?: (id: string, patch: { name?: string; parentId?: string | null }) => Promise<void>;
+  onDeleteCategory?: (id: string) => Promise<void>;
+  onMoveCombinationsToCategory?: (ids: string[], targetCategoryId: string) => Promise<void>;
   directories?: PromptLibraryTreeState;
   onRenameDirectory?: (id: string) => void;
   onDeleteDirectory?: (id: string) => void;
@@ -298,6 +302,10 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
   categoryNames = [],
   categoryTree: suppliedCategoryTree,
   categoriesBusy,
+  onCreateCategory,
+  onUpdateCategory,
+  onDeleteCategory,
+  onMoveCombinationsToCategory,
   directories: suppliedDirectories,
   onCreateDirectory,
   onRenameDirectory,
@@ -320,14 +328,18 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
   const directories = useMemo(() => suppliedDirectories || createDefaultPromptLibraryTree(), [suppliedDirectories]);
   const [memory, setMemory] = useState(() => readMemory(directories));
   const navigationId = useId();
-  const [directoriesExpanded, setDirectoriesExpanded] = useState(() => { try { return localStorage.getItem(EXPANDED_KEY) === 'true'; } catch { return false; } });
-  const [categoriesExpanded, setCategoriesExpanded] = useState(() => { try { return localStorage.getItem(CATEGORIES_EXPANDED_KEY) === 'true'; } catch { return false; } });
-  const navigationExpanded = memory.scope === 'saved' ? categoriesExpanded : directoriesExpanded;
+  const [foldersExpanded, setFoldersExpanded] = useState(() => {
+    try {
+      const stored = localStorage.getItem(EXPANDED_KEY) ?? localStorage.getItem(CATEGORIES_EXPANDED_KEY);
+      return stored === 'true';
+    } catch { return false; }
+  });
+  const navigationExpanded = foldersExpanded;
   const setNavigationOpen = (expanded: boolean) => {
-    if (memory.scope === 'saved') setCategoriesExpanded(expanded); else setDirectoriesExpanded(expanded);
-    try { localStorage.setItem(memory.scope === 'saved' ? CATEGORIES_EXPANDED_KEY : EXPANDED_KEY, String(expanded)); } catch { /* 本端存储受限时仍可切换。 */ }
+    setFoldersExpanded(expanded);
+    try { localStorage.setItem(EXPANDED_KEY, String(expanded)); } catch { /* 本端存储受限时仍可切换。 */ }
   };
-  const toggleDirectories = () => setNavigationOpen(!navigationExpanded);
+  const toggleDirectories = () => setNavigationOpen(!foldersExpanded);
 
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
@@ -424,6 +436,37 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
   const categoryTree = useMemo(() => projectPromptLibraryCategoryTree(combinationChains, categoryNames, suppliedCategoryTree || emptyPromptLibraryCategoryTree(), customCharacters), [combinationChains, categoryNames, suppliedCategoryTree, customCharacters]);
   const selectedCategoryIds = useMemo(() => memory.combinationCategory === null ? null : getDirectoryDescendantIds(categoryTree.nodes, memory.combinationCategory), [categoryTree, memory.combinationCategory]);
   const folderIds = useMemo(() => new Set(categoryTree.nodes.map(node => node.id)), [categoryTree]);
+  const prevDirectoryIdsRef = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const known = new Set(directories.nodes.map(node => node.id));
+    const prev = prevDirectoryIdsRef.current;
+    prevDirectoryIdsRef.current = known;
+    if (!prev || memory.allDirectories || memory.unclassified || !memory.directoryIds.length) return;
+    const removedAny = memory.directoryIds.some(id => prev.has(id) && !known.has(id));
+    if (!removedAny) return;
+    const valid = memory.directoryIds.filter(id => known.has(id));
+    setMemory(previous => {
+      const next = valid.length
+        ? { ...previous, directoryIds: valid }
+        : { ...previous, directoryIds: [], allDirectories: true };
+      try { localStorage.setItem(MEMORY_KEY, JSON.stringify(next)); } catch { /* 本端存储受限时仍同步当前选择。 */ }
+      return next;
+    });
+  }, [directories.nodes, memory.allDirectories, memory.unclassified, memory.directoryIds]);
+  const prevCategoryIdsRef = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const prev = prevCategoryIdsRef.current;
+    prevCategoryIdsRef.current = folderIds;
+    if (!prev || memory.combinationCategory === null) return;
+    if (categoryChange?.from === memory.combinationCategory) return;
+    if (!prev.has(memory.combinationCategory) || folderIds.has(memory.combinationCategory)) return;
+    setMemory(previous => {
+      if (previous.combinationCategory !== memory.combinationCategory) return previous;
+      const next = { ...previous, combinationCategory: null };
+      try { localStorage.setItem(MEMORY_KEY, JSON.stringify(next)); } catch { /* 本端存储受限时仍同步当前选择。 */ }
+      return next;
+    });
+  }, [folderIds, memory.combinationCategory, categoryChange]);
   const categoryLabel = useCallback((name: string) => promptLibraryCategoryLabel(categoryTree, name), [categoryTree]);
   const scopeTotal = useMemo(() => entries.filter(entry => memory.scope === 'items' ? isFragmentScope(entry) : entry.section === memory.scope).length, [entries, memory.scope]);
 
@@ -939,8 +982,8 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
 
   const toolbar = (
     <>
-      <ToolbarButton aria-label={t(navigationExpanded ? '收起文件夹' : '展开文件夹')} title={[t(navigationExpanded ? '收起文件夹' : '展开文件夹'), selectedDirectoryPath || t('全部文件夹')].filter(Boolean).join(' · ')} aria-expanded={navigationExpanded} aria-controls={navigationId} active={navigationExpanded || (directoryScope ? !memory.allDirectories || memory.unclassified : memory.combinationCategory !== null || memory.combinationUnclassified)} onClick={toggleDirectories} className="mobile-touch !px-2.5 md:!px-3"><Folder className="h-4 w-4" /><span className="hidden max-w-24 truncate md:inline">{selectedDirectoryPath || t('全部文件夹')}</span></ToolbarButton>
-      {!mobile && <SegmentedControl ariaLabel={t('提示词库分区')} size={wide ? 'md' : 'sm'} value={memory.scope} onChange={setScope} options={SCOPES.map(([scope, label]) => ({ value: scope, label }))} />}
+      <ToolbarButton aria-label={t(navigationExpanded ? '收起文件夹' : '展开文件夹')} title={[t(navigationExpanded ? '收起文件夹' : '展开文件夹'), selectedDirectoryPath || t('全部')].filter(Boolean).join(' · ')} aria-expanded={navigationExpanded} aria-controls={navigationId} active={navigationExpanded || (directoryScope ? !memory.allDirectories || memory.unclassified : memory.combinationCategory !== null || memory.combinationUnclassified)} onClick={toggleDirectories} className="mobile-touch shrink-0 !px-2.5 md:!px-3"><Folder className="h-4 w-4 shrink-0" /><span className="hidden max-w-24 truncate md:inline">{selectedDirectoryPath || t('全部')}</span></ToolbarButton>
+      {!mobile && <SegmentedControl ariaLabel={t('提示词库分区')} size={wide ? 'md' : 'sm'} className="shrink-0" value={memory.scope} onChange={setScope} options={SCOPES.map(([scope, label]) => ({ value: scope, label }))} />}
       <ToolbarPopover label="筛选" title={t(memory.scope === 'saved' ? '筛选组合' : '筛选提示词库')} width={340} count={filterCount} active={activeFilters}>
         {(_close, isMobileFilter) => <div className="space-y-3.5">
           <FilterToggleButton active={favoritesSelected} tone="rose" icon={<Heart className={favoritesSelected ? 'fill-current' : ''} />} onClick={toggleFavorites}>{t('只看收藏')}</FilterToggleButton>
@@ -1103,6 +1146,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     selecting,
     selectedIds,
     selectedEntries,
+    directoryScope,
     bookmarkTracker,
     selectEntry,
     remove,
@@ -1116,6 +1160,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     selecting,
     selectedIds,
     selectedEntries,
+    directoryScope,
     bookmarkTracker,
     selectEntry,
     remove,
@@ -1130,9 +1175,17 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     sendNotify(res.added ? t('已加入书签') : t('已移除书签'));
   }, []);
   const handleCardDragStart = useCallback((event: React.DragEvent<HTMLElement>, chainId: string) => {
-    const { selecting: isSelecting, selectedIds: activeSelectedIds, selectedEntries: activeEntries } = cardActionsRef.current;
-    const ids = isSelecting && activeSelectedIds.has(chainId) ? activeEntries.map(item => item.id) : [chainId];
-    event.dataTransfer.setData(PROMPT_LIBRARY_ENTRY_DRAG_TYPE, JSON.stringify(ids));
+    const { selecting: isSelecting, selectedIds: activeSelectedIds, selectedEntries: activeEntries, directoryScope: isDirScope } = cardActionsRef.current;
+    if (isDirScope) {
+      const ids = isSelecting && activeSelectedIds.has(chainId) ? activeEntries.map(item => item.id) : [chainId];
+      event.dataTransfer.setData(PROMPT_LIBRARY_ENTRY_DRAG_TYPE, JSON.stringify(ids));
+    } else {
+      const ids = isSelecting && activeSelectedIds.has(chainId)
+        ? activeEntries.filter(item => !isPromptLibraryCharacterProjection(item)).map(item => item.id)
+        : [chainId];
+      if (!ids.length) { event.preventDefault(); return; }
+      event.dataTransfer.setData(PROMPT_LIBRARY_COMBINATION_DRAG_TYPE, JSON.stringify(ids));
+    }
     event.dataTransfer.effectAllowed = 'link';
   }, []);
   const handleCardOpen = useCallback((chain: PromptChain) => {
@@ -1175,7 +1228,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
           allSelected={memory.allDirectories}
           unclassified={memory.unclassified}
           onSelect={updateDirectoryMemory}
-          expanded={directoriesExpanded}
+          expanded={foldersExpanded}
           onRename={onRenameDirectory}
           onDelete={onDeleteDirectory}
           onCreate={onCreateDirectory}
@@ -1194,8 +1247,13 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
           tree={categoryTree}
           selected={memory.combinationCategory}
           unclassified={memory.combinationUnclassified}
-          expanded={categoriesExpanded}
+          expanded={foldersExpanded}
           disabled={categoriesBusy || bulkBusy}
+          onCreateCategory={onCreateCategory}
+          onUpdateCategory={onUpdateCategory}
+          onDeleteCategory={onDeleteCategory}
+          onMoveCombinationsToCategory={onMoveCombinationsToCategory}
+          notify={notify}
           onRequestClose={() => setNavigationOpen(false)}
           onSelect={selection => updateMemory({ ...memory, combinationCategory: selection.category, combinationUnclassified: selection.unclassified })}
         />
@@ -1225,7 +1283,9 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
                 void coverActions.revision;
                 const coverGeneration = coverActions.getGeneration(chain.id);
                 const coverBusy = coverActions.isBusy(chain.id);
-                const draggableCard = Boolean(directoryScope && onMoveEntriesToDirectory && !directoriesBusy && !bulkBusy);
+                const draggableCard = directoryScope
+                  ? Boolean(onMoveEntriesToDirectory && !directoriesBusy && !bulkBusy)
+                  : Boolean(onMoveCombinationsToCategory && !categoriesBusy && !bulkBusy && !isPromptLibraryCharacterProjection(chain));
                 const rawPurposeStatus = isFragmentScope(entry) && !isPromptLibraryCharacterProjection(chain)
                   ? getPromptPurposeCandidateStatus(chain, undefined, directories).reason
                   : '';

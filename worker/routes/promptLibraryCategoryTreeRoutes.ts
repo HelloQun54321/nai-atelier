@@ -1,11 +1,11 @@
-import { defaultPromptLibraryCategoryTree, emptyPromptLibraryCategoryTree, normalizeStoredPromptLibraryCategoryTree, projectPromptLibraryCategoryTree, readPromptLibraryCategoryTree, removePromptLibraryCategory, renamePromptLibraryCategory, type PromptLibraryCategoryTreeState } from '../../services/promptLibraryCategoryTree';
+import { defaultPromptLibraryCategoryTree, emptyPromptLibraryCategoryTree, normalizeStoredPromptLibraryCategoryTree, projectPromptLibraryCategoryTree, PROMPT_LIBRARY_CHARACTER_ROOT, readPromptLibraryCategoryTree, removePromptLibraryCategory, renamePromptLibraryCategory, type PromptLibraryCategoryTreeState } from '../../services/promptLibraryCategoryTree';
 import { getCustomChainTags } from '../../services/chainTags';
 import { isContentRecord } from '../../services/contentRoll';
 import { readPromptLibraryTagNames } from '../../services/promptLibraryTags';
 import type { PromptChain } from '../../types';
 import { error, json, type RouteContext } from './types';
 
-/** 侧存分类父子关系，读取不补写；落库只保留根「角色」。旧值比较防止多窗口互相覆盖。 */
+/** 侧存分类父子关系，读取不补写；始终保留内置根「角色」并允许用户自定义组合文件夹。旧值比较防止多窗口互相覆盖。 */
 export async function handlePromptLibraryCategoryTreeRoute(context: RouteContext): Promise<Response | null> {
   const { request, path, method, db, currentUser } = context;
   if (path === '/api/prompt-library-category-tree/actions') return handleCategoryAction(context);
@@ -19,7 +19,7 @@ export async function handlePromptLibraryCategoryTreeRoute(context: RouteContext
     row = await db.prepare('SELECT value FROM settings WHERE key = ?').bind(key).first<{ value: string }>();
     stored = row ? readPromptLibraryCategoryTree(JSON.parse(row.value)) : emptyPromptLibraryCategoryTree();
   } catch { return error('组合分类树无法读取，请保留现有数据并检查备份', 503); }
-  if (method === 'GET') return json(stored.nodes.length ? stored : defaultPromptLibraryCategoryTree(stored.revision), 200, { 'Cache-Control': 'no-store' });
+  if (method === 'GET') return json(stored.nodes.length ? normalizeStoredPromptLibraryCategoryTree(stored) : defaultPromptLibraryCategoryTree(stored.revision), 200, { 'Cache-Control': 'no-store' });
   let next: PromptLibraryCategoryTreeState;
   try {
     const text = await request.text();
@@ -66,16 +66,14 @@ async function handleCategoryAction({ request, method, db, currentUser }: RouteC
   const result = () => json({ ok: failedItems.length === 0, completedIds, failedItems, tree }, 200, { 'Cache-Control': 'no-store' });
   let next = tree, nextNames = names;
   let updates: { entry: Entry; tags: string[] }[] = [];
+  let removedTag: string | null = null;
   try {
     if (!body || !['create', 'update', 'delete', 'memberships'].includes(body.action)) throw Error('组合目录操作无效');
-    if (body.action === 'create' || body.action === 'update' || body.action === 'delete') {
-      throw Error('组合文件夹只保留「角色」；请在角色库新建或改名自定义角色，它会投影为夹内组合卡片');
-    }
     if (body.action === 'memberships') {
       const validIds = (ids: unknown): ids is string[] => Array.isArray(ids) && ids.length <= 500 && ids.every(id => typeof id === 'string' && id.length > 0 && id.length <= 200);
       if (!validIds(body.itemIds) || !body.itemIds.length || !validIds(body.addDirectoryIds ?? []) || !validIds(body.removeDirectoryIds ?? [])) throw Error('组合归属数据无效（每批最多500项）');
       const add = [...new Set<string>(body.addDirectoryIds ?? [])], remove = [...new Set<string>(body.removeDirectoryIds ?? [])];
-      // 新增必须是当前目录树中的夹（现仅「角色」）；移除允许清掉旧自由／角色名标签残留。
+      // 新增必须是当前目录树中的夹（含内置「角色」及用户自建夹）；移除允许清掉旧自由／角色名标签残留。
       if (!add.length && !remove.length || add.some(id => !tree.nodes.some(node => node.id === id)) || add.some(id => remove.includes(id))) throw Error('请选择有效且不重复增减的组合目录');
       for (const id of new Set<string>(body.itemIds)) {
         const entry = entries.find(item => item.id === id);
@@ -87,27 +85,48 @@ async function handleCategoryAction({ request, method, db, currentUser }: RouteC
     } else {
       if (typeof body.id !== 'string' && body.action !== 'create') throw Error('组合目录身份无效');
       const source = tree.nodes.find(node => node.id === body.id);
+      let renamedTo: string | null = null;
       if (body.action === 'create') {
         const name = readPromptLibraryTagNames([body.name])[0];
-        const parentId = body.parentId ?? null;
+        if (!name) throw Error('组合目录名称无效');
+        if (name === PROMPT_LIBRARY_CHARACTER_ROOT) throw Error('内置「角色」文件夹不能重复创建或覆盖');
+        const parentId = typeof body.parentId === 'string' && body.parentId.trim() ? body.parentId.trim() : null;
         const existing = tree.nodes.find(node => node.id === name);
         if (existing && existing.parentId !== parentId) throw Error('组合目录已存在');
         next = readPromptLibraryCategoryTree({ ...tree, nodes: existing ? tree.nodes : [...tree.nodes, { id: name, name, parentId }] });
         nextNames = [...new Set([...names, name])];
       } else if (body.action === 'delete') {
+        if (body.id === PROMPT_LIBRARY_CHARACTER_ROOT) throw Error('内置「角色」文件夹不能删除');
+        if (!source) throw Error('组合目录不存在');
         next = removePromptLibraryCategory(tree, body.id);
         nextNames = names.filter(name => name !== body.id);
+        removedTag = body.id;
       } else {
         if (!source) throw Error('组合目录不存在');
         const to = body.name === undefined || body.name === body.id ? body.id : readPromptLibraryTagNames([body.name])[0];
+        if (!to) throw Error('组合目录名称无效');
+        const hasParentId = body.parentId !== undefined;
+        const nextParentId = hasParentId
+          ? (typeof body.parentId === 'string' && body.parentId.trim() ? body.parentId.trim() : null)
+          : source.parentId;
+        if (body.id === PROMPT_LIBRARY_CHARACTER_ROOT) {
+          if (to !== PROMPT_LIBRARY_CHARACTER_ROOT) throw Error('内置「角色」文件夹不能改名');
+          if (hasParentId && nextParentId !== null) throw Error('内置「角色」文件夹不能移动到子目录');
+        }
         if (to !== body.id && tree.nodes.some(node => node.id === to)) throw Error('同名组合目录已存在，普通改名不能合并目录');
         next = renamePromptLibraryCategory(tree, body.id, to);
-        if (body.parentId !== undefined) next = readPromptLibraryCategoryTree({ ...next, nodes: next.nodes.map(node => node.id === to ? { ...node, parentId: body.parentId } : node) });
-        nextNames = [...new Set([...names.filter(name => name !== body.id), to])];
+        if (hasParentId) next = readPromptLibraryCategoryTree({ ...next, nodes: next.nodes.map(node => node.id === to ? { ...node, parentId: nextParentId } : node) });
+        if (body.id !== PROMPT_LIBRARY_CHARACTER_ROOT) {
+          nextNames = [...new Set([...names.filter(name => name !== body.id), to])];
+        }
+        if (to !== body.id) {
+          renamedTo = to;
+          removedTag = body.id;
+        }
       }
-      if (body.action === 'delete' || body.action === 'update' && body.name !== undefined && body.name !== body.id) {
+      if (body.action === 'delete' || renamedTo !== null) {
         updates = entries.filter(entry => { const parsed = parseEntry(entry); return isContentRecord(parsed) && getCustomChainTags(parsed.tags).includes(body.id); })
-          .map(entry => ({ entry, tags: [...new Set(parseEntry(entry).tags.flatMap(tag => tag.trim() === body.id ? body.action === 'delete' ? [] : [body.name.trim()] : [tag]))] }));
+          .map(entry => ({ entry, tags: [...new Set(parseEntry(entry).tags.flatMap(tag => tag.trim() === body.id ? body.action === 'delete' ? [] : [renamedTo as string] : [tag]))] }));
       }
     }
   } catch (cause) { return error(cause instanceof Error ? cause.message : '组合目录操作无效', 400); }
@@ -124,7 +143,7 @@ async function handleCategoryAction({ request, method, db, currentUser }: RouteC
   try {
     if (tree.revision === Number.MAX_SAFE_INTEGER) throw Error('组合目录版本已达上限');
     const saved = { ...next, revision: tree.revision + 1 };
-    const removed = body.action === 'delete' || body.action === 'update' && body.name !== undefined && body.name !== body.id ? body.id : null;
+    const removed = removedTag;
     // 最后落树时核对全部现存组合，防止读取后新增的旧归属被误报为全部完成。
     const cleared = ` AND (? IS NULL OR NOT EXISTS (SELECT 1 FROM chains c, json_each(CASE WHEN json_valid(c.tags) THEN c.tags ELSE '[]' END) tag
       WHERE c.user_id = ? AND json_extract(CASE WHEN json_valid(c.params) THEN c.params ELSE '{}' END, '$._rollContentSnapshot.format') = 'nai-roll-content' AND trim(tag.value) = ?))`;

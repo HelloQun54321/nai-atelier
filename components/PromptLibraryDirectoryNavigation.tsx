@@ -134,7 +134,6 @@ export function PromptLibraryDirectoryNavigation({
       setResetting(false);
     }
   };
-  if (!expanded) return null;
   return (
     <DirectoryTreeNavigation
       id={id}
@@ -157,13 +156,11 @@ export function PromptLibraryDirectoryNavigation({
       disabled={disabled}
       actionDisabled={disabled || resetting}
       embedded={embedded}
-      widthClassName="md:w-60"
       selectLabel={t('选择文件夹')}
       createLabel={t('新建文件夹')}
       renameLabel={t('编辑文件夹')}
       deleteLabel={t('删除文件夹')}
       resetLabel={t('恢复默认文件夹')}
-      collapseHeaderActions
       header={resetError ? <div role="alert" className="mb-2 rounded-lg bg-red-50 px-2.5 py-1.5 text-xs text-red-700 dark:bg-red-950/40 dark:text-red-300">{resetError}</div> : undefined}
       nodeProps={nodeId => {
         const info = describeNodePurpose(nodeId);

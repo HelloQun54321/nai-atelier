@@ -303,7 +303,7 @@ it('空自定义角色投影为组合卡片，冷回读后保存与详情可选�
   await screen.findByRole('button', { name: '文件夹「角色」' });
   expect(screen.getByRole('button', { name: '查看未来项目' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: '文件夹「未来项目」' })).toBeNull();
-  expect(screen.queryByRole('button', { name: '新建文件夹' })).toBeNull();
+  expect(screen.getByRole('button', { name: '新建文件夹' })).toBeTruthy();
   cleanup(); mocks.getAllChains.mockClear();
   const snapshot = contentSnapshotOf({ picks: { scene: { kind: 'scene', text: 'night', filled: true } } }, '2026-10-21')!;
   const combo = { ...saved, id: 'empty-directory-combo', name: '准备分类的组合', type: 'preset', tags: [], params: { _rollContentSnapshot: snapshot } } as unknown as PromptChain;
@@ -327,7 +327,7 @@ it('空自定义角色投影为组合卡片，冷回读后保存与详情可选�
   expect((within(detail).getByRole('textbox', { name: '编辑自定义标签' }) as HTMLInputElement).value).toBe('角色');
 });
 
-it('组合范围不提供目录管理，筛选芯片只列「角色」', async () => {
+it('组合范围保护内置「角色」根，筛选芯片只列「角色」', async () => {
   const snapshot = contentSnapshotOf({ picks: { scene: { kind: 'scene', text: 'night', filled: true } } }, '2026-10-21')!;
   const sourceChar = customCharacter('source', '来源类');
   mocks.getAllChains.mockResolvedValue([
@@ -339,10 +339,12 @@ it('组合范围不提供目录管理，筛选芯片只列「角色」', async (
   selectPromptScope('saved');
   fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
   const navigation = await screen.findByRole('complementary', { name: '组合文件夹导航' });
-  expect(within(navigation).queryByRole('button', { name: '新建文件夹' })).toBeNull();
+  expect(within(navigation).getByRole('button', { name: '新建文件夹' })).toBeTruthy();
   expect(within(navigation).queryByRole('button', { name: '编辑文件夹' })).toBeNull();
   expect(within(navigation).queryByRole('button', { name: '文件夹「来源类」' })).toBeNull();
   fireEvent.click(within(navigation).getByRole('button', { name: '文件夹「角色」' }));
+  expect(within(navigation).queryByRole('button', { name: '编辑文件夹' })).toBeNull();
+  expect(within(navigation).queryByRole('button', { name: '删除文件夹' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '筛选' }));
   expect(screen.getByRole('button', { name: '角色' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: '角色 / 来源类' })).toBeNull();
@@ -353,12 +355,12 @@ it('组合范围不提供目录管理，筛选芯片只列「角色」', async (
   expect(screen.getByRole('button', { name: '查看来源类' })).toBeTruthy();
 });
 
-it('组合范围不提供新建目录入口', async () => {
+it('组合范围提供新建自定义文件夹入口且首读不触发写入', async () => {
   mocks.getAllChains.mockResolvedValue([customCharacter('empty', '空角色')]);
   await setup('prompts');
   selectPromptScope('saved');
   if (screen.queryByRole('button', { name: '展开文件夹' })) fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
-  expect(screen.queryByRole('button', { name: '新建文件夹' })).toBeNull();
+  expect(screen.getByRole('button', { name: '新建文件夹' })).toBeTruthy();
   expect(mocks.savePromptLibraryTagNames).not.toHaveBeenCalled();
   expect(mocks.updateChain).not.toHaveBeenCalled();
 });
@@ -385,9 +387,9 @@ it('真实App按角色投影浏览组合夹，片段目录与组合内容保持�
   expect(document.querySelector('[data-prompt-library-entry="nested-category-fragment"]')).toBeTruthy();
 
   selectPromptScope('saved');
-  fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
+  if (screen.queryByRole('button', { name: '展开文件夹' })) fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
   const categoryNav = screen.getByRole('complementary', { name: '组合文件夹导航' });
-  expect(within(categoryNav).queryByRole('button', { name: '新建文件夹' })).toBeNull();
+  expect(within(categoryNav).getByRole('button', { name: '新建文件夹' })).toBeTruthy();
   expect(within(categoryNav).queryByRole('button', { name: '文件夹「父类」' })).toBeNull();
   fireEvent.click(within(categoryNav).getByRole('button', { name: '文件夹「角色」' }));
   expect(document.querySelector('[data-prompt-library-entry="nested-category-combo"]')).toBeTruthy();
@@ -569,8 +571,7 @@ it('主导航标题编辑可改名和上级，删除取消或保存失败时保�
   fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
   const nav = screen.getByRole('complementary', { name: '提示词文件夹导航' });
   fireEvent.click(within(nav).getByRole('button', { name: '原上级 / 待编辑目录' }));
-  fireEvent.click(within(nav).getByRole('button', { name: '更多操作' }));
-  fireEvent.click(await screen.findByRole('button', { name: '编辑文件夹' }));
+  fireEvent.click(within(nav).getByRole('button', { name: '编辑文件夹' }));
   const editDialog = await screen.findByRole('dialog', { name: '编辑文件夹' });
   expect((within(editDialog).getByRole('textbox', { name: '文件夹名称' }) as HTMLInputElement).value).toBe('待编辑目录');
   expect((within(editDialog).getByRole('combobox', { name: '上级文件夹' }) as HTMLSelectElement).value).toBe('fragment-root');
@@ -582,16 +583,14 @@ it('主导航标题编辑可改名和上级，删除取消或保存失败时保�
   expect(fragment.basePrompt).toBe(originalFragment.basePrompt);
 
   mocks.confirm.mockResolvedValueOnce(false);
-  fireEvent.click(within(nav).getByRole('button', { name: '更多操作' }));
-  fireEvent.click(await screen.findByRole('button', { name: '删除文件夹' }));
+  fireEvent.click(within(nav).getByRole('button', { name: '删除文件夹' }));
   await waitFor(() => expect(mocks.confirm).toHaveBeenCalledTimes(1));
   expect(directoryTree.nodes.some(node => node.id === 'fragment-child')).toBe(true);
   expect(mocks.saveDirectories).toHaveBeenCalledTimes(1);
 
   mocks.confirm.mockResolvedValueOnce(true);
   mocks.saveDirectories.mockRejectedValueOnce(new Error('目录并发保存失败'));
-  fireEvent.click(within(nav).getByRole('button', { name: '更多操作' }));
-  fireEvent.click(await screen.findByRole('button', { name: '删除文件夹' }));
+  fireEvent.click(within(nav).getByRole('button', { name: '删除文件夹' }));
   await waitFor(() => expect(screen.getByText('目录并发保存失败', { selector: '[role="status"]' })).toBeTruthy());
   expect(directoryTree.nodes.some(node => node.id === 'fragment-child')).toBe(true);
   expect(document.querySelector('[role="status"][data-type="success"]')).toBeNull();

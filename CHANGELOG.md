@@ -1,4 +1,8 @@
 ## 2026-12-19
+- v1.289.29 统一提示词库「片段」「组合」文件夹抽屉、动画与表头操作，恢复自定义组合文件夹增删改移动与拖拽归类（`App.tsx`、`components/DirectoryTreeNavigation.tsx`、`components/PromptLibraryDirectoryNavigation.tsx`、`components/PromptLibraryCategoryNavigation.tsx`、`components/PromptLibraryBrowser.tsx`、`services/promptLibraryCategoryTree.ts`、`worker/routes/promptLibraryCategoryTreeRoutes.ts`、`locales/messages.json`）：
+  - **顶栏、开合动画与表头统一**：文件夹开关在全选/回退时统一为 `全部` 并为按钮、`SegmentedControl` 及图标加 `shrink-0`；`PromptLibraryDirectoryNavigation` 常驻挂载 `workspace-category-drawer` 动画壳、恢复默认宽度 `md:w-52` 并移除 `collapseHeaderActions`（恢复全站统一的 `[+]`/`[↺]` 与选中原位 `[✎]`/`[🗑]`）；`PromptLibraryBrowser` 将 `items` / `saved` 展开态合并为共享 `foldersExpanded`。
+  - **恢复自定义组合文件夹 CRUD 与拖拽**：前后端解除对自定义组合文件夹 `create / update / delete / memberships` 的拦截，仅保护内置「角色」根（不可删除、改名、移位或重复覆盖，且 `DirectoryTreeNavigation` 尊重 `draggable={false}` 阻止拖拽）；支持新建/编辑弹窗（含嵌套）、删除确认、拖卡片入夹归类；以 `stored.nodes` 为事实源保留自定义层级，防止删夹后幽灵复生；修复片段删夹后漏刷新状态与新建/编辑保存竞态，并自动清理已删 ID 选中态。
+  - **多语与测试同步**：`locales/messages.json` 补齐 2 条删除确认文案与 6 条组合目录后端错误提示的四语译文；同步 `tests/integration/App.externalChain.test.tsx` 5 处旧只读/`更多操作` 断言，补充组合文件夹 CRUD、保护与防幽灵回归用例。
 - v1.289.28 提示词库详情面板将「文件夹 + 用途」改为标题下双胶囊浮层并常驻 AI 翻译按钮（`components/DetailPanel.tsx`、`components/PromptLibrary.tsx`、`components/TagAutocompleteTextarea.tsx`、`locales/messages.json`）：
   - **标题下双胶囊浮层**：`DetailSidePanel` 头部改为自适应 `min-h-14` 且 `subInfo` 外层改用 `<div>` 合法容纳交互胶囊；`PromptLibrary` 侧栏模式彻底移除正文中的文件夹与用途按钮墙（弹窗模式保留原控件），在标题正下方展示「文件夹」与「用途」两枚可点击小胶囊，分别弹出 `AnchoredToolbarPopover`（`allowMobile`）支持树形多选文件夹与按来源显示/恢复默认的平铺用途选择，切条目自动收起并清理死代码。
   - **翻译按钮常驻可见**：`TagAutocompleteTextarea` 开启 `collapsibleTranslations` 且存在非中日韩英文词条时，折叠条右侧始终显示翻译入口；缺失项或 AI 模式下可重译自由译文时主题色高亮可点，其余全部已译情况以淡灰禁用态常驻 `AI 翻译` 并提示「全部词条已有译文」，非折叠模式零变化。

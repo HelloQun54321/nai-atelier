@@ -108,9 +108,14 @@ it('保留旧多选的每个选中目录，根入口保持选择且无重复管�
   expect(p.onSelect).toHaveBeenLastCalledWith({ directoryIds: [], allDirectories: true, unclassified: false });
 });
 
-it('收起不占导航空间，手机只显示紧凑路径选择器，嵌入窗口不应用页面顶部偏移', () => {
+it('收起保留动画壳（data-expanded=false），手机只显示紧凑路径选择器，默认宽度与全站一致（md:w-52），嵌入窗口不应用页面顶部偏移', () => {
   const p = props(); const view = render(<PromptLibraryDirectoryNavigation {...p} expanded={false} />);
   expect(screen.queryByRole('complementary')).toBeNull();
+  const collapsedAside = document.getElementById('prompt-directories');
+  expect(collapsedAside?.getAttribute('data-expanded')).toBe('false');
+  expect(collapsedAside?.className).toContain('workspace-category-drawer');
+  expect(collapsedAside?.className).toContain('md:w-52');
+  expect(collapsedAside?.className).not.toContain('md:w-60');
   view.rerender(<PromptLibraryDirectoryNavigation {...p} embedded />);
   const aside = screen.getByRole('complementary');
   expect(aside.className).not.toContain('workspace-fixed-pane');
@@ -161,25 +166,22 @@ it('共享标题加号在全部范围请求根层新增，选中深层目录时�
   expect(JSON.stringify({ state, entries })).toBe(before);
 });
 
-it('表头溢出菜单收起编辑、删除与恢复默认，行内不常驻编辑按钮，未选文件夹时禁用编辑和删除', () => {
+it('表头按钮与全站统一：未选文件夹仅显新建与恢复默认，选中后原位出现编辑与删除，无溢出菜单', () => {
   const p = props(); const rename = vi.fn(); const remove = vi.fn(); const onReset = vi.fn();
-  const view = render(<PromptLibraryDirectoryNavigation {...p} onRename={rename} onDelete={remove} onReset={onReset} />);
+  const view = render(<PromptLibraryDirectoryNavigation {...p} onCreate={vi.fn()} onRename={rename} onDelete={remove} onReset={onReset} />);
+  expect(screen.queryByRole('button', { name: '更多操作' })).toBeNull();
+  expect(screen.getByRole('button', { name: '新建文件夹' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '恢复默认文件夹' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: '编辑文件夹' })).toBeNull();
   expect(screen.queryByRole('button', { name: '删除文件夹' })).toBeNull();
-  expect(screen.queryByRole('button', { name: '恢复默认文件夹' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
-  expect((screen.getByRole('button', { name: '编辑文件夹' }) as HTMLButtonElement).disabled).toBe(true);
-  expect((screen.getByRole('button', { name: '删除文件夹' }) as HTMLButtonElement).disabled).toBe(true);
-  expect((screen.getByRole('button', { name: '恢复默认文件夹' }) as HTMLButtonElement).disabled).toBe(false);
   fireEvent.click(screen.getByRole('button', { name: '恢复默认文件夹' }));
   expect(onReset).toHaveBeenCalledOnce();
 
-  view.rerender(<PromptLibraryDirectoryNavigation {...p} allSelected={false} selectedIds={['shirt']} onRename={rename} onDelete={remove} onReset={onReset} />);
+  view.rerender(<PromptLibraryDirectoryNavigation {...p} allSelected={false} selectedIds={['shirt']} onCreate={vi.fn()} onRename={rename} onDelete={remove} onReset={onReset} />);
+  expect(screen.queryByRole('button', { name: '更多操作' })).toBeNull();
   expect(screen.queryByRole('button', { name: /编辑目录「/ })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
   fireEvent.click(screen.getByRole('button', { name: '编辑文件夹' }));
   expect(rename).toHaveBeenCalledWith('shirt');
-  fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
   fireEvent.click(screen.getByRole('button', { name: '删除文件夹' }));
   expect(remove).toHaveBeenCalledWith('shirt');
   expect(p.onSelect).not.toHaveBeenCalled();
@@ -216,7 +218,7 @@ it('文件夹保持单行纯净，用途信息保留在悬停 title 中', () => 
   expect(notes.getAttribute('title')).toBe('人物 / 服饰穿搭 / 杂记 · 未绑定用途（仅作文件夹）');
 });
 
-it('只读导航隐藏重置入口，可写导航经溢出菜单确认后重置文件夹并回到全部范围', async () => {
+it('只读导航隐藏重置入口，可写导航经表头按钮确认后重置文件夹并回到全部范围', async () => {
   const readonlyView = render(<PromptLibraryDirectoryNavigation {...props()} />);
   expect(screen.queryByRole('button', { name: '更多操作' })).toBeNull();
   expect(screen.queryByRole('button', { name: '恢复默认文件夹' })).toBeNull();
@@ -235,20 +237,17 @@ it('只读导航隐藏重置入口，可写导航经溢出菜单确认后重置�
         <PromptLibraryDirectoryNavigation {...p} onCreate={vi.fn()} />
       </ConfirmDialogProvider>,
     );
-    fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
     fireEvent.click(screen.getByRole('button', { name: '恢复默认文件夹' }));
     expect(screen.getByRole('heading', { name: '恢复默认文件夹？' })).toBeTruthy();
     expect(screen.getByText('将恢复为默认的 6 个文件夹（人物 / 服饰 / 动作 / 场景 / 镜头 / 常用）；其他文件夹中的片段移至「未归类」并保留用途，提示词内容不受影响。')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     expect(postSpy).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
     fireEvent.click(screen.getByRole('button', { name: '恢复默认文件夹' }));
     fireEvent.click(screen.getByRole('button', { name: '恢复默认' }));
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('版本冲突，请重试'));
     expect(p.onSelect).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
     fireEvent.click(screen.getByRole('button', { name: '恢复默认文件夹' }));
     fireEvent.click(screen.getByRole('button', { name: '恢复默认' }));
     await waitFor(() => expect(postSpy).toHaveBeenCalledTimes(2));
