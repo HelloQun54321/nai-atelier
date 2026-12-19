@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Folder, Heart, Image as ImageIcon, Layers, LoaderCircle, Shuffle, Sparkles, Tag, User, X } from 'lucide-react';
 import type { PromptChain } from '../types';
 import { t, useLanguage } from '../services/i18n';
@@ -10,19 +10,28 @@ import { collectionSnapshot, ensureCollection, readLegacyFavoriteIds, subscribeC
 import { getDirectoryDescendantIds } from '../services/directoryTree.mjs';
 import { DEFAULT_NAI_MODEL, getSelectableNaiModels } from '../services/naiModels';
 import { useNaiRuntime } from '../services/naiRuntime';
+import { useGalleryFrostedCaption } from '../services/appearancePreferences';
+import { mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { isPlaygroundChainId } from '../services/workspaceTabs';
 import { createUuid } from '../services/id';
 import { CloseButton, EmptyState, ToolbarButton, ToolbarSearch, isUntestedChain } from './DesignSystem';
+import { DirectoryTreeNavigation } from './DirectoryTreeNavigation';
 import { GalleryModelBadge } from './GalleryModelBadge';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { useMobileHistoryLayer } from './MobileUI';
 import { usePromptLibrary } from './PromptLibraryAccess';
+import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
 import { SmartImage } from './SmartImage';
 import { ToolbarCountBadge } from './ToolbarCountBadge';
 import { FilterPanelFooter, FilterToggleButton, TOOLBAR_FIELD_CLASS, TOOLBAR_LABEL_CLASS, ToolbarPopover } from './ToolbarPopover';
+import { useGalleryLoadMore } from './useGalleryLoadMore';
+import { useImageRatios } from './useImageRatios';
 import { isTopmostModal, useModalA11y } from './useModalA11y';
 
 type StyleSortOption = 'updated_desc' | 'updated_asc' | 'created_desc' | 'created_asc' | 'name_asc' | 'name_desc' | 'random';
+
+const PICKER_BATCH_SIZE = 60;
+const getPickerChainKey = (chain: PromptChain) => chain.id;
 
 const buildSearchText = (chain: PromptChain): string => (
   [
@@ -65,13 +74,12 @@ export interface StyleChainPickerDialogProps {
   currentChainId?: string;
   busy?: boolean;
   zIndex?: number;
-  /** 弹窗内可选顶部附加项（例如「新建风格串」快捷入口）。 */
   leadingAction?: React.ReactNode;
   onSelect: (chain: PromptChain) => void | Promise<void>;
   onClose: () => void;
 }
 
-/** 全站统一的风格串选择弹窗：带缩略图网格 + 搜索 + 文件夹/收藏/封面/模型/参考图/未实测/标签/排序完整筛选。 */
+/** 全站统一的风格串选择弹窗：复用左侧文件夹抽屉、全局瀑布流与磨砂图卡，含完整搜索与筛选。 */
 export const StyleChainPickerDialog: React.FC<StyleChainPickerDialogProps> = ({
   open,
   title = '选择风格串',
@@ -87,10 +95,17 @@ export const StyleChainPickerDialog: React.FC<StyleChainPickerDialogProps> = ({
   useLanguage();
   const library = usePromptLibrary();
   const runtime = useNaiRuntime();
+  const imageDisplay = useMobileImageDisplayPreferences();
+  const frosted = useGalleryFrostedCaption();
   const allChains = suppliedChains ?? library?.chains ?? [];
   const folderStore = useChainFolders(open);
   const dialogRef = useModalA11y<HTMLDivElement>(open);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const loadSentinelRef = useRef<HTMLDivElement>(null);
 
+  const [foldersExpanded, setFoldersExpanded] = useState(() => (
+    typeof window !== 'undefined' && window.innerWidth >= 768
+  ));
   const [query, setQuery] = useState('');
   const [selectedFolder, setSelectedFolder] = useState<string>('*');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
@@ -103,9 +118,14 @@ export const StyleChainPickerDialog: React.FC<StyleChainPickerDialogProps> = ({
   const [tagSearch, setTagSearch] = useState('');
   const [sortOption, setSortOption] = useState<StyleSortOption>('updated_desc');
   const [randomOrder, setRandomOrder] = useState<Map<string, number>>(() => new Map());
+  const [randomSeed, setRandomSeed] = useState('');
+  const [visibleCount, setVisibleCount] = useState(PICKER_BATCH_SIZE);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [favorites, setFavorites] = useState<Set<string>>(() => new Set());
   const legacyFavRef = useRef<Set<string>>(new Set());
+  const [imageRatios, reportImageRatio] = useImageRatios('style-chain-picker');
+  const ratiosRef = useRef(imageRatios);
+  ratiosRef.current = imageRatios;
 
   const isWorking = busy || Boolean(pendingId);
 
@@ -196,37 +216,41 @@ export const StyleChainPickerDialog: React.FC<StyleChainPickerDialogProps> = ({
     return map;
   }, [styleChains, folderStore.ready, folderStore.state]);
 
-  const folderOptions = useMemo(() => {
+  const folderNodes = useMemo(() => {
     if (!folderStore.ready || folderStore.error) return [];
-    return folderStore.state.folders;
+    return folderStore.state.folders.map(folder => ({ id: folder.id, name: folder.name, parentId: folder.parentId ?? null }));
   }, [folderStore.ready, folderStore.error, folderStore.state.folders]);
 
   const folderCounts = useMemo(() => {
     const counts = new Map<string, number>();
     let unclassified = 0;
-    const nodeList = folderOptions.map(folder => ({ id: folder.id, name: folder.name, parentId: folder.parentId ?? null }));
-    for (const folder of folderOptions) counts.set(folder.id, 0);
+    for (const folder of folderNodes) counts.set(folder.id, 0);
     for (const chain of styleChains) {
       const ids = metaById.get(chain.id)?.folderIds || [];
       if (!ids.length) {
         unclassified += 1;
         continue;
       }
-      for (const folder of folderOptions) {
-        const descendants = getDirectoryDescendantIds(nodeList, folder.id);
-        if (ids.some(id => descendants.has(id))) {
-          counts.set(folder.id, (counts.get(folder.id) || 0) + 1);
-        }
+      const matched = new Set<string>();
+      for (const folder of folderNodes) {
+        const descendants = getDirectoryDescendantIds(folderNodes, folder.id);
+        if (ids.some(id => descendants.has(id))) matched.add(folder.id);
       }
+      for (const id of matched) counts.set(id, (counts.get(id) || 0) + 1);
     }
     return { total: styleChains.length, unclassified, counts };
-  }, [folderOptions, styleChains, metaById]);
+  }, [folderNodes, styleChains, metaById]);
+
+  const selectedFolderLabel = useMemo(() => {
+    if (selectedFolder === '*') return t('全部');
+    if (selectedFolder === '') return t('未归类');
+    return folderNodes.find(folder => folder.id === selectedFolder)?.name || t('文件夹');
+  }, [selectedFolder, folderNodes]);
 
   const matchingFolderIds = useMemo(() => {
     if (!selectedFolder || selectedFolder === '*' || selectedFolder === '') return new Set<string>();
-    const nodeList = folderOptions.map(folder => ({ id: folder.id, name: folder.name, parentId: folder.parentId ?? null }));
-    return getDirectoryDescendantIds(nodeList, selectedFolder);
-  }, [folderOptions, selectedFolder]);
+    return getDirectoryDescendantIds(folderNodes, selectedFolder);
+  }, [folderNodes, selectedFolder]);
 
   const modelOptions = useMemo(() => getSelectableNaiModels(runtime), [runtime]);
 
@@ -255,7 +279,7 @@ export const StyleChainPickerDialog: React.FC<StyleChainPickerDialogProps> = ({
       if (characterRefsOnly && meta.characterRefs <= 0) return false;
       if (untestedOnly && !meta.untested) return false;
       if (selectedModel && meta.model !== selectedModel) return false;
-      if (selectedFolder !== '*' && folderOptions.length > 0) {
+      if (selectedFolder !== '*' && folderNodes.length > 0) {
         if (selectedFolder === '') {
           if (meta.folderIds.length > 0) return false;
         } else if (!meta.folderIds.some(id => matchingFolderIds.has(id))) {
@@ -287,9 +311,43 @@ export const StyleChainPickerDialog: React.FC<StyleChainPickerDialogProps> = ({
   }, [
     styleChains, metaById, query, favoritesOnly, favorites, coverFilter,
     vibesOnly, characterRefsOnly, untestedOnly, selectedModel,
-    selectedFolder, folderOptions.length, matchingFolderIds,
+    selectedFolder, folderNodes.length, matchingFolderIds,
     selectedTags, sortOption, randomOrder,
   ]);
+
+  const resultKey = useMemo(() => JSON.stringify([
+    query, selectedFolder, favoritesOnly, coverFilter, vibesOnly,
+    characterRefsOnly, untestedOnly, selectedModel, [...selectedTags].sort(),
+    sortOption, sortOption === 'random' ? randomSeed : '',
+  ]), [
+    query, selectedFolder, favoritesOnly, coverFilter, vibesOnly,
+    characterRefsOnly, untestedOnly, selectedModel, selectedTags, sortOption, randomSeed,
+  ]);
+
+  useEffect(() => {
+    setVisibleCount(PICKER_BATCH_SIZE);
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [resultKey, open]);
+
+  const visibleChains = useMemo(() => filteredChains.slice(0, visibleCount), [filteredChains, visibleCount]);
+  const masonryColumns = useMasonryColumnCount(imageDisplay, undefined, scrollRef);
+
+  useGalleryLoadMore(
+    scrollRef,
+    loadSentinelRef,
+    open && visibleCount < filteredChains.length,
+    () => setVisibleCount(count => count + PICKER_BATCH_SIZE),
+    '600px 0px',
+    visibleCount,
+  );
+
+  const estimateCardHeight = useCallback(
+    (chain: PromptChain, columnWidth: number) => {
+      const ratio = ratiosRef.current[chain.id] || (chain.previewImage ? 2 / 3 : 1);
+      return Math.max(1, columnWidth) / Math.max(0.1, ratio) + (frosted ? 4 : 52);
+    },
+    [frosted],
+  );
 
   const filterCount = Number(favoritesOnly)
     + Number(coverFilter !== 'all')
@@ -324,11 +382,13 @@ export const StyleChainPickerDialog: React.FC<StyleChainPickerDialogProps> = ({
   };
 
   const triggerRandomSort = () => {
-    setRandomOrder(shuffleSeeded(styleChains, createUuid()));
+    const seed = createUuid();
+    setRandomSeed(seed);
+    setRandomOrder(shuffleSeeded(styleChains, seed));
     setSortOption('random');
   };
 
-  const handleChoose = async (chain: PromptChain) => {
+  const handleChoose = useCallback(async (chain: PromptChain) => {
     if (isWorking) return;
     setPendingId(chain.id);
     try {
@@ -336,7 +396,93 @@ export const StyleChainPickerDialog: React.FC<StyleChainPickerDialogProps> = ({
     } finally {
       setPendingId(null);
     }
-  };
+  }, [isWorking, onSelect]);
+
+  const renderCard = useCallback((chain: PromptChain) => {
+    const isCurrent = chain.id === currentChainId;
+    const isSelected = chain.id === selectedId || isCurrent;
+    const isPending = chain.id === pendingId;
+    const isFav = favorites.has(chain.id);
+    const meta = metaById.get(chain.id);
+    const ratio = imageRatios[chain.id] || (chain.previewImage ? 2 / 3 : 1);
+    return (
+      <div
+        key={chain.id}
+        role="button"
+        tabIndex={0}
+        aria-label={t('选择风格串：{0}', [chain.name])}
+        aria-pressed={isSelected}
+        aria-disabled={isWorking || isCurrent}
+        onClick={() => { if (!isCurrent) void handleChoose(chain); }}
+        onKeyDown={event => {
+          if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+            event.preventDefault();
+            if (!isCurrent) void handleChoose(chain);
+          }
+        }}
+        data-safe-mode-work="true"
+        className={`appearance-group mobile-gallery-item gallery-image-card group relative flex cursor-pointer flex-col overflow-hidden rounded-xl border border-gray-200 bg-white text-left transition-[border-color,box-shadow,transform] duration-200 hover:border-indigo-500 hover:shadow-xl hover:shadow-indigo-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:border-gray-800/80 dark:bg-gray-850 dark:hover:border-indigo-500/50 ${isSelected ? '!border-indigo-500 ring-2 ring-indigo-500/20' : ''} ${isCurrent ? '!cursor-default opacity-65' : ''}`}
+      >
+        {/* 严格复用全局 gallery-card-visual / gallery-card-caption 结构，自动适配全局磨砂叠层。 */}
+        <div className="gallery-card-visual relative flex min-w-0 flex-1 flex-col">
+          <div
+            className="appearance-media mobile-gallery-frame relative flex items-center justify-center overflow-hidden border-b border-gray-200 bg-gray-200 dark:border-gray-700 dark:bg-gray-900 md:aspect-square"
+            style={{ '--mobile-image-ratio': String(ratio) } as React.CSSProperties}
+          >
+            {chain.previewImage ? (
+              <SmartImage
+                src={chain.previewImage}
+                alt={chain.name}
+                thumbnailVariant="thumb-480"
+                className="h-full w-full object-contain"
+                containerClassName="h-full w-full"
+                onLoad={event => {
+                  const img = event.currentTarget;
+                  if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                    reportImageRatio(chain.id, img.naturalWidth, img.naturalHeight);
+                  }
+                }}
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center p-3 text-center text-gray-400 dark:text-gray-600">
+                <p className="line-clamp-4 break-words font-mono text-micro leading-relaxed">
+                  {(chain.basePrompt || '').trim() || t('暂无提示词')}
+                </p>
+              </div>
+            )}
+            {isFav && (
+              <span aria-label={t('已收藏')} className="absolute left-2 top-2 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-black/45 text-rose-400 backdrop-blur-xs">
+                <Heart className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+              </span>
+            )}
+            {(isSelected || isPending) && (
+              <span className="absolute right-2 top-2 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-white shadow">
+                {isPending ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+              </span>
+            )}
+          </div>
+          <div className="gallery-card-caption flex h-12 flex-col justify-center px-3">
+            {(meta?.untested || (meta && (meta.characterRefs > 0 || meta.vibes > 0)) || isCurrent) && (
+              <div className="mb-0.5 flex w-fit max-w-full items-center gap-1">
+                {meta?.untested && (
+                  <span className="gallery-chain-status flex items-center gap-1 rounded-full bg-amber-100 px-1.5 py-px text-micro font-medium text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
+                    {t('待实测')}
+                  </span>
+                )}
+                {meta?.model && <GalleryModelBadge model={meta.model} />}
+                {isCurrent && (
+                  <span className="rounded-full bg-indigo-100 px-1.5 py-px text-micro font-medium text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200">
+                    {t('当前')}
+                  </span>
+                )}
+              </div>
+            )}
+            <p className="truncate text-xs font-semibold text-gray-800 dark:text-gray-100">{chain.name}</p>
+          </div>
+        </div>
+      </div>
+    );
+  }, [currentChainId, selectedId, pendingId, favorites, metaById, imageRatios, isWorking, handleChoose, reportImageRatio]);
 
   if (!open) return null;
 
@@ -354,7 +500,7 @@ export const StyleChainPickerDialog: React.FC<StyleChainPickerDialogProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={t(title)}
-          className="appearance-panel ui-modal-enter flex h-[min(86dvh,780px)] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-700 dark:bg-gray-900 sm:rounded-2xl"
+          className="appearance-panel ui-modal-enter flex h-[min(90dvh,860px)] w-full max-w-6xl flex-col overflow-hidden rounded-t-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-700 dark:bg-gray-900 sm:rounded-2xl"
           onMouseDown={event => event.stopPropagation()}
         >
           {/* 顶栏 */}
@@ -369,273 +515,214 @@ export const StyleChainPickerDialog: React.FC<StyleChainPickerDialogProps> = ({
             </div>
           </header>
 
-          {/* 搜索 + 筛选栏 */}
-          <div className="shrink-0 space-y-2 border-b border-gray-100 px-4 py-2.5 dark:border-gray-800/80">
-            <div className="flex items-center gap-2">
-              <ToolbarPopover
-                label="筛选"
-                title={t('筛选风格串')}
-                width={340}
-                count={filterCount}
-                active={filterCount > 0 || sortOption !== 'updated_desc'}
-                zIndex={zIndex + 20}
-              >
-                {() => (
-                  <div className="space-y-3.5">
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <FilterToggleButton active={favoritesOnly} tone="rose" icon={<Heart className={favoritesOnly ? 'fill-current' : ''} />} onClick={() => setFavoritesOnly(v => !v)}>
-                        {t('只看收藏')}
-                      </FilterToggleButton>
-                      <FilterToggleButton active={untestedOnly} tone="amber" icon={<Sparkles />} onClick={() => setUntestedOnly(v => !v)}>
-                        {t('待实测')}
-                      </FilterToggleButton>
-                      <FilterToggleButton active={vibesOnly} icon={<ImageIcon />} onClick={() => setVibesOnly(v => !v)}>
-                        {t('含氛围参考')}
-                      </FilterToggleButton>
-                      <FilterToggleButton active={characterRefsOnly} icon={<User />} onClick={() => setCharacterRefsOnly(v => !v)}>
-                        {t('含角色参考')}
-                      </FilterToggleButton>
-                    </div>
-                    <div>
-                      <span className={TOOLBAR_LABEL_CLASS}>{t('封面')}</span>
-                      <div className="mt-1.5 grid grid-cols-3 gap-1.5" role="group" aria-label={t('封面')}>
-                        <FilterToggleButton active={coverFilter === 'all'} onClick={() => setCoverFilter('all')}>{t('全部')}</FilterToggleButton>
-                        <FilterToggleButton active={coverFilter === 'with'} onClick={() => setCoverFilter('with')}>{t('有封面')}</FilterToggleButton>
-                        <FilterToggleButton active={coverFilter === 'without'} onClick={() => setCoverFilter('without')}>{t('无封面')}</FilterToggleButton>
-                      </div>
-                    </div>
-                    <label className={TOOLBAR_LABEL_CLASS}>
-                      {t('模型')}
-                      <select aria-label={t('模型')} value={selectedModel} onChange={event => setSelectedModel(event.target.value)} className={TOOLBAR_FIELD_CLASS}>
-                        <option value="">{t('全部模型')}</option>
-                        {modelOptions.map(model => (
-                          <option key={model.id} value={model.id}>{model.label || model.id}</option>
-                        ))}
-                      </select>
-                    </label>
-                    {tagOptions.length > 0 && (
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className={TOOLBAR_LABEL_CLASS}>
-                            <Tag className="mr-1 inline h-3 w-3" aria-hidden="true" />
-                            {t('标签')}
-                          </span>
-                          {selectedTags.size > 0 && (
-                            <button type="button" onClick={() => setSelectedTags(new Set())} className="text-xs font-semibold text-indigo-600 dark:text-indigo-300">
-                              {t('清空')}
-                            </button>
-                          )}
-                        </div>
-                        {tagOptions.length > 10 && (
-                          <input
-                            type="search"
-                            value={tagSearch}
-                            onChange={event => setTagSearch(event.target.value)}
-                            placeholder={t('筛选标签…')}
-                            className={`${TOOLBAR_FIELD_CLASS} !py-1 text-xs`}
-                          />
-                        )}
-                        <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
-                          {visibleTagOptions.map(tag => {
-                            const active = selectedTags.has(tag);
-                            return (
-                              <button
-                                key={tag}
-                                type="button"
-                                aria-pressed={active}
-                                onClick={() => toggleTag(tag)}
-                                className={`mobile-touch rounded-full border px-2.5 py-0.5 text-xs transition-colors ${active
-                                  ? 'border-indigo-500 bg-indigo-50 font-semibold text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/60 dark:text-indigo-200'
-                                  : 'border-gray-200 text-gray-600 hover:border-gray-300 dark:border-gray-700 dark:text-gray-300'}`}
-                              >
-                                {tag}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-                    <label className={TOOLBAR_LABEL_CLASS}>
-                      {t('排序')}
-                      <select
-                        aria-label={t('排序')}
-                        value={sortOption}
-                        onChange={event => {
-                          const next = event.target.value as StyleSortOption;
-                          if (next === 'random') triggerRandomSort();
-                          else setSortOption(next);
-                        }}
-                        className={TOOLBAR_FIELD_CLASS}
-                      >
-                        <option value="updated_desc">{t('最近更新')}</option>
-                        <option value="updated_asc">{t('最早更新')}</option>
-                        <option value="created_desc">{t('最近创建')}</option>
-                        <option value="created_asc">{t('最早创建')}</option>
-                        <option value="name_asc">{t('名称 A-Z')}</option>
-                        <option value="name_desc">{t('名称 Z-A')}</option>
-                        <option value="random">{t('随机浏览')}</option>
-                      </select>
-                    </label>
-                    <FilterPanelFooter onReset={resetFilters} />
+          {/* 工具栏：与风格串主页一致（左侧文件夹按钮 + 筛选 + 搜索 + 随机） */}
+          <div className="flex shrink-0 items-center gap-2 border-b border-gray-100 px-3 py-2.5 dark:border-gray-800/80 sm:px-4">
+            <ToolbarButton
+              aria-label={t(foldersExpanded ? '收起文件夹' : '展开文件夹')}
+              title={[t(foldersExpanded ? '收起文件夹' : '展开文件夹'), selectedFolderLabel].join(' · ')}
+              aria-expanded={foldersExpanded}
+              active={foldersExpanded || selectedFolder !== '*'}
+              onClick={() => setFoldersExpanded(v => !v)}
+              className="mobile-touch shrink-0 !px-2.5 md:!px-3"
+            >
+              <Folder className="h-4 w-4 shrink-0" />
+              <span className="hidden max-w-24 truncate md:inline">{selectedFolderLabel}</span>
+            </ToolbarButton>
+
+            <ToolbarPopover
+              label="筛选"
+              title={t('筛选风格串')}
+              width={340}
+              count={filterCount}
+              active={filterCount > 0 || sortOption !== 'updated_desc'}
+              zIndex={zIndex + 20}
+            >
+              {() => (
+                <div className="space-y-3.5">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <FilterToggleButton active={favoritesOnly} tone="rose" icon={<Heart className={favoritesOnly ? 'fill-current' : ''} />} onClick={() => setFavoritesOnly(v => !v)}>
+                      {t('只看收藏')}
+                    </FilterToggleButton>
+                    <FilterToggleButton active={untestedOnly} tone="amber" icon={<Sparkles />} onClick={() => setUntestedOnly(v => !v)}>
+                      {t('待实测')}
+                    </FilterToggleButton>
+                    <FilterToggleButton active={vibesOnly} icon={<ImageIcon />} onClick={() => setVibesOnly(v => !v)}>
+                      {t('含氛围参考')}
+                    </FilterToggleButton>
+                    <FilterToggleButton active={characterRefsOnly} icon={<User />} onClick={() => setCharacterRefsOnly(v => !v)}>
+                      {t('含角色参考')}
+                    </FilterToggleButton>
                   </div>
-                )}
-              </ToolbarPopover>
-
-              <ToolbarSearch
-                value={query}
-                onChange={event => setQuery(event.target.value)}
-                placeholder={t('搜索名称、标签、备注或提示词…')}
-                aria-label={t('搜索风格串')}
-                trailing={<ToolbarCountBadge inline total={styleChains.length} loaded={filteredChains.length} />}
-                containerClassName="min-w-0 flex-1 !max-w-none"
-              />
-
-              <ToolbarButton
-                aria-label={t('随机排序')}
-                title={t('随机排序')}
-                active={sortOption === 'random'}
-                onClick={triggerRandomSort}
-                className="shrink-0 !px-2.5"
-              >
-                <Shuffle className="h-4 w-4" />
-              </ToolbarButton>
-            </div>
-
-            {/* 文件夹快捷筛选胶囊行 */}
-            {folderOptions.length > 0 && (
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none]" role="tablist" aria-label={t('文件夹筛选')}>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={selectedFolder === '*'}
-                  onClick={() => setSelectedFolder('*')}
-                  className={`mobile-touch inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors ${selectedFolder === '*'
-                    ? 'border-indigo-500 bg-indigo-50 font-semibold text-indigo-700 dark:border-indigo-400/70 dark:bg-indigo-950/60 dark:text-indigo-200'
-                    : 'border-gray-200 text-gray-600 hover:border-gray-300 dark:border-gray-700 dark:text-gray-300'}`}
-                >
-                  <span>{t('全部')}</span>
-                  <span className="tabular-nums opacity-65">{folderCounts.total}</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={selectedFolder === ''}
-                  onClick={() => setSelectedFolder('')}
-                  className={`mobile-touch inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors ${selectedFolder === ''
-                    ? 'border-indigo-500 bg-indigo-50 font-semibold text-indigo-700 dark:border-indigo-400/70 dark:bg-indigo-950/60 dark:text-indigo-200'
-                    : 'border-gray-200 text-gray-600 hover:border-gray-300 dark:border-gray-700 dark:text-gray-300'}`}
-                >
-                  <span>{t('未归类')}</span>
-                  <span className="tabular-nums opacity-65">{folderCounts.unclassified}</span>
-                </button>
-                {folderOptions.map(folder => {
-                  const active = selectedFolder === folder.id;
-                  return (
-                    <button
-                      key={folder.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => setSelectedFolder(folder.id)}
-                      className={`mobile-touch inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors ${active
-                        ? 'border-indigo-500 bg-indigo-50 font-semibold text-indigo-700 dark:border-indigo-400/70 dark:bg-indigo-950/60 dark:text-indigo-200'
-                        : 'border-gray-200 text-gray-600 hover:border-gray-300 dark:border-gray-700 dark:text-gray-300'}`}
+                  <div>
+                    <span className={TOOLBAR_LABEL_CLASS}>{t('封面')}</span>
+                    <div className="mt-1.5 grid grid-cols-3 gap-1.5" role="group" aria-label={t('封面')}>
+                      <FilterToggleButton active={coverFilter === 'all'} onClick={() => setCoverFilter('all')}>{t('全部')}</FilterToggleButton>
+                      <FilterToggleButton active={coverFilter === 'with'} onClick={() => setCoverFilter('with')}>{t('有封面')}</FilterToggleButton>
+                      <FilterToggleButton active={coverFilter === 'without'} onClick={() => setCoverFilter('without')}>{t('无封面')}</FilterToggleButton>
+                    </div>
+                  </div>
+                  <label className={TOOLBAR_LABEL_CLASS}>
+                    {t('模型')}
+                    <select aria-label={t('模型')} value={selectedModel} onChange={event => setSelectedModel(event.target.value)} className={TOOLBAR_FIELD_CLASS}>
+                      <option value="">{t('全部模型')}</option>
+                      {modelOptions.map(model => (
+                        <option key={model.id} value={model.id}>{model.label || model.id}</option>
+                      ))}
+                    </select>
+                  </label>
+                  {tagOptions.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={TOOLBAR_LABEL_CLASS}>
+                          <Tag className="mr-1 inline h-3 w-3" aria-hidden="true" />
+                          {t('标签')}
+                        </span>
+                        {selectedTags.size > 0 && (
+                          <button type="button" onClick={() => setSelectedTags(new Set())} className="text-xs font-semibold text-indigo-600 dark:text-indigo-300">
+                            {t('清空')}
+                          </button>
+                        )}
+                      </div>
+                      {tagOptions.length > 10 && (
+                        <input
+                          type="search"
+                          value={tagSearch}
+                          onChange={event => setTagSearch(event.target.value)}
+                          placeholder={t('筛选标签…')}
+                          className={`${TOOLBAR_FIELD_CLASS} !py-1 text-xs`}
+                        />
+                      )}
+                      <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
+                        {visibleTagOptions.map(tag => {
+                          const active = selectedTags.has(tag);
+                          return (
+                            <button
+                              key={tag}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => toggleTag(tag)}
+                              className={`mobile-touch rounded-full border px-2.5 py-0.5 text-xs transition-colors ${active
+                                ? 'border-indigo-500 bg-indigo-50 font-semibold text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/60 dark:text-indigo-200'
+                                : 'border-gray-200 text-gray-600 hover:border-gray-300 dark:border-gray-700 dark:text-gray-300'}`}
+                            >
+                              {tag}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  <label className={TOOLBAR_LABEL_CLASS}>
+                    {t('排序')}
+                    <select
+                      aria-label={t('排序')}
+                      value={sortOption}
+                      onChange={event => {
+                        const next = event.target.value as StyleSortOption;
+                        if (next === 'random') triggerRandomSort();
+                        else setSortOption(next);
+                      }}
+                      className={TOOLBAR_FIELD_CLASS}
                     >
-                      <Folder className="h-3 w-3 opacity-70" aria-hidden="true" />
-                      <span>{folder.name}</span>
-                      <span className="tabular-nums opacity-65">{folderCounts.counts.get(folder.id) || 0}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+                      <option value="updated_desc">{t('最近更新')}</option>
+                      <option value="updated_asc">{t('最早更新')}</option>
+                      <option value="created_desc">{t('最近创建')}</option>
+                      <option value="created_asc">{t('最早创建')}</option>
+                      <option value="name_asc">{t('名称 A-Z')}</option>
+                      <option value="name_desc">{t('名称 Z-A')}</option>
+                      <option value="random">{t('随机浏览')}</option>
+                    </select>
+                  </label>
+                  <FilterPanelFooter onReset={resetFilters} />
+                </div>
+              )}
+            </ToolbarPopover>
+
+            <ToolbarSearch
+              value={query}
+              onChange={event => setQuery(event.target.value)}
+              placeholder={t('搜索名称、标签、备注或提示词…')}
+              aria-label={t('搜索风格串')}
+              trailing={<ToolbarCountBadge inline total={styleChains.length} loaded={filteredChains.length} />}
+              containerClassName="min-w-0 flex-1 !max-w-none"
+            />
+
+            <ToolbarButton
+              aria-label={t('随机排序')}
+              title={t('随机排序')}
+              active={sortOption === 'random'}
+              onClick={triggerRandomSort}
+              className="shrink-0 !px-2.5"
+            >
+              <Shuffle className="h-4 w-4" />
+            </ToolbarButton>
           </div>
 
-          {/* 缩略图网格 */}
-          <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
-            {styleChains.length === 0 ? (
-              <EmptyState
-                className="min-h-60"
-                icon={<Layers aria-hidden="true" />}
-                title={t('暂无风格串')}
-              />
-            ) : filteredChains.length === 0 ? (
-              <EmptyState
-                className="min-h-60"
-                icon={<Layers aria-hidden="true" />}
-                title={t('没有匹配的风格串')}
-                action={hasAnyFilter ? <ToolbarButton onClick={resetFilters}>{t('清除筛选')}</ToolbarButton> : undefined}
-              />
-            ) : (
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
-                {filteredChains.map(chain => {
-                  const isCurrent = chain.id === currentChainId;
-                  const isSelected = chain.id === selectedId || isCurrent;
-                  const isPending = chain.id === pendingId;
-                  const isFav = favorites.has(chain.id);
-                  const meta = metaById.get(chain.id);
-                  return (
-                    <button
-                      key={chain.id}
-                      type="button"
-                      disabled={isWorking || isCurrent}
-                      aria-pressed={isSelected}
-                      onClick={() => { void handleChoose(chain); }}
-                      className={`group relative flex flex-col overflow-hidden rounded-xl border text-left transition ${isSelected
-                        ? 'border-indigo-500 ring-2 ring-indigo-500/20'
-                        : 'border-gray-200 hover:border-indigo-300 dark:border-gray-800 dark:hover:border-indigo-500/70'} ${isCurrent ? 'opacity-65' : ''}`}
-                    >
-                      <div className="relative aspect-[2/3] w-full overflow-hidden bg-gray-100 dark:bg-gray-800/80">
-                        {chain.previewImage ? (
-                          <SmartImage
-                            src={chain.previewImage}
-                            alt={chain.name}
-                            thumbnailVariant="thumb-480"
-                            className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
-                            containerClassName="h-full w-full"
-                          />
-                        ) : (
-                          <div className="flex h-full w-full items-center justify-center p-2.5 text-center">
-                            <p className="line-clamp-5 break-words font-mono text-micro leading-relaxed text-gray-500 dark:text-gray-400">
-                              {(chain.basePrompt || '').trim() || t('暂无提示词')}
-                            </p>
-                          </div>
-                        )}
-                        {isFav && (
-                          <span aria-label={t('已收藏')} className="absolute left-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/45 text-rose-400 backdrop-blur-xs">
-                            <Heart className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                          </span>
-                        )}
-                        {(isSelected || isPending) && (
-                          <span className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-white shadow">
-                            {isPending ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
-                          </span>
-                        )}
-                      </div>
-                      <div className="space-y-1 bg-white p-2 dark:bg-gray-900">
-                        <p className="truncate text-xs font-semibold text-gray-900 dark:text-gray-100">{chain.name}</p>
-                        <div className="flex min-w-0 flex-wrap items-center gap-1">
-                          {meta?.model && <GalleryModelBadge model={meta.model} />}
-                          {meta && meta.vibes > 0 && (
-                            <span className="rounded bg-gray-100 px-1 py-0.5 text-[10px] text-gray-500 dark:bg-gray-800 dark:text-gray-400">
-                              V {meta.vibes}
-                            </span>
-                          )}
-                          {meta && meta.characterRefs > 0 && (
-                            <span className="rounded bg-gray-100 px-1 py-0.5 text-[10px] text-gray-500 dark:bg-gray-800 dark:text-gray-400">
-                              R {meta.characterRefs}
-                            </span>
-                          )}
-                          {isCurrent && (
-                            <span className="ml-auto text-[10px] font-medium text-indigo-600 dark:text-indigo-300">{t('当前')}</span>
-                          )}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+          {/* 主体：左侧复用全站 DirectoryTreeNavigation 抽屉，右侧复用全站瀑布流 / 网格 */}
+          <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+            <DirectoryTreeNavigation
+              label={t('文件夹')}
+              title={t('文件夹')}
+              nodes={folderNodes}
+              selectedId={selectedFolder}
+              onSelect={id => setSelectedFolder(id)}
+              expanded={foldersExpanded}
+              preferenceKey="nai-style-chain-picker-folder-branches"
+              counts={folderCounts.counts}
+              totalCount={folderCounts.total}
+              unclassifiedCount={folderCounts.unclassified}
+              onRequestClose={() => setFoldersExpanded(false)}
+            />
+            <div ref={scrollRef} className="workspace-scroll-viewport min-h-0 min-w-0 flex-1 overflow-y-auto p-3 md:p-4">
+              {styleChains.length === 0 ? (
+                <EmptyState
+                  className="min-h-60"
+                  icon={<Layers aria-hidden="true" />}
+                  title={t('暂无风格串')}
+                />
+              ) : filteredChains.length === 0 ? (
+                <EmptyState
+                  className="min-h-60"
+                  icon={<Layers aria-hidden="true" />}
+                  title={t('没有匹配的风格串')}
+                  action={hasAnyFilter ? <ToolbarButton onClick={resetFilters}>{t('清除筛选')}</ToolbarButton> : undefined}
+                />
+              ) : imageDisplay.layout === 'masonry' ? (
+                <>
+                  <ShortestColumnMasonry
+                    resetKey={resultKey}
+                    stableColumns
+                    items={visibleChains}
+                    columns={masonryColumns}
+                    getItemKey={getPickerChainKey}
+                    estimateItemHeight={estimateCardHeight}
+                    renderItem={renderCard}
+                  />
+                  {visibleCount < filteredChains.length && (
+                    <div className="flex justify-center py-6">
+                      <ToolbarButton onClick={() => setVisibleCount(count => count + PICKER_BATCH_SIZE)}>
+                        {t('加载更多（{0}）', [filteredChains.length - visibleCount])}
+                      </ToolbarButton>
+                      <div ref={loadSentinelRef} className="h-4 w-full max-w-40" aria-hidden="true" />
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className={`${mobileGalleryClassName(imageDisplay)} workspace-card-grid workspace-chain-grid`} style={mobileGalleryStyle(imageDisplay, masonryColumns)}>
+                    {visibleChains.map(renderCard)}
+                  </div>
+                  {visibleCount < filteredChains.length && (
+                    <div className="flex justify-center py-6">
+                      <ToolbarButton onClick={() => setVisibleCount(count => count + PICKER_BATCH_SIZE)}>
+                        {t('加载更多（{0}）', [filteredChains.length - visibleCount])}
+                      </ToolbarButton>
+                      <div ref={loadSentinelRef} className="h-4 w-full max-w-40" aria-hidden="true" />
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
           </div>
         </div>
       </div>
