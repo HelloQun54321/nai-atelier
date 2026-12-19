@@ -555,8 +555,10 @@ it('自定义角色投影为组合卡片并可取用，详情不提供标签编�
   const detail = screen.getByRole('complementary', { name: '预建空角色' });
   expect(within(detail).getByText('自定义角色')).toBeTruthy();
   expect(within(detail).queryByRole('button', { name: '编辑标签' })).toBeNull();
-  expect(within(detail).getByRole('button', { name: '编辑' })).toBeTruthy();
-  expect(within(detail).getByRole('button', { name: '另存为新组合' })).toBeTruthy();
+  expect(within(detail).getByRole('button', { name: '编辑' }).getAttribute('data-tone')).toBe('ghost');
+  expect(within(detail).queryByRole('button', { name: '另存为新组合' })).toBeNull();
+  fireEvent.click(within(detail).getByRole('button', { name: '更多操作' }));
+  expect(screen.getByRole('button', { name: '另存为新组合' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '查看组合' }));
   fireEvent.click(screen.getByRole('button', { name: '编辑标签' }));
   fireEvent.click(screen.getByRole('button', { name: '选择已有标签' }));
@@ -998,4 +1000,76 @@ it('拖拽片段卡片到左侧目录节点触发批量移动回调', () => {
   fireEvent.dragOver(target, { dataTransfer });
   fireEvent.drop(target, { dataTransfer });
   expect(onMoveEntriesToDirectory).toHaveBeenCalledWith(['garden'], 'person-pose');
+});
+
+it('组合详情动作收敛至顶栏 ghost 图标与更多菜单，封面区无占位且无独立重绘按钮', async () => {
+  const onClearCover = vi.fn().mockResolvedValue(undefined);
+  const onDelete = vi.fn().mockResolvedValue(undefined);
+  const notify = vi.fn();
+  const uncovered = categoryCombo('uncovered', '无封面组合', ['角色'], 'moon sky');
+  const covered = { ...categoryCombo('covered', '有封面组合', ['角色'], 'sunny beach'), previewImage: '/api/assets/combo-cover.png' };
+  const view = render(<Harness chains={[uncovered, covered]} onClearCover={onClearCover} onDelete={onDelete} notify={notify} />);
+  switchScope('saved');
+
+  // 无封面：不渲染「暂无封面」占位横条，生成封面收进溢出菜单，无「清除封面」
+  fireEvent.click(screen.getByRole('button', { name: '查看无封面组合' }));
+  const detail = screen.getByRole('complementary', { name: '无封面组合' });
+  expect(within(detail).queryByText('暂无封面')).toBeNull();
+  expect(within(detail).queryByRole('button', { name: '生成封面' })).toBeNull();
+  for (const label of ['送到实验室', '编辑', '复制提示词']) {
+    expect(within(detail).getByRole('button', { name: label }).getAttribute('data-tone')).toBe('ghost');
+  }
+  fireEvent.click(within(detail).getByRole('button', { name: '更多操作' }));
+  const uncoveredMenu = screen.getByRole('dialog', { name: '更多操作' });
+  expect(within(uncoveredMenu).getByRole('button', { name: '生成封面' })).toBeTruthy();
+  expect(within(uncoveredMenu).queryByRole('button', { name: '清除封面' })).toBeNull();
+  expect(within(uncoveredMenu).getByRole('button', { name: '删除' })).toBeTruthy();
+
+  // 有封面：切换条目后溢出菜单自动收起，直接展示封面阶段且无独立「重新生成封面」按钮；清除封面与删除均在溢出菜单
+  fireEvent.click(screen.getByRole('button', { name: '查看有封面组合' }));
+  expect(screen.queryByRole('dialog', { name: '更多操作' })).toBeNull();
+  const coveredDetail = screen.getByRole('complementary', { name: '有封面组合' });
+  expect(within(coveredDetail).getByRole('img', { name: '有封面组合' })).toBeTruthy();
+  expect(within(coveredDetail).queryByRole('button', { name: '重新生成封面' })).toBeNull();
+  fireEvent.click(within(coveredDetail).getByRole('button', { name: '更多操作' }));
+  const coveredMenu = screen.getByRole('dialog', { name: '更多操作' });
+  expect(within(coveredMenu).getByRole('button', { name: '重新生成封面' })).toBeTruthy();
+  fireEvent.click(within(coveredMenu).getByRole('button', { name: '清除封面' }));
+  const confirmDialog = await screen.findByRole('alertdialog', { name: '删除这张封面？' });
+  fireEvent.click(within(confirmDialog).getByRole('button', { name: '删除当前封面' }));
+  await waitFor(() => expect(onClearCover).toHaveBeenCalledWith(covered));
+  expect(notify).toHaveBeenCalledWith('已清除封面');
+
+  // 溢出菜单删除后，列表刷新移除条目并同步清空选中态
+  fireEvent.click(within(coveredDetail).getByRole('button', { name: '更多操作' }));
+  fireEvent.click(within(screen.getByRole('dialog', { name: '更多操作' })).getByRole('button', { name: '删除' }));
+  await waitFor(() => expect(onDelete).toHaveBeenCalledWith(covered));
+  view.rerender(<Harness chains={[uncovered]} onClearCover={onClearCover} onDelete={onDelete} notify={notify} />);
+  expect(screen.queryByRole('complementary', { name: '有封面组合' })).toBeNull();
+  // 重新补回同 id 条目不会因残留 selectedId 自动重新弹出详情
+  view.rerender(<Harness chains={[uncovered, covered]} onClearCover={onClearCover} onDelete={onDelete} notify={notify} />);
+  expect(screen.queryByRole('complementary', { name: '有封面组合' })).toBeNull();
+});
+
+it('片段详情 renderEntryEditor 透传 controls.onUse 并触发上层取用回调', async () => {
+  const onUseMock = vi.fn();
+  render(wrap(
+    <PromptLibraryBrowser
+      chains={entries}
+      toolbarSlot={null}
+      onUse={onUseMock}
+      onOpen={edit}
+      notify={vi.fn()}
+      focusEntryId="dress"
+      renderEntryEditor={(entry, controls) => (
+        <aside aria-label={`编辑器:${entry.name}`}>
+          <button type="button" onClick={controls.onUse}>送到实验室</button>
+          <button type="button" onClick={controls.onClose}>关闭</button>
+        </aside>
+      )}
+    />,
+  ));
+  const editor = await screen.findByRole('complementary', { name: '编辑器:礼服' });
+  fireEvent.click(within(editor).getByRole('button', { name: '送到实验室' }));
+  await waitFor(() => expect(onUseMock).toHaveBeenCalledWith(entries[0]));
 });

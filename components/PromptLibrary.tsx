@@ -14,26 +14,31 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ChevronDown,
   Copy,
+  FlaskConical,
   ImagePlus,
   LoaderCircle,
+  Pencil,
+  Plus,
   RefreshCw,
+  Save,
   Trash2,
   X,
 } from 'lucide-react';
 import type { ChainType, LocalGenItem, NAIParams, PromptChain } from '../types';
 import { t, useLanguage } from '../services/i18n';
-import { getExplicitEntryPurposes, promptPurposeLabel, readPromptPurposes, type PromptPurposeId } from '../services/promptPurposes.mjs';
+import { getExplicitEntryPurposes, readPromptPurposes, type PromptPurposeId } from '../services/promptPurposes.mjs';
 import { fragmentKindOf, promptLibraryEntryLabel } from '../services/promptLibraryEntries';
-import { getPromptLibraryEntryDirectoryIds, inferPurposesFromDirectoryIds, resolveExplicitPurposesAfterDirectoryMove } from '../services/promptLibraryDirectories';
+import { flattenPromptLibraryDirectories, getPromptLibraryDirectoryPath, getPromptLibraryEntryDirectoryIds, inferPurposesFromDirectoryIds, resolveExplicitPurposesAfterDirectoryMove } from '../services/promptLibraryDirectories';
 import { PROMPT_LIBRARY_COVER_CHANGED } from '../services/promptLibraryCoverTemplate';
 import { collectedPromptText } from '../services/collectedPrompt';
 import { PROMPT_LIBRARY_KINDS, type PromptLibraryKindConfig } from './promptLibraryConfig';
 import { ImageShareOverlay } from './ImageShareActions';
-import { PressRevealSurface } from './PressRevealSurface';
-import { DetailSidePanel } from './DetailPanel';
+import { DetailImageStage, DetailSidePanel } from './DetailPanel';
 import { PromptPurposePicker } from './PromptPurposePicker';
 import { useConfirmDialog } from './ConfirmDialog';
 import { IconButton, ToolbarButton } from './DesignSystem';
+import { ToolbarOverflowMenu } from './ToolbarOverflowMenu';
+import type { ToolbarOverflowItem } from './MobileUI';
 import { HistoryImagePicker } from './HistoryImagePicker';
 import { ImageLightbox } from './ImageLightbox';
 import { ImageActivityContext, SmartImage } from './SmartImage';
@@ -129,6 +134,8 @@ export interface PromptLibraryProps extends PromptLibraryReadState {
   toolbarSlot?: HTMLElement | null;
   requestCloseRef?: React.MutableRefObject<(() => void) | null>;
   onClose?: () => void;
+  /** 侧栏模式下的「送到实验室」动作；仅 panel 且传入时在顶栏显示。 */
+  onUse?: () => void;
 }
 
 export interface PromptLibraryPanelActions { leave: () => Promise<boolean> }
@@ -143,7 +150,7 @@ interface PromptLibraryInternalProps extends PromptLibraryProps {
 }
 
 const DETAIL_FIELD_CLASS = 'mt-1.5 w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm text-gray-800 outline-none transition-colors focus:border-indigo-400 dark:border-gray-700 dark:bg-gray-950 dark:text-gray-100';
-const DETAIL_LABEL_CLASS = 'text-sm font-medium text-gray-700 dark:text-gray-200';
+const DETAIL_LABEL_CLASS = 'text-xs font-semibold text-gray-500 dark:text-gray-400';
 
 /** 与文件夹选择器同构的克制折叠区，消除原生三角与带框条混用。 */
 const DetailFoldSection: React.FC<{
@@ -189,6 +196,7 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
   chains,
   onUpdateChain,
   onDelete,
+  onUse,
   notify,
 }) => {
   useLanguage();
@@ -215,9 +223,16 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
 
   const [detail, setDetail] = useState<LibraryDraft>(() => draftFromChain(initialEntry));
   const [savingDetail, setSavingDetail] = useState(false);
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [showNegative, setShowNegative] = useState(() => Boolean(String(initialEntry.negativePrompt || '')));
+  const [showNote, setShowNote] = useState(() => Boolean(initialEntry.description));
+  // 仅老条目本身带有中英对照或参考图时才展示只读/兼容编辑折叠块；避免编辑退格时突然消失。
+  const [hasLegacyBilingual] = useState(() => Boolean(chainBilingual(initialEntry).trim()));
+  const [hasLegacyReferences] = useState(() => chainReferences(initialEntry).length > 0);
   const [picker, setPicker] = useState<'cover' | 'reference' | null>(null);
   const [viewer, setViewer] = useState<{ items: ViewerEntry[]; index: number } | null>(null);
 
+  const nameBeforeEditRef = useRef(detail.name);
   // 异步保存期间读取最新 chains，避免闭包过期。
   const chainsRef = useRef(chains);
   chainsRef.current = chains;
@@ -400,60 +415,132 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
     };
   };
 
-  const saveDisabled = savingDetail || (panel && !draftDirty);
-  const saveTone = (panel && !draftDirty && !savingDetail) ? 'neutral' : 'save';
-
-  const detailActions = (
-    <div className="flex flex-none items-center gap-1">
-      {!panel && (
-        <ToolbarButton tone="danger" disabled={savingDetail} onClick={() => void removeChain(detail.id, detail.name)} aria-label={t('删除')} title={t('删除')} className="mobile-touch !px-2.5 md:!px-3">
-          <Trash2 /><span className="hidden sm:inline">{t('删除')}</span>
-        </ToolbarButton>
-      )}
-      {panel && (
-        <IconButton tone="ghost" disabled={savingDetail || !detail.prompt.trim()} onClick={() => void copyText(detail.prompt, t('英文提示词'))} label={t('复制')} title={t('复制英文提示词')} className="mobile-touch">
-          <Copy />
-        </IconButton>
-      )}
-      <ToolbarButton tone={saveTone} disabled={saveDisabled} onClick={() => void saveDetail(!panel)} aria-label={t('保存')} title={t('保存')} className="mobile-touch !px-2.5 md:!px-3">
-        {savingDetail && <LoaderCircle className="animate-spin" />}<span>{savingDetail ? t('保存中…') : t('保存')}</span>
-      </ToolbarButton>
-    </div>
-  );
-
   const coverBusy = coverActions.isBusy(detail.id);
   const triggerCoverGenerate = (regenerate = false) => {
     coverActions.requestCover(buildDraftChain(), regenerate);
   };
 
-  const detailCover = (
+  const panelOverflowItems: ToolbarOverflowItem[] = [
+    {
+      label: detail.cover ? '重新生成封面' : '生成封面',
+      icon: detail.cover ? <RefreshCw /> : <ImagePlus />,
+      disabled: savingDetail || coverBusy || !detail.prompt.trim(),
+      onClick: () => triggerCoverGenerate(Boolean(detail.cover)),
+    },
+    {
+      label: '从历史选图',
+      icon: <ImagePlus />,
+      disabled: savingDetail,
+      onClick: () => setPicker('cover'),
+    },
+    ...(detail.cover ? [{
+      label: '清除封面',
+      icon: <X />,
+      disabled: savingDetail,
+      onClick: () => patchDetail({ cover: '', coverChanged: true }),
+    }] : []),
+    {
+      label: '删除',
+      icon: <Trash2 />,
+      tone: 'danger' as const,
+      disabled: savingDetail,
+      onClick: () => { void removeChain(detail.id, detail.name); },
+    },
+  ];
+
+  const saveDisabled = savingDetail || (panel && !draftDirty);
+  const saveTone = (panel && !draftDirty && !savingDetail) ? 'neutral' : 'save';
+
+  const detailActions = panel ? (
+    <div className="flex flex-none items-center gap-0.5">
+      {onUse && (
+        <IconButton
+          tone="ghost"
+          label={t('送到实验室')}
+          disabled={savingDetail || !detail.prompt.trim()}
+          onClick={onUse}
+          className="mobile-touch"
+        >
+          <FlaskConical />
+        </IconButton>
+      )}
+      <IconButton
+        tone="ghost"
+        label={t('复制')}
+        title={t('复制英文提示词')}
+        disabled={savingDetail || !detail.prompt.trim()}
+        onClick={() => void copyText(detail.prompt, t('英文提示词'))}
+        className="mobile-touch"
+      >
+        <Copy />
+      </IconButton>
+      <IconButton
+        tone="ghost"
+        label={savingDetail ? t('保存中…') : t('保存')}
+        title={savingDetail ? t('保存中…') : t('保存')}
+        disabled={saveDisabled}
+        onClick={() => void saveDetail(false)}
+        className={`mobile-touch ${draftDirty && !savingDetail
+          ? '!text-emerald-600 hover:!bg-emerald-50 dark:!text-emerald-400 dark:hover:!bg-emerald-950/40'
+          : ''}`}
+      >
+        {savingDetail ? <LoaderCircle className="animate-spin" /> : <Save />}
+      </IconButton>
+      <ToolbarOverflowMenu items={panelOverflowItems} disabled={savingDetail} />
+    </div>
+  ) : (
+    <div className="flex flex-none items-center gap-1">
+      <IconButton
+        tone="ghost"
+        label={t('复制')}
+        title={t('复制英文提示词')}
+        disabled={savingDetail || !detail.prompt.trim()}
+        onClick={() => void copyText(detail.prompt, t('英文提示词'))}
+        className="mobile-touch"
+      >
+        <Copy />
+      </IconButton>
+      <ToolbarButton tone="danger" disabled={savingDetail} onClick={() => void removeChain(detail.id, detail.name)} aria-label={t('删除')} title={t('删除')} className="mobile-touch !px-2.5 md:!px-3">
+        <Trash2 /><span className="hidden sm:inline">{t('删除')}</span>
+      </ToolbarButton>
+      <ToolbarButton tone={saveTone} disabled={saveDisabled} onClick={() => void saveDetail(true)} aria-label={t('保存')} title={t('保存')} className="mobile-touch !px-2.5 md:!px-3">
+        {savingDetail && <LoaderCircle className="animate-spin" />}<span>{savingDetail ? t('保存中…') : t('保存')}</span>
+      </ToolbarButton>
+    </div>
+  );
+
+  const coverStage = detail.cover ? (
+    <DetailImageStage pressResetKey={detail.id}>
+      <button
+        type="button"
+        onClick={() => openViewer([{ url: detail.cover, caption: detail.name, favorite: { imageUrl: detail.cover, title: detail.name, sourceType: 'other', sourceId: detail.id } }], 0)}
+        aria-label={t('查看封面原图')}
+        title={t('点击查看原图')}
+        className="relative block aspect-[4/3] w-full overflow-hidden bg-gray-100 dark:bg-gray-900"
+      >
+        {/* 模糊底图垫底避免竖图两侧出现生硬暗色留白，前景保持完整构图不裁切。 */}
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+          <SmartImage src={detail.cover} alt="" thumbnailVariant="thumb-480" className="h-full w-full scale-110 object-cover opacity-45 blur-xl" containerClassName="h-full w-full overflow-hidden" />
+        </div>
+        <SmartImage src={detail.cover} alt={t('封面预览')} thumbnailVariant="thumb-640" className="block h-full w-full object-contain" containerClassName="relative z-[1] h-full w-full overflow-hidden" />
+      </button>
+      {panel && (
+        <ImageShareOverlay
+          imageUrl={detail.cover}
+          filename={detail.name + '.png'}
+          notify={notify}
+          favorite={{ imageUrl: detail.cover, title: detail.name, sourceType: 'other', sourceId: detail.id }}
+        />
+      )}
+    </DetailImageStage>
+  ) : null;
+
+  const dialogCover = (
     <div>
       {detail.cover ? (
         <>
           <span className={DETAIL_LABEL_CLASS}>{t('封面')}</span>
-          <PressRevealSurface touchActions="bar" className="group relative mt-1.5 overflow-hidden rounded-xl border border-gray-200 dark:border-gray-800">
-            <button
-              type="button"
-              onClick={() => openViewer([{ url: detail.cover, caption: detail.name, favorite: { imageUrl: detail.cover, title: detail.name, sourceType: 'other', sourceId: detail.id } }], 0)}
-              aria-label={t('查看封面原图')}
-              title={t('点击查看原图')}
-              className="relative block aspect-[4/3] w-full overflow-hidden bg-gray-100 dark:bg-gray-900"
-            >
-              {/* 模糊底图垫底避免竖图两侧出现生硬暗色留白，前景保持完整构图不裁切。 */}
-              <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-                <SmartImage src={detail.cover} alt="" thumbnailVariant="thumb-480" className="h-full w-full scale-110 object-cover opacity-45 blur-xl" containerClassName="h-full w-full overflow-hidden" />
-              </div>
-              <SmartImage src={detail.cover} alt={t('封面预览')} thumbnailVariant="thumb-640" className="block h-full w-full object-contain" containerClassName="relative z-[1] h-full w-full overflow-hidden" />
-            </button>
-            {panel && (
-              <ImageShareOverlay
-                imageUrl={detail.cover}
-                filename={detail.name + '.png'}
-                notify={notify}
-                favorite={{ imageUrl: detail.cover, title: detail.name, sourceType: 'other', sourceId: detail.id }}
-              />
-            )}
-          </PressRevealSurface>
+          <div className="mt-1.5">{coverStage}</div>
           <div className="mt-2 flex flex-wrap gap-1.5">
             <ToolbarButton disabled={coverBusy || !detail.prompt.trim()} onClick={() => triggerCoverGenerate(true)} className="mobile-touch flex-1">
               <RefreshCw /><span>{t('重新生成封面')}</span>
@@ -478,24 +565,299 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
     </div>
   );
 
+  const flatDirectoryNodes = useMemo(() => {
+    if (!directories?.nodes.length) return [];
+    const nameCounts = new Map<string, number>();
+    for (const node of directories.nodes) {
+      nameCounts.set(node.name, (nameCounts.get(node.name) || 0) + 1);
+    }
+    return flattenPromptLibraryDirectories(directories).map(node => {
+      const fullPath = getPromptLibraryDirectoryPath(directories, node.id).map(item => item.name).join(' / ');
+      const label = (node.depth > 0 || (nameCounts.get(node.name) || 0) > 1) ? fullPath : node.name;
+      return { id: node.id, label, fullPath };
+    });
+  }, [directories]);
+
+  const toggleDirectoryId = useCallback((id: string) => {
+    if (!directories) return;
+    const nextIds = detail.directoryIds.includes(id)
+      ? detail.directoryIds.filter(entryId => entryId !== id)
+      : [...detail.directoryIds, id];
+    patchDetail({
+      directoryIds: nextIds,
+      purposes: resolveExplicitPurposesAfterDirectoryMove(detail.directoryIds, detail.purposes, directories),
+    });
+  }, [detail.directoryIds, detail.purposes, directories, patchDetail]);
+
   const inheritedPurposes = library?.directories
     ? readPromptPurposes(inferPurposesFromDirectoryIds(detail.directoryIds, library.directories))
     : [];
   const purposeSourceLabel = detail.purposes.length
     ? t('已单独指定')
     : inheritedPurposes.length
-      ? t('跟随目录')
-      : t('未标记用途');
-  const purposeSummary = detail.purposes.length
-    ? `${t('已单独指定')}：${detail.purposes.map(id => t(promptPurposeLabel(id))).join('、')}`
-    : inheritedPurposes.length
-      ? `${t('跟随目录')}：${inheritedPurposes.map(id => t(promptPurposeLabel(id))).join('、')}`
+      ? t('跟随文件夹')
       : t('未标记用途');
 
-  const detailBody = (
-    <fieldset disabled={savingDetail} className={panel ? 'min-w-0 space-y-3.5' : 'mx-auto grid w-full max-w-5xl gap-5 lg:grid-cols-[minmax(0,1fr)_15rem]'}>
-      {panel && detailCover}
-      <div className="min-w-0 space-y-3">
+  const showBilingualCompat = hasLegacyBilingual || Boolean(detail.bilingual.trim());
+  const showReferencesCompat = hasLegacyReferences || detail.references.length > 0;
+  const negativeVisible = showNegative || Boolean(detail.negativePrompt);
+  const noteVisible = showNote || Boolean(detail.description);
+
+  const promptSection = (
+    <div>
+      <span className={DETAIL_LABEL_CLASS}>{t('提示词')}</span>
+      <TagAutocompleteTextarea
+        value={detail.prompt}
+        onValueChange={prompt => patchDetail({ prompt })}
+        tagAssistEnabled={tagAssistEnabled}
+        showTranslations
+        allowAiTranslation={false}
+        libraryEnabled={false}
+        promptLibraryActions={false}
+        compactToolbar
+        weightControlsOnSelect
+        hideUntranslatedPlaceholder
+        autoHeightMax={panel ? '200px' : '180px'}
+        disabled={savingDetail}
+        aria-label={t('英文提示词')}
+        containerClassName="mt-1.5"
+        className={`${DETAIL_FIELD_CLASS} mt-0 min-h-24 resize-y font-mono`}
+      />
+    </div>
+  );
+
+  const folderSection = directories && directories.nodes.length > 0 && (
+    panel ? (
+      <div className="space-y-1.5">
+        <span className={DETAIL_LABEL_CLASS}>{t('文件夹')}</span>
+        <div className="flex flex-wrap gap-1.5">
+          {flatDirectoryNodes.map(node => {
+            const active = detail.directoryIds.includes(node.id);
+            return (
+              <button
+                key={node.id}
+                type="button"
+                aria-pressed={active}
+                title={node.fullPath}
+                disabled={savingDetail}
+                onClick={() => toggleDirectoryId(node.id)}
+                className={`mobile-touch rounded-lg border px-2.5 py-1.5 text-xs transition-colors disabled:opacity-50 ${active
+                  ? 'border-indigo-400 bg-indigo-50 font-medium text-indigo-700 dark:border-indigo-500/70 dark:bg-indigo-950/60 dark:text-indigo-200'
+                  : 'appearance-group border-gray-200 text-gray-600 hover:border-gray-300 dark:border-gray-700 dark:text-gray-300 dark:hover:border-gray-600'}`}
+              >
+                {node.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    ) : (
+      <PromptLibraryDirectoryPicker
+        state={directories}
+        selectedIds={detail.directoryIds}
+        onChange={nextIds => patchDetail({
+          directoryIds: nextIds,
+          purposes: resolveExplicitPurposesAfterDirectoryMove(detail.directoryIds, detail.purposes, directories),
+        })}
+        disabled={savingDetail}
+      />
+    )
+  );
+
+  const purposeSection = (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className={DETAIL_LABEL_CLASS}>{t('用途')}</span>
+          <span className="truncate text-micro font-medium text-gray-400 dark:text-gray-500">{purposeSourceLabel}</span>
+        </div>
+        {detail.purposes.length > 0 && library?.directories && (
+          <button
+            type="button"
+            disabled={savingDetail}
+            onClick={() => patchDetail({ purposes: [] })}
+            className="mobile-touch shrink-0 text-xs font-semibold text-indigo-600 hover:underline disabled:opacity-40 dark:text-indigo-300"
+          >
+            {t('恢复默认')}
+          </button>
+        )}
+      </div>
+      <PromptPurposePicker
+        flat
+        hideLabel
+        value={detail.purposes}
+        onChange={purposes => patchDetail({ purposes })}
+        disabled={savingDetail}
+      />
+    </div>
+  );
+
+  const auxiliaryTriggers = (!negativeVisible || !noteVisible) ? (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {!negativeVisible && (
+        <button
+          type="button"
+          onClick={() => setShowNegative(true)}
+          className="mobile-touch inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-xs text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          <span>{t('负面提示词')}</span>
+        </button>
+      )}
+      {!noteVisible && (
+        <button
+          type="button"
+          onClick={() => setShowNote(true)}
+          className="mobile-touch inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-xs text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          <span>{t('备注')}</span>
+        </button>
+      )}
+    </div>
+  ) : null;
+
+  const negativeSection = negativeVisible && (
+    <div>
+      <div className="flex items-center justify-between gap-2">
+        <span className={DETAIL_LABEL_CLASS}>{t('负面提示词')}</span>
+        {!detail.negativePrompt && (
+          <button
+            type="button"
+            onClick={() => setShowNegative(false)}
+            aria-label={t('收起负面提示词')}
+            className="mobile-touch inline-flex h-6 w-6 items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+      <TagAutocompleteTextarea
+        value={detail.negativePrompt}
+        onValueChange={negativePrompt => patchDetail({ negativePrompt })}
+        tagAssistEnabled={tagAssistEnabled}
+        showTranslations
+        allowAiTranslation={false}
+        libraryEnabled={false}
+        promptLibraryActions={false}
+        compactToolbar
+        weightControlsOnSelect
+        hideUntranslatedPlaceholder
+        autoHeightMax="120px"
+        disabled={savingDetail}
+        aria-label={t('负面提示词')}
+        containerClassName="mt-1.5"
+        className={`${DETAIL_FIELD_CLASS} mt-0 min-h-16 resize-y font-mono`}
+      />
+    </div>
+  );
+
+  const noteSection = noteVisible && (
+    <div>
+      <div className="flex items-center justify-between gap-2">
+        <span className={DETAIL_LABEL_CLASS}>{t('备注')}</span>
+        {!detail.description && (
+          <button
+            type="button"
+            onClick={() => setShowNote(false)}
+            aria-label={t('收起备注')}
+            className="mobile-touch inline-flex h-6 w-6 items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+      <textarea
+        aria-label={t('备注')}
+        value={detail.description}
+        onChange={event => patchDetail({ description: event.target.value })}
+        className={`${DETAIL_FIELD_CLASS} h-20 resize-y`}
+      />
+    </div>
+  );
+
+  const legacyBilingualSection = showBilingualCompat && (
+    <DetailFoldSection title={t('中英对照')}>
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-end gap-1">
+          {detail.bilingual.trim() && (
+            <button
+              type="button"
+              onClick={() => patchDetail({ bilingual: '' })}
+              className="mobile-touch px-1.5 text-xs text-gray-400 hover:text-red-500 dark:hover:text-red-400"
+            >
+              {t('清空')}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void copyText(detail.bilingual, t('中英对照'))}
+            aria-label={t('复制中英对照')}
+            title={t('复制中英对照')}
+            className="mobile-touch inline-flex h-7 w-7 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
+          >
+            <Copy className="h-3.5 w-3.5" />
+          </button>
+        </div>
+        <textarea
+          value={detail.bilingual}
+          onChange={event => patchDetail({ bilingual: event.target.value })}
+          aria-label={t('中英对照提示词')}
+          className={`${DETAIL_FIELD_CLASS} mt-0 ${panel ? 'h-20' : 'h-28'} resize-y`}
+        />
+      </div>
+    </DetailFoldSection>
+  );
+
+  const legacyReferencesSection = showReferencesCompat && (
+    <DetailFoldSection title={t('参考图')} summary={detail.references.length > 0 ? String(detail.references.length) : undefined}>
+      {detail.references.length > 0 ? (
+        <div className="grid grid-cols-3 gap-2">
+          {detail.references.map((reference, index) => (
+            <div key={reference.id} className="relative">
+              <button
+                type="button"
+                onClick={() => openViewer(referenceEntries, index)}
+                aria-label={t('查看参考图 {0}', [index + 1])}
+                title={reference.prompt || t('点击查看原图')}
+                className="block w-full overflow-hidden rounded-xl border border-gray-200 dark:border-gray-800"
+              >
+                <SmartImage src={reference.url} alt={t('参考图')} thumbnailVariant="thumb-480" className="h-full w-full object-cover" containerClassName="relative aspect-square w-full overflow-hidden bg-gray-100 dark:bg-gray-950" />
+              </button>
+              <button
+                type="button"
+                onClick={() => patchDetail({ references: detail.references.filter(row => row.id !== reference.id) })}
+                aria-label={t('移除参考图 {0}', [index + 1])}
+                title={t('移除')}
+                className="absolute -right-1.5 -top-1.5 z-10 flex h-6 w-6 items-center justify-center rounded-full border border-white/60 bg-black/45 text-white shadow hover:border-red-300/70 hover:bg-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="py-2 text-center text-meta text-gray-400 dark:text-gray-500">{t('已清空参考图')}</p>
+      )}
+    </DetailFoldSection>
+  );
+
+  const detailBody = panel ? (
+    <fieldset disabled={savingDetail} className="min-w-0 space-y-4">
+      {coverStage}
+      {promptSection}
+      {folderSection}
+      {purposeSection}
+      {auxiliaryTriggers}
+      {negativeSection}
+      {noteSection}
+      {legacyBilingualSection}
+      {legacyReferencesSection}
+      <PromptLibraryUsageSection chainId={detail.id} notify={notify} zIndex={2200} hideWhenEmpty />
+    </fieldset>
+  ) : (
+    <fieldset disabled={savingDetail} className="mx-auto grid w-full max-w-5xl gap-5 lg:grid-cols-[minmax(0,1fr)_15rem]">
+      <div className="min-w-0 space-y-4">
         <label className="block">
           <span className={DETAIL_LABEL_CLASS}>{t('名称')}</span>
           <input
@@ -506,166 +868,18 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
             className={DETAIL_FIELD_CLASS}
           />
         </label>
-
-        <div>
-          <div className="flex items-center justify-between gap-2">
-            <span className={DETAIL_LABEL_CLASS}>{t('提示词')}</span>
-            <button
-              type="button"
-              onClick={() => void copyText(detail.prompt, t('英文提示词'))}
-              aria-label={t('复制英文提示词')}
-              title={t('复制英文提示词')}
-              className="mobile-touch inline-flex h-8 w-8 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
-            >
-              <Copy className="h-4 w-4" />
-            </button>
-          </div>
-          <TagAutocompleteTextarea
-            value={detail.prompt}
-            onValueChange={prompt => patchDetail({ prompt })}
-            tagAssistEnabled={tagAssistEnabled}
-            showTranslations
-            allowAiTranslation={false}
-            libraryEnabled={false}
-            promptLibraryActions={false}
-            compactToolbar
-            weightControlsOnSelect
-            hideUntranslatedPlaceholder
-            autoHeightMax="180px"
-            disabled={savingDetail}
-            aria-label={t('英文提示词')}
-            containerClassName="mt-1"
-            className={`${DETAIL_FIELD_CLASS} mt-0 min-h-24 resize-y font-mono`}
-          />
-        </div>
-
-        {library?.directories && (
-          <PromptLibraryDirectoryPicker
-            state={library.directories}
-            selectedIds={detail.directoryIds}
-            onChange={nextIds => patchDetail({
-              directoryIds: nextIds,
-              purposes: resolveExplicitPurposesAfterDirectoryMove(detail.directoryIds, detail.purposes, library.directories),
-            })}
-            disabled={savingDetail}
-          />
-        )}
-
-        <DetailFoldSection title={t('用途')} summary={purposeSummary}>
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-micro font-medium text-gray-500 dark:text-gray-400">{purposeSourceLabel}</span>
-              {detail.purposes.length > 0 && library?.directories && (
-                <button
-                  type="button"
-                  disabled={savingDetail}
-                  onClick={() => patchDetail({ purposes: [] })}
-                  className="mobile-touch text-xs font-semibold text-indigo-600 hover:underline disabled:opacity-40 dark:text-indigo-300"
-                >
-                  {t('恢复默认')}
-                </button>
-              )}
-            </div>
-            <PromptPurposePicker
-              flat
-              hideLabel
-              value={detail.purposes}
-              onChange={purposes => patchDetail({ purposes })}
-              disabled={savingDetail}
-            />
-          </div>
-        </DetailFoldSection>
-
-        <DetailFoldSection title={t('负面提示词')} defaultOpen={Boolean(detail.negativePrompt)}>
-          <TagAutocompleteTextarea
-            value={detail.negativePrompt}
-            onValueChange={negativePrompt => patchDetail({ negativePrompt })}
-            tagAssistEnabled={tagAssistEnabled}
-            showTranslations
-            allowAiTranslation={false}
-            libraryEnabled={false}
-            promptLibraryActions={false}
-            compactToolbar
-            weightControlsOnSelect
-            hideUntranslatedPlaceholder
-            autoHeightMax="120px"
-            disabled={savingDetail}
-            aria-label={t('负面提示词')}
-            className={`${DETAIL_FIELD_CLASS} mt-0 min-h-16 resize-y font-mono`}
-          />
-        </DetailFoldSection>
-
-        <DetailFoldSection title={`${t('中英对照')} · ${t('备注')}`} defaultOpen={Boolean(detail.description || detail.bilingual)}>
-          <div className="space-y-3">
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <span className={DETAIL_LABEL_CLASS}>{t('中英对照')}</span>
-                <button
-                  type="button"
-                  onClick={() => void copyText(detail.bilingual, t('中英对照'))}
-                  aria-label={t('复制中英对照')}
-                  title={t('复制中英对照')}
-                  className="mobile-touch inline-flex h-8 w-8 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
-                >
-                  <Copy className="h-4 w-4" />
-                </button>
-              </div>
-              <textarea
-                value={detail.bilingual}
-                onChange={event => patchDetail({ bilingual: event.target.value })}
-                aria-label={t('中英对照提示词')}
-                className={`${DETAIL_FIELD_CLASS} ${panel ? 'h-20' : 'h-28'} resize-y`}
-              />
-            </div>
-            <label className="block">
-              <span className={DETAIL_LABEL_CLASS}>{t('备注')}</span>
-              <textarea
-                aria-label={t('备注')}
-                value={detail.description}
-                onChange={event => patchDetail({ description: event.target.value })}
-                className={`${DETAIL_FIELD_CLASS} h-20 resize-y`}
-              />
-            </label>
-          </div>
-        </DetailFoldSection>
+        {promptSection}
+        {folderSection}
+        {purposeSection}
+        {auxiliaryTriggers}
+        {negativeSection}
+        {noteSection}
+        {legacyBilingualSection}
       </div>
-
-      <div className="min-w-0 space-y-3.5">
-        {!panel && detailCover}
-
-        <DetailFoldSection title={t('参考图')} summary={detail.references.length > 0 ? String(detail.references.length) : undefined}>
-          {detail.references.length ? (
-            <div className="grid grid-cols-3 gap-2">
-              {detail.references.map((reference, index) => (
-                <div key={reference.id} className="relative">
-                  <button
-                    type="button"
-                    onClick={() => openViewer(referenceEntries, index)}
-                    aria-label={t('查看参考图 {0}', [index + 1])}
-                    title={reference.prompt || t('点击查看原图')}
-                    className="block w-full overflow-hidden rounded-xl border border-gray-200 dark:border-gray-800"
-                  >
-                    <SmartImage src={reference.url} alt={t('参考图')} thumbnailVariant="thumb-480" className="h-full w-full object-cover" containerClassName="relative aspect-square w-full overflow-hidden bg-gray-100 dark:bg-gray-950" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => patchDetail({ references: detail.references.filter(row => row.id !== reference.id) })}
-                    aria-label={t('移除参考图 {0}', [index + 1])}
-                    title={t('移除')}
-                    className="absolute -right-1.5 -top-1.5 z-10 flex h-6 w-6 items-center justify-center rounded-full border border-white/60 bg-black/45 text-white shadow hover:border-red-300/70 hover:bg-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="appearance-group flex min-h-20 items-center justify-center rounded-xl bg-gray-50 text-meta text-gray-400 dark:bg-gray-950/60">{t('还没有参考图')}</div>
-          )}
-          <ToolbarButton onClick={() => setPicker('reference')} className="mobile-touch mt-2 w-full"><ImagePlus /><span>{t('从历史导入参考图')}</span></ToolbarButton>
-        </DetailFoldSection>
-
-        <PromptLibraryUsageSection chainId={detail.id} notify={notify} zIndex={2200} />
+      <div className="min-w-0 space-y-4">
+        {dialogCover}
+        {legacyReferencesSection}
+        <PromptLibraryUsageSection chainId={detail.id} notify={notify} zIndex={2200} hideWhenEmpty />
       </div>
     </fieldset>
   );
@@ -694,11 +908,54 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
   );
 
   if (panel) {
+    const titleNode = editingTitle ? (
+      <input
+        autoFocus
+        data-safe-mode-title="true"
+        aria-label={t('{0}名称', [t(config.itemNoun)])}
+        value={detail.name}
+        placeholder={t('例如：银发红瞳的少女')}
+        onFocus={event => event.currentTarget.select()}
+        onChange={event => patchDetail({ name: event.target.value })}
+        onKeyDown={event => {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            event.currentTarget.blur();
+          }
+          if (event.key === 'Escape') {
+            event.stopPropagation();
+            patchDetail({ name: nameBeforeEditRef.current });
+            setEditingTitle(false);
+          }
+        }}
+        onBlur={() => setEditingTitle(false)}
+        className="h-8 w-full min-w-0 rounded-lg border border-indigo-400 bg-white px-2 text-sm font-bold text-gray-900 outline-none dark:bg-gray-900 dark:text-white"
+      />
+    ) : (
+      <div className="flex min-w-0 items-center gap-1">
+        <p data-safe-mode-title="true" className="min-w-0 truncate text-sm font-bold text-gray-900 dark:text-gray-100">
+          {detail.name || initialEntry.name}
+        </p>
+        <IconButton
+          tone="ghost"
+          label={t('编辑名称')}
+          disabled={savingDetail}
+          onClick={() => {
+            nameBeforeEditRef.current = detail.name;
+            setEditingTitle(true);
+          }}
+          className="mobile-touch !h-7 !w-7 shrink-0"
+        >
+          <Pencil className="h-3.5 w-3.5" />
+        </IconButton>
+      </div>
+    );
     return (
       <>
         <DetailSidePanel
           open
           title={detail.name || initialEntry.name}
+          titleNode={titleNode}
           sensitiveTitle
           subInfo={draftDirty ? t('未保存') : promptLibraryEntryLabel(initialEntry, library?.directories)}
           onClose={() => void closeDetail()}

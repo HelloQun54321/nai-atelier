@@ -46,6 +46,8 @@ export interface PromptLibraryUsageSectionProps {
   chainId: string;
   /** 紧凑预览态：只取首屏缩略图，不显示「加载更多」。 */
   preview?: boolean;
+  /** 为 true 时在加载中或空列表时返回 null，避免详情页出现空占位卡片。 */
+  hideWhenEmpty?: boolean;
   zIndex?: number;
   notify?: (message: string, type?: 'success' | 'error') => void;
 }
@@ -54,7 +56,7 @@ export interface PromptLibraryUsageSectionProps {
  * 详情页「生成记录」：首屏拉一页，接近底部自动续页，保留手动更多／失败重试。
  * 加载中 / 失败（可重试）/ 空态 / 有图四态都要有明确落点。
  */
-export const PromptLibraryUsageSection: React.FC<PromptLibraryUsageSectionProps> = ({ chainId, preview = false, notify, zIndex }) => {
+export const PromptLibraryUsageSection: React.FC<PromptLibraryUsageSectionProps> = ({ chainId, preview = false, hideWhenEmpty = false, notify, zIndex }) => {
   useLanguage();
   const pageSize = preview ? PROMPT_LIBRARY_USAGE_PREVIEW_SIZE : PROMPT_LIBRARY_USAGE_PAGE_SIZE;
   const [items, setItems] = useState<PromptLibraryUsageImage[]>([]);
@@ -155,6 +157,7 @@ export const PromptLibraryUsageSection: React.FC<PromptLibraryUsageSectionProps>
   );
 
   if (loading) {
+    if (hideWhenEmpty) return null;
     return (
       <div className={DETAIL_CARD_CLASS}>
         {header}
@@ -180,6 +183,7 @@ export const PromptLibraryUsageSection: React.FC<PromptLibraryUsageSectionProps>
   }
 
   if (!items.length) {
+    if (hideWhenEmpty) return null;
     return (
       <div className={DETAIL_CARD_CLASS}>
         {header}

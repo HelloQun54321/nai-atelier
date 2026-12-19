@@ -197,6 +197,24 @@ it('紧凑预览态只取首屏、不提供加载更多', async () => {
   expect(screen.queryByRole('button', { name: '加载更多' })).toBeNull();
 });
 
+it('hideWhenEmpty 在加载中与空列表时不占位，有图或失败时正常渲染', async () => {
+  let resolveFirst!: (value: ReturnType<typeof page>) => void;
+  mocks.images.mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve; }));
+  const view = render(<PromptLibraryUsageSection chainId="hide-empty" hideWhenEmpty />);
+  expect(view.container.firstChild).toBeNull();
+  await act(async () => { resolveFirst(page([], 0)); });
+  await waitFor(() => expect(view.container.firstChild).toBeNull());
+
+  mocks.images.mockRejectedValueOnce(new Error('synthetic fail'));
+  view.rerender(<PromptLibraryUsageSection chainId="hide-empty-fail" hideWhenEmpty />);
+  await screen.findByText('读取失败，请重试');
+  expect(screen.getByRole('button', { name: '重试' })).toBeTruthy();
+
+  mocks.images.mockResolvedValueOnce(page(['ok'], 1));
+  view.rerender(<PromptLibraryUsageSection chainId="hide-empty-ok" hideWhenEmpty />);
+  await screen.findByLabelText('查看生成图 1');
+});
+
 it('生成记录相关文案在四语言字典中齐全且占位符一致', () => {
   const keys = ['生成记录', '{0} 图', '还没有用这条提示词生成过的图', '查看生成图 {0}', '读取失败，请重试', '加载更多'];
   for (const key of keys) {

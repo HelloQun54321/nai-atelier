@@ -2009,7 +2009,7 @@ const App = () => {
             onClearCover={async chain => { await handleUpdateChain(chain.id, { previewImage: '' }); }}
             renderEntryEditor={(entry, controls) => <Suspense fallback={<PageSpinner fill={false} className="py-16" />}><PromptLibraryEntryEditor entry={entry} chains={chains} panel panelActionsRef={controls.actionsRef}
               tagAssistEnabled={appearancePreferences.tagAssistEnabled}
-              onCreate={createLibraryChain} onUpdateChain={handleUpdateChain} onDelete={handleDelete} notify={notify} onClose={controls.onClose} /></Suspense>}
+              onCreate={createLibraryChain} onUpdateChain={handleUpdateChain} onDelete={handleDelete} notify={notify} onClose={controls.onClose} onUse={controls.onUse} /></Suspense>}
             onUse={handleUseLibraryEntry} onOpen={editLibraryEntry} onSaveAs={chain => handleLoadContentRoll(chain, undefined, { saveAsNew: true })} onUpdateTags={async (chain, tags) => { await handleUpdateChain(chain.id, { tags: replaceCustomChainTags((chains.find(item => item.id === chain.id) || chain).tags, tags) }); }} focusEntryId={libraryFocusId} />}
           notify={notify}
           onExtractSave={async draft => {

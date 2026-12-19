@@ -18,6 +18,8 @@ interface DetailSidePanelProps {
   title: string;
   /** 将作品标题接入安全模式的点击显示逻辑 */
   sensitiveTitle?: boolean;
+  /** 自定义标题节点（例如原地改名输入与编辑按钮）；未传时沿用默认标题文本。 */
+  titleNode?: React.ReactNode;
   /** 标题下的副信息行（尺寸·页数·来源等）。支持传入元素，让来源外链以正文小字形式贴在作品编号旁。 */
   subInfo?: React.ReactNode;
   /** 原帖入口固定在标题栏，与作品身份相邻，不随正文滚出视野。 */
@@ -35,7 +37,7 @@ interface DetailSidePanelProps {
   children: React.ReactNode;
 }
 
-export const DetailSidePanel: React.FC<DetailSidePanelProps> = ({ open, title, sensitiveTitle = false, subInfo, sourceUrl, headerActions, onClose, closeLabel, onBack, bodyRef, onBodyScroll, children }) => (
+export const DetailSidePanel: React.FC<DetailSidePanelProps> = ({ open, title, titleNode, sensitiveTitle = false, subInfo, sourceUrl, headerActions, onClose, closeLabel, onBack, bodyRef, onBodyScroll, children }) => (
   <aside
     data-safe-mode-work={sensitiveTitle ? 'true' : undefined}
 
@@ -47,8 +49,8 @@ export const DetailSidePanel: React.FC<DetailSidePanelProps> = ({ open, title, s
     <header className="flex min-h-14 flex-none items-center justify-between gap-2 border-b border-gray-200 px-4 pt-[env(safe-area-inset-top)] dark:border-gray-800 lg:h-14 lg:pt-0">
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {onBack && <BackButton onClick={onBack} className="mobile-touch aitag-detail-back lg:hidden" />}
-        <div className="min-w-0">
-          <p data-safe-mode-title={sensitiveTitle ? 'true' : undefined} className="truncate text-sm font-bold">{title}</p>
+        <div className="min-w-0 flex-1">
+          {titleNode ?? <p data-safe-mode-title={sensitiveTitle ? 'true' : undefined} className="truncate text-sm font-bold">{title}</p>}
           {subInfo && <p className="truncate text-micro text-gray-500 dark:text-gray-400">{subInfo}</p>}
         </div>
       </div>

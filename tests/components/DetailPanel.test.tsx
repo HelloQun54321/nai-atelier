@@ -46,3 +46,15 @@ it('可选标题操作紧邻关闭按钮，窄屏不隐藏且不进入滚动正�
   expect(action.closest('header')).toBeTruthy();
   expect(action.parentElement?.className).not.toContain('hidden');
 });
+
+it('可选 titleNode 替换默认标题节点，同时保留侧栏 aria-label', () => {
+  render(
+    <DetailSidePanel open title="原名称" titleNode={<div><span>自定义标题</span><button>编辑名称</button></div>} onClose={vi.fn()}>
+      <p>正文</p>
+    </DetailSidePanel>,
+  );
+  expect(screen.getByRole('complementary', { name: '原名称' })).toBeTruthy();
+  expect(screen.getByText('自定义标题')).toBeTruthy();
+  expect(screen.getByRole('button', { name: '编辑名称' })).toBeTruthy();
+  expect(screen.queryByText('原名称')).toBeNull();
+});

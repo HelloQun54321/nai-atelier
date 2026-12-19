@@ -10,14 +10,15 @@ import {
 } from '../services/promptPurposes.mjs';
 import React, { useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { BookOpen, Check, Copy, FlaskConical, Folder, FolderCog, Heart, ImagePlus, ListChecks, Pencil, Plus, RefreshCw, Tags, Trash2 } from 'lucide-react';
+import { BookOpen, Check, Copy, CopyPlus, FlaskConical, Folder, FolderCog, Heart, ImageOff, ImagePlus, ListChecks, Pencil, Plus, RefreshCw, Tags, Trash2 } from 'lucide-react';
 import type { PromptChain } from '../types';
 import { t, useLanguage } from '../services/i18n';
 import { FRAGMENT_LABELS, getPromptCardBadges, getPromptEntryCopyText, isPromptLibraryCharacterProjection, parsePromptLibraryTags, projectCustomCharacterAsCombination, promptLibraryEntryLabel, type PromptFragmentKind } from '../services/promptLibraryEntries';
 import { filterPromptBrowseEntries, normalizeBrowseText, promptBrowseEntries, promptBrowseSummary, type PromptBrowseScope } from '../services/promptLibraryBrowse';
-import { EmptyState, PageSpinner, SegmentedControl, ToolbarButton, ToolbarSearch } from './DesignSystem';
+import { EmptyState, IconButton, PageSpinner, SegmentedControl, ToolbarButton, ToolbarSearch } from './DesignSystem';
 import { LibraryDialog, PromptLibraryReadStatus, usePromptLibrary, type PromptLibraryReadState } from './PromptLibraryAccess';
 import { FilterPanelFooter, FilterToggleButton, TOOLBAR_FIELD_CLASS, TOOLBAR_LABEL_CLASS, ToolbarPopover } from './ToolbarPopover';
+import { ToolbarOverflowMenu } from './ToolbarOverflowMenu';
 import { SelectionActionMenu } from './SelectionActionMenu';
 import { ToolbarCountBadge } from './ToolbarCountBadge';
 import { PromptLibraryCard, PromptLibraryGallery } from './PromptLibraryCard';
@@ -97,7 +98,7 @@ const readMemory = (directories: PromptLibraryTreeState): { scope: PromptBrowseS
 
 export interface PromptLibraryBrowserProps extends PromptLibraryReadState {
   chains: PromptChain[];
-  renderEntryEditor?: (entry: PromptChain, controls: { onClose: () => void; actionsRef: React.MutableRefObject<PromptLibraryPanelActions | null> }) => React.ReactNode;
+  renderEntryEditor?: (entry: PromptChain, controls: { onClose: () => void; actionsRef: React.MutableRefObject<PromptLibraryPanelActions | null>; onUse: () => void }) => React.ReactNode;
   selectionFocusEnabled?: boolean;
   toolbarSlot: HTMLElement | null;
   onUse: (chain: PromptChain) => void;
@@ -348,6 +349,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
   const [batchTagDraft, setBatchTagDraft] = useState('');
   const [usageById, setUsageById] = useState<Map<string, number>>(() => new Map());
   const [copiedDetail, setCopiedDetail] = useState(false);
+  const [clearingDetailCover, setClearingDetailCover] = useState(false);
 
   const editorActions = useRef<PromptLibraryPanelActions | null>(null);
   const leaving = useRef(false);
@@ -496,6 +498,12 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
   const combinationTags = useMemo(() => categoryTree.nodes.map(node => node.name), [categoryTree]);
   const selected = entries.find(entry => entry.chain.id === selectedId);
   const selectedRead = selected?.section === 'saved' ? contentRead((selected.chain.params as unknown as Record<string, unknown>)?._rollContentSnapshot) : null;
+  // 所选条目被删除（含详情页溢出菜单删除）且列表刷新后，同步清空 selectedId，避免残留选中态影响列数与聚焦淡出。
+  useEffect(() => {
+    if (selectedId && !chainsLoading && !entries.some(entry => entry.chain.id === selectedId)) {
+      setSelectedId('');
+    }
+  }, [selectedId, chainsLoading, entries]);
   const finishClose = useCallback(() => { selectionAnchor.preserveOnClose(); setSelectedId(''); }, [selectionAnchor]);
   const leaveDetail = useCallback(async () => {
     if (leaving.current) return false;
@@ -721,6 +729,83 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
       notify(t('复制失败，请手动选择文本'), 'error');
     }
   };
+
+  const handleClearDetailCover = async (chain: PromptChain) => {
+    if (!onClearCover || clearingDetailCover || !chain.previewImage) return;
+    if (!await confirmAction({
+      title: t('删除这张封面？'),
+      message: t('只清除条目封面，历史、收藏和原图保留。'),
+      confirmLabel: t('删除当前封面'),
+      tone: 'danger',
+      rememberKey: 'prompt-library-cover.delete',
+    })) return;
+    setClearingDetailCover(true);
+    try {
+      await onClearCover(chain);
+      notify(t('已清除封面'));
+    } catch (cause) {
+      notify(t('清除封面失败：{0}', [cause instanceof Error ? cause.message : String(cause)]), 'error');
+    } finally {
+      setClearingDetailCover(false);
+    }
+  };
+
+  const detailHeaderActions = selected ? (
+    <>
+      {selected.section !== 'items' && (
+        <IconButton
+          label="送到实验室"
+          tone="ghost"
+          onClick={() => onUse(selected.chain)}
+        >
+          <FlaskConical />
+        </IconButton>
+      )}
+      <IconButton
+        label="编辑"
+        tone="ghost"
+        onClick={() => onOpen(selected.chain)}
+      >
+        <Pencil />
+      </IconButton>
+      <IconButton
+        label="复制提示词"
+        tone="ghost"
+        onClick={() => void copyDetailText(selected.chain)}
+      >
+        {copiedDetail ? <Check className="text-emerald-600 dark:text-emerald-400" /> : <Copy />}
+      </IconButton>
+      <ToolbarOverflowMenu
+        key={selected.chain.id}
+        items={[
+          {
+            label: selected.chain.previewImage ? '重新生成封面' : '生成封面',
+            icon: selected.chain.previewImage ? <RefreshCw /> : <ImagePlus />,
+            disabled: coverActions.isBusy(selected.chain.id) || !promptLibraryCoverContent(selected.chain),
+            onClick: () => coverActions.requestCover(selected.chain, Boolean(selected.chain.previewImage)),
+          },
+          ...(selected.chain.previewImage && onClearCover ? [{
+            label: '清除封面',
+            icon: <ImageOff />,
+            disabled: clearingDetailCover,
+            onClick: () => void handleClearDetailCover(selected.chain),
+          }] : []),
+          ...(isPromptLibraryCharacterProjection(selected.chain) ? [{
+            label: '另存为新组合',
+            icon: <CopyPlus />,
+            onClick: () => (onSaveAs || onOpen)(selected.chain),
+          }] : []),
+          ...(onDelete ? [{
+            label: '删除',
+            icon: <Trash2 />,
+            tone: 'danger' as const,
+            disabled: Boolean(deletingId) || bulkBusy,
+            onClick: () => void remove(selected.chain),
+          }] : []),
+        ]}
+      />
+    </>
+  ) : null;
 
   const filterCount = (memory.scope === 'saved' ? tags.length : memory.purposes.length + Number(memory.purposeStatus !== 'all')) + Number(favoritesSelected) + Number(coverFilter !== 'all');
   const activeFilters = filterCount > 0 || memory.sort !== 'updated';
@@ -1207,18 +1292,23 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
         </div>
         {coverActions.settingsDialog}
         {selected && (selected.section === 'items' && renderEntryEditor ? (
-          renderEntryEditor(selected.chain, { onClose: finishClose, actionsRef: editorActions })
+          renderEntryEditor(selected.chain, {
+            onClose: finishClose,
+            actionsRef: editorActions,
+            onUse: () => { void handleUseEntry(selected.chain); },
+          })
         ) : (
           <DetailSidePanel
             open
             title={selected.chain.name || selected.summary.slice(0, 48) || t('未命名')}
             sensitiveTitle
             subInfo={promptLibraryEntryLabel(selected.chain, directories)}
+            headerActions={detailHeaderActions}
             onClose={closeDetail}
             onBack={closeDetail}
           >
-            {selected.chain.previewImage ? (
-              <div className="space-y-2">
+            <div className="space-y-4">
+              {selected.chain.previewImage && (
                 <DetailImageStage pressResetKey={selected.chain.id}>
                   <ViewableImage
                     src={selected.chain.previewImage}
@@ -1234,103 +1324,78 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
                     favorite={{ imageUrl: selected.chain.previewImage, title: selected.chain.name, sourceType: 'other', sourceId: selected.chain.id }}
                   />
                 </DetailImageStage>
-                <div className="flex justify-end">
-                  <ToolbarButton disabled={coverActions.isBusy(selected.chain.id) || !promptLibraryCoverContent(selected.chain)} onClick={() => coverActions.requestCover(selected.chain, true)}>
-                    <RefreshCw className="h-3.5 w-3.5" /><span>{t('重新生成封面')}</span>
-                  </ToolbarButton>
+              )}
+              {selected.section === 'saved' && onUpdateTags && !isPromptLibraryCharacterProjection(selected.chain) ? (
+                <div className="[&>section]:mt-0">
+                  <PromptLibraryTagEditor
+                    key={selected.chain.id}
+                    tags={getCustomChainTags(selected.chain.tags)}
+                    suggestions={combinationTags}
+                    suggestionLabel={categoryLabel}
+                    onSave={nextTags => onUpdateTags(selected.chain, nextTags)}
+                  />
                 </div>
-              </div>
-            ) : (
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-gray-200/80 bg-gray-50/70 px-3 py-2 dark:border-gray-800 dark:bg-gray-900/60">
-                <span className="text-xs text-gray-500 dark:text-gray-400">{t('暂无封面')}</span>
-                <ToolbarButton disabled={coverActions.isBusy(selected.chain.id) || !promptLibraryCoverContent(selected.chain)} onClick={() => coverActions.requestCover(selected.chain)}>
-                  <ImagePlus className="h-3.5 w-3.5" /><span>{t('生成封面')}</span>
-                </ToolbarButton>
-              </div>
-            )}
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              {selected.section !== 'items' && (
-                <ToolbarButton tone="primary" className="flex-1 min-w-[8rem]" onClick={() => onUse(selected.chain)}>
-                  <FlaskConical /><span>{t('送到实验室')}</span>
-                </ToolbarButton>
-              )}
-              <ToolbarButton onClick={() => onOpen(selected.chain)}>
-                <Pencil /><span>{t('编辑')}</span>
-              </ToolbarButton>
-              <ToolbarButton onClick={() => void copyDetailText(selected.chain)} aria-label={t('复制提示词')} title={t('复制提示词')}>
-                {copiedDetail ? <Check className="text-emerald-600 dark:text-emerald-400" /> : <Copy />}
-                <span>{t('复制')}</span>
-              </ToolbarButton>
-              {isPromptLibraryCharacterProjection(selected.chain) && (
-                <ToolbarButton onClick={() => (onSaveAs || onOpen)(selected.chain)}>{t('另存为新组合')}</ToolbarButton>
-              )}
-            </div>
-            {selected.section === 'saved' && onUpdateTags && !isPromptLibraryCharacterProjection(selected.chain) ? (
-              <PromptLibraryTagEditor
-                key={selected.chain.id}
-                tags={getCustomChainTags(selected.chain.tags)}
-                suggestions={combinationTags}
-                suggestionLabel={categoryLabel}
-                onSave={nextTags => onUpdateTags(selected.chain, nextTags)}
-              />
-            ) : (
-              <div className="mt-3 flex flex-wrap gap-1">
-                {(isPromptLibraryCharacterProjection(selected.chain)
+              ) : (() => {
+                const detailTags = isPromptLibraryCharacterProjection(selected.chain)
                   ? getCustomChainTags(selected.chain.tags)
-                  : getEntryPurposes(selected.chain, directories).map(id => t(promptPurposeLabel(id)))
-                ).map(tag => (
-                  <span key={tag} className="appearance-group rounded px-2 py-1 text-xs">{tag}</span>
-                ))}
-              </div>
-            )}
-            {selectedRead?.ok ? (
-              <div className="mt-4 space-y-2.5">
-                {selectedRead.items.map(item => (
-                  <section key={item.itemId || `${item.scope}:${item.unitId}:${item.directoryPath.join('/')}`} className="appearance-group rounded-xl border border-gray-200/80 bg-gray-50/70 p-3 dark:border-gray-800 dark:bg-gray-900/60">
-                    <h3 className="text-xs font-semibold text-gray-500 dark:text-gray-400">
-                      {item.directoryPath.join(' / ') || item.directoryName || t(FRAGMENT_LABELS[item.unitId as PromptFragmentKind] || item.unitId)}
-                    </h3>
-                    <p className="mt-1 whitespace-pre-wrap break-words font-mono text-sm">{item.text}</p>
-                    {item.negative && <p className="mt-1.5 whitespace-pre-wrap break-words text-xs text-amber-700 dark:text-amber-300">{t('负面提示词')}：{item.negative}</p>}
-                    {item.constraintNotes && <p className="mt-1 whitespace-pre-wrap break-words text-xs text-gray-500">{item.constraintNotes}</p>}
-                  </section>
-                ))}
-                {selectedRead.roles.map(role => (
-                  <section key={role.key} className="appearance-group rounded-xl border border-gray-200/80 bg-gray-50/70 p-3 dark:border-gray-800 dark:bg-gray-900/60">
-                    <h3 className="text-sm font-semibold">{role.name}</h3>
-                    {Object.entries(role.sections).map(([kind, text]) => (
-                      <div key={kind} className="mt-2.5">
-                        <h4 className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t(FRAGMENT_LABELS[kind as PromptFragmentKind] || kind)}</h4>
-                        <p className="mt-1 whitespace-pre-wrap break-words font-mono text-sm">{text}</p>
-                        {role.negatives[kind]?.text && <p className="mt-1 whitespace-pre-wrap break-words text-xs text-amber-700 dark:text-amber-300">{t('负面提示词')}：{role.negatives[kind].text}</p>}
-                        {role.negatives[kind]?.note && <p className="mt-1 whitespace-pre-wrap break-words text-xs text-gray-500">{role.negatives[kind].note}</p>}
-                      </div>
+                  : getEntryPurposes(selected.chain, directories).map(id => t(promptPurposeLabel(id)));
+                return detailTags.length > 0 ? (
+                  <div className="flex flex-wrap gap-1">
+                    {detailTags.map(tag => (
+                      <span key={tag} className="appearance-group rounded px-2 py-1 text-xs">{tag}</span>
                     ))}
-                  </section>
-                ))}
-                {Object.entries(selectedRead.global).filter(([, field]) => field.provided).map(([kind, field]) => (
-                  <section key={kind} className="appearance-group rounded-xl border border-gray-200/80 bg-gray-50/70 p-3 dark:border-gray-800 dark:bg-gray-900/60">
-                    <h3 className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t(FRAGMENT_LABELS[kind as PromptFragmentKind] || kind)}</h3>
-                    <p className="mt-1 whitespace-pre-wrap break-words font-mono text-sm">{field.text}</p>
-                    {field.negative?.text && <p className="mt-1.5 whitespace-pre-wrap break-words text-xs text-amber-700 dark:text-amber-300">{t('负面提示词')}：{field.negative.text}</p>}
-                    {field.negative?.note && <p className="mt-1 whitespace-pre-wrap break-words text-xs text-gray-500">{field.negative.note}</p>}
-                  </section>
-                ))}
-              </div>
-            ) : (
-              <>
-                <h3 className="mt-4 text-xs text-gray-500">{t('提示词原文')}</h3>
-                <p className="mt-2 whitespace-pre-wrap break-words font-mono text-sm">{selected.chain.basePrompt || t('还没有提示词')}</p>
-                {bilingualOf(selected.chain) && <p className="mt-2 whitespace-pre-wrap break-words text-sm text-gray-500">{bilingualOf(selected.chain)}</p>}
-                {selected.chain.negativePrompt && (
-                  <>
-                    <h3 className="mt-4 text-xs text-gray-500">{t('负面提示词')}</h3>
-                    <p className="mt-2 whitespace-pre-wrap break-words font-mono text-sm">{selected.chain.negativePrompt}</p>
-                  </>
-                )}
-              </>
-            )}
-            {selected.chain.description && <p className="mt-4 whitespace-pre-wrap break-words text-sm text-gray-500">{selected.chain.description}</p>}
+                  </div>
+                ) : null;
+              })()}
+              {selectedRead?.ok ? (
+                <div className="space-y-2.5">
+                  {selectedRead.items.map(item => (
+                    <section key={item.itemId || `${item.scope}:${item.unitId}:${item.directoryPath.join('/')}`} className="appearance-group rounded-xl border border-gray-200/80 bg-gray-50/70 p-3 dark:border-gray-800 dark:bg-gray-900/60">
+                      <h3 className="text-xs font-semibold text-gray-500 dark:text-gray-400">
+                        {item.directoryPath.join(' / ') || item.directoryName || t(FRAGMENT_LABELS[item.unitId as PromptFragmentKind] || item.unitId)}
+                      </h3>
+                      <p className="mt-1 whitespace-pre-wrap break-words font-mono text-sm">{item.text}</p>
+                      {item.negative && <p className="mt-1.5 whitespace-pre-wrap break-words text-xs text-amber-700 dark:text-amber-300">{t('负面提示词')}：{item.negative}</p>}
+                      {item.constraintNotes && <p className="mt-1 whitespace-pre-wrap break-words text-xs text-gray-500">{item.constraintNotes}</p>}
+                    </section>
+                  ))}
+                  {selectedRead.roles.map(role => (
+                    <section key={role.key} className="appearance-group rounded-xl border border-gray-200/80 bg-gray-50/70 p-3 dark:border-gray-800 dark:bg-gray-900/60">
+                      <h3 className="text-sm font-semibold">{role.name}</h3>
+                      {Object.entries(role.sections).map(([kind, text]) => (
+                        <div key={kind} className="mt-2.5">
+                          <h4 className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t(FRAGMENT_LABELS[kind as PromptFragmentKind] || kind)}</h4>
+                          <p className="mt-1 whitespace-pre-wrap break-words font-mono text-sm">{text}</p>
+                          {role.negatives[kind]?.text && <p className="mt-1 whitespace-pre-wrap break-words text-xs text-amber-700 dark:text-amber-300">{t('负面提示词')}：{role.negatives[kind].text}</p>}
+                          {role.negatives[kind]?.note && <p className="mt-1 whitespace-pre-wrap break-words text-xs text-gray-500">{role.negatives[kind].note}</p>}
+                        </div>
+                      ))}
+                    </section>
+                  ))}
+                  {Object.entries(selectedRead.global).filter(([, field]) => field.provided).map(([kind, field]) => (
+                    <section key={kind} className="appearance-group rounded-xl border border-gray-200/80 bg-gray-50/70 p-3 dark:border-gray-800 dark:bg-gray-900/60">
+                      <h3 className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t(FRAGMENT_LABELS[kind as PromptFragmentKind] || kind)}</h3>
+                      <p className="mt-1 whitespace-pre-wrap break-words font-mono text-sm">{field.text}</p>
+                      {field.negative?.text && <p className="mt-1.5 whitespace-pre-wrap break-words text-xs text-amber-700 dark:text-amber-300">{t('负面提示词')}：{field.negative.text}</p>}
+                      {field.negative?.note && <p className="mt-1 whitespace-pre-wrap break-words text-xs text-gray-500">{field.negative.note}</p>}
+                    </section>
+                  ))}
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <h3 className="text-xs text-gray-500">{t('提示词原文')}</h3>
+                  <p className="whitespace-pre-wrap break-words font-mono text-sm">{selected.chain.basePrompt || t('还没有提示词')}</p>
+                  {bilingualOf(selected.chain) && <p className="whitespace-pre-wrap break-words text-sm text-gray-500">{bilingualOf(selected.chain)}</p>}
+                  {selected.chain.negativePrompt && (
+                    <div className="pt-2">
+                      <h3 className="text-xs text-gray-500">{t('负面提示词')}</h3>
+                      <p className="mt-2 whitespace-pre-wrap break-words font-mono text-sm">{selected.chain.negativePrompt}</p>
+                    </div>
+                  )}
+                </div>
+              )}
+              {selected.chain.description && <p className="whitespace-pre-wrap break-words text-sm text-gray-500">{selected.chain.description}</p>}
+            </div>
           </DetailSidePanel>
         ))}
       </div>

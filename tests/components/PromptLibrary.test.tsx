@@ -124,8 +124,7 @@ describe('提示词片段详情编辑', () => {
     const name = screen.getByRole('textbox', { name: kind === 'general' ? '片段名称' : '形象名称' });
     expect((name as HTMLInputElement).value).toBe(entry.name);
     fireEvent.change(name, { target: { value: '修改后的名称' } });
-    fireEvent.click(screen.getByText('用途'));
-    // 7 个用途芯片直接平铺，无需再次展开分组，也不重复渲染 legend。
+    // 7 个用途芯片直接平铺，无需展开折叠壳，也不重复渲染 legend。
     expect(screen.queryByText('用途 Tag')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '外貌与设定' }));
     fireEvent.click(screen.getByRole('button', { name: '动作与神态' }));
@@ -179,73 +178,155 @@ it('编辑自定义文件夹片段可调整归属，保留原提示词和生成�
   expect(p.onUpdateChain.mock.calls[0][1]).toMatchObject({ basePrompt: 'silver_hair', params: { seed: 42, _promptLibraryDirectoryIds: ['b'] } });
 });
 
-it('片段详情直接编辑，封面位于名称和正文前；未修改时保存为中性禁用态，修改后高亮并原位保存', async () => {
+it('侧栏片段详情精简重排：原地改名、顶栏 ghost 图标与溢出菜单、平铺文件夹/用途、零空占位与旧字段兼容', async () => {
+  const directories = {
+    revision: 1,
+    nodes: [
+      { id: 'person-appearance', parentId: null, name: '人物', purpose: 'appearance' as const },
+      { id: 'person-pose', parentId: null, name: '动作', purpose: 'pose' as const },
+    ],
+  };
   const entry = {
     ...chains[0],
     description: '纸张效果',
     previewImage: '/synthetic/cover.png',
     negativePrompt: 'lowres',
-    params: { seed: 42, _promptLibraryPurposes: ['style'], _promptLibrary: { bilingual: '银发', references: [] } },
+    params: { seed: 42, _promptLibraryPurposes: ['style'], _promptLibraryDirectoryIds: ['person-appearance'], _promptLibrary: { bilingual: '银发', references: [] } },
     tags: ['旧标签'],
   } as unknown as PromptChain;
   const save = vi.fn();
+  const onUse = vi.fn();
+  const onDelete = vi.fn();
   function Harness() {
     const [items, setItems] = React.useState([entry]);
     return (
-      <libraries.PromptLibraryEntryEditor
-        panel
-        entry={items[0]}
-        chains={items}
-        onClose={vi.fn()}
-        onCreate={vi.fn()}
-        onDelete={vi.fn()}
-        notify={vi.fn()}
-        onUpdateChain={async (id, updates) => {
-          save(id, updates);
-          setItems(previous => previous.map(item => (item.id === id ? { ...item, ...updates } : item)));
-        }}
-      />
+      <PromptLibraryContext.Provider value={{ chains: items, directories, save: vi.fn() }}>
+        <libraries.PromptLibraryEntryEditor
+          panel
+          entry={items[0]}
+          chains={items}
+          onClose={vi.fn()}
+          onCreate={vi.fn()}
+          onDelete={onDelete}
+          onUse={onUse}
+          notify={vi.fn()}
+          onUpdateChain={async (id, updates) => {
+            save(id, updates);
+            setItems(previous => previous.map(item => (item.id === id ? { ...item, ...updates } : item)));
+          }}
+        />
+      </PromptLibraryContext.Provider>
     );
   }
   render(<Harness />);
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(screen.queryByRole('button', { name: '编辑' })).toBeNull();
+  // 正文中不再有重复的名称输入框与封面文字/三联按钮。
+  expect(screen.queryByRole('textbox', { name: '形象名称' })).toBeNull();
+  expect(screen.queryByText('封面')).toBeNull();
+  expect(screen.queryByRole('button', { name: '重新生成封面' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '从历史选图' })).toBeNull();
+  // 全页仅顶栏保留唯一复制按钮。
+  expect(screen.getAllByRole('button', { name: /复制$/ })).toHaveLength(1);
+  // 顶栏「送到实验室」可用。
+  fireEvent.click(screen.getByRole('button', { name: '送到实验室' }));
+  expect(onUse).toHaveBeenCalledOnce();
+  // 初始保存按钮为 ghost 禁用态。
   const initialSave = screen.getByRole('button', { name: '保存' }) as HTMLButtonElement;
   expect(initialSave.disabled).toBe(true);
-  expect(initialSave.getAttribute('data-tone')).toBe('neutral');
+  expect(initialSave.getAttribute('data-tone')).toBe('ghost');
+  expect(initialSave.className).not.toContain('emerald');
+  // 封面在提示词前。
   const prompt = screen.getByRole('combobox', { name: '英文提示词' });
   const cover = screen.getByRole('button', { name: '查看封面原图' });
-  expect(cover.compareDocumentPosition(screen.getByRole('textbox', { name: '形象名称' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(cover.compareDocumentPosition(prompt) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(prompt.closest('fieldset')?.className).not.toContain('lg:grid-cols');
-  // 权重工具栏默认收起，未翻译 Tag 芯片不显示「待翻译」占位。
-  expect(screen.queryByRole('button', { name: '添加权重' })).toBeNull();
-  expect(screen.queryByText('待翻译')).toBeNull();
+  // 文件夹与用途直接平铺（不套折叠壳）。
+  expect(screen.getByText('跟随文件夹')).toBeTruthy();
+  const appearanceFolder = screen.getByRole('button', { name: '人物' });
+  const poseFolder = screen.getByRole('button', { name: '动作' });
+  expect(appearanceFolder.getAttribute('aria-pressed')).toBe('true');
+  expect(poseFolder.getAttribute('aria-pressed')).toBe('false');
+  expect(appearanceFolder.closest('details')).toBeNull();
+  expect(screen.getByRole('button', { name: '外貌与设定' }).closest('details')).toBeNull();
+  // 旧数据有中英对照时底部渲染兼容折叠块，空参考图彻底不渲染。
+  expect(screen.getByText('中英对照')).toBeTruthy();
+  expect(screen.queryByText('参考图')).toBeNull();
+  // 原地改名：Esc 还原，回车确认草稿。
+  fireEvent.click(screen.getByRole('button', { name: '编辑名称' }));
+  const titleInput = screen.getByRole('textbox', { name: '形象名称' }) as HTMLInputElement;
+  fireEvent.change(titleInput, { target: { value: '临时取消' } });
+  fireEvent.keyDown(titleInput, { key: 'Escape' });
+  expect(screen.queryByRole('textbox', { name: '形象名称' })).toBeNull();
+  expect(screen.getByRole('complementary', { name: entry.name })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '编辑名称' }));
+  const renameInput = screen.getByRole('textbox', { name: '形象名称' }) as HTMLInputElement;
+  fireEvent.change(renameInput, { target: { value: '新名字' } });
+  fireEvent.keyDown(renameInput, { key: 'Enter' });
+  fireEvent.blur(renameInput);
+  expect(screen.getByRole('complementary', { name: '新名字' })).toBeTruthy();
+  // 修改提示词、备注与文件夹归属后保存按钮高亮翠绿。
   fireEvent.change(prompt, { target: { value: 'watercolor, paper texture' } });
   fireEvent.change(screen.getByRole('textbox', { name: '备注' }), { target: { value: '更新备注' } });
-  expect(screen.getByRole('button', { name: '保存' }).getAttribute('data-tone')).toBe('save');
-  fireEvent.click(screen.getByRole('button', { name: '保存' }));
+  fireEvent.click(poseFolder);
+  const dirtySave = screen.getByRole('button', { name: '保存' }) as HTMLButtonElement;
+  expect(dirtySave.disabled).toBe(false);
+  expect(dirtySave.className).toContain('emerald');
+  fireEvent.click(dirtySave);
   await waitFor(() => expect(save).toHaveBeenCalledOnce());
   expect(save.mock.calls[0][1]).toMatchObject({
+    name: '新名字',
     basePrompt: 'watercolor, paper texture',
     description: '更新备注',
     negativePrompt: 'lowres',
     tags: ['旧标签'],
-    params: { seed: 42, _promptLibraryPurposes: [] },
+    params: { seed: 42, _promptLibraryPurposes: [], _promptLibraryDirectoryIds: ['person-appearance', 'person-pose'] },
   });
-  expect(screen.getByRole('complementary', { name: entry.name })).toBeTruthy();
   await waitFor(() => {
     const btn = screen.getByRole('button', { name: '保存' }) as HTMLButtonElement;
     expect(btn.disabled).toBe(true);
-    expect(btn.getAttribute('data-tone')).toBe('neutral');
   });
-  fireEvent.change(prompt, { target: { value: 'latest prompt' } });
-  expect(screen.queryByRole('button', { name: '使用' })).toBeNull();
-  expect(screen.queryByRole('button', { name: '保存并使用' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: '保存' }));
-  await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
-  expect(save.mock.calls[1][1].basePrompt).toBe('latest prompt');
-  expect(screen.getByRole('complementary', { name: entry.name })).toBeTruthy();
+  // 溢出菜单包含封面维护与删除。
+  fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+  expect(await screen.findByRole('button', { name: '重新生成封面' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '从历史选图' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '清除封面' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '删除' })).toBeTruthy();
+});
+
+it('侧栏无封面空辅助字段时不占位，可点轻触发按钮展开负面提示词与备注', () => {
+  const bare = {
+    ...chains[0],
+    description: '',
+    negativePrompt: '',
+    previewImage: '',
+    params: {},
+  } as unknown as PromptChain;
+  render(
+    <libraries.PromptLibraryEntryEditor
+      panel
+      entry={bare}
+      chains={[bare]}
+      onClose={vi.fn()}
+      onCreate={vi.fn()}
+      onDelete={vi.fn()}
+      onUpdateChain={vi.fn()}
+      notify={vi.fn()}
+    />,
+  );
+  expect(screen.queryByText('暂无封面')).toBeNull();
+  expect(screen.queryByText('中英对照')).toBeNull();
+  expect(screen.queryByText('参考图')).toBeNull();
+  expect(screen.queryByRole('combobox', { name: '负面提示词' })).toBeNull();
+  expect(screen.queryByRole('textbox', { name: '备注' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '负面提示词' }));
+  fireEvent.click(screen.getByRole('button', { name: '备注' }));
+  expect(screen.getByRole('combobox', { name: '负面提示词' })).toBeTruthy();
+  expect(screen.getByRole('textbox', { name: '备注' })).toBeTruthy();
+  // 溢出菜单在无封面时不显示「清除封面」，改为显示「生成封面」。
+  fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+  expect(screen.getByRole('button', { name: '生成封面' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '清除封面' })).toBeNull();
 });
 
 it('就地编辑切换条目先处理未保存内容；取消与保存失败保留草稿', async () => {
