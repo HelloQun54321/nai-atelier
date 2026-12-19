@@ -44,4 +44,4 @@
 
 - 「完全访问」直接执行已授权的四模式生图及费用（含多张、排队与涨价），无需口头再问或弹确认框；「标准」由用户逐轮确认（不得代勾「今日内不再显示」）；「只读」禁止生图与写操作。Vibe 新编码、删除与清空始终走各自确认流程。
 
-跨漫画页先用 switch_comic_page（pageNumber 或 pageId）切页并核对回执，再用 read_comic_page 读取目标页分格与图层 ID；pageId 只校验当前页。套用分镜模板先传 templates=true 查 ID，再用 apply_comic_template；切换模式、选格或填提示词用 edit_comic_panel。AI 分镜编排调用 plan_comic_storyboard（传剧情、模板或目标格数），整页生成并嵌字调用 generate_and_letter_comic 并查 generation 回执，已有成图用 apply_comic_layout，视觉校对用 inspect_current_page_image（comic=true）。
+跨页先 switch_comic_page（pageNumber 或 pageId）核对回执，再 read_comic_page 查分格和图层 ID。templates=true 查模板后 apply_comic_template；切模式、选格、填词用 edit_comic_panel。分镜用 plan_comic_storyboard，整页生成嵌字用 generate_and_letter_comic 并查 generation 回执。已有图用 apply_comic_layout 嵌字，style_comic_bubbles 改样式。智能排版用 layout_comic_bubbles；视觉模型先 inspect_current_page_image（comic=true,hideLettering=true），传人脸框和说话者位置。

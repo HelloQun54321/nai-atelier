@@ -1,8 +1,8 @@
 /**
  * [INPUT]: 读取漫画草稿、模板、书架与生图服务。
- * [OUTPUT]: 提供漫画工作台、作品内切页和当前页的助手命令。
+ * [OUTPUT]: 提供漫画工作台、切页、嵌字、气泡样式、智能排版和底图观察命令。
  * [POS]: 画布、属性面板和助手共用这里的选择、撤销与草稿更新。
- * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ * [PROTOCOL]: Update this header on change, then check CLAUDE.md
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PanelRightOpen, X } from 'lucide-react';
@@ -27,7 +27,8 @@ import {
 } from '../../services/generationSeries';
 import { flushSync } from 'react-dom';
 import { useAgentCommand } from '../../services/agentCommands';
-import { applyComicLayout } from '../../services/comic/comicAgentLayout';
+import { applyComicLayout, bubbleStyleLayout } from '../../services/comic/comicAgentLayout';
+import { bubbleLayoutBlocker, planComicBubbles } from '../../services/comic/comicSmartLayout';
 import { createUuid } from '../../services/id';
 import { localHistory } from '../../services/localHistory';
 import { displayModelName, promptAgentService, type ComicStoryboardAiConfig } from '../../services/promptAgent';
@@ -96,6 +97,7 @@ import {
 import {
   deleteComicFont,
   downloadBuiltinComicFont,
+  ensureComicFontsReady,
   FALLBACK_BUILTIN_FONTS,
   fetchComicFontsStatus,
   loadDefaultComicFontId,
@@ -105,7 +107,7 @@ import {
   uploadCustomComicFonts,
   type ComicFontCatalogState,
 } from '../../services/comic/comicFonts';
-import { getBubbleShapeMeta } from '../../services/comic/comicArtwork';
+import { COMIC_BUBBLE_SHAPES, getBubbleShapeMeta } from '../../services/comic/comicArtwork';
 import {
   appendStrokeToDrawingLayer,
   createDrawingLayerInDraft,
@@ -2797,13 +2799,14 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const activePageIndex = activeBook?.pages.findIndex(page => page.id === draft.id) ?? -1;
   const layoutParameters = {
     pageId: 'read_comic_page 返回的页面 ID',
-    items: '数组，每项 kind=bubble/text；新建需 x,y（中心 0..1）、text；修改需 id。可设 fontSize、writingMode=horizontal/vertical，气泡另有 width,height,tailX,tailY（0..1）、shape。',
+    items: '数组，每项 kind=bubble/text；新建需 x,y（中心 0..1）、text；修改需 id。可设 fontSize、writingMode=horizontal/vertical。气泡另有 tailX,tailY（0..1），以及 style_comic_bubbles 的样式字段（直接放在每项中）。',
   };
-  const commitAgentLayout = (args: Record<string, unknown>) => {
+  const commitAgentLayout = (args: Record<string, unknown>, expected?: ComicPageDraft) => {
     let ids: string[] = [];
     let failure: unknown;
     flushSync(() => applyDraftChange(current => {
       try {
+        if (expected && current !== expected) throw new Error('排版期间草稿已变化，请重新读取漫画页');
         const result = applyComicLayout(current, args, preferredMangaFontId);
         ids = result.ids;
         return result.next;
@@ -2830,7 +2833,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       hasGeneratedImage: Boolean(draft.aiPage.generatedPageImage), story: draft.aiPage.storyPrompt,
       guidePanels: draft.aiPage.guidePanels, anchors: draft.aiPage.anchors,
       panels: draft.panels.map(({ id, name, points, prompt, negativePrompt }) => ({ id, name, points, ...(id === args.panelId ? { prompt, negativePrompt } : {}) })),
-      bubbles: draft.bubbles.map(({ customImageUrl: _image, ...item }) => item), texts: draft.texts,
+      bubbles: draft.bubbles.map(bubble => {
+        const { customImageUrl, ...item } = bubble;
+        return { ...item, hasCustomImage: Boolean(customImageUrl), layoutBlocked: bubbleLayoutBlocker(draft, bubble) };
+      }), texts: draft.texts,
       candidates: args.detect === true && draft.aiPage.generatedPageImage
         ? prepareBubbleCandidates(await detectWhiteBubblesFromImageUrl(draft.aiPage.generatedPageImage.url, { colorMode: draft.colorMode }), draft.aiPage.anchors, draft.bubbles) : [],
     }),
@@ -2891,7 +2897,38 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     },
   });
   useAgentCommand({
-    name: 'apply_comic_layout', label: '漫画嵌字', description: '批量新增或按 ID 调整气泡、文字，一次撤销。对白直接写入气泡 text。',
+    name: 'layout_comic_bubbles', label: '智能气泡排版',
+    description: '按对白在原画格内批量排版，调整位置、宽高、字号和尾尖。视觉模型先用 inspect_current_page_image(comic=true,hideLettering=true) 看底图，标出人脸和说话者。无视觉时只做几何避让，不猜人脸。排除 read_comic_page 中带 layoutBlocked 的气泡。',
+    scope: () => studioRef.current,
+    parameters: {
+      pageId: layoutParameters.pageId, ids: '已有气泡 ID 数组，1..100 个。任一目标无法排版则整批不写入。',
+      avoid: '可选，需避开的人脸等区域 [{x,y,width,height}]，整页左上角坐标与宽高均为 0..1。',
+      speakers: '可选，[{id,x,y}]，id 为气泡 ID，x,y 为说话者嘴部整页坐标 0..1；不确定则省略，沿用尾巴方向。',
+    },
+    execute: async (args, signal) => {
+      await ensureComicFontsReady(draft.bubbles.map(b => b.fontFamily));
+      signal?.throwIfAborted();
+      if (!studioRef.current || currentDraft.current !== draft) throw new Error('排版期间草稿已变化，请重新读取漫画页');
+      const plan = planComicBubbles(draft, args, document.createElement('canvas').getContext('2d'));
+      const ids = commitAgentLayout(plan, draft);
+      return { ...plan, ids, avoidance: plan.avoidCount ? '已避开指定区域' : '仅几何避让，未标注人脸区域' };
+    },
+  });
+  useAgentCommand({
+    name: 'style_comic_bubbles', label: '调整气泡样式', description: '按 ID 批量调整已有气泡的颜色、大小和种类。只传要改的字段，一次撤销。图片气泡仅支持调整尺寸、字号和字色；明确指定 shape 会替换图片底图。',
+    scope: () => studioRef.current,
+    parameters: {
+      pageId: layoutParameters.pageId, ids: 'read_comic_page 返回的气泡 ID 数组，1..100 个',
+      style: {
+        shape: COMIC_BUBBLE_SHAPES.map(({ id, label }) => `${id}=${label}`).join('、'),
+        width: '占页宽 0.001..1', height: '占页高 0.001..1', fontSize: '1..512 px',
+        fillColor: '#RRGGBB 或 transparent', strokeColor: '#RRGGBB 或 transparent', textColor: '#RRGGBB', strokeWidth: '0..10 px',
+      },
+    },
+    execute: args => ({ pageId: args.pageId, ids: commitAgentLayout(bubbleStyleLayout(args)) }),
+  });
+  useAgentCommand({
+    name: 'apply_comic_layout', label: '漫画嵌字', description: '批量新增或按 ID 调整气泡、文字及气泡样式，一次撤销。对白直接写入气泡 text。',
     parameters: layoutParameters, scope: () => studioRef.current,
     execute: args => ({ pageId: args.pageId, ids: commitAgentLayout(args) }),
   });
@@ -2917,10 +2954,13 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     },
   });
   useAgentCommand({
-    name: 'inspect_comic_canvas', label: '查看漫画合成预览', description: '用 inspect_current_page_image 的 comic=true 观察嵌字后的真实页面。', parameters: {}, readOnly: true, scope: () => studioRef.current,
-    execute: async () => {
-      const bitmap = await createImageBitmap(await renderComicPageToBlob(draft));
+    name: 'inspect_comic_canvas', label: '查看漫画合成预览', description: '用 inspect_current_page_image 的 comic=true 观察漫画页面。', parameters: { hideLettering: 'true 隐藏气泡和独立文字' }, readOnly: true, scope: () => studioRef.current,
+    execute: async args => {
+      const hideLettering = args.hideLettering === true;
+      const preview = hideLettering ? { ...draft, bubbles: [], texts: [] } : draft;
+      const bitmap = await createImageBitmap(await renderComicPageToBlob(preview));
       try {
+        if (currentDraft.current !== draft || !studioRef.current) throw new Error('漫画页已变化，请重新观察');
         const ratio = Math.min(1, 1024 / Math.max(bitmap.width, bitmap.height));
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.round(bitmap.width * ratio));
@@ -2928,7 +2968,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         const ctx = canvas.getContext('2d');
         if (!ctx) throw new Error('无法读取漫画画布');
         ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-        return { label: draft.title, canvas: { pageId: draft.id, width: draft.width, height: draft.height }, image: { mimeType: 'image/jpeg', data: canvas.toDataURL('image/jpeg', 0.78).split(',')[1] } };
+        return { label: draft.title, canvas: { pageId: draft.id, width: draft.width, height: draft.height, hideLettering }, image: { mimeType: 'image/jpeg', data: canvas.toDataURL('image/jpeg', 0.78).split(',')[1] } };
       } finally { bitmap.close(); }
     },
   });

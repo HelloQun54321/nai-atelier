@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: 使用助手运行时、页面工具和模拟页面回执。
+ * [OUTPUT]: 验证会话隔离、视觉预览、工具预算与分组规则。
+ * [POS]: 在模型与工作台之间检查页面协议，不访问真实作品。
+ * [PROTOCOL]: Update this header on change, then check CLAUDE.md
+ */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AgentUiBridge } from '../../scripts/agent-ui-bridge.mjs';
@@ -76,6 +82,24 @@ test('长时间无人值守任务按总时长兜底，轮次上限可放宽，0 
   const roomy = createAgentRunBudget({ maxTurns: 300, maxDurationMs: 0 });
   for (let index = 0; index < 299; index++) assert.equal(roomy.observe({ content: [{ type: 'toolCall' }] }), null);
   assert.equal(roomy.observe({ content: [{ type: 'toolCall' }] }).code, 'turn_limit');
+});
+
+test('智能排版只把隐藏嵌字的预览交给支持图片的模型，不改变默认观察', async () => {
+  const { createAgentPageTools } = await import('../../scripts/agent-page-tools.mjs');
+  const calls = [];
+  const inspect = imageInput => createAgentPageTools({ requestUI: async op => {
+    calls.push(op);
+    return { result: { image: { mimeType: 'image/jpeg', data: 'YQ==' } } };
+  } }, () => 'read_only', imageInput).find(tool => tool.name === 'inspect_current_page_image');
+  const args = { comic: true, hideLettering: true, snapshotId: 's' };
+  await assert.rejects(inspect(false).execute('t', args), /不支持图片/);
+  await assert.rejects(inspect(true).execute('t', { ...args, controlId: 'i' }), /controlId/);
+  assert.equal(calls.length, 0);
+  const result = await inspect(true).execute('t', args);
+  assert.equal(result.content[1].type, 'image');
+  assert.deepEqual(calls[0], { action: 'command', command: 'inspect_comic_canvas', args: { hideLettering: true }, snapshotId: 's', permissionMode: 'read_only' });
+  await inspect(true).execute('t', { comic: true, snapshotId: 's' });
+  assert.equal(calls[1].args, undefined);
 });
 
 test('页面过期直接返回新回执，分页归零且写入不自动重放', async () => {

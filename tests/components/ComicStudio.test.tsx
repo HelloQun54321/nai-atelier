@@ -1,4 +1,10 @@
 // @vitest-environment jsdom
+/**
+ * [INPUT]: 挂载漫画工作台，通过助手页面桥与界面发送操作。
+ * [OUTPUT]: 验证分镜、嵌字、气泡样式、底图预览、智能排版、撤销与切页。
+ * [POS]: 检查工作台与助手共享的草稿状态。
+ * [PROTOCOL]: Update this header on change, then check CLAUDE.md
+ */
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -7,6 +13,7 @@ import { ComicStudio } from '../../components/comic/ComicStudio';
 import { comicBookshelfService } from '../../services/comic/comicBookshelfService';
 import { createGuidePanelsFromTemplate, createInitialComicDraft } from '../../services/comic/comicGeometry';
 import { saveComicDraft } from '../../services/comic/comicStorage';
+import * as comicExporter from '../../services/comic/comicExporter';
 import * as generationSeries from '../../services/generationSeries';
 import * as naiKeyPool from '../../services/naiKeyPool';
 import * as naiService from '../../services/naiService';
@@ -143,6 +150,70 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     await expect(apply({ mode: 'manual', templateId: 'two-horizontal' })).rejects.toThrow('模式');
     await expect(edit({ pageId: 'old-page', mode: 'manual' })).rejects.toThrow('切换');
     expect((await read()).creationMode).toBe('ai-page');
+  });
+
+  it('助手只读观察无字底图，按人脸框排版，整批撤销不丢台词', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    renderStudio();
+    const read = () => executeAgentCommand(document.body, 'read_comic_page', {}, true) as Promise<{
+      pageId: string; bubbles: { id: string; text: string; x: number; y: number }[];
+    }>;
+    const { pageId } = await read();
+    await executeAgentCommand(document.body, 'apply_comic_layout', { pageId, items: [
+      { kind: 'bubble', x: 0.48, y: 0.13, text: '一' }, { kind: 'bubble', x: 0.52, y: 0.13, text: '二' },
+      { kind: 'text', x: 0.45, y: 0.85, text: '砰' },
+    ] }, false);
+    const { bubbles } = await read();
+    const render = vi.spyOn(comicExporter, 'renderComicPageToBlob').mockResolvedValue(new Blob());
+    const close = vi.fn();
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 800, height: 1200, close }));
+    try {
+      vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValueOnce({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
+      vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/jpeg;base64,YQ==');
+      const preview = await executeAgentCommand(document.body, 'inspect_comic_canvas', { hideLettering: true }, true);
+      expect(preview).toMatchObject({ canvas: { pageId, hideLettering: true } });
+      expect(render.mock.calls[0][0]).toMatchObject({ bubbles: [], texts: [] });
+      expect(close).toHaveBeenCalledOnce();
+      expect((await read()).bubbles).toEqual(bubbles);
+    } finally { vi.unstubAllGlobals(); }
+    const args = { pageId, ids: bubbles.map(b => b.id), avoid: [{ x: 0.4, y: 0.02, width: 0.2, height: 0.24 }] };
+    const command = 'layout_comic_bubbles';
+    await expect(executeAgentCommand(document.body, command, args, true)).rejects.toThrow('只读');
+    const page = readAgentPage();
+    expect(page.commands?.some(cmd => cmd.name === command)).toBe(true);
+    const receipt = await operateAgentPage({ action: 'command', command, snapshotId: page.snapshotId, args });
+    expect(receipt.result).toMatchObject({ pageId, ids: args.ids, avoidCount: 1 });
+    const moved = (await read()).bubbles;
+    expect(moved.map(b => b.text)).toEqual(['一', '二']);
+    expect(moved.every(b => b.x < 0.4 || b.x > 0.6)).toBe(true);
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '撤销' }));
+    expect((await read()).bubbles).toEqual(bubbles);
+  });
+
+  it('助手按 ID 批量改气泡样式，拒绝只读和过期操作，整批一次撤销', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    renderStudio();
+    const read = () => executeAgentCommand(document.body, 'read_comic_page', {}, true) as Promise<{
+      pageId: string; bubbles: { id: string; text: string }[];
+    }>;
+    const { pageId } = await read();
+    await executeAgentCommand(document.body, 'apply_comic_layout', {
+      pageId, items: ['甲', '乙', '丙'].map((text, i) => ({ kind: 'bubble', text, x: 0.2 + i * 0.3, y: 0.3 })),
+    }, false);
+    const { bubbles } = await read();
+    const ids = [bubbles[0].id, bubbles[2].id];
+    const style = { shape: 'shout', fillColor: '#FFF0CC', strokeColor: '#662211', strokeWidth: 5, textColor: '#aa2200', width: 0.32, height: 0.22, fontSize: 32 };
+    const command = 'style_comic_bubbles';
+    const args = { pageId, ids, style };
+    await expect(executeAgentCommand(document.body, command, args, true)).rejects.toThrow('只读');
+    await expect(executeAgentCommand(document.body, command, { ...args, pageId: 'old' }, false)).rejects.toThrow('切换');
+    const page = readAgentPage();
+    expect(page.commands?.find(item => item.name === command)?.parameters.style).toMatchObject({ shape: expect.stringContaining('shout') });
+    const receipt = await operateAgentPage({ action: 'command', command, snapshotId: page.snapshotId, args });
+    expect(receipt.result).toEqual({ pageId, ids });
+    expect((await read()).bubbles).toEqual([{ ...bubbles[0], ...style }, bubbles[1], { ...bubbles[2], ...style }]);
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '撤销' }));
+    expect((await read()).bubbles).toEqual(bubbles);
   });
 
   it('lets the assistant position lettering, undo the batch and reject a stale page', async () => {
