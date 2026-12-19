@@ -5,6 +5,7 @@ import { t, useLanguage } from '../services/i18n';
 import { LAB_DEFAULT_PARAMS } from '../services/labWorkspace';
 import { promptAgentService, type PromptLibraryItem } from '../services/promptAgent';
 import { inferPurposesFromDirectoryIds, type PromptLibraryTreeState } from '../services/promptLibraryDirectories';
+import { createRawCombinationData } from '../services/promptLibraryEntries';
 import { promptPurposeLabel, readPromptPurposes, type PromptPurposeId } from '../services/promptPurposes.mjs';
 import { removePromptTag, tagDetails } from '../services/promptTagFilter';
 import { classifyPromptTags, summarizePromptSources } from '../services/promptProvenance';
@@ -22,6 +23,8 @@ const LABEL_CLASS = 'text-sm font-semibold text-gray-700 dark:text-gray-200';
 
 export interface PromptLibraryGenerateDialogProps {
   open: boolean;
+  target?: 'fragment' | 'combination';
+  initialCombinationTags?: string[];
   onClose: () => void;
   onCreate: (name: string, description: string, type: ChainType, data?: Partial<PromptChain>) => Promise<string | undefined>;
   onSaved?: () => void;
@@ -31,9 +34,11 @@ export interface PromptLibraryGenerateDialogProps {
   zIndex?: number;
 }
 
-/** 独立 AI 生成提示词片段弹窗：复用当前目录预设与自动用途联动，支持逐标签微调后批量入库。 */
+/** 独立 AI 生成弹窗：支持按目标生成并批量保存到「片段」或「组合」。 */
 export const PromptLibraryGenerateDialog: React.FC<PromptLibraryGenerateDialogProps> = ({
   open,
+  target = 'fragment',
+  initialCombinationTags = [],
   onClose,
   onCreate,
   onSaved,
@@ -43,6 +48,9 @@ export const PromptLibraryGenerateDialog: React.FC<PromptLibraryGenerateDialogPr
   zIndex,
 }) => {
   useLanguage();
+  const isCombination = target === 'combination';
+  const entityLabel = t(isCombination ? '组合' : '片段');
+  const dialogTitle = t(isCombination ? 'AI 生成组合' : 'AI 生成片段');
   const [brief, setBrief] = useState('');
   const [generationDirectoryIds, setGenerationDirectoryIds] = useState<string[]>(() => initialDirectoryIds.slice(0, 1));
   const [generationPurposes, setGenerationPurposes] = useState<PromptPurposeId[]>([]);
@@ -111,7 +119,7 @@ export const PromptLibraryGenerateDialog: React.FC<PromptLibraryGenerateDialogPr
   const generate = async () => {
     const text = brief.trim();
     if (!text) {
-      notify(t('请先描述想要的{0}', [t('片段')]), 'error');
+      notify(t('请先描述想要的{0}', [entityLabel]), 'error');
       return;
     }
     setGenerating(true);
@@ -167,25 +175,42 @@ export const PromptLibraryGenerateDialog: React.FC<PromptLibraryGenerateDialogPr
         const matchesInherited = Boolean(directories)
           && candidatePurposes.length === itemInherited.length
           && candidatePurposes.every((id, pos) => id === itemInherited[pos]);
-        const params = {
-          ...LAB_DEFAULT_PARAMS,
-          _promptLibrary: { bilingual: String(item.bilingual || ''), references: [] },
-          _promptLibraryPurposes: matchesInherited ? [] : candidatePurposes,
-          _collectedCategory: 'general',
-          ...(directories ? { _promptLibraryDirectoryIds: itemDirIds } : {}),
-        } as unknown as NAIParams;
-        const newId = await onCreate(
-          String(item.name || '').trim() || t('未命名{0}', [t('片段')]),
-          String(item.note || ''),
-          'preset',
-          {
+        const itemName = String(item.name || '').trim() || t('未命名{0}', [entityLabel]);
+        const itemData: Partial<PromptChain> = isCombination
+          ? (() => {
+            const combo = createRawCombinationData(
+              String(item.prompt || ''),
+              itemName,
+              initialCombinationTags,
+              String(item.negativePrompt || ''),
+            );
+            return {
+              ...combo,
+              params: {
+                ...(combo.params as unknown as Record<string, unknown>),
+                _promptLibrary: { bilingual: String(item.bilingual || ''), references: [] },
+              } as unknown as NAIParams,
+            };
+          })()
+          : {
             tags: [],
             basePrompt: String(item.prompt || ''),
             negativePrompt: String(item.negativePrompt || ''),
-            params,
+            params: {
+              ...LAB_DEFAULT_PARAMS,
+              _promptLibrary: { bilingual: String(item.bilingual || ''), references: [] },
+              _promptLibraryPurposes: matchesInherited ? [] : candidatePurposes,
+              _collectedCategory: 'general',
+              ...(directories ? { _promptLibraryDirectoryIds: itemDirIds } : {}),
+            } as unknown as NAIParams,
             variableValues: { subject: '' },
             modules: [],
-          },
+          };
+        const newId = await onCreate(
+          itemName,
+          String(item.note || ''),
+          'preset',
+          itemData,
         );
         if (!newId) throw new Error('创建提示词条目失败');
         saved++;
@@ -203,8 +228,8 @@ export const PromptLibraryGenerateDialog: React.FC<PromptLibraryGenerateDialogPr
       onSaved?.();
       notify(
         failures.size
-          ? t('已保存 {0} 条{1}，{2} 条失败', [saved, t('片段'), failures.size])
-          : t('已保存 {0} 条{1}到{2}', [saved, t('片段'), t('提示词库')]),
+          ? t('已保存 {0} 条{1}，{2} 条失败', [saved, entityLabel, failures.size])
+          : t('已保存 {0} 条{1}到{2}', [saved, entityLabel, t('提示词库')]),
       );
       if (!remaining.length) closeGenerator();
       return;
@@ -225,12 +250,12 @@ export const PromptLibraryGenerateDialog: React.FC<PromptLibraryGenerateDialogPr
           ref={dialogRef}
           role="dialog"
           aria-modal="true"
-          aria-label={t('AI 生成片段')}
+          aria-label={dialogTitle}
           className="content-library appearance-panel ui-modal-enter flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-800 dark:bg-gray-900 sm:rounded-2xl"
         >
           <header className="flex flex-none items-center gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-800 sm:px-5">
             <WandSparkles className="h-4 w-4 text-indigo-500" aria-hidden="true" />
-            <h2 className="min-w-0 flex-1 truncate font-bold text-gray-900 dark:text-white">{t('AI 生成片段')}</h2>
+            <h2 className="min-w-0 flex-1 truncate font-bold text-gray-900 dark:text-white">{dialogTitle}</h2>
             <IconButton label={t('关闭生成面板')} disabled={generating || savingDrafts} onClick={requestClose}>
               <X />
             </IconButton>

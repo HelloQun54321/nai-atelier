@@ -51,7 +51,7 @@ export interface PromptCombinationComposerDialogProps {
   categoryNames?: string[];
   categoryLabel?: (name: string) => string;
   tagAssistEnabled?: boolean;
-  onOpenAiGenerate?: () => void;
+  onOpenAiGenerate?: (target: 'fragment' | 'combination') => void;
   onOpenAiExtract?: () => void;
   onReverseTag?: () => void;
   appendRawText?: { text: string; token: number } | null;
@@ -394,6 +394,44 @@ export function PromptCombinationComposerDialog({
   if (!open) return null;
 
   const dialogTitle = editingId ? '编辑组合' : allowFragmentTab ? (entity === 'fragment' ? '新建片段' : '新建组合') : '新建组合';
+  const renderPromptHelperBar = (slotRef: React.RefObject<HTMLSpanElement | null>) => (
+    <div className="flex flex-wrap items-center gap-1">
+      {onOpenAiGenerate && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onOpenAiGenerate(entity)}
+          className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          <span>{t('AI 生成')}</span>
+        </button>
+      )}
+      {onOpenAiExtract && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onOpenAiExtract}
+          className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
+        >
+          <WandSparkles className="h-3.5 w-3.5" />
+          <span>{t('AI 提取')}</span>
+        </button>
+      )}
+      {onReverseTag && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onReverseTag}
+          className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
+        >
+          <ImagePlus className="h-3.5 w-3.5" />
+          <span>{t('图片反推')}</span>
+        </button>
+      )}
+      <span ref={slotRef} className="inline-flex items-center" />
+    </div>
+  );
 
   return (
     <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/45 p-3 backdrop-blur-sm">
@@ -453,42 +491,7 @@ export function PromptCombinationComposerDialog({
             <div className="block text-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t('提示词')}</span>
-                <div className="flex flex-wrap items-center gap-1">
-                  {onOpenAiGenerate && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={onOpenAiGenerate}
-                      className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      <span>{t('AI 生成')}</span>
-                    </button>
-                  )}
-                  {onOpenAiExtract && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={onOpenAiExtract}
-                      className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
-                    >
-                      <WandSparkles className="h-3.5 w-3.5" />
-                      <span>{t('AI 提取')}</span>
-                    </button>
-                  )}
-                  {onReverseTag && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={onReverseTag}
-                      className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
-                    >
-                      <ImagePlus className="h-3.5 w-3.5" />
-                      <span>{t('图片反推')}</span>
-                    </button>
-                  )}
-                  <span ref={fragmentClearSlotRef} className="inline-flex items-center" />
-                </div>
+                {renderPromptHelperBar(fragmentClearSlotRef)}
               </div>
               <TagAutocompleteTextarea
                 value={fragmentText}
@@ -516,29 +519,7 @@ export function PromptCombinationComposerDialog({
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t('提示词')}</span>
-                  <div className="flex flex-wrap items-center gap-1">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => switchMode('assembled')}
-                      className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-600 transition-colors hover:bg-indigo-50 disabled:opacity-40 dark:text-indigo-300 dark:hover:bg-indigo-950/40"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      <span>{t('从片段拼装')}</span>
-                    </button>
-                    {onReverseTag && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={onReverseTag}
-                        className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
-                      >
-                        <ImagePlus className="h-3.5 w-3.5" />
-                        <span>{t('图片反推')}</span>
-                      </button>
-                    )}
-                    <span ref={comboClearSlotRef} className="inline-flex items-center" />
-                  </div>
+                  {renderPromptHelperBar(comboClearSlotRef)}
                 </div>
                 <TagAutocompleteTextarea
                   value={rawText}
@@ -585,13 +566,35 @@ export function PromptCombinationComposerDialog({
                   />
                 </div>
               ) : (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => switchMode('assembled')}
+                    className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-600 transition-colors hover:bg-indigo-50 disabled:opacity-40 dark:text-indigo-300 dark:hover:bg-indigo-950/40"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>{t('从片段拼装')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowRawNegative(true)}
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>{t('负面提示词')}</span>
+                  </button>
+                </div>
+              )}
+              {showRawNegative && (
                 <button
                   type="button"
-                  onClick={() => setShowRawNegative(true)}
-                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                  disabled={busy}
+                  onClick={() => switchMode('assembled')}
+                  className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-600 transition-colors hover:bg-indigo-50 disabled:opacity-40 dark:text-indigo-300 dark:hover:bg-indigo-950/40"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  <span>{t('负面提示词')}</span>
+                  <span>{t('从片段拼装')}</span>
                 </button>
               )}
             </div>

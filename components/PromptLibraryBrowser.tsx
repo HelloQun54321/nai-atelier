@@ -114,7 +114,7 @@ export interface PromptLibraryBrowserProps extends PromptLibraryReadState {
   onSelectCoverFromHistory?: (chain: PromptChain, previewImage: string) => Promise<void>;
   onCapture?: () => void;
   onExtract?: () => void;
-  onGenerate?: () => void;
+  onGenerate?: (target?: 'fragment' | 'combination', initialCombinationTags?: string[]) => void;
   onUpdateTags?: (chain: PromptChain, tags: string[]) => Promise<void>;
   onRenameChain?: (chain: PromptChain, nextName: string) => Promise<void> | void;
   onSaveFragment?: (text: string, name: string, directoryIds: string[], purposes: PromptPurposeId[]) => Promise<string | void>;
@@ -1594,8 +1594,14 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
           categoryNames={categoryNames}
           categoryLabel={categoryLabel}
           tagAssistEnabled={tagAssistEnabled}
-          onOpenAiGenerate={onGenerate ? () => { setComposerState({ open: false, chain: null, entity: 'fragment' }); onGenerate(); } : undefined}
-          onOpenAiExtract={onExtract ? () => { setComposerState({ open: false, chain: null, entity: 'fragment' }); onExtract(); } : undefined}
+          onOpenAiGenerate={onGenerate ? target => {
+            const activeComboTags = memory.scope === 'saved' && memory.combinationCategory && memory.combinationCategory !== PROMPT_LIBRARY_CHARACTER_ROOT
+              ? [memory.combinationCategory]
+              : [];
+            setComposerState({ open: false, chain: null, entity: target });
+            onGenerate(target, activeComboTags);
+          } : undefined}
+          onOpenAiExtract={onExtract ? () => { setComposerState(previous => ({ ...previous, open: false, chain: null })); onExtract(); } : undefined}
           onReverseTag={onReverseForComposer}
           appendRawText={composerReverseText}
           onSaveFragment={onSaveFragment}

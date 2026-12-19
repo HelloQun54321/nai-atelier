@@ -1,4 +1,7 @@
 ## 2026-12-19
+- v1.289.36 统一新建弹窗 `片段` 与 `组合` 的 AI 辅助工具栏，支持 `AI 生成组合` 直接落库（`components/PromptCombinationComposerDialog.tsx`、`components/PromptLibraryGenerateDialog.tsx`、`components/ContentLibraryPage.tsx`、`components/PromptLibraryBrowser.tsx`）：
+  - `片段` 与 `组合`（整段输入态）提示词标题行完全一致，统一显示 `AI 生成`、`AI 提取`、`图片反推` 与清空图标（`+ 从片段拼装` 移至输入框下方与 `+ 负面提示词` 并排，切换页签不再增减或跳动）。
+  - `PromptLibraryGenerateDialog` 新增 `target` 支持：从 `组合` 打开时标题为「AI 生成组合」，保存时按整段组合写入组合库并保留当前组合文件夹。
 - v1.289.35 提示词库统一新建弹窗改为固定窄单栏（不再切标签跳宽变形），去掉顶栏第二组开关与多余空白橡皮擦行（`components/PromptCombinationComposerDialog.tsx`、`components/PromptCaptureDialog.tsx`）：
   - 弹窗全程固定 `max-w-xl` 单栏宽度，顶栏新建时仅保留一组 `片段 | 组合` 切换；片段与组合上下字段顺序严格对齐（提示词 → 名称 → 折叠文件夹选择 → 片段用途），组合默认进入单栏提示词输入并可在输入框栏内点击 `+ 从片段拼装` 就地展开单栏片段库挑选，不再默认带出只读「角色」夹；提示词输入框通过 `clearActionSlotRef` 将清空图标收入标题行，消除输入框上方空行。
 - v1.289.34 以「片段」为标尺全面统一提示词库新建入口、组合筛选、批量设夹与组合详情排版，并移除「保存并继续」（`components/ContentLibraryPage.tsx`、`components/PromptCombinationComposerDialog.tsx`、`components/PromptCaptureDialog.tsx`、`components/PromptLibraryCombinationDetail.tsx`、`components/PromptLibraryBrowser.tsx`、`App.tsx`、`docs/PRODUCT_DECISIONS.md`）：

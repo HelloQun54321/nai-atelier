@@ -20,7 +20,7 @@ export type ContentLibrarySection = 'items' | 'saved' | 'originals';
 export interface ContentLibraryBrowseActions {
   onExtract?: () => void;
   onCapture?: () => void;
-  onGenerate?: () => void;
+  onGenerate?: (target?: 'fragment' | 'combination', initialCombinationTags?: string[]) => void;
   onReverse?: () => void;
   onReverseForComposer?: () => void;
   composerReverseText?: { text: string; token: number } | null;
@@ -121,6 +121,8 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
   const [rollMounted, setRollMounted] = useState(rollOpen);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [generateOpen, setGenerateOpen] = useState(false);
+  const [generateTarget, setGenerateTarget] = useState<'fragment' | 'combination'>('fragment');
+  const [generateComboTags, setGenerateComboTags] = useState<string[]>([]);
   const [extractOpen, setExtractOpen] = useState(false);
   const [reverseTarget, setReverseTarget] = useState<'capture' | 'composer' | 'direct' | null>(null);
   const [captureReverseText, setCaptureReverseText] = useState<{ text: string; token: number } | null>(null);
@@ -177,7 +179,11 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
   const browseActions: ContentLibraryBrowseActions = {
     onExtract: onExtractSave ? () => setExtractOpen(true) : undefined,
     onCapture: onCapture ? () => setCaptureOpen(true) : undefined,
-    onGenerate: onGenerateCreate ? () => setGenerateOpen(true) : undefined,
+    onGenerate: onGenerateCreate ? (target, comboTags) => {
+      setGenerateTarget(target === 'combination' ? 'combination' : 'fragment');
+      setGenerateComboTags(Array.isArray(comboTags) ? comboTags : []);
+      setGenerateOpen(true);
+    } : undefined,
     onReverse: onCapture ? () => setReverseTarget('capture') : undefined,
     onReverseForComposer: onCapture ? () => setReverseTarget('composer') : undefined,
     composerReverseText,
@@ -264,14 +270,14 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
           onClose={() => setCaptureOpen(false)}
           onSave={onCapture}
           onSaved={id => { setCaptured({ id }); onCaptureSaved?.(id); }}
-          onOpenAiGenerate={browse && onGenerateCreate ? () => { setCaptureOpen(false); setGenerateOpen(true); } : undefined}
+          onOpenAiGenerate={browse && onGenerateCreate ? () => { setCaptureOpen(false); setGenerateTarget('fragment'); setGenerateComboTags([]); setGenerateOpen(true); } : undefined}
           onOpenAiExtract={browse && onExtractSave ? () => { setCaptureOpen(false); setExtractOpen(true); } : undefined}
           onReverseTag={browse ? () => setReverseTarget('capture') : undefined}
           appendText={captureReverseText}
         />
       </ImagePreviewPortal>
     )}
-    {onGenerateCreate && <PromptLibraryGenerateDialog open={active && generateOpen} onClose={() => setGenerateOpen(false)} onCreate={onGenerateCreate} onSaved={onGenerateSaved} directories={directories} initialDirectoryIds={activeDirectoryIds} notify={notify ?? (() => {})} />}
+    {onGenerateCreate && <PromptLibraryGenerateDialog open={active && generateOpen} target={generateTarget} initialCombinationTags={generateComboTags} onClose={() => setGenerateOpen(false)} onCreate={onGenerateCreate} onSaved={onGenerateSaved} directories={directories} initialDirectoryIds={activeDirectoryIds} notify={notify ?? (() => {})} />}
     {onExtractSave && <ImagePreviewPortal><PromptExtractDialog directories={directories} open={active && extractOpen} onClose={() => setExtractOpen(false)} notify={notify ?? (() => {})} onSave={onExtractSave} /></ImagePreviewPortal>}
     {onCapture && reverseTarget !== null && <ImagePreviewPortal><ImageTaggerPanel
       contextual
