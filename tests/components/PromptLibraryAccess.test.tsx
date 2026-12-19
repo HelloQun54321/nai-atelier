@@ -106,7 +106,7 @@ it('实验室随机入口透传画面名单，应用保留完整全局风格与�
   render(<PromptLibraryContext.Provider value={{ chains: [entry], save: vi.fn() }}><PromptLibraryWorkspace state={state} onChange={changed}><PromptLibraryRandomButton purposes={LAB_PICTURE_PURPOSES} /></PromptLibraryWorkspace></PromptLibraryContext.Provider>);
   fireEvent.click(screen.getByRole('button', { name: '随机搭配' }));
   expect(screen.queryByRole('textbox', { name: '画风配方内容' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: '编辑场景地点' }));
+  fireEvent.click(await screen.findByRole('button', { name: '编辑场景地点' }));
   fireEvent.change(screen.getByRole('combobox', { name: '选择场景地点片段' }), { target: { value: 'place' } });
   expect(document.querySelector('[data-content-roll-apply-preview]')!.textContent).toContain('rainy street');
   const inserted = Array.from(document.querySelectorAll('[data-roll-insert]')).map(node => node.textContent).join('');
@@ -142,7 +142,7 @@ it.each(['global', 'character'] as const)('整段%s骰子关闭重开仍替换�
   const positivePreview = () => document.querySelector(`[data-content-roll-apply-row="${roleId ? `${roleId}:positive` : 'global:positive'}"]`)!;
   const before = field(initial), beforeNegative = field(initial, true);
   open();
-  const participation = screen.getByRole('checkbox', { name: `参与「${label}」的抽取` });
+  const participation = await screen.findByRole('checkbox', { name: `参与「${label}」的抽取` });
   pick('first');
   const preview = document.querySelector('[data-content-roll-apply-preview]')!;
   expect(positivePreview().textContent).toContain(`${before}, first positive`);
@@ -196,11 +196,11 @@ it('条目读取状态：实验室取用继承context加载失败和重试，不
   view.rerender(page()); expect(screen.getByText('没有匹配的条目')).toBeTruthy();
 });
 
-it('条目读取状态：实验室嵌套搭配沿用同一失败状态和重试，不显示未知0条', () => {
+it('条目读取状态：实验室嵌套搭配沿用同一失败状态和重试，不显示未知0条', async () => {
   const retry = vi.fn();
   render(<PromptLibraryContext.Provider value={{ chains: [], chainsError: '读取提示词库失败', onRetryChains: retry, save: vi.fn() }}><PromptLibraryWorkspace state={{ params: LAB_DEFAULT_PARAMS, base: '', subject: '', negative: '', classified: true }} onChange={vi.fn()}><PromptLibraryRandomButton /></PromptLibraryWorkspace></PromptLibraryContext.Provider>);
   fireEvent.click(screen.getByRole('button', { name: '随机搭配' }));
-  expect(screen.getByRole('alert').textContent).toContain('读取提示词库失败');
+  expect((await screen.findByRole('alert')).textContent).toContain('读取提示词库失败');
   expect(screen.queryAllByText('该库当前 0 条，该栏留空')).toHaveLength(0);
   fireEvent.click(screen.getByRole('button', { name: '重试' })); expect(retry).toHaveBeenCalledOnce();
 });
@@ -224,12 +224,14 @@ it('手机等待编辑关闭确认时保留当前返回层，取消后仍可再�
     expect(window.history.state.__naiMobileLayer).toBe(marker);
   } finally { cleanup(); await Promise.resolve(); back.mockRestore(); window.matchMedia = previousMatchMedia; window.history.replaceState({}, ''); }
 });
-it('分栏收录组合可填写多个自定义标签并选择已有标签', async () => {
+it('分栏收录组合可填写多个文件夹并选择已有文件夹，且不再露出已废弃的原文选项', async () => {
   const save = vi.fn().mockResolvedValue(undefined);
   const chain = { id: 'existing', ...createCombinationData('组合', { scene: { kind: 'scene', text: 'rain', filled: true } }), tags: ['已有分类'] } as PromptChain;
   render(<PromptLibraryContext.Provider value={{ chains: [chain], categoryNames: ['预建分类'], save }}><PromptLibrarySaveDialog text="rain" initialParams={{ ...LAB_DEFAULT_PARAMS, characters: [], _promptSections: { scene: 'rain' } }} onClose={vi.fn()} /></PromptLibraryContext.Provider>);
-  fireEvent.change(screen.getByRole('combobox', { name: '保存为' }), { target: { value: 'combination' } });
-  const tags = screen.getByRole('textbox', { name: '自定义标签' });
+  const saveKind = screen.getByRole('combobox', { name: '保存为' });
+  expect(screen.queryByRole('option', { name: '原文' })).toBeNull();
+  fireEvent.change(saveKind, { target: { value: 'combination' } });
+  const tags = screen.getByRole('textbox', { name: '文件夹' });
   fireEvent.change(tags, { target: { value: ' 新分类， 新分类, ' } });
   fireEvent.click(screen.getByRole('button', { name: '选择已有标签' }));
   expect(screen.getByRole('button', { name: '#预建分类' })).toBeTruthy();
@@ -424,12 +426,64 @@ it('真实目录读取失败保留重试并禁用写入，不按旧分类保存'
   expect(reloadDirectories).toHaveBeenCalledOnce(); expect(save).not.toHaveBeenCalled();
 });
 
-it('组合收录分类候选显示完整路径而保存真实标签名', async () => {
+it('组合收录分类候选显示完整路径而保存真实文件夹名', async () => {
   const save = vi.fn().mockResolvedValue(undefined), categoryTree = { revision: 1, nodes: [{ id: '父类', name: '父类', parentId: null }, { id: '子类', name: '子类', parentId: '父类' }] };
   render(<PromptLibraryContext.Provider value={{ chains: [], categoryTree, save }}><PromptLibrarySaveDialog text="night" initialParams={{ ...LAB_DEFAULT_PARAMS, characters: [], _promptSections: { scene: 'night' } }} onClose={vi.fn()} /></PromptLibraryContext.Provider>);
   fireEvent.change(screen.getByRole('combobox', { name: '保存为' }), { target: { value: 'combination' } }); fireEvent.click(screen.getByRole('button', { name: '选择已有标签' }));
-  fireEvent.click(screen.getByRole('button', { name: '#父类 / 子类' })); expect((screen.getByRole('textbox', { name: '自定义标签' }) as HTMLInputElement).value).toBe('子类');
+  fireEvent.click(screen.getByRole('button', { name: '#父类 / 子类' })); expect((screen.getByRole('textbox', { name: '文件夹' }) as HTMLInputElement).value).toBe('子类');
   fireEvent.click(screen.getByRole('button', { name: '保存' })); await waitFor(() => expect(save).toHaveBeenCalledOnce()); expect(save.mock.calls[0][0].tags).toEqual(['子类']);
+});
+
+it('从分栏收录片段自动预选对应默认文件夹，负面框收录保存为负面片段而非原文', async () => {
+  const save = vi.fn().mockResolvedValue(undefined);
+  const directories = {
+    revision: 1,
+    nodes: [
+      { id: 'person-wardrobe', parentId: null, name: '服饰', target: 'character' as const },
+      { id: 'environment-scene', parentId: null, name: '场景', target: 'global' as const },
+    ],
+  };
+  const view = render(
+    <PromptLibraryContext.Provider value={{ chains: [], directories, save }}>
+      <PromptLibrarySaveDialog text="gothic dress" field={{ purposeId: 'clothing' }} initialParams={LAB_DEFAULT_PARAMS} onClose={vi.fn()} />
+    </PromptLibraryContext.Provider>,
+  );
+  expect(screen.queryByRole('option', { name: '原文' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '保存' }));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  expect(save.mock.calls[0][0].params).toMatchObject({
+    _collectedCategory: 'general',
+    _promptLibraryDirectoryIds: ['person-wardrobe'],
+    _promptLibraryPurposes: [],
+  });
+
+  view.unmount();
+  render(
+    <PromptLibraryContext.Provider value={{ chains: [], directories, save }}>
+      <PromptLibrarySaveDialog text="moonlit fog" field={{ purposeId: 'atmosphere' }} initialParams={LAB_DEFAULT_PARAMS} onClose={vi.fn()} />
+    </PromptLibraryContext.Provider>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: '保存' }));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  expect(save.mock.calls[1][0].params).toMatchObject({
+    _collectedCategory: 'general',
+    _promptLibraryDirectoryIds: ['environment-scene'],
+    _promptLibraryPurposes: ['atmosphere'],
+  });
+
+  cleanup();
+  render(
+    <PromptLibraryContext.Provider value={{ chains: [], directories, save }}>
+      <PromptLibrarySaveDialog text="bad anatomy" field={{ negative: true }} initialParams={LAB_DEFAULT_PARAMS} onClose={vi.fn()} />
+    </PromptLibraryContext.Provider>,
+  );
+  expect(screen.queryByRole('combobox', { name: '保存为' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '保存' }));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(3));
+  expect(save.mock.calls[2][0].params).toMatchObject({
+    _collectedCategory: 'general',
+    _promptLibraryPolarity: 'negative',
+  });
 });
 
 
@@ -506,8 +560,9 @@ it('锁定只选组合时隐藏片段页签，按目标范围筛选普通组合�
     </PromptLibraryContext.Provider>,
   );
   expect(screen.queryByRole('tab', { name: '片段' })).toBeNull();
+  expect(screen.getByRole('option', { name: '全部文件夹' })).toBeTruthy();
   expect(screen.getByText('女仆穿搭套')).toBeTruthy();
-  expect(screen.getByText('女仆Saber')).toBeTruthy();
+  expect(screen.queryByText('女仆Saber')).toBeNull();
   expect(screen.queryByText('夜景纯场景')).toBeNull();
   expect(screen.queryByText('合成片段')).toBeNull();
 

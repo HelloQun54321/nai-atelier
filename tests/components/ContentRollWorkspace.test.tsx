@@ -320,7 +320,7 @@ it('编辑与另存组合预填标签，失败保留输入，明确留空会保�
   const seedRecord = { picks: { scene: { kind: 'scene', filled: true, text: 'rain' } }, seed: '旧组合', seeds: {}, tags: ['夜景', '我的分类'] };
   render(<ContentRollWorkspace active editing chains={chains} notify={vi.fn()} seedRecord={seedRecord} onSaveRoll={save} />);
   fireEvent.click(screen.getByRole('button', { name: '保存组合' }));
-  const input = editorControl('textbox', { name: '组合标签' }) as HTMLInputElement;
+  const input = editorControl('textbox', { name: '文件夹' }) as HTMLInputElement;
   expect(input.value).toBe('夜景, 我的分类');
   fireEvent.change(input, { target: { value: ' 新分类，夜景,新分类' } });
   fireEvent.click(screen.getByRole('button', { name: '另存为新组合' }));
@@ -445,6 +445,7 @@ it('仅有全局内容的已存搭配载入后自动采用全局范围，保留�
 });
 
 it('Roll 写入已有串保留未分栏主体，并传递角色与全局分类负面', async () => {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
   const onWriteRollToChain = vi.fn(async (_payload: unknown) => 'style-1');
   const style = { ...chains[0], id: 'style-1', type: 'style' as const, variableValues: { subject: 'beside a red car' } };
   const picks = {
@@ -454,7 +455,9 @@ it('Roll 写入已有串保留未分栏主体，并传递角色与全局分类�
   render(<ContentRollWorkspace active chains={[...chains, style]} notify={vi.fn()}
     seedRecord={{ picks, seed: 'saved', seeds: {} }} onSeedConsumed={vi.fn()} onWriteRollToChain={onWriteRollToChain} />);
   fireEvent.click(screen.getByRole('button', { name: '写入风格串…' }));
-  fireEvent.change(screen.getByRole('combobox', { name: '选择写入的风格串' }), { target: { value: 'style-1' } });
+  fireEvent.click(screen.getByRole('button', { name: '选择写入的风格串' }));
+  const pickerDialog = await screen.findByRole('dialog', { name: '选择写入的风格串' });
+  fireEvent.click(within(pickerDialog).getByRole('button', { name: `选择风格串：${style.name}` }));
   fireEvent.click(screen.getByRole('button', { name: '写入这条风格串' }));
   await waitFor(() => expect(onWriteRollToChain).toHaveBeenCalledOnce());
   expect(onWriteRollToChain.mock.calls[0][0]).toMatchObject({
@@ -680,7 +683,7 @@ it('组合保存分类使用树路径候选，仍只提交真实分类标签', a
   const save = vi.fn().mockResolvedValue('saved'), categoryTree = { revision: 1, nodes: [{ id: '父类', name: '父类', parentId: null }, { id: '子类', name: '子类', parentId: '父类' }] };
   render(<ContentRollWorkspace active chains={chains} categoryTree={categoryTree} notify={vi.fn()} onSaveRoll={save} />);
   fireEvent.change(editorControl('textbox', { name: '服饰内容' }), { target: { value: 'dress' } }); fireEvent.click(screen.getByRole('button', { name: '保存组合' })); fireEvent.click(screen.getByRole('button', { name: '选择已有标签' }));
-  fireEvent.click(screen.getByRole('button', { name: '#父类 / 子类' })); expect((editorControl('textbox', { name: '组合标签' }) as HTMLInputElement).value).toBe('子类');
+  fireEvent.click(screen.getByRole('button', { name: '#父类 / 子类' })); expect((editorControl('textbox', { name: '文件夹' }) as HTMLInputElement).value).toBe('子类');
   fireEvent.click(screen.getByRole('button', { name: '保存' })); await waitFor(() => expect(save).toHaveBeenCalledOnce()); expect(save.mock.calls[0][5]).toEqual(['子类']);
 });
 

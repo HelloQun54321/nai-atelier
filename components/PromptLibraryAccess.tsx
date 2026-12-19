@@ -14,7 +14,7 @@ import { BookmarkPlus, ChevronDown, Dice5, Library, Undo2, X } from 'lucide-reac
 import type { NAIParams, PromptChain } from '../types';
 import { t } from '../services/i18n';
 import { contentRead, isContentRecord, META, rollSectionKey, type RollRow } from '../services/contentRoll';
-import { parsePromptLibraryTags, applyLibraryText, combinationPicks, createCombinationData, createFragmentData, fragmentKindOf, FRAGMENT_LABELS, libraryEntryText, libraryFieldText, libraryNegativeFallbackText, librarySectionOf, projectCustomCharacterAsCombination, workspacePicks, type PromptFragmentKind, type PromptLibraryField, type PromptLibrarySection } from '../services/promptLibraryEntries';
+import { parsePromptLibraryTags, applyLibraryText, combinationPicks, createCombinationData, createFragmentData, fragmentKindOf, FRAGMENT_LABELS, libraryEntryText, libraryFieldText, libraryNegativeFallbackText, librarySectionOf, workspacePicks, type PromptFragmentKind, type PromptLibraryField, type PromptLibrarySection } from '../services/promptLibraryEntries';
 import { applyLibrarySelection, applyRollSelection, planLibrarySelection, type LibraryCompletionEdit, type PromptLibraryWorkspaceState, type RollApplyReceipt } from '../services/promptLibraryApply';
 import { prepareCollectedPrompt } from '../services/collectedPrompt';
 import type { PromptApplyMode } from '../services/promptApply';
@@ -36,7 +36,7 @@ import { CHARACTER_SECTION_KEYS, compileCharacterContent } from '../services/cha
 import { getEditableGlobalPrompt, getEditableGlobalNegative, mergePromptFields } from '../services/promptUtils';
 import { createUuid } from '../services/id';
 import { PromptLibraryDirectoryPicker } from './PromptLibraryDirectoryPicker';
-import { getPromptLibraryEntryDirectoryIds, inferPurposesFromDirectoryIds, LEGACY_PROMPT_LIBRARY_DIRECTORY_IDS, selectPromptLibraryDirectoryEntries, type PromptLibraryTreeState } from '../services/promptLibraryDirectories';
+import { getPromptLibraryDirectoryPurpose, getPromptLibraryEntryDirectoryIds, inferPurposesFromDirectoryIds, LEGACY_PROMPT_LIBRARY_DIRECTORY_IDS, selectPromptLibraryDirectoryEntries, type PromptLibraryTreeState } from '../services/promptLibraryDirectories';
 import { getRuntimeNaiModelInfo } from '../services/naiModels';
 import { useNaiRuntime } from '../services/naiRuntime';
 import { LAB_PICTURE_PURPOSES, LAB_SUBJECT_PURPOSES } from '../services/labPromptLayout';
@@ -329,8 +329,8 @@ export function PromptLibraryChooser({ value, onText, onClose, field = {}, initi
       : purposeLockedCombinations
         ? <p className="text-xs text-gray-500">{t(field.roleId ? '{0} · 本角色' : '{0} · 全局', [t(promptPurposeLabel(fieldPurposeId!))])}</p>
       : <div className="flex gap-2">{section === 'items' && library?.directories && <PromptLibraryDirectoryPicker state={library.directories} selectedIds={directoryIds} onChange={ids => { setDirectoryIds(ids); setUnclassified(false); }} includeAll allSelected={allDirectories} onAllChange={value => { setAllDirectories(value); setUnclassified(false); }} includeUnclassified unclassifiedSelected={unclassified} onUnclassifiedChange={value => { setUnclassified(value); setAllDirectories(false); setDirectoryIds([]); }} />}{section === 'items' && !library?.directories && <select aria-label={t('用途类别')} value={kind} onChange={event => setKind(event.target.value as PromptFragmentKind | '')} className={TOOLBAR_FIELD_CLASS}><option value="">{t('全部')}</option>{Object.entries(FRAGMENT_LABELS).filter(([key]) => key !== 'extra').map(([key, label]) => <option key={key} value={key}>{t(label)}</option>)}</select>}
-      {(section === 'saved' || !library?.directories) && <select aria-label={t(section === 'saved' ? '文件夹' : '用途 Tag')} value={tag} onChange={event => setTag(event.target.value)} className={TOOLBAR_FIELD_CLASS}><option value="">{t('全部标签')}</option>{section === 'saved' ? tags.map(value => <option key={value} value={value}>{promptLibraryCategoryLabel(library?.categoryTree, value)}</option>) : PROMPT_PURPOSE_GROUPS.map(group => <optgroup key={group.id} label={t(group.label)}>{group.purposes.map(id => <option key={id} value={id}>{t(promptPurposeLabel(id))}</option>)}</optgroup>)}</select>}</div>}
-    {lockedSection === 'saved' && (section === 'saved' || !library?.directories) && <select aria-label={t('文件夹')} value={tag} onChange={event => setTag(event.target.value)} className={TOOLBAR_FIELD_CLASS}><option value="">{t('全部标签')}</option>{tags.map(value => <option key={value} value={value}>{promptLibraryCategoryLabel(library?.categoryTree, value)}</option>)}</select>}
+      {(section === 'saved' || !library?.directories) && <select aria-label={t(section === 'saved' ? '文件夹' : '用途 Tag')} value={tag} onChange={event => setTag(event.target.value)} className={TOOLBAR_FIELD_CLASS}><option value="">{t(section === 'saved' ? '全部文件夹' : '全部用途')}</option>{section === 'saved' ? tags.map(value => <option key={value} value={value}>{promptLibraryCategoryLabel(library?.categoryTree, value)}</option>) : PROMPT_PURPOSE_GROUPS.map(group => <optgroup key={group.id} label={t(group.label)}>{group.purposes.map(id => <option key={id} value={id}>{t(promptPurposeLabel(id))}</option>)}</optgroup>)}</select>}</div>}
+    {lockedSection === 'saved' && (section === 'saved' || !library?.directories) && <select aria-label={t('文件夹')} value={tag} onChange={event => setTag(event.target.value)} className={TOOLBAR_FIELD_CLASS}><option value="">{t('全部文件夹')}</option>{tags.map(value => <option key={value} value={value}>{promptLibraryCategoryLabel(library?.categoryTree, value)}</option>)}</select>}
     <div className="max-h-52 space-y-1 overflow-y-auto">{shown.map(item => <button key={item.id} type="button" aria-pressed={entry?.id === item.id} onClick={() => { setEntry(item); setRoleIndex(-1); setError(''); }} className={`w-full rounded-lg border p-2 text-left ${entry?.id === item.id ? 'border-indigo-500' : 'border-gray-200 dark:border-gray-700'}`}><span className="block truncate font-semibold">{item.name}</span><span className="line-clamp-2 break-words font-mono text-xs text-gray-500">{scopeFilteredCombinations || lockedSection === 'saved' ? libraryEntryText(item, {}, library?.directories) : libraryFieldText(item, effectiveField, library?.directories)}</span>{!scopeFilteredCombinations && lockedSection !== 'saved' && libraryNegativeFallbackText(item, effectiveField, library?.directories) ? <span className="mt-0.5 block text-micro text-amber-600 dark:text-amber-400">{t('该条目没有负面内容，将用正文作负面')}</span> : null}</button>)}{!shown.length && (library?.chainsLoading || library?.chainsError ? <PromptLibraryReadStatus {...library} /> : <p className="text-sm text-gray-500">{t(purposeLockedFragments ? '没有此用途的片段' : scopeFilteredCombinations ? '没有可写入当前目标的组合' : lockedSection === 'saved' ? '没有可用的组合' : '没有匹配的条目')}</p>)}</div></>}
     {onApplied && entry && <p className="text-sm font-semibold">{entry.name}</p>}
     {entry && <>
@@ -349,6 +349,24 @@ export function PromptLibraryChooser({ value, onText, onClose, field = {}, initi
   </LibraryDialog>;
 }
 
+const PURPOSE_FALLBACK_DIRECTORY_ID: Record<PromptPurposeId, string> = {
+  appearance: 'person-appearance',
+  clothing: 'person-wardrobe',
+  pose: 'person-pose',
+  interaction: 'person-pose',
+  place: 'environment-scene',
+  atmosphere: 'environment-scene',
+  camera: 'composition-camera',
+};
+
+function defaultDirectoryIdForPurpose(purposeId: PromptPurposeId | undefined, directories?: PromptLibraryTreeState): string | undefined {
+  if (!purposeId || !directories?.nodes.length) return undefined;
+  const direct = directories.nodes.find(node => getPromptLibraryDirectoryPurpose(directories, node.id) === purposeId);
+  if (direct) return direct.id;
+  const fallbackId = PURPOSE_FALLBACK_DIRECTORY_ID[purposeId];
+  return directories.nodes.some(node => node.id === fallbackId) ? fallbackId : undefined;
+}
+
 export function PromptLibrarySaveDialog({ text, field = {}, onClose, initialParams }: { text: string; field?: PromptLibraryField; onClose: () => void; initialParams?: Partial<NAIParams> }) {
   const library = usePromptLibrary();
   const workspace = useContext(WorkspaceContext);
@@ -356,13 +374,18 @@ export function PromptLibrarySaveDialog({ text, field = {}, onClose, initialPara
   const [tags, setTags] = useState('');
   const initialSavePurpose = validFieldPurposeId(field.purposeId);
   const [purposes, setPurposes] = useState<PromptPurposeId[]>(initialSavePurpose ? [initialSavePurpose] : []);
-  const [category, setCategory] = useState<string>(field.negative ? '' : library?.directories ? 'general' : field.kind || 'general');
+  const [category, setCategory] = useState<string>(library?.directories || field.negative ? 'general' : field.kind || 'general');
   const [roleId, setRoleId] = useState(field.roleId || '');
-  const [directoryIds, setDirectoryIds] = useState<string[]>(field.directoryId ? [field.directoryId] : []);
+  const [directoryIds, setDirectoryIds] = useState<string[]>(() => {
+    if (field.directoryId) return [field.directoryId];
+    const matched = defaultDirectoryIdForPurpose(initialSavePurpose, library?.directories);
+    return matched ? [matched] : [];
+  });
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const [error, setError] = useState('');
   const params = initialParams || workspace?.state.params;
+  const showSaveKindSelect = !field.negative && (Boolean(params) || !library?.directories);
   const saveInheritedPurposes = library?.directories && category && category !== 'combination'
     ? readPromptPurposes(inferPurposesFromDirectoryIds(directoryIds, library.directories))
     : [];
@@ -383,7 +406,7 @@ export function PromptLibrarySaveDialog({ text, field = {}, onClose, initialPara
     try {
       if (category === 'combination' && params?.characters?.length && !roleId) throw new Error('请选择要保存的角色');
       const data = category === 'combination' && params ? createCombinationData(name, workspacePicks(params, roleId, library.directories))
-        : category ? createFragmentData(text, name, library.directories ? 'general' : category as PromptFragmentKind, '', library.directories ? directoryIds : undefined) : prepareCollectedPrompt(text, name);
+        : createFragmentData(text, name, library.directories || field.negative ? 'general' : category as PromptFragmentKind, '', library.directories ? directoryIds : undefined);
       if (field.negative) data.params = { ...data.params, _promptLibraryPolarity: 'negative' } as NAIParams;
       if (category !== 'combination') data.params = { ...data.params, _promptLibraryPurposes: saveMatchesInherited ? [] : purposes } as NAIParams;
       await library.save({ ...data, tags: category === 'combination' ? parsePromptLibraryTags(tags) : [] }); onClose();
@@ -391,7 +414,7 @@ export function PromptLibrarySaveDialog({ text, field = {}, onClose, initialPara
     finally { pending.current = false; setBusy(false); }
   };
   if (!params && !field.negative && library?.reloadDirectories && !library.directories && !library.directoriesError) return <LibraryDialog title="收录到提示词库" onClose={onClose}><DirectoryStatus /></LibraryDialog>;
-  if (!params && !field.negative) return <ImagePreviewPortal><div className="fixed inset-0 z-[2000]"><PromptCaptureDialog open initialText={text} initialPurposes={purposes} initialCategory={field.kind || 'general'} directories={library?.directories} directoriesError={library?.directoriesError} reloadDirectories={library?.reloadDirectories} initialDirectoryIds={field.directoryId ? [field.directoryId] : undefined} onClose={onClose}
+  if (!params && !field.negative) return <ImagePreviewPortal><div className="fixed inset-0 z-[2000]"><PromptCaptureDialog open initialText={text} initialPurposes={purposes} initialCategory={field.kind || 'general'} directories={library?.directories} directoriesError={library?.directoriesError} reloadDirectories={library?.reloadDirectories} initialDirectoryIds={field.directoryId ? [field.directoryId] : (defaultDirectoryIdForPurpose(initialSavePurpose, library?.directories) ? [defaultDirectoryIdForPurpose(initialSavePurpose, library?.directories)!] : undefined)} onClose={onClose}
     onSave={async (text, name, category, tags, ids, purposes) => {
       if (!library) throw new Error('提示词库尚未就绪');
       await library.save({ ...prepareCollectedPrompt(text, name, category), tags, params: { ...prepareCollectedPrompt(text, name, category).params, _promptLibraryPurposes: purposes || [], ...(ids ? { _promptLibraryDirectoryIds: ids } : {}) } as NAIParams });
@@ -399,7 +422,7 @@ export function PromptLibrarySaveDialog({ text, field = {}, onClose, initialPara
   return <LibraryDialog title="收录到提示词库" onClose={onClose} busy={busy}>
     <DirectoryStatus />
     <label className="block text-sm">{t('名称（可选）')}<input aria-label={t('名称（可选）')} value={name} onChange={event => setName(event.target.value)} className={TOOLBAR_FIELD_CLASS} /></label>
-    <select aria-label={t('保存为')} value={category} disabled={busy} onChange={event => setCategory(event.target.value)} className={TOOLBAR_FIELD_CLASS}><option value="">{t('原文')}</option>{!field.negative && library?.directories && <option value="general">{t('片段')}</option>}{!field.negative && !library?.directories && Object.entries(FRAGMENT_LABELS).map(([key, label]) => <option key={key} value={key}>{t('片段')} · {t(label)}</option>)}{params && !field.negative && <option value="combination">{t('组合（保存已分栏内容）')}</option>}</select>
+    {showSaveKindSelect && <select aria-label={t('保存为')} value={category} disabled={busy} onChange={event => setCategory(event.target.value)} className={TOOLBAR_FIELD_CLASS}>{library?.directories && <option value="general">{t('片段')}</option>}{!library?.directories && Object.entries(FRAGMENT_LABELS).filter(([key]) => key !== 'extra').map(([key, label]) => <option key={key} value={key}>{t('片段')} · {t(label)}</option>)}{params && <option value="combination">{t('组合（保存已分栏内容）')}</option>}</select>}
     {category && category !== 'combination' && library?.directories && <PromptLibraryDirectoryPicker state={library.directories} selectedIds={directoryIds} onChange={setDirectoryIds} disabled={busy} />}
     {category === 'combination' && !!params?.characters?.length && <select aria-label={t('保存哪个角色')} value={roleId} onChange={event => setRoleId(event.target.value)} className={TOOLBAR_FIELD_CLASS}><option value="">{t('请选择角色')}</option>{params.characters.map((role, index) => <option key={role.id} value={role.id}>{t('角色 {0}', [index + 1])}</option>)}</select>}
     {category !== 'combination' ? (
@@ -420,7 +443,7 @@ export function PromptLibrarySaveDialog({ text, field = {}, onClose, initialPara
           <PromptPurposePicker value={purposes} onChange={setPurposes} disabled={busy} />
         </div>
       </details>
-    ) : <label className="block text-sm">{t('文件夹')}<CollectionTagInput inlineSuggestions aria-label={t('自定义标签')} value={tags} suggestionLabel={category === 'combination' ? value => promptLibraryCategoryLabel(library?.categoryTree, value) : undefined} suggestions={category === 'combination' ? promptLibraryCategoryNames(library?.chains || [], [...(library?.categoryNames || []), ...(library?.categoryTree?.nodes.map(node => node.name) || [])]) : [...new Set((library?.chains || []).flatMap(chain => chain.tags || []))].sort()} onPick={setTags} onChange={event => setTags(event.target.value)} placeholder={t('选自定义角色名，或留空')} disabled={busy} className={TOOLBAR_FIELD_CLASS} /></label>}
+    ) : <label className="block text-sm">{t('文件夹')}<CollectionTagInput inlineSuggestions aria-label={t('文件夹')} value={tags} suggestionLabel={value => promptLibraryCategoryLabel(library?.categoryTree, value)} suggestions={promptLibraryCategoryNames(library?.chains || [], [...(library?.categoryNames || []), ...(library?.categoryTree?.nodes.map(node => node.name) || [])])} onPick={setTags} onChange={event => setTags(event.target.value)} placeholder={t('选择或输入文件夹名，或留空')} disabled={busy} className={TOOLBAR_FIELD_CLASS} /></label>}
     <p className="max-h-44 overflow-y-auto whitespace-pre-wrap break-words font-mono text-xs text-gray-500">{text}</p>
     {error && <p role="alert" className="text-sm text-red-600">{t(error)}</p>}
     <ToolbarButton tone="save" disabled={busy || !!library?.directoriesError || !!library?.reloadDirectories && !library.directories || !text.trim() && category !== 'combination'} onClick={() => void save()}>{t(busy ? '保存中…' : '保存')}</ToolbarButton>
