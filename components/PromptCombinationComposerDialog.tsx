@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Check, Folder, Layers, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Folder, ImagePlus, Layers, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import type { PromptChain } from '../types';
 import { getCustomChainTags } from '../services/chainTags';
 import { contentRead } from '../services/contentRoll';
@@ -46,6 +46,8 @@ export interface PromptCombinationComposerDialogProps {
   categoryNames?: string[];
   categoryLabel?: (name: string) => string;
   tagAssistEnabled?: boolean;
+  onReverseTag?: () => void;
+  appendRawText?: { text: string; token: number } | null;
   onSave: (data: Partial<PromptChain>, editingId?: string) => Promise<string | void>;
   onSaved?: (id?: string) => void;
   onClose: () => void;
@@ -71,6 +73,8 @@ export function PromptCombinationComposerDialog({
   categoryNames = [],
   categoryLabel,
   tagAssistEnabled = true,
+  onReverseTag,
+  appendRawText,
   onSave,
   onSaved,
   onClose,
@@ -94,6 +98,7 @@ export function PromptCombinationComposerDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pendingRef = useRef(false);
+  const lastAppendTokenRef = useRef<number | null>(null);
 
   const requestClose = () => {
     if (pendingRef.current) return false;
@@ -151,6 +156,17 @@ export function PromptCombinationComposerDialog({
     setRawNegative('');
     setShowRawNegative(false);
   }, [open, initialChain, initialMode, initialTags, directories]);
+
+  useEffect(() => {
+    if (!appendRawText || !appendRawText.text.trim() || lastAppendTokenRef.current === appendRawText.token) return;
+    lastAppendTokenRef.current = appendRawText.token;
+    setRawText(previous => {
+      const trimmed = previous.trim();
+      return trimmed ? `${trimmed}, ${appendRawText.text.trim()}` : appendRawText.text.trim();
+    });
+    setMode('raw');
+    setError('');
+  }, [appendRawText]);
 
   useEffect(() => {
     if (!open) return;
@@ -593,7 +609,20 @@ export function PromptCombinationComposerDialog({
         ) : (
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
             <div>
-              <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t('完整提示词')}</span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t('完整提示词')}</span>
+                {onReverseTag && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={onReverseTag}
+                    className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
+                  >
+                    <ImagePlus className="h-3.5 w-3.5" />
+                    <span>{t('图片反推')}</span>
+                  </button>
+                )}
+              </div>
               <TagAutocompleteTextarea
                 value={rawText}
                 onValueChange={value => { setRawText(value); setError(''); }}

@@ -1,4 +1,7 @@
 ## 2026-12-19
+- v1.289.33 极简化提示词库右侧顶栏与溢出菜单，将 AI 生成/提取/图片反推收纳进新建弹窗内（`components/ContentLibraryPage.tsx`、`components/PromptCaptureDialog.tsx`、`components/PromptCombinationComposerDialog.tsx`、`components/PromptLibraryBrowser.tsx`、`App.tsx`、`docs/PRODUCT_DECISIONS.md`）：
+  - **顶栏大扫除**：移除提示词库顶栏的 `🎲 搭配` 按钮（保留实验室抽词与外部触发弹窗）；主按钮统一按当前盘显示 `+ 新建片段` / `+ 新建组合`（空状态同步为「新建片段」）；桌面端 `⋮` 溢出菜单仅保留 `封面生成设置`（手机端外加 `多选`）。
+  - **新建辅助入口归位**：将 `AI 生成`、`AI 提取`、`图片反推` 移入「新建片段」弹窗内（组合弹窗整段模式同样提供 `图片反推`），其中 `图片反推` 改为把识别结果直接填入输入框供检查、选片段或组合后再保存，不再盲目直建「反推 Tag」条目。
 - v1.289.32 重构提示词库「组合」详情页排版（完整提示词 + 有序成分清单与原片段跳转），并新增手动片段拼装/编辑弹窗与收录直选片段/组合（`components/PromptLibraryCombinationDetail.tsx`、`components/PromptCombinationComposerDialog.tsx`、`components/PromptCaptureDialog.tsx`、`components/PromptLibraryBrowser.tsx`、`components/ContentLibraryPage.tsx`、`services/promptLibraryEntries.ts`、`App.tsx`、`docs/PRODUCT_DECISIONS.md`）：
   - **组合详情重排与成分可追溯**：新增 `PromptLibraryCombinationDetail` 对齐片段详情规范（原地改名、标题下 `📁 文件夹` 浮层胶囊与类型徽标，移除正文旧标签大框）；第一视点展示「完整提示词」及默认收起的逐词翻译 / AI 翻译，片段拼装组合在下方展示紧凑「组合成分」清单（5px 用途色点 + 栏位/目录路径 + 可点击直跳原片段的来源芯片，已删片段保留正文并温和标注，手动补充单独标记），整段摘录组合不显示空成分区。
   - **手动拼装 / 编辑组合与用户显式收录**：新增 `PromptCombinationComposerDialog` 支持「片段拼装」（左侧搜索/按夹勾选片段、右侧排序/微调/手动补充并实时预览完整提示词）与「整段提示词」双模式新建和原位编辑；`PromptCaptureDialog` 接入 `allowCombination` 由用户显式选择存为「片段」或「组合」（绝不自动猜测拆分），浏览组合大区时顶栏主按钮自动切为「新建组合」。

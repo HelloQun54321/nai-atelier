@@ -11,7 +11,7 @@ const normalizeInitialPurposes = (value: readonly PromptPurposeId[]): PromptPurp
   return PROMPT_PURPOSE_IDS.filter(id => normalized.has(id)) as PromptPurposeId[];
 };
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ClipboardPaste, X } from 'lucide-react';
+import { ChevronDown, ClipboardPaste, ImagePlus, Sparkles, WandSparkles, X } from 'lucide-react';
 import { t } from '../services/i18n';
 import { COLLECTED_PROMPT_CATEGORIES, prepareCollectedPrompt } from '../services/collectedPrompt';
 import { IconButton, ToolbarButton } from './DesignSystem';
@@ -22,7 +22,7 @@ import { inferPurposesFromDirectoryIds, LEGACY_PROMPT_LIBRARY_DIRECTORY_IDS, typ
 import { PromptLibraryDirectoryPicker } from './PromptLibraryDirectoryPicker';
 import { useConfirmDialog } from './ConfirmDialog';
 
-export function PromptCaptureDialog({ open, onClose, onSave, onSaved, initialText = '', initialName = '', initialCategory = '', initialTags = '', initialPurposes = [], editing = false, categoryDisabled = false, directories, initialDirectoryIds, directoriesError, reloadDirectories, allowCombination = false, combinationFolders = [], combinationFolderLabel }: {
+export function PromptCaptureDialog({ open, onClose, onSave, onSaved, initialText = '', initialName = '', initialCategory = '', initialTags = '', initialPurposes = [], editing = false, categoryDisabled = false, directories, initialDirectoryIds, directoriesError, reloadDirectories, allowCombination = false, combinationFolders = [], combinationFolderLabel, onOpenAiGenerate, onOpenAiExtract, onReverseTag, appendText }: {
   open: boolean; onClose: () => void; onSave: (text: string, name: string, category: string, tags: string[], directoryIds?: string[], purposes?: PromptPurposeId[]) => Promise<string | void>;
   onSaved?: (id?: string) => void;
   initialText?: string; initialName?: string; initialCategory?: string; initialTags?: string; initialPurposes?: PromptPurposeId[];
@@ -35,6 +35,10 @@ export function PromptCaptureDialog({ open, onClose, onSave, onSaved, initialTex
   allowCombination?: boolean;
   combinationFolders?: string[];
   combinationFolderLabel?: (tag: string) => string;
+  onOpenAiGenerate?: () => void;
+  onOpenAiExtract?: () => void;
+  onReverseTag?: () => void;
+  appendText?: { text: string; token: number } | null;
 }) {
   const resolveInitialDirs = (dirs?: string[], cat = '') =>
     dirs || (cat && cat in LEGACY_PROMPT_LIBRARY_DIRECTORY_IDS ? [LEGACY_PROMPT_LIBRARY_DIRECTORY_IDS[cat as keyof typeof LEGACY_PROMPT_LIBRARY_DIRECTORY_IDS]] : []);
@@ -55,6 +59,7 @@ export function PromptCaptureDialog({ open, onClose, onSave, onSaved, initialTex
   const saveCategory = categoryDisabled ? '' : isCombinationMode ? 'combination' : directories ? category ? 'general' : '' : category;
   const pending = useRef(false);
   const wasOpen = useRef(open);
+  const lastAppendTokenRef = useRef<number | null>(null);
   const lastInitial = useRef({ text: initialText, name: initialName, category: initialCategory, tags: initialTags, purposes: JSON.stringify(initialPurposes), directories: JSON.stringify(initialDirectoryIds) });
   const dialog = useModalA11y<HTMLDivElement>(open);
   const requestClose = () => {
@@ -81,6 +86,15 @@ export function PromptCaptureDialog({ open, onClose, onSave, onSaved, initialTex
     }
     lastInitial.current = next;
   }, [open]);
+  useEffect(() => {
+    if (!appendText || !appendText.text.trim() || lastAppendTokenRef.current === appendText.token) return;
+    lastAppendTokenRef.current = appendText.token;
+    setText(previous => {
+      const trimmed = previous.trim();
+      return trimmed ? `${trimmed}, ${appendText.text.trim()}` : appendText.text.trim();
+    });
+    setError('');
+  }, [appendText]);
   useEffect(() => {
     if (!open) return;
     dialog.current?.querySelector('textarea')?.focus();
@@ -134,12 +148,55 @@ export function PromptCaptureDialog({ open, onClose, onSave, onSaved, initialTex
     : inheritedPurposes.length
       ? `${t('跟随目录')}：${inheritedPurposes.map(id => t(promptPurposeLabel(id))).join('、')}`
       : t('未标记用途');
+  const dialogTitle = editing ? '编辑原文' : allowCombination ? (isCombinationMode ? '新建组合' : '新建片段') : '粘贴收录';
+  const hasCreateHelpers = Boolean(!editing && (onOpenAiGenerate || onOpenAiExtract || onReverseTag));
   return <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/40 p-3 backdrop-blur-sm">
-    <div ref={dialog} role="dialog" aria-modal="true" aria-label={t(editing ? '编辑原文' : '粘贴收录')}
+    <div ref={dialog} role="dialog" aria-modal="true" aria-label={t(dialogTitle)}
       className="content-library appearance-panel flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900">
-      <header className="flex shrink-0 items-center gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-700"><ClipboardPaste className="h-5 w-5 text-indigo-500" /><h2 className="flex-1 font-semibold">{t(editing ? '编辑原文' : '粘贴收录')}</h2><IconButton label="关闭" disabled={busy} onClick={requestClose}><X /></IconButton></header>
+      <header className="flex shrink-0 items-center gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-700"><ClipboardPaste className="h-5 w-5 text-indigo-500" /><h2 className="flex-1 font-semibold">{t(dialogTitle)}</h2><IconButton label="关闭" disabled={busy} onClick={requestClose}><X /></IconButton></header>
       <div className="min-h-0 space-y-4 overflow-y-auto p-4">
-      <label className="block text-sm">{t('提示词原文')}<textarea aria-label={t('提示词原文')} className={`${TOOLBAR_FIELD_CLASS} mt-2 min-h-48 resize-y font-mono!`} value={text} disabled={busy}
+      <div className="block text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label htmlFor="prompt-capture-textarea">{t('提示词原文')}</label>
+          {hasCreateHelpers && (
+            <div className="flex flex-wrap items-center gap-1">
+              {onOpenAiGenerate && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={onOpenAiGenerate}
+                  className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>{t('AI 生成')}</span>
+                </button>
+              )}
+              {onOpenAiExtract && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={onOpenAiExtract}
+                  className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
+                >
+                  <WandSparkles className="h-3.5 w-3.5" />
+                  <span>{t('AI 提取')}</span>
+                </button>
+              )}
+              {onReverseTag && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={onReverseTag}
+                  className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
+                >
+                  <ImagePlus className="h-3.5 w-3.5" />
+                  <span>{t('图片反推')}</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+        <textarea id="prompt-capture-textarea" aria-label={t('提示词原文')} className={`${TOOLBAR_FIELD_CLASS} mt-2 min-h-48 resize-y font-mono!`} value={text} disabled={busy}
         onChange={event => { setText(event.target.value); setError(''); }}
         onPaste={event => {
           // 整段粘贴保留 CRLF；textarea 的展示规范化不回写剪贴板原文。
@@ -147,7 +204,7 @@ export function PromptCaptureDialog({ open, onClose, onSave, onSaved, initialTex
           if (!text || (input.selectionStart === 0 && input.selectionEnd === input.value.length)) {
             event.preventDefault(); setText(event.clipboardData.getData('text/plain')); setError('');
           }
-        }} placeholder={t('在这里粘贴提示词，按原文保存')} /></label>
+        }} placeholder={t('在这里粘贴提示词，按原文保存')} /></div>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block text-sm">{t('名称（可选）')}<input aria-label={t('名称（可选）')} className={`${TOOLBAR_FIELD_CLASS} mt-2`} value={name} maxLength={200} disabled={busy} onChange={event => setName(event.target.value)} /></label>
         <label className="block text-sm">{t('分类')}<select aria-label={t('分类')} className={`${TOOLBAR_FIELD_CLASS} mt-2`} value={isCombinationMode ? 'combination' : directories ? category ? 'fragment' : '' : saveCategory} disabled={busy || categoryDisabled || !!directoriesError} onChange={event => setCategory(event.target.value)}>

@@ -1,6 +1,6 @@
 import { t, useLanguage } from '../services/i18n';
 import React, { Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { ClipboardPaste, Dice5, Image as ImageIcon, ImagePlus, Layers, ListChecks, Plus, Sparkles, WandSparkles, X } from 'lucide-react';
+import { ClipboardPaste, Dice5, Image as ImageIcon, ImagePlus, ListChecks, Plus, Sparkles, X } from 'lucide-react';
 import { IconButton, PageSpinner, ToolbarButton, WorkspaceChrome, WorkspaceToolbar } from './DesignSystem';
 import { ToolbarOverflowMenu } from './ToolbarOverflowMenu';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
@@ -22,6 +22,8 @@ export interface ContentLibraryBrowseActions {
   onCapture?: () => void;
   onGenerate?: () => void;
   onReverse?: () => void;
+  onReverseForComposer?: () => void;
+  composerReverseText?: { text: string; token: number } | null;
   onSelectingChange: (selecting: boolean) => void;
   onScopeChange: (scope: 'items' | 'saved') => void;
   onActiveDirectoryIdsChange: (directoryIds: string[]) => void;
@@ -120,7 +122,9 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
   const [captureOpen, setCaptureOpen] = useState(false);
   const [generateOpen, setGenerateOpen] = useState(false);
   const [extractOpen, setExtractOpen] = useState(false);
-  const [reverseOpen, setReverseOpen] = useState(false);
+  const [reverseTarget, setReverseTarget] = useState<'capture' | 'composer' | 'direct' | null>(null);
+  const [captureReverseText, setCaptureReverseText] = useState<{ text: string; token: number } | null>(null);
+  const [composerReverseText, setComposerReverseText] = useState<{ text: string; token: number } | null>(null);
   const [captured, setCaptured] = useState<{ id?: string } | null>(null);
   const [selecting, setSelecting] = useState(false);
   const [activeScope, setActiveScope] = useState<'items' | 'saved'>('items');
@@ -174,7 +178,9 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
     onExtract: onExtractSave ? () => setExtractOpen(true) : undefined,
     onCapture: onCapture ? () => setCaptureOpen(true) : undefined,
     onGenerate: onGenerateCreate ? () => setGenerateOpen(true) : undefined,
-    onReverse: onCapture ? () => setReverseOpen(true) : undefined,
+    onReverse: onCapture ? () => setReverseTarget('capture') : undefined,
+    onReverseForComposer: onCapture ? () => setReverseTarget('composer') : undefined,
+    composerReverseText,
     onSelectingChange: setSelecting,
     onScopeChange: setActiveScope,
     onActiveDirectoryIdsChange: setActiveDirectoryIds,
@@ -189,13 +195,10 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
 
   const showComposeAsPrimary = activeScope === 'saved' && hasCombinationComposerOpener;
 
+  // 顶栏「更多」保持极致克制：仅留低频设置（桌面只放封面生成设置，手机外加多选）；
+  // AI 生成 / AI 提取 / 图片反推均收纳到新建弹窗内部。
   const browseOverflowItems: ToolbarOverflowItem[] = [
     ...(mobile && hasSelectionStarter && !selecting ? [{ label: '多选', icon: <ListChecks />, onClick: () => selectionStarterRef.current?.(), disabled: !canStartSelection }] : []),
-    ...(!showComposeAsPrimary && hasCombinationComposerOpener ? [{ label: '新建组合', icon: <Layers />, onClick: () => combinationComposerOpenerRef.current?.() }] : []),
-    ...(showComposeAsPrimary && onCapture ? [{ label: '粘贴收录', icon: <ClipboardPaste />, onClick: () => setCaptureOpen(true) }] : []),
-    ...(onGenerateCreate ? [{ label: 'AI 生成片段', icon: <Sparkles />, onClick: () => setGenerateOpen(true) }] : []),
-    ...(onExtractSave ? [{ label: 'AI 提取分类', icon: <WandSparkles />, onClick: () => setExtractOpen(true) }] : []),
-    ...(onCapture ? [{ label: '图片反推 Tag', icon: <ImagePlus />, onClick: () => setReverseOpen(true) }] : []),
     ...(hasCoverSettingsOpener ? [{ label: '封面生成设置', icon: <ImageIcon />, onClick: () => coverSettingsOpenerRef.current?.() }] : []),
   ];
 
@@ -220,15 +223,14 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
         </div>}
         <div ref={setToolbarSlot} className={`content-library-tools flex min-w-0 flex-1 items-center gap-2 ${browse ? '!order-none !basis-0 !gap-2' : ''}`} />
         {browse ? (<>
-          <ToolbarButton className="mobile-touch !px-2.5 md:!px-3" onClick={() => onRollOpenChange(true)} aria-label={t(rollLabel)} title={t(rollLabel)} aria-haspopup="dialog"><Dice5 /><span className="toolbar-responsive-label hidden xl:inline">{t(rollLabel)}</span></ToolbarButton>
           {showComposeAsPrimary ? (
             <ToolbarButton tone="primary" className="mobile-touch !px-2.5 md:!px-3" onClick={() => combinationComposerOpenerRef.current?.()} aria-label={t('新建组合')} title={t('新建组合')} aria-haspopup="dialog"><Plus /><span className="toolbar-responsive-label hidden xl:inline">{t('新建组合')}</span></ToolbarButton>
           ) : onCapture ? (
-            <ToolbarButton tone="primary" className="mobile-touch !px-2.5 md:!px-3" onClick={() => setCaptureOpen(true)} aria-label={t('粘贴收录')} title={t('粘贴收录')} aria-haspopup="dialog"><Plus /><span className="toolbar-responsive-label hidden xl:inline">{t('粘贴收录')}</span></ToolbarButton>
+            <ToolbarButton tone="primary" className="mobile-touch !px-2.5 md:!px-3" onClick={() => setCaptureOpen(true)} aria-label={t('新建片段')} title={t('新建片段')} aria-haspopup="dialog"><Plus /><span className="toolbar-responsive-label hidden xl:inline">{t('新建片段')}</span></ToolbarButton>
           ) : null}
-          <ToolbarOverflowMenu items={browseOverflowItems} />
+          {browseOverflowItems.length > 0 && <ToolbarOverflowMenu items={browseOverflowItems} />}
         </>) : <>
-          {onCapture && <ToolbarButton onClick={() => setReverseOpen(true)} aria-label={t('图片反推 Tag')} title={t('从图片反推 Tag 并新建条目')} aria-haspopup="dialog"><ImagePlus /><span className="hidden sm:inline">{t('图片反推')}</span></ToolbarButton>}
+          {onCapture && <ToolbarButton onClick={() => setReverseTarget('direct')} aria-label={t('图片反推 Tag')} title={t('从图片反推 Tag 并新建条目')} aria-haspopup="dialog"><ImagePlus /><span className="hidden sm:inline">{t('图片反推')}</span></ToolbarButton>}
           {onExtractSave && <ToolbarButton onClick={() => setExtractOpen(true)} aria-label={t('AI 提取分类')} aria-haspopup="dialog"><Sparkles /><span className="hidden sm:inline">{t('AI 提取分类')}</span></ToolbarButton>}
           {onCapture && <ToolbarButton onClick={() => setCaptureOpen(true)} aria-label={t('粘贴收录')} aria-haspopup="dialog"><ClipboardPaste /><span className="hidden sm:inline">{t('粘贴收录')}</span></ToolbarButton>}
           <ToolbarButton tone="primary" className="content-library-roll-action mobile-touch !h-11 !w-11 !gap-0 !px-0 md:!h-10 md:!w-auto md:!gap-2 md:!px-3" onClick={() => onRollOpenChange(true)} aria-label={t(rollLabel)} title={t(rollLabel)} aria-haspopup="dialog"><Dice5 /><span className="hidden md:inline">{t(rollLabel)}</span></ToolbarButton>
@@ -241,18 +243,46 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
       {saved && pane('saved', () => saved(section === 'saved' ? toolbarSlot : null))}</>}
     </div>
     {rollMounted && <ImagePreviewPortal><RollDialog title={rollLabel} open={active && rollOpen} onClose={() => onRollOpenChange(false)}>{roll}</RollDialog></ImagePreviewPortal>}
-    {onCapture && <ImagePreviewPortal><PromptCaptureDialog directories={directories} allowCombination combinationFolders={combinationFolders} initialCategory={activeScope === 'saved' ? 'combination' : 'general'} initialDirectoryIds={activeDirectoryIds} open={active && captureOpen} onClose={() => setCaptureOpen(false)} onSave={onCapture} onSaved={id => { setCaptured({ id }); onCaptureSaved?.(id); }} /></ImagePreviewPortal>}
+    {onCapture && (
+      <ImagePreviewPortal>
+        <PromptCaptureDialog
+          directories={directories}
+          allowCombination={Boolean(browse)}
+          combinationFolders={combinationFolders}
+          initialCategory={browse && activeScope === 'saved' ? 'combination' : 'general'}
+          initialDirectoryIds={activeDirectoryIds}
+          open={active && captureOpen}
+          onClose={() => setCaptureOpen(false)}
+          onSave={onCapture}
+          onSaved={id => { setCaptured({ id }); onCaptureSaved?.(id); }}
+          onOpenAiGenerate={browse && onGenerateCreate ? () => { setCaptureOpen(false); setGenerateOpen(true); } : undefined}
+          onOpenAiExtract={browse && onExtractSave ? () => { setCaptureOpen(false); setExtractOpen(true); } : undefined}
+          onReverseTag={browse ? () => setReverseTarget('capture') : undefined}
+          appendText={captureReverseText}
+        />
+      </ImagePreviewPortal>
+    )}
     {onGenerateCreate && <PromptLibraryGenerateDialog open={active && generateOpen} onClose={() => setGenerateOpen(false)} onCreate={onGenerateCreate} onSaved={onGenerateSaved} directories={directories} initialDirectoryIds={activeDirectoryIds} notify={notify ?? (() => {})} />}
     {onExtractSave && <ImagePreviewPortal><PromptExtractDialog directories={directories} open={active && extractOpen} onClose={() => setExtractOpen(false)} notify={notify ?? (() => {})} onSave={onExtractSave} /></ImagePreviewPortal>}
-    {onCapture && reverseOpen && <ImagePreviewPortal><ImageTaggerPanel
+    {onCapture && reverseTarget !== null && <ImagePreviewPortal><ImageTaggerPanel
       contextual
       open
       hideSendToLab
-      onClose={() => setReverseOpen(false)}
+      onClose={() => setReverseTarget(null)}
       notify={notify ?? (() => {})}
-      actionLabel={t('用 {count} 个 Tag 新建条目')}
+      actionLabel={reverseTarget === 'direct' ? t('用 {count} 个 Tag 新建条目') : t('填入 {count} 个 Tag')}
       onInsert={tags => {
-        setReverseOpen(false);
+        const target = reverseTarget;
+        setReverseTarget(null);
+        if (target === 'capture') {
+          setCaptureReverseText({ text: tags, token: Date.now() });
+          setCaptureOpen(true);
+          return;
+        }
+        if (target === 'composer') {
+          setComposerReverseText({ text: tags, token: Date.now() });
+          return;
+        }
         void onCapture(tags, t('反推 Tag'), 'general', undefined, activeDirectoryIds, []);
       }}
     /></ImagePreviewPortal>}

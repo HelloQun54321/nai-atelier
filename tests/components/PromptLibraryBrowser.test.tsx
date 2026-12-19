@@ -317,7 +317,7 @@ it('空库展示带图标的空状态与「粘贴收录」主操作按钮', () =
   const onCapture = vi.fn();
   render(<Harness chains={[]} onCapture={onCapture} />);
   expect(screen.getByText('提示词库还是空的')).toBeTruthy();
-  const btn = screen.getByRole('button', { name: '粘贴收录' });
+  const btn = screen.getByRole('button', { name: '新建片段' });
   expect(btn.getAttribute('data-tone')).toBe('primary');
   fireEvent.click(btn);
   expect(onCapture).toHaveBeenCalledOnce();

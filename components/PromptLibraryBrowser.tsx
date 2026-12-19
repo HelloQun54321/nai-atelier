@@ -116,6 +116,8 @@ export interface PromptLibraryBrowserProps extends PromptLibraryReadState {
   onUpdateTags?: (chain: PromptChain, tags: string[]) => Promise<void>;
   onRenameChain?: (chain: PromptChain, nextName: string) => Promise<void> | void;
   onSaveCombination?: (data: Partial<PromptChain>, editingId?: string) => Promise<string | void>;
+  onReverseForComposer?: () => void;
+  composerReverseText?: { text: string; token: number } | null;
   tagAssistEnabled?: boolean;
   onSelectingChange?: (selecting: boolean) => void;
   onScopeChange?: (scope: 'items' | 'saved') => void;
@@ -302,6 +304,8 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
   onUpdateTags,
   onRenameChain,
   onSaveCombination,
+  onReverseForComposer,
+  composerReverseText,
   tagAssistEnabled = true,
   onSelectingChange,
   onScopeChange,
@@ -1504,7 +1508,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
                 ) : !entries.length && onCapture ? (
                   <ToolbarButton tone="primary" onClick={onCapture}>
                     <Plus />
-                    <span>{t('粘贴收录')}</span>
+                    <span>{t('新建片段')}</span>
                   </ToolbarButton>
                 ) : undefined
               }
@@ -1547,6 +1551,8 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
           categoryNames={categoryNames}
           categoryLabel={categoryLabel}
           tagAssistEnabled={tagAssistEnabled}
+          onReverseTag={onReverseForComposer}
+          appendRawText={composerReverseText}
           onSave={onSaveCombination}
           onSaved={savedId => {
             if (savedId) setSelectedId(savedId);

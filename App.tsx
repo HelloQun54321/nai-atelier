@@ -2138,6 +2138,8 @@ const App = () => {
           browse={(toolbarSlot, actions) => <PromptLibraryBrowser chains={chains} {...chainReadState} selectionFocusEnabled={appearancePreferences.gallerySelectionFocus} tagAssistEnabled={appearancePreferences.tagAssistEnabled} toolbarSlot={toolbarSlot} notify={notify}
             onCapture={actions?.onCapture}
             onExtract={actions?.onExtract}
+            onReverseForComposer={actions?.onReverseForComposer}
+            composerReverseText={actions?.composerReverseText}
             onSelectingChange={actions?.onSelectingChange} onScopeChange={actions?.onScopeChange} onActiveDirectoryIdsChange={actions?.onActiveDirectoryIdsChange}
             registerCoverSettingsOpener={actions?.registerCoverSettingsOpener} registerSelectionStarter={actions?.registerSelectionStarter} registerCombinationComposerOpener={actions?.registerCombinationComposerOpener}
             directories={libraryDirectories} onCreateDirectory={openLibraryDirectories} onRenameDirectory={editLibraryDirectory} onDeleteDirectory={deleteLibraryDirectory} onMoveDirectory={moveLibraryDirectory} directoriesBusy={movingLibraryDirectory}
