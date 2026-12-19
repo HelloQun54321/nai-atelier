@@ -11,6 +11,7 @@ import { createCombinationData, createFragmentData } from '../../services/prompt
 import { prepareCollectedPrompt } from '../../services/collectedPrompt';
 import { longPress } from '../support/touchEvents';
 import { mockGalleryGeometry } from '../support/galleryGeometry';
+import { endSidebarTransition } from '../../services/sidebarTransition';
 const wrap = (ui: React.ReactNode) => <ConfirmDialogProvider>{ui}</ConfirmDialogProvider>;
 
 vi.mock('../../components/SmartImage', async importOriginal => ({ ...await importOriginal<typeof import('../../components/SmartImage')>(), SmartImage: ({ src, alt, className, containerClassName = 'relative h-full w-full overflow-hidden' }: { src: string; alt: string; className?: string; containerClassName?: string }) => <div className={containerClassName}><img src={src} alt={alt} className={className} /></div> }));
@@ -20,7 +21,7 @@ const entries = [
   { id: 'raw', ...prepareCollectedPrompt('night garden', '花园'), tags: ['晚间'] },
 ] as PromptChain[];
 beforeEach(() => localStorage.clear());
-afterEach(() => { cleanup(); delete document.documentElement.dataset.galleryFrostedCaption; });
+afterEach(() => { endSidebarTransition(); cleanup(); delete document.documentElement.dataset.galleryFrostedCaption; });
 const use = vi.fn(); const edit = vi.fn();
 
 it('条目读取状态：主浏览延迟和失败不显示空库，成功空库与缓存刷新分别展示', () => {
@@ -38,13 +39,29 @@ it('条目读取状态：主浏览延迟和失败不显示空库，成功空库�
   expect(screen.queryByText('加载中…')).toBeNull();
   view.rerender(page(entries, false, '读取提示词库失败')); expect(screen.getByRole('button', { name: '查看礼服' })).toBeTruthy();
 });
-const Harness = ({ chains = entries, notify = vi.fn(), ...props }: Partial<Pick<PromptLibraryBrowserProps, 'chains' | 'focusEntryId' | 'categoryNames' | 'categoryTree' | 'categoriesBusy' | 'onCreateCategory' | 'onUpdateCategory' | 'onDeleteCategory' | 'onMoveCombinationsToCategory' | 'directories' | 'onCreateDirectory' | 'onRenameDirectory' | 'onDeleteDirectory' | 'onMoveDirectory' | 'directoriesBusy' | 'onCapture' | 'onExtract' | 'categoryChange' | 'onUpdateTags' | 'onDelete' | 'onClearCover' | 'onBulkDelete' | 'onMoveEntriesToDirectory' | 'onBatchUpdateDirectories' | 'onBatchUpdateTags' | 'notify'>>) => {
+const Harness = ({ chains = entries, notify = vi.fn(), ...props }: Partial<Pick<PromptLibraryBrowserProps, 'chains' | 'focusEntryId' | 'renderEntryEditor' | 'categoryNames' | 'categoryTree' | 'categoriesBusy' | 'onCreateCategory' | 'onUpdateCategory' | 'onDeleteCategory' | 'onMoveCombinationsToCategory' | 'directories' | 'onCreateDirectory' | 'onRenameDirectory' | 'onDeleteDirectory' | 'onMoveDirectory' | 'directoriesBusy' | 'onCapture' | 'onExtract' | 'categoryChange' | 'onUpdateTags' | 'onDelete' | 'onClearCover' | 'onBulkDelete' | 'onMoveEntriesToDirectory' | 'onBatchUpdateDirectories' | 'onBatchUpdateTags' | 'notify'>>) => {
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   return wrap(<><div ref={setSlot} data-toolbar-caption-host /><PromptLibraryBrowser {...props} chains={chains} toolbarSlot={slot} onUse={use} onOpen={edit} notify={notify} /></>);
 };
-const scopeTab = (label: '片段' | '组合') => within(screen.getByRole('tablist', { name: '提示词库分区' })).getByRole('tab', { name: label });
-const currentScope = () => scopeTab('组合').getAttribute('aria-selected') === 'true' ? 'saved' : 'items';
-const switchScope = (scope: 'items' | 'saved') => fireEvent.click(scopeTab(scope === 'saved' ? '组合' : '片段'));
+const ensureNavOpen = () => {
+  const expand = screen.queryByRole('button', { name: '展开文件夹' });
+  if (expand) fireEvent.click(expand);
+  return screen.getByRole('complementary', { name: '提示词文件夹导航' });
+};
+const driveSection = (scope: 'items' | 'saved') => within(ensureNavOpen()).getByRole('region', { name: scope === 'items' ? '片段' : '组合' });
+const currentScope = () => {
+  const nav = document.querySelector('[data-directory-selected]');
+  const val = nav?.getAttribute('data-directory-selected') || '';
+  if (val.startsWith('saved:')) return 'saved';
+  if (val.startsWith('items:')) return 'items';
+  return screen.getByRole('button', { name: /展开文件夹|收起文件夹/ }).title.includes('组合') ? 'saved' : 'items';
+};
+const switchScope = (scope: 'items' | 'saved') => {
+  const wasCollapsed = Boolean(screen.queryByRole('button', { name: '展开文件夹' }));
+  const section = driveSection(scope);
+  fireEvent.click(within(section).getByRole('button', { name: scope === 'items' ? '片段 / 全部' : '组合 / 全部' }));
+  if (wasCollapsed) fireEvent.click(screen.getByRole('button', { name: '收起文件夹' }));
+};
 const customCharacter = (id: string, name: string) => ({ id, type: 'character', name, tags: [] } as unknown as PromptChain);
 const categoryCombo = (id: string, name: string, tags: string[], prompt = 'night garden') => ({ id, ...createCombinationData(name, { scene: { kind: 'scene', text: prompt, filled: true } }, tags) }) as PromptChain;
 
@@ -61,11 +78,11 @@ it('已选详情遇到主动搜索从顶部显示，旧作品锚点不抢回位�
   expect(screen.getByRole('complementary', { name: '礼服' })).toBeTruthy();
 });
 
-it('默认片段，只保留片段组合两项，旧原文在片段页可见，切范围保留查询并正确取用', () => {
+it('默认片段，顶栏移除分区切换与范围下拉，统一双盘抽屉切范围保留查询并正确取用', () => {
   const combo = { id: 'combo', ...createCombinationData('夜间组合', { scene: { kind: 'scene', filled: true, text: 'night sky' } }) } as PromptChain;
   render(<Harness chains={[...entries, combo]} />);
   expect(currentScope()).toBe('items');
-  expect(within(screen.getByRole('tablist', { name: '提示词库分区' })).getAllByRole('tab').map(tab => tab.textContent)).toEqual(['片段', '组合']);
+  expect(screen.queryByRole('tablist', { name: '提示词库分区' })).toBeNull();
   expect(screen.queryByRole('combobox', { name: '提示词库范围' })).toBeNull();
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'night' } });
   expect(document.querySelectorAll('[data-prompt-library-entry]')).toHaveLength(2);
@@ -363,7 +380,7 @@ it('主浏览片段目录拖动接入持久化回调，保存期间禁用拖动�
   fireEvent.dragOver(target, { dataTransfer });
   fireEvent.drop(target, { dataTransfer });
   expect(move).toHaveBeenCalledWith('person-appearance', 'environment-scene');
-  expect(screen.getByRole('button', { name: '全部' }).getAttribute('aria-current')).toBe('page');
+  expect(within(driveSection('items')).getByRole('button', { name: '片段 / 全部' }).getAttribute('aria-current')).toBe('page');
   expect(JSON.stringify(entries)).toBe(before);
   view.rerender(<Harness onMoveDirectory={move} directoriesBusy />);
   expect(screen.getByRole('button', { name: '人物' }).getAttribute('draggable')).not.toBe('true');
@@ -462,18 +479,20 @@ it('目录独立于筛选，收展保留搜索、标签、详情和同一列表�
   expect(within(screen.getByRole('group', { name: '封面' })).getByRole('button', { name: '无封面' }).getAttribute('aria-pressed')).toBe('true');
 });
 
-it('范围往返保留目录选择，组合不套目录限制，手机使用紧凑选择框', () => {
+it('双盘往返保留目录选择，组合不套目录限制，手机使用紧凑选择框', () => {
   const combo = { id: 'combo', ...createCombinationData('夜间组合', { scene: { kind: 'scene', filled: true, text: 'night sky' } }) } as PromptChain;
   render(<Harness chains={[...entries, combo]} />);
   fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
   const trigger = screen.getByRole('button', { name: '选择文件夹' });
   expect(trigger.classList.contains('md:hidden')).toBe(true);
-  pickDirectoryOption('选择文件夹', 'person-wardrobe');
-  switchScope('saved');
+  pickDirectoryOption('选择文件夹', 'items:person-wardrobe');
+  fireEvent.click(within(driveSection('saved')).getByRole('button', { name: '组合 / 全部' }));
   expect(document.querySelector('[data-prompt-library-entry="combo"]')).toBeTruthy();
-  expect(screen.queryByRole('complementary', { name: '提示词文件夹导航' })).toBeNull();
-  switchScope('items');
-  expect(directoryPickerValue('选择文件夹')).toBe('person-wardrobe');
+  expect(screen.getByRole('button', { name: '收起文件夹' }).textContent).toBe('组合');
+  expect(within(driveSection('items')).getByRole('button', { name: '服饰' }).getAttribute('aria-current')).toBeNull();
+  expect(within(driveSection('saved')).getByRole('button', { name: '组合 / 全部' }).getAttribute('aria-current')).toBe('page');
+  fireEvent.click(within(driveSection('items')).getByRole('button', { name: '服饰' }));
+  expect(directoryPickerValue('选择文件夹')).toBe('items:person-wardrobe');
   expect(screen.getByRole('button', { name: '收起文件夹' }).title).toContain('服饰');
   expect(screen.getByRole('button', { name: '筛选' }).textContent).not.toContain('服饰');
 });
@@ -484,7 +503,7 @@ it('展开偏好跨重挂载保留，旧多目录偏好在新点选前不被改�
   const view = render(<Harness />);
   fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
   expect(localStorage.getItem('nai-prompt-library-browse')).toBe(JSON.stringify(preference));
-  expect(directoryPickerValue('选择文件夹')).toBe('#selected');
+  expect(directoryPickerValue('选择文件夹')).toBe('items:#selected');
   view.unmount(); render(<Harness />);
   expect(screen.getByRole('button', { name: '收起文件夹' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '服饰' }));
@@ -513,34 +532,25 @@ it('组合分类与详情标签候选只列「角色」，筛选手填标签不�
   expect(document.querySelector('[data-prompt-library-entry="empty-char"]')).toBeTruthy();
 });
 
-it.each([390, 1280])('宽度%d组合范围无目录管理，片段范围保留新建文件夹', width => {
+it.each([390, 1280])('宽度%d组合盘无管理回调时不渲染组合新建按钮，片段盘保留新建文件夹', width => {
   const originalWidth = window.innerWidth;
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
   const create = vi.fn();
   const view = render(<Harness chains={[...entries, customCharacter('empty', '空角色')]} onCreateDirectory={create} />);
   try {
+    fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
     if (width < 768) {
-      fireEvent.click(screen.getByRole('button', { name: '筛选' }));
-      fireEvent.change(screen.getByRole('combobox', { name: '提示词库范围' }), { target: { value: 'saved' } });
+      pickDirectoryOption('选择文件夹', 'saved:*');
+      expect(within(driveSection('saved')).queryByRole('button', { name: '新建文件夹' })).toBeNull();
+      pickDirectoryOption('选择文件夹', 'items:*');
     } else {
-      switchScope('saved');
-      fireEvent.click(screen.getByRole('button', { name: '筛选' }));
+      const savedSection = driveSection('saved');
+      expect(within(savedSection).queryByRole('button', { name: '新建文件夹' })).toBeNull();
+      fireEvent.click(within(driveSection('items')).getByRole('button', { name: '新建文件夹' }));
+      expect(create).toHaveBeenCalledWith(null);
     }
-    expect(screen.queryByRole('button', { name: '管理分类' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '筛选' }));
-    fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
-    expect(screen.queryByRole('button', { name: '新建文件夹' })).toBeNull();
-    if (width < 768) {
-      fireEvent.click(screen.getByRole('button', { name: '筛选' }));
-      fireEvent.change(screen.getByRole('combobox', { name: '提示词库范围' }), { target: { value: 'items' } });
-      fireEvent.click(screen.getByRole('button', { name: '筛选' }));
-    } else {
-      switchScope('items');
-    }
-    fireEvent.click(screen.getByRole('button', { name: '收起文件夹' }));
-    fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
-    fireEvent.click(screen.getByRole('button', { name: '新建文件夹' }));
-    expect(create).toHaveBeenCalledWith(null);
+    expect(screen.queryByRole('button', { name: '管理分类' })).toBeNull();
   } finally { view.unmount(); Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth }); }
 });
 
@@ -695,7 +705,7 @@ it('空封面正文长按只显露辅助动作，不误开详情或使用，键�
   } finally { vi.useRealTimers(); vi.unstubAllGlobals(); }
 });
 
-it('320手机顶栏保留文件夹搜索筛选，范围收进筛选且不再重复 AI 提取分类', () => {
+it('320手机顶栏保留文件夹搜索筛选，范围切换移入统一文件夹抽屉且不再重复 AI 提取分类', () => {
   const originalWidth = window.innerWidth, originalMatchMedia = window.matchMedia, originalState = window.history.state;
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 320 });
   window.matchMedia = vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() } as unknown as MediaQueryList));
@@ -703,18 +713,21 @@ it('320手机顶栏保留文件夹搜索筛选，范围收进筛选且不再重�
   const view = render(<Harness onExtract={extract} />);
   try {
     expect(screen.getByRole('button', { name: '展开文件夹' })).toBeTruthy();
+    expect(screen.queryByRole('tablist', { name: '提示词库分区' })).toBeNull();
     expect(screen.queryByRole('combobox', { name: '提示词库范围' })).toBeNull();
     const search = screen.getByRole('searchbox');
     expect(search.classList.contains('max-[360px]:!pl-2')).toBe(true);
     expect(search.parentElement?.classList.contains('max-[360px]:[&>svg]:hidden')).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: '筛选' }));
-    fireEvent.change(screen.getByRole('combobox', { name: '提示词库范围' }), { target: { value: 'saved' } });
+    expect(screen.queryByRole('combobox', { name: '提示词库范围' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'AI 提取分类' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '封面生成设置' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '筛选' }));
+    fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
+    pickDirectoryOption('选择文件夹', 'saved:*');
     expect(document.querySelector('[data-prompt-library-entry="raw"]')).toBeNull();
     expect(document.querySelector('[data-prompt-library-entry="dress"]')).toBeNull();
     expect(document.querySelector('[data-toolbar-count-badge]')).toBeTruthy();
-    expect(Array.from((screen.getByRole('combobox', { name: '提示词库范围' }) as HTMLSelectElement).options).map(option => option.value)).toEqual(['items', 'saved']);
-    expect(screen.queryByRole('button', { name: 'AI 提取分类' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '封面生成设置' })).toBeNull();
   } finally { view.unmount(); Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth }); window.matchMedia = originalMatchMedia; window.history.replaceState(originalState, ''); }
 });
 
@@ -724,14 +737,14 @@ it('目录全部仅统计和展示片段，排除组合原文与风格串角色'
   const character = { id: 'character', name: '角色配方', type: 'character', basePrompt: '1girl' } as unknown as PromptChain;
   render(<Harness chains={[...entries, combo, style, character]} />);
   fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
-  const nav = screen.getByRole('complementary', { name: '提示词文件夹导航' });
-  expect(within(nav).getByRole('button', { name: '全部' }).textContent).toBe('全部2');
-  expect(within(nav).getByRole('button', { name: '未归类' }).textContent).toBe('未归类1');
-  fireEvent.click(within(nav).getByRole('button', { name: '服饰' }));
+  const items = driveSection('items');
+  expect(within(items).getByRole('button', { name: '片段 / 全部' }).textContent).toBe('全部2');
+  expect(within(items).getByRole('button', { name: '片段 / 未归类' }).textContent).toBe('未归类1');
+  fireEvent.click(within(items).getByRole('button', { name: '服饰' }));
   expect(document.querySelectorAll('[data-prompt-library-entry]')).toHaveLength(1);
-  fireEvent.click(within(nav).getByRole('button', { name: '未归类' }));
+  fireEvent.click(within(items).getByRole('button', { name: '片段 / 未归类' }));
   expect(document.querySelector('[data-prompt-library-entry="raw"]')).not.toBeNull();
-  fireEvent.click(within(nav).getByRole('button', { name: '全部' }));
+  fireEvent.click(within(items).getByRole('button', { name: '片段 / 全部' }));
   expect(currentScope()).toBe('items');
   expect(document.querySelectorAll('[data-prompt-library-entry]')).toHaveLength(2);
 });
@@ -745,17 +758,24 @@ it.each(['all', 'originals'])('旧范围%s只读回落片段，旧原文条目�
   expect(localStorage.getItem('nai-prompt-library-browse')).toBe(memory); expect(JSON.stringify(entries)).toBe(before);
 });
 
-it('宽桌面只有两个范围tab，键盘往返与Home End遵循两项顺序', () => {
-  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 800, height: 40, top: 0, left: 0, right: 800, bottom: 40, x: 0, y: 0, toJSON: () => ({}) });
-  try {
-    render(<Harness />);
-    const tabs = within(screen.getByRole('tablist', { name: '提示词库分区' })).getAllByRole('tab');
-    expect(tabs.map(tab => tab.textContent)).toEqual(['片段', '组合']);
-    fireEvent.keyDown(tabs[0], { key: 'ArrowRight' }); expect(tabs[1].getAttribute('aria-selected')).toBe('true');
-    fireEvent.keyDown(tabs[1], { key: 'ArrowRight' }); expect(tabs[0].getAttribute('aria-selected')).toBe('true');
-    fireEvent.keyDown(tabs[0], { key: 'End' }); expect(tabs[1].getAttribute('aria-selected')).toBe('true');
-    fireEvent.keyDown(tabs[1], { key: 'Home' }); expect(tabs[0].getAttribute('aria-selected')).toBe('true');
-  } finally { rect.mockRestore(); }
+it('统一双盘抽屉支持独立折叠与展开，并保持单盘单一高亮态', () => {
+  const combo = categoryCombo('combo', '测试组合', ['角色']);
+  render(<Harness chains={[...entries, combo]} />);
+  fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
+  const items = driveSection('items');
+  const saved = driveSection('saved');
+  expect(within(items).getByRole('button', { name: '片段 / 全部' }).getAttribute('aria-current')).toBe('page');
+  expect(within(saved).getByRole('button', { name: '组合 / 全部' }).getAttribute('aria-current')).toBeNull();
+  fireEvent.click(within(saved).getByRole('button', { name: '文件夹「角色」' }));
+  expect(within(items).getByRole('button', { name: '片段 / 全部' }).getAttribute('aria-current')).toBeNull();
+  expect(within(saved).getByRole('button', { name: '文件夹「角色」' }).getAttribute('aria-current')).toBe('page');
+  expect(screen.getByRole('button', { name: '收起文件夹' }).textContent).toBe('角色');
+  fireEvent.click(within(items).getByRole('button', { name: '收起「片段」' }));
+  expect(within(items).queryByRole('button', { name: '片段 / 全部' })).toBeNull();
+  expect(within(saved).getByRole('button', { name: '文件夹「角色」' })).toBeTruthy();
+  fireEvent.click(within(items).getByRole('button', { name: '片段' }));
+  expect(within(items).getByRole('button', { name: '片段 / 全部' }).getAttribute('aria-current')).toBe('page');
+  expect(screen.getByRole('button', { name: '收起文件夹' }).textContent).toBe('片段');
 });
 
 it('定位原文可独立打开详情并继续编辑取用，定位组合切到组合范围', () => {
@@ -783,9 +803,9 @@ it('组合「角色」夹计入真实组合与自定义角色投影，未归类�
   render(<Harness chains={chains} />);
   switchScope('saved');
   fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
-  const nav = screen.getByRole('complementary', { name: '组合文件夹导航' });
-  expect(within(nav).getByRole('button', { name: '全部' }).textContent).toBe('全部5');
-  expect(within(nav).getByRole('button', { name: '未归类' }).textContent).toBe('未归类2');
+  const nav = driveSection('saved');
+  expect(within(nav).getByRole('button', { name: '组合 / 全部' }).textContent).toBe('全部5');
+  expect(within(nav).getByRole('button', { name: '组合 / 未归类' }).textContent).toBe('未归类2');
   expect(within(nav).getByRole('button', { name: '文件夹「角色」' }).textContent).toBe('角色3');
   for (const name of ['夜景', '空角色', 'Qun', '待实测', '__内部__', 'Pixiv']) expect(within(nav).queryByRole('button', { name: '文件夹「' + name + '」' })).toBeNull();
   fireEvent.click(within(nav).getByRole('button', { name: '文件夹「角色」' }));
@@ -793,7 +813,7 @@ it('组合「角色」夹计入真实组合与自定义角色投影，未归类�
   expect(document.querySelector('[data-prompt-library-entry="qun"]')).toBeTruthy();
   expect(document.querySelector('[data-prompt-library-entry="empty-char"]')).toBeTruthy();
   expect(document.querySelector('[data-prompt-library-entry="loose"]')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: '未归类' }));
+  fireEvent.click(within(nav).getByRole('button', { name: '组合 / 未归类' }));
   expect(document.querySelector('[data-prompt-library-entry="empty-combo"]')).toBeTruthy();
   expect(document.querySelector('[data-prompt-library-entry="loose"]')).toBeTruthy();
   expect(document.querySelector('[data-prompt-library-entry="qun"]')).toBeNull();
@@ -807,19 +827,19 @@ it('片段与组合共享侧栏展开偏好，分别保留文件夹与筛选状�
   fireEvent.click(screen.getByRole('button', { name: '筛选' })); expect(screen.queryByRole('button', { name: '角色' })).toBeNull();
   fireEvent.click(within(screen.getByRole('group', { name: '封面' })).getByRole('button', { name: '无封面' })); fireEvent.click(screen.getByRole('button', { name: '筛选 1' }));
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'night' } });
-  switchScope('saved');
-  expect(screen.getByRole('complementary', { name: '组合文件夹导航' })).toBeTruthy();
+  fireEvent.click(within(driveSection('saved')).getByRole('button', { name: '组合 / 全部' }));
   expect(screen.getByRole('button', { name: '收起文件夹' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '文件夹「角色」' }));
   fireEvent.click(screen.getByRole('button', { name: '筛选 1' })); fireEvent.click(screen.getByRole('button', { name: '角色' })); fireEvent.click(screen.getByRole('button', { name: '筛选 2' }));
   fireEvent.click(screen.getByRole('button', { name: '收起文件夹' }));
-  switchScope('items'); expect(screen.queryByRole('complementary', { name: '提示词文件夹导航' })).toBeNull();
+  expect(screen.queryByRole('complementary', { name: '提示词文件夹导航' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
-  expect(screen.getByRole('button', { name: '服饰' }).getAttribute('aria-current')).toBe('page');
+  fireEvent.click(within(driveSection('items')).getByRole('button', { name: '服饰' }));
+  expect(within(driveSection('items')).getByRole('button', { name: '服饰' }).getAttribute('aria-current')).toBe('page');
   fireEvent.click(screen.getByRole('button', { name: '筛选 1' })); expect(within(screen.getByRole('group', { name: '封面' })).getByRole('button', { name: '无封面' }).getAttribute('aria-pressed')).toBe('true'); fireEvent.click(screen.getByRole('button', { name: '筛选 1' }));
-  switchScope('saved'); expect(screen.getByRole('complementary', { name: '组合文件夹导航' })).toBeTruthy();
+  fireEvent.click(within(driveSection('saved')).getByRole('button', { name: '文件夹「角色」' }));
   expect((screen.getByRole('searchbox') as HTMLInputElement).value).toBe('night');
-  expect(screen.getByRole('button', { name: '文件夹「角色」' }).getAttribute('aria-current')).toBe('page');
+  expect(within(driveSection('saved')).getByRole('button', { name: '文件夹「角色」' }).getAttribute('aria-current')).toBe('page');
   fireEvent.click(screen.getByRole('button', { name: '筛选 2' })); expect(screen.getByRole('button', { name: '角色' }).getAttribute('aria-pressed')).toBe('true');
 });
 
@@ -847,20 +867,19 @@ it('手机组合分类选择器只有「角色」根，未归类与全部语义�
   const empty = categoryCombo('empty', '真正未归类组合', []);
   const view = render(<Harness chains={[...entries, qun, tagged, empty]} />);
   try {
-    fireEvent.click(screen.getByRole('button', { name: '筛选' })); fireEvent.change(screen.getByRole('combobox', { name: '提示词库范围' }), { target: { value: 'saved' } }); fireEvent.click(screen.getByRole('button', { name: '筛选' }));
     fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
     const picker = openDirectoryPicker('选择文件夹');
     expect(screen.getByRole('button', { name: '选择文件夹' }).classList.contains('md:hidden')).toBe(true);
-    expect(picker.getByRole('option', { name: (_, el) => el.getAttribute('data-value') === 'category:角色' }).textContent).toBe('角色 (2)');
-    expect(picker.queryByRole('option', { name: (_, el) => el.getAttribute('data-value') === 'category:Qun' })).toBeNull();
-    pickDirectoryOption('选择文件夹', 'category:角色');
+    expect(picker.getByRole('option', { name: (_, el) => el.getAttribute('data-value') === 'saved:category:角色' }).textContent).toBe('角色 (2)');
+    expect(picker.queryByRole('option', { name: (_, el) => el.getAttribute('data-value') === 'saved:category:Qun' })).toBeNull();
+    pickDirectoryOption('选择文件夹', 'saved:category:角色');
     expect(document.querySelector('[data-prompt-library-entry="tagged"]')).toBeTruthy();
     expect(document.querySelector('[data-prompt-library-entry="qun"]')).toBeTruthy();
     expect(document.querySelector('[data-prompt-library-entry="empty"]')).toBeNull();
-    pickDirectoryOption('选择文件夹', '');
+    pickDirectoryOption('选择文件夹', 'saved:');
     expect(document.querySelector('[data-prompt-library-entry="empty"]')).toBeTruthy();
     expect(document.querySelector('[data-prompt-library-entry="qun"]')).toBeNull();
-    pickDirectoryOption('选择文件夹', '*');
+    pickDirectoryOption('选择文件夹', 'saved:*');
     expect(document.querySelectorAll('[data-prompt-library-entry]')).toHaveLength(3);
   } finally { view.unmount(); Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth }); }
 });
@@ -869,14 +888,15 @@ it('定位回执只清目标范围文件夹，不抹掉另一套选择', () => {
   const combo = categoryCombo('combo', '目标组合', ['角色']);
   localStorage.setItem('nai-prompt-library-browse', JSON.stringify({ scope: 'items', directoryIds: ['person-pose'], allDirectories: false, unclassified: false }));
   const view = render(<Harness chains={[...entries, combo]} />);
-  switchScope('saved'); fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
-  fireEvent.click(screen.getByRole('button', { name: '文件夹「角色」' }));
+  fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
+  fireEvent.click(within(driveSection('saved')).getByRole('button', { name: '文件夹「角色」' }));
   view.rerender(<Harness chains={[...entries, combo]} focusEntryId="dress" />);
-  switchScope('saved'); expect(screen.getByRole('button', { name: '文件夹「角色」' }).getAttribute('aria-current')).toBe('page');
-  switchScope('items'); fireEvent.click(screen.getByRole('button', { name: '动作' }));
+  expect(within(driveSection('items')).getByRole('button', { name: '片段 / 全部' }).getAttribute('aria-current')).toBe('page');
+  fireEvent.click(within(driveSection('items')).getByRole('button', { name: '动作' }));
   view.rerender(<Harness chains={[...entries, combo]} focusEntryId="combo" />);
-  expect(screen.getByRole('button', { name: '全部' }).getAttribute('aria-current')).toBe('page');
-  switchScope('items'); expect(screen.getByRole('button', { name: '动作' }).getAttribute('aria-current')).toBe('page');
+  expect(within(driveSection('saved')).getByRole('button', { name: '组合 / 全部' }).getAttribute('aria-current')).toBe('page');
+  fireEvent.click(within(driveSection('items')).getByRole('button', { name: '动作' }));
+  expect(within(driveSection('items')).getByRole('button', { name: '动作' }).getAttribute('aria-current')).toBe('page');
 });
 
 it('角色根只汇总挂「角色」标签的组合与角色投影，不生成角色名子夹', () => {
@@ -900,42 +920,44 @@ it('未传组合管理回调时组合导航保持只读，片段目录仍保留�
   const combo = categoryCombo('combo', '星号组合', ['角色']);
   const onMoveDirectory = vi.fn();
   render(<Harness chains={[...entries, combo]} onMoveDirectory={onMoveDirectory} onCreateDirectory={vi.fn()} />);
-  switchScope('saved'); fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
-  expect(screen.queryByRole('button', { name: '新建文件夹' })).toBeNull();
-  expect(screen.queryByRole('button', { name: '编辑文件夹' })).toBeNull();
-  expect(screen.queryByRole('group', { name: '移到根目录' })).toBeNull();
-  expect(screen.getByRole('button', { name: '文件夹「角色」' }).getAttribute('draggable')).not.toBe('true');
-  switchScope('items');
-  expect(screen.getByRole('button', { name: '新建文件夹' })).toBeTruthy();
-  expect(screen.getByRole('button', { name: '人物' }).getAttribute('draggable')).toBe('true');
+  fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
+  const saved = driveSection('saved');
+  const items = driveSection('items');
+  expect(within(saved).queryByRole('button', { name: '新建文件夹' })).toBeNull();
+  expect(within(saved).queryByRole('button', { name: '编辑文件夹' })).toBeNull();
+  expect(within(saved).queryByRole('group', { name: '移到根目录' })).toBeNull();
+  expect(within(saved).getByRole('button', { name: '文件夹「角色」' }).getAttribute('draggable')).not.toBe('true');
+  expect(within(items).getByRole('button', { name: '新建文件夹' })).toBeTruthy();
+  expect(within(items).getByRole('button', { name: '人物' }).getAttribute('draggable')).toBe('true');
   expect(onMoveDirectory).not.toHaveBeenCalled();
 });
 
 it('未传组合管理回调时组合范围隐藏新建入口，片段范围保留新建文件夹', () => {
   const onCreateDirectory = vi.fn();
   render(<Harness chains={[customCharacter('empty', '空角色')]} onCreateDirectory={onCreateDirectory} />);
-  switchScope('saved'); fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
-  expect(screen.queryByRole('button', { name: '新建文件夹' })).toBeNull();
-  pickDirectoryOption('选择文件夹', 'category:角色');
-  expect(screen.queryByRole('button', { name: '新建文件夹' })).toBeNull();
-  switchScope('items');
-  fireEvent.click(screen.getByRole('button', { name: '新建文件夹' }));
+  fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
+  const saved = driveSection('saved');
+  const items = driveSection('items');
+  expect(within(saved).queryByRole('button', { name: '新建文件夹' })).toBeNull();
+  fireEvent.click(within(saved).getByRole('button', { name: '文件夹「角色」' }));
+  expect(within(saved).queryByRole('button', { name: '新建文件夹' })).toBeNull();
+  fireEvent.click(within(items).getByRole('button', { name: '新建文件夹' }));
   expect(onCreateDirectory).toHaveBeenLastCalledWith(null);
 });
 
 it('组合范围隐藏重命名删除，片段目录选中时经表头原位按钮透传片段动作', () => {
   const onRenameDirectory = vi.fn(), onDeleteDirectory = vi.fn();
   render(<Harness chains={[customCharacter('star', '星夜')]} onRenameDirectory={onRenameDirectory} onDeleteDirectory={onDeleteDirectory} />);
-  switchScope('saved'); fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
-  pickDirectoryOption('选择文件夹', 'category:角色');
-  expect(screen.queryByRole('button', { name: '编辑文件夹' })).toBeNull();
-  expect(screen.queryByRole('button', { name: '删除文件夹' })).toBeNull();
-  switchScope('items');
-  const nav = screen.getByRole('complementary', { name: '提示词文件夹导航' });
-  fireEvent.click(within(nav).getByRole('button', { name: '人物' }));
-  expect(within(nav).queryByRole('button', { name: '更多操作' })).toBeNull();
-  fireEvent.click(within(nav).getByRole('button', { name: '编辑文件夹' }));
-  fireEvent.click(within(nav).getByRole('button', { name: '删除文件夹' }));
+  fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
+  const saved = driveSection('saved');
+  const items = driveSection('items');
+  fireEvent.click(within(saved).getByRole('button', { name: '文件夹「角色」' }));
+  expect(within(saved).queryByRole('button', { name: '编辑文件夹' })).toBeNull();
+  expect(within(saved).queryByRole('button', { name: '删除文件夹' })).toBeNull();
+  fireEvent.click(within(items).getByRole('button', { name: '人物' }));
+  expect(within(items).queryByRole('button', { name: '更多操作' })).toBeNull();
+  fireEvent.click(within(items).getByRole('button', { name: '编辑文件夹' }));
+  fireEvent.click(within(items).getByRole('button', { name: '删除文件夹' }));
   expect(onRenameDirectory).toHaveBeenCalledWith('person-appearance');
   expect(onDeleteDirectory).toHaveBeenCalledWith('person-appearance');
 });
@@ -1076,15 +1098,42 @@ it('片段详情 renderEntryEditor 透传 controls.onUse 并触发上层取用�
   await waitFor(() => expect(onUseMock).toHaveBeenCalledWith(entries[0]));
 });
 
-it('顶栏文件夹开关文案为「全部」，分段控件不收缩裁切', () => {
+it('顶栏文件夹开关文案为「片段」，不再渲染分区 tablist', () => {
   render(<Harness />);
   const folderButton = screen.getByRole('button', { name: '展开文件夹' });
-  expect(folderButton.textContent).toBe('全部');
+  expect(folderButton.textContent).toBe('片段');
   expect(folderButton.textContent).not.toContain('全部文件夹');
   expect(folderButton.title).not.toContain('全部文件夹');
   expect(folderButton.className).toContain('shrink-0');
-  const tablist = screen.getByRole('tablist', { name: '提示词库分区' });
-  expect(tablist.className).toContain('shrink-0');
+  expect(screen.queryByRole('tablist', { name: '提示词库分区' })).toBeNull();
+});
+
+it('跨盘切换尊重未保存详情确认，取消时保持原盘与原编辑态，确认后切盘并关闭详情', async () => {
+  const combo = categoryCombo('combo-cross', '跨盘组合', ['角色']);
+  let allowLeave = false;
+  const leave = vi.fn(async () => allowLeave);
+  render(
+    <Harness
+      chains={[...entries, combo]}
+      renderEntryEditor={(entry, controls) => {
+        controls.actionsRef.current = { leave };
+        return <aside aria-label={`编辑器:${entry.name}`}>editing</aside>;
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: '查看礼服' }));
+  expect(await screen.findByRole('complementary', { name: '编辑器:礼服' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
+  fireEvent.click(within(driveSection('saved')).getByRole('button', { name: '文件夹「角色」' }));
+  await waitFor(() => expect(leave).toHaveBeenCalledTimes(1));
+  expect(screen.getByRole('complementary', { name: '编辑器:礼服' })).toBeTruthy();
+  expect(currentScope()).toBe('items');
+
+  allowLeave = true;
+  fireEvent.click(within(driveSection('saved')).getByRole('button', { name: '文件夹「角色」' }));
+  await waitFor(() => expect(currentScope()).toBe('saved'));
+  expect(screen.queryByRole('complementary', { name: '编辑器:礼服' })).toBeNull();
+  expect(screen.getByRole('button', { name: '收起文件夹' }).textContent).toBe('角色');
 });
 
 it('组合文件夹支持新建编辑删除与拖拽卡片，「角色」根受保护不可编辑删除或拖走', async () => {
@@ -1114,7 +1163,7 @@ it('组合文件夹支持新建编辑删除与拖拽卡片，「角色」根受�
   );
   switchScope('saved');
   fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
-  const nav = screen.getByRole('complementary', { name: '组合文件夹导航' });
+  const nav = driveSection('saved');
 
   // 「角色」内置根不可拖走，选中后不出现编辑/删除按钮
   const roleBtn = within(nav).getByRole('button', { name: '文件夹「角色」' });
@@ -1124,7 +1173,7 @@ it('组合文件夹支持新建编辑删除与拖拽卡片，「角色」根受�
   expect(within(nav).queryByRole('button', { name: '删除文件夹' })).toBeNull();
 
   // 新建文件夹
-  fireEvent.click(within(nav).getByRole('button', { name: '全部' }));
+  fireEvent.click(within(nav).getByRole('button', { name: '组合 / 全部' }));
   fireEvent.click(within(nav).getByRole('button', { name: '新建文件夹' }));
   const createDialog = screen.getByRole('dialog', { name: '新建文件夹' });
   fireEvent.change(within(createDialog).getByRole('textbox', { name: '文件夹名称' }), { target: { value: '古风' } });
@@ -1148,7 +1197,7 @@ it('组合文件夹支持新建编辑删除与拖拽卡片，「角色」根受�
   await waitFor(() => expect(onDeleteCategory).toHaveBeenCalledWith('夜景'));
 
   // 非角色投影卡片可拖入组合文件夹，角色投影卡片不可拖
-  fireEvent.click(within(nav).getByRole('button', { name: '全部' }));
+  fireEvent.click(within(nav).getByRole('button', { name: '组合 / 全部' }));
   const comboCard = screen.getByRole('button', { name: '查看月夜组合' });
   const charCard = screen.getByRole('button', { name: '查看主角' });
   expect(comboCard.getAttribute('draggable')).toBe('true');
@@ -1178,7 +1227,7 @@ it('组合文件夹支持新建编辑删除与拖拽卡片，「角色」根受�
       onMoveCombinationsToCategory={onMoveCombinationsToCategory}
     />,
   );
-  expect(within(nav).getByRole('button', { name: '全部' }).getAttribute('aria-current')).toBe('page');
+  expect(within(nav).getByRole('button', { name: '组合 / 全部' }).getAttribute('aria-current')).toBe('page');
 });
 
 it('删除当前选中的片段文件夹后自动回退到「全部」，防止停留在幽灵空状态', () => {
@@ -1191,9 +1240,9 @@ it('删除当前选中的片段文件夹后自动回退到「全部」，防止�
   };
   const view = render(<Harness directories={initialTree} />);
   fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
-  const nav = screen.getByRole('complementary', { name: '提示词文件夹导航' });
+  const nav = driveSection('items');
   fireEvent.click(within(nav).getByRole('button', { name: '临时' }));
   expect(within(nav).getByRole('button', { name: '临时' }).getAttribute('aria-current')).toBe('page');
   view.rerender(<Harness directories={{ revision: 2, nodes: [{ id: 'keep', parentId: null, name: '保留' }] }} />);
-  expect(within(nav).getByRole('button', { name: '全部' }).getAttribute('aria-current')).toBe('page');
+  expect(within(nav).getByRole('button', { name: '片段 / 全部' }).getAttribute('aria-current')).toBe('page');
 });

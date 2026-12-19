@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React, { useState } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openDirectoryPicker, pickDirectoryOption } from '../support/directoryPicker';
 import type { Inspiration, PromptChain } from '../../types';
@@ -54,7 +54,7 @@ it('片段与组合只看收藏按原对象去重，支持与目录和分类叠�
   expect(screen.queryByRole('button', { name: '收藏' })).toBeNull();
   expect(openDirectoryPicker('选择文件夹').queryByRole('option', { name: /^收藏/ })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '关闭' }));
-  pickDirectoryOption('选择文件夹', 'clothes');
+  pickDirectoryOption('选择文件夹', 'items:clothes');
   expect(screen.getByRole('button', { name: '查看红衣' })).toBeTruthy();
   expect(screen.getByRole('button', { name: '查看蓝衣' })).toBeTruthy();
   toggleFilterFavorites();
@@ -64,8 +64,8 @@ it('片段与组合只看收藏按原对象去重，支持与目录和分类叠�
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: '蓝衣' } });
   expect(screen.queryByRole('button', { name: '查看红衣' })).toBeNull();
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } });
-  fireEvent.click(within(screen.getByRole('tablist', { name: '提示词库分区' })).getByRole('tab', { name: '组合' }));
-  pickDirectoryOption('选择文件夹', '');
+  pickDirectoryOption('选择文件夹', 'saved:*');
+  pickDirectoryOption('选择文件夹', 'saved:');
   toggleFilterFavorites();
   expect(screen.getByRole('button', { name: '查看组合一' })).toBeTruthy();
   act(() => { collection.items = collection.items.map(item => item.sourceId === 'combo' ? { ...item, archived: true } : item); collection.listeners.forEach(listener => listener()); });

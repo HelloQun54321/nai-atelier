@@ -15,7 +15,7 @@ import type { PromptChain } from '../types';
 import { t, useLanguage } from '../services/i18n';
 import { FRAGMENT_LABELS, getPromptCardBadges, getPromptEntryCopyText, isPromptLibraryCharacterProjection, parsePromptLibraryTags, projectCustomCharacterAsCombination, promptLibraryEntryLabel, type PromptFragmentKind } from '../services/promptLibraryEntries';
 import { filterPromptBrowseEntries, normalizeBrowseText, promptBrowseEntries, promptBrowseSummary, type PromptBrowseScope } from '../services/promptLibraryBrowse';
-import { EmptyState, IconButton, PageSpinner, SegmentedControl, ToolbarButton, ToolbarSearch } from './DesignSystem';
+import { EmptyState, IconButton, PageSpinner, ToolbarButton, ToolbarSearch } from './DesignSystem';
 import { LibraryDialog, PromptLibraryReadStatus, usePromptLibrary, type PromptLibraryReadState } from './PromptLibraryAccess';
 import { FilterPanelFooter, FilterToggleButton, TOOLBAR_FIELD_CLASS, TOOLBAR_LABEL_CLASS, ToolbarPopover } from './ToolbarPopover';
 import { ToolbarOverflowMenu } from './ToolbarOverflowMenu';
@@ -34,11 +34,12 @@ import { promptLibraryCategoryNames } from '../services/promptLibraryCategories'
 import { getCustomChainTags } from '../services/chainTags';
 import { ImageShareOverlay } from './ImageShareActions';
 import { createDefaultPromptLibraryTree, getPromptLibraryDirectoryPath, getPromptLibraryEntryDirectoryIds, isPromptLibraryFragmentEntry, LEGACY_PROMPT_LIBRARY_DIRECTORY_IDS, selectPromptLibraryDirectoryEntries, type PromptLibraryTreeState } from '../services/promptLibraryTree.mjs';
-import { PROMPT_LIBRARY_ENTRY_DRAG_TYPE, PromptLibraryDirectoryNavigation, type PromptLibraryDirectorySelection } from './PromptLibraryDirectoryNavigation';
+import { PROMPT_LIBRARY_ENTRY_DRAG_TYPE, type PromptLibraryDirectorySelection } from './PromptLibraryDirectoryNavigation';
 import { DirectoryTreeChecklist } from './DirectoryTreeChecklist';
 import { getDirectoryDescendantIds } from '../services/directoryTree.mjs';
 import { emptyPromptLibraryCategoryTree, listPromptLibraryCustomCharacters, PROMPT_LIBRARY_CHARACTER_ROOT, projectPromptLibraryCategoryTree, promptLibraryCategoryLabel, type PromptLibraryCategoryTreeState } from '../services/promptLibraryCategoryTree';
-import { PROMPT_LIBRARY_COMBINATION_DRAG_TYPE, PromptLibraryCategoryNavigation } from './PromptLibraryCategoryNavigation';
+import { PROMPT_LIBRARY_COMBINATION_DRAG_TYPE, type PromptLibraryCategorySelection } from './PromptLibraryCategoryNavigation';
+import { PromptLibraryUnifiedNavigation } from './PromptLibraryUnifiedNavigation';
 import { usePromptLibraryFavorites } from './usePromptLibraryFavorites';
 import { usePromptLibraryCoverActions } from './usePromptLibraryCoverActions';
 import type { PromptLibraryCoverGeneration } from '../services/promptLibraryCoverGeneration';
@@ -53,7 +54,7 @@ import {
 import { useReadingBookmarkTracker } from './useReadingBookmarkTracker';
 import { ReadingBookmarkButton } from './ReadingBookmarkButton';
 
-const SCOPES = [['items', '片段'], ['saved', '组合']] as const;
+const VALID_SCOPES = ['items', 'saved'] as const;
 const MEMORY_KEY = 'nai-prompt-library-browse';
 const SCROLL_KEY = 'nai-prompt-library-browse-scroll';
 const EXPANDED_KEY = 'nai-prompt-library-directories-expanded';
@@ -62,7 +63,7 @@ const CATEGORIES_EXPANDED_KEY = 'nai-prompt-library-combination-categories-expan
 const readScroll = (): Partial<Record<PromptBrowseScope, number>> => {
   try {
     const value = JSON.parse(localStorage.getItem(SCROLL_KEY) || '{}');
-    return Object.fromEntries(SCOPES.flatMap(([key]) => Number.isFinite(value[key]) && value[key] >= 0 ? [[key, value[key]]] : []));
+    return Object.fromEntries(VALID_SCOPES.flatMap(key => Number.isFinite(value[key]) && value[key] >= 0 ? [[key, value[key]]] : []));
   } catch { return {}; }
 };
 
@@ -85,7 +86,7 @@ const normalizePurposeStatus = (value: unknown): PromptPurposeStatusFilter =>
 const readMemory = (directories: PromptLibraryTreeState): { scope: PromptBrowseScope; directoryIds: string[]; allDirectories: boolean; unclassified: boolean; favorites: boolean; combinationFavorites: boolean; combinationCategory: string | null; combinationUnclassified: boolean; purposes: PromptPurposeId[]; purposeStatus: PromptPurposeStatusFilter; sort: 'updated' | 'name' } => {
   try {
     const value = JSON.parse(localStorage.getItem(MEMORY_KEY) || '{}');
-    const scope = SCOPES.some(([key]) => key === value.scope) ? value.scope : 'items';
+    const scope = VALID_SCOPES.includes(value.scope) ? value.scope : 'items';
     const candidateLegacyId = Object.hasOwn(LEGACY_PROMPT_LIBRARY_DIRECTORY_IDS, value.kind) ? LEGACY_PROMPT_LIBRARY_DIRECTORY_IDS[value.kind as keyof typeof LEGACY_PROMPT_LIBRARY_DIRECTORY_IDS] : '';
     const legacyId = directories.nodes.some(node => node.id === candidateLegacyId) ? candidateLegacyId : '';
     const hasDirectoryPreference = Array.isArray(value.directoryIds) || !!legacyId;
@@ -366,7 +367,6 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
   const editorActions = useRef<PromptLibraryPanelActions | null>(null);
   const leaving = useRef(false);
   const [wide, setWide] = useState(false);
-  const [mobile, setMobile] = useState(() => window.innerWidth < 768);
   const [deletingId, setDeletingId] = useState('');
   const deleting = useRef(false);
   const appliedCategoryChange = useRef<number | undefined>(undefined);
@@ -598,7 +598,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
 
   useEffect(() => {
     if (!toolbarSlot) return;
-    const update = () => { setWide(toolbarSlot.getBoundingClientRect().width >= 650); setMobile(window.innerWidth < 768); };
+    const update = () => { setWide(toolbarSlot.getBoundingClientRect().width >= 650); };
     update();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
     observer?.observe(toolbarSlot);
@@ -663,18 +663,115 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
       return next;
     });
   };
-  const setScope = (scope: PromptBrowseScope) => {
-    if (selecting) {
-      setSelecting(false);
-      setSelectedIds(new Set());
+  const handleSelectFragmentDirectory = (selection: PromptLibraryDirectorySelection) => {
+    const isSameSelection = memory.allDirectories === selection.allDirectories
+      && memory.unclassified === selection.unclassified
+      && memory.directoryIds.length === selection.directoryIds.length
+      && memory.directoryIds.every((id, index) => id === selection.directoryIds[index]);
+    if (memory.scope === 'items') {
+      updateDirectoryMemory(selection);
+      return;
     }
-    updateMemory({ ...memory, scope }, false);
+    const commit = () => {
+      if (scrollRef.current) {
+        scrollPositions.current[memory.scope] = scrollRef.current.scrollTop;
+        persistScrollPositions();
+      }
+      if (selecting) {
+        setSelecting(false);
+        setSelectedIds(new Set());
+      }
+      if (selectedId) {
+        selectionAnchor.clearAnchor();
+        setSelectedId('');
+      }
+      if (!isSameSelection) {
+        scrollPositions.current.items = 0;
+        resetScroll();
+      }
+      setMemory(previous => {
+        const next = { ...previous, scope: 'items' as const, directoryIds: selection.directoryIds, allDirectories: selection.allDirectories, unclassified: selection.unclassified };
+        try { localStorage.setItem(MEMORY_KEY, JSON.stringify(next)); } catch { /* 本端存储受限时仍可浏览。 */ }
+        return next;
+      });
+    };
+    if (editorActions.current) {
+      void leaveDetail().then(allowed => { if (allowed) commit(); });
+      return;
+    }
+    commit();
+  };
+  const handleSelectCombinationCategory = (selection: PromptLibraryCategorySelection) => {
+    const isSameSelection = memory.combinationCategory === selection.category
+      && memory.combinationUnclassified === selection.unclassified;
+    if (memory.scope === 'saved') {
+      updateMemory({ ...memory, combinationCategory: selection.category, combinationUnclassified: selection.unclassified });
+      return;
+    }
+    const commit = () => {
+      if (scrollRef.current) {
+        scrollPositions.current[memory.scope] = scrollRef.current.scrollTop;
+        persistScrollPositions();
+      }
+      if (selecting) {
+        setSelecting(false);
+        setSelectedIds(new Set());
+      }
+      if (selectedId) {
+        selectionAnchor.clearAnchor();
+        setSelectedId('');
+      }
+      if (!isSameSelection) {
+        scrollPositions.current.saved = 0;
+        resetScroll();
+      }
+      setMemory(previous => {
+        const next = { ...previous, scope: 'saved' as const, combinationCategory: selection.category, combinationUnclassified: selection.unclassified };
+        try { localStorage.setItem(MEMORY_KEY, JSON.stringify(next)); } catch { /* 本端存储受限时仍可浏览。 */ }
+        return next;
+      });
+    };
+    if (editorActions.current) {
+      void leaveDetail().then(allowed => { if (allowed) commit(); });
+      return;
+    }
+    commit();
   };
   const toggleFavorites = () => updateMemory(memory.scope === 'saved' ? { ...memory, combinationFavorites: !memory.combinationFavorites } : { ...memory, favorites: !memory.favorites });
   const directoryScope = memory.scope === 'items';
   const selectedDirectoryPath = memory.scope === 'saved'
     ? (memory.combinationCategory === null ? null : categoryLabel(memory.combinationCategory)) ?? t(memory.combinationUnclassified ? '未归类' : '全部')
     : memory.allDirectories ? t('全部') : memory.unclassified ? t('未归类') : memory.directoryIds.map(id => getPromptLibraryDirectoryPath(directories, id).map(node => node.name).join(' / ')).filter(Boolean).join('、');
+  const selectedDirectoryLabel = (() => {
+    if (memory.scope === 'saved') {
+      if (memory.combinationCategory !== null) {
+        const node = categoryTree.nodes.find(item => item.id === memory.combinationCategory);
+        return node?.name || categoryLabel(memory.combinationCategory);
+      }
+      return t(memory.combinationUnclassified ? '未归类' : '组合');
+    }
+    if (memory.allDirectories) return t('片段');
+    if (memory.unclassified && !memory.directoryIds.length) return t('未归类');
+    const totalSelected = memory.directoryIds.length + Number(memory.unclassified);
+    if (totalSelected === 1 && memory.directoryIds.length === 1) {
+      const node = directories.nodes.find(item => item.id === memory.directoryIds[0]);
+      return node?.name || memory.directoryIds[0];
+    }
+    return t('已选 {0} 个文件夹', [totalSelected]);
+  })();
+  const selectedDirectoryTooltip = (() => {
+    if (memory.scope === 'saved') {
+      if (memory.combinationCategory !== null) return `${t('组合')} / ${categoryLabel(memory.combinationCategory)}`;
+      return memory.combinationUnclassified ? `${t('组合')} / ${t('未归类')}` : t('组合');
+    }
+    if (memory.allDirectories) return t('片段');
+    if (memory.unclassified && !memory.directoryIds.length) return `${t('片段')} / ${t('未归类')}`;
+    const fullPaths = [
+      ...memory.directoryIds.map(id => getPromptLibraryDirectoryPath(directories, id).map(node => node.name).join(' / ')).filter(Boolean),
+      ...(memory.unclassified ? [t('未归类')] : []),
+    ].join('、');
+    return fullPaths ? `${t('片段')} / ${fullPaths}` : t('片段');
+  })();
 
   const remove = async (chain: PromptChain) => {
     if (!onDelete || deleting.current) return;
@@ -982,10 +1079,9 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
 
   const toolbar = (
     <>
-      <ToolbarButton aria-label={t(navigationExpanded ? '收起文件夹' : '展开文件夹')} title={[t(navigationExpanded ? '收起文件夹' : '展开文件夹'), selectedDirectoryPath || t('全部')].filter(Boolean).join(' · ')} aria-expanded={navigationExpanded} aria-controls={navigationId} active={navigationExpanded || (directoryScope ? !memory.allDirectories || memory.unclassified : memory.combinationCategory !== null || memory.combinationUnclassified)} onClick={toggleDirectories} className="mobile-touch shrink-0 !px-2.5 md:!px-3"><Folder className="h-4 w-4 shrink-0" /><span className="hidden max-w-24 truncate md:inline">{selectedDirectoryPath || t('全部')}</span></ToolbarButton>
-      {!mobile && <SegmentedControl ariaLabel={t('提示词库分区')} size={wide ? 'md' : 'sm'} className="shrink-0" value={memory.scope} onChange={setScope} options={SCOPES.map(([scope, label]) => ({ value: scope, label }))} />}
+      <ToolbarButton aria-label={t(navigationExpanded ? '收起文件夹' : '展开文件夹')} title={[t(navigationExpanded ? '收起文件夹' : '展开文件夹'), selectedDirectoryTooltip].filter(Boolean).join(' · ')} aria-expanded={navigationExpanded} aria-controls={navigationId} active={navigationExpanded || !directoryScope || !memory.allDirectories || memory.unclassified} onClick={toggleDirectories} className="mobile-touch shrink-0 !px-2.5 md:!px-3"><Folder className="h-4 w-4 shrink-0" /><span className="hidden max-w-24 truncate md:inline">{selectedDirectoryLabel}</span></ToolbarButton>
       <ToolbarPopover label="筛选" title={t(memory.scope === 'saved' ? '筛选组合' : '筛选提示词库')} width={340} count={filterCount} active={activeFilters}>
-        {(_close, isMobileFilter) => <div className="space-y-3.5">
+        {() => <div className="space-y-3.5">
           <FilterToggleButton active={favoritesSelected} tone="rose" icon={<Heart className={favoritesSelected ? 'fill-current' : ''} />} onClick={toggleFavorites}>{t('只看收藏')}</FilterToggleButton>
           <div>
             <span className={TOOLBAR_LABEL_CLASS}>{t('封面')}</span>
@@ -1064,7 +1160,6 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
               </fieldset>
             </>
           )}
-          {isMobileFilter && <label className={TOOLBAR_LABEL_CLASS}>{t('提示词库范围')}<select aria-label={t('提示词库范围')} value={memory.scope} onChange={event => setScope(event.target.value as PromptBrowseScope)} className={TOOLBAR_FIELD_CLASS}>{SCOPES.map(([scope, label]) => <option key={scope} value={scope}>{t(label)}</option>)}</select></label>}
           {memory.scope === 'saved' && (
             <div className="space-y-2">
               {tags.length > 0 && <button type="button" className="mobile-touch text-xs font-semibold text-indigo-600 dark:text-indigo-300" onClick={() => { setTags([]); resetScroll(); }}>{t('清除标签筛选')}</button>}
@@ -1218,46 +1313,38 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
   return <>
     {toolbarSlot && createPortal(toolbar, toolbarSlot)}
     <div data-workspace-body className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row" style={{ '--workspace-chrome-height': '0px' } as React.CSSProperties}>
-      {directoryScope ? (
-        <PromptLibraryDirectoryNavigation
-          id={navigationId}
-          state={directories}
-          entries={libraryChains}
-          countsPending={countsPending}
-          selectedIds={memory.directoryIds}
-          allSelected={memory.allDirectories}
-          unclassified={memory.unclassified}
-          onSelect={updateDirectoryMemory}
-          expanded={foldersExpanded}
-          onRename={onRenameDirectory}
-          onDelete={onDeleteDirectory}
-          onCreate={onCreateDirectory}
-          onMove={onMoveDirectory}
-          onDropEntries={onMoveEntriesToDirectory}
-          onRequestClose={() => setNavigationOpen(false)}
-          disabled={directoriesBusy || bulkBusy}
-        />
-      ) : (
-        <PromptLibraryCategoryNavigation
-          id={navigationId}
-          chains={combinationChains}
-          customCharacters={customCharacters}
-          countsPending={countsPending}
-          names={categoryNames}
-          tree={categoryTree}
-          selected={memory.combinationCategory}
-          unclassified={memory.combinationUnclassified}
-          expanded={foldersExpanded}
-          disabled={categoriesBusy || bulkBusy}
-          onCreateCategory={onCreateCategory}
-          onUpdateCategory={onUpdateCategory}
-          onDeleteCategory={onDeleteCategory}
-          onMoveCombinationsToCategory={onMoveCombinationsToCategory}
-          notify={notify}
-          onRequestClose={() => setNavigationOpen(false)}
-          onSelect={selection => updateMemory({ ...memory, combinationCategory: selection.category, combinationUnclassified: selection.unclassified })}
-        />
-      )}
+      <PromptLibraryUnifiedNavigation
+        id={navigationId}
+        scope={memory.scope === 'saved' ? 'saved' : 'items'}
+        expanded={foldersExpanded}
+        onRequestClose={() => setNavigationOpen(false)}
+        countsPending={countsPending}
+        notify={notify}
+        directories={directories}
+        fragmentEntries={libraryChains}
+        selectedDirectoryIds={memory.directoryIds}
+        allDirectoriesSelected={memory.allDirectories}
+        fragmentUnclassified={memory.unclassified}
+        onSelectDirectory={handleSelectFragmentDirectory}
+        onCreateDirectory={onCreateDirectory}
+        onRenameDirectory={onRenameDirectory}
+        onDeleteDirectory={onDeleteDirectory}
+        onMoveDirectory={onMoveDirectory}
+        onDropEntries={onMoveEntriesToDirectory}
+        directoriesDisabled={directoriesBusy || bulkBusy}
+        combinationChains={combinationChains}
+        customCharacters={customCharacters}
+        categoryNames={categoryNames}
+        categoryTree={categoryTree}
+        selectedCategory={memory.combinationCategory}
+        categoryUnclassified={memory.combinationUnclassified}
+        onSelectCategory={handleSelectCombinationCategory}
+        onCreateCategory={onCreateCategory}
+        onUpdateCategory={onUpdateCategory}
+        onDeleteCategory={onDeleteCategory}
+        onMoveCombinationsToCategory={onMoveCombinationsToCategory}
+        categoriesDisabled={categoriesBusy || bulkBusy}
+      />
       <div className={`aitag-split relative grid min-h-0 min-w-0 flex-1 grid-cols-1 ${selected ? 'lg:grid-cols-[minmax(0,1fr)_460px]' : ''}`}>
         <div
           ref={scrollRef}

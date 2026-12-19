@@ -159,18 +159,30 @@ const setup = async (entry = 'aitag') => {
   else await screen.findByRole('button', { name: '保存合成作品' });
 };
 const selectPromptScope = (scope: 'items' | 'saved') => {
-  const tablist = screen.queryByRole('tablist', { name: '提示词库分区' });
-  if (tablist) {
-    fireEvent.click(within(tablist).getByRole('tab', { name: scope === 'items' ? '片段' : '组合' }));
+  const toggle = screen.queryByRole('button', { name: '展开文件夹' });
+  if (toggle) fireEvent.click(toggle);
+  const nav = screen.queryByRole('complementary', { name: '提示词文件夹导航' });
+  if (nav) {
+    const drive = within(nav).getByRole('region', { name: scope === 'items' ? '片段' : '组合' });
+    fireEvent.click(within(drive).getByRole('button', { name: scope === 'items' ? '片段 / 全部' : '组合 / 全部' }));
     return;
   }
-  if (!screen.queryByRole('combobox', { name: '提示词库范围' })) fireEvent.click(screen.getByRole('button', { name: '筛选' }));
-  fireEvent.change(screen.getByRole('combobox', { name: '提示词库范围' }), { target: { value: scope } });
+  const value = scope === 'items' ? 'items:*' : 'saved:*';
+  const dialog = screen.queryByRole('dialog', { name: '选择文件夹' });
+  if (dialog) {
+    fireEvent.click(within(dialog).getByRole('option', { name: (_, el) => el.getAttribute('data-value') === value }));
+    return;
+  }
+  fireEvent.click(screen.getByRole('button', { name: '选择文件夹' }));
+  fireEvent.click(within(screen.getByRole('dialog', { name: '选择文件夹' })).getByRole('option', { name: (_, el) => el.getAttribute('data-value') === value }));
 };
 const currentPromptScope = () => {
-  const tablist = screen.queryByRole('tablist', { name: '提示词库分区' });
-  if (tablist) return within(tablist).getByRole('tab', { name: '组合' }).getAttribute('aria-selected') === 'true' ? 'saved' : 'items';
-  return (screen.getByRole('combobox', { name: '提示词库范围' }) as HTMLSelectElement).value;
+  const nav = document.querySelector('[data-directory-selected]');
+  const val = nav?.getAttribute('data-directory-selected') || '';
+  if (val.startsWith('saved:')) return 'saved';
+  if (val.startsWith('items:')) return 'items';
+  const btn = screen.queryByRole('button', { name: /展开文件夹|收起文件夹/ });
+  return btn?.title.includes('组合') ? 'saved' : 'items';
 };
 /** 卡片已无铅笔：先打开详情，再点顶栏「编辑」。 */
 const openCombinationEditor = async (name: string) => {

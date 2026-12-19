@@ -1,4 +1,7 @@
 ## 2026-12-19
+- v1.289.30 提示词库合并为左侧统一双盘文件夹抽屉（「片段」「组合」），移除顶栏分段切换与手机端范围下拉（`components/PromptLibraryUnifiedNavigation.tsx`、`components/PromptLibraryBrowser.tsx`、`docs/PRODUCT_DECISIONS.md`）：
+  - **统一双盘抽屉**：新增 `PromptLibraryUnifiedNavigation`（复用 `DirectoryTreeNavigation` 外壳与 240ms 开合动画），单滚动容器内上下分隔展示「片段」「组合」两盘，各自支持折叠记忆、独立分支状态、独立 `[+]`/`[✎]`/`[🗑]` 管理（片段未选具体文件夹时保留 `[↺]` 恢复默认）、独立拖放 MIME（防跨盘误拖）与卡片拖入归类，保护内置「角色」根并同步手机端底部双分组选择器。
+  - **精简顶栏与跨盘原子切换**：移除顶栏 `SegmentedControl`（`提示词库分区`）及筛选弹窗内的手机端 `提示词库范围` 下拉，顶栏文件夹按钮同步展示当前盘或叶文件夹名；跨盘切换原子保存滚动位置、退出多选、清空旧选中并尊重未保存详情确认。
 - v1.289.29 统一提示词库「片段」「组合」文件夹抽屉、动画与表头操作，恢复自定义组合文件夹增删改移动与拖拽归类（`App.tsx`、`components/DirectoryTreeNavigation.tsx`、`components/PromptLibraryDirectoryNavigation.tsx`、`components/PromptLibraryCategoryNavigation.tsx`、`components/PromptLibraryBrowser.tsx`、`services/promptLibraryCategoryTree.ts`、`worker/routes/promptLibraryCategoryTreeRoutes.ts`、`locales/messages.json`）：
   - **顶栏、开合动画与表头统一**：文件夹开关在全选/回退时统一为 `全部` 并为按钮、`SegmentedControl` 及图标加 `shrink-0`；`PromptLibraryDirectoryNavigation` 常驻挂载 `workspace-category-drawer` 动画壳、恢复默认宽度 `md:w-52` 并移除 `collapseHeaderActions`（恢复全站统一的 `[+]`/`[↺]` 与选中原位 `[✎]`/`[🗑]`）；`PromptLibraryBrowser` 将 `items` / `saved` 展开态合并为共享 `foldersExpanded`。
   - **恢复自定义组合文件夹 CRUD 与拖拽**：前后端解除对自定义组合文件夹 `create / update / delete / memberships` 的拦截，仅保护内置「角色」根（不可删除、改名、移位或重复覆盖，且 `DirectoryTreeNavigation` 尊重 `draggable={false}` 阻止拖拽）；支持新建/编辑弹窗（含嵌套）、删除确认、拖卡片入夹归类；以 `stored.nodes` 为事实源保留自定义层级，防止删夹后幽灵复生；修复片段删夹后漏刷新状态与新建/编辑保存竞态，并自动清理已删 ID 选中态。
