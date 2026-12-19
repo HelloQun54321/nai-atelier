@@ -1,4 +1,5 @@
 ## 2026-12-19
+- v1.289.50 修正提示词库无图卡片正反位置：上方 `2:3` 画幅区固定显示纯英文 Tag 原文，下方底栏与有图卡片完全一致显示中文备注与标题（`components/PromptLibraryCard.tsx`）。
 - v1.289.49 统一提示词库无图卡片为 `2:3` 英文正文排版卡并修复封面生成全局设置未生效问题（`components/PromptLibraryCard.tsx`、`components/PromptLibraryCoverSettingsDialog.tsx`、`components/usePromptLibraryCoverActions.tsx`、`services/appearancePreferences.ts`）：无图卡与有图卡采用一致的 `2:3` 画幅与底栏结构（画幅区优雅展示英文提示词正文，底栏展示中文备注、标题与文件夹胶囊，彻底消除生成中状态与右上角按钮重叠）；封面生成严格遵循全局「流式预览」开关，封面设置弹窗双向接入全局「强制清空种子」与「限制免费分辨率」开关。
 - v1.289.48 精简提示词库卡片悬浮操作并补齐详情页本地上传封面（`components/PromptLibraryCard.tsx`、`components/PromptLibrary.tsx`、`components/PromptLibraryBrowser.tsx`、`services/promptLibraryCoverTemplate.ts`、`locales/messages.json`）：有图卡片左上角仅保留删除整条（防双垃圾桶误触）、右上角保持克制 4 钮；片段与组合详情页统一封面管理 4 件套（生成/重新生成、上传本地图片、从历史选图、清除封面），支持直接上传 PNG/JPEG/WebP 本地图片转存为封面。
 - v1.289.47 提示词库封面生成支持按用途自动适配底板、原生多角色默认演员与搭档配置、从人物片段/角色库一键载入及场景纯空镜/带主角切换（`services/promptLibraryCoverTemplate.ts`、`services/promptLibraryCoverGeneration.ts`、`worker/routes/promptLibraryCoverRoutes.ts`、`components/PromptLibraryCoverActorsEditor.tsx`、`components/PromptLibraryCoverSettingsDialog.tsx`、`components/usePromptLibraryCoverActions.tsx`、`locales/messages.json`）。

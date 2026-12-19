@@ -122,7 +122,7 @@ it('无图卡片与有图卡统一采用 2:3 比例：画幅区显示英文正�
   const view = render(
     <PromptLibraryCard
       chain={textChain}
-      bilingualPreview="柔和光线"
+      summary="柔和光线摘要"
       bookmarked
       onToggleBookmark={vi.fn()}
       onDelete={vi.fn()}
@@ -133,13 +133,16 @@ it('无图卡片与有图卡统一采用 2:3 比例：画幅区显示英文正�
   const article = document.querySelector('[data-prompt-library-entry]') as HTMLElement;
   expect(article.getAttribute('data-prompt-card-variant')).toBe('fragment');
   expect(article.className).toContain('gallery-image-card');
-  expect(article.querySelector('[data-prompt-card-text-stage]')).not.toBeNull();
+  const stage = article.querySelector('[data-prompt-card-text-stage]') as HTMLElement;
+  expect(stage).not.toBeNull();
+  expect(stage.textContent).toContain('soft light');
+  expect(stage.textContent).not.toContain('柔和光线摘要');
   expect(article.querySelector('.image-card-actions')).not.toBeNull();
   expect(article.querySelector('[data-image-action-left]')).not.toBeNull();
   const bookmarkButton = screen.getByRole('button', { name: '移除书签：柔光' });
   expect(bookmarkButton.className).toContain('!bg-amber-500');
   expect(bookmarkButton.className).not.toContain('hover-reveal-md');
-  expect(article.querySelector('.gallery-card-caption')?.textContent).toContain('柔和光线');
+  expect(article.querySelector('.gallery-card-caption')?.textContent).toContain('柔和光线摘要');
   expect(article.querySelector('.gallery-card-caption')?.textContent).toContain('柔光');
   expect(screen.getByText('soft light').className).toContain('font-mono');
 

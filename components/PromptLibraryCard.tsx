@@ -114,8 +114,8 @@ export const PromptLibraryCard = React.memo(function PromptLibraryCard({
   const ratio = imageSrc && imageRatio && imageRatio.src === imageSrc ? imageRatio.value : 2 / 3;
   const effectiveCopyText = copyText ?? (chain.basePrompt || '').trim();
   const activeHighlight = selecting ? checked : selected;
-  const captionNote = bilingualPreview || chain.description?.trim() || (imageSrc ? summary : undefined);
-  const promptStageContent = summary || effectiveCopyText || chain.basePrompt || t('还没有提示词');
+  const captionNote = bilingualPreview || chain.description?.trim() || summary;
+  const promptStageContent = effectiveCopyText || chain.basePrompt || t('还没有提示词');
 
   const handleCopyPrompt = async (event: React.MouseEvent) => {
     event.stopPropagation();
@@ -234,7 +234,7 @@ export const PromptLibraryCard = React.memo(function PromptLibraryCard({
             data-prompt-card-text-stage="true"
             className={`relative flex h-full w-full flex-col overflow-hidden bg-gradient-to-b from-gray-50/95 via-white to-gray-100/90 px-3.5 pt-3.5 dark:from-gray-900/90 dark:via-gray-900/75 dark:to-gray-950/90 ${frosted ? 'pb-20' : 'pb-4'}`}
           >
-            <p className="break-words whitespace-pre-wrap font-mono text-xs leading-relaxed text-gray-700 dark:text-gray-200/90">
+            <p className="break-words whitespace-pre-wrap font-mono text-xs leading-relaxed text-gray-600 dark:text-gray-300/85">
               {promptStageContent}
             </p>
             <div
