@@ -3,7 +3,6 @@ import {
   getEntryPurposes,
   getPromptPurposeCandidateStatus,
   normalizePromptPurposeId,
-  PROMPT_PURPOSE_GROUPS,
   PROMPT_PURPOSE_IDS,
   promptPurposeLabel,
   type PromptPurposeId,
@@ -1223,35 +1222,28 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
                     </button>
                   )}
                 </div>
-                <div className="space-y-2.5">
-                  {PROMPT_PURPOSE_GROUPS.map(group => (
-                    <div key={group.id}>
-                      <div className="mb-1 text-micro font-semibold text-gray-400 dark:text-gray-500">{t(group.label)}</div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {group.purposes.map(id => {
-                          const purposeId = id as PromptPurposeId;
-                          const active = memory.purposes.includes(purposeId);
-                          const count = purposeCounts.get(purposeId) || 0;
-                          return (
-                            <FilterToggleButton
-                              key={purposeId}
-                              active={active}
-                              className="!h-8 !w-auto !px-2.5"
-                              onClick={() => {
-                                const next = active
-                                  ? memory.purposes.filter(item => item !== purposeId)
-                                  : [...memory.purposes, purposeId];
-                                updateMemory({ ...memory, purposes: next });
-                              }}
-                            >
-                              <span>{t(promptPurposeLabel(purposeId))}</span>
-                              <span className="ml-1 tabular-nums opacity-65">{count}</span>
-                            </FilterToggleButton>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
+                <div className="flex flex-wrap gap-1.5">
+                  {PROMPT_PURPOSE_IDS.map(id => {
+                    const purposeId = id as PromptPurposeId;
+                    const active = memory.purposes.includes(purposeId);
+                    const count = purposeCounts.get(purposeId) || 0;
+                    return (
+                      <FilterToggleButton
+                        key={purposeId}
+                        active={active}
+                        className="!h-8 !w-auto !px-2.5"
+                        onClick={() => {
+                          const next = active
+                            ? memory.purposes.filter(item => item !== purposeId)
+                            : [...memory.purposes, purposeId];
+                          updateMemory({ ...memory, purposes: next });
+                        }}
+                      >
+                        <span>{t(promptPurposeLabel(purposeId))}</span>
+                        <span className="ml-1 tabular-nums opacity-65">{count}</span>
+                      </FilterToggleButton>
+                    );
+                  })}
                 </div>
               </fieldset>
             </>
@@ -1529,8 +1521,8 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
             favorites.status === 'error' ? <EmptyState title={t('收藏库加载失败，请稍后重试')} /> : <PageSpinner />
           ) : (
             <EmptyState
-              className="py-20"
-              icon={<BookOpen className="h-8 w-8" aria-hidden="true" />}
+              className="min-h-[60vh]"
+              icon={<BookOpen aria-hidden="true" />}
               title={t(entries.length ? (memory.scope === 'saved' ? '没有匹配的组合' : '没有匹配的片段') : '提示词库还是空的')}
               action={
                 emptyFiltersActive ? (

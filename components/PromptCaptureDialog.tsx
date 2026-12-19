@@ -296,7 +296,7 @@ export function PromptCaptureDialog({ open, onClose, onSave, onSaved, initialTex
                 </button>
               </div>
             )}
-            <PromptPurposePicker label="用途 Tag" value={purposes} onChange={setPurposes} disabled={busy} />
+            <PromptPurposePicker hideLabel label="用途 Tag" value={purposes} onChange={setPurposes} disabled={busy} />
           </div>
         </details>
       )}

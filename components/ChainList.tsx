@@ -1132,14 +1132,14 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
         <div ref={chainScrollRef} onScroll={() => { onScrollRestore(); bookmarkTracker.onScrollTrack(); }} className="workspace-scroll-viewport min-h-0 min-w-0 flex-1 overflow-y-auto p-3 md:p-5">
             {filteredChains.length > 0 && !isLoading && loadError && <div role="alert" className="mb-3 flex items-center justify-center gap-2 text-center text-sm text-gray-500">{t(loadError)}<button type="button" onClick={onRefresh} className="mobile-touch underline">{t('重试')}</button></div>}
           {filteredChains.length === 0 && (isLoading || loadError) ? (isLoading ? <PageSpinner /> : <WorkspacePageState role="alert" className="py-20 text-center text-sm text-gray-500">{t(loadError || '')}{loadError && <button type="button" onClick={onRefresh} className="mobile-touch ml-2 underline">{t('重试')}</button>}</WorkspacePageState>) : favoritesOnly && !favoritesReady ? (favoritesError ? <WorkspacePageState role="alert" className="py-20 text-center text-sm text-gray-500">{favoritesError}<button type="button" className="mobile-touch ml-2 underline" onClick={() => setFavoritesRetry(value => value + 1)}>{t('重新加载')}</button></WorkspacePageState> : <PageSpinner />) : filteredChains.length === 0 ? emptyFiltersActive ? (
-            <WorkspacePageState className="py-8 text-center text-sm text-gray-500 dark:text-gray-400">
+            <WorkspacePageState className="min-h-60 items-center py-12 text-center text-sm text-gray-500 dark:text-gray-400">
               <p>{t("无匹配结果")}</p>
               <button type="button" onClick={() => { resetFilters(); setSearchTerm(''); if (type === 'style' && !isGuest) selectFolder('*'); }} className="mobile-touch mt-2 px-3 text-xs font-semibold text-indigo-600 dark:text-indigo-400">{t("清除筛选")}</button>
             </WorkspacePageState>
           ) : (
-            <WorkspacePageState className={syncSelection.open ? "py-8 text-center text-gray-500 dark:text-gray-400" : "appearance-group text-center py-20 bg-white/75 dark:bg-gray-850/60 rounded-2xl border-2 border-dashed border-gray-300 dark:border-gray-700"}>
-              <p className="text-gray-500 text-sm mb-4">{syncSelection.open ? syncSelection.view === 'pending' ? t("暂无待同步风格串") : syncSelection.view === 'records' ? t("暂无同步记录") : t("暂无可同步的风格串。") : t("暂无数据")}</p>
-              {!isGuest && !selecting && !syncSelection.open && <button onClick={() => setIsModalOpen(true)} className="text-indigo-600 dark:text-indigo-400 hover:text-indigo-500 font-medium">{t(createLabel)}</button>}
+            <WorkspacePageState className="min-h-[50vh] items-center py-12 text-center">
+              <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">{syncSelection.open ? syncSelection.view === 'pending' ? t("暂无待同步风格串") : syncSelection.view === 'records' ? t("暂无同步记录") : t("暂无可同步的风格串。") : t("暂无数据")}</p>
+              {!isGuest && !selecting && !syncSelection.open && <button onClick={() => setIsModalOpen(true)} className="text-sm font-medium text-indigo-600 hover:text-indigo-500 dark:text-indigo-400">{t(createLabel)}</button>}
             </WorkspacePageState>
           ) : (
             /* Grid Layout */

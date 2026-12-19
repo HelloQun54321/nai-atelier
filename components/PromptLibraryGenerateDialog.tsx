@@ -360,6 +360,7 @@ export const PromptLibraryGenerateDialog: React.FC<PromptLibraryGenerateDialogPr
                   </div>
                 )}
                 <PromptPurposePicker
+                  hideLabel
                   label="生成用途"
                   value={generationPurposes}
                   onChange={setGenerationPurposes}

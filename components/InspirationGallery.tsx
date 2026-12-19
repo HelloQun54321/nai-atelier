@@ -839,10 +839,12 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
           )}
           {visibleCount < groups.length && <div className="flex justify-center py-6"><button type="button" onClick={() => setVisibleCount(count => count + COLLECTION_RENDER_BATCH)} className="appearance-group mobile-touch rounded-xl border border-gray-300 bg-white px-5 text-sm font-bold text-gray-600 shadow-sm dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300">{t("加载更多（{0}）", [groups.length - visibleCount])}</button><div ref={loadMoreSentinelRef} className="h-4 w-full max-w-40" aria-hidden="true" /></div>}
         </> : loadError ? null : activeFilterCount > 0 || categoryActive || search.trim() || debouncedSearch.trim() ? (
-          <div className="py-8 text-center text-sm text-gray-500 dark:text-gray-400">
-            <p>{t("无匹配结果")}</p>
-            <button type="button" onClick={() => { setSearch(''); setDebouncedSearch(''); setTagFilter([]); setTagQuery(''); setSourceFilter(''); setBoardId(''); setCollection('all'); }} className="mobile-touch mt-2 px-3 text-xs font-semibold text-indigo-600 dark:text-indigo-400">{t("清除筛选")}</button>
-          </div>
+          <EmptyState
+            className="min-h-[45vh] px-6"
+            icon={<Sparkles aria-hidden="true" />}
+            title={t("无匹配结果")}
+            action={<button type="button" onClick={() => { setSearch(''); setDebouncedSearch(''); setTagFilter([]); setTagQuery(''); setSourceFilter(''); setBoardId(''); setCollection('all'); }} className="mobile-touch px-3 text-xs font-semibold text-indigo-600 dark:text-indigo-400">{t("清除筛选")}</button>}
+          />
         ) : (
           <EmptyState
             className="min-h-[45vh] px-6"

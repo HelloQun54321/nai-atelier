@@ -969,7 +969,7 @@ export function PromptCombinationComposerDialog({
                     </button>
                   </div>
                 )}
-                <PromptPurposePicker label="用途 Tag" value={fragmentPurposes} onChange={setFragmentPurposes} disabled={busy} />
+                <PromptPurposePicker hideLabel label="用途 Tag" value={fragmentPurposes} onChange={setFragmentPurposes} disabled={busy} />
               </div>
             </details>
           )}

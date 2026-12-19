@@ -37,29 +37,12 @@ export const BackButton: React.FC<{ onClick: (e: React.MouseEvent) => void; labe
   </button>
 );
 
-/** 空结果按整个页面正文居中；空间不足时仍留在滚动区内，避免压住目录。 */
-export const WorkspacePageState: React.FC<React.HTMLAttributes<HTMLDivElement>> = ({ children, className = '', ...props }) => {
-  const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const host = ref.current, content = host?.firstElementChild;
-    const body = host?.closest('[data-workspace-body]');
-    if (!host || !content || !body) return;
-    const measure = () => {
-      const area = body.getBoundingClientRect(), box = host.getBoundingClientRect();
-      if (!area.width || !box.width) return;
-      const room = Math.max(0, (box.width - content.getBoundingClientRect().width) / 2);
-      const offset = (area.left + area.right - box.left - box.right) / 2;
-      host.style.setProperty('--workspace-state-offset', `${Math.max(-room, Math.min(room, offset))}px`);
-    };
-    measure();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-    [host, content, body].forEach(node => observer?.observe(node));
-    return () => observer?.disconnect();
-  }, []);
-  return <div {...props} ref={ref} data-workspace-page-state className={`flex justify-center ${className}`}>
-    <div className="max-w-full" style={{ transform: 'translateX(var(--workspace-state-offset, 0px))' }}>{children}</div>
-  </div>;
-};
+/** 空结果在当前内容区内水平居中；避免受侧边目录影响产生偏移。 */
+export const WorkspacePageState: React.FC<React.HTMLAttributes<HTMLDivElement>> = ({ children, className = '', ...props }) => (
+  <div {...props} data-workspace-page-state className={`flex w-full justify-center ${className}`}>
+    <div className="max-w-full">{children}</div>
+  </div>
+);
 
 /** 页面级加载态：锚在当前视图正中，懒加载与资料首读同一落点，顶栏出现不带动上跳；默认「加载中…」。弹层内用 fill={false}。 */
 export const PageSpinner: React.FC<{ label?: string; className?: string; fill?: boolean }> = ({ label = '加载中…', className = '', fill = true }) => {
@@ -106,16 +89,16 @@ export const InlineSpinner: React.FC<{ label?: string; className?: string }> = (
   </div>
 );
 
-/** 列表/网格空态：可带图标、标题、提示与主操作。 */
+/** 列表/网格空态：统一居中、统一图标尺寸与轻量无双层框视觉。 */
 export const EmptyState: React.FC<{ icon?: React.ReactNode; title: string; hint?: string; action?: React.ReactNode; className?: string }> = ({ icon, title, hint, action, className = '' }) => (
-  <WorkspacePageState className={`items-center text-center ${className}`}>
-    <div className="appearance-group flex max-w-xl flex-col items-center rounded-2xl p-6">
-      <div className="appearance-group flex h-16 w-16 items-center justify-center rounded-3xl bg-gray-100 text-gray-400 dark:bg-gray-800/80 dark:text-gray-500">
-        {icon ?? <Inbox className="h-8 w-8" aria-hidden="true" />}
+  <WorkspacePageState className={`min-h-60 items-center text-center ${className}`}>
+    <div className="flex max-w-md flex-col items-center px-6 py-8">
+      <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gray-100/90 text-gray-400 ring-1 ring-gray-200/70 dark:bg-gray-800/70 dark:text-gray-400 dark:ring-gray-700/60 [&>svg]:h-7 [&>svg]:w-7 [&>svg]:shrink-0">
+        {icon ?? <Inbox aria-hidden="true" />}
       </div>
-      <p className="mt-4 text-base font-bold text-gray-600 dark:text-gray-300">{title}</p>
-      {hint && <p className="mt-2 max-w-sm text-sm text-gray-500 dark:text-gray-400">{t(hint)}</p>}
-      {action && <div className="mt-5">{action}</div>}
+      <p className="mt-4 text-sm font-semibold text-gray-700 dark:text-gray-200">{title}</p>
+      {hint && <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-gray-500 dark:text-gray-400">{t(hint)}</p>}
+      {action && <div className="mt-4">{action}</div>}
     </div>
   </WorkspacePageState>
 );
