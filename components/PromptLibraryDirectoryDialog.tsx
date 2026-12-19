@@ -2,7 +2,18 @@ import React, { useRef, useState } from 'react';
 import { createUuid } from '../services/id';
 import { t, useLanguage } from '../services/i18n';
 import { getPromptLibraryDirectoryPurpose, PROMPT_LIBRARY_PURPOSE_FROM_DIRECTORY, readPromptLibraryTree, type PromptLibraryDirectory, type PromptLibraryDirectoryPurpose, type PromptLibraryTreeState } from '../services/promptLibraryTree.mjs';
-import { normalizePromptPurposeId, PROMPT_PURPOSE_GROUPS, PROMPT_PURPOSES, promptPurposeLabel } from '../services/promptPurposes.mjs';
+import { normalizePromptPurposeId, PROMPT_PURPOSE_GROUPS, PROMPT_PURPOSE_IDS, PROMPT_PURPOSES, promptPurposeLabel, type PromptPurposeId } from '../services/promptPurposes.mjs';
+
+const validPromptPurpose = (value: unknown): PromptPurposeId | undefined => {
+  if (typeof value !== 'string' || !value) return undefined;
+  const normalized = normalizePromptPurposeId(value);
+  return (PROMPT_PURPOSE_IDS as readonly string[]).includes(normalized) ? normalized as PromptPurposeId : undefined;
+};
+
+const normalizeDirectoryPurpose = (value: unknown): '' | PromptLibraryDirectoryPurpose => {
+  if (value === 'none') return 'none';
+  return validPromptPurpose(value) || '';
+};
 import { DirectoryNodeDialog } from './DirectoryNodeDialog';
 import { ToolbarButton } from './DesignSystem';
 import { TOOLBAR_FIELD_CLASS } from './ToolbarPopover';
@@ -24,14 +35,14 @@ export function PromptLibraryDirectoryDialog({ state, editingId, initialParentId
   const [name, setName] = useState(existing?.name || '');
   const [parentId, setParentId] = useState(existing ? existing.parentId || '' : initialParentId || '');
   const [target, setTarget] = useState<'' | 'global' | 'character'>(existing?.target || '');
-  const [purpose, setPurpose] = useState<'' | PromptLibraryDirectoryPurpose>(existing?.purpose || '');
+  const [purpose, setPurpose] = useState<'' | PromptLibraryDirectoryPurpose>(() => normalizeDirectoryPurpose(existing?.purpose));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pending = useRef(false);
   const presetFallback = editingId && editingId in PROMPT_LIBRARY_PURPOSE_FROM_DIRECTORY
-    ? normalizePromptPurposeId(PROMPT_LIBRARY_PURPOSE_FROM_DIRECTORY[editingId as keyof typeof PROMPT_LIBRARY_PURPOSE_FROM_DIRECTORY])
+    ? validPromptPurpose(PROMPT_LIBRARY_PURPOSE_FROM_DIRECTORY[editingId as keyof typeof PROMPT_LIBRARY_PURPOSE_FROM_DIRECTORY])
     : undefined;
-  const parentInherited = parentId ? getPromptLibraryDirectoryPurpose(state, parentId) : undefined;
+  const parentInherited = parentId ? validPromptPurpose(getPromptLibraryDirectoryPurpose(state, parentId)) : undefined;
   const defaultPurpose = presetFallback ?? parentInherited;
   const save = async () => {
     if (pending.current || !name.trim()) return;

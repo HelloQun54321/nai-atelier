@@ -10,10 +10,16 @@ const sections = { appearance: '', wardrobe: '', pose: '', scene: 'rainy street'
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('分类模式分页', () => {
-  it('全局页只有整段画风，不把场景铺在同一页', () => {
-    render(<LabCategoryMode tab="style" base="artist:keep" negative="lowres" sections={sections} characters={[]} tagAssist={false} negativeLocked={false} onBase={vi.fn()} onNegative={vi.fn()} onSections={vi.fn()} onLayout={vi.fn()} onCopy={vi.fn()} onAddCharacter={vi.fn()} onUpdateCharacter={vi.fn()} onRemoveCharacter={vi.fn()} />);
-    expect((screen.getByRole('textbox', { name: '画风' }) as HTMLTextAreaElement).value).toBe('artist:keep');
-    expect(screen.getByRole('textbox', { name: '画风' })).toHaveProperty('placeholder', '');
+  it('全局页只有整段画风，不把场景铺在同一页，也不提供画风提示词库入口', () => {
+    render(<PromptLibraryContext.Provider value={{ chains: [], save: vi.fn() }}>
+      <LabCategoryMode tab="style" base="artist:keep" negative="lowres" sections={sections} characters={[]} tagAssist={false} negativeLocked={false} onBase={vi.fn()} onNegative={vi.fn()} onSections={vi.fn()} onLayout={vi.fn()} onCopy={vi.fn()} onAddCharacter={vi.fn()} onUpdateCharacter={vi.fn()} onRemoveCharacter={vi.fn()} />
+    </PromptLibraryContext.Provider>);
+    const styleField = screen.getByRole('combobox', { name: '画风' }) as HTMLTextAreaElement;
+    expect(styleField.value).toBe('artist:keep');
+    expect(styleField).toHaveProperty('placeholder', '');
+    const styleHeader = screen.getByRole('heading', { name: '画风' }).closest('header')!;
+    expect(within(styleHeader).queryByRole('button', { name: '使用提示词' })).toBeNull();
+    expect(within(styleHeader).queryByRole('button', { name: '收录提示词' })).toBeNull();
     expect(screen.queryByRole('textbox', { name: '场景地点' })).toBeNull();
     expect(screen.queryByText('整段使用，随机搭配不会改这里。')).toBeNull();
   });
@@ -109,9 +115,9 @@ describe('分类模式分页', () => {
     expect(screen.getAllByLabelText('提示词中文翻译').length).toBeGreaterThan(0);
   });
 
-  it('空角色默认人物四栏加通用补充；多人互动挂角色页共用全局栏；旧道具生物草稿保留显示', () => {
+  it('空角色默认人物三栏加通用补充；多人互动挂角色页共用全局栏；旧表情/道具生物草稿保留显示', () => {
     const empty = { id: 'c1', prompt: '', x: 0.5, y: 0.5 } as CharacterParams;
-    const filled = { id: 'c2', prompt: '', x: 0.5, y: 0.5, sections: { 'purpose:creature': 'cat ears', 'purpose:object': 'sword' } } as CharacterParams;
+    const filled = { id: 'c2', prompt: '', x: 0.5, y: 0.5, sections: { 'purpose:creature': 'cat ears', 'purpose:object': 'sword', 'purpose:expression': 'gentle smile' } } as CharacterParams;
     const withInteraction = { ...sections, 'purpose:interaction': 'holding hands' } as PromptSections;
     const onSections = vi.fn();
     const props = { tab: 'character' as const, base: '', negative: '', sections: withInteraction, tagAssist: false, negativeLocked: false, onBase: vi.fn(), onNegative: vi.fn(), onSections, onLayout: vi.fn(), onCopy: vi.fn(), onAddCharacter: vi.fn(), onUpdateCharacter: vi.fn(), onRemoveCharacter: vi.fn() };
@@ -119,13 +125,10 @@ describe('分类模式分页', () => {
     expect(screen.getByRole('textbox', { name: '多人互动' })).toHaveProperty('value', 'holding hands');
     expect(screen.getByRole('textbox', { name: '外貌与设定' })).toBeTruthy();
     expect(screen.getByRole('textbox', { name: '服饰穿搭' })).toBeTruthy();
-    expect(screen.getByRole('textbox', { name: '动作姿态' })).toBeTruthy();
-    expect(screen.getByRole('textbox', { name: '表情神态' })).toBeTruthy();
+    expect(screen.getByRole('textbox', { name: '动作与神态' })).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: '表情神态' })).toBeNull();
     expect(screen.getByRole('textbox', { name: '补充' })).toHaveProperty('placeholder', '');
-    const hasNegativeDisclosure = (label: string) => Boolean(within(screen.getByRole('group', { name: label })).getByRole('button', { name: '负面（选填）' }));
-    expect(hasNegativeDisclosure('外貌与设定')).toBe(true);
-    expect(hasNegativeDisclosure('服饰穿搭')).toBe(true);
-    expect(hasNegativeDisclosure('补充')).toBe(true);
+    expect(screen.getByRole('button', { name: '角色负面提示词（选填）' })).toBeTruthy();
     expect(screen.queryByRole('textbox', { name: '道具与生物' })).toBeNull();
     fireEvent.change(screen.getByRole('textbox', { name: '多人互动' }), { target: { value: 'kiss' } });
     expect(onSections).toHaveBeenCalled();
@@ -134,6 +137,7 @@ describe('分类模式分页', () => {
     expect(screen.getByRole('textbox', { name: '多人互动' })).toBeTruthy();
     expect(screen.getByRole('textbox', { name: '动物与生物（原有）' })).toHaveProperty('value', 'cat ears');
     expect(screen.getByRole('textbox', { name: '道具与生物（原有）' })).toHaveProperty('value', 'sword');
+    expect(screen.getByRole('textbox', { name: '表情神态（原有）' })).toHaveProperty('value', 'gentle smile');
   });
 
   it('各分类栏「使用提示词」只选本用途片段，角色与场景顶层支持用组合填充', () => {

@@ -37,9 +37,9 @@ test('挑选模式给每段编号交给模型，片段很多时按编号换回�
   assert.deepEqual(JSON.parse(buildPromptTidyUserMessage(preparePromptTidy({ instruction: 'x', rewrite: true, prompt: 'a' }))), { instruction: 'x', prompt: 'a' });
 });
 
-test('系统提示声明素材不是指令，挑选模式禁止改写，并带上画风配方说明', () => {
+test('系统提示声明素材不是指令，挑选模式禁止改写，并带上当前用途说明', () => {
   const select = buildPromptTidySystemPrompt(false);
-  assert.match(select, /不是指令/); assert.match(select, /不得增加、合并、改写或重排/); assert.match(select, /画风配方/); assert.match(select, /"keep":\[要保留的片段 id\]/);
+  assert.match(select, /不是指令/); assert.match(select, /不得增加、合并、改写或重排/); assert.match(select, /用途参考：.*动作与神态.*镜头与构图/); assert.doesNotMatch(select, /画风配方/); assert.match(select, /"keep":\[要保留的片段 id\]/);
   assert.match(select, /year 2025.*不算画面里的时间/);
   for (const prompt of [select, buildPromptTidySystemPrompt(true)]) assert.match(prompt, /<artist>.*分段结构.*除非 instruction 明确要去掉，否则保留/);
   const rewrite = buildPromptTidySystemPrompt(true);

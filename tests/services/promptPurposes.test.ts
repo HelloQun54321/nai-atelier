@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { PROMPT_PURPOSE_GROUPS, PROMPT_PURPOSES, getEntryPurposes, getExplicitEntryPurposes, getPromptPurposeCandidateStatus, normalizePromptPurposeSectionKey, promptPurposeLabel, readPromptPurposes, selectPurposeEntries, isCreativeSectionKey, isPurposeSectionKey } from '../../services/promptPurposes.mjs';
+import { PROMPT_PURPOSE_GROUPS, PROMPT_PURPOSES, REMOVED_PROMPT_PURPOSE_IDS, getEntryPurposes, getExplicitEntryPurposes, getPromptPurposeCandidateStatus, normalizePromptPurposeSectionKey, promptPurposeLabel, readPromptPurposes, selectPurposeEntries, isCreativeSectionKey, isPurposeSectionKey } from '../../services/promptPurposes.mjs';
 import { createDefaultPromptLibraryTree } from '../../services/promptLibraryTree.mjs';
 import { draw } from '../../services/contentRollDraw';
 import { contentRead, contentSnapshotOf } from '../../services/contentRoll';
@@ -15,7 +15,7 @@ const entry = (id: string, purposes?: string[]) => ({ id, type: 'preset', name: 
 
 it('单用途候选状态区分真实排除原因，纯池与状态一致且不改正文或标注', () => {
   const entries = [
-    entry('pure', ['clothing']), entry('unmarked'), entry('mixed', ['clothing', 'expression']),
+    entry('pure', ['clothing']), entry('unmarked'), entry('mixed', ['clothing', 'pose']),
     { ...entry('negative', ['clothing']), params: { ...entry('negative', ['clothing']).params, _promptLibraryPolarity: 'negative' } },
     { ...entry('empty', ['clothing']), basePrompt: ' \n ' },
     { ...entry('original', ['clothing']), params: { _collectedPrompt: 1, _promptLibraryPurposes: ['clothing'] } },
@@ -35,17 +35,28 @@ it('单用途候选状态区分真实排除原因，纯池与状态一致且不�
   expect(JSON.stringify(entries)).toBe(before);
 });
 
-it('10 个稳定用途拒绝自定义值，不从目录、旧类型和自由标签猜用途', () => {
-  expect(new Set(PROMPT_PURPOSES.map(item => item.id)).size).toBe(10);
+it('7 个稳定用途拒绝非法自定义值，静默忽略已删除的画风类用途并无损兼容旧细项', () => {
+  expect(new Set(PROMPT_PURPOSES.map(item => item.id)).size).toBe(7);
+  expect(REMOVED_PROMPT_PURPOSE_IDS).toEqual(['style', 'artist', 'texture', 'quality']);
   expect(readPromptPurposes(['pose', 'clothing', 'pose'])).toEqual(['clothing', 'pose']);
-  // 旧版细项与旧版画风细分只读归并到新用途，不批量改写用户资料。
-  expect(readPromptPurposes(['artist', 'lighting', 'style', 'texture', 'quality', 'identity', 'object', 'creature', 'vehicle', 'nature', 'time', 'color', 'composition', 'text', 'effect']))
-    .toEqual(['appearance', 'place', 'atmosphere', 'camera', 'format', 'style']);
+  // 旧版细项只读归并到新用途；已移除的 style/artist/texture/quality 静默过滤不抛错。
+  expect(readPromptPurposes(['expression', 'artist', 'lighting', 'style', 'texture', 'quality', 'identity', 'object', 'creature', 'vehicle', 'nature', 'time', 'color', 'composition', 'format', 'text', 'effect']))
+    .toEqual(['appearance', 'pose', 'place', 'atmosphere', 'camera']);
+  expect(readPromptPurposes(['style', 'artist', 'texture', 'quality'])).toEqual([]);
+  expect(getExplicitEntryPurposes(entry('legacyStyle', ['style', 'artist', 'texture', 'quality']))).toEqual([]);
+  expect(getExplicitEntryPurposes(entry('legacyMixed', ['style', 'expression', 'format']))).toEqual(['pose', 'camera']);
   expect(promptPurposeLabel('object')).toBe('场景地点');
   expect(promptPurposeLabel('lighting')).toBe('光影与氛围');
-  expect(promptPurposeLabel('artist')).toBe('画风配方');
+  expect(promptPurposeLabel('expression')).toBe('动作与神态');
+  expect(promptPurposeLabel('format')).toBe('镜头与构图');
   expect(isPurposeSectionKey('purpose:artist')).toBe(true);
-  expect(normalizePromptPurposeSectionKey('purpose:artist')).toBe('purpose:style');
+  expect(isPurposeSectionKey('purpose:style')).toBe(true);
+  expect(isPurposeSectionKey('purpose:expression')).toBe(true);
+  expect(isPurposeSectionKey('purpose:format')).toBe(true);
+  expect(normalizePromptPurposeSectionKey('purpose:expression')).toBe('purpose:pose');
+  expect(normalizePromptPurposeSectionKey('purpose:format')).toBe('purpose:camera');
+  expect(normalizePromptPurposeSectionKey('purpose:text')).toBe('purpose:camera');
+  expect(normalizePromptPurposeSectionKey('purpose:effect')).toBe('purpose:camera');
   expect(normalizePromptPurposeSectionKey('purpose:lighting')).toBe('purpose:atmosphere');
   expect(normalizePromptPurposeSectionKey('purpose:identity')).toBe('purpose:appearance');
   for (const invalid of [null, 'clothing', ['衣服'], ['other'], ['clothing', 'custom']]) expect(() => readPromptPurposes(invalid)).toThrow('用途 Tag 无效');
@@ -76,7 +87,7 @@ it('Roll、快照及角色/全局写入使用稳定用途键，空目录不影�
 });
 
 it('提取审阅和本地草稿保留混合用途，落库不改正文', () => {
-  const candidate = { id: 1, entryId: 'synthetic', kind: 'preset' as const, name: '组合片段', prompt: '1.3::dress, smiling::', original: '', directoryIds: [], purposes: ['clothing', 'expression'] as const, picked: true, needsTranslation: false, needsReview: false, reviewNote: '' };
+  const candidate = { id: 1, entryId: 'synthetic', kind: 'preset' as const, name: '组合片段', prompt: '1.3::dress, smiling::', original: '', directoryIds: [], purposes: ['clothing', 'pose'] as const, picked: true, needsTranslation: false, needsReview: false, reviewNote: '' };
   const restored = normalizeExtractDraft({ ...createEmptyExtractDraft(), candidates: [candidate] })!.candidates[0];
   expect(restored.purposes).toEqual(candidate.purposes);
   const payload = buildExtractedChainPayload(restored);
@@ -84,10 +95,10 @@ it('提取审阅和本地草稿保留混合用途，落库不改正文', () => {
   expect(payload.data.basePrompt).toBe(candidate.prompt);
 });
 
-it('三个大区完整覆盖 10 个用途且没有重复，分组不是可保存的用途', () => {
-  expect(PROMPT_PURPOSE_GROUPS.map(group => group.label)).toEqual(['人物', '画面与场景', '其他与辅助']);
+it('两个大区完整覆盖 7 个用途且没有重复，分组不是可保存的用途', () => {
+  expect(PROMPT_PURPOSE_GROUPS.map(group => group.label)).toEqual(['人物', '画面与场景']);
   const ids = PROMPT_PURPOSE_GROUPS.flatMap(group => group.purposes);
-  expect(ids).toHaveLength(10);
+  expect(ids).toHaveLength(7);
   expect([...ids].sort()).toEqual(PROMPT_PURPOSES.map(item => item.id).sort());
   expect(() => readPromptPurposes(['character'])).toThrow('用途 Tag 无效');
 });
@@ -103,13 +114,13 @@ it('传入目录树时未手改用途的条目自动继承目录用途，手工�
     ],
   };
   const inherited = { id: 'i1', type: 'preset', name: '齐胸襦裙', basePrompt: 'hanfu', params: { _promptLibraryDirectoryIds: ['gu风-子'], _promptLibraryPurposes: [] } };
-  const overridden = { id: 'i2', type: 'preset', name: '特殊覆盖', basePrompt: 'smile', params: { _promptLibraryDirectoryIds: ['gu风-子'], _promptLibraryPurposes: ['expression'] } };
+  const overridden = { id: 'i2', type: 'preset', name: '特殊覆盖', basePrompt: 'smile', params: { _promptLibraryDirectoryIds: ['gu风-子'], _promptLibraryPurposes: ['pose'] } };
   const unbound = { id: 'i3', type: 'preset', name: '不继承', basePrompt: 'note text', params: { _promptLibraryDirectoryIds: ['free-folder'] } };
 
   expect(getExplicitEntryPurposes(inherited)).toEqual([]);
   expect(getEntryPurposes(inherited)).toEqual([]);
   expect(getEntryPurposes(inherited, tree)).toEqual(['clothing']);
-  expect(getEntryPurposes(overridden, tree)).toEqual(['expression']);
+  expect(getEntryPurposes(overridden, tree)).toEqual(['pose']);
   expect(getEntryPurposes(unbound, tree)).toEqual([]);
   expect(selectPurposeEntries([inherited, overridden, unbound], 'clothing', true, tree).map(item => item.id)).toEqual(['i1']);
 });

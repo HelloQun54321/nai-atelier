@@ -3,7 +3,7 @@ import { readPromptPurposes, purposeSectionKey, promptPurposeLabel, type PromptP
 import { META } from '../services/contentRoll';
 import { promptLibraryCategoryNames } from '../services/promptLibraryCategories';
 /**
- * AI 生成搭配：按当前目录与本次选择生成提示词，无目录上下文时兼容旧六类入口，
+ * AI 生成搭配：按当前目录与本次选择生成提示词，无目录上下文时按默认核心内容用途生成，
  * 逐条勾选、改名、改提示词后一次性保存到对应提示词库。
  *
  * 费用与授权：由用户主动点击生成，使用当前创作助手模型做文本补全，不消耗 NovelAI 生图额度；
@@ -39,7 +39,7 @@ export type PromptLibraryBundleCreate = (
   data?: Partial<PromptChain>,
 ) => Promise<string | undefined>;
 
-/** 六库结果写进风格串：父级负责落库、刷新列表，并清掉目标串的编辑器草稿。 */
+/** 生成结果写进风格串：父级负责落库、刷新列表，并清掉目标串的编辑器草稿。 */
 export type PromptLibraryBundleChainWrite = (payload: {
   chain: PromptChain | null;
   name: string;
@@ -56,7 +56,7 @@ export interface PromptLibraryBundleDialogProps {
   onSaved?: () => void;
   /** 可写入的风格串（父级只传 type=style），用于「写入风格串」的目标选择。 */
   styleChains?: PromptChain[];
-  /** 把勾选的六条按栏写进新建或已有风格串；未提供时不显示该入口。 */
+  /** 把勾选的片段按栏写进新建或已有风格串；未提供时不显示该入口。 */
   onWriteToChain?: PromptLibraryBundleChainWrite;
 }
 
@@ -90,7 +90,7 @@ export const PromptLibraryBundleDialog: React.FC<PromptLibraryBundleDialogProps>
   const dialogRef = useModalA11y<HTMLDivElement>(open);
   const [brief, setBrief] = useState('');
   const [directoryIds, setDirectoryIds] = useState<string[]>([]);
-  const [purposes, setPurposes] = useState<PromptPurposeId[]>(['appearance', 'clothing', 'pose', 'expression', 'place', 'camera']);
+  const [purposes, setPurposes] = useState<PromptPurposeId[]>(['appearance', 'clothing', 'pose', 'place', 'atmosphere', 'camera']);
   const draftRow = (draft: BundleDraft) => {
     if (draft.purposes?.length !== 1) throw new Error('组合分栏只接受单一用途片段；混合片段可先保存到提示词库');
     const kind = purposeSectionKey(draft.purposes[0]);
@@ -240,7 +240,7 @@ export const PromptLibraryBundleDialog: React.FC<PromptLibraryBundleDialogProps>
   const selectedChain = styleChains.find(item => item.id === chainTarget) || null;
 
   /**
-   * 把勾选的六条写进风格串：外貌/服饰/动作/表情进所选角色，场景/镜头进各自全局栏。
+   * 把勾选的片段写进风格串：外貌/服饰/动作与神态进所选角色，场景/光影/镜头进各自全局栏。
    * 映射复用 `planRollToChain`，与「一键 Roll → 风格串」保持同一套规则。
    */
   const writeToChain = async () => {

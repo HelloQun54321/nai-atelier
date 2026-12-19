@@ -320,7 +320,7 @@ it('一键复制文本与卡片去重徽标按条目类型正确生成', () => {
   expect(getPromptEntryCopyText(fragment)).toBe('blue dress, ribbon');
   // 卡片仅展示人看的负面状态与文件夹胶囊，不再额外透出机器用途标签。
   expect(getPromptCardBadges(fragment, directories)).toEqual([
-    { key: 'dir:person-wardrobe', label: '服饰穿搭', kind: 'folder' },
+    { key: 'dir:person-wardrobe', label: '服饰', kind: 'folder' },
   ]);
 
   const negative = chain({
@@ -343,7 +343,7 @@ it('一键复制文本与卡片去重徽标按条目类型正确生成', () => {
 
   const multiFolder = chain(createFragmentData('blue dress', '礼服', 'general', '', ['person-wardrobe', 'environment-scene']));
   expect(getPromptCardBadges(multiFolder, directories, undefined, { omitDirectoryIds: ['person-wardrobe'] })).toEqual([
-    { key: 'dir:environment-scene', label: '场景地点', kind: 'folder' },
+    { key: 'dir:environment-scene', label: '场景', kind: 'folder' },
   ]);
   expect(getPromptCardBadges(multiFolder, directories, undefined, { omitDirectoryIds: ['person-wardrobe', 'environment-scene'] })).toEqual([]);
   const negInFolder = chain({
@@ -370,10 +370,19 @@ it('移动目录同步清空冗余默认用途以实时继承新目录，仍保�
   const customizedBase = createFragmentData('custom', '复合', 'general', '', ['person-pose']);
   const customized = chain({
     ...customizedBase,
-    params: { ...customizedBase.params, _promptLibraryPurposes: ['pose', 'style'] } as NAIParams,
+    params: { ...customizedBase.params, _promptLibraryPurposes: ['pose', 'atmosphere'] } as NAIParams,
   });
   const movedCustomized = buildDirectoryMoveUpdates(customized, ['environment-scene'], directories);
-  expect((movedCustomized.params as any)._promptLibraryPurposes).toEqual(['pose', 'style']);
+  expect((movedCustomized.params as any)._promptLibraryPurposes).toEqual(['pose', 'atmosphere']);
+
+  // 旧数据含已删除的 style 用途时静默丢弃，其余与旧目录默认一致则清空以继续继承新目录。
+  const legacyStyleBase = createFragmentData('old-style', '旧画风复合', 'general', '', ['person-pose']);
+  const legacyStyle = chain({
+    ...legacyStyleBase,
+    params: { ...legacyStyleBase.params, _promptLibraryPurposes: ['pose', 'style'] } as unknown as NAIParams,
+  });
+  const movedLegacyStyle = buildDirectoryMoveUpdates(legacyStyle, ['environment-scene'], directories);
+  expect((movedLegacyStyle.params as any)._promptLibraryPurposes).toEqual([]);
 
   const legacyOriginal = chain({
     type: 'preset',

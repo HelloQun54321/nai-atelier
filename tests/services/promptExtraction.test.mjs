@@ -491,7 +491,7 @@ test('固定用途提取保留完整混合权重组，目录名不参与分组',
   const result = assembleTextExtraction(prepared.chunks, parsed);
   assert.equal(result.items.length, 2);
   assert.equal(result.items[0].prompt, '1.3::white dress, smiling::');
-  assert.deepEqual(result.items[0].purposes, ['clothing', 'expression']);
+  assert.deepEqual(result.items[0].purposes, ['clothing', 'pose']);
   assert.deepEqual(result.items[0].directoryIds, []);
   assert.throws(() => parseVisionExtractionResponse(JSON.stringify({ items: [{ prompt: 'dress', purposes: ['custom'] }] }), context), /用途 Tag 无效/);
 });
@@ -522,14 +522,19 @@ test('固定用途自然语言扩写的每个部分必须显式 purposes', () =>
   assert.deepEqual(assembleTextExtraction(chunks, parsed).items[0].purposes, []);
 });
 
-test('固定用途看图提取要求显式 purposes；明确空数组可保留未标注视觉候选', () => {
+test('固定用途看图提取要求显式 purposes；明确空数组可保留未标注视觉候选；已移除 style 平滑忽略', () => {
   const context = { semantic: true };
   assert.throws(() => parseVisionExtractionResponse(JSON.stringify({ items: [
     { name: '白裙', prompt: 'white dress' },
   ] }), context), error => error.status === 502 && /分类结果不完整/.test(error.message));
   const result = parseVisionExtractionResponse(JSON.stringify({ items: [
     { name: '白裙', prompt: 'white dress', purposes: [] },
+    { name: '画风', prompt: 'oil painting, masterpiece', purposes: ['style'] },
+    { name: '混合', prompt: 'red dress, soft shading', purposes: ['clothing', 'style'] },
   ] }), context);
+  assert.equal(result.items.length, 2);
   assert.equal(result.items[0].prompt, 'white dress');
   assert.deepEqual(result.items[0].purposes, []);
+  assert.deepEqual(result.items[1].purposes, ['clothing']);
+  assert.equal(result.ignored, 1);
 });

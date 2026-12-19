@@ -350,7 +350,7 @@ export function LabCategoryMode({ tab, base, negative, sections, layout, charact
       <TagAutocompleteTextarea
         aria-label={t('画风')}
         clearActionSlotRef={styleSlotRef}
-        libraryField={{ purposeId: 'style', lockedSection: 'items' }}
+        promptLibraryActions={false}
         promptTidy={characterTools?.notify ? { notify: characterTools.notify, hideProofread: true } : undefined}
         onCopy={val => onCopy(val, '画风')}
         copyTitle={t('复制画风')}

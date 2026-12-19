@@ -165,7 +165,7 @@ it('关闭再打开保留人工用途选择，新的入口初值才替换', () =
   view.rerender(<PromptCaptureDialog {...props} open={false} />);
   view.rerender(<PromptCaptureDialog {...props} initialPurposes={['pose']} />);
   openPurposeGroup('人物'); expect(screen.getByRole('button', { name: '服饰穿搭' }).getAttribute('aria-pressed')).toBe('false');
-  expect(screen.getByRole('button', { name: '动作姿态' }).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByRole('button', { name: '动作与神态' }).getAttribute('aria-pressed')).toBe('true');
 });
 
 it('真实目录切换实时跟随目录继承并保持显式用途为空，手动覆写与恢复默认可用', async () => {
@@ -173,16 +173,16 @@ it('真实目录切换实时跟随目录继承并保持显式用途为空，手�
   const directories = {
     revision: 1,
     nodes: [
-      { id: 'person-pose', parentId: null, name: '动作姿态' },
-      { id: 'environment-scene', parentId: null, name: '场景地点' },
+      { id: 'person-pose', parentId: null, name: '动作' },
+      { id: 'environment-scene', parentId: null, name: '场景' },
     ],
   };
   render(<PromptCaptureDialog open directories={directories} initialCategory="general" initialDirectoryIds={['person-pose']} onSave={onSave} onClose={vi.fn()} />);
-  expect(screen.getByText('跟随目录：动作姿态')).toBeTruthy();
+  expect(screen.getByText('跟随目录：动作与神态')).toBeTruthy();
   fireEvent.change(screen.getByRole('textbox', { name: '提示词原文' }), { target: { value: 'standing' } });
   fireEvent.click(screen.getByText('选择文件夹'));
-  fireEvent.click(screen.getByRole('checkbox', { name: '动作姿态' }));
-  fireEvent.click(screen.getByRole('checkbox', { name: '场景地点' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: '动作' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: '场景' }));
   expect(screen.getByText('跟随目录：场景地点')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '保存片段' }));
   await waitFor(() => expect(onSave).toHaveBeenCalledWith('standing', '', 'general', [], ['environment-scene'], []));
@@ -194,10 +194,10 @@ it('真实目录切换实时跟随目录继承并保持显式用途为空，手�
   fireEvent.click(screen.getByRole('button', { name: '光影与氛围' }));
   expect(screen.getByText('已单独指定：光影与氛围')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '恢复默认' }));
-  expect(screen.getByText('跟随目录：动作姿态')).toBeTruthy();
+  expect(screen.getByText('跟随目录：动作与神态')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '光影与氛围' }));
   fireEvent.click(screen.getByText('选择文件夹'));
-  fireEvent.click(screen.getByRole('checkbox', { name: '场景地点' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: '场景' }));
   fireEvent.change(screen.getByRole('textbox', { name: '提示词原文' }), { target: { value: 'warm dusk' } });
   fireEvent.click(screen.getByRole('button', { name: '保存片段' }));
   await waitFor(() => expect(onSave).toHaveBeenLastCalledWith('warm dusk', '', 'general', [], ['person-pose', 'environment-scene'], ['atmosphere']));

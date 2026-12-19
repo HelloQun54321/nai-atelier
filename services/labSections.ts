@@ -24,17 +24,17 @@ export interface LabZoneDefinition {
 
 export const PICTURE_ZONES: readonly LabZoneDefinition[] = [
   { id: 'subject', label: '主体', defaults: ['purpose:appearance', 'purpose:clothing'], optional: [] },
-  // 场景页核心三栏：场景地点／光影与氛围／镜头与构图；版式与特效按需添加；多人互动挂角色页共用栏。
-  { id: 'scene', label: '场景', defaults: ['purpose:place', 'purpose:atmosphere', 'purpose:camera'], optional: ['purpose:format'] },
+  // 场景页核心三栏：场景地点／光影与氛围／镜头与构图；多人互动挂角色页共用栏。
+  { id: 'scene', label: '场景', defaults: ['purpose:place', 'purpose:atmosphere', 'purpose:camera'], optional: [] },
   // 构图分区无默认空框；有旧内容仍显示在场景页下方。
-  { id: 'frame', label: '构图与镜头', defaults: [], optional: ['purpose:camera', 'purpose:format'] },
+  { id: 'frame', label: '构图与镜头', defaults: [], optional: ['purpose:camera'] },
 ];
 
 export const CHARACTER_ZONE: LabZoneDefinition = {
   id: 'character',
   label: '这个角色',
-  // 角色页默认人物核心 4 类。
-  defaults: ['purpose:appearance', 'purpose:clothing', 'purpose:pose', 'purpose:expression'],
+  // 角色页默认人物核心 3 类（pose 为「动作与神态」）。
+  defaults: ['purpose:appearance', 'purpose:clothing', 'purpose:pose'],
   optional: [],
 };
 
@@ -56,12 +56,14 @@ const LEGACY_CHARACTER: Record<string, string> = {
 
 const LEGACY_PURPOSE_LABELS: Record<string, string> = {
   'purpose:identity': '人物设定（原有）',
+  'purpose:expression': '表情神态（原有）',
   'purpose:object': '道具与生物（原有）',
   'purpose:creature': '动物与生物（原有）',
   'purpose:vehicle': '载具与机械（原有）',
   'purpose:nature': '自然与天气（原有）',
   'purpose:time': '时间与季节（原有）',
   'purpose:composition': '构图与布局（原有）',
+  'purpose:format': '版式与特效（原有）',
   'purpose:text': '文字与标识（原有）',
   'purpose:lighting': '光照（原有）',
   'purpose:color': '色彩（原有）',

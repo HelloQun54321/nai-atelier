@@ -37,7 +37,8 @@ it('目录调整在默认状态自动联动用途，人工改过用途后保留�
   expect(inferPurposesFromDirectoryIds(['person-pose'])).toEqual(['pose']);
   expect(syncPurposesWithDirectories([], ['person-pose'], [])).toEqual(['pose']);
   expect(syncPurposesWithDirectories(['person-pose'], ['environment-scene'], ['pose'])).toEqual(['place']);
-  expect(syncPurposesWithDirectories(['person-pose'], ['environment-scene'], ['pose', 'style'])).toEqual(['pose', 'style']);
+  expect(syncPurposesWithDirectories(['person-pose'], ['environment-scene'], ['pose', 'atmosphere'])).toEqual(['pose', 'atmosphere']);
+  expect(syncPurposesWithDirectories(['person-pose'], ['environment-scene'], ['pose', 'style' as any])).toEqual(['pose', 'style']);
   expect(syncPurposesWithDirectories(['person-pose'], [], ['pose'])).toEqual([]);
   const customTree = { revision: 1, nodes: [
     { id: 'p-root', parentId: null, name: '定制', purpose: 'clothing' as const },
@@ -46,7 +47,7 @@ it('目录调整在默认状态自动联动用途，人工改过用途后保留�
   expect(inferPurposesFromDirectoryIds(['p-sub'], customTree)).toEqual(['clothing']);
   expect(resolveExplicitPurposesAfterDirectoryMove(['p-sub'], [], customTree)).toEqual([]);
   expect(resolveExplicitPurposesAfterDirectoryMove(['p-sub'], ['clothing'], customTree)).toEqual([]);
-  expect(resolveExplicitPurposesAfterDirectoryMove(['p-sub'], ['clothing', 'style'], customTree)).toEqual(['clothing', 'style']);
+  expect(resolveExplicitPurposesAfterDirectoryMove(['p-sub'], ['clothing', 'atmosphere'], customTree)).toEqual(['clothing', 'atmosphere']);
 });
 
 it('重置目录树提交当前版本并广播目录树与项目资料刷新事件', async () => {

@@ -16,24 +16,27 @@ const tree = (): PromptLibraryTreeState => ({ revision: 0, nodes: [
 ] });
 
 describe('用户完整掌控的提示词目录树', () => {
-  it('预设只是两层起点，每次创建独立对象；空树照常保留', () => {
+  it('预设为平铺 6 个短名文件夹，每次创建独立对象；空树照常保留', () => {
     const state = readPromptLibraryTree(createDefaultPromptLibraryTree());
-    expect(state.nodes.filter(node => node.parentId === null)).toHaveLength(3);
-    expect(state.nodes.filter(node => node.parentId === null).map(node => [node.name, state.nodes.filter(child => child.parentId === node.id).map(child => child.name)])).toEqual([
-      ['人物', ['外貌与设定', '服饰穿搭', '动作姿态', '表情神态', '多人互动']],
-      ['画面与场景', ['场景地点', '光影与氛围', '镜头与构图']],
-      ['其他与辅助', ['版式与特效', '常用负面与整段']],
+    expect(state.nodes.filter(node => node.parentId === null)).toHaveLength(6);
+    expect(state.nodes.map(node => [node.id, node.name, node.target])).toEqual([
+      ['person-appearance', '人物', 'character'],
+      ['person-wardrobe', '服饰', 'character'],
+      ['person-pose', '动作', 'character'],
+      ['environment-scene', '场景', 'global'],
+      ['composition-camera', '镜头', 'global'],
+      ['auxiliary-notes', '常用', 'global'],
     ]);
     expect(getPromptLibraryDefaultSelection(state)).toEqual([
-      'person-appearance', 'person-wardrobe', 'person-pose', 'person-expression', 'person-interaction',
-      'environment-scene', 'environment-atmosphere', 'composition-camera',
-      'composition-format', 'auxiliary-notes',
+      'person-appearance', 'person-wardrobe', 'person-pose',
+      'environment-scene', 'composition-camera', 'auxiliary-notes',
     ]);
     expect(state.nodes.some(node => [
-      'person-identity', 'subjects-objects', 'subjects-creatures', 'subjects-machines', 'environment-nature',
-      'environment-time', 'environment-climate', 'composition-layout', 'composition-text', 'style',
+      'person-identity', 'person-expression', 'person-interaction', 'environment-atmosphere',
+      'subjects-objects', 'subjects-creatures', 'subjects-machines', 'environment-nature',
+      'environment-time', 'environment-climate', 'composition-layout', 'composition-format', 'composition-text', 'style',
     ].includes(node.id))).toBe(false);
-    expect(Math.max(...flattenPromptLibraryDirectories(state).map(node => node.depth))).toBe(1);
+    expect(Math.max(...flattenPromptLibraryDirectories(state).map(node => node.depth))).toBe(0);
     state.nodes[0].name = '已更名';
     expect(createDefaultPromptLibraryTree().nodes[0].name).not.toBe('已更名');
     expect(readPromptLibraryTree({ revision: 3, nodes: [] })).toEqual({ revision: 3, nodes: [] });
@@ -86,6 +89,7 @@ describe('用户完整掌控的提示词目录树', () => {
     state.nodes = state.nodes.map(node => ({ ...node, name: `${node.name}新名字` }));
     expect(getPromptLibraryEntryDirectoryIds(entry, state)).toEqual(['person-wardrobe']);
     expect(getPromptLibraryDirectoryLegacyKind(state, 'person-wardrobe')).toBe('wardrobe');
+    expect(getPromptLibraryEntryDirectoryIds({ id: 'expr', type: 'expression', params: {} }, state)).toEqual(['person-pose']);
     expect(getPromptLibraryEntryDirectoryIds({ id: 'g', type: 'preset', params: { _collectedCategory: 'general' } }, state)).toEqual(['auxiliary-notes']);
     expect(getPromptLibraryEntryDirectoryIds({ id: 'g', type: 'preset', params: { _collectedCategory: 'general' } }, { revision: 0, nodes: [{ id: 'style', parentId: null, name: '画风配方' }] })).toEqual(['style']);
     expect(getPromptLibraryEntryDirectoryIds({ ...entry, params: { _promptLibraryDirectoryIds: [] } }, state)).toEqual([]);
@@ -94,16 +98,17 @@ describe('用户完整掌控的提示词目录树', () => {
     expect(JSON.stringify(entry)).toBe(original);
   });
 
-  it('旧目录别名迁到当前预设，并可从旧目录补用途', () => {
+  it('旧目录别名迁到当前 6 夹预设，旧画风目录不映射内容用途', () => {
     const known = new Set(createDefaultPromptLibraryTree().nodes.map(node => node.id));
     expect(remapPromptLibraryDirectoryIds([
-      'interaction-people', 'subjects-machines', 'environment-nature', 'environment-time',
-      'composition-layout', 'composition-text', 'lighting-light', 'quality-supplement', 'person-pose', 'missing',
+      'person-identity', 'person-expression', 'interaction-object', 'interaction-people', 'subjects-machines',
+      'environment-nature', 'environment-time', 'composition-layout', 'composition-format', 'composition-text',
+      'lighting-light', 'quality-supplement', 'person-pose', 'missing',
     ], known)).toEqual([
-      'person-interaction', 'environment-scene', 'environment-atmosphere', 'composition-camera', 'composition-format', 'person-pose',
+      'person-appearance', 'person-pose', 'environment-scene', 'composition-camera',
     ]);
-    expect(inferPurposesFromDirectoryIds(['interaction-people', 'subjects-machines', 'environment-time', 'person-identity', 'composition-text']))
-      .toEqual(['interaction', 'place', 'atmosphere', 'appearance', 'format']);
+    expect(inferPurposesFromDirectoryIds(['interaction-people', 'subjects-machines', 'environment-time', 'person-identity', 'person-expression', 'composition-format', 'composition-text', 'style', 'style-medium', 'quality-supplement']))
+      .toEqual(['interaction', 'place', 'atmosphere', 'appearance', 'pose', 'camera']);
   });
 
   it('候选按实际子树去重，支持数据库字符串params，不混入原文、风格或组合', () => {
@@ -143,14 +148,23 @@ describe('用户完整掌控的提示词目录树', () => {
         { id: 'person-wardrobe', parentId: null, name: '自定义服饰夹' },
         { id: 'sub-wardrobe', parentId: 'person-wardrobe', name: '鞋履' },
         { id: 'person-pose', parentId: null, name: '解绑预设', purpose: 'none' },
+        { id: 'legacy-style-dir', parentId: null, name: '旧画风夹', purpose: 'style' },
+        { id: 'legacy-artist-dir', parentId: null, name: '旧画师夹', purpose: 'artist' },
+        { id: 'legacy-expr-dir', parentId: null, name: '旧表情夹', purpose: 'expression' },
+        { id: 'legacy-format-dir', parentId: null, name: '旧版式夹', purpose: 'format' },
       ],
     });
     expect(customTree.nodes.find(node => node.id === 'ancient')?.purpose).toBe('atmosphere');
+    expect(customTree.nodes.find(node => node.id === 'legacy-style-dir')?.purpose).toBeUndefined();
+    expect(customTree.nodes.find(node => node.id === 'legacy-artist-dir')?.purpose).toBeUndefined();
+    expect(customTree.nodes.find(node => node.id === 'legacy-expr-dir')?.purpose).toBe('pose');
+    expect(customTree.nodes.find(node => node.id === 'legacy-format-dir')?.purpose).toBe('camera');
     expect(getPromptLibraryDirectoryPurpose(customTree, 'sleeve')).toBe('clothing');
     expect(getPromptLibraryDirectoryPurpose(customTree, 'misc')).toBeUndefined();
     expect(getPromptLibraryDirectoryPurpose(customTree, 'sub-wardrobe')).toBe('clothing');
     expect(getPromptLibraryDirectoryPurpose(customTree, 'person-pose')).toBeUndefined();
-    expect(inferPurposesFromDirectoryIds(['sleeve', 'misc', 'sub-wardrobe'], customTree)).toEqual(['clothing']);
+    expect(getPromptLibraryDirectoryPurpose(customTree, 'legacy-style-dir')).toBeUndefined();
+    expect(inferPurposesFromDirectoryIds(['sleeve', 'misc', 'sub-wardrobe', 'legacy-style-dir'], customTree)).toEqual(['clothing']);
     expect(() => readPromptLibraryTree({ revision: 0, nodes: [{ id: 'bad', parentId: null, name: '坏用途', purpose: 'unknown' }] })).toThrow('提示词目录名称或位置无效');
 
     const afterDelete = readPromptLibraryTree(removePromptLibraryDirectory(customTree, 'hanfu'));

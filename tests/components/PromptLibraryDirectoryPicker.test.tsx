@@ -17,7 +17,7 @@ it('手机浮层按需挂载目录且只保留一处标题，勾选仍使用完�
     expect(screen.getByRole('dialog', { name: '选择文件夹' })).toBeTruthy();
     expect(screen.getAllByText('选择文件夹')).toHaveLength(1);
     fireEvent.click(screen.getByRole('checkbox', { name: '人物' }));
-    expect(change).toHaveBeenCalledWith(['person']);
+    expect(change).toHaveBeenCalledWith(['person-appearance']);
   } finally {
     cleanup();
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
@@ -53,9 +53,21 @@ it('归属编辑没有范围回调时，全选仍选择全部根节点并可取�
   fireEvent.click(all); expect(all.checked).toBe(false); expect(change).toHaveBeenLastCalledWith([]);
 });
 
+const nestedTreeFixture = {
+  revision: 0,
+  nodes: [
+    { id: 'person', parentId: null, name: '人物', target: 'character' as const },
+    { id: 'person-appearance', parentId: 'person', name: '外貌与设定' },
+    { id: 'person-wardrobe', parentId: 'person', name: '服饰穿搭' },
+    { id: 'person-pose', parentId: 'person', name: '动作与神态' },
+    { id: 'scene', parentId: null, name: '画面与场景', target: 'global' as const },
+    { id: 'environment-scene', parentId: 'scene', name: '场景地点' },
+  ],
+};
+
 it('默认收起目录，摘要保留选中路径；展开与收起分支不修改归属', () => {
   const change = vi.fn();
-  const view = render(<PromptLibraryDirectoryPicker state={createDefaultPromptLibraryTree()} selectedIds={['person-appearance']} onChange={change} />);
+  const view = render(<PromptLibraryDirectoryPicker state={nestedTreeFixture} selectedIds={['person-appearance']} onChange={change} />);
   const details = view.container.querySelector('details')!;
   expect(details.open).toBe(false);
   expect(details.querySelector('summary')?.textContent).toContain('人物 / 外貌与设定');
@@ -70,7 +82,7 @@ it('默认收起目录，摘要保留选中路径；展开与收起分支不修�
 });
 
 it('默认全选可切成单目录，选择父目录后取消子目录会保留同级分支', () => {
-  const state = createDefaultPromptLibraryTree();
+  const state = nestedTreeFixture;
   const change = vi.fn(); const allChange = vi.fn();
   const Harness = () => {
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -87,12 +99,12 @@ it('默认全选可切成单目录，选择父目录后取消子目录会保留�
   fireEvent.click(screen.getByRole('checkbox', { name: '人物' }));
   expect(change).toHaveBeenLastCalledWith(['person']);
   fireEvent.click(screen.getByRole('checkbox', { name: '人物 / 外貌与设定' }));
-  expect(change).toHaveBeenLastCalledWith(['person-wardrobe', 'person-pose', 'person-expression', 'person-interaction']);
+  expect(change).toHaveBeenLastCalledWith(['person-wardrobe', 'person-pose']);
   view.unmount();
 });
 
 it('父目录筛选覆盖后代，切换目标时保留完整路径并禁用其他范围', () => {
-  const state = createDefaultPromptLibraryTree();
+  const state = nestedTreeFixture;
   const change = vi.fn();
   render(<PromptLibraryDirectoryPicker state={state} selectedIds={[]} onChange={change} allSelected={false} target="character" />);
   fireEvent.click(screen.getByText('选择文件夹'));

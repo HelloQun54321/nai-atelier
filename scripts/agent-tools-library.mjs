@@ -377,7 +377,7 @@ export function createLibraryAgentTools(ctx) {
     {
       name: 'manage_prompt_library',
       label: '管理提示词库目录与片段',
-      description: '读取提示词目录树（get_directories）、检索片段/原文/组合（search，支持 16 类用途与 pure 过滤）、新建与更新提示词片段（create/update，支持 purposes/pure/polarity/references/directoryIds）。',
+      description: '读取提示词目录树（get_directories）、检索片段/原文/组合（search，支持 7 类内容用途与 pure 过滤）、新建与更新提示词片段（create/update，支持 purposes/pure/polarity/references/directoryIds）。',
       parameters: Type.Object({
         action: Type.Union([Type.Literal('get_directories'), Type.Literal('search'), Type.Literal('create'), Type.Literal('update')]),
         id: Type.Optional(Type.String()),

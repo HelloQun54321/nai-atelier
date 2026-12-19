@@ -1,9 +1,21 @@
 import { PromptPurposePicker } from './PromptPurposePicker';
-import { readPromptPurposes } from '../services/promptPurposes.mjs';
+import { normalizePromptPurposeId, PROMPT_PURPOSE_IDS, type PromptPurposeId } from '../services/promptPurposes.mjs';
+
+/** 兼容旧草稿与模型返回：归并旧用途、忽略已移除用途或未知脏值，避免挂载或提取时报错。 */
+const safeReadPurposes = (value: unknown): PromptPurposeId[] => {
+  if (!Array.isArray(value)) return [];
+  const normalized = new Set<string>();
+  for (const id of value) {
+    if (typeof id !== 'string') continue;
+    const mapped = normalizePromptPurposeId(id);
+    if ((PROMPT_PURPOSE_IDS as readonly string[]).includes(mapped)) normalized.add(mapped);
+  }
+  return PROMPT_PURPOSE_IDS.filter(id => normalized.has(id)) as PromptPurposeId[];
+};
 /**
  * 提示词／图片 → AI 按当前目录提取候选 → 用户审阅 → 分别落库。
  *
- * 与「AI 一键六库」的区别：这里不做创作补全，只做忠实提取。
+ * 与「AI 生成搭配」的区别：这里不做创作补全，只做忠实提取。
  *   - 英文 Tag 按源片段重组；中文译法及自然语言拆分依赖模型理解，交用户审阅；
  *   - 图片来源：先从原始文件读完整内嵌生成信息（普通文本块与 stealth 都读，不压缩、
  *     不转码），有元数据时优先按原始提示词分类，也允许用户主动改选「AI 看图提取」；
@@ -126,7 +138,7 @@ const fromPersistedCandidate = (item: ExtractDraftCandidate): ExtractedDraft => 
   entryId: item.entryId,
   picked: item.picked,
   kind: item.kind as ExtractedEntryDraft['kind'],
-  directoryIds: item.directoryIds, purposes: readPromptPurposes(item.purposes),
+  directoryIds: item.directoryIds, purposes: safeReadPurposes(item.purposes),
   needsDirectoryReview: item.needsDirectoryReview,
   directoryReviewNote: item.directoryReviewNote,
   name: item.name,
@@ -517,7 +529,7 @@ export const PromptExtractDialog: React.FC<PromptExtractDialogProps> = ({ open, 
           picked: !needsTranslation && !needsReview && !needsDirectoryReview,
           kind: item.kind as ExtractedEntryDraft['kind'],
           name: String(item.name || '').trim() || PROMPT_LIBRARY_KIND_LABELS[item.kind as PromptLibraryKind] || t('未归类'),
-          directoryIds: item.directoryIds, purposes: readPromptPurposes(item.purposes),
+          directoryIds: item.directoryIds, purposes: safeReadPurposes(item.purposes),
           needsDirectoryReview,
           directoryReviewNote: item.directoryReviewNote,
           prompt,

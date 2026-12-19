@@ -84,19 +84,18 @@ it('负面栏位列出没有负面内容的条目，注明以正文作负面并�
   expect(onText).toHaveBeenCalledWith('lowres, blurry');
 });
 
-it('全局画风栏锁定画风配方，旧细项用途也归并进来', () => {
-  const directories = { revision: 1, nodes: [{ id: 'style-root', parentId: null, name: '画风配方' }] };
+it('已移除的画风用途传入选择器时不锁死空列表，也不把旧画风项当有效用途展示', () => {
+  const directories = { revision: 1, nodes: [{ id: 'style-root', parentId: null, name: '旧画风' }] };
   const entries: PromptChain[] = [
-    { ...promptEntry, id: 'recipe', name: '水彩配方', basePrompt: 'watercolor', params: { ...LAB_DEFAULT_PARAMS, _promptLibraryDirectoryIds: ['style-root'], _promptLibraryPurposes: ['style'] } },
+    { ...promptEntry, id: 'recipe', name: '水彩配方', basePrompt: 'watercolor', params: { ...LAB_DEFAULT_PARAMS, _promptLibraryDirectoryIds: ['style-root'], _promptLibraryPurposes: ['style' as never] } },
     { ...promptEntry, id: 'legacy-artist', name: '旧画师', basePrompt: 'artist:example', params: { ...LAB_DEFAULT_PARAMS, _promptLibraryDirectoryIds: ['style-root'], _promptLibraryPurposes: ['artist' as never] } },
     { ...promptEntry, id: 'pose', name: '站立', basePrompt: 'standing', params: { ...LAB_DEFAULT_PARAMS, _promptLibraryDirectoryIds: ['style-root'], _promptLibraryPurposes: ['pose'] } },
   ];
-  render(<PromptLibraryContext.Provider value={{ chains: entries, directories, save: vi.fn() }}><PromptLibraryChooser value="" field={{ purposeId: 'style' }} onText={vi.fn()} onClose={vi.fn()} /></PromptLibraryContext.Provider>);
-  expect(screen.getByText('画风配方')).toBeTruthy();
-  expect(screen.queryByRole('checkbox', { name: '全部文件夹' })).toBeNull();
+  render(<PromptLibraryContext.Provider value={{ chains: entries, directories, save: vi.fn() }}><PromptLibraryChooser value="" field={{ purposeId: 'style' as never }} onText={vi.fn()} onClose={vi.fn()} /></PromptLibraryContext.Provider>);
+  expect(screen.queryByText('画风配方')).toBeNull();
+  expect(screen.getByText('站立')).toBeTruthy();
   expect(screen.getByText('水彩配方')).toBeTruthy();
   expect(screen.getByText('旧画师')).toBeTruthy();
-  expect(screen.queryByText('站立')).toBeNull();
 });
 
 it('实验室随机入口透传画面名单，应用保留完整全局风格与主负面', async () => {

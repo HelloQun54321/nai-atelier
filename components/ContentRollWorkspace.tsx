@@ -191,9 +191,11 @@ export const ContentRollWorkspace: React.FC<ContentRollWorkspaceProps> = ({ dire
     const title = unitFor(kind)?.path.join(' / ') || current?.picks[kind]?.directoryPath?.join(' / ') || current?.picks[kind]?.directoryName || META[rollSectionKey(kind)]?.title || kind;
     return kind !== rollSectionKey(kind) ? `${title} · ${t(scopeFor(kind) === 'character' ? '角色' : '全局')}` : title;
   };
+  const isActivePurpose = (section: string) => PROMPT_PURPOSES.some(item => purposeSectionKey(item.id) === section);
   const poolFor = (kind: string) => {
     const section = rollSectionKey(kind);
-    return isPurposeSectionKey(section) ? selectPurposeEntries(sourceEntries, section.slice(8) as PromptPurposeId, true, directories) : directories && section.startsWith('directory:') ? selectPromptLibraryDirectoryEntries(chains, directories, [section.slice(10)]) : chains.filter(item => item.type === section);
+    if (isPurposeSectionKey(section)) return isActivePurpose(section) ? selectPurposeEntries(sourceEntries, section.slice(8) as PromptPurposeId, true, directories) : [];
+    return directories && section.startsWith('directory:') ? selectPromptLibraryDirectoryEntries(chains, directories, [section.slice(10)]) : chains.filter(item => item.type === section);
   };
 
   const editRow = (kind: string, text: string, negative = current?.picks[kind]?.negative || '', entry?: PromptChain) => {
@@ -639,7 +641,7 @@ export const ContentRollWorkspace: React.FC<ContentRollWorkspaceProps> = ({ dire
             const purposes = [...new Set(grouped.map(row => rollSectionKey(row.kind)))];
             const label = allowedPurposes === undefined ? group.label : purposes.length === 1 ? grouped[0].meta.title : group.label;
             return grouped.length > 0 && <div key={group.id} data-prompt-purpose-group={group.id}><p className={entryTarget ? 'sr-only' : 'content-roll-group text-xs font-medium text-gray-400 dark:text-gray-500'}>{t(label)}</p>{grouped.map(renderRow)}</div>;
-          })}{rows.some(row => !isPurposeSectionKey(rollSectionKey(row.kind))) && <div data-prompt-purpose-group="legacy">{rows.filter(row => !isPurposeSectionKey(rollSectionKey(row.kind))).map(renderRow)}</div>}</> : rows.map(renderRow)}
+          })}{rows.some(row => !isActivePurpose(rollSectionKey(row.kind))) && <div data-prompt-purpose-group="legacy">{rows.filter(row => !isActivePurpose(rollSectionKey(row.kind))).map(renderRow)}</div>}</> : rows.map(renderRow)}
         </section>
         <div className="content-roll-status flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-400 dark:text-gray-500">
           <span className="content-roll-participation tabular-nums">{t('参与 {0} / {1} 项', [selectedCount, rows.length])}{lockedCount ? ` · ${t('已固定 {0} 项', [lockedCount])}` : ''}</span>

@@ -80,7 +80,7 @@ const invoke = async (method: string, body?: unknown, owner = 'owner') => (await
 it('首次读取返回默认树且不写入；保存空树不会恢复预设或更改任何片段', async () => {
   const result = await invoke('GET');
   expect(result.headers.get('Cache-Control')).toBe('no-store');
-  expect((await result.json() as ReturnType<typeof initial>).nodes.filter(node => node.parentId === null)).toHaveLength(3);
+  expect((await result.json() as ReturnType<typeof initial>).nodes.filter(node => node.parentId === null)).toHaveLength(6);
   expect(sqlite.prepare('SELECT COUNT(*) AS n FROM settings').get()!.n).toBe(1);
   expect((await invoke('PUT', { revision: 0, nodes: [] })).status).toBe(200);
   expect(await (await invoke('GET')).json()).toEqual({ revision: 1, nodes: [] });
@@ -127,20 +127,31 @@ const resetDirectories = async (body: unknown = {}, role = 'user', owner = 'owne
   request: new Request('http://localhost/api/prompt-library/directories/reset', { method: 'POST', body: JSON.stringify(body) }),
 } as RouteContext))!;
 
-it('重置目录树为默认 3 组 10 子夹并无损迁移片段归属与继承用途', async () => {
+it('重置目录树为平铺 6 个默认短名夹并无损迁移片段归属与继承用途（旧 style 目录不写无效用途）', async () => {
   const oldTree = {
     revision: 0,
     nodes: [
       { id: 'person', parentId: null, name: '人物', target: 'character' },
       { id: 'person-identity', parentId: 'person', name: '角色身份' },
+      { id: 'person-expression', parentId: 'person', name: '表情神态' },
+      { id: 'person-interaction', parentId: 'person', name: '多人互动' },
       { id: 'subjects-creatures', parentId: null, name: '生物', target: 'global' },
-      { id: 'style', parentId: null, name: '画风', target: 'global' },
+      { id: 'composition-format', parentId: null, name: '版式与特效', target: 'global' },
+      { id: 'environment-atmosphere', parentId: null, name: '光影与氛围', target: 'global' },
+      { id: 'style', parentId: null, name: '画风', target: 'global', purpose: 'style' },
       { id: 'custom-cloth', parentId: null, name: '自建汉服', purpose: 'clothing' },
       { id: 'custom-plain', parentId: null, name: '纯自建目录' },
     ],
   };
   expect((await invoke('PUT', oldTree)).status).toBe(200);
+  // 模拟升级前已存入 D1 的旧 purpose: 'style' 目录树（revision: 1），验证 GET 与 reset 绝不 503。
+  sqlite.prepare('UPDATE settings SET value=? WHERE key=?').run(JSON.stringify({ ...oldTree, revision: 1 }), 'prompt_library_directories_v1:owner');
+  const loadedOld = await invoke('GET');
+  expect(loadedOld.status).toBe(200);
+  expect(((await loadedOld.json()) as { nodes: Array<{ id: string; purpose?: string }> }).nodes.find(node => node.id === 'style')?.purpose).toBeUndefined();
   insertFragment('remapped', { _promptLibraryDirectoryIds: ['person-identity', 'subjects-creatures'], keep: 1 });
+  insertFragment('exprAndFormat', { _promptLibraryDirectoryIds: ['person-expression', 'composition-format'] });
+  insertFragment('removedPreset', { _promptLibraryDirectoryIds: ['person-interaction', 'environment-atmosphere'] });
   insertFragment('styleFrag', { _promptLibraryDirectoryIds: ['style'] });
   insertFragment('customTyped', { _promptLibraryDirectoryIds: ['custom-cloth'] });
   insertFragment('customExplicit', { _promptLibraryDirectoryIds: ['custom-cloth'], _promptLibraryPurposes: ['pose'] });
@@ -156,14 +167,16 @@ it('重置目录树为默认 3 组 10 子夹并无损迁移片段归属与继承
   const payload = await response.json() as { ok: boolean; migratedCount: number; unclassifiedCount: number; tree: { revision: number; nodes: Array<{ id: string; parentId: string | null }> } };
   expect(payload.ok).toBe(true);
   expect(payload.tree.revision).toBe(2);
-  expect(payload.tree.nodes.filter(node => node.parentId === null)).toHaveLength(3);
-  expect(payload.tree.nodes.filter(node => node.parentId !== null)).toHaveLength(10);
-  expect(payload.migratedCount).toBe(5);
-  expect(payload.unclassifiedCount).toBe(4);
+  expect(payload.tree.nodes).toHaveLength(6);
+  expect(payload.tree.nodes.every(node => node.parentId === null)).toBe(true);
+  expect(payload.migratedCount).toBe(7);
+  expect(payload.unclassifiedCount).toBe(5);
 
   const readParams = (id: string) => JSON.parse(sqlite.prepare('SELECT params FROM chains WHERE id=?').get(id)!.params as string);
   expect(readParams('remapped')).toEqual({ _promptLibraryDirectoryIds: ['person-appearance', 'environment-scene'], keep: 1 });
-  expect(readParams('styleFrag')).toEqual({ _promptLibraryDirectoryIds: [], _promptLibraryPurposes: ['style'] });
+  expect(readParams('exprAndFormat')).toEqual({ _promptLibraryDirectoryIds: ['person-pose', 'composition-camera'] });
+  expect(readParams('removedPreset')).toEqual({ _promptLibraryDirectoryIds: [], _promptLibraryPurposes: ['interaction', 'atmosphere'] });
+  expect(readParams('styleFrag')).toEqual({ _promptLibraryDirectoryIds: [] });
   expect(readParams('customTyped')).toEqual({ _promptLibraryDirectoryIds: [], _promptLibraryPurposes: ['clothing'] });
   expect(readParams('customExplicit')).toEqual({ _promptLibraryDirectoryIds: [], _promptLibraryPurposes: ['pose'] });
   expect(readParams('customPlain')).toEqual({ _promptLibraryDirectoryIds: [] });

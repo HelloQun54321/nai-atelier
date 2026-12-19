@@ -1,14 +1,17 @@
 import type { PromptLibraryTreeState } from './promptLibraryTree.mjs';
 
-export type PromptPurposeId = 'appearance' | 'clothing' | 'pose' | 'expression' | 'interaction' | 'place' | 'atmosphere' | 'camera' | 'format' | 'style';
-/** 旧版细项与旧版画风细分仅在读取旧资料时出现，运行时归并到当前用途。 */
-export type LegacyPromptPurposeId = 'identity' | 'object' | 'creature' | 'vehicle' | 'nature' | 'time' | 'lighting' | 'color' | 'composition' | 'text' | 'effect' | 'artist' | 'texture' | 'quality';
+export type PromptPurposeId = 'appearance' | 'clothing' | 'pose' | 'interaction' | 'place' | 'atmosphere' | 'camera';
+/** 旧版细项仅在读取旧资料时出现，运行时无损归并到当前 7 类用途。 */
+export type LegacyPromptPurposeId = 'identity' | 'expression' | 'object' | 'creature' | 'vehicle' | 'nature' | 'time' | 'lighting' | 'color' | 'composition' | 'format' | 'text' | 'effect';
+/** 已彻底移除的历史画风类用途 ID；读取或回写旧资料时静默忽略。 */
+export type RemovedPromptPurposeId = 'style' | 'artist' | 'texture' | 'quality';
 export type PurposeSectionKey = `purpose:${PromptPurposeId}`;
 export type CustomSectionKey = `custom:${string}`;
 export type CreativeSectionKey = PurposeSectionKey | `directory:${string}` | CustomSectionKey;
 export const PROMPT_PURPOSES: ReadonlyArray<{ id: PromptPurposeId; label: string; description: string }>;
 export const PROMPT_PURPOSE_GROUPS: ReadonlyArray<{ id: string; label: string; purposes: readonly PromptPurposeId[] }>;
 export const PROMPT_PURPOSE_IDS: readonly PromptPurposeId[];
+export const REMOVED_PROMPT_PURPOSE_IDS: readonly RemovedPromptPurposeId[];
 export const LEGACY_PROMPT_PURPOSE_MAP: Readonly<Record<LegacyPromptPurposeId, PromptPurposeId>>;
 export const normalizePromptPurposeId: (id: string) => PromptPurposeId;
 export const PROMPT_PURPOSES_KEY: '_promptLibraryPurposes';

@@ -8,7 +8,6 @@ const GLOBAL_PURPOSE_ORDER = [
   'purpose:place',
   'purpose:atmosphere',
   'purpose:camera',
-  'purpose:format',
   'purpose:interaction',
 ];
 /** 旧栏顺序保留，新版内置用途按固定顺序编译，其余自定义／目录栏按保存顺序追加；来源等对象不属于正文。 */
@@ -46,9 +45,9 @@ export const getEditableGlobalNegative = (negative, sections) =>
     sections?.[key]?.trim() && sections.sectionNegatives?.[key]?.trim()
       ? mergePromptFields(value, sections.sectionNegatives[key]) : value, negative);
 
-/** 角色分栏的固定顺序：编译与展示都用这一份，避免各处顺序漂移。 */
+/** 角色分栏的固定顺序：编译与展示都用这一份，避免各处顺序漂移（保留旧栏位兼容读取）。 */
 export const CHARACTER_SECTION_KEYS = ['appearance', 'wardrobe', 'pose', 'expression'];
-const CHARACTER_PURPOSE_ORDER = ['purpose:appearance', 'purpose:clothing', 'purpose:pose', 'purpose:expression'];
+const CHARACTER_PURPOSE_ORDER = ['purpose:appearance', 'purpose:clothing', 'purpose:pose'];
 
 export const getCharacterSectionKeys = (character) => {
   const dynamicKeys = Object.keys(character.sections || {}).filter((key) => isCreativeSectionKey(key));

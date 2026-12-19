@@ -129,13 +129,12 @@ it('新建与编辑目录可选默认用途（含跟随上级与显式不绑定�
   expect(save.mock.calls[0][0].nodes.find(n => n.id === 'child')).toMatchObject({ id: 'child', parentId: 'root', name: '汉服', purpose: 'pose' });
 });
 
-it('编辑预设二级目录时识别预设默认用途而非误显示为不绑定，并支持显式关闭预设默认', async () => {
+it('编辑预设文件夹时识别预设默认用途而非误显示为不绑定，并支持显式关闭预设默认', async () => {
   const save = vi.fn(async (next: PromptLibraryTreeState) => next);
   const presetTree: PromptLibraryTreeState = {
     revision: 6,
     nodes: [
-      { id: 'person', parentId: null, name: '人物', target: 'character' },
-      { id: 'person-wardrobe', parentId: 'person', name: '服饰穿搭' },
+      { id: 'person-wardrobe', parentId: null, name: '服饰' },
     ],
   };
   render(<PromptLibraryDirectoryDialog state={presetTree} editingId="person-wardrobe" onSave={save} onClose={vi.fn()} />);
@@ -146,8 +145,30 @@ it('编辑预设二级目录时识别预设默认用途而非误显示为不绑�
   await waitFor(() => expect(save).toHaveBeenCalledOnce());
   expect(save.mock.calls[0][0].nodes.find(n => n.id === 'person-wardrobe')).toMatchObject({
     id: 'person-wardrobe',
-    parentId: 'person',
-    name: '服饰穿搭',
+    parentId: null,
+    name: '服饰',
     purpose: 'none',
   });
+});
+
+it('旧目录树残留已移除用途时自然回退为未绑定，下拉框仅展示 2 组 7 类', async () => {
+  const save = vi.fn(async (next: PromptLibraryTreeState) => next);
+  const legacyTree = {
+    revision: 6,
+    nodes: [
+      { id: 'old-style', parentId: null, name: '旧画风', purpose: 'style' },
+    ],
+  } as unknown as PromptLibraryTreeState;
+  render(<PromptLibraryDirectoryDialog state={legacyTree} editingId="old-style" onSave={save} onClose={vi.fn()} />);
+  const purposeSelect = screen.getByRole('combobox', { name: '默认用途' }) as HTMLSelectElement;
+  expect(purposeSelect.value).toBe('');
+  const groupLabels = Array.from(purposeSelect.querySelectorAll('optgroup')).map(group => group.label);
+  expect(groupLabels).toEqual(['人物', '画面与场景']);
+  const optionLabels = Array.from(purposeSelect.querySelectorAll('option')).map(option => option.textContent);
+  expect(optionLabels).not.toContain('表情神态');
+  expect(optionLabels).not.toContain('版式与特效');
+  expect(optionLabels).not.toContain('画风配方');
+  fireEvent.click(screen.getByRole('button', { name: '保存' }));
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(save.mock.calls[0][0].nodes[0]).not.toHaveProperty('purpose');
 });

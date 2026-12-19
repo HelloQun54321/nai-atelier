@@ -174,7 +174,8 @@ test('组合用途读取canonical unitId及明确旧角色栏，不从itemId/目
     assert.deepEqual(page.items[0].pureEligibility.purposes, page.items[0].purposes);
     const both = await call('manage_prompt_library', { action: 'search', section: 'all', purposes: ['clothing', 'pose'], purposeMatch: 'all', query: 'snapshot coat' });
     assert.deepEqual(both.items.map(item => item.id), ['scoped']);
-    assert.equal((await call('manage_prompt_library', { action: 'search', section: 'saved', purposes: ['camera', 'place', 'expression'] })).total, 0);
+    assert.equal((await call('manage_prompt_library', { action: 'search', section: 'saved', purposes: ['camera', 'place'] })).total, 0);
+    assert.deepEqual((await call('manage_prompt_library', { action: 'search', section: 'saved', purposes: ['expression'] })).items.map(item => item.id), ['scoped']);
     assert.equal((await call('manage_prompt_library', { action: 'search', section: 'saved', purposes: ['clothing'], pure: true })).total, 0);
   });
 });

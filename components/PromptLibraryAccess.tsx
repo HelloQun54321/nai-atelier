@@ -1,5 +1,11 @@
 import { PromptPurposePicker } from './PromptPurposePicker';
-import { PROMPT_PURPOSE_GROUPS, PROMPT_PURPOSES, getEntryPurposes, promptPurposeLabel, readPromptPurposes, type PromptPurposeId } from '../services/promptPurposes.mjs';
+import { PROMPT_PURPOSE_GROUPS, PROMPT_PURPOSE_IDS, PROMPT_PURPOSES, getEntryPurposes, normalizePromptPurposeId, promptPurposeLabel, readPromptPurposes, type PromptPurposeId } from '../services/promptPurposes.mjs';
+
+const validFieldPurposeId = (value: unknown): PromptPurposeId | undefined => {
+  if (typeof value !== 'string' || !value) return undefined;
+  const normalized = normalizePromptPurposeId(value);
+  return (PROMPT_PURPOSE_IDS as readonly string[]).includes(normalized) ? normalized as PromptPurposeId : undefined;
+};
 import { promptLibraryCategoryLabel, listPromptLibraryCustomCharacters, PROMPT_LIBRARY_CHARACTER_ROOT, type PromptLibraryCategoryTreeState } from '../services/promptLibraryCategoryTree';
 import { promptLibraryCategoryNames } from '../services/promptLibraryCategories';
 import React, { Suspense, createContext, lazy, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -180,7 +186,12 @@ export function PromptLibraryChooser({ value, onText, onClose, field = {}, initi
 }) {
   const library = usePromptLibrary();
   const workspace = useContext(WorkspaceContext);
-  const purposeField = Boolean(field.purposeId);
+  const fieldPurposeId = validFieldPurposeId(field.purposeId);
+  const effectiveField = useMemo<PromptLibraryField>(
+    () => (fieldPurposeId === field.purposeId ? field : { ...field, purposeId: fieldPurposeId }),
+    [field, fieldPurposeId],
+  );
+  const purposeField = Boolean(fieldPurposeId);
   const lockedSection = field.lockedSection;
   const combinationScopeFilter = field.targetScope || (field.roleId ? 'character' : undefined);
   /** 有用途的分类栏默认片段；仍可切到组合整套取用（除非调用方显式锁定为只看片段或只看组合）。 */
@@ -190,7 +201,7 @@ export function PromptLibraryChooser({ value, onText, onClose, field = {}, initi
   const [allDirectories, setAllDirectories] = useState(!field.directoryId);
   const [unclassified, setUnclassified] = useState(false);
   const [query, setQuery] = useState('');
-  const [tag, setTag] = useState<string>(field.purposeId || '');
+  const [tag, setTag] = useState<string>(fieldPurposeId || '');
   const [mode, setMode] = useState<PromptApplyMode>('append');
   const [entry, setEntry] = useState(initialEntry || null);
   const [roleIndex, setRoleIndex] = useState(-1);
@@ -207,9 +218,9 @@ export function PromptLibraryChooser({ value, onText, onClose, field = {}, initi
   const [completionDone, setCompletionDone] = useState(false);
   const structured = !!(workspace && entry && !field.textOnly && !field.negative && (isContentRecord(entry) || !field.kind && !field.directoryId && fragmentKindOf(entry) && getEntryPurposes(entry, library?.directories).length === 1));
   /** 从单角色／场景取组合时保留作用范围，整套写入当前角色或全局；片段仍按栏用途。 */
-  const selectionField = isContentRecord(entry) && (field.roleId || field.targetScope || field.purposeId)
-    ? { roleId: field.roleId, targetScope: field.targetScope, negative: field.negative, textOnly: field.textOnly }
-    : whole || !entry ? {} : field;
+  const selectionField = isContentRecord(entry) && (effectiveField.roleId || effectiveField.targetScope || effectiveField.purposeId)
+    ? { roleId: effectiveField.roleId, targetScope: effectiveField.targetScope, negative: effectiveField.negative, textOnly: effectiveField.textOnly }
+    : whole || !entry ? {} : effectiveField;
   let selection: ReturnType<typeof planLibrarySelection> | null = null;
   let planningError = '';
   if (structured) {
@@ -234,7 +245,7 @@ export function PromptLibraryChooser({ value, onText, onClose, field = {}, initi
     : unclassified
       ? entries.filter(item => !getPromptLibraryEntryDirectoryIds(item, library.directories!).length)
       : selectPromptLibraryDirectoryEntries(entries, library.directories, directoryIds);
-  const purposeFilter = purposeLockedFragments ? field.purposeId! : section === 'items' ? tag : '';
+  const purposeFilter = purposeLockedFragments ? fieldPurposeId! : section === 'items' ? tag : '';
   const combinationHasTargetContent = (item: PromptChain) => {
     if (!isContentRecord(item)) return false;
     const picks = Object.entries(combinationPicks(item));
@@ -250,12 +261,12 @@ export function PromptLibraryChooser({ value, onText, onClose, field = {}, initi
   const shown = directoryEntries.filter(item => {
     if (scopeFilteredCombinations) {
       if (!combinationHasTargetContent(item)) return false;
-    } else if (!(libraryEntryText(item, field, library?.directories).trim() || libraryNegativeFallbackText(item, field, library?.directories) || !field.negative && !field.purposeId && isContentRecord(item))) return false;
+    } else if (!(libraryEntryText(item, effectiveField, library?.directories).trim() || libraryNegativeFallbackText(item, effectiveField, library?.directories) || !effectiveField.negative && !effectiveField.purposeId && isContentRecord(item))) return false;
     if (!purposeLockedFragments && !library?.directories && kind && section === 'items' && fragmentKindOf(item) !== kind) return false;
     if (section === 'saved' ? tag && !item.tags?.includes(tag) : purposeFilter && !getEntryPurposes(item, library?.directories).includes(purposeFilter as PromptPurposeId)) return false;
     return [item.name, item.basePrompt, ...(item.tags || []), libraryEntryText(item, {}, library?.directories)].join(' ').toLocaleLowerCase().includes(query.toLocaleLowerCase());
   });
-  const captionTotal = entries.filter(item => scopeFilteredCombinations ? combinationHasTargetContent(item) : (libraryEntryText(item, field, library?.directories).trim() || libraryNegativeFallbackText(item, field, library?.directories) || !field.negative && !field.purposeId && isContentRecord(item))).length;
+  const captionTotal = entries.filter(item => scopeFilteredCombinations ? combinationHasTargetContent(item) : (libraryEntryText(item, effectiveField, library?.directories).trim() || libraryNegativeFallbackText(item, effectiveField, library?.directories) || !effectiveField.negative && !effectiveField.purposeId && isContentRecord(item))).length;
   const captionFiltered = !!(query || purposeLockedFragments || scopeFilteredCombinations || section === 'items' && (library?.directories ? !allDirectories : kind) || tag);
   let currentText = value;
   if (whole && workspace) {
@@ -280,7 +291,7 @@ export function PromptLibraryChooser({ value, onText, onClose, field = {}, initi
         if (onApplied) { onClose(); onApplied(); } else setEntry(null);
       } else {
         if (completion && value !== completion.value) throw new Error('提示词已改变，请重新选择组合');
-        const text = libraryFieldText(entry, field, library?.directories);
+        const text = libraryFieldText(entry, effectiveField, library?.directories);
         const contentNegative = section === 'items' && !field.negative ? entry.negativePrompt || '' : '';
         const base = completion ? value.slice(0, completion.start) + value.slice(completion.end) : value;
         if (whole && workspace) {
@@ -317,18 +328,18 @@ export function PromptLibraryChooser({ value, onText, onClose, field = {}, initi
   };
   return <LibraryDialog busy={applying} title="使用提示词" onClose={onClose} caption={onApplied ? undefined : countCaption} headerActions={headerActions}>
     <DirectoryStatus />
-    {!onApplied && <>{!lockedSection && <div className="flex flex-wrap gap-2" role="tablist" aria-label={t('提示词类型')}>{Object.entries(CHOOSER_SECTION_LABELS).map(([key, label]) => <ToolbarButton key={key} role="tab" active={section === key} aria-selected={section === key} onClick={() => { setSection(key as PromptLibrarySection); setTag(key === 'saved' ? '' : field.purposeId || ''); setEntry(null); }}>{t(label)}</ToolbarButton>)}</div>}
+    {!onApplied && <>{!lockedSection && <div className="flex flex-wrap gap-2" role="tablist" aria-label={t('提示词类型')}>{Object.entries(CHOOSER_SECTION_LABELS).map(([key, label]) => <ToolbarButton key={key} role="tab" active={section === key} aria-selected={section === key} onClick={() => { setSection(key as PromptLibrarySection); setTag(key === 'saved' ? '' : fieldPurposeId || ''); setEntry(null); }}>{t(label)}</ToolbarButton>)}</div>}
     <input type="search" aria-label={t('搜索提示词库')} value={query} onChange={event => setQuery(event.target.value)} placeholder={t('搜索名称、标签或提示词')} className={TOOLBAR_FIELD_CLASS} />
     {purposeLockedFragments
-      ? <p className="text-xs text-gray-500">{t(promptPurposeLabel(field.purposeId!))}</p>
+      ? <p className="text-xs text-gray-500">{t(promptPurposeLabel(fieldPurposeId!))}</p>
       : lockedSection === 'saved'
         ? <p className="text-xs text-gray-500">{t(combinationScopeFilter === 'character' ? '角色组合' : combinationScopeFilter === 'global' ? '场景组合' : '组合')}</p>
       : purposeLockedCombinations
-        ? <p className="text-xs text-gray-500">{t(field.roleId ? '{0} · 本角色' : '{0} · 全局', [t(promptPurposeLabel(field.purposeId!))])}</p>
+        ? <p className="text-xs text-gray-500">{t(field.roleId ? '{0} · 本角色' : '{0} · 全局', [t(promptPurposeLabel(fieldPurposeId!))])}</p>
       : <div className="flex gap-2">{section === 'items' && library?.directories && <PromptLibraryDirectoryPicker state={library.directories} selectedIds={directoryIds} onChange={ids => { setDirectoryIds(ids); setUnclassified(false); }} includeAll allSelected={allDirectories} onAllChange={value => { setAllDirectories(value); setUnclassified(false); }} includeUnclassified unclassifiedSelected={unclassified} onUnclassifiedChange={value => { setUnclassified(value); setAllDirectories(false); setDirectoryIds([]); }} />}{section === 'items' && !library?.directories && <select aria-label={t('用途类别')} value={kind} onChange={event => setKind(event.target.value as PromptFragmentKind | '')} className={TOOLBAR_FIELD_CLASS}><option value="">{t('全部')}</option>{Object.entries(FRAGMENT_LABELS).filter(([key]) => key !== 'extra').map(([key, label]) => <option key={key} value={key}>{t(label)}</option>)}</select>}
       {(section === 'saved' || !library?.directories) && <select aria-label={t(section === 'saved' ? '文件夹' : '用途 Tag')} value={tag} onChange={event => setTag(event.target.value)} className={TOOLBAR_FIELD_CLASS}><option value="">{t('全部标签')}</option>{section === 'saved' ? tags.map(value => <option key={value} value={value}>{promptLibraryCategoryLabel(library?.categoryTree, value)}</option>) : PROMPT_PURPOSE_GROUPS.map(group => <optgroup key={group.id} label={t(group.label)}>{group.purposes.map(id => <option key={id} value={id}>{t(promptPurposeLabel(id))}</option>)}</optgroup>)}</select>}</div>}
     {lockedSection === 'saved' && (section === 'saved' || !library?.directories) && <select aria-label={t('文件夹')} value={tag} onChange={event => setTag(event.target.value)} className={TOOLBAR_FIELD_CLASS}><option value="">{t('全部标签')}</option>{tags.map(value => <option key={value} value={value}>{promptLibraryCategoryLabel(library?.categoryTree, value)}</option>)}</select>}
-    <div className="max-h-52 space-y-1 overflow-y-auto">{shown.map(item => <button key={item.id} type="button" aria-pressed={entry?.id === item.id} onClick={() => { setEntry(item); setRoleIndex(-1); setError(''); }} className={`w-full rounded-lg border p-2 text-left ${entry?.id === item.id ? 'border-indigo-500' : 'border-gray-200 dark:border-gray-700'}`}><span className="block truncate font-semibold">{item.name}</span><span className="line-clamp-2 break-words font-mono text-xs text-gray-500">{scopeFilteredCombinations || lockedSection === 'saved' ? libraryEntryText(item, {}, library?.directories) : libraryFieldText(item, field, library?.directories)}</span>{!scopeFilteredCombinations && lockedSection !== 'saved' && libraryNegativeFallbackText(item, field, library?.directories) ? <span className="mt-0.5 block text-micro text-amber-600 dark:text-amber-400">{t('该条目没有负面内容，将用正文作负面')}</span> : null}</button>)}{!shown.length && (library?.chainsLoading || library?.chainsError ? <PromptLibraryReadStatus {...library} /> : <p className="text-sm text-gray-500">{t(purposeLockedFragments ? '没有此用途的片段' : scopeFilteredCombinations ? '没有可写入当前目标的组合' : lockedSection === 'saved' ? '没有可用的组合' : '没有匹配的条目')}</p>)}</div></>}
+    <div className="max-h-52 space-y-1 overflow-y-auto">{shown.map(item => <button key={item.id} type="button" aria-pressed={entry?.id === item.id} onClick={() => { setEntry(item); setRoleIndex(-1); setError(''); }} className={`w-full rounded-lg border p-2 text-left ${entry?.id === item.id ? 'border-indigo-500' : 'border-gray-200 dark:border-gray-700'}`}><span className="block truncate font-semibold">{item.name}</span><span className="line-clamp-2 break-words font-mono text-xs text-gray-500">{scopeFilteredCombinations || lockedSection === 'saved' ? libraryEntryText(item, {}, library?.directories) : libraryFieldText(item, effectiveField, library?.directories)}</span>{!scopeFilteredCombinations && lockedSection !== 'saved' && libraryNegativeFallbackText(item, effectiveField, library?.directories) ? <span className="mt-0.5 block text-micro text-amber-600 dark:text-amber-400">{t('该条目没有负面内容，将用正文作负面')}</span> : null}</button>)}{!shown.length && (library?.chainsLoading || library?.chainsError ? <PromptLibraryReadStatus {...library} /> : <p className="text-sm text-gray-500">{t(purposeLockedFragments ? '没有此用途的片段' : scopeFilteredCombinations ? '没有可写入当前目标的组合' : lockedSection === 'saved' ? '没有可用的组合' : '没有匹配的条目')}</p>)}</div></>}
     {onApplied && entry && <p className="text-sm font-semibold">{entry.name}</p>}
     {entry && <>
       <div role="group" aria-label={t('应用方式')} className="flex gap-2">{Object.entries(MODE_LABELS).map(([key, label]) => <ToolbarButton key={key} active={mode === key} onClick={() => setMode(key as PromptApplyMode)}>{t(label)}</ToolbarButton>)}</div>
@@ -338,7 +349,7 @@ export function PromptLibraryChooser({ value, onText, onClose, field = {}, initi
         const negative = row.targetScope === 'global' ? selection.plan.globalNegatives[row.kind] : selection.plan.roleWrites.find(write => write.kind === row.kind)?.negative;
         return <div key={row.itemId || row.kind} className="border-t border-gray-200 pt-2 text-xs dark:border-gray-700"><b>{t(FRAGMENT_LABELS[row.kind as PromptFragmentKind] || row.title)}{row.itemId && row.itemId !== row.kind ? ` · ${t(row.targetScope === 'global' ? '全局' : '角色')}` : ''}</b><p className="whitespace-pre-wrap break-words text-gray-500">{row.current || t('空白')} → {row.action === 'keep' ? row.current : row.next}</p>{negative && <p className="whitespace-pre-wrap break-words text-amber-600 dark:text-amber-400">{t('内容负面：')}{negative}</p>}</div>;
       })}
-      {!structured && <><p className="text-xs text-gray-500">{t(whole ? '使用前 → 使用后' : '填入当前输入框')}</p><p className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words font-mono text-xs">{currentText || t('空白')} → {applyLibraryText(currentText, libraryFieldText(entry, field, library?.directories), mode, section === 'originals')}</p></>}
+      {!structured && <><p className="text-xs text-gray-500">{t(whole ? '使用前 → 使用后' : '填入当前输入框')}</p><p className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words font-mono text-xs">{currentText || t('空白')} → {applyLibraryText(currentText, libraryFieldText(entry, effectiveField, library?.directories), mode, section === 'originals')}</p></>}
       <ToolbarButton tone="primary" disabled={applying || !!library?.directoriesError || !!library?.reloadDirectories && !library.directories || !!planningError || structured && !selection?.plan.written.length} onClick={() => void apply()}>{t(applying ? '写入中…' : '使用')}</ToolbarButton>
     </>}
     {workspace?.canUndo && <ToolbarButton onClick={workspace.undo}>{t('撤销上次填入')}</ToolbarButton>}
@@ -351,7 +362,8 @@ export function PromptLibrarySaveDialog({ text, field = {}, onClose, initialPara
   const workspace = useContext(WorkspaceContext);
   const [name, setName] = useState('');
   const [tags, setTags] = useState('');
-  const [purposes, setPurposes] = useState<PromptPurposeId[]>(field.purposeId ? [field.purposeId] : []);
+  const initialSavePurpose = validFieldPurposeId(field.purposeId);
+  const [purposes, setPurposes] = useState<PromptPurposeId[]>(initialSavePurpose ? [initialSavePurpose] : []);
   const [category, setCategory] = useState<string>(field.negative ? '' : library?.directories ? 'general' : field.kind || 'general');
   const [roleId, setRoleId] = useState(field.roleId || '');
   const [directoryIds, setDirectoryIds] = useState<string[]>(field.directoryId ? [field.directoryId] : []);

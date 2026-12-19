@@ -1,5 +1,15 @@
 import { PromptPurposePicker } from './PromptPurposePicker';
-import { promptPurposeLabel, readPromptPurposes, type PromptPurposeId } from '../services/promptPurposes.mjs';
+import { normalizePromptPurposeId, PROMPT_PURPOSE_IDS, promptPurposeLabel, readPromptPurposes, type PromptPurposeId } from '../services/promptPurposes.mjs';
+
+const normalizeInitialPurposes = (value: readonly PromptPurposeId[]): PromptPurposeId[] => {
+  const normalized = new Set<string>();
+  for (const id of value) {
+    if (typeof id !== 'string') continue;
+    const mapped = normalizePromptPurposeId(id);
+    if ((PROMPT_PURPOSE_IDS as readonly string[]).includes(mapped)) normalized.add(mapped);
+  }
+  return PROMPT_PURPOSE_IDS.filter(id => normalized.has(id)) as PromptPurposeId[];
+};
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ClipboardPaste, X } from 'lucide-react';
 import { t } from '../services/i18n';
@@ -31,7 +41,7 @@ export function PromptCaptureDialog({ open, onClose, onSave, onSaved, initialTex
   const [category, setCategory] = useState(initialCategory);
   const [directoryIds, setDirectoryIds] = useState<string[]>(() => resolveInitialDirs(initialDirectoryIds, initialCategory));
   const [tags, setTags] = useState(initialTags);
-  const [purposes, setPurposes] = useState<PromptPurposeId[]>(initialPurposes);
+  const [purposes, setPurposes] = useState<PromptPurposeId[]>(() => normalizeInitialPurposes(initialPurposes));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const confirm = useConfirmDialog();
@@ -59,8 +69,9 @@ export function PromptCaptureDialog({ open, onClose, onSave, onSaved, initialTex
     const next = { text: initialText, name: initialName, category: initialCategory, tags: initialTags, purposes: JSON.stringify(initialPurposes), directories: JSON.stringify(initialDirectoryIds) };
     if (Object.keys(next).some(key => next[key as keyof typeof next] !== lastInitial.current[key as keyof typeof next])) {
       const nextDirs = initialDirectoryIds || [];
-      setPurposes(initialPurposes); setDirectoryIds(nextDirs);
-      initialDraft.current = { text: next.text, name: next.name, category: next.category, tags: next.tags, purposes: initialPurposes, directoryIds: nextDirs };
+      const nextPurposes = normalizeInitialPurposes(initialPurposes);
+      setPurposes(nextPurposes); setDirectoryIds(nextDirs);
+      initialDraft.current = { text: next.text, name: next.name, category: next.category, tags: next.tags, purposes: nextPurposes, directoryIds: nextDirs };
       setText(next.text); setName(next.name); setCategory(next.category); setTags(next.tags); setError('');
     }
     lastInitial.current = next;

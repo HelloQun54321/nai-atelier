@@ -14,7 +14,7 @@ vi.mock('../../services/promptAgent', () => ({
   promptAgentService: { generateLibraryBundle: mocks.generate },
   PROMPT_LIBRARY_KIND_LABELS: {
     appearance: '人物形象', wardrobe: '服饰', pose: '姿势',
-    expression: '表情状态', scene: '场景', camera: '镜头画面',
+    scene: '场景', atmosphere: '光影与氛围', camera: '镜头画面',
   },
 }));
 
@@ -22,8 +22,8 @@ const KINDS: Array<[string, string]> = [
   ['appearance', '人物形象'],
   ['wardrobe', '服饰'],
   ['pose', '姿势'],
-  ['expression', '表情状态'],
   ['scene', '场景'],
+  ['atmosphere', '光影与氛围'],
   ['camera', '镜头画面'],
 ];
 
@@ -86,7 +86,7 @@ it('一段话生成六类候选，取消一条勾选后只保存勾选的五条�
   fireEvent.change(screen.getByLabelText('描述你想要的画面'), { target: { value: '雨夜天台，少女，湿发' } });
   expect(generateButton.disabled).toBe(false);
   fireEvent.click(generateButton);
-  await waitFor(() => expect(mocks.generate).toHaveBeenCalledWith({ brief: '雨夜天台，少女，湿发', purposes: ['appearance', 'clothing', 'pose', 'expression', 'place', 'camera'] }));
+  await waitFor(() => expect(mocks.generate).toHaveBeenCalledWith({ brief: '雨夜天台，少女，湿发', purposes: ['appearance', 'clothing', 'pose', 'place', 'atmosphere', 'camera'] }));
 
   await screen.findByText('已生成 6 条');
   expect(screen.getAllByRole('checkbox')).toHaveLength(6);
@@ -114,7 +114,8 @@ it('一段话生成六类候选，取消一条勾选后只保存勾选的五条�
       _promptLibrary: { bilingual: '人物形象候选 / 夜景', references: [] },
     }),
   }));
-  expect(mocks.create).toHaveBeenNthCalledWith(5, '场景候选', '场景说明', 'scene', expect.objectContaining({ basePrompt: 'scene prompt, night' }));
+  expect(mocks.create).toHaveBeenNthCalledWith(4, '场景候选', '场景说明', 'scene', expect.objectContaining({ basePrompt: 'scene prompt, night' }));
+  expect(mocks.create).toHaveBeenNthCalledWith(5, '光影与氛围候选', '光影与氛围说明', 'atmosphere', expect.objectContaining({ basePrompt: 'atmosphere prompt, night' }));
   expect(mocks.create.mock.calls.map(call => call[2])).not.toContain('camera');
 
   await waitFor(() => expect(mocks.notify).toHaveBeenCalledWith('已保存 5 条'));
@@ -189,7 +190,7 @@ it('全部取消勾选后保存按钮禁用；保存全部失败时保留六条�
   expect(screen.getAllByRole('checkbox')).toHaveLength(6);
 });
 
-it('六条可以按栏写进已有风格串：人物四栏进角色 1、场景/镜头进全局栏，主体只合并全局栏', async () => {
+it('六条可以按栏写进已有风格串：人物三栏进角色 1、场景/光影/镜头进全局栏，主体只合并全局栏', async () => {
   mocks.generate.mockResolvedValue(bundleResult());
   setupWithChain();
   fireEvent.change(screen.getByLabelText('描述你想要的画面'), { target: { value: '苗族少女，废弃游乐园' } });
@@ -210,18 +211,22 @@ it('六条可以按栏写进已有风格串：人物四栏进角色 1、场景/�
     'purpose:appearance': 'appearance prompt, night',
     'purpose:clothing': 'wardrobe prompt, night',
     'purpose:pose': 'pose prompt, night',
-    'purpose:expression': 'expression prompt, night',
   });
   expect(payload.params._promptSections['purpose:place']).toBe('scene prompt, night');
+  expect(payload.params._promptSections['purpose:atmosphere']).toBe('atmosphere prompt, night');
   expect(payload.params._promptSections['purpose:camera']).toBe('camera prompt, night');
   // 角色类不重复写进全局栏，主体只合并全局栏
   expect(payload.params._promptSections['purpose:appearance']).toBeUndefined();
-  expect(payload.variableValues.subject).toBe('旧主体, scene prompt, night, camera prompt, night');
+  expect(payload.variableValues.subject).toBe('旧主体, scene prompt, night, atmosphere prompt, night, camera prompt, night');
   expect(payload.params.characters[0].sectionNegatives).toEqual(Object.fromEntries(
-    ['appearance', 'clothing', 'pose', 'expression'].map(kind => ['purpose:' + kind, 'lowres, blurry']),
+    ['appearance', 'clothing', 'pose'].map(kind => ['purpose:' + kind, 'lowres, blurry']),
   ));
-  expect(payload.params._promptSections.sectionNegatives).toEqual({ 'purpose:place': 'lowres, blurry', 'purpose:camera': 'lowres, blurry' });
-  await waitFor(() => expect(mocks.notify).toHaveBeenCalledWith('已写入风格串：角色 4 栏、全局 2 栏'));
+  expect(payload.params._promptSections.sectionNegatives).toEqual({
+    'purpose:place': 'lowres, blurry',
+    'purpose:atmosphere': 'lowres, blurry',
+    'purpose:camera': 'lowres, blurry',
+  });
+  await waitFor(() => expect(mocks.notify).toHaveBeenCalledWith('已写入风格串：角色 3 栏、全局 3 栏'));
 });
 
 it('没有风格串可写时不显示入口，取消勾选后写入按钮禁用', async () => {
@@ -275,7 +280,7 @@ it('改名或清空目录仍发送固定用途，保存时可校正 Tag', async 
   fireEvent.change(screen.getByLabelText('描述你想要的画面'), { target: { value: '白裙' } });
   fireEvent.click(screen.getByRole('button', { name: '生成搭配' }));
   await screen.findByText('已生成 1 条');
-  expect(mocks.generate.mock.calls[0][0]).toEqual({ brief: '白裙', purposes: ['appearance', 'clothing', 'pose', 'expression', 'place', 'camera'] });
+  expect(mocks.generate.mock.calls[0][0]).toEqual({ brief: '白裙', purposes: ['appearance', 'clothing', 'pose', 'place', 'atmosphere', 'camera'] });
   const group = screen.getAllByRole('button', { name: '画面与场景' }).at(-1)!;
   if (group.getAttribute('aria-expanded') === 'false') fireEvent.click(group);
   fireEvent.click(screen.getAllByRole('button', { name: '镜头与构图' }).at(-1)!);

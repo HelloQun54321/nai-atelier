@@ -1,15 +1,16 @@
-import { PROMPT_PURPOSE_IDS, normalizePromptPurposeId } from './promptPurposes.mjs';
+import { PROMPT_PURPOSE_IDS, REMOVED_PROMPT_PURPOSE_IDS, normalizePromptPurposeId } from './promptPurposes.mjs';
 
 /** 目录只负责整理范围；旧 type 仅在未指定目录时做只读兼容。 */
 export const PROMPT_LIBRARY_DIRECTORY_IDS_KEY = '_promptLibraryDirectoryIds';
 export const LEGACY_PROMPT_LIBRARY_DIRECTORY_IDS = Object.freeze({
   appearance: 'person-appearance', wardrobe: 'person-wardrobe', pose: 'person-pose',
-  expression: 'person-expression', scene: 'environment-scene', camera: 'composition-camera', general: 'auxiliary-notes',
+  expression: 'person-pose', scene: 'environment-scene', camera: 'composition-camera', general: 'auxiliary-notes',
 });
 
 /** 旧预设目录 ID → 当前预设；迁移条目归属时使用，不改正文。 */
 export const PROMPT_LIBRARY_DIRECTORY_ID_ALIASES = Object.freeze({
   'person-identity': 'person-appearance',
+  'person-expression': 'person-pose',
   'subjects-creatures': 'environment-scene',
   'subjects-objects': 'environment-scene',
   'subjects-machines': 'environment-scene',
@@ -20,7 +21,8 @@ export const PROMPT_LIBRARY_DIRECTORY_ID_ALIASES = Object.freeze({
   'interaction-people': 'person-interaction',
   'interaction-object': 'person-pose',
   'composition-layout': 'composition-camera',
-  'composition-text': 'composition-format',
+  'composition-format': 'composition-camera',
+  'composition-text': 'composition-camera',
   lighting: 'environment-atmosphere',
   'lighting-light': 'environment-atmosphere',
   'lighting-color': 'environment-atmosphere',
@@ -31,13 +33,13 @@ export const PROMPT_LIBRARY_DIRECTORY_ID_ALIASES = Object.freeze({
   'quality-supplement': 'style',
 });
 
-/** 预设目录及旧预设目录的默认用途；仅作继承兜底，'auxiliary-notes' 保持纯文件夹。 */
+/** 预设目录及旧预设目录的默认用途；仅作继承兜底，'auxiliary-notes' 保持纯文件夹；画风/质量目录不绑定用途。 */
 export const PROMPT_LIBRARY_PURPOSE_FROM_DIRECTORY = Object.freeze({
   'person-identity': 'appearance',
   'person-appearance': 'appearance',
   'person-wardrobe': 'clothing',
   'person-pose': 'pose',
-  'person-expression': 'expression',
+  'person-expression': 'pose',
   'person-interaction': 'interaction',
   'subjects-creatures': 'place',
   'subjects-objects': 'place',
@@ -52,17 +54,11 @@ export const PROMPT_LIBRARY_PURPOSE_FROM_DIRECTORY = Object.freeze({
   'interaction-object': 'pose',
   'composition-camera': 'camera',
   'composition-layout': 'camera',
-  'composition-format': 'format',
-  'composition-text': 'format',
+  'composition-format': 'camera',
+  'composition-text': 'camera',
   lighting: 'atmosphere',
   'lighting-light': 'atmosphere',
   'lighting-color': 'atmosphere',
-  style: 'style',
-  'style-medium': 'style',
-  'style-expression': 'style',
-  quality: 'style',
-  'quality-detail': 'style',
-  'quality-supplement': 'style',
 });
 
 export function remapPromptLibraryDirectoryIds(ids, knownIds) {
@@ -76,7 +72,11 @@ export function getPromptLibraryDirectoryPurpose(state, id) {
   const path = getPromptLibraryDirectoryPath(state, id);
   for (const node of path.reverse()) {
     if (node.purpose === 'none') return undefined;
-    if (node.purpose) return normalizePromptPurposeId(node.purpose);
+    if (node.purpose) {
+      if (REMOVED_PROMPT_PURPOSE_IDS.includes(node.purpose)) return undefined;
+      const normalized = normalizePromptPurposeId(node.purpose);
+      return PROMPT_PURPOSE_IDS.includes(normalized) ? normalized : undefined;
+    }
     const preset = PROMPT_LIBRARY_PURPOSE_FROM_DIRECTORY[node.id];
     if (preset) return normalizePromptPurposeId(preset);
   }
@@ -94,28 +94,18 @@ export function inferPurposesFromDirectoryIds(ids, state) {
 }
 
 export function createDefaultPromptLibraryTree() {
-  // 3 大组 10 子夹：人物 5 项、画面与场景 3 项、其他与辅助 2 项；不单设画风根与风格串库重复。
-  const groups = [
-    ['person', '人物', 'character', [
-      ['person-appearance', '外貌与设定'],
-      ['person-wardrobe', '服饰穿搭'],
-      ['person-pose', '动作姿态'],
-      ['person-expression', '表情神态'],
-      ['person-interaction', '多人互动'],
-    ]],
-    ['scene', '画面与场景', 'global', [
-      ['environment-scene', '场景地点'],
-      ['environment-atmosphere', '光影与氛围'],
-      ['composition-camera', '镜头与构图'],
-    ]],
-    ['auxiliary', '其他与辅助', 'global', [
-      ['composition-format', '版式与特效'],
-      ['auxiliary-notes', '常用负面与整段'],
-    ]],
-  ];
-  return { revision: 0, nodes: groups.flatMap(([id, name, target, children]) => [
-    { id, parentId: null, name, target }, ...children.map(([childId, childName]) => ({ id: childId, parentId: id, name: childName })),
-  ]) };
+  // 平铺 6 个短名默认夹，沿用既有预设 ID 保持老数据重置最大兼容；'auxiliary-notes' 保持纯文件夹。
+  return {
+    revision: 0,
+    nodes: [
+      { id: 'person-appearance', parentId: null, name: '人物', target: 'character' },
+      { id: 'person-wardrobe', parentId: null, name: '服饰', target: 'character' },
+      { id: 'person-pose', parentId: null, name: '动作', target: 'character' },
+      { id: 'environment-scene', parentId: null, name: '场景', target: 'global' },
+      { id: 'composition-camera', parentId: null, name: '镜头', target: 'global' },
+      { id: 'auxiliary-notes', parentId: null, name: '常用', target: 'global' },
+    ],
+  };
 }
 
 export function readPromptLibraryTree(value) {
@@ -128,6 +118,8 @@ export function readPromptLibraryTree(value) {
     let purpose;
     if (node.purpose !== undefined) {
       if (node.purpose === 'none') purpose = 'none';
+      // 老用户目录树可能绑定过已删除的画风类用途，读取时静默丢弃避免 503。
+      else if (typeof node.purpose === 'string' && REMOVED_PROMPT_PURPOSE_IDS.includes(node.purpose)) purpose = undefined;
       else {
         const normalizedPurpose = typeof node.purpose === 'string' ? normalizePromptPurposeId(node.purpose) : '';
         if (!PROMPT_PURPOSE_IDS.includes(normalizedPurpose)) throw Error('提示词目录名称或位置无效');

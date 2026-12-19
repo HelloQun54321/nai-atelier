@@ -1,4 +1,4 @@
-import { getEntryPurposes, getExplicitEntryPurposes, normalizePromptPurposeId, normalizePromptPurposeSectionKey, purposeSectionKey, isCreativeSectionKey, isPurposeSectionKey, promptPurposeLabel, type PromptPurposeId } from './promptPurposes.mjs';
+import { getEntryPurposes, getExplicitEntryPurposes, normalizePromptPurposeId, normalizePromptPurposeSectionKey, purposeSectionKey, isCreativeSectionKey, isPurposeSectionKey, promptPurposeLabel, REMOVED_PROMPT_PURPOSE_IDS, type PromptPurposeId } from './promptPurposes.mjs';
 import { t } from './i18n';
 import type { CharacterParams, CharacterSectionContent, NAIParams, PromptChain, PromptSectionSource } from '../types';
 import { rollItemKey, rollSectionKey, contentRead, contentSnapshotOf, isContentRecord, isDirectorySectionKey, KINDS, META, type RollRow } from './contentRoll';
@@ -42,7 +42,7 @@ export const promptLibraryCharacterSourceId = (chain: PromptChain): string | nul
   return typeof value === 'string' && value ? value : null;
 };
 
-const isStylePurposeKey = (key: string): boolean => isPurposeSectionKey(key) && normalizePromptPurposeId(key.slice(8)) === 'style';
+const isStylePurposeKey = (key: string): boolean => isPurposeSectionKey(key) && (REMOVED_PROMPT_PURPOSE_IDS as readonly string[]).includes(key.slice(8));
 
 const mergeDistinctParts = (parts: ReadonlyArray<string | undefined>): string => {
   const out: string[] = [];
@@ -74,7 +74,7 @@ const characterWritebackTarget = (kind: string): 'appearance' | 'wardrobe' | 'po
   if (key === 'appearance' || key === purposeSectionKey('appearance')) return 'appearance';
   if (key === 'wardrobe' || key === purposeSectionKey('clothing')) return 'wardrobe';
   if (key === 'pose' || key === purposeSectionKey('pose')) return 'pose';
-  if (key === 'expression' || key === purposeSectionKey('expression')) return 'expression';
+  if (key === 'expression') return 'expression';
   if (META[key]?.scope === 'global') return null;
   if (META[key]?.scope === 'character' || isCreativeSectionKey(key) || isDirectorySectionKey(key) || isPurposeSectionKey(key)) return 'section';
   return null;
@@ -110,7 +110,7 @@ export function applyCombinationPicksToCharacter(existing: PromptChain, name: st
     const slotPurposeKey = target === 'appearance' ? purposeSectionKey('appearance')
       : target === 'wardrobe' ? purposeSectionKey('clothing')
         : target === 'pose' ? purposeSectionKey('pose')
-          : target === 'expression' ? purposeSectionKey('expression') : '';
+          : '';
     if (target === 'appearance') {
       hasAppearance = true;
       if (text) { basePrompt = text; sections.appearance = text; }
@@ -192,8 +192,8 @@ export function projectCustomCharacterAsCombination(character: PromptChain, root
   const slotDefs = [
     ['appearance', ['appearance', purposeSectionKey('appearance'), 'purpose:identity']],
     ['wardrobe', ['wardrobe', purposeSectionKey('clothing')]],
-    ['pose', ['pose', purposeSectionKey('pose')]],
-    ['expression', ['expression', purposeSectionKey('expression')]],
+    ['pose', ['pose', purposeSectionKey('pose'), 'purpose:expression']],
+    ['expression', ['expression']],
   ] as const;
   const consumedSlotKeys = new Set<string>(slotDefs.flatMap(([, keys]) => [...keys]));
 
@@ -261,7 +261,7 @@ const LEGACY_CHARACTER_SLOT_MAP: Record<string, string> = {
   appearance: purposeSectionKey('appearance'),
   wardrobe: purposeSectionKey('clothing'),
   pose: purposeSectionKey('pose'),
-  expression: purposeSectionKey('expression'),
+  expression: purposeSectionKey('pose'),
 };
 
 /** 从自定义角色还原实验室分栏槽位；仅存纯文本的角色原样落回补充栏，不硬拆。 */
@@ -338,7 +338,7 @@ export function librarySectionOf(chain: PromptChain): PromptLibrarySection | nul
 export function combinationPicks(chain: PromptChain, roleIndex = 0): Record<string, RollRow> {
   const read = contentRead((chain.params as unknown as Record<string, unknown>)?._rollContentSnapshot);
   if (!read.ok) return {};
-  // 旧版画风细项（purpose:artist 等）归并到画风配方分栏；同一 scope 内按原顺序拼接正负，
+  // 旧版细项（purpose:identity / purpose:expression 等）归并到当前 7 类分栏；同一 scope 内按原顺序拼接正负，
   // 不同 scope 的同用途仍保持独立身份。
   const mergedItems = new Map<string, { item: (typeof read.items)[number]; text: string; negative: string; notes: string }>();
   for (const item of read.items) {
@@ -439,8 +439,8 @@ export function workspacePicks(params: Partial<NAIParams>, roleId?: string, dire
     ['global', params._promptSections, params._promptSections?.sectionNegatives],
     ['character', role?.sections, role?.sectionNegatives],
   ] as const) for (const [kind, text] of Object.entries(sections || {})) {
-    if (!isCreativeSectionKey(kind) || typeof text !== 'string' || !text.trim()) continue;
-    // 旧工作草稿里的画风细项归并到同一分栏，避免出现多个「画风配方」。
+    if (!isCreativeSectionKey(kind) || isStylePurposeKey(kind) || typeof text !== 'string' || !text.trim()) continue;
+    // 旧工作草稿里的细分用途归并到当前 7 类分栏；画风类已移除不写入组合快照。
     const normalizedKind = String(normalizePromptPurposeSectionKey(kind));
     const directoryId = isDirectorySectionKey(normalizedKind) ? normalizedKind.slice('directory:'.length) : '';
     const sectionMeta = ((scope === 'character' ? role?.sectionMeta : params._promptSections?.sectionMeta) as Record<string, { directoryName?: string; directoryPath?: string[] } | undefined> | undefined)?.[kind];

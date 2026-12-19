@@ -381,7 +381,7 @@ it('真实App按角色投影浏览组合夹，片段目录与组合内容保持�
   selectPromptScope('items');
   fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
   const fragmentNav = screen.getByRole('complementary', { name: '提示词文件夹导航' });
-  fireEvent.click(within(fragmentNav).getByRole('button', { name: '画面与场景 / 场景地点' }));
+  fireEvent.click(within(fragmentNav).getByRole('button', { name: '场景' }));
   expect(document.querySelector('[data-prompt-library-entry="nested-category-fragment"]')).toBeTruthy();
 
   selectPromptScope('saved');
@@ -397,7 +397,7 @@ it('真实App按角色投影浏览组合夹，片段目录与组合内容保持�
   expect(document.querySelector('[data-prompt-library-entry="nested-category-combo"]')).toBeTruthy();
 
   selectPromptScope('items');
-  expect(screen.getByRole('button', { name: '画面与场景 / 场景地点' }).getAttribute('aria-current')).toBe('page');
+  expect(screen.getByRole('button', { name: '场景' }).getAttribute('aria-current')).toBe('page');
   expect(records.find(chain => chain.id === fragment.id)).toEqual(originalFragment);
   expect((records.find(chain => chain.id === combo.id)?.params as any)._rollContentSnapshot).toEqual(originalSnapshot);
   expect(mocks.saveCategoryTree).not.toHaveBeenCalled();
@@ -622,13 +622,13 @@ it('片段目录独立导航保留搜索标签，其他范围不受目录限制�
   fireEvent.click(screen.getByRole('button', { name: '全部' }));
   expect(currentPromptScope()).toBe('items');
   expect(screen.queryByRole('button', { name: '查看夜间组合' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: '画面与场景 / 场景地点' }));
-  expect(screen.getByRole('button', { name: '收起文件夹' }).title).toContain('画面与场景 / 场景地点');
+  fireEvent.click(screen.getByRole('button', { name: '场景' }));
+  expect(screen.getByRole('button', { name: '收起文件夹' }).title).toContain('场景');
   expect(screen.getByRole('button', { name: '查看夜景' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: '查看夜间动作' })).toBeNull();
   expect((screen.getByRole('searchbox', { name: '搜索名称、正文或标签' }) as HTMLInputElement).value).toBe('night');
-  fireEvent.click(screen.getByRole('button', { name: '人物 / 动作姿态' }));
-  expect(screen.getByRole('button', { name: '收起文件夹' }).title).toContain('人物 / 动作姿态');
+  fireEvent.click(screen.getByRole('button', { name: '动作' }));
+  expect(screen.getByRole('button', { name: '收起文件夹' }).title).toContain('动作');
   expect(screen.getByRole('button', { name: '查看夜间动作' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: '查看未分类动作' })).toBeNull();
   expect((screen.getByRole('searchbox', { name: '搜索名称、正文或标签' }) as HTMLInputElement).value).toBe('night');
@@ -739,8 +739,7 @@ it('内容库粘贴原文直接保存，查看回执打开原文详情且不修�
   const editor = await screen.findByRole('dialog', { name: '编辑原文' });
   fireEvent.change(within(editor).getByRole('combobox', { name: '分类' }), { target: { value: 'fragment' } });
   fireEvent.click(within(editor).getByText('选择文件夹'));
-  fireEvent.click(within(editor).getByRole('button', { name: '展开目录「画面与场景」' }));
-  fireEvent.click(within(editor).getByRole('checkbox', { name: '画面与场景 / 场景地点' }));
+  fireEvent.click(within(editor).getByRole('checkbox', { name: '场景' }));
   fireEvent.click(within(editor).getByRole('button', { name: '另存片段' }));
   await waitFor(() => expect(mocks.createChainWithData).toHaveBeenCalledTimes(2));
   expect(mocks.createChainWithData).toHaveBeenNthCalledWith(2, '{{snow}}, 1.2::hair::', '', expect.objectContaining({
@@ -845,8 +844,7 @@ it('粘贴原文可选指定分类，直接创建对应条目库记录', async (
   fireEvent.paste(screen.getByRole('textbox', { name: '提示词原文' }), { clipboardData: { getData: () => text } });
   fireEvent.change(screen.getByRole('combobox', { name: '分类' }), { target: { value: 'fragment' } });
   fireEvent.click(screen.getByText('选择文件夹'));
-  fireEvent.click(screen.getByRole('button', { name: '展开目录「人物」' }));
-  fireEvent.click(screen.getByRole('checkbox', { name: '人物 / 外貌与设定' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: '人物' }));
   fireEvent.click(screen.getByRole('button', { name: '保存片段' }));
   await waitFor(() => expect(mocks.createChainWithData).toHaveBeenCalledWith('snow, night', '', { type: 'preset', name: 'snow, night', tags: [], basePrompt: text, params: { _collectedPrompt: 1, _collectedCategory: 'general', _promptLibraryDirectoryIds: [LEGACY_PROMPT_LIBRARY_DIRECTORY_IDS.appearance], _promptLibraryPurposes: [] } }, 'preset'));
 });

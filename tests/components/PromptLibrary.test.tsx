@@ -125,10 +125,10 @@ describe('提示词片段详情编辑', () => {
     expect((name as HTMLInputElement).value).toBe(entry.name);
     fireEvent.change(name, { target: { value: '修改后的名称' } });
     fireEvent.click(screen.getByText('用途'));
-    // 10 个用途芯片直接平铺，无需再次展开分组，也不重复渲染 legend。
+    // 7 个用途芯片直接平铺，无需再次展开分组，也不重复渲染 legend。
     expect(screen.queryByText('用途 Tag')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '外貌与设定' }));
-    fireEvent.click(screen.getByRole('button', { name: '表情神态' }));
+    fireEvent.click(screen.getByRole('button', { name: '动作与神态' }));
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
     expect(p.onUpdateChain).toHaveBeenCalledWith(entry.id, expect.objectContaining({
@@ -136,7 +136,7 @@ describe('提示词片段详情编辑', () => {
       basePrompt: 'silver_hair',
       negativePrompt: 'blur',
       tags: ['旧自由标签'],
-      params: expect.objectContaining({ seed: 42, _promptLibraryPurposes: ['appearance', 'expression'], _promptLibrary: { bilingual: '银发', references: [] } }),
+      params: expect.objectContaining({ seed: 42, _promptLibraryPurposes: ['appearance', 'pose'], _promptLibrary: { bilingual: '银发', references: [] } }),
     }));
     expect(p.onCreate).not.toHaveBeenCalled();
   });
@@ -231,7 +231,7 @@ it('片段详情直接编辑，封面位于名称和正文前；未修改时保�
     description: '更新备注',
     negativePrompt: 'lowres',
     tags: ['旧标签'],
-    params: { seed: 42, _promptLibraryPurposes: ['style'] },
+    params: { seed: 42, _promptLibraryPurposes: [] },
   });
   expect(screen.getByRole('complementary', { name: entry.name })).toBeTruthy();
   await waitFor(() => {

@@ -49,7 +49,7 @@ it('空结果时填入预览收成一行提示，不占大块空白', () => {
 it('零候选禁用抽取但保留勾选与手写，编辑浮层关闭后返回原按钮且不替换用途行', () => {
   render(<ContentRollWorkspace active embedded entryTarget={{ mode: 'global' }} allowedPurposes={LAB_PICTURE_PURPOSES} chains={[]} notify={vi.fn()} />);
   const rows = Array.from(document.querySelectorAll('[data-content-roll-row]'));
-  expect(rows).toHaveLength(5);
+  expect(rows).toHaveLength(4);
   expect(screen.getByRole('button', { name: '抽一次' })).toHaveProperty('disabled', true);
   expect(screen.getByRole('button', { name: '填入全局' })).toHaveProperty('disabled', true);
   const participation = screen.getByRole('checkbox', { name: '参与「场景地点」的抽取' });
@@ -74,11 +74,11 @@ it('切目录和重抽保留未参与的结果及勾选，固定项不移动，�
   const clothing = document.querySelector('[data-content-roll-row="purpose:clothing"]')!;
   const pose = document.querySelector('[data-content-roll-row="purpose:pose"]')!;
   fireEvent.click(within(clothing as HTMLElement).getByRole('button', { name: '固定' }));
-  fireEvent.click(screen.getByRole('checkbox', { name: '参与「动作姿态」的抽取' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: '参与「动作与神态」的抽取' }));
   chooseDirectory('人物');
-  expect(screen.getByRole('checkbox', { name: '参与「动作姿态」的抽取' })).toHaveProperty('checked', false);
+  expect(screen.getByRole('checkbox', { name: '参与「动作与神态」的抽取' })).toHaveProperty('checked', false);
   chooseDirectory('全部文件夹');
-  expect(screen.getByRole('checkbox', { name: '参与「动作姿态」的抽取' })).toHaveProperty('checked', false);
+  expect(screen.getByRole('checkbox', { name: '参与「动作与神态」的抽取' })).toHaveProperty('checked', false);
   fireEvent.click(screen.getByRole('button', { name: '再抽未固定项' }));
   expect(document.querySelector('[data-content-roll-row="purpose:clothing"]')).toBe(clothing);
   expect(clothing.getAttribute('data-locked')).toBe('true');
@@ -99,12 +99,12 @@ it('实验室固定用途行和完整预览从空状态保留，一次填入且�
     renderApplyPreview={picks => <p data-full-preview>{Object.values(picks).map(row => row.text).join(', ')}</p>} />);
   expect(document.querySelector('[data-content-roll-layout="vertical"]')).toBeTruthy();
   expect(document.querySelector('aside')).toBeNull();
-  expect(screen.getAllByRole('checkbox', { name: /^参与「/ })).toHaveLength(5);
+  expect(screen.getAllByRole('checkbox', { name: /^参与「/ })).toHaveLength(4);
   expect(document.querySelector('[data-content-roll-choices] details')).toBeNull();
   expect(document.querySelectorAll('[data-content-roll-row][data-filled="true"]')).toHaveLength(0);
   expect(screen.queryByRole('textbox')).toBeNull(); expect(screen.queryByRole('combobox')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '抽一次' }));
-  expect(document.querySelectorAll('[data-content-roll-row]')).toHaveLength(5);
+  expect(document.querySelectorAll('[data-content-roll-row]')).toHaveLength(4);
   expect(document.querySelectorAll('[data-content-roll-row][data-filled="true"]')).toHaveLength(1);
   const result = document.querySelector('[data-content-roll-row="purpose:place"]')!;
   expect(result.textContent).toContain('lake');
@@ -175,7 +175,10 @@ it.each([['global', LAB_PICTURE_PURPOSES], ['existing', LAB_SUBJECT_PURPOSES]] a
   const scope = mode === 'global' ? 'global' : 'character';
   const entries = PROMPT_PURPOSES.map(purpose => ({ ...chains[0], id: purpose.id, type: 'preset', name: `候选${purpose.label}`, basePrompt: `fresh_${purpose.id}`,
     params: { ...LAB_DEFAULT_PARAMS, _promptLibraryDirectoryIds: [], _promptLibraryPurposes: [purpose.id] } })) as PromptChain[];
-  const picks = Object.fromEntries(PROMPT_PURPOSES.map(purpose => [`purpose:${purpose.id}`, { kind: `purpose:${purpose.id}`, scope, filled: true, text: `old_${purpose.id}`, negative: `negative_${purpose.id}` }]));
+  const picks = {
+    ...Object.fromEntries(PROMPT_PURPOSES.map(purpose => [`purpose:${purpose.id}`, { kind: `purpose:${purpose.id}`, scope, filled: true, text: `old_${purpose.id}`, negative: `negative_${purpose.id}` }])),
+    'purpose:style': { kind: 'purpose:style', scope: 'global' as const, filled: true, text: 'old_style', negative: '' },
+  };
   const seedRecord = { picks, seed: '完整旧组合', seeds: {} };
   const target = mode === 'global' ? { mode: 'global' as const } : { mode: 'existing' as const, id: 'target' };
   /* 全局画面含互动：至少两名启用角色，互动才默认参与，断言才能覆盖全部 allowed 用途 */
@@ -186,12 +189,8 @@ it.each([['global', LAB_PICTURE_PURPOSES], ['existing', LAB_SUBJECT_PURPOSES]] a
     playgroundParams={params} seedRecord={seedRecord} onApplyRoll={apply} onSaveRoll={save} />);
   document.querySelectorAll<HTMLButtonElement>('[data-prompt-purpose-group] > button').forEach(button => fireEvent.click(button));
   expect(screen.getAllByRole('checkbox')).toHaveLength(allowed.length);
-  if (mode === 'global') {
-    const formatCheckbox = screen.getByRole('checkbox', { name: '参与「版式与特效」的抽取' }) as HTMLInputElement;
-    expect(formatCheckbox.checked).toBe(false);
-    fireEvent.click(formatCheckbox);
-  }
-  for (const forbidden of ['画风配方']) {
+  for (const forbidden of ['版式与特效', '画风配方', '表情神态']) {
+    expect(screen.queryByRole('checkbox', { name: `参与「${forbidden}」的抽取` })).toBeNull();
     expect(screen.queryByRole('textbox', { name: `${forbidden}内容` })).toBeNull();
   }
   const first = allowed[0], label = PROMPT_PURPOSES.find(item => item.id === first)!.label;
@@ -276,14 +275,15 @@ it('实验室入口不把人数门禁的默认关闭写死进历史，重开多�
 it('受限用途组标题匹配实际内容，自由搭配保留完整组名', () => {
   const props = { active: true, chains: [], directories, notify: vi.fn(), entryTarget: { mode: 'global' as const } };
   const view = render(<ContentRollWorkspace {...props} allowedPurposes={LAB_PICTURE_PURPOSES} />);
-  for (const label of ['多人互动', '画面与场景', '版式与特效']) expect(screen.getByText(label, { selector: '[data-prompt-purpose-group] > p' })).toBeTruthy();
-  for (const label of ['人物', '其他与辅助', '画风配方']) expect(screen.queryByText(label, { selector: '[data-prompt-purpose-group] > p' })).toBeNull();
+  for (const label of ['多人互动', '画面与场景']) expect(screen.getByText(label, { selector: '[data-prompt-purpose-group] > p' })).toBeTruthy();
+  for (const label of ['人物', '其他与辅助', '版式与特效', '画风配方']) expect(screen.queryByText(label, { selector: '[data-prompt-purpose-group] > p' })).toBeNull();
   view.rerender(<ContentRollWorkspace {...props} allowedPurposes={LAB_SUBJECT_PURPOSES} />);
   expect(screen.getByText('人物', { selector: '[data-prompt-purpose-group] > p' })).toBeTruthy();
   expect(screen.queryByText('画面与场景', { selector: '[data-prompt-purpose-group] > p' })).toBeNull();
   expect(screen.queryByText('其他与辅助', { selector: '[data-prompt-purpose-group] > p' })).toBeNull();
   view.rerender(<ContentRollWorkspace {...props} />);
-  for (const label of ['人物', '画面与场景', '其他与辅助']) expect(screen.getByText(label, { selector: '[data-prompt-purpose-group] > p' })).toBeTruthy();
+  for (const label of ['人物', '画面与场景']) expect(screen.getByText(label, { selector: '[data-prompt-purpose-group] > p' })).toBeTruthy();
+  expect(screen.queryByText('其他与辅助', { selector: '[data-prompt-purpose-group] > p' })).toBeNull();
 });
 
 it('同一组件切换受限范围时按当前入口排除异scope历史，不改库页默认自由能力', () => {
@@ -294,9 +294,8 @@ it('同一组件切换受限范围时按当前入口排除异scope历史，不�
   openPurposeGroup('人物');
   expect(editorControl('textbox', { name: '服饰穿搭内容' })).toHaveProperty('value', '');
   view.rerender(<ContentRollWorkspace {...props} entryTarget={{ mode: 'global' }} />);
-  openPurposeGroup('其他与辅助');
   expect(editorControl('textbox', { name: '服饰穿搭内容' })).toHaveProperty('value', 'global dress');
-  expect(editorControl('textbox', { name: '画风配方内容' })).toHaveProperty('value', 'style text');
+  expect(editorControl('textbox', { name: '画风配方（原有）内容' })).toHaveProperty('value', 'style text');
 });
 
 it('条目读取状态：搭配候选未就绪不报0条，失败能重试，缓存候选继续可用', () => {
@@ -500,7 +499,7 @@ it('Roll 按固定用途抽取，取消用途后不参与使用和保存', async
   openPurposeGroup('人物');
   fireEvent.click(screen.getByRole('button', { name: '抽一次' }));
   expect((editorControl('textbox', { name: '服饰穿搭内容' }) as HTMLTextAreaElement).value).toBe('white shirt');
-  fireEvent.click(screen.getByRole('checkbox', { name: '参与「动作姿态」的抽取' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: '参与「动作与神态」的抽取' }));
   fireEvent.click(screen.getByRole('button', { name: '送到实验室' }));
   expect(use.mock.calls[0][0]['purpose:clothing'].text).toBe('white shirt');
   expect(use.mock.calls[0][0]['purpose:pose']).toBeUndefined();
@@ -520,7 +519,7 @@ it('目录任意改名删除后固定手写用途内容不变，重抽仍按 Tag
   view.rerender(<ContentRollWorkspace {...props} directories={{ revision: 3, nodes: [] }} />);
   fireEvent.click(screen.getByRole('button', { name: '再抽未固定项' }));
   expect((editorControl('textbox', { name: '服饰穿搭内容' }) as HTMLTextAreaElement).value).toBe('{{manual dress}}');
-  expect((editorControl('textbox', { name: '动作姿态内容' }) as HTMLTextAreaElement).value).toBe('standing');
+  expect((editorControl('textbox', { name: '动作与神态内容' }) as HTMLTextAreaElement).value).toBe('standing');
 });
 
 it('全局入口允许全部固定用途，不根据文件夹目标限制内容', () => {
@@ -533,7 +532,7 @@ it('全局入口允许全部固定用途，不根据文件夹目标限制内容'
 });
 
 it('混合与未标注片段不进入纯用途候选池', () => {
-  const entries = [...directoryChains, { ...directoryChains[0], id: 'mixed', basePrompt: 'dress, smiling', params: { ...LAB_DEFAULT_PARAMS, _promptLibraryPurposes: ['clothing', 'expression'] } }, { ...directoryChains[0], id: 'unknown', params: LAB_DEFAULT_PARAMS }] as PromptChain[];
+  const entries = [...directoryChains, { ...directoryChains[0], id: 'mixed', basePrompt: 'dress, smiling', params: { ...LAB_DEFAULT_PARAMS, _promptLibraryPurposes: ['clothing', 'pose'] } }, { ...directoryChains[0], id: 'unknown', params: LAB_DEFAULT_PARAMS }] as PromptChain[];
   render(<ContentRollWorkspace active directories={directories} chains={entries} notify={vi.fn()} />);
   openPurposeGroup('人物');
   const select = editorControl('combobox', { name: '选择服饰穿搭片段' });
@@ -545,7 +544,7 @@ it('真实片段输入只抽单用途非空正词，排除原因计数忽略普�
   const pure = directoryChains[0];
   const entries = [pure,
     { ...pure, id: 'unmarked', name: '未标片段', params: { ...LAB_DEFAULT_PARAMS, _promptLibraryDirectoryIds: [] } },
-    { ...pure, id: 'mixed', name: '混合片段', basePrompt: '{{dress, smiling}}', params: { ...pure.params, _promptLibraryPurposes: ['clothing', 'expression'] } },
+    { ...pure, id: 'mixed', name: '混合片段', basePrompt: '{{dress, smiling}}', params: { ...pure.params, _promptLibraryPurposes: ['clothing', 'pose'] } },
     { ...pure, id: 'negative', name: '负面片段', params: { ...pure.params, _promptLibraryPolarity: 'negative' } },
     { ...pure, id: 'empty', name: '空片段', basePrompt: ' \n ' },
     { ...pure, id: 'original', name: '原文', type: 'preset', params: { ...LAB_DEFAULT_PARAMS, _collectedPrompt: 1, _promptLibraryPurposes: ['clothing'] } },
@@ -609,7 +608,7 @@ it('固定全局入口恢复角色用途历史仍保留全部用途空栏，不�
   render(<ContentRollWorkspace active entryTarget={{ mode: 'global' }} directories={directories} chains={directoryChains}
     notify={vi.fn()} seedRecord={{ picks, seed: '角色组合', seeds: {} }} />);
   for (const group of PROMPT_PURPOSE_GROUPS) openPurposeGroup(group.label);
-  expect(screen.getAllByRole('checkbox', { name: /^参与「/ })).toHaveLength(10);
+  expect(screen.getAllByRole('checkbox', { name: /^参与「/ })).toHaveLength(7);
   expect(document.querySelectorAll('[data-content-roll-row][data-filled="true"]')).toHaveLength(0);
   expect((editorControl('textbox', { name: '服饰穿搭内容' }) as HTMLTextAreaElement).value).toBe('');
   expect(screen.queryByRole('textbox', { name: '服饰穿搭 · 角色内容' })).toBeNull();
@@ -626,7 +625,7 @@ it('固定角色入口恢复全局用途历史仍保留全部用途空栏，不�
   render(<ContentRollWorkspace active entryTarget={{ mode: 'existing', id: 'target' }} playgroundParams={target}
     directories={directories} chains={directoryChains} notify={vi.fn()} seedRecord={{ picks, seed: '全局组合', seeds: {} }} />);
   for (const group of PROMPT_PURPOSE_GROUPS) openPurposeGroup(group.label);
-  expect(screen.getAllByRole('checkbox', { name: /^参与「/ })).toHaveLength(10);
+  expect(screen.getAllByRole('checkbox', { name: /^参与「/ })).toHaveLength(7);
   expect(document.querySelectorAll('[data-content-roll-row][data-filled="true"]')).toHaveLength(0);
   expect((editorControl('textbox', { name: '服饰穿搭内容' }) as HTMLTextAreaElement).value).toBe('');
   expect(screen.queryByRole('textbox', { name: '服饰穿搭 · 全局内容' })).toBeNull();

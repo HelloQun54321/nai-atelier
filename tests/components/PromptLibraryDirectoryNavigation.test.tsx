@@ -202,8 +202,8 @@ it('文件夹保持单行纯净，用途信息保留在悬停 title 中', () => 
   expect(unboundButton.textContent).toBe('未绑定分组0');
   expect(unboundButton.getAttribute('title')).toBe('未绑定分组 · 未绑定用途（仅作文件夹）');
   const customPose = screen.getByRole('button', { name: '站姿参考' });
-  expect(within(customPose).queryByText('动作姿态')).toBeNull();
-  expect(customPose.getAttribute('title')).toBe('站姿参考 · 默认用途：动作姿态');
+  expect(within(customPose).queryByText('动作与神态')).toBeNull();
+  expect(customPose.getAttribute('title')).toBe('站姿参考 · 默认用途：动作与神态');
   const wardrobe = screen.getByRole('button', { name: '人物 / 服饰穿搭' });
   expect(within(wardrobe).getAllByText('服饰穿搭')).toHaveLength(1);
   expect(wardrobe.getAttribute('title')).toBe('人物 / 服饰穿搭 · 默认用途：服饰穿搭');
@@ -238,6 +238,7 @@ it('只读导航隐藏重置入口，可写导航经溢出菜单确认后重置�
     fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
     fireEvent.click(screen.getByRole('button', { name: '恢复默认文件夹' }));
     expect(screen.getByRole('heading', { name: '恢复默认文件夹？' })).toBeTruthy();
+    expect(screen.getByText('将恢复为默认的 6 个文件夹（人物 / 服饰 / 动作 / 场景 / 镜头 / 常用）；其他文件夹中的片段移至「未归类」并保留用途，提示词内容不受影响。')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     expect(postSpy).not.toHaveBeenCalled();
 

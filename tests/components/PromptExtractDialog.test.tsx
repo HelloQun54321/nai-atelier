@@ -930,3 +930,27 @@ it('英文界面元数据读取和逐项保存错误也翻译内层原因，重�
   fireEvent.click(screen.getByRole('button', { name: t('保存所选片段（{0}）', ['1']) }));
   await waitFor(() => expect(screen.getAllByRole('alert').some(node => node.textContent === '白发红瞳少女：' + t('助手没有返回可用的提取结果'))).toBe(true));
 });
+
+it('旧提取草稿残留已移除或旧用途时平滑归一化且不崩溃', async () => {
+  seedDraft({
+    text: 'smile, wide shot, watercolor',
+    candidates: [{
+      id: 1,
+      entryId: 'legacy-draft-1',
+      kind: 'pose',
+      purposes: ['expression', 'format', 'style', 'artist', 'texture', 'quality', 'bogus'] as never,
+      name: '旧候选',
+      prompt: 'smile, wide shot',
+      original: '',
+      needsTranslation: false,
+      needsReview: false,
+      reviewNote: '',
+      picked: true,
+    }],
+    nextId: 2,
+  });
+  renderDialog();
+  fireEvent.click(screen.getByRole('button', { name: '保存所选片段（1）' }));
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledOnce());
+  expect(mocks.save.mock.calls[0][0].purposes).toEqual(['pose', 'camera']);
+});

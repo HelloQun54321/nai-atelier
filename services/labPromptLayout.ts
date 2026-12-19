@@ -1,15 +1,16 @@
 import { purposeSectionKey, type PromptPurposeId } from './promptPurposes.mjs';
 
-/** 实验室 Roll 的选材范围；版式与画风保留按需手动勾选，默认不参与常规随机。 */
-export const LAB_SUBJECT_PURPOSES = ['appearance', 'clothing', 'pose', 'expression'] as const satisfies readonly PromptPurposeId[];
-export const LAB_PICTURE_PURPOSES = ['interaction', 'place', 'atmosphere', 'camera', 'format'] as const satisfies readonly PromptPurposeId[];
-export const LAB_STYLE_PURPOSES = ['style'] as const satisfies readonly PromptPurposeId[];
+/** 实验室 Roll 的选材范围：仅面向 7 类纯内容用途，画风归风格串。 */
+export const LAB_SUBJECT_PURPOSES = ['appearance', 'clothing', 'pose'] as const satisfies readonly PromptPurposeId[];
+export const LAB_PICTURE_PURPOSES = ['interaction', 'place', 'atmosphere', 'camera'] as const satisfies readonly PromptPurposeId[];
+export const LAB_STYLE_PURPOSES = [] as const satisfies readonly PromptPurposeId[];
 
 /** 互动用途需要至少两名启用角色才默认参与抽取。 */
 export const INTERACTION_MIN_CHARACTERS = 2;
 
 const INTERACTION_SECTION = purposeSectionKey('interaction');
-const LOW_FREQUENCY_ROLL_SECTIONS = new Set<string>([purposeSectionKey('format'), purposeSectionKey('style')]);
+/** 旧版低频/已移除用途键保持字面量，避免 format→camera 归并误伤镜头默认参与。 */
+const LOW_FREQUENCY_ROLL_SECTIONS = new Set<string>(['purpose:format', 'purpose:style']);
 
 /** 统计实验室当前启用角色数；无实验室参数时返回 null（不按人数门禁）。 */
 export function countRollLabCharacters(params: { characters?: Array<{ enabled?: boolean }> | null } | null | undefined): number | null {
@@ -24,7 +25,7 @@ function purposeRollSectionKey(kind: string): string {
 
 /**
  * 用途行默认是否参与抽取。
- * 已知人数且不足两人时，互动默认关闭，可手动勾回；版式与特效、画风配方默认不参与常规随机。
+ * 已知人数且不足两人时，互动默认关闭，可手动勾回；旧版版式/画风键默认不参与随机。
  */
 export function defaultPurposeRollParticipation(kind: string, labCharacterCount: number | null): boolean {
   const key = purposeRollSectionKey(kind);

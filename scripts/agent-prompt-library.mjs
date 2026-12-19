@@ -1,5 +1,5 @@
 import { compactAgentValue } from './agent-runtime.mjs';
-import { getEntryPurposes, getPromptPurposeCandidateStatus, PROMPT_PURPOSE_IDS, isPurposeSectionKey } from '../services/promptPurposes.mjs';
+import { getEntryPurposes, getPromptPurposeCandidateStatus, normalizePromptPurposeId, PROMPT_PURPOSE_IDS, isPurposeSectionKey } from '../services/promptPurposes.mjs';
 import { getPromptLibraryDirectoryPath, getPromptLibraryDirectoryPurpose, getPromptLibraryDirectoryTarget, getPromptLibraryEntryDirectoryIds, isPromptLibraryFragmentEntry } from '../services/promptLibraryTree.mjs';
 
 const text = value => typeof value === 'string' ? value : '';
@@ -23,9 +23,9 @@ const libraryPurposes = (entry, tree) => {
   const snapshot = paramsOf(entry)._rollContentSnapshot;
   if (snapshot?.format !== 'nai-roll-content') return [];
   const purposes = new Set((Array.isArray(snapshot.items) ? snapshot.items : [])
-    .filter(item => isPurposeSectionKey(item?.unitId) && text(item?.text).trim()).map(item => item.unitId.slice(8)));
-  // 旧角色四栏含义可直接对应；旧 scene/camera 是复合栏，不猜成新的单用途。
-  const legacy = { appearance: 'appearance', wardrobe: 'clothing', pose: 'pose', expression: 'expression' };
+    .filter(item => isPurposeSectionKey(item?.unitId) && text(item?.text).trim()).map(item => normalizePromptPurposeId(item.unitId.slice(8))));
+  // 旧角色四栏含义可直接对应（表情归入动作与神态 pose）；旧 scene/camera 是复合栏，不猜成新的单用途。
+  const legacy = { appearance: 'appearance', wardrobe: 'clothing', pose: 'pose', expression: 'pose' };
   for (const role of Array.isArray(snapshot.roles) ? snapshot.roles : []) {
     for (const [kind, purpose] of Object.entries(legacy)) if (role?.provided?.[kind] === true && text(role.sections?.[kind]).trim()) purposes.add(purpose);
   }

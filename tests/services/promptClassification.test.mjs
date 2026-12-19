@@ -27,15 +27,17 @@ test('目录任意命名、层级或空树都得到相同用途字段', () => {
   const documents = preparePromptClassification({ ...input, directories: { revision: 7, nodes: [{ id: 'anything', parentId: null, name: '随便起名' }] } });
   const empty = preparePromptClassification({ ...input, directories: { revision: 8, nodes: [] } });
   assert.deepEqual(documents, empty);
-  // 画风细项已合并为 style，栏位数量跟随用途清单，另加一档 extra。
+  // 栏位数量跟随 7 类核心用途清单，另加一档 extra。
   assert.equal(documents[0].categories.length, PROMPT_PURPOSE_IDS.length + 1);
   const items = parsePromptClassification(JSON.stringify([
-    { id: 'global', categories: ['purpose:style', 'purpose:style', 'purpose:clothing', 'purpose:clothing'] },
-    { id: 'role', categories: ['extra', 'purpose:expression'] },
+    { id: 'global', categories: ['purpose:atmosphere', 'purpose:atmosphere', 'purpose:clothing', 'purpose:clothing'] },
+    { id: 'role', categories: ['extra', 'purpose:pose'] },
   ]), documents);
-  assert.equal(items[0].sections['purpose:style'], 'artist:test, {{golden light}}');
+  assert.equal(items[0].sections['purpose:atmosphere'], 'artist:test, {{golden light}}');
   assert.equal(items[0].sections['purpose:clothing'], 'shiny armor, shiny armor');
   assert.equal(items[1].sections.extra, '1.2::silver armor, blue eyes::');
+  assert.equal(items[1].sections['purpose:pose'], 'smile');
   assert.deepEqual(items[0].sectionMeta['purpose:clothing'], { source: 'ai', directoryName: '服饰穿搭' });
+  assert.throws(() => parsePromptClassification(JSON.stringify([{ id: 'global', categories: ['purpose:style', 'purpose:style', 'purpose:clothing', 'purpose:clothing'] }, { id: 'role', categories: ['extra', 'purpose:pose'] }]), documents), /分类结果/);
   assert.throws(() => parsePromptClassification(JSON.stringify([{ id: 'global', categories: ['purpose:custom'] }, { id: 'role', categories: [] }]), documents), /分类结果/);
 });

@@ -88,7 +88,7 @@ test('支持参考资料库目录（character-reference / vibe）与提示词库
   assert.deepEqual(dirRes.items[0].modes, ['character', 'costume']);
 
   await assert.rejects(
-    () => byName.manage_prompt_library.execute('2', { action: 'create', name: '冲突纯用途', prompt: 'smile', purposes: ['pose', 'expression'], pure: true }),
+    () => byName.manage_prompt_library.execute('2', { action: 'create', name: '冲突纯用途', prompt: 'smile', purposes: ['pose', 'clothing'], pure: true }),
     /只能包含 1 个 purpose/,
   );
 

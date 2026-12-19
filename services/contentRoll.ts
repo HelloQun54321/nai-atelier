@@ -113,7 +113,11 @@ export type RollPicks = Record<string, RollRow>;
 export type RollRng = () => number;
 
 export const META: Record<string, { short: string; title: string; scope: 'global' | 'character' }> = {
-  ...Object.fromEntries(PROMPT_PURPOSES.map(item => [purposeSectionKey(item.id), { short: item.label, title: item.label, scope: ['appearance', 'clothing', 'pose', 'expression'].includes(item.id) ? 'character' as const : 'global' as const }])),
+  ...Object.fromEntries(PROMPT_PURPOSES.map(item => [purposeSectionKey(item.id), { short: item.label, title: item.label, scope: ['appearance', 'clothing', 'pose'].includes(item.id) ? 'character' as const : 'global' as const }])),
+  // 旧用途键只读保留，确保老组合快照与本地草稿不丢失归属和中文标签。
+  'purpose:expression': { short: '表情神态（原有）', title: '表情神态（原有）', scope: 'character' },
+  'purpose:format': { short: '版式与特效（原有）', title: '版式与特效（原有）', scope: 'global' },
+  'purpose:style': { short: '画风配方（原有）', title: '画风配方（原有）', scope: 'global' },
   appearance: { short: '形象', title: '人物形象', scope: 'character' },
   wardrobe: { short: '服饰', title: '服饰穿搭', scope: 'character' },
   pose: { short: '动作', title: '动作互动', scope: 'character' },
@@ -347,7 +351,7 @@ export const contentSnapshotOf = (record: RollRecordLike | null | undefined, sav
   const items: ContentItem[] = Object.entries(picks).flatMap(([itemKey, row]) => {
     const key = rollSectionKey(itemKey);
     if ((!isCreativeSectionKey(key) && key !== 'extra') || checks[itemKey] === false || !row?.filled || !String(row.text || '').trim()) return [];
-    const directoryName = String(row.directoryName || row.title || row.label || (key === 'extra' ? '补充' : isPurposeSectionKey(key) ? promptPurposeLabel(key.slice(8)) : isDirectorySectionKey(key) ? key.slice(10) : key.replace(/^custom:/, '')));
+    const directoryName = String(row.directoryName || row.title || row.label || (key === 'extra' ? '补充' : META[key]?.title || (isPurposeSectionKey(key) ? promptPurposeLabel(key.slice(8)) : isDirectorySectionKey(key) ? key.slice(10) : key.replace(/^custom:/, ''))));
     return [{ ...(itemKey !== key ? { itemId: itemKey } : {}), unitId: key, directoryId: isDirectorySectionKey(key) ? key.slice(10) : '', directoryName,
       directoryPath: Array.isArray(row.directoryPath) ? row.directoryPath.filter((part: unknown) => typeof part === 'string') : (key === 'extra' ? ['补充'] : []),
       scope: row.scope === 'character' ? 'character' as const : 'global' as const, text: String(row.text).trim(), negative: String(row.negative || '').trim(),
@@ -430,7 +434,7 @@ export const contentRead = (raw: Json): ContentRead => {
   const items: ContentItem[] = (Array.isArray(raw.items) ? raw.items : []).flatMap((item: Json) => {
     const key = String(item?.unitId || '');
     if ((!isCreativeSectionKey(key) && key !== 'extra') || !String(item?.text || '').trim()) return [];
-    return [{ ...(typeof item.itemId === 'string' && rollSectionKey(item.itemId) === key ? { itemId: rollItemKey(key, item.scope === 'character' ? 'character' : 'global') } : {}), unitId: key, directoryId: isDirectorySectionKey(key) ? key.slice(10) : '', directoryName: String(item.directoryName || (key === 'extra' ? '补充' : isPurposeSectionKey(key) ? promptPurposeLabel(key.slice(8)) : isDirectorySectionKey(key) ? key.slice(10) : key.replace(/^custom:/, ''))),
+    return [{ ...(typeof item.itemId === 'string' && rollSectionKey(item.itemId) === key ? { itemId: rollItemKey(key, item.scope === 'character' ? 'character' : 'global') } : {}), unitId: key, directoryId: isDirectorySectionKey(key) ? key.slice(10) : '', directoryName: String(item.directoryName || (key === 'extra' ? '补充' : META[key]?.title || (isPurposeSectionKey(key) ? promptPurposeLabel(key.slice(8)) : isDirectorySectionKey(key) ? key.slice(10) : key.replace(/^custom:/, '')))),
       directoryPath: Array.isArray(item.directoryPath) ? item.directoryPath.filter((part: unknown) => typeof part === 'string') : (key === 'extra' ? ['补充'] : []),
       scope: item.scope === 'character' ? 'character' as const : 'global' as const, text: String(item.text).trim(), negative: String(item.negative || '').trim(),
       constraintNotes: String(item.constraintNotes || ''), meta: contentMetaOf(item.meta) }];

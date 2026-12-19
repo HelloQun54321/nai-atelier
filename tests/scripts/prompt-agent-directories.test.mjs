@@ -153,9 +153,9 @@ test('导入分类先读取当前真实树，单次mock模型请求按路径分�
   globalThis.fetch = async (_url, options) => {
     const request = JSON.parse(options.body); requests.push(request);
     const classifications = current.nodes.length ? [
-      { id: 'global', categories: ['purpose:style', 'purpose:style', 'extra'] },
+      { id: 'global', categories: ['purpose:atmosphere', 'purpose:atmosphere', 'extra'] },
       { id: 'role', categories: ['purpose:interaction', 'extra'] },
-    ] : [{ id: 'global', categories: ['purpose:style', 'extra', 'extra'] }, { id: 'role', categories: ['extra', 'extra'] }];
+    ] : [{ id: 'global', categories: ['purpose:atmosphere', 'extra', 'extra'] }, { id: 'role', categories: ['extra', 'extra'] }];
     return new Response('data: ' + JSON.stringify({ id: 'synthetic', object: 'chat.completion.chunk', created: 1, model: 'a', choices: [{ index: 0, delta: { role: 'assistant', content: JSON.stringify(classifications) }, finish_reason: 'stop' }] }) + '\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
   };
   try {
@@ -166,11 +166,11 @@ test('导入分类先读取当前真实树，单次mock模型请求按路径分�
     assert.match(prompt, /固定用途/); assert.match(prompt, /不是用户文件夹/);
     const userContent = requests[0].messages.find(message => message.role === 'user').content;
     const sent = JSON.parse(typeof userContent === 'string' ? userContent : userContent.map(part => part.text || '').join(''));
-    assert.ok(sent[0].categories.includes('purpose:style'));
-    assert.ok(sent[1].categories.includes('purpose:style'));
+    assert.ok(sent[0].categories.includes('purpose:atmosphere'));
+    assert.ok(!sent[0].categories.includes('purpose:style'));
     assert.ok(!sent[0].categories.includes('purpose:artist') && !sent[0].categories.includes('purpose:lighting'));
     assert.equal(sent[1].directoryCategories.find(item => item.key === 'purpose:interaction').directoryName, '多人互动');
-    assert.equal(result.items[0].sections['purpose:style'], 'artist:synthetic, soft light');
+    assert.equal(result.items[0].sections['purpose:atmosphere'], 'artist:synthetic, soft light');
     assert.equal(result.items[0].sections.extra, 'other text');
     assert.equal(result.items[1].sections.extra, 'uncertain');
     assert.equal(result.items[1].sectionMeta['purpose:interaction'].directoryName, '多人互动');

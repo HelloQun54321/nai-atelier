@@ -518,7 +518,7 @@ export async function runHeadlessContentRoll({
   const effectiveSeed = text(seed).trim() || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const targetPurposes = Array.isArray(purposes) && purposes.length
     ? purposes.map(p => text(p).trim()).filter(Boolean)
-    : ['appearance', 'clothing', 'pose', 'expression', 'place', 'atmosphere', 'camera'];
+    : ['appearance', 'clothing', 'pose', 'place', 'atmosphere', 'camera'];
 
   const picks = {};
   const lockedMap = locks && typeof locks === 'object' ? locks : {};

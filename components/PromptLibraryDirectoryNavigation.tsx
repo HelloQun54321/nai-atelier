@@ -3,7 +3,7 @@ import type { PromptChain } from '../types';
 import { t, useLanguage } from '../services/i18n';
 import { resetPromptLibraryDirectories } from '../services/promptLibraryDirectories';
 import { getPromptLibraryDirectoryPath, getPromptLibraryDirectoryPurpose, getPromptLibraryEntryDirectoryIds, isPromptLibraryFragmentEntry, PROMPT_LIBRARY_PURPOSE_FROM_DIRECTORY, type PromptLibraryTreeState } from '../services/promptLibraryTree.mjs';
-import { promptPurposeLabel } from '../services/promptPurposes.mjs';
+import { normalizePromptPurposeId, PROMPT_PURPOSE_IDS, promptPurposeLabel } from '../services/promptPurposes.mjs';
 import { librarySectionOf } from '../services/promptLibraryEntries';
 import { useOptionalConfirmDialog } from './ConfirmDialog';
 import { DirectoryTreeNavigation } from './DirectoryTreeNavigation';
@@ -68,8 +68,11 @@ export function PromptLibraryDirectoryNavigation({
   const describeNodePurpose = (nodeId: string) => {
     const node = nodeById.get(nodeId);
     if (!node) return null;
-    const effectivePurpose = getPromptLibraryDirectoryPurpose(state, nodeId);
-    const explicitPurpose = Boolean(node.purpose && node.purpose !== 'none');
+    const rawEffective = getPromptLibraryDirectoryPurpose(state, nodeId);
+    const normalizedEffective = rawEffective ? normalizePromptPurposeId(rawEffective) : '';
+    const effectivePurpose = (PROMPT_PURPOSE_IDS as readonly string[]).includes(normalizedEffective) ? normalizedEffective : undefined;
+    const explicitNormalized = node.purpose && node.purpose !== 'none' ? normalizePromptPurposeId(node.purpose) : '';
+    const explicitPurpose = Boolean(explicitNormalized && (PROMPT_PURPOSE_IDS as readonly string[]).includes(explicitNormalized));
     const isPresetDirect = !node.purpose && Boolean(PROMPT_LIBRARY_PURPOSE_FROM_DIRECTORY[node.id as keyof typeof PROMPT_LIBRARY_PURPOSE_FROM_DIRECTORY]);
     const isInherited = !explicitPurpose && !isPresetDirect && Boolean(effectivePurpose);
     return { node, effectivePurpose, isInherited };
@@ -109,7 +112,7 @@ export function PromptLibraryDirectoryNavigation({
   const handleReset = async () => {
     if (disabled || resetting) return;
     if (onReset) { onReset(); return; }
-    const message = t('将恢复为默认的 3 组 10 个文件夹；自定义或已移除文件夹中的片段移至「未归类」并保留用途，提示词内容不受影响。');
+    const message = t('将恢复为默认的 6 个文件夹（人物 / 服饰 / 动作 / 场景 / 镜头 / 常用）；其他文件夹中的片段移至「未归类」并保留用途，提示词内容不受影响。');
     const confirmed = confirmAction
       ? await confirmAction({
           title: t('恢复默认文件夹？'),
