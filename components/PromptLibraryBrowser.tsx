@@ -737,6 +737,33 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     }
     commit();
   };
+  const handleSwitchScope = (nextScope: 'items' | 'saved') => {
+    if (memory.scope === nextScope) return;
+    const commit = () => {
+      if (scrollRef.current) {
+        scrollPositions.current[memory.scope] = scrollRef.current.scrollTop;
+        persistScrollPositions();
+      }
+      if (selecting) {
+        setSelecting(false);
+        setSelectedIds(new Set());
+      }
+      if (selectedId) {
+        selectionAnchor.clearAnchor();
+        setSelectedId('');
+      }
+      setMemory(previous => {
+        const next = { ...previous, scope: nextScope };
+        try { localStorage.setItem(MEMORY_KEY, JSON.stringify(next)); } catch { /* 本端存储受限时仍可浏览。 */ }
+        return next;
+      });
+    };
+    if (editorActions.current) {
+      void leaveDetail().then(allowed => { if (allowed) commit(); });
+      return;
+    }
+    commit();
+  };
   const toggleFavorites = () => updateMemory(memory.scope === 'saved' ? { ...memory, combinationFavorites: !memory.combinationFavorites } : { ...memory, favorites: !memory.favorites });
   const directoryScope = memory.scope === 'items';
   const selectedDirectoryPath = memory.scope === 'saved'
@@ -1316,6 +1343,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
       <PromptLibraryUnifiedNavigation
         id={navigationId}
         scope={memory.scope === 'saved' ? 'saved' : 'items'}
+        onSwitchScope={handleSwitchScope}
         expanded={foldersExpanded}
         onRequestClose={() => setNavigationOpen(false)}
         countsPending={countsPending}

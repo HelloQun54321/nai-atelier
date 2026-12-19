@@ -32,25 +32,10 @@ import { MobileBottomSheet } from './MobileUI';
 import { PROMPT_LIBRARY_ENTRY_DRAG_TYPE, type PromptLibraryDirectorySelection } from './PromptLibraryDirectoryNavigation';
 import { PROMPT_LIBRARY_COMBINATION_DRAG_TYPE, type PromptLibraryCategorySelection } from './PromptLibraryCategoryNavigation';
 
-const DRIVES_PREFERENCE_KEY = 'nai-prompt-library-drives';
 const FRAGMENT_BRANCHES_KEY = 'nai-prompt-library-directory-branches';
 const CATEGORY_BRANCHES_KEY = 'nai-prompt-library-category-branches';
 const FRAGMENT_DRAG_PREFIX = 'application/x-nai-prompt-dir-node-';
 const CATEGORY_DRAG_PREFIX = 'application/x-nai-prompt-cat-node-';
-
-type DriveState = { items: boolean; saved: boolean };
-
-const readDrives = (): DriveState => {
-  try {
-    const raw = JSON.parse(localStorage.getItem(DRIVES_PREFERENCE_KEY) || '{}');
-    return {
-      items: typeof raw?.items === 'boolean' ? raw.items : true,
-      saved: typeof raw?.saved === 'boolean' ? raw.saved : true,
-    };
-  } catch {
-    return { items: true, saved: true };
-  }
-};
 
 const readBranches = (key: string): Record<string, boolean> => {
   try {
@@ -74,6 +59,7 @@ const isProtectedCategory = (id: string) => id === PROMPT_LIBRARY_CHARACTER_ROOT
 export interface PromptLibraryUnifiedNavigationProps {
   id?: string;
   scope: 'items' | 'saved';
+  onSwitchScope?: (scope: 'items' | 'saved') => void;
   expanded: boolean;
   onRequestClose?: () => void;
   countsPending?: boolean;
@@ -111,6 +97,7 @@ export interface PromptLibraryUnifiedNavigationProps {
 export function PromptLibraryUnifiedNavigation({
   id,
   scope,
+  onSwitchScope,
   expanded,
   onRequestClose,
   countsPending = false,
@@ -153,7 +140,6 @@ export function PromptLibraryUnifiedNavigation({
     () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 767px)').matches,
   );
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [drives, setDrives] = useState<DriveState>(readDrives);
   const [fragmentBranches, setFragmentBranches] = useState<Record<string, boolean>>(() => readBranches(FRAGMENT_BRANCHES_KEY));
   const [categoryBranches, setCategoryBranches] = useState<Record<string, boolean>>(() => readBranches(CATEGORY_BRANCHES_KEY));
 
@@ -205,20 +191,17 @@ export function PromptLibraryUnifiedNavigation({
     beginSidebarTransition(240);
   }, [expanded, isMobile]);
 
-  const toggleDrive = (drive: 'items' | 'saved') => {
-    setDrives(previous => {
-      const next = { ...previous, [drive]: !previous[drive] };
-      writeJson(DRIVES_PREFERENCE_KEY, next);
-      return next;
-    });
-  };
-  const ensureDriveOpen = (drive: 'items' | 'saved') => {
-    setDrives(previous => {
-      if (previous[drive]) return previous;
-      const next = { ...previous, [drive]: true };
-      writeJson(DRIVES_PREFERENCE_KEY, next);
-      return next;
-    });
+  const switchScope = (nextScope: 'items' | 'saved') => {
+    if (nextScope === scope) return;
+    if (onSwitchScope) {
+      onSwitchScope(nextScope);
+      return;
+    }
+    if (nextScope === 'items') {
+      onSelectDirectory({ directoryIds: [], allDirectories: true, unclassified: false });
+    } else {
+      onSelectCategory({ category: null, unclassified: false });
+    }
   };
 
   // --- C 盘：片段数据 ---
@@ -768,74 +751,113 @@ export function PromptLibraryUnifiedNavigation({
   const countSpan = (key: string, value: number | string | undefined) =>
     value === undefined ? null : <span id={countIds.get(key)} className="shrink-0 text-xs tabular-nums opacity-60">{value}</span>;
 
+  const renderDriveTabs = (className = '') => (
+    <div
+      role="tablist"
+      aria-label={t('提示词库分区')}
+      className={`grid shrink-0 grid-cols-2 gap-1 rounded-lg border border-gray-200/70 bg-gray-100/80 p-0.5 dark:border-gray-800 dark:bg-gray-950/60 ${className}`}
+    >
+      {([
+        ['items', t('片段')],
+        ['saved', t('组合')],
+      ] as const).map(([key, label], index) => {
+        const active = scope === key;
+        return (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            tabIndex={active ? 0 : -1}
+            onClick={() => switchScope(key)}
+            onKeyDown={event => {
+              if (event.key === 'ArrowRight' || event.key === 'ArrowLeft' || event.key === 'Home' || event.key === 'End') {
+                event.preventDefault();
+                const nextKey = event.key === 'Home' ? 'items' : event.key === 'End' ? 'saved' : (index === 0 ? 'saved' : 'items');
+                switchScope(nextKey);
+                event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[nextKey === 'items' ? 0 : 1]?.focus();
+              }
+            }}
+            className={`mobile-touch flex h-8 items-center justify-center rounded-md px-2 text-xs transition-colors select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+              active
+                ? 'bg-white font-semibold text-indigo-600 shadow-xs dark:bg-gray-800 dark:text-indigo-300'
+                : 'font-medium text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'
+            }`}
+          >
+            <span className="truncate">{label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
   const pickerSheet = (
     <ImagePreviewPortal>
       <MobileBottomSheet open={pickerOpen} title={t('选择文件夹')} onClose={closePicker} headerActions={sheetHeaderActions}>
-        <div role="listbox" aria-label={t('选择文件夹')} data-directory-selected={activeMobileValue} className="space-y-3">
-          <div className="space-y-1">
-            <div className="px-3 text-xs font-semibold text-gray-500 dark:text-gray-400">{t('片段')}</div>
-            {[
-              { value: 'items:*', label: t('全部'), count: fragmentCounts.get('*'), action: () => onSelectDirectory({ directoryIds: [], allDirectories: true, unclassified: false }) },
-              { value: 'items:', label: t('未归类'), count: fragmentCounts.get(''), action: () => onSelectDirectory({ directoryIds: [], allDirectories: false, unclassified: true }) },
-              ...fragmentTree.map(node => ({
-                value: `items:${node.id}`,
-                label: node.path.join(' / '),
-                count: fragmentCounts.get(node.id),
-                action: () => onSelectDirectory({ directoryIds: [node.id], allDirectories: false, unclassified: false }),
-              })),
-            ].map(option => {
-              const active = option.value === activeMobileValue;
-              const text = option.count === undefined ? option.label : `${option.label} (${option.count})`;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  role="option"
-                  data-value={option.value}
-                  aria-label={`${t('片段')} / ${text}`}
-                  aria-selected={active}
-                  disabled={fragmentBusy}
-                  onClick={() => { option.action(); closePicker(); }}
-                  className={`mobile-touch flex min-h-11 w-full min-w-0 items-center gap-2 rounded-lg px-3 py-2 text-left text-sm ${active ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300' : 'text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800'} ${fragmentBusy ? 'opacity-60' : ''}`}
-                >
-                  <Folder className="h-4 w-4 flex-none" />
-                  <span className="min-w-0 flex-1 truncate">{text}</span>
-                </button>
-              );
-            })}
-          </div>
-          <div className="border-t border-gray-200/80 dark:border-gray-800" />
-          <div className="space-y-1">
-            <div className="px-3 text-xs font-semibold text-gray-500 dark:text-gray-400">{t('组合')}</div>
-            {[
-              { value: 'saved:*', label: t('全部'), count: comboTotalCount, action: () => onSelectCategory({ category: null, unclassified: false }) },
-              { value: 'saved:', label: t('未归类'), count: comboUnclassifiedCount, action: () => onSelectCategory({ category: null, unclassified: true }) },
-              ...categoryFlat.map(node => ({
-                value: `saved:category:${node.id}`,
-                label: node.path.join(' / '),
-                count: categoryCounts.get(node.id),
-                action: () => onSelectCategory({ category: node.id, unclassified: false }),
-              })),
-            ].map(option => {
-              const active = option.value === activeMobileValue;
-              const text = option.count === undefined ? option.label : `${option.label} (${option.count})`;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  role="option"
-                  data-value={option.value}
-                  aria-label={`${t('组合')} / ${text}`}
-                  aria-selected={active}
-                  disabled={comboBusy}
-                  onClick={() => { option.action(); closePicker(); }}
-                  className={`mobile-touch flex min-h-11 w-full min-w-0 items-center gap-2 rounded-lg px-3 py-2 text-left text-sm ${active ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300' : 'text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800'} ${comboBusy ? 'opacity-60' : ''}`}
-                >
-                  <Folder className="h-4 w-4 flex-none" />
-                  <span className="min-w-0 flex-1 truncate">{text}</span>
-                </button>
-              );
-            })}
+        <div className="space-y-3">
+          {renderDriveTabs()}
+          <div role="listbox" aria-label={t('选择文件夹')} data-directory-selected={activeMobileValue} className="space-y-1">
+            {scope === 'items' ? (
+              [
+                { value: 'items:*', label: t('全部'), count: fragmentCounts.get('*'), action: () => onSelectDirectory({ directoryIds: [], allDirectories: true, unclassified: false }) },
+                { value: 'items:', label: t('未归类'), count: fragmentCounts.get(''), action: () => onSelectDirectory({ directoryIds: [], allDirectories: false, unclassified: true }) },
+                ...fragmentTree.map(node => ({
+                  value: `items:${node.id}`,
+                  label: node.path.join(' / '),
+                  count: fragmentCounts.get(node.id),
+                  action: () => onSelectDirectory({ directoryIds: [node.id], allDirectories: false, unclassified: false }),
+                })),
+              ].map(option => {
+                const active = option.value === activeMobileValue;
+                const text = option.count === undefined ? option.label : `${option.label} (${option.count})`;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="option"
+                    data-value={option.value}
+                    aria-label={`${t('片段')} / ${text}`}
+                    aria-selected={active}
+                    disabled={fragmentBusy}
+                    onClick={() => { option.action(); closePicker(); }}
+                    className={`mobile-touch flex min-h-11 w-full min-w-0 items-center gap-2 rounded-lg px-3 py-2 text-left text-sm ${active ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300' : 'text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800'} ${fragmentBusy ? 'opacity-60' : ''}`}
+                  >
+                    <Folder className="h-4 w-4 flex-none" />
+                    <span className="min-w-0 flex-1 truncate">{text}</span>
+                  </button>
+                );
+              })
+            ) : (
+              [
+                { value: 'saved:*', label: t('全部'), count: comboTotalCount, action: () => onSelectCategory({ category: null, unclassified: false }) },
+                { value: 'saved:', label: t('未归类'), count: comboUnclassifiedCount, action: () => onSelectCategory({ category: null, unclassified: true }) },
+                ...categoryFlat.map(node => ({
+                  value: `saved:category:${node.id}`,
+                  label: node.path.join(' / '),
+                  count: categoryCounts.get(node.id),
+                  action: () => onSelectCategory({ category: node.id, unclassified: false }),
+                })),
+              ].map(option => {
+                const active = option.value === activeMobileValue;
+                const text = option.count === undefined ? option.label : `${option.label} (${option.count})`;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="option"
+                    data-value={option.value}
+                    aria-label={`${t('组合')} / ${text}`}
+                    aria-selected={active}
+                    disabled={comboBusy}
+                    onClick={() => { option.action(); closePicker(); }}
+                    className={`mobile-touch flex min-h-11 w-full min-w-0 items-center gap-2 rounded-lg px-3 py-2 text-left text-sm ${active ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300' : 'text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800'} ${comboBusy ? 'opacity-60' : ''}`}
+                  >
+                    <Folder className="h-4 w-4 flex-none" />
+                    <span className="min-w-0 flex-1 truncate">{text}</span>
+                  </button>
+                );
+              })
+            )}
           </div>
         </div>
       </MobileBottomSheet>
@@ -1066,117 +1088,70 @@ export function PromptLibraryUnifiedNavigation({
             <ChevronDown className="h-4 w-4 flex-none opacity-60" aria-hidden="true" />
           </button>
           {pickerSheet}
+          {renderDriveTabs('mb-2.5 hidden md:grid')}
+          <div className="directory-tree-header hidden shrink-0 md:block">
+            {scope === 'items' && resetError && (
+              <div role="alert" className="mb-2 rounded-lg bg-red-50 px-2.5 py-1.5 text-xs text-red-700 dark:bg-red-950/40 dark:text-red-300">
+                {resetError}
+              </div>
+            )}
+            <div className="mb-2 flex items-center justify-between gap-1">
+              <span title={t('文件夹')} className="min-w-0 truncate text-xs font-semibold text-gray-500">{t('文件夹')}</span>
+              <div className="flex shrink-0 gap-1">
+                {scope === 'items' ? renderFragmentActions(false) : renderCategoryActions(false)}
+              </div>
+            </div>
+          </div>
           <nav className="directory-tree-scroll-viewport hidden min-h-0 space-y-1 md:block md:flex-1 md:overflow-y-auto">
-            <section aria-label={t('片段')} className="space-y-1">
-              {resetError && (
-                <div role="alert" className="mb-1 rounded-lg bg-red-50 px-2.5 py-1.5 text-xs text-red-700 dark:bg-red-950/40 dark:text-red-300">
-                  {resetError}
-                </div>
-              )}
-              <div className="mb-1 flex items-center justify-between gap-1">
-                <div className="flex min-w-0 items-center gap-0.5">
-                  <button
-                    type="button"
-                    aria-label={t(drives.items ? '收起「片段」' : '展开「片段」')}
-                    aria-expanded={drives.items}
-                    onClick={() => toggleDrive('items')}
-                    className="flex h-7 w-5 flex-none items-center justify-center rounded text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800"
+            {scope === 'items' ? (
+              <section aria-label={t('片段')} className="space-y-1">
+                {draggingFragmentId && fragmentMoveAvailable && (
+                  <div
+                    role="group"
+                    aria-label={t('移到根目录')}
+                    data-directory-root-drop="true"
+                    onDragOver={event => hoverFragmentDir(event, null)}
+                    onDrop={event => dropFragmentDir(event, null)}
+                    onDragLeave={() => setFragmentDropTarget(undefined)}
+                    className={`mb-2 rounded-lg border border-dashed px-2 py-2 text-xs ${fragmentDropTarget === null ? 'border-indigo-500 text-indigo-600 ring-2 ring-indigo-500 dark:text-indigo-300' : 'border-gray-300 text-gray-500 dark:border-gray-700'}`}
                   >
-                    {drives.items ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      ensureDriveOpen('items');
-                      onSelectDirectory({ directoryIds: [], allDirectories: true, unclassified: false });
-                    }}
-                    className={`min-w-0 truncate rounded px-1 py-0.5 text-xs font-semibold ${scope === 'items' ? 'text-indigo-600 dark:text-indigo-300' : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'}`}
+                    {t('移到根目录')}
+                  </div>
+                )}
+                {renderFragmentRow('*', t('全部'), t('片段 / 全部'), t('全部'), 0)}
+                {renderFragmentRow('', t('未归类'), t('片段 / 未归类'), t('未归类'), 0)}
+                {visibleFragments.map(node => renderFragmentRow(node.id, node.name, node.path.join(' / '), node.path.join(' / '), node.depth, node))}
+                {fragmentDropTarget !== undefined && fragmentDropTarget !== null && (
+                  <p role="status" className="break-words px-2 pt-1 text-xs text-indigo-600 dark:text-indigo-300">
+                    {t('移入目录「{0}」', [fragmentTree.find(node => node.id === fragmentDropTarget)?.path.join(' / ') || ''])}
+                  </p>
+                )}
+              </section>
+            ) : (
+              <section aria-label={t('组合')} className="space-y-1">
+                {draggingCategoryId && comboMoveAvailable && (
+                  <div
+                    role="group"
+                    aria-label={t('移到根目录')}
+                    data-directory-root-drop="true"
+                    onDragOver={event => hoverCategoryDir(event, null)}
+                    onDrop={event => dropCategoryDir(event, null)}
+                    onDragLeave={() => setCategoryDropTarget(undefined)}
+                    className={`mb-2 rounded-lg border border-dashed px-2 py-2 text-xs ${categoryDropTarget === null ? 'border-indigo-500 text-indigo-600 ring-2 ring-indigo-500 dark:text-indigo-300' : 'border-gray-300 text-gray-500 dark:border-gray-700'}`}
                   >
-                    {t('片段')}
-                  </button>
-                </div>
-                <div className="flex shrink-0 gap-1">{renderFragmentActions(false)}</div>
-              </div>
-              {drives.items && (
-                <div className="space-y-1">
-                  {draggingFragmentId && fragmentMoveAvailable && (
-                    <div
-                      role="group"
-                      aria-label={t('移到根目录')}
-                      data-directory-root-drop="true"
-                      onDragOver={event => hoverFragmentDir(event, null)}
-                      onDrop={event => dropFragmentDir(event, null)}
-                      onDragLeave={() => setFragmentDropTarget(undefined)}
-                      className={`mb-2 rounded-lg border border-dashed px-2 py-2 text-xs ${fragmentDropTarget === null ? 'border-indigo-500 text-indigo-600 ring-2 ring-indigo-500 dark:text-indigo-300' : 'border-gray-300 text-gray-500 dark:border-gray-700'}`}
-                    >
-                      {t('移到根目录')}
-                    </div>
-                  )}
-                  {renderFragmentRow('*', t('全部'), t('片段 / 全部'), t('全部'), 0)}
-                  {renderFragmentRow('', t('未归类'), t('片段 / 未归类'), t('未归类'), 0)}
-                  {visibleFragments.map(node => renderFragmentRow(node.id, node.name, node.path.join(' / '), node.path.join(' / '), node.depth, node))}
-                  {fragmentDropTarget !== undefined && fragmentDropTarget !== null && (
-                    <p role="status" className="break-words px-2 pt-1 text-xs text-indigo-600 dark:text-indigo-300">
-                      {t('移入目录「{0}」', [fragmentTree.find(node => node.id === fragmentDropTarget)?.path.join(' / ') || ''])}
-                    </p>
-                  )}
-                </div>
-              )}
-            </section>
-
-            <div className="my-2 border-t border-gray-200/80 dark:border-gray-800" />
-
-            <section aria-label={t('组合')} className="space-y-1">
-              <div className="mb-1 flex items-center justify-between gap-1">
-                <div className="flex min-w-0 items-center gap-0.5">
-                  <button
-                    type="button"
-                    aria-label={t(drives.saved ? '收起「组合」' : '展开「组合」')}
-                    aria-expanded={drives.saved}
-                    onClick={() => toggleDrive('saved')}
-                    className="flex h-7 w-5 flex-none items-center justify-center rounded text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800"
-                  >
-                    {drives.saved ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      ensureDriveOpen('saved');
-                      onSelectCategory({ category: null, unclassified: false });
-                    }}
-                    className={`min-w-0 truncate rounded px-1 py-0.5 text-xs font-semibold ${scope === 'saved' ? 'text-indigo-600 dark:text-indigo-300' : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'}`}
-                  >
-                    {t('组合')}
-                  </button>
-                </div>
-                <div className="flex shrink-0 gap-1">{renderCategoryActions(false)}</div>
-              </div>
-              {drives.saved && (
-                <div className="space-y-1">
-                  {draggingCategoryId && comboMoveAvailable && (
-                    <div
-                      role="group"
-                      aria-label={t('移到根目录')}
-                      data-directory-root-drop="true"
-                      onDragOver={event => hoverCategoryDir(event, null)}
-                      onDrop={event => dropCategoryDir(event, null)}
-                      onDragLeave={() => setCategoryDropTarget(undefined)}
-                      className={`mb-2 rounded-lg border border-dashed px-2 py-2 text-xs ${categoryDropTarget === null ? 'border-indigo-500 text-indigo-600 ring-2 ring-indigo-500 dark:text-indigo-300' : 'border-gray-300 text-gray-500 dark:border-gray-700'}`}
-                    >
-                      {t('移到根目录')}
-                    </div>
-                  )}
-                  {renderCategoryRow('*', t('全部'), t('组合 / 全部'), t('全部'), 0)}
-                  {renderCategoryRow('', t('未归类'), t('组合 / 未归类'), t('未归类'), 0)}
-                  {visibleCategories.map(node => renderCategoryRow(node.id, node.name, t('文件夹「{0}」', [node.id]), node.path.join(' / '), node.depth, node))}
-                  {categoryDropTarget !== undefined && categoryDropTarget !== null && (
-                    <p role="status" className="break-words px-2 pt-1 text-xs text-indigo-600 dark:text-indigo-300">
-                      {t('移入目录「{0}」', [categoryFlat.find(node => node.id === categoryDropTarget)?.path.join(' / ') || ''])}
-                    </p>
-                  )}
-                </div>
-              )}
-            </section>
+                    {t('移到根目录')}
+                  </div>
+                )}
+                {renderCategoryRow('*', t('全部'), t('组合 / 全部'), t('全部'), 0)}
+                {renderCategoryRow('', t('未归类'), t('组合 / 未归类'), t('未归类'), 0)}
+                {visibleCategories.map(node => renderCategoryRow(node.id, node.name, t('文件夹「{0}」', [node.id]), node.path.join(' / '), node.depth, node))}
+                {categoryDropTarget !== undefined && categoryDropTarget !== null && (
+                  <p role="status" className="break-words px-2 pt-1 text-xs text-indigo-600 dark:text-indigo-300">
+                    {t('移入目录「{0}」', [categoryFlat.find(node => node.id === categoryDropTarget)?.path.join(' / ') || ''])}
+                  </p>
+                )}
+              </section>
+            )}
           </nav>
         </div>
       </aside>

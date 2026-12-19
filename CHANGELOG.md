@@ -1,4 +1,6 @@
 ## 2026-12-19
+- v1.289.31 提示词库文件夹抽屉改为顶部固定「片段 | 组合」双盘切换栏，不再把组合堆在片段目录底部（`components/PromptLibraryUnifiedNavigation.tsx`、`components/PromptLibraryBrowser.tsx`、`docs/PRODUCT_DECISIONS.md`）：
+  - 抽屉与手机底部面板最顶部固定等宽双盘选项卡（无顶栏分段胶囊、不套圆角控件挤压样式、不随文件夹列表滚动），下方表头与滚动树仅渲染当前激活盘的文件夹并各自记忆上次所选目录，防止片段建多文件夹后把组合顶出屏幕。
 - v1.289.30 提示词库合并为左侧统一双盘文件夹抽屉（「片段」「组合」），移除顶栏分段切换与手机端范围下拉（`components/PromptLibraryUnifiedNavigation.tsx`、`components/PromptLibraryBrowser.tsx`、`docs/PRODUCT_DECISIONS.md`）：
   - **统一双盘抽屉**：新增 `PromptLibraryUnifiedNavigation`（复用 `DirectoryTreeNavigation` 外壳与 240ms 开合动画），单滚动容器内上下分隔展示「片段」「组合」两盘，各自支持折叠记忆、独立分支状态、独立 `[+]`/`[✎]`/`[🗑]` 管理（片段未选具体文件夹时保留 `[↺]` 恢复默认）、独立拖放 MIME（防跨盘误拖）与卡片拖入归类，保护内置「角色」根并同步手机端底部双分组选择器。
   - **精简顶栏与跨盘原子切换**：移除顶栏 `SegmentedControl`（`提示词库分区`）及筛选弹窗内的手机端 `提示词库范围` 下拉，顶栏文件夹按钮同步展示当前盘或叶文件夹名；跨盘切换原子保存滚动位置、退出多选、清空旧选中并尊重未保存详情确认。

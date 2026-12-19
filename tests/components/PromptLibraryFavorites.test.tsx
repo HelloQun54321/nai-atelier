@@ -64,7 +64,9 @@ it('片段与组合只看收藏按原对象去重，支持与目录和分类叠�
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: '蓝衣' } });
   expect(screen.queryByRole('button', { name: '查看红衣' })).toBeNull();
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } });
-  pickDirectoryOption('选择文件夹', 'saved:*');
+  const sheet = openDirectoryPicker('选择文件夹');
+  fireEvent.click(sheet.getByRole('tab', { name: '组合' }));
+  fireEvent.click(sheet.getByRole('option', { name: (_, element) => element.getAttribute('data-value') === 'saved:*' }));
   pickDirectoryOption('选择文件夹', 'saved:');
   toggleFilterFavorites();
   expect(screen.getByRole('button', { name: '查看组合一' })).toBeTruthy();

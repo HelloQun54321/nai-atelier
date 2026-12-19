@@ -163,18 +163,19 @@ const selectPromptScope = (scope: 'items' | 'saved') => {
   if (toggle) fireEvent.click(toggle);
   const nav = screen.queryByRole('complementary', { name: '提示词文件夹导航' });
   if (nav) {
-    const drive = within(nav).getByRole('region', { name: scope === 'items' ? '片段' : '组合' });
-    fireEvent.click(within(drive).getByRole('button', { name: scope === 'items' ? '片段 / 全部' : '组合 / 全部' }));
+    const tab = within(nav).getByRole('tab', { name: scope === 'items' ? '片段' : '组合' });
+    if (tab.getAttribute('aria-selected') !== 'true') fireEvent.click(tab);
     return;
   }
   const value = scope === 'items' ? 'items:*' : 'saved:*';
-  const dialog = screen.queryByRole('dialog', { name: '选择文件夹' });
-  if (dialog) {
-    fireEvent.click(within(dialog).getByRole('option', { name: (_, el) => el.getAttribute('data-value') === value }));
-    return;
+  let dialog = screen.queryByRole('dialog', { name: '选择文件夹' });
+  if (!dialog) {
+    fireEvent.click(screen.getByRole('button', { name: '选择文件夹' }));
+    dialog = screen.getByRole('dialog', { name: '选择文件夹' });
   }
-  fireEvent.click(screen.getByRole('button', { name: '选择文件夹' }));
-  fireEvent.click(within(screen.getByRole('dialog', { name: '选择文件夹' })).getByRole('option', { name: (_, el) => el.getAttribute('data-value') === value }));
+  const tab = within(dialog).getByRole('tab', { name: scope === 'items' ? '片段' : '组合' });
+  if (tab.getAttribute('aria-selected') !== 'true') fireEvent.click(tab);
+  fireEvent.click(within(dialog).getByRole('option', { name: (_, el) => el.getAttribute('data-value') === value }));
 };
 const currentPromptScope = () => {
   const nav = document.querySelector('[data-directory-selected]');
