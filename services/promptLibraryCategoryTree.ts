@@ -8,9 +8,6 @@ import { readPromptLibraryTagNames } from './promptLibraryTags';
 export interface PromptLibraryCategoryTreeNode { id: string; name: string; parentId: string | null }
 export interface PromptLibraryCategoryTreeState { revision: number; nodes: PromptLibraryCategoryTreeNode[] }
 
-/** 已弃用的历史内置根名称（不再强制注入、保护或投影自定义角色，保留常量兼容旧导入）。 */
-export const PROMPT_LIBRARY_CHARACTER_ROOT = '角色';
-
 export interface PromptLibraryCategoryActionFailedItem {
   id: string;
   status: number;
@@ -38,16 +35,6 @@ export const normalizeStoredPromptLibraryCategoryTree = (state: PromptLibraryCat
 
 export const promptLibraryCategoryLabel = (tree: PromptLibraryCategoryTreeState | undefined, name: string): string => tree ? getDirectoryPath(tree.nodes, name).map(node => node.name).join(' / ') || name : name;
 
-const CHARACTER_CATALOG_MARKER = '__character_catalog__';
-
-/** 角色库自定义角色（排除词库覆写），用于投影成「角色」夹内的组合卡片。 */
-export function listPromptLibraryCustomCharacters(chains: PromptChain[]): Array<{ id: string; name: string }> {
-  return chains
-    .filter(chain => chain.type === 'character' && !chain.guestHidden && !chain.tags?.includes(CHARACTER_CATALOG_MARKER))
-    .map(chain => ({ id: chain.id, name: String(chain.name || '').trim() }))
-    .filter(character => character.name && isCustomChainTag(character.name) && !/[,，\r\n]/.test(character.name));
-}
-
 /** 分类名沿用标签身份；只增加层级，不替换既有组合归属。 */
 export function readPromptLibraryCategoryTree(value: unknown): PromptLibraryCategoryTreeState {
   const state = value as Partial<PromptLibraryCategoryTreeState> | null;
@@ -64,14 +51,13 @@ export function readPromptLibraryCategoryTree(value: unknown): PromptLibraryCate
 }
 
 /**
- * 组合分类树投影：以 `stored.nodes` 为事实源保留全部用户自建文件夹及层级；
- * 不再注入内置只读「角色」根，也不会把自由标签自动扩成文件夹。
+ * 组合分类树投影：以 `stored.nodes` 为事实源保留全部用户自建文件夹及层级，
+ * 不会把自由标签自动扩成文件夹。
  */
 export function projectPromptLibraryCategoryTree(
   _chains: PromptChain[],
   _names: string[],
   stored: PromptLibraryCategoryTreeState,
-  _customCharacters?: Array<{ id: string; name: string }>,
 ): PromptLibraryCategoryTreeState {
   const revision = Number.isSafeInteger(stored?.revision) && Number(stored.revision) >= 0 ? Number(stored.revision) : 0;
   const rawNodes = Array.isArray(stored?.nodes) ? stored.nodes : [];

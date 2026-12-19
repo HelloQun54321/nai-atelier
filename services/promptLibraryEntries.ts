@@ -2,13 +2,11 @@ import { getEntryPurposes, getExplicitEntryPurposes, normalizePromptPurposeId, n
 import { t } from './i18n';
 import type { CharacterParams, CharacterSectionContent, NAIParams, PromptChain, PromptSectionSource } from '../types';
 import { CONTENT_FORMAT, CONTENT_VERSION, GLOBAL_KEYS, rollItemKey, rollSectionKey, contentRead, contentSnapshotOf, isContentRecord, isDirectorySectionKey, KINDS, META, type ContentItem, type ContentRead, type RollRow } from './contentRoll';
-import { createUuid } from './id';
 import { collectedPromptText, prepareCollectedPrompt } from './collectedPrompt';
 import type { PromptLibraryKind } from './promptAgent';
 import { applyPromptText, type PromptApplyMode } from './promptApply';
 import { getCustomChainTags } from './chainTags';
 import { isPromptLibraryFragmentEntry, getPromptLibraryDirectoryPath, getPromptLibraryDirectoryPurpose, getPromptLibraryEntryDirectoryIds, resolveExplicitPurposesAfterDirectoryMove, type PromptLibraryTreeState } from './promptLibraryDirectories';
-import { LEGACY_PROMPT_LIBRARY_DIRECTORY_IDS, PROMPT_LIBRARY_PURPOSE_FROM_DIRECTORY } from './promptLibraryTree.mjs';
 import { compileCharacterContent, hasCharacterSections } from './characterPrompts';
 import { compilePrompt } from './promptUtils';
 
@@ -20,7 +18,6 @@ export const FRAGMENT_LABELS: Record<string, string> = {
 };
 /** 有目录上下文时展示真实归属；旧固定分类仅用于无目录的兼容入口。 */
 export function promptLibraryEntryLabel(chain: PromptChain, directories?: PromptLibraryTreeState): string {
-  if (isPromptLibraryCharacterProjection(chain)) return t('自定义角色');
   const section = librarySectionOf(chain);
   if (section !== 'items') return t(section === 'saved' ? '组合' : '原文');
   if (directories) {
@@ -30,17 +27,7 @@ export function promptLibraryEntryLabel(chain: PromptChain, directories?: Prompt
   return t(FRAGMENT_LABELS[fragmentKindOf(chain) || 'general']);
 }
 
-/** 角色库自定义角色在组合「角色」夹中的投影来源字段（同一实体，两边入口）。 */
-export const PROMPT_LIBRARY_CHARACTER_SOURCE_KEY = '_promptLibraryCharacterSourceId';
-
 const paramsBag = (params?: NAIParams): Record<string, unknown> => (params || {}) as unknown as Record<string, unknown>;
-
-export const isPromptLibraryCharacterProjection = (chain: PromptChain): boolean => typeof paramsBag(chain.params)[PROMPT_LIBRARY_CHARACTER_SOURCE_KEY] === 'string';
-
-export const promptLibraryCharacterSourceId = (chain: PromptChain): string | null => {
-  const value = paramsBag(chain.params)[PROMPT_LIBRARY_CHARACTER_SOURCE_KEY];
-  return typeof value === 'string' && value ? value : null;
-};
 
 const isStylePurposeKey = (key: string): boolean => isPurposeSectionKey(key) && (REMOVED_PROMPT_PURPOSE_IDS as readonly string[]).includes(key.slice(8));
 
@@ -57,205 +44,6 @@ const mergeDistinctParts = (parts: ReadonlyArray<string | undefined>): string =>
   }
   return out.join(', ');
 };
-
-const directoryWritebackKind = (key: string): string => {
-  if (!isDirectorySectionKey(key)) return key;
-  const directoryId = key.slice('directory:'.length);
-  const purpose = PROMPT_LIBRARY_PURPOSE_FROM_DIRECTORY[directoryId as keyof typeof PROMPT_LIBRARY_PURPOSE_FROM_DIRECTORY];
-  if (purpose) return purposeSectionKey(normalizePromptPurposeId(purpose));
-  const legacy = (Object.entries(LEGACY_PROMPT_LIBRARY_DIRECTORY_IDS) as Array<[string, string]>).find(([, id]) => id === directoryId)?.[0];
-  return legacy || key;
-};
-
-/** 组合分栏写回角色库字段时的稳定落点；全局栏不写入角色本体。 */
-const characterWritebackTarget = (kind: string): 'appearance' | 'wardrobe' | 'pose' | 'expression' | 'extra' | 'section' | null => {
-  const key = directoryWritebackKind(normalizePromptPurposeSectionKey(rollSectionKey(kind)));
-  if (key === 'extra') return 'extra';
-  if (key === 'appearance' || key === purposeSectionKey('appearance')) return 'appearance';
-  if (key === 'wardrobe' || key === purposeSectionKey('clothing')) return 'wardrobe';
-  if (key === 'pose' || key === purposeSectionKey('pose')) return 'pose';
-  if (key === 'expression') return 'expression';
-  if (META[key]?.scope === 'global') return null;
-  if (META[key]?.scope === 'character' || isCreativeSectionKey(key) || isDirectorySectionKey(key) || isPurposeSectionKey(key)) return 'section';
-  return null;
-};
-
-const isCharacterScopedPick = (kind: string, row: RollRow): boolean => {
-  if (row.scope === 'character') return true;
-  if (row.scope === 'global') return false;
-  return META[rollSectionKey(kind)]?.scope === 'character' || characterWritebackTarget(kind) !== null;
-};
-
-/**
- * 把组合 picks 写回自定义角色字段（同一 id，不另存副本）。
- * 封面 previewImage 由调用方原样保留；不写入组合快照，避免双事实源。
- */
-export function applyCombinationPicksToCharacter(existing: PromptChain, name: string, picks: Record<string, RollRow>): Partial<PromptChain> {
-  const previous = existing.params?.characters?.find(item => item.enabled !== false) || existing.params?.characters?.[0];
-  const sections: CharacterSectionContent = { ...(previous?.sections || {}) };
-  const sectionNegatives: NonNullable<CharacterParams['sectionNegatives']> = { ...(previous?.sectionNegatives || {}) };
-  let basePrompt = String(existing.basePrompt || '');
-  let negativePrompt = String(existing.negativePrompt || '');
-  let extra = String(previous?.prompt || '');
-  let extraNegative = String(previous?.negativePrompt || '');
-  let hasAppearance = false;
-
-  for (const [key, row] of Object.entries(picks)) {
-    if (!row?.filled || !isCharacterScopedPick(key, row)) continue;
-    const text = String(row.text || '').trim();
-    const negative = String(row.negative || '').trim();
-    if (!text && !negative) continue;
-    const target = characterWritebackTarget(key);
-    const sectionKey = normalizePromptPurposeSectionKey(rollSectionKey(key));
-    const slotPurposeKey = target === 'appearance' ? purposeSectionKey('appearance')
-      : target === 'wardrobe' ? purposeSectionKey('clothing')
-        : target === 'pose' ? purposeSectionKey('pose')
-          : '';
-    if (target === 'appearance') {
-      hasAppearance = true;
-      if (text) { basePrompt = text; sections.appearance = text; }
-      if (negative) { negativePrompt = negative; sectionNegatives.appearance = negative; }
-      if (slotPurposeKey && (sectionKey.startsWith('purpose:') || Object.hasOwn(sections, slotPurposeKey))) {
-        if (text) sections[slotPurposeKey as keyof CharacterSectionContent] = text;
-        if (negative) sectionNegatives[slotPurposeKey as keyof CharacterSectionContent] = negative;
-      }
-    } else if (target === 'wardrobe' || target === 'pose' || target === 'expression') {
-      if (text) sections[target] = text;
-      if (negative) sectionNegatives[target] = negative;
-      if (slotPurposeKey && (sectionKey.startsWith('purpose:') || Object.hasOwn(sections, slotPurposeKey))) {
-        if (text) sections[slotPurposeKey as keyof CharacterSectionContent] = text;
-        if (negative) sectionNegatives[slotPurposeKey as keyof CharacterSectionContent] = negative;
-      }
-    } else if (target === 'extra') {
-      if (text) extra = text;
-      if (negative) extraNegative = negative;
-    } else if (target === 'section' && (text || negative)) {
-      if (text) sections[sectionKey as keyof CharacterSectionContent] = text;
-      if (negative) sectionNegatives[sectionKey as keyof CharacterSectionContent] = negative;
-    }
-  }
-  if (!hasAppearance && !basePrompt.trim()) basePrompt = name.trim() || existing.name || '未命名角色';
-
-  const role: CharacterParams = {
-    id: previous?.id || createUuid(),
-    name: name.trim() || existing.name || previous?.name,
-    enabled: previous?.enabled !== false,
-    prompt: extra,
-    negativePrompt: extraNegative || undefined,
-    x: previous?.x ?? 0.5,
-    y: previous?.y ?? 0.5,
-    sections,
-    sectionNegatives,
-    sectionMeta: previous?.sectionMeta,
-  };
-  const others = (existing.params?.characters || []).filter(item => item.id !== role.id);
-  return {
-    name: name.trim() || existing.name || '未命名角色',
-    type: 'character',
-    basePrompt,
-    negativePrompt,
-    previewImage: existing.previewImage,
-    variableValues: { ...(existing.variableValues || {}), subject: '' },
-    params: { ...existing.params, characters: [role, ...others] } as NAIParams,
-  };
-}
-
-/** 新建挂「角色」的组合时，直接落成自定义角色（出现在角色库）。 */
-export function createCharacterDataFromCombinationPicks(name: string, picks: Record<string, RollRow>, tags: string[] = []): Partial<PromptChain> {
-  const draft = applyCombinationPicksToCharacter({
-    id: '', type: 'character', name: name.trim() || '未命名角色', basePrompt: '', tags: [], params: { characters: [] } as unknown as NAIParams,
-  } as unknown as PromptChain, name, picks);
-  return {
-    ...draft,
-    tags: parsePromptLibraryTags(tags.join(',')).filter(tag => tag !== '角色'),
-  };
-}
-
-/**
- * 把自定义角色投影成组合卡片：挂到「角色」夹，与角色库同一实体（含封面）。
- * 外貌栏优先合并 basePrompt 与 subject；已有角色分栏照搬；无正文时用描述或名称兜底。
- */
-export function projectCustomCharacterAsCombination(character: PromptChain, rootTag = '角色'): PromptChain {
-  const picks: Record<string, RollRow> = {};
-  const fallback = String(character.description || '').trim() || character.name?.trim() || '未命名角色';
-  const subject = String(character.variableValues?.subject || '').trim();
-  const appearance = [String(character.basePrompt || '').trim(), subject].filter(Boolean).join(', ');
-  const negative = String(character.negativePrompt || '').trim();
-  const role = (character.params?.characters || []).find(item => item.enabled !== false) || character.params?.characters?.[0];
-  const compiledRole = role && hasCharacterSections(role) ? compileCharacterContent(role) : null;
-  const mirroredAppearance = compiledRole && appearance.trim().toLocaleLowerCase() === compiledRole.prompt.trim().toLocaleLowerCase() ? '' : appearance;
-  const mirroredNegative = compiledRole && negative.trim().toLocaleLowerCase() === (compiledRole.negativePrompt || '').trim().toLocaleLowerCase() ? '' : negative;
-  const sectionsMap = (role?.sections || {}) as Record<string, unknown>;
-  const negativesMap = (role?.sectionNegatives || {}) as Record<string, unknown>;
-  const sectionMeta = (role?.sectionMeta || {}) as Record<string, { directoryName?: string; directoryPath?: string[] } | undefined>;
-
-  const slotDefs = [
-    ['appearance', ['appearance', purposeSectionKey('appearance'), 'purpose:identity']],
-    ['wardrobe', ['wardrobe', purposeSectionKey('clothing')]],
-    ['pose', ['pose', purposeSectionKey('pose'), 'purpose:expression']],
-    ['expression', ['expression']],
-  ] as const;
-  const consumedSlotKeys = new Set<string>(slotDefs.flatMap(([, keys]) => [...keys]));
-
-  for (const [kind, keys] of slotDefs) {
-    const text = mergeDistinctParts(keys.map(slotKey => typeof sectionsMap[slotKey] === 'string' ? sectionsMap[slotKey] : ''));
-    const sectionNegative = mergeDistinctParts(keys.map(slotKey => typeof negativesMap[slotKey] === 'string' ? negativesMap[slotKey] : ''));
-    if (kind === 'appearance') {
-      const mergedNegative = mergeDistinctParts([sectionNegative, mirroredNegative]);
-      const body = text.trim() || mirroredAppearance || (mergedNegative ? fallback : '');
-      if (!body.trim()) continue;
-      picks.appearance = { kind, scope: 'character', filled: true, text: body, negative: mergedNegative };
-      continue;
-    }
-    if (!text.trim()) continue;
-    picks[kind] = { kind, scope: 'character', filled: true, text, negative: sectionNegative };
-  }
-
-  const creativeBuckets = new Map<string, { texts: string[]; negatives: string[]; directoryName?: string }>();
-  for (const rawKey of new Set([...Object.keys(sectionsMap), ...Object.keys(negativesMap)])) {
-    if (consumedSlotKeys.has(rawKey) || !isCreativeSectionKey(rawKey) || isStylePurposeKey(rawKey)) continue;
-    const canonicalKey = isPurposeSectionKey(rawKey) ? normalizePromptPurposeSectionKey(rawKey) : rawKey;
-    const bucket = creativeBuckets.get(canonicalKey) || { texts: [], negatives: [] };
-    if (typeof sectionsMap[rawKey] === 'string') bucket.texts.push(sectionsMap[rawKey]);
-    if (typeof negativesMap[rawKey] === 'string') bucket.negatives.push(negativesMap[rawKey]);
-    if (!bucket.directoryName) {
-      bucket.directoryName = sectionMeta[rawKey]?.directoryPath?.join(' / ') || sectionMeta[rawKey]?.directoryName;
-    }
-    creativeBuckets.set(canonicalKey, bucket);
-  }
-  for (const [canonicalKey, bucket] of creativeBuckets) {
-    const text = mergeDistinctParts(bucket.texts);
-    if (!text) continue;
-    const mergedNegative = mergeDistinctParts(bucket.negatives);
-    const metaName = isPurposeSectionKey(canonicalKey)
-      ? t(promptPurposeLabel(canonicalKey.slice(8)))
-      : (bucket.directoryName || canonicalKey.replace(/^custom:/, ''));
-    picks[rollItemKey(canonicalKey, 'character')] = {
-      kind: canonicalKey,
-      scope: 'character',
-      filled: true,
-      text,
-      negative: mergedNegative,
-      ...(metaName ? { directoryName: metaName, directoryPath: [metaName] } : {}),
-    };
-  }
-
-  if (!Object.keys(picks).length) {
-    picks.appearance = { kind: 'appearance', scope: 'character', filled: true, text: mirroredAppearance || appearance || fallback, negative: mirroredNegative || negative };
-  } else if (!picks.appearance && (mirroredAppearance || mirroredNegative)) {
-    picks.appearance = { kind: 'appearance', scope: 'character', filled: true, text: mirroredAppearance || fallback, negative: mirroredNegative };
-  }
-  const extra = String(role?.prompt || '').trim();
-  if (extra) picks[rollItemKey('extra', 'character')] = { kind: 'extra', scope: 'character', filled: true, text: extra, negative: String(role?.negativePrompt || ''), directoryName: '补充', directoryPath: ['补充'] };
-  const data = createCombinationData(character.name || '未命名角色', picks, [rootTag]);
-  return {
-    ...character,
-    type: 'preset',
-    tags: [rootTag],
-    basePrompt: mirroredAppearance || appearance || character.basePrompt,
-    params: { ...data.params, [PROMPT_LIBRARY_CHARACTER_SOURCE_KEY]: character.id } as NAIParams,
-  } as PromptChain;
-}
 
 const LEGACY_CHARACTER_SLOT_MAP: Record<string, string> = {
   appearance: purposeSectionKey('appearance'),
@@ -426,7 +214,7 @@ export function createCombinationData(name: string, picks: Record<string, RollRo
   return { name: name.trim() || '新组合', type: 'preset', tags: parsePromptLibraryTags(tags.join(',')), params: { _rollContentSnapshot: snapshot } as unknown as NAIParams };
 }
 
-export type PromptCombinationMode = 'character' | 'raw' | 'assembled';
+export type PromptCombinationMode = 'raw' | 'assembled';
 
 export interface PromptCombinationPart {
   key: string;
@@ -494,7 +282,7 @@ const resolvePartPurposeId = (unitId: string, directoryId?: string, directories?
   return undefined;
 };
 
-/** 统一解析组合的模式（角色投影 / 整段摘录 / 片段拼装）、完整提示词与有序成分清单。 */
+/** 统一解析组合的模式（整段摘录 / 片段拼装）、完整提示词与有序成分清单。 */
 export function getPromptCombinationInfo(
   chain: PromptChain,
   suppliedRead?: ContentRead | null,
@@ -583,9 +371,7 @@ export function getPromptCombinationInfo(
   const hasLegacyGlobal = Boolean(read?.ok && GLOBAL_KEYS.some(k => read.global[k]?.provided));
   const explicitKind = params._promptLibraryCombinationKind;
   let mode: PromptCombinationMode = 'assembled';
-  if (isPromptLibraryCharacterProjection(chain)) {
-    mode = 'character';
-  } else if (
+  if (
     explicitKind === 'raw'
     || (!read?.ok)
     || (explicitKind !== 'assembled' && read.roles.length === 0 && !hasLegacyGlobal && read.items.length === 1 && read.items[0].unitId === 'extra' && !read.items[0].meta?.entryId)
@@ -790,7 +576,7 @@ export function createFragmentData(text: string, name: string, kind: PromptFragm
 export interface PromptCardBadge {
   key: string;
   label: string;
-  kind: 'folder' | 'tag' | 'character' | 'negative';
+  kind: 'folder' | 'tag' | 'negative';
 }
 
 /** 供卡片一键复制使用的真实文本：组合拼接各分栏正词，片段／原文返回正文。 */
@@ -814,9 +600,6 @@ export function getPromptCardBadges(
   categoryLabel?: (tag: string) => string,
   options?: PromptCardBadgeOptions,
 ): PromptCardBadge[] {
-  if (isPromptLibraryCharacterProjection(chain)) {
-    return [{ key: 'char', label: t('自定义角色'), kind: 'character' }];
-  }
   if (librarySectionOf(chain) === 'saved') {
     return getCustomChainTags(chain.tags)
       .slice(0, 3)

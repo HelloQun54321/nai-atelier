@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { NAIParams, PromptChain } from '../../types';
-import { applyCombinationPicksToCharacter, applyLibraryText, buildDirectoryMoveUpdates, characterSlotFromLibraryChain, combinationPicks, createCharacterDataFromCombinationPicks, createCombinationData, createFragmentData, getPromptCardBadges, getPromptEntryCopyText, isPromptLibraryCharacterProjection, librarySectionOf, libraryEntryText, libraryFieldText, libraryNegativeFallbackText, projectCustomCharacterAsCombination, promptLibraryEntryLabel, searchLibraryEntries, workspacePicks, parsePromptLibraryTags, PROMPT_LIBRARY_CHARACTER_SOURCE_KEY } from '../../services/promptLibraryEntries';
+import { applyLibraryText, buildDirectoryMoveUpdates, characterSlotFromLibraryChain, combinationPicks, createCombinationData, createFragmentData, getPromptCardBadges, getPromptEntryCopyText, librarySectionOf, libraryEntryText, libraryFieldText, libraryNegativeFallbackText, promptLibraryEntryLabel, searchLibraryEntries, workspacePicks, parsePromptLibraryTags } from '../../services/promptLibraryEntries';
 import { createDefaultPromptLibraryTree } from '../../services/promptLibraryTree.mjs';
 import { getEntryPurposes } from '../../services/promptPurposes.mjs';
 import { prepareCollectedPrompt } from '../../services/collectedPrompt';
@@ -48,85 +48,6 @@ describe('提示词库的对象边界与定向取用', () => {
     expect(libraryFieldText(negativeEntry, {})).toBe('');
     expect(libraryFieldText(combo, { negative: true })).toContain('black dress');
     expect(libraryNegativeFallbackText(combo, { negative: true })).toBe('');
-  });
-  it('自定义角色投影为「角色」夹内组合卡片，同 id 含封面，不另存副本', () => {
-    const character = chain({
-      type: 'character', name: 'Qun', basePrompt: 'boy, short hair', negativePrompt: 'blurry',
-      previewImage: '/api/chains/agent-qun/image',
-      variableValues: { subject: 'green eyes' },
-      params: { characters: [{ id: 'role', enabled: true, sections: { wardrobe: 'jacket' }, sectionNegatives: { wardrobe: 'dress' } }] } as NAIParams,
-    }, 'agent-qun');
-    const projected = projectCustomCharacterAsCombination(character, '角色');
-    expect(isPromptLibraryCharacterProjection(projected)).toBe(true);
-    expect(projected.id).toBe('agent-qun');
-    expect(projected.type).toBe('preset');
-    expect(projected.previewImage).toBe('/api/chains/agent-qun/image');
-    expect(projected.tags).toEqual(['角色']);
-    expect((projected.params as unknown as Record<string, unknown>)[PROMPT_LIBRARY_CHARACTER_SOURCE_KEY]).toBe('agent-qun');
-    expect(librarySectionOf(projected)).toBe('saved');
-    expect(promptLibraryEntryLabel(projected)).toBe('自定义角色');
-    const picks = combinationPicks(projected);
-    expect(picks.appearance?.text).toBe('boy, short hair, green eyes');
-    expect(picks.appearance?.negative).toBe('blurry');
-    expect(picks.wardrobe?.text).toBe('jacket');
-    expect(picks.wardrobe?.negative).toBe('dress');
-    expect(character.type).toBe('character');
-    const empty = projectCustomCharacterAsCombination(chain({ type: 'character', name: '空角色', basePrompt: '', negativePrompt: 'only-negative', params: { characters: [] } as unknown as NAIParams }, 'empty'), '角色');
-    expect(librarySectionOf(empty)).toBe('saved');
-    expect(combinationPicks(empty).appearance?.text).toBe('空角色');
-    expect(combinationPicks(empty).appearance?.negative).toBe('only-negative');
-
-    const modern = chain({
-      type: 'character', name: '现代分栏角色', basePrompt: 'silver hair, blue eyes', negativePrompt: 'lowres',
-      params: { characters: [{ id: 'role', enabled: true, sections: {
-        'purpose:appearance': 'silver hair, blue eyes',
-        'purpose:clothing': 'black coat',
-        'purpose:object': 'crystal staff',
-        'purpose:creature': 'cat ears',
-        'purpose:style': 'artist:ignore_me',
-        'custom:weapon': 'greatsword',
-      }, sectionMeta: { 'custom:weapon': { directoryName: '武器栏' } } }] } as unknown as NAIParams,
-    }, 'modern-char');
-    const modernPicks = combinationPicks(projectCustomCharacterAsCombination(modern, '角色'));
-    expect(modernPicks.appearance?.text).toBe('silver hair, blue eyes');
-    expect(modernPicks.wardrobe?.text).toBe('black coat');
-    expect(modernPicks['character:purpose:place']?.text).toBe('crystal staff, cat ears');
-    expect(modernPicks['character:purpose:place']?.directoryName).toBe('场景地点');
-    expect(modernPicks['character:custom:weapon']).toMatchObject({ text: 'greatsword', directoryName: '武器栏' });
-    expect(modernPicks['character:purpose:style']).toBeUndefined();
-  });
-  it('组合 picks 写回同一自定义角色，封面保留；挂「角色」新建落成角色', () => {
-    const existing = chain({
-      type: 'character', name: 'Qun', basePrompt: 'old look', negativePrompt: 'old bad',
-      previewImage: '/cover/qun.png',
-      params: { characters: [{ id: 'role', enabled: true, prompt: 'old extra', sections: { wardrobe: 'old jacket' }, sectionNegatives: { wardrobe: 'dress' } }] } as NAIParams,
-    }, 'agent-qun');
-    const patched = applyCombinationPicksToCharacter(existing, 'Qun 改', {
-      'directory:person-appearance': { kind: 'directory:person-appearance', scope: 'character', filled: true, text: 'boy, short hair', negative: 'blurry' },
-      'directory:person-wardrobe': { kind: 'directory:person-wardrobe', scope: 'character', filled: true, text: 'jacket', negative: 'skirt' },
-      'character:extra': { kind: 'extra', scope: 'character', filled: true, text: 'holding book', negative: '' },
-      scene: { kind: 'scene', scope: 'global', filled: true, text: 'night city', negative: 'daylight' },
-    });
-    expect(patched).toMatchObject({
-      name: 'Qun 改', type: 'character', basePrompt: 'boy, short hair', negativePrompt: 'blurry',
-      previewImage: '/cover/qun.png',
-    });
-    expect(patched.params?.characters?.[0]).toMatchObject({
-      id: 'role', prompt: 'holding book',
-      sections: expect.objectContaining({ appearance: 'boy, short hair', wardrobe: 'jacket' }),
-      sectionNegatives: expect.objectContaining({ appearance: 'blurry', wardrobe: 'skirt' }),
-    });
-    expect(JSON.stringify(patched.params)).not.toContain('night city');
-    const created = createCharacterDataFromCombinationPicks('新角色', {
-      appearance: { kind: 'appearance', scope: 'character', filled: true, text: 'girl, long hair', negative: 'lowres' },
-      pose: { kind: 'pose', scope: 'character', filled: true, text: 'standing', negative: '' },
-    }, ['角色', '个人']);
-    expect(created).toMatchObject({ name: '新角色', type: 'character', basePrompt: 'girl, long hair', negativePrompt: 'lowres', tags: ['个人'] });
-    expect(created.params?.characters?.[0]?.sections).toMatchObject({ appearance: 'girl, long hair', pose: 'standing' });
-    const roundTrip = projectCustomCharacterAsCombination({ id: 'agent-qun', ...patched } as PromptChain, '角色');
-    expect(roundTrip.previewImage).toBe('/cover/qun.png');
-    expect(combinationPicks(roundTrip).appearance?.text).toBe('boy, short hair');
-    expect(combinationPicks(roundTrip).wardrobe?.text).toBe('jacket');
   });
   it('原文取用逐字保留换行和权重，不把已有原文重新拆词', () => {
     const original = '  {{snow}}\r\n1.2::hair, eyes::  ';
@@ -403,7 +324,7 @@ it('移动目录同步清空冗余默认用途以实时继承新目录，仍保�
   expect((movedNegative.params as any)._collectedCategory).toBe('scene');
 });
 
-it('带分栏的自定义角色双向还原不与编译镜像混杂，纯文本角色原样保留补充栏', () => {
+it('带分栏的自定义角色还原到实验室角色槽不与编译镜像混杂，纯文本角色原样保留补充栏', () => {
   const sectionedChar = chain({
     type: 'character',
     name: '女仆Saber',
@@ -426,12 +347,6 @@ it('带分栏的自定义角色双向还原不与编译镜像混杂，纯文本�
       }],
     } as unknown as NAIParams,
   }, 'saber-maid');
-
-  const projected = projectCustomCharacterAsCombination(sectionedChar, '角色');
-  const picks = combinationPicks(projected);
-  expect(picks.appearance?.text).toBe('blonde hair, green eyes');
-  expect(picks.wardrobe?.text).toBe('maid headdress, maid apron');
-  expect(picks['character:custom:weapon']?.text).toBe('invisible sword');
 
   const restored = characterSlotFromLibraryChain(sectionedChar);
   expect(restored).toMatchObject({

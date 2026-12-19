@@ -95,11 +95,10 @@ it('徽章统一使用 data-badge-tone 中性胶囊，purposeStatus 仅在异常
   const badges = [
     { key: 'dir:light', label: '光照', kind: 'folder' as const },
     { key: 'neg', label: '负面', kind: 'negative' as const },
-    { key: 'char', label: '自定义角色', kind: 'character' as const },
     { key: 'tag:a', label: '夜色', kind: 'tag' as const },
   ];
   const view = render(<PromptLibraryCard chain={chain} badges={badges} onOpen={vi.fn()} notify={vi.fn()} />);
-  for (const kind of ['folder', 'negative', 'character', 'tag']) {
+  for (const kind of ['folder', 'negative', 'tag']) {
     const badge = document.querySelector(`[data-badge-tone="${kind}"]`);
     expect(badge).not.toBeNull();
     expect(badge?.className).toContain('gallery-card-badge');

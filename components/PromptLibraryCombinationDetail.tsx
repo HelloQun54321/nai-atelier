@@ -9,7 +9,6 @@ import type { PromptLibraryTreeState } from '../services/promptLibraryDirectorie
 import {
   createRawCombinationData,
   getPromptCombinationInfo,
-  isPromptLibraryCharacterProjection,
   librarySectionOf,
   type PromptCombinationPart,
 } from '../services/promptLibraryEntries';
@@ -87,11 +86,10 @@ export function PromptLibraryCombinationDetail({
   onOpenFragment,
 }: PromptLibraryCombinationDetailProps) {
   useLanguage();
-  const isCharacter = isPromptLibraryCharacterProjection(chain);
   const isSavedCombination = librarySectionOf(chain) === 'saved';
-  const canEdit = Boolean(isSavedCombination && !isCharacter && onSave);
-  const canEditFolders = Boolean(isSavedCombination && !isCharacter && onUpdateTags);
-  const canRename = Boolean(isSavedCombination && !isCharacter && (onRename || onSave));
+  const canEdit = Boolean(isSavedCombination && onSave);
+  const canEditFolders = Boolean(isSavedCombination && onUpdateTags);
+  const canRename = Boolean(isSavedCombination && (onRename || onSave));
 
   const snapshot = (chain.params as unknown as Record<string, unknown> | undefined)?._rollContentSnapshot;
   const read = useMemo(() => (snapshot ? contentRead(snapshot) : null), [snapshot]);
@@ -283,11 +281,9 @@ export function PromptLibraryCombinationDetail({
       ? categoryLabel(currentTags[0])
       : `${categoryLabel(currentTags[0])} +${currentTags.length - 1}`;
 
-  const modeBadgeLabel = info.mode === 'character'
-    ? t('自定义角色')
-    : info.mode === 'raw'
-      ? (isSavedCombination ? t('整段摘录') : t('原文'))
-      : t('{0} 个片段', [info.parts.length]);
+  const modeBadgeLabel = info.mode === 'raw'
+    ? (isSavedCombination ? t('整段摘录') : t('原文'))
+    : t('{0} 个片段', [info.parts.length]);
 
   const headerMetaPills = (
     <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5">

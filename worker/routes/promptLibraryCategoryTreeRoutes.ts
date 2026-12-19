@@ -73,7 +73,7 @@ async function handleCategoryAction({ request, method, db, currentUser }: RouteC
       const validIds = (ids: unknown): ids is string[] => Array.isArray(ids) && ids.length <= 500 && ids.every(id => typeof id === 'string' && id.length > 0 && id.length <= 200);
       if (!validIds(body.itemIds) || !body.itemIds.length || !validIds(body.addDirectoryIds ?? []) || !validIds(body.removeDirectoryIds ?? [])) throw Error('组合归属数据无效（每批最多500项）');
       const add = [...new Set<string>(body.addDirectoryIds ?? [])], remove = [...new Set<string>(body.removeDirectoryIds ?? [])];
-      // 新增必须是当前目录树中的夹（含内置「角色」及用户自建夹）；移除允许清掉旧自由／角色名标签残留。
+      // 新增必须是当前目录树中的文件夹；移除允许清掉旧自由标签残留。
       if (!add.length && !remove.length || add.some(id => !tree.nodes.some(node => node.id === id)) || add.some(id => remove.includes(id))) throw Error('请选择有效且不重复增减的组合目录');
       for (const id of new Set<string>(body.itemIds)) {
         const entry = entries.find(item => item.id === id);

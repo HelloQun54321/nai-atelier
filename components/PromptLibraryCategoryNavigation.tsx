@@ -3,7 +3,6 @@ import type { PromptChain } from '../types';
 import { getCustomChainTags } from '../services/chainTags';
 import { promptLibraryCategoryCounts } from '../services/promptLibraryCategories';
 import { emptyPromptLibraryCategoryTree, projectPromptLibraryCategoryTree, type PromptLibraryCategoryTreeState } from '../services/promptLibraryCategoryTree';
-import { isPromptLibraryCharacterProjection } from '../services/promptLibraryEntries';
 import { t, useLanguage } from '../services/i18n';
 import { useOptionalConfirmDialog } from './ConfirmDialog';
 import { DirectoryNodeDialog } from './DirectoryNodeDialog';
@@ -14,7 +13,6 @@ export const PROMPT_LIBRARY_COMBINATION_DRAG_TYPE = 'application/x-nai-prompt-li
 export interface PromptLibraryCategorySelection { category: string | null; unclassified: boolean }
 const encode = (id: string) => 'category:' + id;
 const decode = (value: string) => value.startsWith('category:') ? value.slice('category:'.length) : value;
-const isProtectedCategory = (_id: string) => false;
 
 export function PromptLibraryCategoryNavigation({
   id,
@@ -63,10 +61,7 @@ export function PromptLibraryCategoryNavigation({
   const [dragOver, setDragOver] = useState<string | null>(null);
 
   const entries = useMemo(() => [...new Map(chains.map(chain => [chain.id, chain])).values()], [chains]);
-  const validCombinationIds = useMemo(
-    () => new Set(entries.filter(chain => !isPromptLibraryCharacterProjection(chain)).map(chain => chain.id)),
-    [entries],
-  );
+  const validCombinationIds = useMemo(() => new Set(entries.map(chain => chain.id)), [entries]);
   const tree = useMemo(
     () => projectPromptLibraryCategoryTree(entries, getCustomChainTags([...names, ...(selected ? [selected] : [])]), storedTree || emptyPromptLibraryCategoryTree()),
     [entries, names, selected, storedTree],
@@ -80,7 +75,7 @@ export function PromptLibraryCategoryNavigation({
   const folderIds = useMemo(() => new Set(tree.nodes.map(node => node.id)), [tree]);
   const uncategorized = useMemo(() => entries.filter(chain => !getCustomChainTags(chain.tags).some(tag => folderIds.has(tag))).length, [entries, folderIds]);
   const busy = disabled || saving;
-  const canEditSelected = selected !== null && folderIds.has(selected) && !isProtectedCategory(selected);
+  const canEditSelected = selected !== null && folderIds.has(selected);
 
   const openNew = (encodedParentId: string | null) => {
     if (busy || !onCreateCategory) return;
@@ -94,7 +89,6 @@ export function PromptLibraryCategoryNavigation({
   const openEdit = (encodedId: string) => {
     if (busy || !onUpdateCategory) return;
     const rawId = decode(encodedId);
-    if (isProtectedCategory(rawId)) return;
     const node = tree.nodes.find(item => item.id === rawId);
     if (!node) return;
     setEditing({ mode: 'edit', id: node.id, parentId: node.parentId });
@@ -138,7 +132,6 @@ export function PromptLibraryCategoryNavigation({
   const remove = async (encodedId: string) => {
     if (busy || !onDeleteCategory) return;
     const rawId = decode(encodedId);
-    if (isProtectedCategory(rawId)) return;
     const node = tree.nodes.find(item => item.id === rawId);
     if (!node) return;
     const message = t('仅删除文件夹，里面的组合与子文件夹都会保留。');
@@ -161,7 +154,6 @@ export function PromptLibraryCategoryNavigation({
   const moveFolder = async (encodedId: string, encodedParentId: string | null) => {
     if (busy || !onUpdateCategory) return;
     const rawId = decode(encodedId);
-    if (isProtectedCategory(rawId)) return;
     const targetParentId = encodedParentId ? decode(encodedParentId) : null;
     setSaving(true);
     try {
@@ -218,10 +210,8 @@ export function PromptLibraryCategoryNavigation({
       nodeProps={value => {
         if (!value.startsWith('category:')) return {};
         const rawId = decode(value);
-        const protectedNode = isProtectedCategory(rawId);
         return {
           'aria-label': t('文件夹「{0}」', [rawId]),
-          ...(protectedNode ? { draggable: false } : {}),
           ...(onMoveCombinationsToCategory ? {
             onDragOver: event => {
               if (!busy && folderIds.has(rawId) && event.dataTransfer.types.includes(PROMPT_LIBRARY_COMBINATION_DRAG_TYPE)) {

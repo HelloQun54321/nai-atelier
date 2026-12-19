@@ -70,10 +70,10 @@ import { createUuid } from './services/id';
 import type { HistoryBrowseQuery } from './services/historyBrowse';
 import type { ContentLibrarySection } from './components/ContentLibraryPage';
 import { LibraryDialog, PromptLibraryContext, PromptLibraryRequestEnabledContext, PromptLibraryUseDialog, type WorkspaceAccess } from './components/PromptLibraryAccess';
-import { buildDirectoryMoveUpdates, parsePromptLibraryTags, applyCombinationPicksToCharacter, combinationPicks, createCharacterDataFromCombinationPicks, createCombinationData, createRawCombinationData, isPromptLibraryCharacterProjection, libraryPicksWithSources, librarySectionOf, PROMPT_LIBRARY_CHARACTER_SOURCE_KEY } from './services/promptLibraryEntries';
+import { buildDirectoryMoveUpdates, parsePromptLibraryTags, combinationPicks, createCombinationData, createRawCombinationData, libraryPicksWithSources, librarySectionOf } from './services/promptLibraryEntries';
 import { promptLibraryCategoryUpdates } from './services/promptLibraryCategories';
 import { getPromptLibraryDirectoryPath, getPromptLibraryEntryDirectoryIds, loadPromptLibraryDirectories, removePromptLibraryDirectory, savePromptLibraryDirectories, PROMPT_LIBRARY_DIRECTORIES_CHANGED, type PromptLibraryTreeState } from './services/promptLibraryDirectories';
-import { createPromptLibraryCategory, deletePromptLibraryCategory, emptyPromptLibraryCategoryTree, listPromptLibraryCustomCharacters, loadPromptLibraryCategoryTree, projectPromptLibraryCategoryTree, PROMPT_LIBRARY_CHARACTER_ROOT, promptLibraryCategoryLabel, updatePromptLibraryCategory, updatePromptLibraryCategoryMemberships, type PromptLibraryCategoryTreeState } from './services/promptLibraryCategoryTree';
+import { createPromptLibraryCategory, deletePromptLibraryCategory, emptyPromptLibraryCategoryTree, loadPromptLibraryCategoryTree, projectPromptLibraryCategoryTree, promptLibraryCategoryLabel, updatePromptLibraryCategory, updatePromptLibraryCategoryMemberships, type PromptLibraryCategoryTreeState } from './services/promptLibraryCategoryTree';
 import { PromptCaptureDialog } from './components/PromptCaptureDialog';
 import { ImagePreviewPortal } from './components/ImagePreviewPortal';
 import { InlineSpinner, PageSpinner, ToolbarButton } from './components/DesignSystem';
@@ -1294,7 +1294,7 @@ const App = () => {
     setContentRollRevision(value => value + 1);
     return true;
   };
-  /* 存为 Roll 内容：字段白名单在 contentSnapshotOf 里；投影写回角色，挂「角色」的新建可落成角色，另存始终独立组合。 */
+  /* 存为 Roll 内容：字段白名单在 contentSnapshotOf 里，始终落成提示词库组合（type: 'preset'），不耦合角色库。 */
   const handleSaveContentRoll = async (name: string, picks: Record<string, unknown>, seed: string, seeds: Record<string, string>, copy = false, tags: string[] = []) => {
     const savedTags = parsePromptLibraryTags(tags.join(','));
     const typedPicks = libraryPicksWithSources(picks as Parameters<typeof libraryPicksWithSources>[0]);
@@ -1303,10 +1303,6 @@ const App = () => {
     if (contentRollEditId && !copy) {
       const existing = chains.find(item => item.id === contentRollEditId);
       if (!existing) throw new Error(t('原组合已不存在，请另存为新组合'));
-      if (existing.type === 'character') {
-        await handleUpdateChain(existing.id, applyCombinationPicksToCharacter(existing, name, typedPicks));
-        return existing.id;
-      }
       await handleUpdateChain(existing.id, { name, tags: replaceCustomChainTags(existing.tags, savedTags), params: { ...existing.params, _rollContentSnapshot: snapshot } as NAIParams });
       return existing.id;
     }
@@ -1315,27 +1311,13 @@ const App = () => {
     const existingId = contentRollSaveIndexRef.current.get(operationId);
     if (existingId) {
       const existing = chains.find(item => item.id === existingId);
-      if (existing?.type === 'character') {
-        await handleUpdateChain(existingId, applyCombinationPicksToCharacter(existing, name, typedPicks));
-        return existingId;
-      }
       await handleUpdateChain(existingId, { name, tags: replaceCustomChainTags(existing?.tags, savedTags), params: { ...existing?.params, _rollContentSnapshot: snapshot } as unknown as NAIParams });
       return existingId;
     }
     const source = contentRollSourceRef.current;
-    /* 新建且目标挂「角色」：落成自定义角色；另存（copy）始终独立 preset，不自动升角色。 */
-    if (!copy && savedTags.includes('角色')) {
-      const data = createCharacterDataFromCombinationPicks(name, typedPicks, savedTags);
-      const created = await createLibraryChain(name, source?.description || t('搭配保存的内容组合'), 'character', {
-        ...data, previewImage: source?.previewImage || data.previewImage,
-      });
-      contentRollSaveIndexRef.current.set(operationId, created);
-      return created;
-    }
     const sourceParams = { ...(source?.params || {}) } as Record<string, unknown>;
-    delete sourceParams[PROMPT_LIBRARY_CHARACTER_SOURCE_KEY];
     const created = await createLibraryChain(name, source?.description || t('搭配保存的内容组合'), 'preset', {
-      tags: replaceCustomChainTags(isPromptLibraryCharacterProjection(source || {} as PromptChain) ? [] : source?.tags, savedTags),
+      tags: replaceCustomChainTags(source?.tags, savedTags),
       previewImage: source?.previewImage,
       params: { ...sourceParams, _rollContentSnapshot: snapshot } as unknown as NAIParams,
     });
@@ -1371,8 +1353,7 @@ const App = () => {
    */
   const handleLoadContentRoll = (chain: PromptChain, selectedRole?: number, options?: { saveAsNew?: boolean }) => {
     contentRollSourceRef.current = chain;
-    const projectedCharacter = isPromptLibraryCharacterProjection(chain);
-    /* 投影与角色同 id：默认可写回；另存／旧多人组合清空编辑 id。 */
+    /* 另存／旧多人组合清空编辑 id。 */
     setContentRollEditId(options?.saveAsNew ? '' : (chain.id || ''));
     if (!chain.id) { setContentRollSeed({ picks: {}, seed: chain.name || t('新组合'), seeds: {}, sourceText: chain.basePrompt, tags: getCustomChainTags(chain.tags) }); void handleNavigate('content-roll'); return; }
     const read = contentRead((chain.params as { _rollContentSnapshot?: unknown } | undefined)?._rollContentSnapshot);
@@ -1385,8 +1366,7 @@ const App = () => {
     const picks = combinationPicks(chain, selectedRole || 0);
     setContentRollSeed({
       picks, seed: chain.name, seeds: {},
-      /* 另存清空标签，默认落独立组合；写回投影时固定「角色」仅作展示，不改正文归属。 */
-      tags: options?.saveAsNew ? [] : projectedCharacter ? ['角色'] : getCustomChainTags(chain.tags),
+      tags: options?.saveAsNew ? [] : getCustomChainTags(chain.tags),
     });
     void handleNavigate('content-roll');
   };
@@ -1708,12 +1688,9 @@ const App = () => {
   });
 
   const handleDeleteLibraryEntry = useCommittedCallback(async (chain: PromptChain) => {
-    const projectedCharacter = isPromptLibraryCharacterProjection(chain);
     if (!await confirmAction({
       title: t('删除“{0}”？', [chain.name || t('未命名')]),
-      message: projectedCharacter
-        ? t('将永久删除这个自定义角色及其封面引用；它在组合「角色」夹中的投影会一并消失。此操作无法撤销。')
-        : t('将永久删除这条提示词记录及其封面、参考图引用，其他历史原图保留。此操作无法撤销。'),
+      message: t('将永久删除这条提示词记录及其封面、参考图引用，其他历史原图保留。此操作无法撤销。'),
       confirmLabel: t('确认删除'),
       tone: 'danger',
     })) return;
@@ -1813,8 +1790,7 @@ const App = () => {
   const handleBatchUpdateLibraryTags = async (ids: string[], tags: string[]) => {
     const targets = ids
       .map(id => chains.find(chain => chain.id === id))
-      .filter((chain): chain is PromptChain => Boolean(chain))
-      .filter(chain => !isPromptLibraryCharacterProjection(chain));
+      .filter((chain): chain is PromptChain => Boolean(chain));
     if (!targets.length) return;
     const patches: Array<{ id: string; updates: Partial<PromptChain>; serverMeta?: Awaited<ReturnType<typeof db.updateChain>> }> = [];
     for (const chain of targets) {
@@ -1830,7 +1806,7 @@ const App = () => {
     ++directoryLoadRevision.current;
     ++categoryRevisionRef.current;
     setLibraryCategoryTree(tree);
-    setLibraryCategoryNames(tree.nodes.filter(node => node.id !== PROMPT_LIBRARY_CHARACTER_ROOT).map(node => node.name));
+    setLibraryCategoryNames(tree.nodes.map(node => node.name));
     setLibraryDirectoriesError('');
   };
 
@@ -1910,10 +1886,7 @@ const App = () => {
   });
 
   const handleMoveCombinationsToCategory = useCommittedCallback(async (ids: string[], targetCategoryId: string) => {
-    const targetIds = [...new Set(ids)].filter(id => {
-      const chain = chains.find(item => item.id === id);
-      return !chain || !isPromptLibraryCharacterProjection(chain);
-    });
+    const targetIds = [...new Set(ids)];
     if (!targetIds.length || categoryActionPending.current) return;
     categoryActionPending.current = true; setCategoriesBusy(true);
     ++directoryLoadRevision.current;
@@ -2155,10 +2128,7 @@ const App = () => {
             onMoveEntriesToDirectory={handleMoveLibraryEntriesToDirectory}
             onBatchUpdateDirectories={handleBatchUpdateLibraryDirectories}
             onBatchUpdateCombinationDirectories={async (ids, changes) => {
-              const targetIds = [...new Set(ids)].filter(id => {
-                const chain = chains.find(item => item.id === id);
-                return !chain || !isPromptLibraryCharacterProjection(chain);
-              });
+              const targetIds = [...new Set(ids)];
               const addIds = Object.entries(changes).filter(([, checked]) => checked).map(([id]) => id);
               const removeIds = Object.entries(changes).filter(([, checked]) => !checked).map(([id]) => id);
               if (!targetIds.length || (!addIds.length && !removeIds.length)) return;
@@ -2168,7 +2138,7 @@ const App = () => {
                 const completedSet = new Set(result.completedIds);
                 const removeSet = new Set(removeIds);
                 const patches = chains
-                  .filter(chain => completedSet.has(chain.id) && !isPromptLibraryCharacterProjection(chain))
+                  .filter(chain => completedSet.has(chain.id))
                   .map(chain => {
                     const nextCustom = [...new Set([...getCustomChainTags(chain.tags).filter(tag => !removeSet.has(tag)), ...addIds])];
                     return { id: chain.id, updates: { tags: replaceCustomChainTags(chain.tags, nextCustom) } };
@@ -2469,7 +2439,6 @@ const App = () => {
       chains,
       libraryCategoryNames || [],
       libraryCategoryTree || emptyPromptLibraryCategoryTree(),
-      listPromptLibraryCustomCharacters(chains),
     );
     return {
       chains, chainsLoading: loading, chainsError, onRetryChains: retryChains, requestedEntry: libraryEntryRequest, clearRequest: clearLibraryRequest,

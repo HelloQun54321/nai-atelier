@@ -14,7 +14,7 @@ import {
   type PromptLibraryTreeState,
 } from '../services/promptLibraryTree.mjs';
 import { normalizePromptPurposeId, PROMPT_PURPOSE_IDS, promptPurposeLabel } from '../services/promptPurposes.mjs';
-import { isPromptLibraryCharacterProjection, librarySectionOf } from '../services/promptLibraryEntries';
+import { librarySectionOf } from '../services/promptLibraryEntries';
 import { promptLibraryCategoryCounts } from '../services/promptLibraryCategories';
 import {
   emptyPromptLibraryCategoryTree,
@@ -51,8 +51,6 @@ const writeJson = (key: string, value: unknown) => {
     localStorage.setItem(key, JSON.stringify(value));
   } catch { /* 本端存储受限时保留会话内状态。 */ }
 };
-
-const isProtectedCategory = (_id: string) => false;
 
 export interface PromptLibraryUnifiedNavigationProps {
   id?: string;
@@ -294,10 +292,7 @@ export function PromptLibraryUnifiedNavigation({
 
   // --- D 盘：组合数据 ---
   const comboEntries = useMemo(() => [...new Map(combinationChains.map(chain => [chain.id, chain])).values()], [combinationChains]);
-  const validCombinationIds = useMemo(
-    () => new Set(comboEntries.filter(chain => !isPromptLibraryCharacterProjection(chain)).map(chain => chain.id)),
-    [comboEntries],
-  );
+  const validCombinationIds = useMemo(() => new Set(comboEntries.map(chain => chain.id)), [comboEntries]);
   const categoryTree = useMemo(
     () => projectPromptLibraryCategoryTree(
       comboEntries,
@@ -324,7 +319,7 @@ export function PromptLibraryUnifiedNavigation({
   const comboTotalCount = countsPending && !comboEntries.length ? '—' : comboEntries.length;
   const comboUnclassifiedCount = countsPending && !comboUncategorized ? '—' : comboUncategorized;
   const selectedComboKey = scope === 'saved' ? (selectedCategory !== null ? selectedCategory : categoryUnclassified ? '' : '*') : null;
-  const canEditSelectedCombo = scope === 'saved' && selectedCategory !== null && comboFolderIds.has(selectedCategory) && !isProtectedCategory(selectedCategory);
+  const canEditSelectedCombo = scope === 'saved' && selectedCategory !== null && comboFolderIds.has(selectedCategory);
 
   const categoryAncestors = useMemo(() => {
     const values = new Set<string>();
@@ -455,7 +450,7 @@ export function PromptLibraryUnifiedNavigation({
   const hasCategoryNodePayload = (event: React.DragEvent) => Array.from(event.dataTransfer?.types || []).includes(categoryDragMime);
   const canMoveCategory = (parentId: string | null) => {
     const source = categoryDragRef.current ? categoryNodeById.get(categoryDragRef.current) : undefined;
-    if (!comboMoveAvailable || !source || isProtectedCategory(source.id) || (parentId !== null && !categoryNodeById.has(parentId)) || (source.parentId ?? null) === parentId) return false;
+    if (!comboMoveAvailable || !source || (parentId !== null && !categoryNodeById.has(parentId)) || (source.parentId ?? null) === parentId) return false;
     for (let parent = parentId; parent !== null; parent = categoryNodeById.get(parent)?.parentId ?? null) if (parent === source.id) return false;
     return true;
   };
@@ -467,7 +462,7 @@ export function PromptLibraryUnifiedNavigation({
     setCategoryDropTarget(valid ? parentId : undefined);
   };
   const moveComboFolder = async (rawId: string, targetParentId: string | null) => {
-    if (comboBusy || !onUpdateCategory || isProtectedCategory(rawId)) return;
+    if (comboBusy || !onUpdateCategory) return;
     setSavingCombo(true);
     try {
       await onUpdateCategory(rawId, { parentId: targetParentId });
@@ -514,14 +509,14 @@ export function PromptLibraryUnifiedNavigation({
 
   const openNewCombo = (rawParentId: string | null) => {
     if (comboBusy || !onCreateCategory) return;
-    const safeParent = rawParentId && !isProtectedCategory(rawParentId) ? rawParentId : '';
+    const safeParent = rawParentId || '';
     setEditingCombo({ mode: 'new', parentId: safeParent || null });
     setComboName('');
     setComboParentId(safeParent);
     setComboDialogError('');
   };
   const openEditCombo = (rawId: string) => {
-    if (comboBusy || !onUpdateCategory || isProtectedCategory(rawId)) return;
+    if (comboBusy || !onUpdateCategory) return;
     const node = categoryNodeById.get(rawId);
     if (!node) return;
     setEditingCombo({ mode: 'edit', id: node.id, parentId: node.parentId });
@@ -559,7 +554,7 @@ export function PromptLibraryUnifiedNavigation({
     }
   };
   const removeComboFolder = async (rawId: string) => {
-    if (comboBusy || !onDeleteCategory || isProtectedCategory(rawId)) return;
+    if (comboBusy || !onDeleteCategory) return;
     const node = categoryNodeById.get(rawId);
     if (!node) return;
     const message = t('仅删除文件夹，里面的组合与子文件夹都会保留。');
@@ -940,7 +935,6 @@ export function PromptLibraryUnifiedNavigation({
   const renderCategoryRow = (value: string, label: string, ariaLabel: string, path: string, depth: number, node?: DirectoryTreeNode) => {
     const active = selectedComboKey === value;
     const hasChildren = Boolean(node && categoryParents.has(value));
-    const protectedNode = Boolean(node && isProtectedCategory(node.id));
     const countKey = `saved:${value}`;
     const countVal = value === '*' ? comboTotalCount : value === '' ? comboUnclassifiedCount : categoryCounts.get(value);
     const isDropTarget = Boolean(node && categoryDropTarget === value);
@@ -973,10 +967,10 @@ export function PromptLibraryUnifiedNavigation({
         <button
           type="button"
           disabled={comboBusy}
-          draggable={node ? (protectedNode ? false : Boolean(comboMoveAvailable)) : undefined}
+          draggable={node ? Boolean(comboMoveAvailable) : undefined}
           onDragStart={event => {
             if (!node || !onUpdateCategory) return;
-            if (!comboMoveAvailable || protectedNode) { event.preventDefault(); return; }
+            if (!comboMoveAvailable) { event.preventDefault(); return; }
             event.stopPropagation();
             event.dataTransfer.setData(categoryDragMime, node.id);
             event.dataTransfer.effectAllowed = 'move';

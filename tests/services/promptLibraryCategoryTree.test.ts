@@ -9,7 +9,6 @@ import {
   renamePromptLibraryCategory, removePromptLibraryCategory, loadPromptLibraryCategoryTree, savePromptLibraryCategoryTree,
   createPromptLibraryCategory, updatePromptLibraryCategory, deletePromptLibraryCategory, updatePromptLibraryCategoryMemberships,
   promptLibraryCategoryLabel, defaultPromptLibraryCategoryTree, normalizeStoredPromptLibraryCategoryTree,
-  listPromptLibraryCustomCharacters, PROMPT_LIBRARY_CHARACTER_ROOT,
   type PromptLibraryCategoryTreeState,
 } from '../../services/promptLibraryCategoryTree';
 import { publishWorkspaceSync } from '../../services/workspaceSync';
@@ -27,33 +26,21 @@ it('分类路径只用于显示，未知名称或未加载树时保持原标签'
   expect(promptLibraryCategoryLabel(undefined, '原标签')).toBe('原标签');
 });
 
-it('投影以 stored.nodes 为事实源并补齐角色根，自定义角色与任意自由标签不扩成文件夹', () => {
+it('投影以 stored.nodes 为事实源，不注入只读角色根，也不把自由标签或角色名扩成文件夹', () => {
   const combo = { ...createCombinationData('组合', { scene: { kind: 'scene', text: 'night', filled: true } }), id: 'combo', tags: ['夜景', '旧分类'] } as PromptChain;
   const character = { id: 'char-1', type: 'character', name: '小铃', tags: [] } as unknown as PromptChain;
   const catalog = { id: 'catalog', type: 'character', name: '词库角色', tags: ['__character_catalog__'] } as unknown as PromptChain;
-  const stored = { revision: 2, nodes: [node('测试'), node('双人', '测试'), node(PROMPT_LIBRARY_CHARACTER_ROOT, '测试')] };
+  const stored = { revision: 2, nodes: [node('测试'), node('双人', '测试')] };
   const before = structuredClone({ stored, combo });
   const projected = projectPromptLibraryCategoryTree([combo, character, catalog], ['测试', '夜景'], stored);
   expect(projected).toEqual({
     revision: 2,
-    nodes: [node(PROMPT_LIBRARY_CHARACTER_ROOT), node('测试'), node('双人', '测试')],
+    nodes: [node('测试'), node('双人', '测试')],
   });
   expect({ stored, combo }).toEqual(before);
-  expect(listPromptLibraryCustomCharacters([character, catalog]).map(item => item.name)).toEqual(['小铃']);
-  expect(normalizeStoredPromptLibraryCategoryTree(stored)).toEqual({
-    revision: 2,
-    nodes: [node(PROMPT_LIBRARY_CHARACTER_ROOT), node('测试'), node('双人', '测试')],
-  });
-  expect(normalizeStoredPromptLibraryCategoryTree(defaultPromptLibraryCategoryTree(2))).toEqual(defaultPromptLibraryCategoryTree(2));
-  expect(projectPromptLibraryCategoryTree([], [], emptyPromptLibraryCategoryTree()).nodes).toEqual([node(PROMPT_LIBRARY_CHARACTER_ROOT)]);
-});
-
-it('同名与非法名自定义角色仍可列出，但不生成子文件夹', () => {
-  const a = { id: 'a', type: 'character', name: '同名', tags: [] } as unknown as PromptChain;
-  const b = { id: 'b', type: 'character', name: '同名', tags: [] } as unknown as PromptChain;
-  const bad = { id: 'c', type: 'character', name: '含,逗号', tags: [] } as unknown as PromptChain;
-  expect(projectPromptLibraryCategoryTree([a, b, bad], [], emptyPromptLibraryCategoryTree()).nodes.map(item => item.id)).toEqual([PROMPT_LIBRARY_CHARACTER_ROOT]);
-  expect(listPromptLibraryCustomCharacters([a, b, bad]).map(item => item.name)).toEqual(['同名', '同名']);
+  expect(normalizeStoredPromptLibraryCategoryTree(stored)).toEqual(stored);
+  expect(normalizeStoredPromptLibraryCategoryTree(defaultPromptLibraryCategoryTree(2))).toEqual({ revision: 2, nodes: [] });
+  expect(projectPromptLibraryCategoryTree([], [], emptyPromptLibraryCategoryTree()).nodes).toEqual([]);
 });
 
 it('沿用标签合法名称并校验身份、全局唯一、缺父、循环和版本，允许一千层', () => {
@@ -69,8 +56,7 @@ it('沿用标签合法名称并校验身份、全局唯一、缺父、循环和�
   expect(getDirectoryPath(deep.nodes, '层999')).toHaveLength(1000);
   expect(readPromptLibraryCategoryTree({ revision: 0, nodes: [...nodes, node('更多')] }).nodes).toHaveLength(1001);
   const projectedDeep = projectPromptLibraryCategoryTree([], ['新增'], deep);
-  expect(projectedDeep.nodes).toHaveLength(1001);
-  expect(projectedDeep.nodes[0]).toEqual(node(PROMPT_LIBRARY_CHARACTER_ROOT));
+  expect(projectedDeep.nodes).toHaveLength(1000);
   expect(projectedDeep.nodes.some(item => item.id === '层999')).toBe(true);
   expect(projectedDeep.nodes.some(item => item.id === '新增')).toBe(false);
 });
@@ -129,7 +115,7 @@ it('API读取不缓存，保存保留全部自定义文件夹并补齐角色根�
 });
 
 it('组合目录动作服务封装转发增删改与归属请求并广播同步事件', async () => {
-  const updatedTree = { revision: 3, nodes: [node(PROMPT_LIBRARY_CHARACTER_ROOT), node('双人')] };
+  const updatedTree = { revision: 3, nodes: [node('日常'), node('双人')] };
   vi.mocked(api.post)
     .mockResolvedValueOnce({ ok: true, tree: updatedTree, completedIds: [], failedItems: [] })
     .mockResolvedValueOnce({ ok: true, tree: updatedTree, completedIds: ['c1'], failedItems: [] })
@@ -140,9 +126,9 @@ it('组合目录动作服务封装转发增删改与归属请求并广播同步�
   expect(created).toEqual({ ok: true, tree: updatedTree, completedIds: [], failedItems: [] });
   expect(api.post).toHaveBeenNthCalledWith(1, '/prompt-library-category-tree/actions', { action: 'create', name: '双人', parentId: null });
 
-  const renamed = await updatePromptLibraryCategory('旧名', { name: '双人', parentId: PROMPT_LIBRARY_CHARACTER_ROOT });
+  const renamed = await updatePromptLibraryCategory('旧名', { name: '双人', parentId: '日常' });
   expect(renamed.ok).toBe(true);
-  expect(api.post).toHaveBeenNthCalledWith(2, '/prompt-library-category-tree/actions', { action: 'update', id: '旧名', name: '双人', parentId: PROMPT_LIBRARY_CHARACTER_ROOT });
+  expect(api.post).toHaveBeenNthCalledWith(2, '/prompt-library-category-tree/actions', { action: 'update', id: '旧名', name: '双人', parentId: '日常' });
 
   const moved = await updatePromptLibraryCategoryMemberships(['c1', 'c2'], ['双人'], ['旧名']);
   expect(moved.ok).toBe(false);

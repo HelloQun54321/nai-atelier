@@ -9,10 +9,10 @@ import {
 } from '../services/promptPurposes.mjs';
 import React, { useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Copy, CopyPlus, FlaskConical, Folder, FolderCog, Heart, Image as ImageIcon, ImageOff, ImagePlus, Library, ListChecks, Pencil, Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
+import { Check, Copy, FlaskConical, Folder, FolderCog, Heart, Image as ImageIcon, ImageOff, ImagePlus, Library, ListChecks, Pencil, Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
 import type { LocalGenItem, PromptChain } from '../types';
 import { t, useLanguage } from '../services/i18n';
-import { getPromptCardBadges, getPromptCombinationInfo, getPromptEntryCopyText, isPromptLibraryCharacterProjection, librarySectionOf, promptLibraryEntryLabel } from '../services/promptLibraryEntries';
+import { getPromptCardBadges, getPromptCombinationInfo, getPromptEntryCopyText, librarySectionOf, promptLibraryEntryLabel } from '../services/promptLibraryEntries';
 import { filterPromptBrowseEntries, normalizeBrowseText, promptBrowseEntries, promptBrowseSummary, type PromptBrowseScope } from '../services/promptLibraryBrowse';
 import { EmptyState, IconButton, PageSpinner, ToolbarButton, ToolbarSearch } from './DesignSystem';
 import { LibraryDialog, PromptLibraryReadStatus, usePromptLibrary, type PromptLibraryReadState } from './PromptLibraryAccess';
@@ -715,7 +715,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
 
   const canMultiSelect = Boolean(onBulkDelete || onBatchUpdateDirectories || onBatchUpdateCombinationDirectories || onBatchUpdateTags);
   const selectedEntries = useMemo(() => shown.map(item => item.chain).filter(chain => selectedIds.has(chain.id)), [shown, selectedIds]);
-  const selectedCombinationEntries = useMemo(() => selectedEntries.filter(chain => !isPromptLibraryCharacterProjection(chain)), [selectedEntries]);
+  const selectedCombinationEntries = selectedEntries;
 
   const beginSelection = useCallback(async () => {
     if (bulkBusy || !shown.length || !canMultiSelect) return;
@@ -906,14 +906,11 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
 
   const handleBulkDeleteSelected = async () => {
     if (!onBulkDelete || bulkBusy || !selectedEntries.length) return;
-    const hasCharacter = selectedEntries.some(isPromptLibraryCharacterProjection);
     const ids = selectedEntries.map(chain => chain.id);
     if (!await confirmAction({
       rememberKey: 'prompt-library.delete-batch',
       title: t('删除 {0} 条？', [ids.length]),
-      message: hasCharacter
-        ? t('将永久删除所选提示词与自定义角色及其封面引用，其他历史原图保留。此操作无法撤销。')
-        : t('将永久删除所选提示词记录及其封面、参考图引用，其他历史原图保留。此操作无法撤销。'),
+      message: t('将永久删除所选提示词记录及其封面、参考图引用，其他历史原图保留。此操作无法撤销。'),
       confirmLabel: t('确认删除'),
       tone: 'danger',
     })) return;
@@ -1073,7 +1070,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     <ToolbarOverflowMenu
       key={selected.chain.id}
       items={[
-        ...(selected.section === 'saved' && !isPromptLibraryCharacterProjection(selected.chain) && onSaveCombination ? [{
+        ...(selected.section === 'saved' && onSaveCombination ? [{
           label: '编辑成分',
           icon: <Pencil />,
           onClick: () => setComposerState({ open: true, chain: selected.chain, entity: 'combination' }),
@@ -1084,7 +1081,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
           disabled: coverActions.isBusy(selected.chain.id) || !promptLibraryCoverContent(selected.chain),
           onClick: () => coverActions.requestCover(selected.chain, Boolean(selected.chain.previewImage)),
         },
-        ...(onSelectCoverFromHistory && !isPromptLibraryCharacterProjection(selected.chain) ? [{
+        ...(onSelectCoverFromHistory ? [{
           label: '上传本地图片',
           icon: <Upload />,
           disabled: uploadingDetailCover,
@@ -1102,11 +1099,6 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
           icon: <ImageOff />,
           disabled: clearingDetailCover,
           onClick: () => void handleClearDetailCover(selected.chain),
-        }] : []),
-        ...(isPromptLibraryCharacterProjection(selected.chain) ? [{
-          label: '另存为新组合',
-          icon: <CopyPlus />,
-          onClick: () => (onSaveAs || onOpen)(selected.chain),
         }] : []),
         ...(onDelete ? [{
           label: '删除',
@@ -1442,7 +1434,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
       event.dataTransfer.setData(PROMPT_LIBRARY_ENTRY_DRAG_TYPE, JSON.stringify(ids));
     } else {
       const ids = isSelecting && activeSelectedIds.has(chainId)
-        ? activeEntries.filter(item => !isPromptLibraryCharacterProjection(item)).map(item => item.id)
+        ? activeEntries.map(item => item.id)
         : [chainId];
       if (!ids.length) { event.preventDefault(); return; }
       event.dataTransfer.setData(PROMPT_LIBRARY_COMBINATION_DRAG_TYPE, JSON.stringify(ids));
@@ -1550,8 +1542,8 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
                 const coverBusy = coverActions.isBusy(chain.id);
                 const draggableCard = directoryScope
                   ? Boolean(onMoveEntriesToDirectory && !directoriesBusy && !bulkBusy)
-                  : Boolean(onMoveCombinationsToCategory && !categoriesBusy && !bulkBusy && !isPromptLibraryCharacterProjection(chain));
-                const rawPurposeStatus = isFragmentScope(entry) && !isPromptLibraryCharacterProjection(chain)
+                  : Boolean(onMoveCombinationsToCategory && !categoriesBusy && !bulkBusy);
+                const rawPurposeStatus = isFragmentScope(entry)
                   ? getPromptPurposeCandidateStatus(chain, undefined, directories).reason
                   : '';
                 const purposeStatus = rawPurposeStatus === 'unmarked' || rawPurposeStatus === 'mixed' ? rawPurposeStatus : undefined;

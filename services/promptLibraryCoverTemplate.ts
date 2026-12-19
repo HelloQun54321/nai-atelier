@@ -1,5 +1,5 @@
 import type { CharacterParams, NAIParams, PromptChain } from '../types';
-import { combinationPicks, isPromptLibraryCharacterProjection, librarySectionOf, projectCustomCharacterAsCombination } from './promptLibraryEntries';
+import { combinationPicks, librarySectionOf } from './promptLibraryEntries';
 import { isContentRecord, isDirectorySectionKey, rollSectionKey } from './contentRoll';
 import { createDefaultRollTemplate, type RollTemplate } from './styleRoll';
 import { DEFAULT_NAI_RUNTIME, type NaiRuntimeConfig } from './naiRuntime';
@@ -132,10 +132,9 @@ export const getDefaultPromptLibraryCoverTemplate = (runtime: NaiRuntimeConfig =
   };
 };
 
-/** 片段用 basePrompt；组合／角色投影把已填栏位正词拼成一段。 */
+/** 片段用 basePrompt；组合把已填栏位正词拼成一段。 */
 export function promptLibraryCoverContent(chain: PromptChain): string {
-  const source = isPromptLibraryCharacterProjection(chain) ? projectCustomCharacterAsCombination(chain)
-    : isContentRecord(chain) || librarySectionOf(chain) === 'saved' ? chain : null;
+  const source = isContentRecord(chain) || librarySectionOf(chain) === 'saved' ? chain : null;
   if (source) {
     return Object.values(combinationPicks(source))
       .filter(row => row?.filled && String(row.text || '').trim())
@@ -207,8 +206,7 @@ const resolvePickPurposeId = (rawKey: string, directoryId?: string, directories?
 
 const collectCoverPurposes = (chain: PromptChain, directories?: PromptLibraryTreeState): { isCombination: boolean; purposes: Set<PromptPurposeId> } => {
   const purposes = new Set<PromptPurposeId>(getEntryPurposes(chain, directories));
-  const source = isPromptLibraryCharacterProjection(chain) ? projectCustomCharacterAsCombination(chain)
-    : isContentRecord(chain) || librarySectionOf(chain) === 'saved' ? chain : null;
+  const source = isContentRecord(chain) || librarySectionOf(chain) === 'saved' ? chain : null;
   if (!source) return { isCombination: false, purposes };
   for (const [key, row] of Object.entries(combinationPicks(source))) {
     if (!row?.filled || !String(row.text || '').trim()) continue;

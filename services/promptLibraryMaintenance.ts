@@ -11,7 +11,6 @@ import {
   createRawCombinationData,
   getPromptCombinationInfo,
   getPromptEntryCopyText,
-  isPromptLibraryCharacterProjection,
   librarySectionOf,
   type PromptCombinationPartInput,
 } from './promptLibraryEntries';
@@ -109,7 +108,6 @@ const collectDuplicatesForScope = (
   nearThreshold: number,
 ): PromptDuplicateGroup[] => {
   const entries = items
-    .filter(item => !isPromptLibraryCharacterProjection(item))
     .map(item => ({
       chain: item,
       sig: normalizePromptSignature(getPromptEntryCopyText(item)),
@@ -209,7 +207,6 @@ export function buildPromptLibraryPackage(
   const combinations: PromptPackageCombination[] = [];
 
   for (const chain of chains) {
-    if (isPromptLibraryCharacterProjection(chain)) continue;
     const section = librarySectionOf(chain);
     if (section === 'items' && (scope === 'all' || scope === 'items')) {
       const prompt = (chain.basePrompt || '').trim();
