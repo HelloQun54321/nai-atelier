@@ -1,4 +1,7 @@
 ## 2026-12-19
+- v1.289.27 提示词库详情面板逐词翻译芯片默认收起，并在折叠条旁直达内置/AI 翻译入口（`components/TagAutocompleteTextarea.tsx`、`components/PromptLibrary.tsx`、`locales/messages.json`）：
+  - **可选折叠模式**：`TagAutocompleteTextarea` 新增向后兼容 `collapsibleTranslations?: boolean`（默认 `false`，实验室等既有调用方零变化）；开启后空提示词不渲染空条，有词时默认收起逐词芯片并在顶部极轻单行头部展示 `Tag 翻译 · N` 折叠按钮，右侧直接放置翻译缺失项/AI 重译按钮与错误详情（底部工具栏不重复渲染），点击翻译或进入插改词状态自动展开。
+  - **提示词库接入**：`PromptLibrary.tsx` 正面与负面提示词两处启用 `collapsibleTranslations` 并恢复开启 `allowAiTranslation`；补齐 `Tag 翻译` 四语译文。
 - v1.289.26 移除提示词库详情面板中重复的「中英对照」输入框并紧凑化清空按钮布局（`components/PromptLibrary.tsx`）：
   - **移除重复「中英对照」框**：`panel` 与 `dialog` 两种模式不再渲染 `legacyBilingualSection` 折叠区与输入框，同时清理 `LibraryDraft` / `draftDirty` 中的 `bilingual` 及死代码；保存时仍通过 `...libraryMeta(base)` 无损保留历史 `_promptLibrary.bilingual`。
   - **清空按钮并入标题行**：为「提示词」与「负面提示词」区块挂载 `clearActionSlotRef`，将 `TagAutocompleteTextarea` 清空按钮并入标题同一行，省去多余空白行。

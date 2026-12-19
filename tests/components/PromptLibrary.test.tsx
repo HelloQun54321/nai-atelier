@@ -7,6 +7,7 @@ import * as libraries from '../../components/PromptLibrary';
 import type { PromptChain } from '../../types';
 import { PromptLibraryContext } from '../../components/PromptLibraryAccess';
 import { ConfirmDialogProvider } from '../../components/ConfirmDialog';
+import * as tagTranslations from '../../services/tagTranslations';
 
 beforeEach(() => {
   vi.stubGlobal('matchMedia', (media: string) => ({ matches: false, media, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
@@ -453,4 +454,56 @@ it('就地编辑切换条目先处理未保存内容；取消与保存失败保�
   await screen.findByRole('complementary', { name: '雨夜' });
   expect(save).toHaveBeenCalledTimes(2);
   expect((screen.getByRole('combobox', { name: '英文提示词' }) as HTMLTextAreaElement).value).toBe('rainy_street');
+});
+
+it('侧栏详情默认收起逐词翻译芯片并旁置翻译入口，点击折叠条展开、点击翻译触发补译并展开', async () => {
+  const lookup = vi.spyOn(tagTranslations, 'resolvePromptTranslations').mockImplementation(async tokens =>
+    tokens.map(token => token.lookupTag === 'silver hair'
+      ? { ...token, chinese: '银发', source: 'dictionary' as const }
+      : { ...token, source: 'missing' as const }),
+  );
+  const translate = vi.spyOn(tagTranslations, 'translateMissingPromptTags').mockResolvedValue([] as never);
+  try {
+    const entry = {
+      ...chains[0],
+      basePrompt: 'silver_hair, custom_glow',
+      negativePrompt: 'weird_artifact',
+      params: {},
+    } as unknown as PromptChain;
+    render(
+      <libraries.PromptLibraryEntryEditor
+        panel
+        entry={entry}
+        chains={[entry]}
+        onClose={vi.fn()}
+        onCreate={vi.fn()}
+        onDelete={vi.fn()}
+        onUpdateChain={vi.fn()}
+        notify={vi.fn()}
+      />,
+    );
+    const toggles = await screen.findAllByRole('button', { name: /Tag 翻译/ });
+    expect(toggles).toHaveLength(2);
+    expect(toggles[0].getAttribute('aria-expanded')).toBe('false');
+    expect(toggles[1].getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText('银发')).toBeNull();
+    // 正面与负面均可直接从折叠条旁触发翻译（等词典防抖查回 silver_hair 后均为 1 个缺失项）
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: /翻译缺失项 1/ })).toHaveLength(2);
+    });
+    const translateBtns = screen.getAllByRole('button', { name: /翻译缺失项 1/ });
+    // 手动展开正面芯片
+    fireEvent.click(toggles[0]);
+    expect(toggles[0].getAttribute('aria-expanded')).toBe('true');
+    await screen.findByText('银发');
+    expect(screen.getAllByRole('button', { name: /翻译缺失项 1/ })).toHaveLength(2);
+    // 点击负面翻译入口触发补译并自动展开负面芯片
+    fireEvent.click(translateBtns[1]);
+    await waitFor(() => expect(translate).toHaveBeenCalledTimes(1));
+    expect(translate.mock.calls[0][0]).toEqual(['weird artifact']);
+    expect(toggles[1].getAttribute('aria-expanded')).toBe('true');
+  } finally {
+    lookup.mockRestore();
+    translate.mockRestore();
+  }
 });

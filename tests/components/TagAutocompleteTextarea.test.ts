@@ -1961,4 +1961,59 @@ describe('TagAutocompleteTextarea 多选 Tag 权重操作', () => {
     await waitFor(() => expect(list().textContent).toContain('待翻译'));
     expect(list().textContent).toContain('红发少女');
   });
+
+  it('collapsibleTranslations 为 true 时空提示词不渲染空条，有词默认收起并旁置翻译入口，点击翻译自动展开且不重复渲染', async () => {
+    const lookup = vi.spyOn(tagTranslations, 'resolvePromptTranslations').mockImplementation(async tokens =>
+      tokens.map(token => token.lookupTag === 'masterpiece'
+        ? { ...token, chinese: '杰作', source: 'dictionary' as const }
+        : { ...token, source: 'missing' as const }),
+    );
+    const translate = vi.spyOn(tagTranslations, 'translateMissingPromptTags').mockRejectedValueOnce(new Error('翻译接口超时')).mockResolvedValueOnce([] as never);
+    try {
+      const CollapsibleHarness = ({ initial = '' }: { initial?: string }) => {
+        const [value, setValue] = useState(initial);
+        return React.createElement(TagAutocompleteTextarea, {
+          value,
+          onValueChange: setValue,
+          showTranslations: true,
+          collapsibleTranslations: true,
+          compactToolbar: true,
+          weightControlsOnSelect: true,
+          'aria-label': 'Prompt',
+        });
+      };
+      const emptyView = render(React.createElement(CollapsibleHarness, { initial: '' }));
+      expect(screen.queryByLabelText('提示词中文翻译')).toBeNull();
+      emptyView.unmount();
+
+      render(React.createElement(CollapsibleHarness, { initial: 'masterpiece, custom_untranslated' }));
+      const toggle = await screen.findByRole('button', { name: /Tag 翻译/ });
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(toggle.textContent).toContain('· 2');
+      // 芯片默认收起不可见
+      expect(screen.queryByText('杰作')).toBeNull();
+      // 头部旁直接可见翻译缺失项按钮（唯一）
+      const translateButtons = await screen.findAllByRole('button', { name: /翻译缺失项 1/ });
+      expect(translateButtons).toHaveLength(1);
+      // 点击折叠条展开后仍只有一个翻译按钮，不重复渲染
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      await screen.findByText('杰作');
+      expect(screen.getAllByRole('button', { name: /翻译缺失项 1/ })).toHaveLength(1);
+      // 再次收起后点击翻译入口：自动展开并触发翻译，报错仅显示在头部旁一次
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      fireEvent.click(screen.getByRole('button', { name: /翻译缺失项 1/ }));
+      await waitFor(() => expect(translate).toHaveBeenCalledTimes(1));
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      await waitFor(() => expect(screen.getAllByLabelText('翻译失败详情')).toHaveLength(1));
+      expect(screen.getAllByRole('button', { name: /翻译缺失项 1/ })).toHaveLength(1);
+      // 再次点击成功不报错
+      fireEvent.click(screen.getByRole('button', { name: /翻译缺失项 1/ }));
+      await waitFor(() => expect(translate).toHaveBeenCalledTimes(2));
+    } finally {
+      lookup.mockRestore();
+      translate.mockRestore();
+    }
+  });
 });

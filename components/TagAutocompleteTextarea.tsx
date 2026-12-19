@@ -1,7 +1,7 @@
 import { t, useLanguage, getLanguage } from '../services/i18n';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Copy, Eraser, Eye, EyeOff, Info, Languages, LoaderCircle, ScanSearch, Trash2, Undo2 } from 'lucide-react';
+import { ChevronDown, Copy, Eraser, Eye, EyeOff, Info, Languages, LoaderCircle, ScanSearch, Trash2, Undo2 } from 'lucide-react';
 import type { PromptTagLibraryTarget } from './PromptTagLibraryInfo';
 import { InlineSpinner } from './DesignSystem';
 import { InfoPopover } from './InfoPopover';
@@ -149,6 +149,8 @@ interface TagAutocompleteTextareaProps extends Omit<React.TextareaHTMLAttributes
   weightControlsOnSelect?: boolean;
   /** 为 true 时未翻译的普通 Tag 芯片只展示英文，不渲染「待翻译」占位。 */
   hideUntranslatedPlaceholder?: boolean;
+  /** 为 true 时默认收起逐词翻译芯片，仅保留单行头部并旁置翻译入口与错误提示。 */
+  collapsibleTranslations?: boolean;
   /** 提供时在清空按钮前渲染统一纯图标「复制」按钮，组成 Copy + Eraser 尾组。 */
   onCopy?: (value: string) => void;
   copyTitle?: string;
@@ -244,6 +246,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
   compactToolbar = false,
   weightControlsOnSelect = false,
   hideUntranslatedPlaceholder = false,
+  collapsibleTranslations = false,
   onCopy,
   copyTitle,
   disabled,
@@ -309,6 +312,13 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
   const [tagComposing, setTagComposing] = useState(false);
   const [insertTarget, setInsertTarget] = useState<TagInsertTarget | null>(null);
   const [editingTag, setEditingTag] = useState<{ id: string; start: number; end: number; token: PromptTagToken } | null>(null);
+  const [translationsOpen, setTranslationsOpen] = useState(false);
+  useEffect(() => {
+    if (collapsibleTranslations && (editingTag || insertTarget !== null)) {
+      setTranslationsOpen(true);
+    }
+  }, [collapsibleTranslations, editingTag, insertTarget]);
+  const showTranslationBody = !collapsibleTranslations || translationsOpen || Boolean(editingTag) || insertTarget !== null;
   const [dragSource, setDragSource] = useState<PromptDragSource | null>(null);
   const [dropTarget, setDropTarget] = useState<PromptDropTarget | null>(null);
   const dragSourceRef = useRef<PromptDragSource | null>(null);
@@ -644,7 +654,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
       return;
     }
     fitTranslationHeight();
-  }, [currentTranslations.length, value, translationAutoHeight, showTranslations, tagAssistEnabled, fitTranslationHeight]);
+  }, [currentTranslations.length, value, translationAutoHeight, showTranslations, showTranslationBody, tagAssistEnabled, fitTranslationHeight]);
 
   // 宽度变化会改换行，跟随模式下重新量高。
   useEffect(() => {
@@ -667,7 +677,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
     });
     resize.observe(el);
     return () => resize.disconnect();
-  }, [translationAutoHeight, showTranslations, tagAssistEnabled, currentTranslations.length, fitTranslationHeight]);
+  }, [translationAutoHeight, showTranslations, showTranslationBody, tagAssistEnabled, currentTranslations.length, fitTranslationHeight]);
 
   const clearSelection = () => {
     neutralGroupsRef.current.groups = [];
@@ -1632,11 +1642,36 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
 
       {libraryInfo && <React.Suspense fallback={null}><PromptTagLibraryInfo target={libraryInfo} onClose={() => setLibraryInfo(null)} /></React.Suspense>}
 
-      {tagAssistEnabled && showTranslations && (editable || currentTranslations.length > 0 || visibleMutedTags.length > 0 || insertTarget !== null) && (() => {
+      {tagAssistEnabled && showTranslations && (() => {
+        const canTranslate = allowAiTranslation && editable && (missingTags.length > 0 || (tagTranslationMode === 'ai' && freeTranslatedTags.length > 0));
+        const shouldRenderTranslations = collapsibleTranslations
+          ? (currentTranslations.length > 0 || visibleMutedTags.length > 0 || Boolean(translationError) || canTranslate || Boolean(editingTag) || insertTarget !== null)
+          : (editable || currentTranslations.length > 0 || visibleMutedTags.length > 0 || insertTarget !== null);
+        if (!shouldRenderTranslations) return null;
         const totalSelectedCount = selectedTokens.length + selectedMutedIds.size;
         const onlyMutedSelected = selectedMutedIds.size > 0 && selectedTokens.length === 0;
         const showToolbar = currentTranslations.length > 0 || visibleMutedTags.length > 0 || historyRef.current.past.length > 0;
         const showWeightControls = !weightControlsOnSelect || selectedTokens.length > 0;
+        const renderTranslateError = (heightClass: string) => translationError ? (
+          <InfoPopover label={t("翻译失败详情")} preserveSelection content={translationError} className={`mobile-touch ${heightClass} min-w-0 flex-1 truncate text-left text-micro text-red-500 underline decoration-dotted underline-offset-2`}>{translationError}</InfoPopover>
+        ) : null;
+        const renderTranslateButton = (heightClass: string, padClass: string, autoExpand = false) => canTranslate ? (
+          <button
+            type="button"
+            onClick={() => {
+              if (autoExpand) setTranslationsOpen(true);
+              void translateMissing(missingTags.length === 0);
+            }}
+            disabled={translationLoading}
+            className={`mobile-touch inline-flex ${heightClass} shrink-0 items-center gap-1 whitespace-nowrap rounded-md ${padClass} text-meta font-medium text-[var(--nai-accent)] transition-colors hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)] disabled:opacity-60`}
+            title={missingTags.length > 0
+              ? (tagTranslationMode === 'ai' ? t("使用当前助手模型翻译 {0} 个词库缺失项", [missingTags.length]) : t("使用免费翻译补全 {0} 个词库缺失项", [missingTags.length]))
+              : t("使用当前助手模型重译 {0} 个免费机翻项", [freeTranslatedTags.length])}
+          >
+            {translationLoading ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Languages className="h-3.5 w-3.5" />}
+            {translationLoading ? t("翻译中") : missingTags.length > 0 ? t("翻译缺失项 {0}", [missingTags.length]) : t("AI 重译 {0}", [freeTranslatedTags.length])}
+          </button>
+        ) : null;
         const isDraggingToken = (tokenId: string) => dragSource?.kind === 'token' && dragSource.tokenId === tokenId
           || (dragSource?.kind === 'selection' && dragSource.tokenIds.includes(tokenId));
         const isDraggingGroup = (groupId: string, groupMemberIds: string[]) => (dragSource?.kind === 'group' && dragSource.groupId === groupId)
@@ -1685,13 +1720,40 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
           </button>
         );
         return (
-        <div className="prompt-tag-assist appearance-group mt-1 rounded-lg border border-gray-200 bg-gray-50/80 px-2.5 py-2 dark:border-gray-700 dark:bg-gray-900/55" aria-label={t("提示词中文翻译")} tabIndex={0}
+        <div
+          className={collapsibleTranslations
+            ? (showTranslationBody
+              ? 'prompt-tag-assist appearance-group mt-1 rounded-lg border border-gray-200/80 bg-gray-50/60 px-2 py-1.5 dark:border-gray-700/80 dark:bg-gray-900/45'
+              : 'prompt-tag-assist mt-1')
+            : 'prompt-tag-assist appearance-group mt-1 rounded-lg border border-gray-200 bg-gray-50/80 px-2.5 py-2 dark:border-gray-700 dark:bg-gray-900/55'}
+          aria-label={t("提示词中文翻译")}
+          tabIndex={showTranslationBody ? 0 : undefined}
           onCopy={event => copySelection(event)} onCut={event => copySelection(event, true)}
           onPaste={event => {
             if ((event.target as HTMLElement).closest('input, textarea, [contenteditable="true"]') || !editable) return;
             const text = event.clipboardData.getData('text/plain');
             if (text.trim()) { event.preventDefault(); insertTags(text); }
           }}>
+          {collapsibleTranslations && (
+            <div className={`flex min-w-0 items-center gap-1.5 ${showTranslationBody ? 'mb-1 border-b border-gray-200/70 pb-1 dark:border-gray-700/70' : ''}`}>
+              <button
+                type="button"
+                aria-expanded={showTranslationBody}
+                onClick={() => setTranslationsOpen(open => !open)}
+                className="mobile-touch inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-meta font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+              >
+                <ChevronDown aria-hidden="true" className={`h-3.5 w-3.5 shrink-0 transition-transform ${showTranslationBody ? 'rotate-180' : ''}`} />
+                <span>{t("Tag 翻译")}</span>
+                {currentTranslations.length > 0 && (
+                  <span className="font-mono text-micro text-gray-400 dark:text-gray-500">· {currentTranslations.length}</span>
+                )}
+              </button>
+              {renderTranslateError('h-7')}
+              {canTranslate && <div className="ml-auto shrink-0">{renderTranslateButton('h-7', 'px-1.5', true)}</div>}
+            </div>
+          )}
+          {showTranslationBody && (
+          <>
           {/* 触屏通过框外把手调高，内容区仍允许滚动传递，鼠标保留原生右下角拖拽。 */}
           <div ref={tagListRef} data-empty={currentTranslations.length === 0 ? 'true' : 'false'}
             onClick={event => {
@@ -2056,21 +2118,8 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                 </div>}
                 {/* 窄栏第 2 行：翻译缺失项 + 右对齐撤销/屏蔽/删除（不再出现孤立第 3 行） */}
                 <div className="flex items-center gap-1">
-                  {translationError && <InfoPopover label={t("翻译失败详情")} preserveSelection content={translationError} className="mobile-touch h-7 min-w-0 flex-1 truncate text-left text-micro text-red-500 underline decoration-dotted underline-offset-2">{translationError}</InfoPopover>}
-                  {allowAiTranslation && editable && (missingTags.length > 0 || (tagTranslationMode === 'ai' && freeTranslatedTags.length > 0)) && (
-                    <button
-                      type="button"
-                      onClick={() => void translateMissing(missingTags.length === 0)}
-                      disabled={translationLoading}
-                      className="mobile-touch inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-meta font-medium text-[var(--nai-accent)] transition-colors hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)] disabled:opacity-60"
-                      title={missingTags.length > 0
-                        ? (tagTranslationMode === 'ai' ? t("使用当前助手模型翻译 {0} 个词库缺失项", [missingTags.length]) : t("使用免费翻译补全 {0} 个词库缺失项", [missingTags.length]))
-                        : t("使用当前助手模型重译 {0} 个免费机翻项", [freeTranslatedTags.length])}
-                    >
-                      {translationLoading ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Languages className="h-3.5 w-3.5" />}
-                      {translationLoading ? t("翻译中") : missingTags.length > 0 ? t("翻译缺失项 {0}", [missingTags.length]) : t("AI 重译 {0}", [freeTranslatedTags.length])}
-                    </button>
-                  )}
+                  {!collapsibleTranslations && renderTranslateError('h-7')}
+                  {!collapsibleTranslations && renderTranslateButton('h-7', 'px-1.5')}
                   <div className="ml-auto flex shrink-0 items-center gap-1">
                     <button type="button" aria-label={t("撤销")} title={t("撤销")} disabled={!editable || !historyRef.current.past.length} onClick={() => moveHistory()} className="mobile-touch flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 disabled:opacity-35 dark:text-gray-300 dark:hover:bg-gray-800"><Undo2 className="h-3.5 w-3.5" /></button>
                     {renderMuteOrRestoreButton('h-7 w-7', 'h-3.5 w-3.5')}
@@ -2155,21 +2204,8 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
               className={`mobile-touch h-8 shrink-0 whitespace-nowrap rounded-md border px-2 py-1 text-meta font-semibold transition-colors disabled:pointer-events-none disabled:opacity-45 ${selectedTokens.length ? 'border-[color-mix(in_srgb,var(--nai-accent)_45%,transparent)] text-[var(--nai-accent)] hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)]' : 'border-gray-200 text-gray-500 dark:border-gray-700 dark:text-gray-400'}`}
             >{t("移除权重")}</button>
             </>}
-            {translationError && <InfoPopover label={t("翻译失败详情")} preserveSelection content={translationError} className="mobile-touch h-8 min-w-0 flex-1 truncate text-left text-micro text-red-500 underline decoration-dotted underline-offset-2">{translationError}</InfoPopover>}
-            {allowAiTranslation && editable && (missingTags.length > 0 || (tagTranslationMode === 'ai' && freeTranslatedTags.length > 0)) && (
-              <button
-                type="button"
-                onClick={() => void translateMissing(missingTags.length === 0)}
-                disabled={translationLoading}
-                className="mobile-touch inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-meta font-medium text-[var(--nai-accent)] transition-colors hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)] disabled:opacity-60"
-                title={missingTags.length > 0
-                  ? (tagTranslationMode === 'ai' ? t("使用当前助手模型翻译 {0} 个词库缺失项", [missingTags.length]) : t("使用免费翻译补全 {0} 个词库缺失项", [missingTags.length]))
-                  : t("使用当前助手模型重译 {0} 个免费机翻项", [freeTranslatedTags.length])}
-              >
-                {translationLoading ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Languages className="h-3.5 w-3.5" />}
-                {translationLoading ? t("翻译中") : missingTags.length > 0 ? t("翻译缺失项 {0}", [missingTags.length]) : t("AI 重译 {0}", [freeTranslatedTags.length])}
-              </button>
-            )}
+            {!collapsibleTranslations && renderTranslateError('h-8')}
+            {!collapsibleTranslations && renderTranslateButton('h-8', 'px-2')}
             <div className="ml-auto flex shrink-0 items-center gap-1">
               <button type="button" aria-label={t("撤销")} title={t("撤销")} disabled={!editable || !historyRef.current.past.length} onClick={() => moveHistory()} className="mobile-touch flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 disabled:opacity-35 dark:text-gray-300 dark:hover:bg-gray-800"><Undo2 className="h-4 w-4" /></button>
               {renderMuteOrRestoreButton('h-8 w-8', 'h-4 w-4')}
@@ -2177,6 +2213,8 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
             </div>
             </>}
           </div>
+          )}
+          </>
           )}
         </div>
         );

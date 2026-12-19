@@ -616,7 +616,8 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
         clearActionSlotRef={promptActionSlotRef}
         tagAssistEnabled={tagAssistEnabled}
         showTranslations
-        allowAiTranslation={false}
+        allowAiTranslation
+        collapsibleTranslations
         libraryEnabled={false}
         promptLibraryActions={false}
         compactToolbar
@@ -805,7 +806,8 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
         clearActionSlotRef={negativeActionSlotRef}
         tagAssistEnabled={tagAssistEnabled}
         showTranslations
-        allowAiTranslation={false}
+        allowAiTranslation
+        collapsibleTranslations
         libraryEnabled={false}
         promptLibraryActions={false}
         compactToolbar
