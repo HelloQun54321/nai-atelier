@@ -1,4 +1,7 @@
 ## 2026-12-19
+- v1.289.41 新增全站统一「选择风格串」弹窗（完整筛选搜索 + 缩略图网格），并打通提示词库封面/画师例图/Roll 模板与全站 5 处选择入口（`components/StyleChainPickerDialog.tsx`、`components/GenerationTemplateEditor.tsx`、`components/HistoryLinkChainDialog.tsx`、`components/LabSaveToStyleDialog.tsx`、`components/comic/ComicInspectorStyleTab.tsx`、`components/ContentRollWorkspace.tsx`、`components/PromptLibraryBundleDialog.tsx`）：
+  - **统一弹窗选择器**：支持按名称/标签/备注/正负面提示词搜索、真实风格串文件夹筛选（含全部/未归类与计数）、收藏/待实测/含氛围参考/含角色参考、封面（全部/有/无）、模型、多选自定义标签（带搜索）与 7 种排序（含随机），配 `2:3` 封面缩略图网格与收藏/选中徽标。
+  - **打通模板与全站入口**：`GenerationTemplateEditor` 新增「从风格串载入」（自动保留 `{content}` / `{style}` 占位符与角色槽），一次让提示词库封面、画师例图、Roll 串均能直接选风格串；同步替换历史/实验室归并弹窗、实验室保存弹窗、漫画工作台风格串下拉、一键搭配与批量生成原生 `<select>`。
 - v1.289.40 补齐全站其余 4 处空态图标与侧栏导航一致（`components/CharacterLibrary.tsx`、`components/InspirationGallery.tsx`、`components/ChainList.tsx`、`components/roll/StyleRollGallery.tsx`）：
   - 角色库改用 `CircleUserRound`、收藏库改用 `Heart`、风格串改用 `EmptyState` + `Layers`、Roll 候选空态补上 `Dice5`，与 `components/Layout.tsx` 侧栏图标逐一对齐。
 - v1.289.39 简化全站 `EmptyState` 为透明无底框图标，并修正提示词库空态图标与侧栏一致（`components/DesignSystem.tsx`、`components/PromptLibraryBrowser.tsx`）：

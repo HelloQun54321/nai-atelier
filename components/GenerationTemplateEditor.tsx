@@ -3,7 +3,9 @@ import { PromptLibraryWorkspace } from './PromptLibraryAccess';
 import { TagAutocompleteTextarea } from './TagAutocompleteTextarea';
 import { ChainEditorParams } from './ChainEditorParams';
 import { ToolbarButton, ToolbarSelect } from './DesignSystem';
+import { StyleChainPickerField } from './StyleChainPickerDialog';
 import { useConfirmDialog } from './ConfirmDialog';
+import type { PromptChain } from '../types';
 import { mergePromptFields } from '../services/promptUtils';
 import { t, useLanguage } from '../services/i18n';
 import { createDefaultRollTemplate, type RollTemplate, type RollPreset } from '../services/styleRoll';
@@ -40,8 +42,34 @@ export default function GenerationTemplateEditor({ value, onChange, disabled = f
   const [presetsReady, setPresetsReady] = useState(false);
   const [presetBusy, setPresetBusy] = useState(false);
   const [presetError, setPresetError] = useState('');
+  const [appliedStyleChain, setAppliedStyleChain] = useState<PromptChain | null>(null);
   const editingBusy = disabled || presetBusy;
   const selectedPreset = presets.find(preset => preset.id === presetId);
+  const applyStyleChain = (chain: PromptChain) => {
+    const base = String(chain.basePrompt || '').trim();
+    const currentPrompt = String(value.prompt || '');
+    const placeholder = currentPrompt.includes('{content}')
+      ? '{content}'
+      : currentPrompt.includes('{style}')
+        ? '{style}'
+        : '';
+    const nextPrompt = placeholder
+      ? (base ? `${base}, ${placeholder}` : placeholder)
+      : base;
+    const nextParams = {
+      ...value.params,
+      ...(chain.params || {}),
+      // 保留模板原有的角色槽（Roll 等外部槽位不覆盖），只导入画风与生图参数。
+      characters: value.params.characters,
+    };
+    setAppliedStyleChain(chain);
+    onChange({
+      ...value,
+      prompt: nextPrompt,
+      negativePrompt: chain.negativePrompt || value.negativePrompt,
+      params: nextParams,
+    });
+  };
   const loadPresets = async () => {
     setPresetLoading(true); setPresetsReady(false); setPresetError('');
     try { setPresets(await loadRollPresets()); setPresetsReady(true); }
@@ -94,6 +122,19 @@ export default function GenerationTemplateEditor({ value, onChange, disabled = f
                 <ToolbarButton className="!px-2" disabled={editingBusy || !presetsReady || !selectedPreset || !presetName.trim()} onClick={() => void savePreset(true)}>{t('更新当前预设')}</ToolbarButton>
                 <ToolbarButton className="!px-2" disabled={editingBusy || !presetsReady || !selectedPreset} onClick={() => void deletePreset()}>{t('删除当前预设')}</ToolbarButton>
               </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="shrink-0 text-xs font-semibold text-gray-500 dark:text-gray-400">{t('从风格串载入')}</span>
+              <StyleChainPickerField
+                selectedChain={appliedStyleChain}
+                placeholder="从风格串选择画风…"
+                title="从风格串载入画风"
+                disabled={editingBusy || readOnly}
+                zIndex={1400}
+                className="min-w-[200px] flex-1 sm:max-w-xs"
+                onSelect={applyStyleChain}
+                onClear={() => setAppliedStyleChain(null)}
+              />
             </div>
             {presetLoading && <p role="status" className="sr-only">{t('正在读取生成预设…')}</p>}
             {presetError && <div role="alert" className="flex items-center gap-2 text-xs text-red-500"><span>{t(presetError)}</span><ToolbarButton disabled={disabled || presetBusy || presetLoading} onClick={() => void loadPresets()}>{t('重新读取预设')}</ToolbarButton></div>}

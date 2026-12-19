@@ -18,6 +18,7 @@ import { createCombinationData, parsePromptLibraryTags } from '../services/promp
 import { usePromptLibrary } from './PromptLibraryAccess';
 import { PromptLibraryDirectoryPicker } from './PromptLibraryDirectoryPicker';
 import { CollectionTagInput } from './inspiration/CollectionControls';
+import { StyleChainPickerField } from './StyleChainPickerDialog';
 import {
   PROMPT_LIBRARY_KIND_LABELS,
   promptAgentService,
@@ -401,14 +402,15 @@ export const PromptLibraryBundleDialog: React.FC<PromptLibraryBundleDialogProps>
                   {t('写入已有风格串')}
                 </label>
                 {chainTarget !== 'new' && styleChains.length ? (
-                  <select
-                    value={chainTarget}
-                    onChange={event => setChainTarget(event.target.value)}
-                    aria-label={t('选择写入的风格串')}
-                    className="rounded-lg border border-gray-200 bg-white px-2 py-1 text-meta dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200"
-                  >
-                    {styleChains.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-                  </select>
+                  <StyleChainPickerField
+                    selectedChain={selectedChain}
+                    chains={styleChains}
+                    placeholder="选择写入的风格串"
+                    title="选择写入的风格串"
+                    zIndex={2100}
+                    className="min-w-[12rem] flex-1"
+                    onSelect={item => setChainTarget(item.id)}
+                  />
                 ) : (
                   <input
                     value={chainName}

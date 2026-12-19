@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, ChevronDown, Dices, Lock, Search, X } from 'lucide-react';
+import { ArrowRight, ChevronDown, Dices, Lock, X } from 'lucide-react';
+import { StyleChainPickerField } from '../StyleChainPickerDialog';
 import type { PromptChain } from '../../types';
 import { t } from '../../services/i18n';
 import { COMIC_V5_MODELS } from '../../services/comic/comicPromptBuilder';
@@ -17,7 +18,6 @@ import type {
 } from '../../services/comic/comicTypes';
 import type { PromptTidyOptions } from '../PromptTidyActions';
 import {
-  ChainThumb,
   ComicPromptField,
   type ComicInspectorTab,
   NEGATIVE_LIBRARY_FIELD,
@@ -47,8 +47,6 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
   onUpdateDraft,
   onSelectTab,
 }) => {
-  const [stylePickerOpen, setStylePickerOpen] = useState(false);
-  const [styleQuery, setStyleQuery] = useState('');
   const syncStyleHits = useMemo(() => detectStyleCharacterTags(draft.globalBasePrompt), [draft.globalBasePrompt]);
   const [dictStyleHits, setDictStyleHits] = useState<{ prompt: string; hits: StyleCharacterHit[] } | null>(null);
 
@@ -68,22 +66,6 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
   const styleCharacterHits = dictStyleHits?.prompt === draft.globalBasePrompt ? dictStyleHits.hits : syncStyleHits;
   const styleWarningMap = useMemo(() => buildStyleWarningTagMap(styleCharacterHits), [styleCharacterHits]);
 
-  const styleChains = useMemo(() => {
-    const named = chains.filter(item =>
-      item.type === 'style'
-      && item.id !== 'playground'
-      && item.name.trim()
-      && item.name.trim() !== '生图实验室',
-    );
-    const q = styleQuery.trim().toLowerCase();
-    if (!q) return named.slice(0, 60);
-    return named.filter(item =>
-      item.name.toLowerCase().includes(q)
-      || item.basePrompt?.toLowerCase().includes(q)
-      || item.tags?.some(tag => tag.toLowerCase().includes(q)),
-    ).slice(0, 60);
-  }, [chains, styleQuery]);
-
   const boundStyleChain = useMemo(
     () => draft.styleChainId ? chains.find(item => item.id === draft.styleChainId) : undefined,
     [chains, draft.styleChainId],
@@ -92,82 +74,19 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
   return (
     <>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-[var(--nai-canvas,#eef1f7)] p-3 pb-6 text-xs dark:bg-[var(--nai-canvas,#0d0f14)]">
-        {/* 卡片 1：载入风格串（带封面缩略图）+ 全页公共正画风词 + 折叠负面词 */}
+        {/* 卡片 1：载入风格串（统一弹窗选择器，带缩略图与完整筛选）+ 全页公共正画风词 + 折叠负面词 */}
         <div className="space-y-3 rounded-xl border border-gray-200/90 bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:border-gray-800 dark:bg-gray-900">
           <div className="space-y-1.5">
             <span className="block font-semibold text-gray-700 dark:text-gray-200">{t('载入风格串画风')}</span>
-            <div className="flex min-w-0 items-center rounded-lg border border-gray-200 bg-gray-50/70 transition focus-within:border-indigo-400 hover:border-indigo-300 dark:border-gray-700 dark:bg-gray-800/80 dark:hover:border-indigo-500">
-              <button
-                type="button"
-                aria-label={t('选择风格串')}
-                aria-expanded={stylePickerOpen}
-                onClick={() => setStylePickerOpen(open => !open)}
-                className="flex min-w-0 flex-1 items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs text-gray-800 dark:text-gray-100"
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  {boundStyleChain?.previewImage && (
-                    <img src={boundStyleChain.previewImage} alt="" className="h-5 w-5 flex-none rounded object-cover" />
-                  )}
-                  <span className={`truncate ${boundStyleChain ? 'font-medium' : 'text-gray-400'}`}>
-                    {boundStyleChain ? boundStyleChain.name : t('从风格串选择画风…')}
-                  </span>
-                </span>
-                <ChevronDown
-                  className={`h-3.5 w-3.5 flex-none text-gray-400 transition-transform ${stylePickerOpen ? 'rotate-180 text-indigo-500' : ''}`}
-                  aria-hidden="true"
-                />
-              </button>
-              {boundStyleChain && (
-                <button
-                  type="button"
-                  aria-label={t('解除风格串绑定')}
-                  title={t('解除风格串绑定')}
-                  onClick={() => onUpdateDraft(cur => ({ ...cur, styleChainId: undefined }), true)}
-                  className="mr-1 flex h-6 w-6 flex-none items-center justify-center rounded-md text-gray-400 transition hover:bg-gray-200/70 hover:text-gray-700 dark:hover:bg-gray-700 dark:hover:text-gray-200"
-                >
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              )}
-            </div>
-            {stylePickerOpen && (
-              <div className="space-y-1.5 rounded-xl border border-indigo-200 bg-white p-2 shadow-sm dark:border-indigo-800 dark:bg-gray-900">
-                <div className="relative">
-                  <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
-                  <input
-                    type="text"
-                    autoFocus
-                    aria-label={t('搜索风格串')}
-                    value={styleQuery}
-                    onChange={e => setStyleQuery(e.target.value)}
-                    placeholder={t('按名称、画师或标签筛选风格串…')}
-                    className="w-full rounded-lg border border-gray-200 bg-gray-50 py-1.5 pl-7 pr-2 text-xs text-gray-800 outline-none focus:border-indigo-400 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
-                  />
-                </div>
-                <div className="max-h-52 space-y-1 overflow-y-auto">
-                  {styleChains.map(chain => (
-                    <button
-                      key={chain.id}
-                      type="button"
-                      onClick={() => {
-                        onApplyStyleChain(chain);
-                        setStylePickerOpen(false);
-                        setStyleQuery('');
-                      }}
-                      className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition ${draft.styleChainId === chain.id ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200' : 'hover:bg-gray-50 dark:hover:bg-gray-800'}`}
-                    >
-                      <ChainThumb image={chain.previewImage} kind="style" sizeClass="h-8 w-8" />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate font-semibold text-gray-800 dark:text-gray-100">{chain.name}</span>
-                        {chain.basePrompt && <span className="block truncate text-[10px] text-gray-400">{chain.basePrompt}</span>}
-                      </span>
-                    </button>
-                  ))}
-                  {!styleChains.length && (
-                    <div className="py-3 text-center text-[11px] text-gray-400">{t('没有找到匹配的风格串')}</div>
-                  )}
-                </div>
-              </div>
-            )}
+            <StyleChainPickerField
+              selectedChain={boundStyleChain}
+              chains={chains}
+              placeholder="从风格串选择画风…"
+              title="选择风格串"
+              zIndex={1380}
+              onSelect={onApplyStyleChain}
+              onClear={() => onUpdateDraft(cur => ({ ...cur, styleChainId: undefined }), true)}
+            />
           </div>
 
           <ComicPromptField

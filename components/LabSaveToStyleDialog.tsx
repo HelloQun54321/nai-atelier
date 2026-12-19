@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Layers, LoaderCircle, Plus } from 'lucide-react';
 import { t, useLanguage } from '../services/i18n';
 import type { LocalGenItem, PromptChain } from '../types';
-import { CloseButton, ToolbarSearch } from './DesignSystem';
+import { CloseButton } from './DesignSystem';
+import { StyleChainPickerField } from './StyleChainPickerDialog';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { SmartImage } from './SmartImage';
 import { useMobileHistoryLayer } from './MobileUI';
@@ -45,7 +46,6 @@ export const LabSaveToStyleDialog: React.FC<LabSaveToStyleDialogProps> = ({
   const [mode, setMode] = useState<'create' | 'merge'>('create');
   const [name, setName] = useState(defaultName);
   const [selectedIds, setSelectedIds] = useState<string[]>(defaultSelectedIds);
-  const [query, setQuery] = useState('');
   const [targetChainId, setTargetChainId] = useState('');
   const [updateExistingParams, setUpdateExistingParams] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -58,7 +58,6 @@ export const LabSaveToStyleDialog: React.FC<LabSaveToStyleDialogProps> = ({
     setMode('create');
     setName(defaultName);
     setSelectedIds(defaultSelectedIds);
-    setQuery('');
     setTargetChainId('');
     setUpdateExistingParams(false);
   }, [open, defaultName, defaultSelectedIds]);
@@ -83,16 +82,10 @@ export const LabSaveToStyleDialog: React.FC<LabSaveToStyleDialogProps> = ({
     [chains],
   );
 
-  const filteredChains = useMemo(() => {
-    const needle = query.trim().toLocaleLowerCase();
-    if (!needle) return styleChains;
-    return styleChains.filter(chain =>
-      chain.name.toLocaleLowerCase().includes(needle)
-      || (chain.tags || []).some(tag => tag.toLocaleLowerCase().includes(needle))
-      || (chain.basePrompt || '').toLocaleLowerCase().includes(needle),
-    );
-  }, [query, styleChains]);
-
+  const selectedTargetChain = useMemo(
+    () => styleChains.find(chain => chain.id === targetChainId) || null,
+    [styleChains, targetChainId],
+  );
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const allTrialIds = useMemo(() => trialImages.map(item => item.id), [trialImages]);
 
@@ -185,47 +178,16 @@ export const LabSaveToStyleDialog: React.FC<LabSaveToStyleDialogProps> = ({
               </div>
             ) : (
               <div className="flex flex-col gap-2.5">
-                <ToolbarSearch
-                  value={query}
-                  onChange={event => setQuery(event.target.value)}
-                  placeholder={t('搜索风格串名称、标签或提示词…')}
-                  aria-label={t('搜索目标风格串')}
-                  containerClassName="w-full !max-w-none"
+                <StyleChainPickerField
+                  selectedChain={selectedTargetChain}
+                  chains={chains}
+                  placeholder="从风格串选择目标…"
+                  title="选择目标风格串"
+                  disabled={isWorking}
+                  zIndex={1400}
+                  onSelect={chain => setTargetChainId(chain.id)}
+                  onClear={() => setTargetChainId('')}
                 />
-                <div className="max-h-48 space-y-1.5 overflow-y-auto rounded-xl border border-gray-200/80 p-1.5 dark:border-gray-800">
-                  {styleChains.length === 0 ? (
-                    <p className="py-6 text-center text-xs text-gray-500 dark:text-gray-400">{t('还没有已保存的风格串')}</p>
-                  ) : filteredChains.length === 0 ? (
-                    <p className="py-6 text-center text-xs text-gray-500 dark:text-gray-400">{t('没有匹配的风格串')}</p>
-                  ) : filteredChains.map(chain => {
-                    const selected = targetChainId === chain.id;
-                    return (
-                      <button
-                        key={chain.id}
-                        type="button"
-                        onClick={() => setTargetChainId(chain.id)}
-                        className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition ${selected ? 'bg-indigo-50 ring-1 ring-indigo-400/70 dark:bg-indigo-500/15 dark:ring-indigo-500/60' : 'hover:bg-gray-100/80 dark:hover:bg-gray-800/70'}`}
-                      >
-                        <div className="h-9 w-9 shrink-0 overflow-hidden rounded-md bg-gray-100 dark:bg-gray-800">
-                          {chain.previewImage ? (
-                            <SmartImage src={chain.previewImage} alt="" className="h-full w-full object-cover" />
-                          ) : (
-                            <div className="flex h-full w-full items-center justify-center text-gray-400">
-                              <Layers className="h-4 w-4" aria-hidden="true" />
-                            </div>
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-sm font-medium text-gray-900 dark:text-gray-100">{chain.name}</div>
-                          {chain.tags && chain.tags.length > 0 && (
-                            <div className="truncate text-[11px] text-gray-400 dark:text-gray-500">{chain.tags.slice(0, 3).join(' · ')}</div>
-                          )}
-                        </div>
-                        {selected && <Check className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />}
-                      </button>
-                    );
-                  })}
-                </div>
                 <label className="inline-flex cursor-pointer items-center gap-2 self-start rounded-lg px-1 py-0.5 text-xs font-medium text-gray-700 dark:text-gray-300">
                   <input
                     type="checkbox"

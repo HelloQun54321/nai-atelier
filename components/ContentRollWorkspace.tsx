@@ -23,6 +23,7 @@ import { getPromptLibraryDirectoryLegacyKind, getPromptLibraryDirectoryPath, get
 import { PromptLibraryDirectoryPicker } from './PromptLibraryDirectoryPicker';
 import { LibraryDialog, usePromptLibrary, type PromptLibraryReadState } from './PromptLibraryAccess';
 import { ToolbarPopover } from './ToolbarPopover';
+import { StyleChainPickerField } from './StyleChainPickerDialog';
 import { InfoPopover } from './InfoPopover';
 import './ContentRollWorkspace.css';
 
@@ -688,20 +689,24 @@ export const ContentRollWorkspace: React.FC<ContentRollWorkspaceProps> = ({ dire
               <div className="space-y-2" data-content-roll-chain-preview="true">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs font-semibold text-gray-600 dark:text-gray-300">{t('写入风格串')}</span>
-                  <label className="flex items-center gap-1 text-xs text-gray-500">
-                    {t('目标')}
-                    <select value={chainTargetId} onChange={event => {
-                      const nextId = event.target.value;
-                      setChainTargetId(nextId);
-                      const nextRoles = styleChains.find(item => item.id === nextId)?.params.characters || [];
-                      setChainRoleId(nextRoles[0]?.id || 'new');
-                    }}
-                      aria-label={t('选择写入的风格串')}
-                      className="rounded-lg border border-gray-200 bg-transparent px-2 py-1 text-xs dark:border-gray-700">
-                      <option value="new">{t('新建风格串')}</option>
-                      {styleChains.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-                    </select>
-                  </label>
+                  <div className="flex min-w-[12rem] flex-1 items-center gap-1.5">
+                    <StyleChainPickerField
+                      selectedChain={selectedChain}
+                      chains={styleChains}
+                      placeholder="新建风格串（点此选择已有）"
+                      title="选择写入的风格串"
+                      zIndex={2100}
+                      className="min-w-0 flex-1"
+                      onSelect={item => {
+                        setChainTargetId(item.id);
+                        setChainRoleId(item.params.characters?.[0]?.id || 'new');
+                      }}
+                      onClear={() => {
+                        setChainTargetId('new');
+                        setChainRoleId('new');
+                      }}
+                    />
+                  </div>
                   <label className="flex items-center gap-1 text-xs text-gray-500">
                     {t('写入范围')}
                     <select value={chainScope} onChange={event => setChainScope(event.target.value as RollToChainScope)}
