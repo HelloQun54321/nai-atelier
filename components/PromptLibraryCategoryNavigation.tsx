@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import type { PromptChain } from '../types';
 import { getCustomChainTags } from '../services/chainTags';
 import { promptLibraryCategoryCounts } from '../services/promptLibraryCategories';
-import { emptyPromptLibraryCategoryTree, listPromptLibraryCustomCharacters, PROMPT_LIBRARY_CHARACTER_ROOT, projectPromptLibraryCategoryTree, type PromptLibraryCategoryTreeState } from '../services/promptLibraryCategoryTree';
+import { emptyPromptLibraryCategoryTree, projectPromptLibraryCategoryTree, type PromptLibraryCategoryTreeState } from '../services/promptLibraryCategoryTree';
 import { isPromptLibraryCharacterProjection } from '../services/promptLibraryEntries';
 import { t, useLanguage } from '../services/i18n';
 import { useOptionalConfirmDialog } from './ConfirmDialog';
@@ -14,12 +14,12 @@ export const PROMPT_LIBRARY_COMBINATION_DRAG_TYPE = 'application/x-nai-prompt-li
 export interface PromptLibraryCategorySelection { category: string | null; unclassified: boolean }
 const encode = (id: string) => 'category:' + id;
 const decode = (value: string) => value.startsWith('category:') ? value.slice('category:'.length) : value;
-const isProtectedCategory = (id: string) => id === PROMPT_LIBRARY_CHARACTER_ROOT;
+const isProtectedCategory = (_id: string) => false;
 
 export function PromptLibraryCategoryNavigation({
   id,
   chains,
-  customCharacters: suppliedCharacters,
+  customCharacters: _suppliedCharacters,
   names,
   tree: storedTree,
   selected,
@@ -67,10 +67,9 @@ export function PromptLibraryCategoryNavigation({
     () => new Set(entries.filter(chain => !isPromptLibraryCharacterProjection(chain)).map(chain => chain.id)),
     [entries],
   );
-  const characters = useMemo(() => suppliedCharacters ?? listPromptLibraryCustomCharacters(chains), [suppliedCharacters, chains]);
   const tree = useMemo(
-    () => projectPromptLibraryCategoryTree(entries, getCustomChainTags([...names, ...(selected ? [selected] : [])]), storedTree || emptyPromptLibraryCategoryTree(), characters),
-    [entries, names, selected, storedTree, characters],
+    () => projectPromptLibraryCategoryTree(entries, getCustomChainTags([...names, ...(selected ? [selected] : [])]), storedTree || emptyPromptLibraryCategoryTree()),
+    [entries, names, selected, storedTree],
   );
   const nodes = useMemo(() => tree.nodes.map(node => ({ ...node, id: encode(node.id), parentId: node.parentId === null ? null : encode(node.parentId) })), [tree]);
   const counts = useMemo(() => {

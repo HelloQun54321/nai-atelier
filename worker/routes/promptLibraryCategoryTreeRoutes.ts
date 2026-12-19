@@ -1,11 +1,11 @@
-import { defaultPromptLibraryCategoryTree, emptyPromptLibraryCategoryTree, normalizeStoredPromptLibraryCategoryTree, projectPromptLibraryCategoryTree, PROMPT_LIBRARY_CHARACTER_ROOT, readPromptLibraryCategoryTree, removePromptLibraryCategory, renamePromptLibraryCategory, type PromptLibraryCategoryTreeState } from '../../services/promptLibraryCategoryTree';
+import { defaultPromptLibraryCategoryTree, emptyPromptLibraryCategoryTree, normalizeStoredPromptLibraryCategoryTree, projectPromptLibraryCategoryTree, readPromptLibraryCategoryTree, removePromptLibraryCategory, renamePromptLibraryCategory, type PromptLibraryCategoryTreeState } from '../../services/promptLibraryCategoryTree';
 import { getCustomChainTags } from '../../services/chainTags';
 import { isContentRecord } from '../../services/contentRoll';
 import { readPromptLibraryTagNames } from '../../services/promptLibraryTags';
 import type { PromptChain } from '../../types';
 import { error, json, type RouteContext } from './types';
 
-/** 侧存分类父子关系，读取不补写；始终保留内置根「角色」并允许用户自定义组合文件夹。旧值比较防止多窗口互相覆盖。 */
+/** 侧存分类父子关系，读取不补写；允许用户自由增删改组合文件夹。旧值比较防止多窗口互相覆盖。 */
 export async function handlePromptLibraryCategoryTreeRoute(context: RouteContext): Promise<Response | null> {
   const { request, path, method, db, currentUser } = context;
   if (path === '/api/prompt-library-category-tree/actions') return handleCategoryAction(context);
@@ -89,14 +89,12 @@ async function handleCategoryAction({ request, method, db, currentUser }: RouteC
       if (body.action === 'create') {
         const name = readPromptLibraryTagNames([body.name])[0];
         if (!name) throw Error('组合目录名称无效');
-        if (name === PROMPT_LIBRARY_CHARACTER_ROOT) throw Error('内置「角色」文件夹不能重复创建或覆盖');
         const parentId = typeof body.parentId === 'string' && body.parentId.trim() ? body.parentId.trim() : null;
         const existing = tree.nodes.find(node => node.id === name);
         if (existing && existing.parentId !== parentId) throw Error('组合目录已存在');
         next = readPromptLibraryCategoryTree({ ...tree, nodes: existing ? tree.nodes : [...tree.nodes, { id: name, name, parentId }] });
         nextNames = [...new Set([...names, name])];
       } else if (body.action === 'delete') {
-        if (body.id === PROMPT_LIBRARY_CHARACTER_ROOT) throw Error('内置「角色」文件夹不能删除');
         if (!source) throw Error('组合目录不存在');
         next = removePromptLibraryCategory(tree, body.id);
         nextNames = names.filter(name => name !== body.id);
@@ -109,16 +107,10 @@ async function handleCategoryAction({ request, method, db, currentUser }: RouteC
         const nextParentId = hasParentId
           ? (typeof body.parentId === 'string' && body.parentId.trim() ? body.parentId.trim() : null)
           : source.parentId;
-        if (body.id === PROMPT_LIBRARY_CHARACTER_ROOT) {
-          if (to !== PROMPT_LIBRARY_CHARACTER_ROOT) throw Error('内置「角色」文件夹不能改名');
-          if (hasParentId && nextParentId !== null) throw Error('内置「角色」文件夹不能移动到子目录');
-        }
         if (to !== body.id && tree.nodes.some(node => node.id === to)) throw Error('同名组合目录已存在，普通改名不能合并目录');
         next = renamePromptLibraryCategory(tree, body.id, to);
         if (hasParentId) next = readPromptLibraryCategoryTree({ ...next, nodes: next.nodes.map(node => node.id === to ? { ...node, parentId: nextParentId } : node) });
-        if (body.id !== PROMPT_LIBRARY_CHARACTER_ROOT) {
-          nextNames = [...new Set([...names.filter(name => name !== body.id), to])];
-        }
+        nextNames = [...new Set([...names.filter(name => name !== body.id), to])];
         if (to !== body.id) {
           renamedTo = to;
           removedTag = body.id;

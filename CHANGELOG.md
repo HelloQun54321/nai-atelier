@@ -1,4 +1,8 @@
 ## 2026-12-19
+- v1.289.37 全面统一提示词库「片段」与「组合」交互并移除只读「角色」根（`components/PromptLibraryCombinationDetail.tsx`、`components/PromptLibraryBrowser.tsx`、`components/PromptCombinationComposerDialog.tsx`、`components/PromptLibraryGenerateDialog.tsx`、`components/ContentLibraryPage.tsx`、`components/PromptLibraryUnifiedNavigation.tsx`、`components/PromptLibraryCategoryNavigation.tsx`、`components/PromptLibraryAccess.tsx`、`services/promptLibraryCategoryTree.ts`、`worker/routes/promptLibraryCategoryTreeRoutes.ts`、`App.tsx`）：
+  - **组合详情全面拉齐片段**：改为就地可编辑（顶栏统一为 `[实验室] [复制] [保存] [⋮]`，拼装成分编辑收进 `⋮` 及成分区 `编辑成分`）；提示词区统一命名为 `提示词`、去掉重复复制按钮、接入 `tagAssistEnabled`；补齐 `+ 负面提示词` / `+ 备注` 折叠区及同款 `TagAutocompleteTextarea`；标题下文件夹浮层改用 `DirectoryTreeChecklist` 树形勾选。
+  - **新建 / AI 生成 / 文案统一**：新建弹窗 `片段` 与 `组合` 两边均提供同款 `+ 负面提示词`（`TagAutocompleteTextarea`）；`AI 生成组合` 隐藏片段专用目录与用途，改为选择组合文件夹；筛选标题统一为 `筛选片段 / 筛选组合`，空状态统一为 `没有匹配的片段 / 没有匹配的组合`。
+  - **移除组合区只读「角色」根**：前后端不再强制注入或保护只读「角色」根文件夹，也不再将角色库自定义角色投影进提示词库组合区（角色库本身不受影响）。
 - v1.289.36 统一新建弹窗 `片段` 与 `组合` 的 AI 辅助工具栏，支持 `AI 生成组合` 直接落库（`components/PromptCombinationComposerDialog.tsx`、`components/PromptLibraryGenerateDialog.tsx`、`components/ContentLibraryPage.tsx`、`components/PromptLibraryBrowser.tsx`）：
   - `片段` 与 `组合`（整段输入态）提示词标题行完全一致，统一显示 `AI 生成`、`AI 提取`、`图片反推` 与清空图标（`+ 从片段拼装` 移至输入框下方与 `+ 负面提示词` 并排，切换页签不再增减或跳动）。
   - `PromptLibraryGenerateDialog` 新增 `target` 支持：从 `组合` 打开时标题为「AI 生成组合」，保存时按整段组合写入组合库并保留当前组合文件夹。

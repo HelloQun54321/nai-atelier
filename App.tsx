@@ -2181,10 +2181,11 @@ const App = () => {
             onClearCover={async chain => { await handleUpdateChain(chain.id, { previewImage: '' }); }}
             onSelectCoverFromHistory={async (chain, previewImage) => { await handleUpdateChain(chain.id, { previewImage }); }}
             onRenameChain={async (chain, nextName) => { await handleUpdateChain(chain.id, { name: nextName }); }}
-            onSaveFragment={async (text, name, directoryIds, purposes) => {
+            onSaveFragment={async (text, name, directoryIds, purposes, negativePrompt) => {
               const data = prepareCollectedPrompt(text, name, 'general');
               return createLibraryChain(data.name, '', data.type, {
                 ...data,
+                negativePrompt: negativePrompt?.trim() || '',
                 params: { ...data.params, _promptLibraryPurposes: purposes || [], _promptLibraryDirectoryIds: directoryIds } as NAIParams,
               });
             }}
@@ -2194,6 +2195,7 @@ const App = () => {
                 if (!existing) throw new Error(t('原组合已不存在，请新建组合'));
                 await handleUpdateChain(editingId, {
                   name: data.name || existing.name,
+                  description: data.description ?? existing.description,
                   basePrompt: data.basePrompt ?? existing.basePrompt,
                   negativePrompt: data.negativePrompt ?? existing.negativePrompt,
                   tags: replaceCustomChainTags(existing.tags, data.tags || []),

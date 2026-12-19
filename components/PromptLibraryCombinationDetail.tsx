@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpRight, Check, Copy, Folder, Layers, Pencil, X } from 'lucide-react';
-import type { PromptChain } from '../types';
+import { ArrowUpRight, Folder, Layers, LoaderCircle, Pencil, Plus, Save, X } from 'lucide-react';
+import type { NAIParams, PromptChain } from '../types';
 import { getCustomChainTags } from '../services/chainTags';
 import { contentRead } from '../services/contentRoll';
 import { t, useLanguage } from '../services/i18n';
+import type { PromptLibraryCategoryTreeState } from '../services/promptLibraryCategoryTree';
 import type { PromptLibraryTreeState } from '../services/promptLibraryDirectories';
 import {
+  createRawCombinationData,
   getPromptCombinationInfo,
   isPromptLibraryCharacterProjection,
   librarySectionOf,
@@ -15,6 +17,7 @@ import type { PromptPurposeId } from '../services/promptPurposes.mjs';
 import { AnchoredToolbarPopover } from './ToolbarPopover';
 import { IconButton } from './DesignSystem';
 import { DetailImageStage, DetailSidePanel } from './DetailPanel';
+import { DirectoryTreeChecklist } from './DirectoryTreeChecklist';
 import { ImageLightbox } from './ImageLightbox';
 import { ImageShareOverlay } from './ImageShareActions';
 import { PromptLibraryUsageSection } from './PromptLibraryUsage';
@@ -32,6 +35,7 @@ const PURPOSE_DOT_CLASS: Record<PromptPurposeId, string> = {
 };
 
 const DETAIL_LABEL_CLASS = 'text-xs font-semibold text-gray-500 dark:text-gray-400';
+const DETAIL_FIELD_CLASS = 'mt-1.5 w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm text-gray-800 outline-none focus:border-indigo-400 dark:border-gray-700 dark:bg-gray-950 dark:text-gray-100';
 
 const bilingualOf = (chain: PromptChain): string => {
   const params = chain.params as unknown as Record<string, unknown> | undefined;
@@ -43,35 +47,51 @@ export interface PromptLibraryCombinationDetailProps {
   chain: PromptChain;
   allChains: PromptChain[];
   directories?: PromptLibraryTreeState;
+  categoryTree?: PromptLibraryCategoryTreeState;
   combinationTags: string[];
   categoryLabel: (name: string) => string;
-  headerActions: React.ReactNode;
+  tagAssistEnabled?: boolean;
+  /** 顶栏左侧动作（如：送到实验室、复制）。 */
+  headerLeadingActions?: React.ReactNode;
+  /** 顶栏右侧动作（如：⋮ 溢出菜单）。 */
+  headerTrailingActions?: React.ReactNode;
+  /** 兼容旧调用：若未拆开传 leading/trailing，则直接渲染在保存按钮前。 */
+  headerActions?: React.ReactNode;
   notify: (message: string, kind?: 'success' | 'error') => void;
   onClose: () => void;
   onRename?: (chain: PromptChain, nextName: string) => Promise<void> | void;
   onUpdateTags?: (chain: PromptChain, tags: string[]) => Promise<void>;
+  onSave?: (data: Partial<PromptChain>, editingId?: string) => Promise<string | void>;
+  onEditParts?: () => void;
   onOpenFragment?: (fragmentId: string) => void;
 }
 
-/** 组合 / 角色投影 / 历史原文的统一详情侧栏：完整提示词全貌 + 有序成分清单 + 标题下文件夹胶囊。 */
+/** 组合详情侧栏：与片段详情完全统一的就地编辑体验，仅保留必要的「组合成分」区块。 */
 export function PromptLibraryCombinationDetail({
   chain,
   allChains,
   directories,
+  categoryTree,
   combinationTags,
   categoryLabel,
+  tagAssistEnabled = false,
+  headerLeadingActions,
+  headerTrailingActions,
   headerActions,
   notify,
   onClose,
   onRename,
   onUpdateTags,
+  onSave,
+  onEditParts,
   onOpenFragment,
 }: PromptLibraryCombinationDetailProps) {
   useLanguage();
   const isCharacter = isPromptLibraryCharacterProjection(chain);
   const isSavedCombination = librarySectionOf(chain) === 'saved';
+  const canEdit = Boolean(isSavedCombination && !isCharacter && onSave);
   const canEditFolders = Boolean(isSavedCombination && !isCharacter && onUpdateTags);
-  const canRename = Boolean(isSavedCombination && !isCharacter && onRename);
+  const canRename = Boolean(isSavedCombination && !isCharacter && (onRename || onSave));
 
   const snapshot = (chain.params as unknown as Record<string, unknown> | undefined)?._rollContentSnapshot;
   const read = useMemo(() => (snapshot ? contentRead(snapshot) : null), [snapshot]);
@@ -81,46 +101,107 @@ export function PromptLibraryCombinationDetail({
     [allChains],
   );
 
-  // 标题原地改名
+  // 就地编辑草稿（与片段详情一致）
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(chain.name || '');
+  const [promptDraft, setPromptDraft] = useState(info.fullPrompt);
+  const [negativeDraft, setNegativeDraft] = useState(info.fullNegative);
+  const [noteDraft, setNoteDraft] = useState(chain.description || '');
+  const [showNegative, setShowNegative] = useState(Boolean(info.fullNegative));
+  const [showNote, setShowNote] = useState(Boolean(chain.description));
+  const [savingDetail, setSavingDetail] = useState(false);
   const [renaming, setRenaming] = useState(false);
-  const titleBeforeEditRef = useRef(chain.name || '');
 
   // 标题下文件夹浮层
   const [folderPopoverOpen, setFolderPopoverOpen] = useState(false);
   const [savingTags, setSavingTags] = useState(false);
   const [coverViewerOpen, setCoverViewerOpen] = useState(false);
-  const [copiedFull, setCopiedFull] = useState(false);
+
+  const titleBeforeEditRef = useRef(chain.name || '');
   const folderPillRef = useRef<HTMLButtonElement>(null);
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const promptActionSlotRef = useRef<HTMLDivElement>(null);
+  const negativeActionSlotRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setEditingTitle(false);
     setTitleDraft(chain.name || '');
     titleBeforeEditRef.current = chain.name || '';
+    setPromptDraft(info.fullPrompt);
+    setNegativeDraft(info.fullNegative);
+    setNoteDraft(chain.description || '');
+    setShowNegative(Boolean(info.fullNegative));
+    setShowNote(Boolean(chain.description));
     setFolderPopoverOpen(false);
     setCoverViewerOpen(false);
-    setCopiedFull(false);
-  }, [chain.id, chain.name]);
-
-  useEffect(() => () => {
-    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-  }, []);
+  }, [chain.id, chain.name, chain.description, info.fullPrompt, info.fullNegative]);
 
   const currentTags = useMemo(() => getCustomChainTags(chain.tags), [chain.tags]);
+  const treeNodes = useMemo(() => categoryTree?.nodes || [], [categoryTree]);
   const editableSuggestions = useMemo(
     () => [...new Set([...combinationTags, ...currentTags])],
     [combinationTags, currentTags],
   );
 
+  const draftDirty = canEdit && (
+    titleDraft.trim() !== (chain.name || '').trim()
+    || promptDraft.trim() !== info.fullPrompt.trim()
+    || negativeDraft.trim() !== info.fullNegative.trim()
+    || noteDraft !== (chain.description || '')
+  );
+
+  const saveInlineDetail = async () => {
+    if (!canEdit || !onSave || savingDetail) return;
+    const trimmedPrompt = promptDraft.trim();
+    const trimmedName = titleDraft.trim() || chain.name || t('未命名');
+    const trimmedNegative = negativeDraft.trim();
+    if (!trimmedPrompt) {
+      notify(t('提示词不能为空'), 'error');
+      return;
+    }
+    setSavingDetail(true);
+    try {
+      const promptChanged = trimmedPrompt !== info.fullPrompt.trim();
+      let payload: Partial<PromptChain>;
+      if (info.mode === 'raw' || promptChanged) {
+        const raw = createRawCombinationData(trimmedPrompt, trimmedName, currentTags, trimmedNegative);
+        payload = {
+          ...raw,
+          description: noteDraft,
+          params: {
+            ...(chain.params as unknown as Record<string, unknown>),
+            ...(raw.params as unknown as Record<string, unknown>),
+          } as unknown as NAIParams,
+        };
+      } else {
+        payload = {
+          name: trimmedName,
+          description: noteDraft,
+          basePrompt: info.fullPrompt,
+          negativePrompt: trimmedNegative,
+          tags: currentTags,
+          params: chain.params,
+        };
+      }
+      await onSave(payload, chain.id);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t('保存失败，请稍后重试'), 'error');
+    } finally {
+      setSavingDetail(false);
+    }
+  };
+
   const commitRename = async () => {
     const trimmed = titleDraft.trim();
     setEditingTitle(false);
-    if (!canRename || !onRename || !trimmed || trimmed === (chain.name || '').trim()) {
+    if (!canRename || !trimmed || trimmed === (chain.name || '').trim()) {
       setTitleDraft(chain.name || '');
       return;
     }
+    if (canEdit) {
+      // 可就地编辑时标题并入当前草稿，也可直接通过 onRename 落库保持即时反馈
+      if (!onRename) return;
+    }
+    if (!onRename) return;
     setRenaming(true);
     try {
       await onRename(chain, trimmed);
@@ -138,7 +219,7 @@ export function PromptLibraryCombinationDetail({
     try {
       await onUpdateTags(chain, nextTags);
     } catch (error) {
-      notify(error instanceof Error ? error.message : t('标签更新失败'), 'error');
+      notify(error instanceof Error ? error.message : t('文件夹更新失败'), 'error');
     } finally {
       setSavingTags(false);
     }
@@ -150,20 +231,7 @@ export function PromptLibraryCombinationDetail({
     void persistTags(next);
   };
 
-  const copyFullPrompt = async () => {
-    if (!info.fullPrompt) return;
-    try {
-      await navigator.clipboard.writeText(info.fullPrompt);
-      setCopiedFull(true);
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = setTimeout(() => setCopiedFull(false), 1500);
-      notify(t('已复制提示词'));
-    } catch {
-      notify(t('复制失败，请手动选择文本'), 'error');
-    }
-  };
-
-  const displayTitle = chain.name?.trim() || info.fullPrompt.slice(0, 48) || t('未命名');
+  const displayTitle = titleDraft.trim() || chain.name?.trim() || info.fullPrompt.slice(0, 48) || t('未命名');
 
   const titleNode = canRename ? (
     editingTitle ? (
@@ -196,10 +264,9 @@ export function PromptLibraryCombinationDetail({
         <IconButton
           tone="ghost"
           label={t('编辑名称')}
-          disabled={renaming}
+          disabled={renaming || savingDetail}
           onClick={() => {
-            titleBeforeEditRef.current = chain.name || '';
-            setTitleDraft(chain.name || '');
+            titleBeforeEditRef.current = titleDraft;
             setEditingTitle(true);
           }}
           className="mobile-touch !h-7 !w-7 shrink-0"
@@ -228,7 +295,7 @@ export function PromptLibraryCombinationDetail({
         <button
           ref={folderPillRef}
           type="button"
-          disabled={savingTags}
+          disabled={savingTags || savingDetail}
           aria-label={t('选择文件夹')}
           aria-expanded={folderPopoverOpen}
           aria-haspopup="dialog"
@@ -249,6 +316,27 @@ export function PromptLibraryCombinationDetail({
         {info.mode === 'assembled' && <Layers aria-hidden="true" className="h-3 w-3 shrink-0" />}
         <span className="truncate">{modeBadgeLabel}</span>
       </span>
+    </div>
+  );
+
+  const composedHeaderActions = (
+    <div className="flex flex-none items-center gap-1">
+      {headerLeadingActions ?? headerActions}
+      {canEdit && (
+        <IconButton
+          tone="ghost"
+          label={savingDetail ? t('保存中…') : t('保存')}
+          title={savingDetail ? t('保存中…') : t('保存')}
+          disabled={savingDetail || !draftDirty || !promptDraft.trim()}
+          onClick={() => { void saveInlineDetail(); }}
+          className={`mobile-touch ${draftDirty && !savingDetail
+            ? '!text-emerald-600 hover:!bg-emerald-50 dark:!text-emerald-400 dark:hover:!bg-emerald-950/40'
+            : ''}`}
+        >
+          {savingDetail ? <LoaderCircle className="animate-spin" /> : <Save />}
+        </IconButton>
+      )}
+      {headerTrailingActions}
     </div>
   );
 
@@ -304,6 +392,8 @@ export function PromptLibraryCombinationDetail({
   };
 
   const legacyBilingual = !isSavedCombination ? bilingualOf(chain) : '';
+  const negativeVisible = showNegative || Boolean(negativeDraft);
+  const noteVisible = showNote || Boolean(noteDraft);
 
   return (
     <>
@@ -313,11 +403,11 @@ export function PromptLibraryCombinationDetail({
         titleNode={titleNode}
         sensitiveTitle
         subInfo={headerMetaPills}
-        headerActions={headerActions}
+        headerActions={composedHeaderActions}
         onClose={onClose}
         onBack={onClose}
       >
-        <div className="space-y-4">
+        <fieldset disabled={savingDetail} className="min-w-0 space-y-4">
           {chain.previewImage && (
             <DetailImageStage pressResetKey={chain.id}>
               <button
@@ -341,55 +431,53 @@ export function PromptLibraryCombinationDetail({
             </DetailImageStage>
           )}
 
-          {/* 第一视点：完整提示词全貌 + 默认收起的逐词翻译 */}
-          <section aria-label={t('完整提示词')} className="space-y-1.5">
+          {/* 提示词（与片段详情完全一致：无重复复制按钮、支持就地编辑/自动补全/折叠翻译） */}
+          <section aria-label={t('提示词')}>
             <div className="flex items-center justify-between gap-2">
-              <h3 className={DETAIL_LABEL_CLASS}>{t('完整提示词')}</h3>
-              {info.fullPrompt && (
-                <IconButton
-                  tone="ghost"
-                  label={copiedFull ? t('已复制') : t('复制完整提示词')}
-                  onClick={() => { void copyFullPrompt(); }}
-                  className="mobile-touch !h-7 !w-7"
-                >
-                  {copiedFull ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
-                </IconButton>
-              )}
+              <span className={DETAIL_LABEL_CLASS}>{t('提示词')}</span>
+              <div ref={promptActionSlotRef} className="flex items-center gap-1" />
             </div>
-            {info.fullPrompt ? (
-              <TagAutocompleteTextarea
-                value={info.fullPrompt}
-                onValueChange={() => {}}
-                readOnly
-                tagAssistEnabled={false}
-                showTranslations
-                allowAiTranslation
-                collapsibleTranslations
-                libraryEnabled={false}
-                promptLibraryActions={false}
-                compactToolbar
-                hideUntranslatedPlaceholder
-                autoHeightMax="180px"
-                aria-label={t('完整提示词')}
-                className="w-full min-h-20 rounded-xl border border-gray-200/80 bg-gray-50/70 px-3 py-2 font-mono text-xs leading-relaxed text-gray-800 outline-none dark:border-gray-800 dark:bg-gray-900/60 dark:text-gray-100"
-              />
-            ) : (
-              <p className="rounded-xl border border-gray-200/80 bg-gray-50/70 px-3 py-2 text-xs text-gray-400 dark:border-gray-800 dark:bg-gray-900/60">
-                {t('还没有提示词')}
-              </p>
-            )}
+            <TagAutocompleteTextarea
+              value={promptDraft}
+              onValueChange={next => setPromptDraft(next)}
+              clearActionSlotRef={promptActionSlotRef}
+              readOnly={!canEdit}
+              tagAssistEnabled={canEdit ? tagAssistEnabled : false}
+              showTranslations
+              allowAiTranslation
+              collapsibleTranslations
+              libraryEnabled={false}
+              promptLibraryActions={false}
+              compactToolbar
+              weightControlsOnSelect
+              hideUntranslatedPlaceholder
+              autoHeightMax="200px"
+              disabled={savingDetail}
+              aria-label={t('提示词')}
+              containerClassName="mt-1.5"
+              className={`${DETAIL_FIELD_CLASS} mt-0 min-h-24 resize-y font-mono`}
+            />
             {legacyBilingual && (
-              <p className="whitespace-pre-wrap break-words text-xs text-gray-500 dark:text-gray-400">{legacyBilingual}</p>
+              <p className="mt-1.5 whitespace-pre-wrap break-words text-xs text-gray-500 dark:text-gray-400">{legacyBilingual}</p>
             )}
           </section>
 
-          {/* 第二视点：组合成分清单（仅拼装组合 / 角色投影显示，整段摘录不渲染空成分） */}
+          {/* 组合独有必要区块：组合成分清单（整段摘录不显示空区） */}
           {info.mode !== 'raw' && info.parts.length > 0 && (
             <section aria-label={t('组合成分')} className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <h3 className={DETAIL_LABEL_CLASS}>
                   {t('组合成分')} · {info.parts.length}
                 </h3>
+                {canEdit && onEditParts && (
+                  <button
+                    type="button"
+                    onClick={onEditParts}
+                    className="mobile-touch text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-300"
+                  >
+                    {t('编辑成分')}
+                  </button>
+                )}
               </div>
               <div className="appearance-group divide-y divide-gray-200/70 overflow-hidden rounded-xl border border-gray-200/80 bg-gray-50/60 dark:divide-gray-800/80 dark:border-gray-800 dark:bg-gray-900/50">
                 {info.parts.map(renderPartRow)}
@@ -397,52 +485,128 @@ export function PromptLibraryCombinationDetail({
             </section>
           )}
 
-          {/* 第三视点：汇总负面提示词（有才显示） */}
-          {info.fullNegative && (
-            <section aria-label={t('负面提示词')} className="space-y-1.5">
-              <h3 className={DETAIL_LABEL_CLASS}>{t('负面提示词')}</h3>
-              <p className="whitespace-pre-wrap break-words rounded-xl border border-amber-200/70 bg-amber-50/50 px-3 py-2 font-mono text-xs leading-relaxed text-amber-900 dark:border-amber-900/40 dark:bg-amber-950/20 dark:text-amber-200">
-                {info.fullNegative}
-              </p>
+          {/* 负面提示词与备注触发器（与片段详情一致） */}
+          {canEdit && (!negativeVisible || !noteVisible) && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {!negativeVisible && (
+                <button
+                  type="button"
+                  onClick={() => setShowNegative(true)}
+                  className="mobile-touch inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-xs text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{t('负面提示词')}</span>
+                </button>
+              )}
+              {!noteVisible && (
+                <button
+                  type="button"
+                  onClick={() => setShowNote(true)}
+                  className="mobile-touch inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-xs text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{t('备注')}</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {negativeVisible && (
+            <section aria-label={t('负面提示词')}>
+              <div className="flex items-center justify-between gap-2">
+                <span className={DETAIL_LABEL_CLASS}>{t('负面提示词')}</span>
+                <div className="flex items-center gap-1">
+                  <div ref={negativeActionSlotRef} className="flex items-center gap-1" />
+                  {canEdit && !negativeDraft && (
+                    <button
+                      type="button"
+                      onClick={() => setShowNegative(false)}
+                      aria-label={t('收起负面提示词')}
+                      className="mobile-touch inline-flex h-6 w-6 items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+              <TagAutocompleteTextarea
+                value={negativeDraft}
+                onValueChange={next => setNegativeDraft(next)}
+                clearActionSlotRef={negativeActionSlotRef}
+                readOnly={!canEdit}
+                tagAssistEnabled={canEdit ? tagAssistEnabled : false}
+                showTranslations
+                allowAiTranslation
+                collapsibleTranslations
+                libraryEnabled={false}
+                promptLibraryActions={false}
+                compactToolbar
+                weightControlsOnSelect
+                hideUntranslatedPlaceholder
+                autoHeightMax="120px"
+                disabled={savingDetail}
+                aria-label={t('负面提示词')}
+                containerClassName="mt-1.5"
+                className={`${DETAIL_FIELD_CLASS} mt-0 min-h-16 resize-y font-mono`}
+              />
             </section>
           )}
 
-          {chain.description && (
-            <p className="whitespace-pre-wrap break-words text-xs text-gray-500 dark:text-gray-400">{chain.description}</p>
+          {noteVisible && (
+            <section aria-label={t('备注')}>
+              <div className="flex items-center justify-between gap-2">
+                <span className={DETAIL_LABEL_CLASS}>{t('备注')}</span>
+                {canEdit && !noteDraft && (
+                  <button
+                    type="button"
+                    onClick={() => setShowNote(false)}
+                    aria-label={t('收起备注')}
+                    className="mobile-touch inline-flex h-6 w-6 items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+              {canEdit ? (
+                <textarea
+                  value={noteDraft}
+                  onChange={event => setNoteDraft(event.target.value)}
+                  rows={2}
+                  aria-label={t('备注')}
+                  className={`${DETAIL_FIELD_CLASS} resize-y text-xs`}
+                />
+              ) : (
+                <p className="mt-1.5 whitespace-pre-wrap break-words text-xs text-gray-500 dark:text-gray-400">{noteDraft}</p>
+              )}
+            </section>
           )}
 
           <PromptLibraryUsageSection chainId={chain.id} notify={notify} hideWhenEmpty />
-        </div>
+        </fieldset>
       </DetailSidePanel>
 
-      {/* 标题下「文件夹」胶囊浮层（与片段详情统一：纯文件夹勾选，不再混入标签术语） */}
+      {/* 标题下「文件夹」胶囊浮层（与片段详情统一：树形 Checklist） */}
       {canEditFolders && folderPopoverOpen && (
         <AnchoredToolbarPopover
           anchorRef={folderPillRef}
           onClose={() => setFolderPopoverOpen(false)}
           title={t('选择文件夹')}
           width={260}
+          compact
           allowMobile
+          zIndex={2100}
         >
-          <div className="space-y-2">
-            {currentTags.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {currentTags.map(tag => (
-                  <button
-                    key={tag}
-                    type="button"
-                    disabled={savingTags}
-                    onClick={() => toggleTag(tag)}
-                    className="mobile-touch inline-flex items-center gap-1 rounded-full bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
-                  >
-                    <span>{categoryLabel(tag)}</span>
-                    <X className="h-3 w-3" />
-                  </button>
-                ))}
-              </div>
-            )}
-            {editableSuggestions.length > 0 ? (
-              <div className="max-h-52 space-y-1 overflow-y-auto">
+          <div className="max-h-[55dvh] overflow-y-auto overscroll-contain p-1">
+            {treeNodes.length > 0 ? (
+              <DirectoryTreeChecklist
+                collapsible
+                nodes={treeNodes}
+                selectedIds={currentTags}
+                onToggle={id => toggleTag(id)}
+                disabled={savingTags}
+              />
+            ) : editableSuggestions.length > 0 ? (
+              <div className="space-y-1 p-1">
                 {editableSuggestions.map(tag => {
                   const selected = currentTags.includes(tag);
                   return (
@@ -458,13 +622,12 @@ export function PromptLibraryCombinationDetail({
                     >
                       <Folder aria-hidden="true" className="h-3.5 w-3.5 shrink-0 opacity-70" />
                       <span className="min-w-0 flex-1 truncate">{categoryLabel(tag)}</span>
-                      {selected && <Check aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}
                     </button>
                   );
                 })}
               </div>
             ) : (
-              <p className="py-2 text-center text-xs text-gray-400 dark:text-gray-500">{t('还没有组合文件夹，可在左侧抽屉新建')}</p>
+              <p className="px-2 py-3 text-center text-xs text-gray-400 dark:text-gray-500">{t('还没有组合文件夹，可在左侧抽屉新建')}</p>
             )}
           </div>
         </AnchoredToolbarPopover>

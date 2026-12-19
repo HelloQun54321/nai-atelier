@@ -18,8 +18,6 @@ import { isPromptLibraryCharacterProjection, librarySectionOf } from '../service
 import { promptLibraryCategoryCounts } from '../services/promptLibraryCategories';
 import {
   emptyPromptLibraryCategoryTree,
-  listPromptLibraryCustomCharacters,
-  PROMPT_LIBRARY_CHARACTER_ROOT,
   projectPromptLibraryCategoryTree,
   type PromptLibraryCategoryTreeState,
 } from '../services/promptLibraryCategoryTree';
@@ -54,7 +52,7 @@ const writeJson = (key: string, value: unknown) => {
   } catch { /* 本端存储受限时保留会话内状态。 */ }
 };
 
-const isProtectedCategory = (id: string) => id === PROMPT_LIBRARY_CHARACTER_ROOT;
+const isProtectedCategory = (_id: string) => false;
 
 export interface PromptLibraryUnifiedNavigationProps {
   id?: string;
@@ -300,15 +298,13 @@ export function PromptLibraryUnifiedNavigation({
     () => new Set(comboEntries.filter(chain => !isPromptLibraryCharacterProjection(chain)).map(chain => chain.id)),
     [comboEntries],
   );
-  const customCharacters = useMemo(() => suppliedCharacters ?? listPromptLibraryCustomCharacters(combinationChains), [suppliedCharacters, combinationChains]);
   const categoryTree = useMemo(
     () => projectPromptLibraryCategoryTree(
       comboEntries,
       getCustomChainTags([...categoryNames, ...(selectedCategory ? [selectedCategory] : [])]),
       suppliedCategoryTree || emptyPromptLibraryCategoryTree(),
-      customCharacters,
     ),
-    [comboEntries, categoryNames, selectedCategory, suppliedCategoryTree, customCharacters],
+    [comboEntries, categoryNames, selectedCategory, suppliedCategoryTree],
   );
   const categoryNodeById = useMemo(() => new Map(categoryTree.nodes.map(node => [node.id, node])), [categoryTree.nodes]);
   const categoryParents = useMemo(() => new Set(categoryTree.nodes.map(node => node.parentId)), [categoryTree.nodes]);

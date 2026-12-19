@@ -10,6 +10,7 @@ import { PromptExtractDialog } from './PromptExtractDialog';
 import { PromptLibraryGenerateDialog } from './PromptLibraryGenerateDialog';
 import { ImageTaggerPanel } from './ImageTaggerPanel';
 import type { ExtractedEntryDraft } from '../services/extractedPromptEntry';
+import type { PromptLibraryCategoryTreeState } from '../services/promptLibraryCategoryTree';
 import type { PromptLibraryTreeState } from '../services/promptLibraryDirectories';
 import type { PromptPurposeId } from '../services/promptPurposes.mjs';
 import { useMobileHistoryLayer, type ToolbarOverflowItem } from './MobileUI';
@@ -20,7 +21,7 @@ export type ContentLibrarySection = 'items' | 'saved' | 'originals';
 export interface ContentLibraryBrowseActions {
   onExtract?: () => void;
   onCapture?: () => void;
-  onGenerate?: (target?: 'fragment' | 'combination', initialCombinationTags?: string[]) => void;
+  onGenerate?: (target?: 'fragment' | 'combination', initialCombinationTags?: string[], categoryTree?: PromptLibraryCategoryTreeState) => void;
   onReverse?: () => void;
   onReverseForComposer?: () => void;
   composerReverseText?: { text: string; token: number } | null;
@@ -123,6 +124,7 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
   const [generateOpen, setGenerateOpen] = useState(false);
   const [generateTarget, setGenerateTarget] = useState<'fragment' | 'combination'>('fragment');
   const [generateComboTags, setGenerateComboTags] = useState<string[]>([]);
+  const [generateCategoryTree, setGenerateCategoryTree] = useState<PromptLibraryCategoryTreeState | undefined>(undefined);
   const [extractOpen, setExtractOpen] = useState(false);
   const [reverseTarget, setReverseTarget] = useState<'capture' | 'composer' | 'direct' | null>(null);
   const [captureReverseText, setCaptureReverseText] = useState<{ text: string; token: number } | null>(null);
@@ -179,9 +181,10 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
   const browseActions: ContentLibraryBrowseActions = {
     onExtract: onExtractSave ? () => setExtractOpen(true) : undefined,
     onCapture: onCapture ? () => setCaptureOpen(true) : undefined,
-    onGenerate: onGenerateCreate ? (target, comboTags) => {
+    onGenerate: onGenerateCreate ? (target, comboTags, comboTree) => {
       setGenerateTarget(target === 'combination' ? 'combination' : 'fragment');
       setGenerateComboTags(Array.isArray(comboTags) ? comboTags : []);
+      setGenerateCategoryTree(comboTree);
       setGenerateOpen(true);
     } : undefined,
     onReverse: onCapture ? () => setReverseTarget('capture') : undefined,
@@ -277,7 +280,7 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
         />
       </ImagePreviewPortal>
     )}
-    {onGenerateCreate && <PromptLibraryGenerateDialog open={active && generateOpen} target={generateTarget} initialCombinationTags={generateComboTags} onClose={() => setGenerateOpen(false)} onCreate={onGenerateCreate} onSaved={onGenerateSaved} directories={directories} initialDirectoryIds={activeDirectoryIds} notify={notify ?? (() => {})} />}
+    {onGenerateCreate && <PromptLibraryGenerateDialog open={active && generateOpen} target={generateTarget} initialCombinationTags={generateComboTags} categoryTree={generateCategoryTree} onClose={() => setGenerateOpen(false)} onCreate={onGenerateCreate} onSaved={onGenerateSaved} directories={directories} initialDirectoryIds={activeDirectoryIds} notify={notify ?? (() => {})} />}
     {onExtractSave && <ImagePreviewPortal><PromptExtractDialog directories={directories} open={active && extractOpen} onClose={() => setExtractOpen(false)} notify={notify ?? (() => {})} onSave={onExtractSave} /></ImagePreviewPortal>}
     {onCapture && reverseTarget !== null && <ImagePreviewPortal><ImageTaggerPanel
       contextual

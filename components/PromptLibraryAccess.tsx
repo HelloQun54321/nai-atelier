@@ -6,7 +6,7 @@ const validFieldPurposeId = (value: unknown): PromptPurposeId | undefined => {
   const normalized = normalizePromptPurposeId(value);
   return (PROMPT_PURPOSE_IDS as readonly string[]).includes(normalized) ? normalized as PromptPurposeId : undefined;
 };
-import { promptLibraryCategoryLabel, listPromptLibraryCustomCharacters, PROMPT_LIBRARY_CHARACTER_ROOT, type PromptLibraryCategoryTreeState } from '../services/promptLibraryCategoryTree';
+import { promptLibraryCategoryLabel, type PromptLibraryCategoryTreeState } from '../services/promptLibraryCategoryTree';
 import { promptLibraryCategoryNames } from '../services/promptLibraryCategories';
 import React, { Suspense, createContext, lazy, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -229,15 +229,7 @@ export function PromptLibraryChooser({ value, onText, onClose, field = {}, initi
   }
   const entries = useMemo(() => {
     const raw = library?.chains || [];
-    const base = raw.filter(item => librarySectionOf(item) === section);
-    if (section !== 'saved') return base;
-    const seen = new Set(base.map(item => item.id));
-    const projected = listPromptLibraryCustomCharacters(raw)
-      .map(item => raw.find(chain => chain.id === item.id && chain.type === 'character'))
-      .filter((chain): chain is PromptChain => Boolean(chain))
-      .filter(chain => !seen.has(chain.id))
-      .map(chain => projectCustomCharacterAsCombination(chain, PROMPT_LIBRARY_CHARACTER_ROOT));
-    return [...base, ...projected];
+    return raw.filter(item => librarySectionOf(item) === section);
   }, [library?.chains, section]);
   const tags = section === 'saved' ? promptLibraryCategoryNames(entries, [...(library?.categoryNames || []), ...(library?.categoryTree?.nodes.map(node => node.name) || [])]) : PROMPT_PURPOSES.map(item => item.id);
   const directoryEntries = purposeLockedFragments || scopeFilteredCombinations || !library?.directories || section !== 'items' || allDirectories

@@ -1,15 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, LoaderCircle, Sparkles, WandSparkles, X } from 'lucide-react';
+import { ChevronDown, Folder, LoaderCircle, Sparkles, WandSparkles, X } from 'lucide-react';
 import type { ChainType, NAIParams, PromptChain } from '../types';
 import { t, useLanguage } from '../services/i18n';
 import { LAB_DEFAULT_PARAMS } from '../services/labWorkspace';
 import { promptAgentService, type PromptLibraryItem } from '../services/promptAgent';
+import type { PromptLibraryCategoryTreeState } from '../services/promptLibraryCategoryTree';
 import { inferPurposesFromDirectoryIds, type PromptLibraryTreeState } from '../services/promptLibraryDirectories';
 import { createRawCombinationData } from '../services/promptLibraryEntries';
 import { promptPurposeLabel, readPromptPurposes, type PromptPurposeId } from '../services/promptPurposes.mjs';
 import { removePromptTag, tagDetails } from '../services/promptTagFilter';
 import { classifyPromptTags, summarizePromptSources } from '../services/promptProvenance';
 import { IconButton, ToolbarButton } from './DesignSystem';
+import { DirectoryTreeChecklist } from './DirectoryTreeChecklist';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { useMobileHistoryLayer } from './MobileUI';
 import { PromptLibraryDirectoryPicker } from './PromptLibraryDirectoryPicker';
@@ -25,6 +27,7 @@ export interface PromptLibraryGenerateDialogProps {
   open: boolean;
   target?: 'fragment' | 'combination';
   initialCombinationTags?: string[];
+  categoryTree?: PromptLibraryCategoryTreeState;
   onClose: () => void;
   onCreate: (name: string, description: string, type: ChainType, data?: Partial<PromptChain>) => Promise<string | undefined>;
   onSaved?: () => void;
@@ -39,6 +42,7 @@ export const PromptLibraryGenerateDialog: React.FC<PromptLibraryGenerateDialogPr
   open,
   target = 'fragment',
   initialCombinationTags = [],
+  categoryTree,
   onClose,
   onCreate,
   onSaved,
@@ -53,6 +57,7 @@ export const PromptLibraryGenerateDialog: React.FC<PromptLibraryGenerateDialogPr
   const dialogTitle = t(isCombination ? 'AI 生成组合' : 'AI 生成片段');
   const [brief, setBrief] = useState('');
   const [generationDirectoryIds, setGenerationDirectoryIds] = useState<string[]>(() => initialDirectoryIds.slice(0, 1));
+  const [generationComboTags, setGenerationComboTags] = useState<string[]>(() => initialCombinationTags.filter(Boolean));
   const [generationPurposes, setGenerationPurposes] = useState<PromptPurposeId[]>([]);
   const [count, setCount] = useState(1);
   const [detailMode, setDetailMode] = useState<'strict' | 'moderate' | 'detailed'>('detailed');
@@ -81,8 +86,9 @@ export const PromptLibraryGenerateDialog: React.FC<PromptLibraryGenerateDialogPr
     wasOpenRef.current = true;
     const nextDirs = initialDirectoryIds.slice(0, 1);
     setGenerationDirectoryIds(nextDirs);
+    setGenerationComboTags(initialCombinationTags.filter(Boolean));
     setGenerationPurposes([]);
-  }, [open, initialDirectoryIds]);
+  }, [open, initialDirectoryIds, initialCombinationTags]);
 
   const closeGenerator = useCallback(() => {
     if (generating || savingDrafts) return;
@@ -125,8 +131,8 @@ export const PromptLibraryGenerateDialog: React.FC<PromptLibraryGenerateDialogPr
     setGenerating(true);
     try {
       const result = await promptAgentService.generateLibraryPrompt({
-        purposes: effectivePurposes,
-        ...(directories ? { directories, directoryId: generationDirectoryIds[0] } : {}),
+        purposes: isCombination ? [] : effectivePurposes,
+        ...(!isCombination && directories ? { directories, directoryId: generationDirectoryIds[0] } : {}),
         brief: text,
         count,
         detail: detailMode,
@@ -181,7 +187,7 @@ export const PromptLibraryGenerateDialog: React.FC<PromptLibraryGenerateDialogPr
             const combo = createRawCombinationData(
               String(item.prompt || ''),
               itemName,
-              initialCombinationTags,
+              generationComboTags,
               String(item.negativePrompt || ''),
             );
             return {
@@ -275,7 +281,31 @@ export const PromptLibraryGenerateDialog: React.FC<PromptLibraryGenerateDialogPr
             </label>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {directories && (
+              {isCombination ? (
+                <details className="group/fold min-w-0 rounded-xl border border-gray-200/80 bg-gray-50/40 dark:border-gray-800 dark:bg-gray-900/35">
+                  <summary className="mobile-touch flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-100/70 dark:text-gray-200 dark:hover:bg-gray-800/50 [&::-webkit-details-marker]:hidden">
+                    <Folder className="h-4 w-4 shrink-0 text-gray-400" />
+                    <span className="shrink-0">{t('选择文件夹')}</span>
+                    <span className="min-w-0 flex-1 truncate text-right text-xs font-normal text-gray-500 dark:text-gray-400">
+                      {generationComboTags.join('、') || t('未归类')}
+                    </span>
+                    <ChevronDown className="h-4 w-4 shrink-0 text-gray-400 transition-transform group-open/fold:rotate-180" />
+                  </summary>
+                  <div className="max-h-48 overflow-y-auto border-t border-gray-200/80 p-2 dark:border-gray-800">
+                    {categoryTree && categoryTree.nodes.length > 0 ? (
+                      <DirectoryTreeChecklist
+                        collapsible
+                        nodes={categoryTree.nodes}
+                        selectedIds={generationComboTags}
+                        disabled={generating}
+                        onToggle={id => setGenerationComboTags(prev => (prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]))}
+                      />
+                    ) : (
+                      <p className="px-2 py-2 text-center text-xs text-gray-400 dark:text-gray-500">{t('暂无文件夹')}</p>
+                    )}
+                  </div>
+                </details>
+              ) : directories && (
                 <PromptLibraryDirectoryPicker
                   state={directories}
                   mode="single"
@@ -314,6 +344,7 @@ export const PromptLibraryGenerateDialog: React.FC<PromptLibraryGenerateDialogPr
               </div>
             </div>
 
+            {!isCombination && (
             <details className="min-w-0">
               <summary className="appearance-input mobile-touch flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-sm dark:border-gray-700 [&::-webkit-details-marker]:hidden">
                 <span className="shrink-0">{t('生成用途')}</span>
@@ -336,6 +367,7 @@ export const PromptLibraryGenerateDialog: React.FC<PromptLibraryGenerateDialogPr
                 />
               </div>
             </details>
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
@@ -467,7 +499,7 @@ export const PromptLibraryGenerateDialog: React.FC<PromptLibraryGenerateDialogPr
                         </div>
                       );
                     })()}
-                    <PromptPurposePicker value={draft.purposes || []} onChange={purposes => patchDraft(index, { purposes })} disabled={savingDrafts} />
+                    {!isCombination && <PromptPurposePicker value={draft.purposes || []} onChange={purposes => patchDraft(index, { purposes })} disabled={savingDrafts} />}
                     {draft.note && <p className="mt-1 text-micro text-gray-400">{draft.note}</p>}
                   </div>
                 ))}

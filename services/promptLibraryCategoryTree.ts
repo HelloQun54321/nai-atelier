@@ -8,7 +8,7 @@ import { readPromptLibraryTagNames } from './promptLibraryTags';
 export interface PromptLibraryCategoryTreeNode { id: string; name: string; parentId: string | null }
 export interface PromptLibraryCategoryTreeState { revision: number; nodes: PromptLibraryCategoryTreeNode[] }
 
-/** 组合文件夹内置根：不可删除、改名或移成子目录；自定义角色投影为夹内组合卡片，不另建子文件夹。 */
+/** 已弃用的历史内置根名称（不再强制注入、保护或投影自定义角色，保留常量兼容旧导入）。 */
 export const PROMPT_LIBRARY_CHARACTER_ROOT = '角色';
 
 export interface PromptLibraryCategoryActionFailedItem {
@@ -26,30 +26,14 @@ export interface PromptLibraryCategoryActionResult {
 
 export const emptyPromptLibraryCategoryTree = (): PromptLibraryCategoryTreeState => ({ revision: 0, nodes: [] });
 
-export const defaultPromptLibraryCategoryTree = (revision = 0): PromptLibraryCategoryTreeState => readPromptLibraryCategoryTree({
+export const defaultPromptLibraryCategoryTree = (revision = 0): PromptLibraryCategoryTreeState => ({
   revision,
-  nodes: [{ id: PROMPT_LIBRARY_CHARACTER_ROOT, name: PROMPT_LIBRARY_CHARACTER_ROOT, parentId: null }],
+  nodes: [],
 });
 
-function ensureCharacterRoot(nodes: PromptLibraryCategoryTreeNode[]): PromptLibraryCategoryTreeNode[] {
-  const rootNode: PromptLibraryCategoryTreeNode = {
-    id: PROMPT_LIBRARY_CHARACTER_ROOT,
-    name: PROMPT_LIBRARY_CHARACTER_ROOT,
-    parentId: null,
-  };
-  const others = nodes
-    .filter(node => node.id !== PROMPT_LIBRARY_CHARACTER_ROOT)
-    .map(node => ({ ...node }));
-  return [rootNode, ...others];
-}
-
-/** 落库保留全部合法自定义文件夹，并确保内置根「角色」始终位于顶层且不重复。 */
+/** 落库校验并原样保留全部合法自定义文件夹（不再强制注入只读「角色」根）。 */
 export const normalizeStoredPromptLibraryCategoryTree = (state: PromptLibraryCategoryTreeState): PromptLibraryCategoryTreeState => {
-  const valid = readPromptLibraryCategoryTree(state);
-  return readPromptLibraryCategoryTree({
-    revision: valid.revision,
-    nodes: ensureCharacterRoot(valid.nodes),
-  });
+  return readPromptLibraryCategoryTree(state);
 };
 
 export const promptLibraryCategoryLabel = (tree: PromptLibraryCategoryTreeState | undefined, name: string): string => tree ? getDirectoryPath(tree.nodes, name).map(node => node.name).join(' / ') || name : name;
@@ -80,10 +64,8 @@ export function readPromptLibraryCategoryTree(value: unknown): PromptLibraryCate
 }
 
 /**
- * 组合分类树投影：以 `stored.nodes` 为事实源保留全部用户自建文件夹及层级，
- * 并确保内置根「角色」始终在首位、不重复。
- * 自定义角色不进目录树，由浏览层投影为「角色」夹内组合卡片；
- * 也不会把组合卡上的任意自由标签扩成文件夹（防止删夹后幽灵复生）。
+ * 组合分类树投影：以 `stored.nodes` 为事实源保留全部用户自建文件夹及层级；
+ * 不再注入内置只读「角色」根，也不会把自由标签自动扩成文件夹。
  */
 export function projectPromptLibraryCategoryTree(
   _chains: PromptChain[],
@@ -98,15 +80,13 @@ export function projectPromptLibraryCategoryTree(
   for (const item of rawNodes) {
     if (!item || typeof item.name !== 'string') continue;
     const name = item.name.trim();
-    if (!name || !isCustomChainTag(name) || seen.has(name) || name === PROMPT_LIBRARY_CHARACTER_ROOT) continue;
+    if (!name || !isCustomChainTag(name) || seen.has(name)) continue;
     seen.add(name);
     const parentId = typeof item.parentId === 'string' && item.parentId.trim() ? item.parentId.trim() : null;
     nodes.push({ id: name, name, parentId });
   }
-  const validIds = new Set([PROMPT_LIBRARY_CHARACTER_ROOT, ...nodes.map(node => node.id)]);
-  const normalized = ensureCharacterRoot(
-    nodes.map(node => ({ ...node, parentId: node.parentId && validIds.has(node.parentId) ? node.parentId : null })),
-  );
+  const validIds = new Set(nodes.map(node => node.id));
+  const normalized = nodes.map(node => ({ ...node, parentId: node.parentId && validIds.has(node.parentId) ? node.parentId : null }));
   return readPromptLibraryCategoryTree({ revision, nodes: normalized });
 }
 

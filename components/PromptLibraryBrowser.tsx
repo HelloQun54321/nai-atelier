@@ -13,7 +13,7 @@ import { createPortal } from 'react-dom';
 import { BookOpen, Check, Copy, CopyPlus, FlaskConical, Folder, FolderCog, Heart, Image as ImageIcon, ImageOff, ImagePlus, ListChecks, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import type { LocalGenItem, PromptChain } from '../types';
 import { t, useLanguage } from '../services/i18n';
-import { getPromptCardBadges, getPromptCombinationInfo, getPromptEntryCopyText, isPromptLibraryCharacterProjection, projectCustomCharacterAsCombination, promptLibraryEntryLabel } from '../services/promptLibraryEntries';
+import { getPromptCardBadges, getPromptCombinationInfo, getPromptEntryCopyText, isPromptLibraryCharacterProjection, promptLibraryEntryLabel } from '../services/promptLibraryEntries';
 import { filterPromptBrowseEntries, normalizeBrowseText, promptBrowseEntries, promptBrowseSummary, type PromptBrowseScope } from '../services/promptLibraryBrowse';
 import { EmptyState, IconButton, PageSpinner, ToolbarButton, ToolbarSearch } from './DesignSystem';
 import { LibraryDialog, PromptLibraryReadStatus, usePromptLibrary, type PromptLibraryReadState } from './PromptLibraryAccess';
@@ -35,7 +35,7 @@ import { createDefaultPromptLibraryTree, getPromptLibraryDirectoryPath, getPromp
 import { PROMPT_LIBRARY_ENTRY_DRAG_TYPE, type PromptLibraryDirectorySelection } from './PromptLibraryDirectoryNavigation';
 import { DirectoryTreeChecklist } from './DirectoryTreeChecklist';
 import { getDirectoryDescendantIds } from '../services/directoryTree.mjs';
-import { emptyPromptLibraryCategoryTree, listPromptLibraryCustomCharacters, PROMPT_LIBRARY_CHARACTER_ROOT, projectPromptLibraryCategoryTree, promptLibraryCategoryLabel, type PromptLibraryCategoryTreeState } from '../services/promptLibraryCategoryTree';
+import { emptyPromptLibraryCategoryTree, projectPromptLibraryCategoryTree, promptLibraryCategoryLabel, type PromptLibraryCategoryTreeState } from '../services/promptLibraryCategoryTree';
 import { PROMPT_LIBRARY_COMBINATION_DRAG_TYPE, type PromptLibraryCategorySelection } from './PromptLibraryCategoryNavigation';
 import { PromptLibraryUnifiedNavigation } from './PromptLibraryUnifiedNavigation';
 import { usePromptLibraryFavorites } from './usePromptLibraryFavorites';
@@ -114,10 +114,10 @@ export interface PromptLibraryBrowserProps extends PromptLibraryReadState {
   onSelectCoverFromHistory?: (chain: PromptChain, previewImage: string) => Promise<void>;
   onCapture?: () => void;
   onExtract?: () => void;
-  onGenerate?: (target?: 'fragment' | 'combination', initialCombinationTags?: string[]) => void;
+  onGenerate?: (target?: 'fragment' | 'combination', initialCombinationTags?: string[], categoryTree?: PromptLibraryCategoryTreeState) => void;
   onUpdateTags?: (chain: PromptChain, tags: string[]) => Promise<void>;
   onRenameChain?: (chain: PromptChain, nextName: string) => Promise<void> | void;
-  onSaveFragment?: (text: string, name: string, directoryIds: string[], purposes: PromptPurposeId[]) => Promise<string | void>;
+  onSaveFragment?: (text: string, name: string, directoryIds: string[], purposes: PromptPurposeId[], negativePrompt?: string) => Promise<string | void>;
   onSaveCombination?: (data: Partial<PromptChain>, editingId?: string) => Promise<string | void>;
   onReverseForComposer?: () => void;
   composerReverseText?: { text: string; token: number } | null;
@@ -441,23 +441,14 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     return () => document.removeEventListener('visibilitychange', handleVisibility);
   }, [refreshUsage]);
 
-  const characterProjections = useMemo(() => listPromptLibraryCustomCharacters(chains)
-    .map(item => chains.find(chain => chain.id === item.id && chain.type === 'character'))
-    .filter((chain): chain is PromptChain => !!chain)
-    .map(chain => projectCustomCharacterAsCombination(chain, PROMPT_LIBRARY_CHARACTER_ROOT)), [chains]);
-  const entries = useMemo(() => {
-    const base = promptBrowseEntries(chains, directories);
-    const seen = new Set(base.map(entry => entry.chain.id));
-    return [...base, ...promptBrowseEntries(characterProjections, directories).filter(entry => !seen.has(entry.chain.id))];
-  }, [chains, characterProjections, directories]);
+  const entries = useMemo(() => promptBrowseEntries(chains, directories), [chains, directories]);
 
   const favorites = usePromptLibraryFavorites(chains);
   const favoritesSelected = memory.scope === 'saved' ? memory.combinationFavorites : memory.favorites;
   const isFragmentScope = (entry: { section: string }) => entry.section === 'items' || entry.section === 'originals';
   const libraryChains = useMemo(() => entries.filter(isFragmentScope).map(entry => entry.chain), [entries]);
   const combinationChains = useMemo(() => entries.filter(entry => entry.section === 'saved').map(entry => entry.chain), [entries]);
-  const customCharacters = useMemo(() => listPromptLibraryCustomCharacters(chains), [chains]);
-  const categoryTree = useMemo(() => projectPromptLibraryCategoryTree(combinationChains, categoryNames, suppliedCategoryTree || emptyPromptLibraryCategoryTree(), customCharacters), [combinationChains, categoryNames, suppliedCategoryTree, customCharacters]);
+  const categoryTree = useMemo(() => projectPromptLibraryCategoryTree(combinationChains, categoryNames, suppliedCategoryTree || emptyPromptLibraryCategoryTree()), [combinationChains, categoryNames, suppliedCategoryTree]);
   const selectedCategoryIds = useMemo(() => memory.combinationCategory === null ? null : getDirectoryDescendantIds(categoryTree.nodes, memory.combinationCategory), [categoryTree, memory.combinationCategory]);
   const folderIds = useMemo(() => new Set(categoryTree.nodes.map(node => node.id)), [categoryTree]);
   const prevDirectoryIdsRef = useRef<Set<string> | null>(null);
@@ -979,7 +970,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     }
   };
 
-  const detailHeaderActions = selected ? (
+  const detailLeadingActions = selected ? (
     <>
       {selected.section !== 'items' && (
         <IconButton
@@ -990,19 +981,15 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
           <FlaskConical />
         </IconButton>
       )}
-      <IconButton
-        label="编辑"
-        tone="ghost"
-        onClick={() => {
-          if (selected.section === 'saved' && !isPromptLibraryCharacterProjection(selected.chain) && onSaveCombination) {
-            setComposerState({ open: true, chain: selected.chain, entity: 'combination' });
-            return;
-          }
-          onOpen(selected.chain);
-        }}
-      >
-        <Pencil />
-      </IconButton>
+      {selected.section === 'items' && (
+        <IconButton
+          label="编辑"
+          tone="ghost"
+          onClick={() => onOpen(selected.chain)}
+        >
+          <Pencil />
+        </IconButton>
+      )}
       <IconButton
         label="复制提示词"
         tone="ghost"
@@ -1010,41 +997,49 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
       >
         {copiedDetail ? <Check className="text-emerald-600 dark:text-emerald-400" /> : <Copy />}
       </IconButton>
-      <ToolbarOverflowMenu
-        key={selected.chain.id}
-        items={[
-          {
-            label: selected.chain.previewImage ? '重新生成封面' : '生成封面',
-            icon: selected.chain.previewImage ? <RefreshCw /> : <ImagePlus />,
-            disabled: coverActions.isBusy(selected.chain.id) || !promptLibraryCoverContent(selected.chain),
-            onClick: () => coverActions.requestCover(selected.chain, Boolean(selected.chain.previewImage)),
-          },
-          ...(onSelectCoverFromHistory && !isPromptLibraryCharacterProjection(selected.chain) ? [{
-            label: '从历史选图',
-            icon: <ImageIcon />,
-            onClick: () => setHistoryCoverChain(selected.chain),
-          }] : []),
-          ...(selected.chain.previewImage && onClearCover ? [{
-            label: '清除封面',
-            icon: <ImageOff />,
-            disabled: clearingDetailCover,
-            onClick: () => void handleClearDetailCover(selected.chain),
-          }] : []),
-          ...(isPromptLibraryCharacterProjection(selected.chain) ? [{
-            label: '另存为新组合',
-            icon: <CopyPlus />,
-            onClick: () => (onSaveAs || onOpen)(selected.chain),
-          }] : []),
-          ...(onDelete ? [{
-            label: '删除',
-            icon: <Trash2 />,
-            tone: 'danger' as const,
-            disabled: Boolean(deletingId) || bulkBusy,
-            onClick: () => void remove(selected.chain),
-          }] : []),
-        ]}
-      />
     </>
+  ) : null;
+
+  const detailTrailingActions = selected ? (
+    <ToolbarOverflowMenu
+      key={selected.chain.id}
+      items={[
+        ...(selected.section === 'saved' && !isPromptLibraryCharacterProjection(selected.chain) && onSaveCombination ? [{
+          label: '编辑成分',
+          icon: <Pencil />,
+          onClick: () => setComposerState({ open: true, chain: selected.chain, entity: 'combination' }),
+        }] : []),
+        {
+          label: selected.chain.previewImage ? '重新生成封面' : '生成封面',
+          icon: selected.chain.previewImage ? <RefreshCw /> : <ImagePlus />,
+          disabled: coverActions.isBusy(selected.chain.id) || !promptLibraryCoverContent(selected.chain),
+          onClick: () => coverActions.requestCover(selected.chain, Boolean(selected.chain.previewImage)),
+        },
+        ...(onSelectCoverFromHistory && !isPromptLibraryCharacterProjection(selected.chain) ? [{
+          label: '从历史选图',
+          icon: <ImageIcon />,
+          onClick: () => setHistoryCoverChain(selected.chain),
+        }] : []),
+        ...(selected.chain.previewImage && onClearCover ? [{
+          label: '清除封面',
+          icon: <ImageOff />,
+          disabled: clearingDetailCover,
+          onClick: () => void handleClearDetailCover(selected.chain),
+        }] : []),
+        ...(isPromptLibraryCharacterProjection(selected.chain) ? [{
+          label: '另存为新组合',
+          icon: <CopyPlus />,
+          onClick: () => (onSaveAs || onOpen)(selected.chain),
+        }] : []),
+        ...(onDelete ? [{
+          label: '删除',
+          icon: <Trash2 />,
+          tone: 'danger' as const,
+          disabled: Boolean(deletingId) || bulkBusy,
+          onClick: () => void remove(selected.chain),
+        }] : []),
+      ]}
+    />
   ) : null;
 
   const filterCount = (memory.scope === 'saved' ? Number(combinationKindFilter !== 'all') : memory.purposes.length + Number(memory.purposeStatus !== 'all')) + Number(favoritesSelected) + Number(coverFilter !== 'all');
@@ -1181,7 +1176,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
   const toolbar = (
     <>
       <ToolbarButton aria-label={t(navigationExpanded ? '收起文件夹' : '展开文件夹')} title={[t(navigationExpanded ? '收起文件夹' : '展开文件夹'), selectedDirectoryTooltip].filter(Boolean).join(' · ')} aria-expanded={navigationExpanded} aria-controls={navigationId} active={navigationExpanded || !directoryScope || !memory.allDirectories || memory.unclassified} onClick={toggleDirectories} className="mobile-touch shrink-0 !px-2.5 md:!px-3"><Folder className="h-4 w-4 shrink-0" /><span className="hidden max-w-24 truncate md:inline">{selectedDirectoryLabel}</span></ToolbarButton>
-      <ToolbarPopover label="筛选" title={t(memory.scope === 'saved' ? '筛选组合' : '筛选提示词库')} width={340} count={filterCount} active={activeFilters}>
+      <ToolbarPopover label="筛选" title={t(memory.scope === 'saved' ? '筛选组合' : '筛选片段')} width={340} count={filterCount} active={activeFilters}>
         {() => <div className="space-y-3.5">
           <FilterToggleButton active={favoritesSelected} tone="rose" icon={<Heart className={favoritesSelected ? 'fill-current' : ''} />} onClick={toggleFavorites}>{t('只看收藏')}</FilterToggleButton>
           <div>
@@ -1447,7 +1442,6 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
         onDropEntries={onMoveEntriesToDirectory}
         directoriesDisabled={directoriesBusy || bulkBusy}
         combinationChains={combinationChains}
-        customCharacters={customCharacters}
         categoryNames={categoryNames}
         categoryTree={categoryTree}
         selectedCategory={memory.combinationCategory}
@@ -1537,7 +1531,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
             <EmptyState
               className="py-20"
               icon={<BookOpen className="h-8 w-8" aria-hidden="true" />}
-              title={t(entries.length ? (memory.scope === 'saved' ? '还没有组合' : '没有匹配的提示词') : '提示词库还是空的')}
+              title={t(entries.length ? (memory.scope === 'saved' ? '没有匹配的组合' : '没有匹配的片段') : '提示词库还是空的')}
               action={
                 emptyFiltersActive ? (
                   <ToolbarButton onClick={resetAllFilters}>{t('清除筛选')}</ToolbarButton>
@@ -1568,13 +1562,18 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
             chain={selected.chain}
             allChains={chains}
             directories={directories}
+            categoryTree={categoryTree}
             combinationTags={combinationTags}
             categoryLabel={categoryLabel}
-            headerActions={detailHeaderActions}
+            tagAssistEnabled={tagAssistEnabled}
+            headerLeadingActions={detailLeadingActions}
+            headerTrailingActions={detailTrailingActions}
             notify={notify}
             onClose={closeDetail}
             onRename={onRenameChain}
             onUpdateTags={onUpdateTags}
+            onSave={onSaveCombination}
+            onEditParts={onSaveCombination ? () => setComposerState({ open: true, chain: selected.chain, entity: 'combination' }) : undefined}
             onOpenFragment={handleOpenFragmentFromCombination}
           />
         ))}
@@ -1587,7 +1586,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
           initialChain={composerState.chain}
           initialEntity={composerState.entity}
           initialDirectoryIds={composerState.chain ? undefined : (memory.scope === 'items' && !memory.allDirectories && !memory.unclassified ? memory.directoryIds : [])}
-          initialTags={composerState.chain ? undefined : (memory.scope === 'saved' && memory.combinationCategory && memory.combinationCategory !== PROMPT_LIBRARY_CHARACTER_ROOT ? [memory.combinationCategory] : [])}
+          initialTags={composerState.chain ? undefined : (memory.scope === 'saved' && memory.combinationCategory ? [memory.combinationCategory] : [])}
           fragments={libraryChains}
           directories={directories}
           categoryTree={categoryTree}
@@ -1595,11 +1594,11 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
           categoryLabel={categoryLabel}
           tagAssistEnabled={tagAssistEnabled}
           onOpenAiGenerate={onGenerate ? target => {
-            const activeComboTags = memory.scope === 'saved' && memory.combinationCategory && memory.combinationCategory !== PROMPT_LIBRARY_CHARACTER_ROOT
+            const activeComboTags = memory.scope === 'saved' && memory.combinationCategory
               ? [memory.combinationCategory]
               : [];
             setComposerState({ open: false, chain: null, entity: target });
-            onGenerate(target, activeComboTags);
+            onGenerate(target, activeComboTags, categoryTree);
           } : undefined}
           onOpenAiExtract={onExtract ? () => { setComposerState(previous => ({ ...previous, open: false, chain: null })); onExtract(); } : undefined}
           onReverseTag={onReverseForComposer}

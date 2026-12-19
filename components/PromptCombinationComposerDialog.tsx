@@ -4,7 +4,7 @@ import type { PromptChain } from '../types';
 import { getCustomChainTags } from '../services/chainTags';
 import { contentRead } from '../services/contentRoll';
 import { t, useLanguage } from '../services/i18n';
-import { PROMPT_LIBRARY_CHARACTER_ROOT, type PromptLibraryCategoryTreeState } from '../services/promptLibraryCategoryTree';
+import type { PromptLibraryCategoryTreeState } from '../services/promptLibraryCategoryTree';
 import { getPromptLibraryDirectoryPath, getPromptLibraryEntryDirectoryIds, inferPurposesFromDirectoryIds, type PromptLibraryTreeState } from '../services/promptLibraryDirectories';
 import {
   buildCombinationPartFromFragment,
@@ -55,7 +55,7 @@ export interface PromptCombinationComposerDialogProps {
   onOpenAiExtract?: () => void;
   onReverseTag?: () => void;
   appendRawText?: { text: string; token: number } | null;
-  onSaveFragment?: (text: string, name: string, directoryIds: string[], purposes: PromptPurposeId[]) => Promise<string | void>;
+  onSaveFragment?: (text: string, name: string, directoryIds: string[], purposes: PromptPurposeId[], negativePrompt?: string) => Promise<string | void>;
   onSave: (data: Partial<PromptChain>, editingId?: string) => Promise<string | void>;
   onSaved?: (id?: string) => void;
   onClose: () => void;
@@ -122,6 +122,7 @@ export function PromptCombinationComposerDialog({
   const lastAppendTokenRef = useRef<number | null>(null);
   const fragmentClearSlotRef = useRef<HTMLSpanElement>(null);
   const comboClearSlotRef = useRef<HTMLSpanElement>(null);
+  const negativeClearSlotRef = useRef<HTMLDivElement>(null);
 
   const requestClose = () => {
     if (pendingRef.current) return false;
@@ -180,7 +181,7 @@ export function PromptCombinationComposerDialog({
     setFragmentText('');
     setFragmentDirIds(initialDirectoryIds.filter(Boolean));
     setFragmentPurposes([]);
-    setSelectedTags(initialTags.filter(tag => Boolean(tag) && tag !== PROMPT_LIBRARY_CHARACTER_ROOT));
+    setSelectedTags(initialTags.filter(Boolean));
     setParts([]);
     setRawText('');
     setRawNegative('');
@@ -218,18 +219,17 @@ export function PromptCombinationComposerDialog({
   }, [open, dialogRef]);
 
   const selectableCategoryNodes = useMemo(
-    () => (categoryTree?.nodes || []).filter(node => node.id !== PROMPT_LIBRARY_CHARACTER_ROOT),
+    () => categoryTree?.nodes || [],
     [categoryTree],
   );
   const folderOptions = useMemo(() => {
     const names = new Set<string>([...categoryNames, ...selectedTags]);
     for (const node of selectableCategoryNodes) names.add(node.id);
-    names.delete(PROMPT_LIBRARY_CHARACTER_ROOT);
     return [...names].filter(Boolean);
   }, [categoryNames, selectableCategoryNodes, selectedTags]);
   const comboFolderSummary = useMemo(() => {
     const labels = selectedTags
-      .filter(tag => tag !== PROMPT_LIBRARY_CHARACTER_ROOT)
+      .filter(Boolean)
       .map(tag => (categoryLabel ? categoryLabel(tag) : tag));
     return labels.join('、') || t('未归类');
   }, [selectedTags, categoryLabel]);
@@ -357,7 +357,7 @@ export function PromptCombinationComposerDialog({
       pendingRef.current = true;
       setBusy(true);
       try {
-        const savedId = await onSaveFragment(fragmentText, name, fragmentDirIds, fragmentPurposes);
+        const savedId = await onSaveFragment(fragmentText, name, fragmentDirIds, fragmentPurposes, rawNegative);
         onSaved?.(typeof savedId === 'string' ? savedId : undefined);
         onClose();
       } catch (cause) {
@@ -488,31 +488,81 @@ export function PromptCombinationComposerDialog({
         {/* 单栏表单主体：片段与组合保持完全一致的上下字段顺序 */}
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
           {entity === 'fragment' ? (
-            <div className="block text-sm">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t('提示词')}</span>
-                {renderPromptHelperBar(fragmentClearSlotRef)}
+            <div className="space-y-3 text-sm">
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t('提示词')}</span>
+                  {renderPromptHelperBar(fragmentClearSlotRef)}
+                </div>
+                <TagAutocompleteTextarea
+                  value={fragmentText}
+                  onValueChange={next => { setFragmentText(next); setError(''); }}
+                  clearActionSlotRef={fragmentClearSlotRef}
+                  tagAssistEnabled={tagAssistEnabled}
+                  showTranslations
+                  allowAiTranslation
+                  collapsibleTranslations
+                  libraryEnabled={false}
+                  promptLibraryActions={false}
+                  compactToolbar
+                  weightControlsOnSelect
+                  hideUntranslatedPlaceholder
+                  autoHeightMax="200px"
+                  disabled={busy}
+                  aria-label={t('提示词原文')}
+                  placeholder={t('输入或粘贴提示词…')}
+                  containerClassName="mt-1.5"
+                  className="w-full min-h-36 rounded-xl border border-gray-200 bg-transparent px-3 py-2 font-mono text-sm outline-none focus:border-indigo-500 dark:border-gray-700"
+                />
               </div>
-              <TagAutocompleteTextarea
-                value={fragmentText}
-                onValueChange={next => { setFragmentText(next); setError(''); }}
-                clearActionSlotRef={fragmentClearSlotRef}
-                tagAssistEnabled={tagAssistEnabled}
-                showTranslations
-                allowAiTranslation
-                collapsibleTranslations
-                libraryEnabled={false}
-                promptLibraryActions={false}
-                compactToolbar
-                weightControlsOnSelect
-                hideUntranslatedPlaceholder
-                autoHeightMax="200px"
-                disabled={busy}
-                aria-label={t('提示词原文')}
-                placeholder={t('输入或粘贴提示词…')}
-                containerClassName="mt-1.5"
-                className="w-full min-h-36 rounded-xl border border-gray-200 bg-transparent px-3 py-2 font-mono text-sm outline-none focus:border-indigo-500 dark:border-gray-700"
-              />
+              {showRawNegative ? (
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t('负面提示词')}</span>
+                    <div className="flex items-center gap-1">
+                      <div ref={negativeClearSlotRef} className="flex items-center gap-1" />
+                      {!rawNegative.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => setShowRawNegative(false)}
+                          aria-label={t('收起负面提示词')}
+                          className="mobile-touch inline-flex h-6 w-6 items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <TagAutocompleteTextarea
+                    value={rawNegative}
+                    onValueChange={setRawNegative}
+                    clearActionSlotRef={negativeClearSlotRef}
+                    tagAssistEnabled={tagAssistEnabled}
+                    showTranslations
+                    allowAiTranslation
+                    collapsibleTranslations
+                    libraryEnabled={false}
+                    promptLibraryActions={false}
+                    compactToolbar
+                    weightControlsOnSelect
+                    hideUntranslatedPlaceholder
+                    autoHeightMax="120px"
+                    disabled={busy}
+                    aria-label={t('负面提示词')}
+                    containerClassName="mt-1.5"
+                    className="w-full min-h-16 rounded-xl border border-gray-200 bg-transparent px-3 py-2 font-mono text-xs outline-none focus:border-indigo-500 dark:border-gray-700"
+                  />
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowRawNegative(true)}
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{t('负面提示词')}</span>
+                </button>
+              )}
             </div>
           ) : mode === 'raw' ? (
             <div className="space-y-3 text-sm">
@@ -544,25 +594,40 @@ export function PromptCombinationComposerDialog({
               </div>
               {showRawNegative ? (
                 <div>
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t('负面提示词')}</span>
-                    {!rawNegative.trim() && (
-                      <button
-                        type="button"
-                        onClick={() => setShowRawNegative(false)}
-                        className="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
-                      >
-                        {t('收起')}
-                      </button>
-                    )}
+                    <div className="flex items-center gap-1">
+                      <div ref={negativeClearSlotRef} className="flex items-center gap-1" />
+                      {!rawNegative.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => setShowRawNegative(false)}
+                          aria-label={t('收起负面提示词')}
+                          className="mobile-touch inline-flex h-6 w-6 items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <textarea
-                    aria-label={t('负面提示词')}
-                    rows={2}
+                  <TagAutocompleteTextarea
                     value={rawNegative}
+                    onValueChange={setRawNegative}
+                    clearActionSlotRef={negativeClearSlotRef}
+                    tagAssistEnabled={tagAssistEnabled}
+                    showTranslations
+                    allowAiTranslation
+                    collapsibleTranslations
+                    libraryEnabled={false}
+                    promptLibraryActions={false}
+                    compactToolbar
+                    weightControlsOnSelect
+                    hideUntranslatedPlaceholder
+                    autoHeightMax="120px"
                     disabled={busy}
-                    onChange={event => setRawNegative(event.target.value)}
-                    className={`${TOOLBAR_FIELD_CLASS} mt-1.5 font-mono! text-xs`}
+                    aria-label={t('负面提示词')}
+                    containerClassName="mt-1.5"
+                    className="w-full min-h-16 rounded-xl border border-gray-200 bg-transparent px-3 py-2 font-mono text-xs outline-none focus:border-indigo-500 dark:border-gray-700"
                   />
                 </div>
               ) : (
