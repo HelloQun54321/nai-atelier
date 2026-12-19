@@ -119,10 +119,9 @@ it('带封面详情沿用图库侧栏，图片外层按内容收缩，关闭后�
   expect(split.classList.contains('lg:grid-cols-[minmax(0,1fr)_460px]')).toBe(true);
   expect(detail.classList.contains('fixed')).toBe(true);
   expect(detail.classList.contains('lg:static')).toBe(true);
+  expect(within(detail).getByRole('button', { name: '查看封面原图' })).toBeTruthy();
   const image = within(detail).getByRole('img', { name: '礼服' });
-  expect(image.parentElement?.classList.contains('h-full')).toBe(false);
-  expect(image.classList.contains('h-auto')).toBe(true);
-  expect(image.classList.contains('max-h-[40vh]')).toBe(true);
+  expect(image).toBeTruthy();
   expect(image.closest('.rounded-2xl')).toBeTruthy();
   expect(within(detail).getByText('night dress')).toBeTruthy();
   expect(within(detail).getByRole('button', { name: '下载图片' })).toBeTruthy();
@@ -317,7 +316,7 @@ it('空库展示带图标的空状态与「粘贴收录」主操作按钮', () =
   const onCapture = vi.fn();
   render(<Harness chains={[]} onCapture={onCapture} />);
   expect(screen.getByText('提示词库还是空的')).toBeTruthy();
-  const btn = screen.getByRole('button', { name: '新建片段' });
+  const btn = screen.getByRole('button', { name: '新建' });
   expect(btn.getAttribute('data-tone')).toBe('primary');
   fireEvent.click(btn);
   expect(onCapture).toHaveBeenCalledOnce();
@@ -419,9 +418,9 @@ it('手机筛选浮层不再重复放置「AI 提取分类」和「封面生成�
   }
 });
 
-it('组合详情经标题下文件夹浮层提交自定义标签，切换条目自动收起并隔离输入；筛选芯片只列「角色」且支持交集与清除', async () => {
+it('组合详情经标题下文件夹浮层切换归属文件夹，切换条目自动收起；筛选浮层不再重复列文件夹改按组合类型筛选', async () => {
   const one = { id: 'one', ...createCombinationData('组合一', { scene: { kind: 'scene', filled: true, text: 'moon garden' } }, ['角色']) } as PromptChain;
-  const two = { id: 'two', ...createCombinationData('组合二', { scene: { kind: 'scene', filled: true, text: 'sun garden' } }, ['夜景']) } as PromptChain;
+  const two = { id: 'two', ...createRawCombinationData('sun garden, full raw', '组合二', []) } as PromptChain;
   const update = vi.fn(async (_chain: PromptChain, _tags: string[]) => {});
   const TagHarness = () => {
     const [chains, setChains] = useState([one, two]);
@@ -432,29 +431,25 @@ it('组合详情经标题下文件夹浮层提交自定义标签，切换条目�
   render(<TagHarness />);
   switchScope('saved');
   fireEvent.click(screen.getByRole('button', { name: '查看组合一' }));
-  fireEvent.click(screen.getByRole('button', { name: '编辑标签' }));
-  fireEvent.change(screen.getByRole('textbox', { name: '添加文件夹标签' }), { target: { value: '另一条草稿' } });
+  fireEvent.click(screen.getByRole('button', { name: '选择文件夹' }));
+  expect(screen.getByRole('dialog', { name: '选择文件夹' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '查看组合二' }));
-  expect(screen.queryByRole('textbox', { name: '添加文件夹标签' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: '查看组合一' }));
-  fireEvent.click(screen.getByRole('button', { name: '编辑标签' }));
-  expect((screen.getByRole('textbox', { name: '添加文件夹标签' }) as HTMLInputElement).value).toBe('');
-  fireEvent.change(screen.getByRole('textbox', { name: '添加文件夹标签' }), { target: { value: '夜景, 角色' } });
-  fireEvent.click(screen.getByRole('button', { name: '添加标签' }));
-  await waitFor(() => expect(update).toHaveBeenCalledWith(one, ['角色', '夜景']));
-  const detail = screen.getByRole('complementary', { name: '组合一' });
-  await waitFor(() => expect(within(detail).getByText('角色 +1')).toBeTruthy());
-  fireEvent.click(screen.getByRole('button', { name: '编辑标签' }));
-  expect(within(detail).getAllByText('moon garden').length).toBeGreaterThan(0);
+  expect(screen.queryByRole('dialog', { name: '选择文件夹' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '选择文件夹' }));
+  fireEvent.click(within(screen.getByRole('dialog', { name: '选择文件夹' })).getByRole('button', { name: '角色' }));
+  await waitFor(() => expect(update).toHaveBeenCalledWith(two, ['角色']));
+  const detail = screen.getByRole('complementary', { name: '组合二' });
+  await waitFor(() => expect(within(detail).getByText('角色')).toBeTruthy());
+  fireEvent.click(screen.getByRole('button', { name: '选择文件夹' }));
   fireEvent.click(screen.getByRole('button', { name: '筛选' }));
-  expect(screen.getByRole('dialog', { name: '筛选组合' })).toBeTruthy();
-  expect(screen.queryByRole('combobox', { name: '片段用途' })).toBeNull();
-  expect(screen.getByRole('button', { name: '角色' })).toBeTruthy();
-  expect(screen.queryByRole('button', { name: '夜景' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: '角色' }));
+  const filterDialog = screen.getByRole('dialog', { name: '筛选组合' });
+  expect(within(filterDialog).queryByRole('combobox', { name: '片段用途' })).toBeNull();
+  // 筛选浮层按类型筛选，不再重复列出文件夹按钮
+  expect(within(filterDialog).queryByRole('button', { name: '角色' })).toBeNull();
+  fireEvent.click(within(within(filterDialog).getByRole('group', { name: '类型' })).getByRole('button', { name: '整段摘录' }));
   expect(document.querySelectorAll('[data-prompt-library-entry]')).toHaveLength(1);
-  expect(document.querySelector('[data-prompt-library-entry="one"]')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: '清除标签筛选' }));
+  expect(document.querySelector('[data-prompt-library-entry="two"]')).toBeTruthy();
+  fireEvent.click(within(filterDialog).getByRole('button', { name: '重置筛选' }));
   expect(document.querySelectorAll('[data-prompt-library-entry]')).toHaveLength(2);
 });
 
@@ -521,26 +516,24 @@ it('展开偏好跨重挂载保留，旧多目录偏好在新点选前不被改�
   expect(JSON.parse(localStorage.getItem('nai-prompt-library-browse') || '{}').directoryIds).toEqual(['person-wardrobe']);
 });
 
-it('组合分类与详情标签候选只列「角色」，筛选手填标签不长出文件夹', () => {
+it('组合分类与详情文件夹候选只列真实文件夹，筛选浮层不再重复渲染文件夹块', () => {
   const emptyChar = customCharacter('empty-char', '预建空角色');
   const combo = categoryCombo('combo', '组合', ['旧分类', '角色']);
   const chains = [...entries, emptyChar, combo];
   render(<Harness chains={chains} onUpdateTags={async () => {}} />);
   switchScope('saved');
   fireEvent.click(screen.getByRole('button', { name: '查看组合' }));
-  fireEvent.click(screen.getByRole('button', { name: '编辑标签' }));
+  fireEvent.click(screen.getByRole('button', { name: '选择文件夹' }));
   const popover = screen.getByRole('dialog', { name: '选择文件夹' });
   expect(within(popover).getAllByRole('button', { name: '角色' }).length).toBeGreaterThan(0);
   expect(within(popover).queryByRole('button', { name: '角色 / 预建空角色' })).toBeNull();
   expect(within(popover).queryByRole('button', { name: '晚间' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: '编辑标签' }));
+  fireEvent.click(screen.getByRole('button', { name: '选择文件夹' }));
   fireEvent.click(screen.getByRole('button', { name: '筛选' }));
-  expect(screen.getByRole('button', { name: '角色' })).toBeTruthy();
-  expect(screen.queryByRole('button', { name: '角色 / 预建空角色' })).toBeNull();
-  expect(screen.queryByRole('button', { name: '旧分类' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: '角色' }));
-  expect(document.querySelector('[data-prompt-library-entry="combo"]')).toBeTruthy();
-  expect(document.querySelector('[data-prompt-library-entry="empty-char"]')).toBeTruthy();
+  const filterDialog = screen.getByRole('dialog', { name: '筛选组合' });
+  expect(within(filterDialog).queryByRole('button', { name: '角色' })).toBeNull();
+  expect(within(filterDialog).queryByRole('button', { name: '旧分类' })).toBeNull();
+  expect(within(filterDialog).getByRole('group', { name: '类型' })).toBeTruthy();
 });
 
 it.each([390, 1280])('宽度%d组合盘无管理回调时不渲染组合新建按钮，片段盘保留新建文件夹', width => {
@@ -577,31 +570,27 @@ it('自定义角色投影为组合卡片并可取用，详情不提供标签编�
   fireEvent.click(screen.getByRole('button', { name: '查看预建空角色' }));
   const detail = screen.getByRole('complementary', { name: '预建空角色' });
   expect(within(detail).getByText('自定义角色')).toBeTruthy();
-  expect(within(detail).queryByRole('button', { name: '编辑标签' })).toBeNull();
+  expect(within(detail).queryByRole('button', { name: '选择文件夹' })).toBeNull();
   expect(within(detail).getByRole('button', { name: '编辑' }).getAttribute('data-tone')).toBe('ghost');
   expect(within(detail).queryByRole('button', { name: '另存为新组合' })).toBeNull();
   fireEvent.click(within(detail).getByRole('button', { name: '更多操作' }));
   expect(screen.getByRole('button', { name: '另存为新组合' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '查看组合' }));
-  fireEvent.click(screen.getByRole('button', { name: '编辑标签' }));
+  fireEvent.click(screen.getByRole('button', { name: '选择文件夹' }));
   const popover = screen.getByRole('dialog', { name: '选择文件夹' });
   expect(within(popover).getAllByRole('button', { name: '角色' }).length).toBeGreaterThan(0);
   expect(within(popover).queryByRole('button', { name: '角色 / 预建空角色' })).toBeNull();
 });
 
-it('组合筛选芯片只列「角色」，内部标记不进候选且不改原标签', () => {
+it('组合详情文件夹候选只列真实文件夹，内部标记不进候选且不改原标签', () => {
   const tagged = { id: 'tagged', ...createCombinationData('有分类组合', { scene: { kind: 'scene', filled: true, text: 'night sky' } }), tags: ['待实测', '__内部__', 'Pixiv', '角色'] } as PromptChain;
   const empty = categoryCombo('empty', '空分类组合', []);
   const before = JSON.stringify(tagged);
   const save = vi.fn(async () => {});
   render(<Harness chains={[...entries, tagged, empty]} onUpdateTags={save} />);
   switchScope('saved');
-  fireEvent.click(screen.getByRole('button', { name: '筛选' }));
-  expect(screen.getByRole('button', { name: '角色' })).toBeTruthy();
-  for (const name of ['待实测', '__内部__', 'Pixiv', '晚间', '正式']) expect(screen.queryByRole('button', { name })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: '筛选' }));
   fireEvent.click(screen.getByRole('button', { name: '查看空分类组合' }));
-  fireEvent.click(screen.getByRole('button', { name: '编辑标签' }));
+  fireEvent.click(screen.getByRole('button', { name: '选择文件夹' }));
   const popover = screen.getByRole('dialog', { name: '选择文件夹' });
   expect(within(popover).getByRole('button', { name: '角色' })).toBeTruthy();
   for (const name of ['待实测', '__内部__', 'Pixiv', '晚间']) expect(within(popover).queryByRole('button', { name })).toBeNull();
@@ -845,7 +834,7 @@ it('片段与组合共享侧栏展开偏好，分别保留文件夹与筛选状�
   fireEvent.click(within(driveSection('saved')).getByRole('button', { name: '组合 / 全部' }));
   expect(screen.getByRole('button', { name: '收起文件夹' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '文件夹「角色」' }));
-  fireEvent.click(screen.getByRole('button', { name: '筛选 1' })); fireEvent.click(screen.getByRole('button', { name: '角色' })); fireEvent.click(screen.getByRole('button', { name: '筛选 2' }));
+  fireEvent.click(screen.getByRole('button', { name: '筛选 1' })); fireEvent.click(within(screen.getByRole('group', { name: '类型' })).getByRole('button', { name: '片段拼装' })); fireEvent.click(screen.getByRole('button', { name: '筛选 2' }));
   fireEvent.click(screen.getByRole('button', { name: '收起文件夹' }));
   expect(screen.queryByRole('complementary', { name: '提示词文件夹导航' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
@@ -855,7 +844,7 @@ it('片段与组合共享侧栏展开偏好，分别保留文件夹与筛选状�
   fireEvent.click(within(driveSection('saved')).getByRole('button', { name: '文件夹「角色」' }));
   expect((screen.getByRole('searchbox') as HTMLInputElement).value).toBe('night');
   expect(within(driveSection('saved')).getByRole('button', { name: '文件夹「角色」' }).getAttribute('aria-current')).toBe('page');
-  fireEvent.click(screen.getByRole('button', { name: '筛选 2' })); expect(screen.getByRole('button', { name: '角色' }).getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(screen.getByRole('button', { name: '筛选 2' })); expect(within(screen.getByRole('group', { name: '类型' })).getByRole('button', { name: '片段拼装' }).getAttribute('aria-pressed')).toBe('true');
 });
 
 it('组合分类改名同步所选文件夹偏好，不改片段正交筛选状态', () => {
@@ -866,7 +855,7 @@ it('组合分类改名同步所选文件夹偏好，不改片段正交筛选状�
   fireEvent.click(screen.getByRole('button', { name: '筛选' })); fireEvent.click(within(screen.getByRole('group', { name: '封面' })).getByRole('button', { name: '无封面' })); fireEvent.click(screen.getByRole('button', { name: '筛选 1' }));
   switchScope('saved');
   fireEvent.click(screen.getByRole('button', { name: '展开文件夹' })); fireEvent.click(screen.getByRole('button', { name: '文件夹「角色」' }));
-  fireEvent.click(screen.getByRole('button', { name: '筛选 1' })); fireEvent.click(screen.getByRole('button', { name: '角色' })); fireEvent.click(screen.getByRole('button', { name: '筛选 2' }));
+  fireEvent.click(screen.getByRole('button', { name: '筛选 1' })); fireEvent.click(within(screen.getByRole('group', { name: '类型' })).getByRole('button', { name: '片段拼装' })); fireEvent.click(screen.getByRole('button', { name: '筛选 2' }));
   view.rerender(<Harness chains={[fragment, first, second]} categoryChange={{ from: '角色', to: '角色', token: 1 }} />);
   expect(screen.getByRole('button', { name: '文件夹「角色」' }).getAttribute('aria-current')).toBe('page');
   expect(document.querySelectorAll('[data-prompt-library-entry]')).toHaveLength(2);
@@ -928,7 +917,6 @@ it('角色根只汇总挂「角色」标签的组合与角色投影，不生成�
   expect(document.querySelector('[data-prompt-library-entry="bell"]')).toBeTruthy();
   expect(document.querySelector('[data-prompt-library-entry="second"]')).toBeNull();
   expect(screen.queryByRole('button', { name: '文件夹「小铃」' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: '筛选' })); expect(screen.getByRole('button', { name: '角色' })).toBeTruthy();
   expect(JSON.stringify([first, second])).toBe(before);
 });
 
@@ -1307,7 +1295,7 @@ it('组合支持手动挑选片段拼装保存与原位编辑', async () => {
   const saveCombo = vi.fn(async (_data: Partial<PromptChain>, _editingId?: string) => 'combo-new');
   render(<Harness chains={[entries[0]]} onSaveCombination={saveCombo} />);
   switchScope('saved');
-  fireEvent.click(screen.getByRole('button', { name: '新建组合' }));
+  fireEvent.click(screen.getByRole('button', { name: '新建' }));
   const dialog = screen.getByRole('dialog', { name: '新建组合' });
   fireEvent.change(within(dialog).getByRole('textbox', { name: '组合名称' }), { target: { value: '礼服夜色' } });
   fireEvent.click(within(dialog).getByRole('button', { name: /礼服/ }));

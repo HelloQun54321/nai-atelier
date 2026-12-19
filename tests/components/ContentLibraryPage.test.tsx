@@ -150,7 +150,7 @@ it('统一浏览替换原分区，收录成功通过临时查看回调定位新�
   expect(screen.queryByRole('tab')).toBeNull();
   expect(screen.queryByText('旧片段')).toBeNull();
   expect(screen.getByRole('textbox', { name: '统一搜索' }).closest('header')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: '新建片段' }));
+  fireEvent.click(screen.getByRole('button', { name: '新建' }));
   fireEvent.change(screen.getByRole('textbox', { name: '提示词原文' }), { target: { value: 'new prompt' } });
   fireEvent.click(screen.getByRole('button', { name: '保存片段' }));
   await waitFor(() => expect(saved).toHaveBeenCalledWith('new-entry'));
@@ -208,14 +208,14 @@ it('手机父搭配与子使用层逐次返回只关闭一层，不越过搭配�
   }
 });
 
-it('统一浏览顶栏精简为新建片段与按需更多操作，不再平铺搭配与 AI 工具，不改变顶栏尺寸', () => {
+it('统一浏览顶栏固定为单一「新建」与按需更多操作，不再平铺搭配与 AI 工具，不改变顶栏尺寸', () => {
   const openCover = vi.fn();
   render(<ContentLibraryPage section="items" onSectionChange={vi.fn()} rollOpen={false} onRollOpenChange={vi.fn()} onCapture={async () => {}} onExtractSave={vi.fn()} onGenerateCreate={vi.fn()}
     browse={(slot, actions) => {
       React.useEffect(() => { actions?.registerCoverSettingsOpener(openCover); }, [actions]);
       return <Tools slot={slot} label="统一搜索" />;
     }} items={() => null} saved={() => null} roll={() => null} />);
-  expect(screen.getByRole('button', { name: '新建片段' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '新建' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: '搭配' })).toBeNull();
   expect(screen.queryByRole('button', { name: '粘贴收录' })).toBeNull();
   expect(screen.queryByRole('button', { name: '图片反推 Tag' })).toBeNull();
@@ -233,13 +233,13 @@ it('统一浏览顶栏精简为新建片段与按需更多操作，不再平铺�
   expect(toolbar.classList.contains('md:!h-10')).toBe(false);
 });
 
-it('统一浏览将 AI 提取、AI 生成与图片反推收纳进新建片段弹窗内部，隐藏页面释放提取层且不恢复旧分区', async () => {
+it('统一浏览将 AI 提取、AI 生成与图片反推收纳进新建弹窗内部，隐藏页面释放提取层且不恢复旧分区', async () => {
   const props = { section: 'items' as const, onSectionChange: vi.fn(), rollOpen: false, onRollOpenChange: vi.fn(), onCapture: vi.fn(), onExtractSave: vi.fn(), onGenerateCreate: vi.fn(),
     browse: (slot: HTMLElement | null) => <Tools slot={slot} label="统一搜索" />, items: () => null, saved: () => null, roll: () => null };
   const view = render(<ContentLibraryPage {...props} />);
   expect(screen.getByRole('textbox', { name: '统一搜索' })).toBeTruthy();
   expect(screen.queryByRole('tablist')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: '新建片段' }));
+  fireEvent.click(screen.getByRole('button', { name: '新建' }));
   const captureDialog = screen.getByRole('dialog', { name: '新建片段' });
   expect(within(captureDialog).getByRole('button', { name: 'AI 生成' })).toBeTruthy();
   expect(within(captureDialog).getByRole('button', { name: '图片反推' })).toBeTruthy();
@@ -249,11 +249,11 @@ it('统一浏览将 AI 提取、AI 生成与图片反推收纳进新建片段弹
   expect(screen.queryByRole('dialog', { name: 'AI 提取分类' })).toBeNull();
 });
 
-it('从新建片段弹窗内部可切换到 AI 生成片段弹窗', () => {
+it('从新建弹窗内部可切换到 AI 生成片段弹窗', () => {
   render(<ContentLibraryPage section="items" onSectionChange={vi.fn()} rollOpen={false} onRollOpenChange={vi.fn()}
     onCapture={async () => {}} onExtractSave={vi.fn()} onGenerateCreate={vi.fn()}
     browse={slot => <Tools slot={slot} label="统一搜索" />} items={() => null} saved={() => null} roll={() => null} />);
-  fireEvent.click(screen.getByRole('button', { name: '新建片段' }));
+  fireEvent.click(screen.getByRole('button', { name: '新建' }));
   const captureDialog = screen.getByRole('dialog', { name: '新建片段' });
   fireEvent.click(within(captureDialog).getByRole('button', { name: 'AI 生成' }));
   expect(screen.getByRole('dialog', { name: 'AI 生成片段' })).toBeTruthy();

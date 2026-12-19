@@ -81,28 +81,11 @@ it('可选择六类分类，保存时传入分类并在成功后恢复不分类'
   expect((screen.getByRole('combobox', { name: '分类' }) as HTMLSelectElement).value).toBe('');
 });
 
-it('保存并继续清空正文、名称与用途 Tag，保留分类与标签；失败时保留输入', async () => {
-  const onSave = vi.fn().mockResolvedValueOnce('one').mockRejectedValueOnce(new Error('稍后重试'));
-  const onSaved = vi.fn(); const onClose = vi.fn();
-  render(<PromptCaptureDialog open onSave={onSave} onSaved={onSaved} onClose={onClose} />);
-  paste(); fireEvent.change(screen.getByRole('textbox', { name: '名称（可选）' }), { target: { value: '雪夜' } });
-  fireEvent.change(screen.getByRole('combobox', { name: '分类' }), { target: { value: 'scene' } });
-  openPurposeGroup('画面与场景'); fireEvent.click(screen.getByRole('button', { name: '光影与氛围' }));
-  fireEvent.click(screen.getByRole('button', { name: '保存并继续' }));
-  await waitFor(() => expect(onSave).toHaveBeenCalledWith(original, '雪夜', 'scene', [], undefined, ['atmosphere']));
-  expect(onSaved).toHaveBeenCalledWith('one'); expect(onClose).not.toHaveBeenCalled();
-  expect((screen.getByRole('textbox', { name: '提示词原文' }) as HTMLTextAreaElement).value).toBe('');
-  expect((screen.getByRole('textbox', { name: '名称（可选）' }) as HTMLInputElement).value).toBe('');
-  expect((screen.getByRole('combobox', { name: '分类' }) as HTMLSelectElement).value).toBe('scene');
-  openPurposeGroup('画面与场景'); expect(screen.getByRole('button', { name: '光影与氛围' }).getAttribute('aria-pressed')).toBe('false');
-  fireEvent.change(screen.getByRole('textbox', { name: '提示词原文' }), { target: { value: '新文本' } });
-  fireEvent.click(screen.getByRole('button', { name: '光影与氛围' }));
-  fireEvent.click(screen.getByRole('button', { name: '保存并继续' }));
-  await screen.findByRole('alert');
-  expect((screen.getByRole('textbox', { name: '提示词原文' }) as HTMLTextAreaElement).value).toBe('新文本');
-  expect((screen.getByRole('combobox', { name: '分类' }) as HTMLSelectElement).value).toBe('scene');
-  openPurposeGroup('画面与场景'); expect(screen.getByRole('button', { name: '光影与氛围' }).getAttribute('aria-pressed')).toBe('true');
-  expect(onSaved).toHaveBeenCalledTimes(1);
+it('底栏仅保留取消与单一保存主按钮，不再渲染多余的「保存并继续」', () => {
+  render(<PromptCaptureDialog open onSave={vi.fn().mockResolvedValue(undefined)} onClose={vi.fn()} />);
+  expect(screen.queryByRole('button', { name: '保存并继续' })).toBeNull();
+  expect(screen.getByRole('button', { name: '取消' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '保存原文' })).toBeTruthy();
 });
 
 it('隐藏再打开保留草稿；新的入口初值只在新打开时替换草稿', () => {

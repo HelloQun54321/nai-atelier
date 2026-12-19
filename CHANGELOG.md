@@ -1,4 +1,7 @@
 ## 2026-12-19
+- v1.289.34 以「片段」为标尺全面统一提示词库新建入口、组合筛选、批量设夹与组合详情排版，并移除「保存并继续」（`components/ContentLibraryPage.tsx`、`components/PromptCombinationComposerDialog.tsx`、`components/PromptCaptureDialog.tsx`、`components/PromptLibraryCombinationDetail.tsx`、`components/PromptLibraryBrowser.tsx`、`App.tsx`、`docs/PRODUCT_DECISIONS.md`）：
+  - **统一单一「+ 新建」与新建弹窗**：顶栏右上角固定为单一 `+ 新建` 按钮（不再随切盘变脸），点开同一新建弹窗顶部直切 `片段 | 组合`（默认跟随当前盘）；片段正文改用与详情同款的 `TagAutocompleteTextarea`（自动补全与默认收起逐词翻译），彻底移除多余的 `保存并继续` 绿底按钮，底栏只留 `取消` 与单一主保存按钮。
+  - **组合交互与细节拉齐片段标准**：组合筛选浮层移除重复的旧「文件夹」块，改为按「类型（全部 / 片段拼装 / 整段摘录）」筛选；组合多选批量操作由手敲「编辑标签」改为与片段同款的「设置文件夹」树形勾选弹窗；组合详情封面统一为 `4:3` 模糊底图舞台、`⋮` 菜单补齐「从历史选图」、标题下文件夹浮层去除「标签」黑话统一按文件夹勾选。
 - v1.289.33 极简化提示词库右侧顶栏与溢出菜单，将 AI 生成/提取/图片反推收纳进新建弹窗内（`components/ContentLibraryPage.tsx`、`components/PromptCaptureDialog.tsx`、`components/PromptCombinationComposerDialog.tsx`、`components/PromptLibraryBrowser.tsx`、`App.tsx`、`docs/PRODUCT_DECISIONS.md`）：
   - **顶栏大扫除**：移除提示词库顶栏的 `🎲 搭配` 按钮（保留实验室抽词与外部触发弹窗）；主按钮统一按当前盘显示 `+ 新建片段` / `+ 新建组合`（空状态同步为「新建片段」）；桌面端 `⋮` 溢出菜单仅保留 `封面生成设置`（手机端外加 `多选`）。
   - **新建辅助入口归位**：将 `AI 生成`、`AI 提取`、`图片反推` 移入「新建片段」弹窗内（组合弹窗整段模式同样提供 `图片反推`），其中 `图片反推` 改为把识别结果直接填入输入框供检查、选片段或组合后再保存，不再盲目直建「反推 Tag」条目。

@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Check, Folder, ImagePlus, Layers, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronDown, Folder, ImagePlus, Layers, Pencil, Plus, Search, Sparkles, Trash2, WandSparkles, X } from 'lucide-react';
 import type { PromptChain } from '../types';
 import { getCustomChainTags } from '../services/chainTags';
 import { contentRead } from '../services/contentRoll';
 import { t, useLanguage } from '../services/i18n';
 import type { PromptLibraryCategoryTreeState } from '../services/promptLibraryCategoryTree';
-import { getPromptLibraryDirectoryPath, getPromptLibraryEntryDirectoryIds, type PromptLibraryTreeState } from '../services/promptLibraryDirectories';
+import { getPromptLibraryDirectoryPath, getPromptLibraryEntryDirectoryIds, inferPurposesFromDirectoryIds, type PromptLibraryTreeState } from '../services/promptLibraryDirectories';
 import {
   buildCombinationPartFromFragment,
   createAssembledCombinationData,
@@ -14,8 +14,10 @@ import {
   librarySectionOf,
   type PromptCombinationPartInput,
 } from '../services/promptLibraryEntries';
-import { promptPurposeLabel, type PromptPurposeId } from '../services/promptPurposes.mjs';
+import { promptPurposeLabel, readPromptPurposes, type PromptPurposeId } from '../services/promptPurposes.mjs';
 import { IconButton, ToolbarButton } from './DesignSystem';
+import { PromptLibraryDirectoryPicker } from './PromptLibraryDirectoryPicker';
+import { PromptPurposePicker } from './PromptPurposePicker';
 import { TagAutocompleteTextarea } from './TagAutocompleteTextarea';
 import { TOOLBAR_FIELD_CLASS } from './ToolbarPopover';
 import { isTopmostModal, useModalA11y } from './useModalA11y';
@@ -38,16 +40,21 @@ interface DraftPart extends PromptCombinationPartInput {
 export interface PromptCombinationComposerDialogProps {
   open: boolean;
   initialChain?: PromptChain | null;
+  initialEntity?: 'fragment' | 'combination';
   initialMode?: 'assembled' | 'raw';
   initialTags?: string[];
+  initialDirectoryIds?: string[];
   fragments: PromptChain[];
   directories?: PromptLibraryTreeState;
   categoryTree?: PromptLibraryCategoryTreeState;
   categoryNames?: string[];
   categoryLabel?: (name: string) => string;
   tagAssistEnabled?: boolean;
+  onOpenAiGenerate?: () => void;
+  onOpenAiExtract?: () => void;
   onReverseTag?: () => void;
   appendRawText?: { text: string; token: number } | null;
+  onSaveFragment?: (text: string, name: string, directoryIds: string[], purposes: PromptPurposeId[]) => Promise<string | void>;
   onSave: (data: Partial<PromptChain>, editingId?: string) => Promise<string | void>;
   onSaved?: (id?: string) => void;
   onClose: () => void;
@@ -61,20 +68,25 @@ const nextDraftId = (() => {
   };
 })();
 
-/** 新建或编辑组合弹窗：支持「片段拼装」（选片段、排顺序、保留来源成分）与「整段提示词」双模式。 */
+/** 统一新建 / 编辑弹窗：新建时支持顶部切「片段 / 组合」（片段用 TagAutocompleteTextarea，组合支持片段拼装与整段提示词）；编辑时直接进入编辑组合。 */
 export function PromptCombinationComposerDialog({
   open,
   initialChain = null,
+  initialEntity = 'combination',
   initialMode = 'assembled',
   initialTags = [],
+  initialDirectoryIds = [],
   fragments,
   directories,
   categoryTree,
   categoryNames = [],
   categoryLabel,
-  tagAssistEnabled = true,
+  tagAssistEnabled = false,
+  onOpenAiGenerate,
+  onOpenAiExtract,
   onReverseTag,
   appendRawText,
+  onSaveFragment,
   onSave,
   onSaved,
   onClose,
@@ -82,8 +94,15 @@ export function PromptCombinationComposerDialog({
   useLanguage();
   const dialogRef = useModalA11y<HTMLDivElement>(open);
   const editingId = initialChain?.id;
+  const allowFragmentTab = Boolean(!editingId && onSaveFragment);
+  const [entity, setEntity] = useState<'fragment' | 'combination'>(editingId ? 'combination' : (allowFragmentTab ? initialEntity : 'combination'));
   const [mode, setMode] = useState<'assembled' | 'raw'>(initialMode);
   const [name, setName] = useState('');
+  // 片段新建态草稿
+  const [fragmentText, setFragmentText] = useState('');
+  const [fragmentDirIds, setFragmentDirIds] = useState<string[]>(initialDirectoryIds);
+  const [fragmentPurposes, setFragmentPurposes] = useState<PromptPurposeId[]>([]);
+  // 组合态草稿
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [parts, setParts] = useState<DraftPart[]>([]);
   const [editingPartId, setEditingPartId] = useState<string | null>(null);
@@ -119,6 +138,7 @@ export function PromptCombinationComposerDialog({
       const read = snapshot ? contentRead(snapshot) : null;
       const info = getPromptCombinationInfo(initialChain, read, directories);
       const nextMode: 'assembled' | 'raw' = info.mode === 'raw' ? 'raw' : 'assembled';
+      setEntity('combination');
       setMode(nextMode);
       setName(initialChain.name || '');
       setSelectedTags(getCustomChainTags(initialChain.tags));
@@ -148,25 +168,36 @@ export function PromptCombinationComposerDialog({
       }
       return;
     }
+    setEntity(allowFragmentTab ? initialEntity : 'combination');
     setMode(initialMode);
     setName('');
+    setFragmentText('');
+    setFragmentDirIds(initialDirectoryIds.filter(Boolean));
+    setFragmentPurposes([]);
     setSelectedTags(initialTags.filter(Boolean));
     setParts([]);
     setRawText('');
     setRawNegative('');
     setShowRawNegative(false);
-  }, [open, initialChain, initialMode, initialTags, directories]);
+  }, [open, initialChain, allowFragmentTab, initialEntity, initialMode, initialTags, initialDirectoryIds, directories]);
 
   useEffect(() => {
     if (!appendRawText || !appendRawText.text.trim() || lastAppendTokenRef.current === appendRawText.token) return;
     lastAppendTokenRef.current = appendRawText.token;
-    setRawText(previous => {
-      const trimmed = previous.trim();
-      return trimmed ? `${trimmed}, ${appendRawText.text.trim()}` : appendRawText.text.trim();
-    });
-    setMode('raw');
+    if (entity === 'fragment') {
+      setFragmentText(previous => {
+        const trimmed = previous.trim();
+        return trimmed ? `${trimmed}, ${appendRawText.text.trim()}` : appendRawText.text.trim();
+      });
+    } else {
+      setRawText(previous => {
+        const trimmed = previous.trim();
+        return trimmed ? `${trimmed}, ${appendRawText.text.trim()}` : appendRawText.text.trim();
+      });
+      setMode('raw');
+    }
     setError('');
-  }, [appendRawText]);
+  }, [appendRawText, entity]);
 
   useEffect(() => {
     if (!open) return;
@@ -285,11 +316,38 @@ export function PromptCombinationComposerDialog({
     setSelectedTags(current => (current.includes(tag) ? current.filter(item => item !== tag) : [...current, tag]));
   };
 
-  const canSave = mode === 'raw' ? Boolean(rawText.trim()) : parts.some(part => Boolean(part.text.trim()));
+  const inheritedPurposes = useMemo(
+    () => (directories ? readPromptPurposes(inferPurposesFromDirectoryIds(fragmentDirIds, directories)) : []),
+    [directories, fragmentDirIds],
+  );
+  const purposeSummary = fragmentPurposes.length
+    ? `${t('已单独指定')}：${fragmentPurposes.map(id => t(promptPurposeLabel(id))).join('、')}`
+    : inheritedPurposes.length
+      ? `${t('跟随目录')}：${inheritedPurposes.map(id => t(promptPurposeLabel(id))).join('、')}`
+      : t('未标记用途');
+
+  const canSave = entity === 'fragment'
+    ? Boolean(fragmentText.trim())
+    : (mode === 'raw' ? Boolean(rawText.trim()) : parts.some(part => Boolean(part.text.trim())));
 
   const handleSubmit = async () => {
     if (pendingRef.current || !canSave) return;
     setError('');
+    if (entity === 'fragment' && onSaveFragment) {
+      pendingRef.current = true;
+      setBusy(true);
+      try {
+        const savedId = await onSaveFragment(fragmentText, name, fragmentDirIds, fragmentPurposes);
+        onSaved?.(typeof savedId === 'string' ? savedId : undefined);
+        onClose();
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : t('保存片段失败'));
+      } finally {
+        pendingRef.current = false;
+        setBusy(false);
+      }
+      return;
+    }
     let data: Partial<PromptChain>;
     try {
       data = mode === 'raw'
@@ -315,50 +373,194 @@ export function PromptCombinationComposerDialog({
 
   if (!open) return null;
 
+  const dialogTitle = editingId ? '编辑组合' : allowFragmentTab ? (entity === 'fragment' ? '新建片段' : '新建组合') : '新建组合';
+  const dialogWidthClass = entity === 'combination' && mode === 'assembled' ? 'max-w-4xl' : 'max-w-xl';
+
   return (
     <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/45 p-3 backdrop-blur-sm">
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-label={t(editingId ? '编辑组合' : '新建组合')}
-        className="content-library appearance-panel flex max-h-[90dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900"
+        aria-label={t(dialogTitle)}
+        className={`content-library appearance-panel flex max-h-[90dvh] w-full ${dialogWidthClass} flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white transition-[max-width] duration-150 dark:border-gray-700 dark:bg-gray-900`}
       >
         {/* 顶栏 */}
         <header className="flex shrink-0 items-center gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-800">
           <Layers className="h-5 w-5 text-indigo-500" />
-          <h2 className="min-w-0 flex-1 truncate font-semibold">{t(editingId ? '编辑组合' : '新建组合')}</h2>
-          <div
-            role="tablist"
-            aria-label={t('组合方式')}
-            className="grid shrink-0 grid-cols-2 gap-1 rounded-lg border border-gray-200/80 bg-gray-100/80 p-0.5 dark:border-gray-700 dark:bg-gray-950/60"
-          >
-            {([
-              ['assembled', t('片段拼装')],
-              ['raw', t('整段提示词')],
-            ] as const).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={mode === key}
-                disabled={busy}
-                onClick={() => switchMode(key)}
-                className={`mobile-touch rounded-md px-2.5 py-1 text-xs transition-colors ${
-                  mode === key
-                    ? 'bg-white font-semibold text-indigo-600 shadow-xs dark:bg-gray-800 dark:text-indigo-300'
-                    : 'font-medium text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <h2 className="min-w-0 flex-1 truncate font-semibold">{t(dialogTitle)}</h2>
+          {allowFragmentTab && (
+            <div
+              role="tablist"
+              aria-label={t('新建类型')}
+              className="grid shrink-0 grid-cols-2 gap-1 rounded-lg border border-gray-200/80 bg-gray-100/80 p-0.5 dark:border-gray-700 dark:bg-gray-950/60"
+            >
+              {([
+                ['fragment', t('片段')],
+                ['combination', t('组合')],
+              ] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={entity === key}
+                  disabled={busy}
+                  onClick={() => {
+                    if (key === entity) return;
+                    if (key === 'combination' && !rawText.trim() && fragmentText.trim()) setRawText(fragmentText);
+                    if (key === 'fragment' && !fragmentText.trim() && rawText.trim()) setFragmentText(rawText);
+                    setEntity(key);
+                    setError('');
+                  }}
+                  className={`mobile-touch rounded-md px-3 py-1 text-xs transition-colors ${
+                    entity === key
+                      ? 'bg-white font-semibold text-indigo-600 shadow-xs dark:bg-gray-800 dark:text-indigo-300'
+                      : 'font-medium text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+          {entity === 'combination' && (
+            <div
+              role="tablist"
+              aria-label={t('组合方式')}
+              className="grid shrink-0 grid-cols-2 gap-1 rounded-lg border border-gray-200/80 bg-gray-100/80 p-0.5 dark:border-gray-700 dark:bg-gray-950/60"
+            >
+              {([
+                ['assembled', t('片段拼装')],
+                ['raw', t('整段提示词')],
+              ] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === key}
+                  disabled={busy}
+                  onClick={() => switchMode(key)}
+                  className={`mobile-touch rounded-md px-2.5 py-1 text-xs transition-colors ${
+                    mode === key
+                      ? 'bg-white font-semibold text-indigo-600 shadow-xs dark:bg-gray-800 dark:text-indigo-300'
+                      : 'font-medium text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
           <IconButton label={t('关闭')} disabled={busy} onClick={requestClose}>
             <X />
           </IconButton>
         </header>
 
+        {entity === 'fragment' ? (
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+            <div className="block text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t('提示词')}</span>
+                {(onOpenAiGenerate || onOpenAiExtract || onReverseTag) && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {onOpenAiGenerate && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={onOpenAiGenerate}
+                        className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>{t('AI 生成')}</span>
+                      </button>
+                    )}
+                    {onOpenAiExtract && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={onOpenAiExtract}
+                        className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
+                      >
+                        <WandSparkles className="h-3.5 w-3.5" />
+                        <span>{t('AI 提取')}</span>
+                      </button>
+                    )}
+                    {onReverseTag && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={onReverseTag}
+                        className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
+                      >
+                        <ImagePlus className="h-3.5 w-3.5" />
+                        <span>{t('图片反推')}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+              <TagAutocompleteTextarea
+                value={fragmentText}
+                onValueChange={next => { setFragmentText(next); setError(''); }}
+                tagAssistEnabled={tagAssistEnabled}
+                showTranslations
+                allowAiTranslation
+                collapsibleTranslations
+                libraryEnabled={false}
+                promptLibraryActions={false}
+                compactToolbar
+                weightControlsOnSelect
+                hideUntranslatedPlaceholder
+                autoHeightMax="200px"
+                disabled={busy}
+                aria-label={t('提示词原文')}
+                placeholder={t('输入或粘贴提示词…')}
+                containerClassName="mt-1.5"
+                className="w-full min-h-36 rounded-xl border border-gray-200 bg-transparent px-3 py-2 font-mono text-sm outline-none focus:border-indigo-500 dark:border-gray-700"
+              />
+            </div>
+
+            <label className="block text-sm">
+              <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t('名称（可选）')}</span>
+              <input
+                aria-label={t('名称（可选）')}
+                className={`${TOOLBAR_FIELD_CLASS} mt-1.5`}
+                value={name}
+                maxLength={200}
+                disabled={busy}
+                onChange={event => setName(event.target.value)}
+              />
+            </label>
+
+            {directories && (
+              <PromptLibraryDirectoryPicker
+                state={directories}
+                selectedIds={fragmentDirIds}
+                onChange={setFragmentDirIds}
+                disabled={busy}
+              />
+            )}
+
+            <details className="min-w-0">
+              <summary className="appearance-input mobile-touch flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-sm dark:border-gray-700 [&::-webkit-details-marker]:hidden">
+                <span className="shrink-0">{t('用途 Tag')}</span>
+                <span className="min-w-0 flex-1 truncate text-gray-500 dark:text-gray-400" title={purposeSummary}>{purposeSummary}</span>
+                <ChevronDown className="h-4 w-4 shrink-0" />
+              </summary>
+              <div className="mt-2 space-y-2">
+                {fragmentPurposes.length > 0 && (
+                  <div className="flex justify-end">
+                    <button type="button" disabled={busy} onClick={() => setFragmentPurposes([])} className="mobile-touch text-xs font-semibold text-indigo-600 hover:underline disabled:opacity-40 dark:text-indigo-300">
+                      {t('恢复默认')}
+                    </button>
+                  </div>
+                )}
+                <PromptPurposePicker label="用途 Tag" value={fragmentPurposes} onChange={setFragmentPurposes} disabled={busy} />
+              </div>
+            </details>
+          </div>
+        ) : (
+        <>
         {/* 元信息行：名称 + 文件夹胶囊 */}
         <div className="shrink-0 space-y-2.5 border-b border-gray-200/80 px-4 py-3 dark:border-gray-800">
           <div className="flex flex-wrap items-center gap-2.5">
@@ -678,6 +880,8 @@ export function PromptCombinationComposerDialog({
             )}
           </div>
         )}
+        </>
+        )}
 
         {error && (
           <p role="alert" className="shrink-0 px-4 pb-1 text-xs text-red-600 dark:text-red-400">{error}</p>
@@ -687,7 +891,7 @@ export function PromptCombinationComposerDialog({
         <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-gray-200 px-4 py-3 dark:border-gray-800">
           <ToolbarButton disabled={busy} onClick={requestClose}>{t('取消')}</ToolbarButton>
           <ToolbarButton tone="save" disabled={busy || !canSave} onClick={() => { void handleSubmit(); }}>
-            {t(busy ? '保存中…' : editingId ? '保存修改' : '保存组合')}
+            {t(busy ? '保存中…' : editingId ? '保存修改' : entity === 'fragment' ? '保存片段' : '保存组合')}
           </ToolbarButton>
         </footer>
       </div>

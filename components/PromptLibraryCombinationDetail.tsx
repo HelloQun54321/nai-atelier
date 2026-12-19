@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpRight, Check, Copy, Folder, Layers, Pencil, Plus, X } from 'lucide-react';
+import { ArrowUpRight, Check, Copy, Folder, Layers, Pencil, X } from 'lucide-react';
 import type { PromptChain } from '../types';
 import { getCustomChainTags } from '../services/chainTags';
 import { contentRead } from '../services/contentRoll';
@@ -9,17 +9,17 @@ import {
   getPromptCombinationInfo,
   isPromptLibraryCharacterProjection,
   librarySectionOf,
-  parsePromptLibraryTags,
   type PromptCombinationPart,
 } from '../services/promptLibraryEntries';
 import type { PromptPurposeId } from '../services/promptPurposes.mjs';
 import { AnchoredToolbarPopover } from './ToolbarPopover';
 import { IconButton } from './DesignSystem';
 import { DetailImageStage, DetailSidePanel } from './DetailPanel';
+import { ImageLightbox } from './ImageLightbox';
 import { ImageShareOverlay } from './ImageShareActions';
 import { PromptLibraryUsageSection } from './PromptLibraryUsage';
+import { SmartImage } from './SmartImage';
 import { TagAutocompleteTextarea } from './TagAutocompleteTextarea';
-import { ViewableImage } from './ImageLightbox';
 
 const PURPOSE_DOT_CLASS: Record<PromptPurposeId, string> = {
   appearance: 'bg-sky-500',
@@ -90,7 +90,7 @@ export function PromptLibraryCombinationDetail({
   // 标题下文件夹浮层
   const [folderPopoverOpen, setFolderPopoverOpen] = useState(false);
   const [savingTags, setSavingTags] = useState(false);
-  const [customTagInput, setCustomTagInput] = useState('');
+  const [coverViewerOpen, setCoverViewerOpen] = useState(false);
   const [copiedFull, setCopiedFull] = useState(false);
   const folderPillRef = useRef<HTMLButtonElement>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -100,7 +100,7 @@ export function PromptLibraryCombinationDetail({
     setTitleDraft(chain.name || '');
     titleBeforeEditRef.current = chain.name || '';
     setFolderPopoverOpen(false);
-    setCustomTagInput('');
+    setCoverViewerOpen(false);
     setCopiedFull(false);
   }, [chain.id, chain.name]);
 
@@ -148,14 +148,6 @@ export function PromptLibraryCombinationDetail({
     const exists = currentTags.includes(tag);
     const next = exists ? currentTags.filter(item => item !== tag) : [...currentTags, tag];
     void persistTags(next);
-  };
-
-  const addCustomTags = () => {
-    const incoming = parsePromptLibraryTags(customTagInput);
-    if (!incoming.length) return;
-    const merged = [...new Set([...currentTags, ...incoming])];
-    setCustomTagInput('');
-    void persistTags(merged);
   };
 
   const copyFullPrompt = async () => {
@@ -237,7 +229,7 @@ export function PromptLibraryCombinationDetail({
           ref={folderPillRef}
           type="button"
           disabled={savingTags}
-          aria-label={t('编辑标签')}
+          aria-label={t('选择文件夹')}
           aria-expanded={folderPopoverOpen}
           aria-haspopup="dialog"
           title={currentTags.length ? currentTags.map(categoryLabel).join('、') : t('选择文件夹')}
@@ -328,13 +320,18 @@ export function PromptLibraryCombinationDetail({
         <div className="space-y-4">
           {chain.previewImage && (
             <DetailImageStage pressResetKey={chain.id}>
-              <ViewableImage
-                src={chain.previewImage}
-                alt={displayTitle}
-                notify={notify}
-                favorite={{ imageUrl: chain.previewImage, title: displayTitle, sourceType: 'other', sourceId: chain.id }}
-                className="block h-auto max-h-[40vh] w-full object-contain"
-              />
+              <button
+                type="button"
+                onClick={() => setCoverViewerOpen(true)}
+                aria-label={t('查看封面原图')}
+                title={t('点击查看原图')}
+                className="relative block aspect-[4/3] w-full overflow-hidden bg-gray-100 dark:bg-gray-900"
+              >
+                <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+                  <SmartImage eager src={chain.previewImage} alt="" thumbnailVariant="thumb-480" className="h-full w-full scale-110 object-cover opacity-45 blur-xl" containerClassName="h-full w-full overflow-hidden" />
+                </div>
+                <SmartImage eager src={chain.previewImage} alt={displayTitle} thumbnailVariant="thumb-640" className="block h-full w-full object-contain" containerClassName="absolute inset-0 z-[1] h-full w-full overflow-hidden" />
+              </button>
               <ImageShareOverlay
                 imageUrl={chain.previewImage}
                 filename={displayTitle + '.png'}
@@ -418,16 +415,16 @@ export function PromptLibraryCombinationDetail({
         </div>
       </DetailSidePanel>
 
-      {/* 标题下「文件夹」胶囊浮层（对齐片段详情面板交互） */}
+      {/* 标题下「文件夹」胶囊浮层（与片段详情统一：纯文件夹勾选，不再混入标签术语） */}
       {canEditFolders && folderPopoverOpen && (
         <AnchoredToolbarPopover
           anchorRef={folderPillRef}
           onClose={() => setFolderPopoverOpen(false)}
           title={t('选择文件夹')}
-          width={280}
+          width={260}
           allowMobile
         >
-          <div className="space-y-2.5">
+          <div className="space-y-2">
             {currentTags.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
                 {currentTags.map(tag => (
@@ -444,8 +441,8 @@ export function PromptLibraryCombinationDetail({
                 ))}
               </div>
             )}
-            {editableSuggestions.length > 0 && (
-              <div className="max-h-48 space-y-1 overflow-y-auto">
+            {editableSuggestions.length > 0 ? (
+              <div className="max-h-52 space-y-1 overflow-y-auto">
                 {editableSuggestions.map(tag => {
                   const selected = currentTags.includes(tag);
                   return (
@@ -466,35 +463,21 @@ export function PromptLibraryCombinationDetail({
                   );
                 })}
               </div>
+            ) : (
+              <p className="py-2 text-center text-xs text-gray-400 dark:text-gray-500">{t('还没有组合文件夹，可在左侧抽屉新建')}</p>
             )}
-            <div className="flex items-center gap-1.5 border-t border-gray-200/80 pt-2 dark:border-gray-800">
-              <input
-                type="text"
-                aria-label={t('添加文件夹标签')}
-                value={customTagInput}
-                disabled={savingTags}
-                placeholder={t('新建或输入标签…')}
-                onChange={event => setCustomTagInput(event.target.value)}
-                onKeyDown={event => {
-                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                    event.preventDefault();
-                    addCustomTags();
-                  }
-                }}
-                className="min-w-0 flex-1 rounded-lg border border-gray-200 bg-transparent px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500 dark:border-gray-700"
-              />
-              <IconButton
-                tone="ghost"
-                label={t('添加标签')}
-                disabled={savingTags || !customTagInput.trim()}
-                onClick={addCustomTags}
-                className="mobile-touch !h-8 !w-8 shrink-0"
-              >
-                <Plus className="h-4 w-4" />
-              </IconButton>
-            </div>
           </div>
         </AnchoredToolbarPopover>
+      )}
+      {coverViewerOpen && chain.previewImage && (
+        <ImageLightbox
+          src={chain.previewImage}
+          alt={displayTitle}
+          favorite={{ imageUrl: chain.previewImage, title: displayTitle, sourceType: 'other', sourceId: chain.id }}
+          notify={notify}
+          zIndex={2200}
+          onClose={() => setCoverViewerOpen(false)}
+        />
       )}
     </>
   );

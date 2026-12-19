@@ -15,6 +15,7 @@ import { ChevronDown, ClipboardPaste, ImagePlus, Sparkles, WandSparkles, X } fro
 import { t } from '../services/i18n';
 import { COLLECTED_PROMPT_CATEGORIES, prepareCollectedPrompt } from '../services/collectedPrompt';
 import { IconButton, ToolbarButton } from './DesignSystem';
+import { TagAutocompleteTextarea } from './TagAutocompleteTextarea';
 import { TOOLBAR_FIELD_CLASS } from './ToolbarPopover';
 import { isTopmostModal, useModalA11y } from './useModalA11y';
 import { useMobileHistoryLayer } from './MobileUI';
@@ -22,7 +23,7 @@ import { inferPurposesFromDirectoryIds, LEGACY_PROMPT_LIBRARY_DIRECTORY_IDS, typ
 import { PromptLibraryDirectoryPicker } from './PromptLibraryDirectoryPicker';
 import { useConfirmDialog } from './ConfirmDialog';
 
-export function PromptCaptureDialog({ open, onClose, onSave, onSaved, initialText = '', initialName = '', initialCategory = '', initialTags = '', initialPurposes = [], editing = false, categoryDisabled = false, directories, initialDirectoryIds, directoriesError, reloadDirectories, allowCombination = false, combinationFolders = [], combinationFolderLabel, onOpenAiGenerate, onOpenAiExtract, onReverseTag, appendText }: {
+export function PromptCaptureDialog({ open, onClose, onSave, onSaved, initialText = '', initialName = '', initialCategory = '', initialTags = '', initialPurposes = [], editing = false, categoryDisabled = false, directories, initialDirectoryIds, directoriesError, reloadDirectories, allowCombination = false, combinationFolders = [], combinationFolderLabel, tagAssistEnabled = false, onOpenAiGenerate, onOpenAiExtract, onReverseTag, appendText }: {
   open: boolean; onClose: () => void; onSave: (text: string, name: string, category: string, tags: string[], directoryIds?: string[], purposes?: PromptPurposeId[]) => Promise<string | void>;
   onSaved?: (id?: string) => void;
   initialText?: string; initialName?: string; initialCategory?: string; initialTags?: string; initialPurposes?: PromptPurposeId[];
@@ -35,6 +36,7 @@ export function PromptCaptureDialog({ open, onClose, onSave, onSaved, initialTex
   allowCombination?: boolean;
   combinationFolders?: string[];
   combinationFolderLabel?: (tag: string) => string;
+  tagAssistEnabled?: boolean;
   onOpenAiGenerate?: () => void;
   onOpenAiExtract?: () => void;
   onReverseTag?: () => void;
@@ -196,15 +198,33 @@ export function PromptCaptureDialog({ open, onClose, onSave, onSaved, initialTex
             </div>
           )}
         </div>
-        <textarea id="prompt-capture-textarea" aria-label={t('提示词原文')} className={`${TOOLBAR_FIELD_CLASS} mt-2 min-h-48 resize-y font-mono!`} value={text} disabled={busy}
-        onChange={event => { setText(event.target.value); setError(''); }}
-        onPaste={event => {
-          // 整段粘贴保留 CRLF；textarea 的展示规范化不回写剪贴板原文。
-          const input = event.currentTarget;
-          if (!text || (input.selectionStart === 0 && input.selectionEnd === input.value.length)) {
-            event.preventDefault(); setText(event.clipboardData.getData('text/plain')); setError('');
-          }
-        }} placeholder={t('在这里粘贴提示词，按原文保存')} /></div>
+        <TagAutocompleteTextarea
+          id="prompt-capture-textarea"
+          aria-label={t('提示词原文')}
+          value={text}
+          onValueChange={next => { setText(next); setError(''); }}
+          tagAssistEnabled={tagAssistEnabled && !editing}
+          showTranslations
+          allowAiTranslation
+          collapsibleTranslations
+          libraryEnabled={false}
+          promptLibraryActions={false}
+          compactToolbar
+          weightControlsOnSelect
+          hideUntranslatedPlaceholder
+          autoHeightMax="220px"
+          disabled={busy}
+          onPaste={event => {
+            // 整段粘贴保留 CRLF；textarea 的展示规范化不回写剪贴板原文。
+            const input = event.currentTarget;
+            if (!text || (input.selectionStart === 0 && input.selectionEnd === input.value.length)) {
+              event.preventDefault(); setText(event.clipboardData.getData('text/plain')); setError('');
+            }
+          }}
+          placeholder={t('在这里粘贴提示词，按原文保存')}
+          containerClassName="mt-2"
+          className="w-full min-h-36 rounded-xl border border-gray-200 bg-transparent px-3 py-2 font-mono text-sm outline-none focus:border-indigo-500 dark:border-gray-700"
+        /></div>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block text-sm">{t('名称（可选）')}<input aria-label={t('名称（可选）')} className={`${TOOLBAR_FIELD_CLASS} mt-2`} value={name} maxLength={200} disabled={busy} onChange={event => setName(event.target.value)} /></label>
         <label className="block text-sm">{t('分类')}<select aria-label={t('分类')} className={`${TOOLBAR_FIELD_CLASS} mt-2`} value={isCombinationMode ? 'combination' : directories ? category ? 'fragment' : '' : saveCategory} disabled={busy || categoryDisabled || !!directoriesError} onChange={event => setCategory(event.target.value)}>
@@ -277,7 +297,7 @@ export function PromptCaptureDialog({ open, onClose, onSave, onSaved, initialTex
       )}
       {error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>}
       </div>
-      <footer className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-gray-200 p-4 dark:border-gray-700"><ToolbarButton disabled={busy} onClick={requestClose}>{t('取消')}</ToolbarButton>{!editing && <ToolbarButton tone="save" disabled={busy || !!directoriesError || !text.trim()} onClick={() => void save(true)}>{t(busy ? '保存中…' : '保存并继续')}</ToolbarButton>}<ToolbarButton tone="save" disabled={busy || !!directoriesError || !text.trim()} onClick={() => void save()}>{t(busy ? '保存中…' : editing ? (saveCategory ? '另存片段' : '保存修改') : isCombinationMode ? '保存组合' : (saveCategory ? '保存片段' : '保存原文'))}</ToolbarButton></footer>
+      <footer className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-gray-200 p-4 dark:border-gray-700"><ToolbarButton disabled={busy} onClick={requestClose}>{t('取消')}</ToolbarButton><ToolbarButton tone="save" disabled={busy || !!directoriesError || !text.trim()} onClick={() => void save()}>{t(busy ? '保存中…' : editing ? (saveCategory ? '另存片段' : '保存修改') : isCombinationMode ? '保存组合' : (saveCategory ? '保存片段' : '保存原文'))}</ToolbarButton></footer>
     </div>
   </div>;
 }

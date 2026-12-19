@@ -1,4 +1,4 @@
-import type { PromptLibraryPanelActions } from './PromptLibrary';
+import { promptLibraryHistoryImageUrl, type PromptLibraryPanelActions } from './PromptLibrary';
 import {
   getEntryPurposes,
   getPromptPurposeCandidateStatus,
@@ -10,10 +10,10 @@ import {
 } from '../services/promptPurposes.mjs';
 import React, { useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { BookOpen, Check, Copy, CopyPlus, FlaskConical, Folder, FolderCog, Heart, ImageOff, ImagePlus, ListChecks, Pencil, Plus, RefreshCw, Tags, Trash2 } from 'lucide-react';
-import type { PromptChain } from '../types';
+import { BookOpen, Check, Copy, CopyPlus, FlaskConical, Folder, FolderCog, Heart, Image as ImageIcon, ImageOff, ImagePlus, ListChecks, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import type { LocalGenItem, PromptChain } from '../types';
 import { t, useLanguage } from '../services/i18n';
-import { getPromptCardBadges, getPromptEntryCopyText, isPromptLibraryCharacterProjection, parsePromptLibraryTags, projectCustomCharacterAsCombination, promptLibraryEntryLabel } from '../services/promptLibraryEntries';
+import { getPromptCardBadges, getPromptCombinationInfo, getPromptEntryCopyText, isPromptLibraryCharacterProjection, projectCustomCharacterAsCombination, promptLibraryEntryLabel } from '../services/promptLibraryEntries';
 import { filterPromptBrowseEntries, normalizeBrowseText, promptBrowseEntries, promptBrowseSummary, type PromptBrowseScope } from '../services/promptLibraryBrowse';
 import { EmptyState, IconButton, PageSpinner, ToolbarButton, ToolbarSearch } from './DesignSystem';
 import { LibraryDialog, PromptLibraryReadStatus, usePromptLibrary, type PromptLibraryReadState } from './PromptLibraryAccess';
@@ -25,12 +25,11 @@ import { PromptLibraryCard, PromptLibraryGallery } from './PromptLibraryCard';
 import { useGallerySelectionAnchor } from './useGallerySelectionAnchor';
 import { ImageActivityContext } from './SmartImage';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
+import { HistoryImagePicker } from './HistoryImagePicker';
 import { useMobileHistoryLayer } from './MobileUI';
 import { bilingualOf } from '../services/contentRoll';
 import { PromptLibraryCombinationDetail } from './PromptLibraryCombinationDetail';
 import { PromptCombinationComposerDialog } from './PromptCombinationComposerDialog';
-import { CollectionTagInput } from './inspiration/CollectionControls';
-import { promptLibraryCategoryNames } from '../services/promptLibraryCategories';
 import { getCustomChainTags } from '../services/chainTags';
 import { createDefaultPromptLibraryTree, getPromptLibraryDirectoryPath, getPromptLibraryEntryDirectoryIds, isPromptLibraryFragmentEntry, LEGACY_PROMPT_LIBRARY_DIRECTORY_IDS, selectPromptLibraryDirectoryEntries, type PromptLibraryTreeState } from '../services/promptLibraryTree.mjs';
 import { PROMPT_LIBRARY_ENTRY_DRAG_TYPE, type PromptLibraryDirectorySelection } from './PromptLibraryDirectoryNavigation';
@@ -109,12 +108,16 @@ export interface PromptLibraryBrowserProps extends PromptLibraryReadState {
   onBulkDelete?: (ids: string[], onProgress: (completed: number) => void) => Promise<{ remainingIds: string[]; errorCount: number }>;
   onMoveEntriesToDirectory?: (ids: string[], targetDirectoryId: string) => Promise<void>;
   onBatchUpdateDirectories?: (ids: string[], changes: Record<string, boolean>) => Promise<void>;
+  onBatchUpdateCombinationDirectories?: (ids: string[], changes: Record<string, boolean>) => Promise<void>;
   onBatchUpdateTags?: (ids: string[], tags: string[]) => Promise<void>;
   onClearCover?: (chain: PromptChain) => Promise<void>;
+  onSelectCoverFromHistory?: (chain: PromptChain, previewImage: string) => Promise<void>;
   onCapture?: () => void;
   onExtract?: () => void;
+  onGenerate?: () => void;
   onUpdateTags?: (chain: PromptChain, tags: string[]) => Promise<void>;
   onRenameChain?: (chain: PromptChain, nextName: string) => Promise<void> | void;
+  onSaveFragment?: (text: string, name: string, directoryIds: string[], purposes: PromptPurposeId[]) => Promise<string | void>;
   onSaveCombination?: (data: Partial<PromptChain>, editingId?: string) => Promise<string | void>;
   onReverseForComposer?: () => void;
   composerReverseText?: { text: string; token: number } | null;
@@ -298,15 +301,20 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
   onBulkDelete,
   onMoveEntriesToDirectory,
   onBatchUpdateDirectories,
+  onBatchUpdateCombinationDirectories,
   onBatchUpdateTags,
   onClearCover,
+  onSelectCoverFromHistory,
   onCapture,
+  onExtract,
+  onGenerate,
   onUpdateTags,
   onRenameChain,
+  onSaveFragment,
   onSaveCombination,
   onReverseForComposer,
   composerReverseText,
-  tagAssistEnabled = true,
+  tagAssistEnabled = false,
   onSelectingChange,
   onScopeChange,
   onActiveDirectoryIdsChange,
@@ -360,20 +368,22 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
   const highlightRegex = useMemo(() => compilePromptHighlightRegex(deferredQuery), [deferredQuery]);
   const [scopeTags, setScopeTags] = useState<{ items: string[]; saved: string[] }>({ items: [], saved: [] });
   const [coverFilter, setCoverFilter] = useState<'all' | 'with' | 'without'>('all');
+  const [combinationKindFilter, setCombinationKindFilter] = useState<'all' | 'assembled' | 'raw'>('all');
   const tagScope = memory.scope === 'saved' ? 'saved' : 'items';
   const tags = scopeTags[tagScope];
   const setTags = (next: string[] | ((previous: string[]) => string[])) => setScopeTags(previous => ({ ...previous, [tagScope]: typeof next === 'function' ? next(previous[tagScope]) : next }));
 
   const [selectedId, setSelectedId] = useState('');
-  const [composerState, setComposerState] = useState<{ open: boolean; chain: PromptChain | null }>({ open: false, chain: null });
+  const [composerState, setComposerState] = useState<{ open: boolean; chain: PromptChain | null; entity: 'fragment' | 'combination' }>({ open: false, chain: null, entity: 'fragment' });
+  const [historyCoverChain, setHistoryCoverChain] = useState<PromptChain | null>(null);
   const [selecting, setSelecting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkProgress, setBulkProgress] = useState<{ completed: number; total: number } | null>(null);
   const [batchDirOpen, setBatchDirOpen] = useState(false);
   const [batchDirChanges, setBatchDirChanges] = useState<Record<string, boolean>>({});
-  const [batchTagOpen, setBatchTagOpen] = useState(false);
-  const [batchTagDraft, setBatchTagDraft] = useState('');
+  const [batchComboDirOpen, setBatchComboDirOpen] = useState(false);
+  const [batchComboDirChanges, setBatchComboDirChanges] = useState<Record<string, boolean>>({});
   const [usageById, setUsageById] = useState<Map<string, number>>(() => new Map());
   const [copiedDetail, setCopiedDetail] = useState(false);
   const [clearingDetailCover, setClearingDetailCover] = useState(false);
@@ -543,10 +553,17 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
         return memory.purposeStatus === 'eligible' ? status.eligible : status.reason === memory.purposeStatus;
       });
     }
-    if (coverFilter === 'with') return base.filter(entry => Boolean(entry.chain.previewImage));
-    if (coverFilter === 'without') return base.filter(entry => !entry.chain.previewImage);
-    return base;
-  }, [folderEntries, memory, deferredQuery, tags, coverFilter, directories]);
+    let filtered = base;
+    if (memory.scope === 'saved' && combinationKindFilter !== 'all') {
+      filtered = filtered.filter(entry => {
+        const mode = getPromptCombinationInfo(entry.chain, undefined, directories).mode;
+        return combinationKindFilter === 'raw' ? mode === 'raw' : mode !== 'raw';
+      });
+    }
+    if (coverFilter === 'with') return filtered.filter(entry => Boolean(entry.chain.previewImage));
+    if (coverFilter === 'without') return filtered.filter(entry => !entry.chain.previewImage);
+    return filtered;
+  }, [folderEntries, memory, deferredQuery, tags, coverFilter, combinationKindFilter, directories]);
 
   const shownById = useMemo(() => new Map(shown.map(entry => [entry.chain.id, entry])), [shown]);
   const shownChains = useMemo(() => shown.map(entry => entry.chain), [shown]);
@@ -626,14 +643,14 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     onActiveDirectoryIdsChange(memory.scope === 'items' && !memory.allDirectories && !memory.unclassified ? memory.directoryIds : []);
   }, [memory.scope, memory.allDirectories, memory.unclassified, memory.directoryIds, onActiveDirectoryIdsChange]);
 
-  const openNewCombinationComposer = useCallback(() => {
-    setComposerState({ open: true, chain: null });
-  }, []);
+  const openNewEntryDialog = useCallback(() => {
+    setComposerState({ open: true, chain: null, entity: memory.scope === 'saved' ? 'combination' : 'fragment' });
+  }, [memory.scope]);
 
   useEffect(() => {
-    registerCombinationComposerOpener?.(onSaveCombination ? openNewCombinationComposer : null);
+    registerCombinationComposerOpener?.(onSaveCombination ? openNewEntryDialog : null);
     return () => registerCombinationComposerOpener?.(null);
-  }, [registerCombinationComposerOpener, onSaveCombination, openNewCombinationComposer]);
+  }, [registerCombinationComposerOpener, onSaveCombination, openNewEntryDialog]);
 
   const handleOpenFragmentFromCombination = useCallback((fragmentId: string) => {
     const target = entries.find(item => item.chain.id === fragmentId && item.section === 'items');
@@ -656,7 +673,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     return () => registerCoverSettingsOpener?.(null);
   }, [registerCoverSettingsOpener, coverActions.openCoverSettings]);
 
-  const canMultiSelect = Boolean(onBulkDelete || onBatchUpdateDirectories || onBatchUpdateTags);
+  const canMultiSelect = Boolean(onBulkDelete || onBatchUpdateDirectories || onBatchUpdateCombinationDirectories || onBatchUpdateTags);
   const selectedEntries = useMemo(() => shown.map(item => item.chain).filter(chain => selectedIds.has(chain.id)), [shown, selectedIds]);
   const selectedCombinationEntries = useMemo(() => selectedEntries.filter(chain => !isPromptLibraryCharacterProjection(chain)), [selectedEntries]);
 
@@ -903,20 +920,26 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     }
   };
 
-  const openBatchTags = () => {
-    setBatchTagDraft('');
-    setBatchTagOpen(true);
+  const openBatchComboDirectories = () => {
+    setBatchComboDirChanges({});
+    setBatchComboDirOpen(true);
   };
 
-  const saveBatchTags = async () => {
-    if (!onBatchUpdateTags || !selectedCombinationEntries.length || bulkBusy) return;
+  const saveBatchComboDirectories = async () => {
+    if (!selectedCombinationEntries.length || !Object.keys(batchComboDirChanges).length || bulkBusy) return;
     setBulkBusy(true);
     try {
-      await onBatchUpdateTags(selectedCombinationEntries.map(chain => chain.id), parsePromptLibraryTags(batchTagDraft));
-      setBatchTagOpen(false);
-      setBatchTagDraft('');
+      const targetIds = selectedCombinationEntries.map(chain => chain.id);
+      if (onBatchUpdateCombinationDirectories) {
+        await onBatchUpdateCombinationDirectories(targetIds, batchComboDirChanges);
+      } else if (onBatchUpdateTags) {
+        const nextTags = Object.entries(batchComboDirChanges).filter(([, checked]) => checked).map(([id]) => id);
+        await onBatchUpdateTags(targetIds, nextTags);
+      }
+      setBatchComboDirOpen(false);
+      setBatchComboDirChanges({});
     } catch (error) {
-      notify(error instanceof Error ? error.message : t('标签更新失败'), 'error');
+      notify(error instanceof Error ? error.message : t('保存失败，请稍后重试'), 'error');
     } finally {
       setBulkBusy(false);
     }
@@ -972,7 +995,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
         tone="ghost"
         onClick={() => {
           if (selected.section === 'saved' && !isPromptLibraryCharacterProjection(selected.chain) && onSaveCombination) {
-            setComposerState({ open: true, chain: selected.chain });
+            setComposerState({ open: true, chain: selected.chain, entity: 'combination' });
             return;
           }
           onOpen(selected.chain);
@@ -996,6 +1019,11 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
             disabled: coverActions.isBusy(selected.chain.id) || !promptLibraryCoverContent(selected.chain),
             onClick: () => coverActions.requestCover(selected.chain, Boolean(selected.chain.previewImage)),
           },
+          ...(onSelectCoverFromHistory && !isPromptLibraryCharacterProjection(selected.chain) ? [{
+            label: '从历史选图',
+            icon: <ImageIcon />,
+            onClick: () => setHistoryCoverChain(selected.chain),
+          }] : []),
           ...(selected.chain.previewImage && onClearCover ? [{
             label: '清除封面',
             icon: <ImageOff />,
@@ -1019,7 +1047,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     </>
   ) : null;
 
-  const filterCount = (memory.scope === 'saved' ? tags.length : memory.purposes.length + Number(memory.purposeStatus !== 'all')) + Number(favoritesSelected) + Number(coverFilter !== 'all');
+  const filterCount = (memory.scope === 'saved' ? Number(combinationKindFilter !== 'all') : memory.purposes.length + Number(memory.purposeStatus !== 'all')) + Number(favoritesSelected) + Number(coverFilter !== 'all');
   const activeFilters = filterCount > 0 || memory.sort !== 'updated';
   const emptyFiltersActive = filterCount > 0 || Boolean(query) || (directoryScope ? !memory.allDirectories || memory.unclassified : memory.combinationCategory !== null || memory.combinationUnclassified);
   const omitDirectoryIds = useMemo(
@@ -1031,6 +1059,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     setTags([]);
     setQuery('');
     setCoverFilter('all');
+    setCombinationKindFilter('all');
     updateMemory(
       memory.scope === 'saved'
         ? { ...memory, combinationFavorites: false, combinationCategory: null, combinationUnclassified: false, sort: 'updated' }
@@ -1233,18 +1262,18 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
             </>
           )}
           {memory.scope === 'saved' && (
-            <div className="space-y-2">
-              {tags.length > 0 && <button type="button" className="mobile-touch text-xs font-semibold text-indigo-600 dark:text-indigo-300" onClick={() => { setTags([]); resetScroll(); }}>{t('清除标签筛选')}</button>}
-              <fieldset><legend className={TOOLBAR_LABEL_CLASS}>{t('文件夹')}</legend>
-                <div className="mt-2 flex max-h-48 flex-wrap gap-1 overflow-y-auto">{combinationTags.map(tag => <button key={tag} type="button" aria-pressed={tags.includes(tag)}
-                  title={categoryLabel(tag)} className={tags.includes(tag) ? 'mobile-touch rounded-lg bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 px-2 py-1 text-sm text-white' : 'appearance-group mobile-touch rounded-lg px-2 py-1 text-sm text-gray-600 dark:text-gray-300'}
-                  onClick={() => { setTags(previous => previous.includes(tag) ? previous.filter(value => value !== tag) : [...previous, tag]); resetScroll(); }}>{categoryLabel(tag)}</button>)}</div>
-              </fieldset>
+            <div>
+              <span className={TOOLBAR_LABEL_CLASS}>{t('类型')}</span>
+              <div className="mt-1.5 grid grid-cols-3 gap-1.5" role="group" aria-label={t('类型')}>
+                <FilterToggleButton active={combinationKindFilter === 'all'} onClick={() => { setCombinationKindFilter('all'); resetScroll(); }}>{t('全部')}</FilterToggleButton>
+                <FilterToggleButton active={combinationKindFilter === 'assembled'} onClick={() => { setCombinationKindFilter('assembled'); resetScroll(); }}>{t('片段拼装')}</FilterToggleButton>
+                <FilterToggleButton active={combinationKindFilter === 'raw'} onClick={() => { setCombinationKindFilter('raw'); resetScroll(); }}>{t('整段摘录')}</FilterToggleButton>
+              </div>
             </div>
           )}
           <label className={TOOLBAR_LABEL_CLASS}>{t('排序')}<select aria-label={t('排序')} value={memory.sort} className={TOOLBAR_FIELD_CLASS}
             onChange={event => updateMemory({ ...memory, sort: event.target.value as 'updated' | 'name' })}><option value="updated">{t('最近更新')}</option><option value="name">{t('名称')}</option></select></label>
-          <FilterPanelFooter onReset={() => { setTags([]); setQuery(''); setCoverFilter('all'); updateMemory(memory.scope === 'saved' ? { ...memory, combinationFavorites: false, sort: 'updated' } : { ...memory, favorites: false, purposes: [], purposeStatus: 'all', sort: 'updated' }); }} />
+          <FilterPanelFooter onReset={() => { setTags([]); setQuery(''); setCoverFilter('all'); setCombinationKindFilter('all'); updateMemory(memory.scope === 'saved' ? { ...memory, combinationFavorites: false, sort: 'updated' } : { ...memory, favorites: false, purposes: [], purposeStatus: 'all', sort: 'updated' }); }} />
         </div>}
       </ToolbarPopover>
       <ReadingBookmarkButton<PromptLibraryBookmarkState>
@@ -1274,12 +1303,12 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
               disabled: bulkBusy || directoriesBusy || !selectedEntries.length,
               onClick: openBatchDirectories,
             }] : []),
-            ...(!directoryScope && onBatchUpdateTags ? [{
-              label: '编辑标签',
-              ariaLabel: '编辑标签',
-              icon: <Tags />,
-              disabled: bulkBusy || !selectedCombinationEntries.length,
-              onClick: openBatchTags,
+            ...(!directoryScope && (onBatchUpdateCombinationDirectories || onBatchUpdateTags) ? [{
+              label: '设置文件夹',
+              ariaLabel: '设置文件夹',
+              icon: <FolderCog />,
+              disabled: bulkBusy || categoriesBusy || !selectedCombinationEntries.length,
+              onClick: openBatchComboDirectories,
             }] : []),
             {
               label: '生成封面',
@@ -1379,6 +1408,18 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
       const touched = Object.hasOwn(batchDirChanges, node.id);
       if (touched ? batchDirChanges[node.id] : count === selectedEntries.length) batchSelectedDirIds.push(node.id);
       if (!touched && count > 0 && count < selectedEntries.length) batchMixedDirIds.push(node.id);
+    }
+  }
+
+  // 计算批量组合目录设置弹窗的勾选与半选态
+  const batchSelectedComboDirIds: string[] = [];
+  const batchMixedComboDirIds: string[] = [];
+  if (batchComboDirOpen) {
+    for (const node of categoryTree.nodes) {
+      const count = selectedCombinationEntries.filter(chain => getCustomChainTags(chain.tags).includes(node.id)).length;
+      const touched = Object.hasOwn(batchComboDirChanges, node.id);
+      if (touched ? batchComboDirChanges[node.id] : count === selectedCombinationEntries.length && count > 0) batchSelectedComboDirIds.push(node.id);
+      if (!touched && count > 0 && count < selectedCombinationEntries.length) batchMixedComboDirIds.push(node.id);
     }
   }
 
@@ -1501,14 +1542,14 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
                 emptyFiltersActive ? (
                   <ToolbarButton onClick={resetAllFilters}>{t('清除筛选')}</ToolbarButton>
                 ) : memory.scope === 'saved' && onSaveCombination ? (
-                  <ToolbarButton tone="primary" onClick={openNewCombinationComposer}>
+                  <ToolbarButton tone="primary" onClick={openNewEntryDialog}>
                     <Plus />
-                    <span>{t('新建组合')}</span>
+                    <span>{t('新建')}</span>
                   </ToolbarButton>
-                ) : !entries.length && onCapture ? (
-                  <ToolbarButton tone="primary" onClick={onCapture}>
+                ) : !entries.length && (onSaveCombination || onCapture) ? (
+                  <ToolbarButton tone="primary" onClick={onSaveCombination ? openNewEntryDialog : onCapture}>
                     <Plus />
-                    <span>{t('新建片段')}</span>
+                    <span>{t('新建')}</span>
                   </ToolbarButton>
                 ) : undefined
               }
@@ -1544,6 +1585,8 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
         <PromptCombinationComposerDialog
           open={composerState.open}
           initialChain={composerState.chain}
+          initialEntity={composerState.entity}
+          initialDirectoryIds={composerState.chain ? undefined : (memory.scope === 'items' && !memory.allDirectories && !memory.unclassified ? memory.directoryIds : [])}
           initialTags={composerState.chain ? undefined : (memory.scope === 'saved' && memory.combinationCategory && memory.combinationCategory !== PROMPT_LIBRARY_CHARACTER_ROOT ? [memory.combinationCategory] : [])}
           fragments={libraryChains}
           directories={directories}
@@ -1551,15 +1594,36 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
           categoryNames={categoryNames}
           categoryLabel={categoryLabel}
           tagAssistEnabled={tagAssistEnabled}
+          onOpenAiGenerate={onGenerate ? () => { setComposerState({ open: false, chain: null, entity: 'fragment' }); onGenerate(); } : undefined}
+          onOpenAiExtract={onExtract ? () => { setComposerState({ open: false, chain: null, entity: 'fragment' }); onExtract(); } : undefined}
           onReverseTag={onReverseForComposer}
           appendRawText={composerReverseText}
+          onSaveFragment={onSaveFragment}
           onSave={onSaveCombination}
           onSaved={savedId => {
             if (savedId) setSelectedId(savedId);
           }}
-          onClose={() => setComposerState({ open: false, chain: null })}
+          onClose={() => setComposerState(previous => ({ ...previous, open: false, chain: null }))}
         />
       </ImagePreviewPortal>
+    )}
+    {onSelectCoverFromHistory && (
+      <HistoryImagePicker
+        zIndex={2200}
+        allowImportParams={false}
+        open={historyCoverChain !== null}
+        onClose={() => setHistoryCoverChain(null)}
+        scopeChainId={historyCoverChain?.id || null}
+        onSelect={(item: LocalGenItem) => {
+          const target = historyCoverChain;
+          setHistoryCoverChain(null);
+          if (!target) return;
+          void onSelectCoverFromHistory(target, promptLibraryHistoryImageUrl(item.id)).then(
+            () => notify(t('已更新封面')),
+            cause => notify(t('更新封面失败：{0}', [cause instanceof Error ? cause.message : String(cause)]), 'error'),
+          );
+        }}
+      />
     )}
     {batchDirOpen && (
       <LibraryDialog title="设置文件夹" busy={bulkBusy} onClose={() => { if (!bulkBusy) setBatchDirOpen(false); }}>
@@ -1582,24 +1646,23 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
         </div>
       </LibraryDialog>
     )}
-    {batchTagOpen && (
-      <LibraryDialog title="编辑标签" busy={bulkBusy} onClose={() => { if (!bulkBusy) setBatchTagOpen(false); }}>
+    {batchComboDirOpen && (
+      <LibraryDialog title="设置文件夹" busy={bulkBusy} onClose={() => { if (!bulkBusy) setBatchComboDirOpen(false); }}>
         <p className="text-sm text-gray-500">{t('已选 {0} 条', [selectedCombinationEntries.length])}</p>
-        <CollectionTagInput
-          aria-label={t('编辑自定义标签')}
-          value={batchTagDraft}
-          disabled={bulkBusy}
-          className={TOOLBAR_FIELD_CLASS}
-          suggestions={combinationTags}
-          suggestionLabel={categoryLabel}
-          inlineSuggestions
-          onChange={event => setBatchTagDraft(event.target.value)}
-          onPick={setBatchTagDraft}
-        />
+        <div className="max-h-72 overflow-y-auto">
+          <DirectoryTreeChecklist
+            collapsible
+            nodes={categoryTree.nodes}
+            selectedIds={batchSelectedComboDirIds}
+            mixedIds={batchMixedComboDirIds}
+            disabled={bulkBusy}
+            onToggle={(id, nextChecked) => setBatchComboDirChanges(previous => ({ ...previous, [id]: nextChecked }))}
+          />
+        </div>
         <div className="flex justify-end gap-2 pt-2">
-          <ToolbarButton disabled={bulkBusy} onClick={() => setBatchTagOpen(false)}>{t('取消')}</ToolbarButton>
-          <ToolbarButton tone="save" disabled={bulkBusy} onClick={() => void saveBatchTags()}>
-            {t(bulkBusy ? '保存中…' : '保存标签')}
+          <ToolbarButton disabled={bulkBusy} onClick={() => setBatchComboDirOpen(false)}>{t('取消')}</ToolbarButton>
+          <ToolbarButton tone="primary" disabled={bulkBusy || !Object.keys(batchComboDirChanges).length} onClick={() => void saveBatchComboDirectories()}>
+            <FolderCog className="h-4 w-4" />{t('保存')}
           </ToolbarButton>
         </div>
       </LibraryDialog>

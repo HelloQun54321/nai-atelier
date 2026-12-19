@@ -2138,6 +2138,7 @@ const App = () => {
           browse={(toolbarSlot, actions) => <PromptLibraryBrowser chains={chains} {...chainReadState} selectionFocusEnabled={appearancePreferences.gallerySelectionFocus} tagAssistEnabled={appearancePreferences.tagAssistEnabled} toolbarSlot={toolbarSlot} notify={notify}
             onCapture={actions?.onCapture}
             onExtract={actions?.onExtract}
+            onGenerate={actions?.onGenerate}
             onReverseForComposer={actions?.onReverseForComposer}
             composerReverseText={actions?.composerReverseText}
             onSelectingChange={actions?.onSelectingChange} onScopeChange={actions?.onScopeChange} onActiveDirectoryIdsChange={actions?.onActiveDirectoryIdsChange}
@@ -2153,9 +2154,40 @@ const App = () => {
             onBulkDelete={handleBulkDelete}
             onMoveEntriesToDirectory={handleMoveLibraryEntriesToDirectory}
             onBatchUpdateDirectories={handleBatchUpdateLibraryDirectories}
+            onBatchUpdateCombinationDirectories={async (ids, changes) => {
+              const targetIds = [...new Set(ids)].filter(id => {
+                const chain = chains.find(item => item.id === id);
+                return !chain || !isPromptLibraryCharacterProjection(chain);
+              });
+              const addIds = Object.entries(changes).filter(([, checked]) => checked).map(([id]) => id);
+              const removeIds = Object.entries(changes).filter(([, checked]) => !checked).map(([id]) => id);
+              if (!targetIds.length || (!addIds.length && !removeIds.length)) return;
+              const result = await updatePromptLibraryCategoryMemberships(targetIds, addIds, removeIds);
+              applyLibraryCategoryTreeState(result.tree);
+              if (result.completedIds.length) {
+                const completedSet = new Set(result.completedIds);
+                const removeSet = new Set(removeIds);
+                const patches = chains
+                  .filter(chain => completedSet.has(chain.id) && !isPromptLibraryCharacterProjection(chain))
+                  .map(chain => {
+                    const nextCustom = [...new Set([...getCustomChainTags(chain.tags).filter(tag => !removeSet.has(tag)), ...addIds])];
+                    return { id: chain.id, updates: { tags: replaceCustomChainTags(chain.tags, nextCustom) } };
+                  });
+                if (!patchChainsInState(patches)) await refreshData(true);
+              }
+              notify(t('文件夹已更新'));
+            }}
             onBatchUpdateTags={handleBatchUpdateLibraryTags}
             onClearCover={async chain => { await handleUpdateChain(chain.id, { previewImage: '' }); }}
+            onSelectCoverFromHistory={async (chain, previewImage) => { await handleUpdateChain(chain.id, { previewImage }); }}
             onRenameChain={async (chain, nextName) => { await handleUpdateChain(chain.id, { name: nextName }); }}
+            onSaveFragment={async (text, name, directoryIds, purposes) => {
+              const data = prepareCollectedPrompt(text, name, 'general');
+              return createLibraryChain(data.name, '', data.type, {
+                ...data,
+                params: { ...data.params, _promptLibraryPurposes: purposes || [], _promptLibraryDirectoryIds: directoryIds } as NAIParams,
+              });
+            }}
             onSaveCombination={async (data, editingId) => {
               if (editingId) {
                 const existing = chains.find(item => item.id === editingId);

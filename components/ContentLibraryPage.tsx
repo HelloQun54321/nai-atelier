@@ -193,8 +193,6 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
     ? <div role="tabpanel" hidden={section !== key} id={`${id}-${key}-panel`} aria-labelledby={`${id}-${key}-tab`} data-content-library-pane={key} className={section === key ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}><Suspense fallback={<Loading />}>{node()}</Suspense></div>
     : null;
 
-  const showComposeAsPrimary = activeScope === 'saved' && hasCombinationComposerOpener;
-
   // 顶栏「更多」保持极致克制：仅留低频设置（桌面只放封面生成设置，手机外加多选）；
   // AI 生成 / AI 提取 / 图片反推均收纳到新建弹窗内部。
   const browseOverflowItems: ToolbarOverflowItem[] = [
@@ -223,11 +221,22 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
         </div>}
         <div ref={setToolbarSlot} className={`content-library-tools flex min-w-0 flex-1 items-center gap-2 ${browse ? '!order-none !basis-0 !gap-2' : ''}`} />
         {browse ? (<>
-          {showComposeAsPrimary ? (
-            <ToolbarButton tone="primary" className="mobile-touch !px-2.5 md:!px-3" onClick={() => combinationComposerOpenerRef.current?.()} aria-label={t('新建组合')} title={t('新建组合')} aria-haspopup="dialog"><Plus /><span className="toolbar-responsive-label hidden xl:inline">{t('新建组合')}</span></ToolbarButton>
-          ) : onCapture ? (
-            <ToolbarButton tone="primary" className="mobile-touch !px-2.5 md:!px-3" onClick={() => setCaptureOpen(true)} aria-label={t('新建片段')} title={t('新建片段')} aria-haspopup="dialog"><Plus /><span className="toolbar-responsive-label hidden xl:inline">{t('新建片段')}</span></ToolbarButton>
-          ) : null}
+          {(hasCombinationComposerOpener || onCapture) && (
+            <ToolbarButton
+              tone="primary"
+              className="mobile-touch !px-2.5 md:!px-3"
+              onClick={() => {
+                if (hasCombinationComposerOpener) combinationComposerOpenerRef.current?.();
+                else setCaptureOpen(true);
+              }}
+              aria-label={t('新建')}
+              title={t('新建')}
+              aria-haspopup="dialog"
+            >
+              <Plus />
+              <span className="toolbar-responsive-label hidden xl:inline">{t('新建')}</span>
+            </ToolbarButton>
+          )}
           {browseOverflowItems.length > 0 && <ToolbarOverflowMenu items={browseOverflowItems} />}
         </>) : <>
           {onCapture && <ToolbarButton onClick={() => setReverseTarget('direct')} aria-label={t('图片反推 Tag')} title={t('从图片反推 Tag 并新建条目')} aria-haspopup="dialog"><ImagePlus /><span className="hidden sm:inline">{t('图片反推')}</span></ToolbarButton>}
