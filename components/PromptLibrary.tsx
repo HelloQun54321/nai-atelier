@@ -226,6 +226,7 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
   const [editingTitle, setEditingTitle] = useState(false);
   const [showNegative, setShowNegative] = useState(() => Boolean(String(initialEntry.negativePrompt || '')));
   const [showNote, setShowNote] = useState(() => Boolean(initialEntry.description));
+  const [foldersExpanded, setFoldersExpanded] = useState(false);
   // 仅老条目本身带有中英对照或参考图时才展示只读/兼容编辑折叠块；避免编辑退格时突然消失。
   const [hasLegacyBilingual] = useState(() => Boolean(chainBilingual(initialEntry).trim()));
   const [hasLegacyReferences] = useState(() => chainReferences(initialEntry).length > 0);
@@ -520,9 +521,9 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
       >
         {/* 模糊底图垫底避免竖图两侧出现生硬暗色留白，前景保持完整构图不裁切。 */}
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-          <SmartImage src={detail.cover} alt="" thumbnailVariant="thumb-480" className="h-full w-full scale-110 object-cover opacity-45 blur-xl" containerClassName="h-full w-full overflow-hidden" />
+          <SmartImage eager src={detail.cover} alt="" thumbnailVariant="thumb-480" className="h-full w-full scale-110 object-cover opacity-45 blur-xl" containerClassName="h-full w-full overflow-hidden" />
         </div>
-        <SmartImage src={detail.cover} alt={t('封面预览')} thumbnailVariant="thumb-640" className="block h-full w-full object-contain" containerClassName="relative z-[1] h-full w-full overflow-hidden" />
+        <SmartImage eager src={detail.cover} alt={t('封面预览')} thumbnailVariant="thumb-640" className="block h-full w-full object-contain" containerClassName="absolute inset-0 z-[1] h-full w-full overflow-hidden" />
       </button>
       {panel && (
         <ImageShareOverlay
@@ -578,6 +579,12 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
     });
   }, [directories]);
 
+  const compactFolders = flatDirectoryNodes.length > 8;
+  const selectedDirectoryNodes = useMemo(
+    () => flatDirectoryNodes.filter(node => detail.directoryIds.includes(node.id)),
+    [detail.directoryIds, flatDirectoryNodes],
+  );
+
   const toggleDirectoryId = useCallback((id: string) => {
     if (!directories) return;
     const nextIds = detail.directoryIds.includes(id)
@@ -626,30 +633,89 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
     </div>
   );
 
+  const renderFolderChip = (node: { id: string; label: string; fullPath: string }) => {
+    const active = detail.directoryIds.includes(node.id);
+    return (
+      <button
+        key={node.id}
+        type="button"
+        aria-pressed={active}
+        title={node.fullPath}
+        disabled={savingDetail}
+        onClick={() => toggleDirectoryId(node.id)}
+        className={`mobile-touch rounded-lg border px-2.5 py-1.5 text-xs transition-colors disabled:opacity-50 ${active
+          ? 'border-indigo-400 bg-indigo-50 font-medium text-indigo-700 dark:border-indigo-500/70 dark:bg-indigo-950/60 dark:text-indigo-200'
+          : 'appearance-group border-gray-200 text-gray-600 hover:border-gray-300 dark:border-gray-700 dark:text-gray-300 dark:hover:border-gray-600'}`}
+      >
+        {node.label}
+      </button>
+    );
+  };
+
   const folderSection = directories && directories.nodes.length > 0 && (
     panel ? (
       <div className="space-y-1.5">
-        <span className={DETAIL_LABEL_CLASS}>{t('文件夹')}</span>
-        <div className="flex flex-wrap gap-1.5">
-          {flatDirectoryNodes.map(node => {
-            const active = detail.directoryIds.includes(node.id);
-            return (
-              <button
-                key={node.id}
-                type="button"
-                aria-pressed={active}
-                title={node.fullPath}
-                disabled={savingDetail}
-                onClick={() => toggleDirectoryId(node.id)}
-                className={`mobile-touch rounded-lg border px-2.5 py-1.5 text-xs transition-colors disabled:opacity-50 ${active
-                  ? 'border-indigo-400 bg-indigo-50 font-medium text-indigo-700 dark:border-indigo-500/70 dark:bg-indigo-950/60 dark:text-indigo-200'
-                  : 'appearance-group border-gray-200 text-gray-600 hover:border-gray-300 dark:border-gray-700 dark:text-gray-300 dark:hover:border-gray-600'}`}
-              >
-                {node.label}
-              </button>
-            );
-          })}
-        </div>
+        {compactFolders ? (
+          foldersExpanded ? (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <span className={DETAIL_LABEL_CLASS}>{t('文件夹')}</span>
+                <button
+                  type="button"
+                  aria-expanded={true}
+                  disabled={savingDetail}
+                  onClick={() => setFoldersExpanded(false)}
+                  className="mobile-touch inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-xs text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700 disabled:opacity-50 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                >
+                  <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 rotate-180 transition-transform" />
+                  <span>{t('收起')}</span>
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5 rounded-xl border border-gray-200/80 bg-gray-50/40 p-2 dark:border-gray-800 dark:bg-gray-900/35">
+                {flatDirectoryNodes.map(renderFolderChip)}
+              </div>
+            </>
+          ) : (
+            <>
+              <span className={DETAIL_LABEL_CLASS}>{t('文件夹')}</span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {selectedDirectoryNodes.length > 0 ? selectedDirectoryNodes.map(node => (
+                  <button
+                    key={node.id}
+                    type="button"
+                    aria-pressed={true}
+                    title={node.fullPath}
+                    disabled={savingDetail}
+                    onClick={() => toggleDirectoryId(node.id)}
+                    className="mobile-touch inline-flex items-center gap-1 rounded-lg border border-indigo-400 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700 transition-colors hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-500/70 dark:bg-indigo-950/60 dark:text-indigo-200 dark:hover:bg-indigo-900/60"
+                  >
+                    <span>{node.label}</span>
+                    <X aria-hidden="true" className="h-3 w-3 opacity-70" />
+                  </button>
+                )) : (
+                  <span className="px-1 text-xs text-gray-400 dark:text-gray-500">{t('未归类')}</span>
+                )}
+                <button
+                  type="button"
+                  aria-expanded={false}
+                  disabled={savingDetail}
+                  onClick={() => setFoldersExpanded(true)}
+                  className="mobile-touch inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-xs text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700 disabled:opacity-50 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                >
+                  <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+                  <span>{t('选择文件夹')}</span>
+                </button>
+              </div>
+            </>
+          )
+        ) : (
+          <>
+            <span className={DETAIL_LABEL_CLASS}>{t('文件夹')}</span>
+            <div className="flex flex-wrap gap-1.5">
+              {flatDirectoryNodes.map(renderFolderChip)}
+            </div>
+          </>
+        )}
       </div>
     ) : (
       <PromptLibraryDirectoryPicker

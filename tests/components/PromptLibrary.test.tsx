@@ -236,9 +236,13 @@ it('侧栏片段详情精简重排：原地改名、顶栏 ghost 图标与溢出
   expect(initialSave.disabled).toBe(true);
   expect(initialSave.getAttribute('data-tone')).toBe('ghost');
   expect(initialSave.className).not.toContain('emerald');
-  // 封面在提示词前。
+  // 封面在提示词前，前景图层绝对定位贴合 4:3 容器并立即加载。
   const prompt = screen.getByRole('combobox', { name: '英文提示词' });
   const cover = screen.getByRole('button', { name: '查看封面原图' });
+  const coverImg = screen.getByRole('img', { name: '封面预览' });
+  expect(coverImg.parentElement?.className).toContain('absolute');
+  expect(coverImg.parentElement?.className).toContain('inset-0');
+  expect(coverImg.getAttribute('fetchpriority')).toBe('high');
   expect(cover.compareDocumentPosition(prompt) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(prompt.closest('fieldset')?.className).not.toContain('lg:grid-cols');
   // 文件夹与用途直接平铺（不套折叠壳）。
@@ -292,6 +296,64 @@ it('侧栏片段详情精简重排：原地改名、顶栏 ghost 图标与溢出
   expect(screen.getByRole('button', { name: '从历史选图' })).toBeTruthy();
   expect(screen.getByRole('button', { name: '清除封面' })).toBeTruthy();
   expect(screen.getByRole('button', { name: '删除' })).toBeTruthy();
+});
+
+it('侧栏超过8个文件夹时默认紧凑显示已选胶囊，展开后可选全部并可取消归类', async () => {
+  const directories = {
+    revision: 1,
+    nodes: Array.from({ length: 10 }, (_, index) => ({
+      id: `folder-${index + 1}`,
+      parentId: null,
+      name: `分类${index + 1}`,
+    })),
+  };
+  const entry = {
+    ...chains[0],
+    params: { _promptLibraryDirectoryIds: ['folder-2'] },
+  } as unknown as PromptChain;
+  const save = vi.fn().mockResolvedValue(undefined);
+  render(
+    <PromptLibraryContext.Provider value={{ chains: [entry], directories, save: vi.fn() }}>
+      <libraries.PromptLibraryEntryEditor
+        panel
+        entry={entry}
+        chains={[entry]}
+        onClose={vi.fn()}
+        onCreate={vi.fn()}
+        onDelete={vi.fn()}
+        notify={vi.fn()}
+        onUpdateChain={save}
+      />
+    </PromptLibraryContext.Provider>,
+  );
+  // 默认只显已选胶囊，不平铺全部 10 个夹。
+  const selectedPill = screen.getByRole('button', { name: '分类2' });
+  expect(selectedPill.getAttribute('aria-pressed')).toBe('true');
+  expect(screen.queryByRole('button', { name: '分类1' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '分类10' })).toBeNull();
+  const expandBtn = screen.getByRole('button', { name: '选择文件夹' });
+  expect(expandBtn.getAttribute('aria-expanded')).toBe('false');
+  // 点击已选胶囊可直接取消归类并显示「未归类」。
+  fireEvent.click(selectedPill);
+  expect(screen.getByText('未归类')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '分类2' })).toBeNull();
+  // 展开后全部可选，且不出现重复的已选按钮。
+  fireEvent.click(screen.getByRole('button', { name: '选择文件夹' }));
+  expect(screen.getByRole('button', { name: '收起' }).getAttribute('aria-expanded')).toBe('true');
+  const folder10 = screen.getByRole('button', { name: '分类10' });
+  expect(folder10.getAttribute('aria-pressed')).toBe('false');
+  fireEvent.click(folder10);
+  expect(folder10.getAttribute('aria-pressed')).toBe('true');
+  // 收起后只展示新选中的胶囊。
+  fireEvent.click(screen.getByRole('button', { name: '收起' }));
+  expect(screen.queryByRole('button', { name: '分类1' })).toBeNull();
+  expect(screen.getByRole('button', { name: '分类10' }).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.queryByText('未归类')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '保存' }));
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(save.mock.calls[0][1]).toMatchObject({
+    params: { _promptLibraryDirectoryIds: ['folder-10'] },
+  });
 });
 
 it('侧栏无封面空辅助字段时不占位，可点轻触发按钮展开负面提示词与备注', () => {

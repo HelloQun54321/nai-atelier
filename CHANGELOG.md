@@ -1,4 +1,7 @@
 ## 2026-12-19
+- v1.289.25 修复提示词库侧栏详情面板封面图与多文件夹列表展示（`components/PromptLibrary.tsx`）：
+  - **封面图渲染修复**：详情封面 `coverStage` 的背景与前景 `<SmartImage>` 补齐 `eager`，前景容器改为 `absolute inset-0 z-[1] h-full w-full overflow-hidden`，消除 `aspect-[4/3]` 按钮内前景高度塌陷显示空白底色的问题。
+  - **多文件夹紧凑展示**：侧栏文件夹数 `≤ 8` 时保持平铺一步切换；`> 8` 时默认单行仅展示已选文件夹胶囊（点击或点 `×` 取消，空选显示「未归类」）与「选择文件夹」展开按钮，展开后无重复展示全部文件夹且可随时收起。
 - v1.289.24 提示词库「片段」与「组合 / 角色投影」详情面板精简重排，对齐全站 `IconButton tone="ghost"` 顶栏与零空占位规范（`components/DetailPanel.tsx`、`components/PromptLibrary.tsx`、`components/PromptLibraryBrowser.tsx`、`components/PromptLibraryUsage.tsx`、`App.tsx`、`locales/messages.json`）：
   - **片段详情精简重排**：`DetailSidePanel` 新增可选 `titleNode`，支持标题旁铅笔按钮原地改名（`Esc` 取消还原，保留安全模式）；顶栏统一为 `ghost` 图标钮（送到实验室 / 复制 / 保存）与溢出菜单（生成或重新生成封面 / 从历史选图 / 清除封面 / 删除）；移除重复的名称块、复制按钮与封面下按钮，无封面与空生成记录（`PromptLibraryUsageSection` 新增可选 `hideWhenEmpty`）不占位；文件夹胶囊与用途芯片直接平铺可点，负面提示词与备注合并为轻触发按钮，中英对照与参考图仅老条目有值时折叠兼容保留。
   - **组合 / 角色投影详情与契约打通**：`renderEntryEditor` 新增透传 `onUse` 打通片段「送到实验室」入口；组合/角色投影顶栏统一为 `ghost` 图标钮（送到实验室 / 编辑 / 复制提示词）与溢出菜单（生成或重新生成封面 / 清除封面 / 另存为新组合 / 删除，`key={selected.chain.id}` 切换自动收起）；删除确认后真正移除条目时立即清空选中态，取消或失败保留原详情；无封面移除占位横条，只读空标签不占白行。
