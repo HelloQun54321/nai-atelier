@@ -46,12 +46,12 @@ export const DetailSidePanel: React.FC<DetailSidePanelProps> = ({ open, title, t
     className={`aitag-detail-panel appearance-surface ${open ? 'aitag-detail-panel--open flex' : 'aitag-detail-panel--closed hidden'} fixed inset-0 z-[1250] min-h-0 flex-col border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-950 lg:static lg:z-auto lg:border-l`}
     aria-label={title}
   >
-    <header className="flex min-h-14 flex-none items-center justify-between gap-2 border-b border-gray-200 px-4 pt-[env(safe-area-inset-top)] dark:border-gray-800 lg:h-14 lg:pt-0">
+    <header className="flex min-h-14 flex-none items-center justify-between gap-2 border-b border-gray-200 px-4 pb-1.5 pt-[calc(0.375rem+env(safe-area-inset-top))] dark:border-gray-800 lg:py-1.5">
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {onBack && <BackButton onClick={onBack} className="mobile-touch aitag-detail-back lg:hidden" />}
         <div className="min-w-0 flex-1">
           {titleNode ?? <p data-safe-mode-title={sensitiveTitle ? 'true' : undefined} className="truncate text-sm font-bold">{title}</p>}
-          {subInfo && <p className="truncate text-micro text-gray-500 dark:text-gray-400">{subInfo}</p>}
+          {subInfo && <div className="min-w-0 truncate text-micro text-gray-500 dark:text-gray-400">{subInfo}</div>}
         </div>
       </div>
       <div className="flex flex-none items-center gap-2">

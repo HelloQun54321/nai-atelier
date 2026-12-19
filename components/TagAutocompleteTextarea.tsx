@@ -1644,6 +1644,8 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
 
       {tagAssistEnabled && showTranslations && (() => {
         const canTranslate = allowAiTranslation && editable && (missingTags.length > 0 || (tagTranslationMode === 'ai' && freeTranslatedTags.length > 0));
+        const hasTranslatableTags = currentTranslations.some(item => item.source !== 'native');
+        const showCollapsibleTranslateButton = collapsibleTranslations && allowAiTranslation && editable && hasTranslatableTags;
         const shouldRenderTranslations = collapsibleTranslations
           ? (currentTranslations.length > 0 || visibleMutedTags.length > 0 || Boolean(translationError) || canTranslate || Boolean(editingTag) || insertTarget !== null)
           : (editable || currentTranslations.length > 0 || visibleMutedTags.length > 0 || insertTarget !== null);
@@ -1670,6 +1672,16 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
           >
             {translationLoading ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Languages className="h-3.5 w-3.5" />}
             {translationLoading ? t("翻译中") : missingTags.length > 0 ? t("翻译缺失项 {0}", [missingTags.length]) : t("AI 重译 {0}", [freeTranslatedTags.length])}
+          </button>
+        ) : showCollapsibleTranslateButton ? (
+          <button
+            type="button"
+            disabled
+            className={`mobile-touch inline-flex ${heightClass} shrink-0 cursor-not-allowed items-center gap-1 whitespace-nowrap rounded-md ${padClass} text-meta font-medium text-gray-400 opacity-70 dark:text-gray-500`}
+            title={t("全部词条已有译文")}
+          >
+            <Languages className="h-3.5 w-3.5" />
+            {t("AI 翻译")}
           </button>
         ) : null;
         const isDraggingToken = (tokenId: string) => dragSource?.kind === 'token' && dragSource.tokenId === tokenId
@@ -1749,7 +1761,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                 )}
               </button>
               {renderTranslateError('h-7')}
-              {canTranslate && <div className="ml-auto shrink-0">{renderTranslateButton('h-7', 'px-1.5', true)}</div>}
+              {showCollapsibleTranslateButton && <div className="ml-auto shrink-0">{renderTranslateButton('h-7', 'px-1.5', true)}</div>}
             </div>
           )}
           {showTranslationBody && (

@@ -58,3 +58,22 @@ it('可选 titleNode 替换默认标题节点，同时保留侧栏 aria-label', 
   expect(screen.getByRole('button', { name: '编辑名称' })).toBeTruthy();
   expect(screen.queryByText('原名称')).toBeNull();
 });
+
+it('subInfo 使用 div 容器包裹，合法容纳可点击胶囊且头部保持自适应最小高度', () => {
+  render(
+    <DetailSidePanel
+      open
+      title="作品标题"
+      subInfo={<button type="button">文件夹胶囊</button>}
+      onClose={vi.fn()}
+    >
+      <p>正文</p>
+    </DetailSidePanel>,
+  );
+  const pill = screen.getByRole('button', { name: '文件夹胶囊' });
+  expect(pill.closest('p')).toBeNull();
+  const header = pill.closest('header')!;
+  expect(header).toBeTruthy();
+  expect(header.className).toContain('min-h-14');
+  expect(header.className).not.toContain('lg:h-14');
+});

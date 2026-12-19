@@ -182,7 +182,7 @@ it('编辑自定义文件夹片段可调整归属，保留原提示词和生成�
   expect(p.onUpdateChain.mock.calls[0][1]).toMatchObject({ basePrompt: 'silver_hair', params: { seed: 42, _promptLibraryDirectoryIds: ['b'] } });
 });
 
-it('侧栏片段详情精简重排：原地改名、顶栏 ghost 图标与溢出菜单、平铺文件夹/用途、零空占位与旧字段兼容', async () => {
+it('侧栏片段详情精简重排：原地改名、顶栏 ghost 图标与溢出菜单、标题下双胶囊浮层、零空占位与旧字段兼容', async () => {
   const directories = {
     revision: 1,
     nodes: [
@@ -249,14 +249,17 @@ it('侧栏片段详情精简重排：原地改名、顶栏 ghost 图标与溢出
   expect(coverImg.getAttribute('fetchpriority')).toBe('high');
   expect(cover.compareDocumentPosition(prompt) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(prompt.closest('fieldset')?.className).not.toContain('lg:grid-cols');
-  // 文件夹与用途直接平铺（不套折叠壳）。
-  expect(screen.getByText('跟随文件夹')).toBeTruthy();
-  const appearanceFolder = screen.getByRole('button', { name: '人物' });
-  const poseFolder = screen.getByRole('button', { name: '动作' });
-  expect(appearanceFolder.getAttribute('aria-pressed')).toBe('true');
-  expect(poseFolder.getAttribute('aria-pressed')).toBe('false');
-  expect(appearanceFolder.closest('details')).toBeNull();
-  expect(screen.getByRole('button', { name: '外貌与设定' }).closest('details')).toBeNull();
+  // 正文不再平铺文件夹与用途按钮墙，改成标题下两个可点击小胶囊。
+  expect(screen.queryByText('跟随文件夹')).toBeNull();
+  expect(screen.queryByRole('button', { name: '动作' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '服饰穿搭' })).toBeNull();
+  const folderPill = screen.getByRole('button', { name: '人物' });
+  const purposePill = screen.getByRole('button', { name: '外貌与设定' });
+  expect(folderPill.closest('header')).toBeTruthy();
+  expect(purposePill.closest('header')).toBeTruthy();
+  expect(folderPill.getAttribute('title')).toBe('人物');
+  expect(purposePill.getAttribute('title')).toBe('跟随文件夹：外貌与设定');
+  expect(purposePill.className).not.toContain('border-indigo-300');
   // 清空按钮并入提示词与负面提示词标题同一行，不单独多占一行高度。
   const promptTitle = screen.getByText('提示词');
   const clearButtons = screen.getAllByRole('button', { name: '清空当前提示词' });
@@ -280,10 +283,18 @@ it('侧栏片段详情精简重排：原地改名、顶栏 ghost 图标与溢出
   fireEvent.keyDown(renameInput, { key: 'Enter' });
   fireEvent.blur(renameInput);
   expect(screen.getByRole('complementary', { name: '新名字' })).toBeTruthy();
-  // 修改提示词、备注与文件夹归属后保存按钮高亮翠绿。
+  // 修改提示词与备注。
   fireEvent.change(prompt, { target: { value: 'watercolor, paper texture' } });
   fireEvent.change(screen.getByRole('textbox', { name: '备注' }), { target: { value: '更新备注' } });
-  fireEvent.click(poseFolder);
+  // 打开文件夹胶囊浮层多选「动作」，关闭后胶囊显示「人物 +1」。
+  fireEvent.click(folderPill);
+  const folderDialog = await screen.findByRole('dialog', { name: '选择文件夹' });
+  expect(folderDialog.querySelectorAll('input[type="checkbox"]')).toHaveLength(2);
+  fireEvent.click(screen.getByRole('checkbox', { name: '动作' }));
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(screen.queryByRole('dialog', { name: '选择文件夹' })).toBeNull();
+  expect(screen.getByRole('button', { name: '人物 +1' }).getAttribute('title')).toBe('人物、动作');
+  // 此时保存按钮高亮翠绿并保存完整更新。
   const dirtySave = screen.getByRole('button', { name: '保存' }) as HTMLButtonElement;
   expect(dirtySave.disabled).toBe(false);
   expect(dirtySave.className).toContain('emerald');
@@ -306,6 +317,24 @@ it('侧栏片段详情精简重排：原地改名、顶栏 ghost 图标与溢出
     const btn = screen.getByRole('button', { name: '保存' }) as HTMLButtonElement;
     expect(btn.disabled).toBe(true);
   });
+  // 打开用途胶囊浮层，可显式指定多个用途并出现「恢复默认」，胶囊呈现主题描边。
+  fireEvent.click(screen.getByRole('button', { name: '外貌与设定 +1' }));
+  expect(await screen.findByRole('dialog', { name: '用途' })).toBeTruthy();
+  expect(screen.getByText('跟随文件夹')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '恢复默认' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '服饰穿搭' }));
+  fireEvent.click(screen.getByRole('button', { name: '光影与氛围' }));
+  expect(screen.getByText('已单独指定')).toBeTruthy();
+  expect(screen.getByRole('button', { name: '恢复默认' })).toBeTruthy();
+  fireEvent.keyDown(window, { key: 'Escape' });
+  const explicitPurposePill = screen.getByRole('button', { name: '服饰穿搭 +1' });
+  expect(explicitPurposePill.className).toContain('border-indigo-300');
+  expect(explicitPurposePill.getAttribute('title')).toBe('已单独指定：服饰穿搭、光影与氛围');
+  // 再次打开并恢复默认回到继承态。
+  fireEvent.click(explicitPurposePill);
+  fireEvent.click(screen.getByRole('button', { name: '恢复默认' }));
+  expect(screen.getByText('跟随文件夹')).toBeTruthy();
+  fireEvent.keyDown(window, { key: 'Escape' });
   // 溢出菜单包含封面维护与删除。
   fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
   expect(await screen.findByRole('button', { name: '重新生成封面' })).toBeTruthy();
@@ -314,7 +343,7 @@ it('侧栏片段详情精简重排：原地改名、顶栏 ghost 图标与溢出
   expect(screen.getByRole('button', { name: '删除' })).toBeTruthy();
 });
 
-it('侧栏超过8个文件夹时默认紧凑显示已选胶囊，展开后可选全部并可取消归类', async () => {
+it('侧栏多文件夹与未归类切换统一走标题下胶囊浮层，保存写回最新归属', async () => {
   const directories = {
     revision: 1,
     nodes: Array.from({ length: 10 }, (_, index) => ({
@@ -342,29 +371,22 @@ it('侧栏超过8个文件夹时默认紧凑显示已选胶囊，展开后可选
       />
     </PromptLibraryContext.Provider>,
   );
-  // 默认只显已选胶囊，不平铺全部 10 个夹。
-  const selectedPill = screen.getByRole('button', { name: '分类2' });
-  expect(selectedPill.getAttribute('aria-pressed')).toBe('true');
+  // 默认标题下仅显示「分类2」和「未标记」两枚胶囊，正文无按钮墙。
+  const folderPill = screen.getByRole('button', { name: '分类2' });
+  expect(folderPill.closest('header')).toBeTruthy();
+  expect(screen.getByRole('button', { name: '未标记' }).closest('header')).toBeTruthy();
   expect(screen.queryByRole('button', { name: '分类1' })).toBeNull();
   expect(screen.queryByRole('button', { name: '分类10' })).toBeNull();
-  const expandBtn = screen.getByRole('button', { name: '选择文件夹' });
-  expect(expandBtn.getAttribute('aria-expanded')).toBe('false');
-  // 点击已选胶囊可直接取消归类并显示「未归类」。
-  fireEvent.click(selectedPill);
-  expect(screen.getByText('未归类')).toBeTruthy();
-  expect(screen.queryByRole('button', { name: '分类2' })).toBeNull();
-  // 展开后全部可选，且不出现重复的已选按钮。
-  fireEvent.click(screen.getByRole('button', { name: '选择文件夹' }));
-  expect(screen.getByRole('button', { name: '收起' }).getAttribute('aria-expanded')).toBe('true');
-  const folder10 = screen.getByRole('button', { name: '分类10' });
-  expect(folder10.getAttribute('aria-pressed')).toBe('false');
-  fireEvent.click(folder10);
-  expect(folder10.getAttribute('aria-pressed')).toBe('true');
-  // 收起后只展示新选中的胶囊。
-  fireEvent.click(screen.getByRole('button', { name: '收起' }));
-  expect(screen.queryByRole('button', { name: '分类1' })).toBeNull();
-  expect(screen.getByRole('button', { name: '分类10' }).getAttribute('aria-pressed')).toBe('true');
-  expect(screen.queryByText('未归类')).toBeNull();
+  // 打开文件夹浮层取消「分类2」并勾选「分类10」。
+  fireEvent.click(folderPill);
+  expect(await screen.findByRole('dialog', { name: '选择文件夹' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('checkbox', { name: '分类2' }));
+  fireEvent.keyDown(window, { key: 'Escape' });
+  const unclassifiedPill = screen.getByRole('button', { name: '未归类' });
+  fireEvent.click(unclassifiedPill);
+  fireEvent.click(await screen.findByRole('checkbox', { name: '分类10' }));
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(screen.getByRole('button', { name: '分类10' }).closest('header')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '保存' }));
   await waitFor(() => expect(save).toHaveBeenCalledOnce());
   expect(save.mock.calls[0][1]).toMatchObject({

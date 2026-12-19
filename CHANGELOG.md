@@ -1,4 +1,8 @@
 ## 2026-12-19
+- v1.289.28 提示词库详情面板将「文件夹 + 用途」改为标题下双胶囊浮层并常驻 AI 翻译按钮（`components/DetailPanel.tsx`、`components/PromptLibrary.tsx`、`components/TagAutocompleteTextarea.tsx`、`locales/messages.json`）：
+  - **标题下双胶囊浮层**：`DetailSidePanel` 头部改为自适应 `min-h-14` 且 `subInfo` 外层改用 `<div>` 合法容纳交互胶囊；`PromptLibrary` 侧栏模式彻底移除正文中的文件夹与用途按钮墙（弹窗模式保留原控件），在标题正下方展示「文件夹」与「用途」两枚可点击小胶囊，分别弹出 `AnchoredToolbarPopover`（`allowMobile`）支持树形多选文件夹与按来源显示/恢复默认的平铺用途选择，切条目自动收起并清理死代码。
+  - **翻译按钮常驻可见**：`TagAutocompleteTextarea` 开启 `collapsibleTranslations` 且存在非中日韩英文词条时，折叠条右侧始终显示翻译入口；缺失项或 AI 模式下可重译自由译文时主题色高亮可点，其余全部已译情况以淡灰禁用态常驻 `AI 翻译` 并提示「全部词条已有译文」，非折叠模式零变化。
+  - **多语补译**：`locales/messages.json` 补齐 `AI 翻译`、`全部词条已有译文`、`已单独指定：{0}`、`跟随文件夹：{0}` 四语译文。
 - v1.289.27 提示词库详情面板逐词翻译芯片默认收起，并在折叠条旁直达内置/AI 翻译入口（`components/TagAutocompleteTextarea.tsx`、`components/PromptLibrary.tsx`、`locales/messages.json`）：
   - **可选折叠模式**：`TagAutocompleteTextarea` 新增向后兼容 `collapsibleTranslations?: boolean`（默认 `false`，实验室等既有调用方零变化）；开启后空提示词不渲染空条，有词时默认收起逐词芯片并在顶部极轻单行头部展示 `Tag 翻译 · N` 折叠按钮，右侧直接放置翻译缺失项/AI 重译按钮与错误详情（底部工具栏不重复渲染），点击翻译或进入插改词状态自动展开。
   - **提示词库接入**：`PromptLibrary.tsx` 正面与负面提示词两处启用 `collapsibleTranslations` 并恢复开启 `allowAiTranslation`；补齐 `Tag 翻译` 四语译文。

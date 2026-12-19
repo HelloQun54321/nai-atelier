@@ -15,19 +15,21 @@ import {
   ChevronDown,
   Copy,
   FlaskConical,
+  Folder,
   ImagePlus,
   LoaderCircle,
   Pencil,
   Plus,
   RefreshCw,
   Save,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
 import type { ChainType, LocalGenItem, NAIParams, PromptChain } from '../types';
 import { t, useLanguage } from '../services/i18n';
-import { getExplicitEntryPurposes, readPromptPurposes, type PromptPurposeId } from '../services/promptPurposes.mjs';
-import { fragmentKindOf, promptLibraryEntryLabel } from '../services/promptLibraryEntries';
+import { getExplicitEntryPurposes, promptPurposeLabel, readPromptPurposes, type PromptPurposeId } from '../services/promptPurposes.mjs';
+import { fragmentKindOf } from '../services/promptLibraryEntries';
 import { flattenPromptLibraryDirectories, getPromptLibraryDirectoryPath, getPromptLibraryEntryDirectoryIds, inferPurposesFromDirectoryIds, resolveExplicitPurposesAfterDirectoryMove } from '../services/promptLibraryDirectories';
 import { PROMPT_LIBRARY_COVER_CHANGED } from '../services/promptLibraryCoverTemplate';
 import { collectedPromptText } from '../services/collectedPrompt';
@@ -38,6 +40,8 @@ import { PromptPurposePicker } from './PromptPurposePicker';
 import { useConfirmDialog } from './ConfirmDialog';
 import { IconButton, ToolbarButton } from './DesignSystem';
 import { ToolbarOverflowMenu } from './ToolbarOverflowMenu';
+import { AnchoredToolbarPopover } from './ToolbarPopover';
+import { DirectoryTreeChecklist } from './DirectoryTreeChecklist';
 import type { ToolbarOverflowItem } from './MobileUI';
 import { HistoryImagePicker } from './HistoryImagePicker';
 import { ImageLightbox } from './ImageLightbox';
@@ -222,18 +226,24 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
   const [editingTitle, setEditingTitle] = useState(false);
   const [showNegative, setShowNegative] = useState(() => Boolean(String(initialEntry.negativePrompt || '')));
   const [showNote, setShowNote] = useState(() => Boolean(initialEntry.description));
-  const [foldersExpanded, setFoldersExpanded] = useState(false);
+  const [openHeaderPopover, setOpenHeaderPopover] = useState<'folder' | 'purpose' | null>(null);
   // 仅老条目本身带有参考图时才展示兼容折叠块；避免编辑移除时突然消失。
   const [hasLegacyReferences] = useState(() => chainReferences(initialEntry).length > 0);
   const [picker, setPicker] = useState<'cover' | 'reference' | null>(null);
   const [viewer, setViewer] = useState<{ items: ViewerEntry[]; index: number } | null>(null);
 
   const nameBeforeEditRef = useRef(detail.name);
+  const folderPillRef = useRef<HTMLButtonElement | null>(null);
+  const purposePillRef = useRef<HTMLButtonElement | null>(null);
   const promptActionSlotRef = useRef<HTMLDivElement | null>(null);
   const negativeActionSlotRef = useRef<HTMLDivElement | null>(null);
   // 异步保存期间读取最新 chains，避免闭包过期。
   const chainsRef = useRef(chains);
   chainsRef.current = chains;
+
+  useEffect(() => {
+    setOpenHeaderPopover(null);
+  }, [detail.id]);
 
   const patchDetail = useCallback((patch: Partial<LibraryDraft>) => {
     setDetail(previous => ({ ...previous, ...patch }));
@@ -563,18 +573,13 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
 
   const flatDirectoryNodes = useMemo(() => {
     if (!directories?.nodes.length) return [];
-    const nameCounts = new Map<string, number>();
-    for (const node of directories.nodes) {
-      nameCounts.set(node.name, (nameCounts.get(node.name) || 0) + 1);
-    }
-    return flattenPromptLibraryDirectories(directories).map(node => {
-      const fullPath = getPromptLibraryDirectoryPath(directories, node.id).map(item => item.name).join(' / ');
-      const label = (node.depth > 0 || (nameCounts.get(node.name) || 0) > 1) ? fullPath : node.name;
-      return { id: node.id, label, fullPath };
-    });
+    return flattenPromptLibraryDirectories(directories).map(node => ({
+      id: node.id,
+      shortName: node.name,
+      fullPath: getPromptLibraryDirectoryPath(directories, node.id).map(item => item.name).join(' / '),
+    }));
   }, [directories]);
 
-  const compactFolders = flatDirectoryNodes.length > 8;
   const selectedDirectoryNodes = useMemo(
     () => flatDirectoryNodes.filter(node => detail.directoryIds.includes(node.id)),
     [detail.directoryIds, flatDirectoryNodes],
@@ -594,10 +599,31 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
   const inheritedPurposes = library?.directories
     ? readPromptPurposes(inferPurposesFromDirectoryIds(detail.directoryIds, library.directories))
     : [];
-  const purposeSourceLabel = detail.purposes.length
+  const effectivePurposes = detail.purposes.length ? detail.purposes : inheritedPurposes;
+  const hasExplicitPurposes = detail.purposes.length > 0;
+  const purposeSourceLabel = hasExplicitPurposes
     ? t('已单独指定')
     : inheritedPurposes.length
       ? t('跟随文件夹')
+      : t('未标记用途');
+  const folderPillText = selectedDirectoryNodes.length === 0
+    ? t('未归类')
+    : selectedDirectoryNodes.length === 1
+      ? selectedDirectoryNodes[0].shortName
+      : `${selectedDirectoryNodes[0].shortName} +${selectedDirectoryNodes.length - 1}`;
+  const folderPillTitle = selectedDirectoryNodes.length > 0
+    ? selectedDirectoryNodes.map(node => node.fullPath).join('、')
+    : t('未归类');
+  const purposePillText = effectivePurposes.length === 0
+    ? t('未标记')
+    : effectivePurposes.length === 1
+      ? t(promptPurposeLabel(effectivePurposes[0]))
+      : `${t(promptPurposeLabel(effectivePurposes[0]))} +${effectivePurposes.length - 1}`;
+  const effectivePurposeNames = effectivePurposes.map(id => t(promptPurposeLabel(id))).join('、');
+  const purposePillTitle = hasExplicitPurposes
+    ? t('已单独指定：{0}', [effectivePurposeNames])
+    : inheritedPurposes.length
+      ? t('跟随文件夹：{0}', [effectivePurposeNames])
       : t('未标记用途');
 
   const showReferencesCompat = hasLegacyReferences || detail.references.length > 0;
@@ -632,104 +658,19 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
     </div>
   );
 
-  const renderFolderChip = (node: { id: string; label: string; fullPath: string }) => {
-    const active = detail.directoryIds.includes(node.id);
-    return (
-      <button
-        key={node.id}
-        type="button"
-        aria-pressed={active}
-        title={node.fullPath}
-        disabled={savingDetail}
-        onClick={() => toggleDirectoryId(node.id)}
-        className={`mobile-touch rounded-lg border px-2.5 py-1.5 text-xs transition-colors disabled:opacity-50 ${active
-          ? 'border-indigo-400 bg-indigo-50 font-medium text-indigo-700 dark:border-indigo-500/70 dark:bg-indigo-950/60 dark:text-indigo-200'
-          : 'appearance-group border-gray-200 text-gray-600 hover:border-gray-300 dark:border-gray-700 dark:text-gray-300 dark:hover:border-gray-600'}`}
-      >
-        {node.label}
-      </button>
-    );
-  };
-
-  const folderSection = directories && directories.nodes.length > 0 && (
-    panel ? (
-      <div className="space-y-1.5">
-        {compactFolders ? (
-          foldersExpanded ? (
-            <>
-              <div className="flex items-center justify-between gap-2">
-                <span className={DETAIL_LABEL_CLASS}>{t('文件夹')}</span>
-                <button
-                  type="button"
-                  aria-expanded={true}
-                  disabled={savingDetail}
-                  onClick={() => setFoldersExpanded(false)}
-                  className="mobile-touch inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-xs text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700 disabled:opacity-50 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
-                >
-                  <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 rotate-180 transition-transform" />
-                  <span>{t('收起')}</span>
-                </button>
-              </div>
-              <div className="flex flex-wrap gap-1.5 rounded-xl border border-gray-200/80 bg-gray-50/40 p-2 dark:border-gray-800 dark:bg-gray-900/35">
-                {flatDirectoryNodes.map(renderFolderChip)}
-              </div>
-            </>
-          ) : (
-            <>
-              <span className={DETAIL_LABEL_CLASS}>{t('文件夹')}</span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {selectedDirectoryNodes.length > 0 ? selectedDirectoryNodes.map(node => (
-                  <button
-                    key={node.id}
-                    type="button"
-                    aria-pressed={true}
-                    title={node.fullPath}
-                    disabled={savingDetail}
-                    onClick={() => toggleDirectoryId(node.id)}
-                    className="mobile-touch inline-flex items-center gap-1 rounded-lg border border-indigo-400 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700 transition-colors hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-500/70 dark:bg-indigo-950/60 dark:text-indigo-200 dark:hover:bg-indigo-900/60"
-                  >
-                    <span>{node.label}</span>
-                    <X aria-hidden="true" className="h-3 w-3 opacity-70" />
-                  </button>
-                )) : (
-                  <span className="px-1 text-xs text-gray-400 dark:text-gray-500">{t('未归类')}</span>
-                )}
-                <button
-                  type="button"
-                  aria-expanded={false}
-                  disabled={savingDetail}
-                  onClick={() => setFoldersExpanded(true)}
-                  className="mobile-touch inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-xs text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700 disabled:opacity-50 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
-                >
-                  <Plus aria-hidden="true" className="h-3.5 w-3.5" />
-                  <span>{t('选择文件夹')}</span>
-                </button>
-              </div>
-            </>
-          )
-        ) : (
-          <>
-            <span className={DETAIL_LABEL_CLASS}>{t('文件夹')}</span>
-            <div className="flex flex-wrap gap-1.5">
-              {flatDirectoryNodes.map(renderFolderChip)}
-            </div>
-          </>
-        )}
-      </div>
-    ) : (
-      <PromptLibraryDirectoryPicker
-        state={directories}
-        selectedIds={detail.directoryIds}
-        onChange={nextIds => patchDetail({
-          directoryIds: nextIds,
-          purposes: resolveExplicitPurposesAfterDirectoryMove(detail.directoryIds, detail.purposes, directories),
-        })}
-        disabled={savingDetail}
-      />
-    )
+  const folderSection = !panel && directories && directories.nodes.length > 0 && (
+    <PromptLibraryDirectoryPicker
+      state={directories}
+      selectedIds={detail.directoryIds}
+      onChange={nextIds => patchDetail({
+        directoryIds: nextIds,
+        purposes: resolveExplicitPurposesAfterDirectoryMove(detail.directoryIds, detail.purposes, directories),
+      })}
+      disabled={savingDetail}
+    />
   );
 
-  const purposeSection = (
+  const purposeSection = !panel && (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
@@ -883,8 +824,6 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
     <fieldset disabled={savingDetail} className="min-w-0 space-y-4">
       {coverStage}
       {promptSection}
-      {folderSection}
-      {purposeSection}
       {auxiliaryTriggers}
       {negativeSection}
       {noteSection}
@@ -985,6 +924,40 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
         </IconButton>
       </div>
     );
+    const headerMetaPills = (
+      <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5">
+        {directories && directories.nodes.length > 0 && (
+          <button
+            ref={folderPillRef}
+            type="button"
+            disabled={savingDetail}
+            aria-expanded={openHeaderPopover === 'folder'}
+            aria-haspopup="dialog"
+            title={folderPillTitle}
+            onClick={() => setOpenHeaderPopover(current => (current === 'folder' ? null : 'folder'))}
+            className="inline-flex h-5 max-w-full items-center gap-1 rounded-full border border-gray-200/90 bg-gray-100/80 px-2 text-micro font-medium text-gray-600 transition-colors hover:border-gray-300 hover:bg-gray-100 hover:text-gray-800 disabled:opacity-50 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-300 dark:hover:border-gray-600 dark:hover:text-gray-100"
+          >
+            <Folder aria-hidden="true" className="h-3 w-3 shrink-0" />
+            <span className="truncate">{folderPillText}</span>
+          </button>
+        )}
+        <button
+          ref={purposePillRef}
+          type="button"
+          disabled={savingDetail}
+          aria-expanded={openHeaderPopover === 'purpose'}
+          aria-haspopup="dialog"
+          title={purposePillTitle}
+          onClick={() => setOpenHeaderPopover(current => (current === 'purpose' ? null : 'purpose'))}
+          className={`inline-flex h-5 max-w-full items-center gap-1 rounded-full border px-2 text-micro font-medium transition-colors disabled:opacity-50 ${hasExplicitPurposes
+            ? 'border-indigo-300/90 bg-indigo-50/80 text-indigo-700 hover:border-indigo-400 hover:bg-indigo-50 dark:border-indigo-500/60 dark:bg-indigo-950/50 dark:text-indigo-200 dark:hover:border-indigo-400/70'
+            : 'border-gray-200/90 bg-gray-100/80 text-gray-600 hover:border-gray-300 hover:bg-gray-100 hover:text-gray-800 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-300 dark:hover:border-gray-600 dark:hover:text-gray-100'}`}
+        >
+          <Tag aria-hidden="true" className="h-3 w-3 shrink-0" />
+          <span className="truncate">{purposePillText}</span>
+        </button>
+      </div>
+    );
     return (
       <>
         <DetailSidePanel
@@ -992,13 +965,67 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
           title={detail.name || initialEntry.name}
           titleNode={titleNode}
           sensitiveTitle
-          subInfo={draftDirty ? t('未保存') : promptLibraryEntryLabel(initialEntry, library?.directories)}
+          subInfo={headerMetaPills}
           onClose={() => void closeDetail()}
           onBack={() => void closeDetail()}
           headerActions={detailActions}
         >
           {detailBody}
         </DetailSidePanel>
+        {openHeaderPopover === 'folder' && directories && directories.nodes.length > 0 && (
+          <AnchoredToolbarPopover
+            anchorRef={folderPillRef}
+            title={t('选择文件夹')}
+            width={260}
+            compact
+            allowMobile
+            zIndex={2100}
+            onClose={() => setOpenHeaderPopover(null)}
+          >
+            <div className="max-h-[55dvh] overflow-y-auto overscroll-contain p-1">
+              <DirectoryTreeChecklist
+                nodes={directories.nodes}
+                selectedIds={detail.directoryIds}
+                onToggle={id => toggleDirectoryId(id)}
+                disabled={savingDetail}
+              />
+            </div>
+          </AnchoredToolbarPopover>
+        )}
+        {openHeaderPopover === 'purpose' && (
+          <AnchoredToolbarPopover
+            anchorRef={purposePillRef}
+            title={t('用途')}
+            width={300}
+            compact
+            allowMobile
+            zIndex={2100}
+            onClose={() => setOpenHeaderPopover(null)}
+          >
+            <div className="p-2">
+              <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-gray-100 pb-2 dark:border-gray-800">
+                <span className="text-xs font-medium text-gray-500 dark:text-gray-400">{purposeSourceLabel}</span>
+                {detail.purposes.length > 0 && library?.directories && (
+                  <button
+                    type="button"
+                    disabled={savingDetail}
+                    onClick={() => patchDetail({ purposes: [] })}
+                    className="mobile-touch shrink-0 text-xs font-semibold text-indigo-600 hover:underline disabled:opacity-40 dark:text-indigo-300"
+                  >
+                    {t('恢复默认')}
+                  </button>
+                )}
+              </div>
+              <PromptPurposePicker
+                flat
+                hideLabel
+                value={detail.purposes}
+                onChange={purposes => patchDetail({ purposes })}
+                disabled={savingDetail}
+              />
+            </div>
+          </AnchoredToolbarPopover>
+        )}
         {viewerModal}
         {historyPicker}
         {coverActions.settingsDialog}

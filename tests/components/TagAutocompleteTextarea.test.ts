@@ -2016,4 +2016,49 @@ describe('TagAutocompleteTextarea 多选 Tag 权重操作', () => {
       translate.mockRestore();
     }
   });
+
+  it('collapsibleTranslations 下全部英文词条已有译文时常驻淡灰禁用态 AI 翻译按钮，纯中文词条与非折叠模式不显示', async () => {
+    const lookup = vi.spyOn(tagTranslations, 'resolvePromptTranslations').mockImplementation(async tokens =>
+      tokens.map(token => ({ ...token, chinese: '杰作', source: 'dictionary' as const })),
+    );
+    try {
+      const { unmount } = render(React.createElement(TagAutocompleteTextarea, {
+        value: 'masterpiece',
+        onValueChange: vi.fn(),
+        showTranslations: true,
+        allowAiTranslation: true,
+        collapsibleTranslations: true,
+        'aria-label': 'Prompt',
+      }));
+      const disabledBtn = (await screen.findByRole('button', { name: 'AI 翻译' })) as HTMLButtonElement;
+      expect(disabledBtn.disabled).toBe(true);
+      expect(disabledBtn.getAttribute('title')).toBe('全部词条已有译文');
+      unmount();
+
+      const nativeView = render(React.createElement(TagAutocompleteTextarea, {
+        value: '银发, 红瞳',
+        onValueChange: vi.fn(),
+        showTranslations: true,
+        allowAiTranslation: true,
+        collapsibleTranslations: true,
+        'aria-label': 'Prompt',
+      }));
+      await screen.findByRole('button', { name: /Tag 翻译/ });
+      expect(screen.queryByRole('button', { name: 'AI 翻译' })).toBeNull();
+      nativeView.unmount();
+
+      render(React.createElement(TagAutocompleteTextarea, {
+        value: 'masterpiece',
+        onValueChange: vi.fn(),
+        showTranslations: true,
+        allowAiTranslation: true,
+        collapsibleTranslations: false,
+        'aria-label': 'Prompt',
+      }));
+      await screen.findByText('杰作');
+      expect(screen.queryByRole('button', { name: 'AI 翻译' })).toBeNull();
+    } finally {
+      lookup.mockRestore();
+    }
+  });
 });
