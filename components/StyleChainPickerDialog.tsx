@@ -336,15 +336,33 @@ const StyleChainPickerDialogContent: React.FC<StyleChainPickerDialogProps> = ({
   const visibleChains = useMemo(() => filteredChains.slice(0, visibleCount), [filteredChains, visibleCount]);
   // 严格跟随全局桌面/手机列数设置，仅在弹窗容器过窄时按 180px 最小卡宽收拢。
   const masonryColumns = useMasonryColumnCount(imageDisplay, undefined, scrollRef, 180, true);
+  const loadMoreLockRef = useRef(false);
+  const loadMore = useCallback(() => {
+    if (loadMoreLockRef.current) return;
+    loadMoreLockRef.current = true;
+    setVisibleCount(count => (count >= filteredChains.length ? count : Math.min(filteredChains.length, count + PICKER_BATCH_SIZE)));
+    requestAnimationFrame(() => { loadMoreLockRef.current = false; });
+  }, [filteredChains.length]);
 
   useGalleryLoadMore(
     scrollRef,
     loadSentinelRef,
     visibleCount < filteredChains.length,
-    () => setVisibleCount(count => count + PICKER_BATCH_SIZE),
+    loadMore,
     '600px 0px',
     visibleCount,
   );
+
+  // 首屏高度不足以产生滚动条时自动续载下一批（防止高屏/少列下卡在按钮）。
+  useEffect(() => {
+    if (visibleCount >= filteredChains.length) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    const timer = window.setTimeout(() => {
+      if (el.scrollHeight - el.scrollTop - el.clientHeight < 400) loadMore();
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [visibleCount, filteredChains.length, masonryColumns, loadMore]);
 
   const estimateCardHeight = useCallback(
     (chain: PromptChain, columnWidth: number) => {
@@ -503,7 +521,7 @@ const StyleChainPickerDialogContent: React.FC<StyleChainPickerDialogProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={t(title)}
-          className="appearance-panel ui-modal-enter flex h-[min(90dvh,880px)] w-full max-w-[min(96vw,1440px)] flex-col overflow-hidden rounded-t-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-700 dark:bg-gray-900 sm:rounded-2xl"
+          className="appearance-panel ui-modal-enter flex h-[min(86dvh,780px)] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-700 dark:bg-gray-900 sm:rounded-2xl"
           onMouseDown={event => event.stopPropagation()}
         >
           {/* 顶栏 */}
@@ -671,14 +689,22 @@ const StyleChainPickerDialogContent: React.FC<StyleChainPickerDialogProps> = ({
               selectedId={selectedFolder}
               onSelect={id => setSelectedFolder(id)}
               expanded={foldersExpanded}
-              widthClassName="md:w-64"
+              widthClassName="md:w-56"
               preferenceKey="nai-style-chain-picker-folder-branches"
               counts={folderCounts.counts}
               totalCount={folderCounts.total}
               unclassifiedCount={folderCounts.unclassified}
               onRequestClose={() => setFoldersExpanded(false)}
             />
-            <div ref={scrollRef} className="workspace-scroll-viewport min-h-0 min-w-0 flex-1 overflow-y-auto p-3 md:p-4">
+            <div
+              ref={scrollRef}
+              onScroll={event => {
+                if (visibleCount >= filteredChains.length) return;
+                const el = event.currentTarget;
+                if (el.scrollHeight - el.scrollTop - el.clientHeight < 600) loadMore();
+              }}
+              className="workspace-scroll-viewport min-h-0 min-w-0 flex-1 overflow-y-auto p-3 md:p-4"
+            >
               {styleChains.length === 0 ? (
                 <EmptyState
                   className="min-h-60"

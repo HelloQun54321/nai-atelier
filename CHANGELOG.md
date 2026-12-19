@@ -1,4 +1,7 @@
 ## 2026-12-19
+- v1.289.44 修复风格串选择弹窗触底自动续载并恢复原弹窗尺寸（`components/StyleChainPickerDialog.tsx`）：
+  - 恢复弹窗宽度为原本的 `max-w-4xl` 与 `h-[min(86dvh,780px)]`（左侧抽屉 `md:w-56`），不再私自放大弹窗。
+  - 参照 `StyleRollArtistDialog` 在滚动容器上直接挂 `onScroll` 距底 `< 600px` 续载（叠加首屏不足滚动自动补齐），不再单一依赖 `IntersectionObserver` 导致卡在「加载更多」。
 - v1.289.43 修复风格串选择弹窗打开时无法自动加载、瀑布流测宽错位与左侧计数被截断（`components/StyleChainPickerDialog.tsx`）：
   - 将弹窗内容拆为仅在 `open` 时挂载的子组件，确保 `useGalleryLoadMore`、`useMasonryColumnCount` 与 `ShortestColumnMasonry` 首帧即绑定真实滚动容器（彻底修复自动加载与列尾/虚拟窗口错位）。
   - 弹窗宽度扩展为 `max-w-[min(96vw,1440px)]` 并按真实容器宽度拟合全局列数设置；左侧文件夹抽屉加宽至 `md:w-64` 并添加 `!mt-0` 防止继承外层顶栏避让高度或截断 4 位计数。
