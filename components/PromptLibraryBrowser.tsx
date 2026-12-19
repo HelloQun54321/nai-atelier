@@ -9,7 +9,7 @@ import {
 } from '../services/promptPurposes.mjs';
 import React, { useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Copy, CopyPlus, FlaskConical, Folder, FolderCog, Heart, Image as ImageIcon, ImageOff, ImagePlus, Library, ListChecks, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Check, Copy, CopyPlus, FlaskConical, Folder, FolderCog, Heart, Image as ImageIcon, ImageOff, ImagePlus, Library, ListChecks, Pencil, Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
 import type { LocalGenItem, PromptChain } from '../types';
 import { t, useLanguage } from '../services/i18n';
 import { getPromptCardBadges, getPromptCombinationInfo, getPromptEntryCopyText, isPromptLibraryCharacterProjection, promptLibraryEntryLabel } from '../services/promptLibraryEntries';
@@ -40,7 +40,7 @@ import { PromptLibraryUnifiedNavigation } from './PromptLibraryUnifiedNavigation
 import { usePromptLibraryFavorites } from './usePromptLibraryFavorites';
 import { usePromptLibraryCoverActions } from './usePromptLibraryCoverActions';
 import type { PromptLibraryCoverGeneration } from '../services/promptLibraryCoverGeneration';
-import { promptLibraryCoverContent } from '../services/promptLibraryCoverTemplate';
+import { promptLibraryCoverContent, readLocalCoverImageFile } from '../services/promptLibraryCoverTemplate';
 import { fetchPromptLibraryUsageSummary } from '../services/promptLibraryUsage';
 import { useConfirmDialog } from './ConfirmDialog';
 import {
@@ -949,6 +949,26 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
     }
   };
 
+  const uploadCoverInputRef = useRef<HTMLInputElement>(null);
+  const uploadCoverChainRef = useRef<PromptChain | null>(null);
+  const [uploadingDetailCover, setUploadingDetailCover] = useState(false);
+
+  const handleUploadDetailCoverFile = async (file: File | undefined) => {
+    const target = uploadCoverChainRef.current;
+    uploadCoverChainRef.current = null;
+    if (!file || !target || !onSelectCoverFromHistory || uploadingDetailCover) return;
+    setUploadingDetailCover(true);
+    try {
+      const dataUrl = await readLocalCoverImageFile(file);
+      await onSelectCoverFromHistory(target, dataUrl);
+      notify(t('已更新封面'));
+    } catch (cause) {
+      notify(t('更新封面失败：{0}', [cause instanceof Error ? cause.message : String(cause)]), 'error');
+    } finally {
+      setUploadingDetailCover(false);
+    }
+  };
+
   const handleClearDetailCover = async (chain: PromptChain) => {
     if (!onClearCover || clearingDetailCover || !chain.previewImage) return;
     if (!await confirmAction({
@@ -1015,6 +1035,14 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
           onClick: () => coverActions.requestCover(selected.chain, Boolean(selected.chain.previewImage)),
         },
         ...(onSelectCoverFromHistory && !isPromptLibraryCharacterProjection(selected.chain) ? [{
+          label: '上传本地图片',
+          icon: <Upload />,
+          disabled: uploadingDetailCover,
+          onClick: () => {
+            uploadCoverChainRef.current = selected.chain;
+            uploadCoverInputRef.current?.click();
+          },
+        }, {
           label: '从历史选图',
           icon: <ImageIcon />,
           onClick: () => setHistoryCoverChain(selected.chain),
@@ -1605,22 +1633,36 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
       </ImagePreviewPortal>
     )}
     {onSelectCoverFromHistory && (
-      <HistoryImagePicker
-        zIndex={2200}
-        allowImportParams={false}
-        open={historyCoverChain !== null}
-        onClose={() => setHistoryCoverChain(null)}
-        scopeChainId={historyCoverChain?.id || null}
-        onSelect={(item: LocalGenItem) => {
-          const target = historyCoverChain;
-          setHistoryCoverChain(null);
-          if (!target) return;
-          void onSelectCoverFromHistory(target, promptLibraryHistoryImageUrl(item.id)).then(
-            () => notify(t('已更新封面')),
-            cause => notify(t('更新封面失败：{0}', [cause instanceof Error ? cause.message : String(cause)]), 'error'),
-          );
-        }}
-      />
+      <>
+        <input
+          ref={uploadCoverInputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          aria-label={t('上传本地图片')}
+          className="hidden"
+          onChange={event => {
+            const file = event.target.files?.[0];
+            event.currentTarget.value = '';
+            void handleUploadDetailCoverFile(file);
+          }}
+        />
+        <HistoryImagePicker
+          zIndex={2200}
+          allowImportParams={false}
+          open={historyCoverChain !== null}
+          onClose={() => setHistoryCoverChain(null)}
+          scopeChainId={historyCoverChain?.id || null}
+          onSelect={(item: LocalGenItem) => {
+            const target = historyCoverChain;
+            setHistoryCoverChain(null);
+            if (!target) return;
+            void onSelectCoverFromHistory(target, promptLibraryHistoryImageUrl(item.id)).then(
+              () => notify(t('已更新封面')),
+              cause => notify(t('更新封面失败：{0}', [cause instanceof Error ? cause.message : String(cause)]), 'error'),
+            );
+          }}
+        />
+      </>
     )}
     {batchDirOpen && (
       <LibraryDialog title="设置文件夹" busy={bulkBusy} onClose={() => { if (!bulkBusy) setBatchDirOpen(false); }}>

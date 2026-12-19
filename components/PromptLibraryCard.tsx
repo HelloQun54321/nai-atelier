@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Copy, Folder, Image as ImageIcon, LoaderCircle, Trash2 } from 'lucide-react';
+import { Check, Copy, Folder, LoaderCircle, Trash2 } from 'lucide-react';
 import type { PromptChain } from '../types';
 import { t } from '../services/i18n';
 import { getCustomChainTags } from '../services/chainTags';
@@ -14,14 +14,11 @@ import { CardBookmarkActionButton } from './ReadingBookmarkButton';
 import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
 import { useGalleryLoadMore } from './useGalleryLoadMore';
 import { useImageRatios } from './useImageRatios';
-import { useConfirmDialog } from './ConfirmDialog';
 import { PromptLibraryCoverGenerateButton, PromptLibraryCoverGenerationStatus } from './usePromptLibraryCoverActions';
 import { promptLibraryCoverGenerationBusy, type PromptLibraryCoverGeneration } from '../services/promptLibraryCoverGeneration';
 
 /** 统一采用全站 data-badge-tone 中性胶囊 + 语义彩点/图标，文件夹走带 Folder 图标的中性胶囊。 */
 const CARD_BADGE_BASE_CLASS = 'gallery-card-badge inline-flex min-w-0 max-w-28 items-center gap-1 rounded-full border';
-
-const stopActionEvent = (event: React.SyntheticEvent) => { event.stopPropagation(); };
 
 /**
  * 提示词库混合形态卡片：
@@ -55,7 +52,7 @@ export const PromptLibraryCard = React.memo(function PromptLibraryCard({
   onDragStart,
   onOpen,
   onDelete,
-  onClearCover,
+  onClearCover: _onClearCover,
   actions,
   mediaInfo,
   notify,
@@ -101,10 +98,7 @@ export const PromptLibraryCard = React.memo(function PromptLibraryCard({
   onManageCoverGeneration?: (chainId: string, action: 'approve' | 'resume') => Promise<void>;
 }) {
   const frosted = useGalleryFrostedCaption();
-  const confirm = useConfirmDialog();
-  const clearLock = useRef(false);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [clearing, setClearing] = useState(false);
   const [copied, setCopied] = useState(false);
   const [imageRatio, setImageRatio] = useState<{ src: string; value: number }>();
 
@@ -118,7 +112,6 @@ export const PromptLibraryCard = React.memo(function PromptLibraryCard({
     || coverGeneration?.previewImage;
   const imageSrc = streamingPreview || chain.previewImage;
   const ratio = imageRatio && imageRatio.src === imageSrc ? imageRatio.value : 2 / 3;
-  const showClearCover = Boolean(!selecting && onClearCover && chain.previewImage && coverGeneration?.phase !== 'save_failed' && coverGeneration?.phase !== 'saving');
   const effectiveCopyText = copyText ?? (chain.basePrompt || '').trim();
   const activeHighlight = selecting ? checked : selected;
   const coverStatusVisible = Boolean(
@@ -145,28 +138,6 @@ export const PromptLibraryCard = React.memo(function PromptLibraryCard({
       notify(t('已复制提示词'));
     } catch {
       notify(t('复制失败，请手动选择文本'), 'error');
-    }
-  };
-
-  const clearCover = async () => {
-    if (!onClearCover || clearLock.current || !chain.previewImage) return;
-    clearLock.current = true;
-    try {
-      if (!await confirm({
-        title: t('删除这张封面？'),
-        message: t('只清除条目封面，历史、收藏和原图保留。'),
-        confirmLabel: t('删除当前封面'),
-        tone: 'danger',
-        rememberKey: 'prompt-library-cover.delete',
-      })) return;
-      setClearing(true);
-      await onClearCover();
-      notify(t('已清除封面'));
-    } catch (cause) {
-      notify(t('清除封面失败：{0}', [cause instanceof Error ? cause.message : String(cause)]), 'error');
-    } finally {
-      clearLock.current = false;
-      setClearing(false);
     }
   };
 
@@ -283,35 +254,6 @@ export const PromptLibraryCard = React.memo(function PromptLibraryCard({
                 className={`${IMAGE_CARD_ACTION_CLASS} ${IMAGE_CARD_ACTION_TONE.delete} inline-flex items-center justify-center disabled:opacity-50`}
               >
                 {busy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-              </button>
-            </div>
-          )}
-          {showClearCover && (
-            <div
-              data-card-action
-              data-image-action-left
-              className={`absolute left-2 z-20 ${onDelete ? 'top-14 md:top-11' : 'top-2'}`}
-              onClick={stopActionEvent}
-              onPointerDown={stopActionEvent}
-              onKeyDown={stopActionEvent}
-            >
-              <button
-                type="button"
-                aria-label={t('删除当前封面')}
-                title={t('删除当前封面')}
-                aria-busy={clearing}
-                disabled={busy || coverBusy || clearing || deleteDisabled}
-                onClick={() => void clearCover()}
-                className={`${IMAGE_CARD_ACTION_CLASS} hover-reveal-md flex items-center justify-center disabled:cursor-wait disabled:opacity-50`}
-              >
-                {clearing ? (
-                  <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <span className="relative" aria-hidden="true">
-                    <ImageIcon className="h-4 w-4" />
-                    <Trash2 className="appearance-contrast absolute -bottom-1.5 -right-1.5 h-3 w-3 rounded-full bg-gray-900 p-px" />
-                  </span>
-                )}
               </button>
             </div>
           )}

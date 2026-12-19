@@ -245,6 +245,36 @@ const renderTemplateWithoutCharacter = (templatePrompt: string, insertion: strin
     .replace('{content}', () => cleanPromptText(insertion)),
 );
 
+export const COVER_UPLOAD_MAX_BYTES = 20 * 1024 * 1024;
+const COVER_UPLOAD_MIME = /^image\/(png|jpe?g|webp)$/i;
+const COVER_UPLOAD_EXT = /\.(png|jpe?g|webp)$/i;
+
+/** 读取本地图片为 Worker 可直接入库转存的 Data URL（PNG / JPEG / WebP，≤ 20 MB）。 */
+export async function readLocalCoverImageFile(file: File): Promise<string> {
+  const mimeMatch = COVER_UPLOAD_MIME.exec(file.type || '');
+  const extMatch = COVER_UPLOAD_EXT.exec(file.name || '');
+  if (!mimeMatch && !extMatch) {
+    throw new Error('仅支持 PNG、JPEG、WebP 图片作为封面');
+  }
+  if (file.size > COVER_UPLOAD_MAX_BYTES) {
+    throw new Error('封面图片不能超过 20 MB');
+  }
+  const raw = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('读取本地图片失败，请重试'));
+    reader.readAsDataURL(file);
+  });
+  if (/^data:image\/(?:png|jpe?g|webp);base64,.+/i.test(raw)) return raw;
+  const base64Index = raw.indexOf(';base64,');
+  if (base64Index > 0) {
+    const rawExt = (mimeMatch?.[1] || extMatch?.[1] || 'png').toLowerCase();
+    const normalizedMime = rawExt === 'jpg' ? 'image/jpeg' : `image/${rawExt}`;
+    return `data:${normalizedMime}${raw.slice(base64Index)}`;
+  }
+  throw new Error('无法解析所选图片，请换一张 PNG、JPEG 或 WebP 图片');
+}
+
 /**
  * 按条目用途编译封面生成请求（公共正向 + 独立深拷贝的 NAIParams 与原生角色槽）。
  * 关闭 autoAdaptByPurpose 时严格回退旧模板行为；开启（缺省）时自动适配底板与主角/多人搭档。

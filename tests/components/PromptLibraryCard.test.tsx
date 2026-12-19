@@ -84,31 +84,11 @@ it('保存按钮具有独立语义，使用操作继续采用主题色', () => {
   expect(screen.getByRole('button', { name: '使用' }).getAttribute('data-tone')).toBe('primary');
 });
 
-it('有封面时在删除下方提供清除封面，无封面或未接线不显示', async () => {
+it('有封面卡片左上角仅保留删除整条，不再堆叠删除封面按钮防误触', () => {
   const clear = vi.fn(async () => {});
-  const notify = vi.fn();
-  const view = render(<PromptLibraryCard chain={chain} onOpen={vi.fn()} onDelete={vi.fn()} onClearCover={clear} notify={notify} />);
-  const button = screen.getByRole('button', { name: '删除当前封面' });
-  expect(button.closest('[data-image-action-left]')?.className).toMatch(/top-14|md:top-11/);
-  fireEvent.click(button);
-  await act(async () => { await Promise.resolve(); });
-  expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ rememberKey: 'prompt-library-cover.delete', tone: 'danger' }));
-  expect(clear).toHaveBeenCalledOnce();
-  expect(notify).toHaveBeenCalledWith('已清除封面');
-  view.rerender(<PromptLibraryCard chain={{ ...chain, previewImage: undefined }} onOpen={vi.fn()} onDelete={vi.fn()} onClearCover={clear} notify={vi.fn()} />);
+  render(<PromptLibraryCard chain={chain} onOpen={vi.fn()} onDelete={vi.fn()} onClearCover={clear} notify={vi.fn()} />);
+  expect(screen.getByRole('button', { name: '删除「柔光」' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: '删除当前封面' })).toBeNull();
-  cleanup();
-  render(<PromptLibraryCard chain={chain} onOpen={vi.fn()} onDelete={vi.fn()} notify={vi.fn()} />);
-  expect(screen.queryByRole('button', { name: '删除当前封面' })).toBeNull();
-});
-
-it('取消清除封面确认时不写回', async () => {
-  confirm.mockResolvedValueOnce(false);
-  const clear = vi.fn(async () => {});
-  render(<PromptLibraryCard chain={chain} onOpen={vi.fn()} onClearCover={clear} notify={vi.fn()} />);
-  fireEvent.click(screen.getByRole('button', { name: '删除当前封面' }));
-  await act(async () => { await Promise.resolve(); });
-  expect(clear).not.toHaveBeenCalled();
 });
 
 it('徽章统一使用 data-badge-tone 中性胶囊，purposeStatus 仅在异常时展示微点', () => {

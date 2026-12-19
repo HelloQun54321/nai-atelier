@@ -16,6 +16,8 @@ import {
   Copy,
   FlaskConical,
   Folder,
+  Image as ImageIcon,
+  ImageOff,
   ImagePlus,
   LoaderCircle,
   Pencil,
@@ -24,6 +26,7 @@ import {
   Save,
   Tag,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import type { ChainType, LocalGenItem, NAIParams, PromptChain } from '../types';
@@ -31,7 +34,7 @@ import { t, useLanguage } from '../services/i18n';
 import { getExplicitEntryPurposes, promptPurposeLabel, readPromptPurposes, type PromptPurposeId } from '../services/promptPurposes.mjs';
 import { fragmentKindOf } from '../services/promptLibraryEntries';
 import { flattenPromptLibraryDirectories, getPromptLibraryDirectoryPath, getPromptLibraryEntryDirectoryIds, inferPurposesFromDirectoryIds, resolveExplicitPurposesAfterDirectoryMove } from '../services/promptLibraryDirectories';
-import { PROMPT_LIBRARY_COVER_CHANGED } from '../services/promptLibraryCoverTemplate';
+import { PROMPT_LIBRARY_COVER_CHANGED, readLocalCoverImageFile } from '../services/promptLibraryCoverTemplate';
 import { collectedPromptText } from '../services/collectedPrompt';
 import { PROMPT_LIBRARY_KINDS, type PromptLibraryKindConfig } from './promptLibraryConfig';
 import { ImageShareOverlay } from './ImageShareActions';
@@ -422,8 +425,19 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
   };
 
   const coverBusy = coverActions.isBusy(detail.id);
+  const coverFileInputRef = useRef<HTMLInputElement>(null);
   const triggerCoverGenerate = (regenerate = false) => {
     coverActions.requestCover(buildDraftChain(), regenerate);
+  };
+  const handleLocalCoverUpload = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const dataUrl = await readLocalCoverImageFile(file);
+      patchDetail({ cover: dataUrl, coverChanged: true });
+      notify(t('已选择封面，点「保存」后生效'));
+    } catch (cause) {
+      notify(t(cause instanceof Error ? cause.message : '读取本地图片失败，请重试'), 'error');
+    }
   };
 
   const panelOverflowItems: ToolbarOverflowItem[] = [
@@ -434,14 +448,20 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
       onClick: () => triggerCoverGenerate(Boolean(detail.cover)),
     },
     {
+      label: '上传本地图片',
+      icon: <Upload />,
+      disabled: savingDetail,
+      onClick: () => coverFileInputRef.current?.click(),
+    },
+    {
       label: '从历史选图',
-      icon: <ImagePlus />,
+      icon: <ImageIcon />,
       disabled: savingDetail,
       onClick: () => setPicker('cover'),
     },
     ...(detail.cover ? [{
       label: '清除封面',
-      icon: <X />,
+      icon: <ImageOff />,
       disabled: savingDetail,
       onClick: () => patchDetail({ cover: '', coverChanged: true }),
     }] : []),
@@ -551,8 +571,11 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
             <ToolbarButton disabled={coverBusy || !detail.prompt.trim()} onClick={() => triggerCoverGenerate(true)} className="mobile-touch flex-1">
               <RefreshCw /><span>{t('重新生成封面')}</span>
             </ToolbarButton>
-            <ToolbarButton onClick={() => setPicker('cover')} className="mobile-touch flex-1"><ImagePlus /><span>{t('从历史选图')}</span></ToolbarButton>
-            <ToolbarButton onClick={() => patchDetail({ cover: '', coverChanged: true })} aria-label={t('清除')} title={t('清除')} className="mobile-touch !px-2.5"><X /></ToolbarButton>
+            <ToolbarButton disabled={savingDetail} onClick={() => coverFileInputRef.current?.click()} className="mobile-touch flex-1">
+              <Upload /><span>{t('上传本地图片')}</span>
+            </ToolbarButton>
+            <ToolbarButton onClick={() => setPicker('cover')} className="mobile-touch flex-1"><ImageIcon /><span>{t('从历史选图')}</span></ToolbarButton>
+            <ToolbarButton onClick={() => patchDetail({ cover: '', coverChanged: true })} aria-label={t('清除封面')} title={t('清除封面')} className="mobile-touch !px-2.5"><ImageOff /></ToolbarButton>
           </div>
         </>
       ) : (
@@ -561,6 +584,9 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
           <div className="flex flex-wrap items-center gap-1.5">
             <ToolbarButton disabled={coverBusy || !detail.prompt.trim()} onClick={() => triggerCoverGenerate(false)} className="mobile-touch">
               <ImagePlus /><span>{t('生成封面')}</span>
+            </ToolbarButton>
+            <ToolbarButton disabled={savingDetail} onClick={() => coverFileInputRef.current?.click()} className="mobile-touch">
+              <Upload /><span>{t('上传本地图片')}</span>
             </ToolbarButton>
             <ToolbarButton onClick={() => setPicker('cover')} className="mobile-touch">
               <span>{t('从历史选图')}</span>
@@ -871,14 +897,28 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
   ) : null;
 
   const historyPicker = (
-    <HistoryImagePicker
-      zIndex={2200}
-      allowImportParams={false}
-      open={picker !== null}
-      onClose={() => setPicker(null)}
-      onSelect={handleHistorySelect}
-      scopeChainId={picker === 'cover' ? detail.id : null}
-    />
+    <>
+      <input
+        ref={coverFileInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        aria-label={t('上传本地图片')}
+        className="hidden"
+        onChange={event => {
+          const file = event.target.files?.[0];
+          event.currentTarget.value = '';
+          void handleLocalCoverUpload(file);
+        }}
+      />
+      <HistoryImagePicker
+        zIndex={2200}
+        allowImportParams={false}
+        open={picker !== null}
+        onClose={() => setPicker(null)}
+        onSelect={handleHistorySelect}
+        scopeChainId={picker === 'cover' ? detail.id : null}
+      />
+    </>
   );
 
   if (panel) {

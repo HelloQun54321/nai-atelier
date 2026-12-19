@@ -48845,6 +48845,31 @@
     "テンプレート集を閉じる",
     "템플릿 갤러리 닫기"
   ],
+  "上传本地图片": [
+    "上傳本地圖片",
+    "Upload local image",
+    "ローカル画像をアップロード"
+  ],
+  "仅支持 PNG、JPEG、WebP 图片作为封面": [
+    "僅支援 PNG、JPEG、WebP 圖片作為封面",
+    "Only PNG, JPEG, and WebP images can be used as covers",
+    "カバーには PNG・JPEG・WebP 画像のみ使用できます"
+  ],
+  "封面图片不能超过 20 MB": [
+    "封面圖片不能超過 20 MB",
+    "Cover image must be 20 MB or smaller",
+    "カバー画像は 20 MB 以下にしてください"
+  ],
+  "读取本地图片失败，请重试": [
+    "讀取本地圖片失敗，請重試",
+    "Failed to read local image, please try again",
+    "ローカル画像の読み込みに失敗しました。再試行してください"
+  ],
+  "无法解析所选图片，请换一张 PNG、JPEG 或 WebP 图片": [
+    "無法解析所選圖片，請換一張 PNG、JPEG 或 WebP 圖片",
+    "Could not parse the selected image; please choose a PNG, JPEG, or WebP image",
+    "選択した画像を解析できません。別の PNG・JPEG・WebP 画像をお選びください"
+  ],
   "上传本地图片填入": [
     "上傳本地圖片填入",
     "Upload local image",
