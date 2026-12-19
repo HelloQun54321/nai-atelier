@@ -1,4 +1,7 @@
 ## 2026-12-19
+- v1.289.26 移除提示词库详情面板中重复的「中英对照」输入框并紧凑化清空按钮布局（`components/PromptLibrary.tsx`）：
+  - **移除重复「中英对照」框**：`panel` 与 `dialog` 两种模式不再渲染 `legacyBilingualSection` 折叠区与输入框，同时清理 `LibraryDraft` / `draftDirty` 中的 `bilingual` 及死代码；保存时仍通过 `...libraryMeta(base)` 无损保留历史 `_promptLibrary.bilingual`。
+  - **清空按钮并入标题行**：为「提示词」与「负面提示词」区块挂载 `clearActionSlotRef`，将 `TagAutocompleteTextarea` 清空按钮并入标题同一行，省去多余空白行。
 - v1.289.25 修复提示词库侧栏详情面板封面图与多文件夹列表展示（`components/PromptLibrary.tsx`）：
   - **封面图渲染修复**：详情封面 `coverStage` 的背景与前景 `<SmartImage>` 补齐 `eager`，前景容器改为 `absolute inset-0 z-[1] h-full w-full overflow-hidden`，消除 `aspect-[4/3]` 按钮内前景高度塌陷显示空白底色的问题。
   - **多文件夹紧凑展示**：侧栏文件夹数 `≤ 8` 时保持平铺一步切换；`> 8` 时默认单行仅展示已选文件夹胶囊（点击或点 `×` 取消，空选显示「未归类」）与「选择文件夹」展开按钮，展开后无重复展示全部文件夹且可随时收起。

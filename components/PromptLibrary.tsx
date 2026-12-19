@@ -4,7 +4,7 @@
  * 存储约定（与数据层一致，改动前先读 AGENTS.md 的数据边界说明）：
  *   - 条目本体仍是 PromptChain
  *   - 纯英文提示词 → basePrompt
- *   - 中英对照 → params._promptLibrary.bilingual
+ *   - 旧版中英对照 → params._promptLibrary.bilingual（界面已移除重复输入框，保存时原样保留）
  *   - 参考图 → params._promptLibrary.references（[{ id, url, prompt }]）
  *   - 封面 → previewImage，直接写 /api/local-history/<id>/image，由 Worker 转成独立资产
  *
@@ -84,8 +84,6 @@ const libraryMeta = (chain?: PromptChain | null): PromptLibraryMeta => {
 
 const chainPrompt = (chain?: PromptChain | null): string => String(chain?.basePrompt || '');
 
-const chainBilingual = (chain?: PromptChain | null): string => String(libraryMeta(chain).bilingual || '');
-
 const chainReferences = (chain?: PromptChain | null): PromptLibraryReference[] => {
   const list = libraryMeta(chain).references;
   if (!Array.isArray(list)) return [];
@@ -105,7 +103,6 @@ interface LibraryDraft {
   id: string;
   name: string;
   prompt: string;
-  bilingual: string;
   negativePrompt: string;
   cover: string;
   /** 只有真正动过封面才写 previewImage，避免无谓地把旧值再写回去。 */
@@ -214,7 +211,6 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
     directoryIds: library?.directories ? getPromptLibraryEntryDirectoryIds(chain, library.directories) : [],
     name: String(chain.name || ''),
     prompt: collectedPromptText(chain) ?? chainPrompt(chain),
-    bilingual: chainBilingual(chain),
     negativePrompt: String(chain.negativePrompt || ''),
     cover: String(chain.previewImage || ''),
     coverChanged: false,
@@ -227,13 +223,14 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
   const [showNegative, setShowNegative] = useState(() => Boolean(String(initialEntry.negativePrompt || '')));
   const [showNote, setShowNote] = useState(() => Boolean(initialEntry.description));
   const [foldersExpanded, setFoldersExpanded] = useState(false);
-  // 仅老条目本身带有中英对照或参考图时才展示只读/兼容编辑折叠块；避免编辑退格时突然消失。
-  const [hasLegacyBilingual] = useState(() => Boolean(chainBilingual(initialEntry).trim()));
+  // 仅老条目本身带有参考图时才展示兼容折叠块；避免编辑移除时突然消失。
   const [hasLegacyReferences] = useState(() => chainReferences(initialEntry).length > 0);
   const [picker, setPicker] = useState<'cover' | 'reference' | null>(null);
   const [viewer, setViewer] = useState<{ items: ViewerEntry[]; index: number } | null>(null);
 
   const nameBeforeEditRef = useRef(detail.name);
+  const promptActionSlotRef = useRef<HTMLDivElement | null>(null);
+  const negativeActionSlotRef = useRef<HTMLDivElement | null>(null);
   // 异步保存期间读取最新 chains，避免闭包过期。
   const chainsRef = useRef(chains);
   chainsRef.current = chains;
@@ -263,7 +260,6 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
       || !sameIds(detail.purposes, getExplicitEntryPurposes(base))
       || detail.description !== (base.description || '')
       || detail.prompt !== (collectedPromptText(base) ?? chainPrompt(base))
-      || detail.bilingual !== chainBilingual(base)
       || detail.negativePrompt !== String(base.negativePrompt || '')
       || !sameIds(detail.references.map(row => row.id), chainReferences(base).map(row => row.id));
   }, [chains, detail, directories, initialEntry]);
@@ -300,7 +296,6 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
         ...(directories ? { _promptLibraryDirectoryIds: detail.directoryIds } : {}),
         _promptLibrary: {
           ...libraryMeta(base),
-          bilingual: detail.bilingual,
           references: detail.references.map(row => ({ id: row.id, url: row.url, prompt: row.prompt })),
         },
       };
@@ -605,17 +600,20 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
       ? t('跟随文件夹')
       : t('未标记用途');
 
-  const showBilingualCompat = hasLegacyBilingual || Boolean(detail.bilingual.trim());
   const showReferencesCompat = hasLegacyReferences || detail.references.length > 0;
   const negativeVisible = showNegative || Boolean(detail.negativePrompt);
   const noteVisible = showNote || Boolean(detail.description);
 
   const promptSection = (
     <div>
-      <span className={DETAIL_LABEL_CLASS}>{t('提示词')}</span>
+      <div className="flex items-center justify-between gap-2">
+        <span className={DETAIL_LABEL_CLASS}>{t('提示词')}</span>
+        <div ref={promptActionSlotRef} className="flex items-center gap-1" />
+      </div>
       <TagAutocompleteTextarea
         value={detail.prompt}
         onValueChange={prompt => patchDetail({ prompt })}
+        clearActionSlotRef={promptActionSlotRef}
         tagAssistEnabled={tagAssistEnabled}
         showTranslations
         allowAiTranslation={false}
@@ -787,20 +785,24 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
     <div>
       <div className="flex items-center justify-between gap-2">
         <span className={DETAIL_LABEL_CLASS}>{t('负面提示词')}</span>
-        {!detail.negativePrompt && (
-          <button
-            type="button"
-            onClick={() => setShowNegative(false)}
-            aria-label={t('收起负面提示词')}
-            className="mobile-touch inline-flex h-6 w-6 items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-800 dark:hover:text-gray-200"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        )}
+        <div className="flex items-center gap-1">
+          <div ref={negativeActionSlotRef} className="flex items-center gap-1" />
+          {!detail.negativePrompt && (
+            <button
+              type="button"
+              onClick={() => setShowNegative(false)}
+              aria-label={t('收起负面提示词')}
+              className="mobile-touch inline-flex h-6 w-6 items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
       </div>
       <TagAutocompleteTextarea
         value={detail.negativePrompt}
         onValueChange={negativePrompt => patchDetail({ negativePrompt })}
+        clearActionSlotRef={negativeActionSlotRef}
         tagAssistEnabled={tagAssistEnabled}
         showTranslations
         allowAiTranslation={false}
@@ -840,39 +842,6 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
         className={`${DETAIL_FIELD_CLASS} h-20 resize-y`}
       />
     </div>
-  );
-
-  const legacyBilingualSection = showBilingualCompat && (
-    <DetailFoldSection title={t('中英对照')}>
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-end gap-1">
-          {detail.bilingual.trim() && (
-            <button
-              type="button"
-              onClick={() => patchDetail({ bilingual: '' })}
-              className="mobile-touch px-1.5 text-xs text-gray-400 hover:text-red-500 dark:hover:text-red-400"
-            >
-              {t('清空')}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => void copyText(detail.bilingual, t('中英对照'))}
-            aria-label={t('复制中英对照')}
-            title={t('复制中英对照')}
-            className="mobile-touch inline-flex h-7 w-7 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
-          >
-            <Copy className="h-3.5 w-3.5" />
-          </button>
-        </div>
-        <textarea
-          value={detail.bilingual}
-          onChange={event => patchDetail({ bilingual: event.target.value })}
-          aria-label={t('中英对照提示词')}
-          className={`${DETAIL_FIELD_CLASS} mt-0 ${panel ? 'h-20' : 'h-28'} resize-y`}
-        />
-      </div>
-    </DetailFoldSection>
   );
 
   const legacyReferencesSection = showReferencesCompat && (
@@ -917,7 +886,6 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
       {auxiliaryTriggers}
       {negativeSection}
       {noteSection}
-      {legacyBilingualSection}
       {legacyReferencesSection}
       <PromptLibraryUsageSection chainId={detail.id} notify={notify} zIndex={2200} hideWhenEmpty />
     </fieldset>
@@ -940,7 +908,6 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
         {auxiliaryTriggers}
         {negativeSection}
         {noteSection}
-        {legacyBilingualSection}
       </div>
       <div className="min-w-0 space-y-4">
         {dialogCover}

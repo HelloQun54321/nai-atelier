@@ -121,6 +121,9 @@ describe('提示词片段详情编辑', () => {
     render(<libraries.PromptLibraryEntryEditor {...p} entry={entry} onClose={onClose} />);
     expect(screen.queryByRole('searchbox')).toBeNull();
     expect(screen.queryByRole('tablist', { name: '提示词分类' })).toBeNull();
+    // 弹窗模式也不再渲染重复的「中英对照」输入框，但保存时保留旧字段。
+    expect(screen.queryByText('中英对照')).toBeNull();
+    expect(screen.queryByRole('textbox', { name: '中英对照提示词' })).toBeNull();
     const name = screen.getByRole('textbox', { name: kind === 'general' ? '片段名称' : '形象名称' });
     expect((name as HTMLInputElement).value).toBe(entry.name);
     fireEvent.change(name, { target: { value: '修改后的名称' } });
@@ -253,8 +256,15 @@ it('侧栏片段详情精简重排：原地改名、顶栏 ghost 图标与溢出
   expect(poseFolder.getAttribute('aria-pressed')).toBe('false');
   expect(appearanceFolder.closest('details')).toBeNull();
   expect(screen.getByRole('button', { name: '外貌与设定' }).closest('details')).toBeNull();
-  // 旧数据有中英对照时底部渲染兼容折叠块，空参考图彻底不渲染。
-  expect(screen.getByText('中英对照')).toBeTruthy();
+  // 清空按钮并入提示词与负面提示词标题同一行，不单独多占一行高度。
+  const promptTitle = screen.getByText('提示词');
+  const clearButtons = screen.getAllByRole('button', { name: '清空当前提示词' });
+  expect(clearButtons).toHaveLength(2);
+  expect(promptTitle.parentElement?.contains(clearButtons[0])).toBe(true);
+  expect(screen.getByText('负面提示词').parentElement?.contains(clearButtons[1])).toBe(true);
+  // 旧数据带中英对照时界面不再渲染重复框，空参考图彻底不渲染。
+  expect(screen.queryByText('中英对照')).toBeNull();
+  expect(screen.queryByRole('textbox', { name: '中英对照提示词' })).toBeNull();
   expect(screen.queryByText('参考图')).toBeNull();
   // 原地改名：Esc 还原，回车确认草稿。
   fireEvent.click(screen.getByRole('button', { name: '编辑名称' }));
@@ -284,7 +294,12 @@ it('侧栏片段详情精简重排：原地改名、顶栏 ghost 图标与溢出
     description: '更新备注',
     negativePrompt: 'lowres',
     tags: ['旧标签'],
-    params: { seed: 42, _promptLibraryPurposes: [], _promptLibraryDirectoryIds: ['person-appearance', 'person-pose'] },
+    params: {
+      seed: 42,
+      _promptLibraryPurposes: [],
+      _promptLibraryDirectoryIds: ['person-appearance', 'person-pose'],
+      _promptLibrary: { bilingual: '银发', references: [] },
+    },
   });
   await waitFor(() => {
     const btn = screen.getByRole('button', { name: '保存' }) as HTMLButtonElement;
