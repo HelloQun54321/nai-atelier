@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Check, ChevronDown, Folder, ImagePlus, Layers, Pencil, Plus, Search, Sparkles, Trash2, WandSparkles, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronDown, Dices, Folder, ImagePlus, Layers, Pencil, Plus, Search, Sparkles, Trash2, WandSparkles, X } from 'lucide-react';
 import type { PromptChain } from '../types';
 import { getCustomChainTags } from '../services/chainTags';
 import { contentRead } from '../services/contentRoll';
@@ -14,7 +14,7 @@ import {
   librarySectionOf,
   type PromptCombinationPartInput,
 } from '../services/promptLibraryEntries';
-import { promptPurposeLabel, readPromptPurposes, type PromptPurposeId } from '../services/promptPurposes.mjs';
+import { getEntryPurposes, PROMPT_PURPOSE_IDS, promptPurposeLabel, readPromptPurposes, type PromptPurposeId } from '../services/promptPurposes.mjs';
 import { DirectoryTreeChecklist } from './DirectoryTreeChecklist';
 import { IconButton, ToolbarButton } from './DesignSystem';
 import { PromptLibraryDirectoryPicker } from './PromptLibraryDirectoryPicker';
@@ -32,6 +32,32 @@ const PURPOSE_DOT_CLASS: Record<PromptPurposeId, string> = {
   place: 'bg-teal-500',
   atmosphere: 'bg-amber-500',
   camera: 'bg-indigo-500',
+};
+
+const PURPOSE_SHORT_LABEL: Record<PromptPurposeId, string> = {
+  appearance: '外貌',
+  clothing: '服饰',
+  pose: '动作',
+  interaction: '互动',
+  place: '场景',
+  atmosphere: '光影',
+  camera: '镜头',
+};
+
+const DEFAULT_RANDOM_PURPOSES: PromptPurposeId[] = [
+  'appearance',
+  'clothing',
+  'pose',
+  'place',
+  'atmosphere',
+  'camera',
+];
+
+const pickRandomFragment = (pool: PromptChain[], excludeIds: Set<string>): PromptChain | null => {
+  if (!pool.length) return null;
+  const fresh = pool.filter(item => !excludeIds.has(item.id));
+  const candidates = fresh.length ? fresh : pool;
+  return candidates[Math.floor(Math.random() * candidates.length)] || null;
 };
 
 interface DraftPart extends PromptCombinationPartInput {
@@ -61,6 +87,8 @@ export interface PromptCombinationComposerDialogProps {
   onClose: () => void;
 }
 
+const EMPTY_STRING_LIST: string[] = [];
+
 const nextDraftId = (() => {
   let seq = 0;
   return () => {
@@ -75,12 +103,12 @@ export function PromptCombinationComposerDialog({
   initialChain = null,
   initialEntity = 'combination',
   initialMode = 'raw',
-  initialTags = [],
-  initialDirectoryIds = [],
+  initialTags = EMPTY_STRING_LIST,
+  initialDirectoryIds = EMPTY_STRING_LIST,
   fragments,
   directories,
   categoryTree,
-  categoryNames = [],
+  categoryNames = EMPTY_STRING_LIST,
   categoryLabel,
   tagAssistEnabled = false,
   onOpenAiGenerate,
@@ -115,6 +143,8 @@ export function PromptCombinationComposerDialog({
   const [search, setSearch] = useState('');
   const [folderFilter, setFolderFilter] = useState<string>('all');
   const [pickerOpen, setPickerOpen] = useState(true);
+  // 随机组合点亮范围（按 7 类用途）
+  const [randomPurposes, setRandomPurposes] = useState<PromptPurposeId[]>(DEFAULT_RANDOM_PURPOSES);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -238,6 +268,89 @@ export function PromptCombinationComposerDialog({
     () => fragments.filter(item => librarySectionOf(item) === 'items'),
     [fragments],
   );
+
+  const purposePools = useMemo(() => {
+    const pools = Object.fromEntries(
+      PROMPT_PURPOSE_IDS.map(id => [id, [] as PromptChain[]]),
+    ) as Record<PromptPurposeId, PromptChain[]>;
+    for (const item of fragmentItems) {
+      const polarity = (item.params as unknown as Record<string, unknown> | undefined)?._promptLibraryPolarity;
+      if (polarity === 'negative' || !(item.basePrompt || '').trim()) continue;
+      const purposes = getEntryPurposes(item, directories);
+      for (const purposeId of purposes) {
+        if (pools[purposeId]) pools[purposeId].push(item);
+      }
+    }
+    return pools;
+  }, [fragmentItems, directories]);
+
+  const activeRandomPurposes = useMemo(
+    () => PROMPT_PURPOSE_IDS.filter(id => randomPurposes.includes(id) && purposePools[id].length > 0),
+    [randomPurposes, purposePools],
+  );
+
+  const toggleRandomPurpose = (purposeId: PromptPurposeId) => {
+    if (!purposePools[purposeId].length) return;
+    setRandomPurposes(current => (
+      current.includes(purposeId)
+        ? current.filter(id => id !== purposeId)
+        : PROMPT_PURPOSE_IDS.filter(id => id === purposeId || current.includes(id))
+    ));
+    setError('');
+  };
+
+  const rollRandomCombination = () => {
+    if (!activeRandomPurposes.length) {
+      setError(t('请至少点亮一个有可用片段的用途'));
+      return;
+    }
+    const previousIds = new Set(parts.map(part => part.entryId).filter((id): id is string => Boolean(id)));
+    const usedIds = new Set<string>();
+    const nextParts: DraftPart[] = [];
+    for (const purposeId of activeRandomPurposes) {
+      const pool = purposePools[purposeId];
+      // 优先避开本轮已选与上一轮刚抽到的片段，连点抽一次更有新鲜感
+      const exclude = new Set<string>([...usedIds, ...previousIds]);
+      let picked = pickRandomFragment(pool, exclude);
+      if (!picked || usedIds.has(picked.id)) {
+        picked = pickRandomFragment(pool, usedIds);
+      }
+      if (!picked) continue;
+      usedIds.add(picked.id);
+      const built = buildCombinationPartFromFragment(picked, directories);
+      if (!built.text.trim()) continue;
+      nextParts.push({
+        ...built,
+        purposeId,
+        draftId: nextDraftId(),
+      });
+    }
+    if (!nextParts.length) {
+      setError(t('暂无可用片段'));
+      return;
+    }
+    setParts(nextParts);
+    setMode('assembled');
+    setPickerOpen(false);
+    setEditingPartId(null);
+    setError('');
+  };
+
+  const rerollSinglePart = (draftId: string, purposeId: PromptPurposeId) => {
+    const pool = purposePools[purposeId];
+    if (pool.length < 2) return;
+    const exclude = new Set(parts.map(part => part.entryId).filter((id): id is string => Boolean(id)));
+    const picked = pickRandomFragment(pool, exclude);
+    if (!picked) return;
+    const built = buildCombinationPartFromFragment(picked, directories);
+    if (!built.text.trim()) return;
+    setParts(current => current.map(part => (
+      part.draftId === draftId
+        ? { ...built, purposeId, draftId: part.draftId }
+        : part
+    )));
+    setError('');
+  };
 
   const filteredFragments = useMemo(() => {
     const q = search.trim().toLocaleLowerCase();
@@ -564,107 +677,151 @@ export function PromptCombinationComposerDialog({
                 </button>
               )}
             </div>
-          ) : mode === 'raw' ? (
-            <div className="space-y-3 text-sm">
-              <div>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t('提示词')}</span>
-                  {renderPromptHelperBar(comboClearSlotRef)}
-                </div>
-                <TagAutocompleteTextarea
-                  value={rawText}
-                  onValueChange={value => { setRawText(value); setError(''); }}
-                  clearActionSlotRef={comboClearSlotRef}
-                  tagAssistEnabled={tagAssistEnabled}
-                  showTranslations
-                  allowAiTranslation
-                  collapsibleTranslations
-                  libraryEnabled={false}
-                  promptLibraryActions={false}
-                  compactToolbar
-                  weightControlsOnSelect
-                  hideUntranslatedPlaceholder
-                  autoHeightMax="200px"
-                  disabled={busy}
-                  aria-label={t('完整提示词')}
-                  placeholder={t('输入或粘贴提示词…')}
-                  containerClassName="mt-1.5"
-                  className="w-full min-h-36 rounded-xl border border-gray-200 bg-transparent px-3 py-2 font-mono text-sm outline-none focus:border-indigo-500 dark:border-gray-700"
-                />
-              </div>
-              {showRawNegative ? (
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t('负面提示词')}</span>
-                    <div className="flex items-center gap-1">
-                      <div ref={negativeClearSlotRef} className="flex items-center gap-1" />
-                      {!rawNegative.trim() && (
-                        <button
-                          type="button"
-                          onClick={() => setShowRawNegative(false)}
-                          aria-label={t('收起负面提示词')}
-                          className="mobile-touch inline-flex h-6 w-6 items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-800 dark:hover:text-gray-200"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  <TagAutocompleteTextarea
-                    value={rawNegative}
-                    onValueChange={setRawNegative}
-                    clearActionSlotRef={negativeClearSlotRef}
-                    tagAssistEnabled={tagAssistEnabled}
-                    showTranslations
-                    allowAiTranslation
-                    collapsibleTranslations
-                    libraryEnabled={false}
-                    promptLibraryActions={false}
-                    compactToolbar
-                    weightControlsOnSelect
-                    hideUntranslatedPlaceholder
-                    autoHeightMax="120px"
-                    disabled={busy}
-                    aria-label={t('负面提示词')}
-                    containerClassName="mt-1.5"
-                    className="w-full min-h-16 rounded-xl border border-gray-200 bg-transparent px-3 py-2 font-mono text-xs outline-none focus:border-indigo-500 dark:border-gray-700"
-                  />
-                </div>
-              ) : (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => switchMode('assembled')}
-                    className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-600 transition-colors hover:bg-indigo-50 disabled:opacity-40 dark:text-indigo-300 dark:hover:bg-indigo-950/40"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>{t('从片段拼装')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowRawNegative(true)}
-                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>{t('负面提示词')}</span>
-                  </button>
-                </div>
-              )}
-              {showRawNegative && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => switchMode('assembled')}
-                  className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-600 transition-colors hover:bg-indigo-50 disabled:opacity-40 dark:text-indigo-300 dark:hover:bg-indigo-950/40"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>{t('从片段拼装')}</span>
-                </button>
-              )}
-            </div>
           ) : (
             <div className="space-y-3 text-sm">
+              {/* 组合模式专属：一行按 7 类用途点亮范围并随机抽取（不自动保存，满意再点保存组合） */}
+              {fragmentItems.length > 0 && (
+                <div
+                  data-combination-random-bar="true"
+                  className="flex flex-wrap items-center gap-1.5 rounded-xl border border-gray-200/80 bg-gray-50/60 px-2.5 py-2 dark:border-gray-800 dark:bg-gray-900/45"
+                >
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1" role="group" aria-label={t('随机组合范围')}>
+                    {PROMPT_PURPOSE_IDS.map(purposeId => {
+                      const count = purposePools[purposeId].length;
+                      const lit = count > 0 && randomPurposes.includes(purposeId);
+                      const fullLabel = t(promptPurposeLabel(purposeId));
+                      return (
+                        <button
+                          key={purposeId}
+                          type="button"
+                          disabled={busy || count === 0}
+                          aria-pressed={lit}
+                          title={count > 0 ? `${fullLabel} · ${count}` : `${fullLabel} · ${t('暂无可用片段')}`}
+                          onClick={() => toggleRandomPurpose(purposeId)}
+                          className={`mobile-touch inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
+                            lit
+                              ? 'border-indigo-500/80 bg-indigo-50 font-semibold text-indigo-700 dark:border-indigo-400/70 dark:bg-indigo-950/60 dark:text-indigo-200'
+                              : 'border-gray-200/90 bg-white/70 text-gray-500 hover:border-gray-300 hover:text-gray-700 dark:border-gray-700/80 dark:bg-gray-900/60 dark:text-gray-400 dark:hover:border-gray-600 dark:hover:text-gray-200'
+                          }`}
+                        >
+                          <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${lit ? PURPOSE_DOT_CLASS[purposeId] : 'bg-gray-300 dark:bg-gray-600'}`} />
+                          <span>{t(PURPOSE_SHORT_LABEL[purposeId])}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy || activeRandomPurposes.length === 0}
+                    onClick={rollRandomCombination}
+                    className="mobile-touch inline-flex shrink-0 items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-indigo-500 dark:hover:bg-indigo-400"
+                  >
+                    <Dices className="h-3.5 w-3.5" />
+                    <span>{t('抽一次')}</span>
+                  </button>
+                </div>
+              )}
+              {mode === 'raw' ? (
+                <div className="space-y-3">
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t('提示词')}</span>
+                      {renderPromptHelperBar(comboClearSlotRef)}
+                    </div>
+                    <TagAutocompleteTextarea
+                      value={rawText}
+                      onValueChange={value => { setRawText(value); setError(''); }}
+                      clearActionSlotRef={comboClearSlotRef}
+                      tagAssistEnabled={tagAssistEnabled}
+                      showTranslations
+                      allowAiTranslation
+                      collapsibleTranslations
+                      libraryEnabled={false}
+                      promptLibraryActions={false}
+                      compactToolbar
+                      weightControlsOnSelect
+                      hideUntranslatedPlaceholder
+                      autoHeightMax="200px"
+                      disabled={busy}
+                      aria-label={t('完整提示词')}
+                      placeholder={t('输入或粘贴提示词…')}
+                      containerClassName="mt-1.5"
+                      className="w-full min-h-36 rounded-xl border border-gray-200 bg-transparent px-3 py-2 font-mono text-sm outline-none focus:border-indigo-500 dark:border-gray-700"
+                    />
+                  </div>
+                  {showRawNegative ? (
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t('负面提示词')}</span>
+                        <div className="flex items-center gap-1">
+                          <div ref={negativeClearSlotRef} className="flex items-center gap-1" />
+                          {!rawNegative.trim() && (
+                            <button
+                              type="button"
+                              onClick={() => setShowRawNegative(false)}
+                              aria-label={t('收起负面提示词')}
+                              className="mobile-touch inline-flex h-6 w-6 items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <TagAutocompleteTextarea
+                        value={rawNegative}
+                        onValueChange={setRawNegative}
+                        clearActionSlotRef={negativeClearSlotRef}
+                        tagAssistEnabled={tagAssistEnabled}
+                        showTranslations
+                        allowAiTranslation
+                        collapsibleTranslations
+                        libraryEnabled={false}
+                        promptLibraryActions={false}
+                        compactToolbar
+                        weightControlsOnSelect
+                        hideUntranslatedPlaceholder
+                        autoHeightMax="120px"
+                        disabled={busy}
+                        aria-label={t('负面提示词')}
+                        containerClassName="mt-1.5"
+                        className="w-full min-h-16 rounded-xl border border-gray-200 bg-transparent px-3 py-2 font-mono text-xs outline-none focus:border-indigo-500 dark:border-gray-700"
+                      />
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => switchMode('assembled')}
+                        className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-600 transition-colors hover:bg-indigo-50 disabled:opacity-40 dark:text-indigo-300 dark:hover:bg-indigo-950/40"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>{t('从片段拼装')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowRawNegative(true)}
+                        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>{t('负面提示词')}</span>
+                      </button>
+                    </div>
+                  )}
+                  {showRawNegative && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => switchMode('assembled')}
+                      className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-600 transition-colors hover:bg-indigo-50 disabled:opacity-40 dark:text-indigo-300 dark:hover:bg-indigo-950/40"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>{t('从片段拼装')}</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">
                   {t('组合成分')} · {parts.length}
@@ -808,6 +965,18 @@ export function PromptCombinationComposerDialog({
                             {part.entryName || (part.entryId ? t('引用片段') : t('手动补充'))}
                           </span>
                           <div className="flex shrink-0 items-center gap-0.5">
+                            {part.purposeId && purposePools[part.purposeId].length >= 2 && (
+                              <button
+                                type="button"
+                                aria-label={t('换一条')}
+                                title={t('换一条')}
+                                disabled={busy}
+                                onClick={() => rerollSinglePart(part.draftId, part.purposeId!)}
+                                className="inline-flex h-6 w-6 items-center justify-center rounded text-gray-400 hover:bg-indigo-50 hover:text-indigo-600 disabled:opacity-30 dark:hover:bg-indigo-950/50 dark:hover:text-indigo-300"
+                              >
+                                <Dices className="h-3.5 w-3.5" />
+                              </button>
+                            )}
                             <button
                               type="button"
                               aria-label={t('上移')}
@@ -876,6 +1045,8 @@ export function PromptCombinationComposerDialog({
                   >
                     {assembledPreview}
                   </div>
+                </div>
+              )}
                 </div>
               )}
             </div>

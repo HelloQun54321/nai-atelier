@@ -5969,6 +5969,36 @@
     "抽選時にブロック済みの画師を除外",
     "추첨 시 차단된 작가 제외"
   ],
+  "随机组合范围": [
+    "隨機組合範圍",
+    "Random combination scope",
+    "ランダム組合せ範囲",
+    "랜덤 조합 범위"
+  ],
+  "换一条": [
+    "換一條",
+    "Reroll item",
+    "別のを引く",
+    "다시 뽑기"
+  ],
+  "请至少点亮一个有可用片段的用途": [
+    "請至少點亮一個有可用片段的用途",
+    "Select at least one purpose with available fragments",
+    "利用可能な断片がある用途を1つ以上選んでください",
+    "사용 가능한 조각이 있는 용도를 하나 이상 선택하세요"
+  ],
+  "暂无可用片段": [
+    "暫無可用片段",
+    "No available fragments",
+    "利用可能な断片がありません",
+    "사용 가능한 조각이 없습니다"
+  ],
+  "光影": [
+    "光影",
+    "Lighting",
+    "光影",
+    "조명"
+  ],
   "抽一次": [
     "抽一次",
     "Roll once",
@@ -48848,27 +48878,32 @@
   "上传本地图片": [
     "上傳本地圖片",
     "Upload local image",
-    "ローカル画像をアップロード"
+    "ローカル画像をアップロード",
+    "로컬 이미지 업로드"
   ],
   "仅支持 PNG、JPEG、WebP 图片作为封面": [
     "僅支援 PNG、JPEG、WebP 圖片作為封面",
     "Only PNG, JPEG, and WebP images can be used as covers",
-    "カバーには PNG・JPEG・WebP 画像のみ使用できます"
+    "カバーには PNG・JPEG・WebP 画像のみ使用できます",
+    "표지에는 PNG, JPEG, WebP 이미지만 사용할 수 있습니다"
   ],
   "封面图片不能超过 20 MB": [
     "封面圖片不能超過 20 MB",
     "Cover image must be 20 MB or smaller",
-    "カバー画像は 20 MB 以下にしてください"
+    "カバー画像は 20 MB 以下にしてください",
+    "표지 이미지는 20MB 이하만 가능합니다"
   ],
   "读取本地图片失败，请重试": [
     "讀取本地圖片失敗，請重試",
     "Failed to read local image, please try again",
-    "ローカル画像の読み込みに失敗しました。再試行してください"
+    "ローカル画像の読み込みに失敗しました。再試行してください",
+    "로컬 이미지를 읽지 못했습니다. 다시 시도하세요"
   ],
   "无法解析所选图片，请换一张 PNG、JPEG 或 WebP 图片": [
     "無法解析所選圖片，請換一張 PNG、JPEG 或 WebP 圖片",
     "Could not parse the selected image; please choose a PNG, JPEG, or WebP image",
-    "選択した画像を解析できません。別の PNG・JPEG・WebP 画像をお選びください"
+    "選択した画像を解析できません。別の PNG・JPEG・WebP 画像をお選びください",
+    "선택한 이미지를 분석할 수 없습니다. 다른 PNG, JPEG 또는 WebP 이미지를 선택하세요"
   ],
   "上传本地图片填入": [
     "上傳本地圖片填入",
