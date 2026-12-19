@@ -10,6 +10,7 @@ import {
 } from '../services/promptLibraryCoverTemplate';
 import { getPromptLibraryCoverTemplate, savePromptLibraryCoverTemplate } from '../services/promptLibraryCoverApi';
 import { getNaiRuntimeConfig, useNaiRuntime } from '../services/naiRuntime';
+import { setGlobalGenerationPreferences, useForceEmptySeed, useForceFreeResolution } from '../services/appearancePreferences';
 import GenerationTemplateEditor from './GenerationTemplateEditor';
 import { PromptLibraryCoverActorsEditor } from './PromptLibraryCoverActorsEditor';
 import { ImageActivityContext } from './SmartImage';
@@ -33,6 +34,8 @@ const PromptLibraryCoverSettingsDialogContent: React.FC<PromptLibraryCoverSettin
   const runtime = useNaiRuntime();
   const runtimeRef = useRef(runtime);
   runtimeRef.current = runtime;
+  const forceEmptySeed = useForceEmptySeed();
+  const forceFreeResolution = useForceFreeResolution();
   const [template, setTemplate] = useState<PromptLibraryCoverTemplate>();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -112,6 +115,10 @@ const PromptLibraryCoverSettingsDialogContent: React.FC<PromptLibraryCoverSettin
           onChange={value => setTemplate(value as PromptLibraryCoverTemplate)}
           disabled={saving}
           enforceFreeStepLimit={enforceFreeStepLimit}
+          forceEmptySeed={forceEmptySeed}
+          onForceEmptySeedChange={enabled => setGlobalGenerationPreferences({ forceEmptySeed: enabled })}
+          forceFreeResolution={forceFreeResolution}
+          onForceFreeResolutionChange={enabled => setGlobalGenerationPreferences({ forceFreeResolution: enabled })}
           recommendedTemplate={recommendedTemplate}
           promptLabel="公共提示词（{content} 为条目正文位置）"
           characterHint="可用 {character} 定位"

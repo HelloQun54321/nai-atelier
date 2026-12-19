@@ -532,16 +532,23 @@ export const applyAppearancePreferences = (preferences: AppearancePreferences, i
     || root.dataset.freeTagTranslationProviders !== activeFreeProviders;
   const labAutoAssistChanged = root.dataset.labAutoProofreadOnEnter !== String(preferences.labAutoProofreadOnEnter)
     || root.dataset.labAutoTranslateOnEnter !== String(preferences.labAutoTranslateOnEnter);
+  const generationPrefsChanged = root.dataset.generationStreamPreview !== String(preferences.generationStreamPreview)
+    || root.dataset.forceEmptySeed !== String(preferences.forceEmptySeed)
+    || root.dataset.forceFreeResolution !== String(preferences.forceFreeResolution);
   root.dataset.promptInputAutoHeight = String(preferences.promptInputAutoHeight);
   root.dataset.promptTranslationAutoHeight = String(preferences.promptTranslationAutoHeight);
   root.dataset.tagTranslationMode = preferences.tagTranslationMode;
   root.dataset.freeTagTranslationProviders = activeFreeProviders;
   root.dataset.labAutoProofreadOnEnter = String(preferences.labAutoProofreadOnEnter);
   root.dataset.labAutoTranslateOnEnter = String(preferences.labAutoTranslateOnEnter);
+  root.dataset.generationStreamPreview = String(preferences.generationStreamPreview);
+  root.dataset.forceEmptySeed = String(preferences.forceEmptySeed);
+  root.dataset.forceFreeResolution = String(preferences.forceFreeResolution);
   if (captionChanged) window.dispatchEvent(new Event('nai-gallery-caption-change'));
   if (inputAutoChanged || translationAutoChanged) window.dispatchEvent(new Event('nai-prompt-auto-height-change'));
   if (translationModeChanged) window.dispatchEvent(new Event('nai-tag-translation-mode-change'));
   if (labAutoAssistChanged) window.dispatchEvent(new Event('nai-lab-auto-assist-change'));
+  if (generationPrefsChanged) window.dispatchEvent(new Event('nai-generation-prefs-change'));
   // 所有主题明暗统一遵循用户选择的强调色，不再由主题高级细节按明暗单独覆盖。
   const accent = preferences.accentColor;
   root.style.setProperty('--nai-accent', accent);
@@ -603,6 +610,53 @@ export const useLabAutoTranslateOnEnter = () => useSyncExternalStore(
   subscribeLabAutoAssist,
   getLabAutoTranslateOnEnter,
 );
+
+const subscribeGenerationPrefs = (listener: () => void) => subscribeWindowEvent('nai-generation-prefs-change', listener);
+
+const readBooleanDatasetPref = (
+  key: 'generationStreamPreview' | 'forceEmptySeed' | 'forceFreeResolution',
+): boolean => {
+  if (typeof document !== 'undefined') {
+    const raw = document.documentElement.dataset[key];
+    if (raw === 'true') return true;
+    if (raw === 'false') return false;
+  }
+  return loadAppearancePreferences()[key];
+};
+
+export const getGenerationStreamPreview = (): boolean => readBooleanDatasetPref('generationStreamPreview');
+export const getForceEmptySeed = (): boolean => readBooleanDatasetPref('forceEmptySeed');
+export const getForceFreeResolution = (): boolean => readBooleanDatasetPref('forceFreeResolution');
+
+export const useGenerationStreamPreview = () => useSyncExternalStore(subscribeGenerationPrefs, getGenerationStreamPreview);
+export const useForceEmptySeed = () => useSyncExternalStore(subscribeGenerationPrefs, getForceEmptySeed);
+export const useForceFreeResolution = () => useSyncExternalStore(subscribeGenerationPrefs, getForceFreeResolution);
+
+/** 更新全局生图偏好（流式预览 / 强制清空种子 / 免费分辨率），并实时同步至 App 顶层状态。 */
+export const setGlobalGenerationPreferences = (patch: {
+  generationStreamPreview?: boolean;
+  forceEmptySeed?: boolean;
+  forceFreeResolution?: boolean;
+}) => {
+  const current = loadAppearancePreferences();
+  const next = normalizeAppearancePreferences({ ...current, ...patch });
+  saveAppearancePreferences(next);
+  if (typeof document !== 'undefined') {
+    document.documentElement.dataset.generationStreamPreview = String(next.generationStreamPreview);
+    document.documentElement.dataset.forceEmptySeed = String(next.forceEmptySeed);
+    document.documentElement.dataset.forceFreeResolution = String(next.forceFreeResolution);
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('nai-generation-prefs-change'));
+    window.dispatchEvent(new CustomEvent('nai-agent-ui-preferences', {
+      detail: {
+        ...(patch.generationStreamPreview !== undefined ? { streamPreview: next.generationStreamPreview } : {}),
+        ...(patch.forceEmptySeed !== undefined ? { forceEmptySeed: next.forceEmptySeed } : {}),
+        ...(patch.forceFreeResolution !== undefined ? { forceFreeResolution: next.forceFreeResolution } : {}),
+      },
+    }));
+  }
+};
 
 /** App 挂载前和系统明暗变化时恢复外观，访问门禁与错误页也使用同一套偏好。 */
 export const restoreAppearancePreferences = () => {

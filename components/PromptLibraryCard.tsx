@@ -15,15 +15,15 @@ import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMa
 import { useGalleryLoadMore } from './useGalleryLoadMore';
 import { useImageRatios } from './useImageRatios';
 import { PromptLibraryCoverGenerateButton, PromptLibraryCoverGenerationStatus } from './usePromptLibraryCoverActions';
-import { promptLibraryCoverGenerationBusy, type PromptLibraryCoverGeneration } from '../services/promptLibraryCoverGeneration';
+import type { PromptLibraryCoverGeneration } from '../services/promptLibraryCoverGeneration';
 
 /** 统一采用全站 data-badge-tone 中性胶囊 + 语义彩点/图标，文件夹走带 Folder 图标的中性胶囊。 */
 const CARD_BADGE_BASE_CLASS = 'gallery-card-badge inline-flex min-w-0 max-w-28 items-center gap-1 rounded-full border';
 
 /**
- * 提示词库混合形态卡片：
+ * 提示词库统一 2:3 视觉卡片：
  * - 有封面（含流式生成中预览）：沿用全站 2:3 磨砂视觉图卡；
- * - 无封面：紧凑轻爽文字卡（标题 + 提示词正文预览 + 去重分类胶囊 + 右侧竖排圆钮操作）。
+ * - 无封面：保持相同 2:3 比例与底栏结构，画幅区优雅展示英文提示词正文，避免高度收缩导致悬浮按钮与生成中状态重叠。
  */
 const getPromptLibraryChainKey = (chain: PromptChain) => chain.id;
 
@@ -111,18 +111,11 @@ export const PromptLibraryCard = React.memo(function PromptLibraryCard({
     || (coverGeneration?.phase === 'save_failed' || coverGeneration?.phase === 'saving' ? coverGeneration.item?.imageUrl : coverGeneration?.phase === 'failed' ? coverGeneration.preview : undefined)
     || coverGeneration?.previewImage;
   const imageSrc = streamingPreview || chain.previewImage;
-  const ratio = imageRatio && imageRatio.src === imageSrc ? imageRatio.value : 2 / 3;
+  const ratio = imageSrc && imageRatio && imageRatio.src === imageSrc ? imageRatio.value : 2 / 3;
   const effectiveCopyText = copyText ?? (chain.basePrompt || '').trim();
   const activeHighlight = selecting ? checked : selected;
-  const coverStatusVisible = Boolean(
-    onGenerateCover && onManageCoverGeneration && (
-      coverBusy
-      || promptLibraryCoverGenerationBusy(coverGeneration)
-      || Boolean(coverGeneration?.error || coverGeneration?.session?.awaiting || coverGeneration?.session?.connectionError)
-      || coverGeneration?.phase === 'save_failed'
-      || coverGeneration?.session?.state === 'paused'
-    ),
-  );
+  const captionNote = bilingualPreview || chain.description?.trim() || (imageSrc ? summary : undefined);
+  const promptStageContent = summary || effectiveCopyText || chain.basePrompt || t('还没有提示词');
 
   const handleCopyPrompt = async (event: React.MouseEvent) => {
     event.stopPropagation();
@@ -214,14 +207,15 @@ export const PromptLibraryCard = React.memo(function PromptLibraryCard({
     },
   };
 
-  if (imageSrc) {
-    return (
-      <PressRevealSurface
-        {...commonProps}
-        className={`appearance-group mobile-gallery-item gallery-image-card gallery-card-visual group relative flex cursor-pointer flex-col overflow-hidden rounded-2xl border bg-white text-left transition-[filter,border-color] focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-gray-850 ${activeHighlight ? 'border-indigo-500 ring-2 ring-indigo-500/20' : 'border-gray-200 dark:border-gray-800'} ${!selecting && dimmed ? 'brightness-[.7]' : ''}`}
-        style={{ display: frosted ? 'grid' : undefined }}
-      >
-        <div className="appearance-media mobile-gallery-frame relative aspect-[2/3] w-full overflow-hidden" style={{ '--mobile-image-ratio': ratio } as React.CSSProperties}>
+  return (
+    <PressRevealSurface
+      {...commonProps}
+      data-prompt-card-variant={combination ? 'combination' : 'fragment'}
+      className={`appearance-group mobile-gallery-item gallery-image-card gallery-card-visual group relative flex cursor-pointer flex-col overflow-hidden rounded-2xl border bg-white text-left transition-[filter,border-color] focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-gray-850 ${activeHighlight ? 'border-indigo-500 ring-2 ring-indigo-500/20' : 'border-gray-200 dark:border-gray-800'} ${!selecting && dimmed ? 'brightness-[.7]' : ''}`}
+      style={{ display: frosted ? 'grid' : undefined }}
+    >
+      <div className="appearance-media mobile-gallery-frame relative aspect-[2/3] w-full overflow-hidden" style={{ '--mobile-image-ratio': ratio } as React.CSSProperties}>
+        {imageSrc ? (
           <SmartImage
             src={imageSrc}
             alt={name}
@@ -235,170 +229,99 @@ export const PromptLibraryCard = React.memo(function PromptLibraryCard({
               }
             }}
           />
-          {selecting && (
-            <span
+        ) : (
+          <div
+            data-prompt-card-text-stage="true"
+            className={`relative flex h-full w-full flex-col overflow-hidden bg-gradient-to-b from-gray-50/95 via-white to-gray-100/90 px-3.5 pt-3.5 dark:from-gray-900/90 dark:via-gray-900/75 dark:to-gray-950/90 ${frosted ? 'pb-20' : 'pb-4'}`}
+          >
+            <p className="break-words whitespace-pre-wrap font-mono text-xs leading-relaxed text-gray-700 dark:text-gray-200/90">
+              {promptStageContent}
+            </p>
+            <div
               aria-hidden="true"
-              className={`absolute left-2 top-2 z-20 flex h-7 w-7 items-center justify-center rounded-full border shadow ${checked ? 'border-indigo-500 bg-indigo-700 text-white dark:bg-indigo-600' : 'border-white/80 bg-black/35 text-transparent'}`}
-            >
-              <Check className="h-4 w-4" />
-            </span>
-          )}
-          {!selecting && onDelete && (
-            <div data-card-action data-image-action-left className="hover-reveal-md absolute left-2 top-2 z-20">
-              <button
-                type="button"
-                disabled={deleteDisabled}
-                aria-label={t('删除「{0}」', [name])}
-                title={t('删除')}
-                onClick={event => { event.stopPropagation(); onDelete(); }}
-                className={`${IMAGE_CARD_ACTION_CLASS} ${IMAGE_CARD_ACTION_TONE.delete} inline-flex items-center justify-center disabled:opacity-50`}
-              >
-                {busy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-              </button>
-            </div>
-          )}
-          {mediaInfo}
-          {!selecting && onGenerateCover && onManageCoverGeneration && (
-            <PromptLibraryCoverGenerationStatus
-              chainId={chain.id}
-              generation={coverGeneration}
-              busy={coverBusy}
-              hasCover={Boolean(chain.previewImage)}
-              onRetryGenerate={onGenerateCover}
-              manageGeneration={onManageCoverGeneration}
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-gray-100/95 via-gray-100/55 to-transparent dark:from-gray-950/95 dark:via-gray-950/55"
             />
-          )}
-          {!selecting && (
-            <ImageCardActions>
-              {chain.previewImage && (
-                <ImageShareActions
-                  variant="card"
-                  className="flex-col"
-                  showTransfer={false}
-                  imageUrl={chain.previewImage}
-                  filename={`${name}.png`}
-                  notify={notify}
-                  favorite={{ imageUrl: chain.previewImage, title: name, sourceType: 'other', sourceId: chain.id }}
-                />
-              )}
-              {effectiveCopyText && (
-                <button
-                  type="button"
-                  aria-label={t('复制提示词')}
-                  title={t('复制提示词')}
-                  onClick={event => void handleCopyPrompt(event)}
-                  className={`hover-reveal-md inline-flex items-center justify-center ${IMAGE_CARD_ACTION_CLASS}`}
-                >
-                  {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                </button>
-              )}
-              {onGenerateCover && (
-                <PromptLibraryCoverGenerateButton
-                  hasCover={Boolean(chain.previewImage)}
-                  disabled={busy || coverBusy || coverDisabled}
-                  onClick={onGenerateCover}
-                />
-              )}
-              {onToggleBookmark && (
-                <CardBookmarkActionButton active={bookmarked} label={name} onToggle={onToggleBookmark} />
-              )}
-              {actions}
-            </ImageCardActions>
-          )}
-        </div>
-        <div className="gallery-card-caption min-w-0 p-3">
-          {summary && <p className="line-clamp-1 break-words text-xs text-gray-600 dark:text-gray-300">{summary}</p>}
-          <h3 data-safe-mode-title className={`${summary ? 'mt-1' : ''} min-w-0 truncate text-sm font-bold text-gray-800 dark:text-gray-100`}>{title ?? name}</h3>
-          <div className="gallery-card-meta mt-1.5 flex min-w-0 flex-wrap items-center gap-1">
-            {renderBadgeRow()}
-            {renderMetaTail('text-micro tabular-nums opacity-75')}
           </div>
-        </div>
-      </PressRevealSurface>
-    );
-  }
-
-  return (
-    <PressRevealSurface
-      {...commonProps}
-      data-prompt-card-variant={combination ? 'combination' : 'fragment'}
-      className={`appearance-group prompt-text-card group relative flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-gray-200/80 bg-white p-3.5 text-left transition-[filter,border-color] focus-visible:outline-2 focus-visible:outline-indigo-500 dark:border-gray-800 dark:bg-gray-850 ${activeHighlight ? 'border-indigo-500 ring-2 ring-indigo-500/20' : ''} ${!selecting && dimmed ? 'brightness-[.7]' : ''}`}
-    >
-      <div className={`flex items-start gap-2 ${!selecting && bookmarked && onToggleBookmark ? 'pr-9' : ''}`}>
+        )}
         {selecting && (
           <span
             aria-hidden="true"
-            className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors ${checked ? 'border-indigo-500 bg-indigo-600 text-white' : 'border-gray-300 bg-transparent text-transparent dark:border-gray-600'}`}
+            className={`absolute left-2 top-2 z-20 flex h-7 w-7 items-center justify-center rounded-full border shadow ${checked ? 'border-indigo-500 bg-indigo-700 text-white dark:bg-indigo-600' : 'border-white/80 bg-black/35 text-transparent'}`}
           >
-            <Check className="h-3.5 w-3.5" />
+            <Check className="h-4 w-4" />
           </span>
         )}
-        <h3 data-safe-mode-title className="min-w-0 flex-1 truncate text-sm font-bold text-gray-900 dark:text-gray-100">
-          {title ?? name}
-        </h3>
-      </div>
-
-      {!selecting && (
-        <ImageCardActions singleColumn>
-          {onToggleBookmark && (
-            <CardBookmarkActionButton active={bookmarked} label={name} onToggle={onToggleBookmark} />
-          )}
-          {effectiveCopyText && (
-            <button
-              type="button"
-              aria-label={t('复制提示词')}
-              title={t('复制提示词')}
-              onClick={event => void handleCopyPrompt(event)}
-              className={`hover-reveal-md inline-flex items-center justify-center ${IMAGE_CARD_ACTION_CLASS}`}
-            >
-              {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-            </button>
-          )}
-          {onGenerateCover && (
-            <PromptLibraryCoverGenerateButton
-              hasCover={Boolean(chain.previewImage)}
-              disabled={busy || coverBusy || coverDisabled}
-              onClick={onGenerateCover}
-            />
-          )}
-          {onDelete && (
+        {!selecting && onDelete && (
+          <div data-card-action data-image-action-left className="hover-reveal-md absolute left-2 top-2 z-20">
             <button
               type="button"
               disabled={deleteDisabled}
               aria-label={t('删除「{0}」', [name])}
               title={t('删除')}
               onClick={event => { event.stopPropagation(); onDelete(); }}
-              className={`hover-reveal-md inline-flex items-center justify-center disabled:opacity-50 ${IMAGE_CARD_ACTION_CLASS} ${IMAGE_CARD_ACTION_TONE.delete}`}
+              className={`${IMAGE_CARD_ACTION_CLASS} ${IMAGE_CARD_ACTION_TONE.delete} inline-flex items-center justify-center disabled:opacity-50`}
             >
               {busy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
             </button>
-          )}
-          {actions}
-        </ImageCardActions>
-      )}
-
-      {bilingualPreview && (
-        <p className="mt-1.5 line-clamp-1 break-words font-sans text-xs leading-snug text-gray-500 dark:text-gray-400">{bilingualPreview}</p>
-      )}
-      <p className={`${bilingualPreview ? 'mt-1' : 'mt-2'} line-clamp-5 break-words font-mono text-xs leading-relaxed text-gray-700 dark:text-gray-200`}>
-        {summary || chain.basePrompt || t('还没有提示词')}
-      </p>
-
-      <div className={`mt-auto flex min-w-0 flex-wrap items-center gap-1 pt-3 ${coverStatusVisible ? 'pr-9' : ''}`}>
-        {renderBadgeRow()}
-        {renderMetaTail('text-micro tabular-nums text-gray-400 dark:text-gray-500')}
+          </div>
+        )}
+        {mediaInfo}
+        {!selecting && onGenerateCover && onManageCoverGeneration && (
+          <PromptLibraryCoverGenerationStatus
+            chainId={chain.id}
+            generation={coverGeneration}
+            busy={coverBusy}
+            hasCover={Boolean(chain.previewImage)}
+            onRetryGenerate={onGenerateCover}
+            manageGeneration={onManageCoverGeneration}
+          />
+        )}
+        {!selecting && (
+          <ImageCardActions>
+            {chain.previewImage && (
+              <ImageShareActions
+                variant="card"
+                className="flex-col"
+                showTransfer={false}
+                imageUrl={chain.previewImage}
+                filename={`${name}.png`}
+                notify={notify}
+                favorite={{ imageUrl: chain.previewImage, title: name, sourceType: 'other', sourceId: chain.id }}
+              />
+            )}
+            {effectiveCopyText && (
+              <button
+                type="button"
+                aria-label={t('复制提示词')}
+                title={t('复制提示词')}
+                onClick={event => void handleCopyPrompt(event)}
+                className={`hover-reveal-md inline-flex items-center justify-center ${IMAGE_CARD_ACTION_CLASS}`}
+              >
+                {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+              </button>
+            )}
+            {onGenerateCover && (
+              <PromptLibraryCoverGenerateButton
+                hasCover={Boolean(chain.previewImage)}
+                disabled={busy || coverBusy || coverDisabled}
+                onClick={onGenerateCover}
+              />
+            )}
+            {onToggleBookmark && (
+              <CardBookmarkActionButton active={bookmarked} label={name} onToggle={onToggleBookmark} />
+            )}
+            {actions}
+          </ImageCardActions>
+        )}
       </div>
-
-      {!selecting && onGenerateCover && onManageCoverGeneration && (
-        <PromptLibraryCoverGenerationStatus
-          chainId={chain.id}
-          generation={coverGeneration}
-          busy={coverBusy}
-          hasCover={Boolean(chain.previewImage)}
-          onRetryGenerate={onGenerateCover}
-          manageGeneration={onManageCoverGeneration}
-        />
-      )}
+      <div className="gallery-card-caption min-w-0 p-3">
+        {captionNote && <p className="line-clamp-1 break-words text-xs text-gray-600 dark:text-gray-300">{captionNote}</p>}
+        <h3 data-safe-mode-title className={`${captionNote ? 'mt-1' : ''} min-w-0 truncate text-sm font-bold text-gray-800 dark:text-gray-100`}>{title ?? name}</h3>
+        <div className="gallery-card-meta mt-1.5 flex min-w-0 flex-wrap items-center gap-1">
+          {renderBadgeRow()}
+          {renderMetaTail('text-micro tabular-nums opacity-75')}
+        </div>
+      </div>
     </PressRevealSurface>
   );
 });
@@ -416,8 +339,7 @@ export function PromptLibraryGallery({ chains, scrollRef, fitColumns = false, fr
   imageRatiosRef.current = imageRatios;
   const estimatePromptCardHeight = useCallback(
     (chain: PromptChain, width: number) => {
-      if (!chain.previewImage) return 168;
-      const ratio = imageRatiosRef.current[chain.id] || 2 / 3;
+      const ratio = (chain.previewImage && imageRatiosRef.current[chain.id]) || 2 / 3;
       return Math.max(1, width) / Math.max(0.1, ratio) + (frosted ? 4 : 68);
     },
     [frosted],

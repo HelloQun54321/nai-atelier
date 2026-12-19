@@ -116,7 +116,7 @@ it('徽章统一使用 data-badge-tone 中性胶囊，purposeStatus 仅在异常
   expect(mixedDot?.getAttribute('title')).toBe('混合用途');
 });
 
-it('文字卡使用右侧竖排圆钮操作、无重复图标块，并区分组合形态与中英排版', () => {
+it('无图卡片与有图卡统一采用 2:3 比例：画幅区显示英文正文、底栏显示中文备注与标题', () => {
   const textChain = { ...chain, previewImage: undefined } as PromptChain;
   const comboChain = { ...textChain, ...createCombinationData('夜景组合', { scene: { kind: 'scene', text: 'night sky', filled: true } }) } as PromptChain;
   const view = render(
@@ -130,14 +130,17 @@ it('文字卡使用右侧竖排圆钮操作、无重复图标块，并区分组�
       notify={vi.fn()}
     />,
   );
-  const article = document.querySelector('.prompt-text-card') as HTMLElement;
+  const article = document.querySelector('[data-prompt-library-entry]') as HTMLElement;
   expect(article.getAttribute('data-prompt-card-variant')).toBe('fragment');
+  expect(article.className).toContain('gallery-image-card');
+  expect(article.querySelector('[data-prompt-card-text-stage]')).not.toBeNull();
   expect(article.querySelector('.image-card-actions')).not.toBeNull();
-  expect(article.querySelector('h3')?.previousElementSibling).toBeNull();
+  expect(article.querySelector('[data-image-action-left]')).not.toBeNull();
   const bookmarkButton = screen.getByRole('button', { name: '移除书签：柔光' });
   expect(bookmarkButton.className).toContain('!bg-amber-500');
   expect(bookmarkButton.className).not.toContain('hover-reveal-md');
-  expect(screen.getByText('柔和光线').className).toContain('font-sans');
+  expect(article.querySelector('.gallery-card-caption')?.textContent).toContain('柔和光线');
+  expect(article.querySelector('.gallery-card-caption')?.textContent).toContain('柔光');
   expect(screen.getByText('soft light').className).toContain('font-mono');
 
   view.rerender(
@@ -150,6 +153,7 @@ it('文字卡使用右侧竖排圆钮操作、无重复图标块，并区分组�
       notify={vi.fn()}
     />,
   );
-  expect(document.querySelector('.prompt-text-card')?.getAttribute('data-prompt-card-variant')).toBe('combination');
-  expect(document.querySelector('.prompt-text-card')?.getAttribute('aria-checked')).toBe('true');
+  const comboArticle = document.querySelector('[data-prompt-library-entry]') as HTMLElement;
+  expect(comboArticle.getAttribute('data-prompt-card-variant')).toBe('combination');
+  expect(comboArticle.getAttribute('aria-checked')).toBe('true');
 });
