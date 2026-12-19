@@ -60,6 +60,7 @@ export function PromptCaptureDialog({ open, onClose, onSave, onSaved, initialTex
   const isCombinationMode = Boolean(allowCombination && directories && !editing && !categoryDisabled && category === 'combination');
   const saveCategory = categoryDisabled ? '' : isCombinationMode ? 'combination' : directories ? category ? 'general' : '' : category;
   const pending = useRef(false);
+  const promptClearSlotRef = useRef<HTMLSpanElement>(null);
   const wasOpen = useRef(open);
   const lastAppendTokenRef = useRef<number | null>(null);
   const lastInitial = useRef({ text: initialText, name: initialName, category: initialCategory, tags: initialTags, purposes: JSON.stringify(initialPurposes), directories: JSON.stringify(initialDirectoryIds) });
@@ -160,47 +161,51 @@ export function PromptCaptureDialog({ open, onClose, onSave, onSaved, initialTex
       <div className="block text-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label htmlFor="prompt-capture-textarea">{t('提示词原文')}</label>
-          {hasCreateHelpers && (
-            <div className="flex flex-wrap items-center gap-1">
-              {onOpenAiGenerate && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={onOpenAiGenerate}
-                  className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span>{t('AI 生成')}</span>
-                </button>
-              )}
-              {onOpenAiExtract && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={onOpenAiExtract}
-                  className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
-                >
-                  <WandSparkles className="h-3.5 w-3.5" />
-                  <span>{t('AI 提取')}</span>
-                </button>
-              )}
-              {onReverseTag && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={onReverseTag}
-                  className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
-                >
-                  <ImagePlus className="h-3.5 w-3.5" />
-                  <span>{t('图片反推')}</span>
-                </button>
-              )}
-            </div>
-          )}
+          <div className="flex flex-wrap items-center gap-1">
+            {hasCreateHelpers && (
+              <>
+                {onOpenAiGenerate && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={onOpenAiGenerate}
+                    className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>{t('AI 生成')}</span>
+                  </button>
+                )}
+                {onOpenAiExtract && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={onOpenAiExtract}
+                    className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
+                  >
+                    <WandSparkles className="h-3.5 w-3.5" />
+                    <span>{t('AI 提取')}</span>
+                  </button>
+                )}
+                {onReverseTag && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={onReverseTag}
+                    className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
+                  >
+                    <ImagePlus className="h-3.5 w-3.5" />
+                    <span>{t('图片反推')}</span>
+                  </button>
+                )}
+              </>
+            )}
+            <span ref={promptClearSlotRef} className="inline-flex items-center" />
+          </div>
         </div>
         <TagAutocompleteTextarea
           id="prompt-capture-textarea"
           aria-label={t('提示词原文')}
+          clearActionSlotRef={promptClearSlotRef}
           value={text}
           onValueChange={next => { setText(next); setError(''); }}
           tagAssistEnabled={tagAssistEnabled && !editing}

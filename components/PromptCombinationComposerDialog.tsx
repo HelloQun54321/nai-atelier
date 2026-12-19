@@ -4,7 +4,7 @@ import type { PromptChain } from '../types';
 import { getCustomChainTags } from '../services/chainTags';
 import { contentRead } from '../services/contentRoll';
 import { t, useLanguage } from '../services/i18n';
-import type { PromptLibraryCategoryTreeState } from '../services/promptLibraryCategoryTree';
+import { PROMPT_LIBRARY_CHARACTER_ROOT, type PromptLibraryCategoryTreeState } from '../services/promptLibraryCategoryTree';
 import { getPromptLibraryDirectoryPath, getPromptLibraryEntryDirectoryIds, inferPurposesFromDirectoryIds, type PromptLibraryTreeState } from '../services/promptLibraryDirectories';
 import {
   buildCombinationPartFromFragment,
@@ -15,6 +15,7 @@ import {
   type PromptCombinationPartInput,
 } from '../services/promptLibraryEntries';
 import { promptPurposeLabel, readPromptPurposes, type PromptPurposeId } from '../services/promptPurposes.mjs';
+import { DirectoryTreeChecklist } from './DirectoryTreeChecklist';
 import { IconButton, ToolbarButton } from './DesignSystem';
 import { PromptLibraryDirectoryPicker } from './PromptLibraryDirectoryPicker';
 import { PromptPurposePicker } from './PromptPurposePicker';
@@ -73,7 +74,7 @@ export function PromptCombinationComposerDialog({
   open,
   initialChain = null,
   initialEntity = 'combination',
-  initialMode = 'assembled',
+  initialMode = 'raw',
   initialTags = [],
   initialDirectoryIds = [],
   fragments,
@@ -113,11 +114,14 @@ export function PromptCombinationComposerDialog({
   // 左侧片段挑选筛选
   const [search, setSearch] = useState('');
   const [folderFilter, setFolderFilter] = useState<string>('all');
+  const [pickerOpen, setPickerOpen] = useState(true);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pendingRef = useRef(false);
   const lastAppendTokenRef = useRef<number | null>(null);
+  const fragmentClearSlotRef = useRef<HTMLSpanElement>(null);
+  const comboClearSlotRef = useRef<HTMLSpanElement>(null);
 
   const requestClose = () => {
     if (pendingRef.current) return false;
@@ -162,6 +166,7 @@ export function PromptCombinationComposerDialog({
           negative: part.negative,
           constraintNotes: part.constraintNotes,
         })));
+        setPickerOpen(info.parts.length === 0);
         setRawText(info.fullPrompt);
         setRawNegative(info.fullNegative);
         setShowRawNegative(Boolean(info.fullNegative));
@@ -170,11 +175,12 @@ export function PromptCombinationComposerDialog({
     }
     setEntity(allowFragmentTab ? initialEntity : 'combination');
     setMode(initialMode);
+    setPickerOpen(true);
     setName('');
     setFragmentText('');
     setFragmentDirIds(initialDirectoryIds.filter(Boolean));
     setFragmentPurposes([]);
-    setSelectedTags(initialTags.filter(Boolean));
+    setSelectedTags(initialTags.filter(tag => Boolean(tag) && tag !== PROMPT_LIBRARY_CHARACTER_ROOT));
     setParts([]);
     setRawText('');
     setRawNegative('');
@@ -211,11 +217,22 @@ export function PromptCombinationComposerDialog({
     return () => window.removeEventListener('keydown', handleKey);
   }, [open, dialogRef]);
 
+  const selectableCategoryNodes = useMemo(
+    () => (categoryTree?.nodes || []).filter(node => node.id !== PROMPT_LIBRARY_CHARACTER_ROOT),
+    [categoryTree],
+  );
   const folderOptions = useMemo(() => {
     const names = new Set<string>([...categoryNames, ...selectedTags]);
-    for (const node of categoryTree?.nodes || []) names.add(node.id);
+    for (const node of selectableCategoryNodes) names.add(node.id);
+    names.delete(PROMPT_LIBRARY_CHARACTER_ROOT);
     return [...names].filter(Boolean);
-  }, [categoryNames, categoryTree, selectedTags]);
+  }, [categoryNames, selectableCategoryNodes, selectedTags]);
+  const comboFolderSummary = useMemo(() => {
+    const labels = selectedTags
+      .filter(tag => tag !== PROMPT_LIBRARY_CHARACTER_ROOT)
+      .map(tag => (categoryLabel ? categoryLabel(tag) : tag));
+    return labels.join('、') || t('未归类');
+  }, [selectedTags, categoryLabel]);
 
   const fragmentItems = useMemo(
     () => fragments.filter(item => librarySectionOf(item) === 'items'),
@@ -253,16 +270,19 @@ export function PromptCombinationComposerDialog({
     if (nextMode === mode) return;
     if (nextMode === 'raw') {
       if (!rawText.trim() && assembledPreview) setRawText(assembledPreview);
-    } else if (!parts.length && rawText.trim()) {
-      setParts([{
-        draftId: nextDraftId(),
-        directoryName: t('手动补充'),
-        directoryPath: [t('手动补充')],
-        scope: 'global',
-        unitId: 'extra',
-        text: rawText.trim(),
-        negative: rawNegative.trim() || undefined,
-      }]);
+    } else {
+      if (!parts.length && rawText.trim()) {
+        setParts([{
+          draftId: nextDraftId(),
+          directoryName: t('手动补充'),
+          directoryPath: [t('手动补充')],
+          scope: 'global',
+          unitId: 'extra',
+          text: rawText.trim(),
+          negative: rawNegative.trim() || undefined,
+        }]);
+      }
+      setPickerOpen(true);
     }
     setMode(nextMode);
     setError('');
@@ -374,7 +394,6 @@ export function PromptCombinationComposerDialog({
   if (!open) return null;
 
   const dialogTitle = editingId ? '编辑组合' : allowFragmentTab ? (entity === 'fragment' ? '新建片段' : '新建组合') : '新建组合';
-  const dialogWidthClass = entity === 'combination' && mode === 'assembled' ? 'max-w-4xl' : 'max-w-xl';
 
   return (
     <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/45 p-3 backdrop-blur-sm">
@@ -383,9 +402,9 @@ export function PromptCombinationComposerDialog({
         role="dialog"
         aria-modal="true"
         aria-label={t(dialogTitle)}
-        className={`content-library appearance-panel flex max-h-[90dvh] w-full ${dialogWidthClass} flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white transition-[max-width] duration-150 dark:border-gray-700 dark:bg-gray-900`}
+        className="content-library appearance-panel flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900"
       >
-        {/* 顶栏 */}
+        {/* 顶栏：全程固定宽度，新建时仅一组「片段 | 组合」切换 */}
         <header className="flex shrink-0 items-center gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-800">
           <Layers className="h-5 w-5 text-indigo-500" />
           <h2 className="min-w-0 flex-1 truncate font-semibold">{t(dialogTitle)}</h2>
@@ -423,85 +442,58 @@ export function PromptCombinationComposerDialog({
               ))}
             </div>
           )}
-          {entity === 'combination' && (
-            <div
-              role="tablist"
-              aria-label={t('组合方式')}
-              className="grid shrink-0 grid-cols-2 gap-1 rounded-lg border border-gray-200/80 bg-gray-100/80 p-0.5 dark:border-gray-700 dark:bg-gray-950/60"
-            >
-              {([
-                ['assembled', t('片段拼装')],
-                ['raw', t('整段提示词')],
-              ] as const).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === key}
-                  disabled={busy}
-                  onClick={() => switchMode(key)}
-                  className={`mobile-touch rounded-md px-2.5 py-1 text-xs transition-colors ${
-                    mode === key
-                      ? 'bg-white font-semibold text-indigo-600 shadow-xs dark:bg-gray-800 dark:text-indigo-300'
-                      : 'font-medium text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
           <IconButton label={t('关闭')} disabled={busy} onClick={requestClose}>
             <X />
           </IconButton>
         </header>
 
-        {entity === 'fragment' ? (
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+        {/* 单栏表单主体：片段与组合保持完全一致的上下字段顺序 */}
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+          {entity === 'fragment' ? (
             <div className="block text-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t('提示词')}</span>
-                {(onOpenAiGenerate || onOpenAiExtract || onReverseTag) && (
-                  <div className="flex flex-wrap items-center gap-1">
-                    {onOpenAiGenerate && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={onOpenAiGenerate}
-                        className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
-                      >
-                        <Sparkles className="h-3.5 w-3.5" />
-                        <span>{t('AI 生成')}</span>
-                      </button>
-                    )}
-                    {onOpenAiExtract && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={onOpenAiExtract}
-                        className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
-                      >
-                        <WandSparkles className="h-3.5 w-3.5" />
-                        <span>{t('AI 提取')}</span>
-                      </button>
-                    )}
-                    {onReverseTag && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={onReverseTag}
-                        className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
-                      >
-                        <ImagePlus className="h-3.5 w-3.5" />
-                        <span>{t('图片反推')}</span>
-                      </button>
-                    )}
-                  </div>
-                )}
+                <div className="flex flex-wrap items-center gap-1">
+                  {onOpenAiGenerate && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={onOpenAiGenerate}
+                      className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>{t('AI 生成')}</span>
+                    </button>
+                  )}
+                  {onOpenAiExtract && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={onOpenAiExtract}
+                      className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
+                    >
+                      <WandSparkles className="h-3.5 w-3.5" />
+                      <span>{t('AI 提取')}</span>
+                    </button>
+                  )}
+                  {onReverseTag && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={onReverseTag}
+                      className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
+                    >
+                      <ImagePlus className="h-3.5 w-3.5" />
+                      <span>{t('图片反推')}</span>
+                    </button>
+                  )}
+                  <span ref={fragmentClearSlotRef} className="inline-flex items-center" />
+                </div>
               </div>
               <TagAutocompleteTextarea
                 value={fragmentText}
                 onValueChange={next => { setFragmentText(next); setError(''); }}
+                clearActionSlotRef={fragmentClearSlotRef}
                 tagAssistEnabled={tagAssistEnabled}
                 showTranslations
                 allowAiTranslation
@@ -519,28 +511,382 @@ export function PromptCombinationComposerDialog({
                 className="w-full min-h-36 rounded-xl border border-gray-200 bg-transparent px-3 py-2 font-mono text-sm outline-none focus:border-indigo-500 dark:border-gray-700"
               />
             </div>
+          ) : mode === 'raw' ? (
+            <div className="space-y-3 text-sm">
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t('提示词')}</span>
+                  <div className="flex flex-wrap items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => switchMode('assembled')}
+                      className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-600 transition-colors hover:bg-indigo-50 disabled:opacity-40 dark:text-indigo-300 dark:hover:bg-indigo-950/40"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>{t('从片段拼装')}</span>
+                    </button>
+                    {onReverseTag && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={onReverseTag}
+                        className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
+                      >
+                        <ImagePlus className="h-3.5 w-3.5" />
+                        <span>{t('图片反推')}</span>
+                      </button>
+                    )}
+                    <span ref={comboClearSlotRef} className="inline-flex items-center" />
+                  </div>
+                </div>
+                <TagAutocompleteTextarea
+                  value={rawText}
+                  onValueChange={value => { setRawText(value); setError(''); }}
+                  clearActionSlotRef={comboClearSlotRef}
+                  tagAssistEnabled={tagAssistEnabled}
+                  showTranslations
+                  allowAiTranslation
+                  collapsibleTranslations
+                  libraryEnabled={false}
+                  promptLibraryActions={false}
+                  compactToolbar
+                  weightControlsOnSelect
+                  hideUntranslatedPlaceholder
+                  autoHeightMax="200px"
+                  disabled={busy}
+                  aria-label={t('完整提示词')}
+                  placeholder={t('输入或粘贴提示词…')}
+                  containerClassName="mt-1.5"
+                  className="w-full min-h-36 rounded-xl border border-gray-200 bg-transparent px-3 py-2 font-mono text-sm outline-none focus:border-indigo-500 dark:border-gray-700"
+                />
+              </div>
+              {showRawNegative ? (
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t('负面提示词')}</span>
+                    {!rawNegative.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => setShowRawNegative(false)}
+                        className="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                      >
+                        {t('收起')}
+                      </button>
+                    )}
+                  </div>
+                  <textarea
+                    aria-label={t('负面提示词')}
+                    rows={2}
+                    value={rawNegative}
+                    disabled={busy}
+                    onChange={event => setRawNegative(event.target.value)}
+                    className={`${TOOLBAR_FIELD_CLASS} mt-1.5 font-mono! text-xs`}
+                  />
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowRawNegative(true)}
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{t('负面提示词')}</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-3 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">
+                  {t('组合成分')} · {parts.length}
+                </span>
+                <div className="flex flex-wrap items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setPickerOpen(open => !open)}
+                    className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-600 transition-colors hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-950/40"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>{t(pickerOpen ? '收起片段库' : '挑选片段')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={addManualPart}
+                    className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>{t('手动补充')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => switchMode('raw')}
+                    className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                  >
+                    <span>{t('整段输入')}</span>
+                  </button>
+                </div>
+              </div>
 
-            <label className="block text-sm">
-              <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t('名称（可选）')}</span>
-              <input
-                aria-label={t('名称（可选）')}
-                className={`${TOOLBAR_FIELD_CLASS} mt-1.5`}
-                value={name}
-                maxLength={200}
-                disabled={busy}
-                onChange={event => setName(event.target.value)}
-              />
-            </label>
+              {pickerOpen && (
+                <div className="space-y-2 rounded-xl border border-gray-200/80 bg-gray-50/50 p-2.5 dark:border-gray-800 dark:bg-gray-950/40">
+                  <div className="relative">
+                    <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
+                    <input
+                      type="search"
+                      aria-label={t('搜索片段')}
+                      value={search}
+                      disabled={busy}
+                      placeholder={t('搜索片段名称或提示词')}
+                      onChange={event => setSearch(event.target.value)}
+                      className={`${TOOLBAR_FIELD_CLASS} !py-1.5 !pl-8 text-xs`}
+                    />
+                  </div>
+                  {directories && directories.nodes.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setFolderFilter('all')}
+                        className={`rounded-full px-2 py-0.5 text-micro font-medium transition-colors ${folderFilter === 'all' ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300'}`}
+                      >
+                        {t('全部')}
+                      </button>
+                      {directories.nodes.map(node => (
+                        <button
+                          key={node.id}
+                          type="button"
+                          onClick={() => setFolderFilter(node.id)}
+                          className={`rounded-full px-2 py-0.5 text-micro font-medium transition-colors ${folderFilter === node.id ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300'}`}
+                        >
+                          {node.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div className="max-h-44 space-y-1.5 overflow-y-auto pr-0.5">
+                    {filteredFragments.length ? filteredFragments.map(fragment => {
+                      const picked = pickedEntryIds.has(fragment.id);
+                      const dirIds = directories ? getPromptLibraryEntryDirectoryIds(fragment, directories) : [];
+                      const folderName = dirIds[0] && directories
+                        ? getPromptLibraryDirectoryPath(directories, dirIds[0]).at(-1)?.name
+                        : undefined;
+                      const snippet = (fragment.basePrompt || '').trim();
+                      return (
+                        <button
+                          key={fragment.id}
+                          type="button"
+                          disabled={busy || !snippet}
+                          aria-pressed={picked}
+                          onClick={() => toggleFragment(fragment)}
+                          className={`mobile-touch flex w-full items-start gap-2 rounded-xl border px-2.5 py-2 text-left transition-colors ${
+                            picked
+                              ? 'border-indigo-400/80 bg-indigo-50/70 dark:border-indigo-500/60 dark:bg-indigo-950/35'
+                              : 'border-gray-200/80 bg-white/70 hover:border-gray-300 dark:border-gray-800 dark:bg-gray-900/50 dark:hover:border-gray-700'
+                          }`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                              picked
+                                ? 'border-indigo-600 bg-indigo-600 text-white'
+                                : 'border-gray-300 dark:border-gray-600'
+                            }`}
+                          >
+                            {picked ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3 opacity-60" />}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate text-xs font-semibold text-gray-800 dark:text-gray-100">
+                                {fragment.name || t('未命名')}
+                              </span>
+                              {folderName && (
+                                <span className="shrink-0 rounded-full bg-gray-200/70 px-1.5 py-0.25 text-micro text-gray-500 dark:bg-gray-800 dark:text-gray-400">
+                                  {folderName}
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-0.5 line-clamp-1 break-words font-mono text-micro text-gray-500 dark:text-gray-400">
+                              {snippet || t('空片段')}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    }) : (
+                      <div className="py-5 text-center text-xs text-gray-400 dark:text-gray-500">
+                        {fragmentItems.length ? t('没有匹配的片段') : t('暂无片段')}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
 
-            {directories && (
+              {parts.length > 0 && (
+                <div className="divide-y divide-gray-200/70 overflow-hidden rounded-xl border border-gray-200/80 bg-gray-50/50 dark:divide-gray-800/80 dark:border-gray-800 dark:bg-gray-900/40">
+                  {parts.map((part, index) => {
+                    const dotClass = part.purposeId ? PURPOSE_DOT_CLASS[part.purposeId] : 'bg-gray-400';
+                    const label = part.purposeId
+                      ? t(promptPurposeLabel(part.purposeId))
+                      : (part.directoryName || t('手动补充'));
+                    const isEditing = editingPartId === part.draftId;
+                    return (
+                      <div key={part.draftId} className="space-y-1.5 px-2.5 py-2">
+                        <div className="flex items-center gap-1.5">
+                          <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`} />
+                          <span className="shrink-0 text-micro font-semibold text-gray-500 dark:text-gray-400">{label}</span>
+                          <span className="min-w-0 flex-1 truncate text-xs font-medium text-gray-800 dark:text-gray-100">
+                            {part.entryName || (part.entryId ? t('引用片段') : t('手动补充'))}
+                          </span>
+                          <div className="flex shrink-0 items-center gap-0.5">
+                            <button
+                              type="button"
+                              aria-label={t('上移')}
+                              disabled={busy || index === 0}
+                              onClick={() => movePart(index, -1)}
+                              className="inline-flex h-6 w-6 items-center justify-center rounded text-gray-400 hover:bg-gray-200/70 hover:text-gray-700 disabled:opacity-30 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={t('下移')}
+                              disabled={busy || index === parts.length - 1}
+                              onClick={() => movePart(index, 1)}
+                              className="inline-flex h-6 w-6 items-center justify-center rounded text-gray-400 hover:bg-gray-200/70 hover:text-gray-700 disabled:opacity-30 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={t('编辑此段')}
+                              disabled={busy}
+                              onClick={() => setEditingPartId(isEditing ? null : part.draftId)}
+                              className={`inline-flex h-6 w-6 items-center justify-center rounded ${isEditing ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300' : 'text-gray-400 hover:bg-gray-200/70 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200'}`}
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={t('移除此段')}
+                              disabled={busy}
+                              onClick={() => removePart(part.draftId)}
+                              className="inline-flex h-6 w-6 items-center justify-center rounded text-gray-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                        {isEditing ? (
+                          <textarea
+                            aria-label={t('编辑段落正文')}
+                            rows={2}
+                            value={part.text}
+                            disabled={busy}
+                            placeholder={t('输入这段提示词…')}
+                            onChange={event => updatePartText(part.draftId, event.target.value)}
+                            className={`${TOOLBAR_FIELD_CLASS} !py-1.5 font-mono! text-xs`}
+                          />
+                        ) : (
+                          <p className="line-clamp-2 break-words font-mono text-micro leading-relaxed text-gray-600 dark:text-gray-300">
+                            {part.text || t('空段落')}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {assembledPreview && (
+                <div className="space-y-1">
+                  <span className="text-micro font-semibold text-gray-500 dark:text-gray-400">{t('完整提示词预览')}</span>
+                  <div
+                    data-combination-preview="true"
+                    className="max-h-20 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-gray-200/80 bg-gray-50/80 px-2.5 py-2 font-mono text-xs leading-relaxed text-gray-700 dark:border-gray-800 dark:bg-gray-950/60 dark:text-gray-200"
+                  >
+                    {assembledPreview}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 名称（片段与组合统一位置） */}
+          <label className="block text-sm">
+            <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t('名称（可选）')}</span>
+            <input
+              aria-label={t(entity === 'fragment' ? '名称（可选）' : '组合名称')}
+              className={`${TOOLBAR_FIELD_CLASS} mt-1.5`}
+              value={name}
+              maxLength={200}
+              disabled={busy}
+              onChange={event => setName(event.target.value)}
+            />
+          </label>
+
+          {/* 文件夹（片段与组合统一折叠栏样式） */}
+          {entity === 'fragment' ? (
+            directories && (
               <PromptLibraryDirectoryPicker
                 state={directories}
                 selectedIds={fragmentDirIds}
                 onChange={setFragmentDirIds}
                 disabled={busy}
               />
-            )}
+            )
+          ) : (
+            <details className="group/fold min-w-0 rounded-xl border border-gray-200/80 bg-gray-50/40 dark:border-gray-800 dark:bg-gray-900/35">
+              <summary className="mobile-touch flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-100/70 dark:text-gray-200 dark:hover:bg-gray-800/50 [&::-webkit-details-marker]:hidden">
+                <Folder className="h-4 w-4 shrink-0 text-gray-400" />
+                <span className="shrink-0">{t('选择文件夹')}</span>
+                <span className="min-w-0 flex-1 truncate text-right text-xs font-normal text-gray-500 dark:text-gray-400" title={comboFolderSummary}>
+                  {comboFolderSummary}
+                </span>
+                <ChevronDown className="h-4 w-4 shrink-0 text-gray-400 transition-transform group-open/fold:rotate-180" />
+              </summary>
+              <div className="max-h-56 overflow-y-auto border-t border-gray-200/80 p-2 dark:border-gray-800">
+                {selectableCategoryNodes.length > 0 ? (
+                  <DirectoryTreeChecklist
+                    collapsible
+                    nodes={selectableCategoryNodes}
+                    selectedIds={selectedTags}
+                    disabled={busy}
+                    onToggle={id => toggleFolderTag(id)}
+                  />
+                ) : folderOptions.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5 p-1">
+                    {folderOptions.map(tag => {
+                      const active = selectedTags.includes(tag);
+                      return (
+                        <button
+                          key={tag}
+                          type="button"
+                          disabled={busy}
+                          aria-pressed={active}
+                          onClick={() => toggleFolderTag(tag)}
+                          className={`mobile-touch inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors ${
+                            active
+                              ? 'border-indigo-500 bg-indigo-50 font-semibold text-indigo-700 dark:border-indigo-400/70 dark:bg-indigo-950/50 dark:text-indigo-200'
+                              : 'border-gray-200 text-gray-600 hover:border-gray-300 dark:border-gray-700 dark:text-gray-300'
+                          }`}
+                        >
+                          <Folder aria-hidden="true" className="h-3 w-3 shrink-0" />
+                          <span>{categoryLabel ? categoryLabel(tag) : tag}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="px-2 py-2 text-center text-xs text-gray-400 dark:text-gray-500">{t('暂无文件夹')}</p>
+                )}
+              </div>
+            </details>
+          )}
 
+          {/* 用途 Tag（仅片段） */}
+          {entity === 'fragment' && (
             <details className="min-w-0">
               <summary className="appearance-input mobile-touch flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-sm dark:border-gray-700 [&::-webkit-details-marker]:hidden">
                 <span className="shrink-0">{t('用途 Tag')}</span>
@@ -558,330 +904,8 @@ export function PromptCombinationComposerDialog({
                 <PromptPurposePicker label="用途 Tag" value={fragmentPurposes} onChange={setFragmentPurposes} disabled={busy} />
               </div>
             </details>
-          </div>
-        ) : (
-        <>
-        {/* 元信息行：名称 + 文件夹胶囊 */}
-        <div className="shrink-0 space-y-2.5 border-b border-gray-200/80 px-4 py-3 dark:border-gray-800">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <input
-              aria-label={t('组合名称')}
-              value={name}
-              maxLength={200}
-              disabled={busy}
-              placeholder={t('组合名称（留空自动命名）')}
-              onChange={event => setName(event.target.value)}
-              className={`${TOOLBAR_FIELD_CLASS} min-w-[200px] flex-1 !py-1.5 text-sm`}
-            />
-            {folderOptions.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t('组合文件夹')}>
-                {folderOptions.map(tag => {
-                  const active = selectedTags.includes(tag);
-                  return (
-                    <button
-                      key={tag}
-                      type="button"
-                      disabled={busy}
-                      aria-pressed={active}
-                      onClick={() => toggleFolderTag(tag)}
-                      className={`mobile-touch inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors ${
-                        active
-                          ? 'border-indigo-500 bg-indigo-50 font-semibold text-indigo-700 dark:border-indigo-400/70 dark:bg-indigo-950/50 dark:text-indigo-200'
-                          : 'border-gray-200 text-gray-600 hover:border-gray-300 dark:border-gray-700 dark:text-gray-300'
-                      }`}
-                    >
-                      <Folder aria-hidden="true" className="h-3 w-3 shrink-0" />
-                      <span>{categoryLabel ? categoryLabel(tag) : tag}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+          )}
         </div>
-
-        {/* 主体区域 */}
-        {mode === 'assembled' ? (
-          <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-gray-200/80 overflow-hidden dark:divide-gray-800 md:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)] md:divide-x md:divide-y-0">
-            {/* 左列：从片段库挑选 */}
-            <div className="flex min-h-0 flex-col overflow-hidden p-3.5">
-              <div className="shrink-0 space-y-2">
-                <div className="relative">
-                  <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
-                  <input
-                    type="search"
-                    aria-label={t('搜索片段')}
-                    value={search}
-                    disabled={busy}
-                    placeholder={t('搜索片段名称或提示词')}
-                    onChange={event => setSearch(event.target.value)}
-                    className={`${TOOLBAR_FIELD_CLASS} !py-1.5 !pl-8 text-xs`}
-                  />
-                </div>
-                {directories && directories.nodes.length > 0 && (
-                  <div className="flex flex-wrap gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setFolderFilter('all')}
-                      className={`rounded-full px-2 py-0.5 text-micro font-medium transition-colors ${folderFilter === 'all' ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300'}`}
-                    >
-                      {t('全部')}
-                    </button>
-                    {directories.nodes.map(node => (
-                      <button
-                        key={node.id}
-                        type="button"
-                        onClick={() => setFolderFilter(node.id)}
-                        className={`rounded-full px-2 py-0.5 text-micro font-medium transition-colors ${folderFilter === node.id ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300'}`}
-                      >
-                        {node.name}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="mt-2.5 min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
-                {filteredFragments.length ? filteredFragments.map(fragment => {
-                  const picked = pickedEntryIds.has(fragment.id);
-                  const dirIds = directories ? getPromptLibraryEntryDirectoryIds(fragment, directories) : [];
-                  const folderName = dirIds[0] && directories
-                    ? getPromptLibraryDirectoryPath(directories, dirIds[0]).at(-1)?.name
-                    : undefined;
-                  const snippet = (fragment.basePrompt || '').trim();
-                  return (
-                    <button
-                      key={fragment.id}
-                      type="button"
-                      disabled={busy || !snippet}
-                      aria-pressed={picked}
-                      onClick={() => toggleFragment(fragment)}
-                      className={`mobile-touch flex w-full items-start gap-2 rounded-xl border px-2.5 py-2 text-left transition-colors ${
-                        picked
-                          ? 'border-indigo-400/80 bg-indigo-50/70 dark:border-indigo-500/60 dark:bg-indigo-950/35'
-                          : 'border-gray-200/80 bg-gray-50/40 hover:border-gray-300 hover:bg-gray-50 dark:border-gray-800 dark:bg-gray-900/40 dark:hover:border-gray-700'
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
-                          picked
-                            ? 'border-indigo-600 bg-indigo-600 text-white'
-                            : 'border-gray-300 dark:border-gray-600'
-                        }`}
-                      >
-                        {picked ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3 opacity-60" />}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate text-xs font-semibold text-gray-800 dark:text-gray-100">
-                            {fragment.name || t('未命名')}
-                          </span>
-                          {folderName && (
-                            <span className="shrink-0 rounded-full bg-gray-200/70 px-1.5 py-0.25 text-micro text-gray-500 dark:bg-gray-800 dark:text-gray-400">
-                              {folderName}
-                            </span>
-                          )}
-                        </div>
-                        <p className="mt-0.5 line-clamp-2 break-words font-mono text-micro text-gray-500 dark:text-gray-400">
-                          {snippet || t('空片段')}
-                        </p>
-                      </div>
-                    </button>
-                  );
-                }) : (
-                  <div className="py-10 text-center text-xs text-gray-400 dark:text-gray-500">
-                    {fragmentItems.length ? t('没有匹配的片段') : t('片段库还是空的，可以先切到「整段提示词」或点右侧「手动补充一段」')}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* 右列：已选成分清单 + 实时完整预览 */}
-            <div className="flex min-h-0 flex-col overflow-hidden p-3.5">
-              <div className="flex shrink-0 items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-gray-600 dark:text-gray-300">
-                  {t('组合成分')} · {parts.length}
-                </span>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={addManualPart}
-                  className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-950/40"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>{t('手动补充一段')}</span>
-                </button>
-              </div>
-
-              <div className="mt-2 min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5">
-                {parts.length ? (
-                  <div className="divide-y divide-gray-200/70 overflow-hidden rounded-xl border border-gray-200/80 bg-gray-50/50 dark:divide-gray-800/80 dark:border-gray-800 dark:bg-gray-900/40">
-                    {parts.map((part, index) => {
-                      const dotClass = part.purposeId ? PURPOSE_DOT_CLASS[part.purposeId] : 'bg-gray-400';
-                      const label = part.purposeId
-                        ? t(promptPurposeLabel(part.purposeId))
-                        : (part.directoryName || t('手动补充'));
-                      const isEditing = editingPartId === part.draftId;
-                      return (
-                        <div key={part.draftId} className="space-y-1.5 px-2.5 py-2">
-                          <div className="flex items-center gap-1.5">
-                            <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`} />
-                            <span className="shrink-0 text-micro font-semibold text-gray-500 dark:text-gray-400">{label}</span>
-                            <span className="min-w-0 flex-1 truncate text-xs font-medium text-gray-800 dark:text-gray-100">
-                              {part.entryName || (part.entryId ? t('引用片段') : t('手动补充'))}
-                            </span>
-                            <div className="flex shrink-0 items-center gap-0.5">
-                              <button
-                                type="button"
-                                aria-label={t('上移')}
-                                disabled={busy || index === 0}
-                                onClick={() => movePart(index, -1)}
-                                className="inline-flex h-6 w-6 items-center justify-center rounded text-gray-400 hover:bg-gray-200/70 hover:text-gray-700 disabled:opacity-30 dark:hover:bg-gray-800 dark:hover:text-gray-200"
-                              >
-                                <ArrowUp className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                aria-label={t('下移')}
-                                disabled={busy || index === parts.length - 1}
-                                onClick={() => movePart(index, 1)}
-                                className="inline-flex h-6 w-6 items-center justify-center rounded text-gray-400 hover:bg-gray-200/70 hover:text-gray-700 disabled:opacity-30 dark:hover:bg-gray-800 dark:hover:text-gray-200"
-                              >
-                                <ArrowDown className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                aria-label={t('编辑此段')}
-                                disabled={busy}
-                                onClick={() => setEditingPartId(isEditing ? null : part.draftId)}
-                                className={`inline-flex h-6 w-6 items-center justify-center rounded ${isEditing ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300' : 'text-gray-400 hover:bg-gray-200/70 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200'}`}
-                              >
-                                <Pencil className="h-3 w-3" />
-                              </button>
-                              <button
-                                type="button"
-                                aria-label={t('移除此段')}
-                                disabled={busy}
-                                onClick={() => removePart(part.draftId)}
-                                className="inline-flex h-6 w-6 items-center justify-center rounded text-gray-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40 dark:hover:text-red-400"
-                              >
-                                <Trash2 className="h-3 w-3" />
-                              </button>
-                            </div>
-                          </div>
-                          {isEditing ? (
-                            <textarea
-                              aria-label={t('编辑段落正文')}
-                              rows={2}
-                              value={part.text}
-                              disabled={busy}
-                              placeholder={t('输入这段提示词…')}
-                              onChange={event => updatePartText(part.draftId, event.target.value)}
-                              className={`${TOOLBAR_FIELD_CLASS} !py-1.5 font-mono! text-xs`}
-                            />
-                          ) : (
-                            <p className="line-clamp-2 break-words font-mono text-micro leading-relaxed text-gray-600 dark:text-gray-300">
-                              {part.text || t('空段落')}
-                            </p>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="flex h-28 items-center justify-center rounded-xl border border-dashed border-gray-200 px-4 text-center text-xs text-gray-400 dark:border-gray-800 dark:text-gray-500">
-                    {t('从左侧勾选片段即可拼成组合')}
-                  </div>
-                )}
-              </div>
-
-              {/* 实时完整提示词预览 */}
-              <div className="mt-3 shrink-0 space-y-1 border-t border-gray-200/80 pt-2.5 dark:border-gray-800">
-                <span className="text-micro font-semibold text-gray-500 dark:text-gray-400">{t('完整提示词预览')}</span>
-                <div
-                  data-combination-preview="true"
-                  className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-gray-200/80 bg-gray-50/80 px-2.5 py-2 font-mono text-xs leading-relaxed text-gray-700 dark:border-gray-800 dark:bg-gray-950/60 dark:text-gray-200"
-                >
-                  {assembledPreview || <span className="font-sans text-gray-400 dark:text-gray-500">{t('选择片段后在此预览拼装结果')}</span>}
-                </div>
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t('完整提示词')}</span>
-                {onReverseTag && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={onReverseTag}
-                    className="mobile-touch inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
-                  >
-                    <ImagePlus className="h-3.5 w-3.5" />
-                    <span>{t('图片反推')}</span>
-                  </button>
-                )}
-              </div>
-              <TagAutocompleteTextarea
-                value={rawText}
-                onValueChange={value => { setRawText(value); setError(''); }}
-                tagAssistEnabled={tagAssistEnabled}
-                showTranslations
-                allowAiTranslation
-                collapsibleTranslations
-                libraryEnabled={false}
-                promptLibraryActions={false}
-                compactToolbar
-                weightControlsOnSelect
-                hideUntranslatedPlaceholder
-                autoHeightMax="200px"
-                disabled={busy}
-                aria-label={t('完整提示词')}
-                placeholder={t('粘贴或输入完整组合提示词…')}
-                containerClassName="mt-1.5"
-                className="w-full min-h-36 rounded-xl border border-gray-200 bg-transparent px-3 py-2 font-mono text-sm outline-none focus:border-indigo-500 dark:border-gray-700"
-              />
-            </div>
-            {showRawNegative ? (
-              <div>
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">{t('负面提示词')}</span>
-                  {!rawNegative.trim() && (
-                    <button
-                      type="button"
-                      onClick={() => setShowRawNegative(false)}
-                      className="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
-                    >
-                      {t('收起')}
-                    </button>
-                  )}
-                </div>
-                <textarea
-                  aria-label={t('负面提示词')}
-                  rows={2}
-                  value={rawNegative}
-                  disabled={busy}
-                  onChange={event => setRawNegative(event.target.value)}
-                  className={`${TOOLBAR_FIELD_CLASS} mt-1.5 font-mono! text-xs`}
-                />
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setShowRawNegative(true)}
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>{t('负面提示词')}</span>
-              </button>
-            )}
-          </div>
-        )}
-        </>
-        )}
 
         {error && (
           <p role="alert" className="shrink-0 px-4 pb-1 text-xs text-red-600 dark:text-red-400">{error}</p>
