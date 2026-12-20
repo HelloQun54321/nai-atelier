@@ -13,13 +13,18 @@ import {
   drawHardLockedBubbleOnCanvas,
   quantizeCoverageBlockMaskRgba,
 } from './comicLayoutTemplateRenderer';
+import { COMIC_ANCHOR_HARD_LIMIT } from './comicPromptBuilder';
 import {
-  COMIC_ANCHOR_HARD_LIMIT,
+  assembleV5TextSafePrompt,
+  cleanCommaList,
+  MONOCHROME_NEGATIVE_TAGS,
+  resolveComicBubblePromptTags,
+  resolveComicElementPromptTags,
   resolveComicQualityPreset,
   sanitizeComicNegativeConflicts,
-  stripColorTagsForMonochrome,
-} from './comicPromptBuilder';
-import type { ComicAnchor, ComicBubbleShape, ComicPageDraft, ComicPoint } from './comicTypes';
+  type ComicPromptCompileOptions,
+} from './comicPromptShared';
+import type { ComicAnchor, ComicPageDraft, ComicPoint } from './comicTypes';
 
 export interface ComicInpaintRect {
   /** 相对整页的归一化区域 (0..1) */
@@ -44,25 +49,6 @@ export interface ComicInpaintDraft {
   /** 重绘区内部空间锚点（坐标 0..1 相对重绘矩形 rect） */
   anchors: ComicAnchor[];
 }
-
-const MONOCHROME_NEGATIVE_TAGS = 'color, colored, colorful, vibrant colors, full color, chromatic, red, blue, green, yellow, pink, purple, orange';
-
-const cleanCommaList = (text: string): string => text
-  .split(',')
-  .map(part => part.replace(/\s+/g, ' ').trim())
-  .filter(Boolean)
-  .join(', ');
-
-const bubbleShapeTags = (shape: ComicBubbleShape | undefined): string => {
-  switch (shape) {
-    case 'shout': return 'jagged speech bubble, spiky shout bubble, white opaque bubble';
-    case 'thought': return 'cloud thought bubble, fluffy thought bubble, white opaque bubble';
-    case 'caption': return 'rectangular narration box, white caption box';
-    case 'oval':
-    default:
-      return 'oval speech bubble, white opaque speech bubble';
-  }
-};
 
 export const clampInpaintRect = (rect: ComicInpaintRect): ComicInpaintRect => {
   const width = Math.max(0.08, Math.min(1, Number.isFinite(rect.width) ? rect.width : 0.4));
@@ -122,6 +108,7 @@ export interface CompiledComicInpaintRequest {
 export const buildComicInpaintRequest = (
   page: ComicPageDraft,
   inpaint: ComicInpaintDraft,
+  options?: ComicPromptCompileOptions,
 ): CompiledComicInpaintRequest => {
   const safeRect = clampInpaintRect(inpaint.rect);
   const monochrome = page.colorMode === 'monochrome';
@@ -143,10 +130,6 @@ export const buildComicInpaintRequest = (
     warnings.push('已自动合并重绘区内的纯背景锚点，避免幽灵克隆');
   }
 
-  const stylePrompt = monochrome ? stripColorTagsForMonochrome(page.globalBasePrompt) : page.globalBasePrompt.trim();
-  const regionPrompt = monochrome ? stripColorTagsForMonochrome(inpaint.prompt) : inpaint.prompt.trim();
-  const mergedBg = monochrome ? stripColorTagsForMonochrome(mergedBgNotes.join(', ')) : mergedBgNotes.join(', ');
-
   const quality = resolveComicQualityPreset(page.qualityPresetId, page.dialogueMode);
 
   const framingTags: string[] = [];
@@ -158,22 +141,43 @@ export const buildComicInpaintRequest = (
   const characters: CharacterParams[] = kept
     .slice(0, COMIC_ANCHOR_HARD_LIMIT)
     .map(anchor => {
-      const cleanPrompt = monochrome ? stripColorTagsForMonochrome(anchor.prompt) : anchor.prompt.trim();
       const baseNeg = anchor.negativePrompt.trim();
-      let compiledPrompt = cleanPrompt;
+      let compiledPrompt = '';
       let compiledNeg = monochrome ? cleanCommaList([baseNeg, MONOCHROME_NEGATIVE_TAGS].filter(Boolean).join(', ')) : baseNeg;
 
       if (anchor.kind === 'bubble') {
-        const shape = bubbleShapeTags(anchor.bubbleShape);
+        const shape = resolveComicBubblePromptTags({
+          shape: anchor.bubbleShape,
+          customAssetId: anchor.customAssetId,
+          aiPromptTags: anchor.aiPromptTags,
+          assetLookup: options?.assetLookup,
+        });
         if (page.dialogueMode === 'ai-text' && anchor.bubbleText?.trim()) {
-          compiledPrompt = cleanCommaList([shape, cleanPrompt, `Text: ${anchor.bubbleText.trim()}`].filter(Boolean).join(', '));
+          compiledPrompt = assembleV5TextSafePrompt([shape, anchor.prompt], {
+            monochrome,
+            explicitText: anchor.bubbleText.trim(),
+          });
           compiledNeg = baseNeg;
         } else {
-          compiledPrompt = cleanCommaList([shape, 'empty speech bubble, blank speech bubble, no text inside bubble', cleanPrompt].filter(Boolean).join(', '));
+          compiledPrompt = assembleV5TextSafePrompt(
+            [shape, 'empty speech bubble, blank speech bubble, no text inside bubble', anchor.prompt],
+            { monochrome },
+          );
           compiledNeg = cleanCommaList([baseNeg, 'text, letters, gibberish, watermark'].filter(Boolean).join(', '));
         }
-      } else if (anchor.kind === 'inset') {
-        compiledPrompt = cleanCommaList(['inset panel, white bordered close-up box', cleanPrompt].filter(Boolean).join(', '));
+      } else {
+        const extraAssetTags = resolveComicElementPromptTags(anchor, options?.assetLookup);
+        if (anchor.kind === 'inset') {
+          compiledPrompt = assembleV5TextSafePrompt(
+            ['inset panel, white bordered close-up box', anchor.prompt, extraAssetTags],
+            { monochrome },
+          );
+        } else {
+          compiledPrompt = assembleV5TextSafePrompt(
+            [anchor.prompt, extraAssetTags],
+            { monochrome },
+          );
+        }
       }
 
       if (!compiledPrompt) return null;
@@ -232,8 +236,16 @@ export const buildComicInpaintRequest = (
   const fw = Math.min(1 - fx, safeRect.width + padX * 2);
   const fh = Math.min(1 - fy, safeRect.height + padY * 2);
 
+  const targetGuidePanel = inpaint.guidePanelId
+    ? page.aiPage.guidePanels.find(gp => gp.id === inpaint.guidePanelId)
+    : undefined;
+  const guidePanelAssetTags = resolveComicElementPromptTags(targetGuidePanel, options?.assetLookup);
+
   return {
-    prompt: cleanCommaList([stylePrompt, regionPrompt, mergedBg, ...framingTags].filter(Boolean).join(', ')),
+    prompt: assembleV5TextSafePrompt(
+      [page.globalBasePrompt, inpaint.prompt, guidePanelAssetTags, ...mergedBgNotes, ...framingTags],
+      { monochrome },
+    ),
     negative: cleanCommaList(negParts.filter(Boolean).join(', ')),
     params,
     strength: Math.max(0.4, Math.min(0.99, Number.isFinite(inpaint.strength) ? inpaint.strength : 0.85)),

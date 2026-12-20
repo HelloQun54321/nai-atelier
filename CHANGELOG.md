@@ -1,4 +1,8 @@
 ## 2026-12-20
+- v1.289.59 漫画工坊高兼容重构与可靠性全面修复（`services/comic/*`、`components/comic/*`、`worker/routes/comicBookshelfRoutes.ts`、`worker/routes/comicAssetRoutes.ts`、`services/promptAgent.ts`、`scripts/prompt-agent.mjs`、`scripts/agent-tools-library.mjs`）：
+  - **多标签页/多窗口防覆盖同步**：书架保存新增乐观修订锁（`409 revision_conflict`）与同机 `BroadcastChannel` + `storage` 实时通知，干净页自动静默同步，存在未保存改动时暂停自动保存并展示冲突处理条（支持加载最新 / 覆盖保存 / 另存为副本）；自定义模板与素材跨标签页防覆盖同步，并跳过无实质改动的冗余落盘。
+  - **V5 提示词统一、自定义素材 AI 识别与前向兼容**：抽取共用模块 `comicPromptShared.ts`，修复局部重绘 `Text:` 末尾隔离顺序问题，补齐全部 12 款内置气泡 V5 提示词映射；自定义素材新增 `aiPromptTags`/`aiDescription`/`tags`/`meta` 并在素材库提供紧凑编辑入口，全面打通手动/整页/局部重绘、AI 分镜导演、锁框底图渲染与创作助手 `manage_comic_studio`（同步修复 `update_asset` 请求方法）；规范化与校验层完整保留未知扩展字段与 `meta` 以兼容后续大幅改造。
+  - **AI 锁版分镜与图形导出加固**：修复分镜编排保留现有布局时丢失斜切顶点/叠框/无框/出血/速度线的问题；空白气泡检测新增形态学闭运算支持日漫开口/断线气泡；导出引擎复用离屏手绘画布并显式释放内存，修复贴纸与图层不透明度叠加耦合；已删但被旧漫画引用的 R2 素材纳入延迟清理队列并在解除引用后安全回收。
 - v1.289.58 精简角色库新建弹窗与卡片底栏信息密度（`components/CharacterCopyEditorDialog.tsx`、`components/CharacterLibrary.tsx`、`locales/messages.json`）：
   - **新建/编辑角色弹窗极简重构**：移除多余的「归属到母角色」下拉行、「组合」切换与动作/互动/场景/氛围/镜头等无关用途，仅聚焦「外貌 / 服饰」片段（兼容显式用途与目录继承用途）；右侧已选成分默认收拢为紧凑积木行（点编辑才就地展开输入框），将备注与负面提示词并排收进底部轻量折叠入口。
   - **角色库卡片底栏与提示词库全面对齐**：移除 Danbooru 词库卡片上的「作品数」、冗余 `Danbooru`/`自定义` 来源徽章与匹配标签，统一调整为「上行英文名/摘要小字 + 下行加粗名称」（仅展开的子副本保留极简 `副本` 标识）。

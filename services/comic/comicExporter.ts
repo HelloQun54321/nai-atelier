@@ -156,7 +156,7 @@ export const drawWrappedText = (
   ctx.restore();
 };
 
-const drawSticker = (ctx: CanvasRenderingContext2D, sticker: ComicStickerItem, pageW: number, pageH: number) => {
+export const drawSticker = (ctx: CanvasRenderingContext2D, sticker: ComicStickerItem, pageW: number, pageH: number) => {
   const cx = sticker.x * pageW;
   const cy = sticker.y * pageH;
   const w = sticker.width * pageW;
@@ -166,7 +166,10 @@ const drawSticker = (ctx: CanvasRenderingContext2D, sticker: ComicStickerItem, p
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate((sticker.rotation * Math.PI) / 180);
-  ctx.globalAlpha = sticker.opacity;
+  // 与外层图层/编组 globalAlpha 严格相乘（避免覆盖丢失父级不透明度或二次重复乘算）
+  const baseAlpha = typeof ctx.globalAlpha === 'number' && Number.isFinite(ctx.globalAlpha) ? ctx.globalAlpha : 1;
+  const stickerAlpha = Number.isFinite(sticker.opacity) ? sticker.opacity : 1;
+  ctx.globalAlpha = Math.max(0, Math.min(1, baseAlpha * stickerAlpha));
   ctx.strokeStyle = sticker.color;
   ctx.fillStyle = sticker.color;
   ctx.lineCap = 'round';
@@ -303,320 +306,390 @@ export const renderComicPageToBlob = async (rawPage: ComicPageDraft): Promise<Bl
   canvas.width = page.width;
   canvas.height = page.height;
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('浏览器画布初始化失败');
+  if (!ctx) {
+    canvas.width = 0;
+    canvas.height = 0;
+    throw new Error('浏览器画布初始化失败');
+  }
 
-  // 确保内置/自定义漫画字体已完成目录同步与字重加载，避免跨页/书架直接导出时回退系统字体
-  await ensureComicFontsReady([
-    ...page.bubbles.map(b => b.fontFamily),
-    ...page.texts.map(item => item.fontFamily || 'impact'),
-  ]);
+  let pooledDrawCanvas: HTMLCanvasElement | null = null;
+  let pooledDrawCtx: CanvasRenderingContext2D | null = null;
 
-  // 纸张底色
-  ctx.fillStyle = page.backgroundColor || '#ffffff';
-  ctx.fillRect(0, 0, page.width, page.height);
+  const releasePooledDrawCanvas = (): void => {
+    if (pooledDrawCanvas) {
+      pooledDrawCanvas.width = 0;
+      pooledDrawCanvas.height = 0;
+      pooledDrawCanvas = null;
+      pooledDrawCtx = null;
+    }
+  };
 
-  // 预加载分镜格图片、AI 整页成图、导入的图片图层与自定义气泡图片
-  const imageMap = new Map<string, HTMLImageElement>();
-  const customImageMap = new Map<string, HTMLImageElement>();
-  const customBubbleImageMap = new Map<string, HTMLImageElement>();
-  let aiWholeImage: HTMLImageElement | null = null;
-  await Promise.all([
-    ...(page.creationMode === 'ai-page' && page.aiPage?.generatedPageImage?.url
-      ? [loadImageElement(page.aiPage.generatedPageImage.url).then(img => { aiWholeImage = img; }).catch(() => {})]
-      : []),
-    ...page.panels
-      .filter(panel => panel.image?.url)
-      .map(async panel => {
-        try {
-          const img = await loadImageElement(panel.image!.url);
-          imageMap.set(panel.id, img);
-        } catch {
-          // 某张外链图片失败时不阻塞整页导出
-        }
-      }),
-    ...(page.imageLayers || []).map(async item => {
-      try {
-        const img = await loadImageElement(item.url);
-        customImageMap.set(item.id, img);
-      } catch {
-        // 忽略失效图片层
+  const acquirePooledDrawContext = (): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null => {
+    if (!pooledDrawCanvas) {
+      pooledDrawCanvas = document.createElement('canvas');
+      pooledDrawCanvas.width = page.width;
+      pooledDrawCanvas.height = page.height;
+      pooledDrawCtx = pooledDrawCanvas.getContext('2d');
+    }
+    if (!pooledDrawCtx) return null;
+    pooledDrawCtx.save();
+    if (typeof pooledDrawCtx.setTransform === 'function') {
+      pooledDrawCtx.setTransform(1, 0, 0, 1, 0, 0);
+    }
+    pooledDrawCtx.globalAlpha = 1;
+    pooledDrawCtx.globalCompositeOperation = 'source-over';
+    pooledDrawCtx.clearRect(0, 0, page.width, page.height);
+    pooledDrawCtx.restore();
+    return { canvas: pooledDrawCanvas, ctx: pooledDrawCtx };
+  };
+
+  try {
+    // 确保内置/自定义漫画字体已完成目录同步与字重加载，避免跨页/书架直接导出时回退系统字体
+    await ensureComicFontsReady([
+      ...page.bubbles.map(b => b.fontFamily),
+      ...page.texts.map(item => item.fontFamily || 'impact'),
+    ]);
+
+    // 纸张底色
+    ctx.fillStyle = page.backgroundColor || '#ffffff';
+    ctx.fillRect(0, 0, page.width, page.height);
+
+    // 预加载分镜格图片、AI 整页成图、导入的图片图层与自定义气泡图片（同 URL 复用解码）
+    const imageMap = new Map<string, HTMLImageElement>();
+    const customImageMap = new Map<string, HTMLImageElement>();
+    const customBubbleImageMap = new Map<string, HTMLImageElement>();
+    const urlPromiseCache = new Map<string, Promise<HTMLImageElement>>();
+    const loadImageCached = (url: string): Promise<HTMLImageElement> => {
+      let pending = urlPromiseCache.get(url);
+      if (!pending) {
+        pending = loadImageElement(url);
+        urlPromiseCache.set(url, pending);
       }
-    }),
-    ...page.bubbles
-      .filter(b => b.customImageUrl)
-      .map(async b => {
-        try {
-          const img = await loadImageElement(b.customImageUrl!);
-          customBubbleImageMap.set(b.id, img);
-        } catch {
-          // 加载失败时回退为矢量气泡
-        }
-      }),
-  ]);
-
-  const stack = page.layerStack || [];
-  const drawingMap = new Map((page.drawingLayers || []).map(d => [d.id, d]));
-  const bubbleMap = new Map(page.bubbles.map(b => [b.id, b]));
-  const textMap = new Map(page.texts.map(t => [t.id, t]));
-  const stickerMap = new Map(page.stickers.map(s => [s.id, s]));
-  const customImgItemMap = new Map((page.imageLayers || []).map(img => [img.id, img]));
-
-  for (const node of stack) {
-    if (node.kind === 'group') continue;
-    const eff = resolveEffectiveLayerProps(node, stack);
-    if (!eff.visible || eff.opacity <= 0) continue;
-
-    ctx.save();
-    ctx.globalAlpha = eff.opacity;
-    ctx.globalCompositeOperation = blendModeToCanvasOp(eff.blendMode);
-
-    if (node.kind === 'panels') {
-      if (page.creationMode === 'ai-page') {
-        if (aiWholeImage) {
-          const img = aiWholeImage as HTMLImageElement;
-          const coverScale = Math.max(page.width / img.naturalWidth, page.height / img.naturalHeight);
-          const drawW = img.naturalWidth * coverScale;
-          const drawH = img.naturalHeight * coverScale;
-          ctx.drawImage(img, (page.width - drawW) / 2, (page.height - drawH) / 2, drawW, drawH);
-        }
-      } else {
-        const sortedPanels = [...page.panels].sort((a, b) => a.zIndex - b.zIndex);
-        for (const panel of sortedPanels) {
-          if (panel.points.length < 3) continue;
-          const bounds = getPanelBoundingBox(panel.points, page.width, page.height);
-          ctx.save();
-          if (panel.rotation) {
-            ctx.translate(bounds.cx, bounds.cy);
-            ctx.rotate((panel.rotation * Math.PI) / 180);
-            ctx.translate(-bounds.cx, -bounds.cy);
+      return pending;
+    };
+    let aiWholeImage: HTMLImageElement | null = null;
+    await Promise.all([
+      ...(page.creationMode === 'ai-page' && page.aiPage?.generatedPageImage?.url
+        ? [loadImageCached(page.aiPage.generatedPageImage.url).then(img => { aiWholeImage = img; }).catch(() => {})]
+        : []),
+      ...page.panels
+        .filter(panel => panel.image?.url)
+        .map(async panel => {
+          try {
+            const img = await loadImageCached(panel.image!.url);
+            imageMap.set(panel.id, img);
+          } catch {
+            // 某张外链图片失败时不阻塞整页导出
           }
-          tracePanelPath(ctx, panel, page.width, page.height);
-          ctx.fillStyle = panel.backgroundColor || '#f8fafc';
-          ctx.fill();
+        }),
+      ...(page.imageLayers || [])
+        .filter(item => Boolean(item.url))
+        .map(async item => {
+          try {
+            const img = await loadImageCached(item.url);
+            customImageMap.set(item.id, img);
+          } catch {
+            // 忽略失效图片层
+          }
+        }),
+      ...page.bubbles
+        .filter(b => Boolean(b.customImageUrl))
+        .map(async b => {
+          try {
+            const img = await loadImageCached(b.customImageUrl!);
+            customBubbleImageMap.set(b.id, img);
+          } catch {
+            // 加载失败时回退为矢量气泡
+          }
+        }),
+    ]);
 
-          const img = imageMap.get(panel.id);
-          if (img && panel.image) {
-            ctx.save();
-            tracePanelPath(ctx, panel, page.width, page.height);
-            ctx.clip();
-            const coverScale = Math.max(bounds.width / img.naturalWidth, bounds.height / img.naturalHeight) * (panel.image.scale || 1);
+    const stack = page.layerStack || [];
+    const drawingMap = new Map((page.drawingLayers || []).map(d => [d.id, d]));
+    const bubbleMap = new Map(page.bubbles.map(b => [b.id, b]));
+    const textMap = new Map(page.texts.map(t => [t.id, t]));
+    const stickerMap = new Map(page.stickers.map(s => [s.id, s]));
+    const customImgItemMap = new Map((page.imageLayers || []).map(img => [img.id, img]));
+
+    for (const node of stack) {
+      if (node.kind === 'group') continue;
+      const eff = resolveEffectiveLayerProps(node, stack);
+      if (!eff.visible || eff.opacity <= 0) continue;
+
+      ctx.save();
+      ctx.globalAlpha = eff.opacity;
+      ctx.globalCompositeOperation = blendModeToCanvasOp(eff.blendMode);
+
+      if (node.kind === 'panels') {
+        if (page.creationMode === 'ai-page') {
+          if (aiWholeImage) {
+            const img = aiWholeImage as HTMLImageElement;
+            const coverScale = Math.max(page.width / img.naturalWidth, page.height / img.naturalHeight);
             const drawW = img.naturalWidth * coverScale;
             const drawH = img.naturalHeight * coverScale;
-            const drawX = bounds.cx - drawW / 2 + (panel.image.offsetX || 0) * bounds.width;
-            const drawY = bounds.cy - drawH / 2 + (panel.image.offsetY || 0) * bounds.height;
-            ctx.drawImage(img, drawX, drawY, drawW, drawH);
+            ctx.drawImage(img, (page.width - drawW) / 2, (page.height - drawH) / 2, drawW, drawH);
+          }
+        } else {
+          const sortedPanels = [...page.panels].sort((a, b) => a.zIndex - b.zIndex);
+          for (const panel of sortedPanels) {
+            if (panel.points.length < 3) continue;
+            const bounds = getPanelBoundingBox(panel.points, page.width, page.height);
+            ctx.save();
+            if (panel.rotation) {
+              ctx.translate(bounds.cx, bounds.cy);
+              ctx.rotate((panel.rotation * Math.PI) / 180);
+              ctx.translate(-bounds.cx, -bounds.cy);
+            }
+            tracePanelPath(ctx, panel, page.width, page.height);
+            ctx.fillStyle = panel.backgroundColor || '#f8fafc';
+            ctx.fill();
+
+            const img = imageMap.get(panel.id);
+            if (img && panel.image) {
+              ctx.save();
+              tracePanelPath(ctx, panel, page.width, page.height);
+              ctx.clip();
+              const coverScale = Math.max(bounds.width / img.naturalWidth, bounds.height / img.naturalHeight) * (panel.image.scale || 1);
+              const drawW = img.naturalWidth * coverScale;
+              const drawH = img.naturalHeight * coverScale;
+              const drawX = bounds.cx - drawW / 2 + (panel.image.offsetX || 0) * bounds.width;
+              const drawY = bounds.cy - drawH / 2 + (panel.image.offsetY || 0) * bounds.height;
+              ctx.drawImage(img, drawX, drawY, drawW, drawH);
+              ctx.restore();
+            }
+
+            if (panel.borderWidth > 0) {
+              tracePanelPath(ctx, panel, page.width, page.height);
+              ctx.strokeStyle = panel.borderColor || '#111827';
+              ctx.lineWidth = panel.borderWidth;
+              ctx.lineJoin = 'miter';
+              ctx.stroke();
+            }
+            ctx.restore();
+          }
+        }
+        ctx.restore();
+        continue;
+      }
+
+      if (node.kind === 'drawing' && node.refId) {
+        const dl = drawingMap.get(node.refId);
+        if (dl && dl.strokes.some(stroke => stroke.points.length > 0)) {
+          // 复用单一离屏手绘画布，避免长条漫多手绘层重复分配 N 张整页 Canvas
+          const pooled = acquirePooledDrawContext();
+          if (pooled) {
+            const { canvas: drawLayer, ctx: dctx } = pooled;
+            for (const stroke of dl.strokes) {
+              if (stroke.points.length === 0) continue;
+              dctx.save();
+              dctx.lineCap = 'round';
+              dctx.lineJoin = 'round';
+              dctx.lineWidth = stroke.size;
+              if (stroke.tool === 'eraser') {
+                dctx.globalCompositeOperation = 'destination-out';
+                dctx.strokeStyle = 'rgba(0,0,0,1)';
+              } else {
+                dctx.globalCompositeOperation = 'source-over';
+                dctx.globalAlpha = stroke.opacity;
+                dctx.strokeStyle = stroke.color;
+              }
+              dctx.beginPath();
+              stroke.points.forEach((pt, idx) => {
+                const x = pt.x * page.width;
+                const y = pt.y * page.height;
+                if (idx === 0) dctx.moveTo(x, y);
+                else dctx.lineTo(x, y);
+              });
+              if (stroke.points.length === 1) {
+                dctx.lineTo(stroke.points[0].x * page.width + 0.1, stroke.points[0].y * page.height + 0.1);
+              }
+              dctx.stroke();
+              dctx.restore();
+            }
+            ctx.drawImage(drawLayer, 0, 0);
+          }
+        }
+        ctx.restore();
+        continue;
+      }
+
+      if (node.kind === 'image' && node.refId) {
+        const item = customImgItemMap.get(node.refId);
+        const img = customImageMap.get(node.refId);
+        if (item && img) {
+          const cx = item.x * page.width;
+          const cy = item.y * page.height;
+          const w = item.width * page.width;
+          const h = item.height * page.height;
+          ctx.save();
+          ctx.translate(cx, cy);
+          if (item.rotation) {
+            ctx.rotate((item.rotation * Math.PI) / 180);
+          }
+          if (item.flipX || item.flipY) {
+            ctx.scale(item.flipX ? -1 : 1, item.flipY ? -1 : 1);
+          }
+          try {
+            ctx.drawImage(img, -w / 2, -h / 2, w, h);
+          } catch {
+            // 忽略异常图片帧，保证其余图层正常导出
+          }
+          ctx.restore();
+        }
+        ctx.restore();
+        continue;
+      }
+
+      if (node.kind === 'bubble' && node.refId) {
+        const bubble = bubbleMap.get(node.refId);
+        if (bubble) {
+          const cx = bubble.x * page.width;
+          const cy = bubble.y * page.height;
+          const rx = (bubble.width * page.width) / 2;
+          const ry = (bubble.height * page.height) / 2;
+          const tx = bubble.tailX * page.width;
+          const ty = bubble.tailY * page.height;
+          const isTransparentFill = !bubble.fillColor || bubble.fillColor === 'transparent';
+          const customBubbleImg = bubble.customImageUrl ? customBubbleImageMap.get(bubble.id) : undefined;
+
+          ctx.save();
+          let localTx = tx;
+          let localTy = ty;
+          if (bubble.rotation) {
+            const rad = (-bubble.rotation * Math.PI) / 180;
+            const dx = tx - cx;
+            const dy = ty - cy;
+            localTx = cx + dx * Math.cos(rad) - dy * Math.sin(rad);
+            localTy = cy + dx * Math.sin(rad) + dy * Math.cos(rad);
+            ctx.translate(cx, cy);
+            ctx.rotate((bubble.rotation * Math.PI) / 180);
+            ctx.translate(-cx, -cy);
+          }
+
+          let drewCustomBubble = false;
+          if (customBubbleImg) {
+            ctx.save();
+            ctx.translate(cx, cy);
+            if (bubble.flipX || bubble.flipY) {
+              ctx.scale(bubble.flipX ? -1 : 1, bubble.flipY ? -1 : 1);
+            }
+            try {
+              ctx.drawImage(customBubbleImg, -rx, -ry, rx * 2, ry * 2);
+              drewCustomBubble = true;
+            } catch {
+              drewCustomBubble = false;
+            }
             ctx.restore();
           }
 
-          if (panel.borderWidth > 0) {
-            tracePanelPath(ctx, panel, page.width, page.height);
-            ctx.strokeStyle = panel.borderColor || '#111827';
-            ctx.lineWidth = panel.borderWidth;
-            ctx.lineJoin = 'miter';
-            ctx.stroke();
-          }
-          ctx.restore();
-        }
-      }
-      ctx.restore();
-      continue;
-    }
-
-    if (node.kind === 'drawing' && node.refId) {
-      const dl = drawingMap.get(node.refId);
-      if (dl && dl.strokes.length > 0) {
-        const drawLayer = document.createElement('canvas');
-        drawLayer.width = page.width;
-        drawLayer.height = page.height;
-        const dctx = drawLayer.getContext('2d');
-        if (dctx) {
-          for (const stroke of dl.strokes) {
-            if (stroke.points.length === 0) continue;
-            dctx.save();
-            dctx.lineCap = 'round';
-            dctx.lineJoin = 'round';
-            dctx.lineWidth = stroke.size;
-            if (stroke.tool === 'eraser') {
-              dctx.globalCompositeOperation = 'destination-out';
-              dctx.strokeStyle = 'rgba(0,0,0,1)';
-            } else {
-              dctx.globalCompositeOperation = 'source-over';
-              dctx.globalAlpha = stroke.opacity;
-              dctx.strokeStyle = stroke.color;
-            }
-            dctx.beginPath();
-            stroke.points.forEach((pt, idx) => {
-              const x = pt.x * page.width;
-              const y = pt.y * page.height;
-              if (idx === 0) dctx.moveTo(x, y);
-              else dctx.lineTo(x, y);
+          if (!drewCustomBubble) {
+            // 自定义气泡图加载失败时，确保回退为可见白底描边矢量气泡
+            const isFallbackFromCustom = Boolean(bubble.customImageUrl);
+            const fallbackFill = isFallbackFromCustom && isTransparentFill ? '#ffffff' : bubble.fillColor;
+            const fallbackStrokeWidth = isFallbackFromCustom && bubble.strokeWidth <= 0 ? 2 : bubble.strokeWidth;
+            const fallbackStrokeColor = bubble.strokeColor || '#111827';
+            const fallbackTransparent = !fallbackFill || fallbackFill === 'transparent';
+            const model = buildComicBubbleRenderModel(cx, cy, rx, ry, bubble.shape, bubble.id, {
+              enabled: bubble.hasTail && !fallbackTransparent,
+              tx: localTx,
+              ty: localTy,
             });
-            if (stroke.points.length === 1) {
-              dctx.lineTo(stroke.points[0].x * page.width + 0.1, stroke.points[0].y * page.height + 0.1);
-            }
-            dctx.stroke();
-            dctx.restore();
+            drawComicBubbleOnCanvas(ctx, model, {
+              fillColor: fallbackFill,
+              strokeColor: fallbackStrokeColor,
+              strokeWidth: fallbackStrokeWidth,
+              cx,
+              cy,
+              rx,
+              ry,
+            });
           }
-          ctx.drawImage(drawLayer, 0, 0);
-        }
-      }
-      ctx.restore();
-      continue;
-    }
 
-    if (node.kind === 'image' && node.refId) {
-      const item = customImgItemMap.get(node.refId);
-      const img = customImageMap.get(node.refId);
-      if (item && img) {
-        const cx = item.x * page.width;
-        const cy = item.y * page.height;
-        const w = item.width * page.width;
-        const h = item.height * page.height;
-        ctx.save();
-        ctx.translate(cx, cy);
-        if (item.rotation) {
-          ctx.rotate((item.rotation * Math.PI) / 180);
-        }
-        if (item.flipX || item.flipY) {
-          ctx.scale(item.flipX ? -1 : 1, item.flipY ? -1 : 1);
-        }
-        ctx.drawImage(img, -w / 2, -h / 2, w, h);
-        ctx.restore();
-      }
-      ctx.restore();
-      continue;
-    }
-
-    if (node.kind === 'bubble' && node.refId) {
-      const bubble = bubbleMap.get(node.refId);
-      if (bubble) {
-        const cx = bubble.x * page.width;
-        const cy = bubble.y * page.height;
-        const rx = (bubble.width * page.width) / 2;
-        const ry = (bubble.height * page.height) / 2;
-        const tx = bubble.tailX * page.width;
-        const ty = bubble.tailY * page.height;
-        const isTransparentFill = !bubble.fillColor || bubble.fillColor === 'transparent';
-        const customBubbleImg = bubble.customImageUrl ? customBubbleImageMap.get(bubble.id) : undefined;
-
-        ctx.save();
-        let localTx = tx;
-        let localTy = ty;
-        if (bubble.rotation) {
-          const rad = (-bubble.rotation * Math.PI) / 180;
-          const dx = tx - cx;
-          const dy = ty - cy;
-          localTx = cx + dx * Math.cos(rad) - dy * Math.sin(rad);
-          localTy = cy + dx * Math.sin(rad) + dy * Math.cos(rad);
-          ctx.translate(cx, cy);
-          ctx.rotate((bubble.rotation * Math.PI) / 180);
-          ctx.translate(-cx, -cy);
-        }
-
-        if (customBubbleImg) {
+          const textBox = resolveBubbleTextBox(bubble, cx, cy, rx, ry);
+          const fittedSize = computeAutoFitFontSize(
+            bubble.text,
+            bubble.fontSize,
+            textBox.width,
+            textBox.height,
+            bubble.writingMode,
+          );
           ctx.save();
-          ctx.translate(cx, cy);
-          if (bubble.flipX || bubble.flipY) {
-            ctx.scale(bubble.flipX ? -1 : 1, bubble.flipY ? -1 : 1);
-          }
-          ctx.drawImage(customBubbleImg, -rx, -ry, rx * 2, ry * 2);
+          ctx.beginPath();
+          ctx.rect(textBox.x, textBox.y, textBox.width, textBox.height);
+          ctx.clip();
+          drawWrappedText(
+            ctx,
+            bubble.text,
+            textBox.cx,
+            textBox.cy,
+            textBox.width,
+            textBox.height,
+            fittedSize,
+            bubble.writingMode,
+            bubble.textColor,
+            undefined,
+            false,
+            bubble.fontFamily,
+          );
           ctx.restore();
-        } else {
-          const model = buildComicBubbleRenderModel(cx, cy, rx, ry, bubble.shape, bubble.id, {
-            enabled: bubble.hasTail && !isTransparentFill,
-            tx: localTx,
-            ty: localTy,
-          });
-          drawComicBubbleOnCanvas(ctx, model, {
-            fillColor: bubble.fillColor,
-            strokeColor: bubble.strokeColor,
-            strokeWidth: bubble.strokeWidth,
+          ctx.restore();
+        }
+        ctx.restore();
+        continue;
+      }
+
+      if (node.kind === 'text' && node.refId) {
+        const item = textMap.get(node.refId);
+        if (item) {
+          const cx = item.x * page.width;
+          const cy = item.y * page.height;
+          ctx.save();
+          if (item.rotation) {
+            ctx.translate(cx, cy);
+            ctx.rotate((item.rotation * Math.PI) / 180);
+            ctx.translate(-cx, -cy);
+          }
+          drawWrappedText(
+            ctx,
+            item.text,
             cx,
             cy,
-            rx,
-            ry,
-          });
+            page.width * 0.7,
+            page.height * 0.7,
+            item.fontSize,
+            item.writingMode,
+            item.color,
+            item.strokeColor || undefined,
+            item.bold,
+            item.fontFamily || 'impact',
+          );
+          ctx.restore();
         }
+        ctx.restore();
+        continue;
+      }
 
-        const textBox = resolveBubbleTextBox(bubble, cx, cy, rx, ry);
-        const fittedSize = computeAutoFitFontSize(
-          bubble.text,
-          bubble.fontSize,
-          textBox.width,
-          textBox.height,
-          bubble.writingMode,
-        );
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(textBox.x, textBox.y, textBox.width, textBox.height);
-        ctx.clip();
-        drawWrappedText(
-          ctx,
-          bubble.text,
-          textBox.cx,
-          textBox.cy,
-          textBox.width,
-          textBox.height,
-          fittedSize,
-          bubble.writingMode,
-          bubble.textColor,
-          undefined,
-          false,
-          bubble.fontFamily,
-        );
-        ctx.restore();
-        ctx.restore();
+      if (node.kind === 'sticker' && node.refId) {
+        const sticker = stickerMap.get(node.refId);
+        if (sticker) {
+          // 外层已设置 ctx.globalAlpha = eff.opacity，drawSticker 内与其精确相乘
+          drawSticker(ctx, sticker, page.width, page.height);
+        }
       }
       ctx.restore();
-      continue;
     }
 
-    if (node.kind === 'text' && node.refId) {
-      const item = textMap.get(node.refId);
-      if (item) {
-        const cx = item.x * page.width;
-        const cy = item.y * page.height;
-        ctx.save();
-        if (item.rotation) {
-          ctx.translate(cx, cy);
-          ctx.rotate((item.rotation * Math.PI) / 180);
-          ctx.translate(-cx, -cy);
-        }
-        drawWrappedText(
-          ctx,
-          item.text,
-          cx,
-          cy,
-          page.width * 0.7,
-          page.height * 0.7,
-          item.fontSize,
-          item.writingMode,
-          item.color,
-          item.strokeColor || undefined,
-          item.bold,
-          item.fontFamily || 'impact',
-        );
-        ctx.restore();
-      }
-      ctx.restore();
-      continue;
-    }
-
-    if (node.kind === 'sticker' && node.refId) {
-      const sticker = stickerMap.get(node.refId);
-      if (sticker) {
-        drawSticker(ctx, { ...sticker, opacity: sticker.opacity * eff.opacity }, page.width, page.height);
-      }
-    }
-    ctx.restore();
+    return await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(blob => {
+        if (blob) resolve(blob);
+        else reject(new Error('导出 PNG 失败'));
+      }, 'image/png');
+    });
+  } finally {
+    releasePooledDrawCanvas();
+    canvas.width = 0;
+    canvas.height = 0;
   }
-
-  return new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob(blob => {
-      if (blob) resolve(blob);
-      else reject(new Error('导出 PNG 失败'));
-    }, 'image/png');
-  });
 };
 
 export const exportComicPageAndArchive = async (

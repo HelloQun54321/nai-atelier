@@ -1,8 +1,13 @@
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createComicAssetLookup } from '../../../services/comic/comicAssets';
 import { createComicBook } from '../../../services/comic/comicBookshelf';
 import { createInitialComicDraft } from '../../../services/comic/comicGeometry';
-import { handleComicAssetRoute, detectAndSanitizeComicAsset } from '../../../worker/routes/comicAssetRoutes';
+import {
+  comicAssetsOrphanQueueKey,
+  detectAndSanitizeComicAsset,
+  handleComicAssetRoute,
+} from '../../../worker/routes/comicAssetRoutes';
 import { handleComicBookshelfRoute } from '../../../worker/routes/comicBookshelfRoutes';
 import { INIT_SQL, type D1Database, type Env, type RouteContext } from '../../../worker/routes/types';
 
@@ -108,7 +113,7 @@ function createFixture() {
     return (await handleComicAssetRoute(ctx))!;
   };
 
-  return { invoke, bucket, r2Store };
+  return { invoke, bucket, r2Store, sqlite };
 }
 
 describe('comicAssetRoutes D1+R2 custom bubbles & transparent image assets', () => {
@@ -244,5 +249,147 @@ describe('comicAssetRoutes D1+R2 custom bubbles & transparent image assets', () 
     const delFreeJson = await delFreeRes.json() as { keptReferencedFile: boolean };
     expect(delFreeJson.keptReferencedFile).toBe(false);
     expect(f.r2Store.has(webpJson.asset.r2Key)).toBe(false);
+  });
+
+  it('supports AI recognition metadata CRUD and safe deferred R2 orphan GC', async () => {
+    const f = createFixture();
+    const manyTags = Array.from({ length: 25 }, (_, i) => `tag_${i}`);
+    manyTags.push('tag_0'); // 重复标签应去重
+
+    // 1. POST 时携带 URI 编码的 AI 元数据请求头，并验证长度截断与标签上限 20
+    const postRes = await f.invoke('/api/comic-assets', 'POST', {
+      body: makePngBytes(),
+      headers: {
+        'Content-Type': 'image/png',
+        'X-Asset-Kind': 'bubble',
+        'X-Asset-Filename': encodeURIComponent('爆炸喊叫泡.png'),
+        'X-Asset-Ai-Prompt-Tags': encodeURIComponent('spiky speech bubble, jagged outline, shout bubble'),
+        'X-Asset-Ai-Description': encodeURIComponent('用于角色怒吼、震惊爆发的夸张尖刺气泡'),
+        'X-Asset-Tags': encodeURIComponent(JSON.stringify(manyTags)),
+        'X-Asset-Meta': encodeURIComponent(JSON.stringify({ source: 'pack-a', priority: 2 })),
+      },
+    });
+    expect(postRes.status).toBe(200);
+    const created = (await postRes.json() as {
+      asset: {
+        id: string;
+        r2Key: string;
+        url: string;
+        aiPromptTags?: string;
+        aiDescription?: string;
+        tags?: string[];
+        meta?: Record<string, unknown>;
+      };
+    }).asset;
+    expect(created.aiPromptTags).toBe('spiky speech bubble, jagged outline, shout bubble');
+    expect(created.aiDescription).toBe('用于角色怒吼、震惊爆发的夸张尖刺气泡');
+    expect(created.tags).toHaveLength(20);
+    expect(created.meta).toEqual({ source: 'pack-a', priority: 2 });
+
+    // 验证 O(1) lookup helper
+    const lookup = createComicAssetLookup([created as never]);
+    expect(lookup(created.id)?.name).toBe('爆炸喊叫泡');
+    expect(lookup('missing')).toBeUndefined();
+
+    // 2. PATCH 更新部分字段保留其余字段，传 null/[] 清除对应字段
+    const patchRes = await f.invoke(`/api/comic-assets/${created.id}`, 'PATCH', {
+      body: JSON.stringify({
+        aiPromptTags: 'cloud thought bubble, dreamy',
+        tags: [],
+        meta: null,
+      }),
+    });
+    expect(patchRes.status).toBe(200);
+    const patched = (await patchRes.json() as {
+      asset: {
+        aiPromptTags?: string;
+        aiDescription?: string;
+        tags?: string[];
+        meta?: Record<string, unknown>;
+      };
+    }).asset;
+    expect(patched.aiPromptTags).toBe('cloud thought bubble, dreamy');
+    expect(patched.aiDescription).toBe('用于角色怒吼、震惊爆发的夸张尖刺气泡');
+    expect(patched.tags).toBeUndefined();
+    expect(patched.meta).toBeUndefined();
+
+    // 3. 引用中删除素材 -> R2 保留并进入孤儿队列
+    const page = createInitialComicDraft('classic-4-121');
+    page.bubbles.push({
+      id: 'b-gc-1',
+      shape: 'shout',
+      customAssetId: created.id,
+      customImageUrl: created.url,
+      x: 0.5,
+      y: 0.5,
+      width: 0.3,
+      height: 0.2,
+      hasTail: false,
+      tailX: 0.5,
+      tailY: 0.6,
+      text: '啊！',
+      writingMode: 'vertical',
+      fontSize: 22,
+      textColor: '#111827',
+      fillColor: '#ffffff',
+      strokeColor: '#111827',
+      strokeWidth: 3,
+      rotation: 0,
+    });
+    const book = createComicBook('GC 引用测试', [page], { id: 'book-gc-1' });
+    expect((await f.invoke('/api/comic-books/book-gc-1', 'PUT', { body: JSON.stringify(book) })).status).toBe(200);
+
+    const delRes = await f.invoke(`/api/comic-assets/${created.id}`, 'DELETE');
+    const delJson = await delRes.json() as { keptReferencedFile: boolean };
+    expect(delJson.keptReferencedFile).toBe(true);
+    expect(f.r2Store.has(created.r2Key)).toBe(true);
+
+    const queueKey = comicAssetsOrphanQueueKey('owner');
+    const queueRow = f.sqlite.prepare('SELECT value FROM settings WHERE key = ?').get(queueKey) as { value: string } | undefined;
+    expect(queueRow).toBeTruthy();
+    expect(JSON.parse(queueRow!.value)).toHaveLength(1);
+
+    // 4. 仍被引用时调用 /api/comic-assets/gc 绝不误删
+    const gcWhileRef = await (await f.invoke('/api/comic-assets/gc', 'POST')).json() as { deletedCount: number; remainingCount: number };
+    expect(gcWhileRef).toEqual({ ok: true, deletedCount: 0, remainingCount: 1 });
+    expect(f.r2Store.has(created.r2Key)).toBe(true);
+
+    // 5. 更新作品移除引用后，自动触发 sweepOrphanComicAssets 删除 R2 对象并清空队列
+    page.bubbles = [];
+    const updatedBook = { ...book, pages: [page], revision: 1 };
+    expect((await f.invoke('/api/comic-books/book-gc-1', 'PUT', { body: JSON.stringify(updatedBook) })).status).toBe(200);
+    expect(f.r2Store.has(created.r2Key)).toBe(false);
+    expect(f.sqlite.prepare('SELECT value FROM settings WHERE key = ?').get(queueKey)).toBeUndefined();
+
+    // 6. 再测删书触发孤儿 GC
+    const postRes2 = await f.invoke('/api/comic-assets', 'POST', {
+      body: makePngBytes(),
+      headers: {
+        'Content-Type': 'image/png',
+        'X-Asset-Kind': 'image',
+        'X-Asset-Filename': encodeURIComponent('删书回收图.png'),
+      },
+    });
+    const created2 = (await postRes2.json() as { asset: { id: string; r2Key: string; url: string } }).asset;
+    const page2 = createInitialComicDraft('single-splash');
+    page2.imageLayers = [{
+      id: 'img-gc-2',
+      name: '测试图',
+      url: created2.url,
+      assetId: created2.id,
+      customAssetId: created2.id,
+      x: 0.5,
+      y: 0.5,
+      width: 0.3,
+      height: 0.3,
+      rotation: 0,
+    }];
+    const book2 = createComicBook('GC 删书测试', [page2], { id: 'book-gc-2' });
+    expect((await f.invoke('/api/comic-books/book-gc-2', 'PUT', { body: JSON.stringify(book2) })).status).toBe(200);
+    expect((await (await f.invoke(`/api/comic-assets/${created2.id}`, 'DELETE')).json() as { keptReferencedFile: boolean }).keptReferencedFile).toBe(true);
+    expect(f.r2Store.has(created2.r2Key)).toBe(true);
+
+    expect((await f.invoke('/api/comic-books/book-gc-2', 'DELETE')).status).toBe(200);
+    expect(f.r2Store.has(created2.r2Key)).toBe(false);
   });
 });

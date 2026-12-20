@@ -17,7 +17,59 @@ const clamp = (value, min, max, fallback) => {
 const round3 = (n) => Math.round(n * 1000) / 1000;
 
 const VALID_KINDS = new Set(['character', 'scene', 'bubble', 'inset']);
-const VALID_SHAPES = new Set(['oval', 'shout', 'thought', 'caption']);
+const VALID_SHAPES = new Set([
+  'soft',
+  'oval',
+  'rounded',
+  'caption',
+  'shout',
+  'harsh',
+  'thought',
+  'ellipse-mind',
+  'polygon',
+  'concentration',
+  'strokes',
+  'double-strokes',
+]);
+
+const isPlainObject = (value) => Boolean(value && typeof value === 'object' && !Array.isArray(value));
+
+const sanitizePoints = (rawPoints) => {
+  if (!Array.isArray(rawPoints) || rawPoints.length < 3) return null;
+  const cleanPts = rawPoints
+    .map(pt => ({ x: Number(pt?.x), y: Number(pt?.y) }))
+    .filter(pt => Number.isFinite(pt.x) && Number.isFinite(pt.y))
+    .map(pt => ({ x: Math.min(1, Math.max(0, pt.x)), y: Math.min(1, Math.max(0, pt.y)) }));
+  return cleanPts.length >= 3 ? cleanPts : null;
+};
+
+const formatCustomAssetsCatalogLines = (rawAssets) => {
+  if (!Array.isArray(rawAssets) || rawAssets.length === 0) return [];
+  const lines = [];
+  for (const asset of rawAssets) {
+    if (!isPlainObject(asset)) continue;
+    const id = typeof asset.id === 'string' ? asset.id.trim().slice(0, 80) : '';
+    const name = typeof asset.name === 'string' ? asset.name.trim().slice(0, 60) : '';
+    if (!id || !name) continue;
+    const kind = typeof asset.kind === 'string' && asset.kind.trim() ? asset.kind.trim().slice(0, 24) : 'asset';
+    const desc = typeof asset.aiDescription === 'string' && asset.aiDescription.trim()
+      ? asset.aiDescription.trim().slice(0, 200)
+      : '';
+    const promptTags = typeof asset.aiPromptTags === 'string' && asset.aiPromptTags.trim()
+      ? asset.aiPromptTags.trim().slice(0, 200)
+      : '';
+    const tags = Array.isArray(asset.tags)
+      ? asset.tags.filter(t => typeof t === 'string' && t.trim()).map(t => t.trim().slice(0, 32)).slice(0, 12)
+      : [];
+    const details = [];
+    if (desc) details.push(`用途=${desc}`);
+    if (promptTags) details.push(`tags_en=${promptTags}`);
+    if (tags.length > 0) details.push(`标签=${tags.join('/')}`);
+    lines.push(`  - [${kind}] id="${id}" name="${name}"${details.length ? ` (${details.join('; ')})` : ''}`);
+    if (lines.length >= 30) break;
+  }
+  return lines;
+};
 
 const pointInPoly = (pt, poly) => {
   if (!Array.isArray(poly) || poly.length < 3) return false;
@@ -135,7 +187,7 @@ export function buildComicStoryboardSystemPrompt(options = {}) {
     '3. anchors 定义整页所有空间锚点，每个锚点坐标 (x, y) 必须准确落在对应 guidePanel 内部（远离白边格缝）：',
     '   - kind="character"：人物锚点。同一角色在不同格出场必须拆成多个独立锚点！每个角色锚点的英文 prompt 必须包含：外貌服饰一致性特征 + 本格动作表情 + 本格景别机位 + 本格背景光影环境。同一格内出现两名角色互动时，使用 NovelAI V5 双人互动语法标注动作归属：发起方写 source#<action>（如 source#pointing、source#holding hand），接收方写 target#<action>（如 target#surprised），双方对称动作写 mutual#<action>（如 mutual#hugging、mutual#eye contact）。',
     '   - kind="scene"：仅用于「完全无人的空镜/静物格」（可写 no humans），或在有人格中精准定位某件角落关键道具（如桌上蛋糕、宝箱；此时绝不能写 no humans！）。严禁在已有角色锚点的格子里另建 no humans 背景槽！',
-    '   - kind="bubble"：仅在 dialogueMode 为 empty-bubble 或 ai-text 时生成；放置在说话人同格侧上方，指定 bubbleShape（oval / shout / thought / caption）与英文指向说明（如 tail pointing left），bubbleText 填中文/日文/英文短台词（ai-text 模式限 2~6 字）。若 dialogueMode 为 clean-vector，仍可在 guidePanel 留出气泡余白，但不要输出 kind="bubble" 锚点。',
+    '   - kind="bubble"：仅在 dialogueMode 为 empty-bubble 或 ai-text 时生成；放置在说话人同格侧上方，指定 bubbleShape（支持全部 12 款：soft 蓬松对白 / oval 标准椭圆 / rounded 圆角方框 / caption 旁白方框 / shout 爆裂吼叫 / harsh 尖刺震惊 / thought 思考云朵 / ellipse-mind 椭圆独白 / polygon 锐角多边 / concentration 意识放射 / strokes 手绘单线 / double-strokes 心理双线）与英文指向说明（如 tail pointing left），bubbleText 填中文/日文/英文短台词（ai-text 模式限 2~6 字）。若用户消息提供了「用户自定义素材库」，气泡锚点可直接填写对应气泡素材的 customAssetId（如 "ca_xxx"），场景或视觉说明也可结合已导入素材设计。若 dialogueMode 为 clean-vector，仍可在 guidePanel 留出气泡余白，但不要输出 kind="bubble" 锚点。',
     '   - kind="inset"：可选画中画特写叠框（眼眸/手部/物件特写）。',
     '4. 槽位预算：整页单区（≤4~5格）锚点总数尽量控制在 6~12 个；6~8 格页控制在 12~20 个（系统会自动拆双区，单区绝不超过 24 个）。',
     '',
@@ -155,11 +207,20 @@ export function buildComicStoryboardSystemPrompt(options = {}) {
     '      "x": 0.50,',
     '      "y": 0.18,',
     '      "bubbleShape": "oval",',
-    '      "bubbleText": ""',
+    '      "bubbleText": "",',
+    '      "customAssetId": ""',
     '    }',
     '  ]',
     '}',
   ];
+  const customAssetLines = formatCustomAssetsCatalogLines(options?.customAssets);
+  if (customAssetLines.length > 0) {
+    lines.push(
+      '',
+      '用户自定义素材库（气泡锚点可填写 customAssetId 引用，场景/visualNote 可与下列素材协调）：',
+      ...customAssetLines,
+    );
+  }
   const creativeDirect = options?.creativeDirect === true;
   const rules = typeof options?.creativeDirectRules === 'string' ? options.creativeDirectRules.trim() : '';
   if (creativeDirect && rules) {
@@ -221,6 +282,13 @@ export function buildComicStoryboardUserMessage(input = {}) {
   if (cast.length > 0) {
     lines.push('参演角色库设定（跨格出场请保持以下外观特征一致）：', ...cast);
   }
+  const customAssetLines = formatCustomAssetsCatalogLines(input.customAssets);
+  if (customAssetLines.length > 0) {
+    lines.push(
+      '用户自定义素材库（kind="bubble" 可直接填入 customAssetId 引用气泡素材；场景/visualNote 可呼应下列素材）：',
+      ...customAssetLines,
+    );
+  }
   lines.push('', '剧情大纲 / 分镜台本：', storyPrompt || '校园天台夕阳下偶遇的温馨四格日常');
   lines.push('', '请直接输出 JSON 对象。');
   return lines.join('\n');
@@ -257,16 +325,49 @@ export function parseComicStoryboardResponse(rawText, options = {}) {
   const lockedPanels = options.preserveExistingLayout !== false && Array.isArray(options.existingGuidePanels) && options.existingGuidePanels.length > 0
     ? options.existingGuidePanels
     : null;
-  const guidePanels = (lockedPanels && rawPanels.length === lockedPanels.length ? lockedPanels : rawPanels.slice(0, 10)).map((panel, idx) => {
+  const isLockedMatch = Boolean(lockedPanels && rawPanels.length === lockedPanels.length);
+  const guidePanels = (isLockedMatch ? lockedPanels : rawPanels.slice(0, 10)).map((panel, idx) => {
     const aiPanel = rawPanels[idx] || panel;
     const x = clamp(panel?.x, 0.02, 0.90, 0.04);
     const y = clamp(panel?.y, 0.02, 0.90, 0.04);
     const width = clamp(panel?.width, 0.12, 1 - x - 0.02, 0.92);
     const height = clamp(panel?.height, 0.10, 1 - y - 0.02, 0.25);
+    const srcForGeometry = isLockedMatch ? lockedPanels[idx] : panel;
+    const cleanPoints = sanitizePoints(srcForGeometry?.points);
+    const preservedStyle = {};
+    if (typeof srcForGeometry?.id === 'string' && srcForGeometry.id.trim()) preservedStyle.id = srcForGeometry.id.trim();
+    if (cleanPoints) preservedStyle.points = cleanPoints;
+    if (srcForGeometry?.bleed === true) preservedStyle.bleed = true;
+    if (srcForGeometry?.inset === true) preservedStyle.inset = true;
+    if (srcForGeometry?.borderless === true) preservedStyle.borderless = true;
+    if (srcForGeometry?.speedlines === true) preservedStyle.speedlines = true;
+    if (typeof srcForGeometry?.fillColor === 'string' && srcForGeometry.fillColor.trim()) {
+      preservedStyle.fillColor = srcForGeometry.fillColor.trim();
+    }
+    if (typeof srcForGeometry?.customAssetId === 'string' && srcForGeometry.customAssetId.trim()) {
+      preservedStyle.customAssetId = srcForGeometry.customAssetId.trim().slice(0, 80);
+    }
+    if (typeof srcForGeometry?.aiPromptTags === 'string' && srcForGeometry.aiPromptTags.trim()) {
+      preservedStyle.aiPromptTags = srcForGeometry.aiPromptTags.trim().slice(0, 300);
+    }
+    if (typeof srcForGeometry?.aiDescription === 'string' && srcForGeometry.aiDescription.trim()) {
+      preservedStyle.aiDescription = srcForGeometry.aiDescription.trim().slice(0, 300);
+    }
+    if (isPlainObject(srcForGeometry?.meta)) {
+      preservedStyle.meta = { ...srcForGeometry.meta };
+    }
+    const baseExt = isLockedMatch && isPlainObject(lockedPanels[idx]) ? { ...lockedPanels[idx] } : {};
+    const fallbackLabel = typeof srcForGeometry?.label === 'string' && srcForGeometry.label.trim()
+      ? srcForGeometry.label.trim().slice(0, 32)
+      : `第 ${idx + 1} 格`;
+    const fallbackSummary = typeof srcForGeometry?.summary === 'string' ? srcForGeometry.summary.trim().slice(0, 160) : '';
+    const fallbackVisualNote = typeof srcForGeometry?.visualNote === 'string' ? srcForGeometry.visualNote.trim().slice(0, 220) : '';
     return {
-      label: typeof aiPanel?.label === 'string' && aiPanel.label.trim() ? aiPanel.label.trim().slice(0, 32) : `第 ${idx + 1} 格`,
-      summary: typeof aiPanel?.summary === 'string' ? aiPanel.summary.trim().slice(0, 160) : '',
-      visualNote: typeof aiPanel?.visualNote === 'string' ? aiPanel.visualNote.trim().slice(0, 220) : '',
+      ...baseExt,
+      ...preservedStyle,
+      label: typeof aiPanel?.label === 'string' && aiPanel.label.trim() ? aiPanel.label.trim().slice(0, 32) : fallbackLabel,
+      summary: typeof aiPanel?.summary === 'string' && aiPanel.summary.trim() ? aiPanel.summary.trim().slice(0, 160) : fallbackSummary,
+      visualNote: typeof aiPanel?.visualNote === 'string' && aiPanel.visualNote.trim() ? aiPanel.visualNote.trim().slice(0, 220) : fallbackVisualNote,
       x,
       y,
       width,
@@ -279,17 +380,9 @@ export function parseComicStoryboardResponse(rawText, options = {}) {
   }
 
   const dialogueMode = options.dialogueMode || 'clean-vector';
-  const panelPolys = guidePanels.map((gp, idx) => {
-    const srcPts = lockedPanels && rawPanels.length === lockedPanels.length
-      ? lockedPanels[idx]?.points
-      : rawPanels[idx]?.points;
-    if (Array.isArray(srcPts) && srcPts.length >= 3) {
-      const cleanPts = srcPts
-        .map(pt => ({ x: Number(pt?.x), y: Number(pt?.y) }))
-        .filter(pt => Number.isFinite(pt.x) && Number.isFinite(pt.y))
-        .map(pt => ({ x: Math.min(1, Math.max(0, pt.x)), y: Math.min(1, Math.max(0, pt.y)) }));
-      if (cleanPts.length >= 3) return cleanPts;
-    }
+  const panelPolys = guidePanels.map(gp => {
+    const cleanPts = sanitizePoints(gp?.points);
+    if (cleanPts) return cleanPts;
     return [
       { x: gp.x, y: gp.y },
       { x: gp.x + gp.width, y: gp.y },
@@ -306,6 +399,13 @@ export function parseComicStoryboardResponse(rawText, options = {}) {
       if (dialogueMode === 'clean-vector' && kind === 'bubble') return null;
       const bubbleShape = VALID_SHAPES.has(anchor?.bubbleShape) ? anchor.bubbleShape : 'oval';
       const clampedPos = clampPointIntoGuidePanels(anchor?.x, anchor?.y, panelPolys);
+      const customAssetId = typeof anchor?.customAssetId === 'string' && anchor.customAssetId.trim()
+        ? anchor.customAssetId.trim().slice(0, 80)
+        : undefined;
+      const aiPromptTags = typeof anchor?.aiPromptTags === 'string' && anchor.aiPromptTags.trim()
+        ? anchor.aiPromptTags.trim().slice(0, 300)
+        : undefined;
+      const meta = isPlainObject(anchor?.meta) ? { ...anchor.meta } : undefined;
       return {
         kind,
         label: typeof anchor?.label === 'string' && anchor.label.trim() ? anchor.label.trim().slice(0, 40) : `锚点 ${idx + 1}`,
@@ -314,6 +414,9 @@ export function parseComicStoryboardResponse(rawText, options = {}) {
         x: clampedPos.x,
         y: clampedPos.y,
         enabled: true,
+        ...(customAssetId ? { customAssetId } : {}),
+        ...(aiPromptTags ? { aiPromptTags } : {}),
+        ...(meta ? { meta } : {}),
         ...(kind === 'bubble' ? {
           bubbleShape,
           bubbleText: typeof anchor?.bubbleText === 'string' ? anchor.bubbleText.trim().slice(0, 80) : '',

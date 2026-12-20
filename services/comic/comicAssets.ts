@@ -1,3 +1,4 @@
+import { broadcastComicCrossTabEvent } from './comicBookshelfService';
 import type { ComicBubbleItem } from './comicTypes';
 
 export type ComicCustomAssetKind = 'bubble' | 'frame' | 'image';
@@ -20,11 +21,50 @@ export interface ComicCustomAsset {
   height?: number;
   sizeBytes: number;
   textPadding?: ComicCustomAssetPadding;
+  /** 可选：英文生图特征词（供 V5 生图编译器识别） */
+  aiPromptTags?: string;
+  /** 可选：给分镜 AI 看的用途说明 */
+  aiDescription?: string;
+  /** 可选：检索与分类标签 */
+  tags?: string[];
+  /** 可选：前向兼容的扩展元数据 */
+  meta?: Record<string, unknown>;
   createdAt: number;
   updatedAt?: number;
   /** 后端不可达时的当前会话临时兜底标记 */
   localOnly?: boolean;
 }
+
+/** 别名：方便跨模块按 ComicAssetRecord 引用 */
+export type ComicAssetRecord = ComicCustomAsset;
+
+export interface ComicAssetUploadOptions {
+  name?: string;
+  aiPromptTags?: string;
+  aiDescription?: string;
+  tags?: string[];
+  meta?: Record<string, unknown>;
+}
+
+export interface ComicAssetUpdatePatch {
+  name?: string;
+  textPadding?: ComicCustomAssetPadding | null;
+  aiPromptTags?: string | null;
+  aiDescription?: string | null;
+  tags?: string[] | null;
+  meta?: Record<string, unknown> | null;
+}
+
+/** 构建按素材 ID 的 O(1) 查找函数（供 V5 提示词编译器与渲染器使用）。 */
+export const createComicAssetLookup = (
+  assets: readonly ComicCustomAsset[] = [],
+): ((id: string) => ComicCustomAsset | undefined) => {
+  const map = new Map<string, ComicCustomAsset>();
+  for (const asset of assets) {
+    if (asset?.id) map.set(asset.id, asset);
+  }
+  return (id: string) => (id ? map.get(id) : undefined);
+};
 
 export const COMIC_CUSTOM_ASSET_ACCEPT = 'image/png,image/webp,image/gif,image/jpeg,image/svg+xml,.png,.webp,.gif,.jpg,.jpeg,.svg';
 
@@ -217,10 +257,31 @@ export const fetchComicAssets = async (): Promise<ComicCustomAsset[]> => {
   }
 };
 
+const sanitizeClientAiText = (raw: unknown, maxLen = 400): string | undefined => {
+  if (typeof raw !== 'string') return undefined;
+  const cleaned = raw.replace(/\s+/g, ' ').trim().slice(0, maxLen);
+  return cleaned || undefined;
+};
+
+const sanitizeClientTags = (raw: unknown): string[] | undefined => {
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const tag = item.replace(/\s+/g, ' ').trim().slice(0, 40);
+    if (!tag || seen.has(tag)) continue;
+    seen.add(tag);
+    out.push(tag);
+    if (out.length >= 20) break;
+  }
+  return out.length > 0 ? out : undefined;
+};
+
 export const uploadComicAsset = async (
   file: File,
   kind: ComicCustomAssetKind,
-  options: { name?: string } = {},
+  options: ComicAssetUploadOptions = {},
 ): Promise<{ asset: ComicCustomAsset; assets: ComicCustomAsset[] }> => {
   const [arrayBuffer, dims] = await Promise.all([
     file.arrayBuffer(),
@@ -233,22 +294,42 @@ export const uploadComicAsset = async (
     .trim()
     .slice(0, 48) || (kind === 'bubble' ? '自定义气泡' : kind === 'frame' ? '自定义漫画框' : '自定义图片');
 
+  const aiPromptTags = sanitizeClientAiText(options.aiPromptTags);
+  const aiDescription = sanitizeClientAiText(options.aiDescription);
+  const tags = sanitizeClientTags(options.tags);
+  const meta = options.meta && typeof options.meta === 'object' && !Array.isArray(options.meta)
+    ? options.meta
+    : undefined;
+
+  const headers: Record<string, string> = {
+    'Content-Type': file.type || 'application/octet-stream',
+    'X-Asset-Kind': kind,
+    'X-Asset-Filename': encodeURIComponent(file.name),
+    'X-Asset-Name': encodeURIComponent(cleanName),
+    'X-Asset-Width': String(dims.width),
+    'X-Asset-Height': String(dims.height),
+  };
+  if (aiPromptTags) headers['X-Asset-Ai-Prompt-Tags'] = encodeURIComponent(aiPromptTags);
+  if (aiDescription) headers['X-Asset-Ai-Description'] = encodeURIComponent(aiDescription);
+  if (tags) headers['X-Asset-Tags'] = encodeURIComponent(JSON.stringify(tags));
+  if (meta) {
+    try {
+      headers['X-Asset-Meta'] = encodeURIComponent(JSON.stringify(meta));
+    } catch {
+      // 忽略无法序列化的扩展对象
+    }
+  }
+
   try {
     const res = await fetch('/api/comic-assets', {
       method: 'POST',
       credentials: 'include',
-      headers: {
-        'Content-Type': file.type || 'application/octet-stream',
-        'X-Asset-Kind': kind,
-        'X-Asset-Filename': encodeURIComponent(file.name),
-        'X-Asset-Name': encodeURIComponent(cleanName),
-        'X-Asset-Width': String(dims.width),
-        'X-Asset-Height': String(dims.height),
-      },
+      headers,
       body: arrayBuffer,
     });
     if (res.ok) {
       const data = await res.json() as { asset: ComicCustomAsset; assets: ComicCustomAsset[] };
+      broadcastComicCrossTabEvent({ type: 'assets-changed', updatedAt: Date.now() });
       return {
         asset: data.asset,
         assets: mergeAssetsWithSession(Array.isArray(data.assets) ? data.assets : [data.asset]),
@@ -275,6 +356,10 @@ export const uploadComicAsset = async (
     width: dims.width,
     height: dims.height,
     sizeBytes: file.size,
+    ...(aiPromptTags ? { aiPromptTags } : {}),
+    ...(aiDescription ? { aiDescription } : {}),
+    ...(tags ? { tags } : {}),
+    ...(meta ? { meta } : {}),
     createdAt: Date.now(),
     localOnly: true,
   };
@@ -285,6 +370,7 @@ export const uploadComicAsset = async (
 export const uploadComicAssetsBatch = async (
   files: File[],
   kind: ComicCustomAssetKind,
+  options: ComicAssetUploadOptions = {},
 ): Promise<{ imported: ComicCustomAsset[]; failed: Array<{ filename: string; error: string }>; assets: ComicCustomAsset[] }> => {
   const imported: ComicCustomAsset[] = [];
   const failed: Array<{ filename: string; error: string }> = [];
@@ -292,7 +378,7 @@ export const uploadComicAssetsBatch = async (
 
   for (const file of files) {
     try {
-      const res = await uploadComicAsset(file, kind);
+      const res = await uploadComicAsset(file, kind, options);
       imported.push(res.asset);
       latestAssets = res.assets;
     } catch (error) {
@@ -310,13 +396,52 @@ export const uploadComicAssetsBatch = async (
   };
 };
 
-export const renameComicAsset = async (id: string, name: string): Promise<ComicCustomAsset[]> => {
-  const cleanName = name.replace(/\s+/g, ' ').trim().slice(0, 48);
-  if (!cleanName) throw new Error('素材名称不能为空');
+/** 更新自定义素材的名称、文本内边距与 AI 识别元数据（传 null/空串可清空对应字段）。 */
+export const updateComicAsset = async (
+  id: string,
+  patch: ComicAssetUpdatePatch,
+): Promise<ComicCustomAsset[]> => {
+  const body: Record<string, unknown> = {};
+  if (patch.name !== undefined) {
+    const cleanName = patch.name.replace(/\s+/g, ' ').trim().slice(0, 48);
+    if (!cleanName) throw new Error('素材名称不能为空');
+    body.name = cleanName;
+  }
+  if (patch.textPadding !== undefined) body.textPadding = patch.textPadding;
+  if (patch.aiPromptTags !== undefined) body.aiPromptTags = patch.aiPromptTags;
+  if (patch.aiDescription !== undefined) body.aiDescription = patch.aiDescription;
+  if (patch.tags !== undefined) body.tags = patch.tags;
+  if (patch.meta !== undefined) body.meta = patch.meta;
 
   const localTarget = sessionCustomAssets.find(a => a.id === id);
   if (localTarget) {
-    localTarget.name = cleanName;
+    if (typeof body.name === 'string') localTarget.name = body.name;
+    if (patch.textPadding !== undefined) {
+      if (patch.textPadding) localTarget.textPadding = patch.textPadding;
+      else delete localTarget.textPadding;
+    }
+    if (patch.aiPromptTags !== undefined) {
+      const next = sanitizeClientAiText(patch.aiPromptTags);
+      if (next) localTarget.aiPromptTags = next;
+      else delete localTarget.aiPromptTags;
+    }
+    if (patch.aiDescription !== undefined) {
+      const next = sanitizeClientAiText(patch.aiDescription);
+      if (next) localTarget.aiDescription = next;
+      else delete localTarget.aiDescription;
+    }
+    if (patch.tags !== undefined) {
+      const next = sanitizeClientTags(patch.tags);
+      if (next) localTarget.tags = next;
+      else delete localTarget.tags;
+    }
+    if (patch.meta !== undefined) {
+      if (patch.meta && typeof patch.meta === 'object' && !Array.isArray(patch.meta)) {
+        localTarget.meta = patch.meta;
+      } else {
+        delete localTarget.meta;
+      }
+    }
     localTarget.updatedAt = Date.now();
     return fetchComicAssets();
   }
@@ -325,12 +450,16 @@ export const renameComicAsset = async (id: string, name: string): Promise<ComicC
     method: 'PATCH',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: cleanName }),
+    body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({})) as { error?: string; assets?: ComicCustomAsset[] };
-  if (!res.ok) throw new Error(data.error || `重命名素材失败（HTTP ${res.status}）`);
+  if (!res.ok) throw new Error(data.error || `更新素材失败（HTTP ${res.status}）`);
+  broadcastComicCrossTabEvent({ type: 'assets-changed', updatedAt: Date.now() });
   return mergeAssetsWithSession(Array.isArray(data.assets) ? data.assets : []);
 };
+
+export const renameComicAsset = async (id: string, name: string): Promise<ComicCustomAsset[]> =>
+  updateComicAsset(id, { name });
 
 export const deleteComicAsset = async (id: string): Promise<ComicCustomAsset[]> => {
   const localIdx = sessionCustomAssets.findIndex(a => a.id === id);
@@ -345,5 +474,6 @@ export const deleteComicAsset = async (id: string): Promise<ComicCustomAsset[]> 
   });
   const data = await res.json().catch(() => ({})) as { error?: string; assets?: ComicCustomAsset[] };
   if (!res.ok) throw new Error(data.error || `删除素材失败（HTTP ${res.status}）`);
+  broadcastComicCrossTabEvent({ type: 'assets-changed', updatedAt: Date.now() });
   return mergeAssetsWithSession(Array.isArray(data.assets) ? data.assets : []);
 };

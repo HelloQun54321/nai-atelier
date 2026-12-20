@@ -57,6 +57,22 @@ export type ComicBubbleShape =
  */
 export type ComicFontFamily = string;
 
+export type ComicExtensionMeta = Record<string, unknown>;
+
+/**
+ * 漫画自定义素材与元素的 AI 识别元数据（全部字段可选，100% 兼容旧草稿）。
+ */
+export interface ComicAssetAiMetadata {
+  /** 英文生图特征词（编译进 V5 提示词时优先使用）。 */
+  aiPromptTags?: string;
+  /** 给分镜 AI 阅读的简洁用途或外观说明。 */
+  aiDescription?: string;
+  /** 可选自由标签（用于搜索、归类与兜底英文线索提取）。 */
+  tags?: string[];
+  /** 前向兼容扩展元数据（未知键在加载/保存时原样保留）。 */
+  meta?: ComicExtensionMeta;
+}
+
 export interface ComicAnchor {
   id: string;
   kind: ComicAnchorKind;
@@ -77,6 +93,14 @@ export interface ComicAnchor {
   bubbleWritingMode?: 'horizontal' | 'vertical';
   bubbleFontSize?: number;
   sourceCharacterId?: string;
+  /** 关联的自定义素材 ID（例如自定义气泡/边框/道具素材）。 */
+  customAssetId?: string;
+  /** 针对本锚点的英文生图特征覆盖词（优先级高于素材库默认词与内置形状词）。 */
+  aiPromptTags?: string;
+  /** 针对本锚点的分镜语义说明。 */
+  aiDescription?: string;
+  /** 前向兼容扩展元数据。 */
+  meta?: ComicExtensionMeta;
 }
 
 export interface ComicPanelImage {
@@ -116,6 +140,10 @@ export interface ComicPanel {
   customHeight?: number;
   image?: ComicPanelImage;
   locked?: boolean;
+  customAssetId?: string;
+  aiPromptTags?: string;
+  aiDescription?: string;
+  meta?: ComicExtensionMeta;
 }
 
 export interface ComicStroke {
@@ -161,6 +189,9 @@ export interface ComicBubbleItem {
   strokeColor: string;
   strokeWidth: number;
   rotation: number;
+  aiPromptTags?: string;
+  aiDescription?: string;
+  meta?: ComicExtensionMeta;
 }
 
 export interface ComicTextItem {
@@ -175,6 +206,10 @@ export interface ComicTextItem {
   strokeColor: string;
   rotation: number;
   bold: boolean;
+  customAssetId?: string;
+  aiPromptTags?: string;
+  aiDescription?: string;
+  meta?: ComicExtensionMeta;
 }
 
 export type ComicStickerKind =
@@ -197,6 +232,10 @@ export interface ComicStickerItem {
   rotation: number;
   color: string;
   opacity: number;
+  customAssetId?: string;
+  aiPromptTags?: string;
+  aiDescription?: string;
+  meta?: ComicExtensionMeta;
 }
 
 export type ComicBlendMode =
@@ -232,6 +271,11 @@ export interface ComicImageLayerItem {
   width: number;
   height: number;
   rotation: number;
+  /** 统一的自定义素材 ID 别名（与 assetId 并存，兼容各模块读取）。 */
+  customAssetId?: string;
+  aiPromptTags?: string;
+  aiDescription?: string;
+  meta?: ComicExtensionMeta;
 }
 
 export type ComicLayerNodeKind = 'panels' | 'drawing' | 'bubble' | 'text' | 'sticker' | 'image' | 'group';
@@ -314,6 +358,10 @@ export interface ComicAiGuidePanel {
   speedlines?: boolean;
   /** 可选格内自定义氛围底色；缺省使用中性灰 #b6b9c0（黑底回忆杀用 #6d7380）。 */
   fillColor?: string;
+  customAssetId?: string;
+  aiPromptTags?: string;
+  aiDescription?: string;
+  meta?: ComicExtensionMeta;
 }
 
 export interface ComicAiGeneratedPageImage {
@@ -360,6 +408,8 @@ export interface ComicAiPagePlan {
 
 export interface ComicPageDraft {
   version: 1;
+  /** 可选扩展结构版本号（保留 version: 1 以完全兼容旧草稿与既有测试）。 */
+  schemaVersion?: number;
   id: string;
   title: string;
   paperPresetId: string;
@@ -398,6 +448,10 @@ export interface ComicPageDraft {
   layers: ComicLayerState;
   snapEnabled: boolean;
   updatedAt: number;
+  customAssetId?: string;
+  aiPromptTags?: string;
+  aiDescription?: string;
+  meta?: ComicExtensionMeta;
 }
 
 export type ComicSelection =

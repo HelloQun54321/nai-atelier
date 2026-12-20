@@ -24,6 +24,7 @@ import { formatGenerationCostLabel } from '../../services/anlasBudget';
 import { searchCharacterDictionary, type CharacterDictionaryEntry } from '../../services/tagDictionary';
 import { clampAnchorCoord } from '../../services/comic/comicGeometry';
 import { encodeDanbooruCastId, parseDanbooruCastId } from '../../services/comic/comicPromptBuilder';
+import type { ComicCustomAsset } from '../../services/comic/comicAssets';
 import type { ComicAiZonePlan } from '../../services/comic/comicAiPageEngine';
 import { resolveLayoutLockConfig } from '../../services/comic/comicLayoutTemplateRenderer';
 import type { ComicBubbleCandidate } from '../../services/comic/comicBubbleDetector';
@@ -58,6 +59,7 @@ interface ComicInspectorAiPageTabProps {
   comparingOriginalAiImage: boolean;
   selection: ComicSelection;
   allCharacterChains: PromptChain[];
+  customAssets?: ComicCustomAsset[];
   generatingPanelId: string | null;
   planningAiStoryboard: boolean;
   aiStoryboardConfig: ComicStoryboardAiConfig | null;
@@ -105,6 +107,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
   comparingOriginalAiImage,
   selection,
   allCharacterChains,
+  customAssets = [],
   generatingPanelId,
   planningAiStoryboard,
   aiStoryboardConfig,
@@ -201,6 +204,11 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
       || item.basePrompt?.toLowerCase().includes(q),
     ).slice(0, 60);
   }, [allCharacterChains, charQuery]);
+
+  const customBubbleAssets = useMemo(
+    () => customAssets.filter(item => item.kind === 'bubble'),
+    [customAssets],
+  );
 
   const addAnchorToAiPage = (kind: ComicAnchorKind, seed?: { label?: string; prompt?: string; negativePrompt?: string; sourceCharacterId?: string }) => {
     const countOfKind = draft.aiPage.anchors.filter(a => a.kind === kind).length + 1;
@@ -769,14 +777,23 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                           <BubbleAnchorEditor
                             anchor={anchor}
                             dialogueMode={draft.dialogueMode}
+                            customBubbleAssets={customBubbleAssets}
                             onChangeText={text => onUpdateAiPage(cur => ({
                               ...cur,
                               anchors: cur.anchors.map(a => a.id === anchor.id ? { ...a, bubbleText: text } : a),
                             }), false)}
                             onChangeShape={shape => onUpdateAiPage(cur => ({
                               ...cur,
-                              anchors: cur.anchors.map(a => a.id === anchor.id ? { ...a, bubbleShape: shape } : a),
+                              anchors: cur.anchors.map(a => a.id === anchor.id ? { ...a, bubbleShape: shape, customAssetId: undefined } : a),
                             }), true)}
+                            onChangeCustomAssetId={customAssetId => onUpdateAiPage(cur => ({
+                              ...cur,
+                              anchors: cur.anchors.map(a => a.id === anchor.id ? { ...a, customAssetId } : a),
+                            }), true)}
+                            onChangeAiPromptTags={aiPromptTags => onUpdateAiPage(cur => ({
+                              ...cur,
+                              anchors: cur.anchors.map(a => a.id === anchor.id ? { ...a, aiPromptTags } : a),
+                            }), false)}
                             onConvert={() => onConvertSingleAnchorBubbleToVector({ kind: 'ai-anchor', anchorId: anchor.id })}
                           />
                         )}

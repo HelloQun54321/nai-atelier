@@ -3,6 +3,50 @@ export interface ComicStoryboardCastItem {
   prompt: string;
 }
 
+export interface ComicStoryboardCustomAssetItem {
+  id: string;
+  kind?: string;
+  name: string;
+  aiDescription?: string;
+  aiPromptTags?: string;
+  tags?: string[];
+}
+
+export type ComicStoryboardBubbleShape =
+  | 'soft'
+  | 'oval'
+  | 'rounded'
+  | 'caption'
+  | 'shout'
+  | 'harsh'
+  | 'thought'
+  | 'ellipse-mind'
+  | 'polygon'
+  | 'concentration'
+  | 'strokes'
+  | 'double-strokes';
+
+export interface ComicStoryboardGuidePanelInput {
+  id?: string;
+  label: string;
+  summary?: string;
+  visualNote?: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  points?: Array<{ x: number; y: number }>;
+  bleed?: boolean;
+  inset?: boolean;
+  borderless?: boolean;
+  speedlines?: boolean;
+  fillColor?: string;
+  customAssetId?: string;
+  aiPromptTags?: string;
+  aiDescription?: string;
+  meta?: Record<string, unknown>;
+}
+
 export interface ComicStoryboardInput {
   storyPrompt: string;
   targetPanelCount?: number;
@@ -11,14 +55,8 @@ export interface ComicStoryboardInput {
   colorMode?: 'color' | 'monochrome';
   dialogueMode?: 'clean-vector' | 'empty-bubble' | 'ai-text';
   castCharacters?: ComicStoryboardCastItem[];
-  existingGuidePanels?: Array<{
-    label: string;
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-    points?: Array<{ x: number; y: number }>;
-  }>;
+  customAssets?: ComicStoryboardCustomAssetItem[];
+  existingGuidePanels?: ComicStoryboardGuidePanelInput[];
   preserveExistingLayout?: boolean;
 }
 
@@ -26,6 +64,7 @@ export interface ComicStoryboardResult {
   title?: string;
   layoutHint: string;
   guidePanels: Array<{
+    id?: string;
     label: string;
     summary: string;
     visualNote?: string;
@@ -33,6 +72,16 @@ export interface ComicStoryboardResult {
     y: number;
     width: number;
     height: number;
+    points?: Array<{ x: number; y: number }>;
+    bleed?: boolean;
+    inset?: boolean;
+    borderless?: boolean;
+    speedlines?: boolean;
+    fillColor?: string;
+    customAssetId?: string;
+    aiPromptTags?: string;
+    aiDescription?: string;
+    meta?: Record<string, unknown>;
   }>;
   anchors: Array<{
     kind: 'character' | 'scene' | 'bubble' | 'inset';
@@ -42,8 +91,11 @@ export interface ComicStoryboardResult {
     x: number;
     y: number;
     enabled: boolean;
-    bubbleShape?: 'oval' | 'shout' | 'thought' | 'caption';
+    bubbleShape?: ComicStoryboardBubbleShape;
     bubbleText?: string;
+    customAssetId?: string;
+    aiPromptTags?: string;
+    meta?: Record<string, unknown>;
   }>;
   provider?: string;
   providerName?: string;
@@ -55,6 +107,7 @@ export interface ComicStoryboardResult {
 export function buildComicStoryboardSystemPrompt(options?: {
   creativeDirect?: boolean;
   creativeDirectRules?: string;
+  customAssets?: ComicStoryboardCustomAssetItem[];
 }): string;
 export function buildComicStoryboardUserMessage(input?: ComicStoryboardInput): string;
 export function parseComicStoryboardResponse(

@@ -619,7 +619,9 @@ export const promptAgentService = {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          instruction: buildComicStoryboardSystemPrompt(),
+          instruction: buildComicStoryboardSystemPrompt({
+            ...(input.customAssets ? { customAssets: input.customAssets } : {}),
+          }),
           rewrite: true,
           prompt: buildComicStoryboardUserMessage(input),
         }),
@@ -631,6 +633,7 @@ export const promptAgentService = {
           dialogueMode: input.dialogueMode,
           existingGuidePanels: input.existingGuidePanels,
           preserveExistingLayout: input.preserveExistingLayout,
+          ...(input.customAssets ? { customAssets: input.customAssets } : {}),
         }),
         provider: payload.provider,
         model: payload.model,

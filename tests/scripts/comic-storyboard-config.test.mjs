@@ -183,6 +183,7 @@ test('comic storyboard config decouples from assistant across inherit / saved / 
 test('planComicStoryboard, fetchComicStoryboardCustomModels and testComicStoryboardConfig work end-to-end without assistant config', async () => {
   const { dir, agent } = await createTempAgent();
   const capturedSystemPrompts = [];
+  const capturedUserPrompts = [];
   const capturedAuthHeaders = [];
 
   const mock = await startMockOpenAiServer(({ res, url, method, body, headers }) => {
@@ -199,6 +200,11 @@ test('planComicStoryboard, fetchComicStoryboardCustomModels and testComicStorybo
         ? sysMsg.content
         : Array.isArray(sysMsg?.content) ? sysMsg.content.map(c => c.text || '').join('') : '';
       capturedSystemPrompts.push(sysContent);
+      const usrMsg = Array.isArray(body?.messages) ? body.messages.find(m => m.role === 'user') : null;
+      const usrContent = typeof usrMsg?.content === 'string'
+        ? usrMsg.content
+        : Array.isArray(usrMsg?.content) ? usrMsg.content.map(c => c.text || '').join('') : '';
+      capturedUserPrompts.push(usrContent);
 
       const isProbe = /连接测试/.test(sysContent);
       const replyText = isProbe
@@ -290,12 +296,28 @@ test('planComicStoryboard, fetchComicStoryboardCustomModels and testComicStorybo
     assert.match(capturedSystemPrompts[0], /PRESET_COMIC_UNRESTRICTED_MARKER/);
     assert.match(capturedSystemPrompts[0], /漫画分镜 JSON 输出硬约束/);
 
-    // 5. 切回跟随全局默认规则时注入 UNRESTRICTED_RULES
+    // 5. 切回跟随全局默认规则时注入 UNRESTRICTED_RULES，并验证 customAssets 透传
     await agent.saveComicStoryboardConfig({ creativeDirectRuleSource: 'global' });
     capturedSystemPrompts.length = 0;
-    await agent.planComicStoryboard({ storyPrompt: '雨中递伞的温馨两格' });
+    capturedUserPrompts.length = 0;
+    await agent.planComicStoryboard({
+      storyPrompt: '雨中递伞的温馨两格',
+      customAssets: [
+        {
+          id: 'ca_shout_1',
+          kind: 'bubble',
+          name: '爆炸喊叫泡',
+          aiDescription: '用于怒吼台词',
+          aiPromptTags: 'spiky speech bubble',
+          tags: ['shout'],
+        },
+      ],
+    });
     assert.ok(capturedSystemPrompts[0].includes(UNRESTRICTED_RULES.slice(0, 30)));
     assert.ok(capturedAuthHeaders.every(h => h === 'Bearer sk-local-comic-key'));
+    assert.equal(capturedUserPrompts.length, 1);
+    assert.match(capturedUserPrompts[0], /ca_shout_1/);
+    assert.match(capturedUserPrompts[0], /spiky speech bubble/);
   } finally {
     await mock.close();
     await rm(dir, { recursive: true, force: true });

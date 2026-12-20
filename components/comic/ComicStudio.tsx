@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { PanelRightOpen, X } from 'lucide-react';
+import { AlertTriangle, PanelRightOpen, X } from 'lucide-react';
 import type { PromptChain } from '../../types';
 import { t, useLanguage } from '../../services/i18n';
 import {
@@ -77,16 +77,19 @@ import {
 } from '../../services/comic/comicCustomTemplates';
 import {
   computeNormalizedAssetBox,
+  createComicAssetLookup,
   deleteComicAsset,
   fetchComicAssets,
   readImageFileAsDataUrl,
   readImageFileDimensions,
   renameComicAsset,
+  updateComicAsset,
   uploadComicAsset,
   uploadComicAssetsBatch,
   type ComicCustomAsset,
   type ComicCustomAssetKind,
 } from '../../services/comic/comicAssets';
+import { buildComicCustomAssetCatalogForAi } from '../../services/comic/comicPromptShared';
 import {
   deleteComicFont,
   downloadBuiltinComicFont,
@@ -128,8 +131,12 @@ import {
   comicBookshelfService,
   readActiveBookPointer,
   readLocalBookshelfCache,
+  subscribeComicCrossTabEvents,
+  upsertBookInLocalCache,
   writeActiveBookPointer,
   writeLocalBookshelfCache,
+  type ComicBookConflictInfo,
+  type ComicBookSaveOptions,
 } from '../../services/comic/comicBookshelfService';
 import {
   createInsertedComicPageDraft,
@@ -162,6 +169,7 @@ import { ComicBookshelfModal } from './ComicBookshelfModal';
 import { ComicInsertPageModal, type ComicInsertedPageEntry } from './ComicInsertPageModal';
 import { ComicCanvas } from './ComicCanvas';
 import { ComicInspector, type ComicInspectorTab } from './ComicInspector';
+import type { ComicCustomAssetMetadataPatch } from './ComicInspectorAssetLibrary';
 import { ComicLayersPanel } from './ComicLayersPanel';
 import { ComicPageStrip } from './ComicPageStrip';
 import { ComicToolRail } from './ComicToolRail';
@@ -275,9 +283,27 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const [bookshelfSynced, setBookshelfSynced] = useState(false);
   const [exportingZip, setExportingZip] = useState(false);
   const [zipProgressText, setZipProgressText] = useState('');
+  const [bookConflict, setBookConflict] = useState<(ComicBookConflictInfo & { bookId: string }) | null>(null);
+  const [resolvingConflict, setResolvingConflict] = useState(false);
   const dirtyBeforeServerLoadRef = useRef(false);
+  const hasUnsavedEditsRef = useRef(false);
+  const syncedRevisionRef = useRef<number | undefined>((() => {
+    const pointer = readActiveBookPointer();
+    const cached = readLocalBookshelfCache();
+    const initialBook = (pointer.bookId && cached.find(b => b.id === pointer.bookId)) || cached[0];
+    return typeof initialBook?.revision === 'number' ? initialBook.revision : undefined;
+  })());
+  const skipNextAutosaveRef = useRef(false);
+  const pendingSaveTimerRef = useRef<number | null>(null);
+  const editSequenceRef = useRef(0);
   const booksRef = useRef(books);
   booksRef.current = books;
+  const activeBookIdRef = useRef(activeBookId);
+  activeBookIdRef.current = activeBookId;
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const bookConflictRef = useRef(bookConflict);
+  bookConflictRef.current = bookConflict;
 
   const [undoStack, setUndoStack] = useState<ComicPageDraft[]>([]);
   const [redoStack, setRedoStack] = useState<ComicPageDraft[]>([]);
@@ -311,6 +337,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const [defaultBubbleWritingMode, setDefaultBubbleWritingMode] = useState<'horizontal' | 'vertical'>('vertical');
   const [defaultFontId, setDefaultFontId] = useState<string | null>(() => loadDefaultComicFontId());
   const [customAssets, setCustomAssets] = useState<ComicCustomAsset[]>([]);
+  const assetLookup = useMemo(() => createComicAssetLookup(customAssets), [customAssets]);
   const [fontCatalog, setFontCatalog] = useState<ComicFontCatalogState>({
     fonts: FALLBACK_BUILTIN_FONTS,
     customFonts: [],
@@ -381,6 +408,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       const pointer = readActiveBookPointer();
       const targetBook = loaded.find(b => b.id === pointer.bookId) || loaded[0];
       const targetPage = targetBook.pages.find(p => p.id === pointer.pageId) || targetBook.pages[0];
+      syncedRevisionRef.current = typeof targetBook.revision === 'number' ? targetBook.revision : undefined;
+      hasUnsavedEditsRef.current = false;
+      skipNextAutosaveRef.current = true;
       setActiveBookId(targetBook.id);
       if (targetPage) {
         setDraft(targetPage);
@@ -389,6 +419,152 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     });
     return () => { cancelled = true; };
   }, []);
+
+  // 执行当前作品落盘（带上乐观锁版本，遇冲突暂停自动保存并提示三选一恢复）
+  const flushBookSave = useCallback(async (
+    bookOverride?: ComicBook,
+    saveOptions?: ComicBookSaveOptions,
+  ) => {
+    const currentDraft = draftRef.current;
+    const targetBookId = bookOverride?.id || activeBookIdRef.current;
+    const seqAtStart = editSequenceRef.current;
+    let updatedBook: ComicBook | null = bookOverride || null;
+    if (!updatedBook) {
+      const existing = booksRef.current.find(b => b.id === targetBookId);
+      if (!existing) return;
+      const idx = existing.pages.findIndex(p => p.id === currentDraft.id);
+      const nextPages = idx >= 0
+        ? existing.pages.map((p, i) => (i === idx ? currentDraft : p))
+        : [...existing.pages, currentDraft];
+      updatedBook = { ...existing, pages: nextPages, updatedAt: Date.now() };
+    }
+    if (targetBookId === activeBookIdRef.current) {
+      saveComicDraft(currentDraft);
+      writeActiveBookPointer(targetBookId, currentDraft.id);
+    }
+    const mergedBooks = upsertBookInLocalCache(updatedBook);
+    setBooks(mergedBooks.length > 0 ? mergedBooks : booksRef.current.map(b => (b.id === updatedBook!.id ? updatedBook! : b)));
+
+    const opts: ComicBookSaveOptions = saveOptions || (
+      targetBookId === activeBookIdRef.current && typeof syncedRevisionRef.current === 'number'
+        ? { expectedRevision: syncedRevisionRef.current }
+        : {}
+    );
+    const res = await comicBookshelfService.saveBook(updatedBook, opts);
+    if (res.syncedToServer) {
+      setBookshelfSynced(true);
+      if (targetBookId === activeBookIdRef.current) {
+        syncedRevisionRef.current = typeof res.book.revision === 'number' ? res.book.revision : syncedRevisionRef.current;
+        if (editSequenceRef.current === seqAtStart) {
+          hasUnsavedEditsRef.current = false;
+        }
+        if (bookConflictRef.current?.bookId === targetBookId) {
+          setBookConflict(null);
+        }
+      }
+      setBooks(prev => {
+        const exists = prev.some(b => b.id === res.book.id);
+        return exists ? prev.map(b => (b.id === res.book.id ? res.book : b)) : [res.book, ...prev];
+      });
+      return res;
+    }
+    if (res.conflict?.code === 'revision_conflict') {
+      if (targetBookId === activeBookIdRef.current) {
+        setBookConflict({ ...res.conflict, bookId: targetBookId });
+      }
+      return res;
+    }
+    if (res.error) notify(res.error, 'error');
+    return res;
+  }, [notify]);
+
+  // 跨标签页 / 多窗口同机实时同步与冲突检测
+  useEffect(() => {
+    const unsubscribe = subscribeComicCrossTabEvents(event => {
+      if (event.type === 'templates-changed') {
+        const nextTemplates = loadCustomComicTemplates();
+        latestCustomTemplatesRef.current = nextTemplates;
+        setCustomTemplates(nextTemplates);
+        return;
+      }
+      if (event.type === 'assets-changed') {
+        void fetchComicAssets().then(assets => setCustomAssets(assets));
+        return;
+      }
+
+      if (event.type === 'book-saved' && event.bookId === activeBookIdRef.current) {
+        void comicBookshelfService.loadBooks().then(({ books: loaded, syncedToServer }) => {
+          if (syncedToServer) setBookshelfSynced(true);
+          const sourceBooks = loaded.length > 0 ? loaded : readLocalBookshelfCache();
+          const latestBook = sourceBooks.find(b => b.id === event.bookId);
+          if (!hasUnsavedEditsRef.current && latestBook) {
+            setBooks(sourceBooks);
+            syncedRevisionRef.current = typeof latestBook.revision === 'number' ? latestBook.revision : syncedRevisionRef.current;
+            skipNextAutosaveRef.current = true;
+            const nextPage = latestBook.pages.find(p => p.id === draftRef.current.id) || latestBook.pages[0];
+            if (nextPage) {
+              setDraft(nextPage);
+              saveComicDraft(nextPage);
+              writeActiveBookPointer(latestBook.id, nextPage.id);
+            }
+            setBookConflict(null);
+            notify(t('已在另一标签页同步最新改动'));
+          } else {
+            setBookConflict({
+              bookId: event.bookId,
+              code: 'revision_conflict',
+              latestBook,
+              currentRevision: typeof latestBook?.revision === 'number' ? latestBook.revision : event.revision,
+              message: t('该作品已在其他标签页或窗口更新'),
+            });
+          }
+        });
+        return;
+      }
+
+      // 其他作品变更或删除：静默刷新书架列表
+      if (event.type === 'book-saved' || event.type === 'book-deleted') {
+        void comicBookshelfService.loadBooks().then(({ books: loaded, syncedToServer }) => {
+          if (syncedToServer) setBookshelfSynced(true);
+          if (loaded.length === 0) return;
+          setBooks(loaded);
+          if (event.type === 'book-deleted' && event.bookId === activeBookIdRef.current && !hasUnsavedEditsRef.current) {
+            const fallbackBook = loaded[0];
+            const fallbackPage = fallbackBook?.pages[0];
+            if (fallbackBook && fallbackPage) {
+              syncedRevisionRef.current = typeof fallbackBook.revision === 'number' ? fallbackBook.revision : undefined;
+              skipNextAutosaveRef.current = true;
+              setActiveBookId(fallbackBook.id);
+              setDraft(fallbackPage);
+              writeActiveBookPointer(fallbackBook.id, fallbackPage.id);
+            }
+          }
+        });
+      }
+    });
+    return unsubscribe;
+  }, [notify]);
+
+  // 页面隐藏或关闭前尽量刷写未落盘防抖改动（存在冲突时不强行覆盖）
+  useEffect(() => {
+    const flushIfPending = () => {
+      if (pendingSaveTimerRef.current !== null) {
+        window.clearTimeout(pendingSaveTimerRef.current);
+        pendingSaveTimerRef.current = null;
+      }
+      if (!hasUnsavedEditsRef.current || bookConflictRef.current) return;
+      void flushBookSave();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushIfPending();
+    };
+    window.addEventListener('pagehide', flushIfPending);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushIfPending);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [flushBookSave]);
 
   // 同步漫画 AI 整页模型与破限配置（与创作助手变更保持热同步）
   useEffect(() => {
@@ -439,32 +615,31 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }
   }, [aiStoryboardConfig, notify]);
 
-  // 跨重启自动留稿 + 同步当前页回写所属 D1 书架作品（防抖 600ms，与实验室草稿完全隔离）
+  // 跨重启自动留稿 + 同步当前页回写所属 D1 书架作品（防抖 600ms，与实验室草稿完全隔离；遇冲突暂停自动保存）
   useEffect(() => {
-    const timer = window.setTimeout(() => {
+    if (skipNextAutosaveRef.current) {
+      skipNextAutosaveRef.current = false;
+      return;
+    }
+    if (bookConflict?.bookId === activeBookId) {
       saveComicDraft(draft);
-      writeActiveBookPointer(activeBookId, draft.id);
-      let updatedBook: ComicBook | null = null;
-      const nextBooks = booksRef.current.map(book => {
-        if (book.id !== activeBookId) return book;
-        const idx = book.pages.findIndex(p => p.id === draft.id);
-        const nextPages = idx >= 0
-          ? book.pages.map((p, i) => (i === idx ? draft : p))
-          : [...book.pages, draft];
-        updatedBook = { ...book, pages: nextPages, updatedAt: Date.now() };
-        return updatedBook;
-      });
-      if (updatedBook) {
-        setBooks(nextBooks);
-        writeLocalBookshelfCache(nextBooks);
-        void comicBookshelfService.saveBook(updatedBook).then(res => {
-          if (res.syncedToServer) setBookshelfSynced(true);
-          if (res.error) notify(res.error, 'error');
-        });
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      pendingSaveTimerRef.current = null;
+      if (!hasUnsavedEditsRef.current) {
+        saveComicDraft(draft);
+        writeActiveBookPointer(activeBookId, draft.id);
+        return;
       }
+      void flushBookSave();
     }, 600);
-    return () => window.clearTimeout(timer);
-  }, [draft, activeBookId, notify]);
+    pendingSaveTimerRef.current = timer;
+    return () => {
+      window.clearTimeout(timer);
+      if (pendingSaveTimerRef.current === timer) pendingSaveTimerRef.current = null;
+    };
+  }, [draft, activeBookId, bookConflict, flushBookSave]);
 
   // 订阅后台生成进度与流式预览帧
   useEffect(() => subscribeGenerationSeries(() => {
@@ -488,6 +663,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
   const applyDraftChange = useCallback((updater: (current: ComicPageDraft) => ComicPageDraft, commit = true) => {
     dirtyBeforeServerLoadRef.current = true;
+    hasUnsavedEditsRef.current = true;
+    editSequenceRef.current += 1;
     setDraft(current => {
       const rawNext = updater(current);
       if (rawNext === current) return current;
@@ -503,6 +680,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const handleUndo = useCallback(() => {
     setUndoStack(stack => {
       if (!stack.length) return stack;
+      hasUnsavedEditsRef.current = true;
+      editSequenceRef.current += 1;
       const previous = stack[stack.length - 1];
       setDraft(current => {
         setRedoStack(r => [...r.slice(-(MAX_UNDO_STACK - 1)), current]);
@@ -515,6 +694,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const handleRedo = useCallback(() => {
     setRedoStack(stack => {
       if (!stack.length) return stack;
+      hasUnsavedEditsRef.current = true;
+      editSequenceRef.current += 1;
       const next = stack[stack.length - 1];
       setDraft(current => {
         setUndoStack(u => [...u.slice(-(MAX_UNDO_STACK - 1)), current]);
@@ -1557,6 +1738,16 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }
   }, [notify]);
 
+  const handleUpdateCustomAsset = useCallback(async (id: string, patch: ComicCustomAssetMetadataPatch) => {
+    try {
+      const assets = await updateComicAsset(id, patch);
+      setCustomAssets(assets);
+      notify(t('已更新素材信息'));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t('更新素材失败'), 'error');
+    }
+  }, [notify]);
+
   const handleDeleteCustomAsset = useCallback(async (id: string) => {
     try {
       const assets = await deleteComicAsset(id);
@@ -2012,11 +2203,11 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     : undefined) || draft.panels[0];
   const estimatedCost = useMemo(() => {
     if (!selectedPanelForCost) return 0;
-    const compiled = buildComicPanelGenerationInput(draft, selectedPanelForCost);
+    const compiled = buildComicPanelGenerationInput(draft, selectedPanelForCost, { assetLookup });
     const isOpus = (novelaiSubscription.info?.tier ?? 3) >= 3;
     const exhausted = novelaiSubscription.info?.usage?.isNegative === true;
     return estimateV45GenerationCost(compiled.params, isOpus, exhausted);
-  }, [draft, selectedPanelForCost, novelaiSubscription.info]);
+  }, [assetLookup, draft, selectedPanelForCost, novelaiSubscription.info]);
 
   const aiZonePlan = useMemo(() => planComicAiZones(draft), [draft]);
   const aiEstimatedCost = useMemo(() => {
@@ -2026,7 +2217,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     const lockCfg = resolveLayoutLockConfig(draft);
     const lockOp = 'inpaint' as const;
     return aiZonePlan.zones.reduce((sum, zone) => {
-      const compiled = buildAiPageZoneRequest(draft, zone, aiZonePlan.zones.length);
+      const compiled = buildAiPageZoneRequest(draft, zone, aiZonePlan.zones.length, { assetLookup });
       if (lockCfg.enabled) {
         return sum + estimateImageEditCost(
           compiled.params,
@@ -2040,7 +2231,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       }
       return sum + estimateV45GenerationCost(compiled.params, isOpus, exhausted);
     }, 0);
-  }, [aiZonePlan, draft, novelaiSubscription.info]);
+  }, [aiZonePlan, assetLookup, draft, novelaiSubscription.info]);
 
   const handleUpdateAiPage = useCallback((updater: (aiPage: ComicAiPagePlan) => ComicAiPagePlan, commit = true) => {
     applyDraftChange(current => ({
@@ -2181,15 +2372,31 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     const rawGuides = Array.isArray(planned.guidePanels) ? planned.guidePanels : [];
     const nextGuides: ComicAiGuidePanel[] = rawGuides.map((gp, idx) => {
       const prev = options.preserveExistingGuides ? current.aiPage.guidePanels[idx] : undefined;
+      const mergedPoints = (gp.points && gp.points.length >= 3) ? gp.points : prev?.points;
+      const mergedBleed = gp.bleed !== undefined ? gp.bleed : prev?.bleed;
+      const mergedInset = gp.inset !== undefined ? gp.inset : prev?.inset;
+      const mergedBorderless = gp.borderless !== undefined ? gp.borderless : prev?.borderless;
+      const mergedSpeedlines = gp.speedlines !== undefined ? gp.speedlines : prev?.speedlines;
+      const mergedFillColor = gp.fillColor || prev?.fillColor;
+      const mergedMeta = (prev?.meta || gp.meta) ? { ...(prev?.meta || {}), ...(gp.meta || {}) } : undefined;
+      const mergedCustomAssetId = gp.customAssetId || prev?.customAssetId;
+      const mergedAiPromptTags = gp.aiPromptTags || prev?.aiPromptTags;
+      const mergedAiDescription = gp.aiDescription || prev?.aiDescription;
       return {
+        ...(prev || {}),
         ...gp,
         id: prev?.id || gp.id || createUuid(),
-        visualNote: gp.visualNote || '',
-        ...(prev?.points && !gp.points ? { points: prev.points } : {}),
-        ...(prev?.bleed && gp.bleed === undefined ? { bleed: true } : {}),
-        ...(prev?.inset && gp.inset === undefined ? { inset: true } : {}),
-        ...(prev?.speedlines && gp.speedlines === undefined ? { speedlines: true } : {}),
-        ...(prev?.fillColor && !gp.fillColor ? { fillColor: prev.fillColor } : {}),
+        visualNote: gp.visualNote ?? prev?.visualNote ?? '',
+        ...(mergedPoints ? { points: mergedPoints } : {}),
+        ...(mergedBleed !== undefined ? { bleed: mergedBleed } : {}),
+        ...(mergedInset !== undefined ? { inset: mergedInset } : {}),
+        ...(mergedBorderless !== undefined ? { borderless: mergedBorderless } : {}),
+        ...(mergedSpeedlines !== undefined ? { speedlines: mergedSpeedlines } : {}),
+        ...(mergedFillColor ? { fillColor: mergedFillColor } : {}),
+        ...(mergedCustomAssetId ? { customAssetId: mergedCustomAssetId } : {}),
+        ...(mergedAiPromptTags ? { aiPromptTags: mergedAiPromptTags } : {}),
+        ...(mergedAiDescription ? { aiDescription: mergedAiDescription } : {}),
+        ...(mergedMeta ? { meta: mergedMeta } : {}),
       };
     });
     const nextAnchors: ComicAnchor[] = Array.isArray(planned.anchors) ? planned.anchors : [];
@@ -2253,14 +2460,23 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
       const existingGuidePanels = preserveGuideLayout && draft.aiPage.guidePanels.length > 0
         ? draft.aiPage.guidePanels.map(gp => ({
+          id: gp.id,
           label: gp.label,
           x: gp.x,
           y: gp.y,
           width: gp.width,
           height: gp.height,
           ...(gp.points && gp.points.length >= 3 ? { points: gp.points } : {}),
+          ...(gp.bleed ? { bleed: true } : {}),
+          ...(gp.inset ? { inset: true } : {}),
+          ...(gp.borderless ? { borderless: true } : {}),
+          ...(gp.speedlines ? { speedlines: true } : {}),
+          ...(gp.fillColor ? { fillColor: gp.fillColor } : {}),
+          ...(gp.meta ? { meta: gp.meta } : {}),
         }))
         : undefined;
+
+      const customAssetCatalog = buildComicCustomAssetCatalogForAi(customAssets);
 
       const planned = await promptAgentService.planComicStoryboard({
         storyPrompt: story,
@@ -2270,14 +2486,24 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         colorMode: draft.colorMode,
         dialogueMode: draft.dialogueMode,
         castCharacters,
+        ...(customAssetCatalog.length > 0 ? { customAssets: customAssetCatalog } : {}),
         existingGuidePanels,
         preserveExistingLayout: preserveGuideLayout,
       });
 
       const nextGuides: ComicAiGuidePanel[] = planned.guidePanels.map((gp, idx) => {
         const prev = existingGuidePanels ? draft.aiPage.guidePanels[idx] : undefined;
+        const pts = (gp.points && gp.points.length >= 3) ? gp.points : prev?.points;
+        const bleed = gp.bleed !== undefined ? gp.bleed : prev?.bleed;
+        const inset = gp.inset !== undefined ? gp.inset : prev?.inset;
+        const borderless = gp.borderless !== undefined ? gp.borderless : prev?.borderless;
+        const speedlines = gp.speedlines !== undefined ? gp.speedlines : prev?.speedlines;
+        const fillColor = gp.fillColor || prev?.fillColor;
+        const meta = (prev?.meta || gp.meta) ? { ...(prev?.meta || {}), ...(gp.meta || {}) } : undefined;
         return {
-          id: prev?.id || createUuid(),
+          ...(prev || {}),
+          ...gp,
+          id: prev?.id || gp.id || createUuid(),
           label: gp.label,
           summary: gp.summary,
           visualNote: gp.visualNote || '',
@@ -2285,11 +2511,13 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           y: gp.y,
           width: gp.width,
           height: gp.height,
-          ...(prev?.points ? { points: prev.points } : {}),
-          ...(prev?.bleed ? { bleed: true } : {}),
-          ...(prev?.inset ? { inset: true } : {}),
-          ...(prev?.speedlines ? { speedlines: true } : {}),
-          ...(prev?.fillColor ? { fillColor: prev.fillColor } : {}),
+          ...(pts ? { points: pts } : {}),
+          ...(bleed !== undefined ? { bleed } : {}),
+          ...(inset !== undefined ? { inset } : {}),
+          ...(borderless !== undefined ? { borderless } : {}),
+          ...(speedlines !== undefined ? { speedlines } : {}),
+          ...(fillColor ? { fillColor } : {}),
+          ...(meta ? { meta } : {}),
         };
       });
       const nextAnchors: ComicAnchor[] = planned.anchors.map(a => ({
@@ -2303,6 +2531,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         enabled: a.enabled !== false,
         ...(a.bubbleShape ? { bubbleShape: a.bubbleShape } : {}),
         ...(a.bubbleText ? { bubbleText: a.bubbleText } : {}),
+        ...(a.customAssetId ? { customAssetId: a.customAssetId } : {}),
+        ...(a.aiPromptTags ? { aiPromptTags: a.aiPromptTags } : {}),
+        ...(a.meta ? { meta: a.meta } : {}),
       }));
 
       applyDraftChange(current => applyStoryboardToDraft(
@@ -2329,7 +2560,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     } finally {
       setPlanningAiStoryboard(false);
     }
-  }, [applyDraftChange, applyStoryboardToDraft, chains, draft.aiPage.castCharacterIds, draft.aiPage.guidePanels, draft.aiPage.storyPrompt, draft.aiPage.targetPanelCount, draft.colorMode, draft.dialogueMode, draft.height, draft.width, notify, preserveGuideLayout]);
+  }, [applyDraftChange, applyStoryboardToDraft, chains, customAssets, draft.aiPage.castCharacterIds, draft.aiPage.guidePanels, draft.aiPage.storyPrompt, draft.aiPage.targetPanelCount, draft.colorMode, draft.dialogueMode, draft.height, draft.width, notify, preserveGuideLayout]);
 
   const handleConvertBubbleAnchorsToVector = useCallback(() => {
     const bubbleAnchors = draft.aiPage.anchors.filter(a => a.enabled && a.kind === 'bubble');
@@ -2342,14 +2573,22 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       const duplicate = draft.bubbles.some(b => Math.hypot(b.x - anchor.x, b.y - anchor.y) < 0.03);
       if (duplicate) continue;
       const shape: ComicBubbleShape = anchor.bubbleShape || defaultBubbleShape;
+      const customAsset = anchor.customAssetId ? assetLookup(anchor.customAssetId) : undefined;
+      const box = customAsset
+        ? computeNormalizedAssetBox(customAsset.width || 512, customAsset.height || 360, draft.width, draft.height, 0.28)
+        : { width: 0.24, height: 0.12 };
       created.push({
         id: createUuid(),
         shape,
+        ...(anchor.customAssetId ? { customAssetId: anchor.customAssetId } : {}),
+        ...(customAsset?.url ? { customImageUrl: customAsset.url } : {}),
+        ...(anchor.aiPromptTags ? { aiPromptTags: anchor.aiPromptTags } : {}),
+        ...(anchor.meta ? { meta: anchor.meta } : {}),
         x: anchor.x,
         y: anchor.y,
-        width: 0.24,
-        height: 0.12,
-        hasTail: getBubbleShapeMeta(shape).supportsTail,
+        width: box.width,
+        height: box.height,
+        hasTail: customAsset?.url ? false : getBubbleShapeMeta(shape).supportsTail,
         tailX: Math.min(0.95, anchor.x + 0.06),
         tailY: Math.min(0.95, anchor.y + 0.09),
         text: anchor.bubbleText?.trim() || '输入台词…',
@@ -2373,7 +2612,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }), true);
     handleSelectWithTab({ kind: 'bubble', id: created[0].id });
     notify(t('已将 {0} 个气泡锚点转为可编辑矢量气泡', [created.length]));
-  }, [applyDraftChange, defaultBubbleShape, defaultBubbleWritingMode, draft.aiPage.anchors, draft.bubbles, handleSelectWithTab, notify, preferredMangaFontId]);
+  }, [applyDraftChange, assetLookup, defaultBubbleShape, defaultBubbleWritingMode, draft.aiPage.anchors, draft.bubbles, draft.height, draft.width, handleSelectWithTab, notify, preferredMangaFontId]);
 
   const handleConvertSingleAnchorBubbleToVector = useCallback((
     target: { kind: 'ai-anchor'; anchorId: string } | { kind: 'panel-anchor'; panelId: string; anchorId: string },
@@ -2402,14 +2641,19 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }
 
     const shape: ComicBubbleShape = anchor.bubbleShape || defaultBubbleShape;
+    const customAsset = anchor.customAssetId ? assetLookup(anchor.customAssetId) : undefined;
     const created: ComicBubbleItem = {
       id: createUuid(),
       shape,
+      ...(anchor.customAssetId ? { customAssetId: anchor.customAssetId } : {}),
+      ...(customAsset?.url ? { customImageUrl: customAsset.url } : {}),
+      ...(anchor.aiPromptTags ? { aiPromptTags: anchor.aiPromptTags } : {}),
+      ...(anchor.meta ? { meta: anchor.meta } : {}),
       x,
       y,
       width,
       height,
-      hasTail: getBubbleShapeMeta(shape).supportsTail,
+      hasTail: customAsset?.url ? false : getBubbleShapeMeta(shape).supportsTail,
       tailX: anchor.bubbleTailX ?? Math.min(0.95, x + 0.06),
       tailY: anchor.bubbleTailY ?? Math.min(0.95, y + height / 2 + 0.05),
       text: anchor.bubbleText?.trim() || '输入台词…',
@@ -2443,7 +2687,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }), true);
     handleSelectWithTab({ kind: 'bubble', id: created.id });
     notify(t('已转为正式矢量漫画气泡，可在图层面板与画布自由编辑'));
-  }, [applyDraftChange, defaultBubbleShape, defaultBubbleWritingMode, draft.aiPage.anchors, draft.panels, handleSelectWithTab, notify, preferredMangaFontId]);
+  }, [applyDraftChange, assetLookup, defaultBubbleShape, defaultBubbleWritingMode, draft.aiPage.anchors, draft.panels, handleSelectWithTab, notify, preferredMangaFontId]);
 
   // 抽离双区无缝拼合与归档逻辑（供全页生成、单区重画与手动重拼共用）
   const stitchAndCommitZones = useCallback(async (
@@ -2554,7 +2798,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
     const compiledZones = targetZones.map(zone => ({
       zone,
-      compiled: buildAiPageZoneRequest(draft, zone, aiZonePlan.zones.length, { sharedSeed }),
+      compiled: buildAiPageZoneRequest(draft, zone, aiZonePlan.zones.length, { sharedSeed, assetLookup }),
     }));
     const hasAnyContent = compiledZones.some(z => z.compiled.prompt.trim() || (z.compiled.params.characters?.length ?? 0) > 0);
     if (!hasAnyContent) {
@@ -2665,7 +2909,49 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
         let descriptor;
         if (lockCfg.enabled) {
-          const infillTpl = await renderComicZoneInfillTemplate(draft, zone, { seed: sharedSeed ?? 1337 });
+          // 预加载自定义气泡透明底图（无图环境或跨域/解码失败时自动回退矢量占位）
+          const customBubbleImages = new Map<string, HTMLImageElement>();
+          if (typeof Image !== 'undefined') {
+            const urlMap = new Map<string, string[]>();
+            const register = (key: string, url: string) => {
+              if (!key || !url) return;
+              const list = urlMap.get(url) || [];
+              list.push(key);
+              urlMap.set(url, list);
+            };
+            for (const b of draft.bubbles) {
+              const resolvedUrl = b.customImageUrl || (b.customAssetId ? assetLookup(b.customAssetId)?.url : undefined);
+              if (resolvedUrl) {
+                register(b.id, resolvedUrl);
+                if (b.customAssetId) register(b.customAssetId, resolvedUrl);
+                register(resolvedUrl, resolvedUrl);
+              }
+            }
+            for (const a of draft.aiPage.anchors) {
+              if (a.kind === 'bubble' && a.enabled && a.customAssetId) {
+                const asset = assetLookup(a.customAssetId);
+                if (asset?.url) {
+                  register(a.id, asset.url);
+                  register(a.customAssetId, asset.url);
+                  register(asset.url, asset.url);
+                }
+              }
+            }
+            await Promise.all(Array.from(urlMap.entries()).map(([url, keys]) => new Promise<void>(resolve => {
+              const img = new Image();
+              img.crossOrigin = 'anonymous';
+              img.onload = () => {
+                for (const key of keys) customBubbleImages.set(key, img);
+                resolve();
+              };
+              img.onerror = () => resolve();
+              img.src = url;
+            })));
+          }
+          const infillTpl = await renderComicZoneInfillTemplate(draft, zone, {
+            seed: sharedSeed ?? 1337,
+            ...(customBubbleImages.size > 0 ? { customBubbleImages } : {}),
+          });
           descriptor = await buildGenerationJobDescriptor({
             operation: 'inpaint',
             prompt: compiled.prompt,
@@ -2802,6 +3088,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }
   }, [
     aiZonePlan,
+    assetLookup,
     confirmAction,
     draft,
     forceEmptySeed,
@@ -2892,7 +3179,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       return;
     }
 
-    const compiled = buildComicInpaintRequest(draft, inpaintDraft);
+    const compiled = buildComicInpaintRequest(draft, inpaintDraft, { assetLookup });
     if (!compiled.prompt.trim() && !(compiled.params.characters?.length)) {
       notify(t('请填写重绘区域描述或添加至少一个重绘锚点'), 'error');
       return;
@@ -3066,6 +3353,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       setAiGenerationStageText('');
     }
   }, [
+    assetLookup,
     confirmAction,
     draft,
     forceEmptySeed,
@@ -3088,7 +3376,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       return;
     }
 
-    const compiled = buildComicPanelGenerationInput(draft, panel);
+    const compiled = buildComicPanelGenerationInput(draft, panel, { assetLookup });
     if (compiled.guard.level === 'hard-exceeded') {
       notify(t('单次生图最多 24 个锚点，请先精简锚点'), 'error');
       return;
@@ -3213,7 +3501,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       activeSessionRef.current = null;
       setGeneratingPanelId(null);
     }
-  }, [confirmAction, draft, forceEmptySeed, generatingPanelId, generationStreamPreview, handleUpdatePanel, notify, novelaiSubscription]);
+  }, [assetLookup, confirmAction, draft, forceEmptySeed, generatingPanelId, generationStreamPreview, handleUpdatePanel, notify, novelaiSubscription]);
 
   // 一键依次生成本页所有（或尚未出图的）手动分镜格
   const handleGenerateAllPanels = useCallback(async () => {
@@ -3235,7 +3523,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
     const compiledList = targetPanels.map(panel => ({
       panel,
-      compiled: buildComicPanelGenerationInput(draft, panel),
+      compiled: buildComicPanelGenerationInput(draft, panel, { assetLookup }),
     }));
     const exceeded = compiledList.find(item => item.compiled.guard.level === 'hard-exceeded');
     if (exceeded) {
@@ -3393,6 +3681,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       setBatchProgressText('');
     }
   }, [
+    assetLookup,
     batchGeneratingManual,
     confirmAction,
     draft,
@@ -3430,12 +3719,33 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   }, [draft, notify]);
 
   // 第四期：两级漫画书架管理（作品/话 CRUD、多页新增/复制/排页/删除与批量打包导出 ZIP）
-  const persistBooks = useCallback((nextBooks: ComicBook[], changedBook?: ComicBook) => {
+  const persistBooks = useCallback((nextBooks: ComicBook[], changedBook?: ComicBook, options?: ComicBookSaveOptions) => {
     setBooks(nextBooks);
     writeLocalBookshelfCache(nextBooks);
     if (changedBook) {
-      void comicBookshelfService.saveBook(changedBook).then(res => {
-        if (res.syncedToServer) setBookshelfSynced(true);
+      const saveOpts: ComicBookSaveOptions = options || (
+        changedBook.id === activeBookIdRef.current && typeof syncedRevisionRef.current === 'number'
+          ? { expectedRevision: syncedRevisionRef.current }
+          : {}
+      );
+      void comicBookshelfService.saveBook(changedBook, saveOpts).then(res => {
+        if (res.syncedToServer) {
+          setBookshelfSynced(true);
+          if (changedBook.id === activeBookIdRef.current) {
+            syncedRevisionRef.current = typeof res.book.revision === 'number' ? res.book.revision : syncedRevisionRef.current;
+            hasUnsavedEditsRef.current = false;
+            if (bookConflictRef.current?.bookId === changedBook.id) setBookConflict(null);
+          }
+          setBooks(prev => {
+            const exists = prev.some(b => b.id === res.book.id);
+            return exists ? prev.map(b => (b.id === res.book.id ? res.book : b)) : [res.book, ...prev];
+          });
+          return;
+        }
+        if (res.conflict?.code === 'revision_conflict' && changedBook.id === activeBookIdRef.current) {
+          setBookConflict({ ...res.conflict, bookId: changedBook.id });
+          return;
+        }
         if (res.error) notify(res.error, 'error');
       });
     }
@@ -3443,6 +3753,14 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
   const switchToPage = useCallback((bookId: string, page: ComicPageDraft) => {
     dirtyBeforeServerLoadRef.current = true;
+    const isSwitchingBook = bookId !== activeBookIdRef.current;
+    if (isSwitchingBook) {
+      const targetBook = booksRef.current.find(b => b.id === bookId);
+      syncedRevisionRef.current = typeof targetBook?.revision === 'number' ? targetBook.revision : undefined;
+      hasUnsavedEditsRef.current = false;
+      skipNextAutosaveRef.current = true;
+      setBookConflict(null);
+    }
     setActiveBookId(bookId);
     setDraft(page);
     setUndoStack([]);
@@ -3452,6 +3770,118 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     writeActiveBookPointer(bookId, page.id);
     fitCanvasToViewport(page.width, page.height);
   }, [fitCanvasToViewport]);
+
+  // 冲突恢复 1：加载另一标签页的最新版本（丢弃本页冲突改写）
+  const handleResolveConflictLoadLatest = useCallback(async () => {
+    const conflict = bookConflictRef.current;
+    if (!conflict) return;
+    setResolvingConflict(true);
+    try {
+      let latest = conflict.latestBook;
+      if (!latest) {
+        const { books: loaded, syncedToServer } = await comicBookshelfService.loadBooks();
+        if (syncedToServer) setBookshelfSynced(true);
+        latest = loaded.find(b => b.id === conflict.bookId);
+        if (loaded.length > 0) setBooks(loaded);
+      }
+      if (!latest) {
+        notify(t('未找到最新作品版本'), 'error');
+        return;
+      }
+      const nextPage = latest.pages.find(p => p.id === draftRef.current.id) || latest.pages[0];
+      syncedRevisionRef.current = typeof latest.revision === 'number' ? latest.revision : undefined;
+      hasUnsavedEditsRef.current = false;
+      skipNextAutosaveRef.current = true;
+      setBookConflict(null);
+      setBooks(prev => {
+        const exists = prev.some(b => b.id === latest!.id);
+        return exists ? prev.map(b => (b.id === latest!.id ? latest! : b)) : [latest!, ...prev];
+      });
+      upsertBookInLocalCache(latest);
+      if (nextPage) {
+        setDraft(nextPage);
+        saveComicDraft(nextPage);
+        writeActiveBookPointer(latest.id, nextPage.id);
+        setSelection(nextPage.panels[0] ? { kind: 'panel', id: nextPage.panels[0].id } : null);
+      }
+      notify(t('已加载最新内容'));
+    } finally {
+      setResolvingConflict(false);
+    }
+  }, [notify]);
+
+  // 冲突恢复 2：以当前编辑内容强制覆盖保存
+  const handleResolveConflictForceOverwrite = useCallback(async () => {
+    const conflict = bookConflictRef.current;
+    if (!conflict) return;
+    setResolvingConflict(true);
+    try {
+      const existing = booksRef.current.find(b => b.id === conflict.bookId);
+      if (!existing) return;
+      const currentDraft = draftRef.current;
+      const idx = existing.pages.findIndex(p => p.id === currentDraft.id);
+      const nextPages = idx >= 0
+        ? existing.pages.map((p, i) => (i === idx ? currentDraft : p))
+        : [...existing.pages, currentDraft];
+      const updatedBook: ComicBook = { ...existing, pages: nextPages, updatedAt: Date.now() };
+      const res = await flushBookSave(updatedBook, { forceOverwrite: true });
+      if (res?.syncedToServer) {
+        setBookConflict(null);
+        notify(t('已覆盖保存当前版本'));
+      } else if (res?.error) {
+        notify(res.error, 'error');
+      }
+    } finally {
+      setResolvingConflict(false);
+    }
+  }, [flushBookSave, notify]);
+
+  // 冲突恢复 3：将当前编辑内容另存为副本作品，原作品保留另一标签页版本
+  const handleResolveConflictSaveAsCopy = useCallback(async () => {
+    const conflict = bookConflictRef.current;
+    if (!conflict) return;
+    setResolvingConflict(true);
+    try {
+      const existing = booksRef.current.find(b => b.id === conflict.bookId);
+      const currentDraft = draftRef.current;
+      const sourcePages = existing?.pages.length
+        ? existing.pages.map(p => (p.id === currentDraft.id ? currentDraft : p))
+        : [currentDraft];
+      const clonedPages: ComicPageDraft[] = sourcePages.map(page => ({
+        ...structuredClone(page),
+        id: createUuid(),
+        updatedAt: Date.now(),
+      }));
+      const activeIdx = Math.max(0, sourcePages.findIndex(p => p.id === currentDraft.id));
+      const baseTitle = existing?.title || currentDraft.title || DEFAULT_COMIC_BOOK_TITLE;
+      const copyBook = createComicBook(`${baseTitle}（副本）`, clonedPages, {
+        description: existing?.description || '',
+      });
+      const res = await comicBookshelfService.saveBook(copyBook);
+      const savedCopy = res.book;
+      if (res.syncedToServer) setBookshelfSynced(true);
+      const mergedWithCopy = upsertBookInLocalCache(savedCopy);
+      const updatedShelf = conflict.latestBook
+        ? upsertBookInLocalCache(conflict.latestBook)
+        : mergedWithCopy;
+      setBooks(updatedShelf.length > 0 ? updatedShelf : [savedCopy, ...booksRef.current]);
+      syncedRevisionRef.current = typeof savedCopy.revision === 'number' ? savedCopy.revision : undefined;
+      hasUnsavedEditsRef.current = false;
+      skipNextAutosaveRef.current = true;
+      setBookConflict(null);
+      setActiveBookId(savedCopy.id);
+      const nextPage = savedCopy.pages[activeIdx] || savedCopy.pages[0];
+      if (nextPage) {
+        setDraft(nextPage);
+        saveComicDraft(nextPage);
+        writeActiveBookPointer(savedCopy.id, nextPage.id);
+        setSelection(nextPage.panels[0] ? { kind: 'panel', id: nextPage.panels[0].id } : null);
+      }
+      notify(t('已另存为副本「{0}」', [savedCopy.title]));
+    } finally {
+      setResolvingConflict(false);
+    }
+  }, [notify]);
 
   const handleSelectBook = useCallback((bookId: string) => {
     const target = booksRef.current.find(b => b.id === bookId);
@@ -4017,6 +4447,12 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                 .filter((pt): pt is ComicPoint => Boolean(pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)))
                 .map(pt => ({ x: Math.min(1, Math.max(0, pt.x)), y: Math.min(1, Math.max(0, pt.y)) }))
               : [];
+            const meta = gp.meta && typeof gp.meta === 'object' && !Array.isArray(gp.meta)
+              ? gp.meta as Record<string, unknown>
+              : undefined;
+            const customAssetId = nonEmptyText(gp.customAssetId);
+            const aiPromptTags = nonEmptyText(gp.aiPromptTags);
+            const aiDescription = nonEmptyText(gp.aiDescription);
             return {
               id: nonEmptyText(gp.id) || createUuid(),
               label: nonEmptyText(gp.label) || `第 ${idx + 1} 格`,
@@ -4032,6 +4468,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
               ...(gp.borderless === true ? { borderless: true } : {}),
               ...(gp.speedlines === true ? { speedlines: true } : {}),
               ...(nonEmptyText(gp.fillColor) ? { fillColor: nonEmptyText(gp.fillColor) } : {}),
+              ...(customAssetId ? { customAssetId } : {}),
+              ...(aiPromptTags ? { aiPromptTags } : {}),
+              ...(aiDescription ? { aiDescription } : {}),
+              ...(meta ? { meta } : {}),
             };
           })
         : undefined;
@@ -4049,6 +4489,12 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
               ? rawShape as ComicBubbleShape
               : undefined;
             const bubbleText = typeof anchor.bubbleText === 'string' ? anchor.bubbleText.trim() : undefined;
+            const customAssetId = nonEmptyText(anchor.customAssetId);
+            const aiPromptTags = nonEmptyText(anchor.aiPromptTags);
+            const aiDescription = nonEmptyText(anchor.aiDescription);
+            const meta = anchor.meta && typeof anchor.meta === 'object' && !Array.isArray(anchor.meta)
+              ? anchor.meta as Record<string, unknown>
+              : undefined;
             return {
               id: nonEmptyText(anchor.id) || createUuid(),
               kind,
@@ -4060,6 +4506,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
               enabled: anchor.enabled !== false,
               ...(bubbleShape ? { bubbleShape } : {}),
               ...(bubbleText !== undefined ? { bubbleText } : {}),
+              ...(customAssetId ? { customAssetId } : {}),
+              ...(aiPromptTags ? { aiPromptTags } : {}),
+              ...(aiDescription ? { aiDescription } : {}),
+              ...(meta ? { meta } : {}),
             };
           })
         : undefined;
@@ -4084,9 +4534,17 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
               ? bubble.writingMode
               : defaultBubbleWritingMode;
             const rawFontSize = Number(bubble.fontSize);
+            const customAssetId = nonEmptyText(bubble.customAssetId);
+            const aiPromptTags = nonEmptyText(bubble.aiPromptTags);
+            const meta = bubble.meta && typeof bubble.meta === 'object' && !Array.isArray(bubble.meta)
+              ? bubble.meta as Record<string, unknown>
+              : undefined;
             return {
               id: nonEmptyText(bubble.id) || createUuid(),
               shape,
+              ...(customAssetId ? { customAssetId } : {}),
+              ...(aiPromptTags ? { aiPromptTags } : {}),
+              ...(meta ? { meta } : {}),
               x,
               y,
               width,
@@ -4345,6 +4803,11 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         ...(args.y !== undefined ? { y: clampAnchorCoord(args.y, anchor.y) } : {}),
         ...(typeof args.enabled === 'boolean' ? { enabled: args.enabled } : {}),
         ...(typeof args.bubbleText === 'string' ? { bubbleText: args.bubbleText } : {}),
+        ...(typeof args.bubbleShape === 'string' && VALID_BUBBLE_SHAPE_IDS.has(args.bubbleShape.trim())
+          ? { bubbleShape: args.bubbleShape.trim() as ComicBubbleShape }
+          : {}),
+        ...(typeof args.customAssetId === 'string' ? { customAssetId: args.customAssetId.trim() || undefined } : {}),
+        ...(typeof args.aiPromptTags === 'string' ? { aiPromptTags: args.aiPromptTags.trim() || undefined } : {}),
       });
       if (currentDraft.creationMode === 'ai-page') {
         const hit = findAnchor(currentDraft.aiPage.anchors);
@@ -4461,6 +4924,47 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         onExport={() => void handleExport()}
         onBack={onBack}
       />
+
+      {bookConflict?.bookId === activeBookId && (
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-amber-300/90 bg-amber-50/95 px-3.5 py-2 text-xs text-amber-950 dark:border-amber-800/80 dark:bg-amber-950/75 dark:text-amber-100"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <AlertTriangle className="h-4 w-4 flex-none text-amber-600 dark:text-amber-400" aria-hidden="true" />
+            <span className="truncate font-semibold">
+              {bookConflict.message || t('该作品已在其他标签页或窗口更新')}
+            </span>
+          </div>
+          <div className="flex flex-none flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={resolvingConflict}
+              onClick={() => void handleResolveConflictLoadLatest()}
+              className="rounded-lg border border-amber-400/80 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50 dark:border-amber-700 dark:bg-gray-900 dark:text-amber-100 dark:hover:bg-amber-900/50"
+            >
+              {t('加载最新')}
+            </button>
+            <button
+              type="button"
+              disabled={resolvingConflict}
+              onClick={() => void handleResolveConflictForceOverwrite()}
+              className="rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-amber-500 disabled:opacity-50"
+            >
+              {t('覆盖保存')}
+            </button>
+            <button
+              type="button"
+              disabled={resolvingConflict}
+              onClick={() => void handleResolveConflictSaveAsCopy()}
+              className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-200"
+            >
+              {t('另存为副本')}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 轻量化三栏布局：[左侧作品组漫画缩略图条] | [宽敞画布 + 底部悬浮轻工具条] | [右侧三步顺序操作栏] */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
@@ -4817,6 +5321,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                   onUploadCustomAssets={(files, kind, opts) => void handleUploadCustomAssets(files, kind, opts)}
                   onInsertCustomAsset={(asset, targetBubbleId) => handleInsertCustomAsset(asset, targetBubbleId)}
                   onRenameCustomAsset={(id, name) => void handleRenameCustomAsset(id, name)}
+                  onUpdateCustomAsset={(id, patch) => void handleUpdateCustomAsset(id, patch)}
                   onDeleteCustomAsset={id => void handleDeleteCustomAsset(id)}
                   onApplyTemporaryBubbleImage={(bubbleId, file) => void handleApplyTemporaryBubbleImage(bubbleId, file)}
                   onImportImageFiles={(files, opts) => void handleImportImageLayer(files, opts)}
@@ -4867,6 +5372,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         activeBookId={activeBookId}
         activePageId={draft.id}
         syncedToServer={bookshelfSynced}
+        conflictBookId={bookConflict?.bookId || null}
         exportingZip={exportingZip}
         zipProgressText={zipProgressText}
         onClose={() => setBookshelfOpen(false)}

@@ -1,7 +1,8 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import { Palette, Plus, Search, UserPlus } from 'lucide-react';
 import { t } from '../../services/i18n';
 import type { CharacterDictionaryEntry } from '../../services/tagDictionary';
+import type { ComicCustomAsset } from '../../services/comic/comicAssets';
 import { COMIC_BUBBLE_SHAPES } from '../../services/comic/comicArtwork';
 import { ComicBubbleShapeIcon } from './ComicBubbleShapeIcon';
 import type {
@@ -292,57 +293,141 @@ export const AnchorCharacterPicker: React.FC<{
 export const BubbleAnchorEditor: React.FC<{
   anchor: ComicAnchor;
   dialogueMode: ComicDialogueMode;
+  customBubbleAssets?: ComicCustomAsset[];
   onChangeText: (text: string) => void;
   onChangeShape: (shape: ComicBubbleShape) => void;
+  onChangeCustomAssetId?: (customAssetId: string | undefined) => void;
+  onChangeAiPromptTags?: (aiPromptTags: string) => void;
   onConvert: () => void;
 }> = ({
   anchor,
   dialogueMode,
+  customBubbleAssets = [],
   onChangeText,
   onChangeShape,
+  onChangeCustomAssetId,
+  onChangeAiPromptTags,
   onConvert,
-}) => (
-  <div className="space-y-1.5 rounded-lg border border-amber-200/80 bg-amber-50/40 p-2 dark:border-amber-900/50 dark:bg-amber-950/20">
-    <div className="flex items-center justify-between gap-1">
-      <span className="text-[10px] font-medium text-amber-800 dark:text-amber-200">
-        {t('画布气泡预览')}
-      </span>
-      <button
-        type="button"
-        onClick={e => {
-          e.stopPropagation();
-          onConvert();
-        }}
-        className="flex-none rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-amber-600"
-      >
-        {t('转正式气泡')}
-      </button>
-    </div>
-    <input
-      type="text"
-      value={anchor.bubbleText || ''}
-      onClick={e => e.stopPropagation()}
-      onChange={e => onChangeText(e.target.value)}
-      placeholder={dialogueMode === 'ai-text' ? t('短台词（直出）') : t('输入台词…')}
-      className="w-full rounded border border-gray-200 bg-white px-2 py-1 text-[11px] dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
-    />
-    <div className="grid grid-cols-4 gap-1">
-      {COMIC_BUBBLE_SHAPES.slice(0, 4).map(shape => (
+}) => {
+  const [expanded, setExpanded] = useState(false);
+  const currentShape: ComicBubbleShape = anchor.bubbleShape || 'soft';
+  const hasCustomSelected = Boolean(anchor.customAssetId);
+  const visibleShapeIds = CORE_BUBBLE_SHAPE_IDS.includes(currentShape)
+    ? CORE_BUBBLE_SHAPE_IDS
+    : [...CORE_BUBBLE_SHAPE_IDS.slice(0, 3), currentShape];
+  const displayedShapes = expanded
+    ? COMIC_BUBBLE_SHAPES
+    : COMIC_BUBBLE_SHAPES.filter(shape => visibleShapeIds.includes(shape.id));
+
+  return (
+    <div className="space-y-1.5 rounded-lg border border-amber-200/80 bg-amber-50/40 p-2 dark:border-amber-900/50 dark:bg-amber-950/20">
+      <div className="flex items-center justify-between gap-1">
+        <span className="text-[10px] font-medium text-amber-800 dark:text-amber-200">
+          {t('画布气泡预览')}
+        </span>
         <button
-          key={shape.id}
           type="button"
-          title={t(shape.label)}
-          aria-pressed={(anchor.bubbleShape || 'soft') === shape.id}
           onClick={e => {
             e.stopPropagation();
-            onChangeShape(shape.id);
+            onConvert();
           }}
-          className={`flex flex-col items-center rounded border px-1 py-0.5 text-[9px] outline-none transition focus-visible:ring-2 focus-visible:ring-indigo-500 ${(anchor.bubbleShape || 'soft') === shape.id ? 'border-amber-500 bg-white font-semibold text-amber-700 shadow-xs dark:border-amber-400 dark:bg-amber-950/70 dark:text-amber-100' : 'border-transparent bg-white/80 text-gray-700 hover:border-amber-300 dark:bg-slate-800/80 dark:text-slate-100 dark:hover:border-amber-500/60'}`}
+          className="flex-none rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-amber-600"
         >
-          <ComicBubbleShapeIcon shape={shape.id} className="h-4 w-6" />
-          <span className="w-full truncate text-center">{t(shape.label)}</span>
+          {t('转正式气泡')}
         </button>
-      ))}
+      </div>
+      <input
+        type="text"
+        value={anchor.bubbleText || ''}
+        onClick={e => e.stopPropagation()}
+        onChange={e => onChangeText(e.target.value)}
+        placeholder={dialogueMode === 'ai-text' ? t('短台词（直出）') : t('输入台词…')}
+        className="w-full rounded border border-gray-200 bg-white px-2 py-1 text-[11px] dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
+      />
+      <div className={`grid gap-1 ${expanded ? 'grid-cols-3' : 'grid-cols-4'}`}>
+        {displayedShapes.map(shape => (
+          <button
+            key={shape.id}
+            type="button"
+            title={t(shape.label)}
+            aria-pressed={!hasCustomSelected && currentShape === shape.id}
+            onClick={e => {
+              e.stopPropagation();
+              onChangeShape(shape.id);
+              onChangeCustomAssetId?.(undefined);
+            }}
+            className={`flex flex-col items-center rounded border px-1 py-0.5 text-[9px] outline-none transition focus-visible:ring-2 focus-visible:ring-indigo-500 ${!hasCustomSelected && currentShape === shape.id ? 'border-amber-500 bg-white font-semibold text-amber-700 shadow-xs dark:border-amber-400 dark:bg-amber-950/70 dark:text-amber-100' : 'border-transparent bg-white/80 text-gray-700 hover:border-amber-300 dark:bg-slate-800/80 dark:text-slate-100 dark:hover:border-amber-500/60'}`}
+          >
+            <ComicBubbleShapeIcon shape={shape.id} className="h-4 w-6" />
+            <span className="w-full truncate text-center">{t(shape.label)}</span>
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={e => {
+          e.stopPropagation();
+          setExpanded(open => !open);
+        }}
+        className="w-full text-center text-[10px] font-semibold text-amber-700 hover:underline dark:text-amber-300"
+      >
+        {expanded ? t('收起样式') : `${t('更多样式')} (${COMIC_BUBBLE_SHAPES.length})`}
+      </button>
+
+      {customBubbleAssets.length > 0 && onChangeCustomAssetId && (
+        <div className="space-y-1 border-t border-amber-200/70 pt-1.5 dark:border-amber-900/50">
+          <div className="flex items-center justify-between text-[10px] font-medium text-amber-800/90 dark:text-amber-200/90">
+            <span>{t('自定义气泡')}</span>
+            {hasCustomSelected && (
+              <button
+                type="button"
+                onClick={e => {
+                  e.stopPropagation();
+                  onChangeCustomAssetId(undefined);
+                }}
+                className="text-[9px] font-semibold text-amber-700 hover:underline dark:text-amber-300"
+              >
+                {t('改回内置')}
+              </button>
+            )}
+          </div>
+          <div className="grid max-h-24 grid-cols-4 gap-1 overflow-y-auto">
+            {customBubbleAssets.map(asset => {
+              const active = anchor.customAssetId === asset.id;
+              return (
+                <button
+                  key={asset.id}
+                  type="button"
+                  title={asset.aiDescription || asset.name}
+                  aria-label={t('选择自定义气泡 {0}', [asset.name])}
+                  aria-pressed={active}
+                  onClick={e => {
+                    e.stopPropagation();
+                    onChangeCustomAssetId(active ? undefined : asset.id);
+                  }}
+                  className={`flex flex-col items-center gap-0.5 rounded border p-0.5 transition ${active ? 'border-amber-500 bg-white shadow-xs dark:border-amber-400 dark:bg-amber-950/70' : 'border-transparent bg-white/80 hover:border-amber-300 dark:bg-slate-800/80 dark:hover:border-amber-500/60'}`}
+                >
+                  <img src={asset.url} alt={asset.name} className="h-5 w-full object-contain" />
+                  <span className="w-full truncate text-center text-[9px] text-gray-700 dark:text-gray-200">{asset.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {onChangeAiPromptTags && (
+        <input
+          type="text"
+          aria-label={t('气泡英文生图特征词')}
+          value={anchor.aiPromptTags || ''}
+          onClick={e => e.stopPropagation()}
+          onChange={e => onChangeAiPromptTags(e.target.value)}
+          placeholder={t('AI 识别词（如 spiked speech bubble, thick border）')}
+          className="w-full rounded border border-amber-200/80 bg-white/90 px-2 py-1 font-mono text-[10px] text-gray-700 outline-none focus:border-amber-400 dark:border-amber-900/60 dark:bg-gray-900/80 dark:text-gray-200"
+        />
+      )}
     </div>
-  </div>
-);
+  );
+};

@@ -44,7 +44,7 @@ import {
   CORE_BUBBLE_SHAPE_IDS,
   STICKER_KINDS,
 } from './ComicInspectorShared';
-import { ComicInspectorAssetLibrary } from './ComicInspectorAssetLibrary';
+import { ComicInspectorAssetLibrary, type ComicCustomAssetMetadataPatch } from './ComicInspectorAssetLibrary';
 import { ComicInspectorFontLibrary } from './ComicInspectorFontLibrary';
 
 interface ComicInspectorLayersTabProps {
@@ -71,6 +71,7 @@ interface ComicInspectorLayersTabProps {
   onUploadCustomAssets?: (files: File[], kind: ComicCustomAssetKind, options?: { insertToCanvas?: boolean; applyToSelectedBubble?: boolean }) => void;
   onInsertCustomAsset?: (asset: ComicCustomAsset, targetBubbleId?: string) => void;
   onRenameCustomAsset?: (id: string, name: string) => void;
+  onUpdateCustomAsset?: (id: string, patch: ComicCustomAssetMetadataPatch) => void;
   onDeleteCustomAsset?: (id: string) => void;
   onApplyTemporaryBubbleImage?: (bubbleId: string, file: File) => void;
   onImportImageFiles?: (files: File[], options?: { saveToLibrary?: boolean }) => void;
@@ -107,6 +108,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
   onUploadCustomAssets,
   onInsertCustomAsset,
   onRenameCustomAsset,
+  onUpdateCustomAsset,
   onDeleteCustomAsset,
   onApplyTemporaryBubbleImage,
   onImportImageFiles,
@@ -995,6 +997,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
         onUploadCustomAssets={onUploadCustomAssets}
         onInsertCustomAsset={onInsertCustomAsset}
         onRenameCustomAsset={onRenameCustomAsset}
+        onUpdateCustomAsset={onUpdateCustomAsset}
         onDeleteCustomAsset={onDeleteCustomAsset}
       />
 

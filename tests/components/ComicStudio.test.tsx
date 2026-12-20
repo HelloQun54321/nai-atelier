@@ -6,6 +6,15 @@ import { ConfirmDialogProvider } from '../../components/ConfirmDialog';
 import { ComicStudio } from '../../components/comic/ComicStudio';
 import { promptAgentService } from '../../services/promptAgent';
 import { executeAgentCommand, getAgentCommands } from '../../services/agentCommands';
+import * as comicAssets from '../../services/comic/comicAssets';
+import {
+  broadcastComicCrossTabEvent,
+  comicBookshelfService,
+  type ComicCrossTabEvent,
+} from '../../services/comic/comicBookshelfService';
+import * as comicBookshelfServiceModule from '../../services/comic/comicBookshelfService';
+import { createComicBook } from '../../services/comic/comicBookshelf';
+import { createInitialComicDraft } from '../../services/comic/comicGeometry';
 import { saveCustomComicTemplate } from '../../services/comic/comicCustomTemplates';
 import { rectToPolygon } from '../../services/comic/comicGeometry';
 import type { PromptChain } from '../../types';
@@ -115,13 +124,14 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
   });
 
   it('supports style tab searchable chain picker, monochrome protection, floating more tools menu, and on-demand layers drawer', () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
     const { notify } = renderStudio();
 
     // 步骤 1「画风设定」：搜索载入风格串 + 黑白网点漫净色提示 + 复用 Atelier 复制按钮
     expect(screen.getByRole('tab', { name: /画风设定/ }).getAttribute('aria-selected')).toBe('true');
     expect(screen.getByTitle('复制全页公共画风提示词')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '选择风格串' }));
-    fireEvent.change(screen.getByRole('textbox', { name: '搜索风格串' }), { target: { value: '清透' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索风格串' }), { target: { value: '清透' } });
     fireEvent.click(screen.getByRole('button', { name: /清透日漫风/ }));
     expect(notify).toHaveBeenCalled();
 
@@ -374,6 +384,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
   });
 
   it('flags mixed-in character tags in imported style chains inside the built-in prompt delete mode without extra banners', () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
     const notify = vi.fn();
     const mixedChain: PromptChain = {
       ...mockChains[0],
@@ -395,34 +406,35 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(screen.getByRole('button', { name: /带人物混写画风/ }));
     expect(notify).toHaveBeenCalledWith(expect.stringContaining('已自动剔除 1 个独立角色槽'));
 
-    // 平时浏览态先不标红胶囊，仅在「删除模式」垃圾桶按钮右上角显示待删角标提示
+    // 不额外弹出提醒横幅，直接标红疑似混入的角色词并在垃圾桶按钮右上角显示待删角标提示
     const styleInput = screen.getByRole('combobox', { name: '全页公共画风提示词' }) as HTMLTextAreaElement;
     const promptContainer = styleInput.closest('div')!.parentElement!;
     expect(screen.queryByRole('status', { name: '画风角色词提醒' })).toBeNull();
-    expect(promptContainer.querySelectorAll('[data-warning-tag="true"]').length).toBe(0);
-    const deleteModeBtn = within(promptContainer).getByRole('button', { name: '删除模式' });
-    const badge = deleteModeBtn.querySelector('[data-warning-indicator="true"]');
+    const warningSelectBtn = within(promptContainer).getByRole('button', { name: '选中疑似待删词' });
+    const badge = warningSelectBtn.querySelector('[data-warning-indicator="true"]');
     expect(badge?.textContent).toBe('3');
 
-    // 点击垃圾桶进入删除模式后，自动预选全部检测到的角色词；点其中一个可取消勾选（恢复灰白态不再红）
-    fireEvent.click(deleteModeBtn);
-    const flaggedInDelete = promptContainer.querySelectorAll('[data-warning-tag="true"]');
-    expect(flaggedInDelete.length).toBe(3);
-    expect(flaggedInDelete[0].getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(flaggedInDelete[0]);
-    expect(flaggedInDelete[0].getAttribute('aria-pressed')).toBe('false');
-    expect(within(promptContainer).getByRole('button', { name: '删除 2 个 Tag' })).toBeTruthy();
+    // 点击垃圾桶一键选中全部检测到的 3 个角色词；点其中一个可取消勾选（待删计数 3 -> 2）
+    fireEvent.click(warningSelectBtn);
+    const flaggedChips = promptContainer.querySelectorAll('[data-warning-tag="true"]');
+    expect(flaggedChips.length).toBe(3);
+    expect(flaggedChips[0].getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(flaggedChips[0]);
+    expect(flaggedChips[0].getAttribute('aria-pressed')).toBe('false');
+    expect(within(promptContainer).getByRole('button', { name: '删除选中的 Tag' }).getAttribute('title')).toContain('2 个 Tag');
 
     // 再点回来重新选中，一键删掉全部 3 个角色词
-    fireEvent.click(flaggedInDelete[0]);
-    fireEvent.click(within(promptContainer).getByRole('button', { name: '删除 3 个 Tag' }));
+    fireEvent.click(flaggedChips[0]);
+    const deleteBtn = within(promptContainer).getByRole('button', { name: '删除选中的 Tag' });
+    expect(deleteBtn.getAttribute('title')).toContain('3 个 Tag');
+    fireEvent.click(deleteBtn);
     expect(styleInput.value).toBe('artist:example, anime coloring');
-    expect(within(promptContainer).getByRole('button', { name: '删除模式' }).querySelector('[data-warning-indicator="true"]')).toBeNull();
+    expect(within(promptContainer).getByRole('button', { name: '删除选中的 Tag' }).querySelector('[data-warning-indicator="true"]')).toBeNull();
 
     // 直接复用提示词菜单自带的「撤销」按钮恢复原串，垃圾桶角标同步恢复
     fireEvent.click(within(promptContainer).getByRole('button', { name: '撤销' }));
     expect(styleInput.value).toBe('artist:example, anime coloring, 1girl, silver hair, sailor uniform');
-    expect(within(promptContainer).getByRole('button', { name: '删除模式' }).querySelector('[data-warning-indicator="true"]')?.textContent).toBe('3');
+    expect(within(promptContainer).getByRole('button', { name: '选中疑似待删词' }).querySelector('[data-warning-indicator="true"]')?.textContent).toBe('3');
   });
 
   it('exposes clickable anchor switchers and structured comic anchor commands for the AI assistant', async () => {
@@ -631,5 +643,298 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     };
     expect(anchors.creationMode).toBe('ai-page');
     expect(anchors.anchors.map(a => a.label)).toEqual(['女主·雨中奔跑', '少年·撑伞']);
+  });
+
+  it('handles cross-tab clean sync, revision conflict banner with 3 recovery actions, and templates refresh', async () => {
+    let crossTabListener: ((event: ComicCrossTabEvent) => void) | null = null;
+    vi.spyOn(comicBookshelfServiceModule, 'subscribeComicCrossTabEvents').mockImplementation(listener => {
+      crossTabListener = listener;
+      return () => { crossTabListener = null; };
+    });
+
+    const basePage = createInitialComicDraft();
+    basePage.title = '初始标题';
+    const initialBook = createComicBook('同步测试作品', [basePage], { id: 'book-sync-1' });
+    initialBook.revision = 1;
+
+    const remotePage = { ...basePage, title: '另一标签页新标题', updatedAt: Date.now() + 100 };
+    const remoteBook = { ...initialBook, pages: [remotePage], revision: 2, updatedAt: Date.now() + 100 };
+
+    const loadSpy = vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({
+      books: [initialBook],
+      syncedToServer: true,
+    });
+    const saveSpy = vi.spyOn(comicBookshelfService, 'saveBook').mockResolvedValue({
+      ok: true,
+      book: { ...initialBook, revision: 2 },
+      syncedToServer: true,
+    });
+
+    const { notify } = renderStudio();
+    await waitFor(() => {
+      expect(loadSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(crossTabListener).not.toBeNull();
+    void broadcastComicCrossTabEvent;
+
+    // 1. 干净标签页收到其他标签页 book-saved -> 静默同步并提示
+    loadSpy.mockResolvedValueOnce({ books: [remoteBook], syncedToServer: true });
+    crossTabListener!({ type: 'book-saved', bookId: 'book-sync-1', revision: 2, updatedAt: remoteBook.updatedAt });
+    await waitFor(() => {
+      expect(notify).toHaveBeenCalledWith('已在另一标签页同步最新改动');
+    });
+
+    // 2. 本地有未保存修改时保存返回 409 revision_conflict -> 出现冲突横幅，三选一动作可用
+    saveSpy.mockResolvedValueOnce({
+      ok: false,
+      book: remoteBook,
+      syncedToServer: false,
+      conflict: {
+        code: 'revision_conflict',
+        currentRevision: 3,
+        latestBook: { ...remoteBook, revision: 3, pages: [{ ...remotePage, title: '远端第3版' }] },
+        message: '该作品已在其他标签页或窗口更新',
+      },
+    });
+    fireEvent.click(screen.getByRole('tab', { name: /分镜生图/ }));
+    fireEvent.click(screen.getByRole('button', { name: '添加场景或道具锚点' }));
+    // 切换页面/触发持久化前等待防抖保存触发
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toBeTruthy();
+    }, { timeout: 2000 });
+    expect(saveSpy.mock.calls[0]?.[1]).toEqual({ expectedRevision: 2 });
+    expect(screen.getByRole('button', { name: '加载最新' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '覆盖保存' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '另存为副本' })).toBeTruthy();
+
+    // 动作 A：覆盖保存 -> 带 forceOverwrite: true 并清除冲突横幅
+    saveSpy.mockResolvedValueOnce({
+      ok: true,
+      book: { ...remoteBook, revision: 4 },
+      syncedToServer: true,
+    });
+    fireEvent.click(screen.getByRole('button', { name: '覆盖保存' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+    expect(saveSpy.mock.calls[1]?.[1]).toEqual({ forceOverwrite: true });
+
+    // 动作 B：脏状态下跨标签页广播 -> 再次弹出冲突横幅 -> 点「加载最新」恢复
+    fireEvent.click(screen.getByRole('button', { name: '添加场景或道具锚点' }));
+    const remoteV5 = { ...remoteBook, revision: 5, pages: [{ ...remotePage, title: '远端第5版' }] };
+    loadSpy.mockResolvedValueOnce({ books: [remoteV5], syncedToServer: true });
+    crossTabListener!({ type: 'book-saved', bookId: 'book-sync-1', revision: 5, updatedAt: Date.now() + 500 });
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole('button', { name: '加载最新' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(notify).toHaveBeenCalledWith('已加载最新内容');
+    });
+
+    // 动作 C：另存为副本 -> 新建副本作品并清除冲突态
+    fireEvent.click(screen.getByRole('button', { name: '添加场景或道具锚点' }));
+    crossTabListener!({ type: 'book-saved', bookId: 'book-sync-1', revision: 6, updatedAt: Date.now() + 600 });
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toBeTruthy();
+    });
+    saveSpy.mockImplementationOnce(async (bookArg) => ({
+      ok: true,
+      book: { ...bookArg, revision: 1 },
+      syncedToServer: true,
+    }));
+    fireEvent.click(screen.getByRole('button', { name: '另存为副本' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(notify).toHaveBeenCalledWith(expect.stringContaining('已另存为副本'));
+    });
+
+    // 3. templates-changed 跨标签页广播刷新自定义模板列表
+    saveCustomComicTemplate('跨标签新模板', [
+      {
+        id: 't-cross-1',
+        name: '格1',
+        points: rectToPolygon(0.02, 0.02, 0.96, 0.96),
+        rotation: 0,
+        zIndex: 1,
+        borderColor: '#111827',
+        borderWidth: 3,
+        backgroundColor: '#f8fafc',
+        prompt: '',
+        negativePrompt: '',
+        anchors: [],
+        useCoords: true,
+      },
+    ]);
+    crossTabListener!({ type: 'templates-changed', updatedAt: Date.now() });
+    await waitFor(async () => {
+      const tplList = await executeAgentCommand('list_comic_templates', {}, true) as {
+        custom: Array<{ label: string }>;
+      };
+      expect(tplList.custom.some(item => item.label === '跨标签新模板')).toBe(true);
+    });
+  });
+
+  it('wires custom asset AI metadata into asset library, bubble anchor editor (12 shapes + custom asset), storyboard request, and polygon preservation', async () => {
+    const customBubble: comicAssets.ComicCustomAsset = {
+      id: 'asset-bubble-1',
+      kind: 'bubble',
+      name: '电波锯齿泡',
+      url: 'data:image/png;base64,iVBORw0KGgo=',
+      mimeType: 'image/png',
+      sizeBytes: 120,
+      width: 300,
+      height: 200,
+      aiPromptTags: 'jagged speech bubble, radio static',
+      aiDescription: '用于电话或广播对白',
+      tags: ['radio', 'sfx'],
+      createdAt: 1,
+    };
+    vi.spyOn(comicAssets, 'fetchComicAssets').mockResolvedValue([customBubble]);
+    const updateAssetSpy = vi.spyOn(comicAssets, 'updateComicAsset').mockResolvedValue([
+      { ...customBubble, aiPromptTags: 'spiked speech bubble, electric' },
+    ]);
+
+    const slantedPts = [
+      { x: 0.04, y: 0.04 },
+      { x: 0.96, y: 0.04 },
+      { x: 0.96, y: 0.42 },
+      { x: 0.04, y: 0.50 },
+    ];
+    const planSpy = vi.spyOn(promptAgentService, 'planComicStoryboard').mockResolvedValue({
+      title: '斜切电波页',
+      layoutHint: 'slanted manga panels',
+      guidePanels: [
+        {
+          label: '第 1 格',
+          summary: '接听电话',
+          visualNote: 'close-up, phone',
+          x: 0.04,
+          y: 0.04,
+          width: 0.92,
+          height: 0.46,
+          points: slantedPts,
+          bleed: true,
+          inset: false,
+          borderless: true,
+          speedlines: true,
+          fillColor: '#111827',
+          meta: { customTag: 'keep-me' },
+        },
+      ],
+      anchors: [
+        {
+          kind: 'bubble',
+          label: '电话对白',
+          prompt: '',
+          negativePrompt: '',
+          x: 0.6,
+          y: 0.25,
+          enabled: true,
+          bubbleShape: 'concentration',
+          bubbleText: '喂？',
+          customAssetId: 'asset-bubble-1',
+          aiPromptTags: 'radio static bubble',
+        },
+      ],
+    });
+
+    renderStudio();
+    await waitFor(() => {
+      expect(comicAssets.fetchComicAssets).toHaveBeenCalled();
+    });
+
+    // 步骤 3 素材库：显示 AI 徽标并支持编辑保存 AI 识别字段
+    fireEvent.click(screen.getByRole('tab', { name: /气泡嵌字/ }));
+    expect(screen.getByText('电波锯齿泡')).toBeTruthy();
+    expect(screen.getByText('AI')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '编辑素材 电波锯齿泡' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '英文生图特征词' }), {
+      target: { value: 'spiked speech bubble, electric' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => {
+      expect(updateAssetSpy).toHaveBeenCalledWith('asset-bubble-1', expect.objectContaining({
+        aiPromptTags: 'spiked speech bubble, electric',
+        aiDescription: '用于电话或广播对白',
+        tags: ['radio', 'sfx'],
+      }));
+    });
+
+    // 步骤 2 AI 整页：向 storyboard 请求传入 customAssets 摘要，并保留斜切 points/样式 与 customAssetId/aiPromptTags
+    fireEvent.click(screen.getByRole('tab', { name: /分镜生图/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'AI 整页' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '漫画整页剧情描述' }), {
+      target: { value: '接听神秘电话' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /AI 编排分镜与锚点/ }));
+
+    await waitFor(() => {
+      expect(planSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(planSpy.mock.calls[0][0].customAssets).toEqual([
+      expect.objectContaining({
+        id: 'asset-bubble-1',
+        name: '电波锯齿泡',
+        aiPromptTags: 'spiked speech bubble, electric',
+        aiDescription: '用于电话或广播对白',
+      }),
+    ]);
+
+    // 验证气泡锚点编辑器支持展开全部 12 种内置样式 + 自定义气泡选择 + 识别词编辑
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '选择自定义气泡 电波锯齿泡' })).toBeTruthy();
+    });
+    const customBtn = screen.getByRole('button', { name: '选择自定义气泡 电波锯齿泡' });
+    expect(customBtn.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: /更多样式/ }));
+    expect(screen.getByRole('button', { name: '意识放射' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '心理双线' })).toBeTruthy();
+    const tagsInput = screen.getByRole('textbox', { name: '气泡英文生图特征词' }) as HTMLInputElement;
+    expect(tagsInput.value).toBe('radio static bubble');
+
+    // 验证 apply_comic_storyboard 完整保留 points、bleed、borderless、speedlines、fillColor、meta 与锚点字段
+    await executeAgentCommand('apply_comic_storyboard', {
+      title: '代理斜切页',
+      guidePanels: [
+        {
+          label: '斜格',
+          summary: '测试斜格',
+          x: 0.04,
+          y: 0.04,
+          width: 0.92,
+          height: 0.46,
+          points: slantedPts,
+          bleed: true,
+          borderless: true,
+          speedlines: true,
+          fillColor: '#111827',
+          meta: { ext: 1 },
+        },
+      ],
+      anchors: [
+        {
+          kind: 'bubble',
+          label: '代理气泡',
+          prompt: '',
+          x: 0.5,
+          y: 0.3,
+          bubbleShape: 'double-strokes',
+          bubbleText: '收到',
+          customAssetId: 'asset-bubble-1',
+          aiPromptTags: 'double outline bubble',
+        },
+      ],
+    }, false);
+
+    const listed = await executeAgentCommand('list_comic_anchors', {}, true) as {
+      anchors: Array<{ label: string; bubbleText?: string }>;
+    };
+    expect(listed.anchors.map(a => a.label)).toEqual(['代理气泡']);
+    await waitFor(() => {
+      const tagsAfterAgent = screen.getByRole('textbox', { name: '气泡英文生图特征词' }) as HTMLInputElement;
+      expect(tagsAfterAgent.value).toBe('double outline bubble');
+    });
   });
 });

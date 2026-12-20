@@ -1,5 +1,10 @@
 import type { PreparedImageEdit } from '../imageEdit';
-import { buildComicBubbleRenderModel, drawComicBubbleOnCanvas, type ComicBubbleRenderModel } from './comicArtwork';
+import {
+  buildComicBubbleRenderModel,
+  COMIC_BUBBLE_SHAPES,
+  drawComicBubbleOnCanvas,
+  type ComicBubbleRenderModel,
+} from './comicArtwork';
 import { getPanelBoundingBox, pointInPolygon, rectToPolygon } from './comicGeometry';
 import { resolveEffectiveLayerProps, syncComicLayerStack } from './comicLayers';
 import type { ComicAiCompiledZone, ComicAiZoneRect } from './comicAiPageEngine';
@@ -953,6 +958,15 @@ export const buildReversePixelLockMaskAlpha = (
   return alpha;
 };
 
+const KNOWN_BUBBLE_SHAPES = new Set<string>(COMIC_BUBBLE_SHAPES.map(item => item.id));
+
+const resolveSafeHardLockedShape = (rawShape: unknown, hasCustomAsset = false): ComicBubbleShape => {
+  if (typeof rawShape === 'string' && KNOWN_BUBBLE_SHAPES.has(rawShape)) {
+    return rawShape as ComicBubbleShape;
+  }
+  return hasCustomAsset ? 'rounded' : 'oval';
+};
+
 export interface HardLockedZoneBubbleSpec {
   id: string;
   cx: number;
@@ -961,7 +975,63 @@ export interface HardLockedZoneBubbleSpec {
   ry: number;
   rotation: number;
   model: ComicBubbleRenderModel;
+  /** 可选自定义气泡素材元信息（供硬锁底图与修边遮罩按透明通道轮廓渲染）。 */
+  customAssetId?: string;
+  customImageUrl?: string;
+  flipX?: boolean;
+  flipY?: boolean;
 }
+
+const lookupCustomBubbleImage = (
+  spec: HardLockedZoneBubbleSpec,
+  customBubbleImages?: Map<string, HTMLImageElement>,
+): HTMLImageElement | undefined => {
+  if (!customBubbleImages || customBubbleImages.size === 0) return undefined;
+  const img = (spec.id && customBubbleImages.get(spec.id))
+    || (spec.customImageUrl && customBubbleImages.get(spec.customImageUrl))
+    || (spec.customAssetId && customBubbleImages.get(spec.customAssetId))
+    || undefined;
+  if (!img) return undefined;
+  if (typeof img.complete === 'boolean' && !img.complete) return undefined;
+  if (typeof img.naturalWidth === 'number' && img.naturalWidth <= 0) return undefined;
+  return img;
+};
+
+const drawAlphaMaskedBubbleSilhouette = (
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  spec: HardLockedZoneBubbleSpec,
+  color: string,
+): boolean => {
+  if (typeof document === 'undefined') return false;
+  const w = Math.max(1, Math.round(spec.rx * 2));
+  const h = Math.max(1, Math.round(spec.ry * 2));
+  const scratch = document.createElement('canvas');
+  scratch.width = w;
+  scratch.height = h;
+  try {
+    const sCtx = scratch.getContext('2d');
+    if (!sCtx) return false;
+    sCtx.save();
+    if (spec.flipX || spec.flipY) {
+      sCtx.translate(w / 2, h / 2);
+      sCtx.scale(spec.flipX ? -1 : 1, spec.flipY ? -1 : 1);
+      sCtx.translate(-w / 2, -h / 2);
+    }
+    sCtx.drawImage(img, 0, 0, w, h);
+    sCtx.globalCompositeOperation = 'source-in';
+    sCtx.fillStyle = color;
+    sCtx.fillRect(0, 0, w, h);
+    sCtx.restore();
+    ctx.drawImage(scratch, spec.cx - spec.rx, spec.cy - spec.ry, spec.rx * 2, spec.ry * 2);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    scratch.width = 0;
+    scratch.height = 0;
+  }
+};
 
 /** 收集当前生成区或重绘裁剪区内需要硬锁纯白的气泡与旁白框几何。 */
 export const collectHardLockedZoneBubbles = (
@@ -990,8 +1060,9 @@ export const collectHardLockedZoneBubbles = (
     const rx = ((anchor.bubbleWidth ?? 0.22) / Math.max(0.05, zoneRect.width)) * width * 0.5;
     const ry = ((anchor.bubbleHeight ?? 0.13) / Math.max(0.05, zoneRect.height)) * height * 0.5;
     if (rx < 6 || ry < 6) continue;
-    const shape = (anchor.bubbleShape || 'oval') as ComicBubbleShape;
-    const tailPt = anchor.bubbleTailX !== undefined && anchor.bubbleTailY !== undefined
+    const hasAnchorCustomAsset = Boolean(anchor.customAssetId);
+    const shape = resolveSafeHardLockedShape(anchor.bubbleShape, hasAnchorCustomAsset);
+    const tailPt = !hasAnchorCustomAsset && anchor.bubbleTailX !== undefined && anchor.bubbleTailY !== undefined
       ? mapPagePointToZonePixels({ x: anchor.bubbleTailX, y: anchor.bubbleTailY }, zoneRect, width, height)
       : null;
     const model = buildComicBubbleRenderModel(
@@ -1003,7 +1074,16 @@ export const collectHardLockedZoneBubbles = (
       `ai-lock-${anchor.id}`,
       tailPt ? { enabled: true, tx: tailPt.x, ty: tailPt.y } : undefined,
     );
-    specs.push({ id: anchor.id, cx: center.x, cy: center.y, rx, ry, rotation: 0, model });
+    specs.push({
+      id: anchor.id,
+      cx: center.x,
+      cy: center.y,
+      rx,
+      ry,
+      rotation: 0,
+      model,
+      customAssetId: anchor.customAssetId,
+    });
     anchorCenters.push({ x: anchor.x, y: anchor.y });
   }
 
@@ -1016,7 +1096,8 @@ export const collectHardLockedZoneBubbles = (
     if (!eff.visible || eff.opacity <= 0) continue;
     const bubble = bubbleMap.get(node.refId);
     if (!bubble || !inZone(bubble.x, bubble.y)) continue;
-    if (!bubble.fillColor || bubble.fillColor === 'transparent') continue;
+    const hasCustomBubble = Boolean(bubble.customImageUrl || bubble.customAssetId);
+    if (!hasCustomBubble && (!bubble.fillColor || bubble.fillColor === 'transparent')) continue;
     if (anchorCenters.some(c => Math.hypot(c.x - bubble.x, c.y - bubble.y) < 0.025)) continue;
 
     const center = mapPagePointToZonePixels({ x: bubble.x, y: bubble.y }, zoneRect, width, height);
@@ -1025,7 +1106,7 @@ export const collectHardLockedZoneBubbles = (
     if (rx < 6 || ry < 6) continue;
 
     let tailArg: { enabled: boolean; tx: number; ty: number } | undefined;
-    if (bubble.hasTail) {
+    if (bubble.hasTail && !hasCustomBubble) {
       const tailPx = mapPagePointToZonePixels({ x: bubble.tailX, y: bubble.tailY }, zoneRect, width, height);
       let tx = tailPx.x;
       let ty = tailPx.y;
@@ -1038,25 +1119,84 @@ export const collectHardLockedZoneBubbles = (
       }
       tailArg = { enabled: true, tx, ty };
     }
-    const model = buildComicBubbleRenderModel(center.x, center.y, rx, ry, bubble.shape, bubble.id, tailArg);
-    specs.push({ id: bubble.id, cx: center.x, cy: center.y, rx, ry, rotation: bubble.rotation || 0, model });
+    const safeShape = resolveSafeHardLockedShape(bubble.shape, hasCustomBubble);
+    const model = buildComicBubbleRenderModel(center.x, center.y, rx, ry, safeShape, bubble.id, tailArg);
+    specs.push({
+      id: bubble.id,
+      cx: center.x,
+      cy: center.y,
+      rx,
+      ry,
+      rotation: bubble.rotation || 0,
+      model,
+      customAssetId: bubble.customAssetId,
+      customImageUrl: bubble.customImageUrl,
+      flipX: bubble.flipX,
+      flipY: bubble.flipY,
+    });
   }
 
   return specs;
 };
 
-/** 复用 FramePlanner2 渲染模型绘制硬锁气泡（底图黑边白底 / 掩码挖空 / 修边复原）。 */
+/** 复用 FramePlanner2 渲染模型或预加载自定义气泡图绘制硬锁气泡（底图黑边白底 / 掩码挖空 / 修边复原）。 */
 export const drawHardLockedBubbleOnCanvas = (
   ctx: CanvasRenderingContext2D,
   spec: HardLockedZoneBubbleSpec,
   mode: 'base' | 'mask-cut' | 'trim-cut',
+  options?: { customBubbleImages?: Map<string, HTMLImageElement> },
 ): void => {
+  const customImg = spec.customImageUrl || spec.customAssetId
+    ? lookupCustomBubbleImage(spec, options?.customBubbleImages)
+    : undefined;
+
   ctx.save();
   if (Math.abs(spec.rotation) > 0.05) {
     ctx.translate(spec.cx, spec.cy);
     ctx.rotate((spec.rotation * Math.PI) / 180);
     ctx.translate(-spec.cx, -spec.cy);
   }
+
+  if (customImg) {
+    let drawn = false;
+    if (mode === 'trim-cut') {
+      try {
+        ctx.save();
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.translate(spec.cx, spec.cy);
+        if (spec.flipX || spec.flipY) {
+          ctx.scale(spec.flipX ? -1 : 1, spec.flipY ? -1 : 1);
+        }
+        ctx.drawImage(customImg, -spec.rx, -spec.ry, spec.rx * 2, spec.ry * 2);
+        ctx.restore();
+        drawn = true;
+      } catch {
+        drawn = false;
+      }
+    } else if (mode === 'mask-cut') {
+      drawn = drawAlphaMaskedBubbleSilhouette(ctx, customImg, spec, '#000000');
+    } else {
+      // 底图/修边原图：先垫纯白透明通道轮廓防止半透明边缘透色，再叠原气泡框图
+      drawAlphaMaskedBubbleSilhouette(ctx, customImg, spec, '#ffffff');
+      try {
+        ctx.save();
+        ctx.translate(spec.cx, spec.cy);
+        if (spec.flipX || spec.flipY) {
+          ctx.scale(spec.flipX ? -1 : 1, spec.flipY ? -1 : 1);
+        }
+        ctx.drawImage(customImg, -spec.rx, -spec.ry, spec.rx * 2, spec.ry * 2);
+        ctx.restore();
+        drawn = true;
+      } catch {
+        drawn = false;
+      }
+    }
+    if (drawn) {
+      ctx.restore();
+      return;
+    }
+  }
+
   if (mode === 'trim-cut') {
     ctx.globalCompositeOperation = 'destination-out';
     drawComicBubbleOnCanvas(ctx, spec.model, {
@@ -1146,7 +1286,7 @@ export interface RenderedComicInfillTemplate {
 export const renderComicZoneInfillTemplate = async (
   page: ComicPageDraft,
   zone: ComicAiCompiledZone,
-  options?: { seed?: number },
+  options?: { seed?: number; customBubbleImages?: Map<string, HTMLImageElement> },
 ): Promise<RenderedComicInfillTemplate> => {
   const width = Math.max(64, Math.round(zone.resolution.width));
   const height = Math.max(64, Math.round(zone.resolution.height));
@@ -1327,9 +1467,10 @@ export const renderComicZoneInfillTemplate = async (
   }
 
   // 1e. SFX 融画底字与顶层硬锁气泡
+  const bubbleDrawOpts = options?.customBubbleImages ? { customBubbleImages: options.customBubbleImages } : undefined;
   drawSfxTextInZone(bCtx, page, zone.rect, width, height);
   for (const bub of bubbles) {
-    drawHardLockedBubbleOnCanvas(bCtx, bub, 'base');
+    drawHardLockedBubbleOnCanvas(bCtx, bub, 'base', bubbleDrawOpts);
   }
 
   // 2. 构建高分辨率内部遮罩并量化至 1/8 严格二值块掩码
@@ -1373,7 +1514,7 @@ export const renderComicZoneInfillTemplate = async (
     }
   }
   for (const bub of bubbles) {
-    drawHardLockedBubbleOnCanvas(mCtx, bub, 'mask-cut');
+    drawHardLockedBubbleOnCanvas(mCtx, bub, 'mask-cut', bubbleDrawOpts);
   }
 
   const mImg = mCtx.getImageData(0, 0, width, height);
@@ -1455,7 +1596,7 @@ export const renderComicZoneInfillTemplate = async (
       toCtx.restore();
     }
     for (const bub of bubbles) {
-      drawHardLockedBubbleOnCanvas(toCtx, bub, 'base');
+      drawHardLockedBubbleOnCanvas(toCtx, bub, 'base', bubbleDrawOpts);
     }
 
     // trimCompositeMaskCanvas：alpha=255 保留 AI 画面，alpha=0 切回平滑格缝/框线/气泡
@@ -1510,7 +1651,7 @@ export const renderComicZoneInfillTemplate = async (
     tmCtx.restore();
 
     for (const bub of bubbles) {
-      drawHardLockedBubbleOnCanvas(tmCtx, bub, 'trim-cut');
+      drawHardLockedBubbleOnCanvas(tmCtx, bub, 'trim-cut', bubbleDrawOpts);
     }
 
     const [originalImage, compositeMask] = await Promise.all([

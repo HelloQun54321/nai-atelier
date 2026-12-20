@@ -14,7 +14,46 @@ export interface ComicBook {
   revision: number;
   createdAt: number;
   updatedAt: number;
+  meta?: Record<string, unknown>;
 }
+
+/** 轻量书架列表摘要（用于 ?summary=1 避免每次拉取全部大页面数据） */
+export interface ComicBookSummary {
+  id: string;
+  title: string;
+  description: string;
+  pageCount: number;
+  revision: number;
+  createdAt: number;
+  updatedAt: number;
+  coverUrl?: string;
+  meta?: Record<string, unknown>;
+}
+
+/** 从完整作品提取轻量摘要信息（保留 meta 扩展字段） */
+export const summarizeComicBook = (book: ComicBook): ComicBookSummary => {
+  const firstPage = book.pages?.[0];
+  let coverUrl: string | undefined;
+  if (firstPage) {
+    if (firstPage.aiPage?.generatedPageImage?.url) {
+      coverUrl = firstPage.aiPage.generatedPageImage.url;
+    } else {
+      const panelWithImg = (firstPage.panels || []).find(p => p.image?.url);
+      coverUrl = panelWithImg?.image?.url;
+    }
+  }
+  return {
+    id: book.id,
+    title: book.title,
+    description: book.description || '',
+    pageCount: Array.isArray(book.pages) ? book.pages.length : 0,
+    revision: book.revision,
+    createdAt: book.createdAt,
+    updatedAt: book.updatedAt,
+    ...(coverUrl ? { coverUrl } : {}),
+    ...(book.meta && typeof book.meta === 'object' ? { meta: book.meta } : {}),
+  };
+};
 
 export const comicBookKeyPrefix = (userId: string) => `${COMIC_BOOK_KEY_PREFIX}${userId}:`;
 export const comicBookStorageKey = (userId: string, bookId: string) => `${comicBookKeyPrefix(userId)}${bookId}`;

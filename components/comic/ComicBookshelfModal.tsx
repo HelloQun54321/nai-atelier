@@ -30,6 +30,7 @@ interface ComicBookshelfModalProps {
   activeBookId: string;
   activePageId: string;
   syncedToServer: boolean;
+  conflictBookId?: string | null;
   exportingZip: boolean;
   zipProgressText: string;
   onClose: () => void;
@@ -110,6 +111,7 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
   activeBookId,
   activePageId,
   syncedToServer,
+  conflictBookId = null,
   exportingZip,
   zipProgressText,
   onClose,
@@ -387,7 +389,14 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
                             className="flex min-w-0 flex-1 flex-col text-left"
                           >
                             <span className="truncate font-semibold">{book.title}</span>
-                            <span className="text-[10px] text-gray-400">{t('共 {0} 页', [book.pages.length])}</span>
+                            <span className="flex items-center gap-1.5 text-[10px] text-gray-400">
+                              <span>{t('共 {0} 页', [book.pages.length])}</span>
+                              {conflictBookId === book.id && (
+                                <span className="rounded bg-amber-100 px-1 py-0 text-[9px] font-semibold text-amber-700 dark:bg-amber-950/70 dark:text-amber-300">
+                                  {t('版本冲突')}
+                                </span>
+                              )}
+                            </span>
                           </button>
                           <button
                             type="button"

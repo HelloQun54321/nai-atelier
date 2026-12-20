@@ -2935,9 +2935,11 @@ export class PromptAgentService {
       }
       const model = runtime.getModel(exec.provider, exec.model);
       if (!model) throw Object.assign(new Error('无法加载当前漫画 AI 模型'), { status: 400 });
+      const customAssets = Array.isArray(input.customAssets) ? input.customAssets : undefined;
       const systemPrompt = buildComicStoryboardSystemPrompt({
         creativeDirect: exec.creativeDirectEffective,
         creativeDirectRules: exec.creativeDirectRules,
+        ...(customAssets ? { customAssets } : {}),
       });
       const agent = new Agent({
         initialState: {
@@ -2950,7 +2952,10 @@ export class PromptAgentService {
         streamFn: runtime.streamSimple.bind(runtime),
         sessionId: `nai-comic-${randomUUID()}`,
       });
-      await agent.prompt(buildComicStoryboardUserMessage(input));
+      await agent.prompt(buildComicStoryboardUserMessage({
+        ...input,
+        ...(customAssets ? { customAssets } : {}),
+      }));
       if (agent.state.errorMessage) {
         const hint = exec.creativeDirectEffective && /content|policy|safety|filter|400|refus|blocked/i.test(agent.state.errorMessage)
           ? '（当前模型可能不支持破限提示词，可在漫画 AI 配置中关闭该模型的破限模式后重试）'
@@ -2962,6 +2967,7 @@ export class PromptAgentService {
           dialogueMode: input.dialogueMode,
           existingGuidePanels: input.existingGuidePanels,
           preserveExistingLayout: input.preserveExistingLayout,
+          ...(customAssets ? { customAssets } : {}),
         }),
         provider: exec.provider,
         providerName: exec.providerName,

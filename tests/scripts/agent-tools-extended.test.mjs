@@ -341,4 +341,69 @@ test('manage_comic_studio 参数契约、只读画布命令白名单、顶层兼
     () => fullTools.manage_comic_studio.execute('t3', { action: 'canvas_command', command: 'nonexistent_cmd' }),
     /不支持的漫画画布命令/,
   );
+
+  // 验证素材 AI 元数据 CRUD（update_asset 必须走 PATCH）与 plan_storyboard 自动拉取素材库
+  const assetCalls = [];
+  const metaPlanInputs = [];
+  const metaSvc = createSvc('full');
+  metaSvc.planComicStoryboard = async input => {
+    metaPlanInputs.push(input);
+    return { layoutHint: '4-panel', guidePanels: [], anchors: [] };
+  };
+  const metaTools = Object.fromEntries(metaSvc.createTools({ params: {} }, { clientSettings: {} }, () => {}, {
+    requestJson: async (path, options) => {
+      assetCalls.push({ path, method: options?.method || 'GET', body: options?.body });
+      if (path === '/api/comic-assets' && (!options || options.method === 'GET')) {
+        return {
+          assets: [
+            {
+              id: 'ca_1',
+              kind: 'bubble',
+              name: '尖刺气泡',
+              aiPromptTags: 'spiky bubble',
+              aiDescription: '用于怒吼',
+              tags: ['shout'],
+              url: '/api/assets/comic-assets/owner/ca_1.png',
+            },
+          ],
+        };
+      }
+      return { ok: true };
+    },
+  }, { imageInput: true }).map(t => [t.name, t]));
+
+  await metaTools.manage_comic_studio.execute('a1', {
+    action: 'create_asset',
+    name: '新气泡',
+    aiPromptTags: 'cloud bubble',
+    aiDescription: '内心独白',
+    tags: ['thought'],
+    meta: { group: 'basic' },
+  });
+  assert.equal(assetCalls[0].method, 'POST');
+  assert.equal(assetCalls[0].body.aiPromptTags, 'cloud bubble');
+  assert.equal(assetCalls[0].body.aiDescription, '内心独白');
+  assert.deepEqual(assetCalls[0].body.tags, ['thought']);
+  assert.deepEqual(assetCalls[0].body.meta, { group: 'basic' });
+
+  await metaTools.manage_comic_studio.execute('a2', {
+    action: 'update_asset',
+    id: 'ca_1',
+    aiPromptTags: 'jagged shout bubble',
+    aiDescription: '强烈愤怒台词',
+    tags: ['shout', 'loud'],
+  });
+  assert.equal(assetCalls[1].method, 'PATCH');
+  assert.equal(assetCalls[1].path, '/api/comic-assets/ca_1');
+  assert.equal(assetCalls[1].body.aiPromptTags, 'jagged shout bubble');
+  assert.deepEqual(assetCalls[1].body.tags, ['shout', 'loud']);
+
+  await metaTools.manage_comic_studio.execute('a3', {
+    action: 'plan_storyboard',
+    storyPrompt: '自动带入自定义素材',
+  });
+  assert.equal(metaPlanInputs[0].customAssets.length, 1);
+  assert.equal(metaPlanInputs[0].customAssets[0].id, 'ca_1');
+  assert.equal(metaPlanInputs[0].customAssets[0].aiPromptTags, 'spiky bubble');
+  assert.equal('url' in metaPlanInputs[0].customAssets[0], false);
 });

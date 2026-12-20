@@ -7,6 +7,11 @@ const COMIC_DRAFT_STORAGE_KEY = 'nai_comic_studio_draft_v1';
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value && typeof value === 'object' && !Array.isArray(value));
 
+const preserveObjectItems = <T>(items: unknown): T[] => {
+  if (!Array.isArray(items)) return [];
+  return items.map(item => (isRecord(item) ? { ...item } as T : item as T));
+};
+
 const normalizeAiPage = (raw: unknown, width: number, height: number, gutterPx: number): ComicAiPagePlan => {
   const fallback = createInitialAiPagePlan(width, height, gutterPx);
   if (!isRecord(raw)) return fallback;
@@ -51,6 +56,7 @@ const normalizeAiPage = (raw: unknown, width: number, height: number, gutterPx: 
     ? (raw.breakoutZones as Array<Record<string, unknown>>)
       .filter(item => isRecord(item) && typeof item.id === 'string' && Number.isFinite(Number(item.x)) && Number.isFinite(Number(item.y)))
       .map(item => ({
+        ...item,
         id: String(item.id),
         label: typeof item.label === 'string' && item.label.trim() ? item.label : '破格前景',
         x: Math.max(0, Math.min(0.95, Number(item.x))),
@@ -62,13 +68,14 @@ const normalizeAiPage = (raw: unknown, width: number, height: number, gutterPx: 
       }))
     : [];
   return {
+    ...raw,
     storyPrompt: typeof raw.storyPrompt === 'string' ? raw.storyPrompt : '',
     targetPanelCount: Number.isFinite(Number(raw.targetPanelCount)) ? Math.max(2, Math.min(8, Math.round(Number(raw.targetPanelCount)))) : 4,
     castCharacterIds: Array.isArray(raw.castCharacterIds) ? raw.castCharacterIds.filter((id): id is string => typeof id === 'string') : [],
     splitMode,
     layoutHint: typeof raw.layoutHint === 'string' && raw.layoutHint.trim() ? raw.layoutHint : fallback.layoutHint,
     guidePanels: normalizedGuides,
-    anchors: Array.isArray(raw.anchors) ? raw.anchors as ComicAiPagePlan['anchors'] : [],
+    anchors: preserveObjectItems<ComicAiPagePlan['anchors'][number]>(raw.anchors),
     generatedPageImage: isRecord(raw.generatedPageImage) && typeof raw.generatedPageImage.url === 'string'
       ? raw.generatedPageImage as unknown as ComicAiPagePlan['generatedPageImage']
       : undefined,
@@ -100,8 +107,19 @@ export const normalizeComicDraft = (raw: unknown): ComicPageDraft => {
     ? raw.v5Model
     : 'nai-diffusion-5-full';
 
+  const normalizedPanels: ComicPageDraft['panels'] = Array.isArray(raw.panels)
+    ? preserveObjectItems<ComicPageDraft['panels'][number]>(raw.panels).map(panel => (
+      isRecord(panel) && Array.isArray(panel.anchors)
+        ? { ...panel, anchors: preserveObjectItems<ComicPageDraft['panels'][number]['anchors'][number]>(panel.anchors) }
+        : panel
+    ))
+    : fallback.panels;
+
   return syncComicLayerStack({
     ...fallback,
+    ...raw,
+    version: 1,
+    ...(typeof raw.schemaVersion === 'number' && Number.isFinite(raw.schemaVersion) ? { schemaVersion: Math.floor(raw.schemaVersion) } : {}),
     id: typeof raw.id === 'string' && raw.id ? raw.id : fallback.id,
     title: typeof raw.title === 'string' ? raw.title : fallback.title,
     paperPresetId: typeof raw.paperPresetId === 'string' ? raw.paperPresetId : fallback.paperPresetId,
@@ -127,7 +145,7 @@ export const normalizeComicDraft = (raw: unknown): ComicPageDraft => {
     variety: raw.variety === true,
     qualityPresetId: typeof raw.qualityPresetId === 'string' ? raw.qualityPresetId : fallback.qualityPresetId,
     ucPresetId: typeof raw.ucPresetId === 'string' ? raw.ucPresetId : fallback.ucPresetId,
-    panels: Array.isArray(raw.panels) ? raw.panels : fallback.panels,
+    panels: normalizedPanels,
     aiPage: normalizeAiPage(
       raw.aiPage,
       Number.isFinite(width) && width >= 256 && width <= 4096 ? Math.round(width) : fallback.width,
@@ -135,11 +153,13 @@ export const normalizeComicDraft = (raw: unknown): ComicPageDraft => {
       Number.isFinite(Number(raw.gutterPx)) ? Math.max(0, Math.min(64, Number(raw.gutterPx))) : fallback.gutterPx,
     ),
     strokes: Array.isArray(raw.strokes) ? raw.strokes : [],
-    bubbles: Array.isArray(raw.bubbles) ? raw.bubbles : [],
-    texts: Array.isArray(raw.texts) ? raw.texts : [],
-    stickers: Array.isArray(raw.stickers) ? raw.stickers : [],
+    bubbles: preserveObjectItems<ComicPageDraft['bubbles'][number]>(raw.bubbles),
+    texts: preserveObjectItems<ComicPageDraft['texts'][number]>(raw.texts),
+    stickers: preserveObjectItems<ComicPageDraft['stickers'][number]>(raw.stickers),
     drawingLayers: Array.isArray(raw.drawingLayers) ? raw.drawingLayers as ComicPageDraft['drawingLayers'] : undefined,
-    imageLayers: Array.isArray(raw.imageLayers) ? raw.imageLayers as ComicPageDraft['imageLayers'] : undefined,
+    imageLayers: Array.isArray(raw.imageLayers)
+      ? preserveObjectItems<NonNullable<ComicPageDraft['imageLayers']>[number]>(raw.imageLayers)
+      : undefined,
     layerStack: Array.isArray(raw.layerStack) ? raw.layerStack as ComicPageDraft['layerStack'] : undefined,
     layers: isRecord(raw.layers) ? { ...createDefaultLayers(), ...(raw.layers as ComicPageDraft['layers']) } : createDefaultLayers(),
     snapEnabled: raw.snapEnabled !== false,

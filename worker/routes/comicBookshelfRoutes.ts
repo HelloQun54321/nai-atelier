@@ -2,11 +2,19 @@ import {
   COMIC_BOOK_MAX_CHARS,
   comicBookKeyPrefix,
   comicBookStorageKey,
+  summarizeComicBook,
   validateComicBook,
   type ComicBook,
 } from '../../services/comic/comicBookshelf';
+import { sweepOrphanComicAssets } from './comicAssetRoutes';
 import { ensureHistoryRecycleSchema } from './historyRecycleSchema';
 import { error, json, type RouteContext } from './types';
+
+const parseExpectedRevision = (value: unknown): number | undefined => {
+  if (value === undefined || value === null || value === '') return undefined;
+  const num = Number(value);
+  return Number.isSafeInteger(num) && num >= 0 ? num : undefined;
+};
 
 /**
  * 漫画两级书架（作品/话 → 页序列表）D1 持久化路由。
@@ -17,7 +25,9 @@ export async function handleComicBookshelfRoute({
   path,
   method,
   request,
+  url,
   db,
+  env,
   currentUser,
 }: RouteContext): Promise<Response | null> {
   const isCollection = path === '/api/comic-books';
@@ -44,7 +54,8 @@ export async function handleComicBookshelfRoute({
       }
     }
     books.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-    return json({ books });
+    const wantSummary = url.searchParams.get('summary') === '1' || url.searchParams.get('summary') === 'true';
+    return json({ books: wantSummary ? books.map(summarizeComicBook) : books });
   }
 
   const bookId = decodeURIComponent(itemMatch![1]);
@@ -69,6 +80,8 @@ export async function handleComicBookshelfRoute({
     const row = await db.prepare('SELECT key FROM settings WHERE key = ?').bind(key).first<{ key: string }>();
     if (!row) return error('漫画作品不存在', 404);
     await db.prepare('DELETE FROM settings WHERE key = ?').bind(key).run();
+    // 删除作品后尝试回收不再被引用的孤儿 R2 素材（非致命）
+    await sweepOrphanComicAssets(env, currentUser.id).catch(() => {});
     return json({ deleted: bookId });
   }
 
@@ -80,13 +93,29 @@ export async function handleComicBookshelfRoute({
   }
 
   let incoming: ComicBook;
+  let expectedRevision = parseExpectedRevision(request.headers.get('X-Expected-Revision'));
+  let forceOverwrite = false;
+
   try {
     const parsed: unknown = JSON.parse(raw);
-    validateComicBook(parsed);
-    if (parsed.id !== bookId) {
+    const envelope = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : null;
+    const candidate = envelope && envelope.book && typeof envelope.book === 'object'
+      ? envelope.book
+      : parsed;
+
+    if (envelope) {
+      const bodyExpected = parseExpectedRevision(envelope.expectedRevision);
+      if (bodyExpected !== undefined) expectedRevision = bodyExpected;
+      if (envelope.forceOverwrite === true) forceOverwrite = true;
+    }
+
+    validateComicBook(candidate);
+    if (candidate.id !== bookId) {
       throw new Error('作品 ID 与请求路径不一致');
     }
-    incoming = parsed;
+    incoming = candidate;
   } catch (cause) {
     return error(cause instanceof Error ? cause.message : '漫画作品资料无效', 400);
   }
@@ -104,8 +133,31 @@ export async function handleComicBookshelfRoute({
     }
   }
 
+  // 乐观版本锁：避免多标签页/多窗口静默覆盖他人已保存的版本
+  if (
+    previous
+    && !forceOverwrite
+    && typeof expectedRevision === 'number'
+    && previous.revision !== expectedRevision
+  ) {
+    return json({
+      error: '该作品已在其他标签页或窗口更新，请同步最新内容或确认覆盖保存',
+      code: 'revision_conflict',
+      currentRevision: previous.revision,
+      latestBook: previous,
+    }, 409);
+  }
+
   const now = Date.now();
+  // 保留未知扩展字段（如 meta），同时剔除可能直接挂在顶层的并发控制字段
+  const {
+    expectedRevision: _ignoredExpectedRevision,
+    forceOverwrite: _ignoredForceOverwrite,
+    ...bookFields
+  } = incoming as ComicBook & { expectedRevision?: unknown; forceOverwrite?: unknown };
+
   const saved: ComicBook = {
+    ...bookFields,
     id: bookId,
     title: incoming.title.trim(),
     description: (incoming.description || '').trim(),
@@ -123,10 +175,16 @@ export async function handleComicBookshelfRoute({
   } catch (cause) {
     const msg = cause instanceof Error ? cause.message : String(cause);
     if (msg.includes('history_reference_target_recycled')) {
-      return error('该漫画页引用了已移入回收站的历史原图，请先从回收站恢复该图后再保存', 409);
+      return json({
+        error: '该漫画页引用了已移入回收站的历史原图，请先从回收站恢复该图后再保存',
+        code: 'history_reference_target_recycled',
+      }, 409);
     }
     throw cause;
   }
+
+  // 更新作品后可能移除了某些自定义素材引用，尝试回收孤儿 R2 对象（非致命）
+  await sweepOrphanComicAssets(env, currentUser.id).catch(() => {});
 
   return json({ book: saved });
 }

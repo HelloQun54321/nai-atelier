@@ -1,15 +1,41 @@
 import type { CharacterParams, NAIParams } from '../../types';
 import { getDefaultStepsForModel, isNaiMediumModel } from '../naiModels';
-import { joinNaiTextPrompt, splitNaiTextPrompt } from '../transparentBackground.mjs';
 import { clampAnchorCoord, getPanelTargetResolution } from './comicGeometry';
+import {
+  assembleV5TextSafePrompt,
+  cleanCommaList,
+  COMIC_BUBBLE_SHAPE_PROMPT_MAP,
+  MONOCHROME_NEGATIVE_TAGS,
+  registerComicBubbleShapePromptTags,
+  resolveComicAssetPromptTags,
+  resolveComicBubblePromptTags,
+  resolveComicElementPromptTags,
+  resolveComicQualityPreset,
+  sanitizeComicNegativeConflicts,
+  stripColorTagsForMonochrome,
+  type ComicAssetLookup,
+  type ComicPromptCompileOptions,
+} from './comicPromptShared';
 import type {
   ComicAnchor,
-  ComicBubbleShape,
-  ComicDialogueMode,
   ComicPageDraft,
   ComicPanel,
   ComicV5ModelId,
 } from './comicTypes';
+
+export {
+  assembleV5TextSafePrompt,
+  cleanCommaList,
+  COMIC_BUBBLE_SHAPE_PROMPT_MAP,
+  MONOCHROME_NEGATIVE_TAGS,
+  registerComicBubbleShapePromptTags,
+  resolveComicAssetPromptTags,
+  resolveComicBubblePromptTags,
+  resolveComicElementPromptTags,
+  resolveComicQualityPreset,
+  sanitizeComicNegativeConflicts,
+  stripColorTagsForMonochrome,
+};
 
 /** 全精画质单次生图推荐锚点上限（实测 4~12 槽为全精甜点区）。 */
 export const COMIC_ANCHOR_SOFT_LIMIT = 12;
@@ -23,130 +49,21 @@ export const COMIC_V5_MODELS: Array<{ id: ComicV5ModelId; label: string; badge: 
   { id: 'nai-diffusion-5-curated', label: 'V5 Curated', badge: '精选 23 步' },
 ];
 
-const MONOCHROME_HUE_WORDS = [
-  'red', 'crimson', 'scarlet', 'vermilion', 'burgundy', 'maroon',
-  'blue', 'navy', 'azure', 'cobalt', 'cyan', 'turquoise', 'teal', 'indigo', 'sky blue', 'light blue', 'dark blue', 'aqua',
-  'green', 'emerald', 'lime', 'olive', 'mint', 'dark green', 'light green',
-  'yellow', 'gold', 'golden', 'amber', 'blonde', 'blond',
-  'orange', 'peach', 'coral', 'ginger', 'auburn',
-  'purple', 'violet', 'lavender', 'lilac', 'magenta', 'plum',
-  'pink', 'rose', 'salmon',
-  'brown', 'beige', 'tan', 'chestnut', 'khaki', 'cream', 'caramel',
-  'rainbow', 'multicolored', 'colorful', 'vibrant colors', 'full color', 'colored',
-];
-
-const MONOCHROME_HUE_REGEX = new RegExp(
-  `\\b(?:${MONOCHROME_HUE_WORDS.sort((a, b) => b.length - a.length).join('|')})\\b`,
-  'gi',
-);
-
-const MONOCHROME_NEGATIVE_TAGS = 'color, colored, colorful, vibrant colors, full color, chromatic, red, blue, green, yellow, pink, purple, orange';
-
-const COMIC_CONFLICT_NEGATIVE_PATTERNS = [
-  /\bscreentone\b/gi,
-  /\bhalftone\b/gi,
-  /\bmultiple views\b/gi,
-  /\bmanga\b/gi,
-  /\bcomic\b/gi,
-  /\bmonochrome\b/gi,
-  /\bgreyscale\b/gi,
-  /\bgrayscale\b/gi,
-];
-
-const cleanCommaList = (text: string): string => text
-  .split(',')
-  .map(part => part.replace(/\s+/g, ' ').trim())
-  .filter(Boolean)
-  .join(', ');
-
-/**
- * 黑白网点漫发送副本净色：剥离纯色相词（保留 black / white / grey / silver 等明度词），
- * 仅作用于发送给 V5 的临时副本，绝不修改用户角色库或草稿原词。
- */
-export const stripColorTagsForMonochrome = (text: string): string => {
-  if (!text.trim()) return '';
-  const stripped = text
-    .split(',')
-    .map(segment => {
-      const cleaned = segment
-        .replace(MONOCHROME_HUE_REGEX, '')
-        .replace(/\s{2,}/g, ' ')
-        .trim();
-      // 去掉剥色后只剩孤立连词/符号的碎片
-      if (!cleaned || /^[-_:/\\|&+\s{}[\]]+$/.test(cleaned)) return '';
-      return cleaned;
-    })
-    .filter(Boolean)
-    .join(', ');
-  return cleanCommaList(stripped);
-};
-
-/** 清理负面提示词中会压制漫画网点与分镜表现的冲突词。 */
-export const sanitizeComicNegativeConflicts = (negative: string, monochrome: boolean): string => {
-  let result = negative;
-  for (const pattern of COMIC_CONFLICT_NEGATIVE_PATTERNS) {
-    if (!monochrome && (pattern.source.includes('monochrome') || pattern.source.includes('greyscale') || pattern.source.includes('grayscale'))) {
-      continue;
-    }
-    result = result.replace(pattern, '');
-  }
-  return cleanCommaList(result);
-};
-
-const bubbleShapeTags = (shape: ComicBubbleShape | undefined): string => {
-  switch (shape) {
-    case 'shout':
-      return 'jagged speech bubble, spiky shout bubble, white opaque bubble';
-    case 'thought':
-      return 'cloud thought bubble, fluffy thought bubble, white opaque bubble';
-    case 'caption':
-      return 'rectangular narration box, white caption box';
-    case 'oval':
-    default:
-      return 'oval speech bubble, white opaque speech bubble';
-  }
-};
-
-/**
- * V5 `Text:` 提示词语法硬约束：
- * 使用 `splitNaiTextPrompt` / `joinNaiTextPrompt` 拆分所有片段中的 `Text:` 画面字，
- * 确保任意普通 Tag（含 monochrome / greyscale / 氛围词）永远拼在描述区，
- * `Text: ...` 永远位于整段 caption 绝对末尾，绝不被 V5 当成画面字原样印出。
- */
-export const assembleV5TextSafePrompt = (
-  parts: Array<string | undefined | null>,
-  options?: { monochrome?: boolean; explicitText?: string },
-): string => {
-  const descriptions: string[] = [];
-  const textClauses: string[] = [];
-  for (const raw of parts) {
-    const trimmed = (raw || '').trim();
-    if (!trimmed) continue;
-    const { description, text } = splitNaiTextPrompt(trimmed);
-    const cleanedDesc = options?.monochrome ? stripColorTagsForMonochrome(description) : description.trim();
-    if (cleanedDesc) descriptions.push(cleanedDesc);
-    if (text.trim()) textClauses.push(text.trim());
-  }
-  if (options?.explicitText?.trim()) {
-    const rawExplicit = options.explicitText.trim();
-    const clause = /^text:/i.test(rawExplicit) ? rawExplicit : `Text: ${rawExplicit}`;
-    if (!textClauses.includes(clause)) textClauses.push(clause);
-  }
-  const mergedDesc = cleanCommaList(descriptions.join(', '));
-  if (!textClauses.length) return mergedDesc;
-  const mergedText = textClauses.join('\n');
-  return mergedDesc ? joinNaiTextPrompt(mergedDesc, mergedText) : mergedText;
-};
-
 const compileAnchorCaption = (
   anchor: ComicAnchor,
-  dialogueMode: ComicDialogueMode,
+  dialogueMode: ComicPageDraft['dialogueMode'],
   monochrome: boolean,
+  assetLookup?: ComicAssetLookup,
 ): { prompt: string; negative: string } => {
   const baseNeg = anchor.negativePrompt.trim();
 
   if (anchor.kind === 'bubble') {
-    const shape = bubbleShapeTags(anchor.bubbleShape);
+    const shape = resolveComicBubblePromptTags({
+      shape: anchor.bubbleShape,
+      customAssetId: anchor.customAssetId,
+      aiPromptTags: anchor.aiPromptTags,
+      assetLookup,
+    });
     if (dialogueMode === 'ai-text' && anchor.bubbleText?.trim()) {
       return {
         prompt: assembleV5TextSafePrompt([shape, anchor.prompt], {
@@ -165,10 +82,12 @@ const compileAnchorCaption = (
     };
   }
 
+  const extraAssetTags = resolveComicElementPromptTags(anchor, assetLookup);
+
   if (anchor.kind === 'inset') {
     return {
       prompt: assembleV5TextSafePrompt(
-        ['inset panel, white bordered close-up box, picture-in-picture', anchor.prompt],
+        ['inset panel, white bordered close-up box, picture-in-picture', anchor.prompt, extraAssetTags],
         { monochrome },
       ),
       negative: monochrome ? cleanCommaList([baseNeg, MONOCHROME_NEGATIVE_TAGS].filter(Boolean).join(', ')) : baseNeg,
@@ -177,14 +96,14 @@ const compileAnchorCaption = (
 
   if (anchor.kind === 'scene') {
     return {
-      prompt: assembleV5TextSafePrompt([anchor.prompt], { monochrome }),
+      prompt: assembleV5TextSafePrompt([anchor.prompt, extraAssetTags], { monochrome }),
       negative: monochrome ? cleanCommaList([baseNeg, MONOCHROME_NEGATIVE_TAGS].filter(Boolean).join(', ')) : baseNeg,
     };
   }
 
   // character
   return {
-    prompt: assembleV5TextSafePrompt([anchor.prompt], { monochrome }),
+    prompt: assembleV5TextSafePrompt([anchor.prompt, extraAssetTags], { monochrome }),
     negative: monochrome ? cleanCommaList([baseNeg, MONOCHROME_NEGATIVE_TAGS].filter(Boolean).join(', ')) : baseNeg,
   };
 };
@@ -227,31 +146,12 @@ export interface CompiledComicPanelRequest {
 }
 
 /**
- * 当分格或整页启用 `ai-text` 直出短台词/拟声词时，剥离默认质量预设里的 `no text`
- * （保留原本美感质量词），防止全局 `no text` 与 `Text:` 锚点互相打架。
- */
-export const resolveComicQualityPreset = (
-  requestedQualityId: string | undefined,
-  dialogueMode: ComicDialogueMode,
-): { qualityPresetId: string; extraQualityTags: string } => {
-  const id = (requestedQualityId || '').trim() || 'standard';
-  if (dialogueMode === 'ai-text') {
-    if (id === 'standard') {
-      return { qualityPresetId: 'none', extraQualityTags: 'very aesthetic, masterpiece' };
-    }
-    if (id === 'light') {
-      return { qualityPresetId: 'none', extraQualityTags: 'very aesthetic, amazing quality' };
-    }
-  }
-  return { qualityPresetId: id, extraQualityTags: '' };
-};
-
-/**
  * 编译单格手动精控 V5 生成请求（应用全部实测避坑铁律，绝不改写原草稿或角色库）。
  */
 export const buildComicPanelGenerationInput = (
   page: ComicPageDraft,
   panel: ComicPanel,
+  options?: ComicPromptCompileOptions,
 ): CompiledComicPanelRequest => {
   const warnings: string[] = [];
   const monochrome = page.colorMode === 'monochrome';
@@ -292,11 +192,14 @@ export const buildComicPanelGenerationInput = (
 
   const quality = resolveComicQualityPreset(page.qualityPresetId, page.dialogueMode);
 
+  const panelAssetTags = resolveComicElementPromptTags(panel, options?.assetLookup);
+
   const promptParts = [
     page.globalBasePrompt,
     ...modeFramingTags,
     quality.extraQualityTags,
     panel.prompt,
+    panelAssetTags,
     ...mergedSceneNotes,
   ];
 
@@ -309,7 +212,7 @@ export const buildComicPanelGenerationInput = (
 
   const characters: CharacterParams[] = cappedAnchors
     .map(anchor => {
-      const compiled = compileAnchorCaption(anchor, page.dialogueMode, monochrome);
+      const compiled = compileAnchorCaption(anchor, page.dialogueMode, monochrome, options?.assetLookup);
       if (!compiled.prompt) return null;
       return {
         id: anchor.id,

@@ -11,17 +11,23 @@ import {
   type ResolvedLayoutLockConfig,
 } from './comicLayoutTemplateRenderer';
 import {
-  assembleV5TextSafePrompt,
   COMIC_ANCHOR_HARD_LIMIT,
   COMIC_ANCHOR_SOFT_LIMIT,
+} from './comicPromptBuilder';
+import {
+  assembleV5TextSafePrompt,
+  cleanCommaList,
+  MONOCHROME_NEGATIVE_TAGS,
+  resolveComicBubblePromptTags,
+  resolveComicElementPromptTags,
   resolveComicQualityPreset,
   sanitizeComicNegativeConflicts,
-} from './comicPromptBuilder';
+  type ComicAssetLookup,
+} from './comicPromptShared';
 import type {
   ComicAiGuidePanel,
   ComicAnchor,
   ComicBreakoutZone,
-  ComicBubbleShape,
   ComicDialogueMode,
   ComicPageDraft,
 } from './comicTypes';
@@ -56,28 +62,6 @@ export interface ComicAiZonePlan {
   zones: ComicAiCompiledZone[];
   overallLevel: 'ok' | 'soft-warning' | 'hard-exceeded';
 }
-
-const MONOCHROME_NEGATIVE_TAGS = 'color, colored, colorful, vibrant colors, full color, chromatic, red, blue, green, yellow, pink, purple, orange';
-
-const cleanCommaList = (text: string): string => text
-  .split(',')
-  .map(part => part.replace(/\s+/g, ' ').trim())
-  .filter(Boolean)
-  .join(', ');
-
-const bubbleShapeTags = (shape: ComicBubbleShape | undefined): string => {
-  switch (shape) {
-    case 'shout':
-      return 'jagged speech bubble, spiky shout bubble, white opaque bubble';
-    case 'thought':
-      return 'cloud thought bubble, fluffy thought bubble, white opaque bubble';
-    case 'caption':
-      return 'rectangular narration box, white caption box';
-    case 'oval':
-    default:
-      return 'oval speech bubble, white opaque speech bubble';
-  }
-};
 
 /** 寻找最贴近 0.5 且尽量不横穿任何引导区内部的自然分镜缝坐标。 */
 const findCleanSplitRatio = (
@@ -419,7 +403,7 @@ export const buildAiPageZoneRequest = (
   page: ComicPageDraft,
   zone: ComicAiCompiledZone,
   totalZoneCount: number,
-  options?: { sharedSeed?: number },
+  options?: { sharedSeed?: number; assetLookup?: ComicAssetLookup },
 ): CompiledAiZoneRequest => {
   const warnings: string[] = [];
   const monochrome = page.colorMode === 'monochrome';
@@ -455,7 +439,10 @@ export const buildAiPageZoneRequest = (
 
   const panelVisualCueById = new Map<string, string>();
   for (const lp of localPanels) {
-    const cue = extractEnglishVisualCue(lp);
+    const cue = cleanCommaList([
+      extractEnglishVisualCue(lp),
+      resolveComicElementPromptTags(lp, options?.assetLookup),
+    ].filter(Boolean).join(', '));
     if (cue) panelVisualCueById.set(lp.id, cue);
   }
   const panelsCoveredByAnchors = new Set<string>();
@@ -583,7 +570,12 @@ export const buildAiPageZoneRequest = (
       let compiledNeg = monochrome ? cleanCommaList([baseNeg, MONOCHROME_NEGATIVE_TAGS].filter(Boolean).join(', ')) : baseNeg;
 
       if (anchor.kind === 'bubble') {
-        const shape = bubbleShapeTags(anchor.bubbleShape);
+        const shape = resolveComicBubblePromptTags({
+          shape: anchor.bubbleShape,
+          customAssetId: anchor.customAssetId,
+          aiPromptTags: anchor.aiPromptTags,
+          assetLookup: options?.assetLookup,
+        });
         if (page.dialogueMode === 'ai-text' && anchor.bubbleText?.trim()) {
           const cleanedBubblePrompt = stripDuplicateBubbleDialogue(anchor.prompt, anchor.bubbleText);
           compiledPrompt = assembleV5TextSafePrompt([shape, cleanedBubblePrompt], {
@@ -598,16 +590,19 @@ export const buildAiPageZoneRequest = (
           );
           compiledNeg = cleanCommaList([baseNeg, 'text, letters, gibberish, watermark'].filter(Boolean).join(', '));
         }
-      } else if (anchor.kind === 'inset') {
-        compiledPrompt = assembleV5TextSafePrompt(
-          [panelPrefix, 'inset panel, white bordered close-up box, picture-in-picture', anchor.prompt, breakoutNote],
-          { monochrome },
-        );
       } else {
-        compiledPrompt = assembleV5TextSafePrompt(
-          [panelPrefix, anchor.prompt, panelCue, atmosphereNote, mergedNote, breakoutNote],
-          { monochrome },
-        );
+        const extraAssetTags = resolveComicElementPromptTags(anchor, options?.assetLookup);
+        if (anchor.kind === 'inset') {
+          compiledPrompt = assembleV5TextSafePrompt(
+            [panelPrefix, 'inset panel, white bordered close-up box, picture-in-picture', anchor.prompt, extraAssetTags, breakoutNote],
+            { monochrome },
+          );
+        } else {
+          compiledPrompt = assembleV5TextSafePrompt(
+            [panelPrefix, anchor.prompt, extraAssetTags, panelCue, atmosphereNote, mergedNote, breakoutNote],
+            { monochrome },
+          );
+        }
       }
 
       if (!compiledPrompt) return null;

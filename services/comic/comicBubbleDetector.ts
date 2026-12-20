@@ -39,52 +39,149 @@ export interface DetectWhiteBubblesOptions {
 }
 
 /**
- * 纯本地气泡连通域检测（彩漫/黑白网点漫自适应）：
- * - 彩漫放宽米白/淡阴影容差，避免暖白气泡漏检；
- * - 黑白漫启用外沿墨线封闭度（borderInkRatio）过滤人物白衣与无框留白；
- * - 允许极轻微贴近画框边缘的气泡（仅剔除大面积连通外框白边）。
+ * 1D 可分离滑动窗口形态学膨胀/腐蚀（纯 JS，O(W*H) 与半径无关）：
+ * - 膨胀边界外视为 0，腐蚀边界外视为 1（避免图像边缘像素被人为侵蚀）。
  */
-export const detectWhiteBubblesFromPixels = (
-  data: Uint8ClampedArray,
+const morph1DPass = (
+  src: Uint8Array,
+  dst: Uint8Array,
   width: number,
   height: number,
-  options: DetectWhiteBubblesOptions = {},
-): DetectedWhiteBubble[] => {
-  if (width < 16 || height < 16 || data.length < width * height * 4) return [];
-
-  const isMono = options.colorMode === 'monochrome';
-  const whiteThreshold = options.whiteThreshold ?? (isMono ? 234 : 218);
-  const maxChroma = options.maxChroma ?? (isMono ? 18 : 34);
-  const minAreaRatio = options.minAreaRatio ?? 0.0035;
-  const maxAreaRatio = options.maxAreaRatio ?? 0.22;
-  const minBorderInkRatio = options.minBorderInkRatio ?? (isMono ? 0.30 : 0.16);
-  const maxCount = options.maxCount ?? 24;
-
-  const totalPixels = width * height;
-  const isWhite = new Uint8Array(totalPixels);
-  const luma = new Uint8Array(totalPixels);
-
-  for (let i = 0; i < totalPixels; i++) {
-    const o = i * 4;
-    const a = data[o + 3];
-    const r = data[o];
-    const g = data[o + 1];
-    const b = data[o + 2];
-    luma[i] = (r * 77 + g * 150 + b * 29) >> 8;
-    if (a < 200) continue;
-    const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
-    const maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
-    if (minC >= whiteThreshold && maxC - minC <= maxChroma) {
-      isWhite[i] = 1;
+  radius: number,
+  horizontal: boolean,
+  isDilate: boolean,
+): void => {
+  if (horizontal) {
+    for (let y = 0; y < height; y++) {
+      const row = y * width;
+      let sum = 0;
+      const initEnd = Math.min(width - 1, radius);
+      for (let x = 0; x <= initEnd; x++) sum += src[row + x];
+      for (let x = 0; x < width; x++) {
+        const winLen = Math.min(width - 1, x + radius) - Math.max(0, x - radius) + 1;
+        dst[row + x] = isDilate ? (sum > 0 ? 1 : 0) : (sum === winLen ? 1 : 0);
+        const removeX = x - radius;
+        const addX = x + radius + 1;
+        if (removeX >= 0) sum -= src[row + removeX];
+        if (addX < width) sum += src[row + addX];
+      }
     }
+    return;
   }
 
+  for (let x = 0; x < width; x++) {
+    let sum = 0;
+    const initEnd = Math.min(height - 1, radius);
+    for (let y = 0; y <= initEnd; y++) sum += src[y * width + x];
+    for (let y = 0; y < height; y++) {
+      const winLen = Math.min(height - 1, y + radius) - Math.max(0, y - radius) + 1;
+      dst[y * width + x] = isDilate ? (sum > 0 ? 1 : 0) : (sum === winLen ? 1 : 0);
+      const removeY = y - radius;
+      const addY = y + radius + 1;
+      if (removeY >= 0) sum -= src[removeY * width + x];
+      if (addY < height) sum += src[addY * width + x];
+    }
+  }
+};
+
+/** 对二值墨线掩码执行形态学闭运算（先膨胀再腐蚀），弥合日漫常见 3~6px 断线/开口且不流失原墨线。 */
+const closeBinaryMask = (
+  src: Uint8Array,
+  width: number,
+  height: number,
+  dilateRadius: number,
+  erodeRadius: number,
+): Uint8Array => {
+  const size = width * height;
+  const bufA = new Uint8Array(size);
+  const bufB = new Uint8Array(size);
+  morph1DPass(src, bufA, width, height, dilateRadius, true, true);
+  morph1DPass(bufA, bufB, width, height, dilateRadius, false, true);
+  morph1DPass(bufB, bufA, width, height, erodeRadius, true, false);
+  morph1DPass(bufA, bufB, width, height, erodeRadius, false, false);
+  return bufB;
+};
+
+const computeCandidateIoU = (a: DetectedWhiteBubble, b: DetectedWhiteBubble): number => {
+  const ax1 = a.x - a.width / 2;
+  const ay1 = a.y - a.height / 2;
+  const ax2 = a.x + a.width / 2;
+  const ay2 = a.y + a.height / 2;
+  const bx1 = b.x - b.width / 2;
+  const by1 = b.y - b.height / 2;
+  const bx2 = b.x + b.width / 2;
+  const by2 = b.y + b.height / 2;
+  const ix1 = Math.max(ax1, bx1);
+  const iy1 = Math.max(ay1, by1);
+  const ix2 = Math.min(ax2, bx2);
+  const iy2 = Math.min(ay2, by2);
+  const iw = Math.max(0, ix2 - ix1);
+  const ih = Math.max(0, iy2 - iy1);
+  const inter = iw * ih;
+  if (inter <= 0) return 0;
+  const union = a.width * a.height + b.width * b.height - inter;
+  return union > 0 ? inter / union : 0;
+};
+
+const isBetterBubbleCandidate = (next: DetectedWhiteBubble, existing: DetectedWhiteBubble): boolean => {
+  const inkDiff = next.borderInkRatio - existing.borderInkRatio;
+  if (Math.abs(inkDiff) > 0.08) return inkDiff > 0;
+  const confDiff = next.confidence - existing.confidence;
+  if (Math.abs(confDiff) > 0.06) return confDiff > 0;
+  return next.areaRatio < existing.areaRatio;
+};
+
+const deduplicateBubbleCandidates = (candidates: DetectedWhiteBubble[]): DetectedWhiteBubble[] => {
+  const kept: DetectedWhiteBubble[] = [];
+  for (const cand of candidates) {
+    let matchedIdx = -1;
+    for (let i = 0; i < kept.length; i++) {
+      const other = kept[i];
+      if (
+        computeCandidateIoU(cand, other) > 0.45
+        || Math.hypot(cand.x - other.x, cand.y - other.y) < 0.04
+      ) {
+        matchedIdx = i;
+        break;
+      }
+    }
+    if (matchedIdx < 0) {
+      kept.push(cand);
+    } else if (isBetterBubbleCandidate(cand, kept[matchedIdx])) {
+      kept[matchedIdx] = cand;
+    }
+  }
+  return kept;
+};
+
+interface BubbleScanConfig {
+  width: number;
+  height: number;
+  minAreaRatio: number;
+  maxAreaRatio: number;
+  minBorderInkRatio: number;
+  minFillRatio: number;
+  maxBorderTouches: number;
+  checkMarginLeak: boolean;
+  /** 可选额外外探半径（当闭运算导致白域边界内缩时用于对齐原墨线） */
+  inkProbeExtra?: number;
+}
+
+const scanWhiteBubbleComponents = (
+  searchWhite: Uint8Array,
+  originalWhite: Uint8Array,
+  luma: Uint8Array,
+  cfg: BubbleScanConfig,
+): DetectedWhiteBubble[] => {
+  const { width, height } = cfg;
+  const totalPixels = width * height;
   const visited = new Uint8Array(totalPixels);
   const queue = new Int32Array(totalPixels);
   const results: DetectedWhiteBubble[] = [];
+  const maxProbe = 2 + (cfg.inkProbeExtra ?? 0);
 
   for (let start = 0; start < totalPixels; start++) {
-    if (!isWhite[start] || visited[start]) continue;
+    if (!searchWhite[start] || visited[start]) continue;
 
     let head = 0;
     let tail = 0;
@@ -123,7 +220,7 @@ export const detectWhiteBubblesFromPixels = (
 
       const checkNeighbor = (nx: number, ny: number) => {
         const nIdx = ny * width + nx;
-        if (isWhite[nIdx]) {
+        if (searchWhite[nIdx]) {
           if (!visited[nIdx]) {
             visited[nIdx] = 1;
             queue[tail++] = nIdx;
@@ -141,14 +238,17 @@ export const detectWhiteBubblesFromPixels = (
 
       if (isBoundary) {
         edgePixels += 1;
-        // 若紧邻 1px 是抗锯齿浅灰，多外探 1px 看是否有真实描边墨线
+        // 若紧邻 1px 是抗锯齿浅灰，多外探 1~2px 核对真实原图描边墨线
         if (!hasDarkNeighbor) {
-          for (const [dx, dy] of [[-2, 0], [2, 0], [0, -2], [0, 2]]) {
-            const nx = px + dx;
-            const ny = py + dy;
-            if (nx >= 0 && nx < width && ny >= 0 && ny < height && luma[ny * width + nx] < 160) {
-              hasDarkNeighbor = true;
-              break;
+          for (let d = 2; d <= maxProbe && !hasDarkNeighbor; d++) {
+            const probes: ReadonlyArray<[number, number]> = [[-d, 0], [d, 0], [0, -d], [0, d]];
+            for (const [dx, dy] of probes) {
+              const nx = px + dx;
+              const ny = py + dy;
+              if (nx >= 0 && nx < width && ny >= 0 && ny < height && luma[ny * width + nx] < 160) {
+                hasDarkNeighbor = true;
+                break;
+              }
             }
           }
         }
@@ -156,10 +256,10 @@ export const detectWhiteBubblesFromPixels = (
       }
     }
 
-    // 大面积贴着画纸外框的是页边距或外白缝，直接排除；仅轻微贴边几像素的贴边气泡保留
-    if (borderTouches > Math.max(8, Math.round(Math.min(width, height) * 0.08))) continue;
+    if (cfg.checkMarginLeak && borderTouches > 0) continue;
+    if (!cfg.checkMarginLeak && borderTouches > cfg.maxBorderTouches) continue;
     const areaRatio = count / totalPixels;
-    if (areaRatio < minAreaRatio || areaRatio > maxAreaRatio) continue;
+    if (areaRatio < cfg.minAreaRatio || areaRatio > cfg.maxAreaRatio) continue;
 
     const boxW = maxX - minX + 1;
     const boxH = maxY - minY + 1;
@@ -167,10 +267,10 @@ export const detectWhiteBubblesFromPixels = (
     if (aspect < 0.22 || aspect > 4.5) continue;
 
     const fillRatio = count / Math.max(1, boxW * boxH);
-    if (fillRatio < 0.36) continue;
+    if (fillRatio < cfg.minFillRatio) continue;
 
     const borderInkRatio = edgePixels > 0 ? inkedEdgePixels / edgePixels : 0;
-    if (borderInkRatio < minBorderInkRatio) continue;
+    if (borderInkRatio < cfg.minBorderInkRatio) continue;
 
     const cxPx = Math.round(sumX / count);
     const cyPx = Math.round(sumY / count);
@@ -179,7 +279,7 @@ export const detectWhiteBubblesFromPixels = (
       for (let dx = -2; dx <= 2; dx++) {
         const nx = Math.min(width - 1, Math.max(0, cxPx + dx));
         const ny = Math.min(height - 1, Math.max(0, cyPx + dy));
-        if (isWhite[ny * width + nx]) { centerWhite = true; break; }
+        if (originalWhite[ny * width + nx]) { centerWhite = true; break; }
       }
     }
     if (!centerWhite) continue;
@@ -201,7 +301,89 @@ export const detectWhiteBubblesFromPixels = (
     });
   }
 
-  return results
+  return results;
+};
+
+/**
+ * 纯本地气泡连通域检测（彩漫/黑白网点漫自适应，支持封闭气泡与日漫开口/断线气泡）：
+ * - 第一轮按原始白域 4 邻域连通检测经典封闭气泡；
+ * - 第二轮对深色墨线执行形态学闭运算（弥合 3~6px 常见断线/开口）后再搜索，
+ *   并严格回查原始墨线封闭度、中心 5x5 白度与零页边泄漏，避免误检背景留白；
+ * - 按 IoU / 中心距去重并保持日漫从上到下、从右到左阅读顺序。
+ */
+export const detectWhiteBubblesFromPixels = (
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  options: DetectWhiteBubblesOptions = {},
+): DetectedWhiteBubble[] => {
+  if (width < 16 || height < 16 || data.length < width * height * 4) return [];
+
+  const isMono = options.colorMode === 'monochrome';
+  const whiteThreshold = options.whiteThreshold ?? (isMono ? 234 : 218);
+  const maxChroma = options.maxChroma ?? (isMono ? 18 : 34);
+  const minAreaRatio = options.minAreaRatio ?? 0.0035;
+  const maxAreaRatio = options.maxAreaRatio ?? 0.22;
+  const minBorderInkRatio = options.minBorderInkRatio ?? (isMono ? 0.30 : 0.16);
+  const maxCount = options.maxCount ?? 24;
+
+  const totalPixels = width * height;
+  const isWhite = new Uint8Array(totalPixels);
+  const isInk = new Uint8Array(totalPixels);
+  const luma = new Uint8Array(totalPixels);
+
+  for (let i = 0; i < totalPixels; i++) {
+    const o = i * 4;
+    const a = data[o + 3];
+    const r = data[o];
+    const g = data[o + 1];
+    const b = data[o + 2];
+    const y = (r * 77 + g * 150 + b * 29) >> 8;
+    luma[i] = y;
+    if (a < 200) continue;
+    if (y < 160) isInk[i] = 1;
+    const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    const maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
+    if (minC >= whiteThreshold && maxC - minC <= maxChroma) {
+      isWhite[i] = 1;
+    }
+  }
+
+  // 第一轮：原始封闭气泡检测（保持原有精度 100% 不变）
+  const maxBorderTouches = Math.max(8, Math.round(Math.min(width, height) * 0.08));
+  const closedResults = scanWhiteBubbleComponents(isWhite, isWhite, luma, {
+    width,
+    height,
+    minAreaRatio,
+    maxAreaRatio,
+    minBorderInkRatio,
+    minFillRatio: 0.36,
+    maxBorderTouches,
+    checkMarginLeak: false,
+  });
+
+  // 第二轮：深色墨线形态学闭运算（r=3 等宽闭运算弥合 <=6px 断线且不增粗墨线、不收缩包围盒）
+  const closedInk = closeBinaryMask(isInk, width, height, 3, 3);
+  const bridgedWhite = new Uint8Array(totalPixels);
+  for (let i = 0; i < totalPixels; i++) {
+    if (isWhite[i] && !closedInk[i]) bridgedWhite[i] = 1;
+  }
+
+  const openMinBorderInk = Math.max(minBorderInkRatio, isMono ? 0.42 : 0.28);
+  const openResults = scanWhiteBubbleComponents(bridgedWhite, isWhite, luma, {
+    width,
+    height,
+    minAreaRatio,
+    maxAreaRatio,
+    minBorderInkRatio: openMinBorderInk,
+    minFillRatio: 0.42,
+    maxBorderTouches: 0,
+    checkMarginLeak: true,
+    inkProbeExtra: 0,
+  });
+
+  const merged = deduplicateBubbleCandidates([...closedResults, ...openResults]);
+  return merged
     .sort((a, b) => (Math.abs(a.y - b.y) > 0.08 ? a.y - b.y : b.x - a.x))
     .slice(0, maxCount);
 };

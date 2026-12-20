@@ -27,6 +27,7 @@ import { ComicInspectorStyleTab } from './ComicInspectorStyleTab';
 import { ComicInspectorAiPageTab } from './ComicInspectorAiPageTab';
 import { ComicInspectorManualPanelTab } from './ComicInspectorManualPanelTab';
 import { ComicInspectorLayersTab } from './ComicInspectorLayersTab';
+import type { ComicCustomAssetMetadataPatch } from './ComicInspectorAssetLibrary';
 
 export type { ComicInspectorTab } from './ComicInspectorShared';
 
@@ -110,6 +111,7 @@ interface ComicInspectorProps {
   onUploadCustomAssets?: (files: File[], kind: ComicCustomAssetKind, options?: { insertToCanvas?: boolean; applyToSelectedBubble?: boolean }) => void;
   onInsertCustomAsset?: (asset: ComicCustomAsset, targetBubbleId?: string) => void;
   onRenameCustomAsset?: (id: string, name: string) => void;
+  onUpdateCustomAsset?: (id: string, patch: ComicCustomAssetMetadataPatch) => void;
   onDeleteCustomAsset?: (id: string) => void;
   onApplyTemporaryBubbleImage?: (bubbleId: string, file: File) => void;
   onImportImageFiles?: (files: File[], options?: { saveToLibrary?: boolean }) => void;
@@ -199,6 +201,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   onUploadCustomAssets,
   onInsertCustomAsset,
   onRenameCustomAsset,
+  onUpdateCustomAsset,
   onDeleteCustomAsset,
   onApplyTemporaryBubbleImage,
   onImportImageFiles,
@@ -364,6 +367,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             comparingOriginalAiImage={comparingOriginalAiImage}
             selection={selection}
             allCharacterChains={allCharacterChains}
+            customAssets={customAssets}
             generatingPanelId={generatingPanelId}
             planningAiStoryboard={planningAiStoryboard}
             aiStoryboardConfig={aiStoryboardConfig}
@@ -408,6 +412,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             activePanel={activePanel}
             selection={selection}
             allCharacterChains={allCharacterChains}
+            customAssets={customAssets}
             generatingPanelId={generatingPanelId}
             batchGeneratingManual={batchGeneratingManual}
             batchProgressText={batchProgressText}
@@ -455,6 +460,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             onUploadCustomAssets={onUploadCustomAssets}
             onInsertCustomAsset={onInsertCustomAsset}
             onRenameCustomAsset={onRenameCustomAsset}
+            onUpdateCustomAsset={onUpdateCustomAsset}
             onDeleteCustomAsset={onDeleteCustomAsset}
             onApplyTemporaryBubbleImage={onApplyTemporaryBubbleImage}
             onImportImageFiles={onImportImageFiles}

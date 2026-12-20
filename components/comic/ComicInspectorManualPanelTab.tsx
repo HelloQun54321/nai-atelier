@@ -19,6 +19,7 @@ import {
   getPanelBoundingBox,
   getPanelTargetResolution,
 } from '../../services/comic/comicGeometry';
+import type { ComicCustomAsset } from '../../services/comic/comicAssets';
 import {
   COMIC_ANCHOR_HARD_LIMIT,
   COMIC_ANCHOR_SOFT_LIMIT,
@@ -49,6 +50,7 @@ interface ComicInspectorManualPanelTabProps {
   activePanel?: ComicPanel;
   selection?: ComicSelection;
   allCharacterChains: PromptChain[];
+  customAssets?: ComicCustomAsset[];
   generatingPanelId: string | null;
   batchGeneratingManual: boolean;
   batchProgressText: string;
@@ -76,6 +78,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   activePanel,
   selection,
   allCharacterChains,
+  customAssets = [],
   generatingPanelId,
   batchGeneratingManual,
   batchProgressText,
@@ -141,6 +144,11 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
       || item.basePrompt?.toLowerCase().includes(q),
     ).slice(0, 60);
   }, [allCharacterChains, charQuery]);
+
+  const customBubbleAssets = useMemo(
+    () => customAssets.filter(item => item.kind === 'bubble'),
+    [customAssets],
+  );
 
   const addAnchorToPanel = (panel: ComicPanel, kind: ComicAnchorKind, seed?: { label?: string; prompt?: string; negativePrompt?: string; sourceCharacterId?: string }) => {
     if (panel.anchors.length >= COMIC_ANCHOR_HARD_LIMIT) return;
@@ -566,14 +574,23 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                                   <BubbleAnchorEditor
                                     anchor={anchor}
                                     dialogueMode={draft.dialogueMode}
+                                    customBubbleAssets={customBubbleAssets}
                                     onChangeText={text => onUpdatePanel(activePanel.id, p => ({
                                       ...p,
                                       anchors: p.anchors.map(a => a.id === anchor.id ? { ...a, bubbleText: text } : a),
                                     }), false)}
                                     onChangeShape={shape => onUpdatePanel(activePanel.id, p => ({
                                       ...p,
-                                      anchors: p.anchors.map(a => a.id === anchor.id ? { ...a, bubbleShape: shape } : a),
+                                      anchors: p.anchors.map(a => a.id === anchor.id ? { ...a, bubbleShape: shape, customAssetId: undefined } : a),
                                     }), true)}
+                                    onChangeCustomAssetId={customAssetId => onUpdatePanel(activePanel.id, p => ({
+                                      ...p,
+                                      anchors: p.anchors.map(a => a.id === anchor.id ? { ...a, customAssetId } : a),
+                                    }), true)}
+                                    onChangeAiPromptTags={aiPromptTags => onUpdatePanel(activePanel.id, p => ({
+                                      ...p,
+                                      anchors: p.anchors.map(a => a.id === anchor.id ? { ...a, aiPromptTags } : a),
+                                    }), false)}
                                     onConvert={() => onConvertSingleAnchorBubbleToVector({ kind: 'panel-anchor', panelId: activePanel.id, anchorId: anchor.id })}
                                   />
                                 )}

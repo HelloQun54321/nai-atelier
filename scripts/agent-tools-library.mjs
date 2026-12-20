@@ -1137,6 +1137,11 @@ export function createLibraryAgentTools(ctx) {
         castCharacters: Type.Optional(Type.Array(Type.Object({ name: Type.String(), prompt: Type.Optional(Type.String()) }), { maxItems: 8, description: 'plan_storyboard：参演角色列表' })),
         existingGuidePanels: Type.Optional(Type.Array(Type.Record(Type.String(), Type.Unknown()), { maxItems: 10, description: 'plan_storyboard：当前画布参考格坐标' })),
         preserveExistingLayout: Type.Optional(Type.Boolean({ description: 'plan_storyboard：是否保留现有格坐标（默认 true）' })),
+        customAssets: Type.Optional(Type.Array(Type.Record(Type.String(), Type.Unknown()), { maxItems: 60, description: 'plan_storyboard：自定义素材目录（省略时自动读取后端素材库）' })),
+        aiPromptTags: Type.Optional(Type.String({ maxLength: 400, description: 'create_asset/update_asset：英文生图特征词（供 V5 识别）' })),
+        aiDescription: Type.Optional(Type.String({ maxLength: 400, description: 'create_asset/update_asset：给分镜 AI 看的用途说明' })),
+        tags: Type.Optional(Type.Array(Type.String({ maxLength: 40 }), { maxItems: 20, description: 'create_asset/update_asset：分类标签列表' })),
+        meta: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { description: 'create_asset/update_asset：前向兼容扩展元数据' })),
         templateId: Type.Optional(Type.String({ description: 'apply_comic_template：分镜模板 ID（先调 list_comic_templates 获取）' })),
         custom: Type.Optional(Type.Boolean({ description: 'apply_comic_template：是否为自定义模板（省略时自动匹配）' })),
         scope: Type.Optional(Type.Union([Type.Literal('full'), Type.Literal('top'), Type.Literal('bottom'), Type.Literal('left'), Type.Literal('right')], { description: 'apply_comic_template：套用区域（默认 full）' })),
@@ -1154,8 +1159,27 @@ export function createLibraryAgentTools(ctx) {
           case 'update_book': { if (!id) throw new Error('更新漫画作品必须提供 id'); const res = await readProject(`/api/comic-books/${encoded}`, { method: 'PUT', body: { ...payload, ...(args.name ? { title: text(args.name).slice(0, 160) } : {}) } }); changed('comic_books'); return { content: jsonText(res), details: res }; }
           case 'delete_book': { if (!id) throw new Error('删除漫画作品必须提供 id'); return pending('delete_comic_book', id, `删除漫画作品「${text(args.name || id).slice(0, 100)}」？`, [text(args.reason), '确认后将从漫画书架移除该作品记录。'].filter(Boolean).join('\n'), { id }); }
           case 'list_assets': return { content: jsonText(await readProject('/api/comic-assets')) };
-          case 'create_asset': { const res = await readProject('/api/comic-assets', { method: 'POST', body: { ...payload, ...(args.name ? { name: text(args.name).slice(0, 120) } : {}) } }); changed('comic_assets'); return { content: jsonText(res), details: res }; }
-          case 'update_asset': { if (!id) throw new Error('更新漫画素材必须提供 id'); const res = await readProject(`/api/comic-assets/${encoded}`, { method: 'PUT', body: { ...payload, ...(args.name ? { name: text(args.name).slice(0, 120) } : {}) } }); changed('comic_assets'); return { content: jsonText(res), details: res }; }
+          case 'create_asset': {
+            const body = {
+              ...payload,
+              ...pickDefined(args, ['aiPromptTags', 'aiDescription', 'tags', 'meta']),
+              ...(args.name ? { name: text(args.name).slice(0, 120) } : {}),
+            };
+            const res = await readProject('/api/comic-assets', { method: 'POST', body });
+            changed('comic_assets');
+            return { content: jsonText(res), details: res };
+          }
+          case 'update_asset': {
+            if (!id) throw new Error('更新漫画素材必须提供 id');
+            const body = {
+              ...payload,
+              ...pickDefined(args, ['aiPromptTags', 'aiDescription', 'tags', 'meta']),
+              ...(args.name ? { name: text(args.name).slice(0, 120) } : {}),
+            };
+            const res = await readProject(`/api/comic-assets/${encoded}`, { method: 'PATCH', body });
+            changed('comic_assets');
+            return { content: jsonText(res), details: res };
+          }
           case 'delete_asset': { if (!id) throw new Error('删除漫画素材必须提供 id'); return pending('delete_comic_asset', id, `删除漫画素材「${text(args.name || id).slice(0, 100)}」？`, [text(args.reason), '确认后将永久删除该自定义漫画素材。'].filter(Boolean).join('\n'), { id }); }
           case 'list_fonts': return { content: jsonText(await readGateway('/api/comic-fonts/status')) };
           case 'download_font': { if (!id) throw new Error('下载内置字体必须提供字体 id'); return { content: jsonText(await readGateway('/api/comic-fonts/download', { method: 'POST', body: { id } })) }; }
@@ -1166,8 +1190,22 @@ export function createLibraryAgentTools(ctx) {
           case 'plan_storyboard': {
             const storyboardInput = {
               ...payload,
-              ...pickDefined(args, ['storyPrompt', 'targetPanelCount', 'width', 'height', 'colorMode', 'dialogueMode', 'castCharacters', 'existingGuidePanels', 'preserveExistingLayout']),
+              ...pickDefined(args, ['storyPrompt', 'targetPanelCount', 'width', 'height', 'colorMode', 'dialogueMode', 'castCharacters', 'existingGuidePanels', 'preserveExistingLayout', 'customAssets']),
             };
+            // 未显式传入 customAssets 时自动读取后端自定义素材库，让分镜 AI 感知已导入素材
+            if (storyboardInput.customAssets === undefined && typeof readProject === 'function') {
+              try {
+                const assetsRes = await readProject('/api/comic-assets');
+                const remoteAssets = Array.isArray(assetsRes?.assets) ? assetsRes.assets : [];
+                if (remoteAssets.length > 0) {
+                  storyboardInput.customAssets = remoteAssets.slice(0, 60).map(item => pickDefined(item, [
+                    'id', 'kind', 'name', 'aiPromptTags', 'aiDescription', 'tags', 'meta',
+                  ]));
+                }
+              } catch {
+                // 离线或测试环境无素材库接口时忽略
+              }
+            }
             return { content: jsonText(await agent.planComicStoryboard(storyboardInput)) };
           }
           case 'canvas_command': {
