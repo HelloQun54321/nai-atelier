@@ -204,6 +204,8 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
     setSelectedAnchorId(next.id);
     if (kind === 'bubble') {
       onSelect({ kind: 'panel-anchor', panelId: panel.id, id: next.id });
+    } else {
+      onSelect({ kind: 'panel', id: panel.id });
     }
   };
 

@@ -563,7 +563,8 @@ export function PromptCombinationComposerDialog({
             <div
               role="tablist"
               aria-label={t('新建类型')}
-              className="grid shrink-0 grid-cols-2 gap-1 rounded-lg border border-gray-200/80 bg-gray-100/80 p-0.5 dark:border-gray-700 dark:bg-gray-950/60"
+              data-segmented-size="sm"
+              className="appearance-segmented segmented-track grid shrink-0 grid-cols-2"
             >
               {([
                 ['fragment', t('片段')],
@@ -582,11 +583,7 @@ export function PromptCombinationComposerDialog({
                     setEntity(key);
                     setError('');
                   }}
-                  className={`mobile-touch rounded-md px-3 py-1 text-xs transition-colors ${
-                    entity === key
-                      ? 'bg-white font-semibold text-indigo-600 shadow-xs dark:bg-gray-800 dark:text-indigo-300'
-                      : 'font-medium text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'
-                  }`}
+                  className="mobile-touch flex h-7 items-center justify-center px-3 text-xs transition-colors"
                 >
                   {label}
                 </button>

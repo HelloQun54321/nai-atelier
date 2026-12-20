@@ -196,17 +196,14 @@ export const Img2ImgBlankCanvasPicker: React.FC<Img2ImgBlankCanvasPickerProps> =
           </label>
         </div>
 
-        <div className="grid grid-cols-3 gap-1 rounded-lg bg-gray-100 p-1 text-xs font-medium dark:bg-gray-800">
+        <div data-segmented-size="sm" className="appearance-segmented segmented-track grid grid-cols-3 text-xs">
           {([['white', '白底'], ['gray', '灰底'], ['transparent', '透明']] as const).map(([key, label]) => (
             <button
               key={key}
               type="button"
+              aria-pressed={bg === key}
               onClick={() => setBg(key)}
-              className={`h-7 rounded-md transition ${
-                bg === key
-                  ? 'bg-white text-indigo-600 shadow-sm dark:bg-gray-700 dark:text-indigo-300'
-                  : 'text-gray-600 hover:text-gray-900 dark:text-gray-300'
-              }`}
+              className="flex h-7 items-center justify-center transition-colors"
             >
               {t(label)}
             </button>

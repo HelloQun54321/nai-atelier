@@ -30,12 +30,12 @@ html[data-theme-details='true'] .font-extrabold { font-weight: min(900, calc(var
 html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :is(button, label, legend, summary, select):where(.text-xs, .text-meta, .text-micro),
 html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :is(.settings-content, .chain-editor-main) :where(.text-xs.font-bold, .text-xs.font-semibold) { font-size: .8125rem; }
 html[data-theme-details='true'] .lucide { stroke-width: var(--nai-icon-stroke, revert-layer); }
-html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) button:where(.rounded, .rounded-md, .rounded-lg, .rounded-xl, .rounded-2xl) { border-radius: var(--workspace-control-radius); }
+html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) button:where(.rounded, .rounded-md, .rounded-lg, .rounded-xl, .rounded-2xl):not(.segmented-track > button):not(.appearance-segmented > button) { border-radius: var(--workspace-control-radius); }
 /* 仅矮工具栏分段（如权重类型）缩小选项圆角并吃满高度；模式／分区 Tab 仍用主题控件圆角，避免被一并压扁。 */
-html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .appearance-segmented.flex.h-8 > button {
-  border-radius: max(0.25rem, calc(var(--workspace-control-radius) * 0.35));
+html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .appearance-segmented.flex:is(.h-7, .h-8) > button {
+  border-radius: max(3px, calc(var(--nai-seg-radius, 0.5rem) - 2px));
 }
-html[data-control-style='filled'] .appearance-segmented.flex.h-8 > button {
+html[data-control-style='filled'] .appearance-segmented.flex:is(.h-7, .h-8) > button {
   height: 100%;
   min-height: 0;
   align-self: stretch;
@@ -61,9 +61,14 @@ html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-ma
 html[data-theme-details='true'][data-theme-material] :is(.appearance-panel, .settings-dialog, .operation-dialog) { border-radius: var(--nai-panel-radius, var(--radius-2xl)); }
 html[data-theme-details='true'][data-theme-material] :is(.appearance-panel, .settings-dialog, .operation-dialog) { box-shadow: 0 12px 40px rgb(0 0 0 / calc(.16 * var(--nai-shadow-strength, 1))), 0 1px 6px rgb(0 0 0 / .05); }
 html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :is(.media-card, .prompt-text-card) { border-radius: var(--workspace-card-radius); }
-html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) [role='tablist'] { border-radius: var(--workspace-control-radius); }
-html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) [role='tablist'] [role='tab'] { border-radius: var(--workspace-control-radius); }
-html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) [role='tab'][aria-selected='true'] { box-shadow: 0 1px 4px rgb(0 0 0 / .12), inset 0 1px 0 rgb(255 255 255 / .2); }
+html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) [role='tablist']:not(.workspace-tabbar):not([data-inline-header='true']):not(.ref-pill-strip):not(.flex-wrap) {
+  --nai-seg-pad: 2px;
+  --nai-seg-radius: min(var(--workspace-control-radius, 0.625rem), 0.75rem);
+  border-radius: var(--nai-seg-radius);
+}
+html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) [role='tablist']:not(.workspace-tabbar):not([data-inline-header='true']):not(.ref-pill-strip):not(.flex-wrap) > [role='tab'] {
+  border-radius: max(3px, calc(var(--nai-seg-radius, min(var(--workspace-control-radius, 0.625rem), 0.75rem)) - var(--nai-seg-pad, 2px)));
+}
 html[data-theme-details='true'] :is(.ui-modal-enter, .ui-sheet-enter) { animation-duration: var(--nai-motion-duration, revert-layer); animation-timing-function: var(--nai-motion-curve, revert-layer); }
 
 /* 导航与操作层用玻璃，内容分组沿用薄透表面，不再堆叠模糊。 */
@@ -506,26 +511,57 @@ html[data-control-style='filled'] .toolbar-search-field:has(> input:focus-visibl
   outline: 3px solid color-mix(in srgb, var(--nai-accent) 35%, transparent);
   outline-offset: 1px;
 }
-html[data-control-style='filled'] :is([role='tablist']:not(.workspace-tabbar):not([data-inline-header='true']), .appearance-segmented) {
-  gap: 2px; padding: 3px; border: 0;
-  border-radius: calc(var(--workspace-control-radius) + 3px);
-  background: color-mix(in srgb, var(--color-gray-400) 16%, transparent);
+html[data-control-style='filled'] :is([role='tablist']:not(.workspace-tabbar):not([data-inline-header='true']):not(.ref-pill-strip):not(.flex-wrap), .appearance-segmented) {
+  --nai-seg-pad: 2px;
+  --nai-seg-radius: min(var(--workspace-control-radius, 0.625rem), 0.75rem);
+  gap: 2px;
+  padding: var(--nai-seg-pad);
+  border: 1px solid color-mix(in srgb, var(--color-gray-900, #111827) 9%, transparent);
+  border-radius: var(--nai-seg-radius);
+  background: color-mix(in srgb, var(--color-gray-900, #111827) 6%, var(--nai-panel-solid-surface, #ffffff));
+  box-shadow: inset 0 1px 2px rgb(15 23 42 / 0.05);
 }
-html[data-control-style='filled'] :is([role='tablist']:not(.workspace-tabbar):not([data-inline-header='true']), .appearance-segmented) > button {
-  border: 0; background: transparent; color: var(--color-gray-500); box-shadow: none;
-  min-height: 0; height: var(--nai-control-height, 34px); font-weight: 500;
-  display: inline-flex; align-items: center; justify-content: center;
+html[data-control-style='filled'].dark :is([role='tablist']:not(.workspace-tabbar):not([data-inline-header='true']):not(.ref-pill-strip):not(.flex-wrap), .appearance-segmented) {
+  border-color: rgb(255 255 255 / 0.09);
+  background: rgb(4 6 12 / 0.5);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.42);
 }
-html[data-control-style='filled'] :is([role='tablist'], .appearance-segmented) > button:is([aria-selected='true'], [aria-pressed='true'], [aria-current]) {
-  color: var(--color-gray-900); background: var(--nai-control-surface);
-  box-shadow: 0 1px 4px rgb(0 0 0 / .14); --tw-ring-shadow: 0 0 #0000;
+html[data-control-style='filled'] :is([role='tablist']:not(.workspace-tabbar):not([data-inline-header='true']):not(.ref-pill-strip):not(.flex-wrap), .appearance-segmented) > button,
+html[data-control-style='filled'] .appearance-segmented > button[data-appearance='control'][data-tone='neutral']:not([aria-selected='true']):not([aria-pressed='true']) {
+  border: 0;
+  background: transparent;
+  background-image: none;
+  color: var(--color-gray-600);
+  box-shadow: none;
+  border-radius: max(3px, calc(var(--nai-seg-radius, min(var(--workspace-control-radius, 0.625rem), 0.75rem)) - var(--nai-seg-pad, 2px)));
+  min-height: 0;
+  height: var(--nai-seg-item-height, 32px);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
-html[data-control-style='filled'].dark :is([role='tablist'], .appearance-segmented) > button:is([aria-selected='true'], [aria-pressed='true'], [aria-current]) { color: var(--color-gray-100); }
-html[data-theme-material='glass'][data-control-style='filled'].dark :is([role='tablist'], .appearance-segmented) > button:not([aria-selected='true']):not([aria-pressed='true']):not([aria-current]) { color: var(--color-gray-300); }
-html[data-theme-material='glass'][data-control-style='filled'] :is([role='tablist'], .appearance-segmented) > button:is([aria-selected='true'], [aria-pressed='true'], [aria-current]) {
-  background-color: var(--nai-control-surface);
-  box-shadow: inset 0 0 0 1px var(--nai-control-border), 0 1px 3px rgb(0 0 0 / .16);
-  font-weight: var(--nai-strong-weight, 600);
+html[data-control-style='filled'] :is([role='tablist']:not(.workspace-tabbar):not([data-inline-header='true']):not(.ref-pill-strip):not(.flex-wrap), .appearance-segmented)[data-segmented-size='sm']:not(.h-7):not(.h-8) > button {
+  height: 28px;
+}
+html[data-control-style='filled'] .appearance-segmented.flex:is(.h-7, .h-8) > button {
+  height: 100%;
+  min-height: 0;
+  align-self: stretch;
+}
+html[data-control-style='filled'].dark :is([role='tablist']:not(.workspace-tabbar):not([data-inline-header='true']):not(.ref-pill-strip):not(.flex-wrap), .appearance-segmented) > button,
+html[data-control-style='filled'].dark .appearance-segmented > button[data-appearance='control'][data-tone='neutral']:not([aria-selected='true']):not([aria-pressed='true']) {
+  color: var(--color-gray-400);
+}
+@media (hover: hover) and (pointer: fine) {
+  html[data-control-style='filled'] :is([role='tablist']:not(.workspace-tabbar):not([data-inline-header='true']):not(.ref-pill-strip):not(.flex-wrap), .appearance-segmented) > button:not([aria-selected='true']):not([aria-pressed='true']):not([aria-current]):not(:disabled):hover {
+    color: var(--color-gray-900);
+    background-color: rgb(15 23 42 / 0.04);
+  }
+  html[data-control-style='filled'].dark :is([role='tablist']:not(.workspace-tabbar):not([data-inline-header='true']):not(.ref-pill-strip):not(.flex-wrap), .appearance-segmented) > button:not([aria-selected='true']):not([aria-pressed='true']):not([aria-current]):not(:disabled):hover {
+    color: var(--color-gray-100);
+    background-color: rgb(255 255 255 / 0.06);
+  }
 }
 html[data-control-style='filled'] :is(.app-sidebar, .settings-navigation) button[aria-current],
 html[data-control-style='filled'] [data-appearance='control'][data-tone='neutral'][data-active='true'] {
@@ -568,9 +604,22 @@ html:root[data-control-style='filled'] [data-appearance='control'][data-tone='ne
   background-color: var(--color-indigo-700) !important;
   color: var(--nai-on-accent-600) !important;
 }
-html[data-control-style='filled'] :is([role='tablist'], .appearance-segmented) > button:is([aria-selected='true'], [aria-pressed='true'], [aria-current]) {
-  background-color: var(--nai-control-surface) !important;
-  color: var(--nai-segment-text) !important;
+html[data-control-style='filled'] :is([role='tablist']:not(.workspace-tabbar):not([data-inline-header='true']):not(.ref-pill-strip):not(.flex-wrap), .appearance-segmented) > button:is([aria-selected='true'], [aria-pressed='true'], [aria-current]) {
+  background-color: #ffffff !important;
+  color: var(--nai-accent-text-700, var(--color-indigo-700)) !important;
+  box-shadow:
+    0 1px 2px rgb(15 23 42 / 0.1),
+    inset 0 0 0 1px color-mix(in srgb, var(--nai-accent, #6366f1) 20%, rgb(15 23 42 / 0.07)) !important;
+  font-weight: var(--nai-strong-weight, 600);
+}
+html[data-control-style='filled'].dark :is([role='tablist']:not(.workspace-tabbar):not([data-inline-header='true']):not(.ref-pill-strip):not(.flex-wrap), .appearance-segmented) > button:is([aria-selected='true'], [aria-pressed='true'], [aria-current]) {
+  background-color: color-mix(in srgb, var(--nai-accent, #6366f1) 24%, color-mix(in srgb, #ffffff 14%, var(--nai-panel-solid-surface, #171b24))) !important;
+  color: #f8fafc !important;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.16),
+    inset 0 0 0 1px color-mix(in srgb, var(--nai-accent, #6366f1) 48%, rgb(255 255 255 / 0.14)),
+    0 1px 3px rgb(0 0 0 / 0.35) !important;
+  font-weight: var(--nai-strong-weight, 600);
 }
 html[data-control-style='filled'] .generation-mode-nav[data-mode-chrome='segmented'] > button[aria-current='page'] {
   background-color: var(--color-indigo-700) !important;
@@ -730,10 +779,11 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
 }
 /* 仅对窄屏或主输入为触控的设备（手机/平板）锁 44px 底线，避免误伤带触屏的 Windows 鼠键电脑。 */
 @media (max-width: 767px), (pointer: coarse) {
-  html[data-control-style='filled'] :is([role='tablist'], .appearance-segmented) > button,
+  html[data-control-style='filled'] :is([role='tablist']:not(.workspace-tabbar):not([data-inline-header='true']):not(.ref-pill-strip):not(.flex-wrap), .appearance-segmented):not([data-segmented-size='sm']) > button,
   html[data-theme-details='true'] [data-appearance='control'],
   html[data-theme-details='true'] :where(input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([data-composite-input='true']), select),
   html[data-theme-details='true'] .composite-input-field { min-height: 44px; }
+  html[data-control-style='filled'] :is([role='tablist'], .appearance-segmented)[data-segmented-size='sm'] > button { min-height: 36px; height: 36px; }
   html[data-theme-details='true'] [data-control-kind='icon'] { width: max(44px, var(--nai-control-height, 40px)); min-width: 44px; }
   html[data-theme-details='true'] .app-sidebar nav button { min-height: 44px; }
 }

@@ -592,7 +592,8 @@ export const CharacterCopyEditorDialog: React.FC<CharacterCopyEditorDialogProps>
                     <div
                       role="group"
                       aria-label={t('用途筛选')}
-                      className="inline-flex shrink-0 items-center rounded-lg border border-gray-200/80 bg-gray-100/80 p-0.5 dark:border-gray-700 dark:bg-gray-950/60"
+                      data-segmented-size="sm"
+                      className="appearance-segmented segmented-track inline-flex shrink-0 items-center"
                     >
                       {([
                         ['all', '全部'],
@@ -606,11 +607,7 @@ export const CharacterCopyEditorDialog: React.FC<CharacterCopyEditorDialogProps>
                             disabled={saving}
                             aria-pressed={active}
                             onClick={() => setPurposeFilter(key)}
-                            className={`mobile-touch rounded-md px-2.5 py-1 text-xs transition-colors ${
-                              active
-                                ? 'bg-white font-semibold text-indigo-600 shadow-xs dark:bg-gray-800 dark:text-indigo-300'
-                                : 'font-medium text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'
-                            }`}
+                            className="mobile-touch flex h-7 items-center justify-center px-2.5 text-xs transition-colors"
                           >
                             {t(label)}
                           </button>

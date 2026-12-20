@@ -2056,22 +2056,18 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
               <>
                 {/* 窄栏第 1 行：权重类型 + 添加 + 增减 + 移除，紧凑单行排布 */}
                 {showWeightControls && <div className="flex flex-wrap items-center gap-1">
-                  <div role="group" aria-label={t("权重类型")} title={t("权重类型")} className="appearance-group appearance-segmented flex h-7 shrink-0 items-stretch gap-0.5 overflow-hidden rounded-md bg-gray-100/90 p-0.5 ring-1 ring-inset ring-gray-200 dark:bg-gray-800/90 dark:ring-gray-700">
+                  <div role="group" aria-label={t("权重类型")} title={t("权重类型")} data-segmented-size="sm" className="appearance-segmented segmented-track flex h-7 shrink-0 items-stretch overflow-hidden">
                     <button
                       type="button"
-                      data-appearance="control"
                       onClick={() => setWeightKind('brace')}
                       aria-pressed={weightKind === 'brace'}
-                      style={{ borderRadius: 'var(--workspace-control-radius, 0.25rem)', height: '100%', minHeight: 0 }}
-                      className={`mobile-touch inline-flex h-full shrink-0 items-center justify-center rounded-sm px-2 text-meta font-bold leading-none transition-colors ${weightKind === 'brace' ? 'bg-white text-[var(--nai-accent)] shadow-xs dark:bg-gray-700' : 'text-gray-500 hover:text-[var(--nai-accent)] dark:text-gray-400'}`}
+                      className="mobile-touch inline-flex h-full shrink-0 items-center justify-center px-2 text-meta leading-none transition-colors"
                     >{t("括号")}</button>
                     <button
                       type="button"
-                      data-appearance="control"
                       onClick={() => setWeightKind('numeric')}
                       aria-pressed={weightKind === 'numeric'}
-                      style={{ borderRadius: 'var(--workspace-control-radius, 0.25rem)', height: '100%', minHeight: 0 }}
-                      className={`mobile-touch inline-flex h-full shrink-0 items-center justify-center rounded-sm px-2 text-meta font-bold leading-none transition-colors ${weightKind === 'numeric' ? 'bg-white text-[var(--nai-accent)] shadow-xs dark:bg-gray-700' : 'text-gray-500 hover:text-[var(--nai-accent)] dark:text-gray-400'}`}
+                      className="mobile-touch inline-flex h-full shrink-0 items-center justify-center px-2 text-meta leading-none transition-colors"
                     >{t("数值")}</button>
                   </div>
                   <button
@@ -2142,22 +2138,18 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
             ) : <>
             {showWeightControls && <>
             <div className="flex shrink-0 items-center gap-1 whitespace-nowrap">
-              <div role="group" aria-label={t("权重类型")} title={t("权重类型")} className="appearance-group appearance-segmented flex h-8 shrink-0 items-stretch gap-0.5 overflow-hidden rounded-md bg-gray-100/90 p-0.5 ring-1 ring-inset ring-gray-200 max-md:h-11 dark:bg-gray-800/90 dark:ring-gray-700">
+              <div role="group" aria-label={t("权重类型")} title={t("权重类型")} data-segmented-size="sm" className="appearance-segmented segmented-track flex h-8 shrink-0 items-stretch overflow-hidden max-md:h-11">
               <button
                 type="button"
-                data-appearance="control"
                 onClick={() => setWeightKind('brace')}
                 aria-pressed={weightKind === 'brace'}
-                style={{ borderRadius: 'var(--workspace-control-radius, 0.25rem)', height: '100%', minHeight: 0 }}
-                className={`mobile-touch inline-flex h-full shrink-0 items-center justify-center rounded-sm px-2.5 text-meta font-bold leading-none transition-colors ${weightKind === 'brace' ? 'bg-white text-[var(--nai-accent)] shadow-xs dark:bg-gray-700' : 'text-gray-500 hover:text-[var(--nai-accent)] dark:text-gray-400'}`}
+                className="mobile-touch inline-flex h-full shrink-0 items-center justify-center px-2.5 text-meta leading-none transition-colors"
               >{t("括号")}</button>
               <button
                 type="button"
-                data-appearance="control"
                 onClick={() => setWeightKind('numeric')}
                 aria-pressed={weightKind === 'numeric'}
-                style={{ borderRadius: 'var(--workspace-control-radius, 0.25rem)', height: '100%', minHeight: 0 }}
-                className={`mobile-touch inline-flex h-full shrink-0 items-center justify-center rounded-sm px-2.5 text-meta font-bold leading-none transition-colors ${weightKind === 'numeric' ? 'bg-white text-[var(--nai-accent)] shadow-xs dark:bg-gray-700' : 'text-gray-500 hover:text-[var(--nai-accent)] dark:text-gray-400'}`}
+                className="mobile-touch inline-flex h-full shrink-0 items-center justify-center px-2.5 text-meta leading-none transition-colors"
               >{t("数值")}</button>
               </div>
               <button

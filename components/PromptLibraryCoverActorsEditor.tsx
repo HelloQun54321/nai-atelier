@@ -266,17 +266,13 @@ const CoverActorPickerModal: React.FC<CoverActorPickerModalProps> = ({ slotLabel
           </header>
 
           <div className="flex flex-none flex-col gap-2.5 border-b border-gray-100 px-4 py-2.5 dark:border-gray-800">
-            <div role="tablist" aria-label={t('角色来源')} className="inline-flex w-full rounded-xl bg-gray-100 p-1 dark:bg-gray-800/80">
+            <div role="tablist" aria-label={t('角色来源')} data-segmented-size="sm" className="appearance-segmented segmented-track inline-flex w-full">
               <button
                 type="button"
                 role="tab"
                 aria-selected={tab === 'fragments'}
                 onClick={() => setTab('fragments')}
-                className={`mobile-touch flex-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  tab === 'fragments'
-                    ? 'bg-white text-indigo-700 shadow-xs dark:bg-gray-900 dark:text-indigo-300'
-                    : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'
-                }`}
+                className="mobile-touch flex h-7 flex-1 items-center justify-center px-3 text-xs transition-colors"
               >
                 {t('人物片段')}
                 {personFragments.length > 0 && (
@@ -288,11 +284,7 @@ const CoverActorPickerModal: React.FC<CoverActorPickerModalProps> = ({ slotLabel
                 role="tab"
                 aria-selected={tab === 'characters'}
                 onClick={() => setTab('characters')}
-                className={`mobile-touch flex-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  tab === 'characters'
-                    ? 'bg-white text-indigo-700 shadow-xs dark:bg-gray-900 dark:text-indigo-300'
-                    : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'
-                }`}
+                className="mobile-touch flex h-7 flex-1 items-center justify-center px-3 text-xs transition-colors"
               >
                 {t('角色库')}
                 {totalCharacterCount > 0 && (

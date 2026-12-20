@@ -8,14 +8,10 @@
 .dark .fp-heat-0 { background-color: color-mix(in srgb, var(--color-gray-600, #4b5563) 35%, transparent); color: var(--color-gray-400, #9ca3af); }
 .dark .fp-heat-1, .dark .fp-heat-2 { color: var(--color-gray-100, #f3f4f6); }
 
-/* 顶栏分段控件：覆写 filled/glass 主题中 .appearance-segmented 的 3px 内边距误伤，保持呼吸感。 */
-.fp-topbar-seg { gap: 4px !important; padding: 3px !important; }
-.fp-topbar-seg > button { padding-inline: 14px !important; gap: 6px !important; }
-.fp-topbar-granularity { gap: 3px !important; padding: 3px !important; }
-.fp-topbar-granularity > button { padding-inline: 12px !important; }
+/* 顶栏分段控件：窄屏略微收紧横向内边距，桌面端直接复用 SegmentedControl 统一样式。 */
 @media (max-width: 639px) {
-  .fp-topbar-seg > button { padding-inline: 10px !important; }
-  .fp-topbar-granularity > button { padding-inline: 9px !important; }
+  .fp-topbar-seg > button { padding-inline: 10px; }
+  .fp-topbar-granularity > button { padding-inline: 9px; }
 }
 
 .fp-display { font-feature-settings: 'tnum' 1, 'lnum' 1; letter-spacing: -0.04em; }

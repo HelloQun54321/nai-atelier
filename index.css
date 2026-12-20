@@ -1206,12 +1206,68 @@ html[data-density='compact'] { --spacing: 0.225rem; --workspace-toolbar-height: 
     min-height: 0;
   }
   .workspace-command-bar [role='tablist']:not(.appearance-popover *) > button {
-    height: calc(var(--workspace-toolbar-control-height, 34px) - 4px);
+    height: calc(var(--workspace-toolbar-control-height, 34px) - 6px);
     min-height: 0;
   }
   .workspace-command-bar .toolbar-search-field {
     min-height: var(--workspace-toolbar-control-height, 34px);
   }
+}
+
+/* 统一分段切换槽：紧贴 2px 内距 + 同心圆角 + 深凹槽配清晰高亮选中态，跨明暗与材质主题一致。 */
+.segmented-track {
+  --nai-seg-pad: 2px;
+  --nai-seg-radius: min(var(--workspace-control-radius, 0.625rem), 0.75rem);
+  padding: var(--nai-seg-pad);
+  gap: 2px;
+  border-radius: var(--nai-seg-radius);
+  border: 1px solid color-mix(in srgb, var(--color-gray-900, #111827) 9%, transparent);
+  background-color: color-mix(in srgb, var(--color-gray-900, #111827) 6%, var(--nai-panel-solid-surface, #ffffff));
+  box-shadow: inset 0 1px 2px rgb(15 23 42 / 0.05);
+}
+.dark .segmented-track {
+  border-color: rgb(255 255 255 / 0.09);
+  background-color: rgb(4 6 12 / 0.5);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.42);
+}
+.segmented-track > button {
+  border: 0;
+  border-radius: max(3px, calc(var(--nai-seg-radius) - var(--nai-seg-pad)));
+  min-height: 0;
+  background-color: transparent;
+  color: var(--color-gray-600);
+  box-shadow: none;
+  font-weight: 500;
+}
+.dark .segmented-track > button {
+  color: var(--color-gray-400);
+}
+@media (hover: hover) and (pointer: fine) {
+  .segmented-track > button:not([aria-selected='true']):not([aria-pressed='true']):not([aria-current]):not(:disabled):hover {
+    color: var(--color-gray-900);
+    background-color: rgb(15 23 42 / 0.04);
+  }
+  .dark .segmented-track > button:not([aria-selected='true']):not([aria-pressed='true']):not([aria-current]):not(:disabled):hover {
+    color: var(--color-gray-100);
+    background-color: rgb(255 255 255 / 0.06);
+  }
+}
+.segmented-track > button:is([aria-selected='true'], [aria-pressed='true'], [aria-current]) {
+  background-color: #ffffff;
+  color: var(--nai-accent-text-700, var(--color-indigo-700));
+  font-weight: 600;
+  box-shadow:
+    0 1px 2px rgb(15 23 42 / 0.1),
+    inset 0 0 0 1px color-mix(in srgb, var(--nai-accent, #6366f1) 20%, rgb(15 23 42 / 0.07));
+}
+.dark .segmented-track > button:is([aria-selected='true'], [aria-pressed='true'], [aria-current]) {
+  background-color: color-mix(in srgb, var(--nai-accent, #6366f1) 24%, color-mix(in srgb, #ffffff 14%, var(--nai-panel-solid-surface, #171b24)));
+  color: #f8fafc;
+  font-weight: 600;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.16),
+    inset 0 0 0 1px color-mix(in srgb, var(--nai-accent, #6366f1) 48%, rgb(255 255 255 / 0.14)),
+    0 1px 3px rgb(0 0 0 / 0.35);
 }
 
 html[data-corners='soft'] {

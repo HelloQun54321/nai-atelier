@@ -356,15 +356,15 @@ export const SegmentedControl = <T extends string = string>({
   <div
     role={mode === 'tabs' ? 'tablist' : 'group'}
     aria-label={ariaLabel}
-    className={`appearance-segmented inline-flex flex-none items-center gap-0.5 rounded-xl border border-gray-200/60 bg-gray-100/90 p-0.5 dark:border-gray-800/80 dark:bg-gray-900/90 ${className}`}
+    data-segmented-size={size}
+    className={`appearance-segmented segmented-track inline-flex flex-none items-center ${className}`}
   >
     {options.map((option, index) => {
       const active = option.value === value;
-      const sizeClass = size === 'sm' ? 'h-8 px-2 text-xs' : 'h-9 px-3 text-xs';
+      const sizeClass = size === 'sm' ? 'h-7 px-2.5 text-xs' : 'h-8 px-3 text-xs';
       return (
         <button
           key={option.value}
-          data-appearance="control"
           type="button"
           role={mode === 'tabs' ? 'tab' : undefined}
           aria-selected={mode === 'tabs' ? active : undefined}
@@ -381,18 +381,14 @@ export const SegmentedControl = <T extends string = string>({
             onChange(options[next].value);
             event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
           } : undefined}
-          className={`appearance-segmented mobile-touch flex items-center justify-center gap-1.5 rounded-lg font-bold transition-colors select-none whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${sizeClass} ${
-            active
-              ? 'bg-white text-indigo-600 shadow-sm dark:bg-gray-800 dark:text-indigo-300'
-              : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
-          }`}
+          className={`flex items-center justify-center gap-1.5 transition-colors select-none whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${sizeClass}`}
         >
           <span>{typeof option.label === 'string' ? t(option.label) : option.label}</span>
           {option.badge !== undefined && option.badge !== null && option.badge !== '' && (
             <span className={`rounded-full px-1.5 py-0.5 text-micro font-semibold leading-none ${
               active
-                ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
-                : 'bg-gray-200/80 text-gray-700 dark:bg-gray-700 dark:text-gray-300'
+                ? 'bg-indigo-50 text-indigo-700 dark:bg-white/15 dark:text-white'
+                : 'bg-gray-200/80 text-gray-700 dark:bg-white/10 dark:text-gray-300'
             }`}>
               {option.badge}
             </span>

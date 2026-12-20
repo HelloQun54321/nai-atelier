@@ -188,7 +188,6 @@ export interface ComicStudioProps {
   notify: (message: string, type?: 'success' | 'error') => void;
   forceEmptySeed?: boolean;
   generationStreamPreview?: boolean;
-  onBack?: () => void;
 }
 
 const readActiveApiKey = (): string => {
@@ -263,7 +262,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   notify,
   forceEmptySeed = false,
   generationStreamPreview = true,
-  onBack,
 }) => {
   useLanguage();
   const confirmAction = useConfirmDialog();
@@ -315,9 +313,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const [activeTool, setActiveTool] = useState<ComicTool>('select');
   const [drawPanelAsOverlay, setDrawPanelAsOverlay] = useState(false);
   const [panelHistoryRequestToken, setPanelHistoryRequestToken] = useState(0);
-  const [selection, setSelection] = useState<ComicSelection>(() => (
-    draft.panels[0] ? { kind: 'panel', id: draft.panels[0].id } : null
-  ));
+  const [selection, setSelection] = useState<ComicSelection>(null);
   const [inspectorTab, setInspectorTab] = useState<ComicInspectorTab>(() => (
     draft.globalBasePrompt.trim() ? 'panel' : 'style'
   ));
@@ -434,7 +430,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       setActiveBookId(targetBook.id);
       if (targetPage) {
         setDraft(targetPage);
-        setSelection(targetPage.panels[0] ? { kind: 'panel', id: targetPage.panels[0].id } : null);
+        setSelection(null);
       }
     });
     return () => { cancelled = true; };
@@ -3818,7 +3814,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     setUndoStack([]);
     setRedoStack([]);
     setInpaintDraft(null);
-    setSelection(page.panels[0] ? { kind: 'panel', id: page.panels[0].id } : null);
+    setSelection(null);
     writeActiveBookPointer(bookId, page.id);
     fitCanvasToViewport(page.width, page.height);
   }, [fitCanvasToViewport]);
@@ -3854,7 +3850,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         setDraft(nextPage);
         saveComicDraft(nextPage);
         writeActiveBookPointer(latest.id, nextPage.id);
-        setSelection(nextPage.panels[0] ? { kind: 'panel', id: nextPage.panels[0].id } : null);
+        setSelection(null);
       }
       notify(t('已加载最新内容'));
     } finally {
@@ -3927,7 +3923,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         setDraft(nextPage);
         saveComicDraft(nextPage);
         writeActiveBookPointer(savedCopy.id, nextPage.id);
-        setSelection(nextPage.panels[0] ? { kind: 'panel', id: nextPage.panels[0].id } : null);
+        setSelection(null);
       }
       notify(t('已另存为副本「{0}」', [savedCopy.title]));
     } finally {
@@ -4193,8 +4189,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     applyDraftChange(cur => ({ ...cur, creationMode }), true);
     setInspectorTab('panel');
     setInpaintDraft(null);
-    setSelection(creationMode === 'manual' && draft.panels[0] ? { kind: 'panel', id: draft.panels[0].id } : null);
-  }, [applyDraftChange, draft.panels]);
+    setSelection(null);
+  }, [applyDraftChange]);
 
   const activeSession = activeSessionRef.current;
   const comicAgentScopeRef = useRef<HTMLDivElement | null>(null);
@@ -4939,7 +4935,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         onRedo={handleRedo}
         onToggleInspector={() => setInspectorOpen(open => !open)}
         onExport={() => void handleExport()}
-        onBack={onBack}
       />
 
       {bookConflict?.bookId === activeBookId && (

@@ -2357,7 +2357,6 @@ const App = () => {
           notify={notify}
           forceEmptySeed={appearancePreferences.forceEmptySeed}
           generationStreamPreview={appearancePreferences.generationStreamPreview}
-          onBack={() => void handleNavigate('playground')}
         /></PromptLibraryRequestEnabledContext.Provider>;
       default:
         return <div>Unknown View</div>;

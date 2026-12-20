@@ -45,8 +45,8 @@ export const AgentConnectionForm: React.FC<{
   const matched = discovered.filter(model => `${model.id} ${model.name || ''}`.toLowerCase().includes(search.toLowerCase()));
   return <div className="min-h-0 flex-1 overflow-y-auto py-3">
     <div className="agent-theme appearance-surface mx-auto max-w-xl rounded-2xl border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-gray-900 md:p-5">
-      {presetEnabled && <div role="tablist" aria-label={t("API 连接方式")} className="mb-4 flex gap-1 rounded-xl bg-gray-100 p-1 dark:bg-gray-800">
-        {(['preset', 'custom'] as const).map(mode => <button key={mode} type="button" role="tab" aria-selected={tab === mode} onClick={() => setTab(mode)} className={tab === mode ? 'appearance-group flex-1 rounded-lg bg-white px-3 py-2 text-sm font-medium text-gray-900 shadow-sm dark:bg-gray-900 dark:text-white' : 'flex-1 rounded-lg px-3 py-2 text-sm text-gray-500 dark:text-gray-400'}>{mode === 'preset' ? t("第三方模型提供商") : t("自定义模型 API")}</button>)}
+      {presetEnabled && <div role="tablist" aria-label={t("API 连接方式")} className="appearance-segmented segmented-track mb-4 flex">
+        {(['preset', 'custom'] as const).map(mode => <button key={mode} type="button" role="tab" aria-selected={tab === mode} onClick={() => setTab(mode)} className="flex h-8 flex-1 items-center justify-center px-3 text-sm transition-colors">{mode === 'preset' ? t("第三方模型提供商") : t("自定义模型 API")}</button>)}
       </div>}
       {presetEnabled && tab === 'preset' ? <div className="space-y-4">
         <label className="block text-sm text-gray-700 dark:text-gray-200">{t("提供商")}

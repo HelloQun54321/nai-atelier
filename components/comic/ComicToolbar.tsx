@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   BookOpen,
   BookmarkPlus,
   ChevronDown,
@@ -73,7 +72,6 @@ interface ComicToolbarProps {
   onRedo: () => void;
   onToggleInspector: () => void;
   onExport: () => void;
-  onBack?: () => void;
 }
 
 const shortModelLabel = (model: ComicV5ModelId): string => {
@@ -110,7 +108,6 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
   onRedo,
   onToggleInspector,
   onExport,
-  onBack,
 }) => {
   useLanguage();
   const [breadcrumbOpen, setBreadcrumbOpen] = useState(false);
@@ -153,17 +150,8 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
 
   return (
     <WorkspaceToolbar scrollable={false}>
-      {/* 左区：返回 + 作品/页面面包屑 + 画幅规格 */}
+      {/* 左区：作品/页面面包屑 + 画幅规格 */}
       <div className="flex min-w-0 items-center gap-1.5">
-        {onBack && (
-          <IconButton
-            tone="ghost"
-            label={t('返回实验室')}
-            onClick={onBack}
-          >
-            <ArrowLeft />
-          </IconButton>
-        )}
         {onTogglePageStrip && !pageStripOpen && (
           <span className="hidden flex-none md:inline-flex">
             <IconButton

@@ -1030,7 +1030,7 @@ export const VibeManager: React.FC<VibeManagerProps> = ({
                     <Clipboard className="h-3.5 w-3.5" aria-hidden="true" />
                     <span className="hidden xl:inline">{busyId === 'paste' ? t('粘贴中…') : t('粘贴')}</span>
                   </button>
-                  <div className="appearance-group appearance-segmented inline-flex h-8.5 shrink-0 items-center overflow-hidden rounded-xl border border-gray-200/90 bg-white/85 dark:border-gray-800 dark:bg-gray-900/75">
+                  <div className="appearance-group inline-flex h-8.5 shrink-0 items-center overflow-hidden rounded-xl border border-gray-200/90 bg-white/85 dark:border-gray-800 dark:bg-gray-900/75">
                     <select
                       data-composite-input="true"
                       aria-label={t('氛围参考导入方式')}

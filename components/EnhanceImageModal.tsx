@@ -252,7 +252,8 @@ export const EnhanceImageModal: React.FC<EnhanceImageModalProps> = ({
                 <div
                   role="group"
                   aria-label={t('放大倍率')}
-                  className="grid grid-cols-2 gap-1 rounded-xl bg-gray-100 p-1 dark:bg-gray-800/90"
+                  data-segmented-size="sm"
+                  className="appearance-segmented segmented-track grid grid-cols-2"
                 >
                   {SCALE_OPTIONS.map(option => {
                     const selected = scale === option;
@@ -263,11 +264,7 @@ export const EnhanceImageModal: React.FC<EnhanceImageModalProps> = ({
                         disabled={isWorking}
                         aria-pressed={selected}
                         onClick={() => setScale(option)}
-                        className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-                          selected
-                            ? 'bg-white text-indigo-600 shadow-xs dark:bg-gray-900 dark:text-indigo-300'
-                            : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
-                        }`}
+                        className="flex h-7 items-center justify-center px-3 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         {option === 1 ? t('1× 原尺寸') : t('1.5× 放大')}
                       </button>
@@ -289,7 +286,7 @@ export const EnhanceImageModal: React.FC<EnhanceImageModalProps> = ({
                 <div
                   role="group"
                   aria-label={t('增强力度')}
-                  className="grid grid-cols-5 gap-1 rounded-xl bg-gray-100 p-1 dark:bg-gray-800/90"
+                  className="appearance-segmented segmented-track grid grid-cols-5"
                 >
                   {ENHANCE_MAGNITUDE_PRESETS.map(preset => {
                     const selected = activePreset?.magnitude === preset.magnitude;
@@ -308,11 +305,7 @@ export const EnhanceImageModal: React.FC<EnhanceImageModalProps> = ({
                           setStrength(preset.strength);
                           setNoise(preset.noise);
                         }}
-                        className={`flex flex-col items-center justify-center rounded-lg px-1 py-1.5 transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-                          selected
-                            ? 'bg-white text-indigo-600 shadow-xs dark:bg-gray-900 dark:text-indigo-300'
-                            : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
-                        }`}
+                        className="flex !h-auto flex-col items-center justify-center px-1 py-1.5 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         <span className="font-mono text-xs font-bold leading-4">{preset.magnitude}</span>
                         <span className="mt-0.5 text-[11px] font-medium leading-3.5">{t(preset.label)}</span>

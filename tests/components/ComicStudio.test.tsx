@@ -81,7 +81,9 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
 
   it('starts at Step 1 style tab for blank pages, steps into panel generation with anchors, and supports left page strip & Delete/Undo', () => {
     renderStudio();
-    // 空白新页先停在步骤 1「画风设定」，按「1 画风 → 2 分镜 → 3 嵌字」三步推进（无独立图层主标签）
+    // 空白新页先停在步骤 1「画风设定」，顶栏无返回实验室按钮，且画布默认不选中任何格
+    expect(screen.queryByRole('button', { name: '返回实验室' })).toBeNull();
+    expect(screen.queryByRole('toolbar', { name: '当前格快捷操作' })).toBeNull();
     expect(screen.getByRole('tab', { name: /^画风/ }).getAttribute('aria-selected')).toBe('true');
     expect(screen.queryByRole('tab', { name: /图层/ })).toBeNull();
     // 左侧作品组漫画页竖向滚动条默认可见，且支持直接新增一页
@@ -350,6 +352,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(screen.getByRole('button', { name: 'AI 整页' }));
     expect(screen.queryByRole('toolbar', { name: '气泡快捷编辑条' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '逐格' }));
+    fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
     const bubbleTextEl = screen.getByText('原地改词成功');
     fireEvent.pointerDown(bubbleTextEl, { button: 0, clientX: 200, clientY: 200 });
     fireEvent.pointerUp(bubbleTextEl);

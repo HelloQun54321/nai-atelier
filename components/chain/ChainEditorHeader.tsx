@@ -363,16 +363,14 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
             </div>
             <div className="space-y-1.5">
                 <span className={TOOLBAR_LABEL_CLASS}>{t('复制格式')}</span>
-                <div className="appearance-segmented grid grid-cols-2 gap-1 rounded-xl border border-gray-200/80 bg-gray-100/80 p-1 dark:border-gray-700/80 dark:bg-gray-800/70">
+                <div data-segmented-size="sm" className="appearance-segmented segmented-track grid grid-cols-2">
                     {([['text', '可读文本'], ['json', 'JSON']] as const).map(([value, label]) => (
                         <button
                             key={value}
                             type="button"
                             aria-pressed={copyPref.format === value}
                             onClick={() => updateCopyPref({ format: value })}
-                            className={`mobile-touch h-8 rounded-lg text-xs font-semibold transition-colors ${copyPref.format === value
-                                ? 'bg-white text-indigo-600 shadow-xs dark:bg-gray-900 dark:text-indigo-300'
-                                : 'text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'}`}
+                            className="mobile-touch flex h-7 items-center justify-center text-xs transition-colors"
                         >
                             {t(label)}
                         </button>

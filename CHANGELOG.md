@@ -1,4 +1,7 @@
 ## 2026-12-20
+- v1.289.69 优化漫画工坊入场体验，并全站重构分段切换控件的槽位贴合度与明暗对比度（`App.tsx`、`components/comic/ComicStudio.tsx`、`components/comic/ComicToolbar.tsx`、`components/comic/ComicInspectorManualPanelTab.tsx`、`components/DesignSystem.tsx`、`components/themeDetails.css`、`index.css` 及全站分段控件）：
+  - **漫画顶栏与默认选态**：移除漫画模式顶栏多余的「返回实验室」箭头按钮；进入漫画模式或切换页面/模式时默认不选中第 1 格，保持画布干净无遮挡，主动点击画格、格号条或新增锚点时再进入选中态。
+  - **全站分段控件统一重构**：修复 `SegmentedControl` 与 `ContentLibraryPage` 将 `.appearance-segmented` 误挂到内层按钮、以及 `data-appearance="control"` 强制撑高和 `filled` 深色模式下外槽比选中态更亮的缺陷；全站统一为 `2px` 贴合内距、同心圆角与紧凑高度，深色采用深凹槽配微透强调色高亮凸起选中态、浅色采用柔和凹槽配纯白凸起选中态，并同步收口提示词库、设置页、增强弹窗、保存风格串、角色/片段/复制弹窗、风格串复制格式、Tag 权重切换等十余处手写分段控件（移除 `VibeManager` 分裂工具组误挂类名）。
 - v1.289.68 全面优化角色库 Tag 提取、名称清洗、变体聚类与单字检索（`scripts/update-tag-dictionary.mjs`、`services/tagDictionary.ts`、`services/characterDisplayName.ts`、`services/characterVariants.ts`、`components/CharacterLibrary.tsx`、`components/CharacterDetailPanel.tsx`、`components/CharacterCopyEditorDialog.tsx`、`locales/messages.json`）：
   - **词库源头与检索升级**：词库构建不再丢弃暂无中文译名的角色与画师（`category IN (1, 4)` 保留英文原名，manifest 升至 v8），构建与前端运行时双端清洗译名中的原始下划线与括号冗余空格（无需重下词库即刻生效）；单字中文角色搜索改为走全量轻量角色清单匹配，不再遗漏非开头命中的单字角色。
   - **名称拆分与变体聚类补强**：拆分干净的角色短名与作品名（完整保留性别、服装、形态等限定词），卡片保持「英文小字 + 干净短名」极简底栏，详情页新增可一键筛选同作品角色的「作品胶囊」，新建副本默认采用干净短名；变体聚类新增安全的「单括号形态/服装变体」（覆盖初音、东方、魔法少女小圆、Hololive 等）与严格护栏下的唯一母体跨作品联动归组，避免不同作品同名角色误合并。

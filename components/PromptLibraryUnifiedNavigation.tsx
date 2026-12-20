@@ -746,7 +746,8 @@ export function PromptLibraryUnifiedNavigation({
     <div
       role="tablist"
       aria-label={t('提示词库分区')}
-      className={`grid shrink-0 grid-cols-2 gap-1 rounded-lg border border-gray-200/70 bg-gray-100/80 p-0.5 dark:border-gray-800 dark:bg-gray-950/60 ${className}`}
+      data-segmented-size="sm"
+      className={`appearance-segmented segmented-track grid shrink-0 grid-cols-2 ${className}`}
     >
       {([
         ['items', t('片段')],
@@ -769,11 +770,7 @@ export function PromptLibraryUnifiedNavigation({
                 event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[nextKey === 'items' ? 0 : 1]?.focus();
               }
             }}
-            className={`mobile-touch flex h-8 items-center justify-center rounded-md px-2 text-xs transition-colors select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
-              active
-                ? 'bg-white font-semibold text-indigo-600 shadow-xs dark:bg-gray-800 dark:text-indigo-300'
-                : 'font-medium text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'
-            }`}
+            className="mobile-touch flex h-7 items-center justify-center px-2 text-xs transition-colors select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
           >
             <span className="truncate">{label}</span>
           </button>

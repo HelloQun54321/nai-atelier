@@ -128,7 +128,7 @@ export function PromptLibraryDuplicatesDialog({
         <header className="flex shrink-0 items-center gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-800">
           <ScanSearch className="h-5 w-5 text-indigo-500" />
           <h2 className="min-w-0 flex-1 truncate font-semibold">{t('查找重复项')}</h2>
-          <div className="flex shrink-0 items-center gap-1 rounded-lg border border-gray-200/80 bg-gray-100/80 p-0.5 dark:border-gray-700 dark:bg-gray-950/60">
+          <div data-segmented-size="sm" className="appearance-segmented segmented-track flex shrink-0 items-center">
             {([
               ['all', t('全部')],
               ['items', t('片段')],
@@ -138,12 +138,9 @@ export function PromptLibraryDuplicatesDialog({
                 key={value}
                 type="button"
                 disabled={busy}
+                aria-pressed={scope === value}
                 onClick={() => setScope(value)}
-                className={`mobile-touch rounded-md px-2.5 py-1 text-xs transition-colors ${
-                  scope === value
-                    ? 'bg-white font-semibold text-indigo-600 shadow-xs dark:bg-gray-800 dark:text-indigo-300'
-                    : 'font-medium text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'
-                }`}
+                className="mobile-touch flex h-7 items-center justify-center px-2.5 text-xs transition-colors"
               >
                 {label}
               </button>
@@ -501,7 +498,7 @@ export function PromptLibraryPackageDialog({
         <header className="flex shrink-0 items-center gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-800">
           <Package className="h-5 w-5 text-indigo-500" />
           <h2 className="min-w-0 flex-1 truncate font-semibold">{t('导入 / 导出提示词包')}</h2>
-          <div className="grid shrink-0 grid-cols-2 gap-1 rounded-lg border border-gray-200/80 bg-gray-100/80 p-0.5 dark:border-gray-700 dark:bg-gray-950/60">
+          <div data-segmented-size="sm" className="appearance-segmented segmented-track grid shrink-0 grid-cols-2">
             {([
               ['export', t('导出')],
               ['import', t('导入')],
@@ -510,12 +507,9 @@ export function PromptLibraryPackageDialog({
                 key={key}
                 type="button"
                 disabled={busy}
+                aria-pressed={tab === key}
                 onClick={() => { setTab(key); setError(''); }}
-                className={`mobile-touch rounded-md px-3 py-1 text-xs transition-colors ${
-                  tab === key
-                    ? 'bg-white font-semibold text-indigo-600 shadow-xs dark:bg-gray-800 dark:text-indigo-300'
-                    : 'font-medium text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'
-                }`}
+                className="mobile-touch flex h-7 items-center justify-center px-3 text-xs transition-colors"
               >
                 {label}
               </button>

@@ -135,13 +135,13 @@ export const LabSaveToStyleDialog: React.FC<LabSaveToStyleDialogProps> = ({
           className="appearance-panel flex max-h-[86dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-700 dark:bg-gray-900"
         >
           <div className="flex items-center justify-between gap-3 border-b border-gray-200 px-4 py-3 dark:border-gray-800">
-            <div className="inline-flex rounded-xl bg-gray-100 p-0.5 dark:bg-gray-800/90" role="tablist" aria-label={t('保存方式')}>
+            <div data-segmented-size="sm" className="appearance-segmented segmented-track inline-flex" role="tablist" aria-label={t('保存方式')}>
               <button
                 type="button"
                 role="tab"
                 aria-selected={mode === 'create'}
                 onClick={() => setMode('create')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${mode === 'create' ? 'bg-white text-indigo-600 shadow-xs dark:bg-gray-900 dark:text-indigo-300' : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'}`}
+                className="inline-flex h-7 items-center gap-1.5 px-3 text-xs transition-colors"
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{t('存为新风格串')}</span>
@@ -151,7 +151,7 @@ export const LabSaveToStyleDialog: React.FC<LabSaveToStyleDialogProps> = ({
                 role="tab"
                 aria-selected={mode === 'merge'}
                 onClick={() => setMode('merge')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${mode === 'merge' ? 'bg-white text-indigo-600 shadow-xs dark:bg-gray-900 dark:text-indigo-300' : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'}`}
+                className="inline-flex h-7 items-center gap-1.5 px-3 text-xs transition-colors"
               >
                 <Layers className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{t('归入已有风格串')}</span>

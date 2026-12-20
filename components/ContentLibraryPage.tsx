@@ -231,7 +231,7 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
   return <div className="content-library workspace-canvas flex min-h-0 flex-1 flex-col overflow-hidden bg-gray-50 dark:bg-gray-900">
     <WorkspaceChrome>
       <WorkspaceToolbar scrollable={false} className={`content-library-toolbar ${browse ? '!flex-nowrap !gap-2' : ''}`}>
-        {!browse && <div role="tablist" aria-label={t('提示词库分区')} className="appearance-segmented flex h-11 shrink-0 gap-1 rounded-xl border border-gray-200 bg-gray-100/80 p-0.5 dark:border-gray-800 dark:bg-gray-900/80 md:h-10">
+        {!browse && <div role="tablist" aria-label={t('提示词库分区')} className="appearance-segmented segmented-track flex shrink-0 items-center">
           {SECTIONS.map(([key, label], index) => <button key={key} id={`${id}-${key}-tab`} aria-controls={`${id}-${key}-panel`} type="button" role="tab" aria-selected={section === key} tabIndex={section === key ? 0 : -1}
             onClick={() => onSectionChange(key)}
             onKeyDown={event => {
@@ -243,7 +243,7 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
               onSectionChange(SECTIONS[next][0]);
               event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
             }}
-            className={`appearance-segmented min-w-20 whitespace-nowrap rounded-lg px-4 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-indigo-500 ${section === key ? 'bg-white text-indigo-600 shadow-sm dark:bg-gray-800 dark:text-indigo-300' : 'text-gray-500 dark:text-gray-400'}`}>
+            className="h-8 min-w-20 whitespace-nowrap px-4 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-indigo-500">
             {t(label)}
           </button>)}
         </div>}
