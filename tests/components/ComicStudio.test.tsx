@@ -86,9 +86,9 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.queryByRole('tab', { name: /图层/ })).toBeNull();
     // 左侧作品组漫画页竖向滚动条默认可见，且支持直接新增一页
     const pageStrip = screen.getByLabelText('作品组漫画列表');
-    expect(within(pageStrip).getByText('P01')).toBeTruthy();
-    fireEvent.click(within(pageStrip).getByRole('button', { name: /新建一页/ }));
-    expect(within(pageStrip).getByText('P02')).toBeTruthy();
+    expect(within(pageStrip).getByText('01')).toBeTruthy();
+    fireEvent.click(within(pageStrip).getByRole('button', { name: /新建页/ }));
+    expect(within(pageStrip).getByText('02')).toBeTruthy();
 
     // Tab 1「全页公共负面词（选填）」默认折叠；通过底部下一步按钮推进到「分镜生图」
     expect(screen.getByRole('button', { name: /^负面词/ }).getAttribute('aria-expanded')).toBe('false');
@@ -139,7 +139,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     // 从画布底部悬浮胶囊的「··· 更多画布工具」里打开画笔，顶栏动态属性条实时显示粗细且不切换右侧标签
     fireEvent.click(screen.getByRole('button', { name: '更多画布工具' }));
     fireEvent.click(screen.getByRole('menuitem', { name: '画笔' }));
-    expect(screen.getByText('粗细')).toBeTruthy();
+    expect(screen.getAllByLabelText('粗细').length).toBeGreaterThan(0);
     expect(screen.getByRole('tab', { name: /^画风/ }).getAttribute('aria-selected')).toBe('true');
 
     // 单键快捷键依然支持抓手平移与格内移图工具，并在画布光标态体现当前工具
@@ -241,7 +241,8 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     renderStudio();
 
     // 点击顶栏书架按钮打开两级漫画书架（默认自带「速写单页集」）
-    fireEvent.click(screen.getByRole('button', { name: '打开漫画书架' }));
+    fireEvent.click(screen.getByRole('button', { name: '切换页面与作品' }));
+    fireEvent.click(screen.getByRole('button', { name: /打开书架/ }));
     expect(screen.getByRole('dialog', { name: '漫画书架与整话阅读' })).toBeTruthy();
     expect(screen.getAllByText('速写单页集').length).toBeGreaterThan(0);
 
@@ -253,7 +254,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /新增一页/ }));
     expect(within(screen.getByRole('dialog', { name: '漫画书架与整话阅读' })).getByText(/^P?02$/)).toBeTruthy();
-    expect(within(screen.getByLabelText('作品组漫画列表')).getByText('P02')).toBeTruthy();
+    expect(within(screen.getByLabelText('作品组漫画列表')).getByText('02')).toBeTruthy();
 
     // 切换进入整话连续阅读视图并切回书架，同时验证可编辑工程导入/导出入口存在
     expect(screen.getByRole('button', { name: /导出工程/ })).toBeTruthy();

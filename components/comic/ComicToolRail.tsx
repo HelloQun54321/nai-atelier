@@ -40,13 +40,13 @@ const PRIMARY_TOOLS: ToolDef[] = [
   { id: 'select', label: '选择与移动', shortLabel: '选择', shortcut: 'V', tip: '选择与移动 (V)：选格、拖移、调斜角、双击改字', icon: MousePointer2 },
   { id: 'draw-panel', label: '自由拉框', shortLabel: '加格', shortcut: 'R', tip: '自由拉框 (R)：在画布拖出新的分镜格', icon: SquarePlus },
   { id: 'slice', label: '两点一刀切分', shortLabel: '切格', shortcut: 'C', tip: '两点一刀切分 (C)：拖线切分划过的画格（Shift 锁 45°）', icon: Scissors },
-  { id: 'bubble', label: '添加气泡', shortLabel: '气泡', shortcut: 'B', tip: '添加气泡 (B)：在顶栏选框形后点击画布放置', icon: MessageCircle },
+  { id: 'bubble', label: '添加气泡', shortLabel: '气泡', shortcut: 'B', tip: '添加气泡 (B)：在工具选项条选框形后点击画布放置', icon: MessageCircle },
   { id: 'text', label: '添加文字', shortLabel: '文字', shortcut: 'T', tip: '添加文字 (T)：点击画布放置拟声词或效果字', icon: Type },
 ];
 
 const SECONDARY_TOOLS: ToolDef[] = [
   { id: 'frame-image', label: '格内移图', shortLabel: '移图', shortcut: 'M', tip: '格内移图 (M)：直接拖拽调整画格内成图的构图位置', icon: Move },
-  { id: 'sticker', label: '添加贴纸', shortLabel: '贴纸', shortcut: 'S', tip: '添加贴纸 (S)：在顶栏选样式后点击画布放置', icon: Sticker },
+  { id: 'sticker', label: '添加贴纸', shortLabel: '贴纸', shortcut: 'S', tip: '添加贴纸 (S)：在工具选项条选样式后点击画布放置', icon: Sticker },
   { id: 'brush', label: '画笔', shortLabel: '画笔', shortcut: 'P', tip: '画笔 (P)：在独立手绘层作画（不伤分镜画面）', icon: Brush },
   { id: 'eraser', label: '橡皮擦', shortLabel: '橡皮', shortcut: 'E', tip: '橡皮擦 (E)：擦除独立手绘层笔迹', icon: Eraser },
   { id: 'hand', label: '抓手平移', shortLabel: '抓手', shortcut: 'H', tip: '抓手平移 (H)：左键直接拖动画布视野（日常也可空格拖拽）', icon: Hand },
@@ -96,7 +96,7 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
       ref={wrapRef}
       role="toolbar"
       aria-label={t('漫画画布工具')}
-      className="pointer-events-auto relative inline-flex items-center gap-0.5 rounded-full border border-gray-200/90 bg-white/95 p-1 shadow-md backdrop-blur-md dark:border-gray-800 dark:bg-gray-900/95"
+      className="appearance-panel pointer-events-auto relative inline-flex flex-none items-center gap-0.5 whitespace-nowrap rounded-2xl border border-gray-200 bg-white/95 p-1 shadow-lg dark:border-gray-800 dark:bg-gray-900/95"
     >
       {PRIMARY_TOOLS.map(item => {
         const Icon = item.icon;
@@ -112,15 +112,15 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
               onSelectTool(item.id);
               setMoreOpen(false);
             }}
-            className={`inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${active ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-transparent text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white'}`}
+            className={`inline-flex h-9 w-9 flex-none items-center justify-center whitespace-nowrap rounded-xl text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 @[46rem]:w-auto @[46rem]:gap-1.5 @[46rem]:px-3 ${active ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white'}`}
           >
-            <Icon className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
-            <span className="hidden sm:inline">{t(item.shortLabel)}</span>
+            <Icon className="h-4 w-4 flex-none" aria-hidden="true" />
+            <span className="hidden whitespace-nowrap @[46rem]:inline">{t(item.shortLabel)}</span>
           </button>
         );
       })}
 
-      <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-gray-200 dark:bg-gray-700" />
+      <span aria-hidden="true" className="mx-1 h-5 w-px flex-none self-center bg-gray-200 dark:bg-gray-700" />
 
       <button
         type="button"
@@ -129,12 +129,12 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
         aria-expanded={moreOpen}
         title={t('更多工具（移图、贴纸、画笔、图层与叠加图片）')}
         onClick={() => setMoreOpen(open => !open)}
-        className={`inline-flex h-8 items-center gap-1 rounded-full border px-2 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${activeSecondary || moreOpen || layersDrawerOpen ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-transparent text-gray-500 hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100'}`}
+        className={`inline-flex h-9 w-9 flex-none items-center justify-center whitespace-nowrap rounded-xl text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${activeSecondary ? '@[46rem]:w-auto @[46rem]:gap-1.5 @[46rem]:px-2.5' : ''} ${activeSecondary || moreOpen || layersDrawerOpen ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'text-gray-500 hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100'}`}
       >
         {activeSecondary ? (
           <>
-            <activeSecondary.icon className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
-            <span className="hidden sm:inline">{t(activeSecondary.shortLabel)}</span>
+            <activeSecondary.icon className="h-4 w-4 flex-none" aria-hidden="true" />
+            <span className="hidden whitespace-nowrap @[46rem]:inline">{t(activeSecondary.shortLabel)}</span>
           </>
         ) : (
           <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
@@ -163,11 +163,11 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
                     onSelectTool(item.id);
                     setMoreOpen(false);
                   }}
-                  className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-left font-medium transition ${active ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-transparent text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800'}`}
+                  className={`flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-left font-medium transition-colors ${active ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800'}`}
                 >
                   <Icon className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate">{t(item.shortLabel)}</span>
-                  <span className={`font-mono text-micro ${active ? 'text-indigo-600/75 dark:text-indigo-300/75' : 'text-gray-400'}`}>{item.shortcut}</span>
+                  <span className={`text-micro tabular-nums ${active ? 'text-indigo-600/75 dark:text-indigo-300/75' : 'text-gray-400'}`}>{item.shortcut}</span>
                 </button>
               );
             })}
@@ -198,11 +198,11 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
                   onToggleLayersDrawer();
                   setMoreOpen(false);
                 }}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-meta font-semibold transition ${layersDrawerOpen ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-gray-50 text-gray-700 hover:border-indigo-300 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200'}`}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-meta font-semibold transition-colors ${layersDrawerOpen ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-gray-50 text-gray-700 hover:border-indigo-300 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200'}`}
               >
                 <Layers className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{t('图层与叠图')}</span>
-                <span className="rounded-full bg-gray-200/90 px-1 text-micro text-gray-600 dark:bg-gray-700 dark:text-gray-300">{layerCount}</span>
+                <span className="rounded-full bg-gray-200/90 px-1.5 text-micro tabular-nums text-gray-600 dark:bg-gray-700 dark:text-gray-300">{layerCount}</span>
               </button>
             )}
           </div>

@@ -169,10 +169,12 @@ import { ComicAiConfigModal } from './ComicAiConfigModal';
 import { ComicBookshelfModal } from './ComicBookshelfModal';
 import { ComicInsertPageModal, type ComicInsertedPageEntry } from './ComicInsertPageModal';
 import { ComicCanvas } from './ComicCanvas';
+import { ComicCanvasZoomBar } from './ComicCanvasZoomBar';
 import { ComicInspector, type ComicInspectorTab } from './ComicInspector';
 import type { ComicCustomAssetMetadataPatch } from './ComicInspectorAssetLibrary';
 import { ComicLayersPanel } from './ComicLayersPanel';
 import { ComicPageStrip } from './ComicPageStrip';
+import { ComicToolOptionsBar } from './ComicToolOptionsBar';
 import { ComicToolRail } from './ComicToolRail';
 import { ComicToolbar } from './ComicToolbar';
 
@@ -647,20 +649,52 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     setSessionTick(tick => tick + 1);
   }), []);
 
-  // 自动计算更舒展的画布初始缩放（底部预留 88px 避开悬浮缩放胶囊，让漫画纸底边完整清爽呈现）
+  const userZoomedManuallyRef = useRef(false);
+
+  // 自动计算更舒展的画布初始缩放（配合画布 pt-6/pb-20 预留底部工具条与缩放条空间，保证纸张底边完整露出）
   const fitCanvasToViewport = useCallback((targetW = draft.width, targetH = draft.height) => {
     const host = canvasWrapRef.current;
     if (!host) return;
     const availW = Math.max(240, host.clientWidth - 48);
-    const availH = Math.max(240, host.clientHeight - 88);
+    const availH = Math.max(240, host.clientHeight - 116);
     const ratio = Math.min(availW / targetW, availH / targetH, 1.25);
     setZoom(Math.max(0.25, Math.round(ratio * 100) / 100));
   }, [draft.width, draft.height]);
 
+  const handleManualZoomChange = useCallback((nextZoom: number) => {
+    userZoomedManuallyRef.current = true;
+    setZoom(nextZoom);
+  }, []);
+
+  const handleZoomFit = useCallback(() => {
+    userZoomedManuallyRef.current = false;
+    fitCanvasToViewport();
+  }, [fitCanvasToViewport]);
+
   useEffect(() => {
+    if (userZoomedManuallyRef.current) return;
     const frame = window.requestAnimationFrame(() => fitCanvasToViewport());
     return () => window.cancelAnimationFrame(frame);
   }, [fitCanvasToViewport, inspectorOpen]);
+
+  useEffect(() => {
+    const host = canvasWrapRef.current;
+    if (!host || typeof ResizeObserver === 'undefined') return;
+    let rafId: number | null = null;
+    const observer = new ResizeObserver(() => {
+      if (userZoomedManuallyRef.current) return;
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        if (!userZoomedManuallyRef.current) fitCanvasToViewport();
+      });
+    });
+    observer.observe(host);
+    return () => {
+      observer.disconnect();
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [fitCanvasToViewport]);
 
   const applyDraftChange = useCallback((updater: (current: ComicPageDraft) => ComicPageDraft, commit = true) => {
     dirtyBeforeServerLoadRef.current = true;
@@ -4863,20 +4897,11 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     <div ref={comicAgentScopeRef} className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-transparent">
       <ComicToolbar
         draft={draft}
+        book={activeBook}
         bookTitle={activeBook?.title}
+        activePageId={draft.id}
         pageIndex={activePageIndex}
         pageTotal={activeBook?.pages.length || 1}
-        activeTool={activeTool}
-        drawPanelAsOverlay={drawPanelAsOverlay}
-        activePanel={selectedPanelForCost}
-        brushColor={brushColor}
-        brushSize={brushSize}
-        brushOpacity={brushOpacity}
-        defaultStickerKind={defaultStickerKind}
-        defaultBubbleShape={defaultBubbleShape}
-        defaultCustomBubbleAssetId={defaultCustomBubbleAssetId}
-        customBubbleAssets={customAssets.filter(a => a.kind === 'bubble')}
-        defaultBubbleWritingMode={defaultBubbleWritingMode}
         canUndo={undoStack.length > 0}
         canRedo={redoStack.length > 0}
         exporting={exporting}
@@ -4884,6 +4909,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         inspectorOpen={inspectorOpen}
         onTogglePageStrip={() => setPageStripOpen(open => !open)}
         onOpenBookshelf={() => setBookshelfOpen(true)}
+        onSelectPage={handleSelectPage}
         onChangeTitle={title => applyDraftChange(cur => ({ ...cur, title }), false)}
         onSelectPaperPreset={handleSelectPaperPreset}
         onSetCustomPaperSize={handleSetCustomPaperSize}
@@ -4892,33 +4918,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         onSaveCustomTemplate={handleSaveCustomTemplate}
         onApplyCustomTemplate={(tplId, scope) => void handleApplyCustomTemplate(tplId, scope)}
         onDeleteCustomTemplate={handleDeleteCustomTemplate}
-        onChangeDrawPanelAsOverlay={setDrawPanelAsOverlay}
-        onUpdatePageSettings={patch => applyDraftChange(cur => ({ ...cur, ...patch }), true)}
-        onChangeBrush={patch => {
-          if (patch.color !== undefined) setBrushColor(patch.color);
-          if (patch.size !== undefined) setBrushSize(patch.size);
-          if (patch.opacity !== undefined) setBrushOpacity(patch.opacity);
-        }}
-        onClearStrokes={handleClearActiveDrawingLayer}
-        onChangeDefaultStickerKind={setDefaultStickerKind}
-        onChangeDefaultBubbleStyle={patch => {
-          if (patch.shape !== undefined) {
-            setDefaultBubbleShape(patch.shape);
-            setDefaultCustomBubbleAssetId(null);
-          }
-          if (patch.customAssetId !== undefined) {
-            setDefaultCustomBubbleAssetId(patch.customAssetId);
-          }
-          if (patch.writingMode !== undefined) setDefaultBubbleWritingMode(patch.writingMode);
-        }}
-        onUpdateActivePanelImage={patch => {
-          if (!selectedPanelForCost) return;
-          handleUpdatePanel(selectedPanelForCost.id, p => {
-            if (!p.image) return p;
-            if (patch.reset) return { ...p, image: { ...p.image, offsetX: 0, offsetY: 0, scale: 1 } };
-            return { ...p, image: { ...p.image, ...(patch.scale !== undefined ? { scale: patch.scale } : {}) } };
-          }, Boolean(patch.reset));
-        }}
         onUndo={handleUndo}
         onRedo={handleRedo}
         onToggleInspector={() => setInspectorOpen(open => !open)}
@@ -5005,7 +5004,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             e.preventDefault();
             void handleImportImageLayer(files);
           }}
-          className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+          className="@container relative flex min-h-0 flex-1 flex-col overflow-hidden"
         >
           <ComicCanvas
             draft={draft}
@@ -5034,8 +5033,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             }}
             onToggleLayersDrawer={() => setLayersDrawerOpen(open => !open)}
             onSelect={handleSelectWithTab}
-            onZoomChange={setZoom}
-            onZoomFit={() => fitCanvasToViewport()}
+            onZoomChange={handleManualZoomChange}
+            onZoomFit={handleZoomFit}
             onToggleSnap={() => applyDraftChange(cur => ({ ...cur, snapEnabled: !cur.snapEnabled }), true)}
             onUpdatePanel={handleUpdatePanel}
             onTogglePanelOverlay={handleTogglePanelOverlay}
@@ -5127,20 +5126,71 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             onUpdateImageLayer={handleUpdateImageLayer}
           />
 
-          {/* 底部悬浮轻工具胶囊（仅常驻 5 个高频工具，低频工具与图层叠加收入「···」菜单；中屏靠左避让右下角缩放条，宽屏居中） */}
-          <div className="pointer-events-none absolute bottom-3 left-3 z-20 flex xl:inset-x-0 xl:left-auto xl:justify-center xl:px-3">
-            <ComicToolRail
+          {/* 底部悬浮操作区：上方按需工具选项条，下方工具条 + 缩放条并排居中 */}
+          <div className="pointer-events-none absolute inset-x-3 bottom-3 z-20 flex flex-col items-center gap-2">
+            <ComicToolOptionsBar
               activeTool={activeTool}
-              foregroundColor={brushColor}
-              layerCount={draft.layerStack?.length ?? 2}
-              layersDrawerOpen={layersDrawerOpen}
-              onSelectTool={tool => {
-                if (tool === 'draw-panel') setDrawPanelAsOverlay(false);
-                setActiveTool(tool);
+              draft={draft}
+              drawPanelAsOverlay={drawPanelAsOverlay}
+              activePanel={selectedPanelForCost}
+              brushColor={brushColor}
+              brushSize={brushSize}
+              brushOpacity={brushOpacity}
+              defaultStickerKind={defaultStickerKind}
+              defaultBubbleShape={defaultBubbleShape}
+              defaultCustomBubbleAssetId={defaultCustomBubbleAssetId}
+              customBubbleAssets={customAssets.filter(a => a.kind === 'bubble')}
+              defaultBubbleWritingMode={defaultBubbleWritingMode}
+              onChangeDrawPanelAsOverlay={setDrawPanelAsOverlay}
+              onUpdatePageSettings={patch => applyDraftChange(cur => ({ ...cur, ...patch }), true)}
+              onChangeBrush={patch => {
+                if (patch.color !== undefined) setBrushColor(patch.color);
+                if (patch.size !== undefined) setBrushSize(patch.size);
+                if (patch.opacity !== undefined) setBrushOpacity(patch.opacity);
               }}
-              onChangeForegroundColor={setBrushColor}
-              onToggleLayersDrawer={() => setLayersDrawerOpen(open => !open)}
+              onClearStrokes={handleClearActiveDrawingLayer}
+              onChangeDefaultStickerKind={setDefaultStickerKind}
+              onChangeDefaultBubbleStyle={patch => {
+                if (patch.shape !== undefined) {
+                  setDefaultBubbleShape(patch.shape);
+                  setDefaultCustomBubbleAssetId(null);
+                }
+                if (patch.customAssetId !== undefined) {
+                  setDefaultCustomBubbleAssetId(patch.customAssetId);
+                }
+                if (patch.writingMode !== undefined) setDefaultBubbleWritingMode(patch.writingMode);
+              }}
+              onUpdateActivePanelImage={patch => {
+                if (!selectedPanelForCost) return;
+                handleUpdatePanel(selectedPanelForCost.id, p => {
+                  if (!p.image) return p;
+                  if (patch.reset) return { ...p, image: { ...p.image, offsetX: 0, offsetY: 0, scale: 1 } };
+                  return { ...p, image: { ...p.image, ...(patch.scale !== undefined ? { scale: patch.scale } : {}) } };
+                }, Boolean(patch.reset));
+              }}
             />
+            <div className="flex max-w-full items-end gap-2">
+              <ComicToolRail
+                activeTool={activeTool}
+                foregroundColor={brushColor}
+                layerCount={draft.layerStack?.length ?? 2}
+                layersDrawerOpen={layersDrawerOpen}
+                onSelectTool={tool => {
+                  if (tool === 'draw-panel') setDrawPanelAsOverlay(false);
+                  setActiveTool(tool);
+                }}
+                onChangeForegroundColor={setBrushColor}
+                onToggleLayersDrawer={() => setLayersDrawerOpen(open => !open)}
+              />
+              <ComicCanvasZoomBar
+                snapEnabled={draft.snapEnabled}
+                zoom={zoom}
+                className="pointer-events-auto"
+                onToggleSnap={() => applyDraftChange(cur => ({ ...cur, snapEnabled: !cur.snapEnabled }), true)}
+                onZoomChange={handleManualZoomChange}
+                onZoomFit={handleZoomFit}
+              />
+            </div>
           </div>
 
           {/* 低频「图层与叠加图片」按需浮层：不再占用右侧主标签 */}
@@ -5195,7 +5245,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
               onClick={() => setInspectorOpen(false)}
               className="fixed inset-0 z-30 bg-black/35 backdrop-blur-[1px] md:hidden"
             />
-            <div className="fixed inset-x-0 bottom-0 z-40 flex h-[74dvh] flex-col overflow-hidden rounded-t-2xl border-t border-gray-200 shadow-2xl dark:border-gray-800 md:static md:z-auto md:h-full md:w-[356px] md:flex-none md:rounded-none md:border-t-0 md:shadow-none lg:w-[388px] xl:w-[404px]">
+            <div className="fixed inset-x-0 bottom-0 z-40 flex h-[74dvh] flex-col overflow-hidden rounded-t-2xl border-t border-gray-200 shadow-2xl dark:border-gray-800 md:static md:z-auto md:h-full md:w-[340px] md:flex-none md:rounded-none md:border-t-0 md:shadow-none lg:w-[360px] 2xl:w-[400px]">
               <div className="appearance-panel flex flex-none items-center justify-between border-b border-gray-200/80 px-3.5 py-2 md:hidden dark:border-gray-800/80">
                 <span className="text-xs font-bold text-gray-800 dark:text-gray-100">{t('漫画属性与生图')}</span>
                 <CloseButton

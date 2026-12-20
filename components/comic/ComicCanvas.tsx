@@ -55,7 +55,6 @@ import type {
 } from '../../services/comic/comicTypes';
 import { blendModeToCss, DrawingLayerCanvas, renderStickerSvg } from './ComicCanvasArtwork';
 import { ComicBubbleFloatingBar, ComicPanelFloatingBar } from './ComicCanvasFloatingToolbars';
-import { ComicCanvasZoomBar } from './ComicCanvasZoomBar';
 import { ComicCanvasContextMenu } from './ComicCanvasContextMenu';
 
 interface ComicCanvasProps {
@@ -203,7 +202,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   onSelect,
   onZoomChange,
   onZoomFit,
-  onToggleSnap,
+  onToggleSnap: _onToggleSnap,
   onUpdatePanel,
   onTogglePanelOverlay,
   onTogglePanelBorderless,
@@ -3427,14 +3426,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
           </div>
         </div>
       </div>
-
-      <ComicCanvasZoomBar
-        snapEnabled={draft.snapEnabled}
-        zoom={zoom}
-        onToggleSnap={onToggleSnap}
-        onZoomChange={onZoomChange}
-        onZoomFit={onZoomFit}
-      />
 
       {/* 隐藏的单格直接上传图片选择器（右键菜单与格上快捷条共用） */}
       <input

@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  BookOpen,
   Copy,
   ImagePlus,
   Maximize2,
@@ -11,8 +10,6 @@ import {
 import { t, useLanguage } from '../../services/i18n';
 import type { ComicBook } from '../../services/comic/comicBookshelf';
 import type { ComicPageDraft } from '../../services/comic/comicTypes';
-import { ImageCardActions } from '../ImageCardActions';
-import { IMAGE_CARD_ACTION_CLASS } from '../ImageShareActions';
 import { ImageLightbox } from '../ImageLightbox';
 import { PressRevealSurface } from '../PressRevealSurface';
 
@@ -37,7 +34,7 @@ function resolvePagePreviewUrl(page: ComicPageDraft): string | undefined {
   return page.panels.find(panel => panel.image?.url)?.image?.url;
 }
 
-const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = ({ page }) => {
+export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = ({ page }) => {
   const aiUrl = page.creationMode === 'ai-page' ? page.aiPage.generatedPageImage?.url : undefined;
   if (aiUrl) {
     return (
@@ -63,8 +60,10 @@ const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = ({ page }) => {
             y={gp.y * page.height}
             width={gp.width * page.width}
             height={gp.height * page.height}
-            fill="rgba(99, 102, 241, 0.06)"
-            stroke="#6366f1"
+            style={{
+              fill: 'color-mix(in srgb, var(--color-indigo-500) 8%, transparent)',
+              stroke: 'var(--color-indigo-500)',
+            }}
             strokeWidth={Math.max(4, page.width * 0.008)}
             strokeDasharray="14 8"
           />
@@ -127,7 +126,7 @@ export const ComicPageStrip: React.FC<ComicPageStripProps> = ({
   onOpenInsertPage,
   onDuplicatePage,
   onDeletePage,
-  onOpenBookshelf,
+  onOpenBookshelf: _onOpenBookshelf,
   onCollapse,
 }) => {
   useLanguage();
@@ -152,112 +151,89 @@ export const ComicPageStrip: React.FC<ComicPageStripProps> = ({
     <>
       <aside
         aria-label={t('作品组漫画列表')}
-        className="appearance-panel hidden h-full w-32 flex-none flex-col border-r border-gray-200/80 bg-white/85 backdrop-blur-md dark:border-gray-800/80 dark:bg-gray-900/85 md:flex lg:w-36"
+        className="appearance-panel hidden h-full w-[136px] flex-none flex-col border-r border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900 md:flex 2xl:w-[152px]"
       >
-        {/* 顶栏：当前作品组名称 + 书架切换 + 收起条 */}
-        <div className="flex flex-none items-center justify-between gap-1 border-b border-gray-200/80 px-2 py-2 dark:border-gray-800/80">
-          <button
-            type="button"
-            onClick={onOpenBookshelf}
-            title={t('切换作品组或打开书架')}
-            className="flex min-w-0 flex-1 items-center gap-1 rounded-md px-1 py-0.5 text-left text-xs font-semibold text-gray-700 transition hover:bg-gray-100 hover:text-indigo-600 dark:text-gray-200 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
-          >
-            <BookOpen className="h-3.5 w-3.5 flex-none text-indigo-500" aria-hidden="true" />
-            <span className="truncate">{book.title || t('速写单页集')}</span>
-          </button>
+        {/* 顶栏：页面标题 + 数量 + 收起按钮（作品名已收进顶栏面包屑） */}
+        <div className="flex h-10 flex-none items-center gap-1.5 px-3">
+          <span className="text-xs font-bold text-gray-800 dark:text-gray-100">{t('页面')}</span>
+          <span className="text-micro tabular-nums text-gray-400">{pages.length}</span>
           <button
             type="button"
             aria-label={t('收起漫画页条')}
             title={t('收起左侧漫画页条')}
             onClick={onCollapse}
-            className="flex h-6 w-6 flex-none items-center justify-center rounded-md text-gray-400 transition hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+            className="ml-auto inline-flex h-7 w-7 flex-none items-center justify-center rounded-lg text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200"
           >
             <PanelLeftClose className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
 
         {/* 竖向滚动缩略图列表 */}
-        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2">
+        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-2">
           {pages.map((page, index) => {
             const isActive = page.id === activePageId;
             const previewUrl = resolvePagePreviewUrl(page);
-            const pageTag = `P${String(index + 1).padStart(2, '0')}`;
+            const pageNum = String(index + 1).padStart(2, '0');
             return (
               <PressRevealSurface
                 key={page.id}
                 as="article"
-                className={`gallery-image-card group relative overflow-hidden rounded-xl border transition ${isActive ? 'border-indigo-500 ring-2 ring-indigo-500/20 dark:border-indigo-400' : 'border-gray-200/90 hover:border-indigo-300 dark:border-gray-800 dark:hover:border-indigo-500/60'}`}
+                className={`group relative rounded-xl border p-1.5 transition-colors ${isActive ? 'border-indigo-300 ring-2 ring-indigo-500/15 dark:border-indigo-700' : 'border-gray-200 hover:border-gray-300 dark:border-gray-800 dark:hover:border-gray-700'}`}
               >
                 <div
-                  className="mobile-gallery-frame relative aspect-[3/4] w-full cursor-pointer overflow-hidden bg-gray-50 dark:bg-gray-900"
+                  className="cursor-pointer overflow-hidden rounded-lg bg-white ring-1 ring-black/5 dark:bg-gray-900"
+                  style={{ aspectRatio: `${page.width} / ${page.height}` }}
                   onClick={() => onSelectPage(book.id, page.id)}
                 >
                   <ComicPageThumbVisual page={page} />
+                </div>
 
-                  {/* 左上页码标记 */}
-                  <span
-                    data-card-left-action
-                    className={`pointer-events-none absolute top-1.5 left-1.5 z-10 rounded-md border px-1.5 py-0.5 font-mono text-micro font-bold leading-none shadow-xs ${isActive ? 'border-indigo-200 bg-indigo-50/95 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/85 dark:text-indigo-300' : 'border-transparent bg-black/65 text-white backdrop-blur-xs'}`}
-                  >
-                    {pageTag}
+                {/* 缩略图下方：页码 + 悬停操作 */}
+                <div className="mt-1 flex h-5 items-center px-0.5">
+                  <span className={`text-micro font-semibold tabular-nums ${isActive ? 'text-indigo-600 dark:text-indigo-300' : 'text-gray-400'}`}>
+                    {pageNum}
                   </span>
-
-                  {/* 复用 Atelier 图片悬浮操作组件 */}
-                  <ImageCardActions
-                    singleColumn
-                    className="hover-reveal-md absolute top-1.5 right-1.5 z-20 grid auto-cols-max grid-flow-col gap-1"
-                  >
+                  <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
                     {previewUrl && (
                       <button
                         type="button"
-                        data-card-action="true"
-                        aria-label={t('放大查看 {0}', [page.title || pageTag])}
+                        aria-label={t('放大查看 {0}', [page.title || `P${pageNum}`])}
                         title={t('放大查看原图')}
                         onClick={event => {
                           event.stopPropagation();
                           setLightboxPageId(page.id);
                         }}
-                        className={`${IMAGE_CARD_ACTION_CLASS} !h-6 !w-6 flex items-center justify-center`}
+                        className="inline-flex h-5 w-5 items-center justify-center rounded text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200"
                       >
                         <Maximize2 className="h-3 w-3" aria-hidden="true" />
                       </button>
                     )}
                     <button
                       type="button"
-                      data-card-action="true"
-                      aria-label={t('复制 {0}', [page.title || pageTag])}
+                      aria-label={t('复制 {0}', [page.title || `P${pageNum}`])}
                       title={t('复制此页')}
                       onClick={event => {
                         event.stopPropagation();
                         onDuplicatePage(book.id, page.id);
                       }}
-                      className={`${IMAGE_CARD_ACTION_CLASS} !h-6 !w-6 flex items-center justify-center`}
+                      className="inline-flex h-5 w-5 items-center justify-center rounded text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200"
                     >
                       <Copy className="h-3 w-3" aria-hidden="true" />
                     </button>
                     {pages.length > 1 && (
                       <button
                         type="button"
-                        data-card-action="true"
-                        aria-label={t('从作品组移除 {0}', [page.title || pageTag])}
+                        aria-label={t('从作品组移除 {0}', [page.title || `P${pageNum}`])}
                         title={t('从本作品组移除（历史记录原图保留）')}
                         onClick={event => {
                           event.stopPropagation();
                           onDeletePage(book.id, page.id);
                         }}
-                        className={`${IMAGE_CARD_ACTION_CLASS} !h-6 !w-6 flex items-center justify-center hover:!bg-red-600`}
+                        className="inline-flex h-5 w-5 items-center justify-center rounded text-gray-400 transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/35 dark:hover:text-red-400"
                       >
                         <Trash2 className="h-3 w-3" aria-hidden="true" />
                       </button>
                     )}
-                  </ImageCardActions>
-
-                  {/* 底部标题条 */}
-                  <div
-                    data-card-caption
-                    className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/40 to-transparent px-1.5 pt-3 pb-1 text-micro font-medium text-white"
-                  >
-                    <div className="truncate">{page.title || `${t('第')} ${index + 1} ${t('页')}`}</div>
                   </div>
                 </div>
               </PressRevealSurface>
@@ -265,25 +241,25 @@ export const ComicPageStrip: React.FC<ComicPageStripProps> = ({
           })}
         </div>
 
-        {/* 底部：新建空白页 / 导入图片为插入页 */}
-        <div className="flex flex-none flex-col gap-1.5 border-t border-gray-200/80 p-2 dark:border-gray-800/80">
+        {/* 底部：新建页 + 导入插页图标钮 */}
+        <div className="flex flex-none gap-1.5 border-t border-gray-200/70 p-2 dark:border-gray-800/70">
           <button
             type="button"
             onClick={() => onAddPage(book.id)}
-            className="inline-flex w-full items-center justify-center gap-1 rounded-xl border border-dashed border-gray-300 bg-gray-50/80 px-2 py-1.5 text-xs font-semibold text-gray-600 transition hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-700 dark:border-gray-700 dark:bg-gray-800/50 dark:text-gray-300 dark:hover:border-indigo-700 dark:hover:text-indigo-300"
+            className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-xl border border-dashed border-gray-300 text-xs font-semibold text-gray-500 transition-colors hover:border-indigo-300 hover:text-indigo-600 dark:border-gray-700 dark:text-gray-400 dark:hover:border-indigo-700 dark:hover:text-indigo-300"
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{t('新建一页')}</span>
+            <span>{t('新建页')}</span>
           </button>
           {onOpenInsertPage && (
             <button
               type="button"
-              onClick={() => onOpenInsertPage(book.id)}
+              aria-label={t('导入插页')}
               title={t('导入外部图片或历史成图，统一调整画幅后作为插页/封面')}
-              className="inline-flex w-full items-center justify-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-2 py-1.5 text-xs font-semibold text-indigo-700 transition hover:border-indigo-300 hover:bg-indigo-100/70 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300 dark:hover:border-indigo-700"
+              onClick={() => onOpenInsertPage(book.id)}
+              className="inline-flex h-9 w-9 flex-none items-center justify-center rounded-xl text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-white"
             >
-              <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{t('导入插页')}</span>
+              <ImagePlus className="h-4 w-4" aria-hidden="true" />
             </button>
           )}
         </div>
