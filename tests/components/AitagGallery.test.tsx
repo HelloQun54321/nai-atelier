@@ -191,7 +191,8 @@ it.each(['masonry', 'portrait', 'square'])('%s：同页与跨页重复编号只�
   const original = card(1);
   expect(screen.getAllByRole('button', { name: '查看作品 合成作品 1' })).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: '筛选' }));
-  fireEvent.change(screen.getByLabelText('模型版本（已加载条目）'), { target: { value: 'NovelAI Diffusion V4.5' } });
+  fireEvent.change(screen.getByLabelText('模型版本'), { target: { value: 'NovelAI Diffusion V4.5' } });
+  fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
   await act(async () => reach());
   await screen.findByRole('button', { name: '查看作品 合成作品 3' });
   expect(screen.getAllByRole('button', { name: '查看作品 合成作品 1' })).toHaveLength(1);
@@ -219,11 +220,12 @@ it('真实瀑布流：月榜＋模型＋画师＋排除两种参考，迟到命�
   const { main } = await setup();
   fireEvent.click(screen.getByRole('button', { name: '筛选' }));
   fireEvent.change(screen.getByLabelText('排序'), { target: { value: 'monthly' } });
-  await waitFor(() => expect(mocks.search.mock.calls.at(-1)?.[0].sort).toBe('monthly'));
-  fireEvent.change(screen.getByLabelText('模型版本（已加载条目）'), { target: { value: 'NovelAI Diffusion V4.5' } });
+  fireEvent.change(screen.getByLabelText('模型版本'), { target: { value: 'NovelAI Diffusion V4.5' } });
   fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'with' } });
   fireEvent.click(screen.getByRole('button', { name: '排除氛围参考' }));
   fireEvent.click(screen.getByRole('button', { name: '排除精准参考' }));
+  fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
+  await waitFor(() => expect(mocks.search.mock.calls.at(-1)?.[0].sort).toBe('monthly'));
   await waitFor(() => expect(waits.at(-1)?.options.metadataIds).toEqual([2, 4, 6, 8, 10, 12]));
   const original = [1, 3, 5, 7, 9, 11].map(id => card(id));
   const parents = original.map(element => element.parentElement);
@@ -243,7 +245,9 @@ it('真实瀑布流：月榜＋模型＋画师＋排除两种参考，迟到命�
   });
   expect(main.scrollTop).toBe(450);
   expect(mocks.getWork).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: /^筛选/ }));
   fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'all' } });
+  fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
   expect(mocks.masonry.mock.calls.at(-1)?.[0].items.map((work: AitagWorkSummary) => work.id)).toEqual([1, 2, 3, 5, 6, 7, 8, 9, 11, 12]);
   expect(main.scrollTop).toBe(0);
 });
@@ -260,6 +264,7 @@ it('资料只更新一个作品时仅重算该作品的提示词，缩略图取�
   await setup();
   fireEvent.click(screen.getByRole('button', { name: '筛选' }));
   fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'with' } });
+  fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
   await waitFor(() => expect(reads).toHaveBeenCalledWith(expect.objectContaining({ id: 60 }), undefined));
   await act(async () => {});
   reads.mockClear();
@@ -295,6 +300,7 @@ it('首屏资料积压时不预取下一页，资料补齐后自动恢复一次�
   const opening = setup('portrait');
   fireEvent.click(await screen.findByRole('button',{name:'筛选'}));
   fireEvent.change(screen.getByLabelText('画师串'),{target:{value:'with'}});
+  fireEvent.click(screen.getByRole('button',{name:'应用筛选'}));
   await act(async () => finish({items:listed,total:120,page:1}));
   await waitFor(() => expect(waits.at(-1)?.options.metadataIds).toHaveLength(60));
   expect(mocks.search.mock.calls.map(([options]) => options.page)).toEqual([1]);
@@ -313,6 +319,7 @@ it.each(['saved','unsaved'])('风格串 %s 与画师组合只等待仍可能命�
   fireEvent.click(screen.getByRole('button',{name:'筛选'}));
   fireEvent.change(screen.getByLabelText('风格串'),{target:{value:chainFilter}});
   fireEvent.change(screen.getByLabelText('画师串'),{target:{value:'with'}});
+  fireEvent.click(screen.getByRole('button',{name:'应用筛选'}));
   await waitFor(() => expect(mocks.waitForFirstImageCache.mock.calls.at(-1)?.[0].metadataIds).toEqual([60]));
   expect(screen.getAllByText('正在读取 1 个作品的元数据').length).toBeGreaterThan(0);
 });
@@ -327,7 +334,7 @@ it('前60条原图未保存仍立即轮询后60条资料，资料全部显示后
   mocks.waitForFirstImageCache.mockImplementation(options => new Promise(resolve => waits.push({options,resolve})));
   await setup('portrait'); await act(async () => reach());
   await waitFor(() => expect(visibleIds()).toHaveLength(120));
-  fireEvent.click(screen.getByRole('button',{name:'筛选'})); fireEvent.change(screen.getByLabelText('画师串'),{target:{value:'with'}});
+  fireEvent.click(screen.getByRole('button',{name:'筛选'})); fireEvent.change(screen.getByLabelText('画师串'),{target:{value:'with'}}); fireEvent.click(screen.getByRole('button',{name:'应用筛选'}));
   await waitFor(() => expect(waits.at(-1)?.options.metadataIds).toEqual(full.slice(0,60).map(work => work.id)));
   await act(async () => waits.at(-1)!.resolve({items:full.slice(0,60)}));
   await waitFor(() => expect(waits.at(-1)?.options.metadataIds).toEqual(full.slice(60).map(work => work.id)));
@@ -390,7 +397,7 @@ it('离线缓存60项未知元数据不误匹配也不卡住后续缓存页，�
   const known = { ...works[0], id: 99, title: '合成作品 99', firstImage: { ...works[0].firstImage!, ai_json: { prompt: 'artist:test', seed: 1 } } };
   mocks.search.mockRejectedValue(new Error('offline'));
   mocks.searchCache.mockImplementation(async options => ({ items: options.page === 1 ? unknown : [known], total: 120, page: options.page }));
-  await setup('portrait'); fireEvent.click(screen.getByRole('button', { name: '筛选' })); fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'with' } });
+  await setup('portrait'); fireEvent.click(screen.getByRole('button', { name: '筛选' })); fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'with' } }); fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
   expect(visibleIds()).toEqual([]); await act(async () => reach());
   await screen.findByRole('button', { name: '查看作品 合成作品 99' });
   expect(visibleIds()).toEqual([99]); expect(mocks.search).toHaveBeenCalledOnce(); expect(mocks.waitForFirstImageCache).not.toHaveBeenCalled();
@@ -401,7 +408,7 @@ it('元数据先到即可筛选，原图未到仍继续普通图片轮询且不�
   mocks.search.mockResolvedValue({ items: [listed], total: 1, page: 1 });
   const waits: Array<{ options: any; resolve: (value: any) => void }> = [];
   mocks.waitForFirstImageCache.mockImplementation(options => new Promise(resolve => waits.push({ options, resolve })));
-  await setup('portrait'); fireEvent.click(screen.getByRole('button', { name: '筛选' })); fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'with' } });
+  await setup('portrait'); fireEvent.click(screen.getByRole('button', { name: '筛选' })); fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'with' } }); fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
   await waitFor(() => expect(waits.at(-1)?.options.metadataIds).toEqual([1]));
   const metadata = { ...listed, firstImage: { ...works[0].firstImage!, local_image_url: undefined, ai_json: { prompt: 'artist:test', seed: 1 } }, firstImageStatus: 'metadata' };
   const before = waits.length;
@@ -419,7 +426,7 @@ it('超过四轮逐项元数据提前返回后仍保留普通原图等待预算'
   mocks.search.mockResolvedValue({ items: listed, total: 5, page: 1 });
   const waits: Array<{ options: any; resolve: (value: any) => void }> = [];
   mocks.waitForFirstImageCache.mockImplementation(options => new Promise(resolve => waits.push({ options, resolve })));
-  await setup('portrait'); fireEvent.click(screen.getByRole('button', { name: '筛选' })); fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'with' } });
+  await setup('portrait'); fireEvent.click(screen.getByRole('button', { name: '筛选' })); fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'with' } }); fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
   await waitFor(() => expect(waits.at(-1)?.options.metadataIds).toHaveLength(5));
   const ready = listed.map(item => ({ ...item, firstImage: { ...works[0].firstImage!, local_image_url: undefined, ai_json: { prompt: 'artist:test', seed: item.id } }, firstImageStatus: 'metadata' }));
   for (const item of ready) {
@@ -447,7 +454,7 @@ it('搜索切换及页面隐藏隔离旧追加的loading和错误，返回仍可
 it('本地细筛多页连拉中隐藏页面，旧追加回来不再启动后续页或污染状态', async () => {
   const reach = installAppendObserver(); let finish!: (value: any) => void;
   mocks.search.mockImplementation(options => options.page === 1 ? Promise.resolve({ items: works, total: 600, page: 1 }) : new Promise(resolve => { finish = resolve; }));
-  const view = await setup('portrait'); fireEvent.click(screen.getByRole('button', { name: '筛选' })); fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'with' } });
+  const view = await setup('portrait'); fireEvent.click(screen.getByRole('button', { name: '筛选' })); fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'with' } }); fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
   await act(async () => reach()); expect(screen.getByText('正在加载更多…')).toBeTruthy();
   view.rerender(view.draw(false));
   await act(async () => finish({ items: [works[0]], total: 600, page: 2 }));
@@ -489,6 +496,7 @@ it.each([false, true])('未存筛选下自身批量保存不关闭详情，部�
   const view = await setup('portrait', true, []);
   fireEvent.click(screen.getByRole('button', { name: '筛选' }));
   fireEvent.change(screen.getByLabelText('风格串'), { target: { value: 'unsaved' } });
+  fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
   fireEvent.click(card(1)); await waitFor(() => expect(screen.getAllByRole('button', { name: '保存到风格串' })).toHaveLength(2));
   fireEvent.click(screen.getByRole('button', { name: '批量保存风格串' }));
   await waitFor(() => expect(mocks.createChain).toHaveBeenCalledOnce());
@@ -881,13 +889,17 @@ it('模型筛选移走当前作品时清除详情与暗态，搜索也不会留�
   await setup();
   fireEvent.click(card(1)); selected(1);
   fireEvent.click(screen.getByRole('button', { name: '筛选' }));
-  const models = screen.getAllByLabelText('模型版本（已加载条目）')[0];
+  const models = screen.getAllByLabelText('模型版本')[0];
   const next = Array.from((models as HTMLSelectElement).options).find(option => option.textContent?.includes('V5'))!;
   fireEvent.change(models, { target: { value: next.value } });
+  expect(screen.getByRole('button', { name: '查看作品 合成作品 1' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
   expect(screen.queryByRole('button', { name: '查看作品 合成作品 1' })).toBeNull();
   expect(card(2).className).not.toContain('brightness-');
   expect(document.querySelector('aside')!.className).toContain('aitag-detail-panel--closed');
-  fireEvent.change(models, { target: { value: '' } });
+  fireEvent.click(screen.getByRole('button', { name: /^筛选/ }));
+  fireEvent.change(screen.getAllByLabelText('模型版本')[0], { target: { value: '' } });
+  fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
   fireEvent.click(card(1)); selected(1);
   const input = screen.getByPlaceholderText('作品、作者、标题或标签，回车检索');
   fireEvent.keyDown(input, { key: 'Enter' });
@@ -1172,9 +1184,7 @@ it.each([1280, 390])('%spx 条件在搜索框内从左侧开始、输入在后�
   fireEvent.click(screen.getByRole('button', { name: '筛选' }));
   fireEvent.click(screen.getByRole('button', { name: '排除氛围参考' }));
   fireEvent.click(screen.getByRole('button', { name: '排除精准参考' }));
-  const dialog = screen.getByRole('dialog', { name: 'AITag 筛选' });
-  if (width === 390) fireEvent.click(within(dialog).getByRole('button', { name: '关闭' }));
-  else fireEvent.keyDown(window, { key: 'Escape' });
+  fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
   const group = screen.getByRole('group', { name: '已生效的筛选条件' });
   expect(group.parentElement).toBe(input.parentElement);
   expect(group.nextElementSibling).toBe(input);
@@ -1207,8 +1217,13 @@ it.each([1280, 390])('%spx 两项参考排除独立勾选，兼容空参考、�
   expect(screen.getByRole('button', { name: '排除氛围参考' }).getAttribute('aria-pressed')).toBe('false');
   expect(screen.getByRole('button', { name: '排除精准参考' }).getAttribute('aria-pressed')).toBe('false');
   fireEvent.click(screen.getByRole('button', { name: '排除氛围参考' }));
+  expect(visibleIds()).toEqual([1, 2, 3, 4, 5, 6]);
+  fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
   expect(visibleIds()).toEqual([1, 3, 6]);
+  fireEvent.click(screen.getByRole('button', { name: '筛选 1' }));
   fireEvent.click(screen.getByRole('button', { name: '排除精准参考' }));
+  expect(visibleIds()).toEqual([1, 3, 6]);
+  fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
   expect(visibleIds()).toEqual([1, 6]);
   expect(screen.getByRole('button', { name: '筛选 2' })).toBeTruthy();
   expect(document.querySelector('[data-toolbar-count-badge]')?.getAttribute('title')).toBe('已加载 2 / 共 6');
@@ -1232,6 +1247,7 @@ it('整组只按首图筛选，打开含参考的后续图片不改变结果或�
   fireEvent.click(screen.getByRole('button', { name: '筛选' }));
   fireEvent.click(screen.getByRole('button', { name: '排除氛围参考' }));
   fireEvent.click(screen.getByRole('button', { name: '排除精准参考' }));
+  fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
   expect(mocks.getWork).not.toHaveBeenCalled();
   fireEvent.click(card(1));
   await waitFor(() => expect(screen.getAllByRole('button', { name: '保存到风格串' })).toHaveLength(2));
@@ -1249,6 +1265,7 @@ it('参考筛选等待首图信息，补齐后排除参考作品；沿用元数�
   await setup('portrait');
   fireEvent.click(screen.getByRole('button', { name: '筛选' }));
   fireEvent.click(screen.getByRole('button', { name: '排除氛围参考' }));
+  fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
   await waitFor(() => expect(mocks.waitForFirstImageCache.mock.calls.at(-1)?.[0].metadataIds).toEqual([1, 2]));
   expect(visibleIds()).toEqual([]);
   expect(screen.getAllByText('正在读取 2 个作品的元数据').length).toBeGreaterThan(0);
@@ -1264,26 +1281,42 @@ it('离线参考筛选隐藏未知首图，不为此联网补齐或卡住缓存�
   await setup('portrait');
   fireEvent.click(screen.getByRole('button', { name: '筛选' }));
   fireEvent.click(screen.getByRole('button', { name: '排除精准参考' }));
+  fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
   expect(visibleIds()).toEqual([1]);
   expect(screen.queryByText(/正在读取.*作品的元数据/)).toBeNull();
   expect(mocks.waitForFirstImageCache).not.toHaveBeenCalled();
   expect(mocks.getWork).not.toHaveBeenCalled();
 });
 
-it('画师串与风格串筛选即时生效，条件标签可单独移除，清空全部恢复默认检索', async () => {
+it('画师串与风格串筛选点应用筛选才生效，未应用退出恢复原值，条件标签可单独移除', async () => {
   const items = promptWorks(['artist:synthetic painter, 1girl', 'synthetic_bare, scenery', 'plain, scenery']);
   mocks.search.mockImplementation(async options => ({ items: options.page === 1 ? items : [], total: 3, page: options.page, page_size: 60 }));
   await setup('portrait', true, [{ id: 'chain', type: 'style', description: 'Imported from aitag #2' } as PromptChain]);
   const caption = document.querySelector('[data-toolbar-count-badge]');
   expect(caption?.textContent).toBe('3');
+  const initialSearchCalls = mocks.search.mock.calls.length;
   fireEvent.click(screen.getByRole('button', { name: '筛选' }));
 
+  // 修改下拉框与排序草稿但未点「应用筛选」：列表和远端请求均不变化，关闭重开恢复已生效值。
   fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'with' } });
+  fireEvent.change(screen.getByLabelText('排序'), { target: { value: 'monthly' } });
+  expect(visibleIds()).toEqual([1, 2, 3]);
+  expect(mocks.search).toHaveBeenCalledTimes(initialSearchCalls);
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(visibleIds()).toEqual([1, 2, 3]);
+  fireEvent.click(screen.getByRole('button', { name: '筛选' }));
+  expect((screen.getByLabelText('画师串') as HTMLSelectElement).value).toBe('all');
+  expect((screen.getByLabelText('排序') as HTMLSelectElement).value).toBe('new');
+
+  fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'with' } });
+  fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
   await waitFor(() => expect(visibleIds()).toEqual([1, 2]));
   expect(caption?.getAttribute('title')).toBe('已加载 2 / 共 3');
   expect(screen.getByRole('button', { name: '移除筛选：含画师串' })).toBeTruthy();
 
+  fireEvent.click(screen.getByRole('button', { name: '筛选 1' }));
   fireEvent.change(screen.getByLabelText('风格串'), { target: { value: 'unsaved' } });
+  fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
   expect(visibleIds()).toEqual([1]);
   expect(caption?.getAttribute('title')).toBe('已加载 1 / 共 3');
   expect(screen.getByRole('button', { name: '筛选 2' })).toBeTruthy();
@@ -1293,6 +1326,7 @@ it('画师串与风格串筛选即时生效，条件标签可单独移除，清�
   expect(screen.queryByRole('button', { name: '移除筛选：含画师串' })).toBeNull();
 
   const calls = mocks.search.mock.calls.length;
+  fireEvent.click(screen.getByRole('button', { name: '筛选 1' }));
   fireEvent.click(screen.getByRole('button', { name: '重置筛选' }));
   await waitFor(() => expect(visibleIds()).toEqual([1, 2, 3]));
   expect(mocks.search.mock.calls.slice(calls)[0][0]).toMatchObject({ page: 1, q: '', prompt: '', sort: 'new', timeRange: 'all' });
@@ -1350,6 +1384,7 @@ it('切换排序后滚动追加仍按新条件接上下一页，不因旧条件�
   await setup('portrait');
   fireEvent.click(screen.getByRole('button', { name: '筛选' }));
   fireEvent.change(screen.getByLabelText('排序'), { target: { value: 'monthly' } });
+  fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
   await waitFor(() => expect(mocks.search.mock.calls.some(([options]) => options.page === 1 && options.sort === 'monthly')).toBe(true));
   await waitFor(() => expect(screen.getByRole('button', { name: '移除筛选：月榜：当前月份' })).toBeTruthy());
 
@@ -1375,6 +1410,7 @@ it.each([
   const callsBeforeFilter = mocks.waitForFirstImageCache.mock.calls.length;
   fireEvent.click(screen.getByRole('button', { name: '筛选' }));
   fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'with' } });
+  fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
 
   await waitFor(() => expect(mocks.waitForFirstImageCache.mock.calls.length).toBeGreaterThan(callsBeforeFilter));
   expect(mocks.waitForFirstImageCache.mock.calls.at(-1)?.[0].ids).toEqual(pendingIds);
@@ -1416,6 +1452,7 @@ it('待补齐元数据的作品超过一页时，第一批完成后继续轮询�
   const callsBeforeFilter = waits.length;
   fireEvent.click(screen.getByRole('button', { name: '筛选' }));
   fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'with' } });
+  fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
 
   await waitFor(() => expect(waits.length).toBeGreaterThan(callsBeforeFilter));
   const firstBatch = waits.at(-1)!;
@@ -1470,6 +1507,7 @@ it('叠加筛选扩大预加载触发距离并在空首屏自动连拉时提示�
 
   fireEvent.click(screen.getByRole('button', { name: '筛选' }));
   fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'with' } });
+  fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
   await waitFor(() => expect(observers.at(-1)?.options?.rootMargin).toBe('2400px 0px'));
 
   await act(async () => { reach(); });
@@ -1479,6 +1517,7 @@ it('叠加筛选扩大预加载触发距离并在空首屏自动连拉时提示�
   await screen.findByRole('button', { name: '查看作品 合成作品 12' });
 
   // 指定画师在无本地细筛时也应按稀疏筛选批量连拉（而非在第 1 页追加后即跳出）。
+  fireEvent.click(screen.getByRole('button', { name: /^筛选/ }));
   fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'all' } });
   const authorInput = screen.getByLabelText('指定画师');
   fireEvent.change(authorInput, { target: { value: '42' } });
@@ -1505,6 +1544,7 @@ it('元数据轮询连续多轮无推进时自动放行积压锁并恢复自动�
     await setup('portrait');
     fireEvent.click(screen.getByRole('button', { name: '筛选' }));
     fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'with' } });
+    fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
 
     const loadMoreBtn = screen.getByRole('button', { name: '加载更多' }) as HTMLButtonElement;
     expect(loadMoreBtn.disabled).toBe(true);
@@ -1538,6 +1578,7 @@ it('切到后台窗口时继续完成手上已开始的元数据读取，但不�
     const callsBeforeFilter = waits.length;
     fireEvent.click(screen.getByRole('button', { name: '筛选' }));
     fireEvent.change(screen.getByLabelText('画师串'), { target: { value: 'with' } });
+    fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
 
     await waitFor(() => expect(waits.length).toBeGreaterThan(callsBeforeFilter));
     const activeWait = waits.at(-1)!;

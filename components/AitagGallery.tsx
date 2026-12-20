@@ -461,6 +461,31 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
   const [error, setError] = useState<string | null>(() => aitagPageCache.error);
   const [isOfflineCache, setIsOfflineCache] = useState(() => aitagPageCache.isOfflineCache);
   const [showFilters, setShowFilters] = useState(false);
+  const [filterDraft, setFilterDraft] = useState<{
+    author: string;
+    authorLabel: string;
+    prompt: string;
+    cacheFilter: AitagCacheFilter;
+    sort: AitagSort;
+    rankMonth: string;
+    modelFilter: string;
+    artistFilter: AitagArtistFilter;
+    chainFilter: AitagChainFilter;
+    excludeVibe: boolean;
+    excludePrecise: boolean;
+  }>(() => ({
+    author: aitagPageCache.author,
+    authorLabel: aitagPageCache.authorLabel,
+    prompt: aitagPageCache.prompt,
+    cacheFilter: aitagPageCache.cacheFilter,
+    sort: aitagPageCache.sort,
+    rankMonth: aitagPageCache.rankMonth,
+    modelFilter: aitagPageCache.modelFilter,
+    artistFilter: aitagPageCache.artistFilter,
+    chainFilter: aitagPageCache.chainFilter,
+    excludeVibe: aitagPageCache.excludeVibe,
+    excludePrecise: aitagPageCache.excludePrecise,
+  }));
   const [documentVisible, setDocumentVisible] = useState(() => document.visibilityState === 'visible');
   const [resultRevision, setResultRevision] = useState(0);
 
@@ -1566,8 +1591,90 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
     setChainFilter('all');
     setExcludeVibe(false);
     setExcludePrecise(false);
+    setFilterDraft({
+      author: '',
+      authorLabel: '',
+      prompt: '',
+      cacheFilter: 'all',
+      sort: 'new',
+      rankMonth: 'current',
+      modelFilter: '',
+      artistFilter: 'all',
+      chainFilter: 'all',
+      excludeVibe: false,
+      excludePrecise: false,
+    });
     loadWorks(1, { resetScroll: true, qOverride: '', promptOverride: '', authorOverride: '', authorLabelOverride: '', cacheFilterOverride: 'all', sortOverride: 'new', rankMonthOverride: 'current' });
     refreshCacheStatus('new', 'current').catch(console.error);
+  };
+
+  const handleFiltersOpenChange = (nextOpen: boolean) => {
+    if (nextOpen) {
+      setFilterDraft({
+        author: appliedAuthor,
+        authorLabel: appliedAuthorLabel,
+        prompt: appliedPrompt,
+        cacheFilter,
+        sort,
+        rankMonth,
+        modelFilter,
+        artistFilter,
+        chainFilter,
+        excludeVibe,
+        excludePrecise,
+      });
+    }
+    setShowFilters(nextOpen);
+  };
+
+  /** 筛选浮层统一通过「应用筛选」或输入框回车提交，避免修改下拉框/开关时提前变动列表或连续发请求。 */
+  const applyFilterDraft = () => {
+    const nextRankMonth = filterDraft.sort === 'monthly' ? normalizeAitagRankMonth(filterDraft.rankMonth) : rankMonth;
+    const localChanged = filterDraft.modelFilter !== modelFilter
+      || filterDraft.artistFilter !== artistFilter
+      || filterDraft.chainFilter !== chainFilter
+      || filterDraft.excludeVibe !== excludeVibe
+      || filterDraft.excludePrecise !== excludePrecise;
+    const serverChanged = filterDraft.author !== appliedAuthor
+      || filterDraft.prompt !== appliedPrompt
+      || filterDraft.cacheFilter !== cacheFilter
+      || filterDraft.sort !== sort
+      || (filterDraft.sort === 'monthly' && nextRankMonth !== rankMonth)
+      || q !== appliedQ;
+
+    if (localChanged) {
+      changeLocalFilter(() => {
+        setModelFilter(filterDraft.modelFilter);
+        setArtistFilter(filterDraft.artistFilter);
+        setChainFilter(filterDraft.chainFilter);
+        setExcludeVibe(filterDraft.excludeVibe);
+        setExcludePrecise(filterDraft.excludePrecise);
+      });
+    }
+
+    if (serverChanged || !localChanged) {
+      const sortOrMonthChanged = filterDraft.sort !== sort || (filterDraft.sort === 'monthly' && nextRankMonth !== rankMonth);
+      aitagPageCache = { ...aitagPageCache, selectedId: null };
+      setSelectedId(null);
+      setAuthor(filterDraft.author);
+      setAuthorLabel(filterDraft.authorLabel);
+      setPrompt(filterDraft.prompt);
+      setCacheFilter(filterDraft.cacheFilter);
+      setSort(filterDraft.sort);
+      setRankMonth(nextRankMonth);
+      loadWorks(1, {
+        resetScroll: true,
+        promptOverride: filterDraft.prompt,
+        authorOverride: filterDraft.author,
+        authorLabelOverride: filterDraft.authorLabel,
+        cacheFilterOverride: filterDraft.cacheFilter,
+        sortOverride: filterDraft.sort,
+        rankMonthOverride: nextRankMonth,
+      });
+      if (sortOrMonthChanged) {
+        refreshCacheStatus(filterDraft.sort, nextRankMonth).catch(console.error);
+      }
+    }
   };
 
   const handleCacheFilterChange = (nextCacheFilter: AitagCacheFilter) => {
@@ -1870,28 +1977,37 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
   // 已生效条件：关键词、画师与提示词按最近一次实际检索显示，输入中的草稿不提前出现。
   const filterChips: Array<{ key: string; label: string; onRemove: () => void }> = [
     ...(appliedQ.trim() ? [{ key: 'q', label: t('关键词：{0}', [appliedQ.trim()]), onRemove: () => clearSearchText('q') }] : []),
-    ...(appliedAuthor.trim() ? [{ key: 'author', label: t('画师：{0}', [appliedAuthorLabel || appliedAuthor.trim()]), onRemove: () => clearSearchText('author') }] : []),
-    ...(appliedPrompt.trim() ? [{ key: 'prompt', label: t('提示词：{0}', [appliedPrompt.trim()]), onRemove: () => clearSearchText('prompt') }] : []),
-    ...(cacheFilter !== 'all' ? [{ key: 'cache', label: t('缓存：{0}', [t(cacheFilterLabels[cacheFilter])]), onRemove: () => handleCacheFilterChange('all') }] : []),
-    ...(sort === 'monthly' ? [{ key: 'sort', label: t('月榜：{0}', [rankMonthLabel]), onRemove: () => handleSortChange('new') }] : []),
-    ...(modelFilter ? [{ key: 'model', label: t('模型：{0}', [t(modelFilter)]), onRemove: () => changeLocalFilter(() => setModelFilter('')) }] : []),
-    ...(artistFilter !== 'all' ? [{ key: 'artist', label: artistFilter === 'with' ? t('含画师串') : t('无画师串'), onRemove: () => changeLocalFilter(() => setArtistFilter('all')) }] : []),
-    ...(chainFilter !== 'all' ? [{ key: 'chain', label: chainFilter === 'saved' ? t('已存风格串') : t('未存风格串'), onRemove: () => changeLocalFilter(() => setChainFilter('all')) }] : []),
-    ...(excludeVibe ? [{ key: 'exclude-vibe', label: t('排除氛围参考'), onRemove: () => changeLocalFilter(() => setExcludeVibe(false)) }] : []),
-    ...(excludePrecise ? [{ key: 'exclude-precise', label: t('排除精准参考'), onRemove: () => changeLocalFilter(() => setExcludePrecise(false)) }] : []),
+    ...(appliedAuthor.trim() ? [{ key: 'author', label: t('画师：{0}', [appliedAuthorLabel || appliedAuthor.trim()]), onRemove: () => { setFilterDraft(cur => ({ ...cur, author: '', authorLabel: '' })); clearSearchText('author'); } }] : []),
+    ...(appliedPrompt.trim() ? [{ key: 'prompt', label: t('提示词：{0}', [appliedPrompt.trim()]), onRemove: () => { setFilterDraft(cur => ({ ...cur, prompt: '' })); clearSearchText('prompt'); } }] : []),
+    ...(cacheFilter !== 'all' ? [{ key: 'cache', label: t('缓存：{0}', [t(cacheFilterLabels[cacheFilter])]), onRemove: () => { setFilterDraft(cur => ({ ...cur, cacheFilter: 'all' })); handleCacheFilterChange('all'); } }] : []),
+    ...(sort === 'monthly' ? [{ key: 'sort', label: t('月榜：{0}', [rankMonthLabel]), onRemove: () => { setFilterDraft(cur => ({ ...cur, sort: 'new', rankMonth: 'current' })); handleSortChange('new'); } }] : []),
+    ...(modelFilter ? [{ key: 'model', label: t('模型：{0}', [t(modelFilter)]), onRemove: () => { setFilterDraft(cur => ({ ...cur, modelFilter: '' })); changeLocalFilter(() => setModelFilter('')); } }] : []),
+    ...(artistFilter !== 'all' ? [{ key: 'artist', label: artistFilter === 'with' ? t('含画师串') : t('无画师串'), onRemove: () => { setFilterDraft(cur => ({ ...cur, artistFilter: 'all' })); changeLocalFilter(() => setArtistFilter('all')); } }] : []),
+    ...(chainFilter !== 'all' ? [{ key: 'chain', label: chainFilter === 'saved' ? t('已存风格串') : t('未存风格串'), onRemove: () => { setFilterDraft(cur => ({ ...cur, chainFilter: 'all' })); changeLocalFilter(() => setChainFilter('all')); } }] : []),
+    ...(excludeVibe ? [{ key: 'exclude-vibe', label: t('排除氛围参考'), onRemove: () => { setFilterDraft(cur => ({ ...cur, excludeVibe: false })); changeLocalFilter(() => setExcludeVibe(false)); } }] : []),
+    ...(excludePrecise ? [{ key: 'exclude-precise', label: t('排除精准参考'), onRemove: () => { setFilterDraft(cur => ({ ...cur, excludePrecise: false })); changeLocalFilter(() => setExcludePrecise(false)); } }] : []),
   ];
-  const canResetFilters = filterChips.length > 0 || Boolean(q.trim()) || Boolean(author.trim()) || Boolean(prompt.trim());
+  const hasDraftFilters = Boolean(filterDraft.author.trim())
+    || Boolean(filterDraft.prompt.trim())
+    || filterDraft.cacheFilter !== 'all'
+    || filterDraft.sort !== 'new'
+    || Boolean(filterDraft.modelFilter)
+    || filterDraft.artistFilter !== 'all'
+    || filterDraft.chainFilter !== 'all'
+    || filterDraft.excludeVibe
+    || filterDraft.excludePrecise;
+  const canResetFilters = filterChips.length > 0 || Boolean(q.trim()) || hasDraftFilters;
   const activeChips = filterChips.map(chip => ({ ...chip, disabled: isLoading && (chip.key === 'cache' || chip.key === 'sort') }));
   const renderActiveFilters = () => activeChips.length > 0 && <div role="group" aria-label={t('已生效的筛选条件')} className="mb-3 flex flex-wrap items-center gap-1.5">{activeChips.map(chip => <SearchFilterChip key={chip.key} chip={chip} />)}</div>;
   const renderLocalFilterSelects = (mobile: boolean) => {
     return <>
-      <label className={`${TOOLBAR_LABEL_CLASS} ${mobile ? 'col-span-2' : ''}`}>{t("模型版本（已加载条目）")}<select value={modelFilter} onChange={event => changeLocalFilter(() => setModelFilter(event.target.value))} disabled={(!mobile && isLoading) || modelOptions.length === 0} className={TOOLBAR_FIELD_CLASS}><option value="">{t("全部")}</option>{modelOptions.map(label => <option key={label} value={label}>{t(label)}</option>)}</select></label>
-      <label className={TOOLBAR_LABEL_CLASS}>{t("画师串")}<select value={artistFilter} onChange={event => changeLocalFilter(() => setArtistFilter(event.target.value as AitagArtistFilter))} className={TOOLBAR_FIELD_CLASS}><option value="all">{t("全部")}</option><option value="with">{t("含画师串")}</option><option value="without">{t("无画师串")}</option></select></label>
-      <label className={TOOLBAR_LABEL_CLASS}>{t("风格串")}<select value={chainFilter} onChange={event => changeLocalFilter(() => setChainFilter(event.target.value as AitagChainFilter))} className={TOOLBAR_FIELD_CLASS}><option value="all">{t("全部")}</option><option value="saved">{t("已保存")}</option><option value="unsaved">{t("未保存")}</option></select></label>
+      <label className={`${TOOLBAR_LABEL_CLASS} ${mobile ? 'col-span-2' : ''}`}>{t("模型版本")}<select value={filterDraft.modelFilter} onChange={event => setFilterDraft(cur => ({ ...cur, modelFilter: event.target.value }))} disabled={(!mobile && isLoading) || modelOptions.length === 0} className={TOOLBAR_FIELD_CLASS}><option value="">{t("全部")}</option>{modelOptions.map(label => <option key={label} value={label}>{t(label)}</option>)}</select></label>
+      <label className={TOOLBAR_LABEL_CLASS}>{t("画师串")}<select value={filterDraft.artistFilter} onChange={event => setFilterDraft(cur => ({ ...cur, artistFilter: event.target.value as AitagArtistFilter }))} className={TOOLBAR_FIELD_CLASS}><option value="all">{t("全部")}</option><option value="with">{t("含画师串")}</option><option value="without">{t("无画师串")}</option></select></label>
+      <label className={TOOLBAR_LABEL_CLASS}>{t("风格串")}<select value={filterDraft.chainFilter} onChange={event => setFilterDraft(cur => ({ ...cur, chainFilter: event.target.value as AitagChainFilter }))} className={TOOLBAR_FIELD_CLASS}><option value="all">{t("全部")}</option><option value="saved">{t("已保存")}</option><option value="unsaved">{t("未保存")}</option></select></label>
       <div className="col-span-full space-y-2 border-t border-gray-100 pt-3 dark:border-gray-800">
         <div className="grid grid-cols-2 gap-2">
-          <FilterToggleButton active={excludeVibe} onClick={() => changeLocalFilter(() => setExcludeVibe(!excludeVibe))}>{t('排除氛围参考')}</FilterToggleButton>
-          <FilterToggleButton active={excludePrecise} onClick={() => changeLocalFilter(() => setExcludePrecise(!excludePrecise))}>{t('排除精准参考')}</FilterToggleButton>
+          <FilterToggleButton active={filterDraft.excludeVibe} onClick={() => setFilterDraft(cur => ({ ...cur, excludeVibe: !cur.excludeVibe }))}>{t('排除氛围参考')}</FilterToggleButton>
+          <FilterToggleButton active={filterDraft.excludePrecise} onClick={() => setFilterDraft(cur => ({ ...cur, excludePrecise: !cur.excludePrecise }))}>{t('排除精准参考')}</FilterToggleButton>
         </div>
       </div>
     </>;
@@ -1902,28 +2018,28 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
       <WorkspaceChrome>
 <WorkspaceToolbar>
           <span role="status" aria-label={isAitagConnected ? t("aitag.win 连接正常") : t("aitag.win 暂时不可用")} title={isAitagConnected ? t("aitag.win 连接正常") : t("aitag.win 暂时不可用")} className={`h-2.5 w-2.5 flex-none rounded-full ${isAitagConnected ? 'bg-emerald-500 shadow-[0_0_0_3px_rgba(16,185,129,0.14)]' : 'bg-red-500 shadow-[0_0_0_3px_rgba(239,68,68,0.14)]'}`} />
-          <ToolbarPopover title={t("AITag 筛选")} count={activeFilterCount} width={480} open={showFilters} onOpenChange={setShowFilters}>
+          <ToolbarPopover title={t("AITag 筛选")} count={activeFilterCount} width={480} open={showFilters} onOpenChange={handleFiltersOpenChange}>
             {(close, mobile) => <div className="space-y-3.5">
               {renderActiveFilters()}
               <div className={`grid gap-3 ${mobile ? 'grid-cols-1' : 'grid-cols-2'}`}>
-                <label className={TOOLBAR_LABEL_CLASS}>{t("指定画师")}<input value={author} onChange={event => { setAuthor(event.target.value); setAuthorLabel(''); }} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { handleSearch(); close(); } }} placeholder={t("画师名或数字 ID，仅匹配画师")} className={TOOLBAR_FIELD_CLASS} /></label>
-                <label className={TOOLBAR_LABEL_CLASS}>{t("提示词搜索")}<input value={prompt} onChange={event => setPrompt(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { handleSearch(); close(); } }} placeholder={t("逗号分隔多个条件，- 开头排除")} className={TOOLBAR_FIELD_CLASS} /></label>
+                <label className={TOOLBAR_LABEL_CLASS}>{t("指定画师")}<input value={filterDraft.author} onChange={event => setFilterDraft(cur => ({ ...cur, author: event.target.value, authorLabel: '' }))} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { applyFilterDraft(); close(); } }} placeholder={t("画师名或数字 ID，仅匹配画师")} className={TOOLBAR_FIELD_CLASS} /></label>
+                <label className={TOOLBAR_LABEL_CLASS}>{t("提示词搜索")}<input value={filterDraft.prompt} onChange={event => setFilterDraft(cur => ({ ...cur, prompt: event.target.value }))} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { applyFilterDraft(); close(); } }} placeholder={t("逗号分隔多个条件，- 开头排除")} className={TOOLBAR_FIELD_CLASS} /></label>
               </div>
               <div className={`grid gap-3 ${mobile ? 'grid-cols-2' : 'grid-cols-3'}`}>
-                <label className={TOOLBAR_LABEL_CLASS}>{t("缓存")}<select value={cacheFilter} onChange={e => handleCacheFilterChange(e.target.value as AitagCacheFilter)} disabled={isLoading} className={TOOLBAR_FIELD_CLASS}><option value="all">{t("全部")}</option><option value="favorite">{t("收藏")}</option><option value="full">{t("已缓存全部")}</option><option value="first-image">{t("已缓存首图")}</option></select></label>
-                <label className={TOOLBAR_LABEL_CLASS}>{t("排序")}<select value={sort} onChange={e => handleSortChange(e.target.value as AitagSort)} className={TOOLBAR_FIELD_CLASS}><option value="new">{t("最新")}</option><option value="monthly">{t("月榜")}</option></select></label>
-                <label className={TOOLBAR_LABEL_CLASS}>{t("月份")}<select value={sort === 'monthly' ? rankMonth : ''} onChange={e => handleRankMonthChange(e.target.value)} disabled={isLoading || sort !== 'monthly'} className={TOOLBAR_FIELD_CLASS}><option value="">{t("无需月份")}</option><option value="current">{t("当前月份")}</option>{availableMonths.map(month => <option key={month} value={`m${month}`}>{month}</option>)}<option value="older">{t("更早")}</option></select></label>
+                <label className={TOOLBAR_LABEL_CLASS}>{t("缓存")}<select value={filterDraft.cacheFilter} onChange={e => setFilterDraft(cur => ({ ...cur, cacheFilter: e.target.value as AitagCacheFilter }))} disabled={isLoading} className={TOOLBAR_FIELD_CLASS}><option value="all">{t("全部")}</option><option value="favorite">{t("收藏")}</option><option value="full">{t("已缓存全部")}</option><option value="first-image">{t("已缓存首图")}</option></select></label>
+                <label className={TOOLBAR_LABEL_CLASS}>{t("排序")}<select value={filterDraft.sort} onChange={e => setFilterDraft(cur => ({ ...cur, sort: e.target.value as AitagSort }))} className={TOOLBAR_FIELD_CLASS}><option value="new">{t("最新")}</option><option value="monthly">{t("月榜")}</option></select></label>
+                <label className={TOOLBAR_LABEL_CLASS}>{t("月份")}<select value={filterDraft.sort === 'monthly' ? filterDraft.rankMonth : ''} onChange={e => setFilterDraft(cur => ({ ...cur, rankMonth: normalizeAitagRankMonth(e.target.value) }))} disabled={isLoading || filterDraft.sort !== 'monthly'} className={TOOLBAR_FIELD_CLASS}><option value="">{t("无需月份")}</option><option value="current">{t("当前月份")}</option>{availableMonths.map(month => <option key={month} value={`m${month}`}>{month}</option>)}<option value="older">{t("更早")}</option></select></label>
               </div>
               <div className={`grid gap-3 ${mobile ? 'grid-cols-2' : 'grid-cols-3'}`}>{renderLocalFilterSelects(mobile)}</div>
               {mobile && <div className="appearance-group rounded-xl bg-gray-100 p-3 text-sm text-gray-600 dark:bg-gray-800 dark:text-gray-300">{t('共 {0} 条', [formatCount(total)])}{' · '}{t('已加载 {0} 条', [formatCount(visibleItems.length)])}</div>}
               <FilterPanelFooter onReset={() => { resetFilters(); if (mobile) close(); }} resetDisabled={!canResetFilters}>
-                <ToolbarButton tone="primary" onClick={() => { handleSearch(); close(); }}>{t("应用筛选")}</ToolbarButton>
+                <ToolbarButton tone="primary" onClick={() => { applyFilterDraft(); close(); }}>{t("应用筛选")}</ToolbarButton>
               </FilterPanelFooter>
             </div>}
           </ToolbarPopover>
           <ListJumpButton page={page} totalPages={totalPages} disabled={isLoading} onJump={goToPage} />
           <ToolbarSearch value={q} trailing={hasLoadedRef.current && !isOfflineCache && <ToolbarCountBadge inline total={total} loaded={visibleItems.length} />} onChange={event => setQ(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) handleSearch(); }} aria-label={t('搜索 AITag 作品')} placeholder={t("作品、作者、标题或标签，回车检索")} containerClassName="min-w-0 flex-1 md:max-w-none!">
-            <SearchFilterChips chips={activeChips} expanded={showFilters} onMore={() => setShowFilters(true)} />
+            <SearchFilterChips chips={activeChips} expanded={showFilters} onMore={() => handleFiltersOpenChange(true)} />
           </ToolbarSearch>
       </WorkspaceToolbar>
       </WorkspaceChrome>

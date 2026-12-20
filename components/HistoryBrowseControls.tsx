@@ -31,8 +31,8 @@ const recentDates = (days: number) => {
   start.setDate(start.getDate() - days + 1);
   return { from: dateValue(start.getTime()), to: dateValue(end.getTime()) };
 };
-const getDateLabel = (query: HistoryBrowseQuery) => {
-  const from = dateValue(query.from), to = dateValue(query.to);
+const getDateRangeLabel = (dates: { from: string; to: string }) => {
+  const { from, to } = dates;
   const short = (value: string) => value.startsWith(`${new Date().getFullYear()}-`) ? value.slice(5).replace('-', '/') : value.replaceAll('-', '/');
   if (!from && !to) return t('全部时间');
   if (from === to) return short(from);
@@ -43,65 +43,101 @@ const getDateLabel = (query: HistoryBrowseQuery) => {
 export const HistoryBrowseControls: React.FC<Props> = ({ query, options, mobile, onApply }) => {
   useLanguage();
   const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState({ model: query.model || '', operation: query.operation || '', source: query.source || '' });
+  const appliedFavoriteFilter = resolveHistoryFavoriteFilter(query);
+  const resolveSortForFavorite = (sort: HistorySort | undefined, fav: HistoryFavoriteFilter): HistorySort =>
+    sort === 'favorite' && fav !== 'favorite' ? 'newest' : sort || 'newest';
+  const [draft, setDraft] = useState<{
+    favoriteFilter: HistoryFavoriteFilter;
+    model: string;
+    operation: string;
+    source: string;
+    sort: HistorySort;
+  }>({
+    favoriteFilter: appliedFavoriteFilter,
+    model: query.model || '',
+    operation: query.operation || '',
+    source: query.source || '',
+    sort: resolveSortForFavorite(query.sort, appliedFavoriteFilter),
+  });
   const [dates, setDates] = useState({ from: dateValue(query.from), to: dateValue(query.to) });
   const [error, setError] = useState('');
   const anchor = useRef<HTMLDivElement>(null);
   const openPanel = () => {
-    setDraft({ model: query.model || '', operation: query.operation || '', source: query.source || '' });
+    const currentFav = resolveHistoryFavoriteFilter(query);
+    setDraft({
+      favoriteFilter: currentFav,
+      model: query.model || '',
+      operation: query.operation || '',
+      source: query.source || '',
+      sort: resolveSortForFavorite(query.sort, currentFav),
+    });
     setDates({ from: dateValue(query.from), to: dateValue(query.to) });
     setError('');
     setOpen(true);
+  };
+  const buildAppliedQuery = (sortOverride?: HistorySort, seedOverride?: string | null): HistoryBrowseQuery => {
+    // 日期输入未改动时保留原有时间戳，不把已应用的毫秒精度重算成当天边界。
+    const datesChanged = dates.from !== dateValue(query.from) || dates.to !== dateValue(query.to);
+    const nextSort = sortOverride ?? draft.sort;
+    const nextSeed = seedOverride !== undefined
+      ? (seedOverride ?? undefined)
+      : (nextSort === 'random' ? query.seed : undefined);
+    return {
+      ...query,
+      model: draft.model,
+      operation: draft.operation,
+      source: draft.source,
+      favoriteFilter: draft.favoriteFilter,
+      favoriteOnly: draft.favoriteFilter === 'favorite',
+      sort: nextSort,
+      seed: nextSeed,
+      ...(datesChanged ? dateBounds(dates) : {}),
+    };
   };
   const apply = (event: React.FormEvent) => {
     event.preventDefault();
     if (dates.from && dates.to && dates.from > dates.to) {
       setError('开始日期不能晚于结束日期'); return;
     }
-    // 日期输入未改动时保留原有时间戳，不把已应用的毫秒精度重算成当天边界。
-    const datesChanged = dates.from !== dateValue(query.from) || dates.to !== dateValue(query.to);
-    onApply({ ...query, ...draft, ...(datesChanged ? dateBounds(dates) : {}) });
+    onApply(buildAppliedQuery());
     setOpen(false);
   };
   const quickDate = (next: { from: string; to: string }) => {
-    setDates(next); setError('');
-    onApply({ ...query, ...dateBounds(next) });
+    setDates(next);
+    setError('');
   };
   const reset = () => {
-    setDraft({ model: '', operation: '', source: '' });
+    setDraft({ favoriteFilter: 'all', model: '', operation: '', source: '', sort: 'newest' });
     setDates({ from: '', to: '' });
     setError('');
     onApply({ sort: 'newest', seed: undefined });
     setOpen(false);
   };
-  const favoriteFilter = resolveHistoryFavoriteFilter(query);
   const toggleFavoriteFilter = (target: Exclude<HistoryFavoriteFilter, 'all'>) => {
-    const next: HistoryFavoriteFilter = favoriteFilter === target ? 'all' : target;
-    onApply({
-      ...query,
-      favoriteFilter: next,
-      favoriteOnly: next === 'favorite',
-      sort: next !== 'favorite' && query.sort === 'favorite' ? 'newest' : query.sort,
+    setDraft(current => {
+      const nextFav: HistoryFavoriteFilter = current.favoriteFilter === target ? 'all' : target;
+      const nextSort = nextFav !== 'favorite' && current.sort === 'favorite' ? 'newest' : current.sort;
+      return { ...current, favoriteFilter: nextFav, sort: nextSort };
     });
   };
   const filterCount = Number(query.from !== undefined || query.to !== undefined)
-    + Number(favoriteFilter !== 'all')
+    + Number(appliedFavoriteFilter !== 'all')
     + Number(Boolean(query.model))
     + Number(Boolean(query.operation))
     + Number(Boolean(query.source));
-  const chronologicalSort = query.sort === 'favorite' && favoriteFilter !== 'favorite' ? 'newest' : query.sort || 'newest';
+  const chronologicalSort = resolveSortForFavorite(draft.sort, draft.favoriteFilter);
   const form = <form onSubmit={apply} className="space-y-3.5">
     <div className="grid grid-cols-2 gap-2">
       <FilterToggleButton
-        active={favoriteFilter === 'favorite'}
+        active={draft.favoriteFilter === 'favorite'}
         tone="rose"
-        icon={<Heart className={favoriteFilter === 'favorite' ? 'fill-current' : ''} />}
+        icon={<Heart className={draft.favoriteFilter === 'favorite' ? 'fill-current' : ''} />}
         onClick={() => toggleFavoriteFilter('favorite')}
       >
         {t("只看收藏")}
       </FilterToggleButton>
       <FilterToggleButton
-        active={favoriteFilter === 'unfavorited'}
+        active={draft.favoriteFilter === 'unfavorited'}
         icon={<EyeOff />}
         onClick={() => toggleFavoriteFilter('unfavorited')}
       >
@@ -109,7 +145,7 @@ export const HistoryBrowseControls: React.FC<Props> = ({ query, options, mobile,
       </FilterToggleButton>
     </div>
     <fieldset className="space-y-2">
-      <legend className={TOOLBAR_LABEL_CLASS}>{t("时间范围 · {0}", [getDateLabel(query)])}</legend>
+      <legend className={TOOLBAR_LABEL_CLASS}>{t("时间范围 · {0}", [getDateRangeLabel(dates)])}</legend>
       <div className="flex gap-2">
         <ToolbarButton type="button" onClick={() => quickDate(recentDates(1))}>{t("今天")}</ToolbarButton>
         <ToolbarButton type="button" onClick={() => quickDate(recentDates(7))}>{t("近 7 天")}</ToolbarButton>
@@ -126,13 +162,19 @@ export const HistoryBrowseControls: React.FC<Props> = ({ query, options, mobile,
     </div>
     <div className="grid grid-cols-2 gap-3">
       <label className={TOOLBAR_LABEL_CLASS}>{t("来源")}<select aria-label={t("历史来源")} className={TOOLBAR_FIELD_CLASS} value={draft.source} onChange={event => setDraft(value => ({ ...value, source: event.target.value }))}><option value="">{t("全部来源")}</option>{options.sources.map(source => <option key={source.id} value={source.id}>{source.name}</option>)}</select></label>
-      <label className={TOOLBAR_LABEL_CLASS}>{t("排序")}<select aria-label={t("历史排序")} className={TOOLBAR_FIELD_CLASS} value={chronologicalSort} onChange={event => onApply({ ...query, sort: event.target.value as HistorySort, seed: undefined })}>
+      <label className={TOOLBAR_LABEL_CLASS}>{t("排序")}<select aria-label={t("历史排序")} className={TOOLBAR_FIELD_CLASS} value={chronologicalSort} onChange={event => setDraft(value => ({ ...value, sort: event.target.value as HistorySort }))}>
         <option value="newest">{t(HISTORY_SORT_LABELS.newest)}</option><option value="oldest">{t(HISTORY_SORT_LABELS.oldest)}</option>
-        {favoriteFilter === 'favorite' && <option value="favorite">{t(HISTORY_SORT_LABELS.favorite)}</option>}
-        {query.sort === 'random' && <option value="random" disabled>{t("随机顺序")}</option>}
+        {draft.favoriteFilter === 'favorite' && <option value="favorite">{t(HISTORY_SORT_LABELS.favorite)}</option>}
+        {chronologicalSort === 'random' && <option value="random" disabled>{t("随机顺序")}</option>}
       </select></label>
     </div>
-    <ToolbarButton type="button" className="w-full" onClick={() => { onApply({ ...query, sort: 'random', seed: createUuid() }); setOpen(false); }}>
+    <ToolbarButton type="button" className="w-full" onClick={() => {
+      if (dates.from && dates.to && dates.from > dates.to) {
+        setError('开始日期不能晚于结束日期'); return;
+      }
+      onApply(buildAppliedQuery('random', createUuid()));
+      setOpen(false);
+    }}>
       <Shuffle />{query.sort === 'random' ? t("重新洗牌") : t("随机浏览")}
     </ToolbarButton>
     {error && <p role="alert" className="text-sm text-red-500">{t(error)}</p>}

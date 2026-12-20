@@ -1,4 +1,7 @@
 ## 2026-12-20
+- v1.289.66 统一 AITag 与生成历史筛选浮层为点击「应用筛选」后生效，并精简冗余标签文案（`components/AitagGallery.tsx`、`components/HistoryBrowseControls.tsx`、`locales/messages.json`）：
+  - **去掉换行废话**：AITag 筛选中 `模型版本（已加载条目）` 精简为 `模型版本`，消除三列下拉网格因标签换行导致的错位不齐。
+  - **统一草稿提交**：AITag 筛选浮层内全部下拉框、开关与输入框统一走草稿态，点击「应用筛选」（或输入框回车）后一次性生效并按需触发一次检索，不再在未点应用前提前改动列表或连发请求；同步修复生成历史筛选浮层中「只看收藏 / 隐藏已收藏」「快捷日期」「排序」绕过草稿直接刷新列表的同类问题。
 - v1.289.65 优化外部图床慢网容错与手动重试穿透（`scripts/media-gateway.mjs`、`worker/routes/aitagRoutes.ts`、`components/SmartImage.tsx`、`components/AitagGallery.tsx`）：将超时拆分为「首字节响应超时（AITag 15 秒 / 其他 20 秒 / Pixiv 90 秒）」与「下载中无字节空闲超时（20 秒）」，慢网下大图不再被总时长半路掐断；单图失败冷却缩短至 60 秒，点击卡片「重试」自动携带 `retry` 参数绕过网关冷却立即重拉。
 - v1.289.64 加固外部图床超时隔离与本地服务防崩兜底，避免 AITag 图床波动拖卡或拖断整站（`scripts/media-gateway.mjs`、`scripts/miniflare-worker.mjs`、`scripts/local-server.mjs`、`worker/routes/aitagRoutes.ts`）。
   - **超时止损与两级熔断**：`requestRemoteBuffer` 遇到 `TimeoutError` 立即返回不再重试，AITag 图床超时收紧至 10 秒并支持客户端断连中止；新增两级熔断（单坏图 URL 独立冷却 5 分钟 0ms 跳过且不误伤同域正常图片；同一图床主机连续失败 5 次进入 15 秒冷却、到期放行单探针自动恢复），避免慢图占满本地 HTTP/1.1 并发连接槽拖卡其他页面。

@@ -83,29 +83,36 @@ describe('历史筛选弹层', () => {
     expect((screen.getByRole('combobox', { name: '历史模型' }) as HTMLSelectElement).value).toBe('model-a');
   });
 
-  it('只看收藏即时切换，取消收藏恢复最新排序并保留其他条件', () => {
+  it('只看收藏切换仅改草稿，点应用筛选后才生效并恢复最新排序', () => {
     const { onApply } = setup({ sort: 'favorite', model: 'model-a', from: 123, favoriteOnly: true });
     openFilters();
     expect((screen.getByRole('combobox', { name: '历史排序' }) as HTMLSelectElement).value).toBe('favorite');
     const favButton = screen.getByRole('button', { name: '只看收藏' });
     expect(favButton.getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(favButton);
+    expect(onApply).not.toHaveBeenCalled();
+    expect(favButton.getAttribute('aria-pressed')).toBe('false');
+    expect((screen.getByRole('combobox', { name: '历史排序' }) as HTMLSelectElement).value).toBe('newest');
+    fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
     expect(onApply).toHaveBeenLastCalledWith(expect.objectContaining({ favoriteOnly: false, favoriteFilter: 'all', sort: 'newest', model: 'model-a', from: 123 }));
   });
 
-  it('隐藏已收藏与只看收藏互斥且即时切换，并计入筛选角标', () => {
+  it('隐藏已收藏与只看收藏互斥，未点应用筛选前不生效，应用后计入筛选角标', () => {
     const { onApply } = setup({ sort: 'favorite', model: 'model-a', favoriteOnly: true, favoriteFilter: 'favorite' });
     openFilters();
     const hideBtn = screen.getByRole('button', { name: '隐藏已收藏' });
     expect(hideBtn.getAttribute('aria-pressed')).toBe('false');
     fireEvent.click(hideBtn);
+    expect(onApply).not.toHaveBeenCalled();
+    expect(hideBtn.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
     expect(onApply).toHaveBeenLastCalledWith(expect.objectContaining({ favoriteFilter: 'unfavorited', favoriteOnly: false, sort: 'newest', model: 'model-a' }));
     cleanup();
     setup({ sort: 'newest', favoriteFilter: 'unfavorited' });
     expect(screen.getByRole('button', { name: '筛选 1' })).toBeTruthy();
   });
 
-  it('随机进入和再次洗牌保留全部范围，时间排序退出随机', () => {
+  it('随机进入和再次洗牌保留全部范围，时间排序点应用筛选后退出随机', () => {
     const { onApply } = setup({ sort: 'oldest', favoriteOnly: true, source: 'preset', from: 123, search: '词' });
     openFilters();
     fireEvent.click(screen.getByRole('button', { name: '随机浏览' }));
@@ -116,7 +123,10 @@ describe('历史筛选弹层', () => {
     fireEvent.click(screen.getByRole('button', { name: '重新洗牌' }));
     expect(onApply.mock.calls.at(-1)![0].seed).not.toBe(first.seed);
     openFilters();
+    const callsBeforeSort = onApply.mock.calls.length;
     fireEvent.change(screen.getByRole('combobox', { name: '历史排序' }), { target: { value: 'oldest' } });
+    expect(onApply).toHaveBeenCalledTimes(callsBeforeSort);
+    fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
     expect(onApply).toHaveBeenLastCalledWith(expect.objectContaining({ sort: 'oldest', seed: undefined, favoriteOnly: true, from: 123 }));
   });
 
@@ -135,12 +145,18 @@ describe('历史筛选弹层', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('日期快捷选择即时应用，不限日期只清除日期', () => {
+  it('日期快捷选择仅更新草稿，点应用筛选后生效，不限日期只清除日期', () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date('2026-10-02T12:00:00'));
     const { onApply } = setup({ sort: 'oldest', favoriteOnly: true, model: 'model-a' });
-    openFilters(); fireEvent.click(screen.getByRole('button', { name: '近 7 天' }));
+    openFilters();
+    fireEvent.click(screen.getByRole('button', { name: '近 7 天' }));
+    expect(onApply).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
     expect(onApply).toHaveBeenLastCalledWith(expect.objectContaining({ from: new Date('2026-09-26T00:00:00').getTime(), to: new Date('2026-10-02T23:59:59.999').getTime(), sort: 'oldest', favoriteOnly: true, model: 'model-a' }));
+    openFilters();
     fireEvent.click(screen.getByRole('button', { name: '不限日期' }));
+    expect(onApply).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '应用筛选' }));
     expect(onApply).toHaveBeenLastCalledWith(expect.objectContaining({ from: undefined, to: undefined, model: 'model-a', favoriteOnly: true }));
   });
 
