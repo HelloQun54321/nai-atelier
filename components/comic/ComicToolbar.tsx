@@ -11,6 +11,7 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Redo2,
+  Settings2,
   SlidersHorizontal,
   Trash2,
   Undo2,
@@ -25,7 +26,7 @@ import {
 } from '../../services/comic/comicGeometry';
 import type { ComicBook } from '../../services/comic/comicBookshelf';
 import type { ComicCustomTemplate } from '../../services/comic/comicCustomTemplates';
-import type { ComicPageDraft, ComicV5ModelId } from '../../services/comic/comicTypes';
+import type { ComicPageDraft, ComicReadingDirection, ComicStudioPreferences, ComicV5ModelId } from '../../services/comic/comicTypes';
 import {
   CloseButton,
   IconButton,
@@ -39,6 +40,7 @@ import { ImagePreviewPortal } from '../ImagePreviewPortal';
 import { SETTINGS_BTN_PRIMARY } from '../SettingsUI';
 import { AnchoredToolbarPopover, TOOLBAR_FIELD_CLASS } from '../ToolbarPopover';
 import { ComicPageThumbVisual } from './ComicPageStrip';
+import { ComicSettingsPopover } from './ComicSettingsPopover';
 import {
   ComicTemplatePreview,
   getBuiltinTemplatePreviewPanels,
@@ -72,6 +74,12 @@ interface ComicToolbarProps {
   onRedo: () => void;
   onToggleInspector: () => void;
   onExport: () => void;
+  preferences?: ComicStudioPreferences;
+  onUpdatePreferences?: (patch: Partial<ComicStudioPreferences>) => void;
+  onApplyMarginsToPage?: (marginX: number, marginY: number) => void;
+  onApplyGuttersToPage?: (gutterX: number, gutterY: number) => void;
+  onApplyReadingDirection?: (direction: ComicReadingDirection, reorderNow: boolean) => void;
+  onApplyDefaultStyleToPage?: (patch: { borderWidth?: number; borderColor?: string; backgroundColor?: string }) => void;
 }
 
 const shortModelLabel = (model: ComicV5ModelId): string => {
@@ -108,10 +116,17 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
   onRedo,
   onToggleInspector,
   onExport,
+  preferences,
+  onUpdatePreferences,
+  onApplyMarginsToPage,
+  onApplyGuttersToPage,
+  onApplyReadingDirection,
+  onApplyDefaultStyleToPage,
 }) => {
   useLanguage();
   const [breadcrumbOpen, setBreadcrumbOpen] = useState(false);
   const [pageMenuOpen, setPageMenuOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [customW, setCustomW] = useState(String(draft.width));
   const [customH, setCustomH] = useState(String(draft.height));
   const [newTemplateName, setNewTemplateName] = useState('');
@@ -120,6 +135,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
   const [wideTemplatesOpen, setWideTemplatesOpen] = useState(false);
   const breadcrumbBtnRef = useRef<HTMLButtonElement>(null);
   const pageMenuBtnRef = useRef<HTMLSpanElement>(null);
+  const settingsBtnRef = useRef<HTMLSpanElement>(null);
   const isSpreadPaper = draft.paperPresetId === 'manga-spread';
   const pages = book?.pages || [];
 
@@ -205,7 +221,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
         </span>
       </div>
 
-      {/* 右区：撤销 重做 | 导出 | 右栏开关 */}
+      {/* 右区：撤销 重做 | 导出 | 设置 | 右栏开关 */}
       <div className="ml-auto flex flex-none items-center gap-1">
         <IconButton tone="ghost" label={t('撤销')} disabled={!canUndo} onClick={onUndo}>
           <Undo2 />
@@ -224,6 +240,20 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
           {exporting ? <InlineSpinner /> : <Download />}
           <span className="hidden sm:inline">{exporting ? t('导出中…') : t('导出')}</span>
         </ToolbarButton>
+        {preferences && onUpdatePreferences && onApplyMarginsToPage && onApplyGuttersToPage && onApplyReadingDirection && onApplyDefaultStyleToPage && (
+          <span ref={settingsBtnRef} className="inline-flex flex-none">
+            <IconButton
+              tone="ghost"
+              label={t('漫画工坊设置')}
+              aria-haspopup="dialog"
+              aria-expanded={settingsOpen}
+              onClick={() => setSettingsOpen(open => !open)}
+              className={settingsOpen ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : ''}
+            >
+              <Settings2 />
+            </IconButton>
+          </span>
+        )}
         <span className="hidden flex-none md:inline-flex">
           <IconButton
             tone="ghost"
@@ -236,6 +266,21 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
           </IconButton>
         </span>
       </div>
+
+      {/* 右上角漫画工坊低频设置弹层 */}
+      {settingsOpen && preferences && onUpdatePreferences && onApplyMarginsToPage && onApplyGuttersToPage && onApplyReadingDirection && onApplyDefaultStyleToPage && (
+        <ComicSettingsPopover
+          anchorRef={settingsBtnRef}
+          draft={draft}
+          preferences={preferences}
+          onUpdatePreferences={onUpdatePreferences}
+          onApplyMarginsToPage={onApplyMarginsToPage}
+          onApplyGuttersToPage={onApplyGuttersToPage}
+          onApplyReadingDirection={onApplyReadingDirection}
+          onApplyDefaultStyleToPage={onApplyDefaultStyleToPage}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
 
       {/* 面包屑弹层：页标题 + 页面列表 + 打开书架 */}
       {breadcrumbOpen && (

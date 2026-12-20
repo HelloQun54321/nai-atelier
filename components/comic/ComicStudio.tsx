@@ -59,11 +59,21 @@ import {
   getPanelBoundingBox,
   isPointInTemplateScope,
   rectToPolygon,
+  reflowPanelsToMargins,
   remapNormalizedPointsToScope,
   rotatePointAround,
+  sortPanelsByReadingOrder,
   type ComicTemplateScope,
 } from '../../services/comic/comicGeometry';
 import {
+  loadComicPreferences,
+  resolveDraftGutters,
+  resolveDraftMargins,
+  resolveReadingDirection,
+  saveComicPreferences,
+} from '../../services/comic/comicPreferences';
+import {
+  divideNormalizedPolygonEqually,
   preservePanelImageAfterSplit,
   rescaleNormalizedPointsOnCanvasResize,
   sliceAnyPolygonByLine,
@@ -157,10 +167,13 @@ import type {
   ComicPageDraft,
   ComicPanel,
   ComicPoint,
+  ComicReadingDirection,
   ComicSelection,
+  ComicSliceMode,
   ComicStickerItem,
   ComicStickerKind,
   ComicStroke,
+  ComicStudioPreferences,
   ComicTextItem,
   ComicTool,
 } from '../../services/comic/comicTypes';
@@ -312,6 +325,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const [redoStack, setRedoStack] = useState<ComicPageDraft[]>([]);
   const [activeTool, setActiveTool] = useState<ComicTool>('select');
   const [drawPanelAsOverlay, setDrawPanelAsOverlay] = useState(false);
+  const [sliceMode, setSliceMode] = useState<ComicSliceMode>('orthogonal');
+  const [comicPrefs, setComicPrefs] = useState<ComicStudioPreferences>(() => loadComicPreferences());
   const [panelHistoryRequestToken, setPanelHistoryRequestToken] = useState(0);
   const [selection, setSelection] = useState<ComicSelection>(null);
   const [inspectorTab, setInspectorTab] = useState<ComicInspectorTab>(() => (
@@ -350,7 +365,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const [defaultStickerKind, setDefaultStickerKind] = useState<ComicStickerKind>('speedlines');
   const [defaultBubbleShape, setDefaultBubbleShape] = useState<ComicBubbleShape>('soft');
   const [defaultCustomBubbleAssetId, setDefaultCustomBubbleAssetId] = useState<string | null>(null);
-  const [defaultBubbleWritingMode, setDefaultBubbleWritingMode] = useState<'horizontal' | 'vertical'>('vertical');
+  const [defaultBubbleWritingMode, setDefaultBubbleWritingMode] = useState<'horizontal' | 'vertical'>(() => loadComicPreferences().defaultBubbleWritingMode);
   const [defaultFontId, setDefaultFontId] = useState<string | null>(() => loadDefaultComicFontId());
   const [customAssets, setCustomAssets] = useState<ComicCustomAsset[]>([]);
   const assetLookup = useMemo(() => createComicAssetLookup(customAssets), [customAssets]);
@@ -929,8 +944,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       points,
       rotation: 0,
       zIndex: maxZ + 1,
-      borderColor: '#111827',
-      borderWidth: useOverlay ? 0 : 3,
+      borderColor: comicPrefs.defaultBorderColor || '#111827',
+      borderWidth: useOverlay ? 0 : comicPrefs.defaultBorderWidth,
       backgroundColor: '#f8fafc',
       ...(useOverlay ? { inset: true } : {}),
       prompt: '',
@@ -938,11 +953,15 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       anchors: [],
       useCoords: true,
     };
-    applyDraftChange(current => ({ ...current, panels: [...current.panels, created] }), true);
+    const readingDir = resolveReadingDirection(draft, comicPrefs);
+    applyDraftChange(current => ({
+      ...current,
+      panels: useOverlay ? [...current.panels, created] : sortPanelsByReadingOrder([...current.panels, created], readingDir),
+    }), true);
     setSelection({ kind: 'panel', id: created.id });
     setDrawPanelAsOverlay(false);
     setActiveTool('select');
-  }, [applyDraftChange, draft.aiPage.guidePanels.length, draft.creationMode, draft.panels, drawPanelAsOverlay, notify]);
+  }, [applyDraftChange, comicPrefs, draft, drawPanelAsOverlay, notify]);
 
   const handleTogglePanelOverlay = useCallback((panelId: string) => {
     applyDraftChange(current => {
@@ -1005,7 +1024,120 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }
   }, [handleUpdatePanel, notify]);
 
-  const handleSlicePolygonPath = useCallback((panelId: string, path: ComicPoint[]) => {
+  const handleBatchUpdatePanels = useCallback((updates: Array<{ id: string; points: ComicPoint[] }>, commit = false) => {
+    if (updates.length === 0) return;
+    const map = new Map(updates.map(u => [u.id, u.points]));
+    applyDraftChange(current => ({
+      ...current,
+      panels: current.panels.map(p => {
+        const nextPts = map.get(p.id);
+        return nextPts ? { ...p, points: nextPts } : p;
+      }),
+    }), commit);
+  }, [applyDraftChange]);
+
+  const handleUpdateComicPreferences = useCallback((patch: Partial<ComicStudioPreferences>) => {
+    setComicPrefs(prev => {
+      const next = { ...prev, ...patch };
+      saveComicPreferences(next);
+      return next;
+    });
+    if (patch.defaultBubbleWritingMode) {
+      setDefaultBubbleWritingMode(patch.defaultBubbleWritingMode);
+    }
+  }, []);
+
+  const handleApplyMarginsToPage = useCallback((nextMarginX: number, nextMarginY: number) => {
+    applyDraftChange(current => {
+      const prevMargins = resolveDraftMargins(current, comicPrefs);
+      return {
+        ...current,
+        marginX: nextMarginX,
+        marginY: nextMarginY,
+        panels: reflowPanelsToMargins(current.panels, prevMargins.marginX, prevMargins.marginY, nextMarginX, nextMarginY),
+      };
+    }, true);
+  }, [applyDraftChange, comicPrefs]);
+
+  const handleApplyGuttersToPage = useCallback((gutterX: number, gutterY: number) => {
+    applyDraftChange(current => ({
+      ...current,
+      gutterX,
+      gutterY,
+      gutterPx: Math.round((gutterX + gutterY) / 2),
+    }), true);
+  }, [applyDraftChange]);
+
+  const handleApplyReadingDirection = useCallback((direction: ComicReadingDirection, reorderNow: boolean) => {
+    applyDraftChange(current => ({
+      ...current,
+      readingDirection: direction,
+      panels: reorderNow ? sortPanelsByReadingOrder(current.panels, direction) : current.panels,
+    }), true);
+  }, [applyDraftChange]);
+
+  const handleApplyDefaultStyleToPage = useCallback((patch: { borderWidth?: number; borderColor?: string; backgroundColor?: string }) => {
+    applyDraftChange(current => ({
+      ...current,
+      ...(patch.backgroundColor ? { backgroundColor: patch.backgroundColor } : {}),
+      panels: (patch.borderWidth !== undefined || patch.borderColor !== undefined)
+        ? current.panels.map(p => ({
+          ...p,
+          ...(patch.borderWidth !== undefined && !p.inset && !p.bleed && p.borderWidth > 0 ? { borderWidth: patch.borderWidth } : {}),
+          ...(patch.borderColor !== undefined ? { borderColor: patch.borderColor } : {}),
+        }))
+        : current.panels,
+    }), true);
+  }, [applyDraftChange]);
+
+  const handleQuickDividePanel = useCallback((axis: 'horizontal' | 'vertical', parts: 2 | 3) => {
+    if (draft.creationMode !== 'manual') return;
+    const target = (selection?.kind === 'panel'
+      ? draft.panels.find(p => p.id === selection.id)
+      : selection?.kind === 'panel-anchor'
+        ? draft.panels.find(p => p.id === selection.panelId)
+        : undefined) || (draft.panels.length === 1 ? draft.panels[0] : undefined);
+    if (!target || target.locked) {
+      notify(t('请先选中一个要等分的分镜格'), 'error');
+      return;
+    }
+    if (draft.panels.length + (parts - 1) > COMIC_PANEL_SOFT_MAX) {
+      notify(t('已达单页分镜格上限'), 'error');
+      return;
+    }
+    const { gutterX, gutterY } = resolveDraftGutters(draft);
+    const axisGutter = axis === 'horizontal' ? gutterY : gutterX;
+    const pieces = divideNormalizedPolygonEqually(target.points, axis, parts, axisGutter, draft.width, draft.height);
+    if (!pieces || pieces.length < 2) {
+      notify(t('当前画格过小，无法继续等分'), 'error');
+      return;
+    }
+    const readingDir = resolveReadingDirection(draft, comicPrefs);
+    const created: ComicPanel[] = pieces.map((pts, idx) => ({
+      ...target,
+      id: idx === 0 ? target.id : createUuid(),
+      name: idx === 0 ? target.name : `第 ${draft.panels.length + idx} 格`,
+      points: pts,
+      rotation: 0,
+      zIndex: target.zIndex + idx,
+      anchors: idx === 0 ? target.anchors : [],
+      image: target.image
+        ? preservePanelImageAfterSplit(target.image, target.points, pts, draft.width, draft.height)
+        : undefined,
+    }));
+    applyDraftChange(current => ({
+      ...current,
+      panels: sortPanelsByReadingOrder(
+        current.panels.flatMap(item => (item.id === target.id ? created : [item])),
+        readingDir,
+      ),
+    }), true);
+    setSelection({ kind: 'panel', id: created[0].id });
+    notify(t('已将画格等分为 {0} 格', [parts]));
+  }, [applyDraftChange, comicPrefs, draft, notify, selection]);
+
+  const handleSlicePolygonPath = useCallback((panelId: string, path: ComicPoint[], gutterOverridePx?: number) => {
+    const effectiveGutter = gutterOverridePx ?? draft.gutterPx;
     if (draft.creationMode === 'ai-page') {
       const gp = draft.aiPage.guidePanels.find(item => item.id === panelId);
       if (!gp) return;
@@ -1014,9 +1146,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         return;
       }
       const poly = getGuidePanelPolygon(gp);
-      const split = splitNormalizedPolygonAlongPath(poly, path, draft.gutterPx, draft.width, draft.height);
+      const split = splitNormalizedPolygonAlongPath(poly, path, effectiveGutter, draft.width, draft.height);
       if (!split) {
-        notify(t('切线需从同一画框边进入并在框内拐弯后穿出另一边'), 'error');
+        notify(t('切线需横穿画框两侧边界'), 'error');
         return;
       }
       const b0 = getPanelBoundingBox(split[0], 1, 1);
@@ -1071,11 +1203,12 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           return panel.points.map(pt => rotatePointAround(pt, center, panel.rotation, aspect));
         })()
       : panel.points;
-    const split = splitNormalizedPolygonAlongPath(worldPoints, path, draft.gutterPx, draft.width, draft.height);
+    const split = splitNormalizedPolygonAlongPath(worldPoints, path, effectiveGutter, draft.width, draft.height);
     if (!split) {
-      notify(t('切线需从同一画框边进入并在框内拐弯后穿出另一边'), 'error');
+      notify(t('切线需横穿画框两侧边界'), 'error');
       return;
     }
+    const readingDir = resolveReadingDirection(draft, comicPrefs);
     const part0: ComicPanel = {
       ...panel,
       points: split[0],
@@ -1087,29 +1220,34 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     const part1: ComicPanel = {
       ...panel,
       id: createUuid(),
-      name: `${panel.name}-分格`,
+      name: `第 ${draft.panels.length + 1} 格`,
       points: split[1],
       rotation: 0,
       zIndex: panel.zIndex + 1,
+      anchors: [],
       image: panel.image
         ? preservePanelImageAfterSplit(panel.image, worldPoints, split[1], draft.width, draft.height)
         : undefined,
     };
     applyDraftChange(current => ({
       ...current,
-      panels: current.panels.flatMap(item => (item.id === panel.id ? [part0, part1] : [item])),
+      panels: sortPanelsByReadingOrder(
+        current.panels.flatMap(item => (item.id === panel.id ? [part0, part1] : [item])),
+        readingDir,
+      ),
     }), true);
     setSelection({ kind: 'panel', id: part0.id });
     notify(t('已沿切线切分分镜格'));
-  }, [applyDraftChange, draft.aiPage.guidePanels, draft.creationMode, draft.gutterPx, draft.height, draft.panels, draft.width, notify]);
+  }, [applyDraftChange, comicPrefs, draft, notify]);
 
-  const handleSliceAtLine = useCallback((start: ComicPoint, end: ComicPoint) => {
+  const handleSliceAtLine = useCallback((start: ComicPoint, end: ComicPoint, gutterOverridePx?: number) => {
+    const effectiveGutter = gutterOverridePx ?? draft.gutterPx;
     if (draft.creationMode === 'ai-page') {
       let slicedCount = 0;
       const nextGuides: ComicAiGuidePanel[] = [];
       for (const gp of draft.aiPage.guidePanels) {
         const poly = getGuidePanelPolygon(gp);
-        const split = sliceAnyPolygonByLine(poly, start, end, draft.gutterPx, draft.width, draft.height);
+        const split = sliceAnyPolygonByLine(poly, start, end, effectiveGutter, draft.width, draft.height);
         if (split && nextGuides.length + 2 <= COMIC_PANEL_SOFT_MAX) {
           slicedCount += 1;
           const b0 = getPanelBoundingBox(split[0], 1, 1);
@@ -1169,7 +1307,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             return panel.points.map(pt => rotatePointAround(pt, center, panel.rotation, aspect));
           })()
         : panel.points;
-      const split = sliceAnyPolygonByLine(worldPoints, start, end, draft.gutterPx, draft.width, draft.height);
+      const split = sliceAnyPolygonByLine(worldPoints, start, end, effectiveGutter, draft.width, draft.height);
       if (split && nextPanels.length + 2 <= COMIC_PANEL_SOFT_MAX) {
         slicedCount += 1;
         nextPanels.push({
@@ -1183,10 +1321,11 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         nextPanels.push({
           ...panel,
           id: createUuid(),
-          name: `${panel.name}-分格`,
+          name: `第 ${nextPanels.length + 1} 格`,
           points: split[1],
           rotation: 0,
           zIndex: panel.zIndex + 1,
+          anchors: [],
           image: panel.image
             ? preservePanelImageAfterSplit(panel.image, worldPoints, split[1], draft.width, draft.height)
             : undefined,
@@ -1196,12 +1335,13 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       }
     }
     if (slicedCount > 0) {
-      applyDraftChange(current => ({ ...current, panels: nextPanels }), true);
+      const readingDir = resolveReadingDirection(draft, comicPrefs);
+      applyDraftChange(current => ({ ...current, panels: sortPanelsByReadingOrder(nextPanels, readingDir) }), true);
       notify(t('已沿切线切分 {0} 个分镜格', [slicedCount]));
     } else {
       notify(t('切线未穿过可切分的分镜格'), 'error');
     }
-  }, [applyDraftChange, draft.aiPage.guidePanels, draft.creationMode, draft.gutterPx, draft.height, draft.panels, draft.width, notify]);
+  }, [applyDraftChange, comicPrefs, draft, notify]);
 
   const handleDuplicatePanel = useCallback((panelId: string) => {
     if (draft.panels.length >= COMIC_PANEL_SOFT_MAX) {
@@ -1347,7 +1487,18 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         },
       };
     }
-    const freshPanels = buildTemplatePanelsForScope(templateId, current.width, current.height, current.gutterPx, scope);
+    const { marginX, marginY } = resolveDraftMargins(current, comicPrefs);
+    const { gutterX, gutterY } = resolveDraftGutters(current);
+    const readingDirection = resolveReadingDirection(current, comicPrefs);
+    const freshPanels = buildTemplatePanelsForScope(templateId, current.width, current.height, current.gutterPx, scope, {
+      marginX,
+      marginY,
+      gutterX,
+      gutterY,
+      readingDirection,
+      borderWidth: comicPrefs.defaultBorderWidth,
+      borderColor: comicPrefs.defaultBorderColor,
+    });
     const preserved = scope === 'full'
       ? []
       : current.panels.filter(p => {
@@ -1356,7 +1507,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       });
     const nextPanels = isPrepend ? [...freshPanels, ...preserved] : [...preserved, ...freshPanels];
     return { ...current, panels: nextPanels };
-  }, []);
+  }, [comicPrefs]);
 
   const applyCustomTemplateToDraft = useCallback((current: ComicPageDraft, template: ComicCustomTemplate, scope: ComicTemplateScope = 'full'): ComicPageDraft => {
     const gx = current.gutterPx / Math.max(1, current.width);
@@ -3753,7 +3904,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const handleExport = useCallback(async () => {
     setExporting(true);
     try {
-      const receipt = await exportComicPageAndArchive(draft);
+      const receipt = await exportComicPageAndArchive(draft, {
+        scale: comicPrefs.exportScale,
+        format: comicPrefs.exportFormat,
+      });
       if (receipt.archiveError) {
         notify(t('已导出 {0}（历史归档失败：{1}）', [receipt.filename, receipt.archiveError]), 'error');
       } else {
@@ -3987,12 +4141,14 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     const target = booksRef.current.find(b => b.id === bookId);
     if (!target) return;
     const refPage = target.pages[target.pages.length - 1] || draft;
-    const created = createInitialComicDraft();
+    const created = createInitialComicDraft('classic-4-121', comicPrefs);
     created.title = `第 ${target.pages.length + 1} 页`;
-    // 继承当前话的画幅、风格串、V5 模型、色彩策略、出场角色 DNA、格缝风格、锁框模式、统一光照与可选锁定 Seed，实现跨页连载不换脸
-    created.paperPresetId = refPage.paperPresetId;
-    created.width = refPage.width;
-    created.height = refPage.height;
+    // 继承当前话的画幅（若偏好为沿用当前页）、风格串、V5 模型、色彩策略、出场角色 DNA、格缝风格、锁框模式、统一光照与可选锁定 Seed，实现跨页连载不换脸
+    if (comicPrefs.newPagePaperMode === 'current') {
+      created.paperPresetId = refPage.paperPresetId;
+      created.width = refPage.width;
+      created.height = refPage.height;
+    }
     created.creationMode = refPage.creationMode;
     created.colorMode = refPage.colorMode;
     created.dialogueMode = refPage.dialogueMode;
@@ -4936,6 +5092,12 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           onRedo={handleRedo}
           onToggleInspector={() => setInspectorOpen(open => !open)}
           onExport={() => void handleExport()}
+          preferences={comicPrefs}
+          onUpdatePreferences={handleUpdateComicPreferences}
+          onApplyMarginsToPage={handleApplyMarginsToPage}
+          onApplyGuttersToPage={handleApplyGuttersToPage}
+          onApplyReadingDirection={handleApplyReadingDirection}
+          onApplyDefaultStyleToPage={handleApplyDefaultStyleToPage}
         />
 
         {bookConflict?.bookId === activeBookId && (
@@ -5028,6 +5190,11 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             comparingOriginalAiImage={comparingOriginalAiImage}
             activeTool={activeTool}
             drawPanelAsOverlay={drawPanelAsOverlay}
+            sliceMode={sliceMode}
+            constrainToMargins={comicPrefs.constrainToMargins}
+            showMarginGuides={comicPrefs.showMarginGuides}
+            linkedGutterResize={comicPrefs.linkedGutterResize}
+            allowFreeVertexEdit={comicPrefs.allowFreeVertexEdit}
             selection={selection}
             zoom={zoom}
             brushColor={brushColor}
@@ -5051,6 +5218,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             onZoomFit={handleZoomFit}
             onToggleSnap={() => applyDraftChange(cur => ({ ...cur, snapEnabled: !cur.snapEnabled }), true)}
             onUpdatePanel={handleUpdatePanel}
+            onBatchUpdatePanels={handleBatchUpdatePanels}
             onTogglePanelOverlay={handleTogglePanelOverlay}
             onTogglePanelBorderless={handleTogglePanelBorderless}
             onBringPanelOrder={handleBringPanelOrder}
@@ -5146,6 +5314,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
               activeTool={activeTool}
               draft={draft}
               drawPanelAsOverlay={drawPanelAsOverlay}
+              sliceMode={sliceMode}
+              canQuickDividePanel={draft.creationMode === 'manual' && (selection?.kind === 'panel' || selection?.kind === 'panel-anchor' || draft.panels.length === 1)}
               activePanel={selectedPanelForCost}
               brushColor={brushColor}
               brushSize={brushSize}
@@ -5156,6 +5326,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
               customBubbleAssets={customAssets.filter(a => a.kind === 'bubble')}
               defaultBubbleWritingMode={defaultBubbleWritingMode}
               onChangeDrawPanelAsOverlay={setDrawPanelAsOverlay}
+              onChangeSliceMode={setSliceMode}
+              onQuickDividePanel={handleQuickDividePanel}
               onUpdatePageSettings={patch => applyDraftChange(cur => ({ ...cur, ...patch }), true)}
               onChangeBrush={patch => {
                 if (patch.color !== undefined) setBrushColor(patch.color);

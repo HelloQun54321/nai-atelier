@@ -40,9 +40,9 @@ interface ToolDef {
 }
 
 const PRIMARY_TOOLS: ToolDef[] = [
-  { id: 'select', label: '选择与移动', shortLabel: '选择', shortcut: 'V', tip: '选择与移动 (V)：选格、拖移、调斜角、双击改字', icon: MousePointer2 },
-  { id: 'draw-panel', label: '自由拉框', shortLabel: '加格', shortcut: 'R', tip: '自由拉框 (R)：在画布拖出新的分镜格', icon: SquarePlus },
-  { id: 'slice', label: '两点一刀切分', shortLabel: '切格', shortcut: 'C', tip: '两点一刀切分 (C)：拖线切分划过的画格（Shift 锁 45°）', icon: Scissors },
+  { id: 'select', label: '选择与移动', shortLabel: '选择', shortcut: 'V', tip: '选择与移动 (V)：选格、拖移、矩形缩放与共享格缝联动', icon: MousePointer2 },
+  { id: 'draw-panel', label: '添加分镜格', shortLabel: '加格', shortcut: 'R', tip: '添加分镜格 (R)：拖拽避缝拉框，单击空白区一键填白', icon: SquarePlus },
+  { id: 'slice', label: '切分画格', shortLabel: '切格', shortcut: 'C', tip: '切分画格 (C)：默认正交直切并磁吸等分线（按住 Alt 自由斜切）', icon: Scissors },
   { id: 'bubble', label: '添加气泡', shortLabel: '气泡', shortcut: 'B', tip: '添加气泡 (B)：在工具选项条选框形后点击画布放置', icon: MessageCircle },
   { id: 'text', label: '添加文字', shortLabel: '文字', shortcut: 'T', tip: '添加文字 (T)：点击画布放置拟声词或效果字', icon: Type },
 ];

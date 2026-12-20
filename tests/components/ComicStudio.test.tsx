@@ -938,4 +938,36 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
       expect(tagsAfterAgent.value).toBe('double outline bubble');
     });
   });
+
+  it('exposes top-right comic studio settings popover (margins, split gutters, RTL/LTR, bounds) and smart orthogonal/equal-divide slice bar', () => {
+    renderStudio();
+
+    // 右上角齿轮打开「漫画工坊设置」浮层
+    fireEvent.click(screen.getByRole('button', { name: '漫画工坊设置' }));
+    const dialog = screen.getByRole('dialog', { name: '漫画工坊设置' });
+    expect(within(dialog).getByRole('slider', { name: '页边距' })).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: '右 → 左（日漫）' }).getAttribute('aria-pressed')).toBe('true');
+
+    // 拆分横/竖格间距并分别调整
+    fireEvent.click(within(dialog).getByRole('button', { name: '拆分横竖格间距' }));
+    expect(within(dialog).getByRole('slider', { name: '横向格间距' })).toBeTruthy();
+    expect(within(dialog).getByRole('slider', { name: '纵向格间距' })).toBeTruthy();
+
+    // 调整页边距触发当前页规整；默认关闭自由扯顶点与旋转
+    const freeVertexSwitch = within(dialog).getByRole('switch', { name: '允许自由扯顶点与旋转' });
+    expect(freeVertexSwitch.getAttribute('aria-checked')).toBe('false');
+    fireEvent.change(within(dialog).getByRole('slider', { name: '页边距' }), { target: { value: '6' } });
+
+    // 关闭浮层，进入分镜步选中第 1 格：普通矩形默认隐藏旋转把手，切格选项条默认正交直切并支持一键「横2」等分
+    fireEvent.click(screen.getByRole('button', { name: '漫画工坊设置' }));
+    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
+    fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
+    expect(screen.queryByRole('button', { name: '旋转分镜格' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '切分画格' }));
+    expect(screen.getByRole('button', { name: '正交直切' }).getAttribute('aria-pressed')).toBe('true');
+    // 经典 4 格对第 1 格点「横2」等分后变成 5 格
+    fireEvent.click(screen.getByRole('button', { name: '横2' }));
+    expect(screen.getByRole('button', { name: '切换到第 5 格' })).toBeTruthy();
+  });
 });

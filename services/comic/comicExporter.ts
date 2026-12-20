@@ -19,11 +19,17 @@ import {
   syncComicLayerStack,
 } from './comicLayers';
 import type {
+  ComicExportFormat,
   ComicFontFamily,
   ComicPageDraft,
   ComicPanel,
   ComicStickerItem,
 } from './comicTypes';
+
+export interface ComicExportOptions {
+  scale?: 1 | 2;
+  format?: ComicExportFormat;
+}
 
 const loadImageElement = (url: string): Promise<HTMLImageElement> => new Promise((resolve, reject) => {
   const img = new Image();
@@ -299,17 +305,25 @@ export const drawSticker = (ctx: CanvasRenderingContext2D, sticker: ComicSticker
   ctx.restore();
 };
 
-/** 将当前漫画页按 PS 图层栈顺序、不透明度与混合模式合成导出为高清 PNG Blob。 */
-export const renderComicPageToBlob = async (rawPage: ComicPageDraft): Promise<Blob> => {
+/** 将当前漫画页按 PS 图层栈顺序、不透明度与混合模式合成导出为高清 PNG/WebP Blob。 */
+export const renderComicPageToBlob = async (
+  rawPage: ComicPageDraft,
+  options?: ComicExportOptions,
+): Promise<Blob> => {
   const page = syncComicLayerStack(rawPage);
+  const scale = options?.scale === 2 ? 2 : 1;
+  const format: ComicExportFormat = options?.format === 'webp' ? 'webp' : 'png';
   const canvas = document.createElement('canvas');
-  canvas.width = page.width;
-  canvas.height = page.height;
+  canvas.width = Math.round(page.width * scale);
+  canvas.height = Math.round(page.height * scale);
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     canvas.width = 0;
     canvas.height = 0;
     throw new Error('浏览器画布初始化失败');
+  }
+  if (scale !== 1) {
+    ctx.scale(scale, scale);
   }
 
   let pooledDrawCanvas: HTMLCanvasElement | null = null;
@@ -679,11 +693,12 @@ export const renderComicPageToBlob = async (rawPage: ComicPageDraft): Promise<Bl
       ctx.restore();
     }
 
+    const mimeType = format === 'webp' ? 'image/webp' : 'image/png';
     return await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob(blob => {
         if (blob) resolve(blob);
-        else reject(new Error('导出 PNG 失败'));
-      }, 'image/png');
+        else reject(new Error(format === 'webp' ? '导出 WebP 失败' : '导出 PNG 失败'));
+      }, mimeType, format === 'webp' ? 0.94 : undefined);
     });
   } finally {
     releasePooledDrawCanvas();
@@ -694,11 +709,15 @@ export const renderComicPageToBlob = async (rawPage: ComicPageDraft): Promise<Bl
 
 export const exportComicPageAndArchive = async (
   page: ComicPageDraft,
+  options?: ComicExportOptions,
 ): Promise<{ historyId?: string; archiveError?: string; filename: string }> => {
-  const blob = await renderComicPageToBlob(page);
+  const format: ComicExportFormat = options?.format === 'webp' ? 'webp' : 'png';
+  const scale = options?.scale === 2 ? 2 : 1;
+  const blob = await renderComicPageToBlob(page, { scale, format });
   const safeName = (page.title || 'comic-page').replace(/[\\/:*?"<>|]+/g, '_').trim() || 'comic-page';
   const stamp = formatLocalExportStamp();
-  const filename = `${safeName}_${stamp}.png`;
+  const ext = format === 'webp' ? 'webp' : 'png';
+  const filename = `${safeName}_${stamp}.${ext}`;
 
   await downloadFile(blob, filename, undefined, { category: 'comic' });
 

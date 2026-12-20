@@ -630,9 +630,11 @@ export const snapComicPanelDrag = ({
     { x: bPx.maxX, y: bPx.maxY },
     { x: bPx.minX, y: bPx.maxY },
   ];
-  // 补充常见安全边距基准（4% 与页面中线）
-  const marginX = safeW * 0.04;
-  const marginY = safeH * 0.04;
+  // 补充安全边距基准（使用传入安全边界与页面中线，不再写死 4%）
+  const marginLeft = bPx.minX > 0.5 ? bPx.minX : safeW * 0.04;
+  const marginTop = bPx.minY > 0.5 ? bPx.minY : safeH * 0.04;
+  const marginRight = bPx.maxX < safeW - 0.5 ? bPx.maxX : safeW * 0.96;
+  const marginBottom = bPx.maxY < safeH - 0.5 ? bPx.maxY : safeH * 0.96;
   const siblingPxPolys = siblingPolygons.map(poly => toPxPoints(poly, safeW, safeH));
   const targets = [pageTargetPoly, ...siblingPxPolys];
   const fixed = kind === 'move'
@@ -640,8 +642,8 @@ export const snapComicPanelDrag = ({
     : pxPts.filter((_, i) => i !== index && (kind !== 'edge' || i !== (index + 1) % pxPts.length));
   const targetPoints: PxPoint[] = [
     ...fixed,
-    { x: marginX, y: marginY },
-    { x: safeW - marginX, y: safeH - marginY },
+    { x: marginLeft, y: marginTop },
+    { x: marginRight, y: marginBottom },
     { x: safeW / 2, y: safeH / 2 },
   ];
   for (const polygon of targets) {
@@ -991,4 +993,619 @@ export const preservePanelImageAfterSplit = (
     offsetX: Math.round(offsetX * 1000) / 1000,
     offsetY: Math.round(offsetY * 1000) / 1000,
   };
+};
+
+// ============================================================================
+// 智能漫画分镜辅助：规整矩形缩放、共享格缝联动推拉、正交直切、等分、避缝加格与单击填白
+// ============================================================================
+
+/** 判断多边形是否为标准轴对齐矩形（4 顶点且各边水平/垂直）。 */
+export const isAxisAlignedRectangle = (points: ComicPoint[], tol = 1.5e-3): boolean => {
+  if (points.length !== 4) return false;
+  for (let i = 0; i < 4; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % 4];
+    const horizontal = Math.abs(a.y - b.y) <= tol;
+    const vertical = Math.abs(a.x - b.x) <= tol;
+    if (!horizontal && !vertical) return false;
+  }
+  const xs = points.map(p => p.x);
+  const ys = points.map(p => p.y);
+  return Math.max(...xs) - Math.min(...xs) > tol && Math.max(...ys) - Math.min(...ys) > tol;
+};
+
+/**
+ * 规整矩形拖四角缩放：锁定相邻两边的水平/垂直关系，杜绝把矩形拖歪；
+ * 严格约束在 bounds（页边距安全框）内且不小于 minSizePx。
+ */
+export const resizeNormalizedRectangleCorner = (
+  points: ComicPoint[],
+  cornerIndex: number,
+  targetNorm: ComicPoint,
+  pageW: number,
+  pageH: number,
+  bounds: NormalizedBounds = DEFAULT_NORM_BOUNDS,
+  minSizePx = 44,
+): ComicPoint[] | null => {
+  if (points.length !== 4 || cornerIndex < 0 || cornerIndex >= 4) return null;
+  const safeW = Math.max(1, pageW);
+  const safeH = Math.max(1, pageH);
+  const minW = Math.min(0.4, minSizePx / safeW);
+  const minH = Math.min(0.4, minSizePx / safeH);
+  const xs = points.map(p => p.x);
+  const ys = points.map(p => p.y);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  const dragged = points[cornerIndex];
+  const isLeft = Math.abs(dragged.x - minX) <= Math.abs(dragged.x - maxX);
+  const isTop = Math.abs(dragged.y - minY) <= Math.abs(dragged.y - maxY);
+
+  let nextMinX = minX;
+  let nextMaxX = maxX;
+  let nextMinY = minY;
+  let nextMaxY = maxY;
+
+  if (isLeft) {
+    nextMinX = Math.max(bounds.minX, Math.min(maxX - minW, targetNorm.x));
+  } else {
+    nextMaxX = Math.min(bounds.maxX, Math.max(minX + minW, targetNorm.x));
+  }
+  if (isTop) {
+    nextMinY = Math.max(bounds.minY, Math.min(maxY - minH, targetNorm.y));
+  } else {
+    nextMaxY = Math.min(bounds.maxY, Math.max(minY + minH, targetNorm.y));
+  }
+
+  return points.map(pt => {
+    const ptLeft = Math.abs(pt.x - minX) <= Math.abs(pt.x - maxX);
+    const ptTop = Math.abs(pt.y - minY) <= Math.abs(pt.y - maxY);
+    return {
+      x: round4(ptLeft ? nextMinX : nextMaxX),
+      y: round4(ptTop ? nextMinY : nextMaxY),
+    };
+  });
+};
+
+export interface LinkedEdgeMoveResult {
+  primaryPoints: ComicPoint[];
+  siblingUpdates: Array<{ id: string; points: ComicPoint[] }>;
+}
+
+/**
+ * 拖动矩形格的一条边，若开启共享格缝联动，自动同步推拉紧邻在标准格缝对面的兄弟格对应边，
+ * 保持整页格缝笔直等宽且不重叠。
+ */
+export const moveNormalizedEdgeWithLinkedSiblings = (params: {
+  targetId: string;
+  origPoints: ComicPoint[];
+  edgeIndex: number;
+  deltaNorm: ComicPoint;
+  siblings: Array<{ id: string; points: ComicPoint[]; locked?: boolean; inset?: boolean; rotation?: number }>;
+  pageW: number;
+  pageH: number;
+  gutterX: number;
+  gutterY: number;
+  bounds?: NormalizedBounds;
+  linkedResize?: boolean;
+  minSizePx?: number;
+}): LinkedEdgeMoveResult | null => {
+  const {
+    origPoints,
+    edgeIndex,
+    deltaNorm,
+    siblings,
+    pageW,
+    pageH,
+    gutterX,
+    gutterY,
+    bounds = DEFAULT_NORM_BOUNDS,
+    linkedResize = true,
+    minSizePx = 44,
+  } = params;
+
+  const safeW = Math.max(1, pageW);
+  const safeH = Math.max(1, pageH);
+  if (origPoints.length < 3 || edgeIndex < 0 || edgeIndex >= origPoints.length) return null;
+
+  const nextIdx = (edgeIndex + 1) % origPoints.length;
+  const a = origPoints[edgeIndex];
+  const b = origPoints[nextIdx];
+  const isHorizEdge = Math.abs((a.y - b.y) * safeH) <= 2;
+  const isVertEdge = Math.abs((a.x - b.x) * safeW) <= 2;
+
+  // 非正交边或未开启联动，直接走单格约束移动
+  if (!linkedResize || (!isHorizEdge && !isVertEdge)) {
+    const moved = moveNormalizedPolygonEdge(
+      origPoints,
+      edgeIndex,
+      isHorizEdge ? { x: 0, y: deltaNorm.y } : isVertEdge ? { x: deltaNorm.x, y: 0 } : deltaNorm,
+      safeW,
+      safeH,
+      bounds,
+    );
+    return moved ? { primaryPoints: moved, siblingUpdates: [] } : null;
+  }
+
+  const origPx = toPxPoints(origPoints, safeW, safeH);
+  const origBox = pxBounds(origPx);
+  const bPx = normBoundsToPx(bounds, safeW, safeH);
+
+  if (isVertEdge) {
+    const edgeX = (a.x + b.x) * 0.5 * safeW;
+    const isRightSide = edgeX > origBox.x + origBox.width * 0.5;
+    const edgeMinY = Math.min(a.y, b.y) * safeH;
+    const edgeMaxY = Math.max(a.y, b.y) * safeH;
+    const tol = Math.max(8, gutterX * 0.45);
+    const expectedSiblingX = isRightSide ? edgeX + gutterX : edgeX - gutterX;
+
+    // 找出对面以竖缝紧邻的兄弟格及对应边索引
+    const matched: Array<{ id: string; points: ComicPoint[]; edgeIdx: number; box: ReturnType<typeof pxBounds> }> = [];
+    for (const sib of siblings) {
+      if (sib.locked || sib.inset || sib.rotation) continue;
+      const sPx = toPxPoints(sib.points, safeW, safeH);
+      const sBox = pxBounds(sPx);
+      for (let i = 0; i < sPx.length; i++) {
+        const p1 = sPx[i];
+        const p2 = sPx[(i + 1) % sPx.length];
+        if (Math.abs(p1.x - p2.x) > 2) continue;
+        const sx = (p1.x + p2.x) * 0.5;
+        if (Math.abs(sx - expectedSiblingX) > tol) continue;
+        const sMinY = Math.min(p1.y, p2.y);
+        const sMaxY = Math.max(p1.y, p2.y);
+        const overlap = Math.min(edgeMaxY, sMaxY) - Math.max(edgeMinY, sMinY);
+        if (overlap >= 16) {
+          matched.push({ id: sib.id, points: sib.points, edgeIdx: i, box: sBox });
+          break;
+        }
+      }
+    }
+
+    // 计算安全位移范围（主格与所有联动兄弟格都不小于 minSizePx 且不出界）
+    let minDx = isRightSide ? (origBox.x + minSizePx) - edgeX : bPx.minX - edgeX;
+    let maxDx = isRightSide ? bPx.maxX - edgeX : (origBox.x + origBox.width - minSizePx) - edgeX;
+    for (const m of matched) {
+      const mEdgeX = ((m.points[m.edgeIdx].x + m.points[(m.edgeIdx + 1) % m.points.length].x) * 0.5) * safeW;
+      if (isRightSide) {
+        // 兄弟格在右侧，向右拖会压缩兄弟格宽度
+        maxDx = Math.min(maxDx, (m.box.x + m.box.width - minSizePx) - mEdgeX);
+      } else {
+        // 兄弟格在左侧，向左拖会压缩兄弟格宽度
+        minDx = Math.max(minDx, (m.box.x + minSizePx) - mEdgeX);
+      }
+    }
+    const clampedDxPx = Math.max(minDx, Math.min(maxDx, deltaNorm.x * safeW));
+    const clampedDelta = { x: clampedDxPx / safeW, y: 0 };
+    const primary = moveNormalizedPolygonEdge(origPoints, edgeIndex, clampedDelta, safeW, safeH, bounds);
+    if (!primary) return null;
+    const siblingUpdates: Array<{ id: string; points: ComicPoint[] }> = [];
+    for (const m of matched) {
+      const nextSib = moveNormalizedPolygonEdge(m.points, m.edgeIdx, clampedDelta, safeW, safeH, DEFAULT_NORM_BOUNDS);
+      if (nextSib) siblingUpdates.push({ id: m.id, points: nextSib });
+    }
+    return { primaryPoints: primary, siblingUpdates };
+  }
+
+  // 水平边
+  const edgeY = (a.y + b.y) * 0.5 * safeH;
+  const isBottomSide = edgeY > origBox.y + origBox.height * 0.5;
+  const edgeMinX = Math.min(a.x, b.x) * safeW;
+  const edgeMaxX = Math.max(a.x, b.x) * safeW;
+  const tol = Math.max(8, gutterY * 0.45);
+  const expectedSiblingY = isBottomSide ? edgeY + gutterY : edgeY - gutterY;
+
+  const matched: Array<{ id: string; points: ComicPoint[]; edgeIdx: number; box: ReturnType<typeof pxBounds> }> = [];
+  for (const sib of siblings) {
+    if (sib.locked || sib.inset || sib.rotation) continue;
+    const sPx = toPxPoints(sib.points, safeW, safeH);
+    const sBox = pxBounds(sPx);
+    for (let i = 0; i < sPx.length; i++) {
+      const p1 = sPx[i];
+      const p2 = sPx[(i + 1) % sPx.length];
+      if (Math.abs(p1.y - p2.y) > 2) continue;
+      const sy = (p1.y + p2.y) * 0.5;
+      if (Math.abs(sy - expectedSiblingY) > tol) continue;
+      const sMinX = Math.min(p1.x, p2.x);
+      const sMaxX = Math.max(p1.x, p2.x);
+      const overlap = Math.min(edgeMaxX, sMaxX) - Math.max(edgeMinX, sMinX);
+      if (overlap >= 16) {
+        matched.push({ id: sib.id, points: sib.points, edgeIdx: i, box: sBox });
+        break;
+      }
+    }
+  }
+
+  let minDy = isBottomSide ? (origBox.y + minSizePx) - edgeY : bPx.minY - edgeY;
+  let maxDy = isBottomSide ? bPx.maxY - edgeY : (origBox.y + origBox.height - minSizePx) - edgeY;
+  for (const m of matched) {
+    const mEdgeY = ((m.points[m.edgeIdx].y + m.points[(m.edgeIdx + 1) % m.points.length].y) * 0.5) * safeH;
+    if (isBottomSide) {
+      maxDy = Math.min(maxDy, (m.box.y + m.box.height - minSizePx) - mEdgeY);
+    } else {
+      minDy = Math.max(minDy, (m.box.y + minSizePx) - mEdgeY);
+    }
+  }
+  const clampedDyPx = Math.max(minDy, Math.min(maxDy, deltaNorm.y * safeH));
+  const clampedDelta = { x: 0, y: clampedDyPx / safeH };
+  const primary = moveNormalizedPolygonEdge(origPoints, edgeIndex, clampedDelta, safeW, safeH, bounds);
+  if (!primary) return null;
+  const siblingUpdates: Array<{ id: string; points: ComicPoint[] }> = [];
+  for (const m of matched) {
+    const nextSib = moveNormalizedPolygonEdge(m.points, m.edgeIdx, clampedDelta, safeW, safeH, DEFAULT_NORM_BOUNDS);
+    if (nextSib) siblingUpdates.push({ id: m.id, points: nextSib });
+  }
+  return { primaryPoints: primary, siblingUpdates };
+};
+
+export interface OrthogonalSliceResult {
+  axis: 'horizontal' | 'vertical';
+  start: ComicPoint;
+  end: ComicPoint;
+  snapLabel?: string;
+}
+
+/**
+ * 智能正交直切：根据拖动主方向锁定纯水平或纯垂直切割，
+ * 自动磁吸当前格 1/2、1/3、2/3 等分线与兄弟格已有格缝，输出精确的边到边切割线。
+ */
+export const computeOrthogonalSliceLine = (params: {
+  panelPoints: ComicPoint[];
+  startPt: ComicPoint;
+  currentPt: ComicPoint;
+  siblingPolygons: ComicPoint[][];
+  pageW: number;
+  pageH: number;
+  snapEnabled?: boolean;
+  thresholdPx?: number;
+}): OrthogonalSliceResult | null => {
+  const {
+    panelPoints,
+    startPt,
+    currentPt,
+    siblingPolygons,
+    pageW,
+    pageH,
+    snapEnabled = true,
+    thresholdPx = 10,
+  } = params;
+  const safeW = Math.max(1, pageW);
+  const safeH = Math.max(1, pageH);
+  const dxPx = (currentPt.x - startPt.x) * safeW;
+  const dyPx = (currentPt.y - startPt.y) * safeH;
+  if (Math.hypot(dxPx, dyPx) < 6) return null;
+
+  const axis: 'horizontal' | 'vertical' = Math.abs(dxPx) >= Math.abs(dyPx) ? 'horizontal' : 'vertical';
+  const pxPoly = toPxPoints(panelPoints, safeW, safeH);
+  const box = pxBounds(pxPoly);
+  if (box.width < 20 || box.height < 20) return null;
+
+  const sibBoxes = siblingPolygons
+    .filter(poly => poly.length >= 3)
+    .map(poly => pxBounds(toPxPoints(poly, safeW, safeH)));
+
+  let snapLabel: string | undefined;
+  if (axis === 'horizontal') {
+    let cutY = ((startPt.y + currentPt.y) * 0.5) * safeH;
+    cutY = Math.max(box.y + 18, Math.min(box.y + box.height - 18, cutY));
+    if (snapEnabled) {
+      const candidates: Array<{ pos: number; label: string }> = [
+        { pos: box.y + box.height * 0.5, label: '1/2' },
+        { pos: box.y + box.height / 3, label: '1/3' },
+        { pos: box.y + (box.height * 2) / 3, label: '2/3' },
+      ];
+      for (const sb of sibBoxes) {
+        candidates.push({ pos: sb.y, label: '对齐' }, { pos: sb.y + sb.height, label: '对齐' });
+      }
+      let bestDist = thresholdPx;
+      for (const c of candidates) {
+        const d = Math.abs(cutY - c.pos);
+        if (d < bestDist && c.pos > box.y + 16 && c.pos < box.y + box.height - 16) {
+          bestDist = d;
+          cutY = c.pos;
+          snapLabel = c.label;
+        }
+      }
+    }
+    const normY = round4(cutY / safeH);
+    const hits = findCutIntersectionsWithPanel(
+      'ortho',
+      panelPoints,
+      { x: Math.max(0, (box.x - 10) / safeW), y: normY },
+      { x: Math.min(1, (box.x + box.width + 10) / safeW), y: normY },
+      safeW,
+      safeH,
+    );
+    if (hits.length >= 2) {
+      return { axis, start: hits[0].point, end: hits[hits.length - 1].point, snapLabel };
+    }
+    return {
+      axis,
+      start: { x: round4(box.x / safeW), y: normY },
+      end: { x: round4((box.x + box.width) / safeW), y: normY },
+      snapLabel,
+    };
+  }
+
+  let cutX = ((startPt.x + currentPt.x) * 0.5) * safeW;
+  cutX = Math.max(box.x + 18, Math.min(box.x + box.width - 18, cutX));
+  if (snapEnabled) {
+    const candidates: Array<{ pos: number; label: string }> = [
+      { pos: box.x + box.width * 0.5, label: '1/2' },
+      { pos: box.x + box.width / 3, label: '1/3' },
+      { pos: box.x + (box.width * 2) / 3, label: '2/3' },
+    ];
+    for (const sb of sibBoxes) {
+      candidates.push({ pos: sb.x, label: '对齐' }, { pos: sb.x + sb.width, label: '对齐' });
+    }
+    let bestDist = thresholdPx;
+    for (const c of candidates) {
+      const d = Math.abs(cutX - c.pos);
+      if (d < bestDist && c.pos > box.x + 16 && c.pos < box.x + box.width - 16) {
+        bestDist = d;
+        cutX = c.pos;
+        snapLabel = c.label;
+      }
+    }
+  }
+  const normX = round4(cutX / safeW);
+  const hits = findCutIntersectionsWithPanel(
+    'ortho',
+    panelPoints,
+    { x: normX, y: Math.max(0, (box.y - 10) / safeH) },
+    { x: normX, y: Math.min(1, (box.y + box.height + 10) / safeH) },
+    safeW,
+    safeH,
+  );
+  if (hits.length >= 2) {
+    return { axis, start: hits[0].point, end: hits[hits.length - 1].point, snapLabel };
+  }
+  return {
+    axis,
+    start: { x: normX, y: round4(box.y / safeH) },
+    end: { x: normX, y: round4((box.y + box.height) / safeH) },
+    snapLabel,
+  };
+};
+
+/** 一键等分切格（横 2 / 竖 2 / 横 3 / 竖 3），自动按格缝切出等宽/等高子格。 */
+export const divideNormalizedPolygonEqually = (
+  points: ComicPoint[],
+  axis: 'horizontal' | 'vertical',
+  parts: 2 | 3,
+  gutterPx: number,
+  pageW: number,
+  pageH: number,
+): ComicPoint[][] | null => {
+  const safeW = Math.max(1, pageW);
+  const safeH = Math.max(1, pageH);
+  const box = pxBounds(toPxPoints(points, safeW, safeH));
+  if (box.width < 40 || box.height < 40) return null;
+
+  const result: ComicPoint[][] = [];
+  let remaining = points;
+  for (let i = 1; i < parts; i++) {
+    const ratio = i / parts;
+    const cutLine: [ComicPoint, ComicPoint] = axis === 'horizontal'
+      ? [
+        { x: Math.max(0, (box.x - 8) / safeW), y: (box.y + box.height * ratio) / safeH },
+        { x: Math.min(1, (box.x + box.width + 8) / safeW), y: (box.y + box.height * ratio) / safeH },
+      ]
+      : [
+        { x: (box.x + box.width * ratio) / safeW, y: Math.max(0, (box.y - 8) / safeH) },
+        { x: (box.x + box.width * ratio) / safeW, y: Math.min(1, (box.y + box.height + 8) / safeH) },
+      ];
+    const split = sliceAnyPolygonByLine(remaining, cutLine[0], cutLine[1], gutterPx, safeW, safeH);
+    if (!split) return null;
+    // 确保顺序一致：横切按 y 从小到大，竖切按 x 从小到大
+    const b0 = pxBounds(toPxPoints(split[0], safeW, safeH));
+    const b1 = pxBounds(toPxPoints(split[1], safeW, safeH));
+    const firstIsLower = axis === 'horizontal' ? b0.y <= b1.y : b0.x <= b1.x;
+    const [head, tail] = firstIsLower ? split : [split[1], split[0]];
+    result.push(head);
+    remaining = tail;
+  }
+  result.push(remaining);
+  return result;
+};
+
+export interface SmartNewPanelPointResult {
+  point: ComicPoint;
+  guideX?: number;
+  guideY?: number;
+}
+
+/**
+ * 「加格」智能坐标吸附：
+ * - 严格限制在页边距安全框 bounds 内（叠框允许放宽到整页）；
+ * - 优先吸附页边距、页面中线、兄弟格边缘，以及兄弟格边缘向外偏移一个标准格缝（gutterX / gutterY）的位置。
+ */
+export const snapSmartNewPanelPoint = (params: {
+  point: ComicPoint;
+  siblingPolygons: ComicPoint[][];
+  pageW: number;
+  pageH: number;
+  gutterX: number;
+  gutterY: number;
+  bounds?: NormalizedBounds;
+  snapEnabled?: boolean;
+  thresholdPx?: number;
+}): SmartNewPanelPointResult => {
+  const {
+    point,
+    siblingPolygons,
+    pageW,
+    pageH,
+    gutterX,
+    gutterY,
+    bounds = DEFAULT_NORM_BOUNDS,
+    snapEnabled = true,
+    thresholdPx = 11,
+  } = params;
+  const safeW = Math.max(1, pageW);
+  const safeH = Math.max(1, pageH);
+  const gx = gutterX / safeW;
+  const gy = gutterY / safeH;
+  const clamped = {
+    x: Math.max(bounds.minX, Math.min(bounds.maxX, point.x)),
+    y: Math.max(bounds.minY, Math.min(bounds.maxY, point.y)),
+  };
+  if (!snapEnabled) return { point: { x: round4(clamped.x), y: round4(clamped.y) } };
+
+  const xTargets = new Set<number>([bounds.minX, 0.5, bounds.maxX]);
+  const yTargets = new Set<number>([bounds.minY, 0.5, bounds.maxY]);
+  for (const poly of siblingPolygons) {
+    if (!poly.length) continue;
+    const b = pxBounds(toPxPoints(poly, safeW, safeH));
+    const left = b.x / safeW;
+    const right = (b.x + b.width) / safeW;
+    const top = b.y / safeH;
+    const bottom = (b.y + b.height) / safeH;
+    xTargets.add(left);
+    xTargets.add(right);
+    if (left - gx >= bounds.minX) xTargets.add(left - gx);
+    if (right + gx <= bounds.maxX) xTargets.add(right + gx);
+    yTargets.add(top);
+    yTargets.add(bottom);
+    if (top - gy >= bounds.minY) yTargets.add(top - gy);
+    if (bottom + gy <= bounds.maxY) yTargets.add(bottom + gy);
+  }
+
+  let bestX = clamped.x;
+  let guideX: number | undefined;
+  let minDx = thresholdPx / safeW;
+  for (const t of xTargets) {
+    const d = Math.abs(clamped.x - t);
+    if (d < minDx) {
+      minDx = d;
+      bestX = t;
+      guideX = t;
+    }
+  }
+
+  let bestY = clamped.y;
+  let guideY: number | undefined;
+  let minDy = thresholdPx / safeH;
+  for (const t of yTargets) {
+    const d = Math.abs(clamped.y - t);
+    if (d < minDy) {
+      minDy = d;
+      bestY = t;
+      guideY = t;
+    }
+  }
+
+  return {
+    point: {
+      x: round4(Math.max(bounds.minX, Math.min(bounds.maxX, bestX))),
+      y: round4(Math.max(bounds.minY, Math.min(bounds.maxY, bestY))),
+    },
+    guideX,
+    guideY,
+  };
+};
+
+/**
+ * 「加格」单击空白区一键填白：
+ * 在安全边距 bounds 内，以点击点为种子向外扩展到最近的兄弟格（自动退让标准格缝 gutterX/gutterY），
+ * 空白页一键生成满安全框大底格，两格间空白一键补齐完美贴合的新格。
+ */
+export const findEmptyRectAtPoint = (params: {
+  point: ComicPoint;
+  siblingPolygons: ComicPoint[][];
+  pageW: number;
+  pageH: number;
+  gutterX: number;
+  gutterY: number;
+  bounds?: NormalizedBounds;
+  minSizePx?: number;
+}): { x: number; y: number; width: number; height: number } | null => {
+  const {
+    point,
+    siblingPolygons,
+    pageW,
+    pageH,
+    gutterX,
+    gutterY,
+    bounds = DEFAULT_NORM_BOUNDS,
+    minSizePx = 48,
+  } = params;
+  const safeW = Math.max(1, pageW);
+  const safeH = Math.max(1, pageH);
+  const gx = gutterX / safeW;
+  const gy = gutterY / safeH;
+  const px = Math.max(bounds.minX, Math.min(bounds.maxX, point.x));
+  const py = Math.max(bounds.minY, Math.min(bounds.maxY, point.y));
+
+  const boxes = siblingPolygons
+    .filter(poly => poly.length >= 3)
+    .map(poly => {
+      const b = pxBounds(toPxPoints(poly, safeW, safeH));
+      return {
+        minX: b.x / safeW,
+        maxX: (b.x + b.width) / safeW,
+        minY: b.y / safeH,
+        maxY: (b.y + b.height) / safeH,
+      };
+    });
+
+  // 如果点击点本身落在已有格内，则不触发填白
+  for (const b of boxes) {
+    if (px >= b.minX && px <= b.maxX && py >= b.minY && py <= b.maxY) {
+      return null;
+    }
+  }
+
+  // 先按 Y 轴扩展上下界（仅考虑 X 覆盖点击点或与点击点同列的障碍）
+  const tryExpand = (verticalFirst: boolean) => {
+    let minX = bounds.minX;
+    let maxX = bounds.maxX;
+    let minY = bounds.minY;
+    let maxY = bounds.maxY;
+
+    const shrinkY = () => {
+      for (const b of boxes) {
+        if (b.maxX <= minX || b.minX >= maxX) continue;
+        if (b.maxY <= py) minY = Math.max(minY, b.maxY + gy);
+        else if (b.minY >= py) maxY = Math.min(maxY, b.minY - gy);
+      }
+    };
+    const shrinkX = () => {
+      for (const b of boxes) {
+        if (b.maxY <= minY || b.minY >= maxY) continue;
+        if (b.maxX <= px) minX = Math.max(minX, b.maxX + gx);
+        else if (b.minX >= px) maxX = Math.min(maxX, b.minX - gx);
+      }
+    };
+
+    if (verticalFirst) {
+      // 仅针对 X 包含 px 的格先收紧 Y，再按得到的 Y 带收紧 X
+      for (const b of boxes) {
+        if (px < b.minX - gx * 0.5 || px > b.maxX + gx * 0.5) continue;
+        if (b.maxY <= py) minY = Math.max(minY, b.maxY + gy);
+        else if (b.minY >= py) maxY = Math.min(maxY, b.minY - gy);
+      }
+      shrinkX();
+      shrinkY();
+    } else {
+      for (const b of boxes) {
+        if (py < b.minY - gy * 0.5 || py > b.maxY + gy * 0.5) continue;
+        if (b.maxX <= px) minX = Math.max(minX, b.maxX + gx);
+        else if (b.minX >= px) maxX = Math.min(maxX, b.minX - gx);
+      }
+      shrinkY();
+      shrinkX();
+    }
+
+    const w = maxX - minX;
+    const h = maxY - minY;
+    if (w * safeW < minSizePx || h * safeH < minSizePx) return null;
+    return { x: round4(minX), y: round4(minY), width: round4(w), height: round4(h), area: w * h };
+  };
+
+  const candA = tryExpand(true);
+  const candB = tryExpand(false);
+  const picked = candA && candB ? (candA.area >= candB.area ? candA : candB) : (candA || candB);
+  if (!picked) return null;
+  return { x: picked.x, y: picked.y, width: picked.width, height: picked.height };
 };

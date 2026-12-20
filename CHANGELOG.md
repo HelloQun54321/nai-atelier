@@ -1,4 +1,7 @@
 ## 2026-12-20
+- v1.289.71 漫画工坊新增右上角低频设置浮层，并全面重构智能画格、正交切格与页边距边界锁（`services/comic/comicPreferences.ts`、`comicTypes.ts`、`comicGeometry.ts`、`comicSnapping.ts`、`comicStorage.ts`、`comicExporter.ts`、`components/comic/ComicSettingsPopover.tsx`、`ComicToolbar.tsx`、`ComicToolOptionsBar.tsx`、`ComicToolRail.tsx`、`ComicCanvas.tsx`、`ComicStudio.tsx`）：
+  - **右上角「漫画工坊设置」**：新增页边距（左右/上下默认联动可拆分，实时重排非出血格）、格间距（横缝/竖缝默认联动可拆分）、阅读方向（默认日漫从右到左 RTL，可切从左到右并一键重排格号）、默认框线粗细/颜色与白黑底色、新建页初始骨架（经典四格 / 满框底格 / 空白画布）与画幅、智能辅助开关、默认气泡文字方向及 `1×/2×` PNG/WebP 导出偏好，本地持久化自动记住。
+  - **智能画格、切格与边界约束**：画布新增可开关的页边距安全框虚线辅助线，普通格拖移/缩放/画新格默认硬约束在页边距内（出血格与叠框豁免）；矩形格拖四角默认保持规整矩形缩放且隐藏易误触的顶部旋转把手（自由变形收进设置开关）；拖共享格缝自动联动推拉相邻格保持等宽不重叠；「切格」默认正交直切并自动磁吸 `1/2` / `1/3` / `2/3` 等分线与兄弟格缝、按横竖方向套用对应格缝，底部工具选项条新增「正交直切 / 自由斜切」（按住 `Alt` 临时斜切）与「横2 / 竖2 / 横3」一键等分；「加格」自动避让相邻格缝且支持单击空白区一键填白。
 - v1.289.70 修复漫画工坊在液态玻璃主题下的左右/底部边距对齐与顶栏合体，并统一画风面板分段控件（`App.tsx`、`components/comic/ComicStudio.tsx`、`components/comic/ComicInspectorStyleTab.tsx`、`components/themeDetails.css`）：漫画顶栏接入 `WorkspaceChrome` 并与标签栏无缝合体，三栏主体补齐 `--nai-chrome-inset` 左右及底部边距，使左侧页条、右侧检查器与顶栏/侧栏四边精确对齐；同步将画风面板中的「V5 模型档位」与「色彩模式」统一改为 `SegmentedControl`。
 - v1.289.69 优化漫画工坊入场体验，并全站重构分段切换控件的槽位贴合度与明暗对比度（`App.tsx`、`components/comic/ComicStudio.tsx`、`components/comic/ComicToolbar.tsx`、`components/comic/ComicInspectorManualPanelTab.tsx`、`components/DesignSystem.tsx`、`components/themeDetails.css`、`index.css` 及全站分段控件）：
   - **漫画顶栏与默认选态**：移除漫画模式顶栏多余的「返回实验室」箭头按钮；进入漫画模式或切换页面/模式时默认不选中第 1 格，保持画布干净无遮挡，主动点击画格、格号条或新增锚点时再进入选中态。

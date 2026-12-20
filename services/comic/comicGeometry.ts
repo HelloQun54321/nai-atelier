@@ -21,7 +21,10 @@ import type {
   ComicPanel,
   ComicPaperPreset,
   ComicPoint,
+  ComicReadingDirection,
+  ComicStudioPreferences,
 } from './comicTypes';
+import { DEFAULT_COMIC_MARGIN, DEFAULT_COMIC_PREFERENCES } from './comicPreferences';
 
 export {
   COMIC_LAYOUT_TEMPLATES,
@@ -85,22 +88,168 @@ export const remapNormalizedPointsToScope = (
   }));
 };
 
+export interface ComicTemplateBuildOptions {
+  marginX?: number;
+  marginY?: number;
+  gutterX?: number;
+  gutterY?: number;
+  readingDirection?: ComicReadingDirection;
+  borderWidth?: number;
+  borderColor?: string;
+}
+
+const DEFAULT_TEMPLATE_NAME_RE = /^第\s*\d+\s*格$/;
+
+/**
+ * 按阅读方向（日漫 RTL / 条漫 LTR）将分镜格从上到下分组（行 Tier）、行内按左右方向排序，
+ * 并仅更新未自定义的「第 N 格」默认名称。
+ */
+export const sortPanelsByReadingOrder = (
+  panels: ComicPanel[],
+  direction: ComicReadingDirection = 'rtl',
+): ComicPanel[] => {
+  if (panels.length <= 1) return panels;
+  const entries = panels.map((panel, origIdx) => {
+    const b = getPanelBoundingBox(panel.points, 1, 1);
+    return { panel, origIdx, minX: b.minX, maxX: b.maxX, minY: b.minY, maxY: b.maxY, cx: b.cx, cy: b.cy, h: b.height };
+  });
+
+  // 按顶边 Y 排序，再把纵向明显重叠的格归入同一行（Tier）
+  entries.sort((a, b) => a.minY - b.minY || a.origIdx - b.origIdx);
+  const rows: Array<typeof entries> = [];
+  for (const item of entries) {
+    let placed = false;
+    for (const row of rows) {
+      const rowMinY = Math.min(...row.map(r => r.minY));
+      const rowMaxY = Math.max(...row.map(r => r.maxY));
+      const overlap = Math.min(item.maxY, rowMaxY) - Math.max(item.minY, rowMinY);
+      const minH = Math.max(0.02, Math.min(item.h, rowMaxY - rowMinY));
+      if (overlap >= minH * 0.45) {
+        row.push(item);
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) rows.push([item]);
+  }
+
+  // 行按行顶边从上到下，行内按阅读方向（rtl 从右到左，ltr 从左到右）排序
+  rows.sort((a, b) => Math.min(...a.map(r => r.minY)) - Math.min(...b.map(r => r.minY)));
+  const ordered: ComicPanel[] = [];
+  for (const row of rows) {
+    row.sort((a, b) => (direction === 'rtl' ? b.cx - a.cx : a.cx - b.cx) || a.cy - b.cy);
+    for (const item of row) {
+      ordered.push(item.panel);
+    }
+  }
+
+  return ordered.map((panel, index) => ({
+    ...panel,
+    name: DEFAULT_TEMPLATE_NAME_RE.test(panel.name.trim()) ? `第 ${index + 1} 格` : panel.name,
+  }));
+};
+
+/**
+ * 将所有非出血分镜格从旧页边距安全框重映射到新页边距安全框内；出血格保持铺满纸边。
+ */
+export const reflowPanelsToMargins = (
+  panels: ComicPanel[],
+  oldMarginX: number,
+  oldMarginY: number,
+  newMarginX: number,
+  newMarginY: number,
+): ComicPanel[] => {
+  const clampM = (v: number) => Math.max(0, Math.min(0.2, v));
+  const ox = clampM(oldMarginX);
+  const oy = clampM(oldMarginY);
+  const nx = clampM(newMarginX);
+  const ny = clampM(newMarginY);
+  const oldSpanX = Math.max(0.2, 1 - ox * 2);
+  const oldSpanY = Math.max(0.2, 1 - oy * 2);
+  const newSpanX = Math.max(0.2, 1 - nx * 2);
+  const newSpanY = Math.max(0.2, 1 - ny * 2);
+  const r4 = (v: number) => Math.round(Math.max(0, Math.min(1, v)) * 10000) / 10000;
+
+  return panels.map(panel => {
+    if (panel.bleed) return panel;
+    return {
+      ...panel,
+      points: panel.points.map(pt => {
+        const relX = Math.max(0, Math.min(1, (pt.x - ox) / oldSpanX));
+        const relY = Math.max(0, Math.min(1, (pt.y - oy) / oldSpanY));
+        return {
+          x: r4(nx + relX * newSpanX),
+          y: r4(ny + relY * newSpanY),
+        };
+      }),
+    };
+  });
+};
+
+/** 创建铺满当前安全页边距的单一大底格（方便直接用「切格」几刀切出整页）。 */
+export const createSingleFramePanel = (
+  marginX = DEFAULT_COMIC_MARGIN,
+  marginY = DEFAULT_COMIC_MARGIN,
+  options?: { borderWidth?: number; borderColor?: string },
+): ComicPanel => {
+  const mx = Math.max(0, Math.min(0.2, marginX));
+  const my = Math.max(0, Math.min(0.2, marginY));
+  return {
+    id: createUuid(),
+    name: '第 1 格',
+    points: rectToPolygon(mx, my, Math.max(0.1, 1 - mx * 2), Math.max(0.1, 1 - my * 2)),
+    rotation: 0,
+    zIndex: 1,
+    borderColor: options?.borderColor || '#111827',
+    borderWidth: options?.borderWidth ?? 3,
+    backgroundColor: '#f8fafc',
+    prompt: '',
+    negativePrompt: '',
+    anchors: [],
+    useCoords: true,
+  };
+};
+
 export const buildTemplatePanelsForScope = (
   templateId = 'classic-4-121',
   pageWidth = 832,
   pageHeight = 1216,
   gutterPx = 14,
   scope: ComicTemplateScope = 'full',
+  options?: ComicTemplateBuildOptions,
 ): ComicPanel[] => {
-  const gx = gutterPx / Math.max(1, pageWidth);
-  const gy = gutterPx / Math.max(1, pageHeight);
+  const effGutterX = options?.gutterX ?? gutterPx;
+  const effGutterY = options?.gutterY ?? gutterPx;
+  const gx = effGutterX / Math.max(1, pageWidth);
+  const gy = effGutterY / Math.max(1, pageHeight);
   const template = COMIC_LAYOUT_TEMPLATES.find(item => item.id === templateId) || COMIC_LAYOUT_TEMPLATES[0];
   const localGx = scope === 'left' || scope === 'right' ? gx * 2 : gx;
   const localGy = scope === 'top' || scope === 'bottom' ? gy * 2 : gy;
-  return template.buildPanels(localGx, localGy).map(panel => ({
+  let panels = template.buildPanels(localGx, localGy).map(panel => ({
     ...panel,
     points: remapNormalizedPointsToScope(panel.points, scope, gx, gy),
+    ...(options?.borderWidth !== undefined && panel.borderWidth > 0 ? { borderWidth: options.borderWidth } : {}),
+    ...(options?.borderColor ? { borderColor: options.borderColor } : {}),
   }));
+  if (
+    scope === 'full'
+    && (
+      (options?.marginX !== undefined && Math.abs(options.marginX - DEFAULT_COMIC_MARGIN) > 1e-4)
+      || (options?.marginY !== undefined && Math.abs(options.marginY - DEFAULT_COMIC_MARGIN) > 1e-4)
+    )
+  ) {
+    panels = reflowPanelsToMargins(
+      panels,
+      DEFAULT_COMIC_MARGIN,
+      DEFAULT_COMIC_MARGIN,
+      options?.marginX ?? DEFAULT_COMIC_MARGIN,
+      options?.marginY ?? DEFAULT_COMIC_MARGIN,
+    );
+  }
+  if (options?.readingDirection) {
+    panels = sortPanelsByReadingOrder(panels, options.readingDirection);
+  }
+  return panels;
 };
 
 export const createGuidePanelsFromTemplate = (
@@ -155,12 +304,34 @@ export const createInitialAiPagePlan = (
   breakoutZones: [],
 });
 
-export const createInitialComicDraft = (templateId = 'classic-4-121'): ComicPageDraft => {
-  const preset = COMIC_PAPER_PRESETS[0];
-  const gutterPx = 14;
-  const gx = gutterPx / preset.width;
-  const gy = gutterPx / preset.height;
-  const template = COMIC_LAYOUT_TEMPLATES.find(item => item.id === templateId) || COMIC_LAYOUT_TEMPLATES[0];
+export const createInitialComicDraft = (
+  templateId = 'classic-4-121',
+  prefs?: Partial<ComicStudioPreferences>,
+): ComicPageDraft => {
+  const merged = { ...DEFAULT_COMIC_PREFERENCES, ...(prefs || {}) };
+  const preset = COMIC_PAPER_PRESETS.find(p => p.id === merged.newPagePaperMode) || COMIC_PAPER_PRESETS[0];
+  const gutterX = merged.defaultGutterX;
+  const gutterY = merged.gutterLinked ? merged.defaultGutterX : merged.defaultGutterY;
+  const gutterPx = Math.round((gutterX + gutterY) / 2);
+  const marginX = merged.defaultMarginX;
+  const marginY = merged.marginLinked ? merged.defaultMarginX : merged.defaultMarginY;
+
+  let panels: ComicPanel[];
+  if (prefs?.newPageLayout === 'blank' && templateId === 'classic-4-121') {
+    panels = [];
+  } else if (prefs?.newPageLayout === 'single-frame' && templateId === 'classic-4-121') {
+    panels = [createSingleFramePanel(marginX, marginY, { borderWidth: merged.defaultBorderWidth, borderColor: merged.defaultBorderColor })];
+  } else {
+    panels = buildTemplatePanelsForScope(templateId, preset.width, preset.height, gutterPx, 'full', {
+      marginX,
+      marginY,
+      gutterX,
+      gutterY,
+      readingDirection: prefs ? merged.readingDirection : undefined,
+      borderWidth: merged.defaultBorderWidth,
+      borderColor: merged.defaultBorderColor,
+    });
+  }
   return {
     version: 1,
     id: createUuid(),
@@ -168,8 +339,13 @@ export const createInitialComicDraft = (templateId = 'classic-4-121'): ComicPage
     paperPresetId: preset.id,
     width: preset.width,
     height: preset.height,
-    backgroundColor: '#ffffff',
+    backgroundColor: merged.defaultBackgroundColor,
     gutterPx,
+    gutterX,
+    gutterY,
+    marginX,
+    marginY,
+    readingDirection: merged.readingDirection,
     creationMode: 'manual',
     dialogueMode: 'clean-vector',
     colorMode: 'color',
@@ -184,7 +360,7 @@ export const createInitialComicDraft = (templateId = 'classic-4-121'): ComicPage
     variety: false,
     qualityPresetId: 'standard',
     ucPresetId: 'light',
-    panels: template.buildPanels(gx, gy),
+    panels,
     aiPage: createInitialAiPagePlan(preset.width, preset.height, gutterPx),
     strokes: [],
     bubbles: [],

@@ -11,6 +11,44 @@ export type ComicCreationMode = 'manual' | 'ai-page';
 
 export type ComicDialogueMode = 'clean-vector' | 'empty-bubble' | 'ai-text';
 
+export type ComicReadingDirection = 'rtl' | 'ltr';
+
+export type ComicSliceMode = 'orthogonal' | 'diagonal';
+
+export type ComicExportFormat = 'png' | 'webp';
+
+export type ComicNewPageLayout = 'single-frame' | 'classic-4-121' | 'blank';
+
+export interface ComicStudioPreferences {
+  /** 页边距（归一化 0..0.2，默认 0.04）。 */
+  defaultMarginX: number;
+  defaultMarginY: number;
+  marginLinked: boolean;
+  /** 默认格间距（像素 0..64）：gutterX 为竖缝（列间），gutterY 为横缝（行间）。 */
+  defaultGutterX: number;
+  defaultGutterY: number;
+  gutterLinked: boolean;
+  /** 阅读方向：默认日漫从右到左（rtl），可切从左到右（ltr）。 */
+  readingDirection: ComicReadingDirection;
+  /** 新画格默认边框粗细（px）与颜色、页面默认底色。 */
+  defaultBorderWidth: number;
+  defaultBorderColor: string;
+  defaultBackgroundColor: string;
+  /** 新建页默认画幅（'current' 表示沿用当前页）与初始分镜骨架。 */
+  newPagePaperMode: 'current' | string;
+  newPageLayout: ComicNewPageLayout;
+  /** 画格智能辅助开关。 */
+  constrainToMargins: boolean;
+  showMarginGuides: boolean;
+  linkedGutterResize: boolean;
+  allowFreeVertexEdit: boolean;
+  /** 默认气泡文字方向。 */
+  defaultBubbleWritingMode: 'horizontal' | 'vertical';
+  /** 默认导出倍率与格式。 */
+  exportScale: 1 | 2;
+  exportFormat: ComicExportFormat;
+}
+
 export type ComicTool =
   | 'select'
   | 'hand'
@@ -417,6 +455,16 @@ export interface ComicPageDraft {
   height: number;
   backgroundColor: string;
   gutterPx: number;
+  /** 独立竖缝（左右邻格间距，px）；缺省回退 gutterPx。 */
+  gutterX?: number;
+  /** 独立横缝（上下行间距，px）；缺省回退 gutterPx。 */
+  gutterY?: number;
+  /** 页面左右安全边距（归一化 0..0.2，缺省 0.04）。 */
+  marginX?: number;
+  /** 页面上下安全边距（归一化 0..0.2，缺省 0.04）。 */
+  marginY?: number;
+  /** 页面阅读方向（缺省跟工坊偏好，默认 rtl）。 */
+  readingDirection?: ComicReadingDirection;
   creationMode: ComicCreationMode;
   dialogueMode: ComicDialogueMode;
   colorMode: ComicColorMode;

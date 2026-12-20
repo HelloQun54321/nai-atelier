@@ -18,6 +18,7 @@ import type {
   ComicBubbleShape,
   ComicPageDraft,
   ComicPanel,
+  ComicSliceMode,
   ComicStickerKind,
   ComicTool,
 } from '../../services/comic/comicTypes';
@@ -29,6 +30,8 @@ export interface ComicToolOptionsBarProps {
   activeTool: ComicTool;
   draft: ComicPageDraft;
   drawPanelAsOverlay?: boolean;
+  sliceMode?: ComicSliceMode;
+  canQuickDividePanel?: boolean;
   activePanel?: ComicPanel;
   brushColor: string;
   brushSize: number;
@@ -39,7 +42,9 @@ export interface ComicToolOptionsBarProps {
   customBubbleAssets?: ComicCustomAsset[];
   defaultBubbleWritingMode: 'horizontal' | 'vertical';
   onChangeDrawPanelAsOverlay?: (overlay: boolean) => void;
-  onUpdatePageSettings: (patch: Partial<Pick<ComicPageDraft, 'gutterPx'>>) => void;
+  onChangeSliceMode?: (mode: ComicSliceMode) => void;
+  onQuickDividePanel?: (axis: 'horizontal' | 'vertical', parts: 2 | 3) => void;
+  onUpdatePageSettings: (patch: Partial<Pick<ComicPageDraft, 'gutterPx' | 'gutterX' | 'gutterY'>>) => void;
   onChangeBrush: (patch: { color?: string; size?: number; opacity?: number }) => void;
   onClearStrokes: () => void;
   onChangeDefaultStickerKind: (kind: ComicStickerKind) => void;
@@ -76,6 +81,8 @@ export const ComicToolOptionsBar: React.FC<ComicToolOptionsBarProps> = ({
   activeTool,
   draft,
   drawPanelAsOverlay = false,
+  sliceMode = 'orthogonal',
+  canQuickDividePanel = false,
   activePanel,
   brushColor,
   brushSize,
@@ -86,6 +93,8 @@ export const ComicToolOptionsBar: React.FC<ComicToolOptionsBarProps> = ({
   customBubbleAssets = [],
   defaultBubbleWritingMode,
   onChangeDrawPanelAsOverlay,
+  onChangeSliceMode,
+  onQuickDividePanel,
   onUpdatePageSettings,
   onChangeBrush,
   onClearStrokes,
@@ -326,22 +335,62 @@ export const ComicToolOptionsBar: React.FC<ComicToolOptionsBarProps> = ({
       )}
 
       {activeTool === 'slice' && (
-        <label
-          title={t('格间距')}
-          className="flex flex-none items-center gap-1.5 px-1 text-gray-500 dark:text-gray-400"
-        >
-          <span className="hidden text-meta font-semibold sm:inline">{t('格间距')}</span>
-          <input
-            type="range"
-            aria-label={t('格间距')}
-            min={0}
-            max={48}
-            value={draft.gutterPx}
-            onChange={e => onUpdatePageSettings({ gutterPx: Number(e.target.value) })}
-            className="w-24 accent-indigo-600"
+        <>
+          <SegmentedControl<ComicSliceMode>
+            mode="buttons"
+            size="sm"
+            ariaLabel={t('切格方式')}
+            value={sliceMode}
+            onChange={mode => onChangeSliceMode?.(mode)}
+            options={[
+              { value: 'orthogonal', label: t('正交直切'), title: t('自动锁定横/竖直切并磁吸等分线（按住 Alt 临时斜切）') },
+              { value: 'diagonal', label: t('自由斜切'), title: t('沿直线斜切分镜（按住 Shift 按 15° 吸附）') },
+            ]}
           />
-          <span className="w-7 flex-none text-right text-micro tabular-nums">{draft.gutterPx}</span>
-        </label>
+          {onQuickDividePanel && (
+            <>
+              <Divider />
+              <div className="flex flex-none items-center gap-1" role="group" aria-label={t('一键等分')}>
+                {([
+                  { axis: 'horizontal', parts: 2, label: '横2' },
+                  { axis: 'vertical', parts: 2, label: '竖2' },
+                  { axis: 'horizontal', parts: 3, label: '横3' },
+                ] as const).map(item => (
+                  <button
+                    key={item.label}
+                    type="button"
+                    disabled={!canQuickDividePanel}
+                    title={t('将当前格等分为 {0}', [item.label])}
+                    onClick={() => onQuickDividePanel(item.axis, item.parts)}
+                    className="inline-flex h-7 items-center justify-center rounded-lg border border-gray-200/80 bg-white/80 px-2 text-meta font-semibold text-gray-600 transition-colors hover:border-indigo-300 hover:bg-indigo-50/70 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-700/80 dark:bg-gray-800/80 dark:text-gray-300 dark:hover:border-indigo-700 dark:hover:text-indigo-200"
+                  >
+                    {t(item.label)}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+          <Divider />
+          <label
+            title={t('格间距')}
+            className="flex flex-none items-center gap-1.5 px-1 text-gray-500 dark:text-gray-400"
+          >
+            <span className="hidden text-meta font-semibold sm:inline">{t('格间距')}</span>
+            <input
+              type="range"
+              aria-label={t('格间距')}
+              min={0}
+              max={48}
+              value={draft.gutterPx}
+              onChange={e => {
+                const v = Number(e.target.value);
+                onUpdatePageSettings({ gutterPx: v, gutterX: v, gutterY: v });
+              }}
+              className="w-20 accent-indigo-600"
+            />
+            <span className="w-6 flex-none text-right text-micro tabular-nums">{draft.gutterPx}</span>
+          </label>
+        </>
       )}
 
       {activeTool === 'frame-image' && activePanel?.image?.url && (
