@@ -82,7 +82,7 @@ export const ComicPromptField: React.FC<{
   return (
     <div className="space-y-1">
       <div className="flex min-w-0 items-center justify-between gap-2">
-        <span className={`min-w-0 truncate font-semibold ${compact ? 'text-[11px] text-gray-600 dark:text-gray-300' : 'text-xs text-gray-700 dark:text-gray-200'}`}>
+        <span className={`min-w-0 truncate font-semibold ${compact ? 'text-meta text-gray-600 dark:text-gray-300' : 'text-xs text-gray-700 dark:text-gray-200'}`}>
           {label}
         </span>
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
@@ -109,7 +109,7 @@ export const ComicPromptField: React.FC<{
         value={value}
         onValueChange={onChange}
         placeholder={placeholder}
-        className={`w-full rounded-lg border border-gray-200 bg-gray-50/70 font-mono text-gray-900 outline-none focus:border-indigo-400 focus:bg-white dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100 ${compact ? 'p-1.5 text-[11px]' : 'p-2 text-xs'}`}
+        className={`w-full rounded-xl border border-gray-200 bg-gray-50/70 font-mono text-gray-900 outline-none focus:border-indigo-500 focus:bg-white dark:border-gray-700 dark:bg-gray-900/90 dark:text-gray-100 ${compact ? 'p-1.5 text-meta' : 'p-2 text-xs'}`}
       />
     </div>
   );
@@ -225,12 +225,14 @@ export const AnchorCharacterPicker: React.FC<{
   onAddFromChain,
   onAddFromDict,
 }) => (
-  <div className="space-y-1.5 rounded-lg border border-blue-200 bg-white p-1.5 dark:border-blue-800 dark:bg-gray-900">
+  <div className="appearance-group space-y-1.5 rounded-xl border border-indigo-200 bg-white p-1.5 dark:border-indigo-800 dark:bg-gray-900">
     <button
       type="button"
+      data-appearance="control"
+      data-tone="neutral"
       aria-label={t('直接新建空白角色锚点')}
       onClick={onAddBlank}
-      className="flex w-full items-center justify-center gap-1 rounded-md border border-dashed border-blue-300 bg-blue-50/70 px-2 py-1 text-[11px] font-semibold text-blue-700 transition hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-200"
+      className="flex w-full items-center justify-center gap-1 rounded-lg border border-dashed border-indigo-300 bg-indigo-50 px-2 py-1 text-meta font-semibold text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
     >
       <Plus className="h-3 w-3" />
       <span>{t('新建空白角色')}</span>
@@ -242,32 +244,32 @@ export const AnchorCharacterPicker: React.FC<{
         aria-label={t('搜索角色库或 Danbooru 角色')}
         value={query}
         onChange={e => onChangeQuery(e.target.value)}
-        placeholder={t('搜自定义角色库或输入中/英文搜 Danbooru 角色…')}
-        className="w-full rounded border border-gray-200 bg-gray-50 py-1 pl-6 pr-2 text-[11px] dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
+        placeholder={t('搜角色库或 Danbooru…')}
+        className="mobile-touch h-8 w-full rounded-xl border border-gray-200 bg-gray-50 py-1 pl-6 pr-2 text-meta text-gray-900 outline-none transition focus:border-indigo-500 focus:bg-white dark:border-gray-700 dark:bg-gray-900/90 dark:text-gray-100"
       />
     </div>
     <div className="max-h-44 space-y-1 overflow-y-auto">
       {characterChains.length > 0 && (
         <div className="space-y-0.5">
-          <div className="px-1.5 text-[10px] font-semibold text-gray-400">{t('我的角色库')}</div>
+          <div className="px-1.5 text-micro font-semibold text-gray-400">{t('我的角色库')}</div>
           {characterChains.map(char => (
             <button
               key={char.id}
               type="button"
               onClick={() => onAddFromChain(char)}
-              className="flex w-full items-center gap-2 rounded px-1.5 py-1 text-left text-[11px] hover:bg-blue-50 dark:hover:bg-blue-950/50"
+              className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left text-meta hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
             >
               <ChainThumb image={char.previewImage} kind="character" sizeClass="h-6 w-6" />
               <span className="min-w-0 flex-1 truncate font-medium text-gray-800 dark:text-gray-100">{char.name}</span>
-              <span className="flex-none text-blue-600 dark:text-blue-400">+ {t('加入')}</span>
+              <span className="flex-none text-indigo-600 dark:text-indigo-300">+ {t('加入')}</span>
             </button>
           ))}
         </div>
       )}
       <div className="space-y-0.5">
-        <div className="flex items-center justify-between px-1.5 text-[10px] font-semibold text-gray-400">
+        <div className="flex items-center justify-between px-1.5 text-micro font-semibold text-gray-400">
           <span>{t('Danbooru 词库角色')}</span>
-          {dictLoading && <InlineSpinner className="h-2.5 w-2.5" />}
+          {dictLoading && <InlineSpinner className="text-gray-400" />}
         </div>
         {!query.trim() ? null : dictResults.length > 0 ? (
           dictResults.map(entry => (
@@ -275,15 +277,15 @@ export const AnchorCharacterPicker: React.FC<{
               key={entry.name}
               type="button"
               onClick={() => onAddFromDict(entry)}
-              className="flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left text-[11px] hover:bg-blue-50 dark:hover:bg-blue-950/50"
+              className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-meta hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
             >
               <span className="min-w-0 flex-1 truncate font-medium text-gray-800 dark:text-gray-100">{entry.chinese || entry.name}</span>
-              <span className="max-w-28 truncate font-mono text-[10px] text-gray-400">{entry.name}</span>
-              <span className="flex-none text-blue-600 dark:text-blue-400">+ {t('加入')}</span>
+              <span className="max-w-28 truncate font-mono text-micro text-gray-400">{entry.name}</span>
+              <span className="flex-none text-indigo-600 dark:text-indigo-300">+ {t('加入')}</span>
             </button>
           ))
         ) : !dictLoading ? (
-          <p className="px-2 py-1 text-[10px] text-gray-400">{t('词库中未找到匹配角色')}</p>
+          <p className="px-2 py-1 text-micro text-gray-400">{t('词库中未找到匹配角色')}</p>
         ) : null}
       </div>
     </div>
@@ -322,7 +324,7 @@ export const BubbleAnchorEditor: React.FC<{
   return (
     <div className="space-y-1.5 rounded-lg border border-amber-200/80 bg-amber-50/40 p-2 dark:border-amber-900/50 dark:bg-amber-950/20">
       <div className="flex items-center justify-between gap-1">
-        <span className="text-[10px] font-medium text-amber-800 dark:text-amber-200">
+        <span className="text-micro font-medium text-amber-800 dark:text-amber-200">
           {t('画布气泡预览')}
         </span>
         <button
@@ -331,7 +333,7 @@ export const BubbleAnchorEditor: React.FC<{
             e.stopPropagation();
             onConvert();
           }}
-          className="flex-none rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-amber-600"
+          className="flex-none rounded-md bg-amber-600 px-1.5 py-0.5 text-micro font-semibold text-white transition hover:bg-amber-500"
         >
           {t('转正式气泡')}
         </button>
@@ -342,7 +344,7 @@ export const BubbleAnchorEditor: React.FC<{
         onClick={e => e.stopPropagation()}
         onChange={e => onChangeText(e.target.value)}
         placeholder={dialogueMode === 'ai-text' ? t('短台词（直出）') : t('输入台词…')}
-        className="w-full rounded border border-gray-200 bg-white px-2 py-1 text-[11px] dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
+        className="w-full rounded-xl border border-gray-200 bg-white px-2.5 py-1 text-meta text-gray-900 outline-none focus:border-indigo-500 dark:border-gray-700 dark:bg-gray-900/90 dark:text-gray-100"
       />
       <div className={`grid gap-1 ${expanded ? 'grid-cols-3' : 'grid-cols-4'}`}>
         {displayedShapes.map(shape => (
@@ -356,7 +358,7 @@ export const BubbleAnchorEditor: React.FC<{
               onChangeShape(shape.id);
               onChangeCustomAssetId?.(undefined);
             }}
-            className={`flex flex-col items-center rounded border px-1 py-0.5 text-[9px] outline-none transition focus-visible:ring-2 focus-visible:ring-indigo-500 ${!hasCustomSelected && currentShape === shape.id ? 'border-amber-500 bg-white font-semibold text-amber-700 shadow-xs dark:border-amber-400 dark:bg-amber-950/70 dark:text-amber-100' : 'border-transparent bg-white/80 text-gray-700 hover:border-amber-300 dark:bg-slate-800/80 dark:text-slate-100 dark:hover:border-amber-500/60'}`}
+            className={`flex flex-col items-center rounded-lg border px-1 py-0.5 text-mini outline-none transition focus-visible:ring-2 focus-visible:ring-indigo-500 ${!hasCustomSelected && currentShape === shape.id ? 'border-amber-400 bg-white font-semibold text-amber-700 shadow-xs dark:border-amber-500 dark:bg-amber-950/60 dark:text-amber-200' : 'border-transparent bg-white/80 text-gray-700 hover:border-amber-300 dark:bg-gray-800/80 dark:text-gray-100 dark:hover:border-amber-500/60'}`}
           >
             <ComicBubbleShapeIcon shape={shape.id} className="h-4 w-6" />
             <span className="w-full truncate text-center">{t(shape.label)}</span>
@@ -370,14 +372,14 @@ export const BubbleAnchorEditor: React.FC<{
           e.stopPropagation();
           setExpanded(open => !open);
         }}
-        className="w-full text-center text-[10px] font-semibold text-amber-700 hover:underline dark:text-amber-300"
+        className="w-full text-center text-micro font-semibold text-amber-700 hover:underline dark:text-amber-300"
       >
         {expanded ? t('收起样式') : `${t('更多样式')} (${COMIC_BUBBLE_SHAPES.length})`}
       </button>
 
       {customBubbleAssets.length > 0 && onChangeCustomAssetId && (
         <div className="space-y-1 border-t border-amber-200/70 pt-1.5 dark:border-amber-900/50">
-          <div className="flex items-center justify-between text-[10px] font-medium text-amber-800/90 dark:text-amber-200/90">
+          <div className="flex items-center justify-between text-micro font-medium text-amber-800/90 dark:text-amber-200/90">
             <span>{t('自定义气泡')}</span>
             {hasCustomSelected && (
               <button
@@ -386,7 +388,7 @@ export const BubbleAnchorEditor: React.FC<{
                   e.stopPropagation();
                   onChangeCustomAssetId(undefined);
                 }}
-                className="text-[9px] font-semibold text-amber-700 hover:underline dark:text-amber-300"
+                className="text-mini font-semibold text-amber-700 hover:underline dark:text-amber-300"
               >
                 {t('改回内置')}
               </button>
@@ -406,10 +408,10 @@ export const BubbleAnchorEditor: React.FC<{
                     e.stopPropagation();
                     onChangeCustomAssetId(active ? undefined : asset.id);
                   }}
-                  className={`flex flex-col items-center gap-0.5 rounded border p-0.5 transition ${active ? 'border-amber-500 bg-white shadow-xs dark:border-amber-400 dark:bg-amber-950/70' : 'border-transparent bg-white/80 hover:border-amber-300 dark:bg-slate-800/80 dark:hover:border-amber-500/60'}`}
+                  className={`flex flex-col items-center gap-0.5 rounded-lg border p-0.5 transition ${active ? 'border-amber-400 bg-white shadow-xs dark:border-amber-500 dark:bg-amber-950/60' : 'border-transparent bg-white/80 hover:border-amber-300 dark:bg-gray-800/80 dark:hover:border-amber-500/60'}`}
                 >
                   <img src={asset.url} alt={asset.name} className="h-5 w-full object-contain" />
-                  <span className="w-full truncate text-center text-[9px] text-gray-700 dark:text-gray-200">{asset.name}</span>
+                  <span className="w-full truncate text-center text-mini text-gray-700 dark:text-gray-200">{asset.name}</span>
                 </button>
               );
             })}
@@ -425,7 +427,7 @@ export const BubbleAnchorEditor: React.FC<{
           onClick={e => e.stopPropagation()}
           onChange={e => onChangeAiPromptTags(e.target.value)}
           placeholder={t('AI 识别词（如 spiked speech bubble, thick border）')}
-          className="w-full rounded border border-amber-200/80 bg-white/90 px-2 py-1 font-mono text-[10px] text-gray-700 outline-none focus:border-amber-400 dark:border-amber-900/60 dark:bg-gray-900/80 dark:text-gray-200"
+          className="w-full rounded-xl border border-amber-200/80 bg-white/90 px-2.5 py-1 font-mono text-micro text-gray-700 outline-none focus:border-amber-400 dark:border-amber-900/60 dark:bg-gray-900/80 dark:text-gray-200"
         />
       )}
     </div>

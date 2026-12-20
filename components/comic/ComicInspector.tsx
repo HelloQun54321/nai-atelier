@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { MessageCircle, Palette, Sparkles, WandSparkles } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
 import type { LocalGenItem, PromptChain } from '../../types';
 import { t, useLanguage } from '../../services/i18n';
 import type { ComicStoryboardAiConfig } from '../../services/promptAgent';
@@ -20,6 +20,7 @@ import type {
   ComicStickerItem,
   ComicTextItem,
 } from '../../services/comic/comicTypes';
+import { SegmentedControl } from '../DesignSystem';
 import { HistoryImagePicker } from '../HistoryImagePicker';
 import type { PromptTidyOptions } from '../PromptTidyActions';
 import type { ComicInspectorTab } from './ComicInspectorShared';
@@ -273,74 +274,48 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
 
   return (
     <aside className="appearance-panel flex h-full w-full flex-col border-l border-gray-200 bg-white/90 dark:border-gray-800 dark:bg-gray-900/90">
-      {/* 顶部顺次三步导航：1 画风 → 2 分镜 → 3 嵌字（贴合真实创作顺序，取消独立 PS 图层主标签） */}
-      <div
-        role="tablist"
-        aria-label={t('漫画创作步骤')}
-        className="grid flex-none grid-cols-3 border-b border-gray-200/80 bg-transparent dark:border-gray-800/80"
-      >
-        {([
-          { id: 'style', step: 1, label: t('画风设定'), icon: Palette },
-          { id: 'panel', step: 2, label: t('分镜生图'), icon: draft.creationMode === 'ai-page' ? Sparkles : WandSparkles },
-          { id: 'layers', step: 3, label: t('气泡嵌字'), badge: overlayCount > 0 ? overlayCount : undefined, icon: MessageCircle },
-        ] as Array<{ id: ComicInspectorTab; step: number; label: string; badge?: number; icon: React.ElementType }>).map(tab => {
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => onSelectTab(tab.id)}
-              className={`relative inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap px-2 text-xs font-semibold transition ${active ? 'text-indigo-600 dark:text-indigo-300' : 'text-gray-500 hover:bg-gray-50 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800/50 dark:hover:text-gray-200'}`}
-            >
-              <span
-                aria-hidden="true"
-                className={`inline-flex h-4 w-4 flex-none items-center justify-center rounded-full text-[10px] font-bold leading-none ${active ? 'bg-indigo-600 text-white' : 'bg-gray-200/90 text-gray-500 dark:bg-gray-800 dark:text-gray-400'}`}
-              >
-                {tab.step}
-              </span>
-              <span>{tab.label}</span>
-              {tab.badge !== undefined && (
-                <span className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold leading-4 ${active ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/80 dark:text-indigo-200' : 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400'}`}>
-                  {tab.badge}
-                </span>
-              )}
-              {active && <span aria-hidden="true" className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-indigo-500" />}
-            </button>
-          );
-        })}
+      {/* 顶部顺次三步导航：画风 → 分镜 → 嵌字（复用全站 SegmentedControl） */}
+      <div className="flex-none border-b border-gray-200/80 px-2.5 py-2 dark:border-gray-800/80">
+        <SegmentedControl<ComicInspectorTab>
+          mode="tabs"
+          size="sm"
+          ariaLabel={t('漫画创作步骤')}
+          value={activeTab}
+          onChange={onSelectTab}
+          className="flex w-full [&>button]:min-w-0 [&>button]:flex-1 [&>button]:px-1.5"
+          options={[
+            { value: 'style', label: t('画风设定') },
+            { value: 'panel', label: t('分镜生图') },
+            { value: 'layers', label: t('气泡嵌字'), badge: overlayCount > 0 ? overlayCount : undefined },
+          ]}
+        />
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {/* 步骤 2 顶部的生成方式轻切换（同时保留手动逐格与 AI 整页） */}
         {activeTab === 'panel' && (
           <div className="flex flex-none items-center justify-between gap-2 border-b border-gray-200/80 bg-gray-50/50 px-3.5 py-2 dark:border-gray-800/80 dark:bg-gray-950/30">
-            <span className="text-[11px] font-semibold text-gray-500 dark:text-gray-400">{t('生图方式')}</span>
-            <div
-              className="inline-flex flex-none rounded-lg border border-gray-200/80 bg-gray-100/90 p-0.5 dark:border-gray-700/80 dark:bg-gray-800/90"
-              role="group"
-              aria-label={t('创作模式')}
-            >
-              <button
-                type="button"
-                aria-pressed={draft.creationMode === 'manual'}
-                onClick={() => onChangeMode('manual')}
-                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${draft.creationMode === 'manual' ? 'bg-white text-indigo-600 shadow-xs dark:bg-gray-700 dark:text-indigo-300' : 'text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'}`}
-              >
-                {t('手动逐格')}
-              </button>
-              <button
-                type="button"
-                aria-pressed={draft.creationMode === 'ai-page'}
-                onClick={() => onChangeMode('ai-page')}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold transition ${draft.creationMode === 'ai-page' ? 'bg-white text-indigo-600 shadow-xs dark:bg-gray-700 dark:text-indigo-300' : 'text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'}`}
-                title={t('AI 整页锚点一图成型（含自动双区拼合）')}
-              >
-                <Sparkles className="h-3 w-3" aria-hidden="true" />
-                <span>{t('AI 整页')}</span>
-              </button>
-            </div>
+            <span className="text-meta font-semibold text-gray-500 dark:text-gray-400">{t('生图方式')}</span>
+            <SegmentedControl<ComicCreationMode>
+              mode="buttons"
+              size="sm"
+              ariaLabel={t('创作模式')}
+              value={draft.creationMode}
+              onChange={onChangeMode}
+              options={[
+                { value: 'manual', label: t('手动逐格') },
+                {
+                  value: 'ai-page',
+                  title: t('AI 整页锚点一图成型（含自动双区拼合）'),
+                  label: (
+                    <span className="inline-flex items-center gap-1">
+                      <Sparkles className="h-3 w-3 flex-none" aria-hidden="true" />
+                      <span>{t('AI 整页')}</span>
+                    </span>
+                  ),
+                },
+              ]}
+            />
           </div>
         )}
 

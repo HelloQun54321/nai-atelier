@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, ChevronDown, Dices, Lock, X } from 'lucide-react';
+import { ArrowRight, Dices, Lock } from 'lucide-react';
+import { ToolbarButton } from '../DesignSystem';
+import { LabModuleSection } from '../LabModuleSection';
+import { SETTINGS_BTN_NEUTRAL, SETTINGS_INPUT_CLASS, SettingsSelect } from '../SettingsUI';
 import { StyleChainPickerField } from '../StyleChainPickerDialog';
 import type { PromptChain } from '../../types';
 import { t } from '../../services/i18n';
@@ -75,7 +78,7 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
     <>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-[var(--nai-canvas,#eef1f7)] p-3 pb-6 text-xs dark:bg-[var(--nai-canvas,#0d0f14)]">
         {/* 卡片 1：载入风格串（统一弹窗选择器，带缩略图与完整筛选）+ 全页公共正画风词 + 折叠负面词 */}
-        <div className="space-y-3 rounded-xl border border-gray-200/90 bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:border-gray-800 dark:bg-gray-900">
+        <div className="appearance-group space-y-3 rounded-xl border border-gray-200/90 bg-white p-3 dark:border-gray-800 dark:bg-gray-900">
           <div className="space-y-1.5">
             <span className="block font-semibold text-gray-700 dark:text-gray-200">{t('载入风格串画风')}</span>
             <StyleChainPickerField
@@ -101,37 +104,29 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
             placeholder={t('输入画师串与全页统一画风，每格生图自动带上')}
           />
 
-          <details className="group rounded-lg border border-gray-200/80 bg-gray-50/40 dark:border-gray-800 dark:bg-gray-800/30">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-2.5 py-1.5 text-[11px] font-medium text-gray-600 select-none hover:text-indigo-600 dark:text-gray-300 dark:hover:text-indigo-300">
-              <span className="inline-flex items-center gap-1">
-                <ChevronDown className="h-3 w-3 text-gray-400 transition group-open:rotate-180" aria-hidden="true" />
-                <span>{t('全页公共负面词（选填）')}</span>
-              </span>
-              {draft.globalNegativePrompt.trim() && (
-                <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300">
-                  {t('已填')}
-                </span>
-              )}
-            </summary>
-            <div className="border-t border-gray-200/70 p-2 dark:border-gray-800">
-              <ComicPromptField
-                label={t('全页公共负面词')}
-                rows={2}
-                compact
-                libraryField={NEGATIVE_LIBRARY_FIELD}
-                value={draft.globalNegativePrompt}
-                onChange={val => onUpdateDraft(cur => ({ ...cur, globalNegativePrompt: val }), false)}
-                onCopy={copyPrompt}
-                placeholder={t('全页公共排除词（自动过滤压制网点的冲突词）')}
-              />
-            </div>
-          </details>
+          <LabModuleSection
+            moduleId="negative"
+            label={t('全页公共负面词（选填）')}
+            defaultCollapsed
+            className="shadow-none"
+          >
+            <ComicPromptField
+              label={t('全页公共负面词')}
+              rows={2}
+              compact
+              libraryField={NEGATIVE_LIBRARY_FIELD}
+              value={draft.globalNegativePrompt}
+              onChange={val => onUpdateDraft(cur => ({ ...cur, globalNegativePrompt: val }), false)}
+              onCopy={copyPrompt}
+              placeholder={t('全页公共排除词（自动过滤压制网点的冲突词）')}
+            />
+          </LabModuleSection>
         </div>
 
-        {/* 卡片 2：模型档位 / 色彩模式（带视觉色标，精简掉与顶栏的重复和低频对白策略） */}
-        <div className="space-y-2.5 rounded-xl border border-gray-200/90 bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:border-gray-800 dark:bg-gray-900">
+        {/* 卡片 2：模型档位 / 色彩模式 */}
+        <div className="appearance-group space-y-2.5 rounded-xl border border-gray-200/90 bg-white p-3 dark:border-gray-800 dark:bg-gray-900">
           <div>
-            <span className="mb-1.5 block text-[11px] font-semibold text-gray-600 dark:text-gray-300">{t('V5 模型档位')}</span>
+            <span className="mb-1.5 block text-meta font-semibold text-gray-600 dark:text-gray-300">{t('V5 模型档位')}</span>
             <div className="grid grid-cols-3 gap-1">
               {COMIC_V5_MODELS.map(model => {
                 const active = draft.v5Model === model.id;
@@ -139,12 +134,16 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
                   <button
                     key={model.id}
                     type="button"
+                    data-appearance="control"
+                    data-tone="neutral"
+                    data-active={active || undefined}
+                    aria-pressed={active}
                     onClick={() => onUpdateDraft(cur => ({
                       ...cur,
                       v5Model: model.id as ComicV5ModelId,
                       steps: model.id === 'nai-diffusion-5-full-medium' ? 14 : 23,
                     }), true)}
-                    className={`rounded-lg border px-1.5 py-1.5 text-center text-[11px] font-semibold transition ${active ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/60 dark:text-indigo-200' : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700'}`}
+                    className={`rounded-xl border px-1.5 py-1.5 text-center text-meta font-semibold transition ${active ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700'}`}
                   >
                     {shortModelLabel(model.id)}
                   </button>
@@ -154,7 +153,7 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
           </div>
 
           <div>
-            <span className="mb-1.5 block text-[11px] font-semibold text-gray-600 dark:text-gray-300">{t('色彩模式')}</span>
+            <span className="mb-1.5 block text-meta font-semibold text-gray-600 dark:text-gray-300">{t('色彩模式')}</span>
             <div className="grid grid-cols-2 gap-1.5">
               {([
                 { id: 'color', label: '全彩漫画' },
@@ -163,8 +162,12 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
                 <button
                   key={item.id}
                   type="button"
+                  data-appearance="control"
+                  data-tone="neutral"
+                  data-active={draft.colorMode === item.id || undefined}
+                  aria-pressed={draft.colorMode === item.id}
                   onClick={() => onUpdateDraft(cur => ({ ...cur, colorMode: item.id }), true)}
-                  className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 font-semibold transition ${draft.colorMode === item.id ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/60 dark:text-indigo-200' : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700'}`}
+                  className={`flex items-center justify-center gap-1.5 rounded-xl border px-2 py-1.5 font-semibold transition ${draft.colorMode === item.id ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700'}`}
                 >
                   {item.id === 'color' ? (
                     <span aria-hidden="true" className="h-3 w-3 flex-none rounded-full bg-gradient-to-tr from-rose-400 via-amber-300 to-sky-400 ring-1 ring-black/10" />
@@ -179,40 +182,38 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
         </div>
 
         {/* 卡片 3：低频生图参数微调与对白策略（默认折叠） */}
-        <details className="group rounded-xl border border-gray-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:border-gray-800 dark:bg-gray-900">
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 text-xs font-semibold text-gray-700 select-none hover:text-indigo-600 dark:text-gray-200 dark:hover:text-indigo-300">
-            <span className="inline-flex items-center gap-1.5">
-              <ChevronDown className="h-3.5 w-3.5 text-gray-400 transition group-open:rotate-180" aria-hidden="true" />
-              <span>{t('生图参数微调')}</span>
-            </span>
-            <span className="truncate font-mono text-[11px] font-normal text-gray-400">
-              {draft.v5Model === 'nai-diffusion-5-full-medium' ? 14 : draft.steps}{t('步')} · CFG {draft.scale.toFixed(1)}{draft.seed !== undefined ? ` · #${draft.seed}` : ''}
-            </span>
-          </summary>
-
-          <div className="space-y-3 border-t border-gray-100 px-3 pt-2.5 pb-3 dark:border-gray-800">
+        <LabModuleSection
+          moduleId="params"
+          label={t('生图参数微调')}
+          defaultCollapsed
+          className="shadow-none"
+        >
+          <div className="space-y-3">
             <label className="block">
-              <span className="mb-1 block text-[11px] font-semibold text-gray-500 dark:text-gray-400">{t('对白与气泡策略')}</span>
-              <select
+              <span className="mb-1 block text-meta font-semibold text-gray-500 dark:text-gray-400">{t('对白与气泡策略')}</span>
+              <SettingsSelect
+                containerClassName="w-full"
                 aria-label={t('对白与气泡策略')}
                 value={draft.dialogueMode}
                 onChange={e => onUpdateDraft(cur => ({ ...cur, dialogueMode: e.target.value as ComicDialogueMode }), true)}
-                className="w-full rounded-lg border border-gray-200 bg-gray-50/70 px-2.5 py-1.5 text-xs text-gray-800 outline-none focus:border-indigo-400 focus:bg-white dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
               >
                 <option value="clean-vector">{t('无气泡纯画面 + 画布矢量气泡')}</option>
                 <option value="empty-bubble">{t('空白气泡直出 + 后期嵌字')}</option>
                 <option value="ai-text">{t('AI 锚点直出短字 / 拟声词')}</option>
-              </select>
+              </SettingsSelect>
             </label>
 
             <div>
               <div className="mb-1 flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold text-gray-500 dark:text-gray-400">{t('随机种子 (Seed)')}</span>
+                <span className="text-meta font-semibold text-gray-500 dark:text-gray-400">{t('随机种子 (Seed)')}</span>
                 {lastGeneratedSeed !== undefined && (
                   <button
                     type="button"
+                    data-appearance="control"
+                    data-tone="neutral"
+                    data-active="true"
                     onClick={() => onUpdateDraft(cur => ({ ...cur, seed: lastGeneratedSeed }), true)}
-                    className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200"
+                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-micro font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
                   >
                     <Lock className="h-2.5 w-2.5" />
                     <span>{t('锁上次 Seed')} ({lastGeneratedSeed})</span>
@@ -235,14 +236,16 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
                   }}
                   onBlur={() => onUpdateDraft(cur => cur, true)}
                   placeholder={t('留空每次随机')}
-                  className="min-w-0 flex-1 rounded-lg border border-gray-200 bg-gray-50/70 px-2.5 py-1 text-xs font-mono text-gray-800 outline-none focus:border-indigo-400 focus:bg-white dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
+                  className={`${SETTINGS_INPUT_CLASS} min-w-0 flex-1 font-mono`}
                 />
                 <button
                   type="button"
+                  data-appearance="control"
+                  data-tone="neutral"
                   title={t('清空 Seed，恢复随机')}
                   aria-label={t('随机 Seed')}
                   onClick={() => onUpdateDraft(cur => ({ ...cur, seed: undefined }), true)}
-                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-gray-200 bg-white px-2 text-[11px] font-medium text-gray-600 hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
+                  className={SETTINGS_BTN_NEUTRAL}
                 >
                   <Dices className="h-3.5 w-3.5" /> {t('随机')}
                 </button>
@@ -254,7 +257,7 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
               return (
                 <>
                   <label className="block">
-                    <span className="mb-1 flex items-center justify-between text-[11px] text-gray-600 dark:text-gray-300">
+                    <span className="mb-1 flex items-center justify-between text-meta text-gray-600 dark:text-gray-300">
                       <span>{t('步数 (Steps)')}</span>
                       <span className="font-mono">{isMedium ? '14' : draft.steps}</span>
                     </span>
@@ -270,7 +273,7 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
                     />
                   </label>
                   <label className="block">
-                    <span className="mb-1 flex items-center justify-between text-[11px] text-gray-600 dark:text-gray-300">
+                    <span className="mb-1 flex items-center justify-between text-meta text-gray-600 dark:text-gray-300">
                       <span>{t('引导强度 (CFG)')}</span>
                       <span className="font-mono">{draft.scale.toFixed(1)}</span>
                     </span>
@@ -288,39 +291,39 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
 
                   <div className="grid grid-cols-2 gap-2">
                     <label className="block">
-                      <span className="mb-1 block text-[11px] text-gray-500 dark:text-gray-400">{t('采样器')}</span>
-                      <select
+                      <span className="mb-1 block text-meta text-gray-500 dark:text-gray-400">{t('采样器')}</span>
+                      <SettingsSelect
+                        containerClassName="w-full"
                         aria-label={t('采样器')}
                         disabled={isMedium}
                         value={isMedium ? 'k_euler_ancestral' : draft.sampler}
                         onChange={e => onUpdateDraft(cur => ({ ...cur, sampler: e.target.value }), true)}
-                        className="w-full rounded-lg border border-gray-200 bg-gray-50/70 px-2 py-1 text-[11px] text-gray-800 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
                       >
                         <option value="k_euler_ancestral">Euler Ancestral</option>
                         <option value="k_euler">Euler</option>
                         <option value="k_dpmpp_2s_ancestral">DPM++ 2S Ancestral</option>
                         <option value="k_dpmpp_2m_sde">DPM++ 2M SDE</option>
                         <option value="k_dpmpp_sde">DPM++ SDE</option>
-                      </select>
+                      </SettingsSelect>
                     </label>
                     <label className="block">
-                      <span className="mb-1 block text-[11px] text-gray-500 dark:text-gray-400">{t('噪声调度')}</span>
-                      <select
+                      <span className="mb-1 block text-meta text-gray-500 dark:text-gray-400">{t('噪声调度')}</span>
+                      <SettingsSelect
+                        containerClassName="w-full"
                         aria-label={t('噪声调度')}
                         value={draft.noiseSchedule}
                         onChange={e => onUpdateDraft(cur => ({ ...cur, noiseSchedule: e.target.value as ComicPageDraft['noiseSchedule'] }), true)}
-                        className="w-full rounded-lg border border-gray-200 bg-gray-50/70 px-2 py-1 text-[11px] text-gray-800 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
                       >
                         <option value="karras">Karras</option>
                         <option value="exponential">Exponential</option>
                         <option value="polyexponential">Polyexponential</option>
                         <option value="native">Native</option>
-                      </select>
+                      </SettingsSelect>
                     </label>
                   </div>
 
                   <label className="block">
-                    <span className="mb-1 flex items-center justify-between text-[11px] text-gray-600 dark:text-gray-300">
+                    <span className="mb-1 flex items-center justify-between text-meta text-gray-600 dark:text-gray-300">
                       <span>{t('提示词引导重缩放 (CFG Rescale)')}</span>
                       <span className="font-mono">{(isMedium ? 0 : draft.cfgRescale).toFixed(2)}</span>
                     </span>
@@ -340,18 +343,18 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
               );
             })()}
           </div>
-        </details>
+        </LabModuleSection>
       </div>
 
       <div className="appearance-surface flex-none border-t border-gray-200/80 p-3 dark:border-gray-800/80">
-        <button
-          type="button"
+        <ToolbarButton
+          tone="primary"
           onClick={() => onSelectTab('panel')}
-          className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-indigo-500"
+          className="w-full"
         >
           <span>{t('下一步：分镜生图')}</span>
-          <ArrowRight className="h-4 w-4" aria-hidden="true" />
-        </button>
+          <ArrowRight aria-hidden="true" />
+        </ToolbarButton>
       </div>
     </>
   );

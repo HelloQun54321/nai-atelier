@@ -16,7 +16,6 @@ import {
   SlidersHorizontal,
   Trash2,
   Undo2,
-  X,
 } from 'lucide-react';
 import { t, useLanguage } from '../../services/i18n';
 import { COMIC_BUBBLE_SHAPES } from '../../services/comic/comicArtwork';
@@ -43,8 +42,9 @@ import type {
   ComicTool,
   ComicV5ModelId,
 } from '../../services/comic/comicTypes';
-import { IconButton, InlineSpinner, ToolbarButton } from '../DesignSystem';
+import { CloseButton, IconButton, InlineSpinner, SegmentedControl, ToolbarButton } from '../DesignSystem';
 import { ImagePreviewPortal } from '../ImagePreviewPortal';
+import { SETTINGS_BTN_PRIMARY } from '../SettingsUI';
 import { AnchoredToolbarPopover } from '../ToolbarPopover';
 
 interface ComicToolbarProps {
@@ -163,6 +163,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
   const [templateScope, setTemplateScope] = useState<ComicTemplateScope>('full');
   const [wideTemplatesOpen, setWideTemplatesOpen] = useState(false);
   const pageMenuBtnRef = useRef<HTMLButtonElement>(null);
+  const bubbleShapeBtnRef = useRef<HTMLButtonElement>(null);
   const isSpreadPaper = draft.paperPresetId === 'manga-spread';
 
   useEffect(() => {
@@ -227,15 +228,17 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
         )}
         {onOpenBookshelf && (
           <button
+            data-appearance="control"
+            data-tone="neutral"
             type="button"
             aria-label={t('打开漫画书架')}
             title={t('管理作品/话、页序、连续阅读与批量打包导出')}
             onClick={onOpenBookshelf}
-            className="inline-flex h-8 max-w-36 flex-none items-center gap-1.5 rounded-lg border border-gray-200/90 bg-gray-50/90 px-2 text-xs font-semibold text-gray-700 transition hover:border-indigo-400 hover:bg-white hover:text-indigo-600 dark:border-gray-700/80 dark:bg-gray-800/80 dark:text-gray-200 dark:hover:border-indigo-500"
+            className="inline-flex h-8! min-h-8! max-w-36 flex-none items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-2 text-xs font-semibold text-gray-700 transition hover:border-indigo-300 hover:bg-gray-50 hover:text-indigo-700 dark:border-gray-800 dark:bg-gray-900/90 dark:text-gray-200 dark:hover:border-indigo-700 dark:hover:text-indigo-300"
           >
             <BookOpen className="h-3.5 w-3.5 flex-none text-indigo-500" aria-hidden="true" />
             <span className="truncate">{bookTitle || t('速写单页集')}</span>
-            <span className="flex-none font-mono text-[10px] text-gray-400">{pageIndex + 1}/{Math.max(1, pageTotal)}</span>
+            <span className="flex-none font-mono text-micro text-gray-400">{pageIndex + 1}/{Math.max(1, pageTotal)}</span>
           </button>
         )}
         <input
@@ -249,19 +252,21 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
 
         <button
           ref={pageMenuBtnRef}
+          data-appearance="control"
+          data-tone="neutral"
           type="button"
           aria-label={t('画幅与模板')}
           aria-haspopup="dialog"
           aria-expanded={pageMenuOpen}
           onClick={() => setPageMenuOpen(open => !open)}
-          className="inline-flex h-8 flex-none items-center gap-1.5 rounded-lg border border-gray-200/90 bg-gray-50/90 px-2.5 text-xs font-medium text-gray-700 transition hover:border-indigo-400 hover:bg-white dark:border-gray-700/80 dark:bg-gray-800/80 dark:text-gray-200 dark:hover:border-indigo-500 dark:hover:bg-gray-800"
+          className="inline-flex h-8! min-h-8! flex-none items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-2.5 text-xs font-medium text-gray-700 transition hover:border-indigo-300 hover:bg-gray-50 dark:border-gray-800 dark:bg-gray-900/90 dark:text-gray-200 dark:hover:border-indigo-700 dark:hover:bg-gray-800"
         >
           <SlidersHorizontal className="h-3.5 w-3.5 flex-none text-indigo-500" aria-hidden="true" />
           <span className="font-semibold">{shortModelLabel(draft.v5Model)}</span>
           <span className="text-gray-300 dark:text-gray-600">·</span>
           <span>{draft.colorMode === 'monochrome' ? t('黑白') : t('全彩')}</span>
           <span className="hidden text-gray-300 dark:text-gray-600 sm:inline">·</span>
-          <span className="hidden font-mono text-[11px] text-gray-500 dark:text-gray-400 sm:inline">{draft.width}×{draft.height}</span>
+          <span className="hidden font-mono text-meta text-gray-500 dark:text-gray-400 sm:inline">{draft.width}×{draft.height}</span>
           <ChevronDown className="h-3.5 w-3.5 flex-none text-gray-400" aria-hidden="true" />
         </button>
       </div>
@@ -284,7 +289,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                 onChange={e => onChangeBrush({ size: Number(e.target.value) })}
                 className="w-20 accent-indigo-600"
               />
-              <span className="w-8 font-mono text-[11px]">{brushSize}px</span>
+              <span className="w-8 font-mono text-meta">{brushSize}px</span>
             </label>
             {activeTool === 'brush' && (
               <>
@@ -298,7 +303,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                     onChange={e => onChangeBrush({ opacity: Number(e.target.value) / 100 })}
                     className="w-16 accent-indigo-600"
                   />
-                  <span className="w-8 font-mono text-[11px]">{Math.round(brushOpacity * 100)}%</span>
+                  <span className="w-8 font-mono text-meta">{Math.round(brushOpacity * 100)}%</span>
                 </label>
                 <div className="flex items-center gap-1">
                   {['#111827', '#ffffff', '#ef4444', '#2563eb', '#f59e0b', '#10b981'].map(color => (
@@ -318,7 +323,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
               <button
                 type="button"
                 onClick={onClearStrokes}
-                className="ml-1 inline-flex items-center gap-1 rounded-md border border-red-200 px-2 py-0.5 text-[11px] font-medium text-red-500 hover:bg-red-50 dark:border-red-900/60 dark:hover:bg-red-950/40"
+                className="ml-1 inline-flex items-center gap-1 rounded-md border border-red-200 px-2 py-0.5 text-meta font-medium text-red-500 hover:bg-red-50 dark:border-red-900/60 dark:hover:bg-red-950/40"
               >
                 <Trash2 className="h-3 w-3" /> {t('清手绘层')}
               </button>
@@ -336,11 +341,12 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
               <span className="flex-none font-semibold text-gray-600 dark:text-gray-300">{t('气泡框形')}</span>
               <div className="relative flex-none">
                 <button
+                  ref={bubbleShapeBtnRef}
                   type="button"
                   aria-expanded={bubbleShapeMenuOpen}
                   aria-haspopup="listbox"
                   onClick={() => setBubbleShapeMenuOpen(v => !v)}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-indigo-400/80 bg-indigo-50/70 px-2 text-[11px] font-semibold text-indigo-700 transition hover:bg-indigo-100/70 dark:border-indigo-500/70 dark:bg-indigo-950/60 dark:text-indigo-200"
+                  className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-2 text-meta font-semibold text-indigo-700 transition hover:bg-indigo-100/70 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
                 >
                   {currentCustomBubble ? (
                     <img src={currentCustomBubble.url} alt="" className="h-4 w-5 flex-none object-contain" />
@@ -353,13 +359,14 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                   <ChevronDown className="h-3 w-3 flex-none opacity-75" aria-hidden="true" />
                 </button>
                 {bubbleShapeMenuOpen && (
-                  <>
-                    <div className="fixed inset-0 z-30" onClick={() => setBubbleShapeMenuOpen(false)} />
-                    <div
-                      role="listbox"
-                      aria-label={t('选择默认气泡框形')}
-                      className="absolute left-0 top-full z-50 mt-1.5 w-72 space-y-2 rounded-xl border border-gray-200 bg-white p-2 shadow-2xl dark:border-slate-700 dark:bg-slate-900"
-                    >
+                  <AnchoredToolbarPopover
+                    anchorRef={bubbleShapeBtnRef}
+                    title={t('选择默认气泡框形')}
+                    width={288}
+                    compact
+                    onClose={() => setBubbleShapeMenuOpen(false)}
+                  >
+                    <div role="listbox" aria-label={t('选择默认气泡框形')} className="space-y-2 p-0.5">
                       <div className="grid grid-cols-4 gap-1">
                         {COMIC_BUBBLE_SHAPES.map(shape => (
                           <button
@@ -371,7 +378,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                               onChangeDefaultBubbleStyle({ shape: shape.id, customAssetId: null });
                               setBubbleShapeMenuOpen(false);
                             }}
-                            className={`flex flex-col items-center justify-center gap-0.5 rounded-lg border px-1 py-1 text-[10px] font-medium transition ${!defaultCustomBubbleAssetId && defaultBubbleShape === shape.id ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/70 dark:text-indigo-200' : 'border-transparent text-gray-700 hover:border-gray-200 hover:bg-gray-50 dark:text-slate-200 dark:hover:border-gray-700 dark:hover:bg-gray-800'}`}
+                            className={`flex flex-col items-center justify-center gap-0.5 rounded-lg border px-1 py-1 text-micro font-medium transition ${!defaultCustomBubbleAssetId && defaultBubbleShape === shape.id ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-transparent text-gray-700 hover:border-gray-200 hover:bg-gray-50 dark:text-gray-200 dark:hover:border-gray-700 dark:hover:bg-gray-800'}`}
                           >
                             <ComicBubbleShapeIcon shape={shape.id} className="h-5 w-7" />
                             <span className="w-full truncate text-center">{t(shape.label)}</span>
@@ -379,8 +386,8 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                         ))}
                       </div>
                       {customBubbleAssets.length > 0 && (
-                        <div className="border-t border-gray-200/80 pt-1.5 dark:border-slate-700">
-                          <div className="mb-1 px-1 text-[10px] font-semibold text-gray-400">{t('自定义气泡')}</div>
+                        <div className="border-t border-gray-200/80 pt-1.5 dark:border-gray-800">
+                          <div className="mb-1 px-1 text-micro font-semibold text-gray-400">{t('自定义气泡')}</div>
                           <div className="grid max-h-36 grid-cols-4 gap-1 overflow-y-auto">
                             {customBubbleAssets.map(asset => (
                               <button
@@ -392,7 +399,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                                   onChangeDefaultBubbleStyle({ customAssetId: asset.id });
                                   setBubbleShapeMenuOpen(false);
                                 }}
-                                className={`flex flex-col items-center justify-center gap-0.5 rounded-lg border px-1 py-1 text-[10px] font-medium transition ${defaultCustomBubbleAssetId === asset.id ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/70 dark:text-indigo-200' : 'border-transparent text-gray-700 hover:border-gray-200 hover:bg-gray-50 dark:text-slate-200 dark:hover:border-gray-700 dark:hover:bg-gray-800'}`}
+                                className={`flex flex-col items-center justify-center gap-0.5 rounded-lg border px-1 py-1 text-micro font-medium transition ${defaultCustomBubbleAssetId === asset.id ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-transparent text-gray-700 hover:border-gray-200 hover:bg-gray-50 dark:text-gray-200 dark:hover:border-gray-700 dark:hover:bg-gray-800'}`}
                               >
                                 <img src={asset.url} alt={asset.name} className="h-5 w-7 object-contain" />
                                 <span className="w-full truncate text-center">{asset.name}</span>
@@ -402,13 +409,13 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                         </div>
                       )}
                     </div>
-                  </>
+                  </AnchoredToolbarPopover>
                 )}
               </div>
               <button
                 type="button"
                 onClick={() => onChangeDefaultBubbleStyle({ writingMode: defaultBubbleWritingMode === 'vertical' ? 'horizontal' : 'vertical' })}
-                className="flex-none whitespace-nowrap rounded-md border border-gray-200 bg-white px-2 py-0.5 text-[11px] font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+                className="flex-none whitespace-nowrap rounded-lg border border-gray-200 bg-white px-2 py-0.5 text-meta font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
               >
                 {defaultBubbleWritingMode === 'vertical' ? t('默认竖排') : t('默认横排')}
               </button>
@@ -425,7 +432,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => onChangeDefaultStickerKind(item.id)}
-                  className={`flex-none rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${defaultStickerKind === item.id ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/60 dark:text-indigo-200' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300'}`}
+                  className={`flex-none rounded-lg border px-2 py-0.5 text-meta font-medium transition ${defaultStickerKind === item.id ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300'}`}
                 >
                   {t(item.label)}
                 </button>
@@ -447,7 +454,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                 onChange={e => onUpdatePageSettings({ gutterPx: Number(e.target.value) })}
                 className="w-20 accent-indigo-600"
               />
-              <span className="w-8 font-mono text-[11px]">{draft.gutterPx}px</span>
+              <span className="w-8 font-mono text-meta">{draft.gutterPx}px</span>
             </label>
           </>
         )}
@@ -465,12 +472,12 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                 onChange={e => onUpdateActivePanelImage?.({ scale: Number(e.target.value) / 100 })}
                 className="w-24 accent-indigo-600"
               />
-              <span className="w-10 font-mono text-[11px]">{Math.round((activePanel.image.scale || 1) * 100)}%</span>
+              <span className="w-10 font-mono text-meta">{Math.round((activePanel.image.scale || 1) * 100)}%</span>
             </label>
             <button
               type="button"
               onClick={() => onUpdateActivePanelImage?.({ reset: true })}
-              className="inline-flex items-center gap-1 rounded-md border border-gray-200 px-2 py-0.5 text-[11px] text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
+              className="inline-flex items-center gap-1 rounded-lg border border-gray-200 px-2 py-0.5 text-meta text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
             >
               <RotateCcw className="h-3 w-3" /> {t('归位')}
             </button>
@@ -484,7 +491,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
               type="button"
               aria-pressed={!drawPanelAsOverlay}
               onClick={() => onChangeDrawPanelAsOverlay?.(false)}
-              className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${!drawPanelAsOverlay ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/60 dark:text-indigo-200' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300'}`}
+              className={`rounded-lg border px-2 py-0.5 text-meta font-medium transition ${!drawPanelAsOverlay ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300'}`}
             >
               {t('普通画格')}
             </button>
@@ -492,7 +499,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
               type="button"
               aria-pressed={Boolean(drawPanelAsOverlay)}
               onClick={() => onChangeDrawPanelAsOverlay?.(true)}
-              className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${drawPanelAsOverlay ? 'border-amber-500 bg-amber-50 text-amber-700 dark:border-amber-400 dark:bg-amber-950/60 dark:text-amber-200' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300'}`}
+              className={`rounded-lg border px-2 py-0.5 text-meta font-medium transition ${drawPanelAsOverlay ? 'border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300'}`}
             >
               {t('叠加画框 (Shift+R)')}
             </button>
@@ -517,7 +524,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
           aria-label={t('导出 PNG')}
           className="h-8! px-2.5! text-xs"
         >
-          {exporting ? <InlineSpinner className="h-3.5 w-3.5" /> : <Download className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />}
+          {exporting ? <InlineSpinner /> : <Download className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />}
           <span className="hidden sm:inline">{exporting ? t('导出中…') : t('导出 PNG')}</span>
         </ToolbarButton>
 
@@ -532,7 +539,6 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
 
       {/* 页面设定 + 画幅 + 分镜模板一体化浮层 */}
       {pageMenuOpen && (
-        <ImagePreviewPortal>
           <AnchoredToolbarPopover
             title={t('页面规格与分镜模板')}
             anchorRef={pageMenuBtnRef}
@@ -553,15 +559,15 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                         key={preset.id}
                         type="button"
                         onClick={() => { onSelectPaperPreset(preset.id); setPageMenuOpen(false); }}
-                        className={`rounded-lg border px-2.5 py-1.5 text-left transition ${active ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/60 dark:text-indigo-200' : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700'}`}
+                        className={`rounded-lg border px-2.5 py-1.5 text-left transition ${active ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700'}`}
                       >
                         <div className="font-semibold">{t(preset.label)}</div>
-                        <div className="text-[11px] text-gray-500 dark:text-gray-400">{preset.width} × {preset.height}</div>
+                        <div className="text-meta text-gray-500 dark:text-gray-400">{preset.width} × {preset.height}</div>
                       </button>
                     );
                   })}
                 </div>
-                <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-gray-200/80 bg-gray-50/70 p-1.5 dark:border-gray-700 dark:bg-gray-800/60">
+                <div className="mt-2 flex items-center gap-1.5 rounded-xl border border-gray-200/80 bg-gray-50/70 p-1.5 dark:border-gray-700 dark:bg-gray-800/60">
                   <input
                     type="number"
                     aria-label={t('自定义画幅宽度')}
@@ -570,7 +576,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                     step={64}
                     value={customW}
                     onChange={e => setCustomW(e.target.value)}
-                    className="w-20 rounded border border-gray-200 bg-white px-1.5 py-1 text-xs text-gray-800 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
+                    className="w-20 rounded-lg border border-gray-200 bg-white px-1.5 py-1 text-xs text-gray-800 outline-none focus:border-indigo-500 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
                   />
                   <span className="text-gray-400">×</span>
                   <input
@@ -581,19 +587,21 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                     step={64}
                     value={customH}
                     onChange={e => setCustomH(e.target.value)}
-                    className="w-20 rounded border border-gray-200 bg-white px-1.5 py-1 text-xs text-gray-800 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
+                    className="w-20 rounded-lg border border-gray-200 bg-white px-1.5 py-1 text-xs text-gray-800 outline-none focus:border-indigo-500 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
                   />
                   <button
+                    data-appearance="control"
+                    data-tone="primary"
                     type="button"
                     onClick={applyCustomSize}
-                    className="ml-auto rounded-md bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-500"
+                    className={`${SETTINGS_BTN_PRIMARY} ml-auto h-7! min-h-7! px-2.5! text-meta`}
                   >
                     {t('应用')}
                   </button>
                 </div>
               </div>
 
-              <div className="border-t border-gray-200 pt-2.5 dark:border-gray-700">
+              <div className="border-t border-gray-200 pt-2.5 dark:border-gray-800">
                 <div className="mb-1.5 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 font-bold text-gray-700 dark:text-gray-200">
                     <LayoutTemplate className="h-3.5 w-3.5 text-indigo-500" />
@@ -605,7 +613,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                       setPageMenuOpen(false);
                       setWideTemplatesOpen(true);
                     }}
-                    className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200"
+                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-meta font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
                   >
                     <LayoutGrid className="h-3 w-3" />
                     {t('大图浏览')}
@@ -613,44 +621,43 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                 </div>
 
                 {isSpreadPaper && (
-                  <div className="mb-2 flex items-center gap-1 rounded-lg border border-indigo-200/70 bg-indigo-50/40 p-1 text-[11px] dark:border-indigo-900/60 dark:bg-indigo-950/20">
-                    <span className="px-1 font-medium text-gray-500 dark:text-gray-400">{t('对开页区域')}</span>
-                    {([
-                      { id: 'full', label: '整页' },
-                      { id: 'left', label: '左半页' },
-                      { id: 'right', label: '右半页' },
-                    ] as Array<{ id: ComicTemplateScope; label: string }>).map(item => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        aria-pressed={templateScope === item.id}
-                        onClick={() => setTemplateScope(item.id)}
-                        className={`flex-1 rounded-md px-2 py-0.5 font-semibold transition ${templateScope === item.id ? 'bg-indigo-600 text-white' : 'text-gray-600 hover:bg-white/70 dark:text-gray-300 dark:hover:bg-gray-800'}`}
-                      >
-                        {t(item.label)}
-                      </button>
-                    ))}
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <span className="px-1 text-meta font-medium text-gray-500 dark:text-gray-400">{t('对开页区域')}</span>
+                    <SegmentedControl
+                      mode="buttons"
+                      size="sm"
+                      ariaLabel={t('对开页区域')}
+                      value={templateScope}
+                      onChange={setTemplateScope}
+                      options={[
+                        { value: 'full', label: '整页' },
+                        { value: 'left', label: '左半页' },
+                        { value: 'right', label: '右半页' },
+                      ]}
+                    />
                   </div>
                 )}
 
                 {/* 个人自定义分镜模板保存与复用 */}
-                <div className="mb-2 flex items-center gap-1.5 rounded-lg border border-indigo-200/70 bg-indigo-50/40 p-1.5 dark:border-indigo-900/60 dark:bg-indigo-950/20">
+                <div className="mb-2 flex items-center gap-1.5 rounded-xl border border-indigo-200/70 bg-indigo-50/40 p-1.5 dark:border-indigo-900/60 dark:bg-indigo-950/20">
                   <input
                     type="text"
                     aria-label={t('自定义模板名称')}
                     value={newTemplateName}
                     onChange={e => setNewTemplateName(e.target.value)}
                     placeholder={t('将当前分镜存为模板…')}
-                    className="min-w-0 flex-1 rounded border border-gray-200 bg-white px-2 py-1 text-[11px] text-gray-800 outline-none focus:border-indigo-400 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
+                    className="min-w-0 flex-1 rounded-lg border border-gray-200 bg-white px-2 py-1 text-meta text-gray-800 outline-none focus:border-indigo-500 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
                   />
                   <button
+                    data-appearance="control"
+                    data-tone="primary"
                     type="button"
                     onClick={() => {
                       const label = newTemplateName.trim() || `${draft.title || t('自定义分镜')} (${draft.creationMode === 'ai-page' ? draft.aiPage.guidePanels.length : draft.panels.length}${t('格')})`;
                       onSaveCustomTemplate(label);
                       setNewTemplateName('');
                     }}
-                    className="inline-flex flex-none items-center gap-1 rounded-md bg-indigo-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-indigo-500"
+                    className={`${SETTINGS_BTN_PRIMARY} h-7! min-h-7! px-2.5! text-meta`}
                   >
                     <BookmarkPlus className="h-3 w-3" /> {t('存为模板')}
                   </button>
@@ -672,7 +679,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                         key={cat.id}
                         type="button"
                         onClick={() => setTemplateCategory(cat.id)}
-                        className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${active ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/60 dark:text-indigo-200' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700'}`}
+                        className={`rounded-lg border px-2 py-0.5 text-meta font-medium transition ${active ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700'}`}
                       >
                         {t(cat.label)} ({cat.count})
                       </button>
@@ -683,7 +690,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                 <div className="max-h-72 space-y-2 overflow-y-auto pr-0.5">
                   {customTemplates.length > 0 && (
                     <div className="space-y-1">
-                      <div className="px-1 text-[10px] font-semibold text-indigo-500">{t('我的自定义模板')} ({customTemplates.length})</div>
+                      <div className="px-1 text-micro font-semibold text-indigo-600 dark:text-indigo-300">{t('我的自定义模板')} ({customTemplates.length})</div>
                       {customTemplates.map(tpl => (
                         <div
                           key={tpl.id}
@@ -696,7 +703,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                             className="flex min-w-0 flex-1 flex-col text-left"
                           >
                             <span className="truncate font-semibold text-gray-800 dark:text-gray-100">{tpl.label}</span>
-                            <span className="text-[10px] text-gray-500 dark:text-gray-400">{t('自定义 {0} 格布局', [tpl.panels.length])}</span>
+                            <span className="text-micro text-gray-500 dark:text-gray-400">{t('{0} 格', [tpl.panels.length])}</span>
                           </button>
                           <button
                             type="button"
@@ -719,11 +726,11 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                           type="button"
                           title={t(tpl.description)}
                           onClick={() => { onApplyTemplate(tpl.id, templateScope); setPageMenuOpen(false); }}
-                          className="flex flex-col items-center gap-1 rounded-lg border border-gray-200/80 bg-white p-1.5 text-center transition hover:border-indigo-400 hover:bg-indigo-50/50 dark:border-gray-700 dark:bg-gray-800 dark:hover:border-indigo-500 dark:hover:bg-indigo-950/30"
+                          className="flex flex-col items-center gap-1 rounded-lg border border-gray-200/80 bg-white p-1.5 text-center transition hover:border-indigo-300 hover:bg-indigo-50/50 dark:border-gray-700 dark:bg-gray-800 dark:hover:border-indigo-700 dark:hover:bg-indigo-950/30"
                         >
                           <ComicTemplatePreview panels={getBuiltinTemplatePreviewPanels(tpl)} className="h-14 w-auto" />
-                          <span className="w-full truncate text-[11px] font-semibold text-gray-800 dark:text-gray-100">{t(tpl.label)}</span>
-                          <span className="text-[10px] text-gray-500 dark:text-gray-400">{t('{0} 格', [tpl.panelCount])}</span>
+                          <span className="w-full truncate text-meta font-semibold text-gray-800 dark:text-gray-100">{t(tpl.label)}</span>
+                          <span className="text-micro text-gray-500 dark:text-gray-400">{t('{0} 格', [tpl.panelCount])}</span>
                         </button>
                       ))}
                   </div>
@@ -731,14 +738,13 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
               </div>
             </div>
           </AnchoredToolbarPopover>
-        </ImagePreviewPortal>
       )}
 
       {/* 大图分镜模板库弹窗：宽敞多列预览所有分镜样式，支持对开页指定左/右半页独立套用 */}
       {wideTemplatesOpen && (
         <ImagePreviewPortal>
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+            className="fixed inset-0 z-[2100] flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
             onClick={() => setWideTemplatesOpen(false)}
           >
             <div
@@ -746,7 +752,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
               aria-modal="true"
               aria-label={t('漫画分镜模板库')}
               onClick={e => e.stopPropagation()}
-              className="appearance-panel flex max-h-[86vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-700 dark:bg-gray-900"
+              className="appearance-panel relative z-[2101] flex max-h-[86vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-xl dark:border-gray-800 dark:bg-gray-900"
             >
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200/80 px-4 py-3 dark:border-gray-800/80">
                 <div className="flex items-center gap-2">
@@ -755,32 +761,24 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                   <span className="text-xs text-gray-400">{t('共 {0} 套预设', [COMIC_LAYOUT_TEMPLATES.length])}</span>
                 </div>
                 {isSpreadPaper && (
-                  <div className="flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50/70 p-0.5 text-xs dark:border-indigo-900/60 dark:bg-indigo-950/30">
-                    {([
-                      { id: 'full', label: '整页' },
-                      { id: 'left', label: '左半页' },
-                      { id: 'right', label: '右半页' },
-                    ] as Array<{ id: ComicTemplateScope; label: string }>).map(item => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        aria-pressed={templateScope === item.id}
-                        onClick={() => setTemplateScope(item.id)}
-                        className={`rounded-md px-2.5 py-1 font-semibold transition ${templateScope === item.id ? 'bg-indigo-600 text-white' : 'text-gray-600 hover:bg-white dark:text-gray-300 dark:hover:bg-gray-800'}`}
-                      >
-                        {t(item.label)}
-                      </button>
-                    ))}
-                  </div>
+                  <SegmentedControl
+                    mode="buttons"
+                    size="sm"
+                    ariaLabel={t('对开页区域')}
+                    value={templateScope}
+                    onChange={setTemplateScope}
+                    options={[
+                      { value: 'full', label: '整页' },
+                      { value: 'left', label: '左半页' },
+                      { value: 'right', label: '右半页' },
+                    ]}
+                  />
                 )}
-                <button
-                  type="button"
-                  aria-label={t('关闭模板库')}
+                <CloseButton
+                  size="sm"
+                  label="关闭模板库"
                   onClick={() => setWideTemplatesOpen(false)}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                />
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 border-b border-gray-200/70 px-4 py-2 dark:border-gray-800/70">
@@ -798,7 +796,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                       key={cat.id}
                       type="button"
                       onClick={() => setTemplateCategory(cat.id)}
-                      className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${active ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/60 dark:text-indigo-200' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700'}`}
+                      className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${active ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700'}`}
                     >
                       {t(cat.label)} ({cat.count})
                     </button>
@@ -816,14 +814,14 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                           key={tpl.id}
                           type="button"
                           onClick={() => { onApplyCustomTemplate(tpl.id, templateScope); setWideTemplatesOpen(false); }}
-                          className="flex flex-col items-center gap-2 rounded-xl border border-indigo-200/80 bg-indigo-50/30 p-3 text-center transition hover:border-indigo-500 hover:bg-indigo-50 dark:border-indigo-900/60 dark:bg-indigo-950/20 dark:hover:bg-indigo-950/40"
+                          className="flex flex-col items-center gap-2 rounded-xl border border-indigo-200/80 bg-indigo-50/30 p-3 text-center transition hover:border-indigo-400 hover:bg-indigo-50 dark:border-indigo-900/60 dark:bg-indigo-950/20 dark:hover:bg-indigo-950/40"
                         >
                           <ComicTemplatePreview
                             panels={toPreviewPanelsFromCustom(tpl.panels)}
                             className={draft.width > draft.height ? 'aspect-[4/3] w-full' : 'aspect-[3/4] w-24'}
                           />
                           <div className="w-full truncate text-xs font-semibold text-gray-800 dark:text-gray-100">{tpl.label}</div>
-                          <div className="text-[11px] text-gray-500 dark:text-gray-400">{t('自定义 {0} 格布局', [tpl.panels.length])}</div>
+                          <div className="text-meta text-gray-500 dark:text-gray-400">{t('{0} 格', [tpl.panels.length])}</div>
                         </button>
                       ))}
                     </div>
@@ -838,14 +836,14 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                         key={tpl.id}
                         type="button"
                         onClick={() => { onApplyTemplate(tpl.id, templateScope); setWideTemplatesOpen(false); }}
-                        className="flex flex-col items-center gap-2 rounded-xl border border-gray-200/90 bg-white p-3 text-center transition hover:-translate-y-0.5 hover:border-indigo-400 hover:bg-indigo-50/40 hover:shadow-md dark:border-gray-700 dark:bg-gray-800/90 dark:hover:border-indigo-500 dark:hover:bg-indigo-950/30"
+                        className="flex flex-col items-center gap-2 rounded-xl border border-gray-200/90 bg-white p-3 text-center transition hover:-translate-y-0.5 hover:border-indigo-300 hover:bg-indigo-50/40 hover:shadow-md dark:border-gray-700 dark:bg-gray-800/90 dark:hover:border-indigo-700 dark:hover:bg-indigo-950/30"
                       >
                         <ComicTemplatePreview
                           panels={getBuiltinTemplatePreviewPanels(tpl)}
                           className={draft.width > draft.height ? 'aspect-[4/3] w-full' : 'aspect-[3/4] w-24'}
                         />
                         <div className="w-full truncate text-xs font-bold text-gray-800 dark:text-gray-100">{t(tpl.label)}</div>
-                        <div className="text-[10px] font-medium text-indigo-600 dark:text-indigo-300">{t('{0} 格', [tpl.panelCount])}</div>
+                        <div className="text-micro font-medium text-indigo-600 dark:text-indigo-300">{t('{0} 格', [tpl.panelCount])}</div>
                       </button>
                     ))}
                 </div>

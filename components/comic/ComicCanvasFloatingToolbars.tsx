@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Copy, Image as ImageIcon, Layers, MessageCircle, Move, Trash2, Upload } from 'lucide-react';
 import { t } from '../../services/i18n';
 import { getPanelBoundingBox } from '../../services/comic/comicGeometry';
 import { COMIC_BUBBLE_SHAPES, getBubbleShapeMeta } from '../../services/comic/comicArtwork';
 import { getGuidePanelPolygon } from '../../services/comic/comicLayoutTemplateRenderer';
+import { AnchoredToolbarPopover } from '../ToolbarPopover';
 import type {
   ComicAiGuidePanel,
   ComicAnchor,
@@ -98,7 +99,7 @@ export const ComicPanelFloatingBar: React.FC<{
         aria-label={t('分镜格快捷操作')}
         style={style}
         onPointerDown={e => e.stopPropagation()}
-        className="appearance-panel absolute z-30 flex w-max items-center gap-1 whitespace-nowrap rounded-xl border border-gray-200/95 bg-white/95 px-1.5 py-1 text-[11px] shadow-lg backdrop-blur dark:border-gray-700/90 dark:bg-gray-900/95"
+        className="appearance-panel absolute z-30 flex w-max items-center gap-1 whitespace-nowrap rounded-xl border border-gray-200/95 bg-white/95 px-1.5 py-1 text-meta shadow-lg backdrop-blur-md dark:border-gray-800 dark:bg-gray-900/95"
       >
         <button
           type="button"
@@ -167,7 +168,7 @@ export const ComicPanelFloatingBar: React.FC<{
       aria-label={t('引导格快捷操作')}
       style={style}
       onPointerDown={e => e.stopPropagation()}
-      className="appearance-panel absolute z-30 flex w-max items-center gap-1 whitespace-nowrap rounded-xl border border-gray-200/95 bg-white/95 px-1.5 py-1 text-[11px] shadow-lg backdrop-blur dark:border-gray-700/90 dark:bg-gray-900/95"
+      className="appearance-panel absolute z-30 flex w-max items-center gap-1 whitespace-nowrap rounded-xl border border-gray-200/95 bg-white/95 px-1.5 py-1 text-meta shadow-lg backdrop-blur-md dark:border-gray-800 dark:bg-gray-900/95"
     >
       {onToggleGuidePanelFlag && (
         <>
@@ -175,7 +176,7 @@ export const ComicPanelFloatingBar: React.FC<{
             type="button"
             aria-pressed={Boolean(targetGuide!.inset)}
             onClick={() => onToggleGuidePanelFlag(targetGuide!.id, 'inset')}
-            className={`inline-flex h-6 items-center rounded-lg px-2 font-semibold transition ${targetGuide!.inset ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/70 dark:text-amber-200' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}
+            className={`inline-flex h-6 items-center rounded-lg border px-2 font-semibold transition ${targetGuide!.inset ? 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300' : 'border-transparent text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}
           >
             {t('叠框')}
           </button>
@@ -183,7 +184,7 @@ export const ComicPanelFloatingBar: React.FC<{
             type="button"
             aria-pressed={Boolean(targetGuide!.borderless)}
             onClick={() => onToggleGuidePanelFlag(targetGuide!.id, 'borderless')}
-            className={`inline-flex h-6 items-center rounded-lg px-2 font-semibold transition ${targetGuide!.borderless ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-200' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}
+            className={`inline-flex h-6 items-center rounded-lg border px-2 font-semibold transition ${targetGuide!.borderless ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-transparent text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}
           >
             {t('无框')}
           </button>
@@ -191,7 +192,7 @@ export const ComicPanelFloatingBar: React.FC<{
             type="button"
             aria-pressed={Boolean(targetGuide!.bleed)}
             onClick={() => onToggleGuidePanelFlag(targetGuide!.id, 'bleed')}
-            className={`inline-flex h-6 items-center rounded-lg px-2 font-semibold transition ${targetGuide!.bleed ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-200' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}
+            className={`inline-flex h-6 items-center rounded-lg border px-2 font-semibold transition ${targetGuide!.bleed ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-transparent text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}
           >
             {t('出血')}
           </button>
@@ -244,6 +245,7 @@ export const ComicBubbleFloatingBar: React.FC<{
   onConvertAnchorBubbleToVector,
 }) => {
   const [shapePopoverOpen, setShapePopoverOpen] = useState(false);
+  const shapeBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     setShapePopoverOpen(false);
@@ -334,32 +336,44 @@ export const ComicBubbleFloatingBar: React.FC<{
       aria-label={t('气泡快捷编辑条')}
       style={posStyle}
       onPointerDown={e => e.stopPropagation()}
-      className="appearance-panel absolute z-35 flex w-max items-center gap-1 whitespace-nowrap rounded-xl border border-gray-200/95 bg-white/95 px-1.5 py-1 shadow-xl backdrop-blur dark:border-gray-700/90 dark:bg-gray-900/95"
+      className="appearance-panel absolute z-35 flex w-max items-center gap-1 whitespace-nowrap rounded-xl border border-gray-200/95 bg-white/95 px-1.5 py-1 shadow-xl backdrop-blur-md dark:border-gray-800 dark:bg-gray-900/95"
     >
       <div className="relative flex-none">
         <button
+          ref={shapeBtnRef}
           type="button"
           aria-label={t('切换气泡样式')}
+          aria-haspopup="dialog"
+          aria-expanded={shapePopoverOpen}
           onClick={() => setShapePopoverOpen(v => !v)}
-          className="flex h-7 flex-none items-center gap-1 whitespace-nowrap rounded-lg border border-gray-200 bg-gray-50 px-1.5 text-[11px] font-semibold text-gray-700 hover:border-indigo-400 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+          className="flex h-7 flex-none items-center gap-1 whitespace-nowrap rounded-lg border border-gray-200 bg-gray-50 px-1.5 text-meta font-semibold text-gray-700 hover:border-indigo-300 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
         >
-          <ComicBubbleShapeIcon shape={fb.shape} className="h-4 w-5 flex-none text-gray-800 dark:text-slate-100" />
+          <ComicBubbleShapeIcon shape={fb.shape} className="h-4 w-5 flex-none text-gray-800 dark:text-gray-100" />
           <span className="max-w-16 truncate">{t(shapeMeta.label)}</span>
         </button>
         {shapePopoverOpen && (
-          <div className="absolute left-0 top-full z-50 mt-1.5 grid w-64 grid-cols-4 gap-1 rounded-xl border border-gray-200 bg-white p-1.5 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
-            {COMIC_BUBBLE_SHAPES.map(meta => (
-              <button
-                key={meta.id}
-                type="button"
-                onClick={() => updateShape(meta.id)}
-                className={`flex flex-col items-center rounded-lg border p-1 transition ${fb.shape === meta.id ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200' : 'border-transparent text-gray-700 hover:border-gray-200 hover:bg-gray-50 dark:text-slate-200 dark:hover:border-gray-700 dark:hover:bg-gray-800'}`}
-              >
-                <ComicBubbleShapeIcon shape={meta.id} className="h-5 w-7" />
-                <span className="mt-0.5 w-full truncate text-center text-[9px] font-medium">{t(meta.label)}</span>
-              </button>
-            ))}
-          </div>
+          <AnchoredToolbarPopover
+            anchorRef={shapeBtnRef}
+            title={t('选择气泡样式')}
+            width={264}
+            compact
+            allowMobile
+            onClose={() => setShapePopoverOpen(false)}
+          >
+            <div className="grid grid-cols-4 gap-1" onPointerDown={e => e.stopPropagation()}>
+              {COMIC_BUBBLE_SHAPES.map(meta => (
+                <button
+                  key={meta.id}
+                  type="button"
+                  onClick={() => updateShape(meta.id)}
+                  className={`flex flex-col items-center rounded-lg border p-1 transition ${fb.shape === meta.id ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-transparent text-gray-700 hover:border-gray-200 hover:bg-gray-50 dark:text-gray-200 dark:hover:border-gray-700 dark:hover:bg-gray-800'}`}
+                >
+                  <ComicBubbleShapeIcon shape={meta.id} className="h-5 w-7" />
+                  <span className="mt-0.5 w-full truncate text-center text-mini font-medium">{t(meta.label)}</span>
+                </button>
+              ))}
+            </div>
+          </AnchoredToolbarPopover>
         )}
       </div>
 
@@ -368,7 +382,7 @@ export const ComicBubbleFloatingBar: React.FC<{
         aria-label={t('切换横排竖排')}
         title={t('切换横排竖排')}
         onClick={toggleWritingMode}
-        className="flex h-7 flex-none items-center whitespace-nowrap rounded-lg px-2 text-[11px] font-semibold text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800"
+        className="flex h-7 flex-none items-center whitespace-nowrap rounded-lg px-2 text-meta font-semibold text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800"
       >
         {fb.writingMode === 'vertical' ? t('竖排') : t('横排')}
       </button>
@@ -379,7 +393,7 @@ export const ComicBubbleFloatingBar: React.FC<{
           aria-label={t('切换气泡尾巴')}
           title={t('切换气泡尾巴')}
           onClick={() => onUpdateBubble?.(fb.id, cur => ({ ...cur, hasTail: !cur.hasTail }), true)}
-          className={`flex h-7 flex-none items-center whitespace-nowrap rounded-lg px-2 text-[11px] font-semibold transition ${fb.hasTail ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300' : 'text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800'}`}
+          className={`flex h-7 flex-none items-center whitespace-nowrap rounded-lg border px-2 text-meta font-semibold transition ${fb.hasTail ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-transparent text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800'}`}
         >
           {t('尾巴')}
         </button>
@@ -390,7 +404,7 @@ export const ComicBubbleFloatingBar: React.FC<{
           type="button"
           aria-label={t('缩小字号')}
           onClick={() => adjustFontSize(-2)}
-          className="flex h-7 w-6 items-center justify-center text-[11px] font-bold text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
+          className="flex h-7 w-6 items-center justify-center text-meta font-bold text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
         >
           A-
         </button>
@@ -398,7 +412,7 @@ export const ComicBubbleFloatingBar: React.FC<{
           type="button"
           aria-label={t('放大字号')}
           onClick={() => adjustFontSize(2)}
-          className="flex h-7 w-6 items-center justify-center border-l border-gray-200/80 text-[11px] font-bold text-gray-600 hover:bg-gray-100 dark:border-gray-700/80 dark:text-gray-300 dark:hover:bg-gray-800"
+          className="flex h-7 w-6 items-center justify-center border-l border-gray-200/80 text-meta font-bold text-gray-600 hover:bg-gray-100 dark:border-gray-700/80 dark:text-gray-300 dark:hover:bg-gray-800"
         >
           A+
         </button>
@@ -414,7 +428,7 @@ export const ComicBubbleFloatingBar: React.FC<{
               ? { kind: 'ai-anchor', anchorId: fb.id }
               : { kind: 'panel-anchor', panelId: fb.panelId, anchorId: fb.id },
           )}
-          className="flex h-7 flex-none items-center gap-1 whitespace-nowrap rounded-lg bg-amber-600 px-2 text-[11px] font-semibold text-white hover:bg-amber-500"
+          className="flex h-7 flex-none items-center gap-1 whitespace-nowrap rounded-lg bg-amber-600 px-2 text-meta font-semibold text-white hover:bg-amber-500"
         >
           <MessageCircle className="h-3 w-3 flex-none" />
           <span>{t('转正式气泡')}</span>

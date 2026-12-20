@@ -16,14 +16,14 @@ export const ComicCanvasZoomBar: React.FC<{
   onZoomChange,
   onZoomFit,
 }) => (
-  <div className="appearance-panel absolute right-3 bottom-3 z-20 flex items-center gap-1 rounded-full border border-gray-200/90 bg-white/92 px-1.5 py-1 shadow-md backdrop-blur dark:border-gray-700/80 dark:bg-gray-900/92">
+  <div className="appearance-panel absolute right-3 bottom-3 z-20 flex items-center gap-1 rounded-full border border-gray-200/90 bg-white/95 px-1.5 py-1 shadow-md backdrop-blur-md dark:border-gray-800 dark:bg-gray-900/95">
     <button
       type="button"
       aria-label={t('边缘与网格吸附')}
       aria-pressed={snapEnabled}
       title={t('边缘与网格吸附')}
       onClick={onToggleSnap}
-      className={`flex h-6 items-center gap-1 rounded-full px-2 text-[11px] font-semibold transition ${snapEnabled ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300' : 'text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800'}`}
+      className={`flex h-6 items-center gap-1 rounded-full border px-2 text-meta font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${snapEnabled ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-transparent text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800'}`}
     >
       <Magnet className="h-3 w-3" />
       <span className="hidden md:inline">{t('吸附')}</span>

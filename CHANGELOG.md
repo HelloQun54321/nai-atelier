@@ -1,4 +1,8 @@
 ## 2026-12-20
+- v1.289.60 漫画工坊界面 P0：视觉语言对齐全站设计系统（`components/comic/*`）。
+  - **控件统一**：右栏步骤切换、生图方式、资源分类、阅读布局、适应模式等手写分段改用 `SegmentedControl`；按钮、输入框、下拉框、折叠区改用共用的 `IconButton` / `ToolbarButton` / `SETTINGS_*` / `SettingsDisclosure`；手写弹层改用 `AnchoredToolbarPopover`，层级纳入全站规范。
+  - **主题跟随**：`text-[9–12px]` 统一换成主题字号，可随字号偏好缩放；去掉 `slate-*` 和非类别用途的蓝/紫色；选中态改为浅底加强调色，不再用实心药丸；补齐 `data-appearance`，材质、圆角、密度预设对漫画页同样生效。
+  - **生成按钮**：逐格和整页的生成按钮改用实验室同款 `generation-action-button`，费用显示在按钮内；同时修正多处 `InlineSpinner` 尺寸错位。
 - v1.289.59 漫画工坊高兼容重构与可靠性全面修复（`services/comic/*`、`components/comic/*`、`worker/routes/comicBookshelfRoutes.ts`、`worker/routes/comicAssetRoutes.ts`、`services/promptAgent.ts`、`scripts/prompt-agent.mjs`、`scripts/agent-tools-library.mjs`）：
   - **多标签页/多窗口防覆盖同步**：书架保存新增乐观修订锁（`409 revision_conflict`）与同机 `BroadcastChannel` + `storage` 实时通知，干净页自动静默同步，存在未保存改动时暂停自动保存并展示冲突处理条（支持加载最新 / 覆盖保存 / 另存为副本）；自定义模板与素材跨标签页防覆盖同步，并跳过无实质改动的冗余落盘。
   - **V5 提示词统一、自定义素材 AI 识别与前向兼容**：抽取共用模块 `comicPromptShared.ts`，修复局部重绘 `Text:` 末尾隔离顺序问题，补齐全部 12 款内置气泡 V5 提示词映射；自定义素材新增 `aiPromptTags`/`aiDescription`/`tags`/`meta` 并在素材库提供紧凑编辑入口，全面打通手动/整页/局部重绘、AI 分镜导演、锁框底图渲染与创作助手 `manage_comic_studio`（同步修复 `update_asset` 请求方法）；规范化与校验层完整保留未知扩展字段与 `meta` 以兼容后续大幅改造。

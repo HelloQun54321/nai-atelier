@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Check, ImagePlus, Pencil, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { Check, ImagePlus, Pencil, Sparkles, Trash2, Upload } from 'lucide-react';
 import { t } from '../../services/i18n';
 import {
   COMIC_CUSTOM_ASSET_ACCEPT,
@@ -7,6 +7,8 @@ import {
   type ComicCustomAssetKind,
 } from '../../services/comic/comicAssets';
 import type { ComicBubbleItem } from '../../services/comic/comicTypes';
+import { CloseButton, SegmentedControl } from '../DesignSystem';
+import { SETTINGS_BTN_NEUTRAL, SETTINGS_BTN_PRIMARY, SETTINGS_INPUT_CLASS } from '../SettingsUI';
 
 export interface ComicCustomAssetMetadataPatch {
   name?: string;
@@ -120,7 +122,7 @@ export const ComicInspectorAssetLibrary: React.FC<ComicInspectorAssetLibraryProp
         >
           <ImagePlus className="h-3.5 w-3.5 text-emerald-500" />
           <span>{t('自定义素材库')}</span>
-          <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] font-medium text-gray-500 dark:bg-gray-800 dark:text-gray-400">
+          <span className="rounded bg-gray-100 px-1.5 py-0.5 text-micro font-medium text-gray-500 dark:bg-gray-800 dark:text-gray-400">
             {customAssets.length}
           </span>
         </button>
@@ -140,8 +142,10 @@ export const ComicInspectorAssetLibrary: React.FC<ComicInspectorAssetLibraryProp
             />
             <button
               type="button"
+              data-appearance="control"
+              data-tone="neutral"
               onClick={() => libraryAssetInputRef.current?.click()}
-              className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200"
+              className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-meta font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200"
             >
               <Upload className="h-3 w-3" /> {t('批量导入')}
             </button>
@@ -150,30 +154,20 @@ export const ComicInspectorAssetLibrary: React.FC<ComicInspectorAssetLibraryProp
       </div>
 
       {assetLibraryOpen && (
-        <div className="space-y-2 rounded-xl border border-gray-200/80 bg-gray-50/70 p-2 dark:border-gray-800 dark:bg-gray-800/40">
-          <div className="grid grid-cols-3 gap-1 rounded-lg bg-gray-200/70 p-0.5 dark:bg-gray-900/70">
-            <button
-              type="button"
-              onClick={() => setAssetLibraryTab('bubble')}
-              className={`rounded-md px-1.5 py-1 text-[11px] font-semibold transition ${assetLibraryTab === 'bubble' ? 'bg-white text-indigo-700 shadow-xs dark:bg-gray-800 dark:text-indigo-200' : 'text-gray-600 dark:text-gray-400'}`}
-            >
-              {t('气泡')} ({customBubbleAssets.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setAssetLibraryTab('frame')}
-              className={`rounded-md px-1.5 py-1 text-[11px] font-semibold transition ${assetLibraryTab === 'frame' ? 'bg-white text-indigo-700 shadow-xs dark:bg-gray-800 dark:text-indigo-200' : 'text-gray-600 dark:text-gray-400'}`}
-            >
-              {t('漫画框')} ({customFrameAssets.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setAssetLibraryTab('image')}
-              className={`rounded-md px-1.5 py-1 text-[11px] font-semibold transition ${assetLibraryTab === 'image' ? 'bg-white text-indigo-700 shadow-xs dark:bg-gray-800 dark:text-indigo-200' : 'text-gray-600 dark:text-gray-400'}`}
-            >
-              {t('贴图')} ({customImageAssets.length})
-            </button>
-          </div>
+        <div className="appearance-group space-y-2 rounded-xl border border-gray-200/80 bg-gray-50/70 p-2 dark:border-gray-800 dark:bg-gray-800/40">
+          <SegmentedControl<ComicCustomAssetKind>
+            mode="buttons"
+            size="sm"
+            ariaLabel={t('素材分类')}
+            value={assetLibraryTab}
+            onChange={setAssetLibraryTab}
+            className="grid w-full grid-cols-3"
+            options={[
+              { value: 'bubble', label: `${t('气泡')} (${customBubbleAssets.length})` },
+              { value: 'frame', label: `${t('漫画框')} (${customFrameAssets.length})` },
+              { value: 'image', label: `${t('贴图')} (${customImageAssets.length})` },
+            ]}
+          />
 
           {(() => {
             const list = assetLibraryTab === 'bubble'
@@ -183,7 +177,7 @@ export const ComicInspectorAssetLibrary: React.FC<ComicInspectorAssetLibraryProp
                 : customImageAssets;
             if (list.length === 0) {
               return (
-                <p className="rounded-lg border border-dashed border-gray-200 bg-white/70 p-3 text-center text-[10px] text-gray-400 dark:border-gray-700 dark:bg-gray-900/40">
+                <p className="rounded-lg border border-dashed border-gray-200 bg-white/70 p-3 text-center text-micro text-gray-400 dark:border-gray-700 dark:bg-gray-900/40">
                   {assetLibraryTab === 'image' ? 'PNG / WebP / GIF / SVG' : 'PNG / WebP / SVG'}
                 </p>
               );
@@ -213,7 +207,7 @@ export const ComicInspectorAssetLibrary: React.FC<ComicInspectorAssetLibraryProp
                         {configuredAi && (
                           <span
                             title={asset.aiPromptTags || asset.aiDescription || (asset.tags || []).join(', ')}
-                            className="absolute bottom-1 left-1 inline-flex items-center gap-0.5 rounded bg-indigo-600/85 px-1 py-0.2 text-[8px] font-bold leading-3 text-white shadow-xs"
+                            className="absolute bottom-1 left-1 inline-flex items-center gap-0.5 rounded border border-indigo-200/80 bg-indigo-50/95 px-1 py-0.5 text-tiny font-bold leading-3 text-indigo-700 dark:border-indigo-800/80 dark:bg-indigo-950/90 dark:text-indigo-300"
                           >
                             <Sparkles className="h-2 w-2" />
                             <span>AI</span>
@@ -222,7 +216,7 @@ export const ComicInspectorAssetLibrary: React.FC<ComicInspectorAssetLibraryProp
                       </button>
 
                       <div className="mt-1 flex items-center justify-between gap-0.5 px-0.5">
-                        <span className="min-w-0 flex-1 truncate text-[10px] font-medium text-gray-700 dark:text-gray-200">{asset.name}</span>
+                        <span className="min-w-0 flex-1 truncate text-micro font-medium text-gray-700 dark:text-gray-200">{asset.name}</span>
                       </div>
 
                       <div className="absolute top-1 right-1 flex items-center gap-0.5 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100">
@@ -231,7 +225,7 @@ export const ComicInspectorAssetLibrary: React.FC<ComicInspectorAssetLibraryProp
                             type="button"
                             title={t('套用到当前选中气泡')}
                             onClick={() => onInsertCustomAsset?.(asset, selectedBubble.id)}
-                            className="rounded bg-indigo-600/90 px-1 py-0.5 text-[9px] font-semibold text-white hover:bg-indigo-600"
+                            className="rounded border border-indigo-200 bg-indigo-50/95 px-1 py-0.5 text-mini font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/90 dark:text-indigo-200"
                           >
                             {t('替换')}
                           </button>
@@ -268,19 +262,17 @@ export const ComicInspectorAssetLibrary: React.FC<ComicInspectorAssetLibraryProp
           })()}
 
           {editingAsset && (
-            <div className="space-y-1.5 rounded-lg border border-indigo-200 bg-white p-2 dark:border-indigo-800 dark:bg-gray-900">
+            <div className="appearance-group space-y-1.5 rounded-lg border border-indigo-200 bg-white p-2 dark:border-indigo-800 dark:bg-gray-900">
               <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-[11px] font-bold text-gray-800 dark:text-gray-100">
+                <span className="truncate text-meta font-bold text-gray-800 dark:text-gray-100">
                   {editingAsset.name}
                 </span>
-                <button
-                  type="button"
-                  aria-label={t('取消编辑素材')}
+                <CloseButton
+                  size="sm"
+                  label="取消编辑素材"
                   onClick={() => setEditingAssetId(null)}
-                  className="rounded p-0.5 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
-                >
-                  <X className="h-3 w-3" />
-                </button>
+                  className="!h-7 !w-7"
+                />
               </div>
               <input
                 type="text"
@@ -289,7 +281,7 @@ export const ComicInspectorAssetLibrary: React.FC<ComicInspectorAssetLibraryProp
                 onChange={e => setEditName(e.target.value)}
                 onKeyDown={e => { if (e.key === 'Escape') setEditingAssetId(null); }}
                 placeholder={t('素材名称')}
-                className="w-full rounded border border-gray-200 bg-gray-50 px-2 py-1 text-[11px] text-gray-800 outline-none focus:border-indigo-400 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
+                className={`${SETTINGS_INPUT_CLASS} text-meta`}
               />
               {onUpdateCustomAsset && (
                 <>
@@ -298,16 +290,16 @@ export const ComicInspectorAssetLibrary: React.FC<ComicInspectorAssetLibraryProp
                     aria-label={t('英文生图特征词')}
                     value={editAiPromptTags}
                     onChange={e => setEditAiPromptTags(e.target.value)}
-                    placeholder={t('英文生图词（aiPromptTags）')}
-                    className="w-full rounded border border-gray-200 bg-gray-50 px-2 py-1 font-mono text-[10px] text-gray-800 outline-none focus:border-indigo-400 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
+                    placeholder={t('英文生图词')}
+                    className={`${SETTINGS_INPUT_CLASS} font-mono text-micro`}
                   />
                   <input
                     type="text"
                     aria-label={t('AI 用途说明')}
                     value={editAiDescription}
                     onChange={e => setEditAiDescription(e.target.value)}
-                    placeholder={t('分镜用途说明（aiDescription）')}
-                    className="w-full rounded border border-gray-200 bg-gray-50 px-2 py-1 text-[10px] text-gray-800 outline-none focus:border-indigo-400 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
+                    placeholder={t('分镜用途说明')}
+                    className={`${SETTINGS_INPUT_CLASS} text-micro`}
                   />
                   <input
                     type="text"
@@ -315,24 +307,28 @@ export const ComicInspectorAssetLibrary: React.FC<ComicInspectorAssetLibraryProp
                     value={editTags}
                     onChange={e => setEditTags(e.target.value)}
                     placeholder={t('标签（逗号分隔）')}
-                    className="w-full rounded border border-gray-200 bg-gray-50 px-2 py-1 text-[10px] text-gray-800 outline-none focus:border-indigo-400 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
+                    className={`${SETTINGS_INPUT_CLASS} text-micro`}
                   />
                 </>
               )}
-              <div className="flex justify-end gap-1 pt-0.5">
+              <div className="flex justify-end gap-1.5 pt-0.5">
                 <button
                   type="button"
+                  data-appearance="control"
+                  data-tone="neutral"
                   onClick={() => setEditingAssetId(null)}
-                  className="rounded border border-gray-200 px-2 py-0.5 text-[10px] font-medium text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
+                  className={`${SETTINGS_BTN_NEUTRAL} h-8 px-2.5 text-micro`}
                 >
                   {t('取消')}
                 </button>
                 <button
                   type="button"
+                  data-appearance="control"
+                  data-tone="primary"
                   onClick={commitEditor}
-                  className="inline-flex items-center gap-0.5 rounded bg-indigo-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-indigo-500"
+                  className={`${SETTINGS_BTN_PRIMARY} h-8 px-2.5 text-micro`}
                 >
-                  <Check className="h-2.5 w-2.5" />
+                  <Check className="h-3 w-3" />
                   <span>{t('保存')}</span>
                 </button>
               </div>

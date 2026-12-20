@@ -1528,7 +1528,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
 
   return (
     <div
-      className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-slate-100/70 dark:bg-slate-950/60"
+      className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-gray-100/70 dark:bg-gray-950/60"
       style={{
         // 细微绘图桌点阵底纹：去除纯色死空感，承托漫画画纸并透出工坊画布背景与液态玻璃
         backgroundImage: 'radial-gradient(circle, rgba(148, 163, 184, 0.24) 1px, transparent 1px)',
@@ -1585,7 +1585,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
               height: displayH,
               backgroundColor: draft.backgroundColor || '#ffffff',
             }}
-            className={`relative flex-none touch-none select-none overflow-visible rounded-sm shadow-[0_18px_48px_rgba(0,0,0,0.28)] ring-1 ring-black/10 dark:ring-white/15 ${cursorClass}`}
+            className={`relative flex-none touch-none select-none overflow-visible rounded-sm shadow-2xl ring-1 ring-black/10 dark:ring-white/15 ${cursorClass}`}
           >
             <svg
               width={displayW}
@@ -2966,7 +2966,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                   }}
                   className="pointer-events-auto absolute cursor-move border-2 border-dashed border-rose-500 bg-rose-500/5"
                 >
-                  <span className="pointer-events-none absolute -top-6 left-0 rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white shadow">
+                  <span className="pointer-events-none absolute -top-6 left-0 rounded bg-rose-600 px-1.5 py-0.5 text-micro font-bold text-white shadow">
                     {t('局部重绘区')}
                   </span>
 
@@ -2988,7 +2988,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                           setDrag({ kind: 'move-inpaint-anchor', anchorId: anchor.id });
                         }}
                         style={{ left: `${anchor.x * 100}%`, top: `${anchor.y * 100}%` }}
-                        className={`pointer-events-auto absolute flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center rounded-full border-2 border-white text-[10px] font-bold text-white shadow-md hover:scale-110 ${dotClass}`}
+                        className={`pointer-events-auto absolute flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center rounded-full border-2 border-white text-micro font-bold text-white shadow-md hover:scale-110 ${dotClass}`}
                       >
                         {idx + 1}
                       </button>
@@ -3029,9 +3029,9 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                       width: `${cand.width * 100}%`,
                       height: `${cand.height * 100}%`,
                     }}
-                    className={`pointer-events-auto absolute flex items-start justify-start rounded-lg border-2 p-1 text-left transition ${cand.selected ? 'border-emerald-500 bg-emerald-500/15 shadow-sm' : 'border-dashed border-slate-400/80 bg-slate-500/10 opacity-65 hover:opacity-100'}`}
+                    className={`pointer-events-auto absolute flex items-start justify-start rounded-lg border-2 p-1 text-left transition ${cand.selected ? 'border-emerald-500 bg-emerald-500/15 shadow-sm' : 'border-dashed border-gray-400/80 bg-gray-500/10 opacity-65 hover:opacity-100'}`}
                   >
-                    <span className={`rounded px-1 py-0.5 text-[10px] font-bold text-white shadow ${cand.selected ? 'bg-emerald-600' : 'bg-slate-600'}`}>
+                    <span className={`rounded px-1 py-0.5 text-micro font-bold text-white shadow ${cand.selected ? 'bg-emerald-600' : 'bg-gray-600'}`}>
                       {cand.selected ? '✓ ' : ''}{idx + 1}{cand.text ? ` · ${cand.text.slice(0, 6)}` : ''}
                     </span>
                   </button>
@@ -3124,7 +3124,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                         style={{ left: `${normBounds.cx * 100}%`, top: `${Math.max(0.015, normBounds.minY - 26 / pageH) * 100}%` }}
                         className="group pointer-events-auto absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center rounded-full bg-transparent"
                       >
-                        <span className={`flex h-5 w-5 items-center justify-center rounded-full border-2 text-[10px] font-bold shadow-sm transition group-hover:scale-110 ${accentRot}`}>
+                        <span className={`flex h-5 w-5 items-center justify-center rounded-full border-2 text-micro font-bold shadow-sm transition group-hover:scale-110 ${accentRot}`}>
                           ↻
                         </span>
                       </button>
@@ -3202,9 +3202,9 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                         setDrag({ kind: 'move-ai-anchor', anchorId: anchor.id });
                       }}
                       style={{ left: `${anchor.x * 100}%`, top: `${anchor.y * 100}%` }}
-                      className={`pointer-events-auto absolute flex -translate-x-1/2 -translate-y-1/2 cursor-grab items-center gap-1 rounded-full border-2 border-white bg-white/95 py-0.5 pl-0.5 pr-2 text-[11px] font-semibold text-gray-800 shadow-md transition hover:scale-105 dark:border-gray-900 dark:bg-gray-900/95 dark:text-gray-100 ${isSelected ? 'ring-2 ring-indigo-500 scale-105' : ''} ${anchor.enabled ? '' : 'opacity-45'}`}
+                      className={`pointer-events-auto absolute flex -translate-x-1/2 -translate-y-1/2 cursor-grab items-center gap-1 rounded-full border-2 border-white bg-white/95 py-0.5 pl-0.5 pr-2 text-meta font-semibold text-gray-800 shadow-md transition hover:scale-105 dark:border-gray-900 dark:bg-gray-900/95 dark:text-gray-100 ${isSelected ? 'ring-2 ring-indigo-500 scale-105' : ''} ${anchor.enabled ? '' : 'opacity-45'}`}
                     >
-                      <span className={`flex h-5 w-5 flex-none items-center justify-center rounded-full text-[10px] font-bold text-white ${dotClass}`}>
+                      <span className={`flex h-5 w-5 flex-none items-center justify-center rounded-full text-micro font-bold text-white ${dotClass}`}>
                         {idx + 1}
                       </span>
                       <span className="max-w-24 truncate">{anchor.label}</span>
@@ -3247,7 +3247,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                           setDrag({ kind: 'move-anchor', panelId: selectedPanel.id, anchorId: anchor.id });
                         }}
                         style={{ left: `${rotated.x * 100}%`, top: `${rotated.y * 100}%` }}
-                        className={`pointer-events-auto absolute flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center rounded-full border-2 border-white text-[11px] font-bold text-white shadow-md hover:scale-110 ${colorClass}`}
+                        className={`pointer-events-auto absolute flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center rounded-full border-2 border-white text-meta font-bold text-white shadow-md hover:scale-110 ${colorClass}`}
                       >
                         {idx + 1}
                       </button>
@@ -3339,7 +3339,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                     style={{ left: `${rotHandleNorm.x * 100}%`, top: `${rotHandleNorm.y * 100}%` }}
                     className="group pointer-events-auto absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center rounded-full bg-transparent"
                   >
-                    <span className="flex h-5 w-5 items-center justify-center rounded-full border-2 border-indigo-600 bg-indigo-50 text-[10px] font-bold text-indigo-700 shadow-sm transition group-hover:scale-110">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full border-2 border-indigo-600 bg-indigo-50 text-micro font-bold text-indigo-700 shadow-sm transition group-hover:scale-110">
                       ↻
                     </span>
                   </button>

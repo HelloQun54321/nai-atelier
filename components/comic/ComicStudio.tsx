@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, PanelRightOpen, X } from 'lucide-react';
+import { AlertTriangle, PanelRightOpen } from 'lucide-react';
 import type { PromptChain } from '../../types';
 import { t, useLanguage } from '../../services/i18n';
 import {
@@ -164,6 +164,7 @@ import type {
   ComicTool,
 } from '../../services/comic/comicTypes';
 import { useConfirmDialog } from '../ConfirmDialog';
+import { CloseButton } from '../DesignSystem';
 import { ComicAiConfigModal } from './ComicAiConfigModal';
 import { ComicBookshelfModal } from './ComicBookshelfModal';
 import { ComicInsertPageModal, type ComicInsertedPageEntry } from './ComicInsertPageModal';
@@ -4940,25 +4941,31 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           <div className="flex flex-none flex-wrap items-center gap-1.5">
             <button
               type="button"
+              data-appearance="control"
+              data-tone="neutral"
               disabled={resolvingConflict}
               onClick={() => void handleResolveConflictLoadLatest()}
-              className="rounded-lg border border-amber-400/80 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50 dark:border-amber-700 dark:bg-gray-900 dark:text-amber-100 dark:hover:bg-amber-900/50"
+              className="rounded-lg border border-amber-400/80 bg-white px-2.5 py-1 text-meta font-semibold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50 dark:border-amber-700 dark:bg-gray-900 dark:text-amber-100 dark:hover:bg-amber-900/50"
             >
               {t('加载最新')}
             </button>
             <button
               type="button"
+              data-appearance="control"
+              data-tone="neutral"
               disabled={resolvingConflict}
               onClick={() => void handleResolveConflictForceOverwrite()}
-              className="rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-amber-500 disabled:opacity-50"
+              className="rounded-lg bg-amber-600 px-2.5 py-1 text-meta font-semibold text-white transition hover:bg-amber-500 disabled:opacity-50"
             >
               {t('覆盖保存')}
             </button>
             <button
               type="button"
+              data-appearance="control"
+              data-tone="neutral"
               disabled={resolvingConflict}
               onClick={() => void handleResolveConflictSaveAsCopy()}
-              className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-200"
+              className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-meta font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
             >
               {t('另存为副本')}
             </button>
@@ -5141,14 +5148,12 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             <div className="appearance-panel absolute top-3 right-3 bottom-16 z-30 flex w-72 max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-2xl border border-gray-200/90 bg-white/95 shadow-2xl backdrop-blur-md dark:border-gray-700/90 dark:bg-gray-900/95">
               <div className="flex flex-none items-center justify-between border-b border-gray-200/80 px-3 py-2 dark:border-gray-800/80">
                 <span className="text-xs font-bold text-gray-800 dark:text-gray-100">{t('图层与叠加图片')}</span>
-                <button
-                  type="button"
-                  aria-label={t('关闭图层浮层')}
+                <CloseButton
+                  size="sm"
+                  label="关闭图层浮层"
                   onClick={() => setLayersDrawerOpen(false)}
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200"
-                >
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
+                  className="h-7 w-7 border-transparent bg-transparent dark:border-transparent dark:bg-transparent"
+                />
               </div>
               <div className="min-h-0 flex-1 overflow-hidden">
                 <ComicLayersPanel
@@ -5193,14 +5198,11 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             <div className="fixed inset-x-0 bottom-0 z-40 flex h-[74dvh] flex-col overflow-hidden rounded-t-2xl border-t border-gray-200 shadow-2xl dark:border-gray-800 md:static md:z-auto md:h-full md:w-[356px] md:flex-none md:rounded-none md:border-t-0 md:shadow-none lg:w-[388px] xl:w-[404px]">
               <div className="appearance-panel flex flex-none items-center justify-between border-b border-gray-200/80 px-3.5 py-2 md:hidden dark:border-gray-800/80">
                 <span className="text-xs font-bold text-gray-800 dark:text-gray-100">{t('漫画属性与生图')}</span>
-                <button
-                  type="button"
-                  aria-label={t('收起属性面板')}
+                <CloseButton
+                  size="sm"
+                  label="收起属性面板"
                   onClick={() => setInspectorOpen(false)}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                />
               </div>
               <div className="min-h-0 flex-1">
                 <ComicInspector

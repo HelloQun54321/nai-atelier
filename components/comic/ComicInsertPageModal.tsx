@@ -12,7 +12,6 @@ import {
   RotateCw,
   Trash2,
   Upload,
-  X,
 } from 'lucide-react';
 import type { LocalGenItem } from '../../types';
 import { t, useLanguage } from '../../services/i18n';
@@ -33,7 +32,8 @@ import {
   type ComicInsertPageTransform,
   type ComicInsertPosition,
 } from '../../services/comic/comicInsertPage';
-import { InlineSpinner } from '../DesignSystem';
+import { CloseButton, IconButton, InlineSpinner, SegmentedControl, ToolbarButton } from '../DesignSystem';
+import { SETTINGS_INPUT_CLASS } from '../SettingsUI';
 import { HistoryImagePicker } from '../HistoryImagePicker';
 import { isTopmostModal, useModalA11y } from '../useModalA11y';
 
@@ -367,7 +367,7 @@ export const ComicInsertPageModal: React.FC<ComicInsertPageModalProps> = ({
     : null;
 
   const frameBgClass = activeItem?.transform.background === 'black'
-    ? 'bg-slate-950'
+    ? 'bg-gray-950'
     : activeItem?.transform.background === 'white'
       ? 'bg-white'
       : '';
@@ -391,7 +391,7 @@ export const ComicInsertPageModal: React.FC<ComicInsertPageModalProps> = ({
             const dropped = Array.from(e.dataTransfer.files || []);
             if (dropped.length > 0) void appendFiles(dropped);
           }}
-          className={`appearance-panel flex h-[88dvh] max-h-[820px] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border bg-white shadow-2xl dark:bg-gray-900 ${dragOverFiles ? 'border-indigo-500 ring-2 ring-indigo-400/50' : 'border-gray-200/90 dark:border-gray-700/90'}`}
+          className={`operation-dialog appearance-panel flex h-[88dvh] max-h-[820px] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border bg-white shadow-2xl dark:bg-gray-900 ${dragOverFiles ? 'border-indigo-500 ring-2 ring-indigo-400/50' : 'border-gray-200/90 dark:border-gray-700/90'}`}
         >
           {/* 顶栏 */}
           <div className="flex flex-none items-center justify-between gap-2 border-b border-gray-200/80 px-4 py-3 dark:border-gray-800">
@@ -400,7 +400,7 @@ export const ComicInsertPageModal: React.FC<ComicInsertPageModalProps> = ({
               <h2 className="truncate text-sm font-bold text-gray-900 dark:text-gray-100">
                 {t('导入图片为插入页')}
               </h2>
-              <span className="rounded-md bg-gray-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-gray-500 dark:bg-gray-800 dark:text-gray-400">
+              <span className="rounded-md bg-gray-100 px-1.5 py-0.5 font-mono text-micro font-semibold text-gray-500 dark:bg-gray-800 dark:text-gray-400">
                 {targetWidth} × {targetHeight}
               </span>
             </div>
@@ -419,31 +419,27 @@ export const ComicInsertPageModal: React.FC<ComicInsertPageModalProps> = ({
               />
               <button
                 type="button"
+                data-appearance="control"
+                data-tone="neutral"
                 disabled={submitting}
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-40 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+                className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-meta font-semibold text-gray-700 transition hover:border-gray-300 hover:bg-gray-50 disabled:opacity-40 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
               >
-                <Upload className="h-3 w-3 text-indigo-500" />
+                <Upload className="h-3.5 w-3.5 text-indigo-500" />
                 <span>{t('选择图片')}</span>
               </button>
               <button
                 type="button"
+                data-appearance="control"
+                data-tone="neutral"
                 disabled={submitting}
                 onClick={() => setHistoryPickerOpen(true)}
-                className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-40 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+                className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-meta font-semibold text-gray-700 transition hover:border-gray-300 hover:bg-gray-50 disabled:opacity-40 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
               >
-                <History className="h-3 w-3 text-emerald-500" />
+                <History className="h-3.5 w-3.5 text-emerald-500" />
                 <span className="hidden sm:inline">{t('历史图库')}</span>
               </button>
-              <button
-                type="button"
-                aria-label={t('关闭')}
-                disabled={submitting}
-                onClick={onClose}
-                className="rounded-lg p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <CloseButton size="sm" disabled={submitting} onClick={onClose} />
             </div>
           </div>
 
@@ -456,22 +452,21 @@ export const ComicInsertPageModal: React.FC<ComicInsertPageModalProps> = ({
                 </div>
                 <p className="text-sm font-bold text-gray-800 dark:text-gray-100">{t('选择或拖入图片')}</p>
                 <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                  <button
-                    type="button"
+                  <ToolbarButton
+                    tone="primary"
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-indigo-500"
+                    className="text-xs"
                   >
-                    <Upload className="h-3.5 w-3.5" />
+                    <Upload />
                     <span>{t('从电脑选择图片')}</span>
-                  </button>
-                  <button
-                    type="button"
+                  </ToolbarButton>
+                  <ToolbarButton
                     onClick={() => setHistoryPickerOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-4 py-2 text-xs font-semibold text-gray-700 hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+                    className="text-xs"
                   >
-                    <History className="h-3.5 w-3.5 text-emerald-500" />
+                    <History className="text-emerald-500" />
                     <span>{t('从生成历史选图')}</span>
-                  </button>
+                  </ToolbarButton>
                 </div>
               </div>
             ) : (
@@ -485,7 +480,7 @@ export const ComicInsertPageModal: React.FC<ComicInsertPageModalProps> = ({
                   onPointerUp={handleStagePointerUp}
                   onPointerCancel={handleStagePointerUp}
                   onWheel={handleStageWheel}
-                  className={`relative min-h-0 flex-1 overflow-hidden bg-slate-900/90 select-none touch-none ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+                  className={`relative min-h-0 flex-1 overflow-hidden bg-gray-900/90 select-none touch-none ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
                 >
                   {/* 居中取景框（严格锁定 targetWidth : targetHeight） */}
                   <div
@@ -520,7 +515,7 @@ export const ComicInsertPageModal: React.FC<ComicInsertPageModalProps> = ({
                     {/* 框外四向暗色半透明遮罩（box-shadow 扩散到整片舞台，框内完全清晰无遮挡） */}
                     <div
                       className="absolute inset-0 rounded-[2px] border-2 border-white/95"
-                      style={{ boxShadow: '0 0 0 9999px rgba(15, 23, 42, 0.62)' }}
+                      style={{ boxShadow: '0 0 0 9999px rgba(17, 24, 39, 0.62)' }}
                     />
 
                     {/* 拖拽时显现柔和九宫格构图辅助线 */}
@@ -540,14 +535,13 @@ export const ComicInsertPageModal: React.FC<ComicInsertPageModalProps> = ({
                   <div className="flex flex-wrap items-center gap-2">
                     {/* 缩放滑条 */}
                     <div className="flex min-w-[200px] flex-1 items-center gap-1.5">
-                      <button
-                        type="button"
-                        aria-label={t('缩小')}
+                      <IconButton
+                        label="缩小"
                         onClick={() => updateActiveTransform(cur => ({ ...cur, scale: clampInsertScale(cur.scale - 0.1) }))}
-                        className="rounded-lg border border-gray-200 bg-white p-1 text-gray-600 hover:border-indigo-400 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
+                        className="h-8 w-8"
                       >
-                        <Minus className="h-3.5 w-3.5" />
-                      </button>
+                        <Minus />
+                      </IconButton>
                       <input
                         type="range"
                         aria-label={t('画面缩放比例')}
@@ -557,57 +551,61 @@ export const ComicInsertPageModal: React.FC<ComicInsertPageModalProps> = ({
                         onChange={e => updateActiveTransform(cur => ({ ...cur, scale: clampInsertScale(Number(e.target.value) / 100) }))}
                         className="flex-1 accent-indigo-600"
                       />
-                      <button
-                        type="button"
-                        aria-label={t('放大')}
+                      <IconButton
+                        label="放大"
                         onClick={() => updateActiveTransform(cur => ({ ...cur, scale: clampInsertScale(cur.scale + 0.1) }))}
-                        className="rounded-lg border border-gray-200 bg-white p-1 text-gray-600 hover:border-indigo-400 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
+                        className="h-8 w-8"
                       >
-                        <Plus className="h-3.5 w-3.5" />
-                      </button>
-                      <span className="w-11 text-right font-mono text-[11px] font-semibold text-gray-600 dark:text-gray-300">
+                        <Plus />
+                      </IconButton>
+                      <span className="w-11 text-right font-mono text-meta font-semibold text-gray-600 dark:text-gray-300">
                         {Math.round(activeItem.transform.scale * 100)}%
                       </span>
                     </div>
 
                     {/* 适应模式 + 旋转 + 复位 */}
                     <div className="flex flex-wrap items-center gap-1">
-                      <button
-                        type="button"
-                        aria-pressed={activeItem.transform.fitMode === 'cover'}
-                        onClick={() => updateActiveTransform(cur => ({ ...cur, fitMode: 'cover', scale: 1, offsetX: 0, offsetY: 0 }))}
-                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${activeItem.transform.fitMode === 'cover' ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/60 dark:text-indigo-200' : 'border-gray-200 bg-white text-gray-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300'}`}
-                      >
-                        <Maximize2 className="h-3 w-3" />
-                        <span>{t('填满画幅')}</span>
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={activeItem.transform.fitMode === 'contain'}
-                        onClick={() => updateActiveTransform(cur => ({ ...cur, fitMode: 'contain', scale: 1, offsetX: 0, offsetY: 0 }))}
-                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${activeItem.transform.fitMode === 'contain' ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/60 dark:text-indigo-200' : 'border-gray-200 bg-white text-gray-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300'}`}
-                      >
-                        <Minimize2 className="h-3 w-3" />
-                        <span>{t('完整显示')}</span>
-                      </button>
-                      <button
-                        type="button"
-                        title={t('顺时针旋转 90°')}
-                        aria-label={t('旋转 90 度')}
+                      <SegmentedControl<'cover' | 'contain'>
+                        mode="buttons"
+                        size="sm"
+                        ariaLabel={t('画面适应模式')}
+                        value={activeItem.transform.fitMode}
+                        onChange={fitMode => updateActiveTransform(cur => ({ ...cur, fitMode, scale: 1, offsetX: 0, offsetY: 0 }))}
+                        options={[
+                          {
+                            value: 'cover',
+                            label: (
+                              <span className="inline-flex items-center gap-1">
+                                <Maximize2 className="h-3 w-3" />
+                                <span>{t('填满画幅')}</span>
+                              </span>
+                            ),
+                          },
+                          {
+                            value: 'contain',
+                            label: (
+                              <span className="inline-flex items-center gap-1">
+                                <Minimize2 className="h-3 w-3" />
+                                <span>{t('完整显示')}</span>
+                              </span>
+                            ),
+                          },
+                        ]}
+                      />
+                      <IconButton
+                        label="旋转 90 度"
                         onClick={() => updateActiveTransform(cur => ({ ...cur, rotation: (cur.rotation + 90) % 360 }))}
-                        className="rounded-lg border border-gray-200 bg-white p-1.5 text-gray-600 hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
+                        className="h-8 w-8"
                       >
-                        <RotateCw className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        title={t('居中复位')}
-                        aria-label={t('居中复位')}
+                        <RotateCw />
+                      </IconButton>
+                      <IconButton
+                        label="居中复位"
                         onClick={() => updateActiveTransform(cur => ({ ...cur, offsetX: 0, offsetY: 0, scale: 1, rotation: 0 }))}
-                        className="rounded-lg border border-gray-200 bg-white p-1.5 text-gray-600 hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
+                        className="h-8 w-8"
                       >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                      </button>
+                        <RotateCcw />
+                      </IconButton>
                     </div>
                   </div>
 
@@ -619,30 +617,27 @@ export const ComicInsertPageModal: React.FC<ComicInsertPageModalProps> = ({
                       value={activeItem.title}
                       onChange={e => updateActiveTitle(e.target.value)}
                       placeholder={t('本页名称（如 封面 / 彩页）')}
-                      className="min-w-[140px] flex-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs text-gray-800 outline-none focus:border-indigo-400 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
+                      className={`${SETTINGS_INPUT_CLASS} min-w-[140px] flex-1`}
                     />
-                    <div className="inline-flex items-center rounded-lg border border-gray-200 bg-white p-0.5 text-[11px] dark:border-gray-700 dark:bg-gray-800" role="group" aria-label={t('插入页背景底色')}>
-                      {([
-                        { id: 'white', label: '白底' },
-                        { id: 'black', label: '黑底' },
-                        { id: 'transparent', label: '透明底' },
-                      ] as Array<{ id: ComicInsertPageBgMode; label: string }>).map(bg => (
-                        <button
-                          key={bg.id}
-                          type="button"
-                          aria-pressed={activeItem.transform.background === bg.id}
-                          onClick={() => updateActiveTransform(cur => ({ ...cur, background: bg.id }))}
-                          className={`rounded-md px-2 py-1 font-semibold transition ${activeItem.transform.background === bg.id ? 'bg-indigo-600 text-white' : 'text-gray-600 hover:text-gray-900 dark:text-gray-300'}`}
-                        >
-                          {t(bg.label)}
-                        </button>
-                      ))}
-                    </div>
+                    <SegmentedControl<ComicInsertPageBgMode>
+                      mode="buttons"
+                      size="sm"
+                      ariaLabel={t('插入页背景底色')}
+                      value={activeItem.transform.background}
+                      onChange={background => updateActiveTransform(cur => ({ ...cur, background }))}
+                      options={[
+                        { value: 'white', label: '白底' },
+                        { value: 'black', label: '黑底' },
+                        { value: 'transparent', label: '透明底' },
+                      ]}
+                    />
                     <select
+                      data-appearance="control"
+                      data-tone="neutral"
                       aria-label={t('插入位置')}
                       value={position}
                       onChange={e => setPosition(e.target.value as ComicInsertPosition)}
-                      className="rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-gray-700 outline-none focus:border-indigo-400 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+                      className="mobile-touch h-9 rounded-xl border border-gray-200 bg-white px-2.5 text-meta font-semibold text-gray-700 outline-none focus:border-indigo-500 dark:border-gray-700 dark:bg-gray-900/90 dark:text-gray-200"
                     >
                       <option value="after-current">{t('插在当前页之后')}</option>
                       <option value="start">{t('作为首页（封面）')}</option>
@@ -668,7 +663,7 @@ export const ComicInsertPageModal: React.FC<ComicInsertPageModalProps> = ({
                             >
                               <img src={item.previewUrl} alt={item.title} className="h-full w-full object-cover" />
                             </button>
-                            <span className="pointer-events-none absolute bottom-0.5 left-0.5 rounded bg-black/65 px-1 font-mono text-[9px] font-bold text-white">
+                            <span className="pointer-events-none absolute bottom-0.5 left-0.5 rounded bg-black/65 px-1 font-mono text-mini font-bold text-white">
                               {idx + 1}
                             </span>
                             <button
@@ -699,7 +694,7 @@ export const ComicInsertPageModal: React.FC<ComicInsertPageModalProps> = ({
 
           {/* 底部确认栏 */}
           <div className="flex flex-none items-center justify-between gap-2 border-t border-gray-200/80 px-4 py-3 dark:border-gray-800">
-            <span className="text-[11px] text-gray-500 dark:text-gray-400">
+            <span className="text-meta text-gray-500 dark:text-gray-400">
               {submitting
                 ? progressText
                 : items.length > 0
@@ -707,25 +702,24 @@ export const ComicInsertPageModal: React.FC<ComicInsertPageModalProps> = ({
                   : null}
             </span>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
+              <ToolbarButton
                 disabled={submitting}
                 onClick={onClose}
-                className="rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-50 disabled:opacity-40 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
+                className="text-xs"
               >
                 {t('取消')}
-              </button>
-              <button
-                type="button"
+              </ToolbarButton>
+              <ToolbarButton
+                tone="primary"
                 disabled={items.length === 0 || submitting}
                 onClick={() => void handleSubmit()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
+                className="text-xs"
               >
-                {submitting ? <InlineSpinner className="h-3.5 w-3.5 text-white" /> : <Check className="h-3.5 w-3.5" />}
+                {submitting ? <InlineSpinner className="text-white" /> : <Check />}
                 <span>
                   {items.length > 1 ? t('导入 {0} 页插页', [items.length]) : t('确认导入为插入页')}
                 </span>
-              </button>
+              </ToolbarButton>
             </div>
           </div>
         </div>

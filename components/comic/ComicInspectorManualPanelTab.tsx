@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
-  ChevronDown,
   Image as ImageIcon,
   Play,
   Plus,
@@ -34,7 +33,9 @@ import type {
   ComicSelection,
 } from '../../services/comic/comicTypes';
 import { createUuid } from '../../services/id';
-import { InlineSpinner } from '../DesignSystem';
+import { EmptyState, IconButton, InlineSpinner, ToolbarButton } from '../DesignSystem';
+import { LabModuleSection } from '../LabModuleSection';
+import { SETTINGS_BTN_NEUTRAL } from '../SettingsUI';
 import type { PromptTidyOptions } from '../PromptTidyActions';
 import {
   ANCHOR_META,
@@ -183,21 +184,27 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
             <button
               key={panel.id}
               type="button"
+              data-appearance="control"
+              data-tone="neutral"
+              data-active={isActive || undefined}
               aria-pressed={isActive}
               onClick={() => onSelect({ kind: 'panel', id: panel.id })}
-              className={`inline-flex h-7 min-w-8 flex-none items-center justify-center gap-1 rounded-lg border px-2 text-xs font-semibold transition ${isActive ? 'border-indigo-500 bg-indigo-600 text-white shadow-xs' : 'border-gray-200 bg-white text-gray-700 hover:border-indigo-300 dark:border-gray-700 dark:bg-gray-800/80 dark:text-gray-200 dark:hover:border-indigo-500'}`}
+              className={`inline-flex h-8 min-w-8 flex-none items-center justify-center gap-1 rounded-xl border px-2 text-xs font-semibold transition ${isActive ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-white text-gray-700 hover:border-indigo-300 dark:border-gray-700 dark:bg-gray-800/80 dark:text-gray-200 dark:hover:border-indigo-500'}`}
             >
               <span>{index + 1}</span>
-              {hasImg && <Check className={`h-3 w-3 ${isActive ? 'text-emerald-200' : 'text-emerald-500'}`} />}
+              {hasImg && <Check className={`h-3 w-3 ${isActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-emerald-500'}`} />}
             </button>
           );
         })}
         <button
           type="button"
+          data-appearance="control"
+          data-control-kind="icon"
+          data-tone="neutral"
           aria-label={t('新增分镜格')}
           title={t('新增分镜格')}
           onClick={onQuickAddPanel}
-          className="inline-flex h-7 w-7 flex-none items-center justify-center rounded-lg border border-dashed border-gray-300 text-gray-500 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-600 dark:text-gray-400 dark:hover:border-indigo-400 dark:hover:text-indigo-300"
+          className="inline-flex h-8 w-8 flex-none items-center justify-center rounded-xl border border-dashed border-gray-300 text-gray-500 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-600 dark:text-gray-400 dark:hover:border-indigo-400 dark:hover:text-indigo-300"
         >
           <Plus className="h-3.5 w-3.5" />
         </button>
@@ -253,24 +260,35 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                       />
                       <button
                         type="button"
+                        data-appearance="control"
+                        data-tone="neutral"
                         onClick={() => panelFileInputRef.current?.click()}
                         title={t('上传本地图片填入')}
                         aria-label={t('上传本地图片填入')}
-                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-gray-200 bg-white px-2 text-[11px] font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+                        className={`${SETTINGS_BTN_NEUTRAL} h-8 px-2.5 text-meta`}
                       >
-                        <Upload className="h-3 w-3" /> {t('上传')}
+                        <Upload className="h-3.5 w-3.5" /> {t('上传')}
                       </button>
                     </>
                   )}
                   <button
                     type="button"
+                    data-appearance="control"
+                    data-tone="neutral"
                     onClick={onOpenHistoryPicker}
                     title={t('从生成历史选图填入')}
-                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-gray-200 bg-white px-2 text-[11px] font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+                    className={`${SETTINGS_BTN_NEUTRAL} h-8 px-2.5 text-meta`}
                   >
-                    <ImageIcon className="h-3 w-3" /> {t('选图')}
+                    <ImageIcon className="h-3.5 w-3.5" /> {t('选图')}
                   </button>
-                  <button type="button" title={t('删除分镜格')} aria-label={t('删除分镜格')} onClick={() => onDeletePanel(activePanel.id)} className="rounded p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40"><Trash2 className="h-3.5 w-3.5" /></button>
+                  <IconButton
+                    label="删除分镜格"
+                    tone="danger"
+                    onClick={() => onDeletePanel(activePanel.id)}
+                    className="h-8 w-8"
+                  >
+                    <Trash2 />
+                  </IconButton>
                 </div>
               </div>
 
@@ -286,36 +304,28 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                   onCopy={copyPrompt}
                   placeholder={t('例如：close-up, rain outside classroom window, looking surprised...')}
                 />
-                <details className="group rounded-lg border border-gray-200/80 bg-gray-50/40 dark:border-gray-800 dark:bg-gray-800/30">
-                  <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-2.5 py-1.5 text-[11px] font-medium text-gray-600 select-none hover:text-indigo-600 dark:text-gray-300 dark:hover:text-indigo-300">
-                    <span className="inline-flex items-center gap-1">
-                      <ChevronDown className="h-3 w-3 text-gray-400 transition group-open:rotate-180" aria-hidden="true" />
-                      <span>{t('本格补充负面词（可选）')}</span>
-                    </span>
-                    {activePanel.negativePrompt.trim() && (
-                      <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300">
-                        {t('已填')}
-                      </span>
-                    )}
-                  </summary>
-                  <div className="border-t border-gray-200/70 p-2 dark:border-gray-800">
-                    <ComicPromptField
-                      label={t('本格补充负面词（可选）')}
-                      rows={2}
-                      compact
-                      libraryField={NEGATIVE_LIBRARY_FIELD}
-                      value={activePanel.negativePrompt}
-                      onChange={val => onUpdatePanel(activePanel.id, p => ({ ...p, negativePrompt: val }), false)}
-                      onCopy={copyPrompt}
-                      placeholder={t('仅对当前格生效的额外排除项')}
-                    />
-                  </div>
-                </details>
+                <LabModuleSection
+                  moduleId="negative"
+                  label={t('本格补充负面词（可选）')}
+                  defaultCollapsed
+                  className="shadow-none"
+                >
+                  <ComicPromptField
+                    label={t('本格补充负面词（可选）')}
+                    rows={2}
+                    compact
+                    libraryField={NEGATIVE_LIBRARY_FIELD}
+                    value={activePanel.negativePrompt}
+                    onChange={val => onUpdatePanel(activePanel.id, p => ({ ...p, negativePrompt: val }), false)}
+                    onCopy={copyPrompt}
+                    placeholder={t('仅对当前格生效的额外排除项')}
+                  />
+                </LabModuleSection>
               </div>
 
               {/* 有图时单行极简图内缩放条 */}
               {activePanel.image?.url && (
-                <div className="flex items-center gap-2 rounded-lg border border-gray-200/80 bg-gray-50/60 px-2.5 py-1.5 text-[11px] dark:border-gray-800 dark:bg-gray-800/40">
+                <div className="appearance-group flex items-center gap-2 rounded-xl border border-gray-200/80 bg-gray-50/60 px-2.5 py-1.5 text-meta dark:border-gray-800 dark:bg-gray-800/40">
                   <span className="flex-none text-gray-500">{t('格内缩放')}</span>
                   <input
                     type="range"
@@ -325,10 +335,11 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                     onChange={e => onUpdatePanel(activePanel.id, p => p.image ? ({ ...p, image: { ...p.image, scale: Number(e.target.value) / 100 } }) : p, false)}
                     className="min-w-0 flex-1 accent-indigo-600"
                   />
-                  <span className="w-9 flex-none font-mono text-[10px] text-gray-500">{Math.round((activePanel.image.scale || 1) * 100)}%</span>
+                  <span className="w-9 flex-none font-mono text-micro text-gray-500">{Math.round((activePanel.image.scale || 1) * 100)}%</span>
                   <button
                     type="button"
                     title={t('重置')}
+                    aria-label={t('重置')}
                     onClick={() => onUpdatePanel(activePanel.id, p => p.image ? ({ ...p, image: { ...p.image, offsetX: 0, offsetY: 0, scale: 1 } }) : p, true)}
                     className="rounded p-0.5 text-gray-500 hover:bg-gray-200/60 dark:hover:bg-gray-700"
                   >
@@ -337,7 +348,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                   <button
                     type="button"
                     onClick={() => onUpdatePanel(activePanel.id, p => ({ ...p, image: undefined }), true)}
-                    className="rounded px-1 py-0.5 text-[10px] font-medium text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40"
+                    className="rounded px-1 py-0.5 text-micro font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
                   >
                     {t('清图')}
                   </button>
@@ -349,19 +360,19 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-bold text-gray-800 dark:text-gray-100">{t('本格角色与场景')}</span>
                   {guard.activeCount > 0 && (
-                    <span className={`text-[11px] font-semibold ${guard.level === 'hard-exceeded' ? 'text-red-500' : guard.level === 'soft-warning' ? 'text-amber-500' : 'text-gray-400'}`}>
+                    <span className={`text-meta font-semibold ${guard.level === 'hard-exceeded' ? 'text-red-500' : guard.level === 'soft-warning' ? 'text-amber-500' : 'text-gray-400'}`}>
                       {guard.activeCount}/{COMIC_ANCHOR_SOFT_LIMIT}
                     </span>
                   )}
                 </div>
 
                 {guard.level === 'soft-warning' && (
-                  <p className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
+                  <p className="rounded-xl bg-amber-50 px-2.5 py-1.5 text-meta text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
                     {t('超过 12 个锚点，人物细节可能下降')}
                   </p>
                 )}
                 {guard.level === 'hard-exceeded' && (
-                  <p className="rounded-lg bg-red-50 px-2.5 py-1.5 text-[11px] text-red-700 dark:bg-red-950/40 dark:text-red-300">
+                  <p className="rounded-xl bg-red-50 px-2.5 py-1.5 text-meta text-red-700 dark:bg-red-950/40 dark:text-red-300">
                     {t('超过 24 个锚点上限，请精简后再生成')}
                   </p>
                 )}
@@ -369,21 +380,26 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
+                    data-appearance="control"
+                    data-tone="neutral"
+                    data-active={characterPickerOpen || undefined}
                     aria-label={t('添加角色锚点')}
                     aria-expanded={characterPickerOpen}
                     disabled={activePanel.anchors.length >= COMIC_ANCHOR_HARD_LIMIT}
                     onClick={() => setCharacterPickerOpen(open => !open)}
-                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-40 ${characterPickerOpen ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/50 dark:text-indigo-200' : 'border-gray-200/90 bg-white text-gray-700 hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-200'}`}
+                    className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-meta font-medium transition disabled:opacity-40 ${characterPickerOpen ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200/90 bg-white text-gray-700 hover:border-indigo-300 hover:text-indigo-600 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-200'}`}
                   >
                     <Plus className="h-3 w-3 text-blue-500" />
                     {t('角色')}
                   </button>
                   <button
                     type="button"
+                    data-appearance="control"
+                    data-tone="neutral"
                     aria-label={t('添加场景或道具锚点')}
                     disabled={activePanel.anchors.length >= COMIC_ANCHOR_HARD_LIMIT}
                     onClick={() => addAnchorToPanel(activePanel, 'scene')}
-                    className="inline-flex items-center gap-1 rounded-lg border border-gray-200/90 bg-white px-2.5 py-1 text-[11px] font-medium text-gray-700 transition hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-40 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-200"
+                    className="inline-flex items-center gap-1 rounded-xl border border-gray-200/90 bg-white px-2.5 py-1 text-meta font-medium text-gray-700 transition hover:border-indigo-300 hover:text-indigo-600 disabled:opacity-40 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-200"
                   >
                     <Plus className="h-3 w-3 text-emerald-500" />
                     {t('场景/道具')}
@@ -391,10 +407,12 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                   {draft.dialogueMode !== 'clean-vector' && (
                     <button
                       type="button"
+                      data-appearance="control"
+                      data-tone="neutral"
                       aria-label={t('添加气泡锚点')}
                       disabled={activePanel.anchors.length >= COMIC_ANCHOR_HARD_LIMIT}
                       onClick={() => addAnchorToPanel(activePanel, 'bubble')}
-                      className="inline-flex items-center gap-1 rounded-lg border border-gray-200/90 bg-white px-2.5 py-1 text-[11px] font-medium text-gray-700 transition hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-40 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-200"
+                      className="inline-flex items-center gap-1 rounded-xl border border-gray-200/90 bg-white px-2.5 py-1 text-meta font-medium text-gray-700 transition hover:border-indigo-300 hover:text-indigo-600 disabled:opacity-40 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-200"
                     >
                       <Plus className="h-3 w-3 text-amber-500" />
                       {t('气泡点')}
@@ -466,7 +484,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                               anchorStageRef.current?.setPointerCapture?.(e.pointerId);
                             }}
                             style={{ left: `${anchor.x * 100}%`, top: `${anchor.y * 100}%` }}
-                            className={`absolute flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center rounded-full border-2 border-white text-[10px] font-bold text-white shadow ${ANCHOR_META[anchor.kind].dotClass} ${selectedAnchor?.id === anchor.id ? 'ring-2 ring-indigo-500' : ''} ${anchor.enabled ? '' : 'opacity-40'}`}
+                            className={`absolute flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center rounded-full border-2 border-white text-micro font-bold text-white shadow ${ANCHOR_META[anchor.kind].dotClass} ${selectedAnchor?.id === anchor.id ? 'ring-2 ring-indigo-500' : ''} ${anchor.enabled ? '' : 'opacity-40'}`}
                           >
                             {idx + 1}
                           </button>
@@ -512,7 +530,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                                     onSelect({ kind: 'panel-anchor', panelId: activePanel.id, id: anchor.id });
                                   }
                                 }}
-                                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${ANCHOR_META[anchor.kind].badgeClass}`}
+                                className={`rounded px-1.5 py-0.5 text-micro font-semibold transition ${ANCHOR_META[anchor.kind].badgeClass}`}
                               >
                                 {idx + 1} · {t(ANCHOR_META[anchor.kind].label)}
                               </button>
@@ -605,17 +623,13 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
               </div>
 
               {/* 默认折叠：画格边框与外观样式 */}
-              <details className="group border-t border-gray-200/80 pt-3 dark:border-gray-800">
-                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 select-none font-bold text-gray-700 hover:text-indigo-600 dark:text-gray-200 dark:hover:text-indigo-300">
-                  <span className="inline-flex items-center gap-1.5">
-                    <ChevronDown className="h-3.5 w-3.5 text-gray-400 transition group-open:rotate-180" aria-hidden="true" />
-                    <span>{t('画格边框与样式')}</span>
-                  </span>
-                  <span className="font-mono text-[10px] font-normal text-gray-400">
-                    {activePanel.borderWidth}px{activePanel.rotation !== 0 ? ` · ${activePanel.rotation}°` : ''}
-                  </span>
-                </summary>
-                <div className="mt-2.5 space-y-2.5">
+              <LabModuleSection
+                moduleId="params"
+                label={t('画格边框与样式')}
+                defaultCollapsed
+                className="shadow-none"
+              >
+                <div className="space-y-2.5">
                   <div className="grid grid-cols-2 gap-2">
                     <label className="block">
                       <span className="mb-1 block text-gray-500">{t('旋转')} {activePanel.rotation}°</span>
@@ -640,7 +654,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                       />
                     </label>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-gray-600 dark:text-gray-300">
+                  <div className="flex flex-wrap items-center gap-2 text-meta text-gray-600 dark:text-gray-300">
                     <label className="flex items-center gap-1.5">
                       <span>{t('边框色')}</span>
                       <input
@@ -666,9 +680,12 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                         {onTogglePanelOverlay && (
                           <button
                             type="button"
+                            data-appearance="control"
+                            data-tone="neutral"
+                            data-active={Boolean(activePanel.inset) || undefined}
                             aria-pressed={Boolean(activePanel.inset)}
                             onClick={() => onTogglePanelOverlay(activePanel.id)}
-                            className={`rounded border px-2 py-0.5 text-[11px] font-medium transition ${activePanel.inset ? 'border-amber-500 bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-200' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300'}`}
+                            className={`rounded-xl border px-2 py-0.5 text-meta font-medium transition ${activePanel.inset ? 'border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300'}`}
                           >
                             {t('叠加画框')}
                           </button>
@@ -676,9 +693,12 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                         {onTogglePanelBorderless && (
                           <button
                             type="button"
+                            data-appearance="control"
+                            data-tone="neutral"
+                            data-active={activePanel.borderWidth === 0 || undefined}
                             aria-pressed={activePanel.borderWidth === 0}
                             onClick={() => onTogglePanelBorderless(activePanel.id)}
-                            className={`rounded border px-2 py-0.5 text-[11px] font-medium transition ${activePanel.borderWidth === 0 ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300'}`}
+                            className={`rounded-xl border px-2 py-0.5 text-meta font-medium transition ${activePanel.borderWidth === 0 ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300'}`}
                           >
                             {t('无边框')}
                           </button>
@@ -687,28 +707,31 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                     )}
                   </div>
                 </div>
-              </details>
+              </LabModuleSection>
             </div>
 
             {/* 底部常驻「生成当前格」与「一键整页生成」主操作栏 */}
             <div className="appearance-surface flex-none border-t border-gray-200/80 p-3 dark:border-gray-800/80">
-              <div className="mb-1.5 flex items-center justify-between text-[11px] text-gray-500 dark:text-gray-400">
+              <div className="mb-1.5 flex items-center justify-between text-meta text-gray-500 dark:text-gray-400">
                 <span>{t('自动免费尺寸')}：{resolution.width} × {resolution.height}</span>
-                <span>{formatGenerationCostLabel(estimatedCost, draft.v5Model)}</span>
               </div>
               {(isGeneratingThis || batchGeneratingManual) ? (
                 <div className="flex items-center gap-2">
-                  <div className="flex min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-3 py-2.5 text-xs font-bold text-white">
-                    <InlineSpinner className="h-3.5 w-3.5 text-white" />
-                    <span className="truncate">{batchProgressText || generationStageText || t('生成中…')}</span>
-                  </div>
                   <button
                     type="button"
+                    disabled
+                    className="generation-action-button generation-action-button--workbench generation-action-button--loading flex min-h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl px-3 text-xs font-semibold"
+                  >
+                    <InlineSpinner className="flex-none !text-current" />
+                    <span className="truncate">{batchProgressText || generationStageText || t('生成中…')}</span>
+                  </button>
+                  <ToolbarButton
+                    tone="danger"
                     onClick={onCancelGeneration}
-                    className="rounded-xl border border-red-300 bg-red-50 px-3 py-2.5 text-xs font-semibold text-red-600 hover:bg-red-100 dark:border-red-900 dark:bg-red-950/50 dark:text-red-300"
+                    className="min-h-11 px-3"
                   >
                     {t('停止')}
-                  </button>
+                  </ToolbarButton>
                 </div>
               ) : (
                 <div className="flex items-center gap-1.5">
@@ -716,27 +739,27 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                     type="button"
                     disabled={anyGenerating || guard.level === 'hard-exceeded'}
                     onClick={() => onGeneratePanel(activePanel.id)}
-                    className="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="generation-action-button generation-action-button--workbench flex min-h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-semibold"
                   >
-                    <WandSparkles className="h-4 w-4 flex-none" />
+                    <WandSparkles className="h-4 w-4 flex-none" aria-hidden="true" />
                     <span className="truncate">{t('生成当前格')}</span>
-                    <span className="hidden rounded-md bg-white/15 px-1.5 py-0.5 text-[11px] font-medium sm:inline">
-                      {activePanel.name}
+                    <span className="generation-action-button__cost flex-none">
+                      {formatGenerationCostLabel(estimatedCost, draft.v5Model)}
                     </span>
                   </button>
                   {draft.panels.length > 1 && (() => {
                     const emptyCount = draft.panels.filter(p => !p.image?.url).length;
                     return (
-                      <button
-                        type="button"
+                      <ToolbarButton
+                        active
                         disabled={anyGenerating}
                         onClick={onGenerateAllPanels}
                         title={emptyCount > 0 ? t('依次生成本页尚未出图的 {0} 个分镜格', [emptyCount]) : t('依次重新生成本页全部 {0} 个分镜格', [draft.panels.length])}
-                        className="inline-flex flex-none items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2.5 text-xs font-bold text-indigo-700 transition hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200 dark:hover:bg-indigo-950"
+                        className="min-h-11 px-3 text-xs"
                       >
-                        <Play className="h-3.5 w-3.5 fill-current" />
+                        <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
                         <span>{emptyCount > 0 && emptyCount < draft.panels.length ? t('余下 {0} 格', [emptyCount]) : t('整页生成')}</span>
-                      </button>
+                      </ToolbarButton>
                     );
                   })()}
                 </div>
@@ -745,16 +768,16 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
           </>
         );
       })() : (
-        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-gray-400">
-          <p>{t('当前页面还没有分镜格')}</p>
-          <button
-            type="button"
-            onClick={onQuickAddPanel}
-            className="rounded-lg bg-indigo-600 px-3 py-1.5 font-semibold text-white hover:bg-indigo-500"
-          >
-            + {t('新建分镜格')}
-          </button>
-        </div>
+        <EmptyState
+          title={t('当前页面还没有分镜格')}
+          className="flex-1"
+          action={(
+            <ToolbarButton tone="primary" onClick={onQuickAddPanel}>
+              <Plus aria-hidden="true" />
+              <span>{t('新建分镜格')}</span>
+            </ToolbarButton>
+          )}
+        />
       )}
     </>
   );

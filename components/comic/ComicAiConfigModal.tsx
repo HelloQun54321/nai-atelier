@@ -13,7 +13,6 @@ import {
   ShieldAlert,
   ShieldOff,
   Trash2,
-  X,
 } from 'lucide-react';
 import { t, useLanguage } from '../../services/i18n';
 import { AGENT_PROVIDER_PRESETS, type AgentProviderPreset } from '../../services/agentProviders';
@@ -34,7 +33,8 @@ import {
   type PromptAgentProbeResult,
 } from '../../services/promptAgent';
 import { AgentConnectionForm } from '../AgentConnectionForm';
-import { InlineSpinner } from '../DesignSystem';
+import { CloseButton, IconButton, InlineSpinner, SegmentedControl, ToolbarButton } from '../DesignSystem';
+import { SETTINGS_INPUT_CLASS, SETTINGS_TEXTAREA_CLASS, SettingsDisclosure } from '../SettingsUI';
 import { useModalA11y, isTopmostModal } from '../useModalA11y';
 
 interface ComicAiConfigModalProps {
@@ -57,8 +57,7 @@ const emptyNewProvider = (): PromptAgentCustomProvider => ({
   select: false,
 });
 
-const FIELD_CLASS =
-  'w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-xs text-gray-800 outline-none focus:border-indigo-500 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100 dark:focus:border-indigo-400';
+const FIELD_CLASS = SETTINGS_INPUT_CLASS;
 
 const POLICY_OPTIONS: Array<{ id: PromptAgentModelCreativeDirect; label: string }> = [
   { id: 'inherit', label: '跟随全局' },
@@ -481,34 +480,27 @@ export const ComicAiConfigModal: React.FC<ComicAiConfigModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label={t('漫画 AI 整页模型配置')}
-        className="appearance-panel flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-gray-200/90 bg-white shadow-2xl dark:border-gray-700/90 dark:bg-gray-900"
+        className="operation-dialog appearance-panel flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-gray-200/90 bg-white shadow-2xl dark:border-gray-700/90 dark:bg-gray-900"
       >
         {/* 顶栏 */}
         <div className="flex flex-none items-center justify-between gap-2 border-b border-gray-200/80 px-4 py-3 dark:border-gray-800">
           <div className="flex min-w-0 items-center gap-2">
             {addingConnection && (
-              <button
-                type="button"
-                aria-label={t('返回漫画 AI 配置')}
+              <IconButton
+                tone="ghost"
+                label="返回漫画 AI 配置"
                 onClick={() => setAddingConnection(false)}
-                className="rounded-lg p-1 text-gray-500 hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100"
+                className="h-8 w-8"
               >
-                <ArrowLeft className="h-4 w-4" />
-              </button>
+                <ArrowLeft />
+              </IconButton>
             )}
             <Bot className="h-4 w-4 shrink-0 text-indigo-500" />
             <h2 className="truncate text-sm font-bold text-gray-900 dark:text-gray-100">
               {addingConnection ? t('新建已保存 API 连接') : t('漫画 AI 整页模型配置')}
             </h2>
           </div>
-          <button
-            type="button"
-            aria-label={t('关闭')}
-            onClick={onClose}
-            className="rounded-lg p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <CloseButton size="sm" onClick={onClose} />
         </div>
 
         {/* 正文 */}
@@ -528,33 +520,24 @@ export const ComicAiConfigModal: React.FC<ComicAiConfigModalProps> = ({
           </div>
         ) : loading ? (
           <div className="flex min-h-[220px] flex-1 items-center justify-center">
-            <InlineSpinner label={t('加载中…')} />
+            <InlineSpinner label="加载中…" />
           </div>
         ) : (
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 text-xs">
             {/* 1. 三模式来源切换 */}
-            <div
-              role="tablist"
-              aria-label={t('漫画 AI 模型来源')}
-              className="grid grid-cols-3 gap-1 rounded-xl bg-gray-100 p-1 dark:bg-gray-800/90"
-            >
-              {([
-                { id: 'inherit', label: '继承创作助手' },
-                { id: 'saved', label: '已保存 API' },
-                { id: 'custom', label: '独立配置' },
-              ] as Array<{ id: ComicStoryboardAiMode; label: string }>).map(item => (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === item.id}
-                  onClick={() => { setMode(item.id); setProbeResult(null); }}
-                  className={`rounded-lg px-2.5 py-2 text-xs font-semibold transition ${mode === item.id ? 'bg-white text-indigo-600 shadow-xs dark:bg-gray-900 dark:text-indigo-300' : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100'}`}
-                >
-                  {t(item.label)}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl<ComicStoryboardAiMode>
+              mode="tabs"
+              size="sm"
+              ariaLabel={t('漫画 AI 模型来源')}
+              value={mode}
+              onChange={next => { setMode(next); setProbeResult(null); }}
+              className="w-full [&>button]:flex-1"
+              options={[
+                { value: 'inherit', label: '继承创作助手' },
+                { value: 'saved', label: '已保存 API' },
+                { value: 'custom', label: '独立配置' },
+              ]}
+            />
 
             {/* 2A. 继承创作助手 */}
             {mode === 'inherit' && (
@@ -562,24 +545,24 @@ export const ComicAiConfigModal: React.FC<ComicAiConfigModalProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-gray-700 dark:text-gray-200">{t('当前创作助手模型')}</span>
                   {assistantSummary.configured ? (
-                    <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                    <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-meta font-semibold text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
                       {displayModelName(assistantSummary.model)}
                     </span>
                   ) : (
-                    <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
+                    <span className="rounded-md bg-amber-50 px-2 py-0.5 text-meta font-semibold text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
                       {t('尚未配置')}
                     </span>
                   )}
                 </div>
                 {assistantSummary.configured ? (
                   <div className="space-y-2 border-t border-gray-200/70 pt-2.5 dark:border-gray-700/70">
-                    <div className="text-[11px] text-gray-500 dark:text-gray-400">
+                    <div className="text-meta text-gray-500 dark:text-gray-400">
                       {assistantSummary.providerName} · <span className="font-mono">{assistantSummary.model}</span>
                     </div>
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between">
                         <span className="font-semibold text-gray-700 dark:text-gray-200">{t('该模型破限模式')}</span>
-                        <span className="text-[11px] text-gray-400">
+                        <span className="text-meta text-gray-400">
                           {globalCreativeDirect ? t('全局默认：开') : t('全局默认：关')}
                         </span>
                       </div>
@@ -590,9 +573,12 @@ export const ComicAiConfigModal: React.FC<ComicAiConfigModalProps> = ({
                             <button
                               key={opt.id}
                               type="button"
+                              data-appearance="control"
+                              data-tone={active && opt.id === 'off' ? 'danger' : 'neutral'}
+                              data-active={active || undefined}
                               aria-pressed={active}
                               onClick={() => setDraftModelPolicy(assistantSummary.provider, assistantSummary.model, opt.id)}
-                              className={`rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition ${active ? (opt.id === 'off' ? 'border-rose-400 bg-rose-50 text-rose-700 dark:border-rose-500 dark:bg-rose-950/50 dark:text-rose-200' : 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/60 dark:text-indigo-200') : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300'}`}
+                              className={`rounded-lg border px-2 py-1.5 text-meta font-semibold transition ${active ? (opt.id === 'off' ? 'border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-700 dark:bg-rose-950/40 dark:text-rose-300' : 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300') : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300'}`}
                             >
                               {t(opt.label)}
                             </button>
@@ -605,17 +591,21 @@ export const ComicAiConfigModal: React.FC<ComicAiConfigModalProps> = ({
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <button
                       type="button"
+                      data-appearance="control"
+                      data-tone="neutral"
                       onClick={() => setMode('custom')}
-                      className="rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-indigo-600 hover:bg-indigo-50 dark:border-indigo-700 dark:bg-gray-900 dark:text-indigo-300"
+                      className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-meta font-semibold text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
                     >
                       {t('改为独立配置')}
                     </button>
                     <button
                       type="button"
+                      data-appearance="control"
+                      data-tone="neutral"
                       onClick={openAddConnection}
-                      className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-gray-700 hover:border-indigo-400 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200"
+                      className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-meta font-semibold text-gray-700 transition hover:border-gray-300 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200"
                     >
-                      <Plug className="h-3 w-3" />
+                      <Plug className="h-3.5 w-3.5" />
                       <span>{t('新建 API 连接')}</span>
                     </button>
                   </div>
@@ -640,8 +630,10 @@ export const ComicAiConfigModal: React.FC<ComicAiConfigModalProps> = ({
                   </div>
                   <button
                     type="button"
+                    data-appearance="control"
+                    data-tone="neutral"
                     onClick={openAddConnection}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-indigo-300 bg-indigo-50/70 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-300"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     <span>{t('新建连接')}</span>
@@ -663,21 +655,21 @@ export const ComicAiConfigModal: React.FC<ComicAiConfigModalProps> = ({
                           type="button"
                           aria-pressed={selected}
                           onClick={() => { setSavedProvider(item.provider); setSavedModel(item.id); setProbeResult(null); }}
-                          className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left transition ${selected ? 'bg-indigo-50 text-indigo-900 ring-1 ring-indigo-400/70 dark:bg-indigo-950/60 dark:text-indigo-100' : 'text-gray-700 hover:bg-white dark:text-gray-200 dark:hover:bg-gray-800/80'}`}
+                          className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left transition ${selected ? 'border border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border border-transparent text-gray-700 hover:bg-white dark:text-gray-200 dark:hover:bg-gray-800/80'}`}
                         >
                           <div className="min-w-0 flex-1">
                             <div className="truncate font-semibold">{formatModelOptionTitle(item, availableModels)}</div>
-                            <div className="truncate text-[11px] text-gray-500 dark:text-gray-400">
+                            <div className="truncate text-meta text-gray-500 dark:text-gray-400">
                               {item.providerName || item.provider}
                             </div>
                           </div>
                           {policy === 'on' && (
-                            <span className="shrink-0 rounded bg-amber-100/90 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
+                            <span className="shrink-0 rounded bg-amber-100/90 px-1.5 py-0.5 text-micro font-semibold text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
                               {t('破限开')}
                             </span>
                           )}
                           {policy === 'off' && (
-                            <span className="shrink-0 rounded bg-gray-200/80 px-1.5 py-0.5 text-[10px] font-semibold text-gray-600 dark:bg-gray-800 dark:text-gray-400">
+                            <span className="shrink-0 rounded bg-gray-200/80 px-1.5 py-0.5 text-micro font-semibold text-gray-600 dark:bg-gray-800 dark:text-gray-400">
                               {t('禁破限')}
                             </span>
                           )}
@@ -694,7 +686,7 @@ export const ComicAiConfigModal: React.FC<ComicAiConfigModalProps> = ({
                       <span className="font-semibold text-gray-700 dark:text-gray-200">
                         {t('所选模型破限模式')} · <span className="font-mono text-indigo-600 dark:text-indigo-300">{displayModelName(savedModel)}</span>
                       </span>
-                      <span className="text-[11px] text-gray-400">
+                      <span className="text-meta text-gray-400">
                         {globalCreativeDirect ? t('全局：开') : t('全局：关')}
                       </span>
                     </div>
@@ -705,9 +697,12 @@ export const ComicAiConfigModal: React.FC<ComicAiConfigModalProps> = ({
                           <button
                             key={opt.id}
                             type="button"
+                            data-appearance="control"
+                            data-tone={active && opt.id === 'off' ? 'danger' : 'neutral'}
+                            data-active={active || undefined}
                             aria-pressed={active}
                             onClick={() => setDraftModelPolicy(savedProvider, savedModel, opt.id)}
-                            className={`rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition ${active ? (opt.id === 'off' ? 'border-rose-400 bg-rose-50 text-rose-700 dark:border-rose-500 dark:bg-rose-950/50 dark:text-rose-200' : 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/60 dark:text-indigo-200') : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300'}`}
+                            className={`rounded-lg border px-2 py-1.5 text-meta font-semibold transition ${active ? (opt.id === 'off' ? 'border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-700 dark:bg-rose-950/40 dark:text-rose-300' : 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300') : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300'}`}
                           >
                             {t(opt.label)}
                           </button>
@@ -777,7 +772,7 @@ export const ComicAiConfigModal: React.FC<ComicAiConfigModalProps> = ({
                       <button
                         type="button"
                         onClick={() => { setCustomClearApiKey(true); setCustomApiKey(''); }}
-                        className="text-[11px] font-medium text-rose-500 hover:underline"
+                        className="text-meta font-medium text-rose-500 hover:underline"
                       >
                         {t('清除已保存 Key')}
                       </button>
@@ -793,14 +788,13 @@ export const ComicAiConfigModal: React.FC<ComicAiConfigModalProps> = ({
                       autoComplete="new-password"
                       className={`${FIELD_CLASS} min-w-0 flex-1 font-mono`}
                     />
-                    <button
-                      type="button"
-                      aria-label={showCustomKey ? t('隐藏 API Key') : t('显示 API Key')}
+                    <IconButton
+                      label={showCustomKey ? '隐藏 API Key' : '显示 API Key'}
                       onClick={() => setShowCustomKey(v => !v)}
-                      className="rounded-xl border border-gray-200 bg-white px-2.5 text-gray-500 hover:bg-gray-100 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-400"
+                      className="h-9 w-9"
                     >
-                      {showCustomKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                    </button>
+                      {showCustomKey ? <EyeOff /> : <Eye />}
+                    </IconButton>
                   </div>
                 </div>
 
@@ -809,11 +803,13 @@ export const ComicAiConfigModal: React.FC<ComicAiConfigModalProps> = ({
                     <span className="font-semibold text-gray-600 dark:text-gray-300">{t('模型 ID')}</span>
                     <button
                       type="button"
+                      data-appearance="control"
+                      data-tone="neutral"
                       disabled={fetchingCustomModels || !customBaseUrl.trim()}
                       onClick={() => void handleFetchCustomModels()}
-                      className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-white px-2 py-1 text-[11px] font-semibold text-indigo-600 hover:bg-indigo-50 disabled:opacity-40 dark:border-indigo-800 dark:bg-gray-900 dark:text-indigo-300"
+                      className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 text-meta font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-40 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
                     >
-                      {fetchingCustomModels ? <InlineSpinner className="h-3 w-3" /> : <RefreshCw className="h-3 w-3" />}
+                      {fetchingCustomModels ? <InlineSpinner /> : <RefreshCw className="h-3 w-3" />}
                       <span>{t('获取模型')}</span>
                     </button>
                   </div>
@@ -833,7 +829,7 @@ export const ComicAiConfigModal: React.FC<ComicAiConfigModalProps> = ({
                         value={customModelSearch}
                         onChange={e => setCustomModelSearch(e.target.value)}
                         placeholder={t('筛选获取到的模型…')}
-                        className="w-full border-b border-gray-200 bg-transparent px-2.5 py-1.5 text-[11px] outline-none dark:border-gray-700 dark:text-gray-100"
+                        className="w-full border-0 border-b border-gray-200 bg-transparent px-2.5 py-1.5 text-meta outline-none dark:border-gray-700 dark:text-gray-100"
                       />
                       <div className="max-h-36 overflow-y-auto p-1">
                         {filteredCustomDiscovered.map(m => {
@@ -843,7 +839,7 @@ export const ComicAiConfigModal: React.FC<ComicAiConfigModalProps> = ({
                               key={m.id}
                               type="button"
                               onClick={() => setCustomModel(m.id)}
-                              className={`flex w-full items-center justify-between rounded-lg px-2 py-1 text-left font-mono text-[11px] ${picked ? 'bg-indigo-50 font-semibold text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200' : 'text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-800'}`}
+                              className={`flex w-full items-center justify-between rounded-lg px-2 py-1 text-left font-mono text-meta ${picked ? 'bg-indigo-50 font-semibold text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300' : 'text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-800'}`}
                             >
                               <span className="truncate">{m.id}</span>
                               {picked && <Check className="h-3 w-3 shrink-0 text-indigo-500" />}
@@ -861,30 +857,23 @@ export const ComicAiConfigModal: React.FC<ComicAiConfigModalProps> = ({
                     {customCreativeDirect ? <ShieldAlert className="h-3.5 w-3.5 text-amber-500" /> : <ShieldOff className="h-3.5 w-3.5 text-gray-400" />}
                     <span>{t('此模型开启破限模式')}</span>
                   </div>
-                  <div className="inline-flex rounded-lg border border-gray-200 bg-gray-100 p-0.5 dark:border-gray-700 dark:bg-gray-800" role="group" aria-label={t('独立模型破限开关')}>
-                    <button
-                      type="button"
-                      aria-pressed={!customCreativeDirect}
-                      onClick={() => setCustomCreativeDirect(false)}
-                      className={`rounded-md px-2 py-1 text-[11px] font-semibold transition ${!customCreativeDirect ? 'bg-white text-gray-800 shadow-xs dark:bg-gray-700 dark:text-white' : 'text-gray-500 dark:text-gray-400'}`}
-                    >
-                      {t('不支持 / 关')}
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={customCreativeDirect}
-                      onClick={() => setCustomCreativeDirect(true)}
-                      className={`rounded-md px-2 py-1 text-[11px] font-semibold transition ${customCreativeDirect ? 'bg-amber-500 text-white shadow-xs' : 'text-gray-500 dark:text-gray-400'}`}
-                    >
-                      {t('开启破限')}
-                    </button>
-                  </div>
+                  <SegmentedControl<'off' | 'on'>
+                    mode="buttons"
+                    size="sm"
+                    ariaLabel={t('独立模型破限开关')}
+                    value={customCreativeDirect ? 'on' : 'off'}
+                    onChange={next => setCustomCreativeDirect(next === 'on')}
+                    options={[
+                      { value: 'off', label: '不支持 / 关' },
+                      { value: 'on', label: '开启破限' },
+                    ]}
+                  />
                 </div>
 
-                <details className="text-[11px] text-gray-500 dark:text-gray-400">
-                  <summary className="cursor-pointer font-medium select-none hover:text-indigo-600 dark:hover:text-indigo-300">
-                    {t('高级设置（备注名与请求头）')}
-                  </summary>
+                <SettingsDisclosure
+                  summary={t('高级设置（备注名与请求头）')}
+                  className="text-meta text-gray-500 dark:text-gray-400"
+                >
                   <div className="mt-2 space-y-2">
                     <label className="block space-y-1">
                       <span>{t('连接备注名')}</span>
@@ -896,7 +885,7 @@ export const ComicAiConfigModal: React.FC<ComicAiConfigModalProps> = ({
                         className={FIELD_CLASS}
                       />
                     </label>
-                    <p className="break-all text-[10px]">
+                    <p className="break-all text-micro">
                       {t('请求地址：{0}', [previewPromptAgentEndpoint(customBaseUrl, customApi) || t('填写地址后预览')])}
                     </p>
                     <div className="flex items-center justify-between">
@@ -923,18 +912,18 @@ export const ComicAiConfigModal: React.FC<ComicAiConfigModalProps> = ({
                           onChange={e => setCustomHeaders(prev => ({ ...prev, [k]: e.target.value }))}
                           className={`${FIELD_CLASS} min-w-0 flex-1`}
                         />
-                        <button
-                          type="button"
-                          aria-label={t('删除请求头 {0}', [k])}
+                        <IconButton
+                          tone="danger"
+                          label={t('删除请求头 {0}', [k])}
                           onClick={() => setCustomHeaders(prev => Object.fromEntries(Object.entries(prev).filter(([key]) => key !== k)))}
-                          className="rounded-lg px-2 text-gray-400 hover:text-rose-500"
+                          className="h-9 w-9"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                          <Trash2 />
+                        </IconButton>
                       </div>
                     ))}
                   </div>
-                </details>
+                </SettingsDisclosure>
               </div>
             )}
 
@@ -945,7 +934,7 @@ export const ComicAiConfigModal: React.FC<ComicAiConfigModalProps> = ({
                   {activeTarget.effective ? <ShieldAlert className="h-3.5 w-3.5 text-amber-500" /> : <ShieldOff className="h-3.5 w-3.5 text-gray-400" />}
                   <span>{t('破限规则正文')}</span>
                 </span>
-                <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${activeTarget.effective ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-200' : 'bg-gray-200/80 text-gray-500 dark:bg-gray-800 dark:text-gray-400'}`}>
+                <span className={`rounded px-1.5 py-0.5 text-micro font-semibold ${activeTarget.effective ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-200' : 'bg-gray-200/80 text-gray-500 dark:bg-gray-800 dark:text-gray-400'}`}>
                   {activeTarget.effective ? t('当前模型将注入破限') : t('当前模型已关闭破限')}
                 </span>
               </div>
@@ -986,13 +975,13 @@ export const ComicAiConfigModal: React.FC<ComicAiConfigModalProps> = ({
                         value={ruleCustomText}
                         onChange={e => setRuleCustomText(e.target.value)}
                         placeholder={t('输入用于漫画分镜编排的破限规则正文…')}
-                        className={`${FIELD_CLASS} font-mono`}
+                        className={`${SETTINGS_TEXTAREA_CLASS} font-mono`}
                       />
                       {serverConfig?.creativeDirectRulesDefault && (
                         <button
                           type="button"
                           onClick={() => setRuleCustomText(serverConfig.creativeDirectRulesDefault)}
-                          className="text-[11px] font-medium text-indigo-600 hover:underline dark:text-indigo-300"
+                          className="text-meta font-medium text-indigo-600 hover:underline dark:text-indigo-300"
                         >
                           {t('填入内置默认规则')}
                         </button>
@@ -1007,7 +996,7 @@ export const ComicAiConfigModal: React.FC<ComicAiConfigModalProps> = ({
             {probeResult && (
               <div
                 role="status"
-                className={`rounded-xl px-3 py-2 text-[11px] ${probeResult.ok ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300' : 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'}`}
+                className={`rounded-xl px-3 py-2 text-meta ${probeResult.ok ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300' : 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'}`}
               >
                 <div>{probeResult.message}</div>
                 {probeResult.elapsedMs !== undefined && (
@@ -1021,33 +1010,31 @@ export const ComicAiConfigModal: React.FC<ComicAiConfigModalProps> = ({
         {/* 底部操作栏（非内嵌添加连接时显示） */}
         {!addingConnection && (
           <div className="flex flex-none items-center justify-between gap-2 border-t border-gray-200/80 px-4 py-3 dark:border-gray-800">
-            <button
-              type="button"
+            <ToolbarButton
               disabled={loading || testing || saving}
               onClick={() => void handleTest()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3 py-2 text-xs font-semibold text-gray-700 transition hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-40 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+              className="text-xs"
             >
-              {testing && <InlineSpinner className="h-3 w-3" />}
+              {testing && <InlineSpinner />}
               <span>{testing ? t('测试中…') : t('测试连接')}</span>
-            </button>
+            </ToolbarButton>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
+              <ToolbarButton
                 disabled={saving}
                 onClick={onClose}
-                className="rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-50 disabled:opacity-40 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
+                className="text-xs"
               >
                 {t('取消')}
-              </button>
-              <button
-                type="button"
+              </ToolbarButton>
+              <ToolbarButton
+                tone="primary"
                 disabled={loading || saving}
                 onClick={() => void handleSave()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-indigo-500 disabled:opacity-40"
+                className="text-xs"
               >
-                {saving && <InlineSpinner className="h-3 w-3 text-white" />}
+                {saving && <InlineSpinner className="text-white" />}
                 <span>{t('保存配置')}</span>
-              </button>
+              </ToolbarButton>
             </div>
           </div>
         )}

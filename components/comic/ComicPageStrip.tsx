@@ -186,7 +186,7 @@ export const ComicPageStrip: React.FC<ComicPageStripProps> = ({
               <PressRevealSurface
                 key={page.id}
                 as="article"
-                className={`gallery-image-card group relative overflow-hidden rounded-xl border transition ${isActive ? 'border-indigo-500 ring-2 ring-indigo-500/25 dark:border-indigo-400' : 'border-gray-200/90 hover:border-indigo-300 dark:border-gray-700/80 dark:hover:border-indigo-500/60'}`}
+                className={`gallery-image-card group relative overflow-hidden rounded-xl border transition ${isActive ? 'border-indigo-500 ring-2 ring-indigo-500/20 dark:border-indigo-400' : 'border-gray-200/90 hover:border-indigo-300 dark:border-gray-800 dark:hover:border-indigo-500/60'}`}
               >
                 <div
                   className="mobile-gallery-frame relative aspect-[3/4] w-full cursor-pointer overflow-hidden bg-gray-50 dark:bg-gray-900"
@@ -197,7 +197,7 @@ export const ComicPageStrip: React.FC<ComicPageStripProps> = ({
                   {/* 左上页码标记 */}
                   <span
                     data-card-left-action
-                    className={`pointer-events-none absolute top-1.5 left-1.5 z-10 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none shadow-xs ${isActive ? 'bg-indigo-600 text-white' : 'bg-black/65 text-white backdrop-blur-xs'}`}
+                    className={`pointer-events-none absolute top-1.5 left-1.5 z-10 rounded-md border px-1.5 py-0.5 font-mono text-micro font-bold leading-none shadow-xs ${isActive ? 'border-indigo-200 bg-indigo-50/95 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/85 dark:text-indigo-300' : 'border-transparent bg-black/65 text-white backdrop-blur-xs'}`}
                   >
                     {pageTag}
                   </span>
@@ -255,7 +255,7 @@ export const ComicPageStrip: React.FC<ComicPageStripProps> = ({
                   {/* 底部标题条 */}
                   <div
                     data-card-caption
-                    className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/40 to-transparent px-1.5 pt-3 pb-1 text-[10px] font-medium text-white"
+                    className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/40 to-transparent px-1.5 pt-3 pb-1 text-micro font-medium text-white"
                   >
                     <div className="truncate">{page.title || `${t('第')} ${index + 1} ${t('页')}`}</div>
                   </div>
@@ -270,7 +270,7 @@ export const ComicPageStrip: React.FC<ComicPageStripProps> = ({
           <button
             type="button"
             onClick={() => onAddPage(book.id)}
-            className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-dashed border-gray-300 bg-gray-50/80 px-2 py-1.5 text-xs font-semibold text-gray-600 transition hover:border-indigo-400 hover:bg-indigo-50/60 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-800/50 dark:text-gray-300 dark:hover:border-indigo-500 dark:hover:text-indigo-300"
+            className="inline-flex w-full items-center justify-center gap-1 rounded-xl border border-dashed border-gray-300 bg-gray-50/80 px-2 py-1.5 text-xs font-semibold text-gray-600 transition hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-700 dark:border-gray-700 dark:bg-gray-800/50 dark:text-gray-300 dark:hover:border-indigo-700 dark:hover:text-indigo-300"
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{t('新建一页')}</span>
@@ -280,7 +280,7 @@ export const ComicPageStrip: React.FC<ComicPageStripProps> = ({
               type="button"
               onClick={() => onOpenInsertPage(book.id)}
               title={t('导入外部图片或历史成图，统一调整画幅后作为插页/封面')}
-              className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-indigo-200/80 bg-indigo-50/50 px-2 py-1.5 text-xs font-semibold text-indigo-700 transition hover:border-indigo-400 hover:bg-indigo-100/70 dark:border-indigo-900/70 dark:bg-indigo-950/40 dark:text-indigo-200 dark:hover:border-indigo-500"
+              className="inline-flex w-full items-center justify-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-2 py-1.5 text-xs font-semibold text-indigo-700 transition hover:border-indigo-300 hover:bg-indigo-100/70 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300 dark:hover:border-indigo-700"
             >
               <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{t('导入插页')}</span>

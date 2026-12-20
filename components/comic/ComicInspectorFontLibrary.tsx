@@ -5,6 +5,7 @@ import { resolveComicFont } from '../../services/comic/comicArtwork';
 import type { ComicFontCatalogState } from '../../services/comic/comicFonts';
 import type { ComicBubbleItem, ComicTextItem } from '../../services/comic/comicTypes';
 import { InlineSpinner } from '../DesignSystem';
+import { SETTINGS_BTN_PRIMARY, SETTINGS_INPUT_CLASS } from '../SettingsUI';
 
 interface ComicInspectorFontLibraryProps {
   fontCatalog: ComicFontCatalogState;
@@ -51,15 +52,18 @@ export const ComicInspectorFontLibrary: React.FC<ComicInspectorFontLibraryProps>
         >
           <Type className="h-3.5 w-3.5 text-indigo-500" />
           <span>{t('开源漫画字体库')}</span>
-          <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] font-medium text-gray-500 dark:bg-gray-800 dark:text-gray-400">
+          <span className="rounded bg-gray-100 px-1.5 py-0.5 text-micro font-medium text-gray-500 dark:bg-gray-800 dark:text-gray-400">
             {fontCatalog.fonts.filter(f => f.installed).length + fontCatalog.customFonts.length}/{fontCatalog.fonts.length}
           </span>
         </button>
         <div>
           <button
             type="button"
+            data-appearance="control"
+            data-tone="neutral"
+            data-active="true"
             onClick={onTriggerFontUpload}
-            className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200"
+            className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-meta font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
           >
             <Upload className="h-3 w-3" /> {t('导入本机字体')}
           </button>
@@ -67,7 +71,7 @@ export const ComicInspectorFontLibrary: React.FC<ComicInspectorFontLibraryProps>
       </div>
 
       {fontManagerOpen && (
-        <div className="space-y-1.5 rounded-xl border border-gray-200/80 bg-gray-50/70 p-2 dark:border-gray-800 dark:bg-gray-800/40">
+        <div className="appearance-group space-y-1.5 rounded-xl border border-gray-200/80 bg-gray-50/70 p-2 dark:border-gray-800 dark:bg-gray-800/40">
           {fontCatalog.fonts.map(font => {
             const isBusy = downloadingFontId === font.id || font.downloading;
             const isDefault = defaultFontId === font.id;
@@ -80,23 +84,23 @@ export const ComicInspectorFontLibrary: React.FC<ComicInspectorFontLibraryProps>
                   <div className="flex items-center gap-1">
                     <span className="truncate font-semibold text-gray-800 dark:text-gray-100">{font.name}</span>
                     {font.installed && (
-                      <span className="rounded bg-emerald-50 px-1 py-0.5 text-[9px] font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                      <span className="rounded bg-emerald-50 px-1 py-0.5 text-mini font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
                         {t('已缓存')}
                       </span>
                     )}
                     {isDefault && (
-                      <span className="rounded bg-amber-50 px-1 py-0.5 text-[9px] font-bold text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+                      <span className="rounded bg-amber-50 px-1 py-0.5 text-mini font-bold text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
                         {t('默认')}
                       </span>
                     )}
                   </div>
-                  <div className="truncate text-[10px] text-gray-400">
+                  <div className="truncate text-micro text-gray-400">
                     {font.styleTag} · ~{font.approxSizeMB}MB
                   </div>
                   {font.installed && (
                     <div
                       style={{ fontFamily: resolveComicFont(font.id).cssFamily }}
-                      className="mt-0.5 truncate text-[12px] text-gray-700 dark:text-gray-200"
+                      className="mt-0.5 truncate text-xs text-gray-700 dark:text-gray-200"
                     >
                       {t('「就是现在！」 Abc 123')}
                     </div>
@@ -118,11 +122,14 @@ export const ComicInspectorFontLibrary: React.FC<ComicInspectorFontLibraryProps>
                     {(selectedBubble || selectedText) && (
                       <button
                         type="button"
+                        data-appearance="control"
+                        data-tone="neutral"
+                        data-active="true"
                         onClick={() => {
                           if (selectedBubble) onUpdateBubble(selectedBubble.id, i => ({ ...i, fontFamily: font.id }), true);
                           else if (selectedText) onUpdateText(selectedText.id, i => ({ ...i, fontFamily: font.id }), true);
                         }}
-                        className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200"
+                        className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-micro font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
                       >
                         {t('应用')}
                       </button>
@@ -139,11 +146,13 @@ export const ComicInspectorFontLibrary: React.FC<ComicInspectorFontLibraryProps>
                 ) : (
                   <button
                     type="button"
+                    data-appearance="control"
+                    data-tone="primary"
                     disabled={Boolean(downloadingFontId) || isBusy}
                     onClick={() => onDownloadFont(font.id)}
-                    className="inline-flex flex-none items-center gap-1 rounded-md bg-indigo-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-indigo-500 disabled:opacity-40"
+                    className={`${SETTINGS_BTN_PRIMARY} h-8 px-2.5 text-micro`}
                   >
-                    {isBusy ? <InlineSpinner className="h-3 w-3 text-white" /> : <Download className="h-3 w-3" />}
+                    {isBusy ? <InlineSpinner className="!text-current" /> : <Download className="h-3 w-3" />}
                     <span>{isBusy ? t('下载中…') : t('下载')}</span>
                   </button>
                 )}
@@ -153,7 +162,7 @@ export const ComicInspectorFontLibrary: React.FC<ComicInspectorFontLibraryProps>
 
           {fontCatalog.customFonts.length > 0 && (
             <div className="space-y-1 border-t border-gray-200/80 pt-1.5 dark:border-gray-700">
-              <div className="text-[10px] font-semibold text-gray-500 dark:text-gray-400">{t('我导入的本机字体')}</div>
+              <div className="text-micro font-semibold text-gray-500 dark:text-gray-400">{t('我导入的本机字体')}</div>
               {fontCatalog.customFonts.map(font => {
                 const isDefault = defaultFontId === font.id;
                 const isRenaming = renamingFontId === font.id;
@@ -184,13 +193,13 @@ export const ComicInspectorFontLibrary: React.FC<ComicInspectorFontLibraryProps>
                               setRenamingFontId(null);
                             }
                           }}
-                          className="w-full rounded border border-indigo-400 px-1 py-0.5 text-[11px] font-medium outline-none dark:bg-gray-800 dark:text-white"
+                          className={`${SETTINGS_INPUT_CLASS} h-7 px-1.5 text-meta font-medium`}
                         />
                       ) : (
                         <div className="flex items-center gap-1">
                           <span className="min-w-0 truncate font-medium text-gray-800 dark:text-gray-100">{font.name}</span>
                           {isDefault && (
-                            <span className="rounded bg-amber-50 px-1 py-0.5 text-[9px] font-bold text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+                            <span className="rounded bg-amber-50 px-1 py-0.5 text-mini font-bold text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
                               {t('默认')}
                             </span>
                           )}
@@ -198,7 +207,7 @@ export const ComicInspectorFontLibrary: React.FC<ComicInspectorFontLibraryProps>
                       )}
                       <div
                         style={{ fontFamily: resolveComicFont(font.id).cssFamily }}
-                        className="mt-0.5 truncate text-[12px] text-gray-700 dark:text-gray-200"
+                        className="mt-0.5 truncate text-xs text-gray-700 dark:text-gray-200"
                       >
                         {t('「就是现在！」 Abc 123')}
                       </div>
@@ -231,11 +240,14 @@ export const ComicInspectorFontLibrary: React.FC<ComicInspectorFontLibraryProps>
                       {(selectedBubble || selectedText) && (
                         <button
                           type="button"
+                          data-appearance="control"
+                          data-tone="neutral"
+                          data-active="true"
                           onClick={() => {
                             if (selectedBubble) onUpdateBubble(selectedBubble.id, i => ({ ...i, fontFamily: font.id }), true);
                             else if (selectedText) onUpdateText(selectedText.id, i => ({ ...i, fontFamily: font.id }), true);
                           }}
-                          className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200"
+                          className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-micro font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
                         >
                           {t('应用')}
                         </button>

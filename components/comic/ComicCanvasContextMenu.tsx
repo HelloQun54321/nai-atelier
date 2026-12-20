@@ -70,11 +70,11 @@ export const ComicCanvasContextMenu: React.FC<{
       left: `${Math.min(contextMenu.x, Math.max(8, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 216))}px`,
       top: `${Math.min(contextMenu.y, Math.max(8, (typeof window !== 'undefined' ? window.innerHeight : 800) - 320))}px`,
     }}
-    className="appearance-panel fixed z-50 min-w-48 rounded-xl border border-gray-200/95 bg-white/96 p-1.5 text-xs shadow-2xl backdrop-blur-md dark:border-gray-700/90 dark:bg-gray-900/96"
+    className="appearance-panel appearance-popover fixed z-[2101] min-w-48 rounded-xl border border-gray-200 bg-white p-1.5 text-xs shadow-xl dark:border-gray-800 dark:bg-gray-900"
   >
     {creationMode === 'manual' && selection?.kind === 'panel' && selectedPanel && (
       <>
-        <div className="px-2 py-1 text-[10px] font-semibold text-gray-400">
+        <div className="px-2 py-1 text-micro font-semibold text-gray-400">
           {selectedPanel.name}
         </div>
         {onTriggerPanelUpload && (
@@ -195,7 +195,7 @@ export const ComicCanvasContextMenu: React.FC<{
 
     {creationMode === 'ai-page' && selectedGuidePanel && (
       <>
-        <div className="px-2 py-1 text-[10px] font-semibold text-gray-400">
+        <div className="px-2 py-1 text-micro font-semibold text-gray-400">
           {selectedGuidePanel.label}
         </div>
         {onToggleGuidePanelFlag && (

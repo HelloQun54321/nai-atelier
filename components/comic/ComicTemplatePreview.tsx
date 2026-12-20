@@ -51,7 +51,7 @@ export const ComicTemplatePreview: React.FC<ComicTemplatePreviewProps> = ({
     <svg
       viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
       aria-hidden="true"
-      className={`${className} shrink-0 drop-shadow-[0_1px_2px_rgba(0,0,0,0.08)]`}
+      className={`${className} shrink-0 drop-shadow-xs`}
     >
       <rect
         x={0.75}
@@ -59,7 +59,7 @@ export const ComicTemplatePreview: React.FC<ComicTemplatePreviewProps> = ({
         width={VIEW_W - 1.5}
         height={VIEW_H - 1.5}
         rx={3}
-        className="fill-white stroke-slate-300 dark:fill-slate-900 dark:stroke-slate-600"
+        className="fill-white stroke-gray-300 dark:fill-gray-900 dark:stroke-gray-600"
         strokeWidth={1.1}
       />
       {ordered.map((panel, idx) => {
@@ -73,7 +73,7 @@ export const ComicTemplatePreview: React.FC<ComicTemplatePreviewProps> = ({
             <polygon
               key={idx}
               points={ptsAttr}
-              className="fill-white stroke-slate-900 dark:fill-slate-800 dark:stroke-white"
+              className="fill-white stroke-gray-900 dark:fill-gray-800 dark:stroke-white"
               strokeWidth={1.9}
               strokeLinejoin="miter"
             />
@@ -84,7 +84,7 @@ export const ComicTemplatePreview: React.FC<ComicTemplatePreviewProps> = ({
             <polygon
               key={idx}
               points={ptsAttr}
-              className="fill-slate-100/85 stroke-slate-400 dark:fill-slate-700/60 dark:stroke-slate-400"
+              className="fill-gray-100/85 stroke-gray-400 dark:fill-gray-700/60 dark:stroke-gray-400"
               strokeWidth={1.1}
               strokeDasharray="3 2"
               strokeLinejoin="miter"
@@ -95,7 +95,7 @@ export const ComicTemplatePreview: React.FC<ComicTemplatePreviewProps> = ({
           <polygon
             key={idx}
             points={ptsAttr}
-            className="fill-slate-100 stroke-slate-800 dark:fill-slate-700/80 dark:stroke-slate-200"
+            className="fill-gray-100 stroke-gray-800 dark:fill-gray-700/80 dark:stroke-gray-200"
             strokeWidth={1.55}
             strokeLinejoin="miter"
           />

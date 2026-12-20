@@ -1,6 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
-  ChevronDown,
   FlipHorizontal2,
   FlipVertical2,
   ImagePlus,
@@ -14,6 +13,12 @@ import {
   Unlock,
 } from 'lucide-react';
 import { t } from '../../services/i18n';
+import {
+  SETTINGS_INPUT_CLASS,
+  SETTINGS_TEXTAREA_CLASS,
+  SettingsDisclosure,
+  SettingsSelect,
+} from '../SettingsUI';
 import {
   COMIC_CUSTOM_ASSET_ACCEPT,
   computeNormalizedAssetBox,
@@ -180,8 +185,10 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
           {onQuickAddBubble && (
             <button
               type="button"
+              data-appearance="control"
+              data-tone="neutral"
               onClick={onQuickAddBubble}
-              className="inline-flex items-center justify-center gap-1 rounded-lg border border-gray-200/90 bg-white px-1.5 py-1.5 text-[11px] font-semibold text-gray-700 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-800/80 dark:text-gray-200"
+              className="inline-flex items-center justify-center gap-1 rounded-lg border border-gray-200/90 bg-white px-1.5 py-1.5 text-meta font-semibold text-gray-700 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-800/80 dark:text-gray-200"
             >
               <MessageCircle className="h-3.5 w-3.5 flex-none text-amber-500" />
               <span className="truncate">{t('添加气泡')}</span>
@@ -190,8 +197,10 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
           {onQuickAddText && (
             <button
               type="button"
+              data-appearance="control"
+              data-tone="neutral"
               onClick={onQuickAddText}
-              className="inline-flex items-center justify-center gap-1 rounded-lg border border-gray-200/90 bg-white px-1.5 py-1.5 text-[11px] font-semibold text-gray-700 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-800/80 dark:text-gray-200"
+              className="inline-flex items-center justify-center gap-1 rounded-lg border border-gray-200/90 bg-white px-1.5 py-1.5 text-meta font-semibold text-gray-700 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-800/80 dark:text-gray-200"
             >
               <Type className="h-3.5 w-3.5 flex-none text-indigo-500" />
               <span className="truncate">{t('添加文字')}</span>
@@ -200,8 +209,10 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
           {onQuickAddSticker && (
             <button
               type="button"
+              data-appearance="control"
+              data-tone="neutral"
               onClick={onQuickAddSticker}
-              className="inline-flex items-center justify-center gap-1 rounded-lg border border-gray-200/90 bg-white px-1.5 py-1.5 text-[11px] font-semibold text-gray-700 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-800/80 dark:text-gray-200"
+              className="inline-flex items-center justify-center gap-1 rounded-lg border border-gray-200/90 bg-white px-1.5 py-1.5 text-meta font-semibold text-gray-700 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-800/80 dark:text-gray-200"
             >
               <Sparkles className="h-3.5 w-3.5 flex-none text-purple-500" />
               <span className="truncate">{t('添加贴纸')}</span>
@@ -223,9 +234,11 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
               />
               <button
                 type="button"
+                data-appearance="control"
+                data-tone="neutral"
                 title={t('导入透明底 PNG/WebP/SVG 等图片图层并自动入库')}
                 onClick={() => quickImageInputRef.current?.click()}
-                className="inline-flex items-center justify-center gap-1 rounded-lg border border-gray-200/90 bg-white px-1.5 py-1.5 text-[11px] font-semibold text-gray-700 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-800/80 dark:text-gray-200"
+                className="inline-flex items-center justify-center gap-1 rounded-lg border border-gray-200/90 bg-white px-1.5 py-1.5 text-meta font-semibold text-gray-700 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-800/80 dark:text-gray-200"
               >
                 <ImagePlus className="h-3.5 w-3.5 flex-none text-emerald-500" />
                 <span className="truncate">{t('添加图片')}</span>
@@ -245,7 +258,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
           ? COMIC_BUBBLE_SHAPES
           : COMIC_BUBBLE_SHAPES.filter(s => visibleShapeIds.includes(s.id));
         return (
-          <div className="space-y-2.5 rounded-xl border border-indigo-200/80 bg-indigo-50/30 p-3 dark:border-indigo-900/60 dark:bg-indigo-950/20">
+          <div className="appearance-group space-y-2.5 rounded-xl border border-indigo-200/80 bg-indigo-50/30 p-3 dark:border-indigo-900/60 dark:bg-indigo-950/20">
             <div className="flex items-center justify-between">
               <span className="font-bold text-gray-800 dark:text-gray-100">{t('当前对白气泡')}</span>
               <button type="button" aria-label={t('删除气泡')} onClick={() => onDeleteBubble(selectedBubble.id)} className="rounded p-1 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40">
@@ -257,7 +270,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
               value={selectedBubble.text}
               onChange={e => onUpdateBubble(selectedBubble.id, i => ({ ...i, text: e.target.value }), false)}
               onBlur={() => onUpdateBubble(selectedBubble.id, i => i, true)}
-              className="w-full rounded-lg border border-gray-200 bg-white p-2 text-xs dark:border-gray-700 dark:bg-gray-800 dark:text-white"
+              className={SETTINGS_TEXTAREA_CLASS}
             />
 
             {/* 气泡样式：内置矢量气泡 + 自定义透明气泡 */}
@@ -275,7 +288,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                       customImageUrl: undefined,
                       hasTail: shape.supportsTail ? i.hasTail : false,
                     }), true)}
-                    className={`flex flex-col items-center justify-center gap-0.5 rounded-lg border px-1 py-1 text-[10px] font-medium outline-none transition focus-visible:ring-2 focus-visible:ring-indigo-500 ${!isCustomBubble && selectedBubble.shape === shape.id ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/70 dark:text-indigo-100' : 'border-gray-200 bg-white text-gray-700 hover:border-indigo-300 dark:border-slate-700 dark:bg-slate-800/85 dark:text-slate-100 dark:hover:border-indigo-400'}`}
+                    className={`flex flex-col items-center justify-center gap-0.5 rounded-lg border px-1 py-1 text-micro font-medium outline-none transition focus-visible:ring-2 focus-visible:ring-indigo-500 ${!isCustomBubble && selectedBubble.shape === shape.id ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-white text-gray-700 hover:border-indigo-300 dark:border-gray-700 dark:bg-gray-800/85 dark:text-gray-100 dark:hover:border-indigo-400'}`}
                   >
                     <ComicBubbleShapeIcon shape={shape.id} className="h-5 w-8" />
                     <span className="w-full truncate text-center">{t(shape.label)}</span>
@@ -286,7 +299,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                 type="button"
                 aria-expanded={showAllBubbleShapes}
                 onClick={() => setShowAllBubbleShapes(open => !open)}
-                className="w-full text-center text-[10px] font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+                className="w-full text-center text-micro font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
               >
                 {showAllBubbleShapes ? t('收起样式') : `${t('更多样式')} (${COMIC_BUBBLE_SHAPES.length})`}
               </button>
@@ -294,7 +307,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
               {/* 自定义透明气泡选择与快捷导入 */}
               <div className="space-y-1.5 rounded-lg border border-gray-200/80 bg-white/70 p-1.5 dark:border-gray-700/80 dark:bg-gray-900/50">
                 <div className="flex items-center justify-between gap-1">
-                  <span className="text-[10px] font-semibold text-gray-500 dark:text-gray-400">
+                  <span className="text-micro font-semibold text-gray-500 dark:text-gray-400">
                     {t('自定义气泡')}
                   </span>
                   <div className="flex items-center gap-1">
@@ -313,9 +326,11 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                         />
                         <button
                           type="button"
+                          data-appearance="control"
+                          data-tone="neutral"
                           title={t('仅替换当前气泡图片（不存入素材库）')}
                           onClick={() => tempBubbleInputRef.current?.click()}
-                          className="rounded border border-gray-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-gray-600 hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
+                          className="rounded border border-gray-200 bg-white px-1.5 py-0.5 text-micro font-medium text-gray-600 hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
                         >
                           {t('仅本页换图')}
                         </button>
@@ -339,8 +354,11 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                         />
                         <button
                           type="button"
+                          data-appearance="control"
+                          data-tone="neutral"
+                          data-active="true"
                           onClick={() => bubbleAssetInputRef.current?.click()}
-                          className="inline-flex items-center gap-0.5 rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200"
+                          className="inline-flex items-center gap-0.5 rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-micro font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
                         >
                           <Plus className="h-2.5 w-2.5" />
                           <span>{t('导入')}</span>
@@ -376,7 +394,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                               height: box.height,
                             }), true);
                           }}
-                          className={`flex flex-col items-center gap-0.5 rounded-md border p-1 transition ${active ? 'border-indigo-500 bg-indigo-50 dark:border-indigo-400 dark:bg-indigo-950/60' : 'border-gray-200/80 bg-white hover:border-indigo-300 dark:border-gray-700 dark:bg-gray-800'}`}
+                          className={`flex flex-col items-center gap-0.5 rounded-md border p-1 transition ${active ? 'border-indigo-200 bg-indigo-50 dark:border-indigo-800 dark:bg-indigo-950/40' : 'border-gray-200/80 bg-white hover:border-indigo-300 dark:border-gray-700 dark:bg-gray-800'}`}
                         >
                           <div
                             className="flex h-6 w-full items-center justify-center overflow-hidden rounded-xs"
@@ -388,7 +406,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                           >
                             <img src={asset.url} alt={asset.name} className="h-full w-full object-contain" />
                           </div>
-                          <span className="w-full truncate text-center text-[9px] text-gray-600 dark:text-gray-300">{asset.name}</span>
+                          <span className="w-full truncate text-center text-mini text-gray-600 dark:text-gray-300">{asset.name}</span>
                         </button>
                       );
                     })}
@@ -401,6 +419,8 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
               <div className="grid grid-cols-3 gap-1.5">
                 <button
                   type="button"
+                  data-appearance="control"
+                  data-tone="neutral"
                   onClick={() => onUpdateBubble(selectedBubble.id, i => ({ ...i, writingMode: i.writingMode === 'vertical' ? 'horizontal' : 'vertical' }), true)}
                   className="rounded-lg border border-gray-200 bg-white px-1.5 py-1 font-medium dark:border-gray-700 dark:bg-gray-800"
                 >
@@ -408,18 +428,24 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                 </button>
                 <button
                   type="button"
+                  data-appearance="control"
+                  data-tone="neutral"
+                  data-active={Boolean(selectedBubble.flipX) || undefined}
                   aria-pressed={Boolean(selectedBubble.flipX)}
                   onClick={() => onUpdateBubble(selectedBubble.id, i => ({ ...i, flipX: !i.flipX }), true)}
-                  className={`inline-flex items-center justify-center gap-1 rounded-lg border px-1.5 py-1 font-medium ${selectedBubble.flipX ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200' : 'border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800'}`}
+                  className={`inline-flex items-center justify-center gap-1 rounded-lg border px-1.5 py-1 font-medium ${selectedBubble.flipX ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800'}`}
                 >
                   <FlipHorizontal2 className="h-3 w-3" />
                   <span>{t('水平翻转')}</span>
                 </button>
                 <button
                   type="button"
+                  data-appearance="control"
+                  data-tone="neutral"
+                  data-active={Boolean(selectedBubble.flipY) || undefined}
                   aria-pressed={Boolean(selectedBubble.flipY)}
                   onClick={() => onUpdateBubble(selectedBubble.id, i => ({ ...i, flipY: !i.flipY }), true)}
-                  className={`inline-flex items-center justify-center gap-1 rounded-lg border px-1.5 py-1 font-medium ${selectedBubble.flipY ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200' : 'border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800'}`}
+                  className={`inline-flex items-center justify-center gap-1 rounded-lg border px-1.5 py-1 font-medium ${selectedBubble.flipY ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800'}`}
                 >
                   <FlipVertical2 className="h-3 w-3" />
                   <span>{t('垂直翻转')}</span>
@@ -429,6 +455,8 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
               <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
+                  data-appearance="control"
+                  data-tone="neutral"
                   onClick={() => onUpdateBubble(selectedBubble.id, i => ({ ...i, writingMode: i.writingMode === 'vertical' ? 'horizontal' : 'vertical' }), true)}
                   className="rounded-lg border border-gray-200 bg-white px-2 py-1 font-medium dark:border-gray-700 dark:bg-gray-800"
                 >
@@ -436,6 +464,8 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                 </button>
                 <button
                   type="button"
+                  data-appearance="control"
+                  data-tone="neutral"
                   onClick={() => onUpdateBubble(selectedBubble.id, i => ({ ...i, hasTail: !i.hasTail }), true)}
                   className="rounded-lg border border-gray-200 bg-white px-2 py-1 font-medium dark:border-gray-700 dark:bg-gray-800"
                 >
@@ -455,16 +485,16 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                   <button
                     type="button"
                     onClick={() => fontFileInputRef.current?.click()}
-                    className="text-[10px] font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+                    className="text-micro font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
                   >
                     + {t('导入')}
                   </button>
                 </div>
-                <select
+                <SettingsSelect
                   aria-label={t('气泡字体')}
                   value={selectedBubble.fontFamily || 'comic-sans'}
                   onChange={e => onUpdateBubble(selectedBubble.id, i => ({ ...i, fontFamily: e.target.value as ComicFontFamily }), true)}
-                  className="w-full rounded-lg border border-gray-200 bg-white px-2 py-1 text-xs text-gray-800 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
+                  containerClassName="w-full"
                 >
                   {(fontCatalog.fonts.some(f => f.installed) || fontCatalog.customFonts.length > 0) && (
                     <optgroup label={t('已安装开源 / 本机漫画字体')}>
@@ -481,7 +511,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                       <option key={preset.id} value={preset.id}>{t(preset.label)}</option>
                     ))}
                   </optgroup>
-                </select>
+                </SettingsSelect>
               </div>
             </div>
 
@@ -490,22 +520,31 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
               <div className="grid grid-cols-3 gap-1">
                 <button
                   type="button"
+                  data-appearance="control"
+                  data-tone="neutral"
+                  data-active={(selectedBubble.fillColor === '#ffffff' && selectedBubble.textColor === '#111827') || undefined}
                   onClick={() => onUpdateBubble(selectedBubble.id, i => ({ ...i, fillColor: '#ffffff', textColor: '#111827', strokeColor: '#111827', strokeWidth: i.strokeWidth || 3 }), true)}
-                  className={`rounded-md border px-2 py-1 text-[10px] font-semibold transition ${selectedBubble.fillColor === '#ffffff' && selectedBubble.textColor === '#111827' ? 'border-indigo-500 bg-white text-indigo-700' : 'border-gray-200 bg-white text-gray-700 hover:border-indigo-300 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200'}`}
+                  className={`rounded-md border px-2 py-1 text-micro font-semibold transition ${selectedBubble.fillColor === '#ffffff' && selectedBubble.textColor === '#111827' ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-white text-gray-700 hover:border-indigo-300 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200'}`}
                 >
                   {t('白底黑字')}
                 </button>
                 <button
                   type="button"
+                  data-appearance="control"
+                  data-tone="neutral"
+                  data-active={selectedBubble.fillColor === '#111827' || undefined}
                   onClick={() => onUpdateBubble(selectedBubble.id, i => ({ ...i, fillColor: '#111827', textColor: '#ffffff', strokeColor: '#111827', strokeWidth: i.strokeWidth || 3 }), true)}
-                  className={`rounded-md border px-2 py-1 text-[10px] font-semibold transition ${selectedBubble.fillColor === '#111827' ? 'border-indigo-500 bg-gray-900 text-white' : 'border-gray-200 bg-gray-900 text-white opacity-85 hover:opacity-100'}`}
+                  className={`rounded-md border px-2 py-1 text-micro font-semibold transition ${selectedBubble.fillColor === '#111827' ? 'border-indigo-500 bg-gray-900 text-white' : 'border-gray-200 bg-gray-900 text-white opacity-85 hover:opacity-100'}`}
                 >
                   {t('黑底白字')}
                 </button>
                 <button
                   type="button"
+                  data-appearance="control"
+                  data-tone="neutral"
+                  data-active={selectedBubble.fillColor === 'transparent' || undefined}
                   onClick={() => onUpdateBubble(selectedBubble.id, i => ({ ...i, fillColor: 'transparent', textColor: '#111827', strokeColor: '#ffffff', strokeWidth: 0 }), true)}
-                  className={`rounded-md border px-2 py-1 text-[10px] font-semibold transition ${selectedBubble.fillColor === 'transparent' ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200' : 'border-gray-200 bg-white/70 text-gray-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300'}`}
+                  className={`rounded-md border px-2 py-1 text-micro font-semibold transition ${selectedBubble.fillColor === 'transparent' ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-white/70 text-gray-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300'}`}
                 >
                   {t('透明嵌字')}
                 </button>
@@ -513,11 +552,11 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
             )}
 
             {/* 低频外观细节（默认折叠） */}
-            <details className="group border-t border-indigo-200/60 pt-2 dark:border-indigo-900/50">
-              <summary className="flex cursor-pointer list-none items-center gap-1 select-none text-[11px] font-semibold text-gray-600 hover:text-indigo-600 dark:text-gray-300">
-                <ChevronDown className="h-3 w-3 text-gray-400 transition group-open:rotate-180" aria-hidden="true" />
-                <span>{t('外观微调')}</span>
-              </summary>
+            <SettingsDisclosure
+              summary={t('外观微调')}
+              className="border-t border-indigo-200/60 pt-1 dark:border-indigo-900/50"
+              summaryClassName="text-meta"
+            >
               <div className="mt-2 space-y-2">
                 <div className="grid grid-cols-2 gap-2">
                   <label className="block">
@@ -531,7 +570,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                     </label>
                   )}
                   {isCustomBubble && (
-                    <label className="flex items-center gap-1.5 pt-3 text-[11px] text-gray-600 dark:text-gray-300">
+                    <label className="flex items-center gap-1.5 pt-3 text-meta text-gray-600 dark:text-gray-300">
                       <span>{t('字色')}</span>
                       <input
                         type="color"
@@ -548,27 +587,27 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                   <div className="space-y-1.5">
                     <div className="grid grid-cols-2 gap-2">
                       <label className="block">
-                        <span className="mb-0.5 block text-[10px] text-gray-500">{t('文字水平内边距')} {Math.round((selectedBubble.textInsetX ?? 0.14) * 100)}%</span>
+                        <span className="mb-0.5 block text-micro text-gray-500">{t('文字水平内边距')} {Math.round((selectedBubble.textInsetX ?? 0.14) * 100)}%</span>
                         <input type="range" min={4} max={40} value={Math.round((selectedBubble.textInsetX ?? 0.14) * 100)} onChange={e => onUpdateBubble(selectedBubble.id, i => ({ ...i, textInsetX: Number(e.target.value) / 100 }), false)} className="w-full accent-indigo-600" />
                       </label>
                       <label className="block">
-                        <span className="mb-0.5 block text-[10px] text-gray-500">{t('文字垂直内边距')} {Math.round((selectedBubble.textInsetY ?? 0.14) * 100)}%</span>
+                        <span className="mb-0.5 block text-micro text-gray-500">{t('文字垂直内边距')} {Math.round((selectedBubble.textInsetY ?? 0.14) * 100)}%</span>
                         <input type="range" min={4} max={40} value={Math.round((selectedBubble.textInsetY ?? 0.14) * 100)} onChange={e => onUpdateBubble(selectedBubble.id, i => ({ ...i, textInsetY: Number(e.target.value) / 100 }), false)} className="w-full accent-indigo-600" />
                       </label>
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <label className="block">
-                        <span className="mb-0.5 block text-[10px] text-gray-500">{t('文字横向偏移')} {Math.round((selectedBubble.textOffsetX ?? 0) * 100)}%</span>
+                        <span className="mb-0.5 block text-micro text-gray-500">{t('文字横向偏移')} {Math.round((selectedBubble.textOffsetX ?? 0) * 100)}%</span>
                         <input type="range" min={-30} max={30} value={Math.round((selectedBubble.textOffsetX ?? 0) * 100)} onChange={e => onUpdateBubble(selectedBubble.id, i => ({ ...i, textOffsetX: Number(e.target.value) / 100 }), false)} className="w-full accent-indigo-600" />
                       </label>
                       <label className="block">
-                        <span className="mb-0.5 block text-[10px] text-gray-500">{t('文字纵向偏移')} {Math.round((selectedBubble.textOffsetY ?? 0) * 100)}%</span>
+                        <span className="mb-0.5 block text-micro text-gray-500">{t('文字纵向偏移')} {Math.round((selectedBubble.textOffsetY ?? 0) * 100)}%</span>
                         <input type="range" min={-30} max={30} value={Math.round((selectedBubble.textOffsetY ?? 0) * 100)} onChange={e => onUpdateBubble(selectedBubble.id, i => ({ ...i, textOffsetY: Number(e.target.value) / 100 }), false)} className="w-full accent-indigo-600" />
                       </label>
                     </div>
                   </div>
                 ) : (
-                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-gray-600 dark:text-gray-300">
+                  <div className="flex flex-wrap items-center gap-3 text-meta text-gray-600 dark:text-gray-300">
                     <label className="flex items-center gap-1">
                       <span>{t('底色')}</span>
                       <input
@@ -602,13 +641,13 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                   </div>
                 )}
               </div>
-            </details>
+            </SettingsDisclosure>
           </div>
         );
       })()}
 
       {selectedText && (
-        <div className="space-y-2.5 rounded-xl border border-indigo-200/80 bg-indigo-50/30 p-3 dark:border-indigo-900/60 dark:bg-indigo-950/20">
+        <div className="appearance-group space-y-2.5 rounded-xl border border-indigo-200/80 bg-indigo-50/30 p-3 dark:border-indigo-900/60 dark:bg-indigo-950/20">
           <div className="flex items-center justify-between">
             <span className="font-bold text-gray-800 dark:text-gray-100">{t('当前效果文字')}</span>
             <button type="button" aria-label={t('删除文字')} onClick={() => onDeleteText(selectedText.id)} className="rounded p-1 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40">
@@ -620,13 +659,13 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
             value={selectedText.text}
             onChange={e => onUpdateText(selectedText.id, i => ({ ...i, text: e.target.value }), false)}
             onBlur={() => onUpdateText(selectedText.id, i => i, true)}
-            className="w-full rounded-lg border border-gray-200 bg-white p-2 text-xs dark:border-gray-700 dark:bg-gray-800 dark:text-white"
+            className={SETTINGS_TEXTAREA_CLASS}
           />
           <div className="grid grid-cols-2 gap-1.5">
-            <button type="button" onClick={() => onUpdateText(selectedText.id, i => ({ ...i, writingMode: i.writingMode === 'vertical' ? 'horizontal' : 'vertical' }), true)} className="rounded-lg border border-gray-200 bg-white px-2 py-1 font-medium dark:border-gray-700 dark:bg-gray-800">
+            <button type="button" data-appearance="control" data-tone="neutral" onClick={() => onUpdateText(selectedText.id, i => ({ ...i, writingMode: i.writingMode === 'vertical' ? 'horizontal' : 'vertical' }), true)} className="rounded-lg border border-gray-200 bg-white px-2 py-1 font-medium dark:border-gray-700 dark:bg-gray-800">
               {selectedText.writingMode === 'vertical' ? t('竖排') : t('横排')}
             </button>
-            <button type="button" onClick={() => onUpdateText(selectedText.id, i => ({ ...i, bold: !i.bold }), true)} className="rounded-lg border border-gray-200 bg-white px-2 py-1 font-medium dark:border-gray-700 dark:bg-gray-800">
+            <button type="button" data-appearance="control" data-tone="neutral" onClick={() => onUpdateText(selectedText.id, i => ({ ...i, bold: !i.bold }), true)} className="rounded-lg border border-gray-200 bg-white px-2 py-1 font-medium dark:border-gray-700 dark:bg-gray-800">
               {selectedText.bold ? t('粗体：开') : t('粗体：关')}
             </button>
           </div>
@@ -641,16 +680,16 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                 <button
                   type="button"
                   onClick={() => fontFileInputRef.current?.click()}
-                  className="text-[10px] font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+                  className="text-micro font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
                 >
                   + {t('导入')}
                 </button>
               </div>
-              <select
+              <SettingsSelect
                 aria-label={t('文字字体')}
                 value={selectedText.fontFamily || 'impact'}
                 onChange={e => onUpdateText(selectedText.id, i => ({ ...i, fontFamily: e.target.value as ComicFontFamily }), true)}
-                className="w-full rounded-lg border border-gray-200 bg-white px-2 py-1 text-xs text-gray-800 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
+                containerClassName="w-full"
               >
                 {(fontCatalog.fonts.some(f => f.installed) || fontCatalog.customFonts.length > 0) && (
                   <optgroup label={t('已安装开源 / 本机漫画字体')}>
@@ -667,37 +706,43 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                     <option key={preset.id} value={preset.id}>{t(preset.label)}</option>
                   ))}
                 </optgroup>
-              </select>
+              </SettingsSelect>
             </div>
           </div>
           <div className="grid grid-cols-3 gap-1">
             <button
               type="button"
+              data-appearance="control"
+              data-tone="neutral"
               onClick={() => onUpdateText(selectedText.id, i => ({ ...i, color: '#111827', strokeColor: '#ffffff' }), true)}
-              className="rounded-md border border-gray-200 bg-white px-2 py-1 text-[10px] font-semibold text-gray-800 hover:border-indigo-400"
+              className="rounded-md border border-gray-200 bg-white px-2 py-1 text-micro font-semibold text-gray-800 hover:border-indigo-400 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
             >
               {t('黑字白边')}
             </button>
             <button
               type="button"
+              data-appearance="control"
+              data-tone="neutral"
               onClick={() => onUpdateText(selectedText.id, i => ({ ...i, color: '#ffffff', strokeColor: '#111827' }), true)}
-              className="rounded-md border border-gray-700 bg-gray-900 px-2 py-1 text-[10px] font-semibold text-white hover:border-indigo-400"
+              className="rounded-md border border-gray-700 bg-gray-900 px-2 py-1 text-micro font-semibold text-white hover:border-indigo-400"
             >
               {t('白字黑边')}
             </button>
             <button
               type="button"
+              data-appearance="control"
+              data-tone="neutral"
               onClick={() => onUpdateText(selectedText.id, i => ({ ...i, color: '#dc2626', strokeColor: '#ffffff' }), true)}
-              className="rounded-md border border-red-200 bg-white px-2 py-1 text-[10px] font-semibold text-red-600 hover:border-red-400"
+              className="rounded-md border border-red-200 bg-white px-2 py-1 text-micro font-semibold text-red-600 hover:border-red-400 dark:border-red-900/60 dark:bg-gray-800 dark:text-red-400"
             >
               {t('红字白边')}
             </button>
           </div>
-          <details className="group border-t border-indigo-200/60 pt-2 dark:border-indigo-900/50">
-            <summary className="flex cursor-pointer list-none items-center gap-1 select-none text-[11px] font-semibold text-gray-600 hover:text-indigo-600 dark:text-gray-300">
-              <ChevronDown className="h-3 w-3 text-gray-400 transition group-open:rotate-180" aria-hidden="true" />
-              <span>{t('外观微调')}</span>
-            </summary>
+          <SettingsDisclosure
+            summary={t('外观微调')}
+            className="border-t border-indigo-200/60 pt-1 dark:border-indigo-900/50"
+            summaryClassName="text-meta"
+          >
             <div className="mt-2 space-y-2">
               <label className="block">
                 <span className="mb-1 block text-gray-500">{t('旋转')} {selectedText.rotation}°</span>
@@ -708,12 +753,12 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                 <label className="flex items-center gap-1.5"><span>{t('描边')}</span><input type="color" value={selectedText.strokeColor || '#ffffff'} onChange={e => onUpdateText(selectedText.id, i => ({ ...i, strokeColor: e.target.value }), true)} className="h-5 w-7 rounded border" /></label>
               </div>
             </div>
-          </details>
+          </SettingsDisclosure>
         </div>
       )}
 
       {selectedSticker && (
-        <div className="space-y-2.5 rounded-xl border border-indigo-200/80 bg-indigo-50/30 p-3 dark:border-indigo-900/60 dark:bg-indigo-950/20">
+        <div className="appearance-group space-y-2.5 rounded-xl border border-indigo-200/80 bg-indigo-50/30 p-3 dark:border-indigo-900/60 dark:bg-indigo-950/20">
           <div className="flex items-center justify-between">
             <span className="font-bold text-gray-800 dark:text-gray-100">{t('当前贴纸')}</span>
             <button type="button" aria-label={t('删除贴纸')} onClick={() => onDeleteSticker(selectedSticker.id)} className="rounded p-1 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40">
@@ -728,7 +773,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                 type="button"
                 aria-pressed={selectedSticker.kind === item.id}
                 onClick={() => onUpdateSticker(selectedSticker.id, s => ({ ...s, kind: item.id }), true)}
-                className={`flex flex-col items-center justify-center gap-0.5 rounded-lg border px-1 py-1.5 text-[10px] font-medium transition ${selectedSticker.kind === item.id ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/60 dark:text-indigo-200' : 'border-gray-200 bg-white text-gray-700 hover:border-indigo-300 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200'}`}
+                className={`flex flex-col items-center justify-center gap-0.5 rounded-lg border px-1 py-1.5 text-micro font-medium transition ${selectedSticker.kind === item.id ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-white text-gray-700 hover:border-indigo-300 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200'}`}
               >
                 <ComicStickerIcon kind={item.id} className="h-5 w-5" />
                 <span className="w-full truncate text-center">{t(item.label)}</span>
@@ -754,21 +799,21 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
               <input type="color" aria-label={t('颜色')} value={selectedSticker.color} onChange={e => onUpdateSticker(selectedSticker.id, s => ({ ...s, color: e.target.value }), true)} className="h-5 w-6 rounded border bg-transparent" />
             </div>
           </div>
-          <details className="group border-t border-indigo-200/60 pt-2 dark:border-indigo-900/50">
-            <summary className="flex cursor-pointer list-none items-center gap-1 select-none text-[11px] font-semibold text-gray-600 hover:text-indigo-600 dark:text-gray-300">
-              <ChevronDown className="h-3 w-3 text-gray-400 transition group-open:rotate-180" aria-hidden="true" />
-              <span>{t('外观微调')}</span>
-            </summary>
+          <SettingsDisclosure
+            summary={t('外观微调')}
+            className="border-t border-indigo-200/60 pt-1 dark:border-indigo-900/50"
+            summaryClassName="text-meta"
+          >
             <label className="mt-2 block">
               <span className="mb-1 block text-gray-500">{t('旋转')} {selectedSticker.rotation}°</span>
               <input type="range" min={-180} max={180} value={selectedSticker.rotation} onChange={e => onUpdateSticker(selectedSticker.id, s => ({ ...s, rotation: Number(e.target.value) }), false)} className="w-full accent-indigo-600" />
             </label>
-          </details>
+          </SettingsDisclosure>
         </div>
       )}
 
       {selectedImageLayer && (
-        <div className="space-y-2.5 rounded-xl border border-indigo-200/80 bg-indigo-50/30 p-3 dark:border-indigo-900/60 dark:bg-indigo-950/20">
+        <div className="appearance-group space-y-2.5 rounded-xl border border-indigo-200/80 bg-indigo-50/30 p-3 dark:border-indigo-900/60 dark:bg-indigo-950/20">
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
               <div
@@ -787,8 +832,11 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
               {selectedImageLayer.url.startsWith('data:') && onSaveImageLayerToLibrary && (
                 <button
                   type="button"
+                  data-appearance="control"
+                  data-tone="neutral"
+                  data-active="true"
                   onClick={() => onSaveImageLayerToLibrary(selectedImageLayer)}
-                  className="rounded border border-indigo-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-indigo-600 hover:bg-indigo-50 dark:border-indigo-800 dark:bg-gray-800 dark:text-indigo-300"
+                  className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-micro font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
                 >
                   {t('存素材库')}
                 </button>
@@ -802,33 +850,44 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
           <div className="grid grid-cols-4 gap-1">
             <button
               type="button"
+              data-appearance="control"
+              data-tone="neutral"
+              data-active={Boolean(selectedImageLayer.flipX) || undefined}
               aria-pressed={Boolean(selectedImageLayer.flipX)}
               onClick={() => onUpdateImageLayer(selectedImageLayer.id, item => ({ ...item, flipX: !item.flipX }), true)}
-              className={`inline-flex items-center justify-center gap-1 rounded-lg border px-1.5 py-1 text-[10px] font-medium ${selectedImageLayer.flipX ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200' : 'border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800'}`}
+              className={`inline-flex items-center justify-center gap-1 rounded-lg border px-1.5 py-1 text-micro font-medium ${selectedImageLayer.flipX ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800'}`}
             >
               <FlipHorizontal2 className="h-3 w-3" />
               <span>{t('水平')}</span>
             </button>
             <button
               type="button"
+              data-appearance="control"
+              data-tone="neutral"
+              data-active={Boolean(selectedImageLayer.flipY) || undefined}
               aria-pressed={Boolean(selectedImageLayer.flipY)}
               onClick={() => onUpdateImageLayer(selectedImageLayer.id, item => ({ ...item, flipY: !item.flipY }), true)}
-              className={`inline-flex items-center justify-center gap-1 rounded-lg border px-1.5 py-1 text-[10px] font-medium ${selectedImageLayer.flipY ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200' : 'border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800'}`}
+              className={`inline-flex items-center justify-center gap-1 rounded-lg border px-1.5 py-1 text-micro font-medium ${selectedImageLayer.flipY ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800'}`}
             >
               <FlipVertical2 className="h-3 w-3" />
               <span>{t('垂直')}</span>
             </button>
             <button
               type="button"
+              data-appearance="control"
+              data-tone="neutral"
+              data-active={(selectedImageLayer.lockAspect !== false) || undefined}
               aria-pressed={selectedImageLayer.lockAspect !== false}
               onClick={() => onUpdateImageLayer(selectedImageLayer.id, item => ({ ...item, lockAspect: item.lockAspect === false }), true)}
-              className={`inline-flex items-center justify-center gap-1 rounded-lg border px-1.5 py-1 text-[10px] font-medium ${selectedImageLayer.lockAspect !== false ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200' : 'border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800'}`}
+              className={`inline-flex items-center justify-center gap-1 rounded-lg border px-1.5 py-1 text-micro font-medium ${selectedImageLayer.lockAspect !== false ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800'}`}
             >
               {selectedImageLayer.lockAspect !== false ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
               <span>{t('比例锁')}</span>
             </button>
             <button
               type="button"
+              data-appearance="control"
+              data-tone="neutral"
               onClick={() => onUpdateImageLayer(selectedImageLayer.id, item => {
                 const box = computeNormalizedAssetBox(
                   item.naturalWidth || 512,
@@ -839,7 +898,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                 );
                 return { ...item, width: box.width, height: box.height, lockAspect: true };
               }, true)}
-              className="inline-flex items-center justify-center gap-1 rounded-lg border border-gray-200 bg-white px-1.5 py-1 text-[10px] font-medium hover:border-indigo-300 dark:border-gray-700 dark:bg-gray-800"
+              className="inline-flex items-center justify-center gap-1 rounded-lg border border-gray-200 bg-white px-1.5 py-1 text-micro font-medium hover:border-indigo-300 dark:border-gray-700 dark:bg-gray-800"
             >
               <RotateCcw className="h-3 w-3" />
               <span>{t('原比例')}</span>
@@ -913,16 +972,16 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
           {selectedImageLayerNode && (
             <label className="block">
               <span className="mb-1 block text-gray-500">{t('混合模式')}</span>
-              <select
+              <SettingsSelect
                 aria-label={t('图片混合模式')}
                 value={selectedImageLayerNode.blendMode}
                 onChange={e => updateLayerNodeProp(selectedImageLayerNode.id, node => ({ ...node, blendMode: e.target.value as ComicBlendMode }), true)}
-                className="w-full rounded-lg border border-gray-200 bg-white px-2 py-1 text-xs text-gray-800 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
+                containerClassName="w-full"
               >
                 {COMIC_BLEND_MODES.map(mode => (
                   <option key={mode.id} value={mode.id}>{t(mode.label)}</option>
                 ))}
-              </select>
+              </SettingsSelect>
             </label>
           )}
         </div>
@@ -932,7 +991,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
       <div className="space-y-1.5">
         <div className="font-bold text-gray-700 dark:text-gray-200">{t('页面嵌字与叠图')}</div>
         {overlayCount === 0 ? (
-          <p className="rounded-lg border border-dashed border-gray-200 p-3 text-center text-[11px] text-gray-400 dark:border-gray-700">
+          <p className="rounded-lg border border-dashed border-gray-200 p-3 text-center text-meta text-gray-400 dark:border-gray-700">
             {t('暂无嵌字或叠图')}
           </p>
         ) : (
@@ -942,7 +1001,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                 key={b.id}
                 type="button"
                 onClick={() => onSelect({ kind: 'bubble', id: b.id })}
-                className={`flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left ${selection?.kind === 'bubble' && selection.id === b.id ? 'border-indigo-400 bg-indigo-50/60 dark:border-indigo-500 dark:bg-indigo-950/40' : 'border-gray-200/80 bg-white hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800/70'}`}
+                className={`flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left ${selection?.kind === 'bubble' && selection.id === b.id ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200/80 bg-white hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800/70'}`}
               >
                 {b.customImageUrl ? (
                   <img src={b.customImageUrl} alt="" className="h-4 w-4 flex-none object-contain" />
@@ -957,7 +1016,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                 key={item.id}
                 type="button"
                 onClick={() => onSelect({ kind: 'text', id: item.id })}
-                className={`flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left ${selection?.kind === 'text' && selection.id === item.id ? 'border-indigo-400 bg-indigo-50/60 dark:border-indigo-500 dark:bg-indigo-950/40' : 'border-gray-200/80 bg-white hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800/70'}`}
+                className={`flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left ${selection?.kind === 'text' && selection.id === item.id ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200/80 bg-white hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800/70'}`}
               >
                 <Type className="h-3.5 w-3.5 flex-none text-indigo-500" />
                 <span className="min-w-0 flex-1 truncate text-gray-800 dark:text-gray-100">{item.text}</span>
@@ -968,7 +1027,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                 key={st.id}
                 type="button"
                 onClick={() => onSelect({ kind: 'sticker', id: st.id })}
-                className={`flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left ${selection?.kind === 'sticker' && selection.id === st.id ? 'border-indigo-400 bg-indigo-50/60 dark:border-indigo-500 dark:bg-indigo-950/40' : 'border-gray-200/80 bg-white hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800/70'}`}
+                className={`flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left ${selection?.kind === 'sticker' && selection.id === st.id ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200/80 bg-white hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800/70'}`}
               >
                 <ComicStickerIcon kind={st.kind} className="h-3.5 w-3.5 flex-none text-purple-500" />
                 <span className="min-w-0 flex-1 truncate text-gray-800 dark:text-gray-100">
@@ -981,7 +1040,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                 key={img.id}
                 type="button"
                 onClick={() => onSelect({ kind: 'image', id: img.id })}
-                className={`flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left ${selection?.kind === 'image' && selection.id === img.id ? 'border-indigo-400 bg-indigo-50/60 dark:border-indigo-500 dark:bg-indigo-950/40' : 'border-gray-200/80 bg-white hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800/70'}`}
+                className={`flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left ${selection?.kind === 'image' && selection.id === img.id ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200/80 bg-white hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800/70'}`}
               >
                 <img src={img.url} alt="" className="h-4 w-4 flex-none rounded-xs object-contain" />
                 <span className="min-w-0 flex-1 truncate text-gray-800 dark:text-gray-100">{img.name}</span>

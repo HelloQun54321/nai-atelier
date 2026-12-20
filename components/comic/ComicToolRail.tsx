@@ -96,7 +96,7 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
       ref={wrapRef}
       role="toolbar"
       aria-label={t('漫画画布工具')}
-      className="pointer-events-auto relative inline-flex items-center gap-0.5 rounded-full border border-gray-200/90 bg-white/95 p-1 shadow-md backdrop-blur-md dark:border-gray-700/90 dark:bg-gray-900/95"
+      className="pointer-events-auto relative inline-flex items-center gap-0.5 rounded-full border border-gray-200/90 bg-white/95 p-1 shadow-md backdrop-blur-md dark:border-gray-800 dark:bg-gray-900/95"
     >
       {PRIMARY_TOOLS.map(item => {
         const Icon = item.icon;
@@ -112,7 +112,7 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
               onSelectTool(item.id);
               setMoreOpen(false);
             }}
-            className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-semibold transition ${active ? 'bg-indigo-600 text-white shadow-xs' : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white'}`}
+            className={`inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${active ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-transparent text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white'}`}
           >
             <Icon className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
             <span className="hidden sm:inline">{t(item.shortLabel)}</span>
@@ -129,7 +129,7 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
         aria-expanded={moreOpen}
         title={t('更多工具（移图、贴纸、画笔、图层与叠加图片）')}
         onClick={() => setMoreOpen(open => !open)}
-        className={`inline-flex h-8 items-center gap-1 rounded-full px-2 text-xs font-semibold transition ${activeSecondary || moreOpen || layersDrawerOpen ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-200' : 'text-gray-500 hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100'}`}
+        className={`inline-flex h-8 items-center gap-1 rounded-full border px-2 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${activeSecondary || moreOpen || layersDrawerOpen ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-transparent text-gray-500 hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100'}`}
       >
         {activeSecondary ? (
           <>
@@ -145,7 +145,7 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
         <div
           role="menu"
           aria-label={t('更多画布工具菜单')}
-          className="absolute right-0 bottom-full z-40 mb-2 w-56 rounded-2xl border border-gray-200/90 bg-white/98 p-2 text-xs shadow-xl backdrop-blur-md dark:border-gray-700/90 dark:bg-gray-900/98"
+          className="appearance-panel appearance-popover absolute right-0 bottom-full z-[2101] mb-2 w-56 rounded-xl border border-gray-200 bg-white p-2 text-xs shadow-xl dark:border-gray-800 dark:bg-gray-900"
         >
           <div className="grid grid-cols-2 gap-1">
             {SECONDARY_TOOLS.map(item => {
@@ -163,18 +163,18 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
                     onSelectTool(item.id);
                     setMoreOpen(false);
                   }}
-                  className={`flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-left font-medium transition ${active ? 'bg-indigo-600 text-white' : 'text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800'}`}
+                  className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-left font-medium transition ${active ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-transparent text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800'}`}
                 >
                   <Icon className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate">{t(item.shortLabel)}</span>
-                  <span className={`font-mono text-[10px] ${active ? 'text-white/75' : 'text-gray-400'}`}>{item.shortcut}</span>
+                  <span className={`font-mono text-micro ${active ? 'text-indigo-600/75 dark:text-indigo-300/75' : 'text-gray-400'}`}>{item.shortcut}</span>
                 </button>
               );
             })}
           </div>
 
           <div className="mt-2 flex items-center justify-between gap-2 border-t border-gray-200/80 pt-2 dark:border-gray-800">
-            <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] font-medium text-gray-600 dark:text-gray-300">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-meta font-medium text-gray-600 dark:text-gray-300">
               <span
                 className="relative flex h-5 w-5 items-center justify-center rounded-md border border-gray-300 shadow-xs dark:border-gray-600"
                 style={{ backgroundColor: foregroundColor }}
@@ -198,11 +198,11 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
                   onToggleLayersDrawer();
                   setMoreOpen(false);
                 }}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${layersDrawerOpen ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/70 dark:text-indigo-200' : 'border-gray-200 bg-gray-50 text-gray-700 hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200'}`}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-meta font-semibold transition ${layersDrawerOpen ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-gray-50 text-gray-700 hover:border-indigo-300 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200'}`}
               >
                 <Layers className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{t('图层与叠图')}</span>
-                <span className="rounded-full bg-gray-200/90 px-1 text-[10px] text-gray-600 dark:bg-gray-700 dark:text-gray-300">{layerCount}</span>
+                <span className="rounded-full bg-gray-200/90 px-1 text-micro text-gray-600 dark:bg-gray-700 dark:text-gray-300">{layerCount}</span>
               </button>
             )}
           </div>

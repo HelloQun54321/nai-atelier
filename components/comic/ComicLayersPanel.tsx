@@ -239,10 +239,10 @@ export const ComicLayersPanel: React.FC<ComicLayersPanelProps> = ({
           className="flex flex-col items-center gap-1.5 rounded-lg px-1 py-2 text-gray-600 transition hover:bg-indigo-50 hover:text-indigo-600 dark:text-gray-300 dark:hover:bg-indigo-950/50 dark:hover:text-indigo-300"
         >
           <Layers className="h-4 w-4" aria-hidden="true" />
-          <span className="text-[11px] font-bold tracking-wider" style={{ writingMode: 'vertical-rl' }}>
+          <span className="text-meta font-bold tracking-wider" style={{ writingMode: 'vertical-rl' }}>
             {t('图层')}
           </span>
-          <span className="rounded bg-gray-100 px-1 py-0.5 font-mono text-[9px] font-semibold text-gray-500 dark:bg-gray-800 dark:text-gray-400">
+          <span className="rounded bg-gray-100 px-1 py-0.5 font-mono text-mini font-semibold text-gray-500 dark:bg-gray-800 dark:text-gray-400">
             {stack.length}
           </span>
         </button>
@@ -263,7 +263,7 @@ export const ComicLayersPanel: React.FC<ComicLayersPanelProps> = ({
               <div className="flex min-w-0 items-center gap-1.5 text-xs font-bold text-gray-800 dark:text-gray-100">
                 <Layers className="h-3.5 w-3.5 flex-none text-indigo-500" aria-hidden="true" />
                 <span>{t('图层')}</span>
-                <span className="rounded bg-gray-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-gray-500 dark:bg-gray-800 dark:text-gray-400">
+                <span className="rounded bg-gray-100 px-1.5 py-0.5 font-mono text-micro font-semibold text-gray-500 dark:bg-gray-800 dark:text-gray-400">
                   {stack.length}
                 </span>
               </div>
@@ -288,12 +288,12 @@ export const ComicLayersPanel: React.FC<ComicLayersPanelProps> = ({
               >
                 {collapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                 <span>{t('图层')}</span>
-                <span className="rounded bg-gray-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-gray-500 dark:bg-gray-800 dark:text-gray-400">
+                <span className="rounded bg-gray-100 px-1.5 py-0.5 font-mono text-micro font-semibold text-gray-500 dark:bg-gray-800 dark:text-gray-400">
                   {stack.length}
                 </span>
               </button>
               {activeNode && !collapsed && (
-                <span className="max-w-36 truncate text-[10px] text-gray-400">
+                <span className="max-w-36 truncate text-micro text-gray-400">
                   {activeNode.name}
                 </span>
               )}
@@ -306,21 +306,21 @@ export const ComicLayersPanel: React.FC<ComicLayersPanelProps> = ({
         <>
           {/* PS 顶部混合模式 + 不透明度 + 锁定条 */}
           {activeNode && (
-            <div className={`flex flex-none border-b border-gray-200/70 px-3 py-2 text-[11px] dark:border-gray-800/70 ${dockMode === 'tab' ? 'items-center gap-2' : 'flex-col gap-1.5 px-2.5'}`}>
+            <div className={`flex flex-none border-b border-gray-200/70 px-3 py-2 text-meta dark:border-gray-800/70 ${dockMode === 'tab' ? 'items-center gap-2' : 'flex-col gap-1.5 px-2.5'}`}>
               {dockMode === 'tab' ? (
                 <>
                   <select
                     aria-label={t('图层混合模式')}
                     value={activeNode.blendMode}
                     onChange={e => onUpdateLayerNode(activeNode.id, cur => ({ ...cur, blendMode: e.target.value as ComicBlendMode }), true)}
-                    className="w-24 flex-none rounded border border-gray-200 bg-white px-1.5 py-1 text-[11px] font-medium text-gray-800 outline-none focus:border-indigo-400 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
+                    className="w-24 flex-none rounded-lg border border-gray-200 bg-white px-1.5 py-1 text-meta font-medium text-gray-800 outline-none focus:border-indigo-500 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
                   >
                     {COMIC_BLEND_MODES.map(mode => (
                       <option key={mode.id} value={mode.id}>{t(mode.label)}</option>
                     ))}
                   </select>
                   <label className="flex min-w-0 flex-1 items-center gap-1.5 text-gray-500 dark:text-gray-400">
-                    <span className="flex-none text-[10px]">{t('不透明度')}</span>
+                    <span className="flex-none text-micro">{t('不透明度')}</span>
                     <input
                       type="range"
                       aria-label={t('图层不透明度')}
@@ -331,7 +331,7 @@ export const ComicLayersPanel: React.FC<ComicLayersPanelProps> = ({
                       onMouseUp={() => onUpdateLayerNode(activeNode.id, cur => cur, true)}
                       className="min-w-0 flex-1 accent-indigo-600"
                     />
-                    <span className="w-8 flex-none text-right font-mono text-[10px] font-semibold text-gray-700 dark:text-gray-200">
+                    <span className="w-8 flex-none text-right font-mono text-micro font-semibold text-gray-700 dark:text-gray-200">
                       {Math.round(activeNode.opacity * 100)}%
                     </span>
                   </label>
@@ -352,7 +352,7 @@ export const ComicLayersPanel: React.FC<ComicLayersPanelProps> = ({
                       aria-label={t('图层混合模式')}
                       value={activeNode.blendMode}
                       onChange={e => onUpdateLayerNode(activeNode.id, cur => ({ ...cur, blendMode: e.target.value as ComicBlendMode }), true)}
-                      className="min-w-0 flex-1 rounded border border-gray-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-gray-800 outline-none focus:border-indigo-400 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
+                      className="min-w-0 flex-1 rounded-lg border border-gray-200 bg-white px-1.5 py-0.5 text-meta font-medium text-gray-800 outline-none focus:border-indigo-500 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
                     >
                       {COMIC_BLEND_MODES.map(mode => (
                         <option key={mode.id} value={mode.id}>{t(mode.label)}</option>
@@ -369,7 +369,7 @@ export const ComicLayersPanel: React.FC<ComicLayersPanelProps> = ({
                     </button>
                   </div>
                   <label className="flex items-center gap-1.5 text-gray-500 dark:text-gray-400">
-                    <span className="flex-none text-[10px]">{t('不透明度')}</span>
+                    <span className="flex-none text-micro">{t('不透明度')}</span>
                     <input
                       type="range"
                       aria-label={t('图层不透明度')}
@@ -380,7 +380,7 @@ export const ComicLayersPanel: React.FC<ComicLayersPanelProps> = ({
                       onMouseUp={() => onUpdateLayerNode(activeNode.id, cur => cur, true)}
                       className="min-w-0 flex-1 accent-indigo-600"
                     />
-                    <span className="w-8 flex-none text-right font-mono text-[10px] font-semibold text-gray-700 dark:text-gray-200">
+                    <span className="w-8 flex-none text-right font-mono text-micro font-semibold text-gray-700 dark:text-gray-200">
                       {Math.round(activeNode.opacity * 100)}%
                     </span>
                   </label>
@@ -438,7 +438,7 @@ export const ComicLayersPanel: React.FC<ComicLayersPanelProps> = ({
                   style={{ paddingLeft: `${6 + depth * 16}px` }}
                   className={`group relative flex cursor-pointer items-center gap-1.5 rounded-lg border py-1 pr-1.5 transition ${
                     isSelected
-                      ? 'border-indigo-400/90 bg-indigo-50/85 dark:border-indigo-500/80 dark:bg-indigo-950/55'
+                      ? 'border-indigo-200 bg-indigo-50 dark:border-indigo-800 dark:bg-indigo-950/40'
                       : 'border-transparent hover:bg-gray-100/80 dark:hover:bg-gray-800/60'
                   } ${!effectiveVisible ? 'opacity-45' : ''} ${isDropInside ? 'ring-2 ring-indigo-500' : ''}`}
                 >
@@ -491,7 +491,7 @@ export const ComicLayersPanel: React.FC<ComicLayersPanelProps> = ({
                           if (e.key === 'Enter') commitRename(node.id);
                           if (e.key === 'Escape') setRenamingId(null);
                         }}
-                        className="w-full rounded border border-indigo-400 bg-white px-1 py-0.5 text-[11px] font-medium text-gray-900 outline-none dark:bg-gray-900 dark:text-white"
+                        className="w-full rounded border border-indigo-400 bg-white px-1 py-0.5 text-meta font-medium text-gray-900 outline-none dark:bg-gray-900 dark:text-white"
                       />
                     ) : (
                       <div
@@ -501,13 +501,13 @@ export const ComicLayersPanel: React.FC<ComicLayersPanelProps> = ({
                           setRenameValue(node.name);
                         }}
                         title={t('双击重命名图层')}
-                        className="truncate text-[11px] font-medium text-gray-800 dark:text-gray-100"
+                        className="truncate text-meta font-medium text-gray-800 dark:text-gray-100"
                       >
                         {node.name}
                       </div>
                     )}
                     {metaTags.length > 0 && !isRenaming && (
-                      <div className="truncate text-[9px] text-indigo-500 dark:text-indigo-300">
+                      <div className="truncate text-mini text-indigo-600 dark:text-indigo-300">
                         {metaTags.join(' · ')}
                       </div>
                     )}
