@@ -14,11 +14,11 @@ import { buildCharacterVariantIndex, characterVariantFavoriteTarget, groupCharac
 import type { CollectionImage } from '../../services/collectionFavorites';
 import type { CharacterDictionaryEntry } from '../../services/tagDictionary';
 
-const entry = (name: string): CharacterDictionaryEntry => ({ name, chinese: '', postCount: 1 });
+const entry = (name: string, chinese = ''): CharacterDictionaryEntry => ({ name, chinese, postCount: 1 });
 const base = 'ulrich von hutten (azur lane)';
 const variants = ['ulrich von hutten (mayhem maid) (azur lane)', 'ulrich_von_hutten (ignition matrician) (azur lane)', 'ulrich von hutten (what comes after the bell) (azur lane)', 'ulrich von hutten (liebestrank) (azur lane)'];
 const catalogKey = (tag: string) => `catalog:${tag}`;
-const variantIndex = () => buildCharacterVariantIndex([base, ...variants].map(entry));
+const variantIndex = () => buildCharacterVariantIndex([base, ...variants].map(item => entry(item)));
 const image = (sourceId: string, imageUrl = `https://${sourceId}.png`): CollectionImage => ({ sourceId, sourceType: 'character', imageUrl, title: sourceId });
 
 beforeEach(() => {
@@ -31,22 +31,120 @@ afterEach(() => vi.restoreAllMocks());
 describe('buildCharacterVariantIndex', () => {
   it('只把同基础名、同作品且基础 Tag 存在的四个变体归为一组', () => {
     const names = ['ulrich von hutten (azur lane)', ...variants];
-    const index = buildCharacterVariantIndex(names.map(entry));
+    const index = buildCharacterVariantIndex(names.map(item => entry(item)));
     expect(index.get('ulrich von hutten (liebestrank) (azur lane)')?.map(item => item.name)).toEqual(names);
   });
 
-  it('不跨作品合并，也不猜测缺失基础 Tag、cosplay、meme 或复杂括号关系', () => {
+  it('不猜测多候选跨作品、cosplay、meme 或复杂括号关系', () => {
     const names = [
-      'ulrich von hutten (azur lane)', variants[0], 'ulrich von hutten (mayhem maid) (another series)',
-      'ulrich von hutten (azur lane) (mayhem maid)', 'ulrich von hutten (cosplay) (azur lane)',
-      'ulrich von hutten (meme) (azur lane)', 'ulrich von hutten (summer (alt)) (azur lane)',
+      'ulrich von hutten (azur lane)', 'ulrich von hutten (other game)', variants[0],
+      'ulrich von hutten (mayhem maid) (another series)', 'ulrich von hutten (azur lane) (mayhem maid)',
+      'ulrich von hutten (cosplay) (azur lane)', 'ulrich von hutten (meme) (azur lane)',
+      'ulrich von hutten (summer (alt)) (azur lane)',
     ];
-    const index = buildCharacterVariantIndex(names.map(entry));
+    const index = buildCharacterVariantIndex(names.map(item => entry(item)));
     expect(index.has('ulrich von hutten (mayhem maid) (another series)')).toBe(false);
     expect(index.has('ulrich von hutten (azur lane) (mayhem maid)')).toBe(false);
     expect(index.has('ulrich von hutten (cosplay) (azur lane)')).toBe(false);
     expect(index.has('ulrich von hutten (meme) (azur lane)')).toBe(false);
     expect(index.has('ulrich von hutten (summer (alt)) (azur lane)')).toBe(false);
+  });
+
+  it('规则 B：安全归并单括号服装/形态/版本变体与同作品变体', () => {
+    const entries: CharacterDictionaryEntry[] = [
+      entry('hatsune miku', '初音未来（VOCALOID）'),
+      entry('hatsune miku (append)', '初音未来（Append）'),
+      entry('hatsune miku (deep sea girl)', '深海少女（VOCALOID）'),
+      entry('hatsune miku (ichi no sakura oka)', '初音未来（一之樱）（VOCALOID）'),
+      entry('akemi homura', '晓美焰（魔法少女小圆）'),
+      entry('akemi homura (magical girl)', '晓美焰（魔法少女）'),
+      entry('gawr gura', '噶呜·古拉（hololive）'),
+      entry('gawr gura (1st costume)', '噶呜·古拉（初始服装）（hololive）'),
+      entry('konpaku youmu', '魂魄妖梦（东方Project）'),
+      entry('konpaku youmu (ghost)', '魂魄妖梦（半灵）'),
+      entry('kasane teto', '重音Teto（UTAU）'),
+      entry('kasane teto (sv)', '重音特（Synthesizer_V）'),
+      entry('kasane teto (utau)', '重音Teto（UTAU原设）'),
+      entry('hatsune miku (cosplay)', '初音未来（Cosplay）'),
+    ];
+    const index = buildCharacterVariantIndex(entries);
+    expect(index.get('hatsune miku (append)')?.map(item => item.name)).toEqual([
+      'hatsune miku',
+      'hatsune miku (append)',
+      'hatsune miku (deep sea girl)',
+      'hatsune miku (ichi no sakura oka)',
+    ]);
+    expect(index.get('akemi homura (magical girl)')?.[0].name).toBe('akemi homura');
+    expect(index.get('gawr gura (1st costume)')?.[0].name).toBe('gawr gura');
+    expect(index.get('konpaku youmu (ghost)')?.[0].name).toBe('konpaku youmu');
+    expect(index.get('kasane teto (sv)')?.map(item => item.name)).toEqual([
+      'kasane teto',
+      'kasane teto (sv)',
+      'kasane teto (utau)',
+    ]);
+    expect(index.has('hatsune miku (cosplay)')).toBe(false);
+  });
+
+  it('规则 B 负例：绝不把同名不同作品或作品歧义消解标签误并入无括号基础条目', () => {
+    const entries: CharacterDictionaryEntry[] = [
+      entry("jeanne d'arc", '贞德（Fate）'),
+      entry("jeanne d'arc (fate)", '贞德（Fate）'),
+      entry('okita souji', '冲田总司（Fate）'),
+      entry('okita souji (fate)', '冲田总司（Fate）'),
+      entry('tsukuyo', '月咏'),
+      entry('tsukuyo (blue archive)', '月咏（蔚蓝档案）'),
+      entry('akali', '阿卡丽（英雄联盟）'),
+      entry('akali (league)', '阿卡丽（英雄联盟）'),
+    ];
+    const index = buildCharacterVariantIndex(entries);
+    expect(index.has("jeanne d'arc (fate)")).toBe(false);
+    expect(index.has('okita souji (fate)')).toBe(false);
+    expect(index.has('tsukuyo (blue archive)')).toBe(false);
+    expect(index.has('akali (league)')).toBe(false);
+  });
+
+  it('规则 C：跨作品联动变体仅在全词库唯一存在单作品基础且通过 C1/C2/C3 校验时归入', () => {
+    const entries: CharacterDictionaryEntry[] = [
+      // C3：非泛化单名（含数字/空格）
+      entry('2b (nier:automata)', '2B（尼尔：机械纪元）'),
+      entry('2b (brief respite) (azur lane)', '2B（休息的片刻）（碧蓝航线）'),
+      entry('2b (cosplay) (azur lane)', '2B（Cosplay）（碧蓝航线）'),
+      entry('the punisher (character)', '惩罚者'),
+      entry('the punisher (aqua arsenal) (marvel)', '惩罚者（水上武器库）（漫威）'),
+      // C1：括号顺序颠倒
+      entry('pyra (xenoblade)', '焰（异度神剑）'),
+      entry('pyra (xenoblade) (prototype)', '焰（原型）（异度神剑）'),
+      // C2：作品名前缀/缩写同根
+      entry('index (toaru majutsu no index)', '茵蒂克丝（魔法禁书目录）'),
+      entry("index (john's pen mode) (toaru)", '茵蒂克丝（约翰的笔模式）（魔法禁书目录）'),
+      // 负例：多候选同名、已有裸基础、泛化单名与舰艇拟人
+      entry('sakura (naruto)', '春野樱（火影忍者）'),
+      entry('sakura (street fighter)', '春日野樱（街头霸王）'),
+      entry('sakura (swimsuit) (collab)', '樱（泳装）（联动）'),
+      entry('james moriarty', '詹姆斯·莫里亚蒂'),
+      entry('james moriarty (honkai impact)', '詹姆斯·莫里亚蒂（崩坏）'),
+      entry('james moriarty (archer) (fate)', '詹姆斯·莫里亚蒂（Archer）（Fate）'),
+      entry('freddy (spy x family)', '弗雷迪（间谍过家家）'),
+      entry('freddy (fenrir) (dislyte)', '弗雷迪（芬里尔）（众神派对）'),
+      entry('liam (wuthering waves)', '利亚姆（鸣潮）'),
+      entry('liam (xolotl) (dislyte)', '利亚姆（希洛特）（众神派对）'),
+      entry('js kaga (kancolle)', '加贺（舰队Collection）'),
+      entry('js kaga (ddh-184) (personification)', '加贺（DDH-184）（拟人化）'),
+    ];
+    const index = buildCharacterVariantIndex(entries);
+    expect(index.get('2b (brief respite) (azur lane)')?.map(item => item.name)).toEqual([
+      '2b (nier:automata)',
+      '2b (brief respite) (azur lane)',
+    ]);
+    expect(index.get('the punisher (aqua arsenal) (marvel)')?.[0].name).toBe('the punisher (character)');
+    expect(index.get('pyra (xenoblade) (prototype)')?.[0].name).toBe('pyra (xenoblade)');
+    expect(index.get("index (john's pen mode) (toaru)")?.[0].name).toBe('index (toaru majutsu no index)');
+    expect(index.has('2b (cosplay) (azur lane)')).toBe(false);
+    expect(index.has('sakura (swimsuit) (collab)')).toBe(false);
+    expect(index.has('james moriarty (archer) (fate)')).toBe(false);
+    expect(index.has('freddy (fenrir) (dislyte)')).toBe(false);
+    expect(index.has('liam (xolotl) (dislyte)')).toBe(false);
+    expect(index.has('js kaga (ddh-184) (personification)')).toBe(false);
   });
 });
 

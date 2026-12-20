@@ -1,3 +1,4 @@
+import { isVariantQualifier, parseCharacterDisplay } from './characterDisplayName';
 import type { CollectionImage, CollectionTarget } from './collectionFavorites';
 import { getCollectionSourceImage } from './collectionFavorites';
 import { danbooruService } from './danbooruService';
@@ -10,24 +11,106 @@ export interface CharacterVariantFavorite extends Pick<CollectionImage, 'prompt'
   fixedSrc?: string;
 }
 
-/** 只联动有真实基础条目、同名且同作品后缀的限定变体，保留各条原始 Tag。 */
+const PAREN_GROUPS_PATTERN = /^([^()]+?)\s+((?:\([^()]+\)\s*)+)$/;
+const QUALIFIER_PATTERN = /\(([^()]+)\)/g;
+const EXCLUDED_QUALIFIER_PATTERN = /\b(?:cosplay|meme)\b/;
+
+function isSafeRuleCMatch(baseName: string, qualifiers: readonly string[], anchorSeries: string): boolean {
+  const lastQualifier = qualifiers[qualifiers.length - 1];
+  // C1：括号顺序颠倒（如 `pyra (xenoblade) (prototype)` -> `pyra (xenoblade)`）
+  if (qualifiers[0] === anchorSeries) return true;
+  // C2：作品名前缀/缩写同根（如 `pokemon` <-> `pokemon bw`、`toaru` <-> `toaru majutsu no index`、`arknight` <-> `arknights`）
+  const [shorter, longer] = anchorSeries.length <= lastQualifier.length
+    ? [anchorSeries, lastQualifier]
+    : [lastQualifier, anchorSeries];
+  if (shorter.length >= 5 && longer.startsWith(shorter)) return true;
+  // C3：非泛化单名（含数字或空格且非舰艇拟人冲突），避免单名如 freddy/sandy/drew/liam 跨作品误并
+  if (lastQualifier === 'personification') return false;
+  return /\d/.test(baseName) || (baseName.includes(' ') && !baseName.startsWith('js '));
+}
+
+/**
+ * 构建角色变体家族索引（O(N)）：
+ * - 规则 A：多括号 `base (variant) (series)` 优先归入存在的 `base (series)`。
+ * - 规则 B：单括号 `base (qualifier)` 仅在限定词为变体形态/服装，或与基础条目同作品且区分展示名时归入 `base`。
+ * - 规则 C：无精确 `base (series)` 且无裸 `base` 时，仅在全词库唯一存在一个非变体单作品 `base (originSeries)` 且通过 C1/C2/C3 安全性校验时归入。
+ */
 export function buildCharacterVariantIndex(entries: readonly CharacterDictionaryEntry[]): Map<string, readonly CharacterDictionaryEntry[]> {
-  const byName = new Map(entries.map(entry => [normalizeTagQuery(entry.name), entry]));
+  const byName = new Map<string, CharacterDictionaryEntry>();
+  for (const entry of entries) byName.set(normalizeTagQuery(entry.name), entry);
+
+  // 预建单作品基础角色映射（按归一化名去重），供规则 C 做 O(1) 唯一性查询
+  const singleSeriesByBase = new Map<string, { entry: CharacterDictionaryEntry; series: string }[]>();
+  for (const [name, entry] of byName) {
+    const match = PAREN_GROUPS_PATTERN.exec(name);
+    if (!match) continue;
+    const qualifiers = [...match[2].matchAll(QUALIFIER_PATTERN)].map(part => part[1]);
+    if (qualifiers.length !== 1) continue;
+    const qualifier = qualifiers[0];
+    if (EXCLUDED_QUALIFIER_PATTERN.test(qualifier) || isVariantQualifier(qualifier)) continue;
+    const baseName = match[1];
+    const bucket = singleSeriesByBase.get(baseName);
+    if (bucket) bucket.push({ entry, series: qualifier });
+    else singleSeriesByBase.set(baseName, [{ entry, series: qualifier }]);
+  }
+
   const families = new Map<string, CharacterDictionaryEntry[]>();
+  const attach = (anchorKey: string, base: CharacterDictionaryEntry, entry: CharacterDictionaryEntry) => {
+    let family = families.get(anchorKey);
+    if (!family) {
+      family = [base];
+      families.set(anchorKey, family);
+    }
+    family.push(entry);
+  };
+
   for (const entry of entries) {
     const name = normalizeTagQuery(entry.name);
-    const match = /^([^()]+?)\s+((?:\([^()]+\)\s*)+)$/.exec(name);
+    const match = PAREN_GROUPS_PATTERN.exec(name);
     if (!match) continue;
-    const qualifiers = [...match[2].matchAll(/\(([^()]+)\)/g)].map(part => part[1]);
-    // shortcut: 词库未提供家族关系；无作品后缀或复杂括号不猜测，补充显式关系后再扩展。
-    if (qualifiers.length < 2 || qualifiers.some(value => /\b(?:cosplay|meme)\b/.test(value))) continue;
-    const anchor = `${match[1]} (${qualifiers[qualifiers.length - 1]})`;
-    const base = byName.get(anchor);
+    const baseName = match[1];
+    const qualifiers = [...match[2].matchAll(QUALIFIER_PATTERN)].map(part => part[1]);
+    if (qualifiers.length === 0 || qualifiers.some(value => EXCLUDED_QUALIFIER_PATTERN.test(value))) continue;
+
+    if (qualifiers.length >= 2) {
+      const anchor = `${baseName} (${qualifiers[qualifiers.length - 1]})`;
+      const base = byName.get(anchor);
+      if (base) {
+        attach(anchor, base, entry);
+        continue;
+      }
+      // 规则 C：若已有裸 `base` 则不强行归入某个单作品角色（避免如 james moriarty 误归他作）
+      if (byName.has(baseName)) continue;
+      const candidates = singleSeriesByBase.get(baseName);
+      if (candidates && candidates.length === 1 && isSafeRuleCMatch(baseName, qualifiers, candidates[0].series)) {
+        const uniqueBase = candidates[0].entry;
+        attach(normalizeTagQuery(uniqueBase.name), uniqueBase, entry);
+      }
+      continue;
+    }
+
+    // 规则 B：单括号形态/服装变体归入无括号基础角色
+    const base = byName.get(baseName);
     if (!base) continue;
-    const family = families.get(anchor) || [base];
-    family.push(entry);
-    families.set(anchor, family);
+    const qualifier = qualifiers[0];
+    if (isVariantQualifier(qualifier)) {
+      attach(baseName, base, entry);
+      continue;
+    }
+    const entryParsed = parseCharacterDisplay(entry);
+    const baseParsed = parseCharacterDisplay(base);
+    if (!entryParsed.workName || !baseParsed.workName) continue;
+    const entryWork = normalizeTagQuery(entryParsed.workName);
+    const baseWork = normalizeTagQuery(baseParsed.workName);
+    if (
+      entryWork === baseWork
+      && normalizeTagQuery(qualifier) !== entryWork
+      && normalizeTagQuery(entryParsed.displayName) !== normalizeTagQuery(baseParsed.displayName)
+    ) {
+      attach(baseName, base, entry);
+    }
   }
+
   const index = new Map<string, readonly CharacterDictionaryEntry[]>();
   for (const family of families.values()) {
     for (const entry of family) index.set(normalizeTagQuery(entry.name), family);
