@@ -3614,7 +3614,33 @@ export const getValidatedSource = value => {  const source = String(value || '')
   return { type: 'remote', source: url.toString() };
 };
 
-const readLimitedResponse = async (response, limit = INPUT_LIMIT) => {
+const createTimeoutError = (message = 'The operation was aborted due to timeout') =>
+  Object.assign(new Error(message), { name: 'TimeoutError' });
+
+/**
+ * 仅对“等待首字节响应头”计时；一旦拿到响应头即撤掉首字节超时，
+ * 避免慢网下载大图过程中被总时长半路掐断。
+ */
+const fetchWithHeaderTimeout = async (fetchFn, url, options, { headerTimeoutMs, signal } = {}) => {
+  if (!headerTimeoutMs || headerTimeoutMs <= 0) {
+    return fetchFn(url, { ...options, ...(signal ? { signal } : {}) });
+  }
+  const headerController = new AbortController();
+  const timer = setTimeout(() => headerController.abort(createTimeoutError()), headerTimeoutMs);
+  const combinedSignal = signal ? AbortSignal.any([signal, headerController.signal]) : headerController.signal;
+  try {
+    return await fetchFn(url, { ...options, signal: combinedSignal });
+  } catch (error) {
+    if (headerController.signal.aborted && !signal?.aborted) {
+      throw createTimeoutError();
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+const readLimitedResponse = async (response, limit = INPUT_LIMIT, { signal, idleTimeoutMs = 20_000 } = {}) => {
   const declared = Number(response.headers.get('content-length') || 0);
   if (declared > limit) {
     await response.body?.cancel().catch(() => {});
@@ -3624,15 +3650,49 @@ const readLimitedResponse = async (response, limit = INPUT_LIMIT) => {
   if (!reader) return Buffer.alloc(0);
   const chunks = [];
   let size = 0;
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > limit) {
-      await reader.cancel();
-      throw Object.assign(new Error('Image is too large'), { status: 413 });
+  try {
+    while (true) {
+      signal?.throwIfAborted?.();
+      let timer = null;
+      let onAbort = null;
+      const readPromise = reader.read();
+      const { value, done } = await (idleTimeoutMs > 0 || signal
+        ? new Promise((resolve, reject) => {
+          let settled = false;
+          const finish = (fn, arg) => {
+            if (settled) return;
+            settled = true;
+            if (timer) clearTimeout(timer);
+            if (onAbort) signal?.removeEventListener('abort', onAbort);
+            fn(arg);
+          };
+          if (idleTimeoutMs > 0) {
+            timer = setTimeout(() => {
+              void reader.cancel().catch(() => {});
+              finish(reject, createTimeoutError('Response body stalled'));
+            }, idleTimeoutMs);
+          }
+          if (signal) {
+            onAbort = () => {
+              void reader.cancel().catch(() => {});
+              finish(reject, signal.reason ?? new DOMException('Aborted', 'AbortError'));
+            };
+            if (signal.aborted) { onAbort(); return; }
+            signal.addEventListener('abort', onAbort, { once: true });
+          }
+          readPromise.then(res => finish(resolve, res), err => finish(reject, err));
+        })
+        : readPromise);
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) {
+        await reader.cancel();
+        throw Object.assign(new Error('Image is too large'), { status: 413 });
+      }
+      chunks.push(Buffer.from(value));
     }
-    chunks.push(Buffer.from(value));
+  } finally {
+    reader.releaseLock?.();
   }
   return Buffer.concat(chunks, size);
 };
@@ -3741,7 +3801,7 @@ const CIRCUIT_BREAKER_FAILURE_STATUS = new Set([502, 503, 504]);
 export const createRemoteHostCircuitBreaker = ({
   failureThreshold = 5,
   cooldownMs = 15_000,
-  urlCooldownMs = 5 * 60_000,
+  urlCooldownMs = 60_000,
   maxUrlEntries = 512,
   now = () => Date.now(),
 } = {}) => {
@@ -3857,12 +3917,12 @@ const fetchRemoteBufferOnce = async (source, remoteFetch, curlFetch, signal) => 
       headers.referer = AITAG_REFERER;
       headers['user-agent'] = AITAG_BROWSER_HEADERS['user-agent'];
     }
-    const timeoutSignal = AbortSignal.timeout(host === PIXIV_IMAGE_HOST ? 90_000 : isAitagHost ? 10_000 : 20_000);
-    let response = await remoteFetch(url, {
+    const headerTimeoutMs = host === PIXIV_IMAGE_HOST ? 90_000 : isAitagHost ? 15_000 : 20_000;
+    const bodyIdleTimeoutMs = host === PIXIV_IMAGE_HOST ? 30_000 : 20_000;
+    let response = await fetchWithHeaderTimeout(remoteFetch, url, {
       redirect: 'manual',
-      signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
       headers,
-    });
+    }, { headerTimeoutMs, signal });
     // AITag 图床偶发拦截 Node TLS 指纹返回 403：回退 curl 浏览器指纹通道，正常 200 零开销。
     if (isAitagHost && response.status === 403 && typeof curlFetch === 'function') {
       try {
@@ -3887,7 +3947,10 @@ const fetchRemoteBufferOnce = async (source, remoteFetch, curlFetch, signal) => 
         retryAfter: response.headers.get('retry-after'),
       };
     }
-    const buffer = await readLimitedResponse(response, host === PIXIV_IMAGE_HOST ? IMPORTED_IMAGE_MAX_BYTES : INPUT_LIMIT);
+    const buffer = await readLimitedResponse(response, host === PIXIV_IMAGE_HOST ? IMPORTED_IMAGE_MAX_BYTES : INPUT_LIMIT, {
+      signal,
+      idleTimeoutMs: bodyIdleTimeoutMs,
+    });
     const mediaType = contentType.toLowerCase().split(';')[0].trim();
     const resolvedType = mediaType.startsWith('image/') ? mediaType : sniffImageMime(buffer);
     if (!resolvedType) throw new Error('Remote response is not an image');
@@ -3901,11 +3964,12 @@ export const requestRemoteBuffer = async (source, remoteFetch = fetch, options =
   const retryDelaysMs = Array.isArray(options.retryDelaysMs) ? options.retryDelaysMs : [300, 900];
   const signal = options.signal;
   const circuitBreaker = options.circuitBreaker || null;
+  const bypassCircuit = options.bypassCircuit === true;
   let initialHost = '';
   try { initialHost = new URL(source).hostname.toLowerCase(); } catch { /* 留待后续校验 */ }
 
   let lease = null;
-  if (circuitBreaker && initialHost) {
+  if (circuitBreaker && initialHost && !bypassCircuit) {
     lease = circuitBreaker.acquire(initialHost, source);
     if (!lease.allowed) {
       return {
@@ -3997,8 +4061,8 @@ const requestAitagWithCurl = async (target, targetType, signal) => {
     const { stdout } = await execFile(command, [
       '--silent',
       '--show-error',
-      '--connect-timeout', targetType === 'image' ? '8' : '10',
-      '--max-time', targetType === 'image' ? '12' : '20',
+      '--connect-timeout', targetType === 'image' ? '10' : '10',
+      '--max-time', targetType === 'image' ? '30' : '25',
       '--max-filesize', String(INPUT_LIMIT),
       '--proto', '=https',
       '--output', outputPath,
@@ -4007,7 +4071,7 @@ const requestAitagWithCurl = async (target, targetType, signal) => {
       '--header', `Referer: ${AITAG_BROWSER_HEADERS.referer}`,
       '--header', `User-Agent: ${AITAG_BROWSER_HEADERS['user-agent']}`,
       target.toString(),
-    ], { windowsHide: true, timeout: targetType === 'image' ? 15_000 : 25_000, maxBuffer: 64 * 1024, signal });
+    ], { windowsHide: true, timeout: targetType === 'image' ? 35_000 : 30_000, maxBuffer: 64 * 1024, signal });
     const [statusText, contentType = ''] = String(stdout).trim().split(/\r?\n/, 2);
     const status = Number(statusText);
     if (!Number.isInteger(status) || status < 100 || status > 599) throw new Error('AITag curl returned an invalid status');
@@ -4033,21 +4097,17 @@ export const fetchAitagRemoteResponse = async (target, targetType, remoteFetch, 
       ? AITAG_BROWSER_HEADERS.accept
       : 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
   };
-  const combineSignal = timeoutMs => {
-    const timeoutSignal = AbortSignal.timeout(timeoutMs);
-    return signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
-  };
 
   if (targetType === 'json') {
     try {
       return await curlFetch(target, targetType, signal);
     } catch (error) {
       if (signal?.aborted) throw error;
-      return remoteFetch(target, { redirect: 'manual', signal: combineSignal(20_000), headers });
+      return fetchWithHeaderTimeout(remoteFetch, target, { redirect: 'manual', headers }, { headerTimeoutMs: 20_000, signal });
     }
   }
 
-  const response = await remoteFetch(target, { redirect: 'manual', signal: combineSignal(10_000), headers });
+  const response = await fetchWithHeaderTimeout(remoteFetch, target, { redirect: 'manual', headers }, { headerTimeoutMs: 15_000, signal });
   if (response.status !== 403) return response;
   return curlFetch(target, targetType, signal);
 };
@@ -4085,7 +4145,7 @@ const handleAitagRemoteRequest = async (req, res, url, lanSecret, remoteFetch, c
     }
     const response = await fetchAitagRemoteResponse(target, targetType, remoteFetch, requestAitagWithCurl, controller.signal);
     const contentType = response.headers.get('content-type') || '';
-    const body = await readLimitedResponse(response);
+    const body = await readLimitedResponse(response, INPUT_LIMIT, { signal: controller.signal, idleTimeoutMs: 20_000 });
     if (isJsonApi && body.length > 16 * 1024 * 1024) return sendJson(res, 502, { error: 'AITag response is too large' });
     if (isJsonApi && !contentType.toLowerCase().includes('json')) return sendJson(res, 502, { error: 'AITag returned a non-JSON response' });
     if (isImage && !contentType.toLowerCase().startsWith('image/')) {
@@ -6015,6 +6075,7 @@ const serveDistFile = async (req, res, url) => {
       res.once?.('close', onClose);
       req.once?.('aborted', onAborted);
       try {
+        const bypassCircuit = Boolean(url.searchParams.get('retry') && url.searchParams.get('retry') !== '0');
         const loadOriginal = signal => validated.type === 'local'
           ? requestWorkerBuffer(validated.source, req, workerPort, signal)
           : validated.type === 'artist-sample' ? artistSamples.readImage(validated.source)
@@ -6030,7 +6091,7 @@ const serveDistFile = async (req, res, url) => {
               buffer: image.buffer,
               headers: { 'content-type': image.contentType },
             }))
-          : requestRemoteBuffer(validated.source, remoteFetch, { signal, circuitBreaker: remoteHostCircuitBreaker });
+          : requestRemoteBuffer(validated.source, remoteFetch, { signal, circuitBreaker: remoteHostCircuitBreaker, bypassCircuit });
 
         if (variant === 'original') {
           let isProxyRequiredOriginal = false;

@@ -1965,6 +1965,15 @@ test('requestRemoteBuffer 超时不重试，且两级熔断器支持单坏图跳
   assert.equal(skipped.status, 503);
   assert.equal(skipped.headers['x-nai-circuit'], 'url');
 
+  // 2.5) 手动重试（bypassCircuit: true）可绕过单图冷却直接重拉，成功后清零冷却
+  const manualRetry = await requestRemoteBuffer(
+    'https://ai-img.10118899.xyz/NAI/1/bad1_p0.webp',
+    async () => new Response(new Uint8Array([5, 6]), { status: 200, headers: { 'content-type': 'image/webp' } }),
+    { curlFetch: null, retryDelaysMs: [0, 0], circuitBreaker: breaker, bypassCircuit: true },
+  );
+  assert.equal(manualRetry.status, 200);
+  assert.equal(breaker.isOpen('ai-img.10118899.xyz', 'https://ai-img.10118899.xyz/NAI/1/bad1_p0.webp'), false);
+
   // 3) 同域名下另一张正常图片不受单图失败影响，且成功后清零整域连续失败计数
   const good = await requestRemoteBuffer(
     'https://ai-img.10118899.xyz/NAI/1/good_p0.webp',

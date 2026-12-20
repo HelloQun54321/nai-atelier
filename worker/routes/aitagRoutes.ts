@@ -491,7 +491,7 @@ async function fetchAitagImageToBucket(env: Env, image: any, options: { workId: 
     const localFetch = buildAitagImageFetch(remoteUrl, env);
     const response = await fetch(localFetch.url, {
       headers: localFetch.headers,
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(45_000),
     });
     // 本地网关对坏图（url 级冷却）或失联图床（host 级熔断）返回带 x-nai-circuit 头的 503：
     // 静默跳过，避免与上游普通 503 混淆，也不刷屏或拖慢后续任务。

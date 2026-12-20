@@ -96,6 +96,8 @@ interface SmartImageProps {
   retainWhileLoading?: boolean;
   /** 请求缩略图时附加 pin=1：网关将该图标记为固定保留，不参与 LRU 淘汰（封面图持久本地化）。 */
   pin?: boolean;
+  /** 外部手动重试计数（>0 时在 /api/media 上附带 retry 参数，绕过网关单图冷却立即重拉）。 */
+  retryAttempt?: number;
   className?: string;
   containerClassName?: string;
   onError?: () => void;
@@ -117,6 +119,7 @@ export const SmartImage: React.FC<SmartImageProps> = React.memo(({
   onError,
   onLoad,
   pin = false,
+  retryAttempt = 0,
 }) => {
   useLanguage();
   const viewActive = useContext(ImageActivityContext);
@@ -429,7 +432,11 @@ export const SmartImage: React.FC<SmartImageProps> = React.memo(({
     }
 
     const thumbnailUrl = buildMediaUrl(src, variant, previewTransform);
-    const displayUrl = pin && thumbnailUrl.startsWith('/api/media') ? `${thumbnailUrl}&pin=1` : thumbnailUrl;
+    const effectiveRetry = retryToken + retryAttempt;
+    let displayUrl = pin && thumbnailUrl.startsWith('/api/media') ? `${thumbnailUrl}&pin=1` : thumbnailUrl;
+    if (effectiveRetry > 0 && displayUrl.startsWith('/api/media')) {
+      displayUrl = `${displayUrl}&retry=${effectiveRetry}`;
+    }
     if (!isMobileViewport()) {
       showImage(displayUrl);
       return;
@@ -448,7 +455,7 @@ export const SmartImage: React.FC<SmartImageProps> = React.memo(({
       active = false;
       resource.release();
     };
-  }, [activated, viewActive, pin, src, useOriginal, variant, previewTransform, retryToken]);
+  }, [activated, viewActive, pin, src, useOriginal, variant, previewTransform, retryToken, retryAttempt]);
 
   useEffect(() => {
     if (!upgradeActivated || !upgradeTarget) {

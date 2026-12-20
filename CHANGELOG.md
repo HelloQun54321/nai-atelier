@@ -1,4 +1,5 @@
 ## 2026-12-20
+- v1.289.65 优化外部图床慢网容错与手动重试穿透（`scripts/media-gateway.mjs`、`worker/routes/aitagRoutes.ts`、`components/SmartImage.tsx`、`components/AitagGallery.tsx`）：将超时拆分为「首字节响应超时（AITag 15 秒 / 其他 20 秒 / Pixiv 90 秒）」与「下载中无字节空闲超时（20 秒）」，慢网下大图不再被总时长半路掐断；单图失败冷却缩短至 60 秒，点击卡片「重试」自动携带 `retry` 参数绕过网关冷却立即重拉。
 - v1.289.64 加固外部图床超时隔离与本地服务防崩兜底，避免 AITag 图床波动拖卡或拖断整站（`scripts/media-gateway.mjs`、`scripts/miniflare-worker.mjs`、`scripts/local-server.mjs`、`worker/routes/aitagRoutes.ts`）。
   - **超时止损与两级熔断**：`requestRemoteBuffer` 遇到 `TimeoutError` 立即返回不再重试，AITag 图床超时收紧至 10 秒并支持客户端断连中止；新增两级熔断（单坏图 URL 独立冷却 5 分钟 0ms 跳过且不误伤同域正常图片；同一图床主机连续失败 5 次进入 15 秒冷却、到期放行单探针自动恢复），避免慢图占满本地 HTTP/1.1 并发连接槽拖卡其他页面。
   - **Worker 协同与防崩兜底**：`aitagRoutes` 后台抓图补齐 15 秒超时，识别本地网关 `x-nai-circuit` 头区分单图跳过与整域熔断；直驱 Miniflare 的 `outboundService` 捕获出站网络/超时异常转 `502`/`504` 响应；`local-server.mjs` 新增进程级未捕获异常兜底（网络瞬断忽略不退，致命错误落盘 `.wrangler-logs/last-crash.log`）。

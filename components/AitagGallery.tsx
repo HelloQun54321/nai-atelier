@@ -297,6 +297,7 @@ const AitagPreviewImage: React.FC<{ work: AitagWorkSummary; detail?: AitagWorkDe
     <SmartImage
       key={retryKey}
       src={src}
+      retryAttempt={retryKey}
       retainWhileLoading
       alt=""
       className={`w-full h-full ${imageFit === 'contain' ? 'object-contain' : 'object-cover'}`}
