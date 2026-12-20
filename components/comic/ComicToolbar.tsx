@@ -26,7 +26,16 @@ import {
 } from '../../services/comic/comicGeometry';
 import type { ComicBook } from '../../services/comic/comicBookshelf';
 import type { ComicCustomTemplate } from '../../services/comic/comicCustomTemplates';
-import type { ComicPageDraft, ComicReadingDirection, ComicStudioPreferences, ComicV5ModelId } from '../../services/comic/comicTypes';
+import type { ComicFontCatalogState } from '../../services/comic/comicFonts';
+import type { ComicStoryboardAiConfig } from '../../services/promptAgent';
+import type {
+  ComicAiPagePlan,
+  ComicCreationMode,
+  ComicPageDraft,
+  ComicReadingDirection,
+  ComicStudioPreferences,
+  ComicV5ModelId,
+} from '../../services/comic/comicTypes';
 import {
   CloseButton,
   IconButton,
@@ -40,7 +49,7 @@ import { ImagePreviewPortal } from '../ImagePreviewPortal';
 import { SETTINGS_BTN_PRIMARY } from '../SettingsUI';
 import { AnchoredToolbarPopover, TOOLBAR_FIELD_CLASS } from '../ToolbarPopover';
 import { ComicPageThumbVisual } from './ComicPageStrip';
-import { ComicSettingsPopover } from './ComicSettingsPopover';
+import { ComicSettingsPopover, type ComicSettingsTab } from './ComicSettingsPopover';
 import {
   ComicTemplatePreview,
   getBuiltinTemplatePreviewPanels,
@@ -75,11 +84,28 @@ interface ComicToolbarProps {
   onToggleInspector: () => void;
   onExport: () => void;
   preferences?: ComicStudioPreferences;
+  lastGeneratedSeed?: number;
+  aiStoryboardConfig?: ComicStoryboardAiConfig | null;
+  togglingAiCreativeDirect?: boolean;
+  planningAiStoryboard?: boolean;
+  fontCatalog?: ComicFontCatalogState;
+  defaultFontId?: string | null;
+  downloadingFontId?: string | null;
   onUpdatePreferences?: (patch: Partial<ComicStudioPreferences>) => void;
   onApplyMarginsToPage?: (marginX: number, marginY: number) => void;
   onApplyGuttersToPage?: (gutterX: number, gutterY: number) => void;
   onApplyReadingDirection?: (direction: ComicReadingDirection, reorderNow: boolean) => void;
   onApplyDefaultStyleToPage?: (patch: { borderWidth?: number; borderColor?: string; backgroundColor?: string }) => void;
+  onChangeMode?: (mode: ComicCreationMode) => void;
+  onUpdateDraft?: (updater: (current: ComicPageDraft) => ComicPageDraft, commit?: boolean) => void;
+  onUpdateAiPage?: (updater: (aiPage: ComicAiPagePlan) => ComicAiPagePlan, commit?: boolean) => void;
+  onOpenAiConfigModal?: () => void;
+  onToggleAiCreativeDirect?: () => void;
+  onDownloadFont?: (id: string) => void;
+  onUploadCustomFont?: (fileOrFiles: File | File[]) => void;
+  onRenameCustomFont?: (id: string, name: string) => void;
+  onSetDefaultFont?: (fontId: string | null) => void;
+  onDeleteFont?: (id: string) => void;
 }
 
 const shortModelLabel = (model: ComicV5ModelId): string => {
@@ -117,16 +143,35 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
   onToggleInspector,
   onExport,
   preferences,
+  lastGeneratedSeed,
+  aiStoryboardConfig,
+  togglingAiCreativeDirect,
+  planningAiStoryboard,
+  fontCatalog,
+  defaultFontId,
+  downloadingFontId,
   onUpdatePreferences,
   onApplyMarginsToPage,
   onApplyGuttersToPage,
   onApplyReadingDirection,
   onApplyDefaultStyleToPage,
+  onChangeMode,
+  onUpdateDraft,
+  onUpdateAiPage,
+  onOpenAiConfigModal,
+  onToggleAiCreativeDirect,
+  onDownloadFont,
+  onUploadCustomFont,
+  onRenameCustomFont,
+  onSetDefaultFont,
+  onDeleteFont,
 }) => {
   useLanguage();
   const [breadcrumbOpen, setBreadcrumbOpen] = useState(false);
   const [pageMenuOpen, setPageMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<ComicSettingsTab>('layout');
+  const [settingsAnchorTarget, setSettingsAnchorTarget] = useState<'gear' | 'status'>('gear');
   const [customW, setCustomW] = useState(String(draft.width));
   const [customH, setCustomH] = useState(String(draft.height));
   const [newTemplateName, setNewTemplateName] = useState('');
@@ -136,6 +181,24 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
   const breadcrumbBtnRef = useRef<HTMLButtonElement>(null);
   const pageMenuBtnRef = useRef<HTMLSpanElement>(null);
   const settingsBtnRef = useRef<HTMLSpanElement>(null);
+  const statusSettingsBtnRef = useRef<HTMLSpanElement>(null);
+  const hasSettingsHandler = Boolean(
+    preferences
+    && onUpdatePreferences
+    && onApplyMarginsToPage
+    && onApplyGuttersToPage
+    && onApplyReadingDirection
+    && onApplyDefaultStyleToPage,
+  );
+  const openSettingsAt = (tab: ComicSettingsTab, target: 'gear' | 'status') => {
+    if (settingsOpen && settingsTab === tab && settingsAnchorTarget === target) {
+      setSettingsOpen(false);
+      return;
+    }
+    setSettingsTab(tab);
+    setSettingsAnchorTarget(target);
+    setSettingsOpen(true);
+  };
   const isSpreadPaper = draft.paperPresetId === 'manga-spread';
   const pages = book?.pages || [];
 
@@ -202,6 +265,28 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
           <ChevronDown className="h-3.5 w-3.5 flex-none text-gray-400" aria-hidden="true" />
         </button>
 
+        {hasSettingsHandler && (
+          <span ref={statusSettingsBtnRef} className="hidden flex-none sm:inline-flex">
+            <ToolbarButton
+              tone="neutral"
+              aria-label={t('生成与模式设置')}
+              aria-haspopup="dialog"
+              aria-expanded={settingsOpen && settingsTab === 'generation'}
+              onClick={() => openSettingsAt('generation', 'status')}
+              className={`text-xs font-medium ${settingsOpen && settingsTab === 'generation' && settingsAnchorTarget === 'status' ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : ''}`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 text-gray-400" aria-hidden="true" />
+              <span className="font-semibold text-gray-700 dark:text-gray-200">
+                {draft.creationMode === 'ai-page' ? t('AI 整页') : t('逐格')}
+              </span>
+              <span className="text-gray-300 dark:text-gray-600" aria-hidden="true">·</span>
+              <span className="font-semibold text-gray-700 dark:text-gray-200">{shortModelLabel(draft.v5Model)}</span>
+              <span className="text-gray-300 dark:text-gray-600" aria-hidden="true">·</span>
+              <span className="text-gray-600 dark:text-gray-300">{draft.colorMode === 'monochrome' ? t('黑白') : t('全彩')}</span>
+            </ToolbarButton>
+          </span>
+        )}
+
         <span ref={pageMenuBtnRef} className="hidden flex-none sm:inline-flex">
           <ToolbarButton
             tone="neutral"
@@ -211,12 +296,8 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
             onClick={() => setPageMenuOpen(open => !open)}
             className="text-xs font-medium"
           >
-            <SlidersHorizontal className="h-4 w-4 text-gray-400" aria-hidden="true" />
-            <span className="font-semibold text-gray-700 dark:text-gray-200">{shortModelLabel(draft.v5Model)}</span>
-            <span className="text-gray-300 dark:text-gray-600" aria-hidden="true">·</span>
-            <span className="text-gray-600 dark:text-gray-300">{draft.colorMode === 'monochrome' ? t('黑白') : t('全彩')}</span>
-            <span className="hidden text-gray-300 dark:text-gray-600 lg:inline" aria-hidden="true">·</span>
-            <span className="hidden tabular-nums text-gray-400 lg:inline">{draft.width}×{draft.height}</span>
+            <LayoutTemplate className="h-3.5 w-3.5 text-gray-400" aria-hidden="true" />
+            <span className="tabular-nums text-gray-600 dark:text-gray-300">{draft.width}×{draft.height}</span>
           </ToolbarButton>
         </span>
       </div>
@@ -240,14 +321,14 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
           {exporting ? <InlineSpinner /> : <Download />}
           <span className="hidden sm:inline">{exporting ? t('导出中…') : t('导出')}</span>
         </ToolbarButton>
-        {preferences && onUpdatePreferences && onApplyMarginsToPage && onApplyGuttersToPage && onApplyReadingDirection && onApplyDefaultStyleToPage && (
+        {hasSettingsHandler && (
           <span ref={settingsBtnRef} className="inline-flex flex-none">
             <IconButton
               tone="ghost"
               label={t('漫画工坊设置')}
               aria-haspopup="dialog"
-              aria-expanded={settingsOpen}
-              onClick={() => setSettingsOpen(open => !open)}
+              aria-expanded={settingsOpen && settingsAnchorTarget === 'gear'}
+              onClick={() => openSettingsAt('layout', 'gear')}
               className={settingsOpen ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : ''}
             >
               <Settings2 />
@@ -270,14 +351,32 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
       {/* 右上角漫画工坊低频设置弹层 */}
       {settingsOpen && preferences && onUpdatePreferences && onApplyMarginsToPage && onApplyGuttersToPage && onApplyReadingDirection && onApplyDefaultStyleToPage && (
         <ComicSettingsPopover
-          anchorRef={settingsBtnRef}
+          anchorRef={settingsAnchorTarget === 'status' ? statusSettingsBtnRef : settingsBtnRef}
+          initialTab={settingsTab}
           draft={draft}
           preferences={preferences}
+          lastGeneratedSeed={lastGeneratedSeed}
+          aiStoryboardConfig={aiStoryboardConfig}
+          togglingAiCreativeDirect={togglingAiCreativeDirect}
+          planningAiStoryboard={planningAiStoryboard}
+          fontCatalog={fontCatalog}
+          defaultFontId={defaultFontId}
+          downloadingFontId={downloadingFontId}
           onUpdatePreferences={onUpdatePreferences}
           onApplyMarginsToPage={onApplyMarginsToPage}
           onApplyGuttersToPage={onApplyGuttersToPage}
           onApplyReadingDirection={onApplyReadingDirection}
           onApplyDefaultStyleToPage={onApplyDefaultStyleToPage}
+          onChangeMode={onChangeMode}
+          onUpdateDraft={onUpdateDraft}
+          onUpdateAiPage={onUpdateAiPage}
+          onOpenAiConfigModal={onOpenAiConfigModal}
+          onToggleAiCreativeDirect={onToggleAiCreativeDirect}
+          onDownloadFont={onDownloadFont}
+          onUploadCustomFont={onUploadCustomFont}
+          onRenameCustomFont={onRenameCustomFont}
+          onSetDefaultFont={onSetDefaultFont}
+          onDeleteFont={onDeleteFont}
           onClose={() => setSettingsOpen(false)}
         />
       )}

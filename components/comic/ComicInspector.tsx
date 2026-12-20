@@ -293,51 +293,36 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {/* 上下文条（规格 §1.3：仅分镜步骤显示，左格子切换 + 右逐格/整页） */}
-        {activeTab === 'panel' && (
+        {/* 上下文条：仅逐格分镜模式显示，整行专供格号切换 */}
+        {activeTab === 'panel' && draft.creationMode === 'manual' && (
           <div className="flex h-11 flex-none items-center gap-1 border-b border-gray-200/70 px-3 dark:border-gray-800/70">
-            {draft.creationMode === 'manual' && (
-              <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                {draft.panels.map((panel, index) => {
-                  const isActive = activePanel?.id === panel.id;
-                  const hasImg = Boolean(panel.image?.url);
-                  return (
-                    <button
-                      key={panel.id}
-                      type="button"
-                      aria-label={t('切换到第 {0} 格', [index + 1])}
-                      aria-pressed={isActive}
-                      onClick={() => onSelect({ kind: 'panel', id: panel.id })}
-                      className={`relative inline-flex h-7 min-w-7 flex-none items-center justify-center rounded-lg px-1.5 text-xs font-semibold tabular-nums transition-colors ${
-                        isActive
-                          ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60'
-                          : 'text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200'
-                      }`}
-                    >
-                      <span>{index + 1}</span>
-                      {hasImg && (
-                        <span aria-hidden="true" className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                      )}
-                    </button>
-                  );
-                })}
-                <ComicMiniIconButton label={t('新增分镜格')} onClick={onQuickAddPanel}>
-                  <Plus />
-                </ComicMiniIconButton>
-              </div>
-            )}
-            <div className="ml-auto flex-none">
-              <SegmentedControl<ComicCreationMode>
-                mode="buttons"
-                size="sm"
-                ariaLabel={t('创作模式')}
-                value={draft.creationMode}
-                onChange={onChangeMode}
-                options={[
-                  { value: 'manual', label: t('逐格') },
-                  { value: 'ai-page', label: t('AI 整页'), title: t('AI 整页锚点一图成型（含自动双区拼合）') },
-                ]}
-              />
+            <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {draft.panels.map((panel, index) => {
+                const isActive = activePanel?.id === panel.id;
+                const hasImg = Boolean(panel.image?.url);
+                return (
+                  <button
+                    key={panel.id}
+                    type="button"
+                    aria-label={t('切换到第 {0} 格', [index + 1])}
+                    aria-pressed={isActive}
+                    onClick={() => onSelect({ kind: 'panel', id: panel.id })}
+                    className={`relative inline-flex h-7 min-w-7 flex-none items-center justify-center rounded-lg px-1.5 text-xs font-semibold tabular-nums transition-colors ${
+                      isActive
+                        ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60'
+                        : 'text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200'
+                    }`}
+                  >
+                    <span>{index + 1}</span>
+                    {hasImg && (
+                      <span aria-hidden="true" className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                    )}
+                  </button>
+                );
+              })}
+              <ComicMiniIconButton label={t('新增分镜格')} onClick={onQuickAddPanel}>
+                <Plus />
+              </ComicMiniIconButton>
             </div>
           </div>
         )}

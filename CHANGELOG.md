@@ -1,4 +1,8 @@
 ## 2026-12-20
+- v1.289.72 精简漫画工坊右栏「画风 / 分镜 / 嵌字」三大主面板，并将低频项收纳进右上角「漫画工坊设置」三栏浮层（`components/comic/ComicSettingsPopover.tsx`、`ComicToolbar.tsx`、`ComicInspector.tsx`、`ComicInspectorStyleTab.tsx`、`ComicInspectorManualPanelTab.tsx`、`ComicInspectorAiPageTab.tsx`、`ComicInspectorLayersTab.tsx`、`ComicInspectorFontLibrary.tsx`、`ComicStudio.tsx`）：
+  - **顶栏状态条职责分离**：将原「画幅与模板」按钮拆分为可点击的 `逐格 · V5 High · 全彩` 状态按钮（点击直达设置框「生成」栏）与独立的 `832×1216` 画幅模板按钮。
+  - **设置浮层三栏化**：在保留右上角 384px 贴边设置框（不遮挡画布实时预览）的前提下拆为 **版式 / 生成 / 字体** 三栏；「生成」栏常显创作模式、V5 模型档位、色彩模式与对白策略，并将 `高级生图参数`（Seed/步数/CFG/采样器/调度/重缩放）与 `AI 整页设置`（AI 编排模型/破限、锁框、白底/黑底回忆杀、光照词、草图/拟声词引导）默认折叠；「字体」栏内嵌开源字体库管理并改用轻量中性描边下载按钮。
+  - **三大主面板瘦身**：「画风」仅留风格串与全页正/负面词；「分镜」逐格模式移除模式双切换使格号条独享整行，单格 `画格样式`（旋转/边框/边框色/底色）收进当前格右上角 `⋮` 菜单（加宽至 264px）；AI 整页模式移除 AI 模型条与底层策略，仅在有双区或破格前景时显示「区域与前景」；「嵌字」移出字体库管理，保留可直插画布的默认折叠素材库。
 - v1.289.71 漫画工坊新增右上角低频设置浮层，并全面重构智能画格、正交切格与页边距边界锁（`services/comic/comicPreferences.ts`、`comicTypes.ts`、`comicGeometry.ts`、`comicSnapping.ts`、`comicStorage.ts`、`comicExporter.ts`、`components/comic/ComicSettingsPopover.tsx`、`ComicToolbar.tsx`、`ComicToolOptionsBar.tsx`、`ComicToolRail.tsx`、`ComicCanvas.tsx`、`ComicStudio.tsx`）：
   - **右上角「漫画工坊设置」**：新增页边距（左右/上下默认联动可拆分，实时重排非出血格）、格间距（横缝/竖缝默认联动可拆分）、阅读方向（默认日漫从右到左 RTL，可切从左到右并一键重排格号）、默认框线粗细/颜色与白黑底色、新建页初始骨架（经典四格 / 满框底格 / 空白画布）与画幅、智能辅助开关、默认气泡文字方向及 `1×/2×` PNG/WebP 导出偏好，本地持久化自动记住。
   - **智能画格、切格与边界约束**：画布新增可开关的页边距安全框虚线辅助线，普通格拖移/缩放/画新格默认硬约束在页边距内（出血格与叠框豁免）；矩形格拖四角默认保持规整矩形缩放且隐藏易误触的顶部旋转把手（自由变形收进设置开关）；拖共享格缝自动联动推拉相邻格保持等宽不重叠；「切格」默认正交直切并自动磁吸 `1/2` / `1/3` / `2/3` 等分线与兄弟格缝、按横竖方向套用对应格缝，底部工具选项条新增「正交直切 / 自由斜切」（按住 `Alt` 临时斜切）与「横2 / 竖2 / 横3」一键等分；「加格」自动避让相邻格缝且支持单击空白区一键填白。

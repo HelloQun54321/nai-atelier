@@ -5093,11 +5093,28 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           onToggleInspector={() => setInspectorOpen(open => !open)}
           onExport={() => void handleExport()}
           preferences={comicPrefs}
+          lastGeneratedSeed={lastGeneratedSeed}
+          aiStoryboardConfig={aiStoryboardConfig}
+          togglingAiCreativeDirect={togglingAiCreativeDirect}
+          planningAiStoryboard={planningAiStoryboard}
+          fontCatalog={fontCatalog}
+          defaultFontId={defaultFontId}
+          downloadingFontId={downloadingFontId}
           onUpdatePreferences={handleUpdateComicPreferences}
           onApplyMarginsToPage={handleApplyMarginsToPage}
           onApplyGuttersToPage={handleApplyGuttersToPage}
           onApplyReadingDirection={handleApplyReadingDirection}
           onApplyDefaultStyleToPage={handleApplyDefaultStyleToPage}
+          onChangeMode={handleChangeCreationMode}
+          onUpdateDraft={applyDraftChange}
+          onUpdateAiPage={handleUpdateAiPage}
+          onOpenAiConfigModal={() => setAiConfigModalOpen(true)}
+          onToggleAiCreativeDirect={() => void handleToggleAiCreativeDirect()}
+          onDownloadFont={id => void handleDownloadFont(id)}
+          onUploadCustomFont={files => void handleUploadCustomFont(files)}
+          onRenameCustomFont={(id, name) => void handleRenameCustomFont(id, name)}
+          onSetDefaultFont={handleSetDefaultFont}
+          onDeleteFont={id => void handleDeleteFont(id)}
         />
 
         {bookConflict?.bookId === activeBookId && (

@@ -7,9 +7,6 @@ import {
   Plus,
   RotateCcw,
   Search,
-  ShieldAlert,
-  ShieldOff,
-  SlidersHorizontal,
   Sparkles,
   Trash2,
   UserPlus,
@@ -18,7 +15,7 @@ import {
 } from 'lucide-react';
 import type { PromptChain } from '../../types';
 import { t } from '../../services/i18n';
-import { displayModelName, type ComicStoryboardAiConfig } from '../../services/promptAgent';
+import type { ComicStoryboardAiConfig } from '../../services/promptAgent';
 import { formatGenerationCostLabel } from '../../services/anlasBudget';
 import { searchCharacterDictionary, type CharacterDictionaryEntry } from '../../services/tagDictionary';
 import { clampAnchorCoord } from '../../services/comic/comicGeometry';
@@ -53,7 +50,6 @@ import {
   ComicInspectorSection,
   ComicMiniIconButton,
   ComicPromptField,
-  GutterStylePreviewIcon,
   POSITIVE_LIBRARY_FIELD,
 } from './ComicInspectorShared';
 
@@ -409,70 +405,6 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
             );
           })()}
 
-          {/* 漫画 AI 编排模型与破限快捷条 */}
-          {(() => {
-            const resolved = aiStoryboardConfig?.resolved;
-            const sourceBadge = resolved?.source === 'custom'
-              ? t('独立')
-              : resolved?.source === 'saved'
-                ? t('已保存')
-                : t('助手');
-            const modelTitle = resolved?.configured
-              ? displayModelName(resolved.model)
-              : resolved
-                ? t('未配置 AI 模型')
-                : t('默认跟随助手');
-            const unconfigured = Boolean(resolved && !resolved.configured);
-            const creativeOn = resolved?.creativeDirectEffective === true;
-            return (
-              <div
-                className={`flex items-center gap-1.5 rounded-xl border px-2 py-1.5 text-meta ${unconfigured ? 'border-amber-300/90 bg-amber-50/70 dark:border-amber-800/80 dark:bg-amber-950/30' : 'border-gray-200 bg-gray-50/60 dark:border-gray-800 dark:bg-gray-950/30'}`}
-              >
-                <button
-                  type="button"
-                  onClick={onOpenAiConfigModal}
-                  title={resolved?.configured ? `${resolved.providerName || resolved.provider} · ${resolved.model}` : t('配置漫画 AI 编排模型')}
-                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left transition-colors hover:text-indigo-600 dark:hover:text-indigo-300"
-                >
-                  <span className={`shrink-0 rounded px-1.5 py-0.5 text-micro font-semibold ${unconfigured ? 'bg-amber-200/80 text-amber-900 dark:bg-amber-900/70 dark:text-amber-200' : 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60'}`}>
-                    {sourceBadge}
-                  </span>
-                  <span className={`min-w-0 truncate font-medium ${unconfigured ? 'text-amber-800 dark:text-amber-200' : 'text-gray-700 dark:text-gray-200'}`}>
-                    {modelTitle}
-                  </span>
-                </button>
-                {resolved?.configured && (
-                  <button
-                    type="button"
-                    data-appearance="control"
-                    data-tone="neutral"
-                    disabled={togglingAiCreativeDirect || planningAiStoryboard}
-                    aria-pressed={creativeOn}
-                    aria-label={creativeOn ? t('当前模型已开启破限，点击关闭') : t('当前模型已关闭破限，点击开启')}
-                    title={creativeOn ? t('破限已开 · 点击为当前模型关闭') : t('破限已关 · 点击为当前模型开启')}
-                    onClick={onToggleAiCreativeDirect}
-                    className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border px-2 text-micro font-semibold transition-colors disabled:opacity-50 ${creativeOn ? 'border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:border-amber-700/80 dark:bg-amber-950/60 dark:text-amber-200' : 'border-gray-200 bg-white text-gray-500 hover:border-gray-300 hover:text-gray-700 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-400'}`}
-                  >
-                    {togglingAiCreativeDirect ? (
-                      <InlineSpinner className="!text-current" />
-                    ) : creativeOn ? (
-                      <ShieldAlert className="h-3 w-3" />
-                    ) : (
-                      <ShieldOff className="h-3 w-3" />
-                    )}
-                    <span>{creativeOn ? t('破限开') : t('破限关')}</span>
-                  </button>
-                )}
-                <ComicMiniIconButton
-                  label={t('配置漫画 AI 模型')}
-                  onClick={onOpenAiConfigModal}
-                >
-                  <SlidersHorizontal className="h-3.5 w-3.5" />
-                </ComicMiniIconButton>
-              </div>
-            );
-          })()}
-
           <ToolbarButton
             disabled={planningAiStoryboard || !aiPage.storyPrompt.trim()}
             onClick={onPlanAiStoryboard}
@@ -812,167 +744,85 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
           )}
         </ComicInspectorSection>
 
-        {/* 4. 默认折叠「更多选项」 */}
-        <ComicInspectorSection
-          title={t('更多选项')}
-          meta={`${lockMode === 'txt2img' ? t('不锁框') : t('锁框')}${isFlashback ? ` · ${t('黑底')}` : ''}`}
-          collapsible
-          defaultCollapsed
-        >
-          <label className="flex cursor-pointer items-center gap-1.5 text-meta font-semibold text-gray-800 dark:text-gray-100">
-            <input
-              type="checkbox"
-              checked={lockMode !== 'txt2img'}
-              onChange={e => onUpdateAiPage(cur => ({
-                ...cur,
-                layoutLockMode: e.target.checked ? 'infill' : 'txt2img',
-              }), true)}
-              className="rounded accent-indigo-600"
-            />
-            <span>{t('严格按画布框线出图')}</span>
-          </label>
-
-          {isLocked && (
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                data-appearance="control"
-                data-tone="neutral"
-                data-active={!isFlashback || undefined}
-                aria-pressed={!isFlashback}
-                onClick={() => onUpdateAiPage(cur => ({ ...cur, gutterStyle: 'white' }), true)}
-                className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-left text-meta font-medium transition-colors ${!isFlashback ? 'border-indigo-200 bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-300'}`}
-              >
-                <GutterStylePreviewIcon />
-                <span className="truncate">{t('白底常规')}</span>
-              </button>
-              <button
-                type="button"
-                data-appearance="control"
-                data-tone="neutral"
-                data-active={isFlashback || undefined}
-                aria-pressed={isFlashback}
-                onClick={() => onUpdateAiPage(cur => ({ ...cur, gutterStyle: 'black-flashback' }), true)}
-                className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-left text-meta font-medium transition-colors ${isFlashback ? 'border-indigo-500 bg-gray-900 text-white' : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-300'}`}
-              >
-                <GutterStylePreviewIcon flashback />
-                <span className="truncate">{t('黑底回忆杀')}</span>
-              </button>
-            </div>
-          )}
-
-          <label className="block">
-            <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>
-              {t('全页统一环境光照词')}
-            </span>
-            <input
-              type="text"
-              aria-label={t('全页统一环境光照词')}
-              value={aiPage.sceneAtmosphere || ''}
-              onChange={e => onUpdateAiPage(cur => ({ ...cur, sceneAtmosphere: e.target.value }), false)}
-              placeholder="e.g. warm afternoon library sunlight, soft shadows"
-              className={`${SETTINGS_INPUT_CLASS} h-8 px-2 text-meta`}
-            />
-          </label>
-
-          {isLocked && (hasSketchStrokes || draft.texts.length > 0) && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-gray-600 dark:text-gray-300">
-              {hasSketchStrokes && (
-                <label className="inline-flex cursor-pointer items-center gap-1">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(aiPage.projectSketchLayer)}
-                    onChange={e => onUpdateAiPage(cur => ({ ...cur, projectSketchLayer: e.target.checked }), true)}
-                    className="rounded accent-indigo-600"
-                  />
-                  <span>{t('手绘草图引导')}</span>
-                </label>
-              )}
-              {draft.texts.length > 0 && (
-                <label className="inline-flex cursor-pointer items-center gap-1">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(aiPage.projectSfxText)}
-                    onChange={e => onUpdateAiPage(cur => ({ ...cur, projectSfxText: e.target.checked }), true)}
-                    className="rounded accent-indigo-600"
-                  />
-                  <span>{t('拟声词融画')}</span>
-                </label>
-              )}
-            </div>
-          )}
-
-          {aiZonePlan.zones.length === 2 && (
-            <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-gray-200 bg-gray-50/60 p-2 text-meta dark:border-gray-800 dark:bg-gray-950/30">
-              <span className="font-semibold text-gray-600 dark:text-gray-300">{t('单区精修')}</span>
-              <button
-                type="button"
-                data-appearance="control"
-                data-tone="neutral"
-                disabled={anyGenerating || aiZonePlan.zones[0].guardLevel === 'hard-exceeded'}
-                onClick={() => onGenerateAiZone(0)}
-                className="inline-flex h-7 items-center gap-1 rounded-lg border border-gray-200 bg-white px-2 font-medium text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-40 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-200"
-              >
-                {aiPage.zoneImages?.['0']?.url && <Check className="h-3 w-3 text-emerald-500" />}
-                <span>{aiPage.zoneImages?.['0']?.url ? t('重画区 1') : t('仅画区 1')}</span>
-              </button>
-              <button
-                type="button"
-                data-appearance="control"
-                data-tone="neutral"
-                disabled={anyGenerating || aiZonePlan.zones[1].guardLevel === 'hard-exceeded'}
-                onClick={() => onGenerateAiZone(1)}
-                className="inline-flex h-7 items-center gap-1 rounded-lg border border-gray-200 bg-white px-2 font-medium text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-40 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-200"
-              >
-                {aiPage.zoneImages?.['1']?.url && <Check className="h-3 w-3 text-emerald-500" />}
-                <span>{aiPage.zoneImages?.['1']?.url ? t('重画区 2') : t('仅画区 2')}</span>
-              </button>
-              {aiPage.zoneImages?.['0']?.url && aiPage.zoneImages?.['1']?.url && (
+        {/* 4. 仅在存在双区精修或破格前景块时显示 */}
+        {(aiZonePlan.zones.length === 2 || (isLocked && breakouts.length > 0)) && (
+          <ComicInspectorSection
+            title={t('区域与前景')}
+            collapsible
+            defaultCollapsed
+          >
+            {aiZonePlan.zones.length === 2 && (
+              <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-gray-200 bg-gray-50/60 p-2 text-meta dark:border-gray-800 dark:bg-gray-950/30">
+                <span className="font-semibold text-gray-600 dark:text-gray-300">{t('单区精修')}</span>
                 <button
                   type="button"
                   data-appearance="control"
                   data-tone="neutral"
-                  data-active="true"
-                  disabled={anyGenerating}
-                  onClick={onRestitchAiZones}
-                  className="ml-auto h-7 rounded-lg bg-indigo-50 px-2 font-semibold text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-100 disabled:opacity-40 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60"
+                  disabled={anyGenerating || aiZonePlan.zones[0].guardLevel === 'hard-exceeded'}
+                  onClick={() => onGenerateAiZone(0)}
+                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-gray-200 bg-white px-2 font-medium text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-40 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-200"
                 >
-                  {t('重新拼合')}
+                  {aiPage.zoneImages?.['0']?.url && <Check className="h-3 w-3 text-emerald-500" />}
+                  <span>{aiPage.zoneImages?.['0']?.url ? t('重画区 1') : t('仅画区 1')}</span>
                 </button>
-              )}
-            </div>
-          )}
-
-          {isLocked && breakouts.length > 0 && (
-            <div className="space-y-1">
-              {breakouts.map((bz, idx) => (
-                <div
-                  key={bz.id}
-                  onClick={() => onSelect({ kind: 'breakout-zone', id: bz.id })}
-                  className="group flex h-9 items-center justify-between gap-2 rounded-lg px-2 text-sm hover:bg-gray-50 dark:hover:bg-gray-800/50"
+                <button
+                  type="button"
+                  data-appearance="control"
+                  data-tone="neutral"
+                  disabled={anyGenerating || aiZonePlan.zones[1].guardLevel === 'hard-exceeded'}
+                  onClick={() => onGenerateAiZone(1)}
+                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-gray-200 bg-white px-2 font-medium text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-40 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-200"
                 >
-                  <span className="truncate font-medium text-gray-700 dark:text-gray-200">
-                    {bz.label || `${t('破格前景')} ${idx + 1}`}
-                  </span>
-                  <ComicMiniIconButton
-                    label={t('删除破格前景块')}
-                    danger
-                    onClick={e => {
-                      e.stopPropagation();
-                      onUpdateAiPage(cur => ({
-                        ...cur,
-                        breakoutZones: (cur.breakoutZones || []).filter(item => item.id !== bz.id),
-                      }), true);
-                    }}
-                    className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                  {aiPage.zoneImages?.['1']?.url && <Check className="h-3 w-3 text-emerald-500" />}
+                  <span>{aiPage.zoneImages?.['1']?.url ? t('重画区 2') : t('仅画区 2')}</span>
+                </button>
+                {aiPage.zoneImages?.['0']?.url && aiPage.zoneImages?.['1']?.url && (
+                  <button
+                    type="button"
+                    data-appearance="control"
+                    data-tone="neutral"
+                    data-active="true"
+                    disabled={anyGenerating}
+                    onClick={onRestitchAiZones}
+                    className="ml-auto h-7 rounded-lg bg-indigo-50 px-2 font-semibold text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-100 disabled:opacity-40 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </ComicMiniIconButton>
-                </div>
-              ))}
-            </div>
-          )}
-        </ComicInspectorSection>
+                    {t('重新拼合')}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {isLocked && breakouts.length > 0 && (
+              <div className="space-y-1">
+                {breakouts.map((bz, idx) => (
+                  <div
+                    key={bz.id}
+                    onClick={() => onSelect({ kind: 'breakout-zone', id: bz.id })}
+                    className="group flex h-9 items-center justify-between gap-2 rounded-lg px-2 text-sm hover:bg-gray-50 dark:hover:bg-gray-800/50"
+                  >
+                    <span className="truncate font-medium text-gray-700 dark:text-gray-200">
+                      {bz.label || `${t('破格前景')} ${idx + 1}`}
+                    </span>
+                    <ComicMiniIconButton
+                      label={t('删除破格前景块')}
+                      danger
+                      onClick={e => {
+                        e.stopPropagation();
+                        onUpdateAiPage(cur => ({
+                          ...cur,
+                          breakoutZones: (cur.breakoutZones || []).filter(item => item.id !== bz.id),
+                        }), true);
+                      }}
+                      className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </ComicMiniIconButton>
+                  </div>
+                ))}
+              </div>
+            )}
+          </ComicInspectorSection>
+        )}
 
         {/* 5. 成图精修区 */}
         {aiPage.generatedPageImage?.url && (

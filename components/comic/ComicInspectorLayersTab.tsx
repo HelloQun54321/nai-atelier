@@ -52,7 +52,6 @@ import {
   STICKER_KINDS,
 } from './ComicInspectorShared';
 import { ComicInspectorAssetLibrary, type ComicCustomAssetMetadataPatch } from './ComicInspectorAssetLibrary';
-import { ComicInspectorFontLibrary } from './ComicInspectorFontLibrary';
 
 interface ComicInspectorLayersTabProps {
   draft: ComicPageDraft;
@@ -1140,7 +1139,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
         </ComicInspectorSection>
       )}
 
-      {/* 4. 默认折叠：素材库与字体库 */}
+      {/* 4. 默认折叠：素材库（字体库管理已迁入右上角「漫画工坊设置 → 字体」） */}
       <ComicInspectorAssetLibrary
         customAssets={customAssets}
         selectedBubble={selectedBubble}
@@ -1149,21 +1148,6 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
         onRenameCustomAsset={onRenameCustomAsset}
         onUpdateCustomAsset={onUpdateCustomAsset}
         onDeleteCustomAsset={onDeleteCustomAsset}
-      />
-
-      <ComicInspectorFontLibrary
-        fontCatalog={fontCatalog}
-        defaultFontId={defaultFontId}
-        downloadingFontId={downloadingFontId}
-        selectedBubble={selectedBubble}
-        selectedText={selectedText}
-        onTriggerFontUpload={() => fontFileInputRef.current?.click()}
-        onDownloadFont={onDownloadFont}
-        onRenameCustomFont={onRenameCustomFont}
-        onSetDefaultFont={onSetDefaultFont}
-        onDeleteFont={onDeleteFont}
-        onUpdateBubble={onUpdateBubble}
-        onUpdateText={onUpdateText}
       />
     </div>
   );

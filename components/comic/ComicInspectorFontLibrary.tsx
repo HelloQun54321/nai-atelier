@@ -5,7 +5,7 @@ import { resolveComicFont } from '../../services/comic/comicArtwork';
 import type { ComicFontCatalogState } from '../../services/comic/comicFonts';
 import type { ComicBubbleItem, ComicTextItem } from '../../services/comic/comicTypes';
 import { InlineSpinner } from '../DesignSystem';
-import { SETTINGS_BTN_PRIMARY, SETTINGS_INPUT_CLASS } from '../SettingsUI';
+import { SETTINGS_BTN_NEUTRAL, SETTINGS_INPUT_CLASS } from '../SettingsUI';
 import {
   COMIC_FIELD_LABEL_CLASS,
   ComicInspectorSection,
@@ -18,22 +18,24 @@ interface ComicInspectorFontLibraryProps {
   downloadingFontId: string | null;
   selectedBubble?: ComicBubbleItem;
   selectedText?: ComicTextItem;
+  embedded?: boolean;
   onTriggerFontUpload: () => void;
   onDownloadFont: (id: string) => void;
   onRenameCustomFont?: (id: string, name: string) => void;
   onSetDefaultFont?: (fontId: string | null) => void;
   onDeleteFont: (id: string) => void;
-  onUpdateBubble: (id: string, updater: (item: ComicBubbleItem) => ComicBubbleItem, commit?: boolean) => void;
-  onUpdateText: (id: string, updater: (item: ComicTextItem) => ComicTextItem, commit?: boolean) => void;
+  onUpdateBubble?: (id: string, updater: (item: ComicBubbleItem) => ComicBubbleItem, commit?: boolean) => void;
+  onUpdateText?: (id: string, updater: (item: ComicTextItem) => ComicTextItem, commit?: boolean) => void;
 }
 
-/** 漫画工作台步骤 3：开源漫画字体与本机导入字体管理区。 */
+/** 漫画工作台：开源漫画字体与本机导入字体管理区。 */
 export const ComicInspectorFontLibrary: React.FC<ComicInspectorFontLibraryProps> = ({
   fontCatalog,
   defaultFontId = null,
   downloadingFontId,
   selectedBubble,
   selectedText,
+  embedded = false,
   onTriggerFontUpload,
   onDownloadFont,
   onRenameCustomFont,
@@ -46,26 +48,8 @@ export const ComicInspectorFontLibrary: React.FC<ComicInspectorFontLibraryProps>
   const [renameFontValue, setRenameFontValue] = useState('');
   const installedCount = fontCatalog.fonts.filter(f => f.installed).length + fontCatalog.customFonts.length;
 
-  return (
-    <ComicInspectorSection
-      title={t('字体库')}
-      meta={`${installedCount}/${fontCatalog.fonts.length}`}
-      collapsible
-      defaultCollapsed
-      actions={(
-        <ComicMiniIconButton
-          label={t('导入本机字体')}
-          onClick={e => {
-            e.preventDefault();
-            e.stopPropagation();
-            onTriggerFontUpload();
-          }}
-        >
-          <Upload className="h-3.5 w-3.5" />
-        </ComicMiniIconButton>
-      )}
-    >
-      <div className="space-y-1.5">
+  const listContent = (
+    <div className="space-y-1.5">
         {fontCatalog.fonts.map(font => {
           const isBusy = downloadingFontId === font.id || font.downloading;
           const isDefault = defaultFontId === font.id;
@@ -111,15 +95,15 @@ export const ComicInspectorFontLibrary: React.FC<ComicInspectorFontLibraryProps>
                       <Star className={`h-3.5 w-3.5 ${isDefault ? 'fill-amber-400' : ''}`} />
                     </ComicMiniIconButton>
                   )}
-                  {(selectedBubble || selectedText) && (
+                  {(selectedBubble || selectedText) && (onUpdateBubble || onUpdateText) && (
                     <button
                       type="button"
                       data-appearance="control"
                       data-tone="neutral"
                       data-active="true"
                       onClick={() => {
-                        if (selectedBubble) onUpdateBubble(selectedBubble.id, i => ({ ...i, fontFamily: font.id }), true);
-                        else if (selectedText) onUpdateText(selectedText.id, i => ({ ...i, fontFamily: font.id }), true);
+                        if (selectedBubble && onUpdateBubble) onUpdateBubble(selectedBubble.id, i => ({ ...i, fontFamily: font.id }), true);
+                        else if (selectedText && onUpdateText) onUpdateText(selectedText.id, i => ({ ...i, fontFamily: font.id }), true);
                       }}
                       className="h-7 rounded-lg bg-indigo-50 px-2 text-micro font-semibold text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60"
                     >
@@ -138,10 +122,10 @@ export const ComicInspectorFontLibrary: React.FC<ComicInspectorFontLibraryProps>
                 <button
                   type="button"
                   data-appearance="control"
-                  data-tone="primary"
+                  data-tone="neutral"
                   disabled={Boolean(downloadingFontId) || isBusy}
                   onClick={() => onDownloadFont(font.id)}
-                  className={`${SETTINGS_BTN_PRIMARY} h-8 px-2.5 text-micro`}
+                  className={`${SETTINGS_BTN_NEUTRAL} h-7 flex-none px-2.5 text-micro`}
                 >
                   {isBusy ? <InlineSpinner className="!text-current" /> : <Download className="h-3.5 w-3.5" />}
                   <span>{isBusy ? t('下载中…') : t('下载')}</span>
@@ -224,15 +208,15 @@ export const ComicInspectorFontLibrary: React.FC<ComicInspectorFontLibraryProps>
                         <Pencil className="h-3.5 w-3.5" />
                       </ComicMiniIconButton>
                     )}
-                    {(selectedBubble || selectedText) && (
+                    {(selectedBubble || selectedText) && (onUpdateBubble || onUpdateText) && (
                       <button
                         type="button"
                         data-appearance="control"
                         data-tone="neutral"
                         data-active="true"
                         onClick={() => {
-                          if (selectedBubble) onUpdateBubble(selectedBubble.id, i => ({ ...i, fontFamily: font.id }), true);
-                          else if (selectedText) onUpdateText(selectedText.id, i => ({ ...i, fontFamily: font.id }), true);
+                          if (selectedBubble && onUpdateBubble) onUpdateBubble(selectedBubble.id, i => ({ ...i, fontFamily: font.id }), true);
+                          else if (selectedText && onUpdateText) onUpdateText(selectedText.id, i => ({ ...i, fontFamily: font.id }), true);
                         }}
                         className="h-7 rounded-lg bg-indigo-50 px-2 text-micro font-semibold text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60"
                       >
@@ -253,6 +237,51 @@ export const ComicInspectorFontLibrary: React.FC<ComicInspectorFontLibraryProps>
           </div>
         )}
       </div>
+  );
+
+  if (embedded) {
+    return (
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-micro font-semibold text-gray-400">
+            {t('已缓存字体')} · {installedCount}/{fontCatalog.fonts.length}
+          </span>
+          <button
+            type="button"
+            data-appearance="control"
+            data-tone="neutral"
+            onClick={onTriggerFontUpload}
+            className="inline-flex h-7 items-center gap-1 rounded-lg border border-gray-200 bg-white px-2 text-micro font-semibold text-gray-700 transition-colors hover:border-indigo-300 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200 dark:hover:border-indigo-700"
+          >
+            <Upload className="h-3 w-3" />
+            <span>{t('导入本机字体')}</span>
+          </button>
+        </div>
+        {listContent}
+      </div>
+    );
+  }
+
+  return (
+    <ComicInspectorSection
+      title={t('字体库')}
+      meta={`${installedCount}/${fontCatalog.fonts.length}`}
+      collapsible
+      defaultCollapsed
+      actions={(
+        <ComicMiniIconButton
+          label={t('导入本机字体')}
+          onClick={e => {
+            e.preventDefault();
+            e.stopPropagation();
+            onTriggerFontUpload();
+          }}
+        >
+          <Upload className="h-3.5 w-3.5" />
+        </ComicMiniIconButton>
+      )}
+    >
+      {listContent}
     </ComicInspectorSection>
   );
 };

@@ -96,7 +96,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByRole('button', { name: /^负面词/ }).getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(screen.getByRole('button', { name: /下一步：分镜/ }));
     expect(screen.getByRole('tab', { name: /^分镜/ }).getAttribute('aria-selected')).toBe('true');
-    expect(screen.getByRole('button', { name: '逐格' }).getAttribute('aria-pressed')).toBe('true');
+    expect(within(screen.getByRole('button', { name: '生成与模式设置' })).getByText('逐格')).toBeTruthy();
     expect(screen.getByRole('button', { name: /生成第 1 格/ })).toBeTruthy();
     // 复用 Atelier 提示词框外操作（提示词为空时不渲染 Tag 单元区与翻译栏）
     expect(screen.getByTitle('复制本格画面描述')).toBeTruthy();
@@ -135,8 +135,12 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(screen.getByRole('button', { name: /清透日漫风/ }));
     expect(notify).toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: '黑白网点漫' }));
-    expect(within(screen.getByRole('button', { name: '画幅与模板' })).getByText('黑白')).toBeTruthy();
+    // 顶栏状态条直达「漫画工坊设置 → 生成」切换黑白网点漫
+    fireEvent.click(screen.getByRole('button', { name: '生成与模式设置' }));
+    const genDialog = screen.getByRole('dialog', { name: '漫画工坊设置' });
+    fireEvent.click(within(genDialog).getByRole('button', { name: '黑白网点漫' }));
+    expect(within(screen.getByRole('button', { name: '生成与模式设置' })).getByText('黑白')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '生成与模式设置' }));
 
     // 从画布底部悬浮胶囊的「··· 更多画布工具」里打开画笔，顶栏动态属性条实时显示粗细且不切换右侧标签
     fireEvent.click(screen.getByRole('button', { name: '更多画布工具' }));
@@ -180,10 +184,29 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
 
     const { notify } = renderStudio();
 
-    // 进入步骤 2「分镜生图」并切换到 AI 整页模式（手动模式的画格快捷条必须自动隐藏）
+    // 进入步骤 2「分镜生图」并通过顶栏状态条「生成与模式设置」切换到 AI 整页模式（手动模式的画格快捷条必须自动隐藏）
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'AI 整页' }));
-    expect(screen.getByRole('button', { name: 'AI 整页' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: '生成与模式设置' }));
+    const modeDialog = screen.getByRole('dialog', { name: '漫画工坊设置' });
+    fireEvent.click(within(modeDialog).getByRole('button', { name: 'AI 整页' }));
+    expect(within(modeDialog).getByRole('button', { name: 'AI 整页' }).getAttribute('aria-pressed')).toBe('true');
+    // 在设置「生成」栏内展开「AI 整页设置」，验证锁框、格缝底色与光照词控制
+    const aiSettingsSummary = within(modeDialog).getByText(/^AI 整页设置/);
+    expect((aiSettingsSummary.closest('details') as HTMLDetailsElement).open).toBe(false);
+    fireEvent.click(aiSettingsSummary);
+    const lockSwitch = within(modeDialog).getByRole('switch', { name: '严格按画布框线出图' });
+    expect(lockSwitch.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(lockSwitch);
+    expect(lockSwitch.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(lockSwitch);
+    expect(lockSwitch.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(within(modeDialog).getByRole('button', { name: '黑底回忆杀' }));
+    expect(within(modeDialog).getByRole('button', { name: '黑底回忆杀' }).getAttribute('aria-pressed')).toBe('true');
+    const atmosInput = within(modeDialog).getByRole('textbox', { name: '全页统一环境光照词' }) as HTMLInputElement;
+    fireEvent.change(atmosInput, { target: { value: 'warm afternoon library sunlight' } });
+    expect(atmosInput.value).toBe('warm afternoon library sunlight');
+    fireEvent.click(screen.getByRole('button', { name: '生成与模式设置' }));
+
     expect(screen.queryByRole('toolbar', { name: '分镜格快捷操作' })).toBeNull();
     expect(screen.getByRole('tab', { name: /^分镜/ }).getAttribute('aria-selected')).toBe('true');
     expect(screen.getByRole('button', { name: /生成整页/ })).toBeTruthy();
@@ -209,29 +232,6 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
       expect(screen.getByText('一起走吧')).toBeTruthy();
       expect(screen.getByText('AI 气泡')).toBeTruthy();
     });
-
-    // 「更多选项」默认收起，移除冗余开发者护栏/切齐开关后保留「严格按画布框线出图」、格缝主题与统一光照词
-    const advancedToggle = screen.getByRole('button', { name: /^更多选项/ });
-    expect(advancedToggle.getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(advancedToggle);
-    expect(screen.queryByRole('button', { name: '上下双区' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '破格前景块' })).toBeNull();
-    expect(screen.queryByRole('checkbox', { name: '自动切齐框线' })).toBeNull();
-
-    const lockSwitch = screen.getByRole('checkbox', { name: '严格按画布框线出图' }) as HTMLInputElement;
-    expect(lockSwitch.checked).toBe(true);
-    expect(screen.queryByRole('button', { name: '精准锁框' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '自由构图' })).toBeNull();
-    fireEvent.click(lockSwitch);
-    expect(lockSwitch.checked).toBe(false);
-    fireEvent.click(lockSwitch);
-    expect(lockSwitch.checked).toBe(true);
-
-    fireEvent.click(screen.getByRole('button', { name: '黑底回忆杀' }));
-    expect(screen.getByRole('button', { name: '黑底回忆杀' }).getAttribute('aria-pressed')).toBe('true');
-    const atmosInput = screen.getByRole('textbox', { name: '全页统一环境光照词' }) as HTMLInputElement;
-    fireEvent.change(atmosInput, { target: { value: 'warm afternoon library sunlight' } });
-    expect(atmosInput.value).toBe('warm afternoon library sunlight');
 
     // 一键将气泡锚点转为可编辑矢量气泡
     fireEvent.click(screen.getByRole('button', { name: /气泡点转矢量嵌字/ }));
@@ -270,17 +270,20 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
   it('exposes batch panel generation, full V5 parameter tuning, rich bubble styling, and custom layout templates', () => {
     renderStudio();
 
-    // 步骤 1「画风设定」中低频「生图参数微调」默认折叠，展开后提供完整的 Seed / Steps / CFG / Sampler / Noise Schedule 微调
-    const tuningToggle = screen.getByRole('button', { name: /^参数微调/ });
-    expect(tuningToggle.getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(tuningToggle);
-    const seedInput = screen.getByRole('spinbutton', { name: '随机种子' }) as HTMLInputElement;
+    // 低频「高级生图参数」已迁入顶栏「生成与模式设置 → 生成」，默认折叠，展开后提供完整的 Seed / Steps / CFG / Sampler / Noise Schedule
+    fireEvent.click(screen.getByRole('button', { name: '生成与模式设置' }));
+    const genDialog = screen.getByRole('dialog', { name: '漫画工坊设置' });
+    const tuningSummary = within(genDialog).getByText(/^高级生图参数/);
+    expect((tuningSummary.closest('details') as HTMLDetailsElement).open).toBe(false);
+    fireEvent.click(tuningSummary);
+    const seedInput = within(genDialog).getByRole('spinbutton', { name: '随机种子' }) as HTMLInputElement;
     fireEvent.change(seedInput, { target: { value: '123456' } });
     expect(seedInput.value).toBe('123456');
-    expect(screen.getByRole('slider', { name: '生图步数' })).toBeTruthy();
-    expect(screen.getByRole('slider', { name: '引导强度' })).toBeTruthy();
-    expect(screen.getByRole('combobox', { name: '采样器' })).toBeTruthy();
-    expect(screen.getByRole('combobox', { name: '噪声调度' })).toBeTruthy();
+    expect(within(genDialog).getByRole('slider', { name: '生图步数' })).toBeTruthy();
+    expect(within(genDialog).getByRole('slider', { name: '引导强度' })).toBeTruthy();
+    expect(within(genDialog).getByRole('combobox', { name: '采样器' })).toBeTruthy();
+    expect(within(genDialog).getByRole('combobox', { name: '噪声调度' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '生成与模式设置' }));
 
     // 进入步骤 2「分镜生图」确认手动逐格提供「整页生成」一键顺序生图入口
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
@@ -312,8 +315,13 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(screen.getByRole('button', { name: /更多样式/ }));
     expect(screen.getByRole('button', { name: '意识放射' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '心理双线' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /^字体库/ })).toBeTruthy();
-    expect(screen.getByRole('button', { name: '导入本机字体' })).toBeTruthy();
+    // 字体库管理已迁入「漫画工坊设置 → 字体」栏
+    expect(screen.queryByRole('button', { name: /^字体库/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '漫画工坊设置' }));
+    const settingsDialog = screen.getByRole('dialog', { name: '漫画工坊设置' });
+    fireEvent.click(within(settingsDialog).getByRole('tab', { name: '字体' }));
+    expect(within(settingsDialog).getByRole('button', { name: '导入本机字体' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '漫画工坊设置' }));
     const styleDetailsSummary = screen.getByText('外观微调');
     expect((styleDetailsSummary.closest('details') as HTMLDetailsElement).open).toBe(false);
     fireEvent.click(styleDetailsSummary);
@@ -333,9 +341,11 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
   it('renders live WYSIWYG bubble anchor with floating toolbar and supports on-demand layers drawer operations', () => {
     renderStudio();
 
-    // 先在步骤 1「生图参数微调」开启「空白气泡 + 先占位」，再切到步骤 2「分镜生图」验证手动模式气泡点所见即所得交互
-    fireEvent.click(screen.getByRole('button', { name: /^参数微调/ }));
-    fireEvent.change(screen.getByRole('combobox', { name: '对白与气泡策略' }), { target: { value: 'empty-bubble' } });
+    // 先在「生成与模式设置」开启「空白气泡直出 + 后期嵌字」，再切到步骤 2「分镜生图」验证手动模式气泡点所见即所得交互
+    fireEvent.click(screen.getByRole('button', { name: '生成与模式设置' }));
+    const genDialog = screen.getByRole('dialog', { name: '漫画工坊设置' });
+    fireEvent.change(within(genDialog).getByRole('combobox', { name: '对白与气泡策略' }), { target: { value: 'empty-bubble' } });
+    fireEvent.click(screen.getByRole('button', { name: '生成与模式设置' }));
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
     fireEvent.click(screen.getByRole('button', { name: '添加气泡锚点' }));
     expect(screen.getByText('气泡预演')).toBeTruthy();
@@ -349,9 +359,13 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByText('原地改词成功')).toBeTruthy();
 
     // 切到 AI 整页时，手动模式气泡快捷条不得悬空残留
-    fireEvent.click(screen.getByRole('button', { name: 'AI 整页' }));
+    fireEvent.click(screen.getByRole('button', { name: '生成与模式设置' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: '漫画工坊设置' })).getByRole('button', { name: 'AI 整页' }));
+    fireEvent.click(screen.getByRole('button', { name: '生成与模式设置' }));
     expect(screen.queryByRole('toolbar', { name: '气泡快捷编辑条' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '逐格' }));
+    fireEvent.click(screen.getByRole('button', { name: '生成与模式设置' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: '漫画工坊设置' })).getByRole('button', { name: '逐格' }));
+    fireEvent.click(screen.getByRole('button', { name: '生成与模式设置' }));
     fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
     const bubbleTextEl = screen.getByText('原地改词成功');
     fireEvent.pointerDown(bubbleTextEl, { button: 0, clientX: 200, clientY: 200 });
@@ -465,7 +479,9 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     });
 
     // 切到 AI 整页模式同样支持结构化添加、切换与按序号更新锚点
-    fireEvent.click(screen.getByRole('button', { name: 'AI 整页' }));
+    fireEvent.click(screen.getByRole('button', { name: '生成与模式设置' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: '漫画工坊设置' })).getByRole('button', { name: 'AI 整页' }));
+    fireEvent.click(screen.getByRole('button', { name: '生成与模式设置' }));
     await executeAgentCommand('add_comic_anchor', { kind: 'character', label: '整页角色一', prompt: '1girl, red scarf' }, false);
     await executeAgentCommand('add_comic_anchor', { kind: 'character', label: '整页角色二', prompt: '1boy, glasses' }, false);
     const aiSwitch1 = await screen.findByRole('button', { name: '切换到锚点 1：整页角色一' });
@@ -865,7 +881,9 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
 
     // 步骤 2 AI 整页：向 storyboard 请求传入 customAssets 摘要，并保留斜切 points/样式 与 customAssetId/aiPromptTags
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'AI 整页' }));
+    fireEvent.click(screen.getByRole('button', { name: '生成与模式设置' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: '漫画工坊设置' })).getByRole('button', { name: 'AI 整页' }));
+    fireEvent.click(screen.getByRole('button', { name: '生成与模式设置' }));
     fireEvent.change(screen.getByRole('textbox', { name: '漫画整页剧情描述' }), {
       target: { value: '接听神秘电话' },
     });
@@ -966,7 +984,11 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '切分画格' }));
     expect(screen.getByRole('button', { name: '正交直切' }).getAttribute('aria-pressed')).toBe('true');
-    // 经典 4 格对第 1 格点「横2」等分后变成 5 格
+    // 经典 4 格对第 1 格点「横2」等分后变成 5 格；同时验证单格样式已收进当前格 ⋮ 菜单
+    fireEvent.click(screen.getByRole('button', { name: '分镜格更多操作' }));
+    expect(screen.getByRole('slider', { name: '画格边框粗细' })).toBeTruthy();
+    expect(screen.getByRole('slider', { name: '画格旋转角度' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '分镜格更多操作' }));
     fireEvent.click(screen.getByRole('button', { name: '横2' }));
     expect(screen.getByRole('button', { name: '切换到第 5 格' })).toBeTruthy();
   });

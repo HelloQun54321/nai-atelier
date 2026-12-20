@@ -658,64 +658,6 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
             </>
           )}
         </ComicInspectorSection>
-
-        {/* 4. 画格样式（默认折叠，两列网格） */}
-        <ComicInspectorSection
-          title={t('画格样式')}
-          collapsible
-          defaultCollapsed
-        >
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block space-y-1">
-              <span className={`flex items-center justify-between ${COMIC_FIELD_LABEL_CLASS}`}>
-                <span>{t('旋转')}</span>
-                <span className="font-mono tabular-nums">{activePanel.rotation}°</span>
-              </span>
-              <input
-                type="range"
-                min={-45}
-                max={45}
-                value={activePanel.rotation}
-                onChange={e => onUpdatePanel(activePanel.id, p => ({ ...p, rotation: Number(e.target.value) }), false)}
-                className="w-full accent-indigo-600"
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className={`flex items-center justify-between ${COMIC_FIELD_LABEL_CLASS}`}>
-                <span>{t('边框')}</span>
-                <span className="font-mono tabular-nums">{activePanel.borderWidth}px</span>
-              </span>
-              <input
-                type="range"
-                min={0}
-                max={12}
-                value={activePanel.borderWidth}
-                onChange={e => onUpdatePanel(activePanel.id, p => ({ ...p, borderWidth: Number(e.target.value) }), false)}
-                className="w-full accent-indigo-600"
-              />
-            </label>
-            <label className="flex items-center justify-between gap-2">
-              <span className={COMIC_FIELD_LABEL_CLASS}>{t('边框色')}</span>
-              <input
-                type="color"
-                aria-label={t('画格边框颜色')}
-                value={activePanel.borderColor || '#111827'}
-                onChange={e => onUpdatePanel(activePanel.id, p => ({ ...p, borderColor: e.target.value }), true)}
-                className="h-7 w-10 cursor-pointer rounded-md border border-gray-200 bg-transparent dark:border-gray-700"
-              />
-            </label>
-            <label className="flex items-center justify-between gap-2">
-              <span className={COMIC_FIELD_LABEL_CLASS}>{t('底色')}</span>
-              <input
-                type="color"
-                aria-label={t('画格背景底色')}
-                value={activePanel.backgroundColor || '#f8fafc'}
-                onChange={e => onUpdatePanel(activePanel.id, p => ({ ...p, backgroundColor: e.target.value }), true)}
-                className="h-7 w-10 cursor-pointer rounded-md border border-gray-200 bg-transparent dark:border-gray-700"
-              />
-            </label>
-          </div>
-        </ComicInspectorSection>
       </div>
 
       {/* 底部固定生成栏（规格 §1.6） */}
@@ -743,7 +685,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
         <AnchoredToolbarPopover
           anchorRef={panelMenuBtnRef}
           title={t('分镜格操作')}
-          width={180}
+          width={264}
           compact
           onClose={() => setPanelMenuOpen(false)}
         >
@@ -787,6 +729,61 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
               </button>
             </>
           )}
+          <div className="my-1 border-t border-gray-200/80 px-2 pt-2 pb-1 dark:border-gray-800">
+            <div className="mb-1.5 text-micro font-semibold text-gray-400">{t('画格样式')}</div>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block min-w-0 space-y-1">
+                <span className={`flex items-center justify-between gap-1 ${COMIC_FIELD_LABEL_CLASS}`}>
+                  <span className="truncate">{t('旋转')}</span>
+                  <span className="flex-none font-mono tabular-nums">{activePanel.rotation}°</span>
+                </span>
+                <input
+                  type="range"
+                  aria-label={t('画格旋转角度')}
+                  min={-45}
+                  max={45}
+                  value={activePanel.rotation}
+                  onChange={e => onUpdatePanel(activePanel.id, p => ({ ...p, rotation: Number(e.target.value) }), false)}
+                  className="block w-full min-w-0 accent-indigo-600"
+                />
+              </label>
+              <label className="block min-w-0 space-y-1">
+                <span className={`flex items-center justify-between gap-1 ${COMIC_FIELD_LABEL_CLASS}`}>
+                  <span className="truncate">{t('边框')}</span>
+                  <span className="flex-none font-mono tabular-nums">{activePanel.borderWidth}px</span>
+                </span>
+                <input
+                  type="range"
+                  aria-label={t('画格边框粗细')}
+                  min={0}
+                  max={12}
+                  value={activePanel.borderWidth}
+                  onChange={e => onUpdatePanel(activePanel.id, p => ({ ...p, borderWidth: Number(e.target.value) }), false)}
+                  className="block w-full min-w-0 accent-indigo-600"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-1.5">
+                <span className={COMIC_FIELD_LABEL_CLASS}>{t('边框色')}</span>
+                <input
+                  type="color"
+                  aria-label={t('画格边框颜色')}
+                  value={activePanel.borderColor || '#111827'}
+                  onChange={e => onUpdatePanel(activePanel.id, p => ({ ...p, borderColor: e.target.value }), true)}
+                  className="h-6 w-8 cursor-pointer rounded-md border border-gray-200 bg-transparent dark:border-gray-700"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-1.5">
+                <span className={COMIC_FIELD_LABEL_CLASS}>{t('底色')}</span>
+                <input
+                  type="color"
+                  aria-label={t('画格背景底色')}
+                  value={activePanel.backgroundColor || '#f8fafc'}
+                  onChange={e => onUpdatePanel(activePanel.id, p => ({ ...p, backgroundColor: e.target.value }), true)}
+                  className="h-6 w-8 cursor-pointer rounded-md border border-gray-200 bg-transparent dark:border-gray-700"
+                />
+              </label>
+            </div>
+          </div>
           <button
             type="button"
             className={`${TOOLBAR_MENU_CLASS} text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30`}
