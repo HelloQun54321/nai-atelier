@@ -165,14 +165,15 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
           </IconButton>
         )}
         {onTogglePageStrip && !pageStripOpen && (
-          <IconButton
-            tone="ghost"
-            label={t('展开漫画页条')}
-            onClick={onTogglePageStrip}
-            className="hidden md:inline-flex"
-          >
-            <PanelLeftOpen />
-          </IconButton>
+          <span className="hidden flex-none md:inline-flex">
+            <IconButton
+              tone="ghost"
+              label={t('展开漫画页条')}
+              onClick={onTogglePageStrip}
+            >
+              <PanelLeftOpen />
+            </IconButton>
+          </span>
         )}
         <button
           ref={breadcrumbBtnRef}
@@ -235,15 +236,17 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
           {exporting ? <InlineSpinner /> : <Download />}
           <span className="hidden sm:inline">{exporting ? t('导出中…') : t('导出')}</span>
         </ToolbarButton>
-        <IconButton
-          tone="ghost"
-          label={inspectorOpen ? t('收起属性面板') : t('展开属性面板')}
-          aria-pressed={inspectorOpen}
-          onClick={onToggleInspector}
-          className={inspectorOpen ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : ''}
-        >
-          {inspectorOpen ? <PanelRightClose /> : <PanelRightOpen />}
-        </IconButton>
+        <span className="hidden flex-none md:inline-flex">
+          <IconButton
+            tone="ghost"
+            label={inspectorOpen ? t('收起属性面板') : t('展开属性面板')}
+            aria-pressed={inspectorOpen}
+            onClick={onToggleInspector}
+            className={inspectorOpen ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : ''}
+          >
+            {inspectorOpen ? <PanelRightClose /> : <PanelRightOpen />}
+          </IconButton>
+        </span>
       </div>
 
       {/* 面包屑弹层：页标题 + 页面列表 + 打开书架 */}

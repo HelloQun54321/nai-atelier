@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, PanelRightOpen } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { AlertTriangle } from 'lucide-react';
 import type { PromptChain } from '../../types';
 import { t, useLanguage } from '../../services/i18n';
 import {
@@ -165,6 +166,7 @@ import type {
 } from '../../services/comic/comicTypes';
 import { useConfirmDialog } from '../ConfirmDialog';
 import { CloseButton } from '../DesignSystem';
+import { MobileBottomSheet } from '../MobileUI';
 import { ComicAiConfigModal } from './ComicAiConfigModal';
 import { ComicBookshelfModal } from './ComicBookshelfModal';
 import { ComicInsertPageModal, type ComicInsertedPageEntry } from './ComicInsertPageModal';
@@ -326,6 +328,21 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const [inspectorOpen, setInspectorOpen] = useState(() => (
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true
   ));
+  const [isMobileViewport, setIsMobileViewport] = useState(() => (
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  ));
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sync = () => setIsMobileViewport(window.innerWidth < 768);
+    sync();
+    const mq = window.matchMedia?.('(min-width: 768px)');
+    mq?.addEventListener?.('change', sync);
+    window.addEventListener('resize', sync);
+    return () => {
+      mq?.removeEventListener?.('change', sync);
+      window.removeEventListener('resize', sync);
+    };
+  }, []);
   const [zoom, setZoom] = useState(0.62);
   const [exporting, setExporting] = useState(false);
   const [customTemplates, setCustomTemplates] = useState<ComicCustomTemplate[]>(() => loadCustomComicTemplates());
@@ -5169,23 +5186,25 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                 }, Boolean(patch.reset));
               }}
             />
-            <div className="flex max-w-full items-end gap-2">
+            <div className="flex max-w-full items-end justify-center gap-2">
               <ComicToolRail
                 activeTool={activeTool}
                 foregroundColor={brushColor}
                 layerCount={draft.layerStack?.length ?? 2}
                 layersDrawerOpen={layersDrawerOpen}
+                inspectorOpen={inspectorOpen}
                 onSelectTool={tool => {
                   if (tool === 'draw-panel') setDrawPanelAsOverlay(false);
                   setActiveTool(tool);
                 }}
                 onChangeForegroundColor={setBrushColor}
                 onToggleLayersDrawer={() => setLayersDrawerOpen(open => !open)}
+                onOpenInspector={() => setInspectorOpen(open => !open)}
               />
               <ComicCanvasZoomBar
                 snapEnabled={draft.snapEnabled}
                 zoom={zoom}
-                className="pointer-events-auto"
+                className="pointer-events-auto hidden md:flex"
                 onToggleSnap={() => applyDraftChange(cur => ({ ...cur, snapEnabled: !cur.snapEnabled }), true)}
                 onZoomChange={handleManualZoomChange}
                 onZoomFit={handleZoomFit}
@@ -5227,34 +5246,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           )}
         </div>
 
-        {!inspectorOpen && (
-          <button
-            type="button"
-            onClick={() => setInspectorOpen(true)}
-            className="fixed right-3 bottom-16 z-30 inline-flex items-center gap-1.5 rounded-full bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white shadow-lg transition hover:bg-indigo-500 md:hidden"
-          >
-            <PanelRightOpen className="h-3.5 w-3.5" />
-            <span>{t('编辑与生图')}</span>
-          </button>
-        )}
-
-        {inspectorOpen && (
-          <>
-            <div
-              aria-hidden="true"
-              onClick={() => setInspectorOpen(false)}
-              className="fixed inset-0 z-30 bg-black/35 backdrop-blur-[1px] md:hidden"
-            />
-            <div className="fixed inset-x-0 bottom-0 z-40 flex h-[74dvh] flex-col overflow-hidden rounded-t-2xl border-t border-gray-200 shadow-2xl dark:border-gray-800 md:static md:z-auto md:h-full md:w-[340px] md:flex-none md:rounded-none md:border-t-0 md:shadow-none lg:w-[360px] 2xl:w-[400px]">
-              <div className="appearance-panel flex flex-none items-center justify-between border-b border-gray-200/80 px-3.5 py-2 md:hidden dark:border-gray-800/80">
-                <span className="text-xs font-bold text-gray-800 dark:text-gray-100">{t('漫画属性与生图')}</span>
-                <CloseButton
-                  size="sm"
-                  label="收起属性面板"
-                  onClick={() => setInspectorOpen(false)}
-                />
-              </div>
-              <div className="min-h-0 flex-1">
+        {inspectorOpen && (() => {
+          const inspectorNode = (
                 <ComicInspector
                   draft={draft}
                   aiZonePlan={aiZonePlan}
@@ -5387,10 +5380,30 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                   onSetDefaultFont={handleSetDefaultFont}
                   onDeleteFont={id => void handleDeleteFont(id)}
                 />
+          );
+          if (isMobileViewport) {
+            return typeof document === 'undefined' ? null : createPortal(
+              <MobileBottomSheet
+                open={inspectorOpen}
+                title={t('编辑')}
+                onClose={() => setInspectorOpen(false)}
+              >
+                {/* 抵消 MobileBottomSheet 内容区默认 p-4，让检查器内部的滚动区与底部固定生成栏贴边 */}
+                <div className="-m-4 flex h-[min(72dvh,38rem)] min-h-0 flex-col pb-[env(safe-area-inset-bottom)]">
+                  {inspectorNode}
+                </div>
+              </MobileBottomSheet>,
+              document.body,
+            );
+          }
+          return (
+            <div className="hidden h-full md:flex md:w-[340px] md:flex-none lg:w-[360px] 2xl:w-[400px]">
+              <div className="min-h-0 flex-1">
+                {inspectorNode}
               </div>
             </div>
-          </>
-        )}
+          );
+        })()}
       </div>
 
       <ComicAiConfigModal

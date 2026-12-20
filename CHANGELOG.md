@@ -1,4 +1,9 @@
 ## 2026-12-20
+- v1.289.63 漫画工坊界面 P3：画布去噪、书架弹窗与手机端重构（`components/comic/ComicCanvas.tsx`、`ComicCanvasFloatingToolbars.tsx`、`ComicCanvasContextMenu.tsx`、`ComicBookshelfModal.tsx`、`ComicStudio.tsx`、`ComicToolbar.tsx`、`ComicToolRail.tsx`）。
+  - **画布去噪**：格子编号统一收敛到每格左上角单枚数字徽标（导出 PNG 零污染），移除居中大字与多余角标，空格子改为轻量图标占位；选区描边与控制点按等屏宽缩放；整页引导格与缩略图描边改用主题强调色；底色与点阵网格对齐 `--nai-canvas`。
+  - **悬浮条定位**：选格悬浮条改为右对齐选区上方 8px 并按底边锚定，结合画布可视留白动态避让，避免窄屏/缩放下误翻遮挡邻格或溢出裁切，投影收轻对齐全站。
+  - **书架弹窗**：改为实色背景与中性次按钮，仅保留「整话打包导出 ZIP」为主色块，页码迁入卡片底栏与页条统一。
+  - **手机端**：右栏改用全站 `MobileBottomSheet`（标题「编辑」，支持返回键关闭与焦点锁定，层级完整覆盖悬浮助手球）；移除浮动圆钮并在底部工具条最右侧提供固定编辑入口；隐藏手机端多余侧栏开关与缩放条，工具条支持单行横向滚动。
 - v1.289.62 漫画工坊界面 P2：顶栏、页条和底部工具区（`components/comic/ComicToolbar.tsx`、`ComicPageStrip.tsx`、`ComicToolRail.tsx`、`ComicToolOptionsBar.tsx`、`ComicCanvasZoomBar.tsx`、`ComicStudio.tsx`）。
   - **顶栏静止**：改用全站 `WorkspaceToolbar`，左侧是「作品 / 页」面包屑（点开可以改标题、切页、打开书架）和规格按钮，右侧是撤销/重做、导出和右栏开关；切换工具时顶栏不再变化。
   - **工具选项条**：画笔、气泡、贴纸、切格等工具的选项移到画布底部工具条上方的悬浮条里，只在当前工具有选项时出现。工具条和缩放条并排居中；窄屏时自动收成图标按钮，不会折行。

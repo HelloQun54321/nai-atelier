@@ -10,6 +10,7 @@ import {
   Move,
   Scissors,
   Search,
+  SlidersHorizontal,
   SquarePlus,
   Sticker,
   Type,
@@ -22,9 +23,11 @@ interface ComicToolRailProps {
   foregroundColor: string;
   layerCount?: number;
   layersDrawerOpen?: boolean;
+  inspectorOpen?: boolean;
   onSelectTool: (tool: ComicTool) => void;
   onChangeForegroundColor: (color: string) => void;
   onToggleLayersDrawer?: () => void;
+  onOpenInspector?: () => void;
 }
 
 interface ToolDef {
@@ -63,9 +66,11 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
   foregroundColor,
   layerCount = 2,
   layersDrawerOpen = false,
+  inspectorOpen = false,
   onSelectTool,
   onChangeForegroundColor,
   onToggleLayersDrawer,
+  onOpenInspector,
 }) => {
   useLanguage();
   const [moreOpen, setMoreOpen] = useState(false);
@@ -96,50 +101,72 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
       ref={wrapRef}
       role="toolbar"
       aria-label={t('漫画画布工具')}
-      className="appearance-panel pointer-events-auto relative inline-flex flex-none items-center gap-0.5 whitespace-nowrap rounded-2xl border border-gray-200 bg-white/95 p-1 shadow-lg dark:border-gray-800 dark:bg-gray-900/95"
+      className="appearance-panel pointer-events-auto relative inline-flex max-w-full flex-none items-center whitespace-nowrap rounded-2xl border border-gray-200 bg-white/95 p-1 shadow-lg dark:border-gray-800 dark:bg-gray-900/95"
     >
-      {PRIMARY_TOOLS.map(item => {
-        const Icon = item.icon;
-        const active = activeTool === item.id;
-        return (
+      {/* 内层横向滚动区：保证手机窄屏可滑动且隐藏滚动条，同时不裁切外层的「更多」弹层 */}
+      <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:overflow-visible">
+        {PRIMARY_TOOLS.map(item => {
+          const Icon = item.icon;
+          const active = activeTool === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              aria-label={t(item.label)}
+              aria-pressed={active}
+              title={t(item.tip)}
+              onClick={() => {
+                onSelectTool(item.id);
+                setMoreOpen(false);
+              }}
+              className={`inline-flex h-9 w-9 flex-none items-center justify-center whitespace-nowrap rounded-xl text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 @[46rem]:w-auto @[46rem]:gap-1.5 @[46rem]:px-3 ${active ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white'}`}
+            >
+              <Icon className="h-4 w-4 flex-none" aria-hidden="true" />
+              <span className="hidden whitespace-nowrap @[46rem]:inline">{t(item.shortLabel)}</span>
+            </button>
+          );
+        })}
+
+        <span aria-hidden="true" className="mx-1 h-5 w-px flex-none self-center bg-gray-200 dark:bg-gray-700" />
+
+        <button
+          type="button"
+          aria-label={t('更多画布工具')}
+          aria-haspopup="menu"
+          aria-expanded={moreOpen}
+          title={t('更多工具（移图、贴纸、画笔、图层与叠加图片）')}
+          onClick={() => setMoreOpen(open => !open)}
+          className={`inline-flex h-9 w-9 flex-none items-center justify-center whitespace-nowrap rounded-xl text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${activeSecondary ? '@[46rem]:w-auto @[46rem]:gap-1.5 @[46rem]:px-2.5' : ''} ${activeSecondary || moreOpen || layersDrawerOpen ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'text-gray-500 hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100'}`}
+        >
+          {activeSecondary ? (
+            <>
+              <activeSecondary.icon className="h-4 w-4 flex-none" aria-hidden="true" />
+              <span className="hidden whitespace-nowrap @[46rem]:inline">{t(activeSecondary.shortLabel)}</span>
+            </>
+          ) : (
+            <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+          )}
+        </button>
+      </div>
+
+      {onOpenInspector && (
+        <span className="inline-flex flex-none items-center md:hidden">
+          <span aria-hidden="true" className="mx-1 h-5 w-px flex-none self-center bg-gray-200 dark:bg-gray-700" />
           <button
-            key={item.id}
             type="button"
-            aria-label={t(item.label)}
-            aria-pressed={active}
-            title={t(item.tip)}
+            aria-label={t('编辑')}
+            aria-pressed={inspectorOpen}
+            title={t('编辑')}
             onClick={() => {
-              onSelectTool(item.id);
               setMoreOpen(false);
+              onOpenInspector();
             }}
-            className={`inline-flex h-9 w-9 flex-none items-center justify-center whitespace-nowrap rounded-xl text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 @[46rem]:w-auto @[46rem]:gap-1.5 @[46rem]:px-3 ${active ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white'}`}
+            className={`inline-flex h-9 w-9 flex-none items-center justify-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${inspectorOpen ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white'}`}
           >
-            <Icon className="h-4 w-4 flex-none" aria-hidden="true" />
-            <span className="hidden whitespace-nowrap @[46rem]:inline">{t(item.shortLabel)}</span>
+            <SlidersHorizontal className="h-4 w-4 flex-none" aria-hidden="true" />
           </button>
-        );
-      })}
-
-      <span aria-hidden="true" className="mx-1 h-5 w-px flex-none self-center bg-gray-200 dark:bg-gray-700" />
-
-      <button
-        type="button"
-        aria-label={t('更多画布工具')}
-        aria-haspopup="menu"
-        aria-expanded={moreOpen}
-        title={t('更多工具（移图、贴纸、画笔、图层与叠加图片）')}
-        onClick={() => setMoreOpen(open => !open)}
-        className={`inline-flex h-9 w-9 flex-none items-center justify-center whitespace-nowrap rounded-xl text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${activeSecondary ? '@[46rem]:w-auto @[46rem]:gap-1.5 @[46rem]:px-2.5' : ''} ${activeSecondary || moreOpen || layersDrawerOpen ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'text-gray-500 hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100'}`}
-      >
-        {activeSecondary ? (
-          <>
-            <activeSecondary.icon className="h-4 w-4 flex-none" aria-hidden="true" />
-            <span className="hidden whitespace-nowrap @[46rem]:inline">{t(activeSecondary.shortLabel)}</span>
-          </>
-        ) : (
-          <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
-        )}
-      </button>
+        </span>
+      )}
 
       {moreOpen && (
         <div

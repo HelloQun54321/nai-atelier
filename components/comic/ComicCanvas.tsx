@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Image as ImageIcon, RotateCw } from 'lucide-react';
 import { t, useLanguage } from '../../services/i18n';
 import {
   clampAnchorCoord,
@@ -265,6 +266,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const [spacePressed, setSpacePressed] = useState(false);
   const [inlineEdit, setInlineEdit] = useState<InlineEditState>(null);
+  const [visibleRect, setVisibleRect] = useState<{ minX: number; maxX: number; minY: number; maxY: number } | null>(null);
 
   useEffect(() => {
     setActiveCut(null);
@@ -326,6 +328,46 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   const pageH = draft.height;
   const displayW = Math.round(pageW * zoom);
   const displayH = Math.round(pageH * zoom);
+  // 屏幕等宽缩放系数：让 SVG 选区控制点（8px 方块）与旋转柄（14px 圆形）在任意缩放下保持固定物理像素
+  const invZ = 1 / Math.max(0.25, zoom);
+  const handleSize = 8 * invZ;
+  const rotHandleR = 7 * invZ;
+
+  // 追踪画布滚动视口相对于画纸的可视边界，防止选格悬浮条在窄屏/缩小时溢出视口或误翻遮挡邻格
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    const stage = stageRef.current;
+    if (!scroller || !stage) return;
+    const updateRange = () => {
+      const sRect = scroller.getBoundingClientRect();
+      const pRect = stage.getBoundingClientRect();
+      if (sRect.width <= 0 || pRect.width <= 0) return;
+      const nextMinX = Math.round(sRect.left - pRect.left);
+      const nextMaxX = Math.round(sRect.right - pRect.left);
+      const nextMinY = Math.round(sRect.top - pRect.top);
+      const nextMaxY = Math.round(sRect.bottom - pRect.top);
+      setVisibleRect(prev => (
+        prev
+        && prev.minX === nextMinX
+        && prev.maxX === nextMaxX
+        && prev.minY === nextMinY
+        && prev.maxY === nextMaxY
+          ? prev
+          : { minX: nextMinX, maxX: nextMaxX, minY: nextMinY, maxY: nextMaxY }
+      ));
+    };
+    updateRange();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateRange) : null;
+    ro?.observe(scroller);
+    ro?.observe(stage);
+    scroller.addEventListener('scroll', updateRange, { passive: true });
+    window.addEventListener('resize', updateRange);
+    return () => {
+      ro?.disconnect();
+      scroller.removeEventListener('scroll', updateRange);
+      window.removeEventListener('resize', updateRange);
+    };
+  }, [displayW, displayH, zoom]);
 
   const sortedPanels = useMemo(
     () => [...draft.panels].sort((a, b) => a.zIndex - b.zIndex),
@@ -1527,10 +1569,10 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
 
   return (
     <div
-      className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-gray-100/70 dark:bg-gray-950/60"
+      className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--nai-canvas)] [--canvas-dot:color-mix(in_srgb,var(--color-gray-300)_40%,transparent)] dark:[--canvas-dot:rgb(255_255_255/0.06)]"
       style={{
-        // 细微绘图桌点阵底纹：去除纯色死空感，承托漫画画纸并透出工坊画布背景与液态玻璃
-        backgroundImage: 'radial-gradient(circle, rgba(148, 163, 184, 0.24) 1px, transparent 1px)',
+        // 细微绘图桌点阵底纹：跟随主题画布底色，淡化圆点突出画纸主体
+        backgroundImage: 'radial-gradient(circle, var(--canvas-dot) 1px, transparent 1px)',
         backgroundSize: '20px 20px',
       }}
     >
@@ -1584,7 +1626,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
               height: displayH,
               backgroundColor: draft.backgroundColor || '#ffffff',
             }}
-            className={`relative flex-none touch-none select-none overflow-visible rounded-sm shadow-2xl ring-1 ring-black/10 dark:ring-white/15 ${cursorClass}`}
+            className={`relative flex-none touch-none select-none overflow-visible rounded-sm shadow-xl ring-1 ring-black/5 dark:ring-white/10 ${cursorClass}`}
           >
             <svg
               width={displayW}
@@ -1680,7 +1722,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                             width={Math.max(4, activeZoneRect.width * pageW - 4)}
                             height={Math.max(4, activeZoneRect.height * pageH - 4)}
                             fill="rgba(79,70,229,0.08)"
-                            stroke="#4f46e5"
+                            stroke="var(--color-indigo-500, #6366f1)"
                             strokeWidth={4}
                             strokeDasharray="12 8"
                           />
@@ -1701,9 +1743,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                                   {orderedGuides.map(({ gp, idx }) => {
                                     const poly = getGuidePanelPolygon(gp);
                                     const b = getPanelBoundingBox(poly, pageW, pageH);
-                                    const badgePos = placeComicPanelBadgePx(poly, pageW, pageH, 30, 20) || { x: b.minX + 10, y: b.minY + 10, scale: 1 };
+                                    const badgePos = placeComicPanelBadgePx(poly, pageW, pageH, 24, 20) || { x: b.minX + 6, y: b.minY + 6, scale: 1 };
                                     const pointsAttr = poly.map(pt => `${(pt.x * pageW).toFixed(1)},${(pt.y * pageH).toFixed(1)}`).join(' ');
-                                    const badgeNum = String(idx + 1).padStart(2, '0');
                                     const isSliceHit = sliceTargetIds.has(gp.id);
                                     const isGuideSel = selection?.kind === 'guide-panel' && selection.id === gp.id;
                                     const baseFill = hasGenerated
@@ -1712,10 +1753,10 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                                     const strokeColor = isSliceHit
                                       ? '#ef4444'
                                       : isGuideSel
-                                        ? '#4f46e5'
+                                        ? 'var(--color-indigo-500, #6366f1)'
                                         : gp.inset
                                           ? '#d97706'
-                                          : (isFlashback ? '#e2e8f0' : '#4f46e5');
+                                          : (isFlashback ? '#e2e8f0' : 'var(--color-indigo-500, #6366f1)');
                                     return (
                                       <g key={gp.id}>
                                         {gp.inset && !hasGenerated && (
@@ -1731,8 +1772,9 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                                           points={pointsAttr}
                                           fill={baseFill}
                                           stroke={strokeColor}
-                                          strokeOpacity={isSliceHit || isGuideSel ? 0.95 : (hasGenerated ? 0.72 : (gp.borderless ? 0.55 : 0.78))}
-                                          strokeWidth={isSliceHit || isGuideSel ? 4.5 : (aiPage.layoutLockMode !== 'txt2img' && !gp.borderless ? 4 : 2.5)}
+                                          strokeOpacity={isSliceHit || isGuideSel ? 1 : (hasGenerated ? 0.72 : (gp.borderless ? 0.55 : 0.78))}
+                                          strokeWidth={isSliceHit ? 2 : isGuideSel ? 1.5 : (aiPage.layoutLockMode !== 'txt2img' && !gp.borderless ? 4 : 2.5)}
+                                          vectorEffect={isSliceHit || isGuideSel ? 'non-scaling-stroke' : undefined}
                                           strokeDasharray={!isSliceHit && gp.borderless ? '8 6' : (aiPage.layoutLockMode !== 'txt2img' && !hasGenerated ? undefined : '10 6')}
                                         />
                                         {gp.speedlines && !hasGenerated && (
@@ -1753,43 +1795,25 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                                             })}
                                           </g>
                                         )}
-                                        <g transform={`translate(${badgePos.x} ${badgePos.y}) scale(${badgePos.scale})`}>
-                                          <rect
-                                            x={0}
-                                            y={0}
-                                            width={30}
-                                            height={20}
-                                            rx={4}
-                                            fill={gp.inset ? 'rgba(217, 119, 6, 0.92)' : isGuideSel ? 'rgba(79, 70, 229, 0.98)' : 'rgba(79, 70, 229, 0.88)'}
-                                          />
-                                          <text
-                                            x={15}
-                                            y={10}
-                                            textAnchor="middle"
-                                            dominantBaseline="central"
-                                            fontSize={11}
-                                            fontWeight={700}
-                                            fill="#ffffff"
-                                          >
-                                            {badgeNum}
-                                          </text>
-                                        </g>
                                         {!hasGenerated && (
                                           <>
-                                            <text
-                                              x={badgePos.x + 36 * badgePos.scale}
-                                              y={badgePos.y + 10 * badgePos.scale}
-                                              dominantBaseline="central"
-                                              fontSize={13}
-                                              fontWeight={700}
-                                              fill={isFlashback ? '#e2e8f0' : '#334155'}
-                                            >
-                                              {gp.label}
-                                              {gp.bleed ? ` · ${t('出血')}` : ''}
-                                              {gp.inset ? ` · ${t('叠框')}` : ''}
-                                              {gp.borderless ? ` · ${t('无框')}` : ''}
-                                              {gp.speedlines ? ` · ${t('速度线')}` : ''}
-                                            </text>
+                                            {(gp.bleed || gp.inset || gp.borderless || gp.speedlines) && (
+                                              <text
+                                                x={badgePos.x + 28 * badgePos.scale}
+                                                y={badgePos.y + 10 * badgePos.scale}
+                                                dominantBaseline="central"
+                                                fontSize={12}
+                                                fontWeight={600}
+                                                fill={isFlashback ? '#cbd5e1' : '#64748b'}
+                                              >
+                                                {[
+                                                  gp.bleed ? t('出血') : '',
+                                                  gp.inset ? t('叠框') : '',
+                                                  gp.borderless ? t('无框') : '',
+                                                  gp.speedlines ? t('速度线') : '',
+                                                ].filter(Boolean).join(' · ')}
+                                              </text>
+                                            )}
                                             {gp.summary && (
                                               <foreignObject x={b.minX + 14} y={badgePos.y + 26 * badgePos.scale} width={Math.max(40, b.width - 28)} height={Math.max(24, b.height - 48)}>
                                                 <div
@@ -1962,7 +1986,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                   }
                   return (
                     <g key={layerNode.id} style={layerStyle}>
-                      {sortedPanels.map((panel, panelOrderIdx) => {
+                      {sortedPanels.map(panel => {
                         const bounds = getPanelBoundingBox(panel.points, pageW, pageH);
                         const isSelected = selection?.kind === 'panel' && selection.id === panel.id;
                         const isSliceTarget = sliceTargetIds.has(panel.id);
@@ -1975,7 +1999,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                         const drawH = imgH * coverScale;
                         const drawX = bounds.cx - drawW / 2 + (panel.image?.offsetX || 0) * bounds.width;
                         const drawY = bounds.cy - drawH / 2 + (panel.image?.offsetY || 0) * bounds.height;
-                        const badgeNum = String(panelOrderIdx + 1).padStart(2, '0');
 
                         return (
                           <g
@@ -1998,57 +2021,30 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                                 />
                               </g>
                             )}
-                            {/* 空格分镜稿质感：凹多边形安全定位格号角标 + 居中画格名 */}
-                            {!previewUrl && (() => {
-                              const badgePos = placeComicPanelBadgePx(panel.points, pageW, pageH, 30, 20) || { x: bounds.minX + 10, y: bounds.minY + 10, scale: 1 };
-                              return (
-                                <g clipPath={`url(#comic-clip-${panel.id})`}>
-                                  <g transform={`translate(${badgePos.x} ${badgePos.y}) scale(${badgePos.scale})`}>
-                                    <rect
-                                      x={0}
-                                      y={0}
-                                      width={30}
-                                      height={20}
-                                      rx={4}
-                                      fill={panel.inset ? '#d97706' : isSelected ? '#4f46e5' : '#e2e8f0'}
-                                    />
-                                    <text
-                                      x={15}
-                                      y={10}
-                                      textAnchor="middle"
-                                      dominantBaseline="central"
-                                      fontSize={11}
-                                      fontWeight={700}
-                                      fill={panel.inset || isSelected ? '#ffffff' : '#64748b'}
-                                    >
-                                      {badgeNum}
-                                    </text>
-                                  </g>
-                                  <text
-                                    x={bounds.cx}
-                                    y={bounds.cy}
-                                    textAnchor="middle"
-                                    dominantBaseline="central"
-                                    fontSize={Math.max(12, Math.min(26, Math.min(bounds.width, bounds.height) * 0.12))}
-                                    fontWeight={600}
-                                    fill="#94a3b8"
-                                  >
-                                    {panel.name}
-                                  </text>
-                                </g>
-                              );
-                            })()}
                             {(() => {
                               const isBorderlessUnfilled = panel.borderWidth === 0 && !isSelected && !isSliceTarget && (!panel.image?.url || panel.inset);
                               return (
-                                <polygon
-                                  points={panel.points.map(p => `${p.x * pageW},${p.y * pageH}`).join(' ')}
-                                  fill={isSliceTarget ? 'rgba(239,68,68,0.08)' : 'none'}
-                                  stroke={isSliceTarget ? '#ef4444' : isSelected ? (panel.inset ? '#d97706' : '#4f46e5') : panel.inset ? '#d97706' : isBorderlessUnfilled ? '#94a3b8' : (panel.borderColor || '#111827')}
-                                  strokeWidth={isSliceTarget || isSelected ? Math.max(panel.borderWidth, 4) : isBorderlessUnfilled ? 1.5 : panel.borderWidth}
-                                  strokeDasharray={isSliceTarget ? '10 6' : isBorderlessUnfilled ? '8 6' : undefined}
-                                  strokeLinejoin="miter"
-                                />
+                                <>
+                                  <polygon
+                                    points={panel.points.map(p => `${p.x * pageW},${p.y * pageH}`).join(' ')}
+                                    fill={isSliceTarget ? 'rgba(239,68,68,0.08)' : 'none'}
+                                    stroke={isSliceTarget ? '#ef4444' : panel.inset ? '#d97706' : isBorderlessUnfilled ? '#94a3b8' : (panel.borderColor || '#111827')}
+                                    strokeWidth={isSliceTarget ? 2 : isBorderlessUnfilled ? 1.5 : panel.borderWidth}
+                                    vectorEffect={isSliceTarget ? 'non-scaling-stroke' : undefined}
+                                    strokeDasharray={isSliceTarget ? '10 6' : isBorderlessUnfilled ? '8 6' : undefined}
+                                    strokeLinejoin="miter"
+                                  />
+                                  {isSelected && !isSliceTarget && (
+                                    <polygon
+                                      points={panel.points.map(p => `${p.x * pageW},${p.y * pageH}`).join(' ')}
+                                      fill="none"
+                                      stroke={panel.inset ? '#d97706' : 'var(--color-indigo-500, #6366f1)'}
+                                      strokeWidth={1.5}
+                                      vectorEffect="non-scaling-stroke"
+                                      strokeLinejoin="miter"
+                                    />
+                                  )}
+                                </>
                               );
                             })()}
                             {isGeneratingThis && (
@@ -2137,17 +2133,19 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                             width={w}
                             height={h}
                             fill="none"
-                            stroke="#4f46e5"
-                            strokeWidth={2}
+                            stroke="var(--color-indigo-500, #6366f1)"
+                            strokeWidth={1.5}
+                            vectorEffect="non-scaling-stroke"
                           />
-                          <line x1={cx} y1={cy - hh} x2={cx} y2={cy - hh - 26} stroke="#4f46e5" strokeWidth={2} />
+                          <line x1={cx} y1={cy - hh} x2={cx} y2={cy - hh - 24 * invZ} stroke="var(--color-indigo-500, #6366f1)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
                           <circle
                             cx={cx}
-                            cy={cy - hh - 28}
-                            r={8}
+                            cy={cy - hh - 24 * invZ}
+                            r={rotHandleR}
                             fill="#ffffff"
-                            stroke="#4f46e5"
-                            strokeWidth={2.5}
+                            stroke="var(--color-indigo-500, #6366f1)"
+                            strokeWidth={1.5}
+                            vectorEffect="non-scaling-stroke"
                             className="cursor-grab"
                             onPointerDown={event => {
                               event.stopPropagation();
@@ -2167,14 +2165,15 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                           {imgResizeHandles.map(handle => (
                             <rect
                               key={handle.dir}
-                              x={handle.hx - 5.5}
-                              y={handle.hy - 5.5}
-                              width={11}
-                              height={11}
-                              rx={2}
+                              x={handle.hx - handleSize / 2}
+                              y={handle.hy - handleSize / 2}
+                              width={handleSize}
+                              height={handleSize}
+                              rx={2 * invZ}
                               fill="#ffffff"
-                              stroke="#4f46e5"
-                              strokeWidth={2.2}
+                              stroke="var(--color-indigo-500, #6366f1)"
+                              strokeWidth={1.5}
+                              vectorEffect="non-scaling-stroke"
                               className={handle.cursor}
                               onPointerDown={event => {
                                 event.stopPropagation();
@@ -2413,19 +2412,21 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                               width={rx * 2}
                               height={ry * 2}
                               fill="none"
-                              stroke="#4f46e5"
-                              strokeWidth={2}
+                              stroke="var(--color-indigo-500, #6366f1)"
+                              strokeWidth={1.5}
+                              vectorEffect="non-scaling-stroke"
                               strokeDasharray={isTransparentFill ? '6 4' : undefined}
                             />
                             {/* 顶部旋转连杆与圆柄 */}
-                            <line x1={cx} y1={cy - ry} x2={cx} y2={cy - ry - 26} stroke="#4f46e5" strokeWidth={2} />
+                            <line x1={cx} y1={cy - ry} x2={cx} y2={cy - ry - 24 * invZ} stroke="var(--color-indigo-500, #6366f1)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
                             <circle
                               cx={cx}
-                              cy={cy - ry - 28}
-                              r={8}
+                              cy={cy - ry - 24 * invZ}
+                              r={rotHandleR}
                               fill="#ffffff"
-                              stroke="#4f46e5"
-                              strokeWidth={2.5}
+                              stroke="var(--color-indigo-500, #6366f1)"
+                              strokeWidth={1.5}
+                              vectorEffect="non-scaling-stroke"
                               className="cursor-grab"
                               onPointerDown={event => {
                                 event.stopPropagation();
@@ -2446,14 +2447,15 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                             {resizeHandles.map(handle => (
                               <rect
                                 key={handle.dir}
-                                x={handle.hx - 5.5}
-                                y={handle.hy - 5.5}
-                                width={11}
-                                height={11}
-                                rx={2}
+                                x={handle.hx - handleSize / 2}
+                                y={handle.hy - handleSize / 2}
+                                width={handleSize}
+                                height={handleSize}
+                                rx={2 * invZ}
                                 fill="#ffffff"
-                                stroke="#4f46e5"
-                                strokeWidth={2.2}
+                                stroke="var(--color-indigo-500, #6366f1)"
+                                strokeWidth={1.5}
+                                vectorEffect="non-scaling-stroke"
                                 className={handle.cursor}
                                 onPointerDown={event => {
                                   event.stopPropagation();
@@ -2563,7 +2565,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                         );
                       })()}
                       {selected && !eff.locked && (
-                        <circle cx={0} cy={-item.fontSize * 0.9} r={6} fill="#4f46e5" stroke="#fff" strokeWidth={2} />
+                        <circle cx={0} cy={-item.fontSize * 0.9} r={6} fill="var(--color-indigo-500, #6366f1)" stroke="#fff" strokeWidth={2} />
                       )}
                     </g>
                   );
@@ -2600,19 +2602,21 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                             width={w}
                             height={h}
                             fill="none"
-                            stroke="#4f46e5"
-                            strokeWidth={2}
+                            stroke="var(--color-indigo-500, #6366f1)"
+                            strokeWidth={1.5}
+                            vectorEffect="non-scaling-stroke"
                             strokeDasharray="6 4"
                           />
                           <rect
-                            x={cx + w / 2 - 7}
-                            y={cy + h / 2 - 7}
-                            width={14}
-                            height={14}
-                            rx={3}
-                            fill="#4f46e5"
-                            stroke="#ffffff"
-                            strokeWidth={2}
+                            x={cx + w / 2 - handleSize / 2}
+                            y={cy + h / 2 - handleSize / 2}
+                            width={handleSize}
+                            height={handleSize}
+                            rx={2 * invZ}
+                            fill="#ffffff"
+                            stroke="var(--color-indigo-500, #6366f1)"
+                            strokeWidth={1.5}
+                            vectorEffect="non-scaling-stroke"
                             className="cursor-nwse-resize"
                             onPointerDown={event => {
                               event.stopPropagation();
@@ -2669,7 +2673,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                         <path
                           d={model.bodyPath}
                           fill="rgba(255, 251, 235, 0.94)"
-                          stroke={isSelected ? '#4f46e5' : '#d97706'}
+                          stroke={isSelected ? 'var(--color-indigo-500, #6366f1)' : '#d97706'}
                           strokeWidth={isSelected ? 3.5 : 2.5}
                           strokeDasharray="8 5"
                           strokeLinejoin="round"
@@ -2698,20 +2702,21 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                             </div>
                           </foreignObject>
                         )}
-                        <rect x={cx - rx} y={cy - ry - 26} width={76} height={24} rx={5} fill={isSelected ? '#4f46e5' : '#d97706'} />
+                        <rect x={cx - rx} y={cy - ry - 26} width={76} height={24} rx={5} fill={isSelected ? 'var(--color-indigo-500, #6366f1)' : '#d97706'} />
                         <text x={cx - rx + 38} y={cy - ry - 14} textAnchor="middle" dominantBaseline="central" fontSize={13} fontWeight={700} fill="#ffffff">
                           {t('AI 气泡')}
                         </text>
                         {isSelected && (
                           <rect
-                            x={cx + rx - 6.5}
-                            y={cy + ry - 6.5}
-                            width={13}
-                            height={13}
-                            rx={2.5}
+                            x={cx + rx - handleSize / 2}
+                            y={cy + ry - handleSize / 2}
+                            width={handleSize}
+                            height={handleSize}
+                            rx={2 * invZ}
                             fill="#ffffff"
-                            stroke="#4f46e5"
-                            strokeWidth={2.5}
+                            stroke="var(--color-indigo-500, #6366f1)"
+                            strokeWidth={1.5}
+                            vectorEffect="non-scaling-stroke"
                             className="cursor-nwse-resize"
                             onPointerDown={event => {
                               event.stopPropagation();
@@ -2771,7 +2776,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                         <path
                           d={model.bodyPath}
                           fill="rgba(255, 251, 235, 0.94)"
-                          stroke={isSelected ? '#4f46e5' : '#d97706'}
+                          stroke={isSelected ? 'var(--color-indigo-500, #6366f1)' : '#d97706'}
                           strokeWidth={isSelected ? 3.5 : 2.5}
                           strokeDasharray="8 5"
                           strokeLinejoin="round"
@@ -2800,20 +2805,21 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                             </div>
                           </foreignObject>
                         )}
-                        <rect x={cx - rx} y={cy - ry - 26} width={76} height={24} rx={5} fill={isSelected ? '#4f46e5' : '#d97706'} />
+                        <rect x={cx - rx} y={cy - ry - 26} width={76} height={24} rx={5} fill={isSelected ? 'var(--color-indigo-500, #6366f1)' : '#d97706'} />
                         <text x={cx - rx + 38} y={cy - ry - 14} textAnchor="middle" dominantBaseline="central" fontSize={13} fontWeight={700} fill="#ffffff">
                           {t('气泡预演')}
                         </text>
                         {isSelected && (
                           <rect
-                            x={cx + rx - 6.5}
-                            y={cy + ry - 6.5}
-                            width={13}
-                            height={13}
-                            rx={2.5}
+                            x={cx + rx - handleSize / 2}
+                            y={cy + ry - handleSize / 2}
+                            width={handleSize}
+                            height={handleSize}
+                            rx={2 * invZ}
                             fill="#ffffff"
-                            stroke="#4f46e5"
-                            strokeWidth={2.5}
+                            stroke="var(--color-indigo-500, #6366f1)"
+                            strokeWidth={1.5}
+                            vectorEffect="non-scaling-stroke"
                             className="cursor-nwse-resize"
                             onPointerDown={event => {
                               event.stopPropagation();
@@ -2829,10 +2835,10 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
               )}
 
               {snapGuide.x !== undefined && (
-                <line x1={snapGuide.x * pageW} y1={0} x2={snapGuide.x * pageW} y2={pageH} stroke="#6366f1" strokeWidth={1.5} strokeDasharray="6 4" />
+                <line x1={snapGuide.x * pageW} y1={0} x2={snapGuide.x * pageW} y2={pageH} stroke="var(--color-indigo-500, #6366f1)" strokeWidth={1.5} strokeDasharray="6 4" />
               )}
               {snapGuide.y !== undefined && (
-                <line x1={0} y1={snapGuide.y * pageH} x2={pageW} y2={snapGuide.y * pageH} stroke="#6366f1" strokeWidth={1.5} strokeDasharray="6 4" />
+                <line x1={0} y1={snapGuide.y * pageH} x2={pageW} y2={snapGuide.y * pageH} stroke="var(--color-indigo-500, #6366f1)" strokeWidth={1.5} strokeDasharray="6 4" />
               )}
 
               {/* Figma 级紫色智能吸附线与等距格缝测量标尺 */}
@@ -2872,7 +2878,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                   width={Math.abs(drag.currentPoint.x - drag.startPoint.x) * pageW}
                   height={Math.abs(drag.currentPoint.y - drag.startPoint.y) * pageH}
                   fill={drawPanelAsOverlay ? 'rgba(217, 119, 6, 0.14)' : 'rgba(79,70,229,0.12)'}
-                  stroke={drawPanelAsOverlay ? '#d97706' : '#4f46e5'}
+                  stroke={drawPanelAsOverlay ? '#d97706' : 'var(--color-indigo-500, #6366f1)'}
                   strokeWidth={3}
                   strokeDasharray="8 5"
                 />
@@ -2938,6 +2944,96 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                 );
               })()}
             </svg>
+
+            {/* 编辑态 UI 叠加层：仅存在于画布 DOM，不进入导出 PNG；每格只保留左上角单一编号徽标与空格图标 */}
+            {panelsLayerProps.visible && !inpaintDraft && (
+              <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+                {draft.creationMode === 'manual' && sortedPanels.map((panel, panelOrderIdx) => {
+                  const isSelected = selection?.kind === 'panel' && selection.id === panel.id;
+                  const isGeneratingThis = generatingPanelId === panel.id;
+                  const hasImage = Boolean((isGeneratingThis && livePreviewImage) || panel.image?.url);
+                  const effPoly = getEffectiveManualPoly(panel);
+                  const bounds = getPanelBoundingBox(effPoly, 1, 1);
+                  const badgePx = placeComicPanelBadgePx(effPoly, displayW, displayH, 20, 20);
+                  const effPolyPx = effPoly.map(p => ({ x: p.x * displayW, y: p.y * displayH }));
+                  const topLeftClear = isPointStrictlyInsidePolygonPx(effPolyPx, { x: bounds.minX * displayW + 16, y: bounds.minY * displayH + 16 });
+                  const badgeStyle: React.CSSProperties = topLeftClear
+                    ? { left: `calc(${bounds.minX * 100}% + 6px)`, top: `calc(${bounds.minY * 100}% + 6px)` }
+                    : { left: `${(badgePx?.x ?? bounds.minX * displayW + 6)}px`, top: `${(badgePx?.y ?? bounds.minY * displayH + 6)}px` };
+                  return (
+                    <React.Fragment key={`panel-ui-${panel.id}`}>
+                      <span
+                        aria-hidden="true"
+                        style={badgeStyle}
+                        className={`absolute flex h-5 min-w-5 items-center justify-center rounded-md px-1 text-micro leading-none font-bold tabular-nums ${
+                          isSelected
+                            ? 'bg-indigo-600 text-white ring-0'
+                            : 'bg-white/90 text-gray-500 ring-1 ring-gray-200 dark:bg-gray-900/90 dark:text-gray-400 dark:ring-gray-700'
+                        }`}
+                      >
+                        {panelOrderIdx + 1}
+                      </span>
+                      {!hasImage && !isGeneratingThis && (
+                        <span
+                          aria-hidden="true"
+                          style={{
+                            left: `${bounds.cx * 100}%`,
+                            top: `${bounds.cy * 100}%`,
+                            transform: 'translate(-50%, -50%)',
+                          }}
+                          className="absolute text-gray-300 dark:text-gray-600"
+                        >
+                          <ImageIcon className="h-6 w-6" strokeWidth={1.5} />
+                        </span>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+                {draft.creationMode === 'ai-page'
+                  && (draft.aiPage.showGuideOverlay || !draft.aiPage.generatedPageImage?.url)
+                  && !(bubbleCandidates && bubbleCandidates.length > 0)
+                  && draft.aiPage.guidePanels.map((gp, idx) => {
+                    const hasGenerated = Boolean(draft.aiPage.generatedPageImage?.url) || Boolean(draft.aiPage.zoneImages?.['0']?.url || draft.aiPage.zoneImages?.['1']?.url);
+                    const isGuideSel = selection?.kind === 'guide-panel' && selection.id === gp.id;
+                    const poly = getGuidePanelPolygon(gp);
+                    const bounds = getPanelBoundingBox(poly, 1, 1);
+                    const badgePx = placeComicPanelBadgePx(poly, displayW, displayH, 20, 20);
+                    const polyPx = poly.map(p => ({ x: p.x * displayW, y: p.y * displayH }));
+                    const topLeftClear = isPointStrictlyInsidePolygonPx(polyPx, { x: bounds.minX * displayW + 16, y: bounds.minY * displayH + 16 });
+                    const badgeStyle: React.CSSProperties = topLeftClear
+                      ? { left: `calc(${bounds.minX * 100}% + 6px)`, top: `calc(${bounds.minY * 100}% + 6px)` }
+                      : { left: `${(badgePx?.x ?? bounds.minX * displayW + 6)}px`, top: `${(badgePx?.y ?? bounds.minY * displayH + 6)}px` };
+                    return (
+                      <React.Fragment key={`guide-ui-${gp.id}`}>
+                        <span
+                          aria-hidden="true"
+                          style={badgeStyle}
+                          className={`absolute flex h-5 min-w-5 items-center justify-center rounded-md px-1 text-micro leading-none font-bold tabular-nums ${
+                            isGuideSel
+                              ? 'bg-indigo-600 text-white ring-0'
+                              : 'bg-white/90 text-gray-500 ring-1 ring-gray-200 dark:bg-gray-900/90 dark:text-gray-400 dark:ring-gray-700'
+                          }`}
+                        >
+                          {idx + 1}
+                        </span>
+                        {!hasGenerated && !gp.summary && (
+                          <span
+                            aria-hidden="true"
+                            style={{
+                              left: `${bounds.cx * 100}%`,
+                              top: `${bounds.cy * 100}%`,
+                              transform: 'translate(-50%, -50%)',
+                            }}
+                            className="absolute text-gray-300 dark:text-gray-600"
+                          >
+                            <ImageIcon className="h-6 w-6" strokeWidth={1.5} />
+                          </span>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+              </div>
+            )}
 
             {draft.creationMode === 'ai-page' && inpaintDraft && (
               <div className="pointer-events-none absolute inset-0 z-25 overflow-hidden">
@@ -3044,8 +3140,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                 {activeTool === 'select' && selectedGuidePanel && !panelsLayerProps.locked && (() => {
                   const gpPoly = getGuidePanelPolygon(selectedGuidePanel);
                   const normBounds = getPanelBoundingBox(gpPoly, 1, 1);
-                  const accentBorder = selectedGuidePanel.inset ? 'border-amber-600' : 'border-indigo-600';
-                  const accentRot = selectedGuidePanel.inset ? 'border-amber-600 bg-amber-50 text-amber-700' : 'border-indigo-600 bg-indigo-50 text-indigo-700';
+                  const accentBorder = selectedGuidePanel.inset ? 'border-amber-500' : 'border-indigo-500';
+                  const accentRot = selectedGuidePanel.inset ? 'border-amber-500 bg-white text-amber-600' : 'border-indigo-500 bg-white text-indigo-500';
                   return (
                     <>
                       {gpPoly.map((vertex, idx) => {
@@ -3072,7 +3168,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                             style={{ left: `${mid.x * 100}%`, top: `${mid.y * 100}%` }}
                             className="group pointer-events-auto absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 cursor-move items-center justify-center bg-transparent"
                           >
-                            <span className={`h-2.5 w-2.5 rounded-[2px] border-2 ${accentBorder} bg-white shadow-sm transition group-hover:scale-125`} />
+                            <span className={`h-2 w-2 rounded-[2px] border ${accentBorder} bg-white transition group-hover:scale-125`} />
                           </button>
                         );
                       })}
@@ -3095,9 +3191,9 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                             });
                           }}
                           style={{ left: `${vertex.x * 100}%`, top: `${vertex.y * 100}%` }}
-                          className="group pointer-events-auto absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center rounded-full bg-transparent"
+                          className="group pointer-events-auto absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center bg-transparent"
                         >
-                          <span className={`h-3.5 w-3.5 rounded-full border-2 ${accentBorder} bg-white shadow-sm transition group-hover:scale-125`} />
+                          <span className={`h-2 w-2 rounded-[2px] border ${accentBorder} bg-white transition group-hover:scale-125`} />
                         </button>
                       ))}
                       <button
@@ -3123,8 +3219,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                         style={{ left: `${normBounds.cx * 100}%`, top: `${Math.max(0.015, normBounds.minY - 26 / pageH) * 100}%` }}
                         className="group pointer-events-auto absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center rounded-full bg-transparent"
                       >
-                        <span className={`flex h-5 w-5 items-center justify-center rounded-full border-2 text-micro font-bold shadow-sm transition group-hover:scale-110 ${accentRot}`}>
-                          ↻
+                        <span className={`flex h-3.5 w-3.5 items-center justify-center rounded-full border transition group-hover:scale-110 ${accentRot}`}>
+                          <RotateCw className="h-2.5 w-2.5" aria-hidden="true" />
                         </span>
                       </button>
                     </>
@@ -3201,7 +3297,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                         setDrag({ kind: 'move-ai-anchor', anchorId: anchor.id });
                       }}
                       style={{ left: `${anchor.x * 100}%`, top: `${anchor.y * 100}%` }}
-                      className={`pointer-events-auto absolute flex -translate-x-1/2 -translate-y-1/2 cursor-grab items-center gap-1 rounded-full border-2 border-white bg-white/95 py-0.5 pl-0.5 pr-2 text-meta font-semibold text-gray-800 shadow-md transition hover:scale-105 dark:border-gray-900 dark:bg-gray-900/95 dark:text-gray-100 ${isSelected ? 'ring-2 ring-indigo-500 scale-105' : ''} ${anchor.enabled ? '' : 'opacity-45'}`}
+                      className={`pointer-events-auto absolute flex -translate-x-1/2 -translate-y-1/2 cursor-grab items-center gap-1 rounded-xl border border-gray-200 bg-white/95 py-0.5 pl-0.5 pr-2 text-meta font-semibold text-gray-800 shadow-md transition hover:scale-105 dark:border-gray-700 dark:bg-gray-900/95 dark:text-gray-100 ${isSelected ? 'ring-2 ring-indigo-500 scale-105' : ''} ${anchor.enabled ? '' : 'opacity-45'}`}
                     >
                       <span className={`flex h-5 w-5 flex-none items-center justify-center rounded-full text-micro font-bold text-white ${dotClass}`}>
                         {idx + 1}
@@ -3283,7 +3379,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                         style={{ left: `${rotatedMid.x * 100}%`, top: `${rotatedMid.y * 100}%` }}
                         className="group pointer-events-auto absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 cursor-move items-center justify-center bg-transparent"
                       >
-                        <span className="h-2.5 w-2.5 rounded-[2px] border-2 border-indigo-600 bg-white shadow-sm transition group-hover:scale-125" />
+                        <span className="h-2 w-2 rounded-[2px] border border-indigo-500 bg-white transition group-hover:scale-125" />
                       </button>
                     );
                   })}
@@ -3310,9 +3406,9 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                           });
                         }}
                         style={{ left: `${rotated.x * 100}%`, top: `${rotated.y * 100}%` }}
-                        className="group pointer-events-auto absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center rounded-full bg-transparent"
+                        className="group pointer-events-auto absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center bg-transparent"
                       >
-                        <span className="h-3.5 w-3.5 rounded-full border-2 border-indigo-600 bg-white shadow-sm transition group-hover:scale-125" />
+                        <span className="h-2 w-2 rounded-[2px] border border-indigo-500 bg-white transition group-hover:scale-125" />
                       </button>
                     );
                   })}
@@ -3338,8 +3434,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                     style={{ left: `${rotHandleNorm.x * 100}%`, top: `${rotHandleNorm.y * 100}%` }}
                     className="group pointer-events-auto absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center rounded-full bg-transparent"
                   >
-                    <span className="flex h-5 w-5 items-center justify-center rounded-full border-2 border-indigo-600 bg-indigo-50 text-micro font-bold text-indigo-700 shadow-sm transition group-hover:scale-110">
-                      ↻
+                    <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full border border-indigo-500 bg-white text-indigo-500 transition group-hover:scale-110">
+                      <RotateCw className="h-2.5 w-2.5" aria-hidden="true" />
                     </span>
                   </button>
                 </div>
@@ -3347,24 +3443,36 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
             })()}
 
             {/* 选格极简悬浮快捷条（手动格：上传/历史选图/叠框/移图/清图；AI 引导格：叠框/无框/出血/复制/删除） */}
-            {activeTool === 'select' && !drag && !inlineEdit && !activeFloatingBubble && (
-              <ComicPanelFloatingBar
-                targetManual={draft.creationMode === 'manual' && selection?.kind === 'panel' && selectedPanel && !selectedPanel.locked && !panelsLayerProps.locked ? selectedPanel : null}
-                targetGuide={draft.creationMode === 'ai-page' && !inpaintDraft && !(bubbleCandidates && bubbleCandidates.length > 0) && (draft.aiPage.showGuideOverlay || !draft.aiPage.generatedPageImage?.url) && selectedGuidePanel && !panelsLayerProps.locked ? selectedGuidePanel : null}
-                getEffectiveManualPoly={getEffectiveManualPoly}
-                onTriggerPanelUpload={panelId => {
-                  panelUploadTargetRef.current = panelId;
-                  panelUploadInputRef.current?.click();
-                }}
-                onOpenPanelHistoryPicker={onOpenPanelHistoryPicker}
-                onTogglePanelOverlay={onTogglePanelOverlay}
-                onSelectTool={onSelectTool}
-                onUpdatePanel={onUpdatePanel}
-                onToggleGuidePanelFlag={onToggleGuidePanelFlag}
-                onDuplicateGuidePanel={onDuplicateGuidePanel}
-                onDeleteGuidePanel={onDeleteGuidePanel}
-              />
-            )}
+            {activeTool === 'select' && !drag && !inlineEdit && !activeFloatingBubble && (() => {
+              const targetManual = draft.creationMode === 'manual' && selection?.kind === 'panel' && selectedPanel && !selectedPanel.locked && !panelsLayerProps.locked ? selectedPanel : null;
+              const targetGuide = draft.creationMode === 'ai-page' && !inpaintDraft && !(bubbleCandidates && bubbleCandidates.length > 0) && (draft.aiPage.showGuideOverlay || !draft.aiPage.generatedPageImage?.url) && selectedGuidePanel && !panelsLayerProps.locked ? selectedGuidePanel : null;
+              const siblingPolys = targetManual
+                ? draft.panels.filter(p => p.id !== targetManual.id).map(getEffectiveManualPoly)
+                : targetGuide
+                  ? draft.aiPage.guidePanels.filter(g => g.id !== targetGuide.id).map(getGuidePanelPolygon)
+                  : [];
+              return (
+                <ComicPanelFloatingBar
+                  targetManual={targetManual}
+                  targetGuide={targetGuide}
+                  siblingPolys={siblingPolys}
+                  canvasSize={{ width: displayW, height: displayH }}
+                  visibleXRange={visibleRect}
+                  getEffectiveManualPoly={getEffectiveManualPoly}
+                  onTriggerPanelUpload={panelId => {
+                    panelUploadTargetRef.current = panelId;
+                    panelUploadInputRef.current?.click();
+                  }}
+                  onOpenPanelHistoryPicker={onOpenPanelHistoryPicker}
+                  onTogglePanelOverlay={onTogglePanelOverlay}
+                  onSelectTool={onSelectTool}
+                  onUpdatePanel={onUpdatePanel}
+                  onToggleGuidePanelFlag={onToggleGuidePanelFlag}
+                  onDuplicateGuidePanel={onDuplicateGuidePanel}
+                  onDeleteGuidePanel={onDeleteGuidePanel}
+                />
+              );
+            })()}
 
             {/* PS 上下文悬浮气泡迷你工具条：点击气泡立即可切换 12 种日漫框形、横竖排、尾巴、字号、复制、删除 */}
             {activeFloatingBubble && !inlineEdit && !drag && activeTool === 'select' && (
@@ -3419,7 +3527,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                     color: inlineEditTarget.color,
                     writingMode: inlineEditTarget.writingMode === 'vertical' ? 'vertical-rl' : 'horizontal-tb',
                   }}
-                  className={`h-full w-full resize-none rounded-lg border-2 border-indigo-500/80 p-1 text-center font-bold leading-snug outline-none ${inlineEditTarget.transparent ? 'bg-white/75 backdrop-blur-[1px]' : 'bg-white/95 shadow-xl'}`}
+                  className={`h-full w-full resize-none rounded-lg border-2 border-indigo-500/80 p-1 text-center font-bold leading-snug outline-none ${inlineEditTarget.transparent ? 'bg-white/80' : 'bg-white/95 shadow-xl'}`}
                 />
               </div>
             )}

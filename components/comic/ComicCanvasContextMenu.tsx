@@ -85,7 +85,7 @@ export const ComicCanvasContextMenu: React.FC<{
               onTriggerPanelUpload(selectedPanel.id);
               onClose();
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-200"
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
           >
             <Upload className="h-3.5 w-3.5 text-indigo-500" />
             <span>{t('上传图片填入该格')}</span>
@@ -99,7 +99,7 @@ export const ComicCanvasContextMenu: React.FC<{
               onOpenPanelHistoryPicker(selectedPanel.id);
               onClose();
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-200"
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
           >
             <ImageIcon className="h-3.5 w-3.5 text-indigo-500" />
             <span>{t('从历史选图填入该格')}</span>
@@ -113,7 +113,7 @@ export const ComicCanvasContextMenu: React.FC<{
               onTogglePanelOverlay(selectedPanel.id);
               onClose();
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-200"
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
           >
             <Layers className="h-3.5 w-3.5 text-amber-500" />
             <span>{selectedPanel.inset ? t('恢复为普通分镜格') : t('转为上层叠加画框')}</span>
@@ -127,7 +127,7 @@ export const ComicCanvasContextMenu: React.FC<{
               onTogglePanelBorderless(selectedPanel.id);
               onClose();
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-200"
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
           >
             <Maximize2 className="h-3.5 w-3.5 text-indigo-500" />
             <span>{selectedPanel.borderWidth === 0 ? t('恢复黑色边框') : t('切换无边框效果')}</span>
@@ -141,7 +141,7 @@ export const ComicCanvasContextMenu: React.FC<{
               onSelectTool('slice');
               onClose();
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-200"
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
           >
             <Scissors className="h-3.5 w-3.5 text-indigo-500" />
             <span>{t('切分分镜格')}</span>
@@ -155,7 +155,7 @@ export const ComicCanvasContextMenu: React.FC<{
               onBringPanelOrder(selectedPanel.id, 'front');
               onClose();
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-200"
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
           >
             <Layers className="h-3.5 w-3.5 text-gray-500" />
             <span>{t('置顶叠框')}</span>
@@ -169,7 +169,7 @@ export const ComicCanvasContextMenu: React.FC<{
               onDuplicatePanel(selectedPanel.id);
               onClose();
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-200"
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
           >
             <Copy className="h-3.5 w-3.5 text-gray-500" />
             <span>{t('复制分镜格')}</span>
@@ -207,7 +207,7 @@ export const ComicCanvasContextMenu: React.FC<{
                 onToggleGuidePanelFlag(selectedGuidePanel.id, 'inset');
                 onClose();
               }}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-200"
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
             >
               <Layers className="h-3.5 w-3.5 text-amber-500" />
               <span>{selectedGuidePanel.inset ? t('取消叠加画框') : t('转为叠加画框')}</span>
@@ -219,7 +219,7 @@ export const ComicCanvasContextMenu: React.FC<{
                 onToggleGuidePanelFlag(selectedGuidePanel.id, 'borderless');
                 onClose();
               }}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-200"
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
             >
               <Maximize2 className="h-3.5 w-3.5 text-indigo-500" />
               <span>{selectedGuidePanel.borderless ? t('恢复引导黑边框') : t('切换无边框引导格')}</span>
@@ -231,7 +231,7 @@ export const ComicCanvasContextMenu: React.FC<{
                 onToggleGuidePanelFlag(selectedGuidePanel.id, 'bleed');
                 onClose();
               }}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-200"
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
             >
               <Maximize2 className="h-3.5 w-3.5 text-gray-500" />
               <span>{selectedGuidePanel.bleed ? t('取消出血格') : t('设为出血格')}</span>
@@ -246,7 +246,7 @@ export const ComicCanvasContextMenu: React.FC<{
               onSelectTool('slice');
               onClose();
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-200"
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
           >
             <Scissors className="h-3.5 w-3.5 text-indigo-500" />
             <span>{t('切分引导格')}</span>
@@ -260,7 +260,7 @@ export const ComicCanvasContextMenu: React.FC<{
               onDuplicateGuidePanel(selectedGuidePanel.id);
               onClose();
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-200"
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
           >
             <Copy className="h-3.5 w-3.5 text-gray-500" />
             <span>{t('复制引导格')}</span>
@@ -292,7 +292,7 @@ export const ComicCanvasContextMenu: React.FC<{
           onSelectTool('bubble');
           onClose();
         }}
-        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-200"
+        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
       >
         <MessageCircle className="h-3.5 w-3.5 text-indigo-500" />
         <span>{t('添加气泡')}</span>
@@ -306,7 +306,7 @@ export const ComicCanvasContextMenu: React.FC<{
           onToggleLayersDrawer();
           onClose();
         }}
-        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-200"
+        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
       >
         <Layers className="h-3.5 w-3.5 text-gray-500" />
         <span>{t('图层与叠图')}</span>
@@ -319,7 +319,7 @@ export const ComicCanvasContextMenu: React.FC<{
         onZoomFit();
         onClose();
       }}
-      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-200"
+      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
     >
       <Maximize2 className="h-3.5 w-3.5 text-gray-500" />
       <span>{t('适应屏幕')}</span>
@@ -331,7 +331,7 @@ export const ComicCanvasContextMenu: React.FC<{
         onZoomChange(1);
         onClose();
       }}
-      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-200"
+      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
     >
       <RotateCcw className="h-3.5 w-3.5 text-gray-500" />
       <span>{t('重置 100% 缩放')}</span>

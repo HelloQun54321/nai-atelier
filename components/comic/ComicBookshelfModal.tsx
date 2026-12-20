@@ -71,7 +71,7 @@ const PageThumbnail: React.FC<{ page: ComicPageDraft }> = ({ page }) => {
             width={gp.width * page.width}
             height={gp.height * page.height}
             fill="#f8fafc"
-            stroke="#6366f1"
+            stroke="var(--color-indigo-500, #6366f1)"
             strokeWidth={Math.max(4, page.width * 0.008)}
             strokeDasharray="14 8"
           />
@@ -95,7 +95,7 @@ const PageThumbnail: React.FC<{ page: ComicPageDraft }> = ({ page }) => {
           textAnchor="middle"
           fontSize={Math.max(24, page.width * 0.04)}
           fontWeight={700}
-          fill="#4f46e5"
+          fill="var(--color-indigo-600, #4f46e5)"
         >
           {`${page.panels.filter(p => p.image?.url).length}/${page.panels.length}`}
         </text>
@@ -214,7 +214,7 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="operation-dialog appearance-panel flex h-[88vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white/95 shadow-2xl dark:border-gray-800 dark:bg-gray-900/95"
+        className="flex h-[88vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-800 dark:bg-gray-900"
         onClick={e => e.stopPropagation()}
       >
         {/* 弹窗顶栏 */}
@@ -279,7 +279,7 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
                   title={t('导出可重新打开编辑的 .comic.json 工程包')}
                   className="text-xs"
                 >
-                  <FileJson className="text-emerald-500" />
+                  <FileJson className="text-gray-500 dark:text-gray-400" />
                   <span className="hidden sm:inline">{t('导出工程')}</span>
                 </ToolbarButton>
                 <ToolbarButton
@@ -308,7 +308,7 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
         {viewMode === 'shelf' ? (
           <div className="flex min-h-0 flex-1 flex-col md:flex-row">
             {/* 左栏：作品 / 话列表 */}
-            <div className="flex w-full flex-none flex-col border-b border-gray-200 bg-gray-50/70 p-3 dark:border-gray-800 dark:bg-gray-950/40 md:w-64 md:border-r md:border-b-0">
+            <div className="flex w-full flex-none flex-col border-b border-gray-200 bg-gray-50 p-3 dark:border-gray-800 dark:bg-gray-950/40 md:w-64 md:border-r md:border-b-0">
               <div className="mb-2 flex items-center justify-between">
                 <span className="text-xs font-bold text-gray-600 dark:text-gray-300">{t('作品 / 话')} ({books.length})</span>
                 <button
@@ -425,9 +425,9 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
                       data-appearance="control"
                       data-tone="neutral"
                       onClick={() => onOpenInsertPage(selectedBook.id)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                      className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 transition hover:border-gray-300 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
                     >
-                      <ImagePlus className="h-3.5 w-3.5" /> {t('导入插页')}
+                      <ImagePlus className="h-3.5 w-3.5 text-gray-500 dark:text-gray-400" /> {t('导入插页')}
                     </button>
                   )}
                   <button
@@ -465,19 +465,19 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
                         className="relative aspect-[3/4] w-full overflow-hidden bg-gray-100 dark:bg-gray-900"
                       >
                         <PageThumbnail page={page} />
-                        <span className="absolute top-2 left-2 rounded-md bg-gray-900/80 px-1.5 py-0.5 font-mono text-micro font-bold text-white">
-                          P{String(index + 1).padStart(2, '0')}
-                        </span>
-                        <span className="absolute top-2 right-2 rounded-md bg-white/90 px-1.5 py-0.5 text-micro font-semibold text-gray-700 dark:bg-gray-900/85 dark:text-gray-200">
+                        <span className="absolute top-2 right-2 rounded-md bg-gray-100/95 px-1.5 py-0.5 text-micro font-semibold text-gray-600 ring-1 ring-gray-200/80 dark:bg-gray-800/95 dark:text-gray-300 dark:ring-gray-700/80">
                           {page.creationMode === 'ai-page' ? t('AI 整页') : t('手动逐格')}
                         </span>
                         {isCurrent && (
-                          <span className="absolute right-2 bottom-2 rounded-md border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-micro font-bold text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/80 dark:text-indigo-300">
+                          <span className="absolute right-2 bottom-2 rounded-md bg-indigo-50 px-1.5 py-0.5 text-micro font-semibold text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/80 dark:text-indigo-300 dark:ring-indigo-800/60">
                             {t('当前编辑')}
                           </span>
                         )}
                       </button>
-                      <div className="flex items-center justify-between gap-1 border-t border-gray-100 px-2 py-1.5 text-xs dark:border-gray-700/80">
+                      <div className="flex items-center justify-between gap-1.5 border-t border-gray-100 px-2 py-1.5 text-xs dark:border-gray-700/80">
+                        <span className={`flex-none text-micro font-semibold tabular-nums ${isCurrent ? 'text-indigo-600 dark:text-indigo-400' : 'text-gray-400'}`}>
+                          {String(index + 1).padStart(2, '0')}
+                        </span>
                         <span className="min-w-0 flex-1 truncate font-medium text-gray-700 dark:text-gray-200">
                           {page.title || t('第 {0} 页', [index + 1])}
                         </span>

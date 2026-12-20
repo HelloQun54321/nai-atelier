@@ -56,10 +56,59 @@ export type FloatingBubbleTarget =
     fontSize: number;
   };
 
+/** 计算选格悬浮条落点：与选区右边缘对齐，放在选区上方 8px；上方可视留白不足才翻到下方，水平夹在可视区域内（留 8px 边距）。 */
+const computePanelBarStyle = (
+  targetPoly: ComicPoint[],
+  canvasW: number,
+  canvasH: number,
+  barW: number,
+  barH: number,
+  visibleRect?: { minX: number; maxX: number; minY?: number; maxY?: number } | null,
+): React.CSSProperties => {
+  const b = getPanelBoundingBox(targetPoly, 1, 1);
+  const gap = 8;
+  const minGap = 4;
+  const targetRight = b.maxX * canvasW;
+  const targetTop = b.minY * canvasH;
+  const targetBottom = b.maxY * canvasH;
+
+  // 结合滚动容器相对画纸的实际顶部可视留白（minY 为负即代表纸张上方仍有空白），避免误翻盖住邻格
+  const visTop = visibleRect?.minY !== undefined ? visibleRect.minY + 4 : -20;
+  const topCandidate = Math.max(visTop, targetTop - gap - barH);
+  const showBelow = topCandidate + barH > targetTop - minGap;
+
+  // 水平方向优先右对齐选区右边缘，同时夹在画布可视区域内（两侧各留至少 8px 边距）
+  const edgePad = 8;
+  const visLeft = visibleRect ? visibleRect.minX + edgePad : 0;
+  const visRight = visibleRect ? visibleRect.maxX - edgePad : canvasW;
+  let barRight = Math.min(targetRight, visRight);
+  if (barRight - barW < visLeft) {
+    barRight = Math.min(visRight, visLeft + barW);
+  }
+  const rightOffset = canvasW - barRight;
+
+  if (showBelow) {
+    return {
+      right: `${Math.round(rightOffset)}px`,
+      top: `${Math.round(targetBottom + gap)}px`,
+    };
+  }
+  // 放上方时以底边锚定（translateY(-100%)），避免手机/大字号下工具条增高压住选区顶边与控制点
+  const anchorBottom = Math.min(targetTop - gap, topCandidate + barH);
+  return {
+    right: `${Math.round(rightOffset)}px`,
+    top: `${Math.round(anchorBottom)}px`,
+    transform: 'translateY(-100%)',
+  };
+};
+
 /** 选格极简悬浮快捷条（手动格：上传/历史选图/叠框/移图/清图；AI 引导格：叠框/无框/出血/复制/删除）。 */
 export const ComicPanelFloatingBar: React.FC<{
   targetManual: ComicPanel | null;
   targetGuide: ComicAiGuidePanel | null;
+  siblingPolys?: ComicPoint[][];
+  canvasSize?: { width: number; height: number };
+  visibleXRange?: { minX: number; maxX: number; minY?: number; maxY?: number } | null;
   getEffectiveManualPoly: (panel: ComicPanel) => ComicPoint[];
   onTriggerPanelUpload: (panelId: string) => void;
   onOpenPanelHistoryPicker?: (panelId: string) => void;
@@ -72,6 +121,8 @@ export const ComicPanelFloatingBar: React.FC<{
 }> = ({
   targetManual,
   targetGuide,
+  canvasSize,
+  visibleXRange,
   getEffectiveManualPoly,
   onTriggerPanelUpload,
   onOpenPanelHistoryPicker,
@@ -84,14 +135,22 @@ export const ComicPanelFloatingBar: React.FC<{
 }) => {
   if (!targetManual && !targetGuide) return null;
   const poly = targetManual ? getEffectiveManualPoly(targetManual) : getGuidePanelPolygon(targetGuide!);
-  const b = getPanelBoundingBox(poly, 1, 1);
-  const showBelow = b.minY < 0.14;
-  const alignMode = b.cx < 0.34 ? 'left' : b.cx > 0.66 ? 'right' : 'center';
-  const style: React.CSSProperties = {
-    top: `${(showBelow ? Math.min(0.95, b.maxY) : Math.max(0.03, b.minY)) * 100}%`,
-    ...(alignMode === 'left' ? { left: '6px' } : alignMode === 'right' ? { right: '6px' } : { left: `${b.cx * 100}%` }),
-    transform: `translate(${alignMode === 'center' ? '-50%' : '0%'}, ${showBelow ? '12px' : 'calc(-100% - 34px)'})`,
-  };
+  // 预估工具条宽高，用于上下空间判定与可视区边界防溢出
+  const approxBarW = targetManual
+    ? (targetManual.image?.url ? 300 : 210)
+    : 220;
+  const approxBarH = 42;
+  const style: React.CSSProperties = canvasSize && canvasSize.width > 0 && canvasSize.height > 0
+    ? computePanelBarStyle(poly, canvasSize.width, canvasSize.height, approxBarW, approxBarH, visibleXRange)
+    : (() => {
+      const b = getPanelBoundingBox(poly, 1, 1);
+      const showBelow = b.minY < 0.08;
+      return {
+        top: `${(showBelow ? Math.min(0.95, b.maxY) : Math.max(0, b.minY)) * 100}%`,
+        right: `${Math.max(0, (1 - b.maxX) * 100)}%`,
+        transform: `translateY(${showBelow ? '8px' : 'calc(-100% - 8px)'})`,
+      };
+    })();
   if (targetManual) {
     return (
       <div
@@ -99,16 +158,16 @@ export const ComicPanelFloatingBar: React.FC<{
         aria-label={t('分镜格快捷操作')}
         style={style}
         onPointerDown={e => e.stopPropagation()}
-        className="appearance-panel absolute z-30 flex w-max items-center gap-1 whitespace-nowrap rounded-xl border border-gray-200/95 bg-white/95 px-1.5 py-1 text-meta shadow-lg backdrop-blur-md dark:border-gray-800 dark:bg-gray-900/95"
+        className="appearance-panel absolute z-30 flex w-max items-center gap-0.5 whitespace-nowrap rounded-xl border border-gray-200 bg-white p-1 shadow-md! dark:border-gray-700 dark:bg-gray-900"
       >
         <button
           type="button"
           aria-label={t('上传图片填入该格')}
           title={t('上传图片填入该格')}
           onClick={() => onTriggerPanelUpload(targetManual.id)}
-          className="inline-flex h-6 items-center gap-1 rounded-lg px-2 font-semibold text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800"
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-gray-600 transition-colors hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
         >
-          <Upload className="h-3 w-3 text-indigo-500" />
+          <Upload className="h-3.5 w-3.5" />
           <span>{t('上传')}</span>
         </button>
         {onOpenPanelHistoryPicker && (
@@ -117,9 +176,9 @@ export const ComicPanelFloatingBar: React.FC<{
             aria-label={t('从历史选图填入该格')}
             title={t('从生成历史选图填入该格')}
             onClick={() => onOpenPanelHistoryPicker(targetManual.id)}
-            className="inline-flex h-6 items-center gap-1 rounded-lg px-2 font-semibold text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-gray-600 transition-colors hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
           >
-            <ImageIcon className="h-3 w-3 text-indigo-500" />
+            <ImageIcon className="h-3.5 w-3.5" />
             <span>{t('选图')}</span>
           </button>
         )}
@@ -130,9 +189,9 @@ export const ComicPanelFloatingBar: React.FC<{
             aria-pressed={Boolean(targetManual.inset)}
             title={t('切换上层叠加画框（支持透明立绘压在普通框之上）')}
             onClick={() => onTogglePanelOverlay(targetManual.id)}
-            className={`inline-flex h-6 items-center gap-1 rounded-lg px-2 font-semibold transition ${targetManual.inset ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/70 dark:text-amber-200' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors ${targetManual.inset ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-800/60' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}
           >
-            <Layers className="h-3 w-3" />
+            <Layers className="h-3.5 w-3.5" />
             <span>{t('叠框')}</span>
           </button>
         )}
@@ -142,9 +201,9 @@ export const ComicPanelFloatingBar: React.FC<{
             aria-label={t('格内移图位置')}
             title={t('调整格内构图与缩放 (M)')}
             onClick={() => onSelectTool('frame-image')}
-            className="inline-flex h-6 items-center gap-1 rounded-lg px-2 font-semibold text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-gray-600 transition-colors hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
           >
-            <Move className="h-3 w-3 text-indigo-500" />
+            <Move className="h-3.5 w-3.5" />
             <span>{t('移图')}</span>
           </button>
         )}
@@ -154,9 +213,9 @@ export const ComicPanelFloatingBar: React.FC<{
             aria-label={t('清除当前格图片')}
             title={t('清除当前格图片')}
             onClick={() => onUpdatePanel(targetManual.id, p => ({ ...p, image: undefined }), true)}
-            className="inline-flex h-6 w-6 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:text-gray-400 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
           >
-            <Trash2 className="h-3 w-3" />
+            <Trash2 className="h-3.5 w-3.5" />
           </button>
         )}
       </div>
@@ -168,7 +227,7 @@ export const ComicPanelFloatingBar: React.FC<{
       aria-label={t('引导格快捷操作')}
       style={style}
       onPointerDown={e => e.stopPropagation()}
-      className="appearance-panel absolute z-30 flex w-max items-center gap-1 whitespace-nowrap rounded-xl border border-gray-200/95 bg-white/95 px-1.5 py-1 text-meta shadow-lg backdrop-blur-md dark:border-gray-800 dark:bg-gray-900/95"
+      className="appearance-panel absolute z-30 flex w-max items-center gap-0.5 whitespace-nowrap rounded-xl border border-gray-200 bg-white p-1 shadow-md! dark:border-gray-700 dark:bg-gray-900"
     >
       {onToggleGuidePanelFlag && (
         <>
@@ -176,7 +235,7 @@ export const ComicPanelFloatingBar: React.FC<{
             type="button"
             aria-pressed={Boolean(targetGuide!.inset)}
             onClick={() => onToggleGuidePanelFlag(targetGuide!.id, 'inset')}
-            className={`inline-flex h-6 items-center rounded-lg border px-2 font-semibold transition ${targetGuide!.inset ? 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300' : 'border-transparent text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}
+            className={`inline-flex h-8 items-center rounded-lg px-2.5 text-xs font-medium transition-colors ${targetGuide!.inset ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-800/60' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}
           >
             {t('叠框')}
           </button>
@@ -184,7 +243,7 @@ export const ComicPanelFloatingBar: React.FC<{
             type="button"
             aria-pressed={Boolean(targetGuide!.borderless)}
             onClick={() => onToggleGuidePanelFlag(targetGuide!.id, 'borderless')}
-            className={`inline-flex h-6 items-center rounded-lg border px-2 font-semibold transition ${targetGuide!.borderless ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-transparent text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}
+            className={`inline-flex h-8 items-center rounded-lg px-2.5 text-xs font-medium transition-colors ${targetGuide!.borderless ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}
           >
             {t('无框')}
           </button>
@@ -192,7 +251,7 @@ export const ComicPanelFloatingBar: React.FC<{
             type="button"
             aria-pressed={Boolean(targetGuide!.bleed)}
             onClick={() => onToggleGuidePanelFlag(targetGuide!.id, 'bleed')}
-            className={`inline-flex h-6 items-center rounded-lg border px-2 font-semibold transition ${targetGuide!.bleed ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-transparent text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}
+            className={`inline-flex h-8 items-center rounded-lg px-2.5 text-xs font-medium transition-colors ${targetGuide!.bleed ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}
           >
             {t('出血')}
           </button>
@@ -203,9 +262,9 @@ export const ComicPanelFloatingBar: React.FC<{
           type="button"
           aria-label={t('复制引导格')}
           onClick={() => onDuplicateGuidePanel(targetGuide!.id)}
-          className="inline-flex h-6 w-6 items-center justify-center rounded-lg text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
+          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-gray-600 transition-colors hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
         >
-          <Copy className="h-3 w-3" />
+          <Copy className="h-3.5 w-3.5" />
         </button>
       )}
       {onDeleteGuidePanel && (
@@ -213,9 +272,9 @@ export const ComicPanelFloatingBar: React.FC<{
           type="button"
           aria-label={t('删除引导格')}
           onClick={() => onDeleteGuidePanel(targetGuide!.id)}
-          className="inline-flex h-6 w-6 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
+          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:text-gray-400 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
         >
-          <Trash2 className="h-3 w-3" />
+          <Trash2 className="h-3.5 w-3.5" />
         </button>
       )}
     </div>
@@ -257,7 +316,7 @@ export const ComicBubbleFloatingBar: React.FC<{
   // 靠画纸左侧时左对齐、靠右侧时右对齐，彻底防止悬浮工具条超出画布左右边界被裁切
   const alignMode = fb.x < 0.36 ? 'left' : fb.x > 0.64 ? 'right' : 'center';
   const translateX = alignMode === 'left' ? '0%' : alignMode === 'right' ? '0%' : '-50%';
-  const translateY = showBelow ? '16px' : 'calc(-100% - 34px)';
+  const translateY = showBelow ? '8px' : 'calc(-100% - 8px)';
   const posStyle: React.CSSProperties = {
     top: `${barTopPct}%`,
     ...(alignMode === 'left'
@@ -336,7 +395,7 @@ export const ComicBubbleFloatingBar: React.FC<{
       aria-label={t('气泡快捷编辑条')}
       style={posStyle}
       onPointerDown={e => e.stopPropagation()}
-      className="appearance-panel absolute z-35 flex w-max items-center gap-1 whitespace-nowrap rounded-xl border border-gray-200/95 bg-white/95 px-1.5 py-1 shadow-xl backdrop-blur-md dark:border-gray-800 dark:bg-gray-900/95"
+      className="appearance-panel absolute z-35 flex w-max items-center gap-0.5 whitespace-nowrap rounded-xl border border-gray-200 bg-white p-1 shadow-md! dark:border-gray-700 dark:bg-gray-900"
     >
       <div className="relative flex-none">
         <button
@@ -346,7 +405,7 @@ export const ComicBubbleFloatingBar: React.FC<{
           aria-haspopup="dialog"
           aria-expanded={shapePopoverOpen}
           onClick={() => setShapePopoverOpen(v => !v)}
-          className="flex h-7 flex-none items-center gap-1 whitespace-nowrap rounded-lg border border-gray-200 bg-gray-50 px-1.5 text-meta font-semibold text-gray-700 hover:border-indigo-300 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+          className="flex h-8 flex-none items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800"
         >
           <ComicBubbleShapeIcon shape={fb.shape} className="h-4 w-5 flex-none text-gray-800 dark:text-gray-100" />
           <span className="max-w-16 truncate">{t(shapeMeta.label)}</span>
@@ -366,10 +425,10 @@ export const ComicBubbleFloatingBar: React.FC<{
                   key={meta.id}
                   type="button"
                   onClick={() => updateShape(meta.id)}
-                  className={`flex flex-col items-center rounded-lg border p-1 transition ${fb.shape === meta.id ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-transparent text-gray-700 hover:border-gray-200 hover:bg-gray-50 dark:text-gray-200 dark:hover:border-gray-700 dark:hover:bg-gray-800'}`}
+                  className={`flex flex-col items-center rounded-lg p-1.5 transition-colors ${fb.shape === meta.id ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800'}`}
                 >
                   <ComicBubbleShapeIcon shape={meta.id} className="h-5 w-7" />
-                  <span className="mt-0.5 w-full truncate text-center text-mini font-medium">{t(meta.label)}</span>
+                  <span className="mt-0.5 w-full truncate text-center text-micro font-medium">{t(meta.label)}</span>
                 </button>
               ))}
             </div>
@@ -382,7 +441,7 @@ export const ComicBubbleFloatingBar: React.FC<{
         aria-label={t('切换横排竖排')}
         title={t('切换横排竖排')}
         onClick={toggleWritingMode}
-        className="flex h-7 flex-none items-center whitespace-nowrap rounded-lg px-2 text-meta font-semibold text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800"
+        className="flex h-8 flex-none items-center whitespace-nowrap rounded-lg px-2.5 text-xs font-medium text-gray-600 transition-colors hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
       >
         {fb.writingMode === 'vertical' ? t('竖排') : t('横排')}
       </button>
@@ -393,18 +452,18 @@ export const ComicBubbleFloatingBar: React.FC<{
           aria-label={t('切换气泡尾巴')}
           title={t('切换气泡尾巴')}
           onClick={() => onUpdateBubble?.(fb.id, cur => ({ ...cur, hasTail: !cur.hasTail }), true)}
-          className={`flex h-7 flex-none items-center whitespace-nowrap rounded-lg border px-2 text-meta font-semibold transition ${fb.hasTail ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-transparent text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800'}`}
+          className={`flex h-8 flex-none items-center whitespace-nowrap rounded-lg px-2.5 text-xs font-medium transition-colors ${fb.hasTail ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}
         >
           {t('尾巴')}
         </button>
       )}
 
-      <div className="flex flex-none items-center rounded-lg border border-gray-200/80 dark:border-gray-700/80">
+      <div className="flex flex-none items-center rounded-lg border border-gray-200 dark:border-gray-700">
         <button
           type="button"
           aria-label={t('缩小字号')}
           onClick={() => adjustFontSize(-2)}
-          className="flex h-7 w-6 items-center justify-center text-meta font-bold text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
+          className="flex h-8 w-7 items-center justify-center rounded-l-lg text-xs font-semibold text-gray-600 transition-colors hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
         >
           A-
         </button>
@@ -412,7 +471,7 @@ export const ComicBubbleFloatingBar: React.FC<{
           type="button"
           aria-label={t('放大字号')}
           onClick={() => adjustFontSize(2)}
-          className="flex h-7 w-6 items-center justify-center border-l border-gray-200/80 text-meta font-bold text-gray-600 hover:bg-gray-100 dark:border-gray-700/80 dark:text-gray-300 dark:hover:bg-gray-800"
+          className="flex h-8 w-7 items-center justify-center rounded-r-lg border-l border-gray-200 text-xs font-semibold text-gray-600 transition-colors hover:bg-gray-100 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
         >
           A+
         </button>
@@ -428,9 +487,9 @@ export const ComicBubbleFloatingBar: React.FC<{
               ? { kind: 'ai-anchor', anchorId: fb.id }
               : { kind: 'panel-anchor', panelId: fb.panelId, anchorId: fb.id },
           )}
-          className="flex h-7 flex-none items-center gap-1 whitespace-nowrap rounded-lg bg-amber-600 px-2 text-meta font-semibold text-white hover:bg-amber-500"
+          className="flex h-8 flex-none items-center gap-1.5 whitespace-nowrap rounded-lg bg-amber-50 px-2.5 text-xs font-medium text-amber-700 ring-1 ring-amber-200 transition-colors hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-800/60"
         >
-          <MessageCircle className="h-3 w-3 flex-none" />
+          <MessageCircle className="h-3.5 w-3.5 flex-none" />
           <span>{t('转正式气泡')}</span>
         </button>
       )}
@@ -441,7 +500,7 @@ export const ComicBubbleFloatingBar: React.FC<{
           aria-label={t('复制气泡')}
           title={t('复制气泡')}
           onClick={() => onDuplicateBubble(fb.id)}
-          className="flex h-7 w-7 items-center justify-center rounded-lg text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
+          className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-600 transition-colors hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
         >
           <Copy className="h-3.5 w-3.5" />
         </button>
@@ -452,7 +511,7 @@ export const ComicBubbleFloatingBar: React.FC<{
         aria-label={t('删除气泡')}
         title={t('删除气泡')}
         onClick={handleDelete}
-        className="flex h-7 w-7 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
+        className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:text-gray-400 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
       >
         <Trash2 className="h-3.5 w-3.5" />
       </button>
