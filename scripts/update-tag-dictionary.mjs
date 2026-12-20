@@ -37,8 +37,11 @@ const normalizeTag = (name) => String(name)
   .trim()
   .toLowerCase();
 
-const normalizeChinese = (name) => String(name)
+const normalizeChinese = (name) => String(name ?? '')
+  .replaceAll('_', ' ')
   .replace(/\s+/g, ' ')
+  .replace(/\s*（\s*/g, '（')
+  .replace(/\s*）\s*/g, '）')
   .trim();
 
 const rankEntries = (a, b) => b[4] - a[4] || b[3] - a[3] || a[0].localeCompare(b[0]);
@@ -79,7 +82,7 @@ async function readCurrentSourceMetadata() {
   try {
     const manifest = JSON.parse(await readFile(MANIFEST_FILE, 'utf8'));
     return {
-      canSkipRegeneration: Number(manifest.version) >= 7
+      canSkipRegeneration: Number(manifest.version) >= 8
         && Array.isArray(manifest.artistPages)
         && Array.isArray(manifest.artistNamePages)
         && Array.isArray(manifest.characterPages)
@@ -291,16 +294,20 @@ async function main() {
       SELECT name, category, cn_name, post_count
       FROM tags
       WHERE name IS NOT NULL
-        AND cn_name IS NOT NULL
-        AND TRIM(cn_name) <> ''
+        AND TRIM(name) <> ''
+        AND (
+          category IN (1, 4)
+          OR (cn_name IS NOT NULL AND TRIM(cn_name) <> '')
+        )
         AND post_count >= 10
     `).iterate();
 
     for (const row of rows) {
       const name = normalizeTag(row.name);
-      const chinese = normalizeChinese(row.cn_name);
       const category = Number(row.category);
-      if (!name || !chinese) continue;
+      const chinese = row.cn_name == null ? '' : normalizeChinese(row.cn_name);
+      if (!name) continue;
+      if (category !== 1 && category !== 4 && !chinese) continue;
       deduplicated.set(name, [name, chinese, category, Number(row.post_count), 0]);
       const categoryName = categoryNames[category];
       if (categoryName) categoryCounts[categoryName]++;
@@ -377,7 +384,7 @@ async function main() {
     );
 
     const manifest = {
-      version: 7,
+      version: 8,
       generatedAt: new Date().toISOString(),
       sourceDownloadUrl: sourceMetadata.downloadUrl,
       sourceValidators: sourceMetadata.validators,

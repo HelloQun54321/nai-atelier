@@ -1,6 +1,17 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { filterCharacterDictionaryEntries, getCharacterDictionaryEntries, lookupTagCatalogEntries, resetTagDictionaryCache, searchTagDictionary } from '../../services/tagDictionary';
+import {
+  cleanChineseTagText,
+  filterCharacterDictionaryEntries,
+  getCharacterDictionaryEntries,
+  getCharacterDictionaryPage,
+  getPopularArtistDictionary,
+  lookupTagCatalogEntries,
+  lookupTagDictionaryEntries,
+  resetTagDictionaryCache,
+  searchCharacterDictionary,
+  searchTagDictionary,
+} from '../../services/tagDictionary';
 
 type ShardEntry = [name: string, chinese: string, category: number, postCount: number, source: number];
 
@@ -147,6 +158,107 @@ describe('tagDictionary reset 竞态', () => {
     const second = await searchTagDictionary('be');
     expect(second.map(s => s.name)).toEqual(['beautiful']);
     expect(fetchMock).toHaveBeenCalledTimes(0);
+  });
+
+  it('cleanChineseTagText 清洗原始下划线与全角括号多余空白', () => {
+    expect(cleanChineseTagText('玛修·基列莱特（Fate/Grand_Order）')).toBe('玛修·基列莱特（Fate/Grand Order）');
+    expect(cleanChineseTagText('丰川祥子（BanG_Dream!）')).toBe('丰川祥子（BanG Dream!）');
+    expect(cleanChineseTagText('爱莉希雅（herrscher_of_human:_ego）（崩坏3）')).toBe('爱莉希雅（herrscher of human: ego）（崩坏3）');
+    expect(cleanChineseTagText('日野下花帆（Love_Live!_莲之空女学院学园偶像俱乐部）')).toBe('日野下花帆（Love Live! 莲之空女学院学园偶像俱乐部）');
+    expect(cleanChineseTagText('薇薇安娜_多布罗斯拉瓦（ ex-voto）（明日方舟）')).toBe('薇薇安娜 多布罗斯拉瓦（ex-voto）（明日方舟）');
+    expect(cleanChineseTagText('锈（_.flow）')).toBe('锈（.flow）');
+    expect(cleanChineseTagText('  （ herrscher of human ）  ')).toBe('（herrscher of human）');
+    expect(cleanChineseTagText('___')).toBe('');
+    expect(cleanChineseTagText('')).toBe('');
+  });
+
+  it('运行时读取旧版 v7 词库时自动清洗中文译名下划线与空白（含建议、画师、角色分页与全量记录）', async () => {
+    const dirtyShard: ShardEntry[] = [
+      ['mash kyrielight', '玛修·基列莱特（Fate/Grand_Order）', 4, 21339, 0],
+      ['blue eyes', '蓝_眼睛', 0, 9000, 0],
+    ];
+    const dirtyArtist: ShardEntry = ['dirty_artist', '画师_A（BanG_Dream!）', 1, 500, 0];
+    const dirtyRecords: [string, string, number][] = [
+      ['mash kyrielight', '玛修·基列莱特（Fate/Grand_Order）', 21339],
+      ['duchess (elden ring)', '', 200],
+    ];
+    const manifest = {
+      ...makeManifest('dirty-v7'),
+      version: 7,
+      categoryCounts: { character: 1, artist: 1 },
+      shards: { ma: 'shard-ma.json' },
+      popularArtists: [dirtyArtist],
+      characterPages: ['char-0000.json'],
+      characterSearchRecords: 'char-records.json',
+    };
+    const fetchMock = vi.fn(async (url: string) => {
+      const target = String(url);
+      if (target.includes('manifest.json')) return respondJson(manifest);
+      if (target.includes('shard-ma.json')) return respondJson(dirtyShard);
+      if (target.includes('char-0000.json')) return respondJson([dirtyShard[0]]);
+      if (target.includes('char-records.json')) return respondJson(dirtyRecords);
+      return respondJson([]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const suggestions = await searchTagDictionary('ma', 5);
+    expect(suggestions[0].chinese).toBe('玛修·基列莱特（Fate/Grand Order）');
+
+    const exact = await lookupTagDictionaryEntries(['mash kyrielight']);
+    expect(exact.get('mash kyrielight')?.chinese).toBe('玛修·基列莱特（Fate/Grand Order）');
+
+    const artists = await getPopularArtistDictionary(10);
+    expect(artists[0].chinese).toBe('画师 A（BanG Dream!）');
+
+    const page = await getCharacterDictionaryPage(0);
+    expect(page.entries[0].chinese).toBe('玛修·基列莱特（Fate/Grand Order）');
+
+    const records = await getCharacterDictionaryEntries();
+    expect(records).toEqual([
+      { name: 'mash kyrielight', chinese: '玛修·基列莱特（Fate/Grand Order）', postCount: 21339 },
+      { name: 'duchess (elden ring)', chinese: '', postCount: 200 },
+    ]);
+  });
+
+  it('单汉字角色检索走全量轻量记录，匹配前缀/名中/名尾/括号且兼容无译名角色', async () => {
+    const records: [string, string, number][] = [
+      ['zero (code geass)', '零（叛逆的鲁路修）', 500],
+      ['zero_two', '零二', 8000],
+      ['hitoki', '人识·零崎', 200],
+      ['sakurai_rei', '樱井零', 350],
+      ['rem (re:zero)', '雷姆（从零开始）', 12000],
+      ['untranslated_hero', '', 900],
+      ['other_char', '初音未来', 50000],
+    ];
+    const manifest = {
+      ...makeManifest('single-cjk'),
+      version: 7,
+      characterSearchShardCount: 128,
+      characterSearchShards: ['0000.json'],
+      characterSearchRecords: 'char-records.json',
+    };
+    const fetchMock = vi.fn(async (url: string) => {
+      const target = String(url);
+      if (target.includes('manifest.json')) return respondJson(manifest);
+      if (target.includes('char-records.json')) return respondJson(records);
+      return respondJson({});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const results = await searchCharacterDictionary('零', 20);
+    expect(results.map(item => item.name)).toEqual([
+      'zero (code geass)',
+      'zero_two',
+      'sakurai_rei',
+      'hitoki',
+      'rem (re:zero)',
+    ]);
+
+    // 无中文译名角色也能被英文搜索与单字符搜索正常命中，不崩溃也不误标中文名
+    const englishSingle = await searchCharacterDictionary('u', 20);
+    expect(englishSingle.map(item => item.name)).toContain('untranslated_hero');
+    expect(englishSingle.find(item => item.name === 'untranslated_hero')?.chinese).toBe('');
+    expect(englishSingle.find(item => item.name === 'untranslated_hero')?.matchReason).toBe('英文 Tag');
   });
 
   it('按分类编号过滤词条且不被高频普通词挤出，单字符查询限定画师／角色时纳入热门榜单', async () => {

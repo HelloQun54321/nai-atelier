@@ -1,16 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { DatabaseSync } from 'node:sqlite';
 import { runInNewContext } from 'node:vm';
+import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { extractAndroidShared } from '../../scripts/android-shared.mjs';
-import { projectRoot } from '../support/workspace.mjs';
+import { createWorkspace, projectRoot, removeWorkspace } from '../support/workspace.mjs';
+
+const execFileAsync = promisify(execFile);
 
 const source = extractAndroidShared(join(projectRoot, 'scripts/update-tag-dictionary.mjs'), ['downloadTranslationDatabase'], '', {
   MANIFEST_FILE: "const MANIFEST_FILE = 'synthetic-manifest';"
 }).replace(/export \{ downloadTranslationDatabase \};/, '');
 const primary = 'https://primary.invalid/tag.sqlite', fallback = 'https://fallback.invalid/tag.sqlite';
 const manifest = {
-  version: 7, count: 123, artistPages: [], artistNamePages: [], characterPages: [], characterNamePages: [],
+  version: 8, count: 123, artistPages: [], artistNamePages: [], characterPages: [], characterNamePages: [],
   characterSearchShards: [], characterSearchRecords: 'characters.json',
   sourceValidators: { [primary]: { etag: 'primary-etag' }, [fallback]: { lastModified: 'synthetic-date' } }
 };
@@ -98,4 +104,92 @@ test('首次安装没有可复用清单时下载完整文件，不带旧缓存�
   assert.equal(f.calls[0].options.headers['If-None-Match'], undefined);
   assert.equal(f.calls[0].options.headers['If-Modified-Since'], undefined);
   assert.equal(f.writes.length, 1);
+});
+
+test('旧版 v7 清单不走 304 跳过，强制重新下载并生成 v8 词库', async () => {
+  const f = fixture(() => new Response('new-v8-dictionary'), {}, { ...manifest, version: 7 });
+  await f.download('synthetic.sqlite');
+  assert.equal(f.calls[0].options.headers['If-None-Match'], undefined);
+  assert.equal(f.calls[0].options.headers['If-Modified-Since'], undefined);
+  assert.equal(f.writes.length, 1);
+});
+
+test('生成 v8 词库：保留无中文译名的画师与角色，跳过无译名普通词，并清洗中文下划线与括号空白', async () => {
+  const workspace = createWorkspace('tag-dict-v8-');
+  const dbPath = join(workspace, 'tag.sqlite');
+  const outDir = join(workspace, 'tag-data');
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(`
+      CREATE TABLE tags (
+        name TEXT,
+        category INTEGER,
+        cn_name TEXT,
+        post_count INTEGER
+      );
+    `);
+    const insert = db.prepare('INSERT INTO tags (name, category, cn_name, post_count) VALUES (?, ?, ?, ?)');
+    // 无中文译名：画师与角色必须保留
+    insert.run('untranslated_artist', 1, null, 120);
+    insert.run('blank_artist', 1, '   ', 80);
+    insert.run('duchess_(elden_ring)', 4, null, 200);
+    insert.run('new_char_empty_cn', 4, '', 50);
+    // 无中文译名：普通/作品/元数据必须跳过
+    insert.run('untranslated_general', 0, null, 5000);
+    insert.run('underscore_only_general', 0, '___', 4000);
+    insert.run('untranslated_copyright', 3, '', 3000);
+    insert.run('untranslated_meta', 5, '   ', 2000);
+    // 含原始下划线与括号空白的脏中文译名：应被清洗
+    insert.run('mash_kyrielight', 4, '玛修·基列莱特（Fate/Grand_Order）', 21339);
+    insert.run('elysia_(herrscher_of_human:_ego)_(honkai_impact)', 4, '爱莉希雅（herrscher_of_human:_ego）（崩坏3）', 4950);
+    insert.run('hinoshita_kaho', 4, '日野下花帆（Love_Live!_莲之空女学院学园偶像俱乐部）', 9308);
+    insert.run('viviana_(ex-voto)_(arknights)', 4, '薇薇安娜_多布罗斯拉瓦（ ex-voto）（明日方舟）', 13);
+    insert.run('rust_(.flow)', 4, '锈（_.flow）', 21);
+    insert.run('blue_eyes', 0, '蓝_眼睛', 9000);
+    db.close();
+
+    await execFileAsync(process.execPath, ['--no-warnings', join(projectRoot, 'scripts/update-tag-dictionary.mjs')], {
+      env: {
+        ...process.env,
+        NAI_TAG_LOCAL_SOURCE: dbPath,
+        NAI_TAG_DATA_DIR: outDir,
+      },
+    });
+
+    const generatedManifest = JSON.parse(await readFile(join(outDir, 'manifest.json'), 'utf8'));
+    assert.equal(generatedManifest.version, 8);
+    assert.equal(generatedManifest.categoryCounts.artist, 2);
+    assert.equal(generatedManifest.categoryCounts.character, 7);
+    assert.equal(generatedManifest.categoryCounts.general, 1);
+    assert.equal(generatedManifest.categoryCounts.copyright, 0);
+    assert.equal(generatedManifest.categoryCounts.meta, 0);
+
+    const charRecords = JSON.parse(await readFile(join(outDir, generatedManifest.characterSearchRecords), 'utf8'));
+    const charByName = new Map(charRecords.map(([name, chinese, postCount]) => [name, { chinese, postCount }]));
+    assert.deepEqual(charByName.get('duchess (elden ring)'), { chinese: '', postCount: 200 });
+    assert.deepEqual(charByName.get('new char empty cn'), { chinese: '', postCount: 50 });
+    assert.equal(charByName.get('mash kyrielight')?.chinese, '玛修·基列莱特（Fate/Grand Order）');
+    assert.equal(charByName.get('elysia (herrscher of human: ego) (honkai impact)')?.chinese, '爱莉希雅（herrscher of human: ego）（崩坏3）');
+    assert.equal(charByName.get('hinoshita kaho')?.chinese, '日野下花帆（Love Live! 莲之空女学院学园偶像俱乐部）');
+    assert.equal(charByName.get('viviana (ex-voto) (arknights)')?.chinese, '薇薇安娜 多布罗斯拉瓦（ex-voto）（明日方舟）');
+    assert.equal(charByName.get('rust (.flow)')?.chinese, '锈（.flow）');
+
+    const artistNames = generatedManifest.popularArtists.map(entry => [entry[0], entry[1]]);
+    assert.deepEqual(artistNames, [
+      ['untranslated artist', ''],
+      ['blank artist', ''],
+    ]);
+
+    // 空中文译名不应被写入任何 zh-shards 分片
+    const zhShardFiles = await readdir(join(outDir, 'zh-shards'));
+    const allZhEntries = [];
+    for (const file of zhShardFiles) {
+      allZhEntries.push(...JSON.parse(await readFile(join(outDir, 'zh-shards', file), 'utf8')));
+    }
+    assert.ok(allZhEntries.every(entry => entry[1] !== ''));
+    assert.equal(allZhEntries.find(entry => entry[0] === 'blue eyes')?.[1], '蓝 眼睛');
+  } finally {
+    try { db.close(); } catch { /* already closed */ }
+    removeWorkspace(workspace);
+  }
 });

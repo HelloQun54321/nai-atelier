@@ -57,6 +57,14 @@ export const normalizeTagQuery = (value: string) => value
   .trim()
   .toLowerCase();
 
+/** 清洗上游词库中文译名中的原始下划线与全角括号多余空白（兼容旧版 v7 词库运行时读取）。 */
+export const cleanChineseTagText = (value: string): string => String(value ?? '')
+  .replaceAll('_', ' ')
+  .replace(/\s+/g, ' ')
+  .replace(/\s*（\s*/g, '（')
+  .replace(/\s*）\s*/g, '）')
+  .trim();
+
 const loadManifest = async (retried = false): Promise<TagDictionaryManifest> => {
   const generation = dictionaryGeneration;
   if (!manifestPromise) {
@@ -160,7 +168,7 @@ export const searchTagDictionary = async (
   // 中文输入且未排除角色类时，并发利用角色库倒排全文检索（支持拼音、别名、角色名任意子串）
   let characterSuggestions: TagSuggestion[] = [];
   const allowCharacterSearch = !allowedCategories || allowedCategories.has(4);
-  if (isChineseQuery && allowCharacterSearch && manifest.characterSearchShards?.length) {
+  if (isChineseQuery && allowCharacterSearch && (manifest.characterSearchShards?.length || manifest.characterSearchRecords)) {
     try {
       const charLimit = allowedCategories && allowedCategories.size === 1 && allowedCategories.has(4)
         ? limit
@@ -168,7 +176,7 @@ export const searchTagDictionary = async (
       const characterEntries = await searchCharacterDictionary(rawQuery, charLimit);
       characterSuggestions = characterEntries.map(entry => ({
         name: entry.name,
-        chinese: entry.chinese,
+        chinese: cleanChineseTagText(entry.chinese),
         category: 4,
         categoryLabel: '角色',
         postCount: entry.postCount,
@@ -181,17 +189,17 @@ export const searchTagDictionary = async (
 
   const generalSuggestions = entries
     .filter(entry => (!allowedCategories || allowedCategories.has(entry[2]))
-      && (isChineseQuery ? entry[1] : entry[0]).toLowerCase().startsWith(query))
+      && (isChineseQuery ? cleanChineseTagText(entry[1]) : entry[0]).toLowerCase().startsWith(query))
     .sort((a, b) => {
-      const aSearchValue = isChineseQuery ? a[1] : a[0];
-      const bSearchValue = isChineseQuery ? b[1] : b[0];
+      const aSearchValue = isChineseQuery ? cleanChineseTagText(a[1]) : a[0];
+      const bSearchValue = isChineseQuery ? cleanChineseTagText(b[1]) : b[0];
       const exactDifference = Number(bSearchValue.toLowerCase() === query) - Number(aSearchValue.toLowerCase() === query);
       return exactDifference || b[4] - a[4] || b[3] - a[3] || a[0].localeCompare(b[0]);
     })
     .slice(0, limit * 2)
     .map(entry => ({
       name: entry[0],
-      chinese: entry[1],
+      chinese: cleanChineseTagText(entry[1]),
       category: entry[2],
       categoryLabel: CATEGORY_LABELS[entry[2]] || 'Tag',
       postCount: entry[3],
@@ -235,7 +243,7 @@ export const lookupTagDictionaryEntries = async (rawTags: string[]): Promise<Map
   return new Map(shards.flatMap(entries => entries.flatMap(entry => {
     const key = normalizeTagQuery(entry[0]);
     return tags.has(key) ? [[key, {
-      name: entry[0], chinese: entry[1], category: entry[2], categoryLabel: CATEGORY_LABELS[entry[2]] || 'Tag', postCount: entry[3], isNovelAI: entry[4] === 1,
+      name: entry[0], chinese: cleanChineseTagText(entry[1]), category: entry[2], categoryLabel: CATEGORY_LABELS[entry[2]] || 'Tag', postCount: entry[3], isNovelAI: entry[4] === 1,
     }] as const] : [];
   })));
 };
@@ -252,7 +260,7 @@ export interface ArtistDictionaryEntry {
 
 const mapArtistEntry = (entry: TagDictionaryEntry): ArtistDictionaryEntry => ({
   name: entry[0],
-  chinese: entry[1],
+  chinese: cleanChineseTagText(entry[1]),
   postCount: entry[3]
 });
 
@@ -416,7 +424,7 @@ export interface CharacterDictionaryPage {
 
 const mapCharacterEntry = (entry: TagDictionaryEntry): CharacterDictionaryEntry => ({
   name: entry[0],
-  chinese: entry[1],
+  chinese: cleanChineseTagText(entry[1]),
   postCount: entry[3]
 });
 
@@ -510,9 +518,14 @@ const loadCharacterSearchRecords = async (manifest: TagDictionaryManifest, retri
   const generation = dictionaryGeneration;
   if (!characterSearchRecordsPromise) {
     characterSearchRecordsPromise = fetch(`/tag-data/${manifest.characterSearchRecords}?v=${encodeURIComponent(manifest.generatedAt)}`)
-      .then(response => {
+      .then(async response => {
         if (!response.ok) throw new Error(`Character search records failed: ${response.status}`);
-        return response.json() as Promise<[name: string, chinese: string, postCount: number][]>;
+        const records = await response.json() as [name: string, chinese: string, postCount: number][];
+        return records.map(([name, chinese, postCount]): [name: string, chinese: string, postCount: number] => [
+          name,
+          cleanChineseTagText(chinese),
+          postCount,
+        ]);
       })
       .catch(error => {
         characterSearchRecordsPromise = null;
@@ -533,8 +546,9 @@ const loadCharacterSearchRecords = async (manifest: TagDictionaryManifest, retri
 const getCharacterMatch = (entry: CharacterDictionaryEntry, rawQuery: string) => {
   const query = normalizeTagQuery(rawQuery).normalize('NFKC');
   const terms = splitCharacterSearchSegments(query);
+  if (!terms.length) return null;
   const english = normalizeTagQuery(entry.name).normalize('NFKC');
-  const chinese = entry.chinese.normalize('NFKC').toLowerCase();
+  const chinese = cleanChineseTagText(entry.chinese ?? '').normalize('NFKC').toLowerCase();
   const englishMain = english.split(/\s*[（(《【\[]/)[0].trim();
   const chineseMain = chinese.split(/[（(《【\[]/)[0].trim();
   const parentheses = [...english.matchAll(/[（(《【\[]([^）)》】\]]*)[）)》】\]]/g), ...chinese.matchAll(/[（(《【\[]([^）)》】\]]*)[）)》】\]]/g)]
@@ -588,9 +602,16 @@ export const searchCharacterDictionary = async (rawQuery: string, limit = 200, s
   const lookupTokens = getCharacterSearchLookupTokens(query);
 
   if (!lookupTokens.length || !manifest.characterSearchShards?.length) {
+    // 单字中文/单字符无法生成 bigram token，或旧词库无倒排分片时，
+    // 直接在全量轻量角色记录中做子串/多字段检索，避免漏掉名中/名尾包含该字的角色。
+    if (manifest.characterSearchRecords) {
+      const records = await loadCharacterSearchRecords(manifest);
+      const candidates = records.map(([name, chinese, postCount]) => ({ name, chinese, postCount }));
+      return filterCharacterDictionaryEntries(candidates, query, sort).slice(0, limit);
+    }
     const { entries, isChineseQuery } = await loadQueryEntries(manifest, query);
     return entries
-      .filter(entry => entry[2] === 4 && (isChineseQuery ? entry[1] : entry[0]).toLowerCase().startsWith(query))
+      .filter(entry => entry[2] === 4 && (isChineseQuery ? cleanChineseTagText(entry[1]) : entry[0]).toLowerCase().startsWith(query))
       .slice(0, limit)
       .map(entry => ({ ...mapCharacterEntry(entry), matchReason: isChineseQuery ? '中文名' : '英文 Tag' }));
   }
