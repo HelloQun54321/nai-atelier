@@ -181,6 +181,46 @@ async function resolveGatewayProxyUrl(systemProxyUrl) {
   return port ? `http://127.0.0.1:${port}` : systemProxyUrl;
 }
 
+const TRANSIENT_PROCESS_ERROR_CODE = /^(?:ECONNRESET|EPIPE|ECONNABORTED|ETIMEDOUT|ERR_STREAM_PREMATURE_CLOSE|ERR_HTTP_HEADERS_SENT|UND_ERR_)/i;
+
+const isTransientProcessError = error => {
+  const name = String(error?.name || '');
+  const code = String(error?.code || error?.cause?.code || '');
+  return name === 'AbortError' || name === 'TimeoutError' || TRANSIENT_PROCESS_ERROR_CODE.test(code);
+};
+
+const recordProcessCrash = (kind, error) => {
+  try {
+    const logDir = process.env.WRANGLER_LOG_PATH || resolvePath('.wrangler-logs');
+    mkdirSync(logDir, { recursive: true });
+    const detail = error instanceof Error ? (error.stack || error.message) : String(error);
+    writeFileSync(join(logDir, 'last-crash.log'), `[${new Date().toISOString()}] ${kind}\n${detail}\n`, 'utf8');
+  } catch { /* 写日志失败不二次抛错 */ }
+};
+
+// 兜底进程级未捕获异常：外部图床超时/客户端提前断连等瞬断只记录不退出，致命异常落盘并有序停机。
+process.on('unhandledRejection', reason => {
+  const message = reason instanceof Error ? reason.message : String(reason);
+  if (isTransientProcessError(reason)) {
+    console.error(`\x1b[33m[后台网络中断已忽略]\x1b[0m ${message}`);
+    return;
+  }
+  recordProcessCrash('unhandledRejection', reason);
+  console.error(`\x1b[31m[未处理异步异常]\x1b[0m ${message}`);
+});
+process.on('uncaughtException', error => {
+  const message = error instanceof Error ? error.message : String(error);
+  if (isTransientProcessError(error)) {
+    console.error(`\x1b[33m[连接中断已忽略]\x1b[0m ${message}`);
+    return;
+  }
+  recordProcessCrash('uncaughtException', error);
+  launcherTui?.stop({ preserveScreen: true });
+  console.error(`\x1b[31m[服务致命异常]\x1b[0m ${error?.stack || message}`);
+  activeCleanup();
+  process.exit(1);
+});
+
 const LAUNCHER_TUI_ENABLED = shouldEnableLauncherTui({ packaged: PACKAGED });
 let activeCleanup = () => {};
 let launcherTui = null;

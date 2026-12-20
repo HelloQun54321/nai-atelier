@@ -1,4 +1,7 @@
 ## 2026-12-20
+- v1.289.64 加固外部图床超时隔离与本地服务防崩兜底，避免 AITag 图床波动拖卡或拖断整站（`scripts/media-gateway.mjs`、`scripts/miniflare-worker.mjs`、`scripts/local-server.mjs`、`worker/routes/aitagRoutes.ts`）。
+  - **超时止损与两级熔断**：`requestRemoteBuffer` 遇到 `TimeoutError` 立即返回不再重试，AITag 图床超时收紧至 10 秒并支持客户端断连中止；新增两级熔断（单坏图 URL 独立冷却 5 分钟 0ms 跳过且不误伤同域正常图片；同一图床主机连续失败 5 次进入 15 秒冷却、到期放行单探针自动恢复），避免慢图占满本地 HTTP/1.1 并发连接槽拖卡其他页面。
+  - **Worker 协同与防崩兜底**：`aitagRoutes` 后台抓图补齐 15 秒超时，识别本地网关 `x-nai-circuit` 头区分单图跳过与整域熔断；直驱 Miniflare 的 `outboundService` 捕获出站网络/超时异常转 `502`/`504` 响应；`local-server.mjs` 新增进程级未捕获异常兜底（网络瞬断忽略不退，致命错误落盘 `.wrangler-logs/last-crash.log`）。
 - v1.289.63 漫画工坊界面 P3：画布去噪、书架弹窗与手机端重构（`components/comic/ComicCanvas.tsx`、`ComicCanvasFloatingToolbars.tsx`、`ComicCanvasContextMenu.tsx`、`ComicBookshelfModal.tsx`、`ComicStudio.tsx`、`ComicToolbar.tsx`、`ComicToolRail.tsx`）。
   - **画布去噪**：格子编号统一收敛到每格左上角单枚数字徽标（导出 PNG 零污染），移除居中大字与多余角标，空格子改为轻量图标占位；选区描边与控制点按等屏宽缩放；整页引导格与缩略图描边改用主题强调色；底色与点阵网格对齐 `--nai-canvas`。
   - **悬浮条定位**：选格悬浮条改为右对齐选区上方 8px 并按底边锚定，结合画布可视留白动态避让，避免窄屏/缩放下误翻遮挡邻格或溢出裁切，投影收轻对齐全站。

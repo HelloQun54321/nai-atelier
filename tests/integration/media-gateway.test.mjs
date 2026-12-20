@@ -212,6 +212,7 @@ import {
   proxyRequest,
   estimateNovelAiGenerationCost,
   fetchAitagRemoteResponse,
+  createRemoteHostCircuitBreaker,
   fetchNovelAiSubscription,
   sanitizeNovelAiSubscription,
   extractNaiImagesPerPercent,
@@ -1924,6 +1925,80 @@ test('requestRemoteBuffer 仅重试瞬时限流、网关波动与网络中断，
   );
   assert.equal(notFoundAttempts, 1);
   assert.equal(notFound.status, 404);
+});
+
+test('requestRemoteBuffer 超时不重试，且两级熔断器支持单坏图跳过不误伤同域好图与整域熔断保护', async () => {
+  let timeoutAttempts = 0;
+  let clock = 10_000;
+  const breaker = createRemoteHostCircuitBreaker({
+    failureThreshold: 3,
+    cooldownMs: 15_000,
+    urlCooldownMs: 60_000,
+    now: () => clock,
+  });
+
+  // 1) 超时（TimeoutError）立即止损，绝不触发 3 次重试把连接池拖死
+  await assert.rejects(
+    () => requestRemoteBuffer(
+      'https://ai-img.10118899.xyz/NAI/1/bad1_p0.webp',
+      async () => {
+        timeoutAttempts += 1;
+        throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+      },
+      { curlFetch: null, retryDelaysMs: [0, 0], circuitBreaker: breaker },
+    ),
+    { name: 'TimeoutError' },
+  );
+  assert.equal(timeoutAttempts, 1);
+
+  // 2) 同一坏图 URL 在冷却期内 0ms 快返 503（x-nai-circuit: url），不发外网请求
+  let skippedCalls = 0;
+  const skipped = await requestRemoteBuffer(
+    'https://ai-img.10118899.xyz/NAI/1/bad1_p0.webp',
+    async () => {
+      skippedCalls += 1;
+      return new Response(new Uint8Array([1]), { status: 200, headers: { 'content-type': 'image/webp' } });
+    },
+    { curlFetch: null, retryDelaysMs: [0, 0], circuitBreaker: breaker },
+  );
+  assert.equal(skippedCalls, 0);
+  assert.equal(skipped.status, 503);
+  assert.equal(skipped.headers['x-nai-circuit'], 'url');
+
+  // 3) 同域名下另一张正常图片不受单图失败影响，且成功后清零整域连续失败计数
+  const good = await requestRemoteBuffer(
+    'https://ai-img.10118899.xyz/NAI/1/good_p0.webp',
+    async () => new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { 'content-type': 'image/webp' } }),
+    { curlFetch: null, retryDelaysMs: [0, 0], circuitBreaker: breaker },
+  );
+  assert.equal(good.status, 200);
+
+  // 4) 同域名连续 3 张不同图片超时后触发主机级熔断（x-nai-circuit: host），冷却到期后自动放行探针恢复
+  for (const name of ['bad2', 'bad3', 'bad4']) {
+    await assert.rejects(
+      () => requestRemoteBuffer(
+        `https://ai-img.10118899.xyz/NAI/1/${name}_p0.webp`,
+        async () => { throw Object.assign(new Error('timeout'), { name: 'TimeoutError' }); },
+        { curlFetch: null, retryDelaysMs: [0, 0], circuitBreaker: breaker },
+      ),
+      { name: 'TimeoutError' },
+    );
+  }
+  const hostOpen = await requestRemoteBuffer(
+    'https://ai-img.10118899.xyz/NAI/1/fresh_p0.webp',
+    async () => { throw new Error('should not be called while host circuit is open'); },
+    { curlFetch: null, retryDelaysMs: [0, 0], circuitBreaker: breaker },
+  );
+  assert.equal(hostOpen.status, 503);
+  assert.equal(hostOpen.headers['x-nai-circuit'], 'host');
+
+  clock += 16_000;
+  const recovered = await requestRemoteBuffer(
+    'https://ai-img.10118899.xyz/NAI/1/fresh_p0.webp',
+    async () => new Response(new Uint8Array([9, 9]), { status: 200, headers: { 'content-type': 'image/webp' } }),
+    { curlFetch: null, retryDelaysMs: [0, 0], circuitBreaker: breaker },
+  );
+  assert.equal(recovered.status, 200);
 });
 
 test('缩略图预热器：去重入队、并发消化、已缓存跳过', async () => {

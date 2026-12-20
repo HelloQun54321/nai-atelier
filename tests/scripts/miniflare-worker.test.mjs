@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { parseWranglerTomlBindings, startDirectMiniflareWorker } from '../../scripts/miniflare-worker.mjs';
+import { createLocalOutboundService, parseWranglerTomlBindings, startDirectMiniflareWorker } from '../../scripts/miniflare-worker.mjs';
 
 const PROJECT_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
@@ -50,5 +50,23 @@ test('startDirectMiniflareWorker boots dist/_worker.js with matching v3 persiste
   } finally {
     if (handle) await handle.dispose();
     try { rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* Windows 文件锁延迟忽略 */ }
+  }
+});
+
+test('createLocalOutboundService 兜底出站网络与超时异常，不抛穿击垮 Miniflare', async () => {
+  const timeoutSvc = createLocalOutboundService(async () => {
+    throw Object.assign(new Error('upstream timeout'), { name: 'TimeoutError' });
+  });
+  const netSvc = createLocalOutboundService(async () => {
+    throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+  });
+  try {
+    const r1 = await timeoutSvc.forward(new Request('http://127.0.0.1:3000/__internal/aitag-fetch'));
+    assert.equal(r1.status, 504);
+    const r2 = await netSvc.forward(new Request('http://127.0.0.1:3000/__internal/aitag-fetch'));
+    assert.equal(r2.status, 502);
+  } finally {
+    await timeoutSvc.close();
+    await netSvc.close();
   }
 });

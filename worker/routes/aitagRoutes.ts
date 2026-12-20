@@ -491,7 +491,20 @@ async function fetchAitagImageToBucket(env: Env, image: any, options: { workId: 
     const localFetch = buildAitagImageFetch(remoteUrl, env);
     const response = await fetch(localFetch.url, {
       headers: localFetch.headers,
+      signal: AbortSignal.timeout(15_000),
     });
+    // 本地网关对坏图（url 级冷却）或失联图床（host 级熔断）返回带 x-nai-circuit 头的 503：
+    // 静默跳过，避免与上游普通 503 混淆，也不刷屏或拖慢后续任务。
+    const circuitScope = response.status === 503 ? (response.headers.get('x-nai-circuit') || '').toLowerCase() : '';
+    if (circuitScope === 'url' || circuitScope === 'host') {
+      await response.body?.cancel().catch(() => {});
+      return {
+        ...normalized,
+        remote_image_url: remoteUrl,
+        image_cache_status: circuitScope === 'url' ? 'url_skipped' : 'circuit_open',
+        image_cached_at: Date.now(),
+      };
+    }
     if (!response.ok) throw new Error(`image HTTP ${response.status}`);
 
     const contentType = response.headers.get('Content-Type') || 'image/webp';
@@ -777,7 +790,11 @@ async function cacheAitagFirstImage(env: Env, db: D1Database, work: any, imageBa
         });
         const remoteFirstImageUrl = cachedFirstImage.remote_image_url || existing?.remote_cover_url || buildAitagImageUrlFromImage(normalizedFirstImage) || buildAitagPreviewUrlFromWork(work);
         const localFirstImageUrl = cachedFirstImage.local_image_url || existing?.local_cover_url || null;
-        const firstImageStatus = localFirstImageUrl ? 'cached' : (cachedFirstImage.image_cache_status || 'metadata');
+        const firstImageStatus = localFirstImageUrl
+          ? 'cached'
+          : (cachedFirstImage.image_cache_status === 'circuit_open' || cachedFirstImage.image_cache_status === 'url_skipped'
+            ? 'metadata'
+            : (cachedFirstImage.image_cache_status || 'metadata'));
         const now = Date.now();
 
         await db.prepare(`
@@ -803,7 +820,13 @@ async function cacheAitagFirstImage(env: Env, db: D1Database, work: any, imageBa
           sourceSort,
           localFirstImageUrl || ''
         ).run();
-        imageBatch.failures = cachedFirstImage.image_cache_status === 'error' ? imageBatch.failures + 1 : 0;
+        if (cachedFirstImage.image_cache_status === 'circuit_open') {
+          imageBatch.failures = 2;
+        } else if (cachedFirstImage.image_cache_status === 'url_skipped') {
+          // 单张坏图已在冷却期内自动跳过，不累进整批失败计数，保证后续好图正常缓存。
+        } else {
+          imageBatch.failures = cachedFirstImage.image_cache_status === 'error' ? imageBatch.failures + 1 : 0;
+        }
         await sleep(550);
       });
       jobs.images.set(key, imageTask);

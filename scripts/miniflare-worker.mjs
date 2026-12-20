@@ -103,28 +103,42 @@ export function parseWranglerTomlBindings(tomlText) {
   return result;
 }
 
-/** 创建与 wrangler-local-transport.cjs 一致的直连出站代理，避免 workerd 连接池复用异常。 */
-function createLocalOutboundService() {
+/** 创建与 wrangler-local-transport.cjs 一致的直连出站代理，避免 workerd 连接池复用异常，并兜底网络错误防止击穿 Miniflare。 */
+export function createLocalOutboundService(fetchImpl = undiciFetch) {
   const dispatcher = new Agent({ pipelining: 0 });
   const forward = async request => {
-    const response = await undiciFetch(request.url, {
-      method: request.method,
-      headers: request.headers,
-      body: request.body,
-      duplex: 'half',
-      signal: request.signal,
-      redirect: 'manual',
-      dispatcher,
-    });
-    if (!response.headers.has('content-encoding')) return response;
-    const headers = new Headers(response.headers);
-    headers.delete('content-encoding');
-    headers.delete('content-length');
-    return new Response(response.body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers,
-    });
+    try {
+      const response = await fetchImpl(request.url, {
+        method: request.method,
+        headers: request.headers,
+        body: request.body,
+        duplex: 'half',
+        signal: request.signal,
+        redirect: 'manual',
+        dispatcher,
+      });
+      if (!response.headers.has('content-encoding')) return response;
+      const headers = new Headers(response.headers);
+      headers.delete('content-encoding');
+      headers.delete('content-length');
+      return new Response(response.body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
+      });
+    } catch (error) {
+      const isTimeout = error?.name === 'TimeoutError'
+        || error?.name === 'AbortError'
+        || error?.code === 'ETIMEDOUT'
+        || error?.cause?.code === 'ETIMEDOUT'
+        || error?.cause?.code === 'UND_ERR_CONNECT_TIMEOUT'
+        || error?.cause?.code === 'UND_ERR_HEADERS_TIMEOUT';
+      const status = isTimeout ? 504 : 502;
+      return new Response(JSON.stringify({ error: `Outbound fetch failed: ${error?.cause?.message || error?.message || 'unknown error'}` }), {
+        status,
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      });
+    }
   };
   return { forward, close: () => dispatcher.close().catch(() => {}) };
 }

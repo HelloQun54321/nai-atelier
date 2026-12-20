@@ -3730,6 +3730,107 @@ export const sniffImageMime = buffer => {
 
 const RETRYABLE_REMOTE_IMAGE_STATUS = new Set([429, 502, 503, 504]);
 const NON_RETRYABLE_REMOTE_IMAGE_ERROR = /not allowed|Invalid image redirect|Too many image redirects|not an image|too large/i;
+const CIRCUIT_BREAKER_FAILURE_STATUS = new Set([502, 503, 504]);
+
+/**
+ * 外部图床两级熔断器：
+ * 1) 单 URL 冷却：个别坏图超时或 502/503/504 后立即记入冷却（默认 5 分钟），后续秒跳过且不误伤同域其他正常图片；
+ * 2) 主机级熔断：同一主机连续多次（默认 5 次）不同请求超时或 502/503/504 时进入短暂冷却（15 秒），
+ *    防止整站失联拖死本地 HTTP/1.1 并发连接池。
+ */
+export const createRemoteHostCircuitBreaker = ({
+  failureThreshold = 5,
+  cooldownMs = 15_000,
+  urlCooldownMs = 5 * 60_000,
+  maxUrlEntries = 512,
+  now = () => Date.now(),
+} = {}) => {
+  const hosts = new Map();
+  const failedUrls = new Map();
+  const normalizeHost = value => String(value || '').trim().toLowerCase();
+  const normalizeUrl = value => String(value || '').trim();
+
+  const pruneFailedUrls = currentTime => {
+    for (const [key, until] of failedUrls) {
+      if (until <= currentTime) failedUrls.delete(key);
+    }
+    while (failedUrls.size > maxUrlEntries) {
+      const oldest = failedUrls.keys().next().value;
+      if (oldest === undefined) break;
+      failedUrls.delete(oldest);
+    }
+  };
+
+  return {
+    acquire(rawHost, rawUrl = '') {
+      const host = normalizeHost(rawHost);
+      const urlKey = normalizeUrl(rawUrl);
+      const currentTime = now();
+      if (urlKey) {
+        const urlUntil = failedUrls.get(urlKey) || 0;
+        if (urlUntil > currentTime) {
+          return { allowed: false, scope: 'url', probe: false, retryAfterMs: Math.max(1000, urlUntil - currentTime) };
+        }
+        if (urlUntil > 0) failedUrls.delete(urlKey);
+      }
+      if (!host) return { allowed: true, scope: null, probe: false, retryAfterMs: 0 };
+      const entry = hosts.get(host);
+      if (!entry || entry.openUntil <= 0) return { allowed: true, scope: null, probe: false, retryAfterMs: 0 };
+      if (currentTime < entry.openUntil) {
+        return { allowed: false, scope: 'host', probe: false, retryAfterMs: Math.max(1000, entry.openUntil - currentTime) };
+      }
+      // 冷却到期后仅放行单个探针请求，防止并发惊群再次堵死连接池。
+      if (entry.probing) {
+        return { allowed: false, scope: 'host', probe: false, retryAfterMs: 3000 };
+      }
+      entry.probing = true;
+      return { allowed: true, scope: null, probe: true, retryAfterMs: 0 };
+    },
+    recordSuccess(rawHost, rawUrl = '') {
+      const host = normalizeHost(rawHost);
+      const urlKey = normalizeUrl(rawUrl);
+      if (host) hosts.delete(host);
+      if (urlKey) failedUrls.delete(urlKey);
+    },
+    recordFailure(rawHost, rawUrl = '') {
+      const host = normalizeHost(rawHost);
+      const urlKey = normalizeUrl(rawUrl);
+      const currentTime = now();
+      if (urlKey && urlCooldownMs > 0) {
+        failedUrls.set(urlKey, currentTime + urlCooldownMs);
+        if (failedUrls.size > maxUrlEntries) pruneFailedUrls(currentTime);
+      }
+      if (!host) return;
+      const entry = hosts.get(host) || { failures: 0, openUntil: 0, probing: false };
+      entry.probing = false;
+      entry.failures += 1;
+      if (entry.failures >= failureThreshold) {
+        entry.openUntil = currentTime + cooldownMs;
+      }
+      hosts.set(host, entry);
+    },
+    releaseProbe(rawHost) {
+      const host = normalizeHost(rawHost);
+      const entry = host ? hosts.get(host) : null;
+      if (entry) entry.probing = false;
+    },
+    isOpen(rawHost, rawUrl = '') {
+      const currentTime = now();
+      const urlKey = normalizeUrl(rawUrl);
+      if (urlKey && (failedUrls.get(urlKey) || 0) > currentTime) return true;
+      const host = normalizeHost(rawHost);
+      const entry = host ? hosts.get(host) : null;
+      return Boolean(entry && entry.openUntil > currentTime);
+    },
+  };
+};
+
+const isTimeoutLikeError = error =>
+  error?.name === 'TimeoutError'
+  || error?.code === 'ETIMEDOUT'
+  || error?.cause?.code === 'ETIMEDOUT'
+  || error?.cause?.code === 'UND_ERR_CONNECT_TIMEOUT'
+  || error?.cause?.code === 'UND_ERR_HEADERS_TIMEOUT';
 
 const parseRetryAfterMs = (headerValue, fallbackMs) => {
   if (!headerValue) return fallbackMs;
@@ -3756,7 +3857,7 @@ const fetchRemoteBufferOnce = async (source, remoteFetch, curlFetch, signal) => 
       headers.referer = AITAG_REFERER;
       headers['user-agent'] = AITAG_BROWSER_HEADERS['user-agent'];
     }
-    const timeoutSignal = AbortSignal.timeout(host === PIXIV_IMAGE_HOST ? 90_000 : 20_000);
+    const timeoutSignal = AbortSignal.timeout(host === PIXIV_IMAGE_HOST ? 90_000 : isAitagHost ? 10_000 : 20_000);
     let response = await remoteFetch(url, {
       redirect: 'manual',
       signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
@@ -3799,45 +3900,89 @@ export const requestRemoteBuffer = async (source, remoteFetch = fetch, options =
   const curlFetch = options.curlFetch === undefined ? requestAitagWithCurl : options.curlFetch;
   const retryDelaysMs = Array.isArray(options.retryDelaysMs) ? options.retryDelaysMs : [300, 900];
   const signal = options.signal;
-  let lastResult = null;
-  let lastError = null;
+  const circuitBreaker = options.circuitBreaker || null;
+  let initialHost = '';
+  try { initialHost = new URL(source).hostname.toLowerCase(); } catch { /* 留待后续校验 */ }
 
-  for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
-    signal?.throwIfAborted?.();
-    try {
-      const result = await fetchRemoteBufferOnce(source, remoteFetch, curlFetch, signal);
-      if (!RETRYABLE_REMOTE_IMAGE_STATUS.has(result.status) || attempt === retryDelaysMs.length) {
-        const { retryAfter: _retryAfter, ...clean } = result;
-        return clean;
-      }
-      lastResult = result;
-      const waitMs = parseRetryAfterMs(result.retryAfter, retryDelaysMs[attempt]);
-      if (waitMs > 0) await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, waitMs);
-        const onAbort = () => { clearTimeout(timer); reject(signal.reason ?? new DOMException('Aborted', 'AbortError')); };
-        if (signal?.aborted) onAbort();
-        else signal?.addEventListener('abort', onAbort, { once: true });
-      });
-    } catch (error) {
-      if (signal?.aborted || error?.name === 'AbortError' || NON_RETRYABLE_REMOTE_IMAGE_ERROR.test(error?.message || '') || attempt === retryDelaysMs.length) {
-        throw error;
-      }
-      lastError = error;
-      const waitMs = retryDelaysMs[attempt];
-      if (waitMs > 0) await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, waitMs);
-        const onAbort = () => { clearTimeout(timer); reject(signal.reason ?? new DOMException('Aborted', 'AbortError')); };
-        if (signal?.aborted) onAbort();
-        else signal?.addEventListener('abort', onAbort, { once: true });
-      });
+  let lease = null;
+  if (circuitBreaker && initialHost) {
+    lease = circuitBreaker.acquire(initialHost, source);
+    if (!lease.allowed) {
+      return {
+        status: 503,
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'retry-after': String(Math.ceil(lease.retryAfterMs / 1000)),
+          'x-nai-circuit': lease.scope || 'host',
+        },
+        buffer: Buffer.alloc(0),
+      };
     }
   }
 
-  if (lastResult) {
-    const { retryAfter: _retryAfter, ...clean } = lastResult;
-    return clean;
+  let settled = false;
+  let lastResult = null;
+  let lastError = null;
+
+  try {
+    for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+      signal?.throwIfAborted?.();
+      try {
+        const result = await fetchRemoteBufferOnce(source, remoteFetch, curlFetch, signal);
+        if (!RETRYABLE_REMOTE_IMAGE_STATUS.has(result.status) || attempt === retryDelaysMs.length) {
+          const { retryAfter: _retryAfter, ...clean } = result;
+          if (circuitBreaker && initialHost) {
+            if (CIRCUIT_BREAKER_FAILURE_STATUS.has(clean.status)) circuitBreaker.recordFailure(initialHost, source);
+            else circuitBreaker.recordSuccess(initialHost, source);
+            settled = true;
+          }
+          return clean;
+        }
+        lastResult = result;
+        const waitMs = parseRetryAfterMs(result.retryAfter, retryDelaysMs[attempt]);
+        if (waitMs > 0) await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, waitMs);
+          const onAbort = () => { clearTimeout(timer); reject(signal.reason ?? new DOMException('Aborted', 'AbortError')); };
+          if (signal?.aborted) onAbort();
+          else signal?.addEventListener('abort', onAbort, { once: true });
+        });
+      } catch (error) {
+        const isClientAbort = Boolean(signal?.aborted || error?.name === 'AbortError');
+        const isTimeout = isTimeoutLikeError(error);
+        // 超时说明目标图床已无响应，立即止损不重试，避免单张死图占住连接池数十秒。
+        if (isClientAbort || isTimeout || NON_RETRYABLE_REMOTE_IMAGE_ERROR.test(error?.message || '') || attempt === retryDelaysMs.length) {
+          if (circuitBreaker && initialHost && !isClientAbort) {
+            circuitBreaker.recordFailure(initialHost, source);
+            settled = true;
+          }
+          throw error;
+        }
+        lastError = error;
+        const waitMs = retryDelaysMs[attempt];
+        if (waitMs > 0) await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, waitMs);
+          const onAbort = () => { clearTimeout(timer); reject(signal.reason ?? new DOMException('Aborted', 'AbortError')); };
+          if (signal?.aborted) onAbort();
+          else signal?.addEventListener('abort', onAbort, { once: true });
+        });
+      }
+    }
+
+    if (lastResult) {
+      const { retryAfter: _retryAfter, ...clean } = lastResult;
+      if (circuitBreaker && initialHost) {
+        if (CIRCUIT_BREAKER_FAILURE_STATUS.has(clean.status)) circuitBreaker.recordFailure(initialHost, source);
+        else circuitBreaker.recordSuccess(initialHost, source);
+        settled = true;
+      }
+      return clean;
+    }
+    throw lastError || new Error('Remote image fetch failed');
+  } finally {
+    if (circuitBreaker && initialHost && lease?.probe && !settled) {
+      circuitBreaker.releaseProbe(initialHost);
+    }
   }
-  throw lastError || new Error('Remote image fetch failed');
 };
 
 const requestAitagWithCurl = async (target, targetType, signal) => {
@@ -3852,8 +3997,8 @@ const requestAitagWithCurl = async (target, targetType, signal) => {
     const { stdout } = await execFile(command, [
       '--silent',
       '--show-error',
-      '--connect-timeout', '10',
-      '--max-time', '30',
+      '--connect-timeout', targetType === 'image' ? '8' : '10',
+      '--max-time', targetType === 'image' ? '12' : '20',
       '--max-filesize', String(INPUT_LIMIT),
       '--proto', '=https',
       '--output', outputPath,
@@ -3862,7 +4007,7 @@ const requestAitagWithCurl = async (target, targetType, signal) => {
       '--header', `Referer: ${AITAG_BROWSER_HEADERS.referer}`,
       '--header', `User-Agent: ${AITAG_BROWSER_HEADERS['user-agent']}`,
       target.toString(),
-    ], { windowsHide: true, timeout: 35_000, maxBuffer: 64 * 1024, signal });
+    ], { windowsHide: true, timeout: targetType === 'image' ? 15_000 : 25_000, maxBuffer: 64 * 1024, signal });
     const [statusText, contentType = ''] = String(stdout).trim().split(/\r?\n/, 2);
     const status = Number(statusText);
     if (!Number.isInteger(status) || status < 100 || status > 599) throw new Error('AITag curl returned an invalid status');
@@ -3881,28 +4026,33 @@ const requestAitagWithCurl = async (target, targetType, signal) => {
   }
 };
 
-export const fetchAitagRemoteResponse = async (target, targetType, remoteFetch, curlFetch = requestAitagWithCurl) => {
+export const fetchAitagRemoteResponse = async (target, targetType, remoteFetch, curlFetch = requestAitagWithCurl, signal = undefined) => {
   const headers = {
     ...AITAG_BROWSER_HEADERS,
     accept: targetType === 'json'
       ? AITAG_BROWSER_HEADERS.accept
       : 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
   };
+  const combineSignal = timeoutMs => {
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    return signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+  };
 
   if (targetType === 'json') {
     try {
-      return await curlFetch(target, targetType);
-    } catch {
-      return remoteFetch(target, { redirect: 'manual', signal: AbortSignal.timeout(30_000), headers });
+      return await curlFetch(target, targetType, signal);
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      return remoteFetch(target, { redirect: 'manual', signal: combineSignal(20_000), headers });
     }
   }
 
-  const response = await remoteFetch(target, { redirect: 'manual', signal: AbortSignal.timeout(30_000), headers });
+  const response = await remoteFetch(target, { redirect: 'manual', signal: combineSignal(10_000), headers });
   if (response.status !== 403) return response;
-  return curlFetch(target, targetType);
+  return curlFetch(target, targetType, signal);
 };
 
-const handleAitagRemoteRequest = async (req, res, url, lanSecret, remoteFetch) => {
+const handleAitagRemoteRequest = async (req, res, url, lanSecret, remoteFetch, circuitBreaker = null) => {
   const suppliedSecret = String(req.headers['x-nai-internal-secret'] || '');
   const expected = Buffer.from(lanSecret);
   const supplied = Buffer.from(suppliedSecret);
@@ -3911,18 +4061,46 @@ const handleAitagRemoteRequest = async (req, res, url, lanSecret, remoteFetch) =
   }
   if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed' });
 
+  let host = '';
+  let targetUrl = '';
+  let lease = null;
+  let settled = false;
+  const controller = new AbortController();
+  const onClose = () => { if (!res.writableFinished) controller.abort(); };
+  res.once?.('close', onClose);
   try {
     const target = new URL(url.searchParams.get('url') || '');
-    const targetType = classifyAitagRemoteTarget(target.toString());
+    targetUrl = target.toString();
+    const targetType = classifyAitagRemoteTarget(targetUrl);
     if (!targetType) return sendJson(res, 400, { error: 'Invalid AITag target' });
     const isJsonApi = targetType === 'json';
     const isImage = targetType === 'image';
-    const response = await fetchAitagRemoteResponse(target, targetType, remoteFetch);
+    host = target.hostname.toLowerCase();
+    if (isImage && circuitBreaker) {
+      lease = circuitBreaker.acquire(host, targetUrl);
+      if (!lease.allowed) {
+        res.setHeader('X-Nai-Circuit', lease.scope || 'host');
+        return sendJson(res, 503, { error: 'AITag 图片暂时不可用，已快速跳过保护本地服务', scope: lease.scope || 'host', retryAfterMs: lease.retryAfterMs });
+      }
+    }
+    const response = await fetchAitagRemoteResponse(target, targetType, remoteFetch, requestAitagWithCurl, controller.signal);
     const contentType = response.headers.get('content-type') || '';
     const body = await readLimitedResponse(response);
     if (isJsonApi && body.length > 16 * 1024 * 1024) return sendJson(res, 502, { error: 'AITag response is too large' });
     if (isJsonApi && !contentType.toLowerCase().includes('json')) return sendJson(res, 502, { error: 'AITag returned a non-JSON response' });
-    if (isImage && !contentType.toLowerCase().startsWith('image/')) return sendJson(res, 502, { error: 'AITag returned a non-image response' });
+    if (isImage && !contentType.toLowerCase().startsWith('image/')) {
+      if (circuitBreaker) {
+        if (CIRCUIT_BREAKER_FAILURE_STATUS.has(response.status)) circuitBreaker.recordFailure(host, targetUrl);
+        settled = true;
+      }
+      return sendJson(res, 502, { error: 'AITag returned a non-image response' });
+    }
+    if (isImage && circuitBreaker) {
+      if (CIRCUIT_BREAKER_FAILURE_STATUS.has(response.status)) circuitBreaker.recordFailure(host, targetUrl);
+      else circuitBreaker.recordSuccess(host, targetUrl);
+      settled = true;
+    }
+    if (controller.signal.aborted || res.destroyed) return;
     res.writeHead(response.status, {
       'Content-Type': contentType,
       'Content-Length': body.length,
@@ -3931,9 +4109,20 @@ const handleAitagRemoteRequest = async (req, res, url, lanSecret, remoteFetch) =
     });
     return res.end(body);
   } catch (error) {
-    return sendJson(res, error?.name === 'TimeoutError' || error?.name === 'AbortError' ? 504 : 502, {
+    const clientAborted = controller.signal.aborted;
+    if (circuitBreaker && host && lease !== null && !clientAborted) {
+      circuitBreaker.recordFailure(host, targetUrl);
+      settled = true;
+    }
+    if (clientAborted || res.destroyed || res.writableEnded) return;
+    return sendJson(res, isTimeoutLikeError(error) || error?.name === 'AbortError' ? 504 : 502, {
       error: `电脑无法连接 AITag：${error?.cause?.message || error?.message || '未知错误'}`,
     });
+  } finally {
+    res.removeListener?.('close', onClose);
+    if (circuitBreaker && host && lease?.probe && !settled) {
+      circuitBreaker.releaseProbe(host);
+    }
   }
 };
 
@@ -4299,6 +4488,8 @@ const serveDistFile = async (req, res, url) => {
   const longWaitDirectAgent = outboundProxyUrl ? null : new Agent({ headersTimeout: 0, bodyTimeout: 0 });
   const isGlobalMockDispatcher = () => getGlobalDispatcher() !== initialGlobalDispatcher || getGlobalDispatcher()?.constructor?.name === 'MockAgent';
   const remoteFetch = (url, options = {}) => undiciFetch(url, { ...options, ...(proxyAgent ? { dispatcher: proxyAgent } : {}) });
+  // 网关实例级远程图床熔断器：同一外部图床连续超时/502-504 后短暂快返 503，防止拖垮本地连接池。
+  const remoteHostCircuitBreaker = createRemoteHostCircuitBreaker();
   // 生图／排队中转等待可能超过 undici 默认 300s headersTimeout/bodyTimeout；交由业务 AbortSignal.timeout 精确控制。
   const generationRemoteFetch = (url, options = {}) => {
     const dispatcher = proxyAgent || (isGlobalMockDispatcher() ? undefined : longWaitDirectAgent);
@@ -4533,7 +4724,7 @@ const serveDistFile = async (req, res, url) => {
   // 图库浏览预热：feed/搜索返回后后台抓取缩略图写盘，滚动时缓存命中秒出。
   const thumbnailPreWarmer = createThumbnailPreWarmer({
     cache,
-    loadOriginal: source => source.startsWith('/api/artist-samples/') ? artistSamples.readImage(source) : requestRemoteBuffer(source, remoteFetch),
+    loadOriginal: source => source.startsWith('/api/artist-samples/') ? artistSamples.readImage(source) : requestRemoteBuffer(source, remoteFetch, { circuitBreaker: remoteHostCircuitBreaker }),
   });
   // 创作助手按需动态加载（避开启动期静态解析 pi-agent-core / pi-ai 约 0.4s 耗时），
   // 并在服务就绪数秒后后台静默预热，兼顾秒启与首次点开无感知延迟。
@@ -4651,7 +4842,7 @@ const serveDistFile = async (req, res, url) => {
             buffer: image.buffer,
             headers: { 'content-type': image.contentType },
           }))
-          : requestRemoteBuffer(validated.source, remoteFetch);
+          : requestRemoteBuffer(validated.source, remoteFetch, { circuitBreaker: remoteHostCircuitBreaker });
       await cache.get(validated.source, variant, loadOriginal);
           onProgress?.('generated');
         } catch {
@@ -5607,7 +5798,7 @@ const serveDistFile = async (req, res, url) => {
       finally { res.off('close', abort); }
       return;
     }
-    if (url.pathname === '/__internal/aitag-fetch') return handleAitagRemoteRequest(req, res, url, lanSecret, remoteFetch);
+    if (url.pathname === '/__internal/aitag-fetch') return handleAitagRemoteRequest(req, res, url, lanSecret, remoteFetch, remoteHostCircuitBreaker);
     if (url.pathname === '/__internal/danbooru-fetch') return handleDanbooruRemoteRequest(req, res, url, lanSecret, remoteFetch, danbooruResponseCache, danbooruLimiter, danbooruDiskCache);
     if (url.pathname === '/api/generation-job') {
       if (!hasValidLanCookie(req, lanSecret)) return sendJson(res, 401, { error: '需要局域网访问密码', code: 'LAN_ACCESS_REQUIRED' });
@@ -5839,7 +6030,7 @@ const serveDistFile = async (req, res, url) => {
               buffer: image.buffer,
               headers: { 'content-type': image.contentType },
             }))
-          : requestRemoteBuffer(validated.source, remoteFetch, { signal });
+          : requestRemoteBuffer(validated.source, remoteFetch, { signal, circuitBreaker: remoteHostCircuitBreaker });
 
         if (variant === 'original') {
           let isProxyRequiredOriginal = false;
