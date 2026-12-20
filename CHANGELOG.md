@@ -1,4 +1,7 @@
 ## 2026-12-20
+- v1.289.58 精简角色库新建弹窗与卡片底栏信息密度（`components/CharacterCopyEditorDialog.tsx`、`components/CharacterLibrary.tsx`、`locales/messages.json`）：
+  - **新建/编辑角色弹窗极简重构**：移除多余的「归属到母角色」下拉行、「组合」切换与动作/互动/场景/氛围/镜头等无关用途，仅聚焦「外貌 / 服饰」片段（兼容显式用途与目录继承用途）；右侧已选成分默认收拢为紧凑积木行（点编辑才就地展开输入框），将备注与负面提示词并排收进底部轻量折叠入口。
+  - **角色库卡片底栏与提示词库全面对齐**：移除 Danbooru 词库卡片上的「作品数」、冗余 `Danbooru`/`自定义` 来源徽章与匹配标签，统一调整为「上行英文名/摘要小字 + 下行加粗名称」（仅展开的子副本保留极简 `副本` 标识）。
 - v1.289.56 重构角色库：新增母角色与自定义角色副本体系、提示词库拼装新建弹窗、全站统一右侧详情侧栏与封面生图悬浮套件（`services/characterCopies.ts`、`services/promptLibraryCoverTemplate.ts`、`components/CharacterCopyEditorDialog.tsx`、`components/CharacterDetailPanel.tsx`、`components/CharacterLibrary.tsx`、`components/chain/CharacterLibraryPickerDialog.tsx`、`services/agentCharacterMentions.ts`、`App.tsx`、`locales/messages.json`）：
   - **母角色 + 自定义子副本**：支持围绕任意 Danbooru 词库角色或原创 OC 创建多个自定义副本，记录引用的提示词库成分与母角色基底词；母卡底部带独立展开条，原地展开时优先展示自定义副本（带归属标识）再展示官方变体，同时在「自定义」分页、搜索、实验室取用与创作助手 `@` 引用中完整可见。
   - **提示词库拼装新建/编辑弹窗**：替代跳转重型风格串工作台的老流程，双栏直接选用提示词库片段/组合并实时编辑排序与预览，保存后自动展开母卡并在右侧打开详情。

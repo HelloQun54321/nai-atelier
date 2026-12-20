@@ -1,6 +1,6 @@
 import { useGalleryFrostedCaption } from '../services/appearancePreferences';
 import { collectionSnapshot, collectionTargetActive, ensureCollection, readLegacyFavoriteIds, subscribeCollection, toggleCollectionTarget } from '../services/collectionFavorites';
-import { t, useLanguage, getLanguage } from '../services/i18n';
+import { t, useLanguage } from '../services/i18n';
 import { PressRevealSurface } from './PressRevealSurface';
 import { useImageRatios } from './useImageRatios';
 import { appearanceScrollBehavior } from '../services/appearancePreferences';
@@ -358,15 +358,22 @@ const CharacterLibraryCard = React.memo(function CharacterLibraryCard({
           <div className="pointer-events-none absolute inset-0 z-10 border-4 border-indigo-500/80" />
         )}
       </div>
-      <div className="gallery-card-caption p-3">
-        <div className="flex items-center justify-between gap-1.5">
-          <h2 data-safe-mode-title="true" className="truncate text-sm font-bold text-gray-900 dark:text-white" title={card.name}>{card.name}</h2>
-          {isChild ? (
+      <div className="gallery-card-caption min-w-0 p-3">
+        {card.kind === 'catalog' ? (
+          card.tagName && card.tagName !== card.name && (
+            <div data-safe-mode-title="true" className="truncate font-mono text-xs text-gray-500 dark:text-gray-300/80" title={card.tagName}>
+              {card.tagName}
+            </div>
+          )
+        ) : (promptText || card.chain?.description) ? (
+          <div className="truncate font-mono text-xs text-gray-500 dark:text-gray-300/80" title={promptText || card.chain?.description || ''}>
+            {promptText || card.chain?.description}
+          </div>
+        ) : null}
+        <div className={`${(card.kind === 'catalog' ? Boolean(card.tagName && card.tagName !== card.name) : Boolean(promptText || card.chain?.description)) ? 'mt-0.5 ' : ''}flex items-center justify-between gap-1.5`}>
+          <h2 data-safe-mode-title="true" className="min-w-0 truncate text-sm font-bold text-gray-900 dark:text-white" title={card.name}>{card.name}</h2>
+          {isChild && (
             <span className="gallery-card-badge flex-none rounded bg-indigo-100 px-1.5 py-0.5 text-micro font-semibold text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-200">{t('副本')}</span>
-          ) : card.kind === 'custom' ? (
-            <span className="gallery-card-badge flex-none rounded bg-indigo-50 px-1.5 py-0.5 text-micro font-semibold text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-300">{t('自定义')}</span>
-          ) : (
-            <span className="gallery-card-badge flex-none rounded bg-gray-100 px-1.5 py-0.5 text-micro font-medium text-gray-500 dark:bg-gray-800 dark:text-gray-400">Danbooru</span>
           )}
         </div>
         {isChild && card.parentLabel && (
@@ -397,19 +404,6 @@ const CharacterLibraryCard = React.memo(function CharacterLibraryCard({
             <ChevronDown aria-hidden="true" className={`h-3.5 w-3.5 flex-none transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
           </button>
         )}
-        {card.kind === 'catalog' ? <>
-          <div data-safe-mode-title="true" className="mt-0.5 truncate font-mono text-micro text-gray-400" title={card.tagName}>{card.tagName}</div>
-          <div className="gallery-card-meta mt-1 flex items-center justify-between gap-1 text-micro">
-            <span className="text-gray-500">{t('作品 {0}', [(card.postCount || 0).toLocaleString(getLanguage())])}</span>
-            {card.matchReason && <span className="gallery-card-badge truncate rounded bg-gray-100 px-1.5 py-0.5 text-gray-500 dark:bg-gray-700 dark:text-gray-300" title={t('匹配：{0}', [card.matchReason])}>{t('匹配：{0}', [card.matchReason])}</span>}
-          </div>
-        </> : (promptText || card.chain?.description) ? (
-          <div className="gallery-card-meta mt-1 flex items-center justify-between gap-1.5 text-micro">
-            <div className="truncate font-mono text-gray-400 dark:text-gray-500" title={promptText || card.chain?.description || ''}>
-              {promptText || card.chain?.description}
-            </div>
-          </div>
-        ) : null}
       </div>
     </PressRevealSurface>
   );
@@ -455,7 +449,7 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
     const estimateCharacterCardHeight = React.useCallback((card: CharacterCard, columnWidth: number) => {
       const ratio = cardRatiosRef.current[card.key] || 2 / 3;
       const imageHeight = Math.max(1, columnWidth) / Math.max(0.1, ratio);
-      return imageHeight + (frostedCaption ? 2 : 86);
+      return imageHeight + (frostedCaption ? 2 : 68);
     }, [frostedCaption]);
     const cardActionsRef = useRef<{
       toggleFamily: (id: string) => void;

@@ -322,27 +322,55 @@ describe('角色副本、详情面板与封面工具链', () => {
     expect(mocks.requestCoversBatch).toHaveBeenCalledWith([expect.objectContaining({ id: '2b-casual' })]);
   });
 
-  it('CharacterCopyEditorDialog 再次点击已勾选组合可完整取消其全部成分（含引用片段）', async () => {
+  it('CharacterCopyEditorDialog 仅展示外貌与服饰片段，支持点选取消与就地编辑', async () => {
+    const poseFragment: PromptChain = {
+      ...clothingFragment,
+      id: 'frag-pose',
+      name: '横刀回眸',
+      basePrompt: 'holding katana, looking back',
+      params: { ...clothingFragment.params, _promptLibraryPurposes: ['pose'] } as unknown as PromptChain['params'],
+    };
+    const appearanceFragment: PromptChain = {
+      ...clothingFragment,
+      id: 'frag-look',
+      name: '银发蒙眼',
+      basePrompt: 'silver hair, black blindfold',
+      params: { ...clothingFragment.params, _promptLibraryPurposes: ['appearance'] } as unknown as PromptChain['params'],
+    };
+
     render(
       <CharacterCopyEditorDialog
         open
-        chains={[clothingFragment, comboChain]}
+        chains={[appearanceFragment, clothingFragment, poseFragment, comboChain]}
         onClose={vi.fn()}
         onSave={vi.fn(async () => {})}
         notify={vi.fn()}
       />,
     );
 
-    fireEvent.click(screen.getByRole('tab', { name: '组合' }));
-    const comboButton = await screen.findByRole('button', { name: /晚宴搭配/ });
-    expect(comboButton.getAttribute('aria-pressed')).toBe('false');
+    // 仅展示外貌与服饰，不显示动作片段或多余的组合切换
+    expect(screen.queryByRole('tab', { name: '组合' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /横刀回眸/ })).toBeNull();
+    const lookBtn = screen.getByRole('button', { name: /银发蒙眼/ });
+    const dressBtn = screen.getByRole('button', { name: /黑裙/ });
 
-    fireEvent.click(comboButton);
-    expect(comboButton.getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByText('角色成分 · 2')).toBeTruthy();
+    // 切换服饰筛选时仅留服饰
+    fireEvent.click(screen.getByRole('button', { name: '服饰' }));
+    expect(screen.queryByRole('button', { name: /银发蒙眼/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /黑裙/ })).toBeTruthy();
 
-    fireEvent.click(comboButton);
-    expect(comboButton.getAttribute('aria-pressed')).toBe('false');
-    expect(screen.getByText('角色成分 · 0')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '全部' }));
+    fireEvent.click(screen.getByRole('button', { name: /银发蒙眼/ }));
+    fireEvent.click(screen.getByRole('button', { name: /黑裙/ }));
+    expect(screen.getByText('已选 · 2')).toBeTruthy();
+
+    // 默认收起为紧凑行，点「编辑此段」才展开输入框
+    expect(screen.queryByLabelText('成分提示词')).toBeNull();
+    fireEvent.click(screen.getAllByRole('button', { name: '编辑此段' })[0]);
+    expect(screen.getByLabelText('成分提示词')).toBeTruthy();
+
+    // 再次点击左侧已选片段即可取消
+    fireEvent.click(screen.getByRole('button', { name: /黑裙/ }));
+    expect(screen.getByText('已选 · 1')).toBeTruthy();
   });
 });
