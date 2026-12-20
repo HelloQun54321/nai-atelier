@@ -1,4 +1,7 @@
 ## 2026-12-20
+- v1.289.68 全面优化角色库 Tag 提取、名称清洗、变体聚类与单字检索（`scripts/update-tag-dictionary.mjs`、`services/tagDictionary.ts`、`services/characterDisplayName.ts`、`services/characterVariants.ts`、`components/CharacterLibrary.tsx`、`components/CharacterDetailPanel.tsx`、`components/CharacterCopyEditorDialog.tsx`、`locales/messages.json`）：
+  - **词库源头与检索升级**：词库构建不再丢弃暂无中文译名的角色与画师（`category IN (1, 4)` 保留英文原名，manifest 升至 v8），构建与前端运行时双端清洗译名中的原始下划线与括号冗余空格（无需重下词库即刻生效）；单字中文角色搜索改为走全量轻量角色清单匹配，不再遗漏非开头命中的单字角色。
+  - **名称拆分与变体聚类补强**：拆分干净的角色短名与作品名（完整保留性别、服装、形态等限定词），卡片保持「英文小字 + 干净短名」极简底栏，详情页新增可一键筛选同作品角色的「作品胶囊」，新建副本默认采用干净短名；变体聚类新增安全的「单括号形态/服装变体」（覆盖初音、东方、魔法少女小圆、Hololive 等）与严格护栏下的唯一母体跨作品联动归组，避免不同作品同名角色误合并。
 - v1.289.67 精简角色库右侧详情页重复按钮与冗余浮层，全面对齐提示词库详情页（`components/CharacterDetailPanel.tsx`）：移除封面左上角重复且会向左溢出的 `...` 浮层菜单（封面管理统一收进顶栏 `⋮` 溢出菜单）、移除封面右上角重复生图按钮（改为统一 `ImageShareOverlay` 悬停复制/下载/收藏与进度覆盖层），并去掉顶栏 `⋮` 中多余的「封面生成设置」、正文重复的「复制」「编辑成分」按钮及 0 副本时的「暂无副本」空框。
 - v1.289.66 统一 AITag 与生成历史筛选浮层为点击「应用筛选」后生效，并精简冗余标签文案（`components/AitagGallery.tsx`、`components/HistoryBrowseControls.tsx`、`locales/messages.json`）：
   - **去掉换行废话**：AITag 筛选中 `模型版本（已加载条目）` 精简为 `模型版本`，消除三列下拉网格因标签换行导致的错位不齐。

@@ -42,6 +42,7 @@ import { useGalleryLoadMore } from './useGalleryLoadMore';
 import { useKeepAliveScrollRestore } from './useKeepAliveScrollRestore';
 import { useCatalogGroupBrowser } from './CatalogGroups';
 import { buildCharacterVariantIndex, groupCharacterVariantKeys, resolveCharacterVariantMembershipKeys, characterVariantFavoriteTarget, type CharacterVariantFavorite } from '../services/characterVariants';
+import { cleanCharacterLabelText, parseCharacterDisplay } from '../services/characterDisplayName';
 import {
   CHARACTER_CATALOG_MARKER,
   getCharacterParentRef,
@@ -85,6 +86,7 @@ interface CharacterCard {
   name: string;
   tagName?: string;
   chinese?: string;
+  workName?: string;
   postCount?: number;
   matchReason?: string;
   previewImage?: string;
@@ -617,10 +619,11 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
     if (!parent) return '';
     if (parent.type === 'catalog') {
       const entry = catalogEntryByNormalizedKey.get(normalizeCharacterCatalogKey(parent.id));
-      return entry?.chinese || parent.label || entry?.name || parent.id;
+      if (entry) return parseCharacterDisplay(entry).displayName;
+      return parseCharacterDisplay({ name: parent.id, chinese: parent.label }).displayName;
     }
     const target = customChainById.get(parent.id);
-    return target?.name || parent.label || parent.id;
+    return target?.name || cleanCharacterLabelText(parent.label || parent.id);
   }, [catalogEntryByNormalizedKey, customChainById]);
   const customCatalogKnown = !chainsLoading && !chainsError || customChains.length > 0;
   const catalogKeys = useMemo(() => groupCatalogReady && !groupLoading && !groupError && customCatalogKnown
@@ -871,12 +874,14 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
 
   const catalogToCard = useCallback((entry: CharacterDictionaryEntry): CharacterCard => {
     const chain = persistedCatalog.get(entry.name.toLowerCase());
+    const parsed = parseCharacterDisplay(entry);
     return {
       key: `catalog:${entry.name}`,
       kind: 'catalog',
-      name: entry.chinese || entry.name,
+      name: parsed.displayName,
       tagName: entry.name,
       chinese: entry.chinese,
+      workName: parsed.workName || undefined,
       postCount: entry.postCount,
       matchReason: entry.matchReason,
       previewImage: chain?.previewImage,
@@ -931,12 +936,14 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
         }
         const snapshot = favoriteDetails[key];
         const chain = persistedCatalog.get(tagName.toLowerCase());
+        const parsed = parseCharacterDisplay({ name: snapshot?.name || tagName, chinese: snapshot?.chinese });
         cards.push({
           key,
           kind: 'catalog',
-          name: snapshot?.chinese || snapshot?.name || tagName,
+          name: parsed.displayName,
           tagName,
           chinese: snapshot?.chinese,
+          workName: parsed.workName || undefined,
           postCount: snapshot?.postCount,
           previewImage: chain?.previewImage,
           chain,
@@ -1171,7 +1178,7 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
           const chain = persistedCatalog.get(entry.name.toLowerCase());
           return {
             tag: entry.name,
-            title: entry.chinese || entry.name,
+            title: parseCharacterDisplay(entry).displayName,
             fixedSrc: chain?.previewImage,
             prompt: chain ? getCompiledChainPrompt(chain) : entry.name,
             negativePrompt: chain?.negativePrompt,
@@ -1217,7 +1224,7 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
         backfillAttempted.current.add(familyKey);
         const variants = next.map(entry => {
           const chain = latest.persistedCatalog.get(entry.name.toLowerCase());
-          return { tag: entry.name, title: entry.chinese || entry.name, fixedSrc: chain?.previewImage, prompt: chain ? compilePrompt(chain, chain.variableValues?.subject || '') : entry.name, negativePrompt: chain?.negativePrompt, params: chain?.params };
+          return { tag: entry.name, title: parseCharacterDisplay(entry).displayName, fixedSrc: chain?.previewImage, prompt: chain ? compilePrompt(chain, chain.variableValues?.subject || '') : entry.name, negativePrompt: chain?.negativePrompt, params: chain?.params };
         });
         try {
           await toggleCollectionTarget(characterVariantFavoriteTarget({ imageUrl: '', sourceType: 'character', sourceId: variants[0].tag, title: variants[0].title }, variants), true);
@@ -1274,8 +1281,12 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
     selectedKeys.forEach(key => {
       if (key.startsWith('catalog:')) {
         const tagName = key.slice('catalog:'.length);
+        const entry = catalogEntryByNormalizedKey.get(normalizeCharacterCatalogKey(tagName));
         const chain = persistedCatalog.get(tagName.toLowerCase());
-        cardMap.set(key, { key, kind: 'catalog', name: chain?.name || tagName, tagName, chain });
+        const parsed = entry
+          ? parseCharacterDisplay(entry)
+          : parseCharacterDisplay({ name: tagName, chinese: chain?.name });
+        cardMap.set(key, { key, kind: 'catalog', name: parsed.displayName, tagName, workName: parsed.workName || undefined, chain });
       } else if (key.startsWith('custom:')) {
         const id = key.slice('custom:'.length);
         const chain = customChains.find(candidate => candidate.id === id);
@@ -1283,7 +1294,7 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
       }
     });
     return [...selectedKeys].map(k => cardMap.get(k)).filter((c): c is CharacterCard => Boolean(c));
-  }, [customChains, persistedCatalog, selectedKeys]);
+  }, [catalogEntryByNormalizedKey, customChains, persistedCatalog, selectedKeys]);
 
   const toggleSelect = (card: CharacterCard) => {
     if (!selectedKeys.has(card.key)) setFocusedKey(card.key);
@@ -1514,15 +1525,27 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
       return;
     }
     const override = persistedCatalog.get(parent.id.toLowerCase());
+    const parsed = parseCharacterDisplay({ name: parent.id, chinese: parent.label });
     setLightbox({
       key: `catalog:${parent.id}`,
       kind: 'catalog',
-      name: parent.label || parent.id,
+      name: parsed.displayName,
       tagName: parent.id,
+      workName: parsed.workName || undefined,
       previewImage: override?.previewImage,
       chain: override,
     });
   }, [customChainById, customToCard, catalogEntryByNormalizedKey, catalogToCard, persistedCatalog, notify]);
+
+  const handleFilterByWork = useCallback((workName: string) => {
+    const trimmed = workName.trim();
+    if (!trimmed) return;
+    setSearchTerm(trimmed);
+    leaveGacha();
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setLightbox(null);
+    }
+  }, [leaveGacha]);
 
   const beginSelection = useCallback(() => {
     if (!visibleCards.length) return;
@@ -1729,6 +1752,7 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
           notify={notify}
           onClose={() => setLightbox(null)}
           onBack={() => setLightbox(null)}
+          onFilterByWork={handleFilterByWork}
           onSendToLab={() => sendToPlayground(lightbox)}
           onCopyPrompt={() => copyCharacter(lightbox)}
           onEditCatalog={() => editCatalog(lightbox)}

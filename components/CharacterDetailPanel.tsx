@@ -80,6 +80,7 @@ export interface CharacterDetailPanelProps {
     name: string;
     tagName?: string;
     chinese?: string;
+    workName?: string;
     postCount?: number;
     previewImage?: string;
     chain?: PromptChain;
@@ -115,6 +116,7 @@ export interface CharacterDetailPanelProps {
   /** 面板导航与主操作。 */
   onClose: () => void;
   onBack?: () => void;
+  onFilterByWork?: (workName: string) => void;
   onSendToLab: () => void;
   onCopyPrompt?: () => Promise<void> | void;
   onEditCatalog?: () => void;
@@ -152,6 +154,7 @@ export const CharacterDetailPanel: React.FC<CharacterDetailPanelProps> = ({
   onFavoriteChange,
   onClose,
   onBack,
+  onFilterByWork,
   onSendToLab,
   onCopyPrompt,
   onEditCatalog,
@@ -283,6 +286,23 @@ export const CharacterDetailPanel: React.FC<CharacterDetailPanelProps> = ({
       <span className={`inline-flex h-5 shrink-0 items-center rounded-full border px-2 text-micro font-semibold ${identityBadgeClass}`}>
         {identityLabel}
       </span>
+      {card.kind === 'catalog' && card.workName && (
+        onFilterByWork ? (
+          <button
+            type="button"
+            onClick={() => onFilterByWork(card.workName!)}
+            aria-label={t('筛选同作品：{0}', [card.workName])}
+            title={t('筛选同作品：{0}', [card.workName])}
+            className="mobile-touch inline-flex h-5 max-w-full items-center rounded-full border border-indigo-200/80 bg-indigo-50/70 px-2 text-micro font-medium text-indigo-700 transition-colors hover:border-indigo-300 hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-indigo-300 dark:hover:bg-indigo-950/70"
+          >
+            <span className="truncate">{card.workName}</span>
+          </button>
+        ) : (
+          <span className="inline-flex h-5 max-w-full items-center rounded-full border border-indigo-200/80 bg-indigo-50/70 px-2 text-micro font-medium text-indigo-700 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-indigo-300">
+            <span className="truncate">{card.workName}</span>
+          </span>
+        )
+      )}
       {isChildCopy && parentRef && (
         onSelectParent ? (
           <button

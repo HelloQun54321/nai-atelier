@@ -21,6 +21,7 @@ import {
   type CharacterCopyPart,
   type CharacterParentRef,
 } from '../services/characterCopies';
+import { cleanCharacterLabelText, parseCharacterDisplay } from '../services/characterDisplayName';
 import { t, useLanguage } from '../services/i18n';
 import {
   fragmentKindOf,
@@ -218,7 +219,9 @@ export const CharacterCopyEditorDialog: React.FC<CharacterCopyEditorDialogProps>
         ? {
           type: meta.parent.type,
           id: meta.parent.id,
-          label: meta.parent.label || customParent?.name || meta.parent.id,
+          label: meta.parent.type === 'catalog'
+            ? parseCharacterDisplay({ name: meta.parent.id, chinese: meta.parent.label }).displayName
+            : (customParent?.name || cleanCharacterLabelText(meta.parent.label || meta.parent.id)),
         }
         : null;
       const resolvedBaseTag = meta.baseTag
@@ -271,7 +274,9 @@ export const CharacterCopyEditorDialog: React.FC<CharacterCopyEditorDialogProps>
       setActiveParent({
         type: parentContext.type,
         id: parentContext.id,
-        label: parentContext.label,
+        label: parentContext.type === 'catalog'
+          ? parseCharacterDisplay({ name: parentContext.id, chinese: parentContext.label }).displayName
+          : cleanCharacterLabelText(parentContext.label),
       });
       setParentPreviewImage(parentContext.previewImage);
       setBaseTag((parentContext.basePrompt || (parentContext.type === 'catalog' ? parentContext.id : '')).trim());

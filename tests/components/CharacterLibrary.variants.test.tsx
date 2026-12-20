@@ -53,7 +53,7 @@ const ignitionTag = 'ulrich_von_hutten_(ignition_matrician)_(azur_lane)';
 const characterEntries: CharacterDictionaryEntry[] = [
   { name: baseTag, chinese: '胡滕', postCount: 90 },
   { name: maidTag, chinese: '胡滕（女仆）', postCount: 80 },
-  { name: ignitionTag, chinese: '胡滕（点火）', postCount: 70 },
+  { name: ignitionTag, chinese: '胡滕（点火）（碧蓝航线）', postCount: 70 },
   { name: 'independent_character_(other_series)', chinese: '独立角色', postCount: 60 },
 ];
 const custom: PromptChain = {
