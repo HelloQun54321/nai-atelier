@@ -8,11 +8,9 @@ import {
   ImageOff,
   ImagePlus,
   LoaderCircle,
-  MoreHorizontal,
   Pencil,
   Plus,
   RefreshCw,
-  Settings2,
   SlidersHorizontal,
   Trash2,
   Upload,
@@ -34,18 +32,13 @@ import type { PromptLibraryCoverGeneration } from '../services/promptLibraryCove
 import { IconButton } from './DesignSystem';
 import { DetailImageStage, DetailSidePanel } from './DetailPanel';
 import { DanbooruCover } from './DanbooruCover';
-import { ImageCardActions } from './ImageCardActions';
 import { ViewableImage } from './ImageLightbox';
-import { IMAGE_CARD_ACTION_CLASS, ImageShareActions } from './ImageShareActions';
+import { ImageShareOverlay } from './ImageShareActions';
 import { PressRevealSurface } from './PressRevealSurface';
 import { SmartImage } from './SmartImage';
 import { TagAutocompleteTextarea } from './TagAutocompleteTextarea';
 import { ToolbarOverflowMenu } from './ToolbarOverflowMenu';
-import { AnchoredToolbarPopover } from './ToolbarPopover';
-import {
-  PromptLibraryCoverGenerateButton,
-  PromptLibraryCoverGenerationStatus,
-} from './usePromptLibraryCoverActions';
+import { PromptLibraryCoverGenerationStatus } from './usePromptLibraryCoverActions';
 
 const getDanbooruPostsUrl = (tagName: string) =>
   `https://danbooru.donmai.us/posts?tags=${encodeURIComponent(tagName.trim().replace(/\s+/g, '_'))}`;
@@ -153,7 +146,7 @@ export const CharacterDetailPanel: React.FC<CharacterDetailPanelProps> = ({
   onManageCoverGeneration,
   onUploadCover,
   onClearCover,
-  onOpenCoverSettings,
+  onOpenCoverSettings: _onOpenCoverSettings,
   favoritePending,
   favoriteVariants,
   onFavoriteChange,
@@ -180,24 +173,21 @@ export const CharacterDetailPanel: React.FC<CharacterDetailPanelProps> = ({
   const isChildCopy = Boolean(parentRef);
   const resolvedParentName = parentDisplayName?.trim() || parentRef?.label?.trim() || parentRef?.id || '';
 
-  const [copiedKey, setCopiedKey] = useState<'header' | 'prompt' | 'negative' | null>(null);
-  const [coverMenuOpen, setCoverMenuOpen] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<'header' | 'negative' | null>(null);
   const [uploadingCover, setUploadingCover] = useState(false);
   const [clearingCover, setClearingCover] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const coverMenuAnchorRef = useRef<HTMLButtonElement>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setCopiedKey(null);
-    setCoverMenuOpen(false);
   }, [card.key]);
 
   useEffect(() => () => {
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
   }, []);
 
-  const flashCopied = (target: 'header' | 'prompt' | 'negative') => {
+  const flashCopied = (target: 'header' | 'negative') => {
     setCopiedKey(target);
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     copyTimerRef.current = setTimeout(() => setCopiedKey(null), 1500);
@@ -219,7 +209,7 @@ export const CharacterDetailPanel: React.FC<CharacterDetailPanelProps> = ({
   const settledCover = chain?.previewImage || '';
   const displayedCover = isCustom ? (streamingPreview || settledCover) : '';
 
-  const handleCopyText = async (target: 'header' | 'prompt' | 'negative', text: string) => {
+  const handleCopyText = async (target: 'header' | 'negative', text: string) => {
     if (target === 'header' && onCopyPrompt) {
       await onCopyPrompt();
       flashCopied('header');
@@ -350,11 +340,6 @@ export const CharacterDetailPanel: React.FC<CharacterDetailPanelProps> = ({
       disabled: clearingCover,
       onClick: () => { void handleClearCover(); },
     }] : []),
-    ...(onOpenCoverSettings ? [{
-      label: '封面生成设置',
-      icon: <Settings2 />,
-      onClick: onOpenCoverSettings,
-    }] : []),
     ...(isCustom && chain && onOpenAdvanced ? [{
       label: '在高级工作台打开',
       icon: <SlidersHorizontal />,
@@ -406,7 +391,6 @@ export const CharacterDetailPanel: React.FC<CharacterDetailPanelProps> = ({
     </div>
   );
 
-  const hasCoverMenu = Boolean(isCustom && chain && (onGenerateCover || onUploadCover || (settledCover && onClearCover) || onOpenCoverSettings));
   const showParentCopiesSection = !isChildCopy && Boolean(onCreateCopy || copies.length > 0);
   const showIngredientsSection = Boolean(
     copyMeta && (copyMeta.parts.length > 0 || (copyMeta.includeParentPrompt && copyMeta.baseTag)),
@@ -499,52 +483,22 @@ export const CharacterDetailPanel: React.FC<CharacterDetailPanelProps> = ({
                   className="max-h-[62vh] w-full object-contain"
                   data-safe-mode-ignore="true"
                 />
-                {hasCoverMenu && (
-                  <div data-card-action="true" className="hover-reveal-md absolute left-2 top-2 z-20">
-                    <button
-                      ref={coverMenuAnchorRef}
-                      type="button"
-                      aria-label={t('封面操作')}
-                      title={t('封面操作')}
-                      aria-haspopup="dialog"
-                      aria-expanded={coverMenuOpen}
-                      onClick={event => {
-                        event.stopPropagation();
-                        setCoverMenuOpen(value => !value);
-                      }}
-                      className={`${IMAGE_CARD_ACTION_CLASS} inline-flex items-center justify-center`}
-                    >
-                      <MoreHorizontal className="h-4 w-4" />
-                    </button>
-                  </div>
+                {settledCover && (
+                  <ImageShareOverlay
+                    imageUrl={getMobileOriginalUrl(settledCover)}
+                    filename={`character-${displayTitle}.png`}
+                    notify={notify}
+                    favorite={{
+                      imageUrl: settledCover,
+                      sourceType: 'character',
+                      sourceId: chain.id,
+                      title: displayTitle,
+                      prompt: normalizedPrompt,
+                      negativePrompt: chain.negativePrompt,
+                      params: chain.params,
+                    }}
+                  />
                 )}
-                <ImageCardActions>
-                  {settledCover && (
-                    <ImageShareActions
-                      variant="card"
-                      className="flex-col"
-                      imageUrl={getMobileOriginalUrl(settledCover)}
-                      filename={`character-${displayTitle}.png`}
-                      notify={notify}
-                      favorite={{
-                        imageUrl: settledCover,
-                        sourceType: 'character',
-                        sourceId: chain.id,
-                        title: displayTitle,
-                        prompt: normalizedPrompt,
-                        negativePrompt: chain.negativePrompt,
-                        params: chain.params,
-                      }}
-                    />
-                  )}
-                  {onGenerateCover && (
-                    <PromptLibraryCoverGenerateButton
-                      hasCover={Boolean(settledCover)}
-                      disabled={!canGenerateCover}
-                      onClick={() => onGenerateCover(chain, Boolean(settledCover))}
-                    />
-                  )}
-                </ImageCardActions>
                 {onGenerateCover && onManageCoverGeneration && (
                   <PromptLibraryCoverGenerationStatus
                     chainId={chain.id}
@@ -637,7 +591,7 @@ export const CharacterDetailPanel: React.FC<CharacterDetailPanelProps> = ({
                   </button>
                 )}
               </div>
-              {copies.length > 0 ? (
+              {copies.length > 0 && (
                 <div className="appearance-group divide-y divide-gray-200/70 overflow-hidden rounded-xl border border-gray-200/80 bg-gray-50/60 dark:divide-gray-800/80 dark:border-gray-800 dark:bg-gray-900/50">
                   {copies.map(copy => {
                     const copyTitle = copy.name?.trim() || t('未命名');
@@ -710,10 +664,6 @@ export const CharacterDetailPanel: React.FC<CharacterDetailPanelProps> = ({
                     );
                   })}
                 </div>
-              ) : (
-                <p className="rounded-xl border border-dashed border-gray-200 px-3 py-2.5 text-center text-xs text-gray-400 dark:border-gray-800 dark:text-gray-500">
-                  {t('暂无副本')}
-                </p>
               )}
             </section>
           )}
@@ -743,20 +693,9 @@ export const CharacterDetailPanel: React.FC<CharacterDetailPanelProps> = ({
           {/* 角色成分（自定义角色/副本） */}
           {showIngredientsSection && copyMeta && (
             <section aria-label={t('角色成分')} className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className={DETAIL_LABEL_CLASS}>
-                  {t('角色成分')} · {partsCount}
-                </h3>
-                {isCustom && chain && onEditCustom && (
-                  <button
-                    type="button"
-                    onClick={() => onEditCustom(chain)}
-                    className="mobile-touch text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-300"
-                  >
-                    {t('编辑成分')}
-                  </button>
-                )}
-              </div>
+              <h3 className={DETAIL_LABEL_CLASS}>
+                {t('角色成分')} · {partsCount}
+              </h3>
               <div className="appearance-group divide-y divide-gray-200/70 overflow-hidden rounded-xl border border-gray-200/80 bg-gray-50/60 dark:divide-gray-800/80 dark:border-gray-800 dark:bg-gray-900/50">
                 {copyMeta.includeParentPrompt && copyMeta.baseTag && (
                   <div className="space-y-1 px-3 py-2">
@@ -781,19 +720,7 @@ export const CharacterDetailPanel: React.FC<CharacterDetailPanelProps> = ({
           {/* 编译后提示词（含可折叠 Tag 中文翻译） */}
           {(normalizedPrompt || isCustom) && (
             <section aria-label={t('提示词')} className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className={DETAIL_LABEL_CLASS}>{t('提示词')}</span>
-                <button
-                  type="button"
-                  disabled={!normalizedPrompt}
-                  onClick={() => { void handleCopyText('prompt', normalizedPrompt); }}
-                  aria-label={t('复制提示词')}
-                  className="mobile-touch inline-flex h-7 items-center gap-1 rounded-md px-2 text-micro font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-800 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100"
-                >
-                  {copiedKey === 'prompt' ? <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-                  <span>{copiedKey === 'prompt' ? t('已复制') : t('复制')}</span>
-                </button>
-              </div>
+              <span className={`block ${DETAIL_LABEL_CLASS}`}>{t('提示词')}</span>
               <TagAutocompleteTextarea
                 value={normalizedPrompt}
                 onValueChange={() => {}}
@@ -850,77 +777,6 @@ export const CharacterDetailPanel: React.FC<CharacterDetailPanelProps> = ({
           )}
         </div>
       </DetailSidePanel>
-
-      {/* 封面悬浮四项菜单 */}
-      {hasCoverMenu && chain && coverMenuOpen && (
-        <AnchoredToolbarPopover
-          anchorRef={coverMenuAnchorRef}
-          onClose={() => setCoverMenuOpen(false)}
-          title={t('封面操作')}
-          width={220}
-          compact
-          allowMobile
-          zIndex={2100}
-        >
-          <div className="space-y-1">
-            {onGenerateCover && (
-              <button
-                type="button"
-                disabled={!canGenerateCover}
-                onClick={() => {
-                  setCoverMenuOpen(false);
-                  onGenerateCover(chain, Boolean(settledCover));
-                }}
-                className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-xs font-medium text-gray-700 transition-colors hover:bg-gray-100 disabled:opacity-40 dark:text-gray-200 dark:hover:bg-gray-800"
-              >
-                {settledCover ? <RefreshCw className="h-4 w-4 shrink-0" /> : <ImagePlus className="h-4 w-4 shrink-0" />}
-                <span>{t(settledCover ? '重新生成封面' : '生成封面')}</span>
-              </button>
-            )}
-            {onUploadCover && (
-              <button
-                type="button"
-                disabled={uploadingCover}
-                onClick={() => {
-                  setCoverMenuOpen(false);
-                  handleTriggerUpload();
-                }}
-                className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-xs font-medium text-gray-700 transition-colors hover:bg-gray-100 disabled:opacity-40 dark:text-gray-200 dark:hover:bg-gray-800"
-              >
-                {uploadingCover ? <LoaderCircle className="h-4 w-4 shrink-0 animate-spin" /> : <Upload className="h-4 w-4 shrink-0" />}
-                <span>{t('上传本地封面')}</span>
-              </button>
-            )}
-            {settledCover && onClearCover && (
-              <button
-                type="button"
-                disabled={clearingCover}
-                onClick={() => {
-                  setCoverMenuOpen(false);
-                  void handleClearCover();
-                }}
-                className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-xs font-medium text-red-600 transition-colors hover:bg-red-50 disabled:opacity-40 dark:text-red-400 dark:hover:bg-red-950/40"
-              >
-                <ImageOff className="h-4 w-4 shrink-0" />
-                <span>{t('删除封面')}</span>
-              </button>
-            )}
-            {onOpenCoverSettings && (
-              <button
-                type="button"
-                onClick={() => {
-                  setCoverMenuOpen(false);
-                  onOpenCoverSettings();
-                }}
-                className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-xs font-medium text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800"
-              >
-                <Settings2 className="h-4 w-4 shrink-0" />
-                <span>{t('封面生成设置')}</span>
-              </button>
-            )}
-          </div>
-        </AnchoredToolbarPopover>
-      )}
 
       {/* 隐藏本地封面文件选择框（PNG/JPEG/WebP） */}
       {isCustom && onUploadCover && (
