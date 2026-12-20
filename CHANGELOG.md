@@ -1,4 +1,5 @@
 ## 2026-12-20
+- v1.289.70 修复漫画工坊在液态玻璃主题下的左右/底部边距对齐与顶栏合体，并统一画风面板分段控件（`App.tsx`、`components/comic/ComicStudio.tsx`、`components/comic/ComicInspectorStyleTab.tsx`、`components/themeDetails.css`）：漫画顶栏接入 `WorkspaceChrome` 并与标签栏无缝合体，三栏主体补齐 `--nai-chrome-inset` 左右及底部边距，使左侧页条、右侧检查器与顶栏/侧栏四边精确对齐；同步将画风面板中的「V5 模型档位」与「色彩模式」统一改为 `SegmentedControl`。
 - v1.289.69 优化漫画工坊入场体验，并全站重构分段切换控件的槽位贴合度与明暗对比度（`App.tsx`、`components/comic/ComicStudio.tsx`、`components/comic/ComicToolbar.tsx`、`components/comic/ComicInspectorManualPanelTab.tsx`、`components/DesignSystem.tsx`、`components/themeDetails.css`、`index.css` 及全站分段控件）：
   - **漫画顶栏与默认选态**：移除漫画模式顶栏多余的「返回实验室」箭头按钮；进入漫画模式或切换页面/模式时默认不选中第 1 格，保持画布干净无遮挡，主动点击画格、格号条或新增锚点时再进入选中态。
   - **全站分段控件统一重构**：修复 `SegmentedControl` 与 `ContentLibraryPage` 将 `.appearance-segmented` 误挂到内层按钮、以及 `data-appearance="control"` 强制撑高和 `filled` 深色模式下外槽比选中态更亮的缺陷；全站统一为 `2px` 贴合内距、同心圆角与紧凑高度，深色采用深凹槽配微透强调色高亮凸起选中态、浅色采用柔和凹槽配纯白凸起选中态，并同步收口提示词库、设置页、增强弹窗、保存风格串、角色/片段/复制弹窗、风格串复制格式、Tag 权重切换等十余处手写分段控件（移除 `VibeManager` 分裂工具组误挂类名）。

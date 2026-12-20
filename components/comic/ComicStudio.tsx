@@ -165,7 +165,7 @@ import type {
   ComicTool,
 } from '../../services/comic/comicTypes';
 import { useConfirmDialog } from '../ConfirmDialog';
-import { CloseButton } from '../DesignSystem';
+import { CloseButton, WorkspaceChrome } from '../DesignSystem';
 import { MobileBottomSheet } from '../MobileUI';
 import { ComicAiConfigModal } from './ComicAiConfigModal';
 import { ComicBookshelfModal } from './ComicBookshelfModal';
@@ -4908,84 +4908,86 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
   return (
     <div ref={comicAgentScopeRef} className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-transparent">
-      <ComicToolbar
-        draft={draft}
-        book={activeBook}
-        bookTitle={activeBook?.title}
-        activePageId={draft.id}
-        pageIndex={activePageIndex}
-        pageTotal={activeBook?.pages.length || 1}
-        canUndo={undoStack.length > 0}
-        canRedo={redoStack.length > 0}
-        exporting={exporting}
-        pageStripOpen={pageStripOpen}
-        inspectorOpen={inspectorOpen}
-        onTogglePageStrip={() => setPageStripOpen(open => !open)}
-        onOpenBookshelf={() => setBookshelfOpen(true)}
-        onSelectPage={handleSelectPage}
-        onChangeTitle={title => applyDraftChange(cur => ({ ...cur, title }), false)}
-        onSelectPaperPreset={handleSelectPaperPreset}
-        onSetCustomPaperSize={handleSetCustomPaperSize}
-        onApplyTemplate={(tplId, scope) => void handleApplyTemplate(tplId, scope)}
-        customTemplates={customTemplates}
-        onSaveCustomTemplate={handleSaveCustomTemplate}
-        onApplyCustomTemplate={(tplId, scope) => void handleApplyCustomTemplate(tplId, scope)}
-        onDeleteCustomTemplate={handleDeleteCustomTemplate}
-        onUndo={handleUndo}
-        onRedo={handleRedo}
-        onToggleInspector={() => setInspectorOpen(open => !open)}
-        onExport={() => void handleExport()}
-      />
+      <WorkspaceChrome>
+        <ComicToolbar
+          draft={draft}
+          book={activeBook}
+          bookTitle={activeBook?.title}
+          activePageId={draft.id}
+          pageIndex={activePageIndex}
+          pageTotal={activeBook?.pages.length || 1}
+          canUndo={undoStack.length > 0}
+          canRedo={redoStack.length > 0}
+          exporting={exporting}
+          pageStripOpen={pageStripOpen}
+          inspectorOpen={inspectorOpen}
+          onTogglePageStrip={() => setPageStripOpen(open => !open)}
+          onOpenBookshelf={() => setBookshelfOpen(true)}
+          onSelectPage={handleSelectPage}
+          onChangeTitle={title => applyDraftChange(cur => ({ ...cur, title }), false)}
+          onSelectPaperPreset={handleSelectPaperPreset}
+          onSetCustomPaperSize={handleSetCustomPaperSize}
+          onApplyTemplate={(tplId, scope) => void handleApplyTemplate(tplId, scope)}
+          customTemplates={customTemplates}
+          onSaveCustomTemplate={handleSaveCustomTemplate}
+          onApplyCustomTemplate={(tplId, scope) => void handleApplyCustomTemplate(tplId, scope)}
+          onDeleteCustomTemplate={handleDeleteCustomTemplate}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+          onToggleInspector={() => setInspectorOpen(open => !open)}
+          onExport={() => void handleExport()}
+        />
 
-      {bookConflict?.bookId === activeBookId && (
-        <div
-          role="alert"
-          aria-live="assertive"
-          className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-amber-300/90 bg-amber-50/95 px-3.5 py-2 text-xs text-amber-950 dark:border-amber-800/80 dark:bg-amber-950/75 dark:text-amber-100"
-        >
-          <div className="flex min-w-0 items-center gap-2">
-            <AlertTriangle className="h-4 w-4 flex-none text-amber-600 dark:text-amber-400" aria-hidden="true" />
-            <span className="truncate font-semibold">
-              {bookConflict.message || t('该作品已在其他标签页或窗口更新')}
-            </span>
+        {bookConflict?.bookId === activeBookId && (
+          <div
+            role="alert"
+            aria-live="assertive"
+            className="workspace-sub-bar flex flex-none flex-wrap items-center justify-between gap-2 border-b border-amber-300/90 bg-amber-50/95 px-3.5 py-2 text-xs text-amber-950 dark:border-amber-800/80 dark:bg-amber-950/75 dark:text-amber-100"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <AlertTriangle className="h-4 w-4 flex-none text-amber-600 dark:text-amber-400" aria-hidden="true" />
+              <span className="truncate font-semibold">
+                {bookConflict.message || t('该作品已在其他标签页或窗口更新')}
+              </span>
+            </div>
+            <div className="flex flex-none flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                data-appearance="control"
+                data-tone="neutral"
+                disabled={resolvingConflict}
+                onClick={() => void handleResolveConflictLoadLatest()}
+                className="rounded-lg border border-amber-400/80 bg-white px-2.5 py-1 text-meta font-semibold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50 dark:border-amber-700 dark:bg-gray-900 dark:text-amber-100 dark:hover:bg-amber-900/50"
+              >
+                {t('加载最新')}
+              </button>
+              <button
+                type="button"
+                data-appearance="control"
+                data-tone="neutral"
+                disabled={resolvingConflict}
+                onClick={() => void handleResolveConflictForceOverwrite()}
+                className="rounded-lg bg-amber-600 px-2.5 py-1 text-meta font-semibold text-white transition hover:bg-amber-500 disabled:opacity-50"
+              >
+                {t('覆盖保存')}
+              </button>
+              <button
+                type="button"
+                data-appearance="control"
+                data-tone="neutral"
+                disabled={resolvingConflict}
+                onClick={() => void handleResolveConflictSaveAsCopy()}
+                className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-meta font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
+              >
+                {t('另存为副本')}
+              </button>
+            </div>
           </div>
-          <div className="flex flex-none flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              data-appearance="control"
-              data-tone="neutral"
-              disabled={resolvingConflict}
-              onClick={() => void handleResolveConflictLoadLatest()}
-              className="rounded-lg border border-amber-400/80 bg-white px-2.5 py-1 text-meta font-semibold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50 dark:border-amber-700 dark:bg-gray-900 dark:text-amber-100 dark:hover:bg-amber-900/50"
-            >
-              {t('加载最新')}
-            </button>
-            <button
-              type="button"
-              data-appearance="control"
-              data-tone="neutral"
-              disabled={resolvingConflict}
-              onClick={() => void handleResolveConflictForceOverwrite()}
-              className="rounded-lg bg-amber-600 px-2.5 py-1 text-meta font-semibold text-white transition hover:bg-amber-500 disabled:opacity-50"
-            >
-              {t('覆盖保存')}
-            </button>
-            <button
-              type="button"
-              data-appearance="control"
-              data-tone="neutral"
-              disabled={resolvingConflict}
-              onClick={() => void handleResolveConflictSaveAsCopy()}
-              className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-meta font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
-            >
-              {t('另存为副本')}
-            </button>
-          </div>
-        </div>
-      )}
+        )}
+      </WorkspaceChrome>
 
       {/* 轻量化三栏布局：[左侧作品组漫画缩略图条] | [宽敞画布 + 底部悬浮轻工具条] | [右侧三步顺序操作栏] */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
+      <div className="workspace-fixed-pane comic-workspace-body flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
         {pageStripOpen && (
           <ComicPageStrip
             book={activeBook}

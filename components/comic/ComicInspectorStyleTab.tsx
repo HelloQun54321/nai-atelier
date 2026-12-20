@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, BookmarkPlus, BookOpen, Copy, Dices, Eraser, Lock, MoreVertical, RotateCcw } from 'lucide-react';
-import { ToolbarButton } from '../DesignSystem';
+import { SegmentedControl, ToolbarButton } from '../DesignSystem';
 import { PromptLibraryChooser, PromptLibrarySaveDialog, usePromptLibrary } from '../PromptLibraryAccess';
 import { SETTINGS_BTN_NEUTRAL, SETTINGS_INPUT_CLASS, SettingsSelect } from '../SettingsUI';
 import { StyleChainPickerField } from '../StyleChainPickerDialog';
@@ -166,57 +166,54 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
         <ComicInspectorSection title={t('模型与色彩')}>
           <div>
             <span className={`mb-1.5 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('V5 模型档位')}</span>
-            <div className="grid grid-cols-3 gap-1.5">
-              {COMIC_V5_MODELS.map(model => {
-                const active = draft.v5Model === model.id;
-                return (
-                  <button
-                    key={model.id}
-                    type="button"
-                    data-appearance="control"
-                    data-tone="neutral"
-                    data-active={active || undefined}
-                    aria-pressed={active}
-                    onClick={() => onUpdateDraft(cur => ({
-                      ...cur,
-                      v5Model: model.id as ComicV5ModelId,
-                      steps: model.id === 'nai-diffusion-5-full-medium' ? 14 : 23,
-                    }), true)}
-                    className={`rounded-xl border px-1.5 py-1.5 text-center text-meta font-semibold transition-colors ${active ? 'border-indigo-200 bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:border-indigo-800/60 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700'}`}
-                  >
-                    {shortModelLabel(model.id)}
-                  </button>
-                );
-              })}
-            </div>
+            <SegmentedControl<ComicV5ModelId>
+              mode="buttons"
+              size="sm"
+              ariaLabel={t('V5 模型档位')}
+              value={draft.v5Model}
+              onChange={modelId => onUpdateDraft(cur => ({
+                ...cur,
+                v5Model: modelId,
+                steps: modelId === 'nai-diffusion-5-full-medium' ? 14 : 23,
+              }), true)}
+              className="w-full [&>button]:min-w-0 [&>button]:flex-1 [&>button]:px-1.5"
+              options={COMIC_V5_MODELS.map(model => ({
+                value: model.id as ComicV5ModelId,
+                label: shortModelLabel(model.id),
+              }))}
+            />
           </div>
 
           <div>
             <span className={`mb-1.5 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('色彩模式')}</span>
-            <div className="grid grid-cols-2 gap-1.5">
-              {([
-                { id: 'color', label: '全彩漫画' },
-                { id: 'monochrome', label: '黑白网点漫' },
-              ] as Array<{ id: ComicColorMode; label: string }>).map(item => (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-appearance="control"
-                  data-tone="neutral"
-                  data-active={draft.colorMode === item.id || undefined}
-                  aria-pressed={draft.colorMode === item.id}
-                  onClick={() => onUpdateDraft(cur => ({ ...cur, colorMode: item.id }), true)}
-                  className={`flex items-center justify-center gap-1.5 rounded-xl border px-2 py-1.5 font-semibold transition-colors ${draft.colorMode === item.id ? 'border-indigo-200 bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:border-indigo-800/60 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700'}`}
-                >
-                  {item.id === 'color' ? (
-                    <span aria-hidden="true" className="h-3 w-3 flex-none rounded-full bg-gradient-to-tr from-rose-400 via-amber-300 to-sky-400 ring-1 ring-black/10" />
-                  ) : (
-                    <span aria-hidden="true" className="h-3 w-3 flex-none rounded-full bg-gradient-to-r from-gray-900 from-50% to-white to-50% ring-1 ring-gray-400" />
-                  )}
-                  <span>{t(item.label)}</span>
-                </button>
-              ))}
-            </div>
+            <SegmentedControl<ComicColorMode>
+              mode="buttons"
+              size="sm"
+              ariaLabel={t('色彩模式')}
+              value={draft.colorMode}
+              onChange={colorMode => onUpdateDraft(cur => ({ ...cur, colorMode }), true)}
+              className="w-full [&>button]:min-w-0 [&>button]:flex-1"
+              options={[
+                {
+                  value: 'color',
+                  label: (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span aria-hidden="true" className="h-3 w-3 flex-none rounded-full bg-gradient-to-tr from-rose-400 via-amber-300 to-sky-400 ring-1 ring-black/10" />
+                      <span>{t('全彩漫画')}</span>
+                    </span>
+                  ),
+                },
+                {
+                  value: 'monochrome',
+                  label: (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span aria-hidden="true" className="h-3 w-3 flex-none rounded-full bg-gradient-to-r from-gray-900 from-50% to-white to-50% ring-1 ring-gray-400" />
+                      <span>{t('黑白网点漫')}</span>
+                    </span>
+                  ),
+                },
+              ]}
+            />
           </div>
         </ComicInspectorSection>
 

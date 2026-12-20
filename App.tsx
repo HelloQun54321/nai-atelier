@@ -2615,7 +2615,7 @@ const App = () => {
             dirtyTabIds={dirtyTabIds}
             generatingTabIds={generatingTabIds}
             safeMode={safeMode}
-            joinedWithChrome={view !== 'comic'}
+            joinedWithChrome
             onActivate={handleActivateTab}
             onClose={handleCloseTab}
             onCloseOthers={handleCloseOtherTabs}
