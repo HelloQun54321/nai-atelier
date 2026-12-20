@@ -38,19 +38,20 @@ import type {
   ComicSelection,
 } from '../../services/comic/comicTypes';
 import { createUuid } from '../../services/id';
-import { CloseButton, InlineSpinner } from '../DesignSystem';
+import { InlineSpinner, ToolbarButton } from '../DesignSystem';
 import {
-  SETTINGS_BTN_DANGER,
-  SETTINGS_BTN_PRIMARY,
   SETTINGS_INPUT_CLASS,
   SETTINGS_TEXTAREA_CLASS,
-  SettingsDisclosure,
 } from '../SettingsUI';
 import {
   ANCHOR_META,
   AnchorCharacterPicker,
   BubbleAnchorEditor,
   ChainThumb,
+  COMIC_FIELD_LABEL_CLASS,
+  ComicGenerateBar,
+  ComicInspectorSection,
+  ComicMiniIconButton,
   ComicPromptField,
   GutterStylePreviewIcon,
   POSITIVE_LIBRARY_FIELD,
@@ -256,18 +257,17 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
   const isLocked = lockCfg.enabled;
   const isFlashback = aiPage.gutterStyle === 'black-flashback';
   const breakouts = aiPage.breakoutZones || [];
+  const warningText = aiZonePlan.zones.length > 1
+    ? `${t('双区无缝拼合')}：2 × ${t('免费档')}`
+    : aiEstimatedCost > 0 && aiZonePlan.zones[0]
+      ? `${aiZonePlan.zones[0].resolution.width}×${aiZonePlan.zones[0].resolution.height} ${t('超出免费规格')}`
+      : undefined;
 
   return (
     <>
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3.5 pb-6 text-xs">
+      <div className="min-h-0 flex-1 overflow-y-auto text-xs">
         {/* 1. 剧情脚本与 AI 编排区 */}
-        <div className="space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-bold text-gray-800 dark:text-gray-100">{t('本页剧情')}</span>
-            <span className="rounded bg-gray-100 px-1.5 py-0.5 text-micro font-medium text-gray-500 dark:bg-gray-800 dark:text-gray-400">
-              {aiPage.guidePanels.length}{t('格')}
-            </span>
-          </div>
+        <ComicInspectorSection title={t('本页剧情')} meta={`${aiPage.guidePanels.length}${t('格')}`}>
           <textarea
             rows={3}
             aria-label={t('漫画整页剧情描述')}
@@ -296,11 +296,11 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
             return (
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-meta font-medium text-gray-500 dark:text-gray-400">{t('出场角色')}</span>
+                  <span className={COMIC_FIELD_LABEL_CLASS}>{t('出场角色')}</span>
                   {selectedCastBadges.map(badge => (
                     <span
                       key={badge.id}
-                      className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-meta font-medium text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
+                      className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-1.5 py-0.5 text-meta font-medium text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60"
                     >
                       {badge.previewImage && <img src={badge.previewImage} alt="" className="h-3.5 w-3.5 rounded-sm object-cover" />}
                       <span className="max-w-28 truncate">{badge.label}</span>
@@ -323,21 +323,21 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                     data-tone="neutral"
                     aria-expanded={castPickerOpen}
                     onClick={() => setCastPickerOpen(open => !open)}
-                    className="inline-flex items-center gap-1 rounded-md border border-gray-200 bg-white px-2 py-0.5 text-meta font-medium text-gray-600 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
+                    className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-gray-600 transition-colors hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
                   >
-                    <UserPlus className="h-3 w-3 text-indigo-500" />
+                    <UserPlus className="h-3.5 w-3.5 text-indigo-500" />
                     <span>{t('选择出场角色')}</span>
                   </button>
                 </div>
                 {castPickerOpen && (
-                  <div className="appearance-group space-y-1.5 rounded-lg border border-indigo-200 bg-white p-1.5 dark:border-indigo-800 dark:bg-gray-900">
+                  <div className="space-y-1.5 rounded-xl border border-gray-200 bg-gray-50/60 p-2 dark:border-gray-800 dark:bg-gray-950/30">
                     <div className="relative">
                       <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
                       <input
                         type="text"
                         value={castQuery}
                         onChange={e => setCastQuery(e.target.value)}
-                        placeholder={t('搜自定义角色库或输入中/英文搜 Danbooru 角色…')}
+                        placeholder={t('搜角色库或 Danbooru 角色…')}
                         className={`${SETTINGS_INPUT_CLASS} h-8 pl-8 pr-2 text-meta`}
                       />
                     </div>
@@ -358,11 +358,11 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                                     ? cur.castCharacterIds.filter(id => id !== char.id)
                                     : [...cur.castCharacterIds, char.id],
                                 }), true)}
-                                className={`flex w-full items-center gap-2 rounded border px-1.5 py-1 text-left text-meta transition ${checked ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-transparent text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-800'}`}
+                                className={`flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-meta transition-colors ${checked ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800'}`}
                               >
                                 <ChainThumb image={char.previewImage} kind="character" sizeClass="h-6 w-6" />
                                 <span className="min-w-0 flex-1 truncate font-medium">{char.name}</span>
-                                {checked && <Check className="h-3 w-3 flex-none text-indigo-500" />}
+                                {checked && <Check className="h-3.5 w-3.5 flex-none text-indigo-500" />}
                               </button>
                             );
                           })}
@@ -390,11 +390,11 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                                     ? cur.castCharacterIds.filter(id => id !== encodedId)
                                     : [...cur.castCharacterIds, encodedId],
                                 }), true)}
-                                className={`flex w-full items-center justify-between gap-2 rounded border px-2 py-1 text-left text-meta transition ${checked ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-transparent text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-800'}`}
+                                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-meta transition-colors ${checked ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800'}`}
                               >
                                 <span className="min-w-0 flex-1 truncate font-medium">{displayLabel}</span>
                                 <span className="max-w-28 truncate font-mono text-micro text-gray-400">{entry.name}</span>
-                                {checked && <Check className="h-3 w-3 flex-none text-indigo-500" />}
+                                {checked && <Check className="h-3.5 w-3.5 flex-none text-indigo-500" />}
                               </button>
                             );
                           })
@@ -409,7 +409,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
             );
           })()}
 
-          {/* 漫画 AI 编排模型与破限快捷条（独立于创作助手） */}
+          {/* 漫画 AI 编排模型与破限快捷条 */}
           {(() => {
             const resolved = aiStoryboardConfig?.resolved;
             const sourceBadge = resolved?.source === 'custom'
@@ -426,15 +426,15 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
             const creativeOn = resolved?.creativeDirectEffective === true;
             return (
               <div
-                className={`appearance-group flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-meta ${unconfigured ? 'border-amber-300/90 bg-amber-50/70 dark:border-amber-800/80 dark:bg-amber-950/30' : 'border-gray-200/90 bg-gray-50/70 dark:border-gray-700/80 dark:bg-gray-800/50'}`}
+                className={`flex items-center gap-1.5 rounded-xl border px-2 py-1.5 text-meta ${unconfigured ? 'border-amber-300/90 bg-amber-50/70 dark:border-amber-800/80 dark:bg-amber-950/30' : 'border-gray-200 bg-gray-50/60 dark:border-gray-800 dark:bg-gray-950/30'}`}
               >
                 <button
                   type="button"
                   onClick={onOpenAiConfigModal}
                   title={resolved?.configured ? `${resolved.providerName || resolved.provider} · ${resolved.model}` : t('配置漫画 AI 编排模型')}
-                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left transition hover:text-indigo-600 dark:hover:text-indigo-300"
+                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left transition-colors hover:text-indigo-600 dark:hover:text-indigo-300"
                 >
-                  <span className={`shrink-0 rounded px-1.5 py-0.5 text-micro font-semibold ${unconfigured ? 'bg-amber-200/80 text-amber-900 dark:bg-amber-900/70 dark:text-amber-200' : 'border border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300'}`}>
+                  <span className={`shrink-0 rounded px-1.5 py-0.5 text-micro font-semibold ${unconfigured ? 'bg-amber-200/80 text-amber-900 dark:bg-amber-900/70 dark:text-amber-200' : 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60'}`}>
                     {sourceBadge}
                   </span>
                   <span className={`min-w-0 truncate font-medium ${unconfigured ? 'text-amber-800 dark:text-amber-200' : 'text-gray-700 dark:text-gray-200'}`}>
@@ -451,45 +451,36 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                     aria-label={creativeOn ? t('当前模型已开启破限，点击关闭') : t('当前模型已关闭破限，点击开启')}
                     title={creativeOn ? t('破限已开 · 点击为当前模型关闭') : t('破限已关 · 点击为当前模型开启')}
                     onClick={onToggleAiCreativeDirect}
-                    className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-micro font-semibold transition disabled:opacity-50 ${creativeOn ? 'border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:border-amber-700/80 dark:bg-amber-950/60 dark:text-amber-200' : 'border-gray-200 bg-white text-gray-500 hover:border-gray-300 hover:text-gray-700 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-400'}`}
+                    className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border px-2 text-micro font-semibold transition-colors disabled:opacity-50 ${creativeOn ? 'border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:border-amber-700/80 dark:bg-amber-950/60 dark:text-amber-200' : 'border-gray-200 bg-white text-gray-500 hover:border-gray-300 hover:text-gray-700 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-400'}`}
                   >
                     {togglingAiCreativeDirect ? (
                       <InlineSpinner className="!text-current" />
                     ) : creativeOn ? (
-                      <ShieldAlert className="h-2.5 w-2.5" />
+                      <ShieldAlert className="h-3 w-3" />
                     ) : (
-                      <ShieldOff className="h-2.5 w-2.5" />
+                      <ShieldOff className="h-3 w-3" />
                     )}
                     <span>{creativeOn ? t('破限开') : t('破限关')}</span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  data-appearance="control"
-                  data-tone="neutral"
-                  aria-label={t('配置漫画 AI 模型')}
-                  title={t('配置漫画 AI 模型与破限')}
+                <ComicMiniIconButton
+                  label={t('配置漫画 AI 模型')}
                   onClick={onOpenAiConfigModal}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-gray-200 bg-white px-1.5 py-0.5 text-micro font-semibold text-gray-600 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 dark:hover:border-indigo-500 dark:hover:text-indigo-300"
                 >
-                  <SlidersHorizontal className="h-2.5 w-2.5" />
-                  <span>{t('配置')}</span>
-                </button>
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                </ComicMiniIconButton>
               </div>
             );
           })()}
 
-          <button
-            type="button"
-            data-appearance="control"
-            data-tone="primary"
+          <ToolbarButton
             disabled={planningAiStoryboard || !aiPage.storyPrompt.trim()}
             onClick={onPlanAiStoryboard}
-            className={`${SETTINGS_BTN_PRIMARY} w-full`}
+            className="w-full"
           >
-            {planningAiStoryboard ? <InlineSpinner className="!text-current" /> : <Sparkles className="h-3.5 w-3.5" />}
+            {planningAiStoryboard ? <InlineSpinner className="!text-current" /> : <Sparkles className="h-4 w-4" />}
             <span>{planningAiStoryboard ? t('AI 编排中…') : t('AI 编排分镜与锚点')}</span>
-          </button>
+          </ToolbarButton>
 
           <div className="space-y-1.5 text-meta text-gray-500 dark:text-gray-400">
             <label className="inline-flex cursor-pointer items-center gap-1.5">
@@ -514,7 +505,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                       data-active={aiPage.targetPanelCount === count || undefined}
                       aria-pressed={aiPage.targetPanelCount === count}
                       onClick={() => onUpdateAiPage(cur => ({ ...cur, targetPanelCount: count }), true)}
-                      className={`rounded-md border px-2 py-0.5 text-meta font-semibold transition ${aiPage.targetPanelCount === count ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-white text-gray-600 hover:border-indigo-300 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300'}`}
+                      className={`h-7 rounded-lg px-2 text-meta font-semibold transition-colors ${aiPage.targetPanelCount === count ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}
                     >
                       {count}{t('格')}
                     </button>
@@ -523,22 +514,21 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
               </div>
             )}
           </div>
-        </div>
+        </ComicInspectorSection>
 
-        {/* 2. 当前画布选中的引导格镜头卡（仅点选引导格时聚焦出现，替代整页长列表） */}
+        {/* 2. 当前画布选中的引导格镜头卡 */}
         {selectedGuide && (
-          <div className="appearance-group space-y-2 rounded-xl border border-indigo-200/80 bg-indigo-50/30 p-2.5 dark:border-indigo-900/60 dark:bg-indigo-950/20">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-bold text-indigo-900 dark:text-indigo-200">
-                {t('第 {0} 格镜头设置', [selectedGuideIndex + 1])}
-              </span>
-              <CloseButton
-                size="sm"
-                label="收起"
+          <ComicInspectorSection
+            title={t('第 {0} 格镜头设置', [selectedGuideIndex + 1])}
+            actions={(
+              <ComicMiniIconButton
+                label={t('收起')}
                 onClick={() => onSelect(null)}
-                className="!h-7 !w-7"
-              />
-            </div>
+              >
+                <X className="h-3.5 w-3.5" />
+              </ComicMiniIconButton>
+            )}
+          >
             <input
               type="text"
               value={selectedGuide.summary}
@@ -579,47 +569,65 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                       ...cur,
                       guidePanels: cur.guidePanels.map(item => item.id === selectedGuide.id ? { ...item, [flag.key]: !item[flag.key] } : item),
                     }), true)}
-                    className={`rounded border px-1.5 py-0.5 font-medium transition ${active ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-white text-gray-600 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300'}`}
+                    className={`h-7 rounded-lg px-2 font-medium transition-colors ${active ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'border border-gray-200 bg-white text-gray-600 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-300'}`}
                   >
                     {t(flag.label)}
                   </button>
                 );
               })}
             </div>
-          </div>
+          </ComicInspectorSection>
         )}
 
         {/* 3. 角色与场景定位 */}
-        <div className="space-y-2.5 border-t border-gray-200/80 pt-3.5 dark:border-gray-800">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-bold text-gray-800 dark:text-gray-100">{t('角色与场景定位')}</span>
-            <div className="flex items-center gap-1">
-              {bubbleAnchorCount > 0 && (
-                <button
-                  type="button"
-                  data-appearance="control"
-                  data-tone="neutral"
-                  onClick={onConvertBubbleAnchorsToVector}
-                  className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-micro font-semibold text-amber-700 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
-                >
-                  <MessageCircle className="h-3 w-3" />
-                  <span>{t('气泡点转矢量嵌字')} ({bubbleAnchorCount})</span>
-                </button>
-              )}
+        <ComicInspectorSection
+          title={t('角色与场景定位')}
+          meta={aiPage.anchors.length > 0 ? String(aiPage.anchors.length) : undefined}
+          actions={(
+            <>
               <button
                 type="button"
-                title={aiPage.showGuideOverlay ? t('隐藏引导与锚点') : t('显示引导与锚点')}
-                aria-label={aiPage.showGuideOverlay ? t('隐藏引导与锚点') : t('显示引导与锚点')}
-                onClick={() => onUpdateAiPage(cur => ({ ...cur, showGuideOverlay: !cur.showGuideOverlay }), false)}
-                className="rounded p-1 text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800"
+                data-appearance="control"
+                data-tone="neutral"
+                data-active={characterPickerOpen || undefined}
+                aria-label={t('添加角色锚点')}
+                aria-expanded={characterPickerOpen}
+                onClick={() => setCharacterPickerOpen(open => !open)}
+                className={`inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-semibold transition-colors ${characterPickerOpen ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}
               >
-                {aiPage.showGuideOverlay ? <Eye className="h-3.5 w-3.5 text-indigo-500" /> : <EyeOff className="h-3.5 w-3.5" />}
+                <Plus className="h-3.5 w-3.5" />
+                {t('角色')}
               </button>
+              <button
+                type="button"
+                data-appearance="control"
+                data-tone="neutral"
+                aria-label={t('添加场景或道具锚点')}
+                onClick={() => addAnchorToAiPage('scene')}
+                className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-gray-600 transition-colors hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t('场景')}
+              </button>
+              {draft.dialogueMode !== 'clean-vector' && (
+                <ComicMiniIconButton
+                  label={t('添加气泡锚点')}
+                  onClick={() => addAnchorToAiPage('bubble')}
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                </ComicMiniIconButton>
+              )}
+              <ComicMiniIconButton
+                label={aiPage.showGuideOverlay ? t('隐藏引导与锚点') : t('显示引导与锚点')}
+                active={aiPage.showGuideOverlay}
+                onClick={() => onUpdateAiPage(cur => ({ ...cur, showGuideOverlay: !cur.showGuideOverlay }), false)}
+              >
+                {aiPage.showGuideOverlay ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+              </ComicMiniIconButton>
               {aiPage.generatedPageImage?.url && (
-                <button
-                  type="button"
-                  title={t('清成图')}
-                  aria-label={t('清成图')}
+                <ComicMiniIconButton
+                  label={t('清成图')}
+                  danger
                   onClick={() => onUpdateAiPage(cur => ({
                     ...cur,
                     generatedPageImage: undefined,
@@ -627,59 +635,32 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                     zoneImages: undefined,
                     showGuideOverlay: true,
                   }), true)}
-                  className="rounded p-1 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                </ComicMiniIconButton>
               )}
-            </div>
-          </div>
-
+            </>
+          )}
+        >
           {aiZonePlan.overallLevel === 'hard-exceeded' && (
             <p className="rounded-lg bg-red-50 px-2.5 py-1.5 text-meta text-red-700 dark:bg-red-950/40 dark:text-red-300">
               {t('单区超过 24 槽上限，请停用部分锚点')}
             </p>
           )}
 
-          <div className="flex flex-wrap gap-1.5">
+          {bubbleAnchorCount > 0 && (
             <button
               type="button"
               data-appearance="control"
               data-tone="neutral"
-              data-active={characterPickerOpen || undefined}
-              aria-label={t('添加角色锚点')}
-              aria-expanded={characterPickerOpen}
-              onClick={() => setCharacterPickerOpen(open => !open)}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-meta font-medium transition ${characterPickerOpen ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200/90 bg-white text-gray-700 hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-200'}`}
+              title={t('气泡点转矢量嵌字')}
+              onClick={onConvertBubbleAnchorsToVector}
+              className="inline-flex h-7 items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2 text-micro font-semibold text-amber-700 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
             >
-              <Plus className="h-3 w-3 text-blue-500" />
-              {t('角色')}
+              <MessageCircle className="h-3.5 w-3.5" />
+              <span>{t('气泡点转矢量嵌字')} ({bubbleAnchorCount})</span>
             </button>
-            <button
-              type="button"
-              data-appearance="control"
-              data-tone="neutral"
-              aria-label={t('添加场景或道具锚点')}
-              onClick={() => addAnchorToAiPage('scene')}
-              className="inline-flex items-center gap-1 rounded-lg border border-gray-200/90 bg-white px-2.5 py-1 text-meta font-medium text-gray-700 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-200"
-            >
-              <Plus className="h-3 w-3 text-emerald-500" />
-              {t('场景/道具')}
-            </button>
-            {draft.dialogueMode !== 'clean-vector' && (
-              <button
-                type="button"
-                data-appearance="control"
-                data-tone="neutral"
-                aria-label={t('添加气泡锚点')}
-                onClick={() => addAnchorToAiPage('bubble')}
-                className="inline-flex items-center gap-1 rounded-lg border border-gray-200/90 bg-white px-2.5 py-1 text-meta font-medium text-gray-700 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-gray-700/80 dark:bg-gray-800/70 dark:text-gray-200"
-              >
-                <Plus className="h-3 w-3 text-amber-500" />
-                {t('气泡点')}
-              </button>
-            )}
-          </div>
+          )}
 
           {characterPickerOpen && (
             <AnchorCharacterPicker
@@ -714,21 +695,16 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
             />
           )}
 
-          {aiPage.anchors.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-gray-200 px-3 py-3 text-center text-meta text-gray-400 dark:border-gray-700">
-              {t('暂无定位点')}
-            </p>
-          ) : (
-            <div className="space-y-1.5">
+          {aiPage.anchors.length > 0 && (
+            <div className="space-y-1">
               {aiPage.anchors.map((anchor, idx) => {
                 const isExpanded = selectedAiAnchor?.id === anchor.id || (!selectedAiAnchor && idx === 0);
                 return (
-                  <div
-                    key={anchor.id}
-                    onClick={() => onSelect({ kind: 'ai-anchor', id: anchor.id })}
-                    className={`rounded-lg border p-2 transition ${isExpanded ? 'border-indigo-400 bg-white dark:border-indigo-500 dark:bg-gray-900' : 'border-gray-200/80 bg-white/70 hover:border-gray-300 dark:border-gray-800 dark:bg-gray-900/50'}`}
-                  >
-                    <div className="flex items-center gap-1.5">
+                  <div key={anchor.id} className="space-y-1.5">
+                    <div
+                      onClick={() => onSelect({ kind: 'ai-anchor', id: anchor.id })}
+                      className={`group flex h-9 items-center gap-2 rounded-lg px-2 transition-colors ${isExpanded ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'hover:bg-gray-50 dark:hover:bg-gray-800/50'}`}
+                    >
                       <input
                         type="checkbox"
                         aria-label={t('启用锚点 {0}：{1}', [idx + 1, anchor.label || t(ANCHOR_META[anchor.kind].label)])}
@@ -740,6 +716,13 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                         }), true)}
                         className="rounded accent-indigo-600"
                       />
+                      <span
+                        aria-hidden="true"
+                        className={`h-2 w-2 flex-none rounded-full ${ANCHOR_META[anchor.kind].dotClass}`}
+                      />
+                      <span className="flex-none text-micro font-semibold tabular-nums text-gray-400">
+                        {idx + 1}
+                      </span>
                       <button
                         type="button"
                         aria-expanded={isExpanded}
@@ -749,28 +732,13 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                           e.stopPropagation();
                           onSelect({ kind: 'ai-anchor', id: anchor.id });
                         }}
-                        className={`rounded px-1.5 py-0.5 text-micro font-semibold transition ${ANCHOR_META[anchor.kind].badgeClass}`}
+                        className="min-w-0 flex-1 truncate text-left text-sm font-medium text-gray-800 dark:text-gray-100"
                       >
-                        {idx + 1} · {t(ANCHOR_META[anchor.kind].label)}
+                        {anchor.label || t(ANCHOR_META[anchor.kind].label)}
                       </button>
-                      <input
-                        type="text"
-                        aria-label={t('锚点 {0} 名称', [idx + 1])}
-                        value={anchor.label}
-                        onFocus={() => onSelect({ kind: 'ai-anchor', id: anchor.id })}
-                        onClick={e => {
-                          e.stopPropagation();
-                          onSelect({ kind: 'ai-anchor', id: anchor.id });
-                        }}
-                        onChange={e => onUpdateAiPage(cur => ({
-                          ...cur,
-                          anchors: cur.anchors.map(a => a.id === anchor.id ? { ...a, label: e.target.value } : a),
-                        }), false)}
-                        className="min-w-0 flex-1 bg-transparent text-xs font-medium text-gray-800 outline-none dark:text-gray-100"
-                      />
-                      <button
-                        type="button"
-                        aria-label={t('删除锚点 {0}：{1}', [idx + 1, anchor.label || t(ANCHOR_META[anchor.kind].label)])}
+                      <ComicMiniIconButton
+                        label={t('删除锚点 {0}：{1}', [idx + 1, anchor.label || t(ANCHOR_META[anchor.kind].label)])}
+                        danger
                         onClick={e => {
                           e.stopPropagation();
                           onUpdateAiPage(cur => ({
@@ -778,14 +746,25 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                             anchors: cur.anchors.filter(a => a.id !== anchor.id),
                           }), true);
                         }}
-                        className="rounded p-0.5 text-gray-400 hover:text-red-500"
+                        className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
                       >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </ComicMiniIconButton>
                     </div>
 
                     {isExpanded && (
-                      <div className="mt-2 space-y-1.5">
+                      <div className="space-y-2 rounded-xl border border-gray-200 bg-gray-50/60 p-3 dark:border-gray-800 dark:bg-gray-950/30">
+                        <input
+                          type="text"
+                          aria-label={t('锚点 {0} 名称', [idx + 1])}
+                          value={anchor.label}
+                          onFocus={() => onSelect({ kind: 'ai-anchor', id: anchor.id })}
+                          onChange={e => onUpdateAiPage(cur => ({
+                            ...cur,
+                            anchors: cur.anchors.map(a => a.id === anchor.id ? { ...a, label: e.target.value } : a),
+                          }), false)}
+                          className={`${SETTINGS_INPUT_CLASS} h-8 px-2 text-xs font-medium`}
+                        />
                         <ComicPromptField
                           label={t('锚点提示词')}
                           ariaLabel={`${anchor.label || t('整页锚点')} · ${t('提示词')}`}
@@ -831,184 +810,176 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
               })}
             </div>
           )}
-        </div>
+        </ComicInspectorSection>
 
-        {/* 4. 唯一折叠「更多选项」（默认收起） */}
-        <SettingsDisclosure
-          summary={
-            <span className="flex items-center justify-between gap-2">
-              <span>{t('更多选项')}</span>
-              <span className="font-normal text-gray-400">
-                {lockMode === 'txt2img' ? t('不锁框') : t('锁框')}{isFlashback ? ` · ${t('黑底')}` : ''}
-              </span>
-            </span>
-          }
-          className="appearance-group rounded-xl border border-gray-200/80 bg-gray-50/50 px-2.5 py-1 dark:border-gray-800 dark:bg-gray-800/30"
-          summaryClassName="text-meta"
+        {/* 4. 默认折叠「更多选项」 */}
+        <ComicInspectorSection
+          title={t('更多选项')}
+          meta={`${lockMode === 'txt2img' ? t('不锁框') : t('锁框')}${isFlashback ? ` · ${t('黑底')}` : ''}`}
+          collapsible
+          defaultCollapsed
         >
-          <div className="space-y-2.5 border-t border-gray-200/70 pt-2.5 pb-1.5 dark:border-gray-800">
-            <label className="flex cursor-pointer items-center gap-1.5 text-meta font-semibold text-gray-800 dark:text-gray-100">
-              <input
-                type="checkbox"
-                checked={lockMode !== 'txt2img'}
-                onChange={e => onUpdateAiPage(cur => ({
-                  ...cur,
-                  layoutLockMode: e.target.checked ? 'infill' : 'txt2img',
-                }), true)}
-                className="rounded accent-indigo-600"
-              />
-              <span>{t('严格按画布框线出图')}</span>
-            </label>
+          <label className="flex cursor-pointer items-center gap-1.5 text-meta font-semibold text-gray-800 dark:text-gray-100">
+            <input
+              type="checkbox"
+              checked={lockMode !== 'txt2img'}
+              onChange={e => onUpdateAiPage(cur => ({
+                ...cur,
+                layoutLockMode: e.target.checked ? 'infill' : 'txt2img',
+              }), true)}
+              className="rounded accent-indigo-600"
+            />
+            <span>{t('严格按画布框线出图')}</span>
+          </label>
 
-            {isLocked && (
-              <div className="grid grid-cols-2 gap-1.5">
+          {isLocked && (
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                data-appearance="control"
+                data-tone="neutral"
+                data-active={!isFlashback || undefined}
+                aria-pressed={!isFlashback}
+                onClick={() => onUpdateAiPage(cur => ({ ...cur, gutterStyle: 'white' }), true)}
+                className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-left text-meta font-medium transition-colors ${!isFlashback ? 'border-indigo-200 bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-300'}`}
+              >
+                <GutterStylePreviewIcon />
+                <span className="truncate">{t('白底常规')}</span>
+              </button>
+              <button
+                type="button"
+                data-appearance="control"
+                data-tone="neutral"
+                data-active={isFlashback || undefined}
+                aria-pressed={isFlashback}
+                onClick={() => onUpdateAiPage(cur => ({ ...cur, gutterStyle: 'black-flashback' }), true)}
+                className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-left text-meta font-medium transition-colors ${isFlashback ? 'border-indigo-500 bg-gray-900 text-white' : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-300'}`}
+              >
+                <GutterStylePreviewIcon flashback />
+                <span className="truncate">{t('黑底回忆杀')}</span>
+              </button>
+            </div>
+          )}
+
+          <label className="block">
+            <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>
+              {t('全页统一环境光照词')}
+            </span>
+            <input
+              type="text"
+              aria-label={t('全页统一环境光照词')}
+              value={aiPage.sceneAtmosphere || ''}
+              onChange={e => onUpdateAiPage(cur => ({ ...cur, sceneAtmosphere: e.target.value }), false)}
+              placeholder="e.g. warm afternoon library sunlight, soft shadows"
+              className={`${SETTINGS_INPUT_CLASS} h-8 px-2 text-meta`}
+            />
+          </label>
+
+          {isLocked && (hasSketchStrokes || draft.texts.length > 0) && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-gray-600 dark:text-gray-300">
+              {hasSketchStrokes && (
+                <label className="inline-flex cursor-pointer items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(aiPage.projectSketchLayer)}
+                    onChange={e => onUpdateAiPage(cur => ({ ...cur, projectSketchLayer: e.target.checked }), true)}
+                    className="rounded accent-indigo-600"
+                  />
+                  <span>{t('手绘草图引导')}</span>
+                </label>
+              )}
+              {draft.texts.length > 0 && (
+                <label className="inline-flex cursor-pointer items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(aiPage.projectSfxText)}
+                    onChange={e => onUpdateAiPage(cur => ({ ...cur, projectSfxText: e.target.checked }), true)}
+                    className="rounded accent-indigo-600"
+                  />
+                  <span>{t('拟声词融画')}</span>
+                </label>
+              )}
+            </div>
+          )}
+
+          {aiZonePlan.zones.length === 2 && (
+            <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-gray-200 bg-gray-50/60 p-2 text-meta dark:border-gray-800 dark:bg-gray-950/30">
+              <span className="font-semibold text-gray-600 dark:text-gray-300">{t('单区精修')}</span>
+              <button
+                type="button"
+                data-appearance="control"
+                data-tone="neutral"
+                disabled={anyGenerating || aiZonePlan.zones[0].guardLevel === 'hard-exceeded'}
+                onClick={() => onGenerateAiZone(0)}
+                className="inline-flex h-7 items-center gap-1 rounded-lg border border-gray-200 bg-white px-2 font-medium text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-40 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-200"
+              >
+                {aiPage.zoneImages?.['0']?.url && <Check className="h-3 w-3 text-emerald-500" />}
+                <span>{aiPage.zoneImages?.['0']?.url ? t('重画区 1') : t('仅画区 1')}</span>
+              </button>
+              <button
+                type="button"
+                data-appearance="control"
+                data-tone="neutral"
+                disabled={anyGenerating || aiZonePlan.zones[1].guardLevel === 'hard-exceeded'}
+                onClick={() => onGenerateAiZone(1)}
+                className="inline-flex h-7 items-center gap-1 rounded-lg border border-gray-200 bg-white px-2 font-medium text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-40 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-200"
+              >
+                {aiPage.zoneImages?.['1']?.url && <Check className="h-3 w-3 text-emerald-500" />}
+                <span>{aiPage.zoneImages?.['1']?.url ? t('重画区 2') : t('仅画区 2')}</span>
+              </button>
+              {aiPage.zoneImages?.['0']?.url && aiPage.zoneImages?.['1']?.url && (
                 <button
                   type="button"
                   data-appearance="control"
                   data-tone="neutral"
-                  data-active={!isFlashback || undefined}
-                  aria-pressed={!isFlashback}
-                  onClick={() => onUpdateAiPage(cur => ({ ...cur, gutterStyle: 'white' }), true)}
-                  className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-left text-meta font-medium transition ${!isFlashback ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200/80 bg-white/70 text-gray-600 hover:border-gray-300 dark:border-gray-700 dark:bg-gray-800/70 dark:text-gray-300'}`}
+                  data-active="true"
+                  disabled={anyGenerating}
+                  onClick={onRestitchAiZones}
+                  className="ml-auto h-7 rounded-lg bg-indigo-50 px-2 font-semibold text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-100 disabled:opacity-40 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60"
                 >
-                  <GutterStylePreviewIcon />
-                  <span className="truncate">{t('白底常规')}</span>
+                  {t('重新拼合')}
                 </button>
-                <button
-                  type="button"
-                  data-appearance="control"
-                  data-tone="neutral"
-                  data-active={isFlashback || undefined}
-                  aria-pressed={isFlashback}
-                  onClick={() => onUpdateAiPage(cur => ({ ...cur, gutterStyle: 'black-flashback' }), true)}
-                  className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-left text-meta font-medium transition ${isFlashback ? 'border-indigo-500 bg-gray-900 text-white' : 'border-gray-200/80 bg-white/70 text-gray-600 hover:border-gray-300 dark:border-gray-700 dark:bg-gray-800/70 dark:text-gray-300'}`}
-                >
-                  <GutterStylePreviewIcon flashback />
-                  <span className="truncate">{t('黑底回忆杀')}</span>
-                </button>
-              </div>
-            )}
+              )}
+            </div>
+          )}
 
-            <label className="block">
-              <span className="mb-1 block text-micro font-medium text-gray-500 dark:text-gray-400">
-                {t('全页统一环境光照词')}
-              </span>
-              <input
-                type="text"
-                aria-label={t('全页统一环境光照词')}
-                value={aiPage.sceneAtmosphere || ''}
-                onChange={e => onUpdateAiPage(cur => ({ ...cur, sceneAtmosphere: e.target.value }), false)}
-                placeholder="e.g. warm afternoon library sunlight, soft shadows"
-                className={`${SETTINGS_INPUT_CLASS} h-8 px-2 text-meta`}
-              />
-            </label>
-
-            {isLocked && (hasSketchStrokes || draft.texts.length > 0) && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-gray-600 dark:text-gray-300">
-                {hasSketchStrokes && (
-                  <label className="inline-flex cursor-pointer items-center gap-1">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(aiPage.projectSketchLayer)}
-                      onChange={e => onUpdateAiPage(cur => ({ ...cur, projectSketchLayer: e.target.checked }), true)}
-                      className="rounded accent-indigo-600"
-                    />
-                    <span>{t('手绘草图引导')}</span>
-                  </label>
-                )}
-                {draft.texts.length > 0 && (
-                  <label className="inline-flex cursor-pointer items-center gap-1">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(aiPage.projectSfxText)}
-                      onChange={e => onUpdateAiPage(cur => ({ ...cur, projectSfxText: e.target.checked }), true)}
-                      className="rounded accent-indigo-600"
-                    />
-                    <span>{t('拟声词融画')}</span>
-                  </label>
-                )}
-              </div>
-            )}
-
-            {aiZonePlan.zones.length === 2 && (
-              <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-gray-200/80 bg-white/80 p-2 text-meta dark:border-gray-800 dark:bg-gray-900/50">
-                <span className="font-semibold text-gray-600 dark:text-gray-300">{t('单区精修')}</span>
-                <button
-                  type="button"
-                  data-appearance="control"
-                  data-tone="neutral"
-                  disabled={anyGenerating || aiZonePlan.zones[0].guardLevel === 'hard-exceeded'}
-                  onClick={() => onGenerateAiZone(0)}
-                  className="inline-flex items-center gap-1 rounded-md border border-gray-200 bg-white px-2 py-0.5 font-medium text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-40 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+          {isLocked && breakouts.length > 0 && (
+            <div className="space-y-1">
+              {breakouts.map((bz, idx) => (
+                <div
+                  key={bz.id}
+                  onClick={() => onSelect({ kind: 'breakout-zone', id: bz.id })}
+                  className="group flex h-9 items-center justify-between gap-2 rounded-lg px-2 text-sm hover:bg-gray-50 dark:hover:bg-gray-800/50"
                 >
-                  {aiPage.zoneImages?.['0']?.url && <Check className="h-3 w-3 text-emerald-500" />}
-                  <span>{aiPage.zoneImages?.['0']?.url ? t('重画区 1') : t('仅画区 1')}</span>
-                </button>
-                <button
-                  type="button"
-                  data-appearance="control"
-                  data-tone="neutral"
-                  disabled={anyGenerating || aiZonePlan.zones[1].guardLevel === 'hard-exceeded'}
-                  onClick={() => onGenerateAiZone(1)}
-                  className="inline-flex items-center gap-1 rounded-md border border-gray-200 bg-white px-2 py-0.5 font-medium text-gray-700 hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-40 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
-                >
-                  {aiPage.zoneImages?.['1']?.url && <Check className="h-3 w-3 text-emerald-500" />}
-                  <span>{aiPage.zoneImages?.['1']?.url ? t('重画区 2') : t('仅画区 2')}</span>
-                </button>
-                {aiPage.zoneImages?.['0']?.url && aiPage.zoneImages?.['1']?.url && (
-                  <button
-                    type="button"
-                    data-appearance="control"
-                    data-tone="neutral"
-                    data-active="true"
-                    disabled={anyGenerating}
-                    onClick={onRestitchAiZones}
-                    className="ml-auto rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-40 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
+                  <span className="truncate font-medium text-gray-700 dark:text-gray-200">
+                    {bz.label || `${t('破格前景')} ${idx + 1}`}
+                  </span>
+                  <ComicMiniIconButton
+                    label={t('删除破格前景块')}
+                    danger
+                    onClick={e => {
+                      e.stopPropagation();
+                      onUpdateAiPage(cur => ({
+                        ...cur,
+                        breakoutZones: (cur.breakoutZones || []).filter(item => item.id !== bz.id),
+                      }), true);
+                    }}
+                    className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
                   >
-                    {t('重新拼合')}
-                  </button>
-                )}
-              </div>
-            )}
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </ComicMiniIconButton>
+                </div>
+              ))}
+            </div>
+          )}
+        </ComicInspectorSection>
 
-            {isLocked && breakouts.length > 0 && (
-              <div className="space-y-1">
-                {breakouts.map((bz, idx) => (
-                  <div
-                    key={bz.id}
-                    onClick={() => onSelect({ kind: 'breakout-zone', id: bz.id })}
-                    className="flex items-center justify-between gap-1.5 rounded border border-gray-200 bg-white px-2 py-1 text-meta dark:border-gray-700 dark:bg-gray-900"
-                  >
-                    <span className="truncate font-medium text-gray-700 dark:text-gray-200">
-                      {bz.label || `${t('破格前景')} ${idx + 1}`}
-                    </span>
-                    <button
-                      type="button"
-                      aria-label={t('删除破格前景块')}
-                      onClick={e => {
-                        e.stopPropagation();
-                        onUpdateAiPage(cur => ({
-                          ...cur,
-                          breakoutZones: (cur.breakoutZones || []).filter(item => item.id !== bz.id),
-                        }), true);
-                      }}
-                      className="rounded p-0.5 text-gray-400 hover:text-red-500"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </SettingsDisclosure>
-
-        {/* 成图精修区：可视化白泡候选校对 + 框选单格局部重绘 + 原图留底对照 */}
+        {/* 5. 成图精修区 */}
         {aiPage.generatedPageImage?.url && (
-          <div className="space-y-2 border-t border-gray-200/80 pt-2.5 dark:border-gray-800">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-bold text-gray-800 dark:text-gray-100">{t('成图精修')}</span>
-              <div className="flex items-center gap-1.5">
+          <ComicInspectorSection
+            title={t('成图精修')}
+            actions={(
+              <>
                 {aiPage.originalGeneratedPageImage?.url
                   && aiPage.originalGeneratedPageImage.url !== aiPage.generatedPageImage.url && (
                   <>
@@ -1019,33 +990,31 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                       data-active={comparingOriginalAiImage || undefined}
                       aria-pressed={comparingOriginalAiImage}
                       onClick={onToggleCompareOriginalAiImage}
-                      className={`rounded border px-1.5 py-0.5 text-meta font-medium transition ${comparingOriginalAiImage ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-white text-gray-600 hover:border-indigo-400 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300'}`}
+                      className={`h-7 rounded-lg px-2 text-micro font-semibold transition-colors ${comparingOriginalAiImage ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}
                     >
                       {comparingOriginalAiImage ? t('正看原图') : t('对比原图')}
                     </button>
-                    <button
-                      type="button"
-                      data-appearance="control"
-                      data-tone="neutral"
+                    <ComicMiniIconButton
+                      label={t('恢复原图')}
                       onClick={onRestoreOriginalAiImage}
-                      title={t('恢复局部重绘前的初始 AI 整页原图')}
-                      className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-meta font-medium text-amber-600 hover:bg-amber-50 dark:text-amber-400 dark:hover:bg-amber-950/40"
+                      className="!text-amber-600 dark:!text-amber-400"
                     >
-                      <RotateCcw className="h-3 w-3" /> {t('恢复原图')}
-                    </button>
+                      <RotateCcw className="h-3.5 w-3.5" />
+                    </ComicMiniIconButton>
                   </>
                 )}
                 {inpaintDraft && (
                   <button
                     type="button"
                     onClick={onCloseInpaint}
-                    className="text-meta font-medium text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200"
+                    className="h-7 rounded-lg px-2 text-micro font-semibold text-gray-500 hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
                   >
                     {t('退出重绘')}
                   </button>
                 )}
-              </div>
-            </div>
+              </>
+            )}
+          >
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
@@ -1053,7 +1022,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                 data-tone="neutral"
                 disabled={detectingBubbles || anyGenerating}
                 onClick={onAutoDetectWhiteBubbles}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-meta font-semibold text-gray-700 transition hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-gray-200 bg-white px-2.5 text-meta font-semibold text-gray-700 transition-colors hover:border-indigo-300 hover:text-indigo-600 disabled:opacity-50 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-200"
               >
                 {detectingBubbles ? <InlineSpinner className="!text-current" /> : <MessageCircle className="h-3.5 w-3.5 text-amber-500" />}
                 <span>{detectingBubbles ? t('识别中…') : t('识别气泡并校对')}</span>
@@ -1065,16 +1034,16 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                 disabled={anyGenerating}
                 onClick={() => (inpaintDraft ? onCloseInpaint() : onOpenInpaint(aiPage.guidePanels[0]))}
                 aria-pressed={Boolean(inpaintDraft)}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-meta font-semibold transition disabled:opacity-50 ${inpaintDraft ? 'border-rose-500 bg-rose-50 text-rose-700 dark:border-rose-500 dark:bg-rose-950/50 dark:text-rose-200' : 'border-gray-200 bg-white text-gray-700 hover:border-rose-400 hover:text-rose-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200'}`}
+                className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-meta font-semibold transition-colors disabled:opacity-50 ${inpaintDraft ? 'border-rose-400 bg-rose-50 text-rose-700 dark:border-rose-500 dark:bg-rose-950/50 dark:text-rose-200' : 'border-gray-200 bg-white text-gray-700 hover:border-rose-300 hover:text-rose-600 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-200'}`}
               >
                 <WandSparkles className="h-3.5 w-3.5 text-rose-500" />
                 <span>{inpaintDraft ? t('重绘模式中') : t('单格局部重绘')}</span>
               </button>
             </div>
 
-            {/* 可视化气泡候选校对列表：勾选要嵌字的气泡并修改台词，点确认后才写入画布 */}
+            {/* 可视化气泡候选校对列表 */}
             {bubbleCandidates && bubbleCandidates.length > 0 && (
-              <div className="appearance-group space-y-2 rounded-xl border border-emerald-200/80 bg-emerald-50/30 p-2.5 dark:border-emerald-900/60 dark:bg-emerald-950/20">
+              <div className="space-y-2 rounded-xl border border-emerald-200/80 bg-emerald-50/30 p-3 dark:border-emerald-900/60 dark:bg-emerald-950/20">
                 <div className="flex items-center justify-between gap-2 text-meta">
                   <span className="font-bold text-emerald-800 dark:text-emerald-200">
                     {t('气泡候选校对')} ({bubbleCandidates.filter(c => c.selected).length}/{bubbleCandidates.length})
@@ -1087,7 +1056,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                 </div>
                 <div className="max-h-44 space-y-1.5 overflow-y-auto">
                   {bubbleCandidates.map((cand, idx) => (
-                    <div key={cand.id} className="flex items-center gap-1.5 rounded-lg border border-gray-200/80 bg-white px-2 py-1 dark:border-gray-700 dark:bg-gray-900">
+                    <div key={cand.id} className="flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2 py-1 dark:border-gray-800 dark:bg-gray-900">
                       <input
                         type="checkbox"
                         checked={cand.selected}
@@ -1113,7 +1082,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                     data-tone="save"
                     disabled={!bubbleCandidates.some(c => c.selected)}
                     onClick={onConfirmBubbleCandidates}
-                    className="flex-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-40"
+                    className="h-9 flex-1 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-40"
                   >
                     {t('确认嵌字 ({0} 处)', [bubbleCandidates.filter(c => c.selected).length])}
                   </button>
@@ -1122,7 +1091,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                     data-appearance="control"
                     data-tone="neutral"
                     onClick={onCancelBubbleCandidates}
-                    className="rounded-xl border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
+                    className="h-9 rounded-xl border border-gray-200 bg-white px-2.5 text-xs font-medium text-gray-600 hover:bg-gray-50 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-300"
                   >
                     {t('取消')}
                   </button>
@@ -1131,9 +1100,9 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
             )}
 
             {inpaintDraft && (
-              <div className="appearance-group space-y-2.5 rounded-xl border border-rose-200/80 bg-rose-50/30 p-2.5 dark:border-rose-900/60 dark:bg-rose-950/20">
+              <div className="space-y-2.5 rounded-xl border border-rose-200/80 bg-rose-50/30 p-3 dark:border-rose-900/60 dark:bg-rose-950/20">
                 <div className="space-y-1">
-                  <span className="block text-meta font-medium text-gray-600 dark:text-gray-300">{t('目标格')}</span>
+                  <span className={`block ${COMIC_FIELD_LABEL_CLASS}`}>{t('目标格')}</span>
                   <div className="flex flex-wrap gap-1">
                     {aiPage.guidePanels.map((gp, idx) => (
                       <button
@@ -1142,7 +1111,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                         data-appearance="control"
                         data-tone="neutral"
                         onClick={() => onOpenInpaint(gp)}
-                        className="rounded border border-rose-200 bg-white px-2 py-0.5 text-meta font-semibold text-rose-700 hover:border-rose-400 dark:border-rose-900 dark:bg-gray-900 dark:text-rose-300"
+                        className="h-7 rounded-lg border border-rose-200 bg-white px-2 text-meta font-semibold text-rose-700 hover:border-rose-400 dark:border-rose-900 dark:bg-gray-900 dark:text-rose-300"
                       >
                         {t('第 {0} 格', [idx + 1])}
                       </button>
@@ -1173,7 +1142,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                       onChange={e => onUpdateInpaintDraft(cur => ({ ...cur, strength: Number(e.target.value) / 100 }))}
                       className="flex-1 accent-rose-600"
                     />
-                    <span className="w-8 font-mono">{inpaintDraft.strength.toFixed(2)}</span>
+                    <span className="w-8 font-mono tabular-nums">{inpaintDraft.strength.toFixed(2)}</span>
                   </label>
                   <label className="inline-flex cursor-pointer items-center gap-1 text-gray-600 dark:text-gray-300">
                     <input
@@ -1209,7 +1178,7 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                             enabled: true,
                           }],
                         }))}
-                        className="inline-flex items-center gap-1 rounded border border-gray-200 bg-white px-1.5 py-0.5 text-micro font-medium text-gray-700 hover:border-rose-400 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-gray-200 bg-white px-2 text-micro font-medium text-gray-700 hover:border-rose-300 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-200"
                       >
                         <span className="h-1.5 w-1.5 rounded-full bg-blue-500" /> {t('角色')}
                       </button>
@@ -1231,16 +1200,16 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                             enabled: true,
                           }],
                         }))}
-                        className="inline-flex items-center gap-1 rounded border border-gray-200 bg-white px-1.5 py-0.5 text-micro font-medium text-gray-700 hover:border-rose-400 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-gray-200 bg-white px-2 text-micro font-medium text-gray-700 hover:border-rose-300 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-200"
                       >
                         <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> {t('物件')}
                       </button>
                     </div>
                   </div>
                   {inpaintDraft.anchors.map((a, idx) => (
-                    <div key={a.id} className="space-y-1 rounded border border-gray-200 bg-white p-1.5 dark:border-gray-700 dark:bg-gray-900">
-                      <div className="flex items-center gap-1 text-meta">
-                        <span className="font-mono text-micro font-bold text-rose-500">{idx + 1}</span>
+                    <div key={a.id} className="space-y-1.5 rounded-lg border border-gray-200 bg-white p-2 dark:border-gray-800 dark:bg-gray-900">
+                      <div className="flex items-center gap-1.5 text-meta">
+                        <span className="font-mono text-micro font-bold tabular-nums text-rose-500">{idx + 1}</span>
                         <input
                           type="text"
                           value={a.label}
@@ -1250,18 +1219,17 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                           }))}
                           className="min-w-0 flex-1 bg-transparent font-medium text-gray-800 outline-none dark:text-gray-100"
                         />
-                        <span className="font-mono text-micro text-gray-400">({a.x.toFixed(2)},{a.y.toFixed(2)})</span>
-                        <button
-                          type="button"
-                          aria-label={t('删除重绘锚点')}
+                        <span className="font-mono text-micro tabular-nums text-gray-400">({a.x.toFixed(2)},{a.y.toFixed(2)})</span>
+                        <ComicMiniIconButton
+                          label={t('删除重绘锚点')}
+                          danger
                           onClick={() => onUpdateInpaintDraft(cur => ({
                             ...cur,
                             anchors: cur.anchors.filter(item => item.id !== a.id),
                           }))}
-                          className="text-gray-400 hover:text-red-500"
                         >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </ComicMiniIconButton>
                       </div>
                       <input
                         type="text"
@@ -1282,63 +1250,31 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
                   data-appearance="control"
                   disabled={anyGenerating || inpaintingAiPage}
                   onClick={onRunInpaint}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-rose-500 disabled:opacity-50"
+                  className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 text-xs font-bold text-white transition-colors hover:bg-rose-500 disabled:opacity-50"
                 >
                   {inpaintingAiPage ? <InlineSpinner className="!text-current" /> : <WandSparkles className="h-3.5 w-3.5" />}
                   <span>{inpaintingAiPage ? (aiGenerationStageText || t('局部重绘中…')) : t('重绘选中区域')}</span>
                 </button>
               </div>
             )}
-          </div>
+          </ComicInspectorSection>
         )}
       </div>
 
-      {/* 底部常驻「生成 AI 整页」主操作栏 */}
-      <div className="appearance-surface flex-none border-t border-gray-200/80 p-3 dark:border-gray-800/80">
-        <div className="mb-1.5 flex items-center justify-between text-meta text-gray-500 dark:text-gray-400">
-          <span>
-            {aiZonePlan.zones.length === 1
-              ? `${t('免费单区')}：${aiZonePlan.zones[0].resolution.width} × ${aiZonePlan.zones[0].resolution.height}`
-              : `${t('双区无缝拼合')}：2 × ${t('免费档')}`}
-          </span>
-          <span>{aiZonePlan.zones.length === 1 ? t('1 张直出') : t('2 区拼合')}</span>
-        </div>
-        {generatingAiPage ? (
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled
-              aria-disabled="true"
-              className="generation-action-button generation-action-button--workbench generation-action-button--loading flex min-h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl px-3 text-xs font-semibold"
-            >
-              <InlineSpinner className="!text-current" />
-              <span className="truncate">{aiGenerationStageText || generationStageText || t('整页生成中…')}</span>
-            </button>
-            <button
-              type="button"
-              data-appearance="control"
-              data-tone="danger"
-              onClick={onCancelGeneration}
-              className={`${SETTINGS_BTN_DANGER} h-11 px-3.5`}
-            >
-              {t('停止')}
-            </button>
-          </div>
-        ) : (
-          <button
-            type="button"
-            disabled={anyGenerating || aiZonePlan.overallLevel === 'hard-exceeded'}
-            onClick={onGenerateAiPage}
-            className="generation-action-button generation-action-button--workbench flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold"
-          >
-            <Sparkles aria-hidden="true" className="h-4 w-4 shrink-0" />
-            <span>{t('生成 AI 整页')}</span>
-            <span className="generation-action-button__cost">
-              {formatGenerationCostLabel(aiEstimatedCost, draft.v5Model)}
-            </span>
-          </button>
-        )}
-      </div>
+      {/* 底部常驻「生成整页」主操作栏 */}
+      <ComicGenerateBar
+        primaryLabel={t('生成整页')}
+        primaryIcon={<Sparkles aria-hidden="true" className="h-4 w-4 shrink-0" />}
+        cost={aiEstimatedCost}
+        costLabel={aiEstimatedCost > 0 ? formatGenerationCostLabel(aiEstimatedCost, draft.v5Model) : undefined}
+        generating={generatingAiPage}
+        progressText={aiGenerationStageText || generationStageText || t('整页生成中…')}
+        disabled={anyGenerating || aiZonePlan.overallLevel === 'hard-exceeded'}
+        onPrimary={onGenerateAiPage}
+        stopping={generatingAiPage}
+        onStop={onCancelGeneration}
+        warningText={warningText}
+      />
     </>
   );
 };

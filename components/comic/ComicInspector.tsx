@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import type { LocalGenItem, PromptChain } from '../../types';
 import { t, useLanguage } from '../../services/i18n';
 import type { ComicStoryboardAiConfig } from '../../services/promptAgent';
@@ -23,7 +23,7 @@ import type {
 import { SegmentedControl } from '../DesignSystem';
 import { HistoryImagePicker } from '../HistoryImagePicker';
 import type { PromptTidyOptions } from '../PromptTidyActions';
-import type { ComicInspectorTab } from './ComicInspectorShared';
+import { ComicMiniIconButton, type ComicInspectorTab } from './ComicInspectorShared';
 import { ComicInspectorStyleTab } from './ComicInspectorStyleTab';
 import { ComicInspectorAiPageTab } from './ComicInspectorAiPageTab';
 import { ComicInspectorManualPanelTab } from './ComicInspectorManualPanelTab';
@@ -181,6 +181,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   onApplyStyleChain,
   onUpdatePanel,
   onDeletePanel,
+  onBringPanelOrder,
   onUploadImageToPanel,
   panelHistoryRequestToken,
   onGeneratePanel,
@@ -273,49 +274,71 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   const overlayCount = draft.bubbles.length + draft.texts.length + draft.stickers.length + (draft.imageLayers?.length ?? 0);
 
   return (
-    <aside className="appearance-panel flex h-full w-full flex-col border-l border-gray-200 bg-white/90 dark:border-gray-800 dark:bg-gray-900/90">
-      {/* 顶部顺次三步导航：画风 → 分镜 → 嵌字（复用全站 SegmentedControl） */}
-      <div className="flex-none border-b border-gray-200/80 px-2.5 py-2 dark:border-gray-800/80">
+    <aside className="appearance-panel flex h-full w-full flex-col border-l border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900">
+      {/* 顶部步骤栏（规格 §1.2：画风 / 分镜 / 嵌字） */}
+      <div className="flex-none px-3 pt-3 pb-2">
         <SegmentedControl<ComicInspectorTab>
           mode="tabs"
           size="sm"
           ariaLabel={t('漫画创作步骤')}
           value={activeTab}
           onChange={onSelectTab}
-          className="flex w-full [&>button]:min-w-0 [&>button]:flex-1 [&>button]:px-1.5"
+          className="w-full [&>button]:min-w-0 [&>button]:flex-1"
           options={[
-            { value: 'style', label: t('画风设定') },
-            { value: 'panel', label: t('分镜生图') },
-            { value: 'layers', label: t('气泡嵌字'), badge: overlayCount > 0 ? overlayCount : undefined },
+            { value: 'style', label: t('画风') },
+            { value: 'panel', label: t('分镜') },
+            { value: 'layers', label: t('嵌字'), badge: overlayCount > 0 ? overlayCount : undefined },
           ]}
         />
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {/* 步骤 2 顶部的生成方式轻切换（同时保留手动逐格与 AI 整页） */}
+        {/* 上下文条（规格 §1.3：仅分镜步骤显示，左格子切换 + 右逐格/整页） */}
         {activeTab === 'panel' && (
-          <div className="flex flex-none items-center justify-between gap-2 border-b border-gray-200/80 bg-gray-50/50 px-3.5 py-2 dark:border-gray-800/80 dark:bg-gray-950/30">
-            <span className="text-meta font-semibold text-gray-500 dark:text-gray-400">{t('生图方式')}</span>
-            <SegmentedControl<ComicCreationMode>
-              mode="buttons"
-              size="sm"
-              ariaLabel={t('创作模式')}
-              value={draft.creationMode}
-              onChange={onChangeMode}
-              options={[
-                { value: 'manual', label: t('手动逐格') },
-                {
-                  value: 'ai-page',
-                  title: t('AI 整页锚点一图成型（含自动双区拼合）'),
-                  label: (
-                    <span className="inline-flex items-center gap-1">
-                      <Sparkles className="h-3 w-3 flex-none" aria-hidden="true" />
-                      <span>{t('AI 整页')}</span>
-                    </span>
-                  ),
-                },
-              ]}
-            />
+          <div className="flex h-11 flex-none items-center gap-1 border-b border-gray-200/70 px-3 dark:border-gray-800/70">
+            {draft.creationMode === 'manual' && (
+              <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {draft.panels.map((panel, index) => {
+                  const isActive = activePanel?.id === panel.id;
+                  const hasImg = Boolean(panel.image?.url);
+                  return (
+                    <button
+                      key={panel.id}
+                      type="button"
+                      aria-label={t('切换到第 {0} 格', [index + 1])}
+                      aria-pressed={isActive}
+                      onClick={() => onSelect({ kind: 'panel', id: panel.id })}
+                      className={`relative inline-flex h-7 min-w-7 flex-none items-center justify-center rounded-lg px-1.5 text-xs font-semibold tabular-nums transition-colors ${
+                        isActive
+                          ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60'
+                          : 'text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200'
+                      }`}
+                    >
+                      <span>{index + 1}</span>
+                      {hasImg && (
+                        <span aria-hidden="true" className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                      )}
+                    </button>
+                  );
+                })}
+                <ComicMiniIconButton label={t('新增分镜格')} onClick={onQuickAddPanel}>
+                  <Plus />
+                </ComicMiniIconButton>
+              </div>
+            )}
+            <div className="ml-auto flex-none">
+              <SegmentedControl<ComicCreationMode>
+                mode="buttons"
+                size="sm"
+                ariaLabel={t('创作模式')}
+                value={draft.creationMode}
+                onChange={onChangeMode}
+                options={[
+                  { value: 'manual', label: t('逐格') },
+                  { value: 'ai-page', label: t('AI 整页'), title: t('AI 整页锚点一图成型（含自动双区拼合）') },
+                ]}
+              />
+            </div>
           </div>
         )}
 
@@ -399,6 +422,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             onQuickAddPanel={onQuickAddPanel}
             onUpdatePanel={onUpdatePanel}
             onDeletePanel={onDeletePanel}
+            onBringPanelOrder={onBringPanelOrder}
             onUploadImageToPanel={onUploadImageToPanel}
             onOpenHistoryPicker={() => setHistoryPickerOpen(true)}
             onTogglePanelOverlay={onTogglePanelOverlay}

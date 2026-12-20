@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { Palette, Plus, Search, UserPlus } from 'lucide-react';
+import React, { forwardRef, useRef, useState } from 'react';
+import { ChevronDown, Palette, Plus, Search, UserPlus } from 'lucide-react';
 import { t } from '../../services/i18n';
 import type { CharacterDictionaryEntry } from '../../services/tagDictionary';
 import type { ComicCustomAsset } from '../../services/comic/comicAssets';
@@ -14,7 +14,7 @@ import type {
   ComicV5ModelId,
 } from '../../services/comic/comicTypes';
 import type { PromptChain } from '../../types';
-import { InlineSpinner } from '../DesignSystem';
+import { InlineSpinner, TOOLBAR_CONTROL_CLASS } from '../DesignSystem';
 import { TagAutocompleteTextarea } from '../TagAutocompleteTextarea';
 import { PromptCopyButton } from '../chain/PresetSourceBadges';
 import type { PromptTidyOptions } from '../PromptTidyActions';
@@ -50,6 +50,250 @@ export const shortModelLabel = (id: ComicV5ModelId): string => {
   return 'High (23步)';
 };
 
+export const COMIC_FIELD_LABEL_CLASS = 'text-meta font-semibold text-gray-500 dark:text-gray-400';
+
+export interface ComicInspectorSectionProps {
+  title?: React.ReactNode;
+  /** 标题左侧自定义内容（如可编辑名称输入框）；传了 titleSlot 时忽略 title。 */
+  titleSlot?: React.ReactNode;
+  meta?: React.ReactNode;
+  actions?: React.ReactNode;
+  collapsible?: boolean;
+  defaultCollapsed?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  className?: string;
+  bodyClassName?: string;
+  children?: React.ReactNode;
+}
+
+/** 漫画检查器统一分区容器（规格 §1.4）。 */
+export const ComicInspectorSection: React.FC<ComicInspectorSectionProps> = ({
+  title,
+  titleSlot,
+  meta,
+  actions,
+  collapsible = false,
+  defaultCollapsed = false,
+  open: controlledOpen,
+  onOpenChange,
+  className = '',
+  bodyClassName = '',
+  children,
+}) => {
+  const [innerOpen, setInnerOpen] = useState(!defaultCollapsed);
+  const isOpen = collapsible ? (controlledOpen ?? innerOpen) : true;
+  const toggle = () => {
+    if (!collapsible) return;
+    const next = !isOpen;
+    if (controlledOpen === undefined) setInnerOpen(next);
+    onOpenChange?.(next);
+  };
+
+  return (
+    <section className={`border-b border-gray-200/70 last:border-b-0 dark:border-gray-800/70 ${className}`}>
+      <div
+        className={`flex h-10 items-center gap-2 px-4 ${collapsible ? 'cursor-pointer select-none hover:bg-gray-50/70 dark:hover:bg-gray-800/30' : ''}`}
+        onClick={collapsible ? event => {
+          if ((event.target as HTMLElement).closest('button, input, select, a, [data-section-action]')) return;
+          toggle();
+        } : undefined}
+      >
+        {collapsible ? (
+          <button
+            type="button"
+            aria-expanded={isOpen}
+            onClick={toggle}
+            className="flex h-full min-w-0 flex-1 items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500"
+          >
+            <span className="truncate text-xs font-bold text-gray-800 dark:text-gray-100">{title}</span>
+            {meta !== undefined && meta !== null && (
+              <span className="flex-none text-micro tabular-nums text-gray-400">{meta}</span>
+            )}
+          </button>
+        ) : (
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            {titleSlot ?? <span className="truncate text-xs font-bold text-gray-800 dark:text-gray-100">{title}</span>}
+            {meta !== undefined && meta !== null && (
+              <span className="flex-none text-micro tabular-nums text-gray-400">{meta}</span>
+            )}
+          </div>
+        )}
+        {actions && (
+          <div data-section-action className="ml-auto flex flex-none items-center gap-0.5">
+            {actions}
+          </div>
+        )}
+        {collapsible && (
+          <ChevronDown
+            aria-hidden="true"
+            className={`h-3.5 w-3.5 flex-none text-gray-400 transition-transform ${actions ? '' : 'ml-auto'} ${isOpen ? 'rotate-180' : ''}`}
+          />
+        )}
+      </div>
+      {isOpen && children !== undefined && children !== null && children !== false && (
+        <div className={`space-y-3 px-4 pb-4 ${bodyClassName}`}>
+          {children}
+        </div>
+      )}
+    </section>
+  );
+};
+
+export interface ComicMiniIconButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'aria-label' | 'title'> {
+  label: string;
+  danger?: boolean;
+  active?: boolean;
+}
+
+/** 漫画检查器 28px 迷你图标按钮（规格 §1.4）。 */
+export const ComicMiniIconButton = forwardRef<HTMLButtonElement, ComicMiniIconButtonProps>(({
+  label,
+  danger = false,
+  active = false,
+  className = '',
+  children,
+  ...props
+}, ref) => (
+  <button
+    ref={ref}
+    type="button"
+    data-appearance="control"
+    data-tone="ghost"
+    data-active={active || undefined}
+    aria-label={label}
+    title={label}
+    className={`inline-flex h-7! min-h-7! w-7! flex-none items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-40 [&_svg]:h-3.5 [&_svg]:w-3.5 [&_svg]:shrink-0 ${
+      active
+        ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60'
+        : danger
+          ? 'text-gray-400 hover:bg-gray-100 hover:text-red-600 dark:hover:bg-gray-800 dark:hover:text-red-400'
+          : 'text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200'
+    } ${className}`}
+    {...props}
+  >
+    {children}
+  </button>
+));
+ComicMiniIconButton.displayName = 'ComicMiniIconButton';
+
+export interface ComicGenerateBarSecondaryAction {
+  label: string;
+  title?: string;
+  disabled?: boolean;
+  onClick: () => void;
+  icon?: React.ReactNode;
+}
+
+export interface ComicGenerateBarProps {
+  /** 主按钮文案，例如「生成第 1 格」「生成整页」 */
+  primaryLabel: string;
+  /** 主按钮图标（可选） */
+  primaryIcon?: React.ReactNode;
+  /** 预估费用；为 0 或未传时不显示 __cost 标签 */
+  cost?: number;
+  /** 自定义费用文案（仅在 cost > 0 时显示） */
+  costLabel?: string;
+  /** 是否正在生成中 */
+  generating?: boolean;
+  /** 生成中时主按钮内显示的进度文字 */
+  progressText?: string;
+  /** 主按钮禁用态（非生成中时生效） */
+  disabled?: boolean;
+  /** 主按钮点击回调 */
+  onPrimary: () => void;
+  /** 次按钮（例如「整页」） */
+  secondary?: ComicGenerateBarSecondaryAction;
+  /** 是否处于停止态（生成中时默认为 true，显示 danger 描边「停止」按钮） */
+  stopping?: boolean;
+  /** 停止按钮文案，默认「停止」 */
+  stopLabel?: string;
+  /** 停止回调 */
+  onStop?: () => void;
+  /** 仅在扣费或超出免费规格时显示的警告行文字 */
+  warningText?: string;
+  className?: string;
+}
+
+/** 漫画检查器底部固定生成栏（规格 §1.6）。 */
+export const ComicGenerateBar: React.FC<ComicGenerateBarProps> = ({
+  primaryLabel,
+  primaryIcon,
+  cost,
+  costLabel,
+  generating = false,
+  progressText,
+  disabled = false,
+  onPrimary,
+  secondary,
+  stopping,
+  stopLabel,
+  onStop,
+  warningText,
+  className = '',
+}) => {
+  const showCost = !generating && cost !== undefined && cost > 0;
+  const showStop = Boolean((stopping ?? generating) && onStop);
+  return (
+    <div className={`flex-none border-t border-gray-200/70 bg-white px-4 py-3 dark:border-gray-800/70 dark:bg-gray-900 ${className}`}>
+      {warningText && (
+        <p className="mb-2 text-meta text-amber-600 dark:text-amber-400">{warningText}</p>
+      )}
+      <div className="flex gap-2">
+        {generating ? (
+          <button
+            type="button"
+            disabled
+            className="generation-action-button generation-action-button--workbench generation-action-button--loading flex min-h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl px-3 text-sm font-semibold"
+          >
+            <InlineSpinner className="flex-none !text-current" />
+            <span className="truncate">{progressText || t('生成中…')}</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={onPrimary}
+            className="generation-action-button generation-action-button--workbench flex min-h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-semibold"
+          >
+            {primaryIcon}
+            <span className="truncate">{primaryLabel}</span>
+            {showCost && (
+              <span className="generation-action-button__cost flex-none">
+                {costLabel || `${cost} Anlas`}
+              </span>
+            )}
+          </button>
+        )}
+        {showStop ? (
+          <button
+            type="button"
+            data-appearance="control"
+            data-tone="danger"
+            onClick={onStop}
+            className={`${TOOLBAR_CONTROL_CLASS} h-11! min-h-11! border-red-200 bg-red-50/70 px-3 text-red-600 hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300 dark:hover:bg-red-950/50`}
+          >
+            {stopLabel || t('停止')}
+          </button>
+        ) : secondary ? (
+          <button
+            type="button"
+            data-appearance="control"
+            data-tone="neutral"
+            disabled={secondary.disabled}
+            title={secondary.title}
+            onClick={secondary.onClick}
+            className={`${TOOLBAR_CONTROL_CLASS} h-11! min-h-11! border-gray-200 bg-white px-3 text-gray-700 hover:border-gray-300 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:border-gray-600 dark:hover:bg-gray-700`}
+          >
+            {secondary.icon}
+            <span>{secondary.label}</span>
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+};
+
 /** 复用 Atelier 实验室同款提示词框：自带提示词库取用/保存、整理校对、橡皮擦清空/撤销、复制与常驻 Tag 翻译权重栏。 */
 export const ComicPromptField: React.FC<{
   label: string;
@@ -58,6 +302,10 @@ export const ComicPromptField: React.FC<{
   placeholder: string;
   rows?: number;
   compact?: boolean;
+  hideHeader?: boolean;
+  hideToolbarActions?: boolean;
+  collapsibleTranslations?: boolean;
+  weightControlsOnSelect?: boolean;
   libraryField?: React.ComponentProps<typeof TagAutocompleteTextarea>['libraryField'];
   promptLibraryActions?: boolean | 'save';
   promptTidy?: PromptTidyOptions;
@@ -71,6 +319,10 @@ export const ComicPromptField: React.FC<{
   placeholder,
   rows = 3,
   compact = false,
+  hideHeader = false,
+  hideToolbarActions = false,
+  collapsibleTranslations = true,
+  weightControlsOnSelect = true,
   libraryField,
   promptLibraryActions = true,
   promptTidy,
@@ -80,36 +332,42 @@ export const ComicPromptField: React.FC<{
 }) => {
   const clearSlot = useRef<HTMLSpanElement>(null);
   return (
-    <div className="space-y-1">
-      <div className="flex min-w-0 items-center justify-between gap-2">
-        <span className={`min-w-0 truncate font-semibold ${compact ? 'text-meta text-gray-600 dark:text-gray-300' : 'text-xs text-gray-700 dark:text-gray-200'}`}>
-          {label}
-        </span>
-        <div className="ml-auto flex shrink-0 items-center gap-0.5">
-          <span ref={clearSlot} className="inline-flex items-center gap-0.5" />
-          {onCopy && (
-            <PromptCopyButton
-              onClick={() => onCopy(value, label)}
-              title={t('复制{0}', [label])}
-            />
-          )}
+    <div className="space-y-1.5">
+      {hideHeader ? (
+        <span ref={clearSlot} className={hideToolbarActions ? 'hidden' : 'flex items-center justify-end gap-0.5'} aria-hidden={hideToolbarActions || undefined} />
+      ) : (
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <span className={`min-w-0 truncate ${COMIC_FIELD_LABEL_CLASS}`}>
+            {label}
+          </span>
+          <div className="ml-auto flex shrink-0 items-center gap-0.5">
+            <span ref={clearSlot} className={hideToolbarActions ? 'hidden' : 'inline-flex items-center gap-0.5'} />
+            {onCopy && !hideToolbarActions && (
+              <PromptCopyButton
+                onClick={() => onCopy(value, label)}
+                title={t('复制{0}', [label])}
+              />
+            )}
+          </div>
         </div>
-      </div>
+      )}
       <TagAutocompleteTextarea
         rows={rows}
         aria-label={ariaLabel || label}
         clearActionSlotRef={clearSlot}
         libraryField={libraryField}
-        promptLibraryActions={promptLibraryActions}
-        promptTidy={promptTidy}
+        promptLibraryActions={hideToolbarActions ? false : promptLibraryActions}
+        promptTidy={hideToolbarActions ? undefined : promptTidy}
         warningTags={warningTags}
-        autoHeightMax={compact ? '96px' : '128px'}
+        autoHeightMax={compact ? '96px' : '144px'}
         compactToolbar
+        collapsibleTranslations={collapsibleTranslations && !value.trim()}
+        weightControlsOnSelect={weightControlsOnSelect}
         tagAssistEnabled
         value={value}
         onValueChange={onChange}
         placeholder={placeholder}
-        className={`w-full rounded-xl border border-gray-200 bg-gray-50/70 font-mono text-gray-900 outline-none focus:border-indigo-500 focus:bg-white dark:border-gray-700 dark:bg-gray-900/90 dark:text-gray-100 ${compact ? 'p-1.5 text-meta' : 'p-2 text-xs'}`}
+        className={`w-full rounded-lg border border-gray-200 bg-gray-50 font-mono font-normal leading-relaxed text-gray-900 outline-none focus:ring-1 focus:ring-indigo-500 dark:border-gray-800 dark:bg-gray-800 dark:text-gray-200 ${compact ? 'min-h-14 p-2 text-xs' : 'min-h-20 p-3 text-sm'}`}
       />
     </div>
   );
@@ -358,7 +616,7 @@ export const BubbleAnchorEditor: React.FC<{
               onChangeShape(shape.id);
               onChangeCustomAssetId?.(undefined);
             }}
-            className={`flex flex-col items-center rounded-lg border px-1 py-0.5 text-mini outline-none transition focus-visible:ring-2 focus-visible:ring-indigo-500 ${!hasCustomSelected && currentShape === shape.id ? 'border-amber-400 bg-white font-semibold text-amber-700 shadow-xs dark:border-amber-500 dark:bg-amber-950/60 dark:text-amber-200' : 'border-transparent bg-white/80 text-gray-700 hover:border-amber-300 dark:bg-gray-800/80 dark:text-gray-100 dark:hover:border-amber-500/60'}`}
+            className={`flex flex-col items-center rounded-lg border px-1 py-0.5 text-micro outline-none transition focus-visible:ring-2 focus-visible:ring-indigo-500 ${!hasCustomSelected && currentShape === shape.id ? 'border-amber-400 bg-white font-semibold text-amber-700 shadow-xs dark:border-amber-500 dark:bg-amber-950/60 dark:text-amber-200' : 'border-transparent bg-white/80 text-gray-700 hover:border-amber-300 dark:bg-gray-800/80 dark:text-gray-100 dark:hover:border-amber-500/60'}`}
           >
             <ComicBubbleShapeIcon shape={shape.id} className="h-4 w-6" />
             <span className="w-full truncate text-center">{t(shape.label)}</span>
@@ -388,7 +646,7 @@ export const BubbleAnchorEditor: React.FC<{
                   e.stopPropagation();
                   onChangeCustomAssetId(undefined);
                 }}
-                className="text-mini font-semibold text-amber-700 hover:underline dark:text-amber-300"
+                className="text-micro font-semibold text-amber-700 hover:underline dark:text-amber-300"
               >
                 {t('改回内置')}
               </button>
@@ -411,7 +669,7 @@ export const BubbleAnchorEditor: React.FC<{
                   className={`flex flex-col items-center gap-0.5 rounded-lg border p-0.5 transition ${active ? 'border-amber-400 bg-white shadow-xs dark:border-amber-500 dark:bg-amber-950/60' : 'border-transparent bg-white/80 hover:border-amber-300 dark:bg-gray-800/80 dark:hover:border-amber-500/60'}`}
                 >
                   <img src={asset.url} alt={asset.name} className="h-5 w-full object-contain" />
-                  <span className="w-full truncate text-center text-mini text-gray-700 dark:text-gray-200">{asset.name}</span>
+                  <span className="w-full truncate text-center text-micro text-gray-700 dark:text-gray-200">{asset.name}</span>
                 </button>
               );
             })}
