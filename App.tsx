@@ -2215,6 +2215,7 @@ const App = () => {
       case 'characters':
         return <CharacterLibrary
           onCreateCatalogOverride={(data, creationId) => createLibraryChain(data.name || '', data.description || '', 'character', data, creationId)}
+          onCreateCharacter={data => createLibraryChain(data.name || '', data.description || '', 'character', data)}
           tagAssistEnabled={appearancePreferences.tagAssistEnabled}
           onTagAssistEnabledChange={enabled => setAppearancePreferences(current => ({ ...current, tagAssistEnabled: enabled }))}
           chains={chains}
@@ -2224,6 +2225,7 @@ const App = () => {
           onSelect={(id) => handleNavigate('edit', id)}
           onDelete={handleDelete}
           onUpdateChain={handleUpdateChain}
+          onPatchChain={handleUpdateChain}
           onNavigateToPlayground={() => handleNavigate('playground', undefined, { externalImport: true })}
           notify={notify}
           returnTargetId={view === 'characters' ? selectedId : undefined}

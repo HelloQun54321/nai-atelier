@@ -4,6 +4,7 @@ import type { CharacterParams, PromptChain } from '../../types';
 import { t, useLanguage } from '../../services/i18n';
 import { compilePrompt } from '../../services/promptUtils';
 import { characterSlotFromLibraryChain } from '../../services/promptLibraryEntries';
+import { getCharacterParentRef } from '../../services/characterCopies';
 import { ImagePreviewPortal } from '../ImagePreviewPortal';
 import { SmartImage } from '../SmartImage';
 import { InlineSpinner, PageSpinner, ToolbarSearch } from '../DesignSystem';
@@ -56,7 +57,8 @@ export const CharacterLibraryPickerDialog: React.FC<CharacterLibraryPickerDialog
   const shown = characters.filter(item => {
     if (!needle) return true;
     const compiled = compilePrompt(item, item.variableValues?.subject || '');
-    return [item.name, item.description, item.basePrompt, item.negativePrompt, compiled, ...(item.tags || [])]
+    const parent = getCharacterParentRef(item);
+    return [item.name, item.description, item.basePrompt, item.negativePrompt, compiled, parent?.label, parent?.id, ...(item.tags || [])]
       .join(' ')
       .toLocaleLowerCase()
       .includes(needle);
@@ -94,7 +96,10 @@ export const CharacterLibraryPickerDialog: React.FC<CharacterLibraryPickerDialog
             containerClassName="mb-3 md:max-w-none!"
           />
           <div className="space-y-2">
-            {shown.map(item => (
+            {shown.map(item => {
+              const parent = getCharacterParentRef(item);
+              const parentName = parent?.label || parent?.id;
+              return (
               <button
                 key={item.id}
                 type="button"
@@ -104,12 +109,20 @@ export const CharacterLibraryPickerDialog: React.FC<CharacterLibraryPickerDialog
                 {item.previewImage
                   ? <SmartImage src={item.previewImage} alt="" containerClassName="relative h-12 w-12 flex-none overflow-hidden rounded-lg bg-gray-100 dark:bg-gray-800" className="h-full w-full object-cover" />
                   : <span className="flex h-12 w-12 flex-none items-center justify-center rounded-lg bg-gray-100 text-gray-500 dark:bg-gray-800"><UserRound className="h-5 w-5" /></span>}
-                <span className="min-w-0">
-                  <b className="block truncate text-sm">{item.name}</b>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <b className="truncate text-sm">{item.name}</b>
+                    {parentName && (
+                      <span className="flex-none rounded bg-indigo-50 px-1.5 py-0.5 text-micro font-medium text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-300 truncate max-w-28" title={parentName}>
+                        {parentName}
+                      </span>
+                    )}
+                  </span>
                   <span className="block truncate text-xs text-gray-500">{compilePrompt(item, item.variableValues?.subject || '')}</span>
                 </span>
               </button>
-            ))}
+              );
+            })}
           </div>
           {chainsLoading && (characters.length ? <InlineSpinner className="w-full py-4" /> : <PageSpinner fill={false} className="py-8" />)}
           {!chainsLoading && chainsError && (

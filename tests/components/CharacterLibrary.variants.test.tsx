@@ -41,7 +41,8 @@ vi.mock('../../components/DanbooruCover', () => ({ DanbooruCover: (props: any) =
   return <span data-testid={`cover-${props.tag}`}>{props.tag}</span>;
 } }));
 vi.mock('../../components/ConfirmDialog', () => ({ useConfirmDialog: () => vi.fn(async () => true) }));
-vi.mock('../../components/ShortestColumnMasonry', () => ({
+vi.mock('../../components/ShortestColumnMasonry', async importOriginal => ({
+  ...await importOriginal<typeof import('../../components/ShortestColumnMasonry')>(),
   useMasonryColumnCount: () => 3,
   ShortestColumnMasonry: ({ items, renderItem }: any) => <div>{items.map(renderItem)}</div>,
 }));
@@ -118,6 +119,22 @@ const dragToDirectory = (key: string) => {
   fireEvent.dragStart(source, { dataTransfer }); fireEvent.dragOver(target, { dataTransfer }); fireEvent.drop(target, { dataTransfer }); fireEvent.dragEnd(source, { dataTransfer });
 };
 
+const enterMultiSelect = async (width = 1280) => {
+  if (width < 768) {
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+    const sheet = await screen.findByRole('dialog', { name: '更多操作' });
+    fireEvent.click(within(sheet).getByRole('button', { name: '多选' }));
+    return;
+  }
+  fireEvent.click(screen.getByRole('button', { name: '多选' }));
+};
+
+const getExpandToggle = (family: HTMLElement) => {
+  const button = family.querySelector<HTMLButtonElement>('[data-character-expand-toggle]');
+  expect(button).toBeTruthy();
+  return button!;
+};
+
 it.each([1280, 390])('宽度 %s 时普通列表按跨页完整目录折叠胡滕，键盘或触控展开不改变独立选择', async width => {
   localStorage.setItem('nai_character_link_variant_favorites', 'false');
   const view = setup(width, [custom]);
@@ -125,49 +142,49 @@ it.each([1280, 390])('宽度 %s 时普通列表按跨页完整目录折叠胡滕
   expect(mocks.all).toHaveBeenCalledOnce();
   expect(family.getAttribute('data-character-family')).toBe(familyId);
   expect(itemKeys(family)).toEqual([`catalog:${baseTag}`]);
-  expect(screen.queryByRole('button', { name: `选择角色：胡滕（女仆）` })).toBeNull();
-  expect(screen.getByRole('button', { name: '选择角色：手工角色' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: `查看角色：胡滕（女仆）` })).toBeNull();
+  expect(screen.getByRole('button', { name: '查看角色：手工角色' })).toBeTruthy();
   expect(view.container.querySelector('[data-return-item-id="synthetic-custom"]')?.closest('[data-character-family]')).toBeNull();
 
-  const representative = within(family).getByRole('button', { name: '展开角色变体：胡滕' });
-  expect(representative.getAttribute('aria-expanded')).toBe('false');
+  const toggle = getExpandToggle(family);
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(toggle.textContent).toContain('2 种形态');
   if (width >= 768) {
-    fireEvent.keyDown(representative, { key: 'Enter' });
-    expect(representative.getAttribute('aria-expanded')).toBe('true');
-    fireEvent.keyDown(representative, { key: ' ' });
+    fireEvent.keyDown(toggle, { key: 'Enter' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.keyDown(toggle, { key: ' ' });
   } else {
-    fireEvent.click(representative);
-    expect(representative.getAttribute('aria-expanded')).toBe('true');
-    fireEvent.click(representative);
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(toggle);
   }
-  expect(representative.getAttribute('aria-expanded')).toBe('false');
-  expect(representative.getAttribute('aria-pressed')).toBe('false');
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
   expect(itemKeys(family)).toEqual([`catalog:${baseTag}`]);
 
-  const chooseRepresentative = within(family).getByRole('button', { name: '选择角色：胡滕' });
-  expect(chooseRepresentative.textContent).toBe('胡滕');
-  expect(chooseRepresentative.querySelector('svg')).toBeNull();
+  await enterMultiSelect(width);
+  const chooseRepresentative = within(family).getByRole('checkbox', { name: '选择角色：胡滕' });
+  expect(chooseRepresentative.getAttribute('aria-checked')).toBe('false');
   fireEvent.click(chooseRepresentative);
-  expect(representative.getAttribute('aria-expanded')).toBe('false');
-  expect(representative.getAttribute('aria-pressed')).toBe('true');
-  fireEvent.click(representative);
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(chooseRepresentative.getAttribute('aria-checked')).toBe('true');
+  fireEvent.click(toggle);
   expect(itemKeys(family)).toEqual([`catalog:${baseTag}`, `catalog:${maidTag}`, `catalog:${ignitionTag}`]);
   const child = family.querySelector<HTMLElement>(`[data-gallery-work-id="catalog:${maidTag}"]`)!;
   fireEvent.click(child);
-  expect(child.getAttribute('aria-pressed')).toBe('true');
-  expect(representative.getAttribute('aria-pressed')).toBe('true');
+  expect(child.getAttribute('aria-checked')).toBe('true');
+  expect(chooseRepresentative.getAttribute('aria-checked')).toBe('true');
 
-  fireEvent.click(representative);
+  fireEvent.click(toggle);
   await screen.findByRole('button', { name: '加载更多' });
   fireEvent.click(screen.getByRole('button', { name: '加载更多' }));
-  await screen.findByRole('button', { name: '选择角色：独立角色' });
+  await screen.findByRole('checkbox', { name: '选择角色：独立角色' });
   expect(screen.getAllByRole('group', { name: /角色变体/ })).toHaveLength(1);
   expect(itemKeys(family)).toEqual([`catalog:${baseTag}`]);
 
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: '胡滕（女仆）' } });
-  await waitFor(() => expect(screen.getByRole('button', { name: '选择角色：胡滕（女仆）' })).toBeTruthy());
+  await waitFor(() => expect(screen.getByRole('checkbox', { name: '选择角色：胡滕（女仆）' })).toBeTruthy());
   expect(screen.queryByRole('group', { name: '角色变体：胡滕' })).toBeNull();
-  expect(screen.queryByRole('button', { name: '选择角色：胡滕（点火）' })).toBeNull();
+  expect(screen.queryByRole('checkbox', { name: '选择角色：胡滕（点火）' })).toBeNull();
 });
 
 it('当前文件夹与收藏范围只展开各自匹配的族成员，不泄漏其他变体', async () => {
@@ -179,24 +196,26 @@ it('当前文件夹与收藏范围只展开各自匹配的族成员，不泄漏�
   await selectGroup('one');
   const family = await screen.findByRole('group', { name: '角色变体：胡滕（女仆）' });
   expect(itemKeys(family)).toEqual([`catalog:${maidTag}`]);
-  expect(screen.queryByRole('button', { name: '选择角色：胡滕' })).toBeNull();
-  expect(screen.queryByRole('button', { name: '选择角色：胡滕（点火）' })).toBeNull();
-  fireEvent.click(within(family).getByRole('button', { name: '展开角色变体：胡滕（女仆）' }));
+  expect(screen.queryByRole('button', { name: '查看角色：胡滕' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '查看角色：胡滕（点火）' })).toBeNull();
+  fireEvent.click(getExpandToggle(family));
   expect(itemKeys(family)).toEqual([`catalog:${maidTag}`, `catalog:${ignitionTag}`]);
 
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'ignition' } });
-  await waitFor(() => expect(screen.getByRole('button', { name: '选择角色：胡滕（点火）' })).toBeTruthy());
-  expect(screen.queryByRole('button', { name: '选择角色：胡滕（女仆）' })).toBeNull();
+  await waitFor(() => expect(screen.getByRole('button', { name: '查看角色：胡滕（点火）' })).toBeTruthy());
+  expect(screen.queryByRole('button', { name: '查看角色：胡滕（女仆）' })).toBeNull();
   expect(screen.queryByRole('group', { name: /角色变体/ })).toBeNull();
 
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } });
-  await selectGroup('#favorites');
-  await waitFor(() => expect(screen.getByRole('button', { name: '选择角色：胡滕（点火）' })).toBeTruthy());
-  expect(screen.queryByRole('button', { name: '选择角色：胡滕（女仆）' })).toBeNull();
+  await selectGroup('*');
+  fireEvent.click(screen.getByRole('button', { name: '筛选' }));
+  fireEvent.click(screen.getByRole('button', { name: '只看收藏' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: '查看角色：胡滕（点火）' })).toBeTruthy());
+  expect(screen.queryByRole('button', { name: '查看角色：胡滕（女仆）' })).toBeNull();
   expect(screen.queryByRole('group', { name: /角色变体/ })).toBeNull();
 });
 
-it('随机浏览折叠族成员时只展开本批抽中的身份', async () => {
+it('随机浏览平铺展示本批抽中的身份，不折叠为变体家族', async () => {
   const catalog: CharacterDictionaryEntry[] = [
     ...characterEntries,
     ...Array.from({ length: 9 }, (_, index) => ({ name: `solo_${index}`, chinese: `单体${index}`, postCount: 50 - index })),
@@ -208,23 +227,18 @@ it('随机浏览折叠族成员时只展开本批抽中的身份', async () => {
   localStorage.setItem('nai_character_gacha_count', '6');
   const draw = vi.spyOn(libraryRandom, 'drawLibraryIndices').mockReturnValue([0, 1, 3, 4, 5, 6]);
   setup();
-  await screen.findByRole('button', { name: '选择角色：胡滕' });
+  await screen.findByRole('button', { name: '查看角色：胡滕' });
   fireEvent.click(screen.getByRole('button', { name: '随机抽卡' }));
   await screen.findByRole('button', { name: '再抽一批' });
   expect(draw).toHaveBeenCalledOnce();
   expect(screen.getByRole('button', { name: '返回完整目录' })).toBeTruthy();
   expect(document.querySelector('[data-toolbar-count-badge]')?.getAttribute('title')).toContain('共 6');
-  const family = screen.getByRole('group', { name: '角色变体：胡滕' });
-  expect(itemKeys(family)).toEqual([`catalog:${baseTag}`]);
-  fireEvent.click(within(family).getByRole('button', { name: '展开角色变体：胡滕' }));
-  expect(itemKeys(family)).toEqual([`catalog:${baseTag}`, `catalog:${maidTag}`]);
-  expect(document.querySelector('[data-toolbar-count-badge]')?.getAttribute('title')).toContain('共 6');
-  fireEvent.click(within(family).getByRole('button', { name: '收起角色变体：胡滕' }));
-  expect(document.querySelector('[data-toolbar-count-badge]')?.getAttribute('title')).toContain('共 6');
-  expect(screen.queryByRole('button', { name: '选择角色：胡滕（点火）' })).toBeNull();
-  expect(within(family).queryByRole('button', { name: '选择角色：独立角色' })).toBeNull();
-  expect(screen.getByRole('button', { name: '选择角色：独立角色' })).toBeTruthy();
-  expect(screen.getAllByRole('button', { name: /^选择角色：单体/ })).toHaveLength(3);
+  expect(screen.queryByRole('group', { name: /角色变体/ })).toBeNull();
+  expect(screen.getByRole('button', { name: '查看角色：胡滕' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '查看角色：胡滕（女仆）' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '查看角色：胡滕（点火）' })).toBeNull();
+  expect(screen.getByRole('button', { name: '查看角色：独立角色' })).toBeTruthy();
+  expect(screen.getAllByRole('button', { name: /^查看角色：单体/ })).toHaveLength(3);
 });
 
 
@@ -233,11 +247,11 @@ it('目录分页按族而非变体张数决定继续加载，展开不膨胀真�
   mocks.all.mockResolvedValue(many);
   setup(); await selectGroup('#source:catalog');
   const family = await screen.findByRole('group', { name: '角色变体：胡滕' });
-  expect(within(family).getByText('62 种形态')).toBeTruthy();
+  expect(within(family).getByText('61 种形态')).toBeTruthy();
   expect(itemKeys(family)).toHaveLength(1);
   expect(screen.queryByRole('button', { name: '加载更多' })).toBeNull();
   expect(screen.getByTitle(/共 62/)).toBeTruthy();
-  fireEvent.click(within(family).getByRole('button', { name: '展开角色变体：胡滕' }));
+  fireEvent.click(getExpandToggle(family));
   expect(itemKeys(family)).toHaveLength(62);
   expect(screen.getByTitle(/共 62/)).toBeTruthy();
   expect(screen.queryByRole('button', { name: '加载更多' })).toBeNull();
@@ -250,8 +264,8 @@ it('自动连续加载：全局完整目录搜索按60组触底显示第61个匹
   mocks.all.mockResolvedValue(matches);
   setup(); await waitFor(() => expect(mocks.all).toHaveBeenCalledOnce());
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'common' } });
-  await waitFor(() => expect(screen.getAllByRole('button', { name: /^选择角色：共同角色/ })).toHaveLength(61));
-  expect(screen.getByRole('button', { name: '选择角色：共同角色60' })).toBeTruthy();
+  await waitFor(() => expect(screen.getAllByRole('button', { name: /^查看角色：共同角色/ })).toHaveLength(61));
+  expect(screen.getByRole('button', { name: '查看角色：共同角色60' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: '加载更多' })).toBeNull();
 });
 
@@ -278,11 +292,12 @@ it('把服装成员和自定义角色设组时按族去重，保留真实身份�
   mocks.at.mockImplementation(async (indices: number[]) => indices.map(index => catalog[index]));
   setup(1280, [custom]);
   const family = await screen.findByRole('group', { name: '角色变体：胡滕' });
-  fireEvent.click(within(family).getByRole('button', { name: '展开角色变体：胡滕' }));
+  fireEvent.click(getExpandToggle(family));
+  await enterMultiSelect(1280);
   const maid = family.querySelector<HTMLElement>(`[data-gallery-work-id="catalog:${maidTag}"]`)!;
   const ignition = family.querySelector<HTMLElement>(`[data-gallery-work-id="catalog:${ignitionTag}"]`)!;
   fireEvent.click(maid); fireEvent.click(ignition);
-  fireEvent.click(screen.getByRole('button', { name: '选择角色：手工角色' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: '选择角色：手工角色' }));
   fireEvent.click(screen.getByRole('button', { name: '设置分组' }));
   fireEvent.click(screen.getByRole('checkbox', { name: '甲组' }));
   fireEvent.click(screen.getByRole('button', { name: '保存分组' }));
@@ -315,8 +330,9 @@ it('词库失败时族成员设组明确报错且不部分保存，自定义角�
   mocks.all.mockRejectedValue(new Error('合成目录不可用'));
   setup(1280, [custom]);
   await screen.findByRole('button', { name: '重试' });
-  fireEvent.click(screen.getByRole('button', { name: '选择角色：胡滕' }));
-  fireEvent.click(screen.getByRole('button', { name: '选择角色：手工角色' }));
+  await enterMultiSelect(1280);
+  fireEvent.click(screen.getByRole('checkbox', { name: '选择角色：胡滕' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: '选择角色：手工角色' }));
   fireEvent.click(screen.getByRole('button', { name: '设置分组' }));
   fireEvent.click(screen.getByRole('checkbox', { name: '甲组' }));
   fireEvent.click(screen.getByRole('button', { name: '保存分组' }));
@@ -328,7 +344,8 @@ it('词库失败时族成员设组明确报错且不部分保存，自定义角�
   mocks.all.mockRejectedValue(new Error('合成目录不可用'));
   setup(1280, [custom, outside]);
   await screen.findByRole('button', { name: '重试' });
-  fireEvent.click(screen.getByRole('button', { name: '选择角色：手工角色' }));
+  await enterMultiSelect(1280);
+  fireEvent.click(screen.getByRole('checkbox', { name: '选择角色：手工角色' }));
   fireEvent.click(screen.getByRole('button', { name: '设置分组' }));
   fireEvent.click(screen.getByRole('checkbox', { name: '甲组' }));
   fireEvent.click(screen.getByRole('button', { name: '保存分组' }));

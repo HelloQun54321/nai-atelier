@@ -4,6 +4,7 @@ import { isContentRecord, isDirectorySectionKey, rollSectionKey } from './conten
 import { createDefaultRollTemplate, type RollTemplate } from './styleRoll';
 import { DEFAULT_NAI_RUNTIME, type NaiRuntimeConfig } from './naiRuntime';
 import { getActiveCharacters } from './characterPrompts';
+import { compilePrompt } from './promptUtils';
 import {
   getEntryPurposes, isPurposeSectionKey, normalizePromptPurposeId, PROMPT_PURPOSE_IDS,
   type PromptPurposeId,
@@ -132,7 +133,7 @@ export const getDefaultPromptLibraryCoverTemplate = (runtime: NaiRuntimeConfig =
   };
 };
 
-/** 片段用 basePrompt；组合把已填栏位正词拼成一段。 */
+/** 片段用 basePrompt；组合把已填栏位正词拼成一段；角色汇总正文与变量主体。 */
 export function promptLibraryCoverContent(chain: PromptChain): string {
   const source = isContentRecord(chain) || librarySectionOf(chain) === 'saved' ? chain : null;
   if (source) {
@@ -140,6 +141,9 @@ export function promptLibraryCoverContent(chain: PromptChain): string {
       .filter(row => row?.filled && String(row.text || '').trim())
       .map(row => String(row.text).trim())
       .join(', ');
+  }
+  if (chain.type === 'character') {
+    return compilePrompt(chain, chain.variableValues?.subject || '').trim() || String(chain.basePrompt || '').trim();
   }
   return String(chain.basePrompt || '').trim();
 }
@@ -287,6 +291,14 @@ export function compilePromptLibraryCoverRequest(
   if (!content) throw new Error('这条记录还没有正文，无法生成封面');
 
   const nextParams: NAIParams = structuredClone(template.params);
+  // 角色条目自身即为主体，禁止注入模板默认主角（lead），仅复用模板画风前后缀与参数。
+  if (chain.type === 'character') {
+    nextParams.characters = [];
+    return {
+      prompt: renderTemplateWithoutCharacter(template.prompt, content),
+      params: nextParams,
+    };
+  }
   if (template.autoAdaptByPurpose === false) {
     return {
       prompt: buildPromptLibraryCoverPrompt(template, content),

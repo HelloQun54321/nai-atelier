@@ -1,3 +1,9 @@
+## 2026-12-20
+- v1.289.56 重构角色库：新增母角色与自定义角色副本体系、提示词库拼装新建弹窗、全站统一右侧详情侧栏与封面生图悬浮套件（`services/characterCopies.ts`、`services/promptLibraryCoverTemplate.ts`、`components/CharacterCopyEditorDialog.tsx`、`components/CharacterDetailPanel.tsx`、`components/CharacterLibrary.tsx`、`components/chain/CharacterLibraryPickerDialog.tsx`、`services/agentCharacterMentions.ts`、`App.tsx`、`locales/messages.json`）：
+  - **母角色 + 自定义子副本**：支持围绕任意 Danbooru 词库角色或原创 OC 创建多个自定义副本，记录引用的提示词库成分与母角色基底词；母卡底部带独立展开条，原地展开时优先展示自定义副本（带归属标识）再展示官方变体，同时在「自定义」分页、搜索、实验室取用与创作助手 `@` 引用中完整可见。
+  - **提示词库拼装新建/编辑弹窗**：替代跳转重型风格串工作台的老流程，双栏直接选用提示词库片段/组合并实时编辑排序与预览，保存后自动展开母卡并在右侧打开详情。
+  - **统一详情侧栏与封面生图套件**：点卡片直接打开全站统一紧凑右侧详情（含母卡副本列表/新建入口、子卡归属跳转与成分/逐词翻译、封面生图/本地上传/删除菜单）；批量操作收进顶栏「多选」模式（支持批量生封面）；卡片补齐悬浮生图按钮、流式生图状态覆盖层、2:3 无图英文正文卡及「封面生成设置」（角色生封面直接以角色本人为主体，不套用默认演员）。
+
 ## 2026-12-19
 - v1.289.54 彻底清理「提示词库 ↔ 角色库」历史角色投影残留与保存暗门（`App.tsx`、`services/promptLibraryEntries.ts`、`services/promptLibraryCategoryTree.ts`、`services/promptLibraryCoverTemplate.ts`、`services/promptLibraryMaintenance.ts`、`components/PromptLibraryBrowser.tsx`、`components/PromptLibraryCombinationDetail.tsx`、`components/PromptLibraryCategoryNavigation.tsx`、`components/PromptLibraryUnifiedNavigation.tsx`、`locales/messages.json`）：关闭随机搭配保存组合时文件夹含「角色」会自动落成自定义角色的暗门（保存组合一律稳定写入提示词库），并移除已弃用的角色投影、回写、只读「角色」根常量及全部死分支，保持提示词库与角色库边界彻底清晰独立。
 - v1.289.53 对齐实验室分栏模式与随机搭配中的提示词库配套弹窗（`components/PromptLibraryAccess.tsx`、`components/ContentRollWorkspace.tsx`、`locales/messages.json`）：收录弹窗移除已废弃的「原文」选项（负面框收录统一保存为负面片段），从分栏点击收录时自动预选对应默认文件夹；组合筛选与保存组合弹窗的文件夹文案与输入框全面统一为「全部文件夹 / 文件夹」。

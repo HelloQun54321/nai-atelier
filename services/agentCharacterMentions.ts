@@ -1,6 +1,7 @@
 import type { PromptChain } from '../types';
 import type { CharacterDictionaryEntry } from './tagDictionary';
 import type { AgentCharacterReference } from './promptAgent';
+import { getCharacterParentRef } from './characterCopies';
 
 /** 角色库里已编辑过的词库角色，用这个标记区分纯自定义角色。 */
 export const CHARACTER_CATALOG_MARKER = '__character_catalog__';
@@ -57,6 +58,12 @@ const promptOf = (chain: PromptChain) => String(chain.basePrompt || '').trim();
 const optionOfChain = (chain: PromptChain, source: 'custom' | 'catalog', chinese?: string, postCount?: number): AgentCharacterMentionOption => {
   const tag = chainTag(chain);
   const name = source === 'catalog' ? chinese?.trim() || chain.name : chain.name;
+  const parent = source === 'custom' ? getCharacterParentRef(chain) : null;
+  const parentLabel = parent?.label || parent?.id || '';
+  const baseDetail = chain.description?.trim() || tag;
+  const detail = parentLabel
+    ? (baseDetail ? `${parentLabel} · ${baseDetail}` : parentLabel)
+    : baseDetail;
   return {
     id: chain.id,
     source,
@@ -67,7 +74,7 @@ const optionOfChain = (chain: PromptChain, source: 'custom' | 'catalog', chinese
     ...(promptOf(chain) ? { prompt: promptOf(chain) } : {}),
     ...(chain.negativePrompt?.trim() ? { negativePrompt: chain.negativePrompt.trim() } : {}),
     ...(postCount ? { postCount } : {}),
-    detail: chain.description?.trim() || tag,
+    detail,
   };
 };
 
@@ -77,6 +84,8 @@ const scoreChainMatch = (chain: PromptChain, keyword: string) => {
   if (name === keyword) return 1000;
   if (name.startsWith(keyword)) return 900;
   if (name.includes(keyword)) return 800;
+  const parent = getCharacterParentRef(chain);
+  if (parent && (normalize(parent.label || '').includes(keyword) || normalize(parent.id).includes(keyword))) return 700;
   if (normalize(String(chain.basePrompt || '')).includes(keyword)) return 420;
   if (normalize(String(chain.description || '')).includes(keyword)) return 300;
   return 0;
