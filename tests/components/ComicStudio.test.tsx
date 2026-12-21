@@ -288,6 +288,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(negativeToggle.closest('section')?.nextElementSibling).toBe(tuningToggle.closest('section'));
     expect(screen.getByRole('button', { name: /下一步：分镜/ }).closest('.flex-none')?.contains(tuningToggle)).toBe(false);
     fireEvent.click(tuningToggle);
+    const guidanceLabel = screen.getByText('引导控制');
     expect(tuningToggle.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByRole('combobox', { name: '质量预设' })).toBeTruthy();
     expect(screen.getByRole('combobox', { name: '负面预设' })).toBeTruthy();
@@ -300,8 +301,14 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     const stepsInput = screen.getByRole('spinbutton', { name: '生成步数' });
     const varietySwitch = screen.getByRole('switch', { name: 'Variety+（多样性）' });
     const seedInput = screen.getByRole('spinbutton', { name: '种子' }) as HTMLInputElement;
-    expect(stepsInput.compareDocumentPosition(varietySwitch) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(varietySwitch.compareDocumentPosition(seedInput) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(stepsInput.compareDocumentPosition(seedInput) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(seedInput.compareDocumentPosition(varietySwitch) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(guidanceLabel.parentElement).toBe(varietySwitch.parentElement);
+    const guidanceGroup = varietySwitch.closest('.space-y-2');
+    expect(guidanceGroup?.contains(guidanceLabel)).toBe(true);
+    expect(guidanceGroup?.contains(screen.getByRole('slider', { name: 'CFG Scale' }))).toBe(true);
+    expect(guidanceGroup?.contains(screen.getByRole('slider', { name: 'CFG Rescale' }))).toBe(true);
+    expect(guidanceGroup?.contains(seedInput)).toBe(false);
     expect(screen.queryByRole('button', { name: '随机 Seed' })).toBeNull();
     fireEvent.change(seedInput, { target: { value: '123456' } });
     expect(seedInput.value).toBe('123456');

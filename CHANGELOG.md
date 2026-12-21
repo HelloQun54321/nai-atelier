@@ -1,4 +1,5 @@
 ## 2026-12-21
+- v1.289.90 修正漫画高级参数区的分组（`components/comic/ComicInspectorStyleTab.tsx`、`tests/components/ComicStudio.test.tsx`）：「引导控制」整组保持一体，标题与 Variety+（多样性）同行，CFG Scale / CFG Rescale 紧接其下；生成步数与种子分别独占整行（种子行含强制置空开关与输入），不再拆开引导控制组。
 - v1.289.89 修正漫画「高级生图参数」位置并接入实验室同款「强制置空」（`App.tsx`、`components/comic/ComicStudio.tsx`、`ComicInspector.tsx`、`ComicInspectorStyleTab.tsx`、`tests/components/ComicStudio.test.tsx`）：
   - 参数区作为「负面词」下方的普通可折叠区块，默认折叠、向下展开，不再固定依附在底部；窄右栏保持同高对齐：生成步数 ｜ Variety+（多样性）对换到原种子位置并与左侧输入控件同顶底；种子回到引导控制右侧并与标题同基线。
   - 移除种子旁自造的「随机」按钮，改为与实验室相同的全局 `forceEmptySeed`「强制置空」开关（复用 `appearancePreferences.forceEmptySeed` 与 App 的 `handleForceEmptySeedChange`）；开启时禁用种子输入与「锁上次 Seed」，占位「已强制置空 (随机)」，所有漫画生图描述符直接使用全局 `forceEmptySeed`，不再被草稿残留 seed 短路。

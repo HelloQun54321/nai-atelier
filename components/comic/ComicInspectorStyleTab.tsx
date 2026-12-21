@@ -230,84 +230,65 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
               </label>
             </div>
 
-            <div className="grid grid-cols-2 items-end gap-2">
-              <label className="block min-w-0">
-                <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>
-                  {t('生成步数')}
-                  {isMedium && <span className="ml-1.5 font-normal text-gray-400">{t('Medium 固定此设置')}</span>}
-                </span>
-                <input
-                  type="number"
-                  aria-label={t('生成步数')}
-                  min={10}
-                  max={28}
-                  disabled={isMedium}
-                  value={isMedium ? 14 : draft.steps}
-                  onChange={e => onUpdateDraft(cur => ({
-                    ...cur,
-                    steps: Math.max(10, Math.min(28, Math.floor(Number(e.target.value) || 10))),
-                  }), false)}
-                  onBlur={() => onUpdateDraft(cur => cur, true)}
-                  className={`${SETTINGS_INPUT_CLASS} w-full min-w-0 font-mono`}
-                />
-              </label>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={draft.variety === true}
-                aria-label={t('Variety+（多样性）')}
-                onClick={() => onUpdateDraft(cur => ({ ...cur, variety: !cur.variety }), true)}
-                title={t('Variety+（多样性）')}
-                className="mobile-touch flex h-9 w-full min-w-0 cursor-pointer items-center justify-between gap-1.5 rounded-xl border border-gray-200 bg-white px-2 text-left text-micro font-medium text-gray-900 outline-none transition focus:border-indigo-500 focus-visible:border-indigo-500 dark:border-gray-700 dark:bg-gray-900/90 dark:text-gray-100"
-              >
-                <span className="min-w-0 truncate">{t('Variety+（多样性）')}</span>
-                <span aria-hidden="true" className={`relative h-5 w-9 flex-none rounded-full transition-colors ${draft.variety ? 'bg-indigo-500' : 'bg-gray-300 dark:bg-gray-700'}`}>
-                  <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${draft.variety ? 'translate-x-4' : ''}`} />
-                </span>
-              </button>
-            </div>
+            <label className="block min-w-0">
+              <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>
+                {t('生成步数')}
+                {isMedium && <span className="ml-1.5 font-normal text-gray-400">{t('Medium 固定此设置')}</span>}
+              </span>
+              <input
+                type="number"
+                aria-label={t('生成步数')}
+                min={10}
+                max={28}
+                disabled={isMedium}
+                value={isMedium ? 14 : draft.steps}
+                onChange={e => onUpdateDraft(cur => ({
+                  ...cur,
+                  steps: Math.max(10, Math.min(28, Math.floor(Number(e.target.value) || 10))),
+                }), false)}
+                onBlur={() => onUpdateDraft(cur => cur, true)}
+                className={`${SETTINGS_INPUT_CLASS} w-full min-w-0 font-mono`}
+              />
+            </label>
 
             <div className="space-y-2">
-              <div className="grid grid-cols-2 items-start gap-2">
-                <h4 className="flex h-4 items-center text-meta font-semibold text-gray-600 dark:text-gray-300">{t('引导控制')}</h4>
-                <div className="min-w-0">
-                  <div className="mb-1 flex h-4 items-center justify-between gap-1">
-                    <span className={`flex h-4 items-center ${COMIC_FIELD_LABEL_CLASS}`}>{t('种子')}</span>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-label={t('强制置空')}
-                      aria-checked={forceEmptySeed}
-                      disabled={!onForceEmptySeedChange}
-                      onClick={() => onForceEmptySeedChange?.(!forceEmptySeed)}
-                      className="flex shrink-0 items-center gap-1 rounded-md py-0.5 text-micro font-normal text-gray-500 transition-colors hover:text-indigo-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-400 dark:hover:text-indigo-400"
-                    >
-                      <span>{t('强制置空')}</span>
-                      <span aria-hidden="true" className={`relative h-5 w-11 flex-none rounded-full transition-colors ${forceEmptySeed ? 'bg-indigo-500' : 'bg-gray-300 dark:bg-gray-700'}`}>
-                        <span className={`absolute inset-y-0 flex items-center text-micro font-medium ${forceEmptySeed ? 'left-1 text-white' : 'right-1 text-gray-600 dark:text-gray-300'}`}>{forceEmptySeed ? 'ON' : 'OFF'}</span>
-                        <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-200 ${forceEmptySeed ? 'translate-x-6' : 'translate-x-0'}`} />
-                      </span>
-                    </button>
-                  </div>
-                  <input
-                    type="number"
-                    min={0}
-                    max={4294967295}
-                    aria-label={t('种子')}
-                    disabled={forceEmptySeed}
-                    value={forceEmptySeed ? '' : (draft.seed ?? '')}
-                    onChange={e => {
-                      const raw = e.target.value.trim();
-                      onUpdateDraft(cur => ({
-                        ...cur,
-                        seed: raw === '' ? undefined : Math.max(0, Math.min(4294967295, Math.floor(Number(raw) || 0))),
-                      }), false);
-                    }}
-                    onBlur={() => onUpdateDraft(cur => cur, true)}
-                    placeholder={forceEmptySeed ? t('已强制置空 (随机)') : t('留空随机')}
-                    className={`${SETTINGS_INPUT_CLASS} w-full min-w-0 font-mono`}
-                  />
+              <div className="min-w-0">
+                <div className="mb-1 flex h-4 items-center justify-between gap-1">
+                  <span className={`flex h-4 items-center ${COMIC_FIELD_LABEL_CLASS}`}>{t('种子')}</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-label={t('强制置空')}
+                    aria-checked={forceEmptySeed}
+                    disabled={!onForceEmptySeedChange}
+                    onClick={() => onForceEmptySeedChange?.(!forceEmptySeed)}
+                    className="flex shrink-0 items-center gap-1 rounded-md py-0.5 text-micro font-normal text-gray-500 transition-colors hover:text-indigo-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-400 dark:hover:text-indigo-400"
+                  >
+                    <span>{t('强制置空')}</span>
+                    <span aria-hidden="true" className={`relative h-5 w-11 flex-none rounded-full transition-colors ${forceEmptySeed ? 'bg-indigo-500' : 'bg-gray-300 dark:bg-gray-700'}`}>
+                      <span className={`absolute inset-y-0 flex items-center text-micro font-medium ${forceEmptySeed ? 'left-1 text-white' : 'right-1 text-gray-600 dark:text-gray-300'}`}>{forceEmptySeed ? 'ON' : 'OFF'}</span>
+                      <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-200 ${forceEmptySeed ? 'translate-x-6' : 'translate-x-0'}`} />
+                    </span>
+                  </button>
                 </div>
+                <input
+                  type="number"
+                  min={0}
+                  max={4294967295}
+                  aria-label={t('种子')}
+                  disabled={forceEmptySeed}
+                  value={forceEmptySeed ? '' : (draft.seed ?? '')}
+                  onChange={e => {
+                    const raw = e.target.value.trim();
+                    onUpdateDraft(cur => ({
+                      ...cur,
+                      seed: raw === '' ? undefined : Math.max(0, Math.min(4294967295, Math.floor(Number(raw) || 0))),
+                    }), false);
+                  }}
+                  onBlur={() => onUpdateDraft(cur => cur, true)}
+                  placeholder={forceEmptySeed ? t('已强制置空 (随机)') : t('留空随机')}
+                  className={`${SETTINGS_INPUT_CLASS} w-full min-w-0 font-mono`}
+                />
               </div>
 
               {lastGeneratedSeed !== undefined && (
@@ -325,7 +306,26 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
                 </button>
               )}
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="flex-none text-xs font-semibold text-gray-600 dark:text-gray-300">{t('引导控制')}</h4>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={draft.variety === true}
+                    aria-label={t('Variety+（多样性）')}
+                    onClick={() => onUpdateDraft(cur => ({ ...cur, variety: !cur.variety }), true)}
+                    title={t('Variety+（多样性）')}
+                    className="appearance-group flex min-h-9 min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-left transition hover:border-indigo-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:border-gray-700 dark:bg-gray-900 dark:hover:border-indigo-700"
+                  >
+                    <span className="truncate text-xs font-medium text-gray-700 dark:text-gray-200">{t('Variety+（多样性）')}</span>
+                    <span aria-hidden="true" className={`relative h-5 w-9 flex-none rounded-full transition-colors ${draft.variety ? 'bg-indigo-500' : 'bg-gray-300 dark:bg-gray-700'}`}>
+                      <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${draft.variety ? 'translate-x-4' : ''}`} />
+                    </span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
                 <div className="min-w-0">
                   <div className="mb-1 flex items-center justify-between gap-1">
                     <label className="block text-xs font-medium text-gray-500 dark:text-gray-400" htmlFor="comic-cfg-scale-number">CFG Scale</label>
@@ -382,6 +382,7 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
                     className="w-full cursor-pointer accent-indigo-600 disabled:cursor-not-allowed disabled:opacity-40"
                   />
                 </div>
+              </div>
               </div>
             </div>
           </div>
