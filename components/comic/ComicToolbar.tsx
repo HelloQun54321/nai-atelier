@@ -145,6 +145,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
             <IconButton
               tone="ghost"
               label={t(pageStripOpen ? '收起漫画页条' : '展开漫画页条')}
+              aria-pressed={pageStripOpen}
               onClick={onTogglePageStrip}
             >
               {pageStripOpen ? <PanelLeftClose /> : <PanelLeftOpen />}
@@ -246,9 +247,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
             tone="ghost"
             label={inspectorOpen ? t('收起属性面板') : t('展开属性面板')}
             aria-pressed={inspectorOpen}
-            data-glass-active={inspectorOpen || undefined}
             onClick={onToggleInspector}
-            className={inspectorOpen ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : ''}
           >
             {inspectorOpen ? <PanelRightClose /> : <PanelRightOpen />}
           </IconButton>
