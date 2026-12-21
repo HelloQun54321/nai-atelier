@@ -5155,12 +5155,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           onOpenBookSpec={() => setBookSpecModal({ mode: 'edit', bookId: activeBookId })}
           onSelectPage={handleSelectPage}
           onChangeTitle={title => applyDraftChange(cur => ({ ...cur, title }), false)}
-          onSelectPaperPreset={handleSelectPaperPreset}
-          onApplyTemplate={(tplId, scope) => void handleApplyTemplate(tplId, scope)}
-          customTemplates={customTemplates}
-          onSaveCustomTemplate={handleSaveCustomTemplate}
-          onApplyCustomTemplate={(tplId, scope) => void handleApplyCustomTemplate(tplId, scope)}
-          onDeleteCustomTemplate={handleDeleteCustomTemplate}
           onUndo={handleUndo}
           onRedo={handleRedo}
           onToggleInspector={() => setInspectorOpen(open => !open)}
@@ -5387,7 +5381,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             onUpdateImageLayer={handleUpdateImageLayer}
           />
 
-          {/* 底部悬浮操作区：上方按需工具选项条，下方工具条 + 缩放条并排居中 */}
+          {/* 底部居中工具坞：上方按需工具选项条，下方工具条居中；缩放条独立锚定右下角 */}
           <div className="pointer-events-none absolute inset-x-3 bottom-3 z-20 flex flex-col items-center gap-2">
             <ComicToolOptionsBar
               activeTool={activeTool}
@@ -5434,28 +5428,36 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                 }, Boolean(patch.reset));
               }}
             />
-            <div className="flex max-w-full items-end justify-center gap-2">
-              <ComicToolRail
-                activeTool={activeTool}
-                foregroundColor={brushColor}
-                layerCount={draft.layerStack?.length ?? 2}
-                layersDrawerOpen={layersDrawerOpen}
-                inspectorOpen={inspectorOpen}
-                onSelectTool={tool => {
-                  if (tool === 'draw-panel') setDrawPanelAsOverlay(false);
-                  setActiveTool(tool);
-                }}
-                onChangeForegroundColor={setBrushColor}
-                onToggleLayersDrawer={() => setLayersDrawerOpen(open => !open)}
-                onOpenInspector={() => setInspectorOpen(open => !open)}
-              />
-              <ComicCanvasZoomBar
-                zoom={zoom}
-                className="pointer-events-auto hidden md:inline-flex"
-                onZoomChange={handleManualZoomChange}
-                onZoomFit={handleZoomFit}
-              />
-            </div>
+            <ComicToolRail
+              activeTool={activeTool}
+              foregroundColor={brushColor}
+              layerCount={draft.layerStack?.length ?? 2}
+              layersDrawerOpen={layersDrawerOpen}
+              inspectorOpen={inspectorOpen}
+              draft={draft}
+              customTemplates={customTemplates}
+              onSelectTool={tool => {
+                if (tool === 'draw-panel') setDrawPanelAsOverlay(false);
+                setActiveTool(tool);
+              }}
+              onChangeForegroundColor={setBrushColor}
+              onToggleLayersDrawer={() => setLayersDrawerOpen(open => !open)}
+              onOpenInspector={() => setInspectorOpen(open => !open)}
+              onSelectPaperPreset={handleSelectPaperPreset}
+              onApplyTemplate={(tplId, scope) => void handleApplyTemplate(tplId, scope)}
+              onSaveCustomTemplate={handleSaveCustomTemplate}
+              onApplyCustomTemplate={(tplId, scope) => void handleApplyCustomTemplate(tplId, scope)}
+              onDeleteCustomTemplate={handleDeleteCustomTemplate}
+            />
+          </div>
+
+          <div className="pointer-events-none absolute right-3 bottom-3 z-20 hidden md:block">
+            <ComicCanvasZoomBar
+              zoom={zoom}
+              className="pointer-events-auto"
+              onZoomChange={handleManualZoomChange}
+              onZoomFit={handleZoomFit}
+            />
           </div>
 
           {/* 低频「图层与叠加图片」按需浮层：不再占用右侧主标签 */}

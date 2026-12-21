@@ -1,4 +1,8 @@
 ## 2026-12-21
+- v1.289.77 优化漫画顶栏三段布局、底部画布工具居中与缩放右下角定位，并升级液态玻璃深色蓝色高亮通透质感（`components/themeDetails.css`、`components/workspaceTabBar.css`、`components/comic/ComicToolbar.tsx`、`ComicToolRail.tsx`、`ComicStudio.tsx`）：
+  - **顶栏三段与底部模板归位**：漫画顶栏左区仅留作品/页面面包屑，「逐格 · V5 High · 全彩」状态芯片移至顶栏正中并补齐细玻璃描边胶囊；「分镜模板」移入底部画布操作条紧邻「选择 / 加格 / 切格」，点击向上弹出模板库。
+  - **底部精准对齐**：操作菜单与工具选项条严格相对漫画页中轴居中，缩放胶囊拆出并固定至画布空白区右下角。
+  - **液态玻璃通透蓝高亮**：移除液态玻璃深色模式下激活标签、分段选中块与工具激活态的高比例不透明灰底混色，统一改为纯强调色半透垂直玻璃渐变 + 顶部冰白镜面细高光边 + 亮蓝内描边与柔和微辉光（同步补齐 `prefers-reduced-transparency` 与 `prefers-contrast: more` 可达性回退）。
 - v1.289.76 修复漫画「新建/编辑作品规格」弹窗横向撑破布局并收口多余的作品规格入口（`components/comic/ComicBookSpecModal.tsx`、`ComicSettingsPopover.tsx`、`ComicToolbar.tsx`、`tests/components/ComicStudio.test.tsx`）：将自定义宽高输入框包裹在独立 `w-24` 容器内避免与 `SETTINGS_INPUT_CLASS` 的 `w-full` 冲突导致主体横向溢出，并优化创作/色彩模式列宽比例；移除「画布辅助」底部与「分镜模板」底栏的重复作品规格入口，编辑页仅保留顶栏面包屑（作品菜单）一处与书架弹窗管理入口。
 - v1.289.75 优化本地启动窗口 TUI 快捷键免切输入法体验并隔离 Wrangler 子进程输入（`scripts/launcher-tui.mjs`、`scripts/local-server.mjs`、`tests/scripts/launcher-tui.test.mjs`）：底部主快捷键改为数字键 `1 打开页面 / 2 重启 / 3 日志 / 4 退出`（同步支持全角 `１２３４`、`Ctrl+O/R/L/Q`、`Esc` 与原 `O/R/L/Q` 兼容），中文输入法下按键不再触发拼音候选框或需要切回英文；TUI 启用时隔离 Wrangler 回退子进程的 `stdin` 避免干扰原始终端模式。
 - v1.289.74 精简漫画画布底部缩放胶囊并与工具胶囊齐平，将「边缘与网格吸附」收进右上角「画布辅助」浮层（`components/comic/ComicCanvasZoomBar.tsx`、`ComicSettingsPopover.tsx`、`ComicToolbar.tsx`、`ComicStudio.tsx`、`tests/components/ComicStudio.test.tsx`）：移除与点击百分比重复的 `适应屏幕` 图标按钮、统一底部缩放胶囊高度至 44px 与左侧工具条齐平，并将磁吸开关归并至顶栏右上角「画布辅助」。
