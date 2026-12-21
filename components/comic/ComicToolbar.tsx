@@ -64,7 +64,6 @@ interface ComicToolbarProps {
   onExport: () => void;
   onExportBookZip?: (book: ComicBook) => void;
   preferences?: ComicStudioPreferences;
-  lastGeneratedSeed?: number;
   aiStoryboardConfig?: ComicStoryboardAiConfig | null;
   togglingAiCreativeDirect?: boolean;
   planningAiStoryboard?: boolean;
@@ -109,7 +108,6 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
   onExport,
   onExportBookZip,
   preferences,
-  lastGeneratedSeed,
   aiStoryboardConfig,
   togglingAiCreativeDirect,
   planningAiStoryboard,
@@ -258,7 +256,6 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
         <ComicGenerationPopover
           anchorRef={generationBtnRef}
           draft={draft}
-          lastGeneratedSeed={lastGeneratedSeed}
           aiStoryboardConfig={aiStoryboardConfig}
           togglingAiCreativeDirect={togglingAiCreativeDirect}
           planningAiStoryboard={planningAiStoryboard}

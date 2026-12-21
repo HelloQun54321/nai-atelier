@@ -1,7 +1,5 @@
 import React from 'react';
 import {
-  Dices,
-  Lock,
   ShieldAlert,
   ShieldOff,
   SlidersHorizontal,
@@ -21,7 +19,6 @@ import type {
 } from '../../services/comic/comicTypes';
 import { InlineSpinner, SegmentedControl } from '../DesignSystem';
 import {
-  SETTINGS_BTN_NEUTRAL,
   SETTINGS_INPUT_CLASS,
   SettingsDisclosure,
   SettingsSelect,
@@ -65,7 +62,6 @@ const ToggleRow: React.FC<{
 interface ComicGenerationPopoverProps {
   anchorRef: React.RefObject<HTMLElement | null>;
   draft: ComicPageDraft;
-  lastGeneratedSeed?: number;
   aiStoryboardConfig?: ComicStoryboardAiConfig | null;
   togglingAiCreativeDirect?: boolean;
   planningAiStoryboard?: boolean;
@@ -80,7 +76,6 @@ interface ComicGenerationPopoverProps {
 export const ComicGenerationPopover: React.FC<ComicGenerationPopoverProps> = ({
   anchorRef,
   draft,
-  lastGeneratedSeed,
   aiStoryboardConfig = null,
   togglingAiCreativeDirect = false,
   planningAiStoryboard = false,
@@ -97,7 +92,6 @@ export const ComicGenerationPopover: React.FC<ComicGenerationPopoverProps> = ({
   const isLocked = lockCfg.enabled;
   const isFlashback = aiPage.gutterStyle === 'black-flashback';
   const hasSketchStrokes = (draft.drawingLayers || []).some(l => l.strokes.length > 0) || draft.strokes.length > 0;
-  const isMedium = draft.v5Model === 'nai-diffusion-5-full-medium';
 
   return (
     <AnchoredToolbarPopover
@@ -193,148 +187,6 @@ export const ComicGenerationPopover: React.FC<ComicGenerationPopoverProps> = ({
             </SettingsSelect>
           </label>
         </div>
-
-        <SettingsDisclosure
-          summary={`${t('高级生图参数')} · ${isMedium ? 14 : draft.steps}${t('步')} · CFG ${draft.scale.toFixed(1)}${draft.seed !== undefined ? ` · #${draft.seed}` : ''}`}
-          className="border-t border-gray-200/80 pt-2 dark:border-gray-800"
-          summaryClassName="text-xs"
-        >
-          <div className="mt-2 space-y-2.5">
-            <div>
-              <div className="mb-1 flex items-center justify-between gap-2">
-                <span className={COMIC_FIELD_LABEL_CLASS}>{t('随机种子 (Seed)')}</span>
-                {lastGeneratedSeed !== undefined && (
-                  <button
-                    type="button"
-                    data-appearance="control"
-                    data-tone="neutral"
-                    data-active="true"
-                    onClick={() => onUpdateDraft(cur => ({ ...cur, seed: lastGeneratedSeed }), true)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-micro font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
-                  >
-                    <Lock className="h-2.5 w-2.5" />
-                    <span>{t('锁上次 Seed')} ({lastGeneratedSeed})</span>
-                  </button>
-                )}
-              </div>
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="number"
-                  min={0}
-                  max={4294967295}
-                  aria-label={t('随机种子')}
-                  value={draft.seed ?? ''}
-                  onChange={e => {
-                    const raw = e.target.value.trim();
-                    onUpdateDraft(cur => ({
-                      ...cur,
-                      seed: raw === '' ? undefined : Math.max(0, Math.min(4294967295, Math.floor(Number(raw) || 0))),
-                    }), false);
-                  }}
-                  onBlur={() => onUpdateDraft(cur => cur, true)}
-                  placeholder={t('留空随机')}
-                  className={`${SETTINGS_INPUT_CLASS} min-w-0 flex-1 font-mono`}
-                />
-                <button
-                  type="button"
-                  data-appearance="control"
-                  data-tone="neutral"
-                  title={t('清空 Seed，恢复随机')}
-                  aria-label={t('随机 Seed')}
-                  onClick={() => onUpdateDraft(cur => ({ ...cur, seed: undefined }), true)}
-                  className={SETTINGS_BTN_NEUTRAL}
-                >
-                  <Dices className="h-3.5 w-3.5" /> {t('随机')}
-                </button>
-              </div>
-            </div>
-
-            <label className="block">
-              <span className="mb-1 flex items-center justify-between text-meta text-gray-600 dark:text-gray-300">
-                <span>{t('步数 (Steps)')}</span>
-                <span className="font-mono tabular-nums">{isMedium ? '14' : draft.steps}</span>
-              </span>
-              <input
-                type="range"
-                aria-label={t('生图步数')}
-                min={10}
-                max={28}
-                disabled={isMedium}
-                value={isMedium ? 14 : draft.steps}
-                onChange={e => onUpdateDraft(cur => ({ ...cur, steps: Number(e.target.value) }), false)}
-                className="w-full accent-indigo-600 disabled:opacity-40"
-              />
-            </label>
-
-            <label className="block">
-              <span className="mb-1 flex items-center justify-between text-meta text-gray-600 dark:text-gray-300">
-                <span>{t('引导强度 (CFG)')}</span>
-                <span className="font-mono tabular-nums">{draft.scale.toFixed(1)}</span>
-              </span>
-              <input
-                type="range"
-                aria-label={t('引导强度')}
-                min={1}
-                max={12}
-                step={0.5}
-                value={draft.scale}
-                onChange={e => onUpdateDraft(cur => ({ ...cur, scale: Number(e.target.value) }), false)}
-                className="w-full accent-indigo-600"
-              />
-            </label>
-
-            <div className="grid grid-cols-2 gap-2">
-              <label className="block">
-                <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('采样器')}</span>
-                <SettingsSelect
-                  containerClassName="w-full"
-                  aria-label={t('采样器')}
-                  disabled={isMedium}
-                  value={isMedium ? 'k_euler_ancestral' : draft.sampler}
-                  onChange={e => onUpdateDraft(cur => ({ ...cur, sampler: e.target.value }), true)}
-                >
-                  <option value="k_euler_ancestral">Euler Ancestral</option>
-                  <option value="k_euler">Euler</option>
-                  <option value="k_dpmpp_2s_ancestral">DPM++ 2S Ancestral</option>
-                  <option value="k_dpmpp_2m_sde">DPM++ 2M SDE</option>
-                  <option value="k_dpmpp_sde">DPM++ SDE</option>
-                </SettingsSelect>
-              </label>
-              <label className="block">
-                <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('噪声调度')}</span>
-                <SettingsSelect
-                  containerClassName="w-full"
-                  aria-label={t('噪声调度')}
-                  value={draft.noiseSchedule}
-                  onChange={e => onUpdateDraft(cur => ({ ...cur, noiseSchedule: e.target.value as ComicPageDraft['noiseSchedule'] }), true)}
-                >
-                  <option value="karras">Karras</option>
-                  <option value="exponential">Exponential</option>
-                  <option value="polyexponential">Polyexponential</option>
-                  <option value="native">Native</option>
-                </SettingsSelect>
-              </label>
-            </div>
-
-            <label className="block">
-              <span className="mb-1 flex items-center justify-between text-meta text-gray-600 dark:text-gray-300">
-                <span>{t('CFG 重缩放')}</span>
-                <span className="font-mono tabular-nums">{(isMedium ? 0 : draft.cfgRescale).toFixed(2)}</span>
-              </span>
-              <input
-                type="range"
-                aria-label={t('CFG 重缩放')}
-                min={0}
-                max={1}
-                step={0.05}
-                disabled={isMedium}
-                value={isMedium ? 0 : draft.cfgRescale}
-                onChange={e => onUpdateDraft(cur => ({ ...cur, cfgRescale: Number(e.target.value) }), false)}
-                className="w-full accent-indigo-600 disabled:opacity-40"
-              />
-            </label>
-          </div>
-        </SettingsDisclosure>
 
         {onUpdateAiPage && (
           <SettingsDisclosure

@@ -279,19 +279,32 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
   it('exposes batch panel generation, full V5 parameter tuning, rich bubble styling, and custom layout templates', () => {
     renderStudio();
 
-    // 低频「高级生图参数」在顶栏独立「生成与模式设置」弹层内默认折叠，展开后提供完整的 Seed / Steps / CFG / Sampler / Noise Schedule
-    fireEvent.click(screen.getByRole('button', { name: '生成与模式设置' }));
-    const genDialog = screen.getByRole('dialog', { name: '生成与模式设置' });
-    const tuningSummary = within(genDialog).getByText(/^高级生图参数/);
-    expect((tuningSummary.closest('details') as HTMLDetailsElement).open).toBe(false);
-    fireEvent.click(tuningSummary);
-    const seedInput = within(genDialog).getByRole('spinbutton', { name: '随机种子' }) as HTMLInputElement;
+    // 「高级生图参数」固定在画风页底部并默认折叠，展开后按参数设置面板顺序展示：预设 → 采样/步数/种子 → 引导控制 → CFG
+    const tuningToggle = screen.getByRole('button', { name: /^高级生图参数/ });
+    expect(tuningToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('spinbutton', { name: '种子' })).toBeNull();
+    fireEvent.click(tuningToggle);
+    expect(tuningToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('combobox', { name: '质量预设' })).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: '负面预设' })).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: '采样器' })).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: '噪声调度' })).toBeTruthy();
+    expect(screen.getByRole('spinbutton', { name: '生成步数' })).toBeTruthy();
+    const seedInput = screen.getByRole('spinbutton', { name: '种子' }) as HTMLInputElement;
     fireEvent.change(seedInput, { target: { value: '123456' } });
     expect(seedInput.value).toBe('123456');
-    expect(within(genDialog).getByRole('slider', { name: '生图步数' })).toBeTruthy();
-    expect(within(genDialog).getByRole('slider', { name: '引导强度' })).toBeTruthy();
-    expect(within(genDialog).getByRole('combobox', { name: '采样器' })).toBeTruthy();
-    expect(within(genDialog).getByRole('combobox', { name: '噪声调度' })).toBeTruthy();
+    const varietySwitch = screen.getByRole('switch', { name: 'Variety+（多样性）' });
+    expect(varietySwitch.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(varietySwitch);
+    expect(screen.getByRole('switch', { name: 'Variety+（多样性）' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('slider', { name: 'CFG Scale' })).toBeTruthy();
+    expect(screen.getByRole('slider', { name: 'CFG Rescale' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /下一步：分镜/ })).toBeTruthy();
+
+    // 顶栏「生成与模式设置」弹层保留模式 / 档位 / 色彩 / 对白 / AI 整页设置，不再重复放置高级生图参数
+    fireEvent.click(screen.getByRole('button', { name: '生成与模式设置' }));
+    const genDialog = screen.getByRole('dialog', { name: '生成与模式设置' });
+    expect(within(genDialog).queryByText(/^高级生图参数/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '生成与模式设置' }));
 
     // 进入步骤 2「分镜生图」确认手动逐格提供「整页生成」一键顺序生图入口

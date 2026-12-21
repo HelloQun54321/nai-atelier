@@ -5292,7 +5292,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           onExport={() => void handleExport()}
           onExportBookZip={book => void handleExportBookZip(book)}
           preferences={comicPrefs}
-          lastGeneratedSeed={lastGeneratedSeed}
           aiStoryboardConfig={aiStoryboardConfig}
           togglingAiCreativeDirect={togglingAiCreativeDirect}
           planningAiStoryboard={planningAiStoryboard}

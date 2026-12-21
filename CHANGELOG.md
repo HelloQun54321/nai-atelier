@@ -1,4 +1,6 @@
 ## 2026-12-21
+- v1.289.88 将「高级生图参数」从顶栏「生成与模式设置」移回漫画画风页底部（`components/comic/ComicInspectorStyleTab.tsx`、`ComicSettingsPopover.tsx`、`ComicToolbar.tsx`、`ComicStudio.tsx`、`tests/components/ComicStudio.test.tsx`）：固定在「下一步：分镜」上方始终可见，默认折叠（内容限高内部滚动）；设置弹层只保留创作模式、模型档位、色彩模式、对白策略与 AI 整页设置，不再重复展示高级生图参数。
+  - 字段与排序对齐现有「参数设置」面板：质量预设、负面预设 → 采样器、噪声调度 → 生成步数、种子（随机 / 锁上次 Seed）→ 引导控制 + Variety+（多样性）→ CFG Scale、CFG Rescale；窄右栏按两列排列，无横向溢出。模型档位/色彩/画幅/倍率/强制免费仍由漫画模式设置、作品规格与生成费用栏负责，不在参数区重复。
 - v1.289.87 漫画画风页在选风格串下方新增「参考选择」（`components/comic/ComicReferenceField.tsx`、`ComicInspectorStyleTab.tsx`、`ComicInspector.tsx`、`components/reference/ReferenceWorkspace.tsx`、`services/comic/comicReferences.ts`、`comicTypes.ts`、`comicStorage.ts`、`comicPromptBuilder.ts`、`comicAiPageEngine.ts`、`comicInpaintEngine.ts`、`ComicStudio.tsx`、`locales/messages.json`、`tests/services/comicStudioCore.test.ts`、`tests/components/ComicStudio.test.tsx`）：
   - **参考选择**：画风页按当前模型能力列出「精准参考」，点击打开参考选择弹窗（复用精准参考工作台的上传/粘贴/搜索/选槽），字段显示已选张数/未选择状态并可清除；选择结果写入草稿，应用风格串与新建页会继承精准参考。
   - **生成接入**：手动分镜与 AI 整页自由构图编译参数会带入精准参考并参与费用估算；V5 当前局部重绘／锁框整页不支持精准参考时自动跳过并提示。
