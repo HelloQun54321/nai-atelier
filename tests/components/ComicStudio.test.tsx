@@ -970,7 +970,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(within(exportDialog).getByRole('button', { name: /导出当前页/ })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '导出' }));
 
-    // 右上角齿轮打开精简「画布辅助」浮层（含吸附与 4 个画布辅助开关 + 作品原稿规格入口）
+    // 右上角齿轮打开纯粹的「画布辅助」浮层（仅含吸附 + 4 个画布辅助开关，不再夹杂作品规格跳转）
     fireEvent.click(screen.getByRole('button', { name: '画布辅助' }));
     const assistDialog = screen.getByRole('dialog', { name: '画布辅助' });
     const snapSwitch = within(assistDialog).getByRole('switch', { name: '边缘与网格吸附' });
@@ -978,9 +978,13 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     const freeVertexSwitch = within(assistDialog).getByRole('switch', { name: '允许自由扯顶点与旋转' });
     expect(freeVertexSwitch.getAttribute('aria-checked')).toBe('false');
     expect(within(assistDialog).queryByRole('slider', { name: '页边距' })).toBeNull();
+    expect(within(assistDialog).queryByRole('button', { name: /原稿规格/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '画布辅助' }));
 
-    // 从画布辅助入口打开「作品规格设置」弹窗调整页边距、拆分格间距与阅读方向
-    fireEvent.click(within(assistDialog).getByRole('button', { name: /调整作品原稿规格/ }));
+    // 从顶栏面包屑（作品菜单）打开「作品规格设置」弹窗调整页边距、拆分格间距与阅读方向
+    fireEvent.click(screen.getByRole('button', { name: '切换页面与作品' }));
+    const breadcrumbDialog = screen.getByRole('dialog', { name: '页面与作品' });
+    fireEvent.click(within(breadcrumbDialog).getByRole('button', { name: /作品规格/ }));
     const specDialog = screen.getByRole('dialog', { name: '作品规格设置' });
     expect(within(specDialog).getByRole('slider', { name: '页边距' })).toBeTruthy();
     expect(within(specDialog).getByRole('button', { name: '右 → 左（日漫）' }).getAttribute('aria-pressed')).toBe('true');

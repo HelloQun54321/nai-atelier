@@ -400,7 +400,6 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
           snapEnabled={draft.snapEnabled}
           onToggleSnap={onUpdateDraft ? () => onUpdateDraft(cur => ({ ...cur, snapEnabled: !cur.snapEnabled }), true) : undefined}
           onUpdatePreferences={onUpdatePreferences}
-          onOpenBookSpec={onOpenBookSpec}
           onClose={() => setActivePopover(null)}
         />
       )}
@@ -654,31 +653,15 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
 
             <div className="flex items-center justify-between gap-2 border-t border-gray-200 pt-2.5 dark:border-gray-800">
               <span className="tabular-nums text-gray-400">{draft.width}×{draft.height}</span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  data-appearance="control"
-                  data-tone="neutral"
-                  onClick={() => onSelectPaperPreset(isSpreadPaper ? 'manga-portrait' : 'manga-spread')}
-                  className={`${SETTINGS_BTN_NEUTRAL} h-7! min-h-7! px-2.5! text-meta`}
-                >
-                  {isSpreadPaper ? t('切回竖页') : t('切为跨页')}
-                </button>
-                {onOpenBookSpec && (
-                  <button
-                    type="button"
-                    data-appearance="control"
-                    data-tone="neutral"
-                    onClick={() => {
-                      setActivePopover(null);
-                      onOpenBookSpec();
-                    }}
-                    className={`${SETTINGS_BTN_NEUTRAL} h-7! min-h-7! px-2.5! text-meta`}
-                  >
-                    {t('规格')}
-                  </button>
-                )}
-              </div>
+              <button
+                type="button"
+                data-appearance="control"
+                data-tone="neutral"
+                onClick={() => onSelectPaperPreset(isSpreadPaper ? 'manga-portrait' : 'manga-spread')}
+                className={`${SETTINGS_BTN_NEUTRAL} h-7! min-h-7! px-2.5! text-meta`}
+              >
+                {isSpreadPaper ? t('切回竖页') : t('切为跨页')}
+              </button>
             </div>
           </div>
         </AnchoredToolbarPopover>

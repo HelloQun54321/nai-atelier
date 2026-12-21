@@ -490,7 +490,6 @@ interface ComicCanvasAssistPopoverProps {
   snapEnabled?: boolean;
   onToggleSnap?: () => void;
   onUpdatePreferences: (patch: Partial<ComicStudioPreferences>) => void;
-  onOpenBookSpec?: () => void;
   onClose: () => void;
 }
 
@@ -500,7 +499,6 @@ export const ComicCanvasAssistPopover: React.FC<ComicCanvasAssistPopoverProps> =
   snapEnabled = true,
   onToggleSnap,
   onUpdatePreferences,
-  onOpenBookSpec,
   onClose,
 }) => {
   useLanguage();
@@ -540,23 +538,6 @@ export const ComicCanvasAssistPopover: React.FC<ComicCanvasAssistPopoverProps> =
           checked={preferences.allowFreeVertexEdit}
           onChange={v => onUpdatePreferences({ allowFreeVertexEdit: v })}
         />
-        {onOpenBookSpec && (
-          <div className="mt-2.5 border-t border-gray-200/80 pt-2.5 dark:border-gray-800">
-            <button
-              type="button"
-              data-appearance="control"
-              data-tone="neutral"
-              onClick={() => {
-                onClose();
-                onOpenBookSpec();
-              }}
-              className={`${SETTINGS_BTN_NEUTRAL} w-full`}
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>{t('调整作品原稿规格…')}</span>
-            </button>
-          </div>
-        )}
       </div>
     </AnchoredToolbarPopover>
   );

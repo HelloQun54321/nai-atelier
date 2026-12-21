@@ -212,7 +212,7 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
         </div>
 
         {/* 主体（可滚动） */}
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3 text-xs">
+        <div className="min-h-0 flex-1 space-y-4 overflow-x-hidden overflow-y-auto px-4 py-3 text-xs">
           <label className="block space-y-1">
             <span className={`block ${COMIC_FIELD_LABEL_CLASS}`}>{t('作品名称')}</span>
             <input
@@ -248,30 +248,34 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
               })}
             </div>
             <div className="flex items-center gap-1.5">
-              <input
-                type="number"
-                inputMode="numeric"
-                min={1}
-                aria-label={t('自定义画幅宽度')}
-                value={spec.width}
-                onChange={e => handleCustomDimension(e.target.value, 'width')}
-                className={`${SETTINGS_INPUT_CLASS} w-24 flex-none font-mono tabular-nums`}
-              />
-              <span className="text-gray-400" aria-hidden="true">×</span>
-              <input
-                type="number"
-                inputMode="numeric"
-                min={1}
-                aria-label={t('自定义画幅高度')}
-                value={spec.height}
-                onChange={e => handleCustomDimension(e.target.value, 'height')}
-                className={`${SETTINGS_INPUT_CLASS} w-24 flex-none font-mono tabular-nums`}
-              />
+              <div className="w-24 flex-none">
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  aria-label={t('自定义画幅宽度')}
+                  value={spec.width}
+                  onChange={e => handleCustomDimension(e.target.value, 'width')}
+                  className={`${SETTINGS_INPUT_CLASS} font-mono tabular-nums`}
+                />
+              </div>
+              <span className="flex-none text-gray-400" aria-hidden="true">×</span>
+              <div className="w-24 flex-none">
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  aria-label={t('自定义画幅高度')}
+                  value={spec.height}
+                  onChange={e => handleCustomDimension(e.target.value, 'height')}
+                  className={`${SETTINGS_INPUT_CLASS} font-mono tabular-nums`}
+                />
+              </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
+            <div className="min-w-0 space-y-1">
               <span className={`block ${COMIC_FIELD_LABEL_CLASS}`}>{t('创作模式')}</span>
               <SegmentedControl<ComicCreationMode>
                 mode="buttons"
@@ -286,7 +290,7 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
                 ]}
               />
             </div>
-            <div className="space-y-1">
+            <div className="min-w-0 space-y-1">
               <span className={`block ${COMIC_FIELD_LABEL_CLASS}`}>{t('色彩模式')}</span>
               <SegmentedControl<ComicColorMode>
                 mode="buttons"
