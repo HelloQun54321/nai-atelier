@@ -5359,7 +5359,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             onDuplicatePage={handleDuplicatePageInBook}
             onDeletePage={(bookId, pageId) => void handleDeletePageInBook(bookId, pageId)}
             onOpenBookshelf={() => setBookshelfOpen(true)}
-            onCollapse={() => setPageStripOpen(false)}
           />
         )}
 

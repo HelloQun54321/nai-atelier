@@ -1069,4 +1069,25 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(breadcrumb.textContent).toContain('第 2 页');
     expect(breadcrumb.textContent).toContain('2/3');
   });
+
+  it('keeps the page-strip toggle fixed in the toolbar and places add/import icons in the strip header', () => {
+    renderStudio();
+    const breadcrumb = screen.getByRole('button', { name: '切换页面与作品' });
+    const toolbar = breadcrumb.closest('header') as HTMLElement;
+    const strip = screen.getByLabelText('作品组漫画列表');
+
+    // 页条开关固定在顶栏左侧，页条标题行只保留新建/样式/导入三个图标入口
+    const closeToggle = within(toolbar).getByRole('button', { name: '收起漫画页条' });
+    expect(within(strip).queryByRole('button', { name: '收起漫画页条' })).toBeNull();
+    expect(within(strip).getByRole('button', { name: '新建页' })).toBeTruthy();
+    expect(within(strip).getByRole('button', { name: '选择新建页样式' })).toBeTruthy();
+    expect(within(strip).getByRole('button', { name: '导入插页' })).toBeTruthy();
+
+    fireEvent.click(closeToggle);
+    expect(screen.queryByLabelText('作品组漫画列表')).toBeNull();
+    const openToggle = within(toolbar).getByRole('button', { name: '展开漫画页条' });
+    fireEvent.click(openToggle);
+    expect(screen.getByLabelText('作品组漫画列表')).toBeTruthy();
+    expect(within(toolbar).getByRole('button', { name: '收起漫画页条' })).toBeTruthy();
+  });
 });

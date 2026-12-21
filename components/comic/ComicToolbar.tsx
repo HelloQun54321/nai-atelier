@@ -3,6 +3,7 @@ import {
   BookOpen,
   ChevronDown,
   Download,
+  PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
@@ -137,16 +138,16 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
   return (
     <WorkspaceToolbar scrollable={false}>
       <div className="relative flex w-full min-w-0 items-center gap-2">
-      {/* 左区：页条展开按钮 + 文档面包屑 */}
+      {/* 左区：页条收起/展开按钮（固定位置，不随页条状态跳动）+ 文档面包屑 */}
       <div className="flex min-w-0 items-center gap-1.5">
-        {onTogglePageStrip && !pageStripOpen && (
+        {onTogglePageStrip && (
           <span className="hidden flex-none md:inline-flex">
             <IconButton
               tone="ghost"
-              label={t('展开漫画页条')}
+              label={t(pageStripOpen ? '收起漫画页条' : '展开漫画页条')}
               onClick={onTogglePageStrip}
             >
-              <PanelLeftOpen />
+              {pageStripOpen ? <PanelLeftClose /> : <PanelLeftOpen />}
             </IconButton>
           </span>
         )}

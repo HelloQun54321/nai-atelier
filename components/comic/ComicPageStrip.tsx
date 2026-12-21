@@ -1,11 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
-  ChevronUp,
   Copy,
   ImagePlus,
   Maximize2,
-  PanelLeftClose,
   Plus,
   Trash2,
 } from 'lucide-react';
@@ -25,7 +23,6 @@ interface ComicPageStripProps {
   onDuplicatePage: (bookId: string, pageId: string) => void;
   onDeletePage: (bookId: string, pageId: string) => void;
   onOpenBookshelf: () => void;
-  onCollapse: () => void;
 }
 
 /** 提取某页可直接在大图查看器里展示的已生成原图（AI 整页优先，其次首个已出图分镜）。 */
@@ -129,7 +126,6 @@ export const ComicPageStrip: React.FC<ComicPageStripProps> = ({
   onDuplicatePage,
   onDeletePage,
   onOpenBookshelf: _onOpenBookshelf,
-  onCollapse,
 }) => {
   useLanguage();
   const [lightboxPageId, setLightboxPageId] = useState<string | null>(null);
@@ -175,19 +171,85 @@ export const ComicPageStrip: React.FC<ComicPageStripProps> = ({
         aria-label={t('作品组漫画列表')}
         className="appearance-panel hidden h-full w-[136px] flex-none flex-col border-r border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900 md:flex 2xl:w-[152px]"
       >
-        {/* 顶栏：页面标题 + 数量 + 收起按钮（作品名已收进顶栏面包屑） */}
-        <div className="flex h-10 flex-none items-center gap-1.5 px-3">
+        {/* 顶栏：页面标题 + 数量 + 新建/导入图标按钮（页条开关固定在顶栏左侧） */}
+        <div className="flex h-10 flex-none items-center gap-1.5 pl-3 pr-2">
           <span className="text-xs font-bold text-gray-800 dark:text-gray-100">{t('页面')}</span>
           <span className="text-micro tabular-nums text-gray-400">{pages.length}</span>
-          <button
-            type="button"
-            aria-label={t('收起漫画页条')}
-            title={t('收起左侧漫画页条')}
-            onClick={onCollapse}
-            className="ml-auto inline-flex h-7 w-7 flex-none items-center justify-center rounded-lg text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200"
-          >
-            <PanelLeftClose className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
+          <div className="ml-auto flex items-center gap-0.5">
+            <div ref={addMenuRef} className="relative flex items-center">
+              <button
+                type="button"
+                aria-label={t('新建页')}
+                title={t('新建页')}
+                onClick={() => onAddPage(book.id)}
+                className="inline-flex h-7 w-7 flex-none items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-white"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label={t('选择新建页样式')}
+                title={t('选择新建页样式')}
+                aria-haspopup="menu"
+                aria-expanded={addMenuOpen}
+                onClick={() => setAddMenuOpen(open => !open)}
+                className="-ml-0.5 inline-flex h-7 w-4 flex-none items-center justify-center rounded-lg text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+              >
+                <ChevronDown className="h-3 w-3" aria-hidden="true" />
+              </button>
+              {addMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label={t('新建页样式')}
+                  className="absolute right-0 top-full z-[2100] mt-1 flex w-[124px] flex-col gap-0.5 rounded-xl border border-gray-200 bg-white p-1 shadow-xl dark:border-gray-800 dark:bg-gray-900"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => { onAddPage(book.id, { layout: 'classic-4-121' }); setAddMenuOpen(false); }}
+                    className="rounded-lg px-2 py-1.5 text-left text-xs font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
+                  >
+                    {t('经典四格')}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => { onAddPage(book.id, { layout: 'single-frame' }); setAddMenuOpen(false); }}
+                    className="rounded-lg px-2 py-1.5 text-left text-xs font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
+                  >
+                    {t('满框底格')}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => { onAddPage(book.id, { layout: 'blank' }); setAddMenuOpen(false); }}
+                    className="rounded-lg px-2 py-1.5 text-left text-xs font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
+                  >
+                    {t('空白画布')}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => { onAddPage(book.id, { paperPresetId: 'manga-spread' }); setAddMenuOpen(false); }}
+                    className="rounded-lg px-2 py-1.5 text-left text-xs font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
+                  >
+                    {t('跨页横版')}
+                  </button>
+                </div>
+              )}
+            </div>
+            {onOpenInsertPage && (
+              <button
+                type="button"
+                aria-label={t('导入插页')}
+                title={t('导入外部图片或历史成图，统一调整画幅后作为插页/封面')}
+                onClick={() => onOpenInsertPage(book.id)}
+                className="inline-flex h-7 w-7 flex-none items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-white"
+              >
+                <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* 竖向滚动缩略图列表 */}
@@ -263,82 +325,6 @@ export const ComicPageStrip: React.FC<ComicPageStripProps> = ({
           })}
         </div>
 
-        {/* 底部：新建页 + 样式菜单 + 导入插页图标钮 */}
-        <div className="flex flex-none gap-1.5 border-t border-gray-200/70 p-2 dark:border-gray-800/70">
-          <div ref={addMenuRef} className="relative flex flex-1">
-            <button
-              type="button"
-              onClick={() => onAddPage(book.id)}
-              className="inline-flex h-9 flex-1 items-center justify-center gap-0.5 rounded-l-xl border border-dashed border-r-0 border-gray-300 px-1 text-xs font-semibold text-gray-500 transition-colors hover:border-indigo-300 hover:text-indigo-600 dark:border-gray-700 dark:text-gray-400 dark:hover:border-indigo-700 dark:hover:text-indigo-300"
-            >
-              <Plus className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
-              <span>{t('新建页')}</span>
-            </button>
-            <button
-              type="button"
-              aria-label={t('选择新建页样式')}
-              aria-haspopup="menu"
-              aria-expanded={addMenuOpen}
-              onClick={() => setAddMenuOpen(open => !open)}
-              className="inline-flex h-9 w-[22px] flex-none items-center justify-center rounded-r-xl border border-dashed border-gray-300 text-gray-500 transition-colors hover:border-indigo-300 hover:text-indigo-600 dark:border-gray-700 dark:text-gray-400 dark:hover:border-indigo-700 dark:hover:text-indigo-300"
-            >
-              {addMenuOpen
-                ? <ChevronDown className="h-3 w-3" aria-hidden="true" />
-                : <ChevronUp className="h-3 w-3" aria-hidden="true" />}
-            </button>
-            {addMenuOpen && (
-              <div
-                role="menu"
-                aria-label={t('新建页样式')}
-                className="absolute bottom-full left-0 z-[2100] mb-1.5 flex w-[124px] flex-col gap-0.5 rounded-xl border border-gray-200 bg-white p-1 shadow-xl dark:border-gray-800 dark:bg-gray-900"
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => { onAddPage(book.id, { layout: 'classic-4-121' }); setAddMenuOpen(false); }}
-                  className="rounded-lg px-2 py-1.5 text-left text-xs font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
-                >
-                  {t('经典四格')}
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => { onAddPage(book.id, { layout: 'single-frame' }); setAddMenuOpen(false); }}
-                  className="rounded-lg px-2 py-1.5 text-left text-xs font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
-                >
-                  {t('满框底格')}
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => { onAddPage(book.id, { layout: 'blank' }); setAddMenuOpen(false); }}
-                  className="rounded-lg px-2 py-1.5 text-left text-xs font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
-                >
-                  {t('空白画布')}
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => { onAddPage(book.id, { paperPresetId: 'manga-spread' }); setAddMenuOpen(false); }}
-                  className="rounded-lg px-2 py-1.5 text-left text-xs font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
-                >
-                  {t('跨页横版')}
-                </button>
-              </div>
-            )}
-          </div>
-          {onOpenInsertPage && (
-            <button
-              type="button"
-              aria-label={t('导入插页')}
-              title={t('导入外部图片或历史成图，统一调整画幅后作为插页/封面')}
-              onClick={() => onOpenInsertPage(book.id)}
-              className="inline-flex h-9 w-9 flex-none items-center justify-center rounded-xl text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-white"
-            >
-              <ImagePlus className="h-4 w-4" aria-hidden="true" />
-            </button>
-          )}
-        </div>
       </aside>
 
       {/* 复用 Atelier 大图预览查看器（带缩放、下载、复制、翻页） */}

@@ -1,4 +1,5 @@
 ## 2026-12-21
+- v1.289.82 固定漫画页条开关位置并将新建/导入收进页条标题行（`components/comic/ComicToolbar.tsx`、`components/comic/ComicPageStrip.tsx`、`components/comic/ComicStudio.tsx`、`tests/components/ComicStudio.test.tsx`）：页条收起/展开按钮常驻顶栏左侧同一位置不再跳动；移除页条底部操作栏，新建页与导入插页改为页条标题行右侧的紧凑图标按钮，缩略图列表不再被底栏遮挡。
 - v1.289.81 修复漫画分镜选中后四条边中点只显示十字移动光标、没有对应方向缩放光标的问题（`services/comic/comicGeometry.ts`、`components/comic/ComicCanvas.tsx`、`tests/components/ComicStudio.test.tsx`、`tests/services/comicStudioCore.test.ts`）：新增按边法线与页面像素纵横比映射缩放光标的 `resolvePanelEdgeResizeCursor`，手动画格与 AI 引导格的上下水平边显示 `↑↓`、左右垂直边显示 `←→`，斜边与旋转分镜取最近方向的斜向缩放光标。
 - v1.289.80 修复漫画工坊页序调整后默认页码标题错位，并将右侧属性面板改为可拖拽调宽（`services/comic/comicGeometry.ts`、`components/comic/ComicStudio.tsx`、`components/comic/ComicToolbar.tsx`、`index.css`、`locales/messages.json`、`tests/components/ComicStudio.test.tsx`、`tests/services/comicStudioCore.test.ts`）：
   - **默认页标题跟随页序**：新增/删除/复制/重排/插页/导入与加载书架时，仅把仍是默认「第 N 页」的页标题同步到实际页序，自定义标题原样保留；顶栏面包屑在初始帧也按真实页序显示，消除「第 3 页 2/3」却选中缩略图 02 的错位。
