@@ -1,5 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ChevronDown,
+  ChevronUp,
   Copy,
   ImagePlus,
   Maximize2,
@@ -9,7 +11,7 @@ import {
 } from 'lucide-react';
 import { t, useLanguage } from '../../services/i18n';
 import type { ComicBook } from '../../services/comic/comicBookshelf';
-import type { ComicPageDraft } from '../../services/comic/comicTypes';
+import type { ComicNewPageOptions, ComicPageDraft } from '../../services/comic/comicTypes';
 import { ImageLightbox } from '../ImageLightbox';
 import { PressRevealSurface } from '../PressRevealSurface';
 
@@ -18,7 +20,7 @@ interface ComicPageStripProps {
   activePageId: string;
   notify?: (message: string, type?: 'success' | 'error') => void;
   onSelectPage: (bookId: string, pageId: string) => void;
-  onAddPage: (bookId: string) => void;
+  onAddPage: (bookId: string, options?: ComicNewPageOptions) => void;
   onOpenInsertPage?: (bookId: string) => void;
   onDuplicatePage: (bookId: string, pageId: string) => void;
   onDeletePage: (bookId: string, pageId: string) => void;
@@ -131,6 +133,26 @@ export const ComicPageStrip: React.FC<ComicPageStripProps> = ({
 }) => {
   useLanguage();
   const [lightboxPageId, setLightboxPageId] = useState<string | null>(null);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const addMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!addMenuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (addMenuRef.current && !addMenuRef.current.contains(event.target as Node)) {
+        setAddMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setAddMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [addMenuOpen]);
   const pages = book?.pages || [];
 
   const viewablePages = useMemo(
@@ -241,16 +263,70 @@ export const ComicPageStrip: React.FC<ComicPageStripProps> = ({
           })}
         </div>
 
-        {/* 底部：新建页 + 导入插页图标钮 */}
+        {/* 底部：新建页 + 样式菜单 + 导入插页图标钮 */}
         <div className="flex flex-none gap-1.5 border-t border-gray-200/70 p-2 dark:border-gray-800/70">
-          <button
-            type="button"
-            onClick={() => onAddPage(book.id)}
-            className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-xl border border-dashed border-gray-300 text-xs font-semibold text-gray-500 transition-colors hover:border-indigo-300 hover:text-indigo-600 dark:border-gray-700 dark:text-gray-400 dark:hover:border-indigo-700 dark:hover:text-indigo-300"
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{t('新建页')}</span>
-          </button>
+          <div ref={addMenuRef} className="relative flex flex-1">
+            <button
+              type="button"
+              onClick={() => onAddPage(book.id)}
+              className="inline-flex h-9 flex-1 items-center justify-center gap-0.5 rounded-l-xl border border-dashed border-r-0 border-gray-300 px-1 text-xs font-semibold text-gray-500 transition-colors hover:border-indigo-300 hover:text-indigo-600 dark:border-gray-700 dark:text-gray-400 dark:hover:border-indigo-700 dark:hover:text-indigo-300"
+            >
+              <Plus className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
+              <span>{t('新建页')}</span>
+            </button>
+            <button
+              type="button"
+              aria-label={t('选择新建页样式')}
+              aria-haspopup="menu"
+              aria-expanded={addMenuOpen}
+              onClick={() => setAddMenuOpen(open => !open)}
+              className="inline-flex h-9 w-[22px] flex-none items-center justify-center rounded-r-xl border border-dashed border-gray-300 text-gray-500 transition-colors hover:border-indigo-300 hover:text-indigo-600 dark:border-gray-700 dark:text-gray-400 dark:hover:border-indigo-700 dark:hover:text-indigo-300"
+            >
+              {addMenuOpen
+                ? <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                : <ChevronUp className="h-3 w-3" aria-hidden="true" />}
+            </button>
+            {addMenuOpen && (
+              <div
+                role="menu"
+                aria-label={t('新建页样式')}
+                className="absolute bottom-full left-0 z-[2100] mb-1.5 flex w-[124px] flex-col gap-0.5 rounded-xl border border-gray-200 bg-white p-1 shadow-xl dark:border-gray-800 dark:bg-gray-900"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => { onAddPage(book.id, { layout: 'classic-4-121' }); setAddMenuOpen(false); }}
+                  className="rounded-lg px-2 py-1.5 text-left text-xs font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
+                >
+                  {t('经典四格')}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => { onAddPage(book.id, { layout: 'single-frame' }); setAddMenuOpen(false); }}
+                  className="rounded-lg px-2 py-1.5 text-left text-xs font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
+                >
+                  {t('满框底格')}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => { onAddPage(book.id, { layout: 'blank' }); setAddMenuOpen(false); }}
+                  className="rounded-lg px-2 py-1.5 text-left text-xs font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
+                >
+                  {t('空白画布')}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => { onAddPage(book.id, { paperPresetId: 'manga-spread' }); setAddMenuOpen(false); }}
+                  className="rounded-lg px-2 py-1.5 text-left text-xs font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
+                >
+                  {t('跨页横版')}
+                </button>
+              </div>
+            )}
+          </div>
           {onOpenInsertPage && (
             <button
               type="button"

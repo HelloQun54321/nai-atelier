@@ -1,3 +1,9 @@
+## 2026-12-21
+- v1.289.73 重构漫画工坊原稿规格与顶栏浮层分层，把新建作品即可定型的规格从高频编辑顶栏剥离（`services/comic/comicTypes.ts`、`comicBookshelf.ts`、`comicGeometry.ts`、`components/comic/ComicBookSpecModal.tsx`、`ComicBookshelfModal.tsx`、`ComicSettingsPopover.tsx`、`ComicToolbar.tsx`、`ComicInspectorLayersTab.tsx`、`ComicPageStrip.tsx`、`ComicStudio.tsx`、`tests/components/ComicStudio.test.tsx`）：
+  - **新建/编辑作品规格弹窗**：新增 `ComicBookSpecModal` 承载作品级 `ComicBookSpec`（纸张画幅与自定义尺寸、创作模式、色彩模式、可选初始画风串，以及折叠的页边距、横竖格间距、阅读方向、默认框线、页面底色、默认气泡文字方向与对白策略），新建选画幅预设自动联动阅读/文字方向，支持从书架、顶栏面包屑与画布辅助入口随时回改并实时同步当前页。
+  - **顶栏弹层去重与职责归位**：拆分原三栏共用的 `ComicSettingsPopover`——状态胶囊独立打开「生成与模式设置」（保留创作模式、V5 档位、色彩模式、对白策略及折叠的高级生图/AI 整页参数），右上角设置图标独立打开「画布辅助」（仅留 4 项编辑辅助开关与原稿规格跳转）；原 `832×1216` 按钮更名为「分镜模板」并专注模板套用与单页跨页切换；「导出」改为弹层统一收纳 `1×/2×` 倍率、`PNG/WebP` 格式、导出当前页与整话 ZIP。
+  - **字体库归位与快捷新建页**：字体库管理以默认折叠区归位至右侧「嵌字」栏；左侧页条「+ 新建页」新增轻量样式展开菜单（经典四格 / 满框底格 / 空白画布 / 跨页横版），移除原设置中反直觉的新建页默认骨架/画幅下拉。
+
 ## 2026-12-20
 - v1.289.72 精简漫画工坊右栏「画风 / 分镜 / 嵌字」三大主面板，并将低频项收纳进右上角「漫画工坊设置」三栏浮层（`components/comic/ComicSettingsPopover.tsx`、`ComicToolbar.tsx`、`ComicInspector.tsx`、`ComicInspectorStyleTab.tsx`、`ComicInspectorManualPanelTab.tsx`、`ComicInspectorAiPageTab.tsx`、`ComicInspectorLayersTab.tsx`、`ComicInspectorFontLibrary.tsx`、`ComicStudio.tsx`）：
   - **顶栏状态条职责分离**：将原「画幅与模板」按钮拆分为可点击的 `逐格 · V5 High · 全彩` 状态按钮（点击直达设置框「生成」栏）与独立的 `832×1216` 画幅模板按钮。

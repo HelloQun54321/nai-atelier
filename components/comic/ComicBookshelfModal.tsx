@@ -14,6 +14,7 @@ import {
   Layers,
   Pencil,
   Plus,
+  SlidersHorizontal,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -36,6 +37,8 @@ interface ComicBookshelfModalProps {
   onSelectBook: (bookId: string) => void;
   onSelectPage: (bookId: string, pageId: string) => void;
   onCreateBook: (title: string) => void;
+  onOpenCreateBook?: () => void;
+  onOpenBookSpec?: (bookId: string) => void;
   onRenameBook: (bookId: string, nextTitle: string) => void;
   onDeleteBook: (bookId: string) => void;
   onAddPage: (bookId: string) => void;
@@ -117,6 +120,8 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
   onSelectBook,
   onSelectPage,
   onCreateBook,
+  onOpenCreateBook,
+  onOpenBookSpec,
   onRenameBook,
   onDeleteBook,
   onAddPage,
@@ -315,14 +320,14 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
                   type="button"
                   data-appearance="control"
                   data-tone="neutral"
-                  onClick={() => setCreatingBook(open => !open)}
+                  onClick={() => (onOpenCreateBook ? onOpenCreateBook() : setCreatingBook(open => !open))}
                   className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-meta font-semibold text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
                 >
                   <FolderPlus className="h-3 w-3" /> {t('新建作品')}
                 </button>
               </div>
 
-              {creatingBook && (
+              {!onOpenCreateBook && creatingBook && (
                 <div className="mb-2 flex items-center gap-1 rounded-lg border border-indigo-300 bg-white p-1.5 dark:border-indigo-700 dark:bg-gray-900">
                   <input
                     type="text"
@@ -428,6 +433,17 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
                       className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 transition hover:border-gray-300 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
                     >
                       <ImagePlus className="h-3.5 w-3.5 text-gray-500 dark:text-gray-400" /> {t('导入插页')}
+                    </button>
+                  )}
+                  {onOpenBookSpec && (
+                    <button
+                      type="button"
+                      data-appearance="control"
+                      data-tone="neutral"
+                      onClick={() => onOpenBookSpec(selectedBook.id)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 transition hover:border-gray-300 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5 text-gray-500 dark:text-gray-400" /> {t('作品规格')}
                     </button>
                   )}
                   <button

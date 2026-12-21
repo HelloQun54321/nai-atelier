@@ -4,12 +4,12 @@ import {
   BookmarkPlus,
   ChevronDown,
   Download,
-  Grid,
   LayoutGrid,
   LayoutTemplate,
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  Plus,
   Redo2,
   Settings2,
   SlidersHorizontal,
@@ -20,19 +20,17 @@ import { t, useLanguage } from '../../services/i18n';
 import {
   COMIC_LAYOUT_TEMPLATES,
   COMIC_LAYOUT_TEMPLATE_CATEGORIES,
-  COMIC_PAPER_PRESETS,
   type ComicLayoutTemplateCategory,
   type ComicTemplateScope,
 } from '../../services/comic/comicGeometry';
 import type { ComicBook } from '../../services/comic/comicBookshelf';
 import type { ComicCustomTemplate } from '../../services/comic/comicCustomTemplates';
-import type { ComicFontCatalogState } from '../../services/comic/comicFonts';
 import type { ComicStoryboardAiConfig } from '../../services/promptAgent';
 import type {
   ComicAiPagePlan,
   ComicCreationMode,
+  ComicExportFormat,
   ComicPageDraft,
-  ComicReadingDirection,
   ComicStudioPreferences,
   ComicV5ModelId,
 } from '../../services/comic/comicTypes';
@@ -46,10 +44,10 @@ import {
   WorkspaceToolbar,
 } from '../DesignSystem';
 import { ImagePreviewPortal } from '../ImagePreviewPortal';
-import { SETTINGS_BTN_PRIMARY } from '../SettingsUI';
+import { SETTINGS_BTN_NEUTRAL, SETTINGS_BTN_PRIMARY } from '../SettingsUI';
 import { AnchoredToolbarPopover, TOOLBAR_FIELD_CLASS } from '../ToolbarPopover';
 import { ComicPageThumbVisual } from './ComicPageStrip';
-import { ComicSettingsPopover, type ComicSettingsTab } from './ComicSettingsPopover';
+import { ComicCanvasAssistPopover, ComicGenerationPopover } from './ComicSettingsPopover';
 import {
   ComicTemplatePreview,
   getBuiltinTemplatePreviewPanels,
@@ -66,14 +64,17 @@ interface ComicToolbarProps {
   canUndo: boolean;
   canRedo: boolean;
   exporting: boolean;
+  exportingZip?: boolean;
+  zipProgressText?: string;
   pageStripOpen?: boolean;
   inspectorOpen: boolean;
   onTogglePageStrip?: () => void;
   onOpenBookshelf?: () => void;
+  onOpenCreateBook?: () => void;
+  onOpenBookSpec?: () => void;
   onSelectPage?: (bookId: string, pageId: string) => void;
   onChangeTitle: (title: string) => void;
   onSelectPaperPreset: (presetId: string) => void;
-  onSetCustomPaperSize: (width: number, height: number) => void;
   onApplyTemplate: (templateId: string, scope?: ComicTemplateScope) => void;
   customTemplates: ComicCustomTemplate[];
   onSaveCustomTemplate: (label: string) => void;
@@ -83,29 +84,18 @@ interface ComicToolbarProps {
   onRedo: () => void;
   onToggleInspector: () => void;
   onExport: () => void;
+  onExportBookZip?: (book: ComicBook) => void;
   preferences?: ComicStudioPreferences;
   lastGeneratedSeed?: number;
   aiStoryboardConfig?: ComicStoryboardAiConfig | null;
   togglingAiCreativeDirect?: boolean;
   planningAiStoryboard?: boolean;
-  fontCatalog?: ComicFontCatalogState;
-  defaultFontId?: string | null;
-  downloadingFontId?: string | null;
   onUpdatePreferences?: (patch: Partial<ComicStudioPreferences>) => void;
-  onApplyMarginsToPage?: (marginX: number, marginY: number) => void;
-  onApplyGuttersToPage?: (gutterX: number, gutterY: number) => void;
-  onApplyReadingDirection?: (direction: ComicReadingDirection, reorderNow: boolean) => void;
-  onApplyDefaultStyleToPage?: (patch: { borderWidth?: number; borderColor?: string; backgroundColor?: string }) => void;
   onChangeMode?: (mode: ComicCreationMode) => void;
   onUpdateDraft?: (updater: (current: ComicPageDraft) => ComicPageDraft, commit?: boolean) => void;
   onUpdateAiPage?: (updater: (aiPage: ComicAiPagePlan) => ComicAiPagePlan, commit?: boolean) => void;
   onOpenAiConfigModal?: () => void;
   onToggleAiCreativeDirect?: () => void;
-  onDownloadFont?: (id: string) => void;
-  onUploadCustomFont?: (fileOrFiles: File | File[]) => void;
-  onRenameCustomFont?: (id: string, name: string) => void;
-  onSetDefaultFont?: (fontId: string | null) => void;
-  onDeleteFont?: (id: string) => void;
 }
 
 const shortModelLabel = (model: ComicV5ModelId): string => {
@@ -125,14 +115,17 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
   canUndo,
   canRedo,
   exporting,
+  exportingZip = false,
+  zipProgressText,
   pageStripOpen = true,
   inspectorOpen,
   onTogglePageStrip,
   onOpenBookshelf,
+  onOpenCreateBook,
+  onOpenBookSpec,
   onSelectPage,
   onChangeTitle,
   onSelectPaperPreset,
-  onSetCustomPaperSize,
   onApplyTemplate,
   customTemplates,
   onSaveCustomTemplate,
@@ -142,63 +135,32 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
   onRedo,
   onToggleInspector,
   onExport,
+  onExportBookZip,
   preferences,
   lastGeneratedSeed,
   aiStoryboardConfig,
   togglingAiCreativeDirect,
   planningAiStoryboard,
-  fontCatalog,
-  defaultFontId,
-  downloadingFontId,
   onUpdatePreferences,
-  onApplyMarginsToPage,
-  onApplyGuttersToPage,
-  onApplyReadingDirection,
-  onApplyDefaultStyleToPage,
   onChangeMode,
   onUpdateDraft,
   onUpdateAiPage,
   onOpenAiConfigModal,
   onToggleAiCreativeDirect,
-  onDownloadFont,
-  onUploadCustomFont,
-  onRenameCustomFont,
-  onSetDefaultFont,
-  onDeleteFont,
 }) => {
   useLanguage();
-  const [breadcrumbOpen, setBreadcrumbOpen] = useState(false);
-  const [pageMenuOpen, setPageMenuOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<ComicSettingsTab>('layout');
-  const [settingsAnchorTarget, setSettingsAnchorTarget] = useState<'gear' | 'status'>('gear');
-  const [customW, setCustomW] = useState(String(draft.width));
-  const [customH, setCustomH] = useState(String(draft.height));
+  const [activePopover, setActivePopover] = useState<null | 'breadcrumb' | 'generation' | 'templates' | 'export' | 'assist'>(null);
+  const togglePopover = (kind: 'breadcrumb' | 'generation' | 'templates' | 'export' | 'assist') =>
+    setActivePopover(cur => (cur === kind ? null : kind));
   const [newTemplateName, setNewTemplateName] = useState('');
   const [templateCategory, setTemplateCategory] = useState<'all' | ComicLayoutTemplateCategory>('all');
   const [templateScope, setTemplateScope] = useState<ComicTemplateScope>('full');
   const [wideTemplatesOpen, setWideTemplatesOpen] = useState(false);
   const breadcrumbBtnRef = useRef<HTMLButtonElement>(null);
   const pageMenuBtnRef = useRef<HTMLSpanElement>(null);
-  const settingsBtnRef = useRef<HTMLSpanElement>(null);
-  const statusSettingsBtnRef = useRef<HTMLSpanElement>(null);
-  const hasSettingsHandler = Boolean(
-    preferences
-    && onUpdatePreferences
-    && onApplyMarginsToPage
-    && onApplyGuttersToPage
-    && onApplyReadingDirection
-    && onApplyDefaultStyleToPage,
-  );
-  const openSettingsAt = (tab: ComicSettingsTab, target: 'gear' | 'status') => {
-    if (settingsOpen && settingsTab === tab && settingsAnchorTarget === target) {
-      setSettingsOpen(false);
-      return;
-    }
-    setSettingsTab(tab);
-    setSettingsAnchorTarget(target);
-    setSettingsOpen(true);
-  };
+  const generationBtnRef = useRef<HTMLSpanElement>(null);
+  const exportBtnRef = useRef<HTMLSpanElement>(null);
+  const assistBtnRef = useRef<HTMLSpanElement>(null);
   const isSpreadPaper = draft.paperPresetId === 'manga-spread';
   const pages = book?.pages || [];
 
@@ -214,18 +176,6 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [wideTemplatesOpen]);
-
-  useEffect(() => {
-    setCustomW(String(draft.width));
-    setCustomH(String(draft.height));
-  }, [draft.width, draft.height]);
-
-  const applyCustomSize = () => {
-    const w = Math.max(256, Math.min(4096, Math.round(Number(customW) || draft.width)));
-    const h = Math.max(256, Math.min(4096, Math.round(Number(customH) || draft.height)));
-    onSetCustomPaperSize(w, h);
-    setPageMenuOpen(false);
-  };
 
   return (
     <WorkspaceToolbar scrollable={false}>
@@ -247,8 +197,8 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
           type="button"
           aria-label={t('切换页面与作品')}
           aria-haspopup="dialog"
-          aria-expanded={breadcrumbOpen}
-          onClick={() => setBreadcrumbOpen(open => !open)}
+          aria-expanded={activePopover === 'breadcrumb'}
+          onClick={() => togglePopover('breadcrumb')}
           className="flex h-10 min-w-0 items-center gap-1.5 rounded-xl px-2.5 transition-colors hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:hover:bg-gray-800"
         >
           <BookOpen className="h-4 w-4 flex-none text-gray-400" aria-hidden="true" />
@@ -265,15 +215,15 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
           <ChevronDown className="h-3.5 w-3.5 flex-none text-gray-400" aria-hidden="true" />
         </button>
 
-        {hasSettingsHandler && (
-          <span ref={statusSettingsBtnRef} className="hidden flex-none sm:inline-flex">
+        {onUpdateDraft && (
+          <span ref={generationBtnRef} className="hidden flex-none sm:inline-flex">
             <ToolbarButton
               tone="neutral"
               aria-label={t('生成与模式设置')}
               aria-haspopup="dialog"
-              aria-expanded={settingsOpen && settingsTab === 'generation'}
-              onClick={() => openSettingsAt('generation', 'status')}
-              className={`text-xs font-medium ${settingsOpen && settingsTab === 'generation' && settingsAnchorTarget === 'status' ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : ''}`}
+              aria-expanded={activePopover === 'generation'}
+              onClick={() => togglePopover('generation')}
+              className={`text-xs font-medium ${activePopover === 'generation' ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : ''}`}
             >
               <SlidersHorizontal className="h-3.5 w-3.5 text-gray-400" aria-hidden="true" />
               <span className="font-semibold text-gray-700 dark:text-gray-200">
@@ -290,14 +240,14 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
         <span ref={pageMenuBtnRef} className="hidden flex-none sm:inline-flex">
           <ToolbarButton
             tone="neutral"
-            aria-label={t('画幅与模板')}
+            aria-label={t('分镜模板')}
             aria-haspopup="dialog"
-            aria-expanded={pageMenuOpen}
-            onClick={() => setPageMenuOpen(open => !open)}
-            className="text-xs font-medium"
+            aria-expanded={activePopover === 'templates'}
+            onClick={() => togglePopover('templates')}
+            className={`text-xs font-medium ${activePopover === 'templates' ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : ''}`}
           >
             <LayoutTemplate className="h-3.5 w-3.5 text-gray-400" aria-hidden="true" />
-            <span className="tabular-nums text-gray-600 dark:text-gray-300">{draft.width}×{draft.height}</span>
+            <span>{t('分镜模板')}</span>
           </ToolbarButton>
         </span>
       </div>
@@ -311,25 +261,28 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
           <Redo2 />
         </IconButton>
         <ToolbarDivider className="hidden sm:inline-block" />
-        <ToolbarButton
-          tone="neutral"
-          disabled={exporting}
-          onClick={onExport}
-          aria-label={t('导出 PNG')}
-          className="px-2.5 sm:px-3"
-        >
-          {exporting ? <InlineSpinner /> : <Download />}
-          <span className="hidden sm:inline">{exporting ? t('导出中…') : t('导出')}</span>
-        </ToolbarButton>
-        {hasSettingsHandler && (
-          <span ref={settingsBtnRef} className="inline-flex flex-none">
+        <span ref={exportBtnRef} className="inline-flex flex-none">
+          <ToolbarButton
+            tone="neutral"
+            aria-label={t('导出')}
+            aria-haspopup="dialog"
+            aria-expanded={activePopover === 'export'}
+            onClick={() => togglePopover('export')}
+            className={`px-2.5 sm:px-3 ${activePopover === 'export' ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : ''}`}
+          >
+            {exporting ? <InlineSpinner /> : <Download />}
+            <span className="hidden sm:inline">{exporting ? t('导出中…') : t('导出')}</span>
+          </ToolbarButton>
+        </span>
+        {preferences && onUpdatePreferences && (
+          <span ref={assistBtnRef} className="inline-flex flex-none">
             <IconButton
               tone="ghost"
-              label={t('漫画工坊设置')}
+              label={t('画布辅助')}
               aria-haspopup="dialog"
-              aria-expanded={settingsOpen && settingsAnchorTarget === 'gear'}
-              onClick={() => openSettingsAt('layout', 'gear')}
-              className={settingsOpen ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : ''}
+              aria-expanded={activePopover === 'assist'}
+              onClick={() => togglePopover('assist')}
+              className={activePopover === 'assist' ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : ''}
             >
               <Settings2 />
             </IconButton>
@@ -348,47 +301,116 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
         </span>
       </div>
 
-      {/* 右上角漫画工坊低频设置弹层 */}
-      {settingsOpen && preferences && onUpdatePreferences && onApplyMarginsToPage && onApplyGuttersToPage && onApplyReadingDirection && onApplyDefaultStyleToPage && (
-        <ComicSettingsPopover
-          anchorRef={settingsAnchorTarget === 'status' ? statusSettingsBtnRef : settingsBtnRef}
-          initialTab={settingsTab}
+      {activePopover === 'generation' && onUpdateDraft && (
+        <ComicGenerationPopover
+          anchorRef={generationBtnRef}
           draft={draft}
-          preferences={preferences}
           lastGeneratedSeed={lastGeneratedSeed}
           aiStoryboardConfig={aiStoryboardConfig}
           togglingAiCreativeDirect={togglingAiCreativeDirect}
           planningAiStoryboard={planningAiStoryboard}
-          fontCatalog={fontCatalog}
-          defaultFontId={defaultFontId}
-          downloadingFontId={downloadingFontId}
-          onUpdatePreferences={onUpdatePreferences}
-          onApplyMarginsToPage={onApplyMarginsToPage}
-          onApplyGuttersToPage={onApplyGuttersToPage}
-          onApplyReadingDirection={onApplyReadingDirection}
-          onApplyDefaultStyleToPage={onApplyDefaultStyleToPage}
           onChangeMode={onChangeMode}
           onUpdateDraft={onUpdateDraft}
           onUpdateAiPage={onUpdateAiPage}
           onOpenAiConfigModal={onOpenAiConfigModal}
           onToggleAiCreativeDirect={onToggleAiCreativeDirect}
-          onDownloadFont={onDownloadFont}
-          onUploadCustomFont={onUploadCustomFont}
-          onRenameCustomFont={onRenameCustomFont}
-          onSetDefaultFont={onSetDefaultFont}
-          onDeleteFont={onDeleteFont}
-          onClose={() => setSettingsOpen(false)}
+          onClose={() => setActivePopover(null)}
+        />
+      )}
+
+      {activePopover === 'export' && (
+        <AnchoredToolbarPopover
+          title={t('导出')}
+          anchorRef={exportBtnRef}
+          allowMobile
+          width={280}
+          onClose={() => setActivePopover(null)}
+        >
+          <div className="space-y-3 text-xs">
+            {preferences && onUpdatePreferences && (
+              <>
+                <div className="space-y-1">
+                  <span className="block text-micro font-medium text-gray-600 dark:text-gray-300">{t('导出倍率')}</span>
+                  <SegmentedControl<'1' | '2'>
+                    mode="buttons"
+                    size="sm"
+                    ariaLabel={t('导出倍率')}
+                    value={String(preferences.exportScale) as '1' | '2'}
+                    onChange={v => onUpdatePreferences({ exportScale: v === '2' ? 2 : 1 })}
+                    className="w-full [&>button]:min-w-0 [&>button]:flex-1 [&>button]:px-1.5"
+                    options={[
+                      { value: '1', label: '1×' },
+                      { value: '2', label: '2×' },
+                    ]}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <span className="block text-micro font-medium text-gray-600 dark:text-gray-300">{t('导出格式')}</span>
+                  <SegmentedControl<ComicExportFormat>
+                    mode="buttons"
+                    size="sm"
+                    ariaLabel={t('导出格式')}
+                    value={preferences.exportFormat}
+                    onChange={format => onUpdatePreferences({ exportFormat: format })}
+                    className="w-full [&>button]:min-w-0 [&>button]:flex-1 [&>button]:px-1.5"
+                    options={[
+                      { value: 'png', label: 'PNG' },
+                      { value: 'webp', label: 'WebP' },
+                    ]}
+                  />
+                </div>
+              </>
+            )}
+            <button
+              type="button"
+              data-appearance="control"
+              data-tone="primary"
+              disabled={exporting}
+              onClick={() => {
+                onExport();
+                setActivePopover(null);
+              }}
+              className={`${SETTINGS_BTN_PRIMARY} w-full`}
+            >
+              {exporting ? t('导出中…') : t('导出当前页')}
+            </button>
+            {book && onExportBookZip && (
+              <button
+                type="button"
+                data-appearance="control"
+                data-tone="neutral"
+                disabled={exportingZip}
+                onClick={() => {
+                  onExportBookZip(book);
+                  setActivePopover(null);
+                }}
+                className={`${SETTINGS_BTN_NEUTRAL} w-full`}
+              >
+                {exportingZip && zipProgressText ? zipProgressText : t('整话打包 ZIP')}
+              </button>
+            )}
+          </div>
+        </AnchoredToolbarPopover>
+      )}
+
+      {activePopover === 'assist' && preferences && onUpdatePreferences && (
+        <ComicCanvasAssistPopover
+          anchorRef={assistBtnRef}
+          preferences={preferences}
+          onUpdatePreferences={onUpdatePreferences}
+          onOpenBookSpec={onOpenBookSpec}
+          onClose={() => setActivePopover(null)}
         />
       )}
 
       {/* 面包屑弹层：页标题 + 页面列表 + 打开书架 */}
-      {breadcrumbOpen && (
+      {activePopover === 'breadcrumb' && (
         <AnchoredToolbarPopover
           title={t('页面与作品')}
           anchorRef={breadcrumbBtnRef}
           allowMobile
           width={360}
-          onClose={() => setBreadcrumbOpen(false)}
+          onClose={() => setActivePopover(null)}
         >
           <div className="space-y-3">
             <input
@@ -411,7 +433,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                       type="button"
                       onClick={() => {
                         onSelectPage?.(book.id, page.id);
-                        setBreadcrumbOpen(false);
+                        setActivePopover(null);
                       }}
                       className={`flex w-24 flex-none flex-col rounded-xl border p-1.5 text-left transition-colors md:w-auto ${isActive ? 'border-indigo-300 bg-indigo-50/60 ring-2 ring-indigo-500/15 dark:border-indigo-700 dark:bg-indigo-950/30' : 'border-gray-200 hover:border-gray-300 dark:border-gray-800 dark:hover:border-gray-700'}`}
                     >
@@ -435,11 +457,42 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
               </div>
             )}
 
+            {(onOpenBookSpec || onOpenCreateBook) && (
+              <div className="grid grid-cols-2 gap-1.5">
+                {onOpenBookSpec && (
+                  <ToolbarButton
+                    tone="neutral"
+                    onClick={() => {
+                      setActivePopover(null);
+                      onOpenBookSpec();
+                    }}
+                    className="w-full"
+                  >
+                    <SlidersHorizontal />
+                    <span>{t('作品规格')}</span>
+                  </ToolbarButton>
+                )}
+                {onOpenCreateBook && (
+                  <ToolbarButton
+                    tone="neutral"
+                    onClick={() => {
+                      setActivePopover(null);
+                      onOpenCreateBook();
+                    }}
+                    className="w-full"
+                  >
+                    <Plus />
+                    <span>{t('新建作品')}</span>
+                  </ToolbarButton>
+                )}
+              </div>
+            )}
+
             {onOpenBookshelf && (
               <ToolbarButton
                 tone="neutral"
                 onClick={() => {
-                  setBreadcrumbOpen(false);
+                  setActivePopover(null);
                   onOpenBookshelf();
                 }}
                 className="w-full"
@@ -452,71 +505,16 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
         </AnchoredToolbarPopover>
       )}
 
-      {/* 页面设定 + 画幅 + 分镜模板一体化浮层 */}
-      {pageMenuOpen && (
+      {/* 分镜模板弹层 */}
+      {activePopover === 'templates' && (
         <AnchoredToolbarPopover
-          title={t('页面规格与分镜模板')}
+          title={t('分镜模板')}
           anchorRef={pageMenuBtnRef}
-          onClose={() => setPageMenuOpen(false)}
+          onClose={() => setActivePopover(null)}
           width={416}
         >
           <div className="space-y-3 p-1 text-xs">
             <div>
-              <div className="mb-1.5 flex items-center gap-1.5 font-bold text-gray-700 dark:text-gray-200">
-                <Grid className="h-3.5 w-3.5 text-indigo-500" />
-                {t('纸张画幅')}
-              </div>
-              <div className="grid grid-cols-2 gap-1.5">
-                {COMIC_PAPER_PRESETS.map(preset => {
-                  const active = draft.paperPresetId === preset.id;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => { onSelectPaperPreset(preset.id); setPageMenuOpen(false); }}
-                      className={`rounded-lg border px-2.5 py-1.5 text-left transition-colors ${active ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700'}`}
-                    >
-                      <div className="font-semibold">{t(preset.label)}</div>
-                      <div className="text-meta tabular-nums text-gray-500 dark:text-gray-400">{preset.width} × {preset.height}</div>
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="mt-2 flex items-center gap-1.5 rounded-xl border border-gray-200/80 bg-gray-50/70 p-1.5 dark:border-gray-700 dark:bg-gray-800/60">
-                <input
-                  type="number"
-                  aria-label={t('自定义画幅宽度')}
-                  min={256}
-                  max={4096}
-                  step={64}
-                  value={customW}
-                  onChange={e => setCustomW(e.target.value)}
-                  className="w-20 rounded-lg border border-gray-200 bg-white px-1.5 py-1 text-xs tabular-nums text-gray-800 outline-none focus:border-indigo-500 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
-                />
-                <span className="text-gray-400">×</span>
-                <input
-                  type="number"
-                  aria-label={t('自定义画幅高度')}
-                  min={256}
-                  max={4096}
-                  step={64}
-                  value={customH}
-                  onChange={e => setCustomH(e.target.value)}
-                  className="w-20 rounded-lg border border-gray-200 bg-white px-1.5 py-1 text-xs tabular-nums text-gray-800 outline-none focus:border-indigo-500 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
-                />
-                <button
-                  data-appearance="control"
-                  data-tone="primary"
-                  type="button"
-                  onClick={applyCustomSize}
-                  className={`${SETTINGS_BTN_PRIMARY} ml-auto h-7! min-h-7! px-2.5! text-meta`}
-                >
-                  {t('应用')}
-                </button>
-              </div>
-            </div>
-
-            <div className="border-t border-gray-200 pt-2.5 dark:border-gray-800">
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 font-bold text-gray-700 dark:text-gray-200">
                   <LayoutTemplate className="h-3.5 w-3.5 text-indigo-500" />
@@ -525,7 +523,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setPageMenuOpen(false);
+                    setActivePopover(null);
                     setWideTemplatesOpen(true);
                   }}
                   className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-meta font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
@@ -614,7 +612,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                         <ComicTemplatePreview panels={toPreviewPanelsFromCustom(tpl.panels)} className="h-9 w-auto" />
                         <button
                           type="button"
-                          onClick={() => { onApplyCustomTemplate(tpl.id, templateScope); setPageMenuOpen(false); }}
+                          onClick={() => { onApplyCustomTemplate(tpl.id, templateScope); setActivePopover(null); }}
                           className="flex min-w-0 flex-1 flex-col text-left"
                         >
                           <span className="truncate font-semibold text-gray-800 dark:text-gray-100">{tpl.label}</span>
@@ -640,7 +638,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                         key={tpl.id}
                         type="button"
                         title={t(tpl.description)}
-                        onClick={() => { onApplyTemplate(tpl.id, templateScope); setPageMenuOpen(false); }}
+                        onClick={() => { onApplyTemplate(tpl.id, templateScope); setActivePopover(null); }}
                         className="flex flex-col items-center gap-1 rounded-lg border border-gray-200/80 bg-white p-1.5 text-center transition-colors hover:border-indigo-300 hover:bg-indigo-50/50 dark:border-gray-700 dark:bg-gray-800 dark:hover:border-indigo-700 dark:hover:bg-indigo-950/30"
                       >
                         <ComicTemplatePreview panels={getBuiltinTemplatePreviewPanels(tpl)} className="h-14 w-auto" />
@@ -649,6 +647,35 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                       </button>
                     ))}
                 </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 border-t border-gray-200 pt-2.5 dark:border-gray-800">
+              <span className="tabular-nums text-gray-400">{draft.width}×{draft.height}</span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  data-appearance="control"
+                  data-tone="neutral"
+                  onClick={() => onSelectPaperPreset(isSpreadPaper ? 'manga-portrait' : 'manga-spread')}
+                  className={`${SETTINGS_BTN_NEUTRAL} h-7! min-h-7! px-2.5! text-meta`}
+                >
+                  {isSpreadPaper ? t('切回竖页') : t('切为跨页')}
+                </button>
+                {onOpenBookSpec && (
+                  <button
+                    type="button"
+                    data-appearance="control"
+                    data-tone="neutral"
+                    onClick={() => {
+                      setActivePopover(null);
+                      onOpenBookSpec();
+                    }}
+                    className={`${SETTINGS_BTN_NEUTRAL} h-7! min-h-7! px-2.5! text-meta`}
+                  >
+                    {t('规格')}
+                  </button>
+                )}
               </div>
             </div>
           </div>

@@ -16,7 +16,9 @@ import {
 import type {
   ComicAiGuidePanel,
   ComicAiPagePlan,
+  ComicBookSpec,
   ComicLayerState,
+  ComicNewPageLayout,
   ComicPageDraft,
   ComicPanel,
   ComicPaperPreset,
@@ -362,6 +364,93 @@ export const createInitialComicDraft = (
     ucPresetId: 'light',
     panels,
     aiPage: createInitialAiPagePlan(preset.width, preset.height, gutterPx),
+    strokes: [],
+    bubbles: [],
+    texts: [],
+    stickers: [],
+    layers: createDefaultLayers(),
+    snapEnabled: true,
+    updatedAt: Date.now(),
+  };
+};
+
+/** 依据作品原稿规格构建标准初始化漫画页（用于新建作品首页与作品内新建页）。 */
+export const createComicDraftFromSpec = (
+  spec: ComicBookSpec,
+  options: {
+    title?: string;
+    layout?: ComicNewPageLayout;
+    templateId?: string;
+    paperPresetIdOverride?: string;
+  } = {},
+): ComicPageDraft => {
+  const overridePreset = options.paperPresetIdOverride
+    ? COMIC_PAPER_PRESETS.find(p => p.id === options.paperPresetIdOverride)
+    : undefined;
+  const paperPresetId = overridePreset?.id || spec.paperPresetId || 'manga-portrait';
+  const width = Math.max(256, Math.min(4096, Math.round(overridePreset?.width || spec.width || 832)));
+  const height = Math.max(256, Math.min(4096, Math.round(overridePreset?.height || spec.height || 1216)));
+  const marginX = spec.marginX;
+  const marginY = spec.marginLinked ? spec.marginX : spec.marginY;
+  const gutterX = spec.gutterX;
+  const gutterY = spec.gutterLinked ? spec.gutterX : spec.gutterY;
+  const gutterPx = Math.round((gutterX + gutterY) / 2);
+  const templateId = options.templateId || 'classic-4-121';
+  const layout = options.layout || 'classic-4-121';
+
+  let panels: ComicPanel[];
+  if (layout === 'blank') {
+    panels = [];
+  } else if (layout === 'single-frame') {
+    panels = [createSingleFramePanel(marginX, marginY, { borderWidth: spec.borderWidth, borderColor: spec.borderColor })];
+  } else {
+    panels = buildTemplatePanelsForScope(templateId, width, height, gutterPx, 'full', {
+      marginX,
+      marginY,
+      gutterX,
+      gutterY,
+      readingDirection: spec.readingDirection,
+      borderWidth: spec.borderWidth,
+      borderColor: spec.borderColor,
+    });
+  }
+
+  const aiPage = createInitialAiPagePlan(width, height, gutterPx);
+  if (spec.backgroundColor.toLowerCase() === '#0f172a') {
+    aiPage.gutterStyle = 'black-flashback';
+  }
+
+  return {
+    version: 1,
+    id: createUuid(),
+    title: options.title || '未命名漫画页',
+    paperPresetId,
+    width,
+    height,
+    backgroundColor: spec.backgroundColor,
+    gutterPx,
+    gutterX,
+    gutterY,
+    marginX,
+    marginY,
+    readingDirection: spec.readingDirection,
+    creationMode: spec.creationMode,
+    dialogueMode: spec.dialogueMode,
+    colorMode: spec.colorMode,
+    v5Model: 'nai-diffusion-5-full',
+    ...(spec.styleChainId ? { styleChainId: spec.styleChainId } : {}),
+    globalBasePrompt: spec.globalBasePrompt || '',
+    globalNegativePrompt: spec.globalNegativePrompt || '',
+    steps: 23,
+    scale: 5,
+    sampler: 'k_euler_ancestral',
+    noiseSchedule: 'karras',
+    cfgRescale: 0,
+    variety: false,
+    qualityPresetId: 'standard',
+    ucPresetId: 'light',
+    panels,
+    aiPage,
     strokes: [],
     bubbles: [],
     texts: [],

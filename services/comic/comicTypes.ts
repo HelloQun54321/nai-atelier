@@ -19,6 +19,36 @@ export type ComicExportFormat = 'png' | 'webp';
 
 export type ComicNewPageLayout = 'single-frame' | 'classic-4-121' | 'blank';
 
+/** 单部漫画作品的原稿规格（新建作品时确定，后续可在作品规格中调整并沿用到新建页）。 */
+export interface ComicBookSpec {
+  paperPresetId: string;
+  width: number;
+  height: number;
+  creationMode: ComicCreationMode;
+  colorMode: ComicColorMode;
+  dialogueMode: ComicDialogueMode;
+  readingDirection: ComicReadingDirection;
+  marginX: number;
+  marginY: number;
+  marginLinked: boolean;
+  gutterX: number;
+  gutterY: number;
+  gutterLinked: boolean;
+  borderWidth: number;
+  borderColor: string;
+  backgroundColor: string;
+  defaultBubbleWritingMode: 'horizontal' | 'vertical';
+  styleChainId?: string;
+  globalBasePrompt?: string;
+  globalNegativePrompt?: string;
+}
+
+/** 快捷新建单页时的可选覆盖项。 */
+export interface ComicNewPageOptions {
+  layout?: ComicNewPageLayout;
+  paperPresetId?: string;
+}
+
 export interface ComicStudioPreferences {
   /** 页边距（归一化 0..0.2，默认 0.04）。 */
   defaultMarginX: number;
