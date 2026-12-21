@@ -1,4 +1,5 @@
 ## 2026-12-21
+- v1.289.91 对齐漫画画风页「高级生图参数」与实验室生图参数面板（`components/comic/ComicInspectorStyleTab.tsx`、`ComicInspector.tsx`、`ComicStudio.tsx`）：按图一顺序重排为质量预设｜负面预设 → 采样器｜噪声调度 → 生成步数｜种子（含强制置空）→ 引导控制 + Variety+ → CFG Scale｜CFG Rescale，窄右栏保持两列与分隔线；移除种子下方的「锁上次 Seed」按钮。
 - v1.289.90 修正漫画高级参数区的分组（`components/comic/ComicInspectorStyleTab.tsx`、`tests/components/ComicStudio.test.tsx`）：「引导控制」整组保持一体，标题与 Variety+（多样性）同行，CFG Scale / CFG Rescale 紧接其下；生成步数与种子分别独占整行（种子行含强制置空开关与输入），不再拆开引导控制组。
 - v1.289.89 修正漫画「高级生图参数」位置并接入实验室同款「强制置空」（`App.tsx`、`components/comic/ComicStudio.tsx`、`ComicInspector.tsx`、`ComicInspectorStyleTab.tsx`、`tests/components/ComicStudio.test.tsx`）：
   - 参数区作为「负面词」下方的普通可折叠区块，默认折叠、向下展开，不再固定依附在底部；窄右栏保持同高对齐：生成步数 ｜ Variety+（多样性）对换到原种子位置并与左侧输入控件同顶底；种子回到引导控制右侧并与标题同基线。

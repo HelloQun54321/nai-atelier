@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Lock } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { ToolbarButton } from '../DesignSystem';
 import {
   SETTINGS_INPUT_CLASS,
@@ -29,7 +29,6 @@ import {
 interface ComicInspectorStyleTabProps {
   draft: ComicPageDraft;
   chains: PromptChain[];
-  lastGeneratedSeed?: number;
   forceEmptySeed?: boolean;
   onForceEmptySeedChange?: (enabled: boolean) => void;
   notify?: (message: string, type?: 'success' | 'error') => void;
@@ -42,7 +41,6 @@ interface ComicInspectorStyleTabProps {
 export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
   draft,
   chains,
-  lastGeneratedSeed,
   forceEmptySeed = false,
   onForceEmptySeedChange,
   notify,
@@ -172,6 +170,7 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
                 <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('质量预设')}</span>
                 <SettingsSelect
                   containerClassName="w-full"
+                  className="whitespace-nowrap"
                   aria-label={t('质量预设')}
                   value={qualityPresetValue}
                   onChange={e => onUpdateDraft(cur => ({ ...cur, qualityPresetId: e.target.value }), true)}
@@ -185,6 +184,7 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
                 <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('负面预设')}</span>
                 <SettingsSelect
                   containerClassName="w-full"
+                  className="whitespace-nowrap"
                   aria-label={t('负面预设')}
                   disabled={isMedium}
                   value={ucPresetValue}
@@ -202,6 +202,7 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
                 <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('采样器')}</span>
                 <SettingsSelect
                   containerClassName="w-full"
+                  className="whitespace-nowrap"
                   aria-label={t('采样器')}
                   disabled={isMedium}
                   value={isMedium ? 'k_euler_ancestral' : draft.sampler}
@@ -218,6 +219,7 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
                 <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('噪声调度')}</span>
                 <SettingsSelect
                   containerClassName="w-full"
+                  className="whitespace-nowrap"
                   aria-label={t('噪声调度')}
                   value={draft.noiseSchedule}
                   onChange={e => onUpdateDraft(cur => ({ ...cur, noiseSchedule: e.target.value as ComicPageDraft['noiseSchedule'] }), true)}
@@ -230,31 +232,29 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
               </label>
             </div>
 
-            <label className="block min-w-0">
-              <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>
-                {t('生成步数')}
-                {isMedium && <span className="ml-1.5 font-normal text-gray-400">{t('Medium 固定此设置')}</span>}
-              </span>
-              <input
-                type="number"
-                aria-label={t('生成步数')}
-                min={10}
-                max={28}
-                disabled={isMedium}
-                value={isMedium ? 14 : draft.steps}
-                onChange={e => onUpdateDraft(cur => ({
-                  ...cur,
-                  steps: Math.max(10, Math.min(28, Math.floor(Number(e.target.value) || 10))),
-                }), false)}
-                onBlur={() => onUpdateDraft(cur => cur, true)}
-                className={`${SETTINGS_INPUT_CLASS} w-full min-w-0 font-mono`}
-              />
-            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block min-w-0">
+                <span className={`mb-1 flex min-h-6 items-center ${COMIC_FIELD_LABEL_CLASS}`}>{t('生成步数')}</span>
+                <input
+                  type="number"
+                  aria-label={t('生成步数')}
+                  min={10}
+                  max={28}
+                  disabled={isMedium}
+                  value={isMedium ? 14 : draft.steps}
+                  onChange={e => onUpdateDraft(cur => ({
+                    ...cur,
+                    steps: Math.max(10, Math.min(28, Math.floor(Number(e.target.value) || 10))),
+                  }), false)}
+                  onBlur={() => onUpdateDraft(cur => cur, true)}
+                  className={`${SETTINGS_INPUT_CLASS} w-full min-w-0 font-mono`}
+                />
+                {isMedium && <span className="mt-1 block text-micro font-normal text-gray-400">{t('Medium 固定此设置')}</span>}
+              </label>
 
-            <div className="space-y-2">
               <div className="min-w-0">
-                <div className="mb-1 flex h-4 items-center justify-between gap-1">
-                  <span className={`flex h-4 items-center ${COMIC_FIELD_LABEL_CLASS}`}>{t('种子')}</span>
+                <div className="mb-1 flex min-h-6 items-center justify-between gap-1">
+                  <span className={`flex items-center ${COMIC_FIELD_LABEL_CLASS}`}>{t('种子')}</span>
                   <button
                     type="button"
                     role="switch"
@@ -290,42 +290,28 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
                   className={`${SETTINGS_INPUT_CLASS} w-full min-w-0 font-mono`}
                 />
               </div>
+            </div>
 
-              {lastGeneratedSeed !== undefined && (
+            <div className="space-y-2 border-t border-gray-200/70 pt-2.5 dark:border-gray-800/70">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="flex-none text-xs font-semibold text-gray-600 dark:text-gray-300">{t('引导控制')}</h4>
                 <button
                   type="button"
-                  data-appearance="control"
-                  data-tone="neutral"
-                  data-active="true"
-                  disabled={forceEmptySeed}
-                  onClick={() => onUpdateDraft(cur => ({ ...cur, seed: lastGeneratedSeed }), true)}
-                  className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-1.5 py-1 text-micro font-semibold text-indigo-700 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
+                  role="switch"
+                  aria-checked={draft.variety === true}
+                  aria-label={t('Variety+（多样性）')}
+                  onClick={() => onUpdateDraft(cur => ({ ...cur, variety: !cur.variety }), true)}
+                  title={t('Variety+（多样性）')}
+                  className="appearance-group flex min-h-9 min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-left transition hover:border-indigo-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:border-gray-700 dark:bg-gray-900 dark:hover:border-indigo-700 max-w-[18rem]"
                 >
-                  <Lock className="h-3 w-3" />
-                  <span>{t('锁上次 Seed')} ({lastGeneratedSeed})</span>
+                  <span className="truncate text-xs font-medium text-gray-700 dark:text-gray-200">{t('Variety+（多样性）')}</span>
+                  <span aria-hidden="true" className={`relative h-5 w-9 flex-none rounded-full transition-colors ${draft.variety ? 'bg-indigo-500' : 'bg-gray-300 dark:bg-gray-700'}`}>
+                    <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${draft.variety ? 'translate-x-4' : ''}`} />
+                  </span>
                 </button>
-              )}
+              </div>
 
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <h4 className="flex-none text-xs font-semibold text-gray-600 dark:text-gray-300">{t('引导控制')}</h4>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={draft.variety === true}
-                    aria-label={t('Variety+（多样性）')}
-                    onClick={() => onUpdateDraft(cur => ({ ...cur, variety: !cur.variety }), true)}
-                    title={t('Variety+（多样性）')}
-                    className="appearance-group flex min-h-9 min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-left transition hover:border-indigo-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:border-gray-700 dark:bg-gray-900 dark:hover:border-indigo-700"
-                  >
-                    <span className="truncate text-xs font-medium text-gray-700 dark:text-gray-200">{t('Variety+（多样性）')}</span>
-                    <span aria-hidden="true" className={`relative h-5 w-9 flex-none rounded-full transition-colors ${draft.variety ? 'bg-indigo-500' : 'bg-gray-300 dark:bg-gray-700'}`}>
-                      <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${draft.variety ? 'translate-x-4' : ''}`} />
-                    </span>
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 <div className="min-w-0">
                   <div className="mb-1 flex items-center justify-between gap-1">
                     <label className="block text-xs font-medium text-gray-500 dark:text-gray-400" htmlFor="comic-cfg-scale-number">CFG Scale</label>
@@ -382,7 +368,6 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
                     className="w-full cursor-pointer accent-indigo-600 disabled:cursor-not-allowed disabled:opacity-40"
                   />
                 </div>
-              </div>
               </div>
             </div>
           </div>

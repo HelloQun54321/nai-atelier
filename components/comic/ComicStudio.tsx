@@ -468,7 +468,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const [generatingPanelId, setGeneratingPanelId] = useState<string | null>(null);
   const [batchGeneratingManual, setBatchGeneratingManual] = useState(false);
   const [batchProgressText, setBatchProgressText] = useState('');
-  const [lastGeneratedSeed, setLastGeneratedSeed] = useState<number | undefined>(undefined);
   const [planningAiStoryboard, setPlanningAiStoryboard] = useState(false);
   const [aiStoryboardConfig, setAiStoryboardConfig] = useState<ComicStoryboardAiConfig | null>(null);
   const [aiConfigModalOpen, setAiConfigModalOpen] = useState(false);
@@ -3234,7 +3233,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         activeSessionRef.current = null;
 
         const saved = session.lastSavedItem;
-        if (saved?.params?.seed !== undefined) setLastGeneratedSeed(saved.params.seed);
         if (!result.success || !saved?.imageUrl) {
           if (result.outcome === 'cancelled' || aiCancelRequestedRef.current) {
             if (completedCount > 0 && aiZonePlan.zones.length === 2) {
@@ -3541,7 +3539,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       const result = await settle;
       unsubApproval();
       const saved = session.lastSavedItem;
-      if (saved?.params?.seed !== undefined) setLastGeneratedSeed(saved.params.seed);
       if (result.success && saved?.imageUrl) {
         setComparingOriginalAiImage(false);
         handleUpdateAiPage(cur => ({
@@ -3692,7 +3689,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       const result = await settle;
       unsubApproval();
       const saved = session.lastSavedItem;
-      if (saved?.params?.seed !== undefined) setLastGeneratedSeed(saved.params.seed);
       const bounds = getPanelBoundingBox(panel.points, draft.width, draft.height);
       if (result.success && saved?.imageUrl) {
         handleUpdatePanel(panelId, current => ({
@@ -3859,7 +3855,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         unsubApproval();
         activeSessionRef.current = null;
         const saved = session.lastSavedItem;
-        if (saved?.params?.seed !== undefined) setLastGeneratedSeed(saved.params.seed);
 
         if (result.success && saved?.imageUrl) {
           const bounds = getPanelBoundingBox(panel.points, draft.width, draft.height);
@@ -5640,7 +5635,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                   generatingPanelId={generatingPanelId}
                   batchGeneratingManual={batchGeneratingManual}
                   batchProgressText={batchProgressText}
-                  lastGeneratedSeed={lastGeneratedSeed}
                   forceEmptySeed={forceEmptySeed}
                   onForceEmptySeedChange={onForceEmptySeedChange}
                   planningAiStoryboard={planningAiStoryboard}
