@@ -8,6 +8,7 @@ import {
   hitTestPanel,
   pointInPolygon,
   rectToPolygon,
+  resolvePanelEdgeResizeCursor,
   rotatePointAround,
 } from '../../services/comic/comicGeometry';
 import { resolveDraftGutters, resolveDraftMargins } from '../../services/comic/comicPreferences';
@@ -3325,6 +3326,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                       {gpPoly.map((vertex, idx) => {
                         const next = gpPoly[(idx + 1) % gpPoly.length];
                         const mid = { x: (vertex.x + next.x) / 2, y: (vertex.y + next.y) / 2 };
+                        const edgeCursor = resolvePanelEdgeResizeCursor(vertex, next, pageW / pageH);
                         return (
                           <button
                             key={`gp-edge-${idx}`}
@@ -3344,7 +3346,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                               });
                             }}
                             style={{ left: `${mid.x * 100}%`, top: `${mid.y * 100}%` }}
-                            className="group pointer-events-auto absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 cursor-move items-center justify-center bg-transparent"
+                            className={`group pointer-events-auto absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center bg-transparent ${edgeCursor}`}
                           >
                             <span className={`h-2 w-2 rounded-[2px] border ${accentBorder} bg-white transition group-hover:scale-125`} />
                           </button>
@@ -3529,12 +3531,13 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
 
                   {selectedPanel.points.map((vertex, idx) => {
                     const next = selectedPanel.points[(idx + 1) % selectedPanel.points.length];
-                    const rotatedMid = rotatePointAround(
-                      { x: (vertex.x + next.x) / 2, y: (vertex.y + next.y) / 2 },
-                      center,
-                      selectedPanel.rotation,
-                      aspect,
-                    );
+                    const rotatedVertex = rotatePointAround(vertex, center, selectedPanel.rotation, aspect);
+                    const rotatedNext = rotatePointAround(next, center, selectedPanel.rotation, aspect);
+                    const rotatedMid = {
+                      x: (rotatedVertex.x + rotatedNext.x) / 2,
+                      y: (rotatedVertex.y + rotatedNext.y) / 2,
+                    };
+                    const edgeCursor = resolvePanelEdgeResizeCursor(rotatedVertex, rotatedNext, aspect);
                     return (
                       <button
                         key={`edge-${idx}`}
@@ -3564,7 +3567,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                           });
                         }}
                         style={{ left: `${rotatedMid.x * 100}%`, top: `${rotatedMid.y * 100}%` }}
-                        className="group pointer-events-auto absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 cursor-move items-center justify-center bg-transparent"
+                        className={`group pointer-events-auto absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center bg-transparent ${edgeCursor}`}
                       >
                         <span className="h-2 w-2 rounded-[2px] border border-indigo-500 bg-white transition group-hover:scale-125" />
                       </button>

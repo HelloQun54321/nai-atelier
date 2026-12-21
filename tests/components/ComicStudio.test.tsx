@@ -1003,6 +1003,11 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
     fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
     expect(screen.queryByRole('button', { name: '旋转分镜格' })).toBeNull();
+    // 选中分镜的四条边把手按方向显示缩放光标：上下边 ↑↓，左右边 ←→，不再一律十字移动
+    expect(screen.getByRole('button', { name: '拖动第 1 条边调大小' }).className).toContain('cursor-ns-resize');
+    expect(screen.getByRole('button', { name: '拖动第 2 条边调大小' }).className).toContain('cursor-ew-resize');
+    expect(screen.getByRole('button', { name: '拖动第 3 条边调大小' }).className).toContain('cursor-ns-resize');
+    expect(screen.getByRole('button', { name: '拖动第 4 条边调大小' }).className).toContain('cursor-ew-resize');
 
     fireEvent.click(screen.getByRole('button', { name: '切分画格' }));
     expect(screen.getByRole('button', { name: '正交直切' }).getAttribute('aria-pressed')).toBe('true');

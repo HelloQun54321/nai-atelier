@@ -12,6 +12,7 @@ import {
   matchFreeOpusResolution,
   polygonArea,
   rectToPolygon,
+  resolvePanelEdgeResizeCursor,
   slicePolygonByLine,
   snapComicPoint,
   syncDefaultComicPageTitles,
@@ -1667,5 +1668,19 @@ describe('comicAssets & custom bubble/transparent image layers', () => {
     expect(synced.map(page => page.title)).toEqual(['第 1 页', '封面', '第 3 页']);
     expect(synced[1]).toBe(pages[1]);
     expect(syncDefaultComicPageTitles(synced)).toBe(synced);
+  });
+
+  it('resolves resize cursors for panel edges by their screen direction', () => {
+    // 水平边上下缩放（↑↓），垂直边左右缩放（←→）
+    expect(resolvePanelEdgeResizeCursor({ x: 0, y: 0 }, { x: 1, y: 0 })).toBe('cursor-ns-resize');
+    expect(resolvePanelEdgeResizeCursor({ x: 1, y: 0 }, { x: 1, y: 1 })).toBe('cursor-ew-resize');
+    // 斜边按法线方向取斜向光标
+    expect(resolvePanelEdgeResizeCursor({ x: 0, y: 0 }, { x: 1, y: 1 })).toBe('cursor-nesw-resize');
+    expect(resolvePanelEdgeResizeCursor({ x: 0, y: 0 }, { x: 1, y: -1 })).toBe('cursor-nwse-resize');
+    // 非正方形页面按像素纵横比判断边方向：同一归一化斜率在竖版页面上更接近水平边
+    expect(resolvePanelEdgeResizeCursor({ x: 0, y: 0 }, { x: 1, y: 0.6 }, 1)).toBe('cursor-nesw-resize');
+    expect(resolvePanelEdgeResizeCursor({ x: 0, y: 0 }, { x: 1, y: 0.6 }, 2)).toBe('cursor-ns-resize');
+    expect(resolvePanelEdgeResizeCursor({ x: 0, y: 0 }, { x: 0.1, y: 1 }, 2)).toBe('cursor-ew-resize');
+    expect(resolvePanelEdgeResizeCursor({ x: 0.2, y: 0.2 }, { x: 0.2, y: 0.2 })).toBe('cursor-move');
   });
 });

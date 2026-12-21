@@ -1,4 +1,5 @@
 ## 2026-12-21
+- v1.289.81 修复漫画分镜选中后四条边中点只显示十字移动光标、没有对应方向缩放光标的问题（`services/comic/comicGeometry.ts`、`components/comic/ComicCanvas.tsx`、`tests/components/ComicStudio.test.tsx`、`tests/services/comicStudioCore.test.ts`）：新增按边法线与页面像素纵横比映射缩放光标的 `resolvePanelEdgeResizeCursor`，手动画格与 AI 引导格的上下水平边显示 `↑↓`、左右垂直边显示 `←→`，斜边与旋转分镜取最近方向的斜向缩放光标。
 - v1.289.80 修复漫画工坊页序调整后默认页码标题错位，并将右侧属性面板改为可拖拽调宽（`services/comic/comicGeometry.ts`、`components/comic/ComicStudio.tsx`、`components/comic/ComicToolbar.tsx`、`index.css`、`locales/messages.json`、`tests/components/ComicStudio.test.tsx`、`tests/services/comicStudioCore.test.ts`）：
   - **默认页标题跟随页序**：新增/删除/复制/重排/插页/导入与加载书架时，仅把仍是默认「第 N 页」的页标题同步到实际页序，自定义标题原样保留；顶栏面包屑在初始帧也按真实页序显示，消除「第 3 页 2/3」却选中缩略图 02 的错位。
   - **右栏可拖拽调宽**：属性面板左缘新增拖拽把手，宽度可在 300–560px（受画布最小 320px 约束）间调整并写入本地偏好，双击恢复响应式默认宽度；顶栏居中状态胶囊偏移改由 CSS 变量随栏宽实时联动，始终与画布中轴对齐。

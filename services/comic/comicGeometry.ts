@@ -726,6 +726,25 @@ export const rotatePointAround = (
   };
 };
 
+/**
+ * 分镜边缩放光标：按边法线方向映射到四向/斜向 resize 光标。
+ * 水平边沿上下拖动（↑↓），垂直边沿左右拖动（←→），斜边与旋转后的边取最近方向。
+ */
+export const resolvePanelEdgeResizeCursor = (
+  start: ComicPoint,
+  end: ComicPoint,
+  aspectRatio = 1,
+): string => {
+  const dx = (end.x - start.x) * aspectRatio;
+  const dy = end.y - start.y;
+  if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) return 'cursor-move';
+  const sector = ((Math.round((Math.atan2(dy, dx) + Math.PI / 2) / (Math.PI / 4)) % 8) + 8) % 8;
+  if (sector === 0 || sector === 4) return 'cursor-ew-resize';
+  if (sector === 2 || sector === 6) return 'cursor-ns-resize';
+  if (sector === 1 || sector === 5) return 'cursor-nwse-resize';
+  return 'cursor-nesw-resize';
+};
+
 export const pointInPolygon = (point: ComicPoint, polygon: ComicPoint[]): boolean => {
   let inside = false;
   for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
