@@ -603,7 +603,7 @@ const getLanAttemptKey = req =>
 /** 局域网解锁：本机回环直接放行；远端按配置文件实时密码校验，签发 30 天会话 Cookie。 */
 export const handleLanUnlock = async (req, res, { secret, configFile = LAN_CONFIG_FILE } = {}) => {
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
-  if (isLoopbackIp(req.socket.remoteAddress)) return sendJson(res, 200, { success: true, authorized: true });
+  if (isLoopbackIp(req.socket.remoteAddress) && isLoopbackHost(req.headers.host)) return sendJson(res, 200, { success: true, authorized: true });
   const configuredPin = await readLanPin(configFile);
   if (!configuredPin || !secret || secret.length < 16) {
     return sendJson(res, 503, { error: '局域网访问密码尚未正确配置，请重新启动电脑端服务' });
