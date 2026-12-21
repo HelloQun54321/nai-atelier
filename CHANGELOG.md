@@ -1,4 +1,5 @@
 ## 2026-12-21
+- v1.289.74 精简漫画画布底部缩放胶囊并与工具胶囊齐平，将「边缘与网格吸附」收进右上角「画布辅助」浮层（`components/comic/ComicCanvasZoomBar.tsx`、`ComicSettingsPopover.tsx`、`ComicToolbar.tsx`、`ComicStudio.tsx`、`tests/components/ComicStudio.test.tsx`）：移除与点击百分比重复的 `适应屏幕` 图标按钮、统一底部缩放胶囊高度至 44px 与左侧工具条齐平，并将磁吸开关归并至顶栏右上角「画布辅助」。
 - v1.289.73 重构漫画工坊原稿规格与顶栏浮层分层，把新建作品即可定型的规格从高频编辑顶栏剥离（`services/comic/comicTypes.ts`、`comicBookshelf.ts`、`comicGeometry.ts`、`components/comic/ComicBookSpecModal.tsx`、`ComicBookshelfModal.tsx`、`ComicSettingsPopover.tsx`、`ComicToolbar.tsx`、`ComicInspectorLayersTab.tsx`、`ComicPageStrip.tsx`、`ComicStudio.tsx`、`tests/components/ComicStudio.test.tsx`）：
   - **新建/编辑作品规格弹窗**：新增 `ComicBookSpecModal` 承载作品级 `ComicBookSpec`（纸张画幅与自定义尺寸、创作模式、色彩模式、可选初始画风串，以及折叠的页边距、横竖格间距、阅读方向、默认框线、页面底色、默认气泡文字方向与对白策略），新建选画幅预设自动联动阅读/文字方向，支持从书架、顶栏面包屑与画布辅助入口随时回改并实时同步当前页。
   - **顶栏弹层去重与职责归位**：拆分原三栏共用的 `ComicSettingsPopover`——状态胶囊独立打开「生成与模式设置」（保留创作模式、V5 档位、色彩模式、对白策略及折叠的高级生图/AI 整页参数），右上角设置图标独立打开「画布辅助」（仅留 4 项编辑辅助开关与原稿规格跳转）；原 `832×1216` 按钮更名为「分镜模板」并专注模板套用与单页跨页切换；「导出」改为弹层统一收纳 `1×/2×` 倍率、`PNG/WebP` 格式、导出当前页与整话 ZIP。

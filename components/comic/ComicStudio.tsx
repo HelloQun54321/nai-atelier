@@ -5450,10 +5450,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                 onOpenInspector={() => setInspectorOpen(open => !open)}
               />
               <ComicCanvasZoomBar
-                snapEnabled={draft.snapEnabled}
                 zoom={zoom}
-                className="pointer-events-auto hidden md:flex"
-                onToggleSnap={() => applyDraftChange(cur => ({ ...cur, snapEnabled: !cur.snapEnabled }), true)}
+                className="pointer-events-auto hidden md:inline-flex"
                 onZoomChange={handleManualZoomChange}
                 onZoomFit={handleZoomFit}
               />

@@ -397,6 +397,8 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
         <ComicCanvasAssistPopover
           anchorRef={assistBtnRef}
           preferences={preferences}
+          snapEnabled={draft.snapEnabled}
+          onToggleSnap={onUpdateDraft ? () => onUpdateDraft(cur => ({ ...cur, snapEnabled: !cur.snapEnabled }), true) : undefined}
           onUpdatePreferences={onUpdatePreferences}
           onOpenBookSpec={onOpenBookSpec}
           onClose={() => setActivePopover(null)}

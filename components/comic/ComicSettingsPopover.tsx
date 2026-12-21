@@ -487,6 +487,8 @@ export const ComicGenerationPopover: React.FC<ComicGenerationPopoverProps> = ({
 interface ComicCanvasAssistPopoverProps {
   anchorRef: React.RefObject<HTMLElement | null>;
   preferences: ComicStudioPreferences;
+  snapEnabled?: boolean;
+  onToggleSnap?: () => void;
   onUpdatePreferences: (patch: Partial<ComicStudioPreferences>) => void;
   onOpenBookSpec?: () => void;
   onClose: () => void;
@@ -495,6 +497,8 @@ interface ComicCanvasAssistPopoverProps {
 export const ComicCanvasAssistPopover: React.FC<ComicCanvasAssistPopoverProps> = ({
   anchorRef,
   preferences,
+  snapEnabled = true,
+  onToggleSnap,
   onUpdatePreferences,
   onOpenBookSpec,
   onClose,
@@ -509,6 +513,13 @@ export const ComicCanvasAssistPopover: React.FC<ComicCanvasAssistPopoverProps> =
       onClose={onClose}
     >
       <div className="space-y-0.5 text-xs">
+        {onToggleSnap && (
+          <ToggleRow
+            label={t('边缘与网格吸附')}
+            checked={snapEnabled}
+            onChange={() => onToggleSnap()}
+          />
+        )}
         <ToggleRow
           label={t('页边距边界锁（出血格除外）')}
           checked={preferences.constrainToMargins}

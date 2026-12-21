@@ -970,9 +970,11 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(within(exportDialog).getByRole('button', { name: /导出当前页/ })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '导出' }));
 
-    // 右上角齿轮打开精简「画布辅助」浮层（仅含 4 个画布辅助开关 + 作品原稿规格入口）
+    // 右上角齿轮打开精简「画布辅助」浮层（含吸附与 4 个画布辅助开关 + 作品原稿规格入口）
     fireEvent.click(screen.getByRole('button', { name: '画布辅助' }));
     const assistDialog = screen.getByRole('dialog', { name: '画布辅助' });
+    const snapSwitch = within(assistDialog).getByRole('switch', { name: '边缘与网格吸附' });
+    expect(snapSwitch.getAttribute('aria-checked')).toBe('true');
     const freeVertexSwitch = within(assistDialog).getByRole('switch', { name: '允许自由扯顶点与旋转' });
     expect(freeVertexSwitch.getAttribute('aria-checked')).toBe('false');
     expect(within(assistDialog).queryByRole('slider', { name: '页边距' })).toBeNull();
