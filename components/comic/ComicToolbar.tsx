@@ -169,9 +169,20 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
 
       </div>
 
-      {/* 中区：生成与模式状态胶囊（桌面绝对居中，窄屏紧随面包屑） */}
+      {/* 中区：生成与模式状态胶囊（桌面按左右侧栏真实宽度偏移，与漫画页及底部操作条严格共轴居中） */}
       {onUpdateDraft && (
-        <span ref={generationBtnRef} className="ml-2 hidden flex-none sm:inline-flex lg:absolute lg:left-1/2 lg:ml-0 lg:-translate-x-1/2">
+        <span
+          ref={generationBtnRef}
+          className={`ml-2 hidden flex-none sm:inline-flex lg:absolute lg:ml-0 lg:-translate-x-1/2 lg:transition-[left] lg:duration-150 ${
+            pageStripOpen && inspectorOpen
+              ? 'lg:left-[max(260px,calc(50%-112px))] 2xl:left-[max(260px,calc(50%-124px))]'
+              : !pageStripOpen && inspectorOpen
+                ? 'lg:left-[max(260px,calc(50%-180px))] 2xl:left-[max(260px,calc(50%-200px))]'
+                : pageStripOpen && !inspectorOpen
+                  ? 'lg:left-[calc(50%+68px)] 2xl:left-[calc(50%+76px)]'
+                  : 'lg:left-1/2'
+          }`}
+        >
           <ToolbarButton
             tone="neutral"
             aria-label={t('生成与模式设置')}

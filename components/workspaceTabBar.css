@@ -267,16 +267,16 @@ html:is([data-theme-material='glass'], [data-theme-material='frosted']).dark .wo
   background: color-mix(in srgb, var(--nai-accent, #6366f1) 24%, transparent);
 }
 
-/* Liquid Glass 深色激活标签：水晶透光渐变替代 82% 深底混色；无彩色外溢光晕，色彩严控圆角内。 */
+/* Liquid Glass 深色激活标签：克制纯透光蓝玻璃（去灰底、无外溢蓝晕），清晰可辨且不抢画布注意力。 */
 html[data-theme-material='glass'].dark .workspace-tab[data-active='true'] {
-  color: #f8fbff;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--nai-accent, #0d8bf2) 44%, rgb(255 255 255 / 0.14)) 0%, color-mix(in srgb, var(--nai-accent, #0d8bf2) 22%, transparent) 100%);
-  border-color: color-mix(in srgb, var(--nai-accent, #0d8bf2) 64%, rgb(255 255 255 / 0.2));
-  box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 42%, var(--nai-accent, #0d8bf2)), 0 1px 3px rgb(0 0 0 / 0.24);
+  color: color-mix(in srgb, #e6f2ff 84%, var(--nai-accent, #0d8bf2));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--nai-accent, #0d8bf2) 26%, transparent) 0%, color-mix(in srgb, var(--nai-accent, #0d8bf2) 13%, transparent) 100%);
+  border-color: color-mix(in srgb, var(--nai-accent, #0d8bf2) 34%, rgb(255 255 255 / 0.08));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), 0 1px 2px rgb(0 0 0 / 0.22);
 }
 
 html[data-theme-material='glass'].dark .workspace-tab[data-active='true'] .workspace-tab-close {
-  color: rgb(248 251 255 / 0.78);
+  color: color-mix(in srgb, #e6f2ff 68%, transparent);
 }
 
 html:is([data-control-style='filled'], [data-theme-material='glass']) .workspace-tabbar > .workspace-tab-add {

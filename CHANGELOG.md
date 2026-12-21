@@ -1,4 +1,5 @@
 ## 2026-12-21
+- v1.289.78 调低液态玻璃深色蓝色高亮亮度并校准漫画顶栏状态胶囊与画布中轴对齐（`components/themeDetails.css`、`components/workspaceTabBar.css`、`components/comic/ComicToolbar.tsx`）：移除激活胶囊外蓝光晕、将半透渐变收至克制的 26%→13% 与柔和细边（不抢画布和主按钮焦点）；漫画顶栏居中胶囊按左右侧栏真实展开宽度动态偏移，与漫画页及底部操作菜单严格共轴。
 - v1.289.77 优化漫画顶栏三段布局、底部画布工具居中与缩放右下角定位，并升级液态玻璃深色蓝色高亮通透质感（`components/themeDetails.css`、`components/workspaceTabBar.css`、`components/comic/ComicToolbar.tsx`、`ComicToolRail.tsx`、`ComicStudio.tsx`）：
   - **顶栏三段与底部模板归位**：漫画顶栏左区仅留作品/页面面包屑，「逐格 · V5 High · 全彩」状态芯片移至顶栏正中并补齐细玻璃描边胶囊；「分镜模板」移入底部画布操作条紧邻「选择 / 加格 / 切格」，点击向上弹出模板库。
   - **底部精准对齐**：操作菜单与工具选项条严格相对漫画页中轴居中，缩放胶囊拆出并固定至画布空白区右下角。
