@@ -92,8 +92,8 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(within(pageStrip).getByRole('button', { name: '新建页' }));
     expect(within(pageStrip).getByText('02')).toBeTruthy();
 
-    // Tab 1「全页公共负面词（选填）」默认折叠；通过底部下一步按钮推进到「分镜生图」
-    expect(screen.getByRole('button', { name: /^负面词/ }).getAttribute('aria-expanded')).toBe('false');
+    // Tab 1「全页公共负面词（选填）」默认展开；通过底部下一步按钮推进到「分镜生图」
+    expect(screen.getByRole('button', { name: /^负面词/ }).getAttribute('aria-expanded')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: /下一步：分镜/ }));
     expect(screen.getByRole('tab', { name: /^分镜/ }).getAttribute('aria-selected')).toBe('true');
     expect(within(screen.getByRole('button', { name: '生成与模式设置' })).getByText('逐格')).toBeTruthy();
@@ -1068,6 +1068,14 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(within(shelf).getAllByText(/^第 \d+ 页$/).map(node => node.textContent)).toEqual(['第 2 页', '第 3 页']);
     expect(breadcrumb.textContent).toContain('第 2 页');
     expect(breadcrumb.textContent).toContain('2/3');
+  });
+
+  it('shows a presence marker on a non-empty positive prompt and keeps the negative prompt expanded', () => {
+    renderStudio();
+    const positiveField = screen.getByRole('combobox', { name: '全页公共画风提示词' });
+    expect(screen.getByRole('combobox', { name: '全页公共负面词' })).toBeTruthy();
+    fireEvent.change(positiveField, { target: { value: 'masterpiece, best quality' } });
+    expect(document.querySelector('[data-prompt-presence="positive"]')).toBeTruthy();
   });
 
   it('keeps the page-strip toggle fixed in the toolbar and places add/import icons in the strip header', () => {

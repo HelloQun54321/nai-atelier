@@ -36,7 +36,7 @@ html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-ma
   border-radius: max(3px, calc(var(--nai-seg-radius, 0.5rem) - 2px));
 }
 html[data-control-style='filled'] .appearance-segmented.flex:is(.h-7, .h-8) > button {
-  height: 100%;
+  height: auto !important;
   min-height: 0;
   align-self: stretch;
 }
@@ -545,7 +545,7 @@ html[data-control-style='filled'] :is([role='tablist']:not(.workspace-tabbar):no
   height: 28px;
 }
 html[data-control-style='filled'] .appearance-segmented.flex:is(.h-7, .h-8) > button {
-  height: 100%;
+  height: auto !important;
   min-height: 0;
   align-self: stretch;
 }

@@ -23,13 +23,14 @@ const responseFor = (payload: unknown) => ({
   json: async () => payload,
 }) as Response;
 
-const Harness: React.FC<{ initial?: string; tagAssistEnabled?: boolean; showTranslations?: boolean }> = ({ initial = '', tagAssistEnabled = true, showTranslations = false }) => {
+const Harness: React.FC<{ initial?: string; tagAssistEnabled?: boolean; showTranslations?: boolean; resizable?: boolean }> = ({ initial = '', tagAssistEnabled = true, showTranslations = false, resizable = false }) => {
   const [value, setValue] = useState(initial);
   return React.createElement(TagAutocompleteTextarea, {
     value,
     onValueChange: setValue,
     tagAssistEnabled,
     showTranslations,
+    resizable,
     'aria-label': 'Prompt',
   });
 };
@@ -188,6 +189,45 @@ describe('TagAutocompleteTextarea 输入优先交互', () => {
     expect(list().classList.contains('h-9')).toBe(true);
     delete document.documentElement.dataset.promptInputAutoHeight;
     delete document.documentElement.dataset.promptTranslationAutoHeight;
+  });
+  it('开启跟随并允许拖拽时：文本框与翻译区保留右下角把手，拖拽后锁定高度不被自动量高覆盖', async () => {
+    document.documentElement.dataset.promptInputAutoHeight = 'true';
+    document.documentElement.dataset.promptTranslationAutoHeight = 'true';
+    const win = window as typeof window & { PointerEvent?: typeof PointerEvent };
+    const originalPointerEvent = win.PointerEvent;
+    Object.defineProperty(win, 'PointerEvent', { value: MouseEvent, configurable: true, writable: true });
+    try {
+    render(React.createElement(Harness, { initial: 'masterpiece', showTranslations: true, resizable: true }));
+    const textarea = screen.getByRole('combobox', { name: 'Prompt' }) as HTMLTextAreaElement;
+    const list = screen.getByLabelText('提示词中文翻译').firstElementChild as HTMLElement;
+    expect(textarea.classList.contains('pointer-fine:resize-y')).toBe(true);
+    expect(textarea.classList.contains('resize-none')).toBe(false);
+    expect(list.classList.contains('pointer-fine:resize-y')).toBe(true);
+
+    textarea.getBoundingClientRect = () => ({ right: 200, bottom: 120, width: 200, height: 100, left: 0, top: 20, x: 0, y: 20, toJSON: () => ({}) }) as DOMRect;
+    fireEvent.pointerDown(textarea, { button: 0, pointerType: 'mouse', clientX: 195, clientY: 115 });
+    expect(textarea.style.maxHeight).toBe('');
+    textarea.style.height = '180px';
+    fireEvent.pointerUp(window);
+    await waitFor(() => expect(textarea.style.height).toBe('180px'));
+    fireEvent.change(textarea, { target: { value: 'masterpiece, best quality' } });
+    await waitFor(() => expect(textarea.style.height).toBe('180px'));
+
+    list.getBoundingClientRect = () => ({ right: 220, bottom: 260, width: 220, height: 80, left: 0, top: 180, x: 0, y: 180, toJSON: () => ({}) }) as DOMRect;
+    fireEvent.pointerDown(list, { button: 0, pointerType: 'mouse', clientX: 215, clientY: 255 });
+    list.style.height = '160px';
+    fireEvent.pointerUp(window);
+    fireEvent.click(list);
+    await waitFor(() => expect(list.style.height).toBe('160px'));
+    expect(screen.queryByRole('combobox', { name: '添加提示词' })).toBeNull();
+    fireEvent.change(textarea, { target: { value: 'masterpiece, best quality, ultra detailed' } });
+    await waitFor(() => expect(list.style.height).toBe('160px'));
+    } finally {
+      if (originalPointerEvent === undefined) Reflect.deleteProperty(win, 'PointerEvent');
+      else Object.defineProperty(win, 'PointerEvent', { value: originalPointerEvent, configurable: true, writable: true });
+      delete document.documentElement.dataset.promptInputAutoHeight;
+      delete document.documentElement.dataset.promptTranslationAutoHeight;
+    }
   });
   it('开启跟随时：翻译区随内容量高，无高度把手', async () => {
     document.documentElement.dataset.promptInputAutoHeight = 'true';

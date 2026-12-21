@@ -80,6 +80,9 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
       <div className="min-h-0 flex-1 overflow-y-auto text-xs">
         <ComicInspectorSection
           title={t('风格')}
+          meta={draft.globalBasePrompt.trim()
+            ? <span aria-hidden="true" data-prompt-presence="positive" className="inline-block h-1.5 w-1.5 rounded-full bg-indigo-500" />
+            : undefined}
           actions={(
             <>
               <ComicMiniIconButton
@@ -135,10 +138,9 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
         <ComicInspectorSection
           title={t('负面词')}
           meta={draft.globalNegativePrompt.trim()
-            ? <span aria-hidden="true" className="inline-block h-1.5 w-1.5 rounded-full bg-indigo-500" />
+            ? <span aria-hidden="true" data-prompt-presence="negative" className="inline-block h-1.5 w-1.5 rounded-full bg-indigo-500" />
             : undefined}
           collapsible
-          defaultCollapsed
         >
           <ComicPromptField
             label={t('全页公共负面词')}

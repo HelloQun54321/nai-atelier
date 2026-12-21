@@ -352,6 +352,7 @@ export const ComicPromptField: React.FC<{
         </div>
       )}
       <TagAutocompleteTextarea
+        resizable
         rows={rows}
         aria-label={ariaLabel || label}
         clearActionSlotRef={clearSlot}

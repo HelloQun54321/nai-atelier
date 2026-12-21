@@ -35,6 +35,8 @@ import {
 
 /** 跟随内容时的上限，再长就内部滚动，避免把预览顶出视口。 */
 const PROMPT_AUTO_HEIGHT_MAX = 'min(60dvh, 28rem)';
+/** 原生右下角拖拽手柄的命中范围（px）。 */
+const PROMPT_RESIZE_HANDLE_PX = 20;
 
 const collectScrollPositions = (el: HTMLElement) => {
   const saved: Array<{ node: HTMLElement; top: number; left: number }> = [];
@@ -143,6 +145,8 @@ interface TagAutocompleteTextareaProps extends Omit<React.TextareaHTMLAttributes
   warningTags?: ReadonlyMap<string, string>;
   /** 窄侧栏下限制原文框与翻译区的自动增高上限（如 '132px'），避免长串撑满整屏。 */
   autoHeightMax?: string;
+  /** 允许拖拽右下角调整输入框与翻译区高度；自动高度作默认，拖拽后锁定手动高度。 */
+  resizable?: boolean;
   /** 窄侧栏紧凑双行权重与操作栏排版，避免折成松散三行。 */
   compactToolbar?: boolean;
   /** 为 true 时仅在选中 Tag 后显示权重控制栏，平时收起减噪。 */
@@ -243,6 +247,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
   reverseTag,
   warningTags,
   autoHeightMax,
+  resizable = false,
   compactToolbar = false,
   weightControlsOnSelect = false,
   hideUntranslatedPlaceholder = false,
@@ -273,6 +278,11 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
   const tagListRef = useRef<HTMLDivElement>(null);
   const fittingInputRef = useRef(false);
   const fittingTranslationRef = useRef(false);
+  const resizingInputRef = useRef(false);
+  const resizingTranslationRef = useRef(false);
+  const translationResizeClickRef = useRef(false);
+  const [manualInputHeight, setManualInputHeight] = useState<number | null>(null);
+  const [manualTranslationHeight, setManualTranslationHeight] = useState<number | null>(null);
   const [clearActionTarget, setClearActionTarget] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => { setClearActionTarget(clearActionSlotRef?.current || null); }, [clearActionSlotRef]);
   const tagInputRef = useRef<HTMLTextAreaElement>(null);
@@ -618,66 +628,66 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
   const resolvedAutoHeightMax = autoHeightMax || PROMPT_AUTO_HEIGHT_MAX;
   const fitInputHeight = useCallback(() => {
     const el = textareaRef.current;
-    if (!el || !inputAutoHeight) return;
+    if (!el || !inputAutoHeight || manualInputHeight !== null) return;
     fittingInputRef.current = true;
     fitElementAutoHeight(el, resolvedAutoHeightMax, {
       compensateWhenAboveViewport: document.activeElement !== el,
     });
     requestAnimationFrame(() => { fittingInputRef.current = false; });
-  }, [inputAutoHeight, resolvedAutoHeightMax]);
+  }, [inputAutoHeight, manualInputHeight, resolvedAutoHeightMax]);
 
   const fitTranslationHeight = useCallback(() => {
     const el = tagListRef.current;
-    if (!el || !translationAutoHeight) return;
+    if (!el || !translationAutoHeight || manualTranslationHeight !== null) return;
     fittingTranslationRef.current = true;
     fitElementAutoHeight(el, resolvedAutoHeightMax);
     requestAnimationFrame(() => { fittingTranslationRef.current = false; });
-  }, [translationAutoHeight, resolvedAutoHeightMax]);
+  }, [translationAutoHeight, manualTranslationHeight, resolvedAutoHeightMax]);
 
   useLayoutEffect(() => {
     if (!inputAutoHeight) {
-      if (textareaRef.current) {
+      if (textareaRef.current && manualInputHeight === null) {
         textareaRef.current.style.height = '';
         textareaRef.current.style.maxHeight = '';
       }
       return;
     }
     fitInputHeight();
-  }, [value, inputAutoHeight, fitInputHeight]);
+  }, [value, inputAutoHeight, manualInputHeight, fitInputHeight]);
 
   useLayoutEffect(() => {
     if (!translationAutoHeight) {
-      if (tagListRef.current) {
+      if (tagListRef.current && manualTranslationHeight === null) {
         tagListRef.current.style.height = '';
         tagListRef.current.style.maxHeight = '';
       }
       return;
     }
     fitTranslationHeight();
-  }, [currentTranslations.length, value, translationAutoHeight, showTranslations, showTranslationBody, tagAssistEnabled, fitTranslationHeight]);
+  }, [currentTranslations.length, value, translationAutoHeight, manualTranslationHeight, showTranslations, showTranslationBody, tagAssistEnabled, fitTranslationHeight]);
 
   // 宽度变化会改换行，跟随模式下重新量高。
   useEffect(() => {
     const el = textareaRef.current;
     if (!el || !inputAutoHeight || typeof ResizeObserver === 'undefined') return;
     const resize = new ResizeObserver(() => {
-      if (fittingInputRef.current) return;
+      if (fittingInputRef.current || resizingInputRef.current || manualInputHeight !== null) return;
       fitInputHeight();
     });
     resize.observe(el);
     return () => resize.disconnect();
-  }, [inputAutoHeight, fitInputHeight]);
+  }, [inputAutoHeight, manualInputHeight, fitInputHeight]);
 
   useEffect(() => {
     const el = tagListRef.current;
     if (!el || !translationAutoHeight || typeof ResizeObserver === 'undefined') return;
     const resize = new ResizeObserver(() => {
-      if (fittingTranslationRef.current) return;
+      if (fittingTranslationRef.current || resizingTranslationRef.current || manualTranslationHeight !== null) return;
       fitTranslationHeight();
     });
     resize.observe(el);
     return () => resize.disconnect();
-  }, [translationAutoHeight, showTranslations, showTranslationBody, tagAssistEnabled, currentTranslations.length, fitTranslationHeight]);
+  }, [translationAutoHeight, manualTranslationHeight, showTranslations, showTranslationBody, tagAssistEnabled, currentTranslations.length, fitTranslationHeight]);
 
   const clearSelection = () => {
     neutralGroupsRef.current.groups = [];
@@ -1562,8 +1572,33 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
         disabled={disabled}
         readOnly={readOnly}
         value={value}
-        className={`${(className || '').replace(/\b(?:resize-(?:none|y|x)|overflow-y-auto)\b/g, '').replace(/\s+/g, ' ').trim()} ${inputAutoHeight ? 'resize-none overflow-y-auto' : 'resize-y'}`}
-        style={{ ...textareaProps.style, ...(inputAutoHeight || autoHeightMax ? { maxHeight: resolvedAutoHeightMax } : {}), ...(hasHighlight ? { WebkitTextFillColor: 'transparent', caretColor: 'var(--nai-accent)' } : {}) }}
+        className={`${(className || '').replace(/\b(?:resize-(?:none|y|x)|overflow-y-auto)\b/g, '').replace(/\s+/g, ' ').trim()} ${resizable ? 'pointer-fine:resize-y overflow-y-auto' : inputAutoHeight ? 'resize-none overflow-y-auto' : 'resize-y'}`}
+        style={{
+          ...textareaProps.style,
+          ...(manualInputHeight === null && (inputAutoHeight || autoHeightMax) ? { maxHeight: resolvedAutoHeightMax } : {}),
+          ...(manualInputHeight !== null ? { height: `${manualInputHeight}px` } : {}),
+          ...(hasHighlight ? { WebkitTextFillColor: 'transparent', caretColor: 'var(--nai-accent)' } : {}),
+        }}
+        onPointerDown={event => {
+          textareaProps.onPointerDown?.(event);
+          if (!resizable || !editable || event.button !== 0 || event.pointerType === 'touch') return;
+          const el = event.currentTarget;
+          const rect = el.getBoundingClientRect();
+          if (rect.width === 0 || rect.height === 0) return;
+          if (event.clientX < rect.right - PROMPT_RESIZE_HANDLE_PX || event.clientY < rect.bottom - PROMPT_RESIZE_HANDLE_PX) return;
+          resizingInputRef.current = true;
+          const initial = Math.round(el.offsetHeight || rect.height);
+          if (initial > 0) setManualInputHeight(initial);
+          const finish = () => {
+            resizingInputRef.current = false;
+            window.removeEventListener('pointerup', finish);
+            window.removeEventListener('pointercancel', finish);
+            const next = Math.round(el.offsetHeight || parseFloat(el.style.height) || el.getBoundingClientRect().height);
+            if (next > 0) setManualInputHeight(next);
+          };
+          window.addEventListener('pointerup', finish);
+          window.addEventListener('pointercancel', finish);
+        }}
         role={completionEnabled ? 'combobox' : undefined}
         aria-autocomplete={completionEnabled ? 'list' : undefined}
         aria-expanded={completionEnabled ? isOpen && completionSource === 'prompt' : undefined}
@@ -1768,7 +1803,36 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
           <>
           {/* 触屏通过框外把手调高，内容区仍允许滚动传递，鼠标保留原生右下角拖拽。 */}
           <div ref={tagListRef} data-empty={currentTranslations.length === 0 ? 'true' : 'false'}
+            onPointerDown={event => {
+              if (!resizable || !editable || event.button !== 0 || event.pointerType === 'touch') {
+                translationResizeClickRef.current = false;
+                return;
+              }
+              const el = event.currentTarget;
+              const rect = el.getBoundingClientRect();
+              const inCorner = rect.width > 0 && rect.height > 0
+                && event.clientX >= rect.right - PROMPT_RESIZE_HANDLE_PX
+                && event.clientY >= rect.bottom - PROMPT_RESIZE_HANDLE_PX;
+              translationResizeClickRef.current = inCorner;
+              if (!inCorner) return;
+              resizingTranslationRef.current = true;
+              const initial = Math.round(el.offsetHeight || rect.height);
+              if (initial > 0) setManualTranslationHeight(initial);
+              const finish = () => {
+                resizingTranslationRef.current = false;
+                window.removeEventListener('pointerup', finish);
+                window.removeEventListener('pointercancel', finish);
+                const next = Math.round(el.offsetHeight || parseFloat(el.style.height) || el.getBoundingClientRect().height);
+                if (next > 0) setManualTranslationHeight(next);
+              };
+              window.addEventListener('pointerup', finish);
+              window.addEventListener('pointercancel', finish);
+            }}
             onClick={event => {
+              if (translationResizeClickRef.current) {
+                translationResizeClickRef.current = false;
+                return;
+              }
               if (!editable || event.target !== event.currentTarget) return;
               closeSuggestions();
               setEditingTag(null);
@@ -1785,7 +1849,10 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                 executeDrop(event, { kind: 'top', beforeTokenIndex: currentTranslations.length });
               }
             }}
-            className={`flex flex-wrap content-start items-start gap-x-2.5 gap-y-1.5 overflow-y-auto px-3 py-1.5 ${currentTranslations.length ? 'min-h-12' : insertTarget !== null ? 'min-h-10' : 'min-h-9'} ${translationAutoHeight ? 'h-auto' : currentTranslations.length ? (autoHeightMax ? 'h-auto' : 'h-36') : insertTarget !== null ? 'h-auto' : 'h-9'} ${translationAutoHeight ? 'overscroll-contain' : 'pointer-fine:resize-y pointer-fine:overscroll-contain'}`} style={translationAutoHeight || autoHeightMax ? { maxHeight: resolvedAutoHeightMax } : undefined}>
+            className={`flex flex-wrap content-start items-start gap-x-2.5 gap-y-1.5 overflow-y-auto px-3 py-1.5 ${currentTranslations.length ? 'min-h-12' : insertTarget !== null ? 'min-h-10' : 'min-h-9'} ${translationAutoHeight ? 'h-auto' : currentTranslations.length ? (autoHeightMax ? 'h-auto' : 'h-36') : insertTarget !== null ? 'h-auto' : 'h-9'} ${resizable ? 'pointer-fine:resize-y overscroll-contain' : translationAutoHeight ? 'overscroll-contain' : 'pointer-fine:resize-y pointer-fine:overscroll-contain'}`} style={{
+              ...(manualTranslationHeight === null && (translationAutoHeight || autoHeightMax) ? { maxHeight: resolvedAutoHeightMax } : {}),
+              ...(manualTranslationHeight !== null ? { height: `${manualTranslationHeight}px` } : {}),
+            }}>
             {(() => {
               // 权重组按连续区间渲染为单个胶囊：中间无间隔、强调色贯穿，选择粒度也是整组。
               const nodes: React.ReactNode[] = [];
@@ -2080,7 +2147,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                       setWeightInputEdited(false);
                     }}
                     disabled={!editable || !selectedTokens.length}
-                    className={`mobile-touch h-7 rounded-md border px-1.5 text-meta font-semibold transition-colors disabled:pointer-events-none disabled:opacity-45 ${selectedTokens.length ? 'border-[color-mix(in_srgb,var(--nai-accent)_45%,transparent)] text-[var(--nai-accent)] hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)]' : 'border-gray-200 text-gray-500 dark:border-gray-700 dark:text-gray-400'}`}
+                    className={`mobile-touch inline-flex h-7 shrink-0 items-center justify-center whitespace-nowrap rounded-md border px-1.5 text-meta font-semibold leading-none transition-colors disabled:pointer-events-none disabled:opacity-45 ${selectedTokens.length ? 'border-[color-mix(in_srgb,var(--nai-accent)_45%,transparent)] text-[var(--nai-accent)] hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)]' : 'border-gray-200 text-gray-500 dark:border-gray-700 dark:text-gray-400'}`}
                     title={t("把选中的 Tag 按当前选择的类型添加/转换权重")}
                   >{t("添加权重")}</button>
                   <div className={`flex h-7 shrink-0 items-stretch overflow-hidden whitespace-nowrap rounded-md ring-1 ring-inset transition-colors [&>button]:shrink-0 ${selectedTokens.length ? 'ring-[color-mix(in_srgb,var(--nai-accent)_45%,transparent)]' : 'ring-gray-200 opacity-50 dark:ring-gray-700'}`}>
@@ -2088,7 +2155,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                       type="button"
                       onClick={event => applyWeight('down', undefined, event.shiftKey ? 0.01 : 0.1)}
                       disabled={!editable || !selectedTokens.length}
-                      className={`mobile-touch h-full px-1.5 text-meta font-bold transition-colors hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)] disabled:pointer-events-none ${selectedTokens.length ? 'text-[var(--nai-accent)]' : 'text-gray-500 dark:text-gray-400'}`}
+                      className={`mobile-touch inline-flex h-full shrink-0 items-center justify-center px-1.5 text-meta font-bold leading-none transition-colors hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)] disabled:pointer-events-none ${selectedTokens.length ? 'text-[var(--nai-accent)]' : 'text-gray-500 dark:text-gray-400'}`}
                       title={t("减弱权重：括号减一层，数值减 0.1（Shift 为 0.01）")}
                     >−</button>
                     {weightKind === 'numeric' ? <input
@@ -2113,7 +2180,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                       type="button"
                       onClick={event => applyWeight('up', undefined, event.shiftKey ? 0.01 : 0.1)}
                       disabled={!editable || !selectedTokens.length}
-                      className={`mobile-touch h-full px-1.5 text-meta font-bold transition-colors hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)] disabled:pointer-events-none ${selectedTokens.length ? 'text-[var(--nai-accent)]' : 'text-gray-500 dark:text-gray-400'}`}
+                      className={`mobile-touch inline-flex h-full shrink-0 items-center justify-center px-1.5 text-meta font-bold leading-none transition-colors hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)] disabled:pointer-events-none ${selectedTokens.length ? 'text-[var(--nai-accent)]' : 'text-gray-500 dark:text-gray-400'}`}
                       title={t("增强权重：括号加一层，数值加 0.1（Shift 为 0.01）")}
                     >+</button>
                   </div>
@@ -2121,7 +2188,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                     type="button"
                     onClick={() => applyWeight('remove')}
                     disabled={!editable || !selectedTokens.length}
-                    className={`mobile-touch ml-auto h-7 shrink-0 whitespace-nowrap rounded-md border px-1.5 text-meta font-semibold transition-colors disabled:pointer-events-none disabled:opacity-45 ${selectedTokens.length ? 'border-[color-mix(in_srgb,var(--nai-accent)_45%,transparent)] text-[var(--nai-accent)] hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)]' : 'border-gray-200 text-gray-500 dark:border-gray-700 dark:text-gray-400'}`}
+                    className={`mobile-touch ml-auto inline-flex h-7 shrink-0 items-center justify-center whitespace-nowrap rounded-md border px-1.5 text-meta font-semibold leading-none transition-colors disabled:pointer-events-none disabled:opacity-45 ${selectedTokens.length ? 'border-[color-mix(in_srgb,var(--nai-accent)_45%,transparent)] text-[var(--nai-accent)] hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)]' : 'border-gray-200 text-gray-500 dark:border-gray-700 dark:text-gray-400'}`}
                   >{t("移除权重")}</button>
                 </div>}
                 {/* 窄栏第 2 行：翻译缺失项 + 右对齐撤销/屏蔽/删除（不再出现孤立第 3 行） */}
@@ -2162,7 +2229,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                   setWeightInputEdited(false);
                 }}
                 disabled={!editable || !selectedTokens.length}
-                className={`mobile-touch h-8 rounded-md border px-2 py-1 text-meta font-semibold transition-colors disabled:pointer-events-none disabled:opacity-45 ${selectedTokens.length ? 'border-[color-mix(in_srgb,var(--nai-accent)_45%,transparent)] text-[var(--nai-accent)] hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)]' : 'border-gray-200 text-gray-500 dark:border-gray-700 dark:text-gray-400'}`}
+                className={`mobile-touch inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-md border px-2 text-meta font-semibold leading-none transition-colors disabled:pointer-events-none disabled:opacity-45 ${selectedTokens.length ? 'border-[color-mix(in_srgb,var(--nai-accent)_45%,transparent)] text-[var(--nai-accent)] hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)]' : 'border-gray-200 text-gray-500 dark:border-gray-700 dark:text-gray-400'}`}
                 title={t("把选中的 Tag 按当前选择的类型添加/转换权重")}
               >{t("添加权重")}</button>
             </div>
@@ -2171,7 +2238,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                 type="button"
                 onClick={event => applyWeight('down', undefined, event.shiftKey ? 0.01 : 0.1)}
                 disabled={!editable || !selectedTokens.length}
-                className={`mobile-touch h-full px-2 text-meta font-bold transition-colors hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)] disabled:pointer-events-none ${selectedTokens.length ? 'text-[var(--nai-accent)]' : 'text-gray-500 dark:text-gray-400'}`}
+                className={`mobile-touch inline-flex h-full shrink-0 items-center justify-center px-2 text-meta font-bold leading-none transition-colors hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)] disabled:pointer-events-none ${selectedTokens.length ? 'text-[var(--nai-accent)]' : 'text-gray-500 dark:text-gray-400'}`}
                 title={t("减弱权重：括号减一层，数值减 0.1（Shift 为 0.01）")}
               >−</button>
               {weightKind === 'numeric' ? <input
@@ -2197,7 +2264,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                 type="button"
                 onClick={event => applyWeight('up', undefined, event.shiftKey ? 0.01 : 0.1)}
                 disabled={!editable || !selectedTokens.length}
-                className={`mobile-touch h-full px-2 text-meta font-bold transition-colors hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)] disabled:pointer-events-none ${selectedTokens.length ? 'text-[var(--nai-accent)]' : 'text-gray-500 dark:text-gray-400'}`}
+                className={`mobile-touch inline-flex h-full shrink-0 items-center justify-center px-2 text-meta font-bold leading-none transition-colors hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)] disabled:pointer-events-none ${selectedTokens.length ? 'text-[var(--nai-accent)]' : 'text-gray-500 dark:text-gray-400'}`}
                 title={t("增强权重：括号加一层，数值加 0.1（Shift 为 0.01）")}
               >+</button>
             </div>
@@ -2205,7 +2272,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
               type="button"
               onClick={() => applyWeight('remove')}
               disabled={!editable || !selectedTokens.length}
-              className={`mobile-touch h-8 shrink-0 whitespace-nowrap rounded-md border px-2 py-1 text-meta font-semibold transition-colors disabled:pointer-events-none disabled:opacity-45 ${selectedTokens.length ? 'border-[color-mix(in_srgb,var(--nai-accent)_45%,transparent)] text-[var(--nai-accent)] hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)]' : 'border-gray-200 text-gray-500 dark:border-gray-700 dark:text-gray-400'}`}
+              className={`mobile-touch inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-md border px-2 text-meta font-semibold leading-none transition-colors disabled:pointer-events-none disabled:opacity-45 ${selectedTokens.length ? 'border-[color-mix(in_srgb,var(--nai-accent)_45%,transparent)] text-[var(--nai-accent)] hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)]' : 'border-gray-200 text-gray-500 dark:border-gray-700 dark:text-gray-400'}`}
             >{t("移除权重")}</button>
             </>}
             {!collapsibleTranslations && renderTranslateError('h-8')}

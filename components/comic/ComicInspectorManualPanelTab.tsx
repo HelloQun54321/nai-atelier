@@ -119,7 +119,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
 }) => {
   const personalLibrary = usePromptLibrary();
   const [selectedAnchorId, setSelectedAnchorId] = useState<string>('');
-  const [negOpen, setNegOpen] = useState(false);
+  const [negOpen, setNegOpen] = useState(true);
   const [panelMenuOpen, setPanelMenuOpen] = useState(false);
   const [promptMenuOpen, setPromptMenuOpen] = useState(false);
   const [libraryChooserOpen, setLibraryChooserOpen] = useState(false);
@@ -340,6 +340,9 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
         {/* 2. 画面（不折叠） */}
         <ComicInspectorSection
           title={t('画面')}
+          meta={activePanel.prompt.trim()
+            ? <span aria-hidden="true" data-prompt-presence="positive" className="inline-block h-1.5 w-1.5 rounded-full bg-indigo-500" />
+            : undefined}
           actions={(
             <>
               <ComicMiniIconButton
@@ -393,7 +396,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
               />
               <span>{t('负面词')}</span>
               {activePanel.negativePrompt.trim() && (
-                <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-indigo-500" />
+                <span aria-hidden="true" data-prompt-presence="negative" className="h-1.5 w-1.5 rounded-full bg-indigo-500" />
               )}
             </button>
             {negOpen && (

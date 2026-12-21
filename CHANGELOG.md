@@ -1,4 +1,8 @@
 ## 2026-12-21
+- v1.289.84 优化漫画画风页权重工具条与提示词区交互（`components/TagAutocompleteTextarea.tsx`、`components/themeDetails.css`、`components/comic/ComicInspectorStyleTab.tsx`、`ComicInspectorShared.tsx`、`ComicInspectorManualPanelTab.tsx`、`tests/components/ComicStudio.test.tsx`、`tests/components/TagAutocompleteTextarea.test.ts`）：
+  - 修复填充主题下矮分段控件子按钮高度溢出容器造成的「括号 / 数值」垂直错位与裁切，权重工具条按钮统一垂直居中且不收缩，窄栏自动换行不截断文字。
+  - 漫画提示词文本框与 Tag 翻译区支持右下角拖拽改高，拖拽后锁定手动高度不被自动量高覆盖；拖拽翻译区右下角不再误触插入提示词。
+  - 正面提示词有内容时显示与负面一致的标题圆点，手动分镜「画面」同步补齐；画风页与手动分镜的负面词默认展开。
 - v1.289.83 统一漫画顶栏左右侧栏开关样式（`components/comic/ComicToolbar.tsx`）：两侧开关都只用 ghost 悬停反馈，去掉属性面板展开时的蓝底常亮与玻璃激活标记，同时为两侧补齐 `aria-pressed` 状态。
 - v1.289.82 固定漫画页条开关位置并将新建/导入收进页条标题行（`components/comic/ComicToolbar.tsx`、`components/comic/ComicPageStrip.tsx`、`components/comic/ComicStudio.tsx`、`tests/components/ComicStudio.test.tsx`）：页条收起/展开按钮常驻顶栏左侧同一位置不再跳动；移除页条底部操作栏，新建页与导入插页改为页条标题行右侧的紧凑图标按钮，缩略图列表不再被底栏遮挡。
 - v1.289.81 修复漫画分镜选中后四条边中点只显示十字移动光标、没有对应方向缩放光标的问题（`services/comic/comicGeometry.ts`、`components/comic/ComicCanvas.tsx`、`tests/components/ComicStudio.test.tsx`、`tests/services/comicStudioCore.test.ts`）：新增按边法线与页面像素纵横比映射缩放光标的 `resolvePanelEdgeResizeCursor`，手动画格与 AI 引导格的上下水平边显示 `↑↓`、左右垂直边显示 `←→`，斜边与旋转分镜取最近方向的斜向缩放光标。
