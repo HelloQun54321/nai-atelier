@@ -32,6 +32,7 @@ import {
   WorkspaceToolbar,
 } from '../DesignSystem';
 import { SETTINGS_BTN_NEUTRAL, SETTINGS_BTN_PRIMARY } from '../SettingsUI';
+import { isDefaultComicPageTitle } from '../../services/comic/comicGeometry';
 import { AnchoredToolbarPopover, TOOLBAR_FIELD_CLASS } from '../ToolbarPopover';
 import { ComicPageThumbVisual } from './ComicPageStrip';
 import { ComicCanvasAssistPopover, ComicGenerationPopover } from './ComicSettingsPopover';
@@ -127,6 +128,11 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
   const exportBtnRef = useRef<HTMLSpanElement>(null);
   const assistBtnRef = useRef<HTMLSpanElement>(null);
   const pages = book?.pages || [];
+  const isDefaultTitle = isDefaultComicPageTitle(draft.title);
+  const breadcrumbTitle = isDefaultTitle
+    ? `第 ${pageIndex + 1} 页`
+    : (draft.title || t('未命名漫画页'));
+  const titleFieldValue = isDefaultTitle ? `第 ${pageIndex + 1} 页` : draft.title;
 
   return (
     <WorkspaceToolbar scrollable={false}>
@@ -159,7 +165,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
           </span>
           <span className="hidden flex-none text-gray-300 dark:text-gray-600 sm:inline" aria-hidden="true">/</span>
           <span className="max-w-48 truncate text-sm font-bold text-gray-900 dark:text-gray-100">
-            {draft.title || t('未命名漫画页')}
+            {breadcrumbTitle}
           </span>
           <span className="flex-none text-micro tabular-nums text-gray-400">
             {pageIndex + 1}/{Math.max(1, pageTotal)}
@@ -173,15 +179,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
       {onUpdateDraft && (
         <span
           ref={generationBtnRef}
-          className={`ml-2 hidden flex-none sm:inline-flex lg:absolute lg:ml-0 lg:-translate-x-1/2 lg:transition-[left] lg:duration-150 ${
-            pageStripOpen && inspectorOpen
-              ? 'lg:left-[max(260px,calc(50%-112px))] 2xl:left-[max(260px,calc(50%-124px))]'
-              : !pageStripOpen && inspectorOpen
-                ? 'lg:left-[max(260px,calc(50%-180px))] 2xl:left-[max(260px,calc(50%-200px))]'
-                : pageStripOpen && !inspectorOpen
-                  ? 'lg:left-[calc(50%+68px)] 2xl:left-[calc(50%+76px)]'
-                  : 'lg:left-1/2'
-          }`}
+          className="comic-status-anchor ml-2 hidden flex-none sm:inline-flex lg:absolute lg:ml-0 lg:-translate-x-1/2 lg:transition-[left] lg:duration-150"
         >
           <ToolbarButton
             tone="neutral"
@@ -374,7 +372,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
             <input
               type="text"
               aria-label={t('漫画页标题')}
-              value={draft.title}
+              value={titleFieldValue}
               onChange={event => onChangeTitle(event.target.value)}
               placeholder={t('未命名漫画页')}
               className={`${TOOLBAR_FIELD_CLASS} mt-0`}

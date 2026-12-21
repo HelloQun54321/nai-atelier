@@ -101,6 +101,24 @@ export interface ComicTemplateBuildOptions {
 }
 
 const DEFAULT_TEMPLATE_NAME_RE = /^第\s*\d+\s*格$/;
+const DEFAULT_PAGE_TITLE_RE = /^第\s*\d+\s*页$/;
+
+/** 页标题是否仍为系统默认的「第 N 页」（自定义标题返回 false）。 */
+export const isDefaultComicPageTitle = (title: string): boolean =>
+  DEFAULT_PAGE_TITLE_RE.test(title.trim());
+
+/** 仅把仍是默认「第 N 页」的页标题同步到当前页序，自定义标题原样保留；无变化时返回原数组。 */
+export const syncDefaultComicPageTitles = (pages: ComicPageDraft[]): ComicPageDraft[] => {
+  let changed = false;
+  const next = pages.map((page, index) => {
+    if (!DEFAULT_PAGE_TITLE_RE.test(page.title.trim())) return page;
+    const expected = `第 ${index + 1} 页`;
+    if (page.title === expected) return page;
+    changed = true;
+    return { ...page, title: expected };
+  });
+  return changed ? next : pages;
+};
 
 /**
  * 按阅读方向（日漫 RTL / 条漫 LTR）将分镜格从上到下分组（行 Tier）、行内按左右方向排序，

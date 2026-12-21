@@ -1,4 +1,7 @@
 ## 2026-12-21
+- v1.289.80 修复漫画工坊页序调整后默认页码标题错位，并将右侧属性面板改为可拖拽调宽（`services/comic/comicGeometry.ts`、`components/comic/ComicStudio.tsx`、`components/comic/ComicToolbar.tsx`、`index.css`、`locales/messages.json`、`tests/components/ComicStudio.test.tsx`、`tests/services/comicStudioCore.test.ts`）：
+  - **默认页标题跟随页序**：新增/删除/复制/重排/插页/导入与加载书架时，仅把仍是默认「第 N 页」的页标题同步到实际页序，自定义标题原样保留；顶栏面包屑在初始帧也按真实页序显示，消除「第 3 页 2/3」却选中缩略图 02 的错位。
+  - **右栏可拖拽调宽**：属性面板左缘新增拖拽把手，宽度可在 300–560px（受画布最小 320px 约束）间调整并写入本地偏好，双击恢复响应式默认宽度；顶栏居中状态胶囊偏移改由 CSS 变量随栏宽实时联动，始终与画布中轴对齐。
 - v1.289.79 漫画工坊嵌字页选中编辑区上移至叠加物列表之上（`components/comic/ComicInspectorLayersTab.tsx`）：点选气泡/文字/贴纸/图片后编辑区紧跟添加区下方展开，不再被列表推到屏外需手动下滚；页面叠加物列表下移至编辑区之后，素材库与字体库仍在页尾折叠。
 - v1.289.78 调低液态玻璃深色蓝色高亮亮度并校准漫画顶栏状态胶囊与画布中轴对齐（`components/themeDetails.css`、`components/workspaceTabBar.css`、`components/comic/ComicToolbar.tsx`）：移除激活胶囊外蓝光晕、将半透渐变收至克制的 26%→13% 与柔和细边（不抢画布和主按钮焦点）；漫画顶栏居中胶囊按左右侧栏真实展开宽度动态偏移，与漫画页及底部操作菜单严格共轴。
 - v1.289.77 优化漫画顶栏三段布局、底部画布工具居中与缩放右下角定位，并升级液态玻璃深色蓝色高亮通透质感（`components/themeDetails.css`、`components/workspaceTabBar.css`、`components/comic/ComicToolbar.tsx`、`ComicToolRail.tsx`、`ComicStudio.tsx`）：

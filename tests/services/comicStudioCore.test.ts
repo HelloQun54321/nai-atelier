@@ -8,11 +8,13 @@ import {
   createGuidePanelsFromTemplate,
   createInitialComicDraft,
   getPanelBoundingBox,
+  isDefaultComicPageTitle,
   matchFreeOpusResolution,
   polygonArea,
   rectToPolygon,
   slicePolygonByLine,
   snapComicPoint,
+  syncDefaultComicPageTitles,
 } from '../../services/comic/comicGeometry';
 import {
   isPointStrictlyInsidePolygonPx,
@@ -1650,5 +1652,20 @@ describe('comicAssets & custom bubble/transparent image layers', () => {
     const copiedImg = dupImg.draft.imageLayers?.find(item => item.id === dupImg.newLayer?.refId);
     expect(copiedImg?.flipX).toBe(true);
     expect(copiedImg?.assetId).toBe('ca_fx1');
+  });
+
+  it('syncs default page titles to page order while preserving custom titles', () => {
+    const base = createInitialComicDraft();
+    const pages = [
+      { ...base, id: 'p1', title: '第 3 页' },
+      { ...base, id: 'p2', title: '封面' },
+      { ...base, id: 'p3', title: '第 2 页' },
+    ];
+    expect(isDefaultComicPageTitle('第 2 页')).toBe(true);
+    expect(isDefaultComicPageTitle('封面')).toBe(false);
+    const synced = syncDefaultComicPageTitles(pages);
+    expect(synced.map(page => page.title)).toEqual(['第 1 页', '封面', '第 3 页']);
+    expect(synced[1]).toBe(pages[1]);
+    expect(syncDefaultComicPageTitles(synced)).toBe(synced);
   });
 });

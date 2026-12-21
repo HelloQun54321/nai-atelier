@@ -109,6 +109,13 @@ html.dark {
   box-shadow: 0 1px 0 rgb(15 23 42 / 0.03);
 }
 
+/* 漫画顶栏状态胶囊：与扣除左右侧栏后的画布中轴共轴，右栏拖拽调宽时同步跟随。 */
+@media (min-width: 1024px) {
+  .comic-status-anchor {
+    left: max(260px, calc(50% + var(--comic-status-offset, -112px)));
+  }
+}
+
 /* 顶栏按钮文字按真实可用宽度收折，打开停靠助手或详情侧栏时自动缩成紧凑图标，不挤扁搜索框。 */
 @container workspace-toolbar (max-width: 780px) {
   .workspace-command-bar .toolbar-responsive-label { display: none; }

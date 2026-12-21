@@ -57,12 +57,14 @@ import {
   createComicDraftFromSpec,
   createGuidePanelsFromTemplate,
   getPanelBoundingBox,
+  isDefaultComicPageTitle,
   isPointInTemplateScope,
   rectToPolygon,
   reflowPanelsToMargins,
   remapNormalizedPointsToScope,
   rotatePointAround,
   sortPanelsByReadingOrder,
+  syncDefaultComicPageTitles,
   type ComicTemplateScope,
 } from '../../services/comic/comicGeometry';
 import {
@@ -199,6 +201,27 @@ import { ComicToolbar } from './ComicToolbar';
 
 const MAX_UNDO_STACK = 50;
 const COMIC_GEN_SCOPE = 'comic-studio';
+const COMIC_INSPECTOR_MIN_WIDTH = 300;
+const COMIC_INSPECTOR_MAX_WIDTH = 560;
+const COMIC_CANVAS_MIN_WIDTH = 320;
+const COMIC_PAGE_STRIP_BASE_WIDTH = 136;
+const COMIC_PAGE_STRIP_WIDE_WIDTH = 152;
+const COMIC_INSPECTOR_WIDTH_STORAGE_KEY = 'nai_comic_inspector_width';
+
+const syncBookDefaultPageTitles = (book: ComicBook): ComicBook => {
+  const pages = syncDefaultComicPageTitles(book.pages);
+  return pages === book.pages ? book : { ...book, pages };
+};
+
+const readStoredInspectorWidth = (): number | null => {
+  try {
+    const raw = Number(localStorage.getItem(COMIC_INSPECTOR_WIDTH_STORAGE_KEY));
+    if (!Number.isFinite(raw) || raw <= 0) return null;
+    return Math.min(COMIC_INSPECTOR_MAX_WIDTH, Math.max(COMIC_INSPECTOR_MIN_WIDTH, Math.round(raw)));
+  } catch {
+    return null;
+  }
+};
 
 export interface ComicStudioProps {
   chains: PromptChain[];
@@ -285,9 +308,18 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const novelaiSubscription = useNovelaiUsage();
 
   const [draft, setDraft] = useState<ComicPageDraft>(() => loadComicDraft());
+  const syncActiveDraftTitle = useCallback((pages: ComicPageDraft[]) => {
+    setDraft(current => {
+      const matched = pages.find(page => page.id === current.id);
+      if (!matched || matched.title === current.title) return current;
+      // 仅把仍是默认「第 N 页」的标题同步为页序结果，不改写用户自定义标题
+      if (!isDefaultComicPageTitle(current.title)) return current;
+      return { ...current, title: matched.title };
+    });
+  }, []);
   const [books, setBooks] = useState<ComicBook[]>(() => {
     const cached = readLocalBookshelfCache();
-    if (cached.length > 0) return cached;
+    if (cached.length > 0) return cached.map(syncBookDefaultPageTitles);
     return [createComicBook(DEFAULT_COMIC_BOOK_TITLE, [draft], {
       id: DEFAULT_COMIC_BOOK_ID,
       description: '默认随手创作与单页草稿合集',
@@ -323,6 +355,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   activeBookIdRef.current = activeBookId;
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  useEffect(() => {
+    // 仅挂载时校正本地草稿遗留的默认页码标题；后续页操作与加载流程各自同步
+    syncActiveDraftTitle(booksRef.current.flatMap(book => book.pages));
+  }, [syncActiveDraftTitle]);
   const bookConflictRef = useRef(bookConflict);
   bookConflictRef.current = bookConflict;
 
@@ -344,12 +380,21 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const [inspectorOpen, setInspectorOpen] = useState(() => (
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true
   ));
+  const [inspectorWidth, setInspectorWidth] = useState<number | null>(() => readStoredInspectorWidth());
+  const [inspectorResizing, setInspectorResizing] = useState(false);
+  const inspectorPaneRef = useRef<HTMLDivElement>(null);
   const [isMobileViewport, setIsMobileViewport] = useState(() => (
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   ));
+  const [viewportWidth, setViewportWidth] = useState(() => (
+    typeof window !== 'undefined' ? window.innerWidth : 1280
+  ));
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const sync = () => setIsMobileViewport(window.innerWidth < 768);
+    const sync = () => {
+      setViewportWidth(window.innerWidth);
+      setIsMobileViewport(window.innerWidth < 768);
+    };
     sync();
     const mq = window.matchMedia?.('(min-width: 768px)');
     mq?.addEventListener?.('change', sync);
@@ -359,6 +404,14 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       window.removeEventListener('resize', sync);
     };
   }, []);
+  const defaultInspectorWidth = viewportWidth >= 1536 ? 400 : viewportWidth >= 1024 ? 360 : 340;
+  const effectiveInspectorWidth = inspectorWidth ?? defaultInspectorWidth;
+  const pageStripOccupiedWidth = pageStripOpen && viewportWidth >= 768
+    ? (viewportWidth >= 1536 ? COMIC_PAGE_STRIP_WIDE_WIDTH : COMIC_PAGE_STRIP_BASE_WIDTH)
+    : 0;
+  const comicStatusOffset = Math.round((
+    pageStripOccupiedWidth - (inspectorOpen && viewportWidth >= 768 ? effectiveInspectorWidth : 0)
+  ) / 2);
   const [zoom, setZoom] = useState(0.62);
   const [exporting, setExporting] = useState(false);
   const [customTemplates, setCustomTemplates] = useState<ComicCustomTemplate[]>(() => loadCustomComicTemplates());
@@ -440,9 +493,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       if (cancelled || !loaded.length) return;
       setBookshelfSynced(syncedToServer);
       if (dirtyBeforeServerLoadRef.current) return;
-      setBooks(loaded);
+      const normalizedBooks = loaded.map(syncBookDefaultPageTitles);
+      setBooks(normalizedBooks);
       const pointer = readActiveBookPointer();
-      const targetBook = loaded.find(b => b.id === pointer.bookId) || loaded[0];
+      const targetBook = normalizedBooks.find(b => b.id === pointer.bookId) || normalizedBooks[0];
       const targetPage = targetBook.pages.find(p => p.id === pointer.pageId) || targetBook.pages[0];
       syncedRevisionRef.current = typeof targetBook.revision === 'number' ? targetBook.revision : undefined;
       hasUnsavedEditsRef.current = false;
@@ -531,7 +585,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       if (event.type === 'book-saved' && event.bookId === activeBookIdRef.current) {
         void comicBookshelfService.loadBooks().then(({ books: loaded, syncedToServer }) => {
           if (syncedToServer) setBookshelfSynced(true);
-          const sourceBooks = loaded.length > 0 ? loaded : readLocalBookshelfCache();
+          const sourceBooks = (loaded.length > 0 ? loaded : readLocalBookshelfCache()).map(syncBookDefaultPageTitles);
           const latestBook = sourceBooks.find(b => b.id === event.bookId);
           if (!hasUnsavedEditsRef.current && latestBook) {
             setBooks(sourceBooks);
@@ -563,7 +617,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         void comicBookshelfService.loadBooks().then(({ books: loaded, syncedToServer }) => {
           if (syncedToServer) setBookshelfSynced(true);
           if (loaded.length === 0) return;
-          setBooks(loaded);
+          setBooks(loaded.map(syncBookDefaultPageTitles));
           if (event.type === 'book-deleted' && event.bookId === activeBookIdRef.current && !hasUnsavedEditsRef.current) {
             const fallbackBook = loaded[0];
             const fallbackPage = fallbackBook?.pages[0];
@@ -4239,7 +4293,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     let updated: ComicBook | undefined;
     const nextBooks = booksRef.current.map(b => {
       if (b.id !== bookId) return b;
-      updated = { ...b, pages: [...b.pages, created], updatedAt: Date.now() };
+      const nextPages = syncDefaultComicPageTitles([...b.pages, created]);
+      updated = { ...b, pages: nextPages, updatedAt: Date.now() };
       return updated;
     });
     if (updated) persistBooks(nextBooks, updated);
@@ -4262,7 +4317,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       height: entry.height,
       background: entry.background,
     }));
-    const nextPages = insertPagesIntoList(target.pages, createdPages, position, draft.id);
+    const nextPages = syncDefaultComicPageTitles(insertPagesIntoList(target.pages, createdPages, position, draft.id));
     let updated: ComicBook | undefined;
     const nextBooks = booksRef.current.map(b => {
       if (b.id !== bookId) return b;
@@ -4288,8 +4343,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       updatedAt: Date.now(),
     };
     const idx = target.pages.findIndex(p => p.id === pageId);
-    const nextPages = [...target.pages];
-    nextPages.splice(idx + 1, 0, clone);
+    const rawNextPages = [...target.pages];
+    rawNextPages.splice(idx + 1, 0, clone);
+    const nextPages = syncDefaultComicPageTitles(rawNextPages);
     let updated: ComicBook | undefined;
     const nextBooks = booksRef.current.map(b => {
       if (b.id !== bookId) return b;
@@ -4312,7 +4368,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       tone: 'danger',
     });
     if (!ok) return;
-    const nextPages = target.pages.filter(p => p.id !== pageId);
+    const nextPages = syncDefaultComicPageTitles(target.pages.filter(p => p.id !== pageId));
     let updated: ComicBook | undefined;
     const nextBooks = booksRef.current.map(b => {
       if (b.id !== bookId) return b;
@@ -4322,24 +4378,30 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     if (updated) persistBooks(nextBooks, updated);
     if (draft.id === pageId && nextPages[0]) {
       switchToPage(bookId, nextPages[0]);
+    } else {
+      syncActiveDraftTitle(nextPages);
     }
-  }, [confirmAction, draft.id, persistBooks, switchToPage]);
+  }, [confirmAction, draft.id, persistBooks, switchToPage, syncActiveDraftTitle]);
 
   const handleReorderPageInBook = useCallback((bookId: string, fromIndex: number, toIndex: number) => {
     const target = booksRef.current.find(b => b.id === bookId);
     if (!target) return;
     if (toIndex < 0 || toIndex >= target.pages.length || fromIndex === toIndex) return;
-    const nextPages = [...target.pages];
-    const [moved] = nextPages.splice(fromIndex, 1);
-    nextPages.splice(toIndex, 0, moved);
+    const rawNextPages = [...target.pages];
+    const [moved] = rawNextPages.splice(fromIndex, 1);
+    rawNextPages.splice(toIndex, 0, moved);
+    const nextPages = syncDefaultComicPageTitles(rawNextPages);
     let updated: ComicBook | undefined;
     const nextBooks = booksRef.current.map(b => {
       if (b.id !== bookId) return b;
       updated = { ...b, pages: nextPages, updatedAt: Date.now() };
       return updated;
     });
-    if (updated) persistBooks(nextBooks, updated);
-  }, [persistBooks]);
+    if (updated) {
+      persistBooks(nextBooks, updated);
+      syncActiveDraftTitle(nextPages);
+    }
+  }, [persistBooks, syncActiveDraftTitle]);
 
   const handleExportBookZip = useCallback(async (book: ComicBook) => {
     setExportingZip(true);
@@ -4395,7 +4457,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       const baseTitle = typeof rawBook?.title === 'string' && rawBook.title.trim()
         ? rawBook.title.trim()
         : file.name.replace(/\.comic\.json$/i, '').replace(/\.json$/i, '') || t('导入作品');
-      const imported = createComicBook(baseTitle, normalizedPages, {
+      const imported = createComicBook(baseTitle, syncDefaultComicPageTitles(normalizedPages), {
         description: typeof rawBook?.description === 'string' ? rawBook.description : '',
       });
       const nextBooks = [imported, ...booksRef.current];
@@ -4420,6 +4482,65 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
   const activeSession = activeSessionRef.current;
   const comicAgentScopeRef = useRef<HTMLDivElement | null>(null);
+  const handleInspectorResizeStart = (event: React.PointerEvent<HTMLButtonElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const pane = inspectorPaneRef.current;
+    if (!pane) return;
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // 合成事件或不支持指针捕获的环境仍走 window 监听
+    }
+    const startX = event.clientX;
+    const startWidth = pane.getBoundingClientRect().width || effectiveInspectorWidth;
+    const hostWidth = pane.parentElement?.clientWidth || window.innerWidth;
+    const maxWidth = Math.max(
+      COMIC_INSPECTOR_MIN_WIDTH,
+      Math.min(COMIC_INSPECTOR_MAX_WIDTH, hostWidth - pageStripOccupiedWidth - COMIC_CANVAS_MIN_WIDTH),
+    );
+    let nextWidth = startWidth;
+    setInspectorResizing(true);
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    const applyWidth = (width: number) => {
+      pane.style.width = `${width}px`;
+      comicAgentScopeRef.current?.style.setProperty(
+        '--comic-status-offset',
+        `${Math.round((pageStripOccupiedWidth - width) / 2)}px`,
+      );
+    };
+    const onMove = (moveEvent: PointerEvent) => {
+      nextWidth = Math.min(maxWidth, Math.max(COMIC_INSPECTOR_MIN_WIDTH, startWidth + startX - moveEvent.clientX));
+      applyWidth(nextWidth);
+    };
+    const onEnd = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      setInspectorResizing(false);
+      const rounded = Math.round(nextWidth);
+      setInspectorWidth(rounded);
+      try {
+        localStorage.setItem(COMIC_INSPECTOR_WIDTH_STORAGE_KEY, String(rounded));
+      } catch {
+        // 无痕模式等存储不可用时仅本次会话生效
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+  };
+  const resetInspectorWidth = () => {
+    setInspectorWidth(null);
+    try {
+      localStorage.removeItem(COMIC_INSPECTOR_WIDTH_STORAGE_KEY);
+    } catch {
+      // 存储不可用时忽略
+    }
+  };
   const latestComicDraftRef = useRef(draft);
   latestComicDraftRef.current = draft;
   const latestComicSelectionRef = useRef(selection);
@@ -5133,7 +5254,11 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   });
 
   return (
-    <div ref={comicAgentScopeRef} className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-transparent">
+    <div
+      ref={comicAgentScopeRef}
+      className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-transparent"
+      style={{ '--comic-status-offset': `${comicStatusOffset}px` } as React.CSSProperties}
+    >
       <WorkspaceChrome>
         <ComicToolbar
           draft={draft}
@@ -5645,8 +5770,27 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             );
           }
           return (
-            <div className="hidden h-full md:flex md:w-[340px] md:flex-none lg:w-[360px] 2xl:w-[400px]">
-              <div className="min-h-0 flex-1">
+            <div
+              ref={inspectorPaneRef}
+              className="relative hidden h-full flex-none md:flex"
+              style={inspectorWidth !== null
+                ? {
+                  width: effectiveInspectorWidth,
+                  maxWidth: pageStripOpen ? 'calc(100% - 456px)' : 'calc(100% - 320px)',
+                }
+                : { width: effectiveInspectorWidth }}
+            >
+              <button
+                type="button"
+                aria-label={t('调整属性面板宽度')}
+                title={t('拖动调整宽度；双击恢复默认')}
+                onPointerDown={handleInspectorResizeStart}
+                onDoubleClick={resetInspectorWidth}
+                className="group absolute -left-1 top-0 bottom-0 z-30 hidden w-2 cursor-col-resize outline-none md:block"
+              >
+                <span className={`absolute inset-y-0 left-1/2 w-px -translate-x-1/2 transition-colors ${inspectorResizing ? 'bg-indigo-500' : 'bg-transparent group-hover:bg-indigo-400'}`} />
+              </button>
+              <div className="min-h-0 min-w-0 flex-1">
                 {inspectorNode}
               </div>
             </div>

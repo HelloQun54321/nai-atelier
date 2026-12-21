@@ -1014,4 +1014,54 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(screen.getByRole('button', { name: '横2' }));
     expect(screen.getByRole('button', { name: '切换到第 5 格' })).toBeTruthy();
   });
+
+  it('supports dragging the inspector width with min clamp, persistence, and double-click reset', () => {
+    renderStudio();
+    const handle = screen.getByRole('button', { name: '调整属性面板宽度' });
+    const pane = handle.parentElement as HTMLElement;
+    const root = pane.parentElement?.parentElement as HTMLElement;
+    expect(pane.style.width).toBe('360px');
+    expect(root.style.getPropertyValue('--comic-status-offset')).toBe('-112px');
+
+    // 向左拖宽并写入本地偏好，顶栏状态胶囊偏移同步跟随
+    fireEvent(handle, new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 800 }));
+    fireEvent(window, new MouseEvent('pointermove', { clientX: 700 }));
+    fireEvent(window, new MouseEvent('pointerup'));
+    expect(pane.style.width).toBe('460px');
+    expect(root.style.getPropertyValue('--comic-status-offset')).toBe('-162px');
+    expect(localStorage.getItem('nai_comic_inspector_width')).toBe('460');
+
+    // 向右拖过窄时钳制在最小宽度 300px
+    fireEvent(handle, new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 800 }));
+    fireEvent(window, new MouseEvent('pointermove', { clientX: 1400 }));
+    fireEvent(window, new MouseEvent('pointerup'));
+    expect(pane.style.width).toBe('300px');
+    expect(root.style.getPropertyValue('--comic-status-offset')).toBe('-82px');
+    expect(localStorage.getItem('nai_comic_inspector_width')).toBe('300');
+
+    // 双击恢复响应式默认宽度并清除持久化
+    fireEvent.doubleClick(handle);
+    expect(pane.style.width).toBe('360px');
+    expect(root.style.getPropertyValue('--comic-status-offset')).toBe('-112px');
+    expect(localStorage.getItem('nai_comic_inspector_width')).toBeNull();
+  });
+
+  it('keeps default page titles aligned with page order after reordering pages', () => {
+    renderStudio();
+    const pageStrip = screen.getByLabelText('作品组漫画列表');
+    fireEvent.click(within(pageStrip).getByRole('button', { name: '新建页' }));
+    fireEvent.click(within(pageStrip).getByRole('button', { name: '新建页' }));
+    const breadcrumb = screen.getByRole('button', { name: '切换页面与作品' });
+    expect(breadcrumb.textContent).toContain('第 3 页');
+    expect(breadcrumb.textContent).toContain('3/3');
+
+    // 打开书架把第 2 页后移到第 3 位：原第 3 页移到第 2 位，其默认标题必须跟随页序
+    fireEvent.click(breadcrumb);
+    fireEvent.click(screen.getByRole('button', { name: /打开书架/ }));
+    const shelf = screen.getByRole('dialog', { name: '漫画书架与整话阅读' });
+    fireEvent.click(within(shelf).getByRole('button', { name: '后移第 2 页' }));
+    expect(within(shelf).getAllByText(/^第 \d+ 页$/).map(node => node.textContent)).toEqual(['第 2 页', '第 3 页']);
+    expect(breadcrumb.textContent).toContain('第 2 页');
+    expect(breadcrumb.textContent).toContain('2/3');
+  });
 });
