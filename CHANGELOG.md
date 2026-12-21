@@ -1,4 +1,5 @@
 ## 2026-12-21
+- v1.289.85 修复漫画权重工具条数值模式下输入框被主题全局控件高度撑高裁切的问题（`components/TagAutocompleteTextarea.tsx`）：为紧凑版与普通版数值权重 `<input>` 增加 `data-composite-input="true"`，跳过主题输入框的固定高度与圆角覆盖，恢复与 `−` / `+` 同高 28px 的垂直对齐。
 - v1.289.84 优化漫画画风页权重工具条与提示词区交互（`components/TagAutocompleteTextarea.tsx`、`components/themeDetails.css`、`components/comic/ComicInspectorStyleTab.tsx`、`ComicInspectorShared.tsx`、`ComicInspectorManualPanelTab.tsx`、`tests/components/ComicStudio.test.tsx`、`tests/components/TagAutocompleteTextarea.test.ts`）：
   - 修复填充主题下矮分段控件子按钮高度溢出容器造成的「括号 / 数值」垂直错位与裁切，权重工具条按钮统一垂直居中且不收缩，窄栏自动换行不截断文字。
   - 漫画提示词文本框与 Tag 翻译区支持右下角拖拽改高，拖拽后锁定手动高度不被自动量高覆盖；拖拽翻译区右下角不再误触插入提示词。

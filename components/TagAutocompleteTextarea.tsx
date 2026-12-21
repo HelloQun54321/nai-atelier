@@ -2169,6 +2169,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                       onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); commitWeightInput(); } }}
                       disabled={!editable || !selectedTokens.length}
                       inputMode="decimal"
+                      data-composite-input="true"
                       aria-label={t("数值权重")}
                       placeholder={t(differentWeights ? "不同" : "权重")}
                       title={t("输入数值权重后回车，作用于选中的整组")}
@@ -2253,6 +2254,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                 onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); commitWeightInput(); } }}
                 disabled={!editable || !selectedTokens.length}
                 inputMode="decimal"
+                data-composite-input="true"
                 aria-label={t("数值权重")}
                 placeholder={t(differentWeights ? "不同权重" : "权重")}
                 title={t("输入数值权重后回车，作用于选中的整组")}
