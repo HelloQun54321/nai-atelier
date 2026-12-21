@@ -1,4 +1,5 @@
 ## 2026-12-21
+- v1.289.93 统一液态玻璃主题的蓝色激活按钮/分段/标签质感，对齐侧栏左上角 `NAI Atelier` 图标徽章风格（`components/themeDetails.css`、`components/workspaceTabBar.css`）：移除原有 26%→13% 垂直渐变与顶沿白高光边，改为平透 15% 强调底 + 22% 细强调描边 + 轻投影与柔和强调蓝字色（同步覆盖分段选中态、`data-glass-active` 胶囊、`workspace-mode-tabs` 与深色激活标签页，并修复降透明回退块遗留语法）。
 - v1.289.92 重构漫画工坊顶栏与生成设置分层，并补齐黑白/黑底模式的画布实时视觉反馈（`components/comic/ComicToolbar.tsx`、`ComicSettingsPopover.tsx`、`ComicStudio.tsx`、`ComicInspector.tsx`、`ComicInspectorStyleTab.tsx`、`ComicInspectorAiPageTab.tsx`、`ComicInspectorManualPanelTab.tsx`、`ComicInspectorShared.tsx`、`ComicCanvas.tsx`、`ComicPageStrip.tsx`、`components/themeDetails.css`、`locales/messages.json`、`tests/components/ComicStudio.test.tsx`）：
   - **顶栏减负与模式直切**：移除顶栏中区重型「生成与模式设置」胶囊弹窗，改为纯 `[ 逐格 | AI 整页 ]` 直接分段切换；移动端（`<sm`）在检查器底部抽屉顶部同步补齐切换入口。
   - **画风与 AI 整页就近归位**：右栏「画风」在负面词与高级生图参数之间新增「生图规格」（V5 模型档位、色彩模式、页面底色、对白与气泡策略），紧贴受 Medium 锁定的高级参数；AI 整页编排模型与破限盾牌零增高嵌入「本页剧情」标题行右侧，锁框/底色/环境光照/草图与拟声词融画收为「生成整页」上方单行折叠条；分镜底部生成栏回显当前模型与色彩摘要并支持一键跳回画风页。

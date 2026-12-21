@@ -621,27 +621,27 @@ html[data-control-style='filled'].dark :is([role='tablist']:not(.workspace-tabba
     0 1px 3px rgb(0 0 0 / 0.35) !important;
   font-weight: var(--nai-strong-weight, 600);
 }
-/* Liquid Glass 深色：激活分段改为低饱和纯透光玻璃（去灰底、去外蓝晕），保持通透且不抢画布注意力。 */
+/* Liquid Glass 深色：激活分段对齐品牌徽章的柔和透蓝质感（15% 平透强调底 + 22% 细边，去渐变与顶沿白高光）。 */
 html[data-theme-material='glass'][data-control-style='filled'].dark :is([role='tablist']:not(.workspace-tabbar):not([data-inline-header='true']):not(.ref-pill-strip):not(.flex-wrap), .appearance-segmented) > button:is([aria-selected='true'], [aria-pressed='true'], [aria-current]) {
-  background-color: transparent !important;
-  background-image: linear-gradient(180deg, color-mix(in srgb, var(--nai-accent, #0d8bf2) 26%, transparent) 0%, color-mix(in srgb, var(--nai-accent, #0d8bf2) 13%, transparent) 100%) !important;
-  color: color-mix(in srgb, #e6f2ff 84%, var(--nai-accent, #0d8bf2)) !important;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), inset 0 0 0 1px color-mix(in srgb, var(--nai-accent, #0d8bf2) 34%, rgb(255 255 255 / 0.08)), 0 1px 2px rgb(0 0 0 / 0.22) !important;
+  background-color: color-mix(in srgb, var(--nai-accent, #0d8bf2) 15%, transparent) !important;
+  background-image: none !important;
+  color: var(--nai-accent-text-400, var(--nai-accent, #0d8bf2)) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nai-accent, #0d8bf2) 22%, transparent), 0 1px 2px rgb(0 0 0 / 0.08) !important;
 }
-/* Liquid Glass 通用激活胶囊（data-glass-active）：深色克制通透蓝玻璃（无外发荧光）、浅色白面透蓝。 */
+/* Liquid Glass 通用激活胶囊（data-glass-active）：与品牌徽章一致的柔和透蓝胶囊（平透 15% 强调底 + 细描边）。 */
 html[data-theme-material='glass'].dark [data-glass-active='true'] {
-  background-color: transparent !important;
-  background-image: linear-gradient(180deg, color-mix(in srgb, var(--nai-accent, #0d8bf2) 26%, transparent) 0%, color-mix(in srgb, var(--nai-accent, #0d8bf2) 13%, transparent) 100%) !important;
-  color: color-mix(in srgb, #e6f2ff 84%, var(--nai-accent, #0d8bf2)) !important;
+  background-color: color-mix(in srgb, var(--nai-accent, #0d8bf2) 15%, transparent) !important;
+  background-image: none !important;
+  color: var(--nai-accent-text-400, var(--nai-accent, #0d8bf2)) !important;
   border-color: transparent !important;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), inset 0 0 0 1px color-mix(in srgb, var(--nai-accent, #0d8bf2) 34%, rgb(255 255 255 / 0.08)), 0 1px 2px rgb(0 0 0 / 0.22) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nai-accent, #0d8bf2) 22%, transparent), 0 1px 2px rgb(0 0 0 / 0.08) !important;
 }
 html[data-theme-material='glass']:not(.dark) [data-glass-active='true'] {
-  background-color: transparent !important;
-  background-image: linear-gradient(180deg, color-mix(in srgb, var(--nai-accent, #0d8bf2) 22%, rgb(255 255 255 / 0.78)) 0%, color-mix(in srgb, var(--nai-accent, #0d8bf2) 12%, rgb(255 255 255 / 0.52)) 100%) !important;
+  background-color: color-mix(in srgb, var(--nai-accent, #0d8bf2) 15%, transparent) !important;
+  background-image: none !important;
   color: var(--nai-accent-text-700, var(--color-indigo-700)) !important;
   border-color: transparent !important;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.85), inset 0 0 0 1px color-mix(in srgb, var(--nai-accent, #0d8bf2) 42%, rgb(255 255 255 / 0.45)), 0 1px 4px color-mix(in srgb, var(--nai-accent, #0d8bf2) 14%, transparent) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nai-accent, #0d8bf2) 22%, transparent), 0 1px 2px rgb(15 23 42 / 0.05) !important;
 }
 html[data-control-style='filled'] .generation-mode-nav[data-mode-chrome='segmented'] > button[aria-current='page'] {
   background-color: var(--color-indigo-700) !important;
@@ -664,7 +664,13 @@ html[data-control-style='filled'] .workspace-mode-tabs > button[aria-selected='t
   box-shadow: inset 0 0 0 1px var(--nai-control-border), inset 0 1px 0 rgb(255 255 255 / var(--nai-glass-highlight, .3)), var(--nai-filled-shadow) !important;
 }
 html[data-control-style='filled'][data-theme-material='glass'] .workspace-mode-tabs > button[aria-selected='true'] {
-  background-color: color-mix(in srgb, var(--nai-accent) 14%, transparent) !important;
+  background-color: color-mix(in srgb, var(--nai-accent, #0d8bf2) 15%, transparent) !important;
+  background-image: none !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nai-accent, #0d8bf2) 22%, transparent), 0 1px 2px rgb(15 23 42 / 0.05) !important;
+}
+html[data-control-style='filled'][data-theme-material='glass'].dark .workspace-mode-tabs > button[aria-selected='true'] {
+  color: var(--nai-accent-text-400, var(--nai-accent, #0d8bf2)) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nai-accent, #0d8bf2) 22%, transparent), 0 1px 2px rgb(0 0 0 / 0.08) !important;
 }
 }
 html[data-control-style='filled'] :is(button, a, input, select, textarea, [tabindex]):focus-visible {
@@ -818,7 +824,7 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
   html[data-theme-material='glass'][data-control-style='filled'] :is(.appearance-popover, .mobile-sheet) button[aria-pressed='false'] { background-color: var(--nai-control-surface, var(--nai-panel-solid-surface)) !important; }
   html[data-theme-material='glass'][data-control-style='filled'] :is(input, select, textarea) { background-color: var(--nai-control-surface, var(--nai-panel-solid-surface)) !important; }
   html[data-theme-material='glass'] [data-glass-active='true'],
-  html[data-theme-material='glass'][data-control-style='filled'].dark :is([role='tablist']:not(.workspace-tabbar):not([data-inline-header='true']):not(.ref-pill-strip):not(.flex-wrap), .appearance-segmented) > button:is([aria-selected='true'], [aria-pressed='true'], [aria-current]),
+  html[data-theme-material='glass'][data-control-style='filled'].dark :is([role='tablist']:not(.workspace-tabbar):not([data-inline-header='true']):not(.ref-pill-strip):not(.flex-wrap), .appearance-segmented) > button:is([aria-selected='true'], [aria-pressed='true'], [aria-current]) { background-color: var(--nai-control-surface, var(--nai-panel-solid-surface)) !important; background-image: none !important; box-shadow: inset 0 0 0 1px var(--nai-control-border, transparent) !important; text-shadow: none; }
 }
 @supports not (backdrop-filter: blur(1px)) {
   html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .chain-editor-main { --nai-control-surface: var(--nai-panel-solid-surface); }
