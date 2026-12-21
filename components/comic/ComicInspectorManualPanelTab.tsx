@@ -340,9 +340,6 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
         {/* 2. 画面（不折叠） */}
         <ComicInspectorSection
           title={t('画面')}
-          meta={activePanel.prompt.trim()
-            ? <span aria-hidden="true" data-prompt-presence="positive" className="inline-block h-1.5 w-1.5 rounded-full bg-indigo-500" />
-            : undefined}
           actions={(
             <>
               <ComicMiniIconButton
@@ -371,6 +368,12 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
             </>
           )}
         >
+          <div className="flex items-center gap-2">
+            <span className={COMIC_FIELD_LABEL_CLASS}>{t('正面词')}</span>
+            {activePanel.prompt.trim() ? (
+              <span aria-hidden="true" data-prompt-presence="positive" className="inline-block h-1.5 w-1.5 rounded-full bg-indigo-500" />
+            ) : undefined}
+          </div>
           <ComicPromptField
             label={t('本格画面描述')}
             hideHeader

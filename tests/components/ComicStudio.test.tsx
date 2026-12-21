@@ -127,9 +127,11 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
     const { notify } = renderStudio();
 
-    // 步骤 1「画风设定」：搜索载入风格串 + 黑白网点漫净色提示 + 复用 Atelier 复制按钮
+    // 步骤 1「画风设定」：只保留风格串与可编辑提示词，不显示复制/提示词库/更多操作等标题按钮
     expect(screen.getByRole('tab', { name: /^画风/ }).getAttribute('aria-selected')).toBe('true');
-    expect(screen.getByTitle('复制全页公共画风提示词')).toBeTruthy();
+    expect(screen.queryByTitle('复制全页公共画风提示词')).toBeNull();
+    expect(screen.queryByRole('button', { name: '风格更多操作' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '插入提示词库' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '选择风格串' }));
     fireEvent.change(screen.getByRole('searchbox', { name: '搜索风格串' }), { target: { value: '清透' } });
     fireEvent.click(screen.getByRole('button', { name: /清透日漫风/ }));

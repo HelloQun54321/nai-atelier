@@ -1,4 +1,5 @@
 ## 2026-12-21
+- v1.289.86 精简漫画画风页并校正正面提示词标记位置（`components/comic/ComicInspectorStyleTab.tsx`、`ComicInspectorManualPanelTab.tsx`、`ComicInspector.tsx`、`locales/messages.json`、`tests/components/ComicStudio.test.tsx`）：移除画风页「风格」标题行的提示词库/复制/更多操作按钮，负面提示词框不再渲染提示词库/复制/清空等工具栏按钮，仅保留提示词编辑；正面提示词标记改为选风格串下方独立「正面词」标题行（含非空圆点），与「负面词」一致，手动分镜「画面」同步调整并补齐「正面词」多语言词条。
 - v1.289.85 修复漫画权重工具条数值模式下输入框被主题全局控件高度撑高裁切的问题（`components/TagAutocompleteTextarea.tsx`）：为紧凑版与普通版数值权重 `<input>` 增加 `data-composite-input="true"`，跳过主题输入框的固定高度与圆角覆盖，恢复与 `−` / `+` 同高 28px 的垂直对齐。
 - v1.289.84 优化漫画画风页权重工具条与提示词区交互（`components/TagAutocompleteTextarea.tsx`、`components/themeDetails.css`、`components/comic/ComicInspectorStyleTab.tsx`、`ComicInspectorShared.tsx`、`ComicInspectorManualPanelTab.tsx`、`tests/components/ComicStudio.test.tsx`、`tests/components/TagAutocompleteTextarea.test.ts`）：
   - 修复填充主题下矮分段控件子按钮高度溢出容器造成的「括号 / 数值」垂直错位与裁切，权重工具条按钮统一垂直居中且不收缩，窄栏自动换行不截断文字。
