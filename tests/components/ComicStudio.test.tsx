@@ -69,11 +69,11 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     vi.restoreAllMocks();
   });
 
-  const renderStudio = () => {
+  const renderStudio = (props: { forceEmptySeed?: boolean; onForceEmptySeedChange?: (enabled: boolean) => void } = {}) => {
     const notify = vi.fn();
     render(
       <ConfirmDialogProvider>
-        <ComicStudio chains={mockChains} notify={notify} />
+        <ComicStudio chains={mockChains} notify={notify} {...props} />
       </ConfirmDialogProvider>,
     );
     return { notify };
@@ -277,23 +277,34 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
   });
 
   it('exposes batch panel generation, full V5 parameter tuning, rich bubble styling, and custom layout templates', () => {
-    renderStudio();
+    const onForceEmptySeedChange = vi.fn();
+    renderStudio({ forceEmptySeed: false, onForceEmptySeedChange });
 
-    // 「高级生图参数」固定在画风页底部并默认折叠，展开后按参数设置面板顺序展示：预设 → 采样/步数/种子 → 引导控制 → CFG
+    // 「高级生图参数」作为负面词下方的普通可展开区块，默认折叠并向下展开
     const tuningToggle = screen.getByRole('button', { name: /^高级生图参数/ });
+    const negativeToggle = screen.getByRole('button', { name: '负面词' });
     expect(tuningToggle.getAttribute('aria-expanded')).toBe('false');
     expect(screen.queryByRole('spinbutton', { name: '种子' })).toBeNull();
+    expect(negativeToggle.closest('section')?.nextElementSibling).toBe(tuningToggle.closest('section'));
+    expect(screen.getByRole('button', { name: /下一步：分镜/ }).closest('.flex-none')?.contains(tuningToggle)).toBe(false);
     fireEvent.click(tuningToggle);
     expect(tuningToggle.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByRole('combobox', { name: '质量预设' })).toBeTruthy();
     expect(screen.getByRole('combobox', { name: '负面预设' })).toBeTruthy();
     expect(screen.getByRole('combobox', { name: '采样器' })).toBeTruthy();
     expect(screen.getByRole('combobox', { name: '噪声调度' })).toBeTruthy();
-    expect(screen.getByRole('spinbutton', { name: '生成步数' })).toBeTruthy();
+    const forceEmptySeedSwitch = screen.getByRole('switch', { name: '强制置空' });
+    expect(forceEmptySeedSwitch.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(forceEmptySeedSwitch);
+    expect(onForceEmptySeedChange).toHaveBeenCalledWith(true);
+    const stepsInput = screen.getByRole('spinbutton', { name: '生成步数' });
+    const varietySwitch = screen.getByRole('switch', { name: 'Variety+（多样性）' });
     const seedInput = screen.getByRole('spinbutton', { name: '种子' }) as HTMLInputElement;
+    expect(stepsInput.compareDocumentPosition(varietySwitch) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(varietySwitch.compareDocumentPosition(seedInput) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '随机 Seed' })).toBeNull();
     fireEvent.change(seedInput, { target: { value: '123456' } });
     expect(seedInput.value).toBe('123456');
-    const varietySwitch = screen.getByRole('switch', { name: 'Variety+（多样性）' });
     expect(varietySwitch.getAttribute('aria-checked')).toBe('false');
     fireEvent.click(varietySwitch);
     expect(screen.getByRole('switch', { name: 'Variety+（多样性）' }).getAttribute('aria-checked')).toBe('true');
@@ -972,6 +983,18 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
       const tagsAfterAgent = screen.getByRole('textbox', { name: '气泡英文生图特征词' }) as HTMLInputElement;
       expect(tagsAfterAgent.value).toBe('double outline bubble');
     });
+  });
+
+  it('disables seed editing when the shared force-empty-seed preference is on', () => {
+    renderStudio({ forceEmptySeed: true, onForceEmptySeedChange: vi.fn() });
+    fireEvent.click(screen.getByRole('button', { name: /^高级生图参数/ }));
+    const forceSwitch = screen.getByRole('switch', { name: '强制置空' });
+    expect(forceSwitch.getAttribute('aria-checked')).toBe('true');
+    const seedInput = screen.getByRole('spinbutton', { name: '种子' }) as HTMLInputElement;
+    expect(seedInput.disabled).toBe(true);
+    expect(seedInput.value).toBe('');
+    expect(seedInput.getAttribute('placeholder')).toBe('已强制置空 (随机)');
+    expect(screen.queryByRole('button', { name: '随机 Seed' })).toBeNull();
   });
 
   it('exposes focused canvas-assist popover, book-spec modal (margins, split gutters, RTL/LTR), export popover, and smart orthogonal/equal-divide slice bar', () => {

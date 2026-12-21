@@ -228,6 +228,7 @@ export interface ComicStudioProps {
   chains: PromptChain[];
   notify: (message: string, type?: 'success' | 'error') => void;
   forceEmptySeed?: boolean;
+  onForceEmptySeedChange?: (enabled: boolean) => void;
   generationStreamPreview?: boolean;
 }
 
@@ -302,6 +303,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   chains,
   notify,
   forceEmptySeed = false,
+  onForceEmptySeedChange,
   generationStreamPreview = true,
 }) => {
   useLanguage();
@@ -3005,7 +3007,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }
 
     // 双区一致性修复：未锁种子时自动生成本页共享临时 Seed，让上下/左右两区保持统一光照与画风
-    const sharedSeed = draft.seed !== undefined
+    const sharedSeed = !forceEmptySeed && draft.seed !== undefined
       ? draft.seed
       : (aiZonePlan.zones.length > 1 ? Math.floor(Math.random() * 2_000_000_000) : undefined);
     const lockCfg = resolveLayoutLockConfig(draft);
@@ -3492,7 +3494,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         params: compiled.params,
         approvedCost: cost,
         stream: generationStreamPreview,
-        forceEmptySeed: draft.seed !== undefined ? false : forceEmptySeed,
+        forceEmptySeed,
         apiKey: submitKey,
         estimatedCost: cost,
         edit: {
@@ -3650,7 +3652,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         params: compiled.params,
         approvedCost: cost,
         stream: generationStreamPreview,
-        forceEmptySeed: draft.seed !== undefined ? false : forceEmptySeed,
+        forceEmptySeed,
         apiKey: submitKey,
         estimatedCost: cost,
         history: {
@@ -3814,7 +3816,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           params: compiled.params,
           approvedCost: cost,
           stream: generationStreamPreview,
-          forceEmptySeed: draft.seed !== undefined ? false : forceEmptySeed,
+          forceEmptySeed,
           apiKey: submitKey,
           estimatedCost: cost,
           history: {
@@ -5639,6 +5641,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                   batchGeneratingManual={batchGeneratingManual}
                   batchProgressText={batchProgressText}
                   lastGeneratedSeed={lastGeneratedSeed}
+                  forceEmptySeed={forceEmptySeed}
+                  onForceEmptySeedChange={onForceEmptySeedChange}
                   planningAiStoryboard={planningAiStoryboard}
                   aiStoryboardConfig={aiStoryboardConfig}
                   togglingAiCreativeDirect={togglingAiCreativeDirect}

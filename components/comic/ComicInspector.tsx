@@ -46,6 +46,8 @@ interface ComicInspectorProps {
   batchGeneratingManual: boolean;
   batchProgressText: string;
   lastGeneratedSeed?: number;
+  forceEmptySeed?: boolean;
+  onForceEmptySeedChange?: (enabled: boolean) => void;
   planningAiStoryboard: boolean;
   aiStoryboardConfig: ComicStoryboardAiConfig | null;
   togglingAiCreativeDirect: boolean;
@@ -141,6 +143,8 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   batchGeneratingManual,
   batchProgressText,
   lastGeneratedSeed,
+  forceEmptySeed = false,
+  onForceEmptySeedChange,
   planningAiStoryboard,
   aiStoryboardConfig,
   togglingAiCreativeDirect,
@@ -332,6 +336,8 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             draft={draft}
             chains={chains}
             lastGeneratedSeed={lastGeneratedSeed}
+            forceEmptySeed={forceEmptySeed}
+            onForceEmptySeedChange={onForceEmptySeedChange}
             notify={notify}
             onApplyStyleChain={onApplyStyleChain}
             onUpdateDraft={onUpdateDraft}

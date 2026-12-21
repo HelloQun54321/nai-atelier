@@ -2356,6 +2356,7 @@ const App = () => {
           chains={chains}
           notify={notify}
           forceEmptySeed={appearancePreferences.forceEmptySeed}
+          onForceEmptySeedChange={handleForceEmptySeedChange}
           generationStreamPreview={appearancePreferences.generationStreamPreview}
         /></PromptLibraryRequestEnabledContext.Provider>;
       default:

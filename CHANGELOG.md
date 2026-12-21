@@ -1,4 +1,7 @@
 ## 2026-12-21
+- v1.289.89 修正漫画「高级生图参数」位置并接入实验室同款「强制置空」（`App.tsx`、`components/comic/ComicStudio.tsx`、`ComicInspector.tsx`、`ComicInspectorStyleTab.tsx`、`tests/components/ComicStudio.test.tsx`）：
+  - 参数区作为「负面词」下方的普通可折叠区块，默认折叠、向下展开，不再固定依附在底部；窄右栏保持同高对齐：生成步数 ｜ Variety+（多样性）对换到原种子位置并与左侧输入控件同顶底；种子回到引导控制右侧并与标题同基线。
+  - 移除种子旁自造的「随机」按钮，改为与实验室相同的全局 `forceEmptySeed`「强制置空」开关（复用 `appearancePreferences.forceEmptySeed` 与 App 的 `handleForceEmptySeedChange`）；开启时禁用种子输入与「锁上次 Seed」，占位「已强制置空 (随机)」，所有漫画生图描述符直接使用全局 `forceEmptySeed`，不再被草稿残留 seed 短路。
 - v1.289.88 将「高级生图参数」从顶栏「生成与模式设置」移回漫画画风页底部（`components/comic/ComicInspectorStyleTab.tsx`、`ComicSettingsPopover.tsx`、`ComicToolbar.tsx`、`ComicStudio.tsx`、`tests/components/ComicStudio.test.tsx`）：固定在「下一步：分镜」上方始终可见，默认折叠（内容限高内部滚动）；设置弹层只保留创作模式、模型档位、色彩模式、对白策略与 AI 整页设置，不再重复展示高级生图参数。
   - 字段与排序对齐现有「参数设置」面板：质量预设、负面预设 → 采样器、噪声调度 → 生成步数、种子（随机 / 锁上次 Seed）→ 引导控制 + Variety+（多样性）→ CFG Scale、CFG Rescale；窄右栏按两列排列，无横向溢出。模型档位/色彩/画幅/倍率/强制免费仍由漫画模式设置、作品规格与生成费用栏负责，不在参数区重复。
 - v1.289.87 漫画画风页在选风格串下方新增「参考选择」（`components/comic/ComicReferenceField.tsx`、`ComicInspectorStyleTab.tsx`、`ComicInspector.tsx`、`components/reference/ReferenceWorkspace.tsx`、`services/comic/comicReferences.ts`、`comicTypes.ts`、`comicStorage.ts`、`comicPromptBuilder.ts`、`comicAiPageEngine.ts`、`comicInpaintEngine.ts`、`ComicStudio.tsx`、`locales/messages.json`、`tests/services/comicStudioCore.test.ts`、`tests/components/ComicStudio.test.tsx`）：
