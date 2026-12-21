@@ -668,7 +668,7 @@ async function startServer() {
     let resolveReadySignal;
     let readySignal = new Promise(done => { resolveReadySignal = done; });
     const spawnWrangler = () => {
-      const proc = spawn(process.execPath, ['--no-warnings', '--experimental-vm-modules', '--require', resolvePath(APP_ROOT, 'scripts/wrangler-local-transport.cjs'), wranglerCli, ...args], { stdio: ['inherit', 'pipe', 'pipe'], shell: false, env: { ...process.env, ...wranglerEnv } });
+      const proc = spawn(process.execPath, ['--no-warnings', '--experimental-vm-modules', '--require', resolvePath(APP_ROOT, 'scripts/wrangler-local-transport.cjs'), wranglerCli, ...args], { stdio: [launcherTui?.active ? 'ignore' : 'inherit', 'pipe', 'pipe'], shell: false, env: { ...process.env, ...wranglerEnv } });
       if (process.env.NAI_WRANGLER_LOG === 'all') {
         fullWranglerLog(proc.stdout, process.stdout, wranglerSeen, resolveReadySignal);
         fullWranglerLog(proc.stderr, process.stderr, wranglerSeen, resolveReadySignal);

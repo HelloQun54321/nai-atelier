@@ -1,4 +1,5 @@
 ## 2026-12-21
+- v1.289.75 优化本地启动窗口 TUI 快捷键免切输入法体验并隔离 Wrangler 子进程输入（`scripts/launcher-tui.mjs`、`scripts/local-server.mjs`、`tests/scripts/launcher-tui.test.mjs`）：底部主快捷键改为数字键 `1 打开页面 / 2 重启 / 3 日志 / 4 退出`（同步支持全角 `１２３４`、`Ctrl+O/R/L/Q`、`Esc` 与原 `O/R/L/Q` 兼容），中文输入法下按键不再触发拼音候选框或需要切回英文；TUI 启用时隔离 Wrangler 回退子进程的 `stdin` 避免干扰原始终端模式。
 - v1.289.74 精简漫画画布底部缩放胶囊并与工具胶囊齐平，将「边缘与网格吸附」收进右上角「画布辅助」浮层（`components/comic/ComicCanvasZoomBar.tsx`、`ComicSettingsPopover.tsx`、`ComicToolbar.tsx`、`ComicStudio.tsx`、`tests/components/ComicStudio.test.tsx`）：移除与点击百分比重复的 `适应屏幕` 图标按钮、统一底部缩放胶囊高度至 44px 与左侧工具条齐平，并将磁吸开关归并至顶栏右上角「画布辅助」。
 - v1.289.73 重构漫画工坊原稿规格与顶栏浮层分层，把新建作品即可定型的规格从高频编辑顶栏剥离（`services/comic/comicTypes.ts`、`comicBookshelf.ts`、`comicGeometry.ts`、`components/comic/ComicBookSpecModal.tsx`、`ComicBookshelfModal.tsx`、`ComicSettingsPopover.tsx`、`ComicToolbar.tsx`、`ComicInspectorLayersTab.tsx`、`ComicPageStrip.tsx`、`ComicStudio.tsx`、`tests/components/ComicStudio.test.tsx`）：
   - **新建/编辑作品规格弹窗**：新增 `ComicBookSpecModal` 承载作品级 `ComicBookSpec`（纸张画幅与自定义尺寸、创作模式、色彩模式、可选初始画风串，以及折叠的页边距、横竖格间距、阅读方向、默认框线、页面底色、默认气泡文字方向与对白策略），新建选画幅预设自动联动阅读/文字方向，支持从书架、顶栏面包屑与画布辅助入口随时回改并实时同步当前页。

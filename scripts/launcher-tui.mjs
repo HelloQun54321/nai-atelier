@@ -478,7 +478,7 @@ const LAUNCHER_MESSAGES = {
     badgeRunning: 'RUNNING',
     badgeError: 'ERROR',
     logsTitle: '实时日志',
-    logsHint: count => `（最近 ${count} 条，按 L 返回卡片）`,
+    logsHint: count => `（最近 ${count} 条，按 3 / Esc 返回卡片）`,
     logsEmpty: '暂无输出日志',
     initDefault: '正在准备本地工作空间...',
     startingFallback: '正在初始化本地服务...',
@@ -528,7 +528,7 @@ const LAUNCHER_MESSAGES = {
     badgeRunning: 'RUNNING',
     badgeError: 'ERROR',
     logsTitle: '即時日誌',
-    logsHint: count => `（最近 ${count} 筆，按 L 返回卡片）`,
+    logsHint: count => `（最近 ${count} 筆，按 3 / Esc 返回卡片）`,
     logsEmpty: '暫無輸出日誌',
     initDefault: '正在準備本機工作空間...',
     startingFallback: '正在初始化本機服務...',
@@ -578,7 +578,7 @@ const LAUNCHER_MESSAGES = {
     badgeRunning: 'RUNNING',
     badgeError: 'ERROR',
     logsTitle: 'Live Logs',
-    logsHint: count => `(${count} lines · press L to return)`,
+    logsHint: count => `(${count} lines · press 3 / Esc to return)`,
     logsEmpty: 'No logs yet',
     initDefault: 'Preparing local workspace...',
     startingFallback: 'Initializing local server...',
@@ -628,7 +628,7 @@ const LAUNCHER_MESSAGES = {
     badgeRunning: 'RUNNING',
     badgeError: 'ERROR',
     logsTitle: 'ライブログ',
-    logsHint: count => `（直近 ${count} 件・L で戻る）`,
+    logsHint: count => `（直近 ${count} 件・3 / Esc で戻る）`,
     logsEmpty: 'ログはまだありません',
     initDefault: 'ローカル環境を準備中...',
     startingFallback: 'ローカルサーバーを初期化中...',
@@ -678,7 +678,7 @@ const LAUNCHER_MESSAGES = {
     badgeRunning: 'RUNNING',
     badgeError: 'ERROR',
     logsTitle: '실시간 로그',
-    logsHint: count => `(최근 ${count}줄 · L 키로 복귀)`,
+    logsHint: count => `(최근 ${count}줄 · 3 / Esc 복귀)`,
     logsEmpty: '출력 로그가 없습니다',
     initDefault: '로컬 작업 공간을 준비하는 중...',
     startingFallback: '로컬 서버 초기화 중...',
@@ -938,10 +938,10 @@ export function renderLauncherFrame(state, {
           ? ` ${PALETTE.amber}●${warnCount}${RESET}`
           : '';
     const keys = [
-      `${PALETTE.keyCap} O ${RESET} ${PALETTE.subtle}${m.keyOpen}${RESET}`,
-      `${PALETTE.keyCap} R ${RESET} ${PALETTE.subtle}${m.keyRestart}${RESET}`,
-      `${PALETTE.keyCap} L ${RESET} ${PALETTE.subtle}${mode === 'logs' ? m.keyBack : m.keyLogs}${RESET}${alertBadge}`,
-      `${PALETTE.keyCap} Q ${RESET} ${PALETTE.subtle}${m.keyQuit}${RESET}`,
+      `${PALETTE.keyCap} 1 ${RESET} ${PALETTE.subtle}${m.keyOpen}${RESET}`,
+      `${PALETTE.keyCap} 2 ${RESET} ${PALETTE.subtle}${m.keyRestart}${RESET}`,
+      `${PALETTE.keyCap} 3 ${RESET} ${PALETTE.subtle}${mode === 'logs' ? m.keyBack : m.keyLogs}${RESET}${alertBadge}`,
+      `${PALETTE.keyCap} 4 ${RESET} ${PALETTE.subtle}${m.keyQuit}${RESET}`,
     ].join('   ');
     lines.push(row(centerDisplay(keys, inner - 4)));
   }
@@ -957,6 +957,32 @@ export function renderLauncherFrame(state, {
 }
 
 // ==================== 4. 交互式 TUI 控制器 ====================
+
+/**
+ * 解析启动器 TUI 快捷键动作：
+ * - 首选数字键 1/2/3/4（含全角 １/２/３/４）与 Ctrl+O/R/L/Q/C，在中文/日文/韩文输入法下也不会触发候选框；
+ * - 兼容保留英文 O/R/L/Q（含全角）与日志视图下的 Esc 返回；忽略其他散落中文字符。
+ */
+export function resolveLauncherHotkeyAction(input, { mode = 'dashboard' } = {}) {
+  const raw = typeof input === 'string' ? input : Buffer.isBuffer(input) ? input.toString('utf8') : '';
+  if (!raw) return null;
+  if (raw === '\x03' || raw === '\x11') return 'quit';
+  if (raw === '\x0f') return 'open';
+  if (raw === '\x12') return 'restart';
+  if (raw === '\x0c') return 'logs';
+  if (raw === '\x1b') return mode === 'logs' ? 'logs' : null;
+
+  // 归一化单个全角 ASCII 字符（FF01..FF5E -> 0021..007E）
+  const normalized = raw.length === 1 && raw.charCodeAt(0) >= 0xFF01 && raw.charCodeAt(0) <= 0xFF5E
+    ? String.fromCharCode(raw.charCodeAt(0) - 0xFEE0)
+    : raw;
+  const lower = normalized.toLowerCase();
+  if (lower === '1' || lower === 'o') return 'open';
+  if (lower === '2' || lower === 'r') return 'restart';
+  if (lower === '3' || lower === 'l') return 'logs';
+  if (lower === '4' || lower === 'q') return 'quit';
+  return null;
+}
 
 export function createLauncherTui({
   version = '',
@@ -1069,24 +1095,24 @@ export function createLauncherTui({
 
   const handleKeyData = chunk => {
     if (stopped) return;
-    const key = chunk.toString('utf8');
-    if (key === '\x03' || key === 'q' || key === 'Q') {
+    const action = resolveLauncherHotkeyAction(chunk, { mode });
+    if (action === 'quit') {
       onQuit?.();
       return;
     }
-    if (key === 'o' || key === 'O') {
+    if (action === 'open') {
       if (state.displayUrl) {
         onOpenBrowser?.(state.displayUrl);
         api.toast(getLauncherMessages(state.language).toastOpened(state.displayUrl));
       }
       return;
     }
-    if (key === 'r' || key === 'R') {
+    if (action === 'restart') {
       api.toast(getLauncherMessages(state.language).toastRestarting);
       onRestart?.();
       return;
     }
-    if (key === 'l' || key === 'L' || (key === '\x1b' && mode === 'logs')) {
+    if (action === 'logs') {
       mode = mode === 'logs' ? 'dashboard' : 'logs';
       render();
     }

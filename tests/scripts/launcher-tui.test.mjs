@@ -11,6 +11,7 @@ import {
   mapLocaleToLanguage,
   renderLauncherFrame,
   renderQrHalfBlocks,
+  resolveLauncherHotkeyAction,
   shouldEnableLauncherTui,
   stripAnsi,
 } from '../../scripts/launcher-tui.mjs';
@@ -194,6 +195,34 @@ describe('launcher-tui and launcher-shell', () => {
         );
       }
     }
+  });
+
+  test('resolveLauncherHotkeyAction 支持免切输入法数字键 1-4、全角、Ctrl 组合与旧字母兼容并忽略中文散字', () => {
+    assert.equal(resolveLauncherHotkeyAction('1'), 'open');
+    assert.equal(resolveLauncherHotkeyAction('2'), 'restart');
+    assert.equal(resolveLauncherHotkeyAction('3'), 'logs');
+    assert.equal(resolveLauncherHotkeyAction('4'), 'quit');
+    // 全角数字与全角字母
+    assert.equal(resolveLauncherHotkeyAction('１'), 'open');
+    assert.equal(resolveLauncherHotkeyAction('２'), 'restart');
+    assert.equal(resolveLauncherHotkeyAction('３'), 'logs');
+    assert.equal(resolveLauncherHotkeyAction('４'), 'quit');
+    assert.equal(resolveLauncherHotkeyAction('ｒ'), 'restart');
+    // 英文原字母与 Ctrl 组合
+    assert.equal(resolveLauncherHotkeyAction('o'), 'open');
+    assert.equal(resolveLauncherHotkeyAction('R'), 'restart');
+    assert.equal(resolveLauncherHotkeyAction('l'), 'logs');
+    assert.equal(resolveLauncherHotkeyAction('Q'), 'quit');
+    assert.equal(resolveLauncherHotkeyAction('\x0f'), 'open');
+    assert.equal(resolveLauncherHotkeyAction('\x12'), 'restart');
+    assert.equal(resolveLauncherHotkeyAction('\x0c'), 'logs');
+    assert.equal(resolveLauncherHotkeyAction('\x11'), 'quit');
+    assert.equal(resolveLauncherHotkeyAction('\x03'), 'quit');
+    // Esc 仅在日志视图返回卡片，仪表盘与中文输入法散字安全忽略
+    assert.equal(resolveLauncherHotkeyAction('\x1b', { mode: 'dashboard' }), null);
+    assert.equal(resolveLauncherHotkeyAction('\x1b', { mode: 'logs' }), 'logs');
+    assert.equal(resolveLauncherHotkeyAction('人'), null);
+    assert.equal(resolveLauncherHotkeyAction('哦'), null);
   });
 
   test('ensureWindowsTerminalFragment 幂等写入隐藏亚克力 Fragment 且不触碰用户设置', async () => {
