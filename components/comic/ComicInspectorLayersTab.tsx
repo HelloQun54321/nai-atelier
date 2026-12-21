@@ -252,131 +252,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
         </ComicInspectorSection>
       )}
 
-      {/* 2. 页面叠加物列表（无叠加物时不渲染，避免与上方添加区重复） */}
-      {overlayCount > 0 && (
-      <ComicInspectorSection title={t('页面嵌字与叠图')} meta={overlayCount}>
-        <div className="max-h-48 space-y-0.5 overflow-y-auto">
-            {draft.bubbles.map(b => {
-              const active = selection?.kind === 'bubble' && selection.id === b.id;
-              return (
-                <div
-                  key={b.id}
-                  className={`${OUTLINE_ROW_CLASS} ${active ? SELECTED_ITEM_CLASS : 'hover:bg-gray-50 dark:hover:bg-gray-800/50'}`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => onSelect({ kind: 'bubble', id: b.id })}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                  >
-                    {b.customImageUrl ? (
-                      <img src={b.customImageUrl} alt="" className="h-3.5 w-3.5 flex-none object-contain" />
-                    ) : (
-                      <MessageCircle className="h-3.5 w-3.5 flex-none text-amber-500" />
-                    )}
-                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-gray-800 dark:text-gray-100">
-                      {b.text || t('空白气泡')}
-                    </span>
-                  </button>
-                  <ComicMiniIconButton
-                    label={t('删除气泡')}
-                    danger
-                    onClick={() => onDeleteBubble(b.id)}
-                    className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </ComicMiniIconButton>
-                </div>
-              );
-            })}
-            {draft.texts.map(item => {
-              const active = selection?.kind === 'text' && selection.id === item.id;
-              return (
-                <div
-                  key={item.id}
-                  className={`${OUTLINE_ROW_CLASS} ${active ? SELECTED_ITEM_CLASS : 'hover:bg-gray-50 dark:hover:bg-gray-800/50'}`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => onSelect({ kind: 'text', id: item.id })}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                  >
-                    <Type className="h-3.5 w-3.5 flex-none text-indigo-500" />
-                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-gray-800 dark:text-gray-100">
-                      {item.text}
-                    </span>
-                  </button>
-                  <ComicMiniIconButton
-                    label={t('删除文字')}
-                    danger
-                    onClick={() => onDeleteText(item.id)}
-                    className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </ComicMiniIconButton>
-                </div>
-              );
-            })}
-            {draft.stickers.map(st => {
-              const active = selection?.kind === 'sticker' && selection.id === st.id;
-              return (
-                <div
-                  key={st.id}
-                  className={`${OUTLINE_ROW_CLASS} ${active ? SELECTED_ITEM_CLASS : 'hover:bg-gray-50 dark:hover:bg-gray-800/50'}`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => onSelect({ kind: 'sticker', id: st.id })}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                  >
-                    <ComicStickerIcon kind={st.kind} className="h-3.5 w-3.5 flex-none text-purple-500" />
-                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-gray-800 dark:text-gray-100">
-                      {t(STICKER_KINDS.find(k => k.id === st.kind)?.label || st.kind)}
-                    </span>
-                  </button>
-                  <ComicMiniIconButton
-                    label={t('删除贴纸')}
-                    danger
-                    onClick={() => onDeleteSticker(st.id)}
-                    className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </ComicMiniIconButton>
-                </div>
-              );
-            })}
-            {(draft.imageLayers || []).map(img => {
-              const active = selection?.kind === 'image' && selection.id === img.id;
-              return (
-                <div
-                  key={img.id}
-                  className={`${OUTLINE_ROW_CLASS} ${active ? SELECTED_ITEM_CLASS : 'hover:bg-gray-50 dark:hover:bg-gray-800/50'}`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => onSelect({ kind: 'image', id: img.id })}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                  >
-                    <img src={img.url} alt="" className="h-4 w-4 flex-none rounded-xs object-contain" />
-                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-gray-800 dark:text-gray-100">
-                      {img.name}
-                    </span>
-                  </button>
-                  <ComicMiniIconButton
-                    label={t('删除图片图层')}
-                    danger
-                    onClick={() => onDeleteImageLayer(img.id)}
-                    className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </ComicMiniIconButton>
-                </div>
-              );
-            })}
-          </div>
-      </ComicInspectorSection>
-      )}
-
-      {/* 3. 选中叠加物的属性分区（紧跟在列表下面） */}
+      {/* 2. 选中叠加物的属性分区（紧跟在添加区下面，点选列表后第一眼可见） */}
       {selectedBubble && (() => {
         const isCustomBubble = Boolean(selectedBubble.customImageUrl);
         const visibleShapeIds = CORE_BUBBLE_SHAPE_IDS.includes(selectedBubble.shape)
@@ -1138,6 +1014,130 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
             </label>
           )}
         </ComicInspectorSection>
+      )}
+
+      {/* 3. 页面叠加物列表（无叠加物时不渲染；置于选中编辑区之后避免遮挡当前编辑） */}
+      {overlayCount > 0 && (
+      <ComicInspectorSection title={t('页面嵌字与叠图')} meta={overlayCount}>
+        <div className="max-h-48 space-y-0.5 overflow-y-auto">
+            {draft.bubbles.map(b => {
+              const active = selection?.kind === 'bubble' && selection.id === b.id;
+              return (
+                <div
+                  key={b.id}
+                  className={`${OUTLINE_ROW_CLASS} ${active ? SELECTED_ITEM_CLASS : 'hover:bg-gray-50 dark:hover:bg-gray-800/50'}`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelect({ kind: 'bubble', id: b.id })}
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  >
+                    {b.customImageUrl ? (
+                      <img src={b.customImageUrl} alt="" className="h-3.5 w-3.5 flex-none object-contain" />
+                    ) : (
+                      <MessageCircle className="h-3.5 w-3.5 flex-none text-amber-500" />
+                    )}
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-gray-800 dark:text-gray-100">
+                      {b.text || t('空白气泡')}
+                    </span>
+                  </button>
+                  <ComicMiniIconButton
+                    label={t('删除气泡')}
+                    danger
+                    onClick={() => onDeleteBubble(b.id)}
+                    className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </ComicMiniIconButton>
+                </div>
+              );
+            })}
+            {draft.texts.map(item => {
+              const active = selection?.kind === 'text' && selection.id === item.id;
+              return (
+                <div
+                  key={item.id}
+                  className={`${OUTLINE_ROW_CLASS} ${active ? SELECTED_ITEM_CLASS : 'hover:bg-gray-50 dark:hover:bg-gray-800/50'}`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelect({ kind: 'text', id: item.id })}
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  >
+                    <Type className="h-3.5 w-3.5 flex-none text-indigo-500" />
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-gray-800 dark:text-gray-100">
+                      {item.text}
+                    </span>
+                  </button>
+                  <ComicMiniIconButton
+                    label={t('删除文字')}
+                    danger
+                    onClick={() => onDeleteText(item.id)}
+                    className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </ComicMiniIconButton>
+                </div>
+              );
+            })}
+            {draft.stickers.map(st => {
+              const active = selection?.kind === 'sticker' && selection.id === st.id;
+              return (
+                <div
+                  key={st.id}
+                  className={`${OUTLINE_ROW_CLASS} ${active ? SELECTED_ITEM_CLASS : 'hover:bg-gray-50 dark:hover:bg-gray-800/50'}`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelect({ kind: 'sticker', id: st.id })}
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  >
+                    <ComicStickerIcon kind={st.kind} className="h-3.5 w-3.5 flex-none text-purple-500" />
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-gray-800 dark:text-gray-100">
+                      {t(STICKER_KINDS.find(k => k.id === st.kind)?.label || st.kind)}
+                    </span>
+                  </button>
+                  <ComicMiniIconButton
+                    label={t('删除贴纸')}
+                    danger
+                    onClick={() => onDeleteSticker(st.id)}
+                    className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </ComicMiniIconButton>
+                </div>
+              );
+            })}
+            {(draft.imageLayers || []).map(img => {
+              const active = selection?.kind === 'image' && selection.id === img.id;
+              return (
+                <div
+                  key={img.id}
+                  className={`${OUTLINE_ROW_CLASS} ${active ? SELECTED_ITEM_CLASS : 'hover:bg-gray-50 dark:hover:bg-gray-800/50'}`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelect({ kind: 'image', id: img.id })}
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  >
+                    <img src={img.url} alt="" className="h-4 w-4 flex-none rounded-xs object-contain" />
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-gray-800 dark:text-gray-100">
+                      {img.name}
+                    </span>
+                  </button>
+                  <ComicMiniIconButton
+                    label={t('删除图片图层')}
+                    danger
+                    onClick={() => onDeleteImageLayer(img.id)}
+                    className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </ComicMiniIconButton>
+                </div>
+              );
+            })}
+          </div>
+      </ComicInspectorSection>
       )}
 
       {/* 4. 默认折叠：素材库与字体库 */}

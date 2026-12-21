@@ -1,4 +1,5 @@
 ## 2026-12-21
+- v1.289.79 漫画工坊嵌字页选中编辑区上移至叠加物列表之上（`components/comic/ComicInspectorLayersTab.tsx`）：点选气泡/文字/贴纸/图片后编辑区紧跟添加区下方展开，不再被列表推到屏外需手动下滚；页面叠加物列表下移至编辑区之后，素材库与字体库仍在页尾折叠。
 - v1.289.78 调低液态玻璃深色蓝色高亮亮度并校准漫画顶栏状态胶囊与画布中轴对齐（`components/themeDetails.css`、`components/workspaceTabBar.css`、`components/comic/ComicToolbar.tsx`）：移除激活胶囊外蓝光晕、将半透渐变收至克制的 26%→13% 与柔和细边（不抢画布和主按钮焦点）；漫画顶栏居中胶囊按左右侧栏真实展开宽度动态偏移，与漫画页及底部操作菜单严格共轴。
 - v1.289.77 优化漫画顶栏三段布局、底部画布工具居中与缩放右下角定位，并升级液态玻璃深色蓝色高亮通透质感（`components/themeDetails.css`、`components/workspaceTabBar.css`、`components/comic/ComicToolbar.tsx`、`ComicToolRail.tsx`、`ComicStudio.tsx`）：
   - **顶栏三段与底部模板归位**：漫画顶栏左区仅留作品/页面面包屑，「逐格 · V5 High · 全彩」状态芯片移至顶栏正中并补齐细玻璃描边胶囊；「分镜模板」移入底部画布操作条紧邻「选择 / 加格 / 切格」，点击向上弹出模板库。
