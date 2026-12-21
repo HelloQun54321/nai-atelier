@@ -270,6 +270,13 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   onUpdateImageLayer,
 }) => {
   useLanguage();
+  // 黑白网点漫编辑态：仅空分镜/未生成引导格叠加网点纸纹理，不进入导出像素
+  const isMonochrome = draft.colorMode === 'monochrome';
+  const isDarkPageBase = draft.creationMode === 'ai-page'
+    ? draft.aiPage.gutterStyle === 'black-flashback'
+    : draft.backgroundColor?.toLowerCase() === '#0f172a';
+  // 逐格黑底的空格底面仍为浅色，只有 AI 整页黑底的引导格表面才是深灰
+  const isDarkPanelSurface = draft.creationMode === 'ai-page' && isDarkPageBase;
   const scrollRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const inlineTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -1770,7 +1777,9 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
             style={{
               width: displayW,
               height: displayH,
-              backgroundColor: draft.backgroundColor || '#ffffff',
+              backgroundColor: draft.creationMode === 'ai-page' && isDarkPageBase && !draft.aiPage.generatedPageImage?.url
+                ? '#08080a'
+                : draft.backgroundColor || '#ffffff',
             }}
             className={`relative flex-none touch-none select-none overflow-visible rounded-sm shadow-xl ring-1 ring-black/5 dark:ring-white/10 ${cursorClass}`}
           >
@@ -1784,6 +1793,11 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                 <clipPath id="comic-page-bounds">
                   <rect x={0} y={0} width={pageW} height={pageH} />
                 </clipPath>
+                {isMonochrome && (
+                  <pattern id="comic-halftone-dots" width="14" height="14" patternUnits="userSpaceOnUse" patternTransform="rotate(15)">
+                    <circle cx="3.5" cy="3.5" r="1.5" fill={isDarkPanelSurface ? '#e5e7eb' : '#475569'} fillOpacity={isDarkPanelSurface ? 0.28 : 0.24} />
+                  </pattern>
+                )}
                 {sortedPanels.map(panel => (
                   <clipPath key={panel.id} id={`comic-clip-${panel.id}`}>
                     <polygon points={panel.points.map(p => `${p.x * pageW},${p.y * pageH}`).join(' ')} />
@@ -1902,7 +1916,9 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                                         ? 'var(--color-indigo-500, #6366f1)'
                                         : gp.inset
                                           ? '#d97706'
-                                          : (isFlashback ? '#e2e8f0' : 'var(--color-indigo-500, #6366f1)');
+                                          : isMonochrome
+                                            ? (isFlashback ? '#e5e7eb' : '#4b5563')
+                                            : (isFlashback ? '#e2e8f0' : 'var(--color-indigo-500, #6366f1)');
                                     return (
                                       <g key={gp.id}>
                                         {gp.inset && !hasGenerated && (
@@ -1923,6 +1939,15 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                                           vectorEffect={isSliceHit || isGuideSel ? 'non-scaling-stroke' : undefined}
                                           strokeDasharray={!isSliceHit && gp.borderless ? '8 6' : (aiPage.layoutLockMode !== 'txt2img' && !hasGenerated ? undefined : '10 6')}
                                         />
+                                        {isMonochrome && !hasGenerated && (
+                                          <polygon
+                                            points={pointsAttr}
+                                            fill="url(#comic-halftone-dots)"
+                                            stroke="none"
+                                            pointerEvents="none"
+                                            data-halftone-overlay="guide"
+                                          />
+                                        )}
                                         {gp.speedlines && !hasGenerated && (
                                           <g opacity={0.35} stroke="#475569" strokeWidth={1.4}>
                                             {Array.from({ length: 16 }).map((_, rayIdx) => {
@@ -2155,6 +2180,15 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                               points={panel.points.map(p => `${p.x * pageW},${p.y * pageH}`).join(' ')}
                               fill={panel.backgroundColor || '#f8fafc'}
                             />
+                            {isMonochrome && !previewUrl && (
+                              <polygon
+                                points={panel.points.map(p => `${p.x * pageW},${p.y * pageH}`).join(' ')}
+                                fill="url(#comic-halftone-dots)"
+                                stroke="none"
+                                pointerEvents="none"
+                                data-halftone-overlay="panel"
+                              />
+                            )}
                             {previewUrl && (
                               <g clipPath={`url(#comic-clip-${panel.id})`}>
                                 <image
@@ -2988,7 +3022,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                   width={(1 - resolvedMargins.marginX * 2) * pageW}
                   height={(1 - resolvedMargins.marginY * 2) * pageH}
                   fill="none"
-                  stroke="var(--color-indigo-400, #818cf8)"
+                  stroke={isMonochrome ? '#9ca3af' : 'var(--color-indigo-400, #818cf8)'}
                   strokeWidth={1}
                   vectorEffect="non-scaling-stroke"
                   strokeDasharray="5 4"
@@ -3147,7 +3181,9 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                         className={`absolute flex h-5 min-w-5 items-center justify-center rounded-md px-1 text-micro leading-none font-bold tabular-nums ${
                           isSelected
                             ? 'bg-indigo-600 text-white ring-0'
-                            : 'bg-white/90 text-gray-500 ring-1 ring-gray-200 dark:bg-gray-900/90 dark:text-gray-400 dark:ring-gray-700'
+                            : isMonochrome
+                              ? 'bg-gray-100 text-gray-700 ring-1 ring-gray-300 dark:bg-gray-800/90 dark:text-gray-200 dark:ring-gray-600'
+                              : 'bg-white/90 text-gray-500 ring-1 ring-gray-200 dark:bg-gray-900/90 dark:text-gray-400 dark:ring-gray-700'
                         }`}
                       >
                         {panelOrderIdx + 1}
@@ -3160,7 +3196,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                             top: `${bounds.cy * 100}%`,
                             transform: 'translate(-50%, -50%)',
                           }}
-                          className="absolute text-gray-300 dark:text-gray-600"
+                          className={`absolute ${isMonochrome ? 'text-gray-400 dark:text-gray-500' : 'text-gray-300 dark:text-gray-600'}`}
                         >
                           <ImageIcon className="h-6 w-6" strokeWidth={1.5} />
                         </span>
@@ -3190,7 +3226,9 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                           className={`absolute flex h-5 min-w-5 items-center justify-center rounded-md px-1 text-micro leading-none font-bold tabular-nums ${
                             isGuideSel
                               ? 'bg-indigo-600 text-white ring-0'
-                              : 'bg-white/90 text-gray-500 ring-1 ring-gray-200 dark:bg-gray-900/90 dark:text-gray-400 dark:ring-gray-700'
+                              : isMonochrome
+                                ? 'bg-gray-100 text-gray-700 ring-1 ring-gray-300 dark:bg-gray-800/90 dark:text-gray-200 dark:ring-gray-600'
+                                : 'bg-white/90 text-gray-500 ring-1 ring-gray-200 dark:bg-gray-900/90 dark:text-gray-400 dark:ring-gray-700'
                           }`}
                         >
                           {idx + 1}
@@ -3203,7 +3241,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                               top: `${bounds.cy * 100}%`,
                               transform: 'translate(-50%, -50%)',
                             }}
-                            className="absolute text-gray-300 dark:text-gray-600"
+                            className={`absolute ${isMonochrome ? 'text-gray-400 dark:text-gray-500' : 'text-gray-300 dark:text-gray-600'}`}
                           >
                             <ImageIcon className="h-6 w-6" strokeWidth={1.5} />
                           </span>

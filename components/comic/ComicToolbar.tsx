@@ -15,14 +15,11 @@ import {
 } from 'lucide-react';
 import { t, useLanguage } from '../../services/i18n';
 import type { ComicBook } from '../../services/comic/comicBookshelf';
-import type { ComicStoryboardAiConfig } from '../../services/promptAgent';
 import type {
-  ComicAiPagePlan,
   ComicCreationMode,
   ComicExportFormat,
   ComicPageDraft,
   ComicStudioPreferences,
-  ComicV5ModelId,
 } from '../../services/comic/comicTypes';
 import {
   IconButton,
@@ -36,7 +33,7 @@ import { SETTINGS_BTN_NEUTRAL, SETTINGS_BTN_PRIMARY } from '../SettingsUI';
 import { isDefaultComicPageTitle } from '../../services/comic/comicGeometry';
 import { AnchoredToolbarPopover, TOOLBAR_FIELD_CLASS } from '../ToolbarPopover';
 import { ComicPageThumbVisual } from './ComicPageStrip';
-import { ComicCanvasAssistPopover, ComicGenerationPopover } from './ComicSettingsPopover';
+import { ComicCanvasAssistPopover } from './ComicSettingsPopover';
 
 interface ComicToolbarProps {
   draft: ComicPageDraft;
@@ -64,22 +61,10 @@ interface ComicToolbarProps {
   onExport: () => void;
   onExportBookZip?: (book: ComicBook) => void;
   preferences?: ComicStudioPreferences;
-  aiStoryboardConfig?: ComicStoryboardAiConfig | null;
-  togglingAiCreativeDirect?: boolean;
-  planningAiStoryboard?: boolean;
   onUpdatePreferences?: (patch: Partial<ComicStudioPreferences>) => void;
   onChangeMode?: (mode: ComicCreationMode) => void;
   onUpdateDraft?: (updater: (current: ComicPageDraft) => ComicPageDraft, commit?: boolean) => void;
-  onUpdateAiPage?: (updater: (aiPage: ComicAiPagePlan) => ComicAiPagePlan, commit?: boolean) => void;
-  onOpenAiConfigModal?: () => void;
-  onToggleAiCreativeDirect?: () => void;
 }
-
-const shortModelLabel = (model: ComicV5ModelId): string => {
-  if (model === 'nai-diffusion-5-full-medium') return 'V5 Medium';
-  if (model === 'nai-diffusion-5-curated') return 'V5 Curated';
-  return 'V5 High';
-};
 
 /** 漫画工坊顶栏：始终静止，不随当前工具插入任何动态选项。 */
 export const ComicToolbar: React.FC<ComicToolbarProps> = ({
@@ -108,22 +93,15 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
   onExport,
   onExportBookZip,
   preferences,
-  aiStoryboardConfig,
-  togglingAiCreativeDirect,
-  planningAiStoryboard,
   onUpdatePreferences,
   onChangeMode,
   onUpdateDraft,
-  onUpdateAiPage,
-  onOpenAiConfigModal,
-  onToggleAiCreativeDirect,
 }) => {
   useLanguage();
-  const [activePopover, setActivePopover] = useState<null | 'breadcrumb' | 'generation' | 'export' | 'assist'>(null);
-  const togglePopover = (kind: 'breadcrumb' | 'generation' | 'export' | 'assist') =>
+  const [activePopover, setActivePopover] = useState<null | 'breadcrumb' | 'export' | 'assist'>(null);
+  const togglePopover = (kind: 'breadcrumb' | 'export' | 'assist') =>
     setActivePopover(cur => (cur === kind ? null : kind));
   const breadcrumbBtnRef = useRef<HTMLButtonElement>(null);
-  const generationBtnRef = useRef<HTMLSpanElement>(null);
   const exportBtnRef = useRef<HTMLSpanElement>(null);
   const assistBtnRef = useRef<HTMLSpanElement>(null);
   const pages = book?.pages || [];
@@ -175,30 +153,20 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
 
       </div>
 
-      {/* 中区：生成与模式状态胶囊（桌面按左右侧栏真实宽度偏移，与漫画页及底部操作条严格共轴居中） */}
-      {onUpdateDraft && (
-        <span
-          ref={generationBtnRef}
-          className="comic-status-anchor ml-2 hidden flex-none sm:inline-flex lg:absolute lg:ml-0 lg:-translate-x-1/2 lg:transition-[left] lg:duration-150"
-        >
-          <ToolbarButton
-            tone="neutral"
-            aria-label={t('生成与模式设置')}
-            aria-haspopup="dialog"
-            aria-expanded={activePopover === 'generation'}
-            data-glass-active={activePopover === 'generation' || undefined}
-            onClick={() => togglePopover('generation')}
-            className={`comic-status-pill rounded-xl border border-gray-200/85 bg-gray-100/75 px-3 text-xs font-medium dark:border-white/12 dark:bg-white/[0.06] ${activePopover === 'generation' ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : ''}`}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5 text-gray-400" aria-hidden="true" />
-            <span className="font-semibold text-gray-700 dark:text-gray-200">
-              {draft.creationMode === 'ai-page' ? t('AI 整页') : t('逐格')}
-            </span>
-            <span className="text-gray-300 dark:text-gray-600" aria-hidden="true">·</span>
-            <span className="font-semibold text-gray-700 dark:text-gray-200">{shortModelLabel(draft.v5Model)}</span>
-            <span className="text-gray-300 dark:text-gray-600" aria-hidden="true">·</span>
-            <span className="text-gray-600 dark:text-gray-300">{draft.colorMode === 'monochrome' ? t('黑白') : t('全彩')}</span>
-          </ToolbarButton>
+      {/* 中区：创作模式直切（桌面按左右侧栏真实宽度偏移，与漫画页及底部操作条严格共轴居中） */}
+      {onChangeMode && (
+        <span className="comic-status-anchor ml-2 hidden flex-none sm:inline-flex lg:absolute lg:ml-0 lg:-translate-x-1/2 lg:transition-[left] lg:duration-150">
+          <SegmentedControl<ComicCreationMode>
+            mode="buttons"
+            size="sm"
+            ariaLabel={t('创作模式')}
+            value={draft.creationMode}
+            onChange={onChangeMode}
+            options={[
+              { value: 'manual', label: t('逐格') },
+              { value: 'ai-page', label: t('AI 整页'), title: t('AI 整页锚点一图成型（含自动双区拼合）') },
+            ]}
+          />
         </span>
       )}
 
@@ -251,22 +219,6 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
           </IconButton>
         </span>
       </div>
-
-      {activePopover === 'generation' && onUpdateDraft && (
-        <ComicGenerationPopover
-          anchorRef={generationBtnRef}
-          draft={draft}
-          aiStoryboardConfig={aiStoryboardConfig}
-          togglingAiCreativeDirect={togglingAiCreativeDirect}
-          planningAiStoryboard={planningAiStoryboard}
-          onChangeMode={onChangeMode}
-          onUpdateDraft={onUpdateDraft}
-          onUpdateAiPage={onUpdateAiPage}
-          onOpenAiConfigModal={onOpenAiConfigModal}
-          onToggleAiCreativeDirect={onToggleAiCreativeDirect}
-          onClose={() => setActivePopover(null)}
-        />
-      )}
 
       {activePopover === 'export' && (
         <AnchoredToolbarPopover

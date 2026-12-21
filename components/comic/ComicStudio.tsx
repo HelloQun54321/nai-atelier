@@ -5289,15 +5289,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           onExport={() => void handleExport()}
           onExportBookZip={book => void handleExportBookZip(book)}
           preferences={comicPrefs}
-          aiStoryboardConfig={aiStoryboardConfig}
-          togglingAiCreativeDirect={togglingAiCreativeDirect}
-          planningAiStoryboard={planningAiStoryboard}
           onUpdatePreferences={handleUpdateComicPreferences}
           onChangeMode={handleChangeCreationMode}
           onUpdateDraft={applyDraftChange}
-          onUpdateAiPage={handleUpdateAiPage}
-          onOpenAiConfigModal={() => setAiConfigModalOpen(true)}
-          onToggleAiCreativeDirect={() => void handleToggleAiCreativeDirect()}
         />
 
         {bookConflict?.bookId === activeBookId && (

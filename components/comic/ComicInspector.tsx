@@ -277,6 +277,21 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
 
   return (
     <aside className="appearance-panel flex h-full w-full flex-col border-l border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900">
+      {/* 移动端模式直切：顶栏中区在小屏隐藏，底部抽屉内补齐同一入口 */}
+      <div className="flex-none px-3 pt-3 pb-1 sm:hidden">
+        <SegmentedControl<ComicCreationMode>
+          mode="buttons"
+          size="sm"
+          ariaLabel={t('创作模式')}
+          value={draft.creationMode}
+          onChange={onChangeMode}
+          className="w-full [&>button]:min-w-0 [&>button]:flex-1"
+          options={[
+            { value: 'manual', label: t('逐格') },
+            { value: 'ai-page', label: t('AI 整页'), title: t('AI 整页锚点一图成型（含自动双区拼合）') },
+          ]}
+        />
+      </div>
       {/* 顶部步骤栏（规格 §1.2：画风 / 分镜 / 嵌字） */}
       <div className="flex-none px-3 pt-3 pb-2">
         <SegmentedControl<ComicInspectorTab>
@@ -365,6 +380,8 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             aiEstimatedCost={aiEstimatedCost}
             copyPrompt={copyPrompt}
             onSelect={onSelect}
+            onSelectTab={onSelectTab}
+            onUpdateDraft={onUpdateDraft}
             onUpdateAiPage={onUpdateAiPage}
             onTogglePreserveGuideLayout={onTogglePreserveGuideLayout}
             onPlanAiStoryboard={onPlanAiStoryboard}
@@ -406,6 +423,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             promptTidyOption={promptTidyOption}
             copyPrompt={copyPrompt}
             onSelect={onSelect}
+            onSelectTab={onSelectTab}
             onQuickAddPanel={onQuickAddPanel}
             onUpdatePanel={onUpdatePanel}
             onDeletePanel={onDeletePanel}

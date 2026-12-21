@@ -1,4 +1,8 @@
 ## 2026-12-21
+- v1.289.92 重构漫画工坊顶栏与生成设置分层，并补齐黑白/黑底模式的画布实时视觉反馈（`components/comic/ComicToolbar.tsx`、`ComicSettingsPopover.tsx`、`ComicStudio.tsx`、`ComicInspector.tsx`、`ComicInspectorStyleTab.tsx`、`ComicInspectorAiPageTab.tsx`、`ComicInspectorManualPanelTab.tsx`、`ComicInspectorShared.tsx`、`ComicCanvas.tsx`、`ComicPageStrip.tsx`、`components/themeDetails.css`、`locales/messages.json`、`tests/components/ComicStudio.test.tsx`）：
+  - **顶栏减负与模式直切**：移除顶栏中区重型「生成与模式设置」胶囊弹窗，改为纯 `[ 逐格 | AI 整页 ]` 直接分段切换；移动端（`<sm`）在检查器底部抽屉顶部同步补齐切换入口。
+  - **画风与 AI 整页就近归位**：右栏「画风」在负面词与高级生图参数之间新增「生图规格」（V5 模型档位、色彩模式、页面底色、对白与气泡策略），紧贴受 Medium 锁定的高级参数；AI 整页编排模型与破限盾牌零增高嵌入「本页剧情」标题行右侧，锁框/底色/环境光照/草图与拟声词融画收为「生成整页」上方单行折叠条；分镜底部生成栏回显当前模型与色彩摘要并支持一键跳回画风页。
+  - **黑白/黑底画布可见反馈**：白底常规 / 黑底回忆杀统一双向同步 `draft.backgroundColor` 与 `draft.aiPage.gutterStyle`，逐格与 AI 整页单页切换黑底均即时体现在画布与页条缩略图；切换「黑白网点漫」时未出图分镜格、未生成引导格与缩略图实时叠加非破坏性 SVG 网点纸纹理与墨灰描边，不篡改已出图原像素与导出结果。
 - v1.289.91 对齐漫画画风页「高级生图参数」与实验室生图参数面板（`components/comic/ComicInspectorStyleTab.tsx`、`ComicInspector.tsx`、`ComicStudio.tsx`）：按图一顺序重排为质量预设｜负面预设 → 采样器｜噪声调度 → 生成步数｜种子（含强制置空）→ 引导控制 + Variety+ → CFG Scale｜CFG Rescale，窄右栏保持两列与分隔线；移除种子下方的「锁上次 Seed」按钮。
 - v1.289.90 修正漫画高级参数区的分组（`components/comic/ComicInspectorStyleTab.tsx`、`tests/components/ComicStudio.test.tsx`）：「引导控制」整组保持一体，标题与 Variety+（多样性）同行，CFG Scale / CFG Rescale 紧接其下；生成步数与种子分别独占整行（种子行含强制置空开关与输入），不再拆开引导控制组。
 - v1.289.89 修正漫画「高级生图参数」位置并接入实验室同款「强制置空」（`App.tsx`、`components/comic/ComicStudio.tsx`、`ComicInspector.tsx`、`ComicInspectorStyleTab.tsx`、`tests/components/ComicStudio.test.tsx`）：

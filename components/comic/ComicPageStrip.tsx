@@ -45,27 +45,59 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = ({ page 
       />
     );
   }
+  const isFlashbackThumb = page.creationMode === 'ai-page'
+    ? page.aiPage.gutterStyle === 'black-flashback'
+    : page.backgroundColor?.toLowerCase() === '#0f172a';
+  const isDarkThumbSurface = page.creationMode === 'ai-page' && isFlashbackThumb;
+  const isMonoThumb = page.colorMode === 'monochrome';
+  const thumbBg = page.creationMode === 'ai-page' && isFlashbackThumb
+    ? '#08080a'
+    : page.backgroundColor || '#ffffff';
+  const halftoneId = `comic-thumb-halftone-${page.id}`;
+  const halftoneSize = Math.max(24, page.width * 0.02);
   return (
     <svg
       viewBox={`0 0 ${page.width} ${page.height}`}
-      className="h-full w-full bg-white dark:bg-gray-900"
+      className="h-full w-full"
+      style={{ backgroundColor: thumbBg }}
       aria-hidden="true"
     >
+      {isMonoThumb && (
+        <defs>
+          <pattern id={halftoneId} width={halftoneSize} height={halftoneSize} patternUnits="userSpaceOnUse" patternTransform="rotate(15)">
+            <circle cx={halftoneSize * 0.25} cy={halftoneSize * 0.25} r={halftoneSize * 0.11} fill={isDarkThumbSurface ? '#e5e7eb' : '#475569'} fillOpacity={isDarkThumbSurface ? 0.28 : 0.26} />
+          </pattern>
+        </defs>
+      )}
       {page.creationMode === 'ai-page' ? (
         page.aiPage.guidePanels.map(gp => (
-          <rect
-            key={gp.id}
-            x={gp.x * page.width}
-            y={gp.y * page.height}
-            width={gp.width * page.width}
-            height={gp.height * page.height}
-            style={{
-              fill: 'color-mix(in srgb, var(--color-indigo-500) 8%, transparent)',
-              stroke: 'var(--color-indigo-500)',
-            }}
-            strokeWidth={Math.max(4, page.width * 0.008)}
-            strokeDasharray="14 8"
-          />
+          <g key={gp.id}>
+            <rect
+              x={gp.x * page.width}
+              y={gp.y * page.height}
+              width={gp.width * page.width}
+              height={gp.height * page.height}
+              style={{
+                fill: isMonoThumb
+                  ? (isFlashbackThumb ? 'rgba(63, 69, 82, 0.72)' : 'rgba(100, 116, 139, 0.10)')
+                  : 'color-mix(in srgb, var(--color-indigo-500) 8%, transparent)',
+                stroke: isMonoThumb ? (isFlashbackThumb ? '#e5e7eb' : '#4b5563') : 'var(--color-indigo-500)',
+              }}
+              strokeWidth={Math.max(4, page.width * 0.008)}
+              strokeDasharray="14 8"
+            />
+            {isMonoThumb && (
+              <rect
+                x={gp.x * page.width}
+                y={gp.y * page.height}
+                width={gp.width * page.width}
+                height={gp.height * page.height}
+                fill={`url(#${halftoneId})`}
+                stroke="none"
+                data-halftone-thumb="guide"
+              />
+            )}
+          </g>
         ))
       ) : (
         page.panels.map(panel => {
@@ -103,6 +135,14 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = ({ page 
                 stroke={panel.borderWidth > 0 ? (panel.borderColor || '#1e293b') : 'none'}
                 strokeWidth={panel.borderWidth > 0 ? Math.max(4, panel.borderWidth * 1.5) : 0}
               />
+              {isMonoThumb && !panel.image?.url && (
+                <polygon
+                  points={pts}
+                  fill={`url(#${halftoneId})`}
+                  stroke="none"
+                  data-halftone-thumb="panel"
+                />
+              )}
             </g>
           );
         })

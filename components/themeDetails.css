@@ -643,23 +643,6 @@ html[data-theme-material='glass']:not(.dark) [data-glass-active='true'] {
   border-color: transparent !important;
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.85), inset 0 0 0 1px color-mix(in srgb, var(--nai-accent, #0d8bf2) 42%, rgb(255 255 255 / 0.45)), 0 1px 4px color-mix(in srgb, var(--nai-accent, #0d8bf2) 14%, transparent) !important;
 }
-/* 漫画顶部状态胶囊：中性透明规则会剥掉其底色/边框，Liquid Glass 下补一层克制的玻璃胶囊。 */
-html[data-theme-material='glass'][data-control-style='filled'] .comic-status-pill:not([data-glass-active='true']) {
-  background-color: color-mix(in srgb, var(--nai-panel-solid-surface, #ffffff) 48%, transparent) !important;
-  border-color: color-mix(in srgb, var(--nai-panel-border) 55%, transparent) !important;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.65) !important;
-}
-html[data-theme-material='glass'][data-control-style='filled'].dark .comic-status-pill:not([data-glass-active='true']) {
-  background-color: color-mix(in srgb, #ffffff 6%, transparent) !important;
-  border-color: rgb(255 255 255 / 0.12) !important;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08) !important;
-}
-@media (hover: hover) and (pointer: fine) {
-  html[data-theme-material='glass'][data-control-style='filled'].dark .comic-status-pill:not([data-glass-active='true']):hover {
-    background-color: color-mix(in srgb, #ffffff 10%, transparent) !important;
-    border-color: rgb(255 255 255 / 0.2) !important;
-  }
-}
 html[data-control-style='filled'] .generation-mode-nav[data-mode-chrome='segmented'] > button[aria-current='page'] {
   background-color: var(--color-indigo-700) !important;
   color: var(--nai-on-accent-600) !important;
@@ -836,7 +819,6 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
   html[data-theme-material='glass'][data-control-style='filled'] :is(input, select, textarea) { background-color: var(--nai-control-surface, var(--nai-panel-solid-surface)) !important; }
   html[data-theme-material='glass'] [data-glass-active='true'],
   html[data-theme-material='glass'][data-control-style='filled'].dark :is([role='tablist']:not(.workspace-tabbar):not([data-inline-header='true']):not(.ref-pill-strip):not(.flex-wrap), .appearance-segmented) > button:is([aria-selected='true'], [aria-pressed='true'], [aria-current]),
-  html[data-theme-material='glass'][data-control-style='filled'] .comic-status-pill { background-color: var(--nai-control-surface, var(--nai-panel-solid-surface)) !important; background-image: none !important; box-shadow: inset 0 0 0 1px var(--nai-control-border, transparent) !important; text-shadow: none; }
 }
 @supports not (backdrop-filter: blur(1px)) {
   html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .chain-editor-main { --nai-control-surface: var(--nai-panel-solid-surface); }

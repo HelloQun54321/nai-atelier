@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
+  ChevronDown,
   Eye,
   EyeOff,
   MessageCircle,
@@ -10,12 +11,14 @@ import {
   Sparkles,
   Trash2,
   UserPlus,
+  ShieldAlert,
+  ShieldOff,
   WandSparkles,
   X,
 } from 'lucide-react';
 import type { PromptChain } from '../../types';
 import { t } from '../../services/i18n';
-import type { ComicStoryboardAiConfig } from '../../services/promptAgent';
+import { displayModelName, type ComicStoryboardAiConfig } from '../../services/promptAgent';
 import { formatGenerationCostLabel } from '../../services/anlasBudget';
 import { searchCharacterDictionary, type CharacterDictionaryEntry } from '../../services/tagDictionary';
 import { clampAnchorCoord } from '../../services/comic/comicGeometry';
@@ -35,21 +38,28 @@ import type {
   ComicSelection,
 } from '../../services/comic/comicTypes';
 import { createUuid } from '../../services/id';
-import { InlineSpinner, ToolbarButton } from '../DesignSystem';
+import { InlineSpinner, SegmentedControl, ToolbarButton } from '../DesignSystem';
 import {
   SETTINGS_INPUT_CLASS,
   SETTINGS_TEXTAREA_CLASS,
+  SettingsSwitchRow,
 } from '../SettingsUI';
 import {
   ANCHOR_META,
   AnchorCharacterPicker,
+  applyComicPageGutterTheme,
   BubbleAnchorEditor,
   ChainThumb,
+  comicStatusSummaryLabel,
   COMIC_FIELD_LABEL_CLASS,
   ComicGenerateBar,
+  type ComicInspectorTab,
   ComicInspectorSection,
   ComicMiniIconButton,
   ComicPromptField,
+  type ComicPageGutterTheme,
+  GutterStylePreviewIcon,
+  isComicFlashbackPage,
   POSITIVE_LIBRARY_FIELD,
 } from './ComicInspectorShared';
 
@@ -75,6 +85,8 @@ interface ComicInspectorAiPageTabProps {
   aiEstimatedCost: number;
   copyPrompt: (value: string, label: string) => void;
   onSelect: (selection: ComicSelection) => void;
+  onSelectTab: (tab: ComicInspectorTab) => void;
+  onUpdateDraft: (updater: (current: ComicPageDraft) => ComicPageDraft, commit?: boolean) => void;
   onUpdateAiPage: (updater: (aiPage: ComicAiPagePlan) => ComicAiPagePlan, commit?: boolean) => void;
   onTogglePreserveGuideLayout: (preserve: boolean) => void;
   onPlanAiStoryboard: () => void;
@@ -123,6 +135,8 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
   aiEstimatedCost,
   copyPrompt,
   onSelect,
+  onSelectTab,
+  onUpdateDraft,
   onUpdateAiPage,
   onTogglePreserveGuideLayout,
   onPlanAiStoryboard,
@@ -249,9 +263,25 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
   const anyGenerating = Boolean(generatingPanelId) || generatingAiPage;
   const hasSketchStrokes = (draft.drawingLayers || []).some(l => l.strokes.length > 0) || draft.strokes.length > 0;
   const lockCfg = resolveLayoutLockConfig(draft);
-  const lockMode = lockCfg.mode;
   const isLocked = lockCfg.enabled;
-  const isFlashback = aiPage.gutterStyle === 'black-flashback';
+  const isFlashback = isComicFlashbackPage(draft);
+  const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
+  const aiSettingsSummary = [
+    t('整页出图'),
+    isLocked ? t('锁框') : t('不锁框'),
+    ...(isLocked ? [isFlashback ? t('黑底') : t('白底')] : []),
+    ...(aiPage.sceneAtmosphere?.trim() ? [t('光照')] : []),
+    ...(isLocked && aiPage.projectSketchLayer ? [t('草图')] : []),
+    ...(isLocked && aiPage.projectSfxText ? [t('拟声词')] : []),
+  ].join(' · ');
+  const resolvedAiModel = aiStoryboardConfig?.resolved;
+  const aiModelUnconfigured = Boolean(resolvedAiModel && !resolvedAiModel.configured);
+  const aiModelLabel = resolvedAiModel?.configured
+    ? displayModelName(resolvedAiModel.model)
+    : aiModelUnconfigured
+      ? t('配置 AI')
+      : t('助手模型');
+  const creativeDirectOn = resolvedAiModel?.creativeDirectEffective === true;
   const breakouts = aiPage.breakoutZones || [];
   const warningText = aiZonePlan.zones.length > 1
     ? `${t('双区无缝拼合')}：2 × ${t('免费档')}`
@@ -263,7 +293,46 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
     <>
       <div className="min-h-0 flex-1 overflow-y-auto text-xs">
         {/* 1. 剧情脚本与 AI 编排区 */}
-        <ComicInspectorSection title={t('本页剧情')} meta={`${aiPage.guidePanels.length}${t('格')}`}>
+        <ComicInspectorSection
+          title={t('本页剧情')}
+          meta={`${aiPage.guidePanels.length}${t('格')}`}
+          actions={(
+            <>
+              <button
+                type="button"
+                onClick={onOpenAiConfigModal}
+                title={resolvedAiModel?.configured
+                  ? `${resolvedAiModel.providerName || resolvedAiModel.provider} · ${resolvedAiModel.model}`
+                  : t('配置漫画 AI 编排模型')}
+                aria-label={t('配置漫画 AI 编排模型')}
+                className={`inline-flex h-7 max-w-[110px] items-center rounded-lg px-2 text-micro font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 sm:max-w-[132px] ${
+                  aiModelUnconfigured
+                    ? 'bg-amber-100 text-amber-800 ring-1 ring-amber-300 hover:bg-amber-200/80 dark:bg-amber-950/60 dark:text-amber-200 dark:ring-amber-800'
+                    : 'text-gray-500 hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100'
+                }`}
+              >
+                <span className="min-w-0 truncate">{aiModelLabel}</span>
+              </button>
+              {resolvedAiModel?.configured && (
+                <button
+                  type="button"
+                  disabled={togglingAiCreativeDirect || planningAiStoryboard}
+                  aria-pressed={creativeDirectOn}
+                  aria-label={creativeDirectOn ? t('当前模型已开启破限，点击关闭') : t('当前模型已关闭破限，点击开启')}
+                  title={creativeDirectOn ? t('破限已开 · 点击为当前模型关闭') : t('破限已关 · 点击为当前模型开启')}
+                  onClick={onToggleAiCreativeDirect}
+                  className={`inline-flex h-7 w-7 flex-none items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-50 ${
+                    creativeDirectOn
+                      ? 'text-amber-600 hover:bg-amber-50 dark:text-amber-400 dark:hover:bg-amber-950/50'
+                      : 'text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:text-gray-500 dark:hover:bg-gray-800 dark:hover:text-gray-300'
+                  }`}
+                >
+                  {togglingAiCreativeDirect ? <InlineSpinner className="!text-current" /> : creativeDirectOn ? <ShieldAlert className="h-3.5 w-3.5" /> : <ShieldOff className="h-3.5 w-3.5" />}
+                </button>
+              )}
+            </>
+          )}
+        >
           <textarea
             rows={3}
             aria-label={t('漫画整页剧情描述')}
@@ -1111,6 +1180,92 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
         )}
       </div>
 
+      {/* 整页出图设置：紧贴底部生成栏的可折叠紧凑条，折叠态不挤占首屏 */}
+      <div className="flex-none border-t border-gray-200/70 bg-white dark:border-gray-800/70 dark:bg-gray-900">
+        <button
+          type="button"
+          aria-expanded={aiSettingsOpen}
+          onClick={() => setAiSettingsOpen(open => !open)}
+          className="flex h-9 w-full items-center gap-1.5 px-4 text-left text-micro font-medium text-gray-500 transition-colors hover:text-gray-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 dark:text-gray-400 dark:hover:text-gray-100"
+        >
+          <ChevronDown aria-hidden="true" className={`h-3.5 w-3.5 flex-none transition-transform ${aiSettingsOpen ? 'rotate-180' : ''}`} />
+          <span className="min-w-0 truncate">{aiSettingsSummary}</span>
+        </button>
+        {aiSettingsOpen && (
+          <div className="max-h-[42vh] space-y-2 overflow-y-auto px-4 pb-3">
+            <SettingsSwitchRow
+              label={t('严格按画布框线出图')}
+              checked={lockCfg.mode !== 'txt2img'}
+              onChange={checked => onUpdateAiPage(cur => ({
+                ...cur,
+                layoutLockMode: checked ? 'infill' : 'txt2img',
+              }), true)}
+              className="py-1"
+            />
+            {isLocked && (
+              <div className="space-y-1">
+                <span className={COMIC_FIELD_LABEL_CLASS}>{t('页面底色')}</span>
+                <SegmentedControl<ComicPageGutterTheme>
+                  mode="buttons"
+                  size="sm"
+                  ariaLabel={t('页面底色')}
+                  value={isFlashback ? 'black-flashback' : 'white'}
+                  onChange={style => onUpdateDraft(cur => applyComicPageGutterTheme(cur, style), true)}
+                  className="w-full [&>button]:min-w-0 [&>button]:flex-1"
+                  options={[
+                    {
+                      value: 'white',
+                      label: (
+                        <span className="inline-flex items-center gap-1.5">
+                          <GutterStylePreviewIcon />
+                          <span>{t('白底常规')}</span>
+                        </span>
+                      ),
+                    },
+                    {
+                      value: 'black-flashback',
+                      label: (
+                        <span className="inline-flex items-center gap-1.5">
+                          <GutterStylePreviewIcon flashback />
+                          <span>{t('黑底回忆杀')}</span>
+                        </span>
+                      ),
+                    },
+                  ]}
+                />
+              </div>
+            )}
+            <label className="block">
+              <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('全页统一环境光照词')}</span>
+              <input
+                type="text"
+                aria-label={t('全页统一环境光照词')}
+                value={aiPage.sceneAtmosphere || ''}
+                onChange={e => onUpdateAiPage(cur => ({ ...cur, sceneAtmosphere: e.target.value }), false)}
+                placeholder="e.g. warm afternoon library sunlight, soft shadows"
+                className={`${SETTINGS_INPUT_CLASS} h-8 px-2 text-meta`}
+              />
+            </label>
+            {isLocked && hasSketchStrokes && (
+              <SettingsSwitchRow
+                label={t('手绘草图引导')}
+                checked={Boolean(aiPage.projectSketchLayer)}
+                onChange={checked => onUpdateAiPage(cur => ({ ...cur, projectSketchLayer: checked }), true)}
+                className="py-1"
+              />
+            )}
+            {isLocked && draft.texts.length > 0 && (
+              <SettingsSwitchRow
+                label={t('拟声词融画')}
+                checked={Boolean(aiPage.projectSfxText)}
+                onChange={checked => onUpdateAiPage(cur => ({ ...cur, projectSfxText: checked }), true)}
+                className="py-1"
+              />
+            )}
+          </div>
+        )}
+      </div>
+
       {/* 底部常驻「生成整页」主操作栏 */}
       <ComicGenerateBar
         primaryLabel={t('生成整页')}
@@ -1123,6 +1278,8 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
         onPrimary={onGenerateAiPage}
         stopping={generatingAiPage}
         onStop={onCancelGeneration}
+        statusSummary={comicStatusSummaryLabel(draft)}
+        onClickStatusSummary={() => onSelectTab('style')}
         warningText={warningText}
       />
     </>

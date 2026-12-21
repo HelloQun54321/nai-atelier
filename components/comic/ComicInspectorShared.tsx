@@ -10,6 +10,7 @@ import type {
   ComicAnchorKind,
   ComicBubbleShape,
   ComicDialogueMode,
+  ComicPageDraft,
   ComicStickerKind,
   ComicV5ModelId,
 } from '../../services/comic/comicTypes';
@@ -48,6 +49,33 @@ export const shortModelLabel = (id: ComicV5ModelId): string => {
   if (id === 'nai-diffusion-5-full-medium') return 'Medium (14步)';
   if (id === 'nai-diffusion-5-curated') return 'Curated';
   return 'High (23步)';
+};
+
+/** 页面底色主题：与作品规格（ComicBookSpecModal）的白底/黑底取值保持一致，并与 AI 整页格缝风格双向同步。 */
+export type ComicPageGutterTheme = 'white' | 'black-flashback';
+
+export const isComicFlashbackPage = (draft: ComicPageDraft): boolean =>
+  draft.creationMode === 'ai-page'
+    ? draft.aiPage.gutterStyle === 'black-flashback'
+    : draft.backgroundColor?.toLowerCase() === '#0f172a';
+
+export const applyComicPageGutterTheme = (
+  draft: ComicPageDraft,
+  style: ComicPageGutterTheme,
+): ComicPageDraft => ({
+  ...draft,
+  backgroundColor: style === 'black-flashback' ? '#0f172a' : '#ffffff',
+  aiPage: { ...draft.aiPage, gutterStyle: style },
+});
+
+/** 底部生成栏只读状态回显：`V5 High · 全彩`。 */
+export const comicStatusSummaryLabel = (draft: ComicPageDraft): string => {
+  const model = draft.v5Model === 'nai-diffusion-5-full-medium'
+    ? 'V5 Medium'
+    : draft.v5Model === 'nai-diffusion-5-curated'
+      ? 'V5 Curated'
+      : 'V5 High';
+  return `${model} · ${draft.colorMode === 'monochrome' ? t('黑白') : t('全彩')}`;
 };
 
 export const COMIC_FIELD_LABEL_CLASS = 'text-meta font-semibold text-gray-500 dark:text-gray-400';
@@ -212,6 +240,9 @@ export interface ComicGenerateBarProps {
   onStop?: () => void;
   /** 仅在扣费或超出免费规格时显示的警告行文字 */
   warningText?: string;
+  /** 极轻的只读状态回显（如 `V5 High · 全彩`），点击跳回画风设置 */
+  statusSummary?: string;
+  onClickStatusSummary?: () => void;
   className?: string;
 }
 
@@ -230,6 +261,8 @@ export const ComicGenerateBar: React.FC<ComicGenerateBarProps> = ({
   stopLabel,
   onStop,
   warningText,
+  statusSummary,
+  onClickStatusSummary,
   className = '',
 }) => {
   const showCost = !generating && cost !== undefined && cost > 0;
@@ -238,6 +271,19 @@ export const ComicGenerateBar: React.FC<ComicGenerateBarProps> = ({
     <div className={`flex-none border-t border-gray-200/70 bg-white px-4 py-3 dark:border-gray-800/70 dark:bg-gray-900 ${className}`}>
       {warningText && (
         <p className="mb-2 text-meta text-amber-600 dark:text-amber-400">{warningText}</p>
+      )}
+      {statusSummary && (
+        onClickStatusSummary ? (
+          <button
+            type="button"
+            onClick={onClickStatusSummary}
+            className="mb-2 -ml-1 rounded px-1 py-0.5 text-micro tabular-nums text-gray-400 transition-colors hover:text-indigo-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-gray-500 dark:hover:text-indigo-400"
+          >
+            {statusSummary}
+          </button>
+        ) : (
+          <p className="mb-2 text-micro tabular-nums text-gray-400 dark:text-gray-500">{statusSummary}</p>
+        )
       )}
       <div className="flex gap-2">
         {generating ? (

@@ -50,8 +50,10 @@ import {
   ANCHOR_META,
   AnchorCharacterPicker,
   BubbleAnchorEditor,
+  comicStatusSummaryLabel,
   COMIC_FIELD_LABEL_CLASS,
   ComicGenerateBar,
+  type ComicInspectorTab,
   ComicInspectorSection,
   ComicMiniIconButton,
   ComicPromptField,
@@ -73,6 +75,7 @@ interface ComicInspectorManualPanelTabProps {
   promptTidyOption?: PromptTidyOptions;
   copyPrompt: (value: string, label: string) => void;
   onSelect: (selection: ComicSelection) => void;
+  onSelectTab: (tab: ComicInspectorTab) => void;
   onQuickAddPanel: () => void;
   onUpdatePanel: (panelId: string, updater: (panel: ComicPanel) => ComicPanel, commit?: boolean) => void;
   onDeletePanel: (panelId: string) => void;
@@ -104,6 +107,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   promptTidyOption,
   copyPrompt,
   onSelect,
+  onSelectTab,
   onQuickAddPanel,
   onUpdatePanel,
   onDeletePanel,
@@ -677,6 +681,8 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
         disabled={anyGenerating || guard.level === 'hard-exceeded'}
         onPrimary={() => onGeneratePanel(activePanel.id)}
         onStop={onCancelGeneration}
+        statusSummary={comicStatusSummaryLabel(draft)}
+        onClickStatusSummary={() => onSelectTab('style')}
         warningText={estimatedCost > 0 ? t('{0}×{1} 超出免费规格', [resolution.width, resolution.height]) : undefined}
         secondary={draft.panels.length > 1 ? {
           label: emptyCount > 0 ? t('余下 {0} 格', [emptyCount]) : t('全部重生'),
