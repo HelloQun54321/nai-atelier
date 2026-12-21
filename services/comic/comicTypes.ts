@@ -1,3 +1,4 @@
+import type { NAIParams } from '../../types';
 import type { NaiNoiseSchedule } from '../naiNoiseSchedule';
 
 export type ComicV5ModelId =
@@ -502,6 +503,10 @@ export interface ComicPageDraft {
   styleChainId?: string;
   globalBasePrompt: string;
   globalNegativePrompt: string;
+  /** 全页精准参考（画风页参考选择维护；V5 支持文生图使用）。 */
+  characterReferences?: NAIParams['characterReferences'];
+  /** 全页氛围参考；V5 系列当前未开放，先保留数据与请求接口。 */
+  vibes?: NAIParams['vibes'];
   steps: number;
   scale: number;
   seed?: number;

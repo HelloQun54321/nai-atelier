@@ -252,6 +252,46 @@ describe('comicPromptBuilder V5 guardrails & monochrome protection', () => {
     expect(compiled.params.steps).toBe(14);
     expect(compiled.params.cfgRescale).toBe(0);
   });
+
+  it('passes precise references to V5 text generation while keeping vibe references reserved behind capability', () => {
+    const draft = createInitialComicDraft('single-splash');
+    draft.creationMode = 'ai-page';
+    draft.aiPage.splitMode = 'single';
+    draft.aiPage.guidePanels = createGuidePanelsFromTemplate('single-splash', 832, 1216, 24);
+    draft.characterReferences = {
+      enabled: true,
+      slots: [{ assetId: 'ref-1', assetName: '女主参考', type: 'character', strength: 1, fidelity: 1 }],
+    };
+    draft.vibes = {
+      enabled: true,
+      normalizeStrengths: true,
+      slots: [{ vibeId: 'vibe-1', encodingId: 'enc-1', informationExtracted: 0.6, strength: 0.6 }],
+    };
+
+    // 手动分镜走 V5 文生图：精准参考随参数下发；氛围参考接口保留但当前 V5 能力关闭不发送
+    const manual = buildComicPanelGenerationInput(draft, draft.panels[0]);
+    expect(manual.params.characterReferences?.enabled).toBe(true);
+    expect(manual.params.characterReferences?.slots[0]?.assetId).toBe('ref-1');
+    expect(manual.params.vibes).toBeUndefined();
+
+    // AI 整页自由构图 txt2img 同样带入精准参考
+    draft.aiPage.layoutLockMode = 'txt2img';
+    const freeZone = planComicAiZones(draft).zones[0];
+    const freeReq = buildAiPageZoneRequest(draft, freeZone, 1);
+    expect(freeReq.params.characterReferences?.slots[0]?.assetId).toBe('ref-1');
+
+    // AI 整页锁框走 inpaint：V5 暂不支持精准参考，自动忽略并给出提示
+    draft.aiPage.layoutLockMode = 'infill';
+    const lockedZone = planComicAiZones(draft).zones[0];
+    const lockedReq = buildAiPageZoneRequest(draft, lockedZone, 1);
+    expect(lockedReq.params.characterReferences).toBeUndefined();
+    expect(lockedReq.warnings.some(item => item.includes('精准参考'))).toBe(true);
+
+    // 草稿归一化保存/恢复保留两类参考字段，供后续开放氛围参考直接接上
+    const restored = normalizeComicDraft(JSON.parse(JSON.stringify(draft)));
+    expect(restored.characterReferences?.slots[0]?.assetId).toBe('ref-1');
+    expect(restored.vibes?.slots[0]?.vibeId).toBe('vibe-1');
+  });
 });
 
 describe('comicStorage auto-draft isolation', () => {

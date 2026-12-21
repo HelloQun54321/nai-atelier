@@ -1,4 +1,8 @@
 ## 2026-12-21
+- v1.289.87 漫画画风页在选风格串下方新增「参考选择」（`components/comic/ComicReferenceField.tsx`、`ComicInspectorStyleTab.tsx`、`ComicInspector.tsx`、`components/reference/ReferenceWorkspace.tsx`、`services/comic/comicReferences.ts`、`comicTypes.ts`、`comicStorage.ts`、`comicPromptBuilder.ts`、`comicAiPageEngine.ts`、`comicInpaintEngine.ts`、`ComicStudio.tsx`、`locales/messages.json`、`tests/services/comicStudioCore.test.ts`、`tests/components/ComicStudio.test.tsx`）：
+  - **参考选择**：画风页按当前模型能力列出「精准参考」，点击打开参考选择弹窗（复用精准参考工作台的上传/粘贴/搜索/选槽），字段显示已选张数/未选择状态并可清除；选择结果写入草稿，应用风格串与新建页会继承精准参考。
+  - **生成接入**：手动分镜与 AI 整页自由构图编译参数会带入精准参考并参与费用估算；V5 当前局部重绘／锁框整页不支持精准参考时自动跳过并提示。
+  - **氛围参考预留**：V5 系列未开放氛围参考时界面与请求自动隐藏跳过（当前只有精准参考）；数据字段、弹窗页签与请求编译分支保留，能力开放后可直接启用。
 - v1.289.86 精简漫画画风页并校正正面提示词标记位置（`components/comic/ComicInspectorStyleTab.tsx`、`ComicInspectorManualPanelTab.tsx`、`ComicInspector.tsx`、`locales/messages.json`、`tests/components/ComicStudio.test.tsx`）：移除画风页「风格」标题行的提示词库/复制/更多操作按钮，负面提示词框不再渲染提示词库/复制/清空等工具栏按钮，仅保留提示词编辑；正面提示词标记改为选风格串下方独立「正面词」标题行（含非空圆点），与「负面词」一致，手动分镜「画面」同步调整并补齐「正面词」多语言词条。
 - v1.289.85 修复漫画权重工具条数值模式下输入框被主题全局控件高度撑高裁切的问题（`components/TagAutocompleteTextarea.tsx`）：为紧凑版与普通版数值权重 `<input>` 增加 `data-composite-input="true"`，跳过主题输入框的固定高度与圆角覆盖，恢复与 `−` / `+` 同高 28px 的垂直对齐。
 - v1.289.84 优化漫画画风页权重工具条与提示词区交互（`components/TagAutocompleteTextarea.tsx`、`components/themeDetails.css`、`components/comic/ComicInspectorStyleTab.tsx`、`ComicInspectorShared.tsx`、`ComicInspectorManualPanelTab.tsx`、`tests/components/ComicStudio.test.tsx`、`tests/components/TagAutocompleteTextarea.test.ts`）：

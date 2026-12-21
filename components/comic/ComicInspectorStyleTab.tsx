@@ -11,6 +11,7 @@ import {
   type StyleCharacterHit,
 } from '../../services/comic/comicStyleGuard';
 import type { ComicPageDraft } from '../../services/comic/comicTypes';
+import { ComicReferenceField } from './ComicReferenceField';
 import {
   COMIC_FIELD_LABEL_CLASS,
   ComicInspectorSection,
@@ -24,6 +25,7 @@ interface ComicInspectorStyleTabProps {
   draft: ComicPageDraft;
   chains: PromptChain[];
   lastGeneratedSeed?: number;
+  notify?: (message: string, type?: 'success' | 'error') => void;
   onApplyStyleChain: (chain: PromptChain) => void;
   onUpdateDraft: (updater: (current: ComicPageDraft) => ComicPageDraft, commit?: boolean) => void;
   onSelectTab: (tab: ComicInspectorTab) => void;
@@ -33,6 +35,7 @@ interface ComicInspectorStyleTabProps {
 export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
   draft,
   chains,
+  notify,
   onApplyStyleChain,
   onUpdateDraft,
   onSelectTab,
@@ -74,6 +77,8 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
             onSelect={onApplyStyleChain}
             onClear={() => onUpdateDraft(cur => ({ ...cur, styleChainId: undefined }), true)}
           />
+
+          <ComicReferenceField draft={draft} notify={notify} onUpdateDraft={onUpdateDraft} />
 
           <div className="flex items-center gap-2">
             <span className={COMIC_FIELD_LABEL_CLASS}>{t('正面词')}</span>

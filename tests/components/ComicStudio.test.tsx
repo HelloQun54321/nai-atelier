@@ -1072,6 +1072,15 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(breadcrumb.textContent).toContain('2/3');
   });
 
+  it('shows reference selection under the style chain picker and keeps vibe references hidden on V5', () => {
+    renderStudio();
+    const stylePicker = screen.getByRole('button', { name: '选择风格串' });
+    const preciseReference = screen.getByRole('button', { name: '选择精准参考' });
+    expect(screen.getByText('参考选择')).toBeTruthy();
+    expect(stylePicker.compareDocumentPosition(preciseReference) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '选择氛围参考' })).toBeNull();
+  });
+
   it('shows a presence marker on a non-empty positive prompt and keeps the negative prompt expanded', () => {
     renderStudio();
     const positiveField = screen.getByRole('combobox', { name: '全页公共画风提示词' });

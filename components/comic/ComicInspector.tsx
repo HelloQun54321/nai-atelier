@@ -332,6 +332,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             draft={draft}
             chains={chains}
             lastGeneratedSeed={lastGeneratedSeed}
+            notify={notify}
             onApplyStyleChain={onApplyStyleChain}
             onUpdateDraft={onUpdateDraft}
             onSelectTab={onSelectTab}

@@ -18,6 +18,8 @@ interface ReferenceWorkspaceProps {
   visible: boolean;
   locked?: boolean;
   onToggleLock?: () => void;
+  /** 打开时优先定位的参考类型；当前模型不支持时自动回退。 */
+  initialTab?: ReferenceTab;
 }
 
 type ReferenceTab = 'precise' | 'vibe';
@@ -27,7 +29,7 @@ type ReferenceTab = 'precise' | 'vibe';
  * 将精准参考与氛围参考切换、搜索与入库合并进同一顶行，全程不遮挡右半屏成图。
  */
 export const ReferenceWorkspace: React.FC<ReferenceWorkspaceProps> = ({
-  params, setParams, markChange, apiKey, notify, operation, visible, locked = false, onToggleLock,
+  params, setParams, markChange, apiKey, notify,   operation, visible, locked = false, onToggleLock, initialTab,
 }) => {
   useLanguage();
   const runtime = useNaiRuntime();
@@ -44,6 +46,8 @@ export const ReferenceWorkspace: React.FC<ReferenceWorkspaceProps> = ({
   const vibeActive = Boolean(params.vibes?.enabled && vibeSlots > 0);
 
   const [tab, setTab] = useState<ReferenceTab>(() => {
+    if (initialTab === 'vibe' && supportsVibe) return 'vibe';
+    if (initialTab === 'precise' && supportsPrecise) return 'precise';
     if (!supportsPrecise && supportsVibe) return 'vibe';
     if (supportsVibe && vibeActive && !preciseActive) return 'vibe';
     return 'precise';

@@ -6,6 +6,7 @@ import {
   type PreparedImageEdit,
 } from '../imageEdit';
 import { getDefaultStepsForModel, isNaiMediumModel } from '../naiModels';
+import { resolveComicGenerationReferences } from './comicReferences';
 import { clampAnchorCoord, matchFreeOpusResolution } from './comicGeometry';
 import {
   buildReversePixelLockMaskAlpha,
@@ -220,6 +221,7 @@ export const buildComicInpaintRequest = (
     variety: page.variety === true,
     qualityPresetId: quality.qualityPresetId,
     ucPresetId: isMedium ? 'heavy' : (page.ucPresetId || 'light'),
+    ...resolveComicGenerationReferences(page, { inpainting: true }),
     useCoords: characters.length > 0,
     characters,
   };

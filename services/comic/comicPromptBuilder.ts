@@ -1,5 +1,6 @@
 import type { CharacterParams, NAIParams } from '../../types';
 import { getDefaultStepsForModel, isNaiMediumModel } from '../naiModels';
+import { resolveComicGenerationReferences } from './comicReferences';
 import { clampAnchorCoord, getPanelTargetResolution } from './comicGeometry';
 import {
   assembleV5TextSafePrompt,
@@ -242,6 +243,7 @@ export const buildComicPanelGenerationInput = (
     qualityPresetId: quality.qualityPresetId,
     ucPresetId: isMedium ? 'heavy' : (page.ucPresetId || 'light'),
     ...(page.seed !== undefined ? { seed: page.seed } : {}),
+    ...resolveComicGenerationReferences(page),
     useCoords: panel.useCoords && characters.length > 0,
     characters,
   };

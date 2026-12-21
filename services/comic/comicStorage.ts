@@ -139,6 +139,12 @@ export const normalizeComicDraft = (raw: unknown): ComicPageDraft => {
     styleChainId: typeof raw.styleChainId === 'string' ? raw.styleChainId : undefined,
     globalBasePrompt: typeof raw.globalBasePrompt === 'string' ? raw.globalBasePrompt : '',
     globalNegativePrompt: typeof raw.globalNegativePrompt === 'string' ? raw.globalNegativePrompt : '',
+    characterReferences: isRecord(raw.characterReferences) && Array.isArray(raw.characterReferences.slots)
+      ? raw.characterReferences as unknown as ComicPageDraft['characterReferences']
+      : undefined,
+    vibes: isRecord(raw.vibes) && Array.isArray(raw.vibes.slots)
+      ? raw.vibes as unknown as ComicPageDraft['vibes']
+      : undefined,
     steps: Number.isFinite(Number(raw.steps)) ? Math.max(1, Math.min(50, Number(raw.steps))) : fallback.steps,
     scale: Number.isFinite(Number(raw.scale)) ? Math.max(1, Math.min(20, Number(raw.scale))) : fallback.scale,
     seed: raw.seed !== undefined && raw.seed !== null && Number.isFinite(Number(raw.seed)) && Number(raw.seed) >= 0

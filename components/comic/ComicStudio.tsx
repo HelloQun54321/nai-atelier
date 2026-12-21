@@ -129,6 +129,7 @@ import {
   syncComicLayerStack,
 } from '../../services/comic/comicLayers';
 import { buildComicPanelGenerationInput, COMIC_ANCHOR_HARD_LIMIT, parseDanbooruCastId } from '../../services/comic/comicPromptBuilder';
+import { resolveComicReferenceCapabilities } from '../../services/comic/comicReferences';
 import {
   exportComicBookAsZip,
   exportComicBookProjectJson,
@@ -1657,11 +1658,14 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
   const handleApplyStyleChain = useCallback((chain: PromptChain) => {
     const skippedCharacters = (chain.params?.characters || []).filter(c => c.enabled !== false && c.prompt.trim()).length;
+    const referenceCaps = resolveComicReferenceCapabilities(draftRef.current.v5Model);
     applyDraftChange(current => ({
       ...current,
       styleChainId: chain.id,
       globalBasePrompt: chain.basePrompt || '',
       globalNegativePrompt: chain.negativePrompt || '',
+      characterReferences: chain.params?.characterReferences ? structuredClone(chain.params.characterReferences) : undefined,
+      vibes: referenceCaps.vibe && chain.params?.vibes ? structuredClone(chain.params.vibes) : undefined,
     }), true);
     notify(
       skippedCharacters > 0
@@ -4280,6 +4284,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     created.styleChainId = refPage.styleChainId;
     created.globalBasePrompt = refPage.globalBasePrompt;
     created.globalNegativePrompt = refPage.globalNegativePrompt;
+    if (refPage.characterReferences) created.characterReferences = structuredClone(refPage.characterReferences);
+    if (refPage.vibes) created.vibes = structuredClone(refPage.vibes);
     if (refPage.seed !== undefined) created.seed = refPage.seed;
     created.aiPage = {
       ...created.aiPage,

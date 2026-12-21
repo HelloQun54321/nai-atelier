@@ -1,5 +1,6 @@
 import type { CharacterParams, NAIParams } from '../../types';
 import { getDefaultStepsForModel, isNaiMediumModel } from '../naiModels';
+import { resolveComicGenerationReferences } from './comicReferences';
 import { clampAnchorCoord, matchFreeOpusResolution, pointInPolygon } from './comicGeometry';
 import {
   collectHardLockedZoneBubbles,
@@ -646,7 +647,10 @@ export const buildAiPageZoneRequest = (
   const steps = isMedium ? 14 : (page.steps || getDefaultStepsForModel(page.v5Model));
   const effectiveSeed = page.seed !== undefined ? page.seed : options?.sharedSeed;
 
-  // 尊重 V5 能力边界：不拼接 vibes 或 characterReferences
+  const referenceParams = resolveComicGenerationReferences(page, { inpainting: layoutLock.enabled });
+  if (layoutLock.enabled && page.characterReferences?.enabled && page.characterReferences.slots.length > 0 && !referenceParams.characterReferences) {
+    warnings.push('当前 AI 整页锁框走局部重绘，V5 暂不支持精准参考，本次已自动忽略');
+  }
   const params: NAIParams = {
     model: page.v5Model,
     width: zone.resolution.width,
@@ -660,6 +664,7 @@ export const buildAiPageZoneRequest = (
     qualityPresetId: quality.qualityPresetId,
     ucPresetId: isMedium ? 'heavy' : (page.ucPresetId || 'light'),
     ...(effectiveSeed !== undefined ? { seed: effectiveSeed } : {}),
+    ...referenceParams,
     useCoords: characters.length > 0,
     characters,
   };
