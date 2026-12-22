@@ -9,6 +9,10 @@ import { handleImageTaggerRequest, handleTaggerRemoteAccess, normalizeTaggerOrig
 import { LAN_ACCESS_COOKIE } from '../../worker/sharedWhitelist.mjs';
 
 const secret = 'synthetic-tagger-access-secret';
+const authorizedHeaders = () => {
+  const value = `${Date.now() + 60_000}.synthetic-tagger`;
+  return { cookie: `${LAN_ACCESS_COOKIE}=${value}.${createHmac('sha256', secret).update(value).digest('base64url')}` };
+};
 async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'atelier-origin-test-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -43,7 +47,7 @@ test('默认关闭保留 HTTP 与无来源旧行为，不采信转发头', async
   assert.equal((await invoke(file)).status, 200);
   assert.equal((await invoke(file, { origin: null })).status, 200);
   for (const headers of [{}, { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'example.com' }]) {
-    const result = await invoke(file, { origin: 'https://example.com', host: 'example.com', headers });
+    const result = await invoke(file, { origin: 'https://example.com', host: 'example.com', headers: { ...headers, ...authorizedHeaders() } });
     assert.equal(result.status, 403); assert.equal(result.called, false);
   }
 });
@@ -51,8 +55,9 @@ test('默认关闭保留 HTTP 与无来源旧行为，不采信转发头', async
 test('HTTPS 精确匹配，拒绝跨站、主机协议端口不符，仍要求 LAN 会话', async t => {
   const file = await fixture(t);
   await writeTaggerRemoteAccess({ enabled: true, origins: ['https://example.com', 'https://example.com:9178'] }, file);
-  assert.equal((await invoke(file, { origin: 'https://EXAMPLE.com:443', host: 'example.com' })).status, 200);
-  assert.equal((await invoke(file, { origin: 'https://example.com:9178', host: 'example.com:9178' })).status, 200);
+  const auth = authorizedHeaders();
+  assert.equal((await invoke(file, { origin: 'https://EXAMPLE.com:443', host: 'example.com', headers: auth })).status, 200);
+  assert.equal((await invoke(file, { origin: 'https://example.com:9178', host: 'example.com:9178', headers: auth })).status, 200);
   for (const options of [
     { origin: 'https://example.com', host: 'example.com', headers: { 'sec-fetch-site': 'cross-site' } },
     { origin: 'https://evil.example', host: 'evil.example' },
@@ -60,7 +65,7 @@ test('HTTPS 精确匹配，拒绝跨站、主机协议端口不符，仍要求 L
     { origin: 'https://example.com', host: 'localhost:3000' },
     { origin: 'http://example.com', host: 'localhost:3000' },
     { origin: 'null', host: 'example.com' },
-  ]) { const result = await invoke(file, options); assert.equal(result.status, 403); assert.equal(result.called, false); }
+  ]) { const result = await invoke(file, { ...options, headers: { ...auth, ...(options.headers || {}) } }); assert.equal(result.status, 403); assert.equal(result.called, false); }
   assert.equal((await invoke(file, { origin: 'https://example.com', host: 'example.com', ip: '192.168.1.2' })).status, 401);
   const value = `${Date.now() + 60000}.synthetic-nonce`;
   const cookie = `${LAN_ACCESS_COOKIE}=${value}.${createHmac('sha256', secret).update(value).digest('base64url')}`;
@@ -70,14 +75,16 @@ test('HTTPS 精确匹配，拒绝跨站、主机协议端口不符，仍要求 L
 test('配置不能由未获准页面自授权，保存重读与关闭保留列表且不丢 PIN/secret', async t => {
   const file = await fixture(t);
   const body = { enabled: true, origins: ['https://EXAMPLE.com:443/', 'https://example.com'] };
-  for (const options of [{ origin: 'https://example.com', host: 'example.com' }, { origin: null }, { headers: { 'sec-fetch-site': 'cross-site' } }]) assert.equal((await invoke(file, { ...options, settings: true, body })).status, 403);
+  for (const options of [{ origin: 'https://example.com', host: 'example.com' }, { origin: null }, { headers: { 'sec-fetch-site': 'cross-site' } }]) {
+    assert.equal((await invoke(file, { ...options, settings: true, body, headers: { ...authorizedHeaders(), ...(options.headers || {}) } })).status, 403);
+  }
   assert.equal((await invoke(file, { settings: true, ip: '192.168.1.2', body })).status, 401);
   assert.equal((await invoke(file, { settings: true, method: 'POST', body })).status, 405);
   assert.equal((await invoke(file, { settings: true, body })).status, 200);
   assert.deepEqual((await invoke(file, { settings: true, method: 'GET' })).payload, { enabled: true, origins: ['https://example.com'] });
-  assert.equal((await invoke(file, { settings: true, origin: 'https://example.com', host: 'example.com', body: { enabled: false, origins: ['https://example.com'] } })).status, 200);
+  assert.equal((await invoke(file, { settings: true, origin: 'https://example.com', host: 'example.com', headers: authorizedHeaders(), body: { enabled: false, origins: ['https://example.com'] } })).status, 200);
   assert.deepEqual(await readTaggerRemoteAccess(file), { enabled: false, origins: ['https://example.com'] });
-  assert.equal((await invoke(file, { origin: 'https://example.com', host: 'example.com' })).status, 403);
+  assert.equal((await invoke(file, { origin: 'https://example.com', host: 'example.com', headers: authorizedHeaders() })).status, 403);
   await Promise.all([writeTaggerRemoteAccess(body, file), writeLanPin('5678', file)]);
   const saved = JSON.parse(await readFile(file, 'utf8'));
   assert.equal(saved.pin, '5678'); assert.equal(saved.secret, secret); assert.equal(saved.untouched, 'keep');
@@ -106,7 +113,7 @@ test('损坏 JSON 与非法来源配置报读取错误，不覆盖已有字节',
       assert.equal(result.status, 503);
       assert.deepEqual(result.payload, { error: '无法读取来源配置', code: 'TAGGER_REMOTE_ACCESS_READ_FAILED' });
     }
-    assert.equal((await invoke(file, { origin: 'https://example.com', host: 'example.com' })).status, 403);
+    assert.equal((await invoke(file, { origin: 'https://example.com', host: 'example.com', headers: authorizedHeaders() })).status, 403);
     assert.equal(await readFile(file, 'utf8'), content);
     await assert.rejects(writeTaggerRemoteAccess({ enabled: true, origins: [] }, file));
     assert.equal(await readFile(file, 'utf8'), content);
@@ -126,7 +133,7 @@ test('权限错误拒绝管理读取和写入，保留有效配置', {
     await assert.rejects(readTaggerRemoteAccess(file), { code: 'EACCES' });
     assert.equal((await invoke(file, { settings: true, method: 'GET' })).status, 503);
     assert.equal((await invoke(file, { settings: true, method: 'PUT' })).status, 503);
-    assert.equal((await invoke(file, { origin: 'https://example.com', host: 'example.com' })).status, 403);
+    assert.equal((await invoke(file, { origin: 'https://example.com', host: 'example.com', headers: authorizedHeaders() })).status, 403);
   } finally { await chmod(file, 0o600); }
   assert.equal(await readFile(file, 'utf8'), content);
 });

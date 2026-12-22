@@ -16,7 +16,7 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { Agent as HttpAgent, createServer, request as httpRequest } from 'node:http';
-import { connect as connectSocket } from 'node:net';
+import { connect as connectSocket, isIP } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, extname, isAbsolute, join, normalize, resolve } from 'node:path';
 import { Readable } from 'node:stream';
@@ -441,12 +441,17 @@ const isLoopbackIp = value => {
   const ip = normalizeIp(value).toLowerCase();
   return ip === '::1' || ip === 'localhost' || /^127\./.test(ip);
 };
-export const isPixivConnectionMutationAllowed = req => isLoopbackIp(req?.socket?.remoteAddress);
 const isLoopbackHost = host => {
-  const value = String(host || '').toLowerCase();
-  const hostname = value.startsWith('[') ? value.slice(1, value.indexOf(']')) : value.split(':')[0];
-  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
+  if (typeof host !== 'string' || !host) return false;
+  const match = host.toLowerCase().match(/^(localhost|127\.0\.0\.1|\[::1\])(?::(\d+))?$/);
+  if (!match) return false;
+  if (match[2] === undefined) return true;
+  const port = Number(match[2]);
+  return port >= 1 && port <= 65535;
 };
+const isLoopbackRequest = req =>
+  isLoopbackIp(req?.socket?.remoteAddress) && isLoopbackHost(req?.headers?.host);
+export const isPixivConnectionMutationAllowed = req => isLoopbackRequest(req);
 
 const parseCookies = header => Object.fromEntries(String(header || '').split(';').map(part => {
   const index = part.indexOf('=');
@@ -454,7 +459,8 @@ const parseCookies = header => Object.fromEntries(String(header || '').split(';'
 }).filter(([key]) => key));
 
 const getForwardHost = req => {
-  const requestedHost = req.headers.host || 'localhost:3000';
+  // 缺失 Host 时不能伪装成回环 localhost，否则 Worker 会按 URL hostname 误判为本机请求。
+  const requestedHost = req.headers?.host || 'invalid.local';
   if (isLoopbackIp(req.socket.remoteAddress) || !isLoopbackHost(requestedHost)) return requestedHost;
   const localAddress = normalizeIp(req.socket.localAddress) || '0.0.0.0';
   const port = requestedHost.match(/:(\d+)$/)?.[1] || '3000';
@@ -462,7 +468,7 @@ const getForwardHost = req => {
 };
 
 const hasValidLanCookie = (req, secret) => {
-  if (isLoopbackIp(req.socket.remoteAddress)) return true;
+  if (isLoopbackRequest(req)) return true;
   if (!secret) return false;
   const token = parseCookies(req.headers.cookie)[LAN_ACCESS_COOKIE];
   const parts = String(token || '').split('.');
@@ -597,13 +603,35 @@ const createLanAccessToken = secret => {
   return `${value}.${signature}`;
 };
 
-const getLanAttemptKey = req =>
-  normalizeIp(req.socket.remoteAddress) || req.headers['user-agent'] || 'lan-device';
+const getForwardedLanClientIp = req => {
+  const headers = req.headers || {};
+  const candidates = [
+    headers['cf-connecting-ip'],
+    headers['x-real-ip'],
+    String(headers['x-forwarded-for'] || '').split(',').at(-1),
+  ];
+  for (const raw of candidates) {
+    const candidate = normalizeIp(String(raw || '').trim()).toLowerCase();
+    if (isIP(candidate)) return candidate;
+  }
+  return '';
+};
+
+const getLanAttemptKey = req => {
+  const remoteAddress = normalizeIp(req.socket?.remoteAddress);
+  // 仅当请求来自本机反代/Tunnel（回环 socket 但非回环 Host）时采信反代写入的客户端 IP；
+  // 直连局域网请求不能信任可伪造的转发头，避免绕过失败计数锁定。
+  if (isLoopbackIp(remoteAddress) && !isLoopbackHost(req.headers?.host)) {
+    const forwarded = getForwardedLanClientIp(req);
+    if (forwarded) return forwarded;
+  }
+  return remoteAddress || req.headers?.['user-agent'] || 'lan-device';
+};
 
 /** 局域网解锁：本机回环直接放行；远端按配置文件实时密码校验，签发 30 天会话 Cookie。 */
 export const handleLanUnlock = async (req, res, { secret, configFile = LAN_CONFIG_FILE } = {}) => {
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
-  if (isLoopbackIp(req.socket.remoteAddress)) return sendJson(res, 200, { success: true, authorized: true });
+  if (isLoopbackRequest(req)) return sendJson(res, 200, { success: true, authorized: true });
   const configuredPin = await readLanPin(configFile);
   if (!configuredPin || !secret || secret.length < 16) {
     return sendJson(res, 503, { error: '局域网访问密码尚未正确配置，请重新启动电脑端服务' });
@@ -5137,7 +5165,7 @@ const serveDistFile = async (req, res, url) => {
       const otherBridge = isBaiBai ? stChatu8Bridge : stBaiBaiBridge;
       const prefix = isBaiBai ? '/api/integrations/st-baibai' : '/api/integrations/st-chatu8';
       const bridgeLabel = isBaiBai ? '柏宝绘' : 'st-chatu8';
-      const isLocalRequest = isLoopbackIp(req.socket.remoteAddress);
+      const isLocalRequest = isLoopbackRequest(req);
       const historyImageId = isBaiBai ? stBaiBaiHistoryImageId(url.pathname) : stChatu8HistoryImageId(url.pathname);
       if (req.method === 'OPTIONS') {
         if (!isLocalRequest || !isLoopbackOrigin(req.headers.origin)) return sendJson(res, 403, { error: 'Forbidden' });

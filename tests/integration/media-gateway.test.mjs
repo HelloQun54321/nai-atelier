@@ -245,6 +245,7 @@ import {
   getValidatedSource,
   handleLanPinUpdate,
   handleLanUnlock,
+  handleTaggerRemoteAccess,
   isPixivConnectionMutationAllowed,
   normalizeCloudQueuePreferences,
   normalizeCloudQueueServiceUrl,
@@ -1767,10 +1768,14 @@ test('media gateway allows i.pximg.net sources only through the local whitelist'
 });
 
 test('Pixiv connection credentials can only be changed from loopback', () => {
-  assert.equal(isPixivConnectionMutationAllowed({ socket: { remoteAddress: '127.0.0.1' } }), true);
-  assert.equal(isPixivConnectionMutationAllowed({ socket: { remoteAddress: '::ffff:127.0.0.1' } }), true);
-  assert.equal(isPixivConnectionMutationAllowed({ socket: { remoteAddress: '192.168.1.50' } }), false);
-  assert.equal(isPixivConnectionMutationAllowed({ socket: { remoteAddress: '10.0.0.8' } }), false);
+  assert.equal(isPixivConnectionMutationAllowed({ socket: { remoteAddress: '127.0.0.1' }, headers: { host: '127.0.0.1:3000' } }), true);
+  assert.equal(isPixivConnectionMutationAllowed({ socket: { remoteAddress: '::ffff:127.0.0.1' }, headers: { host: 'localhost:3000' } }), true);
+  assert.equal(isPixivConnectionMutationAllowed({ socket: { remoteAddress: '127.0.0.1' }, headers: { host: '[::1]:3000' } }), true);
+  assert.equal(isPixivConnectionMutationAllowed({ socket: { remoteAddress: '127.0.0.1' }, headers: { host: 'tunnel.example.com' } }), false);
+  assert.equal(isPixivConnectionMutationAllowed({ socket: { remoteAddress: '127.0.0.1' } }), false);
+  assert.equal(isPixivConnectionMutationAllowed({ socket: { remoteAddress: '127.0.0.1' }, headers: { host: 'localhost:3000@evil.com' } }), false);
+  assert.equal(isPixivConnectionMutationAllowed({ socket: { remoteAddress: '192.168.1.50' }, headers: { host: 'localhost:3000' } }), false);
+  assert.equal(isPixivConnectionMutationAllowed({ socket: { remoteAddress: '10.0.0.8' }, headers: { host: '127.0.0.1:3000' } }), false);
 });
 
 test('requestRemoteBuffer sends the Pixiv Referer for i.pximg.net and keeps it across redirects', async () => {
@@ -2125,12 +2130,17 @@ test('图像编辑费用：免费档依据实际尺寸、账号与额度，普�
 });
 // ---- 局域网密码：网关实时读取配置文件，改密后立即生效 ----
 
-const lanTestReq = ({ method = 'POST', body = {}, remoteAddress = '192.168.1.50', cookie = '' }) => {
+const lanTestReq = ({ method = 'POST', body = {}, remoteAddress = '192.168.1.50', cookie = '', host = '127.0.0.1:3000', headers = {} }) => {
   const chunks = [Buffer.from(JSON.stringify(body))];
   return {
     method,
     socket: { remoteAddress },
-    headers: { cookie, 'user-agent': 'lan-pin-test' },
+    headers: {
+      ...(host === null ? {} : { host }),
+      cookie,
+      'user-agent': 'lan-pin-test',
+      ...headers,
+    },
     setTimeout: () => {},
     destroy: () => {},
     on: (event, handler) => {
@@ -2236,6 +2246,93 @@ test('局域网解锁：错误密码计数、连错 5 次锁定、正确密码�
     assert.equal(local.statusCode, 200);
     assert.equal(local.headers['Set-Cookie'], undefined);
     assert.equal(JSON.parse(local.body).authorized, true);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('局域网解锁 Host 校验：常见本机 Host 免密，缺失/畸形 Host 与外网反代不可免密', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'nai-lan-host-'));
+  try {
+    const file = join(dir, 'lan-access.json');
+    const secret = 'h'.repeat(32);
+    await writeFile(file, JSON.stringify({ pin: '0526', secret }));
+    for (const [host, remoteAddress] of [
+      ['127.0.0.1:3000', '127.0.0.1'],
+      ['localhost:3000', '127.0.0.1'],
+      ['[::1]:3000', '::1'],
+      ['LOCALHOST:3000', '127.0.0.1'],
+    ]) {
+      const res = lanTestRes();
+      await handleLanUnlock(lanTestReq({ body: { pin: 'x' }, remoteAddress, host }), res, { secret, configFile: file });
+      assert.equal(res.statusCode, 200, host);
+      assert.equal(res.headers['Set-Cookie'], undefined, host);
+      assert.equal(JSON.parse(res.body).authorized, true, host);
+    }
+    for (const [index, host] of [null, ''].entries()) {
+      const res = lanTestRes();
+      await handleLanUnlock(lanTestReq({ body: { pin: '0000' }, remoteAddress: `127.0.0.${2 + index}`, host }), res, { secret, configFile: file });
+      assert.equal(res.statusCode, 401, String(host));
+      assert.equal(JSON.parse(res.body).code, 'LAN_ACCESS_DENIED');
+    }
+    // 反代/Tunnel：回环 socket 但 Host 为外部域名，错 PIN 拒绝，对 PIN 正常签发 Cookie。
+    const wrong = lanTestRes();
+    await handleLanUnlock(lanTestReq({ body: { pin: '0000' }, remoteAddress: '127.0.0.1', host: 'tunnel.example.com' }), wrong, { secret, configFile: file });
+    assert.equal(wrong.statusCode, 401);
+    assert.equal(JSON.parse(wrong.body).code, 'LAN_ACCESS_DENIED');
+    const ok = lanTestRes();
+    await handleLanUnlock(lanTestReq({ body: { pin: '0526' }, remoteAddress: '127.0.0.1', host: 'tunnel.example.com' }), ok, { secret, configFile: file });
+    assert.equal(ok.statusCode, 200);
+    const setCookie = ok.headers['Set-Cookie'];
+    assert.match(setCookie, /^nai_lan_access=[^;]+; Max-Age=2592000; Path=\/; HttpOnly; SameSite=Strict$/);
+    const token = setCookie.slice('nai_lan_access='.length).split(';')[0];
+    const [expiresAt, nonce, signature] = token.split('.');
+    assert.match(expiresAt, /^\d+$/);
+    assert.equal(signature, createHmac('sha256', secret).update(`${expiresAt}.${nonce}`).digest('base64url'));
+    const malformedHosts = ['localhost.evil.com', 'localhost:3000@evil.com', '[::1]evil.com', '127.0.0.1:abc', '127.0.0.1:0', 'localhost:65536', 'localhost:3000:extra'];
+    for (const [index, host] of malformedHosts.entries()) {
+      const res = lanTestRes();
+      await handleLanUnlock(lanTestReq({ body: { pin: '0000' }, remoteAddress: `127.0.0.${40 + index}`, host }), res, { secret, configFile: file });
+      assert.equal(res.statusCode, 401, host);
+      assert.equal(JSON.parse(res.body).code, 'LAN_ACCESS_DENIED', host);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('反代回环请求：hasValidLanCookie/改密/Pixiv 修改均拒绝，限流按客户端 IP 隔离', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'nai-lan-proxy-'));
+  try {
+    const file = join(dir, 'lan-access.json');
+    const secret = 'q'.repeat(32);
+    await writeFile(file, JSON.stringify({ pin: '0526', secret }));
+    const proxied = { remoteAddress: '127.0.0.1', host: 'tunnel.example.com' };
+    const pinUpdate = lanTestRes();
+    await handleLanPinUpdate(lanTestReq({ method: 'PUT', body: { pin: '8888' }, ...proxied }), pinUpdate, { secret, configFile: file });
+    assert.equal(pinUpdate.statusCode, 401);
+    assert.equal(await readLanPin(file), '0526');
+    const taggerBlocked = lanTestRes();
+    await handleTaggerRemoteAccess(lanTestReq({ method: 'GET', ...proxied }), taggerBlocked, { secret, configFile: file });
+    assert.equal(taggerBlocked.statusCode, 401);
+    assert.equal(JSON.parse(taggerBlocked.body).code, 'LAN_ACCESS_REQUIRED');
+    const taggerLocal = lanTestRes();
+    await handleTaggerRemoteAccess(lanTestReq({ method: 'GET', remoteAddress: '127.0.0.1', host: '127.0.0.1:3000' }), taggerLocal, { secret, configFile: file });
+    assert.equal(taggerLocal.statusCode, 200);
+    assert.equal(isPixivConnectionMutationAllowed({ socket: { remoteAddress: '127.0.0.1' }, headers: { host: 'tunnel.example.com' } }), false);
+    const blockedClient = '203.0.113.10';
+    for (let index = 0; index < 5; index += 1) {
+      const res = lanTestRes();
+      await handleLanUnlock(lanTestReq({ body: { pin: '0000' }, ...proxied, headers: { 'x-real-ip': blockedClient } }), res, { secret, configFile: file });
+      assert.equal(res.statusCode, index < 4 ? 401 : 429);
+    }
+    const blockedAgain = lanTestRes();
+    await handleLanUnlock(lanTestReq({ body: { pin: '0526' }, ...proxied, headers: { 'x-real-ip': blockedClient } }), blockedAgain, { secret, configFile: file });
+    assert.equal(blockedAgain.statusCode, 429);
+    const other = lanTestRes();
+    await handleLanUnlock(lanTestReq({ body: { pin: '0526' }, ...proxied, headers: { 'x-real-ip': '203.0.113.11' } }), other, { secret, configFile: file });
+    assert.equal(other.statusCode, 200);
+    assert.match(other.headers['Set-Cookie'], /^nai_lan_access=/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

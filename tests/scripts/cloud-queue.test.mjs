@@ -25,7 +25,7 @@ const payload = action => ({ model: 'nai-diffusion-4-5-full', action: action ===
 const requestFor = (taskId, action = 'generate', body = payload(action)) => {
   const req = Readable.from([Buffer.from(JSON.stringify(body))]);
   req.method = 'POST';
-  req.headers = { authorization: 'Bearer test-key', 'x-nai-queue-task-id': taskId };
+  req.headers = { host: '127.0.0.1:3000', authorization: 'Bearer test-key', 'x-nai-queue-task-id': taskId };
   req.socket = { remoteAddress: '127.0.0.1' };
   req.setTimeout = () => {};
   return req;
@@ -730,7 +730,7 @@ test('同一 taskId 跨 Key 互不覆盖，取消只中止本 Key 的 controller
   const requestWithKey = key => {
     const req = Readable.from([Buffer.from(JSON.stringify(payload('generate')))]);
     req.method = 'POST';
-    req.headers = { authorization: `Bearer ${key}`, 'x-nai-queue-task-id': 'shared-id' };
+    req.headers = { host: '127.0.0.1:3000', authorization: `Bearer ${key}`, 'x-nai-queue-task-id': 'shared-id' };
     req.socket = { remoteAddress: '127.0.0.1' };
     req.setTimeout = () => {};
     return req;

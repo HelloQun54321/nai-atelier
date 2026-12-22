@@ -172,7 +172,7 @@ class Output extends Writable {
 }
 const payloadRequest = body => {
   const req = Readable.from([Buffer.from(JSON.stringify(body))]);
-  req.method = 'POST'; req.headers = { authorization }; req.socket = { remoteAddress: '127.0.0.1' }; req.setTimeout = () => {}; return req;
+  req.method = 'POST'; req.headers = { host: '127.0.0.1:3000', authorization }; req.socket = { remoteAddress: '127.0.0.1' }; req.setTimeout = () => {}; return req;
 };
 const encodeRequest = () => payloadRequest({ informationExtracted: 1 });
 test('Vibe 新编码和已付费恢复保护资产，恢复只补保存、不再次请求编码', async t => {

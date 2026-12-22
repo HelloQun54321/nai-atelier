@@ -1,4 +1,5 @@
 ## 2026-12-22
+- v1.289.100 修复通过 Cloudflare Tunnel 等本机反向代理访问时局域网密码认证失效并统一加固回环鉴权（合并 PR #49 by @zhenyumi；`scripts/media-gateway.mjs`、`tests/integration/media-gateway.test.mjs` 等）：`handleLanUnlock`、`hasValidLanCookie`、`isPixivConnectionMutationAllowed` 与本地 SillyTavern 桥接接口统一校验回环 IP + 严格解析的回环 Host，避免反代流量被误判为本机直连而跳过 Cookie 签发或绕过受保护接口；同步修复缺失 Host 转发回退并按反代客户端 IP 隔离密码错误限流计数。
 - v1.289.99 重构漫画「新建作品 / 作品规格」、工作台右上角实时版式设置与「漫画书架」界面（`services/comic/comicBookshelf.ts`、`components/comic/ComicBookSpecModal.tsx`、`ComicSettingsPopover.tsx`、`ComicToolbar.tsx`、`ComicStudio.tsx`、`ComicBookshelfModal.tsx`、`locales/messages.json`、`tests/services/comicStudioCore.test.ts`、`tests/components/ComicBookSpecModal.test.tsx`、`tests/components/ComicBookshelfModal.test.tsx`、`tests/components/ComicStudio.test.tsx`）：
   - **极简新建与按画幅匹配默认值**：新建漫画作品弹窗移除盲调版式滑块，仅保留作品名、画幅（撑满两列对齐的宽高输入）、等宽两列创作/色彩模式、初始画风与一行实时默认版式摘要；按 4 种画幅自动套用默认边距、格距、框线与读写方向（同步修复方形画幅 `square-page` ID 错配导致的默认方向失效）。编辑态「作品规格」修齐 2 列滑块、描边联动开关、展开隐藏重复摘要与底栏分割线。
   - **工作台右上角现有设置接管实时版式**：复用顶栏右上角现有 `Settings2` 按钮升级为无遮罩「画布与版式设置」浮层，上区提供实时驱动当前画布与作品规格的页边距、格间距、阅读方向（含同步重排格号）、默认气泡文字、默认框线及「纸张画幅与作品名…」入口，下区保留原有 5 项画布辅助开关。

@@ -168,7 +168,7 @@ const request = (method = 'POST', token = '', key = 'synthetic-key', ip = '127.0
   const req = Readable.from([Buffer.from(JSON.stringify({ model: 'nai-diffusion-4-5-full', action: 'generate', parameters: {} }))]);
   req.setTimeout = () => {};
   req.method = method; req.socket = { remoteAddress: ip };
-  req.headers = { authorization: key ? 'Bearer ' + key : '', 'x-nai-generation-task': token };
+  req.headers = { host: '127.0.0.1:3000', authorization: key ? 'Bearer ' + key : '', 'x-nai-generation-task': token };
   return req;
 };
 const runTask = async (tasks, method, token, key, ip, completed) => {

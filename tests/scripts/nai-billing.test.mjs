@@ -22,7 +22,7 @@ class Output extends Writable {
 }
 const request = (key = 'handler-key', body = payload(), maximum) => {
   const req = Readable.from([Buffer.from(JSON.stringify(body))]);
-  req.method = 'POST'; req.headers = { authorization: `Bearer ${key}`, ...(maximum !== undefined ? { 'x-nai-anlas-max-cost': String(maximum) } : {}) };
+  req.method = 'POST'; req.headers = { host: '127.0.0.1:3000', authorization: `Bearer ${key}`, ...(maximum !== undefined ? { 'x-nai-anlas-max-cost': String(maximum) } : {}) };
   req.socket = { remoteAddress: '127.0.0.1' }; req.setTimeout = () => {};
   return req;
 };
