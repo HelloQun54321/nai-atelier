@@ -458,9 +458,13 @@ const parseCookies = header => Object.fromEntries(String(header || '').split(';'
   return index < 0 ? ['', ''] : [part.slice(0, index).trim(), part.slice(index + 1).trim()];
 }).filter(([key]) => key));
 
+// 仅本进程构造的内部虚拟请求携带该私有 Symbol；外部 HTTP 请求无法伪造。
+const INTERNAL_WORKER_REQUEST = Symbol('internalWorkerRequest');
+
 const getForwardHost = req => {
-  // 缺失 Host 时不能伪装成回环 localhost，否则 Worker 会按 URL hostname 误判为本机请求。
-  const requestedHost = req.headers?.host || 'invalid.local';
+  // 仅内部虚拟请求在缺失 Host 时允许回退回环默认值；真实外部请求缺失 Host 仍回退非回环值，
+  // 否则 Worker 会按 URL hostname 误判为本机请求。
+  const requestedHost = req.headers?.host || (req?.[INTERNAL_WORKER_REQUEST] ? 'localhost:3000' : 'invalid.local');
   if (isLoopbackIp(req.socket.remoteAddress) || !isLoopbackHost(requestedHost)) return requestedHost;
   const localAddress = normalizeIp(req.socket.localAddress) || '0.0.0.0';
   const port = requestedHost.match(/:(\d+)$/)?.[1] || '3000';
@@ -2592,7 +2596,8 @@ export const generateWithVibeCacheRetry = (
 }, requestGeneration);
 
 const internalWorkerRequest = {
-  headers: {},
+  [INTERNAL_WORKER_REQUEST]: true,
+  headers: { host: 'localhost:3000' },
   socket: { remoteAddress: '127.0.0.1', localAddress: '127.0.0.1' },
 };
 
@@ -4776,7 +4781,7 @@ const serveDistFile = async (req, res, url) => {
       if (fresh) {
         setStage?.('checking_quota');
         try {
-          const gatewayUrl = await readNaiGatewayUrl({ ...internalWorkerRequest, headers: { authorization } }, workerPort);
+          const gatewayUrl = await readNaiGatewayUrl({ ...internalWorkerRequest, headers: { ...internalWorkerRequest.headers, authorization } }, workerPort);
           // 单 Key 批内核实费用只依赖 /user/subscription，不阻塞等待 /api/me/quota，复用已有配额缓存。
           const result = await probeNovelAiSubscription(authorization, {
             gatewayUrl,

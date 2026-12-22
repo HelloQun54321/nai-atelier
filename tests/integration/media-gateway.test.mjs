@@ -189,6 +189,7 @@ test('Danbooru 网关复用已授权响应，缓存命中仍必须鉴权，非 J
   await handleDanbooruRemoteRequest(req, res, url, 'synthetic-secret', remote, cache); assert.equal(status, 200); assert.equal(calls, 2);
 });
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { createServer } from 'node:http';
 import test, { after } from 'node:test';
 import { createHmac } from 'node:crypto';
@@ -196,6 +197,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import {
   VibeEncodingMemoryCache,
   buildCachedPreciseReferences,
@@ -2336,6 +2338,156 @@ test('反代回环请求：hasValidLanCookie/改密/Pixiv 修改均拒绝，限�
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+const gatewayHostProbeScript = String.raw`import { createServer, request as httpRequest } from 'node:http';
+import { connect } from 'node:net';
+import { writeFile } from 'node:fs/promises';
+
+const resultPath = process.env.NAI_PROBE_RESULT;
+const errors = [];
+console.error = (...args) => { errors.push(args.map(value => value instanceof Error ? value.message : String(value)).join(' ')); };
+
+const LOOPBACK_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i;
+const requests = [];
+let chatu8Preferences = false;
+let baibaiPreferences = false;
+let resolvePreferences;
+const preferencesReady = new Promise(resolve => { resolvePreferences = resolve; });
+
+const server = createServer((req, res) => {
+  const host = String(req.headers.host || '');
+  const validHost = LOOPBACK_HOST.test(host);
+  const status = validHost ? 200 : 401;
+  requests.push({ url: String(req.url || ''), host, validHost, status });
+  res.setHeader('content-type', 'application/json; charset=utf-8');
+  if (!validHost) {
+    res.statusCode = 401;
+    res.end(JSON.stringify({ error: '需要局域网访问密码', code: 'LAN_ACCESS_REQUIRED' }));
+    return;
+  }
+  if (req.url === '/api/st-chatu8/preferences' || req.url === '/api/st-baibai/preferences') {
+    res.end(JSON.stringify({ enabled: false }));
+    if (req.url === '/api/st-chatu8/preferences') chatu8Preferences = true;
+    else baibaiPreferences = true;
+    if (chatu8Preferences && baibaiPreferences) resolvePreferences();
+    return;
+  }
+  if (req.url === '/api/lan/status') {
+    res.end(JSON.stringify({ required: false, authorized: true }));
+    return;
+  }
+  res.end('{}');
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const workerPort = server.address().port;
+
+const result = { requests, errors, external: [] };
+let gateway;
+try {
+  const gatewayModule = await import(process.env.NAI_GATEWAY_MODULE);
+  gateway = await gatewayModule.createMediaGateway({ port: 0, workerPort });
+  await Promise.race([
+    preferencesReady,
+    new Promise(resolve => setTimeout(resolve, 5000)),
+  ]);
+  await new Promise(resolve => setTimeout(resolve, 120));
+  const gatewayPort = gateway.address().port;
+  const requestStatus = options => new Promise((resolve, reject) => {
+    const req = httpRequest(options, res => {
+      res.resume();
+      res.on('end', () => resolve(res.statusCode));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  const rawGetWithoutHost = path => new Promise((resolve, reject) => {
+    const socket = connect({ host: '127.0.0.1', port: gatewayPort }, () => {
+      socket.write('GET ' + path + ' HTTP/1.0\r\n\r\n');
+    });
+    let buffer = '';
+    const timer = setTimeout(() => { socket.destroy(); reject(new Error('missing-host probe timeout')); }, 3000);
+    socket.on('data', chunk => {
+      buffer += chunk.toString('utf8');
+      const match = buffer.match(/^HTTP\/1\.[01] (\d{3})/);
+      if (match) {
+        clearTimeout(timer);
+        socket.destroy();
+        resolve(Number(match[1]));
+      }
+    });
+    socket.on('error', error => { clearTimeout(timer); reject(error); });
+  });
+  const beforeExternal = requests.length;
+  result.startup = requests.slice(0, beforeExternal);
+  const missingHostStatus = await rawGetWithoutHost('/api/lan/status');
+  const nonLoopbackStatus = await requestStatus({
+    host: '127.0.0.1', port: gatewayPort, path: '/api/lan/status', method: 'GET',
+    headers: { host: 'tunnel.example.com' },
+  });
+  await new Promise(resolve => setTimeout(resolve, 80));
+  result.external = requests.slice(beforeExternal);
+  result.externalStatus = { missingHostStatus, nonLoopbackStatus };
+  result.bridgeErrors = errors.filter(line => line.includes('历史同步失败') || line.includes('需要局域网访问密码') || line.includes('st-chatu8 bridge') || line.includes('st-baibai bridge'));
+} catch (error) {
+  result.fatal = error && error.stack ? error.stack : String(error);
+} finally {
+  await writeFile(resultPath, JSON.stringify(result));
+  try { gateway?.close?.(); } catch {}
+  try { server.close(); } catch {}
+  process.exit(result.fatal ? 1 : 0);
+}
+`;
+
+test('内部虚拟请求保持回环 Host，外部缺失或非回环 Host 不降级为 localhost', async t => {
+  const root = createWorkspace('gateway-internal-host-');
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 }));
+  const tavernRoot = join(root, 'tavern');
+  const userDir = join(tavernRoot, 'data', 'default-user');
+  await mkdir(userDir, { recursive: true });
+  await writeFile(join(userDir, 'settings.json'), '{}');
+  const localData = join(root, 'local-data');
+  await mkdir(localData, { recursive: true });
+  const bridgeState = JSON.stringify({ version: 1, sillyTavernRoot: tavernRoot });
+  await writeFile(join(localData, 'st-chatu8-bridge.json'), bridgeState);
+  await writeFile(join(localData, 'st-baibai-bridge.json'), bridgeState);
+  const probePath = join(root, 'host-probe.mjs');
+  const resultPath = join(root, 'host-probe-result.json');
+  await writeFile(probePath, gatewayHostProbeScript);
+  const env = {
+    ...process.env,
+    APPDATA: join(root, 'empty-appdata'),
+    NAI_GATEWAY_MODULE: new URL('../../scripts/media-gateway.mjs', import.meta.url).href,
+    NAI_PROBE_RESULT: resultPath,
+  };
+  for (const key of ['SILLY_TAVERN_ROOT', 'TAURI_TAVERN_ROOT', 'NAI_STORAGE_RUNTIME_ROOT', 'NAI_APP_ROOT', 'NAI_PACKAGED', 'NAI_RESOURCE_ROOT', 'NAI_TAG_DATA_DIR']) delete env[key];
+  let failure;
+  try {
+    await promisify(execFile)(process.execPath, [probePath], { cwd: root, env, timeout: 20_000, maxBuffer: 1024 * 1024, windowsHide: true });
+  } catch (error) {
+    failure = error;
+  }
+  const result = JSON.parse(await readFile(resultPath, 'utf8').catch(() => '{}'));
+  assert.equal(failure, undefined, `探测子进程失败: ${result.fatal || failure?.message || ''}\n${failure?.stderr || ''}`);
+  assert.equal(result.fatal, undefined);
+
+  const startup = result.startup || [];
+  const chatu8Preferences = startup.filter(entry => entry.url === '/api/st-chatu8/preferences');
+  const baibaiPreferences = startup.filter(entry => entry.url === '/api/st-baibai/preferences');
+  assert.equal(chatu8Preferences.length, 1, `st-chatu8 桥接启动同步应发出 preferences 请求: ${JSON.stringify(startup)}`);
+  assert.equal(baibaiPreferences.length, 1, `st-baibai 桥接启动同步应发出 preferences 请求: ${JSON.stringify(startup)}`);
+  for (const entry of startup) {
+    assert.equal(entry.validHost, true, `内部启动请求必须携带回环 Host: ${JSON.stringify(entry)}`);
+    assert.equal(entry.status, 200, JSON.stringify(entry));
+  }
+  assert.deepEqual(result.bridgeErrors || [], []);
+
+  const external = result.external || [];
+  assert.equal(result.externalStatus?.missingHostStatus, 401);
+  assert.equal(result.externalStatus?.nonLoopbackStatus, 401);
+  assert.ok(external.some(entry => entry.url === '/api/lan/status' && entry.host === 'invalid.local'), `外部缺失 Host 必须严格回退 invalid.local: ${JSON.stringify(external)}`);
+  assert.ok(external.some(entry => entry.url === '/api/lan/status' && entry.host === 'tunnel.example.com'), `外部非回环 Host 必须原样保留: ${JSON.stringify(external)}`);
+  assert.equal(external.some(entry => /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(entry.host)), false, `外部请求不得降级为回环 Host: ${JSON.stringify(external)}`);
 });
 
 test('局域网改密：未授权拒绝、改后旧密码立即失效且 secret 保留', async () => {

@@ -1,4 +1,5 @@
 ## 2026-12-22
+- v1.289.105 修复本地网关启动时 `st-chatu8` / `st-baibai` 桥接历史同步误报「需要局域网访问密码」的回归（`scripts/media-gateway.mjs`、`tests/integration/media-gateway.test.mjs`）：为本进程构造的 `internalWorkerRequest` 增加模块私有 `Symbol` 标识与显式回环 `Host: localhost:3000`（并修复 `readNaiGatewayUrl` 内部展开覆盖请求头），在严格保持 PR #49 对外部缺失/非回环 `Host` 拦截（仍回退 `invalid.local`）的前提下恢复内部桥接直连本地 Worker 放行，并补齐端到端回归测试。
 - v1.289.104 校准漫画顶栏画布工具条与漫画页共轴居中，并将「创作模式」收归「画风 → 生图规格」（`components/comic/ComicToolbar.tsx`、`ComicInspector.tsx`、`ComicInspectorStyleTab.tsx`、`ComicInspectorShared.tsx`、`ComicStudio.tsx`、`tests/components/ComicStudio.test.tsx`、`tests/components/ComicInspectorStyleTab.test.tsx`）：
   - **画布中轴共轴与防撞夹紧**：顶栏中区工具条改为按画布容器（`canvasWrapRef`）真实中心轴实时计算 `translateX` 对齐，随左页条开合、右栏开合与拖拽调宽即时跟手，并按左右剩余空隙夹紧，宽屏与漫画纸张严格共轴、窄桌面不压左右按钮。
   - **消除右栏顶部双层胶囊**：移除右栏顶部的独立模式切换栏，恢复单层「画风 / 分镜 / 嵌字」步骤栏；将「创作模式（逐格 / AI 整页）」归入「画风 → 生图规格」首项，画风页内切换模式留在当前页签不再强跳「分镜」，并在底栏规格摘要同步回显模式（如 `逐格 · V5 High · 全彩`）。
