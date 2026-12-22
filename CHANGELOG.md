@@ -1,4 +1,8 @@
 ## 2026-12-22
+- v1.289.98 优化共用「选择风格串」弹窗与风格串选择字段视觉（`components/StyleChainPickerDialog.tsx`、`tests/components/StyleChainPickerDialog.test.tsx`）：
+  - **弹窗默认收起文件夹栏**：打开「选择风格串」弹窗时桌面端与手机端均默认收起左侧文件夹侧栏，点击左上角文件夹按钮按需展开，为瀑布流留出更多展示空间。
+  - **待实测改为小眼睛徽章**：弹窗紧凑卡片上的「待实测」标签改为仅显示 `EyeOff` 图标的琥珀色圆角胶囊（悬停保留「待实测」提示），消除窄卡文字折行并与 `V5 Full` 模型胶囊等高同行。
+  - **风格串大缩略图对齐参考卡片**：`StyleChainPickerField` 已选状态升级为 `h-12 w-9` 竖向缩略图（与「精准参考」卡片尺寸比例统一）并附克制的模型短标签，未选状态保持紧凑单行。
 - v1.289.97 去掉漫画画风页 V5 模型档位 `High (23步)` 中的固定步数后缀（`components/comic/ComicInspectorShared.tsx`、`tests/components/ComicInspectorStyleTab.test.tsx`）：High 档步数可在高级生图参数中自由调节，改为简洁的 `High`，仅实际锁定 14 步的 `Medium (14步)` 保留步数提示。
 - v1.289.96 为命令行启动台新增自定义主题实时切换快捷键并解除 Windows Terminal 配色覆盖（`scripts/launcher-tui.mjs`、`scripts/launcher-shell.mjs`、`scripts/local-server.mjs`、`tests/scripts/launcher-tui.test.mjs`）：
   - **解除标签页强覆色**：移除 WT fragment 中硬写的 `colorScheme: "NAI Atelier Obsidian"` 与 `tabColor: "#101724"`，让 `NAI Atelier` 标签页自然继承用户自己的 Windows Terminal 主题。

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Folder, Heart, Image as ImageIcon, Layers, LoaderCircle, Shuffle, Sparkles, Tag, User, X } from 'lucide-react';
+import { Check, EyeOff, Folder, Heart, Image as ImageIcon, Layers, LoaderCircle, Shuffle, Sparkles, Tag, User, X } from 'lucide-react';
 import type { PromptChain } from '../types';
 import { t, useLanguage } from '../services/i18n';
 import { getCustomChainTags } from '../services/chainTags';
@@ -8,7 +8,7 @@ import { useChainFolders } from '../services/useChainFolders';
 import { chainReferenceSummary } from '../services/chainReferenceBadges';
 import { collectionSnapshot, ensureCollection, readLegacyFavoriteIds, subscribeCollection } from '../services/collectionFavorites';
 import { getDirectoryDescendantIds } from '../services/directoryTree.mjs';
-import { DEFAULT_NAI_MODEL, getSelectableNaiModels } from '../services/naiModels';
+import { DEFAULT_NAI_MODEL, getNaiModelDisplayLabel, getSelectableNaiModels } from '../services/naiModels';
 import { useNaiRuntime } from '../services/naiRuntime';
 import { useGalleryFrostedCaption } from '../services/appearancePreferences';
 import { mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
@@ -107,9 +107,7 @@ const StyleChainPickerDialogContent: React.FC<StyleChainPickerDialogProps> = ({
   const scrollRef = useRef<HTMLDivElement>(null);
   const loadSentinelRef = useRef<HTMLDivElement>(null);
 
-  const [foldersExpanded, setFoldersExpanded] = useState(() => (
-    typeof window !== 'undefined' && window.innerWidth >= 768
-  ));
+  const [foldersExpanded, setFoldersExpanded] = useState(false);
   const [query, setQuery] = useState('');
   const [selectedFolder, setSelectedFolder] = useState<string>('*');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
@@ -488,11 +486,16 @@ const StyleChainPickerDialogContent: React.FC<StyleChainPickerDialogProps> = ({
             {(meta?.untested || (meta && (meta.characterRefs > 0 || meta.vibes > 0)) || isCurrent) && (
               <div className="mb-0.5 flex w-fit max-w-full items-center gap-1">
                 {meta?.untested && (
-                  <span className="gallery-chain-status flex items-center gap-1 rounded-full bg-amber-100 px-1.5 py-px text-micro font-medium text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
-                    {t('待实测')}
+                  <span
+                    role="img"
+                    title={t('待实测')}
+                    aria-label={t('待实测')}
+                    className="gallery-chain-status inline-flex h-5 w-5 shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-amber-200/80 bg-amber-100 text-amber-700 dark:border-amber-500/30 dark:bg-amber-950/50 dark:text-amber-300"
+                  >
+                    <EyeOff aria-hidden="true" className="h-3 w-3 shrink-0" />
                   </span>
                 )}
-                {meta?.model && <GalleryModelBadge model={meta.model} />}
+                {meta?.model && <GalleryModelBadge model={meta.model} className="whitespace-nowrap shrink-0" />}
                 {isCurrent && (
                   <span className="rounded-full bg-indigo-100 px-1.5 py-px text-micro font-medium text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200">
                     {t('当前')}
@@ -787,29 +790,49 @@ export const StyleChainPickerField: React.FC<{
   const [open, setOpen] = useState(false);
   return (
     <>
-      <div className={`flex min-w-0 items-center rounded-xl border border-gray-200 bg-white transition hover:border-indigo-300 dark:border-gray-700 dark:bg-gray-950 dark:hover:border-indigo-500 ${className}`}>
+      <div className={`flex min-w-0 items-start rounded-xl border border-gray-200 bg-white transition hover:border-indigo-300 dark:border-gray-700 dark:bg-gray-950 dark:hover:border-indigo-500 ${className}`}>
         <button
           type="button"
           disabled={disabled}
           aria-haspopup="dialog"
           aria-label={t(title)}
           onClick={() => setOpen(true)}
-          className="mobile-touch flex min-h-9 min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5 text-left text-xs text-gray-800 disabled:opacity-50 dark:text-gray-100"
+          className={`mobile-touch flex min-h-9 min-w-0 flex-1 items-center gap-2.5 px-2.5 text-left text-xs text-gray-800 disabled:opacity-50 dark:text-gray-100 ${selectedChain ? 'py-2' : 'py-1.5'}`}
         >
-          {selectedChain?.previewImage ? (
-            <SmartImage
-              src={selectedChain.previewImage}
-              alt=""
-              thumbnailVariant="thumb-480"
-              className="h-6 w-6 rounded object-cover"
-              containerClassName="h-6 w-6 shrink-0 overflow-hidden rounded"
-            />
+          {selectedChain ? (
+            selectedChain.previewImage ? (
+              <SmartImage
+                src={selectedChain.previewImage}
+                alt=""
+                thumbnailVariant="thumb-480"
+                className="h-full w-full object-cover"
+                containerClassName="h-12 w-9 shrink-0 overflow-hidden rounded-md border border-gray-200/90 bg-gray-100 dark:border-gray-700 dark:bg-gray-900"
+              />
+            ) : (
+              <span
+                className="flex h-12 w-9 shrink-0 items-center justify-center rounded-md border border-gray-200/90 bg-gray-100 text-gray-400 dark:border-gray-700 dark:bg-gray-900"
+                aria-hidden="true"
+              >
+                <Layers className="h-4 w-4 shrink-0" />
+              </span>
+            )
           ) : (
             <Layers className="h-4 w-4 shrink-0 text-gray-400" aria-hidden="true" />
           )}
-          <span className={`min-w-0 flex-1 truncate ${selectedChain ? 'font-medium' : 'text-gray-400 dark:text-gray-500'}`}>
-            {selectedChain ? selectedChain.name : t(placeholder)}
-          </span>
+          {selectedChain ? (
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-xs font-medium text-gray-800 dark:text-gray-100" title={selectedChain.name}>
+                {selectedChain.name}
+              </span>
+              {selectedChain.params?.model?.trim() && (
+                <span className="mt-0.5 block truncate text-micro text-gray-400 dark:text-gray-500">
+                  {getNaiModelDisplayLabel(selectedChain.params.model)}
+                </span>
+              )}
+            </span>
+          ) : (
+            <span className="min-w-0 flex-1 truncate text-gray-400 dark:text-gray-500">{t(placeholder)}</span>
+          )}
         </button>
         {selectedChain && onClear && (
           <button
@@ -818,7 +841,7 @@ export const StyleChainPickerField: React.FC<{
             aria-label={t('清除所选风格串')}
             title={t('清除')}
             onClick={onClear}
-            className="mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+            className="mr-1 mt-1.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
