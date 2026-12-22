@@ -78,11 +78,11 @@ import {
 import {
   carvePanelsForActivePolygon,
   carvePanelsForNewRect,
+  evaluateSegmentSliceAcrossPanels,
   preservePanelImageAfterSplit,
   rescaleNormalizedPointsOnCanvasResize,
-  sliceAnyPolygonByLine,
-  splitNormalizedPolygonAlongPath,
   type CarveRectBounds,
+  type SegmentPanelCutHit,
 } from '../../services/comic/comicSnapping';
 import {
   deleteCustomComicTemplate,
@@ -230,6 +230,29 @@ const roundGuideRect = (pts: ComicPoint[]) => {
     height: roundCoord6(b.height),
     points: pts.map(pt => ({ x: roundCoord6(pt.x), y: roundCoord6(pt.y) })),
   };
+};
+
+const guidePointsDiffer = (
+  prevPoints: readonly ComicPoint[] | undefined,
+  nextPoints: readonly ComicPoint[] | undefined,
+): boolean => {
+  if (!nextPoints || nextPoints.length < 3) return false;
+  if (!prevPoints || prevPoints.length !== nextPoints.length) return true;
+  return nextPoints.some((pt, idx) => (
+    Math.abs(pt.x - prevPoints[idx].x) > 1e-9 || Math.abs(pt.y - prevPoints[idx].y) > 1e-9
+  ));
+};
+
+/** 新 points 与旧 points 不同时，旧格曾被裁切让位的出血标记已失效，返回清除后的旧格副本。 */
+const withoutStaleBleedCarved = (
+  prev: ComicAiGuidePanel | undefined,
+  pointsChanged: boolean,
+): Partial<ComicAiGuidePanel> => {
+  if (!prev) return {};
+  if (!pointsChanged) return prev;
+  const next = { ...prev };
+  delete next.bleedCarved;
+  return next;
 };
 
 const hasSameDraftPanelGeometry = (a: ComicPageDraft, b: ComicPageDraft): boolean => {
@@ -391,14 +414,17 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const novelaiSubscription = useNovelaiUsage();
 
   const [draft, setDraft] = useState<ComicPageDraft>(() => loadComicDraft());
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const syncActiveDraftTitle = useCallback((pages: ComicPageDraft[]) => {
-    setDraft(current => {
-      const matched = pages.find(page => page.id === current.id);
-      if (!matched || matched.title === current.title) return current;
-      // 仅把仍是默认「第 N 页」的标题同步为页序结果，不改写用户自定义标题
-      if (!isDefaultComicPageTitle(current.title)) return current;
-      return { ...current, title: matched.title };
-    });
+    const current = draftRef.current;
+    const matched = pages.find(page => page.id === current.id);
+    if (!matched || matched.title === current.title) return;
+    // 仅把仍是默认「第 N 页」的标题同步为页序结果，不改写用户自定义标题
+    if (!isDefaultComicPageTitle(current.title)) return;
+    const next = { ...current, title: matched.title };
+    draftRef.current = next;
+    setDraft(next);
   }, []);
   const [books, setBooks] = useState<ComicBook[]>(() => {
     const cached = readLocalBookshelfCache();
@@ -436,8 +462,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   booksRef.current = books;
   const activeBookIdRef = useRef(activeBookId);
   activeBookIdRef.current = activeBookId;
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
+  const undoStackRef = useRef<ComicPageDraft[]>([]);
+  const redoStackRef = useRef<ComicPageDraft[]>([]);
   const dragBaselineDraftRef = useRef<ComicPageDraft | null>(null);
   useEffect(() => {
     // 仅挂载时校正本地草稿遗留的默认页码标题；后续页操作与加载流程各自同步
@@ -583,6 +609,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       skipNextAutosaveRef.current = true;
       setActiveBookId(targetBook.id);
       if (targetPage) {
+        draftRef.current = targetPage;
         setDraft(targetPage);
         setSelection(null);
       }
@@ -673,6 +700,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             skipNextAutosaveRef.current = true;
             const nextPage = latestBook.pages.find(p => p.id === draftRef.current.id) || latestBook.pages[0];
             if (nextPage) {
+              draftRef.current = nextPage;
               setDraft(nextPage);
               saveComicDraft(nextPage);
               writeActiveBookPointer(latestBook.id, nextPage.id);
@@ -705,6 +733,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
               syncedRevisionRef.current = typeof fallbackBook.revision === 'number' ? fallbackBook.revision : undefined;
               skipNextAutosaveRef.current = true;
               setActiveBookId(fallbackBook.id);
+              draftRef.current = fallbackPage;
               setDraft(fallbackPage);
               writeActiveBookPointer(fallbackBook.id, fallbackPage.id);
             }
@@ -868,16 +897,20 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     dirtyBeforeServerLoadRef.current = true;
     hasUnsavedEditsRef.current = true;
     editSequenceRef.current += 1;
-    setDraft(current => {
-      const rawNext = updater(current);
-      if (rawNext === current) return current;
-      const next = syncComicLayerStack(rawNext);
-      if (commit) {
-        setUndoStack(stack => [...stack.slice(-(MAX_UNDO_STACK - 1)), current]);
-        setRedoStack([]);
-      }
-      return next;
-    });
+    const current = draftRef.current;
+    const rawNext = updater(current);
+    if (rawNext === current) return;
+    const next = syncComicLayerStack(rawNext);
+    // 同步最新草稿：同一手势内连续 applyDraftChange 后立刻读 draftRef 不会滞后
+    draftRef.current = next;
+    if (commit) {
+      const nextUndo = [...undoStackRef.current.slice(-(MAX_UNDO_STACK - 1)), current];
+      undoStackRef.current = nextUndo;
+      redoStackRef.current = [];
+      setUndoStack(nextUndo);
+      setRedoStack([]);
+    }
+    setDraft(next);
   }, []);
 
   // 拖拽前基线 → 松手后最终草稿原子提交为单条撤销记录，副作用与 applyDraftChange 对齐
@@ -892,9 +925,12 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     dirtyBeforeServerLoadRef.current = true;
     hasUnsavedEditsRef.current = true;
     editSequenceRef.current += 1;
-    setUndoStack(stack => [...stack.slice(-(MAX_UNDO_STACK - 1)), baseline]);
-    setRedoStack([]);
+    const nextUndo = [...undoStackRef.current.slice(-(MAX_UNDO_STACK - 1)), baseline];
+    undoStackRef.current = nextUndo;
+    redoStackRef.current = [];
     draftRef.current = synced;
+    setUndoStack(nextUndo);
+    setRedoStack([]);
     setDraft(synced);
   }, [applyDraftChange]);
 
@@ -903,31 +939,37 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   }, []);
 
   const handleUndo = useCallback(() => {
-    setUndoStack(stack => {
-      if (!stack.length) return stack;
-      hasUnsavedEditsRef.current = true;
-      editSequenceRef.current += 1;
-      const previous = stack[stack.length - 1];
-      setDraft(current => {
-        setRedoStack(r => [...r.slice(-(MAX_UNDO_STACK - 1)), current]);
-        return previous;
-      });
-      return stack.slice(0, -1);
-    });
+    const stack = undoStackRef.current;
+    if (!stack.length) return;
+    hasUnsavedEditsRef.current = true;
+    editSequenceRef.current += 1;
+    const previous = stack[stack.length - 1];
+    const current = draftRef.current;
+    const nextUndo = stack.slice(0, -1);
+    const nextRedo = [...redoStackRef.current.slice(-(MAX_UNDO_STACK - 1)), current];
+    undoStackRef.current = nextUndo;
+    redoStackRef.current = nextRedo;
+    draftRef.current = previous;
+    setUndoStack(nextUndo);
+    setRedoStack(nextRedo);
+    setDraft(previous);
   }, []);
 
   const handleRedo = useCallback(() => {
-    setRedoStack(stack => {
-      if (!stack.length) return stack;
-      hasUnsavedEditsRef.current = true;
-      editSequenceRef.current += 1;
-      const next = stack[stack.length - 1];
-      setDraft(current => {
-        setUndoStack(u => [...u.slice(-(MAX_UNDO_STACK - 1)), current]);
-        return next;
-      });
-      return stack.slice(0, -1);
-    });
+    const stack = redoStackRef.current;
+    if (!stack.length) return;
+    hasUnsavedEditsRef.current = true;
+    editSequenceRef.current += 1;
+    const next = stack[stack.length - 1];
+    const current = draftRef.current;
+    const nextRedo = stack.slice(0, -1);
+    const nextUndo = [...undoStackRef.current.slice(-(MAX_UNDO_STACK - 1)), current];
+    redoStackRef.current = nextRedo;
+    undoStackRef.current = nextUndo;
+    draftRef.current = next;
+    setRedoStack(nextRedo);
+    setUndoStack(nextUndo);
+    setDraft(next);
   }, []);
 
   const handleDeletePanel = useCallback((panelId: string) => {
@@ -995,9 +1037,15 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       ...current,
       aiPage: {
         ...current.aiPage,
-        guidePanels: current.aiPage.guidePanels.map(gp => (
-          gp.id === guideId ? { ...gp, [flag]: !gp[flag] } : gp
-        )),
+        guidePanels: current.aiPage.guidePanels.map(gp => {
+          if (gp.id !== guideId) return gp;
+          if (flag === 'bleed') {
+            // 重新切换出血开关后允许按新设置重新外扩
+            const { bleedCarved: _bleedCarved, ...rest } = gp;
+            return { ...rest, bleed: !gp.bleed };
+          }
+          return { ...gp, [flag]: !gp[flag] };
+        }),
       },
     }), true);
   }, [applyDraftChange]);
@@ -1129,6 +1177,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             width: primaryRect.width,
             height: primaryRect.height,
             points: primaryRect.points,
+            ...(gp.bleed ? { bleedCarved: true } : {}),
           });
           for (const extra of pieces.slice(1)) {
             const extraRect = roundGuideRect(extra);
@@ -1137,6 +1186,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
               label: `第 ${nextGuides.length + 1} 格`,
               summary: '',
               ...extraRect,
+              ...(gp.bleed ? { bleedCarved: true } : {}),
             });
           }
         }
@@ -1336,6 +1386,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           width: primaryRect.width,
           height: primaryRect.height,
           points: primaryRect.points,
+          ...(gp.bleed ? { bleedCarved: true } : {}),
         });
         for (const extra of pieces.slice(1)) {
           if (nextGuides.length >= COMIC_PANEL_SOFT_MAX) break;
@@ -1345,6 +1396,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             label: `第 ${nextGuides.length + 1} 格`,
             summary: '',
             ...extraRect,
+            ...(gp.bleed ? { bleedCarved: true } : {}),
           });
         }
       }
@@ -1444,214 +1496,170 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }
   }, []);
 
-  const handleSlicePolygonPath = useCallback((panelId: string, path: ComicPoint[], gutterOverridePx?: number) => {
-    const effectiveGutter = gutterOverridePx ?? draft.gutterPx;
-    if (draft.creationMode === 'ai-page') {
-      const gp = draft.aiPage.guidePanels.find(item => item.id === panelId);
-      if (!gp) return;
-      if (draft.aiPage.guidePanels.length >= COMIC_PANEL_SOFT_MAX) {
-        notify(t('已达单页分镜格上限'), 'error');
+  const handleSliceAtLine = useCallback((start: ComicPoint, end: ComicPoint, gutterOverridePx?: number) => {
+    const current = draftRef.current;
+    const effectiveGutter = gutterOverridePx ?? current.gutterPx;
+    const pageW = current.width;
+    const pageH = current.height;
+    const aspect = pageW / Math.max(1, pageH);
+    const visualPointsFor = (panel: ComicPanel): ComicPoint[] => (
+      panel.rotation
+        ? (() => {
+            const b = getPanelBoundingBox(panel.points, 1, 1);
+            const center = { x: b.cx, y: b.cy };
+            return panel.points.map(pt => rotatePointAround(pt, center, panel.rotation, aspect));
+          })()
+        : panel.points
+    );
+    const accepted = new Map<string, SegmentPanelCutHit>();
+    let limitReached = false;
+
+    if (current.creationMode === 'ai-page') {
+      const guidePanels = current.aiPage.guidePanels;
+      const hits = evaluateSegmentSliceAcrossPanels({
+        panels: guidePanels.map(gp => ({ id: gp.id, points: getGuidePanelPolygon(gp) })),
+        start,
+        end,
+        gutterPx: effectiveGutter,
+        pageW,
+        pageH,
+      });
+      // 未完整贯穿任何画格：静默无操作，不产生空撤销记录
+      if (!hits.length) return;
+      const hitMap = new Map(hits.map(hit => [hit.panelId, hit]));
+      const currentCount = guidePanels.length;
+      let addedCount = 0;
+      for (const gp of guidePanels) {
+        const hit = hitMap.get(gp.id);
+        if (!hit) continue;
+        const extra = Math.max(0, hit.pieces.length - 1);
+        if (currentCount + addedCount + extra > COMIC_PANEL_SOFT_MAX) {
+          limitReached = true;
+          continue;
+        }
+        accepted.set(gp.id, hit);
+        addedCount += extra;
+      }
+      if (!accepted.size) {
+        if (limitReached) notify(t('已达单页分镜格上限'), 'error');
         return;
       }
-      const poly = getGuidePanelPolygon(gp);
-      const split = splitNormalizedPolygonAlongPath(poly, path, effectiveGutter, draft.width, draft.height)
-        ?? (path.length === 2 ? sliceAnyPolygonByLine(poly, path[0], path[1], effectiveGutter, draft.width, draft.height) : null);
-      if (!split) {
-        notify(t('切线需横穿画框两侧边界'), 'error');
-        return;
-      }
-      const b0 = getPanelBoundingBox(split[0], 1, 1);
-      const b1 = getPanelBoundingBox(split[1], 1, 1);
-      const part0: ComicAiGuidePanel = {
-        ...gp,
-        x: Math.round(b0.minX * 1000) / 1000,
-        y: Math.round(b0.minY * 1000) / 1000,
-        width: Math.round(b0.width * 1000) / 1000,
-        height: Math.round(b0.height * 1000) / 1000,
-        points: split[0].map(pt => ({ x: Math.round(pt.x * 1000) / 1000, y: Math.round(pt.y * 1000) / 1000 })),
-      };
-      const part1: ComicAiGuidePanel = {
-        ...gp,
-        id: createUuid(),
-        label: `${gp.label}-分格`,
-        x: Math.round(b1.minX * 1000) / 1000,
-        y: Math.round(b1.minY * 1000) / 1000,
-        width: Math.round(b1.width * 1000) / 1000,
-        height: Math.round(b1.height * 1000) / 1000,
-        points: split[1].map(pt => ({ x: Math.round(pt.x * 1000) / 1000, y: Math.round(pt.y * 1000) / 1000 })),
-      };
-      applyDraftChange(current => {
-        const nextGuides = current.aiPage.guidePanels.flatMap(item => (item.id === gp.id ? [part0, part1] : [item]));
+      applyDraftChange(curr => {
+        if (curr.creationMode !== 'ai-page') return curr;
+        const nextGuides: ComicAiGuidePanel[] = [];
+        for (const gp of curr.aiPage.guidePanels) {
+          const hit = accepted.get(gp.id);
+          if (!hit) {
+            nextGuides.push(gp);
+            continue;
+          }
+          hit.pieces.forEach((piece, idx) => {
+            const b = getPanelBoundingBox(piece, 1, 1);
+            const roundedPoints = piece.map(pt => ({
+              x: Math.round(pt.x * 1000) / 1000,
+              y: Math.round(pt.y * 1000) / 1000,
+            }));
+            nextGuides.push({
+              ...gp,
+              ...(idx > 0 ? { id: createUuid(), label: `${gp.label}-分格` } : {}),
+              x: Math.round(b.minX * 1000) / 1000,
+              y: Math.round(b.minY * 1000) / 1000,
+              width: Math.round(b.width * 1000) / 1000,
+              height: Math.round(b.height * 1000) / 1000,
+              points: roundedPoints,
+              ...(gp.bleed ? { bleedCarved: true } : {}),
+            });
+          });
+        }
         return {
-          ...current,
+          ...curr,
           aiPage: {
-            ...current.aiPage,
+            ...curr.aiPage,
             targetPanelCount: Math.max(1, nextGuides.length),
             guidePanels: nextGuides,
             showGuideOverlay: true,
           },
         };
       }, true);
-      setSelection({ kind: 'guide-panel', id: part0.id });
-      notify(t('已沿切线切分 AI 分镜引导格'));
+      if (limitReached) notify(t('已达单页分镜格上限'), 'error');
+      else notify(t('已沿切线斜切 {0} 个 AI 分镜引导格', [accepted.size]));
       return;
     }
 
-    const panel = draft.panels.find(item => item.id === panelId);
-    if (!panel || panel.locked) return;
-    if (draft.panels.length >= COMIC_PANEL_SOFT_MAX) {
-      notify(t('已达单页分镜格上限'), 'error');
-      return;
-    }
-    const aspect = draft.width / Math.max(1, draft.height);
-    // 旋转过的画格：先将顶点烘焙到世界坐标再按切线切分，两半清零 rotation 防止重算中心时位移跳变
-    const worldPoints = panel.rotation
-      ? (() => {
-          const b = getPanelBoundingBox(panel.points, 1, 1);
-          const center = { x: b.cx, y: b.cy };
-          return panel.points.map(pt => rotatePointAround(pt, center, panel.rotation, aspect));
-        })()
-      : panel.points;
-    const split = splitNormalizedPolygonAlongPath(worldPoints, path, effectiveGutter, draft.width, draft.height)
-      ?? (path.length === 2 ? sliceAnyPolygonByLine(worldPoints, path[0], path[1], effectiveGutter, draft.width, draft.height) : null);
-    if (!split) {
-      notify(t('切线需横穿画框两侧边界'), 'error');
-      return;
-    }
-    const readingDir = resolveReadingDirection(draft, comicPrefs);
-    const part0: ComicPanel = {
-      ...panel,
-      points: split[0],
-      rotation: 0,
-      image: panel.image
-        ? preservePanelImageAfterSplit(panel.image, worldPoints, split[0], draft.width, draft.height)
-        : undefined,
-    };
-    const part1: ComicPanel = {
-      ...panel,
-      id: createUuid(),
-      name: `第 ${draft.panels.length + 1} 格`,
-      points: split[1],
-      rotation: 0,
-      zIndex: panel.zIndex + 1,
-      anchors: [],
-      image: panel.image
-        ? preservePanelImageAfterSplit(panel.image, worldPoints, split[1], draft.width, draft.height)
-        : undefined,
-    };
-    applyDraftChange(current => ({
-      ...current,
-      panels: sortPanelsByReadingOrder(
-        current.panels.flatMap(item => (item.id === panel.id ? [part0, part1] : [item])),
-        readingDir,
-      ),
-    }), true);
-    setSelection({ kind: 'panel', id: part0.id });
-    notify(t('已沿切线切分分镜格'));
-  }, [applyDraftChange, comicPrefs, draft, notify]);
-
-  const handleSliceAtLine = useCallback((start: ComicPoint, end: ComicPoint, gutterOverridePx?: number) => {
-    const effectiveGutter = gutterOverridePx ?? draft.gutterPx;
-    if (draft.creationMode === 'ai-page') {
-      let slicedCount = 0;
-      const nextGuides: ComicAiGuidePanel[] = [];
-      for (const gp of draft.aiPage.guidePanels) {
-        const poly = getGuidePanelPolygon(gp);
-        const split = sliceAnyPolygonByLine(poly, start, end, effectiveGutter, draft.width, draft.height);
-        if (split && nextGuides.length + 2 <= COMIC_PANEL_SOFT_MAX) {
-          slicedCount += 1;
-          const b0 = getPanelBoundingBox(split[0], 1, 1);
-          const b1 = getPanelBoundingBox(split[1], 1, 1);
-          nextGuides.push({
-            ...gp,
-            x: Math.round(b0.minX * 1000) / 1000,
-            y: Math.round(b0.minY * 1000) / 1000,
-            width: Math.round(b0.width * 1000) / 1000,
-            height: Math.round(b0.height * 1000) / 1000,
-            points: split[0].map(pt => ({ x: Math.round(pt.x * 1000) / 1000, y: Math.round(pt.y * 1000) / 1000 })),
-          });
-          nextGuides.push({
-            ...gp,
-            id: createUuid(),
-            label: `${gp.label}-分格`,
-            x: Math.round(b1.minX * 1000) / 1000,
-            y: Math.round(b1.minY * 1000) / 1000,
-            width: Math.round(b1.width * 1000) / 1000,
-            height: Math.round(b1.height * 1000) / 1000,
-            points: split[1].map(pt => ({ x: Math.round(pt.x * 1000) / 1000, y: Math.round(pt.y * 1000) / 1000 })),
-          });
-        } else {
-          nextGuides.push(gp);
-        }
-      }
-      if (slicedCount > 0) {
-        applyDraftChange(current => ({
-          ...current,
-          aiPage: {
-            ...current.aiPage,
-            targetPanelCount: nextGuides.length,
-            guidePanels: nextGuides,
-            showGuideOverlay: true,
-          },
-        }), true);
-        notify(t('已沿切线斜切 {0} 个 AI 分镜引导格', [slicedCount]));
-      } else {
-        notify(t('切线未穿过可切分的分镜格'), 'error');
-      }
-      return;
-    }
-
-    const aspect = draft.width / Math.max(1, draft.height);
-    let slicedCount = 0;
-    const nextPanels: ComicPanel[] = [];
-    for (const panel of draft.panels) {
-      if (panel.locked) {
-        nextPanels.push(panel);
+    const worldPointsByPanelId = new Map<string, ComicPoint[]>();
+    const targets = current.panels
+      .filter(panel => !panel.locked)
+      .map(panel => {
+        const worldPoints = visualPointsFor(panel);
+        worldPointsByPanelId.set(panel.id, worldPoints);
+        return { id: panel.id, points: worldPoints };
+      });
+    const hits = evaluateSegmentSliceAcrossPanels({
+      panels: targets,
+      start,
+      end,
+      gutterPx: effectiveGutter,
+      pageW,
+      pageH,
+    });
+    if (!hits.length) return;
+    const hitMap = new Map(hits.map(hit => [hit.panelId, hit]));
+    const currentCount = current.panels.length;
+    let addedCount = 0;
+    for (const panel of current.panels) {
+      if (panel.locked) continue;
+      const hit = hitMap.get(panel.id);
+      if (!hit) continue;
+      const extra = Math.max(0, hit.pieces.length - 1);
+      if (currentCount + addedCount + extra > COMIC_PANEL_SOFT_MAX) {
+        limitReached = true;
         continue;
       }
-      // 旋转过的画格：先将顶点烘焙到世界坐标再按切线切分，两半清零 rotation 防止重算中心时位移跳变
-      const worldPoints = panel.rotation
-        ? (() => {
-            const b = getPanelBoundingBox(panel.points, 1, 1);
-            const center = { x: b.cx, y: b.cy };
-            return panel.points.map(pt => rotatePointAround(pt, center, panel.rotation, aspect));
-          })()
-        : panel.points;
-      const split = sliceAnyPolygonByLine(worldPoints, start, end, effectiveGutter, draft.width, draft.height);
-      if (split && nextPanels.length + 2 <= COMIC_PANEL_SOFT_MAX) {
-        slicedCount += 1;
-        nextPanels.push({
-          ...panel,
-          points: split[0],
-          rotation: 0,
-          image: panel.image
-            ? preservePanelImageAfterSplit(panel.image, worldPoints, split[0], draft.width, draft.height)
-            : undefined,
+      accepted.set(panel.id, hit);
+      addedCount += extra;
+    }
+    if (!accepted.size) {
+      if (limitReached) notify(t('已达单页分镜格上限'), 'error');
+      return;
+    }
+    applyDraftChange(curr => {
+      if (curr.creationMode !== 'manual') return curr;
+      const nextPanels: ComicPanel[] = [];
+      for (const panel of curr.panels) {
+        const hit = accepted.get(panel.id);
+        if (!hit || panel.locked) {
+          nextPanels.push(panel);
+          continue;
+        }
+        const worldPoints = worldPointsByPanelId.get(panel.id) ?? panel.points;
+        hit.pieces.forEach((piece, idx) => {
+          const image = panel.image
+            ? preservePanelImageAfterSplit(panel.image, worldPoints, piece, curr.width, curr.height)
+            : undefined;
+          if (idx === 0) {
+            nextPanels.push({ ...panel, points: piece, rotation: 0, image });
+          } else {
+            nextPanels.push({
+              ...panel,
+              id: createUuid(),
+              name: `第 ${nextPanels.length + 1} 格`,
+              points: piece,
+              rotation: 0,
+              zIndex: panel.zIndex + idx,
+              anchors: [],
+              image,
+            });
+          }
         });
-        nextPanels.push({
-          ...panel,
-          id: createUuid(),
-          name: `第 ${nextPanels.length + 1} 格`,
-          points: split[1],
-          rotation: 0,
-          zIndex: panel.zIndex + 1,
-          anchors: [],
-          image: panel.image
-            ? preservePanelImageAfterSplit(panel.image, worldPoints, split[1], draft.width, draft.height)
-            : undefined,
-        });
-      } else {
-        nextPanels.push(panel);
       }
-    }
-    if (slicedCount > 0) {
-      const readingDir = resolveReadingDirection(draft, comicPrefs);
-      applyDraftChange(current => ({ ...current, panels: sortPanelsByReadingOrder(nextPanels, readingDir) }), true);
-      notify(t('已沿切线切分 {0} 个分镜格', [slicedCount]));
-    } else {
-      notify(t('切线未穿过可切分的分镜格'), 'error');
-    }
-  }, [applyDraftChange, comicPrefs, draft, notify]);
+      return {
+        ...curr,
+        panels: sortPanelsByReadingOrder(nextPanels, resolveReadingDirection(curr, comicPrefs)),
+      };
+    }, true);
+    if (limitReached) notify(t('已达单页分镜格上限'), 'error');
+    else notify(t('已沿切线切分 {0} 个分镜格', [accepted.size]));
+  }, [applyDraftChange, comicPrefs, notify]);
 
   const handleDuplicatePanel = useCallback((panelId: string) => {
     if (draft.panels.length >= COMIC_PANEL_SOFT_MAX) {
@@ -2852,6 +2860,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     const nextGuides: ComicAiGuidePanel[] = rawGuides.map((gp, idx) => {
       const prev = options.preserveExistingGuides ? current.aiPage.guidePanels[idx] : undefined;
       const mergedPoints = (gp.points && gp.points.length >= 3) ? gp.points : prev?.points;
+      const pointsChanged = guidePointsDiffer(prev?.points, gp.points);
       const mergedBleed = gp.bleed !== undefined ? gp.bleed : prev?.bleed;
       const mergedInset = gp.inset !== undefined ? gp.inset : prev?.inset;
       const mergedBorderless = gp.borderless !== undefined ? gp.borderless : prev?.borderless;
@@ -2862,7 +2871,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       const mergedAiPromptTags = gp.aiPromptTags || prev?.aiPromptTags;
       const mergedAiDescription = gp.aiDescription || prev?.aiDescription;
       return {
-        ...(prev || {}),
+        ...withoutStaleBleedCarved(prev, pointsChanged),
         ...gp,
         id: prev?.id || gp.id || createUuid(),
         visualNote: gp.visualNote ?? prev?.visualNote ?? '',
@@ -3018,6 +3027,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       const nextGuides: ComicAiGuidePanel[] = planned.guidePanels.map((gp, idx) => {
         const prev = existingGuidePanels ? guides[idx] : undefined;
         const pts = (gp.points && gp.points.length >= 3) ? gp.points : prev?.points;
+        const pointsChanged = guidePointsDiffer(prev?.points, gp.points);
         const bleed = gp.bleed !== undefined ? gp.bleed : prev?.bleed;
         const inset = gp.inset !== undefined ? gp.inset : prev?.inset;
         const borderless = gp.borderless !== undefined ? gp.borderless : prev?.borderless;
@@ -3028,7 +3038,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         const aiPromptTags = gp.aiPromptTags || prev?.aiPromptTags;
         const aiDescription = gp.aiDescription || prev?.aiDescription;
         return {
-          ...(prev || {}),
+          ...withoutStaleBleedCarved(prev, pointsChanged),
           ...gp,
           id: prev?.id || gp.id || createUuid(),
           label: gp.label,
@@ -4345,7 +4355,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       skipNextAutosaveRef.current = true;
     }
     setActiveBookId(bookId);
+    draftRef.current = page;
     setDraft(page);
+    undoStackRef.current = [];
+    redoStackRef.current = [];
     setUndoStack([]);
     setRedoStack([]);
     setInpaintDraft(null);
@@ -4382,6 +4395,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       });
       upsertBookInLocalCache(latest);
       if (nextPage) {
+        draftRef.current = nextPage;
         setDraft(nextPage);
         saveComicDraft(nextPage);
         writeActiveBookPointer(latest.id, nextPage.id);
@@ -4455,6 +4469,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       setActiveBookId(savedCopy.id);
       const nextPage = savedCopy.pages[activeIdx] || savedCopy.pages[0];
       if (nextPage) {
+        draftRef.current = nextPage;
         setDraft(nextPage);
         saveComicDraft(nextPage);
         writeActiveBookPointer(savedCopy.id, nextPage.id);
@@ -6204,7 +6219,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             } : cur)}
             onAddPanel={handleAddPanel}
             onSliceAtLine={handleSliceAtLine}
-            onSlicePolygonPath={handleSlicePolygonPath}
             onDuplicateSelection={handleDuplicateSelection}
             onDeleteSelection={handleDeleteSelection}
             onCommitStroke={(stroke: ComicStroke, drawingLayerId?: string) => applyDraftChange(

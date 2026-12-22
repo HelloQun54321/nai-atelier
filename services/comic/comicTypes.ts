@@ -421,6 +421,8 @@ export interface ComicAiGuidePanel {
   points?: ComicPoint[];
   /** 出血格：紧贴画布边不留外白边。 */
   bleed?: boolean;
+  /** 出血格已被显式裁切出 points：points 已含让出的格缝，渲染时不再做贴边出血外扩。 */
+  bleedCarved?: boolean;
   /** 画中画叠框：叠在普通格上层，先描 14px 白外边再描 5px 黑内框。 */
   inset?: boolean;
   /** 无框区域：手动与 AI 锁框底图均不描黑边框，仅留格缝与构图区。 */

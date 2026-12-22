@@ -46,6 +46,7 @@ const normalizeAiPage = (raw: unknown, width: number, height: number, gutterPx: 
       ...g,
       ...(validPoints ? { points: validPoints } : {}),
       ...(g.bleed ? { bleed: true } : {}),
+      ...(g.bleedCarved ? { bleedCarved: true } : {}),
       ...(g.inset ? { inset: true } : {}),
       ...(g.borderless ? { borderless: true } : {}),
       ...(g.speedlines ? { speedlines: true } : {}),

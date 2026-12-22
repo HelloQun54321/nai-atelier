@@ -179,6 +179,10 @@ export const getGuidePanelPolygon = (panel: ComicAiGuidePanel): ComicPoint[] => 
     ? panel.points
     : rectToPolygon(panel.x, panel.y, panel.width, panel.height);
   if (!panel.bleed) return raw.map(pt => ({ x: pt.x, y: pt.y }));
+  // 已显式裁切的出血格：points 已是与邻格让出格缝后的真实轮廓，不能再按贴边阈值外扩
+  if (panel.bleedCarved && panel.points && panel.points.length >= 3) {
+    return raw.map(pt => ({ x: pt.x, y: pt.y }));
+  }
   // 出血格：贴近画纸外缘的顶点直接外延至 0 / 1，不留外白边
   return raw.map(pt => ({
     x: pt.x <= 0.065 ? 0 : pt.x >= 0.935 ? 1 : pt.x,

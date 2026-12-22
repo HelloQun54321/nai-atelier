@@ -22,6 +22,7 @@ import { createComicBook } from '../../services/comic/comicBookshelf';
 import { createGuidePanelsFromTemplate, createInitialComicDraft, rectToPolygon } from '../../services/comic/comicGeometry';
 import { saveCustomComicTemplate } from '../../services/comic/comicCustomTemplates';
 import { saveComicDraft } from '../../services/comic/comicStorage';
+import { getGuidePanelPolygon } from '../../services/comic/comicLayoutTemplateRenderer';
 import type { PromptChain } from '../../types';
 
 const mockChains: PromptChain[] = [
@@ -74,13 +75,15 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     vi.restoreAllMocks();
   });
 
-  const renderStudio = (props: { forceEmptySeed?: boolean; onForceEmptySeedChange?: (enabled: boolean) => void } = {}) => {
+  const renderStudio = (props: { forceEmptySeed?: boolean; onForceEmptySeedChange?: (enabled: boolean) => void; strict?: boolean } = {}) => {
     const notify = vi.fn();
-    render(
+    const { strict, ...studioProps } = props;
+    const tree = (
       <ConfirmDialogProvider>
-        <ComicStudio chains={mockChains} notify={notify} {...props} />
-      </ConfirmDialogProvider>,
+        <ComicStudio chains={mockChains} notify={notify} {...studioProps} />
+      </ConfirmDialogProvider>
     );
+    render(strict ? <React.StrictMode>{tree}</React.StrictMode> : tree);
     return { notify };
   };
 
@@ -2143,6 +2146,425 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     const after = await read();
     expect(after.panels).toHaveLength(2);
     expect(notify.mock.calls.some(call => call[1] === 'error')).toBe(false);
+  });
+
+  it('切格严格贯穿预览与执行一致：短线不切不报错，一条长线跨 3 格连续切并 1 步撤销恢复', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    const base = createInitialComicDraft();
+    const panelBase = base.panels[0];
+    const makePanel = (id: string, x: number, y: number, w: number, h: number, z: number) => ({
+      ...panelBase,
+      id,
+      name: id,
+      points: rectToPolygon(x, y, w, h),
+      rotation: 0,
+      zIndex: z,
+      anchors: [],
+      image: undefined,
+      locked: false,
+      inset: false,
+      bleed: false,
+      prompt: '',
+      negativePrompt: '',
+    });
+    const original = [
+      makePanel('g1', 0.05, 0.15, 0.25, 0.50, 1),
+      makePanel('g2', 0.35, 0.15, 0.25, 0.50, 2),
+      makePanel('g3', 0.65, 0.15, 0.30, 0.50, 3),
+      makePanel('far', 0.35, 0.72, 0.25, 0.22, 4),
+    ];
+    saveComicDraft({ ...base, creationMode: 'manual', readingDirection: 'ltr', panels: original });
+    const { notify } = renderStudio();
+    const read = () => executeAgentCommand('read_comic_page', {}, true) as Promise<{
+      pageId: string;
+      width: number;
+      height: number;
+      panels: Array<{ id: string; points: Array<{ x: number; y: number }> }>;
+    }>;
+    const before = await read();
+    expect(before.panels).toHaveLength(4);
+
+    const stage = screen.getByRole('application', { name: '漫画分镜画布' }) as HTMLElement;
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 1000, width: 1000, height: 1000, toJSON: () => ({}),
+    });
+    const pointer = (type: string, nx: number, ny: number) => {
+      fireEvent(stage, new MouseEvent(type, {
+        bubbles: true,
+        button: 0,
+        clientX: nx * 1000,
+        clientY: ny * 1000,
+      }));
+    };
+    const highlightedPanels = () => (
+      Array.from(stage.querySelectorAll('polygon')).filter(el => el.getAttribute('stroke') === '#ef4444').length
+    );
+    const previewBands = () => (
+      Array.from(stage.querySelectorAll('line')).filter(el => (
+        el.getAttribute('stroke') === '#ef4444'
+        && el.getAttribute('stroke-width') === '14'
+      )).length
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '切分画格' }));
+
+    // 格内短线拖动中：不得预览任何画格高亮或格缝带宽
+    pointer('pointerdown', 0.40, 0.30);
+    pointer('pointermove', 0.42, 0.34);
+    expect(highlightedPanels()).toBe(0);
+    expect(previewBands()).toBe(0);
+    pointer('pointerup', 0.42, 0.34);
+    expect((await read()).panels).toHaveLength(4);
+    expect(notify.mock.calls.some(call => call[1] === 'error')).toBe(false);
+
+    // 一条完整长线横穿前 3 格：预览恰好命中 3 格（每格一条 14px 半透明切缝带）
+    pointer('pointerdown', 0.05, 0.40);
+    pointer('pointermove', 0.95, 0.40);
+    expect(highlightedPanels()).toBe(3);
+    expect(previewBands()).toBe(3);
+    pointer('pointerup', 0.95, 0.40);
+
+    const after = await read();
+    expect(after.panels).toHaveLength(7);
+    const originalIds = new Set(original.map(panel => panel.id));
+    const keptOriginalIds = new Set(after.panels.filter(panel => originalIds.has(panel.id)).map(panel => panel.id));
+    expect(keptOriginalIds).toEqual(originalIds);
+    for (const untouched of [original[0], original[1], original[2]]) {
+      const beforePanel = before.panels.find(panel => panel.id === untouched.id)!;
+      const afterPanel = after.panels.find(panel => panel.id === untouched.id)!;
+      expect(afterPanel.points).not.toEqual(beforePanel.points);
+    }
+    const farAfter = after.panels.find(panel => panel.id === 'far')!;
+    expect(farAfter.points).toEqual(before.panels.find(panel => panel.id === 'far')!.points);
+
+    // 一次撤销完整恢复全部 3 个被切画格
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '撤销' }));
+    const restored = await read();
+    expect(restored.panels).toHaveLength(4);
+    const restoredById = new Map(restored.panels.map(panel => [panel.id, panel]));
+    for (const panel of before.panels) {
+      expect(restoredById.get(panel.id)?.points).toEqual(panel.points);
+    }
+  });
+
+  it('AI 整页模式支持跨多引导格连续切与 1 步撤销，短线不切且不报错', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    const base = createInitialComicDraft();
+    const makeGuide = (id: string, x: number, y: number, w: number, h: number) => ({
+      id,
+      label: id,
+      summary: '',
+      x,
+      y,
+      width: w,
+      height: h,
+      points: rectToPolygon(x, y, w, h),
+    });
+    const guides = [
+      makeGuide('ga', 0.05, 0.15, 0.25, 0.50),
+      makeGuide('gb', 0.35, 0.15, 0.25, 0.50),
+      makeGuide('gc', 0.65, 0.15, 0.30, 0.50),
+      makeGuide('far', 0.35, 0.72, 0.25, 0.22),
+    ];
+    saveComicDraft({
+      ...base,
+      creationMode: 'ai-page',
+      readingDirection: 'ltr',
+      aiPage: { ...base.aiPage, guidePanels: guides },
+    });
+    const { notify } = renderStudio();
+    const read = () => executeAgentCommand('read_comic_page', {}, true) as Promise<{
+      guidePanels: Array<{ id: string; points?: Array<{ x: number; y: number }> }>;
+    }>;
+    const before = await read();
+    expect(before.guidePanels).toHaveLength(4);
+
+    const stage = screen.getByRole('application', { name: '漫画分镜画布' }) as HTMLElement;
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 1000, width: 1000, height: 1000, toJSON: () => ({}),
+    });
+    const pointer = (type: string, nx: number, ny: number) => {
+      fireEvent(stage, new MouseEvent(type, {
+        bubbles: true,
+        button: 0,
+        clientX: nx * 1000,
+        clientY: ny * 1000,
+      }));
+    };
+    const previewBands = () => (
+      Array.from(stage.querySelectorAll('line')).filter(el => (
+        el.getAttribute('stroke') === '#ef4444'
+        && el.getAttribute('stroke-width') === '14'
+      )).length
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '切分画格' }));
+
+    // 右侧引导格内短斜线：不触发任何切分
+    pointer('pointerdown', 0.72, 0.30);
+    pointer('pointermove', 0.74, 0.34);
+    expect(previewBands()).toBe(0);
+    pointer('pointerup', 0.74, 0.34);
+    expect((await read()).guidePanels).toHaveLength(4);
+    expect(notify.mock.calls.some(call => call[1] === 'error')).toBe(false);
+
+    // 完整长线横穿前 3 个引导格
+    pointer('pointerdown', 0.05, 0.40);
+    pointer('pointermove', 0.95, 0.40);
+    expect(previewBands()).toBe(3);
+    pointer('pointerup', 0.95, 0.40);
+    const after = await read();
+    expect(after.guidePanels).toHaveLength(7);
+    const farAfter = after.guidePanels.find(gp => gp.id === 'far')!;
+    expect(farAfter.points).toEqual(before.guidePanels.find(gp => gp.id === 'far')!.points);
+
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '撤销' }));
+    const restored = await read();
+    expect(restored.guidePanels).toHaveLength(4);
+    const restoredById = new Map(restored.guidePanels.map(gp => [gp.id, gp]));
+    for (const gp of before.guidePanels) {
+      expect(restoredById.get(gp.id)?.points).toEqual(gp.points);
+    }
+  });
+
+  it('AI 整页出血格被新格避让裁切后不再被出血外扩重新吃掉让出的格缝', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    const base = createInitialComicDraft();
+    saveComicDraft({
+      ...base,
+      creationMode: 'ai-page',
+      readingDirection: 'ltr',
+      aiPage: {
+        ...base.aiPage,
+        guidePanels: [{
+          id: 'bleedFull',
+          label: '出血格',
+          summary: '',
+          x: 0,
+          y: 0,
+          width: 1,
+          height: 1,
+          points: rectToPolygon(0, 0, 1, 1),
+          bleed: true,
+        }],
+      },
+    });
+    renderStudio();
+    const read = () => executeAgentCommand('read_comic_page', {}, true) as Promise<{
+      guidePanels: Array<{
+        id: string;
+        bleed?: boolean;
+        bleedCarved?: boolean;
+        points?: Array<{ x: number; y: number }>;
+      }>;
+    }>;
+
+    const stage = screen.getByRole('application', { name: '漫画分镜画布' }) as HTMLElement;
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 1000, width: 1000, height: 1000, toJSON: () => ({}),
+    });
+    const rail = screen.getByRole('toolbar', { name: '漫画画布工具' });
+    fireEvent.click(within(rail).getByRole('button', { name: '添加分镜格' }));
+    const pointer = (type: string, nx: number, ny: number) => {
+      fireEvent(stage, new MouseEvent(type, {
+        bubbles: true,
+        button: 0,
+        clientX: nx * 1000,
+        clientY: ny * 1000,
+        altKey: true,
+      }));
+    };
+    // 新格覆盖绝大部分页面，只给出血旧格左侧留下约 44px 宽的整退残条（maxX≈0.053，落在旧出血外扩阈值 0.065 内）
+    pointer('pointerdown', 0.07, 0.04);
+    pointer('pointermove', 0.99, 0.96);
+    pointer('pointerup', 0.99, 0.96);
+
+    const after = await read();
+    const carved = after.guidePanels.find(gp => gp.id === 'bleedFull');
+    expect(carved).toBeTruthy();
+    expect(carved!.bleed).toBe(true);
+    expect(carved!.bleedCarved).toBe(true);
+    const carvedPts = carved!.points || [];
+    const carvedMaxX = Math.max(...carvedPts.map(pt => pt.x));
+    expect(carvedMaxX).toBeGreaterThan(0.04);
+    expect(carvedMaxX).toBeLessThan(0.065);
+    // 渲染取多边形时不再被出血外扩压成零宽（保持让出的格缝）
+    const renderedPoly = getGuidePanelPolygon({
+      id: carved!.id,
+      label: carved!.id,
+      summary: '',
+      x: 0,
+      y: 0,
+      width: carvedMaxX,
+      height: 1,
+      points: carvedPts,
+      bleed: true,
+      bleedCarved: carved!.bleedCarved,
+    });
+    expect(Math.max(...renderedPoly.map(pt => pt.x))).toBeCloseTo(carvedMaxX, 4);
+    expect(Math.max(...renderedPoly.map(pt => pt.x))).toBeGreaterThan(0.04);
+  });
+
+  it('AI 分镜重排改写引导格 points 时清除旧的 bleedCarved 标记', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    const base = createInitialComicDraft();
+    const oldPoints = [
+      { x: 0.04, y: 0.04 },
+      { x: 0.62, y: 0.04 },
+      { x: 0.62, y: 0.96 },
+      { x: 0.04, y: 0.96 },
+    ];
+    const newPoints = [
+      { x: 0.04, y: 0.04 },
+      { x: 0.72, y: 0.04 },
+      { x: 0.72, y: 0.96 },
+      { x: 0.04, y: 0.96 },
+    ];
+    saveComicDraft({
+      ...base,
+      creationMode: 'ai-page',
+      aiPage: {
+        ...base.aiPage,
+        guidePanels: [{
+          id: 'g-bleed',
+          label: '出血引导格',
+          summary: '',
+          x: 0.04,
+          y: 0.04,
+          width: 0.58,
+          height: 0.92,
+          points: oldPoints,
+          bleed: true,
+          bleedCarved: true,
+        }],
+      },
+    });
+    vi.spyOn(promptAgentService, 'planComicStoryboard').mockResolvedValue({
+      layoutHint: 'two panels',
+      anchors: [],
+      guidePanels: [{
+        label: '出血引导格',
+        summary: '重排后的格',
+        x: 0.04,
+        y: 0.04,
+        width: 0.68,
+        height: 0.92,
+        points: newPoints,
+        bleed: true,
+      }],
+    });
+    renderStudio();
+    await executeAgentCommand('plan_comic_storyboard', {
+      storyPrompt: '重排引导格',
+      preserveLayout: true,
+    }, false);
+    const after = await executeAgentCommand('read_comic_page', {}, true) as {
+      guidePanels: Array<{ id: string; points?: Array<{ x: number; y: number }>; bleed?: boolean; bleedCarved?: boolean }>;
+    };
+    const guide = after.guidePanels[0];
+    expect(guide.points).toEqual(newPoints);
+    expect(guide.bleed).toBe(true);
+    expect(guide.bleedCarved).toBeUndefined();
+  });
+
+  it('StrictMode 下撤销 / 重做在事件处理器内单次推进，不污染 undo/redo 栈', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    renderStudio({ strict: true });
+    const read = () => executeAgentCommand('read_comic_page', {}, true) as Promise<{
+      pageId: string;
+      texts: Array<{ text: string }>;
+    }>;
+    const { pageId } = await read();
+    await executeAgentCommand('apply_comic_layout', {
+      pageId,
+      items: [{ kind: 'text', x: 0.25, y: 0.3, text: '测试台词' }],
+    }, false);
+    expect((await read()).texts).toEqual([expect.objectContaining({ text: '测试台词' })]);
+
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '撤销' }));
+    expect((await read()).texts).toHaveLength(0);
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '重做' }));
+    expect((await read()).texts).toEqual([expect.objectContaining({ text: '测试台词' })]);
+    // 再撤销一次仍能干净回到初始空状态
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '撤销' }));
+    expect((await read()).texts).toHaveLength(0);
+  });
+
+  it('切格达到 COMIC_PANEL_SOFT_MAX 上限时按原始画格总数预检，只切到上限并提示', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    const base = createInitialComicDraft();
+    const panelBase = base.panels[0];
+    const makePanel = (id: string, x: number, y: number, w: number, h: number, z: number) => ({
+      ...panelBase,
+      id,
+      name: id,
+      points: rectToPolygon(x, y, w, h),
+      rotation: 0,
+      zIndex: z,
+      anchors: [],
+      image: undefined,
+      locked: false,
+      inset: false,
+      bleed: false,
+      prompt: '',
+      negativePrompt: '',
+    });
+    const panels = [
+      makePanel('t1', 0.05, 0.10, 0.25, 0.40, 1),
+      makePanel('t2', 0.35, 0.10, 0.25, 0.40, 2),
+      makePanel('t3', 0.65, 0.10, 0.30, 0.40, 3),
+    ];
+    let idx = 4;
+    for (let row = 0; row < 2; row++) {
+      for (let col = 0; col < 10; col++) {
+        panels.push(makePanel(
+          `extra-${row}-${col}`,
+          0.04 + col * 0.095,
+          0.55 + row * 0.20,
+          0.08,
+          0.17,
+          idx++,
+        ));
+      }
+    }
+    expect(panels).toHaveLength(23);
+    saveComicDraft({ ...base, creationMode: 'manual', readingDirection: 'ltr', panels });
+    const { notify } = renderStudio();
+    const read = () => executeAgentCommand('read_comic_page', {}, true) as Promise<{
+      panels: Array<{ id: string; points: Array<{ x: number; y: number }> }>;
+    }>;
+    const before = await read();
+    expect(before.panels).toHaveLength(23);
+
+    const stage = screen.getByRole('application', { name: '漫画分镜画布' }) as HTMLElement;
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 1000, width: 1000, height: 1000, toJSON: () => ({}),
+    });
+    fireEvent.click(screen.getByRole('button', { name: '切分画格' }));
+    const pointer = (type: string, nx: number, ny: number) => {
+      fireEvent(stage, new MouseEvent(type, {
+        bubbles: true,
+        button: 0,
+        clientX: nx * 1000,
+        clientY: ny * 1000,
+      }));
+    };
+    pointer('pointerdown', 0.05, 0.30);
+    pointer('pointermove', 0.95, 0.30);
+    pointer('pointerup', 0.95, 0.30);
+
+    const after = await read();
+    expect(after.panels).toHaveLength(24);
+    // 只接受第一个可切格（t1），其余格连同后续命中格原样保留
+    for (const id of ['t2', 't3']) {
+      expect(after.panels.find(panel => panel.id === id)?.points).toEqual(
+        before.panels.find(panel => panel.id === id)!.points,
+      );
+    }
+    expect(after.panels.find(panel => panel.id === 't1')?.points).not.toEqual(
+      before.panels.find(panel => panel.id === 't1')!.points,
+    );
+    expect(notify.mock.calls.some(call => call[1] === 'error' && String(call[0]).includes('上限'))).toBe(true);
   });
 
 });

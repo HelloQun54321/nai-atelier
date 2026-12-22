@@ -1,3 +1,8 @@
+## 2026-12-23
+- v1.289.110 收敛漫画画格自动避让为凸多边形单边整退并彻底修复切格“剑气”与跨多格连续切（`services/comic/comicSnapping.ts`、`comicLayoutTemplateRenderer.ts`、`comicStorage.ts`、`comicTypes.ts`、`components/comic/ComicCanvas.tsx`、`ComicStudio.tsx`、`tests/services/comicStudioCore.test.ts`、`tests/components/ComicStudio.test.tsx`）：
+  - **画格自动避让重构为单边整退（修复适应时整格消失）**：移除脆弱的手写凹多边形布尔差集/边界缝合引擎，加格或拖格压入旧格时改为沿外扩格缝的候选单半平面整边退让并保留面积最大的单一凸多边形（彻底消除 L 形微台阶导致整格蒸发，大格缺一角场景继续使用叠框，兼容历史凹多边形草稿与 AI 整页出血裁切标记 `bleedCarved`），同步修复共线点清理、矩形防误折成三角形、共享格缝推拉约束冲突及 React StrictMode 下撤销/重做栈同步。
+  - **彻底消除切格无限延长“剑气”并支持跨多格连续切**：建立预览与执行同源的严格有限线段贯穿判定（`evaluateSegmentCutOnPolygon` / `evaluateSegmentSliceAcrossPanels`），未画完整贯穿两侧边界的短线、仅碰单边或远处未触及的画格均绝不误切；取消起点单格锁死，一条完整切线可同时连续切开所有被贯穿的画格并一步撤销（覆盖逐格与 AI 整页双模式），预览仅高亮真正可切的画格并在有效贯穿段显示切缝。
+
 ## 2026-12-22
 - v1.289.109 完善漫画对角切角点吸附、L 形拖边拉平变口、已有画格变更自动避让开关与真实页边距磁吸（`services/comic/comicSnapping.ts`、`comicTypes.ts`、`comicPreferences.ts`、`components/comic/ComicCanvas.tsx`、`ComicStudio.tsx`、`ComicSettingsPopover.tsx`、`locales/messages.json`、`tests/services/comicStudioCore.test.ts`、`tests/components/ComicStudio.test.tsx`）：
   - **对角切与角点优先磁吸**：`snapCutPointToPanels` 改为顶点优先吸附（`isVertex` 标记 + 画布角点双环高亮），解除切格终点 `crossedEnd` 首次穿边锁死，并在两点直切遇近角/凹角内缩失败时自动回退半平面偏移裁剪，确保角到角与近角对角切稳定生效。

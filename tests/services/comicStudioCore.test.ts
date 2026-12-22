@@ -20,10 +20,13 @@ import {
 import {
   carvePanelsForActivePolygon,
   carvePanelsForNewRect,
-  expandNormalizedPolygonByGutter,
+  evaluateSegmentCutOnPolygon,
+  evaluateSegmentSliceAcrossPanels,
+  getCutSnapThreshold,
   isAxisAlignedRectangle,
   isPointStrictlyInsidePolygonPx,
   isUsablePolygonPx,
+  moveNormalizedEdgeWithLinkedSiblings,
   moveNormalizedPolygonEdge,
   moveNormalizedPolygonVertex,
   placeComicPanelBadgePx,
@@ -1478,15 +1481,18 @@ describe('comicSnapping geometry, polyline slicing, smart snapping, and spread s
       { x: 0.1, y: 0.5 },
       { x: 0.5, y: 0.5 },
     ];
-    const lDiagonal = splitNormalizedPolygonAlongPath(
+    // 严格引擎完整返回凹形多连通块；旧 tuple 包装无法容纳 3 块时返回 null
+    const lDiagonal = evaluateSegmentCutOnPolygon(
       concaveL,
-      [{ x: 0.9, y: 0.1 }, { x: 0.1, y: 0.9 }],
+      { x: 0.9, y: 0.1 },
+      { x: 0.1, y: 0.9 },
       gutterPx,
       pageW,
       pageH,
     );
     expect(lDiagonal).not.toBeNull();
-    for (const poly of lDiagonal!) {
+    expect(lDiagonal!.pieces.length).toBeGreaterThanOrEqual(2);
+    for (const poly of lDiagonal!.pieces) {
       expect(poly.length).toBeGreaterThanOrEqual(3);
       expect(isUsablePolygonPx(poly.map(pt => ({ x: pt.x * pageW, y: pt.y * pageH })))).toBe(true);
     }
@@ -2150,7 +2156,126 @@ describe('comic 加格几何避让（旧格自动收缩 / 消除）', () => {
     expect(b.maxX).toBeCloseTo(0.96, 5);
   });
 
-  it('单个大格右下角画框 → 精确变形为 6 顶点 L 形并保持全局 gutterX / gutterY', () => {
+  it('视频 1 场景：新格向左拓宽连续压到上下两旧格 → 各自单边整退保持凸矩形并留出完整全局格缝', () => {
+    const makeScene = () => [
+      { id: 'p2', points: rectToPolygon(0.04, 0.04, 0.55, 0.44) },
+      { id: 'p3', points: rectToPolygon(0.04, 0.50, 0.55, 0.46) },
+    ];
+    const jitters = [0, -0.0002, 0.0002, -0.0005, 0.0005];
+    for (const jitter of jitters) {
+      const newRect = { minX: 0.55 + jitter, maxX: 0.96, minY: 0.04, maxY: 0.96 };
+      const carved = carvePanelsForNewRect(makeScene(), newRect, {
+        gutterX: GUTTER, gutterY: GUTTER, pageW: PAGE_W, pageH: PAGE_H,
+      });
+      for (const id of ['p2', 'p3']) {
+        const pieces = carved.get(id);
+        expect(pieces).toBeDefined();
+        expect(pieces).toHaveLength(1);
+        const piece = pieces![0];
+        expect(piece).toHaveLength(4);
+        expect(isAxisAlignedRectangle(piece)).toBe(true);
+        const b = boundsOf(piece);
+        expect(b.maxX).toBeCloseTo(newRect.minX - GX, 5);
+        expect((newRect.minX - b.maxX) * PAGE_W).toBeCloseTo(GUTTER, 3);
+        expect(b.minX).toBeCloseTo(0.04, 5);
+        if (id === 'p2') {
+          expect(b.minY).toBeCloseTo(0.04, 5);
+          expect(b.maxY).toBeCloseTo(0.48, 5);
+        } else {
+          expect(b.minY).toBeCloseTo(0.50, 5);
+          expect(b.maxY).toBeCloseTo(0.96, 5);
+        }
+      }
+    }
+  });
+
+  it('仅相隔 1×gutter 或 0.2px 浮点误差的邻居绝不误触避让', () => {
+    const subject = [{ id: 'p', points: rectToPolygon(0.04, 0.04, 0.36, 0.46) }];
+    const exactTouch = carvePanelsForNewRect(
+      subject,
+      { minX: 0.40 + GX, maxX: 0.80, minY: 0.04, maxY: 0.50 },
+      { gutterX: GUTTER, gutterY: GUTTER, pageW: PAGE_W, pageH: PAGE_H },
+    );
+    expect(exactTouch.has('p')).toBe(false);
+
+    const roundingTouch = carvePanelsForNewRect(
+      subject,
+      { minX: 0.40 + GX - 0.2 / PAGE_W, maxX: 0.80, minY: 0.04, maxY: 0.50 },
+      { gutterX: GUTTER, gutterY: GUTTER, pageW: PAGE_W, pageH: PAGE_H },
+    );
+    expect(roundingTouch.has('p')).toBe(false);
+
+    const unchanged = subtractRectFromNormalizedPolygon(subject[0].points, {
+      minX: 0.40,
+      maxX: 0.80,
+      minY: 0.02,
+      maxY: 0.52,
+    }, { pageW: PAGE_W, pageH: PAGE_H });
+    expect(unchanged).toHaveLength(1);
+    expect(unchanged[0]).toEqual(subject[0].points);
+  });
+
+  it('新格完整覆盖旧格或只剩 <20px 残条 → 旧格让位消失；30px 正常窄条不被误吞', () => {
+    const fullCover = carvePanelsForNewRect(
+      [{ id: 'p', points: rectToPolygon(0.10, 0.10, 0.20, 0.20) }],
+      { minX: 0.08, maxX: 0.32, minY: 0.08, maxY: 0.32 },
+      { gutterX: GUTTER, gutterY: GUTTER, pageW: PAGE_W, pageH: PAGE_H },
+    );
+    expect(fullCover.get('p')).toEqual([]);
+
+    const tinyLeft = carvePanelsForNewRect(
+      [{ id: 'p', points: rectToPolygon(0.10, 0.10, 0.20, 0.20) }],
+      { minX: 0.10 + (15 + GUTTER) / PAGE_W, maxX: 0.60, minY: 0.08, maxY: 0.32 },
+      { gutterX: GUTTER, gutterY: GUTTER, pageW: PAGE_W, pageH: PAGE_H },
+    );
+    expect(tinyLeft.get('p')).toEqual([]);
+
+    const wideStrip = carvePanelsForNewRect(
+      [{ id: 'p', points: rectToPolygon(0.10, 0.10, 0.20, 0.20) }],
+      { minX: 0.10 + (30 + GUTTER) / PAGE_W, maxX: 0.60, minY: 0.08, maxY: 0.32 },
+      { gutterX: GUTTER, gutterY: GUTTER, pageW: PAGE_W, pageH: PAGE_H },
+    );
+    const stripPieces = wideStrip.get('p')!;
+    expect(stripPieces).toHaveLength(1);
+    expect(stripPieces[0]).toHaveLength(4);
+    expect(isAxisAlignedRectangle(stripPieces[0])).toBe(true);
+    const stripBox = boundsOf(stripPieces[0]);
+    expect((stripBox.maxX - stripBox.minX) * PAGE_W).toBeCloseTo(30, 2);
+    expect(stripBox.minY).toBeCloseTo(0.10, 5);
+    expect(stripBox.maxY).toBeCloseTo(0.30, 5);
+  });
+
+  it('斜切三角形被新矩形压到斜边 → 保持凸多边形整边退让', () => {
+    const triangle = [
+      { x: 0.20, y: 0.10 },
+      { x: 0.85, y: 0.10 },
+      { x: 0.52, y: 0.85 },
+    ];
+    const carved = carvePanelsForNewRect(
+      [{ id: 'tri', points: triangle }],
+      { minX: 0.55, maxX: 0.90, minY: 0.05, maxY: 0.40 },
+      { gutterX: GUTTER, gutterY: GUTTER, pageW: PAGE_W, pageH: PAGE_H },
+    );
+    const pieces = carved.get('tri')!;
+    expect(pieces).toHaveLength(1);
+    const piece = pieces[0];
+    expect(piece.length).toBeGreaterThanOrEqual(3);
+    expect(isUsablePolygonPx(piece.map(pt => ({ x: pt.x * PAGE_W, y: pt.y * PAGE_H })))).toBe(true);
+    // 全部非零转角同向 → 仍为凸多边形
+    let turnSign = 0;
+    for (let i = 0; i < piece.length; i++) {
+      const a = piece[i];
+      const b = piece[(i + 1) % piece.length];
+      const c = piece[(i + 2) % piece.length];
+      const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+      if (Math.abs(cross) <= 1e-9) continue;
+      const sign = Math.sign(cross);
+      if (turnSign === 0) turnSign = sign;
+      else expect(sign).toBe(turnSign);
+    }
+  });
+
+  it('单个大格右下角画框 → 单边整退保持凸矩形并保持全局 gutterX / gutterY', () => {
     const bigPoints = rectToPolygon(0.04, 0.04, 0.92, 0.92);
     const newRect = { minX: 0.65, maxX: 0.96, minY: 0.60, maxY: 0.96 };
     const carved = carvePanelsForNewRect(
@@ -2160,30 +2285,94 @@ describe('comic 加格几何避让（旧格自动收缩 / 消除）', () => {
     );
     const pieces = carved.get('big');
     expect(pieces).toHaveLength(1);
-    const lShape = pieces![0];
-    expect(lShape).toHaveLength(6);
-    const b = boundsOf(lShape);
+    const piece = pieces![0];
+    expect(piece).toHaveLength(4);
+    expect(isAxisAlignedRectangle(piece)).toBe(true);
+    const b = boundsOf(piece);
+    // 保留面积最大的一整块左侧凸矩形，让出完整 gutterX，不产出 L 形凹口
     expect(b.minX).toBeCloseTo(0.04, 5);
-    expect(b.maxX).toBeCloseTo(0.96, 5);
+    expect(b.maxX).toBeCloseTo(newRect.minX - GX, 5);
     expect(b.minY).toBeCloseTo(0.04, 5);
     expect(b.maxY).toBeCloseTo(0.96, 5);
-    const innerX = newRect.minX - GX;
-    const innerY = newRect.minY - GY;
-    expect(lShape.some(p => Math.abs(p.x - innerX) < 1e-5 && Math.abs(p.y - innerY) < 1e-5)).toBe(true);
-    expect((newRect.minX - innerX) * PAGE_W).toBeCloseTo(GUTTER, 5);
-    expect((newRect.minY - innerY) * PAGE_H).toBeCloseTo(GUTTER, 5);
-    const expectedArea = 0.92 * 0.92 - (0.96 - innerX) * (0.96 - innerY);
-    expect(polygonArea(lShape)).toBeCloseTo(expectedArea, 4);
+    expect((newRect.minX - b.maxX) * PAGE_W).toBeCloseTo(GUTTER, 3);
+    expect(polygonArea(piece)).toBeCloseTo((newRect.minX - GX - 0.04) * 0.92, 4);
+  });
+
+  it('历史遗留 L 形旧草稿被新格避让 → 安全整边退让、不崩溃不蒸发', () => {
+    const legacyL = [
+      { x: 0.04, y: 0.04 },
+      { x: 0.96, y: 0.04 },
+      { x: 0.96, y: 0.578 },
+      { x: 0.633, y: 0.578 },
+      { x: 0.633, y: 0.96 },
+      { x: 0.04, y: 0.96 },
+    ];
+    const newRect = { minX: 0.50, maxX: 0.90, minY: 0.04, maxY: 0.40 };
+    const carved = carvePanelsForNewRect(
+      [{ id: 'legacy', points: legacyL }],
+      newRect,
+      { gutterX: GUTTER, gutterY: GUTTER, pageW: PAGE_W, pageH: PAGE_H },
+    );
+    const pieces = carved.get('legacy');
+    expect(pieces).toBeDefined();
+    expect(pieces!.length).toBeGreaterThanOrEqual(1);
+    const piece = pieces![0];
+    expect(isUsablePolygonPx(piece.map(pt => ({ x: pt.x * PAGE_W, y: pt.y * PAGE_H })))).toBe(true);
+    expect(polygonArea(piece)).toBeGreaterThan(0.0025);
+    expect(polygonArea(piece)).toBeLessThan(polygonArea(legacyL));
+  });
+
+  it('4 点矩形拖边/拖角不会被短边合并折叠成 3 点三角形；联动冲突安全返回 null', () => {
+    const rect = rectToPolygon(0.1, 0.1, 0.3, 0.3);
+    // 拖边压成 <20px 窄条 → 拒绝，绝不产出 3 点三角形
+    expect(moveNormalizedPolygonEdge(rect, 1, { x: -0.3, y: 0 }, 1000, 1000)).toBeNull();
+    // 拖角与相邻顶点重合/近乎重合 → 拒绝而非折叠成三角形
+    expect(moveNormalizedPolygonVertex(rect, 0, { x: 0.4, y: 0.1 }, 1000, 1000)).toBeNull();
+    expect(moveNormalizedPolygonVertex(rect, 0, { x: 0.399, y: 0.1 }, 1000, 1000)).toBeNull();
+    // 自由顶点模式关闭矩形保角约束后，允许合并角点折叠成 3 点三角形
+    const freeTriangle = moveNormalizedPolygonVertex(rect, 0, { x: 0.4, y: 0.1 }, 1000, 1000, undefined, false);
+    expect(freeTriangle).toHaveLength(3);
+
+    // 退化矩形判定：零面积 / 重复顶点必须不是轴对齐矩形
+    expect(isAxisAlignedRectangle([
+      { x: 0.1, y: 0.2 },
+      { x: 0.4, y: 0.2 },
+      { x: 0.7, y: 0.2 },
+      { x: 0.4, y: 0.2 },
+    ])).toBe(false);
+    expect(isAxisAlignedRectangle([
+      { x: 0.1, y: 0.1 },
+      { x: 0.4, y: 0.1 },
+      { x: 0.4, y: 0.4 },
+      { x: 0.4, y: 0.1 },
+    ])).toBe(false);
+
+    const tinyTarget = rectToPolygon(0.1, 0.1, 0.02, 0.3);
+    const tinySibling = rectToPolygon(0.134, 0.1, 0.01, 0.3);
+    const conflict = moveNormalizedEdgeWithLinkedSiblings({
+      targetId: 't',
+      origPoints: tinyTarget,
+      edgeIndex: 1,
+      deltaNorm: { x: 0, y: 0 },
+      siblings: [{ id: 's', points: tinySibling }],
+      pageW: 1000,
+      pageH: 1000,
+      gutterX: 14,
+      gutterY: 14,
+      linkedResize: true,
+    });
+    expect(conflict).toBeNull();
   });
 
   it('在已有 L 形格子的凹槽空白里再画不重叠新格 → 原 L 形格完全不受影响', () => {
-    const bigPoints = rectToPolygon(0.04, 0.04, 0.92, 0.92);
-    const firstNew = { minX: 0.65, maxX: 0.96, minY: 0.60, maxY: 0.96 };
-    const lShape = carvePanelsForNewRect(
-      [{ id: 'big', points: bigPoints }],
-      firstNew,
-      { gutterX: GUTTER, gutterY: GUTTER, pageW: PAGE_W, pageH: PAGE_H },
-    ).get('big')![0];
+    const lShape = [
+      { x: 0.04, y: 0.04 },
+      { x: 0.96, y: 0.04 },
+      { x: 0.96, y: 0.578 },
+      { x: 0.633, y: 0.578 },
+      { x: 0.633, y: 0.96 },
+      { x: 0.04, y: 0.96 },
+    ];
     const notchNew = { minX: 0.65 + GX + 0.05, maxX: 0.93, minY: 0.60 + GY + 0.05, maxY: 0.93 };
     const carved = carvePanelsForNewRect(
       [{ id: 'L', points: lShape }],
@@ -2196,12 +2385,12 @@ describe('comic 加格几何避让（旧格自动收缩 / 消除）', () => {
       maxX: notchNew.maxX + GX,
       minY: notchNew.minY - GY,
       maxY: notchNew.maxY + GY,
-    });
+    }, { pageW: PAGE_W, pageH: PAGE_H });
     expect(unchanged).toHaveLength(1);
-    expect(unchanged[0]).toHaveLength(6);
+    expect(unchanged[0]).toEqual(lShape);
   });
 
-  it('贴近外边缘画框 → 防细刺生效，不留窄毛刺', () => {
+  it('贴近外边缘画框 → 按像素阈值整边退让，不留窄毛刺也不吞并正常块', () => {
     const p = rectToPolygon(0.04, 0.04, 0.92, 0.92);
     const newRect = { minX: 0.06, maxX: 0.36, minY: 0.06, maxY: 0.36 };
     const pieces = carvePanelsForNewRect(
@@ -2211,16 +2400,21 @@ describe('comic 加格几何避让（旧格自动收缩 / 消除）', () => {
     ).get('p');
     expect(pieces).toHaveLength(1);
     const result = pieces![0];
-    expect(result).toHaveLength(6);
+    expect(result).toHaveLength(4);
+    expect(isAxisAlignedRectangle(result)).toBe(true);
     const b = boundsOf(result);
-    // 左侧和顶部不再残留仅 0.003 / 0.008 宽的细条，整格从外边缘利落切开
+    // 左侧 / 顶部 2.6px / 10.3px 窄条均不达 20px 被淘汰；保留面积更大的下方完整大矩形
     expect(b.minX).toBeCloseTo(0.04, 5);
-    expect(b.minY).toBeCloseTo(0.04, 5);
-    expect(result.some(pt => pt.x > 0.04 && pt.x < 0.06)).toBe(false);
-    expect(result.some(pt => pt.y > 0.04 && pt.y < 0.06)).toBe(false);
+    expect(b.maxX).toBeCloseTo(0.96, 5);
+    expect(b.minY).toBeCloseTo(newRect.maxY + GY, 5);
+    expect(b.maxY).toBeCloseTo(0.96, 5);
+    expect(newRect.maxY - b.minY).toBeLessThan(0);
+    expect((b.minY - newRect.maxY) * PAGE_H).toBeCloseTo(GUTTER, 3);
+    expect(result.some(pt => pt.x > 0.04 && pt.x < newRect.minX - GX + 1e-6)).toBe(false);
+    expect(result.some(pt => pt.y > 0.04 && pt.y < newRect.minY - GY + 1e-6)).toBe(false);
   });
 
-  it('贯通切割一分为二，并按面积从大到小返回', () => {
+  it('偏侧贯通新格只做单边整退，保留面积最大单块凸多边形', () => {
     const p = rectToPolygon(0.04, 0.04, 0.92, 0.92);
     const newRect = { minX: 0.30, maxX: 0.38, minY: 0.02, maxY: 0.98 };
     const pieces = carvePanelsForNewRect(
@@ -2228,22 +2422,20 @@ describe('comic 加格几何避让（旧格自动收缩 / 消除）', () => {
       newRect,
       { gutterX: GUTTER, gutterY: GUTTER, pageW: PAGE_W, pageH: PAGE_H },
     ).get('p')!;
-    expect(pieces).toHaveLength(2);
-    expect(pieces[0]).toHaveLength(4);
-    expect(pieces[1]).toHaveLength(4);
-    const [first, second] = pieces;
-    expect(polygonArea(first)).toBeGreaterThanOrEqual(polygonArea(second));
-    const rightBounds = boundsOf(first);
-    const leftBounds = boundsOf(second);
-    expect(rightBounds.minX).toBeCloseTo(newRect.maxX + GX, 5);
-    expect(leftBounds.maxX).toBeCloseTo(newRect.minX - GX, 5);
-    expect(rightBounds.minY).toBeCloseTo(0.04, 5);
-    expect(rightBounds.maxY).toBeCloseTo(0.96, 5);
-    const expectedTotal = 0.92 * 0.92 - ((newRect.maxX + GX) - (newRect.minX - GX)) * 0.92;
-    expect(polygonArea(first) + polygonArea(second)).toBeCloseTo(expectedTotal, 4);
+    expect(pieces).toHaveLength(1);
+    const piece = pieces[0];
+    expect(piece).toHaveLength(4);
+    expect(isAxisAlignedRectangle(piece)).toBe(true);
+    const b = boundsOf(piece);
+    // 右侧大块面积更大，整边左退保留右侧完整矩形
+    expect(b.minX).toBeCloseTo(newRect.maxX + GX, 5);
+    expect(b.maxX).toBeCloseTo(0.96, 5);
+    expect(b.minY).toBeCloseTo(0.04, 5);
+    expect(b.maxY).toBeCloseTo(0.96, 5);
+    expect(polygonArea(piece)).toBeCloseTo((0.96 - (newRect.maxX + GX)) * 0.92, 4);
   });
 
-  it('正中内洞无重叠拆解为四块外部区域', () => {
+  it('正中内洞只保留面积最大的单边整退凸块，不拆成四块外部区域', () => {
     const p = rectToPolygon(0.04, 0.04, 0.92, 0.92);
     const newRect = { minX: 0.40, maxX: 0.60, minY: 0.40, maxY: 0.60 };
     const pieces = carvePanelsForNewRect(
@@ -2251,27 +2443,20 @@ describe('comic 加格几何避让（旧格自动收缩 / 消除）', () => {
       newRect,
       { gutterX: GUTTER, gutterY: GUTTER, pageW: PAGE_W, pageH: PAGE_H },
     ).get('p')!;
-    expect(pieces).toHaveLength(4);
-    const ex0 = newRect.minX - GX;
-    const ex1 = newRect.maxX + GX;
-    const ey0 = newRect.minY - GY;
-    const ey1 = newRect.maxY + GY;
-    const total = pieces.reduce((sum, piece) => sum + polygonArea(piece), 0);
-    const holeArea = (ex1 - ex0) * (ey1 - ey0);
-    expect(total).toBeCloseTo(0.92 * 0.92 - holeArea, 4);
-    for (const piece of pieces) {
-      expect(isUsablePolygonPx(piece.map(pt => ({ x: pt.x * PAGE_W, y: pt.y * PAGE_H })))).toBe(true);
-      // 没有任何一块包含内洞中心或跨入洞内
-      expect(isPointStrictlyInsidePolygonPx(
-        piece.map(pt => ({ x: pt.x * PAGE_W, y: pt.y * PAGE_H })),
-        { x: 0.5 * PAGE_W, y: 0.5 * PAGE_H },
-      )).toBe(false);
-    }
-    const boxes = pieces.map(boundsOf);
-    expect(boxes.some(b => Math.abs(b.maxY - ey0) < 1e-5)).toBe(true);
-    expect(boxes.some(b => Math.abs(b.minY - ey1) < 1e-5)).toBe(true);
-    expect(boxes.some(b => Math.abs(b.maxX - ex0) < 1e-5 && b.minY >= ey0 - 1e-5 && b.maxY <= ey1 + 1e-5)).toBe(true);
-    expect(boxes.some(b => Math.abs(b.minX - ex1) < 1e-5 && b.minY >= ey0 - 1e-5 && b.maxY <= ey1 + 1e-5)).toBe(true);
+    expect(pieces).toHaveLength(1);
+    const piece = pieces[0];
+    expect(piece).toHaveLength(4);
+    expect(isAxisAlignedRectangle(piece)).toBe(true);
+    const b = boundsOf(piece);
+    expect(b.minX).toBeCloseTo(0.04, 5);
+    expect(b.maxX).toBeCloseTo(0.96, 5);
+    expect(b.minY).toBeCloseTo(0.04, 5);
+    expect(b.maxY).toBeCloseTo(newRect.minY - GY, 5);
+    expect(polygonArea(piece)).toBeCloseTo(0.92 * (newRect.minY - GY - 0.04), 4);
+    expect(isPointStrictlyInsidePolygonPx(
+      piece.map(pt => ({ x: pt.x * PAGE_W, y: pt.y * PAGE_H })),
+      { x: 0.5 * PAGE_W, y: 0.5 * PAGE_H },
+    )).toBe(false);
   });
 
   it('斜切梯形避让保持斜边', () => {
@@ -2287,9 +2472,10 @@ describe('comic 加格几何避让（旧格自动收缩 / 消除）', () => {
       newRect,
       { gutterX: GUTTER, gutterY: GUTTER, pageW: PAGE_W, pageH: PAGE_H },
     ).get('trap')!;
-    expect(pieces.length).toBeGreaterThanOrEqual(1);
+    expect(pieces).toHaveLength(1);
     const merged = pieces.flat();
     expect(merged.some(pt => Math.abs(pt.x - 0.90) < 1e-5 && Math.abs(pt.y - 0.10) < 1e-5)).toBe(true);
+    expect(isUsablePolygonPx(merged.map(pt => ({ x: pt.x * PAGE_W, y: pt.y * PAGE_H })))).toBe(true);
     expect(merged.some(pt => Math.abs(pt.x - 0.75) < 1e-5 && Math.abs(pt.y - 0.90) < 1e-5)).toBe(true);
     for (const piece of pieces) {
       expect(piece.length).toBeGreaterThanOrEqual(4);
@@ -2418,13 +2604,6 @@ describe('comic 加格几何避让（旧格自动收缩 / 消除）', () => {
     expect(Math.min(...dists)).toBeCloseTo(expectedDist, 3);
     expect(Math.min(...dists)).toBeGreaterThan(expectedDist - 1e-4);
 
-    // 轴对齐矩形外扩仍精确为矩形
-    const expandedRect = expandNormalizedPolygonByGutter(rectToPolygon(0.2, 0.3, 0.4, 0.2), gx, gy);
-    const expandedBox = boundsOf(expandedRect);
-    expect(expandedBox.minX).toBeCloseTo(0.2 - gx, 6);
-    expect(expandedBox.maxX).toBeCloseTo(0.6 + gx, 6);
-    expect(expandedBox.minY).toBeCloseTo(0.3 - gy, 6);
-    expect(expandedBox.maxY).toBeCloseTo(0.5 + gy, 6);
   });
 
   it('carvePanelsForActivePolygon 对 L 形画格按 gutterX 收缩重叠兄弟格且不误裁凹槽空白', () => {
@@ -2460,7 +2639,7 @@ describe('comic 加格几何避让（旧格自动收缩 / 消除）', () => {
     expect(rb.maxY).toBeCloseTo(0.85, 5);
   });
 
-  it('subtractPolygonFromNormalizedPolygon 支持贴边相切不误裁与严格内洞拆解', () => {
+  it('subtractPolygonFromNormalizedPolygon 支持贴边相切不误裁与内洞单边整退留最大块', () => {
     const subject = rectToPolygon(0.1, 0.1, 0.8, 0.8);
     const touching = rectToPolygon(0.9, 0.1, 0.2, 0.8);
     const untouched = subtractPolygonFromNormalizedPolygon(subject, touching);
@@ -2477,11 +2656,180 @@ describe('comic 加格几何避让（旧格自动收缩 / 消除）', () => {
       pageW: PAGE_W,
       pageH: PAGE_H,
     });
-    expect(holePieces.length).toBeGreaterThanOrEqual(2);
-    const totalArea = holePieces.reduce((sum, piece) => sum + polygonArea(piece), 0);
-    expect(totalArea).toBeCloseTo(0.64 - 0.04, 4);
-    for (const piece of holePieces) {
-      expect(isUsablePolygonPx(piece.map(pt => ({ x: pt.x * PAGE_W, y: pt.y * PAGE_H })))).toBe(true);
+    expect(holePieces).toHaveLength(1);
+    const piece = holePieces[0];
+    expect(piece).toHaveLength(4);
+    expect(isAxisAlignedRectangle(piece)).toBe(true);
+    expect(isUsablePolygonPx(piece.map(pt => ({ x: pt.x * PAGE_W, y: pt.y * PAGE_H })))).toBe(true);
+    // 左右大块中面积最大的单块（0.35 × 0.8）整边退让保留
+    expect(polygonArea(piece)).toBeCloseTo(0.28, 4);
+    const b = boundsOf(piece);
+    expect(b.minX).toBeCloseTo(0.55, 5);
+    expect(b.maxX).toBeCloseTo(0.9, 5);
+    expect(b.minY).toBeCloseTo(0.1, 5);
+    expect(b.maxY).toBeCloseTo(0.9, 5);
+  });
+});
+
+describe('严格有限线段切格引擎与跨格连续切', () => {
+  const PW = 1000;
+  const PH = 1000;
+  const GUTTER = 14;
+  const square = rectToPolygon(0.1, 0.1, 0.8, 0.8);
+
+  const halfGutterViolation = (piece: ComicPoint[], start: ComicPoint, end: ComicPoint): number => {
+    const ax = start.x * PW;
+    const ay = start.y * PH;
+    const dx = (end.x - start.x) * PW;
+    const dy = (end.y - start.y) * PH;
+    const len = Math.hypot(dx, dy);
+    const nx = -dy / len;
+    const ny = dx / len;
+    const dists = piece.map(pt => (pt.x * PW - ax) * nx + (pt.y * PH - ay) * ny);
+    const half = GUTTER / 2;
+    const onPosSide = Math.min(...dists) >= half - 0.35;
+    const onNegSide = Math.max(...dists) <= -half + 0.35;
+    if (!onPosSide && !onNegSide) return Infinity;
+    return 0;
+  };
+
+  it('严格贯穿才允许切开：格内短线 / 仅碰一侧 / 同边贴边 / 仅擦一角 / 端点距边 3px 均返回 null', () => {
+    // 完整对角贯穿（顶点到顶点）
+    const diagonal = evaluateSegmentCutOnPolygon(
+      square, { x: 0.1, y: 0.1 }, { x: 0.9, y: 0.9 }, GUTTER, PW, PH,
+    );
+    expect(diagonal).not.toBeNull();
+    expect(diagonal!.pieces).toHaveLength(2);
+    expect(diagonal!.entry.x).toBeCloseTo(0.1, 4);
+    expect(diagonal!.entry.y).toBeCloseTo(0.1, 4);
+    expect(diagonal!.exit.x).toBeCloseTo(0.9, 4);
+    expect(diagonal!.exit.y).toBeCloseTo(0.9, 4);
+    for (const piece of diagonal!.pieces) {
+      expect(isUsablePolygonPx(piece.map(pt => ({ x: pt.x * PW, y: pt.y * PH })))).toBe(true);
+      expect(halfGutterViolation(piece, { x: 0.1, y: 0.1 }, { x: 0.9, y: 0.9 })).toBe(0);
     }
+
+    // 对边横切 + 邻边切角
+    const horizontal = evaluateSegmentCutOnPolygon(square, { x: 0.05, y: 0.5 }, { x: 0.95, y: 0.5 }, GUTTER, PW, PH);
+    expect(horizontal).not.toBeNull();
+    expect(horizontal!.pieces).toHaveLength(2);
+    const cornerCut = evaluateSegmentCutOnPolygon(square, { x: 0.5, y: 0.1 }, { x: 0.9, y: 0.5 }, GUTTER, PW, PH);
+    expect(cornerCut).not.toBeNull();
+    expect(cornerCut!.pieces).toHaveLength(2);
+    for (const piece of cornerCut!.pieces) {
+      expect(isUsablePolygonPx(piece.map(pt => ({ x: pt.x * PW, y: pt.y * PH })))).toBe(true);
+    }
+
+    // 近角斜切仍可按全局格缝修边
+    const nearCorner = evaluateSegmentCutOnPolygon(
+      square, { x: 0.1, y: 0.105 }, { x: 0.9, y: 0.895 }, GUTTER, PW, PH,
+    );
+    expect(nearCorner).not.toBeNull();
+    expect(nearCorner!.pieces).toHaveLength(2);
+    for (const piece of nearCorner!.pieces) {
+      expect(halfGutterViolation(piece, { x: 0.1, y: 0.105 }, { x: 0.9, y: 0.895 })).toBe(0);
+    }
+
+    // 格内短线
+    expect(evaluateSegmentCutOnPolygon(square, { x: 0.3, y: 0.3 }, { x: 0.5, y: 0.5 }, GUTTER, PW, PH)).toBeNull();
+    // 仅从一侧边进入并停在格内
+    expect(evaluateSegmentCutOnPolygon(square, { x: 0.1, y: 0.5 }, { x: 0.5, y: 0.5 }, GUTTER, PW, PH)).toBeNull();
+    // 沿同一条外边贴边滑行
+    expect(evaluateSegmentCutOnPolygon(square, { x: 0.1, y: 0.2 }, { x: 0.1, y: 0.8 }, GUTTER, PW, PH)).toBeNull();
+    // 仅擦过一个角点
+    expect(evaluateSegmentCutOnPolygon(square, { x: 0.05, y: 0.15 }, { x: 0.15, y: 0.05 }, GUTTER, PW, PH)).toBeNull();
+    // 端点停在格内距边仅 3px（不得被暴力吸附到边上）
+    expect(evaluateSegmentCutOnPolygon(square, { x: 0.103, y: 0.5 }, { x: 0.9, y: 0.5 }, GUTTER, PW, PH)).toBeNull();
+    // 线段太短 < 4px
+    expect(evaluateSegmentCutOnPolygon(square, { x: 0.5, y: 0.5 }, { x: 0.503, y: 0.5 }, GUTTER, PW, PH)).toBeNull();
+  });
+
+  it('视频 2 场景：右侧窄格里的短斜线不会产生剑气切到远处画格', () => {
+    const panels = [
+      { id: 'right', points: rectToPolygon(0.72, 0.08, 0.24, 0.84) },
+      { id: 'leftTop', points: rectToPolygon(0.04, 0.06, 0.26, 0.34) },
+      { id: 'leftBottom', points: rectToPolygon(0.04, 0.60, 0.26, 0.34) },
+      { id: 'centerBottom', points: rectToPolygon(0.40, 0.78, 0.24, 0.16) },
+    ];
+    const start = { x: 0.76, y: 0.30 };
+    const end = { x: 0.82, y: 0.42 };
+    expect(evaluateSegmentSliceAcrossPanels({
+      panels, start, end, gutterPx: GUTTER, pageW: PW, pageH: PH,
+    })).toEqual([]);
+    for (const panel of panels) {
+      // 即使把这条线的无限延长线指向其他画格，有限线段引擎也绝不切开对方
+      expect(sliceAnyPolygonByLine(panel.points, start, end, GUTTER, PW, PH)).toBeNull();
+    }
+  });
+
+  it('一条完整长线连续穿过 3 个画格 → 3 格全部命中，未触及第 4 格不动', () => {
+    const panels = [
+      { id: 'g1', points: rectToPolygon(0.05, 0.15, 0.25, 0.50) },
+      { id: 'g2', points: rectToPolygon(0.35, 0.15, 0.25, 0.50) },
+      { id: 'g3', points: rectToPolygon(0.65, 0.15, 0.30, 0.50) },
+      { id: 'far', points: rectToPolygon(0.35, 0.72, 0.25, 0.22) },
+    ];
+    const hits = evaluateSegmentSliceAcrossPanels({
+      panels,
+      start: { x: 0.02, y: 0.40 },
+      end: { x: 0.98, y: 0.40 },
+      gutterPx: GUTTER,
+      pageW: PW,
+      pageH: PH,
+    });
+    expect(hits.map(hit => hit.panelId).sort()).toEqual(['g1', 'g2', 'g3']);
+    for (const hit of hits) {
+      expect(hit.pieces).toHaveLength(2);
+      for (const piece of hit.pieces) {
+        expect(isUsablePolygonPx(piece.map(pt => ({ x: pt.x * PW, y: pt.y * PH })))).toBe(true);
+      }
+    }
+  });
+
+  it('线穿通格 1 后停在格 2 内部未穿出 → 只切格 1，格 2 保持完好', () => {
+    const panels = [
+      { id: 'g1', points: rectToPolygon(0.05, 0.10, 0.25, 0.80) },
+      { id: 'g2', points: rectToPolygon(0.35, 0.10, 0.25, 0.80) },
+    ];
+    const hits = evaluateSegmentSliceAcrossPanels({
+      panels,
+      start: { x: 0.02, y: 0.50 },
+      end: { x: 0.45, y: 0.50 },
+      gutterPx: GUTTER,
+      pageW: PW,
+      pageH: PH,
+    });
+    expect(hits.map(hit => hit.panelId)).toEqual(['g1']);
+    // 终点停在 g2 内部 100px 处：绝不能把 g2 吸附到左边界再切
+    expect(evaluateSegmentCutOnPolygon(
+      panels[1].points, { x: 0.02, y: 0.50 }, { x: 0.45, y: 0.50 }, GUTTER, PW, PH,
+    )).toBeNull();
+  });
+
+  it('历史遗留凹 L 形对角线完整贯穿仍能产出全部合法凸块', () => {
+    const concaveL = [
+      { x: 0.5, y: 0.1 },
+      { x: 0.9, y: 0.1 },
+      { x: 0.9, y: 0.9 },
+      { x: 0.1, y: 0.9 },
+      { x: 0.1, y: 0.5 },
+      { x: 0.5, y: 0.5 },
+    ];
+    const cut = evaluateSegmentCutOnPolygon(
+      concaveL, { x: 0.9, y: 0.1 }, { x: 0.1, y: 0.9 }, GUTTER, PW, PH,
+    );
+    expect(cut).not.toBeNull();
+    expect(cut!.pieces.length).toBeGreaterThanOrEqual(2);
+    for (const piece of cut!.pieces) {
+      expect(isUsablePolygonPx(piece.map(pt => ({ x: pt.x * PW, y: pt.y * PH })))).toBe(true);
+    }
+  });
+
+  it('切格吸附阈值按鼠标/触摸区分并在低缩放封顶', () => {
+    expect(getCutSnapThreshold('mouse', 1)).toBeCloseTo(14, 4);
+    expect(getCutSnapThreshold('touch', 1)).toBeCloseTo(22, 4);
+    expect(getCutSnapThreshold('mouse', 0.25)).toBeCloseTo(24, 4);
+    expect(getCutSnapThreshold('touch', 0.25)).toBeCloseTo(32, 4);
+    expect(getCutSnapThreshold('mouse', 2)).toBeCloseTo(7, 4);
   });
 });

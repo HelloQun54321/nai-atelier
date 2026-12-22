@@ -3,7 +3,6 @@ import { Image as ImageIcon, RotateCw } from 'lucide-react';
 import { t, useLanguage } from '../../services/i18n';
 import {
   clampAnchorCoord,
-  doesSegmentIntersectPolygon,
   getPanelBoundingBox,
   hitTestPanel,
   pointInPolygon,
@@ -13,8 +12,9 @@ import {
 } from '../../services/comic/comicGeometry';
 import { resolveDraftGutters, resolveDraftMargins } from '../../services/comic/comicPreferences';
 import {
-  findCutIntersectionsWithPanel,
+  evaluateSegmentSliceAcrossPanels,
   findEmptyRectAtPoint,
+  getCutSnapThreshold,
   isAxisAlignedRectangle,
   isPointStrictlyInsidePolygonPx,
   moveNormalizedEdgeWithLinkedSiblings,
@@ -158,7 +158,6 @@ interface ComicCanvasProps {
   onMoveInpaintAnchor?: (anchorId: string, x: number, y: number) => void;
   onAddPanel: (points: ComicPoint[], asOverlay?: boolean) => void;
   onSliceAtLine: (start: ComicPoint, end: ComicPoint, gutterOverridePx?: number) => void;
-  onSlicePolygonPath?: (panelId: string, path: ComicPoint[], gutterOverridePx?: number) => void;
   onDuplicateSelection?: () => void;
   onDeleteSelection?: () => void;
   onCommitStroke: (stroke: ComicStroke, drawingLayerId?: string) => void;
@@ -205,7 +204,7 @@ type DragAction =
   | { kind: 'resize-inpaint'; origX: number; origY: number }
   | { kind: 'move-inpaint-anchor'; anchorId: string }
   | { kind: 'draw-panel'; startPoint: ComicPoint; currentPoint: ComicPoint }
-  | { kind: 'slice'; startPoint: ComicPoint; currentPoint: ComicPoint; snapPanelId?: string; snapStartPoint?: ComicPoint; crossedEnd?: ComicPoint; moved?: boolean }
+  | { kind: 'slice'; startPoint: ComicPoint; currentPoint: ComicPoint }
   | { kind: 'move-bubble'; id: string; dx: number; dy: number; origX: number; origY: number; origRotation: number }
   | { kind: 'resize-bubble'; id: string; handle: ResizeHandleDir; startPoint: ComicPoint; origX: number; origY: number; origW: number; origH: number }
   | { kind: 'rotate-bubble'; id: string; cx: number; cy: number; startAngle: number; origRotation: number }
@@ -284,7 +283,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   onMoveInpaintAnchor,
   onAddPanel,
   onSliceAtLine,
-  onSlicePolygonPath,
   onDuplicateSelection,
   onDeleteSelection,
   onCommitStroke,
@@ -328,18 +326,14 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   const [snapGuide, setSnapGuide] = useState<{ x?: number; y?: number }>({});
   const [snapGuides, setSnapGuides] = useState<ComicSnapGuide[]>([]);
   const [rotationBadge, setRotationBadge] = useState<{ cx: number; cy: number; angle: number } | null>(null);
-  const [activeCut, setActiveCut] = useState<{ panelId: string; points: ComicPoint[] } | null>(null);
   const [cutHover, setCutHover] = useState<ComicCutSnapHit | null>(null);
-  const [cutCursor, setCutCursor] = useState<ComicPoint | null>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const [spacePressed, setSpacePressed] = useState(false);
   const [inlineEdit, setInlineEdit] = useState<InlineEditState>(null);
   const [visibleRect, setVisibleRect] = useState<{ minX: number; maxX: number; minY: number; maxY: number } | null>(null);
 
   useEffect(() => {
-    setActiveCut(null);
     setCutHover(null);
-    setCutCursor(null);
     setSnapGuides([]);
     setRotationBadge(null);
   }, [activeTool, draft.creationMode]);
@@ -550,6 +544,39 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft.aiPage.guidePanels, draft.creationMode, pageH, pageW, sortedPanels]);
 
+  const resolveCutDrag = (
+    origin: ComicPoint,
+    rawPt: ComicPoint,
+    modifier: { shiftKey?: boolean; altKey?: boolean; pointerType?: string },
+  ): { point: ComicPoint; near: ComicCutSnapHit | null } => {
+    let aligned = rawPt;
+    if (modifier.shiftKey) {
+      // 强角度吸附：按住 Shift 按 15° 步进锁定划线方向
+      const dx = (rawPt.x - origin.x) * pageW;
+      const dy = (rawPt.y - origin.y) * pageH;
+      const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 12)) * (Math.PI / 12);
+      const dist = Math.hypot(dx, dy);
+      aligned = {
+        x: Math.min(1, Math.max(0, origin.x + (Math.cos(angle) * dist) / Math.max(1, pageW))),
+        y: Math.min(1, Math.max(0, origin.y + (Math.sin(angle) * dist) / Math.max(1, pageH))),
+      };
+    } else if (!modifier.altKey) {
+      // 轻角度吸附：偏离水平/垂直 5° 内自动吸成纯横/竖直线，按住 Alt 可临时关闭
+      const dx = (rawPt.x - origin.x) * pageW;
+      const dy = (rawPt.y - origin.y) * pageH;
+      if (Math.hypot(dx, dy) > 0.01) {
+        const angleDeg = Math.abs((Math.atan2(dy, dx) * 180) / Math.PI);
+        const offHorizontal = Math.min(angleDeg, 180 - angleDeg);
+        const offVertical = Math.abs(90 - angleDeg);
+        if (offHorizontal <= 5) aligned = { x: rawPt.x, y: origin.y };
+        else if (offVertical <= 5) aligned = { x: origin.x, y: rawPt.y };
+      }
+    }
+    const thresholdPx = getCutSnapThreshold(modifier.pointerType, zoom);
+    const near = snapCutPointToPanels(editableCutPanels, aligned, pageW, pageH, thresholdPx);
+    return { point: near?.point || aligned, near };
+  };
+
   const resolvedMargins = useMemo(() => resolveDraftMargins(draft), [draft]);
   const resolvedGutters = useMemo(() => resolveDraftGutters(draft), [draft]);
   const fullPageBounds: NormalizedBounds = { minX: 0, minY: 0, maxX: 1, maxY: 1 };
@@ -710,29 +737,24 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     if (activeTool === 'slice') {
       if (panelsLayerProps.locked) return;
       event.currentTarget.setPointerCapture?.(event.pointerId);
-      const thresholdPx = (event.pointerType === 'touch' ? 22 : 14) / Math.max(0.25, zoom);
-      const candidates = activeCut
-        ? editableCutPanels.filter(item => item.id === activeCut.panelId)
-        : editableCutPanels;
-      const near = snapCutPointToPanels(candidates, pt, pageW, pageH, thresholdPx);
+      const near = snapCutPointToPanels(
+        editableCutPanels,
+        pt,
+        pageW,
+        pageH,
+        getCutSnapThreshold(event.pointerType, zoom),
+      );
       const hitPanel = near?.panelId
-        ? candidates.find(item => item.id === near.panelId)
-        : candidates.find(item => pointInPolygon(pt, item.points));
-      if (hitPanel && !activeCut) {
+        ? editableCutPanels.find(item => item.id === near.panelId)
+        : editableCutPanels.find(item => pointInPolygon(pt, item.points));
+      if (hitPanel) {
         onSelect(draft.creationMode === 'ai-page'
           ? { kind: 'guide-panel', id: hitPanel.id }
           : { kind: 'panel', id: hitPanel.id });
       }
+      const startPoint = near?.point || pt;
       setCutHover(near);
-      setCutCursor(near?.point || pt);
-      setDrag({
-        kind: 'slice',
-        startPoint: near?.point || pt,
-        currentPoint: near?.point || pt,
-        snapPanelId: activeCut?.panelId || hitPanel?.id || near?.panelId,
-        snapStartPoint: activeCut ? undefined : near?.point,
-        moved: false,
-      });
+      setDrag({ kind: 'slice', startPoint, currentPoint: startPoint });
       return;
     }
 
@@ -815,24 +837,16 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       touchPointsRef.current.set(event.pointerId, pt);
     }
 
-    // 切割工具悬停预演：边界高亮 + 磁吸圆点 + 拐弯虚线与实时格缝带宽
+    // 切割工具悬停预演：全页可切格统一角点优先 + 边投影吸附
     if (!drag && activeTool === 'slice') {
-      const thresholdPx = (event.pointerType === 'touch' ? 22 : 14) / Math.max(0.25, zoom);
-      const candidates = activeCut
-        ? editableCutPanels.filter(item => item.id === activeCut.panelId)
-        : editableCutPanels;
-      let next = pt;
-      if (activeCut && event.shiftKey) {
-        const prev = activeCut.points[activeCut.points.length - 1];
-        const dx = pt.x - prev.x;
-        const dy = pt.y - prev.y;
-        const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
-        const dist = Math.hypot(dx, dy);
-        next = { x: prev.x + Math.cos(angle) * dist, y: prev.y + Math.sin(angle) * dist };
-      }
-      const near = snapCutPointToPanels(candidates, next, pageW, pageH, thresholdPx);
+      const near = snapCutPointToPanels(
+        editableCutPanels,
+        pt,
+        pageW,
+        pageH,
+        getCutSnapThreshold(event.pointerType, zoom),
+      );
       setCutHover(near);
-      setCutCursor(near?.point || (activeCut ? next : null));
       return;
     }
 
@@ -864,61 +878,9 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     }
 
     if (drag.kind === 'slice') {
-      const moved = drag.moved || Math.hypot((pt.x - drag.startPoint.x) * pageW, (pt.y - drag.startPoint.y) * pageH) >= 5;
-      const origin = activeCut ? activeCut.points[activeCut.points.length - 1] : drag.startPoint;
-      let next = pt;
-      if (event.shiftKey) {
-        // 强角度吸附：按住 Shift 按 15° 步进锁定划线方向
-        const dx = (pt.x - origin.x) * pageW;
-        const dy = (pt.y - origin.y) * pageH;
-        const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 12)) * (Math.PI / 12);
-        const dist = Math.hypot(dx, dy);
-        next = {
-          x: Math.min(1, Math.max(0, origin.x + (Math.cos(angle) * dist) / Math.max(1, pageW))),
-          y: Math.min(1, Math.max(0, origin.y + (Math.sin(angle) * dist) / Math.max(1, pageH))),
-        };
-      } else if (!event.altKey) {
-        // 轻角度吸附：偏离水平/垂直 5° 内自动吸成纯横/竖直线，按住 Alt 可临时关闭画极小斜角
-        const dx = (pt.x - origin.x) * pageW;
-        const dy = (pt.y - origin.y) * pageH;
-        if (Math.hypot(dx, dy) > 0.01) {
-          const angleDeg = Math.abs((Math.atan2(dy, dx) * 180) / Math.PI);
-          const offHorizontal = Math.min(angleDeg, 180 - angleDeg);
-          const offVertical = Math.abs(90 - angleDeg);
-          if (offHorizontal <= 5) {
-            next = { x: pt.x, y: origin.y };
-          } else if (offVertical <= 5) {
-            next = { x: origin.x, y: pt.y };
-          }
-        }
-      }
-      const thresholdPx = (event.pointerType === 'touch' ? 22 : 14) / Math.max(0.25, zoom);
-      const candidates = drag.snapPanelId
-        ? editableCutPanels.filter(item => item.id === drag.snapPanelId)
-        : editableCutPanels;
-      const near = snapCutPointToPanels(candidates, next, pageW, pageH, thresholdPx);
-      let crossedEnd: ComicPoint | undefined;
-      if (!activeCut && drag.snapPanelId && drag.snapStartPoint && !near) {
-        const target = editableCutPanels.find(item => item.id === drag.snapPanelId);
-        if (target) {
-          const hits = findCutIntersectionsWithPanel(target.id, target.points, drag.snapStartPoint, next, pageW, pageH);
-          const validHits = hits.filter(h => (
-            Math.hypot((h.point.x - drag.snapStartPoint!.x) * pageW, (h.point.y - drag.snapStartPoint!.y) * pageH) >= 12
-          ));
-          if (validHits.length) {
-            const farHit = validHits.reduce((far, hit) => (
-              Math.hypot((hit.point.x - drag.snapStartPoint!.x) * pageW, (hit.point.y - drag.snapStartPoint!.y) * pageH)
-              > Math.hypot((far.point.x - drag.snapStartPoint!.x) * pageW, (far.point.y - drag.snapStartPoint!.y) * pageH)
-                ? hit
-                : far
-            ));
-            crossedEnd = farHit.point;
-          }
-        }
-      }
-      setCutHover(near);
-      setCutCursor(crossedEnd || near?.point || next);
-      setDrag({ ...drag, currentPoint: near?.point || next, crossedEnd, moved });
+      const resolved = resolveCutDrag(drag.startPoint, pt, event);
+      setCutHover(resolved.near);
+      setDrag({ ...drag, currentPoint: resolved.point });
       return;
     }
 
@@ -1019,7 +981,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         };
         const rawMovedPts = useRectResize
           ? resizeNormalizedRectangleCorner(drag.origPoints, drag.vertexIndex, targetCorner, pageW, pageH, panelBounds)
-          : moveNormalizedPolygonVertex(drag.origPoints, drag.vertexIndex, targetCorner, pageW, pageH, panelBounds);
+          : moveNormalizedPolygonVertex(drag.origPoints, drag.vertexIndex, targetCorner, pageW, pageH, panelBounds, !allowFreeVertexEdit);
         const movedPts = rawMovedPts ? simplifyCollinearPoints(rawMovedPts, pageW, pageH) : null;
         if (movedPts) {
           setSnapGuides(snapped.guides);
@@ -1060,7 +1022,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         return;
       }
 
-      const rawMovedPts = moveNormalizedPolygonEdge(drag.origPoints, drag.edgeIndex, snapped.delta, pageW, pageH, panelBounds);
+      const rawMovedPts = moveNormalizedPolygonEdge(drag.origPoints, drag.edgeIndex, snapped.delta, pageW, pageH, panelBounds, !allowFreeVertexEdit);
       const movedPts = rawMovedPts ? simplifyCollinearPoints(rawMovedPts, pageW, pageH) : null;
       if (movedPts) {
         setSnapGuides(snapped.guides);
@@ -1125,9 +1087,19 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
           { x: drag.origPoints[drag.vertexIndex].x + snapped.delta.x, y: drag.origPoints[drag.vertexIndex].y + snapped.delta.y },
           pageW,
           pageH,
+          undefined,
+          !allowFreeVertexEdit,
         );
       } else {
-        nextPts = moveNormalizedPolygonEdge(drag.origPoints, drag.edgeIndex, snapped.delta, pageW, pageH);
+        nextPts = moveNormalizedPolygonEdge(
+          drag.origPoints,
+          drag.edgeIndex,
+          snapped.delta,
+          pageW,
+          pageH,
+          undefined,
+          !allowFreeVertexEdit,
+        );
       }
       if (nextPts) nextPts = simplifyCollinearPoints(nextPts, pageW, pageH);
       if (nextPts) {
@@ -1447,76 +1419,21 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         }
       }
     } else if (drag.kind === 'slice') {
-      const thresholdPx = 14 / Math.max(0.25, zoom);
-      const curPt = drag.currentPoint;
-      if (activeCut) {
-        const target = editableCutPanels.find(item => item.id === activeCut.panelId);
-        if (target) {
-          const nearEnd = snapCutPointToPanels([target], curPt, pageW, pageH, thresholdPx);
-          const prevPt = activeCut.points[activeCut.points.length - 1];
-          const hits = findCutIntersectionsWithPanel(target.id, target.points, prevPt, curPt, pageW, pageH);
-          const boundaryEnd = hits[0]?.point || nearEnd?.point;
-          const distFromStart = Math.hypot((curPt.x - activeCut.points[0].x) * pageW, (curPt.y - activeCut.points[0].y) * pageH);
-          if (boundaryEnd && distFromStart >= 10 && onSlicePolygonPath) {
-            onSlicePolygonPath(target.id, [...activeCut.points, boundaryEnd]);
-            setActiveCut(null);
-            setCutHover(null);
-            setCutCursor(null);
-          } else {
-            const targetPx = target.points.map(p => ({ x: p.x * pageW, y: p.y * pageH }));
-            if (isPointStrictlyInsidePolygonPx(targetPx, { x: curPt.x * pageW, y: curPt.y * pageH })) {
-              const distFromPrev = Math.hypot((curPt.x - prevPt.x) * pageW, (curPt.y - prevPt.y) * pageH);
-              if (distFromPrev >= 6) {
-                setActiveCut({ ...activeCut, points: [...activeCut.points, curPt] });
-                setCutHover(null);
-                setCutCursor(curPt);
-              }
-            } else {
-              setActiveCut(null);
-              setCutHover(null);
-              setCutCursor(null);
-            }
-          }
-        } else {
-          setActiveCut(null);
-        }
-      } else if (drag.snapPanelId && drag.snapStartPoint) {
-        const target = editableCutPanels.find(item => item.id === drag.snapPanelId);
-        if (target) {
-          const cutOrigin = drag.snapStartPoint;
-          const nearEnd = snapCutPointToPanels([target], curPt, pageW, pageH, thresholdPx);
-          const nearEndValid = Boolean(nearEnd)
-            && Math.hypot((nearEnd!.point.x - cutOrigin.x) * pageW, (nearEnd!.point.y - cutOrigin.y) * pageH) >= 12;
-          let endPt: ComicPoint | undefined;
-          if (nearEndValid) {
-            endPt = nearEnd!.point;
-          } else if (drag.crossedEnd) {
-            endPt = drag.crossedEnd;
-          } else {
-            const hits = findCutIntersectionsWithPanel(target.id, target.points, cutOrigin, curPt, pageW, pageH);
-            const validHits = hits.filter(h => (
-              Math.hypot((h.point.x - cutOrigin.x) * pageW, (h.point.y - cutOrigin.y) * pageH) >= 12
-            ));
-            if (validHits.length) {
-              endPt = validHits.reduce((far, hit) => (
-                Math.hypot((hit.point.x - cutOrigin.x) * pageW, (hit.point.y - cutOrigin.y) * pageH)
-                > Math.hypot((far.point.x - cutOrigin.x) * pageW, (far.point.y - cutOrigin.y) * pageH)
-                  ? hit
-                  : far
-              )).point;
-            }
-          }
-          if (endPt && onSlicePolygonPath) {
-            onSlicePolygonPath(target.id, [drag.snapStartPoint, endPt]);
-            setCutHover(null);
-            setCutCursor(null);
-          } else if (Math.hypot(curPt.x - drag.startPoint.x, curPt.y - drag.startPoint.y) > 0.04) {
-            onSliceAtLine(drag.startPoint, curPt);
-          }
-        }
-      } else if (Math.hypot(curPt.x - drag.startPoint.x, curPt.y - drag.startPoint.y) > 0.04) {
-        onSliceAtLine(drag.startPoint, curPt);
-      }
+      // 直接读取松手时的准确坐标计算最终 [start, end]
+      const rawEnd = event && Number.isFinite(event.clientX) && Number.isFinite(event.clientY)
+        ? toNormalizedPoint(event.clientX, event.clientY)
+        : drag.currentPoint;
+      const resolved = resolveCutDrag(drag.startPoint, rawEnd, {
+        shiftKey: event?.shiftKey,
+        altKey: event?.altKey,
+        pointerType: event?.pointerType,
+      });
+      const distPx = Math.hypot(
+        (resolved.point.x - drag.startPoint.x) * pageW,
+        (resolved.point.y - drag.startPoint.y) * pageH,
+      );
+      setCutHover(null);
+      if (distPx >= 1) onSliceAtLine(drag.startPoint, resolved.point);
     } else if (drag.kind === 'move-panel' || drag.kind === 'vertex' || drag.kind === 'edge') {
       if (onCommitPanelEdit) {
         onCommitPanelEdit(drag.panelId);
@@ -1600,21 +1517,23 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     ? draft.aiPage.guidePanels.find(gp => gp.id === selection.id)
     : undefined;
 
-  const sliceTargetIds = useMemo(() => {
-    const ids = new Set<string>();
-    if (activeCut) {
-      ids.add(activeCut.panelId);
-      return ids;
-    }
-    if (cutHover) ids.add(cutHover.panelId);
-    if (drag?.kind !== 'slice') return ids;
-    for (const item of editableCutPanels) {
-      if (doesSegmentIntersectPolygon(drag.startPoint, drag.currentPoint, item.points)) {
-        ids.add(item.id);
-      }
-    }
-    return ids;
-  }, [activeCut, cutHover, drag, editableCutPanels]);
+  // 预览 = 执行唯一事实源：仅对真正通过严格有限线段贯穿判定的画格高亮与渲染切缝
+  const sliceEvaluations = useMemo(() => {
+    if (drag?.kind !== 'slice') return [];
+    return evaluateSegmentSliceAcrossPanels({
+      panels: editableCutPanels,
+      start: drag.startPoint,
+      end: drag.currentPoint,
+      gutterPx: draft.gutterPx,
+      pageW,
+      pageH,
+    });
+  }, [drag, editableCutPanels, draft.gutterPx, pageW, pageH]);
+
+  const sliceTargetIds = useMemo(
+    () => new Set(sliceEvaluations.map(item => item.panelId)),
+    [sliceEvaluations],
+  );
 
   const cursorClass = isPanningMode
     ? (drag?.kind === 'pan-viewport' ? 'cursor-grabbing' : 'cursor-grab')
@@ -3155,13 +3074,10 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                 />
               )}
 
-              {/* 切割工具边界高亮 + 自由划线格缝宽带预演 */}
+              {/* 切割工具边界高亮 + 严格贯穿候选择切缝预演 */}
               {activeTool === 'slice' && (() => {
                 const hoverPanel = cutHover ? editableCutPanels.find(item => item.id === cutHover.panelId) : undefined;
-                const polyVertices = activeCut ? activeCut.points : [];
-                const previewLine: ComicPoint[] = polyVertices.length > 0
-                  ? (cutCursor ? [...polyVertices, cutCursor] : polyVertices)
-                  : (drag?.kind === 'slice' ? [drag.startPoint, drag.currentPoint] : []);
+                const isDragging = drag?.kind === 'slice';
                 const previewGutterPx = draft.gutterPx;
                 return (
                   <g>
@@ -3182,33 +3098,56 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                         />
                       );
                     })()}
-                    {previewLine.length > 1 && (
-                      <g fill="none" strokeLinejoin="round" strokeLinecap="round">
-                        {previewGutterPx > 0 && (
-                          <polyline
-                            points={previewLine.map(pt => `${pt.x * pageW},${pt.y * pageH}`).join(' ')}
-                            stroke="#ef4444"
-                            strokeWidth={previewGutterPx}
-                            opacity={0.18}
-                          />
-                        )}
-                        <polyline
-                          points={previewLine.map(pt => `${pt.x * pageW},${pt.y * pageH}`).join(' ')}
-                          stroke="#ef4444"
-                          strokeWidth={3}
-                          strokeDasharray="8 5"
-                        />
-                      </g>
-                    )}
-                    {polyVertices.map((pt, idx) => (
-                      <circle key={`cut-pt-${idx}`} cx={pt.x * pageW} cy={pt.y * pageH} r={5.5} fill="#ef4444" stroke="#ffffff" strokeWidth={2} />
-                    ))}
-                    {drag?.kind === 'slice' && !activeCut && previewLine.length >= 2 && (
+                    {isDragging && (
                       <>
-                        <circle cx={previewLine[0].x * pageW} cy={previewLine[0].y * pageH} r={5.5} fill="#ef4444" stroke="#ffffff" strokeWidth={1.5} />
-                        <circle cx={previewLine[previewLine.length - 1].x * pageW} cy={previewLine[previewLine.length - 1].y * pageH} r={5.5} fill="#ef4444" stroke="#ffffff" strokeWidth={1.5} />
+                        <line
+                          x1={drag.startPoint.x * pageW}
+                          y1={drag.startPoint.y * pageH}
+                          x2={drag.currentPoint.x * pageW}
+                          y2={drag.currentPoint.y * pageH}
+                          stroke="#ef4444"
+                          strokeWidth={1.5}
+                          strokeDasharray="6 4"
+                          strokeLinecap="round"
+                        />
+                        <circle cx={drag.startPoint.x * pageW} cy={drag.startPoint.y * pageH} r={5} fill="#ef4444" stroke="#ffffff" strokeWidth={1.5} />
+                        <circle cx={drag.currentPoint.x * pageW} cy={drag.currentPoint.y * pageH} r={5} fill="#ef4444" stroke="#ffffff" strokeWidth={1.5} />
                       </>
                     )}
+                    {isDragging && sliceEvaluations.map(evaluation => {
+                      const entryX = evaluation.entry.x * pageW;
+                      const entryY = evaluation.entry.y * pageH;
+                      const exitX = evaluation.exit.x * pageW;
+                      const exitY = evaluation.exit.y * pageH;
+                      return (
+                        <g key={`slice-preview-${evaluation.panelId}`}>
+                          {previewGutterPx > 0 && (
+                            <line
+                              x1={entryX}
+                              y1={entryY}
+                              x2={exitX}
+                              y2={exitY}
+                              stroke="#ef4444"
+                              strokeWidth={previewGutterPx}
+                              opacity={0.18}
+                              strokeLinecap="butt"
+                            />
+                          )}
+                          <line
+                            x1={entryX}
+                            y1={entryY}
+                            x2={exitX}
+                            y2={exitY}
+                            stroke="#ef4444"
+                            strokeWidth={1.2}
+                            strokeDasharray="5 4"
+                            opacity={0.75}
+                          />
+                          <circle cx={entryX} cy={entryY} r={5} fill="#ffffff" stroke="#ef4444" strokeWidth={2} />
+                          <circle cx={exitX} cy={exitY} r={5} fill="#ffffff" stroke="#ef4444" strokeWidth={2} />
+                        </g>
+                      );
+                    })}
                     {cutHover && (
                       cutHover.isVertex ? (
                         <g>
