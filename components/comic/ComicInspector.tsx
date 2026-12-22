@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import type { LocalGenItem, PromptChain } from '../../types';
 import { t, useLanguage } from '../../services/i18n';
@@ -23,6 +23,12 @@ import type {
 import { SegmentedControl } from '../DesignSystem';
 import { HistoryImagePicker } from '../HistoryImagePicker';
 import type { PromptTidyOptions } from '../PromptTidyActions';
+import {
+  buildStyleWarningTagMap,
+  detectStyleCharacterTags,
+  inspectStyleCharacterTags,
+  type StyleCharacterHit,
+} from '../../services/comic/comicStyleGuard';
 import { ComicMiniIconButton, type ComicInspectorTab } from './ComicInspectorShared';
 import { ComicInspectorStyleTab } from './ComicInspectorStyleTab';
 import { ComicInspectorAiPageTab } from './ComicInspectorAiPageTab';
@@ -244,6 +250,49 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
     }
   }, [panelHistoryRequestToken]);
 
+  // 画风页折叠状态常驻于此，仅存组件内存，切换页签不丢失
+  const [stylePositiveOpenOverride, setStylePositiveOpenOverride] = useState<boolean | null>(null);
+  const [styleNegativeOpen, setStyleNegativeOpen] = useState(false);
+  const [styleAdvancedOpen, setStyleAdvancedOpen] = useState(false);
+
+  const positiveSyncHits = useMemo(() => detectStyleCharacterTags(draft.globalBasePrompt), [draft.globalBasePrompt]);
+  const [positiveDictHits, setPositiveDictHits] = useState<{ prompt: string; hits: StyleCharacterHit[] } | null>(null);
+
+  useEffect(() => {
+    const prompt = draft.globalBasePrompt;
+    if (!prompt.trim()) {
+      setPositiveDictHits(null);
+      return;
+    }
+    let cancelled = false;
+    void inspectStyleCharacterTags(prompt).then(hits => {
+      if (!cancelled) setPositiveDictHits({ prompt, hits });
+    });
+    return () => { cancelled = true; };
+  }, [draft.globalBasePrompt]);
+
+  const positiveWarningHits = positiveDictHits?.prompt === draft.globalBasePrompt ? positiveDictHits.hits : positiveSyncHits;
+  const positiveWarningCount = positiveWarningHits.length;
+  const positiveWarningTags = useMemo(() => buildStyleWarningTagMap(positiveWarningHits), [positiveWarningHits]);
+
+  // 切换漫画页时清空手动折叠覆盖，回到方案 A 自动判断
+  useEffect(() => {
+    setStylePositiveOpenOverride(null);
+  }, [draft.id]);
+
+  // 防呆保护：混入非画风词（0 -> >0）时自动展开正面词，避免折叠态漏看提醒
+  const previousPositiveWarningCountRef = useRef(positiveWarningCount);
+  useEffect(() => {
+    const previous = previousPositiveWarningCountRef.current;
+    previousPositiveWarningCountRef.current = positiveWarningCount;
+    if (previous === 0 && positiveWarningCount > 0) {
+      setStylePositiveOpenOverride(null);
+    }
+  }, [positiveWarningCount]);
+
+  const autoPositiveOpen = (!draft.styleChainId && !draft.globalBasePrompt.trim()) || positiveWarningCount > 0;
+  const stylePositiveOpen = stylePositiveOpenOverride ?? autoPositiveOpen;
+
   const allCharacterChains = useMemo(
     () => chains.filter(item => item.type === 'character'),
     [chains],
@@ -354,6 +403,14 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             onApplyStyleChain={onApplyStyleChain}
             onUpdateDraft={onUpdateDraft}
             onSelectTab={onSelectTab}
+            positiveWarningTags={positiveWarningTags}
+            positiveWarningCount={positiveWarningCount}
+            positiveOpen={stylePositiveOpen}
+            onPositiveOpenChange={open => setStylePositiveOpenOverride(open)}
+            negativeOpen={styleNegativeOpen}
+            onNegativeOpenChange={setStyleNegativeOpen}
+            advancedOpen={styleAdvancedOpen}
+            onAdvancedOpenChange={setStyleAdvancedOpen}
           />
         )}
 

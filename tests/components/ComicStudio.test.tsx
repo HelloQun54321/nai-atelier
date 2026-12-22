@@ -92,8 +92,9 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(within(pageStrip).getByRole('button', { name: '新建页' }));
     expect(within(pageStrip).getByText('02')).toBeTruthy();
 
-    // Tab 1「全页公共负面词（选填）」默认展开；通过底部下一步按钮推进到「分镜生图」
-    expect(screen.getByRole('button', { name: /^负面词/ }).getAttribute('aria-expanded')).toBe('true');
+    // Tab 1 空白页正面词按方案 A 默认展开，负面词默认折叠；通过底部下一步按钮推进到「分镜生图」
+    expect(screen.getByRole('button', { name: /^正面词/ }).getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('button', { name: /^负面词/ }).getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(screen.getByRole('button', { name: /下一步：分镜/ }));
     expect(screen.getByRole('tab', { name: /^分镜/ }).getAttribute('aria-selected')).toBe('true');
     expect(within(screen.getByRole('banner')).getByRole('button', { name: '逐格' }).getAttribute('aria-pressed')).toBe('true');
@@ -283,14 +284,21 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     const onForceEmptySeedChange = vi.fn();
     renderStudio({ forceEmptySeed: false, onForceEmptySeedChange });
 
-    // 「高级生图参数」作为负面词下方的普通可展开区块，默认折叠并向下展开
+    // 画风页签按「风格 → 生图规格 → 正面词 → 负面词 → 高级生图参数」排布，负面词与高级生图参数默认折叠
     const tuningToggle = screen.getByRole('button', { name: /^高级生图参数/ });
+    const positiveToggle = screen.getByRole('button', { name: '正面词' });
     const negativeToggle = screen.getByRole('button', { name: '负面词' });
+    const styleSection = screen.getByRole('button', { name: '选择风格串' }).closest('section')!;
+    const specSection = screen.getByText('生图规格').closest('section')!;
+    expect(styleSection.nextElementSibling).toBe(specSection);
+    expect(specSection.nextElementSibling).toBe(positiveToggle.closest('section'));
+    expect(positiveToggle.closest('section')?.nextElementSibling).toBe(negativeToggle.closest('section'));
+    expect(negativeToggle.closest('section')?.nextElementSibling).toBe(tuningToggle.closest('section'));
+    expect(positiveToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(negativeToggle.getAttribute('aria-expanded')).toBe('false');
     expect(tuningToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('combobox', { name: '全页公共负面词' })).toBeNull();
     expect(screen.queryByRole('spinbutton', { name: '种子' })).toBeNull();
-    const specTitle = screen.getByText('生图规格');
-    expect(negativeToggle.closest('section')?.nextElementSibling?.contains(specTitle)).toBe(true);
-    expect(specTitle.closest('section')?.nextElementSibling).toBe(tuningToggle.closest('section'));
     expect(screen.getByRole('button', { name: /下一步：分镜/ }).closest('.flex-none')?.contains(tuningToggle)).toBe(false);
     fireEvent.click(tuningToggle);
     const guidanceLabel = screen.getByText('引导控制');
@@ -324,7 +332,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByRole('slider', { name: 'CFG Rescale' })).toBeTruthy();
     expect(screen.getByRole('button', { name: /下一步：分镜/ })).toBeTruthy();
 
-    // 生图规格分区（模型档位 / 色彩 / 页面底色 / 对白策略）就近「高级生图参数」上方，顶栏不再设生成弹窗
+    // 生图规格分区（模型档位 / 色彩 / 页面底色 / 对白策略）位于正面词上方，顶栏不再设生成弹窗
     expect(screen.getByText('生图规格')).toBeTruthy();
     expect(screen.getByRole('button', { name: '黑白网点漫' })).toBeTruthy();
     expect(screen.getByRole('combobox', { name: '对白与气泡策略' })).toBeTruthy();
@@ -1109,21 +1117,33 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(breadcrumb.textContent).toContain('2/3');
   });
 
-  it('shows reference selection under the style chain picker and keeps vibe references hidden on V5', () => {
+  it('shows compact precise reference under the style chain picker without a redundant section label and keeps vibe references hidden on V5', () => {
     renderStudio();
     const stylePicker = screen.getByRole('button', { name: '选择风格串' });
     const preciseReference = screen.getByRole('button', { name: '选择精准参考' });
-    expect(screen.getByText('参考选择')).toBeTruthy();
+    expect(screen.queryByText('参考选择')).toBeNull();
+    expect(screen.getByText('未选择参考图')).toBeTruthy();
     expect(stylePicker.compareDocumentPosition(preciseReference) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByRole('button', { name: '选择氛围参考' })).toBeNull();
   });
 
-  it('shows a presence marker on a non-empty positive prompt and keeps the negative prompt expanded', () => {
+  it('shows a presence marker and compact token count on a non-empty positive prompt while keeping the negative prompt collapsed', () => {
     renderStudio();
     const positiveField = screen.getByRole('combobox', { name: '全页公共画风提示词' });
-    expect(screen.getByRole('combobox', { name: '全页公共负面词' })).toBeTruthy();
+    expect(screen.queryByRole('combobox', { name: '全页公共负面词' })).toBeNull();
     fireEvent.change(positiveField, { target: { value: 'masterpiece, best quality' } });
+    const positiveToggle = screen.getByRole('button', { name: /^正面词/ });
     expect(document.querySelector('[data-prompt-presence="positive"]')).toBeTruthy();
+    expect(positiveToggle.textContent).toContain('2 词');
+    // 负面词保持默认折叠，点击标题行展开后才有输入框并显示蓝点与词条数
+    const negativeToggle = screen.getByRole('button', { name: /^负面词/ });
+    expect(negativeToggle.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(negativeToggle);
+    expect(negativeToggle.getAttribute('aria-expanded')).toBe('true');
+    const negativeField = screen.getByRole('combobox', { name: '全页公共负面词' });
+    fireEvent.change(negativeField, { target: { value: 'lowres, bad anatomy, text' } });
+    expect(document.querySelector('[data-prompt-presence="negative"]')).toBeTruthy();
+    expect(negativeToggle.textContent).toContain('3 词');
   });
 
   it('keeps the page-strip toggle fixed in the toolbar and places add/import icons in the strip header', () => {
@@ -1145,6 +1165,65 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(openToggle);
     expect(screen.getByLabelText('作品组漫画列表')).toBeTruthy();
     expect(within(toolbar).getByRole('button', { name: '收起漫画页条' })).toBeTruthy();
+  });
+
+  it('collapses positive prompt by scheme A rules, persists style tab fold state across tab switches, and resets override on page change', () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
+    const mixedChain: PromptChain = {
+      ...mockChains[0],
+      id: 'style-mixed',
+      name: '带人物混写画风',
+      basePrompt: 'artist:example, anime coloring, 1girl, silver hair, sailor uniform',
+    };
+    render(
+      <ConfirmDialogProvider>
+        <ComicStudio chains={[mockChains[0], mixedChain]} notify={vi.fn()} />
+      </ConfirmDialogProvider>,
+    );
+
+    const positiveToggle = () => screen.getByRole('button', { name: /^正面词/ });
+    const negativeToggle = () => screen.getByRole('button', { name: /^负面词/ });
+    const advancedToggle = () => screen.getByRole('button', { name: /^高级生图参数/ });
+
+    // 空白新页：正面词按方案 A 默认展开；负面词与高级参数默认折叠
+    expect(positiveToggle().getAttribute('aria-expanded')).toBe('true');
+    expect(negativeToggle().getAttribute('aria-expanded')).toBe('false');
+    expect(advancedToggle().getAttribute('aria-expanded')).toBe('false');
+
+    // 套用无角色词的风格串后，正面词回到方案 A 自动折叠
+    fireEvent.click(screen.getByRole('button', { name: '选择风格串' }));
+    fireEvent.click(screen.getByRole('button', { name: /清透日漫风/ }));
+    expect(positiveToggle().getAttribute('aria-expanded')).toBe('false');
+
+    // 手动展开正面词、展开负面词与高级参数后，切走再切回页签：折叠状态保持
+    fireEvent.click(positiveToggle());
+    fireEvent.click(negativeToggle());
+    fireEvent.click(advancedToggle());
+    expect(positiveToggle().getAttribute('aria-expanded')).toBe('true');
+    expect(negativeToggle().getAttribute('aria-expanded')).toBe('true');
+    expect(advancedToggle().getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /^画风/ }));
+    expect(positiveToggle().getAttribute('aria-expanded')).toBe('true');
+    expect(negativeToggle().getAttribute('aria-expanded')).toBe('true');
+    expect(advancedToggle().getAttribute('aria-expanded')).toBe('true');
+
+    // 切换漫画页（新建页继承无告警风格串）时重置正面词手动覆盖，重新按方案 A 折叠
+    // 先刷写防抖中的书架草稿，确保新建页从最新页面继承风格串
+    fireEvent(window, new Event('pagehide'));
+    fireEvent.click(screen.getByRole('button', { name: '新建页' }));
+    expect(positiveToggle().getAttribute('aria-expanded')).toBe('false');
+
+    // 手动收起后套用带角色词的风格串：防呆告警从 0 变 >0，自动展开正面词并显示警示徽章
+    fireEvent.click(positiveToggle());
+    expect(positiveToggle().getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(positiveToggle());
+    expect(positiveToggle().getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(screen.getByRole('button', { name: '选择风格串' }));
+    fireEvent.click(screen.getByRole('button', { name: /带人物混写画风/ }));
+    expect(positiveToggle().getAttribute('aria-expanded')).toBe('true');
+    expect(within(positiveToggle()).getByTitle('含 3 项非画风词')).toBeTruthy();
+    expect(positiveToggle().textContent).toContain('5 词');
   });
 
   it('syncs page background both ways from the style spec, echoes status on the generate bar, and wires the AI assistant capsule', async () => {

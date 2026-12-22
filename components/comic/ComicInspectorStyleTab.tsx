@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { AlertTriangle, ArrowRight } from 'lucide-react';
 import { SegmentedControl, ToolbarButton } from '../DesignSystem';
 import {
   SETTINGS_INPUT_CLASS,
@@ -8,12 +8,7 @@ import {
 import { StyleChainPickerField } from '../StyleChainPickerDialog';
 import type { PromptChain } from '../../types';
 import { t } from '../../services/i18n';
-import {
-  buildStyleWarningTagMap,
-  detectStyleCharacterTags,
-  inspectStyleCharacterTags,
-  type StyleCharacterHit,
-} from '../../services/comic/comicStyleGuard';
+import { parsePromptTags } from '../../services/tagTranslations';
 import { COMIC_V5_MODELS } from '../../services/comic/comicPromptBuilder';
 import type {
   ComicColorMode,
@@ -46,9 +41,19 @@ interface ComicInspectorStyleTabProps {
   onApplyStyleChain: (chain: PromptChain) => void;
   onUpdateDraft: (updater: (current: ComicPageDraft) => ComicPageDraft, commit?: boolean) => void;
   onSelectTab: (tab: ComicInspectorTab) => void;
+  /** 正面词防呆标红（角色/主体词 → 提示文案）。 */
+  positiveWarningTags: ReadonlyMap<string, string>;
+  /** 正面词防呆命中数量（用于标题栏警示徽章与自动展开保护）。 */
+  positiveWarningCount: number;
+  positiveOpen: boolean;
+  onPositiveOpenChange: (open: boolean) => void;
+  negativeOpen: boolean;
+  onNegativeOpenChange: (open: boolean) => void;
+  advancedOpen: boolean;
+  onAdvancedOpenChange: (open: boolean) => void;
 }
 
-/** 漫画工作台步骤 1：全页画风设定（风格串与公共正/负面提示词）。 */
+/** 漫画工作台步骤 1：全页画风设定（风格串/参考/生图规格/公共正负面词/高级参数）。 */
 export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
   draft,
   chains,
@@ -58,25 +63,43 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
   onApplyStyleChain,
   onUpdateDraft,
   onSelectTab,
+  positiveWarningTags,
+  positiveWarningCount,
+  positiveOpen,
+  onPositiveOpenChange,
+  negativeOpen,
+  onNegativeOpenChange,
+  advancedOpen,
+  onAdvancedOpenChange,
 }) => {
-  const syncStyleHits = useMemo(() => detectStyleCharacterTags(draft.globalBasePrompt), [draft.globalBasePrompt]);
-  const [dictStyleHits, setDictStyleHits] = useState<{ prompt: string; hits: StyleCharacterHit[] } | null>(null);
+  const positiveTokenCount = useMemo(() => parsePromptTags(draft.globalBasePrompt).length, [draft.globalBasePrompt]);
+  const negativeTokenCount = useMemo(() => parsePromptTags(draft.globalNegativePrompt).length, [draft.globalNegativePrompt]);
 
-  useEffect(() => {
-    const prompt = draft.globalBasePrompt;
-    if (!prompt.trim()) {
-      setDictStyleHits(null);
-      return;
-    }
-    let cancelled = false;
-    void inspectStyleCharacterTags(prompt).then(hits => {
-      if (!cancelled) setDictStyleHits({ prompt, hits });
-    });
-    return () => { cancelled = true; };
-  }, [draft.globalBasePrompt]);
-
-  const styleCharacterHits = dictStyleHits?.prompt === draft.globalBasePrompt ? dictStyleHits.hits : syncStyleHits;
-  const styleWarningMap = useMemo(() => buildStyleWarningTagMap(styleCharacterHits), [styleCharacterHits]);
+  const positiveMeta = (
+    <span className="inline-flex items-center gap-1">
+      {draft.globalBasePrompt.trim() ? (
+        <span aria-hidden="true" data-prompt-presence="positive" className="inline-block h-1.5 w-1.5 rounded-full bg-indigo-500" />
+      ) : undefined}
+      {positiveTokenCount > 0 && <span>{t('{0} 词', [positiveTokenCount])}</span>}
+      {positiveWarningCount > 0 && (
+        <span
+          className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1 py-0.5 font-semibold text-amber-700 dark:bg-amber-950/60 dark:text-amber-300"
+          title={t('含 {0} 项非画风词', [positiveWarningCount])}
+        >
+          <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+          <span>{positiveWarningCount}</span>
+        </span>
+      )}
+    </span>
+  );
+  const negativeMeta = (
+    <span className="inline-flex items-center gap-1">
+      {draft.globalNegativePrompt.trim() ? (
+        <span aria-hidden="true" data-prompt-presence="negative" className="inline-block h-1.5 w-1.5 rounded-full bg-indigo-500" />
+      ) : undefined}
+      {negativeTokenCount > 0 && <span>{t('{0} 词', [negativeTokenCount])}</span>}
+    </span>
+  );
 
   const boundStyleChain = useMemo(
     () => draft.styleChainId ? chains.find(item => item.id === draft.styleChainId) : undefined,
@@ -112,6 +135,7 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
   const ucPresetValue = isMedium
     ? 'heavy'
     : (ucOptions.some(item => item.id === draft.ucPresetId) ? draft.ucPresetId : ucOptions[0].id);
+  const advancedMeta = `${isMedium ? 14 : draft.steps}${t('步')} · CFG ${draft.scale.toFixed(1)}${!forceEmptySeed && draft.seed !== undefined ? ` · #${draft.seed}` : ''}${draft.variety ? ' · Variety+' : ''}`;
 
   return (
     <>
@@ -128,45 +152,6 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
           />
 
           <ComicReferenceField draft={draft} notify={notify} onUpdateDraft={onUpdateDraft} />
-
-          <div className="flex items-center gap-2">
-            <span className={COMIC_FIELD_LABEL_CLASS}>{t('正面词')}</span>
-            {draft.globalBasePrompt.trim() ? (
-              <span aria-hidden="true" data-prompt-presence="positive" className="inline-block h-1.5 w-1.5 rounded-full bg-indigo-500" />
-            ) : undefined}
-          </div>
-
-          <ComicPromptField
-            label={t('全页公共画风提示词')}
-            rows={3}
-            hideHeader
-            hideToolbarActions
-            libraryField={POSITIVE_LIBRARY_FIELD}
-            warningTags={styleWarningMap}
-            value={draft.globalBasePrompt}
-            onChange={val => onUpdateDraft(cur => ({ ...cur, globalBasePrompt: val }), false)}
-            placeholder={t('输入画师串与全页统一画风')}
-          />
-        </ComicInspectorSection>
-
-        <ComicInspectorSection
-          title={t('负面词')}
-          meta={draft.globalNegativePrompt.trim()
-            ? <span aria-hidden="true" data-prompt-presence="negative" className="inline-block h-1.5 w-1.5 rounded-full bg-indigo-500" />
-            : undefined}
-          collapsible
-        >
-          <ComicPromptField
-            label={t('全页公共负面词')}
-            hideHeader
-            hideToolbarActions
-            rows={2}
-            compact
-            libraryField={NEGATIVE_LIBRARY_FIELD}
-            value={draft.globalNegativePrompt}
-            onChange={val => onUpdateDraft(cur => ({ ...cur, globalNegativePrompt: val }), false)}
-            placeholder={t('全页公共排除词')}
-          />
         </ComicInspectorSection>
 
         <ComicInspectorSection title={t('生图规格')}>
@@ -272,10 +257,55 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
         </ComicInspectorSection>
 
         <ComicInspectorSection
-          title={t('高级生图参数')}
-          meta={`${isMedium ? 14 : draft.steps}${t('步')} · CFG ${draft.scale.toFixed(1)}${!forceEmptySeed && draft.seed !== undefined ? ` · #${draft.seed}` : ''}`}
+          title={t('正面词')}
           collapsible
-          defaultCollapsed
+          open={positiveOpen}
+          onOpenChange={onPositiveOpenChange}
+          meta={draft.globalBasePrompt.trim() || positiveWarningCount > 0 ? positiveMeta : undefined}
+        >
+          <ComicPromptField
+            label={t('全页公共画风提示词')}
+            rows={3}
+            hideHeader
+            hideToolbarActions
+            libraryField={POSITIVE_LIBRARY_FIELD}
+            warningTags={positiveWarningTags}
+            value={draft.globalBasePrompt}
+            onChange={val => {
+              // 正在编辑时固定展开，避免首字输入或删掉告警词后按方案 A 自动收起打断输入
+              onPositiveOpenChange(true);
+              onUpdateDraft(cur => ({ ...cur, globalBasePrompt: val }), false);
+            }}
+            placeholder={t('输入画师串与全页统一画风')}
+          />
+        </ComicInspectorSection>
+
+        <ComicInspectorSection
+          title={t('负面词')}
+          meta={draft.globalNegativePrompt.trim() ? negativeMeta : undefined}
+          collapsible
+          open={negativeOpen}
+          onOpenChange={onNegativeOpenChange}
+        >
+          <ComicPromptField
+            label={t('全页公共负面词')}
+            hideHeader
+            hideToolbarActions
+            rows={2}
+            compact
+            libraryField={NEGATIVE_LIBRARY_FIELD}
+            value={draft.globalNegativePrompt}
+            onChange={val => onUpdateDraft(cur => ({ ...cur, globalNegativePrompt: val }), false)}
+            placeholder={t('全页公共排除词')}
+          />
+        </ComicInspectorSection>
+
+        <ComicInspectorSection
+          title={t('高级生图参数')}
+          meta={advancedMeta}
+          collapsible
+          open={advancedOpen}
+          onOpenChange={onAdvancedOpenChange}
         >
           <div className="space-y-2.5">
             <div className="grid grid-cols-2 gap-2">

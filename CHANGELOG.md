@@ -1,3 +1,9 @@
+## 2026-12-22
+- v1.289.94 重排漫画工坊「画风」页签层级、补齐正面词方案 A 智能折叠与精准参考缩略图预览（`components/comic/ComicInspectorStyleTab.tsx`、`ComicInspector.tsx`、`ComicInspectorShared.tsx`、`ComicReferenceField.tsx`、`locales/messages.json`、`tests/components/ComicInspectorStyleTab.test.tsx`、`tests/components/ComicStudio.test.tsx`）：
+  - **高频前移与对称折叠**：按「风格与精准参考 → 生图规格 → 正面词 → 负面词 → 高级生图参数」重排；负面词改为默认折叠，正面词拆为独立可折叠区块并按方案 A 自动决定初始态（空白草稿或命中非画风防呆标红时自动展开，已选风格串且无告警时默认折叠，编辑中保持展开不打断输入），标题栏汇总词条数与防呆警示角标，高级参数摘要补充 `Variety+` 标记。
+  - **同会话切页签保持状态**：画风页三项折叠态抬升至 `ComicInspector` 内存态维护（不落盘），在「画风 / 分镜 / 嵌字」间切换不再重置，切换漫画页时自动恢复方案 A 判断。
+  - **精准参考缩略图与去冗余**：V5 仅含单一参考能力时移除多余的「参考选择」小标题；已选参考图时在卡片内渲染可点击的竖向缩略图条（最多展示 5 张、超出显示 `+N`，单张并排展示名称与类型，停用态置灰降透明并附「已停用」徽章，加载失败回退占位图标）。
+
 ## 2026-12-21
 - v1.289.93 统一液态玻璃主题的蓝色激活按钮/分段/标签质感，对齐侧栏左上角 `NAI Atelier` 图标徽章风格（`components/themeDetails.css`、`components/workspaceTabBar.css`）：移除原有 26%→13% 垂直渐变与顶沿白高光边，改为平透 15% 强调底 + 22% 细强调描边 + 轻投影与柔和强调蓝字色（同步覆盖分段选中态、`data-glass-active` 胶囊、`workspace-mode-tabs` 与深色激活标签页，并修复降透明回退块遗留语法）。
 - v1.289.92 重构漫画工坊顶栏与生成设置分层，并补齐黑白/黑底模式的画布实时视觉反馈（`components/comic/ComicToolbar.tsx`、`ComicSettingsPopover.tsx`、`ComicStudio.tsx`、`ComicInspector.tsx`、`ComicInspectorStyleTab.tsx`、`ComicInspectorAiPageTab.tsx`、`ComicInspectorManualPanelTab.tsx`、`ComicInspectorShared.tsx`、`ComicCanvas.tsx`、`ComicPageStrip.tsx`、`components/themeDetails.css`、`locales/messages.json`、`tests/components/ComicStudio.test.tsx`）：

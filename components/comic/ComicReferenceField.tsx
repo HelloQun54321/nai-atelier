@@ -1,14 +1,61 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronRight, ScanSearch, Sparkles, X } from 'lucide-react';
-import type { NAIParams } from '../../types';
+import { ChevronRight, ImageOff, ScanSearch, Sparkles, X } from 'lucide-react';
+import type { CharacterReferenceSelection, NAIParams } from '../../types';
 import { t, useLanguage } from '../../services/i18n';
 import { readActiveNaiKey } from '../../services/naiKeyStorage';
 import { useNaiRuntime } from '../../services/naiRuntime';
+import { characterReferenceTypeLabel } from '../../services/characterReferenceTypes';
 import { resolveComicReferenceCapabilities } from '../../services/comic/comicReferences';
 import type { ComicPageDraft } from '../../services/comic/comicTypes';
+import { SmartImage } from '../SmartImage';
 import { ReferenceWorkspace } from '../reference/ReferenceWorkspace';
 import { COMIC_FIELD_LABEL_CLASS } from './ComicInspectorShared';
+
+const MAX_VISIBLE_REFERENCE_THUMBS = 5;
+
+interface ComicReferenceRowSlot {
+  id: string;
+  name?: string;
+  typeLabel?: string;
+}
+
+interface ComicReferenceRow {
+  kind: 'precise' | 'vibe';
+  label: string;
+  icon: React.ReactNode;
+  selectLabel: string;
+  clearLabel: string;
+  enabled: boolean;
+  slots: ComicReferenceRowSlot[];
+}
+
+/** 精准参考/氛围参考卡片内的紧凑缩略图；加载失败时退回温和占位，避免裂图。 */
+const ComicReferenceThumb: React.FC<{ thumbUrl: string; title: string }> = ({ thumbUrl, title }) => {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { setFailed(false); }, [thumbUrl]);
+  return (
+    <span
+      title={title}
+      className="relative block h-12 w-9 flex-none overflow-hidden rounded-md border border-gray-200/90 bg-gray-100 dark:border-gray-700 dark:bg-gray-900"
+    >
+      {failed ? (
+        <span className="flex h-full w-full items-center justify-center text-gray-300 dark:text-gray-600" aria-hidden="true">
+          <ImageOff className="h-3.5 w-3.5" />
+        </span>
+      ) : (
+        <SmartImage
+          eager
+          src={thumbUrl}
+          alt={title}
+          className="h-full w-full object-cover"
+          containerClassName="relative h-full w-full overflow-hidden bg-gray-100 dark:bg-gray-900"
+          onError={() => setFailed(true)}
+        />
+      )}
+    </span>
+  );
+};
 
 interface ComicReferenceFieldProps {
   draft: ComicPageDraft;
@@ -73,75 +120,128 @@ export const ComicReferenceField: React.FC<ComicReferenceFieldProps> = ({ draft,
 
   if (!capabilities.precise && !capabilities.vibe) return null;
 
-  const rows = [
-    capabilities.precise
-      ? {
-        kind: 'precise' as const,
-        label: t('精准参考'),
-        icon: <ScanSearch className="h-4 w-4 shrink-0 text-gray-400" aria-hidden="true" />,
-        selectLabel: t('选择精准参考'),
-        clearLabel: t('清除精准参考'),
-        value: draft.characterReferences,
-      }
-      : null,
-    capabilities.vibe
-      ? {
-        kind: 'vibe' as const,
-        label: t('氛围参考'),
-        icon: <Sparkles className="h-4 w-4 shrink-0 text-gray-400" aria-hidden="true" />,
-        selectLabel: t('选择氛围参考'),
-        clearLabel: t('清除氛围参考'),
-        value: draft.vibes,
-      }
-      : null,
-  ].filter((row): row is NonNullable<typeof row> => row !== null);
+  const rows: ComicReferenceRow[] = [];
+  if (capabilities.precise) {
+    rows.push({
+      kind: 'precise',
+      label: t('精准参考'),
+      icon: <ScanSearch className="h-4 w-4 shrink-0 text-gray-400" aria-hidden="true" />,
+      selectLabel: t('选择精准参考'),
+      clearLabel: t('清除精准参考'),
+      enabled: draft.characterReferences?.enabled === true,
+      slots: (draft.characterReferences?.slots ?? []).map((slot: CharacterReferenceSelection) => ({
+        id: slot.assetId,
+        name: slot.assetName,
+        typeLabel: characterReferenceTypeLabel(slot.type),
+      })),
+    });
+  }
+  if (capabilities.vibe) {
+    rows.push({
+      kind: 'vibe',
+      label: t('氛围参考'),
+      icon: <Sparkles className="h-4 w-4 shrink-0 text-gray-400" aria-hidden="true" />,
+      selectLabel: t('选择氛围参考'),
+      clearLabel: t('清除氛围参考'),
+      enabled: draft.vibes?.enabled === true,
+      slots: (draft.vibes?.slots ?? []).map(slot => ({
+        id: slot.vibeId,
+        name: slot.vibeName,
+      })),
+    });
+  }
 
   const modalOpen = openKind !== null && (openKind === 'precise' ? capabilities.precise : capabilities.vibe);
+  const showContextLabel = rows.length > 1;
 
   return (
     <div className="space-y-1.5">
-      <span className={COMIC_FIELD_LABEL_CLASS}>{t('参考选择')}</span>
+      {showContextLabel && <span className={COMIC_FIELD_LABEL_CLASS}>{t('参考选择')}</span>}
       {rows.map(row => {
-        const count = row.value?.slots?.length ?? 0;
-        const enabled = row.value?.enabled === true;
-        const status = count === 0
-          ? t('未选择参考图')
-          : enabled
-            ? t('已选 {0} 张', [count])
-            : `${t('已选 {0} 张', [count])} · ${t('已停用')}`;
+        const count = row.slots.length;
+        const enabled = row.enabled;
+        const isEmpty = count === 0;
+        const visibleSlots = row.slots.slice(0, MAX_VISIBLE_REFERENCE_THUMBS);
+        const overflowCount = count - visibleSlots.length;
+        const singleSlot = count === 1 ? row.slots[0] : undefined;
         return (
           <div
             key={row.kind}
             data-comic-reference={row.kind}
-            className="flex min-w-0 items-center rounded-xl border border-gray-200 bg-white transition hover:border-indigo-300 dark:border-gray-700 dark:bg-gray-950 dark:hover:border-indigo-500"
+            className="min-w-0 rounded-xl border border-gray-200 bg-white transition hover:border-indigo-300 dark:border-gray-700 dark:bg-gray-950 dark:hover:border-indigo-500"
           >
-            <button
-              type="button"
-              aria-haspopup="dialog"
-              aria-label={row.selectLabel}
-              onClick={() => setOpenKind(row.kind)}
-              className="mobile-touch flex min-h-9 min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5 text-left text-xs text-gray-800 dark:text-gray-100"
-            >
-              {row.icon}
-              <span className="shrink-0 font-medium">{row.label}</span>
-              <span className={`ml-auto truncate text-micro tabular-nums ${count > 0 && enabled ? 'text-indigo-600 dark:text-indigo-300' : 'text-gray-400 dark:text-gray-500'}`}>
-                {status}
-              </span>
-              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-gray-400" aria-hidden="true" />
-            </button>
+            <div className="flex min-w-0 items-center">
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                aria-label={row.selectLabel}
+                onClick={() => setOpenKind(row.kind)}
+                className="mobile-touch flex min-h-9 min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5 text-left text-xs text-gray-800 dark:text-gray-100"
+              >
+                {row.icon}
+                <span className="shrink-0 font-medium">{row.label}</span>
+                <span className={`ml-auto inline-flex min-w-0 items-center gap-1 truncate text-micro tabular-nums ${count > 0 && enabled ? 'text-indigo-600 dark:text-indigo-300' : 'text-gray-400 dark:text-gray-500'}`}>
+                  <span className="truncate">{isEmpty ? t('未选择参考图') : t('已选 {0} 张', [count])}</span>
+                  {!isEmpty && !enabled && (
+                    <span className="shrink-0 rounded bg-gray-100 px-1 py-0.5 font-medium text-gray-500 dark:bg-gray-800 dark:text-gray-400">{t('已停用')}</span>
+                  )}
+                </span>
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-gray-400" aria-hidden="true" />
+              </button>
+              {count > 0 && (
+                <button
+                  type="button"
+                  aria-label={row.clearLabel}
+                  title={row.clearLabel}
+                  onClick={event => {
+                    event.stopPropagation();
+                    onUpdateDraft(current => (
+                      row.kind === 'precise'
+                        ? { ...current, characterReferences: undefined }
+                        : { ...current, vibes: undefined }
+                    ), false);
+                  }}
+                  className="mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
             {count > 0 && (
               <button
                 type="button"
-                aria-label={row.clearLabel}
-                title={row.clearLabel}
-                onClick={() => onUpdateDraft(current => (
-                  row.kind === 'precise'
-                    ? { ...current, characterReferences: undefined }
-                    : { ...current, vibes: undefined }
-                ), false)}
-                className="mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                tabIndex={-1}
+                onClick={() => setOpenKind(row.kind)}
+                className={`flex w-full min-w-0 cursor-pointer items-center gap-2 px-2.5 pb-2.5 text-left ${enabled ? '' : 'opacity-45 grayscale'}`}
               >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  {visibleSlots.map((slot, index) => (
+                    <ComicReferenceThumb
+                      key={`${slot.id}-${index}`}
+                      thumbUrl={row.kind === 'precise'
+                        ? `/api/character-references/${encodeURIComponent(slot.id)}/thumbnail`
+                        : `/api/vibes/${encodeURIComponent(slot.id)}/thumbnail`}
+                      title={[slot.name, slot.typeLabel ? t(slot.typeLabel) : undefined].filter(Boolean).join(' · ') || t('参考图')}
+                    />
+                  ))}
+                  {overflowCount > 0 && (
+                    <span className="flex h-12 w-9 flex-none items-center justify-center rounded-md border border-dashed border-gray-300 bg-gray-50 text-micro font-semibold tabular-nums text-gray-500 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-400">
+                      +{overflowCount}
+                    </span>
+                  )}
+                </div>
+                {singleSlot && (
+                  <div className="min-w-0 flex-1">
+                    {singleSlot.name && (
+                      <div className="truncate text-micro font-medium text-gray-700 dark:text-gray-200" title={singleSlot.name}>
+                        {singleSlot.name}
+                      </div>
+                    )}
+                    {singleSlot.typeLabel && (
+                      <div className="truncate text-micro text-gray-400 dark:text-gray-500">{t(singleSlot.typeLabel)}</div>
+                    )}
+                  </div>
+                )}
               </button>
             )}
           </div>

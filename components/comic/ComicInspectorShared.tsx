@@ -1,4 +1,4 @@
-import React, { forwardRef, useRef, useState } from 'react';
+import React, { forwardRef, useEffect, useRef, useState } from 'react';
 import { ChevronDown, Palette, Plus, Search, UserPlus } from 'lucide-react';
 import { t } from '../../services/i18n';
 import type { CharacterDictionaryEntry } from '../../services/tagDictionary';
@@ -109,12 +109,17 @@ export const ComicInspectorSection: React.FC<ComicInspectorSectionProps> = ({
   bodyClassName = '',
   children,
 }) => {
+  const isControlled = controlledOpen !== undefined;
   const [innerOpen, setInnerOpen] = useState(!defaultCollapsed);
-  const isOpen = collapsible ? (controlledOpen ?? innerOpen) : true;
+  // 受控展开态变化时同步内部态，避免受控切回非受控时回退到陈旧的初始值
+  useEffect(() => {
+    if (isControlled) setInnerOpen(controlledOpen);
+  }, [isControlled, controlledOpen]);
+  const isOpen = collapsible ? (isControlled ? controlledOpen : innerOpen) : true;
   const toggle = () => {
     if (!collapsible) return;
     const next = !isOpen;
-    if (controlledOpen === undefined) setInnerOpen(next);
+    if (!isControlled) setInnerOpen(next);
     onOpenChange?.(next);
   };
 

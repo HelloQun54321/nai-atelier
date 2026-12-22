@@ -1,0 +1,174 @@
+// @vitest-environment jsdom
+import React from 'react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ComicInspectorStyleTab } from '../../components/comic/ComicInspectorStyleTab';
+import { ComicReferenceField } from '../../components/comic/ComicReferenceField';
+import { createInitialComicDraft } from '../../services/comic/comicGeometry';
+import type { ComicPageDraft } from '../../services/comic/comicTypes';
+
+const baseDraft = createInitialComicDraft();
+
+const styleTabProps = {
+  chains: [],
+  onApplyStyleChain: vi.fn(),
+  onUpdateDraft: vi.fn(),
+  onSelectTab: vi.fn(),
+};
+
+beforeEach(() => {
+  vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false }) as MediaQueryList));
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('漫画画风页签', () => {
+  it('按新顺序排布分区，并在标题栏显示蓝点、词条数与防呆警示徽章', () => {
+    const onPositiveOpenChange = vi.fn();
+    const onNegativeOpenChange = vi.fn();
+    const onAdvancedOpenChange = vi.fn();
+    const draft: ComicPageDraft = {
+      ...baseDraft,
+      globalBasePrompt: 'artist:example, anime coloring, 1girl, silver hair',
+      globalNegativePrompt: 'lowres, bad anatomy',
+      variety: true,
+    };
+    render(
+      <ComicInspectorStyleTab
+        {...styleTabProps}
+        draft={draft}
+        positiveWarningTags={new Map([
+          ['1girl', '疑似人数/主体词，建议从全页画风中移除'],
+          ['silver hair', '疑似人物外貌特征，建议从全页画风中移除'],
+        ])}
+        positiveWarningCount={2}
+        positiveOpen={false}
+        onPositiveOpenChange={onPositiveOpenChange}
+        negativeOpen={false}
+        onNegativeOpenChange={onNegativeOpenChange}
+        advancedOpen={false}
+        onAdvancedOpenChange={onAdvancedOpenChange}
+      />,
+    );
+
+    const styleSection = screen.getByRole('button', { name: '选择风格串' }).closest('section')!;
+    const specSection = screen.getByText('生图规格').closest('section')!;
+    const positiveToggle = screen.getByRole('button', { name: /^正面词/ });
+    const negativeToggle = screen.getByRole('button', { name: /^负面词/ });
+    const advancedToggle = screen.getByRole('button', { name: /^高级生图参数/ });
+    expect(styleSection.nextElementSibling).toBe(specSection);
+    expect(specSection.nextElementSibling).toBe(positiveToggle.closest('section'));
+    expect(positiveToggle.closest('section')?.nextElementSibling).toBe(negativeToggle.closest('section'));
+    expect(negativeToggle.closest('section')?.nextElementSibling).toBe(advancedToggle.closest('section'));
+
+    // 受控折叠态：三块内容默认都不渲染
+    expect(positiveToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(negativeToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(advancedToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('combobox', { name: '全页公共画风提示词' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: '全页公共负面词' })).toBeNull();
+    expect(screen.queryByRole('spinbutton', { name: '种子' })).toBeNull();
+
+    // 正面词摘要：蓝点 + 词条数 + 防呆警示徽章（hover 说明）
+    expect(positiveToggle.querySelector('[data-prompt-presence="positive"]')).toBeTruthy();
+    expect(within(positiveToggle).getByText('4 词')).toBeTruthy();
+    expect(within(positiveToggle).getByTitle('含 2 项非画风词')).toBeTruthy();
+    // 负面词摘要：蓝点 + 词条数
+    expect(negativeToggle.querySelector('[data-prompt-presence="negative"]')).toBeTruthy();
+    expect(within(negativeToggle).getByText('2 词')).toBeTruthy();
+    // 高级参数摘要：Variety+ 开启时追加显示
+    expect(advancedToggle.textContent).toContain('23步 · CFG 5.0 · Variety+');
+
+    // 受控模式点击只通过回调上报新状态
+    fireEvent.click(positiveToggle);
+    fireEvent.click(negativeToggle);
+    fireEvent.click(advancedToggle);
+    expect(onPositiveOpenChange).toHaveBeenCalledWith(true);
+    expect(onNegativeOpenChange).toHaveBeenCalledWith(true);
+    expect(onAdvancedOpenChange).toHaveBeenCalledWith(true);
+  });
+
+  it('精准参考未选图时不渲染冗余小标题并保持紧凑单行入口', () => {
+    render(<ComicReferenceField draft={baseDraft} onUpdateDraft={vi.fn()} />);
+    expect(screen.queryByText('参考选择')).toBeNull();
+    expect(screen.getByRole('button', { name: '选择精准参考' })).toBeTruthy();
+    expect(screen.getByText('未选择参考图')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '清除精准参考' })).toBeNull();
+  });
+
+  it('已选精准参考时展示缩略图条、单张名称与类型、+N 溢出及停用降权', () => {
+    const slots = Array.from({ length: 7 }, (_, index) => ({
+      assetId: `ref-${index + 1}`,
+      assetName: `参考 ${index + 1}`,
+      type: index === 0 ? 'character' as const : 'style' as const,
+      strength: 1,
+      fidelity: 1,
+    }));
+    const { container, rerender } = render(
+      <ComicReferenceField
+        draft={{ ...baseDraft, characterReferences: { enabled: true, slots } }}
+        onUpdateDraft={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText('参考选择')).toBeNull();
+    expect(screen.getByText('已选 7 张')).toBeTruthy();
+    const card = container.querySelector('[data-comic-reference="precise"]') as HTMLElement;
+    expect(card.querySelectorAll('img')).toHaveLength(5);
+    expect(within(card).getByText('+2')).toBeTruthy();
+    expect(within(card).getByTitle('参考 1 · 角色')).toBeTruthy();
+    expect(within(card).getByTitle('参考 2 · 画风')).toBeTruthy();
+    expect(within(card).queryByText('参考 1')).toBeNull();
+    const firstImage = card.querySelector('img')!;
+    expect(decodeURIComponent(firstImage.getAttribute('src') || '')).toContain('/api/character-references/ref-1/thumbnail');
+
+    const singleDraft: ComicPageDraft = {
+      ...baseDraft,
+      characterReferences: {
+        enabled: true,
+        slots: [{ assetId: 'solo', assetName: '银发女主', type: 'character', strength: 1, fidelity: 1 }],
+      },
+    };
+    rerender(<ComicReferenceField draft={singleDraft} onUpdateDraft={vi.fn()} />);
+    const singleCard = container.querySelector('[data-comic-reference="precise"]') as HTMLElement;
+    expect(singleCard.querySelectorAll('img')).toHaveLength(1);
+    expect(within(singleCard).getByText('银发女主')).toBeTruthy();
+    expect(within(singleCard).getByText('角色')).toBeTruthy();
+
+    rerender(
+      <ComicReferenceField
+        draft={{ ...singleDraft, characterReferences: { enabled: false, slots: singleDraft.characterReferences!.slots } }}
+        onUpdateDraft={vi.fn()}
+      />,
+    );
+    const disabledCard = container.querySelector('[data-comic-reference="precise"]') as HTMLElement;
+    expect(within(disabledCard).getByText('已停用')).toBeTruthy();
+    expect(disabledCard.querySelector('.opacity-45.grayscale')).toBeTruthy();
+  });
+
+  it('缩略图加载失败后显示温和占位且保留清除操作', () => {
+    const onUpdateDraft = vi.fn();
+    const draft: ComicPageDraft = {
+      ...baseDraft,
+      characterReferences: {
+        enabled: true,
+        slots: [{ assetId: 'broken', assetName: '失效参考', type: 'style', strength: 1, fidelity: 1 }],
+      },
+    };
+    const { container } = render(<ComicReferenceField draft={draft} onUpdateDraft={onUpdateDraft} />);
+    const card = container.querySelector('[data-comic-reference="precise"]') as HTMLElement;
+    fireEvent.error(card.querySelector('img')!);
+    fireEvent.error(card.querySelector('img')!);
+    expect(card.querySelector('img')).toBeNull();
+    expect(card.querySelectorAll('svg').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: '清除精准参考' }));
+    expect(onUpdateDraft).toHaveBeenCalledTimes(1);
+    const updater = onUpdateDraft.mock.calls[0][0] as (current: ComicPageDraft) => ComicPageDraft;
+    expect(updater(draft).characterReferences).toBeUndefined();
+    expect(onUpdateDraft.mock.calls[0][1]).toBe(false);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
