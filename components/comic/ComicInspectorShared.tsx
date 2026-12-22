@@ -48,7 +48,7 @@ export const CORE_BUBBLE_SHAPE_IDS: ReadonlyArray<ComicBubbleShape> = ['soft', '
 export const shortModelLabel = (id: ComicV5ModelId): string => {
   if (id === 'nai-diffusion-5-full-medium') return 'Medium (14步)';
   if (id === 'nai-diffusion-5-curated') return 'Curated';
-  return 'High (23步)';
+  return 'High';
 };
 
 /** 页面底色主题：与作品规格（ComicBookSpecModal）的白底/黑底取值保持一致，并与 AI 整页格缝风格双向同步。 */

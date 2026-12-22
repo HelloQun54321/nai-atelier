@@ -83,6 +83,12 @@ describe('漫画画风页签', () => {
     // 高级参数摘要：Variety+ 开启时追加显示
     expect(advancedToggle.textContent).toContain('23步 · CFG 5.0 · Variety+');
 
+    // V5 模型档位：High 不再带步数，仅 Medium 保留锁死的 14 步说明
+    expect(screen.getByRole('button', { name: 'High' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Curated' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Medium (14步)' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /High \(23步\)/ })).toBeNull();
+
     // 受控模式点击只通过回调上报新状态
     fireEvent.click(positiveToggle);
     fireEvent.click(negativeToggle);

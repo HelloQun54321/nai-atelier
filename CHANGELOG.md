@@ -1,4 +1,5 @@
 ## 2026-12-22
+- v1.289.97 去掉漫画画风页 V5 模型档位 `High (23步)` 中的固定步数后缀（`components/comic/ComicInspectorShared.tsx`、`tests/components/ComicInspectorStyleTab.test.tsx`）：High 档步数可在高级生图参数中自由调节，改为简洁的 `High`，仅实际锁定 14 步的 `Medium (14步)` 保留步数提示。
 - v1.289.96 为命令行启动台新增自定义主题实时切换快捷键并解除 Windows Terminal 配色覆盖（`scripts/launcher-tui.mjs`、`scripts/launcher-shell.mjs`、`scripts/local-server.mjs`、`tests/scripts/launcher-tui.test.mjs`）：
   - **解除标签页强覆色**：移除 WT fragment 中硬写的 `colorScheme: "NAI Atelier Obsidian"` 与 `tabColor: "#101724"`，让 `NAI Atelier` 标签页自然继承用户自己的 Windows Terminal 主题。
   - **单主色派生调色板与 `[5] 主题` 快捷键**：内置 6 套精选主色预设（默认蓝 / 暖橙 / 琥珀金 / 绯红 / 翠绿 / 紫罗兰）并兼容任意 `#RRGGBB` 自定义色值，按单主色自动派生顶边框、标题渐变、访问密码底色与按键帽配色；底部新增 `[5] 主题`（支持 `5`/`５`/`T`/`Ctrl+T`，五语均严格 76 列对齐），按下即时重绘预览并原子保存至 `local-data/launcher-theme.json`（同时支持 `NAI_LAUNCHER_THEME` 环境变量覆盖）。
