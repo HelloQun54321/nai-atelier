@@ -1,4 +1,5 @@
 ## 2026-12-22
+- v1.289.95 修复启动后台 TUI 完成勾号在 Windows 11 终端中显示为紫色的问题（`scripts/launcher-tui.mjs`）：将易被 Segoe UI Emoji 劫持成彩色紫色 Emoji 的 `✔`（U+2714）与同类错误符号 `✖`（U+2716）分别替换为纯文本单宽符号 `✓`（U+2713）与 `✕`（U+2715），恢复受 `#34D399` 绿色与 `#F87171` 红色 ANSI 前景色控制。
 - v1.289.94 重排漫画工坊「画风」页签层级、补齐正面词方案 A 智能折叠与精准参考缩略图预览（`components/comic/ComicInspectorStyleTab.tsx`、`ComicInspector.tsx`、`ComicInspectorShared.tsx`、`ComicReferenceField.tsx`、`locales/messages.json`、`tests/components/ComicInspectorStyleTab.test.tsx`、`tests/components/ComicStudio.test.tsx`）：
   - **高频前移与对称折叠**：按「风格与精准参考 → 生图规格 → 正面词 → 负面词 → 高级生图参数」重排；负面词改为默认折叠，正面词拆为独立可折叠区块并按方案 A 自动决定初始态（空白草稿或命中非画风防呆标红时自动展开，已选风格串且无告警时默认折叠，编辑中保持展开不打断输入），标题栏汇总词条数与防呆警示角标，高级参数摘要补充 `Variety+` 标记。
   - **同会话切页签保持状态**：画风页三项折叠态抬升至 `ComicInspector` 内存态维护（不落盘），在「画风 / 分镜 / 嵌字」间切换不再重置，切换漫画页时自动恢复方案 A 判断。

@@ -811,11 +811,11 @@ export function renderLauncherFrame(state, {
     lines.push(row(''));
     for (const step of state.steps || []) {
       const icon = step.status === 'done'
-        ? `${PALETTE.green}✔${RESET}`
+        ? `${PALETTE.green}✓${RESET}`
         : step.status === 'active'
           ? `${PALETTE.accentLight}${spin}${RESET}`
           : step.status === 'error'
-            ? `${PALETTE.red}✖${RESET}`
+            ? `${PALETTE.red}✕${RESET}`
             : `${PALETTE.muted}○${RESET}`;
       const labelColor = step.status === 'done'
         ? PALETTE.subtle
@@ -838,7 +838,7 @@ export function renderLauncherFrame(state, {
     lines.push(row(''));
   } else if (state.phase === 'error') {
     lines.push(row(''));
-    lines.push(row(`${PALETTE.red}✖ ${m.errorTitle}${RESET}`));
+    lines.push(row(`${PALETTE.red}✕ ${m.errorTitle}${RESET}`));
     lines.push(row(`${PALETTE.text}${truncateDisplay(state.errorMessage || m.errorDefault, inner - 4)}${RESET}`));
     lines.push(row(''));
   } else {
