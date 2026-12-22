@@ -5,23 +5,17 @@ import {
   LayoutTemplate,
   MessageCircle,
   MousePointer2,
+  Pin,
   Scissors,
   SlidersHorizontal,
   SquarePlus,
-  Trash2,
   Type,
 } from 'lucide-react';
 import { t, useLanguage } from '../../services/i18n';
 import type { ComicPageDraft, ComicTool } from '../../services/comic/comicTypes';
-import {
-  COMIC_LAYOUT_TEMPLATES,
-  COMIC_LAYOUT_TEMPLATE_CATEGORIES,
-  type ComicLayoutTemplateCategory,
-  type ComicTemplateScope,
-} from '../../services/comic/comicGeometry';
-import type { ComicCustomTemplate } from '../../services/comic/comicCustomTemplates';
-import { CloseButton, SegmentedControl } from '../DesignSystem';
-import { ImagePreviewPortal } from '../ImagePreviewPortal';
+import type { ComicTemplateScope } from '../../services/comic/comicGeometry';
+import type { ComicCustomTemplate, ComicTemplateLibraryPrefs } from '../../services/comic/comicCustomTemplates';
+import { SegmentedControl } from '../DesignSystem';
 import { SETTINGS_BTN_PRIMARY } from '../SettingsUI';
 import { AnchoredToolbarPopover } from '../ToolbarPopover';
 import {
@@ -29,6 +23,7 @@ import {
   getBuiltinTemplatePreviewPanels,
   toPreviewPanelsFromCustom,
 } from './ComicTemplatePreview';
+import { buildComicTemplateLibraryEntries } from './comicTemplateLibraryView';
 
 interface ComicToolRailProps {
   activeTool: ComicTool;
@@ -37,12 +32,15 @@ interface ComicToolRailProps {
   inspectorOpen?: boolean;
   draft?: ComicPageDraft;
   customTemplates?: ComicCustomTemplate[];
+  templatePrefs?: ComicTemplateLibraryPrefs;
+  templateScope?: ComicTemplateScope;
+  onTemplateScopeChange?: (scope: ComicTemplateScope) => void;
   onSelectTool: (tool: ComicTool) => void;
   onOpenInspector?: () => void;
+  onOpenTemplateManager?: () => void;
   onApplyTemplate?: (templateId: string, scope?: ComicTemplateScope) => void;
   onSaveCustomTemplate?: (label: string) => void;
   onApplyCustomTemplate?: (templateId: string, scope?: ComicTemplateScope) => void;
-  onDeleteCustomTemplate?: (templateId: string) => void;
 }
 
 interface ToolDef {
@@ -62,6 +60,8 @@ const PRIMARY_TOOLS: ToolDef[] = [
   { id: 'text', label: '添加文字', shortLabel: '文字', shortcut: 'T', tip: '添加文字 (T)：点击画布放置拟声词或效果字', icon: Type },
 ];
 
+const EMPTY_PREFS: ComicTemplateLibraryPrefs = { pinnedIds: [], hiddenIds: [], updatedAt: 0 };
+
 /**
  * 画布轻量工具胶囊：仅保留 6 颗核心工具（选择 | 模板 | 加格 | 切格 | 气泡 | 文字），
  * 桌面端内嵌顶栏中区，手机端悬浮于画布底部。
@@ -72,12 +72,15 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
   inspectorOpen = false,
   draft,
   customTemplates = [],
+  templatePrefs = EMPTY_PREFS,
+  templateScope,
+  onTemplateScopeChange,
   onSelectTool,
   onOpenInspector,
+  onOpenTemplateManager,
   onApplyTemplate,
   onSaveCustomTemplate,
   onApplyCustomTemplate,
-  onDeleteCustomTemplate,
 }) => {
   useLanguage();
   const isToolbar = placement === 'toolbar';
@@ -95,25 +98,30 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
     ? 'text-gray-600 hover:bg-white/80 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-700/70 dark:hover:text-white'
     : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white';
   const [templatesOpen, setTemplatesOpen] = useState(false);
-  const [wideTemplatesOpen, setWideTemplatesOpen] = useState(false);
+  const [internalScope, setInternalScope] = useState<ComicTemplateScope>('full');
   const [newTemplateName, setNewTemplateName] = useState('');
-  const [templateCategory, setTemplateCategory] = useState<'all' | ComicLayoutTemplateCategory>('all');
-  const [templateScope, setTemplateScope] = useState<ComicTemplateScope>('full');
   const templateBtnRef = useRef<HTMLButtonElement>(null);
   const isSpreadPaper = draft?.paperPresetId === 'manga-spread';
+  const resolvedScope = templateScope ?? internalScope;
+  const setResolvedScope = (nextScope: ComicTemplateScope) => {
+    if (onTemplateScopeChange) onTemplateScopeChange(nextScope);
+    else setInternalScope(nextScope);
+  };
+  const templateEntries = buildComicTemplateLibraryEntries(customTemplates, templatePrefs);
+  const visibleTemplateEntries = templateEntries.filter(entry => !entry.hidden);
+  const hiddenTemplateCount = templateEntries.length - visibleTemplateEntries.length;
 
   useEffect(() => {
-    if (!isSpreadPaper) setTemplateScope('full');
-  }, [isSpreadPaper]);
+    if (!isSpreadPaper && !templateScope) setInternalScope('full');
+  }, [isSpreadPaper, templateScope]);
 
-  useEffect(() => {
-    if (!wideTemplatesOpen) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setWideTemplatesOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [wideTemplatesOpen]);
+  const submitQuickSave = () => {
+    if (!draft || !onSaveCustomTemplate) return;
+    const count = draft.creationMode === 'ai-page' ? draft.aiPage.guidePanels.length : draft.panels.length;
+    const label = newTemplateName.trim() || `${draft.title || t('自定义分镜')} (${count}${t('格')})`;
+    onSaveCustomTemplate(label);
+    setNewTemplateName('');
+  };
 
   return (
     <div
@@ -199,19 +207,19 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
             <div>
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 font-bold text-gray-700 dark:text-gray-200">
-                  <LayoutTemplate className="h-3.5 w-3.5 text-indigo-500" />
-                  {t('一键分镜模板')}
+                  <LayoutTemplate className="h-3.5 w-3.5 text-indigo-500" aria-hidden="true" />
+                  {t('分镜模板')}
                 </div>
                 <button
                   type="button"
                   onClick={() => {
                     setTemplatesOpen(false);
-                    setWideTemplatesOpen(true);
+                    onOpenTemplateManager?.();
                   }}
                   className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-meta font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
                 >
-                  <LayoutGrid className="h-3 w-3" />
-                  {t('大图浏览')}
+                  <LayoutGrid className="h-3 w-3" aria-hidden="true" />
+                  {t('模板管理')}
                 </button>
               </div>
 
@@ -222,24 +230,30 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
                     mode="buttons"
                     size="sm"
                     ariaLabel={t('对开页区域')}
-                    value={templateScope}
-                    onChange={setTemplateScope}
+                    value={resolvedScope}
+                    onChange={setResolvedScope}
                     options={[
                       { value: 'full', label: '整页' },
-                      { value: 'left', label: '左半页' },
-                      { value: 'right', label: '右半页' },
+                      { value: 'left', label: '左半' },
+                      { value: 'right', label: '右半' },
                     ]}
                   />
                 </div>
               )}
 
-              {/* 个人自定义分镜模板保存与复用 */}
+              {/* 快捷保存条 */}
               <div className="mb-2 flex items-center gap-1.5 rounded-xl border border-indigo-200/70 bg-indigo-50/40 p-1.5 dark:border-indigo-900/60 dark:bg-indigo-950/20">
                 <input
                   type="text"
                   aria-label={t('自定义模板名称')}
                   value={newTemplateName}
-                  onChange={e => setNewTemplateName(e.target.value)}
+                  onChange={event => setNewTemplateName(event.target.value)}
+                  onKeyDown={event => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      submitQuickSave();
+                    }
+                  }}
                   placeholder={t('将当前分镜存为模板…')}
                   className="min-w-0 flex-1 rounded-lg border border-gray-200 bg-white px-2 py-1 text-meta text-gray-800 outline-none focus:border-indigo-500 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
                 />
@@ -247,209 +261,91 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
                   data-appearance="control"
                   data-tone="primary"
                   type="button"
-                  onClick={() => {
-                    const label = newTemplateName.trim() || `${draft.title || t('自定义分镜')} (${draft.creationMode === 'ai-page' ? draft.aiPage.guidePanels.length : draft.panels.length}${t('格')})`;
-                    onSaveCustomTemplate?.(label);
-                    setNewTemplateName('');
-                  }}
+                  onClick={submitQuickSave}
                   className={`${SETTINGS_BTN_PRIMARY} h-7! min-h-7! px-2.5! text-meta`}
                 >
-                  <BookmarkPlus className="h-3 w-3" /> {t('存为模板')}
+                  <BookmarkPlus className="h-3 w-3" aria-hidden="true" /> {t('存为模板')}
                 </button>
               </div>
 
-              {/* 分镜分类切换 */}
-              <div className="mb-2 flex flex-wrap items-center gap-1">
-                {([
-                  { id: 'all', label: '全部', count: COMIC_LAYOUT_TEMPLATES.length },
-                  ...COMIC_LAYOUT_TEMPLATE_CATEGORIES.map(cat => ({
-                    id: cat.id,
-                    label: cat.label,
-                    count: COMIC_LAYOUT_TEMPLATES.filter(tpl => tpl.category === cat.id).length,
-                  })),
-                ] as Array<{ id: 'all' | ComicLayoutTemplateCategory; label: string; count: number }>).map(cat => {
-                  const active = templateCategory === cat.id;
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => setTemplateCategory(cat.id)}
-                      className={`rounded-lg border px-2 py-0.5 text-meta font-medium transition-colors ${active ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700'}`}
-                    >
-                      {t(cat.label)} ({cat.count})
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="max-h-72 space-y-2 overflow-y-auto pr-0.5">
-                {customTemplates.length > 0 && (
-                  <div className="space-y-1">
-                    <div className="px-1 text-micro font-semibold text-indigo-600 dark:text-indigo-300">{t('我的自定义模板')} ({customTemplates.length})</div>
-                    {customTemplates.map(tpl => (
-                      <div
-                        key={tpl.id}
-                        className="flex items-center gap-2 rounded-lg border border-indigo-200/80 bg-indigo-50/30 px-2 py-1 dark:border-indigo-900/60 dark:bg-indigo-950/20"
-                      >
-                        <ComicTemplatePreview panels={toPreviewPanelsFromCustom(tpl.panels)} className="h-9 w-auto" />
-                        <button
-                          type="button"
-                          onClick={() => { onApplyCustomTemplate?.(tpl.id, templateScope); setTemplatesOpen(false); }}
-                          className="flex min-w-0 flex-1 flex-col text-left"
-                        >
-                          <span className="truncate font-semibold text-gray-800 dark:text-gray-100">{tpl.label}</span>
-                          <span className="text-micro text-gray-500 dark:text-gray-400">{t('{0} 格', [tpl.panels.length])}</span>
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={t('删除自定义模板 {0}', [tpl.label])}
-                          onClick={() => onDeleteCustomTemplate?.(tpl.id)}
-                          className="rounded p-1 text-gray-400 hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-950/40"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                <div className="grid grid-cols-3 gap-1.5">
-                  {COMIC_LAYOUT_TEMPLATES
-                    .filter(tpl => templateCategory === 'all' || tpl.category === templateCategory)
-                    .map(tpl => (
-                      <button
-                        key={tpl.id}
-                        type="button"
-                        title={t(tpl.description)}
-                        onClick={() => { onApplyTemplate(tpl.id, templateScope); setTemplatesOpen(false); }}
-                        className="flex flex-col items-center gap-1 rounded-lg border border-gray-200/80 bg-white p-1.5 text-center transition-colors hover:border-indigo-300 hover:bg-indigo-50/50 dark:border-gray-700 dark:bg-gray-800 dark:hover:border-indigo-700 dark:hover:bg-indigo-950/30"
-                      >
-                        <ComicTemplatePreview panels={getBuiltinTemplatePreviewPanels(tpl)} className="h-14 w-auto" />
-                        <span className="w-full truncate text-meta font-semibold text-gray-800 dark:text-gray-100">{t(tpl.label)}</span>
-                        <span className="text-micro text-gray-500 dark:text-gray-400">{t('{0} 格', [tpl.panelCount])}</span>
-                      </button>
-                    ))}
+              {/* 平铺显示全部未隐藏模板：置顶 → 自定义 → 内置 */}
+              {visibleTemplateEntries.length === 0 ? (
+                <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-gray-200 p-4 text-center dark:border-gray-700">
+                  <span className="text-meta text-gray-500 dark:text-gray-400">{t('全部模板已隐藏')}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTemplatesOpen(false);
+                      onOpenTemplateManager?.();
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-meta font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
+                  >
+                    {t('打开模板管理')}
+                  </button>
                 </div>
-              </div>
+              ) : (
+                <div className="grid grid-cols-3 gap-1.5">
+                  {visibleTemplateEntries.map(entry => {
+                    const displayLabel = t(entry.label);
+                    const previewPanels = entry.kind === 'custom'
+                      ? toPreviewPanelsFromCustom(entry.custom.panels)
+                      : getBuiltinTemplatePreviewPanels(entry.builtin);
+                    return (
+                      <button
+                        key={`${entry.kind}:${entry.id}`}
+                        type="button"
+                        aria-label={t('套用模板 {0}', [displayLabel])}
+                        title={entry.kind === 'builtin' ? t(entry.builtin.description) : displayLabel}
+                        onClick={() => {
+                          if (entry.kind === 'builtin') onApplyTemplate?.(entry.id, resolvedScope);
+                          else onApplyCustomTemplate?.(entry.id, resolvedScope);
+                          setTemplatesOpen(false);
+                        }}
+                        className="relative flex flex-col items-center gap-1 rounded-lg border border-gray-200/80 bg-white p-1.5 text-center transition-colors hover:border-indigo-300 hover:bg-indigo-50/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:border-gray-700 dark:bg-gray-800 dark:hover:border-indigo-700 dark:hover:bg-indigo-950/30"
+                      >
+                        {entry.pinned && (
+                          <span
+                            className="absolute right-1 top-1 text-indigo-500 dark:text-indigo-300"
+                            title={t('已置顶')}
+                            aria-label={t('已置顶')}
+                          >
+                            <Pin className="h-3 w-3 fill-current" aria-hidden="true" />
+                          </span>
+                        )}
+                        <ComicTemplatePreview panels={previewPanels} className="h-14 w-auto" />
+                        <span className="w-full truncate text-meta font-semibold text-gray-800 dark:text-gray-100">{displayLabel}</span>
+                        <span className="flex items-center justify-center gap-1 text-micro text-gray-500 dark:text-gray-400">
+                          {entry.kind === 'custom' && (
+                            <span className="rounded bg-indigo-50 px-1 py-px font-semibold text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300">
+                              {t('自定义')}
+                            </span>
+                          )}
+                          <span className="tabular-nums">{t('{0} 格', [entry.panelCount])}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div className="flex items-center justify-between gap-2 border-t border-gray-200 pt-2.5 dark:border-gray-800">
               <span className="tabular-nums text-gray-400">{draft.width}×{draft.height}</span>
+              {hiddenTemplateCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTemplatesOpen(false);
+                    onOpenTemplateManager?.();
+                  }}
+                  className="text-meta font-medium text-indigo-600 hover:text-indigo-700 dark:text-indigo-300 dark:hover:text-indigo-200"
+                >
+                  {t('已隐藏 {0} 个', [hiddenTemplateCount])}
+                </button>
+              )}
             </div>
           </div>
         </AnchoredToolbarPopover>
-      )}
-
-      {/* 大图分镜模板库弹窗 */}
-      {draft && onApplyTemplate && wideTemplatesOpen && (
-        <ImagePreviewPortal>
-          <div
-            className="fixed inset-0 z-[2100] flex items-center justify-center bg-black/50 p-4"
-            onClick={() => setWideTemplatesOpen(false)}
-          >
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label={t('漫画分镜模板库')}
-              onClick={e => e.stopPropagation()}
-              className="appearance-panel relative z-[2101] flex max-h-[86vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-xl dark:border-gray-800 dark:bg-gray-900"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200/80 px-4 py-3 dark:border-gray-800/80">
-                <div className="flex items-center gap-2">
-                  <LayoutGrid className="h-4 w-4 text-indigo-500" />
-                  <h2 className="text-sm font-bold text-gray-900 dark:text-gray-100">{t('漫画分镜模板库')}</h2>
-                  <span className="text-xs tabular-nums text-gray-400">{COMIC_LAYOUT_TEMPLATES.length}</span>
-                </div>
-                {isSpreadPaper && (
-                  <SegmentedControl
-                    mode="buttons"
-                    size="sm"
-                    ariaLabel={t('对开页区域')}
-                    value={templateScope}
-                    onChange={setTemplateScope}
-                    options={[
-                      { value: 'full', label: '整页' },
-                      { value: 'left', label: '左半页' },
-                      { value: 'right', label: '右半页' },
-                    ]}
-                  />
-                )}
-                <CloseButton
-                  size="sm"
-                  label="关闭模板库"
-                  onClick={() => setWideTemplatesOpen(false)}
-                />
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5 border-b border-gray-200/70 px-4 py-2 dark:border-gray-800/70">
-                {([
-                  { id: 'all', label: '全部', count: COMIC_LAYOUT_TEMPLATES.length },
-                  ...COMIC_LAYOUT_TEMPLATE_CATEGORIES.map(cat => ({
-                    id: cat.id,
-                    label: cat.label,
-                    count: COMIC_LAYOUT_TEMPLATES.filter(tpl => tpl.category === cat.id).length,
-                  })),
-                ] as Array<{ id: 'all' | ComicLayoutTemplateCategory; label: string; count: number }>).map(cat => {
-                  const active = templateCategory === cat.id;
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => setTemplateCategory(cat.id)}
-                      className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${active ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700'}`}
-                    >
-                      {t(cat.label)} ({cat.count})
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
-                {customTemplates.length > 0 && (
-                  <div className="space-y-2">
-                    <div className="text-xs font-bold text-indigo-600 dark:text-indigo-300">{t('我的自定义模板')} ({customTemplates.length})</div>
-                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-                      {customTemplates.map(tpl => (
-                        <button
-                          key={tpl.id}
-                          type="button"
-                          onClick={() => { onApplyCustomTemplate?.(tpl.id, templateScope); setWideTemplatesOpen(false); }}
-                          className="flex flex-col items-center gap-2 rounded-xl border border-indigo-200/80 bg-indigo-50/30 p-3 text-center transition-colors hover:border-indigo-400 hover:bg-indigo-50 dark:border-indigo-900/60 dark:bg-indigo-950/20 dark:hover:bg-indigo-950/40"
-                        >
-                          <ComicTemplatePreview
-                            panels={toPreviewPanelsFromCustom(tpl.panels)}
-                            className={draft.width > draft.height ? 'aspect-[4/3] w-full' : 'aspect-[3/4] w-24'}
-                          />
-                          <div className="w-full truncate text-xs font-semibold text-gray-800 dark:text-gray-100">{tpl.label}</div>
-                          <div className="text-meta text-gray-500 dark:text-gray-400">{t('{0} 格', [tpl.panels.length])}</div>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-                  {COMIC_LAYOUT_TEMPLATES
-                    .filter(tpl => templateCategory === 'all' || tpl.category === templateCategory)
-                    .map(tpl => (
-                      <button
-                        key={tpl.id}
-                        type="button"
-                        onClick={() => { onApplyTemplate(tpl.id, templateScope); setWideTemplatesOpen(false); }}
-                        className="flex flex-col items-center gap-2 rounded-xl border border-gray-200/90 bg-white p-3 text-center transition-colors hover:border-indigo-300 hover:bg-indigo-50/40 dark:border-gray-700 dark:bg-gray-800/90 dark:hover:border-indigo-700 dark:hover:bg-indigo-950/30"
-                      >
-                        <ComicTemplatePreview
-                          panels={getBuiltinTemplatePreviewPanels(tpl)}
-                          className={draft.width > draft.height ? 'aspect-[4/3] w-full' : 'aspect-[3/4] w-24'}
-                        />
-                        <div className="w-full truncate text-xs font-bold text-gray-800 dark:text-gray-100">{t(tpl.label)}</div>
-                        <div className="text-micro font-medium text-indigo-600 dark:text-indigo-300">{t('{0} 格', [tpl.panelCount])}</div>
-                      </button>
-                    ))}
-                </div>
-              </div>
-            </div>
-          </div>
-        </ImagePreviewPortal>
       )}
     </div>
   );

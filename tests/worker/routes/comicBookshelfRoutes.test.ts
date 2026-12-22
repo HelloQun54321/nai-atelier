@@ -73,7 +73,8 @@ function createFixture() {
   };
   const env = { DB: db, BUCKET: bucket, LOCAL_HISTORY_ENABLED: 'true' } as unknown as Env;
 
-  const invoke = async (
+  const invokeAs = async (
+    userId: string | null,
     path: string,
     method = 'GET',
     body?: unknown,
@@ -92,13 +93,21 @@ function createFixture() {
       method,
       db,
       env,
-      currentUser: { id: 'owner', role },
+      currentUser: userId ? { id: userId, role } : null,
     } as RouteContext;
-    if (path.startsWith('/api/comic-books')) {
+    if (path.startsWith('/api/comic-books') || path.startsWith('/api/comic-templates')) {
       return (await handleComicBookshelfRoute(ctx))!;
     }
     return (await handleHistoryRoute(ctx))!;
   };
+
+  const invoke = (
+    path: string,
+    method = 'GET',
+    body?: unknown,
+    role: 'admin' | 'guest' = 'admin',
+    headers?: Record<string, string>,
+  ) => invokeAs('owner', path, method, body, role, headers);
 
   const addHistory = (id: string) => {
     sqlite
@@ -106,7 +115,7 @@ function createFixture() {
       .run(id, 'owner', `local-history/owner/${id}.png`, 1000, 'comic test');
   };
 
-  return { sqlite, invoke, addHistory };
+  return { sqlite, invoke, invokeAs, addHistory };
 }
 
 describe('comicBookshelfRoutes D1 persistence & recycle-bin reference protection (Phase 4)', () => {
@@ -352,5 +361,235 @@ describe('comicBookshelfRoutes D1 persistence & recycle-bin reference protection
       globalThis.fetch = originalFetch;
       Object.defineProperty(globalThis, 'localStorage', { value: originalStorage, configurable: true, writable: true });
     }
+  });
+});
+
+describe('comic-templates D1 persistence (/api/comic-templates)', () => {
+  const validLibrary = () => ({
+    version: 1,
+    updatedAt: 1700000000000,
+    customTemplates: [
+      {
+        id: 'custom_a',
+        label: ' 斜切模板 ',
+        createdAt: 1700000000000,
+        updatedAt: 1700000000600,
+        aiDescription: ' 紧张追逐戏三格 ',
+        panels: [
+          {
+            name: '第 1 格',
+            points: [
+              { x: 0, y: 0 },
+              { x: 0.5, y: 0 },
+              { x: 0.5, y: 1 },
+              { x: 0, y: 1 },
+            ],
+            rotation: 15,
+            zIndex: 2,
+            borderWidth: 4,
+            bleed: true,
+          },
+        ],
+      },
+      {
+        id: 'custom_b',
+        label: '双格',
+        createdAt: 1699999999000,
+        panels: [
+          {
+            name: '',
+            points: [
+              { x: 0, y: 0 },
+              { x: 1, y: 0 },
+              { x: 1, y: 1 },
+            ],
+          },
+        ],
+      },
+    ],
+    prefs: {
+      pinnedIds: ['custom_a', 'custom_a', 123, '  ', 'builtin-1'],
+      hiddenIds: ['builtin-2', 'builtin-2', null],
+      updatedAt: 1700000001000,
+    },
+  });
+
+  it('returns 401 for unauthenticated requests and 403 for guests', async () => {
+    const f = createFixture();
+    expect((await f.invokeAs(null, '/api/comic-templates', 'GET')).status).toBe(401);
+    expect((await f.invokeAs(null, '/api/comic-templates', 'PUT', validLibrary())).status).toBe(401);
+    expect((await f.invoke('/api/comic-templates', 'GET', undefined, 'guest')).status).toBe(403);
+  });
+
+  it('returns { library: null } before first save and when stored JSON is corrupted', async () => {
+    const f = createFixture();
+    const initial = await f.invoke('/api/comic-templates', 'GET');
+    expect(initial.status).toBe(200);
+    expect(await initial.json()).toEqual({ library: null });
+
+    f.sqlite
+      .prepare('INSERT INTO settings (key, value) VALUES (?, ?)')
+      .run('comic_templates_v1:owner', '{broken');
+    const corrupted = await f.invoke('/api/comic-templates', 'GET');
+    expect(corrupted.status).toBe(200);
+    expect(await corrupted.json()).toEqual({ library: null });
+  });
+
+  it('saves normalized library via PUT and reads it back with GET under a user-scoped key', async () => {
+    const f = createFixture();
+    const putRes = await f.invoke('/api/comic-templates', 'PUT', validLibrary());
+    expect(putRes.status).toBe(200);
+    const putBody = await putRes.json() as {
+      ok: boolean;
+      library: {
+        version: number;
+        updatedAt: number;
+        customTemplates: Array<{
+          id: string;
+          label: string;
+          createdAt: number;
+          updatedAt: number;
+          aiDescription?: string;
+          panels: Array<{ name: string; zIndex: number; borderWidth: number; points: unknown[] }>;
+        }>;
+        prefs: { pinnedIds: string[]; hiddenIds: string[]; updatedAt: number };
+      };
+    };
+    expect(putBody.ok).toBe(true);
+    expect(putBody.library.version).toBe(1);
+    expect(putBody.library.updatedAt).toBe(1700000000000);
+    expect(putBody.library.customTemplates).toHaveLength(2);
+    expect(putBody.library.customTemplates[0].label).toBe('斜切模板');
+    expect(putBody.library.customTemplates[0].updatedAt).toBe(1700000000600);
+    expect(putBody.library.customTemplates[1].updatedAt).toBe(1699999999000);
+    expect(putBody.library.customTemplates[0].aiDescription).toBe('紧张追逐戏三格');
+    expect(putBody.library.customTemplates[0].panels[0].points).toHaveLength(4);
+    expect(putBody.library.customTemplates[1].panels[0].name).toBe('第 1 格');
+    expect(putBody.library.customTemplates[1].panels[0].zIndex).toBe(1);
+    expect(putBody.library.customTemplates[1].panels[0].borderWidth).toBe(3);
+    expect(putBody.library.prefs).toEqual({
+      pinnedIds: ['custom_a', 'builtin-1'],
+      hiddenIds: ['builtin-2'],
+      updatedAt: 1700000001000,
+    });
+
+    const row = f.sqlite
+      .prepare('SELECT value FROM settings WHERE key = ?')
+      .get('comic_templates_v1:owner') as { value: string };
+    expect(JSON.parse(row.value)).toEqual(putBody.library);
+
+    const getRes = await f.invoke('/api/comic-templates', 'GET');
+    expect(getRes.status).toBe(200);
+    expect(await getRes.json()).toEqual({ library: putBody.library });
+  });
+
+  it('defaults missing updatedAt, caps customTemplates at 100, and bounds preference id lists', async () => {
+    const f = createFixture();
+    const before = Date.now();
+    const templates = Array.from({ length: 101 }, (_, i) => ({
+      id: `t-${i}`,
+      label: `模板 ${i}`,
+      panels: [{
+        points: [
+          { x: 0, y: 0 },
+          { x: 1, y: 0 },
+          { x: 1, y: 1 },
+        ],
+      }],
+    }));
+    const pinnedIds = Array.from({ length: 600 }, (_, i) => `pin-${i}`);
+    const res = await f.invoke('/api/comic-templates', 'PUT', {
+      customTemplates: templates,
+      prefs: { pinnedIds },
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json() as {
+      library: {
+        version: number;
+        updatedAt: number;
+        customTemplates: unknown[];
+        prefs: { pinnedIds: string[]; hiddenIds: string[]; updatedAt: number };
+      };
+    };
+    expect(body.library.version).toBe(1);
+    expect(body.library.updatedAt).toBeGreaterThanOrEqual(before);
+    expect(body.library.updatedAt).toBeLessThanOrEqual(Date.now());
+    expect(body.library.customTemplates).toHaveLength(100);
+    expect(body.library.prefs.pinnedIds).toHaveLength(500);
+    expect(body.library.prefs.hiddenIds).toEqual([]);
+    expect(body.library.prefs.updatedAt).toBe(0);
+  });
+
+  it('isolates libraries between users', async () => {
+    const f = createFixture();
+    expect((await f.invokeAs('owner', '/api/comic-templates', 'PUT', validLibrary())).status).toBe(200);
+    const otherGet = await f.invokeAs('other', '/api/comic-templates', 'GET');
+    expect(otherGet.status).toBe(200);
+    expect(await otherGet.json()).toEqual({ library: null });
+
+    const otherLibrary = {
+      customTemplates: [],
+      prefs: { pinnedIds: ['x'], hiddenIds: [], updatedAt: 1 },
+    };
+    expect((await f.invokeAs('other', '/api/comic-templates', 'PUT', otherLibrary)).status).toBe(200);
+
+    const ownerGet = await f.invokeAs('owner', '/api/comic-templates', 'GET');
+    const ownerBody = await ownerGet.json() as {
+      library: { customTemplates: unknown[]; prefs: { pinnedIds: string[] } };
+    };
+    expect(ownerBody.library.customTemplates).toHaveLength(2);
+    expect(ownerBody.library.prefs.pinnedIds).toEqual(['custom_a', 'builtin-1']);
+
+    const otherAgain = await f.invokeAs('other', '/api/comic-templates', 'GET');
+    const otherBody = await otherAgain.json() as { library: { customTemplates: unknown[]; prefs: { pinnedIds: string[] } } };
+    expect(otherBody.library.customTemplates).toEqual([]);
+    expect(otherBody.library.prefs.pinnedIds).toEqual(['x']);
+  });
+
+  it('rejects invalid payloads with 400 and oversized payloads with 413 without writing', async () => {
+    const f = createFixture();
+    expect((await f.invoke('/api/comic-templates', 'PUT', null)).status).toBe(400);
+    expect((await f.invoke('/api/comic-templates', 'PUT', { customTemplates: 'bad' })).status).toBe(400);
+    expect((await f.invoke('/api/comic-templates', 'PUT', {
+      customTemplates: [{ id: 't', label: 42, panels: [] }],
+    })).status).toBe(400);
+    expect((await f.invoke('/api/comic-templates', 'PUT', {
+      customTemplates: [{ id: 't', label: 't', panels: [] }],
+    })).status).toBe(400);
+    expect((await f.invoke('/api/comic-templates', 'PUT', {
+      customTemplates: [{
+        id: 't',
+        label: 't',
+        panels: [{ points: [{ x: 0, y: 0 }, { x: 1, y: 0 }] }],
+      }],
+    })).status).toBe(400);
+    expect((await f.invoke('/api/comic-templates', 'PUT', {
+      customTemplates: [{
+        id: 't',
+        label: 't',
+        panels: [{ points: [{ x: 0, y: 0 }, { x: 1, y: 'bad' }, { x: 1, y: 1 }] }],
+      }],
+    })).status).toBe(400);
+    expect((await f.invoke('/api/comic-templates', 'PUT', {
+      customTemplates: [{
+        id: 't',
+        label: 't',
+        panels: [{ points: [{ x: 0, y: 0 }, { x: 1.2, y: 0 }, { x: 0, y: 1 }] }],
+      }],
+    })).status).toBe(400);
+    expect((await f.invoke('/api/comic-templates', 'PUT', { prefs: { pinnedIds: 'bad' } })).status).toBe(400);
+
+    const oversizedPoints = Array.from({ length: 50000 }, () => ({ x: 0.5, y: 0.5 }));
+    const oversized = await f.invoke('/api/comic-templates', 'PUT', {
+      customTemplates: [{
+        id: 'huge',
+        label: 'huge',
+        panels: [{ points: oversizedPoints }],
+      }],
+    });
+    expect(oversized.status).toBe(413);
+
+    const afterRejected = await f.invoke('/api/comic-templates', 'GET');
+    expect(await afterRejected.json()).toEqual({ library: null });
   });
 });

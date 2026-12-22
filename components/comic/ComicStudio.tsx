@@ -86,10 +86,23 @@ import {
 } from '../../services/comic/comicSnapping';
 import {
   deleteCustomComicTemplate,
+  duplicateComicTemplateToCustom,
+  exportComicTemplatesBundle,
+  importComicTemplatesBundle,
   instantiateCustomTemplatePanels,
+  loadComicTemplateLibraryPrefs,
   loadCustomComicTemplates,
+  overwriteCustomComicTemplatePanels,
+  pushComicTemplateLibraryToServer,
+  restoreAllHiddenComicTemplates,
   saveCustomComicTemplate,
+  syncComicTemplateLibraryFromServer,
+  toggleHideComicTemplate,
+  togglePinComicTemplate,
+  updateCustomComicTemplate,
   type ComicCustomTemplate,
+  type ComicTemplateLibraryPrefs,
+  type ComicTemplatePanelInput,
 } from '../../services/comic/comicCustomTemplates';
 import {
   computeNormalizedAssetBox,
@@ -159,6 +172,7 @@ import {
   type ComicInsertPosition,
 } from '../../services/comic/comicInsertPage';
 import { loadComicDraft, normalizeComicDraft, saveComicDraft } from '../../services/comic/comicStorage';
+import { downloadFile } from '../../services/fileDownload';
 import type {
   ComicAiGuidePanel,
   ComicAiPagePlan,
@@ -193,6 +207,7 @@ import { ComicInspector, type ComicInspectorTab } from './ComicInspector';
 import type { ComicCustomAssetMetadataPatch } from './ComicInspectorAssetLibrary';
 import { ComicPageStrip } from './ComicPageStrip';
 import { ComicToolRail } from './ComicToolRail';
+import { ComicTemplateManagerModal } from './ComicTemplateManagerModal';
 import { ComicToolbar } from './ComicToolbar';
 
 const MAX_UNDO_STACK = 50;
@@ -386,6 +401,7 @@ function customTemplateGuides(
   return template.panels.map((panel, idx) => {
     const pts = remapNormalizedPointsToScope(panel.points, scope, gx, gy);
     const box = getPanelBoundingBox(pts, 1, 1);
+    const borderless = Boolean(panel.borderless || panel.borderWidth === 0);
     return {
       id: createUuid(),
       label: panel.name || `第 ${idx + 1} 格`,
@@ -397,7 +413,10 @@ function customTemplateGuides(
       points: pts,
       ...(panel.bleed ? { bleed: true } : {}),
       ...(panel.inset ? { inset: true } : {}),
-      ...(panel.borderWidth === 0 ? { borderless: true } : {}),
+      ...(borderless ? { borderless: true } : {}),
+      ...(panel.speedlines ? { speedlines: true } : {}),
+      ...(typeof panel.fillColor === 'string' && panel.fillColor.trim() ? { fillColor: panel.fillColor.trim() } : {}),
+      ...(panel.meta && typeof panel.meta === 'object' && !Array.isArray(panel.meta) ? { meta: panel.meta } : {}),
     };
   });
 }
@@ -520,6 +539,32 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const [zoom, setZoom] = useState(0.62);
   const [exporting, setExporting] = useState(false);
   const [customTemplates, setCustomTemplates] = useState<ComicCustomTemplate[]>(() => loadCustomComicTemplates());
+  const latestCustomTemplatesRef = useRef<ComicCustomTemplate[]>(customTemplates);
+  latestCustomTemplatesRef.current = customTemplates;
+  const [templatePrefs, setTemplatePrefs] = useState<ComicTemplateLibraryPrefs>(() => loadComicTemplateLibraryPrefs());
+  const latestTemplatePrefsRef = useRef<ComicTemplateLibraryPrefs>(templatePrefs);
+  latestTemplatePrefsRef.current = templatePrefs;
+  const [templateScope, setTemplateScope] = useState<ComicTemplateScope>('full');
+  const [templateManagerOpen, setTemplateManagerOpen] = useState(false);
+  const isSpreadPaper = draft.paperPresetId === 'manga-spread';
+  const templateLibrarySyncedRef = useRef(false);
+
+  // 挂载时静默合并远端模板库；失败不打扰当前创作
+  useEffect(() => {
+    if (templateLibrarySyncedRef.current) return;
+    templateLibrarySyncedRef.current = true;
+    void syncComicTemplateLibraryFromServer().then(snapshot => {
+      if (!snapshot) return;
+      latestCustomTemplatesRef.current = snapshot.customTemplates;
+      latestTemplatePrefsRef.current = snapshot.prefs;
+      setCustomTemplates(snapshot.customTemplates);
+      setTemplatePrefs(snapshot.prefs);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!isSpreadPaper) setTemplateScope('full');
+  }, [isSpreadPaper]);
 
   // 画笔、贴纸与气泡默认参数（保留旧手绘笔迹兼容，参数不再暴露为画布选项条）
   const brushColor = '#111827';
@@ -680,8 +725,11 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     const unsubscribe = subscribeComicCrossTabEvents(event => {
       if (event.type === 'templates-changed') {
         const nextTemplates = loadCustomComicTemplates();
+        const nextPrefs = loadComicTemplateLibraryPrefs();
         latestCustomTemplatesRef.current = nextTemplates;
+        latestTemplatePrefsRef.current = nextPrefs;
         setCustomTemplates(nextTemplates);
+        setTemplatePrefs(nextPrefs);
         return;
       }
       if (event.type === 'assets-changed') {
@@ -1886,7 +1934,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           points: pts,
           ...(p.bleed ? { bleed: true } : {}),
           ...(p.inset ? { inset: true } : {}),
-          ...(p.borderWidth === 0 ? { borderless: true } : {}),
+          ...(p.borderless || p.borderWidth === 0 ? { borderless: true } : {}),
+          ...(p.speedlines ? { speedlines: true } : {}),
+          ...(typeof p.fillColor === 'string' && p.fillColor.trim() ? { fillColor: p.fillColor.trim() } : {}),
+          ...(p.meta && typeof p.meta === 'object' && !Array.isArray(p.meta) ? { meta: p.meta } : {}),
         };
       });
       const preserved = scope === 'full'
@@ -1897,7 +1948,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         ...current,
         aiPage: {
           ...current.aiPage,
-          targetPanelCount: Math.max(2, Math.min(COMIC_PANEL_SOFT_MAX, nextGuides.length)),
+          targetPanelCount: Math.max(1, Math.min(COMIC_PANEL_SOFT_MAX, nextGuides.length)),
           guidePanels: nextGuides,
           showGuideOverlay: true,
         },
@@ -1942,35 +1993,52 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     setSelection(null);
   }, [applyBuiltinTemplateToDraft, applyDraftChange, confirmAction, draft.creationMode, draft.panels, notify]);
 
-  const handleSaveCustomTemplate = useCallback((label: string) => {
-    const panelsToSave: ComicPanel[] = draft.creationMode === 'ai-page'
-      ? draft.aiPage.guidePanels.map((gp, idx) => ({
-        id: gp.id,
+  const collectCurrentTemplatePanels = useCallback((current: ComicPageDraft): ComicTemplatePanelInput[] => {
+    if (current.creationMode === 'ai-page') {
+      return current.aiPage.guidePanels.map((gp, idx): ComicTemplatePanelInput => ({
         name: gp.label || `第 ${idx + 1} 格`,
         points: gp.points && gp.points.length >= 3
           ? gp.points.map(pt => ({ x: pt.x, y: pt.y }))
           : rectToPolygon(gp.x, gp.y, gp.width, gp.height),
         rotation: 0,
-        borderColor: '#111827',
+        zIndex: idx + 1,
         borderWidth: gp.borderless ? 0 : 3,
-        backgroundColor: '#f8fafc',
         ...(gp.bleed ? { bleed: true } : {}),
         ...(gp.inset ? { inset: true } : {}),
-        prompt: '',
-        negativePrompt: '',
-        anchors: [],
-        useCoords: true,
-        zIndex: idx,
-      }))
-      : draft.panels;
+        ...(gp.borderless ? { borderless: true } : {}),
+        ...(gp.speedlines ? { speedlines: true } : {}),
+        ...(gp.fillColor ? { fillColor: gp.fillColor } : {}),
+        ...(gp.meta && typeof gp.meta === 'object' && !Array.isArray(gp.meta) ? { meta: gp.meta } : {}),
+      }));
+    }
+    return current.panels.map((panel): ComicTemplatePanelInput => ({
+      ...panel,
+      ...(panel.borderWidth === 0 ? { borderless: true } : {}),
+    }));
+  }, []);
+
+  const applyTemplateLibraryUpdate = useCallback((
+    nextTemplates: ComicCustomTemplate[],
+    nextPrefs: ComicTemplateLibraryPrefs,
+  ) => {
+    latestCustomTemplatesRef.current = nextTemplates;
+    latestTemplatePrefsRef.current = nextPrefs;
+    setCustomTemplates(nextTemplates);
+    setTemplatePrefs(nextPrefs);
+    void pushComicTemplateLibraryToServer(nextTemplates, nextPrefs);
+  }, []);
+
+  const handleSaveCustomTemplate = useCallback((label: string) => {
+    const panelsToSave = collectCurrentTemplatePanels(draft);
     if (!panelsToSave.length) {
       notify(t('当前页面没有可保存的分镜格'), 'error');
       return;
     }
     const next = saveCustomComicTemplate(label, panelsToSave);
-    setCustomTemplates(next);
-    notify(t('已保存自定义模板「{0}」', [label]));
-  }, [draft.aiPage.guidePanels, draft.creationMode, draft.panels, notify]);
+    applyTemplateLibraryUpdate(next, latestTemplatePrefsRef.current);
+    const savedLabel = next[0]?.label || label;
+    notify(t('已保存自定义模板「{0}」', [savedLabel]));
+  }, [applyTemplateLibraryUpdate, collectCurrentTemplatePanels, draft, notify]);
 
   const handleApplyCustomTemplate = useCallback(async (templateId: string, scope: ComicTemplateScope = 'full') => {
     const template = customTemplates.find(item => item.id === templateId);
@@ -1997,10 +2065,88 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     setSelection(null);
   }, [applyCustomTemplateToDraft, applyDraftChange, confirmAction, customTemplates, draft.creationMode, draft.panels, notify]);
 
+  const handleRenameCustomTemplate = useCallback((templateId: string, label: string) => {
+    const trimmed = label.trim();
+    if (!trimmed) return;
+    const next = updateCustomComicTemplate(templateId, { label: trimmed });
+    applyTemplateLibraryUpdate(next, latestTemplatePrefsRef.current);
+  }, [applyTemplateLibraryUpdate]);
+
+  const handleOverwriteCustomTemplate = useCallback((templateId: string) => {
+    const panelsToSave = collectCurrentTemplatePanels(draft);
+    if (!panelsToSave.length) {
+      notify(t('当前页面没有可保存的分镜格'), 'error');
+      return;
+    }
+    const next = overwriteCustomComicTemplatePanels(templateId, panelsToSave);
+    applyTemplateLibraryUpdate(next, latestTemplatePrefsRef.current);
+    notify(t('已更新模板布局'));
+  }, [applyTemplateLibraryUpdate, collectCurrentTemplatePanels, draft, notify]);
+
+  const handleDuplicateBuiltinTemplate = useCallback((templateId: string) => {
+    const template = COMIC_LAYOUT_TEMPLATES.find(item => item.id === templateId);
+    if (!template) return;
+    const { gutterX, gutterY } = resolveDraftGutters(draft);
+    const gx = gutterX / Math.max(1, draft.width);
+    const gy = gutterY / Math.max(1, draft.height);
+    const next = duplicateComicTemplateToCustom(template.label, template.buildPanels(gx, gy));
+    applyTemplateLibraryUpdate(next, latestTemplatePrefsRef.current);
+    notify(t('已复制为自定义模板'));
+  }, [applyTemplateLibraryUpdate, draft, notify]);
+
+  const handleDuplicateCustomTemplate = useCallback((templateId: string) => {
+    const template = latestCustomTemplatesRef.current.find(item => item.id === templateId);
+    if (!template) return;
+    const next = duplicateComicTemplateToCustom(template.label, template.panels);
+    applyTemplateLibraryUpdate(next, latestTemplatePrefsRef.current);
+    notify(t('已复制为自定义模板'));
+  }, [applyTemplateLibraryUpdate, notify]);
+
   const handleDeleteCustomTemplate = useCallback((templateId: string) => {
-    setCustomTemplates(deleteCustomComicTemplate(templateId));
+    const nextTemplates = deleteCustomComicTemplate(templateId);
+    const nextPrefs = loadComicTemplateLibraryPrefs();
+    applyTemplateLibraryUpdate(nextTemplates, nextPrefs);
     notify(t('已删除自定义模板'));
+  }, [applyTemplateLibraryUpdate, notify]);
+
+  const handleTogglePinTemplate = useCallback((templateId: string) => {
+    const nextPrefs = togglePinComicTemplate(templateId);
+    applyTemplateLibraryUpdate(latestCustomTemplatesRef.current, nextPrefs);
+  }, [applyTemplateLibraryUpdate]);
+
+  const handleToggleHideTemplate = useCallback((templateId: string) => {
+    const nextPrefs = toggleHideComicTemplate(templateId);
+    applyTemplateLibraryUpdate(latestCustomTemplatesRef.current, nextPrefs);
+  }, [applyTemplateLibraryUpdate]);
+
+  const handleRestoreAllHiddenTemplates = useCallback(() => {
+    const nextPrefs = restoreAllHiddenComicTemplates();
+    applyTemplateLibraryUpdate(latestCustomTemplatesRef.current, nextPrefs);
+  }, [applyTemplateLibraryUpdate]);
+
+  const handleExportTemplates = useCallback(async () => {
+    try {
+      const bundle = exportComicTemplatesBundle(latestCustomTemplatesRef.current, latestTemplatePrefsRef.current);
+      const now = new Date();
+      const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+      const filename = `comic-templates-${stamp}.json`;
+      const blob = new Blob([bundle], { type: 'application/json;charset=utf-8' });
+      await downloadFile(blob, filename, undefined, { category: 'comic' });
+      notify(t('已导出模板 {0}', [filename]));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t('导出模板失败'), 'error');
+    }
   }, [notify]);
+
+  const handleImportTemplates = useCallback(async (file: File) => {
+    try {
+      const result = importComicTemplatesBundle(await file.text());
+      applyTemplateLibraryUpdate(result.templates, result.prefs);
+      notify(t('已导入 {0} 个模板', [result.importedCount]));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t('导入模板失败'), 'error');
+    }
+  }, [applyTemplateLibraryUpdate, notify]);
 
   const handleApplyStyleChain = useCallback((chain: PromptChain) => {
     const skippedCharacters = (chain.params?.characters || []).filter(c => c.enabled !== false && c.prompt.trim()).length;
@@ -4935,8 +5081,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   latestActiveBookRef.current = activeBook;
   const latestActivePageIndexRef = useRef(activePageIndex);
   latestActivePageIndexRef.current = activePageIndex;
-  const latestCustomTemplatesRef = useRef(customTemplates);
-  latestCustomTemplatesRef.current = customTemplates;
   const latestChainsRef = useRef(chains);
   latestChainsRef.current = chains;
   const clampAnchorCoord = (value: unknown, fallback: number) => {
@@ -5416,7 +5560,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       properties: {
         category: {
           type: 'string',
-          description: '可选内置模板分类过滤（narrative / hero / slanted / strip / special / all）',
+          description: '可选内置模板分类过滤（narrative / hero / strip / all）',
         },
       },
     },
@@ -6017,16 +6161,19 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       inspectorOpen={inspectorOpen}
       draft={draft}
       customTemplates={customTemplates}
+      templatePrefs={templatePrefs}
+      templateScope={templateScope}
+      onTemplateScopeChange={setTemplateScope}
       placement={isMobileViewport ? 'dock' : 'toolbar'}
       onSelectTool={tool => {
         if (tool === 'draw-panel') setDrawPanelAsOverlay(false);
         setActiveTool(tool);
       }}
       onOpenInspector={() => setInspectorOpen(open => !open)}
+      onOpenTemplateManager={() => setTemplateManagerOpen(true)}
       onApplyTemplate={(tplId, scope) => void handleApplyTemplate(tplId, scope)}
       onSaveCustomTemplate={handleSaveCustomTemplate}
       onApplyCustomTemplate={(tplId, scope) => void handleApplyCustomTemplate(tplId, scope)}
-      onDeleteCustomTemplate={handleDeleteCustomTemplate}
     />
   );
 
@@ -6524,6 +6671,30 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         onExportBookZip={book => void handleExportBookZip(book)}
         onExportBookProject={handleExportBookProject}
         onImportBookProject={file => void handleImportBookProject(file)}
+      />
+
+      <ComicTemplateManagerModal
+        open={templateManagerOpen}
+        draft={draft}
+        customTemplates={customTemplates}
+        templatePrefs={templatePrefs}
+        isSpread={isSpreadPaper}
+        scope={templateScope}
+        onScopeChange={setTemplateScope}
+        onClose={() => setTemplateManagerOpen(false)}
+        onApplyBuiltin={(templateId, scope) => { void handleApplyTemplate(templateId, scope); }}
+        onApplyCustom={(templateId, scope) => { void handleApplyCustomTemplate(templateId, scope); }}
+        onSaveCurrent={handleSaveCustomTemplate}
+        onRenameCustom={handleRenameCustomTemplate}
+        onOverwriteCustom={handleOverwriteCustomTemplate}
+        onDuplicateBuiltin={handleDuplicateBuiltinTemplate}
+        onDuplicateCustom={handleDuplicateCustomTemplate}
+        onDeleteCustom={handleDeleteCustomTemplate}
+        onTogglePin={handleTogglePinTemplate}
+        onToggleHide={handleToggleHideTemplate}
+        onRestoreAllHidden={handleRestoreAllHiddenTemplates}
+        onImportJson={handleImportTemplates}
+        onExportJson={handleExportTemplates}
       />
 
       <ComicBookSpecModal

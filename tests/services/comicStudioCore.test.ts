@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { OPUS_FREE_PIXEL_LIMIT } from '../../services/aspectRatio';
 import {
   buildTemplatePanelsForScope,
@@ -94,9 +94,23 @@ import {
 } from '../../services/comic/comicArtwork';
 import {
   deleteCustomComicTemplate,
+  duplicateComicTemplateToCustom,
+  exportComicTemplatesBundle,
+  importComicTemplatesBundle,
   instantiateCustomTemplatePanels,
+  loadComicTemplateLibraryPrefs,
   loadCustomComicTemplates,
+  mergeComicTemplateLibraries,
+  overwriteCustomComicTemplatePanels,
+  pushComicTemplateLibraryToServer,
+  restoreAllHiddenComicTemplates,
   saveCustomComicTemplate,
+  syncComicTemplateLibraryFromServer,
+  toggleHideComicTemplate,
+  togglePinComicTemplate,
+  updateCustomComicTemplate,
+  type ComicCustomTemplatePanel,
+  type ComicTemplateLibraryData,
 } from '../../services/comic/comicCustomTemplates';
 import {
   buildComicInpaintRequest,
@@ -124,7 +138,23 @@ import {
   resolveEffectiveLayerProps,
   syncComicLayerStack,
 } from '../../services/comic/comicLayers';
-import type { ComicAiLayoutLockMode, ComicAnchor, ComicPoint, ComicStroke } from '../../services/comic/comicTypes';
+import type { ComicAiGuidePanel, ComicAiLayoutLockMode, ComicAnchor, ComicPoint, ComicStroke } from '../../services/comic/comicTypes';
+
+const makeGuidePanelFixture = (
+  id: string,
+  label: string,
+  rect: { x: number; y: number; width: number; height: number },
+  extra: Partial<ComicAiGuidePanel> = {},
+): ComicAiGuidePanel => ({
+  id,
+  label,
+  summary: '',
+  x: rect.x,
+  y: rect.y,
+  width: rect.width,
+  height: rect.height,
+  ...extra,
+});
 
 describe('comicGeometry & free Opus resolution matching', () => {
   it('matches Opus-free 64-aligned resolutions for portrait, landscape, square, and extreme strip panels', () => {
@@ -1055,22 +1085,28 @@ describe('V5 img2img hard-lock layout template renderer & AI page upgrades', () 
     expect(getGuidePanelPolygon(migrated.aiPage.guidePanels[0])).toHaveLength(4);
   });
 
-  it('provides 45 unique categorized vertical layout presets with valid geometry and legacy ID preservation', () => {
-    expect(COMIC_LAYOUT_TEMPLATES).toHaveLength(45);
-    const ids = new Set(COMIC_LAYOUT_TEMPLATES.map(tpl => tpl.id));
-    expect(ids.size).toBe(45);
-
-    const legacyIds = [
+  it('provides 12 unique categorized vertical layout presets in default order', () => {
+    expect(COMIC_LAYOUT_TEMPLATES).toHaveLength(12);
+    const ids = COMIC_LAYOUT_TEMPLATES.map(tpl => tpl.id);
+    expect(new Set(ids).size).toBe(12);
+    expect(ids).toEqual([
       'classic-4-121',
       'grid-2x2',
-      'yonkoma-vertical',
-      'dynamic-l-shape',
-      'slanted-action-5',
-      'inset-overlay',
       'single-splash',
-    ];
-    for (const legacyId of legacyIds) {
-      expect(ids.has(legacyId)).toBe(true);
+      'two-horizontal',
+      'two-vertical',
+      'three-horizontal',
+      'hero-top',
+      'hero-right',
+      'dynamic-l-shape',
+      'fp-orthodox-2',
+      'opening-panorama',
+      'grid-six',
+    ]);
+    expect(ids[0]).toBe('classic-4-121');
+    expect(ids).toContain('hero-right');
+    for (const removedId of ['slanted-action-5', 'inset-overlay', 'fp-single-bleed', 'open-hero', 'borderless-pair', 'triangle-impact', 'yonkoma-vertical']) {
+      expect(ids).not.toContain(removedId);
     }
 
     const validCategories = new Set(COMIC_LAYOUT_TEMPLATE_CATEGORIES.map(c => c.id));
@@ -1095,23 +1131,35 @@ describe('V5 img2img hard-lock layout template renderer & AI page upgrades', () 
     }
   });
 
-  it('propagates inset, bleed, and borderless flags to AI guide panels and skips borderless strokes in img2img lock templates', () => {
-    const insetGuides = createGuidePanelsFromTemplate('inset-overlay', 832, 1216, 14);
-    expect(insetGuides).toHaveLength(3);
-    expect(insetGuides[0].inset).toBeUndefined();
-    expect(insetGuides[1].inset).toBe(true);
-    expect(insetGuides[2].inset).toBe(true);
+  it('renders inset, bleed, and borderless guide panel flags and skips borderless strokes in img2img lock templates', () => {
+    const insetGuides = [
+      makeGuidePanelFixture('g-inset-0', '第 1 格', { x: 0.04, y: 0.04, width: 0.92, height: 0.92 }),
+      makeGuidePanelFixture('g-inset-1', '第 2 格', { x: 0.55, y: 0.08, width: 0.38, height: 0.28 }, { inset: true }),
+      makeGuidePanelFixture('g-inset-2', '第 3 格', { x: 0.08, y: 0.56, width: 0.34, height: 0.28 }, { inset: true }),
+    ];
+    const insetDraft = createInitialComicDraft('classic-4-121');
+    insetDraft.creationMode = 'ai-page';
+    insetDraft.aiPage.guidePanels = insetGuides;
+    const insetPlan = planComicAiZones(insetDraft);
+    expect(insetPlan.zones[0].guidePanels.filter(panel => panel.inset)).toHaveLength(2);
 
-    const bleedGuides = createGuidePanelsFromTemplate('fp-single-bleed', 832, 1216, 14);
-    expect(bleedGuides).toHaveLength(1);
-    expect(bleedGuides[0].bleed).toBe(true);
-    expect(bleedGuides[0].borderless).toBe(true);
+    const bleedGuide = makeGuidePanelFixture(
+      'g-bleed',
+      '第 1 格',
+      { x: 0.04, y: 0.04, width: 0.92, height: 0.92 },
+      { bleed: true, borderless: true },
+    );
+    const bleedPoly = getGuidePanelPolygon(bleedGuide);
+    expect(Math.min(...bleedPoly.map(pt => pt.x))).toBe(0);
+    expect(Math.max(...bleedPoly.map(pt => pt.x))).toBe(1);
+    expect(Math.min(...bleedPoly.map(pt => pt.y))).toBe(0);
+    expect(Math.max(...bleedPoly.map(pt => pt.y))).toBe(1);
 
-    const openHeroGuides = createGuidePanelsFromTemplate('open-hero', 832, 1216, 14);
-    expect(openHeroGuides).toHaveLength(3);
-    expect(openHeroGuides[0].borderless).toBe(true);
-    expect(openHeroGuides[1].borderless).toBeUndefined();
-    expect(openHeroGuides[2].borderless).toBeUndefined();
+    const openHeroGuides = [
+      makeGuidePanelFixture('g-open-1', '第 1 格', { x: 0.04, y: 0.04, width: 0.92, height: 0.42 }, { borderless: true }),
+      makeGuidePanelFixture('g-open-2', '第 2 格', { x: 0.04, y: 0.52, width: 0.44, height: 0.44 }),
+      makeGuidePanelFixture('g-open-3', '第 3 格', { x: 0.52, y: 0.52, width: 0.44, height: 0.44 }),
+    ];
 
     const makeMockCanvas = () => {
       const ops: Array<{ op: string; style?: string; width?: number }> = [];
@@ -1141,7 +1189,10 @@ describe('V5 img2img hard-lock layout template renderer & AI page upgrades', () 
 
     const borderlessDraft = createInitialComicDraft('classic-4-121');
     borderlessDraft.creationMode = 'ai-page';
-    borderlessDraft.aiPage.guidePanels = createGuidePanelsFromTemplate('borderless-pair', 832, 1216, 14);
+    borderlessDraft.aiPage.guidePanels = [
+      makeGuidePanelFixture('g-borderless-1', '第 1 格', { x: 0.04, y: 0.04, width: 0.44, height: 0.92 }, { borderless: true }),
+      makeGuidePanelFixture('g-borderless-2', '第 2 格', { x: 0.52, y: 0.04, width: 0.44, height: 0.92 }, { borderless: true }),
+    ];
     const borderlessPlan = planComicAiZones(borderlessDraft);
     const mock1 = makeMockCanvas();
     const res1 = renderComicZoneLayoutTemplate(borderlessDraft, borderlessPlan.zones[0], { canvas: mock1.canvas, seed: 11 });
@@ -1222,12 +1273,21 @@ describe('V5 img2img hard-lock layout template renderer & AI page upgrades', () 
     ]);
     expect(fillStylesUsed).toContain(LAYOUT_LOCK_COLORS.breakoutFillWhite);
 
-    // 3. 大角度交叉三角模板：infill 保持 1.0 强度且不发 `3-1 panel arrangement`
-    const triDraft = createInitialComicDraft('triangle-impact');
+    // 3. 大角度交叉三角夹具：infill 保持 1.0 强度且不发 `3-1 panel arrangement`
+    const triDraft = createInitialComicDraft('classic-4-121');
     triDraft.creationMode = 'ai-page';
     triDraft.colorMode = 'monochrome';
     triDraft.aiPage.splitMode = 'single';
-    triDraft.aiPage.guidePanels = createGuidePanelsFromTemplate('triangle-impact', 832, 1216, 14);
+    triDraft.aiPage.guidePanels = [
+      makeGuidePanelFixture('g-triangle', '第 1 格', { x: 0.04, y: 0.04, width: 0.92, height: 0.84 }, {
+        points: [
+          { x: 0.04, y: 0.04 },
+          { x: 0.96, y: 0.04 },
+          { x: 0.04, y: 0.88 },
+        ],
+      }),
+      makeGuidePanelFixture('g-triangle-side', '第 2 格', { x: 0.52, y: 0.56, width: 0.44, height: 0.40 }),
+    ];
     expect(hasSteepDiagonalPanels(triDraft.aiPage.guidePanels)).toBe(true);
     expect(hasAnySlantedEdge(triDraft.aiPage.guidePanels)).toBe(true);
     expect(resolveLayoutLockConfig(triDraft).strength).toBe(1.0);
@@ -1238,11 +1298,15 @@ describe('V5 img2img hard-lock layout template renderer & AI page upgrades', () 
     expect(triReq.prompt).not.toMatch(/3-1 panel arrangement/i);
 
     // 4. 画中画叠框优先级 + ai-text 自动避开质量词中的 `no text`
-    const insetDraft = createInitialComicDraft('inset-overlay');
+    const insetDraft = createInitialComicDraft('classic-4-121');
     insetDraft.creationMode = 'ai-page';
     insetDraft.dialogueMode = 'ai-text';
     insetDraft.aiPage.splitMode = 'single';
-    insetDraft.aiPage.guidePanels = createGuidePanelsFromTemplate('inset-overlay', 832, 1216, 14);
+    insetDraft.aiPage.guidePanels = [
+      makeGuidePanelFixture('g-inset-base', '第 1 格', { x: 0.04, y: 0.04, width: 0.92, height: 0.92 }),
+      makeGuidePanelFixture('g-inset-1', '第 2 格', { x: 0.55, y: 0.06, width: 0.39, height: 0.28 }, { inset: true }),
+      makeGuidePanelFixture('g-inset-2', '第 3 格', { x: 0.08, y: 0.60, width: 0.32, height: 0.30 }, { inset: true }),
+    ];
     insetDraft.aiPage.guidePanels[1].visualNote = 'warm reaction close-up inside inset';
     insetDraft.aiPage.anchors = [
       { id: 'hero', kind: 'character', label: '主角', prompt: '1boy, swinging sword', negativePrompt: '', x: 0.25, y: 0.5, enabled: true },
@@ -1733,12 +1797,16 @@ describe('comicSnapping geometry, polyline slicing, smart snapping, and spread s
   });
 
   it('compiles soft-panel txt2img prompts separately from spoiler-free infill and clamps storyboard anchors inside polygons', () => {
-    const draft = createInitialComicDraft('inset-overlay');
+    const draft = createInitialComicDraft('classic-4-121');
     draft.creationMode = 'ai-page';
     draft.dialogueMode = 'ai-text';
     draft.aiPage.splitMode = 'single';
     draft.aiPage.sceneAtmosphere = 'golden sunset glow';
-    draft.aiPage.guidePanels = createGuidePanelsFromTemplate('inset-overlay', 832, 1216, 24);
+    draft.aiPage.guidePanels = [
+      makeGuidePanelFixture('g-soft-base', '第 1 格', { x: 0.04, y: 0.04, width: 0.92, height: 0.92 }),
+      makeGuidePanelFixture('g-soft-inset-1', '第 2 格', { x: 0.55, y: 0.06, width: 0.39, height: 0.28 }, { inset: true }),
+      makeGuidePanelFixture('g-soft-inset-2', '第 3 格', { x: 0.08, y: 0.60, width: 0.32, height: 0.30 }, { inset: true }),
+    ];
     draft.aiPage.guidePanels[0].visualNote = 'wide shot, school rooftop, wind';
     draft.aiPage.guidePanels[1].visualNote = 'close-up, surprised eyes';
     draft.aiPage.anchors = [
@@ -2831,5 +2899,324 @@ describe('严格有限线段切格引擎与跨格连续切', () => {
     expect(getCutSnapThreshold('mouse', 0.25)).toBeCloseTo(24, 4);
     expect(getCutSnapThreshold('touch', 0.25)).toBeCloseTo(32, 4);
     expect(getCutSnapThreshold('mouse', 2)).toBeCloseTo(7, 4);
+  });
+});
+
+describe('comicCustomTemplates library persistence, import/export, merge, and remote sync', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  const panelFixture = (overrides: Partial<ComicCustomTemplatePanel> = {}): ComicCustomTemplatePanel => ({
+    name: '第 1 格',
+    points: rectToPolygon(0.04, 0.04, 0.92, 0.44),
+    rotation: 0,
+    zIndex: 1,
+    borderWidth: 3,
+    bleed: true,
+    inset: true,
+    borderless: true,
+    speedlines: true,
+    fillColor: '#fde68a',
+    meta: { source: 'fixture' },
+    ...overrides,
+  });
+
+  const templateAt = (id: string, label: string, updatedAt: number) => ({
+    id,
+    label,
+    createdAt: 1,
+    updatedAt,
+    panels: [panelFixture()],
+  });
+
+  it('preserves panel flags, renames, overwrites current-page panels, and duplicates without duplicate labels', () => {
+    const saved = saveCustomComicTemplate('原始模板', [panelFixture()]);
+    expect(saved).toHaveLength(1);
+    expect(saved[0].panels[0]).toMatchObject({
+      bleed: true,
+      inset: true,
+      borderless: true,
+      speedlines: true,
+      fillColor: '#fde68a',
+      meta: { source: 'fixture' },
+    });
+
+    const instantiated = instantiateCustomTemplatePanels(saved[0]);
+    expect(instantiated[0]).toMatchObject({
+      bleed: true,
+      inset: true,
+      borderless: true,
+      borderWidth: 0,
+      speedlines: true,
+      fillColor: '#fde68a',
+      backgroundColor: '#fde68a',
+    });
+
+    const templateId = saved[0].id;
+    const renamed = updateCustomComicTemplate(templateId, { label: '重命名模板' });
+    expect(renamed[0].label).toBe('重命名模板');
+    expect(loadCustomComicTemplates()[0].label).toBe('重命名模板');
+
+    const overwritten = overwriteCustomComicTemplatePanels(templateId, [
+      panelFixture({ name: '上格', points: rectToPolygon(0.04, 0.04, 0.92, 0.42) }),
+      panelFixture({ name: '下格', points: rectToPolygon(0.04, 0.54, 0.92, 0.42), fillColor: '#bae6fd' }),
+    ]);
+    expect(overwritten[0].label).toBe('重命名模板');
+    expect(overwritten[0].panels).toHaveLength(2);
+    expect(overwritten[0].panels[1]).toMatchObject({ name: '下格', fillColor: '#bae6fd' });
+
+    const duplicateOnce = duplicateComicTemplateToCustom('重命名模板', overwritten[0].panels);
+    expect(duplicateOnce).toHaveLength(2);
+    expect(duplicateOnce[0].label).toBe('重命名模板 副本');
+    const duplicateTwice = duplicateComicTemplateToCustom('重命名模板', overwritten[0].panels);
+    expect(duplicateTwice).toHaveLength(3);
+    expect(duplicateTwice[0].label).toBe('重命名模板 副本 2');
+    expect(new Set(duplicateTwice.map(tpl => tpl.label)).size).toBe(3);
+  });
+
+  it('toggles pin/hide, restores all hidden templates, and removes deleted custom template IDs from prefs', () => {
+    const saved = saveCustomComicTemplate('偏好模板', [panelFixture()]);
+    const templateId = saved[0].id;
+
+    let prefs = togglePinComicTemplate(templateId);
+    expect(prefs.pinnedIds).toEqual([templateId]);
+    prefs = togglePinComicTemplate('classic-4-121');
+    expect(prefs.pinnedIds).toEqual([templateId, 'classic-4-121']);
+    prefs = togglePinComicTemplate(templateId);
+    expect(prefs.pinnedIds).toEqual(['classic-4-121']);
+
+    prefs = toggleHideComicTemplate(templateId);
+    expect(prefs.hiddenIds).toEqual([templateId]);
+    prefs = toggleHideComicTemplate('hero-right');
+    expect(prefs.hiddenIds).toEqual([templateId, 'hero-right']);
+    const restored = restoreAllHiddenComicTemplates();
+    expect(restored.hiddenIds).toEqual([]);
+    expect(loadComicTemplateLibraryPrefs().hiddenIds).toEqual([]);
+
+    togglePinComicTemplate(templateId);
+    toggleHideComicTemplate(templateId);
+    toggleHideComicTemplate('hero-right');
+    const afterDelete = deleteCustomComicTemplate(templateId);
+    expect(afterDelete).toHaveLength(0);
+    expect(loadCustomComicTemplates()).toHaveLength(0);
+    const cleaned = loadComicTemplateLibraryPrefs();
+    expect(cleaned.pinnedIds).not.toContain(templateId);
+    expect(cleaned.hiddenIds).toEqual(['hero-right']);
+  });
+
+  it('exports/imports JSON bundles, reassigns conflicting IDs, and rejects invalid payloads with clear errors', () => {
+    const buildBundle = (id: string, label: string, includePrefs = true) => JSON.stringify({
+      version: 1,
+      exportedAt: 1700000000000,
+      customTemplates: [{
+        id,
+        label,
+        createdAt: 1700000000000,
+        panels: [panelFixture()],
+      }],
+      ...(includePrefs ? {
+        prefs: { pinnedIds: [id], hiddenIds: [id], updatedAt: 1700000000000 },
+      } : {}),
+    });
+
+    const first = importComicTemplatesBundle(buildBundle('seed-id', '导入一'));
+    expect(first.importedCount).toBe(1);
+    expect(first.templates).toHaveLength(1);
+    expect(first.templates[0]).toMatchObject({ id: 'seed-id', label: '导入一' });
+    expect(first.prefs.pinnedIds).toEqual(['seed-id']);
+    expect(first.prefs.hiddenIds).toEqual(['seed-id']);
+
+    toggleHideComicTemplate('hero-right');
+    const second = importComicTemplatesBundle(buildBundle('seed-id', '导入二'));
+    expect(second.importedCount).toBe(1);
+    expect(second.templates).toHaveLength(2);
+    const importedSecond = second.templates.find(tpl => tpl.label === '导入二');
+    expect(importedSecond).toBeTruthy();
+    expect(importedSecond!.id).not.toBe('seed-id');
+    expect(new Set(second.templates.map(tpl => tpl.id)).size).toBe(2);
+    expect(new Set(second.prefs.pinnedIds).size).toBe(2);
+    expect(second.prefs.pinnedIds).toContain('seed-id');
+    expect(second.prefs.pinnedIds).toContain(importedSecond!.id);
+    expect(new Set(second.prefs.hiddenIds).size).toBe(second.prefs.hiddenIds.length);
+    expect(second.prefs.hiddenIds).toEqual(expect.arrayContaining([
+      'seed-id',
+      'hero-right',
+      importedSecond!.id,
+    ]));
+
+    const exported = JSON.parse(exportComicTemplatesBundle()) as {
+      version: number;
+      exportedAt: number;
+      customTemplates: Array<{ id: string; label: string }>;
+      prefs: { pinnedIds: string[] };
+    };
+    expect(exported.version).toBe(1);
+    expect(exported.exportedAt).toBeGreaterThan(0);
+    expect(exported.customTemplates.map(tpl => tpl.label)).toEqual(expect.arrayContaining(['导入一', '导入二']));
+    expect(exported.prefs).toEqual(loadComicTemplateLibraryPrefs());
+    // 导出后再导入到空库应完整还原
+    localStorage.clear();
+    const reimported = importComicTemplatesBundle(JSON.stringify(exported));
+    expect(reimported.importedCount).toBe(2);
+    expect(reimported.templates).toHaveLength(2);
+    expect(reimported.prefs.hiddenIds).toEqual(expect.arrayContaining([
+      'seed-id',
+      'hero-right',
+      importedSecond!.id,
+    ]));
+
+    expect(() => importComicTemplatesBundle('not json')).toThrow('导入失败：JSON 格式无效');
+    expect(() => importComicTemplatesBundle(JSON.stringify({ version: 2, exportedAt: 1, customTemplates: [] }))).toThrow(/版本 1/);
+    expect(() => importComicTemplatesBundle(JSON.stringify({
+      version: 1,
+      exportedAt: 1,
+      customTemplates: [{
+        id: 'bad-points',
+        label: '坏模板',
+        panels: [{ name: '第 1 格', points: [{ x: 0, y: 0 }, { x: 1.2, y: 0 }, { x: 0, y: 1 }] }],
+      }],
+    }))).toThrow(/坐标越界/);
+    expect(() => importComicTemplatesBundle(JSON.stringify({
+      version: 1,
+      exportedAt: 1,
+      customTemplates: [],
+      prefs: { pinnedIds: 'bad', hiddenIds: [], updatedAt: 1 },
+    }))).toThrow(/pinnedIds/);
+  });
+
+  it('merges local and remote template libraries with newest-wins templates and preference timestamps', () => {
+    const local: ComicTemplateLibraryData = {
+      updatedAt: 100,
+      customTemplates: [templateAt('shared', '本地旧版', 100), templateAt('local-only', '仅本地', 150)],
+      prefs: { pinnedIds: ['local-only'], hiddenIds: [], updatedAt: 100 },
+    };
+    const remote: ComicTemplateLibraryData = {
+      updatedAt: 200,
+      customTemplates: [templateAt('shared', '远端新版', 200), templateAt('remote-only', '仅远端', 180)],
+      prefs: { pinnedIds: ['remote-only'], hiddenIds: ['shared'], updatedAt: 200 },
+    };
+
+    const merged = mergeComicTemplateLibraries(local, remote);
+    expect(merged.updatedAt).toBe(200);
+    expect(merged.prefs).toEqual(remote.prefs);
+    expect(merged.customTemplates.map(tpl => tpl.id)).toEqual(['shared', 'local-only', 'remote-only']);
+    expect(merged.customTemplates.find(tpl => tpl.id === 'shared')?.label).toBe('远端新版');
+
+    const localNewer: ComicTemplateLibraryData = {
+      updatedAt: 300,
+      customTemplates: [templateAt('shared', '本地更新版', 300), templateAt('local-only', '仅本地', 150)],
+      prefs: { pinnedIds: ['local-only'], hiddenIds: [], updatedAt: 300 },
+    };
+    const mergedNewer = mergeComicTemplateLibraries(localNewer, remote);
+    expect(mergedNewer.updatedAt).toBe(300);
+    expect(mergedNewer.customTemplates.find(tpl => tpl.id === 'shared')?.label).toBe('本地更新版');
+    expect(mergedNewer.prefs).toEqual(localNewer.prefs);
+  });
+
+  it('degrades silently on 401, network failures, and successful sync merges into local storage', async () => {
+    const originalFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = vi.fn(async () => ({ ok: false, status: 401 })) as unknown as typeof fetch;
+      expect(await pushComicTemplateLibraryToServer([], loadComicTemplateLibraryPrefs())).toBe(false);
+      expect(await syncComicTemplateLibraryFromServer()).toBeNull();
+
+      globalThis.fetch = vi.fn(async () => { throw new Error('offline'); }) as unknown as typeof fetch;
+      expect(await pushComicTemplateLibraryToServer([], loadComicTemplateLibraryPrefs())).toBe(false);
+      expect(await syncComicTemplateLibraryFromServer()).toBeNull();
+
+      const remoteTemplates = [
+        templateAt('remote-sync', '远端同步模板', 500),
+        { id: 'remote-dirty', label: '脏模板', createdAt: 1, updatedAt: 1, panels: [] },
+      ];
+      globalThis.fetch = vi.fn(async () => ({
+        ok: true,
+        json: async () => ({
+          library: {
+            version: 1,
+            updatedAt: 500,
+            customTemplates: remoteTemplates,
+            prefs: { pinnedIds: ['remote-sync'], hiddenIds: ['hero-right'], updatedAt: 500 },
+          },
+        }),
+      })) as unknown as typeof fetch;
+      const snapshot = await syncComicTemplateLibraryFromServer();
+      expect(snapshot?.customTemplates.map(tpl => tpl.id)).toEqual(['remote-sync']);
+      expect(loadCustomComicTemplates().map(tpl => tpl.label)).toEqual(['远端同步模板']);
+      expect(loadComicTemplateLibraryPrefs()).toMatchObject({
+        pinnedIds: ['remote-sync'],
+        hiddenIds: ['hero-right'],
+        updatedAt: 500,
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('uploads the local library on first sync when the remote library is missing', async () => {
+    const originalFetch = globalThis.fetch;
+    try {
+      const saved = saveCustomComicTemplate('首次迁移模板', [panelFixture()]);
+      togglePinComicTemplate(saved[0].id);
+      toggleHideComicTemplate('hero-right');
+      const puts: Array<{
+        customTemplates: Array<{ label: string }>;
+        prefs: { pinnedIds: string[]; hiddenIds: string[] };
+      }> = [];
+      globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === 'PUT') {
+          puts.push(JSON.parse(String(init.body)));
+          return { ok: true };
+        }
+        return { ok: true, json: async () => ({ library: null }) };
+      }) as unknown as typeof fetch;
+
+      expect(await syncComicTemplateLibraryFromServer()).toBeNull();
+      expect(puts).toHaveLength(1);
+      expect(puts[0].customTemplates[0].label).toBe('首次迁移模板');
+      expect(puts[0].prefs.pinnedIds).toEqual([saved[0].id]);
+      expect(puts[0].prefs.hiddenIds).toEqual(['hero-right']);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('serializes rapid pushes and sends only the latest pending snapshot after the in-flight PUT', async () => {
+    const originalFetch = globalThis.fetch;
+    try {
+      const puts: Array<{ customTemplates: Array<{ label: string }> }> = [];
+      const resolvers: Array<(value: { ok: boolean }) => void> = [];
+      globalThis.fetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === 'PUT') {
+          puts.push(JSON.parse(String(init.body)));
+          const { promise, resolve } = Promise.withResolvers<{ ok: boolean }>();
+          resolvers.push(resolve);
+          return promise;
+        }
+        return Promise.resolve({ ok: true });
+      }) as unknown as typeof fetch;
+      const makePrefs = (ids: string[]) => ({ pinnedIds: ids, hiddenIds: [], updatedAt: 1 });
+
+      const first = pushComicTemplateLibraryToServer([templateAt('a', '旧快照', 1)], makePrefs(['a']));
+      await Promise.resolve();
+      expect(puts).toHaveLength(1);
+      expect(puts[0].customTemplates[0].label).toBe('旧快照');
+
+      const second = pushComicTemplateLibraryToServer([templateAt('b', '中间快照', 2)], makePrefs(['b']));
+      const third = pushComicTemplateLibraryToServer([templateAt('c', '最新快照', 3)], makePrefs(['c']));
+      await Promise.resolve();
+      expect(puts).toHaveLength(1);
+
+      resolvers.shift()!({ ok: true });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(puts).toHaveLength(2);
+      expect(puts[1].customTemplates[0].label).toBe('最新快照');
+
+      resolvers.shift()!({ ok: true });
+      expect(await Promise.all([first, second, third])).toEqual([true, true, true]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

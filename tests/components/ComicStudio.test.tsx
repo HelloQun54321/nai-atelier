@@ -8,6 +8,7 @@ import { promptAgentService } from '../../services/promptAgent';
 import { executeAgentClientOperation, executeAgentCommand, getAgentCommands } from '../../services/agentCommands';
 import * as comicAssets from '../../services/comic/comicAssets';
 import * as comicExporter from '../../services/comic/comicExporter';
+import * as fileDownload from '../../services/fileDownload';
 import * as generationSeries from '../../services/generationSeries';
 import * as naiKeyPool from '../../services/naiKeyPool';
 import * as naiService from '../../services/naiService';
@@ -20,7 +21,11 @@ import {
 import * as comicBookshelfServiceModule from '../../services/comic/comicBookshelfService';
 import { createComicBook } from '../../services/comic/comicBookshelf';
 import { createGuidePanelsFromTemplate, createInitialComicDraft, rectToPolygon } from '../../services/comic/comicGeometry';
-import { saveCustomComicTemplate } from '../../services/comic/comicCustomTemplates';
+import {
+  loadComicTemplateLibraryPrefs,
+  loadCustomComicTemplates,
+  saveCustomComicTemplate,
+} from '../../services/comic/comicCustomTemplates';
 import { saveComicDraft } from '../../services/comic/comicStorage';
 import { getGuidePanelPolygon } from '../../services/comic/comicLayoutTemplateRenderer';
 import type { PromptChain } from '../../types';
@@ -576,13 +581,16 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
     expect(screen.getByRole('button', { name: /余下 \d+ 格/ })).toBeTruthy();
 
-    // 顶栏「分镜模板」支持将当前分镜保存为自定义模板并删除
+    // 顶栏「分镜模板」快捷弹层支持存为模板，模板管理中删除自定义模板
     fireEvent.click(screen.getByRole('button', { name: '分镜模板' }));
+    expect(screen.queryByRole('button', { name: /常用叙事/ })).toBeNull();
     fireEvent.change(screen.getByRole('textbox', { name: '自定义模板名称' }), { target: { value: '我的经典四格' } });
     fireEvent.click(screen.getByRole('button', { name: /存为模板/ }));
     expect(screen.getByText('我的经典四格')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '模板管理' }));
     fireEvent.click(screen.getByRole('button', { name: '删除自定义模板 我的经典四格' }));
-    expect(screen.queryByText('我的经典四格')).toBeNull();
+    expect(screen.queryByRole('button', { name: '删除自定义模板 我的经典四格' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
 
     // 添加矢量气泡后，右侧属性栏支持字体、旋转、边框粗细与颜色调节
     fireEvent.click(screen.getByRole('button', { name: '分镜模板' }));
@@ -2565,6 +2573,180 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
       before.panels.find(panel => panel.id === 't1')!.points,
     );
     expect(notify.mock.calls.some(call => call[1] === 'error' && String(call[0]).includes('上限'))).toBe(true);
+  });
+
+  it('slims the template popover to flat ordered cards with a template manager entry', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    renderStudio();
+    fireEvent.click(screen.getByRole('button', { name: '分镜模板' }));
+    const popover = screen.getByRole('dialog', { name: '分镜模板' });
+
+    expect(within(popover).queryByRole('button', { name: /常用叙事|主次焦点|多格叙事/ })).toBeNull();
+    expect(within(popover).queryByRole('button', { name: '大图浏览' })).toBeNull();
+    expect(within(popover).getByRole('button', { name: '模板管理' })).toBeTruthy();
+
+    const cards = within(popover).getAllByRole('button', { name: /^套用模板 / });
+    expect(cards).toHaveLength(12);
+    expect(cards[0].getAttribute('aria-label')).toBe('套用模板 经典 4 格（1-2-1）');
+    expect(within(popover).getByText('经典 4 格（1-2-1）')).toBeTruthy();
+    expect(within(popover).getByText('右侧主镜头')).toBeTruthy();
+    expect(within(popover).getByText('832×1216')).toBeTruthy();
+
+    fireEvent.click(within(popover).getByRole('button', { name: '模板管理' }));
+    expect(screen.queryByRole('dialog', { name: '分镜模板' })).toBeNull();
+    const manager = screen.getByRole('dialog', { name: '分镜模板管理' });
+    expect(within(manager).getByText('自定义 0 · 内置 12')).toBeTruthy();
+    expect(within(manager).getByPlaceholderText('搜索模板…')).toBeTruthy();
+    expect(within(manager).getByRole('button', { name: '全部' })).toBeTruthy();
+    expect(within(manager).getByRole('button', { name: '自定义 (0)' })).toBeTruthy();
+    expect(within(manager).getByRole('button', { name: '内置 (12)' })).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: '分镜模板管理' })).toBeNull();
+  });
+
+  it('manages templates end to end: search, save, rename, overwrite, duplicate, pin/hide, delete, import/export', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    const downloadSpy = vi.spyOn(fileDownload, 'downloadFile').mockResolvedValue({ saved: true, cancelled: false });
+    const { notify } = renderStudio();
+
+    fireEvent.click(screen.getByRole('button', { name: '分镜模板' }));
+    fireEvent.click(screen.getByRole('button', { name: '模板管理' }));
+    const manager = () => screen.getByRole('dialog', { name: '分镜模板管理' });
+
+    // 搜索过滤
+    fireEvent.change(within(manager()).getByPlaceholderText('搜索模板…'), { target: { value: '经典' } });
+    expect(within(manager()).getAllByRole('button', { name: /^套用模板 / })).toHaveLength(1);
+    expect(within(manager()).getByRole('button', { name: '套用模板 经典 4 格（1-2-1）' })).toBeTruthy();
+    fireEvent.change(within(manager()).getByPlaceholderText('搜索模板…'), { target: { value: '' } });
+
+    // 保存当前页为自定义模板
+    fireEvent.change(within(manager()).getByPlaceholderText('输入名称，将当前页面存为模板…'), { target: { value: '我的四格' } });
+    fireEvent.click(within(manager()).getByRole('button', { name: '存为新模板' }));
+    expect(within(manager()).getByText('我的四格')).toBeTruthy();
+    expect(within(manager()).getByText('自定义 1 · 内置 12')).toBeTruthy();
+    expect(loadCustomComicTemplates()).toHaveLength(1);
+    expect(loadCustomComicTemplates()[0].panels).toHaveLength(4);
+
+    // 行内重命名（Esc 取消、Enter 保存）
+    fireEvent.click(within(manager()).getByRole('button', { name: '重命名 我的四格' }));
+    const renameInput = within(manager()).getByRole('textbox', { name: '模板名称' });
+    fireEvent.change(renameInput, { target: { value: '暂存名' } });
+    fireEvent.keyDown(renameInput, { key: 'Escape' });
+    expect(within(manager()).queryByRole('textbox', { name: '模板名称' })).toBeNull();
+    expect(within(manager()).getByText('我的四格')).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: '分镜模板管理' })).toBeTruthy();
+    fireEvent.click(within(manager()).getByRole('button', { name: '重命名 我的四格' }));
+    const renameInputAgain = within(manager()).getByRole('textbox', { name: '模板名称' });
+    fireEvent.change(renameInputAgain, { target: { value: '改名四格' } });
+    fireEvent.keyDown(renameInputAgain, { key: 'Enter' });
+    expect(within(manager()).getByText('改名四格')).toBeTruthy();
+    expect(within(manager()).queryByText('我的四格')).toBeNull();
+    expect(loadCustomComicTemplates()[0].label).toBe('改名四格');
+
+    // 用当前页覆盖自定义模板布局
+    await executeAgentCommand('apply_comic_template', { templateId: 'two-horizontal', mode: 'manual' }, false);
+    fireEvent.click(within(manager()).getByRole('button', { name: '用当前页覆盖 改名四格' }));
+    await waitFor(() => {
+      expect(notify).toHaveBeenCalledWith('已更新模板布局');
+    });
+    expect(loadCustomComicTemplates()[0].panels).toHaveLength(2);
+    const overwrittenCard = within(manager()).getByText('改名四格').closest('article')!;
+    expect(within(overwrittenCard).getByText('2 格')).toBeTruthy();
+
+    // 复制内置模板为自定义副本
+    fireEvent.click(within(manager()).getByRole('button', { name: '复制为自定义 经典 4 格（1-2-1）' }));
+    expect(notify).toHaveBeenCalledWith('已复制为自定义模板');
+    expect(within(manager()).getByText('经典 4 格（1-2-1） 副本')).toBeTruthy();
+    expect(loadCustomComicTemplates()).toHaveLength(2);
+    expect(loadCustomComicTemplates()[0].panels).toHaveLength(4);
+
+    // 置顶并隐藏内置模板
+    fireEvent.click(within(manager()).getByRole('button', { name: '置顶 右侧主镜头' }));
+    expect(loadComicTemplateLibraryPrefs().pinnedIds).toContain('hero-right');
+    fireEvent.click(within(manager()).getByRole('button', { name: '隐藏 均衡 2×2 四格' }));
+    expect(loadComicTemplateLibraryPrefs().hiddenIds).toContain('grid-2x2');
+    const hiddenCard = within(manager()).getByText('均衡 2×2 四格').closest('article')!;
+    expect(within(hiddenCard).getByText('已隐藏')).toBeTruthy();
+    expect(within(manager()).getByRole('button', { name: '全部显示' })).toBeTruthy();
+
+    fireEvent.click(within(manager()).getByRole('button', { name: '关闭' }));
+    fireEvent.click(screen.getByRole('button', { name: '分镜模板' }));
+    const popover = screen.getByRole('dialog', { name: '分镜模板' });
+    expect(within(popover).queryByText('均衡 2×2 四格')).toBeNull();
+    expect(within(popover).getByText('右侧主镜头')).toBeTruthy();
+    const railCards = within(popover).getAllByRole('button', { name: /^套用模板 / });
+    expect(railCards[0].getAttribute('aria-label')).toBe('套用模板 右侧主镜头');
+    expect(within(popover).getAllByText('自定义')).toHaveLength(2);
+
+    // 已隐藏 N 个打开管理弹窗，全部显示恢复隐藏模板
+    fireEvent.click(within(popover).getByRole('button', { name: '已隐藏 1 个' }));
+    expect(screen.getByRole('dialog', { name: '分镜模板管理' })).toBeTruthy();
+    fireEvent.click(within(manager()).getByRole('button', { name: '全部显示' }));
+    expect(within(manager()).queryByRole('button', { name: '全部显示' })).toBeNull();
+    expect(loadComicTemplateLibraryPrefs().hiddenIds).toEqual([]);
+    fireEvent.click(within(manager()).getByRole('button', { name: '关闭' }));
+    fireEvent.click(screen.getByRole('button', { name: '分镜模板' }));
+    expect(within(screen.getByRole('dialog', { name: '分镜模板' })).getByText('均衡 2×2 四格')).toBeTruthy();
+    fireEvent.click(within(screen.getByRole('dialog', { name: '分镜模板' })).getByRole('button', { name: '模板管理' }));
+
+    // 删除自定义模板
+    fireEvent.click(within(manager()).getByRole('button', { name: '删除自定义模板 改名四格' }));
+    expect(within(manager()).queryByText('改名四格')).toBeNull();
+    expect(loadCustomComicTemplates().some(tpl => tpl.label === '改名四格')).toBe(false);
+
+    // 导出 JSON 并触发浏览器下载
+    fireEvent.click(within(manager()).getByRole('button', { name: '导出' }));
+    await waitFor(() => expect(downloadSpy).toHaveBeenCalledTimes(1));
+    const [blobArg, filenameArg] = downloadSpy.mock.calls[0] as [Blob, string];
+    expect(filenameArg).toMatch(/^comic-templates-\d{8}\.json$/);
+    expect(notify).toHaveBeenCalledWith(`已导出模板 ${filenameArg}`);
+    const readBlob = Promise.withResolvers<string>();
+    const reader = new FileReader();
+    reader.onload = () => readBlob.resolve(String(reader.result));
+    reader.onerror = () => readBlob.reject(reader.error);
+    reader.readAsText(blobArg);
+    const exportedText = await readBlob.promise;
+    const exported = JSON.parse(exportedText) as {
+      version: number;
+      customTemplates: Array<{ label: string }>;
+    };
+    expect(exported.version).toBe(1);
+    expect(exported.customTemplates.some(tpl => tpl.label === '经典 4 格（1-2-1） 副本')).toBe(true);
+
+    // 导入 JSON 更新状态并提示
+    const importBundle = {
+      version: 1,
+      exportedAt: Date.now(),
+      customTemplates: [{
+        id: 'imported-template-1',
+        label: '导入四格',
+        createdAt: Date.now(),
+        panels: [{
+          name: '第 1 格',
+          points: rectToPolygon(0.04, 0.04, 0.92, 0.44),
+          rotation: 0,
+          zIndex: 1,
+          borderWidth: 3,
+          borderless: true,
+          fillColor: '#dbeafe',
+          speedlines: true,
+        }],
+      }],
+      prefs: { pinnedIds: ['imported-template-1'], hiddenIds: [], updatedAt: Date.now() },
+    };
+    const importFile = new File([JSON.stringify(importBundle)], 'templates.json', { type: 'application/json' });
+    Object.defineProperty(importFile, 'text', { value: async () => JSON.stringify(importBundle) });
+    const fileInput = manager().querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(fileInput, { target: { files: [importFile] } });
+    await waitFor(() => {
+      expect(notify).toHaveBeenCalledWith('已导入 1 个模板');
+    });
+    expect(within(manager()).getByText('导入四格')).toBeTruthy();
+    expect(loadCustomComicTemplates().some(tpl => tpl.label === '导入四格')).toBe(true);
+    expect(within(manager()).getByRole('button', { name: '取消置顶 导入四格' })).toBeTruthy();
+
+    fireEvent.click(within(manager()).getByRole('button', { name: '关闭' }));
   });
 
 });

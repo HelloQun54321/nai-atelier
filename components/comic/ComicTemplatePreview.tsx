@@ -7,6 +7,7 @@ export interface ComicTemplatePreviewPanel {
   borderWidth: number;
   inset?: boolean;
   bleed?: boolean;
+  borderless?: boolean;
 }
 
 const previewPanelCache = new Map<string, ComicTemplatePreviewPanel[]>();
@@ -24,6 +25,7 @@ export const getBuiltinTemplatePreviewPanels = (
     borderWidth: panel.borderWidth,
     ...(panel.inset ? { inset: true } : {}),
     ...(panel.bleed ? { bleed: true } : {}),
+    ...(panel.borderWidth === 0 ? { borderless: true } : {}),
   }));
   previewPanelCache.set(template.id, panels);
   return panels;
@@ -67,7 +69,7 @@ export const ComicTemplatePreview: React.FC<ComicTemplatePreviewProps> = ({
         const ptsAttr = panel.points
           .map(pt => `${(pt.x * VIEW_W).toFixed(1)},${(pt.y * VIEW_H).toFixed(1)}`)
           .join(' ');
-        const isBorderless = panel.borderWidth === 0;
+        const isBorderless = panel.borderWidth === 0 || Boolean(panel.borderless);
         if (panel.inset) {
           return (
             <polygon
@@ -106,11 +108,12 @@ export const ComicTemplatePreview: React.FC<ComicTemplatePreviewProps> = ({
 };
 
 export const toPreviewPanelsFromCustom = (
-  panels: Array<Pick<ComicPanel, 'points' | 'borderWidth' | 'inset' | 'bleed'>>,
+  panels: Array<Pick<ComicPanel, 'points' | 'borderWidth' | 'inset' | 'bleed'> & { borderless?: boolean }>,
 ): ComicTemplatePreviewPanel[] =>
   panels.map(panel => ({
     points: panel.points,
     borderWidth: panel.borderWidth,
     ...(panel.inset ? { inset: true } : {}),
     ...(panel.bleed ? { bleed: true } : {}),
+    ...(panel.borderless || panel.borderWidth === 0 ? { borderless: true } : {}),
   }));
