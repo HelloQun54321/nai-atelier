@@ -324,7 +324,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByRole('button', { name: /^负面词/ }).getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(screen.getByRole('button', { name: /下一步：分镜/ }));
     expect(screen.getByRole('tab', { name: /^分镜/ }).getAttribute('aria-selected')).toBe('true');
-    expect(within(screen.getByRole('banner')).getByRole('button', { name: '逐格' }).getAttribute('aria-pressed')).toBe('true');
+    expect(within(screen.getByRole('group', { name: '创作模式' })).getByRole('button', { name: '逐格' }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.queryByRole('button', { name: '生成与模式设置' })).toBeNull();
     expect(screen.getByRole('button', { name: /生成第 1 格/ })).toBeTruthy();
     // 复用 Atelier 提示词框外操作（提示词为空时不渲染 Tag 单元区与翻译栏）
@@ -373,7 +373,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(screen.getByRole('button', { name: '全彩漫画' }));
     expect(document.querySelector('[data-halftone-overlay="panel"]')).toBeNull();
 
-    // 从画布底部悬浮胶囊的「··· 更多画布工具」里打开画笔，顶栏动态属性条实时显示粗细且不切换右侧标签
+    // 从顶栏工具胶囊的「··· 更多画布工具」里打开画笔，顶部工具选项条实时显示粗细且不切换右侧标签
     fireEvent.click(screen.getByRole('button', { name: '更多画布工具' }));
     fireEvent.click(screen.getByRole('menuitem', { name: '画笔' }));
     expect(screen.getAllByLabelText('粗细').length).toBeGreaterThan(0);
@@ -416,10 +416,10 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
 
     const { notify } = renderStudio();
 
-    // 进入步骤 2「分镜生图」并通过顶栏模式分段控件一点即切到 AI 整页（手动模式的画格快捷条必须自动隐藏）
+    // 进入步骤 2「分镜生图」并通过右侧检查器模式分段控件一点即切到 AI 整页（手动模式的画格快捷条必须自动隐藏）
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
-    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: 'AI 整页' }));
-    expect(within(screen.getByRole('banner')).getByRole('button', { name: 'AI 整页' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(within(screen.getByRole('group', { name: '创作模式' })).getByRole('button', { name: 'AI 整页' }));
+    expect(within(screen.getByRole('group', { name: '创作模式' })).getByRole('button', { name: 'AI 整页' }).getAttribute('aria-pressed')).toBe('true');
     // 展开底部折叠设置条，验证锁框、格缝底色与光照词控制
     const aiSettingsSummary = screen.getByRole('button', { name: /^整页出图/ });
     expect(aiSettingsSummary.textContent).toContain('锁框');
@@ -636,9 +636,9 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByText('原地改词成功')).toBeTruthy();
 
     // 切到 AI 整页时，手动模式气泡快捷条不得悬空残留
-    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: 'AI 整页' }));
+    fireEvent.click(within(screen.getByRole('group', { name: '创作模式' })).getByRole('button', { name: 'AI 整页' }));
     expect(screen.queryByRole('toolbar', { name: '气泡快捷编辑条' })).toBeNull();
-    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '逐格' }));
+    fireEvent.click(within(screen.getByRole('group', { name: '创作模式' })).getByRole('button', { name: '逐格' }));
     fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
     const bubbleTextEl = screen.getByText('原地改词成功');
     fireEvent.pointerDown(bubbleTextEl, { button: 0, clientX: 200, clientY: 200 });
@@ -648,7 +648,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(screen.getByRole('button', { name: '转为正式矢量气泡' }));
     expect(screen.getByText('当前对白气泡')).toBeTruthy();
 
-    // 通过底部悬浮胶囊「··· -> 图层与叠图」按需打开图层浮层，完整保留混合模式、不透明度、新建/删除图层能力
+    // 通过顶栏工具胶囊「··· -> 图层与叠图」按需打开图层浮层，完整保留混合模式、不透明度、新建/删除图层能力
     fireEvent.click(screen.getByRole('button', { name: '更多画布工具' }));
     fireEvent.click(screen.getByRole('button', { name: /图层与叠图/ }));
 
@@ -752,7 +752,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     });
 
     // 切到 AI 整页模式同样支持结构化添加、切换与按序号更新锚点
-    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: 'AI 整页' }));
+    fireEvent.click(within(screen.getByRole('group', { name: '创作模式' })).getByRole('button', { name: 'AI 整页' }));
     await executeAgentCommand('add_comic_anchor', { kind: 'character', label: '整页角色一', prompt: '1girl, red scarf' }, false);
     await executeAgentCommand('add_comic_anchor', { kind: 'character', label: '整页角色二', prompt: '1boy, glasses' }, false);
     const aiSwitch1 = await screen.findByRole('button', { name: '切换到锚点 1：整页角色一' });
@@ -1152,7 +1152,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
 
     // 步骤 2 AI 整页：向 storyboard 请求传入 customAssets 摘要，并保留斜切 points/样式 与 customAssetId/aiPromptTags
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
-    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: 'AI 整页' }));
+    fireEvent.click(within(screen.getByRole('group', { name: '创作模式' })).getByRole('button', { name: 'AI 整页' }));
     fireEvent.change(screen.getByRole('textbox', { name: '漫画整页剧情描述' }), {
       target: { value: '接听神秘电话' },
     });
@@ -1361,16 +1361,13 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     renderStudio();
     const handle = screen.getByRole('button', { name: '调整属性面板宽度' });
     const pane = handle.parentElement as HTMLElement;
-    const root = pane.parentElement?.parentElement as HTMLElement;
     expect(pane.style.width).toBe('360px');
-    expect(root.style.getPropertyValue('--comic-status-offset')).toBe('-112px');
 
-    // 向左拖宽并写入本地偏好，顶栏状态胶囊偏移同步跟随
+    // 向左拖宽并写入本地偏好
     fireEvent(handle, new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 800 }));
     fireEvent(window, new MouseEvent('pointermove', { clientX: 700 }));
     fireEvent(window, new MouseEvent('pointerup'));
     expect(pane.style.width).toBe('460px');
-    expect(root.style.getPropertyValue('--comic-status-offset')).toBe('-162px');
     expect(localStorage.getItem('nai_comic_inspector_width')).toBe('460');
 
     // 向右拖过窄时钳制在最小宽度 300px
@@ -1378,14 +1375,51 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent(window, new MouseEvent('pointermove', { clientX: 1400 }));
     fireEvent(window, new MouseEvent('pointerup'));
     expect(pane.style.width).toBe('300px');
-    expect(root.style.getPropertyValue('--comic-status-offset')).toBe('-82px');
     expect(localStorage.getItem('nai_comic_inspector_width')).toBe('300');
 
     // 双击恢复响应式默认宽度并清除持久化
     fireEvent.doubleClick(handle);
     expect(pane.style.width).toBe('360px');
-    expect(root.style.getPropertyValue('--comic-status-offset')).toBe('-112px');
     expect(localStorage.getItem('nai_comic_inspector_width')).toBeNull();
+  });
+
+  it('places the desktop tool rail inside the top toolbar and the creation mode inside the inspector without duplicate DOM', () => {
+    renderStudio();
+    const header = screen.getByRole('banner');
+    const rail = screen.getByRole('toolbar', { name: '漫画画布工具' });
+    expect(header.contains(rail)).toBe(true);
+    expect(screen.getAllByRole('toolbar', { name: '漫画画布工具' })).toHaveLength(1);
+    for (const label of ['选择与移动', '分镜模板', '添加分镜格', '切分画格', '添加气泡', '添加文字', '更多画布工具']) {
+      expect(within(header).getAllByRole('button', { name: label })).toHaveLength(1);
+      expect(screen.getAllByRole('button', { name: label })).toHaveLength(1);
+    }
+
+    const modeGroup = screen.getByRole('group', { name: '创作模式' });
+    expect(within(modeGroup).getByRole('button', { name: '逐格' })).toBeTruthy();
+    expect(within(modeGroup).getByRole('button', { name: 'AI 整页' })).toBeTruthy();
+    expect(within(header).queryByRole('group', { name: '创作模式' })).toBeNull();
+    expect(within(header).queryByRole('button', { name: '逐格' })).toBeNull();
+    expect(within(header).queryByRole('button', { name: 'AI 整页' })).toBeNull();
+  });
+
+  it('keeps the floating bottom tool dock with mobile edit button under the mobile viewport', () => {
+    const originalInnerWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    try {
+      renderStudio();
+      fireEvent(window, new Event('resize'));
+      const header = screen.getByRole('banner');
+      expect(within(header).queryByRole('button', { name: '更多画布工具' })).toBeNull();
+      expect(within(header).queryByRole('toolbar', { name: '漫画画布工具' })).toBeNull();
+      const rail = screen.getByRole('toolbar', { name: '漫画画布工具' });
+      expect(header.contains(rail)).toBe(false);
+      expect(screen.getAllByRole('toolbar', { name: '漫画画布工具' })).toHaveLength(1);
+      expect(within(rail).getByRole('button', { name: '更多画布工具' })).toBeTruthy();
+      expect(within(rail).getByRole('button', { name: '编辑' })).toBeTruthy();
+      expect(within(rail).getByRole('button', { name: '选择与移动' })).toBeTruthy();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalInnerWidth });
+    }
   });
 
   it('keeps default page titles aligned with page order after reordering pages', () => {
@@ -1539,7 +1573,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
 
     // AI 整页：本页剧情标题行右侧的助手模型胶囊已接线（未配置时琥珀提示），底部折叠条底色与画风页双向同步
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
-    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: 'AI 整页' }));
+    fireEvent.click(within(screen.getByRole('group', { name: '创作模式' })).getByRole('button', { name: 'AI 整页' }));
     expect(screen.getByRole('button', { name: '配置漫画 AI 编排模型' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /^整页出图/ }));
     fireEvent.click(screen.getByRole('button', { name: '黑底回忆杀' }));

@@ -17,7 +17,6 @@ import { t, useLanguage } from '../../services/i18n';
 import type { ComicBook } from '../../services/comic/comicBookshelf';
 import type {
   ComicBookSpec,
-  ComicCreationMode,
   ComicExportFormat,
   ComicPageDraft,
   ComicStudioPreferences,
@@ -65,7 +64,7 @@ interface ComicToolbarProps {
   onUpdatePreferences?: (patch: Partial<ComicStudioPreferences>) => void;
   bookSpec?: ComicBookSpec;
   onLiveBookLayoutChange?: (patch: Partial<ComicBookSpec>, options?: { commit?: boolean; reorderNow?: boolean }) => void;
-  onChangeMode?: (mode: ComicCreationMode) => void;
+  centerSlot?: React.ReactNode;
   onUpdateDraft?: (updater: (current: ComicPageDraft) => ComicPageDraft, commit?: boolean) => void;
 }
 
@@ -99,7 +98,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
   onUpdatePreferences,
   bookSpec,
   onLiveBookLayoutChange,
-  onChangeMode,
+  centerSlot,
   onUpdateDraft,
 }) => {
   useLanguage();
@@ -158,21 +157,11 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
 
       </div>
 
-      {/* 中区：创作模式直切（桌面按左右侧栏真实宽度偏移，与漫画页及底部操作条严格共轴居中） */}
-      {onChangeMode && (
-        <span className="comic-status-anchor ml-2 hidden flex-none sm:inline-flex lg:absolute lg:ml-0 lg:-translate-x-1/2 lg:transition-[left] lg:duration-150">
-          <SegmentedControl<ComicCreationMode>
-            mode="buttons"
-            size="sm"
-            ariaLabel={t('创作模式')}
-            value={draft.creationMode}
-            onChange={onChangeMode}
-            options={[
-              { value: 'manual', label: t('逐格') },
-              { value: 'ai-page', label: t('AI 整页'), title: t('AI 整页锚点一图成型（含自动双区拼合）') },
-            ]}
-          />
-        </span>
+      {/* 中区：桌面端内嵌画布工具条（由父级按断点注入），弹性占用中段空间并与左右区互不重叠 */}
+      {centerSlot && (
+        <div className="@container hidden min-w-0 flex-1 items-center justify-center px-1 md:flex">
+          {centerSlot}
+        </div>
       )}
 
       {/* 右区：撤销 重做 | 导出 | 设置 | 右栏开关 */}

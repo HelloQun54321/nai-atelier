@@ -326,8 +326,8 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
 
   return (
     <aside className="appearance-panel flex h-full w-full flex-col border-l border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900">
-      {/* 移动端模式直切：顶栏中区在小屏隐藏，底部抽屉内补齐同一入口 */}
-      <div className="flex-none px-3 pt-3 pb-1 sm:hidden">
+      {/* 顶部控制区：创作模式直切（全断点）+ 步骤栏（规格 §1.2：画风 / 分镜 / 嵌字） */}
+      <div className="flex-none space-y-2 px-3 pt-2.5 pb-2">
         <SegmentedControl<ComicCreationMode>
           mode="buttons"
           size="sm"
@@ -340,9 +340,6 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             { value: 'ai-page', label: t('AI 整页'), title: t('AI 整页锚点一图成型（含自动双区拼合）') },
           ]}
         />
-      </div>
-      {/* 顶部步骤栏（规格 §1.2：画风 / 分镜 / 嵌字） */}
-      <div className="flex-none px-3 pt-3 pb-2">
         <SegmentedControl<ComicInspectorTab>
           mode="tabs"
           size="sm"

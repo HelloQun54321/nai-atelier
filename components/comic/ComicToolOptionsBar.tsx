@@ -28,6 +28,8 @@ import { ComicBubbleShapeIcon } from './ComicBubbleShapeIcon';
 
 export interface ComicToolOptionsBarProps {
   activeTool: ComicTool;
+  /** 悬浮位置：'bottom' 为画布底部向上放出，'top' 为画布顶部向下放出。 */
+  placement?: 'bottom' | 'top';
   draft: ComicPageDraft;
   drawPanelAsOverlay?: boolean;
   sliceMode?: ComicSliceMode;
@@ -79,6 +81,7 @@ const Divider = () => (
  */
 export const ComicToolOptionsBar: React.FC<ComicToolOptionsBarProps> = ({
   activeTool,
+  placement = 'bottom',
   draft,
   drawPanelAsOverlay = false,
   sliceMode = 'orthogonal',
@@ -141,7 +144,7 @@ export const ComicToolOptionsBar: React.FC<ComicToolOptionsBarProps> = ({
     <div
       role="toolbar"
       aria-label={t('工具选项')}
-      className={`appearance-panel pointer-events-auto inline-flex h-11 max-w-[min(100%,calc(100vw-24px))] items-center gap-1 overflow-x-auto whitespace-nowrap rounded-2xl border border-gray-200 bg-white/95 px-2 shadow-lg transition-[opacity,transform] duration-[120ms] ease-out motion-reduce:translate-y-0 motion-reduce:transition-none dark:border-gray-800 dark:bg-gray-900/95 ${entered ? 'translate-y-0 opacity-100' : 'translate-y-1 opacity-0'}`}
+      className={`appearance-panel pointer-events-auto inline-flex h-11 max-w-[min(100%,calc(100vw-24px))] items-center gap-1 overflow-x-auto whitespace-nowrap rounded-2xl border border-gray-200 bg-white/95 px-2 shadow-lg transition-[opacity,transform] duration-[120ms] ease-out motion-reduce:translate-y-0 motion-reduce:transition-none dark:border-gray-800 dark:bg-gray-900/95 ${entered ? 'translate-y-0 opacity-100' : placement === 'top' ? '-translate-y-1 opacity-0' : 'translate-y-1 opacity-0'}`}
     >
       {(activeTool === 'brush' || activeTool === 'eraser') && (
         <>
@@ -240,7 +243,7 @@ export const ComicToolOptionsBar: React.FC<ComicToolOptionsBarProps> = ({
               anchorRef={bubbleShapeBtnRef}
               title={t('选择默认气泡框形')}
               width={288}
-              above
+              above={placement !== 'top'}
               compact
               allowMobile
               onClose={() => setBubbleShapeMenuOpen(false)}

@@ -1738,7 +1738,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         onPointerCancel={e => finishDrag(e)}
         className={`relative min-h-0 flex-1 overflow-auto ${isPanningMode ? (drag?.kind === 'pan-viewport' ? 'cursor-grabbing' : 'cursor-grab') : activeTool === 'zoom' ? 'cursor-zoom-in' : ''}`}
       >
-        <div className="flex h-max min-h-full w-max min-w-full items-center justify-center px-6 pt-5 pb-20 md:px-8 md:pt-6 md:pb-20">
+        <div className="flex h-max min-h-full w-max min-w-full items-center justify-center px-6 pt-5 pb-20 md:px-8 md:py-6">
           <div
             ref={stageRef}
             role="application"

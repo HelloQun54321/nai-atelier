@@ -450,9 +450,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const pageStripOccupiedWidth = pageStripOpen && viewportWidth >= 768
     ? (viewportWidth >= 1536 ? COMIC_PAGE_STRIP_WIDE_WIDTH : COMIC_PAGE_STRIP_BASE_WIDTH)
     : 0;
-  const comicStatusOffset = Math.round((
-    pageStripOccupiedWidth - (inspectorOpen && viewportWidth >= 768 ? effectiveInspectorWidth : 0)
-  ) / 2);
   const [zoom, setZoom] = useState(0.62);
   const [exporting, setExporting] = useState(false);
   const [customTemplates, setCustomTemplates] = useState<ComicCustomTemplate[]>(() => loadCustomComicTemplates());
@@ -780,12 +777,13 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
   const userZoomedManuallyRef = useRef(false);
 
-  // 自动计算更舒展的画布初始缩放（配合画布 pt-6/pb-20 预留底部工具条与缩放条空间，保证纸张底边完整露出）
+  // 自动计算更舒展的画布初始缩放：桌面底栏已并入顶栏（纵向扣 56），手机保留底部工具坞（纵向扣 116）
   const fitCanvasToViewport = useCallback((targetW = draft.width, targetH = draft.height) => {
     const host = canvasWrapRef.current;
     if (!host) return;
     const availW = Math.max(240, host.clientWidth - 48);
-    const availH = Math.max(240, host.clientHeight - 116);
+    const mobileDockInset = typeof window !== 'undefined' && window.innerWidth < 768;
+    const availH = Math.max(240, host.clientHeight - (mobileDockInset ? 116 : 56));
     const ratio = Math.min(availW / targetW, availH / targetH, 1.25);
     setZoom(Math.max(0.25, Math.round(ratio * 100) / 100));
   }, [draft.width, draft.height]);
@@ -4708,10 +4706,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     document.body.style.userSelect = 'none';
     const applyWidth = (width: number) => {
       pane.style.width = `${width}px`;
-      comicAgentScopeRef.current?.style.setProperty(
-        '--comic-status-offset',
-        `${Math.round((pageStripOccupiedWidth - width) / 2)}px`,
-      );
     };
     const onMove = (moveEvent: PointerEvent) => {
       nextWidth = Math.min(maxWidth, Math.max(COMIC_INSPECTOR_MIN_WIDTH, startWidth + startX - moveEvent.clientX));
@@ -5828,11 +5822,86 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     },
   });
 
+  const toolOptionsBarNode = (
+    <ComicToolOptionsBar
+      activeTool={activeTool}
+      draft={draft}
+      drawPanelAsOverlay={drawPanelAsOverlay}
+      sliceMode={sliceMode}
+      canQuickDividePanel={draft.creationMode === 'manual' && (selection?.kind === 'panel' || selection?.kind === 'panel-anchor' || draft.panels.length === 1)}
+      activePanel={selectedPanelForCost}
+      brushColor={brushColor}
+      brushSize={brushSize}
+      brushOpacity={brushOpacity}
+      defaultStickerKind={defaultStickerKind}
+      defaultBubbleShape={defaultBubbleShape}
+      defaultCustomBubbleAssetId={defaultCustomBubbleAssetId}
+      customBubbleAssets={customAssets.filter(a => a.kind === 'bubble')}
+      defaultBubbleWritingMode={defaultBubbleWritingMode}
+      placement={isMobileViewport ? 'bottom' : 'top'}
+      onChangeDrawPanelAsOverlay={setDrawPanelAsOverlay}
+      onChangeSliceMode={setSliceMode}
+      onQuickDividePanel={handleQuickDividePanel}
+      onUpdatePageSettings={patch => applyDraftChange(cur => ({ ...cur, ...patch }), true)}
+      onChangeBrush={patch => {
+        if (patch.color !== undefined) setBrushColor(patch.color);
+        if (patch.size !== undefined) setBrushSize(patch.size);
+        if (patch.opacity !== undefined) setBrushOpacity(patch.opacity);
+      }}
+      onClearStrokes={handleClearActiveDrawingLayer}
+      onChangeDefaultStickerKind={setDefaultStickerKind}
+      onChangeDefaultBubbleStyle={patch => {
+        if (patch.shape !== undefined) {
+          setDefaultBubbleShape(patch.shape);
+          setDefaultCustomBubbleAssetId(null);
+        }
+        if (patch.customAssetId !== undefined) {
+          setDefaultCustomBubbleAssetId(patch.customAssetId);
+        }
+        if (patch.writingMode !== undefined) {
+          setDefaultBubbleWritingMode(patch.writingMode);
+        }
+      }}
+      onUpdateActivePanelImage={patch => {
+        if (!selectedPanelForCost) return;
+        handleUpdatePanel(selectedPanelForCost.id, p => {
+          if (!p.image) return p;
+          if (patch.reset) return { ...p, image: { ...p.image, offsetX: 0, offsetY: 0, scale: 1 } };
+          return { ...p, image: { ...p.image, ...(patch.scale !== undefined ? { scale: patch.scale } : {}) } };
+        }, Boolean(patch.reset));
+      }}
+    />
+  );
+
+  const toolRailNode = (
+    <ComicToolRail
+      activeTool={activeTool}
+      foregroundColor={brushColor}
+      layerCount={draft.layerStack?.length ?? 2}
+      layersDrawerOpen={layersDrawerOpen}
+      inspectorOpen={inspectorOpen}
+      draft={draft}
+      customTemplates={customTemplates}
+      placement={isMobileViewport ? 'dock' : 'toolbar'}
+      onSelectTool={tool => {
+        if (tool === 'draw-panel') setDrawPanelAsOverlay(false);
+        setActiveTool(tool);
+      }}
+      onChangeForegroundColor={setBrushColor}
+      onToggleLayersDrawer={() => setLayersDrawerOpen(open => !open)}
+      onOpenInspector={() => setInspectorOpen(open => !open)}
+      onSelectPaperPreset={handleSelectPaperPreset}
+      onApplyTemplate={(tplId, scope) => void handleApplyTemplate(tplId, scope)}
+      onSaveCustomTemplate={handleSaveCustomTemplate}
+      onApplyCustomTemplate={(tplId, scope) => void handleApplyCustomTemplate(tplId, scope)}
+      onDeleteCustomTemplate={handleDeleteCustomTemplate}
+    />
+  );
+
   return (
     <div
       ref={comicAgentScopeRef}
       className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-transparent"
-      style={{ '--comic-status-offset': `${comicStatusOffset}px` } as React.CSSProperties}
     >
       <WorkspaceChrome>
         <ComicToolbar
@@ -5864,7 +5933,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           onUpdatePreferences={handleUpdateComicPreferences}
           bookSpec={activeBookSpec}
           onLiveBookLayoutChange={handleLiveBookLayoutChange}
-          onChangeMode={handleChangeCreationMode}
+          centerSlot={isMobileViewport ? null : toolRailNode}
           onUpdateDraft={applyDraftChange}
         />
 
@@ -6075,75 +6144,18 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             onUpdateImageLayer={handleUpdateImageLayer}
           />
 
-          {/* 底部居中工具坞：上方按需工具选项条，下方工具条居中；缩放条独立锚定右下角 */}
-          <div className="pointer-events-none absolute inset-x-3 bottom-3 z-20 flex flex-col items-center gap-2">
-            <ComicToolOptionsBar
-              activeTool={activeTool}
-              draft={draft}
-              drawPanelAsOverlay={drawPanelAsOverlay}
-              sliceMode={sliceMode}
-              canQuickDividePanel={draft.creationMode === 'manual' && (selection?.kind === 'panel' || selection?.kind === 'panel-anchor' || draft.panels.length === 1)}
-              activePanel={selectedPanelForCost}
-              brushColor={brushColor}
-              brushSize={brushSize}
-              brushOpacity={brushOpacity}
-              defaultStickerKind={defaultStickerKind}
-              defaultBubbleShape={defaultBubbleShape}
-              defaultCustomBubbleAssetId={defaultCustomBubbleAssetId}
-              customBubbleAssets={customAssets.filter(a => a.kind === 'bubble')}
-              defaultBubbleWritingMode={defaultBubbleWritingMode}
-              onChangeDrawPanelAsOverlay={setDrawPanelAsOverlay}
-              onChangeSliceMode={setSliceMode}
-              onQuickDividePanel={handleQuickDividePanel}
-              onUpdatePageSettings={patch => applyDraftChange(cur => ({ ...cur, ...patch }), true)}
-              onChangeBrush={patch => {
-                if (patch.color !== undefined) setBrushColor(patch.color);
-                if (patch.size !== undefined) setBrushSize(patch.size);
-                if (patch.opacity !== undefined) setBrushOpacity(patch.opacity);
-              }}
-              onClearStrokes={handleClearActiveDrawingLayer}
-              onChangeDefaultStickerKind={setDefaultStickerKind}
-              onChangeDefaultBubbleStyle={patch => {
-                if (patch.shape !== undefined) {
-                  setDefaultBubbleShape(patch.shape);
-                  setDefaultCustomBubbleAssetId(null);
-                }
-                if (patch.customAssetId !== undefined) {
-                  setDefaultCustomBubbleAssetId(patch.customAssetId);
-                }
-                if (patch.writingMode !== undefined) setDefaultBubbleWritingMode(patch.writingMode);
-              }}
-              onUpdateActivePanelImage={patch => {
-                if (!selectedPanelForCost) return;
-                handleUpdatePanel(selectedPanelForCost.id, p => {
-                  if (!p.image) return p;
-                  if (patch.reset) return { ...p, image: { ...p.image, offsetX: 0, offsetY: 0, scale: 1 } };
-                  return { ...p, image: { ...p.image, ...(patch.scale !== undefined ? { scale: patch.scale } : {}) } };
-                }, Boolean(patch.reset));
-              }}
-            />
-            <ComicToolRail
-              activeTool={activeTool}
-              foregroundColor={brushColor}
-              layerCount={draft.layerStack?.length ?? 2}
-              layersDrawerOpen={layersDrawerOpen}
-              inspectorOpen={inspectorOpen}
-              draft={draft}
-              customTemplates={customTemplates}
-              onSelectTool={tool => {
-                if (tool === 'draw-panel') setDrawPanelAsOverlay(false);
-                setActiveTool(tool);
-              }}
-              onChangeForegroundColor={setBrushColor}
-              onToggleLayersDrawer={() => setLayersDrawerOpen(open => !open)}
-              onOpenInspector={() => setInspectorOpen(open => !open)}
-              onSelectPaperPreset={handleSelectPaperPreset}
-              onApplyTemplate={(tplId, scope) => void handleApplyTemplate(tplId, scope)}
-              onSaveCustomTemplate={handleSaveCustomTemplate}
-              onApplyCustomTemplate={(tplId, scope) => void handleApplyCustomTemplate(tplId, scope)}
-              onDeleteCustomTemplate={handleDeleteCustomTemplate}
-            />
-          </div>
+          {isMobileViewport ? (
+            /* 手机端：底部悬浮工具坞（选项条在工具条上方），缩放条隐藏 */
+            <div className="pointer-events-none absolute inset-x-3 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-20 flex flex-col items-center gap-2">
+              {toolOptionsBarNode}
+              {toolRailNode}
+            </div>
+          ) : (
+            /* 桌面端：工具条已并入顶栏，子选项条在画布顶部悬浮 */
+            <div className="pointer-events-none absolute inset-x-3 top-3 z-20 flex justify-center">
+              {toolOptionsBarNode}
+            </div>
+          )}
 
           <div className="pointer-events-none absolute right-3 bottom-3 z-20 hidden md:block">
             <ComicCanvasZoomBar

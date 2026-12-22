@@ -40,6 +40,8 @@ import {
 
 interface ComicToolRailProps {
   activeTool: ComicTool;
+  /** 渲染位置：'dock' 为底部悬浮胶囊（手机），'toolbar' 为桌面顶栏内嵌。 */
+  placement?: 'dock' | 'toolbar';
   foregroundColor: string;
   layerCount?: number;
   layersDrawerOpen?: boolean;
@@ -90,6 +92,7 @@ const SECONDARY_TOOLS: ToolDef[] = [
  */
 export const ComicToolRail: React.FC<ComicToolRailProps> = ({
   activeTool,
+  placement = 'dock',
   foregroundColor,
   layerCount = 2,
   layersDrawerOpen = false,
@@ -107,6 +110,23 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
   onDeleteCustomTemplate,
 }) => {
   useLanguage();
+  const isToolbar = placement === 'toolbar';
+  const toolButtonSizeClass = isToolbar ? 'h-8 w-8 rounded-lg' : 'h-9 w-9 rounded-xl';
+  const toolButtonExpandClass = isToolbar
+    ? '@[30rem]:w-auto @[30rem]:gap-1.5 @[30rem]:px-2.5'
+    : '@[46rem]:w-auto @[46rem]:gap-1.5 @[46rem]:px-3';
+  const toolButtonLabelClass = isToolbar
+    ? 'hidden whitespace-nowrap @[30rem]:inline'
+    : 'hidden whitespace-nowrap @[46rem]:inline';
+  const activeButtonClass = isToolbar
+    ? 'bg-white text-indigo-700 shadow-xs ring-1 ring-indigo-200/80 dark:bg-indigo-950/60 dark:text-indigo-300 dark:ring-indigo-800/70'
+    : 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60';
+  const idleButtonClass = isToolbar
+    ? 'text-gray-600 hover:bg-white/80 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-700/70 dark:hover:text-white'
+    : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white';
+  const idleMoreButtonClass = isToolbar
+    ? 'text-gray-500 hover:bg-white/80 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-700/70 dark:hover:text-gray-100'
+    : 'text-gray-500 hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100';
   const [moreOpen, setMoreOpen] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [wideTemplatesOpen, setWideTemplatesOpen] = useState(false);
@@ -155,7 +175,9 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
       ref={wrapRef}
       role="toolbar"
       aria-label={t('漫画画布工具')}
-      className="appearance-panel pointer-events-auto relative inline-flex max-w-full flex-none items-center whitespace-nowrap rounded-2xl border border-gray-200 bg-white/95 p-1 shadow-lg dark:border-gray-800 dark:bg-gray-900/95"
+      className={isToolbar
+        ? 'pointer-events-auto relative inline-flex max-w-full flex-none items-center gap-0.5 whitespace-nowrap rounded-xl border border-gray-200/80 bg-gray-100/75 p-0.5 dark:border-gray-800 dark:bg-gray-800/65'
+        : 'appearance-panel pointer-events-auto relative inline-flex max-w-full flex-none items-center whitespace-nowrap rounded-2xl border border-gray-200 bg-white/95 p-1 shadow-lg dark:border-gray-800 dark:bg-gray-900/95'}
     >
       {/* 内层横向滚动区：保证手机窄屏可滑动且隐藏滚动条，同时不裁切外层的「更多」弹层 */}
       <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:overflow-visible">
@@ -175,10 +197,10 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
                   setMoreOpen(false);
                   setTemplatesOpen(false);
                 }}
-                className={`inline-flex h-9 w-9 flex-none items-center justify-center whitespace-nowrap rounded-xl text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 @[46rem]:w-auto @[46rem]:gap-1.5 @[46rem]:px-3 ${active ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white'}`}
+                className={`inline-flex ${toolButtonSizeClass} flex-none items-center justify-center whitespace-nowrap text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${toolButtonExpandClass} ${active ? activeButtonClass : idleButtonClass}`}
               >
                 <Icon className="h-4 w-4 flex-none" aria-hidden="true" />
-                <span className="hidden whitespace-nowrap @[46rem]:inline">{t(item.shortLabel)}</span>
+                <span className={toolButtonLabelClass}>{t(item.shortLabel)}</span>
               </button>
               {index === 0 && draft && onApplyTemplate && (
                 <button
@@ -193,10 +215,10 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
                     setMoreOpen(false);
                     setTemplatesOpen(open => !open);
                   }}
-                  className={`inline-flex h-9 w-9 flex-none items-center justify-center whitespace-nowrap rounded-xl text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 @[46rem]:w-auto @[46rem]:gap-1.5 @[46rem]:px-3 ${templatesOpen ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white'}`}
+                  className={`inline-flex ${toolButtonSizeClass} flex-none items-center justify-center whitespace-nowrap text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${toolButtonExpandClass} ${templatesOpen ? activeButtonClass : idleButtonClass}`}
                 >
                   <LayoutTemplate className="h-4 w-4 flex-none" aria-hidden="true" />
-                  <span className="hidden whitespace-nowrap @[46rem]:inline">{t('模板')}</span>
+                  <span className={toolButtonLabelClass}>{t('模板')}</span>
                 </button>
               )}
             </React.Fragment>
@@ -216,12 +238,12 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
             setMoreOpen(open => !open);
             setTemplatesOpen(false);
           }}
-          className={`inline-flex h-9 w-9 flex-none items-center justify-center whitespace-nowrap rounded-xl text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${activeSecondary ? '@[46rem]:w-auto @[46rem]:gap-1.5 @[46rem]:px-2.5' : ''} ${activeSecondary || moreOpen || layersDrawerOpen ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'text-gray-500 hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100'}`}
+          className={`inline-flex ${toolButtonSizeClass} flex-none items-center justify-center whitespace-nowrap text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${activeSecondary ? (isToolbar ? '@[30rem]:w-auto @[30rem]:gap-1.5 @[30rem]:px-2.5' : '@[46rem]:w-auto @[46rem]:gap-1.5 @[46rem]:px-2.5') : ''} ${activeSecondary || moreOpen || layersDrawerOpen ? activeButtonClass : idleMoreButtonClass}`}
         >
           {activeSecondary ? (
             <>
               <activeSecondary.icon className="h-4 w-4 flex-none" aria-hidden="true" />
-              <span className="hidden whitespace-nowrap @[46rem]:inline">{t(activeSecondary.shortLabel)}</span>
+              <span className={toolButtonLabelClass}>{t(activeSecondary.shortLabel)}</span>
             </>
           ) : (
             <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
@@ -229,7 +251,7 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
         </button>
       </div>
 
-      {onOpenInspector && (
+      {!isToolbar && onOpenInspector && (
         <span className="inline-flex flex-none items-center md:hidden">
           <span aria-hidden="true" className="mx-1 h-5 w-px flex-none self-center bg-gray-200 dark:bg-gray-700" />
           <button
@@ -253,7 +275,7 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
         <div
           role="menu"
           aria-label={t('更多画布工具菜单')}
-          className="appearance-panel appearance-popover absolute right-0 bottom-full z-[2101] mb-2 w-56 rounded-xl border border-gray-200 bg-white p-2 text-xs shadow-xl dark:border-gray-800 dark:bg-gray-900"
+          className={`appearance-panel appearance-popover absolute right-0 ${isToolbar ? 'top-full mt-2' : 'bottom-full mb-2'} z-[2101] w-56 rounded-xl border border-gray-200 bg-white p-2 text-xs shadow-xl dark:border-gray-800 dark:bg-gray-900`}
         >
           <div className="grid grid-cols-2 gap-1">
             {SECONDARY_TOOLS.map(item => {
@@ -319,12 +341,12 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
         </div>
       )}
 
-      {/* 分镜模板弹层：锚定「模板」按钮向上弹出 */}
+      {/* 分镜模板弹层：底栏向上弹出、顶栏向下弹出 */}
       {draft && onApplyTemplate && templatesOpen && (
         <AnchoredToolbarPopover
           title={t('分镜模板')}
           anchorRef={templateBtnRef}
-          above
+          above={!isToolbar}
           allowMobile
           width={416}
           onClose={() => setTemplatesOpen(false)}
