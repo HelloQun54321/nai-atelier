@@ -55,7 +55,6 @@ import {
   COMIC_LAYOUT_TEMPLATE_CATEGORIES,
   COMIC_LAYOUT_TEMPLATES,
   COMIC_PANEL_SOFT_MAX,
-  COMIC_PAPER_PRESETS,
   createComicDraftFromSpec,
   createGuidePanelsFromTemplate,
   getPanelBoundingBox,
@@ -77,7 +76,6 @@ import {
   saveComicPreferences,
 } from '../../services/comic/comicPreferences';
 import {
-  divideNormalizedPolygonEqually,
   preservePanelImageAfterSplit,
   rescaleNormalizedPointsOnCanvasResize,
   sliceAnyPolygonByLine,
@@ -121,13 +119,7 @@ import {
 import { COMIC_BUBBLE_SHAPES, getBubbleShapeMeta } from '../../services/comic/comicArtwork';
 import {
   appendStrokeToDrawingLayer,
-  createDrawingLayerInDraft,
-  createGroupLayerInDraft,
   createImageLayerInDraft,
-  deleteLayerInDraft,
-  duplicateLayerInDraft,
-  mergeLayerDownInDraft,
-  reorderLayerStack,
   resolveActiveDrawingLayerId,
   syncComicLayerStack,
 } from '../../services/comic/comicLayers';
@@ -173,13 +165,11 @@ import type {
   ComicBubbleItem,
   ComicBubbleShape,
   ComicImageLayerItem,
-  ComicLayerNode,
   ComicNewPageOptions,
   ComicPageDraft,
   ComicPanel,
   ComicPoint,
   ComicSelection,
-  ComicSliceMode,
   ComicStickerItem,
   ComicStickerKind,
   ComicStroke,
@@ -188,7 +178,7 @@ import type {
   ComicTool,
 } from '../../services/comic/comicTypes';
 import { useConfirmDialog } from '../ConfirmDialog';
-import { CloseButton, WorkspaceChrome } from '../DesignSystem';
+import { WorkspaceChrome } from '../DesignSystem';
 import { MobileBottomSheet } from '../MobileUI';
 import { ComicAiConfigModal } from './ComicAiConfigModal';
 import { ComicBookSpecModal } from './ComicBookSpecModal';
@@ -198,9 +188,7 @@ import { ComicCanvas } from './ComicCanvas';
 import { ComicCanvasZoomBar } from './ComicCanvasZoomBar';
 import { ComicInspector, type ComicInspectorTab } from './ComicInspector';
 import type { ComicCustomAssetMetadataPatch } from './ComicInspectorAssetLibrary';
-import { ComicLayersPanel } from './ComicLayersPanel';
 import { ComicPageStrip } from './ComicPageStrip';
-import { ComicToolOptionsBar } from './ComicToolOptionsBar';
 import { ComicToolRail } from './ComicToolRail';
 import { ComicToolbar } from './ComicToolbar';
 
@@ -407,7 +395,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const [redoStack, setRedoStack] = useState<ComicPageDraft[]>([]);
   const [activeTool, setActiveTool] = useState<ComicTool>('select');
   const [drawPanelAsOverlay, setDrawPanelAsOverlay] = useState(false);
-  const [sliceMode, setSliceMode] = useState<ComicSliceMode>('orthogonal');
   const [comicPrefs, setComicPrefs] = useState<ComicStudioPreferences>(() => loadComicPreferences());
   const [panelHistoryRequestToken, setPanelHistoryRequestToken] = useState(0);
   const [selection, setSelection] = useState<ComicSelection>(null);
@@ -417,7 +404,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const [pageStripOpen, setPageStripOpen] = useState(() => (
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true
   ));
-  const [layersDrawerOpen, setLayersDrawerOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(() => (
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true
   ));
@@ -454,12 +440,12 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const [exporting, setExporting] = useState(false);
   const [customTemplates, setCustomTemplates] = useState<ComicCustomTemplate[]>(() => loadCustomComicTemplates());
 
-  // 画笔、贴纸与气泡默认参数
-  const [brushColor, setBrushColor] = useState('#111827');
-  const [brushSize, setBrushSize] = useState(6);
-  const [brushOpacity, setBrushOpacity] = useState(1);
-  const [defaultStickerKind, setDefaultStickerKind] = useState<ComicStickerKind>('speedlines');
-  const [defaultBubbleShape, setDefaultBubbleShape] = useState<ComicBubbleShape>('soft');
+  // 画笔、贴纸与气泡默认参数（保留旧手绘笔迹兼容，参数不再暴露为画布选项条）
+  const brushColor = '#111827';
+  const brushSize = 6;
+  const brushOpacity = 1;
+  const [defaultStickerKind] = useState<ComicStickerKind>('speedlines');
+  const [defaultBubbleShape] = useState<ComicBubbleShape>('soft');
   const [defaultCustomBubbleAssetId, setDefaultCustomBubbleAssetId] = useState<string | null>(null);
   const [defaultBubbleWritingMode, setDefaultBubbleWritingMode] = useState<'horizontal' | 'vertical'>(() => loadComicPreferences().defaultBubbleWritingMode);
   const [defaultFontId, setDefaultFontId] = useState<string | null>(() => loadDefaultComicFontId());
@@ -777,13 +763,13 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
   const userZoomedManuallyRef = useRef(false);
 
-  // 自动计算更舒展的画布初始缩放：桌面底栏已并入顶栏（纵向扣 56），手机保留底部工具坞（纵向扣 116）
+  // 自动计算更舒展的画布初始缩放：桌面底栏已并入顶栏（纵向扣 56），手机保留底部工具坞（纵向扣 80）
   const fitCanvasToViewport = useCallback((targetW = draft.width, targetH = draft.height) => {
     const host = canvasWrapRef.current;
     if (!host) return;
     const availW = Math.max(240, host.clientWidth - 48);
     const mobileDockInset = typeof window !== 'undefined' && window.innerWidth < 768;
-    const availH = Math.max(240, host.clientHeight - (mobileDockInset ? 116 : 56));
+    const availH = Math.max(240, host.clientHeight - (mobileDockInset ? 80 : 56));
     const ratio = Math.min(availW / targetW, availH / targetH, 1.25);
     setZoom(Math.max(0.25, Math.round(ratio * 100) / 100));
   }, [draft.width, draft.height]);
@@ -1145,52 +1131,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       setDefaultBubbleWritingMode(patch.defaultBubbleWritingMode);
     }
   }, []);
-
-  const handleQuickDividePanel = useCallback((axis: 'horizontal' | 'vertical', parts: 2 | 3) => {
-    if (draft.creationMode !== 'manual') return;
-    const target = (selection?.kind === 'panel'
-      ? draft.panels.find(p => p.id === selection.id)
-      : selection?.kind === 'panel-anchor'
-        ? draft.panels.find(p => p.id === selection.panelId)
-        : undefined) || (draft.panels.length === 1 ? draft.panels[0] : undefined);
-    if (!target || target.locked) {
-      notify(t('请先选中一个要等分的分镜格'), 'error');
-      return;
-    }
-    if (draft.panels.length + (parts - 1) > COMIC_PANEL_SOFT_MAX) {
-      notify(t('已达单页分镜格上限'), 'error');
-      return;
-    }
-    const { gutterX, gutterY } = resolveDraftGutters(draft);
-    const axisGutter = axis === 'horizontal' ? gutterY : gutterX;
-    const pieces = divideNormalizedPolygonEqually(target.points, axis, parts, axisGutter, draft.width, draft.height);
-    if (!pieces || pieces.length < 2) {
-      notify(t('当前画格过小，无法继续等分'), 'error');
-      return;
-    }
-    const readingDir = resolveReadingDirection(draft, comicPrefs);
-    const created: ComicPanel[] = pieces.map((pts, idx) => ({
-      ...target,
-      id: idx === 0 ? target.id : createUuid(),
-      name: idx === 0 ? target.name : `第 ${draft.panels.length + idx} 格`,
-      points: pts,
-      rotation: 0,
-      zIndex: target.zIndex + idx,
-      anchors: idx === 0 ? target.anchors : [],
-      image: target.image
-        ? preservePanelImageAfterSplit(target.image, target.points, pts, draft.width, draft.height)
-        : undefined,
-    }));
-    applyDraftChange(current => ({
-      ...current,
-      panels: sortPanelsByReadingOrder(
-        current.panels.flatMap(item => (item.id === target.id ? created : [item])),
-        readingDir,
-      ),
-    }), true);
-    setSelection({ kind: 'panel', id: created[0].id });
-    notify(t('已将画格等分为 {0} 格', [parts]));
-  }, [applyDraftChange, comicPrefs, draft, notify, selection]);
 
   const handleSlicePolygonPath = useCallback((panelId: string, path: ComicPoint[], gutterOverridePx?: number) => {
     const effectiveGutter = gutterOverridePx ?? draft.gutterPx;
@@ -1565,13 +1505,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }, true);
   }, [applyDraftChange]);
 
-  const handleSelectPaperPreset = useCallback((presetId: string) => {
-    const preset = COMIC_PAPER_PRESETS.find(p => p.id === presetId);
-    if (!preset) return;
-    applyDraftChange(current => rescalePageForNewDimensions(current, preset.width, preset.height, preset.id), true);
-    fitCanvasToViewport(preset.width, preset.height);
-  }, [applyDraftChange, fitCanvasToViewport, rescalePageForNewDimensions]);
-
   const applyBuiltinTemplateToDraft = useCallback((current: ComicPageDraft, templateId: string, scope: ComicTemplateScope = 'full'): ComicPageDraft => {
     const isPrepend = scope === 'left' || scope === 'top';
     if (current.creationMode === 'ai-page') {
@@ -1765,50 +1698,32 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     );
   }, [applyDraftChange, notify]);
 
-  // ==================== 仿 Photoshop 独立图层栈操作 ====================
-  // 在「图层」标签内点选图层时仅同步画布选中态，停留在当前图层标签方便连续调混合模式/不透明度/排序
-  const handleSelectLayer = useCallback((node: ComicLayerNode) => {
-    if (node.kind === 'panels') {
-      setSelection(draft.panels[0] ? { kind: 'panel', id: draft.panels[0].id } : null);
-    } else if (node.kind === 'drawing' && node.refId) {
-      setSelection({ kind: 'drawing', id: node.refId });
-    } else if (node.kind === 'bubble' && node.refId) {
-      setSelection({ kind: 'bubble', id: node.refId });
-    } else if (node.kind === 'text' && node.refId) {
-      setSelection({ kind: 'text', id: node.refId });
-    } else if (node.kind === 'sticker' && node.refId) {
-      setSelection({ kind: 'sticker', id: node.refId });
-    } else if (node.kind === 'image' && node.refId) {
-      setSelection({ kind: 'image', id: node.refId });
-    } else if (node.kind === 'group') {
-      setSelection({ kind: 'group', id: node.id });
-    }
-  }, [draft.panels]);
-
-  const handleUpdateLayerNode = useCallback((layerId: string, updater: (node: ComicLayerNode) => ComicLayerNode, commit = true) => {
+  // 页面嵌字与叠图列表的极简前后层级管理：与相邻的上/下一个叠层节点交换 layerStack 顺序并同步提交撤销历史
+  const handleMoveOverlayLayer = useCallback((
+    kind: 'bubble' | 'text' | 'sticker' | 'image',
+    id: string,
+    direction: 'up' | 'down',
+  ) => {
     applyDraftChange(current => {
       const synced = syncComicLayerStack(current);
-      return {
-        ...synced,
-        layerStack: (synced.layerStack || []).map(node => (node.id === layerId ? updater(node) : node)),
-      };
-    }, commit);
-  }, [applyDraftChange]);
-
-  const handleReorderLayer = useCallback((sourceId: string, targetId: string, position: 'above' | 'below' | 'inside') => {
-    applyDraftChange(current => {
-      const synced = syncComicLayerStack(current);
-      const nextStack = reorderLayerStack(synced.layerStack || [], sourceId, targetId, position);
+      const stack = synced.layerStack || [];
+      const currentIndex = stack.findIndex(node => node.kind === kind && node.refId === id);
+      if (currentIndex < 0) return current;
+      const step = direction === 'up' ? 1 : -1;
+      let targetIndex = -1;
+      for (let index = currentIndex + step; index >= 0 && index < stack.length; index += step) {
+        const candidate = stack[index];
+        if (candidate.kind === 'bubble' || candidate.kind === 'text' || candidate.kind === 'sticker' || candidate.kind === 'image') {
+          targetIndex = index;
+          break;
+        }
+      }
+      if (targetIndex < 0) return current;
+      const nextStack = [...stack];
+      [nextStack[currentIndex], nextStack[targetIndex]] = [nextStack[targetIndex], nextStack[currentIndex]];
       return { ...synced, layerStack: nextStack };
     }, true);
   }, [applyDraftChange]);
-
-  const handleCreateDrawingLayer = useCallback(() => {
-    const res = createDrawingLayerInDraft(draft);
-    applyDraftChange(() => res.draft, true);
-    setSelection({ kind: 'drawing', id: res.drawingId });
-    notify(t('已新建手绘图层'));
-  }, [applyDraftChange, draft, notify]);
 
   const handleImportImageLayer = useCallback(async (fileOrFiles: File | File[], options: { saveToLibrary?: boolean } = {}) => {
     const files = (Array.isArray(fileOrFiles) ? fileOrFiles : [fileOrFiles]).filter(Boolean);
@@ -2114,42 +2029,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }
   }, [applyDraftChange, notify]);
 
-  const handleCreateGroupLayer = useCallback((wrapLayerId?: string) => {
-    const res = createGroupLayerInDraft(draft, wrapLayerId);
-    applyDraftChange(() => res.draft, true);
-    setSelection({ kind: 'group', id: res.group.id });
-    notify(t('已新建图层组'));
-  }, [applyDraftChange, draft, notify]);
-
-  const handleDuplicateLayer = useCallback((layerId: string) => {
-    const res = duplicateLayerInDraft(draft, layerId);
-    if (!res.newLayer) return;
-    applyDraftChange(() => res.draft, true);
-    handleSelectLayer(res.newLayer);
-    notify(t('已复制图层'));
-  }, [applyDraftChange, draft, handleSelectLayer, notify]);
-
-  const handleMergeLayerDown = useCallback((layerId: string) => {
-    const res = mergeLayerDownInDraft(draft, layerId);
-    if (res.merged) {
-      applyDraftChange(() => res.draft, true);
-      notify(t('已向下合并图层'));
-    } else {
-      notify(t('当前图层无法与下方图层合并（支持相邻手绘图层合并或解散图层组）'), 'error');
-    }
-  }, [applyDraftChange, draft, notify]);
-
-  const handleDeleteLayer = useCallback((layerId: string) => {
-    const res = deleteLayerInDraft(draft, layerId);
-    if (res.deleted) {
-      applyDraftChange(() => res.draft, true);
-      setSelection(null);
-      notify(t('已删除图层'));
-    } else {
-      notify(t('分镜底图与最后一个手绘图层不可删除'), 'error');
-    }
-  }, [applyDraftChange, draft, notify]);
-
   const handleDuplicateBubble = useCallback((bubbleId: string) => {
     const source = draft.bubbles.find(b => b.id === bubbleId);
     if (!source) return;
@@ -2200,20 +2079,15 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }
   }, [applyDraftChange, draft.stickers, draft.texts, handleDuplicateBubble, handleDuplicateGuidePanel, handleDuplicatePanel, handleSelectWithTab, selection]);
 
-  // 键盘快捷键：Undo/Redo、Ctrl+J 复制、Ctrl+0 适应屏幕、Delete 删除、Esc 退出、Shift+R 叠框、单键工具快切
+  // 键盘快捷键：Undo/Redo、Ctrl+J 复制、Ctrl+0 适应屏幕、Delete 删除、Esc 退出、Shift+R 叠框、核心工具单键快切
   useEffect(() => {
     const toolShortcutMap: Record<string, ComicTool> = {
       v: 'select',
-      h: 'hand',
-      z: 'zoom',
       r: 'draw-panel',
       c: 'slice',
       m: 'frame-image',
       b: 'bubble',
       t: 'text',
-      s: 'sticker',
-      p: 'brush',
-      e: 'eraser',
     };
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -2315,20 +2189,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }), true);
     setSelection(null);
   }, [applyDraftChange]);
-
-  const handleClearActiveDrawingLayer = useCallback(() => {
-    applyDraftChange(cur => {
-      const synced = syncComicLayerStack(cur);
-      const targetId = resolveActiveDrawingLayerId(synced, selection);
-      return {
-        ...synced,
-        strokes: [],
-        drawingLayers: (synced.drawingLayers || []).map(d => (
-          !targetId || d.id === targetId ? { ...d, strokes: [] } : d
-        )),
-      };
-    }, true);
-  }, [applyDraftChange, selection]);
 
   const preferredMangaFontId = useMemo(() => {
     if (defaultFontId) {
@@ -5822,63 +5682,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     },
   });
 
-  const toolOptionsBarNode = (
-    <ComicToolOptionsBar
-      activeTool={activeTool}
-      draft={draft}
-      drawPanelAsOverlay={drawPanelAsOverlay}
-      sliceMode={sliceMode}
-      canQuickDividePanel={draft.creationMode === 'manual' && (selection?.kind === 'panel' || selection?.kind === 'panel-anchor' || draft.panels.length === 1)}
-      activePanel={selectedPanelForCost}
-      brushColor={brushColor}
-      brushSize={brushSize}
-      brushOpacity={brushOpacity}
-      defaultStickerKind={defaultStickerKind}
-      defaultBubbleShape={defaultBubbleShape}
-      defaultCustomBubbleAssetId={defaultCustomBubbleAssetId}
-      customBubbleAssets={customAssets.filter(a => a.kind === 'bubble')}
-      defaultBubbleWritingMode={defaultBubbleWritingMode}
-      placement={isMobileViewport ? 'bottom' : 'top'}
-      onChangeDrawPanelAsOverlay={setDrawPanelAsOverlay}
-      onChangeSliceMode={setSliceMode}
-      onQuickDividePanel={handleQuickDividePanel}
-      onUpdatePageSettings={patch => applyDraftChange(cur => ({ ...cur, ...patch }), true)}
-      onChangeBrush={patch => {
-        if (patch.color !== undefined) setBrushColor(patch.color);
-        if (patch.size !== undefined) setBrushSize(patch.size);
-        if (patch.opacity !== undefined) setBrushOpacity(patch.opacity);
-      }}
-      onClearStrokes={handleClearActiveDrawingLayer}
-      onChangeDefaultStickerKind={setDefaultStickerKind}
-      onChangeDefaultBubbleStyle={patch => {
-        if (patch.shape !== undefined) {
-          setDefaultBubbleShape(patch.shape);
-          setDefaultCustomBubbleAssetId(null);
-        }
-        if (patch.customAssetId !== undefined) {
-          setDefaultCustomBubbleAssetId(patch.customAssetId);
-        }
-        if (patch.writingMode !== undefined) {
-          setDefaultBubbleWritingMode(patch.writingMode);
-        }
-      }}
-      onUpdateActivePanelImage={patch => {
-        if (!selectedPanelForCost) return;
-        handleUpdatePanel(selectedPanelForCost.id, p => {
-          if (!p.image) return p;
-          if (patch.reset) return { ...p, image: { ...p.image, offsetX: 0, offsetY: 0, scale: 1 } };
-          return { ...p, image: { ...p.image, ...(patch.scale !== undefined ? { scale: patch.scale } : {}) } };
-        }, Boolean(patch.reset));
-      }}
-    />
-  );
-
   const toolRailNode = (
     <ComicToolRail
       activeTool={activeTool}
-      foregroundColor={brushColor}
-      layerCount={draft.layerStack?.length ?? 2}
-      layersDrawerOpen={layersDrawerOpen}
       inspectorOpen={inspectorOpen}
       draft={draft}
       customTemplates={customTemplates}
@@ -5887,10 +5693,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         if (tool === 'draw-panel') setDrawPanelAsOverlay(false);
         setActiveTool(tool);
       }}
-      onChangeForegroundColor={setBrushColor}
-      onToggleLayersDrawer={() => setLayersDrawerOpen(open => !open)}
       onOpenInspector={() => setInspectorOpen(open => !open)}
-      onSelectPaperPreset={handleSelectPaperPreset}
       onApplyTemplate={(tplId, scope) => void handleApplyTemplate(tplId, scope)}
       onSaveCustomTemplate={handleSaveCustomTemplate}
       onApplyCustomTemplate={(tplId, scope) => void handleApplyCustomTemplate(tplId, scope)}
@@ -6026,7 +5829,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             comparingOriginalAiImage={comparingOriginalAiImage}
             activeTool={activeTool}
             drawPanelAsOverlay={drawPanelAsOverlay}
-            sliceMode={sliceMode}
             constrainToMargins={comicPrefs.constrainToMargins}
             showMarginGuides={comicPrefs.showMarginGuides}
             linkedGutterResize={comicPrefs.linkedGutterResize}
@@ -6048,7 +5850,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
               if (tool === 'draw-panel') setDrawPanelAsOverlay(false);
               setActiveTool(tool);
             }}
-            onToggleLayersDrawer={() => setLayersDrawerOpen(open => !open)}
             onSelect={handleSelectWithTab}
             onZoomChange={handleManualZoomChange}
             onZoomFit={handleZoomFit}
@@ -6144,16 +5945,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             onUpdateImageLayer={handleUpdateImageLayer}
           />
 
-          {isMobileViewport ? (
-            /* 手机端：底部悬浮工具坞（选项条在工具条上方），缩放条隐藏 */
-            <div className="pointer-events-none absolute inset-x-3 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-20 flex flex-col items-center gap-2">
-              {toolOptionsBarNode}
+          {isMobileViewport && (
+            /* 手机端：底部悬浮工具坞，只放轻量工具条，缩放条隐藏 */
+            <div className="pointer-events-none absolute inset-x-3 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-20 flex justify-center">
               {toolRailNode}
-            </div>
-          ) : (
-            /* 桌面端：工具条已并入顶栏，子选项条在画布顶部悬浮 */
-            <div className="pointer-events-none absolute inset-x-3 top-3 z-20 flex justify-center">
-              {toolOptionsBarNode}
             </div>
           )}
 
@@ -6165,39 +5960,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
               onZoomFit={handleZoomFit}
             />
           </div>
-
-          {/* 低频「图层与叠加图片」按需浮层：不再占用右侧主标签 */}
-          {layersDrawerOpen && (
-            <div className="appearance-panel absolute top-3 right-3 bottom-16 z-30 flex w-72 max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-2xl border border-gray-200/90 bg-white/95 shadow-2xl backdrop-blur-md dark:border-gray-700/90 dark:bg-gray-900/95">
-              <div className="flex flex-none items-center justify-between border-b border-gray-200/80 px-3 py-2 dark:border-gray-800/80">
-                <span className="text-xs font-bold text-gray-800 dark:text-gray-100">{t('图层与叠加图片')}</span>
-                <CloseButton
-                  size="sm"
-                  label="关闭图层浮层"
-                  onClick={() => setLayersDrawerOpen(false)}
-                  className="h-7 w-7 border-transparent bg-transparent dark:border-transparent dark:bg-transparent"
-                />
-              </div>
-              <div className="min-h-0 flex-1 overflow-hidden">
-                <ComicLayersPanel
-                  draft={draft}
-                  selection={selection}
-                  collapsed={false}
-                  dockMode="tab"
-                  onToggleCollapsed={() => setLayersDrawerOpen(false)}
-                  onSelectLayer={handleSelectLayer}
-                  onUpdateLayerNode={handleUpdateLayerNode}
-                  onReorderLayer={handleReorderLayer}
-                  onCreateDrawingLayer={handleCreateDrawingLayer}
-                  onImportImageLayer={files => void handleImportImageLayer(files)}
-                  onCreateGroupLayer={handleCreateGroupLayer}
-                  onDuplicateLayer={handleDuplicateLayer}
-                  onMergeLayerDown={handleMergeLayerDown}
-                  onDeleteLayer={handleDeleteLayer}
-                />
-              </div>
-            </div>
-          )}
         </div>
 
         {inspectorOpen && (() => {
@@ -6316,6 +6078,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                   })}
                   onUpdateImageLayer={handleUpdateImageLayer}
                   onDeleteImageLayer={handleDeleteImageLayer}
+                  onMoveOverlayLayer={handleMoveOverlayLayer}
                   onConvertSingleAnchorBubbleToVector={handleConvertSingleAnchorBubbleToVector}
                   customAssets={customAssets}
                   onUploadCustomAssets={(files, kind, opts) => void handleUploadCustomAssets(files, kind, opts)}

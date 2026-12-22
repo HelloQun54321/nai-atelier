@@ -1,4 +1,9 @@
 ## 2026-12-22
+- v1.289.107 极简化漫画新建弹窗、顶栏画布工具条与切格交互，取消独立浮动图层抽屉并在「嵌字」补齐极简上下层移动（`components/comic/ComicBookSpecModal.tsx`、`ComicToolRail.tsx`、`ComicCanvas.tsx`、`ComicInspectorLayersTab.tsx`、`ComicInspector.tsx`、`ComicStudio.tsx`、`tests/components/ComicBookSpecModal.test.tsx`、`tests/components/ComicStudio.test.tsx`，并移除已废弃的 `ComicToolOptionsBar.tsx` 与 `ComicLayersPanel.tsx`）：
+  - **新建漫画作品弹窗瘦身**：仅保留「作品名称」与「纸张画幅（4 档预设 + 宽高）」，移除新建态的创作模式、色彩模式、初始画风与默认版式小字摘要（建书后在右侧「画风」页随时调节并由后续新增页继承），「作品规格」编辑态保持完整。
+  - **顶栏收敛为 6 颗核心工具且零浮动条**：只保留「选择 / 模板 / 加格 / 切格 / 气泡 / 文字」，移除 `...` 二级菜单、画笔/橡皮/前景色/抓手/缩放/移图/贴纸顶栏入口、所有画布顶部浮动选项条与模板底部的跨页切换按钮（保留画布空格/中键平移、滚轮与右下缩放胶囊、画格悬浮条移图与 `Alt+拖`）。
+  - **切格回归纯划线与边角辅助**：移除正交/斜切切换、横2/竖2/横3 等分预设与格间距滑块，改为自由划线 + 端点自动吸格边/角点 + 偏离水平/垂直 5° 内自动轻吸附（`Shift` 强锁 15°、`Alt` 临时关闭轻吸附）。
+  - **取消右上浮动图层抽屉，嵌字列表补齐上下层移动**：右侧第三页继续叫「嵌字」，保留「气泡 / 文字 / 贴纸 / 图片」添加入口与属性编辑，将底部「页面嵌字与叠图」列表升级为按真实 `layerStack` 前后顺序展示并提供每行「上移一层 / 下移一层」（支持撤销）与删除，保持老作品手绘/图层数据导出兼容。
 - v1.289.106 精简漫画顶栏左上角作品/页面入口并移除多余页标题控件（`components/comic/ComicToolbar.tsx`、`ComicStudio.tsx`、`tests/components/ComicStudio.test.tsx`）：顶栏左上角按钮收齐为 `h-9`，改为「亮色半粗体作品名 + 轻胶囊页码徽章 `n/total` + 下拉箭头」，移除冗余的 `BookOpen` 图标、`/ 第 N 页` 双斜杠与主次倒置样式；同步清理「页面与作品」弹层内的漫画页标题输入框及缩略图下的页标题文字，仅保留清晰两位页码（与左侧页条一致）。
 - v1.289.105 修复本地网关启动时 `st-chatu8` / `st-baibai` 桥接历史同步误报「需要局域网访问密码」的回归（`scripts/media-gateway.mjs`、`tests/integration/media-gateway.test.mjs`）：为本进程构造的 `internalWorkerRequest` 增加模块私有 `Symbol` 标识与显式回环 `Host: localhost:3000`（并修复 `readNaiGatewayUrl` 内部展开覆盖请求头），在严格保持 PR #49 对外部缺失/非回环 `Host` 拦截（仍回退 `invalid.local`）的前提下恢复内部桥接直连本地 Worker 放行，并补齐端到端回归测试。
 - v1.289.104 校准漫画顶栏画布工具条与漫画页共轴居中，并将「创作模式」收归「画风 → 生图规格」（`components/comic/ComicToolbar.tsx`、`ComicInspector.tsx`、`ComicInspectorStyleTab.tsx`、`ComicInspectorShared.tsx`、`ComicStudio.tsx`、`tests/components/ComicStudio.test.tsx`、`tests/components/ComicInspectorStyleTab.test.tsx`）：

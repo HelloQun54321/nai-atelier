@@ -114,6 +114,7 @@ interface ComicInspectorProps {
   onQuickAddSticker?: () => void;
   onUpdateImageLayer: (id: string, updater: (item: ComicImageLayerItem) => ComicImageLayerItem, commit?: boolean) => void;
   onDeleteImageLayer: (id: string) => void;
+  onMoveOverlayLayer?: (kind: 'bubble' | 'text' | 'sticker' | 'image', id: string, direction: 'up' | 'down') => void;
   onConvertSingleAnchorBubbleToVector: (target: { kind: 'ai-anchor'; anchorId: string } | { kind: 'panel-anchor'; panelId: string; anchorId: string }) => void;
   customAssets?: ComicCustomAsset[];
   onUploadCustomAssets?: (files: File[], kind: ComicCustomAssetKind, options?: { insertToCanvas?: boolean; applyToSelectedBubble?: boolean }) => void;
@@ -206,6 +207,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   onQuickAddSticker,
   onUpdateImageLayer,
   onDeleteImageLayer,
+  onMoveOverlayLayer,
   onConvertSingleAnchorBubbleToVector,
   customAssets = [],
   onUploadCustomAssets,
@@ -504,6 +506,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             onQuickAddSticker={onQuickAddSticker}
             onUpdateImageLayer={onUpdateImageLayer}
             onDeleteImageLayer={onDeleteImageLayer}
+            onMoveOverlayLayer={onMoveOverlayLayer}
             onUploadCustomAssets={onUploadCustomAssets}
             onInsertCustomAsset={onInsertCustomAsset}
             onRenameCustomAsset={onRenameCustomAsset}

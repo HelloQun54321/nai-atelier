@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildDefaultComicBookSpec } from '../../services/comic/comicBookshelf';
 import type { ComicBookSpec } from '../../services/comic/comicTypes';
+import type { PromptChain } from '../../types';
 import { ComicBookSpecModal } from '../../components/comic/ComicBookSpecModal';
 
 const renderModal = (
@@ -31,15 +32,28 @@ afterEach(() => {
 });
 
 describe('ComicBookSpecModal', () => {
-  it('keeps create mode minimal without sliders or layout details disclosure and shows a one-line layout summary', () => {
-    renderModal();
+  it('keeps create mode minimal with only title, paper presets and dimensions', () => {
+    renderModal({
+      chains: [{ id: 'chain-1', name: '测试画风' } as unknown as PromptChain],
+    });
     const dialog = screen.getByRole('dialog', { name: '新建漫画作品' });
 
+    expect(within(dialog).getByLabelText('作品名称')).toBeTruthy();
+    expect(within(dialog).getByText('纸张画幅')).toBeTruthy();
+    expect(within(dialog).getByLabelText('自定义画幅宽度')).toBeTruthy();
+    expect(within(dialog).getByLabelText('自定义画幅高度')).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: '取消' })).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: '创建作品' })).toBeTruthy();
+
+    expect(within(dialog).queryByText('创作模式')).toBeNull();
+    expect(within(dialog).queryByText('色彩模式')).toBeNull();
+    expect(within(dialog).queryByText('初始画风')).toBeNull();
+    expect(within(dialog).queryByText(/右→左 · 竖排 · 边距/)).toBeNull();
+    expect(within(dialog).queryByText(/边距 \d+% · 格距/)).toBeNull();
     expect(within(dialog).queryAllByRole('slider')).toHaveLength(0);
     expect(within(dialog).queryByText('原稿版式细节')).toBeNull();
     expect(within(dialog).queryByText('对白与气泡策略')).toBeNull();
     expect(within(dialog).queryByText('页面底色')).toBeNull();
-    expect(within(dialog).getByText('右→左 · 竖排 · 边距 4% · 格距 14px')).toBeTruthy();
   });
 
   it('applies paper preset layout defaults when switching presets and submits them on create', () => {
@@ -49,12 +63,10 @@ describe('ComicBookSpecModal', () => {
     fireEvent.change(within(dialog).getByLabelText('作品名称'), { target: { value: '雨夜便利店' } });
     fireEvent.click(within(dialog).getByRole('button', { name: /竖条漫/ }));
 
-    expect(within(dialog).getByText('左→右 · 横排 · 边距 3% · 格距 12×22px')).toBeTruthy();
     expect((within(dialog).getByLabelText('自定义画幅宽度') as HTMLInputElement).value).toBe('832');
     expect((within(dialog).getByLabelText('自定义画幅高度') as HTMLInputElement).value).toBe('2048');
 
     fireEvent.click(within(dialog).getByRole('button', { name: /方形画幅/ }));
-    expect(within(dialog).getByText('左→右 · 横排 · 边距 4% · 格距 14px')).toBeTruthy();
     expect((within(dialog).getByLabelText('自定义画幅宽度') as HTMLInputElement).value).toBe('1024');
     expect((within(dialog).getByLabelText('自定义画幅高度') as HTMLInputElement).value).toBe('1024');
 

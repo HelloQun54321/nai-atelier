@@ -14,7 +14,6 @@ import type {
 } from '../../services/comic/comicTypes';
 import { CloseButton, SegmentedControl, ToolbarButton } from '../DesignSystem';
 import { SETTINGS_INPUT_CLASS, SettingsDisclosure, SettingsSelect } from '../SettingsUI';
-import { StyleChainPickerField } from '../StyleChainPickerDialog';
 import { isTopmostModal, useModalA11y } from '../useModalA11y';
 import { COMIC_FIELD_LABEL_CLASS } from './ComicInspectorShared';
 
@@ -45,7 +44,6 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
   mode,
   initialTitle,
   initialSpec,
-  chains,
   onClose,
   onConfirm,
 }) => {
@@ -168,19 +166,6 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
     updateSpec({ [field]: next, paperPresetId: 'custom' } as Partial<ComicBookSpec>);
   };
 
-  const handleSelectChain = (chain: PromptChain) => {
-    updateSpec({
-      styleChainId: chain.id,
-      globalBasePrompt: chain.basePrompt,
-      globalNegativePrompt: chain.negativePrompt,
-    });
-  };
-
-  const clearChain = () => {
-    updateSpec({ styleChainId: undefined, globalBasePrompt: undefined, globalNegativePrompt: undefined });
-  };
-
-  const selectedChain = chains?.find(chain => chain.id === spec.styleChainId) ?? null;
   const isWhiteBackground = spec.backgroundColor.toLowerCase() !== '#0f172a';
   const marginSummary = t('边距 {0}%', [marginXPct]);
   const gutterSummary = spec.gutterLinked
@@ -288,6 +273,7 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
             </div>
           </div>
 
+          {mode === 'edit' && (
           <div className="grid grid-cols-2 gap-3">
             <div className="min-w-0 space-y-1">
               <span className={`block ${COMIC_FIELD_LABEL_CLASS}`}>{t('创作模式')}</span>
@@ -336,22 +322,6 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
               />
             </div>
           </div>
-
-          {mode === 'create' && chains && chains.length > 0 && (
-            <div className="space-y-1">
-              <span className={`block ${COMIC_FIELD_LABEL_CLASS}`}>{t('初始画风')}</span>
-              <StyleChainPickerField
-                selectedChain={selectedChain}
-                chains={chains}
-                zIndex={1700}
-                onSelect={handleSelectChain}
-                onClear={clearChain}
-              />
-            </div>
-          )}
-
-          {mode === 'create' && (
-            <p className="text-micro text-gray-500 dark:text-gray-400">{layoutSummary}</p>
           )}
 
           {mode === 'edit' && (

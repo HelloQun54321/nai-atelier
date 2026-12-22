@@ -352,7 +352,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByRole('button', { name: '切换到第 4 格' })).toBeTruthy();
   });
 
-  it('supports style tab searchable chain picker, monochrome protection, floating more tools menu, and on-demand layers drawer', () => {
+  it('supports style tab searchable chain picker, monochrome protection, and core-only shortcuts', () => {
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
     const { notify } = renderStudio();
 
@@ -373,29 +373,27 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(screen.getByRole('button', { name: '全彩漫画' }));
     expect(document.querySelector('[data-halftone-overlay="panel"]')).toBeNull();
 
-    // 从顶栏工具胶囊的「··· 更多画布工具」里打开画笔，顶部工具选项条实时显示粗细且不切换右侧标签
-    fireEvent.click(screen.getByRole('button', { name: '更多画布工具' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: '画笔' }));
-    expect(screen.getAllByLabelText('粗细').length).toBeGreaterThan(0);
+    // 顶栏工具条只保留核心工具：不再有「更多画布工具」与工具选项浮动条
+    expect(screen.queryByRole('button', { name: '更多画布工具' })).toBeNull();
+    expect(screen.queryByRole('toolbar', { name: '工具选项' })).toBeNull();
     expect(screen.getByRole('tab', { name: /^画风/ }).getAttribute('aria-selected')).toBe('true');
 
-    // 单键快捷键依然支持抓手平移与格内移图工具，并在画布光标态体现当前工具
+    // 保留核心单键（V/R/C/M/B/T）；已移除的抓手/缩放/画笔/橡皮/贴纸单键不再切换工具
     const stage = screen.getByRole('application', { name: '漫画分镜画布' });
-    fireEvent.keyDown(window, { key: 'h' });
-    expect(stage.className).toContain('cursor-grab');
+    for (const key of ['h', 'z', 'p', 'e', 's']) {
+      fireEvent.keyDown(window, { key });
+      expect(stage.className).toContain('cursor-default');
+    }
     fireEvent.keyDown(window, { key: 'm' });
     expect(stage.className).toContain('cursor-move');
+    fireEvent.keyDown(window, { key: 'v' });
+    expect(stage.className).toContain('cursor-default');
 
-    // 切到步骤 3「气泡嵌字」；并通过底部「··· -> 图层与叠图」按需呼出图层浮层（不再占用主标签）
+    // 切到步骤 3「嵌字」，右上不再出现浮动图层抽屉
     fireEvent.click(screen.getByRole('tab', { name: /^嵌字/ }));
     expect(screen.getByRole('tab', { name: /^嵌字/ }).getAttribute('aria-selected')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: '更多画布工具' }));
-    fireEvent.click(screen.getByRole('button', { name: /图层与叠图/ }));
-    expect(screen.getByRole('region', { name: 'PS 图层面板' })).toBeTruthy();
-    expect(screen.getAllByText('分镜画格底图').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText('手绘图层 1').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByRole('combobox', { name: '图层混合模式' })).toBeTruthy();
-    expect(screen.getByRole('slider', { name: '图层不透明度' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'PS 图层面板' })).toBeNull();
+    expect(screen.queryByText('图层与叠加图片')).toBeNull();
   });
 
   it('supports Phase 2 AI whole-page storyboard orchestration, collapsible advanced lock controls, and bubble-to-vector conversion', async () => {
@@ -486,10 +484,10 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     // 新建一部作品（通过新建漫画作品规格弹窗）并新增第二页
     fireEvent.click(screen.getByRole('button', { name: /新建作品/ }));
     const createDialog = screen.getByRole('dialog', { name: '新建漫画作品' });
-    // 新建作品弹窗保持极简：不渲染版式滑块与折叠区，只保留一行版式摘要
+    // 新建作品弹窗保持极简：不渲染版式滑块、折叠区与版式摘要
     expect(within(createDialog).queryAllByRole('slider')).toHaveLength(0);
     expect(within(createDialog).queryByText('原稿版式细节')).toBeNull();
-    expect(within(createDialog).getByText('右→左 · 竖排 · 边距 4% · 格距 14px')).toBeTruthy();
+    expect(within(createDialog).queryByText(/右→左 · 竖排 · 边距/)).toBeNull();
     fireEvent.change(within(createDialog).getByRole('textbox', { name: '作品名称' }), { target: { value: '第 1 话 雨夜车站' } });
     fireEvent.click(within(createDialog).getByRole('button', { name: '创建作品' }));
     expect(screen.getAllByText('第 1 话 雨夜车站').length).toBeGreaterThan(0);
@@ -619,7 +617,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getAllByRole('button', { name: '速度线' }).length).toBeGreaterThanOrEqual(2);
   });
 
-  it('renders live WYSIWYG bubble anchor with floating toolbar and supports on-demand layers drawer operations', () => {
+  it('renders live WYSIWYG bubble anchor with floating toolbar and keeps canvas free of floating options/drawer', () => {
     renderStudio();
 
     // 先在画风「生图规格」开启「空白气泡直出 + 后期嵌字」，再切到步骤 2「分镜生图」验证手动模式气泡点所见即所得交互
@@ -651,26 +649,10 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(screen.getByRole('button', { name: '转为正式矢量气泡' }));
     expect(screen.getByText('当前对白气泡')).toBeTruthy();
 
-    // 通过顶栏工具胶囊「··· -> 图层与叠图」按需打开图层浮层，完整保留混合模式、不透明度、新建/删除图层能力
-    fireEvent.click(screen.getByRole('button', { name: '更多画布工具' }));
-    fireEvent.click(screen.getByRole('button', { name: /图层与叠图/ }));
-
-    const blendSelect = screen.getByRole('combobox', { name: '图层混合模式' }) as HTMLSelectElement;
-    fireEvent.change(blendSelect, { target: { value: 'multiply' } });
-    expect(blendSelect.value).toBe('multiply');
-
-    const opacitySlider = screen.getByRole('slider', { name: '图层不透明度' }) as HTMLInputElement;
-    fireEvent.change(opacitySlider, { target: { value: '65' } });
-    expect(opacitySlider.value).toBe('65');
-
-    fireEvent.click(screen.getByRole('button', { name: '新建手绘图层' }));
-    expect(screen.getAllByText('手绘图层 2').length).toBeGreaterThanOrEqual(1);
-
-    fireEvent.click(screen.getByRole('button', { name: '新建图层组' }));
-    expect(screen.getAllByText('图层组 1').length).toBeGreaterThanOrEqual(1);
-
-    fireEvent.click(screen.getByRole('button', { name: '删除当前图层' }));
-    expect(screen.queryByText('图层组 1')).toBeNull();
+    // 画布不再渲染工具选项浮动条与右上浮动图层抽屉
+    expect(screen.queryByRole('toolbar', { name: '工具选项' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '更多画布工具' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'PS 图层面板' })).toBeNull();
   });
 
   it('flags mixed-in character tags in imported style chains inside the built-in prompt delete mode without extra banners', () => {
@@ -1244,7 +1226,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.queryByRole('button', { name: '随机 Seed' })).toBeNull();
   });
 
-  it('exposes canvas & layout settings popover, book-spec modal (margins, split gutters, RTL/LTR), export popover, and smart orthogonal/equal-divide slice bar', () => {
+  it('exposes canvas & layout settings popover, book-spec modal (margins, split gutters, RTL/LTR), export popover, and freehand slice without an options bar', () => {
     renderStudio();
 
     // 顶栏「导出」弹层包含倍率、格式与导出当前页 / 整话 ZIP
@@ -1286,7 +1268,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(within(specDialog).getByRole('button', { name: '保存规格' }));
     expect(screen.queryByRole('dialog', { name: '作品规格设置' })).toBeNull();
 
-    // 进入分镜步选中第 1 格：普通矩形默认隐藏旋转把手，切格选项条默认正交直切并支持一键「横2」等分
+    // 进入分镜步选中第 1 格：普通矩形默认隐藏旋转把手，单格样式收进当前格 ⋮ 菜单
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
     fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
     expect(screen.queryByRole('button', { name: '旋转分镜格' })).toBeNull();
@@ -1296,15 +1278,17 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByRole('button', { name: '拖动第 3 条边调大小' }).className).toContain('cursor-ns-resize');
     expect(screen.getByRole('button', { name: '拖动第 4 条边调大小' }).className).toContain('cursor-ew-resize');
 
-    fireEvent.click(screen.getByRole('button', { name: '切分画格' }));
-    expect(screen.getByRole('button', { name: '正交直切' }).getAttribute('aria-pressed')).toBe('true');
-    // 经典 4 格对第 1 格点「横2」等分后变成 5 格；同时验证单格样式已收进当前格 ⋮ 菜单
     fireEvent.click(screen.getByRole('button', { name: '分镜格更多操作' }));
     expect(screen.getByRole('slider', { name: '画格边框粗细' })).toBeTruthy();
     expect(screen.getByRole('slider', { name: '画格旋转角度' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '分镜格更多操作' }));
-    fireEvent.click(screen.getByRole('button', { name: '横2' }));
-    expect(screen.getByRole('button', { name: '切换到第 5 格' })).toBeTruthy();
+
+    // 切格回归自由划线：不再渲染正交/自由切换与「横2」等分选项条
+    fireEvent.click(screen.getByRole('button', { name: '切分画格' }));
+    expect(screen.getByRole('button', { name: '切分画格' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByRole('button', { name: '正交直切' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '横2' })).toBeNull();
+    expect(screen.queryByRole('toolbar', { name: '工具选项' })).toBeNull();
   });
 
   it('syncs live margin, gutter, and reading direction from the layout popover to the active page and book spec', () => {
@@ -1395,10 +1379,22 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     const rail = screen.getByRole('toolbar', { name: '漫画画布工具' });
     expect(header.contains(rail)).toBe(true);
     expect(screen.getAllByRole('toolbar', { name: '漫画画布工具' })).toHaveLength(1);
-    for (const label of ['选择与移动', '分镜模板', '添加分镜格', '切分画格', '添加气泡', '添加文字', '更多画布工具']) {
+    // 顶栏工具条只有 6 颗核心工具
+    expect(within(rail).getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual([
+      '选择与移动',
+      '分镜模板',
+      '添加分镜格',
+      '切分画格',
+      '添加气泡',
+      '添加文字',
+    ]);
+    for (const label of ['选择与移动', '分镜模板', '添加分镜格', '切分画格', '添加气泡', '添加文字']) {
       expect(within(header).getAllByRole('button', { name: label })).toHaveLength(1);
       expect(screen.getAllByRole('button', { name: label })).toHaveLength(1);
     }
+    expect(screen.queryByRole('button', { name: '更多画布工具' })).toBeNull();
+    expect(screen.queryByRole('toolbar', { name: '工具选项' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'PS 图层面板' })).toBeNull();
 
     const modeGroup = screen.getByRole('group', { name: '创作模式' });
     expect(within(modeGroup).getByRole('button', { name: '逐格' })).toBeTruthy();
@@ -1420,12 +1416,57 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
       const rail = screen.getByRole('toolbar', { name: '漫画画布工具' });
       expect(header.contains(rail)).toBe(false);
       expect(screen.getAllByRole('toolbar', { name: '漫画画布工具' })).toHaveLength(1);
-      expect(within(rail).getByRole('button', { name: '更多画布工具' })).toBeTruthy();
+      expect(within(rail).queryByRole('button', { name: '更多画布工具' })).toBeNull();
       expect(within(rail).getByRole('button', { name: '编辑' })).toBeTruthy();
-      expect(within(rail).getByRole('button', { name: '选择与移动' })).toBeTruthy();
+      for (const label of ['选择与移动', '分镜模板', '添加分镜格', '切分画格', '添加气泡', '添加文字']) {
+        expect(within(rail).getByRole('button', { name: label })).toBeTruthy();
+      }
+      expect(within(rail).getAllByRole('button')).toHaveLength(7);
+      expect(screen.queryByRole('toolbar', { name: '工具选项' })).toBeNull();
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalInnerWidth });
     }
+  });
+
+  it('keeps the third inspector tab named 嵌字 and reorders overlay layers with undo history', async () => {
+    vi.spyOn(comicBookshelfService, 'saveBook').mockImplementation(async book => ({ ok: true, book, syncedToServer: true }));
+    renderStudio();
+    const layersTab = screen.getByRole('tab', { name: /^嵌字/ });
+    expect(layersTab.textContent).toBe('嵌字');
+    fireEvent.click(layersTab);
+    expect(layersTab.getAttribute('aria-selected')).toBe('true');
+
+    const inspectorAside = screen.getByRole('tablist', { name: '漫画创作步骤' }).closest('aside') as HTMLElement;
+    for (const label of ['添加气泡', '添加文字', '添加贴纸', '添加图片']) {
+      expect(within(inspectorAside).getByRole('button', { name: label })).toBeTruthy();
+    }
+
+    // 依次添加文字与气泡：列表按真实 z-order（顶层在上）排列
+    fireEvent.click(within(inspectorAside).getByRole('button', { name: '添加文字' }));
+    fireEvent.click(within(inspectorAside).getByRole('button', { name: '添加气泡' }));
+    const rows = () => Array.from(inspectorAside.querySelectorAll<HTMLElement>('[data-overlay-kind]'));
+    const readOverlayOrder = () => rows().map(row => row.dataset.overlayKind);
+    const readStackOrder = () => readLocalBookshelfCache()
+      .flatMap(book => book.pages)
+      .map(page => (page.layerStack || [])
+        .filter(node => node.kind === 'bubble' || node.kind === 'text')
+        .map(node => node.kind))
+      .find(order => order.length === 2);
+    expect(readOverlayOrder()).toEqual(['bubble', 'text']);
+
+    // 顶层行不可上移、底层行不可下移
+    expect((within(rows()[0]).getByRole('button', { name: '上移一层' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(rows()[1]).getByRole('button', { name: '下移一层' }) as HTMLButtonElement).disabled).toBe(true);
+
+    // 底层气泡上移一层：与相邻文字节点交换真实 layerStack 顺序并写入撤销历史
+    fireEvent.click(within(rows()[1]).getByRole('button', { name: '上移一层' }));
+    expect(readOverlayOrder()).toEqual(['text', 'bubble']);
+    await waitFor(() => expect(readStackOrder()).toEqual(['bubble', 'text']));
+
+    // 撤销恢复原始前后遮挡顺序
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '撤销' }));
+    expect(readOverlayOrder()).toEqual(['bubble', 'text']);
+    await waitFor(() => expect(readStackOrder()).toEqual(['text', 'bubble']));
   });
 
   it('places the creation mode inside the style generation spec and keeps the style tab after switching mode', () => {
