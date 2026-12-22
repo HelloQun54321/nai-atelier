@@ -68,14 +68,15 @@ export const applyComicPageGutterTheme = (
   aiPage: { ...draft.aiPage, gutterStyle: style },
 });
 
-/** 底部生成栏只读状态回显：`V5 High · 全彩`。 */
+/** 底部生成栏只读状态回显：`逐格 · V5 High · 全彩` / `AI 整页 · V5 High · 全彩`。 */
 export const comicStatusSummaryLabel = (draft: ComicPageDraft): string => {
+  const mode = draft.creationMode === 'ai-page' ? t('AI 整页') : t('逐格');
   const model = draft.v5Model === 'nai-diffusion-5-full-medium'
     ? 'V5 Medium'
     : draft.v5Model === 'nai-diffusion-5-curated'
       ? 'V5 Curated'
       : 'V5 High';
-  return `${model} · ${draft.colorMode === 'monochrome' ? t('黑白') : t('全彩')}`;
+  return `${mode} · ${model} · ${draft.colorMode === 'monochrome' ? t('黑白') : t('全彩')}`;
 };
 
 export const COMIC_FIELD_LABEL_CLASS = 'text-meta font-semibold text-gray-500 dark:text-gray-400';
@@ -245,7 +246,7 @@ export interface ComicGenerateBarProps {
   onStop?: () => void;
   /** 仅在扣费或超出免费规格时显示的警告行文字 */
   warningText?: string;
-  /** 极轻的只读状态回显（如 `V5 High · 全彩`），点击跳回画风设置 */
+  /** 极轻的只读状态回显（如 `逐格 · V5 High · 全彩`），点击跳回画风设置 */
   statusSummary?: string;
   onClickStatusSummary?: () => void;
   className?: string;

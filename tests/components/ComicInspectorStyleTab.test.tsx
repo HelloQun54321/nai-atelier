@@ -98,6 +98,32 @@ describe('漫画画风页签', () => {
     expect(onAdvancedOpenChange).toHaveBeenCalledWith(true);
   });
 
+  it('在生图规格顶部渲染创作模式直切并回调 onChangeMode', () => {
+    const onChangeMode = vi.fn();
+    render(
+      <ComicInspectorStyleTab
+        {...styleTabProps}
+        draft={{ ...baseDraft, creationMode: 'manual' }}
+        onChangeMode={onChangeMode}
+        positiveWarningTags={new Map()}
+        positiveWarningCount={0}
+        positiveOpen={false}
+        onPositiveOpenChange={vi.fn()}
+        negativeOpen={false}
+        onNegativeOpenChange={vi.fn()}
+        advancedOpen={false}
+        onAdvancedOpenChange={vi.fn()}
+      />,
+    );
+    const specSection = screen.getByText('生图规格').closest('section') as HTMLElement;
+    const modeGroup = within(specSection).getByRole('group', { name: '创作模式' });
+    const modelGroup = within(specSection).getByRole('group', { name: 'V5 模型档位' });
+    expect(modeGroup.compareDocumentPosition(modelGroup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(modeGroup).getByRole('button', { name: '逐格' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(within(modeGroup).getByRole('button', { name: 'AI 整页' }));
+    expect(onChangeMode).toHaveBeenCalledWith('ai-page');
+  });
+
   it('精准参考未选图时不渲染冗余小标题并保持紧凑单行入口', () => {
     render(<ComicReferenceField draft={baseDraft} onUpdateDraft={vi.fn()} />);
     expect(screen.queryByText('参考选择')).toBeNull();

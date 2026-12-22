@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   ChevronDown,
@@ -65,6 +65,8 @@ interface ComicToolbarProps {
   bookSpec?: ComicBookSpec;
   onLiveBookLayoutChange?: (patch: Partial<ComicBookSpec>, options?: { commit?: boolean; reorderNow?: boolean }) => void;
   centerSlot?: React.ReactNode;
+  /** 漫画画布容器 ref，用于将顶栏中区工具条与画布中心轴对齐。 */
+  canvasAnchorRef?: React.RefObject<HTMLElement | null>;
   onUpdateDraft?: (updater: (current: ComicPageDraft) => ComicPageDraft, commit?: boolean) => void;
 }
 
@@ -99,6 +101,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
   bookSpec,
   onLiveBookLayoutChange,
   centerSlot,
+  canvasAnchorRef,
   onUpdateDraft,
 }) => {
   useLanguage();
@@ -108,6 +111,50 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
   const breadcrumbBtnRef = useRef<HTMLButtonElement>(null);
   const exportBtnRef = useRef<HTMLSpanElement>(null);
   const assistBtnRef = useRef<HTMLSpanElement>(null);
+  const centerTrackRef = useRef<HTMLDivElement>(null);
+  const centerInnerRef = useRef<HTMLDivElement>(null);
+  const hasCenterSlot = Boolean(centerSlot);
+
+  // 将顶栏中区工具条按画布容器中心轴平移，并夹紧在可用中段轨道内防止与左右区重叠。
+  useLayoutEffect(() => {
+    const track = centerTrackRef.current;
+    const inner = centerInnerRef.current;
+    if (!track || !inner) return;
+
+    let observer: ResizeObserver | null = null;
+    let observedCanvas: HTMLElement | null = null;
+    const update = () => {
+      const canvas = canvasAnchorRef?.current ?? null;
+      if (observer && canvas && canvas !== observedCanvas) {
+        observer.observe(canvas);
+        observedCanvas = canvas;
+      }
+      const trackRect = track.getBoundingClientRect();
+      const innerRect = inner.getBoundingClientRect();
+      const canvasRect = canvas?.getBoundingClientRect();
+      if (!canvas || !canvasRect || trackRect.width <= 0 || innerRect.width <= 0 || canvasRect.width <= 0) {
+        inner.style.transform = '';
+        return;
+      }
+      const trackCenter = trackRect.left + trackRect.width / 2;
+      const canvasCenter = canvasRect.left + canvasRect.width / 2;
+      const desiredShift = canvasCenter - trackCenter;
+      const maxShift = Math.max(0, (trackRect.width - innerRect.width) / 2 - 4);
+      const clampedShift = Math.round(Math.max(-maxShift, Math.min(maxShift, desiredShift)));
+      inner.style.transform = clampedShift === 0 ? '' : `translateX(${clampedShift}px)`;
+    };
+
+    observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
+    observer?.observe(track);
+    observer?.observe(inner);
+    update();
+    window.addEventListener('resize', update);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', update);
+    };
+  }, [canvasAnchorRef, hasCenterSlot, pageStripOpen, inspectorOpen]);
+
   const pages = book?.pages || [];
   const isDefaultTitle = isDefaultComicPageTitle(draft.title);
   const breadcrumbTitle = isDefaultTitle
@@ -159,8 +206,10 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
 
       {/* 中区：桌面端内嵌画布工具条（由父级按断点注入），弹性占用中段空间并与左右区互不重叠 */}
       {centerSlot && (
-        <div className="@container hidden min-w-0 flex-1 items-center justify-center px-1 md:flex">
-          {centerSlot}
+        <div ref={centerTrackRef} className="@container hidden min-w-0 flex-1 items-center justify-center px-1 md:flex">
+          <div ref={centerInnerRef} className="inline-flex max-w-full flex-none">
+            {centerSlot}
+          </div>
         </div>
       )}
 

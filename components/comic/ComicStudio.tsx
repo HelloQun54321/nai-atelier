@@ -4677,7 +4677,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
   const handleChangeCreationMode = useCallback((creationMode: ComicPageDraft['creationMode']) => {
     applyDraftChange(cur => ({ ...cur, creationMode }), true);
-    setInspectorTab('panel');
+    setInspectorTab(current => (current === 'style' ? current : 'panel'));
     setInpaintDraft(null);
     setSelection(null);
   }, [applyDraftChange]);
@@ -5934,6 +5934,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           bookSpec={activeBookSpec}
           onLiveBookLayoutChange={handleLiveBookLayoutChange}
           centerSlot={isMobileViewport ? null : toolRailNode}
+          canvasAnchorRef={canvasWrapRef}
           onUpdateDraft={applyDraftChange}
         />
 

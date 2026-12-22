@@ -326,20 +326,8 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
 
   return (
     <aside className="appearance-panel flex h-full w-full flex-col border-l border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900">
-      {/* 顶部控制区：创作模式直切（全断点）+ 步骤栏（规格 §1.2：画风 / 分镜 / 嵌字） */}
-      <div className="flex-none space-y-2 px-3 pt-2.5 pb-2">
-        <SegmentedControl<ComicCreationMode>
-          mode="buttons"
-          size="sm"
-          ariaLabel={t('创作模式')}
-          value={draft.creationMode}
-          onChange={onChangeMode}
-          className="w-full [&>button]:min-w-0 [&>button]:flex-1"
-          options={[
-            { value: 'manual', label: t('逐格') },
-            { value: 'ai-page', label: t('AI 整页'), title: t('AI 整页锚点一图成型（含自动双区拼合）') },
-          ]}
-        />
+      {/* 顶部步骤栏（规格 §1.2：画风 / 分镜 / 嵌字） */}
+      <div className="flex-none px-3 pt-3 pb-2">
         <SegmentedControl<ComicInspectorTab>
           mode="tabs"
           size="sm"
@@ -400,6 +388,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             onApplyStyleChain={onApplyStyleChain}
             onUpdateDraft={onUpdateDraft}
             onSelectTab={onSelectTab}
+            onChangeMode={onChangeMode}
             positiveWarningTags={positiveWarningTags}
             positiveWarningCount={positiveWarningCount}
             positiveOpen={stylePositiveOpen}

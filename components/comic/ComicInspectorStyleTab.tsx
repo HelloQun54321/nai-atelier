@@ -12,6 +12,7 @@ import { parsePromptTags } from '../../services/tagTranslations';
 import { COMIC_V5_MODELS } from '../../services/comic/comicPromptBuilder';
 import type {
   ComicColorMode,
+  ComicCreationMode,
   ComicDialogueMode,
   ComicPageDraft,
   ComicV5ModelId,
@@ -41,6 +42,7 @@ interface ComicInspectorStyleTabProps {
   onApplyStyleChain: (chain: PromptChain) => void;
   onUpdateDraft: (updater: (current: ComicPageDraft) => ComicPageDraft, commit?: boolean) => void;
   onSelectTab: (tab: ComicInspectorTab) => void;
+  onChangeMode?: (mode: ComicCreationMode) => void;
   /** 正面词防呆标红（角色/主体词 → 提示文案）。 */
   positiveWarningTags: ReadonlyMap<string, string>;
   /** 正面词防呆命中数量（用于标题栏警示徽章与自动展开保护）。 */
@@ -63,6 +65,7 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
   onApplyStyleChain,
   onUpdateDraft,
   onSelectTab,
+  onChangeMode,
   positiveWarningTags,
   positiveWarningCount,
   positiveOpen,
@@ -156,6 +159,22 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
 
         <ComicInspectorSection title={t('生图规格')}>
           <div className="space-y-2.5">
+            <div className="space-y-1">
+              <span className={`block ${COMIC_FIELD_LABEL_CLASS}`}>{t('创作模式')}</span>
+              <SegmentedControl<ComicCreationMode>
+                mode="buttons"
+                size="sm"
+                ariaLabel={t('创作模式')}
+                value={draft.creationMode}
+                onChange={mode => onChangeMode?.(mode)}
+                className="w-full [&>button]:min-w-0 [&>button]:flex-1"
+                options={[
+                  { value: 'manual', label: t('逐格') },
+                  { value: 'ai-page', label: t('AI 整页'), title: t('AI 整页锚点一图成型（含自动双区拼合）') },
+                ]}
+              />
+            </div>
+
             <div className="space-y-1">
               <span className={`block ${COMIC_FIELD_LABEL_CLASS}`}>{t('V5 模型档位')}</span>
               <SegmentedControl<ComicV5ModelId>

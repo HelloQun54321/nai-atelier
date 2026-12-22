@@ -1,4 +1,7 @@
 ## 2026-12-22
+- v1.289.104 校准漫画顶栏画布工具条与漫画页共轴居中，并将「创作模式」收归「画风 → 生图规格」（`components/comic/ComicToolbar.tsx`、`ComicInspector.tsx`、`ComicInspectorStyleTab.tsx`、`ComicInspectorShared.tsx`、`ComicStudio.tsx`、`tests/components/ComicStudio.test.tsx`、`tests/components/ComicInspectorStyleTab.test.tsx`）：
+  - **画布中轴共轴与防撞夹紧**：顶栏中区工具条改为按画布容器（`canvasWrapRef`）真实中心轴实时计算 `translateX` 对齐，随左页条开合、右栏开合与拖拽调宽即时跟手，并按左右剩余空隙夹紧，宽屏与漫画纸张严格共轴、窄桌面不压左右按钮。
+  - **消除右栏顶部双层胶囊**：移除右栏顶部的独立模式切换栏，恢复单层「画风 / 分镜 / 嵌字」步骤栏；将「创作模式（逐格 / AI 整页）」归入「画风 → 生图规格」首项，画风页内切换模式留在当前页签不再强跳「分镜」，并在底栏规格摘要同步回显模式（如 `逐格 · V5 High · 全彩`）。
 - v1.289.103 桌面端将漫画画布工具条并入顶栏中区、创作模式移至右侧栏顶部并释放画布底部高度（`components/comic/ComicToolRail.tsx`、`ComicToolOptionsBar.tsx`、`ComicToolbar.tsx`、`ComicInspector.tsx`、`ComicStudio.tsx`、`ComicCanvas.tsx`、`index.css`、`tests/components/ComicStudio.test.tsx`）：
   - **顶栏承载画布工具与向下弹层**：桌面端（`≥768px`）将「选择 / 模板 / 加格 / 切格 / 气泡 / 文字 / 更多」内嵌至顶栏弹性中区，容器宽度足够时显示图标与短字、窄桌面自动折为纯图标防重叠；`模板` 浮层、`更多` 菜单及气泡框形弹层在顶部模式统一切为向下展开。
   - **释放底部画布空间与选项条顶部内浮**：桌面端清空画布底部工具坞（仅保留右下角缩放胶囊），将画布内层底边距收窄为 `md:py-6`、自动缩放扣减由 `116px` 降至 `56px`；动态工具子选项条改为画布顶部悬浮不顶动布局。手机端（`<768px`）维持底部悬浮工具条与「编辑」抽屉入口并补齐底部安全区补偿。
