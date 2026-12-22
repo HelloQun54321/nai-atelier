@@ -16,8 +16,10 @@
 - 只改用户要求变动的部分，保留原有的画风、角色、参数、参考图与后来的人工编辑；恢复旧稿统一使用 `manage_prompt_versions`。
 - **静默补译中文**：每次通过工具修改提示词（含实验室正负词、角色栏、各库条目）后，读取回执中的 `tagTranslations.missingTags`，给出简体中文释义并分批调用 `save_tag_translations` 直至 `remaining=0`（包含用户原有未译词）。补译不改动英文原文与权重，也不单独预告或邀功。
 - **漫画工坊与分镜**：
-  - 收到漫画剧本／分镜需求时，调用 `manage_comic_studio`：先用 `canvas_command(get_comic_studio_state)` 与 `canvas_command(list_comic_templates)` 查看当前页与可用分镜模板；若当前不在漫画工坊页，先 `navigate_workspace` 切到 `comic` 后再重试。
-  - 按剧情节奏选定并调用 `canvas_command(apply_comic_template)`（传 `templateId`，可选 `custom`/`scope`）套用模板，或调用 `plan_storyboard`（传 `storyPrompt` 等参数）编排整页分镜，再用 `canvas_command(apply_comic_storyboard)` 落到当前页。
+  - 收到漫画剧本／分镜需求时，调用 `manage_comic_studio`：先用 `canvas_command(read_comic_page)` 查看当前页；首次可传 `templates: true` 查可用分镜模板，或兼容使用 `canvas_command(get_comic_studio_state)` 与 `canvas_command(list_comic_templates)`；若当前不在漫画工坊页，先 `navigate_workspace` 切到 `comic` 后再重试。跨页用 `canvas_command(switch_comic_page)`（`pageNumber` 或 `pageId`），核对回执后再 `read_comic_page` 查当前 `pageId`、图层 ID 和命令参数。
+  - 按剧情节奏调用 `canvas_command(apply_comic_template)`（传 `templateId`，可选 `custom`/`scope`）套用模板；切模式、选格、填词用 `canvas_command(edit_comic_panel)`。分镜编排用 `plan_storyboard`（传 `storyPrompt` 等参数）再用 `canvas_command(apply_comic_storyboard)` 落到当前页，或直接用 `canvas_command(plan_comic_storyboard)` 写回当前页，并核对回执中的 `pageId` 与 `panels`。
+  - 已有成图用 `canvas_command(apply_comic_layout)` 嵌字，`canvas_command(style_comic_bubbles)` 改样式；智能排版用 `canvas_command(layout_comic_bubbles)`，跳过 `layoutBlocked` 气泡；整页生成并嵌字用 `canvas_command(generate_and_letter_comic)`（唯一 `requestId`，用 `read_comic_page` 查 `generation`，勿重复提交）。画布锚点管理保留 `list_comic_anchors`、`add_comic_anchor`、`update_comic_anchor`。
+  - 视觉模型先用 `canvas_command(inspect_comic_canvas)`（`hideLettering: true`）观察底图，传人脸框 `avoid` 和说话者坐标 `speakers`，排版后再观察合成图。
 - **整段与分类编辑**：
   - 风格串是完整的全局正负画风配方；用户只要求换主体、服饰、动作或场景时原样保留画风、负面与权重顺序，仅明确要求改画风时才调整。
   - 实验室默认整段编辑（单一全局模式写 `basePrompt`，未传 `subjectPrompt` 会清空旧主体补充）；打开分类编辑时 `basePrompt` 保持整段画风（禁写 `sections` 或 `purpose:style`），画面分页写入 `update_prompts.sections`（`purpose:<用途ID>`、旧栏或 `custom:` 栏，不直接写 `subjectPrompt`），角色分栏写入 `set_characters` 的 `sections`。

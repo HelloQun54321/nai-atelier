@@ -21,6 +21,15 @@ const normalizeTagList = prompt => text(prompt)
   .map(part => part.replace(/^[+-]?\d+(?:\.\d+)?::|::$/g, '').replace(/[{}[\]]/g, '').trim())
   .filter(Boolean);
 
+// 漫画域只允许转发漫画命令，不能调用其他编辑器的写操作。
+export const COMIC_READ_COMMANDS = [
+  'get_comic_studio_state',
+  'list_comic_templates',
+  'list_comic_anchors',
+  'read_comic_page',
+  'switch_comic_page',
+  'inspect_comic_canvas',
+];
 const COMIC_CANVAS_COMMANDS = [
   'get_comic_studio_state',
   'list_comic_templates',
@@ -29,6 +38,15 @@ const COMIC_CANVAS_COMMANDS = [
   'apply_comic_storyboard',
   'add_comic_anchor',
   'update_comic_anchor',
+  'read_comic_page',
+  'switch_comic_page',
+  'plan_comic_storyboard',
+  'edit_comic_panel',
+  'apply_comic_layout',
+  'style_comic_bubbles',
+  'layout_comic_bubbles',
+  'generate_and_letter_comic',
+  'inspect_comic_canvas',
 ];
 
 const pickDefined = (source, keys) => {
@@ -61,6 +79,7 @@ export function createLibraryAgentTools(ctx) {
     contextData,
     emit,
     project,
+    modelInfo,
     readProject,
     readGateway,
     pending,
@@ -1111,7 +1130,7 @@ export function createLibraryAgentTools(ctx) {
     {
       name: 'manage_comic_studio',
       label: '管理漫画工坊',
-      description: '管理漫画书架、自定义素材、漫画字体、读取当前漫画页与分镜模板列表、直接套用分镜模板、AI 整页分镜编排（plan_storyboard）并应用到当前页、画布锚点管理与独立 AI 配置。',
+      description: '管理漫画书架、自定义素材、漫画字体、读取当前漫画页与分镜模板列表、直接套用分镜模板、AI 整页分镜编排（plan_storyboard）并应用到当前页、画布锚点管理、当前页分镜与排版嵌字指令及独立 AI 配置。plan_storyboard 只返回规划；当前漫画页操作用 canvas_command，command 指定命令，payload 传参数。先 read_comic_page 取得 pageId、图层 ID 和命令参数。视觉排版先 inspect_comic_canvas({hideLettering:true})，再 layout_comic_bubbles({pageId,ids,avoid,speakers})。',
       parameters: Type.Object({
         action: Type.Union([
           Type.Literal('list_books'), Type.Literal('get_book'), Type.Literal('create_book'), Type.Literal('update_book'), Type.Literal('delete_book'),
@@ -1126,7 +1145,7 @@ export function createLibraryAgentTools(ctx) {
           description: '附加参数对象（顶层同名可选字段会合并覆盖 payload）。plan_storyboard：{ storyPrompt（必填）, targetPanelCount（2..8）, width, height, colorMode（color|monochrome）, dialogueMode（clean-vector|empty-bubble|ai-text）, castCharacters（[{ name, prompt }]）, existingGuidePanels（[{ label, x, y, width, height, points? }]）, preserveExistingLayout（bool）}；apply_comic_template：{ templateId（必填）, custom（bool）, scope（full|top|bottom|left|right）}；apply_comic_storyboard：直接传 plan_storyboard 返回对象（含 title/layoutHint/guidePanels/anchors）；list_comic_templates：{ category }。',
         })),
         command: Type.Optional(Type.Union(COMIC_CANVAS_COMMANDS.map(cmd => Type.Literal(cmd)), {
-          description: 'canvas_command 命令名：只读 get_comic_studio_state（当前漫画页/分镜格/画布尺寸/模板数量）、list_comic_templates（内置与自定义分镜模板列表）、list_comic_anchors（当前页锚点列表）；写入 apply_comic_template（套用模板）、apply_comic_storyboard（应用 plan_storyboard 结果）、add_comic_anchor（新增锚点）、update_comic_anchor（更新锚点）。',
+          description: 'canvas_command 命令名：只读 get_comic_studio_state（当前漫画页/分镜格/画布尺寸/模板数量）、list_comic_templates（内置与自定义分镜模板列表）、list_comic_anchors（当前页锚点列表）、read_comic_page（当前页、图层与命令参数）、switch_comic_page（按 pageNumber/pageId 切页）、inspect_comic_canvas（漫画画布预览）；写入 apply_comic_template（套用模板）、apply_comic_storyboard（应用 plan_storyboard 结果）、plan_comic_storyboard（按漫画 AI 配置编排当前页）、edit_comic_panel（切模式/选格/填词）、add_comic_anchor（新增锚点）、update_comic_anchor（更新锚点）、apply_comic_layout（嵌字）、style_comic_bubbles（调整气泡样式）、layout_comic_bubbles（智能气泡排版）、generate_and_letter_comic（整页生成并嵌字）。',
         })),
         storyPrompt: Type.Optional(Type.String({ description: 'plan_storyboard：本页剧情大纲或分镜台本（与 payload.storyPrompt 等价）' })),
         targetPanelCount: Type.Optional(Type.Number({ minimum: 2, maximum: 8, description: 'plan_storyboard：目标分镜格数（2~8）' })),
@@ -1206,19 +1225,53 @@ export function createLibraryAgentTools(ctx) {
                 // 离线或测试环境无素材库接口时忽略
               }
             }
-            return { content: jsonText(await agent.planComicStoryboard(storyboardInput)) };
+            return { content: jsonText(await agent.planComicStoryboard(storyboardInput, project.signal)) };
           }
           case 'canvas_command': {
             const cmd = text(args.command).trim();
             if (!cmd) throw new Error(`canvas_command 必须提供 command（支持：${COMIC_CANVAS_COMMANDS.join(' / ')}）`);
-            if (!COMIC_CANVAS_COMMANDS.includes(cmd)) throw new Error(`不支持的漫画画布命令「${cmd}」，支持：${COMIC_CANVAS_COMMANDS.join(' / ')}`);
+            if (!COMIC_CANVAS_COMMANDS.includes(cmd)) throw new Error(`不支持的漫画命令「${cmd}」，支持：${COMIC_CANVAS_COMMANDS.join(' / ')}`);
+            if (cmd === 'inspect_comic_canvas' && !modelInfo?.imageInput) throw new Error('当前模型不支持图片输入，无法观察漫画画布');
             const commandPayload = {
               ...payload,
               ...pickDefined(args, ['templateId', 'custom', 'scope', 'category']),
             };
+            const input = cmd === 'plan_comic_storyboard'
+              ? { ...commandPayload, operationId: operationId([cmd, commandPayload]) }
+              : commandPayload;
             try {
-              const res = await runClientCommand(cmd, commandPayload);
-              return { content: jsonText(res?.result ?? res), details: res?.result ?? res };
+              const res = await runClientCommand(cmd, input);
+              const result = res?.result ?? res;
+              if (cmd === 'inspect_comic_canvas') {
+                if (typeof result?.canvas?.pageId !== 'string' || !result.canvas.pageId.trim()) throw new Error('未收到漫画画布页面回执，请重新读取漫画页');
+                const image = result?.image;
+                if (image?.mimeType !== 'image/jpeg' || typeof image.data !== 'string' || !image.data || image.data.length > 1_500_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(image.data)) {
+                  throw new Error('未能取得漫画画布的 JPEG 预览');
+                }
+                return { content: [
+                  ...jsonText({ label: result.label, canvas: result.canvas, modelHasSeenImage: true }),
+                  { type: 'image', mimeType: image.mimeType, data: image.data },
+                ] };
+              }
+              if (cmd === 'switch_comic_page' && (
+                !result?.pageId || !Number.isSafeInteger(result.pageNumber) || result.pageNumber < 1
+                || ['pageId', 'pageNumber', 'bookId'].some(key => commandPayload[key] !== undefined && commandPayload[key] !== result[key])
+              )) {
+                throw new Error('未收到目标漫画页的切换回执，请重新读取漫画页');
+              }
+              if (cmd === 'plan_comic_storyboard' && (
+                !result?.pageId || !Array.isArray(result.panels) || !result.panels.length
+                || (commandPayload.pageId !== undefined && result.pageId !== commandPayload.pageId)
+              )) {
+                throw new Error('未收到漫画分镜写入回执，请读取漫画页核实');
+              }
+              if (['layout_comic_bubbles', 'style_comic_bubbles', 'apply_comic_layout'].includes(cmd) && (
+                !result?.pageId || !Array.isArray(result.ids) || !result.ids.length
+                || (commandPayload.pageId !== undefined && result.pageId !== commandPayload.pageId)
+              )) {
+                throw new Error('未收到漫画排版写入回执，请读取漫画页核实');
+              }
+              return { content: jsonText(result), details: result };
             } catch (error) {
               const message = error instanceof Error ? error.message : String(error || '未知错误');
               if (/未挂载/.test(message)) {

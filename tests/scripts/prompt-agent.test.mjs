@@ -970,6 +970,55 @@ test('工具历史按实际回执展示失败和中断', () => isolated(async se
 }));
 const customInput = (id = 'custom-synthetic-a') => ({ id, name: 'synthetic', baseUrl: 'http://127.0.0.1:1234/v1', models: [{ id: 'a' }, { id: 'b' }] });
 
+test('漫画域转发当前页、切页、分镜与排版，校验写入回执和只读权限', () => isolated(async service => {
+  const calls = [];
+  let result = { pageId: 'p', pageNumber: 1, bookId: 'book' };
+  const tool = service.createTools({ params: {} }, {}, () => {}, { requestUI: async op => {
+    calls.push(op);
+    return { ok: true, result };
+  } }).find(t => t.name === 'manage_comic_studio');
+  const run = (command, payload = {}) => tool.execute('t', { action: 'canvas_command', command, payload });
+  service.config.permissionMode = 'read_only';
+  assert.deepEqual((await run('switch_comic_page', { pageNumber: 1 })).details, result);
+  assert.deepEqual((await run('read_comic_page')).details, result);
+  await assert.rejects(run('switch_comic_page', { pageId: 'other' }), /回执/);
+  const before = calls.length;
+  for (const cmd of ['style_comic_bubbles', 'layout_comic_bubbles', 'generate_and_letter_comic', 'plan_comic_storyboard']) {
+    await assert.rejects(run(cmd), /只读/);
+  }
+  service.config.permissionMode = 'standard';
+  await assert.rejects(run('edit_image_canvas'), /漫画命令/);
+  assert.equal(calls.length, before);
+  result = { pageId: 'p', panels: [{ id: 'panel' }] };
+  assert.deepEqual((await run('plan_comic_storyboard', { storyPrompt: '山中阵雨' })).details, result);
+  assert.equal(calls.at(-1).args.storyPrompt, '山中阵雨');
+  assert.ok(calls.at(-1).args.operationId);
+  result = { pageId: 'p', ids: ['b'] };
+  const args = { pageId: 'p', ids: ['b'], avoid: [{ x: 0.1, y: 0.1, width: 0.2, height: 0.3 }] };
+  assert.deepEqual((await run('layout_comic_bubbles', args)).details, result);
+  assert.deepEqual(calls.at(-1), { action: 'command', command: 'layout_comic_bubbles', args, permissionMode: 'standard' });
+  await assert.rejects(run('plan_comic_storyboard'), /回执/);
+}));
+
+test('漫画域按模型能力返回原生 JPEG，隐藏嵌字不改变默认观察', () => isolated(async service => {
+  service.config.permissionMode = 'read_only';
+  const calls = [];
+  const image = { mimeType: 'image/jpeg', data: 'YQ==' };
+  const inspect = (imageInput, payload = {}) => service.createTools({ params: {} }, {}, () => {}, {
+    requestUI: async op => { calls.push(op); return { result: { image, canvas: { pageId: 'p' } } }; },
+  }, { imageInput }).find(t => t.name === 'manage_comic_studio').execute('t', { action: 'canvas_command', command: 'inspect_comic_canvas', payload });
+  await assert.rejects(inspect(false), /不支持图片/);
+  assert.equal(calls.length, 0);
+  const reply = await inspect(true, { hideLettering: true });
+  assert.deepEqual(reply.content[1], { type: 'image', ...image });
+  assert.ok(!reply.content[0].text.includes(image.data));
+  assert.deepEqual(calls[0].args, { hideLettering: true });
+  await inspect(true);
+  assert.deepEqual(calls[1].args, {});
+  image.data = '';
+  await assert.rejects(inspect(true), /JPEG/);
+}));
+
 test('页面上下文只接受所属标签页，已提交参数合并且用户选择优先于旧提案', () => isolated(async service => {
   const draft = { basePrompt: 'Agent 风格', params: { steps: 28, scale: 7 }, target: { chainId: 'playground', mode: 'text-to-image', fingerprint: 'before' } };
   const contextData = { clientSettings: { pageClientId: 'tab-a' } };
@@ -1963,6 +2012,7 @@ test('Pi压缩：手动摘要重开恢复边界，后续工具checkpoint不覆�
     assert.ok(persisted.compaction.firstKeptMessageIndex > 0 && persisted.compaction.firstKeptMessageIndex < before.length);
     assert.ok(compacted.context.afterTokens < compacted.context.beforeTokens);
     assert.equal(requests.every(request => !request.tools?.length), true);
+    for (const request of requests) assert.equal(request.max_completion_tokens ?? request.max_tokens, 8192, '长窗口摘要可用到此模型的输出上限');
     assert.equal(JSON.stringify(requests).includes('historical snapshot only'), false);
     const restored = new PromptAgentService({ lanSecret: 'synthetic', configFile: service.isolatedRoot }); await restored.init();
     restored.appendAuditLog = async () => {};
@@ -1998,7 +2048,7 @@ test('Pi压缩：摘要失败或取消保留原文与旧摘要，不执行历史
       assert.equal(JSON.parse(options.body).tools?.length || 0, 0);
       return syntheticAgentStream({ id: 'forbidden-summary-tool', tool: 'request_generation', args: { count: 1 } });
     };
-    await assert.rejects(service.compactSession(session.id), /摘要未完整生成/);
+    await assert.rejects(service.compactSession(session.id), /摘要模型返回了工具调用/);
     assert.deepEqual(await service.readSession(session.id), original);
     const controller = new AbortController();
     let started;
@@ -2102,10 +2152,10 @@ test('Pi压缩：大量短消息未达完整窗口80%时不发摘要请求', () 
 }));
 
 test('Pi压缩：已折叠旧工具原文很大但请求未达80%时不反复摘要', () => isolated(async service => {
-  await service.saveCustomProvider({ ...customInput(), models: [{ id: 'a', contextWindow: 64000, maxTokens: 8192 }], apiKey: 'synthetic', select: true });
+  await service.saveCustomProvider({ ...customInput(), models: [{ id: 'a', contextWindow: 72000, maxTokens: 8192 }], apiKey: 'synthetic', select: true });
   // 整批折叠须有足够余量：规则与工具增长后，过小的结果批次可能刚好仍落在80%以上。
   const session = await service.createSession(), original = longToolRun(80, { chars: 6000 });
-  assert.ok(estimateContextTokens(original) > 64000, '原始旧工具内容确实大于模型窗口');
+  assert.ok(estimateContextTokens(original) > 72000, '原始旧工具内容确实大于模型窗口');
   await service.saveMessages(session.id, original);
   const previous = globalThis.fetch, requests = [], events = [];
   globalThis.fetch = async (_url, options) => { requests.push(JSON.parse(options.body)); return syntheticAgentStream({ text: '无需另发摘要' }, { input: 20000, output: 10 }); };
@@ -2114,7 +2164,7 @@ test('Pi压缩：已折叠旧工具原文很大但请求未达80%时不反复摘
   } finally { globalThis.fetch = previous; }
   assert.equal(requests.length, 2, '两次业务请求，没有额外摘要请求');
   assert.ok(requests.every(request => request.tools?.length > 0 && JSON.stringify(request.messages).includes('_agentFolded')));
-  assert.ok(requests.every(request => estimateContextTokens(request.messages) + estimateContextTokens(request.tools) < 64000 * .8), '实际完整请求（含规则和工具）必须低于80%');
+  assert.ok(requests.every(request => estimateContextTokens(request.messages) + estimateContextTokens(request.tools) < 72000 * .8), '实际完整请求（含规则和工具）必须低于80%');
   assert.equal(events.some(event => event.type === 'compaction_start'), false);
   const saved = await service.readSession(session.id);
   assert.deepEqual(saved.messages.slice(0, original.length), original);

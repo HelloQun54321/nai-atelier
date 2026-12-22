@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { AlertTriangle } from 'lucide-react';
 import type { PromptChain } from '../../types';
 import { t, useLanguage } from '../../services/i18n';
@@ -21,7 +21,9 @@ import {
   type GenerationSeriesSession,
 } from '../../services/generationSeries';
 import { createUuid } from '../../services/id';
-import { useAgentCommand } from '../../services/agentCommands';
+import { getAgentCommands, useAgentCommand } from '../../services/agentCommands';
+import { applyComicLayout, bubbleStyleLayout } from '../../services/comic/comicAgentLayout';
+import { bubbleLayoutBlocker, planComicBubbles } from '../../services/comic/comicBubbleLayout';
 import { localHistory } from '../../services/localHistory';
 import { displayModelName, promptAgentService, type ComicStoryboardAiConfig } from '../../services/promptAgent';
 import {
@@ -106,6 +108,7 @@ import { buildComicCustomAssetCatalogForAi } from '../../services/comic/comicPro
 import {
   deleteComicFont,
   downloadBuiltinComicFont,
+  ensureComicFontsReady,
   FALLBACK_BUILTIN_FONTS,
   fetchComicFontsStatus,
   loadDefaultComicFontId,
@@ -134,6 +137,7 @@ import {
   exportComicBookAsZip,
   exportComicBookProjectJson,
   exportComicPageAndArchive,
+  renderComicPageToBlob,
 } from '../../services/comic/comicExporter';
 import {
   buildDefaultComicBookSpec,
@@ -208,6 +212,15 @@ const COMIC_CANVAS_MIN_WIDTH = 320;
 const COMIC_PAGE_STRIP_BASE_WIDTH = 136;
 const COMIC_PAGE_STRIP_WIDE_WIDTH = 152;
 const COMIC_INSPECTOR_WIDTH_STORAGE_KEY = 'nai_comic_inspector_width';
+
+type ComicGenerationAgentMode = 'standard' | 'full';
+type ComicAgentRun = {
+  pageId: string;
+  requestId: string;
+  state: 'running' | 'succeeded' | 'stopped';
+  error?: string;
+  ids?: string[];
+};
 
 const syncBookDefaultPageTitles = (book: ComicBook): ComicBook => {
   const pages = syncDefaultComicPageTitles(book.pages);
@@ -298,6 +311,31 @@ const buildGuidePanelsForCount = (
   }
   return result;
 };
+
+function customTemplateGuides(
+  template: ComicCustomTemplate,
+  scope: ComicTemplateScope,
+  gx: number,
+  gy: number,
+): ComicAiGuidePanel[] {
+  return template.panels.map((panel, idx) => {
+    const pts = remapNormalizedPointsToScope(panel.points, scope, gx, gy);
+    const box = getPanelBoundingBox(pts, 1, 1);
+    return {
+      id: createUuid(),
+      label: panel.name || `第 ${idx + 1} 格`,
+      summary: '',
+      x: box.minX,
+      y: box.minY,
+      width: box.width,
+      height: box.height,
+      points: pts,
+      ...(panel.bleed ? { bleed: true } : {}),
+      ...(panel.inset ? { inset: true } : {}),
+      ...(panel.borderWidth === 0 ? { borderless: true } : {}),
+    };
+  });
+}
 
 export const ComicStudio: React.FC<ComicStudioProps> = ({
   chains,
@@ -487,6 +525,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const [, setSessionTick] = useState(0);
 
   const canvasWrapRef = useRef<HTMLDivElement>(null);
+  const comicAgentScopeRef = useRef<HTMLDivElement | null>(null);
+  const agentRun = useRef<ComicAgentRun | null>(null);
 
   // 启动时从 D1 书架同步作品与页序（离线或未重启后端时优雅保留本地缓存）
   useEffect(() => {
@@ -2501,11 +2541,11 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   }, [aiZonePlan, assetLookup, draft, novelaiSubscription.info]);
 
   const handleUpdateAiPage = useCallback((updater: (aiPage: ComicAiPagePlan) => ComicAiPagePlan, commit = true) => {
-    applyDraftChange(current => ({
+    applyDraftChange(current => (current.id === draft.id ? {
       ...current,
       aiPage: updater(current.aiPage),
-    }), commit);
-  }, [applyDraftChange]);
+    } : current), commit);
+  }, [applyDraftChange, draft.id]);
 
   const handleMoveAiAnchor = useCallback((anchorId: string, x: number, y: number, commit = false) => {
     handleUpdateAiPage(cur => ({
@@ -2700,12 +2740,49 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     return { nextDraft, nextGuides, nextAnchors, nextBubbles };
   }, []);
 
-  const handlePlanAiStoryboard = useCallback(async () => {
-    const story = draft.aiPage.storyPrompt.trim();
-    if (!story) {
-      notify(t('请先输入本页剧情描述'), 'error');
-      return;
+  const storyboardBusy = useRef(false);
+  const storyboardReceipt = useRef<{
+    operationId: string;
+    aiPage: ComicAiPagePlan;
+    result: {
+      pageId: string;
+      model?: string;
+      source?: string;
+      panels: Pick<ComicAiGuidePanel, 'id' | 'label' | 'summary' | 'visualNote'>[];
+      anchors: { id: string; kind: string; label: string }[];
+    };
+  } | null>(null);
+  const handlePlanAiStoryboard = async (args: Record<string, unknown> = {}, signal?: AbortSignal) => {
+    if (args.pageId !== undefined && args.pageId !== draft.id) throw new Error('当前页与目标页不同，请先用 switch_comic_page 切换到目标页');
+    const last = storyboardReceipt.current;
+    if (typeof args.operationId === 'string' && last && last.operationId === args.operationId && last.result.pageId === draft.id) {
+      if (last.aiPage !== draftRef.current.aiPage) throw new Error('此请求已完成，分镜随后有修改，请读取当前漫画页');
+      return last.result;
     }
+    const story = args.storyPrompt ?? draft.aiPage.storyPrompt;
+    if (typeof story !== 'string' || !story.trim()) throw new Error(t('请先输入本页剧情描述'));
+    const requestedCount = args.targetPanelCount;
+    if (requestedCount !== undefined && (typeof requestedCount !== 'number' || !Number.isInteger(requestedCount) || requestedCount < 2 || requestedCount > 8)) {
+      throw new Error('自由编排支持 2 至 8 格');
+    }
+    let guides = draft.aiPage.guidePanels;
+    if (args.templateId !== undefined) {
+      if (typeof args.templateId !== 'string') throw new Error('请选择已有分镜模板');
+      const preset = COMIC_LAYOUT_TEMPLATES.find(item => item.id === args.templateId);
+      const custom = customTemplates.find(item => item.id === args.templateId);
+      const gx = draft.gutterPx / Math.max(1, draft.width);
+      const gy = draft.gutterPx / Math.max(1, draft.height);
+      if (preset) guides = createGuidePanelsFromTemplate(preset.id, draft.width, draft.height, draft.gutterPx);
+      else if (custom) guides = customTemplateGuides(custom, 'full', gx, gy);
+      else throw new Error('请选择已有分镜模板');
+    }
+    const preserve = args.preserveLayout ?? (args.templateId !== undefined || (requestedCount === undefined && preserveGuideLayout));
+    if (typeof preserve !== 'boolean' || (!preserve && args.templateId !== undefined) || (preserve && guides.length && requestedCount !== undefined && requestedCount !== guides.length)) {
+      throw new Error('模板、保留布局和目标格数不一致');
+    }
+    if (storyboardBusy.current) throw new Error('本页正在编排分镜');
+    signal?.throwIfAborted();
+    storyboardBusy.current = true;
     setPlanningAiStoryboard(true);
     try {
       const castCharacters = draft.aiPage.castCharacterIds
@@ -2725,8 +2802,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         })
         .filter((item): item is { name: string; prompt: string } => Boolean(item));
 
-      const existingGuidePanels = preserveGuideLayout && draft.aiPage.guidePanels.length > 0
-        ? draft.aiPage.guidePanels.map(gp => ({
+      const existingGuidePanels = preserve && guides.length > 0
+        ? guides.map(gp => ({
           id: gp.id,
           label: gp.label,
           x: gp.x,
@@ -2739,6 +2816,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           ...(gp.borderless ? { borderless: true } : {}),
           ...(gp.speedlines ? { speedlines: true } : {}),
           ...(gp.fillColor ? { fillColor: gp.fillColor } : {}),
+          ...(gp.customAssetId ? { customAssetId: gp.customAssetId } : {}),
+          ...(gp.aiPromptTags ? { aiPromptTags: gp.aiPromptTags } : {}),
+          ...(gp.aiDescription ? { aiDescription: gp.aiDescription } : {}),
           ...(gp.meta ? { meta: gp.meta } : {}),
         }))
         : undefined;
@@ -2746,8 +2826,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       const customAssetCatalog = buildComicCustomAssetCatalogForAi(customAssets);
 
       const planned = await promptAgentService.planComicStoryboard({
-        storyPrompt: story,
-        targetPanelCount: existingGuidePanels ? existingGuidePanels.length : draft.aiPage.targetPanelCount,
+        storyPrompt: story.trim(),
+        targetPanelCount: existingGuidePanels ? existingGuidePanels.length : typeof requestedCount === 'number' ? requestedCount : draft.aiPage.targetPanelCount,
         width: draft.width,
         height: draft.height,
         colorMode: draft.colorMode,
@@ -2755,11 +2835,16 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         castCharacters,
         ...(customAssetCatalog.length > 0 ? { customAssets: customAssetCatalog } : {}),
         existingGuidePanels,
-        preserveExistingLayout: preserveGuideLayout,
-      });
+        preserveExistingLayout: preserve,
+      }, signal);
+      signal?.throwIfAborted();
+      if (!comicAgentScopeRef.current || draftRef.current !== draft) throw new Error('编排期间漫画页已切换或草稿已修改，结果未写入');
+      const assertGuideCount = requestedCount !== undefined || args.templateId !== undefined || args.preserveLayout !== undefined;
+      if (assertGuideCount && existingGuidePanels && planned.guidePanels.length !== guides.length) throw new Error('AI 返回格数与保留的布局不符，结果未写入');
+      if (requestedCount !== undefined && planned.guidePanels.length !== requestedCount) throw new Error('AI 返回格数与指定格数不符，结果未写入');
 
       const nextGuides: ComicAiGuidePanel[] = planned.guidePanels.map((gp, idx) => {
-        const prev = existingGuidePanels ? draft.aiPage.guidePanels[idx] : undefined;
+        const prev = existingGuidePanels ? guides[idx] : undefined;
         const pts = (gp.points && gp.points.length >= 3) ? gp.points : prev?.points;
         const bleed = gp.bleed !== undefined ? gp.bleed : prev?.bleed;
         const inset = gp.inset !== undefined ? gp.inset : prev?.inset;
@@ -2767,6 +2852,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         const speedlines = gp.speedlines !== undefined ? gp.speedlines : prev?.speedlines;
         const fillColor = gp.fillColor || prev?.fillColor;
         const meta = (prev?.meta || gp.meta) ? { ...(prev?.meta || {}), ...(gp.meta || {}) } : undefined;
+        const customAssetId = gp.customAssetId || prev?.customAssetId;
+        const aiPromptTags = gp.aiPromptTags || prev?.aiPromptTags;
+        const aiDescription = gp.aiDescription || prev?.aiDescription;
         return {
           ...(prev || {}),
           ...gp,
@@ -2784,6 +2872,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           ...(borderless !== undefined ? { borderless } : {}),
           ...(speedlines !== undefined ? { speedlines } : {}),
           ...(fillColor ? { fillColor } : {}),
+          ...(customAssetId ? { customAssetId } : {}),
+          ...(aiPromptTags ? { aiPromptTags } : {}),
+          ...(aiDescription ? { aiDescription } : {}),
           ...(meta ? { meta } : {}),
         };
       });
@@ -2803,31 +2894,50 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         ...(a.meta ? { meta: a.meta } : {}),
       }));
 
-      applyDraftChange(current => applyStoryboardToDraft(
-        current,
-        {
-          title: planned.title,
-          layoutHint: planned.layoutHint,
-          guidePanels: nextGuides,
-          anchors: nextAnchors,
-        },
-        { preserveExistingGuides: Boolean(existingGuidePanels), replaceExisting: true },
-      ).nextDraft, true);
+      flushSync(() => {
+        applyDraftChange(current => applyStoryboardToDraft(
+          current,
+          {
+            title: planned.title,
+            layoutHint: planned.layoutHint,
+            storyPrompt: story,
+            guidePanels: nextGuides,
+            anchors: nextAnchors,
+          },
+          { preserveExistingGuides: false, replaceExisting: true, switchToAiPage: true },
+        ).nextDraft, true);
+        setInspectorTab('panel');
+        setInspectorOpen(true);
+        if (nextAnchors[0]) {
+          setSelection({ kind: 'ai-anchor', id: nextAnchors[0].id });
+        } else if (nextGuides[0]) {
+          setSelection({ kind: 'guide-panel', id: nextGuides[0].id });
+        } else {
+          setSelection(null);
+        }
+      });
 
-      if (nextAnchors[0]) {
-        setSelection({ kind: 'ai-anchor', id: nextAnchors[0].id });
-      }
       const modelName = planned.model ? displayModelName(planned.model) : '';
       const modelSuffix = modelName
         ? `（${modelName}${planned.creativeDirectUsed ? ` · ${t('破限')}` : ''}）`
         : '';
       notify(t('AI 已编排 {0} 个引导格与 {1} 个空间锚点{2}', [nextGuides.length, nextAnchors.length, modelSuffix]));
-    } catch (error) {
-      notify(error instanceof Error ? error.message : t('AI 分镜编排失败，请检查漫画 AI 模型配置'), 'error');
+      const result = {
+        pageId: draft.id,
+        model: planned.model,
+        source: planned.source,
+        panels: nextGuides.map(({ id, label, summary, visualNote }) => ({ id, label, summary, visualNote })),
+        anchors: nextAnchors.map(({ id, kind, label }) => ({ id, kind, label })),
+      };
+      if (typeof args.operationId === 'string') {
+        storyboardReceipt.current = { operationId: args.operationId, aiPage: draftRef.current.aiPage, result };
+      }
+      return result;
     } finally {
+      storyboardBusy.current = false;
       setPlanningAiStoryboard(false);
     }
-  }, [applyDraftChange, applyStoryboardToDraft, chains, customAssets, draft.aiPage.castCharacterIds, draft.aiPage.guidePanels, draft.aiPage.storyPrompt, draft.aiPage.targetPanelCount, draft.colorMode, draft.dialogueMode, draft.height, draft.width, notify, preserveGuideLayout]);
+  };
 
   const handleConvertBubbleAnchorsToVector = useCallback(() => {
     const bubbleAnchors = draft.aiPage.anchors.filter(a => a.enabled && a.kind === 'bubble');
@@ -3043,7 +3153,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   }, [draft.aiPage.zoneImages, notify, stitchAndCommitZones]);
 
   // 核心：AI 整页锚点一图成型（支持整页或单区重画；每区完成后立即保存，绝不丢失已完成分区）
-  const handleGenerateAiPage = useCallback(async (onlyZoneIndex?: 0 | 1) => {
+  const handleGenerateAiPage = useCallback(async (onlyZoneIndex?: 0 | 1, agentMode?: ComicGenerationAgentMode) => {
     if (generatingPanelId || generatingAiPage || inpaintingAiPage) {
       notify(t('当前已有生图任务正在运行，请等待完成'), 'error');
       return;
@@ -3127,9 +3237,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     ));
     const totalCost = zoneCosts.reduce((acc, c) => acc + c, 0);
 
-    if (totalCost > 0) {
+    if (totalCost > 0 || agentMode === 'standard') {
       const approved = await confirmAction({
-        rememberKey: 'comic.ai-page-paid',
+        rememberKey: agentMode === 'standard' ? undefined : 'comic.ai-page-paid',
         rememberScope: { cost: totalCost, model: firstCompiled.params.model, zones: compiledZones.length },
         title: t('确认消耗 Anlas 生成 AI 整页'),
         message: compiledZones.length === 2
@@ -3144,6 +3254,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     const firstWarning = compiledZones.flatMap(z => z.compiled.warnings)[0];
     if (firstWarning) notify(firstWarning);
 
+    if (agentMode && (!comicAgentScopeRef.current || draftRef.current.id !== draft.id)) return;
     aiCancelRequestedRef.current = false;
     setGeneratingAiPage(true);
 
@@ -3154,7 +3265,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       let completedCount = 0;
 
       for (let idx = 0; idx < compiledZones.length; idx++) {
-        if (aiCancelRequestedRef.current) break;
+        if (aiCancelRequestedRef.current || (agentMode && draftRef.current.id !== draft.id)) return;
         const { zone, compiled } = compiledZones[idx];
         const zoneCost = zoneCosts[idx];
         setGeneratingAiZoneIndex(zone.zoneIndex);
@@ -3253,11 +3364,12 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           });
         }
 
+        if (agentMode && (!comicAgentScopeRef.current || draftRef.current.id !== draft.id)) return;
         const { session, settle } = beginGenerationSeries({
           scope: COMIC_GEN_SCOPE,
           key: submitKey,
           count: 1,
-          agent: false,
+          agent: Boolean(agentMode),
           descriptor,
         });
         activeSessionRef.current = session;
@@ -3332,6 +3444,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           showGuideOverlay: false,
         }), true);
         notify(t('AI 整页漫画生成完成，已可叠加气泡嵌字或导出'));
+        return true;
       } else if (nextZoneMap['0']?.url && nextZoneMap['1']?.url) {
         await stitchAndCommitZones(
           nextZoneMap['0'],
@@ -3341,6 +3454,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             ? t('区 {0} 重画完成并已与另一区无缝重拼', [onlyZoneIndex + 1])
             : t('双区免费生成并无缝拼合完成，整页成品已归档至历史'),
         );
+        return true;
       } else {
         notify(t('已完成区 {0} 生成，可继续点击生成另一区后自动拼合', [(onlyZoneIndex ?? 0) + 1]));
       }
@@ -3986,6 +4100,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
   // 第四期：两级漫画书架管理（作品/话 CRUD、多页新增/复制/排页/删除与批量打包导出 ZIP）
   const persistBooks = useCallback((nextBooks: ComicBook[], changedBook?: ComicBook, options?: ComicBookSaveOptions) => {
+    booksRef.current = nextBooks;
     setBooks(nextBooks);
     writeLocalBookshelfCache(nextBooks);
     if (changedBook) {
@@ -4017,7 +4132,34 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }
   }, [notify]);
 
-  const switchToPage = useCallback((bookId: string, page: ComicPageDraft) => {
+  const switchToPage = useCallback((
+    bookId: string,
+    page: ComicPageDraft,
+    options?: { persistLeaving?: 'server' | 'memory' | 'none' },
+  ) => {
+    const leaving = draftRef.current;
+    if (bookId === activeBookIdRef.current && page.id === leaving.id) return;
+    const persistLeaving = options?.persistLeaving ?? 'server';
+    const source = booksRef.current.find(book => book.id === activeBookIdRef.current);
+    const stored = source?.pages.find(item => item.id === leaving.id);
+    if (source && stored && stored !== leaving) {
+      const updated: ComicBook = {
+        ...source,
+        updatedAt: Date.now(),
+        pages: source.pages.map(item => (item.id === leaving.id ? leaving : item)),
+      };
+      if (persistLeaving === 'server') {
+        persistBooks(booksRef.current.map(book => (book.id === source.id ? updated : book)), updated);
+      } else if (persistLeaving === 'memory') {
+        // 只读权限下仅同步内存书架，保留当前页已读内容而不写回服务器。
+        const nextBooks = booksRef.current.map(book => (book.id === source.id ? updated : book));
+        booksRef.current = nextBooks;
+        setBooks(nextBooks);
+        writeLocalBookshelfCache(nextBooks);
+      }
+    }
+    saveComicDraft(page);
+    setBubbleCandidates(null);
     dirtyBeforeServerLoadRef.current = true;
     const isSwitchingBook = bookId !== activeBookIdRef.current;
     if (isSwitchingBook) {
@@ -4026,6 +4168,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       hasUnsavedEditsRef.current = false;
       skipNextAutosaveRef.current = true;
       setBookConflict(null);
+    } else if (persistLeaving !== 'server') {
+      hasUnsavedEditsRef.current = false;
+      skipNextAutosaveRef.current = true;
     }
     setActiveBookId(bookId);
     setDraft(page);
@@ -4035,7 +4180,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     setSelection(null);
     writeActiveBookPointer(bookId, page.id);
     fitCanvasToViewport(page.width, page.height);
-  }, [fitCanvasToViewport]);
+  }, [fitCanvasToViewport, persistBooks]);
 
   // 冲突恢复 1：加载另一标签页的最新版本（丢弃本页冲突改写）
   const handleResolveConflictLoadLatest = useCallback(async () => {
@@ -4540,7 +4685,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   }, [applyDraftChange]);
 
   const activeSession = activeSessionRef.current;
-  const comicAgentScopeRef = useRef<HTMLDivElement | null>(null);
   const handleInspectorResizeStart = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0) return;
     event.preventDefault();
@@ -4632,6 +4776,349 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     if (currentSelection?.kind === 'panel-anchor') return currentDraft.panels.find(panel => panel.id === currentSelection.panelId) || currentDraft.panels[0] || null;
     return currentDraft.panels[0] || null;
   };
+
+  const layoutParameters = {
+    pageId: 'read_comic_page 返回的页面 ID',
+    items: '数组，每项 kind=bubble/text；新建需 x,y（中心 0..1）、text；修改需 id。可设 fontSize、writingMode=horizontal/vertical。气泡另有 tailX,tailY（0..1），以及 style_comic_bubbles 的样式字段（直接放在每项中）。',
+  };
+  const commitAgentLayout = (args: Record<string, unknown>, expected?: ComicPageDraft) => {
+    let ids: string[] = [];
+    let failure: unknown;
+    let error: unknown;
+    flushSync(() => {
+      applyDraftChange(current => {
+        if (expected !== undefined && current !== expected) {
+          failure = new Error('排版期间草稿已变化，请重新读取漫画页');
+          return current;
+        }
+        try {
+          // 以更新队列中的最新草稿为基准计算，避免覆盖刚刚写入的生成图等状态。
+          const probe = applyComicLayout(current, args, preferredMangaFontId);
+          ids = probe.ids;
+          return probe.next;
+        } catch (err) {
+          error = err;
+          return current;
+        }
+      });
+    });
+    if (error) throw error;
+    if (failure) throw failure;
+    if (!ids.length) throw new Error('未能提交漫画排版，请重新读取');
+    return ids;
+  };
+
+  useAgentCommand({
+    name: 'read_comic_page',
+    label: '读取漫画页',
+    description: '读取当前页、分格和可编辑图层。detect=true 可识别成图空白气泡。',
+    readOnly: true,
+    scope: () => comicAgentScopeRef.current,
+    parameters: { detect: 'boolean', templates: 'true 返回内置与自定义模板 ID、名称和格数', panelId: '指定手动格可读其正负提示词' },
+    execute: async args => {
+      const boundText = (value: string | undefined, max = 500) => {
+        if (typeof value !== 'string') return value ?? '';
+        return value.length > max ? `${value.slice(0, max)}…` : value;
+      };
+      const commands = getAgentCommands()
+        .filter(({ name }) => name.split('_').includes('comic'))
+        .map(({ name, description, readOnly }) => ({
+          name,
+          description: summarizeText(description, 80),
+          readOnly: Boolean(readOnly),
+        }));
+      const templates = args.templates === true ? [
+        ...COMIC_LAYOUT_TEMPLATES.map(({ id, label, panelCount }) => ({ id, label, panelCount })),
+        ...customTemplates.map(({ id, label, panels }) => ({ id, label, panelCount: panels.length })),
+      ] : undefined;
+      const candidates = args.detect === true && draft.aiPage.generatedPageImage
+        ? prepareBubbleCandidates(
+          await detectWhiteBubblesFromImageUrl(draft.aiPage.generatedPageImage.url, { colorMode: draft.colorMode }),
+          draft.aiPage.anchors,
+          draft.bubbles,
+        )
+        : [];
+      return {
+        bookId: activeBookId,
+        pageNumber: activePageIndex >= 0 ? activePageIndex + 1 : null,
+        pageCount: activeBook?.pages.length,
+        pageId: draft.id,
+        width: draft.width,
+        height: draft.height,
+        generation: agentRun.current,
+        creationMode: draft.creationMode,
+        selection,
+        inspectorTab,
+        commands,
+        ...(templates ? { templates } : {}),
+        hasGeneratedImage: Boolean(draft.aiPage.generatedPageImage),
+        story: boundText(draft.aiPage.storyPrompt, 1000),
+        guidePanels: draft.aiPage.guidePanels.map(gp => ({
+          ...gp,
+          summary: boundText(gp.summary, 300),
+          visualNote: boundText(gp.visualNote, 300),
+        })),
+        anchors: draft.aiPage.anchors.map(anchor => ({
+          ...anchor,
+          prompt: boundText(anchor.prompt, 400),
+          negativePrompt: boundText(anchor.negativePrompt, 200),
+          ...(anchor.bubbleText !== undefined ? { bubbleText: boundText(anchor.bubbleText, 300) } : {}),
+        })),
+        panels: draft.panels.map(({ id, name, points, prompt, negativePrompt }) => ({
+          id,
+          name,
+          points,
+          ...(id === args.panelId ? { prompt: boundText(prompt, 1000), negativePrompt: boundText(negativePrompt, 500) } : {}),
+        })),
+        bubbles: draft.bubbles.map(bubble => {
+          const { customImageUrl, ...item } = bubble;
+          return {
+            ...item,
+            text: boundText(item.text, 500),
+            ...(item.aiPromptTags !== undefined ? { aiPromptTags: boundText(item.aiPromptTags, 300) } : {}),
+            ...(item.aiDescription !== undefined ? { aiDescription: boundText(item.aiDescription, 300) } : {}),
+            hasCustomImage: Boolean(customImageUrl),
+            layoutBlocked: bubbleLayoutBlocker(draft, bubble),
+          };
+        }),
+        texts: draft.texts.map(text => ({ ...text, text: boundText(text.text, 500) })),
+        candidates,
+      };
+    },
+  });
+
+  useAgentCommand({
+    name: 'plan_comic_storyboard',
+    label: 'AI 编排分镜与锚点',
+    description: '用漫画分镜配置编排当前页。只写草稿，不生图。',
+    scope: () => comicAgentScopeRef.current,
+    parameters: {
+      pageId: '可选，指定目标页',
+      storyPrompt: '剧情，默认当前页已有剧情',
+      templateId: '可选，按指定整页模板编排',
+      targetPanelCount: '自由编排的目标格数 2 至 8',
+      preserveLayout: '保留现有引导格',
+    },
+    execute: (args, signal) => handlePlanAiStoryboard(args, signal),
+  });
+
+  useAgentCommand({
+    name: 'edit_comic_panel',
+    label: '切换分镜与提示词框',
+    description: '打开指定模式和画格的编辑框。可只切换，或同时填写该格的提示词。',
+    scope: () => comicAgentScopeRef.current,
+    parameters: {
+      pageId: '当前页 ID',
+      mode: 'manual 或 ai-page',
+      panelId: '从 panels 或 guidePanels 取 ID；省略时打开首格',
+      prompt: '手动格正面词',
+      negativePrompt: '手动格负面词',
+      summary: 'AI 引导格剧情',
+      visualNote: 'AI 引导格英文画面描述',
+    },
+    execute: args => {
+      if (args.pageId !== draft.id) throw new Error('当前页与目标页不同，请先用 switch_comic_page 切换到目标页');
+      const mode = args.mode;
+      if (mode !== 'manual' && mode !== 'ai-page') throw new Error('请选择漫画创作模式');
+      const panels = mode === 'manual' ? draft.panels : draft.aiPage.guidePanels;
+      const panel = args.panelId === undefined ? panels[0] : panels.find(item => item.id === args.panelId);
+      if (!panel && args.panelId !== undefined) throw new Error('画格已变化，请重新读取');
+      const patch: Record<string, string> = {};
+      for (const key of ['prompt', 'negativePrompt', 'summary', 'visualNote']) {
+        const value = args[key];
+        if (value === undefined) continue;
+        if (!args.panelId || !panel || typeof value !== 'string' || (mode === 'manual') !== ['prompt', 'negativePrompt'].includes(key)) {
+          throw new Error('填写提示词需指定对应模式的画格 ID 和文本字段');
+        }
+        patch[key] = value;
+      }
+      flushSync(() => {
+        if (mode !== draft.creationMode) handleChangeCreationMode(mode);
+        if (panel && Object.keys(patch).length) {
+          if (mode === 'manual') {
+            const typed: Partial<ComicPanel> = {
+              ...(patch.prompt !== undefined ? { prompt: patch.prompt } : {}),
+              ...(patch.negativePrompt !== undefined ? { negativePrompt: patch.negativePrompt } : {}),
+            };
+            handleUpdatePanel(panel.id, current => ({ ...current, ...typed }));
+          } else {
+            const typed: Partial<ComicAiGuidePanel> = {
+              ...(patch.summary !== undefined ? { summary: patch.summary } : {}),
+              ...(patch.visualNote !== undefined ? { visualNote: patch.visualNote } : {}),
+            };
+            handleUpdateAiPage(current => ({
+              ...current,
+              guidePanels: current.guidePanels.map(item => (item.id === panel.id ? { ...item, ...typed } : item)),
+            }), true);
+          }
+        }
+        setSelection(panel ? { kind: mode === 'manual' ? 'panel' : 'guide-panel', id: panel.id } : null);
+        setInspectorTab('panel');
+        setInspectorOpen(true);
+      });
+      return { pageId: draft.id, mode: draftRef.current.creationMode, panelId: panel?.id, updated: Object.keys(patch) };
+    },
+  });
+
+  useAgentCommand({
+    name: 'apply_comic_layout',
+    label: '漫画嵌字',
+    description: '批量新增或按 ID 调整气泡、文字及气泡样式，一次撤销。对白直接写入气泡 text。',
+    parameters: layoutParameters,
+    scope: () => comicAgentScopeRef.current,
+    execute: args => ({ pageId: args.pageId, ids: commitAgentLayout(args) }),
+  });
+
+  useAgentCommand({
+    name: 'style_comic_bubbles',
+    label: '调整气泡样式',
+    description: '按 ID 批量调整已有气泡的颜色、大小和种类。只传要改的字段，一次撤销。图片气泡仅支持调整尺寸、字号和字色；明确指定 shape 会替换图片底图。',
+    scope: () => comicAgentScopeRef.current,
+    parameters: {
+      pageId: layoutParameters.pageId,
+      ids: 'read_comic_page 返回的气泡 ID 数组，1..100 个',
+      style: {
+        shape: COMIC_BUBBLE_SHAPES.map(({ id, label }) => `${id}=${label}`).join('、'),
+        width: '占页宽 0.001..1',
+        height: '占页高 0.001..1',
+        fontSize: '1..512 px',
+        fillColor: '#RRGGBB 或 transparent',
+        strokeColor: '#RRGGBB 或 transparent',
+        textColor: '#RRGGBB',
+        strokeWidth: '0..10 px',
+      },
+    },
+    execute: args => ({ pageId: args.pageId, ids: commitAgentLayout(bubbleStyleLayout(args) as Record<string, unknown>) }),
+  });
+
+  useAgentCommand({
+    name: 'layout_comic_bubbles',
+    label: '智能气泡排版',
+    description: '按对白在原画格内批量排版，调整位置、宽高、字号和尾尖。视觉模型先用 inspect_comic_canvas(hideLettering=true) 看底图，标出人脸和说话者。无视觉时只做几何避让，不猜人脸。排除 read_comic_page 中带 layoutBlocked 的气泡。',
+    scope: () => comicAgentScopeRef.current,
+    parameters: {
+      pageId: layoutParameters.pageId,
+      ids: '已有气泡 ID 数组，1..100 个。任一目标无法排版则整批不写入。',
+      avoid: '可选，需避开的人脸等区域 [{x,y,width,height}]，整页左上角坐标与宽高均为 0..1。',
+      speakers: '可选，[{id,x,y}]，id 为气泡 ID，x,y 为说话者嘴部整页坐标 0..1；不确定则省略，沿用尾巴方向。',
+    },
+    execute: async (args, signal) => {
+      await ensureComicFontsReady(draft.bubbles.map(bubble => bubble.fontFamily));
+      signal?.throwIfAborted();
+      if (!comicAgentScopeRef.current || draftRef.current !== draft) throw new Error('排版期间草稿已变化，请重新读取漫画页');
+      const plan = planComicBubbles(draft, args, document.createElement('canvas').getContext('2d'), signal);
+      signal?.throwIfAborted();
+      const ids = commitAgentLayout(plan as Record<string, unknown>, draft);
+      return { ...plan, ids, avoidance: plan.avoidCount ? '已避开指定区域' : '仅几何避让，未标注人脸区域' };
+    },
+  });
+
+  useAgentCommand({
+    name: 'generate_and_letter_comic',
+    label: '生成漫画并嵌字',
+    description: '在已编排的 AI 漫画页发起一次整页生成，成功后自动应用指定嵌字。读取 read_comic_page.generation 检查结果，禁止重复提交。',
+    parameters: { ...layoutParameters, requestId: '本次生成的唯一请求 ID，重试时沿用' },
+    scope: () => comicAgentScopeRef.current,
+    execute: args => {
+      if (typeof args.requestId !== 'string' || !args.requestId.trim()) throw new Error('缺少生成请求 ID');
+      const rawPermission = args.agentPermissionMode;
+      if (rawPermission === 'read_only') throw new Error('当前为只读权限，不能生成或写入漫画');
+      const agentMode: ComicGenerationAgentMode | undefined = rawPermission === 'standard' || rawPermission === 'full'
+        ? rawPermission
+        : undefined;
+      const existing = agentRun.current;
+      if (
+        existing?.requestId === args.requestId
+        && existing.pageId === args.pageId
+        && (existing.state === 'running' || existing.state === 'succeeded')
+      ) {
+        return { ...existing };
+      }
+      if (agentRun.current?.state === 'running' || generatingAiPage || inpaintingAiPage || generatingPanelId) {
+        throw new Error('漫画正在生成');
+      }
+      if (draft.creationMode !== 'ai-page') throw new Error('请切换到 AI 整页漫画');
+      applyComicLayout(draft, args, preferredMangaFontId);
+      const run: ComicAgentRun = { pageId: draft.id, requestId: args.requestId, state: 'running' };
+      agentRun.current = run;
+      void handleGenerateAiPage(undefined, agentMode).then(done => {
+        if (!done) throw new Error('未完成生成，请查看工坊提示；未执行嵌字');
+        if (!comicAgentScopeRef.current || draftRef.current.id !== run.pageId) throw new Error('生成后漫画页已切换，未执行嵌字');
+        if (draftRef.current.bubbles !== draft.bubbles || draftRef.current.texts !== draft.texts) {
+          throw new Error('生成期间文字图层已变化，请读取后重新排版');
+        }
+        run.ids = commitAgentLayout(args);
+        run.state = 'succeeded';
+      }).catch(error => {
+        run.state = 'stopped';
+        run.error = error instanceof Error ? error.message : String(error);
+      });
+      return { ...run };
+    },
+  });
+
+  useAgentCommand({
+    name: 'inspect_comic_canvas',
+    label: '查看漫画合成预览',
+    description: '观察漫画画布或隐藏嵌字的底图。',
+    parameters: { hideLettering: 'true 隐藏气泡和独立文字' },
+    readOnly: true,
+    scope: () => comicAgentScopeRef.current,
+    execute: async args => {
+      const hideLettering = args.hideLettering === true;
+      const preview = hideLettering ? { ...draft, bubbles: [], texts: [] } : draft;
+      const bitmap = await createImageBitmap(await renderComicPageToBlob(preview));
+      try {
+        if (draftRef.current !== draft || !comicAgentScopeRef.current) throw new Error('漫画页已变化，请重新观察');
+        const ratio = Math.min(1, 1024 / Math.max(bitmap.width, bitmap.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(bitmap.width * ratio));
+        canvas.height = Math.max(1, Math.round(bitmap.height * ratio));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('无法读取漫画画布');
+        ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        return {
+          label: draft.title,
+          canvas: { pageId: draft.id, width: draft.width, height: draft.height, hideLettering },
+          image: { mimeType: 'image/jpeg', data: canvas.toDataURL('image/jpeg', 0.78).split(',')[1] },
+        };
+      } finally {
+        bitmap.close();
+      }
+    },
+  });
+
+  useAgentCommand({
+    name: 'switch_comic_page',
+    label: '切换漫画页',
+    readOnly: true,
+    description: '按页码或页面 ID 切换当前作品的漫画页，返回实际打开的页面。',
+    scope: () => comicAgentScopeRef.current,
+    parameters: { pageNumber: '从 1 开始，P01 传 1', pageId: '可用页面 ID 代替页码', bookId: '可选，校验当前作品' },
+    execute: args => {
+      const { pageNumber, pageId, bookId } = args;
+      const book = booksRef.current.find(item => item.id === activeBookIdRef.current);
+      if (!book || (bookId !== undefined && bookId !== book.id)) throw new Error('当前漫画作品与目标不符');
+      if (pageNumber !== undefined && (typeof pageNumber !== 'number' || !Number.isSafeInteger(pageNumber) || pageNumber < 1 || pageNumber > book.pages.length)) {
+        throw new Error('页码超出当前作品范围 1–' + book.pages.length);
+      }
+      if (pageId !== undefined && typeof pageId !== 'string') throw new Error('当前作品中找不到匹配的漫画页，请核对页码或页面 ID');
+      const index = typeof pageNumber === 'number' ? pageNumber - 1 : book.pages.findIndex(item => item.id === pageId);
+      const page = book.pages[index];
+      if (!page || (pageId !== undefined && pageId !== page.id)) throw new Error('当前作品中找不到匹配的漫画页，请核对页码或页面 ID');
+      if (draftRef.current.id !== page.id) {
+        if (generatingPanelId || generatingAiPage || batchGeneratingManual || inpaintingAiPage || detectingBubbles || storyboardBusy.current || agentRun.current?.state === 'running') {
+          throw new Error('当前页任务进行中，请在完成后切页');
+        }
+        const readOnlyCall = args.agentPermissionMode === 'read_only';
+        flushSync(() => switchToPage(book.id, page, { persistLeaving: readOnlyCall ? 'memory' : 'server' }));
+      }
+      setBubbleCandidates(null);
+      const opened = draftRef.current;
+      if (opened.id !== page.id) throw new Error('切页未完成，请重新读取漫画页');
+      return { bookId: book.id, pageId: opened.id, pageNumber: index + 1, pageCount: book.pages.length, title: opened.title };
+    },
+  });
 
   useAgentCommand({
     name: 'get_comic_studio_state',
@@ -4785,6 +5272,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     parameters: {
       type: 'object',
       properties: {
+        pageId: { type: 'string', description: '可选当前页 id；省略时使用当前页' },
+        mode: { type: 'string', enum: ['manual', 'ai-page'], description: '可选创作模式；省略时使用当前模式' },
         templateId: { type: 'string', description: '分镜模板 id（可先调用 list_comic_templates 查询）' },
         custom: { type: 'boolean', description: '可选指定是否自定义模板；省略时自动在内置与自定义模板中匹配' },
         scope: { type: 'string', enum: ['full', 'top', 'bottom', 'left', 'right'], description: '套用区域，默认 full' },
@@ -4803,17 +5292,36 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       }
       const scope = rawScope as ComicTemplateScope;
       const currentDraft = latestComicDraftRef.current;
+      if (args.pageId !== undefined && args.pageId !== currentDraft.id) {
+        throw new Error('当前页与目标页不同，请先用 switch_comic_page 切换到目标页');
+      }
+      if (args.mode !== undefined && args.mode !== currentDraft.creationMode) {
+        throw new Error('漫画创作模式已变化，请重新读取');
+      }
       const builtinMatch = args.custom === true
         ? undefined
         : COMIC_LAYOUT_TEMPLATES.find(item => item.id === templateId);
       const customMatch = args.custom === false
         ? undefined
         : latestCustomTemplatesRef.current.find(item => item.id === templateId);
+      const beforeIds = new Set(
+        currentDraft.creationMode === 'manual'
+          ? currentDraft.panels.map(item => item.id)
+          : currentDraft.aiPage.guidePanels.map(item => item.id),
+      );
+      const freshPanelIds = (nextDraft: ComicPageDraft) => {
+        const list = nextDraft.creationMode === 'manual' ? nextDraft.panels : nextDraft.aiPage.guidePanels;
+        return list.filter(item => !beforeIds.has(item.id)).map(item => item.id);
+      };
 
       if (builtinMatch) {
-        const nextDraft = syncComicLayerStack(applyBuiltinTemplateToDraft(currentDraft, builtinMatch.id, scope));
+        let nextDraft: ComicPageDraft | undefined;
+        flushSync(() => applyDraftChange(current => {
+          nextDraft = syncComicLayerStack(applyBuiltinTemplateToDraft(current, builtinMatch.id, scope));
+          return nextDraft;
+        }, true));
+        if (!nextDraft) throw new Error('套用分镜模板失败，请重新读取');
         latestComicDraftRef.current = nextDraft;
-        applyDraftChange(current => applyBuiltinTemplateToDraft(current, builtinMatch.id, scope), true);
         if (currentDraft.creationMode === 'manual') {
           latestComicSelectionRef.current = null;
           setSelection(null);
@@ -4829,12 +5337,18 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           mode: nextDraft.creationMode,
           panelCount: nextDraft.panels.length,
           guidePanelCount: nextDraft.aiPage.guidePanels.length,
+          pageId: nextDraft.id,
+          panelIds: freshPanelIds(nextDraft),
         };
       }
       if (customMatch) {
-        const nextDraft = syncComicLayerStack(applyCustomTemplateToDraft(currentDraft, customMatch, scope));
+        let nextDraft: ComicPageDraft | undefined;
+        flushSync(() => applyDraftChange(current => {
+          nextDraft = syncComicLayerStack(applyCustomTemplateToDraft(current, customMatch, scope));
+          return nextDraft;
+        }, true));
+        if (!nextDraft) throw new Error('套用分镜模板失败，请重新读取');
         latestComicDraftRef.current = nextDraft;
-        applyDraftChange(current => applyCustomTemplateToDraft(current, customMatch, scope), true);
         if (currentDraft.creationMode === 'manual') {
           latestComicSelectionRef.current = null;
           setSelection(null);
@@ -4850,6 +5364,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           mode: nextDraft.creationMode,
           panelCount: nextDraft.panels.length,
           guidePanelCount: nextDraft.aiPage.guidePanels.length,
+          pageId: nextDraft.id,
+          panelIds: freshPanelIds(nextDraft),
         };
       }
       throw new Error(`未找到分镜模板「${templateId}」，请先调用 list_comic_templates 获取有效 templateId`);
@@ -5707,7 +6223,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                   onUpdateDraft={applyDraftChange}
                   onUpdateAiPage={handleUpdateAiPage}
                   onTogglePreserveGuideLayout={setPreserveGuideLayout}
-                  onPlanAiStoryboard={() => void handlePlanAiStoryboard()}
+                  onPlanAiStoryboard={() => void handlePlanAiStoryboard().catch(error => notify(error instanceof Error ? error.message : t('AI 分镜编排失败，请检查漫画 AI 模型配置'), 'error'))}
                   onOpenAiConfigModal={() => setAiConfigModalOpen(true)}
                   onToggleAiCreativeDirect={() => void handleToggleAiCreativeDirect()}
                   onInitAiFromTemplate={handleInitAiFromTemplate}

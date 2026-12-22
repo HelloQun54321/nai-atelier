@@ -34,6 +34,14 @@ test('字节扫描跨每个 UTF-8、转义和数组边界，拒绝不完整或�
     for (const invalid of ['{"a":["x"]', '{"a":["x",]}', '{"a":[],}', '{"a":4}', '{"a":[4]}', '{"a":[],"a":[]}', '{"a":["\\q"]}', '{}x']) {
       await writeFile(path, invalid); await assert.rejects(indexArtistSampleFile(path, { highWaterMark: 1 }));
     }
+    // 四字节中的每个位置都必须保留原有的字符串合法性检查。
+    for (let lane = 0; lane < 4; lane++) {
+      for (const invalid of [0, 31, 34, 92, 128, 255]) {
+        const prefix = Buffer.from('{"a":["' + 'A'.repeat(lane));
+        await writeFile(path, Buffer.concat([prefix, Buffer.from([invalid]), Buffer.from('zzzz"]}')]));
+        await assert.rejects(indexArtistSampleFile(path));
+      }
+    }
     const controller = new AbortController(); controller.abort();
     await assert.rejects(indexArtistSampleFile(path, { signal: controller.signal }), { name: 'AbortError' });
     await writeFile(path, data);
@@ -86,6 +94,31 @@ test('多图读取、来源、归一冲突、缓存重启、原包只读及文�
     await service.control('remove', 'v45'); assert.equal((await service.status(true)).packs[0].phase, 'unconfigured');
     assert.equal(await readFile(path, 'utf8'), JSON.stringify({ changed: [] })); assert.equal(writes, 1);
   } finally { service?.close(); removeWorkspace(root); }
+});
+
+test('旧偏移缓存按需定位单图，保留跨缓冲区转义、并发翻页及原收藏地址', async () => {
+  const root = createWorkspace('artist-legacy-ranges-');
+  const path = join(root, 'pack'), cacheDir = join(root, 'cache');
+  const options = { cacheDir, loadPreferences: async () => ({ artistSamplePacks: { v45: path } }), savePreferences: async () => {} };
+  let service;
+  try {
+    const image = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#abcdef' } }).png().toBuffer();
+    // 第一项的反斜线恰在旧索引扫描缓冲区末尾，下一块开头的引号不结束该项。
+    const leading = 'x'.repeat(65534) + '"';
+    await writeFile(path, JSON.stringify({ a: [leading, image.toString('base64'), image.toString('base64')] }));
+    service = createArtistSamples(options);
+    const { revision } = await ready(service);
+    await service.close();
+    const cachePath = join(cacheDir, 'v45-' + revision + '.json');
+    const cache = JSON.parse(await readFile(cachePath, 'utf8'));
+    delete cache.entries.a.ranges;
+    await writeFile(cachePath, JSON.stringify(cache));
+    service = createArtistSamples(options);
+    assert.equal((await ready(service)).revision, revision);
+    const results = await Promise.all([2, 1, 2].map(index => service.readImage(imageSource('a', revision, index))));
+    for (const result of results) assert.deepEqual(result.buffer, image);
+    assert.deepEqual(await readFile(cachePath, 'utf8'), JSON.stringify(cache));
+  } finally { await service?.close(); removeWorkspace(root); }
 });
 
 test('控制接口取消可重建，选择只保存注册路径，缓存损坏自动重新扫描', async () => {
@@ -653,6 +686,8 @@ test('Full 图片增量摘要跨 chunk 保持一致，普通索引不改变缓�
     for (const highWaterMark of [1, 7]) {
       const entries = await indexArtistSampleFile(path, { highWaterMark, hashImages: true });
       assert.deepEqual(entries.tag.hashes, [rawImage, 'YQ=='].map(value => createHash('sha256').update(value).digest('hex')));
+      const bytes = await readFile(path);
+      assert.deepEqual(entries.tag.ranges.map(([start, end]) => bytes.subarray(start, end).toString()), ['"' + rawImage + '"', '"YQ=="']);
     }
   } finally { removeWorkspace(root); }
 });

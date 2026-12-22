@@ -321,7 +321,6 @@ export const SmartImage: React.FC<SmartImageProps> = React.memo(({
 
   // 页面隐藏时已激活的图保持展示（见上方激活 effect）；只有真正激活过的源才算可渲染。
   const activated = eager || activatedSrc === src;
-  const variant = thumbnailVariant ?? selectThumbnailVariant(variantWidth);
   const upgradeTarget = upgradeSrc && upgradeSrc !== src ? upgradeSrc : undefined;
 
   // 升级源随目标变化重置；页面隐藏/显示不重置（与主图同样保留已显示内容）。
@@ -431,6 +430,9 @@ export const SmartImage: React.FC<SmartImageProps> = React.memo(({
       return;
     }
 
+    // 测宽已排队更新档位时，等下一次渲染再请求，避免先下载默认的小图。
+    if (!thumbnailVariant && variantWidth !== variantFloorRef.current) return;
+    const variant = thumbnailVariant ?? selectThumbnailVariant(variantWidth);
     const thumbnailUrl = buildMediaUrl(src, variant, previewTransform);
     const effectiveRetry = retryToken + retryAttempt;
     let displayUrl = pin && thumbnailUrl.startsWith('/api/media') ? `${thumbnailUrl}&pin=1` : thumbnailUrl;
@@ -455,7 +457,7 @@ export const SmartImage: React.FC<SmartImageProps> = React.memo(({
       active = false;
       resource.release();
     };
-  }, [activated, viewActive, pin, src, useOriginal, variant, previewTransform, retryToken, retryAttempt]);
+  }, [activated, viewActive, pin, src, useOriginal, thumbnailVariant, variantWidth, previewTransform, retryToken, retryAttempt]);
 
   useEffect(() => {
     if (!upgradeActivated || !upgradeTarget) {

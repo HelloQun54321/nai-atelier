@@ -269,6 +269,15 @@ export const createDefaultSketchbook = (): ComicBook => {
   });
 };
 
+let pendingWrite: Promise<void> = Promise.resolve();
+
+/** 将作品写入串行排队，确保同一页的保存/删除按发起顺序提交，避免旧请求覆盖新状态。 */
+function enqueueWrite<T>(write: () => Promise<T>): Promise<T> {
+  const next = pendingWrite.then(write);
+  pendingWrite = next.then(() => {}, () => {});
+  return next;
+}
+
 export const comicBookshelfService = {
   /** 从后端 D1 加载书架；后端未重启或离线时自动降级本地缓存并保证自带「速写单页集」。 */
   loadBooks: async (): Promise<{ books: ComicBook[]; syncedToServer: boolean }> => {
@@ -314,7 +323,7 @@ export const comicBookshelfService = {
   saveBook: async (
     book: ComicBook,
     options: ComicBookSaveOptions = {},
-  ): Promise<ComicBookSaveResult> => {
+  ): Promise<ComicBookSaveResult> => enqueueWrite(async () => {
     const normalized = normalizeBook(book);
     const fingerprint = computeComicBookFingerprint(normalized);
     const expectedRevision = typeof options.expectedRevision === 'number' && Number.isSafeInteger(options.expectedRevision)
@@ -405,9 +414,9 @@ export const comicBookshelfService = {
     }
     upsertBookInLocalCache(normalized);
     return { ok: false, book: normalized, syncedToServer: false };
-  },
+  }),
 
-  deleteBook: async (bookId: string): Promise<boolean> => {
+  deleteBook: async (bookId: string): Promise<boolean> => enqueueWrite(async () => {
     try {
       const response = await fetch(`/api/comic-books/${encodeURIComponent(bookId)}`, {
         method: 'DELETE',
@@ -425,5 +434,5 @@ export const comicBookshelfService = {
     } catch {
       return false;
     }
-  },
+  }),
 };

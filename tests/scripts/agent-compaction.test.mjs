@@ -62,7 +62,7 @@ test('摘要失败、输出截断、空内容及取消不产出半成品且不�
       if (mode === 'abort') controller.abort(new DOMException('合成取消', 'AbortError'));
       return { role: 'assistant', content: [{ type: 'text', text: mode === 'empty' ? '' : '不完整摘要' }], stopReason: mode === 'error' ? 'error' : mode === 'length' ? 'length' : 'stop', errorMessage: 'synthetic failure', usage: {} };
     } };
-    await assert.rejects(compactAgentMessages({ messages, models, model, signal: controller.signal, estimateTokens }));
+    await assert.rejects(compactAgentMessages({ messages, models, model, signal: controller.signal, estimateTokens }), mode === 'length' ? /上下文摘要达到输出上限/ : undefined);
     assert.deepEqual(messages, original);
     assert.ok(calls <= 2);
   }
@@ -141,4 +141,40 @@ test('每次摘要有独立总超时，即使模型不响应取消也停止等�
   assert.equal(calls, 1);
   assert.equal(callSignal.aborted, true);
   assert.deepEqual(messages, original);
+});
+
+test('摘要模型输出截断与返回工具调用使用不同报错', async () => {
+  for (const [mode, expected] of [['length', /上下文摘要达到输出上限/], ['toolUse', /摘要模型返回了工具调用/], ['toolCall', /摘要模型返回了工具调用/]]) {
+    const messages = history(), original = structuredClone(messages);
+    const models = { async completeSimple() {
+      return {
+        role: 'assistant',
+        content: mode === 'toolCall' ? [{ type: 'toolCall', id: 'call-1', name: 'get_chain', arguments: {} }] : [{ type: 'text', text: '不完整摘要' }],
+        stopReason: mode === 'length' ? 'length' : mode === 'toolUse' ? 'toolUse' : 'stop',
+        usage: {},
+      };
+    } };
+    await assert.rejects(compactAgentMessages({ messages, models, model, estimateTokens }), expected);
+    assert.deepEqual(messages, original);
+  }
+});
+
+test('大上下文模型放宽摘要保留预算并按输出上限控制分批', async () => {
+  const largeModel = { ...model, id: 'large', contextWindow: 128000, maxTokens: 20000 };
+  const first = summaryModel();
+  const result = await compactAgentMessages({ messages: history(60), models: first, model: largeModel, estimateTokens });
+  assert.equal(result.compacted, true);
+  assert.equal(first.calls[0].options.maxTokens, 13107, 'reserveTokens 使用默认上限而非旧的 4096 上限');
+
+  const oversized = [{ role: 'user', content: [{ type: 'text', text: 'B'.repeat(215000) }], timestamp: 1 }, ...history(40)];
+  const rejected = summaryModel();
+  await assert.rejects(compactAgentMessages({ messages: oversized, models: rejected, model: largeModel, estimateTokens }), /单组历史内容超过摘要模型预算/);
+  assert.equal(rejected.calls.length, 0, '超预算在调用摘要模型前拦截');
+
+  const cappedModel = { ...largeModel, maxTokens: 4096 };
+  const accepted = summaryModel();
+  const compacted = await compactAgentMessages({ messages: oversized, models: accepted, model: cappedModel, estimateTokens });
+  assert.equal(compacted.compacted, true, '较小输出上限不会挤占同样过度的输入预算');
+  assert.equal(accepted.calls[0].options.maxTokens, 4096);
+  assert.ok(accepted.calls.length >= 1);
 });

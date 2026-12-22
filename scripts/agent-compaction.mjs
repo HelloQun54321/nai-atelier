@@ -1,4 +1,4 @@
-import { prepareCompaction, generateSummaryWithUsage, estimateTokens as estimatePiMessageTokens } from '@earendil-works/pi-agent-core';
+import { DEFAULT_COMPACTION_SETTINGS, prepareCompaction, generateSummaryWithUsage, estimateTokens as estimatePiMessageTokens } from '@earendil-works/pi-agent-core';
 import { agentTokenUsage } from './agent-runtime.mjs';
 import { normalizeLanguage } from '../locales/index.mjs';
 
@@ -48,7 +48,7 @@ export const compactAgentMessages = async ({ messages, compaction, models, model
   const entries = messages.flatMap((message, index) => index < start || isSnapshot(message) ? [] : [{ type: 'message', id: `message-${index}`, parentId: null, timestamp: new Date(0).toISOString(), message }]);
   if (entries.length < 2) return { compacted: false };
   const contextWindow = model.contextWindow || 32_000;
-  const reserveTokens = Math.max(256, Math.min(4096, Math.floor(contextWindow * 0.15)));
+  const reserveTokens = Math.max(256, Math.min(DEFAULT_COMPACTION_SETTINGS.reserveTokens, Math.floor(contextWindow * 0.15)));
   const settings = { enabled: true, reserveTokens, keepRecentTokens: Math.max(1, Math.min(8192, Math.floor(contextWindow * 0.2), entries.slice(-80).reduce((total, entry) => total + estimatePiMessageTokens(entry.message), 0))) };
   const prepared = prepareCompaction(entries, settings);
   if (!prepared.ok) throw prepared.error;
@@ -61,7 +61,7 @@ export const compactAgentMessages = async ({ messages, compaction, models, model
   // 一段旧会话也可能大于当前模型窗口，按完整工具调用组分批更新同一份 Pi 摘要。
   const batches = [];
   let batch = [], group = [];
-  const batchBudget = Math.max(256, Math.floor(contextWindow * 0.5) - reserveTokens);
+  const batchBudget = Math.max(256, Math.floor(contextWindow * 0.5) - Math.min(reserveTokens, model.maxTokens || reserveTokens));
   const flushGroup = () => {
     if (!group.length) return;
     if (estimateTokens(group) > batchBudget) throw new Error('单组历史内容超过摘要模型预算，请选择更大上下文模型');
@@ -85,7 +85,8 @@ export const compactAgentMessages = async ({ messages, compaction, models, model
       callSignal.throwIfAborted();
       const aborted = new Promise((_, reject) => { rejectAbort = () => reject(callSignal.reason); callSignal.addEventListener('abort', rejectAbort, { once: true }); });
       const response = await Promise.race([models.completeSimple(selectedModel, context, { ...options, signal: callSignal }), aborted]);
-      if (response.stopReason === 'length' || response.content?.some(part => part.type === 'toolCall')) throw new Error('上下文摘要未完整生成，原会话已保留');
+      if (response.stopReason === 'length') throw new Error('上下文摘要达到输出上限，原会话已保留');
+      if (response.stopReason === 'toolUse' || response.content?.some(part => part.type === 'toolCall')) throw new Error('摘要模型返回了工具调用，原会话已保留');
       return response;
     } finally {
       clearTimeout(timer);
@@ -95,7 +96,7 @@ export const compactAgentMessages = async ({ messages, compaction, models, model
   for (const currentMessages of batches) {
     signal?.throwIfAborted();
     const result = await generateSummaryWithUsage(currentMessages, summaryModels, model, reserveTokens, signal,
-      `Write the summary in ${normalizeLanguage(language)}. Keep Prompt/Tag text, IDs, paths, and original names verbatim. Preserve user goals, constraints, decisions, completed actions with receipts, unresolved work, and source IDs. Historical workspace snapshots are excluded; never invent current workspace state.`, summary, thinkingLevel, { enabled: false, maxRetries: 0, baseDelayMs: 0 });
+      `Write the summary in ${normalizeLanguage(language)}. Return only a concise text summary. Treat tool calls as history; do not invoke them. Keep Prompt/Tag text, IDs, paths, and original names verbatim. Preserve user goals, constraints, decisions, completed actions with receipts, unresolved work, and source IDs. Historical workspace snapshots are excluded; never invent current workspace state.`, summary, thinkingLevel, { enabled: false, maxRetries: 0, baseDelayMs: 0 });
     if (!result.ok) throw result.error;
     if (!result.value.text?.trim()) throw new Error('模型未返回有效上下文摘要，原会话已保留');
     summary = result.value.text;

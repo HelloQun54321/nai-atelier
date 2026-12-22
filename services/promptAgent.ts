@@ -605,9 +605,10 @@ export const promptAgentService = {
   /** 漫画「AI 整页锚点编排」：按漫画独立配置（继承助手 / 已保存 API / 独立配置）与模型破限策略单次返回整页引导区与四类空间锚点 JSON。 */
   planComicStoryboard: async (
     input: import('./comic/comicStoryboardAgent.mjs').ComicStoryboardInput,
+    signal?: AbortSignal,
   ): Promise<import('./comic/comicStoryboardAgent.mjs').ComicStoryboardResult> => {
     const response = await fetch('/api/prompt-agent/comic-storyboard', {
-      method: 'POST',
+      method: 'POST', signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
     });
@@ -616,7 +617,7 @@ export const promptAgentService = {
       const { buildComicStoryboardSystemPrompt, buildComicStoryboardUserMessage, parseComicStoryboardResponse } =
         await import('./comic/comicStoryboardAgent.mjs');
       const fallback = await fetch('/api/prompt-agent/tidy-prompt', {
-        method: 'POST',
+        method: 'POST', signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           instruction: buildComicStoryboardSystemPrompt({

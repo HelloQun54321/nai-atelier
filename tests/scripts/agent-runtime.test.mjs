@@ -341,8 +341,10 @@ test('Token 摘要与旧日志导出剔除金额，原资料不变，NovelAI Anl
 test('大像素回执只允许画布观察命令，不能放宽普通客户端命令回执', async () => {
   const bridge = new AgentUiBridge(); let event;
   const large = { ok: true, result: { image: { data: 'a'.repeat(100000), mimeType: 'image/jpeg' } } };
-  const pending = bridge.request('s', { action: 'command', command: 'inspect_edit_canvas' }, value => { event = value; });
-  bridge.reply('s', { requestId: event.requestId, result: large }); assert.deepEqual(await pending, large);
+  for (const command of ['inspect_edit_canvas', 'inspect_comic_canvas']) {
+    const pending = bridge.request('s', { action: 'command', command }, value => { event = value; });
+    bridge.reply('s', { requestId: event.requestId, result: large }); assert.deepEqual(await pending, large);
+  }
   const ordinary = bridge.request('s', { action: 'command', command: 'open_settings' }, value => { event = value; });
   assert.throws(() => bridge.reply('s', { requestId: event.requestId, result: large }), /超限|无效/);
   bridge.reply('s', { requestId: event.requestId, result: { ok: true } }); await ordinary;

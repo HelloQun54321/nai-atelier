@@ -54,7 +54,7 @@ export class AgentUiBridge {
     if (payload.error) pending.finish(new Error(String(payload.error).slice(0, 500)));
     else {
       const result = payload.result;
-      const imageReply = pending.operation.action === 'command' && pending.operation.command === 'inspect_edit_canvas';
+      const imageReply = pending.operation.action === 'command' && ['inspect_edit_canvas', 'inspect_comic_canvas'].includes(pending.operation.command);
       const serialized = JSON.stringify(result ?? null);
       if (result === undefined || typeof serialized !== 'string' || serialized.length > (imageReply ? 1_600_000 : 65_536)) {
         throw Object.assign(new Error('客户端回执格式无效或体积超限'), { status: 400 });

@@ -8,7 +8,7 @@ import { AgentLocalImages } from './agent-local-images.mjs';
 import { AgentUiBridge } from './agent-ui-bridge.mjs';
 import { HeadlessStyleRollEngine } from './agent-headless-engines.mjs';
 import { CREATIVE_READ_ACTIONS, createCreativeAgentTools } from './agent-tools-creative.mjs';
-import { LIBRARY_READ_ACTIONS, createLibraryAgentTools } from './agent-tools-library.mjs';
+import { COMIC_READ_COMMANDS, LIBRARY_READ_ACTIONS, createLibraryAgentTools } from './agent-tools-library.mjs';
 import { SYSTEM_READ_ACTIONS, createSystemAgentTools, executeExtendedConfirmedProjectAction } from './agent-tools-system.mjs';
 import { applyAgentClientChanges, diffAgentClientDraft, hasConsistentStructuredHistoryPrompt } from '../services/agentLabSync.mjs';
 import { createAgentPromptChange, validateAgentPromptChanges, pickPromptVersionContent, canonicalPromptVersionContent, createAppliedAgentPromptChange } from '../services/agentPromptChanges.mjs';
@@ -351,7 +351,7 @@ const DOMAIN_READ_ACTIONS = { ...CREATIVE_READ_ACTIONS, ...LIBRARY_READ_ACTIONS,
 const isToolCallReadOnly = (toolName, args) => {
   if (isAgentReadTool(toolName) || toolName === 'request_user_input') return true;
   if (toolName === 'manage_local_files' && args?.action === 'request_folder_access' && args?.access === 'read') return true;
-  if (toolName === 'manage_comic_studio' && args?.action === 'canvas_command') return ['get_comic_studio_state', 'list_comic_templates', 'list_comic_anchors'].includes(String(args?.command || ''));
+  if (toolName === 'manage_comic_studio' && args?.action === 'canvas_command') return COMIC_READ_COMMANDS.includes(String(args?.command || ''));
   const allowed = DOMAIN_READ_ACTIONS[toolName];
   return Boolean(allowed && allowed.has(String(args?.action || '')));
 };
@@ -2912,7 +2912,8 @@ export class PromptAgentService {
   /**
    * 漫画「AI 整页锚点编排」：支持继承创作助手、选择已保存 API 配置或独立 API 配置，并按模型级配置决定是否注入破限规则，不写入聊天记录。
    */
-  async planComicStoryboard(input = {}) {
+  async planComicStoryboard(input = {}, signal) {
+    signal?.throwIfAborted();
     const storyPrompt = String(input.storyPrompt || '').trim();
     if (!storyPrompt) throw Object.assign(new Error('请先输入本页剧情大纲或分镜台本'), { status: 400 });
     const exec = this.resolveComicStoryboardExecution();
@@ -2952,10 +2953,16 @@ export class PromptAgentService {
         streamFn: runtime.streamSimple.bind(runtime),
         sessionId: `nai-comic-${randomUUID()}`,
       });
-      await agent.prompt(buildComicStoryboardUserMessage({
-        ...input,
-        ...(customAssets ? { customAssets } : {}),
-      }));
+      const abort = () => agent.abort();
+      signal?.throwIfAborted();
+      signal?.addEventListener('abort', abort, { once: true });
+      try {
+        await agent.prompt(buildComicStoryboardUserMessage({
+          ...input,
+          ...(customAssets ? { customAssets } : {}),
+        }));
+        signal?.throwIfAborted();
+      } finally { signal?.removeEventListener('abort', abort); }
       if (agent.state.errorMessage) {
         const hint = exec.creativeDirectEffective && /content|policy|safety|filter|400|refus|blocked/i.test(agent.state.errorMessage)
           ? '（当前模型可能不支持破限提示词，可在漫画 AI 配置中关闭该模型的破限模式后重试）'
@@ -4944,7 +4951,7 @@ export class PromptAgentService {
         agentSessionId: sessionId,
         agentOperationScope: `${sessionId}/${(storedSession.messages || []).filter(isConversationUserMessage).length + (input?.mode === 'retry' ? 0 : 1)}`,
         signal: combined,
-        requestUI: operation => this.uiBridge.request(sessionId, operation, taskEmit, combined, 20_000, text(contextData.clientSettings.pageClientId).slice(0, 100)),
+        requestUI: operation => this.uiBridge.request(sessionId, operation, taskEmit, combined, operation.action === 'command' && operation.command === 'plan_comic_storyboard' ? this.modelCallTimeoutMs : 20_000, text(contextData.clientSettings.pageClientId).slice(0, 100)),
         getClientDraft: () => this.runs.get(sessionId)?.clientDraft,
         getToolInventory: () => allTools.map(tool => ({ name: tool.name, label: tool.label, enabled: tools.some(item => item.name === tool.name) })),
         enableToolGroup: (groups, source = 'explicit') => {

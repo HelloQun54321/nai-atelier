@@ -29,16 +29,39 @@ const failure = message => Object.assign(new Error(message), { status: 400 });
 const signature = (path, info) => ({ path, size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, ino: info.ino, dev: info.dev, version: VERSION });
 const revisionFor = value => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 24);
 
+// 四字节中出现低于 # 的字符（含引号）、反斜杠或非 ASCII 时，交回逐字节解析。
+// 减法借位最多使快路径提前停止，尾部不足四字节也由原解析器检查。
+function skipSimpleImageBytes(view, position) {
+  while (position + 4 <= view.byteLength) {
+    const word = view.getUint32(position, true);
+    const slash = word ^ 0x5c5c5c5c;
+    const special = word | (word - 0x23232323) | ((slash - 0x01010101) & ~slash);
+    if (special & 0x80808080) break;
+    position += 4;
+  }
+  return position;
+}
+
 // 只扫描顶层对象及字符串数组的字节语法，不将整包或图片内容载入内存。
-export async function indexArtistSampleFile(path, { signal, onProgress = () => {}, highWaterMark = 1024 * 1024, hashImages = false } = {}) {
+export async function indexArtistSampleFile(path, { signal, onProgress = () => {}, highWaterMark = 1024 * 1024, hashImages = false, expectedSha256 } = {}) {
   const entries = Object.create(null);
   let offset = 0, state = 'object', stringKind = '', escaped = false, unicodeLeft = 0;
   let keyBytes = [], key = '', start = 0, count = 0, canClose = true;
-  let imageHash, hashes = [];
+  let imageHash, hashes = [], ranges = [], imageStart = 0;
+  const fileHash = expectedSha256 ? createHash('sha256') : null;
+  // 跳过连续的普通 ASCII 图片数据，转义、引号和非法字节仍走原有语法检查。
   const stream = createReadStream(path, { highWaterMark, signal });
   for await (const chunk of stream) {
+    fileHash?.update(chunk);
+    const view = new DataView(chunk.buffer, chunk.byteOffset, chunk.byteLength);
     let hashStart = imageHash ? 0 : -1;
     for (let chunkIndex = 0; chunkIndex < chunk.length; chunkIndex++) {
+      if (stringKind === 'image' && !escaped && !unicodeLeft) {
+        const stop = skipSimpleImageBytes(view, chunkIndex);
+        offset += stop - chunkIndex;
+        chunkIndex = stop;
+        if (stop === chunk.length) break;
+      }
       const byte = chunk[chunkIndex];
       if (stringKind) {
         if (stringKind === 'key') {
@@ -60,6 +83,7 @@ export async function indexArtistSampleFile(path, { signal, onProgress = () => {
             state = 'colon';
           } else {
             if (imageHash) { imageHash.update(chunk.subarray(hashStart, chunkIndex)); hashes.push(imageHash.digest('hex')); imageHash = undefined; hashStart = -1; }
+            ranges.push([imageStart, offset + 1]);
             count++; state = 'arrayEnd';
           }
           stringKind = '';
@@ -69,10 +93,10 @@ export async function indexArtistSampleFile(path, { signal, onProgress = () => {
         else if (state === 'key' && byte === 34) { stringKind = 'key'; keyBytes = [34]; }
         else if (state === 'key' && byte === 125 && canClose) state = 'done';
         else if (state === 'colon' && byte === 58) state = 'array';
-        else if (state === 'array' && byte === 91) { start = offset; count = 0; hashes = []; canClose = true; state = 'item'; }
-        else if (state === 'item' && byte === 34) { stringKind = 'image'; if (hashImages) { imageHash = createHash('sha256'); hashStart = chunkIndex + 1; } }
+        else if (state === 'array' && byte === 91) { start = offset; count = 0; hashes = []; ranges = []; canClose = true; state = 'item'; }
+        else if (state === 'item' && byte === 34) { stringKind = 'image'; imageStart = offset; if (hashImages) { imageHash = createHash('sha256'); hashStart = chunkIndex + 1; } }
         else if ((state === 'arrayEnd' || (state === 'item' && canClose)) && byte === 93) {
-          entries[key] = { start, end: offset + 1, count, ...(hashImages ? { hashes } : {}) }; state = 'entryEnd';
+          entries[key] = { start, end: offset + 1, count, ranges, ...(hashImages ? { hashes } : {}) }; state = 'entryEnd';
         } else if (state === 'arrayEnd' && byte === 44) { state = 'item'; canClose = false; }
         else if (state === 'entryEnd' && byte === 44) { state = 'key'; canClose = false; }
         else if (state === 'entryEnd' && byte === 125) state = 'done';
@@ -83,8 +107,50 @@ export async function indexArtistSampleFile(path, { signal, onProgress = () => {
     if (imageHash) imageHash.update(chunk.subarray(hashStart));
     onProgress(offset);
   }
+  if (fileHash && fileHash.digest('hex') !== expectedSha256) throw failure('V5 Full 图包来源校验失败，请重新选择或下载');
   if (state !== 'done' || stringKind) throw failure('图包 JSON 不完整');
   return entries;
+}
+
+function validImageRanges(entry) {
+  // 旧缓存没有单图偏移，首次访问时按需定位；保留收藏和历史中的 revision。
+  if (entry.ranges === undefined) return true;
+  return Array.isArray(entry.ranges) && entry.ranges.length === entry.count
+    && entry.ranges.every((range, i) => Array.isArray(range) && range.length === 2
+      && Number.isSafeInteger(range[0]) && Number.isSafeInteger(range[1])
+      && range[0] > (i ? entry.ranges[i - 1][1] : entry.start)
+      && range[1] >= range[0] + 2 && range[1] < entry.end);
+}
+
+async function imageRange(handle, entry, index) {
+  const ranges = entry.ranges ??= [];
+  if (ranges[index]) return ranges[index];
+  // 旧索引从最近一次已定位的图片向后扫描。达到目标即停，固定缓冲区避免整组读入。
+  let number = ranges.length;
+  let position = number ? ranges[number - 1][1] : entry.start + 1;
+  let begin = -1, escaped = false;
+  const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, entry.end - position));
+  while (position < entry.end) {
+    const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, entry.end - position), position);
+    if (!bytesRead) throw failure('图包文件不完整');
+    for (let i = 0; i < bytesRead; i++) {
+      const byte = chunk[i];
+      if (escaped) escaped = false;
+      else if (byte === 92 && begin >= 0) escaped = true;
+      else if (byte === 34) {
+        if (begin < 0) begin = position + i;
+        else {
+          const range = [begin, position + i + 1];
+          ranges[number] = range;
+          if (number === index) return range;
+          number++;
+          begin = -1;
+        }
+      }
+    }
+    position += bytesRead;
+  }
+  throw failure('画师图片组无效');
 }
 
 /** 读取本地分享的样张包（.pack）：只读头部与索引区，不加载图片数据。 */
@@ -202,10 +268,10 @@ export function createArtistSamples({ cacheDir, loadPreferences, savePreferences
     Object.assign(pack, { phase: 'indexing', progress: 0, processedBytes: 0, count: 0, entries: null, error: undefined });
     try {
       const path = pack.path;
-      if (pack.model && !await verifiedFull(path, pack, controller.signal)) throw failure('V5 Full 图包来源校验失败，请重新选择或下载');
       const info = await stat(path);
       if (controller.signal.aborted || pack.controller !== controller) return;
       if (!info.isFile()) throw failure('请选择图包文件');
+      if (pack.model && (info.size !== pack.size || !pack.sha256)) throw failure('V5 Full 图包来源校验失败，请重新选择或下载');
       const identity = identityFor(pack, info); pack.totalBytes = info.size; pack.revision = revisionFor(identity);
       const revision = pack.revision;
       const file = join(cacheDir, `${pack.id}-${pack.revision}.json`);
@@ -214,13 +280,14 @@ export function createArtistSamples({ cacheDir, loadPreferences, savePreferences
           const saved = JSON.parse(await readFile(file, 'utf8'));
           if (JSON.stringify(saved.identity) === JSON.stringify(identity) && saved.entries && typeof saved.entries === 'object' && !Array.isArray(saved.entries)
             && Object.values(saved.entries).every(entry => Number.isSafeInteger(entry.start) && Number.isSafeInteger(entry.end) && entry.start >= 0 && entry.end > entry.start && entry.end <= info.size && Number.isSafeInteger(entry.count) && entry.count >= 0
+              && validImageRanges(entry)
               && (!pack.model || (Array.isArray(entry.hashes) && entry.hashes.length === entry.count && entry.hashes.every(hash => /^[a-f0-9]{64}$/.test(hash)))))) {
             if (controller.signal.aborted || pack.controller !== controller) return;
             publish(pack, saved.entries); return;
           }
         } catch { /* 缓存可丢弃，原包保持只读。 */ }
       }
-      const entries = await indexArtistSampleFile(path, { signal: controller.signal, hashImages: Boolean(pack.model), onProgress: bytes => { if (pack.controller === controller) { pack.processedBytes = bytes; pack.progress = info.size ? bytes / info.size * 100 : 0; onProgress(); } } });
+      const entries = await indexArtistSampleFile(path, { signal: controller.signal, hashImages: Boolean(pack.model), expectedSha256: pack.model ? pack.sha256 : undefined, onProgress: bytes => { if (pack.controller === controller) { pack.processedBytes = bytes; pack.progress = info.size ? bytes / info.size * 100 : 0; onProgress(); } } });
       if (revisionFor(identityFor(pack, await stat(path))) !== revision) throw failure('索引期间图包发生变化，请重新建立索引');
       if (controller.signal.aborted || pack.controller !== controller) return;
       await mkdir(cacheDir, { recursive: true });
@@ -505,8 +572,6 @@ export function createArtistSamples({ cacheDir, loadPreferences, savePreferences
         index -= count;
       }
     }
-    // shortcut: 单画师数组限64MiB，上游出现更大条目时再增加数组内图片偏移索引。
-    if (entry.end - entry.start > 64 * 1024 * 1024) throw failure('单个画师图片组过大');
     const { path, revision, controller, children } = pack;
     const unchanged = () => pack.path === path && pack.revision === revision && pack.controller === controller && pack.children === children;
     const assertCurrent = () => { if (!unchanged()) throw failure('画师图包索引失效，请刷新后重试'); };
@@ -517,14 +582,16 @@ export function createArtistSamples({ cacheDir, loadPreferences, savePreferences
     };
     try {
       assertCurrent(); await verifyHandle();
-      const bytes = Buffer.alloc(entry.end - entry.start); let read = 0;
-      while (read < bytes.length) { const result = await handle.read(bytes, read, bytes.length - read, entry.start + read); if (!result.bytesRead) throw failure('图包文件不完整'); read += result.bytesRead; }
+      const [start, end] = await imageRange(handle, entry, index);
+      if (end - start > 64 * 1024 * 1024) throw failure('单张画师图片过大');
+      const bytes = Buffer.alloc(end - start); let read = 0;
+      while (read < bytes.length) { const result = await handle.read(bytes, read, bytes.length - read, start + read); if (!result.bytesRead) throw failure('图包文件不完整'); read += result.bytesRead; }
       const valid = await verify(pack); assertCurrent();
       if (!valid) { invalidate(pack); throw failure('图包文件已变化'); }
       await verifyHandle();
-      const images = JSON.parse(bytes.toString('utf8'));
-      if (!Array.isArray(images) || images.length !== entry.count || typeof images[index] !== 'string') throw failure('画师图片组无效');
-      const encoded = images[index].replace(/^data:image\/(?:jpeg|png|webp);base64,/, '');
+      const image = JSON.parse(bytes.toString('utf8'));
+      if (typeof image !== 'string') throw failure('画师图片组无效');
+      const encoded = image.replace(/^data:image\/(?:jpeg|png|webp);base64,/, '');
       if (!encoded || encoded.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) throw failure('画师样张 Base64 无效');
       const buffer = Buffer.from(encoded, 'base64');
       const contentType = buffer[0] === 255 && buffer[1] === 216 && buffer[2] === 255 ? 'image/jpeg'

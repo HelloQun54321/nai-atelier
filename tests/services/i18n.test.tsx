@@ -12,7 +12,7 @@ import messages from '../../locales/messages.json';
 import { sourceLabel } from '../../services/inspirationUtils';
 
 it('助手上下文压缩操作、估算说明与失败原因具备完整译文', () => {
-  const keys = ['助手命令', '输入要求，或用 / 查看命令…', '压缩上下文', '正在压缩上下文…', '上下文已压缩', '当前上下文无需压缩', '压缩上下文失败', '摘要压缩后的上下文估算', '最近一次模型回复用量，含缓存与输出', '上下文已用 {0}% · {1} / {2} tokens（{3}）', '单组历史内容超过摘要模型预算，请选择更大上下文模型', '上下文摘要未完整生成，原会话已保留', '模型未返回有效上下文摘要，原会话已保留', '上下文摘要生成超时，原会话已保留', '请先登录所选模型服务'];
+  const keys = ['助手命令', '输入要求，或用 / 查看命令…', '压缩上下文', '正在压缩上下文…', '上下文已压缩', '当前上下文无需压缩', '压缩上下文失败', '摘要压缩后的上下文估算', '最近一次模型回复用量，含缓存与输出', '上下文已用 {0}% · {1} / {2} tokens（{3}）', '单组历史内容超过摘要模型预算，请选择更大上下文模型', '上下文摘要未完整生成，原会话已保留', '上下文摘要达到输出上限，原会话已保留', '摘要模型返回了工具调用，原会话已保留', '模型未返回有效上下文摘要，原会话已保留', '上下文摘要生成超时，原会话已保留', '请先登录所选模型服务'];
   for (const key of keys) expect((messages as Record<string, string[]>)[key], key).toHaveLength(4);
   for (const language of LANGUAGES.filter(item => item.code !== 'zh-CN')) {
     expect(translate(language.code, '压缩上下文')).not.toBe('压缩上下文');
@@ -58,6 +58,15 @@ it('AITag 的两项参考排除与首图判定说明具备四语译文', () => {
   for (const language of LANGUAGES.filter(item => item.code !== 'zh-CN')) {
     for (const key of ['排除氛围参考', '排除精准参考', '按首图判断整组；缺少首图生成信息的作品暂不显示。', '查看其余 {0} 个筛选条件']) expect(translate(language.code, key)).not.toBe(key);
     expect(translate(language.code, '查看其余 {0} 个筛选条件', [3])).toContain('3');
+  }
+});
+
+it('“切换到 {0}”具备四语译文并保留目标名称', () => {
+  expect((messages as Record<string, string[]>)['切换到 {0}']).toEqual(['切換到 {0}', 'Switch to {0}', '{0} に切り替え', '{0}(으)로 전환']);
+  for (const language of LANGUAGES.filter(item => item.code !== 'zh-CN')) {
+    const translated = translate(language.code, '切换到 {0}', ['V5']);
+    expect(translated).toContain('V5');
+    expect(translated).not.toBe('切换到 V5');
   }
 });
 

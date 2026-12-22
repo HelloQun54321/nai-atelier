@@ -298,19 +298,24 @@ export const ComicPageStrip: React.FC<ComicPageStripProps> = ({
             const isActive = page.id === activePageId;
             const previewUrl = resolvePagePreviewUrl(page);
             const pageNum = String(index + 1).padStart(2, '0');
+            const pageTag = `P${pageNum}`;
             return (
               <PressRevealSurface
                 key={page.id}
                 as="article"
                 className={`group relative rounded-xl border p-1.5 transition-colors ${isActive ? 'border-indigo-300 ring-2 ring-indigo-500/15 dark:border-indigo-700' : 'border-gray-200 hover:border-gray-300 dark:border-gray-800 dark:hover:border-gray-700'}`}
               >
-                <div
-                  className="cursor-pointer overflow-hidden rounded-lg bg-white ring-1 ring-black/5 dark:bg-gray-900"
+                <button
+                  type="button"
+                  aria-label={t('切换到 {0}', [pageTag])}
+                  aria-current={isActive ? 'page' : undefined}
+                  data-agent-action="browse"
+                  className="block w-full cursor-pointer overflow-hidden rounded-lg border-0 bg-white p-0 text-left ring-1 ring-black/5 focus-visible:outline-offset-[-3px] dark:bg-gray-900"
                   style={{ aspectRatio: `${page.width} / ${page.height}` }}
                   onClick={() => onSelectPage(book.id, page.id)}
                 >
                   <ComicPageThumbVisual page={page} />
-                </div>
+                </button>
 
                 {/* 缩略图下方：页码 + 悬停操作 */}
                 <div className="mt-1 flex h-5 items-center px-0.5">

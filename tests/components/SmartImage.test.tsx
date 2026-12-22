@@ -94,6 +94,17 @@ describe('共用缩略图加载', () => {
     expect(screen.getByRole('img').getAttribute('src')).toBe(buildMediaUrl(source, dpr === 1 ? 'thumb-320' : 'thumb-640'));
   });
 
+  it('首次测量后只向浏览器提交目标尺寸的缩略图地址', () => {
+    const source = '/api/local-history/synthetic/image';
+    const urls = new Set<string>();
+    const capture = () => {
+      const url = document.querySelector('img')?.getAttribute('src');
+      if (url) urls.add(url);
+    };
+    render(<React.Profiler id="thumbnail" onRender={capture}><SmartImage eager src={source} alt="预览" /></React.Profiler>);
+    expect([...urls]).toEqual([buildMediaUrl(source, 'thumb-480')]);
+  });
+
   it('固定缩略档位和直接图片无需监听宽度，切回自适应源才开始测量', () => {
     const source = '/api/local-history/synthetic/image';
     const view = render(<SmartImage eager src={source} thumbnailVariant="thumb-960" alt="固定图" />);
