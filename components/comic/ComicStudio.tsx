@@ -76,6 +76,7 @@ import {
   saveComicPreferences,
 } from '../../services/comic/comicPreferences';
 import {
+  carvePanelsForActivePolygon,
   carvePanelsForNewRect,
   preservePanelImageAfterSplit,
   rescaleNormalizedPointsOnCanvasResize,
@@ -218,6 +219,40 @@ const polygonBounds = (points: readonly ComicPoint[]): CarveRectBounds => {
   }
   if (!Number.isFinite(minX)) return { minX: 0, maxX: 0, minY: 0, maxY: 0 };
   return { minX, maxX, minY, maxY };
+};
+
+const roundGuideRect = (pts: ComicPoint[]) => {
+  const b = getPanelBoundingBox(pts, 1, 1);
+  return {
+    x: roundCoord6(b.minX),
+    y: roundCoord6(b.minY),
+    width: roundCoord6(b.width),
+    height: roundCoord6(b.height),
+    points: pts.map(pt => ({ x: roundCoord6(pt.x), y: roundCoord6(pt.y) })),
+  };
+};
+
+const hasSameDraftPanelGeometry = (a: ComicPageDraft, b: ComicPageDraft): boolean => {
+  if (a.creationMode !== b.creationMode) return false;
+  if (a.creationMode === 'ai-page') {
+    if (a.aiPage.guidePanels.length !== b.aiPage.guidePanels.length) return false;
+    return a.aiPage.guidePanels.every((gp, index) => {
+      const other = b.aiPage.guidePanels[index];
+      if (!other || gp.id !== other.id) return false;
+      if (gp.x !== other.x || gp.y !== other.y || gp.width !== other.width || gp.height !== other.height) return false;
+      const pa = getGuidePanelPolygon(gp);
+      const pb = getGuidePanelPolygon(other);
+      return pa.length === pb.length && pa.every((pt, i) => pt.x === pb[i].x && pt.y === pb[i].y);
+    });
+  }
+  if (a.panels.length !== b.panels.length) return false;
+  return a.panels.every((panel, index) => {
+    const other = b.panels[index];
+    if (!other || panel.id !== other.id) return false;
+    if ((panel.rotation || 0) !== (other.rotation || 0)) return false;
+    return panel.points.length === other.points.length
+      && panel.points.every((pt, i) => pt.x === other.points[i].x && pt.y === other.points[i].y);
+  });
 };
 
 type ComicGenerationAgentMode = 'standard' | 'full';
@@ -403,6 +438,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   activeBookIdRef.current = activeBookId;
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  const dragBaselineDraftRef = useRef<ComicPageDraft | null>(null);
   useEffect(() => {
     // 仅挂载时校正本地草稿遗留的默认页码标题；后续页操作与加载流程各自同步
     syncActiveDraftTitle(booksRef.current.flatMap(book => book.pages));
@@ -844,6 +880,28 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     });
   }, []);
 
+  // 拖拽前基线 → 松手后最终草稿原子提交为单条撤销记录，副作用与 applyDraftChange 对齐
+  const commitBaselineEdit = useCallback((baseline: ComicPageDraft | null, nextDraft: ComicPageDraft) => {
+    if (!baseline) {
+      applyDraftChange(current => (hasSameDraftPanelGeometry(current, nextDraft) ? current : nextDraft), true);
+      return;
+    }
+    if (hasSameDraftPanelGeometry(baseline, nextDraft)) return;
+    const current = draftRef.current;
+    const synced = nextDraft === current ? current : syncComicLayerStack(nextDraft);
+    dirtyBeforeServerLoadRef.current = true;
+    hasUnsavedEditsRef.current = true;
+    editSequenceRef.current += 1;
+    setUndoStack(stack => [...stack.slice(-(MAX_UNDO_STACK - 1)), baseline]);
+    setRedoStack([]);
+    draftRef.current = synced;
+    setDraft(synced);
+  }, [applyDraftChange]);
+
+  const handleBeginPanelDrag = useCallback(() => {
+    dragBaselineDraftRef.current = draftRef.current;
+  }, []);
+
   const handleUndo = useCallback(() => {
     setUndoStack(stack => {
       if (!stack.length) return stack;
@@ -1000,33 +1058,24 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }), commit);
   }, [applyDraftChange]);
 
+  const createCleanPanel = useCallback((pts: ComicPoint[], zIndex: number, name: string): ComicPanel => ({
+    id: createUuid(),
+    name,
+    points: pts.map(pt => ({ x: pt.x, y: pt.y })),
+    rotation: 0,
+    zIndex,
+    borderColor: comicPrefs.defaultBorderColor || '#111827',
+    borderWidth: comicPrefs.defaultBorderWidth,
+    backgroundColor: '#f8fafc',
+    prompt: '',
+    negativePrompt: '',
+    anchors: [],
+    useCoords: true,
+  }), [comicPrefs.defaultBorderColor, comicPrefs.defaultBorderWidth]);
+
   const handleAddPanel = useCallback((points: ComicPoint[], asOverlay?: boolean) => {
     const useOverlay = asOverlay ?? drawPanelAsOverlay;
     const createdId = createUuid();
-    const roundGuideRect = (pts: ComicPoint[]) => {
-      const b = getPanelBoundingBox(pts, 1, 1);
-      return {
-        x: roundCoord6(b.minX),
-        y: roundCoord6(b.minY),
-        width: roundCoord6(b.width),
-        height: roundCoord6(b.height),
-        points: pts.map(pt => ({ x: roundCoord6(pt.x), y: roundCoord6(pt.y) })),
-      };
-    };
-    const createCleanPanel = (pts: ComicPoint[], zIndex: number, name: string): ComicPanel => ({
-      id: createUuid(),
-      name,
-      points: pts.map(pt => ({ x: pt.x, y: pt.y })),
-      rotation: 0,
-      zIndex,
-      borderColor: comicPrefs.defaultBorderColor || '#111827',
-      borderWidth: comicPrefs.defaultBorderWidth,
-      backgroundColor: '#f8fafc',
-      prompt: '',
-      negativePrompt: '',
-      anchors: [],
-      useCoords: true,
-    });
 
     const buildAddPanelNext = (current: ComicPageDraft): ComicPageDraft | null => {
       if (current.creationMode === 'ai-page') {
@@ -1053,15 +1102,17 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         }
         const { gutterX, gutterY } = resolveDraftGutters(current);
         const newRect = polygonBounds(points);
-        const carved = carvePanelsForNewRect(
-          current.aiPage.guidePanels.map(gp => ({
-            id: gp.id,
-            points: getGuidePanelPolygon(gp),
-            skip: Boolean(gp.inset),
-          })),
-          newRect,
-          { gutterX, gutterY, pageW: current.width, pageH: current.height },
-        );
+        const carved = comicPrefs.autoAvoidPanels
+          ? carvePanelsForNewRect(
+              current.aiPage.guidePanels.map(gp => ({
+                id: gp.id,
+                points: getGuidePanelPolygon(gp),
+                skip: Boolean(gp.inset),
+              })),
+              newRect,
+              { gutterX, gutterY, pageW: current.width, pageH: current.height },
+            )
+          : new Map<string, ComicPoint[][]>();
         const nextGuides: ComicAiGuidePanel[] = [];
         for (const gp of current.aiPage.guidePanels) {
           const pieces = carved.get(gp.id);
@@ -1131,16 +1182,18 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
       const { gutterX, gutterY } = resolveDraftGutters(current);
       const newRect = polygonBounds(points);
-      const carved = carvePanelsForNewRect(
-        current.panels.map(panel => ({
-          id: panel.id,
-          points: panel.points,
-          skip: Boolean(panel.inset || panel.locked),
-          rotation: panel.rotation,
-        })),
-        newRect,
-        { gutterX, gutterY, pageW: current.width, pageH: current.height },
-      );
+      const carved = comicPrefs.autoAvoidPanels
+        ? carvePanelsForNewRect(
+            current.panels.map(panel => ({
+              id: panel.id,
+              points: panel.points,
+              skip: Boolean(panel.inset || panel.locked),
+              rotation: panel.rotation,
+            })),
+            newRect,
+            { gutterX, gutterY, pageW: current.width, pageH: current.height },
+          )
+        : new Map<string, ComicPoint[][]>();
       let maxZ = current.panels.reduce((acc, p) => Math.max(acc, p.zIndex), 0);
       const nextPanels: ComicPanel[] = [];
       for (const panel of current.panels) {
@@ -1184,7 +1237,128 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       : { kind: 'panel', id: createdId });
     setDrawPanelAsOverlay(false);
     setActiveTool('select');
-  }, [applyDraftChange, comicPrefs, drawPanelAsOverlay, notify]);
+  }, [applyDraftChange, comicPrefs, createCleanPanel, drawPanelAsOverlay, notify]);
+
+  // 已有画格松手提交：按全局格间距自动避让兄弟格，并把「拖拽前基线 → 最终草稿」压成一条撤销记录
+  const handleCommitPanelEdit = useCallback((panelId: string) => {
+    const baseline = dragBaselineDraftRef.current;
+    dragBaselineDraftRef.current = null;
+    const current = draftRef.current;
+    let nextDraft = current;
+    const activePanel = current.panels.find(p => p.id === panelId);
+    if (current.creationMode === 'manual' && comicPrefs.autoAvoidPanels && activePanel && !activePanel.inset && !activePanel.locked) {
+      const { gutterX, gutterY } = resolveDraftGutters(current);
+      const carved = carvePanelsForActivePolygon(
+        current.panels
+          .filter(p => p.id !== panelId)
+          .map(p => ({
+            id: p.id,
+            points: p.points,
+            skip: Boolean(p.inset || p.locked),
+            rotation: p.rotation,
+          })),
+        activePanel.points,
+        {
+          gutterX,
+          gutterY,
+          pageW: current.width,
+          pageH: current.height,
+          activeRotation: activePanel.rotation,
+        },
+      );
+      let maxZ = current.panels.reduce((acc, p) => Math.max(acc, p.zIndex), 0);
+      const nextPanels: ComicPanel[] = [];
+      for (const panel of current.panels) {
+        const pieces = carved.get(panel.id);
+        if (!pieces) {
+          nextPanels.push(panel);
+          continue;
+        }
+        if (!pieces.length) continue;
+        nextPanels.push({
+          ...panel,
+          points: pieces[0].map(pt => ({ x: pt.x, y: pt.y })),
+          rotation: 0,
+        });
+        for (const extra of pieces.slice(1)) {
+          if (nextPanels.length >= COMIC_PANEL_SOFT_MAX) break;
+          maxZ += 1;
+          nextPanels.push(createCleanPanel(extra, maxZ, `第 ${nextPanels.length + 1} 格`));
+        }
+      }
+      const readingDir = resolveReadingDirection(current, comicPrefs);
+      nextDraft = {
+        ...current,
+        panels: sortPanelsByReadingOrder(nextPanels, readingDir),
+      };
+    }
+    commitBaselineEdit(baseline, nextDraft);
+  }, [comicPrefs, commitBaselineEdit, createCleanPanel]);
+
+  // AI 整页引导格松手提交：与逐格模式对称避让其余非叠框引导格，并合并为单条撤销记录
+  const handleCommitGuidePanelEdit = useCallback((guideId: string) => {
+    const baseline = dragBaselineDraftRef.current;
+    dragBaselineDraftRef.current = null;
+    const current = draftRef.current;
+    let nextDraft = current;
+    const activeGuide = current.aiPage.guidePanels.find(gp => gp.id === guideId);
+    if (current.creationMode === 'ai-page' && comicPrefs.autoAvoidPanels && activeGuide && !activeGuide.inset) {
+      const { gutterX, gutterY } = resolveDraftGutters(current);
+      const carved = carvePanelsForActivePolygon(
+        current.aiPage.guidePanels
+          .filter(gp => gp.id !== guideId)
+          .map(gp => ({
+            id: gp.id,
+            points: getGuidePanelPolygon(gp),
+            skip: Boolean(gp.inset),
+          })),
+        getGuidePanelPolygon(activeGuide),
+        {
+          gutterX,
+          gutterY,
+          pageW: current.width,
+          pageH: current.height,
+        },
+      );
+      const nextGuides: ComicAiGuidePanel[] = [];
+      for (const gp of current.aiPage.guidePanels) {
+        const pieces = carved.get(gp.id);
+        if (!pieces) {
+          nextGuides.push(gp);
+          continue;
+        }
+        if (!pieces.length) continue;
+        const primaryRect = roundGuideRect(pieces[0]);
+        nextGuides.push({
+          ...gp,
+          x: primaryRect.x,
+          y: primaryRect.y,
+          width: primaryRect.width,
+          height: primaryRect.height,
+          points: primaryRect.points,
+        });
+        for (const extra of pieces.slice(1)) {
+          if (nextGuides.length >= COMIC_PANEL_SOFT_MAX) break;
+          const extraRect = roundGuideRect(extra);
+          nextGuides.push({
+            id: createUuid(),
+            label: `第 ${nextGuides.length + 1} 格`,
+            summary: '',
+            ...extraRect,
+          });
+        }
+      }
+      nextDraft = {
+        ...current,
+        aiPage: {
+          ...current.aiPage,
+          targetPanelCount: Math.max(1, nextGuides.length),
+          guidePanels: nextGuides,
+        },
+      };
+    }
+    commitBaselineEdit(baseline, nextDraft);
+  }, [comicPrefs, commitBaselineEdit]);
 
   const handleTogglePanelOverlay = useCallback((panelId: string) => {
     applyDraftChange(current => {
@@ -1280,7 +1454,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         return;
       }
       const poly = getGuidePanelPolygon(gp);
-      const split = splitNormalizedPolygonAlongPath(poly, path, effectiveGutter, draft.width, draft.height);
+      const split = splitNormalizedPolygonAlongPath(poly, path, effectiveGutter, draft.width, draft.height)
+        ?? (path.length === 2 ? sliceAnyPolygonByLine(poly, path[0], path[1], effectiveGutter, draft.width, draft.height) : null);
       if (!split) {
         notify(t('切线需横穿画框两侧边界'), 'error');
         return;
@@ -1337,7 +1512,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           return panel.points.map(pt => rotatePointAround(pt, center, panel.rotation, aspect));
         })()
       : panel.points;
-    const split = splitNormalizedPolygonAlongPath(worldPoints, path, effectiveGutter, draft.width, draft.height);
+    const split = splitNormalizedPolygonAlongPath(worldPoints, path, effectiveGutter, draft.width, draft.height)
+      ?? (path.length === 2 ? sliceAnyPolygonByLine(worldPoints, path[0], path[1], effectiveGutter, draft.width, draft.height) : null);
     if (!split) {
       notify(t('切线需横穿画框两侧边界'), 'error');
       return;
@@ -5994,6 +6170,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             onToggleSnap={() => applyDraftChange(cur => ({ ...cur, snapEnabled: !cur.snapEnabled }), true)}
             onUpdatePanel={handleUpdatePanel}
             onBatchUpdatePanels={handleBatchUpdatePanels}
+            onBeginPanelDrag={handleBeginPanelDrag}
+            onCommitPanelEdit={handleCommitPanelEdit}
+            onCommitGuidePanelEdit={handleCommitGuidePanelEdit}
             onTogglePanelOverlay={handleTogglePanelOverlay}
             onTogglePanelBorderless={handleTogglePanelBorderless}
             onBringPanelOrder={handleBringPanelOrder}

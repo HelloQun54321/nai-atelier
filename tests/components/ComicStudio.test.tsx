@@ -1240,9 +1240,10 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     // 右上角齿轮打开「画布与版式设置」浮层：上区实时版式 + 下区 5 个画布辅助开关
     fireEvent.click(screen.getByRole('button', { name: '画布与版式设置' }));
     const layoutDialog = screen.getByRole('dialog', { name: '画布与版式设置' });
-    expect(within(layoutDialog).getAllByRole('switch')).toHaveLength(5);
+    expect(within(layoutDialog).getAllByRole('switch')).toHaveLength(6);
     const snapSwitch = within(layoutDialog).getByRole('switch', { name: '边缘与网格吸附' });
     expect(snapSwitch.getAttribute('aria-checked')).toBe('true');
+    expect(within(layoutDialog).getByRole('switch', { name: '自动避让重叠画格' }).getAttribute('aria-checked')).toBe('true');
     const freeVertexSwitch = within(layoutDialog).getByRole('switch', { name: '允许自由扯顶点与旋转' });
     expect(freeVertexSwitch.getAttribute('aria-checked')).toBe('false');
     expect(within(layoutDialog).getByRole('slider', { name: '页边距' })).toBeTruthy();
@@ -1903,6 +1904,245 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     for (const panel of original) {
       expect(restoredById.get(panel.id)?.points).toEqual(panel.points);
     }
+  });
+
+  it('自动避让重叠画格设置默认开启，关闭后重叠新格不再收缩或删除旧格', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    renderStudio();
+    const read = () => executeAgentCommand('read_comic_page', {}, true) as Promise<{
+      pageId: string;
+      width: number;
+      height: number;
+      panels: Array<{ id: string; points: Array<{ x: number; y: number }> }>;
+    }>;
+    const { pageId } = await read();
+    await executeAgentCommand('apply_comic_template', { pageId, templateId: 'grid-2x2', mode: 'manual' }, false);
+    const original = (await read()).panels;
+    expect(original).toHaveLength(4);
+    const boundsOf = (panel: { points: Array<{ x: number; y: number }> }) => {
+      const xs = panel.points.map(p => p.x);
+      const ys = panel.points.map(p => p.y);
+      return {
+        minX: Math.min(...xs), maxX: Math.max(...xs),
+        minY: Math.min(...ys), maxY: Math.max(...ys),
+        cx: (Math.min(...xs) + Math.max(...xs)) / 2,
+        cy: (Math.min(...ys) + Math.max(...ys)) / 2,
+      };
+    };
+
+    fireEvent.click(screen.getByRole('button', { name: '画布与版式设置' }));
+    const layoutDialog = screen.getByRole('dialog', { name: '画布与版式设置' });
+    const autoAvoidSwitch = within(layoutDialog).getByRole('switch', { name: '自动避让重叠画格' });
+    expect(autoAvoidSwitch.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(autoAvoidSwitch);
+    expect(autoAvoidSwitch.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(screen.getByRole('button', { name: '画布与版式设置' }));
+
+    const withBounds = original.map(panel => ({ ...panel, b: boundsOf(panel) }));
+    const bottomRow = withBounds.filter(panel => panel.b.cy > 0.5);
+    const bottomLeft = bottomRow.reduce((a, b) => (a.b.cx < b.b.cx ? a : b));
+    const bottomRight = bottomRow.reduce((a, b) => (a.b.cx > b.b.cx ? a : b));
+    const newX0 = Number((bottomRight.b.minX - 0.07).toFixed(4));
+    const newX1 = 0.94;
+    const newY0 = Number((bottomRight.b.minY + 0.01).toFixed(4));
+    const newY1 = 0.94;
+
+    const stage = screen.getByRole('application', { name: '漫画分镜画布' }) as HTMLElement;
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 1000, width: 1000, height: 1000, toJSON: () => ({}),
+    });
+    const rail = screen.getByRole('toolbar', { name: '漫画画布工具' });
+    fireEvent.click(within(rail).getByRole('button', { name: '添加分镜格' }));
+    const pointer = (type: string, nx: number, ny: number) => {
+      fireEvent(stage, new MouseEvent(type, {
+        bubbles: true,
+        button: 0,
+        clientX: nx * 1000,
+        clientY: ny * 1000,
+        altKey: true,
+      }));
+    };
+    pointer('pointerdown', newX0, newY0);
+    pointer('pointermove', newX1, newY1);
+    pointer('pointerup', newX1, newY1);
+
+    const after = await read();
+    expect(after.panels).toHaveLength(5);
+    for (const panel of original) {
+      const afterPanel = after.panels.find(item => item.id === panel.id);
+      expect(afterPanel).toBeTruthy();
+      expect(afterPanel!.points).toEqual(panel.points);
+    }
+    const created = after.panels.find(panel => !original.some(item => item.id === panel.id));
+    expect(created).toBeTruthy();
+    const createdBounds = boundsOf(created!);
+    expect(createdBounds.minX).toBeCloseTo(newX0, 4);
+    expect(createdBounds.maxX).toBeCloseTo(newX1, 4);
+    expect(createdBounds.minY).toBeCloseTo(newY0, 4);
+    expect(createdBounds.maxY).toBeCloseTo(newY1, 4);
+    expect(bottomLeft.id).toBeTruthy();
+  });
+
+  it('拖拽已有画格松手自动避让重叠兄弟格，一步撤销完整恢复', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    renderStudio();
+    const read = () => executeAgentCommand('read_comic_page', {}, true) as Promise<{
+      pageId: string;
+      width: number;
+      height: number;
+      panels: Array<{ id: string; points: Array<{ x: number; y: number }> }>;
+    }>;
+    const { pageId } = await read();
+    await executeAgentCommand('apply_comic_template', { pageId, templateId: 'grid-2x2', mode: 'manual' }, false);
+    const original = (await read()).panels;
+    expect(original).toHaveLength(4);
+    const boundsOf = (panel: { points: Array<{ x: number; y: number }> }) => {
+      const xs = panel.points.map(p => p.x);
+      const ys = panel.points.map(p => p.y);
+      return {
+        minX: Math.min(...xs), maxX: Math.max(...xs),
+        minY: Math.min(...ys), maxY: Math.max(...ys),
+        cx: (Math.min(...xs) + Math.max(...xs)) / 2,
+        cy: (Math.min(...ys) + Math.max(...ys)) / 2,
+      };
+    };
+    const withBounds = original.map(panel => ({ ...panel, b: boundsOf(panel) }));
+    const active = withBounds[0];
+    const vertexIndex = active.points.findIndex(pt => pt.x === active.b.maxX && pt.y === active.b.maxY);
+    expect(vertexIndex).toBeGreaterThanOrEqual(0);
+    const vertex = active.points[vertexIndex];
+    const neighbor = withBounds.find(panel => (
+      panel.id !== active.id
+      && panel.b.minY > active.b.cy
+      && panel.b.minX < active.b.maxX
+      && panel.b.maxX > active.b.minX
+    ));
+    expect(neighbor).toBeTruthy();
+
+    await executeAgentCommand('edit_comic_panel', { pageId, mode: 'manual', panelId: active.id }, false);
+    const stage = screen.getByRole('application', { name: '漫画分镜画布' }) as HTMLElement;
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 1000, width: 1000, height: 1000, toJSON: () => ({}),
+    });
+    const handle = screen.getByRole('button', { name: `拖动第 ${vertexIndex + 1} 个角缩放画格` });
+    const targetY = Number((neighbor!.b.minY + (neighbor!.b.maxY - neighbor!.b.minY) * 0.4).toFixed(4));
+    fireEvent(handle, new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: vertex.x * 1000, clientY: vertex.y * 1000 }));
+    fireEvent(stage, new MouseEvent('pointermove', {
+      bubbles: true, button: 0, clientX: vertex.x * 1000, clientY: targetY * 1000, altKey: true,
+    }));
+    fireEvent(stage, new MouseEvent('pointerup', {
+      bubbles: true, button: 0, clientX: vertex.x * 1000, clientY: targetY * 1000,
+    }));
+
+    const after = await read();
+    const activeAfter = after.panels.find(panel => panel.id === active.id)!;
+    expect(activeAfter).toBeTruthy();
+    const activeBounds = boundsOf(activeAfter);
+    expect(activeBounds.maxY).toBeGreaterThan(neighbor!.b.minY);
+    const neighborAfter = after.panels.find(panel => panel.id === neighbor!.id);
+    expect(neighborAfter).toBeTruthy();
+    const neighborBounds = boundsOf(neighborAfter!);
+    expect(neighborBounds.minY).toBeGreaterThan(neighbor!.b.minY);
+    expect(Math.abs((neighborBounds.minY - activeBounds.maxY) * after.height - 14)).toBeLessThan(0.5);
+
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '撤销' }));
+    const restored = await read();
+    expect(restored.panels).toHaveLength(4);
+    const restoredById = new Map(restored.panels.map(panel => [panel.id, panel]));
+    for (const panel of original) {
+      expect(restoredById.get(panel.id)?.points).toEqual(panel.points);
+    }
+  });
+
+  it('L 形画格拖动外侧竖边对齐内凹竖边后合并为 4 顶点矩形', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    const draft = createInitialComicDraft();
+    draft.creationMode = 'manual';
+    draft.panels = [{
+      ...draft.panels[0],
+      id: 'l-panel',
+      name: '第 1 格',
+      points: [
+        { x: 0.1, y: 0.1 },
+        { x: 0.9, y: 0.1 },
+        { x: 0.9, y: 0.5 },
+        { x: 0.5, y: 0.5 },
+        { x: 0.5, y: 0.9 },
+        { x: 0.1, y: 0.9 },
+      ],
+      rotation: 0,
+    }];
+    saveComicDraft(draft);
+    renderStudio();
+    const read = () => executeAgentCommand('read_comic_page', {}, true) as Promise<{
+      pageId: string;
+      width: number;
+      height: number;
+      panels: Array<{ id: string; points: Array<{ x: number; y: number }> }>;
+    }>;
+    const before = await read();
+    expect(before.panels).toHaveLength(1);
+    expect(before.panels[0].points).toHaveLength(6);
+    await executeAgentCommand('edit_comic_panel', { pageId: before.pageId, mode: 'manual', panelId: 'l-panel' }, false);
+    const stage = screen.getByRole('application', { name: '漫画分镜画布' }) as HTMLElement;
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 1000, width: 1000, height: 1000, toJSON: () => ({}),
+    });
+    const edgeHandle = screen.getByRole('button', { name: '拖动第 2 条边调大小' });
+    fireEvent(edgeHandle, new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 900, clientY: 300 }));
+    fireEvent(stage, new MouseEvent('pointermove', { bubbles: true, button: 0, clientX: 500, clientY: 300, altKey: true }));
+    fireEvent(stage, new MouseEvent('pointerup', { bubbles: true, button: 0, clientX: 500, clientY: 300 }));
+
+    const after = await read();
+    expect(after.panels).toHaveLength(1);
+    expect(after.panels[0].points).toHaveLength(4);
+    const xs = after.panels[0].points.map(p => p.x);
+    const ys = after.panels[0].points.map(p => p.y);
+    expect(Math.min(...xs)).toBeCloseTo(0.1, 3);
+    expect(Math.max(...xs)).toBeCloseTo(0.5, 3);
+    expect(Math.min(...ys)).toBeCloseTo(0.1, 3);
+    expect(Math.max(...ys)).toBeCloseTo(0.9, 3);
+  });
+
+  it('切格工具对角吸附画格角点并切成两块，不触发错误提示', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    const { notify } = renderStudio();
+    const read = () => executeAgentCommand('read_comic_page', {}, true) as Promise<{
+      pageId: string;
+      width: number;
+      height: number;
+      panels: Array<{ id: string; points: Array<{ x: number; y: number }> }>;
+    }>;
+    const { pageId } = await read();
+    await executeAgentCommand('apply_comic_template', { pageId, templateId: 'single-splash', mode: 'manual' }, false);
+    const before = (await read()).panels;
+    expect(before).toHaveLength(1);
+    const xs = before[0].points.map(p => p.x);
+    const ys = before[0].points.map(p => p.y);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minY = Math.min(...ys);
+    const maxY = Math.max(...ys);
+    const stage = screen.getByRole('application', { name: '漫画分镜画布' }) as HTMLElement;
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 1000, width: 1000, height: 1000, toJSON: () => ({}),
+    });
+    fireEvent.click(screen.getByRole('button', { name: '切分画格' }));
+    const pointer = (type: string, nx: number, ny: number) => {
+      fireEvent(stage, new MouseEvent(type, {
+        bubbles: true,
+        button: 0,
+        clientX: nx * 1000,
+        clientY: ny * 1000,
+      }));
+    };
+    pointer('pointerdown', minX + 0.005, minY + 0.005);
+    pointer('pointermove', maxX - 0.005, maxY - 0.005);
+    pointer('pointerup', maxX - 0.005, maxY - 0.005);
+
+    const after = await read();
+    expect(after.panels).toHaveLength(2);
+    expect(notify.mock.calls.some(call => call[1] === 'error')).toBe(false);
   });
 
 });

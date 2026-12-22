@@ -18,7 +18,10 @@ import {
   syncDefaultComicPageTitles,
 } from '../../services/comic/comicGeometry';
 import {
+  carvePanelsForActivePolygon,
   carvePanelsForNewRect,
+  expandNormalizedPolygonByGutter,
+  isAxisAlignedRectangle,
   isPointStrictlyInsidePolygonPx,
   isUsablePolygonPx,
   moveNormalizedPolygonEdge,
@@ -29,7 +32,10 @@ import {
   sliceAnyPolygonByLine,
   snapComicPanelAngle,
   snapComicPanelDrag,
+  snapCutPointToPanels,
+  snapSmartNewPanelPoint,
   splitNormalizedPolygonAlongPath,
+  subtractPolygonFromNormalizedPolygon,
   subtractRectFromNormalizedPolygon,
 } from '../../services/comic/comicSnapping';
 import {
@@ -115,7 +121,7 @@ import {
   resolveEffectiveLayerProps,
   syncComicLayerStack,
 } from '../../services/comic/comicLayers';
-import type { ComicAiLayoutLockMode, ComicAnchor, ComicStroke } from '../../services/comic/comicTypes';
+import type { ComicAiLayoutLockMode, ComicAnchor, ComicPoint, ComicStroke } from '../../services/comic/comicTypes';
 
 describe('comicGeometry & free Opus resolution matching', () => {
   it('matches Opus-free 64-aligned resolutions for portrait, landscape, square, and extreme strip panels', () => {
@@ -1384,6 +1390,180 @@ describe('comicSnapping geometry, polyline slicing, smart snapping, and spread s
     expect(rescaled[0].y).toBeCloseTo(0.5, 3);
   });
 
+  it('prioritizes nearby panel vertices when cutting and falls back to edge projection away from corners', () => {
+    const pageW = 1000;
+    const pageH = 1000;
+    const panel = { id: 'p1', points: rectToPolygon(0.1, 0.1, 0.8, 0.8) };
+
+    // 距左上角约 5.66px、距两条边各 4px：旧逻辑会被边投影抢走
+    const nearCorner = snapCutPointToPanels([panel], { x: 0.104, y: 0.104 }, pageW, pageH, 8);
+    expect(nearCorner).not.toBeNull();
+    expect(nearCorner!.isVertex).toBe(true);
+    expect(nearCorner!.vertexIndex).toBe(0);
+    expect(nearCorner!.point.x).toBeCloseTo(0.1, 5);
+    expect(nearCorner!.point.y).toBeCloseTo(0.1, 5);
+
+    const nearEdge = snapCutPointToPanels([panel], { x: 0.5, y: 0.106 }, pageW, pageH, 8);
+    expect(nearEdge).not.toBeNull();
+    expect(nearEdge!.isVertex).toBe(false);
+    expect(nearEdge!.edgeIndex).toBe(0);
+    expect(nearEdge!.point.x).toBeCloseTo(0.5, 5);
+    expect(nearEdge!.point.y).toBeCloseTo(0.1, 5);
+  });
+
+  it('splits diagonal, near-corner diagonal, and concave L diagonal cuts with exact half-gutter clearance', () => {
+    const pageW = 1000;
+    const pageH = 1000;
+    const gutterPx = 14;
+    const half = gutterPx / 2;
+    const rect = rectToPolygon(0.1, 0.1, 0.8, 0.8);
+
+    const expectValidGutterSplit = (
+      result: [ComicPoint[], ComicPoint[]] | null,
+      start: ComicPoint,
+      end: ComicPoint,
+    ) => {
+      expect(result).not.toBeNull();
+      const [polyA, polyB] = result!;
+      const ax = start.x * pageW;
+      const ay = start.y * pageH;
+      const dx = (end.x - start.x) * pageW;
+      const dy = (end.y - start.y) * pageH;
+      const len = Math.hypot(dx, dy);
+      const nx = -dy / len;
+      const ny = dx / len;
+      const signedDists = (poly: ComicPoint[]) => poly.map(pt => (
+        (pt.x * pageW - ax) * nx + (pt.y * pageH - ay) * ny
+      ));
+
+      for (const poly of [polyA, polyB]) {
+        expect(poly.length).toBeGreaterThanOrEqual(3);
+        expect(isUsablePolygonPx(poly.map(pt => ({ x: pt.x * pageW, y: pt.y * pageH })))).toBe(true);
+        const dists = signedDists(poly);
+        expect(Math.min(...dists) >= half - 0.35 || Math.max(...dists) <= -half + 0.35).toBe(true);
+        expect(Math.min(...dists.map(d => Math.abs(d)))).toBeCloseTo(half, 0);
+      }
+      const distsA = signedDists(polyA);
+      const distsB = signedDists(polyB);
+      const aPos = Math.min(...distsA) >= half - 0.35;
+      const bPos = Math.min(...distsB) >= half - 0.35;
+      const aNeg = Math.max(...distsA) <= -half + 0.35;
+      const bNeg = Math.max(...distsB) <= -half + 0.35;
+      expect((aPos && bNeg) || (aNeg && bPos)).toBe(true);
+    };
+
+    // 角到角对角切
+    expectValidGutterSplit(
+      splitNormalizedPolygonAlongPath(rect, [{ x: 0.1, y: 0.1 }, { x: 0.9, y: 0.9 }], gutterPx, pageW, pageH),
+      { x: 0.1, y: 0.1 },
+      { x: 0.9, y: 0.9 },
+    );
+    // 离角 2px / 5px / 8px 的近角斜切
+    for (const offsetPx of [2, 5, 8]) {
+      const start = { x: 0.1, y: (100 + offsetPx) / pageH };
+      const end = { x: 0.9, y: (900 - offsetPx) / pageH };
+      expectValidGutterSplit(
+        splitNormalizedPolygonAlongPath(rect, [start, end], gutterPx, pageW, pageH),
+        start,
+        end,
+      );
+    }
+
+    // 穿过凹顶点的 L 形对角切（B -> D 经过凹顶点 F）不得再失败
+    const concaveL = [
+      { x: 0.5, y: 0.1 },
+      { x: 0.9, y: 0.1 },
+      { x: 0.9, y: 0.9 },
+      { x: 0.1, y: 0.9 },
+      { x: 0.1, y: 0.5 },
+      { x: 0.5, y: 0.5 },
+    ];
+    const lDiagonal = splitNormalizedPolygonAlongPath(
+      concaveL,
+      [{ x: 0.9, y: 0.1 }, { x: 0.1, y: 0.9 }],
+      gutterPx,
+      pageW,
+      pageH,
+    );
+    expect(lDiagonal).not.toBeNull();
+    for (const poly of lDiagonal!) {
+      expect(poly.length).toBeGreaterThanOrEqual(3);
+      expect(isUsablePolygonPx(poly.map(pt => ({ x: pt.x * pageW, y: pt.y * pageH })))).toBe(true);
+    }
+  });
+
+  it('collapses L-shaped elbowed edges into a clean 4-vertex rectangle when dragged flat', () => {
+    const pageW = 1000;
+    const pageH = 1000;
+    const lShape: ComicPoint[] = [
+      { x: 0.5, y: 0.1 },
+      { x: 0.9, y: 0.1 },
+      { x: 0.9, y: 0.9 },
+      { x: 0.1, y: 0.9 },
+      { x: 0.1, y: 0.5 },
+      { x: 0.5, y: 0.5 },
+    ];
+
+    // 拖外侧右边与内凹竖边 x=0.5 对齐 -> 塌缩为左下 4 顶点矩形
+    const flattenedRight = moveNormalizedPolygonEdge(lShape, 1, { x: -0.4, y: 0 }, pageW, pageH);
+    expect(flattenedRight).not.toBeNull();
+    expect(flattenedRight).toHaveLength(4);
+    expect(isAxisAlignedRectangle(flattenedRight!)).toBe(true);
+    expect(polygonArea(flattenedRight!)).toBeCloseTo(0.16, 4);
+    expect(Math.min(...flattenedRight!.map(p => p.x))).toBeCloseTo(0.1, 4);
+    expect(Math.max(...flattenedRight!.map(p => p.x))).toBeCloseTo(0.5, 4);
+    expect(Math.min(...flattenedRight!.map(p => p.y))).toBeCloseTo(0.5, 4);
+    expect(Math.max(...flattenedRight!.map(p => p.y))).toBeCloseTo(0.9, 4);
+
+    // 拖短横台阶边与底边 y=0.9 对齐 -> 塌缩为右上 4 顶点矩形
+    const flattenedStep = moveNormalizedPolygonEdge(lShape, 4, { x: 0, y: 0.4 }, pageW, pageH);
+    expect(flattenedStep).not.toBeNull();
+    expect(flattenedStep).toHaveLength(4);
+    expect(isAxisAlignedRectangle(flattenedStep!)).toBe(true);
+    expect(polygonArea(flattenedStep!)).toBeCloseTo(0.32, 4);
+    expect(Math.min(...flattenedStep!.map(p => p.x))).toBeCloseTo(0.5, 4);
+    expect(Math.max(...flattenedStep!.map(p => p.x))).toBeCloseTo(0.9, 4);
+    expect(Math.min(...flattenedStep!.map(p => p.y))).toBeCloseTo(0.1, 4);
+    expect(Math.max(...flattenedStep!.map(p => p.y))).toBeCloseTo(0.9, 4);
+  });
+
+  it('snaps to real margin guides instead of hardcoded 4% when bounds are unlocked', () => {
+    const pageW = 1000;
+    const pageH = 1000;
+    const bounds = { minX: 0, minY: 0, maxX: 1, maxY: 1 };
+    const marginGuides = { minX: 0.08, minY: 0.08, maxX: 0.92, maxY: 0.92 };
+    const points = rectToPolygon(0.082, 0.2, 0.3, 0.3);
+
+    const snapped = snapComicPanelDrag({
+      points,
+      kind: 'move',
+      deltaNorm: { x: 0, y: 0 },
+      siblingPolygons: [],
+      pageW,
+      pageH,
+      thresholdPx: 4,
+      bounds,
+      marginGuides,
+    });
+    expect(snapped.delta.x).toBeCloseTo(-0.002, 4);
+    expect(points[0].x + snapped.delta.x).toBeCloseTo(0.08, 4);
+    expect(snapped.guides.some(g => Math.abs(g.a.x - 0.08) < 1e-4 && Math.abs(g.b.x - 0.08) < 1e-4)).toBe(true);
+
+    const smart = snapSmartNewPanelPoint({
+      point: { x: 0.083, y: 0.3 },
+      siblingPolygons: [],
+      pageW,
+      pageH,
+      gutterX: 14,
+      gutterY: 14,
+      bounds,
+      marginGuides,
+      thresholdPx: 4,
+    });
+    expect(smart.point.x).toBeCloseTo(0.08, 4);
+    expect(smart.guideX).toBeCloseTo(0.08, 4);
+  });
+
   it('supports polyline L-bend cutting, concave polygon slicing, and concave-safe badge placement', () => {
     const pageW = 1000;
     const pageH = 1000;
@@ -2199,5 +2379,109 @@ describe('comic 加格几何避让（旧格自动收缩 / 消除）', () => {
       { gutterX: GUTTER, gutterY: GUTTER, pageW: PAGE_W, pageH: PAGE_H },
     );
     expect(miss.has('rot')).toBe(false);
+  });
+
+  it('carvePanelsForActivePolygon 对斜切梯形按全局方向格缝精确变形兄弟格', () => {
+    const PAGE = 1000;
+    const GUTTER_X = 20;
+    const GUTTER_Y = 30;
+    const gx = GUTTER_X / PAGE;
+    const gy = GUTTER_Y / PAGE;
+    const trapezoid: ComicPoint[] = [
+      { x: 0.30, y: 0.20 },
+      { x: 0.70, y: 0.20 },
+      { x: 0.78, y: 0.80 },
+      { x: 0.22, y: 0.80 },
+    ];
+    const rightSibling = rectToPolygon(0.70, 0.25, 0.25, 0.50);
+    const carved = carvePanelsForActivePolygon(
+      [{ id: 'right', points: rightSibling }],
+      trapezoid,
+      { gutterX: GUTTER_X, gutterY: GUTTER_Y, pageW: PAGE, pageH: PAGE },
+    );
+    const pieces = carved.get('right');
+    expect(pieces).toBeDefined();
+    expect(pieces).toHaveLength(1);
+    const piece = pieces![0];
+    expect(piece.length).toBeGreaterThanOrEqual(4);
+    expect(isUsablePolygonPx(piece.map(pt => ({ x: pt.x * PAGE, y: pt.y * PAGE })))).toBe(true);
+
+    // 原梯形右斜边 (0.7,0.2)->(0.78,0.8) 的外法线与方向格距
+    const edgeDx = 0.78 - 0.70;
+    const edgeDy = 0.80 - 0.20;
+    const edgeLen = Math.hypot(edgeDx, edgeDy);
+    const nx = edgeDy / edgeLen;
+    const ny = -edgeDx / edgeLen;
+    const expectedDist = Math.hypot(nx * gx, ny * gy);
+    const signedDist = (pt: ComicPoint) => (pt.x - 0.70) * nx + (pt.y - 0.20) * ny;
+    const dists = piece.map(signedDist);
+    expect(Math.min(...dists)).toBeCloseTo(expectedDist, 3);
+    expect(Math.min(...dists)).toBeGreaterThan(expectedDist - 1e-4);
+
+    // 轴对齐矩形外扩仍精确为矩形
+    const expandedRect = expandNormalizedPolygonByGutter(rectToPolygon(0.2, 0.3, 0.4, 0.2), gx, gy);
+    const expandedBox = boundsOf(expandedRect);
+    expect(expandedBox.minX).toBeCloseTo(0.2 - gx, 6);
+    expect(expandedBox.maxX).toBeCloseTo(0.6 + gx, 6);
+    expect(expandedBox.minY).toBeCloseTo(0.3 - gy, 6);
+    expect(expandedBox.maxY).toBeCloseTo(0.5 + gy, 6);
+  });
+
+  it('carvePanelsForActivePolygon 对 L 形画格按 gutterX 收缩重叠兄弟格且不误裁凹槽空白', () => {
+    const lShape: ComicPoint[] = [
+      { x: 0.5, y: 0.1 },
+      { x: 0.9, y: 0.1 },
+      { x: 0.9, y: 0.9 },
+      { x: 0.1, y: 0.9 },
+      { x: 0.1, y: 0.5 },
+      { x: 0.5, y: 0.5 },
+    ];
+    const rightSibling = rectToPolygon(0.85, 0.15, 0.13, 0.70);
+    const notchSibling = rectToPolygon(0.15, 0.15, 0.20, 0.20);
+    const carved = carvePanelsForActivePolygon(
+      [
+        { id: 'right', points: rightSibling },
+        { id: 'notch', points: notchSibling },
+      ],
+      lShape,
+      { gutterX: GUTTER, gutterY: GUTTER, pageW: PAGE_W, pageH: PAGE_H },
+    );
+    expect(carved.has('notch')).toBe(false);
+    const rightPieces = carved.get('right');
+    expect(rightPieces).toHaveLength(1);
+    const rightPiece = rightPieces![0];
+    expect(rightPiece).toHaveLength(4);
+    expect(isAxisAlignedRectangle(rightPiece)).toBe(true);
+    const rb = boundsOf(rightPiece);
+    expect(rb.minX).toBeCloseTo(0.9 + GX, 5);
+    expect((rb.minX - 0.9) * PAGE_W).toBeCloseTo(GUTTER, 3);
+    expect(rb.maxX).toBeCloseTo(0.98, 5);
+    expect(rb.minY).toBeCloseTo(0.15, 5);
+    expect(rb.maxY).toBeCloseTo(0.85, 5);
+  });
+
+  it('subtractPolygonFromNormalizedPolygon 支持贴边相切不误裁与严格内洞拆解', () => {
+    const subject = rectToPolygon(0.1, 0.1, 0.8, 0.8);
+    const touching = rectToPolygon(0.9, 0.1, 0.2, 0.8);
+    const untouched = subtractPolygonFromNormalizedPolygon(subject, touching);
+    expect(untouched).toHaveLength(1);
+    expect(untouched[0]).toEqual(subject);
+
+    const hole = [
+      { x: 0.35, y: 0.35 },
+      { x: 0.55, y: 0.35 },
+      { x: 0.55, y: 0.55 },
+      { x: 0.35, y: 0.55 },
+    ];
+    const holePieces = subtractPolygonFromNormalizedPolygon(subject, hole, {
+      pageW: PAGE_W,
+      pageH: PAGE_H,
+    });
+    expect(holePieces.length).toBeGreaterThanOrEqual(2);
+    const totalArea = holePieces.reduce((sum, piece) => sum + polygonArea(piece), 0);
+    expect(totalArea).toBeCloseTo(0.64 - 0.04, 4);
+    for (const piece of holePieces) {
+      expect(isUsablePolygonPx(piece.map(pt => ({ x: pt.x * PAGE_W, y: pt.y * PAGE_H })))).toBe(true);
+    }
   });
 });

@@ -382,6 +382,11 @@ export const ComicCanvasAssistPopover: React.FC<ComicCanvasAssistPopoverProps> =
               onChange={v => onUpdatePreferences({ linkedGutterResize: v })}
             />
             <ToggleRow
+              label={t('自动避让重叠画格')}
+              checked={preferences.autoAvoidPanels}
+              onChange={checked => onUpdatePreferences({ autoAvoidPanels: checked })}
+            />
+            <ToggleRow
               label={t('允许自由扯顶点与旋转')}
               checked={preferences.allowFreeVertexEdit}
               onChange={v => onUpdatePreferences({ allowFreeVertexEdit: v })}

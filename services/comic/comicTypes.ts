@@ -72,6 +72,8 @@ export interface ComicStudioPreferences {
   constrainToMargins: boolean;
   showMarginGuides: boolean;
   linkedGutterResize: boolean;
+  /** 加格或编辑画格松手时，重叠的兄弟普通画格按全局格间距自动收缩、变形或消除。 */
+  autoAvoidPanels: boolean;
   allowFreeVertexEdit: boolean;
   /** 默认气泡文字方向。 */
   defaultBubbleWritingMode: 'horizontal' | 'vertical';

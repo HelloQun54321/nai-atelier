@@ -1,4 +1,9 @@
 ## 2026-12-22
+- v1.289.109 完善漫画对角切角点吸附、L 形拖边拉平变口、已有画格变更自动避让开关与真实页边距磁吸（`services/comic/comicSnapping.ts`、`comicTypes.ts`、`comicPreferences.ts`、`components/comic/ComicCanvas.tsx`、`ComicStudio.tsx`、`ComicSettingsPopover.tsx`、`locales/messages.json`、`tests/services/comicStudioCore.test.ts`、`tests/components/ComicStudio.test.tsx`）：
+  - **对角切与角点优先磁吸**：`snapCutPointToPanels` 改为顶点优先吸附（`isVertex` 标记 + 画布角点双环高亮），解除切格终点 `crossedEnd` 首次穿边锁死，并在两点直切遇近角/凹角内缩失败时自动回退半平面偏移裁剪，确保角到角与近角对角切稳定生效。
+  - **L 形/台阶边拖平变回矩形**：`moveNormalizedPolygonEdge` / `moveNormalizedPolygonVertex` 增加零长边塌缩与共线顶点合并，拖动凹台阶外边与内凹边平齐时自动吸合并塌缩多余顶点（6 顶点 L 形丝滑变回 4 顶点矩形 `口`）。
+  - **全链路自动避让与设置开关**：在「画布与版式设置 → 画布辅助」新增「自动避让重叠画格」开关（默认开启，补齐多语翻译）；将避让从「加格」扩展到「移动画格 / 拖边 / 拉角与顶点」（覆盖逐格与 AI 整页，支持任意多边形与斜切梯形精确轮廓避让），松手后统一避让并将整次拖拽与避让压为单条撤销记录（与「共享格缝联动推拉」互补）。
+  - **真实页边距磁吸参考线**：`snapComicPanelDrag` 与 `snapSmartNewPanelPoint` 改用 `resolvedMargins.bounds` 替代硬编码 4% 磁吸线，关闭「页边距边界锁」后靠近真实页边距虚线仍可柔和磁吸、离远自由出血；同步对齐 AI 引导格的页边距边界约束。
 - v1.289.108 修复漫画「加格」一次拖框生成两个画格的冒泡 Bug，并实现基于全局格间距的原有画格自动收缩与自适应变形避让（`components/comic/ComicCanvas.tsx`、`ComicStudio.tsx`、`services/comic/comicSnapping.ts`、`tests/services/comicStudioCore.test.ts`、`tests/components/ComicStudio.test.tsx`）：
   - **根治加格双触发**：移除 `stageRef` 到外层 `scrollRef` 的 `pointerup`/`pointercancel` 冒泡双提交，并在 `finishDrag` 入口加同步 `activeDragRef` 守卫（覆盖拖框加格、单击空白填白与 AI 整页引导格），同步修齐 AI 整页模式下吸附/填白对叠加框的过滤。
   - **画格自动避让与变形引擎**：新增 `subtractRectFromNormalizedPolygon` 与 `carvePanelsForNewRect`，新增普通画格时按作品全局 `gutterX / gutterY` 自动外扩避让区：完全覆盖的旧格直接消失、局部重叠自动沿格缝收缩或自适应变形为 L 形/凹多边形、自动吸收贴边细刺且不误伤已有凹槽空白，保留被收缩旧格的原有提示词与画面（跳过叠加框与锁定格），整次避让与加格合并为一步撤销并同步覆盖逐格与 AI 整页模式。

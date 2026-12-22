@@ -65,6 +65,41 @@ import { blendModeToCss, DrawingLayerCanvas, renderStickerSvg } from './ComicCan
 import { ComicBubbleFloatingBar, ComicPanelFloatingBar } from './ComicCanvasFloatingToolbars';
 import { ComicCanvasContextMenu } from './ComicCanvasContextMenu';
 
+/** 移除多边形中位于相邻两边同一直线上的冗余中间顶点（如 L 形台阶拉平后合并为干净矩形）。 */
+const simplifyCollinearPoints = (points: ComicPoint[], pageW: number, pageH: number): ComicPoint[] => {
+  if (points.length <= 3) return points;
+  const pts = points.map(pt => ({ x: pt.x, y: pt.y }));
+  const safeW = Math.max(1, pageW);
+  const safeH = Math.max(1, pageH);
+  let changed = true;
+  let guard = 0;
+  const maxGuard = Math.max(8, pts.length * 6 + 8);
+  while (changed && pts.length > 3 && guard++ < maxGuard) {
+    changed = false;
+    for (let i = 0; i < pts.length && pts.length > 3; i++) {
+      const a = pts[(i + pts.length - 1) % pts.length];
+      const b = pts[i];
+      const c = pts[(i + 1) % pts.length];
+      const ax = a.x * safeW;
+      const ay = a.y * safeH;
+      const bx = b.x * safeW;
+      const by = b.y * safeH;
+      const cx = c.x * safeW;
+      const cy = c.y * safeH;
+      const cross = Math.abs((bx - ax) * (cy - ay) - (by - ay) * (cx - ax));
+      const acLen = Math.hypot(cx - ax, cy - ay);
+      const dist = acLen > 1e-6 ? cross / acLen : Math.hypot(bx - ax, by - ay);
+      const between = (bx - ax) * (cx - bx) + (by - ay) * (cy - by) >= -1e-6;
+      if (dist <= 0.75 && between) {
+        pts.splice(i, 1);
+        changed = true;
+        i = -1;
+      }
+    }
+  }
+  return pts;
+};
+
 interface ComicCanvasProps {
   draft: ComicPageDraft;
   aiZonePlan?: ComicAiZonePlan;
@@ -97,6 +132,9 @@ interface ComicCanvasProps {
   onToggleSnap: () => void;
   onUpdatePanel: (panelId: string, updater: (panel: ComicPanel) => ComicPanel, commit?: boolean) => void;
   onBatchUpdatePanels?: (updates: Array<{ id: string; points: ComicPoint[] }>, commit?: boolean) => void;
+  onBeginPanelDrag?: () => void;
+  onCommitPanelEdit?: (panelId: string) => void;
+  onCommitGuidePanelEdit?: (guideId: string) => void;
   onTogglePanelOverlay?: (panelId: string) => void;
   onTogglePanelBorderless?: (panelId: string) => void;
   onBringPanelOrder?: (panelId: string, mode: 'front' | 'back') => void;
@@ -220,6 +258,9 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   onToggleSnap: _onToggleSnap,
   onUpdatePanel,
   onBatchUpdatePanels,
+  onBeginPanelDrag,
+  onCommitPanelEdit,
+  onCommitGuidePanelEdit,
   onTogglePanelOverlay,
   onTogglePanelBorderless,
   onBringPanelOrder,
@@ -658,6 +699,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         gutterX: resolvedGutters.gutterX,
         gutterY: resolvedGutters.gutterY,
         bounds: drawPanelAsOverlay ? fullPageBounds : pageSafeBounds,
+        marginGuides: resolvedMargins.bounds,
         snapEnabled: !event.altKey && draft.snapEnabled,
       });
       setSnapGuide({ x: snapped.guideX, y: snapped.guideY });
@@ -720,6 +762,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
           onSelect({ kind: 'guide-panel', id: gp.id });
           if (!panelsLayerProps.locked && activeTool === 'select') {
             event.currentTarget.setPointerCapture?.(event.pointerId);
+            onBeginPanelDrag?.();
             setDrag({
               kind: 'move-guide-panel',
               guideId: gp.id,
@@ -749,6 +792,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                 origOffsetY: panel.image.offsetY || 0,
               });
             } else if (activeTool === 'select') {
+              onBeginPanelDrag?.();
               setDrag({
                 kind: 'move-panel',
                 panelId: panel.id,
@@ -811,6 +855,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         gutterX: resolvedGutters.gutterX,
         gutterY: resolvedGutters.gutterY,
         bounds: drawPanelAsOverlay ? fullPageBounds : pageSafeBounds,
+        marginGuides: resolvedMargins.bounds,
         snapEnabled: !event.altKey && draft.snapEnabled,
       });
       setSnapGuide({ x: snapped.guideX, y: snapped.guideY });
@@ -852,15 +897,23 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         ? editableCutPanels.filter(item => item.id === drag.snapPanelId)
         : editableCutPanels;
       const near = snapCutPointToPanels(candidates, next, pageW, pageH, thresholdPx);
-      let crossedEnd = drag.crossedEnd;
-      if (!activeCut && drag.snapPanelId && drag.snapStartPoint && !crossedEnd) {
+      let crossedEnd: ComicPoint | undefined;
+      if (!activeCut && drag.snapPanelId && drag.snapStartPoint && !near) {
         const target = editableCutPanels.find(item => item.id === drag.snapPanelId);
         if (target) {
           const hits = findCutIntersectionsWithPanel(target.id, target.points, drag.snapStartPoint, next, pageW, pageH);
-          const farHit = hits.find(h => (
+          const validHits = hits.filter(h => (
             Math.hypot((h.point.x - drag.snapStartPoint!.x) * pageW, (h.point.y - drag.snapStartPoint!.y) * pageH) >= 12
           ));
-          if (farHit) crossedEnd = farHit.point;
+          if (validHits.length) {
+            const farHit = validHits.reduce((far, hit) => (
+              Math.hypot((hit.point.x - drag.snapStartPoint!.x) * pageW, (hit.point.y - drag.snapStartPoint!.y) * pageH)
+              > Math.hypot((far.point.x - drag.snapStartPoint!.x) * pageW, (far.point.y - drag.snapStartPoint!.y) * pageH)
+                ? hit
+                : far
+            ));
+            crossedEnd = farHit.point;
+          }
         }
       }
       setCutHover(near);
@@ -952,6 +1005,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
           pageW,
           pageH,
           bounds: panelBounds,
+          marginGuides: resolvedMargins.bounds,
           thresholdPx,
           shift: event.shiftKey,
           enabled: snapEnabled,
@@ -963,9 +1017,10 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
           x: drag.origPoints[drag.vertexIndex].x + snapped.delta.x,
           y: drag.origPoints[drag.vertexIndex].y + snapped.delta.y,
         };
-        const movedPts = useRectResize
+        const rawMovedPts = useRectResize
           ? resizeNormalizedRectangleCorner(drag.origPoints, drag.vertexIndex, targetCorner, pageW, pageH, panelBounds)
           : moveNormalizedPolygonVertex(drag.origPoints, drag.vertexIndex, targetCorner, pageW, pageH, panelBounds);
+        const movedPts = rawMovedPts ? simplifyCollinearPoints(rawMovedPts, pageW, pageH) : null;
         if (movedPts) {
           setSnapGuides(snapped.guides);
           onUpdatePanel(drag.panelId, panel => ({ ...panel, points: movedPts }), false);
@@ -993,8 +1048,11 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         if (linked) {
           setSnapGuides(snapped.guides);
           onBatchUpdatePanels([
-            { id: drag.panelId, points: linked.primaryPoints },
-            ...linked.siblingUpdates,
+            { id: drag.panelId, points: simplifyCollinearPoints(linked.primaryPoints, pageW, pageH) },
+            ...linked.siblingUpdates.map(update => ({
+              id: update.id,
+              points: simplifyCollinearPoints(update.points, pageW, pageH),
+            })),
           ], false);
         } else {
           setSnapGuides([]);
@@ -1002,7 +1060,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         return;
       }
 
-      const movedPts = moveNormalizedPolygonEdge(drag.origPoints, drag.edgeIndex, snapped.delta, pageW, pageH, panelBounds);
+      const rawMovedPts = moveNormalizedPolygonEdge(drag.origPoints, drag.edgeIndex, snapped.delta, pageW, pageH, panelBounds);
+      const movedPts = rawMovedPts ? simplifyCollinearPoints(rawMovedPts, pageW, pageH) : null;
       if (movedPts) {
         setSnapGuides(snapped.guides);
         onUpdatePanel(drag.panelId, panel => ({ ...panel, points: movedPts }), false);
@@ -1036,6 +1095,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     if (drag.kind === 'move-guide-panel' || drag.kind === 'guide-vertex' || drag.kind === 'guide-edge') {
       const thresholdPx = (event.pointerType === 'touch' ? 10 : 7) / Math.max(0.25, zoom);
       const snapEnabled = !event.altKey && draft.snapEnabled;
+      const targetGuide = draft.aiPage.guidePanels.find(g => g.id === drag.guideId);
+      const guideBounds = !constrainToMargins || targetGuide?.bleed || targetGuide?.inset ? fullPageBounds : resolvedMargins.bounds;
       const siblings = draft.aiPage.guidePanels.filter(g => g.id !== drag.guideId).map(getGuidePanelPolygon);
       const rawDelta = { x: pt.x - drag.startPoint.x, y: pt.y - drag.startPoint.y };
       const snapKind = drag.kind === 'move-guide-panel' ? 'move' : drag.kind === 'guide-vertex' ? 'vertex' : 'edge';
@@ -1048,6 +1109,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         siblingPolygons: siblings,
         pageW,
         pageH,
+        bounds: guideBounds,
+        marginGuides: resolvedMargins.bounds,
         thresholdPx,
         shift: event.shiftKey,
         enabled: snapEnabled,
@@ -1066,6 +1129,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       } else {
         nextPts = moveNormalizedPolygonEdge(drag.origPoints, drag.edgeIndex, snapped.delta, pageW, pageH);
       }
+      if (nextPts) nextPts = simplifyCollinearPoints(nextPts, pageW, pageH);
       if (nextPts) {
         setSnapGuides(snapped.guides);
         if (onUpdateGuidePanelPoints) {
@@ -1173,6 +1237,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         pageW,
         pageH,
         bounds: panelBounds,
+        marginGuides: resolvedMargins.bounds,
         thresholdPx,
         shift: event.shiftKey,
         enabled: !event.altKey && draft.snapEnabled,
@@ -1418,12 +1483,29 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       } else if (drag.snapPanelId && drag.snapStartPoint) {
         const target = editableCutPanels.find(item => item.id === drag.snapPanelId);
         if (target) {
+          const cutOrigin = drag.snapStartPoint;
           const nearEnd = snapCutPointToPanels([target], curPt, pageW, pageH, thresholdPx);
-          const endPt = drag.crossedEnd || (
-            nearEnd && Math.hypot((nearEnd.point.x - drag.snapStartPoint.x) * pageW, (nearEnd.point.y - drag.snapStartPoint.y) * pageH) >= 12
-              ? nearEnd.point
-              : undefined
-          );
+          const nearEndValid = Boolean(nearEnd)
+            && Math.hypot((nearEnd!.point.x - cutOrigin.x) * pageW, (nearEnd!.point.y - cutOrigin.y) * pageH) >= 12;
+          let endPt: ComicPoint | undefined;
+          if (nearEndValid) {
+            endPt = nearEnd!.point;
+          } else if (drag.crossedEnd) {
+            endPt = drag.crossedEnd;
+          } else {
+            const hits = findCutIntersectionsWithPanel(target.id, target.points, cutOrigin, curPt, pageW, pageH);
+            const validHits = hits.filter(h => (
+              Math.hypot((h.point.x - cutOrigin.x) * pageW, (h.point.y - cutOrigin.y) * pageH) >= 12
+            ));
+            if (validHits.length) {
+              endPt = validHits.reduce((far, hit) => (
+                Math.hypot((hit.point.x - cutOrigin.x) * pageW, (hit.point.y - cutOrigin.y) * pageH)
+                > Math.hypot((far.point.x - cutOrigin.x) * pageW, (far.point.y - cutOrigin.y) * pageH)
+                  ? hit
+                  : far
+              )).point;
+            }
+          }
           if (endPt && onSlicePolygonPath) {
             onSlicePolygonPath(target.id, [drag.snapStartPoint, endPt]);
             setCutHover(null);
@@ -1435,11 +1517,14 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       } else if (Math.hypot(curPt.x - drag.startPoint.x, curPt.y - drag.startPoint.y) > 0.04) {
         onSliceAtLine(drag.startPoint, curPt);
       }
+    } else if (drag.kind === 'move-panel' || drag.kind === 'vertex' || drag.kind === 'edge') {
+      if (onCommitPanelEdit) {
+        onCommitPanelEdit(drag.panelId);
+      } else {
+        onUpdatePanel(drag.panelId, panel => panel, true);
+      }
     } else if (
-      drag.kind === 'move-panel'
-      || drag.kind === 'vertex'
-      || drag.kind === 'edge'
-      || drag.kind === 'rotate-panel'
+      drag.kind === 'rotate-panel'
       || drag.kind === 'gesture-panel'
       || drag.kind === 'pan-image'
       || drag.kind === 'move-anchor'
@@ -1451,13 +1536,20 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       if (anchor) onMoveAiAnchor?.(anchor.id, anchor.x, anchor.y, true);
     } else if (drag.kind === 'resize-ai-anchor-bubble') {
       onUpdateAiAnchor?.(drag.anchorId, cur => cur, true);
-    } else if (
-      drag.kind === 'move-guide-panel'
-      || drag.kind === 'guide-vertex'
-      || drag.kind === 'guide-edge'
-      || drag.kind === 'rotate-guide-panel'
-      || drag.kind === 'gesture-guide-panel'
-    ) {
+    } else if (drag.kind === 'move-guide-panel' || drag.kind === 'guide-vertex' || drag.kind === 'guide-edge') {
+      if (onCommitGuidePanelEdit) {
+        onCommitGuidePanelEdit(drag.guideId);
+      } else {
+        const gp = draft.aiPage.guidePanels.find(item => item.id === drag.guideId);
+        if (gp) {
+          if (onUpdateGuidePanelPoints) {
+            onUpdateGuidePanelPoints(gp.id, getGuidePanelPolygon(gp), true);
+          } else {
+            onUpdateGuidePanel?.(gp.id, { x: gp.x, y: gp.y, width: gp.width, height: gp.height }, true);
+          }
+        }
+      }
+    } else if (drag.kind === 'rotate-guide-panel' || drag.kind === 'gesture-guide-panel') {
       const gp = draft.aiPage.guidePanels.find(item => item.id === drag.guideId);
       if (gp) {
         if (onUpdateGuidePanelPoints) {
@@ -3118,7 +3210,15 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                       </>
                     )}
                     {cutHover && (
-                      <circle cx={cutHover.point.x * pageW} cy={cutHover.point.y * pageH} r={6.5} fill="#ffffff" stroke="#ef4444" strokeWidth={2.5} />
+                      cutHover.isVertex ? (
+                        <g>
+                          <circle cx={cutHover.point.x * pageW} cy={cutHover.point.y * pageH} r={12} fill="#ef4444" opacity={0.18} className="animate-pulse" />
+                          <circle cx={cutHover.point.x * pageW} cy={cutHover.point.y * pageH} r={8} fill="none" stroke="#ef4444" strokeWidth={2.5} />
+                          <circle cx={cutHover.point.x * pageW} cy={cutHover.point.y * pageH} r={4} fill="#ef4444" stroke="#ffffff" strokeWidth={1.5} />
+                        </g>
+                      ) : (
+                        <circle cx={cutHover.point.x * pageW} cy={cutHover.point.y * pageH} r={6.5} fill="#ffffff" stroke="#ef4444" strokeWidth={2.5} />
+                      )
                     )}
                   </g>
                 );
@@ -3342,6 +3442,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                               event.stopPropagation();
                               const pt = toNormalizedPoint(event.clientX, event.clientY);
                               stageRef.current?.setPointerCapture?.(event.pointerId);
+                              onBeginPanelDrag?.();
                               setDrag({
                                 kind: 'guide-edge',
                                 guideId: selectedGuidePanel.id,
@@ -3367,6 +3468,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                             event.stopPropagation();
                             const pt = toNormalizedPoint(event.clientX, event.clientY);
                             stageRef.current?.setPointerCapture?.(event.pointerId);
+                            onBeginPanelDrag?.();
                             setDrag({
                               kind: 'guide-vertex',
                               guideId: selectedGuidePanel.id,
@@ -3553,6 +3655,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                           event.stopPropagation();
                           const pt = toNormalizedPoint(event.clientX, event.clientY);
                           stageRef.current?.setPointerCapture?.(event.pointerId);
+                          onBeginPanelDrag?.();
                           setDrag({
                             kind: 'edge',
                             panelId: selectedPanel.id,
@@ -3592,6 +3695,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                           event.stopPropagation();
                           const pt = toNormalizedPoint(event.clientX, event.clientY);
                           stageRef.current?.setPointerCapture?.(event.pointerId);
+                          onBeginPanelDrag?.();
                           setDrag({
                             kind: 'vertex',
                             panelId: selectedPanel.id,
