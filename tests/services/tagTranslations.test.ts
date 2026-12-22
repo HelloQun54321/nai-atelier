@@ -1,6 +1,25 @@
 import { describe, expect, it, vi } from 'vitest';
 import { resetTagDictionaryCache } from '../../services/tagDictionary';
-import { formatNumericWeight, insertPromptText, movePromptTagUnits, normalizeChineseCommas, parsePromptTags, removePromptTagTokens, resolvePromptTranslations, splitTrailingTopLevelComma, translateMissingPromptTags, transformPromptWeight, wrapPromptTag, wrapPromptTagTokens } from '../../services/tagTranslations';
+import {
+  formatNumericWeight,
+  insertPromptText,
+  movePromptTagUnits,
+  normalizeChineseCommas,
+  parsePromptTags,
+  planMutedTagsAfterMute,
+  reanchorMutedTagsAfterDelete,
+  removePromptTagTokens,
+  resolveMutedTagSlots,
+  resolvePromptTranslations,
+  restoreMutedPromptTags,
+  splitTrailingTopLevelComma,
+  translateMissingPromptTags,
+  transformPromptWeight,
+  wrapPromptTag,
+  wrapPromptTagTokens,
+  type MutedPromptTagAnchor,
+  type PromptTagToken,
+} from '../../services/tagTranslations';
 
 describe('removePromptTagTokens', () => {
   it.each([
@@ -422,5 +441,212 @@ describe('resolvePromptTranslations', () => {
     } finally {
       vi.stubGlobal('fetch', originalFetch);
     }
+  });
+});
+
+type TestMutedTag = MutedPromptTagAnchor & { label: string };
+
+const visualCapsules = (value: string, mutedTags: readonly TestMutedTag[]): string[] => {
+  const tokens = parsePromptTags(value);
+  const { before, end } = resolveMutedTagSlots(tokens, mutedTags);
+  const visual: string[] = [];
+  for (let slot = 0; slot < tokens.length; slot++) {
+    for (const item of before.get(slot) ?? []) visual.push(item.label);
+    visual.push(tokens[slot].displayTag);
+  }
+  for (const item of end) visual.push(item.label);
+  return visual;
+};
+
+let mutedCounter = 0;
+const hideTags = (value: string, mutedTags: readonly TestMutedTag[], labels: readonly string[]) => {
+  const tokens = parsePromptTags(value);
+  const selected = new Map<string, PromptTagToken>();
+  for (const token of tokens) {
+    if (!labels.includes(token.lookupTag)) continue;
+    if (token.groupId) {
+      for (const member of tokens) {
+        if (member.groupId === token.groupId) selected.set(member.id, member);
+      }
+    } else {
+      selected.set(token.id, token);
+    }
+  }
+  const selectedTokens = tokens.filter(token => selected.has(token.id));
+  const groups = new Map<string, PromptTagToken[]>();
+  for (const token of selectedTokens) {
+    const key = token.groupId || token.id;
+    groups.set(key, [...(groups.get(key) ?? []), token]);
+  }
+  const newGroups = [...groups.values()].flatMap(members => {
+    const first = members[0];
+    const last = members[members.length - 1];
+    const raw = value.slice(first.groupStart ?? first.start!, first.groupEnd ?? last.end ?? first.start!);
+    if (!raw.trim()) return [];
+    return [{
+      tag: {
+        id: `test-muted-${++mutedCounter}`,
+        raw,
+        label: members.map(member => member.displayTag).join(', '),
+      },
+      tokenIds: members.map(member => member.id),
+    }];
+  });
+  return {
+    value: removePromptTagTokens(value, selectedTokens),
+    mutedTags: planMutedTagsAfterMute(tokens, mutedTags, selectedTokens, newGroups),
+  };
+};
+
+describe('提示词屏蔽锚点与合并恢复', () => {
+  it('批量连续隐藏中间一段时共用同一槽位且不与后续正常词交错', () => {
+    let state = { value: 'alpha, h0, h1, h2, beta, gamma', mutedTags: [] as TestMutedTag[] };
+    state = hideTags(state.value, state.mutedTags, ['h0', 'h1', 'h2']);
+    expect(state.value).toBe('alpha, beta, gamma');
+    expect(state.mutedTags.map(item => ({ before: item.beforeTag, after: item.afterTag, index: item.originalIndex }))).toEqual([
+      { before: 'alpha', after: 'beta', index: 1 },
+      { before: 'alpha', after: 'beta', index: 1 },
+      { before: 'alpha', after: 'beta', index: 1 },
+    ]);
+    expect(visualCapsules(state.value, state.mutedTags)).toEqual(['alpha', 'h0', 'h1', 'h2', 'beta', 'gamma']);
+    const { before } = resolveMutedTagSlots(parsePromptTags(state.value), state.mutedTags);
+    expect(before.get(1)?.map(item => item.label)).toEqual(['h0', 'h1', 'h2']);
+  });
+
+  it('批量非连续隐藏保持各自槽位与顺序', () => {
+    let state = { value: 'a, h0, b, h1, c', mutedTags: [] as TestMutedTag[] };
+    state = hideTags(state.value, state.mutedTags, ['h0', 'h1']);
+    expect(state.value).toBe('a, b, c');
+    expect(state.mutedTags.map(item => ({ before: item.beforeTag, after: item.afterTag, index: item.originalIndex }))).toEqual([
+      { before: 'a', after: 'b', index: 1 },
+      { before: 'b', after: 'c', index: 2 },
+    ]);
+    expect(visualCapsules(state.value, state.mutedTags)).toEqual(['a', 'h0', 'b', 'h1', 'c']);
+  });
+
+  it('批量隐藏到末尾与全部隐藏都归入末尾槽位', () => {
+    let tail = { value: 'alpha, h0, h1', mutedTags: [] as TestMutedTag[] };
+    tail = hideTags(tail.value, tail.mutedTags, ['h0', 'h1']);
+    expect(tail.value).toBe('alpha');
+    expect(resolveMutedTagSlots(parsePromptTags(tail.value), tail.mutedTags).end.map(item => item.label)).toEqual(['h0', 'h1']);
+    expect(visualCapsules(tail.value, tail.mutedTags)).toEqual(['alpha', 'h0', 'h1']);
+
+    let all = { value: 'h0, h1, h2', mutedTags: [] as TestMutedTag[] };
+    all = hideTags(all.value, all.mutedTags, ['h0', 'h1', 'h2']);
+    expect(all.value).toBe('');
+    expect(resolveMutedTagSlots(parsePromptTags(all.value), all.mutedTags).end.map(item => item.label)).toEqual(['h0', 'h1', 'h2']);
+    expect(visualCapsules(all.value, all.mutedTags)).toEqual(['h0', 'h1', 'h2']);
+  });
+
+  it('分步隐藏逆序、正序与中间补齐都维持原始视觉顺序', () => {
+    let reverse = { value: 'a, h0, h1, b', mutedTags: [] as TestMutedTag[] };
+    reverse = hideTags(reverse.value, reverse.mutedTags, ['h1']);
+    reverse = hideTags(reverse.value, reverse.mutedTags, ['h0']);
+    expect(reverse.value).toBe('a, b');
+    expect(visualCapsules(reverse.value, reverse.mutedTags)).toEqual(['a', 'h0', 'h1', 'b']);
+
+    let forward = { value: 'a, h0, h1, b', mutedTags: [] as TestMutedTag[] };
+    forward = hideTags(forward.value, forward.mutedTags, ['h0']);
+    forward = hideTags(forward.value, forward.mutedTags, ['h1']);
+    expect(forward.value).toBe('a, b');
+    expect(visualCapsules(forward.value, forward.mutedTags)).toEqual(['a', 'h0', 'h1', 'b']);
+
+    let middle = { value: 'a, h0, h1, h2, b', mutedTags: [] as TestMutedTag[] };
+    middle = hideTags(middle.value, middle.mutedTags, ['h0', 'h2']);
+    expect(middle.value).toBe('a, h1, b');
+    expect(visualCapsules(middle.value, middle.mutedTags)).toEqual(['a', 'h0', 'h1', 'h2', 'b']);
+    middle = hideTags(middle.value, middle.mutedTags, ['h1']);
+    expect(middle.value).toBe('a, b');
+    expect(visualCapsules(middle.value, middle.mutedTags)).toEqual(['a', 'h0', 'h1', 'h2', 'b']);
+  });
+
+  it('重复 tag 存在时按原插槽局部精确区分锚点', () => {
+    const visibleTokens = parsePromptTags('red, a, red, b');
+    const muted: TestMutedTag[] = [
+      { id: 'before-b', raw: 'x', label: 'x', beforeTag: 'red', afterTag: 'b', originalIndex: 3 },
+      { id: 'before-second-red', raw: 'y', label: 'y', beforeTag: 'a', afterTag: 'red', originalIndex: 2 },
+      { id: 'before-a', raw: 'z', label: 'z', beforeTag: 'red', afterTag: 'a', originalIndex: 1 },
+    ];
+    const { before, end } = resolveMutedTagSlots(visibleTokens, muted);
+    expect(end).toEqual([]);
+    expect(before.get(0)).toBeUndefined();
+    expect(before.get(1)?.map(item => item.id)).toEqual(['before-a']);
+    expect(before.get(2)?.map(item => item.id)).toEqual(['before-second-red']);
+    expect(before.get(3)?.map(item => item.id)).toEqual(['before-b']);
+  });
+
+  it('锚点候选在后文增删后仍能定位到正确相邻槽位', () => {
+    const visibleTokens = parsePromptTags('inserted, a, red, b');
+    const muted: TestMutedTag[] = [
+      { id: 'shifted', raw: 'h', label: 'h', beforeTag: 'a', afterTag: 'red', originalIndex: 1 },
+    ];
+    const { before, end } = resolveMutedTagSlots(visibleTokens, muted);
+    expect(end).toEqual([]);
+    expect(before.get(0)).toBeUndefined();
+    expect(before.get(2)?.map(item => item.id)).toEqual(['shifted']);
+  });
+
+  it('批量恢复中间块、末尾块与全部隐藏都不会倒序或错位', () => {
+    let middle = { value: 'alpha, h0, h1, h2, beta', mutedTags: [] as TestMutedTag[] };
+    middle = hideTags(middle.value, middle.mutedTags, ['h0', 'h1', 'h2']);
+    expect(middle.value).toBe('alpha, beta');
+    middle = restoreMutedPromptTags(middle.value, middle.mutedTags, middle.mutedTags.map(item => item.id));
+    expect(middle.value).toBe('alpha, h0, h1, h2, beta');
+    expect(middle.mutedTags).toEqual([]);
+    expect(visualCapsules(middle.value, middle.mutedTags)).toEqual(['alpha', 'h0', 'h1', 'h2', 'beta']);
+
+    let tail = { value: 'alpha, h0, h1, h2', mutedTags: [] as TestMutedTag[] };
+    tail = hideTags(tail.value, tail.mutedTags, ['h0', 'h1', 'h2']);
+    expect(tail.value).toBe('alpha');
+    tail = restoreMutedPromptTags(tail.value, tail.mutedTags, tail.mutedTags.map(item => item.id));
+    expect(tail.value).toBe('alpha, h0, h1, h2');
+
+    let all = { value: 'h0, h1, h2', mutedTags: [] as TestMutedTag[] };
+    all = hideTags(all.value, all.mutedTags, ['h0', 'h1', 'h2']);
+    expect(all.value).toBe('');
+    all = restoreMutedPromptTags(all.value, all.mutedTags, all.mutedTags.map(item => item.id));
+    expect(all.value).toBe('h0, h1, h2');
+    expect(all.mutedTags).toEqual([]);
+  });
+
+  it('局部恢复中间隐藏项后，前后隐藏项仍留在正确位置', () => {
+    let state = { value: 'alpha, h0, h1, h2, beta', mutedTags: [] as TestMutedTag[] };
+    state = hideTags(state.value, state.mutedTags, ['h0', 'h1', 'h2']);
+    const h1 = state.mutedTags.find(item => item.label === 'h1')!;
+    const restored = restoreMutedPromptTags(state.value, state.mutedTags, [h1.id]);
+    expect(restored.value).toBe('alpha, h1, beta');
+    expect(restored.mutedTags.map(item => item.label)).toEqual(['h0', 'h2']);
+    expect(restored.mutedTags).toMatchObject([
+      { label: 'h0', beforeTag: 'alpha', afterTag: 'h1', originalIndex: 1 },
+      { label: 'h2', beforeTag: 'h1', afterTag: 'beta', originalIndex: 2 },
+    ]);
+    expect(visualCapsules(restored.value, restored.mutedTags)).toEqual(['alpha', 'h0', 'h1', 'h2', 'beta']);
+
+    const allRestored = restoreMutedPromptTags(restored.value, restored.mutedTags, restored.mutedTags.map(item => item.id));
+    expect(allRestored.value).toBe('alpha, h0, h1, h2, beta');
+    expect(allRestored.mutedTags).toEqual([]);
+  });
+
+  it('权重组整组隐藏与恢复保留原始包装，删除相邻可见词后剩余隐藏项重锚定', () => {
+    let state = { value: '1.2::alpha, beta::, gamma, delta', mutedTags: [] as TestMutedTag[] };
+    state = hideTags(state.value, state.mutedTags, ['alpha']);
+    expect(state.value).toBe('gamma, delta');
+    expect(state.mutedTags).toHaveLength(1);
+    expect(state.mutedTags[0]).toMatchObject({ label: 'alpha, beta', raw: '1.2::alpha, beta::' });
+    expect(visualCapsules(state.value, state.mutedTags)).toEqual(['alpha, beta', 'gamma', 'delta']);
+    const restored = restoreMutedPromptTags(state.value, state.mutedTags, [state.mutedTags[0].id]);
+    expect(restored.value).toBe('1.2::alpha, beta::, gamma, delta');
+    expect(restored.mutedTags).toEqual([]);
+
+    let hidden = { value: 'a, x, b, c', mutedTags: [] as TestMutedTag[] };
+    hidden = hideTags(hidden.value, hidden.mutedTags, ['x']);
+    expect(hidden.value).toBe('a, b, c');
+    const tokens = parsePromptTags(hidden.value);
+    const removed = tokens.filter(token => token.lookupTag === 'a' || token.lookupTag === 'b');
+    const reanchored = reanchorMutedTagsAfterDelete(tokens, hidden.mutedTags, removed);
+    expect(reanchored).toHaveLength(1);
+    expect(reanchored[0]).toMatchObject({ label: 'x', beforeTag: undefined, afterTag: 'c', originalIndex: 0 });
+    expect(visualCapsules('c', reanchored)).toEqual(['x', 'c']);
+    expect(restoreMutedPromptTags('c', reanchored, [reanchored[0].id]).value).toBe('x, c');
   });
 });

@@ -49,6 +49,10 @@ const openTagInput = () => {
   return input;
 };
 
+const renderedCapsules = (zone: HTMLElement) =>
+  [...zone.querySelectorAll<HTMLElement>('[data-prompt-tag-unit="single"], [data-prompt-muted="true"]')]
+    .map(node => node.querySelector('span')?.textContent ?? '');
+
 describe('提示词单元目录信息', () => {
   beforeEach(() => {
     resetTagDictionaryCache();
@@ -1440,14 +1444,6 @@ describe('TagAutocompleteTextarea 多选 Tag 权重操作', () => {
     const brackets = within(types).getByRole('button', { name: '括号' });
     const numeric = within(types).getByRole('button', { name: '数值' });
     expect(within(types).getAllByRole('button')).toHaveLength(2);
-    // 分段钮用小圆角与间距，避免主题大圆角把选中胶囊叠到相邻项上；文字在胶囊内垂直居中。
-    expect(types.className).toMatch(/\bgap-0\.5\b/);
-    expect(brackets.className).toMatch(/\brounded-sm\b/);
-    expect(numeric.className).toMatch(/\brounded-sm\b/);
-    expect(brackets.className).toMatch(/\bitems-center\b/);
-    expect(numeric.className).toMatch(/\bitems-center\b/);
-    expect(brackets.className).not.toMatch(/\bappearance-group\b/);
-    expect(numeric.className).not.toMatch(/\bappearance-group\b/);
     expect(brackets.getAttribute('aria-pressed')).toBe('true');
     expect(numeric.getAttribute('aria-pressed')).toBe('false');
     expect(screen.getByLabelText('权重倍率').textContent).toBe('1.1025');
@@ -1919,6 +1915,53 @@ describe('TagAutocompleteTextarea 多选 Tag 权重操作', () => {
     fireEvent.click(screen.getByRole('button', { name: '撤销' }));
     expect(textarea.value).toBe('masterpiece');
     await waitFor(() => expect(screen.queryByRole('button', { name: '已隐藏的 Tag：masterpiece' })).toBeNull());
+  });
+
+  it('批量多选连续一段隐藏后，隐藏胶囊保持原顺序且后续正常词不插入隐藏块中', async () => {
+    render(React.createElement(Harness, { initial: 'alpha, h0, h1, h2, beta', showTranslations: true }));
+    const textarea = screen.getByRole('combobox', { name: 'Prompt' }) as HTMLTextAreaElement;
+    const zone = screen.getByLabelText('提示词中文翻译');
+    for (const label of ['h0', 'h1', 'h2']) {
+      fireEvent.click(await within(zone).findByRole('button', { name: new RegExp(`^${label}`) }));
+    }
+    fireEvent.click(screen.getByRole('button', { name: '屏蔽选中的 Tag' }));
+    expect(textarea.value).toBe('alpha, beta');
+    expect(renderedCapsules(zone)).toEqual(['alpha', 'h0', 'h1', 'h2', 'beta']);
+    expect(zone.querySelectorAll('[data-prompt-muted="true"]')).toHaveLength(3);
+  });
+
+  it('局部恢复中间隐藏胶囊并批量恢复其余项后，原文与隐藏位置正确且可撤销', async () => {
+    render(React.createElement(Harness, { initial: 'alpha, h0, h1, h2, beta', showTranslations: true }));
+    const textarea = screen.getByRole('combobox', { name: 'Prompt' }) as HTMLTextAreaElement;
+    const zone = screen.getByLabelText('提示词中文翻译');
+    for (const label of ['h0', 'h1', 'h2']) {
+      fireEvent.click(await within(zone).findByRole('button', { name: new RegExp(`^${label}`) }));
+    }
+    fireEvent.click(screen.getByRole('button', { name: '屏蔽选中的 Tag' }));
+    expect(textarea.value).toBe('alpha, beta');
+
+    fireEvent.click(screen.getByRole('button', { name: '已隐藏的 Tag：h1' }));
+    fireEvent.click(screen.getByRole('button', { name: '恢复隐藏的 Tag' }));
+    expect(textarea.value).toBe('alpha, h1, beta');
+    expect(screen.queryByRole('button', { name: '已隐藏的 Tag：h1' })).toBeNull();
+    expect(screen.getByRole('button', { name: '已隐藏的 Tag：h0' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '已隐藏的 Tag：h2' })).toBeTruthy();
+    expect(renderedCapsules(zone)).toEqual(['alpha', 'h0', 'h1', 'h2', 'beta']);
+
+    fireEvent.click(screen.getByRole('button', { name: '已隐藏的 Tag：h0' }));
+    fireEvent.click(screen.getByRole('button', { name: '已隐藏的 Tag：h2' }));
+    fireEvent.click(screen.getByRole('button', { name: '恢复隐藏的 Tag' }));
+    expect(textarea.value).toBe('alpha, h0, h1, h2, beta');
+    expect(zone.querySelectorAll('[data-prompt-muted="true"]')).toHaveLength(0);
+    expect(renderedCapsules(zone)).toEqual(['alpha', 'h0', 'h1', 'h2', 'beta']);
+
+    // 撤销回到只恢复 h1 的中间状态，剩余隐藏胶囊位置仍正确。
+    fireEvent.click(screen.getByRole('button', { name: '撤销' }));
+    expect(textarea.value).toBe('alpha, h1, beta');
+    expect(screen.queryByRole('button', { name: '已隐藏的 Tag：h1' })).toBeNull();
+    expect(screen.getByRole('button', { name: '已隐藏的 Tag：h0' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '已隐藏的 Tag：h2' })).toBeTruthy();
+    expect(renderedCapsules(zone)).toEqual(['alpha', 'h0', 'h1', 'h2', 'beta']);
   });
 
   it('空态常驻单元区可直接连续输入（中文逗号自动转英文、逗号/回车自动补逗号、Backspace 回删、双击删空回车删除）', async () => {

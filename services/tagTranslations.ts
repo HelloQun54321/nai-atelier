@@ -204,6 +204,237 @@ export const insertPromptText = (
   return { value: prefix + text + suffix + after, start: prefix.length };
 };
 
+/** 暂时屏蔽的 Tag 锚点：originalIndex 统一表示删除后可见 token 数组中的目标插槽下标（0..visibleTokens.length）。 */
+export interface MutedPromptTagAnchor {
+  id: string;
+  raw: string;
+  beforeTag?: string;
+  afterTag?: string;
+  originalIndex?: number;
+}
+
+/** 本次新隐藏的单元及其被移出的 token id，用于接入统一重算。 */
+export interface MutedPromptTagInsertion<T extends MutedPromptTagAnchor = MutedPromptTagAnchor> {
+  tag: T;
+  tokenIds: readonly string[];
+}
+
+const groupStartAt = (tokens: readonly PromptTagToken[], index: number): number => {
+  const groupId = tokens[index]?.groupId;
+  if (!groupId) return index;
+  let start = index;
+  while (start > 0 && tokens[start - 1]?.groupId === groupId) start--;
+  return start;
+};
+
+const groupEndAt = (tokens: readonly PromptTagToken[], index: number): number => {
+  const groupId = tokens[index]?.groupId;
+  if (!groupId) return index + 1;
+  let end = index + 1;
+  while (end < tokens.length && tokens[end]?.groupId === groupId) end++;
+  return end;
+};
+
+const pickNearestSlot = (candidates: readonly number[], preferred: number | undefined): number => {
+  if (preferred === undefined) return candidates[0];
+  let best = candidates[0];
+  for (const candidate of candidates) {
+    if (Math.abs(candidate - preferred) < Math.abs(best - preferred)) best = candidate;
+  }
+  return best;
+};
+
+/** 解析单个隐藏项的插入槽位：局部精确命中 → 前后锚点候选 → 旧插槽兜底。 */
+const resolveMutedTagSlot = <T extends MutedPromptTagAnchor>(visibleTokens: readonly PromptTagToken[], item: T): number => {
+  const preferred = item.originalIndex !== undefined
+    ? Math.max(0, Math.min(item.originalIndex, visibleTokens.length))
+    : undefined;
+  // 优先用原插槽附近校验锚点，避免重复词被远端同名项抢走。
+  if (preferred !== undefined) {
+    if (item.afterTag && preferred < visibleTokens.length && visibleTokens[preferred]?.lookupTag === item.afterTag) {
+      return groupStartAt(visibleTokens, preferred);
+    }
+    if (item.beforeTag && preferred > 0 && visibleTokens[preferred - 1]?.lookupTag === item.beforeTag) {
+      return groupEndAt(visibleTokens, preferred - 1);
+    }
+  }
+  const afterCandidates: number[] = [];
+  if (item.afterTag) {
+    const seen = new Set<number>();
+    for (let index = 0; index < visibleTokens.length; index++) {
+      if (visibleTokens[index].lookupTag !== item.afterTag) continue;
+      const slot = groupStartAt(visibleTokens, index);
+      if (seen.has(slot)) continue;
+      seen.add(slot);
+      afterCandidates.push(slot);
+    }
+  }
+  const beforeCandidates: number[] = [];
+  if (item.beforeTag) {
+    const seen = new Set<number>();
+    for (let index = 0; index < visibleTokens.length; index++) {
+      if (visibleTokens[index].lookupTag !== item.beforeTag) continue;
+      const slot = groupEndAt(visibleTokens, index);
+      if (seen.has(slot)) continue;
+      seen.add(slot);
+      beforeCandidates.push(slot);
+    }
+  }
+  // 前后锚点同时命中同一槽位说明两词仍相邻，只发生了整体平移。
+  const beforeSet = new Set(beforeCandidates);
+  const adjacent = afterCandidates.filter(slot => beforeSet.has(slot));
+  if (adjacent.length) return pickNearestSlot(adjacent, preferred);
+  if (afterCandidates.length) return pickNearestSlot(afterCandidates, preferred);
+  if (beforeCandidates.length) {
+    return preferred === undefined ? beforeCandidates[beforeCandidates.length - 1] : pickNearestSlot(beforeCandidates, preferred);
+  }
+  if (item.originalIndex !== undefined) {
+    if (item.originalIndex >= visibleTokens.length) return visibleTokens.length;
+    if (item.originalIndex <= 0) return 0;
+    return groupStartAt(visibleTokens, item.originalIndex);
+  }
+  return visibleTokens.length;
+};
+
+/** 将隐藏项按当前可见 token 映射到插入槽位；槽位到达末尾的归入 end。 */
+export const resolveMutedTagSlots = <T extends MutedPromptTagAnchor>(
+  visibleTokens: readonly PromptTagToken[],
+  mutedTags: readonly T[],
+): { before: Map<number, T[]>; end: T[] } => {
+  const before = new Map<number, T[]>();
+  const end: T[] = [];
+  for (const item of mutedTags) {
+    const slot = resolveMutedTagSlot(visibleTokens, item);
+    if (slot >= visibleTokens.length) {
+      end.push(item);
+    } else {
+      const bucket = before.get(slot);
+      if (bucket) bucket.push(item);
+      else before.set(slot, [item]);
+    }
+  }
+  return { before, end };
+};
+
+/** 统一重算：移除可见 token（以及可选的彻底删除隐藏项）后，重建剩余隐藏项与新隐藏项的视觉顺序与锚点。 */
+const mergeMutedTagsOnTokenRemoval = <T extends MutedPromptTagAnchor>(
+  promptTokens: readonly PromptTagToken[],
+  existingMutedTags: readonly T[],
+  removedTokens: readonly PromptTagToken[],
+  removedMutedIds: readonly string[],
+  newMutedGroups: readonly MutedPromptTagInsertion<T>[],
+): T[] => {
+  const removedTokenIds = new Set(removedTokens.map(token => token.id));
+  const removedMutedIdSet = new Set(removedMutedIds);
+  const survivingTokens = promptTokens.filter(token => !removedTokenIds.has(token.id));
+  const survivingIdSet = new Set(survivingTokens.map(token => token.id));
+  const { before, end } = resolveMutedTagSlots(promptTokens, existingMutedTags);
+
+  // 新隐藏单元挂在首个被移出 token 所在槽位；同槽位排在既有隐藏项之后。
+  const newGroupByFirstTokenId = new Map<string, MutedPromptTagInsertion<T>>();
+  for (const group of newMutedGroups) {
+    const first = promptTokens.find(token => group.tokenIds.includes(token.id));
+    if (first && !newGroupByFirstTokenId.has(first.id)) newGroupByFirstTokenId.set(first.id, group);
+  }
+
+  const output: T[] = [];
+  let seenSurviving = 0;
+  const assignAnchor = (item: T): T => ({
+    ...item,
+    beforeTag: seenSurviving > 0 ? survivingTokens[seenSurviving - 1]?.lookupTag : undefined,
+    afterTag: seenSurviving < survivingTokens.length ? survivingTokens[seenSurviving]?.lookupTag : undefined,
+    originalIndex: seenSurviving,
+  });
+
+  for (let slot = 0; slot <= promptTokens.length; slot++) {
+    for (const item of before.get(slot) ?? []) {
+      if (removedMutedIdSet.has(item.id)) continue;
+      output.push(assignAnchor(item));
+    }
+    if (slot >= promptTokens.length) continue;
+    const newGroup = newGroupByFirstTokenId.get(promptTokens[slot].id);
+    if (newGroup) {
+      output.push(assignAnchor({ ...newGroup.tag }));
+      newGroupByFirstTokenId.delete(promptTokens[slot].id);
+    }
+    if (survivingIdSet.has(promptTokens[slot].id)) seenSurviving++;
+  }
+  for (const item of end) {
+    if (removedMutedIdSet.has(item.id)) continue;
+    output.push(assignAnchor(item));
+  }
+  return output;
+};
+
+/** 批量/单选隐藏：基于删除前的统一视觉序列重算全部隐藏项锚点，连续块会共用同一目标槽位。 */
+export const planMutedTagsAfterMute = <T extends MutedPromptTagAnchor>(
+  promptTokens: readonly PromptTagToken[],
+  existingMutedTags: readonly T[],
+  removedTokens: readonly PromptTagToken[],
+  newMutedGroups: readonly MutedPromptTagInsertion<T>[],
+): T[] => mergeMutedTagsOnTokenRemoval(promptTokens, existingMutedTags, removedTokens, [], newMutedGroups);
+
+/** 删除可见词或彻底删除隐藏项后，重算剩余隐藏项的锚点。 */
+export const reanchorMutedTagsAfterDelete = <T extends MutedPromptTagAnchor>(
+  promptTokens: readonly PromptTagToken[],
+  existingMutedTags: readonly T[],
+  removedTokens: readonly PromptTagToken[],
+  removedMutedIds: readonly string[] = [],
+): T[] => mergeMutedTagsOnTokenRemoval(promptTokens, existingMutedTags, removedTokens, removedMutedIds, []);
+
+/** 按当前槽位批量/局部恢复隐藏项：文本从高槽位向低槽位、同槽位逆序插回，并重算剩余隐藏项锚点。 */
+export const restoreMutedPromptTags = <T extends MutedPromptTagAnchor>(
+  value: string,
+  mutedTags: readonly T[],
+  restoreIds: readonly string[],
+): { value: string; mutedTags: T[] } => {
+  const restoreSet = new Set(restoreIds);
+  if (!mutedTags.some(item => restoreSet.has(item.id))) return { value, mutedTags: mutedTags.slice() };
+
+  const currentTokens = parsePromptTags(value);
+  const { before, end } = resolveMutedTagSlots(currentTokens, mutedTags);
+  const slotEntries = new Map<number, T[]>();
+  for (const [slot, items] of before) slotEntries.set(slot, items.slice());
+  if (end.length) slotEntries.set(currentTokens.length, [...(slotEntries.get(currentTokens.length) ?? []), ...end]);
+
+  // 高槽位先插，避免低位插入导致后续字符偏移漂移；同槽位逆序插回保证恢复后仍按原顺序排列。
+  const slots = [...slotEntries.keys()].sort((a, b) => b - a);
+  let nextValue = value;
+  for (const slot of slots) {
+    const restoring = (slotEntries.get(slot) ?? []).filter(item => restoreSet.has(item.id));
+    if (!restoring.length) continue;
+    let offset = slot < currentTokens.length
+      ? currentTokens[slot].groupStart ?? currentTokens[slot].start ?? nextValue.length
+      : nextValue.length;
+    for (let index = restoring.length - 1; index >= 0; index--) {
+      const inserted = insertPromptText(nextValue, offset, restoring[index].raw);
+      nextValue = inserted.value;
+      offset = inserted.start;
+    }
+  }
+
+  // 走一遍原统一视觉序列，按恢复项实际带回的 token 数推进 seen，重算剩余隐藏项锚点。
+  const nextTokens = parsePromptTags(nextValue);
+  const remaining: T[] = [];
+  let seen = 0;
+  for (let slot = 0; slot <= currentTokens.length; slot++) {
+    for (const item of slotEntries.get(slot) ?? []) {
+      if (restoreSet.has(item.id)) {
+        seen = Math.min(nextTokens.length, seen + Math.max(1, parsePromptTags(item.raw).length));
+      } else {
+        remaining.push({
+          ...item,
+          beforeTag: seen > 0 ? nextTokens[seen - 1]?.lookupTag : undefined,
+          afterTag: seen < nextTokens.length ? nextTokens[seen]?.lookupTag : undefined,
+          originalIndex: seen,
+        });
+      }
+    }
+    if (slot < currentTokens.length) seen = Math.min(nextTokens.length, seen + 1);
+  }
+  return { value: nextValue, mutedTags: remaining };
+};
+
 export type PromptDragSource =
   | { kind: 'group'; groupId: string }
   | { kind: 'token'; tokenId: string }

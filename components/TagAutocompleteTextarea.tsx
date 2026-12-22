@@ -14,6 +14,9 @@ import { lookupTagCatalogEntries, normalizeTagQuery, preloadTagDictionary, searc
 import { usePromptInputAutoHeight, usePromptTranslationAutoHeight, useTagTranslationMode } from '../services/appearancePreferences';
 import {
   parsePromptTags,
+  planMutedTagsAfterMute,
+  MutedPromptTagAnchor,
+  MutedPromptTagInsertion,
   PromptDragSource,
   PromptDropTarget,
   PromptTagToken,
@@ -23,7 +26,10 @@ import {
   isNativePromptText,
   movePromptTagUnits,
   normalizeChineseCommas,
+  reanchorMutedTagsAfterDelete,
+  resolveMutedTagSlots,
   resolvePromptTranslations,
+  restoreMutedPromptTags,
   removePromptTagTokens,
   splitTrailingTopLevelComma,
   subscribeTagTranslations,
@@ -104,15 +110,10 @@ interface CompletionTarget {
 }
 
 /** 暂时屏蔽的 Tag：原文已从提示词移除，只保留可恢复的片段与相邻词位置。 */
-interface MutedPromptTag {
-  id: string;
-  raw: string;
+interface MutedPromptTag extends MutedPromptTagAnchor {
   label: string;
   chinese?: string;
   tags?: string[];
-  beforeTag?: string;
-  afterTag?: string;
-  originalIndex?: number;
 }
 
 type TagInsertTarget =
@@ -727,9 +728,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
   const deleteSelected = () => {
     if (!editable || (!selectedTokens.length && !selectedMutedIds.size)) return;
     const nextValue = selectedTokens.length ? removePromptTagTokens(value, selectedTokens) : value;
-    const nextMuted = selectedMutedIds.size
-      ? mutedTags.filter(item => !selectedMutedIds.has(item.id))
-      : mutedTags;
+    const nextMuted = reanchorMutedTagsAfterDelete(promptTokens, mutedTags, selectedTokens, [...selectedMutedIds]);
     commitState(nextValue, nextMuted);
     clearSelection();
   };
@@ -738,50 +737,37 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
     if (!editable || !selectedTokens.length) return;
     const groups = new Map<string, PromptTagToken[]>();
     selectedTokens.forEach(token => groups.set(token.groupId || token.id, [...(groups.get(token.groupId || token.id) || []), token]));
-    const muted = [...groups.values()].map(members => {
+    const newGroups: MutedPromptTagInsertion<MutedPromptTag>[] = [];
+    for (const members of groups.values()) {
       const first = members[0], last = members[members.length - 1];
       const start = first.groupStart ?? first.start ?? 0;
       const end = first.groupEnd ?? last.end ?? start;
-      const before = promptTokens.filter(token => (token.groupEnd ?? token.end ?? 0) <= start).at(-1);
-      const after = promptTokens.find(token => (token.groupStart ?? token.start ?? 0) >= end);
-      const firstIndex = promptTokens.findIndex(token => token.id === first.id);
       const chinese = members.map(member => currentTranslations.find(item => item.id === member.id)?.chinese).filter(Boolean).join(', ');
-      return {
-        id: `muted-${mutedIdRef.current++}`,
-        raw: value.slice(start, end),
-        label: members.map(member => member.displayTag).join(', '),
-        chinese: chinese || undefined,
-        tags: members.map(member => member.lookupTag),
-        beforeTag: before?.lookupTag,
-        afterTag: after?.lookupTag,
-        originalIndex: firstIndex >= 0 ? firstIndex : undefined,
-      };
-    }).filter(item => item.raw.trim());
-    if (!muted.length) return;
+      const raw = value.slice(start, end);
+      if (!raw.trim()) continue;
+      newGroups.push({
+        tag: {
+          id: `muted-${mutedIdRef.current++}`,
+          raw,
+          label: members.map(member => member.displayTag).join(', '),
+          chinese: chinese || undefined,
+          tags: members.map(member => member.lookupTag),
+        },
+        tokenIds: members.map(member => member.id),
+      });
+    }
+    if (!newGroups.length) return;
     const next = removePromptTagTokens(value, selectedTokens);
     if (next === value) return;
-    commitState(next, [...mutedTags, ...muted]);
+    commitState(next, planMutedTagsAfterMute(promptTokens, mutedTags, selectedTokens, newGroups));
     clearSelection();
   };
   const unmuteTagsByIds = (ids: readonly string[]) => {
     if (!editable || !ids.length) return;
     const idSet = new Set(ids);
-    const targets = mutedTags.filter(entry => idSet.has(entry.id));
-    if (!targets.length) return;
-    let nextValue = value;
-    for (const item of targets) {
-      const tokens = parsePromptTags(nextValue);
-      const afterToken = item.afterTag ? tokens.find(token => token.lookupTag === item.afterTag) : undefined;
-      const beforeToken = item.beforeTag ? [...tokens].reverse().find(token => token.lookupTag === item.beforeTag) : undefined;
-      const fallbackToken = item.originalIndex !== undefined ? tokens[item.originalIndex] : undefined;
-      const offset = afterToken ? afterToken.groupStart ?? afterToken.start ?? nextValue.length
-        : beforeToken ? beforeToken.groupEnd ?? beforeToken.end ?? nextValue.length
-          : fallbackToken ? fallbackToken.groupStart ?? fallbackToken.start ?? nextValue.length
-            : nextValue.length;
-      nextValue = insertPromptText(nextValue, offset, item.raw).value;
-    }
-    const nextMuted = mutedTags.filter(entry => !idSet.has(entry.id));
-    commitState(nextValue, nextMuted);
+    if (!mutedTags.some(item => idSet.has(item.id))) return;
+    const restored = restoreMutedPromptTags(value, mutedTags, ids);
+    commitState(restored.value, restored.mutedTags);
     clearSelection();
   };
   const unmuteSelected = () => unmuteTagsByIds([...selectedMutedIds]);
@@ -1857,42 +1843,8 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
               // 权重组按连续区间渲染为单个胶囊：中间无间隔、强调色贯穿，选择粒度也是整组。
               const nodes: React.ReactNode[] = [];
               let cursor = 0;
-              // 已屏蔽的 Tag 不另设收纳区，按前后锚点放回翻译区原来的位置。
-              const groupStartAt = (index: number) => {
-                const groupId = currentTranslations[index]?.groupId;
-                if (!groupId) return index;
-                let start = index;
-                while (start > 0 && currentTranslations[start - 1].groupId === groupId) start--;
-                return start;
-              };
-              const groupEndAt = (index: number) => {
-                const groupId = currentTranslations[index]?.groupId;
-                if (!groupId) return index + 1;
-                let end = index + 1;
-                while (end < currentTranslations.length && currentTranslations[end].groupId === groupId) end++;
-                return end;
-              };
-              const mutedBefore = new Map<number, MutedPromptTag[]>();
-              const mutedEnd: MutedPromptTag[] = [];
-              visibleMutedTags.forEach(item => {
-                let index = -1;
-                if (item.afterTag) {
-                  const found = currentTranslations.findIndex(token => token.lookupTag === item.afterTag);
-                  if (found >= 0) index = groupStartAt(found);
-                }
-                if (index < 0 && item.beforeTag) {
-                  let found = -1;
-                  for (let position = currentTranslations.length - 1; position >= 0; position--) {
-                    if (currentTranslations[position].lookupTag === item.beforeTag) { found = position; break; }
-                  }
-                  if (found >= 0) index = groupEndAt(found);
-                }
-                if (index < 0 && item.originalIndex !== undefined && item.originalIndex < currentTranslations.length) {
-                  index = groupStartAt(item.originalIndex);
-                }
-                if (index < 0 || index >= currentTranslations.length) mutedEnd.push(item);
-                else mutedBefore.set(index, [...(mutedBefore.get(index) || []), item]);
-              });
+              // 已屏蔽的 Tag 不另设收纳区，按统一槽位解析放回翻译区原来的位置。
+              const { before: mutedBefore, end: mutedEnd } = resolveMutedTagSlots(currentTranslations, visibleMutedTags);
               const mutedUnit = (item: MutedPromptTag) => {
                 // 单击选中（走底部恢复/删除按钮或 Delete 键），双击可快速恢复原文。
                 const selected = selectedMutedIds.has(item.id);
