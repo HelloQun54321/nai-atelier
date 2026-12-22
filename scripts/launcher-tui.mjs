@@ -2,6 +2,9 @@
  * 零依赖终端二维码与真彩启动仪表盘（支持 Windows Terminal 亚克力与原生 conhost 降级）。
  * 设计目标：启动快、界面自明、全角字符对齐稳定、非交互/打包模式零副作用。
  */
+import { readFileSync } from 'node:fs';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
 // ==================== 1. 轻量级标准 QR Code（Model 2, Byte 模式, EC Level L, Version 1-6） ====================
 
@@ -322,26 +325,176 @@ const RESET = '\x1b[0m';
 const fg = (r, g, b) => `${ESC}38;2;${r};${g};${b}m`;
 const bg = (r, g, b) => `${ESC}48;2;${r};${g};${b}m`;
 
-export const PALETTE = {
-  // 对齐项目默认暗色画布（#0d0f14 / 边框 #2f3647）与默认主题强调色晴空蓝（#0d8bf2）
-  border: fg(47, 54, 71),
-  borderAccent: fg(13, 139, 242),
-  muted: fg(147, 157, 181),
-  subtle: fg(186, 196, 218),
-  text: fg(240, 242, 248),
-  bright: `${ESC}1m${fg(248, 250, 255)}`,
-  accent: fg(13, 139, 242),
-  accentLight: fg(61, 162, 245),
-  accentSoft: fg(110, 185, 247),
-  green: fg(52, 211, 153),
-  amber: fg(251, 191, 36),
-  red: fg(248, 113, 113),
-  pillGreen: `${bg(16, 56, 44)}${fg(94, 234, 178)}`,
-  pillAmber: `${bg(66, 48, 16)}${fg(253, 224, 71)}`,
-  pillRed: `${bg(74, 25, 32)}${fg(252, 165, 165)}`,
-  pillPin: `${bg(13, 55, 91)}${ESC}1m${fg(158, 209, 250)}`,
-  keyCap: `${bg(17, 45, 74)}${fg(110, 185, 247)}`,
-};
+export const DEFAULT_LAUNCHER_THEME = 'blue';
+export const DEFAULT_LAUNCHER_THEME_FILE = join('local-data', 'launcher-theme.json');
+export const LAUNCHER_THEME_PRESETS = [
+  { id: 'blue', hex: '#0D8BF2' },
+  { id: 'orange', hex: '#F97316' },
+  { id: 'amber', hex: '#F59E0B' },
+  { id: 'crimson', hex: '#F43F5E' },
+  { id: 'emerald', hex: '#10B981' },
+  { id: 'violet', hex: '#A855F7' },
+];
+
+const HEX_COLOR_RE = /^#?([0-9a-f]{6})$/i;
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+
+function parseLauncherHex(input) {
+  if (typeof input !== 'string') return null;
+  const match = HEX_COLOR_RE.exec(input.trim());
+  if (!match) return null;
+  const hex = `#${match[1].toLowerCase()}`;
+  return {
+    hex,
+    rgb: [
+      parseInt(hex.slice(1, 3), 16),
+      parseInt(hex.slice(3, 5), 16),
+      parseInt(hex.slice(5, 7), 16),
+    ],
+  };
+}
+
+function resolveThemeKey(input) {
+  if (typeof input !== 'string') return null;
+  const text = input.trim().toLowerCase();
+  if (!text) return null;
+  const preset = LAUNCHER_THEME_PRESETS.find(item => item.id === text || item.hex.toLowerCase() === text);
+  if (preset) return preset.id;
+  const parsed = parseLauncherHex(text);
+  return parsed ? parsed.hex : null;
+}
+
+export function normalizeLauncherTheme(input) {
+  return resolveThemeKey(input) || DEFAULT_LAUNCHER_THEME;
+}
+
+export function nextLauncherTheme(currentTheme) {
+  const key = resolveThemeKey(currentTheme) || DEFAULT_LAUNCHER_THEME;
+  const index = LAUNCHER_THEME_PRESETS.findIndex(item => item.id === key);
+  if (index < 0) return LAUNCHER_THEME_PRESETS[0].id;
+  return LAUNCHER_THEME_PRESETS[(index + 1) % LAUNCHER_THEME_PRESETS.length].id;
+}
+
+function rgbToHsl([r, g, b]) {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const delta = max - min;
+  const l = (max + min) / 2;
+  let h = 0;
+  let s = 0;
+  if (delta > 0) {
+    s = delta / (1 - Math.abs(2 * l - 1));
+    if (max === rn) h = ((gn - bn) / delta) % 6;
+    else if (max === gn) h = (bn - rn) / delta + 2;
+    else h = (rn - gn) / delta + 4;
+    h *= 60;
+    if (h < 0) h += 360;
+  }
+  return [h, s, l];
+}
+
+function hslToRgb(h, s, l) {
+  const hue = ((h % 360) + 360) % 360;
+  const sat = clamp(s, 0, 1);
+  const light = clamp(l, 0, 1);
+  const c = (1 - Math.abs(2 * light - 1)) * sat;
+  const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
+  const m = light - c / 2;
+  let rp = 0;
+  let gp = 0;
+  let bp = 0;
+  if (hue < 60) { rp = c; gp = x; }
+  else if (hue < 120) { rp = x; gp = c; }
+  else if (hue < 180) { gp = c; bp = x; }
+  else if (hue < 240) { gp = x; bp = c; }
+  else if (hue < 300) { rp = x; bp = c; }
+  else { rp = c; bp = x; }
+  return [
+    Math.round((rp + m) * 255),
+    Math.round((gp + m) * 255),
+    Math.round((bp + m) * 255),
+  ];
+}
+
+/**
+ * 由单个主强调色派生整套 TUI 调色板；支持预设 id、预设色值或任意 #RRGGBB，非法输入回退 blue。
+ */
+export function createLauncherPalette(themeIdOrHex = DEFAULT_LAUNCHER_THEME) {
+  const theme = resolveThemeKey(themeIdOrHex) || DEFAULT_LAUNCHER_THEME;
+  const preset = LAUNCHER_THEME_PRESETS.find(item => item.id === theme);
+  const base = parseLauncherHex(preset ? preset.hex : theme) || parseLauncherHex(LAUNCHER_THEME_PRESETS[0].hex);
+  const [h, s, l] = rgbToHsl(base.rgb);
+  const accentLightRgb = hslToRgb(h, s, Math.min(0.92, l + 0.1));
+  const accentSoftRgb = hslToRgb(h, s, Math.min(0.96, l + 0.2));
+  const pillPinBg = hslToRgb(h, Math.min(s, 0.75), 0.2);
+  const pillPinFg = hslToRgb(h, Math.min(s, 0.9), 0.8);
+  const keyCapBg = hslToRgb(h, Math.min(s, 0.65), 0.18);
+  return {
+    theme,
+    themeHex: base.hex,
+    brandGradient: [base.rgb, accentSoftRgb],
+    // 中性色保持稳定中性，确保暗底或亮色壁纸下都清晰可读
+    border: fg(47, 54, 71),
+    muted: fg(147, 157, 181),
+    subtle: fg(186, 196, 218),
+    text: fg(240, 242, 248),
+    bright: `${ESC}1m${fg(248, 250, 255)}`,
+    // 主强调色派生
+    borderAccent: fg(...base.rgb),
+    accent: fg(...base.rgb),
+    accentLight: fg(...accentLightRgb),
+    accentSoft: fg(...accentSoftRgb),
+    // 语义色独立于主色，避免成功/警告/错误语义被主题改色
+    green: fg(52, 211, 153),
+    amber: fg(251, 191, 36),
+    red: fg(248, 113, 113),
+    pillGreen: `${bg(16, 56, 44)}${fg(94, 234, 178)}`,
+    pillAmber: `${bg(66, 48, 16)}${fg(253, 224, 71)}`,
+    pillRed: `${bg(74, 25, 32)}${fg(252, 165, 165)}`,
+    pillPin: `${bg(...pillPinBg)}${ESC}1m${fg(...pillPinFg)}`,
+    keyCap: `${bg(...keyCapBg)}${fg(...accentSoftRgb)}`,
+  };
+}
+
+export const PALETTE = createLauncherPalette(DEFAULT_LAUNCHER_THEME);
+
+/**
+ * 读取启动台主题：NAI_LAUNCHER_THEME 有效时优先，其次 local-data/launcher-theme.json，非法或缺失回退 blue。
+ */
+export function loadLauncherTheme({
+  env = process.env,
+  filePath = DEFAULT_LAUNCHER_THEME_FILE,
+} = {}) {
+  const fromEnv = resolveThemeKey(env?.NAI_LAUNCHER_THEME);
+  if (fromEnv) return fromEnv;
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8'));
+    const fromFile = resolveThemeKey(parsed?.theme);
+    if (fromFile) return fromFile;
+  } catch { /* 配置缺失或损坏时回退默认主题 */ }
+  return DEFAULT_LAUNCHER_THEME;
+}
+
+/**
+ * 原子写入主题配置（临时文件 + rename），失败静默返回 false，不影响启动台运行。
+ */
+export async function saveLauncherTheme(theme, { filePath = DEFAULT_LAUNCHER_THEME_FILE } = {}) {
+  const normalized = resolveThemeKey(theme);
+  if (!normalized) return false;
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`;
+  try {
+    await mkdir(dirname(filePath), { recursive: true });
+    await writeFile(tmpPath, `${JSON.stringify({ theme: normalized })}\n`, 'utf8');
+    await rename(tmpPath, filePath);
+    return true;
+  } catch {
+    try { await rm(tmpPath, { force: true }); } catch { /* ignore */ }
+    return false;
+  }
+}
 
 const ANSI_OSC_RE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
 const ANSI_CSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
@@ -518,6 +671,7 @@ const LAUNCHER_MESSAGES = {
     keyLogs: '日志',
     keyBack: '返回卡片',
     keyQuit: '退出',
+    keyTheme: '主题',
     toastOpened: url => `已唤起浏览器：${url}`,
     toastRestarting: '正在重启本地服务...',
   },
@@ -568,6 +722,7 @@ const LAUNCHER_MESSAGES = {
     keyLogs: '日誌',
     keyBack: '返回卡片',
     keyQuit: '結束',
+    keyTheme: '主題',
     toastOpened: url => `已開啟瀏覽器：${url}`,
     toastRestarting: '正在重新啟動本機服務...',
   },
@@ -618,6 +773,7 @@ const LAUNCHER_MESSAGES = {
     keyLogs: 'Logs',
     keyBack: 'Back',
     keyQuit: 'Quit',
+    keyTheme: 'Theme',
     toastOpened: url => `Opened browser: ${url}`,
     toastRestarting: 'Restarting local server...',
   },
@@ -668,6 +824,7 @@ const LAUNCHER_MESSAGES = {
     keyLogs: 'ログ',
     keyBack: '戻る',
     keyQuit: '終了',
+    keyTheme: 'テーマ',
     toastOpened: url => `ブラウザを開きました: ${url}`,
     toastRestarting: 'ローカルサーバーを再起動中...',
   },
@@ -718,6 +875,7 @@ const LAUNCHER_MESSAGES = {
     keyLogs: '로그',
     keyBack: '돌아가기',
     keyQuit: '종료',
+    keyTheme: '테마',
     toastOpened: url => `브라우저 열림: ${url}`,
     toastRestarting: '로컬 서버를 재시작하는 중...',
   },
@@ -749,30 +907,33 @@ export function renderLauncherFrame(state, {
   mode = 'dashboard',
   logs = [],
   language = state.language || 'zh-CN',
+  palette = PALETTE,
 } = {}) {
   const m = getLauncherMessages(language);
   const boxWidth = Math.max(58, Math.min(76, (columns || 76) - 2));
   const inner = boxWidth - 2;
-  const B = PALETTE.border;
-  const BA = PALETTE.borderAccent;
+  const P = palette;
+  const [brandStart, brandEnd] = P.brandGradient || PALETTE.brandGradient;
+  const B = P.border;
+  const BA = P.borderAccent;
 
   const hLine = (left, fill, right, color = B) => `${color}${left}${fill.repeat(inner)}${right}${RESET}`;
   const row = (content, padLeft = 2) => {
     const body = `${' '.repeat(padLeft)}${content}`;
     return `${B}│${RESET}${padEndDisplay(body, inner)}${B}│${RESET}`;
   };
-  const brand = `${gradientText('✦  N A I   A T E L I E R', [13, 139, 242], [110, 185, 247])}`
-    + (state.version ? `  ${PALETTE.muted}v${state.version}${RESET}` : '');
+  const brand = `${gradientText('✦  N A I   A T E L I E R', brandStart, brandEnd)}`
+    + (state.version ? `  ${P.muted}v${state.version}${RESET}` : '');
 
   let badge = '';
   if (state.phase === 'running') {
     const sec = state.elapsedSec ? ` · ${state.elapsedSec}s` : '';
-    badge = `${PALETTE.pillGreen} ● ${m.badgeRunning}${sec} ${RESET}`;
+    badge = `${P.pillGreen} ● ${m.badgeRunning}${sec} ${RESET}`;
   } else if (state.phase === 'error') {
-    badge = `${PALETTE.pillRed} ✕ ${m.badgeError} ${RESET}`;
+    badge = `${P.pillRed} ✕ ${m.badgeError} ${RESET}`;
   } else {
     const spin = SPINNER_FRAMES[spinnerIndex % SPINNER_FRAMES.length];
-    badge = `${PALETTE.pillAmber} ${spin} ${m.badgeStarting} ${RESET}`;
+    badge = `${P.pillAmber} ${spin} ${m.badgeStarting} ${RESET}`;
   }
 
   const headerGap = Math.max(1, inner - 4 - displayWidth(brand) - displayWidth(badge));
@@ -783,21 +944,21 @@ export function renderLauncherFrame(state, {
   ];
 
   if (mode === 'logs') {
-    lines.push(row(`${PALETTE.accentLight}${m.logsTitle}${RESET}  ${PALETTE.muted}${m.logsHint(logs.length)}${RESET}`));
+    lines.push(row(`${P.accentLight}${m.logsTitle}${RESET}  ${P.muted}${m.logsHint(logs.length)}${RESET}`));
     lines.push(row(''));
     const maxLogRows = 14;
     const visible = logs.slice(-maxLogRows);
     if (visible.length === 0) {
-      lines.push(row(`${PALETTE.muted}${m.logsEmpty}${RESET}`));
+      lines.push(row(`${P.muted}${m.logsEmpty}${RESET}`));
     } else {
       for (const entry of visible) {
         const prefix = entry.level === 'error'
-          ? `${PALETTE.red}│${RESET} `
+          ? `${P.red}│${RESET} `
           : entry.level === 'warn'
-            ? `${PALETTE.amber}│${RESET} `
-            : `${PALETTE.muted}│${RESET} `;
+            ? `${P.amber}│${RESET} `
+            : `${P.muted}│${RESET} `;
         const text = truncateDisplay(entry.text, inner - 6);
-        lines.push(row(`${prefix}${PALETTE.subtle}${text}${RESET}`));
+        lines.push(row(`${prefix}${P.subtle}${text}${RESET}`));
       }
     }
     for (let i = visible.length; i < Math.min(8, maxLogRows); i += 1) lines.push(row(''));
@@ -807,39 +968,39 @@ export function renderLauncherFrame(state, {
     const statusLine = state.statusKey && typeof m[state.statusKey] === 'string'
       ? m[state.statusKey]
       : (state.statusText || m.startingFallback);
-    lines.push(row(`${PALETTE.accentLight}${spin}${RESET}  ${PALETTE.bright}${truncateDisplay(statusLine, inner - 7)}${RESET}`));
+    lines.push(row(`${P.accentLight}${spin}${RESET}  ${P.bright}${truncateDisplay(statusLine, inner - 7)}${RESET}`));
     lines.push(row(''));
     for (const step of state.steps || []) {
       const icon = step.status === 'done'
-        ? `${PALETTE.green}✓${RESET}`
+        ? `${P.green}✓${RESET}`
         : step.status === 'active'
-          ? `${PALETTE.accentLight}${spin}${RESET}`
+          ? `${P.accentLight}${spin}${RESET}`
           : step.status === 'error'
-            ? `${PALETTE.red}✕${RESET}`
-            : `${PALETTE.muted}○${RESET}`;
+            ? `${P.red}✕${RESET}`
+            : `${P.muted}○${RESET}`;
       const labelColor = step.status === 'done'
-        ? PALETTE.subtle
+        ? P.subtle
         : step.status === 'active'
-          ? PALETTE.text
+          ? P.text
           : step.status === 'error'
-            ? PALETTE.red
-            : PALETTE.muted;
+            ? P.red
+            : P.muted;
       const stepLabel = step.labelKey ? m[step.labelKey] : step.label;
       const stepDetail = step.detailKey
         ? (typeof m[step.detailKey] === 'function' ? m[step.detailKey](...(step.detailArgs || [])) : m[step.detailKey])
         : step.detail;
-      const detail = stepDetail ? `  ${PALETTE.muted}${stepDetail}${RESET}` : '';
+      const detail = stepDetail ? `  ${P.muted}${stepDetail}${RESET}` : '';
       lines.push(row(`  ${icon}  ${labelColor}${stepLabel}${RESET}${detail}`));
     }
     lines.push(row(''));
     if (state.displayUrl) {
-      lines.push(row(`${PALETTE.muted}${m.entryLabel}${RESET}  ${PALETTE.accentLight}${oscLink(state.displayUrl)}${RESET}`));
+      lines.push(row(`${P.muted}${m.entryLabel}${RESET}  ${P.accentLight}${oscLink(state.displayUrl)}${RESET}`));
     }
     lines.push(row(''));
   } else if (state.phase === 'error') {
     lines.push(row(''));
-    lines.push(row(`${PALETTE.red}✕ ${m.errorTitle}${RESET}`));
-    lines.push(row(`${PALETTE.text}${truncateDisplay(state.errorMessage || m.errorDefault, inner - 4)}${RESET}`));
+    lines.push(row(`${P.red}✕ ${m.errorTitle}${RESET}`));
+    lines.push(row(`${P.text}${truncateDisplay(state.errorMessage || m.errorDefault, inner - 4)}${RESET}`));
     lines.push(row(''));
   } else {
     // 就绪仪表盘：有局域网地址且宽度足够时，右侧渲染高清手机扫码二维码
@@ -857,13 +1018,13 @@ export function renderLauncherFrame(state, {
       displayWidth(m.labelData),
       displayWidth(m.labelTags),
     );
-    const field = (label, value) => `${PALETTE.muted}${padEndDisplay(label, labelWidth)}${RESET}  ${value}`;
+    const field = (label, value) => `${P.muted}${padEndDisplay(label, labelWidth)}${RESET}  ${value}`;
     const valueBudget = Math.max(16, leftContentWidth - labelWidth - 2);
     const localUrlText = state.displayUrl || 'http://localhost:3000';
     const pinSpaced = state.lanPin ? String(state.lanPin).split('').join(' ') : '----';
     const proxyDisplay = state.proxyLabel
-      ? `${PALETTE.green}${truncateDisplay(state.proxyLabel, valueBudget)}${RESET}`
-      : `${PALETTE.muted}${truncateDisplay(m.proxyDirect, valueBudget)}${RESET}`;
+      ? `${P.green}${truncateDisplay(state.proxyLabel, valueBudget)}${RESET}`
+      : `${P.muted}${truncateDisplay(m.proxyDirect, valueBudget)}${RESET}`;
     const tagText = state.tagSummary
       || (state.tagInstalled === true
         ? m.tagsReadyCount(state.tagCount || 0)
@@ -871,23 +1032,23 @@ export function renderLauncherFrame(state, {
           ? ''
           : '');
     const tagDisplay = tagText
-      ? `${PALETTE.subtle}${truncateDisplay(tagText, valueBudget)}${RESET}`
-      : `${PALETTE.amber}${truncateDisplay(m.tagsMissing, valueBudget)}${RESET}`;
+      ? `${P.subtle}${truncateDisplay(tagText, valueBudget)}${RESET}`
+      : `${P.amber}${truncateDisplay(m.tagsMissing, valueBudget)}${RESET}`;
     const noticeText = state.noticeKey ? m[state.noticeKey] : state.notice;
     const leftRows = [
-      field(m.labelLocal, `${PALETTE.accentLight}${oscLink(localUrlText, truncateDisplay(localUrlText, valueBudget))}${RESET}`),
+      field(m.labelLocal, `${P.accentLight}${oscLink(localUrlText, truncateDisplay(localUrlText, valueBudget))}${RESET}`),
       primaryLan
-        ? field(m.labelMobile, `${PALETTE.text}${oscLink(primaryLan, truncateDisplay(primaryLan, valueBudget))}${RESET}`)
-        : field(m.labelMobile, `${PALETTE.amber}${truncateDisplay(m.noLan, valueBudget)}${RESET}`),
-      ...(state.lanUrls?.slice(1, 2) || []).map(extra => `${' '.repeat(labelWidth + 2)}${PALETTE.subtle}${oscLink(extra, truncateDisplay(extra, valueBudget))}${RESET}`),
+        ? field(m.labelMobile, `${P.text}${oscLink(primaryLan, truncateDisplay(primaryLan, valueBudget))}${RESET}`)
+        : field(m.labelMobile, `${P.amber}${truncateDisplay(m.noLan, valueBudget)}${RESET}`),
+      ...(state.lanUrls?.slice(1, 2) || []).map(extra => `${' '.repeat(labelWidth + 2)}${P.subtle}${oscLink(extra, truncateDisplay(extra, valueBudget))}${RESET}`),
       primaryLan
-        ? field(m.labelPin, `${PALETTE.pillPin}  ${pinSpaced}  ${RESET}`)
+        ? field(m.labelPin, `${P.pillPin}  ${pinSpaced}  ${RESET}`)
         : '',
       '',
       field(m.labelProxy, proxyDisplay),
-      field(m.labelData, `${PALETTE.subtle}${truncateDisplay(state.dataPath || './local-data/', valueBudget)}${RESET}`),
+      field(m.labelData, `${P.subtle}${truncateDisplay(state.dataPath || './local-data/', valueBudget)}${RESET}`),
       field(m.labelTags, tagDisplay),
-      ...(noticeText ? ['', `${PALETTE.amber}▲ ${truncateDisplay(noticeText, Math.max(16, leftContentWidth - 2))}${RESET}`] : []),
+      ...(noticeText ? ['', `${P.amber}▲ ${truncateDisplay(noticeText, Math.max(16, leftContentWidth - 2))}${RESET}`] : []),
     ].filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''));
 
     if (qr) {
@@ -898,7 +1059,7 @@ export function renderLauncherFrame(state, {
 
       const rightRows = [
         ...qr.lines.map(line => centerDisplay(line, rightColWidth)),
-        centerDisplay(`${PALETTE.muted}${m.scanHint}${RESET}`, rightColWidth),
+        centerDisplay(`${P.muted}${m.scanHint}${RESET}`, rightColWidth),
       ];
       const totalRows = Math.max(leftRows.length, rightRows.length);
       const leftPadTop = Math.max(0, Math.floor((totalRows - leftRows.length) / 2));
@@ -911,7 +1072,7 @@ export function renderLauncherFrame(state, {
       }
       if (state.toast) {
         lines.push(`${B}├${'─'.repeat(leftDividerLen)}┴${'─'.repeat(rightDividerLen)}┤${RESET}`);
-        lines.push(row(`${PALETTE.accentLight}›${RESET} ${PALETTE.subtle}${truncateDisplay(state.toast, inner - 6)}${RESET}`));
+        lines.push(row(`${P.accentLight}›${RESET} ${P.subtle}${truncateDisplay(state.toast, inner - 6)}${RESET}`));
       } else if (showHotkeys) {
         lines.push(`${B}├${'─'.repeat(leftDividerLen)}┴${'─'.repeat(rightDividerLen)}┤${RESET}`);
       }
@@ -920,7 +1081,7 @@ export function renderLauncherFrame(state, {
       lines.push(row(''));
       if (state.toast) {
         lines.push(hLine('├', '─', '┤', B));
-        lines.push(row(`${PALETTE.accentLight}›${RESET} ${PALETTE.subtle}${truncateDisplay(state.toast, inner - 6)}${RESET}`));
+        lines.push(row(`${P.accentLight}›${RESET} ${P.subtle}${truncateDisplay(state.toast, inner - 6)}${RESET}`));
       }
     }
   }
@@ -933,15 +1094,16 @@ export function renderLauncherFrame(state, {
     const alertBadge = mode === 'logs'
       ? ''
       : errorCount > 0
-        ? ` ${PALETTE.red}●${errorCount}${RESET}`
+        ? ` ${P.red}●${errorCount}${RESET}`
         : warnCount > 0
-          ? ` ${PALETTE.amber}●${warnCount}${RESET}`
+          ? ` ${P.amber}●${warnCount}${RESET}`
           : '';
     const keys = [
-      `${PALETTE.keyCap} 1 ${RESET} ${PALETTE.subtle}${m.keyOpen}${RESET}`,
-      `${PALETTE.keyCap} 2 ${RESET} ${PALETTE.subtle}${m.keyRestart}${RESET}`,
-      `${PALETTE.keyCap} 3 ${RESET} ${PALETTE.subtle}${mode === 'logs' ? m.keyBack : m.keyLogs}${RESET}${alertBadge}`,
-      `${PALETTE.keyCap} 4 ${RESET} ${PALETTE.subtle}${m.keyQuit}${RESET}`,
+      `${P.keyCap} 1 ${RESET} ${P.subtle}${m.keyOpen}${RESET}`,
+      `${P.keyCap} 2 ${RESET} ${P.subtle}${m.keyRestart}${RESET}`,
+      `${P.keyCap} 3 ${RESET} ${P.subtle}${mode === 'logs' ? m.keyBack : m.keyLogs}${RESET}${alertBadge}`,
+      `${P.keyCap} 4 ${RESET} ${P.subtle}${m.keyQuit}${RESET}`,
+      `${P.keyCap} 5 ${RESET} ${P.subtle}${m.keyTheme}${RESET}`,
     ].join('   ');
     lines.push(row(centerDisplay(keys, inner - 4)));
   }
@@ -960,8 +1122,8 @@ export function renderLauncherFrame(state, {
 
 /**
  * 解析启动器 TUI 快捷键动作：
- * - 首选数字键 1/2/3/4（含全角 １/２/３/４）与 Ctrl+O/R/L/Q/C，在中文/日文/韩文输入法下也不会触发候选框；
- * - 兼容保留英文 O/R/L/Q（含全角）与日志视图下的 Esc 返回；忽略其他散落中文字符。
+ * - 首选数字键 1/2/3/4/5（含全角）与 Ctrl+O/R/L/Q/T/C，在中文/日文/韩文输入法下也不会触发候选框；
+ * - 兼容保留英文 O/R/L/Q/T（含全角）与日志视图下的 Esc 返回；忽略其他散落中文字符。
  */
 export function resolveLauncherHotkeyAction(input, { mode = 'dashboard' } = {}) {
   const raw = typeof input === 'string' ? input : Buffer.isBuffer(input) ? input.toString('utf8') : '';
@@ -970,6 +1132,7 @@ export function resolveLauncherHotkeyAction(input, { mode = 'dashboard' } = {}) 
   if (raw === '\x0f') return 'open';
   if (raw === '\x12') return 'restart';
   if (raw === '\x0c') return 'logs';
+  if (raw === '\x14') return 'theme';
   if (raw === '\x1b') return mode === 'logs' ? 'logs' : null;
 
   // 归一化单个全角 ASCII 字符（FF01..FF5E -> 0021..007E）
@@ -981,6 +1144,7 @@ export function resolveLauncherHotkeyAction(input, { mode = 'dashboard' } = {}) 
   if (lower === '2' || lower === 'r') return 'restart';
   if (lower === '3' || lower === 'l') return 'logs';
   if (lower === '4' || lower === 'q') return 'quit';
+  if (lower === '5' || lower === 't') return 'theme';
   return null;
 }
 
@@ -989,9 +1153,11 @@ export function createLauncherTui({
   displayUrl = 'http://localhost:3000',
   language = detectLauncherLanguage(),
   enabled = shouldEnableLauncherTui(),
+  theme = DEFAULT_LAUNCHER_THEME,
   onOpenBrowser = null,
   onRestart = null,
   onQuit = null,
+  onThemeChange = null,
 } = {}) {
   if (!enabled) {
     return {
@@ -1006,6 +1172,7 @@ export function createLauncherTui({
       markError() {},
       toast() {},
       log() {},
+      cycleTheme() {},
       stop() {},
     };
   }
@@ -1037,6 +1204,8 @@ export function createLauncherTui({
   };
 
   let mode = 'dashboard';
+  let currentTheme = normalizeLauncherTheme(theme);
+  let palette = createLauncherPalette(currentTheme);
   let spinnerIndex = 0;
   let timer = null;
   let toastTimer = null;
@@ -1080,6 +1249,7 @@ export function createLauncherTui({
       showHotkeys: Boolean(process.stdin.isTTY),
       mode,
       logs,
+      palette,
     });
     lastRenderedFrame = frame;
     const frameLines = frame.split('\n');
@@ -1115,6 +1285,9 @@ export function createLauncherTui({
     if (action === 'logs') {
       mode = mode === 'logs' ? 'dashboard' : 'logs';
       render();
+    }
+    if (action === 'theme') {
+      api.cycleTheme();
     }
   };
 
@@ -1203,6 +1376,16 @@ export function createLauncherTui({
       pushLog('error', [message]);
       setTitle(getLauncherMessages(state.language).titleError);
       render();
+    },
+    cycleTheme() {
+      currentTheme = nextLauncherTheme(currentTheme);
+      palette = createLauncherPalette(currentTheme);
+      render();
+      try {
+        const result = onThemeChange?.(currentTheme);
+        if (result && typeof result.catch === 'function') result.catch(() => {});
+      } catch { /* 主题持久化失败不影响启动台运行 */ }
+      return currentTheme;
     },
     toast(text, durationMs = 3500) {
       state.toast = text;

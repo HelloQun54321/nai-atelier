@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 import { resolveStorageDataRoot, getStoragePreferences, storageResourcePaths, launchStorageSwitch, assertStorageNotSwitching, requestDesktopStorageDirectory } from './storage-locations.mjs';
 import { requestDesktopArtistSampleFile } from './artist-samples.mjs';
 import { getLanUrls, LOCAL_LAUNCHER_PORT, prepareLocalServerLaunch } from './local-server-runtime.mjs';
-import { createLauncherTui, shouldEnableLauncherTui } from './launcher-tui.mjs';
+import { createLauncherTui, loadLauncherTheme, saveLauncherTheme, shouldEnableLauncherTui } from './launcher-tui.mjs';
 import { enhanceLegacyConsoleWindow, ensureWindowsTerminalFragment } from './launcher-shell.mjs';
 
 const RESTART_EXIT_CODE = 42;
@@ -51,6 +51,7 @@ const LAUNCHER_PORT = Number(process.env.NAI_LAUNCHER_PORT || LOCAL_LAUNCHER_POR
 const LOCAL_URL = `http://127.0.0.1:${GATEWAY_PORT}`;
 const DISPLAY_URL = `http://localhost:${GATEWAY_PORT}`;
 const LAN_CONFIG_FILE = 'local-data/lan-access.json';
+const LAUNCHER_THEME_FILE = 'local-data/launcher-theme.json';
 const BOOT_T0 = Date.now();
 let launcherGuard = null;
 let stopPackagedService = () => { process.exit(0); };
@@ -245,9 +246,11 @@ launcherTui = createLauncherTui({
   version: appVersion,
   displayUrl: DISPLAY_URL,
   enabled: LAUNCHER_TUI_ENABLED,
+  theme: loadLauncherTheme({ filePath: LAUNCHER_THEME_FILE }),
   onOpenBrowser: url => openBrowser(url),
   onRestart: requestTuiRestart,
   onQuit: requestTuiQuit,
+  onThemeChange: nextTheme => { void saveLauncherTheme(nextTheme, { filePath: LAUNCHER_THEME_FILE }); },
 });
 
 // 构建与安装不阻塞启动身份接口，连续点击可以快速识别“启动中”。

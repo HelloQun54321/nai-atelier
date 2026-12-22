@@ -1,4 +1,7 @@
 ## 2026-12-22
+- v1.289.96 为命令行启动台新增自定义主题实时切换快捷键并解除 Windows Terminal 配色覆盖（`scripts/launcher-tui.mjs`、`scripts/launcher-shell.mjs`、`scripts/local-server.mjs`、`tests/scripts/launcher-tui.test.mjs`）：
+  - **解除标签页强覆色**：移除 WT fragment 中硬写的 `colorScheme: "NAI Atelier Obsidian"` 与 `tabColor: "#101724"`，让 `NAI Atelier` 标签页自然继承用户自己的 Windows Terminal 主题。
+  - **单主色派生调色板与 `[5] 主题` 快捷键**：内置 6 套精选主色预设（默认蓝 / 暖橙 / 琥珀金 / 绯红 / 翠绿 / 紫罗兰）并兼容任意 `#RRGGBB` 自定义色值，按单主色自动派生顶边框、标题渐变、访问密码底色与按键帽配色；底部新增 `[5] 主题`（支持 `5`/`５`/`T`/`Ctrl+T`，五语均严格 76 列对齐），按下即时重绘预览并原子保存至 `local-data/launcher-theme.json`（同时支持 `NAI_LAUNCHER_THEME` 环境变量覆盖）。
 - v1.289.95 修复启动后台 TUI 完成勾号在 Windows 11 终端中显示为紫色的问题（`scripts/launcher-tui.mjs`）：将易被 Segoe UI Emoji 劫持成彩色紫色 Emoji 的 `✔`（U+2714）与同类错误符号 `✖`（U+2716）分别替换为纯文本单宽符号 `✓`（U+2713）与 `✕`（U+2715），恢复受 `#34D399` 绿色与 `#F87171` 红色 ANSI 前景色控制。
 - v1.289.94 重排漫画工坊「画风」页签层级、补齐正面词方案 A 智能折叠与精准参考缩略图预览（`components/comic/ComicInspectorStyleTab.tsx`、`ComicInspector.tsx`、`ComicInspectorShared.tsx`、`ComicReferenceField.tsx`、`locales/messages.json`、`tests/components/ComicInspectorStyleTab.test.tsx`、`tests/components/ComicStudio.test.tsx`）：
   - **高频前移与对称折叠**：按「风格与精准参考 → 生图规格 → 正面词 → 负面词 → 高级生图参数」重排；负面词改为默认折叠，正面词拆为独立可折叠区块并按方案 A 自动决定初始态（空白草稿或命中非画风防呆标红时自动展开，已选风格串且无告警时默认折叠，编辑中保持展开不打断输入），标题栏汇总词条数与防呆警示角标，高级参数摘要补充 `Variety+` 标记。

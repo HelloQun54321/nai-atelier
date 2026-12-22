@@ -5,12 +5,12 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const WT_PROFILE_NAME = 'NAI Atelier';
-export const WT_SCHEME_NAME = 'NAI Atelier Obsidian';
 export const WT_FRAGMENT_RELATIVE = join('Microsoft', 'Windows Terminal', 'Fragments', 'NAI-Atelier', 'launcher.json');
 
 /**
  * 构建 Windows Terminal 官方 JSON Fragment（独立扩展，不修改用户 settings.json）。
- * 隐藏于日常下拉菜单，仅由启动器显式以 -p "NAI Atelier" 调用。
+ * 隐藏于日常下拉菜单，仅由启动器显式以 -p "NAI Atelier" 调用；
+ * 不声明 colorScheme，让终端背景、光标与边框自然继承用户自己的 Windows Terminal 主题。
  */
 export function buildWindowsTerminalFragment({ projectDir = process.cwd() } = {}) {
   const normRoot = resolve(projectDir);
@@ -18,39 +18,12 @@ export function buildWindowsTerminalFragment({ projectDir = process.cwd() } = {}
   const icon = existsSync(iconCandidate) ? iconCandidate : undefined;
 
   return {
-    schemes: [
-      {
-        name: WT_SCHEME_NAME,
-        background: '#0D0F14',
-        foreground: '#F0F2F8',
-        cursorColor: '#0D8BF2',
-        selectionBackground: '#153352',
-        black: '#0D0F14',
-        red: '#F87171',
-        green: '#34D399',
-        yellow: '#FBBF24',
-        blue: '#0D8BF2',
-        purple: '#6EB9F7',
-        cyan: '#3DA2F5',
-        white: '#CBD5E1',
-        brightBlack: '#475569',
-        brightRed: '#FCA5A5',
-        brightGreen: '#6EE7B7',
-        brightYellow: '#FDE047',
-        brightBlue: '#3DA2F5',
-        brightPurple: '#9ED1FA',
-        brightCyan: '#6EB9F7',
-        brightWhite: '#F8FAFC',
-      },
-    ],
     profiles: [
       {
         name: WT_PROFILE_NAME,
         hidden: true,
-        colorScheme: WT_SCHEME_NAME,
         useAcrylic: true,
         opacity: 84,
-        tabColor: '#101724',
         padding: '10, 8, 10, 8',
         scrollbarState: 'hidden',
         suppressApplicationTitle: false,
