@@ -1,4 +1,7 @@
 ## 2026-12-22
+- v1.289.108 修复漫画「加格」一次拖框生成两个画格的冒泡 Bug，并实现基于全局格间距的原有画格自动收缩与自适应变形避让（`components/comic/ComicCanvas.tsx`、`ComicStudio.tsx`、`services/comic/comicSnapping.ts`、`tests/services/comicStudioCore.test.ts`、`tests/components/ComicStudio.test.tsx`）：
+  - **根治加格双触发**：移除 `stageRef` 到外层 `scrollRef` 的 `pointerup`/`pointercancel` 冒泡双提交，并在 `finishDrag` 入口加同步 `activeDragRef` 守卫（覆盖拖框加格、单击空白填白与 AI 整页引导格），同步修齐 AI 整页模式下吸附/填白对叠加框的过滤。
+  - **画格自动避让与变形引擎**：新增 `subtractRectFromNormalizedPolygon` 与 `carvePanelsForNewRect`，新增普通画格时按作品全局 `gutterX / gutterY` 自动外扩避让区：完全覆盖的旧格直接消失、局部重叠自动沿格缝收缩或自适应变形为 L 形/凹多边形、自动吸收贴边细刺且不误伤已有凹槽空白，保留被收缩旧格的原有提示词与画面（跳过叠加框与锁定格），整次避让与加格合并为一步撤销并同步覆盖逐格与 AI 整页模式。
 - v1.289.107 极简化漫画新建弹窗、顶栏画布工具条与切格交互，取消独立浮动图层抽屉并在「嵌字」补齐极简上下层移动（`components/comic/ComicBookSpecModal.tsx`、`ComicToolRail.tsx`、`ComicCanvas.tsx`、`ComicInspectorLayersTab.tsx`、`ComicInspector.tsx`、`ComicStudio.tsx`、`tests/components/ComicBookSpecModal.test.tsx`、`tests/components/ComicStudio.test.tsx`，并移除已废弃的 `ComicToolOptionsBar.tsx` 与 `ComicLayersPanel.tsx`）：
   - **新建漫画作品弹窗瘦身**：仅保留「作品名称」与「纸张画幅（4 档预设 + 宽高）」，移除新建态的创作模式、色彩模式、初始画风与默认版式小字摘要（建书后在右侧「画风」页随时调节并由后续新增页继承），「作品规格」编辑态保持完整。
   - **顶栏收敛为 6 颗核心工具且零浮动条**：只保留「选择 / 模板 / 加格 / 切格 / 气泡 / 文字」，移除 `...` 二级菜单、画笔/橡皮/前景色/抓手/缩放/移图/贴纸顶栏入口、所有画布顶部浮动选项条与模板底部的跨页切换按钮（保留画布空格/中键平移、滚轮与右下缩放胶囊、画格悬浮条移图与 `Alt+拖`）。

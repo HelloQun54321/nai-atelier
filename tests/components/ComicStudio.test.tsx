@@ -1687,4 +1687,222 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(screen.getByRole('tab', { name: /^画风/ }));
     expect(screen.getByRole('button', { name: '黑底回忆杀' }).getAttribute('aria-pressed')).toBe('true');
   });
+  it('加格拖拽经 stageRef 冒泡到 scrollRef 只提交一次（逐格模式）', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    renderStudio();
+    const read = () => executeAgentCommand('read_comic_page', {}, true) as Promise<{
+      pageId: string; width: number; height: number; panels: Array<{ id: string; points: Array<{ x: number; y: number }> }>;
+    }>;
+    const { pageId, panels: initialPanels } = await read();
+    await executeAgentCommand('apply_comic_template', { pageId, templateId: 'grid-2x2', mode: 'manual' }, false);
+    const panelsBeforeDelete = (await read()).panels;
+    expect(panelsBeforeDelete).toHaveLength(4);
+    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
+    const deleteIndex = 0;
+    fireEvent.click(screen.getByRole('button', { name: `切换到第 ${deleteIndex + 1} 格` }));
+    fireEvent.keyDown(window, { key: 'Delete' });
+    const beforeDrag = (await read()).panels;
+    expect(beforeDrag).toHaveLength(3);
+    const removedPanel = panelsBeforeDelete[deleteIndex];
+    const xs = removedPanel.points.map(p => p.x);
+    const ys = removedPanel.points.map(p => p.y);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minY = Math.min(...ys);
+    const maxY = Math.max(...ys);
+
+    const stage = screen.getByRole('application', { name: '漫画分镜画布' }) as HTMLElement;
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 1000, width: 1000, height: 1000, toJSON: () => ({}),
+    });
+    const rail = screen.getByRole('toolbar', { name: '漫画画布工具' });
+    fireEvent.click(within(rail).getByRole('button', { name: '添加分镜格' }));
+
+    const pointer = (type: string, nx: number, ny: number) => {
+      fireEvent(stage, new MouseEvent(type, {
+        bubbles: true,
+        button: 0,
+        clientX: nx * 1000,
+        clientY: ny * 1000,
+        altKey: true,
+      }));
+    };
+    // stageRef 的 pointerup 冒泡到 scrollRef：旧实现会提交两次
+    pointer('pointerdown', minX + 0.02, minY + 0.02);
+    pointer('pointermove', maxX - 0.02, maxY - 0.02);
+    pointer('pointerup', maxX - 0.02, maxY - 0.02);
+    expect((await read()).panels).toHaveLength(4);
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '撤销' }));
+    expect((await read()).panels).toHaveLength(3);
+    expect((await read()).panels.map(p => p.id).sort()).toEqual(beforeDrag.map(p => p.id).sort());
+    // 初始默认页未被这组操作误改
+    expect(initialPanels.length).toBeGreaterThan(0);
+  });
+
+  it('加格单击空白填白只创建一个画格，撤销一步即完整还原', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    renderStudio();
+    const read = () => executeAgentCommand('read_comic_page', {}, true) as Promise<{
+      pageId: string; panels: Array<{ id: string; points: Array<{ x: number; y: number }> }>;
+    }>;
+    const { pageId } = await read();
+    await executeAgentCommand('apply_comic_template', { pageId, templateId: 'grid-2x2', mode: 'manual' }, false);
+    const panelsBefore = (await read()).panels;
+    expect(panelsBefore).toHaveLength(4);
+    const target = panelsBefore[0];
+    const xs = target.points.map(p => p.x);
+    const ys = target.points.map(p => p.y);
+    const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+    const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+
+    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
+    fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
+    fireEvent.keyDown(window, { key: 'Delete' });
+    expect((await read()).panels).toHaveLength(3);
+
+    const stage = screen.getByRole('application', { name: '漫画分镜画布' }) as HTMLElement;
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 1000, width: 1000, height: 1000, toJSON: () => ({}),
+    });
+    const rail = screen.getByRole('toolbar', { name: '漫画画布工具' });
+    fireEvent.click(within(rail).getByRole('button', { name: '添加分镜格' }));
+    const click = (type: string) => fireEvent(stage, new MouseEvent(type, {
+      bubbles: true,
+      button: 0,
+      clientX: cx * 1000,
+      clientY: cy * 1000,
+      altKey: true,
+    }));
+    click('pointerdown');
+    click('pointerup');
+    expect((await read()).panels).toHaveLength(4);
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '撤销' }));
+    expect((await read()).panels).toHaveLength(3);
+  });
+
+  it('加格拖拽经 stageRef 冒泡到 scrollRef 只提交一次（AI 整页模式）', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    renderStudio();
+    const read = () => executeAgentCommand('read_comic_page', {}, true) as Promise<{
+      creationMode: string; guidePanels: Array<{ id: string }>;
+    }>;
+    await read();
+    await executeAgentCommand('apply_comic_storyboard', {
+      title: 'AI 加格回归',
+      guidePanels: [
+        { label: '第 1 格', summary: '', x: 0.04, y: 0.04, width: 0.40, height: 0.30 },
+        { label: '第 2 格', summary: '', x: 0.52, y: 0.04, width: 0.40, height: 0.30 },
+      ],
+    }, false);
+    const stage = screen.getByRole('application', { name: '漫画分镜画布' }) as HTMLElement;
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 1000, width: 1000, height: 1000, toJSON: () => ({}),
+    });
+    const rail = screen.getByRole('toolbar', { name: '漫画画布工具' });
+    fireEvent.click(within(rail).getByRole('button', { name: '添加分镜格' }));
+    const before = await read();
+    expect(before.creationMode).toBe('ai-page');
+    expect(before.guidePanels).toHaveLength(2);
+    const pointer = (type: string, nx: number, ny: number) => {
+      fireEvent(stage, new MouseEvent(type, {
+        bubbles: true,
+        button: 0,
+        clientX: nx * 1000,
+        clientY: ny * 1000,
+        altKey: true,
+      }));
+    };
+    pointer('pointerdown', 0.20, 0.55);
+    pointer('pointermove', 0.70, 0.85);
+    pointer('pointerup', 0.70, 0.85);
+    expect((await read()).guidePanels).toHaveLength(3);
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '撤销' }));
+    expect((await read()).guidePanels).toHaveLength(2);
+  });
+
+  it('2×2 四格上拖拽新格自动消除/收缩旧格并保持全局格间距，一步撤销完整恢复', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    renderStudio();
+    const read = () => executeAgentCommand('read_comic_page', {}, true) as Promise<{
+      pageId: string;
+      width: number;
+      height: number;
+      panels: Array<{ id: string; points: Array<{ x: number; y: number }> }>;
+    }>;
+    const { pageId } = await read();
+    await executeAgentCommand('apply_comic_template', { pageId, templateId: 'grid-2x2', mode: 'manual' }, false);
+    const original = (await read()).panels;
+    expect(original).toHaveLength(4);
+    const boundsOf = (panel: { points: Array<{ x: number; y: number }> }) => {
+      const xs = panel.points.map(p => p.x);
+      const ys = panel.points.map(p => p.y);
+      return {
+        minX: Math.min(...xs), maxX: Math.max(...xs),
+        minY: Math.min(...ys), maxY: Math.max(...ys),
+        cx: (Math.min(...xs) + Math.max(...xs)) / 2,
+        cy: (Math.min(...ys) + Math.max(...ys)) / 2,
+      };
+    };
+    const withBounds = original.map(panel => ({ ...panel, b: boundsOf(panel) }));
+    const bottomRow = withBounds.filter(panel => panel.b.cy > 0.5);
+    const bottomLeft = bottomRow.reduce((a, b) => (a.b.cx < b.b.cx ? a : b));
+    const bottomRight = bottomRow.reduce((a, b) => (a.b.cx > b.b.cx ? a : b));
+    const newX0 = Number((bottomRight.b.minX - 0.07).toFixed(4));
+    const newX1 = 0.94;
+    const newY0 = Number((bottomRight.b.minY + 0.01).toFixed(4));
+    const newY1 = 0.94;
+
+    const stage = screen.getByRole('application', { name: '漫画分镜画布' }) as HTMLElement;
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 1000, width: 1000, height: 1000, toJSON: () => ({}),
+    });
+    const rail = screen.getByRole('toolbar', { name: '漫画画布工具' });
+    fireEvent.click(within(rail).getByRole('button', { name: '添加分镜格' }));
+    const pointer = (type: string, nx: number, ny: number) => {
+      fireEvent(stage, new MouseEvent(type, {
+        bubbles: true,
+        button: 0,
+        clientX: nx * 1000,
+        clientY: ny * 1000,
+        altKey: true,
+      }));
+    };
+    pointer('pointerdown', newX0, newY0);
+    pointer('pointermove', newX1, newY1);
+    pointer('pointerup', newX1, newY1);
+
+    const after = await read();
+    expect(after.panels).toHaveLength(4);
+    const originalIds = new Set(original.map(panel => panel.id));
+    const created = after.panels.find(panel => !originalIds.has(panel.id));
+    expect(created).toBeTruthy();
+    const createdBounds = boundsOf(created!);
+    expect(createdBounds.minX).toBeCloseTo(newX0, 4);
+    expect(createdBounds.maxX).toBeCloseTo(newX1, 4);
+    expect(createdBounds.minY).toBeCloseTo(newY0, 4);
+    expect(createdBounds.maxY).toBeCloseTo(newY1, 4);
+    // 右下旧格被完全消除，左下旧格自动收缩并精确保持全局 gutterX = 14px
+    expect(after.panels.some(panel => panel.id === bottomRight.id)).toBe(false);
+    const shrunk = after.panels.find(panel => panel.id === bottomLeft.id);
+    expect(shrunk).toBeTruthy();
+    expect(shrunk!.points).toHaveLength(4);
+    const shrunkBounds = boundsOf(shrunk!);
+    expect(shrunkBounds.maxX).toBeCloseTo(createdBounds.minX - 14 / 832, 4);
+    expect(Math.abs((createdBounds.minX - shrunkBounds.maxX) * 832 - 14)).toBeLessThan(0.2);
+    // 顶排两格完全不受影响
+    for (const panel of withBounds.filter(item => item.b.cy < 0.5)) {
+      const afterPanel = after.panels.find(item => item.id === panel.id);
+      expect(afterPanel).toBeTruthy();
+      expect(afterPanel!.points).toEqual(panel.points);
+    }
+
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '撤销' }));
+    const restored = await read();
+    expect(restored.panels).toHaveLength(4);
+    const restoredById = new Map(restored.panels.map(panel => [panel.id, panel]));
+    for (const panel of original) {
+      expect(restoredById.get(panel.id)?.points).toEqual(panel.points);
+    }
+  });
+
 });

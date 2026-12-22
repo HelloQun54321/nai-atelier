@@ -1609,3 +1609,629 @@ export const findEmptyRectAtPoint = (params: {
   if (!picked) return null;
   return { x: picked.x, y: picked.y, width: picked.width, height: picked.height };
 };
+
+// ============================================================================
+// 加格几何避让：新画框覆盖旧格时，沿全局格间距裁剪/消除旧格（纯 2D 多边形布尔差集）
+// ============================================================================
+
+export interface CarveRectBounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+interface CarveBox {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  width: number;
+  height: number;
+}
+
+interface CarveSegment {
+  start: ComicPoint;
+  end: ComicPoint;
+}
+
+const CARVE_DEFAULT_PAGE_W = 832;
+const CARVE_DEFAULT_PAGE_H = 1216;
+const CARVE_TOL = 1e-7;
+const CARVE_ENDPOINT_TOL = 1e-6;
+const CARVE_PUSH = 1e-5;
+
+const carveRound6 = (value: number): number => Math.round(value * 1e6) / 1e6;
+const carveDist = (a: ComicPoint, b: ComicPoint): number => Math.hypot(a.x - b.x, a.y - b.y);
+const carveLerp = (a: ComicPoint, b: ComicPoint, t: number): ComicPoint => ({
+  x: a.x + (b.x - a.x) * t,
+  y: a.y + (b.y - a.y) * t,
+});
+
+const carveSignedArea2 = (points: readonly ComicPoint[]): number => {
+  if (points.length < 3) return 0;
+  let sum = 0;
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    sum += a.x * b.y - b.x * a.y;
+  }
+  return sum;
+};
+
+const carveEnsurePositive = (points: readonly ComicPoint[]): ComicPoint[] => (
+  carveSignedArea2(points) < 0
+    ? [...points].reverse().map(pt => ({ x: pt.x, y: pt.y }))
+    : points.map(pt => ({ x: pt.x, y: pt.y }))
+);
+
+const carvePolygonBox = (points: readonly ComicPoint[]): CarveBox => {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const pt of points) {
+    if (pt.x < minX) minX = pt.x;
+    if (pt.y < minY) minY = pt.y;
+    if (pt.x > maxX) maxX = pt.x;
+    if (pt.y > maxY) maxY = pt.y;
+  }
+  if (!Number.isFinite(minX)) {
+    return { minX: 0, maxX: 0, minY: 0, maxY: 0, width: 0, height: 0 };
+  }
+  return {
+    minX,
+    maxX,
+    minY,
+    maxY,
+    width: Math.max(0, maxX - minX),
+    height: Math.max(0, maxY - minY),
+  };
+};
+
+const carvePointStrictInRect = (point: ComicPoint, rect: CarveRectBounds, eps = CARVE_TOL): boolean => (
+  point.x > rect.minX + eps
+  && point.x < rect.maxX - eps
+  && point.y > rect.minY + eps
+  && point.y < rect.maxY - eps
+);
+
+const carvePointStrictOutsideRect = (point: ComicPoint, rect: CarveRectBounds, eps = CARVE_TOL): boolean => (
+  point.x < rect.minX - eps
+  || point.x > rect.maxX + eps
+  || point.y < rect.minY - eps
+  || point.y > rect.maxY + eps
+);
+
+const carvePointOnRectBoundary = (point: ComicPoint, rect: CarveRectBounds, eps = CARVE_TOL): boolean => (
+  point.x >= rect.minX - eps
+  && point.x <= rect.maxX + eps
+  && point.y >= rect.minY - eps
+  && point.y <= rect.maxY + eps
+  && (
+    Math.abs(point.x - rect.minX) <= eps
+    || Math.abs(point.x - rect.maxX) <= eps
+    || Math.abs(point.y - rect.minY) <= eps
+    || Math.abs(point.y - rect.maxY) <= eps
+  )
+);
+
+const carvePointOnSegment = (point: ComicPoint, a: ComicPoint, b: ComicPoint, tol = CARVE_TOL): boolean => {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  if (len2 <= tol * tol) return carveDist(point, a) <= tol;
+  let t = ((point.x - a.x) * dx + (point.y - a.y) * dy) / len2;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(point.x - (a.x + t * dx), point.y - (a.y + t * dy)) <= tol;
+};
+
+const carvePointStrictInPolygon = (point: ComicPoint, polygon: readonly ComicPoint[], eps = CARVE_TOL): boolean => {
+  if (polygon.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const a = polygon[j];
+    const b = polygon[i];
+    if (carvePointOnSegment(point, a, b, eps)) return false;
+    if (
+      (a.y > point.y) !== (b.y > point.y)
+      && point.x < a.x + ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y)
+    ) {
+      inside = !inside;
+    }
+  }
+  return inside;
+};
+
+const carveSegmentsProperIntersect = (a: ComicPoint, b: ComicPoint, c: ComicPoint, d: ComicPoint): boolean => {
+  const rx = b.x - a.x;
+  const ry = b.y - a.y;
+  const sx = d.x - c.x;
+  const sy = d.y - c.y;
+  const denom = rx * sy - ry * sx;
+  if (Math.abs(denom) < 1e-12) return false;
+  const qpx = c.x - a.x;
+  const qpy = c.y - a.y;
+  const t = (qpx * sy - qpy * sx) / denom;
+  const u = (qpx * ry - qpy * rx) / denom;
+  return t > 1e-9 && t < 1 - 1e-9 && u > 1e-9 && u < 1 - 1e-9;
+};
+
+const carveRectCorners = (rect: CarveRectBounds): ComicPoint[] => [
+  { x: rect.minX, y: rect.minY },
+  { x: rect.maxX, y: rect.minY },
+  { x: rect.maxX, y: rect.maxY },
+  { x: rect.minX, y: rect.maxY },
+];
+
+/** 前置真交集判定：凹形缺口的空白处或仅贴边相切都不算真实重叠。 */
+const carveHasRealOverlap = (polygon: readonly ComicPoint[], rect: CarveRectBounds): boolean => {
+  if (polygon.length < 3) return false;
+  const box = carvePolygonBox(polygon);
+  if (
+    box.maxX <= rect.minX + 1e-9
+    || box.minX >= rect.maxX - 1e-9
+    || box.maxY <= rect.minY + 1e-9
+    || box.minY >= rect.maxY - 1e-9
+  ) return false;
+  if (
+    rect.minX <= box.minX + 1e-9
+    && rect.maxX >= box.maxX - 1e-9
+    && rect.minY <= box.minY + 1e-9
+    && rect.maxY >= box.maxY - 1e-9
+  ) return true;
+
+  const corners = carveRectCorners(rect);
+  for (const pt of polygon) {
+    if (carvePointStrictInRect(pt, rect)) return true;
+  }
+  for (const corner of corners) {
+    if (carvePointStrictInPolygon(corner, polygon)) return true;
+  }
+
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[i];
+    const b = polygon[(i + 1) % polygon.length];
+    for (let j = 0; j < 4; j++) {
+      const c = corners[j];
+      const d = corners[(j + 1) % 4];
+      if (carveSegmentsProperIntersect(a, b, c, d)) return true;
+    }
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    if (carvePointStrictInRect(mid, rect)) return true;
+  }
+  for (let j = 0; j < 4; j++) {
+    const c = corners[j];
+    const d = corners[(j + 1) % 4];
+    const mid = { x: (c.x + d.x) / 2, y: (c.y + d.y) / 2 };
+    if (carvePointStrictInPolygon(mid, polygon)) return true;
+  }
+  return false;
+};
+
+const carveClipByAxis = (
+  polygon: readonly ComicPoint[],
+  axis: 'x' | 'y',
+  value: number,
+  keepLess: boolean,
+): ComicPoint[] => {
+  if (polygon.length < 3) return [];
+  const isInside = (pt: ComicPoint) => (
+    keepLess ? pt[axis] <= value + 1e-9 : pt[axis] >= value - 1e-9
+  );
+  const intersect = (a: ComicPoint, b: ComicPoint): ComicPoint => {
+    const av = a[axis];
+    const bv = b[axis];
+    if (Math.abs(bv - av) < 1e-15) return { x: a.x, y: a.y };
+    const t = (value - av) / (bv - av);
+    return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+  };
+  const output: ComicPoint[] = [];
+  for (let i = 0; i < polygon.length; i++) {
+    const cur = polygon[i];
+    const prev = polygon[(i + polygon.length - 1) % polygon.length];
+    const curIn = isInside(cur);
+    const prevIn = isInside(prev);
+    if (curIn) {
+      if (!prevIn) output.push(intersect(prev, cur));
+      output.push({ x: cur.x, y: cur.y });
+    } else if (prevIn) {
+      output.push(intersect(prev, cur));
+    }
+  }
+  return output;
+};
+
+/** 判断排除矩形是否完整严格落在多边形内部（形成需要拆分的洞）。 */
+const carveRectIsStrictHole = (polygon: readonly ComicPoint[], rect: CarveRectBounds): boolean => {
+  const corners = carveRectCorners(rect);
+  if (!corners.every(corner => carvePointStrictInPolygon(corner, polygon))) return false;
+  for (let j = 0; j < 4; j++) {
+    const c = corners[j];
+    const d = corners[(j + 1) % 4];
+    const mid = { x: (c.x + d.x) / 2, y: (c.y + d.y) / 2 };
+    if (!carvePointStrictInPolygon(mid, polygon)) return false;
+  }
+  for (const pt of polygon) {
+    if (carvePointStrictInRect(pt, rect)) return false;
+  }
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[i];
+    const b = polygon[(i + 1) % polygon.length];
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    if (carvePointStrictInRect(mid, rect)) return false;
+    for (let j = 0; j < 4; j++) {
+      const c = corners[j];
+      const d = corners[(j + 1) % 4];
+      if (carveSegmentsProperIntersect(a, b, c, d)) return false;
+    }
+  }
+  return true;
+};
+
+const carveRemoveCollinear = (points: readonly ComicPoint[], tol: number): ComicPoint[] => {
+  const ring = points.map(pt => ({ x: pt.x, y: pt.y }));
+  let changed = true;
+  let guard = 0;
+  while (changed && ring.length >= 3 && guard++ < ring.length * 4 + 8) {
+    changed = false;
+    for (let i = 0; i < ring.length && ring.length >= 3; i++) {
+      const a = ring[(i + ring.length - 1) % ring.length];
+      const b = ring[i];
+      const c = ring[(i + 1) % ring.length];
+      if (carveDist(a, b) <= tol || carveDist(b, c) <= tol) {
+        ring.splice(i, 1);
+        changed = true;
+        i -= 1;
+        continue;
+      }
+      const dx = c.x - a.x;
+      const dy = c.y - a.y;
+      const len2 = dx * dx + dy * dy;
+      if (len2 <= 1e-20) continue;
+      const t = ((b.x - a.x) * dx + (b.y - a.y) * dy) / len2;
+      const px = a.x + t * dx;
+      const py = a.y + t * dy;
+      if (t >= -1e-9 && t <= 1 + 1e-9 && Math.hypot(b.x - px, b.y - py) <= tol) {
+        ring.splice(i, 1);
+        changed = true;
+        i -= 1;
+      }
+    }
+  }
+  return ring;
+};
+
+const carveCleanRing = (points: readonly ComicPoint[]): ComicPoint[] => {
+  if (points.length < 3) return [];
+  const rounded = points.map(pt => ({
+    x: carveRound6(Math.min(1, Math.max(0, pt.x))),
+    y: carveRound6(Math.min(1, Math.max(0, pt.y))),
+  }));
+  const deduped: ComicPoint[] = [];
+  for (const pt of rounded) {
+    if (!deduped.length || carveDist(pt, deduped[deduped.length - 1]) > 1e-6) {
+      deduped.push(pt);
+    }
+  }
+  while (deduped.length > 1 && carveDist(deduped[0], deduped[deduped.length - 1]) <= 1e-6) {
+    deduped.pop();
+  }
+  if (deduped.length < 3) return [];
+  const cleaned = carveRemoveCollinear(deduped, 2e-6);
+  if (cleaned.length < 3) return [];
+  // 统一为项目约定的正向绕向（与 rectToPolygon 一致）
+  return carveSignedArea2(cleaned) < 0 ? [...cleaned].reverse() : cleaned;
+};
+
+const carveValidateAndSort = (
+  rings: readonly ComicPoint[][],
+  options: { minArea?: number; pageW?: number; pageH?: number } | undefined,
+): ComicPoint[][] => {
+  const minArea = Math.max(0, options?.minArea ?? 0.0025);
+  const pageW = Math.max(1, options?.pageW ?? CARVE_DEFAULT_PAGE_W);
+  const pageH = Math.max(1, options?.pageH ?? CARVE_DEFAULT_PAGE_H);
+  const outputs: Array<{ points: ComicPoint[]; area: number }> = [];
+  for (const raw of rings) {
+    const cleaned = carveCleanRing(raw);
+    if (cleaned.length < 3) continue;
+    const area = Math.abs(carveSignedArea2(cleaned)) / 2;
+    if (area < minArea) continue;
+    const box = carvePolygonBox(cleaned);
+    if (box.width < 0.04 || box.height < 0.04) continue;
+    const px = cleaned.map(pt => ({ x: pt.x * pageW, y: pt.y * pageH }));
+    if (!isUsablePolygonPx(px, 20)) continue;
+    outputs.push({ points: cleaned, area });
+  }
+  outputs.sort((a, b) => b.area - a.area);
+  return outputs.map(item => item.points);
+};
+
+/** 情况 B：内洞拆成上/下/左中/右中四块互不重叠的简单多边形。 */
+const carveSplitHoleOutside = (polygon: readonly ComicPoint[], rect: CarveRectBounds): ComicPoint[][] => {
+  const top = carveClipByAxis(polygon, 'y', rect.minY, true);
+  const bottom = carveClipByAxis(polygon, 'y', rect.maxY, false);
+  let left = carveClipByAxis(polygon, 'x', rect.minX, true);
+  left = carveClipByAxis(left, 'y', rect.minY, false);
+  left = carveClipByAxis(left, 'y', rect.maxY, true);
+  let right = carveClipByAxis(polygon, 'x', rect.maxX, false);
+  right = carveClipByAxis(right, 'y', rect.minY, false);
+  right = carveClipByAxis(right, 'y', rect.maxY, true);
+  return [top, bottom, left, right].filter(ring => ring.length >= 3);
+};
+
+/** 将保留的有向边界段按端点容差串联成闭合简单环。 */
+const carveStitchRings = (inputSegments: readonly CarveSegment[]): ComicPoint[][] => {
+  const segments = inputSegments.filter(seg => carveDist(seg.start, seg.end) > 1e-9);
+  const used = new Array<boolean>(segments.length).fill(false);
+  const rings: ComicPoint[][] = [];
+
+  const pickNext = (curEnd: ComicPoint, dir: ComicPoint, candidates: number[]): number => {
+    if (candidates.length === 1) return candidates[0];
+    const revAngle = Math.atan2(-dir.y, -dir.x);
+    let best = candidates[0];
+    let bestScore = Infinity;
+    for (const idx of candidates) {
+      const seg = segments[idx];
+      const outAngle = Math.atan2(seg.end.y - seg.start.y, seg.end.x - seg.start.x);
+      let cw = revAngle - outAngle;
+      cw = ((cw % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+      if (cw <= 1e-9) cw = Math.PI * 2 - 1e-9;
+      if (cw < bestScore) {
+        bestScore = cw;
+        best = idx;
+      }
+    }
+    return best;
+  };
+
+  for (let i = 0; i < segments.length; i++) {
+    if (used[i]) continue;
+    used[i] = true;
+    const firstStart = segments[i].start;
+    const ring: ComicPoint[] = [segments[i].start, segments[i].end];
+    let curEnd = segments[i].end;
+    let dir = { x: segments[i].end.x - segments[i].start.x, y: segments[i].end.y - segments[i].start.y };
+    let closed = false;
+    let guard = 0;
+
+    while (guard++ <= segments.length + 2) {
+      if (ring.length >= 4 && carveDist(curEnd, firstStart) <= CARVE_ENDPOINT_TOL) {
+        closed = true;
+        break;
+      }
+      const candidates: number[] = [];
+      for (let j = 0; j < segments.length; j++) {
+        if (used[j]) continue;
+        if (carveDist(segments[j].start, curEnd) <= CARVE_ENDPOINT_TOL) candidates.push(j);
+      }
+      if (!candidates.length) break;
+      const nextIdx = pickNext(curEnd, dir, candidates);
+      used[nextIdx] = true;
+      const seg = segments[nextIdx];
+      ring.push(seg.end);
+      dir = { x: seg.end.x - seg.start.x, y: seg.end.y - seg.start.y };
+      curEnd = seg.end;
+    }
+    if (!closed) {
+      closed = ring.length >= 4 && carveDist(curEnd, firstStart) <= CARVE_ENDPOINT_TOL;
+    }
+    if (!closed) continue;
+    while (ring.length > 1 && carveDist(ring[ring.length - 1], ring[0]) <= CARVE_ENDPOINT_TOL) {
+      ring.pop();
+    }
+    if (ring.length >= 3) rings.push(ring);
+  }
+  return rings;
+};
+
+/** 情况 C：裁剪 P 与反向 E 的边界段，保留位于 P \ E 边界的子段后串联。 */
+const carveBoundaryDifference = (polygon: readonly ComicPoint[], rect: CarveRectBounds): ComicPoint[][] => {
+  const poly = carveEnsurePositive(polygon);
+  const eRing = carveEnsurePositive(carveRectCorners(rect)).reverse();
+  const eEdges: Array<[ComicPoint, ComicPoint]> = eRing.map((pt, idx) => [pt, eRing[(idx + 1) % eRing.length]]);
+  const segments: CarveSegment[] = [];
+
+  // P 的边界段（保留方向与 P 一致）
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    const cuts: number[] = [0, 1];
+    if (Math.abs(b.x - a.x) > 1e-12) {
+      for (const xv of [rect.minX, rect.maxX]) {
+        const t = (xv - a.x) / (b.x - a.x);
+        if (t > 1e-10 && t < 1 - 1e-10) cuts.push(t);
+      }
+    }
+    if (Math.abs(b.y - a.y) > 1e-12) {
+      for (const yv of [rect.minY, rect.maxY]) {
+        const t = (yv - a.y) / (b.y - a.y);
+        if (t > 1e-10 && t < 1 - 1e-10) cuts.push(t);
+      }
+    }
+    cuts.sort((p, q) => p - q);
+    const unique: number[] = [];
+    for (const t of cuts) {
+      if (!unique.length || t - unique[unique.length - 1] > 1e-9) unique.push(t);
+    }
+    for (let k = 0; k < unique.length - 1; k++) {
+      const t0 = unique[k];
+      const t1 = unique[k + 1];
+      if (t1 - t0 <= 1e-12) continue;
+      const start = carveLerp(a, b, t0);
+      const end = carveLerp(a, b, t1);
+      if (carveDist(start, end) <= 1e-10) continue;
+      const mid = carveLerp(a, b, (t0 + t1) / 2);
+      let keep = false;
+      if (carvePointStrictOutsideRect(mid, rect)) {
+        keep = true;
+      } else if (carvePointOnRectBoundary(mid, rect)) {
+        const len = Math.hypot(b.x - a.x, b.y - a.y);
+        if (len > 1e-12) {
+          const offset = {
+            x: mid.x + (-(b.y - a.y) / len) * CARVE_PUSH,
+            y: mid.y + ((b.x - a.x) / len) * CARVE_PUSH,
+          };
+          keep = carvePointStrictOutsideRect(offset, rect);
+        }
+      }
+      if (keep) segments.push({ start, end });
+    }
+  }
+
+  // E 的反向边界段（仅保留中点严格在 P 内部的片段）
+  for (const [c, d] of eEdges) {
+    const rx = d.x - c.x;
+    const ry = d.y - c.y;
+    const len2 = rx * rx + ry * ry;
+    if (len2 <= 1e-20) continue;
+    const cuts: number[] = [0, 1];
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      // 与 P 边的交点参数
+      const sx = b.x - a.x;
+      const sy = b.y - a.y;
+      const denom = rx * sy - ry * sx;
+      if (Math.abs(denom) > 1e-14) {
+        const qpx = a.x - c.x;
+        const qpy = a.y - c.y;
+        const t = (qpx * sy - qpy * sx) / denom;
+        const u = (qpx * ry - qpy * rx) / denom;
+        if (t > 1e-10 && t < 1 - 1e-10 && u >= -1e-9 && u <= 1 + 1e-9) cuts.push(t);
+      }
+      // P 顶点落在 E 边上时也需切分，保证重合段端点可串联
+      for (const pt of [a, b]) {
+        if (carvePointOnSegment(pt, c, d, CARVE_TOL)) {
+          const t = ((pt.x - c.x) * rx + (pt.y - c.y) * ry) / len2;
+          if (t > 1e-10 && t < 1 - 1e-10) cuts.push(t);
+        }
+      }
+    }
+    cuts.sort((p, q) => p - q);
+    const unique: number[] = [];
+    for (const t of cuts) {
+      if (!unique.length || t - unique[unique.length - 1] > 1e-9) unique.push(t);
+    }
+    for (let k = 0; k < unique.length - 1; k++) {
+      const t0 = unique[k];
+      const t1 = unique[k + 1];
+      if (t1 - t0 <= 1e-12) continue;
+      const start = carveLerp(c, d, t0);
+      const end = carveLerp(c, d, t1);
+      if (carveDist(start, end) <= 1e-10) continue;
+      const mid = carveLerp(c, d, (t0 + t1) / 2);
+      if (carvePointStrictInPolygon(mid, poly)) {
+        segments.push({ start, end });
+      }
+    }
+  }
+
+  return carveStitchRings(segments);
+};
+
+export const subtractRectFromNormalizedPolygon = (
+  polygon: readonly ComicPoint[],
+  rect: CarveRectBounds,
+  options?: {
+    minStripX?: number;
+    minStripY?: number;
+    minArea?: number;
+    pageW?: number;
+    pageH?: number;
+  },
+): ComicPoint[][] => {
+  if (!polygon || polygon.length < 3) return polygon ? [[...polygon]] : [];
+  if (!carveHasRealOverlap(polygon, rect)) {
+    return [polygon.map(pt => ({ x: pt.x, y: pt.y }))];
+  }
+  const minStripX = Math.max(0, options?.minStripX ?? 0.045);
+  const minStripY = Math.max(0, options?.minStripY ?? 0.045);
+  const box = carvePolygonBox(polygon);
+  let ex0 = rect.minX;
+  let ex1 = rect.maxX;
+  let ey0 = rect.minY;
+  let ey1 = rect.maxY;
+  if (ex0 > box.minX && ex0 - box.minX < minStripX) ex0 = box.minX - 1e-4;
+  if (ex1 < box.maxX && box.maxX - ex1 < minStripX) ex1 = box.maxX + 1e-4;
+  if (ey0 > box.minY && ey0 - box.minY < minStripY) ey0 = box.minY - 1e-4;
+  if (ey1 < box.maxY && box.maxY - ey1 < minStripY) ey1 = box.maxY + 1e-4;
+  const effective: CarveRectBounds = { minX: ex0, maxX: ex1, minY: ey0, maxY: ey1 };
+
+  // 情况 A：排除矩形覆盖整格包围盒 → 完全吞没
+  if (
+    effective.minX <= box.minX + 1e-9
+    && effective.maxX >= box.maxX - 1e-9
+    && effective.minY <= box.minY + 1e-9
+    && effective.maxY >= box.maxY - 1e-9
+  ) {
+    return [];
+  }
+
+  const rawRings = carveRectIsStrictHole(polygon, effective)
+    ? carveSplitHoleOutside(polygon, effective)
+    : carveBoundaryDifference(polygon, effective);
+  return carveValidateAndSort(rawRings, options);
+};
+
+const carveRotatePolygonVisual = (
+  points: readonly ComicPoint[],
+  rotationDeg: number,
+  pageW: number,
+  pageH: number,
+): ComicPoint[] => {
+  const box = carvePolygonBox(points);
+  const cx = (box.minX + box.maxX) / 2;
+  const cy = (box.minY + box.maxY) / 2;
+  const aspect = pageW / Math.max(1, pageH);
+  const rad = (rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  return points.map(pt => {
+    const dx = (pt.x - cx) * aspect;
+    const dy = pt.y - cy;
+    return {
+      x: cx + (dx * cos - dy * sin) / aspect,
+      y: cy + dx * sin + dy * cos,
+    };
+  });
+};
+
+export const carvePanelsForNewRect = (
+  existingPolygons: ReadonlyArray<{ id: string; points: ComicPoint[]; skip?: boolean; rotation?: number }>,
+  newRect: CarveRectBounds,
+  options: {
+    gutterX: number;
+    gutterY: number;
+    pageW: number;
+    pageH: number;
+  },
+): Map<string, ComicPoint[][]> => {
+  const result = new Map<string, ComicPoint[][]>();
+  const pageW = Math.max(1, options.pageW);
+  const pageH = Math.max(1, options.pageH);
+  const gx = Math.max(0, options.gutterX) / pageW;
+  const gy = Math.max(0, options.gutterY) / pageH;
+  const exclude: CarveRectBounds = {
+    minX: newRect.minX - gx,
+    maxX: newRect.maxX + gx,
+    minY: newRect.minY - gy,
+    maxY: newRect.maxY + gy,
+  };
+
+  for (const item of existingPolygons) {
+    if (item.skip || !item.points || item.points.length < 3) continue;
+    const rotation = Number.isFinite(item.rotation) ? item.rotation || 0 : 0;
+    // 旋转格按视觉轮廓避让，结果坐标已烘焙旋转（调用方在命中后归零 rotation）
+    const visualPoints = Math.abs(rotation) > 0.01
+      ? carveRotatePolygonVisual(item.points, rotation, pageW, pageH)
+      : item.points;
+    if (!carveHasRealOverlap(visualPoints, exclude)) continue;
+    const pieces = subtractRectFromNormalizedPolygon(visualPoints, exclude, {
+      pageW,
+      pageH,
+    });
+    result.set(item.id, pieces);
+  }
+  return result;
+};

@@ -278,7 +278,12 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   const touchPointsRef = useRef<Map<number, ComicPoint>>(new Map());
   const panelUploadInputRef = useRef<HTMLInputElement>(null);
   const panelUploadTargetRef = useRef<string | null>(null);
-  const [drag, setDrag] = useState<DragAction | null>(null);
+  const [drag, setDragState] = useState<DragAction | null>(null);
+  const activeDragRef = useRef<DragAction | null>(null);
+  const setDrag = (next: DragAction | null) => {
+    activeDragRef.current = next;
+    setDragState(next);
+  };
   const [snapGuide, setSnapGuide] = useState<{ x?: number; y?: number }>({});
   const [snapGuides, setSnapGuides] = useState<ComicSnapGuide[]>([]);
   const [rotationBadge, setRotationBadge] = useState<{ cx: number; cy: number; angle: number } | null>(null);
@@ -643,7 +648,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       if (panelsLayerProps.locked) return;
       event.currentTarget.setPointerCapture?.(event.pointerId);
       const siblingPolys = draft.creationMode === 'ai-page'
-        ? draft.aiPage.guidePanels.map(getGuidePanelPolygon)
+        ? draft.aiPage.guidePanels.filter(g => !g.inset).map(getGuidePanelPolygon)
         : draft.panels.filter(p => !p.inset).map(getEffectiveManualPoly);
       const snapped = snapSmartNewPanelPoint({
         point: pt,
@@ -796,7 +801,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
 
     if (drag.kind === 'draw-panel') {
       const siblingPolys = draft.creationMode === 'ai-page'
-        ? draft.aiPage.guidePanels.map(getGuidePanelPolygon)
+        ? draft.aiPage.guidePanels.filter(g => !g.inset).map(getGuidePanelPolygon)
         : draft.panels.filter(p => !p.inset).map(getEffectiveManualPoly);
       const snapped = snapSmartNewPanelPoint({
         point: pt,
@@ -1322,19 +1327,21 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   };
 
   const finishDrag = (event?: React.PointerEvent<HTMLDivElement>) => {
+    // 同步 ref 守卫：同一手势无论 pointerup 冒泡还是重复事件，只允许提交一次
+    const activeDrag = activeDragRef.current;
     if (event?.pointerType === 'touch') {
       touchPointsRef.current.delete(event.pointerId);
-      if (touchPointsRef.current.size === 1 && drag && (drag.kind === 'gesture-panel' || drag.kind === 'gesture-guide-panel' || drag.kind === 'gesture-bubble')) {
+      if (touchPointsRef.current.size === 1 && activeDrag && (activeDrag.kind === 'gesture-panel' || activeDrag.kind === 'gesture-guide-panel' || activeDrag.kind === 'gesture-bubble')) {
         const [, remaining] = [...touchPointsRef.current.entries()][0];
-        if (drag.kind === 'gesture-panel') {
-          const panel = draft.panels.find(p => p.id === drag.panelId);
+        if (activeDrag.kind === 'gesture-panel') {
+          const panel = draft.panels.find(p => p.id === activeDrag.panelId);
           if (panel) {
             setRotationBadge(null);
             setDrag({ kind: 'move-panel', panelId: panel.id, startPoint: remaining, origPoints: panel.points.map(p => ({ ...p })), origRotation: panel.rotation });
             return;
           }
-        } else if (drag.kind === 'gesture-guide-panel') {
-          const gp = draft.aiPage.guidePanels.find(g => g.id === drag.guideId);
+        } else if (activeDrag.kind === 'gesture-guide-panel') {
+          const gp = draft.aiPage.guidePanels.find(g => g.id === activeDrag.guideId);
           if (gp) {
             setRotationBadge(null);
             setDrag({ kind: 'move-guide-panel', guideId: gp.id, startPoint: remaining, origPoints: getGuidePanelPolygon(gp) });
@@ -1343,7 +1350,10 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         }
       }
     }
-    if (!drag) return;
+    if (!activeDrag) return;
+    const drag = activeDrag;
+    // 立刻清空 ref，后续 events/冒泡即使绕过 state 异步也会被拦截
+    activeDragRef.current = null;
     if (drag.kind === 'stroke' && drag.stroke.points.length > 0) {
       onCommitStroke(drag.stroke, drag.drawingLayerId);
     } else if (drag.kind === 'draw-panel') {
@@ -1356,7 +1366,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       } else if (!drawPanelAsOverlay) {
         // 单击空白区一键填满安全空闲矩形（自动避让现有格并留标准格缝）
         const siblingPolys = draft.creationMode === 'ai-page'
-          ? draft.aiPage.guidePanels.map(getGuidePanelPolygon)
+          ? draft.aiPage.guidePanels.filter(g => !g.inset).map(getGuidePanelPolygon)
           : draft.panels.filter(p => !p.inset).map(getEffectiveManualPoly);
         const filled = findEmptyRectAtPoint({
           point: drag.startPoint,
@@ -1712,8 +1722,14 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
             data-safe-mode-canvas={hasRenderedImages ? 'true' : undefined}
             onPointerDown={handleStagePointerDown}
             onPointerMove={handleStagePointerMove}
-            onPointerUp={e => finishDrag(e)}
-            onPointerCancel={e => finishDrag(e)}
+            onPointerUp={e => {
+              e.stopPropagation();
+              finishDrag(e);
+            }}
+            onPointerCancel={e => {
+              e.stopPropagation();
+              finishDrag(e);
+            }}
             onContextMenu={event => {
               event.preventDefault();
               event.stopPropagation();

@@ -76,10 +76,12 @@ import {
   saveComicPreferences,
 } from '../../services/comic/comicPreferences';
 import {
+  carvePanelsForNewRect,
   preservePanelImageAfterSplit,
   rescaleNormalizedPointsOnCanvasResize,
   sliceAnyPolygonByLine,
   splitNormalizedPolygonAlongPath,
+  type CarveRectBounds,
 } from '../../services/comic/comicSnapping';
 import {
   deleteCustomComicTemplate,
@@ -200,6 +202,23 @@ const COMIC_CANVAS_MIN_WIDTH = 320;
 const COMIC_PAGE_STRIP_BASE_WIDTH = 136;
 const COMIC_PAGE_STRIP_WIDE_WIDTH = 152;
 const COMIC_INSPECTOR_WIDTH_STORAGE_KEY = 'nai_comic_inspector_width';
+
+const roundCoord6 = (value: number): number => Math.round(value * 1e6) / 1e6;
+
+const polygonBounds = (points: readonly ComicPoint[]): CarveRectBounds => {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const pt of points) {
+    if (pt.x < minX) minX = pt.x;
+    if (pt.y < minY) minY = pt.y;
+    if (pt.x > maxX) maxX = pt.x;
+    if (pt.y > maxY) maxY = pt.y;
+  }
+  if (!Number.isFinite(minX)) return { minX: 0, maxX: 0, minY: 0, maxY: 0 };
+  return { minX, maxX, minY, maxY };
+};
 
 type ComicGenerationAgentMode = 'standard' | 'full';
 type ComicAgentRun = {
@@ -983,25 +1002,101 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
   const handleAddPanel = useCallback((points: ComicPoint[], asOverlay?: boolean) => {
     const useOverlay = asOverlay ?? drawPanelAsOverlay;
-    if (draft.creationMode === 'ai-page') {
-      if (draft.aiPage.guidePanels.length >= COMIC_PANEL_SOFT_MAX) {
-        notify(t('单页最多添加 {0} 个分镜格，以免画布过于拥挤', [COMIC_PANEL_SOFT_MAX]), 'error');
-        return;
-      }
-      const b = getPanelBoundingBox(points, 1, 1);
-      const created: ComicAiGuidePanel = {
-        id: createUuid(),
-        label: useOverlay ? `叠框 ${draft.aiPage.guidePanels.length + 1}` : `第 ${draft.aiPage.guidePanels.length + 1} 格`,
-        summary: '',
-        x: Math.round(b.minX * 1000) / 1000,
-        y: Math.round(b.minY * 1000) / 1000,
-        width: Math.round(b.width * 1000) / 1000,
-        height: Math.round(b.height * 1000) / 1000,
-        points: points.map(pt => ({ x: Math.round(pt.x * 1000) / 1000, y: Math.round(pt.y * 1000) / 1000 })),
-        ...(useOverlay ? { inset: true } : {}),
+    const createdId = createUuid();
+    const roundGuideRect = (pts: ComicPoint[]) => {
+      const b = getPanelBoundingBox(pts, 1, 1);
+      return {
+        x: roundCoord6(b.minX),
+        y: roundCoord6(b.minY),
+        width: roundCoord6(b.width),
+        height: roundCoord6(b.height),
+        points: pts.map(pt => ({ x: roundCoord6(pt.x), y: roundCoord6(pt.y) })),
       };
-      applyDraftChange(current => {
-        const nextGuides = [...current.aiPage.guidePanels, created];
+    };
+    const createCleanPanel = (pts: ComicPoint[], zIndex: number, name: string): ComicPanel => ({
+      id: createUuid(),
+      name,
+      points: pts.map(pt => ({ x: pt.x, y: pt.y })),
+      rotation: 0,
+      zIndex,
+      borderColor: comicPrefs.defaultBorderColor || '#111827',
+      borderWidth: comicPrefs.defaultBorderWidth,
+      backgroundColor: '#f8fafc',
+      prompt: '',
+      negativePrompt: '',
+      anchors: [],
+      useCoords: true,
+    });
+
+    const buildAddPanelNext = (current: ComicPageDraft): ComicPageDraft | null => {
+      if (current.creationMode === 'ai-page') {
+        if (useOverlay) {
+          if (current.aiPage.guidePanels.length >= COMIC_PANEL_SOFT_MAX) return null;
+          const rect = roundGuideRect(points);
+          const created: ComicAiGuidePanel = {
+            id: createdId,
+            label: `叠框 ${current.aiPage.guidePanels.length + 1}`,
+            summary: '',
+            ...rect,
+            inset: true,
+          };
+          const nextGuides = [...current.aiPage.guidePanels, created];
+          return {
+            ...current,
+            aiPage: {
+              ...current.aiPage,
+              targetPanelCount: Math.max(1, nextGuides.length),
+              guidePanels: nextGuides,
+              showGuideOverlay: true,
+            },
+          };
+        }
+        const { gutterX, gutterY } = resolveDraftGutters(current);
+        const newRect = polygonBounds(points);
+        const carved = carvePanelsForNewRect(
+          current.aiPage.guidePanels.map(gp => ({
+            id: gp.id,
+            points: getGuidePanelPolygon(gp),
+            skip: Boolean(gp.inset),
+          })),
+          newRect,
+          { gutterX, gutterY, pageW: current.width, pageH: current.height },
+        );
+        const nextGuides: ComicAiGuidePanel[] = [];
+        for (const gp of current.aiPage.guidePanels) {
+          const pieces = carved.get(gp.id);
+          if (!pieces) {
+            nextGuides.push(gp);
+            continue;
+          }
+          if (!pieces.length) continue;
+          const primaryRect = roundGuideRect(pieces[0]);
+          nextGuides.push({
+            ...gp,
+            x: primaryRect.x,
+            y: primaryRect.y,
+            width: primaryRect.width,
+            height: primaryRect.height,
+            points: primaryRect.points,
+          });
+          for (const extra of pieces.slice(1)) {
+            const extraRect = roundGuideRect(extra);
+            nextGuides.push({
+              id: createUuid(),
+              label: `第 ${nextGuides.length + 1} 格`,
+              summary: '',
+              ...extraRect,
+            });
+          }
+        }
+        if (nextGuides.length >= COMIC_PANEL_SOFT_MAX) return null;
+        const createdRect = roundGuideRect(points);
+        nextGuides.push({
+          id: createdId,
+          label: `第 ${nextGuides.length + 1} 格`,
+          summary: '',
+          ...createdRect,
+        });
         return {
           ...current,
           aiPage: {
@@ -1011,42 +1106,85 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             showGuideOverlay: true,
           },
         };
-      }, true);
-      setSelection({ kind: 'guide-panel', id: created.id });
-      setDrawPanelAsOverlay(false);
-      setActiveTool('select');
-      return;
-    }
+      }
 
-    if (draft.panels.length >= COMIC_PANEL_SOFT_MAX) {
+      if (useOverlay) {
+        if (current.panels.length >= COMIC_PANEL_SOFT_MAX) return null;
+        const maxZ = current.panels.reduce((acc, p) => Math.max(acc, p.zIndex), 0);
+        const created: ComicPanel = {
+          id: createdId,
+          name: `叠加画框 ${current.panels.length + 1}`,
+          points: points.map(pt => ({ x: pt.x, y: pt.y })),
+          rotation: 0,
+          zIndex: maxZ + 1,
+          borderColor: comicPrefs.defaultBorderColor || '#111827',
+          borderWidth: 0,
+          backgroundColor: '#f8fafc',
+          inset: true,
+          prompt: '',
+          negativePrompt: '',
+          anchors: [],
+          useCoords: true,
+        };
+        return { ...current, panels: [...current.panels, created] };
+      }
+
+      const { gutterX, gutterY } = resolveDraftGutters(current);
+      const newRect = polygonBounds(points);
+      const carved = carvePanelsForNewRect(
+        current.panels.map(panel => ({
+          id: panel.id,
+          points: panel.points,
+          skip: Boolean(panel.inset || panel.locked),
+          rotation: panel.rotation,
+        })),
+        newRect,
+        { gutterX, gutterY, pageW: current.width, pageH: current.height },
+      );
+      let maxZ = current.panels.reduce((acc, p) => Math.max(acc, p.zIndex), 0);
+      const nextPanels: ComicPanel[] = [];
+      for (const panel of current.panels) {
+        const pieces = carved.get(panel.id);
+        if (!pieces) {
+          nextPanels.push(panel);
+          continue;
+        }
+        if (!pieces.length) continue;
+        nextPanels.push({
+          ...panel,
+          points: pieces[0].map(pt => ({ x: pt.x, y: pt.y })),
+          rotation: 0,
+        });
+        for (const extra of pieces.slice(1)) {
+          maxZ += 1;
+          nextPanels.push(createCleanPanel(extra, maxZ, `第 ${nextPanels.length + 1} 格`));
+        }
+      }
+      if (nextPanels.length >= COMIC_PANEL_SOFT_MAX) return null;
+      maxZ += 1;
+      nextPanels.push({
+        ...createCleanPanel(points, maxZ, `第 ${nextPanels.length + 1} 格`),
+        id: createdId,
+      });
+      const readingDir = resolveReadingDirection(current, comicPrefs);
+      return {
+        ...current,
+        panels: sortPanelsByReadingOrder(nextPanels, readingDir),
+      };
+    };
+
+    const preview = buildAddPanelNext(draftRef.current);
+    if (!preview) {
       notify(t('单页最多添加 {0} 个分镜格，以免画布过于拥挤', [COMIC_PANEL_SOFT_MAX]), 'error');
       return;
     }
-    const maxZ = draft.panels.reduce((acc, p) => Math.max(acc, p.zIndex), 0);
-    const created: ComicPanel = {
-      id: createUuid(),
-      name: useOverlay ? `叠加画框 ${draft.panels.length + 1}` : `第 ${draft.panels.length + 1} 格`,
-      points,
-      rotation: 0,
-      zIndex: maxZ + 1,
-      borderColor: comicPrefs.defaultBorderColor || '#111827',
-      borderWidth: useOverlay ? 0 : comicPrefs.defaultBorderWidth,
-      backgroundColor: '#f8fafc',
-      ...(useOverlay ? { inset: true } : {}),
-      prompt: '',
-      negativePrompt: '',
-      anchors: [],
-      useCoords: true,
-    };
-    const readingDir = resolveReadingDirection(draft, comicPrefs);
-    applyDraftChange(current => ({
-      ...current,
-      panels: useOverlay ? [...current.panels, created] : sortPanelsByReadingOrder([...current.panels, created], readingDir),
-    }), true);
-    setSelection({ kind: 'panel', id: created.id });
+    applyDraftChange(current => buildAddPanelNext(current) ?? current, true);
+    setSelection(draftRef.current.creationMode === 'ai-page'
+      ? { kind: 'guide-panel', id: createdId }
+      : { kind: 'panel', id: createdId });
     setDrawPanelAsOverlay(false);
     setActiveTool('select');
-  }, [applyDraftChange, comicPrefs, draft, drawPanelAsOverlay, notify]);
+  }, [applyDraftChange, comicPrefs, drawPanelAsOverlay, notify]);
 
   const handleTogglePanelOverlay = useCallback((panelId: string) => {
     applyDraftChange(current => {
