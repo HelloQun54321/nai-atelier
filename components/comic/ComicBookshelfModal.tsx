@@ -51,6 +51,14 @@ interface ComicBookshelfModalProps {
   onImportBookProject: (file: File) => void;
 }
 
+/** 细描边次级按钮：承载工程级与作品级低频操作，避免与主操作争夺视觉焦点。 */
+const SECONDARY_BUTTON_CLASS =
+  'inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white/80 px-2.5 py-1.5 text-xs font-semibold text-gray-700 transition hover:border-gray-300 hover:bg-white hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-700 dark:bg-gray-900/80 dark:text-gray-200 dark:hover:border-gray-600 dark:hover:bg-gray-800 dark:hover:text-white';
+
+/** 实心主色主操作按钮：仅用于作品内最高频入口。 */
+const PRIMARY_BUTTON_CLASS =
+  'inline-flex items-center gap-1.5 rounded-lg border border-indigo-700 bg-indigo-700 px-3 py-1.5 text-xs font-semibold text-white shadow-sm shadow-indigo-500/15 transition hover:border-indigo-600 hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-40 dark:border-indigo-400/25 dark:bg-indigo-600 dark:hover:bg-indigo-500';
+
 const PageThumbnail: React.FC<{ page: ComicPageDraft }> = ({ page }) => {
   const aiUrl = page.creationMode === 'ai-page' ? page.aiPage.generatedPageImage?.url : undefined;
   const singleInsertUrl = page.creationMode === 'manual'
@@ -64,7 +72,7 @@ const PageThumbnail: React.FC<{ page: ComicPageDraft }> = ({ page }) => {
     return <img src={aiUrl || singleInsertUrl} alt={page.title} className="h-full w-full object-cover" />;
   }
   return (
-    <svg viewBox={`0 0 ${page.width} ${page.height}`} className="h-full w-full bg-white">
+    <svg viewBox={`0 0 ${page.width} ${page.height}`} className="h-full w-full bg-white bg-gradient-to-b from-white to-gray-100 dark:from-slate-50 dark:to-slate-200">
       {page.creationMode === 'ai-page' ? (
         page.aiPage.guidePanels.map(gp => (
           <rect
@@ -196,6 +204,9 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
 
   if (!open || !selectedBook) return null;
 
+  // 页面与作品默认创作模式不一致时，才在页卡上显示紧凑例外角标。
+  const defaultCreationMode = selectedBook.spec?.creationMode ?? selectedBook.pages[0]?.creationMode ?? 'manual';
+
   const submitCreateBook = () => {
     const clean = newBookTitle.trim();
     if (!clean) return;
@@ -222,22 +233,22 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
         className="flex h-[88vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-800 dark:bg-gray-900"
         onClick={e => e.stopPropagation()}
       >
-        {/* 弹窗顶栏 */}
-        <div className="flex flex-none items-center justify-between gap-3 border-b border-gray-200 px-4 py-3 dark:border-gray-800">
-          <div className="flex items-center gap-2.5">
-            <BookOpen className="h-4.5 w-4.5 text-indigo-500" />
-            <h2 className="text-sm font-bold text-gray-900 dark:text-gray-100">
+        {/* 弹窗顶栏（书架全局） */}
+        <div data-region="shelf-topbar" className="flex flex-none items-center justify-between gap-3 border-b border-gray-200 px-4 py-3 dark:border-gray-800">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <BookOpen className="h-4.5 w-4.5 flex-none text-indigo-500" />
+            <h2 className="truncate text-sm font-bold text-gray-900 dark:text-gray-100">
               {viewMode === 'reader' ? `${t('整话阅读')} · ${selectedBook.title}` : t('漫画书架')}
             </h2>
             {!syncedToServer && (
-              <span className="hidden items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-meta font-medium text-amber-700 dark:bg-amber-950/50 dark:text-amber-300 sm:inline-flex">
+              <span className="hidden shrink-0 items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-meta font-medium text-amber-700 dark:bg-amber-950/50 dark:text-amber-300 sm:inline-flex">
                 <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
                 {t('仅本地暂存')}
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-none items-center gap-1.5">
             {viewMode === 'reader' ? (
               <>
                 <SegmentedControl<'scroll' | 'single'>
@@ -271,37 +282,30 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
                     e.target.value = '';
                   }}
                 />
-                <ToolbarButton
+                <button
+                  type="button"
+                  data-appearance="control"
+                  data-tone="neutral"
                   onClick={() => importInputRef.current?.click()}
                   title={t('导入可继续编辑的 .comic.json 工程文件')}
-                  className="text-xs"
+                  aria-label={t('导入工程')}
+                  className={SECONDARY_BUTTON_CLASS}
                 >
-                  <Upload className="text-indigo-500" />
+                  <Upload className="h-3.5 w-3.5 text-indigo-500" />
                   <span className="hidden sm:inline">{t('导入工程')}</span>
-                </ToolbarButton>
-                <ToolbarButton
+                </button>
+                <button
+                  type="button"
+                  data-appearance="control"
+                  data-tone="neutral"
                   onClick={() => onExportBookProject(selectedBook)}
                   title={t('导出可重新打开编辑的 .comic.json 工程包')}
-                  className="text-xs"
+                  aria-label={t('导出工程')}
+                  className={SECONDARY_BUTTON_CLASS}
                 >
-                  <FileJson className="text-gray-500 dark:text-gray-400" />
+                  <FileJson className="h-3.5 w-3.5 text-gray-500 dark:text-gray-400" />
                   <span className="hidden sm:inline">{t('导出工程')}</span>
-                </ToolbarButton>
-                <ToolbarButton
-                  onClick={() => { setReaderIndex(0); setViewMode('reader'); }}
-                  className="text-xs"
-                >
-                  <Eye className="text-indigo-500" /> {t('整话连续阅读')}
-                </ToolbarButton>
-                <ToolbarButton
-                  tone="primary"
-                  disabled={exportingZip}
-                  onClick={() => onExportBookZip(selectedBook)}
-                  className="text-xs"
-                >
-                  {exportingZip ? <InlineSpinner className="text-white" /> : <Download />}
-                  <span>{exportingZip ? (zipProgressText || t('打包中…')) : t('整话打包导出 ZIP')}</span>
-                </ToolbarButton>
+                </button>
               </>
             )}
 
@@ -312,16 +316,16 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
         {/* 主内容区：书架两栏 vs 整话连续阅读器 */}
         {viewMode === 'shelf' ? (
           <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-            {/* 左栏：作品 / 话列表 */}
+            {/* 左栏：作品书架 */}
             <div className="flex w-full flex-none flex-col border-b border-gray-200 bg-gray-50 p-3 dark:border-gray-800 dark:bg-gray-950/40 md:w-64 md:border-r md:border-b-0">
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-xs font-bold text-gray-600 dark:text-gray-300">{t('作品 / 话')} ({books.length})</span>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-gray-600 dark:text-gray-300">{t('作品')} ({books.length})</span>
                 <button
                   type="button"
                   data-appearance="control"
                   data-tone="neutral"
                   onClick={() => (onOpenCreateBook ? onOpenCreateBook() : setCreatingBook(open => !open))}
-                  className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-meta font-semibold text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
+                  className="inline-flex items-center gap-1 rounded-md border border-gray-200 bg-white/80 px-2 py-1 text-meta font-semibold text-gray-600 transition hover:border-gray-300 hover:bg-white hover:text-gray-900 dark:border-gray-700 dark:bg-gray-900/80 dark:text-gray-300 dark:hover:border-gray-600 dark:hover:bg-gray-800 dark:hover:text-white"
                 >
                   <FolderPlus className="h-3 w-3" /> {t('新建作品')}
                 </button>
@@ -355,59 +359,89 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
                 {books.map(book => {
                   const isActive = book.id === selectedBook.id;
                   const isRenaming = renamingBookId === book.id;
+                  const coverPage = book.pages[0];
+                  const coverThumb = (
+                    <span
+                      aria-hidden="true"
+                      className="h-12 w-9 shrink-0 overflow-hidden rounded border border-gray-200 bg-white shadow-sm ring-1 ring-black/5 dark:border-gray-600 dark:bg-gray-900 dark:ring-white/10"
+                    >
+                      {coverPage ? (
+                        <PageThumbnail page={coverPage} />
+                      ) : (
+                        <span className="flex h-full w-full items-center justify-center bg-gray-50 text-gray-400 dark:bg-gray-800">
+                          <BookOpen className="h-4 w-4" />
+                        </span>
+                      )}
+                    </span>
+                  );
                   return (
                     <div
                       key={book.id}
-                      className={`group flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs transition ${isActive ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-transparent bg-white/80 text-gray-700 hover:border-gray-200 dark:bg-gray-900/60 dark:text-gray-200 dark:hover:border-gray-700'}`}
+                      className={`group flex items-center gap-1.5 rounded-xl border p-1.5 text-xs transition ${isActive ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300' : 'border-transparent bg-white/80 text-gray-700 hover:border-gray-200 dark:bg-gray-900/60 dark:text-gray-200 dark:hover:border-gray-700'}`}
                     >
                       {isRenaming ? (
-                        <div className="flex min-w-0 flex-1 items-center gap-1">
-                          <input
-                            type="text"
-                            autoFocus
-                            value={renameDraft}
-                            onChange={e => setRenameDraft(e.target.value)}
-                            onBlur={() => submitRename(book.id)}
-                            onKeyDown={e => { if (e.key === 'Enter') submitRename(book.id); }}
-                            className="min-w-0 flex-1 rounded border border-indigo-400 bg-white px-1.5 py-0.5 text-xs text-gray-900 outline-none dark:bg-gray-800 dark:text-white"
-                          />
-                          <button type="button" onClick={() => submitRename(book.id)} className="text-indigo-600"><Check className="h-3.5 w-3.5" /></button>
-                        </div>
+                        <>
+                          {coverThumb}
+                          <div className="flex min-w-0 flex-1 items-center gap-1">
+                            <input
+                              type="text"
+                              autoFocus
+                              value={renameDraft}
+                              onChange={e => setRenameDraft(e.target.value)}
+                              onBlur={() => submitRename(book.id)}
+                              onKeyDown={e => { if (e.key === 'Enter') submitRename(book.id); }}
+                              className="min-w-0 flex-1 rounded border border-indigo-400 bg-white px-1.5 py-0.5 text-xs text-gray-900 outline-none dark:bg-gray-800 dark:text-white"
+                            />
+                            <button
+                              type="button"
+                              aria-label={t('重命名作品 {0}', [book.title])}
+                              onClick={() => submitRename(book.id)}
+                              className="rounded p-0.5 text-indigo-600 dark:text-indigo-300"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </>
                       ) : (
                         <>
                           <button
                             type="button"
                             onClick={() => onSelectBook(book.id)}
-                            className="flex min-w-0 flex-1 flex-col text-left"
+                            className="flex min-w-0 flex-1 items-center gap-2 text-left"
                           >
-                            <span className="truncate font-semibold">{book.title}</span>
-                            <span className="flex items-center gap-1.5 text-micro text-gray-400">
-                              <span>{t('共 {0} 页', [book.pages.length])}</span>
-                              {conflictBookId === book.id && (
-                                <span className="rounded bg-amber-100 px-1 py-0 text-mini font-semibold text-amber-700 dark:bg-amber-950/70 dark:text-amber-300">
-                                  {t('版本冲突')}
-                                </span>
-                              )}
+                            {coverThumb}
+                            <span className="flex min-w-0 flex-1 flex-col">
+                              <span className="truncate font-semibold">{book.title}</span>
+                              <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-micro text-gray-400">
+                                <span>{t('共 {0} 页', [book.pages.length])}</span>
+                                {conflictBookId === book.id && (
+                                  <span className="rounded bg-amber-100 px-1 py-0 text-mini font-semibold text-amber-700 dark:bg-amber-950/70 dark:text-amber-300">
+                                    {t('版本冲突')}
+                                  </span>
+                                )}
+                              </span>
                             </span>
                           </button>
-                          <button
-                            type="button"
-                            aria-label={t('重命名作品 {0}', [book.title])}
-                            onClick={() => { setRenamingBookId(book.id); setRenameDraft(book.title); }}
-                            className="rounded p-1 text-gray-400 opacity-0 transition hover:text-indigo-600 group-hover:opacity-100"
-                          >
-                            <Pencil className="h-3 w-3" />
-                          </button>
-                          {books.length > 1 && (
+                          <div className="flex flex-none items-center gap-0.5 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
                             <button
                               type="button"
-                              aria-label={t('删除作品 {0}', [book.title])}
-                              onClick={() => onDeleteBook(book.id)}
-                              className="rounded p-1 text-gray-400 opacity-0 transition hover:text-red-500 group-hover:opacity-100"
+                              aria-label={t('重命名作品 {0}', [book.title])}
+                              onClick={() => { setRenamingBookId(book.id); setRenameDraft(book.title); }}
+                              className="rounded p-1 text-gray-400 transition hover:bg-gray-100 hover:text-indigo-600 focus-visible:opacity-100 dark:hover:bg-gray-800 dark:hover:text-indigo-300"
                             >
-                              <Trash2 className="h-3 w-3" />
+                              <Pencil className="h-3 w-3" />
                             </button>
-                          )}
+                            {books.length > 1 && (
+                              <button
+                                type="button"
+                                aria-label={t('删除作品 {0}', [book.title])}
+                                onClick={() => onDeleteBook(book.id)}
+                                className="rounded p-1 text-gray-400 transition hover:bg-red-50 hover:text-red-600 focus-visible:opacity-100 dark:hover:bg-red-950/60 dark:hover:text-red-400"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            )}
+                          </div>
                         </>
                       )}
                     </div>
@@ -416,21 +450,41 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
               </div>
             </div>
 
-            {/* 右栏：本话页序网格（支持拖拽排页、新增、复制、删除与点击编辑） */}
+            {/* 右栏：当前作品页序网格（支持拖拽排页、新增、复制、删除与点击编辑） */}
             <div className="flex min-h-0 flex-1 flex-col p-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-bold text-gray-800 dark:text-gray-100">{selectedBook.title}</h3>
+                <div className="min-w-0">
+                  <h3 className="truncate text-sm font-bold text-gray-800 dark:text-gray-100">{selectedBook.title}</h3>
                   <p className="text-meta text-gray-400">{t('共 {0} 页', [selectedBook.pages.length])}</p>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div data-region="book-actions" className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-appearance="control"
+                    data-tone="neutral"
+                    onClick={() => { setReaderIndex(0); setViewMode('reader'); }}
+                    className={SECONDARY_BUTTON_CLASS}
+                  >
+                    <Eye className="h-3.5 w-3.5 text-indigo-500" /> {t('连续阅读')}
+                  </button>
+                  <button
+                    type="button"
+                    data-appearance="control"
+                    data-tone="neutral"
+                    disabled={exportingZip}
+                    onClick={() => onExportBookZip(selectedBook)}
+                    className={SECONDARY_BUTTON_CLASS}
+                  >
+                    {exportingZip ? <InlineSpinner className="text-indigo-500" /> : <Download className="h-3.5 w-3.5 text-gray-500 dark:text-gray-400" />}
+                    <span>{exportingZip ? (zipProgressText || t('打包中…')) : t('打包导出 ZIP')}</span>
+                  </button>
                   {onOpenInsertPage && (
                     <button
                       type="button"
                       data-appearance="control"
                       data-tone="neutral"
                       onClick={() => onOpenInsertPage(selectedBook.id)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 transition hover:border-gray-300 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+                      className={SECONDARY_BUTTON_CLASS}
                     >
                       <ImagePlus className="h-3.5 w-3.5 text-gray-500 dark:text-gray-400" /> {t('导入插页')}
                     </button>
@@ -441,7 +495,7 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
                       data-appearance="control"
                       data-tone="neutral"
                       onClick={() => onOpenBookSpec(selectedBook.id)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 transition hover:border-gray-300 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+                      className={SECONDARY_BUTTON_CLASS}
                     >
                       <SlidersHorizontal className="h-3.5 w-3.5 text-gray-500 dark:text-gray-400" /> {t('作品规格')}
                     </button>
@@ -449,9 +503,9 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
                   <button
                     type="button"
                     data-appearance="control"
-                    data-tone="neutral"
+                    data-tone="primary"
                     onClick={() => onAddPage(selectedBook.id)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
+                    className={PRIMARY_BUTTON_CLASS}
                   >
                     <Plus className="h-3.5 w-3.5" /> {t('新增一页')}
                   </button>
@@ -461,6 +515,7 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
               <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-2 gap-3 overflow-y-auto pr-1 sm:grid-cols-3 lg:grid-cols-4">
                 {selectedBook.pages.map((page, index) => {
                   const isCurrent = selectedBook.id === activeBookId && page.id === activePageId;
+                  const isModeException = page.creationMode !== defaultCreationMode;
                   return (
                     <div
                       key={page.id}
@@ -478,32 +533,32 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
                       <button
                         type="button"
                         onClick={() => { onSelectPage(selectedBook.id, page.id); onClose(); }}
-                        className="relative aspect-[3/4] w-full overflow-hidden bg-gray-100 dark:bg-gray-900"
+                        className="relative aspect-[3/4] w-full overflow-hidden bg-gray-100 ring-1 ring-inset ring-black/5 dark:bg-gray-900 dark:ring-white/10"
                       >
                         <PageThumbnail page={page} />
-                        <span className="absolute top-2 right-2 rounded-md bg-gray-100/95 px-1.5 py-0.5 text-micro font-semibold text-gray-600 ring-1 ring-gray-200/80 dark:bg-gray-800/95 dark:text-gray-300 dark:ring-gray-700/80">
-                          {page.creationMode === 'ai-page' ? t('AI 整页') : t('手动逐格')}
-                        </span>
-                        {isCurrent && (
-                          <span className="absolute right-2 bottom-2 rounded-md bg-indigo-50 px-1.5 py-0.5 text-micro font-semibold text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/80 dark:text-indigo-300 dark:ring-indigo-800/60">
-                            {t('当前编辑')}
+                        {isModeException && (
+                          <span className="absolute top-2 right-2 rounded-md bg-gray-100/95 px-1.5 py-0.5 text-micro font-semibold text-gray-600 ring-1 ring-gray-200/80 backdrop-blur-xs dark:bg-gray-900/90 dark:text-gray-300 dark:ring-gray-700/80">
+                            {page.creationMode === 'ai-page' ? t('AI 整页') : t('逐格')}
                           </span>
                         )}
                       </button>
                       <div className="flex items-center justify-between gap-1.5 border-t border-gray-100 px-2 py-1.5 text-xs dark:border-gray-700/80">
-                        <span className={`flex-none text-micro font-semibold tabular-nums ${isCurrent ? 'text-indigo-600 dark:text-indigo-400' : 'text-gray-400'}`}>
-                          {String(index + 1).padStart(2, '0')}
+                        <span className="flex flex-none items-center gap-1">
+                          <span className={`text-micro font-semibold tabular-nums ${isCurrent ? 'text-indigo-600 dark:text-indigo-400' : 'text-gray-400'}`}>
+                            {String(index + 1).padStart(2, '0')}
+                          </span>
+                          {isCurrent && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-indigo-500 dark:bg-indigo-400" />}
                         </span>
                         <span className="min-w-0 flex-1 truncate font-medium text-gray-700 dark:text-gray-200">
                           {page.title || t('第 {0} 页', [index + 1])}
                         </span>
-                        <div className="flex flex-none items-center gap-0.5">
+                        <div className="flex flex-none items-center gap-0.5 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
                           <button
                             type="button"
                             aria-label={t('前移第 {0} 页', [index + 1])}
                             disabled={index === 0}
                             onClick={() => onReorderPage(selectedBook.id, index, index - 1)}
-                            className="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-700 disabled:opacity-30 dark:hover:bg-gray-700"
+                            className="rounded p-1 text-gray-400 transition enabled:hover:bg-gray-100 enabled:hover:text-gray-700 disabled:cursor-not-allowed disabled:opacity-20 dark:enabled:hover:bg-gray-700 dark:enabled:hover:text-gray-200"
                           >
                             <ArrowLeft className="h-3 w-3" />
                           </button>
@@ -512,7 +567,7 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
                             aria-label={t('后移第 {0} 页', [index + 1])}
                             disabled={index === selectedBook.pages.length - 1}
                             onClick={() => onReorderPage(selectedBook.id, index, index + 1)}
-                            className="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-700 disabled:opacity-30 dark:hover:bg-gray-700"
+                            className="rounded p-1 text-gray-400 transition enabled:hover:bg-gray-100 enabled:hover:text-gray-700 disabled:cursor-not-allowed disabled:opacity-20 dark:enabled:hover:bg-gray-700 dark:enabled:hover:text-gray-200"
                           >
                             <ArrowRight className="h-3 w-3" />
                           </button>
@@ -520,25 +575,38 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
                             type="button"
                             aria-label={t('复制第 {0} 页', [index + 1])}
                             onClick={() => onDuplicatePage(selectedBook.id, page.id)}
-                            className="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-indigo-600 dark:hover:bg-gray-700"
+                            className="rounded p-1 text-gray-400 transition hover:bg-gray-100 hover:text-indigo-600 dark:hover:bg-gray-700 dark:hover:text-indigo-300"
                           >
                             <Copy className="h-3 w-3" />
                           </button>
                           {selectedBook.pages.length > 1 && (
-                            <button
-                              type="button"
-                              aria-label={t('删除第 {0} 页', [index + 1])}
-                              onClick={() => onDeletePage(selectedBook.id, page.id)}
-                              className="rounded p-1 text-gray-400 hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-950/40"
-                            >
-                              <Trash2 className="h-3 w-3" />
-                            </button>
+                            <>
+                              <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-gray-200 dark:bg-gray-700" />
+                              <button
+                                type="button"
+                                aria-label={t('删除第 {0} 页', [index + 1])}
+                                onClick={() => onDeletePage(selectedBook.id, page.id)}
+                                className="rounded p-1 text-gray-400 transition hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/60 dark:hover:text-red-400"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>
                     </div>
                   );
                 })}
+                <button
+                  type="button"
+                  data-appearance="control"
+                  data-tone="neutral"
+                  onClick={() => onAddPage(selectedBook.id)}
+                  className="flex aspect-[3/4] w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-gray-300 bg-gray-50/60 text-gray-400 transition hover:border-indigo-400 hover:bg-indigo-50/50 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-900/30 dark:hover:border-indigo-500 dark:hover:bg-indigo-950/20 dark:hover:text-indigo-300"
+                >
+                  <Plus className="h-5 w-5" />
+                  <span className="text-micro font-semibold">{t('新增一页')}</span>
+                </button>
               </div>
             </div>
           </div>

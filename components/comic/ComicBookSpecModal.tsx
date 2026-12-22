@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowDownUp, BookOpen, Link2, SlidersHorizontal, Unlink2 } from 'lucide-react';
 import { t, useLanguage } from '../../services/i18n';
 import type { PromptChain } from '../../types';
-import { getPaperPresetWritingDefaults } from '../../services/comic/comicBookshelf';
+import { getPaperPresetLayoutDefaults } from '../../services/comic/comicBookshelf';
 import { COMIC_PAPER_PRESETS } from '../../services/comic/comicGeometry';
 import type {
   ComicBookSpec,
@@ -17,6 +17,14 @@ import { SETTINGS_INPUT_CLASS, SettingsDisclosure, SettingsSelect } from '../Set
 import { StyleChainPickerField } from '../StyleChainPickerDialog';
 import { isTopmostModal, useModalA11y } from '../useModalA11y';
 import { COMIC_FIELD_LABEL_CLASS } from './ComicInspectorShared';
+
+const COMIC_SLIM_RANGE_CLASS = 'w-full min-w-0 cursor-pointer accent-indigo-600 [&::-webkit-slider-runnable-track]:h-1 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-gray-200 dark:[&::-webkit-slider-runnable-track]:bg-gray-700 [&::-webkit-slider-thumb]:mt-[-4px] [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-indigo-600 [&::-webkit-slider-thumb]:shadow-sm';
+
+const COMIC_LINK_BUTTON_CLASS = (linked: boolean) => `inline-flex h-5 w-5 flex-none items-center justify-center rounded-md border transition-colors ${
+  linked
+    ? 'border-indigo-200 bg-indigo-50 text-indigo-600 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300'
+    : 'border-gray-200 bg-white text-gray-400 hover:border-gray-300 hover:bg-gray-50 hover:text-gray-600 dark:border-gray-700 dark:bg-gray-900 dark:hover:border-gray-600 dark:hover:text-gray-200'
+}`;
 
 export interface ComicBookSpecModalProps {
   open: boolean;
@@ -49,9 +57,6 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
   const [spec, setSpec] = useState<ComicBookSpec>(initialSpec);
   const [detailsOpen, setDetailsOpen] = useState(mode === 'edit');
   const [reorderNow, setReorderNow] = useState(false);
-  // 新建模式下用户手动改过阅读方向 / 气泡文字方向后，预设不再覆盖对应项
-  const directionTouchedRef = useRef(false);
-  const writingTouchedRef = useRef(false);
   const prevOpenRef = useRef(false);
 
   // 每次由关到开时同步外部传入的标题与规格，并重置手动标记
@@ -63,8 +68,6 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
     setSpec({ ...initialSpec });
     setDetailsOpen(mode === 'edit');
     setReorderNow(false);
-    directionTouchedRef.current = false;
-    writingTouchedRef.current = false;
   }, [open, initialTitle, initialSpec, mode]);
 
   // Esc 关闭（嵌套画风弹窗打开时由其自身处理）
@@ -131,7 +134,6 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
   };
 
   const handleReadingDirectionChange = (dir: ComicReadingDirection) => {
-    directionTouchedRef.current = true;
     updateSpec({ readingDirection: dir });
     if (mode === 'edit' && dir !== initialSpec.readingDirection) {
       setReorderNow(true);
@@ -145,9 +147,17 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
       height: preset.height,
     };
     if (mode === 'create') {
-      const writing = getPaperPresetWritingDefaults(preset.id);
-      if (!directionTouchedRef.current) patch.readingDirection = writing.readingDirection;
-      if (!writingTouchedRef.current) patch.defaultBubbleWritingMode = writing.defaultBubbleWritingMode;
+      const layout = getPaperPresetLayoutDefaults(preset.id);
+      patch.readingDirection = layout.readingDirection;
+      patch.defaultBubbleWritingMode = layout.defaultBubbleWritingMode;
+      patch.marginX = layout.marginX;
+      patch.marginY = layout.marginY;
+      patch.marginLinked = layout.marginLinked;
+      patch.gutterX = layout.gutterX;
+      patch.gutterY = layout.gutterY;
+      patch.gutterLinked = layout.gutterLinked;
+      patch.borderWidth = layout.borderWidth;
+      patch.borderColor = layout.borderColor;
     }
     updateSpec(patch);
   };
@@ -172,7 +182,15 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
 
   const selectedChain = chains?.find(chain => chain.id === spec.styleChainId) ?? null;
   const isWhiteBackground = spec.backgroundColor.toLowerCase() !== '#0f172a';
-  const detailsSummary = `${t('原稿版式细节')} · ${spec.readingDirection === 'rtl' ? t('右→左') : t('左→右')} · ${t('边距 {0}%', [marginXPct])} · ${t('格距 {0}px', [spec.gutterX])} · ${isWhiteBackground ? t('白底') : t('黑底')}`;
+  const marginSummary = t('边距 {0}%', [marginXPct]);
+  const gutterSummary = spec.gutterLinked
+    ? t('格距 {0}px', [spec.gutterX])
+    : t('格距 {0}×{1}px', [spec.gutterX, spec.gutterY]);
+  const layoutSummary = `${spec.readingDirection === 'rtl' ? t('右→左') : t('左→右')} · ${spec.defaultBubbleWritingMode === 'vertical' ? t('竖排') : t('横排')} · ${marginSummary} · ${gutterSummary}`;
+  // 展开态只保留标题，折叠态才展示摘要，避免标题行重复信息
+  const detailsSummary = detailsOpen
+    ? t('原稿版式细节')
+    : `${t('原稿版式细节')} · ${layoutSummary} · ${isWhiteBackground ? t('白底') : t('黑底')}`;
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
     if (event.key !== 'Enter') return;
@@ -247,34 +265,30 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
                 );
               })}
             </div>
-            <div className="flex items-center gap-1.5">
-              <div className="w-24 flex-none">
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min={1}
-                  aria-label={t('自定义画幅宽度')}
-                  value={spec.width}
-                  onChange={e => handleCustomDimension(e.target.value, 'width')}
-                  className={`${SETTINGS_INPUT_CLASS} font-mono tabular-nums`}
-                />
-              </div>
+            <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5">
+              <input
+                type="number"
+                inputMode="numeric"
+                min={1}
+                aria-label={t('自定义画幅宽度')}
+                value={spec.width}
+                onChange={e => handleCustomDimension(e.target.value, 'width')}
+                className={`${SETTINGS_INPUT_CLASS} min-w-0 font-mono tabular-nums`}
+              />
               <span className="flex-none text-gray-400" aria-hidden="true">×</span>
-              <div className="w-24 flex-none">
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min={1}
-                  aria-label={t('自定义画幅高度')}
-                  value={spec.height}
-                  onChange={e => handleCustomDimension(e.target.value, 'height')}
-                  className={`${SETTINGS_INPUT_CLASS} font-mono tabular-nums`}
-                />
-              </div>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={1}
+                aria-label={t('自定义画幅高度')}
+                value={spec.height}
+                onChange={e => handleCustomDimension(e.target.value, 'height')}
+                className={`${SETTINGS_INPUT_CLASS} min-w-0 font-mono tabular-nums`}
+              />
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
+          <div className="grid grid-cols-2 gap-3">
             <div className="min-w-0 space-y-1">
               <span className={`block ${COMIC_FIELD_LABEL_CLASS}`}>{t('创作模式')}</span>
               <SegmentedControl<ComicCreationMode>
@@ -336,6 +350,11 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
             </div>
           )}
 
+          {mode === 'create' && (
+            <p className="text-micro text-gray-500 dark:text-gray-400">{layoutSummary}</p>
+          )}
+
+          {mode === 'edit' && (
           <SettingsDisclosure
             summary={detailsSummary}
             open={detailsOpen}
@@ -344,144 +363,135 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
             summaryClassName="text-xs"
           >
             <div className="mt-3 space-y-3.5">
-              {/* 页边距 */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-gray-700 dark:text-gray-200">{t('页边距')}</span>
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-mono text-micro tabular-nums text-gray-400">
-                      {spec.marginLinked
-                        ? `${marginXPct}%`
-                        : `${t('左右')} ${marginXPct}% / ${t('上下')} ${marginYPct}%`}
-                    </span>
+              {/* 页边距与格间距（2 列并排紧凑布局） */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <div className="flex min-w-0 items-baseline gap-1">
+                      <span className="font-semibold text-gray-700 dark:text-gray-200">{t('页边距')}</span>
+                      {spec.marginLinked && (
+                        <span className="font-mono text-micro tabular-nums text-gray-400">{marginXPct}%</span>
+                      )}
+                    </div>
                     <button
                       type="button"
                       aria-label={spec.marginLinked ? t('拆分左右与上下页边距') : t('联动页边距')}
+                      title={spec.marginLinked ? t('拆分左右与上下页边距') : t('联动页边距')}
                       aria-pressed={spec.marginLinked}
                       onClick={toggleMarginLinked}
-                      className="inline-flex h-6 w-6 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-white/10 dark:hover:text-gray-200"
+                      className={COMIC_LINK_BUTTON_CLASS(spec.marginLinked)}
                     >
-                      {spec.marginLinked ? <Link2 className="h-3.5 w-3.5" /> : <Unlink2 className="h-3.5 w-3.5" />}
+                      {spec.marginLinked ? <Link2 className="h-3 w-3" /> : <Unlink2 className="h-3 w-3" />}
                     </button>
                   </div>
+                  {spec.marginLinked ? (
+                    <input
+                      type="range"
+                      aria-label={t('页边距')}
+                      min={0}
+                      max={12}
+                      step={0.5}
+                      value={marginXPct}
+                      onChange={e => handleMarginXChange(Number(e.target.value))}
+                      className={COMIC_SLIM_RANGE_CLASS}
+                    />
+                  ) : (
+                    <div className="space-y-1">
+                      <label className="flex items-center gap-1.5">
+                        <span className="w-6 flex-none text-micro text-gray-500 dark:text-gray-400">{t('左右')}</span>
+                        <input
+                          type="range"
+                          aria-label={t('左右页边距')}
+                          min={0}
+                          max={12}
+                          step={0.5}
+                          value={marginXPct}
+                          onChange={e => handleMarginXChange(Number(e.target.value))}
+                          className={COMIC_SLIM_RANGE_CLASS}
+                        />
+                        <span className="w-10 flex-none text-right font-mono text-micro tabular-nums text-gray-400">{marginXPct}%</span>
+                      </label>
+                      <label className="flex items-center gap-1.5">
+                        <span className="w-6 flex-none text-micro text-gray-500 dark:text-gray-400">{t('上下')}</span>
+                        <input
+                          type="range"
+                          aria-label={t('上下页边距')}
+                          min={0}
+                          max={12}
+                          step={0.5}
+                          value={marginYPct}
+                          onChange={e => handleMarginYChange(Number(e.target.value))}
+                          className={COMIC_SLIM_RANGE_CLASS}
+                        />
+                        <span className="w-10 flex-none text-right font-mono text-micro tabular-nums text-gray-400">{marginYPct}%</span>
+                      </label>
+                    </div>
+                  )}
                 </div>
-                {spec.marginLinked ? (
-                  <input
-                    type="range"
-                    aria-label={t('页边距')}
-                    min={0}
-                    max={12}
-                    step={0.5}
-                    value={marginXPct}
-                    onChange={e => handleMarginXChange(Number(e.target.value))}
-                    className="w-full accent-indigo-600"
-                  />
-                ) : (
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <label className="space-y-1">
-                      <span className="flex justify-between text-micro text-gray-500 dark:text-gray-400">
-                        <span>{t('左右')}</span>
-                        <span className="font-mono tabular-nums">{marginXPct}%</span>
-                      </span>
-                      <input
-                        type="range"
-                        aria-label={t('左右页边距')}
-                        min={0}
-                        max={12}
-                        step={0.5}
-                        value={marginXPct}
-                        onChange={e => handleMarginXChange(Number(e.target.value))}
-                        className="w-full accent-indigo-600"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="flex justify-between text-micro text-gray-500 dark:text-gray-400">
-                        <span>{t('上下')}</span>
-                        <span className="font-mono tabular-nums">{marginYPct}%</span>
-                      </span>
-                      <input
-                        type="range"
-                        aria-label={t('上下页边距')}
-                        min={0}
-                        max={12}
-                        step={0.5}
-                        value={marginYPct}
-                        onChange={e => handleMarginYChange(Number(e.target.value))}
-                        className="w-full accent-indigo-600"
-                      />
-                    </label>
-                  </div>
-                )}
-              </div>
 
-              {/* 格间距 */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-gray-700 dark:text-gray-200">{t('格间距')}</span>
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-mono text-micro tabular-nums text-gray-400">
-                      {spec.gutterLinked
-                        ? `${spec.gutterX}px`
-                        : `${t('横')} ${spec.gutterY}px / ${t('竖')} ${spec.gutterX}px`}
-                    </span>
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <div className="flex min-w-0 items-baseline gap-1">
+                      <span className="font-semibold text-gray-700 dark:text-gray-200">{t('格间距')}</span>
+                      {spec.gutterLinked && (
+                        <span className="font-mono text-micro tabular-nums text-gray-400">{spec.gutterX}px</span>
+                      )}
+                    </div>
                     <button
                       type="button"
                       aria-label={spec.gutterLinked ? t('拆分横竖格间距') : t('联动横竖格间距')}
+                      title={spec.gutterLinked ? t('拆分横竖格间距') : t('联动横竖格间距')}
                       aria-pressed={spec.gutterLinked}
                       onClick={toggleGutterLinked}
-                      className="inline-flex h-6 w-6 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-white/10 dark:hover:text-gray-200"
+                      className={COMIC_LINK_BUTTON_CLASS(spec.gutterLinked)}
                     >
-                      {spec.gutterLinked ? <Link2 className="h-3.5 w-3.5" /> : <Unlink2 className="h-3.5 w-3.5" />}
+                      {spec.gutterLinked ? <Link2 className="h-3 w-3" /> : <Unlink2 className="h-3 w-3" />}
                     </button>
                   </div>
+                  {spec.gutterLinked ? (
+                    <input
+                      type="range"
+                      aria-label={t('格间距')}
+                      min={0}
+                      max={40}
+                      step={2}
+                      value={spec.gutterX}
+                      onChange={e => handleGutterXChange(Number(e.target.value))}
+                      className={COMIC_SLIM_RANGE_CLASS}
+                    />
+                  ) : (
+                    <div className="space-y-1">
+                      <label className="flex items-center gap-1.5">
+                        <span className="w-6 flex-none text-micro text-gray-500 dark:text-gray-400">{t('横')}</span>
+                        <input
+                          type="range"
+                          aria-label={t('横向格间距')}
+                          min={0}
+                          max={40}
+                          step={2}
+                          value={spec.gutterY}
+                          onChange={e => handleGutterYChange(Number(e.target.value))}
+                          className={COMIC_SLIM_RANGE_CLASS}
+                        />
+                        <span className="w-10 flex-none text-right font-mono text-micro tabular-nums text-gray-400">{spec.gutterY}px</span>
+                      </label>
+                      <label className="flex items-center gap-1.5">
+                        <span className="w-6 flex-none text-micro text-gray-500 dark:text-gray-400">{t('竖')}</span>
+                        <input
+                          type="range"
+                          aria-label={t('纵向格间距')}
+                          min={0}
+                          max={40}
+                          step={2}
+                          value={spec.gutterX}
+                          onChange={e => handleGutterXChange(Number(e.target.value))}
+                          className={COMIC_SLIM_RANGE_CLASS}
+                        />
+                        <span className="w-10 flex-none text-right font-mono text-micro tabular-nums text-gray-400">{spec.gutterX}px</span>
+                      </label>
+                    </div>
+                  )}
                 </div>
-                {spec.gutterLinked ? (
-                  <input
-                    type="range"
-                    aria-label={t('格间距')}
-                    min={0}
-                    max={40}
-                    step={2}
-                    value={spec.gutterX}
-                    onChange={e => handleGutterXChange(Number(e.target.value))}
-                    className="w-full accent-indigo-600"
-                  />
-                ) : (
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <label className="space-y-1">
-                      <span className="flex justify-between text-micro text-gray-500 dark:text-gray-400">
-                        <span>{t('横缝（行间）')}</span>
-                        <span className="font-mono tabular-nums">{spec.gutterY}px</span>
-                      </span>
-                      <input
-                        type="range"
-                        aria-label={t('横向格间距')}
-                        min={0}
-                        max={40}
-                        step={2}
-                        value={spec.gutterY}
-                        onChange={e => handleGutterYChange(Number(e.target.value))}
-                        className="w-full accent-indigo-600"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="flex justify-between text-micro text-gray-500 dark:text-gray-400">
-                        <span>{t('竖缝（列间）')}</span>
-                        <span className="font-mono tabular-nums">{spec.gutterX}px</span>
-                      </span>
-                      <input
-                        type="range"
-                        aria-label={t('纵向格间距')}
-                        min={0}
-                        max={40}
-                        step={2}
-                        value={spec.gutterX}
-                        onChange={e => handleGutterXChange(Number(e.target.value))}
-                        className="w-full accent-indigo-600"
-                      />
-                    </label>
-                  </div>
-                )}
               </div>
 
               {/* 阅读方向 */}
@@ -566,10 +576,7 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
                   size="sm"
                   ariaLabel={t('默认气泡文字')}
                   value={spec.defaultBubbleWritingMode}
-                  onChange={value => {
-                    writingTouchedRef.current = true;
-                    updateSpec({ defaultBubbleWritingMode: value });
-                  }}
+                  onChange={value => updateSpec({ defaultBubbleWritingMode: value })}
                   className="w-full [&>button]:min-w-0 [&>button]:flex-1"
                   options={[
                     { value: 'vertical', label: t('竖排') },
@@ -594,6 +601,7 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
               </label>
             </div>
           </SettingsDisclosure>
+          )}
         </div>
 
         {/* 弹窗底栏 */}

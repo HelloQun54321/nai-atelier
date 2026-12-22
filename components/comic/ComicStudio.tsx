@@ -1380,7 +1380,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     setSelection({ kind: 'panel', id: clone.id });
   }, [applyDraftChange, draft.panels, notify]);
 
-  const rescalePageForNewDimensions = (current: ComicPageDraft, nextW: number, nextH: number, presetId: string): ComicPageDraft => {
+  const rescalePageForNewDimensions = useCallback((current: ComicPageDraft, nextW: number, nextH: number, presetId: string): ComicPageDraft => {
     const oldW = Math.max(1, current.width);
     const oldH = Math.max(1, current.height);
     if (oldW === nextW && oldH === nextH) {
@@ -1462,7 +1462,59 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         })),
       },
     };
-  };
+  }, []);
+
+  // 按作品规格同步当前页草稿（尺寸缩放、边距面板回流、框线与底色/方向），供规格保存与工作台实时版式调整共用
+  const computePageForBookSpec = useCallback((
+    current: ComicPageDraft,
+    spec: ComicBookSpec,
+    options: { resize?: boolean; reorderNow?: boolean } = {},
+  ): ComicPageDraft => {
+    const dimsChanged = options.resize !== false && (
+      spec.width !== current.width
+      || spec.height !== current.height
+      || spec.paperPresetId !== current.paperPresetId
+    );
+    const resized = dimsChanged
+      ? rescalePageForNewDimensions(current, spec.width, spec.height, spec.paperPresetId)
+      : current;
+    const prevMargins = resolveDraftMargins(resized, comicPrefs);
+    const marginsChanged = Math.abs(prevMargins.marginX - spec.marginX) > 1e-4
+      || Math.abs(prevMargins.marginY - spec.marginY) > 1e-4;
+    const gutterX = spec.gutterX;
+    const gutterY = spec.gutterLinked ? spec.gutterX : spec.gutterY;
+    const gutterPx = Math.round((gutterX + gutterY) / 2);
+    let nextPanels = marginsChanged
+      ? reflowPanelsToMargins(resized.panels, prevMargins.marginX, prevMargins.marginY, spec.marginX, spec.marginY)
+      : resized.panels;
+    nextPanels = nextPanels.map(p => ({
+      ...p,
+      ...(!p.inset && !p.bleed && p.borderWidth > 0 ? { borderWidth: spec.borderWidth } : {}),
+      borderColor: spec.borderColor,
+    }));
+    if (options.reorderNow) {
+      nextPanels = sortPanelsByReadingOrder(nextPanels, spec.readingDirection);
+    }
+    return {
+      ...resized,
+      marginX: spec.marginX,
+      marginY: spec.marginLinked ? spec.marginX : spec.marginY,
+      gutterX,
+      gutterY,
+      gutterPx,
+      readingDirection: spec.readingDirection,
+      backgroundColor: spec.backgroundColor,
+      creationMode: spec.creationMode,
+      colorMode: spec.colorMode,
+      dialogueMode: spec.dialogueMode,
+      panels: nextPanels,
+      aiPage: {
+        ...resized.aiPage,
+        gutterStyle: spec.backgroundColor.toLowerCase() === '#0f172a' ? 'black-flashback' : 'white',
+      },
+      updatedAt: Date.now(),
+    };
+  }, [comicPrefs, rescalePageForNewDimensions]);
 
   const handleBringPanelOrder = useCallback((panelId: string, mode: 'front' | 'back') => {
     applyDraftChange(current => {
@@ -1480,7 +1532,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     if (!preset) return;
     applyDraftChange(current => rescalePageForNewDimensions(current, preset.width, preset.height, preset.id), true);
     fitCanvasToViewport(preset.width, preset.height);
-  }, [applyDraftChange, fitCanvasToViewport]);
+  }, [applyDraftChange, fitCanvasToViewport, rescalePageForNewDimensions]);
 
   const applyBuiltinTemplateToDraft = useCallback((current: ComicPageDraft, templateId: string, scope: ComicTemplateScope = 'full'): ComicPageDraft => {
     const isPrepend = scope === 'left' || scope === 'top';
@@ -4156,47 +4208,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
     if (isActiveBook) {
       const dimsChanged = spec.width !== draft.width || spec.height !== draft.height || spec.paperPresetId !== draft.paperPresetId;
-      const computeNextPage = (current: ComicPageDraft): ComicPageDraft => {
-        const resized = dimsChanged
-          ? rescalePageForNewDimensions(current, spec.width, spec.height, spec.paperPresetId)
-          : current;
-        const prevMargins = resolveDraftMargins(resized, comicPrefs);
-        const marginsChanged = Math.abs(prevMargins.marginX - spec.marginX) > 1e-4
-          || Math.abs(prevMargins.marginY - spec.marginY) > 1e-4;
-        const gutterX = spec.gutterX;
-        const gutterY = spec.gutterLinked ? spec.gutterX : spec.gutterY;
-        const gutterPx = Math.round((gutterX + gutterY) / 2);
-        let nextPanels = marginsChanged
-          ? reflowPanelsToMargins(resized.panels, prevMargins.marginX, prevMargins.marginY, spec.marginX, spec.marginY)
-          : resized.panels;
-        nextPanels = nextPanels.map(p => ({
-          ...p,
-          ...(!p.inset && !p.bleed && p.borderWidth > 0 ? { borderWidth: spec.borderWidth } : {}),
-          borderColor: spec.borderColor,
-        }));
-        if (reorderNow) {
-          nextPanels = sortPanelsByReadingOrder(nextPanels, spec.readingDirection);
-        }
-        return {
-          ...resized,
-          marginX: spec.marginX,
-          marginY: spec.marginLinked ? spec.marginX : spec.marginY,
-          gutterX,
-          gutterY,
-          gutterPx,
-          readingDirection: spec.readingDirection,
-          backgroundColor: spec.backgroundColor,
-          creationMode: spec.creationMode,
-          colorMode: spec.colorMode,
-          dialogueMode: spec.dialogueMode,
-          panels: nextPanels,
-          aiPage: {
-            ...resized.aiPage,
-            gutterStyle: spec.backgroundColor.toLowerCase() === '#0f172a' ? 'black-flashback' : 'white',
-          },
-          updatedAt: Date.now(),
-        };
-      };
+      const computeNextPage = (current: ComicPageDraft): ComicPageDraft => computePageForBookSpec(current, spec, {
+        resize: true,
+        reorderNow,
+      });
       syncedActivePage = syncComicLayerStack(computeNextPage(draft));
       applyDraftChange(computeNextPage, true);
       if (dimsChanged) {
@@ -4224,7 +4239,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     activeBookId,
     applyDraftChange,
     bookSpecModal,
-    comicPrefs,
+    computePageForBookSpec,
     draft,
     fitCanvasToViewport,
     handleUpdateComicPreferences,
@@ -4232,6 +4247,46 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     persistBooks,
     switchToPage,
   ]);
+
+  // 工作台右上角设置浮层实时调整版式：同步当前页草稿与活动作品 spec；滑块微移用 commit=false 避免灌入撤销栈
+  const handleLiveBookLayoutChange = useCallback((
+    patch: Partial<ComicBookSpec>,
+    options?: { commit?: boolean; reorderNow?: boolean },
+  ) => {
+    const targetBookId = activeBookIdRef.current;
+    const targetBook = booksRef.current.find(b => b.id === targetBookId) || booksRef.current[0];
+    if (!targetBook) return;
+    const nextSpec: ComicBookSpec = {
+      ...extractComicBookSpec(targetBook, draftRef.current, comicPrefs),
+      ...patch,
+    };
+    if (nextSpec.marginLinked) nextSpec.marginY = nextSpec.marginX;
+    if (nextSpec.gutterLinked) nextSpec.gutterY = nextSpec.gutterX;
+    const computeNextPage = (current: ComicPageDraft): ComicPageDraft => computePageForBookSpec(current, nextSpec, {
+      resize: false,
+      reorderNow: options?.reorderNow,
+    });
+    const syncedActivePage = syncComicLayerStack(computeNextPage(draftRef.current));
+    applyDraftChange(computeNextPage, options?.commit !== false);
+    if (patch.defaultBubbleWritingMode) {
+      setDefaultBubbleWritingMode(patch.defaultBubbleWritingMode);
+    }
+    let updatedBook: ComicBook | undefined;
+    const nextBooks = booksRef.current.map(book => {
+      if (book.id !== targetBook.id) return book;
+      updatedBook = {
+        ...book,
+        spec: nextSpec,
+        pages: book.pages.map(page => (page.id === syncedActivePage.id ? syncedActivePage : page)),
+        updatedAt: Date.now(),
+      };
+      return updatedBook;
+    });
+    if (!updatedBook) return;
+    booksRef.current = nextBooks;
+    setBooks(nextBooks);
+    writeLocalBookshelfCache(nextBooks);
+  }, [applyDraftChange, comicPrefs, computePageForBookSpec]);
 
   const handleRenameBook = useCallback((bookId: string, nextTitle: string) => {
     let updated: ComicBook | undefined;
@@ -4474,6 +4529,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   }, [notify, persistBooks, switchToPage]);
 
   const activeBook = books.find(b => b.id === activeBookId) || books[0];
+  const activeBookSpec = extractComicBookSpec(activeBook, draft, comicPrefs);
   const activePageIndex = Math.max(0, activeBook?.pages.findIndex(p => p.id === draft.id) ?? 0);
 
   const handleChangeCreationMode = useCallback((creationMode: ComicPageDraft['creationMode']) => {
@@ -5290,6 +5346,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           onExportBookZip={book => void handleExportBookZip(book)}
           preferences={comicPrefs}
           onUpdatePreferences={handleUpdateComicPreferences}
+          bookSpec={activeBookSpec}
+          onLiveBookLayoutChange={handleLiveBookLayoutChange}
           onChangeMode={handleChangeCreationMode}
           onUpdateDraft={applyDraftChange}
         />

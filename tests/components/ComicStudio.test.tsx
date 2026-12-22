@@ -10,6 +10,7 @@ import * as comicAssets from '../../services/comic/comicAssets';
 import {
   broadcastComicCrossTabEvent,
   comicBookshelfService,
+  readLocalBookshelfCache,
   type ComicCrossTabEvent,
 } from '../../services/comic/comicBookshelfService';
 import * as comicBookshelfServiceModule from '../../services/comic/comicBookshelfService';
@@ -257,6 +258,10 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     // 新建一部作品（通过新建漫画作品规格弹窗）并新增第二页
     fireEvent.click(screen.getByRole('button', { name: /新建作品/ }));
     const createDialog = screen.getByRole('dialog', { name: '新建漫画作品' });
+    // 新建作品弹窗保持极简：不渲染版式滑块与折叠区，只保留一行版式摘要
+    expect(within(createDialog).queryAllByRole('slider')).toHaveLength(0);
+    expect(within(createDialog).queryByText('原稿版式细节')).toBeNull();
+    expect(within(createDialog).getByText('右→左 · 竖排 · 边距 4% · 格距 14px')).toBeTruthy();
     fireEvent.change(within(createDialog).getByRole('textbox', { name: '作品名称' }), { target: { value: '第 1 话 雨夜车站' } });
     fireEvent.click(within(createDialog).getByRole('button', { name: '创建作品' }));
     expect(screen.getAllByText('第 1 话 雨夜车站').length).toBeGreaterThan(0);
@@ -271,13 +276,13 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(screen.getByRole('button', { name: /打开书架/ }));
     expect(within(screen.getByRole('dialog', { name: '漫画书架与整话阅读' })).getByText(/^P?02$/)).toBeTruthy();
 
-    // 切换进入整话连续阅读视图并切回书架，同时验证可编辑工程导入/导出入口存在
+    // 切换进入连续阅读视图并切回书架，同时验证可编辑工程导入/导出入口存在
     expect(screen.getByRole('button', { name: /导出工程/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /导入工程/ })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /整话连续阅读/ }));
+    fireEvent.click(screen.getByRole('button', { name: /连续阅读/ }));
     expect(screen.getByRole('button', { name: /返回书架/ })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /返回书架/ }));
-    expect(screen.getByRole('button', { name: /整话打包导出 ZIP/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /打包导出 ZIP/ })).toBeTruthy();
   });
 
   it('exposes batch panel generation, full V5 parameter tuning, rich bubble styling, and custom layout templates', () => {
@@ -1006,7 +1011,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.queryByRole('button', { name: '随机 Seed' })).toBeNull();
   });
 
-  it('exposes focused canvas-assist popover, book-spec modal (margins, split gutters, RTL/LTR), export popover, and smart orthogonal/equal-divide slice bar', () => {
+  it('exposes canvas & layout settings popover, book-spec modal (margins, split gutters, RTL/LTR), export popover, and smart orthogonal/equal-divide slice bar', () => {
     renderStudio();
 
     // 顶栏「导出」弹层包含倍率、格式与导出当前页 / 整话 ZIP
@@ -1017,16 +1022,18 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(within(exportDialog).getByRole('button', { name: /导出当前页/ })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '导出' }));
 
-    // 右上角齿轮打开纯粹的「画布辅助」浮层（仅含吸附 + 4 个画布辅助开关，不再夹杂作品规格跳转）
-    fireEvent.click(screen.getByRole('button', { name: '画布辅助' }));
-    const assistDialog = screen.getByRole('dialog', { name: '画布辅助' });
-    const snapSwitch = within(assistDialog).getByRole('switch', { name: '边缘与网格吸附' });
+    // 右上角齿轮打开「画布与版式设置」浮层：上区实时版式 + 下区 5 个画布辅助开关
+    fireEvent.click(screen.getByRole('button', { name: '画布与版式设置' }));
+    const layoutDialog = screen.getByRole('dialog', { name: '画布与版式设置' });
+    expect(within(layoutDialog).getAllByRole('switch')).toHaveLength(5);
+    const snapSwitch = within(layoutDialog).getByRole('switch', { name: '边缘与网格吸附' });
     expect(snapSwitch.getAttribute('aria-checked')).toBe('true');
-    const freeVertexSwitch = within(assistDialog).getByRole('switch', { name: '允许自由扯顶点与旋转' });
+    const freeVertexSwitch = within(layoutDialog).getByRole('switch', { name: '允许自由扯顶点与旋转' });
     expect(freeVertexSwitch.getAttribute('aria-checked')).toBe('false');
-    expect(within(assistDialog).queryByRole('slider', { name: '页边距' })).toBeNull();
-    expect(within(assistDialog).queryByRole('button', { name: /原稿规格/ })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '画布辅助' }));
+    expect(within(layoutDialog).getByRole('slider', { name: '页边距' })).toBeTruthy();
+    expect(within(layoutDialog).getByRole('slider', { name: '格间距' })).toBeTruthy();
+    expect(within(layoutDialog).getByRole('button', { name: /纸张画幅与作品名/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '画布与版式设置' }));
 
     // 从顶栏面包屑（作品菜单）打开「作品规格设置」弹窗调整页边距、拆分格间距与阅读方向
     fireEvent.click(screen.getByRole('button', { name: '切换页面与作品' }));
@@ -1065,6 +1072,62 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(screen.getByRole('button', { name: '分镜格更多操作' }));
     fireEvent.click(screen.getByRole('button', { name: '横2' }));
     expect(screen.getByRole('button', { name: '切换到第 5 格' })).toBeTruthy();
+  });
+
+  it('syncs live margin, gutter, and reading direction from the layout popover to the active page and book spec', () => {
+    renderStudio();
+
+    const stage = screen.getByRole('application', { name: '漫画分镜画布' });
+    const marginGuideSelector = 'rect[stroke-dasharray="5 4"]';
+    const initialGuide = stage.querySelector<SVGRectElement>(marginGuideSelector);
+    expect(initialGuide).toBeTruthy();
+    const initialGuideX = Number(initialGuide!.getAttribute('x'));
+
+    fireEvent.click(screen.getByRole('button', { name: '画布与版式设置' }));
+    const layoutDialog = screen.getByRole('dialog', { name: '画布与版式设置' });
+
+    // 页边距滑块实时驱动当前画布页边距安全框（4% → 6%）
+    const marginSlider = within(layoutDialog).getByRole('slider', { name: '页边距' }) as HTMLInputElement;
+    fireEvent.change(marginSlider, { target: { value: '6' } });
+    expect(marginSlider.value).toBe('6');
+    const nextGuide = stage.querySelector<SVGRectElement>(marginGuideSelector);
+    expect(Number(nextGuide!.getAttribute('x'))).toBeGreaterThan(initialGuideX);
+
+    // 格间距与阅读方向实时同步到当前页与活动作品规格
+    const gutterSlider = within(layoutDialog).getByRole('slider', { name: '格间距' }) as HTMLInputElement;
+    fireEvent.change(gutterSlider, { target: { value: '24' } });
+    expect(gutterSlider.value).toBe('24');
+
+    const ltrButton = within(layoutDialog).getByRole('button', { name: '左→右' });
+    fireEvent.click(ltrButton);
+    expect(ltrButton.getAttribute('aria-pressed')).toBe('true');
+
+    const cachedBooks = readLocalBookshelfCache();
+    const activeBook = cachedBooks.find(book => book.id === 'default-sketchbook') || cachedBooks[0];
+    expect(activeBook).toBeTruthy();
+    expect(activeBook!.spec).toMatchObject({
+      marginX: 0.06,
+      marginY: 0.06,
+      gutterX: 24,
+      gutterY: 24,
+      gutterLinked: true,
+      readingDirection: 'ltr',
+    });
+    expect(activeBook!.pages[0]).toMatchObject({
+      marginX: 0.06,
+      marginY: 0.06,
+      gutterX: 24,
+      gutterY: 24,
+      gutterPx: 24,
+      readingDirection: 'ltr',
+    });
+
+    // 底部入口关闭浮层并打开编辑态「作品规格」弹窗，带入刚才的实时版式
+    fireEvent.click(within(layoutDialog).getByRole('button', { name: /纸张画幅与作品名/ }));
+    expect(screen.queryByRole('dialog', { name: '画布与版式设置' })).toBeNull();
+    const specDialog = screen.getByRole('dialog', { name: '作品规格设置' });
+    expect((within(specDialog).getByRole('slider', { name: '页边距' }) as HTMLInputElement).value).toBe('6');
+    expect(within(specDialog).getByRole('button', { name: '左 → 右（条漫）' }).getAttribute('aria-pressed')).toBe('true');
   });
 
   it('supports dragging the inspector width with min clamp, persistence, and double-click reset', () => {

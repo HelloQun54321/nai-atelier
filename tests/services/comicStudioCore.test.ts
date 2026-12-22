@@ -97,6 +97,11 @@ import {
 } from '../../services/comic/comicStoryboardAgent.mjs';
 import { loadComicDraft, normalizeComicDraft, saveComicDraft } from '../../services/comic/comicStorage';
 import {
+  buildDefaultComicBookSpec,
+  getPaperPresetLayoutDefaults,
+  getPaperPresetWritingDefaults,
+} from '../../services/comic/comicBookshelf';
+import {
   appendStrokeToDrawingLayer,
   createDrawingLayerInDraft,
   createGroupLayerInDraft,
@@ -1722,5 +1727,154 @@ describe('comicAssets & custom bubble/transparent image layers', () => {
     expect(resolvePanelEdgeResizeCursor({ x: 0, y: 0 }, { x: 1, y: 0.6 }, 2)).toBe('cursor-ns-resize');
     expect(resolvePanelEdgeResizeCursor({ x: 0, y: 0 }, { x: 0.1, y: 1 }, 2)).toBe('cursor-ew-resize');
     expect(resolvePanelEdgeResizeCursor({ x: 0.2, y: 0.2 }, { x: 0.2, y: 0.2 })).toBe('cursor-move');
+  });
+});
+
+describe('comicBookshelf 按纸张画幅的默认版式', () => {
+  it('returns per-preset writing direction and full layout defaults for all four paper presets', () => {
+    expect(getPaperPresetWritingDefaults('manga-portrait')).toEqual({ readingDirection: 'rtl', defaultBubbleWritingMode: 'vertical' });
+    expect(getPaperPresetWritingDefaults('manga-spread')).toEqual({ readingDirection: 'rtl', defaultBubbleWritingMode: 'vertical' });
+    expect(getPaperPresetWritingDefaults('webtoon-strip')).toEqual({ readingDirection: 'ltr', defaultBubbleWritingMode: 'horizontal' });
+    expect(getPaperPresetWritingDefaults('webtoon-vertical')).toEqual({ readingDirection: 'ltr', defaultBubbleWritingMode: 'horizontal' });
+    // square-page 为几何预设中的正确 ID；历史错配 ID square-1024 继续兼容
+    expect(getPaperPresetWritingDefaults('square-page')).toEqual({ readingDirection: 'ltr', defaultBubbleWritingMode: 'horizontal' });
+    expect(getPaperPresetWritingDefaults('square-1024')).toEqual({ readingDirection: 'ltr', defaultBubbleWritingMode: 'horizontal' });
+
+    expect(getPaperPresetLayoutDefaults('manga-portrait')).toEqual({
+      readingDirection: 'rtl',
+      defaultBubbleWritingMode: 'vertical',
+      marginX: 0.04,
+      marginY: 0.04,
+      marginLinked: true,
+      gutterX: 14,
+      gutterY: 14,
+      gutterLinked: true,
+      borderWidth: 3,
+      borderColor: '#111827',
+    });
+    expect(getPaperPresetLayoutDefaults('manga-spread')).toEqual({
+      readingDirection: 'rtl',
+      defaultBubbleWritingMode: 'vertical',
+      marginX: 0.035,
+      marginY: 0.035,
+      marginLinked: true,
+      gutterX: 14,
+      gutterY: 14,
+      gutterLinked: true,
+      borderWidth: 3,
+      borderColor: '#111827',
+    });
+    expect(getPaperPresetLayoutDefaults('webtoon-vertical')).toEqual({
+      readingDirection: 'ltr',
+      defaultBubbleWritingMode: 'horizontal',
+      marginX: 0.03,
+      marginY: 0.03,
+      marginLinked: true,
+      gutterX: 12,
+      gutterY: 22,
+      gutterLinked: false,
+      borderWidth: 2,
+      borderColor: '#111827',
+    });
+    expect(getPaperPresetLayoutDefaults('webtoon-strip')).toEqual(getPaperPresetLayoutDefaults('webtoon-vertical'));
+    expect(getPaperPresetLayoutDefaults('square-page')).toEqual({
+      readingDirection: 'ltr',
+      defaultBubbleWritingMode: 'horizontal',
+      marginX: 0.04,
+      marginY: 0.04,
+      marginLinked: true,
+      gutterX: 14,
+      gutterY: 14,
+      gutterLinked: true,
+      borderWidth: 3,
+      borderColor: '#111827',
+    });
+    expect(getPaperPresetLayoutDefaults('square-1024')).toEqual(getPaperPresetLayoutDefaults('square-page'));
+    // 未知画幅回退日漫竖页默认
+    expect(getPaperPresetLayoutDefaults('custom')).toEqual(getPaperPresetLayoutDefaults('manga-portrait'));
+  });
+
+  it('builds default book specs from the selected paper preset layout while honoring mode overrides', () => {
+    const portrait = buildDefaultComicBookSpec('manga-portrait');
+    expect(portrait).toMatchObject({
+      paperPresetId: 'manga-portrait',
+      width: 832,
+      height: 1216,
+      creationMode: 'manual',
+      colorMode: 'color',
+      dialogueMode: 'clean-vector',
+      readingDirection: 'rtl',
+      defaultBubbleWritingMode: 'vertical',
+      marginX: 0.04,
+      marginY: 0.04,
+      marginLinked: true,
+      gutterX: 14,
+      gutterY: 14,
+      gutterLinked: true,
+      borderWidth: 3,
+      borderColor: '#111827',
+      backgroundColor: '#ffffff',
+    });
+
+    const webtoon = buildDefaultComicBookSpec('webtoon-strip');
+    expect(webtoon).toMatchObject({
+      paperPresetId: 'webtoon-strip',
+      width: 832,
+      height: 2048,
+      readingDirection: 'ltr',
+      defaultBubbleWritingMode: 'horizontal',
+      marginX: 0.03,
+      marginY: 0.03,
+      marginLinked: true,
+      gutterX: 12,
+      gutterY: 22,
+      gutterLinked: false,
+      borderWidth: 2,
+      borderColor: '#111827',
+      backgroundColor: '#ffffff',
+    });
+
+    const square = buildDefaultComicBookSpec('square-page');
+    expect(square).toMatchObject({
+      paperPresetId: 'square-page',
+      width: 1024,
+      height: 1024,
+      readingDirection: 'ltr',
+      defaultBubbleWritingMode: 'horizontal',
+      marginX: 0.04,
+      marginY: 0.04,
+      marginLinked: true,
+      gutterX: 14,
+      gutterY: 14,
+      gutterLinked: true,
+      borderWidth: 3,
+      borderColor: '#111827',
+      backgroundColor: '#ffffff',
+    });
+
+    const spread = buildDefaultComicBookSpec('manga-spread', {
+      creationMode: 'ai-page',
+      colorMode: 'monochrome',
+      dialogueMode: 'ai-text',
+    });
+    expect(spread).toMatchObject({
+      paperPresetId: 'manga-spread',
+      width: 1216,
+      height: 832,
+      creationMode: 'ai-page',
+      colorMode: 'monochrome',
+      dialogueMode: 'ai-text',
+      readingDirection: 'rtl',
+      defaultBubbleWritingMode: 'vertical',
+      marginX: 0.035,
+      marginY: 0.035,
+      marginLinked: true,
+      gutterX: 14,
+      gutterY: 14,
+      gutterLinked: true,
+      borderWidth: 3,
+      borderColor: '#111827',
+      backgroundColor: '#ffffff',
+    });
   });
 });

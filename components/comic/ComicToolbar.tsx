@@ -16,6 +16,7 @@ import {
 import { t, useLanguage } from '../../services/i18n';
 import type { ComicBook } from '../../services/comic/comicBookshelf';
 import type {
+  ComicBookSpec,
   ComicCreationMode,
   ComicExportFormat,
   ComicPageDraft,
@@ -62,6 +63,8 @@ interface ComicToolbarProps {
   onExportBookZip?: (book: ComicBook) => void;
   preferences?: ComicStudioPreferences;
   onUpdatePreferences?: (patch: Partial<ComicStudioPreferences>) => void;
+  bookSpec?: ComicBookSpec;
+  onLiveBookLayoutChange?: (patch: Partial<ComicBookSpec>, options?: { commit?: boolean; reorderNow?: boolean }) => void;
   onChangeMode?: (mode: ComicCreationMode) => void;
   onUpdateDraft?: (updater: (current: ComicPageDraft) => ComicPageDraft, commit?: boolean) => void;
 }
@@ -94,6 +97,8 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
   onExportBookZip,
   preferences,
   onUpdatePreferences,
+  bookSpec,
+  onLiveBookLayoutChange,
   onChangeMode,
   onUpdateDraft,
 }) => {
@@ -193,11 +198,11 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
             <span className="hidden sm:inline">{exporting ? t('导出中…') : t('导出')}</span>
           </ToolbarButton>
         </span>
-        {preferences && onUpdatePreferences && (
+        {preferences && onUpdatePreferences && bookSpec && onLiveBookLayoutChange && (
           <span ref={assistBtnRef} className="inline-flex flex-none">
             <IconButton
               tone="ghost"
-              label={t('画布辅助')}
+              label={t('画布与版式设置')}
               aria-haspopup="dialog"
               aria-expanded={activePopover === 'assist'}
               data-glass-active={activePopover === 'assist' || undefined}
@@ -295,13 +300,16 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
         </AnchoredToolbarPopover>
       )}
 
-      {activePopover === 'assist' && preferences && onUpdatePreferences && (
+      {activePopover === 'assist' && preferences && onUpdatePreferences && bookSpec && onLiveBookLayoutChange && (
         <ComicCanvasAssistPopover
           anchorRef={assistBtnRef}
           preferences={preferences}
+          spec={bookSpec}
           snapEnabled={draft.snapEnabled}
           onToggleSnap={onUpdateDraft ? () => onUpdateDraft(cur => ({ ...cur, snapEnabled: !cur.snapEnabled }), true) : undefined}
           onUpdatePreferences={onUpdatePreferences}
+          onLayoutChange={onLiveBookLayoutChange}
+          onOpenBookSpec={onOpenBookSpec}
           onClose={() => setActivePopover(null)}
         />
       )}

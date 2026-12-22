@@ -89,42 +89,139 @@ export function validateComicBook(value: unknown): asserts value is ComicBook {
   }
 }
 
+/** 各纸张画幅的原稿版式默认值（阅读方向、气泡文字方向、边距、格距与默认框线）。 */
+export interface ComicPaperLayoutDefaults {
+  readingDirection: ComicBookSpec['readingDirection'];
+  defaultBubbleWritingMode: ComicBookSpec['defaultBubbleWritingMode'];
+  marginX: number;
+  marginY: number;
+  marginLinked: boolean;
+  gutterX: number;
+  gutterY: number;
+  gutterLinked: boolean;
+  borderWidth: number;
+  borderColor: string;
+}
+
+const PAPER_PRESET_LAYOUT_DEFAULTS: Record<string, ComicPaperLayoutDefaults> = {
+  'manga-portrait': {
+    readingDirection: 'rtl',
+    defaultBubbleWritingMode: 'vertical',
+    marginX: 0.04,
+    marginY: 0.04,
+    marginLinked: true,
+    gutterX: 14,
+    gutterY: 14,
+    gutterLinked: true,
+    borderWidth: 3,
+    borderColor: '#111827',
+  },
+  'manga-spread': {
+    readingDirection: 'rtl',
+    defaultBubbleWritingMode: 'vertical',
+    marginX: 0.035,
+    marginY: 0.035,
+    marginLinked: true,
+    gutterX: 14,
+    gutterY: 14,
+    gutterLinked: true,
+    borderWidth: 3,
+    borderColor: '#111827',
+  },
+  // 竖条漫在几何预设中为 webtoon-strip；兼容历史/外部传入的 webtoon-vertical 别名。
+  'webtoon-strip': {
+    readingDirection: 'ltr',
+    defaultBubbleWritingMode: 'horizontal',
+    marginX: 0.03,
+    marginY: 0.03,
+    marginLinked: true,
+    gutterX: 12,
+    gutterY: 22,
+    gutterLinked: false,
+    borderWidth: 2,
+    borderColor: '#111827',
+  },
+  'webtoon-vertical': {
+    readingDirection: 'ltr',
+    defaultBubbleWritingMode: 'horizontal',
+    marginX: 0.03,
+    marginY: 0.03,
+    marginLinked: true,
+    gutterX: 12,
+    gutterY: 22,
+    gutterLinked: false,
+    borderWidth: 2,
+    borderColor: '#111827',
+  },
+  'square-page': {
+    readingDirection: 'ltr',
+    defaultBubbleWritingMode: 'horizontal',
+    marginX: 0.04,
+    marginY: 0.04,
+    marginLinked: true,
+    gutterX: 14,
+    gutterY: 14,
+    gutterLinked: true,
+    borderWidth: 3,
+    borderColor: '#111827',
+  },
+  // 历史 ID 兼容（方形画幅正确 ID 为 square-page）。
+  'square-1024': {
+    readingDirection: 'ltr',
+    defaultBubbleWritingMode: 'horizontal',
+    marginX: 0.04,
+    marginY: 0.04,
+    marginLinked: true,
+    gutterX: 14,
+    gutterY: 14,
+    gutterLinked: true,
+    borderWidth: 3,
+    borderColor: '#111827',
+  },
+};
+
+export const getPaperPresetLayoutDefaults = (presetId: string): ComicPaperLayoutDefaults => {
+  const preset = PAPER_PRESET_LAYOUT_DEFAULTS[presetId] || PAPER_PRESET_LAYOUT_DEFAULTS['manga-portrait'];
+  return { ...preset };
+};
+
 /** 按纸张画幅预设推导联动的阅读方向与默认文字方向（日漫右→左+竖排，条漫/方形左→右+横排）。 */
 export const getPaperPresetWritingDefaults = (
   paperPresetId: string,
 ): { readingDirection: ComicBookSpec['readingDirection']; defaultBubbleWritingMode: ComicBookSpec['defaultBubbleWritingMode'] } => {
-  if (paperPresetId === 'webtoon-strip' || paperPresetId === 'square-1024') {
-    return { readingDirection: 'ltr', defaultBubbleWritingMode: 'horizontal' };
-  }
-  return { readingDirection: 'rtl', defaultBubbleWritingMode: 'vertical' };
+  const { readingDirection, defaultBubbleWritingMode } = getPaperPresetLayoutDefaults(paperPresetId);
+  return { readingDirection, defaultBubbleWritingMode };
 };
 
-/** 构建新建作品时的默认原稿规格。 */
+/** 构建新建作品时的默认原稿规格（版式按画幅匹配，兼容偏好中的创作/色彩/对白模式覆盖）。 */
 export const buildDefaultComicBookSpec = (
   paperPresetId = 'manga-portrait',
-  prefs?: Partial<ComicStudioPreferences>,
+  prefs?: Partial<ComicStudioPreferences> & {
+    creationMode?: ComicBookSpec['creationMode'];
+    colorMode?: ComicBookSpec['colorMode'];
+    dialogueMode?: ComicBookSpec['dialogueMode'];
+  },
 ): ComicBookSpec => {
-  const merged = { ...DEFAULT_COMIC_PREFERENCES, ...(prefs || {}) };
   const preset = COMIC_PAPER_PRESETS.find(p => p.id === paperPresetId) || COMIC_PAPER_PRESETS[0];
-  const writing = getPaperPresetWritingDefaults(preset.id);
+  const layout = getPaperPresetLayoutDefaults(preset.id);
   return {
     paperPresetId: preset.id,
     width: preset.width,
     height: preset.height,
-    creationMode: 'manual',
-    colorMode: 'color',
-    dialogueMode: 'clean-vector',
-    readingDirection: writing.readingDirection,
-    marginX: merged.defaultMarginX,
-    marginY: merged.marginLinked ? merged.defaultMarginX : merged.defaultMarginY,
-    marginLinked: merged.marginLinked,
-    gutterX: merged.defaultGutterX,
-    gutterY: merged.gutterLinked ? merged.defaultGutterX : merged.defaultGutterY,
-    gutterLinked: merged.gutterLinked,
-    borderWidth: merged.defaultBorderWidth,
-    borderColor: merged.defaultBorderColor,
-    backgroundColor: merged.defaultBackgroundColor,
-    defaultBubbleWritingMode: writing.defaultBubbleWritingMode,
+    creationMode: prefs?.creationMode ?? 'manual',
+    colorMode: prefs?.colorMode ?? 'color',
+    dialogueMode: prefs?.dialogueMode ?? 'clean-vector',
+    readingDirection: layout.readingDirection,
+    marginX: layout.marginX,
+    marginY: layout.marginY,
+    marginLinked: layout.marginLinked,
+    gutterX: layout.gutterX,
+    gutterY: layout.gutterY,
+    gutterLinked: layout.gutterLinked,
+    borderWidth: layout.borderWidth,
+    borderColor: layout.borderColor,
+    backgroundColor: '#ffffff',
+    defaultBubbleWritingMode: layout.defaultBubbleWritingMode,
   };
 };
 

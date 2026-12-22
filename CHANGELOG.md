@@ -1,4 +1,8 @@
 ## 2026-12-22
+- v1.289.99 重构漫画「新建作品 / 作品规格」、工作台右上角实时版式设置与「漫画书架」界面（`services/comic/comicBookshelf.ts`、`components/comic/ComicBookSpecModal.tsx`、`ComicSettingsPopover.tsx`、`ComicToolbar.tsx`、`ComicStudio.tsx`、`ComicBookshelfModal.tsx`、`locales/messages.json`、`tests/services/comicStudioCore.test.ts`、`tests/components/ComicBookSpecModal.test.tsx`、`tests/components/ComicBookshelfModal.test.tsx`、`tests/components/ComicStudio.test.tsx`）：
+  - **极简新建与按画幅匹配默认值**：新建漫画作品弹窗移除盲调版式滑块，仅保留作品名、画幅（撑满两列对齐的宽高输入）、等宽两列创作/色彩模式、初始画风与一行实时默认版式摘要；按 4 种画幅自动套用默认边距、格距、框线与读写方向（同步修复方形画幅 `square-page` ID 错配导致的默认方向失效）。编辑态「作品规格」修齐 2 列滑块、描边联动开关、展开隐藏重复摘要与底栏分割线。
+  - **工作台右上角现有设置接管实时版式**：复用顶栏右上角现有 `Settings2` 按钮升级为无遮罩「画布与版式设置」浮层，上区提供实时驱动当前画布与作品规格的页边距、格间距、阅读方向（含同步重排格号）、默认气泡文字、默认框线及「纸张画幅与作品名…」入口，下区保留原有 5 项画布辅助开关。
+  - **漫画书架层级与降噪重构**：顶栏仅保留工程导入/导出，连续阅读与打包导出 ZIP 归入当前作品栏，主按钮聚焦「+ 新增一页」并在页卡网格末尾增加虚线新增尾卡；统一「作品 / 逐格」术语；左侧作品列表补齐首帧封面缩略图；页卡去除刷屏 `手动逐格` 与压图 `当前编辑` 蓝胶囊（改为例外模式角标 + 底栏小蓝点），底栏操作桌面悬停显现、区分边界禁用态与删除危险悬停态。
 - v1.289.98 优化共用「选择风格串」弹窗与风格串选择字段视觉（`components/StyleChainPickerDialog.tsx`、`tests/components/StyleChainPickerDialog.test.tsx`）：
   - **弹窗默认收起文件夹栏**：打开「选择风格串」弹窗时桌面端与手机端均默认收起左侧文件夹侧栏，点击左上角文件夹按钮按需展开，为瀑布流留出更多展示空间。
   - **待实测改为小眼睛徽章**：弹窗紧凑卡片上的「待实测」标签改为仅显示 `EyeOff` 图标的琥珀色圆角胶囊（悬停保留「待实测」提示），消除窄卡文字折行并与 `V5 Full` 模型胶囊等高同行。
