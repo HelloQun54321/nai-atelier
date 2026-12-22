@@ -1,4 +1,5 @@
 ## 2026-12-22
+- v1.289.106 精简漫画顶栏左上角作品/页面入口并移除多余页标题控件（`components/comic/ComicToolbar.tsx`、`ComicStudio.tsx`、`tests/components/ComicStudio.test.tsx`）：顶栏左上角按钮收齐为 `h-9`，改为「亮色半粗体作品名 + 轻胶囊页码徽章 `n/total` + 下拉箭头」，移除冗余的 `BookOpen` 图标、`/ 第 N 页` 双斜杠与主次倒置样式；同步清理「页面与作品」弹层内的漫画页标题输入框及缩略图下的页标题文字，仅保留清晰两位页码（与左侧页条一致）。
 - v1.289.105 修复本地网关启动时 `st-chatu8` / `st-baibai` 桥接历史同步误报「需要局域网访问密码」的回归（`scripts/media-gateway.mjs`、`tests/integration/media-gateway.test.mjs`）：为本进程构造的 `internalWorkerRequest` 增加模块私有 `Symbol` 标识与显式回环 `Host: localhost:3000`（并修复 `readNaiGatewayUrl` 内部展开覆盖请求头），在严格保持 PR #49 对外部缺失/非回环 `Host` 拦截（仍回退 `invalid.local`）的前提下恢复内部桥接直连本地 Worker 放行，并补齐端到端回归测试。
 - v1.289.104 校准漫画顶栏画布工具条与漫画页共轴居中，并将「创作模式」收归「画风 → 生图规格」（`components/comic/ComicToolbar.tsx`、`ComicInspector.tsx`、`ComicInspectorStyleTab.tsx`、`ComicInspectorShared.tsx`、`ComicStudio.tsx`、`tests/components/ComicStudio.test.tsx`、`tests/components/ComicInspectorStyleTab.test.tsx`）：
   - **画布中轴共轴与防撞夹紧**：顶栏中区工具条改为按画布容器（`canvasWrapRef`）真实中心轴实时计算 `translateX` 对齐，随左页条开合、右栏开合与拖拽调宽即时跟手，并按左右剩余空隙夹紧，宽屏与漫画纸张严格共轴、窄桌面不压左右按钮。

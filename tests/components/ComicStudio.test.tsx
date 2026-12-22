@@ -1476,17 +1476,26 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(within(pageStrip).getByRole('button', { name: '新建页' }));
     fireEvent.click(within(pageStrip).getByRole('button', { name: '新建页' }));
     const breadcrumb = screen.getByRole('button', { name: '切换页面与作品' });
-    expect(breadcrumb.textContent).toContain('第 3 页');
+    expect(breadcrumb.textContent).toContain('速写单页集');
     expect(breadcrumb.textContent).toContain('3/3');
+    expect(breadcrumb.textContent).not.toContain('第 3 页');
+
+    // 「页面与作品」弹层不再提供页标题输入框，缩略图仅展示两位页码
+    fireEvent.click(breadcrumb);
+    const pagesDialog = screen.getByRole('dialog', { name: '页面与作品' });
+    expect(within(pagesDialog).queryByRole('textbox', { name: '漫画页标题' })).toBeNull();
+    expect(within(pagesDialog).queryAllByRole('textbox')).toHaveLength(0);
+    expect(within(pagesDialog).queryByText(/^第 \d+ 页$/)).toBeNull();
+    expect(within(pagesDialog).getByText('03')).toBeTruthy();
 
     // 打开书架把第 2 页后移到第 3 位：原第 3 页移到第 2 位，其默认标题必须跟随页序
-    fireEvent.click(breadcrumb);
-    fireEvent.click(screen.getByRole('button', { name: /打开书架/ }));
+    fireEvent.click(within(pagesDialog).getByRole('button', { name: /打开书架/ }));
     const shelf = screen.getByRole('dialog', { name: '漫画书架与整话阅读' });
     fireEvent.click(within(shelf).getByRole('button', { name: '后移第 2 页' }));
     expect(within(shelf).getAllByText(/^第 \d+ 页$/).map(node => node.textContent)).toEqual(['第 2 页', '第 3 页']);
-    expect(breadcrumb.textContent).toContain('第 2 页');
+    expect(breadcrumb.textContent).toContain('速写单页集');
     expect(breadcrumb.textContent).toContain('2/3');
+    expect(breadcrumb.textContent).not.toContain('第 2 页');
   });
 
   it('shows compact precise reference under the style chain picker without a redundant section label and keeps vibe references hidden on V5', () => {

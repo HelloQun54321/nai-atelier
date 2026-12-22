@@ -30,8 +30,7 @@ import {
   WorkspaceToolbar,
 } from '../DesignSystem';
 import { SETTINGS_BTN_NEUTRAL, SETTINGS_BTN_PRIMARY } from '../SettingsUI';
-import { isDefaultComicPageTitle } from '../../services/comic/comicGeometry';
-import { AnchoredToolbarPopover, TOOLBAR_FIELD_CLASS } from '../ToolbarPopover';
+import { AnchoredToolbarPopover } from '../ToolbarPopover';
 import { ComicPageThumbVisual } from './ComicPageStrip';
 import { ComicCanvasAssistPopover } from './ComicSettingsPopover';
 
@@ -54,7 +53,6 @@ interface ComicToolbarProps {
   onOpenCreateBook?: () => void;
   onOpenBookSpec?: () => void;
   onSelectPage?: (bookId: string, pageId: string) => void;
-  onChangeTitle: (title: string) => void;
   onUndo: () => void;
   onRedo: () => void;
   onToggleInspector: () => void;
@@ -90,7 +88,6 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
   onOpenCreateBook,
   onOpenBookSpec,
   onSelectPage,
-  onChangeTitle,
   onUndo,
   onRedo,
   onToggleInspector,
@@ -156,11 +153,6 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
   }, [canvasAnchorRef, hasCenterSlot, pageStripOpen, inspectorOpen]);
 
   const pages = book?.pages || [];
-  const isDefaultTitle = isDefaultComicPageTitle(draft.title);
-  const breadcrumbTitle = isDefaultTitle
-    ? `第 ${pageIndex + 1} 页`
-    : (draft.title || t('未命名漫画页'));
-  const titleFieldValue = isDefaultTitle ? `第 ${pageIndex + 1} 页` : draft.title;
 
   return (
     <WorkspaceToolbar scrollable={false}>
@@ -186,17 +178,12 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
           aria-haspopup="dialog"
           aria-expanded={activePopover === 'breadcrumb'}
           onClick={() => togglePopover('breadcrumb')}
-          className="flex h-10 min-w-0 items-center gap-1.5 rounded-xl px-2.5 transition-colors hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:hover:bg-gray-800"
+          className="inline-flex h-9 min-w-0 items-center gap-2 rounded-xl px-2.5 transition-colors hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:hover:bg-gray-800"
         >
-          <BookOpen className="h-4 w-4 flex-none text-gray-400" aria-hidden="true" />
-          <span className="hidden max-w-36 truncate text-sm font-medium text-gray-500 dark:text-gray-400 sm:inline">
+          <span className="max-w-32 truncate text-sm font-semibold text-gray-900 dark:text-gray-100 sm:max-w-44">
             {bookTitle || t('速写单页集')}
           </span>
-          <span className="hidden flex-none text-gray-300 dark:text-gray-600 sm:inline" aria-hidden="true">/</span>
-          <span className="max-w-48 truncate text-sm font-bold text-gray-900 dark:text-gray-100">
-            {breadcrumbTitle}
-          </span>
-          <span className="flex-none text-micro tabular-nums text-gray-400">
+          <span className="flex-none rounded-md bg-gray-100 px-1.5 py-0.5 text-micro font-medium tabular-nums text-gray-500 dark:bg-gray-800 dark:text-gray-400">
             {pageIndex + 1}/{Math.max(1, pageTotal)}
           </span>
           <ChevronDown className="h-3.5 w-3.5 flex-none text-gray-400" aria-hidden="true" />
@@ -354,7 +341,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
 
       </div>
 
-      {/* 面包屑弹层：页标题 + 页面列表 + 打开书架 */}
+      {/* 页面与作品弹层：页面列表 + 打开书架 */}
       {activePopover === 'breadcrumb' && (
         <AnchoredToolbarPopover
           title={t('页面与作品')}
@@ -364,15 +351,6 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
           onClose={() => setActivePopover(null)}
         >
           <div className="space-y-3">
-            <input
-              type="text"
-              aria-label={t('漫画页标题')}
-              value={titleFieldValue}
-              onChange={event => onChangeTitle(event.target.value)}
-              placeholder={t('未命名漫画页')}
-              className={`${TOOLBAR_FIELD_CLASS} mt-0`}
-            />
-
             {book && pages.length > 0 && (
               <div className="flex gap-2 overflow-x-auto pb-1 md:grid md:max-h-64 md:grid-cols-3 md:overflow-y-auto">
                 {pages.map((page, index) => {
@@ -394,12 +372,9 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
                       >
                         <ComicPageThumbVisual page={page} />
                       </div>
-                      <div className="mt-1 flex items-center gap-1 px-0.5">
-                        <span className={`flex-none text-micro font-semibold tabular-nums ${isActive ? 'text-indigo-600 dark:text-indigo-300' : 'text-gray-400'}`}>
+                      <div className="mt-1 flex h-5 items-center px-0.5">
+                        <span className={`text-micro font-semibold tabular-nums ${isActive ? 'text-indigo-600 dark:text-indigo-300' : 'text-gray-400'}`}>
                           {pageNum}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate text-micro text-gray-500 dark:text-gray-400">
-                          {page.title || t('未命名漫画页')}
                         </span>
                       </div>
                     </button>

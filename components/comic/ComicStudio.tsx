@@ -5923,7 +5923,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           onOpenCreateBook={() => setBookSpecModal({ mode: 'create' })}
           onOpenBookSpec={() => setBookSpecModal({ mode: 'edit', bookId: activeBookId })}
           onSelectPage={handleSelectPage}
-          onChangeTitle={title => applyDraftChange(cur => ({ ...cur, title }), false)}
           onUndo={handleUndo}
           onRedo={handleRedo}
           onToggleInspector={() => setInspectorOpen(open => !open)}
