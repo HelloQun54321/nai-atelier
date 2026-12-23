@@ -3761,6 +3761,10 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                   onKeyDown={e => {
                     if (e.key === 'Escape') { e.preventDefault(); setInlineEdit(null); }
                     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); commitInlineEdit(); }
+                    // 先提交画布内联编辑内容，冒泡到工作台后由 Ctrl/Cmd+S 立即保存最新台词
+                    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.nativeEvent.isComposing && e.key.toLowerCase() === 's') {
+                      commitInlineEdit();
+                    }
                   }}
                   style={{
                     fontFamily: inlineEditTarget.fontFamily,

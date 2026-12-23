@@ -1,4 +1,7 @@
 ## 2026-12-23
+- v1.289.113 为漫画模式补齐顶栏可见保存按钮与 `Ctrl+S` / `Cmd+S` 立即保存当前页（`components/comic/ComicToolbar.tsx`、`ComicStudio.tsx`、`ComicCanvas.tsx`、`locales/messages.json`、`tests/components/ComicStudio.test.tsx`）：
+  - **顶栏保存按钮**：位于撤销/重做与导出之间，桌面显示「保存」文字、手机显示图标，点击立即落盘并依次反馈「保存中…」「已保存」（约 2 秒后恢复）；悬停标题与 `aria-keyshortcuts` 标明 `Ctrl+S`。
+  - **`Ctrl/Cmd+S` 全局保存**：拦截浏览器保存网页默认行为，输入框聚焦时同样生效；画布内联编辑台词/文字时先提交当前输入再保存最新内容；版本冲突时交由顶部冲突横幅处理，不静默覆盖。
 - v1.289.112 修复漫画左侧页条、顶栏页面弹层与书架的页面缩略图丢失气泡台词、文字、贴纸、叠框与 AI 叠加层的问题（`components/comic/ComicPageStrip.tsx`、`components/comic/ComicBookshelfModal.tsx`、`tests/components/ComicPageThumbVisual.test.tsx`）：
   - **整页缩略图完整复刻图层内容**：`ComicPageThumbVisual` 改为按真实 `layerStack` 顺序、显隐、不透明度与混合模式渲染分格（含旋转/图内缩放偏移/叠框 zIndex 排序与橙色描边）、手绘、图片层、矢量/自定义图片气泡与自动换行台词、独立文字和贴纸，不再在 AI 整页出图后退化为单张 `<img>`；同步补齐 AI 引导格（含叠框白外边、网点与速度线）、破格前景块、AI 气泡锚点及双区半成品图。
   - **页条/顶栏/书架统一复用**：书架 `PageThumbnail` 与顶栏「页面与作品」弹层共用同一整页缩略图，书架页卡保留已出图格数进度徽标。

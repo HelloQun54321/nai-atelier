@@ -1,8 +1,10 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import {
   BookOpen,
+  Check,
   ChevronDown,
   Download,
+  Save,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -56,6 +58,9 @@ interface ComicToolbarProps {
   onUndo: () => void;
   onRedo: () => void;
   onToggleInspector: () => void;
+  /** 手动保存当前页状态：idle=可保存，saving=保存中，saved=刚保存成功。 */
+  saveState?: 'idle' | 'saving' | 'saved';
+  onSaveNow?: () => void;
   onExport: () => void;
   onExportBookZip?: (book: ComicBook) => void;
   preferences?: ComicStudioPreferences;
@@ -91,6 +96,8 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
   onUndo,
   onRedo,
   onToggleInspector,
+  saveState = 'idle',
+  onSaveNow,
   onExport,
   onExportBookZip,
   preferences,
@@ -209,6 +216,24 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
           <Redo2 />
         </IconButton>
         <ToolbarDivider className="hidden sm:inline-block" />
+        {onSaveNow && (
+          <span className="inline-flex flex-none">
+            <ToolbarButton
+              tone="neutral"
+              aria-label={saveState === 'saving' ? t('保存中…') : saveState === 'saved' ? t('已保存') : t('保存当前页')}
+              aria-keyshortcuts="Control+S Meta+S"
+              title={`${t('保存当前页')} (Ctrl+S)`}
+              disabled={saveState === 'saving'}
+              onClick={onSaveNow}
+              className="px-2 sm:px-2.5"
+            >
+              {saveState === 'saving' ? <InlineSpinner /> : saveState === 'saved' ? <Check /> : <Save />}
+              <span className="hidden sm:inline">
+                {saveState === 'saving' ? t('保存中…') : saveState === 'saved' ? t('已保存') : t('保存')}
+              </span>
+            </ToolbarButton>
+          </span>
+        )}
         <span ref={exportBtnRef} className="inline-flex flex-none">
           <ToolbarButton
             tone="neutral"

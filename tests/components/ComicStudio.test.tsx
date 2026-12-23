@@ -2749,4 +2749,36 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(within(manager()).getByRole('button', { name: '关闭' }));
   });
 
+  it('顶栏保存按钮与 Ctrl/Cmd+S 立即保存当前页并反馈已保存状态', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    const saveSpy = vi.spyOn(comicBookshelfService, 'saveBook').mockImplementation(async book => ({
+      ok: true,
+      book: { ...book, revision: 1 },
+      syncedToServer: true,
+    }));
+    renderStudio();
+    const banner = screen.getByRole('banner');
+    const saveButton = within(banner).getByRole('button', { name: '保存当前页' });
+    expect(saveButton.getAttribute('aria-keyshortcuts')).toBe('Control+S Meta+S');
+    expect(saveSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(saveButton);
+    await waitFor(() => {
+      expect(saveSpy).toHaveBeenCalledTimes(1);
+      expect(within(banner).getByRole('button', { name: '已保存' })).toBeTruthy();
+    });
+
+    const shortcut = new KeyboardEvent('keydown', { key: 's', ctrlKey: true, cancelable: true, bubbles: true });
+    window.dispatchEvent(shortcut);
+    expect(shortcut.defaultPrevented).toBe(true);
+    await waitFor(() => expect(saveSpy.mock.calls.length).toBeGreaterThanOrEqual(2));
+
+    const textarea = document.querySelector('textarea');
+    expect(textarea).toBeTruthy();
+    const editableShortcut = new KeyboardEvent('keydown', { key: 's', ctrlKey: true, cancelable: true, bubbles: true });
+    textarea!.dispatchEvent(editableShortcut);
+    expect(editableShortcut.defaultPrevented).toBe(true);
+    await waitFor(() => expect(saveSpy.mock.calls.length).toBeGreaterThanOrEqual(3));
+  });
+
 });

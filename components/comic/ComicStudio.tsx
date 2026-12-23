@@ -466,6 +466,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const [zipProgressText, setZipProgressText] = useState('');
   const [bookConflict, setBookConflict] = useState<(ComicBookConflictInfo & { bookId: string }) | null>(null);
   const [resolvingConflict, setResolvingConflict] = useState(false);
+  const [savingNow, setSavingNow] = useState(false);
+  const [savedFlash, setSavedFlash] = useState(false);
+  const savingNowRef = useRef(false);
+  const savedFlashTimerRef = useRef<number | null>(null);
   const dirtyBeforeServerLoadRef = useRef(false);
   const hasUnsavedEditsRef = useRef(false);
   const syncedRevisionRef = useRef<number | undefined>((() => {
@@ -719,6 +723,46 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     if (res.error) notify(res.error, 'error');
     return res;
   }, [notify]);
+
+  const flashSaved = useCallback(() => {
+    setSavedFlash(true);
+    if (savedFlashTimerRef.current !== null) window.clearTimeout(savedFlashTimerRef.current);
+    savedFlashTimerRef.current = window.setTimeout(() => {
+      savedFlashTimerRef.current = null;
+      setSavedFlash(false);
+    }, 2200);
+  }, []);
+
+  useEffect(() => () => {
+    if (savedFlashTimerRef.current !== null) window.clearTimeout(savedFlashTimerRef.current);
+  }, []);
+
+  /** 手动立即保存当前页（顶栏保存按钮与 Ctrl/Cmd+S），冲突时交由顶部横幅处理。 */
+  const handleSaveNow = useCallback(async () => {
+    if (savingNowRef.current) return;
+    if (bookConflictRef.current?.bookId === activeBookIdRef.current) {
+      notify(t('版本冲突'), 'error');
+      return;
+    }
+    if (pendingSaveTimerRef.current !== null) {
+      window.clearTimeout(pendingSaveTimerRef.current);
+      pendingSaveTimerRef.current = null;
+    }
+    savingNowRef.current = true;
+    setSavingNow(true);
+    setSavedFlash(false);
+    try {
+      const res = await flushBookSave();
+      if (res && !res.conflict && !res.error) {
+        flashSaved();
+      }
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t('保存失败'), 'error');
+    } finally {
+      savingNowRef.current = false;
+      setSavingNow(false);
+    }
+  }, [flashSaved, flushBookSave, notify]);
 
   // 跨标签页 / 多窗口同机实时同步与冲突检测
   useEffect(() => {
@@ -2547,7 +2591,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }
   }, [applyDraftChange, draft.stickers, draft.texts, handleDuplicateBubble, handleDuplicateGuidePanel, handleDuplicatePanel, handleSelectWithTab, selection]);
 
-  // 键盘快捷键：Undo/Redo、Ctrl+J 复制、Ctrl+0 适应屏幕、Delete 删除、Esc 退出、Shift+R 叠框、核心工具单键快切
+  // 键盘快捷键：Ctrl+S 保存、Undo/Redo、Ctrl+J 复制、Ctrl+0 适应屏幕、Delete 删除、Esc 退出、Shift+R 叠框、核心工具单键快切
   useEffect(() => {
     const toolShortcutMap: Record<string, ComicTool> = {
       v: 'select',
@@ -2558,6 +2602,12 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       t: 'text',
     };
     const onKeyDown = (event: KeyboardEvent) => {
+      // Ctrl/Cmd+S 在输入框聚焦时同样立即保存当前页，并拦截浏览器保存网页的默认行为
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.isComposing && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        void handleSaveNow();
+        return;
+      }
       const target = event.target as HTMLElement | null;
       const isEditingText = Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable));
       if (isEditingText) return;
@@ -2617,7 +2667,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [fitCanvasToViewport, handleDeleteSelection, handleDuplicateSelection, handleRedo, handleUndo, selection]);
+  }, [fitCanvasToViewport, handleDeleteSelection, handleDuplicateSelection, handleRedo, handleSaveNow, handleUndo, selection]);
 
   // 支持在漫画工作台直接 Ctrl+V 粘贴剪贴板图片（保留透明 PNG 通道）
   useEffect(() => {
@@ -6205,6 +6255,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           onUndo={handleUndo}
           onRedo={handleRedo}
           onToggleInspector={() => setInspectorOpen(open => !open)}
+          saveState={savingNow ? 'saving' : savedFlash ? 'saved' : 'idle'}
+          onSaveNow={() => void handleSaveNow()}
           onExport={() => void handleExport()}
           onExportBookZip={book => void handleExportBookZip(book)}
           preferences={comicPrefs}
