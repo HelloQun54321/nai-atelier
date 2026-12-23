@@ -1,4 +1,8 @@
 ## 2026-12-23
+- v1.289.117 统一漫画操作台三页底部固定生成栏（`components/comic/ComicInspector.tsx`、`ComicInspectorShared.tsx`、`ComicInspectorStyleTab.tsx`、`ComicInspectorManualPanelTab.tsx`、`ComicInspectorAiPageTab.tsx`、`ComicStudio.tsx`）：
+  - **三页共用同一底栏**：设定、分镜、后期页共用固定两行底栏；设定页不再只有“下一步：分镜”引导按钮，三页均可按当前创作模式直接生成（后期页已有成图时显示“重新生成…”）。
+  - **紧凑信息行**：状态摘要（逐格 / AI 整页 · 模型 · 黑白/全彩）与小字引导（下一步：分镜 / 下一步：后期 / 回到分镜）同行；警告直接替换摘要，不再额外占行，切页高度稳定。
+  - **按钮与费用**：逐格多格时保留紧凑的“生成剩余 N 格 / 全部重新生成”次按钮；选中定位点时当前格费用与格号保持一致。
 - v1.289.116 修复风格串工作台同步、共享收藏刷新、提示词库编辑与旧多人组合展示的回归（`App.tsx`、`components/ChainEditor.tsx`、`ChainList.tsx`、`PromptLibraryBrowser.tsx`、`PromptCombinationComposerDialog.tsx`、`tests/components/ChainEditor.workspace.test.tsx`、`tests/components/TagLibraries.test.tsx`、`tests/components/PromptLibraryBrowser.test.tsx`、`tests/integration/App.externalChain.test.tsx` 等）：
   - **风格串工作台同步**：缺省 `labActive` 不再被误判为后台标签而吞掉 props 更新；外部底图导入沿用当前编辑模式的提示词与参数，不再借用目标模式旧草稿；保存完成后不再被同一份旧 props 回滚本地草稿。
   - **语言与共享收藏刷新**：风格串卡片随语言切换刷新；共享收藏已加载时，同窗口收藏变更只同步内存快照，不再强制重读整库覆盖刚保存的收藏。

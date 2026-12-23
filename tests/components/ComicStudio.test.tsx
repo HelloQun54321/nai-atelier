@@ -331,6 +331,8 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByRole('button', { name: /^正面词/ }).getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByRole('button', { name: /^负面词/ }).getAttribute('aria-expanded')).toBe('false');
     expect(within(screen.getByRole('group', { name: '创作模式' })).getByRole('button', { name: '逐格' }).getAttribute('aria-pressed')).toBe('true');
+    expect((screen.getByRole('button', { name: /生成第 1 格/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('请先填写全页画风或本格画面描述')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /下一步：分镜/ }));
     expect(screen.getByRole('tab', { name: /^分镜/ }).getAttribute('aria-selected')).toBe('true');
     expect(screen.queryByRole('button', { name: '生成与模式设置' })).toBeNull();
@@ -1679,6 +1681,8 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     // V5 档位直切 Medium 后步数锁定 14 的因果就近可见（高级参数摘要与底部状态回显同步）
     fireEvent.click(screen.getByRole('button', { name: /Medium \(14步\)/ }));
     fireEvent.click(screen.getByRole('button', { name: '黑白网点漫' }));
+    // 先填写全页画风，让底栏信息行的警告让位给状态回显。
+    fireEvent.change(screen.getByRole('combobox', { name: '全页公共画风提示词' }), { target: { value: 'artist:example, clean manga' } });
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
     const statusEcho = screen.getByRole('button', { name: '逐格 · V5 Medium · 黑白' });
     expect(statusEcho).toBeTruthy();
@@ -1723,6 +1727,8 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByRole('tab', { name: /^分镜/ }).getAttribute('aria-selected')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: '下一步：后期' }));
     expect(screen.getByRole('tab', { name: /^后期/ }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('button', { name: /重新生成整页/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /回到分镜/ })).toBeTruthy();
     const detectButton = screen.getByRole('button', { name: '识别空白气泡' }) as HTMLButtonElement;
     expect(detectButton.disabled).toBe(false);
 

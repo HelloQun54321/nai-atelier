@@ -2888,7 +2888,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   // 估算当前活跃分镜格费用与 AI 整页总费用（用于底部生成栏展示）
   const selectedPanelForCost = (selection?.kind === 'panel'
     ? draft.panels.find(p => p.id === selection.id)
-    : undefined) || draft.panels[0];
+    : selection?.kind === 'panel-anchor'
+      ? draft.panels.find(p => p.id === selection.panelId)
+      : undefined) || draft.panels[0];
   const estimatedCost = useMemo(() => {
     if (!selectedPanelForCost) return 0;
     const compiled = buildComicPanelGenerationInput(draft, selectedPanelForCost, { assetLookup });

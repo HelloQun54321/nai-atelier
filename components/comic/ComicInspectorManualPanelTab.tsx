@@ -15,16 +15,13 @@ import {
   RotateCcw,
   Trash2,
   Upload,
-  WandSparkles,
 } from 'lucide-react';
 import type { PromptChain } from '../../types';
 import { t } from '../../services/i18n';
-import { formatGenerationCostLabel } from '../../services/anlasBudget';
 import { searchCharacterDictionary, type CharacterDictionaryEntry } from '../../services/tagDictionary';
 import {
   clampAnchorCoord,
   getPanelBoundingBox,
-  getPanelTargetResolution,
 } from '../../services/comic/comicGeometry';
 import type { ComicCustomAsset } from '../../services/comic/comicAssets';
 import {
@@ -52,10 +49,7 @@ import {
   AnchorCharacterPicker,
   AnchorLegend,
   BubbleAnchorEditor,
-  comicStatusSummaryLabel,
   COMIC_FIELD_LABEL_CLASS,
-  ComicGenerateBar,
-  type ComicInspectorTab,
   ComicInspectorSection,
   ComicMiniIconButton,
   ComicPromptField,
@@ -69,15 +63,9 @@ interface ComicInspectorManualPanelTabProps {
   selection?: ComicSelection;
   allCharacterChains: PromptChain[];
   customAssets?: ComicCustomAsset[];
-  generatingPanelId: string | null;
-  batchGeneratingManual: boolean;
-  batchProgressText: string;
-  generationStageText: string;
-  estimatedCost: number;
   promptTidyOption?: PromptTidyOptions;
   copyPrompt: (value: string, label: string) => void;
   onSelect: (selection: ComicSelection) => void;
-  onSelectTab: (tab: ComicInspectorTab) => void;
   onQuickAddPanel: () => void;
   onUpdatePanel: (panelId: string, updater: (panel: ComicPanel) => ComicPanel, commit?: boolean) => void;
   onDeletePanel: (panelId: string) => void;
@@ -86,9 +74,6 @@ interface ComicInspectorManualPanelTabProps {
   onOpenHistoryPicker: () => void;
   onTogglePanelOverlay?: (panelId: string) => void;
   onTogglePanelBorderless?: (panelId: string) => void;
-  onGeneratePanel: (panelId: string) => void;
-  onGenerateAllPanels: () => void;
-  onCancelGeneration: () => void;
   onConvertSingleAnchorBubbleToVector: (target: { kind: 'ai-anchor'; anchorId: string } | { kind: 'panel-anchor'; panelId: string; anchorId: string }) => void;
 }
 
@@ -101,15 +86,9 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   selection,
   allCharacterChains,
   customAssets = [],
-  generatingPanelId,
-  batchGeneratingManual,
-  batchProgressText,
-  generationStageText,
-  estimatedCost,
   promptTidyOption,
   copyPrompt,
   onSelect,
-  onSelectTab,
   onQuickAddPanel,
   onUpdatePanel,
   onDeletePanel,
@@ -118,9 +97,6 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   onOpenHistoryPicker,
   onTogglePanelOverlay,
   onTogglePanelBorderless,
-  onGeneratePanel,
-  onGenerateAllPanels,
-  onCancelGeneration,
   onConvertSingleAnchorBubbleToVector,
 }) => {
   const personalLibrary = usePromptLibrary();
@@ -246,22 +222,11 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
     );
   }
 
-  const activePanelIndex = Math.max(0, draft.panels.findIndex(p => p.id === activePanel.id));
-  const resolution = getPanelTargetResolution(activePanel, draft.width, draft.height);
   const bounds = getPanelBoundingBox(activePanel.points, draft.width, draft.height);
   const panelRatio = Math.max(0.35, Math.min(2.8, bounds.width / Math.max(1, bounds.height)));
   const guard = evaluateAnchorGuard(activePanel.anchors);
-  const isGeneratingThis = generatingPanelId === activePanel.id;
-  const anyGenerating = Boolean(generatingPanelId);
   const selectedAnchor = activePanel.anchors.find(a => a.id === selectedAnchorId) || activePanel.anchors[0];
-  const emptyCount = draft.panels.filter(p => !p.image?.url).length;
   const canUndoClear = Boolean(clearedPromptBackup && clearedPromptBackup.panelId === activePanel.id);
-  const hasGeneratedImage = draft.panels.some(p => Boolean(p.image?.url));
-  const canGenerateActive = Boolean(draft.globalBasePrompt.trim() || activePanel.prompt.trim() || activePanel.anchors.length > 0);
-  const canGenerateBatch = Boolean(
-    draft.globalBasePrompt.trim()
-    || draft.panels.some(p => p.prompt.trim() || p.anchors.length > 0),
-  );
 
   const moveAnchorFromPointer = (event: React.PointerEvent<HTMLDivElement>, anchorId: string) => {
     const rect = anchorStageRef.current?.getBoundingClientRect();
@@ -684,29 +649,6 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
           )}
         </ComicInspectorSection>
       </div>
-
-      {/* 底部固定生成栏（规格 §1.6） */}
-      <ComicGenerateBar
-        primaryLabel={t('生成第 {0} 格', [activePanelIndex + 1])}
-        primaryIcon={<WandSparkles className="h-4 w-4 flex-none" aria-hidden="true" />}
-        cost={estimatedCost}
-        costLabel={formatGenerationCostLabel(estimatedCost, draft.v5Model)}
-        generating={isGeneratingThis || batchGeneratingManual}
-        progressText={batchProgressText || generationStageText || t('生成中…')}
-        disabled={anyGenerating || guard.level === 'hard-exceeded' || !canGenerateActive}
-        onPrimary={() => onGeneratePanel(activePanel.id)}
-        onStop={onCancelGeneration}
-        statusSummary={comicStatusSummaryLabel(draft)}
-        onClickStatusSummary={() => onSelectTab('style')}
-        warningText={!canGenerateActive ? t('请先填写全页画风或本格画面描述') : estimatedCost > 0 ? t('{0}×{1} 超出免费规格', [resolution.width, resolution.height]) : undefined}
-        secondary={draft.panels.length > 1 ? {
-          label: emptyCount > 0 ? t('生成剩余 {0} 格', [emptyCount]) : t('全部重新生成'),
-          title: emptyCount > 0 ? t('依次生成剩余 {0} 格', [emptyCount]) : t('依次重新生成全部 {0} 格', [draft.panels.length]),
-          disabled: anyGenerating || !canGenerateBatch,
-          onClick: onGenerateAllPanels,
-        } : undefined}
-        nextAction={hasGeneratedImage ? { label: t('下一步：后期'), onClick: () => onSelectTab('layers') } : undefined}
-      />
 
       {/* 当前格 ⋮ 菜单 */}
       {panelMenuOpen && (

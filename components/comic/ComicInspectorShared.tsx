@@ -263,17 +263,17 @@ export interface ComicGenerateBarProps {
   stopLabel?: string;
   /** 停止回调 */
   onStop?: () => void;
-  /** 仅在扣费或超出免费规格时显示的警告行文字 */
+  /** 扣费/不可生成/超出免费规格提示；显示在信息行左侧，替代状态摘要且不另起一行 */
   warningText?: string;
   /** 极轻的只读状态回显（如 `逐格 · V5 High · 全彩`），点击跳回设定设置 */
   statusSummary?: string;
   onClickStatusSummary?: () => void;
-  /** 有可继续后期加工的成图时显示的下一步入口 */
-  nextAction?: { label: string; onClick: () => void };
+  /** 当前页的轻量引导（下一步 / 回到分镜），只是小字入口，不占主按钮位 */
+  guideAction?: { label: string; onClick: () => void };
   className?: string;
 }
 
-/** 漫画检查器底部固定生成栏（规格 §1.6）。 */
+/** 漫画检查器底部固定生成栏：固定两行（状态/引导 + 生成操作），三页共用不跳动。 */
 export const ComicGenerateBar: React.FC<ComicGenerateBarProps> = ({
   primaryLabel,
   primaryIcon,
@@ -290,50 +290,49 @@ export const ComicGenerateBar: React.FC<ComicGenerateBarProps> = ({
   warningText,
   statusSummary,
   onClickStatusSummary,
-  nextAction,
+  guideAction,
   className = '',
 }) => {
   const showCost = !generating && cost !== undefined && cost > 0;
   const showStop = Boolean((stopping ?? generating) && onStop);
   return (
-    <div className={`flex-none border-t border-gray-200/70 bg-white px-4 py-3 dark:border-gray-800/70 dark:bg-gray-900 ${className}`}>
-      {warningText && (
-        <p className="mb-2 text-meta text-amber-600 dark:text-amber-400">{warningText}</p>
-      )}
-      {(statusSummary || nextAction) && (
-        <div className="mb-2 flex items-center justify-between gap-2">
-          {statusSummary ? (
-            onClickStatusSummary ? (
-              <button
-                type="button"
-                onClick={onClickStatusSummary}
-                className="-ml-1 inline-flex min-w-0 items-center gap-0.5 rounded px-1 py-0.5 text-micro tabular-nums text-gray-400 underline decoration-dotted underline-offset-2 transition-colors hover:text-indigo-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-gray-500 dark:hover:text-indigo-400"
-              >
-                <span className="truncate">{statusSummary}</span>
-                <ChevronRight className="h-3 w-3 flex-none" aria-hidden="true" />
-              </button>
-            ) : (
-              <p className="truncate text-micro tabular-nums text-gray-400 dark:text-gray-500">{statusSummary}</p>
-            )
-          ) : <span />}
-          {nextAction && (
+    <div className={`flex-none border-t border-gray-200/70 bg-white px-3 py-2.5 dark:border-gray-800/70 dark:bg-gray-900 ${className}`}>
+      <div className="mb-2 flex min-h-5 items-center justify-between gap-2">
+        {warningText ? (
+          <p className="min-w-0 flex-1 truncate text-micro font-medium text-amber-600 dark:text-amber-400" title={warningText}>{warningText}</p>
+        ) : statusSummary ? (
+          onClickStatusSummary ? (
             <button
               type="button"
-              onClick={nextAction.onClick}
-              className="inline-flex flex-none items-center gap-0.5 rounded px-1 py-0.5 text-micro font-semibold text-indigo-600 transition-colors hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-indigo-300 dark:hover:text-indigo-200"
+              onClick={onClickStatusSummary}
+              className="-ml-1 inline-flex min-w-0 flex-1 items-center gap-0.5 rounded px-1 py-0.5 text-micro tabular-nums text-gray-400 underline decoration-dotted underline-offset-2 transition-colors hover:text-indigo-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-gray-500 dark:hover:text-indigo-400"
             >
-              <span>{nextAction.label}</span>
-              <ChevronRight className="h-3 w-3" aria-hidden="true" />
+              <span className="truncate">{statusSummary}</span>
+              <ChevronRight className="h-3 w-3 flex-none" aria-hidden="true" />
             </button>
-          )}
-        </div>
-      )}
-      <div className="flex gap-2">
+          ) : (
+            <p className="min-w-0 flex-1 truncate text-micro tabular-nums text-gray-400 dark:text-gray-500">{statusSummary}</p>
+          )
+        ) : (
+          <span className="min-w-0 flex-1" />
+        )}
+        {guideAction && (
+          <button
+            type="button"
+            onClick={guideAction.onClick}
+            className="inline-flex flex-none items-center gap-0.5 whitespace-nowrap rounded px-1 py-0.5 text-micro font-medium text-indigo-600 transition-colors hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-indigo-300 dark:hover:text-indigo-200"
+          >
+            <span>{guideAction.label}</span>
+            <ChevronRight className="h-3 w-3 flex-none" aria-hidden="true" />
+          </button>
+        )}
+      </div>
+      <div className="flex items-stretch gap-2">
         {generating ? (
           <button
             type="button"
             disabled
-            className="generation-action-button generation-action-button--workbench generation-action-button--loading flex min-h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl px-3 text-sm font-semibold"
+            className="generation-action-button generation-action-button--workbench generation-action-button--loading flex h-11 min-h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl px-3 text-sm font-semibold"
           >
             <InlineSpinner className="flex-none !text-current" />
             <span className="truncate">{progressText || t('生成中…')}</span>
@@ -343,7 +342,7 @@ export const ComicGenerateBar: React.FC<ComicGenerateBarProps> = ({
             type="button"
             disabled={disabled}
             onClick={onPrimary}
-            className="generation-action-button generation-action-button--workbench flex min-h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-semibold"
+            className="generation-action-button generation-action-button--workbench flex h-11 min-h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-semibold"
           >
             {primaryIcon}
             <span className="truncate">{primaryLabel}</span>
@@ -360,7 +359,7 @@ export const ComicGenerateBar: React.FC<ComicGenerateBarProps> = ({
             data-appearance="control"
             data-tone="danger"
             onClick={onStop}
-            className={`${TOOLBAR_CONTROL_CLASS} h-11! min-h-11! border-red-200 bg-red-50/70 px-3 text-red-600 hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300 dark:hover:bg-red-950/50`}
+            className={`${TOOLBAR_CONTROL_CLASS} h-11! min-h-11! shrink-0 whitespace-nowrap border-red-200 bg-red-50/70 px-3 text-red-600 hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300 dark:hover:bg-red-950/50`}
           >
             {stopLabel || t('停止')}
           </button>
@@ -372,7 +371,7 @@ export const ComicGenerateBar: React.FC<ComicGenerateBarProps> = ({
             disabled={secondary.disabled}
             title={secondary.title}
             onClick={secondary.onClick}
-            className={`${TOOLBAR_CONTROL_CLASS} h-11! min-h-11! border-gray-200 bg-white px-3 text-gray-700 hover:border-gray-300 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:border-gray-600 dark:hover:bg-gray-700`}
+            className={`${TOOLBAR_CONTROL_CLASS} h-11! min-h-11! shrink-0 whitespace-nowrap border-gray-200 bg-white px-3 text-gray-700 hover:border-gray-300 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:border-gray-600 dark:hover:bg-gray-700`}
           >
             {secondary.icon}
             <span>{secondary.label}</span>

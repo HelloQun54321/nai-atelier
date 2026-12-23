@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus } from 'lucide-react';
+import { Plus, Sparkles, WandSparkles } from 'lucide-react';
 import type { LocalGenItem, PromptChain } from '../../types';
 import { t, useLanguage } from '../../services/i18n';
 import type { ComicStoryboardAiConfig } from '../../services/promptAgent';
@@ -29,7 +29,15 @@ import {
   inspectStyleCharacterTags,
   type StyleCharacterHit,
 } from '../../services/comic/comicStyleGuard';
-import { ComicMiniIconButton, type ComicInspectorTab } from './ComicInspectorShared';
+import { formatGenerationCostLabel } from '../../services/anlasBudget';
+import { getPanelTargetResolution } from '../../services/comic/comicGeometry';
+import { evaluateAnchorGuard } from '../../services/comic/comicPromptBuilder';
+import {
+  comicStatusSummaryLabel,
+  ComicGenerateBar,
+  ComicMiniIconButton,
+  type ComicInspectorTab,
+} from './ComicInspectorShared';
 import { ComicInspectorStyleTab } from './ComicInspectorStyleTab';
 import { ComicInspectorAiPageTab } from './ComicInspectorAiPageTab';
 import { ComicInspectorManualPanelTab } from './ComicInspectorManualPanelTab';
@@ -326,6 +334,78 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
 
   const overlayCount = draft.bubbles.length + draft.texts.length + draft.stickers.length + (draft.imageLayers?.length ?? 0);
 
+  const isManualMode = draft.creationMode === 'manual';
+  const activePanelIndex = activePanel ? Math.max(0, draft.panels.findIndex(panel => panel.id === activePanel.id)) : 0;
+  const activePanelResolution = activePanel ? getPanelTargetResolution(activePanel, draft.width, draft.height) : undefined;
+  const activePanelGuard = activePanel ? evaluateAnchorGuard(activePanel.anchors) : undefined;
+  const emptyPanelCount = draft.panels.filter(panel => !panel.image?.url).length;
+  const hasGeneratedPanelImage = draft.panels.some(panel => Boolean(panel.image?.url));
+  const hasGeneratedAiImage = Boolean(draft.aiPage.generatedPageImage?.url);
+  const hasGeneratedImage = isManualMode ? hasGeneratedPanelImage : hasGeneratedAiImage;
+  const canGenerateManualActive = Boolean(
+    activePanel && (draft.globalBasePrompt.trim() || activePanel.prompt.trim() || activePanel.anchors.length > 0),
+  );
+  const canGenerateManualBatch = Boolean(
+    draft.globalBasePrompt.trim()
+    || draft.panels.some(panel => panel.prompt.trim() || panel.anchors.length > 0),
+  );
+  const canGenerateAi = Boolean(draft.globalBasePrompt.trim() || draft.aiPage.anchors.some(anchor => anchor.enabled));
+  const aiZoneWarningText = aiZonePlan.zones.length > 1
+    ? `${t('自动分半页生成')}：2 × ${t('免费档')}`
+    : aiEstimatedCost > 0 && aiZonePlan.zones[0]
+      ? `${aiZonePlan.zones[0].resolution.width}×${aiZonePlan.zones[0].resolution.height} ${t('超出免费规格')}`
+      : undefined;
+  const panelNumber = activePanelIndex + 1;
+  const primaryLabel = isManualMode
+    ? activeTab === 'layers' && activePanel?.image?.url
+      ? t('重新生成第 {0} 格', [panelNumber])
+      : t('生成第 {0} 格', [panelNumber])
+    : activeTab === 'layers' && hasGeneratedAiImage
+      ? t('重新生成整页')
+      : t('生成整页');
+  const generating = isManualMode
+    ? Boolean(generatingPanelId && activePanel && generatingPanelId === activePanel.id) || batchGeneratingManual
+    : generatingAiPage;
+  const generateDisabled = isManualMode
+    ? Boolean(generatingPanelId) || activePanelGuard?.level === 'hard-exceeded' || !canGenerateManualActive || !activePanel
+    : Boolean(generatingPanelId) || generatingAiPage || aiZonePlan.overallLevel === 'hard-exceeded' || !canGenerateAi;
+  const generateProgressText = isManualMode
+    ? batchProgressText || generationStageText || t('生成中…')
+    : aiGenerationStageText || generationStageText || t('整页生成中…');
+  const generateWarningText = isManualMode
+    ? !activePanel
+      ? t('请先新建分镜格')
+      : !canGenerateManualActive
+        ? t('请先填写全页画风或本格画面描述')
+        : estimatedCost > 0 && activePanelResolution
+          ? t('{0}×{1} 超出免费规格', [activePanelResolution.width, activePanelResolution.height])
+          : undefined
+    : !canGenerateAi
+      ? t('请先填写全页画风或编排定位点')
+      : aiZoneWarningText;
+  const generateSecondary = isManualMode && draft.panels.length > 1
+    ? {
+        label: emptyPanelCount > 0 ? t('生成剩余 {0} 格', [emptyPanelCount]) : t('全部重新生成'),
+        title: emptyPanelCount > 0 ? t('依次生成剩余 {0} 格', [emptyPanelCount]) : t('依次重新生成全部 {0} 格', [draft.panels.length]),
+        disabled: Boolean(generatingPanelId) || !canGenerateManualBatch,
+        onClick: onGenerateAllPanels,
+      }
+    : undefined;
+  const guideAction = activeTab === 'style'
+    ? { label: t('下一步：分镜'), onClick: () => onSelectTab('panel') }
+    : activeTab === 'panel'
+      ? hasGeneratedImage
+        ? { label: t('下一步：后期'), onClick: () => onSelectTab('layers') }
+        : undefined
+      : { label: t('回到分镜'), onClick: () => onSelectTab('panel') };
+  const handlePrimaryGenerate = () => {
+    if (isManualMode) {
+      if (activePanel) onGeneratePanel(activePanel.id);
+    } else {
+      onGenerateAiPage();
+    }
+  };
+
   return (
     <aside className="appearance-panel flex h-full w-full flex-col border-l border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900">
       {/* 顶部步骤栏（规格 §1.2：画风 / 分镜 / 嵌字） */}
@@ -389,7 +469,6 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             notify={notify}
             onApplyStyleChain={onApplyStyleChain}
             onUpdateDraft={onUpdateDraft}
-            onSelectTab={onSelectTab}
             onChangeMode={onChangeMode}
             positiveWarningTags={positiveWarningTags}
             positiveWarningCount={positiveWarningCount}
@@ -421,11 +500,8 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             detectingBubbles={detectingBubbles}
             inpaintingAiPage={inpaintingAiPage}
             aiGenerationStageText={aiGenerationStageText}
-            generationStageText={generationStageText}
-            aiEstimatedCost={aiEstimatedCost}
             copyPrompt={copyPrompt}
             onSelect={onSelect}
-            onSelectTab={onSelectTab}
             onUpdateDraft={onUpdateDraft}
             onUpdateAiPage={onUpdateAiPage}
             onTogglePreserveGuideLayout={onTogglePreserveGuideLayout}
@@ -445,10 +521,8 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             onCloseInpaint={onCloseInpaint}
             onUpdateInpaintDraft={onUpdateInpaintDraft}
             onRunInpaint={onRunInpaint}
-            onGenerateAiPage={onGenerateAiPage}
             onGenerateAiZone={onGenerateAiZone}
             onRestitchAiZones={onRestitchAiZones}
-            onCancelGeneration={onCancelGeneration}
             onConvertSingleAnchorBubbleToVector={onConvertSingleAnchorBubbleToVector}
           />
         )}
@@ -460,15 +534,9 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             selection={selection}
             allCharacterChains={allCharacterChains}
             customAssets={customAssets}
-            generatingPanelId={generatingPanelId}
-            batchGeneratingManual={batchGeneratingManual}
-            batchProgressText={batchProgressText}
-            generationStageText={generationStageText}
-            estimatedCost={estimatedCost}
             promptTidyOption={promptTidyOption}
             copyPrompt={copyPrompt}
             onSelect={onSelect}
-            onSelectTab={onSelectTab}
             onQuickAddPanel={onQuickAddPanel}
             onUpdatePanel={onUpdatePanel}
             onDeletePanel={onDeletePanel}
@@ -477,9 +545,6 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             onOpenHistoryPicker={() => setHistoryPickerOpen(true)}
             onTogglePanelOverlay={onTogglePanelOverlay}
             onTogglePanelBorderless={onTogglePanelBorderless}
-            onGeneratePanel={onGeneratePanel}
-            onGenerateAllPanels={onGenerateAllPanels}
-            onCancelGeneration={onCancelGeneration}
             onConvertSingleAnchorBubbleToVector={onConvertSingleAnchorBubbleToVector}
           />
         )}
@@ -531,6 +596,27 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
           />
         )}
       </div>
+
+      <ComicGenerateBar
+        primaryLabel={primaryLabel}
+        primaryIcon={isManualMode
+          ? <WandSparkles className="h-4 w-4 flex-none" aria-hidden="true" />
+          : <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />}
+        cost={isManualMode ? estimatedCost : aiEstimatedCost}
+        costLabel={isManualMode
+          ? formatGenerationCostLabel(estimatedCost, draft.v5Model)
+          : aiEstimatedCost > 0 ? formatGenerationCostLabel(aiEstimatedCost, draft.v5Model) : undefined}
+        generating={generating}
+        progressText={generateProgressText}
+        disabled={generateDisabled}
+        onPrimary={handlePrimaryGenerate}
+        onStop={onCancelGeneration}
+        statusSummary={comicStatusSummaryLabel(draft)}
+        onClickStatusSummary={() => onSelectTab('style')}
+        warningText={generateWarningText}
+        secondary={generateSecondary}
+        guideAction={guideAction}
+      />
 
       <HistoryImagePicker
         open={historyPickerOpen}

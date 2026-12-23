@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
-import { AlertTriangle, ArrowRight } from 'lucide-react';
-import { SegmentedControl, ToolbarButton } from '../DesignSystem';
+import { AlertTriangle } from 'lucide-react';
+import { SegmentedControl } from '../DesignSystem';
 import {
   SETTINGS_INPUT_CLASS,
   SettingsSelect,
@@ -25,7 +25,6 @@ import {
   ComicInspectorSection,
   ComicPromptField,
   type ComicPageGutterTheme,
-  type ComicInspectorTab,
   GutterStylePreviewIcon,
   isComicFlashbackPage,
   NEGATIVE_LIBRARY_FIELD,
@@ -41,7 +40,6 @@ interface ComicInspectorStyleTabProps {
   notify?: (message: string, type?: 'success' | 'error') => void;
   onApplyStyleChain: (chain: PromptChain) => void;
   onUpdateDraft: (updater: (current: ComicPageDraft) => ComicPageDraft, commit?: boolean) => void;
-  onSelectTab: (tab: ComicInspectorTab) => void;
   onChangeMode?: (mode: ComicCreationMode) => void;
   /** 正面词防呆标红（角色/主体词 → 提示文案）。 */
   positiveWarningTags: ReadonlyMap<string, string>;
@@ -64,7 +62,6 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
   notify,
   onApplyStyleChain,
   onUpdateDraft,
-  onSelectTab,
   onChangeMode,
   positiveWarningTags,
   positiveWarningCount,
@@ -538,17 +535,6 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
             </div>
           </div>
         </ComicInspectorSection>
-      </div>
-
-      <div className="flex-none border-t border-gray-200/70 bg-white px-4 py-3 dark:border-gray-800/70 dark:bg-gray-900">
-        <ToolbarButton
-          tone="primary"
-          onClick={() => onSelectTab('panel')}
-          className="h-11 w-full"
-        >
-          <span>{t('下一步：分镜')}</span>
-          <ArrowRight aria-hidden="true" />
-        </ToolbarButton>
       </div>
     </>
   );

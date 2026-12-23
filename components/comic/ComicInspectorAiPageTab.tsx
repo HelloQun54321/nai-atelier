@@ -20,7 +20,6 @@ import type { PromptChain } from '../../types';
 import { t } from '../../services/i18n';
 import { useAlertDialogEffect, useConfirmDialog } from '../ConfirmDialog';
 import { displayModelName, type ComicStoryboardAiConfig } from '../../services/promptAgent';
-import { formatGenerationCostLabel } from '../../services/anlasBudget';
 import { searchCharacterDictionary, type CharacterDictionaryEntry } from '../../services/tagDictionary';
 import { clampAnchorCoord } from '../../services/comic/comicGeometry';
 import { encodeDanbooruCastId, parseDanbooruCastId } from '../../services/comic/comicPromptBuilder';
@@ -51,10 +50,7 @@ import {
   AnchorLegend,
   BubbleAnchorEditor,
   ChainThumb,
-  comicStatusSummaryLabel,
   COMIC_FIELD_LABEL_CLASS,
-  ComicGenerateBar,
-  type ComicInspectorTab,
   ComicInspectorSection,
   ComicMiniIconButton,
   ComicPromptField,
@@ -81,11 +77,8 @@ interface ComicInspectorAiPageTabProps {
   detectingBubbles: boolean;
   inpaintingAiPage: boolean;
   aiGenerationStageText: string;
-  generationStageText: string;
-  aiEstimatedCost: number;
   copyPrompt: (value: string, label: string) => void;
   onSelect: (selection: ComicSelection) => void;
-  onSelectTab: (tab: ComicInspectorTab) => void;
   onUpdateDraft: (updater: (current: ComicPageDraft) => ComicPageDraft, commit?: boolean) => void;
   onUpdateAiPage: (updater: (aiPage: ComicAiPagePlan) => ComicAiPagePlan, commit?: boolean) => void;
   onTogglePreserveGuideLayout: (preserve: boolean) => void;
@@ -105,10 +98,8 @@ interface ComicInspectorAiPageTabProps {
   onCloseInpaint: () => void;
   onUpdateInpaintDraft: (updater: (current: ComicInpaintDraft) => ComicInpaintDraft) => void;
   onRunInpaint: () => void;
-  onGenerateAiPage: () => void;
   onGenerateAiZone: (zoneIndex: 0 | 1) => void;
   onRestitchAiZones: () => void;
-  onCancelGeneration: () => void;
   onConvertSingleAnchorBubbleToVector: (target: { kind: 'ai-anchor'; anchorId: string } | { kind: 'panel-anchor'; panelId: string; anchorId: string }) => void;
 }
 
@@ -131,11 +122,8 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
   detectingBubbles,
   inpaintingAiPage,
   aiGenerationStageText,
-  generationStageText,
-  aiEstimatedCost,
   copyPrompt,
   onSelect,
-  onSelectTab,
   onUpdateDraft,
   onUpdateAiPage,
   onTogglePreserveGuideLayout,
@@ -155,10 +143,8 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
   onCloseInpaint,
   onUpdateInpaintDraft,
   onRunInpaint,
-  onGenerateAiPage,
   onGenerateAiZone,
   onRestitchAiZones,
-  onCancelGeneration,
   onConvertSingleAnchorBubbleToVector,
 }) => {
   const [castPickerOpen, setCastPickerOpen] = useState(false);
@@ -287,14 +273,6 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
   const zoneNames: [string, string] = aiZonePlan.effectiveSplit === 'dual-horizontal'
     ? [t('左半页'), t('右半页')]
     : [t('上半页'), t('下半页')];
-  const canGenerate = Boolean(draft.globalBasePrompt.trim() || aiPage.anchors.some(a => a.enabled));
-  const hasGeneratedImage = Boolean(aiPage.generatedPageImage?.url);
-  const zoneWarningText = aiZonePlan.zones.length > 1
-    ? `${t('自动分半页生成')}：2 × ${t('免费档')}`
-    : aiEstimatedCost > 0 && aiZonePlan.zones[0]
-      ? `${aiZonePlan.zones[0].resolution.width}×${aiZonePlan.zones[0].resolution.height} ${t('超出免费规格')}`
-      : undefined;
-  const warningText = !canGenerate ? t('请先填写全页画风或编排定位点') : zoneWarningText;
   useAlertDialogEffect(
     aiZonePlan.overallLevel === 'hard-exceeded' ? t('单个半页的定位点超过 24 个，请减少定位点') : '',
     { title: t('定位点数量提醒'), tone: 'danger' },
@@ -1208,24 +1186,6 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
           </div>
         )}
       </div>
-
-      {/* 底部常驻「生成整页」主操作栏 */}
-      <ComicGenerateBar
-        primaryLabel={t('生成整页')}
-        primaryIcon={<Sparkles aria-hidden="true" className="h-4 w-4 shrink-0" />}
-        cost={aiEstimatedCost}
-        costLabel={aiEstimatedCost > 0 ? formatGenerationCostLabel(aiEstimatedCost, draft.v5Model) : undefined}
-        generating={generatingAiPage}
-        progressText={aiGenerationStageText || generationStageText || t('整页生成中…')}
-        disabled={anyGenerating || aiZonePlan.overallLevel === 'hard-exceeded' || !canGenerate}
-        onPrimary={onGenerateAiPage}
-        stopping={generatingAiPage}
-        onStop={onCancelGeneration}
-        statusSummary={comicStatusSummaryLabel(draft)}
-        onClickStatusSummary={() => onSelectTab('style')}
-        warningText={warningText}
-        nextAction={hasGeneratedImage ? { label: t('下一步：后期'), onClick: () => onSelectTab('layers') } : undefined}
-      />
     </>
   );
 };
