@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { pickDirectoryOption, directoryPickerValue, expectDirectoryCount, openDirectoryPicker, directoryPickerOptions } from '../support/directoryPicker';
 import { ArtistLibrary } from '../../components/ArtistLibrary';
+import { ConfirmDialogProvider } from '../../components/ConfirmDialog';
 import * as libraryRandom from '../../services/libraryRandom';
 import { useCatalogGroups } from '../../services/useCatalogGroups';
 const groupMocks = vi.hoisted(() => ({ state: { revision: 0, groups: [] as { id: string; name: string }[], memberships: {} as Record<string, string[]> }, ready: true, error: '', realHook: undefined as typeof import('../../services/useCatalogGroups').useCatalogGroups | undefined, get: vi.fn(), put: vi.fn() }));
@@ -29,7 +30,10 @@ vi.mock('../../services/localHistory', async original => {
 vi.mock('../../services/anlasBudget', async original => ({ ...await original<typeof import('../../services/anlasBudget')>(), useAnlasBudget: () => ({ remaining: 100 }), estimateV45GenerationCost: () => 3 }));
 vi.mock('../../services/naiUsage', async original => ({ ...await original<typeof import('../../services/naiUsage')>(), useNovelaiUsage: () => ({ info: null, refreshIfStale: async () => {} }) }));
 vi.mock('../../services/naiRuntime', async original => ({ ...await original<typeof import('../../services/naiRuntime')>(), useNaiRuntime: () => undefined }));
-vi.mock('../../components/ConfirmDialog', () => ({ useConfirmDialog: () => mocks.confirm }));
+vi.mock('../../components/ConfirmDialog', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../components/ConfirmDialog')>();
+  return { ...actual, useConfirmDialog: () => mocks.confirm };
+});
 vi.mock('../../services/artistSampleGeneration', async original => ({ ...await original<typeof import('../../services/artistSampleGeneration')>(), beginArtistSampleGeneration: mocks.begin, readArtistSampleApiKey: () => mocks.key, getGeneratedArtistSamples: () => mocks.generatedSamples, getArtistSampleGeneration: (tag: string, pack: string) => mocks.states.get(pack + ':' + tag), artistSampleGenerationRevision: () => mocks.generationRevision, subscribeArtistSampleGeneration: (listener: () => void) => { mocks.generationListeners.add(listener); return () => { mocks.generationListeners.delete(listener); }; }, retryArtistSampleSave: mocks.retry }));
 const originalScrollTo = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo');
 vi.mock('../../services/artistSamples', async original => ({ ...await original<typeof import('../../services/artistSamples')>(), getArtistSampleStatus: mocks.status, getArtistSampleCatalog: mocks.catalog, getArtistSampleDictionary: mocks.dictionary, controlArtistSamplePack: mocks.control }));
@@ -81,7 +85,12 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); if (originalScrollTo) Object.defineProperty(HTMLElement.prototype, 'scrollTo', originalScrollTo); else delete (HTMLElement.prototype as Partial<HTMLElement>).scrollTo; });
 const publishGeneration = () => act(() => { mocks.generationRevision++; mocks.generationListeners.forEach(listener => listener()); });
-const setup = () => { const notify = vi.fn(), navigate = vi.fn(); const view = render(<ArtistLibrary notify={notify} onNavigateToPlayground={navigate} />); return { ...view, notify, navigate }; };
+const setup = (withDialog = false) => {
+  const notify = vi.fn(), navigate = vi.fn();
+  const element = <ArtistLibrary notify={notify} onNavigateToPlayground={navigate} />;
+  const view = render(withDialog ? <ConfirmDialogProvider>{element}</ConfirmDialogProvider> : element);
+  return { ...view, notify, navigate };
+};
 const switchPack = (label: 'V4.5' | 'V5 Full') => {
   const trigger = screen.getByRole('button', { name: /^筛选/ });
   fireEvent.click(trigger);
@@ -112,7 +121,7 @@ it('加载状态：普通画师目录分页未完成不能显示不可用，真�
 
 it('加载状态：已有画师卡片刷新期间及失败后保留，成功空目录显示真空态', async () => {
   localStorage.setItem('nai_artist_only_samples', 'false');
-  setup();
+  setup(true);
   await screen.findByRole('button', { name: /选择画师：alpha[ _]artist/ });
   let fail!: (error: Error) => void;
   mocks.page.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
@@ -121,7 +130,7 @@ it('加载状态：已有画师卡片刷新期间及失败后保留，成功空�
   expect(screen.getByRole('button', { name: /选择画师：alpha[ _]artist/ })).toBeTruthy();
   await act(async () => fail(new Error('合成刷新失败')));
   expect(screen.getByRole('button', { name: /选择画师：alpha[ _]artist/ })).toBeTruthy();
-  const error = screen.getByRole('alert');
+  const error = await screen.findByRole('alertdialog');
   mocks.page.mockResolvedValueOnce({ entries: [], page: 0, pageCount: 0, pageSize: 100, total: 0 });
   fireEvent.click(within(error).getByRole('button', { name: '重试' }));
   expect(await screen.findByText('没有匹配的画师')).toBeTruthy();

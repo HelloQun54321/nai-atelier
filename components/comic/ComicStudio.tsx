@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { AlertTriangle } from 'lucide-react';
 import type { PromptChain } from '../../types';
 import { t, useLanguage } from '../../services/i18n';
 import {
@@ -203,6 +202,7 @@ import { ComicBookshelfModal } from './ComicBookshelfModal';
 import { ComicInsertPageModal, type ComicInsertedPageEntry } from './ComicInsertPageModal';
 import { ComicCanvas } from './ComicCanvas';
 import { ComicCanvasZoomBar } from './ComicCanvasZoomBar';
+import { ComicConflictDialog } from './ComicConflictDialog';
 import { ComicInspector, type ComicInspectorTab } from './ComicInspector';
 import type { ComicCustomAssetMetadataPatch } from './ComicInspectorAssetLibrary';
 import { ComicPageStrip } from './ComicPageStrip';
@@ -465,6 +465,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const [exportingZip, setExportingZip] = useState(false);
   const [zipProgressText, setZipProgressText] = useState('');
   const [bookConflict, setBookConflict] = useState<(ComicBookConflictInfo & { bookId: string }) | null>(null);
+  const [conflictDialogOpen, setConflictDialogOpen] = useState(false);
   const [resolvingConflict, setResolvingConflict] = useState(false);
   const [savingNow, setSavingNow] = useState(false);
   const [savedFlash, setSavedFlash] = useState(false);
@@ -494,6 +495,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   }, [syncActiveDraftTitle]);
   const bookConflictRef = useRef(bookConflict);
   bookConflictRef.current = bookConflict;
+
+  useEffect(() => {
+    if (bookConflict?.bookId === activeBookId) setConflictDialogOpen(true);
+  }, [bookConflict, activeBookId]);
 
   const [undoStack, setUndoStack] = useState<ComicPageDraft[]>([]);
   const [redoStack, setRedoStack] = useState<ComicPageDraft[]>([]);
@@ -737,11 +742,11 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     if (savedFlashTimerRef.current !== null) window.clearTimeout(savedFlashTimerRef.current);
   }, []);
 
-  /** 手动立即保存当前页（顶栏保存按钮与 Ctrl/Cmd+S），冲突时交由顶部横幅处理。 */
+  /** 手动立即保存当前页（顶栏保存按钮与 Ctrl/Cmd+S），冲突时重新打开冲突处理弹窗。 */
   const handleSaveNow = useCallback(async () => {
     if (savingNowRef.current) return;
     if (bookConflictRef.current?.bookId === activeBookIdRef.current) {
-      notify(t('版本冲突'), 'error');
+      setConflictDialogOpen(true);
       return;
     }
     if (pendingSaveTimerRef.current !== null) {
@@ -6268,53 +6273,17 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           onUpdateDraft={applyDraftChange}
         />
 
-        {bookConflict?.bookId === activeBookId && (
-          <div
-            role="alert"
-            aria-live="assertive"
-            className="workspace-sub-bar flex flex-none flex-wrap items-center justify-between gap-2 border-b border-amber-300/90 bg-amber-50/95 px-3.5 py-2 text-xs text-amber-950 dark:border-amber-800/80 dark:bg-amber-950/75 dark:text-amber-100"
-          >
-            <div className="flex min-w-0 items-center gap-2">
-              <AlertTriangle className="h-4 w-4 flex-none text-amber-600 dark:text-amber-400" aria-hidden="true" />
-              <span className="truncate font-semibold">
-                {bookConflict.message || t('该作品已在其他标签页或窗口更新')}
-              </span>
-            </div>
-            <div className="flex flex-none flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                data-appearance="control"
-                data-tone="neutral"
-                disabled={resolvingConflict}
-                onClick={() => void handleResolveConflictLoadLatest()}
-                className="rounded-lg border border-amber-400/80 bg-white px-2.5 py-1 text-meta font-semibold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50 dark:border-amber-700 dark:bg-gray-900 dark:text-amber-100 dark:hover:bg-amber-900/50"
-              >
-                {t('加载最新')}
-              </button>
-              <button
-                type="button"
-                data-appearance="control"
-                data-tone="neutral"
-                disabled={resolvingConflict}
-                onClick={() => void handleResolveConflictForceOverwrite()}
-                className="rounded-lg bg-amber-600 px-2.5 py-1 text-meta font-semibold text-white transition hover:bg-amber-500 disabled:opacity-50"
-              >
-                {t('覆盖保存')}
-              </button>
-              <button
-                type="button"
-                data-appearance="control"
-                data-tone="neutral"
-                disabled={resolvingConflict}
-                onClick={() => void handleResolveConflictSaveAsCopy()}
-                className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-meta font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
-              >
-                {t('另存为副本')}
-              </button>
-            </div>
-          </div>
-        )}
       </WorkspaceChrome>
+
+      <ComicConflictDialog
+        open={Boolean(conflictDialogOpen && bookConflict?.bookId === activeBookId)}
+        message={bookConflict?.message}
+        busy={resolvingConflict}
+        onDismiss={() => { if (!resolvingConflict) setConflictDialogOpen(false); }}
+        onLoadLatest={() => { void handleResolveConflictLoadLatest().finally(() => setConflictDialogOpen(false)); }}
+        onOverwrite={() => { void handleResolveConflictForceOverwrite().finally(() => setConflictDialogOpen(false)); }}
+        onSaveAsCopy={() => { void handleResolveConflictSaveAsCopy().finally(() => setConflictDialogOpen(false)); }}
+      />
 
       {/* 轻量化三栏布局：[左侧作品组漫画缩略图条] | [宽敞画布 + 底部悬浮轻工具条] | [右侧三步顺序操作栏] */}
       <div className="workspace-fixed-pane comic-workspace-body flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">

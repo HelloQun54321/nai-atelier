@@ -64,7 +64,7 @@ vi.mock('../../services/collectionFavorites', async original => ({
 // 生图的唯一接缝是后台任务提交：这里断言目录操作不会意外投递生成任务。
 vi.mock('../../services/generationJob', async importOriginal => ({ ...await importOriginal<typeof import('../../services/generationJob')>(), startGenerationJob: vi.fn() }));
 const confirmAction = vi.hoisted(() => vi.fn(async () => true));
-vi.mock('../../components/ConfirmDialog', () => ({ useConfirmDialog: () => confirmAction }));
+vi.mock('../../components/ConfirmDialog', () => ({ useConfirmDialog: () => confirmAction, useAlertDialogEffect: () => {} }));
 vi.mock('../../components/DanbooruCover', () => ({ DanbooruCover: ({ tag, fixedSrc, kind, notify, onFavoriteChange, imageClassName, showSourceBadge }: any) =>
   <div data-testid={`cover-${tag}`} data-fixed-src={fixedSrc} data-image-class={imageClassName} data-show-source-badge={String(showSourceBadge)}>{tag}<ImageShareOverlay imageUrl={fixedSrc || '/synthetic/' + tag + '.png'} filename={tag + '.png'} notify={notify} favorite={{ imageUrl: fixedSrc || '/synthetic/' + tag + '.png', sourceType: kind, sourceId: tag }} onFavoriteChange={onFavoriteChange} /></div>,
 }));

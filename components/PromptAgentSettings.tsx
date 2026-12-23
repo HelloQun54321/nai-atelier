@@ -1,5 +1,6 @@
 import { t, useLanguage } from '../services/i18n';
 import { InlineSpinner } from './DesignSystem';
+import { useAlertDialogEffect } from './ConfirmDialog';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import './AgentSurface.css';
 import { AgentGenerationOptions } from './AgentChatPreferences';
@@ -115,6 +116,12 @@ export const PromptAgentSettings: React.FC<PromptAgentSettingsProps> = ({ notify
     });
   }, [config?.creativeDirectRules, rulePresets]);
   useAgentRuntimeRecheck(setConfig, true, Boolean(config && agentRuntimeWarning(config)));
+  useAlertDialogEffect(!settingsLoaded && settingsLoadError ? settingsLoadError : '', {
+    title: '读取失败',
+    action: { label: '重试', onClick: () => { void reload().catch(() => notify('读取 AI 模型服务失败', 'error')); } },
+  });
+  useAlertDialogEffect(config ? agentRuntimeWarning(config) : '', { title: '提示', tone: 'primary' });
+  useAlertDialogEffect(config?.credentialWarning || '', { title: '提示', tone: 'primary' });
 
   const filteredModels = useMemo(() => models.filter(model => fuzzyMatch(`${model.name} ${model.id} ${model.provider}`, query)), [models, query]);
 
@@ -295,10 +302,6 @@ export const PromptAgentSettings: React.FC<PromptAgentSettingsProps> = ({ notify
       <div data-agent-surface className="agent-theme space-y-4">
       {/* 阶段二：层级 1 - 当前运行模型卡 */}
       <div className={SETTINGS_CARD_CLASS}>
-        {!settingsLoaded && settingsLoadError && <div role="alert" className="mb-3 flex items-center justify-between gap-3 rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-950/40 dark:text-red-300">
-          <span>{t(settingsLoadError)}</span>
-          <button type="button" data-appearance="control" data-tone="neutral" onClick={() => { void reload().catch(() => notify('读取 AI 模型服务失败', 'error')); }} className="mobile-touch shrink-0 rounded-lg px-2 py-1 text-xs font-bold underline">{t('重试')}</button>
-        </div>}
         <SettingsCardHeader
           title={t("当前助手模型")}
           icon={<Bot />}
@@ -321,8 +324,6 @@ export const PromptAgentSettings: React.FC<PromptAgentSettingsProps> = ({ notify
         {settingsLoaded && <div className="mt-2 truncate text-base font-black text-gray-900 dark:text-white">{config?.configured ? displayModelName(currentModel?.name || config.model) : t("尚未配置模型服务")}</div>}
         {config?.configured && <div className="mt-1 text-xs text-gray-500 dark:text-gray-400">{t("{0} · {1} 个服务已配置", [(currentModel as { providerName?: string } | null)?.providerName || currentModel?.provider, config.configuredProviders.length])}</div>}
       </div>
-      {config && agentRuntimeWarning(config) && <div role="status" className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">{agentRuntimeWarning(config)}</div>}
-      {config?.credentialWarning && <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">{config.credentialWarning}</div>}
 
       {/* 阶段二：层级 3 - 模型服务管理区 */}
       <div className={SETTINGS_CARD_CLASS}>

@@ -9,6 +9,7 @@ import { longPress } from '../support/touchEvents';
 import { copySharedImage, downloadSharedImage } from '../../services/imageSharing';
 vi.mock('../../services/imageSharing', async original => ({ ...await original<typeof import('../../services/imageSharing')>(), copySharedImage: vi.fn(async () => {}), downloadSharedImage: vi.fn(async () => {}) }));
 import { PixivGallery } from '../../components/PixivGallery';
+import { ConfirmDialogProvider } from '../../components/ConfirmDialog';
 import { pixivService, importPixivImageAsFile, type PixivFeedResult, type PixivIllust } from '../../services/pixivService';
 import { db } from '../../services/dbService';
 import { api } from '../../services/api';
@@ -536,7 +537,7 @@ it('切换榜单首屏加载时锁住旧游标，成功结果生效且加载／�
     throw new Error('榜单请求失败');
   });
 
-  const { container } = render(<PixivGallery active currentUser={{ id: 'owner' } as User} notify={vi.fn()} onNavigateToPlayground={vi.fn()} />);
+  const { container } = render(<ConfirmDialogProvider><PixivGallery active currentUser={{ id: 'owner' } as User} notify={vi.fn()} onNavigateToPlayground={vi.fn()} /></ConfirmDialogProvider>);
   await screen.findByRole('button', { name: /synthetic artwork/ });
   fireEvent.click(screen.getAllByRole('button', { name: '排行榜' })[0]);
   await screen.findByRole('button', { name: '加载更多' });
@@ -557,6 +558,7 @@ it('切换榜单首屏加载时锁住旧游标，成功结果生效且加载／�
   expect(screen.getByText('本期榜单已加载完，共 1 件作品')).toBeTruthy();
 
   fireEvent.click(screen.getByRole('button', { name: '周榜' }));
-  expect(await screen.findByText('榜单请求失败')).toBeTruthy();
+  const dialog = await screen.findByRole('alertdialog');
+  expect(within(dialog).getByText('榜单请求失败')).toBeTruthy();
   expect(screen.queryByText(/本期榜单已加载完/)).toBeNull();
 });

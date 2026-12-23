@@ -41,6 +41,7 @@ import type {
   ComicSelection,
 } from '../../services/comic/comicTypes';
 import { createUuid } from '../../services/id';
+import { useAlertDialog } from '../ConfirmDialog';
 import { EmptyState, ToolbarButton } from '../DesignSystem';
 import { PromptLibraryChooser, PromptLibrarySaveDialog, usePromptLibrary } from '../PromptLibraryAccess';
 import type { PromptTidyOptions } from '../PromptTidyActions';
@@ -123,6 +124,8 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   onConvertSingleAnchorBubbleToVector,
 }) => {
   const personalLibrary = usePromptLibrary();
+  const alertDialog = useAlertDialog();
+  const lastAnchorWarningSeverityRef = useRef(0);
   const [selectedAnchorId, setSelectedAnchorId] = useState<string>('');
   const [negOpen, setNegOpen] = useState(true);
   const [panelMenuOpen, setPanelMenuOpen] = useState(false);
@@ -213,6 +216,20 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
       onSelect({ kind: 'panel', id: panel.id });
     }
   };
+
+  const anchorWarningLevel = activePanel ? evaluateAnchorGuard(activePanel.anchors).level : 'ok';
+  useEffect(() => {
+    const severity = anchorWarningLevel === 'hard-exceeded' ? 2 : anchorWarningLevel === 'soft-warning' ? 1 : 0;
+    if (severity > lastAnchorWarningSeverityRef.current) {
+      alertDialog(
+        severity === 2 ? t('超过 24 个定位点上限，请精简后再生成') : t('超过 12 个定位点，人物细节可能下降'),
+        { title: t('定位点数量提醒'), tone: severity === 2 ? 'danger' : 'primary' },
+      );
+      lastAnchorWarningSeverityRef.current = severity;
+    } else if (severity === 0) {
+      lastAnchorWarningSeverityRef.current = 0;
+    }
+  }, [alertDialog, anchorWarningLevel]);
 
   if (!activePanel) {
     return (
@@ -476,16 +493,6 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
           )}
         >
           {activePanel.anchors.length > 0 && <AnchorLegend />}
-          {guard.level === 'soft-warning' && (
-            <p className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-meta text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
-              {t('超过 12 个定位点，人物细节可能下降')}
-            </p>
-          )}
-          {guard.level === 'hard-exceeded' && (
-            <p className="rounded-lg bg-red-50 px-2.5 py-1.5 text-meta text-red-700 dark:bg-red-950/40 dark:text-red-300">
-              {t('超过 24 个定位点上限，请精简后再生成')}
-            </p>
-          )}
 
           {characterPickerOpen && (
             <AnchorCharacterPicker

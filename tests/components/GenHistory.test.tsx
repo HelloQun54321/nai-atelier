@@ -2,7 +2,7 @@ import { installPointerEvents, longPress } from '../support/touchEvents';
 // @vitest-environment jsdom
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { ConfirmDialogOptions } from '../../components/ConfirmDialog';
+import { ConfirmDialogProvider, type ConfirmDialogOptions } from '../../components/ConfirmDialog';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GenHistory } from '../../components/GenHistory';
 import { HistoryImagePicker } from '../../components/HistoryImagePicker';
@@ -15,7 +15,10 @@ import { LANGUAGES, setLanguage, t } from '../../services/i18n';
 import { syncHistoryCollectionFavorites } from '../../services/collectionFavorites';
 
 const { confirmAction, listeners, imageRender, collectionState } = vi.hoisted(() => ({ confirmAction: vi.fn<(options: ConfirmDialogOptions) => Promise<boolean>>(async () => false), imageRender: vi.fn(), listeners: new Set<(event: { type: string; id?: string; external?: boolean; favorite?: boolean }) => void>(), collectionState: { active: false } }));
-vi.mock('../../components/ConfirmDialog', () => ({ useConfirmDialog: () => confirmAction }));
+vi.mock('../../components/ConfirmDialog', async importOriginal => {
+    const actual = await importOriginal<typeof import('../../components/ConfirmDialog')>();
+    return { ...actual, useConfirmDialog: () => confirmAction };
+});
 vi.mock('../../components/SmartImage', () => ({
     ImageActivityContext: React.createContext(true),
     SmartImage: ({ src, alt, className, onLoad }: { src: string; alt: string; className?: string; onLoad?: React.ReactEventHandler<HTMLImageElement> }) => { imageRender(src); return <img src={src} alt={alt} className={className} onLoad={onLoad} />; },
@@ -109,12 +112,13 @@ it('首次历史请求未就绪和失败不显示暂无，重试成功空结果�
     let fail!: (error: Error) => void;
     const delayed = new Promise<never>((_resolve, reject) => { fail = reject; });
     vi.mocked(localHistory.getBrowseOrder).mockReturnValue(delayed);
-    render(<GenHistory currentUser={{ id: 'local', username: 'owner', role: 'user', createdAt: 1 }} chains={[]} notify={vi.fn()} />);
+    render(<ConfirmDialogProvider><GenHistory currentUser={{ id: 'local', username: 'owner', role: 'user', createdAt: 1 }} chains={[]} notify={vi.fn()} /></ConfirmDialogProvider>);
     expect(screen.getByText('加载中…')).toBeTruthy(); expect(screen.queryByText('暂无生成记录')).toBeNull();
     await act(async () => fail(new Error('合成历史失败')));
-    expect(await screen.findByText('历史加载失败')).toBeTruthy(); expect(screen.queryByText('暂无生成记录')).toBeNull();
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText('历史加载失败')).toBeTruthy(); expect(screen.queryByText('暂无生成记录')).toBeNull();
     vi.mocked(localHistory.getBrowseOrder).mockResolvedValue({ ids: [], models: [], sources: [] }); vi.mocked(localHistory.getPage).mockResolvedValue({ items: [], count: 0 });
-    fireEvent.click(screen.getByRole('button', { name: '重试' })); expect(await screen.findByText('暂无生成记录')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: '重试' })); expect(await screen.findByText('暂无生成记录')).toBeTruthy();
 });
 
 it('历史图片选择器未知数量显示读取，缓存刷新失败保留图片且不报无图', async () => {

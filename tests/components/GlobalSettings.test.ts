@@ -155,7 +155,7 @@ describe('GlobalSettings', () => {
     expect(screen.getByText('当前外观已修改')).toBeTruthy();
     expect(screen.queryByRole('button', { name: '保存修改' })).toBeNull();
     expect(screen.getByRole('button', { name: '另存当前主题' })).toBeTruthy();
-    await screen.findByRole('alert');
+    await screen.findByRole('alertdialog');
   });
   it('另一浏览器读取工坊主题库，返回页面同步列表但保留本机当前外观', async () => {
     const preset = { ...BUILTIN_APPEARANCE_PRESET, id: 'shared', name: '共享主题', isBuiltin: false, accentColor: '#123456' };
@@ -431,16 +431,16 @@ describe('GlobalSettings', () => {
     } finally { list.mockRestore(); }
   });
 
-  it('Key 保管箱首读失败原位显示错误并可重试', async () => {
+  it('Key 保管箱首读失败弹出错误并可重试', async () => {
     const list = vi.spyOn(naiKeyVault, 'list').mockRejectedValueOnce(new Error('synthetic read failure')).mockResolvedValueOnce([]);
     try {
       render(React.createElement(SettingsHarness, { initialSection: 'novelai' }));
-      const alert = await screen.findByRole('alert');
+      const alert = await screen.findByRole('alertdialog');
       expect(alert.textContent).toContain('读取失败，请重试');
       expect(screen.queryByText('暂无密钥')).toBeNull();
       fireEvent.click(within(alert).getByRole('button', { name: '重试' }));
       expect(await screen.findByText('暂无密钥')).toBeTruthy();
-      expect(screen.queryByRole('alert')).toBeNull();
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     } finally { list.mockRestore(); }
   });
 

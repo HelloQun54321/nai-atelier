@@ -98,8 +98,9 @@ const setup = async (layout = 'masonry', selectionFocusEnabled = true, chains?: 
   localStorage.setItem('nai_mobile_image_display', JSON.stringify({ layout }));
   const { AitagGallery } = await import('../../components/AitagGallery');
   const { ImageActivityContext } = await import('../../components/SmartImage');
+  const { ConfirmDialogProvider } = await import('../../components/ConfirmDialog');
   const notify = vi.fn();
-  const draw = (active: boolean, currentChains = chains) => <ImageActivityContext.Provider value={active}><AitagGallery active={active} selectionFocusEnabled={selectionFocusEnabled} currentUser={{ id: 'synthetic' } as User} notify={notify} onNavigateToPlayground={mocks.navigate} onNavigateToChains={mocks.navigateChains} onCreateArtistChain={mocks.createChain} chains={currentChains} /></ImageActivityContext.Provider>;
+  const draw = (active: boolean, currentChains = chains) => <ConfirmDialogProvider><ImageActivityContext.Provider value={active}><AitagGallery active={active} selectionFocusEnabled={selectionFocusEnabled} currentUser={{ id: 'synthetic' } as User} notify={notify} onNavigateToPlayground={mocks.navigate} onNavigateToChains={mocks.navigateChains} onCreateArtistChain={mocks.createChain} chains={currentChains} /></ImageActivityContext.Provider></ConfirmDialogProvider>;
   const view = render(draw(true));
   if (waitForFirst) await screen.findByRole('button', { name: '查看作品 合成作品 1' });
   return { ...view, draw, notify, main: view.container.querySelector('main')! };
@@ -378,6 +379,9 @@ it('重新搜索获得在线空列表时清除旧缓存警告，不回退缓存�
   mocks.searchCache.mockImplementation(async options => ({ items: works, total: 2, page: options.page }));
   const view = await setup('portrait');
   await screen.findByText('aitag.win 暂时不可用，正在使用本地缓存');
+  const dialog = await screen.findByRole('alertdialog');
+  fireEvent.click(within(dialog).getByRole('button', { name: '知道了' }));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   mocks.search.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 60, source: 'remote' });
   mocks.search.mockClear(); mocks.searchCache.mockClear();
   const input = screen.getByPlaceholderText('作品、作者、标题或标签，回车检索');

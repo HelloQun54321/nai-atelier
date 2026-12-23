@@ -12,7 +12,7 @@ vi.mock('../../services/imageSharing', async original => ({ ...await original<ty
 const { get, post, put, preferences, baiBaiPreferences } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), preferences: { enabled: true }, baiBaiPreferences: { enabled: false } }));
 const confirmAction = vi.hoisted(() => vi.fn(async () => false));
 const collectionState = vi.hoisted(() => ({ rows: [] as any[], revision: 0, listeners: new Set<() => void>() }));
-vi.mock('../../components/ConfirmDialog', () => ({ useConfirmDialog: () => confirmAction }));
+vi.mock('../../components/ConfirmDialog', () => ({ useConfirmDialog: () => confirmAction, useAlertDialogEffect: () => {} }));
 vi.mock('../../services/stChatu8Preferences', () => ({ useStChatu8Preferences: () => preferences }));
 vi.mock('../../services/stBaiBaiPreferences', () => ({ useStBaiBaiPreferences: () => baiBaiPreferences }));
 vi.mock('../../services/api', () => ({ api: { get, post, put } }));

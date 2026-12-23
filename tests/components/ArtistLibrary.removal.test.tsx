@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({ data: vi.fn(), remove: vi.fn(), confirm: vi.fn
 vi.mock('../../services/styleRollApi', async original => ({ ...await original<typeof import('../../services/styleRollApi')>(), loadRollBlocklist: async () => [], saveRollBlocklist: async (tags: string[]) => tags }));
 vi.mock('../../services/artistSampleDrafts', async original => ({ ...await original<typeof import('../../services/artistSampleDrafts')>(), getArtistSampleData: mocks.data, deleteArtistSample: mocks.remove }));
 vi.mock('../../services/artistSampleGeneration', async original => ({ ...await original<typeof import('../../services/artistSampleGeneration')>(), getGeneratedArtistSamples: () => mocks.cached }));
-vi.mock('../../components/ConfirmDialog', () => ({ useConfirmDialog: () => mocks.confirm }));
+vi.mock('../../components/ConfirmDialog', () => ({ useConfirmDialog: () => mocks.confirm, useAlertDialogEffect: () => {} }));
 vi.mock('../../services/artistSamples', async original => ({ ...await original<typeof import('../../services/artistSamples')>(),
   getArtistSampleStatus: async () => ({ available: true, packs: ['v45', 'v5'].map(id => ({ id, model: id === 'v5' ? 'nai-diffusion-5-full' : undefined, phase: 'ready', count: 1, revision: id + '-one' })) }),
   getArtistSampleCatalog: async (pack: string) => ({ pack, model: pack === 'v5' ? 'nai-diffusion-5-full' : undefined, tags: ['alpha_artist'], revision: pack + '-one' }),

@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PromptChain } from '../../types';
 import { ChainList } from '../../components/ChainList';
+import { ConfirmDialogProvider } from '../../components/ConfirmDialog';
 
 const { syncSelection } = vi.hoisted(() => ({
   syncSelection: {
@@ -12,7 +13,10 @@ const { syncSelection } = vi.hoisted(() => ({
     accepts: () => true, begin: vi.fn(), cancel: vi.fn(), toggle: vi.fn(), actOnEntries: vi.fn(),
   },
 }));
-vi.mock('../../components/ConfirmDialog', () => ({ useConfirmDialog: () => vi.fn(async () => false) }));
+vi.mock('../../components/ConfirmDialog', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../components/ConfirmDialog')>();
+  return { ...actual, useConfirmDialog: () => vi.fn(async () => false) };
+});
 vi.mock('../../services/collectionFavorites', () => ({
   ensureCollection: async () => {}, collectionSnapshot: () => [],
   collectionTargetActive: () => false, readLegacyFavoriteIds: () => new Set(), subscribeCollection: () => () => {},
@@ -101,14 +105,15 @@ describe('风格串卡片的待实测状态', () => {
     expect(screen.getByText('暂无数据')).toBeTruthy();
   });
 
-  it('刷新等待或失败时保留已读风格卡片', () => {
+  it('刷新等待或失败时保留已读风格卡片', async () => {
     const callbacks = props([chain('cached', '已读风格', false)]);
-    const view = render(<ChainList {...callbacks} isLoading />);
+    const view = render(<ConfirmDialogProvider><ChainList {...callbacks} isLoading /></ConfirmDialogProvider>);
     expect(screen.getByRole('button', { name: '打开风格串：已读风格' })).toBeTruthy();
     expect(screen.getByRole('status', { name: '加载中…' })).toBeTruthy();
-    view.rerender(<ChainList {...callbacks} loadError="风格串列表加载失败，请稍后重试" />);
+    view.rerender(<ConfirmDialogProvider><ChainList {...callbacks} loadError="风格串列表加载失败，请稍后重试" /></ConfirmDialogProvider>);
     expect(screen.getByRole('button', { name: '打开风格串：已读风格' })).toBeTruthy();
-    expect(screen.getByRole('alert').textContent).toContain('风格串列表加载失败');
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('风格串列表加载失败');
     expect(screen.queryByText('暂无数据')).toBeNull();
   });
 

@@ -6,6 +6,7 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 vi.mock('../../components/ConfirmDialog', () => ({
   useConfirmDialog: () => vi.fn(async () => true),
   useAlertDialog: () => vi.fn(),
+  useAlertDialogEffect: () => {},
   ConfirmDialogProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
 import {ImageLightbox,ViewableImage} from '../../components/ImageLightbox';

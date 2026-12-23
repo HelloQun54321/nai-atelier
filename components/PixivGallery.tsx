@@ -1,5 +1,6 @@
 import { useGalleryFrostedCaption } from '../services/appearancePreferences';
 import { t, useLanguage, getLanguage } from '../services/i18n';
+import { useAlertDialogEffect } from './ConfirmDialog';
 import React, { FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   CircleUserRound,
@@ -249,6 +250,7 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
   const loginPollInFlightRef = useRef(false);
   const loginPollFailureCountRef = useRef(0);
   const [error, setError] = useState('');
+  useAlertDialogEffect(error || '', { title: t('加载失败') });
   const [loginSession, setLoginSession] = useState<PixivLoginStatus | null>(null);
   const [loginMessage, setLoginMessage] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
@@ -1358,8 +1360,6 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
               <span>{t("{0} 件作品{1}", [items.length, nextCursor ? t(" · 可加载更多") : ''])}</span>
             </div>
           )}
-
-          {error && <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">{t(error)}</div>}
 
           {showHistory ? (
             historyItems.length ? (

@@ -118,7 +118,23 @@ vi.mock('../../services/imageEdit', async importOriginal => ({
     return prepared;
   }),
 }));
-vi.mock('../../components/ConfirmDialog', () => ({ useConfirmDialog: () => state.confirm }));
+vi.mock('../../components/ConfirmDialog', async () => {
+  const { useEffect } = await import('react');
+  return {
+    useConfirmDialog: () => state.confirm,
+    useAlertDialogEffect: (message: string | null | undefined) => {
+      const text = String(message ?? '').trim();
+      useEffect(() => {
+        if (!text) return;
+        const node = document.createElement('span');
+        node.setAttribute('role', 'alert');
+        node.textContent = text;
+        document.body.appendChild(node);
+        return () => node.remove();
+      }, [text]);
+    },
+  };
+});
 vi.mock('../../components/CloudQueueStatus', () => ({ useCloudQueueStatus: () => null, useCloudQueueEnabled: () => false, CloudQueueButton: () => null }));
 vi.mock('../../components/LabModuleSection', () => ({ LabModuleSection: ({ children, moduleId, className }: React.ComponentProps<typeof import('../../components/LabModuleSection').LabModuleSection>) => <div data-lab-module={moduleId} className={className}>{children}</div> }));
 vi.mock('../../components/ChainEditorParams', () => ({ ChainEditorParams: (props: React.ComponentProps<typeof import('../../components/ChainEditorParams').ChainEditorParams>) => <>

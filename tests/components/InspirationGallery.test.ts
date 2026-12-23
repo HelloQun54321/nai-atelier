@@ -5,6 +5,7 @@ import { mockGalleryGeometry } from '../support/galleryGeometry';
 import { act, cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InspirationGallery } from '../../components/InspirationGallery';
+import { ConfirmDialogProvider } from '../../components/ConfirmDialog';
 import { InspirationDetail } from '../../components/inspiration/InspirationDetail';
 import { Inspiration, User } from '../../types';
 import { db } from '../../services/dbService';
@@ -46,9 +47,10 @@ vi.mock('../../components/SmartImage', () => ({
   OriginalImage: (props: any) => React.createElement('img', props),
 }));
 
-vi.mock('../../components/ConfirmDialog', () => ({
-  useConfirmDialog: () => confirmAction,
-}));
+vi.mock('../../components/ConfirmDialog', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../components/ConfirmDialog')>();
+  return { ...actual, useConfirmDialog: () => confirmAction };
+});
 
 
 beforeEach(() => {
@@ -441,14 +443,25 @@ it.each(['v45', 'v5'])('%s图包收藏列表与详情预览裁边按实际比例
   expect(onRefresh).not.toHaveBeenCalled();
 });
 
-it('收藏首次失败显示错误与重试，刷新失败保留旧作品且不显示加入第一条', async () => {
+it('收藏首次失败通过弹窗显示错误与重试，刷新失败保留旧作品且不显示加入第一条', async () => {
   const refresh = vi.fn(async () => {}), props = { currentUser: mockUser, onRefresh: refresh, notify: vi.fn() };
-  const view = render(React.createElement(InspirationGallery, { ...props, inspirationsData: null, loadError: '合成收藏读取失败' }));
-  expect(within(screen.getByRole('main')).getByRole('alert').textContent).toContain('合成收藏读取失败'); expect(within(screen.getByRole('main')).queryByRole('status')).toBeNull(); expect(screen.queryByText('这里还没有匹配的收藏')).toBeNull();
-  fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: '重试' })); expect(refresh).toHaveBeenCalledOnce();
-  view.rerender(React.createElement(InspirationGallery, { ...props, inspirationsData: mockInspirations, loadError: '合成收藏刷新失败' }));
-  expect(view.container.querySelectorAll('article')).toHaveLength(mockInspirations.length); expect(screen.queryByRole('button', { name: '加入第一条收藏' })).toBeNull();
-  view.rerender(React.createElement(InspirationGallery, { ...props, inspirationsData: [] })); expect(screen.getByText('这里还没有匹配的收藏')).toBeTruthy();
+  const gallery = (overrides: { inspirationsData: Inspiration[] | null; loadError?: string }) => React.createElement(ConfirmDialogProvider, null, React.createElement(InspirationGallery, { ...props, ...overrides }));
+  const view = render(gallery({ inspirationsData: null, loadError: '合成收藏读取失败' }));
+  const dialog = await screen.findByRole('alertdialog');
+  expect(dialog.textContent).toContain('合成收藏读取失败');
+  expect(within(screen.getByRole('main')).queryByRole('status')).toBeNull();
+  expect(screen.queryByText('这里还没有匹配的收藏')).toBeNull();
+  fireEvent.click(within(dialog).getByRole('button', { name: '重试' }));
+  expect(refresh).toHaveBeenCalledOnce();
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  view.rerender(gallery({ inspirationsData: mockInspirations, loadError: '合成收藏刷新失败' }));
+  const nextDialog = await screen.findByRole('alertdialog');
+  expect(nextDialog.textContent).toContain('合成收藏刷新失败');
+  expect(view.container.querySelectorAll('article')).toHaveLength(mockInspirations.length);
+  expect(screen.queryByRole('button', { name: '加入第一条收藏' })).toBeNull();
+  fireEvent.click(within(nextDialog).getByRole('button', { name: '知道了' }));
+  view.rerender(gallery({ inspirationsData: [] }));
+  expect(screen.getByText('这里还没有匹配的收藏')).toBeTruthy();
 });
 
 it('画廊手动收录入口透传收藏夹读取状态与重试，不把未读取目录当作空目录', async () => {

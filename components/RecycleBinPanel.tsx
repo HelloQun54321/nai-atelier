@@ -9,7 +9,7 @@ import { useMobileLayout } from './TouchActionMenu';
 import { HistoryImageViewer } from './HistoryImageViewer';
 import { ParamsViewer } from './ParamsViewer';
 import { SmartImage } from './SmartImage';
-import { useConfirmDialog } from './ConfirmDialog';
+import { useAlertDialogEffect, useConfirmDialog } from './ConfirmDialog';
 import { useMobileHistoryLayer } from './MobileUI';
 import { useGalleryLoadMore } from './useGalleryLoadMore';
 import type { LocalGenItem } from '../types';
@@ -174,6 +174,15 @@ export const RecycleBinPanel: React.FC<Props> = ({ onBack, notify, archive, onRe
         } finally { loadingRef.current = false; if (mounted.current) setLoading(false); }
     };
     useGalleryLoadMore(scrollRef, sentinelRef, !loading && !loadFailed && !busy && count !== null && items.length < count, () => { void loadMore(); }, '800px 0px', items.length);
+    useAlertDialogEffect(archive?.error || '', { title: t('读取失败') });
+    useAlertDialogEffect(loadFailed ? t('回收站读取失败') : '', {
+        title: t('加载失败'),
+        action: { label: t('重试'), onClick: () => { void loadMore(); } },
+    });
+    useAlertDialogEffect(needsRefresh ? t('回收站已变化，可刷新后重试；当前浏览与选择仍保留') : '', {
+        title: t('提示'),
+        tone: 'primary',
+    });
 
     const openItem = async (item: PanelItem) => {
         if (busyRef.current) return;
@@ -318,9 +327,6 @@ export const RecycleBinPanel: React.FC<Props> = ({ onBack, notify, archive, onRe
         </WorkspaceToolbar></WorkspaceChrome>
         <div ref={scrollRef} className="workspace-scroll-viewport min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
             <p className="mb-4 text-xs text-gray-500">{t(archive ? '浏览器旧资料仅供只读浏览与导出。请连接本地服务完成迁移后再管理历史。' : '不会自动清理，永久删除后释放空间')}</p>
-            {archive?.error && <p role="alert" className="mb-3 break-words text-sm">{archive.error}</p>}
-            {needsRefresh && <p role="status" className="mb-3 text-sm">{t('回收站已变化，可刷新后重试；当前浏览与选择仍保留')}</p>}
-            {loadFailed && <div role="alert" className="mb-4 flex items-center gap-3"><span>{t('回收站读取失败')}</span><ToolbarButton disabled={loading} onClick={() => void loadMore()}>{t('重试')}</ToolbarButton></div>}
             {loading && !items.length ? <PageSpinner /> : count === 0 && !loadFailed ? <EmptyState icon={<Trash2 />} title={t('回收站为空')} /> : <ul className="space-y-3">
                 {items.map(item => <li key={panelItemKey(item)} data-recycle-bin-id={item.id} className="recycle-bin-row appearance-panel flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 p-3 dark:border-gray-800">
                     {!archive && <input type="checkbox" className="h-5 w-5" aria-label={t('选择回收站图片 {0}', [item.id])} checked={selected.has(item.id)} disabled={busy} onChange={() => toggle(item.id)} />}

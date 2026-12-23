@@ -6,6 +6,7 @@ import { loadRollBlocklist, ROLL_BLOCKLIST_CHANGED, saveRollBlocklist } from '..
 import { normalizeRollArtistKey } from '../services/styleRollSeed';
 import { artistUsageCount, compareArtistUsage, getArtistUsage, isArtistUsageSort, matchesArtistUsage, type ArtistBrowseSort, type ArtistUsageFilter, type ArtistUsageIndex } from '../services/artistUsage';
 import { t, useLanguage, getLanguage } from '../services/i18n';
+import { useAlertDialogEffect } from './ConfirmDialog';
 import { PressRevealSurface } from './PressRevealSurface';
 import { useImageRatios } from './useImageRatios';
 import { appearanceScrollBehavior } from '../services/appearancePreferences';
@@ -790,6 +791,13 @@ export const ArtistLibrary: React.FC<ArtistLibraryProps> = ({ notify, onNavigate
     }, [gachaArtists, usageIndex, artistSort, usageSortedArtists, groupBrowse, groups.ready, groups.error, groups.matches, onlySamples, sampledArtists, hasSearch, catalogSearchResults, packOnlyArtists, visibleCatalogArtists, matchesFavoriteArtist, matchesStatus, searchTerms]);
     const localPagination = localCatalogBrowse || onlySamples || hasSearch;
     const filteredArtists = useMemo(() => !statusReady ? [] : !gachaArtists && localPagination ? matchedArtists.slice(0, sampleLimit) : matchedArtists, [matchedArtists, statusReady, gachaArtists, localPagination, sampleLimit]);
+    useAlertDialogEffect(!groupBrowse && !statusBrowse && !favoriteBrowse && !onlySamples && filteredArtists.length > 0 ? (searchError || catalogError) : '', {
+        title: '加载失败',
+        action: {
+            label: '重试',
+            onClick: () => searchError ? setSearchRetry(current => current + 1) : setCatalogRetry(current => current + 1),
+        },
+    });
     const hasMoreVisible = localPagination ? matchedArtists.length > sampleLimit : hasMoreUnionCatalog;
     const loadMore = () => { if (localPagination) setSampleLimit(current => current + 100); else if (hasMoreCatalog) void loadNextCatalogPage(); else setSampleLimit(current => Math.max(current, loadedCatalogArtists.length) + 100); };
     useGalleryLoadMore(scrollContainerRef, catalogSentinelRef, !gachaArtists && statusReady && (!localCatalogBrowse || !sampleLoading && !sampleError) && hasMoreVisible && !loadMoreError && !isCatalogLoading && !isLoadingMoreCatalog && !searchError, loadMore, '800px 0px', localPagination ? sampleLimit : nextCatalogPageRef.current + ':' + catalogDisplayLimit);
@@ -942,7 +950,6 @@ export const ArtistLibrary: React.FC<ArtistLibraryProps> = ({ notify, onNavigate
                     </>}
                 </WorkspacePageState>}
                 {!groupBrowse && !statusBrowse && !favoriteBrowse && !onlySamples && (isCatalogLoading || localCatalogBrowse && sampleLoading) && (filteredArtists.length ? <InlineSpinner className="w-full py-4" /> : <PageSpinner />)}
-                {!groupBrowse && !statusBrowse && !favoriteBrowse && !onlySamples && filteredArtists.length > 0 && (searchError || catalogError) && <p role="alert" className="py-4 text-sm text-red-500">{searchError || catalogError}<button type="button" className="mobile-touch ml-2 underline" onClick={() => searchError ? setSearchRetry(current => current + 1) : setCatalogRetry(current => current + 1)}>{t('重试')}</button></p>}
                 {!groupBrowse && !statusBrowse && !favoriteBrowse && !onlySamples && !filteredArtists.length && !isCatalogLoading && !(localCatalogBrowse && sampleLoading) && <WorkspacePageState role="status" className="py-12 text-center text-sm text-gray-400">
                     {searchError || catalogError ? <>
                         {searchError || catalogError}

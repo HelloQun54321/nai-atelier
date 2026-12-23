@@ -1,5 +1,6 @@
 import { useGalleryFrostedCaption } from '../services/appearancePreferences';
 import { t, useLanguage, getLanguage } from '../services/i18n';
+import { useAlertDialogEffect } from './ConfirmDialog';
 import React, { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { ImagePlus, RefreshCw, ScanSearch, Search } from 'lucide-react';
 import {
@@ -127,6 +128,10 @@ export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, select
   const [isAppending, setIsAppending] = useState(false);
   const [error, setError] = useState('');
   const retryLoad = useRef<(() => Promise<void>) | null>(null);
+  useAlertDialogEffect(error && !showHistory ? error : '', {
+    title: t('加载失败'),
+    ...(retryLoad.current ? { action: { label: t('重试加载'), onClick: () => { void retryLoad.current?.(); } } } : {}),
+  });
   const [appendError, setAppendError] = useState('');
   const loadedRef = useRef(false);
   // 追加模式状态：当前查询/页码的同步镜像（防并发与跳页竞态）。
@@ -606,11 +611,6 @@ export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, select
               </span>
             </div>
           )}
-
-          {error && !showHistory && <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
-            <span>{t(error)}</span>
-            {retryLoad.current && <ToolbarButton onClick={() => void retryLoad.current?.()}>{t('重试加载')}</ToolbarButton>}
-          </div>}
 
           {showHistory ? (
             historyItems.length ? (

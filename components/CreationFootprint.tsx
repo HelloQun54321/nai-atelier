@@ -24,6 +24,7 @@ import {
   currentMonthKey, dayBounds, dayKey, dayKeyToTime, endOfWeek, formatDay, formatMonth, formatYearMonth, startOfWeek, useWideViewport,
 } from './footprint/footprintShared';
 import './footprint/footprint.css';
+import { useAlertDialogEffect } from './ConfirmDialog';
 
 interface CreationFootprintProps {
   active?: boolean;
@@ -430,11 +431,16 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({ active = t
 
   const keyUsage = <KeyUsageSection rows={eventStats?.keys || []} period={usagePeriod} includeLifetime={range === 'all' && !selectedYear} loading={eventsLoading} error={eventsError} onRetry={() => setReload(value => value + 1)} />;
   const retry = () => setReload(value => value + 1);
-  const assetAlerts = <>
-    {assetsError && <p role="alert" className="mb-3 text-sm text-red-500">{assetsError} <button type="button" onClick={retry} className="underline">{t('重试')}</button></p>}
-    {collectionError && <p role="alert" className="mb-3 text-sm text-red-500">{collectionError} <button type="button" onClick={retry} className="underline">{t('重试')}</button></p>}
-    {chainsError && <p role="alert" className="mb-3 text-sm text-red-500">{t(chainsError)} {onRetryChains && <button type="button" onClick={onRetryChains} className="underline">{t('重试')}</button>}</p>}
-  </>;
+  const footprintAlertMessage = [
+    error && !loading ? t(error) : '',
+    assetsError ? t(assetsError) : '',
+    collectionError ? t(collectionError) : '',
+    chainsError ? t(chainsError) : '',
+  ].filter(Boolean).join('\n');
+  useAlertDialogEffect(footprintAlertMessage, {
+    title: '创作足迹加载失败',
+    action: { label: '重试', onClick: () => { retry(); onRetryChains?.(); } },
+  });
   const chainsKnown = !chainsLoading && !chainsError;
   const workshopData: WorkshopData = {
     chainStyle: chainsKnown ? chainStats.style : null,
@@ -458,9 +464,6 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({ active = t
     agentLoading,
   };
 
-  const errorBanner = error && !loading && <div role="alert" className="mb-4 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
-    <div className="flex flex-wrap items-center gap-3"><span className="min-w-0 flex-1">{error}</span><button type="button" onClick={retry} className="mobile-touch rounded-lg border border-current px-3 py-1 text-xs font-semibold">{t('重试')}</button></div>
-  </div>;
   const emptyState = <div className="appearance-group rounded-2xl border border-gray-200 bg-white py-14 dark:border-gray-800 dark:bg-gray-850">
     <EmptyState icon={<Footprints className="h-8 w-8" />} title={t('还没有创作记录')} action={<div className="flex flex-wrap items-center justify-center gap-2"><ToolbarButton tone="primary" onClick={onOpenLab}><FlaskConical />{t('去实验室创作')}</ToolbarButton><ToolbarButton onClick={() => onOpenHistory({ sort: 'newest' })}>{t('打开历史')}</ToolbarButton></div>} />
   </div>;
@@ -472,7 +475,7 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({ active = t
   };
 
   const panel = tab === 'workshop'
-    ? <FootprintWorkshop keyUsage={keyUsage} stats={hasData ? stats : null} statsLoading={!stats && !error} data={workshopData} alerts={assetAlerts} onOpenModel={openModel} onOpenOperation={openOperation} onOpenRoll={onOpenRoll} onOpenCollection={onOpenCollection} />
+    ? <FootprintWorkshop keyUsage={keyUsage} stats={hasData ? stats : null} statsLoading={!stats && !error} data={workshopData} onOpenModel={openModel} onOpenOperation={openOperation} onOpenRoll={onOpenRoll} onOpenCollection={onOpenCollection} />
     : tab === 'calendar'
       ? historyPanel(data => <FootprintCalendar granularity={granularity} stats={data} gallery={gallery} weekStart={weekStart} selectedMonth={selectedMonth} activeYear={activeYear} onOpenDay={openDay} onDrillMonth={drillMonth} />)
       : tab === 'recipes'
@@ -509,7 +512,6 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({ active = t
       <div ref={scrollRef} onScroll={onScrollRestore} className="workspace-scroll-viewport min-h-0 flex-1 overflow-y-scroll overscroll-contain px-3 pb-28 pt-3 md:px-6 md:pb-10 md:pt-5 2xl:px-10">
         <div className="mx-auto w-full max-w-[1920px]">
           {!wide && <div className="mb-3 flex items-center gap-2 [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1">{periodControls}</div>}
-          {errorBanner}
           <div key={tab} className="fp-panel-enter">{panel}</div>
         </div>
       </div>

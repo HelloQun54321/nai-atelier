@@ -934,7 +934,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(anchors.anchors.map(a => a.label)).toEqual(['女主·雨中奔跑', '少年·撑伞']);
   });
 
-  it('handles cross-tab clean sync, revision conflict banner with 3 recovery actions, and templates refresh', async () => {
+  it('handles cross-tab clean sync, revision conflict dialog with 3 recovery actions, and templates refresh', async () => {
     let crossTabListener: ((event: ComicCrossTabEvent) => void) | null = null;
     vi.spyOn(comicBookshelfServiceModule, 'subscribeComicCrossTabEvents').mockImplementation(listener => {
       crossTabListener = listener;
@@ -973,7 +973,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
       expect(notify).toHaveBeenCalledWith('已在另一标签页同步最新改动');
     });
 
-    // 2. 本地有未保存修改时保存返回 409 revision_conflict -> 出现冲突横幅，三选一动作可用
+    // 2. 本地有未保存修改时保存返回 409 revision_conflict -> 弹出冲突弹窗，三选一动作可用
     saveSpy.mockResolvedValueOnce({
       ok: false,
       book: remoteBook,
@@ -989,14 +989,14 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(screen.getByRole('button', { name: '添加场景定位' }));
     // 切换页面/触发持久化前等待防抖保存触发
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toBeTruthy();
+      expect(screen.getByRole('alertdialog')).toBeTruthy();
     }, { timeout: 2000 });
     expect(saveSpy.mock.calls[0]?.[1]).toEqual({ expectedRevision: 2 });
     expect(screen.getByRole('button', { name: '加载最新' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '覆盖保存' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '另存为副本' })).toBeTruthy();
 
-    // 动作 A：覆盖保存 -> 带 forceOverwrite: true 并清除冲突横幅
+    // 动作 A：覆盖保存 -> 带 forceOverwrite: true 并关闭冲突弹窗
     saveSpy.mockResolvedValueOnce({
       ok: true,
       book: { ...remoteBook, revision: 4 },
@@ -1004,21 +1004,21 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: '覆盖保存' }));
     await waitFor(() => {
-      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.queryByRole('alertdialog')).toBeNull();
     });
     expect(saveSpy.mock.calls[1]?.[1]).toEqual({ forceOverwrite: true });
 
-    // 动作 B：脏状态下跨标签页广播 -> 再次弹出冲突横幅 -> 点「加载最新」恢复
+    // 动作 B：脏状态下跨标签页广播 -> 再次弹出冲突弹窗 -> 点「加载最新」恢复
     fireEvent.click(screen.getByRole('button', { name: '添加场景定位' }));
     const remoteV5 = { ...remoteBook, revision: 5, pages: [{ ...remotePage, title: '远端第5版' }] };
     loadSpy.mockResolvedValueOnce({ books: [remoteV5], syncedToServer: true });
     crossTabListener!({ type: 'book-saved', bookId: 'book-sync-1', revision: 5, updatedAt: Date.now() + 500 });
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toBeTruthy();
+      expect(screen.getByRole('alertdialog')).toBeTruthy();
     });
     fireEvent.click(screen.getByRole('button', { name: '加载最新' }));
     await waitFor(() => {
-      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.queryByRole('alertdialog')).toBeNull();
       expect(notify).toHaveBeenCalledWith('已加载最新内容');
     });
 
@@ -1026,7 +1026,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(screen.getByRole('button', { name: '添加场景定位' }));
     crossTabListener!({ type: 'book-saved', bookId: 'book-sync-1', revision: 6, updatedAt: Date.now() + 600 });
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toBeTruthy();
+      expect(screen.getByRole('alertdialog')).toBeTruthy();
     });
     saveSpy.mockImplementationOnce(async (bookArg) => ({
       ok: true,
@@ -1035,7 +1035,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     }));
     fireEvent.click(screen.getByRole('button', { name: '另存为副本' }));
     await waitFor(() => {
-      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.queryByRole('alertdialog')).toBeNull();
       expect(notify).toHaveBeenCalledWith(expect.stringContaining('已另存为副本'));
     });
 

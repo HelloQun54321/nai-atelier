@@ -1,4 +1,5 @@
 import { t, useLanguage } from '../services/i18n';
+import { useAlertDialogEffect } from './ConfirmDialog';
 import { PressRevealSurface } from './PressRevealSurface';
 
 import React from 'react';
@@ -108,6 +109,7 @@ export const ChainEditorPreview: React.FC<ChainEditorPreviewProps> = ({
     notify,
 }) => {
   useLanguage();
+    useAlertDialogEffect(errorMsg || '', { title: t('生成失败') });
     const queueStatus = useCloudQueueStatus();
 
     return (
@@ -209,7 +211,6 @@ export const ChainEditorPreview: React.FC<ChainEditorPreviewProps> = ({
                 )}
 
                 <div className={`${historyItems && historyItems.length >= 2 && onSelectHistoryIndex ? 'mt-2.5' : 'mt-4'} flex flex-none flex-col items-center`}>
-                    {errorMsg && <div role="alert" className="mb-2 w-full max-w-sm rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-center text-xs text-red-600 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">{errorMsg}</div>}
                     <div className={`flex w-full items-stretch justify-center gap-2 ${hideGenerateButtonOnMobile ? 'hidden lg:flex' : ''}`}>
                     {generationCountControl ? <GenerationCountControl {...generationCountControl} generationProgress={generationProgress} showQueueStatus={showQueueStatus} onGenerate={handleGenerate} costLabel={generationCostLabel} unavailableLabel={unavailableLabel} busy={isGenerating} disabled={isGenerating || generationDisabled} /> : <>
                     <button onClick={handleGenerate} disabled={isGenerating || generationDisabled || (showQueueStatus && isCloudQueueTaskActive(queueStatus))} className={`generation-action-button generation-action-button--workbench flex min-h-11 w-full max-w-xs items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold ${isGenerating && (!isCloudQueueTaskActive(queueStatus) || queueStatus?.phase === 'generating' || Boolean(queueStatus?.proxy)) ? 'generation-action-button--loading' : 'disabled:opacity-50'}`}>

@@ -237,3 +237,40 @@ export const useAlertDialog = () => {
         });
     }, [context]);
 };
+
+/** 将条件渲染的横幅提醒改为一次性弹窗：同一消息不重复弹出，清空后可再次提示，重试动作成功后再次失败会重新提示。 */
+export const useAlertDialogEffect = (
+    message: string | null | undefined,
+    options?: { title?: string; tone?: 'primary' | 'danger'; action?: { label: string; onClick: () => void | Promise<void> } },
+) => {
+    const alertDialog = useAlertDialog();
+    const lastMessageRef = useRef('');
+    const optionsRef = useRef(options);
+    optionsRef.current = options;
+    useEffect(() => {
+        const next = (message ?? '').trim();
+        if (!next) {
+            lastMessageRef.current = '';
+            return;
+        }
+        if (lastMessageRef.current === next) return;
+        lastMessageRef.current = next;
+        const current = optionsRef.current;
+        const action = current?.action;
+        alertDialog(next, {
+            ...(current?.title ? { title: current.title } : {}),
+            ...(current?.tone ? { tone: current.tone } : {}),
+            ...(action
+                ? {
+                    action: {
+                        label: action.label,
+                        onClick: () => {
+                            lastMessageRef.current = '';
+                            return action.onClick();
+                        },
+                    },
+                }
+                : {}),
+        });
+    }, [alertDialog, message]);
+};

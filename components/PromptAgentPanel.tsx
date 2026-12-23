@@ -1,5 +1,6 @@
 import { confirmationCostScope } from '../services/dailyConfirmation';
 import { t, useLanguage, getLanguage } from '../services/i18n';
+import { useAlertDialogEffect } from './ConfirmDialog';
 import './AgentSurface.css';
 import { getAgentActiveView, getAgentViewLabel, subscribeAgentView } from '../services/agentCommands';
 import { normalizeAgentGenerationResult, agentGenerationFailure, agentOperationError } from '../services/agentOperation.mjs';
@@ -756,6 +757,26 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
 
   const activeSession = sessions.find(item => item.id === activeSessionId);
   const activeModel = models.find(item => item.provider === activeSession?.provider && item.id === activeSession?.model);
+  useAlertDialogEffect(sessionsLoaded && sessionsLoadError ? sessionsLoadError : '', {
+    title: '会话加载失败',
+    action: { label: '重试', onClick: () => { void refreshSessions().catch(() => {}); } },
+  });
+  useAlertDialogEffect(logExportError || '', { title: '导出失败' });
+  useAlertDialogEffect(runtimeWarning || '', { title: '提示', tone: 'primary' });
+  useAlertDialogEffect(
+    modelsLoaded && !activeModel ? (models.length ? '模型不可用，请重新选择' : '请接入模型服务') : '',
+    {
+      title: '选择模型',
+      tone: 'primary',
+      action: {
+        label: models.length ? '选择模型' : '接入 API',
+        onClick: () => {
+          if (models.length) setShowModelMenu(true);
+          else window.dispatchEvent(new CustomEvent('nai-open-global-settings', { detail: { section: 'agent' } }));
+        },
+      },
+    },
+  );
   const supportsImages = Boolean(activeModel?.imageInput);
   const attachmentsFull = (!supportsImages || attachments.filter(item => item.kind === 'image').length >= MAX_IMAGE_ATTACHMENTS)
     && attachments.filter(item => item.kind === 'text').length >= MAX_TEXT_ATTACHMENTS;
@@ -1410,10 +1431,6 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
           <p>{t(sessionsLoadError)}</p>
           <button type="button" onClick={() => { void refreshSessions().catch(() => {}); }} className="mobile-touch mt-3 rounded-lg px-3 py-2 font-bold text-indigo-600 underline dark:text-indigo-300">{t('重试')}</button>
         </div> : !sessionsLoaded || sessionsLoading ? <InlineSpinner label={t('正在加载对话…')} className="py-8 text-xs" /> : <>
-        {sessionsLoadError && <div role="status" className="absolute inset-x-2 top-0 z-10 flex items-center justify-between gap-2 rounded-lg bg-red-50 px-2 py-2 text-xs text-red-600 shadow dark:bg-red-950/30 dark:text-red-300">
-          <span>{t(sessionsLoadError)}</span>
-          <button type="button" onClick={() => { void refreshSessions().catch(() => {}); }} className="mobile-touch shrink-0 rounded px-2 py-1 font-bold underline">{t('重试')}</button>
-        </div>}
         {sessions.filter(session => (session.title || '').toLowerCase().includes(sessionSearch.trim().toLowerCase())).length === 0 ? (
           <div className="py-8 text-center text-xs text-gray-400">{t("没有找到匹配的对话")}</div>
         ) : sessions.filter(session => (session.title || '').toLowerCase().includes(sessionSearch.trim().toLowerCase())).map(session => <div key={session.id} className={`group relative min-h-[4.75rem] rounded-xl border ${session.id === activeSessionId ? 'border-indigo-300 bg-indigo-50 dark:border-indigo-800 dark:bg-indigo-950/30' : 'border-transparent hover:bg-gray-50 dark:hover:bg-gray-800'}`}>
@@ -1433,9 +1450,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
     </aside>
 
     <section className="relative flex min-w-0 flex-1 flex-col">
-      {runtimeWarning && <p role="status" className="border-b border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">{runtimeWarning}</p>}
       {(taskSnapshot.pending || []).filter(item => !item.approved).map(item => <div key={item.requestId} className="flex flex-wrap items-center gap-2 border-b border-amber-200 p-2 text-xs dark:border-amber-900 dark:text-gray-300"><span className="min-w-0 flex-1">{t("任务等待你确认：{0}", [item.operation.action])}</span><button type="button" className="mobile-touch px-2 text-indigo-600 dark:text-indigo-300" onClick={() => handleConfirmedAction({ type: 'action', action: item.operation.action === 'request_generation' ? { kind: 'request_generation', patch: { requestId: item.requestId, reason: '接续上次请求', count: item.operation.payload.count as number | undefined, placement: item.operation.payload.placement as 'end' | 'next' | undefined } } : { kind: 'request_project_action', patch: { ...item.operation, requestId: item.requestId, title: '接续项目操作？', consequence: JSON.stringify(item.operation) } }, draft: item.operation.payload.draft as PromptAgentDraft | undefined })}>{t("查看并决定")}</button></div>)}
-      {modelsLoaded && !activeModel && <div className="flex flex-wrap items-center gap-2 border-b border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-700 dark:border-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-200"><span className="min-w-0 flex-1">{models.length ? t("模型不可用，请重新选择") : t("请接入模型服务")}</span><button type="button" onClick={models.length ? () => setShowModelMenu(true) : openAgentSettings} className="mobile-touch rounded-lg bg-indigo-700 px-3 text-white">{models.length ? t("选择模型") : t("接入 API")}</button></div>}
       {/* 顶栏与状态栏合流为单行（节省约 36px 空间） */}
       <header className="appearance-group border-b border-gray-200 bg-white pt-[env(safe-area-inset-top)] dark:border-gray-800 dark:bg-gray-900">
         <div className="flex h-12 items-center gap-1 px-2 md:px-3">
@@ -1515,7 +1530,6 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
           <span aria-live="polite">{t("已读取：{0}{1}", [pageRead?.title || t("页面尚未就绪"), pageRead?.capturedAt ? ` · ${new Date(pageRead.capturedAt).toLocaleTimeString(getLanguage(), { hour: '2-digit', minute: '2-digit' })}` : ''])}</span>
         </div>
       </header>
-      {logExportError && <div role="status" className="absolute right-3 top-[calc(3.25rem+env(safe-area-inset-top))] z-40 max-w-[min(28rem,calc(100%-1.5rem))] rounded-lg bg-red-50 px-2 py-1 text-micro font-bold text-red-600 shadow dark:bg-red-950/80 dark:text-red-300">{logExportError}</div>}
       {(compacting || compactionNotice) && <div role="status" className={`absolute right-3 top-[calc(3.25rem+env(safe-area-inset-top))] z-40 max-w-[min(28rem,calc(100%-1.5rem))] rounded-lg px-2 py-1 text-micro font-bold shadow ${compactionNotice?.error ? 'bg-red-50 text-red-600 dark:bg-red-950/80 dark:text-red-300' : 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-200'}`}>{t(compacting ? '正在压缩上下文…' : compactionNotice!.text)}</div>}
 
       <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col overflow-hidden">

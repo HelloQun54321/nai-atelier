@@ -38,7 +38,7 @@ import { ChainInfoModal, UpdateChainInfo } from './chain/ChainInfoModal';
 import { ChainTagManager } from './chain/ChainTagManager';
 import { getCustomChainTags } from '../services/chainTags';
 import { chainReferenceSummary } from '../services/chainReferenceBadges';
-import { useConfirmDialog } from './ConfirmDialog';
+import { useAlertDialogEffect, useConfirmDialog } from './ConfirmDialog';
 import { createUuid } from '../services/id';
 import {
   ReadingBookmarkEntry,
@@ -695,6 +695,11 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
     });
   }, [typeChains, chainMetaById, type, deferredSearchTerm, favoritesOnly, untestedOnly, vibesOnly, characterRefsOnly, favorites, selectedModel, selectedTags, sortOption, randomOrder, selecting, syncSelection.open, syncSelection.view, syncSelection.recordFilter, syncSelection.entries, activeFolder, matchingFolderIds, folderStore.state, isGuest]);
 
+  useAlertDialogEffect(filteredChains.length > 0 && !isLoading && loadError ? loadError : '', {
+    title: t('加载失败'),
+    action: { label: t('重试'), onClick: () => onRefresh?.() },
+  });
+
   // 批量删除只针对当前筛选；隐藏项与已消失项不保留选择。
   const selectedChains = useMemo(() => filteredChains.filter(chain => selectedIds.has(chain.id)), [filteredChains, selectedIds]);
   const filteredChainIds = useMemo(() => filteredChains.map(chain => chain.id), [filteredChains]);
@@ -1130,7 +1135,6 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
         <div data-workspace-body className="flex min-h-0 flex-1 flex-col md:flex-row">
         {type === 'style' && !isGuest && <ChainFolderNavigation expanded={foldersExpanded} store={folderStore} selected={activeFolder} onSelect={selectFolder} chainIds={styleChainIds} countsPending={Boolean((isLoading || loadError) && !chains.length)} onMove={(ids, folder) => setFolderMemberships(ids, { [folder]: true })} notify={notify} disabled={bulkDeleteBusy || syncSelection.busy} onRequestClose={() => setFoldersOpen(false)} />}
         <div ref={chainScrollRef} onScroll={() => { onScrollRestore(); bookmarkTracker.onScrollTrack(); }} className="workspace-scroll-viewport min-h-0 min-w-0 flex-1 overflow-y-auto p-3 md:p-5">
-            {filteredChains.length > 0 && !isLoading && loadError && <div role="alert" className="mb-3 flex items-center justify-center gap-2 text-center text-sm text-gray-500">{t(loadError)}<button type="button" onClick={onRefresh} className="mobile-touch underline">{t('重试')}</button></div>}
           {filteredChains.length === 0 && (isLoading || loadError) ? (isLoading ? <PageSpinner /> : <WorkspacePageState role="alert" className="py-20 text-center text-sm text-gray-500">{t(loadError || '')}{loadError && <button type="button" onClick={onRefresh} className="mobile-touch ml-2 underline">{t('重试')}</button>}</WorkspacePageState>) : favoritesOnly && !favoritesReady ? (favoritesError ? <WorkspacePageState role="alert" className="py-20 text-center text-sm text-gray-500">{favoritesError}<button type="button" className="mobile-touch ml-2 underline" onClick={() => setFavoritesRetry(value => value + 1)}>{t('重新加载')}</button></WorkspacePageState> : <PageSpinner />) : filteredChains.length === 0 ? emptyFiltersActive ? (
             <EmptyState
               className="min-h-60"

@@ -8,6 +8,7 @@ import { TaggerRemoteAccessSettings } from './TaggerRemoteAccessSettings';
 import { setCleanSharedImages, useCleanSharedImages, setSharedImageCustomText, useSharedImageCustomText, setSharedImageCleanContent, useSharedImageCleanContent, setImageDownloadFormat, useImageDownloadFormat } from '../services/imageSharing';
 import { copyTagText } from '../services/externalImageTags';
 import { InlineSpinner } from './DesignSystem';
+import { useAlertDialogEffect } from './ConfirmDialog';
 import { DataBackupManager } from './DataBackupManager';
 import { StorageLocationManager } from './StorageLocationManager';
 import { ArtistSampleManager } from './ArtistSampleManager';
@@ -291,6 +292,10 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
   const importFileRef = React.useRef<HTMLInputElement | null>(null);
   const themeLibrary = useSharedAppearancePresets(open, appearancePreferences, setAppearancePreferences);
   const themeLibraryBusy = !themeLibrary.ready || themeLibrary.busy;
+  useAlertDialogEffect(themeLibrary.error ? '主题库同步失败，修改尚未保存，请重试' : '', {
+    title: '主题库同步失败',
+    action: { label: '重试', onClick: () => themeLibrary.refresh() },
+  });
   // 返回与关闭共用在途保护，防止 popstate 完成前重复 history.back()。
   // 手机子页单独入栈；明确关闭整窗时按子页、分类依次清理。
   const closingRef = useRef(false);
@@ -550,6 +555,11 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
       if (isCurrent() && !hasSnapshot) setKeyVaultLoading(false);
     }
   };
+
+  useAlertDialogEffect(!keyVaultLoaded && keyVaultLoadError ? keyVaultLoadError : '', {
+    title: '读取失败',
+    action: { label: '重试', onClick: () => { void refreshVault().catch(() => {}); } },
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -995,7 +1005,6 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
                   />
 
                   {!themeLibrary.ready && !themeLibrary.error && <p role="status" className="mb-2 text-meta text-gray-500 dark:text-gray-400">{t('正在同步工坊主题库…')}</p>}
-                  {themeLibrary.error && <div role="alert" className="mb-2 flex items-center gap-2 text-meta text-red-600 dark:text-red-300"><span>{t('主题库同步失败，修改尚未保存，请重试')}</span><button type="button" data-appearance="control" data-tone="neutral" onClick={() => themeLibrary.refresh()} className={SETTINGS_BTN_INLINE}>{t('重试')}</button></div>}
                   {appearanceModified && <div className="mb-3 flex flex-wrap items-center gap-2 text-meta">
                     <span role="status" className="text-indigo-600 dark:text-indigo-400">{t('当前外观已修改')}</span>
                     {activePreset && !activePreset.isBuiltin && <button type="button" disabled={themeLibraryBusy} data-appearance="control" data-tone="neutral" onClick={() => themeLibrary.change(() => sharedAppearancePresets.update({ ...activePreset, ...appearanceValues(appearancePreferences) }))} className={SETTINGS_BTN_INLINE}>{t('保存修改')}</button>}
@@ -1471,10 +1480,6 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
             >
               <div className="space-y-2">
                 {!keyVaultLoaded && keyVaultLoading && <p role="status" className="sr-only">{t('正在读取配置…')}</p>}
-                {!keyVaultLoaded && keyVaultLoadError && <div role="alert" className="flex items-center justify-between gap-3 rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-950/40 dark:text-red-300">
-                  <span>{t(keyVaultLoadError)}</span>
-                  <button type="button" data-appearance="control" data-tone="neutral" onClick={() => { void refreshVault().catch(() => {}); }} className={`${SETTINGS_BTN_INLINE} shrink-0`}>{t('重试')}</button>
-                </div>}
                 {keyVaultLoaded && keyVault.length === 0 && (
                   <p className="rounded-xl border border-dashed border-gray-300 px-3 py-4 text-center text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400">{t("暂无密钥")}</p>
                 )}

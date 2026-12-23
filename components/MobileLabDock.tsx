@@ -7,6 +7,7 @@ import type { NaiRuntimeConfig } from '../services/naiRuntime';
 import { GenerationCountControl, type GenerationCountControlProps } from './GenerationCountControl';
 import { MobileGenerationResources } from './MobileGenerationResources';
 import { SmartImage } from './SmartImage';
+import { useAlertDialogEffect } from './ConfirmDialog';
 
 export interface MobileLabDockProps {
   apiKey: string;
@@ -29,6 +30,7 @@ export const MobileLabDock: React.FC<MobileLabDockProps> = ({
   apiKey, perUseChannel, budget, subscription, runtime, keyboardOffset = 0, previewImage, errorMsg, onOpenLightbox, generation,
 }) => {
   useLanguage();
+  useAlertDialogEffect(errorMsg || '', { title: '生成失败' });
   const [previewOpen, setPreviewOpen] = useState(false);
   useEffect(() => {
     if (keyboardOffset > 0) setPreviewOpen(false);
@@ -63,12 +65,6 @@ export const MobileLabDock: React.FC<MobileLabDockProps> = ({
               <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />{t('收起预览')}
             </button>
           </div>
-        </div>
-      )}
-
-      {errorMsg && (
-        <div role="alert" className="mx-3 mb-1 max-h-[20dvh] overflow-y-auto rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs leading-5 text-red-600 shadow-sm dark:border-red-900/60 dark:bg-red-950/80 dark:text-red-300">
-          {errorMsg}
         </div>
       )}
 

@@ -9,7 +9,7 @@ import { MobileBottomSheet, useMobileHistoryLayer } from './MobileUI';
 import { extractMetadata, IMPORT_SESSION_KEY, parseNovelAIMetadata } from '../services/metadataService';
 import { compilePrompt, hasConsistentStructuredHistoryPrompt } from '../services/promptUtils';
 import { ParamsViewer } from './ParamsViewer';
-import { useConfirmDialog } from './ConfirmDialog';
+import { useAlertDialogEffect, useConfirmDialog } from './ConfirmDialog';
 import { ImageActivityContext, SmartImage } from './SmartImage';
 import { createUuid } from '../services/id';
 import { mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
@@ -756,6 +756,10 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
     };
 
     refreshPageRef.current = goToPage;
+    useAlertDialogEffect(loadFailed ? t('历史加载失败') : '', {
+        title: t('加载失败'),
+        action: { label: t('重试'), onClick: () => { void goToPage(currentPageRef.current, true); } },
+    });
 
     // 自动翻页：把下一页内容追加到当前列表下方（与分页器跳页的整页替换不同）。
     // 追加模式不回顶、不替换，最新图始终留在列表顶部；用 ref 防并发与跳页竞态。
@@ -1750,7 +1754,6 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
             </WorkspaceChrome>
             <div ref={historyScrollRef} onScroll={() => { onScrollRestore(); bookmarkTracker.onScrollTrack(); }} className="workspace-scroll-viewport flex-1 overflow-y-auto p-4 md:p-6 pb-20">
                 {(moveCapability === 'requires-remote-migration' || migrationArchive?.error) && <div role="status" className="mb-4 space-y-2 text-sm"><p>{t('请先完成本地历史迁移，再使用回收站清理')}</p>{migrationArchive?.error && <p className="break-words">{migrationArchive.error}</p>}<div className="flex flex-wrap gap-2">{migrationArchive && <ToolbarButton onClick={() => setShowMigrationArchive(true)}>{t('浏览器历史只读档案')}</ToolbarButton>}<ToolbarButton disabled={migrationProgress !== null} onClick={() => void retryMigration()}>{t('重试迁移')}</ToolbarButton></div></div>}
-                {loadFailed && <div role="alert" className="mb-4 flex items-center justify-center gap-3 text-sm text-gray-500"><span>{t("历史加载失败")}</span><ToolbarButton onClick={() => void goToPage(currentPageRef.current, true)}>{t("重试")}</ToolbarButton></div>}
                 {isLoading && items.length > 0 && <InlineSpinner label={t('加载中…')} className="mb-4 w-full" />}
                 {isLoading && items.length === 0 ? (
                     <PageSpinner />

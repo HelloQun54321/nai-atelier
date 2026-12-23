@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ConfirmDialogProvider } from '../../components/ConfirmDialog';
 import { PromptAgentSettings } from '../../components/PromptAgentSettings';
@@ -29,7 +29,7 @@ it('设置只加载模型与 API，保留生图协作，不再请求或展示注
   expect(notify).not.toHaveBeenCalledWith('读取 AI 模型服务失败', 'error');
 });
 
-it('模型和连接首读未完成时不显示空状态，读取失败可在原位重试', async () => {
+it('模型和连接首读未完成时不显示空状态，读取失败可通过弹窗重试', async () => {
   let resolveModels!: (response: Response) => void;
   let configReads = 0, modelReads = 0;
   const fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -45,11 +45,13 @@ it('模型和连接首读未完成时不显示空状态，读取失败可在原�
   vi.stubGlobal('fetch', fetch);
   const notify = vi.fn();
   render(<ConfirmDialogProvider><PromptAgentSettings notify={notify} /></ConfirmDialogProvider>);
-  expect(await screen.findByRole('alert')).toBeTruthy();
+  const dialog = await screen.findByRole('alertdialog');
+  expect(within(dialog).getByText('读取 AI 模型服务失败')).toBeTruthy();
   expect(screen.queryByText('尚未配置模型服务')).toBeNull();
   expect(screen.queryByText('尚未连接 API')).toBeNull();
-  fireEvent.click(screen.getByRole('alert').querySelector('button')!);
+  fireEvent.click(within(dialog).getByRole('button', { name: '重试' }));
   expect(await screen.findByText('正在读取模型列表…')).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   expect(screen.queryByText('还没有模型，请先连接 API')).toBeNull();
   await act(async () => resolveModels(Response.json({ items: [] })));
   expect(await screen.findByText('尚未配置模型服务')).toBeTruthy();

@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import type { PromptChain } from '../../types';
 import { t } from '../../services/i18n';
-import { useConfirmDialog } from '../ConfirmDialog';
+import { useAlertDialogEffect, useConfirmDialog } from '../ConfirmDialog';
 import { displayModelName, type ComicStoryboardAiConfig } from '../../services/promptAgent';
 import { formatGenerationCostLabel } from '../../services/anlasBudget';
 import { searchCharacterDictionary, type CharacterDictionaryEntry } from '../../services/tagDictionary';
@@ -295,6 +295,10 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
       ? `${aiZonePlan.zones[0].resolution.width}×${aiZonePlan.zones[0].resolution.height} ${t('超出免费规格')}`
       : undefined;
   const warningText = !canGenerate ? t('请先填写全页画风或编排定位点') : zoneWarningText;
+  useAlertDialogEffect(
+    aiZonePlan.overallLevel === 'hard-exceeded' ? t('单个半页的定位点超过 24 个，请减少定位点') : '',
+    { title: t('定位点数量提醒'), tone: 'danger' },
+  );
   const handleClearGeneratedImage = () => {
     void confirmAction({
       title: t('清空当前页成图？'),
@@ -667,12 +671,6 @@ export const ComicInspectorAiPageTab: React.FC<ComicInspectorAiPageTabProps> = (
             </>
           )}
         >
-          {aiZonePlan.overallLevel === 'hard-exceeded' && (
-            <p className="rounded-lg bg-red-50 px-2.5 py-1.5 text-meta text-red-700 dark:bg-red-950/40 dark:text-red-300">
-              {t('单个半页的定位点超过 24 个，请减少定位点')}
-            </p>
-          )}
-
           {aiPage.anchors.length > 0 && <AnchorLegend />}
 
           {bubbleAnchorCount > 0 && (

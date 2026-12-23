@@ -14,7 +14,7 @@ const { confirmAction, syncSelection } = vi.hoisted(() => ({
     accepts: vi.fn(() => true), begin: vi.fn(), cancel: vi.fn(), toggle: vi.fn(), actOnEntries: vi.fn(),
   },
 }));
-vi.mock('../../components/ConfirmDialog', () => ({ useConfirmDialog: () => confirmAction }));
+vi.mock('../../components/ConfirmDialog', () => ({ useConfirmDialog: () => confirmAction, useAlertDialogEffect: () => {} }));
 vi.mock('../../services/collectionFavorites', () => ({
   ensureCollection: async () => {}, collectionSnapshot: () => [],
   collectionTargetActive: () => false, readLegacyFavoriteIds: (key: string) => new Set(JSON.parse(localStorage.getItem(key) || '[]')), subscribeCollection: () => () => {},

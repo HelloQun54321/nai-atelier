@@ -29,6 +29,7 @@ vi.mock('../../services/anlasBudget', () => ({ useAnlasBudget: () => ({ remainin
 vi.mock('../../services/api', async original => ({ ...await original<typeof import('../../services/api')>(), api: { uploadFile: mocks.upload } }));
 vi.mock('../../components/ConfirmDialog', () => ({
   useConfirmDialog: () => mocks.confirm,
+  useAlertDialogEffect: () => {},
   // 错误与状态都已改为弹窗：把正文与附加动作挂到无障碍树上，原有查找与点击断言照常成立。
   useAlertDialog: () => (message: string, options?: { action?: { label: string; onClick: () => void | Promise<void> } }) => {
     mocks.alert(message);

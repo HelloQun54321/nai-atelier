@@ -11,7 +11,7 @@ import type { PromptChain } from '../../types';
 import { flushDirectoryPickerHistory, pickDirectoryOptionAsync } from '../support/directoryPicker';
 
 const { get, put, confirm, favorites, favoriteListeners, ensureFavorites } = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), confirm: vi.fn(async () => true), favorites: [] as any[], favoriteListeners: new Set<() => void>(), ensureFavorites: vi.fn(async () => {}) }));
-vi.mock('../../components/ConfirmDialog', () => ({ useConfirmDialog: () => confirm }));
+vi.mock('../../components/ConfirmDialog', () => ({ useConfirmDialog: () => confirm, useAlertDialogEffect: () => {} }));
 vi.mock('../../services/api', () => ({ api: { get, put, post: vi.fn() } }));
 vi.mock('../../services/collectionFavorites', () => ({ ensureCollection: ensureFavorites, collectionSnapshot: () => favorites, readLegacyFavoriteIds: () => new Set(), subscribeCollection: (listener: () => void) => { favoriteListeners.add(listener); return () => { favoriteListeners.delete(listener); }; } }));
 vi.mock('../../services/stChatu8Preferences', () => ({ useStChatu8Preferences: () => ({ enabled: false }) }));

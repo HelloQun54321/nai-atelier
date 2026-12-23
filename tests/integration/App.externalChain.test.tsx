@@ -32,7 +32,7 @@ vi.mock('../../services/promptLibraryDirectories', async importOriginal => ({ ..
 vi.mock('../../services/promptLibraryCategoryTree', async importOriginal => ({ ...(await importOriginal<typeof import('../../services/promptLibraryCategoryTree')>()), loadPromptLibraryCategoryTree: mocks.loadCategoryTree, savePromptLibraryCategoryTree: mocks.saveCategoryTree }));
 vi.mock('../../services/dbService', () => ({ db: mocks }));
 vi.mock('../../services/collectorAppearance', () => ({ useCollectorAppearance: () => {} }));
-vi.mock('../../components/ConfirmDialog', () => ({ useConfirmDialog: () => mocks.confirm, useOptionalConfirmDialog: () => mocks.confirm }));
+vi.mock('../../components/ConfirmDialog', () => ({ useConfirmDialog: () => mocks.confirm, useOptionalConfirmDialog: () => mocks.confirm, useAlertDialog: () => vi.fn(), useAlertDialogEffect: () => {} }));
 vi.mock('../../components/Layout', () => ({ Layout: ({ children, onNavigate, currentView, toast, appearancePreferences, setAppearancePreferences }: any) => <>
   <div data-testid="view">{currentView}</div>
   {['aitag', 'inspiration', 'list', 'prompts', 'roll', 'library', 'playground', 'content-roll', 'content-roll-library'].map(view => <button key={view} onClick={() => onNavigate(view)}>{view}</button>)}

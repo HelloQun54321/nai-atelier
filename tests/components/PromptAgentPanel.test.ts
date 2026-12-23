@@ -570,7 +570,7 @@ describe('PromptAgentPanel 顶栏前端布局规范', () => {
     reopened.unmount();
   });
 
-  it('会话抽屉首读期间显示加载，失败后可原位重试，后台刷新失败保留已读列表', async () => {
+  it('会话抽屉首读期间显示加载，首读失败可原位重试，后台刷新失败通过弹窗重试且保留已读列表', async () => {
     stubServices();
     let resolveInitial!: (sessions: PromptAgentSession[]) => void;
     const list = vi.spyOn(promptAgentService, 'listSessions')
@@ -586,11 +586,13 @@ describe('PromptAgentPanel 顶栏前端布局规范', () => {
     expect(await within(drawer).findByText('新对话')).toBeTruthy();
 
     await act(async () => window.dispatchEvent(new Event('nai-agent-runtime-changed')));
-    expect(await within(drawer).findByText('无法连接助手服务，请确认本地服务正在运行')).toBeTruthy();
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText('无法连接助手服务，请确认本地服务正在运行')).toBeTruthy();
     expect(within(drawer).getByText('新对话')).toBeTruthy();
-    fireEvent.click(within(drawer).getByRole('button', { name: '重试' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '重试' }));
     expect(await within(drawer).findByText('新对话')).toBeTruthy();
     await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   });
 
   it('会话抽屉首读失败显示重试而不是空列表', async () => {

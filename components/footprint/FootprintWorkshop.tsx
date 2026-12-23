@@ -56,7 +56,6 @@ interface Props {
   stats: UsageStats | null;
   statsLoading: boolean;
   data: WorkshopData;
-  alerts: React.ReactNode;
   onOpenModel: (model: string) => void;
   onOpenOperation: (operation: string) => void;
   onOpenRoll: () => void;
@@ -174,7 +173,7 @@ const Modes: React.FC<{ stats: UsageStats; onOpen: (operation: string) => void }
   );
 };
 
-export const FootprintWorkshop: React.FC<Props> = ({ keyUsage, stats, statsLoading, data, alerts, onOpenModel, onOpenOperation, onOpenRoll, onOpenCollection }) => {
+export const FootprintWorkshop: React.FC<Props> = ({ keyUsage, stats, statsLoading, data, onOpenModel, onOpenOperation, onOpenRoll, onOpenCollection }) => {
   const sourcePeak = Math.max(1, ...(data.collectionSources || []).map(([, amount]) => amount));
   return (
     <div className="grid gap-4 lg:grid-cols-12">
@@ -188,7 +187,6 @@ export const FootprintWorkshop: React.FC<Props> = ({ keyUsage, stats, statsLoadi
 
       <Panel index={4} aria-label={t('创作资产')} className="p-4 lg:col-span-12">
         <PanelTitle icon={<Layers />} title={t('创作资产')} className="mb-3" />
-        {alerts}
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
           <AssetTile index={0} icon={<Palette />} label={t('风格串')} amount={data.chainStyle} />
           <AssetTile index={1} icon={<UserRound />} label={t('角色库')} amount={data.chainCharacter} />

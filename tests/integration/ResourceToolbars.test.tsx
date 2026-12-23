@@ -14,7 +14,7 @@ import { startGenerationJob } from '../../services/generationJob';
 const originalScrollTo = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo');
 
 // 目录与生成服务隔离，验证精简后的入口及真实筛选行为。
-vi.mock('../../components/ConfirmDialog', () => ({ useConfirmDialog: () => vi.fn(async () => false) }));
+vi.mock('../../components/ConfirmDialog', () => ({ useConfirmDialog: () => vi.fn(async () => false), useAlertDialog: () => vi.fn(), useAlertDialogEffect: () => {} }));
 
 vi.mock('../../services/localHistory', () => ({ localHistory: {
   prepare: vi.fn(async () => 0), subscribe: () => () => {},

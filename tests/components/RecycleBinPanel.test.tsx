@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { ConfirmDialogOptions } from '../../components/ConfirmDialog';
+import { ConfirmDialogProvider, type ConfirmDialogOptions } from '../../components/ConfirmDialog';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { RecycleBinPanel, formatHistoryBinReasons, summarizeHistoryBinIssues } from '../../components/RecycleBinPanel';
 import { HistoryImageViewer } from '../../components/HistoryImageViewer';
@@ -11,7 +11,10 @@ import { localHistory, type LocalHistoryOperationResult, type LocalHistoryRecycl
 const { confirmAction, listeners } = vi.hoisted(() => ({ confirmAction: vi.fn<(options: ConfirmDialogOptions) => Promise<boolean>>(async () => false), listeners: new Set<(event: { type: string }) => void>() }));
 vi.mock('../../services/fileDownload', () => ({ downloadFile: vi.fn(async () => ({ saved: true, cancelled: false })) }));
 vi.mock('../../services/exportLocation', () => ({ beginExportTarget: () => ({}) }));
-vi.mock('../../components/ConfirmDialog', () => ({ useConfirmDialog: () => confirmAction }));
+vi.mock('../../components/ConfirmDialog', async importOriginal => {
+    const actual = await importOriginal<typeof import('../../components/ConfirmDialog')>();
+    return { ...actual, useConfirmDialog: () => confirmAction };
+});
 vi.mock('../../services/localHistory', () => ({ localHistory: { getRecycleBinPage: vi.fn(), getRecycleBinItem: vi.fn(), restoreFromRecycleBin: vi.fn(), purgeRecycleBin: vi.fn(), purgeAllRecycleBin: vi.fn(), getBrowserMigrationRecoveryMask: vi.fn(), getRecycleBinEditMask: vi.fn(), subscribe: (listener: (event: { type: string }) => void) => { listeners.add(listener); return () => listeners.delete(listener); } } }));
 vi.mock('../../components/SmartImage', () => ({ ImageActivityContext: React.createContext(true), SmartImage: ({ src, alt, className }: React.ImgHTMLAttributes<HTMLImageElement>) => <img src={src} alt={alt} className={className} />, OriginalImage: ({ src, alt, className, onLoad, onError, style }: React.ImgHTMLAttributes<HTMLImageElement>) => <img src={src} alt={alt} className={className} onLoad={onLoad} onError={onError} style={style} /> }));
 vi.mock('../../components/ParamsViewer', () => ({ ParamsViewer: (props: { prompt: string; negativePrompt: string; params: unknown; edit: unknown }) => <div data-testid="full-params">{JSON.stringify(props)}</div> }));
@@ -35,7 +38,7 @@ beforeEach(() => {
     confirmAction.mockResolvedValue(false);
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
-const setup = async () => { const notify = vi.fn(); const view = render(<RecycleBinPanel onBack={vi.fn()} notify={notify} />); await screen.findByRole('checkbox', { name: '选择回收站图片 bin-1' }); return { ...view, notify }; };
+const setup = async () => { const notify = vi.fn(); const view = render(<ConfirmDialogProvider><RecycleBinPanel onBack={vi.fn()} notify={notify} /></ConfirmDialogProvider>); await screen.findByRole('checkbox', { name: '选择回收站图片 bin-1' }); return { ...view, notify }; };
 
 it('原图详情完整传递 prompt/negative/params/edit，列表和详情均无收藏写入口', async () => {
     await setup();
@@ -103,7 +106,10 @@ it('桌面显式刷新不打断当前选择，更新版本后允许重试', asyn
     await setup(); fireEvent.click(screen.getByRole('checkbox', { name: '选择回收站图片 bin-1' }));
     expect(screen.getByLabelText('已加载 2 / 共 2')).toBeTruthy();
     act(() => listeners.forEach(listener => listener({ type: 'restore' })));
-    expect(screen.getByText('回收站已变化，可刷新后重试；当前浏览与选择仍保留')).toBeTruthy();
+    const refreshDialog = await screen.findByRole('alertdialog');
+    expect(refreshDialog.textContent).toContain('回收站已变化，可刷新后重试；当前浏览与选择仍保留');
+    fireEvent.click(within(refreshDialog).getByRole('button', { name: '知道了' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     vi.mocked(localHistory.getRecycleBinPage).mockResolvedValue({ items: [{ ...items[0], version: 'v-new' }, items[1]], count: 2 });
     fireEvent.click(screen.getByRole('button', { name: '刷新' }));
     await waitFor(() => expect((screen.getByRole('button', { name: '恢复选中' }) as HTMLButtonElement).disabled).toBe(false));
@@ -113,10 +119,13 @@ it('桌面显式刷新不打断当前选择，更新版本后允许重试', asyn
 
 it('无法读取不伪装空回收站，重试可恢复；未知版本阻止破坏性写入', async () => {
     vi.mocked(localHistory.getRecycleBinPage).mockRejectedValueOnce(new Error('synthetic read failure'));
-    render(<RecycleBinPanel onBack={vi.fn()} notify={vi.fn()} />);
-    await screen.findByRole('alert'); expect(screen.queryByText('回收站为空')).toBeNull();
+    render(<ConfirmDialogProvider><RecycleBinPanel onBack={vi.fn()} notify={vi.fn()} /></ConfirmDialogProvider>);
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('回收站读取失败');
+    expect(screen.queryByText('回收站为空')).toBeNull();
     vi.mocked(localHistory.getRecycleBinPage).mockResolvedValue({ items: [{ ...items[0], version: '' }], count: 1 });
-    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '重试' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     fireEvent.click(await screen.findByRole('button', { name: '永久删除' }));
     expect(confirmAction).not.toHaveBeenCalled(); expect(localHistory.purgeRecycleBin).not.toHaveBeenCalled();
 });

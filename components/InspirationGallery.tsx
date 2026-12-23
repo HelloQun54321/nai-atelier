@@ -15,7 +15,7 @@ import { getDirectoryDescendantIds, getDirectoryPath } from '../services/directo
 import { Inspiration, InspirationBoard, InspirationSourceType, PromptChain, User } from '../types';
 import { createUuid } from '../services/id';
 import { COLLECTION_SORT_LABELS, CollectionSort, collectionGroupKey, getCollectionBoardIds, getCollectionTags, groupCollectionItems, normalizeInspirationTags, rememberCollectionFolder, sortCollectionGroups, sourceLabel } from '../services/inspirationUtils';
-import { useConfirmDialog } from './ConfirmDialog';
+import { useAlertDialogEffect, useConfirmDialog } from './ConfirmDialog';
 import { EmptyState, InlineSpinner, PageSpinner, ToolbarButton, ToolbarSearch, WorkspaceChrome, WorkspaceToolbar } from './DesignSystem';
 import { AnchoredToolbarPopover, FilterPanelFooter, TOOLBAR_FIELD_CLASS, TOOLBAR_LABEL_CLASS, ToolbarPopover } from './ToolbarPopover';
 import { SearchFilterChips } from './SearchFilterChips';
@@ -73,6 +73,10 @@ const isLocalFileDrag = (data: DataTransfer) => Array.from(data.types || []).inc
 export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentUser, inspirationsData, loadError, onRefresh, onImportRefresh, notify, onNavigateToPlayground, selectionFocusEnabled = true }) => {
   useLanguage();
   const confirmAction = useConfirmDialog();
+  useAlertDialogEffect(loadError || '', {
+    title: t('加载失败'),
+    action: { label: t('重试'), onClick: () => { void onRefresh(); } },
+  });
   const imageDisplay = useMobileImageDisplayPreferences('favorites');
   const mainScrollRef = useRef<HTMLDivElement>(null);
   const galleryContentRef = useRef<HTMLDivElement>(null);
@@ -820,7 +824,6 @@ export const InspirationGallery: React.FC<InspirationGalleryProps> = ({ currentU
       <div className={`aitag-split relative grid min-h-0 min-w-0 flex-1 grid-cols-1 ${openedGroup ? 'lg:grid-cols-[minmax(0,1fr)_460px]' : ''}`}>
       <main ref={mainScrollRef} onScroll={() => { selectionAnchor.onScroll(); onMainScrollRestore(); bookmarkTracker.onScrollTrack(); }} className={`${openedGroup ? 'hidden lg:block' : 'block'} workspace-scroll-viewport min-w-0 overflow-y-auto`}>
         <div ref={galleryContentRef} data-collection-focused={Boolean(selectionFocusEnabled && workGroup) || undefined} className="p-3 md:p-5">
-        {loadError && <div role="alert" className="mb-4 flex items-center justify-center gap-3 text-sm text-red-500"><span>{t(loadError)}</span><ToolbarButton onClick={() => void onRefresh()}>{t('重试')}</ToolbarButton></div>}
         {inspirationsData === null ? loadError ? null : <PageSpinner /> : filtered.length > 0 ? <>
           {imageDisplay.layout === 'masonry' ? (
             <ShortestColumnMasonry

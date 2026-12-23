@@ -5,6 +5,7 @@ import { mockGalleryGeometry } from '../support/galleryGeometry';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DanbooruGallery } from '../../components/DanbooruGallery';
+import { ConfirmDialogProvider } from '../../components/ConfirmDialog';
 import { danbooruService, resolveDanbooruQuery, type DanbooruPost } from '../../services/danbooruService';
 import type { User } from '../../types';
 import { db } from '../../services/dbService';
@@ -67,7 +68,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); delete document.documentElement.dataset.motion; delete document.documentElement.dataset.galleryFrostedCaption; });
 const setup = async () => {
   const notify = vi.fn();
-  const view = render(<DanbooruGallery active currentUser={{ id: 'synthetic' } as User} notify={notify} onNavigateToPlayground={vi.fn()} />);
+  const view = render(<ConfirmDialogProvider><DanbooruGallery active currentUser={{ id: 'synthetic' } as User} notify={notify} onNavigateToPlayground={vi.fn()} /></ConfirmDialogProvider>);
   await waitFor(() => expect(document.querySelector('[data-page-spinner]')).toBeNull());
   return { ...view, notify };
 };
@@ -75,7 +76,7 @@ it('首次首屏请求等待中不显示空结果，成功空结果与失败保�
   let resolveSearch!: (value: ReturnType<typeof result>) => void;
   search.mockReturnValue(new Promise(done => { resolveSearch = done; }));
   const notify = vi.fn();
-  const view = render(<DanbooruGallery active currentUser={{ id: 'synthetic' } as User} notify={notify} onNavigateToPlayground={vi.fn()} />);
+  const view = render(<ConfirmDialogProvider><DanbooruGallery active currentUser={{ id: 'synthetic' } as User} notify={notify} onNavigateToPlayground={vi.fn()} /></ConfirmDialogProvider>);
   expect(document.querySelector('[data-page-spinner]')).toBeTruthy();
   expect(screen.queryByText('没有找到匹配图片')).toBeNull();
   await act(async () => resolveSearch(result()));
@@ -83,7 +84,7 @@ it('首次首屏请求等待中不显示空结果，成功空结果与失败保�
   view.unmount();
 
   search.mockRejectedValue(new Error('合成请求失败'));
-  const failed = render(<DanbooruGallery active currentUser={{ id: 'synthetic' } as User} notify={notify} onNavigateToPlayground={vi.fn()} />);
+  const failed = render(<ConfirmDialogProvider><DanbooruGallery active currentUser={{ id: 'synthetic' } as User} notify={notify} onNavigateToPlayground={vi.fn()} /></ConfirmDialogProvider>);
   await screen.findByText('合成请求失败');
   expect(screen.queryByText('没有找到匹配图片')).toBeNull();
   expect(screen.queryByText('已全部加载')).toBeNull();
@@ -213,10 +214,10 @@ it('隐藏中止首屏，返回恢复加载，不被迟到旧响应覆盖', asyn
   const pending = deferred<ReturnType<typeof result>>();
   search.mockReturnValueOnce(pending.promise).mockResolvedValue(result());
   const props = { currentUser: { id: 'synthetic' } as User, notify: vi.fn(), onNavigateToPlayground: vi.fn() };
-  const { rerender } = render(<DanbooruGallery {...props} active />);
+  const { rerender } = render(<ConfirmDialogProvider><DanbooruGallery {...props} active /></ConfirmDialogProvider>);
   const signal = search.mock.calls[0][0]?.signal;
-  rerender(<DanbooruGallery {...props} active={false} />); expect(signal?.aborted).toBe(true);
-  rerender(<DanbooruGallery {...props} active />);
+  rerender(<ConfirmDialogProvider><DanbooruGallery {...props} active={false} /></ConfirmDialogProvider>); expect(signal?.aborted).toBe(true);
+  rerender(<ConfirmDialogProvider><DanbooruGallery {...props} active /></ConfirmDialogProvider>);
   await waitFor(() => expect(search).toHaveBeenCalledTimes(2));
   await act(async () => pending.resolve(result('old', [post])));
   expect(screen.queryByRole('button', { name: /synthetic artist/ })).toBeNull();

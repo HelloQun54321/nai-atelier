@@ -6,6 +6,7 @@ import { useGalleryFrostedCaption } from '../services/appearancePreferences';
 import { t, useLanguage } from '../services/i18n';
 import { PressRevealSurface } from './PressRevealSurface';
 import { ViewableImage } from './ImageLightbox';
+import { useAlertDialogEffect } from './ConfirmDialog';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AitagCacheStatus,
@@ -460,6 +461,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
   const [batchProgress, setBatchProgress] = useState<{ workId: number; completed: number; total: number } | null>(null);
   const [error, setError] = useState<string | null>(() => aitagPageCache.error);
   const [isOfflineCache, setIsOfflineCache] = useState(() => aitagPageCache.isOfflineCache);
+  useAlertDialogEffect(error || '', { title: t('加载失败') });
   const [showFilters, setShowFilters] = useState(false);
   const [filterDraft, setFilterDraft] = useState<{
     author: string;
@@ -2050,16 +2052,6 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
           style={{ overflowAnchor: 'none' }}
           className={`${selectedWork ? 'hidden lg:block' : 'block'} workspace-scroll-viewport min-h-0 overflow-x-hidden overflow-y-auto p-4 md:p-6`}
         >
-          {error && (
-            <div className={`mb-4 rounded border px-4 py-3 text-sm ${
-              isOfflineCache
-                ? 'border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-300'
-                : 'border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-300'
-            }`}>
-              {t(error)}
-            </div>
-          )}
-
           <div ref={galleryContentRef} className={isLoading || visibleItems.length === 0 ? 'h-full' : undefined}>
           {isLoading && visibleItems.length === 0 ? (
             <PageSpinner />

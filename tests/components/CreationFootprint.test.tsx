@@ -3,6 +3,7 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CreationFootprint } from '../../components/CreationFootprint';
+import { ConfirmDialogProvider } from '../../components/ConfirmDialog';
 import type { FootprintGallery, FootprintShot, UsageAssets, UsageStats } from '../../services/usageStats';
 
 const mocks = vi.hoisted(() => ({
@@ -90,10 +91,12 @@ const gallery = (overrides: Partial<FootprintGallery> = {}): FootprintGallery =>
 });
 
 const props = () => ({ chains: [], onOpenHistory: vi.fn(), onOpenCollection: vi.fn(), onOpenLab: vi.fn(), onOpenRoll: vi.fn() });
+const wrapWithDialog = (element: React.ReactElement) => <ConfirmDialogProvider>{element}</ConfirmDialogProvider>;
+const mountWithDialog = (element: React.ReactElement) => render(wrapWithDialog(element));
 const setup = (overrides: Partial<UsageStats> = {}, extra: Partial<React.ComponentProps<typeof CreationFootprint>> = {}) => {
   const handlers = props();
   mocks.getStats.mockResolvedValue(stats(overrides));
-  const view = render(<CreationFootprint active {...handlers} {...extra} />);
+  const view = mountWithDialog(<CreationFootprint active {...handlers} {...extra} />);
   return { ...view, ...handlers };
 };
 const openTab = (name: string) => fireEvent.click(screen.getByRole('tab', { name }));
@@ -226,10 +229,12 @@ it('没有记录时给出空态与去实验室入口，仍显示独立的 Key �
 
 it('统计读取失败时显示错误并可重试', async () => {
   mocks.getStats.mockRejectedValueOnce(new Error('合成统计失败')).mockResolvedValueOnce(stats());
-  render(<CreationFootprint active {...props()} />);
-  expect(await screen.findByText('合成统计失败')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: '重试' }));
+  mountWithDialog(<CreationFootprint active {...props()} />);
+  const dialog = await screen.findByRole('alertdialog');
+  expect(dialog.textContent).toContain('合成统计失败');
+  fireEvent.click(within(dialog).getByRole('button', { name: '重试' }));
   expect(await screen.findByText('作品总数')).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
 });
 
 it('统计未返回时首读显示加载圈，工坊页的 Key 用量不等待统计', async () => {
@@ -297,7 +302,7 @@ it('离开页面后，迟到的 Key 请求不会继续发起重查询', async ()
   let resolveEvents!: (value: unknown) => void;
   mocks.getEvents.mockImplementationOnce(() => new Promise(resolve => { resolveEvents = resolve; }));
   const view = setup();
-  view.rerender(<CreationFootprint active={false} {...props()} />);
+  view.rerender(wrapWithDialog(<CreationFootprint active={false} {...props()} />));
   await act(async () => { resolveEvents({ totals: [], daily: [], keys: [], generatedAt: 0 }); });
   expect(mocks.getEvents.mock.calls[0][1].aborted).toBe(true);
   for (const mock of [mocks.getStats, mocks.getAssets, mocks.getSessions, mocks.ensureCollection, mocks.getGallery]) expect(mock).not.toHaveBeenCalled();
@@ -318,11 +323,11 @@ it('资产沿用周期口径，切换周期不重读资产，重新进入页面�
   expect(await screen.findByText('2 候选 · 1 保存')).toBeTruthy();
   expect(mocks.getAssets).toHaveBeenCalledOnce();
   const handlers = props();
-  view.rerender(<CreationFootprint {...handlers} active={false} />);
-  view.rerender(<CreationFootprint {...handlers} active />);
+  view.rerender(wrapWithDialog(<CreationFootprint {...handlers} active={false} />));
+  view.rerender(wrapWithDialog(<CreationFootprint {...handlers} active />));
   await waitFor(() => expect(mocks.getAssets).toHaveBeenCalledTimes(2));
   const signal = mocks.getAssets.mock.calls[1][0] as AbortSignal;
-  view.rerender(<CreationFootprint {...handlers} active={false} />);
+  view.rerender(wrapWithDialog(<CreationFootprint {...handlers} active={false} />));
   expect(signal.aborted).toBe(true);
 });
 
@@ -361,12 +366,15 @@ it('收藏夹统计覆盖每张作品的所有归属，重复归属不重复计�
 it('收藏或资产读取失败保持未知并可重试，失败不转成空排行或零收藏', async () => {
   mocks.getAssets.mockRejectedValueOnce(new Error('合成资产失败')); mocks.ensureCollection.mockRejectedValueOnce(new Error('合成收藏失败'));
   localStorage.setItem('nai_footprint_tab', 'workshop');
-  setup(); await screen.findByText('资产读取失败，请重试'); await screen.findByText('收藏读取失败，请重试');
+  setup();
+  const dialog = await screen.findByRole('alertdialog');
+  expect(dialog.textContent).toContain('资产读取失败，请重试');
+  expect(dialog.textContent).toContain('收藏读取失败，请重试');
   expect(screen.getByRole('region', { name: 'Roll 实验排行' }).textContent).not.toContain('暂无');
   expect(screen.getByRole('region', { name: '素材与收藏来源' }).textContent).not.toContain('暂无');
   expect(screen.getByText('收藏的图片').previousElementSibling?.textContent).toBe('—');
-  fireEvent.click(within(screen.getByText('收藏读取失败，请重试')).getByRole('button', { name: '重试' }));
-  await waitFor(() => expect(screen.queryByText('收藏读取失败，请重试')).toBeNull());
+  fireEvent.click(within(dialog).getByRole('button', { name: '重试' }));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   await waitFor(() => expect(screen.getByText('收藏的图片').previousElementSibling?.textContent).toBe('0'));
 });
 
@@ -374,27 +382,36 @@ it('链库尚未读取或失败时资产不把空数组当零，可沿用父层�
   localStorage.setItem('nai_footprint_tab', 'workshop');
   mocks.getStats.mockResolvedValue(stats()); const retry = vi.fn();
   const handlers = { ...props(), onRetryChains: retry };
-  const view = render(<CreationFootprint active {...handlers} chainsLoading />);
+  const view = mountWithDialog(<CreationFootprint active {...handlers} chainsLoading />);
   await screen.findByRole('region', { name: '创作资产' });
   expect(screen.getByText('风格串').previousElementSibling?.textContent).toBe('—');
-  view.rerender(<CreationFootprint active {...handlers} chainsError="合成链库失败" />);
-  fireEvent.click(within(screen.getByText('合成链库失败').closest('[role="alert"]')!).getByRole('button', { name: '重试' })); expect(retry).toHaveBeenCalledOnce();
-  view.rerender(<CreationFootprint active {...handlers} />);
-  expect(screen.getByText('风格串').previousElementSibling?.textContent).toBe('0');
+  view.rerender(wrapWithDialog(<CreationFootprint active {...handlers} chainsError="合成链库失败" />));
+  const dialog = await screen.findByRole('alertdialog');
+  expect(dialog.textContent).toContain('合成链库失败');
+  fireEvent.click(within(dialog).getByRole('button', { name: '重试' }));
+  expect(retry).toHaveBeenCalledOnce();
+  view.rerender(wrapWithDialog(<CreationFootprint {...handlers} />));
+  await waitFor(() => expect(screen.getByText('风格串').previousElementSibling?.textContent).toBe('0'));
 });
 
 it('统计刷新失败保留已知内容，收藏初次失败在共享快照成功刷新后恢复', async () => {
   mocks.ensureCollection.mockRejectedValueOnce(new Error('初次收藏失败'));
   localStorage.setItem('nai_footprint_tab', 'workshop');
-  const view = setup(); await screen.findByText('收藏读取失败，请重试');
+  const view = setup();
+  const firstDialog = await screen.findByRole('alertdialog');
+  expect(firstDialog.textContent).toContain('收藏读取失败，请重试');
+  fireEvent.click(within(firstDialog).getByRole('button', { name: '知道了' }));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   act(() => { mocks.collection = [{ sourceType: 'history', sourceId: 'fresh' }]; mocks.collectionRevision++; mocks.collectionListeners.forEach(listener => listener()); });
-  await waitFor(() => expect(screen.queryByText('收藏读取失败，请重试')).toBeNull());
-  expect(screen.getByText('收藏的图片').previousElementSibling?.textContent).toBe('1');
+  await waitFor(() => expect(screen.getByText('收藏的图片').previousElementSibling?.textContent).toBe('1'));
   mocks.getStats.mockRejectedValueOnce(new Error('合成统计刷新失败'));
   const handlers = props();
-  view.rerender(<CreationFootprint {...handlers} active={false} />);
-  view.rerender(<CreationFootprint {...handlers} active />);
-  expect(await screen.findByText('合成统计刷新失败')).toBeTruthy();
+  view.rerender(wrapWithDialog(<CreationFootprint {...handlers} active={false} />));
+  view.rerender(wrapWithDialog(<CreationFootprint {...handlers} active />));
+  const nextDialog = await screen.findByRole('alertdialog');
+  expect(nextDialog.textContent).toContain('合成统计刷新失败');
+  fireEvent.click(within(nextDialog).getByRole('button', { name: '知道了' }));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   openTab('概览');
   expect(screen.getByText('作品总数')).toBeTruthy(); expect(screen.queryByText('还没有创作记录')).toBeNull();
 });
