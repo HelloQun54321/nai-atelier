@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   Copy,
@@ -9,9 +9,21 @@ import {
 } from 'lucide-react';
 import { t, useLanguage } from '../../services/i18n';
 import type { ComicBook } from '../../services/comic/comicBookshelf';
-import type { ComicNewPageOptions, ComicPageDraft } from '../../services/comic/comicTypes';
+import {
+  buildComicBubbleRenderModel,
+  computeAutoFitFontSize,
+  resolveComicFont,
+  resolveComicTextWeight,
+} from '../../services/comic/comicArtwork';
+import { resolveBubbleTextBox } from '../../services/comic/comicAssets';
+import { planComicAiZones } from '../../services/comic/comicAiPageEngine';
+import { getPanelBoundingBox } from '../../services/comic/comicGeometry';
+import { resolveEffectiveLayerProps, syncComicLayerStack } from '../../services/comic/comicLayers';
+import { getGuidePanelPolygon } from '../../services/comic/comicLayoutTemplateRenderer';
+import type { ComicBubbleShape, ComicNewPageOptions, ComicPageDraft } from '../../services/comic/comicTypes';
 import { ImageLightbox } from '../ImageLightbox';
 import { PressRevealSurface } from '../PressRevealSurface';
+import { blendModeToCss, DrawingLayerCanvas, renderStickerSvg } from './ComicCanvasArtwork';
 
 interface ComicPageStripProps {
   book?: ComicBook;
@@ -33,123 +45,616 @@ function resolvePagePreviewUrl(page: ComicPageDraft): string | undefined {
   return page.panels.find(panel => panel.image?.url)?.image?.url;
 }
 
-export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = ({ page }) => {
-  const aiUrl = page.creationMode === 'ai-page' ? page.aiPage.generatedPageImage?.url : undefined;
-  if (aiUrl) {
-    return (
-      <img
-        src={aiUrl}
-        alt={page.title || t('未命名漫画页')}
-        draggable={false}
-        className="h-full w-full object-cover"
-      />
-    );
-  }
-  const isFlashbackThumb = page.creationMode === 'ai-page'
-    ? page.aiPage.gutterStyle === 'black-flashback'
-    : page.backgroundColor?.toLowerCase() === '#0f172a';
-  const isDarkThumbSurface = page.creationMode === 'ai-page' && isFlashbackThumb;
+const PANEL_INSET_COLOR = '#d97706';
+
+/**
+ * 左侧页条与顶栏页面弹层共用的整页缩略图：
+ * 按真实图层栈顺序、显隐、不透明度与混合模式渲染分格/底图、手绘、图片层、气泡与台词、文字、
+ * 贴纸、AI 引导格（含叠框白边）、破格前景块与 AI 气泡锚点，与主画布/导出保持同一套几何与字体模型。
+ */
+export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ page }) => {
+  const syncedPage = useMemo(() => syncComicLayerStack(page), [page]);
+  const pageW = page.width;
+  const pageH = page.height;
+  const isAiPage = page.creationMode === 'ai-page';
+  const aiPage = page.aiPage;
   const isMonoThumb = page.colorMode === 'monochrome';
-  const thumbBg = page.creationMode === 'ai-page' && isFlashbackThumb
+  const isFlashbackThumb = isAiPage
+    ? aiPage.gutterStyle === 'black-flashback'
+    : page.backgroundColor?.toLowerCase() === '#0f172a';
+  const isDarkThumbSurface = isAiPage && isFlashbackThumb;
+  const thumbBg = isAiPage && isFlashbackThumb && !aiPage.generatedPageImage?.url
     ? '#08080a'
     : page.backgroundColor || '#ffffff';
   const halftoneId = `comic-thumb-halftone-${page.id}`;
-  const halftoneSize = Math.max(24, page.width * 0.02);
+  const halftoneSize = Math.max(24, pageW * 0.02);
+  const halftoneFill = isDarkThumbSurface ? '#e5e7eb' : '#475569';
+  const halftoneOpacity = isDarkThumbSurface ? 0.28 : 0.26;
+
+  const sortedPanels = useMemo(
+    () => [...page.panels].sort((a, b) => a.zIndex - b.zIndex),
+    [page.panels],
+  );
+  const layerStack = syncedPage.layerStack || [];
+  const drawingMap = useMemo(
+    () => new Map((syncedPage.drawingLayers || []).map(layer => [layer.id, layer])),
+    [syncedPage.drawingLayers],
+  );
+  const bubbleMap = useMemo(() => new Map(syncedPage.bubbles.map(item => [item.id, item])), [syncedPage.bubbles]);
+  const textMap = useMemo(() => new Map(syncedPage.texts.map(item => [item.id, item])), [syncedPage.texts]);
+  const stickerMap = useMemo(() => new Map(syncedPage.stickers.map(item => [item.id, item])), [syncedPage.stickers]);
+  const imageLayerMap = useMemo(
+    () => new Map((syncedPage.imageLayers || []).map(item => [item.id, item])),
+    [syncedPage.imageLayers],
+  );
+
+  const hasAiGenerated = Boolean(aiPage.generatedPageImage?.url)
+    || Boolean(aiPage.zoneImages?.['0']?.url || aiPage.zoneImages?.['1']?.url);
+  const showAiGuides = isAiPage && (aiPage.showGuideOverlay || !aiPage.generatedPageImage?.url);
+  const showAiAnchorBubbles = isAiPage && (aiPage.showGuideOverlay || !aiPage.generatedPageImage?.url);
+  const aiZonePlan = useMemo(
+    () => (isAiPage && !aiPage.generatedPageImage?.url
+      && (aiPage.zoneImages?.['0']?.url || aiPage.zoneImages?.['1']?.url)
+      ? planComicAiZones(page)
+      : null),
+    [isAiPage, aiPage, page],
+  );
+  const orderedGuidePanels = useMemo(
+    () => (isAiPage
+      ? [
+        ...aiPage.guidePanels.filter(gp => !gp.inset),
+        ...aiPage.guidePanels.filter(gp => gp.inset),
+      ]
+      : []),
+    [isAiPage, aiPage.guidePanels],
+  );
+  const aiBubbleAnchors = useMemo(
+    () => (showAiAnchorBubbles ? aiPage.anchors.filter(anchor => anchor.enabled && anchor.kind === 'bubble') : []),
+    [showAiAnchorBubbles, aiPage.anchors],
+  );
+
   return (
     <svg
-      viewBox={`0 0 ${page.width} ${page.height}`}
+      viewBox={`0 0 ${pageW} ${pageH}`}
       className="h-full w-full"
       style={{ backgroundColor: thumbBg }}
       aria-hidden="true"
     >
-      {isMonoThumb && (
-        <defs>
+      <defs>
+        {isMonoThumb && (
           <pattern id={halftoneId} width={halftoneSize} height={halftoneSize} patternUnits="userSpaceOnUse" patternTransform="rotate(15)">
-            <circle cx={halftoneSize * 0.25} cy={halftoneSize * 0.25} r={halftoneSize * 0.11} fill={isDarkThumbSurface ? '#e5e7eb' : '#475569'} fillOpacity={isDarkThumbSurface ? 0.28 : 0.26} />
+            <circle cx={halftoneSize * 0.25} cy={halftoneSize * 0.25} r={halftoneSize * 0.11} fill={halftoneFill} fillOpacity={halftoneOpacity} />
           </pattern>
-        </defs>
+        )}
+        {!isAiPage && sortedPanels.map(panel => (
+          <clipPath key={panel.id} id={`comic-strip-clip-${page.id}-${panel.id}`}>
+            <polygon points={panel.points.map(p => `${p.x * pageW},${p.y * pageH}`).join(' ')} />
+          </clipPath>
+        ))}
+      </defs>
+
+      {page.paperPresetId === 'manga-spread' && (
+        <line x1={pageW / 2} y1={0} x2={pageW / 2} y2={pageH} stroke="#94a3b8" strokeWidth={2} strokeDasharray="10 8" opacity={0.55} />
       )}
-      {page.creationMode === 'ai-page' ? (
-        page.aiPage.guidePanels.map(gp => (
-          <g key={gp.id}>
-            <rect
-              x={gp.x * page.width}
-              y={gp.y * page.height}
-              width={gp.width * page.width}
-              height={gp.height * page.height}
-              style={{
-                fill: isMonoThumb
-                  ? (isFlashbackThumb ? 'rgba(63, 69, 82, 0.72)' : 'rgba(100, 116, 139, 0.10)')
-                  : 'color-mix(in srgb, var(--color-indigo-500) 8%, transparent)',
-                stroke: isMonoThumb ? (isFlashbackThumb ? '#e5e7eb' : '#4b5563') : 'var(--color-indigo-500)',
-              }}
-              strokeWidth={Math.max(4, page.width * 0.008)}
-              strokeDasharray="14 8"
-            />
-            {isMonoThumb && (
-              <rect
-                x={gp.x * page.width}
-                y={gp.y * page.height}
-                width={gp.width * page.width}
-                height={gp.height * page.height}
-                fill={`url(#${halftoneId})`}
-                stroke="none"
-                data-halftone-thumb="guide"
-              />
-            )}
-          </g>
-        ))
-      ) : (
-        page.panels.map(panel => {
-          const pts = panel.points.map(p => `${p.x * page.width},${p.y * page.height}`).join(' ');
-          const clipId = `comic-strip-clip-${page.id}-${panel.id}`;
-          const xs = panel.points.map(p => p.x * page.width);
-          const ys = panel.points.map(p => p.y * page.height);
-          const minX = Math.min(...xs);
-          const minY = Math.min(...ys);
-          const boxW = Math.max(1, Math.max(...xs) - minX);
-          const boxH = Math.max(1, Math.max(...ys) - minY);
-          return (
-            <g key={panel.id}>
-              {panel.image?.url && (
-                <>
-                  <defs>
-                    <clipPath id={clipId}>
-                      <polygon points={pts} />
-                    </clipPath>
-                  </defs>
+
+      {layerStack.map(layerNode => {
+        if (layerNode.kind === 'group') return null;
+        const eff = resolveEffectiveLayerProps(layerNode, layerStack);
+        if (!eff.visible || eff.opacity <= 0) return null;
+        const layerStyle: React.CSSProperties = {
+          opacity: eff.opacity,
+          mixBlendMode: blendModeToCss(eff.blendMode),
+        };
+
+        if (layerNode.kind === 'panels') {
+          if (isAiPage) {
+            const displayBaseUrl = aiPage.generatedPageImage?.url;
+            const isFlashbackGuide = aiPage.gutterStyle === 'black-flashback';
+            return (
+              <g key={layerNode.id} style={layerStyle}>
+                {displayBaseUrl ? (
                   <image
-                    href={panel.image.url}
-                    x={minX}
-                    y={minY}
-                    width={boxW}
-                    height={boxH}
+                    href={displayBaseUrl}
+                    x={0}
+                    y={0}
+                    width={pageW}
+                    height={pageH}
                     preserveAspectRatio="xMidYMid slice"
-                    clipPath={`url(#${clipId})`}
                   />
-                </>
-              )}
-              <polygon
-                points={pts}
-                fill={panel.image?.url ? 'none' : (panel.backgroundColor || '#f8fafc')}
-                stroke={panel.borderWidth > 0 ? (panel.borderColor || '#1e293b') : 'none'}
-                strokeWidth={panel.borderWidth > 0 ? Math.max(4, panel.borderWidth * 1.5) : 0}
-              />
-              {isMonoThumb && !panel.image?.url && (
-                <polygon
-                  points={pts}
-                  fill={`url(#${halftoneId})`}
-                  stroke="none"
-                  data-halftone-thumb="panel"
-                />
-              )}
+                ) : (
+                  aiZonePlan?.zones.map(zone => {
+                    const savedZone = aiPage.zoneImages?.[String(zone.zoneIndex) as '0' | '1'];
+                    if (!savedZone?.url) return null;
+                    return (
+                      <image
+                        key={zone.zoneIndex}
+                        href={savedZone.url}
+                        x={zone.rect.x * pageW}
+                        y={zone.rect.y * pageH}
+                        width={zone.rect.width * pageW}
+                        height={zone.rect.height * pageH}
+                        preserveAspectRatio="xMidYMid slice"
+                      />
+                    );
+                  })
+                )}
+                {showAiGuides && (
+                  <g>
+                    {orderedGuidePanels.map(gp => {
+                      const poly = getGuidePanelPolygon(gp);
+                      const bounds = getPanelBoundingBox(poly, pageW, pageH);
+                      const pointsAttr = poly.map(pt => `${(pt.x * pageW).toFixed(1)},${(pt.y * pageH).toFixed(1)}`).join(' ');
+                      const baseFill = hasAiGenerated
+                        ? 'rgba(99, 102, 241, 0.06)'
+                        : (gp.fillColor?.trim() || (isFlashbackGuide ? '#3f4552' : '#eef1f6'));
+                      const strokeColor = gp.inset
+                        ? PANEL_INSET_COLOR
+                        : isMonoThumb
+                          ? (isFlashbackGuide ? '#e5e7eb' : '#4b5563')
+                          : (isFlashbackGuide ? '#e2e8f0' : 'var(--color-indigo-500, #6366f1)');
+                      const strokeWidth = aiPage.layoutLockMode !== 'txt2img' && !gp.borderless ? 4 : 2.5;
+                      return (
+                        <g key={gp.id}>
+                          {gp.inset && !hasAiGenerated && (
+                            <polygon
+                              points={pointsAttr}
+                              fill="none"
+                              stroke="#ffffff"
+                              strokeWidth={14}
+                              strokeLinejoin="miter"
+                            />
+                          )}
+                          <polygon
+                            points={pointsAttr}
+                            fill={baseFill}
+                            stroke={strokeColor}
+                            strokeOpacity={hasAiGenerated ? 0.72 : (gp.borderless ? 0.55 : 0.78)}
+                            strokeWidth={Math.max(strokeWidth, 4)}
+                            strokeDasharray={gp.borderless ? '8 6' : (aiPage.layoutLockMode !== 'txt2img' && !hasAiGenerated ? undefined : '10 6')}
+                          />
+                          {isMonoThumb && !hasAiGenerated && (
+                            <polygon
+                              points={pointsAttr}
+                              fill={`url(#${halftoneId})`}
+                              stroke="none"
+                              data-halftone-thumb="guide"
+                            />
+                          )}
+                          {gp.speedlines && !hasAiGenerated && (
+                            <g opacity={0.35} stroke={isFlashbackGuide ? '#e5e7eb' : '#475569'} strokeWidth={1.4}>
+                              {Array.from({ length: 16 }).map((_, rayIdx) => {
+                                const ang = (rayIdx / 16) * Math.PI * 2;
+                                const r1 = Math.min(bounds.width, bounds.height) * 0.22;
+                                const r2 = Math.min(bounds.width, bounds.height) * 0.46;
+                                return (
+                                  <line
+                                    key={rayIdx}
+                                    x1={bounds.cx + Math.cos(ang) * r1}
+                                    y1={bounds.cy + Math.sin(ang) * r1}
+                                    x2={bounds.cx + Math.cos(ang) * r2}
+                                    y2={bounds.cy + Math.sin(ang) * r2}
+                                  />
+                                );
+                              })}
+                            </g>
+                          )}
+                        </g>
+                      );
+                    })}
+                    {(aiPage.breakoutZones || []).map((bz, idx) => {
+                      const bx = bz.x * pageW;
+                      const by = bz.y * pageH;
+                      const bw = bz.width * pageW;
+                      const bh = bz.height * pageH;
+                      return (
+                        <g key={`breakout-thumb-${bz.id}`}>
+                          <rect
+                            x={bx}
+                            y={by}
+                            width={bw}
+                            height={bh}
+                            rx={16}
+                            fill={hasAiGenerated ? 'rgba(244, 63, 94, 0.08)' : (bz.tintColor?.trim() || 'rgba(182, 185, 192, 0.85)')}
+                            stroke="#ffffff"
+                            strokeWidth={12}
+                            strokeLinejoin="round"
+                          />
+                          <rect
+                            x={bx}
+                            y={by}
+                            width={bw}
+                            height={bh}
+                            rx={16}
+                            fill="none"
+                            stroke="#f43f5e"
+                            strokeWidth={2.5}
+                            strokeDasharray="10 5"
+                          />
+                          <rect x={bx + 10} y={by + 10} width={108} height={26} rx={6} fill="rgba(225, 29, 72, 0.92)" />
+                          <text x={bx + 64} y={by + 23} textAnchor="middle" dominantBaseline="central" fontSize={14} fontWeight={700} fill="#ffffff">
+                            {t('破格前景')} {idx + 1}
+                          </text>
+                        </g>
+                      );
+                    })}
+                  </g>
+                )}
+              </g>
+            );
+          }
+          return (
+            <g key={layerNode.id} style={layerStyle}>
+              {sortedPanels.map(panel => {
+                if (panel.points.length < 3) return null;
+                const bounds = getPanelBoundingBox(panel.points, pageW, pageH);
+                const pts = panel.points.map(p => `${p.x * pageW},${p.y * pageH}`).join(' ');
+                const clipId = `comic-strip-clip-${page.id}-${panel.id}`;
+                const hasImage = Boolean(panel.image?.url);
+                const imgW = panel.image?.width || bounds.width;
+                const imgH = panel.image?.height || bounds.height;
+                const coverScale = Math.max(bounds.width / Math.max(1, imgW), bounds.height / Math.max(1, imgH)) * (panel.image?.scale || 1);
+                const drawW = imgW * coverScale;
+                const drawH = imgH * coverScale;
+                const drawX = bounds.cx - drawW / 2 + (panel.image?.offsetX || 0) * bounds.width;
+                const drawY = bounds.cy - drawH / 2 + (panel.image?.offsetY || 0) * bounds.height;
+                const isInsetOutline = Boolean(panel.inset);
+                return (
+                  <g
+                    key={panel.id}
+                    transform={panel.rotation ? `rotate(${panel.rotation} ${bounds.cx} ${bounds.cy})` : undefined}
+                  >
+                    <polygon points={pts} fill={panel.backgroundColor || '#f8fafc'} />
+                    {isMonoThumb && !hasImage && (
+                      <polygon
+                        points={pts}
+                        fill={`url(#${halftoneId})`}
+                        stroke="none"
+                        data-halftone-thumb="panel"
+                      />
+                    )}
+                    {hasImage && panel.image && (
+                      <g clipPath={`url(#${clipId})`}>
+                        <image
+                          href={panel.image.url}
+                          x={drawX}
+                          y={drawY}
+                          width={drawW}
+                          height={drawH}
+                          preserveAspectRatio="xMidYMid slice"
+                        />
+                      </g>
+                    )}
+                    {(isInsetOutline || panel.borderWidth > 0) && (
+                      <polygon
+                        points={pts}
+                        fill="none"
+                        stroke={isInsetOutline ? PANEL_INSET_COLOR : (panel.borderColor || '#111827')}
+                        strokeWidth={isInsetOutline && panel.borderWidth === 0
+                          ? Math.max(6, pageW * 0.008)
+                          : Math.max(4, panel.borderWidth * 1.5)}
+                        strokeDasharray={isInsetOutline && panel.borderWidth === 0 ? '12 8' : undefined}
+                        strokeLinejoin="miter"
+                      />
+                    )}
+                  </g>
+                );
+              })}
             </g>
           );
-        })
-      )}
+        }
+
+        if (layerNode.kind === 'drawing' && layerNode.refId) {
+          const drawingLayer = drawingMap.get(layerNode.refId);
+          if (!drawingLayer || drawingLayer.strokes.length === 0) return null;
+          return (
+            <g key={layerNode.id} style={layerStyle}>
+              <DrawingLayerCanvas
+                strokes={drawingLayer.strokes}
+                pageW={pageW}
+                pageH={pageH}
+                opacity={1}
+                blendMode="normal"
+              />
+            </g>
+          );
+        }
+
+        if (layerNode.kind === 'image' && layerNode.refId) {
+          const imgLayer = imageLayerMap.get(layerNode.refId);
+          if (!imgLayer) return null;
+          const cx = imgLayer.x * pageW;
+          const cy = imgLayer.y * pageH;
+          const w = imgLayer.width * pageW;
+          const h = imgLayer.height * pageH;
+          const flipTransform = (imgLayer.flipX || imgLayer.flipY)
+            ? `translate(${cx} ${cy}) scale(${imgLayer.flipX ? -1 : 1} ${imgLayer.flipY ? -1 : 1}) translate(${-cx} ${-cy})`
+            : undefined;
+          return (
+            <g key={layerNode.id} style={layerStyle}>
+              <g transform={imgLayer.rotation ? `rotate(${imgLayer.rotation} ${cx} ${cy})` : undefined}>
+                <g transform={flipTransform}>
+                  <image
+                    href={imgLayer.url}
+                    x={cx - w / 2}
+                    y={cy - h / 2}
+                    width={w}
+                    height={h}
+                    preserveAspectRatio="none"
+                  />
+                </g>
+              </g>
+            </g>
+          );
+        }
+
+        if (layerNode.kind === 'bubble' && layerNode.refId) {
+          const bubble = bubbleMap.get(layerNode.refId);
+          if (!bubble) return null;
+          const cx = bubble.x * pageW;
+          const cy = bubble.y * pageH;
+          const rx = (bubble.width * pageW) / 2;
+          const ry = (bubble.height * pageH) / 2;
+          const tx = bubble.tailX * pageW;
+          const ty = bubble.tailY * pageH;
+          const isTransparentFill = !bubble.fillColor || bubble.fillColor === 'transparent';
+          const strokeColor = bubble.strokeWidth > 0 ? bubble.strokeColor : 'none';
+          const strokeW = bubble.strokeWidth;
+          let localTx = tx;
+          let localTy = ty;
+          if (bubble.rotation) {
+            const rad = (-bubble.rotation * Math.PI) / 180;
+            const dx = tx - cx;
+            const dy = ty - cy;
+            localTx = cx + dx * Math.cos(rad) - dy * Math.sin(rad);
+            localTy = cy + dx * Math.sin(rad) + dy * Math.cos(rad);
+          }
+          const hasCustomImage = Boolean(bubble.customImageUrl);
+          const model = buildComicBubbleRenderModel(cx, cy, rx, ry, bubble.shape, bubble.id, {
+            enabled: !hasCustomImage && bubble.hasTail && !isTransparentFill,
+            tx: localTx,
+            ty: localTy,
+          });
+          const fontMeta = resolveComicFont(bubble.fontFamily);
+          const textBox = resolveBubbleTextBox(bubble, cx, cy, rx, ry);
+          const fittedSize = computeAutoFitFontSize(
+            bubble.text,
+            bubble.fontSize,
+            textBox.width,
+            textBox.height,
+            bubble.writingMode,
+          );
+          const flipTransform = (bubble.flipX || bubble.flipY)
+            ? `translate(${cx} ${cy}) scale(${bubble.flipX ? -1 : 1} ${bubble.flipY ? -1 : 1}) translate(${-cx} ${-cy})`
+            : undefined;
+          return (
+            <g key={layerNode.id} style={layerStyle}>
+              <g transform={bubble.rotation ? `rotate(${bubble.rotation} ${cx} ${cy})` : undefined}>
+                {hasCustomImage ? (
+                  <g transform={flipTransform}>
+                    <image
+                      href={bubble.customImageUrl}
+                      x={cx - rx}
+                      y={cy - ry}
+                      width={rx * 2}
+                      height={ry * 2}
+                      preserveAspectRatio="none"
+                    />
+                  </g>
+                ) : (
+                  <>
+                    {model.radialLines && strokeW > 0 && (
+                      <g opacity={0.72}>
+                        {model.radialLines.map((seg, idx) => (
+                          <line
+                            key={idx}
+                            x1={seg.x1}
+                            y1={seg.y1}
+                            x2={seg.x2}
+                            y2={seg.y2}
+                            stroke={strokeColor}
+                            strokeWidth={Math.max(1, strokeW * 0.42)}
+                            strokeLinecap="round"
+                          />
+                        ))}
+                      </g>
+                    )}
+                    {model.tailPath && strokeW > 0 && model.strokeBody && (
+                      <path
+                        d={model.tailPath}
+                        fill="none"
+                        stroke={strokeColor}
+                        strokeWidth={strokeW * 2}
+                        strokeLinejoin="round"
+                        strokeLinecap="round"
+                      />
+                    )}
+                    {strokeW > 0 && model.strokeBody && (
+                      <path
+                        d={model.bodyPath}
+                        fill="none"
+                        stroke={strokeColor}
+                        strokeWidth={isTransparentFill ? strokeW : strokeW * 2}
+                        strokeLinejoin="round"
+                        strokeLinecap="round"
+                      />
+                    )}
+                    {model.tailPath && !isTransparentFill && (
+                      <path d={model.tailPath} fill={bubble.fillColor} stroke="none" />
+                    )}
+                    {!isTransparentFill && (
+                      <path d={model.bodyPath} fill={bubble.fillColor} stroke="none" />
+                    )}
+                    {model.trailPaths && model.trailPaths.map((tp, idx) => (
+                      <g key={idx}>
+                        {strokeW > 0 && (
+                          <path d={tp} fill="none" stroke={strokeColor} strokeWidth={strokeW * 1.6} strokeLinejoin="round" />
+                        )}
+                        {!isTransparentFill && (
+                          <path d={tp} fill={bubble.fillColor} stroke="none" />
+                        )}
+                      </g>
+                    ))}
+                    {model.overrunLines && strokeW > 0 && (
+                      <g>
+                        {model.overrunLines.map((seg, idx) => (
+                          <line
+                            key={idx}
+                            x1={seg.x1}
+                            y1={seg.y1}
+                            x2={seg.x2}
+                            y2={seg.y2}
+                            stroke={strokeColor}
+                            strokeWidth={Math.max(1.2, strokeW * 0.85)}
+                            strokeLinecap="round"
+                            opacity={0.92}
+                          />
+                        ))}
+                      </g>
+                    )}
+                  </>
+                )}
+                {bubble.text && (
+                  <foreignObject x={textBox.x} y={textBox.y} width={textBox.width} height={textBox.height}>
+                    <div
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        textAlign: 'center',
+                        color: bubble.textColor,
+                        fontFamily: fontMeta.cssFamily,
+                        fontSize: `${fittedSize}px`,
+                        fontWeight: fontMeta.defaultWeight,
+                        lineHeight: 1.22,
+                        writingMode: bubble.writingMode === 'vertical' ? 'vertical-rl' : 'horizontal-tb',
+                        whiteSpace: 'pre-wrap',
+                        wordBreak: 'break-word',
+                        overflow: 'hidden',
+                        userSelect: 'none',
+                      }}
+                    >
+                      {bubble.text}
+                    </div>
+                  </foreignObject>
+                )}
+              </g>
+            </g>
+          );
+        }
+
+        if (layerNode.kind === 'text' && layerNode.refId) {
+          const item = textMap.get(layerNode.refId);
+          if (!item || !item.text) return null;
+          const cx = item.x * pageW;
+          const cy = item.y * pageH;
+          const fontMeta = resolveComicFont(item.fontFamily || 'impact');
+          const displayLines = item.text.split('\n');
+          const lineStep = item.fontSize * 1.22;
+          const isVertical = item.writingMode === 'vertical';
+          return (
+            <g
+              key={layerNode.id}
+              style={layerStyle}
+              transform={`translate(${cx} ${cy}) rotate(${item.rotation})`}
+            >
+              <text
+                x={0}
+                y={0}
+                textAnchor="middle"
+                dominantBaseline="central"
+                fontFamily={fontMeta.cssFamily}
+                fontSize={item.fontSize}
+                fontWeight={resolveComicTextWeight(fontMeta, item.bold)}
+                fill={item.color}
+                stroke={item.strokeColor || undefined}
+                strokeWidth={item.strokeColor ? Math.max(2, item.fontSize * 0.14) : 0}
+                strokeLinejoin="round"
+                paintOrder="stroke"
+                style={{ writingMode: isVertical ? 'vertical-rl' : 'horizontal-tb' }}
+              >
+                {displayLines.length <= 1 ? displayLines[0] : displayLines.map((line, idx) => (
+                  <tspan
+                    key={idx}
+                    x={isVertical ? ((displayLines.length - 1) * lineStep) / 2 - idx * lineStep : 0}
+                    y={isVertical ? 0 : -((displayLines.length - 1) * lineStep) / 2 + idx * lineStep}
+                  >
+                    {line || ' '}
+                  </tspan>
+                ))}
+              </text>
+            </g>
+          );
+        }
+
+        if (layerNode.kind === 'sticker' && layerNode.refId) {
+          const sticker = stickerMap.get(layerNode.refId);
+          if (!sticker) return null;
+          return (
+            <g key={layerNode.id} style={layerStyle}>
+              {renderStickerSvg(sticker, pageW, pageH)}
+            </g>
+          );
+        }
+
+        return null;
+      })}
+
+      {showAiAnchorBubbles && aiBubbleAnchors.map(anchor => {
+        const cx = anchor.x * pageW;
+        const cy = anchor.y * pageH;
+        const rx = ((anchor.bubbleWidth ?? 0.24) * pageW) / 2;
+        const ry = ((anchor.bubbleHeight ?? 0.14) * pageH) / 2;
+        const shape = (anchor.bubbleShape || 'soft') as ComicBubbleShape;
+        const writingMode = anchor.bubbleWritingMode || 'vertical';
+        const model = buildComicBubbleRenderModel(cx, cy, rx, ry, shape, `ai-anchor-${anchor.id}`);
+        const textVal = anchor.bubbleText?.trim() || '';
+        const fittedSize = computeAutoFitFontSize(
+          textVal || t('台词'),
+          anchor.bubbleFontSize ?? 20,
+          rx * 1.5,
+          ry * 1.5,
+          writingMode,
+        );
+        return (
+          <g key={`thumb-ai-bubble-${anchor.id}`} opacity={0.88}>
+            <path
+              d={model.bodyPath}
+              fill="rgba(255, 251, 235, 0.94)"
+              stroke={PANEL_INSET_COLOR}
+              strokeWidth={2.5}
+              strokeDasharray="8 5"
+              strokeLinejoin="round"
+            />
+            <foreignObject x={cx - rx * 0.78} y={cy - ry * 0.78} width={rx * 1.56} height={ry * 1.56}>
+              <div
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  textAlign: 'center',
+                  color: textVal ? '#111827' : '#78350f',
+                  fontSize: `${fittedSize}px`,
+                  fontWeight: 700,
+                  lineHeight: 1.22,
+                  writingMode: writingMode === 'vertical' ? 'vertical-rl' : 'horizontal-tb',
+                  wordBreak: 'break-word',
+                  overflow: 'hidden',
+                  userSelect: 'none',
+                }}
+              >
+                {textVal || t('台词')}
+              </div>
+            </foreignObject>
+          </g>
+        );
+      })}
     </svg>
   );
-};
+});
 
 /**
  * 左侧竖向作品组漫画滚动展示条：

@@ -23,6 +23,7 @@ import type { ComicBook } from '../../services/comic/comicBookshelf';
 import { renderComicPageToBlob } from '../../services/comic/comicExporter';
 import type { ComicPageDraft } from '../../services/comic/comicTypes';
 import { CloseButton, InlineSpinner, SegmentedControl, ToolbarButton } from '../DesignSystem';
+import { ComicPageThumbVisual } from './ComicPageStrip';
 
 interface ComicBookshelfModalProps {
   open: boolean;
@@ -59,61 +60,9 @@ const SECONDARY_BUTTON_CLASS =
 const PRIMARY_BUTTON_CLASS =
   'inline-flex items-center gap-1.5 rounded-lg border border-indigo-700 bg-indigo-700 px-3 py-1.5 text-xs font-semibold text-white shadow-sm shadow-indigo-500/15 transition hover:border-indigo-600 hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-40 dark:border-indigo-400/25 dark:bg-indigo-600 dark:hover:bg-indigo-500';
 
-const PageThumbnail: React.FC<{ page: ComicPageDraft }> = ({ page }) => {
-  const aiUrl = page.creationMode === 'ai-page' ? page.aiPage.generatedPageImage?.url : undefined;
-  const singleInsertUrl = page.creationMode === 'manual'
-    && page.panels.length === 1
-    && page.panels[0].borderWidth === 0
-    && page.panels[0].image?.url
-    ? page.panels[0].image.url
-    : undefined;
-  const firstPanelUrl = page.panels.find(p => p.image?.url)?.image?.url;
-  if (aiUrl || singleInsertUrl) {
-    return <img src={aiUrl || singleInsertUrl} alt={page.title} className="h-full w-full object-cover" />;
-  }
-  return (
-    <svg viewBox={`0 0 ${page.width} ${page.height}`} className="h-full w-full bg-white bg-gradient-to-b from-white to-gray-100 dark:from-slate-50 dark:to-slate-200">
-      {page.creationMode === 'ai-page' ? (
-        page.aiPage.guidePanels.map(gp => (
-          <rect
-            key={gp.id}
-            x={gp.x * page.width}
-            y={gp.y * page.height}
-            width={gp.width * page.width}
-            height={gp.height * page.height}
-            fill="#f8fafc"
-            stroke="var(--color-indigo-500, #6366f1)"
-            strokeWidth={Math.max(4, page.width * 0.008)}
-            strokeDasharray="14 8"
-          />
-        ))
-      ) : (
-        page.panels.map(panel => (
-          <g key={panel.id}>
-            <polygon
-              points={panel.points.map(p => `${p.x * page.width},${p.y * page.height}`).join(' ')}
-              fill={panel.image?.url ? '#e2e8f0' : (panel.backgroundColor || '#f8fafc')}
-              stroke={panel.borderColor || '#111827'}
-              strokeWidth={Math.max(4, panel.borderWidth * 1.6)}
-            />
-          </g>
-        ))
-      )}
-      {firstPanelUrl && page.creationMode === 'manual' && (
-        <text
-          x={page.width / 2}
-          y={page.height - 28}
-          textAnchor="middle"
-          fontSize={Math.max(24, page.width * 0.04)}
-          fontWeight={700}
-          fill="var(--color-indigo-600, #4f46e5)"
-        >
-          {`${page.panels.filter(p => p.image?.url).length}/${page.panels.length}`}
-        </text>
-      )}
-    </svg>
-  );
-};
+const PageThumbnail: React.FC<{ page: ComicPageDraft }> = ({ page }) => (
+  <ComicPageThumbVisual page={page} />
+);
 
 export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
   open,
@@ -539,6 +488,11 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
                         {isModeException && (
                           <span className="absolute top-2 right-2 rounded-md bg-gray-100/95 px-1.5 py-0.5 text-micro font-semibold text-gray-600 ring-1 ring-gray-200/80 backdrop-blur-xs dark:bg-gray-900/90 dark:text-gray-300 dark:ring-gray-700/80">
                             {page.creationMode === 'ai-page' ? t('AI 整页') : t('逐格')}
+                          </span>
+                        )}
+                        {page.creationMode === 'manual' && page.panels.some(panel => panel.image?.url) && (
+                          <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded-md bg-white/90 px-1.5 py-0.5 text-micro font-bold tabular-nums text-indigo-600 ring-1 ring-black/5 backdrop-blur-xs dark:bg-gray-900/90 dark:text-indigo-300">
+                            {`${page.panels.filter(panel => panel.image?.url).length}/${page.panels.length}`}
                           </span>
                         )}
                       </button>

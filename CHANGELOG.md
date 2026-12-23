@@ -1,4 +1,7 @@
 ## 2026-12-23
+- v1.289.112 修复漫画左侧页条、顶栏页面弹层与书架的页面缩略图丢失气泡台词、文字、贴纸、叠框与 AI 叠加层的问题（`components/comic/ComicPageStrip.tsx`、`components/comic/ComicBookshelfModal.tsx`、`tests/components/ComicPageThumbVisual.test.tsx`）：
+  - **整页缩略图完整复刻图层内容**：`ComicPageThumbVisual` 改为按真实 `layerStack` 顺序、显隐、不透明度与混合模式渲染分格（含旋转/图内缩放偏移/叠框 zIndex 排序与橙色描边）、手绘、图片层、矢量/自定义图片气泡与自动换行台词、独立文字和贴纸，不再在 AI 整页出图后退化为单张 `<img>`；同步补齐 AI 引导格（含叠框白外边、网点与速度线）、破格前景块、AI 气泡锚点及双区半成品图。
+  - **页条/顶栏/书架统一复用**：书架 `PageThumbnail` 与顶栏「页面与作品」弹层共用同一整页缩略图，书架页卡保留已出图格数进度徽标。
 - v1.289.111 精简漫画内置分镜模板至 12 个实用骨架，取消快捷分类标签并升级统一的「分镜模板管理」系统（`services/comic/comicLayoutTemplates.ts`、`comicCustomTemplates.ts`、`worker/routes/comicBookshelfRoutes.ts`、`components/comic/ComicTemplateManagerModal.tsx`、`comicTemplateLibraryView.ts`、`ComicTemplatePreview.tsx`、`ComicToolRail.tsx`、`ComicStudio.tsx`、`tests/services/comicStudioCore.test.ts`、`tests/components/ComicStudio.test.tsx`、`tests/worker/routes/comicBookshelfRoutes.test.ts`）：
   - **内置模板精简与快捷弹层去标签**：内置模板由 45 个收敛为 12 个响应格缝、对 AI 出图友好的纯矩形实用版式（以日漫右起 `hero-right` 替代 `hero-left`，移除写死坐标的 `med-*` 花哨斜切、镜像重复与过碎多格）；快捷弹层移除 5 个分类胶囊，按「置顶 → 自定义 → 未隐藏内置」直接平铺，原「大图浏览」升级为「模板管理」入口。
   - **统一「分镜模板管理」与双端持久化**：新增 `ComicTemplateManagerModal` 统一管理自带与自定义模板，支持一键套用、搜索、置顶/取消置顶、隐藏/恢复显示（含一键「全部显示」）、复制任意模板为自定义副本、保存当前页为新模板、行内重命名、用当前页覆盖更新、删除及 JSON 导入/导出（自定义模板上限提升至 100 条并完整保留无框/底色/速度线属性）；新增复用 D1 既有 `settings` 表的 `GET/PUT /api/comic-templates` 持久化同步与单飞防乱序推送，清缓存或跨端访问不丢失。
