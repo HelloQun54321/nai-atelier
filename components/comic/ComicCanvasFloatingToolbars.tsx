@@ -7,6 +7,7 @@ import type {
   ComicAnchor,
   ComicBubbleItem,
   ComicBubbleShape,
+  ComicDialogueMode,
   ComicPanel,
 } from '../../services/comic/comicTypes';
 import { ComicBubbleShapeIcon } from './ComicBubbleShapeIcon';
@@ -54,6 +55,7 @@ export type FloatingBubbleTarget =
 /** PS 上下文悬浮气泡迷你工具条：点击气泡立即可切换 12 种日漫框形、横竖排、尾巴、字号、复制、删除。 */
 export const ComicBubbleFloatingBar: React.FC<{
   fb: FloatingBubbleTarget;
+  dialogueMode?: ComicDialogueMode;
   onUpdateBubble?: (id: string, updater: (item: ComicBubbleItem) => ComicBubbleItem, commit?: boolean) => void;
   onDuplicateBubble?: (id: string) => void;
   onDeleteBubble?: (id: string) => void;
@@ -64,6 +66,7 @@ export const ComicBubbleFloatingBar: React.FC<{
   onConvertAnchorBubbleToVector?: (source: { kind: 'ai-anchor'; anchorId: string } | { kind: 'panel-anchor'; panelId: string; anchorId: string }) => void;
 }> = ({
   fb,
+  dialogueMode,
   onUpdateBubble,
   onDuplicateBubble,
   onDeleteBubble,
@@ -97,6 +100,9 @@ export const ComicBubbleFloatingBar: React.FC<{
     transform: `translate(${translateX}, ${translateY})`,
   };
   const shapeMeta = getBubbleShapeMeta(fb.shape);
+  const isAiBubble = dialogueMode === 'ai-bubble';
+  // AI 出气泡模式下历史矢量气泡仅保留文字相关编辑，隐藏形状、尾巴与复制
+  const hideVectorAppearance = isAiBubble && fb.mode === 'vector';
 
   const updateShape = (shape: ComicBubbleShape) => {
     if (fb.mode === 'vector') {
@@ -167,6 +173,7 @@ export const ComicBubbleFloatingBar: React.FC<{
       onPointerDown={e => e.stopPropagation()}
       className="appearance-panel absolute z-35 flex w-max items-center gap-0.5 whitespace-nowrap rounded-xl border border-gray-200 bg-white p-1 shadow-md! dark:border-gray-700 dark:bg-gray-900"
     >
+      {!hideVectorAppearance && (
       <div className="relative flex-none">
         <button
           ref={shapeBtnRef}
@@ -205,6 +212,7 @@ export const ComicBubbleFloatingBar: React.FC<{
           </AnchoredToolbarPopover>
         )}
       </div>
+      )}
 
       <button
         type="button"
@@ -216,7 +224,7 @@ export const ComicBubbleFloatingBar: React.FC<{
         {fb.writingMode === 'vertical' ? t('竖排') : t('横排')}
       </button>
 
-      {fb.mode === 'vector' && !fb.isCustomImage && (
+      {fb.mode === 'vector' && !fb.isCustomImage && !hideVectorAppearance && (
         <button
           type="button"
           aria-label={t('切换气泡尾巴')}
@@ -250,8 +258,8 @@ export const ComicBubbleFloatingBar: React.FC<{
       {fb.mode !== 'vector' && onConvertAnchorBubbleToVector && (
         <button
           type="button"
-          aria-label={t('转为可编辑气泡')}
-          title={t('转为可精细调色与压层的可编辑气泡')}
+          aria-label={isAiBubble ? t('转为后期文字') : t('转为可编辑气泡')}
+          title={isAiBubble ? t('转为后期文字，可在后期页调整字号与字体') : t('转为可精细调色与压层的可编辑气泡')}
           onClick={() => onConvertAnchorBubbleToVector(
             fb.mode === 'ai-anchor'
               ? { kind: 'ai-anchor', anchorId: fb.id }
@@ -260,11 +268,11 @@ export const ComicBubbleFloatingBar: React.FC<{
           className="flex h-8 flex-none items-center gap-1.5 whitespace-nowrap rounded-lg bg-amber-50 px-2.5 text-xs font-medium text-amber-700 ring-1 ring-amber-200 transition-colors hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-800/60"
         >
           <MessageCircle className="h-3.5 w-3.5 flex-none" />
-          <span>{t('转为可编辑气泡')}</span>
+          <span>{isAiBubble ? t('转为后期文字') : t('转为可编辑气泡')}</span>
         </button>
       )}
 
-      {fb.mode === 'vector' && onDuplicateBubble && (
+      {fb.mode === 'vector' && onDuplicateBubble && !hideVectorAppearance && (
         <button
           type="button"
           aria-label={t('复制气泡')}

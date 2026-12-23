@@ -1,12 +1,13 @@
 import React from 'react';
 import { Copy, Image as ImageIcon, Layers, Maximize2, MessageCircle, RotateCcw, Scissors, Trash2, Upload } from 'lucide-react';
 import { t } from '../../services/i18n';
-import type { ComicPanel, ComicTool } from '../../services/comic/comicTypes';
+import type { ComicDialogueMode, ComicPanel, ComicTool } from '../../services/comic/comicTypes';
 
 /** 轻量化右键快捷菜单：围绕选定画格与高频画布操作提供就手动作。 */
 export const ComicCanvasContextMenu: React.FC<{
   contextMenu: { x: number; y: number };
   selectedPanel?: ComicPanel;
+  dialogueMode?: ComicDialogueMode;
   canUndo?: boolean;
   canRedo?: boolean;
   onClose: () => void;
@@ -25,6 +26,7 @@ export const ComicCanvasContextMenu: React.FC<{
 }> = ({
   contextMenu,
   selectedPanel,
+  dialogueMode,
   canUndo,
   canRedo,
   onClose,
@@ -173,7 +175,7 @@ export const ComicCanvasContextMenu: React.FC<{
       </>
     )}
 
-    {onSelectTool && (
+    {onSelectTool && dialogueMode !== 'ai-bubble' && (
       <button
         type="button"
         role="menuitem"

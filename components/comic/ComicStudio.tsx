@@ -331,6 +331,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const [undoStack, setUndoStack] = useState<ComicPageDraft[]>([]);
   const [redoStack, setRedoStack] = useState<ComicPageDraft[]>([]);
   const [activeTool, setActiveTool] = useState<ComicTool>('select');
+  useEffect(() => {
+    if (draft.dialogueMode === 'ai-bubble' && activeTool === 'bubble') setActiveTool('select');
+  }, [draft.dialogueMode, activeTool]);
   const [drawPanelAsOverlay, setDrawPanelAsOverlay] = useState(false);
   const [comicPrefs, setComicPrefs] = useState<ComicStudioPreferences>(() => loadComicPreferences());
   const [panelHistoryRequestToken, setPanelHistoryRequestToken] = useState(0);
@@ -1704,6 +1707,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         if (!event.shiftKey) {
           const mapped = toolShortcutMap[event.key.toLowerCase()];
           if (mapped) {
+            if (mapped === 'bubble' && draft.dialogueMode === 'ai-bubble') return;
             event.preventDefault();
             if (mapped === 'draw-panel') setDrawPanelAsOverlay(false);
             setActiveTool(mapped);
@@ -1713,7 +1717,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [fitCanvasToViewport, handleDeleteSelection, handleDuplicateSelection, handleRedo, handleSaveNow, handleUndo, selection]);
+  }, [draft.dialogueMode, fitCanvasToViewport, handleDeleteSelection, handleDuplicateSelection, handleRedo, handleSaveNow, handleUndo, selection]);
 
   const preferredMangaFontId = useMemo(() => {
     if (defaultFontId) {
@@ -1818,6 +1822,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   }, [notify]);
 
   const handleAddBubbleAt = useCallback((pt: ComicPoint) => {
+    if (draft.dialogueMode === 'ai-bubble') return;
     const shapeMeta = getBubbleShapeMeta(defaultBubbleShape);
     const created: ComicBubbleItem = {
       id: createUuid(),
@@ -1842,7 +1847,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     applyDraftChange(cur => ({ ...cur, bubbles: [...cur.bubbles, created] }), true);
     handleSelectWithTab({ kind: 'bubble', id: created.id });
     setActiveTool('select');
-  }, [applyDraftChange, defaultBubbleShape, defaultBubbleWritingMode, handleSelectWithTab, preferredMangaFontId]);
+  }, [applyDraftChange, defaultBubbleShape, defaultBubbleWritingMode, draft.dialogueMode, handleSelectWithTab, preferredMangaFontId]);
 
   const handleAddTextAt = useCallback((pt: ComicPoint) => {
     const created: ComicTextItem = {
@@ -1896,6 +1901,33 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     const pb = getPanelBoundingBox(panel.points, 1, 1);
     const x = pb.minX + anchor.x * pb.width;
     const y = pb.minY + anchor.y * pb.height;
+    if (draft.dialogueMode === 'ai-bubble') {
+      const createdText: ComicTextItem = {
+        id: createUuid(),
+        x,
+        y,
+        text: anchor.bubbleText?.trim() || '输入台词…',
+        writingMode: anchor.bubbleWritingMode || defaultBubbleWritingMode,
+        fontFamily: preferredMangaFontId,
+        fontSize: anchor.bubbleFontSize ?? 22,
+        color: '#111827',
+        strokeColor: '#ffffff',
+        rotation: 0,
+        bold: true,
+      };
+      applyDraftChange(cur => ({
+        ...cur,
+        texts: [...cur.texts, createdText],
+        panels: cur.panels.map(p => (
+          p.id === target.panelId
+            ? { ...p, anchors: p.anchors.filter(a => a.id !== target.anchorId) }
+            : p
+        )),
+      }), true);
+      handleSelectWithTab({ kind: 'text', id: createdText.id });
+      notify(t('已转为后期文字，可在后期页调整字号与字体'));
+      return;
+    }
     const width = anchor.bubbleWidth ?? Math.min(0.45, Math.max(0.18, pb.width * 0.48));
     const height = anchor.bubbleHeight ?? Math.min(0.32, Math.max(0.11, pb.height * 0.34));
     const shape: ComicBubbleShape = anchor.bubbleShape || defaultBubbleShape;
@@ -1932,7 +1964,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }), true);
     handleSelectWithTab({ kind: 'bubble', id: created.id });
     notify(t('已转为正式矢量漫画气泡，可在画布与后期页自由编辑'));
-  }, [applyDraftChange, defaultBubbleShape, defaultBubbleWritingMode, draft.panels, handleSelectWithTab, notify, preferredMangaFontId]);
+  }, [applyDraftChange, defaultBubbleShape, defaultBubbleWritingMode, draft.dialogueMode, draft.panels, handleSelectWithTab, notify, preferredMangaFontId]);
 
   // 核心：单格 V5 生图（走工坊统一 Key 池、Opus 守卫与后端单并发队列）
   const handleGeneratePanel = useCallback(async (panelId: string) => {
@@ -3369,6 +3401,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       activeTool={activeTool}
       inspectorOpen={inspectorOpen}
       draft={draft}
+      dialogueMode={draft.dialogueMode}
       customTemplates={customTemplates}
       templatePrefs={templatePrefs}
       templateScope={templateScope}

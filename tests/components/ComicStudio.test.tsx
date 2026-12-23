@@ -502,14 +502,83 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.keyDown(inlineBox, { key: 'Enter', ctrlKey: true });
     expect(screen.getByText('原地改词成功')).toBeTruthy();
 
-    // 一键转为可编辑气泡，右侧自动切到步骤 3「后期」
-    fireEvent.click(within(screen.getByRole('toolbar', { name: '气泡快捷编辑条' })).getByRole('button', { name: '转为可编辑气泡' }));
-    expect(screen.getByText('当前对白气泡')).toBeTruthy();
+    // 一键转为后期文字：不再生成前端矢量气泡，而是创建独立文字并自动切到步骤 3「后期」
+    fireEvent.click(within(screen.getByRole('toolbar', { name: '气泡快捷编辑条' })).getByRole('button', { name: '转为后期文字' }));
+    expect(screen.getByText('独立文字')).toBeTruthy();
+    expect(screen.queryByText('当前对白气泡')).toBeNull();
+    expect(screen.queryByRole('toolbar', { name: '气泡快捷编辑条' })).toBeNull();
 
     // 画布不再渲染工具选项浮动条与右上浮动图层抽屉
     expect(screen.queryByRole('toolbar', { name: '工具选项' })).toBeNull();
     expect(screen.queryByRole('button', { name: '更多画布工具' })).toBeNull();
     expect(screen.queryByRole('region', { name: 'PS 图层面板' })).toBeNull();
+  });
+
+  it('disables pasting bubbles under AI 出气泡 while keeping mask, text and font library usable', () => {
+    renderStudio();
+    const stage = screen.getByRole('application', { name: '漫画分镜画布' });
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, left: 0, top: 0, right: 500, bottom: 700, width: 500, height: 700, toJSON: () => ({}),
+    });
+
+    // 先在后期加气泡模式下创建一枚历史矢量气泡
+    fireEvent.click(screen.getByRole('button', { name: '添加气泡' }));
+    fireEvent(stage, new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 120, clientY: 120 }));
+    expect(screen.getByText('当前对白气泡')).toBeTruthy();
+
+    // 切到 AI 出气泡前先激活气泡工具，切换后自动复位为选择工具
+    fireEvent.click(screen.getByRole('button', { name: '添加气泡' }));
+    fireEvent.click(screen.getByRole('tab', { name: /^设定/ }));
+    fireEvent.click(within(screen.getByRole('group', { name: '气泡方式' })).getByRole('button', { name: 'AI 出气泡' }));
+
+    const rail = screen.getByRole('toolbar', { name: '漫画画布工具' });
+    const bubbleBtn = within(rail).getByRole('button', { name: '添加气泡' }) as HTMLButtonElement;
+    expect(bubbleBtn.disabled).toBe(true);
+    expect(bubbleBtn.getAttribute('aria-disabled')).toBe('true');
+    expect(bubbleBtn.getAttribute('title')).toBe('当前为 AI 出气泡模式，后期请使用文字或涂抹遮字');
+    expect(bubbleBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(within(rail).getByRole('button', { name: '选择与移动' }).getAttribute('aria-pressed')).toBe('true');
+
+    // 快捷键 B 在 AI 出气泡模式下不激活气泡工具
+    fireEvent.keyDown(window, { key: 'b' });
+    expect(bubbleBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(within(rail).getByRole('button', { name: '选择与移动' }).getAttribute('aria-pressed')).toBe('true');
+
+    // 画布右键菜单不再显示「添加气泡」
+    fireEvent.contextMenu(stage, { clientX: 4, clientY: 4 });
+    const menu = screen.getByRole('menu', { name: '画布快捷菜单' });
+    expect(within(menu).queryByRole('menuitem', { name: '添加气泡' })).toBeNull();
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '适应屏幕' }));
+
+    // 选中历史矢量气泡时：画布悬浮条只留文字相关与删除，隐藏形状/尾巴/复制
+    const floating = screen.getByRole('toolbar', { name: '气泡快捷编辑条' });
+    expect(within(floating).queryByRole('button', { name: '切换气泡样式' })).toBeNull();
+    expect(within(floating).queryByRole('button', { name: '切换气泡尾巴' })).toBeNull();
+    expect(within(floating).queryByRole('button', { name: '复制气泡' })).toBeNull();
+    expect(within(floating).getByRole('button', { name: '切换横排竖排' })).toBeTruthy();
+    expect(within(floating).getByRole('button', { name: '缩小字号' })).toBeTruthy();
+    expect(within(floating).getByRole('button', { name: '放大字号' })).toBeTruthy();
+    expect(within(floating).getByRole('button', { name: '删除气泡' })).toBeTruthy();
+
+    // 后期页仅保留台词查看/编辑与删除气泡，隐藏整套贴气泡外观区
+    fireEvent.click(screen.getByRole('tab', { name: /^后期/ }));
+    const inspectorAside = screen.getByRole('tablist', { name: '漫画创作步骤' }).closest('aside') as HTMLElement;
+    expect(within(inspectorAside).getByText('当前为 AI 出气泡模式')).toBeTruthy();
+    expect(within(inspectorAside).getByRole('textbox', { name: '气泡台词' })).toBeTruthy();
+    expect(within(inspectorAside).getAllByRole('button', { name: '删除气泡' }).length).toBeGreaterThan(0);
+    expect(within(inspectorAside).queryByRole('button', { name: '爆裂吼叫' })).toBeNull();
+    expect(within(inspectorAside).queryByRole('button', { name: '自定义气泡图' })).toBeNull();
+    expect(within(inspectorAside).queryByRole('button', { name: '复制气泡' })).toBeNull();
+    expect(within(inspectorAside).queryByText('外观微调')).toBeNull();
+
+    // 涂抹遮字、文字工具与字体库保持可用
+    const maskBtn = within(inspectorAside).getByRole('button', { name: '涂抹遮字' }) as HTMLButtonElement;
+    expect(maskBtn.disabled).toBe(false);
+    fireEvent.click(maskBtn);
+    expect(maskBtn.getAttribute('aria-pressed')).toBe('true');
+    const textBtn = within(rail).getByRole('button', { name: '添加文字' }) as HTMLButtonElement;
+    expect(textBtn.disabled).toBe(false);
+    expect(within(inspectorAside).getByText('字体库')).toBeTruthy();
   });
 
   it('flags mixed-in character tags in imported style chains inside the built-in prompt delete mode without extra banners', () => {

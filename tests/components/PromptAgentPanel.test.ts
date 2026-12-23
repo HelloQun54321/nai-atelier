@@ -259,7 +259,7 @@ describe('PromptAgentPanel 顶栏前端布局规范', () => {
       expect(input.getAttribute('aria-haspopup')).toBe('listbox'); expect(input.hasAttribute('aria-expanded')).toBe(false);
       for (const name of ['absolute', 'bottom-full', 'inset-x-0', 'max-w-full', 'appearance-overlay', 'bg-white', 'dark:bg-gray-900']) expect(list.classList.contains(name)).toBe(true);
       expect(list.parentElement?.classList.contains('relative')).toBe(true); expect(option.classList.contains('min-h-11')).toBe(true);
-      expect(screen.getAllByRole('option')).toHaveLength(1);
+      expect(screen.getAllByRole('option')).toHaveLength(3);
       fireEvent.pointerDown(option, { pointerType: width < 768 ? 'touch' : 'mouse' }); fireEvent.click(option);
       expect(compact).toHaveBeenCalledExactlyOnceWith('session-1'); expect(input).toHaveProperty('value', '');
       expect(screen.queryByRole('listbox')).toBeNull();
@@ -271,6 +271,71 @@ describe('PromptAgentPanel 顶栏前端布局规范', () => {
       expect(await screen.findByText('上下文已压缩')).toBeTruthy(); expect(input).toHaveProperty('value', '压缩期间后来写的草稿');
       expect(screen.getByText('保留的回答')).toBeTruthy(); expect(run).not.toHaveBeenCalled();
     } finally { document.documentElement.classList.toggle('dark', wasDark); }
+  });
+
+  it('斜杠菜单列出 /漫画家 与 /普通，回车切换模式且在已处于漫画家模式时提示', async () => {
+    stubServices(); vi.spyOn(promptAgentService, 'getSession').mockResolvedValue([]); vi.spyOn(promptAgentService, 'getTask').mockResolvedValue({});
+    const update = vi.spyOn(promptAgentService, 'updateSession').mockImplementation(async (_id, patch) => ({ ...mockSession, ...patch }));
+    const run = vi.spyOn(promptAgentService, 'run').mockImplementation(async () => {});
+    renderPanel(); const input = screen.getByRole('textbox', { name: '任务要求' });
+    await waitFor(() => expect(input).toHaveProperty('disabled', false));
+    fireEvent.change(input, { target: { value: '/' } });
+    const list = screen.getByRole('listbox', { name: '助手命令' });
+    expect(within(list).getAllByRole('option')).toHaveLength(3);
+    expect(within(list).getByRole('option', { name: '/漫画家 切换为漫画家模式' })).toBeTruthy();
+    expect(within(list).getByRole('option', { name: '/普通 退出漫画家模式' })).toBeTruthy();
+    fireEvent.change(input, { target: { value: '/漫画家' } });
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(update).toHaveBeenCalledExactlyOnceWith('session-1', { agentMode: 'cartoonist' }));
+    await waitFor(() => expect(input).toHaveProperty('value', ''));
+    expect(run).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: '/漫画家' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(await screen.findByText('已处于漫画家模式')).toBeTruthy();
+    expect(update).toHaveBeenCalledOnce();
+    fireEvent.change(input, { target: { value: '/退出漫画家' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(update).toHaveBeenLastCalledWith('session-1', { agentMode: 'default' }));
+    await waitFor(() => expect(input).toHaveProperty('value', ''));
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('/漫画家 附带正文先切换模式再发送剩余正文', async () => {
+    stubServices(); vi.spyOn(promptAgentService, 'getSession').mockResolvedValue([]); vi.spyOn(promptAgentService, 'getTask').mockResolvedValue({});
+    const update = vi.spyOn(promptAgentService, 'updateSession').mockImplementation(async (_id, patch) => ({ ...mockSession, ...patch }));
+    const run = vi.spyOn(promptAgentService, 'run').mockImplementation(async () => {});
+    renderPanel(); const input = screen.getByRole('textbox', { name: '任务要求' });
+    await waitFor(() => expect(input).toHaveProperty('disabled', false));
+    fireEvent.change(input, { target: { value: '/漫画家 画一页四格' } });
+    expect(screen.queryByRole('listbox', { name: '助手命令' })).toBeNull();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(run).toHaveBeenCalledOnce());
+    expect(update).toHaveBeenCalledExactlyOnceWith('session-1', { agentMode: 'cartoonist' });
+    expect(run.mock.calls[0][0].message).toBe('画一页四格');
+    expect(run.mock.calls[0][0].agentMode).toBe('cartoonist');
+    expect(input).toHaveProperty('value', '');
+  });
+
+  it('移除底栏模式胶囊，漫画工坊状态行可一键进入与退出漫画家模式', async () => {
+    stubServices(); setAgentActiveView('comic');
+    try {
+      vi.spyOn(promptAgentService, 'getSession').mockResolvedValue([]); vi.spyOn(promptAgentService, 'getTask').mockResolvedValue({});
+      const update = vi.spyOn(promptAgentService, 'updateSession').mockImplementation(async (_id, patch) => ({ ...mockSession, ...patch }));
+      renderPanel(); expect(await screen.findByText(/已读取：漫画工坊/)).toBeTruthy();
+      expect(screen.queryByRole('group', { name: '助手模式' })).toBeNull();
+      expect(screen.queryByText('普通')).toBeNull();
+      const enter = screen.getByRole('button', { name: '进入漫画家 · /漫画家' });
+      await waitFor(() => expect(enter).toHaveProperty('disabled', false));
+      fireEvent.click(enter);
+      await waitFor(() => expect(update).toHaveBeenCalledWith('session-1', { agentMode: 'cartoonist' }));
+      expect(await screen.findByRole('button', { name: '退出漫画家模式' })).toBeTruthy();
+      expect(screen.getByText('漫画家模式')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: '进入漫画家 · /漫画家' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: '退出漫画家模式' }));
+      await waitFor(() => expect(update).toHaveBeenLastCalledWith('session-1', { agentMode: 'default' }));
+      expect(await screen.findByRole('button', { name: '进入漫画家 · /漫画家' })).toBeTruthy();
+    } finally { setAgentActiveView('playground'); }
   });
 
   it('斜杠支持英文前缀、中文过滤、Tab补全及Esc收起，Shift+Enter和IME确认不误执行', async () => {

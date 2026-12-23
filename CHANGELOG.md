@@ -1,4 +1,7 @@
 ## 2026-12-24
+- v1.289.120 细化 AI 出气泡模式禁用联动，重构创作助手漫画家模式入口为斜杠命令与状态行轻提示（`components/comic/ComicToolRail.tsx`、`ComicCanvas.tsx`、`ComicCanvasContextMenu.tsx`、`ComicCanvasFloatingToolbars.tsx`、`ComicInspector*.tsx`、`ComicStudio.tsx`、`components/PromptAgentPanel.tsx`）：
+  - **AI 出气泡严格互斥**：选「AI 出气泡」时禁用顶栏「气泡 (B)」与快捷键、隐藏右键「添加气泡」与后期页气泡贴图/外观编辑区（历史气泡仍可查看文字与删除），气泡定位点一键转为后期独立文字；后期专注涂抹遮字、文字与字体库。
+  - **助手漫画家入口**：移除底部输入栏胶囊，改为 `/漫画家`（`/comic`、`/普通`、`/退出漫画家`）斜杠命令，并在识别到漫画工坊时于顶部「已读取：漫画工坊」状态行右侧提供轻量进入/退出提示。
 - v1.289.119 漫画模式工作台瘦身、统一分格画布与气泡/后期能力升级（`components/comic/ComicStudio.tsx`、`ComicCanvas.tsx`、`ComicInspector*.tsx`、`services/comic/comicPromptBuilder.ts`、`comicPromptShared.ts`、`comicStoryboardAgent.mjs`、`components/PromptAgentPanel.tsx`）：
   - **统一分格画布**：分镜统一为单一格子画布（多格分镜 / 单满页格），历史 AI 整页草稿自动迁移，移除 AI 整页模式、后端素材库与独立贴纸/图片图层入口。
   - **工作台瘦身**：右侧收敛为「设定 / 分镜 / 后期」，取消选格悬浮条，底部统一为实验室同款单生成按钮。

@@ -12,7 +12,7 @@ import {
   Type,
 } from 'lucide-react';
 import { t, useLanguage } from '../../services/i18n';
-import type { ComicPageDraft, ComicTool } from '../../services/comic/comicTypes';
+import type { ComicDialogueMode, ComicPageDraft, ComicTool } from '../../services/comic/comicTypes';
 import type { ComicTemplateScope } from '../../services/comic/comicGeometry';
 import type { ComicCustomTemplate, ComicTemplateLibraryPrefs } from '../../services/comic/comicCustomTemplates';
 import { SegmentedControl } from '../DesignSystem';
@@ -31,6 +31,7 @@ interface ComicToolRailProps {
   placement?: 'dock' | 'toolbar';
   inspectorOpen?: boolean;
   draft?: ComicPageDraft;
+  dialogueMode?: ComicDialogueMode;
   customTemplates?: ComicCustomTemplate[];
   templatePrefs?: ComicTemplateLibraryPrefs;
   templateScope?: ComicTemplateScope;
@@ -71,6 +72,7 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
   placement = 'dock',
   inspectorOpen = false,
   draft,
+  dialogueMode,
   customTemplates = [],
   templatePrefs = EMPTY_PREFS,
   templateScope,
@@ -135,20 +137,24 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
       <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:overflow-visible">
         {PRIMARY_TOOLS.map((item, index) => {
           const Icon = item.icon;
-          const active = activeTool === item.id;
+          const bubbleDisabled = dialogueMode === 'ai-bubble' && item.id === 'bubble';
+          const active = activeTool === item.id && !bubbleDisabled;
           return (
             <React.Fragment key={item.id}>
               <button
                 type="button"
                 aria-label={t(item.label)}
                 aria-pressed={active}
+                aria-disabled={bubbleDisabled || undefined}
+                disabled={bubbleDisabled}
                 data-glass-active={active || undefined}
-                title={t(item.tip)}
+                title={bubbleDisabled ? t('当前为 AI 出气泡模式，后期请使用文字或涂抹遮字') : t(item.tip)}
                 onClick={() => {
+                  if (bubbleDisabled) return;
                   onSelectTool(item.id);
                   setTemplatesOpen(false);
                 }}
-                className={`inline-flex ${toolButtonSizeClass} flex-none items-center justify-center whitespace-nowrap text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${toolButtonExpandClass} ${active ? activeButtonClass : idleButtonClass}`}
+                className={`inline-flex ${toolButtonSizeClass} flex-none items-center justify-center whitespace-nowrap text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-40 ${toolButtonExpandClass} ${active ? activeButtonClass : idleButtonClass}`}
               >
                 <Icon className="h-4 w-4 flex-none" aria-hidden="true" />
                 <span className={toolButtonLabelClass}>{t(item.shortLabel)}</span>

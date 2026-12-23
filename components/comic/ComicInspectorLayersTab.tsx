@@ -29,6 +29,7 @@ import { syncComicLayerStack } from '../../services/comic/comicLayers';
 import type { ComicFontCatalogState } from '../../services/comic/comicFonts';
 import type {
   ComicBubbleItem,
+  ComicDialogueMode,
   ComicFontFamily,
   ComicPageDraft,
   ComicSelection,
@@ -46,6 +47,7 @@ import { ComicInspectorFontLibrary } from './ComicInspectorFontLibrary';
 
 interface ComicInspectorLayersTabProps {
   draft: ComicPageDraft;
+  dialogueMode?: ComicDialogueMode;
   selection: ComicSelection;
   activeTool: ComicTool;
   brushColor: string;
@@ -78,6 +80,7 @@ const MASK_SWATCHES = ['#ffffff', '#0f172a'] as const;
 /** 漫画工作台步骤 3：极简涂抹遮字、气泡嵌字、独立文字与字体库。 */
 export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = ({
   draft,
+  dialogueMode,
   selection,
   activeTool,
   brushColor,
@@ -102,6 +105,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
   onSetDefaultFont,
   onDeleteFont,
 }) => {
+  const aiBubbleMode = dialogueMode === 'ai-bubble';
   const [showAllBubbleShapes, setShowAllBubbleShapes] = useState(false);
   const fontFileInputRef = useRef<HTMLInputElement>(null);
   const customBubbleInputRef = useRef<HTMLInputElement>(null);
@@ -284,7 +288,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
             title={t('当前对白气泡')}
             actions={(
               <>
-                {onDuplicateBubble && (
+                {!aiBubbleMode && onDuplicateBubble && (
                   <ComicMiniIconButton
                     label={t('复制气泡')}
                     onClick={() => onDuplicateBubble(selectedBubble.id)}
@@ -311,6 +315,10 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
               className={SETTINGS_TEXTAREA_CLASS}
             />
 
+            {aiBubbleMode ? (
+              <p className="text-meta text-gray-500 dark:text-gray-400">{t('当前为 AI 出气泡模式')}</p>
+            ) : (
+              <>
             {/* 12 款内置矢量气泡 */}
             <div className="space-y-1.5">
               <div className={`grid gap-1 ${showAllBubbleShapes ? 'grid-cols-3' : 'grid-cols-4'}`}>
@@ -596,6 +604,8 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                 )}
               </div>
             </SettingsDisclosure>
+              </>
+            )}
           </ComicInspectorSection>
         );
       })()}

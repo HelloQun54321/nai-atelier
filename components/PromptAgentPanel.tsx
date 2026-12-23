@@ -43,6 +43,25 @@ import { TOOLBAR_FIELD_CLASS } from './ToolbarPopover';
 
 const AUTO_ATTACH_PASTE_CHARS = 4_000;
 const AUTO_ATTACH_TOTAL_CHARS = 8_000;
+type AgentSlashCommandId = 'compact' | 'cartoonist' | 'default';
+const AGENT_SLASH_COMMANDS: ReadonlyArray<{ id: AgentSlashCommandId; display: string; names: readonly string[]; labelKey: string }> = [
+  { id: 'compact', display: '/compact', names: ['compact', '压缩上下文'], labelKey: '压缩上下文' },
+  { id: 'cartoonist', display: '/漫画家', names: ['漫画家', 'comic', 'cartoonist', '漫画家模式'], labelKey: '切换为漫画家模式' },
+  { id: 'default', display: '/普通', names: ['普通', '退出漫画家', 'default', '普通模式'], labelKey: '退出漫画家模式' },
+];
+// 单行斜杠命令才拦截；/compact 不允许附带正文，模式命令可附带正文并在切换后发送。
+const parseAgentSlashInput = (value: string): { command: AgentSlashCommandId; rest: string } | null => {
+  const trimmed = value.trim();
+  if (/[\r\n]/.test(trimmed) || !trimmed.startsWith('/')) return null;
+  const match = /^\/([^\s]+)(?:\s+([\s\S]*))?$/.exec(trimmed);
+  if (!match) return null;
+  const name = match[1].normalize('NFKC').toLocaleLowerCase();
+  const rest = (match[2] || '').trim();
+  if (name === 'compact') return rest ? null : { command: 'compact', rest: '' };
+  if (name === '漫画家' || name === 'comic' || name === 'cartoonist') return { command: 'cartoonist', rest };
+  if (name === '普通' || name === '退出漫画家' || name === 'default') return { command: 'default', rest };
+  return null;
+};
 const nextPastedTextFileName = (existing: readonly AgentAttachment[]) => {
   const names = new Set(existing.map(item => item.name));
   if (!names.has('长文本.md')) return '长文本.md';
@@ -316,6 +335,8 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
   const [editingTitle, setEditingTitle] = useState('');
   const [editingMessageId, setEditingMessageId] = useState('');
   const [slashDismissed, setSlashDismissed] = useState(false);
+  const [slashActive, setSlashActive] = useState(0);
+  const [slashNotice, setSlashNotice] = useState('');
   const [composing, setComposing] = useState(false);
   const commandListId = useId();
   const [sessionSearch, setSessionSearch] = useState('');
@@ -326,7 +347,8 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
   const [autoCompacting, setAutoCompacting] = useState(false);
   const compacting = compactRequestPending || autoCompacting;
   const [compactionNotice, setCompactionNotice] = useState<{ text: string; error?: boolean } | null>(null);
-  useEffect(() => { setCompactionNotice(null); setAutoCompacting(false); }, [activeSessionId]);
+  useEffect(() => { setCompactionNotice(null); setAutoCompacting(false); setSlashNotice(''); }, [activeSessionId]);
+  useEffect(() => { if (!slashNotice) return; const timer = window.setTimeout(() => setSlashNotice(''), 2400); return () => window.clearTimeout(timer); }, [slashNotice]);
   const [attachments, setAttachments] = useState<AgentAttachment[]>([]);
   const [characterReferences, setCharacterReferences] = useState<AgentCharacterReference[]>([]);
   const [runtimeMaxCharacters, setRuntimeMaxCharacters] = useState<number | null>(null);
@@ -785,9 +807,14 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
     && attachments.filter(item => item.kind === 'text').length >= MAX_TEXT_ATTACHMENTS;
   const sessionReady = Boolean(activeSessionId && activeSession && activeModel);
   const canCompact = sessionReady && !running && !compacting && !modelChanging && messages.some(message => message.role === 'user');
-  const slashQuery = input.trim().slice(1).toLocaleLowerCase();
-  const showSlashCommand = props.open && !editingMessageId && !slashDismissed && !composing && !/[\r\n]/.test(input) && input.trim().startsWith('/')
-    && ('compact'.startsWith(slashQuery) || t('压缩上下文').toLocaleLowerCase().includes(slashQuery) || '压缩上下文'.includes(slashQuery));
+  const trimmedInput = input.trim();
+  const slashQuery = trimmedInput.startsWith('/') ? trimmedInput.slice(1).toLocaleLowerCase() : '';
+  const slashMenuOpen = props.open && !editingMessageId && !slashDismissed && !composing && !/[\r\n]/.test(input) && trimmedInput.startsWith('/') && !/\s/.test(slashQuery);
+  const matchedSlashCommands = slashMenuOpen
+    ? AGENT_SLASH_COMMANDS.filter(command => command.names.some(name => name.startsWith(slashQuery) || (command.id === 'compact' && name.includes(slashQuery))))
+    : [];
+  const showSlashCommand = matchedSlashCommands.length > 0;
+  const activeSlashCommand = matchedSlashCommands[Math.min(slashActive, matchedSlashCommands.length - 1)];
   const runningTool = messages.slice().reverse().map(message => message.tools?.find(tool => tool.state === 'running')).find(Boolean);
   const executionStatus = compacting ? '正在压缩上下文…' : running
     ? taskSnapshot.status === 'waiting_user_input' ? '等待你回答' : taskSnapshot.status === 'waiting_confirmation' ? '等待你确认' : taskSnapshot.status === 'executing' ? '正在执行已批准操作' : runningTool ? t("正在{0}", [t(toolLabels[runningTool.name] || runningTool.name)]) : responseStartedRef.current ? '正在生成回复' : '正在准备任务'
@@ -927,11 +954,28 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
     } finally { setCompacting(false); }
   };
 
-  const executeSlashCommand = () => {
-    if (!canCompact || editingMessageId) return;
-    setInput(previous => previous === input ? '' : previous);
-    setSlashDismissed(true);
-    void compactContext();
+  const executeSlashCommand = (commandId: AgentSlashCommandId = activeSlashCommand?.id || 'compact') => {
+    if (editingMessageId) return;
+    if (commandId === 'compact') {
+      if (!canCompact) return;
+      setInput(previous => previous === input ? '' : previous);
+      setSlashDismissed(true);
+      void compactContext();
+      return;
+    }
+    if (!sessionReady || running || compacting || agentModeSavingRef.current || !sessionsLoaded) return;
+    const targetMode: PromptAgentMode = commandId;
+    void (async () => {
+      if (currentAgentMode !== targetMode) {
+        const switched = await updateSessionAgentMode(targetMode);
+        if (!switched) return;
+      } else {
+        setSlashNotice(targetMode === 'cartoonist' ? '已处于漫画家模式' : '当前已是普通模式');
+      }
+      setInput(previous => previous === input ? '' : previous);
+      setSlashDismissed(true);
+      setSlashActive(0);
+    })();
   };
 
   const mentionEnabled = !editingMessageId;
@@ -985,9 +1029,13 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
     }
     if (showSlashCommand) {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setSlashDismissed(true); return; }
-      if (event.key === 'Tab' && !event.shiftKey) { event.preventDefault(); setInput('/compact'); return; }
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); return; }
-      if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); executeSlashCommand(); return; }
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        setSlashActive(previous => (previous + (event.key === 'ArrowDown' ? 1 : matchedSlashCommands.length - 1)) % matchedSlashCommands.length);
+        return;
+      }
+      if (event.key === 'Tab' && !event.shiftKey) { event.preventDefault(); if (activeSlashCommand) setInput(activeSlashCommand.display); setSlashActive(0); return; }
+      if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); if (activeSlashCommand) executeSlashCommand(activeSlashCommand.id); return; }
     }
     if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void run(); }
   };
@@ -1084,9 +1132,25 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
   };
 
   const run = async (suggestion?: string, mode: 'prompt' | 'retry' | 'resume' = 'prompt') => {
-    if (mode === 'prompt' && !editingMessageId && !/[\r\n]/.test(suggestion ?? input) && (suggestion ?? input).trim().toLowerCase() === '/compact') { executeSlashCommand(); return; }
+    const runInput = suggestion ?? input;
+    const slash = mode === 'prompt' && !editingMessageId ? parseAgentSlashInput(runInput) : null;
+    if (slash?.command === 'compact') { executeSlashCommand('compact'); return; }
     if (running || compacting) return;
-    const rawTyped = (suggestion ?? input).trim();
+    let effectiveAgentMode = currentAgentMode;
+    let rawTypedInput = runInput;
+    let slashTail = false;
+    if (slash) {
+      if (!slash.rest) { executeSlashCommand(slash.command); return; }
+      if (!sessionReady || !sessionsLoaded || modelChanging || attachmentLoadingRef.current || agentModeSavingRef.current) return;
+      if (currentAgentMode !== slash.command) {
+        const switched = await updateSessionAgentMode(slash.command);
+        if (!switched) return;
+      }
+      effectiveAgentMode = slash.command;
+      rawTypedInput = slash.rest;
+      slashTail = true;
+    }
+    const rawTyped = rawTypedInput.trim();
     const imageAttachments = attachments.filter(attachment => attachment.kind === 'image');
     const existingTextAttachments = attachments.filter(attachment => attachment.kind === 'text');
     // 非粘贴拼接等路径使正文超过 8000 字符时，发送前自动封装为 .md 附件，避免丢失或阻塞。
@@ -1124,7 +1188,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
     setMessages(previous => [...(revisedMessages || previous).map(item => item.resumable ? { ...item, resumable: false } : item), ...(effectiveMode !== 'retry' ? [{ id: createUuid(), role: 'user' as const, text: prompt, ...(activeReferences.length ? { characterReferences: activeReferences } : {}) }] : []), { id: assistantId, role: 'agent', text: '' }]);
     currentAssistantIdRef.current = assistantId;
     responseStartedRef.current = false;
-    if (effectiveMode === 'prompt') { setInput(''); setAttachments([]); setCharacterReferences([]); setMention(null); setReferenceLimitNotice(''); }
+    if (effectiveMode === 'prompt') { if (slashTail) setInput(previous => previous === runInput ? '' : previous); else setInput(''); setAttachments([]); setCharacterReferences([]); setMention(null); setReferenceLimitNotice(''); }
     else if (editingMessageId) setInput('');
     setRunning(true);
     setTaskSnapshot({ status: 'preparing' });
@@ -1137,7 +1201,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
     const controller = new AbortController();
     try {
       const imageDisplay = getMobileImageDisplayPreferences();
-      await promptAgentCoordinator.run({ apiKey: props.apiKey, sessionId: activeSessionId, message: prompt, mode: effectiveMode, agentMode: currentAgentMode, images: effectiveMode === 'prompt' ? imageAttachments.map(({ data, mimeType }) => ({ data, mimeType })) : [], characterReferences: effectiveMode === 'prompt' ? activeReferences : [], draft: props.draft, context: { clientSettings: {
+      await promptAgentCoordinator.run({ apiKey: props.apiKey, sessionId: activeSessionId, message: prompt, mode: effectiveMode, agentMode: effectiveAgentMode, images: effectiveMode === 'prompt' ? imageAttachments.map(({ data, mimeType }) => ({ data, mimeType })) : [], characterReferences: effectiveMode === 'prompt' ? activeReferences : [], draft: props.draft, context: { clientSettings: {
         language: getLanguage(),
         currentPage: (() => { const view = getAgentActiveView(); return { view, title: getAgentViewLabel(view), capturedAt: Date.now() }; })(),
         themeMode: localStorage.getItem('nai_theme') || 'system', safeMode: localStorage.getItem('nai_safe_mode') === 'true', safeModeStartup: readSafeModeStartupPreference(),
@@ -1313,22 +1377,26 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
   };
 
   const currentAgentMode: PromptAgentMode = activeSession?.agentMode === 'cartoonist' ? 'cartoonist' : activeSession ? 'default' : pendingAgentMode;
-  const updateSessionAgentMode = async (mode: PromptAgentMode) => {
-    if (agentModeSavingRef.current || running || compacting) return;
+  const updateSessionAgentMode = async (mode: PromptAgentMode): Promise<boolean> => {
+    if (agentModeSavingRef.current || running || compacting) return false;
     setPendingAgentMode(mode);
-    if (!activeSession) return;
-    if (currentAgentMode === mode) return;
+    if (!activeSession) return true;
+    if (currentAgentMode === mode) return true;
     agentModeSavingRef.current = true;
     setAgentModeSaving(true);
     try {
       const updated = await promptAgentService.updateSession(activeSession.id, { agentMode: mode });
       setSessions(previous => previous.map(item => item.id === updated.id ? { ...item, ...updated } : item));
       promptAgentCoordinator.selectSession(updated);
+      return true;
     } catch (error) {
       setPendingAgentMode(currentAgentMode);
       setMessages(previous => [...previous, { id: createUuid(), role: 'error', text: error instanceof Error ? error.message : '切换助手模式失败' }]);
+      return false;
     } finally { agentModeSavingRef.current = false; setAgentModeSaving(false); }
   };
+  const activeView = getAgentActiveView();
+  const modeSwitchDisabled = running || compacting || agentModeSaving || !sessionsLoaded;
 
   const availableThinkingLevels = activeModel?.thinkingLevels?.length
     ? activeModel.thinkingLevels
@@ -1547,11 +1615,23 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
             )}
           </div>
         </div>
-        <div className="flex flex-wrap gap-x-3 gap-y-1 px-3 pb-2 text-micro text-gray-500 dark:text-gray-400">
-          <span aria-live="polite">{t("已读取：{0}{1}", [pageRead?.title || t("页面尚未就绪"), pageRead?.capturedAt ? ` · ${new Date(pageRead.capturedAt).toLocaleTimeString(getLanguage(), { hour: '2-digit', minute: '2-digit' })}` : ''])}</span>
+        <div className="flex items-center justify-between gap-2 px-3 pb-2 text-micro text-gray-500 dark:text-gray-400">
+          <span aria-live="polite" className="min-w-0 truncate">{t("已读取：{0}{1}", [pageRead?.title || t("页面尚未就绪"), pageRead?.capturedAt ? ` · ${new Date(pageRead.capturedAt).toLocaleTimeString(getLanguage(), { hour: '2-digit', minute: '2-digit' })}` : ''])}</span>
+          {currentAgentMode === 'cartoonist' ? (
+            <span className="flex flex-none items-center gap-0.5 whitespace-nowrap rounded-full border border-indigo-500/20 bg-indigo-500/10 py-0.5 pl-2 pr-1 text-[11px] leading-4 text-indigo-500 dark:text-indigo-300">
+              <span>{t('漫画家模式')}</span>
+              <button type="button" onClick={() => void updateSessionAgentMode('default')} disabled={modeSwitchDisabled} className="flex h-4 w-4 flex-none items-center justify-center rounded-full text-indigo-400 transition-colors hover:bg-indigo-500/15 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-40 dark:text-indigo-300 dark:hover:bg-indigo-400/15 dark:hover:text-indigo-100" title={t('退出漫画家模式')} aria-label={t('退出漫画家模式')}>
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ) : activeView === 'comic' ? (
+            <button type="button" onClick={() => void updateSessionAgentMode('cartoonist')} disabled={modeSwitchDisabled} title={t('切换到漫画家模式')} className="flex-none whitespace-nowrap rounded-full border border-gray-200/80 px-1.5 py-0.5 text-[11px] leading-4 text-gray-400 transition-colors hover:border-indigo-400/40 hover:text-indigo-500 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-700 dark:text-gray-500 dark:hover:border-indigo-500/40 dark:hover:text-indigo-300">
+              {t('进入漫画家')} · /漫画家
+            </button>
+          ) : null}
         </div>
       </header>
-      {(compacting || compactionNotice) && <div role="status" className={`absolute right-3 top-[calc(3.25rem+env(safe-area-inset-top))] z-40 max-w-[min(28rem,calc(100%-1.5rem))] rounded-lg px-2 py-1 text-micro font-bold shadow ${compactionNotice?.error ? 'bg-red-50 text-red-600 dark:bg-red-950/80 dark:text-red-300' : 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-200'}`}>{t(compacting ? '正在压缩上下文…' : compactionNotice!.text)}</div>}
+      {(compacting || compactionNotice || slashNotice) && <div role="status" className={`absolute right-3 top-[calc(3.25rem+env(safe-area-inset-top))] z-40 max-w-[min(28rem,calc(100%-1.5rem))] rounded-lg px-2 py-1 text-micro font-bold shadow ${compactionNotice?.error ? 'bg-red-50 text-red-600 dark:bg-red-950/80 dark:text-red-300' : 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-200'}`}>{t(compacting ? '正在压缩上下文…' : compactionNotice?.text || slashNotice)}</div>}
 
       <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col overflow-hidden">
         <div ref={scrollRef} onScroll={event => { const element = event.currentTarget; const next = element.scrollHeight - element.scrollTop - element.clientHeight < 80; followBottomRef.current = next; setFollowingBottom(next); if (!forceBottomAfterLoadRef.current && element.scrollTop <= 48 && visibleMessageCount < messages.length) messageActionsRef.current.loadEarlier(); }} className="relative flex-1 space-y-6 overflow-y-auto px-4 py-5 md:px-6">
@@ -1577,7 +1657,12 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
           {attachmentBusy && <p role="status" className="pointer-events-none absolute bottom-full right-2 z-20 mb-1 rounded-lg bg-gray-100 px-2 py-1 text-micro font-bold text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200">{t("正在处理图片副本…")}</p>}
           {attachmentError && <p role="alert" className="pointer-events-none absolute bottom-full left-2 z-20 mb-1 rounded-lg bg-red-50 px-2 py-1 text-micro font-bold text-red-600 shadow dark:bg-red-950/40 dark:text-red-300">{attachmentError}</p>}
           {showSlashCommand && <div id={commandListId} role="listbox" aria-label={t('助手命令')} className="appearance-panel appearance-overlay absolute inset-x-0 bottom-full z-20 mb-2 max-w-full overflow-hidden rounded-xl border border-gray-200 bg-white p-1.5 shadow-lg dark:border-gray-700 dark:bg-gray-900">
-            <button id={`${commandListId}-compact`} type="button" role="option" aria-selected={canCompact} aria-disabled={!canCompact} disabled={!canCompact} tabIndex={-1} onPointerDown={event => event.preventDefault()} onClick={executeSlashCommand} className="mobile-touch flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg px-3 py-2 text-left text-xs text-gray-700 hover:bg-gray-100 disabled:opacity-40 dark:text-gray-200 dark:hover:bg-gray-800"><span className="shrink-0 font-mono">/compact</span><span className="min-w-0 truncate">{t('压缩上下文')}</span></button>
+            {matchedSlashCommands.map(command => {
+              const disabled = command.id === 'compact'
+                ? !canCompact
+                : !sessionReady || running || compacting || agentModeSaving || !sessionsLoaded;
+              return <button key={command.id} id={`${commandListId}-${command.id}`} type="button" role="option" aria-selected={activeSlashCommand?.id === command.id} aria-disabled={disabled} disabled={disabled} tabIndex={-1} onPointerDown={event => event.preventDefault()} onClick={() => executeSlashCommand(command.id)} className="mobile-touch flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg px-3 py-2 text-left text-xs text-gray-700 hover:bg-gray-100 disabled:opacity-40 dark:text-gray-200 dark:hover:bg-gray-800"><span className="shrink-0 font-mono">{command.display}</span><span className="min-w-0 truncate">{t(command.labelKey)}</span></button>;
+            })}
           </div>}
           {showMentionList && <div id={mentionListId} role="listbox" aria-label={t('引用角色库角色')} className="appearance-panel appearance-overlay absolute inset-x-0 bottom-full z-20 mb-2 max-h-72 max-w-full overflow-y-auto rounded-xl border border-gray-200 bg-white p-1.5 shadow-lg dark:border-gray-700 dark:bg-gray-900">
             <p className="px-2 py-1 text-micro text-gray-500 dark:text-gray-400">{mentionLoading ? t('正在搜索角色…') : t('角色库 · 最多引用 {0} 个', [referenceLimit])}</p>
@@ -1630,34 +1715,10 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
               {characterReferences.length > referenceLimit && <p className="w-full text-micro text-amber-600 dark:text-amber-400">{t('超出上限，仅保留前 {0} 个角色', [referenceLimit])}</p>}
             </div>
           )}
-          <textarea onPaste={event => { const files = Array.from(event.clipboardData.files); if (files.length) { event.preventDefault(); void addAttachments(files); return; } if (!sessionReady || running || attachmentLoadingRef.current) return; const pasted = event.clipboardData.getData('text/plain'); if (!pasted || !pasted.trim()) return; const target = event.currentTarget; const selectionLength = Math.max(0, (target.selectionEnd ?? 0) - (target.selectionStart ?? 0)); const projectedLength = input.length - selectionLength + pasted.length; if (pasted.length >= AUTO_ATTACH_PASTE_CHARS || projectedLength > AUTO_ATTACH_TOTAL_CHARS) { event.preventDefault(); void addAttachments([new File([pasted], nextPastedTextFileName(attachments), { type: 'text/markdown' })]); } }} aria-label={t("任务要求")} ref={inputRef} value={input} disabled={!sessionReady} aria-autocomplete="list" aria-controls={showMentionList ? mentionListId : showSlashCommand ? commandListId : undefined} aria-haspopup="listbox" aria-activedescendant={showMentionList && mentionOptions.length ? `${mentionListId}-${Math.min(mentionActive, mentionOptions.length - 1)}` : showSlashCommand ? `${commandListId}-compact` : undefined} onFocus={() => { setSlashDismissed(false); }} onBlur={() => { setSlashDismissed(true); setMention(null); }} onSelect={event => syncMention(event.currentTarget.value, event.currentTarget.selectionStart ?? 0)} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onChange={event => { const next = event.target.value; setInput(next); setSlashDismissed(false); syncMention(next, event.target.selectionStart ?? next.length); if (!(event.nativeEvent as InputEvent).isComposing && !composing) setCharacterReferences(previous => previous.filter(reference => next.includes(`@${reference.name}`))); }} onKeyDown={handleComposerKeyDown} rows={1} placeholder={!sessionReady ? modelsLoaded ? t("先接入或选择模型服务…") : t("正在加载对话…") : running ? t("排队输入下一条…") : editingMessageId ? t("修改这条消息后重新发送…") : t("输入指令（/ 命令，@ 角色）…")} className="agent-composer-input min-h-12 w-full min-w-0 resize-none bg-transparent px-1 py-2 text-sm leading-6 text-gray-900 outline-none placeholder:text-gray-400 disabled:cursor-wait disabled:opacity-55 dark:text-gray-100 dark:placeholder:text-gray-500" />
+          <textarea onPaste={event => { const files = Array.from(event.clipboardData.files); if (files.length) { event.preventDefault(); void addAttachments(files); return; } if (!sessionReady || running || attachmentLoadingRef.current) return; const pasted = event.clipboardData.getData('text/plain'); if (!pasted || !pasted.trim()) return; const target = event.currentTarget; const selectionLength = Math.max(0, (target.selectionEnd ?? 0) - (target.selectionStart ?? 0)); const projectedLength = input.length - selectionLength + pasted.length; if (pasted.length >= AUTO_ATTACH_PASTE_CHARS || projectedLength > AUTO_ATTACH_TOTAL_CHARS) { event.preventDefault(); void addAttachments([new File([pasted], nextPastedTextFileName(attachments), { type: 'text/markdown' })]); } }} aria-label={t("任务要求")} ref={inputRef} value={input} disabled={!sessionReady} aria-autocomplete="list" aria-controls={showMentionList ? mentionListId : showSlashCommand ? commandListId : undefined} aria-haspopup="listbox" aria-activedescendant={showMentionList && mentionOptions.length ? `${mentionListId}-${Math.min(mentionActive, mentionOptions.length - 1)}` : showSlashCommand ? `${commandListId}-${activeSlashCommand?.id || 'compact'}` : undefined} onFocus={() => { setSlashDismissed(false); }} onBlur={() => { setSlashDismissed(true); setMention(null); }} onSelect={event => syncMention(event.currentTarget.value, event.currentTarget.selectionStart ?? 0)} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onChange={event => { const next = event.target.value; setInput(next); setSlashDismissed(false); setSlashActive(0); syncMention(next, event.target.selectionStart ?? next.length); if (!(event.nativeEvent as InputEvent).isComposing && !composing) setCharacterReferences(previous => previous.filter(reference => next.includes(`@${reference.name}`))); }} onKeyDown={handleComposerKeyDown} rows={1} placeholder={!sessionReady ? modelsLoaded ? t("先接入或选择模型服务…") : t("正在加载对话…") : running ? t("排队输入下一条…") : editingMessageId ? t("修改这条消息后重新发送…") : t("输入指令（/ 命令，@ 角色）…")} className="agent-composer-input min-h-12 w-full min-w-0 resize-none bg-transparent px-1 py-2 text-sm leading-6 text-gray-900 outline-none placeholder:text-gray-400 disabled:cursor-wait disabled:opacity-55 dark:text-gray-100 dark:placeholder:text-gray-500" />
           <div className="mt-1 flex min-w-0 items-center gap-2">
             <label title={!sessionReady ? t("请配置或选择模型服务") : attachmentsFull ? t("附件已满，先移除再添加") : t("添加图片或文字文件")} aria-disabled={!sessionReady || running || attachmentBusy || attachmentsFull} className={'flex h-9 w-9 flex-none items-center justify-center rounded-lg text-gray-500 dark:text-gray-400 ' + (sessionReady && !running && !attachmentsFull ? 'cursor-pointer hover:bg-gray-200/60 dark:hover:bg-gray-800' : 'cursor-not-allowed opacity-35')}><ImagePlus className="h-[18px] w-[18px]" /><input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif,image/svg+xml,application/pdf,text/*,.md,.json,.csv,.log,.yaml,.yml,.docx,.xlsx,.pptx" multiple hidden aria-label={t("选择图片或文字文件")} onChange={event => { void addAttachments(event.target.files); event.currentTarget.value = ''; }} disabled={!sessionReady || running || attachmentBusy || attachmentsFull} /></label>
             <AgentPermissionSelect disabled={running || compacting} />
-            <div role="group" aria-label={t('助手模式')} className="flex h-9 flex-none items-center rounded-lg bg-gray-100 p-0.5 dark:bg-gray-800/80">
-              {(['default', 'cartoonist'] as const).map(mode => {
-                const selectedMode = currentAgentMode === mode;
-                return (
-                  <button
-                    key={mode}
-                    type="button"
-                    aria-pressed={selectedMode}
-                    title={mode === 'cartoonist' ? t('漫画家模式') : t('普通模式')}
-                    disabled={running || compacting || agentModeSaving || !sessionsLoaded}
-                    onClick={() => void updateSessionAgentMode(mode)}
-                    className={`h-8 rounded-md px-2.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                      selectedMode
-                        ? mode === 'cartoonist'
-                          ? 'bg-indigo-600 text-white shadow-sm dark:bg-indigo-500'
-                          : 'bg-white text-gray-900 shadow-sm dark:bg-gray-700 dark:text-gray-100'
-                        : 'text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'
-                    }`}
-                  >
-                    {mode === 'cartoonist' ? t('漫画家') : t('普通')}
-                  </button>
-                );
-              })}
-            </div>
             <AgentModelControl key={activeSessionId} models={models} activeModel={activeModel} thinkingLevels={availableThinkingLevels} thinkingLevel={selectedThinkingLevel} contextUsage={getAgentContextUsage(messages, activeModel, activeSession?.context)} open={showModelMenu} disabled={!props.open || running || compacting || !activeSessionId || !activeSession} onOpenChange={changeModelMenu} onModelChange={updateSessionModel} onThinkingChange={updateThinkingLevel} onBusyChange={setModelChanging} onConfigure={openAgentSettings} />
             {(running || compactRequestPending) && <button type="button" onClick={() => void stopTask()} className="agent-composer-action flex items-center justify-center rounded-full" aria-label={t("停止")} title={t("停止任务；已完成的修改不会撤销")}><Square className="h-3.5 w-3.5 fill-current" /></button>}
             {!running && !compactRequestPending && <button type="button" onClick={() => void run()} disabled={!sessionReady || compacting || modelChanging || attachmentBusy || (!input.trim() && !attachments.length)} className="agent-composer-action flex items-center justify-center rounded-full disabled:cursor-not-allowed disabled:bg-gray-200 disabled:text-gray-400 dark:disabled:bg-gray-800 dark:disabled:text-gray-600" aria-label={!sessionReady ? modelsLoaded ? t("请配置或选择模型服务") : t("正在加载对话") : editingMessageId ? t("重新发送") : t("执行")} title={t("发送 · Enter；换行 · Shift+Enter")}><ArrowUp className="h-[18px] w-[18px]" /></button>}

@@ -682,7 +682,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     }
 
     if (activeTool === 'bubble') {
-      onAddBubbleAt(pt);
+      if (draft.dialogueMode !== 'ai-bubble') onAddBubbleAt(pt);
       return;
     }
 
@@ -2362,6 +2362,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
             {activeFloatingBubble && !inlineEdit && !drag && activeTool === 'select' && (
               <ComicBubbleFloatingBar
                 fb={activeFloatingBubble}
+                dialogueMode={draft.dialogueMode}
                 onUpdateBubble={onUpdateBubble}
                 onDuplicateBubble={onDuplicateBubble}
                 onDeleteBubble={onDeleteBubble}
@@ -2444,6 +2445,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         <ComicCanvasContextMenu
           contextMenu={contextMenu}
           selectedPanel={selectedPanel}
+          dialogueMode={draft.dialogueMode}
           canUndo={canUndo}
           canRedo={canRedo}
           onClose={() => setContextMenu(null)}

@@ -480,11 +480,13 @@ export const AnchorCharacterPicker: React.FC<{
 
 export const BubbleAnchorEditor: React.FC<{
   anchor: ComicAnchor;
+  dialogueMode?: ComicDialogueMode;
   onChangeText: (text: string) => void;
   onChangeShape: (shape: ComicBubbleShape) => void;
   onConvert: () => void;
 }> = ({
   anchor,
+  dialogueMode,
   onChangeText,
   onChangeShape,
   onConvert,
@@ -512,7 +514,7 @@ export const BubbleAnchorEditor: React.FC<{
           }}
           className="flex-none rounded-md bg-amber-600 px-1.5 py-0.5 text-micro font-semibold text-white transition hover:bg-amber-500"
         >
-          {t('转为可编辑气泡')}
+          {dialogueMode === 'ai-bubble' ? t('转为后期文字') : t('转为可编辑气泡')}
         </button>
       </div>
       <input

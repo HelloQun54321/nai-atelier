@@ -354,6 +354,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
         {activeTab === 'layers' && (
           <ComicInspectorLayersTab
             draft={draft}
+            dialogueMode={draft.dialogueMode}
             selection={selection}
             activeTool={activeTool}
             brushColor={brushColor}

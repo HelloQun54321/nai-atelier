@@ -628,6 +628,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                   {selectedAnchor.kind === 'bubble' && (
                     <BubbleAnchorEditor
                       anchor={selectedAnchor}
+                      dialogueMode={draft.dialogueMode}
                       onChangeText={text => onUpdatePanel(activePanel.id, p => ({
                         ...p,
                         anchors: p.anchors.map(a => a.id === selectedAnchor.id ? { ...a, bubbleText: text } : a),
