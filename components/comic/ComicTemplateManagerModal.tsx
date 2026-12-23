@@ -352,7 +352,7 @@ export const ComicTemplateManagerModal: React.FC<ComicTemplateManagerModalProps>
         aria-modal="true"
         aria-label={t('分镜模板管理')}
         onClick={event => event.stopPropagation()}
-        className="appearance-panel flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-800 dark:bg-gray-900"
+        className="operation-dialog appearance-panel flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-800 dark:bg-gray-900"
       >
         <div className="flex flex-wrap items-center gap-2 border-b border-gray-200/80 px-4 py-3 dark:border-gray-800/80">
           <div className="flex min-w-0 items-center gap-2">

@@ -10,7 +10,7 @@ import { resolveComicReferenceCapabilities } from '../../services/comic/comicRef
 import type { ComicPageDraft } from '../../services/comic/comicTypes';
 import { SmartImage } from '../SmartImage';
 import { ReferenceWorkspace } from '../reference/ReferenceWorkspace';
-import { COMIC_FIELD_LABEL_CLASS } from './ComicInspectorShared';
+import { COMIC_CONTROL_PROPS, COMIC_FIELD_LABEL_CLASS } from './ComicInspectorShared';
 
 const MAX_VISIBLE_REFERENCE_THUMBS = 5;
 
@@ -152,11 +152,9 @@ export const ComicReferenceField: React.FC<ComicReferenceFieldProps> = ({ draft,
   }
 
   const modalOpen = openKind !== null && (openKind === 'precise' ? capabilities.precise : capabilities.vibe);
-  const showContextLabel = rows.length > 1;
 
   return (
     <div className="space-y-1.5">
-      {showContextLabel && <span className={COMIC_FIELD_LABEL_CLASS}>{t('参考选择')}</span>}
       {rows.map(row => {
         const count = row.slots.length;
         const enabled = row.enabled;
@@ -165,85 +163,89 @@ export const ComicReferenceField: React.FC<ComicReferenceFieldProps> = ({ draft,
         const overflowCount = count - visibleSlots.length;
         const singleSlot = count === 1 ? row.slots[0] : undefined;
         return (
-          <div
-            key={row.kind}
-            data-comic-reference={row.kind}
-            className="min-w-0 rounded-xl border border-gray-200 bg-white transition hover:border-indigo-300 dark:border-gray-700 dark:bg-gray-950 dark:hover:border-indigo-500"
-          >
-            <div className="flex min-w-0 items-center">
-              <button
-                type="button"
-                aria-haspopup="dialog"
-                aria-label={row.selectLabel}
-                onClick={() => setOpenKind(row.kind)}
-                className="mobile-touch flex min-h-9 min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5 text-left text-xs text-gray-800 dark:text-gray-100"
-              >
-                {row.icon}
-                <span className="shrink-0 font-medium">{row.label}</span>
-                <span className={`ml-auto inline-flex min-w-0 items-center gap-1 truncate text-micro tabular-nums ${count > 0 && enabled ? 'text-indigo-600 dark:text-indigo-300' : 'text-gray-400 dark:text-gray-500'}`}>
-                  <span className="truncate">{isEmpty ? t('未选择参考图') : t('已选 {0} 张', [count])}</span>
-                  {!isEmpty && !enabled && (
-                    <span className="shrink-0 rounded bg-gray-100 px-1 py-0.5 font-medium text-gray-500 dark:bg-gray-800 dark:text-gray-400">{t('已停用')}</span>
-                  )}
-                </span>
-                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-gray-400" aria-hidden="true" />
-              </button>
+          <div key={row.kind} className="min-w-0 space-y-1">
+            <div className="flex min-w-0 items-center gap-1.5 px-0.5">
+              {row.icon}
+              <span className={`min-w-0 truncate ${COMIC_FIELD_LABEL_CLASS}`}>{row.label}</span>
+            </div>
+            <div
+              data-comic-reference={row.kind}
+              className="appearance-group min-w-0 rounded-xl border border-gray-200/80 transition hover:border-[color-mix(in_srgb,var(--nai-accent)_36%,transparent)] dark:border-gray-700/70"
+            >
+              <div className="flex min-w-0 items-center">
+                <button
+                  type="button"
+                  aria-haspopup="dialog"
+                  aria-label={row.selectLabel}
+                  onClick={() => setOpenKind(row.kind)}
+                  {...COMIC_CONTROL_PROPS}
+                  className="mobile-touch flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-[var(--workspace-control-radius,0.5rem)] bg-transparent px-2.5 py-1.5 text-left text-xs text-gray-800 transition-colors hover:bg-gray-50/70 dark:text-gray-100 dark:hover:bg-gray-800/40"
+                >
+                  <span className={`inline-flex min-w-0 items-center gap-1 truncate text-micro tabular-nums ${count > 0 && enabled ? 'text-[var(--nai-accent)]' : 'text-gray-400 dark:text-gray-500'}`}>
+                    <span className="truncate">{isEmpty ? t('未选择参考图') : t('已选 {0} 张', [count])}</span>
+                    {!isEmpty && !enabled && (
+                      <span className="shrink-0 rounded bg-gray-100 px-1 py-0.5 font-medium text-gray-500 dark:bg-gray-800 dark:text-gray-400">{t('已停用')}</span>
+                    )}
+                  </span>
+                  <ChevronRight className="ml-auto h-3.5 w-3.5 shrink-0 text-gray-400" aria-hidden="true" />
+                </button>
+                {count > 0 && (
+                  <button
+                    type="button"
+                    aria-label={row.clearLabel}
+                    title={row.clearLabel}
+                    onClick={event => {
+                      event.stopPropagation();
+                      onUpdateDraft(current => (
+                        row.kind === 'precise'
+                          ? { ...current, characterReferences: undefined }
+                          : { ...current, vibes: undefined }
+                      ), false);
+                    }}
+                    className="mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
               {count > 0 && (
                 <button
                   type="button"
-                  aria-label={row.clearLabel}
-                  title={row.clearLabel}
-                  onClick={event => {
-                    event.stopPropagation();
-                    onUpdateDraft(current => (
-                      row.kind === 'precise'
-                        ? { ...current, characterReferences: undefined }
-                        : { ...current, vibes: undefined }
-                    ), false);
-                  }}
-                  className="mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                  tabIndex={-1}
+                  onClick={() => setOpenKind(row.kind)}
+                  className={`flex w-full min-w-0 cursor-pointer items-center gap-2 px-2.5 pb-2.5 text-left ${enabled ? '' : 'opacity-45 grayscale'}`}
                 >
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    {visibleSlots.map((slot, index) => (
+                      <ComicReferenceThumb
+                        key={`${slot.id}-${index}`}
+                        thumbUrl={row.kind === 'precise'
+                          ? `/api/character-references/${encodeURIComponent(slot.id)}/thumbnail`
+                          : `/api/vibes/${encodeURIComponent(slot.id)}/thumbnail`}
+                        title={[slot.name, slot.typeLabel ? t(slot.typeLabel) : undefined].filter(Boolean).join(' · ') || t('参考图')}
+                      />
+                    ))}
+                    {overflowCount > 0 && (
+                      <span className="flex h-12 w-9 flex-none items-center justify-center rounded-md border border-dashed border-gray-300 bg-gray-50 text-micro font-semibold tabular-nums text-gray-500 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-400">
+                        +{overflowCount}
+                      </span>
+                    )}
+                  </div>
+                  {singleSlot && (
+                    <div className="min-w-0 flex-1">
+                      {singleSlot.name && (
+                        <div className="truncate text-micro font-medium text-gray-700 dark:text-gray-200" title={singleSlot.name}>
+                          {singleSlot.name}
+                        </div>
+                      )}
+                      {singleSlot.typeLabel && (
+                        <div className="truncate text-micro text-gray-400 dark:text-gray-500">{t(singleSlot.typeLabel)}</div>
+                      )}
+                    </div>
+                  )}
                 </button>
               )}
             </div>
-            {count > 0 && (
-              <button
-                type="button"
-                tabIndex={-1}
-                onClick={() => setOpenKind(row.kind)}
-                className={`flex w-full min-w-0 cursor-pointer items-center gap-2 px-2.5 pb-2.5 text-left ${enabled ? '' : 'opacity-45 grayscale'}`}
-              >
-                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                  {visibleSlots.map((slot, index) => (
-                    <ComicReferenceThumb
-                      key={`${slot.id}-${index}`}
-                      thumbUrl={row.kind === 'precise'
-                        ? `/api/character-references/${encodeURIComponent(slot.id)}/thumbnail`
-                        : `/api/vibes/${encodeURIComponent(slot.id)}/thumbnail`}
-                      title={[slot.name, slot.typeLabel ? t(slot.typeLabel) : undefined].filter(Boolean).join(' · ') || t('参考图')}
-                    />
-                  ))}
-                  {overflowCount > 0 && (
-                    <span className="flex h-12 w-9 flex-none items-center justify-center rounded-md border border-dashed border-gray-300 bg-gray-50 text-micro font-semibold tabular-nums text-gray-500 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-400">
-                      +{overflowCount}
-                    </span>
-                  )}
-                </div>
-                {singleSlot && (
-                  <div className="min-w-0 flex-1">
-                    {singleSlot.name && (
-                      <div className="truncate text-micro font-medium text-gray-700 dark:text-gray-200" title={singleSlot.name}>
-                        {singleSlot.name}
-                      </div>
-                    )}
-                    {singleSlot.typeLabel && (
-                      <div className="truncate text-micro text-gray-400 dark:text-gray-500">{t(singleSlot.typeLabel)}</div>
-                    )}
-                  </div>
-                )}
-              </button>
-            )}
           </div>
         );
       })}

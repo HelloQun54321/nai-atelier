@@ -1,5 +1,5 @@
 import React, { forwardRef, useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Palette, Plus, Search, UserPlus } from 'lucide-react';
+import { ChevronRight, Palette, Plus, Search, UserPlus } from 'lucide-react';
 import { t } from '../../services/i18n';
 import type { CharacterDictionaryEntry } from '../../services/tagDictionary';
 import { COMIC_BUBBLE_SHAPES } from '../../services/comic/comicArtwork';
@@ -58,6 +58,15 @@ export const shortModelLabel = (id: ComicV5ModelId): string => {
 
 export const COMIC_FIELD_LABEL_CLASS = 'text-meta font-semibold text-gray-500 dark:text-gray-400';
 
+/** 统一控件属性：挂上即由主题材质接管圆角、高度、过渡与激活态。 */
+export const COMIC_CONTROL_PROPS = { 'data-appearance': 'control', 'data-tone': 'neutral' } as const;
+
+/** 统一轻激活态属性：仅在激活时挂 data-active，由 themeDetails.css 映射主题强调色。 */
+export const COMIC_ACTIVE_CONTROL_PROPS = { ...COMIC_CONTROL_PROPS, 'data-active': 'true' } as const;
+
+/** 统一轻激活态类名：主题变量柔透底 + 细描边 + 强调文字，替代手拼 indigo 与 ring 堆叠。 */
+export const COMIC_ACTIVE_CONTROL_CLASS = 'border-[color-mix(in_srgb,var(--nai-accent)_36%,transparent)] bg-[color-mix(in_srgb,var(--nai-accent)_12%,transparent)] text-indigo-700 ring-1 ring-inset ring-[color-mix(in_srgb,var(--nai-accent)_36%,transparent)] dark:text-indigo-300';
+
 export interface ComicInspectorSectionProps {
   title?: React.ReactNode;
   /** 标题左侧自定义内容（如可编辑名称输入框）；传了 titleSlot 时忽略 title。 */
@@ -102,9 +111,9 @@ export const ComicInspectorSection: React.FC<ComicInspectorSectionProps> = ({
   };
 
   return (
-    <section className={`border-b border-gray-200/70 last:border-b-0 dark:border-gray-800/70 ${className}`}>
+    <section className={`border-b border-gray-200/60 last:border-b-0 dark:border-gray-800/60 ${className}`}>
       <div
-        className={`flex h-10 items-center gap-2 px-4 ${collapsible ? 'cursor-pointer select-none hover:bg-gray-50/70 dark:hover:bg-gray-800/30' : ''}`}
+        className={`flex items-center gap-2 px-3.5 ${collapsible ? 'min-h-9 cursor-pointer select-none py-1.5 hover:bg-gray-50/70 dark:hover:bg-gray-800/30' : 'pt-3 pb-1.5'}`}
         onClick={collapsible ? event => {
           if ((event.target as HTMLElement).closest('button, input, select, a, [data-section-action]')) return;
           toggle();
@@ -115,7 +124,7 @@ export const ComicInspectorSection: React.FC<ComicInspectorSectionProps> = ({
             type="button"
             aria-expanded={isOpen}
             onClick={toggle}
-            className="flex h-full min-w-0 flex-1 items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500"
+            className="flex min-w-0 flex-1 self-stretch items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--nai-accent)]"
           >
             <span className="truncate text-xs font-bold text-gray-800 dark:text-gray-100">{title}</span>
             {meta !== undefined && meta !== null && (
@@ -136,14 +145,14 @@ export const ComicInspectorSection: React.FC<ComicInspectorSectionProps> = ({
           </div>
         )}
         {collapsible && (
-          <ChevronDown
+          <ChevronRight
             aria-hidden="true"
-            className={`h-3.5 w-3.5 flex-none text-gray-400 transition-transform ${actions ? '' : 'ml-auto'} ${isOpen ? 'rotate-180' : ''}`}
+            className={`h-3.5 w-3.5 flex-none text-gray-400 transition-transform ${actions ? '' : 'ml-auto'} ${isOpen ? 'rotate-90' : ''}`}
           />
         )}
       </div>
       {isOpen && children !== undefined && children !== null && children !== false && (
-        <div className={`space-y-3 px-4 pb-4 ${bodyClassName}`}>
+        <div className={`space-y-2.5 px-3.5 pb-3.5 ${bodyClassName}`}>
           {children}
         </div>
       )}
@@ -170,13 +179,14 @@ export const ComicMiniIconButton = forwardRef<HTMLButtonElement, ComicMiniIconBu
     ref={ref}
     type="button"
     data-appearance="control"
-    data-tone="ghost"
+    data-tone="neutral"
+    data-control-kind="icon"
     data-active={active || undefined}
     aria-label={label}
     title={label}
-    className={`inline-flex h-7! min-h-7! w-7! flex-none items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-40 [&_svg]:h-3.5 [&_svg]:w-3.5 [&_svg]:shrink-0 ${
+    className={`inline-flex h-7 w-7 flex-none items-center justify-center rounded-[var(--workspace-control-radius,0.5rem)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nai-accent)] disabled:cursor-not-allowed disabled:opacity-40 [&_svg]:h-3.5 [&_svg]:w-3.5 [&_svg]:shrink-0 ${
       active
-        ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60'
+        ? COMIC_ACTIVE_CONTROL_CLASS
         : danger
           ? 'text-gray-400 hover:bg-gray-100 hover:text-red-600 dark:hover:bg-gray-800 dark:hover:text-red-400'
           : 'text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200'
@@ -213,6 +223,8 @@ export interface ComicGenerateBarProps {
   onStop?: () => void;
   /** 不可生成/超出免费规格提示：按钮禁用时用于 title 与轻量文案 */
   warningText?: string;
+  /** 页面中部已有同义提示（如“请先点选画格”）时隐藏底栏重复警告，按钮 title 仍保留原因。 */
+  hideWarning?: boolean;
   className?: string;
 }
 
@@ -230,6 +242,7 @@ export const ComicGenerateBar: React.FC<ComicGenerateBarProps> = ({
   stopLabel,
   onStop,
   warningText,
+  hideWarning = false,
   className = '',
 }) => {
   const showCost = !generating && cost !== undefined && cost > 0;
@@ -237,7 +250,7 @@ export const ComicGenerateBar: React.FC<ComicGenerateBarProps> = ({
   const disabledReason = disabled ? (warningText || t('当前不可生成')) : undefined;
   return (
     <div className={`flex-none border-t border-gray-200/70 bg-transparent px-3 py-2.5 dark:border-gray-800/70 ${className}`}>
-      {warningText && !generating && (
+      {warningText && !hideWarning && !generating && (
         <p className="mb-1.5 truncate text-micro font-medium text-amber-600 dark:text-amber-400" title={warningText}>
           {warningText}
         </p>
@@ -297,6 +310,10 @@ export const ComicPromptField: React.FC<{
   hideHeader?: boolean;
   hideToolbarActions?: boolean;
   collapsibleTranslations?: boolean;
+  /** 漫画窄栏默认折叠翻译区为一行摘要；可显式传 false 恢复逐词展开。 */
+  defaultTranslationsCollapsed?: boolean;
+  /** 漫画窄栏展开后交由外层面板单层滚动，不套内部 maxHeight 与滚动。 */
+  unboundedTranslationFlow?: boolean;
   weightControlsOnSelect?: boolean;
   libraryField?: React.ComponentProps<typeof TagAutocompleteTextarea>['libraryField'];
   promptLibraryActions?: boolean | 'save';
@@ -314,6 +331,8 @@ export const ComicPromptField: React.FC<{
   hideHeader = false,
   hideToolbarActions = false,
   collapsibleTranslations = true,
+  defaultTranslationsCollapsed = true,
+  unboundedTranslationFlow = true,
   weightControlsOnSelect = true,
   libraryField,
   promptLibraryActions = true,
@@ -354,13 +373,16 @@ export const ComicPromptField: React.FC<{
         warningTags={warningTags}
         autoHeightMax={compact ? '96px' : '144px'}
         compactToolbar
-        collapsibleTranslations={collapsibleTranslations && !value.trim()}
+        collapsibleTranslations={collapsibleTranslations}
+        defaultTranslationsCollapsed={defaultTranslationsCollapsed}
+        unboundedTranslationFlow={unboundedTranslationFlow}
         weightControlsOnSelect={weightControlsOnSelect}
         tagAssistEnabled
         value={value}
         onValueChange={onChange}
         placeholder={placeholder}
-        className={`w-full rounded-lg border border-gray-200 bg-gray-50 font-mono font-normal leading-relaxed text-gray-900 outline-none focus:ring-1 focus:ring-indigo-500 dark:border-gray-800 dark:bg-gray-800 dark:text-gray-200 ${compact ? 'min-h-14 p-2 text-xs' : 'min-h-20 p-3 text-sm'}`}
+        data-appearance="control"
+        className={`w-full rounded-[var(--workspace-control-radius,0.5rem)] border border-gray-200 bg-gray-50 font-mono font-normal leading-relaxed text-gray-900 outline-none focus:ring-1 focus:ring-[var(--nai-accent)] dark:border-gray-800 dark:bg-gray-800 dark:text-gray-200 ${compact ? 'min-h-14 p-2 text-xs' : 'min-h-20 p-3 text-sm'}`}
       />
     </div>
   );
@@ -411,14 +433,13 @@ export const AnchorCharacterPicker: React.FC<{
   onAddFromChain,
   onAddFromDict,
 }) => (
-  <div className="appearance-group space-y-1.5 rounded-xl border border-indigo-200 bg-white p-1.5 dark:border-indigo-800 dark:bg-gray-900">
+  <div className="appearance-group space-y-1.5 rounded-xl border border-gray-200/80 bg-white p-1.5 dark:border-gray-700/80 dark:bg-gray-900/80">
     <button
       type="button"
-      data-appearance="control"
-      data-tone="neutral"
+      {...COMIC_CONTROL_PROPS}
       aria-label={t('直接新建角色定位')}
       onClick={onAddBlank}
-      className="flex w-full items-center justify-center gap-1 rounded-lg border border-dashed border-indigo-300 bg-indigo-50 px-2 py-1 text-meta font-semibold text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
+      className="flex w-full items-center justify-center gap-1 rounded-[var(--workspace-control-radius,0.5rem)] border border-dashed border-[color-mix(in_srgb,var(--nai-accent)_35%,transparent)] bg-[color-mix(in_srgb,var(--nai-accent)_8%,transparent)] px-2 py-1 text-meta font-semibold text-[var(--nai-accent)] transition hover:bg-[color-mix(in_srgb,var(--nai-accent)_14%,transparent)]"
     >
       <Plus className="h-3 w-3" />
       <span>{t('新建角色定位')}</span>
@@ -427,11 +448,13 @@ export const AnchorCharacterPicker: React.FC<{
       <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-gray-400" />
       <input
         type="text"
+        data-appearance="control"
+        data-tone="neutral"
         aria-label={t('搜索角色库或 Danbooru 角色')}
         value={query}
         onChange={e => onChangeQuery(e.target.value)}
         placeholder={t('搜角色库或 Danbooru…')}
-        className="mobile-touch h-8 w-full rounded-xl border border-gray-200 bg-gray-50 py-1 pl-6 pr-2 text-meta text-gray-900 outline-none transition focus:border-indigo-500 focus:bg-white dark:border-gray-700 dark:bg-gray-900/90 dark:text-gray-100"
+        className="mobile-touch w-full rounded-[var(--workspace-control-radius,0.5rem)] border border-gray-200 bg-gray-50 py-1 pl-6 pr-2 text-meta text-gray-900 outline-none transition focus:border-[var(--nai-accent)] focus:bg-white dark:border-gray-700 dark:bg-gray-900/90 dark:text-gray-100"
       />
     </div>
     <div className="max-h-44 space-y-1 overflow-y-auto">
@@ -443,11 +466,11 @@ export const AnchorCharacterPicker: React.FC<{
               key={char.id}
               type="button"
               onClick={() => onAddFromChain(char)}
-              className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left text-meta hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
+              className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left text-meta hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)]"
             >
               <ChainThumb image={char.previewImage} kind="character" sizeClass="h-6 w-6" />
               <span className="min-w-0 flex-1 truncate font-medium text-gray-800 dark:text-gray-100">{char.name}</span>
-              <span className="flex-none text-indigo-600 dark:text-indigo-300">+ {t('加入')}</span>
+              <span className="flex-none text-[var(--nai-accent)]">+ {t('加入')}</span>
             </button>
           ))}
         </div>
@@ -463,11 +486,11 @@ export const AnchorCharacterPicker: React.FC<{
               key={entry.name}
               type="button"
               onClick={() => onAddFromDict(entry)}
-              className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-meta hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
+              className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-meta hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)]"
             >
               <span className="min-w-0 flex-1 truncate font-medium text-gray-800 dark:text-gray-100">{entry.chinese || entry.name}</span>
               <span className="max-w-28 truncate font-mono text-micro text-gray-400">{entry.name}</span>
-              <span className="flex-none text-indigo-600 dark:text-indigo-300">+ {t('加入')}</span>
+              <span className="flex-none text-[var(--nai-accent)]">+ {t('加入')}</span>
             </button>
           ))
         ) : !dictLoading ? (
@@ -501,9 +524,9 @@ export const BubbleAnchorEditor: React.FC<{
     : COMIC_BUBBLE_SHAPES.filter(shape => visibleShapeIds.includes(shape.id));
 
   return (
-    <div className="space-y-1.5 rounded-lg border border-amber-200/80 bg-amber-50/40 p-2 dark:border-amber-900/50 dark:bg-amber-950/20">
+    <div className="appearance-group space-y-2 rounded-lg p-2.5">
       <div className="flex items-center justify-between gap-1">
-        <span className="text-micro font-medium text-amber-800 dark:text-amber-200">
+        <span className={COMIC_FIELD_LABEL_CLASS}>
           {t('气泡预览')}
         </span>
         <button
@@ -519,29 +542,36 @@ export const BubbleAnchorEditor: React.FC<{
       </div>
       <input
         type="text"
+        data-appearance="control"
+        data-tone="neutral"
         value={anchor.bubbleText || ''}
         onClick={e => e.stopPropagation()}
         onChange={e => onChangeText(e.target.value)}
         placeholder={t('留空 = AI 画空泡；填词 = AI 直出文字')}
-        className="w-full rounded-xl border border-gray-200 bg-white px-2.5 py-1 text-meta text-gray-900 outline-none focus:border-indigo-500 dark:border-gray-700 dark:bg-gray-900/90 dark:text-gray-100"
+        className="w-full rounded-[var(--workspace-control-radius,0.5rem)] border border-gray-200 bg-white px-2.5 py-1 text-meta text-gray-900 outline-none focus:border-[var(--nai-accent)] dark:border-gray-700 dark:bg-gray-900/90 dark:text-gray-100"
       />
-      <div className={`grid gap-1 ${expanded ? 'grid-cols-3' : 'grid-cols-4'}`}>
-        {displayedShapes.map(shape => (
-          <button
-            key={shape.id}
-            type="button"
-            title={t(shape.label)}
-            aria-pressed={currentShape === shape.id && !anchor.customAssetId}
-            onClick={e => {
-              e.stopPropagation();
-              onChangeShape(shape.id);
-            }}
-            className={`flex flex-col items-center rounded-lg border px-1 py-0.5 text-micro outline-none transition focus-visible:ring-2 focus-visible:ring-indigo-500 ${currentShape === shape.id && !anchor.customAssetId ? 'border-amber-400 bg-white font-semibold text-amber-700 shadow-xs dark:border-amber-500 dark:bg-amber-950/60 dark:text-amber-200' : 'border-transparent bg-white/80 text-gray-700 hover:border-amber-300 dark:bg-gray-800/80 dark:text-gray-100 dark:hover:border-amber-500/60'}`}
-          >
-            <ComicBubbleShapeIcon shape={shape.id} className="h-4 w-6" />
-            <span className="w-full truncate text-center">{t(shape.label)}</span>
-          </button>
-        ))}
+      <div className="grid grid-cols-4 gap-1">
+        {displayedShapes.map(shape => {
+          const isActive = currentShape === shape.id && !anchor.customAssetId;
+          return (
+            <button
+              key={shape.id}
+              type="button"
+              title={t(shape.label)}
+              aria-pressed={isActive}
+              {...COMIC_CONTROL_PROPS}
+              data-active={isActive || undefined}
+              onClick={e => {
+                e.stopPropagation();
+                onChangeShape(shape.id);
+              }}
+              className={`flex flex-col items-center justify-center rounded-[var(--workspace-control-radius,0.5rem)] border px-1 py-0.5 text-micro outline-none transition focus-visible:ring-2 focus-visible:ring-[var(--nai-accent)] ${isActive ? `${COMIC_ACTIVE_CONTROL_CLASS} font-semibold` : 'border-transparent text-gray-600 hover:border-gray-200 hover:bg-gray-50 dark:text-gray-300 dark:hover:border-gray-700 dark:hover:bg-white/5'}`}
+            >
+              <ComicBubbleShapeIcon shape={shape.id} className="h-4 w-6" />
+              <span className="w-full truncate text-center">{t(shape.label)}</span>
+            </button>
+          );
+        })}
       </div>
       <button
         type="button"
@@ -550,12 +580,12 @@ export const BubbleAnchorEditor: React.FC<{
           e.stopPropagation();
           setExpanded(open => !open);
         }}
-        className="w-full text-center text-micro font-semibold text-amber-700 hover:underline dark:text-amber-300"
+        className="w-full text-center text-micro font-semibold text-[var(--nai-accent)] transition-colors hover:underline"
       >
         {expanded ? t('收起样式') : `${t('更多样式')} (${COMIC_BUBBLE_SHAPES.length})`}
       </button>
       {anchor.y > 0.55 && (
-        <p className="text-micro text-amber-700/80 dark:text-amber-300/80">{t('上半区定位更稳')}</p>
+        <p className="text-micro text-amber-600/90 dark:text-amber-400/80">{t('上半区定位更稳')}</p>
       )}
     </div>
   );

@@ -1,4 +1,8 @@
 ## 2026-12-24
+- v1.289.123 全面重构漫画右侧操作台 UI 布局与视觉体系，对齐全站主题材质与设计语言（`components/themeDetails.css`、`TagAutocompleteTextarea.tsx`、`components/comic/ComicInspector*.tsx`、`ComicReferenceField.tsx`、`ComicCanvasFloatingToolbars.tsx`、`ComicStudio.tsx`、`ComicBookSpecModal.tsx`、`ComicBookshelfModal.tsx`、`ComicTemplateManagerModal.tsx`）：
+  - **全站设计语言统一**：右侧操作台接入 `.comic-inspector` 贴边直板与主题材质契约（玻璃去盒、统一 `data-appearance="control"` 尺度与圆角、`--nai-accent` 激活态与滑块），清理硬编码靛蓝，并为漫画弹窗补齐 `operation-dialog`；顶栏 `SegmentedControl size="md"` 与内部 `size="sm"` 拉开主次，统一 `ChevronRight` 折叠语法。
+  - **设定与分镜减噪**：漫画窄栏提示词翻译区默认折叠为单行摘要（含非画风词警示），展开后多行单层顺滑滚动，消除三层滚轮互吞；分镜页格号条降为 `h-8` 轻编号行并固定末尾 `+` 按钮，移除 112px 迷你舞台并将角色/场景/气泡锚点合并为原地展开手风琴，负面词默认折叠。
+  - **后期页与悬浮条协同**：涂抹遮字、气泡/文字控件统一 `h-7` 与 `SegmentedControl`，气泡形状固定 4 列不跳变，补齐独立文字复制与未选中态嵌字列表；字体管理收敛为「管理字体」标准模态弹窗（支持移动端顶层显示与 `Esc` 隔离）；画布气泡悬浮条精简为高频微操条（横/竖、`A-/A+` 统一 12–56、复制/删除）。
 - v1.289.122 移除漫画工坊顶栏左右两个多余面板折叠按钮，桌面端页条与右侧操作台保持常驻展开，手机端保留底栏抽屉与面包屑切页（`components/comic/ComicToolbar.tsx`、`ComicStudio.tsx`）。
 - v1.289.121 修复创作助手重启首次打开误报“模型不可用”及漫画工坊视图上下文错认 V4.5 问题（`components/PromptAgentPanel.tsx`、`components/comic/ComicStudio.tsx`、`services/comicAgentContext.ts`、`services/promptAgentCoordinator.ts`、`scripts/prompt-agent.mjs`、`scripts/agent-tools-system.mjs`、`scripts/agent-tools-creative.mjs`）：
   - **消除启动竞态误报**：`PromptAgentPanel` 仅在当前会话已解析就绪后再校验已选模型是否可用，重启首次打开时不再因模型列表先于会话返回而误弹「模型不可用，请重新选择」。

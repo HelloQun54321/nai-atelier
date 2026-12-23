@@ -4,7 +4,7 @@ import {
   ArrowUpToLine,
   BookmarkPlus,
   BookOpen,
-  ChevronDown,
+  ChevronRight,
   Copy,
   Eraser,
   Frame,
@@ -19,10 +19,7 @@ import {
 import type { PromptChain } from '../../types';
 import { t } from '../../services/i18n';
 import { searchCharacterDictionary, type CharacterDictionaryEntry } from '../../services/tagDictionary';
-import {
-  clampAnchorCoord,
-  getPanelBoundingBox,
-} from '../../services/comic/comicGeometry';
+import { parsePromptTags } from '../../services/tagTranslations';
 import {
   COMIC_ANCHOR_HARD_LIMIT,
   COMIC_ANCHOR_SOFT_LIMIT,
@@ -41,13 +38,14 @@ import { useAlertDialog } from '../ConfirmDialog';
 import { EmptyState, ToolbarButton } from '../DesignSystem';
 import { PromptLibraryChooser, PromptLibrarySaveDialog, usePromptLibrary } from '../PromptLibraryAccess';
 import type { PromptTidyOptions } from '../PromptTidyActions';
-import { SETTINGS_INPUT_CLASS } from '../SettingsUI';
 import { AnchoredToolbarPopover, TOOLBAR_MENU_CLASS } from '../ToolbarPopover';
 import {
   ANCHOR_META,
   AnchorCharacterPicker,
   AnchorLegend,
   BubbleAnchorEditor,
+  COMIC_ACTIVE_CONTROL_CLASS,
+  COMIC_CONTROL_PROPS,
   COMIC_FIELD_LABEL_CLASS,
   ComicInspectorSection,
   ComicMiniIconButton,
@@ -77,7 +75,8 @@ interface ComicInspectorManualPanelTabProps {
   onConvertSingleAnchorBubbleToVector: (target: { kind: 'panel-anchor'; panelId: string; anchorId: string }) => void;
 }
 
-const ANCHOR_ADD_BUTTON_CLASS = 'inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-gray-600 transition-colors hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-40 dark:text-gray-300 dark:hover:bg-gray-800';
+const ANCHOR_ADD_BUTTON_CLASS = 'inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40';
+const ANCHOR_ADD_BUTTON_IDLE_CLASS = 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800';
 
 /** 漫画工作台步骤 2B：手动逐格生图、格内定位锚点与单格样式（规格 §1.5–1.6）。 */
 export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTabProps> = ({
@@ -103,25 +102,26 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   const personalLibrary = usePromptLibrary();
   const alertDialog = useAlertDialog();
   const lastAnchorWarningSeverityRef = useRef(0);
-  const [selectedAnchorId, setSelectedAnchorId] = useState<string>('');
-  const [negOpen, setNegOpen] = useState(true);
+  const [expandedAnchorId, setExpandedAnchorId] = useState<string>('');
+  const [negOpen, setNegOpen] = useState(false);
   const [panelMenuOpen, setPanelMenuOpen] = useState(false);
   const [promptMenuOpen, setPromptMenuOpen] = useState(false);
   const [libraryChooserOpen, setLibraryChooserOpen] = useState(false);
   const [librarySaveOpen, setLibrarySaveOpen] = useState(false);
   const [clearedPromptBackup, setClearedPromptBackup] = useState<{ panelId: string; text: string } | null>(null);
 
-  const anchorStageRef = useRef<HTMLDivElement>(null);
-  const draggingAnchorRef = useRef<string | null>(null);
   const panelFileInputRef = useRef<HTMLInputElement>(null);
   const panelMenuBtnRef = useRef<HTMLButtonElement>(null);
   const promptMenuBtnRef = useRef<HTMLButtonElement>(null);
+  const activePanelId = activePanel?.id;
 
   useEffect(() => {
-    if (selection?.kind === 'panel-anchor' && activePanel && selection.panelId === activePanel.id) {
-      setSelectedAnchorId(selection.id);
+    if (selection?.kind === 'panel-anchor' && activePanelId && selection.panelId === activePanelId) {
+      setExpandedAnchorId(selection.id);
+    } else {
+      setExpandedAnchorId('');
     }
-  }, [selection, activePanel?.id]);
+  }, [selection, activePanelId]);
 
   // 切换画格时关闭菜单与清理无关联的清空备份
   useEffect(() => {
@@ -165,6 +165,11 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
     ).slice(0, 60);
   }, [allCharacterChains, charQuery]);
 
+  const negativeTokenCount = useMemo(
+    () => parsePromptTags(activePanel?.negativePrompt ?? '').length,
+    [activePanel?.negativePrompt],
+  );
+
   const addAnchorToPanel = (panel: ComicPanel, kind: ComicAnchorKind, seed?: { label?: string; prompt?: string; negativePrompt?: string; sourceCharacterId?: string }) => {
     if (panel.anchors.length >= COMIC_ANCHOR_HARD_LIMIT) return;
     const countOfKind = panel.anchors.filter(a => a.kind === kind).length + 1;
@@ -183,12 +188,8 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
       ...(seed?.sourceCharacterId ? { sourceCharacterId: seed.sourceCharacterId } : {}),
     };
     onUpdatePanel(panel.id, current => ({ ...current, anchors: [...current.anchors, next] }), true);
-    setSelectedAnchorId(next.id);
-    if (kind === 'bubble') {
-      onSelect({ kind: 'panel-anchor', panelId: panel.id, id: next.id });
-    } else {
-      onSelect({ kind: 'panel', id: panel.id });
-    }
+    setExpandedAnchorId(next.id);
+    onSelect({ kind: 'panel-anchor', panelId: panel.id, id: next.id });
   };
 
   const anchorWarningLevel = activePanel ? evaluateAnchorGuard(activePanel.anchors, draft.dialogueMode).level : 'ok';
@@ -224,27 +225,31 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
       <EmptyState
         title={t('请点选画格或顶部格号条')}
         className="flex-1"
+        action={(
+          <div className="flex flex-wrap justify-center gap-2">
+            {draft.panels.slice(0, 4).map((panel, index) => (
+              <ToolbarButton
+                key={panel.id}
+                tone={index === 0 ? 'primary' : 'neutral'}
+                onClick={() => onSelect({ kind: 'panel', id: panel.id })}
+              >
+                {t('编辑第 {0} 格', [index + 1])}
+              </ToolbarButton>
+            ))}
+          </div>
+        )}
       />
     );
   }
   const activePanelNumber = Math.max(1, draft.panels.findIndex(panel => panel.id === activePanel.id) + 1);
-
-  const bounds = getPanelBoundingBox(activePanel.points, draft.width, draft.height);
-  const panelRatio = Math.max(0.35, Math.min(2.8, bounds.width / Math.max(1, bounds.height)));
   const guard = evaluateAnchorGuard(activePanel.anchors, draft.dialogueMode);
-  const selectedAnchor = activePanel.anchors.find(a => a.id === selectedAnchorId) || activePanel.anchors[0];
   const canUndoClear = Boolean(clearedPromptBackup && clearedPromptBackup.panelId === activePanel.id);
-
-  const moveAnchorFromPointer = (event: React.PointerEvent<HTMLDivElement>, anchorId: string) => {
-    const rect = anchorStageRef.current?.getBoundingClientRect();
-    if (!rect || !rect.width || !rect.height) return;
-    const nx = clampAnchorCoord((event.clientX - rect.left) / rect.width);
-    const ny = clampAnchorCoord((event.clientY - rect.top) / rect.height);
-    onUpdatePanel(activePanel.id, current => ({
-      ...current,
-      anchors: current.anchors.map(a => a.id === anchorId ? { ...a, x: nx, y: ny } : a),
-    }), false);
-  };
+  const negativeMeta = activePanel.negativePrompt.trim() ? (
+    <span className="inline-flex items-center gap-1">
+      <span aria-hidden="true" data-prompt-presence="negative" className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--nai-accent)]" />
+      {negativeTokenCount > 0 && <span>{t('{0} 词', [negativeTokenCount])}</span>}
+    </span>
+  ) : undefined;
 
   return (
     <>
@@ -300,7 +305,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
           )}
         >
           {activePanel.image?.url && (
-            <div className="flex items-center gap-2">
+            <div className="flex h-7 items-center gap-2">
               <span className={`flex-none ${COMIC_FIELD_LABEL_CLASS}`}>{t('缩放')}</span>
               <input
                 type="range"
@@ -313,7 +318,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                 onChange={e => onUpdatePanel(activePanel.id, p => p.image ? ({ ...p, image: { ...p.image, scale: Number(e.target.value) / 100 } }) : p, false)}
                 onPointerUp={() => (onCommitPanelSliderEdit ? onCommitPanelSliderEdit(activePanel.id) : onUpdatePanel(activePanel.id, p => p, true))}
                 onBlur={() => (onCommitPanelSliderEdit ? onCommitPanelSliderEdit(activePanel.id) : onUpdatePanel(activePanel.id, p => p, true))}
-                className="min-w-0 flex-1 accent-indigo-600"
+                className="min-w-0 flex-1 accent-[var(--nai-accent)]"
               />
               <span className="w-9 flex-none text-right font-mono text-micro tabular-nums text-gray-500">
                 {Math.round((activePanel.image.scale || 1) * 100)}%
@@ -321,14 +326,14 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
               <button
                 type="button"
                 onClick={() => onUpdatePanel(activePanel.id, p => p.image ? ({ ...p, image: { ...p.image, offsetX: 0, offsetY: 0, scale: 1 } }) : p, true)}
-                className="flex-none rounded-md px-1.5 py-0.5 text-meta font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                className="inline-flex h-7 flex-none items-center rounded-md px-2 text-meta font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
               >
                 {t('重置')}
               </button>
               <button
                 type="button"
                 onClick={() => onUpdatePanel(activePanel.id, p => ({ ...p, image: undefined }), true)}
-                className="flex-none rounded-md px-1.5 py-0.5 text-meta font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-red-600 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-red-400"
+                className="inline-flex h-7 flex-none items-center rounded-md px-2 text-meta font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-red-600 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-red-400"
               >
                 {t('清图')}
               </button>
@@ -367,12 +372,6 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
             </>
           )}
         >
-          <div className="flex items-center gap-2">
-            <span className={COMIC_FIELD_LABEL_CLASS}>{t('正面词')}</span>
-            {activePanel.prompt.trim() ? (
-              <span aria-hidden="true" data-prompt-presence="positive" className="inline-block h-1.5 w-1.5 rounded-full bg-indigo-500" />
-            ) : undefined}
-          </div>
           <ComicPromptField
             label={t('本格画面描述')}
             hideHeader
@@ -384,37 +383,27 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
             onChange={val => onUpdatePanel(activePanel.id, p => ({ ...p, prompt: val }), false)}
             placeholder={t('close-up, rain outside window, looking surprised...')}
           />
+        </ComicInspectorSection>
 
-          <div className="space-y-2">
-            <button
-              type="button"
-              aria-expanded={negOpen}
-              onClick={() => setNegOpen(open => !open)}
-              className="inline-flex items-center gap-1.5 text-meta font-semibold text-gray-500 transition-colors hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200"
-            >
-              <ChevronDown
-                aria-hidden="true"
-                className={`h-3.5 w-3.5 transition-transform ${negOpen ? 'rotate-180' : ''}`}
-              />
-              <span>{t('负面词')}</span>
-              {activePanel.negativePrompt.trim() && (
-                <span aria-hidden="true" data-prompt-presence="negative" className="h-1.5 w-1.5 rounded-full bg-indigo-500" />
-              )}
-            </button>
-            {negOpen && (
-              <ComicPromptField
-                label={t('本格补充负面词（可选）')}
-                hideHeader
-                hideToolbarActions
-                rows={2}
-                compact
-                libraryField={NEGATIVE_LIBRARY_FIELD}
-                value={activePanel.negativePrompt}
-                onChange={val => onUpdatePanel(activePanel.id, p => ({ ...p, negativePrompt: val }), false)}
-                placeholder={t('仅对当前格生效的排除项')}
-              />
-            )}
-          </div>
+        {/* 负面词（统一折叠，默认收起） */}
+        <ComicInspectorSection
+          title={t('负面词')}
+          meta={negativeMeta}
+          collapsible
+          open={negOpen}
+          onOpenChange={setNegOpen}
+        >
+          <ComicPromptField
+            label={t('本格补充负面词（可选）')}
+            hideHeader
+            hideToolbarActions
+            rows={2}
+            compact
+            libraryField={NEGATIVE_LIBRARY_FIELD}
+            value={activePanel.negativePrompt}
+            onChange={val => onUpdatePanel(activePanel.id, p => ({ ...p, negativePrompt: val }), false)}
+            placeholder={t('仅对当前格生效的排除项')}
+          />
         </ComicInspectorSection>
 
         {/* 3. 角色与场景（不折叠） */}
@@ -429,21 +418,24 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
             <>
               <button
                 type="button"
+                {...COMIC_CONTROL_PROPS}
+                data-active={characterPickerOpen || undefined}
                 aria-label={t('添加角色定位')}
                 aria-expanded={characterPickerOpen}
                 disabled={activePanel.anchors.length >= COMIC_ANCHOR_HARD_LIMIT}
                 onClick={() => setCharacterPickerOpen(open => !open)}
-                className={`${ANCHOR_ADD_BUTTON_CLASS} ${characterPickerOpen ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : ''}`}
+                className={`${ANCHOR_ADD_BUTTON_CLASS} ${characterPickerOpen ? COMIC_ACTIVE_CONTROL_CLASS : ANCHOR_ADD_BUTTON_IDLE_CLASS}`}
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{t('角色')}</span>
               </button>
               <button
                 type="button"
+                {...COMIC_CONTROL_PROPS}
                 aria-label={t('添加场景定位')}
                 disabled={activePanel.anchors.length >= COMIC_ANCHOR_HARD_LIMIT}
                 onClick={() => addAnchorToPanel(activePanel, 'scene')}
-                className={ANCHOR_ADD_BUTTON_CLASS}
+                className={`${ANCHOR_ADD_BUTTON_CLASS} ${ANCHOR_ADD_BUTTON_IDLE_CLASS}`}
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{t('场景')}</span>
@@ -451,10 +443,11 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
               {draft.dialogueMode === 'ai-bubble' && (
                 <button
                   type="button"
+                  {...COMIC_CONTROL_PROPS}
                   aria-label={t('添加气泡定位')}
                   disabled={activePanel.anchors.length >= COMIC_ANCHOR_HARD_LIMIT}
                   onClick={() => addAnchorToPanel(activePanel, 'bubble')}
-                  className={ANCHOR_ADD_BUTTON_CLASS}
+                  className={`${ANCHOR_ADD_BUTTON_CLASS} ${ANCHOR_ADD_BUTTON_IDLE_CLASS}`}
                 >
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{t('气泡')}</span>
@@ -499,150 +492,132 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
           )}
 
           {activePanel.anchors.length > 0 && (
-            <>
-              <div className="flex justify-center">
-                <div
-                  ref={anchorStageRef}
-                  style={{
-                    aspectRatio: `${panelRatio}`,
-                    maxHeight: '7rem',
-                    width: panelRatio >= 1 ? '100%' : 'auto',
-                    height: panelRatio >= 1 ? 'auto' : '7rem',
-                    maxWidth: '100%',
-                  }}
-                  onPointerMove={e => { if (draggingAnchorRef.current) moveAnchorFromPointer(e, draggingAnchorRef.current); }}
-                  onPointerUp={() => { if (draggingAnchorRef.current) { draggingAnchorRef.current = null; onUpdatePanel(activePanel.id, p => p, true); } }}
-                  onPointerCancel={() => { draggingAnchorRef.current = null; }}
-                  className="relative touch-none overflow-hidden rounded-lg border border-dashed border-gray-200 bg-gray-50 dark:border-gray-800 dark:bg-gray-950/40"
-                >
-                  {activePanel.image?.url && (
-                    <img src={activePanel.image.url} alt="" draggable={false} className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-35" />
-                  )}
-                  {activePanel.anchors.map((anchor, idx) => (
-                    <button
-                      key={anchor.id}
-                      type="button"
-                      aria-label={t('定位点 {0}', [anchor.label])}
-                      aria-pressed={selectedAnchor?.id === anchor.id}
-                      onClick={e => {
-                        e.stopPropagation();
-                        setSelectedAnchorId(anchor.id);
-                      }}
-                      onPointerDown={e => {
-                        e.stopPropagation();
-                        setSelectedAnchorId(anchor.id);
-                        draggingAnchorRef.current = anchor.id;
-                        anchorStageRef.current?.setPointerCapture?.(e.pointerId);
-                      }}
-                      style={{ left: `${anchor.x * 100}%`, top: `${anchor.y * 100}%` }}
-                      className={`absolute flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center rounded-full text-micro font-bold text-white ring-2 ring-white dark:ring-gray-900 ${ANCHOR_META[anchor.kind].dotClass} ${anchor.enabled ? '' : 'opacity-40'}`}
-                    >
-                      {idx + 1}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-0.5">
-                {activePanel.anchors.map((anchor, idx) => {
-                  const isSelected = selectedAnchor?.id === anchor.id;
-                  return (
-                    <div
-                      key={anchor.id}
-                      className={`group flex h-9 items-center gap-2 rounded-lg px-2 transition-colors ${isSelected ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'hover:bg-gray-50 dark:hover:bg-gray-800/50'}`}
-                    >
+            <div className="space-y-1">
+              {activePanel.anchors.map((anchor, idx) => {
+                const isExpanded = expandedAnchorId === anchor.id;
+                const anchorLabel = anchor.label || t(ANCHOR_META[anchor.kind].label);
+                const labelToneClass = isExpanded
+                  ? 'font-medium'
+                  : `text-gray-800 dark:text-gray-100${anchor.enabled ? '' : ' opacity-60'}`;
+                const toggleExpanded = () => {
+                  if (isExpanded) {
+                    setExpandedAnchorId('');
+                    onSelect({ kind: 'panel', id: activePanel.id });
+                    return;
+                  }
+                  setExpandedAnchorId(anchor.id);
+                  onSelect({ kind: 'panel-anchor', panelId: activePanel.id, id: anchor.id });
+                };
+                return (
+                  <div
+                    key={anchor.id}
+                    data-active={isExpanded || undefined}
+                    className="appearance-group group overflow-hidden rounded-lg border border-gray-200/70 dark:border-gray-700/70"
+                  >
+                    <div className="flex min-h-8 items-center gap-1.5 px-2.5 py-1">
+                      <button
+                        type="button"
+                        aria-expanded={isExpanded}
+                        aria-label={t('展开或收起定位点 {0}：{1}', [idx + 1, anchorLabel])}
+                        onClick={toggleExpanded}
+                        className="inline-flex h-5 w-5 flex-none items-center justify-center rounded text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nai-accent)] dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                      >
+                        <ChevronRight
+                          aria-hidden="true"
+                          className={`h-3.5 w-3.5 transition-transform ${isExpanded ? 'rotate-90' : ''}`}
+                        />
+                      </button>
                       <input
                         type="checkbox"
-                        aria-label={t('启用定位点 {0}：{1}', [idx + 1, anchor.label || t(ANCHOR_META[anchor.kind].label)])}
+                        aria-label={t('启用定位点 {0}：{1}', [idx + 1, anchorLabel])}
                         checked={anchor.enabled}
-                        onClick={e => e.stopPropagation()}
                         onChange={e => onUpdatePanel(activePanel.id, p => ({
                           ...p,
                           anchors: p.anchors.map(a => a.id === anchor.id ? { ...a, enabled: e.target.checked } : a),
                         }), true)}
-                        className="flex-none rounded accent-indigo-600"
+                        className="h-3.5 w-3.5 flex-none rounded accent-[var(--nai-accent)]"
                       />
-                      <span aria-hidden="true" className={`h-2 w-2 flex-none rounded-full ${ANCHOR_META[anchor.kind].dotClass}`} />
-                      <span className="flex-none text-micro tabular-nums text-gray-400">{idx + 1}</span>
                       <button
                         type="button"
-                        aria-expanded={isSelected}
-                        aria-pressed={isSelected}
-                        aria-label={t('切换到定位点 {0}：{1}', [idx + 1, anchor.label || t(ANCHOR_META[anchor.kind].label)])}
-                        onClick={() => {
-                          setSelectedAnchorId(anchor.id);
-                          if (anchor.kind === 'bubble') {
-                            onSelect({ kind: 'panel-anchor', panelId: activePanel.id, id: anchor.id });
-                          }
-                        }}
-                        className={`min-w-0 flex-1 truncate text-left text-sm ${isSelected ? 'font-medium text-indigo-700 dark:text-indigo-300' : 'text-gray-800 dark:text-gray-100'}`}
+                        aria-expanded={isExpanded}
+                        aria-label={t('展开或收起定位点 {0}：{1}', [idx + 1, anchorLabel])}
+                        onClick={toggleExpanded}
+                        className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nai-accent)]"
                       >
-                        {anchor.label || t(ANCHOR_META[anchor.kind].label)}
+                        <span aria-hidden="true" className={`h-2 w-2 flex-none rounded-full ${ANCHOR_META[anchor.kind].dotClass} ${anchor.enabled ? '' : 'opacity-40'}`} />
+                        <span className="flex-none text-micro tabular-nums text-gray-400">{idx + 1}</span>
+                        <span className={`min-w-0 flex-1 truncate text-sm ${labelToneClass}`}>
+                          {anchorLabel}
+                        </span>
                       </button>
                       <ComicMiniIconButton
-                        label={t('删除定位点 {0}：{1}', [idx + 1, anchor.label || t(ANCHOR_META[anchor.kind].label)])}
+                        label={t('删除定位点 {0}：{1}', [idx + 1, anchorLabel])}
                         danger
                         onClick={e => {
                           e.stopPropagation();
+                          if (isExpanded) setExpandedAnchorId('');
                           onUpdatePanel(activePanel.id, p => ({
                             ...p,
                             anchors: p.anchors.filter(a => a.id !== anchor.id),
                           }), true);
+                          if (selection?.kind === 'panel-anchor' && selection.panelId === activePanel.id && selection.id === anchor.id) {
+                            onSelect({ kind: 'panel', id: activePanel.id });
+                          }
                         }}
                         className="opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 md:focus-visible:opacity-100"
                       >
                         <Trash2 />
                       </ComicMiniIconButton>
                     </div>
-                  );
-                })}
-              </div>
-
-              {selectedAnchor && (
-                <div className="space-y-2 rounded-xl border border-gray-200 bg-gray-50/60 p-3 dark:border-gray-800 dark:bg-gray-950/30">
-                  <input
-                    type="text"
-                    aria-label={t('定位点名称')}
-                    value={selectedAnchor.label}
-                    onChange={e => onUpdatePanel(activePanel.id, p => ({
-                      ...p,
-                      anchors: p.anchors.map(a => a.id === selectedAnchor.id ? { ...a, label: e.target.value } : a),
-                    }), false)}
-                    onBlur={() => onUpdatePanel(activePanel.id, p => p, true)}
-                    className={SETTINGS_INPUT_CLASS}
-                  />
-                  <ComicPromptField
-                    label={t('定位提示词')}
-                    ariaLabel={`${selectedAnchor.label || t('本格定位点')} · ${t('提示词')}`}
-                    rows={2}
-                    compact
-                    libraryField={POSITIVE_LIBRARY_FIELD}
-                    value={selectedAnchor.prompt}
-                    onChange={val => onUpdatePanel(activePanel.id, p => ({
-                      ...p,
-                      anchors: p.anchors.map(a => a.id === selectedAnchor.id ? { ...a, prompt: val } : a),
-                    }), false)}
-                    onCopy={copyPrompt}
-                    placeholder={selectedAnchor.kind === 'bubble' ? t('气泡补充说明（如 tail pointing right）') : t('外观、动作、物件或景别提示词')}
-                  />
-                  {selectedAnchor.kind === 'bubble' && (
-                    <BubbleAnchorEditor
-                      anchor={selectedAnchor}
-                      dialogueMode={draft.dialogueMode}
-                      onChangeText={text => onUpdatePanel(activePanel.id, p => ({
-                        ...p,
-                        anchors: p.anchors.map(a => a.id === selectedAnchor.id ? { ...a, bubbleText: text } : a),
-                      }), false)}
-                      onChangeShape={shape => onUpdatePanel(activePanel.id, p => ({
-                        ...p,
-                        anchors: p.anchors.map(a => a.id === selectedAnchor.id ? { ...a, bubbleShape: shape, customAssetId: undefined } : a),
-                      }), true)}
-                      onConvert={() => onConvertSingleAnchorBubbleToVector({ kind: 'panel-anchor', panelId: activePanel.id, anchorId: selectedAnchor.id })}
-                    />
-                  )}
-                </div>
-              )}
-            </>
+                    {isExpanded && (
+                      <div className="space-y-2 border-t border-gray-200/60 px-2.5 pb-2.5 pt-2 dark:border-gray-700/60">
+                        <input
+                          type="text"
+                          {...COMIC_CONTROL_PROPS}
+                          aria-label={t('定位点名称')}
+                          value={anchor.label}
+                          onChange={e => onUpdatePanel(activePanel.id, p => ({
+                            ...p,
+                            anchors: p.anchors.map(a => a.id === anchor.id ? { ...a, label: e.target.value } : a),
+                          }), false)}
+                          onBlur={() => onUpdatePanel(activePanel.id, p => p, true)}
+                          className="mobile-touch h-8 w-full min-w-0 rounded-[var(--workspace-control-radius,0.5rem)] border border-gray-200 bg-gray-50 px-2.5 text-xs text-gray-900 outline-none transition focus:border-[var(--nai-accent)] focus:ring-1 focus:ring-[var(--nai-accent)] dark:border-gray-700 dark:bg-gray-900/90 dark:text-gray-100"
+                        />
+                        <ComicPromptField
+                          label={t('定位提示词')}
+                          ariaLabel={`${anchorLabel} · ${t('提示词')}`}
+                          rows={2}
+                          compact
+                          libraryField={POSITIVE_LIBRARY_FIELD}
+                          value={anchor.prompt}
+                          onChange={val => onUpdatePanel(activePanel.id, p => ({
+                            ...p,
+                            anchors: p.anchors.map(a => a.id === anchor.id ? { ...a, prompt: val } : a),
+                          }), false)}
+                          onCopy={copyPrompt}
+                          placeholder={anchor.kind === 'bubble' ? t('气泡补充说明（如 tail pointing right）') : t('外观、动作、物件或景别提示词')}
+                        />
+                        {anchor.kind === 'bubble' && (
+                          <BubbleAnchorEditor
+                            anchor={anchor}
+                            dialogueMode={draft.dialogueMode}
+                            onChangeText={text => onUpdatePanel(activePanel.id, p => ({
+                              ...p,
+                              anchors: p.anchors.map(a => a.id === anchor.id ? { ...a, bubbleText: text } : a),
+                            }), false)}
+                            onChangeShape={shape => onUpdatePanel(activePanel.id, p => ({
+                              ...p,
+                              anchors: p.anchors.map(a => a.id === anchor.id ? { ...a, bubbleShape: shape, customAssetId: undefined } : a),
+                            }), true)}
+                            onConvert={() => onConvertSingleAnchorBubbleToVector({ kind: 'panel-anchor', panelId: activePanel.id, anchorId: anchor.id })}
+                          />
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           )}
         </ComicInspectorSection>
       </div>
@@ -715,7 +690,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                   onChange={e => onUpdatePanel(activePanel.id, p => ({ ...p, rotation: Number(e.target.value) }), false)}
                   onPointerUp={() => (onCommitPanelSliderEdit ? onCommitPanelSliderEdit(activePanel.id) : onUpdatePanel(activePanel.id, p => p, true))}
                   onBlur={() => (onCommitPanelSliderEdit ? onCommitPanelSliderEdit(activePanel.id) : onUpdatePanel(activePanel.id, p => p, true))}
-                  className="block w-full min-w-0 accent-indigo-600"
+                  className="block w-full min-w-0 accent-[var(--nai-accent)]"
                 />
               </label>
               <label className="block min-w-0 space-y-1">
@@ -734,7 +709,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                   onChange={e => onUpdatePanel(activePanel.id, p => ({ ...p, borderWidth: Number(e.target.value) }), false)}
                   onPointerUp={() => (onCommitPanelSliderEdit ? onCommitPanelSliderEdit(activePanel.id) : onUpdatePanel(activePanel.id, p => p, true))}
                   onBlur={() => (onCommitPanelSliderEdit ? onCommitPanelSliderEdit(activePanel.id) : onUpdatePanel(activePanel.id, p => p, true))}
-                  className="block w-full min-w-0 accent-indigo-600"
+                  className="block w-full min-w-0 accent-[var(--nai-accent)]"
                 />
               </label>
               <label className="flex items-center justify-between gap-1.5">

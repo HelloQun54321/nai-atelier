@@ -176,7 +176,7 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="flex h-[88vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-800 dark:bg-gray-900"
+        className="operation-dialog appearance-panel flex h-[88vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-800 dark:bg-gray-900"
         onClick={e => e.stopPropagation()}
       >
         {/* 弹窗顶栏（书架全局） */}

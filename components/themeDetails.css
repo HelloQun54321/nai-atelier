@@ -44,10 +44,13 @@ html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-ma
   border-radius: var(--workspace-control-radius);
 }
 html[data-theme-details='true'] [data-appearance='control'] {
-  height: var(--nai-control-height, revert-layer);
-  min-height: var(--nai-control-height, revert-layer);
   transition-duration: var(--nai-motion-duration, revert-layer);
   transition-timing-function: var(--nai-motion-curve, revert-layer);
+}
+/* 多行文本域由行数与自动增高决定高度，不能被主题控件高度锁成单行。 */
+html[data-theme-details='true'] [data-appearance='control']:not(textarea) {
+  height: var(--nai-control-height, revert-layer);
+  min-height: var(--nai-control-height, revert-layer);
 }
 html[data-theme-details='true'] [data-control-kind='icon'] { width: var(--nai-control-height, revert-layer); min-width: var(--nai-control-height, revert-layer); padding: 0; }
 html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :where(input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):not([data-composite-input='true']), select:not([data-composite-input='true'])) {
@@ -564,7 +567,7 @@ html[data-control-style='filled'].dark .appearance-segmented > button[data-appea
   }
 }
 html[data-control-style='filled'] :is(.app-sidebar, .settings-navigation) button[aria-current],
-html[data-control-style='filled'] [data-appearance='control'][data-tone='neutral'][data-active='true'] {
+html[data-control-style='filled'] [data-appearance='control'][data-tone='neutral'][data-active='true']:not([data-swatch='true']) {
   color: var(--nai-on-accent-600); background: var(--color-indigo-700);
   border-color: transparent; box-shadow: none; --tw-ring-shadow: 0 0 #0000;
 }
@@ -600,7 +603,7 @@ html[data-control-style='filled'] [role='switch'] > span:last-child:has(> span) 
 /* 状态填充优先于中性分组；背景和前景必须一起覆盖，避免浅色白字落在浅底。 */
 @layer theme-state {
 html:root[data-control-style='filled'] :is(.app-sidebar, .settings-navigation) button[aria-current],
-html:root[data-control-style='filled'] [data-appearance='control'][data-tone='neutral'][data-active='true'] {
+html:root[data-control-style='filled'] [data-appearance='control'][data-tone='neutral'][data-active='true']:not([data-swatch='true']) {
   background-color: var(--color-indigo-700) !important;
   color: var(--nai-on-accent-600) !important;
 }
@@ -836,6 +839,59 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
   html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .lab-editor-surface .lab-module-section { background-color: var(--nai-panel-solid-surface) !important; }
   html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :is(.app-sidebar, .workspace-tabbar, .workspace-command-bar, .workspace-sub-bar, .app-mobile-nav, .appearance-surface, .appearance-group, .appearance-reading-surface, .appearance-panel, .settings-dialog, .operation-dialog, .mobile-page-header, .mobile-detail-header, .mobile-detail-footer, .gallery-card-caption) { background-color: var(--nai-glass-surface, var(--nai-panel-solid-surface)) !important; }
   html[data-theme-material='glass'][data-control-style='filled'] :is(input, select, textarea) { background-color: var(--nai-control-surface, var(--nai-panel-solid-surface)) !important; }
+}
+
+/* 漫画操作台：右侧属性栏与实验室、助手面板共用同一套面板材质与控件变量。 */
+@layer theme-state {
+/* 桌面侧栏态贴边直板：默认外观与所有细节主题共用，不叠外投影与镜面纹理，只留干净的 1px 左缘分隔。 */
+@media (min-width: 768px) {
+  html:root .comic-inspector {
+    border-radius: 0 !important;
+    border-top-width: 0 !important;
+    border-right-width: 0 !important;
+    border-bottom-width: 0 !important;
+    border-left-width: 1px !important;
+    box-shadow: none !important;
+    background-image: none !important;
+  }
+}
+/* 激活态统一映射主题强调色（柔透底 + 细描边 + 可读强调文字），默认外观与所有细节主题共用；排除纯色色块，避免覆盖其内联底色。 */
+html:root .comic-inspector [data-appearance='control'][data-active='true']:not([data-swatch='true']),
+html:root .comic-inspector [data-active='true']:not([data-swatch='true']) {
+  background-color: color-mix(in srgb, var(--nai-accent) 12%, transparent) !important;
+  background-image: none !important;
+  border-color: color-mix(in srgb, var(--nai-accent) 36%, transparent) !important;
+  color: var(--nai-accent-text-700, color-mix(in srgb, var(--nai-accent) 72%, #0f172a)) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nai-accent) 20%, transparent) !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+}
+html:root.dark .comic-inspector [data-appearance='control'][data-active='true']:not([data-swatch='true']),
+html:root.dark .comic-inspector [data-active='true']:not([data-swatch='true']) {
+  background-color: color-mix(in srgb, var(--nai-accent) 18%, transparent) !important;
+  border-color: color-mix(in srgb, var(--nai-accent) 42%, transparent) !important;
+  color: var(--nai-accent-text-400, var(--nai-accent)) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nai-accent) 28%, transparent) !important;
+}
+/* 文本域与滑块统一吃主题控件圆角与强调色，不依赖外观细节开关。 */
+html:root .comic-inspector textarea[data-appearance='control'] { border-radius: var(--workspace-control-radius, 0.5rem) !important; }
+html:root .comic-inspector input[type='range'] { accent-color: var(--nai-accent) !important; }
+html:root .comic-inspector input[type='range']::-webkit-slider-thumb { background-color: var(--nai-accent) !important; }
+html:root .comic-inspector input[type='range']::-moz-range-thumb {
+  background-color: var(--nai-accent) !important;
+  border-color: var(--nai-accent) !important;
+}
+/* 去盒中盒仅限细节主题：分组只作轻透承托，磨砂、玻璃与实色主题表现一致，不再在面板里叠第二层实底。 */
+html:root[data-theme-details='true'] .comic-inspector .appearance-group {
+  background-image: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border-color: color-mix(in srgb, var(--nai-panel-border) 26%, transparent) !important;
+  box-shadow: none !important;
+}
+@media not (prefers-reduced-transparency: reduce) {
+  html:root[data-theme-details='true'] .comic-inspector .appearance-group { background-color: transparent !important; }
+}
+html:root[data-theme-details='true'].dark .comic-inspector .appearance-group { border-color: rgb(255 255 255 / .08) !important; }
 }
 
 /* 此层的 important 声明在 index.css 预置层序中最早声明，优先于 Tailwind 工具层及普通主题覆盖。 */

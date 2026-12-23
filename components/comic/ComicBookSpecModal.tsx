@@ -193,7 +193,7 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
       onKeyDown={handleKeyDown}
     >
       <div
-        className="flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-800 dark:bg-gray-900"
+        className="operation-dialog appearance-panel flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-800 dark:bg-gray-900"
         onClick={e => e.stopPropagation()}
       >
         {/* 弹窗顶栏 */}

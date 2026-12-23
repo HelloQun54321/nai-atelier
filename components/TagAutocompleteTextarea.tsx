@@ -1,7 +1,7 @@
 import { t, useLanguage, getLanguage } from '../services/i18n';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, Copy, Eraser, Eye, EyeOff, Info, Languages, LoaderCircle, ScanSearch, Trash2, Undo2 } from 'lucide-react';
+import { AlertTriangle, ChevronDown, Copy, Eraser, Eye, EyeOff, Info, Languages, LoaderCircle, ScanSearch, Trash2, Undo2 } from 'lucide-react';
 import type { PromptTagLibraryTarget } from './PromptTagLibraryInfo';
 import { InlineSpinner } from './DesignSystem';
 import { InfoPopover } from './InfoPopover';
@@ -156,6 +156,10 @@ interface TagAutocompleteTextareaProps extends Omit<React.TextareaHTMLAttributes
   hideUntranslatedPlaceholder?: boolean;
   /** 为 true 时默认收起逐词翻译芯片，仅保留单行头部并旁置翻译入口与错误提示。 */
   collapsibleTranslations?: boolean;
+  /** 仅与 collapsibleTranslations 同用时生效：有词也默认折叠成一行紧凑摘要，点击摘要条展开/收起。 */
+  defaultTranslationsCollapsed?: boolean;
+  /** 展开后不限制翻译药丸区高度、不在内部滚动，交由外层面板单层滚动。 */
+  unboundedTranslationFlow?: boolean;
   /** 提供时在清空按钮前渲染统一纯图标「复制」按钮，组成 Copy + Eraser 尾组。 */
   onCopy?: (value: string) => void;
   copyTitle?: string;
@@ -253,6 +257,8 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
   weightControlsOnSelect = false,
   hideUntranslatedPlaceholder = false,
   collapsibleTranslations = false,
+  defaultTranslationsCollapsed = false,
+  unboundedTranslationFlow = false,
   onCopy,
   copyTitle,
   disabled,
@@ -640,10 +646,16 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
   const fitTranslationHeight = useCallback(() => {
     const el = tagListRef.current;
     if (!el || !translationAutoHeight || manualTranslationHeight !== null) return;
+    // 流式铺开时由外层面板单层滚动，翻译区不写死高度也不套内部滚动。
+    if (unboundedTranslationFlow) {
+      el.style.height = '';
+      el.style.maxHeight = '';
+      return;
+    }
     fittingTranslationRef.current = true;
     fitElementAutoHeight(el, resolvedAutoHeightMax);
     requestAnimationFrame(() => { fittingTranslationRef.current = false; });
-  }, [translationAutoHeight, manualTranslationHeight, resolvedAutoHeightMax]);
+  }, [translationAutoHeight, manualTranslationHeight, resolvedAutoHeightMax, unboundedTranslationFlow]);
 
   useLayoutEffect(() => {
     if (!inputAutoHeight) {
@@ -657,6 +669,13 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
   }, [value, inputAutoHeight, manualInputHeight, fitInputHeight]);
 
   useLayoutEffect(() => {
+    if (unboundedTranslationFlow) {
+      if (tagListRef.current) {
+        tagListRef.current.style.height = '';
+        tagListRef.current.style.maxHeight = '';
+      }
+      return;
+    }
     if (!translationAutoHeight) {
       if (tagListRef.current && manualTranslationHeight === null) {
         tagListRef.current.style.height = '';
@@ -665,7 +684,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
       return;
     }
     fitTranslationHeight();
-  }, [currentTranslations.length, value, translationAutoHeight, manualTranslationHeight, showTranslations, showTranslationBody, tagAssistEnabled, fitTranslationHeight]);
+  }, [currentTranslations.length, value, translationAutoHeight, manualTranslationHeight, showTranslations, showTranslationBody, tagAssistEnabled, fitTranslationHeight, unboundedTranslationFlow]);
 
   // 宽度变化会改换行，跟随模式下重新量高。
   useEffect(() => {
@@ -681,14 +700,14 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
 
   useEffect(() => {
     const el = tagListRef.current;
-    if (!el || !translationAutoHeight || typeof ResizeObserver === 'undefined') return;
+    if (!el || !translationAutoHeight || unboundedTranslationFlow || typeof ResizeObserver === 'undefined') return;
     const resize = new ResizeObserver(() => {
       if (fittingTranslationRef.current || resizingTranslationRef.current || manualTranslationHeight !== null) return;
       fitTranslationHeight();
     });
     resize.observe(el);
     return () => resize.disconnect();
-  }, [translationAutoHeight, manualTranslationHeight, showTranslations, showTranslationBody, tagAssistEnabled, currentTranslations.length, fitTranslationHeight]);
+  }, [translationAutoHeight, unboundedTranslationFlow, manualTranslationHeight, showTranslations, showTranslationBody, tagAssistEnabled, currentTranslations.length, fitTranslationHeight]);
 
   const clearSelection = () => {
     neutralGroupsRef.current.groups = [];
@@ -1772,15 +1791,42 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
               <button
                 type="button"
                 aria-expanded={showTranslationBody}
-                onClick={() => setTranslationsOpen(open => !open)}
-                className="mobile-touch inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-meta font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                onClick={() => {
+                  if (showTranslationBody) {
+                    setTranslationsOpen(false);
+                    if (defaultTranslationsCollapsed) {
+                      // 顶部一键合上：同时结束插入/编辑态，避免强制展开覆盖收起。
+                      setEditingTag(null);
+                      setInsertTarget(null);
+                      setTagInput('');
+                    }
+                  } else {
+                    setTranslationsOpen(true);
+                  }
+                }}
+                className={`mobile-touch inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-meta font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200 ${defaultTranslationsCollapsed && !showTranslationBody ? 'min-w-0 flex-1 justify-start' : ''}`}
               >
                 <ChevronDown aria-hidden="true" className={`h-3.5 w-3.5 shrink-0 transition-transform ${showTranslationBody ? 'rotate-180' : ''}`} />
-                <span>{t("Tag 翻译")}</span>
+                <span className="shrink-0">{t("Tag 翻译")}</span>
                 {currentTranslations.length > 0 && (
-                  <span className="font-mono text-micro text-gray-400 dark:text-gray-500">· {currentTranslations.length}</span>
+                  <span className="shrink-0 font-mono text-micro text-gray-400 dark:text-gray-500">· {currentTranslations.length}</span>
                 )}
               </button>
+              {defaultTranslationsCollapsed && !showTranslationBody && warningTokens.length > 0 && (
+                <button
+                  type="button"
+                  aria-label={t("选中疑似待删词")}
+                  title={t("检测到 {0} 处疑似待删词：点击展开并选中", [warningTokens.length])}
+                  onClick={() => {
+                    setTranslationsOpen(true);
+                    setSelectedTagIds(new Set(warningTokens.map(token => token.id)));
+                  }}
+                  className="mobile-touch inline-flex h-7 flex-none items-center gap-1 rounded-md bg-red-50 px-1.5 text-micro font-semibold text-red-600 transition-colors hover:bg-red-100 dark:bg-red-950/40 dark:text-red-300 dark:hover:bg-red-950/60"
+                >
+                  <AlertTriangle aria-hidden="true" className="h-3 w-3" />
+                  <span data-warning-indicator="true" aria-hidden="true" className="font-mono">{warningTokens.length}</span>
+                </button>
+              )}
               {renderTranslateError('h-7')}
               {showCollapsibleTranslateButton && <div className="ml-auto shrink-0">{renderTranslateButton('h-7', 'px-1.5', true)}</div>}
             </div>
@@ -1790,7 +1836,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
           {/* 触屏通过框外把手调高，内容区仍允许滚动传递，鼠标保留原生右下角拖拽。 */}
           <div ref={tagListRef} data-empty={currentTranslations.length === 0 ? 'true' : 'false'}
             onPointerDown={event => {
-              if (!resizable || !editable || event.button !== 0 || event.pointerType === 'touch') {
+              if (!resizable || unboundedTranslationFlow || !editable || event.button !== 0 || event.pointerType === 'touch') {
                 translationResizeClickRef.current = false;
                 return;
               }
@@ -1835,9 +1881,9 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                 executeDrop(event, { kind: 'top', beforeTokenIndex: currentTranslations.length });
               }
             }}
-            className={`flex flex-wrap content-start items-start gap-x-2.5 gap-y-1.5 overflow-y-auto px-3 py-1.5 ${currentTranslations.length ? 'min-h-12' : insertTarget !== null ? 'min-h-10' : 'min-h-9'} ${translationAutoHeight ? 'h-auto' : currentTranslations.length ? (autoHeightMax ? 'h-auto' : 'h-36') : insertTarget !== null ? 'h-auto' : 'h-9'} ${resizable ? 'pointer-fine:resize-y overscroll-contain' : translationAutoHeight ? 'overscroll-contain' : 'pointer-fine:resize-y pointer-fine:overscroll-contain'}`} style={{
-              ...(manualTranslationHeight === null && (translationAutoHeight || autoHeightMax) ? { maxHeight: resolvedAutoHeightMax } : {}),
-              ...(manualTranslationHeight !== null ? { height: `${manualTranslationHeight}px` } : {}),
+            className={`flex flex-wrap content-start items-start gap-x-2.5 gap-y-1.5 px-3 py-1.5 ${currentTranslations.length ? 'min-h-12' : insertTarget !== null ? 'min-h-10' : 'min-h-9'} ${unboundedTranslationFlow ? 'overflow-visible' : `overflow-y-auto ${translationAutoHeight ? 'h-auto' : currentTranslations.length ? (autoHeightMax ? 'h-auto' : 'h-36') : insertTarget !== null ? 'h-auto' : 'h-9'} ${resizable ? 'pointer-fine:resize-y overscroll-contain' : translationAutoHeight ? 'overscroll-contain' : 'pointer-fine:resize-y pointer-fine:overscroll-contain'}`}`} style={{
+              ...(manualTranslationHeight === null && !unboundedTranslationFlow && (translationAutoHeight || autoHeightMax) ? { maxHeight: resolvedAutoHeightMax } : {}),
+              ...(manualTranslationHeight !== null && !unboundedTranslationFlow ? { height: `${manualTranslationHeight}px` } : {}),
             }}>
             {(() => {
               // 权重组按连续区间渲染为单个胶囊：中间无间隔、强调色贯穿，选择粒度也是整组。

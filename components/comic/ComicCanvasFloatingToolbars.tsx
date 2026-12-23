@@ -1,8 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React from 'react';
 import { Copy, MessageCircle, Trash2 } from 'lucide-react';
 import { t } from '../../services/i18n';
-import { COMIC_BUBBLE_SHAPES, getBubbleShapeMeta } from '../../services/comic/comicArtwork';
-import { AnchoredToolbarPopover } from '../ToolbarPopover';
 import type {
   ComicAnchor,
   ComicBubbleItem,
@@ -10,7 +8,6 @@ import type {
   ComicDialogueMode,
   ComicPanel,
 } from '../../services/comic/comicTypes';
-import { ComicBubbleShapeIcon } from './ComicBubbleShapeIcon';
 
 export type FloatingBubbleTarget =
   | {
@@ -52,7 +49,10 @@ export type FloatingBubbleTarget =
     fontSize: number;
   };
 
-/** PS 上下文悬浮气泡迷你工具条：点击气泡立即可切换 12 种日漫框形、横竖排、尾巴、字号、复制、删除。 */
+const CONTROL_PROPS = { 'data-appearance': 'control', 'data-tone': 'neutral' } as const;
+const BAR_BTN_CLASS = 'flex h-8 items-center justify-center whitespace-nowrap rounded-[var(--workspace-control-radius,0.5rem)] text-xs font-medium text-gray-600 transition-colors hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800';
+
+/** PS 上下文悬浮气泡极简微操条：仅保留横竖排、字号、复制与删除，形状与尾巴交由右侧属性区。 */
 export const ComicBubbleFloatingBar: React.FC<{
   fb: FloatingBubbleTarget;
   dialogueMode?: ComicDialogueMode;
@@ -76,13 +76,6 @@ export const ComicBubbleFloatingBar: React.FC<{
   onSelectPanel,
   onConvertAnchorBubbleToVector,
 }) => {
-  const [shapePopoverOpen, setShapePopoverOpen] = useState(false);
-  const shapeBtnRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    setShapePopoverOpen(false);
-  }, [fb.mode, fb.id]);
-
   const anchorTop = Math.max(0.03, fb.y - fb.height / 2);
   const showBelow = anchorTop < 0.18;
   const barTopPct = showBelow ? Math.min(0.95, fb.y + fb.height / 2) * 100 : anchorTop * 100;
@@ -99,29 +92,10 @@ export const ComicBubbleFloatingBar: React.FC<{
         : { left: `${fb.x * 100}%` }),
     transform: `translate(${translateX}, ${translateY})`,
   };
-  const shapeMeta = getBubbleShapeMeta(fb.shape);
   const isAiBubble = dialogueMode === 'ai-bubble';
-  // AI 出气泡模式下历史矢量气泡仅保留文字相关编辑，隐藏形状、尾巴与复制
-  const hideVectorAppearance = isAiBubble && fb.mode === 'vector';
-
-  const updateShape = (shape: ComicBubbleShape) => {
-    if (fb.mode === 'vector') {
-      onUpdateBubble?.(fb.id, cur => ({
-        ...cur,
-        shape,
-        customAssetId: undefined,
-        customImageUrl: undefined,
-      }), true);
-    } else if (fb.mode === 'ai-anchor') {
-      onUpdateAiAnchor?.(fb.id, cur => ({ ...cur, bubbleShape: shape }), true);
-    } else {
-      onUpdatePanel(fb.panelId, panel => ({
-        ...panel,
-        anchors: panel.anchors.map(a => a.id === fb.id ? { ...a, bubbleShape: shape } : a),
-      }), true);
-    }
-    setShapePopoverOpen(false);
-  };
+  const isVector = fb.mode === 'vector';
+  // AI 出气泡模式下历史矢量气泡仅保留文字相关编辑，隐藏复制
+  const hideVectorCopy = isAiBubble && isVector;
 
   const toggleWritingMode = () => {
     const next = fb.writingMode === 'vertical' ? 'horizontal' : 'vertical';
@@ -138,7 +112,7 @@ export const ComicBubbleFloatingBar: React.FC<{
   };
 
   const adjustFontSize = (delta: number) => {
-    const next = Math.max(12, Math.min(54, fb.fontSize + delta));
+    const next = Math.max(12, Math.min(56, fb.fontSize + delta));
     if (fb.mode === 'vector') {
       onUpdateBubble?.(fb.id, cur => ({ ...cur, fontSize: next }), true);
     } else if (fb.mode === 'ai-anchor') {
@@ -173,91 +147,55 @@ export const ComicBubbleFloatingBar: React.FC<{
       onPointerDown={e => e.stopPropagation()}
       className="appearance-panel absolute z-35 flex w-max items-center gap-0.5 whitespace-nowrap rounded-xl border border-gray-200 bg-white p-1 shadow-md! dark:border-gray-700 dark:bg-gray-900"
     >
-      {!hideVectorAppearance && (
-      <div className="relative flex-none">
-        <button
-          ref={shapeBtnRef}
-          type="button"
-          aria-label={t('切换气泡样式')}
-          aria-haspopup="dialog"
-          aria-expanded={shapePopoverOpen}
-          onClick={() => setShapePopoverOpen(v => !v)}
-          className="flex h-8 flex-none items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800"
-        >
-          <ComicBubbleShapeIcon shape={fb.shape} className="h-4 w-5 flex-none text-gray-800 dark:text-gray-100" />
-          <span className="max-w-16 truncate">{t(shapeMeta.label)}</span>
-        </button>
-        {shapePopoverOpen && (
-          <AnchoredToolbarPopover
-            anchorRef={shapeBtnRef}
-            title={t('选择气泡样式')}
-            width={264}
-            compact
-            allowMobile
-            onClose={() => setShapePopoverOpen(false)}
-          >
-            <div className="grid grid-cols-4 gap-1" onPointerDown={e => e.stopPropagation()}>
-              {COMIC_BUBBLE_SHAPES.map(meta => (
-                <button
-                  key={meta.id}
-                  type="button"
-                  onClick={() => updateShape(meta.id)}
-                  className={`flex flex-col items-center rounded-lg p-1.5 transition-colors ${fb.shape === meta.id ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800'}`}
-                >
-                  <ComicBubbleShapeIcon shape={meta.id} className="h-5 w-7" />
-                  <span className="mt-0.5 w-full truncate text-center text-micro font-medium">{t(meta.label)}</span>
-                </button>
-              ))}
-            </div>
-          </AnchoredToolbarPopover>
-        )}
-      </div>
-      )}
-
       <button
         type="button"
+        {...CONTROL_PROPS}
         aria-label={t('切换横排竖排')}
         title={t('切换横排竖排')}
         onClick={toggleWritingMode}
-        className="flex h-8 flex-none items-center whitespace-nowrap rounded-lg px-2.5 text-xs font-medium text-gray-600 transition-colors hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
+        className={`${BAR_BTN_CLASS} flex-none px-2.5`}
       >
         {fb.writingMode === 'vertical' ? t('竖排') : t('横排')}
       </button>
 
-      {fb.mode === 'vector' && !fb.isCustomImage && !hideVectorAppearance && (
+      <button
+        type="button"
+        {...CONTROL_PROPS}
+        aria-label={t('缩小字号')}
+        title={t('缩小字号')}
+        onClick={() => adjustFontSize(-2)}
+        className={`${BAR_BTN_CLASS} w-7 flex-none font-semibold`}
+      >
+        A-
+      </button>
+      <button
+        type="button"
+        {...CONTROL_PROPS}
+        aria-label={t('放大字号')}
+        title={t('放大字号')}
+        onClick={() => adjustFontSize(2)}
+        className={`${BAR_BTN_CLASS} w-7 flex-none font-semibold`}
+      >
+        A+
+      </button>
+
+      {isVector && !hideVectorCopy && onDuplicateBubble && (
         <button
           type="button"
-          aria-label={t('切换气泡尾巴')}
-          title={t('切换气泡尾巴')}
-          onClick={() => onUpdateBubble?.(fb.id, cur => ({ ...cur, hasTail: !cur.hasTail }), true)}
-          className={`flex h-8 flex-none items-center whitespace-nowrap rounded-lg px-2.5 text-xs font-medium transition-colors ${fb.hasTail ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}
+          {...CONTROL_PROPS}
+          aria-label={t('复制气泡')}
+          title={t('复制气泡')}
+          onClick={() => onDuplicateBubble(fb.id)}
+          className={`${BAR_BTN_CLASS} w-8 flex-none`}
         >
-          {t('尾巴')}
+          <Copy className="h-3.5 w-3.5" />
         </button>
       )}
 
-      <div className="flex flex-none items-center rounded-lg border border-gray-200 dark:border-gray-700">
+      {!isVector && onConvertAnchorBubbleToVector && (
         <button
           type="button"
-          aria-label={t('缩小字号')}
-          onClick={() => adjustFontSize(-2)}
-          className="flex h-8 w-7 items-center justify-center rounded-l-lg text-xs font-semibold text-gray-600 transition-colors hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
-        >
-          A-
-        </button>
-        <button
-          type="button"
-          aria-label={t('放大字号')}
-          onClick={() => adjustFontSize(2)}
-          className="flex h-8 w-7 items-center justify-center rounded-r-lg border-l border-gray-200 text-xs font-semibold text-gray-600 transition-colors hover:bg-gray-100 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
-        >
-          A+
-        </button>
-      </div>
-
-      {fb.mode !== 'vector' && onConvertAnchorBubbleToVector && (
-        <button
-          type="button"
+          {...CONTROL_PROPS}
           aria-label={isAiBubble ? t('转为后期文字') : t('转为可编辑气泡')}
           title={isAiBubble ? t('转为后期文字，可在后期页调整字号与字体') : t('转为可精细调色与压层的可编辑气泡')}
           onClick={() => onConvertAnchorBubbleToVector(
@@ -265,31 +203,20 @@ export const ComicBubbleFloatingBar: React.FC<{
               ? { kind: 'ai-anchor', anchorId: fb.id }
               : { kind: 'panel-anchor', panelId: fb.panelId, anchorId: fb.id },
           )}
-          className="flex h-8 flex-none items-center gap-1.5 whitespace-nowrap rounded-lg bg-amber-50 px-2.5 text-xs font-medium text-amber-700 ring-1 ring-amber-200 transition-colors hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-800/60"
+          className="flex h-8 flex-none items-center gap-1.5 whitespace-nowrap rounded-[var(--workspace-control-radius,0.5rem)] bg-amber-50 px-2.5 text-xs font-medium text-amber-700 ring-1 ring-amber-200 transition-colors hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-800/60"
         >
           <MessageCircle className="h-3.5 w-3.5 flex-none" />
           <span>{isAiBubble ? t('转为后期文字') : t('转为可编辑气泡')}</span>
         </button>
       )}
 
-      {fb.mode === 'vector' && onDuplicateBubble && !hideVectorAppearance && (
-        <button
-          type="button"
-          aria-label={t('复制气泡')}
-          title={t('复制气泡')}
-          onClick={() => onDuplicateBubble(fb.id)}
-          className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-600 transition-colors hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
-        >
-          <Copy className="h-3.5 w-3.5" />
-        </button>
-      )}
-
       <button
         type="button"
+        {...CONTROL_PROPS}
         aria-label={t('删除气泡')}
         title={t('删除气泡')}
         onClick={handleDelete}
-        className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:text-gray-400 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
+        className="flex h-8 w-8 flex-none items-center justify-center rounded-[var(--workspace-control-radius,0.5rem)] text-gray-500 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:text-gray-400 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
       >
         <Trash2 className="h-3.5 w-3.5" />
       </button>

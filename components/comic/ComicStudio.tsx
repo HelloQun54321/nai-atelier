@@ -1616,6 +1616,21 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     handleSelectWithTab({ kind: 'bubble', id: clone.id });
   }, [applyDraftChange, draft.bubbles, handleSelectWithTab]);
 
+  const handleDuplicateText = useCallback((textId: string) => {
+    const source = draft.texts.find(item => item.id === textId);
+    if (!source) return;
+    const dx = Math.min(0.95 - source.x, 0.03);
+    const dy = Math.min(0.95 - source.y, 0.03);
+    const clone: ComicTextItem = {
+      ...structuredClone(source),
+      id: createUuid(),
+      x: source.x + dx,
+      y: source.y + dy,
+    };
+    applyDraftChange(cur => ({ ...cur, texts: [...cur.texts, clone] }), true);
+    handleSelectWithTab({ kind: 'text', id: clone.id });
+  }, [applyDraftChange, draft.texts, handleSelectWithTab]);
+
   const handleDuplicateSelection = useCallback(() => {
     if (!selection) return;
     if (selection.kind === 'panel') {
@@ -1623,18 +1638,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     } else if (selection.kind === 'bubble') {
       handleDuplicateBubble(selection.id);
     } else if (selection.kind === 'text') {
-      const source = draft.texts.find(item => item.id === selection.id);
-      if (!source) return;
-      const clone: ComicTextItem = {
-        ...structuredClone(source),
-        id: createUuid(),
-        x: Math.min(0.95, source.x + 0.03),
-        y: Math.min(0.95, source.y + 0.03),
-      };
-      applyDraftChange(cur => ({ ...cur, texts: [...cur.texts, clone] }), true);
-      handleSelectWithTab({ kind: 'text', id: clone.id });
+      handleDuplicateText(selection.id);
     }
-  }, [applyDraftChange, draft.texts, handleDuplicateBubble, handleDuplicatePanel, handleSelectWithTab, selection]);
+  }, [handleDuplicateBubble, handleDuplicatePanel, handleDuplicateText, selection]);
 
   // 键盘快捷键：Ctrl+S 保存、Undo/Redo、Ctrl+J 复制、Ctrl+0 适应屏幕、Delete 删除、Esc 退出、Shift+R 叠框、核心工具单键快切
   useEffect(() => {
@@ -1647,6 +1653,12 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       t: 'text',
     };
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      // 模态对话框打开时屏蔽画布全局 Escape / Delete / 单键工具快捷键，避免快捷键穿透改动画布状态。
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) {
+        const isPlainOrShiftKey = !event.ctrlKey && !event.metaKey && !event.altKey;
+        if (event.key === 'Escape' || event.key === 'Delete' || event.key === 'Backspace' || isPlainOrShiftKey) return;
+      }
       // Ctrl/Cmd+S 在输入框聚焦时同样立即保存当前页，并拦截浏览器保存网页的默认行为
       if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.isComposing && event.key.toLowerCase() === 's') {
         event.preventDefault();
@@ -3691,6 +3703,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                     bubbles: cur.bubbles.map(b => b.id === id ? updater(b) : b),
                   }), commit)}
                   onDuplicateBubble={handleDuplicateBubble}
+                  onDuplicateText={handleDuplicateText}
                   onDeleteBubble={id => {
                     applyDraftChange(cur => ({ ...cur, bubbles: cur.bubbles.filter(b => b.id !== id) }), true);
                     setSelection(null);

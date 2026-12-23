@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Plus, WandSparkles } from 'lucide-react';
 import type { LocalGenItem, PromptChain } from '../../types';
 import { t, useLanguage } from '../../services/i18n';
@@ -24,6 +24,8 @@ import { formatGenerationCostLabel } from '../../services/anlasBudget';
 import { getPanelTargetResolution } from '../../services/comic/comicGeometry';
 import { evaluateAnchorGuard } from '../../services/comic/comicPromptBuilder';
 import {
+  COMIC_ACTIVE_CONTROL_CLASS,
+  COMIC_CONTROL_PROPS,
   ComicGenerateBar,
   ComicMiniIconButton,
   type ComicInspectorTab,
@@ -68,6 +70,7 @@ interface ComicInspectorProps {
   onDuplicateBubble?: (id: string) => void;
   onDeleteBubble: (id: string) => void;
   onUpdateText: (id: string, updater: (item: ComicTextItem) => ComicTextItem, commit?: boolean) => void;
+  onDuplicateText?: (textId: string) => void;
   onDeleteText: (id: string) => void;
   onMoveOverlayLayer?: (kind: 'bubble' | 'text' | 'sticker' | 'image', id: string, direction: 'up' | 'down') => void;
   onConvertSingleAnchorBubbleToVector: (target: { kind: 'panel-anchor'; panelId: string; anchorId: string }) => void;
@@ -119,6 +122,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   onDuplicateBubble,
   onDeleteBubble,
   onUpdateText,
+  onDuplicateText,
   onDeleteText,
   onMoveOverlayLayer,
   onConvertSingleAnchorBubbleToVector,
@@ -188,17 +192,8 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
     setStylePositiveOpenOverride(null);
   }, [draft.id]);
 
-  // 防呆保护：混入非画风词（0 -> >0）时自动展开正面词，避免折叠态漏看提醒
-  const previousPositiveWarningCountRef = useRef(positiveWarningCount);
-  useEffect(() => {
-    const previous = previousPositiveWarningCountRef.current;
-    previousPositiveWarningCountRef.current = positiveWarningCount;
-    if (previous === 0 && positiveWarningCount > 0) {
-      setStylePositiveOpenOverride(null);
-    }
-  }, [positiveWarningCount]);
-
-  const autoPositiveOpen = (!draft.styleChainId && !draft.globalBasePrompt.trim()) || positiveWarningCount > 0;
+  // 仅当既没有风格串也没有正面词时才默认展开输入；检出非画风词时保持折叠，由折叠行琥珀徽标提示
+  const autoPositiveOpen = !draft.styleChainId && !draft.globalBasePrompt.trim();
   const stylePositiveOpen = stylePositiveOpenOverride ?? autoPositiveOpen;
 
   const allCharacterChains = useMemo(
@@ -255,12 +250,12 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   };
 
   return (
-    <aside className="appearance-panel flex h-full w-full flex-col overflow-hidden border-l border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900">
-      {/* 顶部步骤栏（画风 / 分镜 / 后期） */}
-      <div className="flex-none px-3 pt-3 pb-2">
+    <aside className="comic-inspector appearance-panel flex h-full w-full flex-col overflow-hidden border-l border-gray-200 dark:border-gray-800">
+      {/* 顶部步骤栏（设定 / 分镜 / 后期） */}
+      <div className="flex-none px-3 pt-2.5 pb-2">
         <SegmentedControl<ComicInspectorTab>
           mode="tabs"
-          size="sm"
+          size="md"
           ariaLabel={t('漫画创作步骤')}
           value={activeTab}
           onChange={onSelectTab}
@@ -276,7 +271,8 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {/* 上下文条：仅分镜页显示，整行专供格号切换 */}
         {activeTab === 'panel' && (
-          <div className="flex h-11 flex-none items-center gap-1 border-b border-gray-200/70 px-3 dark:border-gray-800/70">
+          <div className="flex h-8 flex-none items-center gap-2 border-b border-gray-200/60 px-3 dark:border-gray-800/60">
+            <span className="flex-none text-meta font-semibold text-gray-400">{t('格')}</span>
             <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {draft.panels.map((panel, index) => {
                 const isActive = activePanel?.id === panel.id;
@@ -288,10 +284,12 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
                     aria-label={t('切换到第 {0} 格', [index + 1])}
                     aria-pressed={isActive}
                     onClick={() => onSelect({ kind: 'panel', id: panel.id })}
-                    className={`relative inline-flex h-7 min-w-7 flex-none items-center justify-center rounded-lg px-1.5 text-xs font-semibold tabular-nums transition-colors ${
+                    {...COMIC_CONTROL_PROPS}
+                    data-active={isActive ? 'true' : undefined}
+                    className={`relative inline-flex h-6 min-w-6 flex-none items-center justify-center rounded-md border px-1.5 text-xs font-semibold tabular-nums transition-colors ${
                       isActive
-                        ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60'
-                        : 'text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200'
+                        ? COMIC_ACTIVE_CONTROL_CLASS
+                        : 'border-transparent text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200'
                     }`}
                   >
                     <span>{index + 1}</span>
@@ -301,10 +299,10 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
                   </button>
                 );
               })}
-              <ComicMiniIconButton label={t('新增分镜格')} onClick={onQuickAddPanel}>
-                <Plus />
-              </ComicMiniIconButton>
             </div>
+            <ComicMiniIconButton label={t('新增分镜格')} onClick={onQuickAddPanel} className="h-6! w-6! flex-none">
+              <Plus />
+            </ComicMiniIconButton>
           </div>
         )}
 
@@ -371,6 +369,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             onDuplicateBubble={onDuplicateBubble}
             onDeleteBubble={onDeleteBubble}
             onUpdateText={onUpdateText}
+            onDuplicateText={onDuplicateText}
             onDeleteText={onDeleteText}
             onMoveOverlayLayer={onMoveOverlayLayer}
             onDownloadFont={onDownloadFont}
@@ -393,6 +392,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
         onPrimary={handlePrimaryGenerate}
         onStop={onCancelGeneration}
         warningText={generateWarningText}
+        hideWarning={activeTab === 'panel' && draft.panels.length > 0 && !activePanel}
       />
 
       <HistoryImagePicker
