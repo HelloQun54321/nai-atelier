@@ -296,7 +296,7 @@ export const ComicGenerateBar: React.FC<ComicGenerateBarProps> = ({
   const showCost = !generating && cost !== undefined && cost > 0;
   const showStop = Boolean((stopping ?? generating) && onStop);
   return (
-    <div className={`flex-none border-t border-gray-200/70 bg-white px-3 py-2.5 dark:border-gray-800/70 dark:bg-gray-900 ${className}`}>
+    <div className={`flex-none border-t border-gray-200/70 bg-transparent px-3 py-2.5 dark:border-gray-800/70 ${className}`}>
       <div className="mb-2 flex min-h-5 items-center justify-between gap-2">
         {warningText ? (
           <p className="min-w-0 flex-1 truncate text-micro font-medium text-amber-600 dark:text-amber-400" title={warningText}>{warningText}</p>

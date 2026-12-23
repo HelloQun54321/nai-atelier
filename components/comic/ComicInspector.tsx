@@ -407,7 +407,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   };
 
   return (
-    <aside className="appearance-panel flex h-full w-full flex-col border-l border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900">
+    <aside className="appearance-panel flex h-full w-full flex-col overflow-hidden border-l border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900">
       {/* 顶部步骤栏（规格 §1.2：画风 / 分镜 / 嵌字） */}
       <div className="flex-none px-3 pt-3 pb-2">
         <SegmentedControl<ComicInspectorTab>

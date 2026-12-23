@@ -737,8 +737,13 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
     margin-bottom: var(--nai-chrome-inset, 8px);
     margin-left: var(--nai-chrome-inset, 8px);
   }
+  /* 漫画工作区：所有材质统一留出底部外间距，避免右侧固定底栏贴底并让面板底部圆角完整显示；玻璃材质额外保留左右留白。 */
+  .comic-workspace-body {
+    padding-bottom: var(--nai-chrome-inset, 8px);
+  }
   html[data-theme-material='glass'] .comic-workspace-body {
-    padding: 0 var(--nai-chrome-inset, 8px) var(--nai-chrome-inset, 8px);
+    padding-left: var(--nai-chrome-inset, 8px);
+    padding-right: var(--nai-chrome-inset, 8px);
   }
   html[data-theme-material='glass'] .workspace-command-bar {
     margin: 5px var(--nai-chrome-inset, 8px) 4px;

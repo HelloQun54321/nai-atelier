@@ -1,4 +1,7 @@
 ## 2026-12-23
+- v1.289.118 修复漫画操作台底部圆角与间距（`components/comic/ComicInspector.tsx`、`ComicInspectorShared.tsx`、`components/themeDetails.css`）：
+  - **底部圆角**：操作台根节点裁切到面板圆角，底部生成栏改为透明继承面板材质，不再用不透明矩形盖住底部圆角。
+  - **底部间距**：桌面端漫画工作区在所有材质下统一保留底部外间距，右侧操作台与左侧漫画预览列表底边对齐。
 - v1.289.117 统一漫画操作台三页底部固定生成栏（`components/comic/ComicInspector.tsx`、`ComicInspectorShared.tsx`、`ComicInspectorStyleTab.tsx`、`ComicInspectorManualPanelTab.tsx`、`ComicInspectorAiPageTab.tsx`、`ComicStudio.tsx`）：
   - **三页共用同一底栏**：设定、分镜、后期页共用固定两行底栏；设定页不再只有“下一步：分镜”引导按钮，三页均可按当前创作模式直接生成（后期页已有成图时显示“重新生成…”）。
   - **紧凑信息行**：状态摘要（逐格 / AI 整页 · 模型 · 黑白/全彩）与小字引导（下一步：分镜 / 下一步：后期 / 回到分镜）同行；警告直接替换摘要，不再额外占行，切页高度稳定。
